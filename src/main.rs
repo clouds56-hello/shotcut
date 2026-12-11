@@ -1,0 +1,85 @@
+mod library;
+mod media;
+mod review;
+mod search;
+
+use gpui::{
+  App, AppContext, Bounds, QuitMode, TitlebarOptions, WindowBounds, WindowOptions, px, size,
+};
+use std::{env, path::PathBuf, process::ExitCode};
+
+struct Options {
+  clips_dir: PathBuf,
+  source_dir: Option<PathBuf>,
+}
+
+fn options() -> Result<Option<Options>, String> {
+  let mut result = Options {
+    clips_dir: PathBuf::from("clips"),
+    source_dir: None,
+  };
+  let mut args = env::args_os().skip(1);
+  while let Some(arg) = args.next() {
+    match arg.to_str() {
+      Some("--help" | "-h") => return Ok(None),
+      Some("--clips-dir") => {
+        result.clips_dir = args.next().ok_or("--clips-dir needs a directory")?.into();
+      }
+      Some("--source-dir") => {
+        result.source_dir = Some(args.next().ok_or("--source-dir needs a directory")?.into());
+      }
+      _ => return Err(format!("Unknown argument: {}", arg.to_string_lossy())),
+    }
+  }
+  Ok(Some(result))
+}
+
+fn main() -> ExitCode {
+  const USAGE: &str = "Usage: clip-review [--clips-dir DIRECTORY] [--source-dir DIRECTORY]";
+  let options = match options() {
+    Ok(Some(options)) => options,
+    Ok(None) => {
+      println!("{USAGE}");
+      return ExitCode::SUCCESS;
+    }
+    Err(error) => {
+      eprintln!("{error}\n{USAGE}");
+      return ExitCode::FAILURE;
+    }
+  };
+  gpui_platform::application()
+    .with_quit_mode(QuitMode::LastWindowClosed)
+    .run(move |cx: &mut App| {
+      search::install_key_bindings(cx);
+      review::install_key_bindings(cx);
+      let bounds = Bounds::centered(None, size(px(1200.), px(815.)), cx);
+      let window = cx.open_window(
+        WindowOptions {
+          titlebar: Some(TitlebarOptions {
+            title: Some("Clip Review".into()),
+            ..Default::default()
+          }),
+          window_bounds: Some(WindowBounds::Windowed(bounds)),
+          window_min_size: Some(size(px(820.), px(540.))),
+          ..Default::default()
+        },
+        |window, cx| {
+          let review = cx.new(|cx| review::Review::new(options.clips_dir, options.source_dir, cx));
+          review.update(cx, |review, cx| review.focus_search(window, cx));
+          review
+        },
+      );
+      cx.spawn(async move |cx| {
+        let result = window.await;
+        let _ = cx.update(|cx| match result {
+          Ok(_) => cx.activate(true),
+          Err(error) => {
+            eprintln!("Could not open Clip Review: {error}");
+            cx.quit();
+          }
+        });
+      })
+      .detach();
+    });
+  ExitCode::SUCCESS
+}
