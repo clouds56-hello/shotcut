@@ -53,15 +53,28 @@ impl TapeMap {
     visible: &[usize],
     trims: &HashMap<usize, Range<u64>>,
   ) -> Self {
-    let mut entries = Vec::with_capacity(visible.len());
+    Self::from_shots(
+      clips,
+      visible.iter().map(|&index| {
+        let clip = &clips[index];
+        let source = trims
+          .get(&index)
+          .cloned()
+          .unwrap_or(clip.start_ms..clip.end_ms);
+        (index, source)
+      }),
+    )
+  }
+
+  pub(super) fn from_shots(
+    clips: &[Clip],
+    shots: impl ExactSizeIterator<Item = (usize, Range<u64>)>,
+  ) -> Self {
+    let mut entries = Vec::with_capacity(shots.len());
     let mut markers = Vec::new();
     let mut start_ms = 0u64;
-    for (row, &index) in visible.iter().enumerate() {
+    for (row, (index, source)) in shots.enumerate() {
       let clip = &clips[index];
-      let source = trims
-        .get(&index)
-        .cloned()
-        .unwrap_or(clip.start_ms..clip.end_ms);
       let from = markers.len();
       markers.extend(
         clip
@@ -87,10 +100,10 @@ impl TapeMap {
       });
       start_ms = end_ms;
     }
-    let rows = visible
+    let rows = entries
       .iter()
       .enumerate()
-      .map(|(row, &index)| (index, row))
+      .map(|(row, entry)| (entry.index, row))
       .collect();
     Self {
       entries,

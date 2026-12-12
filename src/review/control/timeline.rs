@@ -1,0 +1,129 @@
+use super::*;
+use sha2::{Digest, Sha256};
+use std::{fmt::Write, ops::Range};
+
+type Shot = (usize, Range<u64>);
+
+// Deliberately exclude review state and in-memory library indices. An agent
+// can seek, inspect notes and reopen a version between planning and writing.
+fn timeline_id(clips: &[Clip], shots: &[Shot]) -> String {
+  let mut digest = Sha256::new();
+  digest.update(b"clip-review/timeline/v1");
+  for (index, range) in shots {
+    let clip = &clips[*index];
+    for text in [&clip.segment_id, &clip.source_collection, &clip.source_file] {
+      digest.update((text.len() as u64).to_be_bytes());
+      digest.update(text.as_bytes());
+    }
+    for edge in [clip.start_ms, clip.end_ms, range.start, range.end] {
+      digest.update(edge.to_be_bytes());
+    }
+  }
+  let mut id = String::with_capacity(64);
+  for byte in digest.finalize() {
+    write!(id, "{byte:02x}").unwrap();
+  }
+  id
+}
+
+fn timeline(clips: &[Clip], shots: &[Shot]) -> Value {
+  let mut start = 0u64;
+  let rows: Vec<_> = shots
+    .iter()
+    .enumerate()
+    .map(|(row, (index, range))| {
+      let clip = &clips[*index];
+      let end = start.saturating_add(range.end - range.start);
+      let item = json!({
+        "shot":row+1, "segment_id":clip.segment_id, "source_file":clip.source_file,
+        "start_ms":range.start, "end_ms":range.end, "timeline_start_ms":start, "timeline_end_ms":end
+      });
+      start = end;
+      item
+    })
+    .collect();
+  json!({"shots":rows,"duration_ms":start,"timeline_id":timeline_id(clips, shots)})
+}
+
+impl Review {
+  pub(super) fn check_timeline(&self, expected: &Value) -> Result<(), String> {
+    let expected = expected
+      .as_str()
+      .ok_or("if_timeline must be a timeline_id string.")?;
+    if expected != timeline_id(&self.library.clips, &self.tape_shots().collect::<Vec<_>>()) {
+      return Err("The timeline has changed. Read timeline again before retrying.".into());
+    }
+    Ok(())
+  }
+
+  pub(super) fn agent_timeline(&self) -> Value {
+    timeline(&self.library.clips, &self.tape_shots().collect::<Vec<_>>())
+  }
+
+  pub(super) fn agent_trim(
+    &mut self,
+    requests: Vec<drafts::ShotInput>,
+    dry_run: bool,
+    cx: &mut Context<Self>,
+  ) -> Result<Value, String> {
+    if !self.can_trim() {
+      return Err(
+        "Open an editable sequence and finish any pending cut or interaction first.".into(),
+      );
+    }
+    let clips = &self.library.clips;
+    let before: Vec<_> = self.tape_shots().collect();
+    let after = drafts::Sequence::trimmed(clips, before.clone(), requests)?;
+    let mut result = timeline(clips, &after);
+    let changes = before
+      .iter()
+      .zip(&after)
+      .enumerate()
+      .filter(|(_, (a, b))| a != b)
+      .map(|(row, ((index, previous), (_, next)))| {
+        json!({
+          "shot":row+1, "segment_id":clips[*index].segment_id,
+          "before":{"start_ms":previous.start, "end_ms":previous.end},
+          "after":{"start_ms":next.start, "end_ms":next.end}
+        })
+      })
+      .collect();
+    result["changes"] = Value::Array(changes);
+    result["prior_timeline_id"] = json!(timeline_id(clips, &before));
+    result["prior_duration_ms"] = json!(self.tape_duration());
+    result["applied"] = json!(!dry_run && self.apply_intervals(after, cx)?);
+    Ok(result)
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  fn clip(id: &str) -> Clip {
+    serde_json::from_value(json!({
+      "schema_version": 1, "segment_id": id, "source_collection": "test",
+      "source_file": "test.mp4", "start_ms": 500, "end_ms": 1800,
+      "description": "unused", "image_quality": { "score": 4, "reason": "unused" }
+    }))
+    .unwrap()
+  }
+
+  #[test]
+  fn identity_tracks_order_and_intervals_but_survives_library_sorting() {
+    let mut clips = [clip("one"), clip("two")];
+    let shots = [(0, 600..1100), (1, 500..1000)];
+    let id = timeline_id(&clips, &shots);
+    assert_ne!(id, timeline_id(&clips, &[(0, 601..1101), (1, 500..1000)]));
+    assert_ne!(id, timeline_id(&clips, &[(1, 500..1000), (0, 600..1100)]));
+    clips.swap(0, 1);
+    clips[0].description = "revised".into();
+    let reordered = [(1, 600..1100), (0, 500..1000)];
+    assert_eq!(id, timeline_id(&clips, &reordered));
+    clips[0].end_ms += 1;
+    assert_ne!(id, timeline_id(&clips, &reordered));
+    clips[0].end_ms -= 1;
+    clips[0].source_file = "different.mp4".into();
+    assert_ne!(id, timeline_id(&clips, &reordered));
+  }
+}

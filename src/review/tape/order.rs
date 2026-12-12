@@ -2,8 +2,7 @@ mod history;
 mod view;
 
 use super::*;
-use history::History;
-use std::{collections::HashMap, ops::Range};
+use history::{Focus, History, Shot};
 pub(super) use view::{HANDLE_HEIGHT, INSERT};
 
 #[derive(Default)]
@@ -11,8 +10,6 @@ pub(super) struct Order {
   history: History,
   // A programmatically assembled sequence has no saved baseline yet.
   unsaved_sequence: bool,
-  // Keep a removed shot's last trim until it can no longer be restored.
-  removed: HashMap<usize, Range<u64>>,
   drag: Option<ShotDrag>,
   confirm_exit: bool,
 }
@@ -94,6 +91,14 @@ impl SourceTape {
 }
 
 impl Review {
+  pub(in crate::review) fn can_trim(&self) -> bool {
+    self.can_change_shots()
+      && !self.tape.order_exit_pending()
+      && !self.comparison.playing()
+      && !self.notes.composing()
+      && !self.notes.saving()
+  }
+
   fn can_change_shots(&self) -> bool {
     self.preview.is_some()
       && !self.comparing_versions()
@@ -176,24 +181,49 @@ impl Review {
     if !self.can_change_shots() {
       return;
     }
+    let mut shots: Vec<Shot> = self.tape_shots().collect();
     let history = &mut self.tape.order.history;
-    let Some(row) = (match action {
-      Action::Move(from, to) => history.apply(&mut self.visible, from, to).then_some(to),
-      Action::Remove(row) => history.remove(&mut self.visible, row),
-      Action::Undo => history.undo(&mut self.visible),
-      Action::Redo => history.redo(&mut self.visible),
-    }) else {
-      return;
+    let focus = match action {
+      Action::Move(from, to) => history
+        .apply(&mut shots, from, to)
+        .then_some(Focus::Row(to)),
+      Action::Remove(row) => history.remove(&mut shots, row).map(Focus::Row),
+      Action::Undo => history.undo(&mut shots),
+      Action::Redo => history.redo(&mut shots),
     };
-    // The old map holds the latest trims for every shot still on the tape.
-    // An undo can also bring back a shot from an earlier, longer version.
-    let mut trims = std::mem::take(&mut self.tape.order.removed);
-    trims.extend(self.tape_shots());
-    let index = self.visible[row];
-    let range = &trims[&index];
-    let time = if self.selected == Some(index) && !self.comparison.active() {
+    if let Some(focus) = focus {
+      self.install_shots(shots, focus, cx);
+    }
+  }
+
+  pub(in crate::review) fn apply_intervals(
+    &mut self,
+    after: Vec<Shot>,
+    cx: &mut Context<Self>,
+  ) -> Result<bool, String> {
+    let before: Vec<_> = self.tape_shots().collect();
+    if before == after {
+      return Ok(false);
+    }
+    if !self.tape.order.history.trim(&before, &after) {
+      return Err("The edited shots no longer match the active timeline.".into());
+    }
+    self.install_shots(after, Focus::Playhead, cx);
+    Ok(true)
+  }
+
+  fn install_shots(&mut self, shots: Vec<Shot>, focus: Focus, cx: &mut Context<Self>) {
+    let (row, pair) = match focus {
+      Focus::Row(row) => (row, None),
+      Focus::Playhead => (
+        self.current_row().unwrap_or(0),
+        self.comparison.current_join(),
+      ),
+    };
+    let (index, range) = &shots[row];
+    let time = if self.selected == Some(*index) && !self.comparison.active() {
       self
-        .review_position(&self.library.clips[index])
+        .review_position(&self.library.clips[*index])
         .clamp(range.start, range.end - 1)
     } else {
       range.start
@@ -202,13 +232,19 @@ impl Review {
     self.drafts.clear_copy();
     self.music.pause();
     let viewport = self.tape.viewport;
-    self.set_edit_tape(&trims);
+    self.visible = shots.iter().map(|(index, _)| *index).collect();
+    self
+      .tape
+      .set_map(TapeMap::from_shots(&self.library.clips, shots.into_iter()));
     self.tape.viewport = viewport.resized(self.tape_duration());
-    trims.retain(|index, _| self.tape.map.row(*index).is_none());
-    self.tape.order.removed = trims;
     // Invalidate the old player's pending seeks and the old neighbor decoder.
     self.selected = None;
-    self.seek_row(row, time, 0., cx);
+    if let Some((incoming, side)) = pair {
+      self.resume_join(incoming, cx);
+      self.choose_pane(side, cx);
+    } else {
+      self.seek_row(row, time, 0., cx);
+    }
     self.follow_tape_view();
     self.sync_music(cx);
   }

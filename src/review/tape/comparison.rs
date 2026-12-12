@@ -191,6 +191,13 @@ impl Comparison {
     Some((pair.row(side), time, edge))
   }
 
+  pub(super) fn current_join(&self) -> Option<(usize, Side)> {
+    self
+      .pair
+      .as_ref()
+      .map(|pair| (pair.incoming, pair.selected))
+  }
+
   pub(super) fn selected_row(&self) -> Option<usize> {
     let pair = self.pair.as_ref()?;
     Some(pair.row(pair.selected))
@@ -431,6 +438,16 @@ impl Review {
     }
   }
 
+  fn apply_comparison(&mut self, cx: &mut Context<Self>) {
+    if self.can_apply_cut()
+      && let Err(message) = self.apply_cut(cx)
+      && let Some(pair) = &mut self.comparison.pair
+    {
+      pair.error = Some(message);
+      cx.notify();
+    }
+  }
+
   pub(in crate::review) fn comparison_key(
     &mut self,
     key: &str,
@@ -453,6 +470,7 @@ impl Review {
       _ if pair.trial.is_some() => return false,
       "left" | "right" => self.step_pane(side, key == "right", cx),
       "tab" if !held => self.choose_pane(side.other(), cx),
+      "enter" if !held && pair.adjusted() => self.apply_comparison(cx),
       "r" if !held => self.reset_comparison(cx),
       _ => return false,
     }

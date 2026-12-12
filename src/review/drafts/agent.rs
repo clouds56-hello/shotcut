@@ -63,6 +63,10 @@ impl Review {
       "error": self.drafts.error.as_deref().map(edit_error),
       "order_changed": self.tape.order_changed(),
       "cut_adjusted": self.comparison.adjusted(),
+      "can_trim": self.can_trim(),
+      "can_apply_cut": self.can_apply_cut(),
+      "can_undo": self.can_revisit_order(false),
+      "can_redo": self.can_revisit_order(true),
       "can_export": can_export,
       "can_save": can_save,
     })

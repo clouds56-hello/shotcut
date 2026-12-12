@@ -92,7 +92,7 @@ impl Review {
       }
       Action::Export {} => {
         if self.comparison.adjusted() {
-          return Err("Save or reset the cut before exporting notes.".into());
+          return Err("Apply or reset the cut before exporting notes.".into());
         }
         let positions = self.note_positions(false);
         let json = self
@@ -124,7 +124,7 @@ impl Review {
       }
       Action::Jump { id } => {
         if self.comparison.adjusted() {
-          return Err("Save or reset the cut first.".into());
+          return Err("Apply or reset the cut first.".into());
         }
         let record = self.notes.find(&id)?;
         let item = &self.notes.records[record];

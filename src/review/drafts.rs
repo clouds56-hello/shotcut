@@ -81,6 +81,42 @@ impl Review {
       && (!self.comparison.active() || self.comparison.proposed().is_some())
   }
 
+  pub(super) fn can_apply_cut(&self) -> bool {
+    self.preview.is_some()
+      && !self.comparing_versions()
+      && !self.drafts.busy()
+      && !self.loading
+      && !self.tape.order_exit_pending()
+      && !self.tape.dragging()
+      && self.scrub.is_none()
+      && !self.notes.composing()
+      && !self.notes.saving()
+      && self.comparison.adjusted()
+      && !self.comparison.playing()
+      && self.comparison.proposed().is_some()
+  }
+
+  pub(super) fn apply_cut(&mut self, cx: &mut Context<Self>) -> Result<(), String> {
+    if !self.can_apply_cut() {
+      return Err("Adjust a cut in an editable sequence and wait for both frames.".into());
+    }
+    let edit = Edit::capture(
+      &self.library.clips,
+      self.tape_shots(),
+      self.comparison.proposed(),
+      0,
+      None,
+      None,
+    )?;
+    self.apply_saved_intervals(&edit, cx)
+  }
+
+  fn apply_saved_intervals(&mut self, edit: &Edit, cx: &mut Context<Self>) -> Result<(), String> {
+    let sequence = edit.resolve(&self.library.clips)?;
+    self.apply_intervals(sequence.intervals(&self.library.clips), cx)?;
+    Ok(())
+  }
+
   fn capture_edit(&self) -> Result<Edit, String> {
     let preview = self
       .preview
@@ -225,22 +261,17 @@ impl Review {
           self.return_to_review(cx);
           return Ok(());
         }
-        if matches!(edit.resume, Cursor::Compare { .. })
-          && self.capture_edit().as_ref().ok() != Some(&edit)
-        {
-          return Ok(());
+        if matches!(edit.resume, Cursor::Compare { .. }) {
+          if self.capture_edit().as_ref().ok() != Some(&edit) {
+            return Ok(());
+          }
+          self.apply_saved_intervals(&edit, cx)?;
         }
         if let Some(preview) = &mut self.preview {
           preview.version = Some(version);
           self.tape.order_saved();
         }
-        if matches!(edit.resume, Cursor::Playhead { .. }) {
-          return Ok(());
-        }
-        let sequence = edit.resolve(&self.library.clips)?;
-        self.set_edit_tape(&sequence.trims);
-        self.selected = None;
-        edit.resume
+        return Ok(());
       }
     };
     match cursor {

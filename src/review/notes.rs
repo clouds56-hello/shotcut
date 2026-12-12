@@ -286,8 +286,7 @@ impl Review {
       return;
     }
     if self.comparison.adjusted() {
-      self.notes.error =
-        Some("Save or reset the proposed cut before jumping to another frame.".into());
+      self.notes.error = Some("Apply or reset the cut before jumping to another frame.".into());
       cx.notify();
       return;
     }
@@ -331,7 +330,7 @@ impl Review {
 
   fn copy_notes(&mut self, cx: &mut Context<Self>) {
     if self.comparison.adjusted() {
-      self.notes.error = Some("Save or reset the proposed cut before copying notes.".into());
+      self.notes.error = Some("Apply or reset the cut before copying notes.".into());
       cx.notify();
       return;
     }

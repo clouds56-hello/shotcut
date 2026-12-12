@@ -80,7 +80,7 @@ impl Review {
       .when(self.comparison.adjusted(), |bar| {
         bar
           .cursor_default()
-          .tooltip(hint("Save or reset the proposed cut before reordering"))
+          .tooltip(hint("Apply or reset the cut before reordering"))
       })
       .on_mouse_down(
         MouseButton::Left,
@@ -142,7 +142,7 @@ impl Review {
       format!("Remove {:02}", row + 1)
     };
     let tip = if self.comparison.adjusted() {
-      "Save or reset the proposed cut before removing a shot".to_owned()
+      "Apply or reset the cut before removing a shot".to_owned()
     } else {
       format!(
         "Remove shot {:02} from this sequence and close the gap    Delete",
@@ -173,14 +173,14 @@ impl Review {
         (
           "redo-order",
           "↷",
-          "Redo shot change    ⇧⌘Z",
+          "Redo sequence edit    ⇧⌘Z",
           history.can_redo(),
         )
       } else {
         (
           "undo-order",
           "↶",
-          "Undo shot change    ⌘Z",
+          "Undo sequence edit    ⌘Z",
           history.can_undo(),
         )
       };
@@ -189,7 +189,11 @@ impl Review {
         .h(px(21.))
         .px_0()
         .text_size(px(16.))
-        .tooltip(hint(tip))
+        .tooltip(hint(if self.comparison.adjusted() {
+          "Apply or reset the cut before using undo or redo"
+        } else {
+          tip
+        }))
         .when_else(
           enabled && self.can_change_shots(),
           |item| {
@@ -225,7 +229,7 @@ impl Review {
           div()
             .flex_1()
             .truncate()
-            .child("Sequence changed. Save a version before leaving?"),
+            .child("Unsaved sequence edits. Save a version before leaving?"),
         )
         .child(
           button("cancel-exit", "Keep editing", false)

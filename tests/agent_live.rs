@@ -127,6 +127,10 @@ impl Viewer {
     reply
   }
 
+  fn timeline(&self) -> Value {
+    self.call(json!({"op":"timeline"}))["data"].take()
+  }
+
   fn wait_for(&mut self, revision: u64) {
     // The viewer bounds each wait. Only retry this read, never the mutation.
     let deadline = Instant::now() + Duration::from_secs(12);
@@ -166,6 +170,10 @@ impl Viewer {
     assert_eq!(reply["state"]["revision"], self.state["revision"]);
     assert_eq!(reply["state"]["edit"], self.state["edit"]);
   }
+}
+
+fn trim_intro() -> Value {
+  json!({"op":"trim","shots":[{"segment_id":"intro","end_ms":700}]})
 }
 
 fn filter_and_flag(viewer: &mut Viewer) {
@@ -218,6 +226,7 @@ fn mark_source_frames(viewer: &mut Viewer) {
   assert_eq!(viewer.state["source_ms"], 200);
   viewer.reject(json!({"op":"seek", "tape_ms":200, "source_ms":100}));
   viewer.reject(json!({"op":"sequence", "shots":[]}));
+  viewer.reject(trim_intro());
   viewer.reject(json!({"op":"filter", "score":6}));
   viewer.reject(json!({"op":"notes","action":"add","text":"  "}));
 }
@@ -233,10 +242,11 @@ fn save_and_reopen_sequence(viewer: &mut Viewer) {
   assert_eq!(sequence["shots"][1]["timeline_start_ms"], 600);
   viewer.reject(json!({"op":"edit","action":"return"}));
   viewer.change(json!({"op":"move","segment_id":"intro","to_shot":1}));
-  let moved = viewer.call(json!({"op":"timeline"}));
-  assert_eq!(moved["data"]["shots"][0]["segment_id"], "intro");
+  let moved = viewer.timeline();
+  assert_eq!(moved["shots"][0]["segment_id"], "intro");
+  assert_ne!(moved["timeline_id"], sequence["timeline_id"]);
   viewer.change(json!({"op":"undo"}));
-  assert_eq!(viewer.call(json!({"op":"timeline"}))["data"], sequence);
+  assert_eq!(viewer.timeline(), sequence);
   viewer.change(json!({"op":"remove","segment_id":"middle"}));
   assert_eq!(viewer.state["duration_ms"], 1200);
 
@@ -288,7 +298,76 @@ fn revisit_and_resolve_note(viewer: &mut Viewer) {
   assert_eq!(reopened["timeline_ms"], 200);
 }
 
+fn trim_batch_and_undo(viewer: &mut Viewer) {
+  let original = viewer.timeline();
+  let id = original["timeline_id"].as_str().unwrap();
+  assert!(!id.is_empty());
+  for shots in [
+    json!([]),
+    json!([{"segment_id":"intro"}]),
+    json!([{"end_ms":680}]),
+    json!([{"segment_id":"missing","start_ms":1200}]),
+    json!([{"segment_id":"middle","start_ms":1200}]),
+    json!([{"segment_id":"intro","start_ms":600,"end_ms":600}]),
+    json!([{"segment_id":"intro","start_ms":240},{"segment_id":"intro","end_ms":680}]),
+    json!([{"segment_id":"intro","end_ms":680},{"segment_id":"outro","start_ms":1999}]),
+  ] {
+    viewer.reject(json!({"op":"trim","shots":shots}));
+  }
+  // Seeking changes the cursor but keeps the timeline fingerprint valid.
+  viewer.change(json!({"op":"seek","tape_ms":800}));
+  assert_eq!(viewer.state["source_ms"], 400);
+  assert_eq!(viewer.timeline(), original);
+  let mut batch = json!({
+    "op":"trim", "if_timeline":id, "dry_run":true,
+    "shots":[{"segment_id":"intro","end_ms":680},{"segment_id":"outro","start_ms":2440}]
+  });
+  let preview = viewer.call(batch.clone());
+  assert_eq!(preview["state"]["revision"], viewer.state["revision"]);
+  assert_eq!(preview["state"]["tape_ms"], 800);
+  assert_eq!(preview["state"]["notes"]["open_count"], 1);
+  assert_eq!(viewer.timeline(), original);
+  let proposed = &preview["data"];
+  assert_eq!(proposed["changes"].as_array().unwrap().len(), 2);
+  assert_ne!(proposed["timeline_id"], id);
+  assert_eq!(proposed["duration_ms"], 840);
+  assert_eq!(proposed["shots"][0]["end_ms"], 2800);
+  assert_eq!(proposed["shots"][1]["start_ms"], 200);
+
+  batch["dry_run"] = json!(false);
+  let applied = viewer.change(batch);
+  assert_eq!(applied["changes"], proposed["changes"]);
+  let trimmed = viewer.timeline();
+  assert_eq!(applied["timeline_id"], trimmed["timeline_id"]);
+  assert_eq!(trimmed["timeline_id"], proposed["timeline_id"]);
+  assert_eq!(trimmed["shots"], proposed["shots"]);
+  assert_eq!(viewer.state["segment_id"], "intro");
+  assert_eq!(viewer.state["source_ms"], 400);
+  assert_eq!(viewer.state["tape_ms"], 560);
+  assert_eq!(viewer.state["notes"]["open_count"], 0);
+  let notes = viewer.call(json!({"op":"notes","action":"list"}));
+  assert_eq!(notes["data"][0]["on_tape"], false);
+  let mut stale = trim_intro();
+  stale["if_timeline"] = json!(id);
+  viewer.reject(stale);
+  viewer.reject(json!({"op":"edit","action":"return"}));
+
+  // Restoring the removed shot first must bring back its trimmed bounds.
+  viewer.change(json!({"op":"remove","segment_id":"outro"}));
+  assert_eq!(viewer.state["duration_ms"], 480);
+  viewer.change(json!({"op":"undo"}));
+  assert_eq!(viewer.timeline(), trimmed);
+  viewer.change(json!({"op":"undo"}));
+  assert_eq!(viewer.timeline(), original);
+  assert_eq!(viewer.state["notes"]["open_count"], 1);
+  viewer.change(json!({"op":"redo"}));
+  assert_eq!(viewer.timeline(), trimmed);
+  viewer.change(json!({"op":"undo"}));
+  assert_eq!(viewer.timeline(), original);
+}
+
 fn inspect_cut(viewer: &mut Viewer) {
+  let original = viewer.timeline();
   viewer.change(json!({"op":"cut","action":"compare","incoming_shot":2}));
   let cut = &viewer.state["cut"];
   assert_eq!(cut["incoming_shot"], 2);
@@ -301,11 +380,23 @@ fn inspect_cut(viewer: &mut Viewer) {
   assert_eq!(proposal["data"]["total_duration_ms"], 1160);
   let pair = viewer.call(json!({"op":"cut_reference"}));
   assert_eq!(pair["data"]["incoming"]["start_ms"], 240);
+  viewer.reject(trim_intro());
   viewer.reject(json!({"op":"cut","action":"single"}));
   viewer.change(json!({"op":"cut","action":"reset"}));
   assert_eq!(viewer.state["cut"]["adjusted"], false);
   assert_eq!(viewer.state["cut"]["incoming"]["bounds"]["start"], 200);
-  viewer.change(json!({"op":"cut","action":"single"}));
+  viewer.change(json!({"op":"cut","action":"step","side":"incoming","forward":true}));
+  viewer.change(json!({"op":"cut","action":"apply"}));
+  assert_eq!(viewer.state["cut"]["incoming_shot"], 2);
+  assert_eq!(viewer.state["cut"]["adjusted"], false);
+  assert_eq!(viewer.state["cut"]["incoming"]["bounds"]["start"], 240);
+  assert_eq!(viewer.state["edit"]["versions"], json!([1]));
+  assert_eq!(viewer.timeline()["shots"][1]["start_ms"], 240);
+  viewer.change(json!({"op":"undo"}));
+  assert_eq!(viewer.timeline(), original);
+  if !viewer.state["cut"].is_null() {
+    viewer.change(json!({"op":"cut","action":"single"}));
+  }
   assert!(viewer.state["cut"].is_null());
 }
 
@@ -319,6 +410,7 @@ fn compare_reordered_versions(viewer: &mut Viewer) {
   assert_eq!(viewer.state["edit"]["comparison"]["side"], "b");
   assert_eq!(viewer.state["notes"]["open_count"], 0);
   viewer.reject(json!({"op":"edit","action":"save"}));
+  viewer.reject(trim_intro());
   viewer.change(json!({"op":"seek","tape_ms":200}));
   assert_eq!(viewer.state["source_ms"], 400);
   viewer.change(json!({"op":"edit","action":"switch","side":"a","matching":"source"}));
@@ -342,6 +434,27 @@ fn compare_reordered_versions(viewer: &mut Viewer) {
   assert_eq!(viewer.state["source_ms"], 200);
 }
 
+fn reopen_trimmed_version(viewer: &mut Viewer) {
+  viewer.change(json!({"op":"edit","action":"open","version":1}));
+  viewer.change(trim_intro());
+  // The full clip still has handles on both sides of the saved shot.
+  viewer.change(json!({"op":"trim","shots":[
+    {"segment_id":"outro","start_ms":2120,"end_ms":2920}
+  ]}));
+  let trimmed = viewer.timeline();
+  assert_eq!(trimmed["shots"][0]["start_ms"], 2120);
+  assert_eq!(trimmed["shots"][0]["end_ms"], 2920);
+  assert_eq!(trimmed["shots"][1]["start_ms"], 200);
+  assert_eq!(trimmed["shots"][1]["end_ms"], 700);
+  viewer.change(json!({"op":"edit","action":"save"}));
+  assert_eq!(viewer.state["edit"]["current_version"], 3);
+  assert_eq!(viewer.timeline(), trimmed);
+  viewer.change(json!({"op":"edit","action":"return"}));
+  viewer.change(json!({"op":"edit","action":"open","version":3}));
+  assert_eq!(viewer.timeline(), trimmed);
+  assert_eq!(viewer.state["edit"]["order_changed"], false);
+}
+
 #[test]
 #[ignore = "launches a native GPUI window"]
 fn edit_and_revisit_a_frame_through_the_live_agent() {
@@ -354,8 +467,10 @@ fn edit_and_revisit_a_frame_through_the_live_agent() {
   mark_source_frames(&mut viewer);
   save_and_reopen_sequence(&mut viewer);
   revisit_and_resolve_note(&mut viewer);
+  trim_batch_and_undo(&mut viewer);
   inspect_cut(&mut viewer);
   compare_reordered_versions(&mut viewer);
+  reopen_trimmed_version(&mut viewer);
   drop(viewer);
   for (path, bytes) in originals {
     assert_eq!(fs::read(path).unwrap(), bytes);

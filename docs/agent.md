@@ -65,16 +65,49 @@ Use one request at a time. These examples show individual payloads.
 {"op":"wait"}
 {"op":"cut_reference"}
 {"op":"edit","action":"export"}
+{"op":"cut","action":"apply"}
+{"op":"wait"}
 {"op":"edit","action":"save"}
 {"op":"wait"}
 ```
 
-Shot and marker numbers start at one. A move targets the final slot. Removing the last remaining shot is refused. Undo and redo apply to the active shot history in previews and to flag history in source review. The timeline query returns the retained intervals and their tape positions. During cut comparison the timeline stays on the baseline until save. The cut reference and edit export include the proposed trims. Saving creates a new version. See [saved edits and A/B](agent-edits.md) and [music and hit alignment](agent-music.md).
+Shot and marker numbers start at one. A move targets the final slot. The sequence must keep at least one shot. Undo and redo cover moves, removals and trims in previews, and flags in source review.
+
+During cut comparison, `timeline` shows the retained intervals and tape positions. The cut reference and edit export include the proposed adjustments. Send `{"op":"cut","action":"apply"}` to adopt both edges as one undoable change and stay in Compare. This leaves the draft unsaved. Saving directly with an adjusted cut also adds the adjustment to undo history and creates a new version. See [saved edits and A/B](agent-edits.md) and [music and hit alignment](agent-music.md).
+
+## Trim an active sequence
+
+Use `trim` in an editable preview. Check `state.edit.can_trim` first. In A/B, use `edit_active` to continue with one version. If Compare has a pending adjustment, apply, save or reset it first.
+
+Use the same shot fields as `sequence`. Specify at least one edge per shot in absolute source milliseconds. An omitted edge keeps the **current retained bound**. You can extend a shot up to its original clip boundaries. The request can list a subset of shots in any order. The viewer preserves the existing shot order.
+
+The viewer validates the batch before changing any shot. An empty list, unknown or repeated segment ID, missing edges, empty or reversed range, or an edge outside the original clip rejects the entire request.
+
+First read `data.timeline_id` from `timeline` or the response to `sequence`. Replace `CURRENT_ID` in both commands below with that value. Use IDs and times from the active sequence.
+
+```jsonl
+{"op":"trim","if_timeline":"CURRENT_ID","dry_run":true,"shots":[{"segment_id":"close","end_ms":4000},{"segment_id":"arrival","start_ms":1400}]}
+{"op":"trim","if_timeline":"CURRENT_ID","shots":[{"segment_id":"close","end_ms":4000},{"segment_id":"arrival","start_ms":1400}]}
+{"op":"wait"}
+```
+
+Inspect the first response before sending the second command. A dry run leaves the timeline, history and revision unchanged. Its `data.timeline_id` describes the proposed result. For the write, use the original ID from `data.prior_timeline_id`.
+
+| Trim response field in `data` | Meaning |
+| --- | --- |
+| `timeline_id`, `duration_ms`, `shots` | Proposed or applied timeline, in the same format as `timeline`. |
+| `prior_timeline_id`, `prior_duration_ms` | Timeline ID and total length before this batch. |
+| `changes` | Each change has `segment_id`, one-based `shot`, and `before` and `after` objects containing `start_ms` and `end_ms`. |
+| `applied` | Whether the viewer applied the changes. A dry run returns `false`. |
+
+An applied batch counts as one undo or redo step. Later shots shift to close gaps. In single view, if the current source frame remains in the shot, the viewer keeps it selected at its new tape time. Save explicitly with `{"op":"edit","action":"save"}` to create a version.
 
 ## Synchronization
 
 A successful command returns `ok`, `data` and `state`. A rejection returns `ok: false` and `error`. Transport errors can omit state. The interface distinguishes accepting a command from finishing its work.
 
+- `timeline` and `sequence` return `data.timeline_id`. Treat it as an opaque SHA-256 fingerprint of the ordered shots, their source identities, original source bounds and retained intervals. Playback, notes and the saved version number leave it unchanged.
+- Add an optional top-level `if_timeline` to any write or a `trim` dry run to require a matching timeline ID. A stale ID rejects the command before it changes the viewer. Read `timeline` again and review the changed shots before retrying. The check covers the shot list and timing only.
 - `state.revision` counts accepted agent writes in this window. `state.rendered_revision` records the latest such revision handled by the GPUI view after its required work finished. Neither number is a saved edit version. Reviewer actions change state directly. Query `state`, `timeline` and `notes.list` when coordinating with a person.
 - `{"op":"wait"}` waits for loading, seeks, comparison frames and pending writes. While the window is visible, it also waits for the updated view. A hidden window or sleeping display can suspend drawing. In that case, editing continues and the next draw uses the latest state.
 - `{"op":"wait","rendered":true}` requires a view update even if obscured. `rendered:false` waits only for the model. A wait times out after three seconds. Retry the read if necessary. Check state before repeating a write, especially a save.
@@ -108,7 +141,7 @@ Each line is one command. The viewer accepts the same operations from the CLI an
 - **Transport** supports `play`, `pause`, `mute`, `step_back`, `step_forward`, `previous`, `next`, `forward` and `reverse`. Repeating a shuttle direction increases speed. Master mute applies to source and music.
 - **Marks** supports `in`, `out`, `set`, `clear`, `marker`, `previous`, `next`, `play` and `loop`. The out mark includes the displayed frame. Use **reference** for the resulting interval and selected marker.
 - **View** accepts `source_tape`, `filmstrips`, `media_pool`, `inspector`, `skim` and `cinema` in source review. The `waveforms` switch, `waveform_scale` setting (`normal`, `double`, `quadruple`) and `zoom` action (`in`, `out`, `clip`, `fit`, `center`) also work in previews. Panel preferences are subject to the available window width.
-- **Cut** accepts `compare`, `select`, `step`, `reset`, `single`, `original`, `play`, `previous`, `next` and `pair`. Compare defaults to the nearest cut. Select and step take `side` set to `outgoing` or `incoming`. Step requires a boolean `forward`. Use `state.cut` for the active pane and both frame intervals. Pair plays corresponding cuts across A/B versions.
+- **Cut** accepts `compare`, `select`, `step`, `apply`, `reset`, `single`, `original`, `play`, `previous`, `next` and `pair`. Compare defaults to the nearest cut. Select and step take `side` set to `outgoing` or `incoming`. Step requires a boolean `forward`. Use `state.cut` for the active pane and both frame intervals. Pair plays corresponding cuts across A/B versions.
 
 ## Review notes
 

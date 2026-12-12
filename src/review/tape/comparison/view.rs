@@ -3,6 +3,16 @@ use map::CUT_HANDLE_MS;
 use trial::Phase;
 
 impl Review {
+  fn baseline_labels(&self) -> (&'static str, &'static str) {
+    if self.tape.order_changed() {
+      ("Current    A", "A   Current")
+    } else if self.preview.as_ref().is_some_and(|p| p.version.is_some()) {
+      ("Saved    A", "A   Saved")
+    } else {
+      ("Original    A", "A   Original")
+    }
+  }
+
   pub(in crate::review::tape) fn version_controls(&self, cx: &Context<Self>) -> Div {
     let selected = self
       .comparison
@@ -10,13 +20,10 @@ impl Review {
       .as_ref()
       .and_then(|pair| pair.trial.as_ref())
       .map_or(Version::Adjusted, |trial| trial.version);
-    let saved = self
-      .preview
-      .as_ref()
-      .is_some_and(|preview| preview.version.is_some());
     let play = |id: &'static str, label: &'static str, tip: &'static str, version| {
       button(id, label, selected == version)
         .h(px(25.))
+        .px(px(6.))
         .flex_none()
         .when(selected != version, |item| item.bg(rgb(BORDER)))
         .tooltip(hint(tip))
@@ -37,8 +44,8 @@ impl Review {
       .gap_1()
       .child(play(
         "cut-original",
-        if saved { "Saved    A" } else { "Original    A" },
-        "Play the current version without the proposed changes    A",
+        self.baseline_labels().0,
+        "Play the cut as it stands on the timeline    A",
         Version::Original,
       ))
       .child(play(
@@ -71,6 +78,7 @@ impl Review {
 
   pub(in crate::review) fn comparison_view(&self, cx: &Context<Self>) -> Option<Div> {
     let pair = self.comparison.pair.as_ref()?;
+    let apply = self.can_apply_cut();
     let reset = pair
       .panes
       .iter()
@@ -84,20 +92,42 @@ impl Review {
         .bg(rgb(PANEL))
         .child(
           section_header("Compare")
-            .gap_2()
+            .gap_1()
+            .px_2()
             .child(
               timecode(format!("{:02} → {:02}", pair.incoming, pair.incoming + 1))
                 .text_color(rgb(ACCENT)),
             )
             .children(self.cut_control(cx))
             .child(
-              button("reset-comparison", "Reset    R", false)
+              button("reset-comparison", "Reset", false)
                 .h(px(24.))
+                .px(px(6.))
+                .flex_none()
                 .bg(rgb(BORDER))
-                .tooltip(hint("Return both views to the cut    R"))
+                .tooltip(hint("Reset both frames to the current cut    R"))
                 .when_else(
                   reset,
                   |item| item.on_click(cx.listener(|view, _, _, cx| view.reset_comparison(cx))),
+                  |item| item.opacity(0.4).cursor_default(),
+                ),
+            )
+            .child(
+              button("apply-cut", "Apply cut  ↵", apply)
+                .h(px(24.))
+                .px(px(6.))
+                .flex_none()
+                .tooltip(hint(
+                  "Apply both trims to the timeline without saving a version    Enter",
+                ))
+                .when_else(
+                  apply,
+                  |item| {
+                    item.on_click(cx.listener(|view, _, window, cx| {
+                      view.focus_player(window, cx);
+                      view.apply_comparison(cx);
+                    }))
+                  },
                   |item| item.opacity(0.4).cursor_default(),
                 ),
             )
@@ -112,7 +142,8 @@ impl Review {
                 pair.feedback.visible(),
               )
               .h(px(24.))
-              .w(px(80.))
+              .w(px(66.))
+              .px_1()
               .flex_none()
               .tooltip(hint("Copy both retained source intervals as JSON    ⌘C"))
               .when_else(
@@ -194,12 +225,7 @@ impl Review {
       .child(
         section_header(match (pair.adjusted(), trial.version) {
           (false, _) => "Cut preview",
-          (true, Version::Original)
-            if self.preview.as_ref().is_some_and(|p| p.version.is_some()) =>
-          {
-            "A   Saved"
-          }
-          (true, Version::Original) => "A   Original",
+          (true, Version::Original) => self.baseline_labels().1,
           (true, Version::Adjusted) => "B   Adjusted",
         })
         .child(

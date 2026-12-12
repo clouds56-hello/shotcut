@@ -1,6 +1,6 @@
 # Saved edits and A/B comparison
 
-Send one JSON object per request with `"op": "edit"`. Version numbers come from `list` and can have gaps. Every action except `export` returns the edit state. Unknown fields are rejected.
+Send one JSON object per request with `"op": "edit"`. Version numbers come from `list` and can have gaps. Every action except `export` returns the edit state. Writes accept an optional [`if_timeline` check](agent.md#synchronization). Unknown fields are rejected.
 
 ## Start a sequence
 
@@ -28,6 +28,10 @@ An example response after comparison finishes follows.
   "error": null,
   "order_changed": false,
   "cut_adjusted": false,
+  "can_apply_cut": false,
+  "can_trim": false,
+  "can_undo": false,
+  "can_redo": false,
   "can_export": true,
   "can_save": false
 }
@@ -47,6 +51,18 @@ An example response after comparison finishes follows.
 - Switching preserves paused playback. During playback it follows the viewer's current transport speed.
 
 Comparison is read-only. Send `{"op":"edit","action":"edit_active"}` to continue editing the active side at its current position.
+
+## Change a draft
+
+Read `state.edit` after `wait` to see which actions are available.
+
+| Field | Action |
+| --- | --- |
+| `can_trim` | Send a [batch of source trims](agent.md#trim-an-active-sequence) with `{"op":"trim","shots":[{"segment_id":"arrival","end_ms":2500}]}`. |
+| `can_apply_cut` | Send `{"op":"cut","action":"apply"}` or press Enter in Compare to keep the adjusted frames in the draft. |
+| `can_undo`, `can_redo` | Send `{"op":"undo"}` or `{"op":"redo"}` to revisit a sequence change. |
+
+Each trim batch or applied cut takes one history step. Applying a cut keeps Compare open with the adjusted edges as the new starting point. These operations leave saved versions untouched. Saving while a proposal is active adopts it as one undoable change and writes the resulting sequence to a new version. Undo after saving changes the open draft only.
 
 ## Save, export or leave
 

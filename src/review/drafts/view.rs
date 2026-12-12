@@ -33,7 +33,7 @@ impl Review {
           .h(px(21.))
           .px(px(6.))
           .tooltip(hint(if self.comparison.adjusted() {
-            "Save or reset the proposed cut before playing the whole edit"
+            "Apply or reset the cut before playing the whole edit"
           } else {
             "Play the sequence from the beginning    Shift-P"
           }))
@@ -57,7 +57,7 @@ impl Review {
           .h(px(21.))
           .px(px(6.))
           .tooltip(hint(
-            "Save the sequence, proposed cut and music as a new local version    ⌘S",
+            "Save shot order, trims, the proposed cut and music as a new local version    ⌘S",
           ))
           .when_else(
             save,

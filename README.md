@@ -6,6 +6,8 @@ Clip Review lets an editing agent assemble a rough cut while a reviewer watches 
 
 The [local JSON API](docs/agent.md) accepts complete shot lists, transport and cut commands, review notes, music settings and version operations. Commands change the running viewer directly. The agent can read the same playhead, decisions and annotations as the reviewer. Start with the [Bun example](examples/rough-cut.ts) to assemble a draft from three picks. See [saved edits](docs/agent-edits.md) and [music](docs/agent-music.md) for detailed commands.
 
+An agent can [preview a batch of trims](docs/agent.md#trim-an-active-sequence) with `dry_run`, then apply the batch as one undoable change. Passing the current `timeline_id` as `if_timeline` protects a write if someone has changed the shot order or timing in the meantime.
+
 ## Run locally
 
 Install Rust and Xcode with the Metal toolchain. Start the app with Cargo.
@@ -67,6 +69,7 @@ Waveforms are read locally on demand, starting with the current clip. A bounded 
 | C | Play or replay the nearest cut in the picks preview |
 | Q | Compare the two frames at a cut or return to single view |
 | Tab | Switch the active side in Compare |
+| Enter | In Compare, apply the adjusted cut to the draft without saving a version |
 | R | Reset both comparison frames to the cut |
 | Shift-Left / Shift-Right | Preview the previous or next cut in the picks preview |
 | S | Toggle skimming in the Media Pool |
@@ -104,7 +107,7 @@ Choose **Loop** to repeat the marked action. Space pauses the loop and returns t
 
 Press N while reviewing a source, picks or a saved edit. In Compare, Tab selects the outgoing or incoming frame. In A/B, the note belongs to the active version. Enter saves the single line after text composition finishes. Click a gold dot, a timecode or a note to return to its frame. Resolve moves the note to **Done**. Reopen brings it back.
 
-Notes follow the original source frame through a reorder. The panel shows source time during review and current timeline time in previews. **All versions** includes notes from other versions, picks and source review for frames still visible. Removing or trimming away a frame hides its notes and keeps their files. An asterisk marks a note made on a draft. Save an extended cut before annotating a newly included frame. Save or reset a proposed cut before jumping or copying.
+Notes follow the original source frame through a reorder. The panel shows source time during review and current timeline time in previews. **All versions** includes notes from other versions, picks and source review for frames still visible. Removing or trimming away a frame hides its notes and keeps their files. An asterisk marks a note made on a draft. Apply or save an extended cut before annotating a newly included frame. Apply, save or reset a proposed cut before jumping or copying.
 
 **Copy** in Notes shares the open notes in the current filter as JSON. Each entry includes the text, source frame, current placement and original context. Check the text and file names before sharing. Each note lives in its own local file under `.clip-review/notes/`. A conflicting edit from another window requires a refresh. Saving a note leaves clip files, review flags and saved versions unchanged.
 
@@ -122,7 +125,9 @@ To check a transition, choose **Play cut** or press C. Playback starts up to one
 
 In the picks preview, press Q for **Compare**. The outgoing pane shows the last displayed frame of the first clip. The incoming pane shows the first frame of the second clip. Each timecode interval is clipped to the playable part of that sample. Click a pane or press Tab to select a side, then use Left and Right to step through the shot. R restores both edge frames. Click the tape to compare its nearest join, or use Shift-Left and Shift-Right to move between cuts. Press Q again to pause the single viewer on the incoming frame.
 
-In **Compare**, press C or Space to play the proposed cut. Playback includes the selected outgoing frame through its end and starts the incoming shot at the beginning of its selected frame. Both shots are prepared before playback begins. Each side plays for up to one second, bounded by the clip. The red tick marks the join. Playback returns to the same two frames automatically. Press Space to return early. Save any trims you want to keep before leaving the comparison or switching cuts.
+In **Compare**, press C or Space to play the proposed cut. Playback includes the selected outgoing frame through its end and starts the incoming shot at the beginning of its selected frame. Both shots are prepared before playback begins. Each side plays for up to one second, bounded by the clip. The red tick marks the join. Playback returns to the same two frames automatically. Press Space to return early.
+
+Press Enter to keep the adjusted cut in the draft. Compare stays open and both frames become the starting point for further adjustments. You can apply several cuts this way before saving a version. Command-Z undoes the last applied cut in one step. Command-S also accepts a pending adjustment as one undoable change when saving.
 
 The waveforms beneath the two stills meet at the proposed cut. Each pane spans one second. Shorter shots leave space at the outside edges. Shading beside the red line marks the time covered by each still. Click either waveform to select that side. During playback, a white line tracks the playhead across the two source intervals and a red line marks the join.
 
@@ -140,17 +145,17 @@ Each flagged clip has a separate JSON record in `.clip-review/decisions/` under 
 
 In a picks preview or a saved edit, drag the name strip under a shot. The gold line marks the insertion point. Drop on the first half of a shot to insert before it or the second half to insert after it. Hold near either edge to scroll a zoomed tape. Escape or releasing outside the tape cancels the move. Drag the images or waveforms to scrub.
 
-Click a name strip to select a shot, then use Option-Left or Option-Right to move it one place. In **Compare**, Tab selects the side to move. Save or reset any proposed trim first. Moving a shot pauses playback and opens the moved shot in the single viewer. Its trim and source audio travel with it. The music stays at the same timeline offset.
+Click a name strip to select a shot, then use Option-Left or Option-Right to move it one place. In **Compare**, Tab selects the side to move. Apply, save or reset any proposed trim first. Moving a shot pauses playback and opens the moved shot in the single viewer. Its trim and source audio travel with it. The music stays at the same timeline offset.
 
 Choose **Remove** or press Delete to take the selected shot out of the sequence. Later shots slide left to close the gap. The highlighted shot becomes the next shot, or the previous one if you removed the last shot. At least one shot must stay on the tape. The original file, clip record and Pick flag stay intact. If the shortened edit no longer overlaps the music, **Outside edit** appears next to the music controls. Reset its start or undo the removal to hear it again.
 
-An asterisk beside the sequence title marks unsaved shot changes. Command-Z and Shift-Command-Z undo and redo moves and removals until you leave the preview, including across saves. They preserve each shot's latest saved trim. Press Command-S to keep the sequence in a new version. If you leave with unsaved shot changes, choose **Keep editing**, **Discard & return** or **Save & return**.
+An asterisk beside the sequence title marks unsaved shot changes. Command-Z and Shift-Command-Z undo and redo moves, removals and trims until you leave the preview, including across saves. Undo changes the open draft and keeps saved versions intact. Press Command-S to keep the sequence in a new version. If you leave with unsaved shot changes, choose **Keep editing**, **Discard & return** or **Save & return**.
 
 ### Save and reopen a rough cut
 
 1. Press P to preview your picks. Press Q to inspect a join and adjust its frames. Choose **Save version** or press Command-S. You can also save from the single viewer.
 2. The preview becomes **Edit v1** on the first save. Each save creates another version. The retained intervals, shot order and music travel together. The source clips and pick flags stay unchanged.
-3. Save each join before moving to the next. You can shorten a saved shot or extend it back to the original clip boundary. A plays the saved join, B plays the proposed one and R resets the proposal. **Play all** or Shift-P plays from the beginning. A saved edit stays open at the end.
+3. Apply or save each adjusted join you want to keep before moving to the next. You can shorten a saved shot or extend it back to the original clip boundary. A plays the current cut, B plays the proposed one and R resets the proposal. **Play all** or Shift-P plays from the beginning. A saved edit stays open at the end.
 4. Press Escape to return to review. In **Saved edits** at the bottom of the Media Pool, use the arrows to select a version. **Open edit** or Shift-P opens it paused at the saved playhead or pair of frames. The latest version is selected on launch. Saving an older version creates a new branch of the edit history.
 
 The viewer keeps each version in its own numbered JSON file under `.clip-review/edits/` in the clip folder. Saving works without `--resume`. Pick changes do not affect an existing edit. If a referenced clip is missing or its source identity or original interval has changed, the viewer reports the problem before loading the sequence. Restore the original clip and refresh to try again.

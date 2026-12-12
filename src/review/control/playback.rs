@@ -13,7 +13,8 @@ pub(super) const TRANSPORT: &[&str] = &[
   "reverse",
 ];
 pub(super) const CUTS: &[&str] = &[
-  "compare", "single", "select", "step", "reset", "original", "play", "previous", "next", "pair",
+  "compare", "single", "select", "step", "apply", "reset", "original", "play", "previous", "next",
+  "pair",
 ];
 
 #[derive(Deserialize)]
@@ -45,6 +46,7 @@ pub(super) enum Cut {
   Single {},
   Select { side: tape::Side },
   Step { side: tape::Side, forward: bool },
+  Apply {},
   Reset {},
   Original {},
   Play {},
@@ -64,7 +66,7 @@ impl Review {
 
   fn keep_cut(&self) -> Result<(), String> {
     if self.comparison.adjusted() {
-      return Err("Save or reset the proposed cut first.".into());
+      return Err("Apply, save or reset the proposed cut first.".into());
     }
     Ok(())
   }
@@ -192,6 +194,7 @@ impl Review {
         self.keep_cut()?;
         self.toggle_comparison(window, cx);
       }
+      Cut::Apply {} => self.apply_cut(cx)?,
       Cut::Reset {} => self.reset_comparison(cx),
       Cut::Select { side } => self.choose_pane(side, cx),
       Cut::Step { side, forward } => {

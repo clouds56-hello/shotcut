@@ -2,6 +2,7 @@
 //! player. Socket workers never touch GPUI or the native decoders.
 mod playback;
 mod review;
+mod timeline;
 
 use super::*;
 use crate::agent::Server;
@@ -39,6 +40,7 @@ const OPS: &[&str] = &[
   "view",
   "marks",
   "sequence",
+  "trim",
   "move",
   "remove",
   "undo",
@@ -58,6 +60,7 @@ fn read_only(command: &Value) -> bool {
       "state" | "wait" | "capabilities" | "clips" | "timeline" | "reference" | "picks"
       | "cut_reference",
     ) => true,
+    Some("trim") => command["dry_run"] == true,
     Some("edit" | "notes") => matches!(action, Some("list" | "export")),
     Some("music") => matches!(action, None | Some("state" | "hits" | "tracks")),
     _ => false,
@@ -91,6 +94,11 @@ enum Command {
   Marks(review::Marks),
   Sequence {
     shots: Vec<drafts::ShotInput>,
+  },
+  Trim {
+    shots: Vec<drafts::ShotInput>,
+    #[serde(default)]
+    dry_run: bool,
   },
   Move {
     segment_id: String,
@@ -222,11 +230,18 @@ impl Review {
 
   fn execute(
     &mut self,
-    command: Value,
+    mut command: Value,
     write: bool,
     window: &mut Window,
     cx: &mut Context<Self>,
   ) -> Result<Value, String> {
+    if (write || command["op"] == "trim")
+      && let Some(expected) = command
+        .as_object_mut()
+        .and_then(|fields| fields.remove("if_timeline"))
+    {
+      self.check_timeline(&expected)?;
+    }
     if write {
       if self.loading
         || self.scrub.is_some()
@@ -313,6 +328,7 @@ impl Review {
         self.seek_tape(0, 0., cx);
         return Ok(self.agent_timeline());
       }
+      Command::Trim { shots, dry_run } => return self.agent_trim(shots, dry_run, cx),
       Command::Move {
         segment_id,
         to_shot,
@@ -358,22 +374,5 @@ impl Review {
       .iter()
       .position(|&index| self.library.clips[index].segment_id == id)
       .ok_or_else(|| "Segment is absent from the active tape.".into())
-  }
-
-  fn agent_timeline(&self) -> Value {
-    let mut start = 0;
-    let shots: Vec<_> = self
-      .tape_shots()
-      .enumerate()
-      .map(|(row, (index, range))| {
-        let clip = &self.library.clips[index];
-        let end = u64::saturating_add(start, range.end - range.start);
-        let item = json!({"shot":row+1,"segment_id":clip.segment_id, "source_file":clip.source_file,
-        "start_ms":range.start,"end_ms":range.end,"timeline_start_ms":start,"timeline_end_ms":end});
-        start = end;
-        item
-      })
-      .collect();
-    json!({"shots":shots,"duration_ms":start})
   }
 }

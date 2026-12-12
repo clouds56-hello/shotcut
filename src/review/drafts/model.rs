@@ -1,4 +1,5 @@
 mod share;
+mod trim;
 
 use crate::{library::Clip, review::music::MusicSettings};
 use serde::{Deserialize, Serialize};
@@ -191,7 +192,7 @@ mod tests {
   use super::*;
   use serde_json::json;
 
-  fn source(id: &str) -> Clip {
+  pub(super) fn source(id: &str) -> Clip {
     serde_json::from_value(json!({
       "schema_version": 1, "segment_id": id, "source_collection": "test",
       "source_file": "test.mp4", "start_ms": 500, "end_ms": 1800,
