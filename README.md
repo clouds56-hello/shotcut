@@ -4,7 +4,7 @@ Clip Review lets an editing agent assemble a rough cut while a reviewer watches 
 
 ## Control the viewer from code
 
-The [local JSON API](docs/agent.md) accepts complete shot lists, transport and cut commands, review notes, music settings and version operations. Commands change the running viewer directly. The agent can read the same playhead, decisions and annotations as the reviewer. Start with the [Bun example](examples/rough-cut.ts) to assemble a draft from three picks. See [saved edits](docs/agent-edits.md) and [music](docs/agent-music.md) for detailed commands.
+The [local JSON API](docs/agent.md) accepts complete shot lists, transport and cut commands, review notes, music settings and version operations. Commands change the running viewer directly. The agent can read the same playhead, decisions and annotations as the reviewer. Start with the [Bun example](examples/rough-cut.ts) to assemble a draft from three picks. Use [watch](docs/agent.md#watch-the-open-viewer) to follow changes in the open window, including feedback from the reviewer. See [saved edits](docs/agent-edits.md) and [music](docs/agent-music.md) for detailed commands.
 
 An agent can [preview a batch of trims](docs/agent.md#trim-an-active-sequence) with `dry_run`, then apply the batch as one undoable change. Passing the current `timeline_id` as `if_timeline` protects a write if someone has changed the shot order or timing in the meantime.
 

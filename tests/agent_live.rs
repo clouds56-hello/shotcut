@@ -104,10 +104,10 @@ impl Viewer {
     viewer
   }
 
-  fn request(&self, command: &Value) -> Value {
+  fn request(socket: &Path, command: &Value) -> Value {
     let output = Command::new(APP)
       .args(["agent", "--socket"])
-      .arg(&self.socket)
+      .arg(socket)
       .arg(command.to_string())
       .output()
       .unwrap();
@@ -122,7 +122,7 @@ impl Viewer {
   }
 
   fn call(&self, command: Value) -> Value {
-    let reply = self.request(&command);
+    let reply = Self::request(&self.socket, &command);
     assert_eq!(reply["ok"], true, "{command}: {reply}");
     reply
   }
@@ -131,11 +131,36 @@ impl Viewer {
     self.call(json!({"op":"timeline"}))["data"].take()
   }
 
+  fn watch_cursor(&self) -> Value {
+    let reply = self.call(json!({"op":"watch"}));
+    assert_eq!(reply["state"]["revision"], self.state["revision"]);
+    let cursor = &reply["data"]["cursor"];
+    let changed = reply["data"]["changed"].as_array().unwrap();
+    let domains = [
+      "timeline",
+      "notes",
+      "edit",
+      "cut",
+      "decisions",
+      "view",
+      "playback",
+      "music",
+    ];
+    assert_eq!(cursor.as_object().unwrap().len(), domains.len());
+    assert_eq!(changed.len(), domains.len());
+    for domain in domains {
+      assert!(!cursor[domain].is_null(), "{reply}");
+      assert!(changed.contains(&json!(domain)), "{reply}");
+    }
+    assert_eq!(cursor["timeline"], self.timeline()["timeline_id"]);
+    cursor.clone()
+  }
+
   fn wait_for(&mut self, revision: u64) {
     // The viewer bounds each wait. Only retry this read, never the mutation.
     let deadline = Instant::now() + Duration::from_secs(12);
     loop {
-      let reply = self.request(&json!({"op":"wait"}));
+      let reply = Self::request(&self.socket, &json!({"op":"wait"}));
       if reply["ok"] == false && reply["state"]["settled"] == false && Instant::now() < deadline {
         continue;
       }
@@ -165,7 +190,7 @@ impl Viewer {
   }
 
   fn reject(&self, command: Value) {
-    let reply = self.request(&command);
+    let reply = Self::request(&self.socket, &command);
     assert_eq!(reply["ok"], false, "{command}: {reply}");
     assert!(reply["error"].is_string());
     assert_eq!(reply["state"]["revision"], self.state["revision"]);
@@ -268,6 +293,52 @@ fn save_and_reopen_sequence(viewer: &mut Viewer) {
   assert_eq!(viewer.call(export)["data"], saved["data"]);
 }
 
+fn watch_note_update(viewer: &mut Viewer, update: Value) -> Value {
+  let cursor = viewer.watch_cursor();
+  for timeout_ms in [0, 75] {
+    let start = Instant::now();
+    let reply = viewer.call(json!({"op":"watch","since":cursor,"timeout_ms":timeout_ms}));
+    assert!(start.elapsed() >= Duration::from_millis(timeout_ms));
+    assert_eq!(reply["state"]["revision"], viewer.state["revision"]);
+    assert_eq!(reply["data"]["changed"], json!([]));
+    assert_eq!(reply["data"]["cursor"], cursor);
+  }
+  viewer.reject(json!({"op":"watch","since":cursor,"timeout_ms":2501}));
+  viewer.reject(json!({"op":"watch","since":cursor,"extra":true}));
+  viewer.reject(json!({"op":"watch","since":"invalid"}));
+  viewer.reject(json!({"op":"watch","since":{}}));
+  let mut invalid = cursor.clone();
+  invalid["extra"] = json!(true);
+  viewer.reject(json!({"op":"watch","since":invalid}));
+  let mut invalid = cursor.clone();
+  invalid["timeline"] = json!(42);
+  viewer.reject(json!({"op":"watch","since":invalid}));
+
+  // Leave one client waiting while a second edits the same note in place.
+  let socket = viewer.socket.clone();
+  let watch = json!({"op":"watch","since":cursor});
+  let watcher = thread::spawn(move || Viewer::request(&socket, &watch));
+  thread::sleep(Duration::from_millis(75));
+  assert!(!watcher.is_finished());
+  let count = viewer.state["notes"]["open_count"].clone();
+  let revised = viewer.change(update);
+  let reply = watcher.join().unwrap();
+  assert_eq!(reply["ok"], true, "{reply}");
+  assert_eq!(viewer.state["notes"]["open_count"], count);
+  // The first watch can wake as the write starts. The change must still
+  // be visible when the write finishes and both note counts are unchanged.
+  let settled = viewer.call(json!({"op":"watch","since":cursor,"timeout_ms":0}));
+  for response in [reply, settled] {
+    assert_eq!(response["state"]["revision"], viewer.state["revision"]);
+    let changed = response["data"]["changed"].as_array().unwrap();
+    assert!(changed.contains(&json!("notes")), "{response}");
+    assert!(!changed.contains(&json!("timeline")), "{response}");
+    assert_ne!(response["data"]["cursor"]["notes"], cursor["notes"]);
+    assert_eq!(response["data"]["cursor"]["timeline"], cursor["timeline"]);
+  }
+  revised
+}
+
 fn revisit_and_resolve_note(viewer: &mut Viewer) {
   viewer.change(json!({"op":"seek","tape_ms":200}));
   let note = viewer.change(json!({"op":"notes","action":"add","text":"Hold this frame"}));
@@ -289,8 +360,11 @@ fn revisit_and_resolve_note(viewer: &mut Viewer) {
 
   let id = note["id"].as_str().unwrap();
   let original = &note["note_revision"];
-  let revised = viewer.change(json!({"op":"notes","action":"update","id":id,
-    "text":"Hold two frames","if_note":original}));
+  let revised = watch_note_update(
+    viewer,
+    json!({"op":"notes","action":"update","id":id,
+    "text":"Hold two frames","if_note":original}),
+  );
   assert_ne!(revised["note_revision"], *original);
   viewer.reject(json!({"op":"notes","action":"update","id":id,"text":"Stale","if_note":original}));
   viewer
@@ -349,9 +423,19 @@ fn trim_batch_and_undo(viewer: &mut Viewer) {
   assert_eq!(proposed["shots"][1]["start_ms"], 200);
 
   batch["dry_run"] = json!(false);
+  let cursor = viewer.watch_cursor();
   let applied = viewer.change(batch);
   assert_eq!(applied["changes"], proposed["changes"]);
   let trimmed = viewer.timeline();
+  let watch = viewer.call(json!({"op":"watch","since":cursor,"timeout_ms":0}));
+  assert_eq!(watch["state"]["revision"], viewer.state["revision"]);
+  assert!(
+    watch["data"]["changed"]
+      .as_array()
+      .unwrap()
+      .contains(&json!("timeline"))
+  );
+  assert_eq!(watch["data"]["cursor"]["timeline"], trimmed["timeline_id"]);
   assert_eq!(applied["timeline_id"], trimmed["timeline_id"]);
   assert_eq!(trimmed["timeline_id"], proposed["timeline_id"]);
   assert_eq!(trimmed["shots"], proposed["shots"]);

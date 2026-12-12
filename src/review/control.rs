@@ -4,6 +4,7 @@ mod fingerprint;
 mod playback;
 mod review;
 mod timeline;
+mod watch;
 
 use super::*;
 use crate::agent::Server;
@@ -15,6 +16,7 @@ use std::time::Instant;
 #[derive(Default)]
 pub(super) struct Connection {
   worker: Option<Task<()>>,
+  watching: bool,
   revision: u64,
   rendered: u64,
 }
@@ -31,6 +33,7 @@ const OPS: &[&str] = &[
   "capabilities",
   "state",
   "wait",
+  "watch",
   "clips",
   "timeline",
   "reference",
@@ -134,6 +137,18 @@ impl Review {
         let Some(mut request) = server.try_recv() else {
           continue;
         };
+        // A waiting observer must leave the command queue free for edits.
+        if request.command["op"] == "watch" {
+          let result = cx.update(|window, cx| {
+            view.update(cx, |view, cx| {
+              view.start_watch(&folder, request, window, cx)
+            })
+          });
+          if !matches!(result, Ok(Ok(()))) {
+            break;
+          }
+          continue;
+        }
         let command = request.command.take();
         let deadline = Instant::now() + Duration::from_secs(3);
         if command["op"] == "wait" {
@@ -282,6 +297,7 @@ impl Review {
     match request {
       Command::Capabilities {} => {
         return Ok(json!({
+          "watch_topics":watch::TOPICS, "max_watch_ms":watch::MAX_WAIT_MS,
           "schema_version":1,"operations":OPS, "time_unit":"ms", "shot_base":1,
           "edit_actions":["list","picks","open","compare","cancel_compare","switch","edit_active","save","export","keep_editing","return","discard"],
           "notes_actions":["list","add","update","resolve","jump","panel","export"],

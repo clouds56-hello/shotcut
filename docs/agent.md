@@ -1,6 +1,6 @@
 # Local editing API
 
-The running viewer owns playback and the active timeline. An agent can build a draft, inspect its cut frames, adjust the music and save versions without sending keyboard events. A reviewer can play the draft or leave a frame note in that same window. The next state or notes query observes those changes.
+The running viewer owns playback and the active timeline. An agent can build a draft, inspect its cut frames, adjust the music and save versions without sending keyboard events. A reviewer can play the draft or leave a frame note in that same window. Use [watch](#watch-the-open-viewer) to follow changes from either side.
 
 ## Open a private connection
 
@@ -50,7 +50,7 @@ JSON
 
 The viewer checks the complete list before switching to a paused preview. Every shot needs a distinct segment ID. Times are integer milliseconds in the original file. The start is inclusive and the end is exclusive. An omitted edge uses the clip boundary. A missing ID, repeated ID, reversed range or out-of-bounds trim rejects the whole list. Playback or decoding failures can still occur if media is offline. Check the response state.
 
-Use one request at a time. These examples show individual payloads.
+Send dependent requests one at a time. These examples show individual payloads.
 
 ```jsonl
 {"op":"wait"}
@@ -108,11 +108,43 @@ A successful command returns `ok`, `data` and `state`. A rejection returns `ok: 
 
 - `timeline` and `sequence` return `data.timeline_id`. Treat it as an opaque SHA-256 fingerprint of the ordered shots, their source identities, original source bounds and retained intervals. Playback, notes and the saved version number leave it unchanged.
 - Add an optional top-level `if_timeline` to any write or a `trim` dry run to require a matching timeline ID. A stale ID rejects the command before it changes the viewer. Read `timeline` again and review the changed shots before retrying. The check covers the shot list and timing only.
-- `state.revision` counts accepted agent writes in this window. `state.rendered_revision` records the latest such revision handled by the GPUI view after its required work finished. Neither number is a saved edit version. Reviewer actions change state directly. Query `state`, `timeline` and `notes.list` when coordinating with a person.
+- `state.revision` counts accepted agent writes in this window. `state.rendered_revision` records the latest such revision handled by the GPUI view after its required work finished. Neither number is a saved edit version. Reviewer actions can change the timeline or notes while both counts stay the same.
 - `{"op":"wait"}` waits for loading, seeks, playback handoffs between shots, comparison frames and pending writes. While the window is visible, it also waits for the updated view. A hidden window or sleeping display can suspend drawing. In that case, editing continues and the next draw uses the latest state.
 - `{"op":"wait","rendered":true}` requires a view update even if obscured. `rendered:false` waits only for the model. A wait times out after three seconds. Retry the read if necessary. Check state before repeating a write, especially a save.
 - `settled` means background work for the model is complete. Check `media`, `load_failed`, `flag_error`, `edit.error`, `notes.error`, `music.failed` and each cut pane's `failed` value. Playback, thumbnail generation and screen presentation are independent of this barrier.
 - Source JSON changed by another process requires `{"op":"reload"}` in source review. The viewer tries to keep the current segment and time. Direct agent commands require no reload. Finish dragging or writing a note before handing control to the agent.
+
+## Watch the open viewer
+
+Use `wait` to check when work finishes. Use the read-only `watch` operation to learn what changed, including changes made in the GPUI window. One watch can wait per viewer. Other clients and the reviewer can continue editing while it waits.
+
+The [Bun watcher](../examples/watch.ts) prints one line per changed reply with the topic names and the two revision counts. It leaves note text, IDs and the cursor out of the output.
+
+```sh
+bun examples/watch.ts "$socket" 1
+bun examples/watch.ts "$socket"
+```
+
+The optional positive integer counts changed replies, including the initial snapshot. Use `1` for a quick check. Omit the number to watch until Ctrl-C.
+
+1. Send `{"op":"watch"}`. The reply includes `state`, a `data.cursor` object with one value per topic and a `data.changed` array listing all eight topic names.
+2. Pass the entire cursor back as `since`. For an immediate check, send the JavaScript object `{ op: "watch", since: cursor, timeout_ms: 0 }`. Omit `timeout_ms` to wait up to 1500 ms for a change. The maximum is 2500 ms.
+3. Keep the latest `data.cursor` for the next request. An empty `data.changed` array means no difference was observed. This is a successful reply and the example skips it.
+
+| Topic | What to check |
+| --- | --- |
+| `timeline` | Shot order and retained bounds. `data.cursor.timeline` equals `data.timeline_id` from `timeline` for the same snapshot. |
+| `notes` | Note contents, resolution and panel state. |
+| `edit` | Active sequence, saved versions and editing state. |
+| `cut` | Comparison panes and adjustments. |
+| `decisions` | Review flags across all clips. |
+| `view` | Filters, panels and timeline view. |
+| `playback` | Current shot, transport transitions, marks and paused playhead. Normal frame advance during playback is omitted. |
+| `music` | Track and mix settings. |
+
+The viewer compares snapshots roughly every 120 ms. Several changes can appear together, and a change reversed between samples can go unseen. There is no event replay. A reply can show work in progress. Use `wait` when you need a settled result, then read the relevant details again.
+
+Before a write, you can pass the reviewed timeline's `cursor.timeline` as `if_timeline`. For a note update or resolution, read `{"op":"notes","action":"list"}` and use the individual note's `note_revision` as `if_note`. The `notes` cursor covers the entire topic.
 
 ## Review and transport
 

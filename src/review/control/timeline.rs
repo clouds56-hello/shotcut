@@ -42,11 +42,15 @@ fn timeline(clips: &[Clip], shots: &[Shot]) -> Value {
 }
 
 impl Review {
+  pub(super) fn current_timeline_id(&self) -> String {
+    timeline_id(&self.library.clips, &self.tape_shots().collect::<Vec<_>>())
+  }
+
   pub(super) fn check_timeline(&self, expected: &Value) -> Result<(), String> {
     let expected = expected
       .as_str()
       .ok_or("if_timeline must be a timeline_id string.")?;
-    if expected != timeline_id(&self.library.clips, &self.tape_shots().collect::<Vec<_>>()) {
+    if expected != self.current_timeline_id() {
       return Err("The timeline has changed. Read timeline again before retrying.".into());
     }
     Ok(())

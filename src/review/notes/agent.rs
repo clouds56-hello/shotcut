@@ -74,6 +74,16 @@ impl Notes {
 }
 
 impl Review {
+  pub(in crate::review) fn notes_fingerprint(&self, state: &Value) -> String {
+    let notes: Vec<_> = self
+      .notes
+      .records
+      .iter()
+      .map(|record| &record.note)
+      .collect();
+    control::fingerprint(&(state, notes))
+  }
+
   pub(in crate::review) fn agent_notes_state(&self) -> Value {
     json!({
       "panel": self.notes.open,

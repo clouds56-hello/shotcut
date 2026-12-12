@@ -1,0 +1,217 @@
+//! One local long poll at a time. The other socket worker remains available
+//! for an edit, including the one that wakes the pending observer.
+use super::*;
+use crate::agent::Request;
+use std::{collections::BTreeMap, path::Path};
+
+pub(super) const TOPICS: &[&str] = &[
+  "timeline",
+  "notes",
+  "decisions",
+  "edit",
+  "cut",
+  "music",
+  "view",
+  "playback",
+];
+pub(super) const MAX_WAIT_MS: u64 = 2500;
+const SAMPLE: Duration = Duration::from_millis(120);
+
+type Cursor = BTreeMap<String, String>;
+
+#[derive(Deserialize)]
+#[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
+enum Query {
+  Watch {
+    since: Option<Cursor>,
+    timeout_ms: Option<u64>,
+  },
+}
+
+struct Watch {
+  since: Option<Cursor>,
+  deadline: Instant,
+}
+
+impl Watch {
+  fn parse(command: Value) -> Result<Self, &'static str> {
+    let Query::Watch { since, timeout_ms } = serde_json::from_value(command)
+      .map_err(|_| "Invalid watch request. Pass the full cursor from an earlier watch.")?;
+    if let Some(cursor) = &since
+      && (cursor.len() != TOPICS.len()
+        || TOPICS.iter().any(|&topic| {
+          !cursor
+            .get(topic)
+            .is_some_and(|token| token.len() == 64 && token.bytes().all(|b| b.is_ascii_hexdigit()))
+        }))
+    {
+      return Err("Pass the full cursor from an earlier watch.");
+    }
+    let timeout = timeout_ms.unwrap_or(1500);
+    if timeout > MAX_WAIT_MS {
+      return Err("Use a watch timeout of 0 to 2500 ms.");
+    }
+    Ok(Self {
+      since,
+      deadline: Instant::now() + Duration::from_millis(timeout),
+    })
+  }
+
+  fn reply(&self, cursor: Cursor, state: Value) -> Option<Value> {
+    let changed: Vec<_> = TOPICS
+      .iter()
+      .copied()
+      .filter(|&topic| self.since.as_ref().and_then(|old| old.get(topic)) != cursor.get(topic))
+      .collect();
+    if changed.is_empty() && Instant::now() < self.deadline {
+      return None;
+    }
+    Some(json!({"ok":true, "data":{"cursor":cursor, "changed":changed}, "state":state}))
+  }
+}
+
+impl Review {
+  fn watch_cursor(&self, state: &Value) -> Cursor {
+    let flags: Vec<_> = self
+      .library
+      .clips
+      .iter()
+      .enumerate()
+      .map(|(i, clip)| (&clip.segment_id, self.flags.get(i), self.flags.blocked(i)))
+      .collect();
+    let mut cursor = Cursor::new();
+    cursor.insert("timeline".into(), self.current_timeline_id());
+    cursor.insert("notes".into(), self.notes_fingerprint(&state["notes"]));
+    cursor.insert(
+      "decisions".into(),
+      fingerprint(&(flags, &state["flags_pending"], &state["flag_error"])),
+    );
+    for key in ["edit", "cut", "music", "view"] {
+      cursor.insert(key.into(), fingerprint(&state[key]));
+    }
+    cursor.insert("playback".into(), playback_token(state));
+    cursor
+  }
+
+  pub(super) fn start_watch(
+    &mut self,
+    folder: &Path,
+    mut request: Request,
+    window: &Window,
+    cx: &mut Context<Self>,
+  ) {
+    if self.clips_dir != folder {
+      request.respond(folder_changed());
+      return;
+    }
+    let state = self.agent_state(window, cx);
+    let watch = match Watch::parse(request.command.take()) {
+      Ok(watch) => watch,
+      Err(message) => {
+        request.respond(json!({"ok":false, "error":message, "state":state}));
+        return;
+      }
+    };
+    if let Some(reply) = watch.reply(self.watch_cursor(&state), state) {
+      request.respond(reply);
+      return;
+    }
+    if self.control.watching {
+      request.respond(
+        json!({"ok":false, "error":"Another watch is already waiting.",
+        "state":self.agent_state(window, cx)}),
+      );
+      return;
+    }
+    self.control.watching = true;
+    let folder = folder.to_owned();
+    cx.spawn_in(window, async move |view, cx| {
+      loop {
+        let delay = SAMPLE.min(watch.deadline.saturating_duration_since(Instant::now()));
+        cx.background_executor().timer(delay).await;
+        let result = cx.update(|window, cx| {
+          view.update(cx, |view, cx| {
+            let response = if view.clips_dir == folder {
+              let state = view.agent_state(window, cx);
+              watch.reply(view.watch_cursor(&state), state)
+            } else {
+              Some(folder_changed())
+            };
+            if response.is_some() {
+              view.control.watching = false;
+            }
+            response
+          })
+        });
+        match result {
+          Ok(Ok(None)) => continue,
+          Ok(Ok(Some(reply))) => request.respond(reply),
+          _ => {}
+        }
+        break;
+      }
+    })
+    .detach();
+  }
+}
+
+fn folder_changed() -> Value {
+  json!({"ok":false, "error":"The window switched clip folders."})
+}
+
+// Moving within a playing shot should not generate a reply per frame.
+// A paused seek or a handoff to a different shot is meaningful to a reviewer.
+fn playback_token(state: &Value) -> String {
+  let position = (state["playing"] != true).then_some((&state["source_ms"], &state["tape_ms"]));
+  fingerprint(&(
+    &state["segment_id"],
+    &state["shot"],
+    position,
+    &state["playing"],
+    &state["rate"],
+    &state["muted"],
+    &state["media"],
+    &state["seeking"],
+    &state["handoff_pending"],
+    &state["range"],
+    &state["marker"],
+    &state["loading"],
+    &state["load_failed"],
+    &state["window_visible"],
+  ))
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  #[test]
+  fn active_playback_tracks_shot_changes_and_paused_seeks() {
+    let mut state = json!({"playing":true, "shot":1, "source_ms":100});
+    let playing = playback_token(&state);
+    state["source_ms"] = json!(200);
+    assert_eq!(playback_token(&state), playing);
+    state["shot"] = json!(2);
+    assert_ne!(playback_token(&state), playing);
+    state["playing"] = json!(false);
+    let paused = playback_token(&state);
+    state["source_ms"] = json!(150);
+    assert_ne!(playback_token(&state), paused);
+  }
+
+  #[test]
+  fn quiet_poll_waits_until_deadline_and_reports_only_changed_topics() {
+    let mut cursor: Cursor = TOPICS
+      .iter()
+      .map(|key| (key.to_string(), "0".repeat(64)))
+      .collect();
+    let mut watch = Watch::parse(json!({"op":"watch","since":cursor})).unwrap();
+    assert!(watch.reply(cursor.clone(), Value::Null).is_none());
+    watch.deadline = Instant::now();
+    let quiet = watch.reply(cursor.clone(), Value::Null).unwrap();
+    assert_eq!(quiet["data"]["changed"], json!([]));
+    cursor.insert("notes".into(), "a".repeat(64));
+    let response = watch.reply(cursor, Value::Null).unwrap();
+    assert_eq!(response["data"]["changed"], json!(["notes"]));
+  }
+}
