@@ -1,3 +1,4 @@
+mod marks;
 mod timeline;
 mod transport;
 mod workspace;
@@ -86,6 +87,7 @@ pub struct Review {
   visible: Vec<usize>,
   selected: Option<usize>,
   point_index: Option<usize>,
+  marks: marks::Marks,
   usage: Usage,
   score: Option<u8>,
   search: Entity<SearchInput>,
@@ -146,6 +148,7 @@ impl Review {
       visible: Vec::new(),
       selected: None,
       point_index: None,
+      marks: marks::Marks::default(),
       usage: Usage::All,
       score: None,
       search,
@@ -370,6 +373,7 @@ impl Review {
   }
 
   fn load_media(&mut self, cx: &mut Context<Self>) {
+    self.marks = marks::Marks::default();
     self.status = None;
     self.media_generation += 1;
     let generation = self.media_generation;
@@ -518,14 +522,19 @@ impl Review {
 
   fn copy_reference(&mut self, cx: &mut Context<Self>) {
     let Some(clip) = self.current() else { return };
+    let selection = self.selection();
+    let interval = selection.clone().unwrap_or(clip.start_ms..clip.end_ms);
     let mut reference = format!(
       "{} {}–{} [clip: {}]",
       clip.source_file,
-      format_time(clip.start_ms),
-      format_time(clip.end_ms),
+      format_time(interval.start),
+      format_time(interval.end),
       clip.segment_id
     );
-    if let Some(point) = self.point(clip) {
+    if let Some(point) = self
+      .point(clip)
+      .filter(|point| interval.contains(&point.time_ms))
+    {
       reference.push_str(&format!(
         "\nAt {}: {}",
         format_time(point.time_ms),
@@ -533,7 +542,14 @@ impl Review {
       ));
     }
     cx.write_to_clipboard(ClipboardItem::new_string(reference));
-    self.status = Some("Reference copied.".into());
+    self.status = Some(
+      if selection.is_some() {
+        "Range copied."
+      } else {
+        "Reference copied."
+      }
+      .into(),
+    );
     cx.notify();
   }
 

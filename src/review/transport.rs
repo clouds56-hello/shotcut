@@ -1,3 +1,4 @@
+use super::marks::Mark;
 use super::*;
 use gpui::{Focusable, KeyDownEvent, PathBuilder, point};
 
@@ -30,10 +31,15 @@ impl Review {
       }
       return;
     }
-    if searching || key.modifiers.platform || key.modifiers.alt || key.modifiers.control {
+    if searching || key.modifiers.platform || key.modifiers.control {
       return;
     }
-    if key.modifiers.shift {
+    if key.modifiers.alt {
+      if key.key != "x" {
+        return;
+      }
+      self.clear_marks(cx);
+    } else if key.modifiers.shift {
       match key.key.as_str() {
         "up" => self.jump_marker(false, window, cx),
         "down" => self.jump_marker(true, window, cx),
@@ -50,6 +56,9 @@ impl Review {
         "l" if !event.is_held => self.transport(Transport::Forward, window, cx),
         "f" if !event.is_held => self.toggle_cinema(window, cx),
         "home" => self.set_point(None, window, cx),
+        "i" if !event.is_held => self.mark(Mark::In, window, cx),
+        "o" if !event.is_held => self.mark(Mark::Out, window, cx),
+        "/" if !event.is_held => self.preview_range(window, cx),
         _ => return,
       }
     }

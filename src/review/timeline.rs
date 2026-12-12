@@ -1,3 +1,4 @@
+use super::marks::Mark;
 use super::*;
 use gpui::{ObjectFit, img};
 use std::{cell::Cell, rc::Rc};
@@ -81,6 +82,7 @@ impl Review {
   ) -> Div {
     let span = self.span(clip);
     let elapsed = self.source_position(clip) - span.start;
+    let selection = self.selection();
     let compact = height < px(650.);
     let strip_height = if compact { 38. } else { 60. };
     let track_width = f32::from(width) - 36.;
@@ -125,6 +127,30 @@ impl Review {
           .overflow_hidden()
           .children(frames),
       )
+      .when_some(selection.clone(), |track, range| {
+        let left = relative(span.fraction(range.start));
+        let right = relative(1. - span.fraction(range.end));
+        let shade = || {
+          div()
+            .absolute()
+            .top(px(31.))
+            .bottom_0()
+            .bg(gpui::rgba(0x080a0dc0))
+        };
+        track
+          .child(shade().left_0().w(left))
+          .child(shade().right_0().w(right))
+          .child(
+            div()
+              .absolute()
+              .left(left)
+              .right(right)
+              .top(px(29.))
+              .bottom_0()
+              .border_2()
+              .border_color(rgb(ACCENT)),
+          )
+      })
       .when(self.snapshot.ready, |track| {
         track.child(
           div()
@@ -160,8 +186,30 @@ impl Review {
           .gap_2()
           .items_center()
           .h(px(40.))
-          .child(timecode(format_time(elapsed)).text_color(rgb(ACCENT)))
-          .child(timecode(format!("/ {}", format_time(span.duration()))).text_color(rgb(MUTED)))
+          .map(|bar| {
+            if let Some(range) = selection.as_ref().filter(|_| width >= px(620.)) {
+              bar
+                .child(
+                  timecode(format!(
+                    "{} – {}",
+                    format_time(range.start),
+                    format_time(range.end)
+                  ))
+                  .text_color(rgb(ACCENT)),
+                )
+                .when(width >= px(790.), |bar| {
+                  bar.child(timecode(format_time(range.end - range.start)).text_color(rgb(MUTED)))
+                })
+            } else {
+              bar
+                .child(timecode(format_time(elapsed)).text_color(rgb(ACCENT)))
+                .when(width >= px(610.), |bar| {
+                  bar.child(
+                    timecode(format!("/ {}", format_time(span.duration()))).text_color(rgb(MUTED)),
+                  )
+                })
+            }
+          })
           .child(
             div()
               .flex_1()
@@ -172,20 +220,55 @@ impl Review {
                 message.child(text.clone())
               }),
           )
-          .when(!clip.time_points.is_empty(), |bar| {
+          .when(
+            !clip.time_points.is_empty() && width >= px(710.) && selection.is_none(),
+            |bar| {
+              bar
+                .child(
+                  button("marker-back", "‹ Marker", false).on_click(
+                    cx.listener(|view, _, window, cx| view.jump_marker(false, window, cx)),
+                  ),
+                )
+                .child(
+                  button("marker-next", "Marker ›", false).on_click(
+                    cx.listener(|view, _, window, cx| view.jump_marker(true, window, cx)),
+                  ),
+                )
+            },
+          )
+          .when(self.snapshot.ready, |bar| {
             bar
               .child(
-                button("marker-back", "‹ Marker", false)
-                  .on_click(cx.listener(|view, _, window, cx| view.jump_marker(false, window, cx))),
+                button("mark-in", "In", self.marks.start.is_some())
+                  .on_click(cx.listener(|view, _, window, cx| view.mark(Mark::In, window, cx))),
               )
               .child(
-                button("marker-next", "Marker ›", false)
-                  .on_click(cx.listener(|view, _, window, cx| view.jump_marker(true, window, cx))),
+                button("mark-out", "Out", self.marks.end.is_some())
+                  .on_click(cx.listener(|view, _, window, cx| view.mark(Mark::Out, window, cx))),
+              )
+          })
+          .when(selection.is_some(), |bar| {
+            bar
+              .child(
+                button("preview-range", "Play range", false)
+                  .on_click(cx.listener(|view, _, window, cx| view.preview_range(window, cx))),
+              )
+              .child(
+                button("clear-range", "Clear", false)
+                  .on_click(cx.listener(|view, _, _, cx| view.clear_marks(cx))),
               )
           })
           .child(
-            button("copy-reference", "Copy reference", false)
-              .on_click(cx.listener(|view, _, _, cx| view.copy_reference(cx))),
+            button(
+              "copy-reference",
+              if selection.is_some() {
+                "Copy range"
+              } else {
+                "Copy reference"
+              },
+              false,
+            )
+            .on_click(cx.listener(|view, _, _, cx| view.copy_reference(cx))),
           ),
       )
       .child(track)

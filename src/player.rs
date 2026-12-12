@@ -86,6 +86,7 @@ impl Player {
       track,
       start_ms: asset.start_ms,
       end_ms: asset.end_ms,
+      previewing: false,
       seek: None,
       scan: None,
       at_end: false,
@@ -111,12 +112,45 @@ impl Player {
 
   pub fn seek(&mut self, source_ms: u64) {
     if let Some(clip) = &mut self.clip {
+      clip.clear_preview();
       clip.request_seek(source_ms, clip.rate());
     }
   }
 
   pub fn play(&mut self) {
     self.shuttle(1.);
+  }
+
+  pub fn play_range(&mut self, range: std::ops::Range<u64>) {
+    let Some(clip) = &mut self.clip else { return };
+    if range.start < clip.start_ms || range.end > clip.end_ms || range.is_empty() {
+      return;
+    }
+    clip.request_seek(range.start, 1.);
+    // AVFoundation enforces the stop even between UI updates.
+    unsafe { clip.item.setForwardPlaybackEndTime(media_time(range.end)) };
+    clip.previewing = true;
+  }
+
+  pub fn cancel_preview(&mut self) {
+    if self.clip.as_ref().is_some_and(|clip| clip.previewing) {
+      self.pause();
+    }
+  }
+
+  pub fn frame_bounds(&self) -> Option<std::ops::Range<u64>> {
+    let clip = self.clip.as_ref()?;
+    let current = clip.source_ms();
+    if current == clip.end_ms {
+      let start = clip
+        .adjacent_frame(current, -1)
+        .clamp(clip.start_ms, clip.end_ms - 1);
+      return Some(start..clip.end_ms);
+    }
+    let next = clip
+      .adjacent_frame(current, 1)
+      .clamp(current + 1, clip.end_ms);
+    Some(current..next)
   }
 
   pub fn shuttle(&mut self, rate: f32) {
@@ -127,6 +161,7 @@ impl Player {
     let Some(clip) = &mut self.clip else {
       return;
     };
+    clip.clear_preview();
     let position = clip.source_ms();
     clip.scan = None;
     if rate > 0. && position == clip.end_ms {
@@ -148,6 +183,7 @@ impl Player {
       }
       // SAFETY: The player is live and accessed on the main thread.
       unsafe { clip.player.pause() };
+      clip.clear_preview();
     }
   }
 
@@ -156,7 +192,7 @@ impl Player {
     if let Some(clip) = &mut self.clip
       && direction != 0
     {
-      let target = clip.adjacent_frame(direction.signum());
+      let target = clip.adjacent_frame(clip.source_ms(), direction.signum());
       clip.request_seek(target, 0.);
     }
   }
@@ -205,6 +241,7 @@ struct Playback {
   track: Retained<AVAssetTrack>,
   start_ms: u64,
   end_ms: u64,
+  previewing: bool,
   seek: Option<PendingSeek>,
   scan: Option<Scan>,
   at_end: bool,
@@ -230,6 +267,14 @@ struct InFlightSeek {
 }
 
 impl Playback {
+  fn clear_preview(&mut self) {
+    if self.previewing {
+      self.previewing = false;
+      // Restore the clip boundary before ordinary playback or seeking.
+      unsafe { self.item.setForwardPlaybackEndTime(media_time(self.end_ms)) };
+    }
+  }
+
   fn request_seek(&mut self, source_ms: u64, rate: f32) {
     self.scan = None;
     let source_ms = source_ms.clamp(self.start_ms, self.end_ms);
@@ -394,8 +439,7 @@ impl Playback {
     }
   }
 
-  fn adjacent_frame(&self, direction: i32) -> u64 {
-    let current = self.source_ms();
+  fn adjacent_frame(&self, current: u64, direction: i32) -> u64 {
     let from_out = current == self.end_ms && direction < 0;
     let at_ms = current.min(self.end_ms - 1);
     // AVPlayerItem.stepByCount ignores playback end times. Resolve the adjacent
