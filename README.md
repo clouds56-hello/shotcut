@@ -51,6 +51,8 @@ Choose **Source Tape** to play the current Media Pool results in order. Search, 
 
 Space starts and pauses playback. J and L shuttle across cuts in either direction. Left and Right step across cuts one frame at a time. Playback stops at either end or at an unreadable file. Press Space at the end to replay from the beginning. Marks and range previews stay within a single clip. Switching clips clears the marks.
 
+Use Shift-Up and Shift-Down or the marker buttons to visit notes across the filtered tape. These controls skip clips without markers and reveal the selected note in the inspector. With Source Tape off, marker navigation stays in the current clip.
+
 ### Playback details
 
 The player uses macOS AVFoundation and AVKit to read the original video. It supports formats macOS can decode and applies the clip's optional rotation and crop during playback.

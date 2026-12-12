@@ -56,30 +56,6 @@ impl Review {
       .clamp(span.start, span.end)
   }
 
-  pub(super) fn jump_marker(&mut self, forward: bool, window: &mut Window, cx: &mut Context<Self>) {
-    let Some(clip) = self.current() else { return };
-    let current = if self.snapshot.ready {
-      self.source_position(clip)
-    } else {
-      self.selected_time(clip)
-    };
-    let next = clip
-      .time_points
-      .iter()
-      .enumerate()
-      .filter(|(_, point)| {
-        if forward {
-          point.time_ms > current
-        } else {
-          point.time_ms < current
-        }
-      })
-      .min_by_key(|(_, point)| point.time_ms.abs_diff(current));
-    if let Some((index, _)) = next {
-      self.set_point(Some(index), window, cx);
-    }
-  }
-
   pub(super) fn timeline(
     &self,
     clip: &Clip,
@@ -239,7 +215,9 @@ impl Review {
               }),
           )
           .when(
-            !clip.time_points.is_empty() && width >= px(710.) && selection.is_none(),
+            (!clip.time_points.is_empty() || self.tape.has_markers())
+              && width >= px(710.)
+              && selection.is_none(),
             |bar| {
               bar
                 .child(

@@ -4,6 +4,14 @@ use std::ops::Range;
 #[derive(Default)]
 pub(crate) struct TapeMap {
   entries: Vec<Entry>,
+  markers: Vec<Marker>,
+}
+
+#[derive(Clone, Copy, PartialOrd, Ord, PartialEq, Eq)]
+struct Marker {
+  row: usize,
+  source_ms: u64,
+  point: usize,
 }
 
 pub(crate) struct Entry {
@@ -16,9 +24,25 @@ pub(crate) struct Entry {
 impl TapeMap {
   pub(crate) fn new(clips: &[Clip], visible: &[usize]) -> Self {
     let mut entries = Vec::with_capacity(visible.len());
+    let mut markers = Vec::new();
     let mut start_ms = 0u64;
-    for &index in visible {
+    for (row, &index) in visible.iter().enumerate() {
       let clip = &clips[index];
+      let from = markers.len();
+      markers.extend(
+        clip
+          .time_points
+          .iter()
+          .enumerate()
+          .map(|(point, item)| Marker {
+            row,
+            source_ms: item.time_ms,
+            point,
+          }),
+      );
+      // Keep the original index for the inspector even if the file lists
+      // markers out of order or has multiple notes on the same frame.
+      markers[from..].sort_unstable();
       let end_ms = start_ms.saturating_add(clip.end_ms - clip.start_ms);
       entries.push(Entry {
         index,
@@ -28,7 +52,37 @@ impl TapeMap {
       });
       start_ms = end_ms;
     }
-    Self { entries }
+    Self { entries, markers }
+  }
+
+  pub(super) fn has_markers(&self) -> bool {
+    !self.markers.is_empty()
+  }
+
+  pub(super) fn adjacent_marker(
+    &self,
+    row: usize,
+    source_ms: u64,
+    selected: Option<usize>,
+    forward: bool,
+  ) -> Option<(usize, usize)> {
+    let anchor = Marker {
+      row,
+      source_ms,
+      point: selected.unwrap_or(if forward { usize::MAX } else { 0 }),
+    };
+    let index = if forward {
+      self.markers.partition_point(|marker| *marker <= anchor)
+    } else {
+      self
+        .markers
+        .partition_point(|marker| *marker < anchor)
+        .checked_sub(1)?
+    };
+    self
+      .markers
+      .get(index)
+      .map(|marker| (marker.row, marker.point))
   }
 
   pub(crate) fn duration_ms(&self) -> u64 {
@@ -94,6 +148,33 @@ mod tests {
       editorial_note: None,
       framing: None,
     }
+  }
+
+  #[test]
+  fn markers_follow_visible_rows_then_source_time_and_preserve_equal_time_notes() {
+    let mut clips = [
+      clip(100, 200),
+      clip(300, 400),
+      clip(500, 600),
+      clip(600, 700),
+    ];
+    let marker = |time_ms| crate::library::TimePoint {
+      time_ms,
+      end_ms: None,
+      description: String::new(),
+    };
+    clips[0].time_points = vec![marker(150), marker(100), marker(150)];
+    clips[1].time_points = vec![marker(320)];
+    clips[3].time_points = vec![marker(600)];
+    let tape = TapeMap::new(&clips, &[0, 2, 3]);
+    assert_eq!(tape.adjacent_marker(0, 100, None, false), None);
+    assert_eq!(tape.adjacent_marker(0, 100, None, true), Some((0, 0)));
+    assert_eq!(tape.adjacent_marker(0, 150, Some(0), true), Some((0, 2)));
+    assert_eq!(tape.adjacent_marker(0, 150, Some(2), false), Some((0, 0)));
+    assert_eq!(tape.adjacent_marker(0, 150, None, false), Some((0, 1)));
+    assert_eq!(tape.adjacent_marker(0, 200, None, true), Some((2, 0)));
+    assert_eq!(tape.adjacent_marker(1, 550, None, false), Some((0, 2)));
+    assert_eq!(tape.adjacent_marker(2, 600, None, true), None);
   }
 
   #[test]

@@ -305,6 +305,7 @@ impl Review {
       .child(
         div()
           .id(SharedString::from(format!("notes-{}", clip.segment_id)))
+          .track_scroll(&self.inspector_scroll)
           .flex_1()
           .min_h(px(0.))
           .overflow_y_scroll()

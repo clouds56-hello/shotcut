@@ -102,6 +102,7 @@ pub struct Review {
   panels: workspace::Panels,
   focus: FocusHandle,
   scroll: UniformListScrollHandle,
+  inspector_scroll: gpui::ScrollHandle,
   load_generation: u64,
   media_generation: u64,
   loading: bool,
@@ -174,6 +175,7 @@ impl Review {
       panels: workspace::Panels::default(),
       focus,
       scroll: UniformListScrollHandle::new(),
+      inspector_scroll: gpui::ScrollHandle::new(),
       load_generation: 0,
       media_generation: 0,
       loading: false,
@@ -390,6 +392,10 @@ impl Review {
     self.tape.take_landing();
     self.focus.focus(window, cx);
     self.point_index = index;
+    if let Some(index) = index {
+      // The clip summary and Markers header precede the marker rows.
+      self.inspector_scroll.scroll_to_item(index + 2);
+    }
     self.status = None;
     let source_ms = self.current().map(|clip| self.selected_time(clip));
     if let (Ok(player), Some(source_ms)) = (&mut self.player, source_ms)
@@ -411,6 +417,7 @@ impl Review {
 
   fn load_media(&mut self, cx: &mut Context<Self>) {
     self.tape.reset_clip();
+    self.inspector_scroll = gpui::ScrollHandle::new();
     self.marks = marks::Marks::default();
     self.status = None;
     self.media_generation += 1;

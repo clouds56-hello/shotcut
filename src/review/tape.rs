@@ -67,6 +67,10 @@ impl Landing {
 }
 
 impl SourceTape {
+  pub(super) fn has_markers(&self) -> bool {
+    self.enabled && self.map.has_markers()
+  }
+
   pub(super) fn rebuild(&mut self, clips: &[Clip], visible: &[usize]) {
     self.map = TapeMap::new(clips, visible);
     self.cancel();
@@ -120,6 +124,38 @@ impl SourceTape {
 }
 
 impl Review {
+  pub(super) fn jump_marker(&mut self, forward: bool, window: &mut Window, cx: &mut Context<Self>) {
+    let Some(row) = self.current_row() else {
+      return;
+    };
+    let Some(clip) = self.current() else { return };
+    let source_ms = if self.snapshot.ready || self.tape.requested_time().is_some() {
+      self.source_position(clip)
+    } else {
+      self.selected_time(clip)
+    };
+    let selected = self.point_index.filter(|_| {
+      self
+        .point(clip)
+        .is_some_and(|point| point.time_ms == source_ms)
+    });
+    let Some((target, point)) = self
+      .tape
+      .map
+      .adjacent_marker(row, source_ms, selected, forward)
+    else {
+      return;
+    };
+    if target != row {
+      if !self.tape.enabled {
+        return;
+      }
+      self.select(self.visible[target], cx);
+      self.scroll.scroll_to_item(target, ScrollStrategy::Nearest);
+    }
+    self.set_point(Some(point), window, cx);
+  }
+
   pub(super) fn toggle_tape(&mut self, window: &mut Window, cx: &mut Context<Self>) {
     self.tape.enabled = !self.tape.enabled;
     self.tape.cancel();
@@ -250,6 +286,7 @@ impl Review {
     };
     self.media_generation += 1;
     self.selected = Some(index);
+    self.inspector_scroll = gpui::ScrollHandle::new();
     self.point_index = None;
     self.marks = marks::Marks::default();
     self.status = None;
