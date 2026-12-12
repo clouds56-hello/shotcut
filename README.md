@@ -30,7 +30,9 @@ The small squares below a filmstrip show marker positions. A line from a square 
 
 The source viewer displays the original file timestamp. The ruler below it measures time from the start of the clip. Drag across the filmstrip to scrub, or click a marker on the ruler or in **Inspector** to pause on that moment. **Copy reference** copies the clip ID, source interval, and selected marker. **Show JSON** reveals the clip file in Finder.
 
-Drag across the green waveform under either filmstrip to locate a sound. The outer shape shows peaks and the brighter center shows root mean square level across all channels of the first enabled audio track. **Silent** means that the clip contains a track with no audible samples. **No audio** means that there is no enabled audio track. Press W or use the waveform button to hide or show both lanes independently of muting playback.
+Drag across the green waveform under either filmstrip to locate a sound. The outer shape shows peaks and the brighter center shows root mean square level across all channels of the first enabled audio track. **Silent** means all decoded samples in the clip are zero. **No audio** means there is no enabled audio track.
+
+Press W or use the waveform button beside **Mute** to show or hide waveforms. In the picks preview, the button is beside the tape zoom controls. Shift-click the button or press Shift-W to cycle through 1×, 2× and 4× height. All visible waveforms use the same display scale. These controls leave playback volume unchanged.
 
 Waveforms are read locally on demand, starting with the current clip. A bounded in-memory cache is cleared on refresh or a source folder change. When the tape spans more than 96 visible clips, zoom in to see their waveforms. The lower filmstrip still shows the selected clip.
 
@@ -39,6 +41,7 @@ Waveforms are read locally on demand, starting with the current clip. A bounded 
 | Space or click the viewer | Play, pause, or replay from the in point |
 | T | Toggle Source Tape for the filtered clips |
 | W | Show or hide source audio waveforms |
+| Shift-W | Cycle waveform height |
 | P | Play all picks or return to review |
 | C | Play or replay the nearest cut in the picks preview |
 | Q | Compare the two frames at a cut or return to single view |
@@ -89,6 +92,8 @@ To check a transition, choose **Play cut** or press C. Playback starts up to one
 In the picks preview, press Q for **Compare**. The outgoing pane shows the last displayed frame of the first clip. The incoming pane shows the first frame of the second clip. Each timecode interval is clipped to the playable part of that sample. Click a pane or press Tab to select a side, then use Left and Right to step through the shot. R restores both edge frames. Click the tape to compare its nearest join, or use Shift-Left and Shift-Right to move between cuts. Press Q again to pause the single viewer on the incoming frame.
 
 In **Compare**, press C or Space to play the proposed cut. Playback includes the selected outgoing frame through its end and starts the incoming shot at the beginning of its selected frame. Both shots are prepared before playback begins. Each side plays for up to one second, bounded by the clip. The red tick marks the join. Playback returns to the same two frames automatically. Press Space to return early. Adjustments are temporary and clear when you leave the comparison or switch cuts.
+
+The waveforms beneath the two stills meet at the proposed cut. Each pane spans one second. Shorter shots leave space at the outside edges. Shading beside the red line marks the time covered by each still. Click either waveform to select that side. During playback, a white line tracks the playhead across the two source intervals and a red line marks the join.
 
 After moving either frame, press A to play the original cut or B to hear and see the adjusted cut. Press either key during playback to restart with that version. Both versions return to your selected frames. C and Space still play the adjusted cut from **Compare**.
 

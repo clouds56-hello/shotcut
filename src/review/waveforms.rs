@@ -1,6 +1,7 @@
 mod peaks;
 
 use super::*;
+use crate::session::WaveformScale;
 use gpui::{fill, point};
 use peaks::{Builder, Peaks};
 use std::{
@@ -18,6 +19,30 @@ const CAPACITY: usize = 128;
 pub(super) enum Lane {
   Clip,
   Tape { selected: bool, width: f32 },
+  Handle,
+}
+
+impl WaveformScale {
+  fn next(self) -> Self {
+    match self {
+      Self::Normal => Self::Double,
+      Self::Double => Self::Quadruple,
+      Self::Quadruple => Self::Normal,
+    }
+  }
+
+  fn factor(self) -> u8 {
+    match self {
+      Self::Normal => 1,
+      Self::Double => 2,
+      Self::Quadruple => 4,
+    }
+  }
+
+  fn height(self, amplitude: u16, max_height: f32) -> f32 {
+    let fraction = (f32::from(amplitude) / 32768.).sqrt() * f32::from(self.factor());
+    fraction.min(1.) * max_height
+  }
 }
 
 enum Audio {
@@ -40,6 +65,7 @@ impl Drop for Job {
 #[derive(Default)]
 pub(super) struct Waveforms {
   pub hidden: bool,
+  pub scale: WaveformScale,
   clips: HashMap<usize, Audio>,
   job: Option<Job>,
 }
@@ -92,6 +118,7 @@ impl Waveforms {
     };
     let (active, show_label) = match kind {
       Lane::Clip => (true, true),
+      Lane::Handle => (true, false),
       Lane::Tape { selected, width } => (
         selected,
         result.is_some() && width > 16. + 6. * label.len() as f32,
@@ -113,10 +140,11 @@ impl Waveforms {
       .bg(rgb(background));
     if let Some(Audio::Ready(peaks)) = result {
       let peaks = peaks.clone();
+      let scale = self.scale;
       lane = lane.child(
         canvas(
           |_, _, _| (),
-          move |bounds, (), window, _| paint(&peaks, source.clone(), active, bounds, window),
+          move |bounds, (), window, _| paint(&peaks, source.clone(), active, scale, bounds, window),
         )
         .absolute()
         .size_full(),
@@ -140,16 +168,21 @@ impl Review {
   // Run one bounded reader at a time. Keep the old job until it acknowledges
   // cancellation so rapid scrubs cannot accumulate background readers.
   pub(super) fn request_audio(&mut self, cx: &mut Context<Self>) {
-    let enabled = !self.waveforms.hidden
-      && !self.loading
-      && !self.comparison.playing()
-      && (self.preview.is_some() || !self.panels.cinema);
+    let enabled =
+      !self.waveforms.hidden && !self.loading && (self.preview.is_some() || !self.panels.cinema);
     let (true, Some(current), Some(source)) = (enabled, self.selected, self.source_dir.as_ref())
     else {
       self.waveforms.cancel();
       return;
     };
-    let visible = self.tape.audio_indices();
+    let mut visible = if self.comparison.playing() {
+      Vec::new()
+    } else {
+      self.tape.audio_indices()
+    };
+    if let Some(outgoing) = self.comparison.outgoing_index(&self.visible) {
+      visible.insert(0, outgoing);
+    }
     let Some(index) = self.waveforms.next(current, &visible) else {
       return;
     };
@@ -190,20 +223,32 @@ impl Review {
     .detach();
   }
 
-  pub(super) fn toggle_waveforms(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+  pub(super) fn toggle_waveforms(
+    &mut self,
+    magnify: bool,
+    window: &mut Window,
+    cx: &mut Context<Self>,
+  ) {
     if self.scrub.is_some() || self.tape.dragging() {
       return;
     }
-    self.waveforms.hidden = !self.waveforms.hidden;
+    if magnify {
+      self.waveforms.hidden = false;
+      self.waveforms.scale = self.waveforms.scale.next();
+    } else {
+      self.waveforms.hidden = !self.waveforms.hidden;
+    }
     self.focus_player(window, cx);
     cx.notify();
   }
 
   pub(super) fn waveform_button(&self, cx: &Context<Self>) -> Stateful<Div> {
     let active = !self.waveforms.hidden;
+    let magnified = active && self.waveforms.scale != WaveformScale::Normal;
     button("waveforms", "", active)
       .px_0()
-      .w(px(32.))
+      .gap_1()
+      .w(px(if magnified { 54. } else { 32. }))
       .h(px(25.))
       .flex_none()
       .child(
@@ -219,8 +264,15 @@ impl Review {
               .rounded(px(1.))
           })),
       )
-      .tooltip(hint("Toggle source audio waveforms    W"))
-      .on_click(cx.listener(|view, _, window, cx| view.toggle_waveforms(window, cx)))
+      .when(magnified, |button| {
+        button.child(format!("{}×", self.waveforms.scale.factor()))
+      })
+      .tooltip(hint(
+        "Show or hide waveforms    W     Change height    Shift-W or Shift-click",
+      ))
+      .on_click(cx.listener(|view, event: &gpui::ClickEvent, window, cx| {
+        view.toggle_waveforms(event.modifiers().shift, window, cx)
+      }))
   }
 }
 
@@ -228,6 +280,7 @@ fn paint(
   peaks: &Peaks,
   source: Range<u64>,
   active: bool,
+  zoom: WaveformScale,
   bounds: Bounds<Pixels>,
   window: &mut Window,
 ) {
@@ -253,9 +306,8 @@ fn paint(
   if peaks.silent {
     return;
   }
-  // A fixed square-root display scale reveals quiet sounds without
-  // normalizing away the difference in loudness between neighboring clips.
-  let scale = |level: u16| (f32::from(level) / 32768.).sqrt() * (height / 2. - 1.);
+  // Use the same scale across clips so changes in loudness remain visible.
+  let scale = |level| zoom.height(level, height / 2. - 1.);
   for (x, level) in peaks.columns(source, width).enumerate() {
     if level.peak == 0 {
       continue;
@@ -280,6 +332,17 @@ fn paint(
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  #[test]
+  fn visual_magnification_cycles_back_and_never_overflows_the_lane() {
+    let normal = WaveformScale::Normal;
+    assert_eq!(normal.next().next().next(), normal);
+    assert_eq!(normal.height(512, 16.), 2.);
+    assert_eq!(normal.next().height(512, 16.), 4.);
+    assert_eq!(normal.next().next().height(512, 16.), 8.);
+    assert_eq!(normal.next().next().height(32768, 16.), 16.);
+    assert_eq!(normal.next().next().height(0, 16.), 0.);
+  }
 
   #[test]
   fn selection_preempts_a_tape_read_without_starting_a_second_job() {

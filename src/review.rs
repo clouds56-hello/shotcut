@@ -242,12 +242,14 @@ impl Review {
       source_tape: self.review_tape().enabled,
       filmstrips: self.panels.filmstrips,
       hide_waveforms: self.waveforms.hidden,
+      waveform_scale: self.waveforms.scale,
     }
   }
 
   pub(crate) fn restore_layout(&mut self, layout: crate::session::Layout) {
     self.tape.enabled = layout.source_tape;
     self.waveforms.hidden = layout.hide_waveforms;
+    self.waveforms.scale = layout.waveform_scale;
     if self.panels.filmstrips != layout.filmstrips {
       self.panels.filmstrips = layout.filmstrips;
       self.scroll = UniformListScrollHandle::new();

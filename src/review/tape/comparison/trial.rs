@@ -2,7 +2,7 @@ use super::*;
 use map::CUT_HANDLE_MS;
 
 impl Side {
-  fn handle(self, range: Range<u64>) -> Range<u64> {
+  pub(super) fn handle(self, range: Range<u64>) -> Range<u64> {
     match self {
       Self::Outgoing => range.start.max(range.end.saturating_sub(CUT_HANDLE_MS))..range.end,
       Self::Incoming => range.start..range.end.min(range.start.saturating_add(CUT_HANDLE_MS)),

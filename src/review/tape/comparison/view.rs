@@ -1,4 +1,5 @@
 use super::*;
+use map::CUT_HANDLE_MS;
 use trial::Phase;
 
 impl Review {
@@ -165,6 +166,8 @@ impl Review {
     };
     let elapsed = (time - range.start) + if side == Side::Incoming { join } else { 0 };
     let ratio = |ms| relative(ms as f32 / duration as f32);
+    let show_audio = !self.waveforms.hidden;
+    let progress_height = if show_audio { 26. } else { 4. };
     div()
       .flex_1()
       .min_w(px(0.))
@@ -221,22 +224,108 @@ impl Review {
             div()
               .relative()
               .flex_1()
-              .h(px(4.))
+              .h(px(progress_height))
               .bg(rgb(BORDER))
-              .child(div().w(ratio(elapsed)).h_full().bg(rgb(ACCENT)))
+              .when(show_audio, |bar| {
+                bar
+                  .children(Side::BOTH.map(|side| {
+                    let index = self.visible[pair.row(side)];
+                    let range = trial.ranges[side as usize].clone();
+                    self
+                      .waveforms
+                      .lane(index, range, waveforms::Lane::Handle)
+                      .absolute()
+                      .h_full()
+                      .when_else(
+                        side == Side::Outgoing,
+                        |lane| lane.left_0().w(ratio(join)),
+                        |lane| lane.right_0().w(ratio(duration - join)),
+                      )
+                  }))
+                  .child(
+                    div()
+                      .absolute()
+                      .h_full()
+                      .w(ratio(elapsed))
+                      .bg(gpui::rgba(0x73d6ce28)),
+                  )
+                  .child(
+                    div()
+                      .absolute()
+                      .left(ratio(elapsed))
+                      .ml(px(-1.))
+                      .w(px(2.))
+                      .h_full()
+                      .bg(rgb(TEXT)),
+                  )
+              })
               .child(
                 div()
                   .absolute()
-                  .top(px(-5.))
+                  .bottom_0()
+                  .w(ratio(elapsed))
+                  .h(px(if show_audio { 2. } else { 4. }))
+                  .bg(rgb(ACCENT)),
+              )
+              .child(
+                div()
+                  .absolute()
+                  .top(px(-4.))
                   .left(ratio(join))
                   .w(px(2.))
-                  .h(px(14.))
+                  .h(px(progress_height + 8.))
                   .bg(rgb(PLAYHEAD)),
               ),
           )
           .child(timecode(format_time(duration)).text_color(rgb(MUTED)))
           .child(self.mute_button(cx)),
       )
+  }
+
+  fn comparison_audio(&self, pair: &Pair, side: Side, cx: &Context<Self>) -> impl IntoElement {
+    let outgoing = side == Side::Outgoing;
+    let index = self.visible[pair.row(side)];
+    let pane = &pair.panes[side as usize];
+    let width = |duration: u64| relative(duration.min(CUT_HANDLE_MS) as f32 / CUT_HANDLE_MS as f32);
+    // The two handles meet at the center. Keep their scales identical,
+    // leaving space at the outer edge when a shot is under a second long.
+    div()
+      .id(("compare-audio", side as usize))
+      .relative()
+      .flex_none()
+      .h(px(36.))
+      .w_full()
+      .bg(rgb(BASE))
+      .cursor_pointer()
+      .tooltip(hint(if outgoing {
+        "Last second of the outgoing shot. The shaded span is the displayed frame."
+      } else {
+        "First second of the incoming shot. The shaded span is the displayed frame."
+      }))
+      .on_click(cx.listener(move |view, _, _, cx| view.choose_pane(side, cx)))
+      .when_some(pane.still.as_ref(), |row, frame| {
+        let range = side.handle(side.retained(frame.source.clone(), &frame.bounds));
+        let duration = range.end - range.start;
+        let align = |item: Div| {
+          item
+            .absolute()
+            .h_full()
+            .when_else(outgoing, |item| item.right_0(), |item| item.left_0())
+        };
+        let kind = if duration > 300 {
+          waveforms::Lane::Clip
+        } else {
+          waveforms::Lane::Handle
+        };
+        row
+          .child(align(self.waveforms.lane(index, range, kind)).w(width(duration)))
+          .child(
+            align(div())
+              .w(width(frame.bounds.end - frame.bounds.start))
+              .bg(gpui::rgba(0x73d6ce4d)),
+          )
+          .child(align(div()).w(px(2.)).bg(rgb(PLAYHEAD)))
+      })
   }
 
   fn comparison_pane(&self, pair: &Pair, side: Side, cx: &Context<Self>) -> Div {
@@ -329,6 +418,9 @@ impl Review {
           })
           .on_click(cx.listener(move |view, _, _, cx| view.choose_pane(side, cx))),
       )
+      .when(!self.waveforms.hidden, |column| {
+        column.child(self.comparison_audio(pair, side, cx))
+      })
       .child(
         div()
           .h(px(42.))

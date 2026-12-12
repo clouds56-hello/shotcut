@@ -72,6 +72,7 @@ impl Side {
 struct Still {
   image: Arc<RenderImage>,
   bounds: Range<u64>,
+  source: Range<u64>,
 }
 
 #[derive(Default)]
@@ -144,6 +145,12 @@ pub(in crate::review) struct Comparison {
 }
 
 impl Comparison {
+  pub(in crate::review) fn outgoing_index(&self, visible: &[usize]) -> Option<usize> {
+    visible
+      .get(self.pair.as_ref()?.row(Side::Outgoing))
+      .copied()
+  }
+
   pub(super) fn adjusted(&self) -> bool {
     self.pair.as_ref().is_some_and(Pair::adjusted)
   }
@@ -258,7 +265,15 @@ impl Review {
       };
       let (frame, bounds) = asset.comparison_frame(side == Side::Outgoing, request.probe_ms)?;
       let image = Arc::new(RenderImage::new([frame]));
-      Ok((asset, Still { image, bounds }))
+      let source = asset.start_ms..asset.end_ms;
+      Ok((
+        asset,
+        Still {
+          image,
+          bounds,
+          source,
+        },
+      ))
     });
     cx.spawn(async move |view, cx| {
       let result = work.await;

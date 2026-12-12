@@ -71,11 +71,21 @@ impl Placement {
 }
 
 #[derive(Clone, Copy, Default, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum WaveformScale {
+  #[default]
+  Normal,
+  Double,
+  Quadruple,
+}
+
+#[derive(Clone, Copy, Default, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub(crate) struct Layout {
   pub(crate) source_tape: bool,
   pub(crate) filmstrips: bool,
   pub(crate) hide_waveforms: bool,
+  pub(crate) waveform_scale: WaveformScale,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -263,6 +273,7 @@ mod tests {
         source_tape: true,
         filmstrips: false,
         hide_waveforms: true,
+        waveform_scale: WaveformScale::Double,
       },
     };
     let value = serde_json::to_value(&state).unwrap();

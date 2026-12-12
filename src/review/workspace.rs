@@ -461,6 +461,7 @@ mod tests {
         source_tape: true,
         filmstrips: true,
         hide_waveforms: true,
+        waveform_scale: crate::session::WaveformScale::Quadruple,
       },
       position: Some(("same-id".into(), 1234)),
     };
