@@ -2,6 +2,22 @@ use super::*;
 use gpui::{MouseDownEvent, MouseMoveEvent, MouseUpEvent, ObjectFit, img};
 use std::{cell::Cell, rc::Rc};
 
+// Leave room in the shared cache for the filmstrip and visible pool rows.
+const OVERVIEW_THUMBNAILS: usize = 56;
+
+fn include_thumbnail(count: usize, track_width: f32, left: f32, right: f32) -> bool {
+  if right - left < 6. {
+    return false;
+  }
+  if count <= OVERVIEW_THUMBNAILS {
+    return true;
+  }
+  // Sample evenly in tape time. A duration threshold would leave entire
+  // sequences of short clips blank on longer tapes.
+  let bucket = |x: f32| (x / track_width * OVERVIEW_THUMBNAILS as f32 + 0.5).floor();
+  bucket(left) != bucket(right)
+}
+
 impl Review {
   pub(in crate::review) fn tape_overview(
     &self,
@@ -32,9 +48,6 @@ impl Review {
     let track_height = if compact { 21. } else { 37. };
     let fraction = |time: u64| time as f32 / duration.max(1) as f32;
     let hover = self.tape.hover_ms.and_then(|ms| tape.at(ms));
-    // Bound the overview's share of the in-memory thumbnail cache. The
-    // remaining slots are reserved for visible pool rows and the filmstrip.
-    let min_thumb = (track_width / 56.).max(14.);
     let cells = tape.entries().iter().enumerate().filter_map(|(i, entry)| {
       let selected = active == i;
       let highlighted = hover.is_some_and(|(row, _)| row == i);
@@ -45,7 +58,9 @@ impl Review {
         return None;
       }
       let source = &self.library.clips[entry.index];
-      let image = ((cell_width >= min_thumb || selected && cell_width >= 10.) && !compact)
+      let image = (!compact
+        && (include_thumbnail(tape.entries().len(), track_width, left, right)
+          || selected && cell_width >= 6.))
         .then(|| {
           self
             .thumbnails
@@ -90,17 +105,22 @@ impl Review {
             0x607b91
           }))
           .when_some(image, |cell, frame| {
+            let size = frame.size(0);
+            let ratio = thumb_width / (track_height - 2.);
+            // Let narrow cells crop the sides, but keep the full height of
+            // portraits where a subject can be close to the bottom edge.
+            let fit = if ratio < size.width.0 as f32 / size.height.0 as f32 {
+              ObjectFit::Cover
+            } else {
+              ObjectFit::Contain
+            };
             cell.child(
               img(frame)
                 .flex_none()
                 .w(px(thumb_width))
                 .h(px(track_height - 2.))
-                .aspect_ratio(thumb_width / (track_height - 2.))
-                .object_fit(if thumb_width < 22. {
-                  ObjectFit::Cover
-                } else {
-                  ObjectFit::Contain
-                }),
+                .aspect_ratio(ratio)
+                .object_fit(fit),
             )
           })
           .when(cell_width - thumb_width >= 26., |cell| {
@@ -305,5 +325,26 @@ impl Review {
       self.tape.drag = Some(drag);
       cx.notify();
     }
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  #[test]
+  fn overview_populates_short_clips_and_bounds_work_for_long_tapes() {
+    let count = |cells: usize| {
+      (0..cells)
+        .filter(|&index| {
+          let x = |i: usize| (860. * i as f32 / cells as f32).round();
+          include_thumbnail(cells, 860., x(index), x(index + 1))
+        })
+        .count()
+    };
+    assert_eq!(count(51), 51);
+    assert_eq!(count(100), OVERVIEW_THUMBNAILS);
+    assert_eq!(count(1000), 0);
+    assert!(!include_thumbnail(4, 860., 0., 1.));
   }
 }
