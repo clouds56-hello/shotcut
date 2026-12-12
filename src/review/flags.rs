@@ -1,3 +1,4 @@
+mod picks;
 mod store;
 
 use super::*;
@@ -263,6 +264,9 @@ impl Review {
   }
 
   pub(super) fn poll_flags(&mut self, cx: &mut Context<Self>) {
+    if self.flags.picks.expire_feedback() {
+      cx.notify();
+    }
     if !self.flags.saving() {
       return;
     }

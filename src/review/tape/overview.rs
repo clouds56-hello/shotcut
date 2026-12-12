@@ -76,6 +76,17 @@ impl Review {
         return None;
       }
       let source = &self.library.clips[entry.index];
+      // Draw above the images in both the single-poster and tiled views.
+      let flag = self.flags.get(entry.index);
+      let stripe = flag.map(|value| {
+        div()
+          .absolute()
+          .left_0()
+          .bottom_0()
+          .w_full()
+          .h(px(3.))
+          .bg(rgb(value.color()))
+      });
       let image = (!compact
         && (include_thumbnail(count, track_width, left, right) || selected && cell_width >= 6.))
         .then(|| {
@@ -133,16 +144,19 @@ impl Review {
             )
           });
           return Some(
-            cell.children(frames).child(
-              div()
-                .absolute()
-                .bottom_0()
-                .left_0()
-                .px_1()
-                .bg(gpui::rgba(if selected { 0x184642eb } else { 0x10171fde }))
-                .text_size(px(10.))
-                .child(format!("{:02}", i + 1)),
-            ),
+            cell
+              .children(frames)
+              .child(
+                div()
+                  .absolute()
+                  .bottom(px(if flag.is_some() { 3. } else { 0. }))
+                  .left_0()
+                  .px_1()
+                  .bg(gpui::rgba(if selected { 0x184642eb } else { 0x10171fde }))
+                  .text_size(px(10.))
+                  .child(format!("{:02}", i + 1)),
+              )
+              .children(stripe),
           );
         }
       }
@@ -163,7 +177,8 @@ impl Review {
           })
           .when(cell_width - thumb_width >= 26., |cell| {
             cell.child(div().px_1().truncate().text_size(px(11.)).child(label))
-          }),
+          })
+          .children(stripe),
       )
     });
     let geometry = Rc::new(Cell::new(None));
@@ -281,6 +296,7 @@ impl Review {
         }),
       );
 
+    let title_index = self.visible[hover.map_or(active, |(row, _)| row)];
     let title = if let Some((row, source_ms)) = hover {
       let target = &self.library.clips[self.visible[row]];
       format!(
@@ -315,6 +331,14 @@ impl Review {
           )
           .child(timecode(format_time(position)).text_color(rgb(ACCENT)))
           .child(timecode(format!("/ {}", format_time(duration))).text_color(rgb(MUTED)))
+          .when_some(self.flags.get(title_index), |bar, flag| {
+            bar.child(
+              div()
+                .flex_none()
+                .text_color(rgb(flag.color()))
+                .child(flag.label()),
+            )
+          })
           .child(
             div()
               .flex_1()

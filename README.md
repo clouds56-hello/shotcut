@@ -67,13 +67,15 @@ Choose **Pick**, **Maybe**, or **Reject** above the viewer. Click the active fla
 
 Choose **New** in the Flags row to review unflagged clips. Assigning a flag moves to the next matching result, or the previous one at the end. Choose **Pick** and turn on **Source Tape** to watch the picks in order. These filters combine with search, usage, and quality. Choose **Any** to see all flag states.
 
+The Media Pool footer shows the number and combined duration of **all picks in the open folder**, even when filters hide them. **Copy picks** puts a JSON list on the clipboard in source order. Each entry contains `segment_id`, `source_file`, `start_ms`, and `end_ms` for the full clip. The list also includes `schema_version` and `total_duration_ms`. Use **Copy range** for a temporary trim. Copying the list is disabled while saving or if a clip or flag could not be read.
+
 Use **Undo** or **Redo** to revisit a decision. The current filters stay in effect. If the affected clip comes back into view, the player returns to it with its previous source time, selected marker, and In and Out points. Editing a flag on the current clip leaves playback alone. Flag history lasts until the clip folder is refreshed, changed, or closed. The flag itself survives a restart.
 
 Each flagged clip has a separate JSON record in `.clip-review/decisions/` under the open clip folder, even without `--resume`. The filename is the SHA-256 digest of the UTF-8 segment ID followed by `.json`. The record includes the ID, source collection, filename, source interval, schema version, and lowercase `decision`. Clearing the flag removes that record. The app checks the clip identity and previous decision before replacing a record. Use **Refresh** to read external changes. An unreadable or mismatched record stays on disk and its clip remains visible under **Any**.
 
 ### Review a sequence
 
-Choose **Source Tape** to play the current Media Pool results in order. Search, usage, and quality filters determine which clips are included. The upper strip shows their relative lengths, elapsed time, total duration, and time remaining. Hover to read a source timestamp or drag to another clip. The lower strip still shows the current clip. The source viewer and copied references always use original file times.
+Choose **Source Tape** to play the current Media Pool results in order. Search, usage, quality, and flag filters determine which clips are included. The upper strip shows their relative lengths, elapsed time, total duration, and time remaining. Green, amber, and red stripes identify picks, maybes, and rejects. Hover to read the flag and source timestamp or drag to another clip. The lower strip still shows the current clip. The source viewer and copied references always use original file times.
 
 Pinch or hold Option and scroll over the upper strip to zoom around the pointer. Click the zoom value to frame the current clip. **Fit** shows the entire tape. Changing filters also resets the zoom.
 

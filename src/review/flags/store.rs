@@ -1,4 +1,4 @@
-use super::Position;
+use super::{Position, picks::Picks};
 use crate::{
   decisions::{self, Decision},
   library::Clip,
@@ -80,6 +80,7 @@ impl Drop for Writer {
 #[derive(Default)]
 pub(crate) struct Store {
   values: Vec<Option<Decision>>,
+  pub(super) picks: Picks,
   errors: BTreeMap<usize, String>,
   directory: PathBuf,
   writer: Option<Writer>,
@@ -99,6 +100,9 @@ impl Store {
         store.errors.insert(index, error.to_string());
         None
       });
+      if value == Some(Decision::Pick) {
+        store.picks.insert(index, clip);
+      }
       store.values.push(value);
     }
     store
@@ -177,6 +181,11 @@ impl Store {
     }
     self.pending += 1;
     self.values[change.index] = change.after;
+    if change.after == Some(Decision::Pick) {
+      self.picks.insert(change.index, clip);
+    } else {
+      self.picks.remove(change.index);
+    }
     true
   }
 
@@ -199,6 +208,7 @@ impl Store {
       if let Err(error) = result {
         self.errors.entry(index).or_insert(error);
         self.values[index] = None;
+        self.picks.remove(index);
         self.undo.retain(|(change, _)| change.index != index);
         self.redo.retain(|(change, _)| change.index != index);
         failed.push(index);
@@ -223,6 +233,43 @@ mod tests {
       "image_quality": {"score": 3, "reason": "Soft"}
     }))
     .unwrap()
+  }
+
+  #[test]
+  fn pick_list_follows_source_order_and_only_shares_source_intervals() {
+    let directory = tempdir().unwrap();
+    let mut clips = [sample("a"), sample("b"), sample("c"), sample("d")];
+    clips[2].start_ms = 5100;
+    clips[2].end_ms = 6350;
+    let mut store = Store::load(directory.path(), &clips);
+    assert!(store.picks.json().is_none());
+    for (index, after) in [(2, Pick), (1, Reject), (0, Pick), (3, Maybe)] {
+      let change = Change {
+        index,
+        before: None,
+        after: Some(after),
+      };
+      assert!(store.apply(&clips[index], change, Position::default()));
+    }
+    store.finish();
+    let output = |store: &Store| {
+      serde_json::from_str::<serde_json::Value>(&store.picks.json().unwrap()).unwrap()
+    };
+    let expected = json!({
+      "schema_version": 1,
+      "total_duration_ms": 5750,
+      "picks": [
+        {"segment_id":"a", "source_file":"clip.mp4", "start_ms":300, "end_ms":4800},
+        {"segment_id":"c", "source_file":"clip.mp4", "start_ms":5100, "end_ms":6350}
+      ]
+    });
+    assert_eq!(output(&store), expected);
+    assert_eq!(output(&Store::load(directory.path(), &clips)), expected);
+    store.revisit(&clips, Step::Undo).unwrap();
+    store.revisit(&clips, Step::Undo).unwrap();
+    assert_eq!(output(&store)["total_duration_ms"], 1250);
+    store.revisit(&clips, Step::Redo).unwrap();
+    assert_eq!(output(&store), expected);
   }
 
   #[test]
@@ -255,7 +302,7 @@ mod tests {
     let clips = [sample("a"), sample("b")];
     let mut store = Store::load(directory.path(), &clips);
     decisions::save(directory.path(), &clips[0], None, Some(Pick)).unwrap();
-    for (index, after) in [(0, Some(Pick)), (0, Some(Reject)), (1, Some(Maybe))] {
+    for (index, after) in [(0, Some(Reject)), (0, Some(Pick)), (1, Some(Maybe))] {
       let change = Change {
         index,
         before: store.get(index),
@@ -265,6 +312,7 @@ mod tests {
     }
     store.finish();
     assert!(store.blocked(0));
+    assert!(store.picks.json().is_none());
     assert_eq!(store.undo.len(), 1);
     assert_eq!(store.next(Step::Undo).unwrap().index, 1);
     assert_eq!(store.get(0), None);

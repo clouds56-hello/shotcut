@@ -282,6 +282,7 @@ impl Review {
           .child(self.flag_filter_bar(cx)),
       )
       .child(rows)
+      .child(self.pick_summary(cx))
       .when(!self.library.errors.is_empty(), |pool| {
         pool.child(
           div()
