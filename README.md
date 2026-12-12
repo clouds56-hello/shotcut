@@ -55,6 +55,8 @@ Pinch or hold Option and scroll over the upper strip to zoom around the pointer.
 
 When zoomed in, scroll the strip or drag the small bar above it to look ahead without moving the playhead. The red tick on the bar tracks playback across the whole tape. If the playhead is offscreen, click **Playhead** to return to it. Playback follows the playhead again when it enters the visible interval.
 
+Wider clips show a sequence of frames as you zoom in. The viewer loads frames across the current clip first, then fills in the tape above it. Panning reuses frames from the overlapping interval. Compact windows use colored blocks to preserve space for the viewer.
+
 Space starts and pauses playback. J and L shuttle across cuts in either direction. Left and Right step across cuts one frame at a time. Playback stops at either end or at an unreadable file. Press Space at the end to replay from the beginning. Marks and range previews stay within a single clip. Switching clips clears the marks.
 
 Use Shift-Up and Shift-Down or the marker buttons to visit notes across the filtered tape. These controls skip clips without markers and reveal the selected note in the inspector. With Source Tape off, marker navigation stays in the current clip.

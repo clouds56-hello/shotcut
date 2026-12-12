@@ -1,9 +1,30 @@
 use super::*;
-use gpui::{MouseDownEvent, MouseMoveEvent, MouseUpEvent, ObjectFit, PinchEvent, ScrollEvent, img};
-use std::{cell::Cell, rc::Rc};
+use frames::FrameGrid;
+use gpui::{
+  MouseDownEvent, MouseMoveEvent, MouseUpEvent, ObjectFit, PinchEvent, RenderImage, ScrollEvent,
+  img,
+};
+use std::{cell::Cell, rc::Rc, sync::Arc};
 
 // Leave room in the shared cache for the filmstrip and visible pool rows.
 const OVERVIEW_THUMBNAILS: usize = 56;
+
+fn tape_image(frame: Arc<RenderImage>, width: f32, height: f32) -> Div {
+  let size = frame.size(0);
+  let ratio = width / height;
+  // Crop the sides of narrow tiles, preserving the full height of portraits.
+  let fit = if ratio < size.width.0 as f32 / size.height.0 as f32 {
+    ObjectFit::Cover
+  } else {
+    ObjectFit::Contain
+  };
+  div()
+    .flex_none()
+    .overflow_hidden()
+    .w(px(width))
+    .h(px(height))
+    .child(img(frame).size_full().aspect_ratio(ratio).object_fit(fit))
+}
 
 fn include_thumbnail(count: usize, track_width: f32, left: f32, right: f32) -> bool {
   if right - left < 6. {
@@ -45,6 +66,11 @@ impl Review {
     let hover = hover_ms.and_then(|ms| tape.at(ms));
     let visible = tape.visible_entries(viewport.start(), viewport.end());
     let count = visible.len();
+    let mut grid = FrameGrid::new(
+      viewport,
+      track_width,
+      OVERVIEW_THUMBNAILS.saturating_sub(count),
+    );
     let cells = visible.filter_map(|i| {
       let entry = &tape.entries()[i];
       let selected = active == i;
@@ -73,6 +99,59 @@ impl Review {
       } else {
         0x2b3b4a
       };
+      let cell = div()
+        .absolute()
+        .left(px(left))
+        .w(px((cell_width - 1.).max(1.)))
+        .h_full()
+        .flex()
+        .items_center()
+        .overflow_hidden()
+        .bg(rgb(band))
+        .border_t_2()
+        .border_color(rgb(if selected {
+          ACCENT
+        } else if highlighted {
+          TEXT
+        } else {
+          0x607b91
+        }));
+      if let Some(poster) = &image {
+        let size = poster.size(0);
+        let frame_height = track_height - 2.;
+        let frame_width = frame_height * size.width.0 as f32 / size.height.0 as f32;
+        if let Some(tiles) = grid.tiles(entry.start_ms..entry.end_ms, source.start_ms, frame_width)
+        {
+          let images = self.thumbnails.strip(
+            self.source_dir.as_deref(),
+            source,
+            tiles.len(),
+            |index| tiles[index].source_ms,
+            window,
+            cx,
+          );
+          let frames = tiles.into_iter().zip(images).filter_map(|(tile, frame)| {
+            let width = (tile.width - 1.).max(1.);
+            Some(
+              tape_image(frame?, width, frame_height)
+                .absolute()
+                .left(px(tile.left)),
+            )
+          });
+          return Some(
+            cell.children(frames).child(
+              div()
+                .absolute()
+                .bottom_0()
+                .left_0()
+                .px_1()
+                .bg(gpui::rgba(if selected { 0x184642eb } else { 0x10171fde }))
+                .text_size(px(10.))
+                .child(format!("{:02}", i + 1)),
+            ),
+          );
+        }
+      }
       let label = if cell_width >= 156. {
         source.source_file.clone()
       } else {
@@ -84,41 +163,9 @@ impl Review {
         0.
       };
       Some(
-        div()
-          .absolute()
-          .left(px(left))
-          .w(px((cell_width - 1.).max(1.)))
-          .h_full()
-          .flex()
-          .items_center()
-          .overflow_hidden()
-          .bg(rgb(band))
-          .border_t_2()
-          .border_color(rgb(if selected {
-            ACCENT
-          } else if highlighted {
-            TEXT
-          } else {
-            0x607b91
-          }))
+        cell
           .when_some(image, |cell, frame| {
-            let size = frame.size(0);
-            let ratio = thumb_width / (track_height - 2.);
-            // Let narrow cells crop the sides, but keep the full height of
-            // portraits where a subject can be close to the bottom edge.
-            let fit = if ratio < size.width.0 as f32 / size.height.0 as f32 {
-              ObjectFit::Cover
-            } else {
-              ObjectFit::Contain
-            };
-            cell.child(
-              img(frame)
-                .flex_none()
-                .w(px(thumb_width))
-                .h(px(track_height - 2.))
-                .aspect_ratio(ratio)
-                .object_fit(fit),
-            )
+            cell.child(tape_image(frame, thumb_width, track_height - 2.))
           })
           .when(cell_width - thumb_width >= 26., |cell| {
             cell.child(div().px_1().truncate().text_size(px(11.)).child(label))

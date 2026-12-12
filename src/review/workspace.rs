@@ -423,11 +423,13 @@ impl Render for Review {
                       .when(inspector, |this| this.child(self.inspector(clip, cx))),
                   )
                   .when(!self.panels.cinema, |this| {
+                    // Give the current clip first use of the shared decoder.
+                    let detail = self.timeline(clip, width, viewport.height, window, cx);
                     this
                       .when(self.tape.enabled, |stack| {
                         stack.child(self.tape_overview(width, viewport.height, window, cx))
                       })
-                      .child(self.timeline(clip, width, viewport.height, window, cx))
+                      .child(detail)
                   }),
                 None => main.child(
                   div()

@@ -1,3 +1,4 @@
+mod frames;
 mod map;
 mod navigation;
 mod overview;

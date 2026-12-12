@@ -7,6 +7,13 @@ use std::{cell::RefCell, collections::VecDeque, path::Path, rc::Rc, sync::Arc};
 
 const CACHE_CAPACITY: usize = 128;
 
+// Spread the first decoded frames across the row, then fill the gaps.
+fn decode_order(count: usize) -> Vec<usize> {
+  let mut indices: Vec<_> = (0..count).collect();
+  indices.sort_unstable_by_key(|index| index.reverse_bits());
+  indices
+}
+
 #[derive(Default)]
 pub struct Thumbnails(Rc<RefCell<Cache>>);
 
@@ -59,15 +66,22 @@ impl Thumbnails {
     self.request(source_dir?, clip, middle, Target::Pool, window, cx)
   }
 
-  pub fn get_at(
+  pub fn strip(
     &self,
     source_dir: Option<&Path>,
     clip: &Clip,
-    at_ms: u64,
+    count: usize,
+    source_ms: impl Fn(usize) -> u64,
     window: &Window,
     cx: &App,
-  ) -> Option<Arc<RenderImage>> {
-    self.request(source_dir?, clip, at_ms, Target::Strip, window, cx)
+  ) -> Vec<Option<Arc<RenderImage>>> {
+    let mut images = vec![None; count];
+    if let Some(dir) = source_dir {
+      for index in decode_order(count) {
+        images[index] = self.request(dir, clip, source_ms(index), Target::Strip, window, cx);
+      }
+    }
+    images
   }
 
   fn request(
@@ -153,5 +167,20 @@ impl Thumbnails {
       })
       .detach();
     None
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  #[test]
+  fn progressive_loading_covers_the_whole_strip_without_repeats() {
+    assert_eq!(decode_order(8), [0, 4, 2, 6, 1, 5, 3, 7]);
+    for count in 0..=56 {
+      let mut order = decode_order(count);
+      order.sort_unstable();
+      assert!(order.into_iter().eq(0..count));
+    }
   }
 }

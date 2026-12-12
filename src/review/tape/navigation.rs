@@ -76,7 +76,7 @@ impl Review {
 
   pub(super) fn zoom_controls(&self, position: u64, cx: &mut Context<Self>) -> Div {
     let viewport = self.tape.viewport;
-    let scale = viewport.scale();
+    let scale = (viewport.scale() * 10.).round() / 10.;
     let label = if scale.fract() == 0. || scale >= 100. {
       format!("{scale:.0}×")
     } else {

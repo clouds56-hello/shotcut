@@ -1,0 +1,131 @@
+use super::Viewport;
+use std::ops::Range;
+
+// Reserve one representative image per visible clip first. Additional samples
+// share the remaining slots across the whole strip, including partial clips.
+pub(super) struct FrameGrid {
+  viewport: Viewport,
+  track_width: f32,
+  remaining: usize,
+}
+
+pub(super) struct Tile {
+  pub(super) source_ms: u64,
+  pub(super) left: f32,
+  pub(super) width: f32,
+}
+
+impl FrameGrid {
+  pub(super) fn new(viewport: Viewport, track_width: f32, remaining: usize) -> Self {
+    Self {
+      viewport,
+      track_width,
+      remaining,
+    }
+  }
+
+  pub(super) fn tiles(
+    &mut self,
+    clip: Range<u64>,
+    source_start: u64,
+    width: f32,
+  ) -> Option<Vec<Tile>> {
+    let view = self.viewport;
+    let start = clip.start.max(view.start());
+    let end = clip.end.min(view.end());
+    if self.remaining < 2 || start >= end || !view.zoomed() {
+      return None;
+    }
+    let span = view.end() - view.start();
+    let pixels_per_ms = f64::from(self.track_width) / span as f64;
+    if (end - start) as f64 * pixels_per_ms < 150. {
+      return None;
+    }
+
+    // Keep samples fixed relative to the clip while panning. Quarter octaves
+    // also let a continuous pinch reuse images between changes of scale.
+    let target = f64::from(width.max(self.track_width / 44.)) / pixels_per_ms;
+    let step = ((target.log2() * 4.).round() / 4.).exp2().round().max(1.) as u64;
+    let first = (start - clip.start) / step;
+    let past = (end - clip.start).div_ceil(step);
+    let count = usize::try_from(past - first).ok()?;
+    if count < 2 || count > self.remaining {
+      return None;
+    }
+    self.remaining -= count;
+    let pixel = |time: u64| ((time - start) as f64 * pixels_per_ms).round() as f32;
+    Some(
+      (first..past)
+        .map(|index| {
+          let from = clip.start + index * step;
+          let to = from.saturating_add(step).min(clip.end);
+          let left = pixel(from.max(start));
+          let right = pixel(to.min(end));
+          Tile {
+            source_ms: source_start + (from - clip.start) + (to - from) / 2,
+            left,
+            width: right - left,
+          }
+        })
+        .filter(|tile| tile.width >= 1.)
+        .collect(),
+    )
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  #[test]
+  fn panning_reuses_clip_samples_and_preserves_partial_tiles() {
+    let mut view = Viewport::fit(16_000);
+    view.zoom(4., 0.);
+    let samples = |view| {
+      let mut grid = FrameGrid::new(view, 1000., 48);
+      grid.tiles(0..15_900, 8000, 64.).unwrap()
+    };
+    let first = samples(view);
+    view.pan(0.25);
+    let next = samples(view);
+    assert_eq!(next.first().unwrap().left, 0.);
+    assert_eq!(
+      next.last().unwrap().left + next.last().unwrap().width,
+      1000.
+    );
+    assert!(next[0].width < next[1].width);
+    assert_eq!(next[0].source_ms, first[3].source_ms);
+    assert_eq!(next[1].source_ms, first[4].source_ms);
+    view.pan(10.);
+    let tail = samples(view);
+    assert!(
+      tail
+        .iter()
+        .all(|tile| (8000..23_900).contains(&tile.source_ms))
+    );
+    assert_eq!(tail.last().unwrap().left + tail.last().unwrap().width, 975.);
+  }
+
+  #[test]
+  fn mixed_lengths_share_one_budget_and_fit_uses_single_thumbnails() {
+    let mut view = Viewport::fit(24_000);
+    let mut fit = FrameGrid::new(view, 3840., 56);
+    assert!(fit.tiles(0..12_000, 300, 48.).is_none());
+    view.zoom(2., 0.);
+    let mut grid = FrameGrid::new(view, 3840., 20);
+    let mut samples = 0;
+    for range in [0..3000, 3000..3010, 3010..7000, 7000..12_000] {
+      let duration = range.end - range.start;
+      if let Some(tiles) = grid.tiles(range, 300, 62.) {
+        assert!(
+          tiles
+            .iter()
+            .all(|tile| (300..300 + duration).contains(&tile.source_ms))
+        );
+        samples += tiles.len();
+      }
+    }
+    assert!((2..=20).contains(&samples));
+    assert_eq!(grid.remaining + samples, 20);
+  }
+}

@@ -76,21 +76,18 @@ impl Review {
         .clamp(4., 32.) as usize,
       _ => 0,
     };
-    let frames = (0..count)
-      .map(|index| {
-        let image = self
-          .snapshot
-          .ready
-          .then(|| {
-            self.thumbnails.get_at(
-              self.source_dir.as_deref(),
-              clip,
-              span.sample(index, count),
-              window,
-              cx,
-            )
-          })
-          .flatten();
+    let frames = self
+      .thumbnails
+      .strip(
+        self.source_dir.as_deref().filter(|_| self.snapshot.ready),
+        clip,
+        count,
+        |index| span.sample(index, count),
+        window,
+        cx,
+      )
+      .into_iter()
+      .map(|image| {
         div()
           .flex_1()
           .h_full()
