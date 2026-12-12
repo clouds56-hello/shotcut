@@ -19,6 +19,7 @@ pub(super) struct Drafts {
   versions: Vec<u64>,
   selected: usize,
   pending: Option<JoinHandle<Result<Completed, String>>>,
+  feedback: reference::CopyFeedback,
   error: Option<String>,
 }
 
@@ -96,6 +97,7 @@ impl Review {
       return;
     }
     self.focus_player(window, cx);
+    self.drafts.feedback.clear();
     self.drafts.error = None;
     let directory = self.clips_dir.clone();
     match self.capture_edit() {
@@ -109,6 +111,19 @@ impl Review {
       Err(message) => self.drafts.error = Some(message),
     }
     cx.notify();
+  }
+
+  pub(super) fn copy_edit(&mut self, cx: &mut Context<Self>) {
+    if !self.can_save_edit() {
+      return;
+    }
+    match self.capture_edit().and_then(|edit| edit.clipboard_json()) {
+      Ok(json) => self.drafts.feedback.copy(json, cx),
+      Err(message) => {
+        self.drafts.error = Some(message);
+        cx.notify();
+      }
+    }
   }
 
   fn can_open_edit(&self) -> bool {
@@ -143,6 +158,9 @@ impl Review {
   }
 
   pub(super) fn poll_edit(&mut self, cx: &mut Context<Self>) {
+    if self.drafts.feedback.expire() {
+      cx.notify();
+    }
     let Some(job) = self.drafts.pending.take_if(|job| job.is_finished()) else {
       return;
     };

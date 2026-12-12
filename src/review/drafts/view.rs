@@ -13,6 +13,7 @@ impl Review {
   pub(in crate::review) fn edit_controls(&self, cx: &Context<Self>) -> Div {
     let save = self.can_save_edit();
     let play = self.can_play_edit();
+    let copied = self.drafts.feedback.visible();
     div()
       .flex_none()
       .flex()
@@ -52,6 +53,24 @@ impl Review {
           save,
           |item| item.on_click(cx.listener(|view, _, window, cx| view.save_edit(window, cx))),
           |item| item.opacity(0.45).cursor_default(),
+        ),
+      )
+      .child(
+        button(
+          "copy-edit",
+          if copied { "Copied" } else { "Copy edit" },
+          copied,
+        )
+        .h(px(21.))
+        .w(px(69.))
+        .px_1()
+        .tooltip(hint(
+          "Copy all shots and music timing as JSON without folder paths    ⇧⌘C",
+        ))
+        .when_else(
+          save,
+          |item| item.on_click(cx.listener(|view, _, _, cx| view.copy_edit(cx))),
+          |item| item.opacity(0.4).cursor_default(),
         ),
       )
   }

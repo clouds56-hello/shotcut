@@ -51,6 +51,7 @@ Waveforms are read locally on demand, starting with the current clip. A bounded 
 | P | Play all picks or return to review |
 | Shift-P | Open the selected saved edit or play the active sequence from the beginning |
 | Command-S | Save a new version of the preview, including the proposed cut |
+| Shift-Command-C | Copy the whole preview with source, timeline and music timing |
 | C | Play or replay the nearest cut in the picks preview |
 | Q | Compare the two frames at a cut or return to single view |
 | Tab | Switch the active side in Compare |
@@ -123,6 +124,8 @@ Each flagged clip has a separate JSON record in `.clip-review/decisions/` under 
 The viewer keeps each version in its own numbered JSON file under `.clip-review/edits/` in the clip folder. Saving works without `--resume`. Pick changes do not affect an existing edit. If a referenced clip is missing or its source identity or original interval has changed, the viewer reports the problem before loading the sequence. Restore the original clip and refresh to try again.
 
 Version files are local and can include the full path to the music file, its start offset, volume, enabled state and Solo setting. Keep them private. If the file moves, choose a replacement to retain the mix or remove the reference before saving again. Master mute belongs to the viewer. Returning from a reopened version restores the previous review track.
+
+Use **Copy edit** to send a sequence to the editing agent. The clipboard JSON includes the current proposal even before saving. It gives the base version, total duration and ordered shots, each with its segment ID, source filename, source bounds and matching timeline bounds in milliseconds. Ends are exclusive. The music cue includes only the filename, signed start offset, volume percentage, enabled state and Solo setting. Folder paths, notes, flags, ratings and playback position stay in the viewer. Copying leaves every version unchanged.
 
 ### Review a sequence
 

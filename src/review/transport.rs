@@ -35,15 +35,19 @@ impl Review {
       return;
     }
     if !searching
-      && self.comparison.active()
+      && self.preview.is_some()
       && key.modifiers.platform
       && !key.modifiers.control
-      && !key.modifiers.shift
       && !key.modifiers.alt
       && key.key == "c"
+      && (key.modifiers.shift || self.comparison.active())
     {
       if !event.is_held {
-        self.copy_cut(cx);
+        if key.modifiers.shift {
+          self.copy_edit(cx);
+        } else {
+          self.copy_cut(cx);
+        }
       }
       cx.stop_propagation();
       return;

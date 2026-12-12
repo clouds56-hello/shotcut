@@ -1,3 +1,5 @@
+mod share;
+
 use crate::{library::Clip, review::music::MusicSettings};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -206,6 +208,41 @@ mod tests {
     assert_eq!(reopened.trims[&1], 500..1700);
     assert_eq!(reopened.trims[&0], 710..1800);
     assert_eq!(first.shots[1].end_ms, 1800);
+  }
+
+  #[test]
+  fn clipboard_contains_the_proposed_sequence_and_mix_without_private_details() {
+    let clips = [source("a"), source("b")];
+    let music = MusicSettings {
+      path: std::path::absolute("private/reference.wav").unwrap(),
+      start_ms: -125,
+      level: 35,
+      enabled: true,
+      solo: false,
+    };
+    let mut edit = Edit::capture(
+      &clips,
+      [(1, 700..1600), (0, 600..1200)].into_iter(),
+      Some((1, [700..1540, 635..1200])),
+      0,
+      Some(music),
+      Some(4),
+    )
+    .unwrap();
+    let value: serde_json::Value = serde_json::from_str(&edit.clipboard_json().unwrap()).unwrap();
+    assert_eq!(
+      value,
+      json!({
+        "schema_version": 1, "base_version": 4, "total_duration_ms": 1405,
+        "shots": [
+          {"segment_id":"b", "source_file":"test.mp4", "start_ms":700, "end_ms":1540, "timeline_start_ms":0, "timeline_end_ms":840},
+          {"segment_id":"a", "source_file":"test.mp4", "start_ms":635, "end_ms":1200, "timeline_start_ms":840, "timeline_end_ms":1405}
+        ],
+        "music": {"file_name":"reference.wav", "start_ms":-125, "level_percent":35, "enabled":true, "solo":false}
+      })
+    );
+    edit.music = None;
+    assert!(edit.clipboard_json().unwrap().contains("\"music\": null"));
   }
 
   #[test]
