@@ -36,6 +36,9 @@ The source viewer displays the original file timestamp. The ruler below it measu
 | T | Toggle Source Tape for the filtered clips |
 | P | Play all picks or return to review |
 | C | Play or replay the nearest cut in the picks preview |
+| Q | Compare the two frames at a cut or return to single view |
+| Tab | Switch the active side in Compare |
+| R | Reset both comparison frames to the cut |
 | Shift-Left / Shift-Right | Preview the previous or next cut in the picks preview |
 | S | Toggle skimming in the Media Pool |
 | V | Switch the Media Pool between list and filmstrip views |
@@ -77,6 +80,8 @@ The Media Pool footer shows the number and combined duration of **all picks in t
 Choose **Play picks** or press P to preview all picks in source order from the first frame. This works even when the current search has no results. Space, J/K/L, frame stepping, marker navigation and tape zoom work during the preview. Up and Down change clips at the current play speed. Review flags are read-only during playback in this mode.
 
 To check a transition, choose **Play cut** or press C. Playback starts up to one second before the nearest join and pauses up to one second after it. The highlighted interval stays within the two adjacent clips. Press C to replay the same cut, even when a short shot ends on the next join. Use the arrows beside **Replay cut** or Shift-Left and Shift-Right to inspect neighboring cuts. Press Space to resume ordinary playback.
+
+In the picks preview, press Q for **Compare**. The outgoing pane shows the last displayed frame of the first clip. The incoming pane shows the first frame of the second clip. Each timecode interval is clipped to the playable part of that sample. Click a pane or press Tab to select a side, then use Left and Right to step through the shot. R restores both edge frames. Click the tape to compare its nearest join, or use Shift-Left and Shift-Right to move between cuts. Press Q again to pause the single viewer on the incoming frame.
 
 The preview returns to the previous review position when the final pick finishes playing forward. Press Escape or P to leave early. The original clip returns paused with the same marker, In and Out points, filters and tape framing. An unreadable source stops the preview on that clip so you can inspect the error, move to another pick or go back.
 

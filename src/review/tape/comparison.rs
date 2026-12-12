@@ -1,0 +1,322 @@
+mod view;
+
+use super::*;
+use gpui::RenderImage;
+use map::Cut;
+use std::{ops::Range, sync::Arc};
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Side {
+  Outgoing,
+  Incoming,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct Request {
+  offset: u32,
+  probe_ms: Option<u64>,
+}
+
+impl Side {
+  const BOTH: [Self; 2] = [Self::Outgoing, Self::Incoming];
+
+  fn other(self) -> Self {
+    match self {
+      Self::Outgoing => Self::Incoming,
+      Self::Incoming => Self::Outgoing,
+    }
+  }
+
+  fn step(
+    self,
+    offset: u32,
+    sample: &Range<u64>,
+    clip: Range<u64>,
+    forward: bool,
+  ) -> Option<Request> {
+    let probe = if forward {
+      sample.end
+    } else {
+      sample.start.checked_sub(1)?
+    };
+    if !clip.contains(&probe) {
+      return None;
+    }
+    // Offsets count inward. Left and right always move in source time.
+    let offset = if forward == (self == Self::Incoming) {
+      offset.checked_add(1)?
+    } else {
+      offset.checked_sub(1)?
+    };
+    Some(Request {
+      offset,
+      probe_ms: Some(probe),
+    })
+  }
+}
+
+struct Still {
+  image: Arc<RenderImage>,
+  bounds: Range<u64>,
+}
+
+#[derive(Default)]
+struct Pane {
+  asset: Option<media::PreparedMedia>,
+  offset: u32,
+  still: Option<Still>,
+  error: Option<String>,
+  reset_pending: bool,
+}
+
+impl Pane {
+  fn replace(&mut self, still: Option<Still>, cx: &mut App) {
+    if let Some(old) = std::mem::replace(&mut self.still, still) {
+      cx.drop_image(old.image, None);
+    }
+  }
+
+  fn step(&self, side: Side, forward: bool) -> Option<Request> {
+    let still = self.still.as_ref()?;
+    let asset = self.asset.as_ref()?;
+    side.step(
+      self.offset,
+      &still.bounds,
+      asset.start_ms..asset.end_ms,
+      forward,
+    )
+  }
+}
+
+struct Pair {
+  incoming: usize,
+  selected: Side,
+  panes: [Pane; 2],
+}
+
+impl Pair {
+  fn row(&self, side: Side) -> usize {
+    self.incoming - 1 + side as usize
+  }
+}
+
+#[derive(Default)]
+pub(in crate::review) struct Comparison {
+  pair: Option<Pair>,
+  generation: u64,
+  busy: [bool; 2],
+}
+
+impl Comparison {
+  pub(in crate::review) fn active(&self) -> bool {
+    self.pair.is_some()
+  }
+
+  pub(in crate::review) fn clear(&mut self, cx: &mut App) {
+    if let Some(mut pair) = self.pair.take() {
+      self.generation += 1;
+      for pane in &mut pair.panes {
+        pane.replace(None, cx);
+      }
+    }
+  }
+}
+
+impl Review {
+  pub(in crate::review) fn toggle_comparison(
+    &mut self,
+    window: &mut Window,
+    cx: &mut Context<Self>,
+  ) {
+    if self.preview.is_none() || self.tape.dragging() {
+      return;
+    }
+    if self.comparison.active() {
+      self.comparison.clear(cx);
+      self.tape.cut = None;
+      self.focus_player(window, cx);
+      cx.notify();
+    } else if let Some(cut) = self.cut_target(CutCommand::Current) {
+      self.compare_cut(cut, window, cx);
+    }
+  }
+
+  pub(super) fn compare_cut(&mut self, cut: Cut, window: &mut Window, cx: &mut Context<Self>) {
+    if self.preview.is_none() || self.source_dir.is_none() {
+      return;
+    }
+    self.focus_player(window, cx);
+    // Seeking replaces any in-flight autoplay command, including a pending
+    // neighbor swap. The single viewer will be paused at the incoming frame.
+    self.seek_tape(cut.join_ms, 0., cx);
+    self.tape.cut = Some(cut);
+    self.comparison.pair = Some(Pair {
+      incoming: cut.incoming,
+      selected: Side::Outgoing,
+      panes: Default::default(),
+    });
+    for side in Side::BOTH {
+      self.decode_pane(side, Request::default(), cx);
+    }
+    cx.notify();
+  }
+
+  fn decode_pane(&mut self, side: Side, request: Request, cx: &mut Context<Self>) {
+    let slot = side as usize;
+    let comparison = &mut self.comparison;
+    if comparison.busy[slot] {
+      return;
+    }
+    let Some(pair) = &mut comparison.pair else {
+      return;
+    };
+    let Some(path) = self.source_dir.clone() else {
+      return;
+    };
+    let index = self.visible[pair.row(side)];
+    let pane = &mut pair.panes[slot];
+    pane.reset_pending = false;
+    let prepared = pane.asset.take();
+    let source = prepared
+      .is_none()
+      .then(|| self.library.clips[index].clone());
+    let generation = comparison.generation;
+    comparison.busy[slot] = true;
+    pane.error = None;
+    let work = cx.background_spawn(async move {
+      let asset = match (prepared, source) {
+        (Some(asset), _) => asset,
+        (_, Some(source)) => media::prepare_media(&path, &source)?,
+        _ => return Err("Source unavailable.".to_owned()),
+      };
+      let (frame, bounds) = asset.comparison_frame(side == Side::Outgoing, request.probe_ms)?;
+      let image = Arc::new(RenderImage::new([frame]));
+      Ok((asset, Still { image, bounds }))
+    });
+    cx.spawn(async move |view, cx| {
+      let result = work.await;
+      let _ = view.update(cx, |view, cx| {
+        let comparison = &mut view.comparison;
+        comparison.busy[slot] = false;
+        // Keep at most one background decode per side. Rapid changes skip
+        // intermediate cuts, even when the latest target is the same row.
+        if generation != comparison.generation {
+          view.decode_pane(side, Request::default(), cx);
+          return;
+        }
+        let Some(pair) = &mut comparison.pair else {
+          return;
+        };
+        let pane = &mut pair.panes[slot];
+        match result {
+          Ok((asset, still)) => {
+            pane.asset = Some(asset);
+            pane.replace(Some(still), cx);
+            pane.offset = request.offset;
+          }
+          Err(message) => {
+            pane.replace(None, cx);
+            pane.error = Some(message);
+          }
+        }
+        if pane.reset_pending {
+          view.decode_pane(side, Request::default(), cx);
+        }
+        cx.notify();
+      });
+    })
+    .detach();
+    cx.notify();
+  }
+
+  fn choose_pane(&mut self, side: Side, cx: &mut Context<Self>) {
+    if let Some(pair) = &mut self.comparison.pair {
+      pair.selected = side;
+      cx.notify();
+    }
+  }
+
+  fn step_pane(&mut self, side: Side, forward: bool, cx: &mut Context<Self>) {
+    self.choose_pane(side, cx);
+    if let Some(pair) = &self.comparison.pair
+      && let Some(request) = pair.panes[side as usize].step(side, forward)
+    {
+      self.decode_pane(side, request, cx);
+    }
+  }
+
+  pub(in crate::review) fn comparison_key(
+    &mut self,
+    key: &str,
+    held: bool,
+    cx: &mut Context<Self>,
+  ) -> bool {
+    let Some(pair) = &self.comparison.pair else {
+      return false;
+    };
+    let side = pair.selected;
+    match key {
+      "left" | "right" => self.step_pane(side, key == "right", cx),
+      "tab" if !held => self.choose_pane(side.other(), cx),
+      "r" if !held => self.reset_comparison(cx),
+      _ => return false,
+    }
+    true
+  }
+
+  fn reset_comparison(&mut self, cx: &mut Context<Self>) {
+    for side in Side::BOTH {
+      if let Some(pair) = &mut self.comparison.pair {
+        let pane = &mut pair.panes[side as usize];
+        if self.comparison.busy[side as usize] {
+          pane.reset_pending = pane.still.is_some();
+        } else if pane.offset != 0 || pane.error.is_some() {
+          self.decode_pane(side, Request::default(), cx);
+        }
+      }
+    }
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  #[test]
+  fn an_inward_step_probes_the_adjacent_sample_and_the_return_undoes_the_offset() {
+    let outgoing = |offset, range, forward| Side::Outgoing.step(offset, &range, 0..135, forward);
+    assert_eq!(outgoing(0, 100..135, true), None);
+    assert_eq!(
+      outgoing(0, 100..135, false),
+      Some(Request {
+        offset: 1,
+        probe_ms: Some(99)
+      })
+    );
+    assert_eq!(
+      outgoing(1, 55..100, true),
+      Some(Request {
+        offset: 0,
+        probe_ms: Some(100)
+      })
+    );
+    assert_eq!(outgoing(2, 0..55, false), None);
+    let incoming = |offset, range, forward| Side::Incoming.step(offset, &range, 72..1000, forward);
+    assert_eq!(incoming(0, 72..88, false), None);
+    assert_eq!(
+      incoming(0, 72..88, true),
+      Some(Request {
+        offset: 1,
+        probe_ms: Some(88)
+      })
+    );
+    assert_eq!(
+      incoming(1, 88..110, false),
+      Some(Request {
+        offset: 0,
+        probe_ms: Some(87)
+      })
+    );
+    assert_eq!(incoming(20, 987..1000, true), None);
+  }
+}

@@ -426,6 +426,14 @@ impl Review {
     if self.scrub.is_some() || self.tape.dragging() {
       return;
     }
+    if self.comparison.active() {
+      let fraction = ((x - bounds.left()) / bounds.size.width.max(px(1.))).clamp(0., 1.);
+      let time = self.tape.viewport.time(f64::from(fraction));
+      if let Some(cut) = self.tape.map.nearest_cut(time) {
+        self.compare_cut(cut, window, cx);
+      }
+      return;
+    }
     self.focus_player(window, cx);
     let resume_rate = if self.snapshot.audition.is_some() {
       0.

@@ -1,0 +1,191 @@
+use super::*;
+
+impl Review {
+  pub(in crate::review) fn comparison_button(&self, cx: &Context<Self>) -> Stateful<Div> {
+    let comparing = self.comparison.active();
+    button(
+      "compare-cut",
+      if comparing {
+        "Single view    Q"
+      } else {
+        "Compare    Q"
+      },
+      false,
+    )
+    .bg(rgb(BORDER))
+    .h(px(24.))
+    .flex_none()
+    .tooltip(hint(
+      "Switch between playback and the two frames at a cut    Q",
+    ))
+    .on_click(cx.listener(|view, _, window, cx| view.toggle_comparison(window, cx)))
+  }
+
+  pub(in crate::review) fn comparison_view(&self, cx: &Context<Self>) -> Option<Div> {
+    let pair = self.comparison.pair.as_ref()?;
+    let reset = pair
+      .panes
+      .iter()
+      .any(|pane| pane.offset > 0 || pane.error.is_some());
+    Some(
+      div()
+        .flex_1()
+        .min_w(px(0.))
+        .flex()
+        .flex_col()
+        .bg(rgb(PANEL))
+        .child(
+          section_header("Compare")
+            .child(
+              timecode(format!("{:02} → {:02}", pair.incoming, pair.incoming + 1))
+                .text_color(rgb(ACCENT)),
+            )
+            .children(self.cut_control(cx))
+            .child(
+              button("reset-comparison", "Reset    R", false)
+                .h(px(24.))
+                .bg(rgb(BORDER))
+                .tooltip(hint("Return both views to the cut    R"))
+                .when_else(
+                  reset,
+                  |item| item.on_click(cx.listener(|view, _, _, cx| view.reset_comparison(cx))),
+                  |item| item.opacity(0.4).cursor_default(),
+                ),
+            )
+            .child(div().flex_1())
+            .child(self.comparison_button(cx))
+            .child(self.back_to_review_button(cx)),
+        )
+        .child(
+          div()
+            .flex()
+            .flex_1()
+            .min_h(px(0.))
+            .gap(px(2.))
+            .bg(rgb(BASE))
+            .children(Side::BOTH.map(|side| self.comparison_pane(pair, side, cx))),
+        ),
+    )
+  }
+
+  fn comparison_pane(&self, pair: &Pair, side: Side, cx: &Context<Self>) -> Div {
+    let slot = side as usize;
+    let pane = &pair.panes[slot];
+    let row = pair.row(side);
+    let clip = &self.library.clips[self.visible[row]];
+    let outgoing = side == Side::Outgoing;
+    let selected = side == pair.selected;
+    let label = if outgoing { "Outgoing" } else { "Incoming" };
+    let caption = if pane.offset == 0 {
+      if outgoing {
+        "Last frame".into()
+      } else {
+        "First frame".into()
+      }
+    } else {
+      format!("{}{}f", if outgoing { "−" } else { "+" }, pane.offset)
+    };
+    let step = |forward| {
+      let (id, text, tip) = if forward {
+        ("compare-next", "›", "Next frame    →")
+      } else {
+        ("compare-prev", "‹", "Previous frame    ←")
+      };
+      button((id, slot), text, false)
+        .w(px(28.))
+        .h(px(24.))
+        .px_0()
+        .text_size(px(16.))
+        .flex_none()
+        .tooltip(hint(tip))
+        .when_else(
+          pane.step(side, forward).is_some(),
+          |item| {
+            item.on_click(cx.listener(move |view, _, _, cx| view.step_pane(side, forward, cx)))
+          },
+          |item| item.opacity(0.35).cursor_default(),
+        )
+    };
+    div()
+      .flex_1()
+      .min_w(px(0.))
+      .flex()
+      .flex_col()
+      .bg(rgb(PANEL))
+      .child(
+        div()
+          .h(px(34.))
+          .flex_none()
+          .flex()
+          .items_center()
+          .gap_3()
+          .px_3()
+          .when(selected, |bar| bar.bg(rgb(SELECTED)))
+          .child(
+            div()
+              .flex_none()
+              .text_color(rgb(if selected { ACCENT } else { TEXT }))
+              .font_weight(gpui::FontWeight::SEMIBOLD)
+              .child(label),
+          )
+          .child(
+            div()
+              .flex_1()
+              .min_w(px(0.))
+              .truncate()
+              .text_color(rgb(MUTED))
+              .child(clip.source_file.clone()),
+          )
+          .child(timecode(format!("{:02}", row + 1)).text_color(rgb(MUTED))),
+      )
+      .child(
+        div()
+          .id(("compare-image", slot))
+          .relative()
+          .flex_1()
+          .min_h(px(0.))
+          .overflow_hidden()
+          .cursor_pointer()
+          .bg(rgb(0x050607))
+          .map(|body| match &pane.still {
+            Some(frame) => body.child(still_image(frame.image.clone())),
+            None => body.child(player_message(
+              pane
+                .error
+                .clone()
+                .unwrap_or_else(|| "Loading frame…".into()),
+            )),
+          })
+          .on_click(cx.listener(move |view, _, _, cx| view.choose_pane(side, cx))),
+      )
+      .child(
+        div()
+          .h(px(42.))
+          .flex_none()
+          .flex()
+          .items_center()
+          .gap_1()
+          .px_3()
+          .when_some(pane.still.as_ref(), |bar, frame| {
+            bar.child(
+              timecode(format!(
+                "{} – {}",
+                format_time(frame.bounds.start),
+                format_time(frame.bounds.end)
+              ))
+              .text_color(rgb(if selected { ACCENT } else { TEXT })),
+            )
+          })
+          .child(div().flex_1())
+          .child(step(false))
+          .child(div().w(px(74.)).text_center().text_color(rgb(MUTED)).child(
+            if self.comparison.busy[slot] {
+              "…".into()
+            } else {
+              caption
+            },
+          ))
+          .child(step(true)),
+      )
+  }
+}

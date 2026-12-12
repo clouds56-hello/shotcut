@@ -111,6 +111,7 @@ pub struct Review {
   flag_filter: flags::Filter,
   tape: tape::SourceTape,
   preview: Option<preview::ReturnPoint>,
+  comparison: tape::Comparison,
   usage: Usage,
   score: Option<u8>,
   search: Entity<SearchInput>,
@@ -192,6 +193,7 @@ impl Review {
       flag_filter: flags::Filter::Any,
       tape: tape::SourceTape::default(),
       preview: None,
+      comparison: tape::Comparison::default(),
       usage: Usage::All,
       score: None,
       search,
@@ -498,6 +500,7 @@ impl Review {
   }
 
   fn load_media(&mut self, cx: &mut Context<Self>) {
+    self.comparison.clear(cx);
     self.clear_skim(cx);
     self.tape.reset_clip();
     self.inspector_scroll = gpui::ScrollHandle::new();
@@ -575,6 +578,10 @@ impl Review {
   }
 
   fn toggle_playback(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    if self.comparison.active() {
+      self.play_cut(tape::CutCommand::Current, window, cx);
+      return;
+    }
     if self.stop_handoff(cx) || !self.snapshot.ready || self.scrub.is_some() || self.tape.dragging()
     {
       return;
@@ -802,6 +809,24 @@ fn search_text(clip: &Clip) -> String {
     search.push_str(&point.description);
   }
   search.to_lowercase()
+}
+
+fn still_image(image: std::sync::Arc<gpui::RenderImage>) -> Div {
+  div()
+    .absolute()
+    .inset_0()
+    .bg(rgb(0x050607))
+    .overflow_hidden()
+    .child(
+      canvas(
+        |_, _, _| {},
+        move |bounds, (), window, _| {
+          let fit = gpui::ObjectFit::Contain.get_bounds(bounds, image.size(0));
+          let _ = window.paint_image(bounds, fit, Default::default(), image, 0, false);
+        },
+      )
+      .size_full(),
+    )
 }
 
 fn player_message(text: impl Into<SharedString>) -> Div {

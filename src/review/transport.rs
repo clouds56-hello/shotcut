@@ -37,10 +37,26 @@ impl Review {
     if searching || key.modifiers.platform || key.modifiers.control {
       return;
     }
+    if self.comparison.active() {
+      if !key.modifiers.shift
+        && !key.modifiers.alt
+        && self.comparison_key(&key.key, event.is_held, cx)
+      {
+        cx.stop_propagation();
+        return;
+      }
+      if !matches!(
+        key.key.as_str(),
+        "p" | "q" | "c" | "z" | "=" | "+" | "-" | "left" | "right"
+      ) {
+        return;
+      }
+    }
     if self.preview.is_some()
       && !matches!(
         key.key.as_str(),
         "p"
+          | "q"
           | "c"
           | "j"
           | "k"
@@ -94,6 +110,7 @@ impl Review {
         "c" if self.preview.is_some() && !event.is_held => {
           self.play_cut(tape::CutCommand::Current, window, cx)
         }
+        "q" if self.preview.is_some() && !event.is_held => self.toggle_comparison(window, cx),
         "=" | "+" if self.tape.enabled => self.zoom_tape(tape::Zoom::In, window, cx),
         "-" if self.tape.enabled => self.zoom_tape(tape::Zoom::Out, window, cx),
         "z" if self.tape.enabled && !event.is_held => self.zoom_tape(tape::Zoom::Clip, window, cx),
@@ -183,6 +200,9 @@ impl Review {
   }
 
   pub(super) fn viewer(&self, clip: &Clip, cx: &mut Context<Self>) -> Div {
+    if let Some(two_up) = self.comparison_view(cx) {
+      return two_up;
+    }
     let ready = self.snapshot.ready;
     let skim = self.viewer_skim();
     let (title, filename, source_ms) = if let Some(frame) = skim {
@@ -306,14 +326,10 @@ impl Review {
               .child(filename),
           )
           .children(flags)
-          .when(preview, |bar| {
-            bar.child(
-              button("back-to-review", "Back to review    Esc", true)
-                .flex_none()
-                .h(px(24.))
-                .on_click(cx.listener(|view, _, _, cx| view.end_pick_preview(cx))),
-            )
+          .when(preview && self.visible.len() > 1, |bar| {
+            bar.child(self.comparison_button(cx))
           })
+          .when(preview, |bar| bar.child(self.back_to_review_button(cx)))
           .child(
             timecode(format_time(source_ms))
               .text_color(rgb(ACCENT))

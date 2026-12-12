@@ -1,5 +1,5 @@
 use super::*;
-use gpui::{ObjectFit, RenderImage};
+use gpui::RenderImage;
 use std::sync::Arc;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -162,22 +162,7 @@ impl Preview {
   }
 
   pub(super) fn overlay(&self) -> Div {
-    let image = self.image.clone();
-    div()
-      .absolute()
-      .inset_0()
-      .bg(rgb(0x050607))
-      .overflow_hidden()
-      .child(
-        canvas(
-          |_, _, _| {},
-          move |bounds, (), window, _| {
-            let fit = ObjectFit::Contain.get_bounds(bounds, image.size(0));
-            let _ = window.paint_image(bounds, fit, Default::default(), image, 0, false);
-          },
-        )
-        .size_full(),
-      )
+    still_image(self.image.clone())
   }
 }
 

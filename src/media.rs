@@ -19,7 +19,7 @@ use objc2_core_media::{
   kCMTimeZero,
 };
 use objc2_foundation::{NSArray, NSDictionary, NSNumber, NSString, NSURL};
-use std::{ffi::CString, fs, os::unix::ffi::OsStrExt, path::Path, ptr::NonNull};
+use std::{ffi::CString, fs, ops::Range, os::unix::ffi::OsStrExt, path::Path, ptr::NonNull};
 
 pub struct PreparedMedia {
   pub start_ms: u64,
@@ -73,6 +73,31 @@ impl PreparedMedia {
       (960, 540)
     };
     self.image_at(at_ms, size)
+  }
+
+  /// Decode on a background executor. An absent probe selects the frame at
+  /// the cut. A source-time probe selects the sample containing that instant.
+  pub fn comparison_frame(
+    &self,
+    outgoing: bool,
+    probe_ms: Option<u64>,
+  ) -> Result<(Frame, Range<u64>), String> {
+    let bounds = autoreleasepool(|_| self.comparison_bounds(outgoing, probe_ms))
+      .ok_or_else(|| "No comparison frame is available at this source time.".to_owned())?;
+    let size = if self.aspect_ratio < 1. {
+      (900, 1440)
+    } else {
+      (1440, 900)
+    };
+    let at = probe_ms.unwrap_or(if outgoing {
+      bounds.end - 1
+    } else {
+      bounds.start
+    });
+    let image = self
+      .image_at(at, size)
+      .ok_or_else(|| "Could not decode the comparison frame.".to_owned())?;
+    Ok((image, bounds))
   }
 
   // The synchronous decoder only runs on a background executor.

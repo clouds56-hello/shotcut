@@ -1,3 +1,4 @@
+mod comparison;
 mod cuts;
 mod frames;
 mod map;
@@ -7,6 +8,7 @@ mod viewport;
 
 use super::*;
 use crate::player::WarmClip;
+pub(super) use comparison::Comparison;
 pub(super) use cuts::CutCommand;
 use map::TapeMap;
 pub(super) use navigation::Zoom;
@@ -310,6 +312,7 @@ impl Review {
 
   pub(super) fn follow_tape(&mut self, boundary: Option<f32>, cx: &mut Context<Self>) {
     if !self.tape.enabled
+      || self.comparison.active()
       || !self.snapshot.ready
       || self.loading
       || self.scrub.is_some()
@@ -458,6 +461,7 @@ impl Review {
     let Some(&index) = self.visible.get(row) else {
       return;
     };
+    self.comparison.clear(cx);
     self.tape.cancel();
     self.tape.take_landing();
     self.point_index = None;

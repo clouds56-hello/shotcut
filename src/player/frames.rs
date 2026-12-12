@@ -1,32 +1,64 @@
 use super::{Playback, media_time};
+use crate::media::PreparedMedia;
+use objc2_av_foundation::AVAssetTrack;
 use objc2_core_media::{CMTime, CMTimeMapping, CMTimeRoundingMethod};
 use std::ops::Range;
 
 impl Playback {
   pub(super) fn frame_bounds(&self, previous: bool) -> Range<u64> {
+    let frames = TrackFrames {
+      track: &self.track,
+      mappings: &self.time_mappings,
+    };
     resolve_frame(
       self.source_time(),
       previous,
       self.start_ms..self.end_ms,
-      |at| {
-        self.sample_frame(at).unwrap_or_else(|| {
-          // SAFETY: The loaded video track is retained on this thread.
-          estimated_frame(at, unsafe { self.track.nominalFrameRate() })
-        })
-      },
+      |at| frames.at(at),
     )
+  }
+}
+
+impl PreparedMedia {
+  pub(crate) fn comparison_bounds(
+    &self,
+    outgoing: bool,
+    probe_ms: Option<u64>,
+  ) -> Option<Range<u64>> {
+    let track = self.video_track()?;
+    let frames = TrackFrames {
+      track: &track,
+      mappings: &self.time_mappings,
+    };
+    comparison_sample(self.start_ms..self.end_ms, outgoing, probe_ms, |at| {
+      frames.at(at)
+    })
+  }
+}
+
+struct TrackFrames<'a> {
+  track: &'a AVAssetTrack,
+  mappings: &'a [CMTimeMapping],
+}
+
+impl TrackFrames<'_> {
+  fn at(&self, time: CMTime) -> Range<u64> {
+    self.sample_frame(time).unwrap_or_else(|| {
+      // SAFETY: The loaded video track is retained on this thread.
+      estimated_frame(time, unsafe { self.track.nominalFrameRate() })
+    })
   }
 
   fn sample_frame(&self, at: CMTime) -> Option<Range<u64>> {
     // AVPlayer uses track time. The sample cursor uses media time, which may
     // include a decoding offset or a different playback rate for each edit.
-    // SAFETY: The track is retained and the cursor stays on the main thread.
+    // SAFETY: The track is retained and the cursor stays on the calling thread.
     unsafe {
       if !self.track.canProvideSampleCursors() {
         return None;
       }
       let mapping = self
-        .time_mappings
+        .mappings
         .iter()
         .find(|map| map.target.contains_time(at))?;
       let time = at.map_time_from_range_to_range(mapping.target, mapping.source);
@@ -46,6 +78,26 @@ impl Playback {
       Some(start..limit)
     }
   }
+}
+
+fn comparison_sample(
+  clip: Range<u64>,
+  outgoing: bool,
+  probe_ms: Option<u64>,
+  lookup: impl Fn(CMTime) -> Range<u64>,
+) -> Option<Range<u64>> {
+  // A step probes just outside the previous interval. Reject an out-of-bounds
+  // probe before playback's normal clamping can repeat the same edge frame.
+  let at = match probe_ms {
+    Some(ms) => ms,
+    None if outgoing => clip.end.checked_sub(1)?,
+    None => clip.start,
+  };
+  if !clip.contains(&at) {
+    return None;
+  }
+  let frame = resolve_frame(media_time(at), false, clip, lookup);
+  frame.contains(&at).then_some(frame)
 }
 
 fn track_ms(mapping: &CMTimeMapping, sample: CMTime) -> Option<u64> {
@@ -144,6 +196,67 @@ mod tests {
     assert_eq!(frame(clip.start, true), 6600..6640);
     assert_eq!(frame(clip.end, true), 6680..6730);
     assert_eq!(frame(clip.end, false), 6680..6730);
+  }
+
+  #[test]
+  fn comparison_probes_variable_duration_samples_directly() {
+    let samples = [100, 180, 210, 275, 300];
+    let lookup = |time| {
+      let at = sample_ms(time).unwrap();
+      let index = samples.partition_point(|&start| start <= at) - 1;
+      samples[index]..samples[index + 1]
+    };
+    let frame = |outgoing, ms| comparison_sample(110..250, outgoing, ms, lookup);
+    let last = frame(true, None).unwrap();
+    let first = frame(false, None).unwrap();
+    assert_eq!(last, 210..250);
+    assert_eq!(first, 110..180);
+    assert_eq!(frame(true, Some(last.start - 1)), Some(180..210));
+    assert_eq!(frame(false, Some(first.end)), Some(180..210));
+    assert_eq!(frame(true, Some(179)), Some(first));
+    assert_eq!(frame(false, Some(210)), Some(last));
+    assert_eq!(frame(true, Some(109)), None);
+    assert_eq!(frame(false, Some(250)), None);
+    assert_eq!(
+      comparison_sample(110..210, true, None, lookup),
+      Some(180..210)
+    );
+    assert_eq!(
+      comparison_sample(210..250, false, None, lookup),
+      Some(210..250)
+    );
+  }
+
+  #[test]
+  fn a_one_millisecond_clip_has_one_frame_on_either_side() {
+    for outgoing in [false, true] {
+      let frame = |clip, ms| comparison_sample(clip, outgoing, ms, |_| 0..34);
+      assert_eq!(frame(0..1, None), Some(0..1));
+      assert_eq!(frame(0..1, Some(1)), None);
+      assert_eq!(frame(10..11, None), Some(10..11));
+      assert_eq!(frame(10..11, Some(10)), Some(10..11));
+      assert_eq!(frame(10..11, Some(9)), None);
+      assert_eq!(frame(10..11, Some(11)), None);
+    }
+  }
+
+  #[test]
+  fn a_distant_probe_needs_just_one_lookup_and_an_invalid_one_needs_none() {
+    let calls = std::cell::Cell::new(0);
+    let lookup = |time| {
+      calls.set(calls.get() + 1);
+      assert_eq!(sample_ms(time), Some(12_345));
+      12_337..12_384
+    };
+    assert_eq!(
+      comparison_sample(0..96_000, true, Some(12_345), lookup),
+      Some(12_337..12_384)
+    );
+    assert_eq!(
+      comparison_sample(0..96_000, false, Some(96_000), lookup),
+      None
+    );
+    assert_eq!(calls.get(), 1);
   }
 
   #[test]

@@ -9,7 +9,7 @@ pub(crate) enum CutCommand {
 }
 
 impl Review {
-  fn cut_target(&self, command: CutCommand) -> Option<Cut> {
+  pub(super) fn cut_target(&self, command: CutCommand) -> Option<Cut> {
     // A very short incoming shot may end closer to another cut. Keep the
     // inspected join as the anchor until a manual transport action releases it.
     let anchor = self
@@ -35,6 +35,10 @@ impl Review {
     let Some(cut) = self.cut_target(command) else {
       return;
     };
+    if self.comparison.active() && !matches!(command, CutCommand::Current) {
+      self.compare_cut(cut, window, cx);
+      return;
+    }
     self.focus_player(window, cx);
     self.seek_tape(cut.start_ms, 1., cx);
     self.tape.cut = Some(cut);
@@ -45,10 +49,15 @@ impl Review {
     if self.preview.is_none() || self.visible.len() < 2 {
       return None;
     }
-    let label = self.tape.cut.map_or_else(
-      || "Play cut".to_owned(),
-      |cut| format!("Replay cut   {:02} → {:02}", cut.incoming, cut.incoming + 1),
-    );
+    let comparing = self.comparison.active();
+    let label = if comparing {
+      "Play cut    C".to_owned()
+    } else {
+      self.tape.cut.map_or_else(
+        || "Play cut".to_owned(),
+        |cut| format!("Replay cut   {:02} → {:02}", cut.incoming, cut.incoming + 1),
+      )
+    };
     let step = |id: &'static str, label: &'static str, command: CutCommand, tip: &'static str| {
       button(id, label, false)
         .h(px(25.))
@@ -76,14 +85,14 @@ impl Review {
             "prev-cut",
             "‹",
             CutCommand::Previous,
-            "Play previous cut    Shift ←",
+            "Previous cut    Shift ←",
           ))
         })
         .child(
           button("play-cut", label, self.tape.cut.is_some())
             .h(px(25.))
             .flex_none()
-            .when(multiple, |item| item.w(px(140.)))
+            .when(multiple && !comparing, |item| item.w(px(140.)))
             .tooltip(hint("Play one second on each side of the nearest cut    C"))
             .on_click(
               cx.listener(|view, _, window, cx| view.play_cut(CutCommand::Current, window, cx)),
@@ -94,7 +103,7 @@ impl Review {
             "next-cut",
             "›",
             CutCommand::Next,
-            "Play next cut    Shift →",
+            "Next cut    Shift →",
           ))
         }),
     )
