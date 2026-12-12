@@ -401,16 +401,21 @@ impl Review {
     let Some((row, source_ms)) = self.tape.map.playback_at(time_ms, rate) else {
       return;
     };
-    let Some(&index) = self.visible.get(row) else {
-      return;
-    };
     let rate =
       if (rate < 0. && time_ms == 0) || (rate > 0. && time_ms >= self.tape.map.duration_ms()) {
         0.
       } else {
         rate
       };
+    self.seek_row(row, source_ms, rate, cx);
+  }
+
+  pub(super) fn seek_row(&mut self, row: usize, source_ms: u64, rate: f32, cx: &mut Context<Self>) {
+    let Some(&index) = self.visible.get(row) else {
+      return;
+    };
     self.tape.cancel();
+    self.tape.take_landing();
     self.point_index = None;
     self.scrub = None;
     self.restore = None;

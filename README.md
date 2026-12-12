@@ -16,7 +16,11 @@ Pass `--resume` to remember the last clip, source position, and window bounds be
 
 ## Review footage
 
-Select a thumbnail in **Media Pool** to open a clip at its first frame. Filter by usage or image quality and search descriptions, sources, and notes. Use **Refresh** after changing the JSON files. The media pool and inspector can be hidden independently. Narrow windows show one side panel at a time.
+Select the text beside a thumbnail in **Media Pool** to open a different clip at its first frame. Filter by usage or image quality and search descriptions, sources, and notes. Use **Refresh** after changing the JSON files. The media pool and inspector can be hidden independently. Narrow windows show one side panel at a time.
+
+Move across a thumbnail to skim a clip. When paused, the viewer temporarily shows the sampled frame, source time, and a nearby marker note or clip description. During playback, only the thumbnail changes. The inspector, timeline, and marks stay on the selected clip. Move away or press Escape to dismiss the preview.
+
+Click the thumbnail to open the clip at the pointer. Turn off **Skim** to make the whole row select a clip at its start. Skimming is enabled by default.
 
 The source viewer displays the original file timestamp. The ruler below it measures time from the start of the clip. Drag across the filmstrip to scrub, or click a marker on the ruler or in **Inspector** to pause on that moment. **Copy reference** copies the clip ID, source interval, and selected marker. **Show JSON** reveals the clip file in Finder.
 
@@ -24,6 +28,7 @@ The source viewer displays the original file timestamp. The ruler below it measu
 | --- | --- |
 | Space or click the viewer | Play, pause, or replay from the in point |
 | T | Toggle Source Tape for the filtered clips |
+| S | Toggle skimming in the Media Pool |
 | + / − | Zoom the tape in or out around the playhead |
 | Z / Shift-Z | Frame the current clip or fit the entire tape |
 | J / K / L | Play backward, pause, or play forward. Repeat J or L for 2× and 4× |

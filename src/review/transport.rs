@@ -61,6 +61,7 @@ impl Review {
         "l" if !event.is_held => self.transport(Transport::Forward, window, cx),
         "f" if !event.is_held => self.toggle_cinema(window, cx),
         "t" if !event.is_held => self.toggle_tape(window, cx),
+        "s" if !event.is_held => self.toggle_skim(window, cx),
         "home" if self.tape.enabled => self.tape_edge(false, cx),
         "end" if self.tape.enabled => self.tape_edge(true, cx),
         "home" => self.set_point(None, window, cx),
@@ -137,7 +138,20 @@ impl Review {
 
   pub(super) fn viewer(&self, clip: &Clip, cx: &mut Context<Self>) -> Div {
     let ready = self.snapshot.ready;
-    let source_ms = self.source_position(clip);
+    let skim = self.viewer_skim();
+    let (title, filename, source_ms) = if let Some(frame) = skim {
+      (
+        "Skim",
+        self.library.clips[frame.index].source_file.clone(),
+        frame.source_ms,
+      )
+    } else {
+      (
+        "Source",
+        clip.source_file.clone(),
+        self.source_position(clip),
+      )
+    };
     let video = div()
       .relative()
       .flex_1()
@@ -171,7 +185,8 @@ impl Review {
             });
           stage.child(player_message(message.to_owned()))
         }
-      });
+      })
+      .when_some(skim, |stage, frame| stage.child(frame.overlay()));
     let current = self.current_row().unwrap_or(0);
     let rate = self.transport_rate();
     let playing = rate != 0.;
@@ -231,13 +246,16 @@ impl Review {
       .flex_col()
       .bg(rgb(PANEL))
       .child(
-        section_header("Source")
+        section_header(title)
+          .when(skim.is_some(), |bar| {
+            bar.bg(rgb(SELECTED)).text_color(rgb(ACCENT))
+          })
           .child(
             div()
               .flex_1()
               .truncate()
               .text_color(rgb(MUTED))
-              .child(clip.source_file.clone()),
+              .child(filename),
           )
           .child(
             timecode(format_time(source_ms))
@@ -246,7 +264,9 @@ impl Review {
           ),
       )
       .child(video)
-      .child(
+      .child(if let Some(frame) = skim {
+        frame.caption(&self.library.clips[frame.index], &self.visible)
+      } else {
         div()
           .flex_none()
           .h(px(46.))
@@ -271,8 +291,8 @@ impl Review {
               })
               .when(!ready, |button| button.opacity(0.4).cursor_default()),
             ),
-          ),
-      )
+          )
+      })
   }
 }
 

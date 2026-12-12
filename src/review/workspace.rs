@@ -1,6 +1,6 @@
 use super::*;
 use gpui::{FontWeight, ObjectFit, RenderImage, img};
-use std::sync::Arc;
+use std::{cell::Cell, rc::Rc, sync::Arc};
 
 const POOL_WIDTH: f32 = 302.;
 const INSPECTOR_WIDTH: f32 = 250.;
@@ -128,13 +128,25 @@ impl Review {
           let &index = state.visible.get(row)?;
           let clip = &state.library.clips[index];
           let selected = state.selected == Some(index);
-          let thumbnail = state
-            .thumbnails
-            .get(state.source_dir.as_deref(), clip, window, cx);
+          let preview = state.skim.preview(index);
+          let thumbnail = preview.map(|frame| frame.image.clone()).or_else(|| {
+            state
+              .thumbnails
+              .get(state.source_dir.as_deref(), clip, window, cx)
+          });
+          let label = state.skim.label(index);
+          let slot = pool_thumbnail(
+            &view,
+            index,
+            thumbnail,
+            state.skim.fraction(index, clip),
+            !state.skim.disabled && state.source_dir.is_some(),
+          );
           let weak = view.downgrade();
           Some(
-            clip_row(clip, selected, thumbnail).on_click(move |_, window, cx| {
+            clip_row(clip, selected, slot, label).on_click(move |_, window, cx| {
               let _ = weak.update(cx, |view, cx| {
+                view.clear_skim(cx);
                 view.focus_player(window, cx);
                 view.select(index, cx);
               });
@@ -185,7 +197,26 @@ impl Review {
       .bg(rgb(PANEL))
       .border_r_1()
       .border_color(rgb(0x070809))
-      .child(section_header("Media Pool").child(div().text_color(rgb(MUTED)).child(count)))
+      .child(
+        section_header("Media Pool")
+          .child(
+            div()
+              .flex_1()
+              .truncate()
+              .text_color(rgb(MUTED))
+              .child(count),
+          )
+          .child(
+            button("skim", "Skim", !self.skim.disabled)
+              .h(px(22.))
+              .flex_none()
+              .tooltip(|_, cx| {
+                cx.new(|_| transport::Tip("Preview by moving across a thumbnail    S"))
+                  .into()
+              })
+              .on_click(cx.listener(|view, _, window, cx| view.toggle_skim(window, cx))),
+          ),
+      )
       .child(
         div()
           .flex()
@@ -371,6 +402,7 @@ impl Render for Review {
     self.follow_tape_view();
     let viewport = window.viewport_size();
     let (pool, inspector) = self.panels.visible(viewport.width);
+    self.check_skim(pool, window, cx);
     let width = if pool {
       viewport.width - px(POOL_WIDTH)
     } else {
@@ -380,6 +412,7 @@ impl Render for Review {
       .id("clip-review")
       .track_focus(&self.focus)
       .key_context("ClipReview")
+      .capture_key_down(cx.listener(|view, _, _, cx| view.clear_skim(cx)))
       .on_action(cx.listener(|view, _: &FocusSearch, window, cx| view.focus_search(window, cx)))
       .on_action(cx.listener(|view, _: &ReloadClips, _, cx| view.reload(cx)))
       .on_action(
@@ -444,7 +477,102 @@ impl Render for Review {
   }
 }
 
-fn clip_row(clip: &Clip, selected: bool, thumbnail: Option<Arc<RenderImage>>) -> Stateful<Div> {
+fn pool_thumbnail(
+  view: &Entity<Review>,
+  index: usize,
+  image: Option<Arc<RenderImage>>,
+  cursor: Option<f32>,
+  enabled: bool,
+) -> Stateful<Div> {
+  let slot = div()
+    .id("thumbnail")
+    .relative()
+    .flex_none()
+    .w(px(92.))
+    .h(px(53.))
+    .bg(rgb(0x101214))
+    .overflow_hidden()
+    .rounded(px(2.))
+    .when_some(image, |slot, image| {
+      slot.child(
+        img(image)
+          .size_full()
+          .aspect_ratio(92. / 53.)
+          .object_fit(ObjectFit::Contain),
+      )
+    });
+  if !enabled {
+    return slot;
+  }
+  let bounds = Rc::new(Cell::new(None::<Bounds<Pixels>>));
+  let at = {
+    let bounds = bounds.clone();
+    move |x: Pixels| {
+      bounds
+        .get()
+        .map(|b| ((x - b.left()) / b.size.width.max(px(1.))).clamp(0., 1.))
+    }
+  };
+  let pointer = at.clone();
+  let hover = view.downgrade();
+  let leave = view.downgrade();
+  let click = view.downgrade();
+  slot
+    .child(
+      canvas(move |b, _, _| bounds.set(Some(b)), |_, (), _, _| {})
+        .absolute()
+        .size_full(),
+    )
+    .when_some(cursor, |slot, position| {
+      slot.child(
+        div()
+          .absolute()
+          .inset_0()
+          .border_b_2()
+          .border_color(rgb(ACCENT))
+          .child(
+            div()
+              .absolute()
+              .left(relative(position))
+              .ml(px(-1.))
+              .h_full()
+              .w(px(2.))
+              .bg(rgb(PLAYHEAD)),
+          ),
+      )
+    })
+    .on_mouse_move(move |event, _, cx| {
+      if event.pressed_button.is_none()
+        && let Some(fraction) = pointer(event.position.x)
+      {
+        let _ = hover.update(cx, |view, cx| view.skim_at(index, fraction, cx));
+      }
+    })
+    .on_hover(move |over, _, cx| {
+      if !*over {
+        let _ = leave.update(cx, |view, cx| {
+          if view.skim.hovering(index) {
+            view.clear_skim(cx);
+          }
+        });
+      }
+    })
+    .on_click(move |event, window, cx| {
+      if let Some(fraction) = at(event.position().x) {
+        cx.stop_propagation();
+        let _ = click.update(cx, |view, cx| {
+          view.open_thumbnail(index, fraction, window, cx)
+        });
+      }
+    })
+}
+
+fn clip_row(
+  clip: &Clip,
+  selected: bool,
+  slot: Stateful<Div>,
+  skim: Option<String>,
+) -> Stateful<Div> {
   let duration = format!("{:.2}s", (clip.end_ms - clip.start_ms) as f64 / 1000.);
   div()
     .id(SharedString::from(clip.segment_id.clone()))
@@ -459,25 +587,7 @@ fn clip_row(clip: &Clip, selected: bool, thumbnail: Option<Arc<RenderImage>>) ->
     .border_color(rgb(0x101214))
     .bg(rgb(if selected { SELECTED } else { PANEL }))
     .when(!selected, |row| row.hover(|style| style.bg(rgb(RAISED))))
-    .child(
-      div()
-        .relative()
-        .flex_none()
-        .w(px(92.))
-        .h(px(53.))
-        .bg(rgb(0x101214))
-        .overflow_hidden()
-        .rounded(px(2.))
-        .when_some(thumbnail, |slot, image| {
-          slot.child(
-            img(image)
-              .w(px(92.))
-              .h(px(53.))
-              .aspect_ratio(92. / 53.)
-              .object_fit(ObjectFit::Contain),
-          )
-        }),
-    )
+    .child(slot)
     .child(
       div()
         .flex_1()
@@ -516,7 +626,8 @@ fn clip_row(clip: &Clip, selected: bool, thumbnail: Option<Arc<RenderImage>>) ->
               div()
                 .truncate()
                 .font_family("Menlo")
-                .child(format_time(clip.start_ms)),
+                .when(skim.is_some(), |label| label.text_color(rgb(ACCENT)))
+                .child(skim.unwrap_or_else(|| format_time(clip.start_ms))),
             )
             .child(duration)
             .child(if clip.used_in.is_empty() {

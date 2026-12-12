@@ -1,4 +1,5 @@
 mod marks;
+mod skim;
 mod tape;
 mod timeline;
 mod transport;
@@ -99,6 +100,7 @@ pub struct Review {
   score: Option<u8>,
   search: Entity<SearchInput>,
   thumbnails: Thumbnails,
+  skim: skim::Skimmer,
   panels: workspace::Panels,
   focus: FocusHandle,
   scroll: UniformListScrollHandle,
@@ -172,6 +174,7 @@ impl Review {
       score: None,
       search,
       thumbnails: Thumbnails::default(),
+      skim: skim::Skimmer::default(),
       panels: workspace::Panels::default(),
       focus,
       scroll: UniformListScrollHandle::new(),
@@ -229,6 +232,7 @@ impl Review {
   }
 
   fn reload(&mut self, cx: &mut Context<Self>) {
+    self.clear_skim(cx);
     self.tape.reset_clip();
     let path = self.clips_dir.clone();
     self.load_generation += 1;
@@ -285,6 +289,7 @@ impl Review {
   }
 
   fn filter(&mut self, cx: &mut Context<Self>, reload_media: bool) {
+    self.clear_skim(cx);
     let query = self.search.read(cx).query().trim().to_lowercase();
     let terms: Vec<_> = query.split_whitespace().collect();
     self.visible = self
@@ -419,6 +424,7 @@ impl Review {
   }
 
   fn load_media(&mut self, cx: &mut Context<Self>) {
+    self.clear_skim(cx);
     self.tape.reset_clip();
     self.inspector_scroll = gpui::ScrollHandle::new();
     self.marks = marks::Marks::default();

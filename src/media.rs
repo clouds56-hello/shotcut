@@ -62,9 +62,22 @@ impl PreparedMedia {
     }
   }
 
+  pub fn thumbnail(&self, at_ms: u64) -> Option<Frame> {
+    self.image_at(at_ms, (240, 135))
+  }
+
+  pub fn skim_frame(&self, at_ms: u64) -> Option<Frame> {
+    let size = if self.aspect_ratio < 1. {
+      (540, 960)
+    } else {
+      (960, 540)
+    };
+    self.image_at(at_ms, size)
+  }
+
   // The synchronous decoder only runs on a background executor.
   #[allow(deprecated)]
-  pub fn thumbnail(&self, at_ms: u64) -> Option<Frame> {
+  fn image_at(&self, at_ms: u64, size: (u32, u32)) -> Option<Frame> {
     let at_ms = at_ms.clamp(self.start_ms, self.end_ms - 1);
     autoreleasepool(|_| unsafe {
       let generator = AVAssetImageGenerator::assetImageGeneratorWithAsset(&self.asset);
@@ -73,7 +86,7 @@ impl PreparedMedia {
       } else {
         generator.setAppliesPreferredTrackTransform(true);
       }
-      generator.setMaximumSize(CGSize::new(240., 135.));
+      generator.setMaximumSize(CGSize::new(size.0.into(), size.1.into()));
       generator.setRequestedTimeToleranceBefore(kCMTimeZero);
       generator.setRequestedTimeToleranceAfter(kCMTimeZero);
       // Preparation checked that the clip's entire time range fits in i64.
@@ -81,15 +94,15 @@ impl PreparedMedia {
       let image = generator
         .copyCGImageAtTime_actualTime_error(time, std::ptr::null_mut())
         .ok()?;
-      render_frame(&image)
+      render_frame(&image, size)
     })
   }
 }
 
-fn render_frame(image: &CGImage) -> Option<Frame> {
+fn render_frame(image: &CGImage, size: (u32, u32)) -> Option<Frame> {
   let width = CGImage::width(Some(image));
   let height = CGImage::height(Some(image));
-  if !(1..=240).contains(&width) || !(1..=135).contains(&height) {
+  if !(1..=size.0 as usize).contains(&width) || !(1..=size.1 as usize).contains(&height) {
     return None;
   }
   let mut pixels = RgbaImage::new(width as u32, height as u32);
