@@ -1,3 +1,5 @@
+mod attacks;
+mod hits;
 mod timing;
 mod view;
 
@@ -49,6 +51,7 @@ struct Track {
   name: String,
   player: MusicPlayer,
   peaks: Arc<Peaks>,
+  hits: hits::Hits,
   placement: Placement,
   running: bool,
   needs_prime: bool,
@@ -146,10 +149,12 @@ impl Review {
     let file = path.clone();
     let read = cx.background_spawn(async move {
       let mut builder = None;
+      let mut detector = attacks::Detector::default();
       let duration = media::read_music(&file, |duration, samples| {
         if cancelled.load(Ordering::Relaxed) {
           return false;
         }
+        detector.push(&samples);
         builder
           .get_or_insert_with(|| Builder::new(0..duration))
           .push(samples);
@@ -158,7 +163,11 @@ impl Review {
       let peaks = builder
         .ok_or("The music file has no audio samples.")?
         .finish();
-      Ok::<_, String>((duration, Arc::new(peaks)))
+      Ok::<_, String>((
+        duration,
+        Arc::new(peaks),
+        hits::Hits::new(detector.finish()),
+      ))
     });
     cx.spawn(async move |view, cx| {
       let decoded = read.await;
@@ -167,7 +176,7 @@ impl Review {
           return;
         }
         view.music.loading = None;
-        let track = decoded.and_then(|(duration, peaks)| {
+        let track = decoded.and_then(|(duration, peaks, hits)| {
           let player = MusicPlayer::open(&path)?;
           let duration_ms = duration.min(player.duration_ms());
           let name = path
@@ -183,6 +192,7 @@ impl Review {
               duration_ms,
             },
             peaks,
+            hits,
             running: false,
             needs_prime: true,
             gate: Default::default(),

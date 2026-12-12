@@ -46,6 +46,8 @@ Waveforms are read locally on demand, starting with the current clip. A bounded 
 | Shift-W | Cycle source waveform height |
 | M | Choose a music file or toggle the current track |
 | Shift-M | Choose a replacement music file |
+| H | Show or hide detected music hits and cut timing |
+| Shift-H | In Compare, align the nearest hit with the cut or undo that alignment |
 | P | Play all picks or return to review |
 | C | Play or replay the nearest cut in the picks preview |
 | Q | Compare the two frames at a cut or return to single view |
@@ -128,8 +130,10 @@ Use Shift-Up and Shift-Down or the marker buttons to visit notes across the filt
 Press M or click **+ Music** on the tape to load a local audio file. The purple waveform follows the current sequence, starting at zero on the filtered tape or at the first pick in the picks preview. Click the filename to replace the track. The original file, clip metadata and pick list stay unchanged.
 
 * **Music** toggles the track. **Solo** silences the source audio. **Mute** silences both. The music starts at 25% volume. Use the minus and plus buttons to change it in steps of five percentage points.
-* **Here** places the beginning of the song at the playhead. Use the arrows beside **Start** to move it by 100 ms or Shift-click for 10 ms. A negative start skips the beginning of the song. Click the offset to reset it to zero.
-* In **Compare**, the two purple strips meet at the proposed cut. Moving the outgoing frame shifts the join against the music. Moving the incoming frame changes where the second shot begins while the song continues. Press A and B to listen to both versions.
+* **Here** places the beginning of the song at the playhead. In **Compare**, use **At cut** to place it at the proposed join. Use the arrows beside **Start** to move it by 100 ms or Shift-click for 10 ms. A negative start skips the beginning of the song. Click the offset to reset it to zero.
+* **Hits** marks sudden rises in the sound with gold ticks. The app analyzes short windows of decoded audio locally. These estimates can include instrument attacks and miss softer beats. Zoom in when ticks are too crowded to display.
+* In **Compare**, the two purple strips meet at the proposed cut. Moving the outgoing frame shifts the join against the music. Moving the incoming frame changes where the second shot begins while the song continues. The filmstrip stays at the original join while the red line on the music track follows the proposed join.
+* If a hit falls within 350 ms of the cut, the outgoing pane shows how early or late the picture changes. **Align music** moves the entire song to put that hit on the cut. Press A and B to listen to the original and adjusted frames against the same music placement. **Undo sync** restores the previous offset at that join. A manual offset change clears the undo.
 
 Music plays at normal forward speed and pauses during scrubbing, seeking and shuttling. The track ends without looping. Use **×** to remove it. The mix and music path are temporary and clear when you switch clip folders or close the app. The mix is for monitoring during review and is excluded from copied cut references.
 

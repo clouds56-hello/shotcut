@@ -177,6 +177,20 @@ impl Comparison {
 }
 
 impl Review {
+  pub(in crate::review) fn comparison_join(&self) -> Option<u64> {
+    let pair = self.comparison.pair.as_ref()?;
+    let end = if let Some(trial) = &pair.trial {
+      trial.ranges[0].end
+    } else {
+      pair.panes[Side::Outgoing as usize]
+        .still
+        .as_ref()?
+        .bounds
+        .end
+    };
+    self.tape.map.position(pair.row(Side::Outgoing), end)
+  }
+
   pub(in crate::review) fn copy_cut(&mut self, cx: &mut Context<Self>) {
     let Some(pair) = &mut self.comparison.pair else {
       return;

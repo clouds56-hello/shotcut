@@ -20,7 +20,10 @@ impl Music {
         .when(!track.mix.enabled, |lane| lane.opacity(0.4))
         .when_some(track.placement.slice(viewport), |lane, part| {
           lane.child(
-            waveforms::music_wave(track.peaks.clone(), part.source)
+            waveforms::music_wave(track.peaks.clone(), part.source.clone())
+              .when(track.hits.visible, |wave| {
+                wave.child(track.hits.markers(part.source))
+              })
               .absolute()
               .left(relative(part.left))
               .w(relative(part.width))
@@ -44,7 +47,9 @@ enum Change {
 impl Review {
   fn edit_music(&mut self, change: Change, window: &mut Window, cx: &mut Context<Self>) {
     let duration = self.tape_duration();
-    let at = self.tape_position();
+    let at = self
+      .comparison_join()
+      .unwrap_or_else(|| self.tape_position());
     let Some(track) = &mut self.music.track else {
       return;
     };
@@ -67,6 +72,7 @@ impl Review {
           _ => 0,
         };
         track.placement.move_to(start, duration);
+        track.hits.clear_undo();
         // Honor even a 10 ms nudge, regardless of normal playback tolerance.
         self.music.pause();
       }
@@ -137,6 +143,7 @@ impl Review {
     cx: &Context<Self>,
   ) -> Option<Div> {
     let track = self.music.track.as_ref()?;
+    let comparing = self.comparison_join().is_some();
     let mix = track.mix;
     let start = track.placement.start_ms;
     let offset = format!(
@@ -209,8 +216,24 @@ impl Review {
             .on_click(cx.listener(|view, _, window, cx| view.choose_music(window, cx))),
         )
         .when(width >= px(760.), |row| {
-          row.child(timecode(clock).text_color(rgb(MUTED)).mr_2())
+          let label = if comparing {
+            format!("At cut  {clock}")
+          } else {
+            clock
+          };
+          row.child(timecode(label).text_color(rgb(MUTED)).mr_2())
         })
+        .child(
+          button("music-hits", "Hits", false)
+            .h(px(21.))
+            .px(px(6.))
+            .flex_none()
+            .when(track.hits.visible, |item| {
+              item.bg(rgb(0x473c2d)).text_color(rgb(0xffcd78))
+            })
+            .tooltip(hint("Show detected music attacks and cut timing    H"))
+            .on_click(cx.listener(|view, _, window, cx| view.hits_key(false, window, cx))),
+        )
         .child(
           edit(
             "music-solo",
@@ -265,8 +288,12 @@ impl Review {
         .when(width >= px(610.), |row| {
           row.child(edit(
             "music-align",
-            "Here",
-            "Start music at the playhead",
+            if comparing { "At cut" } else { "Here" },
+            if comparing {
+              "Start music at the proposed cut"
+            } else {
+              "Start music at the playhead"
+            },
             Change::Align,
           ))
         })

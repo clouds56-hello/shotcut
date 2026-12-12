@@ -49,6 +49,9 @@ impl Review {
     let duration = tape.duration_ms();
     let row = self.current_row().unwrap_or_default();
     let position = self.tape_position();
+    // The filmstrip stays on the original cut during a comparison. The
+    // music playhead instead follows the proposed outgoing frame.
+    let music_position = self.comparison_join().unwrap_or(position);
     let viewport = self.tape.viewport;
     let active = self
       .tape
@@ -308,7 +311,7 @@ impl Review {
                 div()
                   .absolute()
                   .top_0()
-                  .bottom_0()
+                  .bottom(px(music_height))
                   .left(relative(fraction(cut.start_ms)))
                   .right(relative(1. - fraction(cut.end_ms)))
                   .border_b_2()
@@ -323,7 +326,7 @@ impl Review {
               div()
                 .absolute()
                 .top_0()
-                .bottom_0()
+                .bottom(px(music_height))
                 .left(relative(fraction(cut.join_ms)))
                 .ml(px(-1.))
                 .w(px(2.))
@@ -347,7 +350,7 @@ impl Review {
           div()
             .absolute()
             .top(px(-3.))
-            .bottom(px(-2.))
+            .bottom(px(if music_height > 0. { music_height } else { -2. }))
             .left(relative(fraction(position)))
             .ml(px(-1.))
             .w(px(2.))
@@ -362,6 +365,21 @@ impl Review {
             ),
         )
       })
+      .when(
+        music_height > 0. && viewport.contains(music_position),
+        |strip| {
+          strip.child(
+            div()
+              .absolute()
+              .bottom(px(-2.))
+              .h(px(music_height + 2.))
+              .left(relative(fraction(music_position)))
+              .ml(px(-1.))
+              .w(px(2.))
+              .bg(rgb(PLAYHEAD)),
+          )
+        },
+      )
       .on_scroll(cx.listener(move |view, event: &ScrollEvent, _, cx| {
         if let Some(bounds) = wheel.get() {
           let delta = event.delta.pixel_delta(px(24.));
@@ -492,7 +510,7 @@ impl Review {
         panel.child(self.tape_navigator(position, cx))
       })
       .child(strip)
-      .children(self.music_controls(width, position, cx))
+      .children(self.music_controls(width, music_position, cx))
   }
 
   fn begin_tape_drag(

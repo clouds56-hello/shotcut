@@ -206,6 +206,7 @@ impl Review {
             .text_color(rgb(MUTED))
             .child(clip.source_file.clone()),
         )
+        .children(self.cut_hit(cx))
         .child(timecode(format_time(time)).text_color(rgb(ACCENT)))
         .child(self.back_to_review_button(cx)),
       )
@@ -336,22 +337,13 @@ impl Review {
         };
         // Both sides share the adjusted outgoing edge. An incoming trim
         // changes the source audio, but the music continues through the cut.
-        let music = pair.panes[Side::Outgoing as usize]
-          .still
-          .as_ref()
-          .and_then(|last| {
-            self
-              .tape
-              .map
-              .position(pair.row(Side::Outgoing), last.bounds.end)
+        let music = self.comparison_join().and_then(|join| {
+          self.music.lane(if outgoing {
+            join.saturating_sub(duration)..join
+          } else {
+            join..join.saturating_add(duration)
           })
-          .and_then(|join| {
-            self.music.lane(if outgoing {
-              join.saturating_sub(duration)..join
-            } else {
-              join..join.saturating_add(duration)
-            })
-          });
+        });
         row
           .child(
             align(div())
@@ -438,6 +430,7 @@ impl Review {
               .text_color(rgb(MUTED))
               .child(clip.source_file.clone()),
           )
+          .when(outgoing, |bar| bar.children(self.cut_hit(cx)))
           .child(timecode(format!("{:02}", row + 1)).text_color(rgb(MUTED))),
       )
       .child(
