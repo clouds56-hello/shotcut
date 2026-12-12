@@ -1,0 +1,230 @@
+use crate::{library::Clip, review::music::MusicSettings};
+use serde::{Deserialize, Serialize};
+use std::{
+  collections::{HashMap, HashSet},
+  ops::Range,
+};
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Edit {
+  schema_version: u32,
+  pub parent_version: Option<u64>,
+  pub resume: Cursor,
+  pub music: Option<MusicSettings>,
+  shots: Vec<Shot>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+pub(super) enum Cursor {
+  Playhead { tape_ms: u64 },
+  Compare { incoming: usize },
+}
+
+// Store identity and both source edges. A re-used ID or a changed source
+// interval must not silently attach a saved trim to different footage.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Shot {
+  segment_id: String,
+  source_collection: String,
+  source_file: String,
+  source_start_ms: u64,
+  source_end_ms: u64,
+  start_ms: u64,
+  end_ms: u64,
+}
+
+impl Shot {
+  fn new(source: &Clip, kept: Range<u64>) -> Self {
+    Self {
+      segment_id: source.segment_id.clone(),
+      source_file: source.source_file.clone(),
+      source_collection: source.source_collection.clone(),
+      source_start_ms: source.start_ms,
+      source_end_ms: source.end_ms,
+      start_ms: kept.start,
+      end_ms: kept.end,
+    }
+  }
+
+  fn matches(&self, clip: &Clip) -> bool {
+    clip.source_collection == self.source_collection
+      && clip.source_file == self.source_file
+      && clip.start_ms == self.source_start_ms
+      && clip.end_ms == self.source_end_ms
+  }
+}
+
+pub(super) struct Sequence {
+  pub indices: Vec<usize>,
+  pub trims: HashMap<usize, Range<u64>>,
+}
+
+impl Edit {
+  pub fn capture(
+    originals: &[Clip],
+    shots: impl Iterator<Item = (usize, Range<u64>)>,
+    comparison: Option<(usize, [Range<u64>; 2])>,
+    tape_ms: u64,
+    music: Option<MusicSettings>,
+    parent_version: Option<u64>,
+  ) -> Result<Self, String> {
+    let mut shots: Vec<_> = shots
+      .map(|(index, range)| Shot::new(&originals[index], range))
+      .collect();
+    let resume = if let Some((incoming, [left, right])) = comparison {
+      if incoming == 0 || incoming >= shots.len() {
+        return Err("The proposed cut is no longer on this timeline.".into());
+      }
+      // Preserve the opposite edges, which can belong to other edits.
+      shots[incoming - 1].end_ms = left.end;
+      shots[incoming].start_ms = right.start;
+      Cursor::Compare { incoming }
+    } else {
+      Cursor::Playhead { tape_ms }
+    };
+    let edit = Self {
+      schema_version: 1,
+      shots,
+      music,
+      resume,
+      parent_version,
+    };
+    edit.validate()?;
+    Ok(edit)
+  }
+
+  fn validate(&self) -> Result<(), String> {
+    if self.schema_version != 1 || self.shots.is_empty() || self.parent_version == Some(0) {
+      return Err("Unsupported or empty edit.".into());
+    }
+    if let Some(music) = &self.music {
+      music.validate()?;
+    }
+    let mut total = 0u64;
+    let mut seen = HashSet::new();
+    for shot in &self.shots {
+      if !seen.insert(&shot.segment_id)
+        || shot.start_ms < shot.source_start_ms
+        || shot.end_ms > shot.source_end_ms
+        || shot.start_ms >= shot.end_ms
+      {
+        return Err("The edit contains a duplicate or invalid shot interval.".into());
+      }
+      total = total
+        .checked_add(shot.end_ms - shot.start_ms)
+        .ok_or("The edit is too long.")?;
+    }
+    match self.resume {
+      Cursor::Playhead { tape_ms } if tape_ms <= total => Ok(()),
+      Cursor::Compare { incoming } if (1..self.shots.len()).contains(&incoming) => Ok(()),
+      _ => Err("The saved position is outside this edit.".into()),
+    }
+  }
+
+  pub fn resolve(&self, clips: &[Clip]) -> Result<Sequence, String> {
+    self.validate()?;
+    let by_id: HashMap<_, _> = clips
+      .iter()
+      .enumerate()
+      .map(|(index, clip)| (clip.segment_id.as_str(), index))
+      .collect();
+    let mut indices = Vec::with_capacity(self.shots.len());
+    let mut trims = HashMap::new();
+    for (row, shot) in self.shots.iter().enumerate() {
+      let index = by_id
+        .get(shot.segment_id.as_str())
+        .copied()
+        .filter(|&index| shot.matches(&clips[index]))
+        .ok_or_else(|| {
+          format!(
+            "Shot {} is missing or changed. Restore its original clip and refresh.",
+            row + 1
+          )
+        })?;
+      indices.push(index);
+      if shot.start_ms != shot.source_start_ms || shot.end_ms != shot.source_end_ms {
+        trims.insert(index, shot.start_ms..shot.end_ms);
+      }
+    }
+    Ok(Sequence { indices, trims })
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+  use serde_json::json;
+
+  fn source(id: &str) -> Clip {
+    serde_json::from_value(json!({
+      "schema_version": 1, "segment_id": id, "source_collection": "test",
+      "source_file": "test.mp4", "start_ms": 500, "end_ms": 1800,
+      "description": "unused", "image_quality": { "score": 4, "reason": "unused" }
+    }))
+    .unwrap()
+  }
+
+  #[test]
+  fn saving_a_second_join_preserves_the_first_and_resolves_by_id_in_saved_order() {
+    let clips = [source("a"), source("b"), source("c")];
+    let first = Edit::capture(
+      &clips,
+      (0..3).map(|index| (index, 500..1800)),
+      Some((1, [500..1700, 600..1800])),
+      0,
+      None,
+      None,
+    )
+    .unwrap();
+    let retained = first.resolve(&clips).unwrap();
+    let second = Edit::capture(
+      &clips,
+      retained
+        .indices
+        .iter()
+        .copied()
+        .map(|i| (i, retained.trims.get(&i).cloned().unwrap_or(500..1800))),
+      Some((2, [500..1300, 710..1800])),
+      0,
+      None,
+      Some(1),
+    )
+    .unwrap();
+    let bytes = serde_json::to_string(&second).unwrap();
+    assert!(!bytes.contains("unused"));
+    let saved: Edit = serde_json::from_str(&bytes).unwrap();
+    assert_eq!(saved, second);
+    assert_eq!(saved.resume, Cursor::Compare { incoming: 2 });
+    let reopened = saved
+      .resolve(&[source("c"), source("a"), source("b")])
+      .unwrap();
+    assert_eq!(reopened.indices, [1, 2, 0]);
+    assert_eq!(reopened.trims[&2], 600..1300);
+    assert_eq!(reopened.trims[&1], 500..1700);
+    assert_eq!(reopened.trims[&0], 710..1800);
+    assert_eq!(first.shots[1].end_ms, 1800);
+  }
+
+  #[test]
+  fn invalid_edits_never_fall_back_to_a_subset_or_to_new_source_edges() {
+    let mut clips = [source("a"), source("b")];
+    let capture = |a, b| Edit::capture(&clips, [(0, a), (1, b)].into_iter(), None, 0, None, None);
+    assert!(capture(490..1000, 500..1800).is_err());
+    assert!(capture(500..1000, 900..900).is_err());
+    let mut edit = capture(500..1000, 600..1700).unwrap();
+    assert!(edit.resolve(&clips[..1]).is_err());
+    clips[1].start_ms += 1;
+    assert!(edit.resolve(&clips).is_err());
+    edit.resume = Cursor::Compare { incoming: 0 };
+    assert!(edit.validate().is_err());
+    edit.resume = Cursor::Playhead { tape_ms: 1601 };
+    assert!(edit.validate().is_err());
+    edit.resume = Cursor::Playhead { tape_ms: 1600 };
+    assert!(edit.validate().is_ok());
+    edit.shots.push(edit.shots[0].clone());
+    assert!(edit.validate().is_err());
+  }
+}

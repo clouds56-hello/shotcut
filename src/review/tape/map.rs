@@ -1,11 +1,12 @@
 use crate::library::Clip;
-use std::ops::Range;
+use std::{collections::HashMap, ops::Range};
 
 pub(super) const CUT_HANDLE_MS: u64 = 1000;
 
 #[derive(Default)]
 pub(crate) struct TapeMap {
   entries: Vec<Entry>,
+  rows: HashMap<usize, usize>,
   markers: Vec<Marker>,
 }
 
@@ -20,7 +21,7 @@ pub(crate) struct Entry {
   pub(crate) index: usize,
   pub(crate) start_ms: u64,
   pub(crate) end_ms: u64,
-  source: Range<u64>,
+  pub(super) source: Range<u64>,
 }
 
 impl Entry {
@@ -44,17 +45,30 @@ pub(super) struct Cut {
 
 impl TapeMap {
   pub(crate) fn new(clips: &[Clip], visible: &[usize]) -> Self {
+    Self::trimmed(clips, visible, &HashMap::new())
+  }
+
+  pub(super) fn trimmed(
+    clips: &[Clip],
+    visible: &[usize],
+    trims: &HashMap<usize, Range<u64>>,
+  ) -> Self {
     let mut entries = Vec::with_capacity(visible.len());
     let mut markers = Vec::new();
     let mut start_ms = 0u64;
     for (row, &index) in visible.iter().enumerate() {
       let clip = &clips[index];
+      let source = trims
+        .get(&index)
+        .cloned()
+        .unwrap_or(clip.start_ms..clip.end_ms);
       let from = markers.len();
       markers.extend(
         clip
           .time_points
           .iter()
           .enumerate()
+          .filter(|(_, item)| source.contains(&item.time_ms))
           .map(|(point, item)| Marker {
             row,
             source_ms: item.time_ms,
@@ -64,16 +78,29 @@ impl TapeMap {
       // Keep the original index for the inspector even if the file lists
       // markers out of order or has multiple notes on the same frame.
       markers[from..].sort_unstable();
-      let end_ms = start_ms.saturating_add(clip.end_ms - clip.start_ms);
+      let end_ms = start_ms.saturating_add(source.end - source.start);
       entries.push(Entry {
         index,
         start_ms,
         end_ms,
-        source: clip.start_ms..clip.end_ms,
+        source,
       });
       start_ms = end_ms;
     }
-    Self { entries, markers }
+    let rows = visible
+      .iter()
+      .enumerate()
+      .map(|(row, &index)| (index, row))
+      .collect();
+    Self {
+      entries,
+      markers,
+      rows,
+    }
+  }
+
+  pub(super) fn row(&self, index: usize) -> Option<usize> {
+    self.rows.get(&index).copied()
   }
 
   pub(super) fn has_markers(&self) -> bool {
@@ -145,7 +172,7 @@ impl TapeMap {
     self.cut_at(incoming)
   }
 
-  fn cut_at(&self, incoming: usize) -> Option<Cut> {
+  pub(super) fn cut_at(&self, incoming: usize) -> Option<Cut> {
     let left = self.entries.get(incoming.checked_sub(1)?)?;
     let right = self.entries.get(incoming)?;
     let join_ms = right.start_ms;
@@ -187,8 +214,18 @@ impl TapeMap {
 
   pub(crate) fn position(&self, row: usize, source_ms: u64) -> Option<u64> {
     let entry = self.entry(row)?;
-    let offset = source_ms.clamp(entry.source.start, entry.source.end) - entry.source.start;
-    Some(entry.start_ms.saturating_add(offset))
+    self.outgoing_position(row, source_ms.min(entry.source.end))
+  }
+
+  // A proposed out point can extend past the saved edge. The rest of the
+  // tape keeps its saved duration until the user saves the new cut.
+  pub(super) fn outgoing_position(&self, row: usize, source_ms: u64) -> Option<u64> {
+    let entry = self.entry(row)?;
+    Some(
+      entry
+        .start_ms
+        .saturating_add(source_ms.saturating_sub(entry.source.start)),
+    )
   }
 
   // Reverse playback starts immediately before a cut. Starting at the incoming
@@ -225,6 +262,33 @@ mod tests {
       editorial_note: None,
       framing: None,
     }
+  }
+
+  #[test]
+  fn edited_order_uses_retained_source_time_and_can_preview_a_longer_out_point() {
+    let mut clips = [clip(120, 900), clip(300, 1800)];
+    clips[1].time_points = [449, 450, 1250]
+      .map(|time_ms| crate::library::TimePoint {
+        time_ms,
+        end_ms: None,
+        description: String::new(),
+      })
+      .to_vec();
+    let trims = HashMap::from([(1, 450..1250), (0, 270..820)]);
+    let map = TapeMap::trimmed(&clips, &[1, 0], &trims);
+    assert_eq!(map.duration_ms(), 1350);
+    assert_eq!(map.row(1), Some(0));
+    assert_eq!(map.adjacent_marker(0, 400, None, true), Some((0, 1)));
+    assert_eq!(map.adjacent_marker(0, 451, None, true), None);
+    assert_eq!(map.at(799), Some((0, 1249)));
+    assert_eq!(map.at(800), Some((1, 270)));
+    assert_eq!(map.playback_at(800, -1.), Some((0, 1250)));
+    assert_eq!(map.position(0, 1500), Some(800));
+    assert_eq!(map.outgoing_position(0, 1500), Some(1050));
+    assert_eq!(
+      map.entry(1).unwrap().visible_source(800..1350),
+      Some(270..820)
+    );
   }
 
   #[test]

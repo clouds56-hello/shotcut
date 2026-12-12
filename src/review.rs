@@ -1,3 +1,4 @@
+mod drafts;
 mod flags;
 mod marks;
 mod music;
@@ -42,6 +43,7 @@ actions!(
     FocusSearch,
     ReloadClips,
     TogglePlayback,
+    SaveEdit,
     LoopRange,
     UndoFlag,
     RedoFlag
@@ -52,6 +54,7 @@ pub fn install_key_bindings(cx: &mut App) {
   cx.bind_keys([
     KeyBinding::new("cmd-f", FocusSearch, Some("ClipReview")),
     KeyBinding::new("cmd-r", ReloadClips, Some("ClipReview")),
+    KeyBinding::new("cmd-s", SaveEdit, Some("ClipReview && !ClipSearch")),
     KeyBinding::new("space", TogglePlayback, Some("ClipReview && !ClipSearch")),
     KeyBinding::new("cmd-l", LoopRange, Some("ClipReview && !ClipSearch")),
     KeyBinding::new("cmd-z", UndoFlag, Some("ClipReview && !ClipSearch")),
@@ -111,6 +114,7 @@ pub struct Review {
   point_index: Option<usize>,
   marks: marks::Marks,
   flags: flags::Store,
+  drafts: drafts::Drafts,
   flag_filter: flags::Filter,
   tape: tape::SourceTape,
   preview: Option<preview::ReturnPoint>,
@@ -158,6 +162,7 @@ impl Review {
       surface.reserve_action::<FocusSearch>();
       surface.reserve_action::<ReloadClips>();
       surface.reserve_action::<TogglePlayback>();
+      surface.reserve_action::<SaveEdit>();
       surface.reserve_action::<LoopRange>();
       surface.reserve_action::<UndoFlag>();
       surface.reserve_action::<RedoFlag>();
@@ -170,11 +175,13 @@ impl Review {
           .await;
         let Ok(active) = view.update(cx, |view, cx| {
           view.poll_flags(cx);
+          view.poll_edit(cx);
           if view.comparison.expire_feedback() {
             cx.notify();
           }
           view.refresh_player(cx);
-          view.snapshot.playing
+          view.drafts.busy()
+            || view.snapshot.playing
             || view.snapshot.seeking
             || view.comparison.playing()
             || view.scrub.is_some()
@@ -199,6 +206,7 @@ impl Review {
       point_index: None,
       marks: marks::Marks::default(),
       flags: flags::Store::default(),
+      drafts: Default::default(),
       flag_filter: flags::Filter::Any,
       tape: tape::SourceTape::default(),
       preview: None,
@@ -294,6 +302,7 @@ impl Review {
 
   fn reload(&mut self, cx: &mut Context<Self>) {
     self.flags.finish();
+    self.drafts = Default::default();
     self.clear_skim(cx);
     self.tape.reset_clip();
     let path = self.clips_dir.clone();
@@ -306,7 +315,8 @@ impl Review {
       library::load(&path).map(|library| {
         let search_index = library.clips.iter().map(search_text).collect();
         let flags = flags::Store::load(&path, &library.clips);
-        (library, search_index, flags)
+        let edits = drafts::Drafts::load(&path);
+        (library, search_index, flags, edits)
       })
     });
     cx.spawn(async move |view, cx| {
@@ -319,7 +329,7 @@ impl Review {
         view.thumbnails.clear(cx);
         view.waveforms.clear();
         match result {
-          Ok((library, search_index, flags)) => {
+          Ok((library, search_index, flags, edits)) => {
             let retain = view
               .restore
               .as_ref()
@@ -327,6 +337,7 @@ impl Review {
               .or_else(|| view.current().map(|clip| clip.segment_id.clone()));
             view.library = library;
             view.flags = flags;
+            view.drafts = edits;
             view.search_index = search_index;
             view.selected = retain.and_then(|id| {
               view
@@ -473,7 +484,7 @@ impl Review {
     };
     if let Some(&index) = self.visible.get(target) {
       if self.preview.is_some() {
-        let clip = &self.library.clips[index];
+        let clip = self.playback_clip(index);
         let rate = self.transport_rate();
         let at = if rate < 0. {
           clip.end_ms
@@ -534,10 +545,11 @@ impl Review {
       return;
     };
     player.unload();
-    let Some((path, clip)) = self.source_dir.clone().zip(self.current().cloned()) else {
+    let Some((path, index)) = self.source_dir.clone().zip(self.selected) else {
       cx.notify();
       return;
     };
+    let clip = self.playback_clip(index);
     self.media = MediaState::Loading;
     cx.notify();
     let task = cx.background_spawn(async move { media::prepare_media(&path, &clip) });

@@ -160,9 +160,13 @@ impl Review {
       let image = (!compact
         && (include_thumbnail(count, track_width, left, right) || selected && cell_width >= 6.))
         .then(|| {
-          self
-            .thumbnails
-            .get(self.source_dir.as_deref(), source, window, cx)
+          self.thumbnails.poster(
+            self.source_dir.as_deref(),
+            source,
+            entry.source.clone(),
+            window,
+            cx,
+          )
         })
         .flatten();
       let band = if selected {
@@ -195,8 +199,11 @@ impl Review {
         let size = poster.size(0);
         let frame_height = track_height - 2.;
         let frame_width = frame_height * size.width.0 as f32 / size.height.0 as f32;
-        if let Some(tiles) = grid.tiles(entry.start_ms..entry.end_ms, source.start_ms, frame_width)
-        {
+        if let Some(tiles) = grid.tiles(
+          entry.start_ms..entry.end_ms,
+          entry.source.start,
+          frame_width,
+        ) {
           let mut images = self.thumbnails.strip(
             self.source_dir.as_deref(),
             source,
@@ -473,7 +480,7 @@ impl Review {
           .child(
             div()
               .font_weight(gpui::FontWeight::SEMIBOLD)
-              .child(if preview { "Picks" } else { "Source Tape" }),
+              .child(self.edit_title()),
           )
           .child(timecode(format_time(position)).text_color(rgb(ACCENT)))
           .child(timecode(format!("/ {}", format_time(duration))).text_color(rgb(MUTED)))
@@ -493,16 +500,20 @@ impl Review {
               .text_color(rgb(if hover.is_some() { TEXT } else { MUTED }))
               .child(title),
           )
-          .when(width >= px(700.) && viewport.contains(position), |header| {
-            header.child(
-              timecode(format!(
-                "-{}",
-                format_time(duration.saturating_sub(position))
-              ))
-              .text_color(rgb(MUTED)),
-            )
-          })
+          .when(
+            width >= px(if preview { 990. } else { 700. }) && viewport.contains(position),
+            |header| {
+              header.child(
+                timecode(format!(
+                  "-{}",
+                  format_time(duration.saturating_sub(position))
+                ))
+                .text_color(rgb(MUTED)),
+              )
+            },
+          )
           .children(self.add_music_button(cx))
+          .when(preview, |bar| bar.child(self.edit_controls(cx)))
           .when(preview, |bar| bar.child(self.waveform_button(cx)))
           .child(self.zoom_controls(position, cx)),
       )

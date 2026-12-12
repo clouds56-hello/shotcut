@@ -49,6 +49,8 @@ Waveforms are read locally on demand, starting with the current clip. A bounded 
 | H | Show or hide detected music hits and cut timing |
 | Shift-H | In Compare, align the nearest hit with the cut or undo that alignment |
 | P | Play all picks or return to review |
+| Shift-P | Open the selected saved edit or play the active sequence from the beginning |
+| Command-S | Save a new version of the preview, including the proposed cut |
 | C | Play or replay the nearest cut in the picks preview |
 | Q | Compare the two frames at a cut or return to single view |
 | Tab | Switch the active side in Compare |
@@ -97,7 +99,7 @@ To check a transition, choose **Play cut** or press C. Playback starts up to one
 
 In the picks preview, press Q for **Compare**. The outgoing pane shows the last displayed frame of the first clip. The incoming pane shows the first frame of the second clip. Each timecode interval is clipped to the playable part of that sample. Click a pane or press Tab to select a side, then use Left and Right to step through the shot. R restores both edge frames. Click the tape to compare its nearest join, or use Shift-Left and Shift-Right to move between cuts. Press Q again to pause the single viewer on the incoming frame.
 
-In **Compare**, press C or Space to play the proposed cut. Playback includes the selected outgoing frame through its end and starts the incoming shot at the beginning of its selected frame. Both shots are prepared before playback begins. Each side plays for up to one second, bounded by the clip. The red tick marks the join. Playback returns to the same two frames automatically. Press Space to return early. Adjustments are temporary and clear when you leave the comparison or switch cuts.
+In **Compare**, press C or Space to play the proposed cut. Playback includes the selected outgoing frame through its end and starts the incoming shot at the beginning of its selected frame. Both shots are prepared before playback begins. Each side plays for up to one second, bounded by the clip. The red tick marks the join. Playback returns to the same two frames automatically. Press Space to return early. Save any trims you want to keep before leaving the comparison or switching cuts.
 
 The waveforms beneath the two stills meet at the proposed cut. Each pane spans one second. Shorter shots leave space at the outside edges. Shading beside the red line marks the time covered by each still. Click either waveform to select that side. During playback, a white line tracks the playhead across the two source intervals and a red line marks the join.
 
@@ -110,6 +112,17 @@ The preview returns to the previous review position when the final pick finishes
 Use **Undo** or **Redo** to revisit a decision. The current filters stay in effect. If the affected clip comes back into view, the player returns to it with its previous source time, selected marker, and In and Out points. Editing a flag on the current clip leaves playback alone. Flag history lasts until the clip folder is refreshed, changed, or closed. The flag itself survives a restart.
 
 Each flagged clip has a separate JSON record in `.clip-review/decisions/` under the open clip folder, even without `--resume`. The filename is the SHA-256 digest of the UTF-8 segment ID followed by `.json`. The record includes the ID, source collection, filename, source interval, schema version, and lowercase `decision`. Clearing the flag removes that record. The app checks the clip identity and previous decision before replacing a record. Use **Refresh** to read external changes. An unreadable or mismatched record stays on disk and its clip remains visible under **Any**.
+
+### Save and reopen a rough cut
+
+1. Press P to preview your picks. Press Q to inspect a join and adjust its frames. Choose **Save version** or press Command-S. You can also save from the single viewer.
+2. The preview becomes **Edit v1** on the first save. Each save creates another version. The retained intervals, shot order and music travel together. The source clips and pick flags stay unchanged.
+3. Save each join before moving to the next. You can shorten a saved shot or extend it back to the original clip boundary. A plays the saved join, B plays the proposed one and R resets the proposal. **Play all** or Shift-P plays from the beginning. A saved edit stays open at the end.
+4. Press Escape to return to review. In **Saved edits** at the bottom of the Media Pool, use the arrows to select a version. **Open edit** or Shift-P opens it paused at the saved playhead or pair of frames. The latest version is selected on launch. Saving an older version creates a new branch of the edit history.
+
+The viewer keeps each version in its own numbered JSON file under `.clip-review/edits/` in the clip folder. Saving works without `--resume`. Pick changes do not affect an existing edit. If a referenced clip is missing or its source identity or original interval has changed, the viewer reports the problem before loading the sequence. Restore the original clip and refresh to try again.
+
+Version files are local and can include the full path to the music file, its start offset, volume, enabled state and Solo setting. Keep them private. If the file moves, choose a replacement to retain the mix or remove the reference before saving again. Master mute belongs to the viewer. Returning from a reopened version restores the previous review track.
 
 ### Review a sequence
 
@@ -135,7 +148,7 @@ Press M or click **+ Music** on the tape to load a local audio file. The purple 
 * In **Compare**, the two purple strips meet at the proposed cut. Moving the outgoing frame shifts the join against the music. Moving the incoming frame changes where the second shot begins while the song continues. The filmstrip stays at the original join while the red line on the music track follows the proposed join.
 * If a hit falls within 350 ms of the cut, the outgoing pane shows how early or late the picture changes. **Align music** moves the entire song to put that hit on the cut. Press A and B to listen to the original and adjusted frames against the same music placement. **Undo sync** restores the previous offset at that join. A manual offset change clears the undo.
 
-Music plays at normal forward speed and pauses during scrubbing, seeking and shuttling. The track ends without looping. Use **×** to remove it. The mix and music path are temporary and clear when you switch clip folders or close the app. The mix is for monitoring during review and is excluded from copied cut references.
+Music plays at normal forward speed and pauses during scrubbing, seeking and shuttling. The track ends without looping. Use **×** to remove it. Unsaved music settings clear when you switch clip folders or close the app. The mix is for monitoring during review and is excluded from copied cut references.
 
 ### Playback details
 

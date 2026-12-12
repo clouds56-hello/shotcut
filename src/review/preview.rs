@@ -4,6 +4,8 @@ use std::mem;
 // Only the active sequence changes. The search field, filters, panel settings
 // and flag history continue to belong to the review behind the preview.
 pub(super) struct ReturnPoint {
+  pub(super) version: Option<u64>,
+  music: Option<music::Music>,
   visible: Vec<usize>,
   cursor: Option<(usize, u64)>,
   marker: Option<usize>,
@@ -37,9 +39,22 @@ impl Review {
       return;
     }
     let picks = self.picked_indices();
-    let Some(&first) = picks.first() else { return };
-    self.clear_skim(cx);
+    if picks.is_empty() || self.drafts.busy() {
+      return;
+    }
     self.focus_player(window, cx);
+    self.park_review(picks, None, cx);
+    self.tape.rebuild(&self.library.clips, &self.visible);
+    self.seek_tape(0, 1., cx);
+  }
+
+  pub(super) fn park_review(
+    &mut self,
+    shots: Vec<usize>,
+    version: Option<u64>,
+    cx: &mut Context<Self>,
+  ) {
+    self.clear_skim(cx);
     let cursor = self.selected.map(|index| {
       let clip = &self.library.clips[index];
       let time = self
@@ -50,8 +65,11 @@ impl Review {
       (index, time)
     });
     self.tape.park();
+    self.music.pause();
     self.preview = Some(ReturnPoint {
-      visible: mem::replace(&mut self.visible, picks),
+      version,
+      music: version.map(|_| mem::take(&mut self.music)),
+      visible: mem::replace(&mut self.visible, shots),
       cursor,
       marker: self.point_index,
       marks: self.marks,
@@ -60,16 +78,17 @@ impl Review {
       inspector_scroll: self.inspector_scroll.clone(),
     });
     self.tape.enabled = true;
-    self.tape.rebuild(&self.library.clips, &self.visible);
     // A fresh load also cancels a range loop on the same first clip.
     self.selected = None;
-    self.seek_row(0, self.library.clips[first].start_ms, 1., cx);
   }
 
   pub(super) fn preview_finished(&self, boundary: Option<f32>) -> bool {
     // Only a natural forward stop ends the preview. Seeking to the last
     // frame, pausing, or stepping backward must leave the viewer open.
-    self.preview.is_some()
+    self
+      .preview
+      .as_ref()
+      .is_some_and(|saved| saved.version.is_none())
       && boundary.is_some()
       && finished(boundary, self.current_row(), self.visible.len())
   }
@@ -83,8 +102,13 @@ impl Review {
     self.point_index = saved.marker;
     self.restore = None;
     // Invalidate the preview's pending seeks before restoring the saved tape.
+    self.tape = Default::default();
     self.load_media(cx);
     self.tape = saved.tape;
+    if let Some(music) = saved.music {
+      self.music = music;
+    }
+    self.sync_music(cx);
     if let Some((_, time)) = saved.cursor {
       self.tape.restore_paused(time);
     }

@@ -102,7 +102,7 @@ impl Comparison {
     }
     // The tape cursor stays parked at the incoming shot. Map the outgoing
     // handle once, then follow the trial without jumping over trimmed audio.
-    let start = tape.position(pair.row(Side::Outgoing), trial.ranges[0].start)?;
+    let start = tape.outgoing_position(pair.row(Side::Outgoing), trial.ranges[0].start)?;
     Some(start.saturating_add(trial.elapsed(source_ms)))
   }
 
@@ -158,7 +158,7 @@ impl Review {
         self
           .tape
           .map
-          .position(pair.incoming - 1, trial.ranges[0].end)
+          .outgoing_position(pair.incoming - 1, trial.ranges[0].end)
       })
       .and_then(|join| self.music.handoff_delay(join));
     let result = match &self.snapshot.error {

@@ -51,6 +51,17 @@ impl Review {
     if searching || key.modifiers.platform || key.modifiers.control {
       return;
     }
+    if key.key == "p" && key.modifiers.shift && !key.modifiers.alt {
+      if !event.is_held {
+        if self.preview.is_some() {
+          self.play_edit(window, cx);
+        } else {
+          self.open_edit(window, cx);
+        }
+      }
+      cx.stop_propagation();
+      return;
+    }
     if key.key == "h" && !key.modifiers.alt && self.music.attached() && self.tape.enabled {
       if !event.is_held {
         self.hits_key(key.modifiers.shift, window, cx);

@@ -111,7 +111,11 @@ impl SourceTape {
   }
 
   pub(super) fn rebuild(&mut self, clips: &[Clip], visible: &[usize]) {
-    self.map = TapeMap::new(clips, visible);
+    self.set_map(TapeMap::new(clips, visible));
+  }
+
+  fn set_map(&mut self, map: TapeMap) {
+    self.map = map;
     self.viewport = Viewport::fit(self.map.duration_ms());
     self.cancel();
     self.neighbor = None;
@@ -245,7 +249,47 @@ impl Review {
   }
 
   pub(super) fn current_row(&self) -> Option<usize> {
-    self.visible.binary_search(&self.selected?).ok()
+    self.tape.map.row(self.selected?)
+  }
+
+  // Player items use the retained range. Thumbnails, comparison handles
+  // and audio caches keep the full source so a later edit can extend it.
+  pub(super) fn playback_clip(&self, index: usize) -> Clip {
+    let mut clip = self.library.clips[index].clone();
+    if let Some(entry) = self
+      .tape
+      .map
+      .row(index)
+      .and_then(|row| self.tape.map.entry(row))
+    {
+      clip.start_ms = entry.source.start;
+      clip.end_ms = entry.source.end;
+    }
+    clip
+  }
+
+  pub(super) fn tape_shots(&self) -> impl Iterator<Item = (usize, std::ops::Range<u64>)> + '_ {
+    self
+      .tape
+      .map
+      .entries()
+      .iter()
+      .map(|entry| (entry.index, entry.source.clone()))
+  }
+
+  pub(super) fn set_edit_tape(
+    &mut self,
+    trims: &std::collections::HashMap<usize, std::ops::Range<u64>>,
+  ) {
+    self
+      .tape
+      .set_map(TapeMap::trimmed(&self.library.clips, &self.visible, trims));
+  }
+
+  pub(super) fn resume_join(&mut self, incoming: usize, cx: &mut Context<Self>) {
+    if let Some(cut) = self.tape.map.cut_at(incoming) {
+      self.load_join(cut, cx);
+    }
   }
 
   pub(super) fn music_position(&self) -> Option<u64> {
@@ -316,7 +360,7 @@ impl Review {
     let Some(path) = self.source_dir.clone() else {
       return;
     };
-    let clip = self.library.clips[index].clone();
+    let clip = self.playback_clip(index);
     let generation = self.media_generation;
     self.tape.neighbor = Some(Neighbor {
       index,
@@ -470,10 +514,10 @@ impl Review {
       }
       self.move_selection(-1, cx);
       if matches!(self.media, MediaState::Loading)
-        && let Some(clip) = self.current()
+        && let Some(target) = self.current_row().and_then(|row| self.tape.map.entry(row))
       {
         self.tape.landing = Some(Landing {
-          source_ms: clip.end_ms,
+          source_ms: target.source.end,
           rate: 0.,
           last_frame: true,
         });
@@ -494,7 +538,7 @@ impl Review {
     true
   }
 
-  fn seek_tape(&mut self, time_ms: u64, rate: f32, cx: &mut Context<Self>) {
+  pub(super) fn seek_tape(&mut self, time_ms: u64, rate: f32, cx: &mut Context<Self>) {
     let Some((row, source_ms)) = self.tape.map.playback_at(time_ms, rate) else {
       return;
     };

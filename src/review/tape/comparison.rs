@@ -20,7 +20,7 @@ pub(in crate::review::tape) enum Version {
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 struct Request {
-  offset: u32,
+  offset: i32,
   probe_ms: Option<u64>,
 }
 
@@ -43,7 +43,7 @@ impl Side {
 
   fn step(
     self,
-    offset: u32,
+    offset: i32,
     sample: &Range<u64>,
     clip: Range<u64>,
     forward: bool,
@@ -56,7 +56,7 @@ impl Side {
     if !clip.contains(&probe) {
       return None;
     }
-    // Offsets count inward. Left and right always move in source time.
+    // Positive offsets count inward, negative ones extend a saved shot.
     let offset = if forward == (self == Self::Incoming) {
       offset.checked_add(1)?
     } else {
@@ -77,8 +77,9 @@ struct Still {
 
 #[derive(Default)]
 struct Pane {
+  baseline: Range<u64>,
   asset: Option<media::PreparedMedia>,
-  offset: u32,
+  offset: i32,
   still: Option<Still>,
   error: Option<String>,
   reset_pending: bool,
@@ -129,7 +130,7 @@ impl Pair {
       let asset = pane.asset.as_ref()?;
       let clip = asset.start_ms..asset.end_ms;
       Some(match version {
-        Version::Original => clip,
+        Version::Original => pane.baseline.clone(),
         Version::Adjusted => side.retained(clip, &pane.still.as_ref()?.bounds),
       })
     };
@@ -145,13 +146,21 @@ pub(in crate::review) struct Comparison {
 }
 
 impl Comparison {
+  pub(in crate::review) fn proposed(&self) -> Option<(usize, [Range<u64>; 2])> {
+    let pair = self.pair.as_ref()?;
+    if pair.trial.is_some() || self.busy.contains(&true) {
+      return None;
+    }
+    Some((pair.incoming, pair.ranges(Version::Adjusted)?))
+  }
+
   pub(in crate::review) fn outgoing_index(&self, visible: &[usize]) -> Option<usize> {
     visible
       .get(self.pair.as_ref()?.row(Side::Outgoing))
       .copied()
   }
 
-  pub(super) fn adjusted(&self) -> bool {
+  pub(in crate::review) fn adjusted(&self) -> bool {
     self.pair.as_ref().is_some_and(Pair::adjusted)
   }
 
@@ -188,7 +197,10 @@ impl Review {
         .bounds
         .end
     };
-    self.tape.map.position(pair.row(Side::Outgoing), end)
+    self
+      .tape
+      .map
+      .outgoing_position(pair.row(Side::Outgoing), end)
   }
 
   pub(in crate::review) fn copy_cut(&mut self, cx: &mut Context<Self>) {
@@ -229,6 +241,10 @@ impl Review {
       return;
     }
     self.focus_player(window, cx);
+    self.load_join(cut, cx);
+  }
+
+  pub(super) fn load_join(&mut self, cut: Cut, cx: &mut Context<Self>) {
     // Seeking replaces any in-flight autoplay command, including a pending
     // neighbor swap. The single viewer will be paused at the incoming frame.
     self.seek_tape(cut.join_ms, 0., cx);
@@ -259,7 +275,12 @@ impl Review {
     let Some(path) = self.source_dir.clone() else {
       return;
     };
-    let index = self.visible[pair.row(side)];
+    let row = pair.row(side);
+    let index = self.visible[row];
+    let Some(entry) = self.tape.map.entry(row) else {
+      return;
+    };
+    let retained = entry.source.clone();
     pair.error = None;
     pair.feedback.clear();
     let pane = &mut pair.panes[slot];
@@ -272,16 +293,35 @@ impl Review {
     comparison.busy[slot] = true;
     pane.error = None;
     let work = cx.background_spawn(async move {
-      let asset = match (prepared, source) {
+      let mut asset = match (prepared, source) {
         (Some(asset), _) => asset,
         (_, Some(source)) => media::prepare_media(&path, &source)?,
         _ => return Err("Source unavailable.".to_owned()),
       };
-      let (frame, bounds) = asset.comparison_frame(side == Side::Outgoing, request.probe_ms)?;
+      // Only the edge facing the current join can expand. The far edge
+      // belongs to the previous or next cut and stays fixed.
+      let baseline = retained.start.max(asset.start_ms)..retained.end.min(asset.end_ms);
+      if baseline.is_empty() {
+        return Err("The saved shot is outside the available source.".into());
+      }
+      match side {
+        Side::Outgoing => asset.start_ms = baseline.start,
+        Side::Incoming => asset.end_ms = baseline.end,
+      }
+      let mut sample = asset.clone();
+      let probe = if request.offset == 0 {
+        sample.start_ms = baseline.start;
+        sample.end_ms = baseline.end;
+        None
+      } else {
+        request.probe_ms
+      };
+      let (frame, bounds) = sample.comparison_frame(side == Side::Outgoing, probe)?;
       let image = Arc::new(RenderImage::new([frame]));
       let source = asset.start_ms..asset.end_ms;
       Ok((
         asset,
+        baseline,
         Still {
           image,
           bounds,
@@ -305,7 +345,8 @@ impl Review {
         };
         let pane = &mut pair.panes[slot];
         match result {
-          Ok((asset, still)) => {
+          Ok((asset, baseline, still)) => {
+            pane.baseline = baseline;
             pane.asset = Some(asset);
             pane.replace(Some(still), cx);
             pane.offset = request.offset;
@@ -393,6 +434,24 @@ mod tests {
     assert_eq!(Side::Incoming.retained(120..8400, &(151..183)), 151..8400);
     assert_eq!(Side::Outgoing.retained(40..3900, &(3899..3900)), 40..3900);
     assert_eq!(Side::Incoming.retained(120..8400, &(120..121)), 120..8400);
+  }
+
+  #[test]
+  fn a_saved_join_can_be_extended_in_either_direction() {
+    assert_eq!(
+      Side::Outgoing.step(0, &(400..450), 20..530, true),
+      Some(Request {
+        offset: -1,
+        probe_ms: Some(450)
+      })
+    );
+    assert_eq!(
+      Side::Incoming.step(0, &(400..450), 20..530, false),
+      Some(Request {
+        offset: -1,
+        probe_ms: Some(399)
+      })
+    );
   }
 
   #[test]

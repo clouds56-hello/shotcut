@@ -72,6 +72,24 @@ enum Target {
 }
 
 impl Thumbnails {
+  pub fn poster(
+    &self,
+    source_dir: Option<&Path>,
+    clip: &Clip,
+    kept: std::ops::Range<u64>,
+    window: &Window,
+    cx: &App,
+  ) -> Option<Arc<RenderImage>> {
+    self.request(
+      source_dir?,
+      clip,
+      kept.start + (kept.end - kept.start) / 2,
+      Target::Pool,
+      window,
+      cx,
+    )
+  }
+
   pub fn clear(&self, cx: &mut App) {
     let mut cache = self.0.borrow_mut();
     cache.generation += 1;
@@ -90,14 +108,7 @@ impl Thumbnails {
     window: &Window,
     cx: &App,
   ) -> Option<Arc<RenderImage>> {
-    self.request(
-      source_dir?,
-      clip,
-      poster_time(clip),
-      Target::Pool,
-      window,
-      cx,
-    )
+    self.poster(source_dir, clip, clip.start_ms..clip.end_ms, window, cx)
   }
 
   pub fn strip(

@@ -83,10 +83,16 @@ impl Review {
   }
 
   pub(in crate::review) fn music_notice(&self, cx: &Context<Self>) -> Option<Div> {
-    let message = if self.music.loading.is_some() {
+    let loading = self.music.loading();
+    let unresolved = self.music.unresolved.is_some() && !loading;
+    let message = if loading {
       "Reading music…"
     } else {
-      self.music.error.as_deref()?
+      self
+        .music
+        .error
+        .as_deref()
+        .or(unresolved.then_some(MISSING_MUSIC))?
     };
     Some(
       div()
@@ -96,34 +102,46 @@ impl Review {
         .flex_none()
         .px_3()
         .h(px(30.))
-        .bg(rgb(if self.music.error.is_some() {
-          0x492d24
-        } else {
-          PURPLE
-        }))
-        .child(message.to_owned())
-        .child(
-          button(
-            "cancel-music",
-            if self.music.loading.is_some() {
-              "Cancel"
-            } else {
-              "Dismiss"
-            },
-            false,
+        .bg(rgb(if loading { PURPLE } else { 0x492d24 }))
+        .child(div().min_w(px(0.)).truncate().child(message.to_owned()))
+        .when(unresolved, |row| {
+          row
+            .child(
+              button("relink-music", "Choose file    M", false)
+                .flex_none()
+                .h(px(22.))
+                .tooltip(hint("Keep the saved offset and mix with the new file"))
+                .on_click(cx.listener(|view, _, window, cx| view.choose_music(window, cx))),
+            )
+            .child(
+              button("remove-missing-music", "Remove music", false)
+                .flex_none()
+                .h(px(22.))
+                .tooltip(hint("Remove this music reference from the current preview"))
+                .on_click(cx.listener(|view, _, _, cx| view.restore_music(None, cx))),
+            )
+        })
+        .when(!unresolved, |row| {
+          row.child(
+            button(
+              "cancel-music",
+              if loading { "Cancel" } else { "Dismiss" },
+              false,
+            )
+            .flex_none()
+            .h(px(22.))
+            .on_click(cx.listener(|view, _, _, cx| {
+              view.music.loading = None;
+              view.music.error = None;
+              cx.notify();
+            })),
           )
-          .h(px(22.))
-          .on_click(cx.listener(|view, _, _, cx| {
-            view.music.loading = None;
-            view.music.error = None;
-            cx.notify();
-          })),
-        ),
+        }),
     )
   }
 
   pub(in crate::review) fn add_music_button(&self, cx: &Context<Self>) -> Option<Stateful<Div>> {
-    if self.music.attached() || self.music.loading.is_some() {
+    if self.music.attached() || self.music.loading() || self.music.unresolved.is_some() {
       return None;
     }
     Some(
@@ -143,6 +161,12 @@ impl Review {
     cx: &Context<Self>,
   ) -> Option<Div> {
     let track = self.music.track.as_ref()?;
+    let name = track
+      .path
+      .file_name()
+      .unwrap_or_default()
+      .to_string_lossy()
+      .into_owned();
     let comparing = self.comparison_join().is_some();
     let mix = track.mix;
     let start = track.placement.start_ms;
@@ -208,11 +232,8 @@ impl Review {
             .text_color(rgb(if mix.enabled { LILAC } else { MUTED }))
             .cursor_pointer()
             .hover(|item| item.text_color(rgb(TEXT)))
-            .tooltip(hint(format!(
-              "{}    Choose another file    Shift-M",
-              track.name
-            )))
-            .child(track.name.clone())
+            .tooltip(hint(format!("{name}    Choose another file    Shift-M")))
+            .child(name)
             .on_click(cx.listener(|view, _, window, cx| view.choose_music(window, cx))),
         )
         .when(width >= px(760.), |row| {

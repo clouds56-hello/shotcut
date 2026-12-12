@@ -10,6 +10,10 @@ impl Review {
       .as_ref()
       .and_then(|pair| pair.trial.as_ref())
       .map_or(Version::Adjusted, |trial| trial.version);
+    let saved = self
+      .preview
+      .as_ref()
+      .is_some_and(|preview| preview.version.is_some());
     let play = |id: &'static str, label: &'static str, tip: &'static str, version| {
       button(id, label, selected == version)
         .h(px(25.))
@@ -33,8 +37,8 @@ impl Review {
       .gap_1()
       .child(play(
         "cut-original",
-        "Original    A",
-        "Play the original cut without changing either frame    A",
+        if saved { "Saved    A" } else { "Original    A" },
+        "Play the current version without the proposed changes    A",
         Version::Original,
       ))
       .child(play(
@@ -70,7 +74,7 @@ impl Review {
     let reset = pair
       .panes
       .iter()
-      .any(|pane| pane.offset > 0 || pane.error.is_some());
+      .any(|pane| pane.offset != 0 || pane.error.is_some());
     Some(
       div()
         .flex_1()
@@ -170,7 +174,7 @@ impl Review {
     let music = self
       .tape
       .map
-      .position(pair.row(Side::Outgoing), left.start)
+      .outgoing_position(pair.row(Side::Outgoing), left.start)
       .filter(|_| show_audio)
       .and_then(|start| self.music.lane(start..start.saturating_add(duration)));
     let source_height = if music.is_some() { 19. } else { 26. };
@@ -190,6 +194,11 @@ impl Review {
       .child(
         section_header(match (pair.adjusted(), trial.version) {
           (false, _) => "Cut preview",
+          (true, Version::Original)
+            if self.preview.as_ref().is_some_and(|p| p.version.is_some()) =>
+          {
+            "A   Saved"
+          }
           (true, Version::Original) => "A   Original",
           (true, Version::Adjusted) => "B   Adjusted",
         })
@@ -377,7 +386,12 @@ impl Review {
         "First frame".into()
       }
     } else {
-      format!("{}{}f", if outgoing { "−" } else { "+" }, pane.offset)
+      let earlier = outgoing == (pane.offset > 0);
+      format!(
+        "{}{}f",
+        if earlier { "−" } else { "+" },
+        pane.offset.unsigned_abs()
+      )
     };
     let step = |forward| {
       let (id, text, tip) = if forward {

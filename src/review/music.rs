@@ -12,6 +12,55 @@ use std::sync::{
 use timing::{Action, Placement};
 use waveforms::{Builder, Peaks};
 
+const MISSING_MUSIC: &str = "Saved music unavailable. Choose a replacement or remove the track.";
+
+// Only explicit local edits store a file path. The master mute and playback
+// position belong to the viewer and stay out of the saved mix.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct MusicSettings {
+  pub(super) path: PathBuf,
+  pub(super) start_ms: i64,
+  pub(super) level: u8,
+  pub(super) enabled: bool,
+  pub(super) solo: bool,
+}
+
+impl MusicSettings {
+  fn snapshot(path: PathBuf, start_ms: i64, mix: Mix) -> Self {
+    Self {
+      path,
+      start_ms,
+      level: mix.level,
+      enabled: mix.enabled,
+      solo: mix.solo,
+    }
+  }
+
+  pub(super) fn validate(&self) -> Result<(), String> {
+    // A valid reference may point to an offline volume. Check its shape
+    // without requiring the file to be available when reading the edit.
+    if !self.path.is_absolute()
+      || self.path.file_name().is_none()
+      || self.path.to_str().is_none_or(|path| path.contains('\0'))
+    {
+      return Err("The edit needs an absolute music file path.".into());
+    }
+    if self.level > 100 || self.start_ms == i64::MIN {
+      return Err("The music level or offset is invalid.".into());
+    }
+    Ok(())
+  }
+
+  fn mix(&self) -> Mix {
+    Mix {
+      enabled: self.enabled,
+      solo: self.solo,
+      level: self.level,
+    }
+  }
+}
+
 struct Pending(Arc<AtomicBool>);
 
 impl Drop for Pending {
@@ -48,7 +97,7 @@ impl Mix {
 }
 
 struct Track {
-  name: String,
+  path: PathBuf,
   player: MusicPlayer,
   peaks: Arc<Peaks>,
   hits: hits::Hits,
@@ -108,11 +157,61 @@ impl Track {
 #[derive(Default)]
 pub(super) struct Music {
   track: Option<Track>,
+  // Retain the intended placement and mix through failed or canceled reads.
+  unresolved: Option<MusicSettings>,
   loading: Option<Pending>,
   error: Option<String>,
 }
 
 impl Music {
+  pub(super) fn settings(&self) -> Result<Option<MusicSettings>, String> {
+    if self.loading() {
+      return Err("Wait for music to finish loading before saving.".into());
+    }
+    if self.unresolved.is_some() {
+      return Err(MISSING_MUSIC.into());
+    }
+    let Some(track) = &self.track else {
+      return Ok(None);
+    };
+    let settings = MusicSettings::snapshot(track.path.clone(), track.placement.start_ms, track.mix);
+    settings.validate()?;
+    Ok(Some(settings))
+  }
+
+  pub(super) fn loading(&self) -> bool {
+    self.loading.is_some()
+  }
+
+  pub(super) fn ready_to_save(&self) -> bool {
+    !self.loading() && self.unresolved.is_none()
+  }
+
+  fn begin_request(&mut self) -> Arc<AtomicBool> {
+    let token = Arc::new(AtomicBool::new(false));
+    self.loading = Some(Pending(token.clone()));
+    token
+  }
+
+  fn finish_request(&mut self, token: &Arc<AtomicBool>) -> bool {
+    // A parked tape can still own a live token. Only the currently displayed
+    // edit may receive a file picker result or a background decode.
+    self
+      .loading
+      .take_if(|pending| Arc::ptr_eq(&pending.0, token))
+      .is_some()
+  }
+
+  fn controls(&self) -> (i64, Mix) {
+    if let Some(track) = &self.track {
+      (track.placement.start_ms, track.mix)
+    } else if let Some(saved) = &self.unresolved {
+      (saved.start_ms, saved.mix())
+    } else {
+      (0, Mix::default())
+    }
+  }
+
   pub(super) fn handoff_delay(&self, tape_ms: u64) -> Option<u64> {
     let track = self.track.as_ref()?;
     if !track.running || !track.player.playing() {
@@ -136,15 +235,36 @@ impl Music {
 }
 
 impl Review {
+  pub(super) fn restore_music(&mut self, settings: Option<MusicSettings>, cx: &mut Context<Self>) {
+    self.music = Music {
+      unresolved: settings,
+      ..Music::default()
+    };
+    self.sync_music(cx);
+    if let Some(saved) = &self.music.unresolved {
+      self.tape.enabled = true;
+      match saved.validate() {
+        Ok(()) => self.load_music(saved.path.clone(), cx),
+        Err(error) => self.music.error = Some(error),
+      }
+    }
+    cx.notify();
+  }
+
   pub(crate) fn start_with_music(&mut self, path: PathBuf, cx: &mut Context<Self>) {
     self.tape.enabled = true;
     self.load_music(path, cx);
   }
 
   fn load_music(&mut self, path: PathBuf, cx: &mut Context<Self>) {
-    let cancelled = Arc::new(AtomicBool::new(false));
-    let token = cancelled.clone();
-    self.music.loading = Some(Pending(cancelled.clone()));
+    let Ok(path) = std::path::absolute(path) else {
+      self.music.loading = None;
+      self.music.error = Some("Could not resolve the music file path.".into());
+      cx.notify();
+      return;
+    };
+    let token = self.music.begin_request();
+    let cancelled = token.clone();
     self.music.error = None;
     let file = path.clone();
     let read = cx.background_spawn(async move {
@@ -172,23 +292,18 @@ impl Review {
     cx.spawn(async move |view, cx| {
       let decoded = read.await;
       let _ = view.update(cx, |view, cx| {
-        if token.load(Ordering::Relaxed) {
+        if !view.music.finish_request(&token) {
           return;
         }
-        view.music.loading = None;
         let track = decoded.and_then(|(duration, peaks, hits)| {
           let player = MusicPlayer::open(&path)?;
           let duration_ms = duration.min(player.duration_ms());
-          let name = path
-            .file_name()
-            .unwrap_or_default()
-            .to_string_lossy()
-            .into_owned();
+          let (start_ms, mix) = view.music.controls();
           Ok(Track {
-            name,
+            path,
             player,
             placement: Placement {
-              start_ms: 0,
+              start_ms,
               duration_ms,
             },
             peaks,
@@ -197,15 +312,17 @@ impl Review {
             needs_prime: true,
             gate: Default::default(),
             volume: 0,
-            mix: view
-              .music
-              .track
-              .as_ref()
-              .map_or_else(Mix::default, |old| old.mix),
+            mix,
           })
         });
         match track {
-          Ok(track) => view.music.track = Some(track),
+          Ok(track) => {
+            view.music.track = Some(track);
+            view.music.unresolved = None;
+          }
+          Err(_) if view.music.unresolved.is_some() => {
+            view.music.error = Some(MISSING_MUSIC.into());
+          }
           Err(message) => view.music.error = Some(message),
         }
         view.sync_music(cx);
@@ -228,6 +345,7 @@ impl Review {
       player.pause();
     }
     self.refresh_player(cx);
+    let token = self.music.begin_request();
     let pick = cx.prompt_for_paths(PathPromptOptions {
       files: true,
       directories: false,
@@ -238,7 +356,7 @@ impl Review {
     cx.spawn(async move |view, cx| {
       let result = pick.await;
       let _ = view.update(cx, |view, cx| {
-        if folder != view.clips_dir {
+        if !view.music.finish_request(&token) || folder != view.clips_dir {
           return;
         }
         match result {
@@ -250,10 +368,10 @@ impl Review {
           }
           Ok(Err(_)) => {
             view.music.error = Some("Could not open the audio file picker.".into());
-            cx.notify();
           }
           _ => {}
         }
+        cx.notify();
       });
     })
     .detach();
@@ -290,7 +408,7 @@ impl Review {
       return;
     }
     if replace || self.music.track.is_none() {
-      if self.music.loading.is_none() {
+      if !self.music.loading() {
         self.choose_music(window, cx);
       }
       return;
@@ -309,6 +427,99 @@ impl Review {
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  fn saved() -> MusicSettings {
+    MusicSettings {
+      path: std::path::absolute("reference.wav").unwrap(),
+      start_ms: -725,
+      level: 65,
+      enabled: false,
+      solo: true,
+    }
+  }
+
+  #[test]
+  fn local_music_round_trips_the_offset_and_mix_without_viewer_state() {
+    let original = saved();
+    let mut json = serde_json::to_value(&original).unwrap();
+    assert_eq!(json.as_object().unwrap().len(), 5);
+    let decoded: MusicSettings = serde_json::from_value(json.clone()).unwrap();
+    decoded.validate().unwrap();
+    assert_eq!(decoded, original);
+    json["muted"] = serde_json::Value::Bool(true);
+    assert!(serde_json::from_value::<MusicSettings>(json).is_err());
+  }
+
+  #[test]
+  fn saved_music_checks_paths_levels_and_offsets_without_opening_files() {
+    for settings in [
+      MusicSettings {
+        path: "relative.wav".into(),
+        ..saved()
+      },
+      MusicSettings {
+        path: std::path::absolute("broken\0file.wav").unwrap(),
+        ..saved()
+      },
+      MusicSettings {
+        level: 101,
+        ..saved()
+      },
+      MusicSettings {
+        start_ms: i64::MIN,
+        ..saved()
+      },
+    ] {
+      assert!(settings.validate().is_err());
+    }
+    MusicSettings {
+      start_ms: 750,
+      level: 100,
+      ..saved()
+    }
+    .validate()
+    .unwrap();
+  }
+
+  #[test]
+  fn canceling_a_restore_keeps_the_reference_until_relink_or_explicit_removal() {
+    let mut music = Music {
+      unresolved: Some(saved()),
+      ..Music::default()
+    };
+    let token = music.begin_request();
+    assert!(!music.ready_to_save());
+    assert!(music.settings().is_err());
+    music.loading = None;
+    assert!(token.load(Ordering::Relaxed));
+    assert!(!music.loading());
+    assert!(!music.ready_to_save());
+    assert_eq!(music.settings().unwrap_err(), MISSING_MUSIC);
+    let (start, mix) = music.controls();
+    let path = std::path::absolute("replacement.wav").unwrap();
+    let replacement = MusicSettings::snapshot(path.clone(), start, mix);
+    assert_eq!(replacement, MusicSettings { path, ..saved() });
+    music = Music::default();
+    assert!(music.ready_to_save());
+    assert_eq!(music.settings().unwrap(), None);
+  }
+
+  #[test]
+  fn old_reads_cannot_finish_a_replacement_or_another_edit() {
+    let mut music = Music::default();
+    let old = music.begin_request();
+    let current = music.begin_request();
+    assert!(old.load(Ordering::Relaxed));
+    assert!(!music.finish_request(&old));
+    let mut other = Music::default();
+    let unrelated = other.begin_request();
+    assert!(!other.finish_request(&current));
+    assert!(other.loading());
+    assert!(music.finish_request(&current));
+    assert!(!music.loading());
+    drop(other);
+    assert!(unrelated.load(Ordering::Relaxed));
+  }
 
   #[test]
   fn master_mute_applies_to_both_tracks_and_solo_only_applies_with_music() {

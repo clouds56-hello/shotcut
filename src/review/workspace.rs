@@ -381,6 +381,9 @@ impl Render for Review {
       .on_action(
         cx.listener(|view, _: &TogglePlayback, window, cx| view.toggle_playback(window, cx)),
       )
+      .when(preview, |root| {
+        root.on_action(cx.listener(|view, _: &SaveEdit, window, cx| view.save_edit(window, cx)))
+      })
       .on_key_down(cx.listener(Self::review_key))
       .size_full()
       .flex()
@@ -392,6 +395,7 @@ impl Render for Review {
         root.child(self.toolbar(pool, inspector, cx))
       })
       .children(self.music_notice(cx))
+      .children(self.edit_notice(cx))
       .when_some(self.flag_error(), |root, message| {
         root.child(
           div()
