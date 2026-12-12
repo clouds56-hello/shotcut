@@ -38,7 +38,7 @@ impl Review {
     if self.comparison.active() {
       if matches!(command, CutCommand::Current) {
         self.focus_player(window, cx);
-        self.play_comparison(cx);
+        self.play_comparison(comparison::Version::Adjusted, cx);
       } else {
         self.compare_cut(cut, window, cx);
       }
@@ -93,25 +93,31 @@ impl Review {
             "Previous cut    Shift ←",
           ))
         })
-        .child(
-          button("play-cut", label, self.tape.cut.is_some())
-            .h(px(25.))
-            .flex_none()
-            .when(multiple && !comparing, |item| item.w(px(140.)))
-            .tooltip(hint(if comparing {
-              "Play through the selected frames and return here    C / Space"
-            } else {
-              "Play one second on each side of the nearest cut    C"
-            }))
-            .when_else(
-              !comparing || self.can_play_comparison(),
-              |item| {
-                item.on_click(
-                  cx.listener(|view, _, window, cx| view.play_cut(CutCommand::Current, window, cx)),
-                )
-              },
-              |item| item.opacity(0.4).cursor_default(),
-            ),
+        .when_else(
+          self.comparison.adjusted(),
+          |row| row.child(self.version_controls(cx)),
+          |row| {
+            row.child(
+              button("play-cut", label, self.tape.cut.is_some())
+                .h(px(25.))
+                .flex_none()
+                .when(multiple && !comparing, |item| item.w(px(140.)))
+                .tooltip(hint(if comparing {
+                  "Play through the selected frames and return here    C / Space"
+                } else {
+                  "Play one second on each side of the nearest cut    C"
+                }))
+                .when_else(
+                  !comparing || self.can_play_comparison(),
+                  |item| {
+                    item.on_click(cx.listener(|view, _, window, cx| {
+                      view.play_cut(CutCommand::Current, window, cx)
+                    }))
+                  },
+                  |item| item.opacity(0.4).cursor_default(),
+                ),
+            )
+          },
         )
         .when(multiple, |row| {
           row.child(step(

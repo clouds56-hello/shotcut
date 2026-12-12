@@ -12,6 +12,12 @@ enum Side {
   Incoming,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::review::tape) enum Version {
+  Original,
+  Adjusted,
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 struct Request {
   offset: u32,
@@ -106,17 +112,25 @@ struct Pair {
 }
 
 impl Pair {
+  fn adjusted(&self) -> bool {
+    self.panes.iter().any(|pane| pane.offset != 0)
+  }
+
   fn row(&self, side: Side) -> usize {
     self.incoming - 1 + side as usize
   }
 
   // Copy the whole retained interval. Trial playback takes shorter handles
   // from these same ranges so the two operations agree on the cut.
-  fn retained(&self) -> Option<[Range<u64>; 2]> {
+  fn ranges(&self, version: Version) -> Option<[Range<u64>; 2]> {
     let range = |side: Side| {
       let pane = &self.panes[side as usize];
       let asset = pane.asset.as_ref()?;
-      Some(side.retained(asset.start_ms..asset.end_ms, &pane.still.as_ref()?.bounds))
+      let clip = asset.start_ms..asset.end_ms;
+      Some(match version {
+        Version::Original => clip,
+        Version::Adjusted => side.retained(clip, &pane.still.as_ref()?.bounds),
+      })
     };
     Some([range(Side::Outgoing)?, range(Side::Incoming)?])
   }
@@ -130,6 +144,10 @@ pub(in crate::review) struct Comparison {
 }
 
 impl Comparison {
+  pub(super) fn adjusted(&self) -> bool {
+    self.pair.as_ref().is_some_and(Pair::adjusted)
+  }
+
   pub(in crate::review) fn expire_feedback(&mut self) -> bool {
     self
       .pair
@@ -160,7 +178,7 @@ impl Review {
       return;
     }
     let clips = Side::BOTH.map(|side| &self.library.clips[self.visible[pair.row(side)]]);
-    if let Some(ranges) = pair.retained()
+    if let Some(ranges) = pair.ranges(Version::Adjusted)
       && let Some(json) = reference::cut_json(clips, ranges)
     {
       pair.feedback.copy(json, cx);
@@ -305,6 +323,15 @@ impl Review {
     };
     let side = pair.selected;
     match key {
+      "a" | "b" if !held && pair.adjusted() => {
+        let version = if key == "a" {
+          Version::Original
+        } else {
+          Version::Adjusted
+        };
+        self.play_comparison(version, cx);
+      }
+      _ if pair.trial.is_some() => return false,
       "left" | "right" => self.step_pane(side, key == "right", cx),
       "tab" if !held => self.choose_pane(side.other(), cx),
       "r" if !held => self.reset_comparison(cx),

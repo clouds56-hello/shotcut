@@ -18,12 +18,15 @@ pub(super) enum Phase {
 
 pub(super) struct Trial {
   slots: [WarmClip; 2],
+  pub(super) version: Version,
   pub(super) phase: Phase,
   pub(super) ranges: [Range<u64>; 2],
 }
 
 impl Trial {
-  fn new(player: &Player, pair: &Pair, ranges: [Range<u64>; 2]) -> Result<Self, String> {
+  fn new(player: &Player, pair: &Pair, version: Version) -> Result<Self, String> {
+    let [left, right] = pair.ranges(version).ok_or("Source unavailable.")?;
+    let ranges = [Side::Outgoing.handle(left), Side::Incoming.handle(right)];
     let prepare = |index: usize| {
       let mut media = pair.panes[index]
         .asset
@@ -35,6 +38,7 @@ impl Trial {
     };
     Ok(Self {
       slots: [prepare(0)?, prepare(1)?],
+      version,
       phase: Phase::Preparing,
       ranges,
     })
@@ -78,23 +82,26 @@ impl Review {
         .comparison
         .pair
         .as_ref()
-        .is_some_and(|pair| pair.trial.is_none() && pair.retained().is_some())
+        .is_some_and(|pair| pair.ranges(Version::Adjusted).is_some())
   }
 
-  pub(in crate::review::tape) fn play_comparison(&mut self, cx: &mut Context<Self>) {
+  pub(in crate::review::tape) fn play_comparison(
+    &mut self,
+    version: Version,
+    cx: &mut Context<Self>,
+  ) {
+    if self.comparison.playing() {
+      self.stop_trial(cx);
+    }
     if !self.can_play_comparison() {
       return;
     }
     let (Some(pair), Ok(player)) = (&mut self.comparison.pair, &mut self.player) else {
       return;
     };
-    let Some([left, right]) = pair.retained() else {
-      return;
-    };
-    let ranges = [Side::Outgoing.handle(left), Side::Incoming.handle(right)];
     pair.error = None;
     player.pause();
-    match Trial::new(player, pair, ranges) {
+    match Trial::new(player, pair, version) {
       Ok(trial) => pair.trial = Some(trial),
       Err(error) => pair.error = Some(error),
     }

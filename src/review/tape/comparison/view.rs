@@ -2,6 +2,48 @@ use super::*;
 use trial::Phase;
 
 impl Review {
+  pub(in crate::review::tape) fn version_controls(&self, cx: &Context<Self>) -> Div {
+    let selected = self
+      .comparison
+      .pair
+      .as_ref()
+      .and_then(|pair| pair.trial.as_ref())
+      .map_or(Version::Adjusted, |trial| trial.version);
+    let play = |id: &'static str, label: &'static str, tip: &'static str, version| {
+      button(id, label, selected == version)
+        .h(px(25.))
+        .flex_none()
+        .when(selected != version, |item| item.bg(rgb(BORDER)))
+        .tooltip(hint(tip))
+        .when_else(
+          self.can_play_comparison(),
+          |item| {
+            item.on_click(cx.listener(move |view, _, window, cx| {
+              view.focus_player(window, cx);
+              view.play_comparison(version, cx);
+            }))
+          },
+          |item| item.opacity(0.4).cursor_default(),
+        )
+    };
+    div()
+      .flex()
+      .flex_none()
+      .gap_1()
+      .child(play(
+        "cut-original",
+        "Original    A",
+        "Play the original cut without changing either frame    A",
+        Version::Original,
+      ))
+      .child(play(
+        "cut-adjusted",
+        "Adjusted    B",
+        "Play through the selected frames    B / C / Space",
+        Version::Adjusted,
+      ))
+  }
+
   pub(in crate::review) fn comparison_button(&self, cx: &Context<Self>) -> Stateful<Div> {
     let comparing = self.comparison.active();
     button(
@@ -69,7 +111,7 @@ impl Review {
               .flex_none()
               .tooltip(hint("Copy both retained source intervals as JSON    ⌘C"))
               .when_else(
-                pair.retained().is_some(),
+                pair.ranges(Version::Adjusted).is_some(),
                 |item| item.on_click(cx.listener(|view, _, _, cx| view.copy_cut(cx))),
                 |item| item.opacity(0.4).cursor_default(),
               ),
@@ -130,22 +172,26 @@ impl Review {
       .flex_col()
       .bg(rgb(PANEL))
       .child(
-        section_header("Cut preview")
-          .child(
-            timecode(format!("{:02} → {:02}", pair.incoming, pair.incoming + 1))
-              .text_color(rgb(ACCENT)),
-          )
-          .child(div().flex_none().child(label))
-          .child(
-            div()
-              .flex_1()
-              .min_w(px(0.))
-              .truncate()
-              .text_color(rgb(MUTED))
-              .child(clip.source_file.clone()),
-          )
-          .child(timecode(format_time(time)).text_color(rgb(ACCENT)))
-          .child(self.back_to_review_button(cx)),
+        section_header(match (pair.adjusted(), trial.version) {
+          (false, _) => "Cut preview",
+          (true, Version::Original) => "A   Original",
+          (true, Version::Adjusted) => "B   Adjusted",
+        })
+        .child(
+          timecode(format!("{:02} → {:02}", pair.incoming, pair.incoming + 1))
+            .text_color(rgb(ACCENT)),
+        )
+        .child(div().flex_none().child(label))
+        .child(
+          div()
+            .flex_1()
+            .min_w(px(0.))
+            .truncate()
+            .text_color(rgb(MUTED))
+            .child(clip.source_file.clone()),
+        )
+        .child(timecode(format_time(time)).text_color(rgb(ACCENT)))
+        .child(self.back_to_review_button(cx)),
       )
       .child(if trial.phase == Phase::Preparing {
         div()
@@ -164,10 +210,12 @@ impl Review {
           .h(px(46.))
           .flex_none()
           .child(
-            button("stop-trial", "Stop    Space", true)
+            button("stop-trial", "Stop    Space", false)
+              .bg(rgb(BORDER))
               .tooltip(hint("Stop and return to the selected frames"))
               .on_click(cx.listener(|view, _, _, cx| view.stop_trial(cx))),
           )
+          .when(pair.adjusted(), |row| row.child(self.version_controls(cx)))
           .child(timecode(format_time(elapsed)))
           .child(
             div()

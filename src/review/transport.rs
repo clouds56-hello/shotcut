@@ -51,6 +51,14 @@ impl Review {
     if searching || key.modifiers.platform || key.modifiers.control {
       return;
     }
+    if self.comparison.active()
+      && !key.modifiers.shift
+      && !key.modifiers.alt
+      && self.comparison_key(&key.key, event.is_held, cx)
+    {
+      cx.stop_propagation();
+      return;
+    }
     if self.comparison.playing() {
       if !event.is_held && !key.modifiers.shift && !key.modifiers.alt {
         match key.key.as_str() {
@@ -62,20 +70,13 @@ impl Review {
       }
       return;
     }
-    if self.comparison.active() {
-      if !key.modifiers.shift
-        && !key.modifiers.alt
-        && self.comparison_key(&key.key, event.is_held, cx)
-      {
-        cx.stop_propagation();
-        return;
-      }
-      if !matches!(
+    if self.comparison.active()
+      && !matches!(
         key.key.as_str(),
         "p" | "q" | "c" | "z" | "=" | "+" | "-" | "left" | "right"
-      ) {
-        return;
-      }
+      )
+    {
+      return;
     }
     if self.preview.is_some()
       && !matches!(
