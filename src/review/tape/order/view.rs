@@ -212,7 +212,7 @@ impl Review {
   }
 
   pub(in crate::review) fn order_notice(&self, cx: &Context<Self>) -> Option<Div> {
-    if !self.tape.order.confirm_exit {
+    if !self.tape.order_exit_pending() {
       return None;
     }
     Some(
@@ -234,10 +234,15 @@ impl Review {
         .child(
           button("cancel-exit", "Keep editing", false)
             .h(px(23.))
-            .on_click(cx.listener(|view, _, _, cx| {
-              view.tape.order.confirm_exit = false;
-              cx.notify();
-            })),
+            .when_else(
+              self.can_keep_editing(),
+              |item| {
+                item.on_click(cx.listener(|view, _, _, cx| {
+                  let _ = view.keep_editing(cx);
+                }))
+              },
+              |item| item.opacity(0.45).cursor_default(),
+            ),
         )
         .child(
           button("discard-order", "Discard & return", false)

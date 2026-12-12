@@ -110,6 +110,14 @@ impl Review {
       }
       return Ok(());
     }
+    // The outgoing player is paused while the next shot warms up. Toggling
+    // here would cancel the queued play, including its direction and speed.
+    if matches!(action, Transport::Play {})
+      && !self.comparison.active()
+      && self.transport_rate() != 0.
+    {
+      return Ok(());
+    }
     self.require_frame()?;
     if let Transport::Mute { muted } = action {
       if self.muted != muted {
@@ -122,9 +130,7 @@ impl Review {
     }
     let command = match action {
       Transport::Play {} => {
-        if !self.snapshot.playing {
-          self.toggle_playback(window, cx);
-        }
+        self.toggle_playback(window, cx);
         return Ok(());
       }
       Transport::Next {} => Playback::NextClip,

@@ -1,6 +1,6 @@
 use super::*;
 use sha2::{Digest, Sha256};
-use std::{fmt::Write, ops::Range};
+use std::ops::Range;
 
 type Shot = (usize, Range<u64>);
 
@@ -19,11 +19,7 @@ fn timeline_id(clips: &[Clip], shots: &[Shot]) -> String {
       digest.update(edge.to_be_bytes());
     }
   }
-  let mut id = String::with_capacity(64);
-  for byte in digest.finalize() {
-    write!(id, "{byte:02x}").unwrap();
-  }
-  id
+  fingerprint::hex(digest)
 }
 
 fn timeline(clips: &[Clip], shots: &[Shot]) -> Value {

@@ -1,11 +1,13 @@
 //! Local commands run on the same Review instance that owns the visible
 //! player. Socket workers never touch GPUI or the native decoders.
+mod fingerprint;
 mod playback;
 mod review;
 mod timeline;
 
 use super::*;
 use crate::agent::Server;
+pub(super) use fingerprint::fingerprint;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::time::Instant;
@@ -179,6 +181,7 @@ impl Review {
 
   pub(super) fn agent_pending(&self) -> bool {
     self.loading
+      || self.tape.handoff_pending()
       || self.drafts.busy()
       || self.flags.saving()
       || self.notes.saving()
@@ -193,6 +196,18 @@ impl Review {
 
   fn agent_settled(&self, rendered: bool) -> bool {
     !self.agent_pending() && (!rendered || self.control.rendered == self.control.revision)
+  }
+
+  fn agent_view_state(&self, cx: &Context<Self>) -> Value {
+    json!({
+      "layout":self.layout(), "viewport":self.tape.view_interval(),
+      "filmstrips":self.panels.filmstrips,"waveforms":!self.waveforms.hidden,
+      "waveform_scale":self.waveforms.scale,
+      "source_tape":self.tape.enabled, "cinema":self.panels.cinema, "skim":!self.skim.disabled,
+      "media_pool":self.panels.pool, "inspector":self.panels.inspector,
+      "query":self.search.read(cx).query(), "usage":self.usage, "score":self.score,
+      "decision":self.flag_filter.label().to_ascii_lowercase(),
+    })
   }
 
   fn agent_state(&self, window: &Window, cx: &Context<Self>) -> Value {
@@ -213,18 +228,13 @@ impl Review {
       "flag":self.selected.and_then(|index|self.flags.get(index)), "flag_error":self.flags.error().is_some(),
       "flags_pending":self.flags.saving(),
       "media":media, "playing":self.snapshot.playing, "rate":self.transport_rate(), "muted":self.muted,
+      "handoff_pending":self.tape.handoff_pending(),
       "seeking":self.snapshot.seeking, "source_ms":self.snapshot.ready.then_some(self.snapshot.source_ms),
       "tape_ms":self.tape_position(), "duration_ms":self.tape_duration(),
       "range":self.selection(), "marker":self.point_index.map(|index|index+1),
       "edit":self.agent_edit_state(),"cut":self.comparison.agent_cut_state(),
       "music":self.agent_music_state(),"notes":self.agent_notes_state(),
-      "view":{
-        "layout":self.layout(), "viewport":self.tape.view_interval(),
-        "source_tape":self.tape.enabled, "cinema":self.panels.cinema, "skim":!self.skim.disabled,
-        "media_pool":self.panels.pool, "inspector":self.panels.inspector,
-        "query":self.search.read(cx).query(), "usage":self.usage, "score":self.score,
-        "decision":self.flag_filter.label().to_ascii_lowercase(),
-      },
+      "view":self.agent_view_state(cx),
     })
   }
 
@@ -273,7 +283,7 @@ impl Review {
       Command::Capabilities {} => {
         return Ok(json!({
           "schema_version":1,"operations":OPS, "time_unit":"ms", "shot_base":1,
-          "edit_actions":["list","picks","open","compare","cancel_compare","switch","edit_active","save","export","return","discard"],
+          "edit_actions":["list","picks","open","compare","cancel_compare","switch","edit_active","save","export","keep_editing","return","discard"],
           "notes_actions":["list","add","update","resolve","jump","panel","export"],
           "music_actions":["state","tracks","load","set","hits","align","undo","remove"],
           "marks_actions":["in","out","clear","set","marker","next","previous","play","loop"],

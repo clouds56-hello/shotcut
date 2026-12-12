@@ -18,10 +18,14 @@ enum Action {
   },
   Update {
     id: String,
+    #[serde(default, deserialize_with = "revision")]
+    if_note: Option<String>,
     text: String,
   },
   Resolve {
     id: String,
+    #[serde(default, deserialize_with = "revision")]
+    if_note: Option<String>,
     resolved: bool,
   },
   Jump {
@@ -34,6 +38,11 @@ enum Action {
   },
 }
 
+// An explicit null must not silently disable a requested revision check.
+fn revision<'de, D: serde::Deserializer<'de>>(input: D) -> Result<Option<String>, D::Error> {
+  String::deserialize(input).map(Some)
+}
+
 pub(super) fn clean_line(text: &str) -> Result<String, String> {
   let text = text.trim();
   if text.is_empty() || text.contains(['\n', '\r', '\0']) {
@@ -43,6 +52,18 @@ pub(super) fn clean_line(text: &str) -> Result<String, String> {
 }
 
 impl Notes {
+  fn for_update(&self, id: &str, expected: Option<String>) -> Result<Change, String> {
+    let index = self.find(id)?;
+    let record = &self.records[index];
+    if expected.is_some_and(|value| value != control::fingerprint(&record.note)) {
+      return Err("This note changed. Read the notes list before retrying.".into());
+    }
+    Ok(Change {
+      record: record.clone(),
+      prior: Some(index),
+    })
+  }
+
   fn find(&self, id: &str) -> Result<usize, String> {
     self
       .records
@@ -81,7 +102,7 @@ impl Review {
           let a = &n.anchor;
           let position = self.tape.note_position(item.index, a.source_ms);
           json!({
-            "id":n.id, "text":n.text, "resolved":n.resolved,
+            "id":n.id, "note_revision":control::fingerprint(n), "text":n.text, "resolved":n.resolved,
             "segment_id":a.segment_id, "source_ms":a.source_ms, "source_file":a.source_file,
             "original_scope":a.scope, "original_shot":a.shot, "original_timeline_ms":a.timeline_ms,
             "original_draft":a.draft, "edge":a.edge, "on_tape":position.is_some(),
@@ -156,28 +177,24 @@ impl Review {
           prior: None,
         }
       }
-      Action::Update { id, text } => {
-        let index = self.notes.find(&id)?;
-        let mut record = self.notes.records[index].clone();
-        record.note.text = clean_line(&text)?;
-        Change {
-          record,
-          prior: Some(index),
-        }
+      Action::Update { id, text, if_note } => {
+        let mut change = self.notes.for_update(&id, if_note)?;
+        change.record.note.text = clean_line(&text)?;
+        change
       }
-      Action::Resolve { id, resolved } => {
-        let index = self.notes.find(&id)?;
-        let mut record = self.notes.records[index].clone();
-        record.note.resolved = resolved;
-        Change {
-          record,
-          prior: Some(index),
-        }
+      Action::Resolve {
+        id,
+        resolved,
+        if_note,
+      } => {
+        let mut change = self.notes.for_update(&id, if_note)?;
+        change.record.note.resolved = resolved;
+        change
       }
     };
-    let id = change.record.note.id.clone();
+    let result = json!({"id":change.record.note.id, "note_revision":control::fingerprint(&change.record.note)});
     self.notes.reveal_after_save = change.prior.is_none();
     self.notes.publish(self.clips_dir.clone(), change);
-    Ok(json!({"id":id}))
+    Ok(result)
   }
 }

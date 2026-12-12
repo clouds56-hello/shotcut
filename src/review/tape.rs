@@ -181,6 +181,10 @@ impl SourceTape {
     }
   }
 
+  pub(super) fn handoff_pending(&self) -> bool {
+    self.waiting_rate.is_some()
+  }
+
   pub(super) fn active_rate(&self) -> Option<f32> {
     self.waiting_rate.or_else(|| {
       self
@@ -635,5 +639,42 @@ impl Review {
       self.refresh_player(cx);
     }
     cx.notify();
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  #[test]
+  fn pause_cancels_a_queued_handoff_in_either_direction() {
+    for rate in [1., -2.] {
+      let mut tape = SourceTape {
+        waiting_rate: Some(rate),
+        ..SourceTape::default()
+      };
+      assert!(tape.handoff_pending());
+      assert_eq!(tape.active_rate(), Some(rate));
+      tape.stop_autoplay();
+      assert!(!tape.handoff_pending());
+      assert_eq!(tape.active_rate(), None);
+    }
+  }
+
+  #[test]
+  fn pausing_an_explicit_load_keeps_the_requested_frame() {
+    let mut tape = SourceTape {
+      landing: Some(Landing {
+        source_ms: 350,
+        rate: 1.,
+        last_frame: false,
+      }),
+      ..SourceTape::default()
+    };
+    assert!(!tape.handoff_pending());
+    assert_eq!(tape.active_rate(), Some(1.));
+    tape.stop_autoplay();
+    assert_eq!(tape.active_rate(), None);
+    assert_eq!(tape.requested_time(), Some(350));
   }
 }

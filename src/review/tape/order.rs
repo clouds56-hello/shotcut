@@ -338,15 +338,41 @@ impl Review {
     }
   }
 
+  fn can_keep_editing(&self) -> bool {
+    self.preview.is_some()
+      && self.tape.order_exit_pending()
+      && !self.agent_pending()
+      && !self.notes.composing()
+      && !self.comparison.playing()
+      && self.scrub.is_none()
+      && !self.tape.dragging()
+  }
+
+  pub(in crate::review) fn keep_editing(&mut self, cx: &mut Context<Self>) -> Result<(), String> {
+    if !self.tape.order_exit_pending() {
+      return Err("No exit confirmation is open.".into());
+    }
+    if !self.can_keep_editing() {
+      return Err("Wait for the current operation to finish before continuing to edit.".into());
+    }
+    self.tape.order.confirm_exit = false;
+    cx.notify();
+    Ok(())
+  }
+
   pub(in crate::review) fn intercept_preview_exit(&mut self, cx: &mut Context<Self>) -> bool {
     if self.tape.cancel_move() {
       cx.notify();
       return true;
     }
+    if self.tape.order_exit_pending() {
+      let _ = self.keep_editing(cx);
+      return true;
+    }
     if !self.tape.order_changed() {
       return false;
     }
-    self.tape.order.confirm_exit = !self.tape.order.confirm_exit;
+    self.tape.order.confirm_exit = true;
     self.pause_for_order(cx);
     true
   }

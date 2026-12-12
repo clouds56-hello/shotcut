@@ -109,7 +109,7 @@ A successful command returns `ok`, `data` and `state`. A rejection returns `ok: 
 - `timeline` and `sequence` return `data.timeline_id`. Treat it as an opaque SHA-256 fingerprint of the ordered shots, their source identities, original source bounds and retained intervals. Playback, notes and the saved version number leave it unchanged.
 - Add an optional top-level `if_timeline` to any write or a `trim` dry run to require a matching timeline ID. A stale ID rejects the command before it changes the viewer. Read `timeline` again and review the changed shots before retrying. The check covers the shot list and timing only.
 - `state.revision` counts accepted agent writes in this window. `state.rendered_revision` records the latest such revision handled by the GPUI view after its required work finished. Neither number is a saved edit version. Reviewer actions change state directly. Query `state`, `timeline` and `notes.list` when coordinating with a person.
-- `{"op":"wait"}` waits for loading, seeks, comparison frames and pending writes. While the window is visible, it also waits for the updated view. A hidden window or sleeping display can suspend drawing. In that case, editing continues and the next draw uses the latest state.
+- `{"op":"wait"}` waits for loading, seeks, playback handoffs between shots, comparison frames and pending writes. While the window is visible, it also waits for the updated view. A hidden window or sleeping display can suspend drawing. In that case, editing continues and the next draw uses the latest state.
 - `{"op":"wait","rendered":true}` requires a view update even if obscured. `rendered:false` waits only for the model. A wait times out after three seconds. Retry the read if necessary. Check state before repeating a write, especially a save.
 - `settled` means background work for the model is complete. Check `media`, `load_failed`, `flag_error`, `edit.error`, `notes.error`, `music.failed` and each cut pane's `failed` value. Playback, thumbnail generation and screen presentation are independent of this barrier.
 - Source JSON changed by another process requires `{"op":"reload"}` in source review. The viewer tries to keep the current segment and time. Direct agent commands require no reload. Finish dragging or writing a note before handing control to the agent.
@@ -138,7 +138,7 @@ Each line is one command. The viewer accepts the same operations from the CLI an
 - **Clips** returns 100 records per page by default, with a limit of 500. Use `visible` for the current filtered or preview order. Offset starts at zero. Source descriptions and review text can contain private information.
 - **Filter** replaces the previous query. Omit fields to clear them. Usage accepts `all`, `used` and `unused`. Flags accept `pick`, `maybe`, `reject` and `clear`. In filters, `clear` selects unflagged clips. **Picks** exports all ready picks independent of filters.
 - **Seek** pauses on a tape time or a source time. A segment alone selects its retained start. A source time alone uses the active segment. A named segment must be visible.
-- **Transport** supports `play`, `pause`, `mute`, `step_back`, `step_forward`, `previous`, `next`, `forward` and `reverse`. Repeating a shuttle direction increases speed. Master mute applies to source and music.
+- **Transport** supports `play`, `pause`, `mute`, `step_back`, `step_forward`, `previous`, `next`, `forward` and `reverse`. Repeating a shuttle direction increases speed. Master mute applies to source and music. During a handoff the outgoing player can be paused while `state.handoff_pending` is true. The signed `state.rate` includes queued playback. Repeating `play` preserves its speed and direction. Use `pause` to cancel it.
 - **Marks** supports `in`, `out`, `set`, `clear`, `marker`, `previous`, `next`, `play` and `loop`. The out mark includes the displayed frame. Use **reference** for the resulting interval and selected marker.
 - **View** accepts `source_tape`, `filmstrips`, `media_pool`, `inspector`, `skim` and `cinema` in source review. The `waveforms` switch, `waveform_scale` setting (`normal`, `double`, `quadruple`) and `zoom` action (`in`, `out`, `clip`, `fit`, `center`) also work in previews. Panel preferences are subject to the available window width.
 - **Cut** accepts `compare`, `select`, `step`, `apply`, `reset`, `single`, `original`, `play`, `previous`, `next` and `pair`. Compare defaults to the nearest cut. Select and step take `side` set to `outgoing` or `incoming`. Step requires a boolean `forward`. Use `state.cut` for the active pane and both frame intervals. Pair plays corresponding cuts across A/B versions.
@@ -150,13 +150,19 @@ Each line is one command. The viewer accepts the same operations from the CLI an
 {"op":"wait"}
 {"op":"notes","action":"list"}
 {"op":"notes","action":"jump","id":"NOTE_ID"}
-{"op":"notes","action":"update","id":"NOTE_ID","text":"Keep the last two frames."}
-{"op":"notes","action":"resolve","id":"NOTE_ID","resolved":true}
+{"op":"notes","action":"update","id":"NOTE_ID","if_note":"REVISION_FROM_LIST","text":"Keep the last two frames."}
+{"op":"wait"}
+{"op":"notes","action":"resolve","id":"NOTE_ID","if_note":"REVISION_FROM_UPDATE","resolved":true}
+{"op":"wait"}
 {"op":"notes","action":"panel","open":true,"all_versions":true,"resolved":false}
 {"op":"notes","action":"export"}
 ```
 
 Add pauses on the current frame. In cut comparison it captures the selected side. Use the ID from the add response or list. Resolve with `false` to reopen. List includes all local notes and flags whether each frame remains on the active tape. Jump rejects a missing frame. Export shares open notes in the current filter, with original and current placements. The clipboard is untouched.
+
+When collaborating, pass the note's `note_revision` as `if_note` on update or resolve. The guard is optional for backward compatibility. It checks the saved text, resolution status, ID and original frame, independently of timeline placement. A mismatch rejects the request. Re-read the note and decide whether the change still makes sense.
+
+Add, update and resolve return the proposed `data.note_revision`. Wait for the write to finish and check `state.notes.error` before using that value. Substitute the actual revision strings in the examples above.
 
 ## Test the native workflow
 

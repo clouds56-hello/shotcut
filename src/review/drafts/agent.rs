@@ -20,6 +20,7 @@ enum Action {
   EditActive {},
   Save {},
   Export {},
+  KeepEditing {},
   Return {},
   Discard {},
 }
@@ -60,6 +61,7 @@ impl Review {
       "current_version": self.preview.as_ref().and_then(|p| p.version),
       "comparison": self.agent_version_state(),
       "pending": self.drafts.busy(),
+      "exit_pending": self.tape.order_exit_pending(),
       "error": self.drafts.error.as_deref().map(edit_error),
       "order_changed": self.tape.order_changed(),
       "cut_adjusted": self.comparison.adjusted(),
@@ -157,6 +159,7 @@ impl Review {
           return Err(edit_error(error).to_owned());
         }
       }
+      Action::KeepEditing {} => self.keep_editing(cx)?,
       Action::Return {} | Action::Discard {} => {
         if self.preview.is_none() {
           return Err("The viewer is already in review.".into());

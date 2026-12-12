@@ -25,6 +25,7 @@ An example response after comparison finishes follows.
   "current_version": 4,
   "comparison": {"a": 1, "b": 4, "side": "b", "matching": "source"},
   "pending": false,
+  "exit_pending": false,
   "error": null,
   "order_changed": false,
   "cut_adjusted": false,
@@ -70,6 +71,7 @@ Each trim batch or applied cut takes one history step. Applying a cut keeps Comp
 | --- | --- |
 | `{"op":"edit","action":"save"}` | Save a new local version, including proposed cut frames and music settings. Existing versions stay intact. |
 | `{"op":"edit","action":"export"}` | Return the active sequence as a JSON object without writing to the clipboard or saving a version. Works in A/B. |
+| `{"op":"edit","action":"keep_editing"}` | Dismiss the reviewer's exit prompt when `exit_pending` is true. Shots, history and versions stay unchanged. |
 | `{"op":"edit","action":"return"}` | Restore the previous review paused. Unsaved shot changes and adjusted cuts block this request. |
 | `{"op":"edit","action":"discard"}` | Explicitly abandon the active preview and its unsaved shot and cut changes. Saved versions and source files remain intact. |
 

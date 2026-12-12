@@ -142,6 +142,7 @@ impl Viewer {
       assert_eq!(reply["ok"], true, "wait: {reply}");
       self.state = reply["state"].clone();
       assert_eq!(self.state["settled"], true, "{reply}");
+      assert_eq!(self.state["handoff_pending"], false, "{reply}");
       assert_eq!(self.state["revision"], revision, "{reply}");
       if self.state["window_visible"] == true {
         assert_eq!(self.state["rendered_revision"], revision, "{reply}");
@@ -249,6 +250,8 @@ fn save_and_reopen_sequence(viewer: &mut Viewer) {
   assert_eq!(viewer.timeline(), sequence);
   viewer.change(json!({"op":"remove","segment_id":"middle"}));
   assert_eq!(viewer.state["duration_ms"], 1200);
+  assert_eq!(viewer.state["edit"]["exit_pending"], false);
+  viewer.reject(json!({"op":"edit","action":"keep_editing"}));
 
   viewer.change(json!({"op":"edit","action":"save"}));
   assert_eq!(viewer.state["edit"]["current_version"], 1);
@@ -272,6 +275,8 @@ fn revisit_and_resolve_note(viewer: &mut Viewer) {
   assert_eq!(notes["data"].as_array().unwrap().len(), 1);
   let frame = &notes["data"][0];
   assert_eq!(frame["id"], note["id"]);
+  assert!(frame["note_revision"].is_string());
+  assert_eq!(frame["note_revision"], note["note_revision"]);
   assert_eq!(frame["text"], "Hold this frame");
   assert_eq!(frame["original_scope"], json!({"kind":"edit","version":1}));
   assert_eq!(frame["source_ms"], 2400);
@@ -283,8 +288,17 @@ fn revisit_and_resolve_note(viewer: &mut Viewer) {
   assert_eq!(viewer.state["tape_ms"], 200);
 
   let id = note["id"].as_str().unwrap();
-  viewer.change(json!({"op":"notes","action":"update","id":id,"text":"Hold two frames"}));
-  viewer.change(json!({"op":"notes","action":"resolve","id":id,"resolved":true}));
+  let original = &note["note_revision"];
+  let revised = viewer.change(json!({"op":"notes","action":"update","id":id,
+    "text":"Hold two frames","if_note":original}));
+  assert_ne!(revised["note_revision"], *original);
+  viewer.reject(json!({"op":"notes","action":"update","id":id,"text":"Stale","if_note":original}));
+  viewer
+    .reject(json!({"op":"notes","action":"resolve","id":id,"resolved":true,"if_note":original}));
+  viewer.reject(json!({"op":"notes","action":"resolve","id":id,"resolved":true,"if_note":null}));
+  let resolved = viewer.change(json!({"op":"notes","action":"resolve","id":id,
+    "resolved":true,"if_note":revised["note_revision"]}));
+  assert_ne!(resolved["note_revision"], revised["note_revision"]);
   assert_eq!(viewer.state["notes"]["done_count"], 1);
   assert_eq!(viewer.state["notes"]["open_count"], 0);
   viewer.reject(json!({"op":"notes","action":"export"}));
