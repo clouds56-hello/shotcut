@@ -4,7 +4,8 @@ use objc2::{
   runtime::AnyObject,
 };
 use objc2_av_foundation::{
-  AVAssetReader, AVAssetReaderStatus, AVAssetReaderTrackOutput, AVMediaTypeAudio,
+  AVAsset, AVAssetReader, AVAssetReaderStatus, AVAssetReaderTrackOutput, AVAssetTrack,
+  AVMediaTypeAudio,
 };
 use objc2_avf_audio::{
   AVFormatIDKey, AVLinearPCMBitDepthKey, AVLinearPCMIsBigEndianKey, AVLinearPCMIsFloatKey,
@@ -51,58 +52,83 @@ fn pcm_settings() -> Option<Retained<NSDictionary<NSString, AnyObject>>> {
 impl PreparedMedia {
   /// Run on a background thread. Returns false for an asset without an enabled
   /// audio track. Returning false from the consumer cancels the read early.
-  #[allow(deprecated)]
   pub(crate) fn read_audio(
     &self,
-    mut consume: impl FnMut(AudioBuffer<'_>) -> bool,
+    consume: impl FnMut(AudioBuffer<'_>) -> bool,
   ) -> Result<bool, String> {
-    // The validated time range fits in i64. Reader and output are configured
-    // on this thread before starting, and all their buffers stay on it.
-    autoreleasepool(|_| unsafe {
-      let audio_type = AVMediaTypeAudio.ok_or("The audio media type is unavailable.")?;
-      let tracks = self.asset.tracksWithMediaType(audio_type);
-      let Some(track) = (0..tracks.count())
-        .map(|index| tracks.objectAtIndex(index))
-        .find(|track| track.isEnabled())
-      else {
-        return Ok(false);
-      };
-      let reader = AVAssetReader::assetReaderWithAsset_error(&self.asset)
-        .map_err(|error| error.localizedDescription().to_string())?;
-      reader.setTimeRange(CMTimeRange::new(
+    // The validated time range fits in i64.
+    let range = unsafe {
+      CMTimeRange::new(
         CMTime::new(self.start_ms as i64, 1000),
         CMTime::new((self.end_ms - self.start_ms) as i64, 1000),
-      ));
-      let settings = pcm_settings().ok_or("PCM audio settings are unavailable.")?;
-      let output = AVAssetReaderTrackOutput::assetReaderTrackOutputWithTrack_outputSettings(
-        &track,
-        Some(&settings),
-      );
-      output.setAlwaysCopiesSampleData(false);
-      if !reader.canAddOutput(&output) {
-        return Err("Could not decode the audio track.".into());
-      }
-      reader.addOutput(&output);
-      if reader.startReading() {
-        let mut scratch = vec![0i16; 8192];
-        while let Some(buffer) = autoreleasepool(|_| output.copyNextSampleBuffer()) {
-          match read_pcm(&buffer, &mut scratch, &mut consume) {
-            Ok(true) => {}
-            result => {
-              reader.cancelReading();
-              return result.map(|_| true);
-            }
+      )
+    };
+    autoreleasepool(|_| {
+      let Some(track) = enabled_track(&self.asset)? else {
+        return Ok(false);
+      };
+      read_track(&self.asset, &track, Some(range), consume)?;
+      Ok(true)
+    })
+  }
+}
+
+#[allow(deprecated)]
+pub(super) fn enabled_track(asset: &AVAsset) -> Result<Option<Retained<AVAssetTrack>>, String> {
+  // Metadata is loaded on the decoding thread. The array is immutable.
+  unsafe {
+    let audio_type = AVMediaTypeAudio.ok_or("The audio media type is unavailable.")?;
+    let tracks = asset.tracksWithMediaType(audio_type);
+    Ok(
+      (0..tracks.count())
+        .map(|index| tracks.objectAtIndex(index))
+        .find(|track| track.isEnabled()),
+    )
+  }
+}
+
+/// The default reader range covers the whole asset, including fractional
+/// milliseconds at the end of a music track.
+pub(super) fn read_track(
+  asset: &AVAsset,
+  track: &AVAssetTrack,
+  range: Option<CMTimeRange>,
+  mut consume: impl FnMut(AudioBuffer<'_>) -> bool,
+) -> Result<(), String> {
+  // Reader and output are configured on this thread before starting, and all
+  // their buffers stay on it.
+  unsafe {
+    let reader = AVAssetReader::assetReaderWithAsset_error(asset)
+      .map_err(|_| "Could not open the audio track.")?;
+    if let Some(range) = range {
+      reader.setTimeRange(range);
+    }
+    let settings = pcm_settings().ok_or("PCM audio settings are unavailable.")?;
+    let output = AVAssetReaderTrackOutput::assetReaderTrackOutputWithTrack_outputSettings(
+      track,
+      Some(&settings),
+    );
+    output.setAlwaysCopiesSampleData(false);
+    if !reader.canAddOutput(&output) {
+      return Err("Could not decode the audio track.".into());
+    }
+    reader.addOutput(&output);
+    if reader.startReading() {
+      let mut scratch = vec![0i16; 8192];
+      while let Some(buffer) = autoreleasepool(|_| output.copyNextSampleBuffer()) {
+        match read_pcm(&buffer, &mut scratch, &mut consume) {
+          Ok(true) => {}
+          result => {
+            reader.cancelReading();
+            return result.map(|_| ());
           }
         }
-        if reader.status() == AVAssetReaderStatus::Completed {
-          return Ok(true);
-        }
       }
-      Err(reader.error().map_or_else(
-        || "Could not read audio samples.".to_owned(),
-        |error| error.localizedDescription().to_string(),
-      ))
-    })
+      if reader.status() == AVAssetReaderStatus::Completed {
+        return Ok(());
+      }
+    }
+    Err("Could not read audio samples.".into())
   }
 }
 

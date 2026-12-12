@@ -1,8 +1,10 @@
 mod audio;
+mod music;
 
 use crate::library::{Clip, Framing};
 pub(crate) use audio::AudioBuffer;
 use image::{Frame, RgbaImage};
+pub(crate) use music::{MusicPlayer, read_music};
 use objc2::{
   MainThreadMarker,
   rc::{Retained, autoreleasepool},
@@ -195,29 +197,41 @@ pub fn prepare_media(source_dir: &Path, clip: &Clip) -> Result<PreparedMedia, St
         clip.source_file
       )
     })?;
-  let source = CString::new(source.as_os_str().as_bytes())
-    .map_err(|_| "The source path is invalid.".to_string())?;
-
-  autoreleasepool(|_| inspect_asset(&source, clip))
+  autoreleasepool(|_| {
+    let url = file_url(&source)?;
+    inspect_asset(precise_asset(&url), clip)
+  })
 }
 
-// The synchronous AVFoundation metadata getters are used only on the background executor.
-#[allow(deprecated)]
-fn inspect_asset(source: &CString, clip: &Clip) -> Result<PreparedMedia, String> {
-  // The URL borrows a live nul-terminated filesystem path during construction. Its options
-  // dictionary holds Foundation objects, including the boolean requested by AVFoundation.
-  unsafe {
-    let file_url = NSURL::fileURLWithFileSystemRepresentation_isDirectory_relativeToURL(
+fn file_url(path: &Path) -> Result<Retained<NSURL>, String> {
+  let source = CString::new(path.as_os_str().as_bytes())
+    .map_err(|_| "The source path is invalid.".to_string())?;
+  // The URL borrows the nul-terminated filesystem path during construction.
+  Ok(unsafe {
+    NSURL::fileURLWithFileSystemRepresentation_isDirectory_relativeToURL(
       NonNull::from(source.as_c_str()).cast(),
       false,
       None,
-    );
+    )
+  })
+}
+
+fn precise_asset(url: &NSURL) -> Retained<AVURLAsset> {
+  // Request precise timing for both the video and the independent music track.
+  unsafe {
     let precise = NSNumber::numberWithBool(true);
     let options = NSDictionary::<NSString, AnyObject>::from_slices(
       &[AVURLAssetPreferPreciseDurationAndTimingKey],
       &[&precise],
     );
-    let asset = AVURLAsset::URLAssetWithURL_options(&file_url, Some(&options));
+    AVURLAsset::URLAssetWithURL_options(url, Some(&options))
+  }
+}
+
+// The synchronous AVFoundation metadata getters are used only on the background executor.
+#[allow(deprecated)]
+fn inspect_asset(asset: Retained<AVURLAsset>, clip: &Clip) -> Result<PreparedMedia, String> {
+  unsafe {
     if !asset.isPlayable() {
       return Err(format!(
         "macOS could not play source file {}.",

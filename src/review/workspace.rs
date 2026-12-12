@@ -72,6 +72,8 @@ impl Review {
       };
       let next = self.visits.switch(self.clips_dir.clone(), leaving, &path);
       self.clips_dir = path;
+      self.music = Default::default();
+      self.sync_music(cx);
       self.restore_layout(next.layout);
       self.restore = next.position;
 
@@ -389,6 +391,7 @@ impl Render for Review {
       .when(!preview, |root| {
         root.child(self.toolbar(pool, inspector, cx))
       })
+      .children(self.music_notice(cx))
       .when_some(self.flag_error(), |root, message| {
         root.child(
           div()

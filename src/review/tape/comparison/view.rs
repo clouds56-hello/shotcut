@@ -164,10 +164,23 @@ impl Review {
     } else {
       self.snapshot.source_ms.clamp(range.start, range.end)
     };
-    let elapsed = (time - range.start) + if side == Side::Incoming { join } else { 0 };
+    let elapsed = trial.elapsed(time);
     let ratio = |ms| relative(ms as f32 / duration as f32);
     let show_audio = !self.waveforms.hidden;
-    let progress_height = if show_audio { 26. } else { 4. };
+    let music = self
+      .tape
+      .map
+      .position(pair.row(Side::Outgoing), left.start)
+      .filter(|_| show_audio)
+      .and_then(|start| self.music.lane(start..start.saturating_add(duration)));
+    let source_height = if music.is_some() { 19. } else { 26. };
+    let progress_height = if !show_audio {
+      4.
+    } else if music.is_some() {
+      34.
+    } else {
+      source_height
+    };
     div()
       .flex_1()
       .min_w(px(0.))
@@ -235,13 +248,17 @@ impl Review {
                       .waveforms
                       .lane(index, range, waveforms::Lane::Handle)
                       .absolute()
-                      .h_full()
+                      .top_0()
+                      .h(px(source_height))
                       .when_else(
                         side == Side::Outgoing,
                         |lane| lane.left_0().w(ratio(join)),
                         |lane| lane.right_0().w(ratio(duration - join)),
                       )
                   }))
+                  .children(
+                    music.map(|lane| lane.absolute().left_0().right_0().bottom_0().h(px(15.))),
+                  )
                   .child(
                     div()
                       .absolute()
@@ -293,7 +310,7 @@ impl Review {
       .id(("compare-audio", side as usize))
       .relative()
       .flex_none()
-      .h(px(36.))
+      .h(px(if self.music.attached() { 50. } else { 36. }))
       .w_full()
       .bg(rgb(BASE))
       .cursor_pointer()
@@ -317,8 +334,33 @@ impl Review {
         } else {
           waveforms::Lane::Handle
         };
+        // Both sides share the adjusted outgoing edge. An incoming trim
+        // changes the source audio, but the music continues through the cut.
+        let music = pair.panes[Side::Outgoing as usize]
+          .still
+          .as_ref()
+          .and_then(|last| {
+            self
+              .tape
+              .map
+              .position(pair.row(Side::Outgoing), last.bounds.end)
+          })
+          .and_then(|join| {
+            self.music.lane(if outgoing {
+              join.saturating_sub(duration)..join
+            } else {
+              join..join.saturating_add(duration)
+            })
+          });
         row
-          .child(align(self.waveforms.lane(index, range, kind)).w(width(duration)))
+          .child(
+            align(div())
+              .w(width(duration))
+              .flex()
+              .flex_col()
+              .child(self.waveforms.lane(index, range, kind).w_full().flex_1())
+              .children(music.map(|lane| lane.w_full().flex_none().h(px(16.)))),
+          )
           .child(
             align(div())
               .w(width(frame.bounds.end - frame.bounds.start))

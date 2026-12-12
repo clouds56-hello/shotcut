@@ -12,7 +12,7 @@ pub(in crate::review) enum Zoom {
 }
 
 impl Review {
-  pub(super) fn tape_position(&self) -> u64 {
+  pub(in crate::review) fn tape_position(&self) -> u64 {
     if let Some(drag) = &self.tape.drag {
       return drag.time_ms;
     }

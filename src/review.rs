@@ -1,5 +1,6 @@
 mod flags;
 mod marks;
+mod music;
 mod pool;
 mod preview;
 mod reference;
@@ -119,6 +120,7 @@ pub struct Review {
   search: Entity<SearchInput>,
   thumbnails: Thumbnails,
   waveforms: waveforms::Waveforms,
+  music: music::Music,
   skim: skim::Skimmer,
   panels: workspace::Panels,
   visits: workspace::FolderViews,
@@ -206,6 +208,7 @@ impl Review {
       search,
       thumbnails: Thumbnails::default(),
       waveforms: Default::default(),
+      music: Default::default(),
       skim: skim::Skimmer::default(),
       panels: workspace::Panels::default(),
       visits: workspace::FolderViews::default(),
@@ -514,6 +517,7 @@ impl Review {
   }
 
   fn load_media(&mut self, cx: &mut Context<Self>) {
+    self.music.pause();
     self.comparison.clear(cx);
     self.clear_skim(cx);
     self.tape.reset_clip();
@@ -591,6 +595,7 @@ impl Review {
         self.follow_tape(boundary, cx);
       }
     }
+    self.sync_music(cx);
   }
 
   fn toggle_playback(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -624,12 +629,10 @@ impl Review {
   }
 
   fn toggle_mute(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-    if self.snapshot.ready
-      && let Ok(player) = &mut self.player
-    {
+    if self.snapshot.ready {
       self.focus.focus(window, cx);
       self.muted = !self.muted;
-      player.set_muted(self.muted);
+      self.sync_music(cx);
       cx.notify();
     }
   }

@@ -51,6 +51,13 @@ impl Review {
     if searching || key.modifiers.platform || key.modifiers.control {
       return;
     }
+    if key.key == "m" && !key.modifiers.alt {
+      if !event.is_held {
+        self.music_key(key.modifiers.shift, window, cx);
+      }
+      cx.stop_propagation();
+      return;
+    }
     if key.key == "w" && !key.modifiers.alt {
       if !event.is_held {
         self.toggle_waveforms(key.modifiers.shift, window, cx);

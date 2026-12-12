@@ -3,7 +3,7 @@ mod peaks;
 use super::*;
 use crate::session::WaveformScale;
 use gpui::{fill, point};
-use peaks::{Builder, Peaks};
+pub(super) use peaks::{Builder, Peaks};
 use std::{
   collections::HashMap,
   ops::Range,
@@ -20,6 +20,13 @@ pub(super) enum Lane {
   Clip,
   Tape { selected: bool, width: f32 },
   Handle,
+}
+
+#[derive(Clone, Copy)]
+enum Palette {
+  Source,
+  Background,
+  Music,
 }
 
 impl WaveformScale {
@@ -141,10 +148,17 @@ impl Waveforms {
     if let Some(Audio::Ready(peaks)) = result {
       let peaks = peaks.clone();
       let scale = self.scale;
+      let palette = if active {
+        Palette::Source
+      } else {
+        Palette::Background
+      };
       lane = lane.child(
         canvas(
           |_, _, _| (),
-          move |bounds, (), window, _| paint(&peaks, source.clone(), active, scale, bounds, window),
+          move |bounds, (), window, _| {
+            paint(&peaks, source.clone(), palette, scale, bounds, window)
+          },
         )
         .absolute()
         .size_full(),
@@ -276,10 +290,30 @@ impl Review {
   }
 }
 
+pub(super) fn music_wave(peaks: Arc<Peaks>, source: Range<u64>) -> Div {
+  div().relative().overflow_hidden().bg(rgb(0x292238)).child(
+    canvas(
+      |_, _, _| (),
+      move |bounds, (), window, _| {
+        paint(
+          &peaks,
+          source.clone(),
+          Palette::Music,
+          WaveformScale::Normal,
+          bounds,
+          window,
+        )
+      },
+    )
+    .absolute()
+    .size_full(),
+  )
+}
+
 fn paint(
   peaks: &Peaks,
   source: Range<u64>,
-  active: bool,
+  palette: Palette,
   zoom: WaveformScale,
   bounds: Bounds<Pixels>,
   window: &mut Window,
@@ -302,7 +336,12 @@ fn paint(
       rgb(color),
     ));
   };
-  bar(0, width, 0.5, if active { 0x497c68 } else { 0x39564e });
+  let (centerline, outer, inner) = match palette {
+    Palette::Source => (0x497c68, 0x53ad88, 0x98e7be),
+    Palette::Background => (0x39564e, 0x3d8168, 0x6bb598),
+    Palette::Music => (0x71658c, 0x9f88d5, 0xd8c3ff),
+  };
+  bar(0, width, 0.5, centerline);
   if peaks.silent {
     return;
   }
@@ -312,19 +351,9 @@ fn paint(
     if level.peak == 0 {
       continue;
     }
-    bar(
-      x,
-      1,
-      scale(level.peak).max(0.5),
-      if active { 0x53ad88 } else { 0x3d8168 },
-    );
+    bar(x, 1, scale(level.peak).max(0.5), outer);
     if level.rms > 0 {
-      bar(
-        x,
-        1,
-        scale(level.rms).max(0.5),
-        if active { 0x98e7be } else { 0x6bb598 },
-      );
+      bar(x, 1, scale(level.rms).max(0.5), inner);
     }
   }
 }

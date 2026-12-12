@@ -34,7 +34,7 @@ impl Bucket {
   }
 }
 
-pub(super) struct Builder {
+pub(in crate::review) struct Builder {
   source: Range<u64>,
   bins: Vec<Bucket>,
 }
@@ -85,14 +85,18 @@ impl Builder {
   }
 }
 
-pub(super) struct Peaks {
+pub(in crate::review) struct Peaks {
   source: Range<u64>,
   levels: Box<[Level]>,
   pub silent: bool,
 }
 
 impl Peaks {
-  pub fn columns(&self, visible: Range<u64>, width: usize) -> impl Iterator<Item = Level> + '_ {
+  pub(super) fn columns(
+    &self,
+    visible: Range<u64>,
+    width: usize,
+  ) -> impl Iterator<Item = Level> + '_ {
     let bins_per_ms = self.levels.len() as f64 / (self.source.end - self.source.start) as f64;
     let offset = (visible.start as i128 - self.source.start as i128) as f64 * bins_per_ms;
     let scale = (visible.end - visible.start) as f64 * bins_per_ms / width.max(1) as f64;

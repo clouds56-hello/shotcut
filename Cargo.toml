@@ -43,7 +43,10 @@ objc2-av-kit = { version = "0.3.2", default-features = false, features = [
   "objc2-app-kit",
   "objc2-av-foundation",
 ] }
-objc2-avf-audio = { version = "0.3.2", default-features = false, features = ["AVAudioSettings"] }
+objc2-avf-audio = { version = "0.3.2", default-features = false, features = [
+  "AVAudioPlayer",
+  "AVAudioSettings",
+] }
 objc2-core-audio-types = { version = "0.3.2", default-features = false, features = ["CoreAudioBaseTypes"] }
 objc2-core-foundation = { version = "0.3.2", default-features = false, features = ["CFCGTypes"] }
 objc2-core-graphics = { version = "0.3.2", default-features = false, features = [
@@ -57,6 +60,7 @@ objc2-core-media = { version = "0.3.2", default-features = false, features = [
   "CMBlockBuffer",
   "CMFormatDescription",
   "CMSampleBuffer",
+  "CMSync",
   "CMTime",
   "CMTimeRange",
   "objc2-core-audio-types",

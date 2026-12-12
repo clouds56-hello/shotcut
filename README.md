@@ -12,6 +12,8 @@ cargo run -- --clips-dir ./clips --source-dir /path/to/source-videos
 
 Both directory flags are optional. The clip directory defaults to `./clips`. Choose the source folder in the app if you omit `--source-dir`.
 
+Pass `--music ./music.wav` to open Source Tape with a local reference track. You can also select a track in the app.
+
 Pass `--resume` to remember the last clip, source position, window bounds, and the **Source Tape**, **Filmstrip** and waveform settings between launches. Clip Review saves these in `.clip-review/session.json` in the clip folder specified at launch. Playback always starts paused. Search, filters, temporary marks, and zoom reset on launch.
 
 Changing clip folders resets the search and filters. The window remembers each folder's layout and playhead until it closes. To save another folder's session across launches, start with that folder as `--clips-dir` and pass `--resume`.
@@ -32,7 +34,7 @@ The source viewer displays the original file timestamp. The ruler below it measu
 
 Drag across the green waveform under either filmstrip to locate a sound. The outer shape shows peaks and the brighter center shows root mean square level across all channels of the first enabled audio track. **Silent** means all decoded samples in the clip are zero. **No audio** means there is no enabled audio track.
 
-Press W or use the waveform button beside **Mute** to show or hide waveforms. In the picks preview, the button is beside the tape zoom controls. Shift-click the button or press Shift-W to cycle through 1×, 2× and 4× height. All visible waveforms use the same display scale. These controls leave playback volume unchanged.
+Press W or use the waveform button beside **Mute** to show or hide waveforms. In the picks preview, the button is beside the tape zoom controls. Shift-click the button or press Shift-W to cycle the green source waveforms through 1×, 2× and 4× height. The purple music waveform keeps its original scale. These controls leave playback volume unchanged.
 
 Waveforms are read locally on demand, starting with the current clip. A bounded in-memory cache is cleared on refresh or a source folder change. When the tape spans more than 96 visible clips, zoom in to see their waveforms. The lower filmstrip still shows the selected clip.
 
@@ -40,8 +42,10 @@ Waveforms are read locally on demand, starting with the current clip. A bounded 
 | --- | --- |
 | Space or click the viewer | Play, pause, or replay from the in point |
 | T | Toggle Source Tape for the filtered clips |
-| W | Show or hide source audio waveforms |
-| Shift-W | Cycle waveform height |
+| W | Show or hide source and music waveforms |
+| Shift-W | Cycle source waveform height |
+| M | Choose a music file or toggle the current track |
+| Shift-M | Choose a replacement music file |
 | P | Play all picks or return to review |
 | C | Play or replay the nearest cut in the picks preview |
 | Q | Compare the two frames at a cut or return to single view |
@@ -118,6 +122,16 @@ Wider clips show a sequence of frames even when the entire tape fits on screen. 
 Space starts and pauses playback. J and L shuttle across cuts in either direction. Left and Right step across cuts one frame at a time. Playback stops at either end or at an unreadable file. Press Space at the end to replay from the beginning. Marks and range previews stay within a single clip. Switching clips clears the marks.
 
 Use Shift-Up and Shift-Down or the marker buttons to visit notes across the filtered tape. These controls skip clips without markers and reveal the selected note in the inspector. With Source Tape off, marker navigation stays in the current clip.
+
+### Check cuts against music
+
+Press M or click **+ Music** on the tape to load a local audio file. The purple waveform follows the current sequence, starting at zero on the filtered tape or at the first pick in the picks preview. Click the filename to replace the track. The original file, clip metadata and pick list stay unchanged.
+
+* **Music** toggles the track. **Solo** silences the source audio. **Mute** silences both. The music starts at 25% volume. Use the minus and plus buttons to change it in steps of five percentage points.
+* **Here** places the beginning of the song at the playhead. Use the arrows beside **Start** to move it by 100 ms or Shift-click for 10 ms. A negative start skips the beginning of the song. Click the offset to reset it to zero.
+* In **Compare**, the two purple strips meet at the proposed cut. Moving the outgoing frame shifts the join against the music. Moving the incoming frame changes where the second shot begins while the song continues. Press A and B to listen to both versions.
+
+Music plays at normal forward speed and pauses during scrubbing, seeking and shuttling. The track ends without looping. Use **×** to remove it. The mix and music path are temporary and clear when you switch clip folders or close the app. The mix is for monitoring during review and is excluded from copied cut references.
 
 ### Playback details
 

@@ -15,6 +15,7 @@ use std::{env, path::PathBuf, process::ExitCode};
 struct Options {
   clips_dir: PathBuf,
   source_dir: Option<PathBuf>,
+  music: Option<PathBuf>,
   resume: bool,
 }
 
@@ -22,6 +23,7 @@ fn options() -> Result<Option<Options>, String> {
   let mut result = Options {
     clips_dir: PathBuf::from("clips"),
     source_dir: None,
+    music: None,
     resume: false,
   };
   let mut args = env::args_os().skip(1);
@@ -29,6 +31,9 @@ fn options() -> Result<Option<Options>, String> {
     match arg.to_str() {
       Some("--help" | "-h") => return Ok(None),
       Some("--resume") => result.resume = true,
+      Some("--music") => {
+        result.music = Some(args.next().ok_or("--music needs an audio file")?.into());
+      }
       Some("--clips-dir") => {
         result.clips_dir = args.next().ok_or("--clips-dir needs a directory")?.into();
       }
@@ -45,7 +50,7 @@ fn options() -> Result<Option<Options>, String> {
 
 fn main() -> ExitCode {
   const USAGE: &str =
-    "Usage: clip-review [--clips-dir DIRECTORY] [--source-dir DIRECTORY] [--resume]";
+    "Usage: clip-review [--clips-dir DIRECTORY] [--source-dir DIRECTORY] [--music FILE] [--resume]";
   let options = match options() {
     Ok(Some(options)) => options,
     Ok(None) => {
@@ -81,6 +86,9 @@ fn main() -> ExitCode {
         review.update(cx, |review, cx| {
           if let Some(session) = session {
             session.attach(review, window, cx);
+          }
+          if let Some(path) = options.music {
+            review.start_with_music(path, cx);
           }
           review.focus_player(window, cx);
         });

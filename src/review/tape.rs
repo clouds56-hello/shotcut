@@ -238,6 +238,7 @@ impl Review {
     self.tape.enabled = !self.tape.enabled;
     self.tape.cancel();
     self.tape.neighbor = None;
+    self.sync_music(cx);
     self.status = None;
     self.focus_player(window, cx);
     cx.notify();
@@ -245,6 +246,31 @@ impl Review {
 
   pub(super) fn current_row(&self) -> Option<usize> {
     self.visible.binary_search(&self.selected?).ok()
+  }
+
+  pub(super) fn music_position(&self) -> Option<u64> {
+    if !self.snapshot.ready
+      || self.snapshot.seeking
+      || self.snapshot.rate != 1.
+      || self.snapshot.error.is_some()
+      || self.tape.drag.is_some()
+    {
+      return None;
+    }
+    if self.comparison.active() {
+      self
+        .comparison
+        .music_position(&self.tape.map, self.snapshot.source_ms)
+    } else {
+      self
+        .tape
+        .map
+        .position(self.current_row()?, self.snapshot.source_ms)
+    }
+  }
+
+  pub(super) fn tape_duration(&self) -> u64 {
+    self.tape.map.duration_ms()
   }
 
   pub(super) fn transport_rate(&self) -> f32 {
@@ -370,7 +396,8 @@ impl Review {
     self.point_index = None;
     self.marks = marks::Marks::default();
     self.status = None;
-    if let Some(row) = self.current_row() {
+    let row = self.current_row();
+    if let Some(row) = row {
       self.scroll.scroll_to_item(row, ScrollStrategy::Nearest);
     }
     let Ok(player) = &mut self.player else { return };
@@ -382,7 +409,10 @@ impl Review {
         {
           warm.preview_intro(cut.end_ms - cut.join_ms);
         }
-        if player.swap(&mut warm, rate) {
+        let delay = row
+          .and_then(|row| self.tape.map.entry(row))
+          .and_then(|entry| self.music.handoff_delay(entry.start_ms));
+        if player.swap(&mut warm, rate, delay) {
           MediaState::Loaded { aspect_ratio }
         } else {
           player.unload();

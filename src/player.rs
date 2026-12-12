@@ -13,7 +13,7 @@ use objc2_av_foundation::{
   AVPlayerItemDidPlayToEndTimeNotification, AVPlayerItemStatus, AVPlayerStatus,
 };
 use objc2_av_kit::{AVPlayerView, AVPlayerViewControlsStyle};
-use objc2_core_media::{CMTime, CMTimeMapping};
+use objc2_core_media::{CMClock, CMTime, CMTimeMapping, kCMTimeInvalid};
 use objc2_foundation::{NSNotification, NSNotificationCenter, NSObjectProtocol};
 use std::{
   ops::Range,
@@ -119,7 +119,7 @@ impl Player {
   }
 
   /// Switch only after `WarmClip::prepare` has confirmed the initial seek.
-  pub fn swap(&mut self, warm: &mut WarmClip, rate: f32) -> bool {
+  pub fn swap(&mut self, warm: &mut WarmClip, rate: f32, music_delay_ms: Option<u64>) -> bool {
     let Some(current) = self.clip.as_mut() else {
       return false;
     };
@@ -127,6 +127,15 @@ impl Player {
     if next.seek.is_some() || next.seek_failed {
       return false;
     }
+    // Recover the host time of the join before retargeting the surface.
+    // Never skip an entire short shot to compensate for a late handoff.
+    let join = music_delay_ms
+      .filter(|delay| rate == 1. && *delay < next.end_ms - next.start_ms)
+      .map(|delay| unsafe {
+        CMClock::host_time_clock()
+          .time()
+          .subtract(media_time(delay))
+      });
     // Mute may have changed while the neighbor was seeking.
     unsafe { next.player.setMuted(self.muted) };
     // The caller can keep the paused player and swap it back without a seek.
@@ -134,7 +143,7 @@ impl Player {
     current.attached = false;
     std::mem::swap(current, next);
     if rate.is_finite() && rate != 0. {
-      current.start_playback(rate);
+      current.start_playback(rate, join);
     }
     true
   }
@@ -200,7 +209,7 @@ impl Player {
     } else if let Some(seek) = &mut clip.seek {
       seek.resume_rate = rate;
     } else if !clip.seek_failed {
-      clip.start_playback(rate);
+      clip.start_playback(rate, None);
     }
   }
 
@@ -233,6 +242,9 @@ impl Player {
   }
 
   pub fn set_muted(&mut self, muted: bool) {
+    if self.muted == muted {
+      return;
+    }
     self.muted = muted;
     if let Some(clip) = &self.clip {
       // SAFETY: The player is live and accessed on the main thread.
@@ -258,7 +270,7 @@ impl Player {
     };
     clip.update_seek(Some(&self.surface));
     let error = clip.error();
-    let rate = if error.is_some() {
+    let mut rate = if error.is_some() {
       clip.boundary = None;
       0.
     } else {
@@ -266,10 +278,21 @@ impl Player {
       clip.advance_scan();
       clip.rate()
     };
+    let source_ms = clip.source_ms();
+    // The native end notification can follow the actual out point by
+    // several display refreshes. Consume that edge exactly once.
+    if source_ms == clip.end_ms
+      && clip.seek.is_none()
+      && matches!(clip.boundary, Some(Boundary::Native { rate: 1., .. }))
+    {
+      unsafe { clip.player.pause() };
+      clip.boundary = Some(Boundary::Reached(1.));
+      rate = 0.;
+    }
     Snapshot {
       start_ms: clip.start_ms,
       end_ms: clip.end_ms,
-      source_ms: clip.source_ms(),
+      source_ms,
       playing: rate != 0.,
       seeking: error.is_none() && clip.seek.is_some(),
       audition: clip.preview.as_ref().map(|preview| preview.mode),
@@ -316,7 +339,7 @@ enum Boundary {
     observer: Retained<ProtocolObject<dyn NSObjectProtocol>>,
     ended: Receiver<()>,
   },
-  Scanned(f32),
+  Reached(f32),
 }
 
 impl Boundary {
@@ -345,7 +368,7 @@ impl Boundary {
   fn completed_rate(&self) -> Option<f32> {
     match self {
       Self::Native { rate, ended, .. } => ended.try_recv().ok().map(|()| *rate),
-      Self::Scanned(rate) => Some(*rate),
+      Self::Reached(rate) => Some(*rate),
     }
   }
 }
@@ -540,7 +563,7 @@ impl Playback {
       if let Some(surface) = surface {
         self.attach(surface);
         if rate != 0. {
-          self.start_playback(rate);
+          self.start_playback(rate, None);
         }
       }
     }
@@ -570,7 +593,7 @@ impl Playback {
     }
     if let Some(seek) = &self.seek {
       // Keep the transport direction until a scan's final frame is decoded.
-      if let Some(Boundary::Scanned(rate)) = &self.boundary {
+      if let Some(Boundary::Reached(rate)) = &self.boundary {
         return *rate;
       }
       return seek.resume_rate;
@@ -579,7 +602,7 @@ impl Playback {
     unsafe { self.player.rate() }
   }
 
-  fn start_playback(&mut self, rate: f32) {
+  fn start_playback(&mut self, rate: f32, join: Option<CMTime>) {
     self.at_end = false;
     // SAFETY: The item is ready and all player operations run on the main thread.
     unsafe {
@@ -596,7 +619,22 @@ impl Playback {
           .preview
           .is_none()
           .then(|| Boundary::observe(&self.item, rate));
-        self.player.setRate(rate);
+        // Account for the surface change as well. Leave at least 100 ms
+        // of visible footage, even when a short incoming shot is late.
+        if let Some(join) = join.filter(|join| {
+          let elapsed_ms = CMClock::host_time_clock().time().subtract(*join).seconds() * 1000.;
+          elapsed_ms + 100. < (self.end_ms - self.start_ms) as f64
+        }) {
+          // A host-time start requires automatic stall waiting to be off.
+          // The incoming item has already completed its exact seek.
+          self.player.setAutomaticallyWaitsToMinimizeStalling(false);
+          self
+            .player
+            .setRate_time_atHostTime(rate, kCMTimeInvalid, join);
+        } else {
+          self.player.setAutomaticallyWaitsToMinimizeStalling(true);
+          self.player.setRate(rate);
+        }
       } else {
         self.player.pause();
         self.scan = Some(Scan {
@@ -626,7 +664,7 @@ impl Playback {
       self.scan = Some(scan);
     } else if self.preview.is_none() {
       // A failed or canceled seek discards this signal before it can be taken.
-      self.boundary = Some(Boundary::Scanned(scan.rate));
+      self.boundary = Some(Boundary::Reached(scan.rate));
     }
   }
 

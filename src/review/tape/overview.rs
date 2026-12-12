@@ -71,6 +71,15 @@ impl Review {
     let hover = hover_ms.and_then(|ms| tape.at(ms));
     let visible = tape.visible_entries(viewport.start(), viewport.end());
     let count = visible.len();
+    let music_height = if !self.music.attached() || self.waveforms.hidden {
+      0.
+    } else if preview {
+      26.
+    } else if compact {
+      13.
+    } else {
+      19.
+    };
     let wave_height = if self.waveforms.hidden || self.source_dir.is_none() {
       0.
     } else if preview {
@@ -83,7 +92,7 @@ impl Review {
     let audio = (wave_height > 0.).then(|| {
       let row = div()
         .absolute()
-        .bottom_0()
+        .bottom(px(music_height))
         .left_0()
         .right_0()
         .h(px(wave_height));
@@ -262,7 +271,7 @@ impl Review {
       .id("source-tape-overview")
       .relative()
       .w_full()
-      .h(px(track_height + wave_height))
+      .h(px(track_height + wave_height + music_height))
       .bg(rgb(0x07090c))
       .cursor_pointer()
       .child(
@@ -275,6 +284,21 @@ impl Review {
       )
       .children(cells)
       .children(audio)
+      .when(music_height > 0., |strip| {
+        strip.children(
+          self
+            .music
+            .lane(viewport.start()..viewport.end())
+            .map(|music| {
+              music
+                .absolute()
+                .bottom_0()
+                .left_0()
+                .right_0()
+                .h(px(music_height - 1.))
+            }),
+        )
+      })
       .when_some(self.tape.cut, |strip, cut| {
         strip
           .when(
@@ -460,6 +484,7 @@ impl Review {
               .text_color(rgb(MUTED)),
             )
           })
+          .children(self.add_music_button(cx))
           .when(preview, |bar| bar.child(self.waveform_button(cx)))
           .child(self.zoom_controls(position, cx)),
       )
@@ -467,6 +492,7 @@ impl Review {
         panel.child(self.tape_navigator(position, cx))
       })
       .child(strip)
+      .children(self.music_controls(width, position, cx))
   }
 
   fn begin_tape_drag(

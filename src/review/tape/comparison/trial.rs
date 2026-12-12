@@ -24,6 +24,10 @@ pub(super) struct Trial {
 }
 
 impl Trial {
+  pub(super) fn elapsed(&self, source_ms: u64) -> u64 {
+    elapsed(&self.ranges, self.phase, source_ms)
+  }
+
   fn new(player: &Player, pair: &Pair, version: Version) -> Result<Self, String> {
     let [left, right] = pair.ranges(version).ok_or("Source unavailable.")?;
     let ranges = [Side::Outgoing.handle(left), Side::Incoming.handle(right)];
@@ -46,7 +50,12 @@ impl Trial {
 
   // The first swap parks the original paused viewer in slot zero. The tape,
   // the selection and the two stills never have to move during a trial.
-  fn advance(&mut self, player: &mut Player, boundary: Option<f32>) -> Result<bool, String> {
+  fn advance(
+    &mut self,
+    player: &mut Player,
+    boundary: Option<f32>,
+    delay: Option<u64>,
+  ) -> Result<bool, String> {
     let side = match self.phase {
       Phase::Preparing => {
         let outgoing = self.slots[0].prepare()?;
@@ -60,7 +69,7 @@ impl Trial {
       Phase::Playing(Side::Outgoing) => Side::Incoming,
       Phase::Playing(Side::Incoming) => return Ok(true),
     };
-    if !player.swap(&mut self.slots[side as usize], 1.) {
+    if !player.swap(&mut self.slots[side as usize], 1., delay) {
       return Err("Could not start the cut preview.".into());
     }
     self.phase = Phase::Playing(side);
@@ -68,7 +77,35 @@ impl Trial {
   }
 }
 
+fn elapsed(ranges: &[Range<u64>; 2], phase: Phase, source_ms: u64) -> u64 {
+  let Phase::Playing(side) = phase else {
+    return 0;
+  };
+  let range = &ranges[side as usize];
+  let offset = source_ms.clamp(range.start, range.end) - range.start;
+  match side {
+    Side::Outgoing => offset,
+    Side::Incoming => ranges[0].end - ranges[0].start + offset,
+  }
+}
+
 impl Comparison {
+  pub(in crate::review::tape) fn music_position(
+    &self,
+    tape: &TapeMap,
+    source_ms: u64,
+  ) -> Option<u64> {
+    let pair = self.pair.as_ref()?;
+    let trial = pair.trial.as_ref()?;
+    if trial.phase == Phase::Preparing {
+      return None;
+    }
+    // The tape cursor stays parked at the incoming shot. Map the outgoing
+    // handle once, then follow the trial without jumping over trimmed audio.
+    let start = tape.position(pair.row(Side::Outgoing), trial.ranges[0].start)?;
+    Some(start.saturating_add(trial.elapsed(source_ms)))
+  }
+
   pub(in crate::review) fn playing(&self) -> bool {
     self.pair.as_ref().is_some_and(|pair| pair.trial.is_some())
   }
@@ -116,9 +153,17 @@ impl Review {
       return;
     };
     let phase = trial.phase;
+    let delay = boundary
+      .and_then(|_| {
+        self
+          .tape
+          .map
+          .position(pair.incoming - 1, trial.ranges[0].end)
+      })
+      .and_then(|join| self.music.handoff_delay(join));
     let result = match &self.snapshot.error {
       Some(error) => Err(error.clone()),
-      None => trial.advance(player, boundary),
+      None => trial.advance(player, boundary, delay),
     };
     match result {
       Ok(false) if phase != trial.phase => {
@@ -147,10 +192,11 @@ impl Review {
       let [mut original, _] = trial.slots;
       if trial.phase != Phase::Preparing {
         player.pause();
-        player.swap(&mut original, 0.);
+        player.swap(&mut original, 0., None);
         self.snapshot = player.snapshot();
       }
     }
+    self.music.pause();
     cx.notify();
   }
 }
@@ -158,6 +204,20 @@ impl Review {
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  #[test]
+  fn music_and_progress_stay_continuous_across_disjoint_source_intervals() {
+    let ranges = [21_875..22_875, 4800..5800];
+    let time = |side, source| 6875 + elapsed(&ranges, Phase::Playing(side), source);
+    assert_eq!(time(Side::Outgoing, 21_875), 6875);
+    assert_eq!(time(Side::Outgoing, 22_875), 7875);
+    assert_eq!(time(Side::Incoming, 4800), 7875);
+    assert_eq!(time(Side::Incoming, 5800), 8875);
+    assert_eq!(
+      elapsed(&[100..120, 600..1300], Phase::Playing(Side::Incoming), 601),
+      21
+    );
+  }
 
   #[test]
   fn trial_handles_follow_the_selected_end_and_start_in_source_time() {
