@@ -6,6 +6,7 @@ use std::sync::Arc;
 struct Target {
   index: usize,
   source_ms: u64,
+  point: Option<usize>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -14,10 +15,26 @@ struct Request {
   generation: u64,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) enum PoolPosition {
+  Time(f32),
+  Marker(usize),
+}
+
+impl PoolPosition {
+  fn source_ms(self, clip: &Clip) -> Option<u64> {
+    match self {
+      Self::Time(fraction) => Some(source_time(clip.start_ms, clip.end_ms, fraction)),
+      Self::Marker(point) => Some(clip.time_points.get(point)?.time_ms),
+    }
+  }
+}
+
 pub(super) struct Preview {
   pub(super) index: usize,
   pub(super) source_ms: u64,
   pub(super) image: Arc<RenderImage>,
+  point: Option<usize>,
 }
 
 #[derive(Default)]
@@ -71,6 +88,10 @@ impl Skimmer {
     self.target.is_some_and(|target| target.index == index)
   }
 
+  pub(super) fn marker(&self, index: usize) -> Option<usize> {
+    self.target.filter(|target| target.index == index)?.point
+  }
+
   pub(super) fn preview(&self, index: usize) -> Option<&Preview> {
     self.preview.as_ref().filter(|frame| frame.index == index)
   }
@@ -110,7 +131,10 @@ impl Skimmer {
 impl Preview {
   pub(super) fn caption(&self, clip: &Clip, visible: &[usize]) -> Div {
     let row = visible.binary_search(&self.index).unwrap_or_default() + 1;
-    let note = active_note(&clip.time_points, self.source_ms);
+    let note = self
+      .point
+      .and_then(|point| clip.time_points.get(point))
+      .or_else(|| active_note(&clip.time_points, self.source_ms));
     div()
       .flex_none()
       .h(px(46.))
@@ -200,7 +224,7 @@ impl Review {
   pub(super) fn open_thumbnail(
     &mut self,
     index: usize,
-    fraction: f32,
+    position: PoolPosition,
     window: &mut Window,
     cx: &mut Context<Self>,
   ) {
@@ -209,12 +233,17 @@ impl Review {
     };
     self.clear_skim(cx);
     self.focus_player(window, cx);
-    let clip = &self.library.clips[index];
-    let source_ms = source_time(clip.start_ms, clip.end_ms, fraction);
-    self.seek_row(row, source_ms, 0., cx);
+    match position {
+      PoolPosition::Marker(point) => self.open_marker(row, point, window, cx),
+      PoolPosition::Time(_) => {
+        if let Some(source_ms) = position.source_ms(&self.library.clips[index]) {
+          self.seek_row(row, source_ms, 0., cx);
+        }
+      }
+    }
   }
 
-  pub(super) fn skim_at(&mut self, index: usize, fraction: f32, cx: &mut Context<Self>) {
+  pub(super) fn skim_at(&mut self, index: usize, position: PoolPosition, cx: &mut Context<Self>) {
     if self.skim.disabled
       || self.loading
       || self.source_dir.is_none()
@@ -224,9 +253,18 @@ impl Review {
     {
       return;
     }
-    let clip = &self.library.clips[index];
-    let source_ms = source_time(clip.start_ms, clip.end_ms, fraction);
-    let target = Target { index, source_ms };
+    let Some(source_ms) = position.source_ms(&self.library.clips[index]) else {
+      return;
+    };
+    let point = match position {
+      PoolPosition::Marker(point) => Some(point),
+      PoolPosition::Time(_) => None,
+    };
+    let target = Target {
+      index,
+      source_ms,
+      point,
+    };
     if self.skim.target == Some(target) {
       return;
     }
@@ -296,6 +334,7 @@ impl Review {
               frame.map(|image| Preview {
                 index: request.target.index,
                 source_ms: request.target.source_ms,
+                point: request.target.point,
                 image,
               }),
               cx,
@@ -333,6 +372,7 @@ mod tests {
       target: Some(Target {
         index: 2,
         source_ms: 4100,
+        point: None,
       }),
       ..Default::default()
     };
@@ -340,6 +380,7 @@ mod tests {
     skim.target = Some(Target {
       index: 2,
       source_ms: 4600,
+      point: None,
     });
     assert!(skim.accepts(first));
     assert_ne!(skim.request(), Some(first));
@@ -348,6 +389,7 @@ mod tests {
     skim.target = Some(Target {
       index: 5,
       source_ms: 4600,
+      point: None,
     });
     assert!(!skim.accepts(first));
     skim.generation += 1;

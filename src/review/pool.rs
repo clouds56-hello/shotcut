@@ -1,3 +1,4 @@
+use super::skim::PoolPosition;
 use super::*;
 use crate::thumbnails::POOL_THUMBNAILS;
 use gpui::{FontWeight, ObjectFit, RenderImage, img};
@@ -5,7 +6,98 @@ use std::{cell::Cell, rc::Rc, sync::Arc};
 
 pub(super) const POOL_WIDTH: f32 = 302.;
 
-const STRIP_ROW_HEIGHT: f32 = 136.;
+const STRIP_ROW_HEIGHT: f32 = 150.;
+const IMAGE_HEIGHT: f32 = 53.;
+const STRIP_WIDTH: f32 = POOL_WIDTH - 25.;
+
+struct Marker {
+  start: f32,
+  end: Option<f32>,
+  selected: bool,
+}
+
+impl Marker {
+  fn row(clip: &Clip, selected: Option<usize>) -> Vec<Self> {
+    let span = timeline::Span {
+      start: clip.start_ms,
+      end: clip.end_ms,
+    };
+    clip
+      .time_points
+      .iter()
+      .enumerate()
+      .map(|(point, note)| Self {
+        start: span.fraction(note.time_ms),
+        end: note.end_ms.map(|end| span.fraction(end)),
+        selected: selected == Some(point),
+      })
+      .collect()
+  }
+
+  fn hit(markers: &[Self], fraction: f32) -> Option<usize> {
+    // Give each square a usable hit area. A square takes precedence over
+    // an overlapping duration bar, even with notes out of time order.
+    let distance = |marker: &Self| (fraction - marker.start).abs();
+    let nearest = |a: &Self, b: &Self| distance(a).total_cmp(&distance(b));
+    markers
+      .iter()
+      .enumerate()
+      .filter(|(_, marker)| distance(marker) * STRIP_WIDTH <= 7.)
+      .min_by(|(_, a), (_, b)| nearest(a, b))
+      .or_else(|| {
+        markers
+          .iter()
+          .enumerate()
+          .filter(|(_, m)| m.start <= fraction && m.end.is_some_and(|end| fraction < end))
+          .min_by(|(_, a), (_, b)| nearest(a, b))
+      })
+      .map(|(point, _)| point)
+  }
+
+  fn rail(markers: &[Self]) -> Div {
+    div()
+      .relative()
+      .w_full()
+      .h(px(14.))
+      .flex_none()
+      .child(
+        div()
+          .absolute()
+          .top(px(7.))
+          .w_full()
+          .h(px(1.))
+          .bg(rgb(BORDER)),
+      )
+      .children(markers.iter().map(|marker| {
+        let color = if marker.selected { TEXT } else { ACCENT };
+        div()
+          .absolute()
+          .top_0()
+          .bottom_0()
+          .left(relative(marker.start))
+          .right(relative(1. - marker.end.unwrap_or(marker.start)))
+          .when(marker.end.is_some(), |track| {
+            track.child(
+              div()
+                .absolute()
+                .top(px(6.))
+                .w_full()
+                .h(px(3.))
+                .bg(rgb(color)),
+            )
+          })
+          .child(
+            div()
+              .absolute()
+              .top(px(4.))
+              .ml(px(-3.))
+              .size(px(7.))
+              .rounded(px(1.))
+              .bg(rgb(color)),
+          )
+      }))
+  }
+}
 
 // Odd counts reuse the poster as the middle tile. The toolbar and pool
 // controls take more than one row of the full viewport, leaving room for
@@ -61,12 +153,16 @@ impl Review {
             frames[at] = Some(frame.image.clone());
           }
           let label = state.skim.label(index);
+          let marker = state
+            .skim
+            .marker(index)
+            .or(state.point_index.filter(|_| selected));
           let slot = pool_thumbnail(
             &view,
             index,
             frames,
             cursor,
-            filmstrips,
+            filmstrips.then(|| Marker::row(clip, marker)),
             !state.skim.disabled && state.source_dir.is_some(),
           );
           let weak = view.downgrade();
@@ -217,17 +313,16 @@ fn pool_thumbnail(
   index: usize,
   frames: Vec<Option<Arc<RenderImage>>>,
   cursor: Option<f32>,
-  filmstrips: bool,
+  markers: Option<Vec<Marker>>,
   enabled: bool,
 ) -> Stateful<Div> {
-  let width = if filmstrips { POOL_WIDTH - 25. } else { 92. };
-  let ratio = (width - (frames.len() - 1) as f32) / frames.len() as f32 / 53.;
-  let slot = div()
-    .id("thumbnail")
+  let width = if markers.is_some() { STRIP_WIDTH } else { 92. };
+  let ratio = (width - (frames.len() - 1) as f32) / frames.len() as f32 / IMAGE_HEIGHT;
+  let images = div()
     .relative()
     .flex_none()
     .w(px(width))
-    .h(px(53.))
+    .h(px(IMAGE_HEIGHT))
     .bg(rgb(0x101214))
     .overflow_hidden()
     .rounded(px(2.))
@@ -248,16 +343,33 @@ fn pool_thumbnail(
           )
         })
     }));
-  if !enabled {
+  let slot = div()
+    .id("thumbnail")
+    .relative()
+    .w(px(width))
+    .flex_none()
+    .flex()
+    .flex_col()
+    .child(images)
+    .when_some(markers.as_deref(), |slot, markers| {
+      slot.child(Marker::rail(markers))
+    });
+  if !enabled && markers.is_none() {
     return slot;
   }
   let bounds = Rc::new(Cell::new(None::<Bounds<Pixels>>));
   let at = {
     let bounds = bounds.clone();
-    move |x: Pixels| {
-      bounds
-        .get()
-        .map(|b| ((x - b.left()) / b.size.width.max(px(1.))).clamp(0., 1.))
+    let markers = Rc::new(markers.unwrap_or_default());
+    move |position: gpui::Point<Pixels>| {
+      let b = bounds.get()?;
+      let fraction = ((position.x - b.left()) / b.size.width.max(px(1.))).clamp(0., 1.);
+      if position.y >= b.top() + px(IMAGE_HEIGHT)
+        && let Some(point) = Marker::hit(&markers, fraction)
+      {
+        return Some(PoolPosition::Marker(point));
+      }
+      enabled.then_some(PoolPosition::Time(fraction))
     }
   };
   let pointer = at.clone();
@@ -274,7 +386,9 @@ fn pool_thumbnail(
       slot.child(
         div()
           .absolute()
-          .inset_0()
+          .top_0()
+          .w_full()
+          .h(px(IMAGE_HEIGHT))
           .border_b_2()
           .border_color(rgb(ACCENT))
           .child(
@@ -290,9 +404,9 @@ fn pool_thumbnail(
     })
     .on_mouse_move(move |event, _, cx| {
       if event.pressed_button.is_none()
-        && let Some(fraction) = pointer(event.position.x)
+        && let Some(position) = pointer(event.position)
       {
-        let _ = hover.update(cx, |view, cx| view.skim_at(index, fraction, cx));
+        let _ = hover.update(cx, |view, cx| view.skim_at(index, position, cx));
       }
     })
     .on_hover(move |over, _, cx| {
@@ -305,10 +419,10 @@ fn pool_thumbnail(
       }
     })
     .on_click(move |event, window, cx| {
-      if let Some(fraction) = at(event.position().x) {
+      if let Some(position) = at(event.position()) {
         cx.stop_propagation();
         let _ = click.update(cx, |view, cx| {
-          view.open_thumbnail(index, fraction, window, cx)
+          view.open_thumbnail(index, position, window, cx)
         });
       }
     })
@@ -393,6 +507,29 @@ fn clip_row(
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  #[test]
+  fn marker_squares_win_over_overlapping_ranges_and_retain_note_indices() {
+    let marker = |start, end| Marker {
+      start,
+      end,
+      selected: false,
+    };
+    let markers = [
+      marker(0.6, None),
+      marker(0.2, Some(0.8)),
+      marker(0.4, Some(0.7)),
+      marker(0.61, None),
+      marker(0.6, None),
+    ];
+    assert_eq!(Marker::hit(&markers, 0.3), Some(1));
+    assert_eq!(Marker::hit(&markers, 0.5), Some(2));
+    assert_eq!(Marker::hit(&markers, 0.6), Some(0));
+    assert_eq!(Marker::hit(&markers, 0.609), Some(3));
+    assert_eq!(Marker::hit(&markers, 0.7), Some(1));
+    assert_eq!(Marker::hit(&markers, 0.8), None);
+    assert_eq!(Marker::hit(&[], 0.1), None);
+  }
 
   #[test]
   fn the_middle_tile_reuses_the_poster_in_every_layout() {

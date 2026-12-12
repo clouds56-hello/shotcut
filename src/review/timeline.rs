@@ -15,7 +15,7 @@ impl Span {
     self.end - self.start
   }
 
-  fn fraction(self, time: u64) -> f32 {
+  pub(super) fn fraction(self, time: u64) -> f32 {
     (time.clamp(self.start, self.end) - self.start) as f32 / self.duration() as f32
   }
 

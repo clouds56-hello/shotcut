@@ -20,9 +20,11 @@ Select the text beside a thumbnail in **Media Pool** to open a different clip at
 
 Move across a thumbnail to skim a clip. When paused, the viewer temporarily shows the sampled frame, source time, and a nearby marker note or clip description. During playback, only the thumbnail changes. The inspector, timeline, and marks stay on the selected clip. Move away or press Escape to dismiss the preview.
 
-Click the thumbnail to open the clip at the pointer. Turn off **Skim** to make the whole row select a clip at its start. Skimming is enabled by default.
+Click the thumbnail to open the clip at the pointer. With **Skim** off, clicking a thumbnail selects a different clip at its start. Skimming is enabled by default.
 
 Switch to **Filmstrip** to compare motion across several clips. Each row shows frames sampled from the full clip. Skim across the whole strip or click at a particular time. Switching layouts keeps the selected clip in view.
+
+The small squares below a filmstrip show marker positions. A line from a square shows the duration of a ranged marker. Hover over either to preview the start and read the note. Click to open it in the viewer and reveal the note in the inspector. Press X to mark the range. Marker clicks work with **Skim** and **Source Tape** off.
 
 The source viewer displays the original file timestamp. The ruler below it measures time from the start of the clip. Drag across the filmstrip to scrub, or click a marker on the ruler or in **Inspector** to pause on that moment. **Copy reference** copies the clip ID, source interval, and selected marker. **Show JSON** reveals the clip file in Finder.
 

@@ -169,13 +169,26 @@ impl Review {
     else {
       return;
     };
-    if target != row {
-      if !self.tape.enabled {
-        return;
-      }
-      self.select(self.visible[target], cx);
-      self.scroll.scroll_to_item(target, ScrollStrategy::Nearest);
+    if target == row || self.tape.enabled {
+      self.open_marker(target, point, window, cx);
     }
+  }
+
+  pub(super) fn open_marker(
+    &mut self,
+    row: usize,
+    point: usize,
+    window: &mut Window,
+    cx: &mut Context<Self>,
+  ) {
+    let Some(&index) = self.visible.get(row) else {
+      return;
+    };
+    if self.library.clips[index].time_points.get(point).is_none() {
+      return;
+    }
+    self.select(index, cx);
+    self.scroll.scroll_to_item(row, ScrollStrategy::Nearest);
     self.set_point(Some(point), window, cx);
   }
 
