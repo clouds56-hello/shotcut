@@ -34,6 +34,7 @@ The source viewer displays the original file timestamp. The ruler below it measu
 | --- | --- |
 | Space or click the viewer | Play, pause, or replay from the in point |
 | T | Toggle Source Tape for the filtered clips |
+| P | Play all picks or return to review |
 | S | Toggle skimming in the Media Pool |
 | V | Switch the Media Pool between list and filmstrip views |
 | 1 / 2 / 3 | Flag the selected clip as Pick, Maybe, or Reject |
@@ -69,7 +70,11 @@ Choose **Pick**, **Maybe**, or **Reject** above the viewer. Click the active fla
 
 Choose **New** in the Flags row to review unflagged clips. Assigning a flag moves to the next matching result, or the previous one at the end. Choose **Pick** and turn on **Source Tape** to watch the picks in order. These filters combine with search, usage, and quality. Choose **Any** to see all flag states.
 
-The Media Pool footer shows the number and combined duration of **all picks in the open folder**, even when filters hide them. **Copy picks** puts a JSON list on the clipboard in source order. Each entry contains `segment_id`, `source_file`, `start_ms`, and `end_ms` for the full clip. The list also includes `schema_version` and `total_duration_ms`. Use **Copy range** for a temporary trim. Copying the list is disabled while saving or if a clip or flag could not be read.
+The Media Pool footer shows the number and combined duration of **all picks in the open folder**, even when filters hide them. **Copy** in this footer puts a JSON list on the clipboard in source order. Each entry contains `segment_id`, `source_file`, `start_ms`, and `end_ms` for the full clip. The list also includes `schema_version` and `total_duration_ms`. Use **Copy range** for a temporary trim. Copying the list is disabled while saving or if a clip or flag could not be read.
+
+Choose **Play picks** or press P to preview all picks in source order from the first frame. This works even when the current search has no results. Space, J/K/L, frame stepping, marker navigation and tape zoom work during the preview. Up and Down change clips at the current play speed. Review flags are read-only during playback in this mode.
+
+The preview returns to the previous review position when the final pick finishes playing forward. Press Escape or P to leave early. The original clip returns paused with the same marker, In and Out points, filters and tape framing. An unreadable source stops the preview on that clip so you can inspect the error, move to another pick or go back.
 
 Use **Undo** or **Redo** to revisit a decision. The current filters stay in effect. If the affected clip comes back into view, the player returns to it with its previous source time, selected marker, and In and Out points. Editing a flag on the current clip leaves playback alone. Flag history lasts until the clip folder is refreshed, changed, or closed. The flag itself survives a restart.
 

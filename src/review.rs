@@ -1,6 +1,7 @@
 mod flags;
 mod marks;
 mod pool;
+mod preview;
 mod skim;
 mod tape;
 mod timeline;
@@ -109,6 +110,7 @@ pub struct Review {
   flags: flags::Store,
   flag_filter: flags::Filter,
   tape: tape::SourceTape,
+  preview: Option<preview::ReturnPoint>,
   usage: Usage,
   score: Option<u8>,
   search: Entity<SearchInput>,
@@ -189,6 +191,7 @@ impl Review {
       flags: flags::Store::default(),
       flag_filter: flags::Filter::Any,
       tape: tape::SourceTape::default(),
+      preview: None,
       usage: Usage::All,
       score: None,
       search,
@@ -226,7 +229,7 @@ impl Review {
 
   pub(crate) fn layout(&self) -> crate::session::Layout {
     crate::session::Layout {
-      source_tape: self.tape.enabled,
+      source_tape: self.review_tape().enabled,
       filmstrips: self.panels.filmstrips,
     }
   }
@@ -240,7 +243,13 @@ impl Review {
   }
 
   pub fn resume_position(&self) -> Option<(&str, u64)> {
-    if self.loading || self.scrub.is_some() || self.tape.dragging() || !self.snapshot.ready {
+    // The session writer keeps the last playable position during a preview.
+    if self.preview.is_some()
+      || self.loading
+      || self.scrub.is_some()
+      || self.tape.dragging()
+      || !self.snapshot.ready
+    {
       return None;
     }
     Some((&self.current()?.segment_id, self.snapshot.source_ms))
@@ -332,6 +341,9 @@ impl Review {
   }
 
   fn filter_near(&mut self, cx: &mut Context<Self>, reload_media: bool, near: Option<usize>) {
+    if self.preview.is_some() {
+      return;
+    }
     self.clear_skim(cx);
     let query = self.search.read(cx).query().trim().to_lowercase();
     let terms: Vec<_> = query.split_whitespace().collect();
@@ -398,6 +410,7 @@ impl Review {
       let _ = view.update(cx, |view, cx| match result {
         Ok(Ok(Some(paths))) => {
           if let Some(path) = paths.into_iter().next() {
+            view.end_pick_preview(cx);
             view.status = None;
             match kind {
               Directory::Clips => view.open_clip_folder(path, cx),
@@ -440,6 +453,17 @@ impl Review {
       return;
     };
     if let Some(&index) = self.visible.get(target) {
+      if self.preview.is_some() {
+        let clip = &self.library.clips[index];
+        let rate = self.transport_rate();
+        let at = if rate < 0. {
+          clip.end_ms
+        } else {
+          clip.start_ms
+        };
+        self.seek_row(target, at, rate, cx);
+        return;
+      }
       self.select(index, cx);
       self.scroll.scroll_to_item(target, ScrollStrategy::Nearest);
     }
@@ -542,7 +566,11 @@ impl Review {
         self.snapshot = snapshot;
         cx.notify();
       }
-      self.follow_tape(boundary, cx);
+      if self.preview_finished(boundary) {
+        self.end_pick_preview(cx);
+      } else {
+        self.follow_tape(boundary, cx);
+      }
     }
   }
 

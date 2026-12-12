@@ -327,7 +327,11 @@ impl Review {
           .child(
             div()
               .font_weight(gpui::FontWeight::SEMIBOLD)
-              .child("Source Tape"),
+              .child(if self.preview.is_some() {
+                "Picks"
+              } else {
+                "Source Tape"
+              }),
           )
           .child(timecode(format_time(position)).text_color(rgb(ACCENT)))
           .child(timecode(format!("/ {}", format_time(duration))).text_color(rgb(MUTED)))

@@ -71,6 +71,19 @@ impl Picks {
 }
 
 impl Review {
+  pub(in crate::review) fn picked_indices(&self) -> Vec<usize> {
+    self.flags.picks.entries.keys().copied().collect()
+  }
+
+  pub(in crate::review) fn can_play_picks(&self) -> bool {
+    self.preview.is_none()
+      && !self.loading
+      && !self.flags.saving()
+      && self.source_dir.is_some()
+      && self.player.is_ok()
+      && !self.flags.picks.entries.is_empty()
+  }
+
   fn picks_ready(&self) -> bool {
     !self.loading
       && !self.flags.saving()
@@ -111,8 +124,8 @@ impl Review {
       .flex_none()
       .h(px(38.))
       .items_center()
-      .gap_2()
-      .px_3()
+      .gap_1()
+      .px_2()
       .border_t_1()
       .border_color(rgb(BASE))
       .bg(rgb(RAISED))
@@ -129,21 +142,30 @@ impl Review {
       .child(timecode(duration).text_color(rgb(MUTED)))
       .child(div().flex_1())
       .child(
-        button(
-          "copy-picks",
-          if copied { "Copied" } else { "Copy picks" },
-          copied,
-        )
-        .w(px(84.))
-        .h(px(24.))
-        .flex_none()
-        .when(!copied, |item| item.bg(rgb(BORDER)))
-        .tooltip(hint(tip))
-        .when_else(
-          self.picks_ready(),
-          |item| item.on_click(cx.listener(|view, _, _, cx| view.copy_picks(cx))),
-          |item| item.opacity(0.45).cursor_default(),
-        ),
+        button("play-picks", "Play picks", self.can_play_picks())
+          .h(px(24.))
+          .flex_none()
+          .tooltip(hint("Play all picks from this folder    P"))
+          .when_else(
+            self.can_play_picks(),
+            |item| {
+              item.on_click(cx.listener(|view, _, window, cx| view.start_pick_preview(window, cx)))
+            },
+            |item| item.opacity(0.45).cursor_default(),
+          ),
+      )
+      .child(
+        button("copy-picks", if copied { "Copied" } else { "Copy" }, copied)
+          .w(px(60.))
+          .h(px(24.))
+          .flex_none()
+          .when(!copied, |item| item.bg(rgb(BORDER)))
+          .tooltip(hint(tip))
+          .when_else(
+            self.picks_ready(),
+            |item| item.on_click(cx.listener(|view, _, _, cx| view.copy_picks(cx))),
+            |item| item.opacity(0.45).cursor_default(),
+          ),
       )
   }
 }

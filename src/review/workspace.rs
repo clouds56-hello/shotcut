@@ -341,7 +341,12 @@ impl Render for Review {
   fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
     self.follow_tape_view();
     let viewport = window.viewport_size();
-    let (pool, inspector) = self.panels.visible(viewport.width);
+    let preview = self.preview.is_some();
+    let (pool, inspector) = if preview {
+      (false, false)
+    } else {
+      self.panels.visible(viewport.width)
+    };
     self.check_skim(pool, window, cx);
     let width = if pool {
       viewport.width - px(POOL_WIDTH)
@@ -353,21 +358,22 @@ impl Render for Review {
       .track_focus(&self.focus)
       .key_context("ClipReview")
       .capture_key_down(cx.listener(|view, _, _, cx| view.clear_skim(cx)))
-      .on_action(cx.listener(|view, _: &FocusSearch, window, cx| view.focus_search(window, cx)))
-      .on_action(cx.listener(|view, _: &ReloadClips, _, cx| view.reload(cx)))
-      .on_action(cx.listener(|view, _: &UndoFlag, window, cx| {
-        view.revisit_flag(flags::Step::Undo, window, cx)
-      }))
-      .on_action(cx.listener(|view, _: &RedoFlag, window, cx| {
-        view.revisit_flag(flags::Step::Redo, window, cx)
-      }))
+      .when(!preview, |root| {
+        root
+          .on_action(cx.listener(|view, _: &FocusSearch, window, cx| view.focus_search(window, cx)))
+          .on_action(cx.listener(|view, _: &ReloadClips, _, cx| view.reload(cx)))
+          .on_action(cx.listener(|view, _: &UndoFlag, window, cx| {
+            view.revisit_flag(flags::Step::Undo, window, cx)
+          }))
+          .on_action(cx.listener(|view, _: &RedoFlag, window, cx| {
+            view.revisit_flag(flags::Step::Redo, window, cx)
+          }))
+          .on_action(cx.listener(|view, _: &LoopRange, window, cx| {
+            view.preview_range(Audition::Loop, window, cx)
+          }))
+      })
       .on_action(
         cx.listener(|view, _: &TogglePlayback, window, cx| view.toggle_playback(window, cx)),
-      )
-      .on_action(
-        cx.listener(|view, _: &LoopRange, window, cx| {
-          view.preview_range(Audition::Loop, window, cx)
-        }),
       )
       .on_key_down(cx.listener(Self::review_key))
       .size_full()
@@ -376,7 +382,9 @@ impl Render for Review {
       .bg(rgb(BASE))
       .text_color(rgb(TEXT))
       .text_size(px(12.))
-      .child(self.toolbar(pool, inspector, cx))
+      .when(!preview, |root| {
+        root.child(self.toolbar(pool, inspector, cx))
+      })
       .when_some(self.flag_error(), |root, message| {
         root.child(
           div()
@@ -412,14 +420,15 @@ impl Render for Review {
                       .child(self.viewer(clip, cx))
                       .when(inspector, |this| this.child(self.inspector(clip, cx))),
                   )
-                  .when(!self.panels.cinema, |this| {
+                  .when(preview || !self.panels.cinema, |this| {
                     // Give the current clip first use of the shared decoder.
-                    let detail = self.timeline(clip, width, viewport.height, window, cx);
+                    let detail =
+                      (!preview).then(|| self.timeline(clip, width, viewport.height, window, cx));
                     this
                       .when(self.tape.enabled, |stack| {
                         stack.child(self.tape_overview(width, viewport.height, window, cx))
                       })
-                      .child(detail)
+                      .children(detail)
                   }),
                 None => main.child(
                   div()

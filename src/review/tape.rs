@@ -75,6 +75,15 @@ impl Landing {
 }
 
 impl SourceTape {
+  pub(super) fn park(&mut self) {
+    // Keep the user's framing, including a viewport panned off the playhead.
+    // Decoders and in-flight playback commands belong to the outgoing pass.
+    self.neighbor = None;
+    self.hover_ms = None;
+    self.landing = None;
+    self.waiting_rate = None;
+  }
+
   pub(super) fn has_markers(&self) -> bool {
     self.enabled && self.map.has_markers()
   }
@@ -152,7 +161,9 @@ impl SourceTape {
 
 impl Review {
   pub(super) fn review_position(&self, clip: &Clip) -> u64 {
-    if self.snapshot.ready || self.tape.requested_time().is_some() {
+    // Once the native player accepts a pending seek it owns the target,
+    // even before the first frame attaches to the viewer.
+    if self.snapshot.ready || self.snapshot.seeking || self.tape.requested_time().is_some() {
       self.source_position(clip)
     } else {
       self.selected_time(clip)

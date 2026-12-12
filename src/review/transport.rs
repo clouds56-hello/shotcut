@@ -24,7 +24,10 @@ impl Review {
     let key = &event.keystroke;
     let searching = self.search.read(cx).focus_handle(cx).is_focused(window);
     if key.key == "escape" {
-      if searching {
+      if self.preview.is_some() {
+        self.end_pick_preview(cx);
+        cx.stop_propagation();
+      } else if searching {
         self.focus_player(window, cx);
       } else if self.panels.cinema {
         self.toggle_cinema(window, cx);
@@ -32,6 +35,27 @@ impl Review {
       return;
     }
     if searching || key.modifiers.platform || key.modifiers.control {
+      return;
+    }
+    if self.preview.is_some()
+      && !matches!(
+        key.key.as_str(),
+        "p"
+          | "j"
+          | "k"
+          | "l"
+          | "up"
+          | "down"
+          | "left"
+          | "right"
+          | "home"
+          | "end"
+          | "z"
+          | "="
+          | "+"
+          | "-"
+      )
+    {
       return;
     }
     if key.modifiers.alt {
@@ -53,6 +77,13 @@ impl Review {
       }
     } else {
       match key.key.as_str() {
+        "p" if !event.is_held => {
+          if self.preview.is_some() {
+            self.end_pick_preview(cx);
+          } else {
+            self.start_pick_preview(window, cx);
+          }
+        }
         "=" | "+" if self.tape.enabled => self.zoom_tape(tape::Zoom::In, window, cx),
         "-" if self.tape.enabled => self.zoom_tape(tape::Zoom::Out, window, cx),
         "z" if self.tape.enabled && !event.is_held => self.zoom_tape(tape::Zoom::Clip, window, cx),
@@ -195,7 +226,8 @@ impl Review {
     let current = self.current_row().unwrap_or(0);
     let rate = self.transport_rate();
     let playing = rate != 0.;
-    let flags = skim.is_none().then(|| self.flag_controls(cx));
+    let preview = self.preview.is_some();
+    let flags = (skim.is_none() && !preview).then(|| self.flag_controls(cx));
     let controls = [
       (Transport::PreviousClip, "Previous clip    ↑", current > 0),
       (Transport::StepBack, "Previous frame    ←", ready),
@@ -264,6 +296,14 @@ impl Review {
               .child(filename),
           )
           .children(flags)
+          .when(preview, |bar| {
+            bar.child(
+              button("back-to-review", "Back to review    Esc", true)
+                .flex_none()
+                .h(px(24.))
+                .on_click(cx.listener(|view, _, _, cx| view.end_pick_preview(cx))),
+            )
+          })
           .child(
             timecode(format_time(source_ms))
               .text_color(rgb(ACCENT))
