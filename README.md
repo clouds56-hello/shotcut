@@ -41,6 +41,9 @@ Waveforms are read locally on demand, starting with the current clip. A bounded 
 | Key | Action |
 | --- | --- |
 | Space or click the viewer | Play, pause, or replay from the in point |
+| N / Shift-N | Pause and write a note on the current frame or toggle the Notes panel |
+| Enter / Escape | Save a note or cancel writing |
+| [ / ] | Jump to the previous or next note |
 | T | Toggle Source Tape for the filtered clips |
 | W | Show or hide source and music waveforms |
 | Shift-W | Cycle source waveform height |
@@ -92,6 +95,14 @@ To request a shorter cut, mark a range on the filmstrip and use **Play range** t
 Markers with an end time have a horizontal line on the ruler. Choose **Mark range** in the inspector to use the marker's exact timestamps, even when they fall between frames. Clicking the marker itself only moves the playhead and preserves any existing marks.
 
 Choose **Loop** to repeat the marked action. Space pauses the loop and returns to normal clip playback on the next press. Dragging the playhead, changing the marks, or switching clips also ends the loop.
+
+### Leave frame notes
+
+Press N while reviewing a source, picks or a saved edit. In Compare, Tab selects the outgoing or incoming frame. In A/B, the note belongs to the active version. Enter saves the single line after text composition finishes. Click a gold dot, a timecode or a note to return to its frame. Resolve moves the note to **Done**. Reopen brings it back.
+
+Notes follow the original source frame through a reorder. The panel shows source time during review and current timeline time in previews. **All versions** includes notes from other versions, picks and source review for frames still visible. Removing or trimming away a frame hides its notes and keeps their files. An asterisk marks a note made on a draft. Save an extended cut before annotating a newly included frame. Save or reset a proposed cut before jumping or copying.
+
+**Copy** in Notes shares the open notes in the current filter as JSON. Each entry includes the text, source frame, current placement and original context. Check the text and file names before sharing. Each note lives in its own local file under `.clip-review/notes/`. A conflicting edit from another window requires a refresh. Saving a note leaves clip files, review flags and saved versions unchanged.
 
 ### Flag a take
 
@@ -168,7 +179,7 @@ Wider clips show a sequence of frames even when the entire tape fits on screen. 
 
 Space starts and pauses playback. J and L shuttle across cuts in either direction. Left and Right step across cuts one frame at a time. Playback stops at either end or at an unreadable file. Press Space at the end to replay from the beginning. Marks and range previews stay within a single clip. Switching clips clears the marks.
 
-Use Shift-Up and Shift-Down or the marker buttons to visit notes across the filtered tape. These controls skip clips without markers and reveal the selected note in the inspector. With Source Tape off, marker navigation stays in the current clip.
+Use Shift-Up and Shift-Down or the marker buttons to visit clip markers across the filtered tape. These controls skip clips without markers and reveal the selected marker in the inspector. With Source Tape off, marker navigation stays in the current clip.
 
 ### Check cuts against music
 

@@ -1,0 +1,374 @@
+use super::*;
+
+pub(in crate::review) const PANEL_WIDTH: f32 = 292.;
+const GOLD: u32 = 0xffc660;
+
+fn control(
+  id: impl Into<gpui::ElementId>,
+  label: impl Into<SharedString>,
+  active: bool,
+) -> Stateful<Div> {
+  button(id, label, active).h(px(22.)).px(px(6.)).flex_none()
+}
+
+impl Review {
+  pub(in crate::review) fn notes_button(&self, cx: &Context<Self>) -> Stateful<Div> {
+    let count = self.note_positions(false).len();
+    control(
+      "notes",
+      if count == 0 {
+        "Notes".into()
+      } else {
+        format!("Notes {count}")
+      },
+      self.notes.open,
+    )
+    .when(count > 0, |button| button.text_color(rgb(GOLD)))
+    .tooltip(hint("Review notes    ⇧N     Add at frame    N"))
+    .on_click(cx.listener(|view, _, window, cx| view.toggle_notes(window, cx)))
+  }
+
+  pub(in crate::review) fn note_markers(
+    &self,
+    tape: bool,
+    fraction: impl Fn(u64) -> Option<f32>,
+    cx: &Context<Self>,
+  ) -> Vec<Stateful<Div>> {
+    let row = self.current_row();
+    let id = if tape { "tape-note" } else { "clip-note" };
+    self
+      .note_positions(false)
+      .into_iter()
+      .filter_map(|at| {
+        if !tape && Some(at.row) != row {
+          return None;
+        }
+        let left = fraction(if tape { at.tape_ms } else { at.source_ms })?;
+        let note = &self.notes.records[at.record].note;
+        Some(
+          div()
+            .id((id, at.record))
+            .absolute()
+            .left(relative(left))
+            .top(px(if tape { 2. } else { 31. }))
+            .ml(px(-5.))
+            .size(px(11.))
+            .rounded_full()
+            .bg(rgb(GOLD))
+            .border_1()
+            .border_color(rgb(BASE))
+            .cursor_pointer()
+            .hover(|s| s.bg(rgb(TEXT)))
+            .tooltip(hint(note.text.clone()))
+            .on_mouse_down(
+              MouseButton::Left,
+              cx.listener(move |view, _: &gpui::MouseDownEvent, window, cx| {
+                cx.stop_propagation();
+                view.jump_note(at, window, cx);
+              }),
+            ),
+        )
+      })
+      .collect()
+  }
+
+  fn note_row(&self, at: Position, compact: bool, cx: &Context<Self>) -> Div {
+    let index = at.record;
+    let note = &self.notes.records[index].note;
+    let selected = self.notes.selected == Some(index);
+    let time = if self.preview.is_some() {
+      at.tape_ms
+    } else {
+      at.source_ms
+    };
+    let stamp = format_time(time);
+    let label = note.anchor.label();
+    let origin = format!(
+      "{}   {}   {}",
+      label,
+      note.anchor.source_file,
+      format_time(at.source_ms)
+    );
+    let jump = div()
+      .id(("jump-note", index))
+      .flex()
+      .flex_1()
+      .min_w(px(0.))
+      .flex_col()
+      .gap_1()
+      .cursor_pointer()
+      .tooltip(hint(origin))
+      .child(
+        div()
+          .flex()
+          .items_center()
+          .gap_2()
+          .child(timecode(stamp).text_color(rgb(if note.resolved { MUTED } else { GOLD })))
+          .child(div().truncate().text_color(rgb(MUTED)).child(label)),
+      )
+      .child(
+        div()
+          .w_full()
+          .text_size(px(13.))
+          .line_height(px(18.))
+          .child(note.text.clone()),
+      )
+      .on_click(cx.listener(move |view, _, window, cx| view.jump_note(at, window, cx)));
+    let actions = div()
+      .flex()
+      .flex_none()
+      .items_center()
+      .gap_1()
+      .when(!compact, |row| {
+        row.child(
+          div()
+            .flex_1()
+            .truncate()
+            .text_size(px(11.))
+            .text_color(rgb(MUTED))
+            .child(note.anchor.source_file.clone()),
+        )
+      })
+      .child(control(("edit-note", index), "Edit", false).on_click(
+        cx.listener(move |view, _, window, cx| view.compose_note(Some(index), window, cx)),
+      ))
+      .child(
+        control(
+          ("resolve-note", index),
+          if note.resolved { "Reopen" } else { "Resolve" },
+          false,
+        )
+        .on_click(cx.listener(move |view, _, window, cx| view.resolve_note(index, window, cx))),
+      );
+    div()
+      .flex()
+      .gap_2()
+      .px_3()
+      .py_2()
+      .w_full()
+      .flex_none()
+      .when(!compact, |row| row.flex_col())
+      .border_b_1()
+      .border_color(rgb(BORDER))
+      .when(selected, |row| {
+        row.bg(rgb(0x30302d)).border_l_2().border_color(rgb(GOLD))
+      })
+      .hover(|row| row.bg(rgb(0x2a2e34)))
+      .child(jump)
+      .child(actions)
+  }
+
+  pub(in crate::review) fn note_panel(&self, compact: bool, cx: &Context<Self>) -> Div {
+    let open = self.note_positions(false);
+    let done = self.note_positions(true);
+    let entries = if self.notes.resolved { &done } else { &open };
+    let copied = self.notes.feedback.visible();
+    let header = div()
+      .flex()
+      .items_center()
+      .gap_1()
+      .flex_none()
+      .when(!compact, |row| row.w_full())
+      .child(div().px_1().child("Notes"))
+      .child(div().flex_1())
+      .child(
+        control("add-note", "+ Note  N", false)
+          .tooltip(hint("Pause and annotate this frame    N"))
+          .on_click(cx.listener(|view, _, window, cx| view.compose_note(None, window, cx))),
+      )
+      .child(
+        control("copy-notes", if copied { "Copied" } else { "Copy" }, copied)
+          .tooltip(hint(
+            "Copy open notes in the current filter with their timecodes as JSON",
+          ))
+          .when_else(
+            !open.is_empty(),
+            |b| b.on_click(cx.listener(|view, _, _, cx| view.copy_notes(cx))),
+            |b| b.opacity(0.42).cursor_default(),
+          ),
+      )
+      .child(
+        control("close-notes", "×", false)
+          .tooltip(hint("Close notes    ⇧N"))
+          .on_click(cx.listener(|view, _, window, cx| view.toggle_notes(window, cx))),
+      );
+    let tab = |id, name, resolved| {
+      control(id, name, self.notes.resolved == resolved).on_click(cx.listener(
+        move |view, _, window, cx| {
+          view.notes.resolved = resolved;
+          view.note_scroll.scroll_to_item(0);
+          view.focus_player(window, cx);
+          cx.notify();
+        },
+      ))
+    };
+    let filters = div()
+      .flex()
+      .items_center()
+      .gap_1()
+      .flex_none()
+      .when(!compact, |row| row.w_full())
+      .child(tab("open-notes", format!("Open {}", open.len()), false))
+      .child(tab("done-notes", format!("Done {}", done.len()), true))
+      .child(div().flex_1())
+      .child(
+        control("all-notes", "All versions", self.notes.all)
+          .tooltip(hint(
+            "Include notes from other versions, picks and source on frames still in view",
+          ))
+          .on_click(cx.listener(|view, _, window, cx| {
+            view.notes.all = !view.notes.all;
+            view.notes.feedback.clear();
+            view.note_scroll.scroll_to_item(0);
+            view.focus_player(window, cx);
+            cx.notify();
+          })),
+      );
+    div()
+      .flex()
+      .flex_col()
+      .flex_none()
+      .bg(rgb(PANEL))
+      .when_else(
+        compact,
+        |p| p.h(px(112.)).border_t_1(),
+        |p| p.w(px(PANEL_WIDTH)).border_l_1(),
+      )
+      .border_color(rgb(BASE))
+      .child(
+        div()
+          .flex()
+          .flex_none()
+          .gap_2()
+          .p_2()
+          .border_b_1()
+          .border_color(rgb(BORDER))
+          .when_else(compact, |row| row.justify_between(), |row| row.flex_col())
+          .child(header)
+          .child(filters),
+      )
+      .child(
+        div()
+          .id("notes-list")
+          .flex_1()
+          .min_h(px(0.))
+          .overflow_y_scroll()
+          .track_scroll(&self.note_scroll)
+          .when(entries.is_empty(), |list| {
+            list.child(
+              div()
+                .p_3()
+                .text_color(rgb(MUTED))
+                .child(if self.notes.resolved {
+                  "No resolved notes here."
+                } else {
+                  "Press N to pause and add a note."
+                }),
+            )
+          })
+          .children(entries.iter().map(|&at| self.note_row(at, compact, cx))),
+      )
+      .when(!compact, |panel| {
+        panel.child(
+          div()
+            .flex_none()
+            .px_3()
+            .py_2()
+            .border_t_1()
+            .border_color(rgb(BORDER))
+            .text_color(rgb(MUTED))
+            .child("[   Previous note      ]   Next note"),
+        )
+      })
+  }
+
+  pub(in crate::review) fn note_shield(&self, cx: &Context<Self>) -> Stateful<Div> {
+    div()
+      .id("note-shield")
+      .absolute()
+      .inset_0()
+      .occlude()
+      .bg(gpui::rgba(0x090b0e30))
+      .on_mouse_down(
+        MouseButton::Left,
+        cx.listener(|view, _, window, cx| {
+          if !view.notes.saving() {
+            cx.focus_view(&view.note_input, window);
+          }
+          cx.stop_propagation();
+        }),
+      )
+  }
+
+  pub(in crate::review) fn note_notice(&self, cx: &Context<Self>) -> Option<Div> {
+    let error = self.notes.error.as_ref()?;
+    Some(
+      div()
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap_2()
+        .px_3()
+        .py_1()
+        .bg(rgb(0x492d24))
+        .text_color(rgb(0xffc4a4))
+        .child(div().flex_1().child(error.clone()))
+        .child(
+          control("dismiss-note-error", "Dismiss", false).on_click(cx.listener(
+            |view, _, _, cx| {
+              view.notes.error = None;
+              cx.notify();
+            },
+          )),
+        ),
+    )
+  }
+
+  pub(in crate::review) fn note_editor(&self, cx: &Context<Self>) -> Option<Div> {
+    let change = self.notes.editor.as_ref()?;
+    let anchor = &change.record.note.anchor;
+    let time = anchor.timeline_ms.unwrap_or(anchor.source_ms);
+    let saving = self.notes.saving();
+    Some(
+      div()
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap_2()
+        .px_3()
+        .h(px(48.))
+        .bg(rgb(PANEL))
+        .border_t_1()
+        .border_color(rgb(BORDER))
+        .child(
+          div()
+            .text_color(rgb(GOLD))
+            .child(if change.prior.is_some() {
+              "Edit note"
+            } else {
+              "New note"
+            }),
+        )
+        .child(div().text_color(rgb(MUTED)).child(anchor.label()))
+        .child(timecode(format_time(time)))
+        .when_else(
+          saving,
+          |bar| bar.child(div().px_3().child("Saving…")),
+          |bar| {
+            bar
+              .child(div().flex_1().min_w(px(0.)).child(self.note_input.clone()))
+              .child(
+                button("cancel-note", "Cancel  Esc", false)
+                  .flex_none()
+                  .on_click(cx.listener(|view, _, window, cx| view.cancel_note(window, cx))),
+              )
+              .child(
+                button("save-note", "Save note  ↵", true)
+                  .flex_none()
+                  .on_click(cx.listener(|view, _, window, cx| view.submit_note(window, cx))),
+              )
+          },
+        ),
+    )
+  }
+}

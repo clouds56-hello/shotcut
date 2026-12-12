@@ -2,6 +2,7 @@ mod drafts;
 mod flags;
 mod marks;
 mod music;
+mod notes;
 mod pool;
 mod preview;
 mod reference;
@@ -123,6 +124,9 @@ pub struct Review {
   usage: Usage,
   score: Option<u8>,
   search: Entity<SearchInput>,
+  notes: notes::Notes,
+  note_input: Entity<SearchInput>,
+  note_scroll: gpui::ScrollHandle,
   thumbnails: Thumbnails,
   waveforms: waveforms::Waveforms,
   music: music::Music,
@@ -177,6 +181,7 @@ impl Review {
         let Ok(active) = view.update(cx, |view, cx| {
           view.poll_flags(cx);
           view.poll_edit(cx);
+          view.poll_notes(cx);
           view.pan_during_move(cx);
           if view.comparison.expire_feedback() {
             cx.notify();
@@ -184,6 +189,7 @@ impl Review {
           view.refresh_player(cx);
           view.advance_version_cuts(cx);
           view.drafts.busy()
+            || view.notes.saving()
             || view.snapshot.playing
             || view.snapshot.seeking
             || view.comparison.playing()
@@ -219,6 +225,9 @@ impl Review {
       usage: Usage::All,
       score: None,
       search,
+      notes: Default::default(),
+      note_input: cx.new(SearchInput::for_note),
+      note_scroll: gpui::ScrollHandle::new(),
       thumbnails: Thumbnails::default(),
       waveforms: Default::default(),
       music: Default::default(),
@@ -300,12 +309,18 @@ impl Review {
   }
 
   fn focus_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    self.notes.open = false;
     self.panels.show_pool();
     cx.focus_view(&self.search, window);
     cx.notify();
   }
 
   fn reload(&mut self, cx: &mut Context<Self>) {
+    if self.notes.saving() || self.notes.composing() {
+      return;
+    }
+    self.notes = Default::default();
+    self.note_scroll = gpui::ScrollHandle::new();
     self.flags.finish();
     self.drafts = Default::default();
     self.clear_skim(cx);
@@ -321,7 +336,8 @@ impl Review {
         let search_index = library.clips.iter().map(search_text).collect();
         let flags = flags::Store::load(&path, &library.clips);
         let edits = drafts::Drafts::load(&path);
-        (library, search_index, flags, edits)
+        let notes = notes::Notes::load(&path, &library.clips);
+        (library, search_index, flags, edits, notes)
       })
     });
     cx.spawn(async move |view, cx| {
@@ -334,7 +350,7 @@ impl Review {
         view.thumbnails.clear(cx);
         view.waveforms.clear();
         match result {
-          Ok((library, search_index, flags, edits)) => {
+          Ok((library, search_index, flags, edits, notes)) => {
             let retain = view
               .restore
               .as_ref()
@@ -343,6 +359,7 @@ impl Review {
             view.library = library;
             view.flags = flags;
             view.drafts = edits;
+            view.notes = notes;
             view.search_index = search_index;
             view.selected = retain.and_then(|id| {
               view
@@ -444,6 +461,9 @@ impl Review {
       let _ = view.update(cx, |view, cx| match result {
         Ok(Ok(Some(paths))) => {
           if let Some(path) = paths.into_iter().next() {
+            if view.notes.composing() || view.notes.saving() {
+              return;
+            }
             view.end_pick_preview(cx);
             if view.preview.is_some() {
               return;

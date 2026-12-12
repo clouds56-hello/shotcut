@@ -62,6 +62,9 @@ impl Panels {
 
 impl Review {
   pub(super) fn open_clip_folder(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+    if self.notes.composing() || self.notes.saving() {
+      return;
+    }
     if self.clips_dir != path {
       let leaving = Visit {
         layout: self.layout(),
@@ -102,6 +105,7 @@ impl Review {
     if self.scrub.is_some() || self.tape.dragging() {
       return;
     }
+    self.notes.open = false;
     self.panels.cinema = !self.panels.cinema;
     self.focus_player(window, cx);
     cx.notify();
@@ -132,6 +136,7 @@ impl Review {
             if pool {
               view.panels.pool = false;
             } else {
+              view.notes.open = false;
               view.panels.show_pool();
             }
             view.focus_player(window, cx);
@@ -184,6 +189,7 @@ impl Review {
           .flex_none()
           .on_click(cx.listener(move |view, _, window, cx| {
             view.panels.cinema = false;
+            view.notes.open = false;
             view.panels.inspector = !inspector;
             view.panels.prefer_inspector = true;
             view.focus_player(window, cx);
@@ -348,11 +354,20 @@ impl Render for Review {
     self.request_audio(cx);
     let viewport = window.viewport_size();
     let preview = self.preview.is_some();
-    let (pool, inspector) = if preview {
+    let composing = self.notes.composing();
+    let notes_open = self.notes.open && !trial;
+    let narrow_notes = notes_open && preview && viewport.width < px(820. + notes::PANEL_WIDTH);
+    let (mut pool, mut inspector) = if preview {
       (false, false)
     } else {
       self.panels.visible(viewport.width)
     };
+    if notes_open {
+      inspector = false;
+      if viewport.width < px(POOL_WIDTH + notes::PANEL_WIDTH + 476.) {
+        pool = false;
+      }
+    }
     self.check_skim(pool, window, cx);
     let width = if pool {
       viewport.width - px(POOL_WIDTH)
@@ -364,7 +379,7 @@ impl Render for Review {
       .track_focus(&self.focus)
       .key_context("ClipReview")
       .capture_key_down(cx.listener(|view, _, _, cx| view.clear_skim(cx)))
-      .when(!preview, |root| {
+      .when(!preview && !composing, |root| {
         root
           .on_action(cx.listener(|view, _: &FocusSearch, window, cx| view.focus_search(window, cx)))
           .on_action(cx.listener(|view, _: &ReloadClips, _, cx| view.reload(cx)))
@@ -378,10 +393,12 @@ impl Render for Review {
             view.preview_range(Audition::Loop, window, cx)
           }))
       })
-      .on_action(
-        cx.listener(|view, _: &TogglePlayback, window, cx| view.toggle_playback(window, cx)),
-      )
-      .when(preview, |root| {
+      .when(!composing, |root| {
+        root.on_action(
+          cx.listener(|view, _: &TogglePlayback, window, cx| view.toggle_playback(window, cx)),
+        )
+      })
+      .when(preview && !composing, |root| {
         root
           .on_action(cx.listener(|view, _: &SaveEdit, window, cx| view.save_edit(window, cx)))
           .on_action(cx.listener(|view, _: &UndoReview, _, cx| view.undo_order(cx)))
@@ -394,67 +411,82 @@ impl Render for Review {
       .bg(rgb(BASE))
       .text_color(rgb(TEXT))
       .text_size(px(12.))
-      .when(!preview, |root| {
-        root.child(self.toolbar(pool, inspector, cx))
-      })
-      .children(self.music_notice(cx))
-      .children(self.edit_notice(cx))
-      .children(self.order_notice(cx))
-      .when_some(self.flag_error(), |root, message| {
-        root.child(
-          div()
-            .flex_none()
-            .px_3()
-            .py_1()
-            .bg(rgb(0x492d24))
-            .text_color(rgb(0xffc4a4))
-            .child(message),
-        )
-      })
       .child(
         div()
+          .relative()
+          .flex()
+          .flex_col()
           .flex_1()
           .min_h(px(0.))
-          .flex()
-          .overflow_hidden()
-          .when(pool, |this| this.child(self.media_pool(cx)))
+          .when(!preview, |root| {
+            root.child(self.toolbar(pool, inspector, cx))
+          })
+          .children(self.music_notice(cx))
+          .children(self.edit_notice(cx))
+          .children(self.order_notice(cx))
+          .when_some(self.flag_error(), |root, message| {
+            root.child(
+              div()
+                .flex_none()
+                .px_3()
+                .py_1()
+                .bg(rgb(0x492d24))
+                .text_color(rgb(0xffc4a4))
+                .child(message),
+            )
+          })
           .child(
             div()
-              .flex()
-              .flex_col()
               .flex_1()
-              .min_w(px(0.))
               .min_h(px(0.))
-              .map(|main| match self.current() {
-                Some(clip) => main
-                  .child(
-                    div()
-                      .flex()
-                      .flex_1()
-                      .min_h(px(0.))
-                      .child(self.viewer(clip, cx))
-                      .when(inspector, |this| this.child(self.inspector(clip, cx))),
-                  )
-                  .when(!trial && (preview || !self.panels.cinema), |this| {
-                    // Give the current clip first use of the shared decoder.
-                    let detail =
-                      (!preview).then(|| self.timeline(clip, width, viewport.height, window, cx));
-                    this
-                      .when(self.tape.enabled, |stack| {
-                        stack.child(self.tape_overview(width, viewport.height, window, cx))
-                      })
-                      .children(detail)
+              .flex()
+              .overflow_hidden()
+              .when(pool, |this| this.child(self.media_pool(cx)))
+              .child(
+                div()
+                  .flex()
+                  .flex_col()
+                  .flex_1()
+                  .min_w(px(0.))
+                  .min_h(px(0.))
+                  .map(|main| match self.current() {
+                    Some(clip) => main
+                      .child(
+                        div()
+                          .flex()
+                          .flex_1()
+                          .min_h(px(0.))
+                          .child(self.viewer(clip, cx))
+                          .when(inspector, |this| this.child(self.inspector(clip, cx)))
+                          .when(notes_open && !narrow_notes, |this| {
+                            this.child(self.note_panel(false, cx))
+                          }),
+                      )
+                      .when(narrow_notes, |this| this.child(self.note_panel(true, cx)))
+                      .when(!trial && (preview || !self.panels.cinema), |this| {
+                        // Give the current clip first use of the shared decoder.
+                        let detail = (!preview)
+                          .then(|| self.timeline(clip, width, viewport.height, window, cx));
+                        this
+                          .when(self.tape.enabled, |stack| {
+                            stack.child(self.tape_overview(width, viewport.height, window, cx))
+                          })
+                          .children(detail)
+                      }),
+                    None => main.child(
+                      div()
+                        .id("empty")
+                        .flex_1()
+                        .overflow_y_scroll()
+                        .child(self.empty_detail(cx)),
+                    ),
                   }),
-                None => main.child(
-                  div()
-                    .id("empty")
-                    .flex_1()
-                    .overflow_y_scroll()
-                    .child(self.empty_detail(cx)),
-                ),
-              }),
-          ),
+              ),
+          )
+          .when(composing, |body| body.child(self.note_shield(cx))),
       )
+      .children(self.note_notice(cx))
+      .children(self.note_editor(cx))
   }
 }
 

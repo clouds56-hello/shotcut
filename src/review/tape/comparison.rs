@@ -146,6 +146,20 @@ pub(in crate::review) struct Comparison {
 }
 
 impl Comparison {
+  pub(in crate::review) fn note_frame(&self) -> Option<(usize, u64, notes::Edge)> {
+    let pair = self.pair.as_ref()?;
+    if pair.trial.is_some() || self.busy.contains(&true) {
+      return None;
+    }
+    let side = pair.selected;
+    let time = pair.panes[side as usize].still.as_ref()?.bounds.start;
+    let edge = match side {
+      Side::Outgoing => notes::Edge::Outgoing,
+      Side::Incoming => notes::Edge::Incoming,
+    };
+    Some((pair.row(side), time, edge))
+  }
+
   pub(super) fn selected_row(&self) -> Option<usize> {
     let pair = self.pair.as_ref()?;
     Some(pair.row(pair.selected))

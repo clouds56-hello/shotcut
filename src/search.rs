@@ -3,14 +3,13 @@ use std::ops::Range;
 use gpui::{
   App, Bounds, ClipboardItem, ContentMask, Context, CursorStyle, ElementInputHandler,
   EntityInputHandler, EventEmitter, FocusHandle, Focusable, KeyBinding, MouseButton,
-  MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, ShapedLine, TextAlign, TextRun,
-  UTF16Selection, UnderlineStyle, Window, actions, canvas, div, fill, point, prelude::*, px, rgb,
-  rgba,
+  MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, ShapedLine, SharedString, TextAlign,
+  TextRun, UTF16Selection, UnderlineStyle, Window, actions, canvas, div, fill, point, prelude::*,
+  px, rgb, rgba,
 };
 use unicode_segmentation::UnicodeSegmentation;
 
 const CONTEXT: &str = "ClipSearch";
-const PLACEHOLDER: &str = "Search clips and notes";
 
 actions!(
   clip_search,
@@ -63,6 +62,8 @@ struct SearchGeometry {
 
 pub struct SearchInput {
   focus: FocusHandle,
+  element_id: &'static str,
+  placeholder: &'static str,
   text: String,
   query: String,
   anchor: usize,
@@ -78,6 +79,8 @@ impl SearchInput {
   pub fn new(cx: &mut Context<Self>) -> Self {
     Self {
       focus: cx.focus_handle(),
+      element_id: "clip-search-input",
+      placeholder: "Search clips and notes",
       text: String::new(),
       query: String::new(),
       anchor: 0,
@@ -88,15 +91,37 @@ impl SearchInput {
     }
   }
 
+  pub fn for_note(cx: &mut Context<Self>) -> Self {
+    Self {
+      element_id: "frame-note-input",
+      placeholder: "Write a note at this frame…",
+      ..Self::new(cx)
+    }
+  }
+
   pub fn query(&self) -> &str {
     &self.query
   }
 
+  /// Includes any in-progress input method composition.
+  pub fn text(&self) -> &str {
+    &self.text
+  }
+
+  pub fn is_composing(&self) -> bool {
+    self.marked.is_some()
+  }
+
   pub fn clear(&mut self, cx: &mut Context<Self>) {
-    self.text.clear();
-    self.query.clear();
-    self.anchor = 0;
-    self.caret = 0;
+    self.set_text(String::new(), cx);
+  }
+
+  /// Prefill a single line without emitting a user edit.
+  pub fn set_text(&mut self, text: String, cx: &mut Context<Self>) {
+    self.query.clone_from(&text);
+    self.text = text;
+    self.caret = self.text.len();
+    self.anchor = self.caret;
     self.marked = None;
     self.geometry = None;
     self.dragging = false;
@@ -385,6 +410,7 @@ impl Render for SearchInput {
     let focused = self.focus.is_focused(window);
     let entity = cx.entity();
     div()
+      .id(self.element_id)
       .key_context(CONTEXT)
       .track_focus(&self.focus)
       .tab_stop(true)
@@ -444,8 +470,8 @@ impl Render for SearchInput {
             let focus = input.focus.clone();
             let style = window.text_style();
             let empty = input.text.is_empty();
-            let text = if empty {
-              PLACEHOLDER.into()
+            let text: SharedString = if empty {
+              input.placeholder.into()
             } else {
               input.text.clone().into()
             };
@@ -455,11 +481,7 @@ impl Render for SearchInput {
               style.color
             };
             let run = TextRun {
-              len: if empty {
-                PLACEHOLDER.len()
-              } else {
-                input.text.len()
-              },
+              len: text.len(),
               font: style.font(),
               color,
               background_color: None,

@@ -183,7 +183,8 @@ impl Review {
                 .rounded(px(1.)),
             ),
         )
-      });
+      })
+      .children(self.note_markers(false, |time| Some(span.fraction(time)), cx));
     div()
       .flex_none()
       .flex()

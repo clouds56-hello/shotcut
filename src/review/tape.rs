@@ -84,6 +84,15 @@ impl Landing {
 }
 
 impl SourceTape {
+  pub(super) fn note_position(&self, index: usize, source_ms: u64) -> Option<(usize, u64)> {
+    let row = self.map.row(index)?;
+    let entry = self.map.entry(row)?;
+    if !entry.source.contains(&source_ms) {
+      return None;
+    }
+    Some((row, entry.start_ms + (source_ms - entry.source.start)))
+  }
+
   pub(super) fn audio_indices(&self) -> Vec<usize> {
     if !self.enabled {
       return Vec::new();

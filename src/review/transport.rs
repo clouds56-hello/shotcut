@@ -21,6 +21,9 @@ impl Review {
     window: &mut Window,
     cx: &mut Context<Self>,
   ) {
+    if self.note_key(event, window, cx) {
+      return;
+    }
     let key = &event.keystroke;
     let searching = self.search.read(cx).focus_handle(cx).is_focused(window);
     if key.key == "escape" {
@@ -474,7 +477,11 @@ impl Review {
               .gap_1()
               .items_center()
               .justify_end()
-              .when(!preview, |bar| bar.child(self.waveform_button(cx)))
+              .when(!preview, |bar| {
+                bar
+                  .child(self.notes_button(cx))
+                  .child(self.waveform_button(cx))
+              })
               .children(self.version_cut_button(cx))
               .child(self.mute_button(cx)),
           )

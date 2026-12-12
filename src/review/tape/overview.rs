@@ -398,6 +398,11 @@ impl Review {
           )
         },
       )
+      .children(self.note_markers(
+        true,
+        |time| viewport.contains(time).then(|| fraction(time)),
+        cx,
+      ))
       .children(self.insertion_line(music_height))
       .when(self.tape.moving_shot(), |strip| strip.cursor_grabbing())
       .on_scroll(cx.listener(move |view, event: &ScrollEvent, _, cx| {
@@ -539,7 +544,11 @@ impl Review {
           .when(!self.comparing_versions(), |row| {
             row.children(self.add_music_button(cx))
           })
-          .when(preview, |bar| bar.child(self.edit_controls(width, cx)))
+          .when(preview, |bar| {
+            bar
+              .child(self.notes_button(cx))
+              .child(self.edit_controls(width, cx))
+          })
           .when(preview, |bar| bar.child(self.waveform_button(cx)))
           .child(self.zoom_controls(position, cx)),
       )

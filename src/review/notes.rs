@@ -1,0 +1,387 @@
+mod model;
+mod store;
+mod view;
+
+use super::*;
+use gpui::Focusable;
+pub(super) use model::Edge;
+use model::{Anchor, Note, Position, Record, Scope};
+use std::thread::{self, JoinHandle};
+pub(super) use view::PANEL_WIDTH;
+
+struct Change {
+  record: Record,
+  prior: Option<usize>,
+}
+
+#[derive(Default)]
+pub(super) struct Notes {
+  records: Vec<Record>,
+  selected: Option<usize>,
+  pub(super) open: bool,
+  all: bool,
+  resolved: bool,
+  editor: Option<Change>,
+  pending: Option<JoinHandle<Result<Change, String>>>,
+  feedback: reference::CopyFeedback,
+  error: Option<String>,
+}
+
+impl Drop for Notes {
+  fn drop(&mut self) {
+    if let Some(job) = self.pending.take() {
+      let _ = job.join();
+    }
+  }
+}
+
+impl Notes {
+  pub(super) fn composing(&self) -> bool {
+    self.editor.is_some()
+  }
+
+  pub(super) fn saving(&self) -> bool {
+    self.pending.is_some()
+  }
+
+  fn publish(&mut self, directory: PathBuf, change: Change) {
+    let before = change.prior.map(|index| self.records[index].note.clone());
+    self.error = None;
+    self.feedback.clear();
+    self.pending = Some(thread::spawn(move || {
+      let note = &change.record.note;
+      store::save(&directory, &note.id, before.as_ref(), note)
+        .map(|()| change)
+        .map_err(|error| format!("Could not save note. {error}"))
+    }));
+  }
+}
+
+impl Review {
+  fn note_scope(&self) -> Scope {
+    match &self.preview {
+      None => Scope::Source,
+      Some(preview) => preview
+        .version
+        .map_or(Scope::Picks, |version| Scope::Edit { version }),
+    }
+  }
+
+  fn note_draft(&self) -> bool {
+    self.tape.order_changed() || self.comparison.adjusted()
+  }
+
+  fn note_positions(&self, resolved: bool) -> Vec<Position> {
+    self
+      .notes
+      .positions(&self.tape, self.note_scope(), resolved)
+  }
+
+  fn note_available(&self) -> bool {
+    !self.loading
+      && !self.drafts.busy()
+      && !self.notes.saving()
+      && !self.notes.composing()
+      && !self.tape.dragging()
+      && self.scrub.is_none()
+      && !self.comparison.playing()
+  }
+
+  fn pause_for_note(&mut self, cx: &mut Context<Self>) {
+    self.clear_skim(cx);
+    if !self.comparison.active() {
+      self.tape.stop_autoplay();
+      if let Ok(player) = &mut self.player {
+        player.pause();
+      }
+      self.music.pause();
+      self.refresh_player(cx);
+    }
+  }
+
+  fn note_frame(&self) -> Result<(usize, u64, Option<Edge>), &'static str> {
+    let unavailable = "Wait for the frame to load before adding a note.";
+    let (row, time, edge) = if self.comparison.active() {
+      let (row, time, edge) = self.comparison.note_frame().ok_or(unavailable)?;
+      (row, time, Some(edge))
+    } else {
+      if !self.snapshot.ready || self.snapshot.seeking || self.snapshot.error.is_some() {
+        return Err(unavailable);
+      }
+      let frame = self
+        .player
+        .as_ref()
+        .ok()
+        .and_then(Player::frame_bounds)
+        .ok_or(unavailable)?;
+      (self.current_row().ok_or(unavailable)?, frame.start, None)
+    };
+    let index = *self.visible.get(row).ok_or(unavailable)?;
+    Ok((index, time, edge))
+  }
+
+  fn capture_note(&self) -> Result<Record, &'static str> {
+    let (index, time, edge) = self.note_frame()?;
+    let clip = &self.library.clips[index];
+    let (row, timeline_ms) = self
+      .tape
+      .note_position(index, time)
+      .ok_or("Save the extended cut before annotating this frame.")?;
+    let mut anchor = Anchor::new(clip, time, self.note_scope());
+    if self.preview.is_some() {
+      anchor.shot = Some(row + 1);
+      anchor.timeline_ms = Some(if edge == Some(Edge::Incoming) {
+        self
+          .comparison_join()
+          .ok_or("Wait for the cut to load before adding a note.")?
+      } else {
+        timeline_ms
+      });
+      anchor.edge = edge;
+      anchor.draft = self.note_draft();
+    }
+    Ok(Record {
+      index,
+      note: Note::new(anchor),
+    })
+  }
+
+  fn compose_note(&mut self, prior: Option<usize>, window: &mut Window, cx: &mut Context<Self>) {
+    if !self.note_available() {
+      return;
+    }
+    self.pause_for_note(cx);
+    let record = match prior {
+      Some(index) => self.notes.records[index].clone(),
+      None => match self.capture_note() {
+        Ok(record) => record,
+        Err(error) => {
+          self.notes.error = Some(error.into());
+          cx.notify();
+          return;
+        }
+      },
+    };
+    self
+      .note_input
+      .update(cx, |input, cx| input.set_text(record.note.text.clone(), cx));
+    self.notes.editor = Some(Change { record, prior });
+    self.notes.error = None;
+    self.notes.feedback.clear();
+    cx.focus_view(&self.note_input, window);
+    cx.notify();
+  }
+
+  fn submit_note(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    if self.notes.saving() || self.note_input.read(cx).is_composing() {
+      return;
+    }
+    let Some(editor) = &self.notes.editor else {
+      return;
+    };
+    let text = self.note_input.read(cx).text().trim();
+    if text.is_empty() {
+      self.notes.error = Some("Write a note before saving.".into());
+      cx.focus_view(&self.note_input, window);
+      cx.notify();
+      return;
+    }
+    let mut record = editor.record.clone();
+    record.note.text = text.to_owned();
+    let change = Change {
+      record,
+      prior: editor.prior,
+    };
+    self.notes.publish(self.clips_dir.clone(), change);
+    self.focus_player(window, cx);
+    cx.notify();
+  }
+
+  fn cancel_note(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    if !self.notes.saving() {
+      self.notes.editor = None;
+      self.notes.error = None;
+      self.note_input.update(cx, |input, cx| input.clear(cx));
+      self.focus_player(window, cx);
+      cx.notify();
+    }
+  }
+
+  fn resolve_note(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+    if !self.note_available() {
+      return;
+    }
+    let mut record = self.notes.records[index].clone();
+    record.note.resolved = !record.note.resolved;
+    self.notes.publish(
+      self.clips_dir.clone(),
+      Change {
+        record,
+        prior: Some(index),
+      },
+    );
+    self.focus_player(window, cx);
+    cx.notify();
+  }
+
+  pub(super) fn poll_notes(&mut self, cx: &mut Context<Self>) {
+    if self.notes.feedback.expire() {
+      cx.notify();
+    }
+    let Some(job) = self.notes.pending.take_if(|job| job.is_finished()) else {
+      return;
+    };
+    match job
+      .join()
+      .unwrap_or_else(|_| Err("Saving the note stopped unexpectedly.".into()))
+    {
+      Err(error) => {
+        self.notes.error = Some(error);
+      }
+      Ok(Change { record, prior }) => {
+        let index = if let Some(index) = prior {
+          self.notes.records[index] = record;
+          index
+        } else {
+          self.notes.records.push(record);
+          self.notes.records.len() - 1
+        };
+        if self.notes.editor.take().is_some() {
+          self.note_input.update(cx, |input, cx| input.clear(cx));
+          self.notes.open = true;
+          if self.preview.is_none() {
+            self.panels.cinema = false;
+          }
+          self.notes.resolved = self.notes.records[index].note.resolved;
+          self.notes.selected = Some(index);
+          self.reveal_note(index);
+        } else {
+          self.notes.selected = None;
+        }
+      }
+    }
+    cx.notify();
+  }
+
+  fn toggle_notes(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    self.notes.open = !self.notes.open;
+    if self.notes.open && self.preview.is_none() {
+      self.panels.cinema = false;
+    }
+    self.focus_player(window, cx);
+    cx.notify();
+  }
+
+  fn reveal_note(&self, index: usize) {
+    let entries = self.note_positions(self.notes.resolved);
+    if let Some(row) = entries.iter().position(|p| p.record == index) {
+      self.note_scroll.scroll_to_item(row);
+    }
+  }
+
+  fn jump_note(&mut self, at: Position, window: &mut Window, cx: &mut Context<Self>) {
+    if !self.note_available() {
+      return;
+    }
+    if self.comparison.adjusted() {
+      self.notes.error =
+        Some("Save or reset the proposed cut before jumping to another frame.".into());
+      cx.notify();
+      return;
+    }
+    self.notes.error = None;
+    if self.preview.is_none() {
+      self.panels.cinema = false;
+    }
+    self.notes.selected = Some(at.record);
+    self.notes.open = true;
+    self.notes.resolved = self.notes.records[at.record].note.resolved;
+    self.focus_player(window, cx);
+    self.seek_row(at.row, at.source_ms, 0., cx);
+    self.reveal_note(at.record);
+  }
+
+  fn step_note(&mut self, forward: bool, window: &mut Window, cx: &mut Context<Self>) {
+    let entries = self.note_positions(self.notes.open && self.notes.resolved);
+    let position = self
+      .note_frame()
+      .ok()
+      .and_then(|(index, ms, _)| self.tape.note_position(index, ms))
+      .map_or_else(|| self.tape_position(), |(_, time)| time);
+    let current = entries
+      .iter()
+      .position(|at| Some(at.record) == self.notes.selected && at.tape_ms == position);
+    let next = if forward {
+      current.map_or_else(
+        || entries.partition_point(|at| at.tape_ms <= position),
+        |i| i + 1,
+      )
+    } else {
+      current
+        .unwrap_or_else(|| entries.partition_point(|at| at.tape_ms < position))
+        .checked_sub(1)
+        .unwrap_or(entries.len())
+    };
+    if let Some(&at) = entries.get(next) {
+      self.jump_note(at, window, cx);
+    }
+  }
+
+  fn copy_notes(&mut self, cx: &mut Context<Self>) {
+    if self.comparison.adjusted() {
+      self.notes.error = Some("Save or reset the proposed cut before copying notes.".into());
+      cx.notify();
+      return;
+    }
+    if !self.notes.saving()
+      && let Some(json) = self.notes.handoff(
+        self.note_scope(),
+        self.note_draft(),
+        &self.note_positions(false),
+      )
+    {
+      self.notes.feedback.copy(json, cx);
+    }
+  }
+
+  pub(super) fn note_key(
+    &mut self,
+    event: &gpui::KeyDownEvent,
+    window: &mut Window,
+    cx: &mut Context<Self>,
+  ) -> bool {
+    let key = &event.keystroke;
+    if self.notes.composing() {
+      if self.note_input.read(cx).is_composing() {
+        return true;
+      }
+      match key.key.as_str() {
+        "enter" if !event.is_held => self.submit_note(window, cx),
+        "escape" if !event.is_held => self.cancel_note(window, cx),
+        _ => return true,
+      }
+      cx.stop_propagation();
+      return true;
+    }
+    if self.search.read(cx).focus_handle(cx).is_focused(window)
+      || key.modifiers.platform
+      || key.modifiers.control
+      || key.modifiers.alt
+    {
+      return false;
+    }
+    if key.key == "n" && !event.is_held {
+      if key.modifiers.shift {
+        self.toggle_notes(window, cx);
+      } else {
+        self.compose_note(None, window, cx);
+      }
+    } else if !key.modifiers.shift && matches!(key.key.as_str(), "[" | "]") {
+      self.step_note(key.key == "]", window, cx);
+    } else {
+      return false;
+    }
+    cx.stop_propagation();
+    true
+  }
+}
