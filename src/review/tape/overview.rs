@@ -69,7 +69,7 @@ impl Review {
     } else {
       37.
     };
-    let handles = preview && self.visible.len() > 1;
+    let handles = preview && self.visible.len() > 1 && !self.comparing_versions();
     let track_height = film_height + if handles { order::HANDLE_HEIGHT } else { 0. };
     let fraction = |time: u64| viewport.fraction(time) as f32;
     let hover_ms = self.tape.hover_ms.filter(|ms| viewport.contains(*ms));
@@ -488,6 +488,7 @@ impl Review {
       .bg(rgb(0x16191d))
       .px(px(18.))
       .pb(px(8.))
+      .children(self.version_tracks(width, cx))
       .child(
         div()
           .h(px(28.))
@@ -535,7 +536,9 @@ impl Review {
               )
             },
           )
-          .children(self.add_music_button(cx))
+          .when(!self.comparing_versions(), |row| {
+            row.children(self.add_music_button(cx))
+          })
           .when(preview, |bar| bar.child(self.edit_controls(width, cx)))
           .when(preview, |bar| bar.child(self.waveform_button(cx)))
           .child(self.zoom_controls(position, cx)),
@@ -544,7 +547,9 @@ impl Review {
         panel.child(self.tape_navigator(position, cx))
       })
       .child(strip)
-      .children(self.music_controls(width, music_position, cx))
+      .when(!self.comparing_versions(), |row| {
+        row.children(self.music_controls(width, music_position, cx))
+      })
   }
 
   fn begin_tape_drag(

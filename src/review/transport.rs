@@ -24,7 +24,9 @@ impl Review {
     let key = &event.keystroke;
     let searching = self.search.read(cx).focus_handle(cx).is_focused(window);
     if key.key == "escape" {
-      if self.preview.is_some() {
+      if self.cancel_version_load(cx) {
+        cx.stop_propagation();
+      } else if self.preview.is_some() {
         self.end_pick_preview(cx);
         cx.stop_propagation();
       } else if searching {
@@ -53,6 +55,17 @@ impl Review {
       return;
     }
     if searching || key.modifiers.platform || key.modifiers.control {
+      return;
+    }
+    if key.key == "v" && key.modifiers.shift && !key.modifiers.alt && self.preview.is_none() {
+      if !event.is_held {
+        self.compare_versions(window, cx);
+      }
+      cx.stop_propagation();
+      return;
+    }
+    if !key.modifiers.alt && self.version_key(&key.key, key.modifiers.shift, event.is_held, cx) {
+      cx.stop_propagation();
       return;
     }
     if self.tape.moving_shot() {
@@ -406,7 +419,7 @@ impl Review {
       .flex()
       .flex_col()
       .bg(rgb(PANEL))
-      .child(
+      .child(self.version_header(cx).unwrap_or_else(|| {
         section_header(title)
           .when(skim.is_some(), |bar| {
             bar.bg(rgb(SELECTED)).text_color(rgb(ACCENT))
@@ -427,8 +440,8 @@ impl Review {
             timecode(format_time(source_ms))
               .text_color(rgb(ACCENT))
               .text_size(px(14.)),
-          ),
-      )
+          )
+      }))
       .child(video)
       .child(if let Some(frame) = skim {
         frame.caption(&self.library.clips[frame.index], &self.visible)

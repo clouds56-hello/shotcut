@@ -105,6 +105,8 @@ impl Review {
     let Some(saved) = self.preview.take() else {
       return;
     };
+    self.versions = None;
+    self.drafts.clear_copy();
     self.visible = saved.visible;
     self.selected = saved.cursor.map(|(index, _)| index);
     self.point_index = saved.marker;

@@ -1,0 +1,389 @@
+use super::*;
+use gpui::MouseDownEvent;
+use std::{cell::Cell, rc::Rc};
+
+const BLUE: u32 = 0x92caff;
+const GOLD: u32 = 0xffc660;
+
+impl Side {
+  fn color(self) -> u32 {
+    match self {
+      Self::A => BLUE,
+      Self::B => ACCENT,
+    }
+  }
+}
+
+impl Review {
+  pub(in crate::review) fn reference_picker(&self, cx: &Context<Self>) -> Option<Div> {
+    let index = self.drafts.reference_index()?;
+    let version = self.drafts.versions[index];
+    let preparing = self.drafts.preparing.is_some();
+    let step = |forward| {
+      let next = self.drafts.step_reference(forward);
+      let (id, label) = if forward {
+        ("newer-ref", "›")
+      } else {
+        ("older-ref", "‹")
+      };
+      button(id, label, false)
+        .h(px(22.))
+        .w(px(23.))
+        .px_0()
+        .text_size(px(16.))
+        .tooltip(hint("Choose a different reference for side A"))
+        .when_else(
+          next.is_some() && !self.drafts.busy(),
+          |item| {
+            item
+              .bg(rgb(BORDER))
+              .on_click(cx.listener(move |view, _, window, cx| {
+                if !view.drafts.busy()
+                  && let Some(index) = view.drafts.step_reference(forward)
+                {
+                  view.drafts.reference = Some(index);
+                  view.drafts.error = None;
+                  view.focus_player(window, cx);
+                  cx.notify();
+                }
+              }))
+          },
+          |item| item.opacity(0.4).cursor_default(),
+        )
+    };
+    Some(
+      div()
+        .flex_none()
+        .flex()
+        .items_center()
+        .gap_1()
+        .h(px(31.))
+        .px_2()
+        .pb(px(4.))
+        .bg(rgb(PANEL))
+        .child(div().flex_1().text_color(rgb(MUTED)).child("Compare with"))
+        .child(step(false))
+        .child(
+          timecode(format!("v{version}"))
+            .min_w(px(38.))
+            .text_center()
+            .text_color(rgb(BLUE)),
+        )
+        .child(step(true))
+        .child(
+          button(
+            "compare-versions",
+            if preparing { "Cancel" } else { "A/B" },
+            false,
+          )
+          .h(px(23.))
+          .w(px(82.))
+          .ml_1()
+          .text_color(rgb(BLUE))
+          .tooltip(hint(if preparing {
+            "Cancel comparison    Esc"
+          } else {
+            "Compare this reference (A) with the selected edit (B)    Shift-V"
+          }))
+          .when_else(
+            preparing || self.can_open_edit(),
+            |item| {
+              item.on_click(cx.listener(|view, _, window, cx| {
+                if !view.cancel_version_load(cx) {
+                  view.compare_versions(window, cx);
+                }
+              }))
+            },
+            |item| item.opacity(0.45).cursor_default(),
+          ),
+        ),
+    )
+  }
+
+  pub(in crate::review) fn version_header(&self, cx: &Context<Self>) -> Option<Div> {
+    let session = self.versions.as_ref()?;
+    let active = session.active;
+    let position = self.tape_position();
+    let target = session.target(position);
+    let other = active.other().label();
+    let can_switch = target.is_ok() && !self.tape.dragging();
+    let message = match target {
+      Err(Miss::Missing) => Some(format!("Shot absent in {other}")),
+      Err(Miss::Trimmed) => Some(format!("Trimmed out of {other}")),
+      Ok(time) if session.mode == Mode::Time && time < position => {
+        Some(format!("{other} ends earlier"))
+      }
+      _ => None,
+    };
+    let side_button = |side: Side| {
+      let label = side.label();
+      let selected = active == side;
+      let tip = if !selected && target.is_err() {
+        format!("No matching frame. Choose Time or play {label} from the start with Shift-{label}")
+      } else {
+        format!("Switch to {label}    {label}     Play from beginning    Shift-{label}")
+      };
+      button(
+        ("select-version", side as usize),
+        format!("{label}   v{}", session.version(side).number),
+        selected,
+      )
+      .h(px(24.))
+      .min_w(px(60.))
+      .text_color(rgb(side.color()))
+      .tooltip(hint(tip))
+      .when(selected, |item| {
+        item.border_1().border_color(rgb(side.color()))
+      })
+      .when_else(
+        selected || can_switch,
+        |item| {
+          item.on_click(cx.listener(move |view, _, _, cx| view.switch_version(side, false, cx)))
+        },
+        |item| item.cursor_default().opacity(0.45),
+      )
+    };
+    let mode_button = |mode: Mode| {
+      let (id, name, tip) = match mode {
+        Mode::Source => (
+          "sync-source",
+          "Source",
+          "Match the same shot and source frame    S",
+        ),
+        Mode::Time => (
+          "sync-time",
+          "Time",
+          "Match elapsed time from the start of each edit    S",
+        ),
+      };
+      let selected = session.mode == mode;
+      button(id, name, selected)
+        .h(px(24.))
+        .tooltip(hint(tip))
+        .when(selected, |item| item.text_color(rgb(ACCENT)))
+        .on_click(cx.listener(move |view, _, _, cx| view.set_version_mode(mode, cx)))
+    };
+    let version = session.version(active);
+    let clip = self.current()?;
+    let warning = message.is_some();
+    let status = message.unwrap_or_else(|| {
+      let a = session.version(Side::A).timeline.duration();
+      let b = session.version(Side::B).timeline.duration();
+      let delta = a.abs_diff(b) as f64 / 1000.;
+      let duration = match a.cmp(&b) {
+        std::cmp::Ordering::Equal => "Equal duration".to_owned(),
+        std::cmp::Ordering::Greater => format!("B is {delta:.3} s shorter"),
+        std::cmp::Ordering::Less => format!("B is {delta:.3} s longer"),
+      };
+      format!(
+        "{}    {}       {duration}",
+        clip.source_file,
+        format_time(self.review_position(clip))
+      )
+    });
+    Some(
+      section_header("A/B")
+        .gap_2()
+        .child(side_button(Side::A))
+        .child(side_button(Side::B))
+        .child(div().ml_2().text_color(rgb(MUTED)).child("Match"))
+        .child(mode_button(Mode::Source))
+        .child(mode_button(Mode::Time))
+        .child(
+          div()
+            .flex_1()
+            .min_w(px(0.))
+            .truncate()
+            .text_color(rgb(if warning { GOLD } else { MUTED }))
+            .child(status),
+        )
+        .child(
+          button(
+            "edit-current-version",
+            format!("Edit v{}    E", version.number),
+            false,
+          )
+          .flex_none()
+          .h(px(24.))
+          .tooltip(hint(
+            "Keep this version open for editing at the current frame    E",
+          ))
+          .on_click(cx.listener(|view, _, _, cx| view.edit_active_version(cx))),
+        )
+        .child(self.back_to_review_button(cx)),
+    )
+  }
+
+  pub(in crate::review) fn version_tracks(&self, width: Pixels, cx: &Context<Self>) -> Option<Div> {
+    let session = self.versions.as_ref()?;
+    let duration = session
+      .versions
+      .iter()
+      .map(|v| v.timeline.duration())
+      .max()?
+      .max(1);
+    let position = self.tape_position();
+    let show_mix = width >= px(1010.);
+    let lane_width = (f32::from(width) - 36. - 201. - if show_mix { 224. } else { 0. }).max(1.);
+    let x = |ms| (lane_width * (ms as f64 / duration as f64) as f32).round();
+    let lane = |side: Side| {
+      let version = session.version(side);
+      let timeline = &version.timeline;
+      let active = side == session.active;
+      let time = if active {
+        Some(position)
+      } else {
+        session.target(position).ok()
+      };
+      let row = time.and_then(|ms| timeline.locate(ms)).map(|(row, _)| row);
+      let cells = timeline.spans().iter().enumerate().filter_map(|(i, span)| {
+        let left = x(span.tape.start);
+        let width = x(span.tape.end) - left;
+        if width < 1. {
+          return None;
+        }
+        let selected = row == Some(i);
+        let color = match (side, selected) {
+          (Side::A, true) => 0x345b81,
+          (Side::B, true) => 0x25615d,
+          (Side::A, false) => 0x263848,
+          (Side::B, false) => 0x203939,
+        };
+        Some(
+          div()
+            .absolute()
+            .left(px(left))
+            .w(px((width - 1.).max(1.)))
+            .h_full()
+            .bg(rgb(color))
+            .text_color(rgb(if selected { TEXT } else { MUTED }))
+            .flex()
+            .items_center()
+            .overflow_hidden()
+            .when(width > 23., |cell| {
+              let label = if width >= 87. {
+                format!(
+                  "{:02}   {}",
+                  i + 1,
+                  self.library.clips[span.index].source_file
+                )
+              } else {
+                format!("{:02}", i + 1)
+              };
+              cell.child(div().px_1().text_size(px(10.)).truncate().child(label))
+            }),
+        )
+      });
+      let geometry = Rc::new(Cell::new(None::<Bounds<Pixels>>));
+      let down = geometry.clone();
+      let total = timeline.duration();
+      let track = div()
+        .relative()
+        .flex_none()
+        .w(px(lane_width))
+        .h(px(20.))
+        .bg(rgb(0x0d1013))
+        .child(
+          div()
+            .relative()
+            .cursor_pointer()
+            .h_full()
+            .w(px(x(total).max(1.)))
+            .child(
+              canvas(
+                move |bounds, _, _| geometry.set(Some(bounds)),
+                |_, (), _, _| {},
+              )
+              .absolute()
+              .size_full(),
+            )
+            .children(cells)
+            .when_some(time, |lane, ms| {
+              lane.child(
+                div()
+                  .absolute()
+                  .left(px(x(ms) - 1.))
+                  .w(px(2.))
+                  .h_full()
+                  .bg(rgb(if active { PLAYHEAD } else { side.color() })),
+              )
+            })
+            .on_mouse_down(
+              MouseButton::Left,
+              cx.listener(move |view, event: &MouseDownEvent, window, cx| {
+                if let Some(bounds) = down.get() {
+                  let frac = ((event.position.x - bounds.left()) / bounds.size.width.max(px(1.)))
+                    .clamp(0., 1.);
+                  view.focus_player(window, cx);
+                  view.show_version(
+                    side,
+                    (total as f64 * f64::from(frac)).round() as u64,
+                    0.,
+                    cx,
+                  );
+                }
+              }),
+            ),
+        );
+      div()
+        .flex()
+        .items_center()
+        .h(px(22.))
+        .gap(px(6.))
+        .child(
+          button(
+            ("play-version", side as usize),
+            format!("▶  {}", side.label()),
+            active,
+          )
+          .flex_none()
+          .w(px(43.))
+          .h(px(20.))
+          .px_0()
+          .text_size(px(11.))
+          .text_color(rgb(side.color()))
+          .tooltip(hint(format!(
+            "Play {} from the beginning    Shift-{}",
+            side.label(),
+            side.label()
+          )))
+          .on_click(cx.listener(move |view, _, _, cx| view.switch_version(side, true, cx))),
+        )
+        .child(
+          timecode(time.map_or_else(|| "—".to_owned(), format_time))
+            .text_size(px(11.))
+            .w(px(61.))
+            .text_color(rgb(side.color())),
+        )
+        .child(
+          timecode(format!("/ {}", format_time(total)))
+            .text_size(px(11.))
+            .w(px(79.))
+            .text_color(rgb(MUTED)),
+        )
+        .child(track)
+        .when(show_mix, |lane| {
+          lane.child(
+            div()
+              .flex_1()
+              .truncate()
+              .text_size(px(11.))
+              .text_color(rgb(if active { 0xd4baff } else { MUTED }))
+              .child(version.mix.clone()),
+          )
+        })
+    };
+    Some(
+      div()
+        .flex()
+        .flex_none()
+        .flex_col()
+        .pt(px(5.))
+        .pb(px(4.))
+        .border_b_1()
+        .border_color(rgb(BORDER))
+        .child(lane(Side::A))
+        .child(lane(Side::B)),
+    )
+  }
+}

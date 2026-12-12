@@ -17,7 +17,7 @@ pub(super) struct Hits {
 }
 
 impl Hits {
-  pub fn new(times: Vec<u64>) -> Self {
+  pub fn new(times: impl Into<Arc<[u64]>>) -> Self {
     Self {
       times: times.into(),
       undo: None,

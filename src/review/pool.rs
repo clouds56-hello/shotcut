@@ -277,6 +277,7 @@ impl Review {
       )
       .child(rows)
       .children(self.edit_picker(cx))
+      .children(self.reference_picker(cx))
       .child(self.pick_summary(cx))
       .when(!self.library.errors.is_empty(), |pool| {
         pool.child(

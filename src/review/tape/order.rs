@@ -89,6 +89,7 @@ impl SourceTape {
 impl Review {
   fn can_change_shots(&self) -> bool {
     self.preview.is_some()
+      && !self.comparing_versions()
       && !self.visible.is_empty()
       && !self.loading
       && !self.drafts.busy()

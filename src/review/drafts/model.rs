@@ -98,7 +98,7 @@ impl Edit {
     Ok(edit)
   }
 
-  fn validate(&self) -> Result<(), String> {
+  pub(super) fn validate(&self) -> Result<(), String> {
     if self.schema_version != 1 || self.shots.is_empty() || self.parent_version == Some(0) {
       return Err("Unsupported or empty edit.".into());
     }

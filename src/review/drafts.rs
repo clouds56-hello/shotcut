@@ -1,5 +1,7 @@
 mod model;
 mod store;
+mod versions;
+pub(super) use versions::Session as VersionSession;
 mod view;
 
 use super::*;
@@ -22,9 +24,11 @@ enum Completed {
 pub(super) struct Drafts {
   versions: Vec<u64>,
   selected: usize,
+  reference: Option<usize>,
+  preparing: Option<versions::Request>,
   pending: Option<JoinHandle<Result<Completed, String>>>,
   feedback: reference::CopyFeedback,
-  error: Option<String>,
+  pub(super) error: Option<String>,
 }
 
 impl Drafts {
@@ -43,7 +47,7 @@ impl Drafts {
   }
 
   pub(super) fn busy(&self) -> bool {
-    self.pending.is_some()
+    self.pending.is_some() || self.preparing.is_some()
   }
 
   pub(super) fn clear_copy(&mut self) {
@@ -105,7 +109,7 @@ impl Review {
   }
 
   pub(super) fn save_version(&mut self, leave: bool, window: &mut Window, cx: &mut Context<Self>) {
-    if !self.can_save_edit() {
+    if self.comparing_versions() || !self.can_save_edit() {
       return;
     }
     self.focus_player(window, cx);

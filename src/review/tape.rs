@@ -112,6 +112,20 @@ impl SourceTape {
     self.enabled && self.map.has_markers()
   }
 
+  pub(super) fn for_edit(
+    clips: &[Clip],
+    visible: &[usize],
+    trims: &std::collections::HashMap<usize, std::ops::Range<u64>>,
+  ) -> Self {
+    let map = TapeMap::trimmed(clips, visible, trims);
+    Self {
+      enabled: true,
+      viewport: Viewport::fit(map.duration_ms()),
+      map,
+      ..Self::default()
+    }
+  }
+
   pub(super) fn rebuild(&mut self, clips: &[Clip], visible: &[usize]) {
     self.set_map(TapeMap::new(clips, visible));
   }

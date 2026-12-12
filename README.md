@@ -50,6 +50,10 @@ Waveforms are read locally on demand, starting with the current clip. A bounded 
 | Shift-H | In Compare, align the nearest hit with the cut or undo that alignment |
 | P | Play all picks or return to review |
 | Shift-P | Open the selected saved edit or play the active sequence from the beginning |
+| Shift-V | Compare two saved edits from the Media Pool |
+| A / B / Tab | In version comparison, switch to A, switch to B or alternate between versions |
+| Shift-A / Shift-B | In version comparison, play A or B from the start |
+| S / E | In version comparison, switch matching mode or edit the current version |
 | Command-S | Save a new version of the preview, including the proposed cut |
 | Shift-Command-C | Copy the whole preview with source, timeline and music timing |
 | C | Play or replay the nearest cut in the picks preview |
@@ -138,6 +142,17 @@ The viewer keeps each version in its own numbered JSON file under `.clip-review/
 Version files are local and can include the full path to the music file, its start offset, volume, enabled state and Solo setting. Keep them private. If the file moves, choose a replacement to retain the mix or remove the reference before saving again. Master mute belongs to the viewer. Returning from a reopened version restores the previous review track.
 
 Use **Copy edit** to send a sequence to the editing agent. The clipboard JSON includes the current proposal even before saving. It gives the base version, total duration and ordered shots, each with its segment ID, source filename, source bounds and matching timeline bounds in milliseconds. Ends are exclusive. The music cue includes only the filename, signed start offset, volume percentage, enabled state and Solo setting. Folder paths, notes, flags, ratings and playback position stay in the viewer. Copying leaves every version unchanged.
+
+### Compare two saved versions
+
+With two or more saved edits, choose the current edit (B) in **Saved edits** and a reference (A) in **Compare with**. Choose **A/B** or press Shift-V. Both versions and their soundtracks load before the viewer leaves review. Escape cancels loading. The comparison opens paused at the beginning of B.
+
+The two rows share one time scale. Each shows the playhead position and total duration. Click a shot in either row to pause there. The larger filmstrip, source audio and music waveforms follow the active version. Each version retains its own music offset, level and Solo setting. Master mute applies to both.
+
+- **Source** follows the same shot and source time through a reorder or trim. A missing shot or trimmed frame disables the corresponding switch. Click the other row directly or choose **Time**.
+- **Time** compares the same elapsed time from the beginning of each edit. Switching beyond the shorter edit pauses at its end.
+- Press S to switch matching modes. A, B and Tab switch versions while paused or playing. Shift-A and Shift-B play a version from the beginning, even when there is no matching frame.
+- Comparison is read-only. Use **Copy edit** to share the active sequence. Choose **Edit** or press E to continue editing that version at the current position. Escape returns to the original review.
 
 ### Review a sequence
 

@@ -23,8 +23,11 @@ impl Review {
       .flex()
       .gap_1()
       .items_center()
-      .children(self.order_controls(cx))
-      .children(self.remove_shot_button(width, cx))
+      .when(!self.comparing_versions(), |bar| {
+        bar
+          .children(self.order_controls(cx))
+          .children(self.remove_shot_button(width, cx))
+      })
       .child(
         button("play-edit", "Play all", false)
           .h(px(21.))
@@ -40,27 +43,29 @@ impl Review {
             |item| item.opacity(0.4).cursor_default(),
           ),
       )
-      .child(
-        button(
-          "save-edit",
-          if self.drafts.busy() {
-            "Saving…"
-          } else {
-            "Save version"
-          },
-          save,
+      .when(!self.comparing_versions(), |bar| {
+        bar.child(
+          button(
+            "save-edit",
+            if self.drafts.busy() {
+              "Saving…"
+            } else {
+              "Save version"
+            },
+            save,
+          )
+          .h(px(21.))
+          .px(px(6.))
+          .tooltip(hint(
+            "Save the sequence, proposed cut and music as a new local version    ⌘S",
+          ))
+          .when_else(
+            save,
+            |item| item.on_click(cx.listener(|view, _, window, cx| view.save_edit(window, cx))),
+            |item| item.opacity(0.45).cursor_default(),
+          ),
         )
-        .h(px(21.))
-        .px(px(6.))
-        .tooltip(hint(
-          "Save the sequence, proposed cut and music as a new local version    ⌘S",
-        ))
-        .when_else(
-          save,
-          |item| item.on_click(cx.listener(|view, _, window, cx| view.save_edit(window, cx))),
-          |item| item.opacity(0.45).cursor_default(),
-        ),
-      )
+      })
       .child(
         button(
           "copy-edit",

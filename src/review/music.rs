@@ -1,10 +1,12 @@
 mod attacks;
 mod hits;
+mod prepare;
 mod timing;
 mod view;
 
 use super::*;
 use crate::media::MusicPlayer;
+pub(super) use prepare::PreparedPair;
 use std::sync::{
   Arc,
   atomic::{AtomicBool, Ordering},
@@ -267,53 +269,16 @@ impl Review {
     let cancelled = token.clone();
     self.music.error = None;
     let file = path.clone();
-    let read = cx.background_spawn(async move {
-      let mut builder = None;
-      let mut detector = attacks::Detector::default();
-      let duration = media::read_music(&file, |duration, samples| {
-        if cancelled.load(Ordering::Relaxed) {
-          return false;
-        }
-        detector.push(&samples);
-        builder
-          .get_or_insert_with(|| Builder::new(0..duration))
-          .push(samples);
-        true
-      })?;
-      let peaks = builder
-        .ok_or("The music file has no audio samples.")?
-        .finish();
-      Ok::<_, String>((
-        duration,
-        Arc::new(peaks),
-        hits::Hits::new(detector.finish()),
-      ))
-    });
+    let read = cx.background_spawn(async move { prepare::Analysis::read(&file, &cancelled) });
     cx.spawn(async move |view, cx| {
       let decoded = read.await;
       let _ = view.update(cx, |view, cx| {
         if !view.music.finish_request(&token) {
           return;
         }
-        let track = decoded.and_then(|(duration, peaks, hits)| {
-          let player = MusicPlayer::open(&path)?;
-          let duration_ms = duration.min(player.duration_ms());
+        let track = decoded.and_then(|analysis| {
           let (start_ms, mix) = view.music.controls();
-          Ok(Track {
-            path,
-            player,
-            placement: Placement {
-              start_ms,
-              duration_ms,
-            },
-            peaks,
-            hits,
-            running: false,
-            needs_prime: true,
-            gate: Default::default(),
-            volume: 0,
-            mix,
-          })
+          analysis.open(MusicSettings::snapshot(path, start_ms, mix))
         });
         match track {
           Ok(track) => {
@@ -393,6 +358,13 @@ impl Review {
       let (muted, volume) = track.mix.levels(enabled, self.muted);
       if track.update(target, volume) {
         mute_source = muted;
+      } else if self.comparing_versions() {
+        // Never let a failed soundtrack leave the reviewer auditioning a
+        // different mix under a saved version's name.
+        self.return_to_review(cx);
+        self.drafts.error =
+          Some("Music stopped during A/B playback. Check the track and try again.".into());
+        return;
       } else {
         self.music.error = Some("Music stopped. Press M to try again.".into());
         cx.notify();

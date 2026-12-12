@@ -228,7 +228,7 @@ impl Review {
     window: &mut Window,
     cx: &mut Context<Self>,
   ) {
-    if self.preview.is_none() || self.tape.dragging() {
+    if self.preview.is_none() || self.comparing_versions() || self.tape.dragging() {
       return;
     }
     if self.comparison.active() {
