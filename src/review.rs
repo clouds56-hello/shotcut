@@ -6,7 +6,7 @@ mod workspace;
 use crate::{
   library::{self, Clip, Library, TimePoint, format_time},
   media,
-  player::{Player, Snapshot},
+  player::{Audition, Player, Snapshot},
   search::{SearchChanged, SearchInput},
   thumbnails::Thumbnails,
 };
@@ -28,13 +28,17 @@ const ACCENT: u32 = 0x73d6ce;
 const SELECTED: u32 = 0x233f41;
 const PLAYHEAD: u32 = 0xff725e;
 
-actions!(clip_review, [FocusSearch, ReloadClips, TogglePlayback]);
+actions!(
+  clip_review,
+  [FocusSearch, ReloadClips, TogglePlayback, LoopRange]
+);
 
 pub fn install_key_bindings(cx: &mut App) {
   cx.bind_keys([
     KeyBinding::new("cmd-f", FocusSearch, Some("ClipReview")),
     KeyBinding::new("cmd-r", ReloadClips, Some("ClipReview")),
     KeyBinding::new("space", TogglePlayback, Some("ClipReview && !ClipSearch")),
+    KeyBinding::new("cmd-l", LoopRange, Some("ClipReview && !ClipSearch")),
   ]);
 }
 
@@ -127,6 +131,7 @@ impl Review {
       surface.reserve_action::<FocusSearch>();
       surface.reserve_action::<ReloadClips>();
       surface.reserve_action::<TogglePlayback>();
+      surface.reserve_action::<LoopRange>();
     });
     let poll_player = cx.spawn(async move |view, cx| {
       let mut interval_ms = 16;
@@ -517,7 +522,11 @@ impl Review {
     self.focus.focus(window, cx);
     self.scrub = Some(Scrub {
       source_ms,
-      resume_rate: self.snapshot.rate,
+      resume_rate: if self.snapshot.audition.is_some() {
+        0.
+      } else {
+        self.snapshot.rate
+      },
     });
     self.point_index = None;
     self.status = None;

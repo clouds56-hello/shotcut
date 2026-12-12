@@ -30,6 +30,7 @@ The source viewer displays the original file timestamp. The ruler below it measu
 | X | Set both marks from the selected marker's time range |
 | I / O | Mark the start or include the current frame as the last frame |
 | / | Play the marked range once |
+| Command-L | Start or stop looping the marked range |
 | Option-X | Clear both marks |
 | Home | Return to the clip start |
 | F | Toggle cinema view |
@@ -39,6 +40,8 @@ The source viewer displays the original file timestamp. The ruler below it measu
 To request a shorter cut, mark a range on the filmstrip and use **Play range** to audition it. **Copy range** includes the original source timestamps. Manual marks include the entire first and last frames within the clip. A single mark uses the opposite clip boundary. If the marks cross, the newest mark takes precedence. The range is temporary and clears when switching clips or reloading the media.
 
 Markers with an end time have a horizontal line on the ruler. Choose **Mark range** in the inspector to use the marker's exact timestamps, even when they fall between frames. Clicking the marker itself only moves the playhead and preserves any existing marks.
+
+Choose **Loop** to repeat the marked action. Space pauses the loop and returns to normal clip playback on the next press. Dragging the playhead, changing the marks, or switching clips also ends the loop.
 
 The player uses macOS AVFoundation and AVKit to read the original video. It supports formats macOS can decode and applies the clip's optional rotation and crop during playback.
 

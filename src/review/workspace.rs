@@ -372,6 +372,11 @@ impl Render for Review {
       .on_action(
         cx.listener(|view, _: &TogglePlayback, window, cx| view.toggle_playback(window, cx)),
       )
+      .on_action(
+        cx.listener(|view, _: &LoopRange, window, cx| {
+          view.preview_range(Audition::Loop, window, cx)
+        }),
+      )
       .on_key_down(cx.listener(Self::review_key))
       .size_full()
       .flex()

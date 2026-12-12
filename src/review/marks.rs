@@ -103,13 +103,22 @@ impl Review {
     cx.notify();
   }
 
-  pub(super) fn preview_range(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+  pub(super) fn preview_range(
+    &mut self,
+    mode: Audition,
+    window: &mut Window,
+    cx: &mut Context<Self>,
+  ) {
     if self.snapshot.ready
       && self.scrub.is_none()
       && let Some(range) = self.selection()
       && let Ok(player) = &mut self.player
     {
-      player.play_range(range);
+      if mode == Audition::Loop && self.snapshot.audition == Some(Audition::Loop) {
+        player.pause();
+      } else {
+        player.play_range(range, mode);
+      }
       self.focus_player(window, cx);
       self.refresh_player(cx);
     }

@@ -23,9 +23,21 @@ pub struct Snapshot {
   pub source_ms: u64,
   pub playing: bool,
   pub seeking: bool,
+  pub audition: Option<Audition>,
   pub rate: f32,
   pub ready: bool,
   pub error: Option<String>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Audition {
+  Once,
+  Loop,
+}
+
+struct Preview {
+  range: Range<u64>,
+  mode: Audition,
 }
 
 pub struct Player {
@@ -91,7 +103,7 @@ impl Player {
       time_mappings: asset.time_mappings,
       start_ms: asset.start_ms,
       end_ms: asset.end_ms,
-      previewing: false,
+      preview: None,
       seek: None,
       scan: None,
       at_end: false,
@@ -126,7 +138,7 @@ impl Player {
     self.shuttle(1.);
   }
 
-  pub fn play_range(&mut self, range: Range<u64>) {
+  pub fn play_range(&mut self, range: Range<u64>, mode: Audition) {
     let Some(clip) = &mut self.clip else { return };
     if range.start < clip.start_ms || range.end > clip.end_ms || range.is_empty() {
       return;
@@ -134,11 +146,15 @@ impl Player {
     clip.request_seek(range.start, 1.);
     // AVFoundation enforces the stop even between UI updates.
     unsafe { clip.item.setForwardPlaybackEndTime(media_time(range.end)) };
-    clip.previewing = true;
+    clip.preview = Some(Preview { range, mode });
   }
 
   pub fn cancel_preview(&mut self) {
-    if self.clip.as_ref().is_some_and(|clip| clip.previewing) {
+    if self
+      .clip
+      .as_ref()
+      .is_some_and(|clip| clip.preview.is_some())
+    {
       self.pause();
     }
   }
@@ -213,6 +229,7 @@ impl Player {
     let rate = if error.is_some() {
       0.
     } else {
+      clip.finish_preview();
       clip.advance_scan();
       clip.rate()
     };
@@ -222,6 +239,7 @@ impl Player {
       source_ms: clip.source_ms(),
       playing: rate != 0.,
       seeking: error.is_none() && clip.seek.is_some(),
+      audition: clip.preview.as_ref().map(|preview| preview.mode),
       rate,
       ready: error.is_none() && clip.attached,
       error,
@@ -242,7 +260,7 @@ struct Playback {
   time_mappings: Vec<CMTimeMapping>,
   start_ms: u64,
   end_ms: u64,
-  previewing: bool,
+  preview: Option<Preview>,
   seek: Option<PendingSeek>,
   scan: Option<Scan>,
   at_end: bool,
@@ -268,9 +286,19 @@ struct InFlightSeek {
 }
 
 impl Playback {
+  fn finish_preview(&mut self) {
+    let Some(preview) = &self.preview else { return };
+    if self.seek.is_some() || self.rate() != 0. || self.source_ms() < preview.range.end {
+      return;
+    }
+    match preview.mode {
+      Audition::Loop => self.request_seek(preview.range.start, 1.),
+      Audition::Once => self.clear_preview(),
+    }
+  }
+
   fn clear_preview(&mut self) {
-    if self.previewing {
-      self.previewing = false;
+    if self.preview.take().is_some() {
       // Restore the clip boundary before ordinary playback or seeking.
       unsafe { self.item.setForwardPlaybackEndTime(media_time(self.end_ms)) };
     }

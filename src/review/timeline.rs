@@ -260,8 +260,24 @@ impl Review {
           .when(selection.is_some(), |bar| {
             bar
               .child(
-                button("preview-range", "Play range", false)
-                  .on_click(cx.listener(|view, _, window, cx| view.preview_range(window, cx))),
+                button(
+                  "preview-range",
+                  "Play range",
+                  self.snapshot.audition == Some(Audition::Once),
+                )
+                .on_click(
+                  cx.listener(|view, _, window, cx| view.preview_range(Audition::Once, window, cx)),
+                ),
+              )
+              .child(
+                button(
+                  "loop-range",
+                  "Loop",
+                  self.snapshot.audition == Some(Audition::Loop),
+                )
+                .on_click(
+                  cx.listener(|view, _, window, cx| view.preview_range(Audition::Loop, window, cx)),
+                ),
               )
               .child(
                 button("clear-range", "Clear", false)

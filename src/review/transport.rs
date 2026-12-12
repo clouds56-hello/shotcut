@@ -63,7 +63,7 @@ impl Review {
             self.use_marker_range(index, window, cx);
           }
         }
-        "/" if !event.is_held => self.preview_range(window, cx),
+        "/" if !event.is_held => self.preview_range(Audition::Once, window, cx),
         _ => return,
       }
     }
