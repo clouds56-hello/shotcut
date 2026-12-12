@@ -129,13 +129,18 @@ impl Review {
       surface.reserve_action::<TogglePlayback>();
     });
     let poll_player = cx.spawn(async move |view, cx| {
+      let mut interval_ms = 16;
       loop {
         cx.background_executor()
-          .timer(Duration::from_millis(80))
+          .timer(Duration::from_millis(interval_ms))
           .await;
-        if view.update(cx, |view, cx| view.refresh_player(cx)).is_err() {
+        let Ok(active) = view.update(cx, |view, cx| {
+          view.refresh_player(cx);
+          view.snapshot.playing || view.snapshot.seeking || view.scrub.is_some()
+        }) else {
           break;
-        }
+        };
+        interval_ms = if active { 16 } else { 80 };
       }
     });
     let mut view = Self {

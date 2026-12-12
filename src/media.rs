@@ -15,7 +15,8 @@ use objc2_core_graphics::{
   CGBitmapContextCreate, CGColorSpace, CGContext, CGImage, CGImageAlphaInfo, CGImageByteOrderInfo,
 };
 use objc2_core_media::{
-  CMPersistentTrackID, CMTime, CMTimeFlags, CMTimeRange, CMTimeRoundingMethod, kCMTimeZero,
+  CMPersistentTrackID, CMTime, CMTimeFlags, CMTimeMapping, CMTimeRange, CMTimeRoundingMethod,
+  kCMTimeZero,
 };
 use objc2_foundation::{NSArray, NSDictionary, NSNumber, NSString, NSURL};
 use std::{ffi::CString, fs, os::unix::ffi::OsStrExt, path::Path, ptr::NonNull};
@@ -24,6 +25,7 @@ pub struct PreparedMedia {
   pub start_ms: u64,
   pub end_ms: u64,
   pub aspect_ratio: f32,
+  pub time_mappings: Vec<CMTimeMapping>,
   asset: Retained<AVURLAsset>,
   composition: Option<VideoComposition>,
 }
@@ -236,10 +238,19 @@ fn inspect_asset(source: &CString, clip: &Clip) -> Result<PreparedMedia, String>
       transform,
       render_size,
     });
+    // The cursor reads media sample timestamps. Keep the track edits that
+    // translate them to the asset timeline used by playback and clip files.
+    let segments = track.segments();
+    let time_mappings = (0..segments.count())
+      .map(|index| segments.objectAtIndex(index))
+      .filter(|segment| !segment.isEmpty())
+      .map(|segment| segment.timeMapping())
+      .collect();
     Ok(PreparedMedia {
       start_ms,
       end_ms,
       aspect_ratio: (render_size.width / render_size.height) as f32,
+      time_mappings,
       asset,
       composition,
     })

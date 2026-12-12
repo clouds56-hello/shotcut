@@ -1,3 +1,5 @@
+mod frames;
+
 use crate::media::PreparedMedia;
 use block2::RcBlock;
 use gpui::{App, NativeView, Window, rgb};
@@ -6,8 +8,9 @@ use objc2_av_foundation::{
   AVAssetTrack, AVPlayer, AVPlayerActionAtItemEnd, AVPlayerItem, AVPlayerItemStatus, AVPlayerStatus,
 };
 use objc2_av_kit::{AVPlayerView, AVPlayerViewControlsStyle};
-use objc2_core_media::{CMTime, CMTimeRoundingMethod};
+use objc2_core_media::{CMTime, CMTimeMapping};
 use std::{
+  ops::Range,
   ptr::NonNull,
   sync::mpsc::{self, Receiver, TryRecvError},
   time::Instant,
@@ -19,6 +22,7 @@ pub struct Snapshot {
   pub end_ms: u64,
   pub source_ms: u64,
   pub playing: bool,
+  pub seeking: bool,
   pub rate: f32,
   pub ready: bool,
   pub error: Option<String>,
@@ -84,6 +88,7 @@ impl Player {
       item,
       player,
       track,
+      time_mappings: asset.time_mappings,
       start_ms: asset.start_ms,
       end_ms: asset.end_ms,
       previewing: false,
@@ -121,7 +126,7 @@ impl Player {
     self.shuttle(1.);
   }
 
-  pub fn play_range(&mut self, range: std::ops::Range<u64>) {
+  pub fn play_range(&mut self, range: Range<u64>) {
     let Some(clip) = &mut self.clip else { return };
     if range.start < clip.start_ms || range.end > clip.end_ms || range.is_empty() {
       return;
@@ -138,19 +143,8 @@ impl Player {
     }
   }
 
-  pub fn frame_bounds(&self) -> Option<std::ops::Range<u64>> {
-    let clip = self.clip.as_ref()?;
-    let current = clip.source_ms();
-    if current == clip.end_ms {
-      let start = clip
-        .adjacent_frame(current, -1)
-        .clamp(clip.start_ms, clip.end_ms - 1);
-      return Some(start..clip.end_ms);
-    }
-    let next = clip
-      .adjacent_frame(current, 1)
-      .clamp(current + 1, clip.end_ms);
-    Some(current..next)
+  pub fn frame_bounds(&self) -> Option<Range<u64>> {
+    Some(self.clip.as_ref()?.frame_bounds(false))
   }
 
   pub fn shuttle(&mut self, rate: f32) {
@@ -192,7 +186,12 @@ impl Player {
     if let Some(clip) = &mut self.clip
       && direction != 0
     {
-      let target = clip.adjacent_frame(clip.source_ms(), direction.signum());
+      let frame = clip.frame_bounds(direction < 0);
+      let target = if direction < 0 {
+        frame.start
+      } else {
+        frame.end
+      };
       clip.request_seek(target, 0.);
     }
   }
@@ -222,6 +221,7 @@ impl Player {
       end_ms: clip.end_ms,
       source_ms: clip.source_ms(),
       playing: rate != 0.,
+      seeking: error.is_none() && clip.seek.is_some(),
       rate,
       ready: error.is_none() && clip.attached,
       error,
@@ -239,6 +239,7 @@ struct Playback {
   item: Retained<AVPlayerItem>,
   player: Retained<AVPlayer>,
   track: Retained<AVAssetTrack>,
+  time_mappings: Vec<CMTimeMapping>,
   start_ms: u64,
   end_ms: u64,
   previewing: bool,
@@ -372,15 +373,19 @@ impl Playback {
     self.seek = None;
   }
 
-  fn source_ms(&self) -> u64 {
+  fn source_time(&self) -> CMTime {
     if let Some(seek) = &self.seek {
-      return seek.source_ms;
+      return media_time(seek.source_ms);
     }
     if self.at_end {
-      return self.end_ms;
+      return media_time(self.end_ms);
     }
     // SAFETY: The player is live and accessed on the main thread.
-    let seconds = unsafe { self.player.currentTime().seconds() };
+    unsafe { self.player.currentTime() }
+  }
+
+  fn source_ms(&self) -> u64 {
+    let seconds = unsafe { self.source_time().seconds() };
     ((seconds * 1000.0).round() as u64).clamp(self.start_ms, self.end_ms)
   }
 
@@ -436,45 +441,6 @@ impl Playback {
     }
     if (scan.rate > 0. && target < self.end_ms) || (scan.rate < 0. && target > self.start_ms) {
       self.scan = Some(scan);
-    }
-  }
-
-  fn adjacent_frame(&self, current: u64, direction: i32) -> u64 {
-    let from_out = current == self.end_ms && direction < 0;
-    let at_ms = current.min(self.end_ms - 1);
-    // AVPlayerItem.stepByCount ignores playback end times. Resolve the adjacent
-    // sample in presentation order, then apply both trim bounds before seeking.
-    // SAFETY: The loaded video track is retained and each cursor stays on this thread.
-    unsafe {
-      if self.track.canProvideSampleCursors()
-        && let Some(cursor) = self
-          .track
-          .makeSampleCursorWithPresentationTimeStamp(media_time(at_ms))
-      {
-        if !from_out && cursor.stepInPresentationOrderByCount(i64::from(direction)) == 0 {
-          return if direction < 0 {
-            self.start_ms
-          } else {
-            self.end_ms
-          };
-        }
-        // Round up so that a subsequent step still starts on the resolved sample.
-        let timestamp = cursor.presentationTimeStamp();
-        if timestamp.seconds().is_finite() {
-          return timestamp
-            .convert_scale(1000, CMTimeRoundingMethod::RoundTowardPositiveInfinity)
-            .value
-            .max(0) as u64;
-        }
-      }
-
-      let fps = self.track.nominalFrameRate();
-      let duration_ms = if fps.is_finite() && fps > 0. {
-        (1000. / fps).round().max(1.) as i64
-      } else {
-        33
-      };
-      current.saturating_add_signed(i64::from(direction) * duration_ms)
     }
   }
 
