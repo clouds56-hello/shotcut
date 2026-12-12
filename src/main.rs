@@ -3,6 +3,7 @@ mod media;
 mod player;
 mod review;
 mod search;
+mod session;
 mod thumbnails;
 
 use gpui::{
@@ -13,17 +14,20 @@ use std::{env, path::PathBuf, process::ExitCode};
 struct Options {
   clips_dir: PathBuf,
   source_dir: Option<PathBuf>,
+  resume: bool,
 }
 
 fn options() -> Result<Option<Options>, String> {
   let mut result = Options {
     clips_dir: PathBuf::from("clips"),
     source_dir: None,
+    resume: false,
   };
   let mut args = env::args_os().skip(1);
   while let Some(arg) = args.next() {
     match arg.to_str() {
       Some("--help" | "-h") => return Ok(None),
+      Some("--resume") => result.resume = true,
       Some("--clips-dir") => {
         result.clips_dir = args.next().ok_or("--clips-dir needs a directory")?.into();
       }
@@ -37,7 +41,8 @@ fn options() -> Result<Option<Options>, String> {
 }
 
 fn main() -> ExitCode {
-  const USAGE: &str = "Usage: clip-review [--clips-dir DIRECTORY] [--source-dir DIRECTORY]";
+  const USAGE: &str =
+    "Usage: clip-review [--clips-dir DIRECTORY] [--source-dir DIRECTORY] [--resume]";
   let options = match options() {
     Ok(Some(options)) => options,
     Ok(None) => {
@@ -55,23 +60,29 @@ fn main() -> ExitCode {
       search::install_key_bindings(cx);
       review::install_key_bindings(cx);
       let bounds = Bounds::centered(None, size(px(1200.), px(815.)), cx);
-      let window = cx.open_window(
-        WindowOptions {
-          titlebar: Some(TitlebarOptions {
-            title: Some("Clip Review".into()),
-            ..Default::default()
-          }),
-          window_bounds: Some(WindowBounds::Windowed(bounds)),
-          window_min_size: Some(size(px(820.), px(540.))),
+      let mut window_options = WindowOptions {
+        titlebar: Some(TitlebarOptions {
+          title: Some("Clip Review".into()),
           ..Default::default()
-        },
-        |window, cx| {
-          let review =
-            cx.new(|cx| review::Review::new(options.clips_dir, options.source_dir, window, cx));
-          review.update(cx, |review, cx| review.focus_player(window, cx));
-          review
-        },
-      );
+        }),
+        window_bounds: Some(WindowBounds::Windowed(bounds)),
+        window_min_size: Some(size(px(820.), px(540.))),
+        ..Default::default()
+      };
+      let session = options
+        .resume
+        .then(|| session::Session::open(&options.clips_dir, &mut window_options, cx));
+      let window = cx.open_window(window_options, |window, cx| {
+        let review =
+          cx.new(|cx| review::Review::new(options.clips_dir, options.source_dir, window, cx));
+        review.update(cx, |review, cx| {
+          if let Some(session) = session {
+            session.attach(review, window, cx);
+          }
+          review.focus_player(window, cx);
+        });
+        review
+      });
       cx.spawn(async move |cx| {
         let result = window.await;
         cx.update(|cx| match result {

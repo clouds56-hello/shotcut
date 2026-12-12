@@ -1,6 +1,7 @@
 /target/
 /clips/
 /local/
+.clip-review/
 /media/
 /exports/
 *.mp4

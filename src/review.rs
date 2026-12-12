@@ -86,6 +86,7 @@ pub struct Review {
   search_index: Vec<String>,
   visible: Vec<usize>,
   selected: Option<usize>,
+  restore: Option<(String, u64)>,
   point_index: Option<usize>,
   marks: marks::Marks,
   usage: Usage,
@@ -147,6 +148,7 @@ impl Review {
       search_index: Vec::new(),
       visible: Vec::new(),
       selected: None,
+      restore: None,
       point_index: None,
       marks: marks::Marks::default(),
       usage: Usage::All,
@@ -175,6 +177,21 @@ impl Review {
 
   pub fn focus_player(&self, window: &mut Window, cx: &mut Context<Self>) {
     self.focus.focus(window, cx);
+  }
+
+  pub fn resume_at(&mut self, id: String, source_ms: u64) {
+    self.restore = Some((id, source_ms));
+  }
+
+  pub fn resume_position(&self) -> Option<(&str, u64)> {
+    if self.loading || self.scrub.is_some() || !self.snapshot.ready {
+      return None;
+    }
+    Some((&self.current()?.segment_id, self.snapshot.source_ms))
+  }
+
+  pub fn clips_dir(&self) -> &std::path::Path {
+    &self.clips_dir
   }
 
   fn current(&self) -> Option<&Clip> {
@@ -216,7 +233,11 @@ impl Review {
         view.thumbnails.clear(cx);
         match result {
           Ok((library, search_index)) => {
-            let retain = view.current().map(|clip| clip.segment_id.clone());
+            let retain = view
+              .restore
+              .as_ref()
+              .map(|(id, _)| id.clone())
+              .or_else(|| view.current().map(|clip| clip.segment_id.clone()));
             view.library = library;
             view.search_index = search_index;
             view.selected = retain.and_then(|id| {
@@ -304,6 +325,7 @@ impl Review {
             view.status = None;
             match kind {
               Directory::Clips => {
+                view.restore = None;
                 view.clips_dir = path;
                 view.reload(cx);
               }
@@ -327,6 +349,7 @@ impl Review {
 
   fn select(&mut self, index: usize, cx: &mut Context<Self>) {
     if self.selected != Some(index) {
+      self.restore = None;
       self.selected = Some(index);
       self.point_index = None;
       self.status = None;
@@ -398,9 +421,16 @@ impl Review {
         if view.media_generation != generation {
           return;
         }
-        let Some(at_ms) = view.current().map(|clip| view.selected_time(clip)) else {
+        let restore = view.restore.take();
+        let Some(clip) = view.current() else {
           return;
         };
+        let at_ms = restore
+          .filter(|(id, _)| *id == clip.segment_id && view.point_index.is_none())
+          .map_or_else(
+            || view.selected_time(clip),
+            |(_, ms)| ms.clamp(clip.start_ms, clip.end_ms),
+          );
         let Ok(player) = &mut view.player else { return };
         view.media = result
           .and_then(|asset| {

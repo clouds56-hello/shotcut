@@ -12,6 +12,8 @@ cargo run -- --clips-dir ./clips --source-dir /path/to/source-videos
 
 Both directory flags are optional. The clip directory defaults to `./clips`. Choose the source folder in the app if you omit `--source-dir`.
 
+Pass `--resume` to remember the last clip, source position, and window bounds between launches. Clip Review saves this state in `.clip-review/session.json` in the clip folder specified at launch. Opening another folder in the window leaves that folder untouched. Launch with its own `--clips-dir` to resume it separately.
+
 ## Review footage
 
 Select a thumbnail in **Media Pool** to open a clip at its first frame. Filter by usage or image quality and search descriptions, sources, and notes. Use **Refresh** after changing the JSON files. The media pool and inspector can be hidden independently. Narrow windows show one side panel at a time.
