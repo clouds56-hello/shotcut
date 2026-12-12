@@ -34,6 +34,20 @@ impl Review {
       }
       return;
     }
+    if !searching
+      && self.comparison.active()
+      && key.modifiers.platform
+      && !key.modifiers.control
+      && !key.modifiers.shift
+      && !key.modifiers.alt
+      && key.key == "c"
+    {
+      if !event.is_held {
+        self.copy_cut(cx);
+      }
+      cx.stop_propagation();
+      return;
+    }
     if searching || key.modifiers.platform || key.modifiers.control {
       return;
     }

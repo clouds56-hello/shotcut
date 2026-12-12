@@ -1,52 +1,36 @@
 use super::*;
+use reference::{CopyFeedback, SourceReference};
 use serde::Serialize;
-use std::{collections::BTreeMap, time::Instant};
-
-// This is the complete set of fields shared with an editor. Local paths,
-// descriptions and working marks stay in the viewer.
-#[derive(Serialize)]
-struct Pick {
-  segment_id: String,
-  source_file: String,
-  start_ms: u64,
-  end_ms: u64,
-}
+use std::collections::BTreeMap;
 
 #[derive(Serialize)]
 struct PickList<'a> {
   schema_version: u32,
   total_duration_ms: u128,
-  picks: Vec<&'a Pick>,
+  picks: Vec<&'a SourceReference>,
 }
 
 #[derive(Default)]
 pub(super) struct Picks {
   // Library indices are in source order, independent of filters and edit order.
-  entries: BTreeMap<usize, Pick>,
+  entries: BTreeMap<usize, SourceReference>,
   total_ms: u128,
-  copied_at: Option<Instant>,
+  feedback: CopyFeedback,
 }
 
 impl Picks {
   pub(super) fn insert(&mut self, index: usize, clip: &Clip) {
     self.remove(index);
-    self.entries.insert(
-      index,
-      Pick {
-        segment_id: clip.segment_id.clone(),
-        source_file: clip.source_file.clone(),
-        start_ms: clip.start_ms,
-        end_ms: clip.end_ms,
-      },
-    );
-    self.total_ms += u128::from(clip.end_ms - clip.start_ms);
-    self.copied_at = None;
+    let pick = SourceReference::new(clip, clip.start_ms..clip.end_ms);
+    self.total_ms += u128::from(pick.duration_ms());
+    self.entries.insert(index, pick);
+    self.feedback.clear();
   }
 
   pub(super) fn remove(&mut self, index: usize) {
     if let Some(previous) = self.entries.remove(&index) {
-      self.total_ms -= u128::from(previous.end_ms - previous.start_ms);
-      self.copied_at = None;
+      self.total_ms -= u128::from(previous.duration_ms());
+      self.feedback.clear();
     }
   }
 
@@ -63,10 +47,7 @@ impl Picks {
   }
 
   pub(super) fn expire_feedback(&mut self) -> bool {
-    self
-      .copied_at
-      .take_if(|time| time.elapsed() >= Duration::from_secs(2))
-      .is_some()
+    self.feedback.expire()
   }
 }
 
@@ -96,9 +77,7 @@ impl Review {
     if self.picks_ready()
       && let Some(json) = self.flags.picks.json()
     {
-      cx.write_to_clipboard(ClipboardItem::new_string(json));
-      self.flags.picks.copied_at = Some(Instant::now());
-      cx.notify();
+      self.flags.picks.feedback.copy(json, cx);
     }
   }
 
@@ -118,7 +97,7 @@ impl Review {
     } else {
       "Copy all picks in this folder as JSON, including filtered clips"
     };
-    let copied = picks.copied_at.is_some();
+    let copied = picks.feedback.visible();
     div()
       .flex()
       .flex_none()

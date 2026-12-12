@@ -1,19 +1,6 @@
 use super::*;
 use map::CUT_HANDLE_MS;
 
-impl Pane {
-  // A reference includes all the retained material, even though playback
-  // only needs the short handles on either side of the proposed join.
-  fn retained(&self, side: Side) -> Option<Range<u64>> {
-    let asset = self.asset.as_ref()?;
-    let sample = &self.still.as_ref()?.bounds;
-    Some(match side {
-      Side::Outgoing => asset.start_ms..sample.end,
-      Side::Incoming => sample.start..asset.end_ms,
-    })
-  }
-}
-
 impl Side {
   fn handle(self, range: Range<u64>) -> Range<u64> {
     match self {
@@ -80,15 +67,6 @@ impl Trial {
 impl Comparison {
   pub(in crate::review) fn playing(&self) -> bool {
     self.pair.as_ref().is_some_and(|pair| pair.trial.is_some())
-  }
-}
-
-impl Pair {
-  fn retained(&self) -> Option<[Range<u64>; 2]> {
-    Some([
-      self.panes[0].retained(Side::Outgoing)?,
-      self.panes[1].retained(Side::Incoming)?,
-    ])
   }
 }
 

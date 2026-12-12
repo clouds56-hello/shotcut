@@ -2,6 +2,7 @@ mod flags;
 mod marks;
 mod pool;
 mod preview;
+mod reference;
 mod skim;
 mod tape;
 mod timeline;
@@ -165,6 +166,9 @@ impl Review {
           .await;
         let Ok(active) = view.update(cx, |view, cx| {
           view.poll_flags(cx);
+          if view.comparison.expire_feedback() {
+            cx.notify();
+          }
           view.refresh_player(cx);
           view.snapshot.playing
             || view.snapshot.seeking

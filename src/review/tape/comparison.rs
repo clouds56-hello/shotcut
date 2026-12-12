@@ -21,6 +21,13 @@ struct Request {
 impl Side {
   const BOTH: [Self; 2] = [Self::Outgoing, Self::Incoming];
 
+  fn retained(self, clip: Range<u64>, sample: &Range<u64>) -> Range<u64> {
+    match self {
+      Self::Outgoing => clip.start..sample.end,
+      Self::Incoming => sample.start..clip.end,
+    }
+  }
+
   fn other(self) -> Self {
     match self {
       Self::Outgoing => Self::Incoming,
@@ -95,11 +102,23 @@ struct Pair {
   panes: [Pane; 2],
   trial: Option<trial::Trial>,
   error: Option<String>,
+  feedback: reference::CopyFeedback,
 }
 
 impl Pair {
   fn row(&self, side: Side) -> usize {
     self.incoming - 1 + side as usize
+  }
+
+  // Copy the whole retained interval. Trial playback takes shorter handles
+  // from these same ranges so the two operations agree on the cut.
+  fn retained(&self) -> Option<[Range<u64>; 2]> {
+    let range = |side: Side| {
+      let pane = &self.panes[side as usize];
+      let asset = pane.asset.as_ref()?;
+      Some(side.retained(asset.start_ms..asset.end_ms, &pane.still.as_ref()?.bounds))
+    };
+    Some([range(Side::Outgoing)?, range(Side::Incoming)?])
   }
 }
 
@@ -111,6 +130,13 @@ pub(in crate::review) struct Comparison {
 }
 
 impl Comparison {
+  pub(in crate::review) fn expire_feedback(&mut self) -> bool {
+    self
+      .pair
+      .as_mut()
+      .is_some_and(|pair| pair.feedback.expire())
+  }
+
   pub(in crate::review) fn active(&self) -> bool {
     self.pair.is_some()
   }
@@ -126,6 +152,21 @@ impl Comparison {
 }
 
 impl Review {
+  pub(in crate::review) fn copy_cut(&mut self, cx: &mut Context<Self>) {
+    let Some(pair) = &mut self.comparison.pair else {
+      return;
+    };
+    if pair.trial.is_some() {
+      return;
+    }
+    let clips = Side::BOTH.map(|side| &self.library.clips[self.visible[pair.row(side)]]);
+    if let Some(ranges) = pair.retained()
+      && let Some(json) = reference::cut_json(clips, ranges)
+    {
+      pair.feedback.copy(json, cx);
+    }
+  }
+
   pub(in crate::review) fn toggle_comparison(
     &mut self,
     window: &mut Window,
@@ -159,6 +200,7 @@ impl Review {
       panes: Default::default(),
       trial: None,
       error: None,
+      feedback: Default::default(),
     });
     for side in Side::BOTH {
       self.decode_pane(side, Request::default(), cx);
@@ -180,6 +222,7 @@ impl Review {
     };
     let index = self.visible[pair.row(side)];
     pair.error = None;
+    pair.feedback.clear();
     let pane = &mut pair.panes[slot];
     pane.reset_pending = false;
     let prepared = pane.asset.take();
@@ -287,6 +330,14 @@ impl Review {
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  #[test]
+  fn retained_ranges_include_both_shown_frames_and_preserve_the_far_edges() {
+    assert_eq!(Side::Outgoing.retained(40..3900, &(3810..3860)), 40..3860);
+    assert_eq!(Side::Incoming.retained(120..8400, &(151..183)), 151..8400);
+    assert_eq!(Side::Outgoing.retained(40..3900, &(3899..3900)), 40..3900);
+    assert_eq!(Side::Incoming.retained(120..8400, &(120..121)), 120..8400);
+  }
 
   #[test]
   fn an_inward_step_probes_the_adjacent_sample_and_the_return_undoes_the_offset() {

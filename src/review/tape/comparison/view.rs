@@ -37,6 +37,7 @@ impl Review {
         .bg(rgb(PANEL))
         .child(
           section_header("Compare")
+            .gap_2()
             .child(
               timecode(format!("{:02} → {:02}", pair.incoming, pair.incoming + 1))
                 .text_color(rgb(ACCENT)),
@@ -52,6 +53,26 @@ impl Review {
                   |item| item.on_click(cx.listener(|view, _, _, cx| view.reset_comparison(cx))),
                   |item| item.opacity(0.4).cursor_default(),
                 ),
+            )
+            .child(
+              button(
+                "copy-cut",
+                if pair.feedback.visible() {
+                  "Copied"
+                } else {
+                  "Copy cut"
+                },
+                pair.feedback.visible(),
+              )
+              .h(px(24.))
+              .w(px(80.))
+              .flex_none()
+              .tooltip(hint("Copy both retained source intervals as JSON    ⌘C"))
+              .when_else(
+                pair.retained().is_some(),
+                |item| item.on_click(cx.listener(|view, _, _, cx| view.copy_cut(cx))),
+                |item| item.opacity(0.4).cursor_default(),
+              ),
             )
             .child(div().flex_1())
             .child(self.comparison_button(cx))

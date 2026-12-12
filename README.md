@@ -85,6 +85,8 @@ In the picks preview, press Q for **Compare**. The outgoing pane shows the last 
 
 In **Compare**, press C or Space to play the proposed cut. Playback includes the selected outgoing frame through its end and starts the incoming shot at the beginning of its selected frame. Both shots are prepared before playback begins. Each side plays for up to one second, bounded by the clip. The red tick marks the join. Playback returns to the same two frames automatically. Press Space to return early. Adjustments are temporary and clear when you leave the comparison or switch cuts.
 
+Choose **Copy cut** or press Cmd-C in **Compare** to share the proposed cut as JSON. The `outgoing` and `incoming` entries include each segment ID, source filename, and the full retained interval in source milliseconds. The start is inclusive and the end is exclusive. The original clips and pick list stay unchanged.
+
 The preview returns to the previous review position when the final pick finishes playing forward. Press Escape or P to leave early. The original clip returns paused with the same marker, In and Out points, filters and tape framing. An unreadable source stops the preview on that clip so you can inspect the error, move to another pick or go back.
 
 Use **Undo** or **Redo** to revisit a decision. The current filters stay in effect. If the affected clip comes back into view, the player returns to it with its previous source time, selected marker, and In and Out points. Editing a flag on the current clip leaves playback alone. Flag history lasts until the clip folder is refreshed, changed, or closed. The flag itself survives a restart.
