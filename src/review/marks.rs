@@ -13,6 +13,12 @@ pub(super) enum Mark {
   Out,
 }
 
+fn marker_range(point: &TimePoint, bounds: Range<u64>) -> Option<Range<u64>> {
+  let start = point.time_ms.max(bounds.start);
+  let end = point.end_ms?.min(bounds.end);
+  (start < end).then_some(start..end)
+}
+
 impl Marks {
   fn set(&mut self, edge: Mark, frame: Range<u64>) {
     match edge {
@@ -42,6 +48,33 @@ impl Review {
     self
       .marks
       .range(self.snapshot.start_ms..self.snapshot.end_ms)
+  }
+
+  pub(super) fn playable_marker(&self, point: &TimePoint) -> Option<Range<u64>> {
+    if !self.snapshot.ready {
+      return None;
+    }
+    marker_range(point, self.snapshot.start_ms..self.snapshot.end_ms)
+  }
+
+  pub(super) fn use_marker_range(
+    &mut self,
+    index: usize,
+    window: &mut Window,
+    cx: &mut Context<Self>,
+  ) {
+    if self.scrub.is_some() {
+      return;
+    }
+    if let Some(point) = self.current().and_then(|clip| clip.time_points.get(index))
+      && let Some(range) = self.playable_marker(point)
+    {
+      self.marks = Marks {
+        start: Some(range.start),
+        end: Some(range.end),
+      };
+      self.set_point(Some(index), window, cx);
+    }
   }
 
   pub(super) fn mark(&mut self, edge: Mark, window: &mut Window, cx: &mut Context<Self>) {
@@ -86,6 +119,20 @@ impl Review {
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  #[test]
+  fn marker_ranges_preserve_source_times_within_playable_bounds() {
+    let mut point = TimePoint {
+      time_ms: 1660,
+      end_ms: Some(2320),
+      description: String::new(),
+    };
+    assert_eq!(marker_range(&point, 1000..2600), Some(1660..2320));
+    assert_eq!(marker_range(&point, 1700..2300), Some(1700..2300));
+    assert_eq!(marker_range(&point, 1000..1660), None);
+    point.end_ms = None;
+    assert_eq!(marker_range(&point, 1000..2600), None);
+  }
 
   #[test]
   fn a_single_mark_extends_to_the_opposite_clip_edge() {

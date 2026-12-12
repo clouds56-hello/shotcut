@@ -252,6 +252,25 @@ impl Review {
             .pl(px(15.))
             .child(point.description.clone()),
         )
+        .when_some(self.playable_marker(point), |row, range| {
+          let marked = self.selection().as_ref() == Some(&range);
+          row.child(
+            div()
+              .flex()
+              .items_center()
+              .justify_between()
+              .pl(px(15.))
+              .child(timecode(format_time(range.end - range.start)).text_color(rgb(MUTED)))
+              .child(
+                button(("mark-range", index), "Mark range  X", marked).on_click(cx.listener(
+                  move |view, _, window, cx| {
+                    cx.stop_propagation();
+                    view.use_marker_range(index, window, cx);
+                  },
+                )),
+              ),
+          )
+        })
         .on_click(cx.listener(move |view, _, window, cx| view.set_point(Some(index), window, cx)))
     });
     let quality = &clip.image_quality;

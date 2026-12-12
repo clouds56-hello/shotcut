@@ -320,6 +320,26 @@ impl Review {
           )
         })
     });
+    let ranges = clip
+      .time_points
+      .iter()
+      .enumerate()
+      .filter_map(|(index, point)| {
+        let end = point.end_ms?;
+        Some(
+          div()
+            .absolute()
+            .left(relative(span.fraction(point.time_ms)))
+            .right(relative(1. - span.fraction(end)))
+            .top(px(25.))
+            .h(px(3.))
+            .bg(rgb(if self.point_index == Some(index) {
+              TEXT
+            } else {
+              ACCENT
+            })),
+        )
+      });
     let markers = clip.time_points.iter().enumerate().map(|(index, point)| {
       let selected = self.point_index == Some(index);
       div()
@@ -362,6 +382,7 @@ impl Review {
         .size_full(),
       )
       .children(ticks)
+      .children(ranges)
       .children(markers)
       .on_mouse_down(
         MouseButton::Left,

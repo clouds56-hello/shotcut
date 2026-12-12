@@ -58,6 +58,11 @@ impl Review {
         "home" => self.set_point(None, window, cx),
         "i" if !event.is_held => self.mark(Mark::In, window, cx),
         "o" if !event.is_held => self.mark(Mark::Out, window, cx),
+        "x" if !event.is_held => {
+          if let Some(index) = self.point_index {
+            self.use_marker_range(index, window, cx);
+          }
+        }
         "/" if !event.is_held => self.preview_range(window, cx),
         _ => return,
       }
