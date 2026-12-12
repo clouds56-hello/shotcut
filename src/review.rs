@@ -1,14 +1,16 @@
 use crate::{
   library::{self, Clip, Library, TimePoint, format_time},
-  media::{self, Playback},
+  media,
+  player::{Player, Snapshot},
   search::{SearchChanged, SearchInput},
 };
 use gpui::{
-  App, ClipboardItem, Context, Div, Entity, Image, ImageFormat, KeyBinding, ObjectFit,
-  PathPromptOptions, ScrollStrategy, SharedString, Stateful, Subscription, UniformListScrollHandle,
-  Window, actions, div, img, prelude::*, px, rgb, uniform_list,
+  App, Bounds, ClipboardItem, Context, Div, Entity, FocusHandle, KeyBinding, MouseButton,
+  PathPromptOptions, Pixels, ScrollStrategy, SharedString, Stateful, Subscription, Task,
+  UniformListScrollHandle, Window, actions, canvas, div, prelude::*, px, relative, rgb,
+  uniform_list,
 };
-use std::{path::PathBuf, sync::Arc};
+use std::{cell::Cell, path::PathBuf, rc::Rc, time::Duration};
 
 const BASE: u32 = 0x14181b;
 const PANEL: u32 = 0x1a2024;
@@ -18,12 +20,13 @@ const MUTED: u32 = 0xa4b0b3;
 const ACCENT: u32 = 0xc1e8aa;
 const SELECTED: u32 = 0x27372e;
 
-actions!(clip_review, [FocusSearch, ReloadClips]);
+actions!(clip_review, [FocusSearch, ReloadClips, TogglePlayback]);
 
 pub fn install_key_bindings(cx: &mut App) {
   cx.bind_keys([
     KeyBinding::new("cmd-f", FocusSearch, Some("ClipReview")),
     KeyBinding::new("cmd-r", ReloadClips, Some("ClipReview")),
+    KeyBinding::new("space", TogglePlayback, Some("ClipReview && !ClipSearch")),
   ]);
 }
 
@@ -50,11 +53,16 @@ impl Usage {
   }
 }
 
-enum Preview {
+enum MediaState {
   Empty,
   Loading,
-  Ready(Arc<Image>),
-  Error(String),
+  Loaded,
+  Failed(String),
+}
+
+struct Scrub {
+  source_ms: u64,
+  resume: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -74,23 +82,49 @@ pub struct Review {
   usage: Usage,
   score: Option<u8>,
   search: Entity<SearchInput>,
+  focus: FocusHandle,
   scroll: UniformListScrollHandle,
   load_generation: u64,
-  preview_generation: u64,
-  playback_generation: u64,
+  media_generation: u64,
   loading: bool,
   load_error: Option<String>,
   status: Option<String>,
-  preview: Preview,
-  playback: Option<Playback>,
+  player: Result<Player, String>,
+  media: MediaState,
+  snapshot: Snapshot,
+  scrub: Option<Scrub>,
+  muted: bool,
+  _poll_player: Task<()>,
   _search_subscription: Subscription,
 }
 
 impl Review {
-  pub fn new(clips_dir: PathBuf, source_dir: Option<PathBuf>, cx: &mut Context<Self>) -> Self {
+  pub fn new(
+    clips_dir: PathBuf,
+    source_dir: Option<PathBuf>,
+    window: &mut Window,
+    cx: &mut Context<Self>,
+  ) -> Self {
     let search = cx.new(SearchInput::new);
     let subscription = cx.subscribe(&search, |view, _, _: &SearchChanged, cx| {
       view.filter(cx, false);
+    });
+    let focus = cx.focus_handle();
+    let player = Player::new(window, cx).inspect(|player| {
+      let surface = player.view();
+      surface.reserve_action::<FocusSearch>();
+      surface.reserve_action::<ReloadClips>();
+      surface.reserve_action::<TogglePlayback>();
+    });
+    let poll_player = cx.spawn(async move |view, cx| {
+      loop {
+        cx.background_executor()
+          .timer(Duration::from_millis(80))
+          .await;
+        if view.update(cx, |view, cx| view.refresh_player(cx)).is_err() {
+          break;
+        }
+      }
     });
     let mut view = Self {
       clips_dir,
@@ -106,15 +140,19 @@ impl Review {
       usage: Usage::All,
       score: None,
       search,
+      focus,
       scroll: UniformListScrollHandle::new(),
       load_generation: 0,
-      preview_generation: 0,
-      playback_generation: 0,
+      media_generation: 0,
       loading: false,
       load_error: None,
       status: None,
-      preview: Preview::Empty,
-      playback: None,
+      player,
+      media: MediaState::Empty,
+      snapshot: Snapshot::default(),
+      scrub: None,
+      muted: false,
+      _poll_player: poll_player,
       _search_subscription: subscription,
     };
     view.reload(cx);
@@ -185,7 +223,7 @@ impl Review {
     .detach();
   }
 
-  fn filter(&mut self, cx: &mut Context<Self>, force_preview: bool) {
+  fn filter(&mut self, cx: &mut Context<Self>, reload_media: bool) {
     let query = self.search.read(cx).query().trim().to_lowercase();
     let terms: Vec<_> = query.split_whitespace().collect();
     self.visible = self
@@ -209,10 +247,9 @@ impl Review {
       .selected
       .filter(|value| self.visible.contains(value))
       .or_else(|| self.visible.first().copied());
-    if force_preview || self.selected != previous {
+    if reload_media || self.selected != previous {
       self.point_index = None;
-      self.stop_playback();
-      self.request_preview(cx);
+      self.load_media(cx);
     }
     if let Some(position) = self
       .selected
@@ -251,8 +288,7 @@ impl Review {
               }
               Directory::Source => {
                 view.source_dir = Some(path);
-                view.stop_playback();
-                view.request_preview(cx);
+                view.load_media(cx);
               }
             }
           }
@@ -272,8 +308,7 @@ impl Review {
       self.selected = Some(index);
       self.point_index = None;
       self.status = None;
-      self.stop_playback();
-      self.request_preview(cx);
+      self.load_media(cx);
     }
   }
 
@@ -293,76 +328,170 @@ impl Review {
     }
   }
 
-  fn set_point(&mut self, index: Option<usize>, cx: &mut Context<Self>) {
+  fn set_point(&mut self, index: Option<usize>, window: &mut Window, cx: &mut Context<Self>) {
+    self.focus.focus(window, cx);
     self.point_index = index;
     self.status = None;
-    self.stop_playback();
-    self.request_preview(cx);
+    let source_ms = self.current().map(|clip| self.selected_time(clip));
+    if let (Ok(player), Some(source_ms)) = (&mut self.player, source_ms)
+      && matches!(self.media, MediaState::Loaded)
+    {
+      self.scrub = None;
+      player.pause();
+      player.seek(source_ms);
+      self.refresh_player(cx);
+    }
+    cx.notify();
   }
 
-  fn request_preview(&mut self, cx: &mut Context<Self>) {
-    self.preview_generation += 1;
-    let generation = self.preview_generation;
-    let Some((path, clip)) = self.source_dir.clone().zip(self.current().cloned()) else {
-      self.preview = Preview::Empty;
+  fn selected_time(&self, clip: &Clip) -> u64 {
+    self
+      .point(clip)
+      .map_or(clip.start_ms, |point| point.time_ms)
+  }
+
+  fn load_media(&mut self, cx: &mut Context<Self>) {
+    self.media_generation += 1;
+    let generation = self.media_generation;
+    self.snapshot = Snapshot::default();
+    self.scrub = None;
+    self.media = MediaState::Empty;
+    let Ok(player) = &mut self.player else {
       cx.notify();
       return;
     };
-    let at_ms = self.point(&clip).map(|point| point.time_ms);
-    self.preview = Preview::Loading;
-    cx.notify();
-    let task = cx.background_spawn(async move { media::preview_frame(&path, &clip, at_ms) });
-    cx.spawn(async move |view, cx| {
-      let result = task.await;
-      let _ = view.update(cx, |view, cx| {
-        if view.preview_generation == generation {
-          view.preview = match result {
-            Ok(bytes) => Preview::Ready(Arc::new(Image::from_bytes(ImageFormat::Jpeg, bytes))),
-            Err(error) => Preview::Error(error),
-          };
-          cx.notify();
-        }
-      });
-    })
-    .detach();
-  }
-
-  fn stop_playback(&mut self) {
-    self.playback_generation += 1;
-    self.playback = None;
-  }
-
-  fn play(&mut self, from_point: bool, cx: &mut Context<Self>) {
+    player.unload();
     let Some((path, clip)) = self.source_dir.clone().zip(self.current().cloned()) else {
-      self.choose_dir(Directory::Source, cx);
+      cx.notify();
       return;
     };
-    let start = if from_point {
-      self.point(&clip).map(|point| point.time_ms)
-    } else {
-      None
-    };
-    self.stop_playback();
-    let generation = self.playback_generation;
-    self.status = Some("Opening playback…".into());
+    self.media = MediaState::Loading;
     cx.notify();
-    let task = cx.background_spawn(async move { media::play_clip(&path, &clip, start) });
+    let task = cx.background_spawn(async move { media::prepare_media(&path, &clip) });
     cx.spawn(async move |view, cx| {
       let result = task.await;
       let _ = view.update(cx, |view, cx| {
-        if view.playback_generation == generation {
-          match result {
-            Ok(player) => {
-              view.playback = Some(player);
-              view.status = Some("Playback opened in FFplay.".into());
-            }
-            Err(error) => view.status = Some(error),
-          }
-          cx.notify();
+        if view.media_generation != generation {
+          return;
         }
+        let Some(at_ms) = view.current().map(|clip| view.selected_time(clip)) else {
+          return;
+        };
+        let Ok(player) = &mut view.player else { return };
+        view.media = match result.and_then(|asset| player.load(asset, at_ms)) {
+          Ok(()) => MediaState::Loaded,
+          Err(error) => MediaState::Failed(error),
+        };
+        view.refresh_player(cx);
+        cx.notify();
       });
     })
     .detach();
+  }
+
+  fn refresh_player(&mut self, cx: &mut Context<Self>) {
+    if matches!(self.media, MediaState::Loaded)
+      && let Ok(player) = &mut self.player
+    {
+      let snapshot = player.snapshot();
+      if self.snapshot != snapshot {
+        self.snapshot = snapshot;
+        cx.notify();
+      }
+    }
+  }
+
+  fn toggle_playback(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    if self.snapshot.ready
+      && self.scrub.is_none()
+      && let Ok(player) = &mut self.player
+    {
+      self.focus.focus(window, cx);
+      if self.snapshot.playing {
+        player.pause();
+      } else {
+        player.play();
+      }
+      self.refresh_player(cx);
+    }
+  }
+
+  fn toggle_mute(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    if self.snapshot.ready
+      && let Ok(player) = &mut self.player
+    {
+      self.focus.focus(window, cx);
+      self.muted = !self.muted;
+      player.set_muted(self.muted);
+      cx.notify();
+    }
+  }
+
+  fn scrub_time(&self, bounds: Bounds<Pixels>, x: Pixels) -> Option<u64> {
+    if bounds.size.width <= px(0.) {
+      return None;
+    }
+    let Snapshot {
+      start_ms, end_ms, ..
+    } = self.snapshot;
+    let fraction = ((x - bounds.left()) / bounds.size.width).clamp(0., 1.);
+    Some(start_ms + (f64::from(fraction) * (end_ms - start_ms) as f64).round() as u64)
+  }
+
+  fn start_scrub(
+    &mut self,
+    bounds: Bounds<Pixels>,
+    x: Pixels,
+    window: &mut Window,
+    cx: &mut Context<Self>,
+  ) {
+    if !self.snapshot.ready || self.scrub.is_some() {
+      return;
+    }
+    let Some(source_ms) = self.scrub_time(bounds, x) else {
+      return;
+    };
+    let Ok(player) = &mut self.player else { return };
+    self.focus.focus(window, cx);
+    self.scrub = Some(Scrub {
+      source_ms,
+      resume: self.snapshot.playing,
+    });
+    player.pause();
+    player.seek(source_ms);
+    self.refresh_player(cx);
+    cx.notify();
+  }
+
+  fn drag_scrub(&mut self, bounds: Bounds<Pixels>, x: Pixels, cx: &mut Context<Self>) {
+    if self.scrub.is_none() {
+      return;
+    }
+    let Some(source_ms) = self.scrub_time(bounds, x) else {
+      return;
+    };
+    if let (Some(scrub), Ok(player)) = (&mut self.scrub, &mut self.player)
+      && scrub.source_ms != source_ms
+    {
+      scrub.source_ms = source_ms;
+      player.seek(source_ms);
+      cx.notify();
+    }
+  }
+
+  fn end_scrub(&mut self, bounds: Bounds<Pixels>, x: Pixels, cx: &mut Context<Self>) {
+    self.drag_scrub(bounds, x, cx);
+    let Some(scrub) = self.scrub.take() else {
+      return;
+    };
+    if scrub.resume
+      && scrub.source_ms < self.snapshot.end_ms
+      && let Ok(player) = &mut self.player
+    {
+      player.play();
+    }
+    self.refresh_player(cx);
+    cx.notify();
   }
 
   fn copy_reference(&mut self, cx: &mut Context<Self>) {
@@ -526,8 +655,222 @@ impl Review {
       .child(rows)
   }
 
-  fn detail(&self, clip: &Clip, cx: &mut Context<Self>) -> Div {
-    let quality = clip.image_quality.score;
+  fn scrubber(&self, fraction: f32, cx: &mut Context<Self>) -> Stateful<Div> {
+    let bounds = Rc::new(Cell::new(None::<Bounds<Pixels>>));
+    let read_bounds = bounds.clone();
+    let down_bounds = bounds.clone();
+    let move_bounds = bounds.clone();
+    let up_bounds = bounds.clone();
+    let enabled = self.snapshot.ready;
+    div()
+      .id("player-scrubber")
+      .relative()
+      .w_full()
+      .h(px(24.))
+      .when(enabled, |track| track.cursor_pointer())
+      .child(
+        canvas(
+          move |geometry, _, _| bounds.set(Some(geometry)),
+          |_, (), _, _| {},
+        )
+        .absolute()
+        .size_full(),
+      )
+      .child(
+        div()
+          .absolute()
+          .left_0()
+          .right_0()
+          .top(px(10.))
+          .h(px(4.))
+          .rounded_full()
+          .bg(rgb(BORDER))
+          .child(
+            div()
+              .w(relative(fraction))
+              .h_full()
+              .rounded_full()
+              .bg(rgb(ACCENT)),
+          ),
+      )
+      .when(enabled, |track| {
+        track.child(
+          div()
+            .absolute()
+            .top(px(7.))
+            .left(relative(fraction))
+            .ml(px(-5.))
+            .size(px(10.))
+            .rounded_full()
+            .bg(rgb(ACCENT)),
+        )
+      })
+      .on_mouse_down(
+        MouseButton::Left,
+        cx.listener(move |view, event: &gpui::MouseDownEvent, window, cx| {
+          if let Some(bounds) = down_bounds.get() {
+            view.start_scrub(bounds, event.position.x, window, cx);
+          }
+        }),
+      )
+      .on_mouse_move(
+        cx.listener(move |view, event: &gpui::MouseMoveEvent, _, cx| {
+          if let Some(bounds) = move_bounds.get() {
+            view.drag_scrub(bounds, event.position.x, cx);
+          }
+        }),
+      )
+      .on_mouse_up(
+        MouseButton::Left,
+        cx.listener(move |view, event: &gpui::MouseUpEvent, _, cx| {
+          if let Some(bounds) = up_bounds.get() {
+            view.end_scrub(bounds, event.position.x, cx);
+          }
+        }),
+      )
+      .on_mouse_up_out(
+        MouseButton::Left,
+        cx.listener(move |view, event: &gpui::MouseUpEvent, _, cx| {
+          if let Some(bounds) = read_bounds.get() {
+            view.end_scrub(bounds, event.position.x, cx);
+          }
+        }),
+      )
+  }
+
+  fn player_panel(&self, clip: &Clip, height: Pixels, cx: &mut Context<Self>) -> Div {
+    let ready = self.snapshot.ready;
+    let (start_ms, end_ms) = if ready {
+      (self.snapshot.start_ms, self.snapshot.end_ms)
+    } else {
+      (clip.start_ms, clip.end_ms)
+    };
+    let source_ms = self
+      .scrub
+      .as_ref()
+      .map_or(self.snapshot.source_ms, |scrub| scrub.source_ms)
+      .clamp(start_ms, end_ms);
+    let elapsed_ms = source_ms - start_ms;
+    let duration_ms = end_ms - start_ms;
+    let unavailable = self
+      .player
+      .as_ref()
+      .err()
+      .or(self.snapshot.error.as_ref())
+      .map(String::as_str)
+      .unwrap_or_else(|| match &self.media {
+        MediaState::Empty => "Choose the folder containing the original videos.",
+        MediaState::Loading | MediaState::Loaded => "Loading video…",
+        MediaState::Failed(error) => error,
+      });
+    let play_label = if self.snapshot.playing {
+      "Pause"
+    } else if source_ms == end_ms {
+      "Replay"
+    } else {
+      "Play"
+    };
+    let stage = div()
+      .relative()
+      .flex_none()
+      .w_full()
+      .h(height)
+      .bg(rgb(0x090d0f))
+      .map(|stage| {
+        if let Ok(player) = &self.player
+          && ready
+        {
+          stage.child(player.view()).child(
+            div()
+              .id("player-surface")
+              .absolute()
+              .inset_0()
+              .occlude()
+              .cursor_pointer()
+              .on_click(cx.listener(|view, _, window, cx| view.toggle_playback(window, cx))),
+          )
+        } else {
+          stage.child(player_message(unavailable.to_owned()))
+        }
+      });
+    let range_label = format!("{} / {}", format_time(elapsed_ms), format_time(duration_ms));
+    div()
+      .flex()
+      .flex_col()
+      .flex_none()
+      .border_1()
+      .border_color(rgb(BORDER))
+      .bg(rgb(PANEL))
+      .child(stage)
+      .child(
+        div()
+          .flex()
+          .flex_col()
+          .px_3()
+          .pb_2()
+          .pt_1()
+          .child(self.scrubber(elapsed_ms as f32 / duration_ms as f32, cx))
+          .child(
+            div()
+              .flex()
+              .items_center()
+              .justify_between()
+              .gap_2()
+              .text_xs()
+              .font_family("Menlo")
+              .text_color(rgb(MUTED))
+              .child(range_label)
+              .child(format!("Source {}", format_time(source_ms))),
+          )
+          .child(
+            div()
+              .mt_2()
+              .flex()
+              .items_center()
+              .gap_2()
+              .map(|controls| {
+                if self.source_dir.is_none() && self.player.is_ok() {
+                  controls.child(
+                    button("choose-media", "Choose source", true).on_click(
+                      cx.listener(|view, _, _, cx| view.choose_dir(Directory::Source, cx)),
+                    ),
+                  )
+                } else {
+                  controls
+                    .child(
+                      transport_button("toggle-playback", play_label, true, ready).on_click(
+                        cx.listener(|view, _, window, cx| view.toggle_playback(window, cx)),
+                      ),
+                    )
+                    .child(
+                      transport_button(
+                        "toggle-mute",
+                        if self.muted { "Unmute" } else { "Mute" },
+                        false,
+                        ready,
+                      )
+                      .on_click(cx.listener(|view, _, window, cx| view.toggle_mute(window, cx))),
+                    )
+                }
+              })
+              .child(
+                div()
+                  .flex_1()
+                  .min_w(px(0.))
+                  .truncate()
+                  .text_xs()
+                  .text_color(rgb(MUTED))
+                  .when_some(self.status.clone(), |this, status| this.child(status)),
+              )
+              .child(
+                button("copy-reference", "Copy reference", false)
+                  .on_click(cx.listener(|view, _, _, cx| view.copy_reference(cx))),
+              ),
+          ),
+      )
+  }
+
+  fn detail(&self, clip: &Clip, height: Pixels, cx: &mut Context<Self>) -> Div {
     let usage = if clip.used_in.is_empty() {
       "Unused".into()
     } else {
@@ -538,21 +881,58 @@ impl Review {
         .collect::<Vec<_>>()
         .join(" · ")
     };
-    let playing_at = self.point(clip);
-    let preview = match &self.preview {
-      Preview::Ready(image) => img(image.clone())
-        .w_full()
-        .h_full()
-        .object_fit(ObjectFit::Contain)
-        .into_any_element(),
-      Preview::Loading => preview_text("Loading frame…").into_any_element(),
-      Preview::Error(error) => preview_text(error.clone()).into_any_element(),
-      Preview::Empty => {
-        preview_text("Choose the folder containing the original videos to preview this clip.")
-          .into_any_element()
-      }
-    };
+    div()
+      .flex()
+      .flex_col()
+      .gap_3()
+      .px_5()
+      .pt_4()
+      .flex_1()
+      .min_h(px(0.))
+      .min_w(px(0.))
+      .child(
+        div()
+          .flex()
+          .items_center()
+          .gap_3()
+          .text_sm()
+          .flex_none()
+          .child(
+            div()
+              .font_family("Menlo")
+              .text_color(rgb(ACCENT))
+              .child(clip.source_file.clone()),
+          )
+          .child(
+            div()
+              .min_w(px(0.))
+              .truncate()
+              .text_color(rgb(MUTED))
+              .child(usage),
+          )
+          .child(div().flex_1())
+          .child(
+            button("show-json", "Show JSON", false).on_click(cx.listener(|view, _, _, cx| {
+              if let Some(clip) = view.current() {
+                cx.reveal_path(&clip.metadata_path);
+              }
+            })),
+          )
+          .child(
+            button("previous", "Previous", false)
+              .on_click(cx.listener(|view, _, _, cx| view.move_selection(-1, cx))),
+          )
+          .child(
+            button("next", "Next", false)
+              .on_click(cx.listener(|view, _, _, cx| view.move_selection(1, cx))),
+          ),
+      )
+      .child(self.player_panel(clip, height, cx))
+      .child(self.clip_notes(clip, cx))
+  }
 
+  fn clip_notes(&self, clip: &Clip, cx: &mut Context<Self>) -> Stateful<Div> {
+    let quality = clip.image_quality.score;
     let time_points = clip.time_points.iter().enumerate().map(|(index, point)| {
       let selected = self.point_index == Some(index);
       let time = match point.end_ms {
@@ -585,121 +965,32 @@ impl Review {
             .text_sm()
             .child(point.description.clone()),
         )
-        .on_click(cx.listener(move |view, _, _, cx| {
-          view.set_point(if selected { None } else { Some(index) }, cx)
+        .on_click(cx.listener(move |view, _, window, cx| {
+          view.set_point(if selected { None } else { Some(index) }, window, cx)
         }))
     });
 
     div()
+      .id(SharedString::from(format!("notes-{}", clip.segment_id)))
+      .flex_1()
+      .min_h(px(0.))
+      .overflow_y_scroll()
       .flex()
       .flex_col()
-      .gap_4()
-      .p_5()
-      .min_w(px(0.))
+      .gap_3()
+      .pb_4()
       .child(
         div()
-          .flex()
-          .items_center()
-          .gap_3()
-          .text_sm()
-          .child(
-            div()
-              .font_family("Menlo")
-              .text_color(rgb(ACCENT))
-              .child(clip.source_file.clone()),
-          )
-          .child(
-            div()
-              .min_w(px(0.))
-              .truncate()
-              .text_color(rgb(MUTED))
-              .child(usage),
-          )
-          .child(div().flex_1())
-          .child(
-            button("show-json", "Show JSON", false).on_click(cx.listener(|view, _, _, cx| {
-              if let Some(clip) = view.current() {
-                cx.reveal_path(&clip.metadata_path);
-              }
-            })),
-          )
-          .child(
-            button("previous", "Previous", false)
-              .on_click(cx.listener(|view, _, _, cx| view.move_selection(-1, cx))),
-          )
-          .child(
-            button("next", "Next", false)
-              .on_click(cx.listener(|view, _, _, cx| view.move_selection(1, cx))),
-          ),
-      )
-      .child(
-        div()
-          .text_xl()
-          .line_height(px(30.))
+          .flex_none()
+          .text_lg()
+          .line_height(px(25.))
           .child(clip.description.clone()),
       )
       .child(
         div()
           .flex()
-          .flex_col()
-          .overflow_hidden()
-          .rounded_lg()
-          .border_1()
-          .border_color(rgb(BORDER))
-          .bg(rgb(PANEL))
-          .child(
-            div()
-              .w_full()
-              .aspect_ratio(16. / 9.)
-              .max_h(px(378.))
-              .bg(rgb(0x090d0f))
-              .flex()
-              .items_center()
-              .justify_center()
-              .child(div().w_full().max_w(px(672.)).h_full().child(preview)),
-          )
-          .child(
-            div()
-              .flex()
-              .items_center()
-              .gap_2()
-              .px_3()
-              .py_2()
-              .child(
-                button("play-clip", "Play clip", true)
-                  .on_click(cx.listener(|view, _, _, cx| view.play(false, cx))),
-              )
-              .when(playing_at.is_some(), |this| {
-                this.child(
-                  button("play-point", "Play from point", false)
-                    .on_click(cx.listener(|view, _, _, cx| view.play(true, cx))),
-                )
-              })
-              .child(
-                button("copy-reference", "Copy reference", false)
-                  .on_click(cx.listener(|view, _, _, cx| view.copy_reference(cx))),
-              )
-              .child(div().flex_1())
-              .child(
-                div()
-                  .font_family("Menlo")
-                  .text_xs()
-                  .text_color(rgb(MUTED))
-                  .child(format!(
-                    "{}–{}",
-                    format_time(clip.start_ms),
-                    format_time(clip.end_ms)
-                  )),
-              ),
-          ),
-      )
-      .when_some(self.status.clone(), |this, status| {
-        this.child(div().text_sm().text_color(rgb(MUTED)).child(status))
-      })
-      .child(
-        div()
-          .flex()
           .gap_3()
+          .flex_none()
           .items_start()
           .rounded_md()
           .border_1()
@@ -727,6 +1018,7 @@ impl Review {
           div()
             .flex()
             .flex_col()
+            .flex_none()
             .gap_2()
             .child(
               div()
@@ -742,6 +1034,7 @@ impl Review {
           div()
             .flex()
             .flex_col()
+            .flex_none()
             .gap_1()
             .child(
               div()
@@ -752,6 +1045,27 @@ impl Review {
             .child(div().text_sm().text_color(rgb(MUTED)).child(note)),
         )
       })
+      .when(!self.library.errors.is_empty(), |this| {
+        this.child(self.clip_errors())
+      })
+  }
+
+  fn clip_errors(&self) -> Div {
+    div()
+      .flex()
+      .flex_none()
+      .flex_col()
+      .gap_1()
+      .text_xs()
+      .text_color(rgb(0xf2ba8d))
+      .child("Unreadable clip files")
+      .children(
+        self
+          .library
+          .errors
+          .iter()
+          .map(|error| format!("{}: {}", error.file, error.message)),
+      )
   }
 
   fn empty_detail(&self, cx: &mut Context<Self>) -> Div {
@@ -778,18 +1092,30 @@ impl Review {
             .on_click(cx.listener(|view, _, _, cx| view.choose_dir(Directory::Clips, cx))),
         )
       })
+      .when(!self.library.errors.is_empty(), |this| {
+        this.child(self.clip_errors())
+      })
   }
 }
 
 impl Render for Review {
-  fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+  fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    let viewport = window.viewport_size();
+    let player_height = ((viewport.width - px(402.)) * (9. / 16.))
+      .min(viewport.height * 0.48)
+      .min(px(440.))
+      .max(px(160.));
     div()
       .id("clip-review")
+      .track_focus(&self.focus)
       .key_context("ClipReview")
       .on_action(cx.listener(|view, _: &FocusSearch, window, cx| {
         view.focus_search(window, cx);
       }))
       .on_action(cx.listener(|view, _: &ReloadClips, _, cx| view.reload(cx)))
+      .on_action(cx.listener(|view, _: &TogglePlayback, window, cx| {
+        view.toggle_playback(window, cx);
+      }))
       .size_full()
       .min_h(px(0.))
       .flex()
@@ -810,30 +1136,11 @@ impl Render for Review {
               .flex_1()
               .min_w(px(0.))
               .min_h(px(0.))
-              .overflow_y_scroll()
+              .flex()
+              .flex_col()
               .child(match self.current() {
-                Some(clip) => self.detail(clip, cx),
+                Some(clip) => self.detail(clip, player_height, cx),
                 None => self.empty_detail(cx),
-              })
-              .when(!self.library.errors.is_empty(), |this| {
-                this.child(
-                  div()
-                    .px_5()
-                    .pb_5()
-                    .flex()
-                    .flex_col()
-                    .gap_1()
-                    .text_xs()
-                    .text_color(rgb(0xf2ba8d))
-                    .child("Unreadable clip files")
-                    .children(
-                      self
-                        .library
-                        .errors
-                        .iter()
-                        .map(|error| format!("{}: {}", error.file, error.message)),
-                    ),
-                )
               }),
           ),
       )
@@ -843,7 +1150,7 @@ impl Render for Review {
 fn folder_name(path: &std::path::Path) -> String {
   path
     .file_name()
-    .unwrap_or_else(|| path.as_os_str())
+    .unwrap_or(path.as_os_str())
     .to_string_lossy()
     .into_owned()
 }
@@ -868,7 +1175,7 @@ fn search_text(clip: &Clip) -> String {
   search.to_lowercase()
 }
 
-fn preview_text(text: impl Into<SharedString>) -> Div {
+fn player_message(text: impl Into<SharedString>) -> Div {
   div()
     .size_full()
     .p_5()
@@ -885,10 +1192,24 @@ fn button(
   label: impl Into<SharedString>,
   active: bool,
 ) -> Stateful<Div> {
+  transport_button(id, label, active, true)
+}
+
+fn transport_button(
+  id: impl Into<gpui::ElementId>,
+  label: impl Into<SharedString>,
+  active: bool,
+  enabled: bool,
+) -> Stateful<Div> {
+  let active = active && enabled;
   div()
     .id(id)
     .flex_none()
-    .cursor_pointer()
+    .when(enabled, |button| {
+      button
+        .cursor_pointer()
+        .hover(|style| style.bg(rgb(0x35473d)))
+    })
     .flex()
     .items_center()
     .justify_center()
@@ -898,15 +1219,21 @@ fn button(
     .border_1()
     .border_color(rgb(if active { 0x4d6954 } else { BORDER }))
     .bg(rgb(if active { SELECTED } else { PANEL }))
-    .hover(|style| style.bg(rgb(0x35473d)))
     .text_xs()
-    .text_color(rgb(if active { ACCENT } else { TEXT }))
+    .text_color(rgb(if active {
+      ACCENT
+    } else if enabled {
+      TEXT
+    } else {
+      MUTED
+    }))
     .child(label.into())
 }
 
 fn clip_row(clip: &Clip, selected: bool) -> Stateful<Div> {
   div()
     .id(SharedString::from(clip.segment_id.clone()))
+    .w_full()
     .cursor_pointer()
     .flex()
     .flex_col()

@@ -4,15 +4,19 @@ Clip Review is a local macOS app for browsing video selects, reviewing individua
 
 ## Run locally
 
-Install Rust, Xcode with the Metal toolchain, and an FFmpeg build that provides both `ffmpeg` and `ffplay`. Start the app with Cargo.
+Install Rust and Xcode with the Metal toolchain. Start the app with Cargo.
 
 ```sh
 cargo run -- --clips-dir ./clips --source-dir /path/to/source-videos
 ```
 
-Both directory flags are optional. The clip directory defaults to `./clips`. Choose the source folder in the app if you omit `--source-dir`. Set `CLIP_REVIEW_FFMPEG` or `CLIP_REVIEW_FFPLAY` to the corresponding executable path if needed.
+Both directory flags are optional. The clip directory defaults to `./clips`. Choose the source folder in the app if you omit `--source-dir`.
 
-Use **Refresh** or Command-R after adding, editing, or deleting clip files. Command-F focuses search. Select a clip to see its thumbnail, time points, and image quality. **Show JSON** locates that clip's file in Finder. Use playback to review the source interval or start at a time point, and copy the clip or timestamp reference to share feedback. FFmpeg extracts the preview locally, and FFplay opens the selected interval in a player window.
+Select a clip to load its first frame in the embedded player. Click the video or press Space while the player has focus to play or pause. Drag the playhead to scrub inside the clip. Playback pauses at the out point, where **Replay** starts the clip again. The player shows both elapsed clip time and the absolute source timestamp. Click a time point to seek there and use **Copy reference** to share the selected clip or time point.
+
+The player uses macOS AVFoundation and AVKit to read the original video. It supports formats macOS can decode and applies the clip's optional rotation and crop during playback.
+
+Use **Refresh** or Command-R after adding, editing, or deleting clip files. Command-F focuses search. **Show JSON** locates the selected clip file in Finder.
 
 The reviewer makes the editorial choices and sends precise feedback. The editing agent uses those references to assemble or revise the cut.
 

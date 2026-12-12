@@ -1,5 +1,6 @@
 mod library;
 mod media;
+mod player;
 mod review;
 mod search;
 
@@ -64,14 +65,15 @@ fn main() -> ExitCode {
           ..Default::default()
         },
         |window, cx| {
-          let review = cx.new(|cx| review::Review::new(options.clips_dir, options.source_dir, cx));
+          let review =
+            cx.new(|cx| review::Review::new(options.clips_dir, options.source_dir, window, cx));
           review.update(cx, |review, cx| review.focus_search(window, cx));
           review
         },
       );
       cx.spawn(async move |cx| {
         let result = window.await;
-        let _ = cx.update(|cx| match result {
+        cx.update(|cx| match result {
           Ok(_) => cx.activate(true),
           Err(error) => {
             eprintln!("Could not open Clip Review: {error}");

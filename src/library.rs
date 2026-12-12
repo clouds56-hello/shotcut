@@ -129,6 +129,18 @@ fn read_clip(entry: &fs::DirEntry) -> Result<Clip, String> {
 }
 
 impl Clip {
+  pub fn source_basename(&self) -> Result<&Path, String> {
+    let name = Path::new(&self.source_file);
+    let mut components = name.components();
+    if self.source_file.contains(['/', '\\', ':', '\0'])
+      || !matches!(components.next(), Some(Component::Normal(_)))
+      || components.next().is_some()
+    {
+      return Err("source_file must be a filename without directory components.".into());
+    }
+    Ok(name)
+  }
+
   fn validate(&self) -> Result<(), String> {
     if self.schema_version != 1 {
       return Err(format!(
@@ -139,13 +151,7 @@ impl Clip {
     if self.segment_id.trim().is_empty() || self.source_collection.trim().is_empty() {
       return Err("The segment ID and source collection must be non-empty.".into());
     }
-    let mut components = Path::new(&self.source_file).components();
-    if self.source_file.contains(['/', '\\', ':', '\0'])
-      || !matches!(components.next(), Some(Component::Normal(_)))
-      || components.next().is_some()
-    {
-      return Err("source_file must be a filename without directory components.".into());
-    }
+    self.source_basename()?;
     if self.start_ms >= self.end_ms {
       return Err("The clip end must be later than its start.".into());
     }
