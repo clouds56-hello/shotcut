@@ -1,15 +1,19 @@
 use crate::library::{Clip, Framing};
+use image::{Frame, RgbaImage};
 use objc2::{
   MainThreadMarker,
   rc::{Retained, autoreleasepool},
   runtime::{AnyObject, ProtocolObject},
 };
 use objc2_av_foundation::{
-  AVMediaTypeVideo, AVMutableVideoComposition, AVMutableVideoCompositionInstruction,
-  AVMutableVideoCompositionLayerInstruction, AVPlayerItem, AVURLAsset,
-  AVURLAssetPreferPreciseDurationAndTimingKey, AVVideoCompositionLayerInstruction,
+  AVAssetImageGenerator, AVAssetTrack, AVMediaTypeVideo, AVMutableVideoComposition,
+  AVMutableVideoCompositionInstruction, AVMutableVideoCompositionLayerInstruction, AVPlayerItem,
+  AVURLAsset, AVURLAssetPreferPreciseDurationAndTimingKey, AVVideoCompositionLayerInstruction,
 };
-use objc2_core_foundation::{CGAffineTransform, CGSize};
+use objc2_core_foundation::{CGAffineTransform, CGPoint, CGRect, CGSize};
+use objc2_core_graphics::{
+  CGBitmapContextCreate, CGColorSpace, CGContext, CGImage, CGImageAlphaInfo, CGImageByteOrderInfo,
+};
 use objc2_core_media::{
   CMPersistentTrackID, CMTime, CMTimeFlags, CMTimeRange, CMTimeRoundingMethod, kCMTimeZero,
 };
@@ -32,29 +36,101 @@ struct VideoComposition {
 }
 
 impl PreparedMedia {
+  #[allow(deprecated)]
+  pub fn video_track(&self) -> Option<Retained<AVAssetTrack>> {
+    // The video tracks were loaded during background inspection. AVAssetTrack
+    // must be obtained again on the thread that will use the sample cursor.
+    unsafe {
+      self
+        .asset
+        .tracksWithMediaType(AVMediaTypeVideo?)
+        .firstObject()
+    }
+  }
+
   pub fn create_item(&self, mtm: MainThreadMarker) -> Retained<AVPlayerItem> {
-    // The URL asset is preloaded. Playback state and composition stay on the main thread.
+    // The URL asset is preloaded. Playback state stays on the main thread.
     unsafe {
       let item = AVPlayerItem::playerItemWithAsset(&self.asset, mtm);
       if let Some(settings) = &self.composition {
-        let layer = AVMutableVideoCompositionLayerInstruction::videoCompositionLayerInstruction();
-        layer.setTrackID(settings.track_id);
-        layer.setTransform_atTime(settings.transform, kCMTimeZero);
-        let layer: &AVVideoCompositionLayerInstruction = &layer;
-
-        let instruction = AVMutableVideoCompositionInstruction::videoCompositionInstruction();
-        instruction.setTimeRange(CMTimeRange::new(kCMTimeZero, settings.asset_duration));
-        instruction.setLayerInstructions(&NSArray::from_slice(&[layer]));
-        let instructions = NSArray::from_slice(&[ProtocolObject::from_ref(&*instruction)]);
-
-        let composition = AVMutableVideoComposition::videoComposition();
-        composition.setRenderSize(settings.render_size);
-        composition.setFrameDuration(settings.frame_duration);
-        composition.setSourceTrackIDForFrameTiming(settings.track_id);
-        composition.setInstructions(&instructions);
-        item.setVideoComposition(Some(&composition));
+        item.setVideoComposition(Some(&settings.build()));
       }
       item
+    }
+  }
+
+  // The synchronous decoder only runs on a background executor.
+  #[allow(deprecated)]
+  pub fn thumbnail(&self, at_ms: u64) -> Option<Frame> {
+    let at_ms = at_ms.clamp(self.start_ms, self.end_ms - 1);
+    autoreleasepool(|_| unsafe {
+      let generator = AVAssetImageGenerator::assetImageGeneratorWithAsset(&self.asset);
+      if let Some(settings) = &self.composition {
+        generator.setVideoComposition(Some(&settings.build()));
+      } else {
+        generator.setAppliesPreferredTrackTransform(true);
+      }
+      generator.setMaximumSize(CGSize::new(240., 135.));
+      generator.setRequestedTimeToleranceBefore(kCMTimeZero);
+      generator.setRequestedTimeToleranceAfter(kCMTimeZero);
+      // Preparation checked that the clip's entire time range fits in i64.
+      let time = CMTime::new(at_ms as i64, 1_000);
+      let image = generator
+        .copyCGImageAtTime_actualTime_error(time, std::ptr::null_mut())
+        .ok()?;
+      render_frame(&image)
+    })
+  }
+}
+
+fn render_frame(image: &CGImage) -> Option<Frame> {
+  let width = CGImage::width(Some(image));
+  let height = CGImage::height(Some(image));
+  if !(1..=240).contains(&width) || !(1..=135).contains(&height) {
+    return None;
+  }
+  let mut pixels = RgbaImage::new(width as u32, height as u32);
+  let space = CGColorSpace::new_device_rgb()?;
+  // GPUI's RenderImage interprets frame bytes as BGRA. The context borrows
+  // this four-byte pixel buffer only until drawing completes.
+  let context = unsafe {
+    CGBitmapContextCreate(
+      pixels.as_mut_ptr().cast(),
+      width,
+      height,
+      8,
+      width * 4,
+      Some(&space),
+      CGImageByteOrderInfo::Order32Little.0 | CGImageAlphaInfo::PremultipliedFirst.0,
+    )?
+  };
+  let bounds = CGRect::new(CGPoint::default(), CGSize::new(width as f64, height as f64));
+  CGContext::draw_image(Some(&context), bounds, Some(image));
+  drop(context);
+  Some(Frame::new(pixels))
+}
+
+impl VideoComposition {
+  fn build(&self) -> Retained<AVMutableVideoComposition> {
+    // All objects are created and configured on the calling thread. The
+    // transform and render size were checked against the source track.
+    unsafe {
+      let layer = AVMutableVideoCompositionLayerInstruction::videoCompositionLayerInstruction();
+      layer.setTrackID(self.track_id);
+      layer.setTransform_atTime(self.transform, kCMTimeZero);
+      let layer: &AVVideoCompositionLayerInstruction = &layer;
+
+      let instruction = AVMutableVideoCompositionInstruction::videoCompositionInstruction();
+      instruction.setTimeRange(CMTimeRange::new(kCMTimeZero, self.asset_duration));
+      instruction.setLayerInstructions(&NSArray::from_slice(&[layer]));
+      let instructions = NSArray::from_slice(&[ProtocolObject::from_ref(&*instruction)]);
+
+      let composition = AVMutableVideoComposition::videoComposition();
+      composition.setRenderSize(self.render_size);
+      composition.setFrameDuration(self.frame_duration);
+      composition.setSourceTrackIDForFrameTiming(self.track_id);
+      composition.setInstructions(&instructions);
+      composition
     }
   }
 }

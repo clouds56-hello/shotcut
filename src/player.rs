@@ -3,22 +3,23 @@ use block2::RcBlock;
 use gpui::{App, NativeView, Window, rgb};
 use objc2::{MainThreadMarker, MainThreadOnly, rc::Retained, runtime::Bool};
 use objc2_av_foundation::{
-  AVPlayer, AVPlayerActionAtItemEnd, AVPlayerItem, AVPlayerItemStatus, AVPlayerStatus,
-  AVPlayerTimeControlStatus,
+  AVAssetTrack, AVPlayer, AVPlayerActionAtItemEnd, AVPlayerItem, AVPlayerItemStatus, AVPlayerStatus,
 };
 use objc2_av_kit::{AVPlayerView, AVPlayerViewControlsStyle};
-use objc2_core_media::CMTime;
+use objc2_core_media::{CMTime, CMTimeRoundingMethod};
 use std::{
   ptr::NonNull,
   sync::mpsc::{self, Receiver, TryRecvError},
+  time::Instant,
 };
 
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Snapshot {
   pub start_ms: u64,
   pub end_ms: u64,
   pub source_ms: u64,
   pub playing: bool,
+  pub rate: f32,
   pub ready: bool,
   pub error: Option<String>,
 }
@@ -66,10 +67,14 @@ impl Player {
 
     let main_thread = MainThreadMarker::new()
       .ok_or_else(|| "The video player must load media on the main thread.".to_string())?;
+    let track = asset
+      .video_track()
+      .ok_or_else(|| "The video track is unavailable.".to_string())?;
     let item = asset.create_item(main_thread);
     // SAFETY: AVFoundation objects are configured and accessed on the main thread.
     let player = unsafe {
       item.setForwardPlaybackEndTime(media_time(asset.end_ms));
+      item.setReversePlaybackEndTime(media_time(asset.start_ms));
       let player = AVPlayer::playerWithPlayerItem(Some(&item), main_thread);
       player.setActionAtItemEnd(AVPlayerActionAtItemEnd::Pause);
       player.setMuted(self.muted);
@@ -78,14 +83,16 @@ impl Player {
     let mut clip = Playback {
       item,
       player,
+      track,
       start_ms: asset.start_ms,
       end_ms: asset.end_ms,
       seek: None,
+      scan: None,
       at_end: false,
       attached: false,
       seek_failed: false,
     };
-    clip.request_seek(at_ms, false);
+    clip.request_seek(at_ms, 0.);
     self.clip = Some(clip);
     Ok(())
   }
@@ -104,31 +111,53 @@ impl Player {
 
   pub fn seek(&mut self, source_ms: u64) {
     if let Some(clip) = &mut self.clip {
-      clip.request_seek(source_ms, clip.playing());
+      clip.request_seek(source_ms, clip.rate());
     }
   }
 
   pub fn play(&mut self) {
+    self.shuttle(1.);
+  }
+
+  pub fn shuttle(&mut self, rate: f32) {
+    if rate == 0. || !rate.is_finite() {
+      self.pause();
+      return;
+    }
     let Some(clip) = &mut self.clip else {
       return;
     };
-    if clip.source_ms() == clip.end_ms {
-      clip.request_seek(clip.start_ms, true);
+    let position = clip.source_ms();
+    clip.scan = None;
+    if rate > 0. && position == clip.end_ms {
+      clip.request_seek(clip.start_ms, rate);
+    } else if rate < 0. && (position == clip.start_ms || position == clip.end_ms) {
+      clip.request_seek(clip.end_ms, rate);
     } else if let Some(seek) = &mut clip.seek {
-      seek.resume = true;
+      seek.resume_rate = rate;
     } else if !clip.seek_failed {
-      // SAFETY: The player is live and accessed on the main thread.
-      unsafe { clip.player.play() };
+      clip.start_playback(rate);
     }
   }
 
   pub fn pause(&mut self) {
     if let Some(clip) = &mut self.clip {
+      clip.scan = None;
       if let Some(seek) = &mut clip.seek {
-        seek.resume = false;
+        seek.resume_rate = 0.;
       }
       // SAFETY: The player is live and accessed on the main thread.
       unsafe { clip.player.pause() };
+    }
+  }
+
+  pub fn step_frame(&mut self, direction: i32) {
+    self.pause();
+    if let Some(clip) = &mut self.clip
+      && direction != 0
+    {
+      let target = clip.adjacent_frame(direction.signum());
+      clip.request_seek(target, 0.);
     }
   }
 
@@ -146,11 +175,18 @@ impl Player {
     };
     clip.update_seek(&self.surface);
     let error = clip.error();
+    let rate = if error.is_some() {
+      0.
+    } else {
+      clip.advance_scan();
+      clip.rate()
+    };
     Snapshot {
       start_ms: clip.start_ms,
       end_ms: clip.end_ms,
       source_ms: clip.source_ms(),
-      playing: error.is_none() && clip.playing(),
+      playing: rate != 0.,
+      rate,
       ready: error.is_none() && clip.attached,
       error,
     }
@@ -166,17 +202,25 @@ impl Drop for Player {
 struct Playback {
   item: Retained<AVPlayerItem>,
   player: Retained<AVPlayer>,
+  track: Retained<AVAssetTrack>,
   start_ms: u64,
   end_ms: u64,
   seek: Option<PendingSeek>,
+  scan: Option<Scan>,
   at_end: bool,
   attached: bool,
   seek_failed: bool,
 }
 
+struct Scan {
+  origin_ms: u64,
+  started: Instant,
+  rate: f32,
+}
+
 struct PendingSeek {
   source_ms: u64,
-  resume: bool,
+  resume_rate: f32,
   in_flight: Option<InFlightSeek>,
 }
 
@@ -186,19 +230,25 @@ struct InFlightSeek {
 }
 
 impl Playback {
-  fn request_seek(&mut self, source_ms: u64, resume: bool) {
+  fn request_seek(&mut self, source_ms: u64, rate: f32) {
+    self.scan = None;
     let source_ms = source_ms.clamp(self.start_ms, self.end_ms);
-    let resume = resume && source_ms < self.end_ms;
+    let resume_rate =
+      if (rate > 0. && source_ms == self.end_ms) || (rate < 0. && source_ms == self.start_ms) {
+        0.
+      } else {
+        rate
+      };
     if let Some(seek) = &mut self.seek {
       // Keep one native seek active and retain only the newest scrub target.
       seek.source_ms = source_ms;
-      seek.resume = resume;
+      seek.resume_rate = resume_rate;
     } else {
       // SAFETY: The player is live and accessed on the main thread.
       unsafe { self.player.pause() };
       self.seek = Some(PendingSeek {
         source_ms,
-        resume,
+        resume_rate,
         in_flight: None,
       });
     }
@@ -267,9 +317,10 @@ impl Playback {
           surface.setPlayer(Some(&self.player));
           self.attached = true;
         }
-        if seek.resume {
-          self.player.play();
-        }
+      }
+      if seek.resume_rate != 0. {
+        let rate = seek.resume_rate;
+        self.start_playback(rate);
       }
     }
     self.seek_failed = !finished;
@@ -288,12 +339,99 @@ impl Playback {
     ((seconds * 1000.0).round() as u64).clamp(self.start_ms, self.end_ms)
   }
 
-  fn playing(&self) -> bool {
+  fn rate(&self) -> f32 {
+    if let Some(scan) = &self.scan {
+      return scan.rate;
+    }
     if let Some(seek) = &self.seek {
-      return seek.resume;
+      return seek.resume_rate;
     }
     // SAFETY: The player is live and accessed on the main thread.
-    unsafe { self.player.timeControlStatus() != AVPlayerTimeControlStatus::Paused }
+    unsafe { self.player.rate() }
+  }
+
+  fn start_playback(&mut self, rate: f32) {
+    self.at_end = false;
+    // SAFETY: The item is ready and all player operations run on the main thread.
+    unsafe {
+      let supported = match rate {
+        r if r < -1. => self.item.canPlayFastReverse(),
+        -1. => self.item.canPlayReverse(),
+        r if r < 0. => self.item.canPlaySlowReverse(),
+        r if r < 1. => self.item.canPlaySlowForward(),
+        r if r > 2. => self.item.canPlayFastForward(),
+        _ => true,
+      };
+      if supported {
+        self.player.setRate(rate);
+      } else {
+        self.player.pause();
+        self.scan = Some(Scan {
+          origin_ms: self.source_ms(),
+          started: Instant::now(),
+          rate,
+        });
+      }
+    }
+  }
+
+  // For rates the decoder cannot play, sample the source against a wall clock.
+  // Keep at most one exact seek outstanding, even when decoding a slow codec.
+  fn advance_scan(&mut self) {
+    if self.seek.is_some() {
+      return;
+    }
+    let Some(scan) = self.scan.take() else { return };
+    let offset_ms = scan.started.elapsed().as_secs_f64() * 1000. * f64::from(scan.rate);
+    let target = scan
+      .origin_ms
+      .saturating_add_signed(offset_ms.round() as i64);
+    if target != self.source_ms() {
+      self.request_seek(target, 0.);
+    }
+    if (scan.rate > 0. && target < self.end_ms) || (scan.rate < 0. && target > self.start_ms) {
+      self.scan = Some(scan);
+    }
+  }
+
+  fn adjacent_frame(&self, direction: i32) -> u64 {
+    let current = self.source_ms();
+    let from_out = current == self.end_ms && direction < 0;
+    let at_ms = current.min(self.end_ms - 1);
+    // AVPlayerItem.stepByCount ignores playback end times. Resolve the adjacent
+    // sample in presentation order, then apply both trim bounds before seeking.
+    // SAFETY: The loaded video track is retained and each cursor stays on this thread.
+    unsafe {
+      if self.track.canProvideSampleCursors()
+        && let Some(cursor) = self
+          .track
+          .makeSampleCursorWithPresentationTimeStamp(media_time(at_ms))
+      {
+        if !from_out && cursor.stepInPresentationOrderByCount(i64::from(direction)) == 0 {
+          return if direction < 0 {
+            self.start_ms
+          } else {
+            self.end_ms
+          };
+        }
+        // Round up so that a subsequent step still starts on the resolved sample.
+        let timestamp = cursor.presentationTimeStamp();
+        if timestamp.seconds().is_finite() {
+          return timestamp
+            .convert_scale(1000, CMTimeRoundingMethod::RoundTowardPositiveInfinity)
+            .value
+            .max(0) as u64;
+        }
+      }
+
+      let fps = self.track.nominalFrameRate();
+      let duration_ms = if fps.is_finite() && fps > 0. {
+        (1000. / fps).round().max(1.) as i64
+      } else {
+        33
+      };
+      current.saturating_add_signed(i64::from(direction) * duration_ms)
+    }
   }
 
   fn error(&self) -> Option<String> {

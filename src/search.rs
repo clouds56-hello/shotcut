@@ -10,7 +10,7 @@ use gpui::{
 use unicode_segmentation::UnicodeSegmentation;
 
 const CONTEXT: &str = "ClipSearch";
-const PLACEHOLDER: &str = "Search clips, source names, or notes";
+const PLACEHOLDER: &str = "Search clips and notes";
 
 actions!(
   clip_search,
@@ -379,14 +379,14 @@ impl Render for SearchInput {
       .tab_stop(true)
       .cursor(CursorStyle::IBeam)
       .w_full()
-      .h(px(36.))
+      .h(px(29.))
       .px(px(10.))
       .flex()
       .items_center()
-      .rounded(px(5.))
+      .rounded(px(3.))
       .border_1()
-      .border_color(rgb(if focused { 0x68858f } else { 0x313a40 }))
-      .bg(rgb(0x15191c))
+      .border_color(rgb(if focused { 0x4c9e99 } else { 0x363a40 }))
+      .bg(rgb(0x111315))
       .text_color(rgb(0xe2e8eb))
       .text_size(px(13.))
       .line_height(px(22.))

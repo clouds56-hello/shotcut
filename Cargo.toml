@@ -7,6 +7,7 @@ publish = false
 [dependencies]
 gpui = { version = "=0.3.0", default-features = false }
 gpui_platform = { version = "=0.3.0", default-features = false, features = ["font-kit"] }
+image = { version = "0.25", default-features = false }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 unicode-segmentation = "1"
@@ -16,14 +17,17 @@ block2 = "0.6"
 objc2 = "0.6"
 objc2-av-foundation = { version = "0.3.2", default-features = false, features = [
   "AVAsset",
+  "AVAssetImageGenerator",
   "AVAssetTrack",
   "AVMediaFormat",
   "AVPlayer",
   "AVPlayerItem",
+  "AVSampleCursor",
   "AVVideoCompositing",
   "AVVideoComposition",
   "block2",
   "objc2-core-foundation",
+  "objc2-core-graphics",
   "objc2-core-media",
 ] }
 objc2-av-kit = { version = "0.3.2", default-features = false, features = [
@@ -32,6 +36,12 @@ objc2-av-kit = { version = "0.3.2", default-features = false, features = [
   "objc2-av-foundation",
 ] }
 objc2-core-foundation = { version = "0.3.2", default-features = false, features = ["CFCGTypes"] }
+objc2-core-graphics = { version = "0.3.2", default-features = false, features = [
+  "CGBitmapContext",
+  "CGColorSpace",
+  "CGContext",
+  "CGImage",
+] }
 objc2-core-media = { version = "0.3.2", default-features = false, features = ["CMBase", "CMTime", "CMTimeRange"] }
 objc2-foundation = { version = "0.3.2", default-features = false, features = [
   "NSArray",

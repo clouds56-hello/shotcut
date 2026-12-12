@@ -12,11 +12,27 @@ cargo run -- --clips-dir ./clips --source-dir /path/to/source-videos
 
 Both directory flags are optional. The clip directory defaults to `./clips`. Choose the source folder in the app if you omit `--source-dir`.
 
-Select a clip to load its first frame in the embedded player. Click the video or press Space while the player has focus to play or pause. Drag the playhead to scrub inside the clip. Playback pauses at the out point, where **Replay** starts the clip again. The player shows both elapsed clip time and the absolute source timestamp. Click a time point to seek there and use **Copy reference** to share the selected clip or time point.
+## Review footage
+
+Select a thumbnail in **Media Pool** to open a clip at its first frame. Filter by usage or image quality and search descriptions, sources, and notes. Use **Refresh** after changing the JSON files. The media pool and inspector can be hidden independently. Narrow windows show one side panel at a time.
+
+The source viewer displays the original file timestamp. The ruler below it measures time from the start of the clip. Drag across the filmstrip to scrub, or click a marker on the ruler or in **Inspector** to pause on that moment. **Copy reference** copies the clip ID, source interval, and selected marker. **Show JSON** reveals the clip file in Finder.
+
+| Key | Action |
+| --- | --- |
+| Space or click the viewer | Play, pause, or replay from the in point |
+| J / K / L | Play backward, pause, or play forward. Repeat J or L for 2× and 4× |
+| Left / Right | Step one frame backward or forward |
+| Up / Down | Select the previous or next filtered clip |
+| Shift-Up / Shift-Down | Jump to the previous or next marker |
+| Home | Return to the clip start |
+| F | Toggle cinema view |
+| Command-F / Escape | Focus search or return to the viewer |
+| Command-R | Reload the clip folder |
 
 The player uses macOS AVFoundation and AVKit to read the original video. It supports formats macOS can decode and applies the clip's optional rotation and crop during playback.
 
-Use **Refresh** or Command-R after adding, editing, or deleting clip files. Command-F focuses search. **Show JSON** locates the selected clip file in Finder.
+Thumbnails are generated locally on demand and cached in memory. Playback stops at the clip boundaries. If the decoder lacks native support for a shuttle speed, the viewer samples frames at that speed. Frame stepping uses the track's sample timestamps when available and otherwise estimates the interval from the frame rate.
 
 The reviewer makes the editorial choices and sends precise feedback. The editing agent uses those references to assemble or revise the cut.
 

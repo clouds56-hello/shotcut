@@ -1,0 +1,315 @@
+use super::*;
+use gpui::{ObjectFit, img};
+use std::{cell::Cell, rc::Rc};
+
+#[derive(Clone, Copy)]
+struct Span {
+  start: u64,
+  end: u64,
+}
+
+impl Span {
+  fn duration(self) -> u64 {
+    self.end - self.start
+  }
+
+  fn fraction(self, time: u64) -> f32 {
+    (time.clamp(self.start, self.end) - self.start) as f32 / self.duration() as f32
+  }
+
+  fn sample(self, index: usize, count: usize) -> u64 {
+    let offset = u128::from(self.duration()) * (2 * index + 1) as u128 / (2 * count) as u128;
+    self.start + offset as u64
+  }
+}
+
+impl Review {
+  fn span(&self, clip: &Clip) -> Span {
+    if self.snapshot.ready {
+      Span {
+        start: self.snapshot.start_ms,
+        end: self.snapshot.end_ms,
+      }
+    } else {
+      Span {
+        start: clip.start_ms,
+        end: clip.end_ms,
+      }
+    }
+  }
+
+  pub(super) fn source_position(&self, clip: &Clip) -> u64 {
+    let span = self.span(clip);
+    self
+      .scrub
+      .as_ref()
+      .map_or(self.snapshot.source_ms, |scrub| scrub.source_ms)
+      .clamp(span.start, span.end)
+  }
+
+  pub(super) fn jump_marker(&mut self, forward: bool, window: &mut Window, cx: &mut Context<Self>) {
+    let Some(clip) = self.current() else { return };
+    let current = if self.snapshot.ready {
+      self.source_position(clip)
+    } else {
+      self.selected_time(clip)
+    };
+    let next = clip
+      .time_points
+      .iter()
+      .enumerate()
+      .filter(|(_, point)| {
+        if forward {
+          point.time_ms > current
+        } else {
+          point.time_ms < current
+        }
+      })
+      .min_by_key(|(_, point)| point.time_ms.abs_diff(current));
+    if let Some((index, _)) = next {
+      self.set_point(Some(index), window, cx);
+    }
+  }
+
+  pub(super) fn timeline(
+    &self,
+    clip: &Clip,
+    width: Pixels,
+    height: Pixels,
+    window: &Window,
+    cx: &mut Context<Self>,
+  ) -> Div {
+    let span = self.span(clip);
+    let elapsed = self.source_position(clip) - span.start;
+    let compact = height < px(650.);
+    let strip_height = if compact { 38. } else { 60. };
+    let track_width = f32::from(width) - 36.;
+    let count = (track_width / (strip_height * 1.78)).round().clamp(4., 24.) as usize;
+    let frames = (0..count)
+      .map(|index| {
+        let image = self
+          .snapshot
+          .ready
+          .then(|| {
+            self.thumbnails.get_at(
+              self.source_dir.as_deref(),
+              clip,
+              span.sample(index, count),
+              window,
+              cx,
+            )
+          })
+          .flatten();
+        div()
+          .flex_1()
+          .h_full()
+          .min_w(px(0.))
+          .overflow_hidden()
+          .bg(rgb(RAISED))
+          .when_some(image, |cell, frame| {
+            cell.child(img(frame).size_full().object_fit(ObjectFit::Cover))
+          })
+      })
+      .collect::<Vec<_>>();
+    let track = self
+      .track(clip, span, track_width, strip_height, cx)
+      .child(
+        div()
+          .absolute()
+          .top(px(31.))
+          .left_0()
+          .right_0()
+          .h(px(strip_height))
+          .flex()
+          .gap(px(1.))
+          .overflow_hidden()
+          .children(frames),
+      )
+      .when(self.snapshot.ready, |track| {
+        track.child(
+          div()
+            .absolute()
+            .left(relative(span.fraction(span.start + elapsed)))
+            .top(px(1.))
+            .bottom_0()
+            .ml(px(-1.))
+            .w(px(2.))
+            .bg(rgb(PLAYHEAD))
+            .child(
+              div()
+                .ml(px(-4.))
+                .w(px(10.))
+                .h(px(8.))
+                .bg(rgb(PLAYHEAD))
+                .rounded(px(1.)),
+            ),
+        )
+      });
+    div()
+      .flex_none()
+      .flex()
+      .flex_col()
+      .border_t_1()
+      .border_color(rgb(0x070809))
+      .bg(rgb(PANEL))
+      .pb_3()
+      .px(px(18.))
+      .child(
+        div()
+          .flex()
+          .gap_2()
+          .items_center()
+          .h(px(40.))
+          .child(timecode(format_time(elapsed)).text_color(rgb(ACCENT)))
+          .child(timecode(format!("/ {}", format_time(span.duration()))).text_color(rgb(MUTED)))
+          .child(
+            div()
+              .flex_1()
+              .min_w(px(0.))
+              .truncate()
+              .text_color(rgb(MUTED))
+              .when_some(self.status.as_ref(), |message, text| {
+                message.child(text.clone())
+              }),
+          )
+          .when(!clip.time_points.is_empty(), |bar| {
+            bar
+              .child(
+                button("marker-back", "‹ Marker", false)
+                  .on_click(cx.listener(|view, _, window, cx| view.jump_marker(false, window, cx))),
+              )
+              .child(
+                button("marker-next", "Marker ›", false)
+                  .on_click(cx.listener(|view, _, window, cx| view.jump_marker(true, window, cx))),
+              )
+          })
+          .child(
+            button("copy-reference", "Copy reference", false)
+              .on_click(cx.listener(|view, _, _, cx| view.copy_reference(cx))),
+          ),
+      )
+      .child(track)
+  }
+
+  fn track(
+    &self,
+    clip: &Clip,
+    span: Span,
+    width: f32,
+    height: f32,
+    cx: &mut Context<Self>,
+  ) -> Stateful<Div> {
+    let bounds = Rc::new(Cell::new(None::<Bounds<Pixels>>));
+    let down = bounds.clone();
+    let drag = bounds.clone();
+    let up = bounds.clone();
+    let outside = bounds.clone();
+    let step = tick_interval(span.duration(), width);
+    let major = (span.duration() / step).min(80);
+    let ticks = (0..=major).map(|index| {
+      let offset = index * step;
+      let fraction = offset as f32 / span.duration() as f32;
+      div()
+        .absolute()
+        .left(relative(fraction))
+        .top(px(3.))
+        .h(px(25.))
+        .flex()
+        .items_end()
+        .child(div().h(px(8.)).w(px(1.)).bg(rgb(0x78818b)))
+        .when((1. - fraction) * width > 76., |tick| {
+          tick.child(
+            timecode(format_time(offset))
+              .ml(px(3.))
+              .mb(px(8.))
+              .text_size(px(10.))
+              .text_color(rgb(MUTED)),
+          )
+        })
+    });
+    let markers = clip.time_points.iter().enumerate().map(|(index, point)| {
+      let selected = self.point_index == Some(index);
+      div()
+        .id(("ruler-marker", index))
+        .absolute()
+        .left(relative(span.fraction(point.time_ms)))
+        .ml(px(-7.))
+        .top(px(15.))
+        .size(px(14.))
+        .cursor_pointer()
+        .flex()
+        .items_center()
+        .justify_center()
+        .child(
+          div()
+            .size(px(9.))
+            .rounded(px(2.))
+            .bg(rgb(if selected { TEXT } else { ACCENT })),
+        )
+        .on_mouse_down(
+          MouseButton::Left,
+          cx.listener(move |view, _, window, cx| {
+            cx.stop_propagation();
+            view.set_point(Some(index), window, cx);
+          }),
+        )
+    });
+    div()
+      .id("player-scrubber")
+      .relative()
+      .w_full()
+      .h(px(height + 32.))
+      .when(self.snapshot.ready, |track| track.cursor_pointer())
+      .child(
+        canvas(
+          move |geometry, _, _| bounds.set(Some(geometry)),
+          |_, (), _, _| {},
+        )
+        .absolute()
+        .size_full(),
+      )
+      .children(ticks)
+      .children(markers)
+      .on_mouse_down(
+        MouseButton::Left,
+        cx.listener(move |view, event: &gpui::MouseDownEvent, window, cx| {
+          if let Some(bounds) = down.get() {
+            view.start_scrub(bounds, event.position.x, window, cx);
+          }
+        }),
+      )
+      .on_mouse_move(
+        cx.listener(move |view, event: &gpui::MouseMoveEvent, _, cx| {
+          if let Some(bounds) = drag.get() {
+            view.drag_scrub(bounds, event.position.x, cx);
+          }
+        }),
+      )
+      .on_mouse_up(
+        MouseButton::Left,
+        cx.listener(move |view, event: &gpui::MouseUpEvent, _, cx| {
+          if let Some(bounds) = up.get() {
+            view.end_scrub(bounds, event.position.x, cx);
+          }
+        }),
+      )
+      .on_mouse_up_out(
+        MouseButton::Left,
+        cx.listener(move |view, event: &gpui::MouseUpEvent, _, cx| {
+          if let Some(bounds) = outside.get() {
+            view.end_scrub(bounds, event.position.x, cx);
+          }
+        }),
+      )
+  }
+}
+
+fn tick_interval(duration: u64, width: f32) -> u64 {
+  let minimum = duration.div_ceil((width / 96.).floor().max(1.) as u64);
+  let base = 10u64.pow(minimum.ilog10());
+  [1, 2, 5, 10]
+    .into_iter()
+    .map(|factor| base.saturating_mul(factor))
+    .find(|step| *step >= minimum)
+    .unwrap_or(minimum)
+}

@@ -1,0 +1,292 @@
+use super::*;
+use gpui::{Focusable, KeyDownEvent, PathBuilder, point};
+
+#[derive(Clone, Copy)]
+enum Transport {
+  PreviousClip,
+  StepBack,
+  Toggle,
+  StepForward,
+  NextClip,
+  Reverse,
+  Stop,
+  Forward,
+}
+
+impl Review {
+  pub(super) fn review_key(
+    &mut self,
+    event: &KeyDownEvent,
+    window: &mut Window,
+    cx: &mut Context<Self>,
+  ) {
+    let key = &event.keystroke;
+    let searching = self.search.read(cx).focus_handle(cx).is_focused(window);
+    if key.key == "escape" {
+      if searching {
+        self.focus_player(window, cx);
+      } else if self.panels.cinema {
+        self.toggle_cinema(window, cx);
+      }
+      return;
+    }
+    if searching || key.modifiers.platform || key.modifiers.alt || key.modifiers.control {
+      return;
+    }
+    if key.modifiers.shift {
+      match key.key.as_str() {
+        "up" => self.jump_marker(false, window, cx),
+        "down" => self.jump_marker(true, window, cx),
+        _ => return,
+      }
+    } else {
+      match key.key.as_str() {
+        "up" => self.move_selection(-1, cx),
+        "down" => self.move_selection(1, cx),
+        "left" => self.transport(Transport::StepBack, window, cx),
+        "right" => self.transport(Transport::StepForward, window, cx),
+        "j" if !event.is_held => self.transport(Transport::Reverse, window, cx),
+        "k" => self.transport(Transport::Stop, window, cx),
+        "l" if !event.is_held => self.transport(Transport::Forward, window, cx),
+        "f" if !event.is_held => self.toggle_cinema(window, cx),
+        "home" => self.set_point(None, window, cx),
+        _ => return,
+      }
+    }
+    cx.stop_propagation();
+  }
+
+  fn transport(&mut self, command: Transport, window: &mut Window, cx: &mut Context<Self>) {
+    self.focus_player(window, cx);
+    match command {
+      Transport::PreviousClip => return self.move_selection(-1, cx),
+      Transport::NextClip => return self.move_selection(1, cx),
+      Transport::Toggle => return self.toggle_playback(window, cx),
+      _ => {}
+    }
+    if !self.snapshot.ready || self.scrub.is_some() {
+      return;
+    }
+    let Ok(player) = &mut self.player else { return };
+    self.point_index = None;
+    self.status = None;
+    match command {
+      Transport::StepBack => player.step_frame(-1),
+      Transport::StepForward => player.step_frame(1),
+      Transport::Stop => player.pause(),
+      Transport::Reverse | Transport::Forward => {
+        let direction = if matches!(command, Transport::Reverse) {
+          -1.
+        } else {
+          1.
+        };
+        let rate = (self.snapshot.rate * direction * 2.).clamp(1., 4.);
+        player.shuttle(direction * rate);
+      }
+      _ => unreachable!(),
+    }
+    self.refresh_player(cx);
+    cx.notify();
+  }
+
+  pub(super) fn viewer(&self, clip: &Clip, cx: &mut Context<Self>) -> Div {
+    let ready = self.snapshot.ready;
+    let source_ms = self.source_position(clip);
+    let video = div()
+      .relative()
+      .flex_1()
+      .min_h(px(0.))
+      .w_full()
+      .bg(rgb(0x050607))
+      .map(|stage| {
+        if let Ok(player) = &self.player
+          && ready
+        {
+          stage.child(player.view()).child(
+            div()
+              .id("player-surface")
+              .absolute()
+              .inset_0()
+              .occlude()
+              .cursor_pointer()
+              .on_click(cx.listener(|view, _, window, cx| view.toggle_playback(window, cx))),
+          )
+        } else {
+          let message = self
+            .player
+            .as_ref()
+            .err()
+            .or(self.snapshot.error.as_ref())
+            .map(String::as_str)
+            .unwrap_or_else(|| match &self.media {
+              MediaState::Empty => "Choose the folder containing the original videos.",
+              MediaState::Loading | MediaState::Loaded => "Loading video…",
+              MediaState::Failed(error) => error,
+            });
+          stage.child(player_message(message.to_owned()))
+        }
+      });
+    let current = self
+      .visible
+      .iter()
+      .position(|index| Some(*index) == self.selected)
+      .unwrap_or(0);
+    let controls = [
+      (Transport::PreviousClip, "Previous clip    ↑", current > 0),
+      (Transport::StepBack, "Previous frame    ←", ready),
+      (
+        Transport::Toggle,
+        if self.snapshot.playing {
+          "Pause    Space"
+        } else if source_ms == self.snapshot.end_ms {
+          "Replay    Space"
+        } else {
+          "Play    Space"
+        },
+        ready,
+      ),
+      (Transport::StepForward, "Next frame    →", ready),
+      (
+        Transport::NextClip,
+        "Next clip    ↓",
+        current + 1 < self.visible.len(),
+      ),
+    ]
+    .into_iter()
+    .enumerate()
+    .map(|(index, (command, label, enabled))| {
+      let central = matches!(command, Transport::Toggle);
+      let color = if !enabled {
+        0x515760
+      } else if central {
+        ACCENT
+      } else {
+        TEXT
+      };
+      div()
+        .id(("transport", index))
+        .w(px(if central { 42. } else { 32. }))
+        .h(px(30.))
+        .flex()
+        .justify_center()
+        .items_center()
+        .rounded(px(3.))
+        .child(symbol(command, self.snapshot.playing, color))
+        .tooltip(move |_, cx| cx.new(|_| Tip(label)).into())
+        .when(enabled, |button| {
+          button
+            .cursor_pointer()
+            .hover(|style| style.bg(rgb(0x353a40)))
+            .on_click(cx.listener(move |view, _, window, cx| view.transport(command, window, cx)))
+        })
+    });
+    let rate = self.snapshot.rate;
+    div()
+      .flex_1()
+      .min_w(px(0.))
+      .flex()
+      .flex_col()
+      .bg(rgb(PANEL))
+      .child(
+        section_header("Source")
+          .child(
+            div()
+              .flex_1()
+              .truncate()
+              .text_color(rgb(MUTED))
+              .child(clip.source_file.clone()),
+          )
+          .child(
+            timecode(format_time(source_ms))
+              .text_color(rgb(ACCENT))
+              .text_size(px(14.)),
+          ),
+      )
+      .child(video)
+      .child(
+        div()
+          .flex_none()
+          .h(px(46.))
+          .flex()
+          .items_center()
+          .px_3()
+          .child(div().flex_1().text_color(rgb(MUTED)).when_else(
+            self.snapshot.playing && rate != 1.,
+            |label| label.child(format!("{rate}×")),
+            |label| label.child(format!("{} / {}", current + 1, self.visible.len())),
+          ))
+          .children(controls)
+          .child(
+            div().flex_1().flex().justify_end().child(
+              button(
+                "mute",
+                if self.muted { "Unmute" } else { "Mute" },
+                self.muted,
+              )
+              .when(ready, |button| {
+                button.on_click(cx.listener(|view, _, window, cx| view.toggle_mute(window, cx)))
+              })
+              .when(!ready, |button| button.opacity(0.4).cursor_default()),
+            ),
+          ),
+      )
+  }
+}
+
+struct Tip(&'static str);
+impl Render for Tip {
+  fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+    div()
+      .px_2()
+      .py_1()
+      .bg(rgb(RAISED))
+      .border_1()
+      .border_color(rgb(BORDER))
+      .rounded(px(3.))
+      .text_xs()
+      .text_color(rgb(TEXT))
+      .child(self.0)
+  }
+}
+
+fn symbol(command: Transport, playing: bool, color: u32) -> impl IntoElement {
+  canvas(
+    |_, _, _| (),
+    move |bounds, (), window, _| {
+      let reverse = matches!(command, Transport::StepBack | Transport::PreviousClip);
+      let position = |x: f32, y: f32| {
+        let x = if reverse { 20. - x } else { x };
+        bounds.origin + point(px(x), px(y))
+      };
+      let mut shape = PathBuilder::fill();
+      let mut polygon = |vertices: &[(f32, f32)]| {
+        shape.move_to(position(vertices[0].0, vertices[0].1));
+        for &(x, y) in &vertices[1..] {
+          shape.line_to(position(x, y));
+        }
+        shape.close();
+      };
+      match command {
+        Transport::Toggle if playing => {
+          for x in [4., 12.] {
+            polygon(&[(x, 3.), (x + 4., 3.), (x + 4., 17.), (x, 17.)]);
+          }
+        }
+        Transport::Toggle => polygon(&[(4., 2.), (18., 10.), (4., 18.)]),
+        Transport::StepBack | Transport::StepForward => {
+          polygon(&[(5., 4.), (7., 4.), (7., 16.), (5., 16.)]);
+          polygon(&[(9., 4.), (17., 10.), (9., 16.)]);
+        }
+        Transport::PreviousClip | Transport::NextClip => {
+          polygon(&[(3., 4.), (12., 10.), (3., 16.)]);
+          polygon(&[(13., 4.), (15., 4.), (15., 16.), (13., 16.)]);
+        }
+        _ => unreachable!(),
+      }
+      if let Ok(shape) = shape.build() {
+        window.paint_path(shape, rgb(color));
+      }
+    },
+  )
+  .size(px(20.))
+}

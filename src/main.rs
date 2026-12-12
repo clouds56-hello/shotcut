@@ -3,6 +3,7 @@ mod media;
 mod player;
 mod review;
 mod search;
+mod thumbnails;
 
 use gpui::{
   App, AppContext, Bounds, QuitMode, TitlebarOptions, WindowBounds, WindowOptions, px, size,
@@ -67,7 +68,7 @@ fn main() -> ExitCode {
         |window, cx| {
           let review =
             cx.new(|cx| review::Review::new(options.clips_dir, options.source_dir, window, cx));
-          review.update(cx, |review, cx| review.focus_search(window, cx));
+          review.update(cx, |review, cx| review.focus_player(window, cx));
           review
         },
       );
