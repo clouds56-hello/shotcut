@@ -12,7 +12,9 @@ cargo run -- --clips-dir ./clips --source-dir /path/to/source-videos
 
 Both directory flags are optional. The clip directory defaults to `./clips`. Choose the source folder in the app if you omit `--source-dir`.
 
-Pass `--resume` to remember the last clip, source position, and window bounds between launches. Clip Review saves this state in `.clip-review/session.json` in the clip folder specified at launch. Session history applies only to that folder. Launch with a different `--clips-dir` to resume another folder separately.
+Pass `--resume` to remember the last clip, source position, window bounds, and **Source Tape** and **Filmstrip** settings between launches. Clip Review saves these in `.clip-review/session.json` in the clip folder specified at launch. Playback always starts paused. Search, filters, temporary marks, and zoom reset on launch.
+
+Changing clip folders resets the search and filters. The window remembers each folder's layout and playhead until it closes. To save another folder's session across launches, start with that folder as `--clips-dir` and pass `--resume`.
 
 ## Review footage
 

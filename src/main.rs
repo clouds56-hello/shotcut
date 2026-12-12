@@ -38,6 +38,8 @@ fn options() -> Result<Option<Options>, String> {
       _ => return Err(format!("Unknown argument: {}", arg.to_string_lossy())),
     }
   }
+  // A folder opened again through the native picker has an absolute path.
+  result.clips_dir = std::path::absolute(&result.clips_dir).map_err(|error| error.to_string())?;
   Ok(Some(result))
 }
 

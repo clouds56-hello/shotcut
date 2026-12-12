@@ -70,11 +70,38 @@ impl Placement {
   }
 }
 
-#[derive(Debug, PartialEq, Serialize, Deserialize)]
-struct Checkpoint {
+#[derive(Clone, Copy, Default, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub(crate) struct Layout {
+  pub(crate) source_tape: bool,
+  pub(crate) filmstrips: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+struct Position {
   segment_id: String,
   source_ms: u64,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+struct Checkpoint {
+  // Keep the original top-level position fields in existing session files.
+  #[serde(flatten)]
+  position: Option<Position>,
   window: Placement,
+  #[serde(default)]
+  layout: Layout,
+}
+
+impl Checkpoint {
+  // A layout can change while the player is loading, scrubbing or offline.
+  // Keep even an unsaved playhead update from the same debounce interval.
+  fn continuing(mut self, previous: Option<Self>) -> Self {
+    if self.position.is_none() {
+      self.position = previous.and_then(|state| state.position);
+    }
+    self
+  }
 }
 
 pub struct Session {
@@ -99,7 +126,10 @@ impl Session {
 
   pub fn attach(self, review: &mut Review, window: &mut Window, cx: &mut Context<Review>) {
     if let Some(saved) = &self.saved {
-      review.resume_at(saved.segment_id.clone(), saved.source_ms);
+      review.restore_layout(saved.layout);
+      if let Some(position) = &saved.position {
+        review.resume_at(position.segment_id.clone(), position.source_ms);
+      }
     }
 
     let (sender, receiver) = mpsc::channel();
@@ -119,11 +149,13 @@ impl Session {
       if view.clips_dir() != folder {
         return None;
       }
-      let (id, source_ms) = view.resume_position()?;
       Some(Checkpoint {
-        segment_id: id.to_owned(),
-        source_ms,
+        position: view.resume_position().map(|(id, source_ms)| Position {
+          segment_id: id.to_owned(),
+          source_ms,
+        }),
         window: placement.get(),
+        layout: view.layout(),
       })
     };
     let changes = sender.clone();
@@ -147,23 +179,26 @@ impl Session {
 
   fn write_changes(mut self, receiver: Receiver<Option<Checkpoint>>) {
     // Coalesce playhead updates until playback or resizing settles. A close flushes immediately.
-    while let Ok(Some(mut state)) = receiver.recv() {
+    let mut latest = self.saved.clone();
+    while let Ok(Some(first)) = receiver.recv() {
+      let mut state = first.continuing(latest);
       let closing = loop {
         match receiver.recv_timeout(Duration::from_millis(450)) {
-          Ok(Some(next)) => state = next,
+          Ok(Some(next)) => state = next.continuing(Some(state)),
           Err(RecvTimeoutError::Timeout) => break false,
           Ok(None) | Err(RecvTimeoutError::Disconnected) => break true,
         }
       };
       if self.saved.as_ref() != Some(&state) {
         match save(&self.clips_dir, &state) {
-          Ok(()) => self.saved = Some(state),
+          Ok(()) => self.saved = Some(state.clone()),
           Err(error) => eprintln!("Could not save the review session: {error}"),
         }
       }
       if closing {
         break;
       }
+      latest = Some(state);
     }
   }
 }
@@ -193,16 +228,88 @@ fn save(clips_dir: &Path, state: &Checkpoint) -> io::Result<()> {
 mod tests {
   use super::*;
   use gpui::{point, size};
+  use serde_json::json;
+  use tempfile::tempdir;
+
+  fn placement() -> Placement {
+    Placement {
+      display_index: None,
+      frame: Bounds::new(point(px(50.), px(48.)), size(px(1200.), px(831.))),
+      titlebar_height: px(28.),
+    }
+  }
+
+  #[test]
+  fn old_sessions_restore_the_position_with_the_original_layout() {
+    let old = json!({
+      "segment_id": "first",
+      "source_ms": 4200,
+      "window": placement(),
+    });
+    let state: Checkpoint = serde_json::from_value(old).unwrap();
+    assert_eq!(state.layout, Layout::default());
+    let position = state.position.unwrap();
+    assert_eq!(position.segment_id, "first");
+    assert_eq!(position.source_ms, 4200);
+  }
+
+  #[test]
+  fn a_layout_can_round_trip_before_any_media_is_ready() {
+    let state = Checkpoint {
+      position: None,
+      window: placement(),
+      layout: Layout {
+        source_tape: true,
+        filmstrips: false,
+      },
+    };
+    let value = serde_json::to_value(&state).unwrap();
+    assert!(value.get("segment_id").is_none());
+    assert!(value.get("source_ms").is_none());
+    assert_eq!(serde_json::from_value::<Checkpoint>(value).unwrap(), state);
+  }
+
+  #[test]
+  fn closing_flushes_the_latest_layout_and_last_playable_position() {
+    let folder = tempdir().unwrap();
+    let mut state = Checkpoint {
+      position: Some(Position {
+        segment_id: "first".into(),
+        source_ms: 1234,
+      }),
+      window: placement(),
+      layout: Layout::default(),
+    };
+    let session = Session {
+      clips_dir: folder.path().to_owned(),
+      saved: Some(state.clone()),
+    };
+    let (sender, receiver) = mpsc::channel();
+    state.position = Some(Position {
+      segment_id: "second".into(),
+      source_ms: 5678,
+    });
+    sender.send(Some(state.clone())).unwrap();
+    state.position = None;
+    state.layout.source_tape = true;
+    sender.send(Some(state.clone())).unwrap();
+    state.layout.filmstrips = true;
+    sender.send(Some(state.clone())).unwrap();
+    sender.send(None).unwrap();
+    session.write_changes(receiver);
+
+    let bytes = fs::read(folder.path().join(".clip-review/session.json")).unwrap();
+    let saved: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(saved["segment_id"], "second");
+    assert_eq!(saved["source_ms"], 5678);
+    assert_eq!(saved["layout"], json!(state.layout));
+  }
 
   #[test]
   fn restoring_content_size_does_not_add_a_titlebar_on_every_launch() {
     let display = Bounds::new(point(px(0.), px(24.)), size(px(1512.), px(920.)));
     let minimum = size(px(820.), px(540.));
-    let mut placement = Placement {
-      display_index: None,
-      frame: Bounds::new(point(px(50.), px(48.)), size(px(1200.), px(831.))),
-      titlebar_height: px(28.),
-    };
+    let mut placement = placement();
     let content = placement.fit(display, minimum);
     assert_eq!(content.origin, placement.frame.origin);
     assert_eq!(content.size, size(px(1200.), px(803.)));

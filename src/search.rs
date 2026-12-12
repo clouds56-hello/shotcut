@@ -92,6 +92,17 @@ impl SearchInput {
     &self.query
   }
 
+  pub fn clear(&mut self, cx: &mut Context<Self>) {
+    self.text.clear();
+    self.query.clear();
+    self.anchor = 0;
+    self.caret = 0;
+    self.marked = None;
+    self.geometry = None;
+    self.dragging = false;
+    cx.notify();
+  }
+
   fn selection(&self) -> Range<usize> {
     self.anchor.min(self.caret)..self.anchor.max(self.caret)
   }

@@ -115,6 +115,7 @@ pub struct Review {
   thumbnails: Thumbnails,
   skim: skim::Skimmer,
   panels: workspace::Panels,
+  visits: workspace::FolderViews,
   focus: FocusHandle,
   scroll: UniformListScrollHandle,
   inspector_scroll: gpui::ScrollHandle,
@@ -194,6 +195,7 @@ impl Review {
       thumbnails: Thumbnails::default(),
       skim: skim::Skimmer::default(),
       panels: workspace::Panels::default(),
+      visits: workspace::FolderViews::default(),
       focus,
       scroll: UniformListScrollHandle::new(),
       inspector_scroll: gpui::ScrollHandle::new(),
@@ -220,6 +222,21 @@ impl Review {
 
   pub fn resume_at(&mut self, id: String, source_ms: u64) {
     self.restore = Some((id, source_ms));
+  }
+
+  pub(crate) fn layout(&self) -> crate::session::Layout {
+    crate::session::Layout {
+      source_tape: self.tape.enabled,
+      filmstrips: self.panels.filmstrips,
+    }
+  }
+
+  pub(crate) fn restore_layout(&mut self, layout: crate::session::Layout) {
+    self.tape.enabled = layout.source_tape;
+    if self.panels.filmstrips != layout.filmstrips {
+      self.panels.filmstrips = layout.filmstrips;
+      self.scroll = UniformListScrollHandle::new();
+    }
   }
 
   pub fn resume_position(&self) -> Option<(&str, u64)> {
@@ -383,12 +400,7 @@ impl Review {
           if let Some(path) = paths.into_iter().next() {
             view.status = None;
             match kind {
-              Directory::Clips => {
-                view.flag_filter = flags::Filter::Any;
-                view.restore = None;
-                view.clips_dir = path;
-                view.reload(cx);
-              }
+              Directory::Clips => view.open_clip_folder(path, cx),
               Directory::Source => {
                 view.source_dir = Some(path);
                 view.thumbnails.clear(cx);

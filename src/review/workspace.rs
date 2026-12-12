@@ -1,6 +1,26 @@
 use super::pool::POOL_WIDTH;
 use super::*;
+use crate::session::Layout;
+use std::collections::HashMap;
+
 const INSPECTOR_WIDTH: f32 = 250.;
+
+#[derive(Default)]
+struct Visit {
+  layout: Layout,
+  position: Option<(String, u64)>,
+}
+
+// Other folders opened in this window do not opt into saving sessions to disk.
+#[derive(Default)]
+pub(super) struct FolderViews(HashMap<PathBuf, Visit>);
+
+impl FolderViews {
+  fn switch(&mut self, current: PathBuf, visit: Visit, next: &std::path::Path) -> Visit {
+    self.0.insert(current, visit);
+    self.0.remove(next).unwrap_or_default()
+  }
+}
 
 pub(super) struct Panels {
   pool: bool,
@@ -41,6 +61,41 @@ impl Panels {
 }
 
 impl Review {
+  pub(super) fn open_clip_folder(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+    if self.clips_dir != path {
+      let leaving = Visit {
+        layout: self.layout(),
+        position: self
+          .resume_position()
+          .map(|(id, ms)| (id.to_owned(), ms))
+          .or_else(|| self.restore.take()),
+      };
+      let next = self.visits.switch(self.clips_dir.clone(), leaving, &path);
+      self.clips_dir = path;
+      self.restore_layout(next.layout);
+      self.restore = next.position;
+
+      // Detach the outgoing library immediately. Its selection, player and
+      // filters must not affect a folder that happens to reuse a segment ID.
+      self.selected = None;
+      self.point_index = None;
+      self.load_media(cx);
+      self.flags.finish();
+      self.flags = flags::Store::default();
+      self.visible.clear();
+      self.library.clips.clear();
+      self.library.errors.clear();
+      self.search_index.clear();
+      self.tape.rebuild(&[], &[]);
+      self.usage = Usage::All;
+      self.score = None;
+      self.flag_filter = flags::Filter::Any;
+      self.search.update(cx, |search, cx| search.clear(cx));
+      self.scroll = UniformListScrollHandle::new();
+    }
+    self.reload(cx);
+  }
+
   pub(super) fn toggle_cinema(&mut self, window: &mut Window, cx: &mut Context<Self>) {
     if self.scrub.is_some() || self.tape.dragging() {
       return;
@@ -361,5 +416,34 @@ impl Render for Review {
               }),
           ),
       )
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  #[test]
+  fn changing_folders_keeps_each_layout_and_playhead_separate() {
+    let mut views = FolderViews::default();
+    let a = PathBuf::from("first");
+    let b = PathBuf::from("second");
+    let prior = Visit {
+      layout: Layout {
+        source_tape: true,
+        filmstrips: true,
+      },
+      position: Some(("same-id".into(), 1234)),
+    };
+    let mut other = views.switch(a.clone(), prior, &b);
+    assert!(other.position.is_none());
+    assert_eq!(other.layout, Layout::default());
+    other.position = Some(("same-id".into(), 5678));
+    let restored = views.switch(b.clone(), other, &a);
+    assert_eq!(restored.position.as_ref().unwrap().1, 1234);
+    assert!(restored.layout.source_tape && restored.layout.filmstrips);
+    let other = views.switch(a, restored, &b);
+    assert_eq!(other.position.unwrap().1, 5678);
+    assert_eq!(other.layout, Layout::default());
   }
 }
