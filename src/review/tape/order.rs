@@ -3,11 +3,14 @@ mod view;
 
 use super::*;
 use history::History;
+use std::{collections::HashMap, ops::Range};
 pub(super) use view::{HANDLE_HEIGHT, INSERT};
 
 #[derive(Default)]
 pub(super) struct Order {
   history: History,
+  // Keep a removed shot's last trim until it can no longer be restored.
+  removed: HashMap<usize, Range<u64>>,
   drag: Option<ShotDrag>,
   confirm_exit: bool,
 }
@@ -42,6 +45,7 @@ impl Destination {
 
 enum Action {
   Move(usize, usize),
+  Remove(usize),
   Undo,
   Redo,
 }
@@ -83,9 +87,9 @@ impl SourceTape {
 }
 
 impl Review {
-  fn can_reorder(&self) -> bool {
+  fn can_change_shots(&self) -> bool {
     self.preview.is_some()
-      && self.visible.len() > 1
+      && !self.visible.is_empty()
       && !self.loading
       && !self.drafts.busy()
       && !self.comparison.adjusted()
@@ -94,12 +98,25 @@ impl Review {
       && !self.tape.dragging()
   }
 
-  pub(in crate::review) fn nudge_shot(&mut self, forward: bool, cx: &mut Context<Self>) {
-    let Some(from) = self
+  fn can_reorder(&self) -> bool {
+    self.visible.len() > 1 && self.can_change_shots()
+  }
+
+  pub(super) fn active_shot(&self) -> Option<usize> {
+    self
       .comparison
       .selected_row()
       .or_else(|| self.current_row())
-    else {
+  }
+
+  pub(in crate::review) fn remove_shot(&mut self, cx: &mut Context<Self>) {
+    if let Some(row) = self.active_shot() {
+      self.change_order(Action::Remove(row), cx);
+    }
+  }
+
+  pub(in crate::review) fn nudge_shot(&mut self, forward: bool, cx: &mut Context<Self>) {
+    let Some(from) = self.active_shot() else {
       return;
     };
     if let Some(to) = from.checked_add_signed(if forward { 1 } else { -1 }) {
@@ -116,22 +133,22 @@ impl Review {
   }
 
   fn change_order(&mut self, action: Action, cx: &mut Context<Self>) {
-    if !self.can_reorder() {
+    if !self.can_change_shots() {
       return;
     }
     let history = &mut self.tape.order.history;
     let Some(row) = (match action {
       Action::Move(from, to) => history.apply(&mut self.visible, from, to).then_some(to),
+      Action::Remove(row) => history.remove(&mut self.visible, row),
       Action::Undo => history.undo(&mut self.visible),
       Action::Redo => history.redo(&mut self.visible),
     }) else {
       return;
     };
-    // The old map still holds the latest saved trims, even when undoing a
-    // move that predates a trim. Only the order belongs in the undo stack.
-    let trims = self
-      .tape_shots()
-      .collect::<std::collections::HashMap<_, _>>();
+    // The old map holds the latest trims for every shot still on the tape.
+    // An undo can also bring back a shot from an earlier, longer version.
+    let mut trims = std::mem::take(&mut self.tape.order.removed);
+    trims.extend(self.tape_shots());
     let index = self.visible[row];
     let range = &trims[&index];
     let time = if self.selected == Some(index) && !self.comparison.active() {
@@ -146,7 +163,9 @@ impl Review {
     self.music.pause();
     let viewport = self.tape.viewport;
     self.set_edit_tape(&trims);
-    self.tape.viewport = viewport;
+    self.tape.viewport = viewport.resized(self.tape_duration());
+    trims.retain(|index, _| self.tape.map.row(*index).is_none());
+    self.tape.order.removed = trims;
     // Invalidate the old player's pending seeks and the old neighbor decoder.
     self.selected = None;
     self.seek_row(row, time, 0., cx);

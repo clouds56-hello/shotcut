@@ -14,7 +14,7 @@ impl Review {
     title
   }
 
-  pub(in crate::review) fn edit_controls(&self, cx: &Context<Self>) -> Div {
+  pub(in crate::review) fn edit_controls(&self, width: Pixels, cx: &Context<Self>) -> Div {
     let save = self.can_save_edit();
     let play = self.can_play_edit();
     let copied = self.drafts.feedback.visible();
@@ -24,6 +24,7 @@ impl Review {
       .gap_1()
       .items_center()
       .children(self.order_controls(cx))
+      .children(self.remove_shot_button(width, cx))
       .child(
         button("play-edit", "Play all", false)
           .h(px(21.))

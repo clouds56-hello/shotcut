@@ -195,6 +195,9 @@ impl Review {
           view.edit_music(change, window, cx);
         }))
     };
+    let outside = self.preview.is_some()
+      && mix.enabled
+      && track.placement.slice(0..self.tape_duration()).is_none();
     let clock = track.placement.source_at(position).map_or_else(
       || {
         if i128::from(position) < i128::from(start) {
@@ -237,12 +240,18 @@ impl Review {
             .on_click(cx.listener(|view, _, window, cx| view.choose_music(window, cx))),
         )
         .when(width >= px(760.), |row| {
-          let label = if comparing {
+          let label = if outside {
+            "Outside edit".into()
+          } else if comparing {
             format!("At cut  {clock}")
           } else {
             clock
           };
-          row.child(timecode(label).text_color(rgb(MUTED)).mr_2())
+          row.child(
+            timecode(label)
+              .text_color(rgb(if outside { 0xffc660 } else { MUTED }))
+              .mr_2(),
+          )
         })
         .child(
           button("music-hits", "Hits", false)

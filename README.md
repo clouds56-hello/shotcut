@@ -63,7 +63,8 @@ Waveforms are read locally on demand, starting with the current clip. A bounded 
 | 0 | Clear the selected clip's flag |
 | Shift + 0 / 1 / 2 / 3 | Apply the same action and advance one result |
 | Option-Left / Option-Right | Move the selected shot one place earlier or later in the preview |
-| Command-Z / Command-Shift-Z | Undo or redo a shot move in the preview or a flag in review |
+| Delete / Backspace | Remove the selected shot from this preview and close the gap |
+| Command-Z / Command-Shift-Z | Undo or redo a shot change in the preview or a flag in review |
 | + / − | Zoom the tape in or out around the playhead |
 | Z / Shift-Z | Frame the current clip or fit the entire tape |
 | J / K / L | Play backward, pause, or play forward. Repeat J or L for 2× and 4× |
@@ -109,19 +110,21 @@ After moving either frame, press A to play the original cut or B to hear and see
 
 Choose **Copy cut** or press Cmd-C in **Compare** to share the adjusted cut as JSON. The `outgoing` and `incoming` entries include each segment ID, source filename, and the full retained interval in source milliseconds. The start is inclusive and the end is exclusive. The original clips and pick list stay unchanged.
 
-A fresh picks preview returns to review when the final pick finishes playing forward. Saved edits and previews with an unsaved shot order stay open at the end. Press Escape or P to leave early. The original clip returns paused with the same marker, In and Out points, filters and tape framing. An unreadable source stops the preview on that clip so you can inspect the error, move to another pick or go back.
+A fresh picks preview returns to review when the final pick finishes playing forward. Saved edits and previews with unsaved shot changes stay open at the end. Press Escape or P to leave early. The original clip returns paused with the same marker, In and Out points, filters and tape framing. An unreadable source stops the preview on that clip so you can inspect the error, move to another pick or go back.
 
 Use **Undo** or **Redo** to revisit a decision. The current filters stay in effect. If the affected clip comes back into view, the player returns to it with its previous source time, selected marker, and In and Out points. Editing a flag on the current clip leaves playback alone. Flag history lasts until the clip folder is refreshed, changed, or closed. The flag itself survives a restart.
 
 Each flagged clip has a separate JSON record in `.clip-review/decisions/` under the open clip folder, even without `--resume`. The filename is the SHA-256 digest of the UTF-8 segment ID followed by `.json`. The record includes the ID, source collection, filename, source interval, schema version, and lowercase `decision`. Clearing the flag removes that record. The app checks the clip identity and previous decision before replacing a record. Use **Refresh** to read external changes. An unreadable or mismatched record stays on disk and its clip remains visible under **Any**.
 
-### Reorder shots
+### Reorder or remove shots
 
 In a picks preview or a saved edit, drag the name strip under a shot. The gold line marks the insertion point. Drop on the first half of a shot to insert before it or the second half to insert after it. Hold near either edge to scroll a zoomed tape. Escape or releasing outside the tape cancels the move. Drag the images or waveforms to scrub.
 
 Click a name strip to select a shot, then use Option-Left or Option-Right to move it one place. In **Compare**, Tab selects the side to move. Save or reset any proposed trim first. Moving a shot pauses playback and opens the moved shot in the single viewer. Its trim and source audio travel with it. The music stays at the same timeline offset.
 
-An asterisk beside the sequence title marks an unsaved order. Command-Z and Shift-Command-Z undo and redo moves until you leave the preview, including across saves. They preserve any trims saved since the move. Press Command-S to keep the order in a new version. If you leave with unsaved moves, choose **Keep editing**, **Discard & return** or **Save & return**.
+Choose **Remove** or press Delete to take the selected shot out of the sequence. Later shots slide left to close the gap. The highlighted shot becomes the next shot, or the previous one if you removed the last shot. At least one shot must stay on the tape. The original file, clip record and Pick flag stay intact. If the shortened edit no longer overlaps the music, **Outside edit** appears next to the music controls. Reset its start or undo the removal to hear it again.
+
+An asterisk beside the sequence title marks unsaved shot changes. Command-Z and Shift-Command-Z undo and redo moves and removals until you leave the preview, including across saves. They preserve each shot's latest saved trim. Press Command-S to keep the sequence in a new version. If you leave with unsaved shot changes, choose **Keep editing**, **Discard & return** or **Save & return**.
 
 ### Save and reopen a rough cut
 

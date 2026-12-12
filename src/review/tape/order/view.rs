@@ -126,6 +126,43 @@ impl Review {
     })
   }
 
+  pub(in crate::review) fn remove_shot_button(
+    &self,
+    width: Pixels,
+    cx: &Context<Self>,
+  ) -> Option<Stateful<Div>> {
+    let row = self.active_shot()?;
+    if self.visible.len() < 2 {
+      return None;
+    }
+    let compact = width < px(930.);
+    let label = if compact {
+      "⌫".to_owned()
+    } else {
+      format!("Remove {:02}", row + 1)
+    };
+    let tip = if self.comparison.adjusted() {
+      "Save or reset the proposed cut before removing a shot".to_owned()
+    } else {
+      format!(
+        "Remove shot {:02} from this sequence and close the gap    Delete",
+        row + 1
+      )
+    };
+    Some(
+      button("remove-shot", label, false)
+        .h(px(21.))
+        .w(px(if compact { 25. } else { 78. }))
+        .px_0()
+        .tooltip(hint(tip))
+        .when_else(
+          self.can_reorder(),
+          |item| item.on_click(cx.listener(|view, _, _, cx| view.remove_shot(cx))),
+          |item| item.opacity(0.4).cursor_default(),
+        ),
+    )
+  }
+
   pub(in crate::review) fn order_controls(&self, cx: &Context<Self>) -> Option<Div> {
     let history = &self.tape.order.history;
     if !history.can_undo() && !history.can_redo() {
@@ -136,14 +173,14 @@ impl Review {
         (
           "redo-order",
           "↷",
-          "Redo shot move    ⇧⌘Z",
+          "Redo shot change    ⇧⌘Z",
           history.can_redo(),
         )
       } else {
         (
           "undo-order",
           "↶",
-          "Undo shot move    ⌘Z",
+          "Undo shot change    ⌘Z",
           history.can_undo(),
         )
       };
@@ -154,7 +191,7 @@ impl Review {
         .text_size(px(16.))
         .tooltip(hint(tip))
         .when_else(
-          enabled && self.can_reorder(),
+          enabled && self.can_change_shots(),
           |item| {
             item.on_click(cx.listener(move |view, _, _, cx| {
               if redo {
@@ -188,7 +225,7 @@ impl Review {
           div()
             .flex_1()
             .truncate()
-            .child("Shot order changed. Save a version before leaving?"),
+            .child("Sequence changed. Save a version before leaving?"),
         )
         .child(
           button("cancel-exit", "Keep editing", false)

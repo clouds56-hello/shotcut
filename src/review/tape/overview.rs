@@ -47,11 +47,7 @@ impl Review {
   ) -> Div {
     let tape = &self.tape.map;
     let duration = tape.duration_ms();
-    let row = self
-      .comparison
-      .selected_row()
-      .or_else(|| self.current_row())
-      .unwrap_or_default();
+    let row = self.active_shot().unwrap_or_default();
     let position = self.tape_position();
     // The filmstrip stays on the original cut during a comparison. The
     // music playhead instead follows the proposed outgoing frame.
@@ -540,7 +536,7 @@ impl Review {
             },
           )
           .children(self.add_music_button(cx))
-          .when(preview, |bar| bar.child(self.edit_controls(cx)))
+          .when(preview, |bar| bar.child(self.edit_controls(width, cx)))
           .when(preview, |bar| bar.child(self.waveform_button(cx)))
           .child(self.zoom_controls(position, cx)),
       )

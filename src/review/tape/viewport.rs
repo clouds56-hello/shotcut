@@ -16,6 +16,19 @@ impl Viewport {
     }
   }
 
+  // Keep a fitted sequence fitted. On a zoomed tape preserve the visible
+  // duration, clamping the window when a ripple moves the end to the left.
+  pub(super) fn resized(self, duration: u64) -> Self {
+    if !self.zoomed() || self.span >= duration {
+      return Self::fit(duration);
+    }
+    Self {
+      duration,
+      start: self.start.min(duration - self.span),
+      span: self.span,
+    }
+  }
+
   pub(super) fn start(self) -> u64 {
     self.start
   }
@@ -122,6 +135,20 @@ impl Viewport {
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  #[test]
+  fn ripple_keeps_fit_or_preserves_a_clamped_zoom_window() {
+    let mut view = Viewport::fit(20_000);
+    assert_eq!(view.resized(15_000), Viewport::fit(15_000));
+    assert_eq!(view.resized(31_000), Viewport::fit(31_000));
+    view.zoom(4., 1.);
+    let shorter = view.resized(14_000);
+    assert_eq!((shorter.start(), shorter.end()), (9000, 14_000));
+    let longer = shorter.resized(20_000);
+    assert_eq!((longer.start(), longer.end()), (9000, 14_000));
+    assert_eq!(shorter.resized(4000), Viewport::fit(4000));
+    assert_eq!(shorter.resized(0), Viewport::fit(0));
+  }
 
   #[test]
   fn pointer_anchor_and_hit_testing_share_the_same_time() {

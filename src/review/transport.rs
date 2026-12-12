@@ -60,6 +60,17 @@ impl Review {
       return;
     }
     if self.preview.is_some()
+      && !key.modifiers.alt
+      && !key.modifiers.shift
+      && matches!(key.key.as_str(), "backspace" | "delete")
+    {
+      if !event.is_held {
+        self.remove_shot(cx);
+      }
+      cx.stop_propagation();
+      return;
+    }
+    if self.preview.is_some()
       && key.modifiers.alt
       && !key.modifiers.shift
       && matches!(key.key.as_str(), "left" | "right")
