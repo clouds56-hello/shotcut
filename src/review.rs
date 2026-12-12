@@ -182,6 +182,7 @@ impl Review {
             cx.notify();
           }
           view.refresh_player(cx);
+          view.advance_version_cuts(cx);
           view.drafts.busy()
             || view.snapshot.playing
             || view.snapshot.seeking

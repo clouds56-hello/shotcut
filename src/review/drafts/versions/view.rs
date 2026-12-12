@@ -103,7 +103,7 @@ impl Review {
   pub(in crate::review) fn version_header(&self, cx: &Context<Self>) -> Option<Div> {
     let session = self.versions.as_ref()?;
     let active = session.active;
-    let position = self.tape_position();
+    let position = self.version_position();
     let target = session.target(position);
     let other = active.other().label();
     let can_switch = target.is_ok() && !self.tape.dragging();
@@ -222,7 +222,7 @@ impl Review {
       .map(|v| v.timeline.duration())
       .max()?
       .max(1);
-    let position = self.tape_position();
+    let position = self.version_position();
     let show_mix = width >= px(1010.);
     let lane_width = (f32::from(width) - 36. - 201. - if show_mix { 224. } else { 0. }).max(1.);
     let x = |ms| (lane_width * (ms as f64 / duration as f64) as f32).round();

@@ -53,6 +53,7 @@ Waveforms are read locally on demand, starting with the current clip. A bounded 
 | Shift-V | Compare two saved edits from the Media Pool |
 | A / B / Tab | In version comparison, switch to A, switch to B or alternate between versions |
 | Shift-A / Shift-B | In version comparison, play A or B from the start |
+| Shift-C | Play the cut into the same shot in A and B, or stop both previews |
 | S / E | In version comparison, switch matching mode or edit the current version |
 | Command-S | Save a new version of the preview, including the proposed cut |
 | Shift-Command-C | Copy the whole preview with source, timeline and music timing |
@@ -152,6 +153,7 @@ The two rows share one time scale. Each shows the playhead position and total du
 - **Source** follows the same shot and source time through a reorder or trim. A missing shot or trimmed frame disables the corresponding switch. Click the other row directly or choose **Time**.
 - **Time** compares the same elapsed time from the beginning of each edit. Switching beyond the shorter edit pauses at its end.
 - Press S to switch matching modes. A, B and Tab switch versions while paused or playing. Shift-A and Shift-B play a version from the beginning, even when there is no matching frame.
+- Choose **Cuts A → B** or press Shift-C to play the nearest cut in A followed by the corresponding cut in B. The incoming shot identifies the pair even if its trim or the preceding shot changed. This works in either matching mode. Each pass uses up to one second on either side with that version's mix. The control is unavailable if the incoming shot is absent or opens the other version. Space or Shift-C stops the sequence. C still plays the active cut alone.
 - Comparison is read-only. Use **Copy edit** to share the active sequence. Choose **Edit** or press E to continue editing that version at the current position. Escape returns to the original review.
 
 ### Review a sequence

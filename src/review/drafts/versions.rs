@@ -1,4 +1,5 @@
 mod mapping;
+mod replay;
 mod view;
 
 use super::*;
@@ -248,6 +249,20 @@ impl Review {
     Ok(())
   }
 
+  fn version_position(&self) -> u64 {
+    let time = self.tape_position();
+    if let Some(session) = &self.versions
+      && session.mode == Mode::Source
+      && !self.tape.dragging()
+    {
+      return session
+        .version(session.active)
+        .timeline
+        .held_position(time, self.selected);
+    }
+    time
+  }
+
   fn set_version_mode(&mut self, mode: Mode, cx: &mut Context<Self>) {
     if let Some(session) = &mut self.versions {
       session.mode = mode;
@@ -262,7 +277,7 @@ impl Review {
     if restart {
       self.show_version(side, 0, 1., cx);
     } else if session.active != side
-      && let Ok(time) = session.target(self.tape_position())
+      && let Ok(time) = session.target(self.version_position())
     {
       self.show_version(side, time, self.transport_rate(), cx);
     }
@@ -272,7 +287,7 @@ impl Review {
     if self.tape.dragging() || self.scrub.is_some() {
       return;
     }
-    let position = self.tape_position();
+    let position = self.version_position();
     let Some(session) = &mut self.versions else {
       return;
     };
@@ -296,6 +311,9 @@ impl Review {
     };
     preview.version = Some(session.version(side).number);
     self.music.pause();
+    // An in-flight neighbor from the old tape can have the same library
+    // index but a different trim, even when the current frame is reusable.
+    self.media_generation += 1;
     self.tape.park();
     mem::swap(&mut self.music, &mut session.other_music);
     mem::swap(&mut self.visible, &mut session.other_indices);
@@ -323,6 +341,7 @@ impl Review {
     if self.tape.dragging() || self.scrub.is_some() {
       return;
     }
+    let time = self.version_position();
     let Some(session) = self.versions.take() else {
       return;
     };
@@ -330,7 +349,6 @@ impl Review {
     if let Some(selected) = self.drafts.versions.iter().position(|&v| v == number) {
       self.drafts.selected = selected;
     }
-    let time = self.tape_position();
     self.seek_tape(time, 0., cx);
   }
 
@@ -344,7 +362,9 @@ impl Review {
     let Some(session) = &self.versions else {
       return false;
     };
-    if !(matches!(key, "a" | "b" | "tab" | "s" | "m" | "q" | "e") || key == "h" && shift) {
+    if !(matches!(key, "a" | "b" | "tab" | "s" | "m" | "q" | "e")
+      || matches!(key, "h" | "c") && shift)
+    {
       return false;
     }
     if !held {
@@ -361,6 +381,7 @@ impl Review {
           cx,
         ),
         "e" if !shift => self.edit_active_version(cx),
+        "c" if shift => self.play_version_cuts(cx),
         _ => {}
       }
     }

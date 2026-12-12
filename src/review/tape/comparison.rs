@@ -233,7 +233,7 @@ impl Review {
     }
     if self.comparison.active() {
       self.comparison.clear(cx);
-      self.tape.cut = None;
+      self.tape.clear_cut();
       self.focus_player(window, cx);
       cx.notify();
     } else if let Some(cut) = self.cut_target(CutCommand::Current) {

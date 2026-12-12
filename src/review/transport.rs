@@ -475,6 +475,7 @@ impl Review {
               .items_center()
               .justify_end()
               .when(!preview, |bar| bar.child(self.waveform_button(cx)))
+              .children(self.version_cut_button(cx))
               .child(self.mute_button(cx)),
           )
       })

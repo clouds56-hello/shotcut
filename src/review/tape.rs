@@ -10,7 +10,8 @@ mod viewport;
 use super::*;
 use crate::player::WarmClip;
 pub(super) use comparison::Comparison;
-pub(super) use cuts::CutCommand;
+pub(super) use cuts::{CutCommand, PairPass};
+pub(super) use map::Cut;
 use map::TapeMap;
 pub(super) use navigation::Zoom;
 use viewport::Viewport;
@@ -28,7 +29,8 @@ pub(super) struct SourceTape {
   neighbor: Option<Neighbor>,
   waiting_rate: Option<f32>,
   landing: Option<Landing>,
-  cut: Option<map::Cut>,
+  cut: Option<Cut>,
+  pair_pass: Option<PairPass>,
 }
 
 struct Drag {
@@ -105,7 +107,7 @@ impl SourceTape {
     self.hover_ms = None;
     self.landing = None;
     self.waiting_rate = None;
-    self.cut = None;
+    self.clear_cut();
   }
 
   pub(super) fn has_markers(&self) -> bool {
@@ -153,8 +155,13 @@ impl SourceTape {
     self.hover_ms = None;
   }
 
-  pub(super) fn stop_autoplay(&mut self) {
+  fn clear_cut(&mut self) {
     self.cut = None;
+    self.pair_pass = None;
+  }
+
+  pub(super) fn stop_autoplay(&mut self) {
+    self.clear_cut();
     self.waiting_rate = None;
     if let Some(landing) = &mut self.landing {
       landing.rate = 0.;
@@ -340,7 +347,7 @@ impl Review {
   }
 
   pub(super) fn stop_handoff(&mut self, cx: &mut Context<Self>) -> bool {
-    self.tape.cut = None;
+    self.tape.clear_cut();
     if self.snapshot.playing
       && !self.snapshot.ready
       && let Ok(player) = &mut self.player

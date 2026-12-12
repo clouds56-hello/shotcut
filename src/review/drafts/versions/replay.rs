@@ -1,0 +1,93 @@
+use super::*;
+use tape::{Cut, PairPass};
+
+impl Review {
+  fn version_cuts(&self) -> Option<[Cut; 2]> {
+    let session = self.versions.as_ref()?;
+    let (here, there) = self
+      .tape
+      .paired_cuts(self.tape_position(), &session.other_tape)?;
+    Some(match session.active {
+      Side::A => [here, there],
+      Side::B => [there, here],
+    })
+  }
+
+  pub(super) fn play_version_cuts(&mut self, cx: &mut Context<Self>) {
+    if self.tape.dragging() || self.scrub.is_some() {
+      return;
+    }
+    if self.tape.pair_pass().is_some() {
+      self.tape.stop_autoplay();
+      if let Ok(player) = &mut self.player {
+        player.pause();
+      }
+      self.refresh_player(cx);
+      cx.notify();
+      return;
+    }
+    let Some([first, next]) = self.version_cuts() else {
+      return;
+    };
+    self.show_version(Side::A, first.start_ms, 1., cx);
+    if self.comparing_versions() {
+      self.tape.arm_pair(first, PairPass::A { next });
+    }
+  }
+
+  pub(in crate::review) fn advance_version_cuts(&mut self, cx: &mut Context<Self>) {
+    if self.tape.pair_pass().is_none() {
+      return;
+    }
+    if matches!(self.media, MediaState::Failed(_)) || self.snapshot.error.is_some() {
+      self.tape.stop_autoplay();
+      cx.notify();
+      return;
+    }
+    let Some(pass) = self.tape.completed_pass(self.current_row(), &self.snapshot) else {
+      return;
+    };
+    if let PairPass::A { next } = pass {
+      self.show_version(Side::B, next.start_ms, 1., cx);
+      if self.comparing_versions() {
+        self.tape.arm_pair(next, PairPass::B);
+      }
+    }
+    cx.notify();
+  }
+
+  pub(in crate::review) fn version_cut_button(&self, cx: &Context<Self>) -> Option<Stateful<Div>> {
+    self.versions.as_ref()?;
+    let pass = self.tape.pair_pass();
+    let cuts = self.version_cuts();
+    let (label, tip) = match (pass, cuts) {
+      (Some(PairPass::A { .. }), _) => ("Stop A   1/2", "Stop before version B    Shift-C"),
+      (Some(PairPass::B), _) => ("Stop B   2/2", "Stop version B    Shift-C"),
+      (None, Some(_)) => (
+        "Cuts A → B",
+        "Play both cuts into the same shot, A then B    Shift-C",
+      ),
+      (None, None) => (
+        "Cuts A → B",
+        "Choose a shot that has a preceding cut in both edits",
+      ),
+    };
+    Some(
+      button("play-version-cuts", label, pass.is_some())
+        .flex_none()
+        .h(px(25.))
+        .w(px(96.))
+        .tooltip(hint(tip))
+        .when_else(
+          pass.is_some() || cuts.is_some(),
+          |item| {
+            item.on_click(cx.listener(|view, _, window, cx| {
+              view.focus_player(window, cx);
+              view.play_version_cuts(cx);
+            }))
+          },
+          |item| item.opacity(0.45).cursor_default(),
+        ),
+    )
+  }
+}

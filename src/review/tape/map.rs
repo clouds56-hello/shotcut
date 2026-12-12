@@ -36,9 +36,9 @@ impl Entry {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) struct Cut {
+pub(in crate::review) struct Cut {
   pub(super) incoming: usize,
-  pub(super) start_ms: u64,
+  pub(in crate::review) start_ms: u64,
   pub(super) join_ms: u64,
   pub(super) end_ms: u64,
 }
@@ -172,6 +172,13 @@ impl TapeMap {
     self.cut_at(incoming)
   }
 
+  // Compare the lead-in to the same shot, even if the preceding shot or
+  // the exact trim differs. An opening shot has no incoming cut.
+  pub(super) fn matching_cut(&self, cut: Cut, other: &Self) -> Option<Cut> {
+    let index = self.entry(cut.incoming)?.index;
+    other.cut_at(other.row(index)?)
+  }
+
   pub(super) fn cut_at(&self, incoming: usize) -> Option<Cut> {
     let left = self.entries.get(incoming.checked_sub(1)?)?;
     let right = self.entries.get(incoming)?;
@@ -242,6 +249,24 @@ impl TapeMap {
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  #[test]
+  fn pair_cuts_by_incoming_identity_with_independent_trimmed_handles() {
+    let clips = [clip(0, 3000), clip(5000, 5600), clip(8000, 9400)];
+    let a = TapeMap::new(&clips, &[0, 1, 2]);
+    let b = TapeMap::trimmed(&clips, &[0, 2], &HashMap::from([(2, 8300..8800)]));
+    let cut = b.cut_at(1).unwrap();
+    assert_eq!((cut.start_ms, cut.join_ms, cut.end_ms), (2000, 3000, 3500));
+    let paired = b.matching_cut(cut, &a).unwrap();
+    assert_eq!(
+      (paired.start_ms, paired.join_ms, paired.end_ms),
+      (3000, 3600, 4600)
+    );
+    assert_eq!(a.matching_cut(paired, &b), Some(cut));
+    assert_eq!(a.matching_cut(a.cut_at(1).unwrap(), &b), None);
+    let first = TapeMap::new(&clips, &[2, 0]);
+    assert_eq!(b.matching_cut(cut, &first), None);
+  }
 
   fn clip(start_ms: u64, end_ms: u64) -> Clip {
     Clip {

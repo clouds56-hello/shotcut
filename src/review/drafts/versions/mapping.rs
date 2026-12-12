@@ -53,6 +53,19 @@ impl Timeline {
     &self.spans
   }
 
+  // At the end of a short intro the player can hold the outgoing frame
+  // exactly on the next join. A click at that join selects the incoming
+  // shot instead, so use the player's current identity to disambiguate.
+  pub(super) fn held_position(&self, time: u64, selected: Option<usize>) -> u64 {
+    if let Some(row) = selected.and_then(|index| self.rows.get(&index))
+      && time == self.spans[*row].tape.end
+      && time < self.duration()
+    {
+      return time.saturating_sub(1);
+    }
+    time
+  }
+
   pub(super) fn locate(&self, time: u64) -> Option<(usize, u64)> {
     // A join belongs to the incoming shot. At EOF the viewer holds the
     // last frame, so match a timestamp inside the final retained interval.
@@ -83,6 +96,19 @@ impl Timeline {
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  #[test]
+  fn short_intro_holds_the_current_shot_at_its_exclusive_end() {
+    let a = Timeline::new([(3, 10..900), (5, 400..1000)]);
+    let b = Timeline::new([(3, 10..900), (5, 400..1000), (9, 0..700)]);
+    let boundary = 1490;
+    let held = b.held_position(boundary, Some(5));
+    assert_eq!(b.target(held, &a, Mode::Source), Ok(1489));
+    assert_eq!(b.held_position(boundary, Some(9)), boundary);
+    assert_eq!(b.held_position(boundary, None), boundary);
+    assert_eq!(b.target(boundary, &a, Mode::Source), Err(Miss::Missing));
+    assert_eq!(b.target(boundary, &a, Mode::Time), Ok(boundary));
+  }
 
   #[test]
   fn source_follows_reordered_shots_at_exact_joins_and_inside_trims() {
