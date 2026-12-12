@@ -1,3 +1,4 @@
+mod trial;
 mod view;
 
 use super::*;
@@ -92,6 +93,8 @@ struct Pair {
   incoming: usize,
   selected: Side,
   panes: [Pane; 2],
+  trial: Option<trial::Trial>,
+  error: Option<String>,
 }
 
 impl Pair {
@@ -154,6 +157,8 @@ impl Review {
       incoming: cut.incoming,
       selected: Side::Outgoing,
       panes: Default::default(),
+      trial: None,
+      error: None,
     });
     for side in Side::BOTH {
       self.decode_pane(side, Request::default(), cx);
@@ -174,6 +179,7 @@ impl Review {
       return;
     };
     let index = self.visible[pair.row(side)];
+    pair.error = None;
     let pane = &mut pair.panes[slot];
     pane.reset_pending = false;
     let prepared = pane.asset.take();

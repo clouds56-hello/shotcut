@@ -339,7 +339,10 @@ impl Review {
 
 impl Render for Review {
   fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-    self.follow_tape_view();
+    let trial = self.comparison.playing();
+    if !trial {
+      self.follow_tape_view();
+    }
     let viewport = window.viewport_size();
     let preview = self.preview.is_some();
     let (pool, inspector) = if preview {
@@ -420,7 +423,7 @@ impl Render for Review {
                       .child(self.viewer(clip, cx))
                       .when(inspector, |this| this.child(self.inspector(clip, cx))),
                   )
-                  .when(preview || !self.panels.cinema, |this| {
+                  .when(!trial && (preview || !self.panels.cinema), |this| {
                     // Give the current clip first use of the shared decoder.
                     let detail =
                       (!preview).then(|| self.timeline(clip, width, viewport.height, window, cx));

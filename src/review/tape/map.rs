@@ -1,6 +1,8 @@
 use crate::library::Clip;
 use std::ops::Range;
 
+pub(super) const CUT_HANDLE_MS: u64 = 1000;
+
 #[derive(Default)]
 pub(crate) struct TapeMap {
   entries: Vec<Entry>,
@@ -138,9 +140,9 @@ impl TapeMap {
     let join_ms = right.start_ms;
     Some(Cut {
       incoming,
-      start_ms: left.start_ms.max(join_ms.saturating_sub(1000)),
+      start_ms: left.start_ms.max(join_ms.saturating_sub(CUT_HANDLE_MS)),
       join_ms,
-      end_ms: right.end_ms.min(join_ms.saturating_add(1000)),
+      end_ms: right.end_ms.min(join_ms.saturating_add(CUT_HANDLE_MS)),
     })
   }
 

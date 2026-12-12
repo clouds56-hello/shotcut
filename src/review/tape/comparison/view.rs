@@ -1,4 +1,5 @@
 use super::*;
+use trial::Phase;
 
 impl Review {
   pub(in crate::review) fn comparison_button(&self, cx: &Context<Self>) -> Stateful<Div> {
@@ -56,6 +57,15 @@ impl Review {
             .child(self.comparison_button(cx))
             .child(self.back_to_review_button(cx)),
         )
+        .when_some(pair.error.as_ref(), |body, error| {
+          body.child(
+            div()
+              .px_3()
+              .py_1()
+              .text_color(rgb(PLAYHEAD))
+              .child(error.clone()),
+          )
+        })
         .child(
           div()
             .flex()
@@ -66,6 +76,98 @@ impl Review {
             .children(Side::BOTH.map(|side| self.comparison_pane(pair, side, cx))),
         ),
     )
+  }
+
+  pub(in crate::review) fn trial_view(&self, video: Div, cx: &Context<Self>) -> Div {
+    let Some(pair) = self.comparison.pair.as_ref() else {
+      return video;
+    };
+    let Some(trial) = pair.trial.as_ref() else {
+      return video;
+    };
+    let (side, label) = match trial.phase {
+      Phase::Preparing => (Side::Outgoing, "Preparing…"),
+      Phase::Playing(Side::Outgoing) => (Side::Outgoing, "Outgoing"),
+      Phase::Playing(Side::Incoming) => (Side::Incoming, "Incoming"),
+    };
+    let clip = &self.library.clips[self.visible[pair.row(side)]];
+    let [left, right] = &trial.ranges;
+    let join = left.end - left.start;
+    let duration = join + (right.end - right.start);
+    let range = &trial.ranges[side as usize];
+    let time = if trial.phase == Phase::Preparing {
+      range.start
+    } else {
+      self.snapshot.source_ms.clamp(range.start, range.end)
+    };
+    let elapsed = (time - range.start) + if side == Side::Incoming { join } else { 0 };
+    let ratio = |ms| relative(ms as f32 / duration as f32);
+    div()
+      .flex_1()
+      .min_w(px(0.))
+      .flex()
+      .flex_col()
+      .bg(rgb(PANEL))
+      .child(
+        section_header("Cut preview")
+          .child(
+            timecode(format!("{:02} → {:02}", pair.incoming, pair.incoming + 1))
+              .text_color(rgb(ACCENT)),
+          )
+          .child(div().flex_none().child(label))
+          .child(
+            div()
+              .flex_1()
+              .min_w(px(0.))
+              .truncate()
+              .text_color(rgb(MUTED))
+              .child(clip.source_file.clone()),
+          )
+          .child(timecode(format_time(time)).text_color(rgb(ACCENT)))
+          .child(self.back_to_review_button(cx)),
+      )
+      .child(if trial.phase == Phase::Preparing {
+        div()
+          .flex_1()
+          .bg(rgb(BASE))
+          .child(player_message("Preparing both shots…"))
+      } else {
+        video
+      })
+      .child(
+        div()
+          .flex()
+          .items_center()
+          .gap_3()
+          .px_3()
+          .h(px(46.))
+          .flex_none()
+          .child(
+            button("stop-trial", "Stop    Space", true)
+              .tooltip(hint("Stop and return to the selected frames"))
+              .on_click(cx.listener(|view, _, _, cx| view.stop_trial(cx))),
+          )
+          .child(timecode(format_time(elapsed)))
+          .child(
+            div()
+              .relative()
+              .flex_1()
+              .h(px(4.))
+              .bg(rgb(BORDER))
+              .child(div().w(ratio(elapsed)).h_full().bg(rgb(ACCENT)))
+              .child(
+                div()
+                  .absolute()
+                  .top(px(-5.))
+                  .left(ratio(join))
+                  .w(px(2.))
+                  .h(px(14.))
+                  .bg(rgb(PLAYHEAD)),
+              ),
+          )
+          .child(timecode(format_time(duration)).text_color(rgb(MUTED)))
+          .child(self.mute_button(cx)),
+      )
   }
 
   fn comparison_pane(&self, pair: &Pair, side: Side, cx: &Context<Self>) -> Div {

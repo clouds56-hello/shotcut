@@ -168,6 +168,7 @@ impl Review {
           view.refresh_player(cx);
           view.snapshot.playing
             || view.snapshot.seeking
+            || view.comparison.playing()
             || view.scrub.is_some()
             || view.tape.active_rate().is_some()
         }) else {
@@ -569,7 +570,9 @@ impl Review {
         self.snapshot = snapshot;
         cx.notify();
       }
-      if self.preview_finished(boundary) {
+      if self.comparison.playing() {
+        self.advance_trial(boundary, cx);
+      } else if self.preview_finished(boundary) {
         self.end_pick_preview(cx);
       } else {
         self.follow_tape(boundary, cx);
@@ -578,6 +581,10 @@ impl Review {
   }
 
   fn toggle_playback(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    if self.comparison.playing() {
+      self.stop_trial(cx);
+      return;
+    }
     if self.comparison.active() {
       self.play_cut(tape::CutCommand::Current, window, cx);
       return;

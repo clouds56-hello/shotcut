@@ -366,8 +366,12 @@ impl Review {
         {
           warm.preview_intro(cut.end_ms - cut.join_ms);
         }
-        player.swap(warm, rate);
-        MediaState::Loaded { aspect_ratio }
+        if player.swap(&mut warm, rate) {
+          MediaState::Loaded { aspect_ratio }
+        } else {
+          player.unload();
+          MediaState::Failed("Could not switch to the prepared clip.".into())
+        }
       }
       Preparation::Failed(error) => {
         player.unload();

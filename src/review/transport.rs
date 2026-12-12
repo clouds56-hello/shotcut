@@ -37,6 +37,17 @@ impl Review {
     if searching || key.modifiers.platform || key.modifiers.control {
       return;
     }
+    if self.comparison.playing() {
+      if !event.is_held && !key.modifiers.shift && !key.modifiers.alt {
+        match key.key.as_str() {
+          "p" => self.end_pick_preview(cx),
+          "c" | "q" | "k" => self.stop_trial(cx),
+          _ => return,
+        }
+        cx.stop_propagation();
+      }
+      return;
+    }
     if self.comparison.active() {
       if !key.modifiers.shift
         && !key.modifiers.alt
@@ -200,7 +211,9 @@ impl Review {
   }
 
   pub(super) fn viewer(&self, clip: &Clip, cx: &mut Context<Self>) -> Div {
-    if let Some(two_up) = self.comparison_view(cx) {
+    if !self.comparison.playing()
+      && let Some(two_up) = self.comparison_view(cx)
+    {
       return two_up;
     }
     let ready = self.snapshot.ready;
@@ -253,6 +266,9 @@ impl Review {
         }
       })
       .when_some(skim, |stage, frame| stage.child(frame.overlay()));
+    if self.comparison.playing() {
+      return self.trial_view(video, cx);
+    }
     let current = self.current_row().unwrap_or(0);
     let rate = self.transport_rate();
     let playing = rate != 0.;
@@ -362,19 +378,26 @@ impl Review {
           )
           .children(controls)
           .child(
-            div().flex_1().flex().justify_end().child(
-              button(
-                "mute",
-                if self.muted { "Unmute" } else { "Mute" },
-                self.muted,
-              )
-              .when(ready, |button| {
-                button.on_click(cx.listener(|view, _, window, cx| view.toggle_mute(window, cx)))
-              })
-              .when(!ready, |button| button.opacity(0.4).cursor_default()),
-            ),
+            div()
+              .flex_1()
+              .flex()
+              .justify_end()
+              .child(self.mute_button(cx)),
           )
       })
+  }
+
+  pub(super) fn mute_button(&self, cx: &Context<Self>) -> Stateful<Div> {
+    button(
+      "mute",
+      if self.muted { "Unmute" } else { "Mute" },
+      self.muted,
+    )
+    .when_else(
+      self.snapshot.ready,
+      |button| button.on_click(cx.listener(|view, _, window, cx| view.toggle_mute(window, cx))),
+      |button| button.opacity(0.4).cursor_default(),
+    )
   }
 }
 

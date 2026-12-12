@@ -21,6 +21,7 @@ use objc2_core_media::{
 use objc2_foundation::{NSArray, NSDictionary, NSNumber, NSString, NSURL};
 use std::{ffi::CString, fs, ops::Range, os::unix::ffi::OsStrExt, path::Path, ptr::NonNull};
 
+#[derive(Clone)]
 pub struct PreparedMedia {
   pub start_ms: u64,
   pub end_ms: u64,
@@ -30,6 +31,7 @@ pub struct PreparedMedia {
   composition: Option<VideoComposition>,
 }
 
+#[derive(Clone)]
 struct VideoComposition {
   track_id: CMPersistentTrackID,
   asset_duration: CMTime,

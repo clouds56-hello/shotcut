@@ -119,20 +119,24 @@ impl Player {
   }
 
   /// Switch only after `WarmClip::prepare` has confirmed the initial seek.
-  pub fn swap(&mut self, warm: WarmClip, rate: f32) {
-    let mut next = warm.0;
+  pub fn swap(&mut self, warm: &mut WarmClip, rate: f32) -> bool {
+    let Some(current) = self.clip.as_mut() else {
+      return false;
+    };
+    let next = &mut warm.0;
     if next.seek.is_some() || next.seek_failed {
-      return;
+      return false;
     }
     // Mute may have changed while the neighbor was seeking.
     unsafe { next.player.setMuted(self.muted) };
-    // Retarget the live surface before dropping the outgoing player. Starting
-    // directly at the prepared edge avoids a second seek when moving backward.
+    // The caller can keep the paused player and swap it back without a seek.
     next.attach(&self.surface);
-    let clip = self.clip.insert(next);
+    current.attached = false;
+    std::mem::swap(current, next);
     if rate.is_finite() && rate != 0. {
-      clip.start_playback(rate);
+      current.start_playback(rate);
     }
+    true
   }
 
   pub fn unload(&mut self) {

@@ -35,8 +35,13 @@ impl Review {
     let Some(cut) = self.cut_target(command) else {
       return;
     };
-    if self.comparison.active() && !matches!(command, CutCommand::Current) {
-      self.compare_cut(cut, window, cx);
+    if self.comparison.active() {
+      if matches!(command, CutCommand::Current) {
+        self.focus_player(window, cx);
+        self.play_comparison(cx);
+      } else {
+        self.compare_cut(cut, window, cx);
+      }
       return;
     }
     self.focus_player(window, cx);
@@ -93,9 +98,19 @@ impl Review {
             .h(px(25.))
             .flex_none()
             .when(multiple && !comparing, |item| item.w(px(140.)))
-            .tooltip(hint("Play one second on each side of the nearest cut    C"))
-            .on_click(
-              cx.listener(|view, _, window, cx| view.play_cut(CutCommand::Current, window, cx)),
+            .tooltip(hint(if comparing {
+              "Play through the selected frames and return here    C / Space"
+            } else {
+              "Play one second on each side of the nearest cut    C"
+            }))
+            .when_else(
+              !comparing || self.can_play_comparison(),
+              |item| {
+                item.on_click(
+                  cx.listener(|view, _, window, cx| view.play_cut(CutCommand::Current, window, cx)),
+                )
+              },
+              |item| item.opacity(0.4).cursor_default(),
             ),
         )
         .when(multiple, |row| {
