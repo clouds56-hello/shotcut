@@ -22,6 +22,8 @@ Move across a thumbnail to skim a clip. When paused, the viewer temporarily show
 
 Click the thumbnail to open the clip at the pointer. Turn off **Skim** to make the whole row select a clip at its start. Skimming is enabled by default.
 
+Switch to **Filmstrip** to compare motion across several clips. Each row shows frames sampled from the full clip. Skim across the whole strip or click at a particular time. Switching layouts keeps the selected clip in view.
+
 The source viewer displays the original file timestamp. The ruler below it measures time from the start of the clip. Drag across the filmstrip to scrub, or click a marker on the ruler or in **Inspector** to pause on that moment. **Copy reference** copies the clip ID, source interval, and selected marker. **Show JSON** reveals the clip file in Finder.
 
 | Key | Action |
@@ -29,6 +31,7 @@ The source viewer displays the original file timestamp. The ruler below it measu
 | Space or click the viewer | Play, pause, or replay from the in point |
 | T | Toggle Source Tape for the filtered clips |
 | S | Toggle skimming in the Media Pool |
+| V | Switch the Media Pool between list and filmstrip views |
 | + / − | Zoom the tape in or out around the playhead |
 | Z / Shift-Z | Frame the current clip or fit the entire tape |
 | J / K / L | Play backward, pause, or play forward. Repeat J or L for 2× and 4× |

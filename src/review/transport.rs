@@ -62,6 +62,7 @@ impl Review {
         "f" if !event.is_held => self.toggle_cinema(window, cx),
         "t" if !event.is_held => self.toggle_tape(window, cx),
         "s" if !event.is_held => self.toggle_skim(window, cx),
+        "v" if !event.is_held => self.toggle_pool_view(window, cx),
         "home" if self.tape.enabled => self.tape_edge(false, cx),
         "end" if self.tape.enabled => self.tape_edge(true, cx),
         "home" => self.set_point(None, window, cx),

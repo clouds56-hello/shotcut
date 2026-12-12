@@ -5,9 +5,9 @@ use gpui::{ObjectFit, img};
 use std::{cell::Cell, rc::Rc};
 
 #[derive(Clone, Copy)]
-struct Span {
-  start: u64,
-  end: u64,
+pub(super) struct Span {
+  pub(super) start: u64,
+  pub(super) end: u64,
 }
 
 impl Span {
@@ -19,7 +19,7 @@ impl Span {
     (time.clamp(self.start, self.end) - self.start) as f32 / self.duration() as f32
   }
 
-  fn sample(self, index: usize, count: usize) -> u64 {
+  pub(super) fn sample(self, index: usize, count: usize) -> u64 {
     let offset = u128::from(self.duration()) * (2 * index + 1) as u128 / (2 * count) as u128;
     self.start + offset as u64
   }

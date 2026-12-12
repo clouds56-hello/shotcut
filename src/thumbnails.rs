@@ -7,8 +7,9 @@ use std::{cell::RefCell, collections::VecDeque, path::Path, rc::Rc, sync::Arc};
 
 pub(crate) const TAPE_THUMBNAILS: usize = 56;
 pub(crate) const CLIP_THUMBNAILS: usize = 32;
-// Allow a full set of posters to survive both strips filling with detail.
-const CACHE_CAPACITY: usize = TAPE_THUMBNAILS * 2 + CLIP_THUMBNAILS;
+pub(crate) const POOL_THUMBNAILS: usize = 56;
+// Allow a full set of posters to survive the timeline and pool strips filling with detail.
+const CACHE_CAPACITY: usize = TAPE_THUMBNAILS * 2 + CLIP_THUMBNAILS + POOL_THUMBNAILS;
 
 fn poster_time(clip: &Clip) -> u64 {
   clip.start_ms + (clip.end_ms - clip.start_ms) / 2
