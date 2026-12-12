@@ -1,13 +1,11 @@
 use super::*;
+use crate::thumbnails::TAPE_THUMBNAILS;
 use frames::FrameGrid;
 use gpui::{
   MouseDownEvent, MouseMoveEvent, MouseUpEvent, ObjectFit, PinchEvent, RenderImage, ScrollEvent,
   img,
 };
 use std::{cell::Cell, rc::Rc, sync::Arc};
-
-// Leave room in the shared cache for the filmstrip and visible pool rows.
-const OVERVIEW_THUMBNAILS: usize = 56;
 
 fn tape_image(frame: Arc<RenderImage>, width: f32, height: f32) -> Div {
   let size = frame.size(0);
@@ -30,12 +28,12 @@ fn include_thumbnail(count: usize, track_width: f32, left: f32, right: f32) -> b
   if right - left < 6. {
     return false;
   }
-  if count <= OVERVIEW_THUMBNAILS {
+  if count <= TAPE_THUMBNAILS {
     return true;
   }
   // Sample evenly in tape time. A duration threshold would leave entire
   // sequences of short clips blank on longer tapes.
-  let bucket = |x: f32| (x / track_width * OVERVIEW_THUMBNAILS as f32 + 0.5).floor();
+  let bucket = |x: f32| (x / track_width * TAPE_THUMBNAILS as f32 + 0.5).floor();
   bucket(left) != bucket(right)
 }
 
@@ -66,11 +64,7 @@ impl Review {
     let hover = hover_ms.and_then(|ms| tape.at(ms));
     let visible = tape.visible_entries(viewport.start(), viewport.end());
     let count = visible.len();
-    let mut grid = FrameGrid::new(
-      viewport,
-      track_width,
-      OVERVIEW_THUMBNAILS.saturating_sub(count),
-    );
+    let mut grid = FrameGrid::new(viewport, track_width, TAPE_THUMBNAILS.saturating_sub(count));
     let cells = visible.filter_map(|i| {
       let entry = &tape.entries()[i];
       let selected = active == i;
@@ -423,7 +417,7 @@ mod tests {
         .count()
     };
     assert_eq!(count(51), 51);
-    assert_eq!(count(100), OVERVIEW_THUMBNAILS);
+    assert_eq!(count(100), TAPE_THUMBNAILS);
     assert_eq!(count(1000), 0);
     assert!(!include_thumbnail(4, 860., 0., 1.));
   }

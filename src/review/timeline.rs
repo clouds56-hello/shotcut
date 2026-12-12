@@ -1,5 +1,6 @@
 use super::marks::Mark;
 use super::*;
+use crate::thumbnails::CLIP_THUMBNAILS;
 use gpui::{ObjectFit, img};
 use std::{cell::Cell, rc::Rc};
 
@@ -73,7 +74,7 @@ impl Review {
     let count = match self.media {
       MediaState::Loaded { aspect_ratio } => (track_width / (strip_height * aspect_ratio))
         .round()
-        .clamp(4., 32.) as usize,
+        .clamp(4., CLIP_THUMBNAILS as f32) as usize,
       _ => 0,
     };
     let frames = self

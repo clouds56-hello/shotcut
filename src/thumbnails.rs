@@ -5,7 +5,14 @@ use crate::{
 use gpui::{App, AppContext, RenderImage, Window};
 use std::{cell::RefCell, collections::VecDeque, path::Path, rc::Rc, sync::Arc};
 
-const CACHE_CAPACITY: usize = 128;
+pub(crate) const TAPE_THUMBNAILS: usize = 56;
+pub(crate) const CLIP_THUMBNAILS: usize = 32;
+// Allow a full set of posters to survive both strips filling with detail.
+const CACHE_CAPACITY: usize = TAPE_THUMBNAILS * 2 + CLIP_THUMBNAILS;
+
+fn poster_time(clip: &Clip) -> u64 {
+  clip.start_ms + (clip.end_ms - clip.start_ms) / 2
+}
 
 // Spread the first decoded frames across the row, then fill the gaps.
 fn decode_order(count: usize) -> Vec<usize> {
@@ -28,7 +35,27 @@ struct Cache {
 
 struct Thumbnail {
   key: FrameKey,
+  poster: bool,
   image: Option<Arc<RenderImage>>,
+}
+
+impl Cache {
+  fn insert(&mut self, frame: Thumbnail) -> Option<Arc<RenderImage>> {
+    self.frames.push_front(frame);
+    if self.frames.len() <= CACHE_CAPACITY {
+      return None;
+    }
+    // Fall back to the least recently used detail frame only if evicting a
+    // poster would eat into the overview. Either kind can use spare slots.
+    if self.frames.back()?.poster
+      && self.frames.iter().filter(|item| item.poster).count() <= TAPE_THUMBNAILS
+    {
+      let index = self.frames.iter().rposition(|item| !item.poster)?;
+      self.frames.remove(index)?.image
+    } else {
+      self.frames.pop_back()?.image
+    }
+  }
 }
 
 #[derive(Clone)]
@@ -62,8 +89,14 @@ impl Thumbnails {
     window: &Window,
     cx: &App,
   ) -> Option<Arc<RenderImage>> {
-    let middle = clip.start_ms + (clip.end_ms - clip.start_ms) / 2;
-    self.request(source_dir?, clip, middle, Target::Pool, window, cx)
+    self.request(
+      source_dir?,
+      clip,
+      poster_time(clip),
+      Target::Pool,
+      window,
+      cx,
+    )
   }
 
   pub fn strip(
@@ -94,6 +127,7 @@ impl Thumbnails {
     cx: &App,
   ) -> Option<Arc<RenderImage>> {
     let at_ms = at_ms.clamp(clip.start_ms, clip.end_ms - 1);
+    let poster = at_ms == poster_time(clip);
     let requested = |key: &FrameKey| key.source_ms == at_ms && key.segment_id == clip.segment_id;
     let mut cache = self.0.borrow_mut();
     if let Some(index) = cache.frames.iter().position(|frame| requested(&frame.key)) {
@@ -155,10 +189,7 @@ impl Thumbnails {
               }
               image
             });
-            cache.frames.push_front(Thumbnail { key, image });
-            if cache.frames.len() > CACHE_CAPACITY
-              && let Some(image) = cache.frames.pop_back().and_then(|frame| frame.image)
-            {
+            if let Some(image) = cache.insert(Thumbnail { key, poster, image }) {
               cx.drop_image(image, Some(window));
             }
           }
@@ -177,10 +208,38 @@ mod tests {
   #[test]
   fn progressive_loading_covers_the_whole_strip_without_repeats() {
     assert_eq!(decode_order(8), [0, 4, 2, 6, 1, 5, 3, 7]);
-    for count in 0..=56 {
+    for count in 0..=TAPE_THUMBNAILS {
       let mut order = decode_order(count);
       order.sort_unstable();
       assert!(order.into_iter().eq(0..count));
     }
+  }
+
+  #[test]
+  fn zooming_keeps_overview_posters_and_replaces_old_details() {
+    let mut cache = Cache::default();
+    let entry = |index: usize, poster| Thumbnail {
+      key: FrameKey {
+        segment_id: index.to_string(),
+        source_ms: u64::from(poster),
+      },
+      poster,
+      image: None,
+    };
+    for index in 0..TAPE_THUMBNAILS {
+      cache.insert(entry(index, true));
+    }
+    for index in 0..CACHE_CAPACITY * 3 {
+      cache.insert(entry(index, false));
+    }
+    assert_eq!(cache.frames.len(), CACHE_CAPACITY);
+    assert_eq!(
+      cache.frames.iter().filter(|item| item.poster).count(),
+      TAPE_THUMBNAILS
+    );
+    assert_eq!(cache.frames.back().unwrap().key.segment_id, "0");
+    cache.insert(entry(TAPE_THUMBNAILS, true));
+    assert_eq!(cache.frames.back().unwrap().key.segment_id, "1");
+    assert_eq!(cache.frames.len(), CACHE_CAPACITY);
   }
 }
