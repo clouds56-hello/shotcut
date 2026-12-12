@@ -1,4 +1,5 @@
 use super::Viewport;
+use crate::review::timeline::Span;
 use std::ops::Range;
 
 // Reserve one representative image per visible clip first. Additional samples
@@ -33,18 +34,40 @@ impl FrameGrid {
     let view = self.viewport;
     let start = clip.start.max(view.start());
     let end = clip.end.min(view.end());
-    if self.remaining < 2 || start >= end || !view.zoomed() {
+    if self.remaining < 2 || start >= end {
       return None;
     }
     let span = view.end() - view.start();
     let pixels_per_ms = f64::from(self.track_width) / span as f64;
-    if (end - start) as f64 * pixels_per_ms < 150. {
+    let visible_width = (end - start) as f64 * pixels_per_ms;
+    if visible_width < 150. {
       return None;
+    }
+    let frame_width = f64::from(width.max(self.track_width / 44.));
+    if !view.zoomed() {
+      // Entire clips have no partial edge tiles. Sample the middle of each
+      // equal-width cell, sharing the same time rule as the clip filmstrip.
+      let count = ((visible_width / frame_width).round() as usize).clamp(2, self.remaining);
+      self.remaining -= count;
+      let source = Span {
+        start: source_start,
+        end: source_start + (end - start),
+      };
+      let pixel = |index: usize| (visible_width * index as f64 / count as f64).round() as f32;
+      return Some(
+        (0..count)
+          .map(|i| Tile {
+            source_ms: source.sample(i, count),
+            left: pixel(i),
+            width: pixel(i + 1) - pixel(i),
+          })
+          .collect(),
+      );
     }
 
     // Keep samples fixed relative to the clip while panning. Quarter octaves
     // also let a continuous pinch reuse images between changes of scale.
-    let target = f64::from(width.max(self.track_width / 44.)) / pixels_per_ms;
+    let target = frame_width / pixels_per_ms;
     let step = ((target.log2() * 4.).round() / 4.).exp2().round().max(1.) as u64;
     let first = (start - clip.start) / step;
     let past = (end - clip.start).div_ceil(step);
@@ -107,10 +130,25 @@ mod tests {
   }
 
   #[test]
-  fn mixed_lengths_share_one_budget_and_fit_uses_single_thumbnails() {
+  fn fitted_clips_fill_their_width_and_reuse_the_middle_poster() {
+    let mut grid = FrameGrid::new(Viewport::fit(10_000), 1000., 7);
+    let tiles = grid.tiles(0..5000, 1250, 96.).unwrap();
+    assert_eq!(tiles.len(), 5);
+    for (i, tile) in tiles.iter().enumerate() {
+      assert_eq!(tile.source_ms, 1750 + 1000 * i as u64);
+      assert_eq!(tile.left, i as f32 * 100.);
+      assert_eq!(tile.width, 100.);
+    }
+    assert!(grid.tiles(5000..6000, 100, 40.).is_none());
+    assert_eq!(grid.tiles(6000..8000, 50, 20.).unwrap().len(), 2);
+    assert!(grid.tiles(8000..10_000, 100, 80.).is_none());
+  }
+
+  #[test]
+  fn mixed_lengths_share_one_budget_even_on_wide_displays() {
     let mut view = Viewport::fit(24_000);
     let mut fit = FrameGrid::new(view, 3840., 56);
-    assert!(fit.tiles(0..12_000, 300, 48.).is_none());
+    assert_eq!(fit.tiles(0..12_000, 300, 48.).unwrap().len(), 22);
     view.zoom(2., 0.);
     let mut grid = FrameGrid::new(view, 3840., 20);
     let mut samples = 0;

@@ -56,9 +56,16 @@ impl Review {
       .as_ref()
       .and_then(|drag| tape.at(drag.time_ms))
       .map_or(row, |(target, _)| target);
-    let compact = height < px(650.);
+    let preview = self.preview.is_some();
+    let compact = height < px(650.) && !preview;
     let track_width = f32::from(width) - 36.;
-    let track_height = if compact { 21. } else { 37. };
+    let track_height = if compact {
+      21.
+    } else if preview && height >= px(650.) {
+      56.
+    } else {
+      37.
+    };
     let fraction = |time: u64| viewport.fraction(time) as f32;
     let hover_ms = self.tape.hover_ms.filter(|ms| viewport.contains(*ms));
     let hover = hover_ms.and_then(|ms| tape.at(ms));
@@ -77,7 +84,7 @@ impl Review {
       }
       let source = &self.library.clips[entry.index];
       // Draw above the images in both the single-poster and tiled views.
-      let flag = self.flags.get(entry.index);
+      let flag = self.flags.get(entry.index).filter(|_| !preview);
       let stripe = flag.map(|value| {
         div()
           .absolute()
@@ -127,7 +134,7 @@ impl Review {
         let frame_width = frame_height * size.width.0 as f32 / size.height.0 as f32;
         if let Some(tiles) = grid.tiles(entry.start_ms..entry.end_ms, source.start_ms, frame_width)
         {
-          let images = self.thumbnails.strip(
+          let mut images = self.thumbnails.strip(
             self.source_dir.as_deref(),
             source,
             tiles.len(),
@@ -135,6 +142,12 @@ impl Review {
             window,
             cx,
           );
+          // Keep one recognizable frame on screen as the strip fills.
+          if images.iter().all(Option::is_none)
+            && let Some(first) = images.first_mut()
+          {
+            *first = Some(poster.clone());
+          }
           let frames = tiles.into_iter().zip(images).filter_map(|(tile, frame)| {
             let width = (tile.width - 1.).max(1.);
             Some(
@@ -151,10 +164,16 @@ impl Review {
                   .absolute()
                   .bottom(px(if flag.is_some() { 3. } else { 0. }))
                   .left_0()
+                  .max_w(px(cell_width - 4.))
+                  .truncate()
                   .px_1()
                   .bg(gpui::rgba(if selected { 0x184642eb } else { 0x10171fde }))
                   .text_size(px(10.))
-                  .child(format!("{:02}", i + 1)),
+                  .child(if preview && cell_width > 178. {
+                    format!("{:02}   {}", i + 1, source.source_file)
+                  } else {
+                    format!("{:02}", i + 1)
+                  }),
               )
               .children(stripe),
           );
@@ -297,6 +316,7 @@ impl Review {
       );
 
     let title_index = self.visible[hover.map_or(active, |(row, _)| row)];
+    let title_flag = self.flags.get(title_index).filter(|_| !preview);
     let title = if let Some((row, source_ms)) = hover {
       let target = &self.library.clips[self.visible[row]];
       format!(
@@ -327,15 +347,11 @@ impl Review {
           .child(
             div()
               .font_weight(gpui::FontWeight::SEMIBOLD)
-              .child(if self.preview.is_some() {
-                "Picks"
-              } else {
-                "Source Tape"
-              }),
+              .child(if preview { "Picks" } else { "Source Tape" }),
           )
           .child(timecode(format_time(position)).text_color(rgb(ACCENT)))
           .child(timecode(format!("/ {}", format_time(duration))).text_color(rgb(MUTED)))
-          .when_some(self.flags.get(title_index), |bar, flag| {
+          .when_some(title_flag, |bar, flag| {
             bar.child(
               div()
                 .flex_none()

@@ -88,7 +88,7 @@ Pinch or hold Option and scroll over the upper strip to zoom around the pointer.
 
 When zoomed in, scroll the strip or drag the small bar above it to look ahead without moving the playhead. The red tick on the bar tracks playback across the whole tape. If the playhead is offscreen, click **Playhead** to return to it. Playback follows the playhead again when it enters the visible interval.
 
-Wider clips show a sequence of frames as you zoom in. The viewer loads frames across the current clip first, then fills in the tape above it. Panning reuses frames from the overlapping interval. Compact windows use colored blocks to preserve space for the viewer.
+Wider clips show a sequence of frames even when the entire tape fits on screen. The viewer loads frames across the current clip first, then fills in the tape above it. Panning reuses frames from the overlapping interval. Compact windows use colored blocks when both timelines are visible. The picks preview keeps a single filmstrip with source labels.
 
 Space starts and pauses playback. J and L shuttle across cuts in either direction. Left and Right step across cuts one frame at a time. Playback stops at either end or at an unreadable file. Press Space at the end to replay from the beginning. Marks and range previews stay within a single clip. Switching clips clears the marks.
 
