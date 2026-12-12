@@ -371,6 +371,9 @@ impl Review {
       self.point_index = None;
       self.status = None;
       self.load_media(cx);
+    } else if self.tape.enabled {
+      self.tape.resume_follow();
+      cx.notify();
     }
   }
 
@@ -493,8 +496,11 @@ impl Review {
       return;
     }
     self.focus_player(window, cx);
-    if !self.snapshot.playing && self.start_at_cut(1., cx) {
-      return;
+    if !self.snapshot.playing {
+      self.tape.resume_follow();
+      if self.start_at_cut(1., cx) {
+        return;
+      }
     }
     if let Ok(player) = &mut self.player {
       if self.snapshot.playing {

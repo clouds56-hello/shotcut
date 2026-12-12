@@ -1,14 +1,21 @@
 mod map;
+mod navigation;
 mod overview;
+mod viewport;
 
 use super::*;
 use crate::player::WarmClip;
 use map::TapeMap;
+pub(super) use navigation::Zoom;
+use viewport::Viewport;
 
 #[derive(Default)]
 pub(super) struct SourceTape {
   pub(super) enabled: bool,
   map: TapeMap,
+  viewport: Viewport,
+  thumb_grab: Option<f32>,
+  detached: bool,
   drag: Option<Drag>,
   hover_ms: Option<u64>,
   neighbor: Option<Neighbor>,
@@ -73,6 +80,7 @@ impl SourceTape {
 
   pub(super) fn rebuild(&mut self, clips: &[Clip], visible: &[usize]) {
     self.map = TapeMap::new(clips, visible);
+    self.viewport = Viewport::fit(self.map.duration_ms());
     self.cancel();
     self.neighbor = None;
   }
@@ -85,9 +93,15 @@ impl SourceTape {
 
   // An explicit transport action wins over an in-progress handoff.
   pub(super) fn cancel(&mut self) {
-    self.waiting_rate = None;
+    self.stop_autoplay();
     self.drag = None;
+    self.thumb_grab = None;
+    self.detached = false;
     self.hover_ms = None;
+  }
+
+  pub(super) fn stop_autoplay(&mut self) {
+    self.waiting_rate = None;
     if let Some(landing) = &mut self.landing {
       landing.rate = 0.;
     }
@@ -104,7 +118,11 @@ impl SourceTape {
   }
 
   pub(super) fn dragging(&self) -> bool {
-    self.drag.is_some()
+    self.drag.is_some() || self.thumb_grab.is_some()
+  }
+
+  pub(super) fn resume_follow(&mut self) {
+    self.detached = false;
   }
 
   pub(super) fn requested_time(&self) -> Option<u64> {
@@ -124,16 +142,20 @@ impl SourceTape {
 }
 
 impl Review {
+  fn review_position(&self, clip: &Clip) -> u64 {
+    if self.snapshot.ready || self.tape.requested_time().is_some() {
+      self.source_position(clip)
+    } else {
+      self.selected_time(clip)
+    }
+  }
+
   pub(super) fn jump_marker(&mut self, forward: bool, window: &mut Window, cx: &mut Context<Self>) {
     let Some(row) = self.current_row() else {
       return;
     };
     let Some(clip) = self.current() else { return };
-    let source_ms = if self.snapshot.ready || self.tape.requested_time().is_some() {
-      self.source_position(clip)
-    } else {
-      self.selected_time(clip)
-    };
+    let source_ms = self.review_position(clip);
     let selected = self.point_index.filter(|_| {
       self
         .point(clip)
@@ -185,7 +207,7 @@ impl Review {
     if self.tape.active_rate().is_none() {
       return false;
     }
-    self.tape.cancel();
+    self.tape.stop_autoplay();
     cx.notify();
     true
   }
@@ -252,7 +274,7 @@ impl Review {
       || !self.snapshot.ready
       || self.loading
       || self.scrub.is_some()
-      || self.tape.dragging()
+      || self.tape.drag.is_some()
       || self.snapshot.audition.is_some()
     {
       return;

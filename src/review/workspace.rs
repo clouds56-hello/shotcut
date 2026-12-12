@@ -368,6 +368,7 @@ impl Review {
 
 impl Render for Review {
   fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    self.follow_tape_view();
     let viewport = window.viewport_size();
     let (pool, inspector) = self.panels.visible(viewport.width);
     let width = if pool {
@@ -424,7 +425,7 @@ impl Render for Review {
                   .when(!self.panels.cinema, |this| {
                     this
                       .when(self.tape.enabled, |stack| {
-                        stack.child(self.tape_overview(clip, width, viewport.height, window, cx))
+                        stack.child(self.tape_overview(width, viewport.height, window, cx))
                       })
                       .child(self.timeline(clip, width, viewport.height, window, cx))
                   }),

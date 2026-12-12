@@ -24,6 +24,8 @@ The source viewer displays the original file timestamp. The ruler below it measu
 | --- | --- |
 | Space or click the viewer | Play, pause, or replay from the in point |
 | T | Toggle Source Tape for the filtered clips |
+| + / − | Zoom the tape in or out around the playhead |
+| Z / Shift-Z | Frame the current clip or fit the entire tape |
 | J / K / L | Play backward, pause, or play forward. Repeat J or L for 2× and 4× |
 | Left / Right | Step one frame backward or forward |
 | Up / Down | Select the previous or next filtered clip |
@@ -48,6 +50,10 @@ Choose **Loop** to repeat the marked action. Space pauses the loop and returns t
 ### Review a sequence
 
 Choose **Source Tape** to play the current Media Pool results in order. Search, usage, and quality filters determine which clips are included. The upper strip shows their relative lengths, elapsed time, total duration, and time remaining. Hover to read a source timestamp or drag to another clip. The lower strip still shows the current clip. The source viewer and copied references always use original file times.
+
+Pinch or hold Option and scroll over the upper strip to zoom around the pointer. Click the zoom value to frame the current clip. **Fit** shows the entire tape. Changing filters also resets the zoom.
+
+When zoomed in, scroll the strip or drag the small bar above it to look ahead without moving the playhead. The red tick on the bar tracks playback across the whole tape. If the playhead is offscreen, click **Playhead** to return to it. Playback follows the playhead again when it enters the visible interval.
 
 Space starts and pauses playback. J and L shuttle across cuts in either direction. Left and Right step across cuts one frame at a time. Playback stops at either end or at an unreadable file. Press Space at the end to replay from the beginning. Marks and range previews stay within a single clip. Switching clips clears the marks.
 

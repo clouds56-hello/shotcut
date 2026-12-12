@@ -41,12 +41,17 @@ impl Review {
       self.clear_marks(cx);
     } else if key.modifiers.shift {
       match key.key.as_str() {
+        "z" if self.tape.enabled && !event.is_held => self.zoom_tape(tape::Zoom::Fit, window, cx),
+        "=" | "+" if self.tape.enabled => self.zoom_tape(tape::Zoom::In, window, cx),
         "up" => self.jump_marker(false, window, cx),
         "down" => self.jump_marker(true, window, cx),
         _ => return,
       }
     } else {
       match key.key.as_str() {
+        "=" | "+" if self.tape.enabled => self.zoom_tape(tape::Zoom::In, window, cx),
+        "-" if self.tape.enabled => self.zoom_tape(tape::Zoom::Out, window, cx),
+        "z" if self.tape.enabled && !event.is_held => self.zoom_tape(tape::Zoom::Clip, window, cx),
         "up" => self.move_selection(-1, cx),
         "down" => self.move_selection(1, cx),
         "left" => self.transport(Transport::StepBack, window, cx),
@@ -88,7 +93,11 @@ impl Review {
       return;
     }
     let rate = self.transport_rate();
-    self.tape.cancel();
+    if matches!(command, Transport::Stop) {
+      self.tape.stop_autoplay();
+    } else {
+      self.tape.cancel();
+    }
     self.point_index = None;
     self.status = None;
     match command {

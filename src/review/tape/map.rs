@@ -93,6 +93,19 @@ impl TapeMap {
     &self.entries
   }
 
+  pub(super) fn visible_entries(&self, start_ms: u64, end_ms: u64) -> Range<usize> {
+    if start_ms >= end_ms {
+      return 0..0;
+    }
+    let first = self
+      .entries
+      .partition_point(|entry| entry.end_ms <= start_ms);
+    let past_last = self
+      .entries
+      .partition_point(|entry| entry.start_ms < end_ms);
+    first..past_last
+  }
+
   pub(crate) fn entry(&self, row: usize) -> Option<&Entry> {
     self.entries.get(row)
   }
@@ -183,6 +196,21 @@ mod tests {
     assert_eq!(tape.duration_ms(), 0);
     assert_eq!(tape.at(0), None);
     assert_eq!(tape.position(0, 10), None);
+    assert_eq!(tape.visible_entries(0, 100), 0..0);
+  }
+
+  #[test]
+  fn viewport_includes_partial_clips_and_excludes_adjacent_cuts() {
+    let clips = [clip(10, 60), clip(130, 230), clip(300, 325)];
+    let tape = TapeMap::new(&clips, &[0, 1, 2]);
+    assert_eq!(tape.visible_entries(50, 150), 1..2);
+    assert_eq!(tape.visible_entries(49, 151), 0..3);
+    assert_eq!(tape.visible_entries(51, 52), 1..2);
+    assert_eq!(tape.visible_entries(150, 200), 2..3);
+    assert_eq!(tape.visible_entries(175, 200), 3..3);
+    assert_eq!(tape.visible_entries(300, 400), 3..3);
+    assert!(tape.visible_entries(75, 75).is_empty());
+    assert!(tape.visible_entries(80, 70).is_empty());
   }
 
   #[test]
@@ -216,5 +244,7 @@ mod tests {
     assert_eq!(tape.at(u64::MAX - 1), Some((1, 101)));
     assert_eq!(tape.at(u64::MAX), Some((2, 500)));
     assert_eq!(tape.position(1, 150), Some(u64::MAX));
+    assert_eq!(tape.visible_entries(0, u64::MAX), 0..2);
+    assert_eq!(tape.visible_entries(u64::MAX - 2, u64::MAX), 1..2);
   }
 }

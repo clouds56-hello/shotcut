@@ -1,5 +1,5 @@
 use super::*;
-use gpui::{MouseDownEvent, MouseMoveEvent, MouseUpEvent, ObjectFit, img};
+use gpui::{MouseDownEvent, MouseMoveEvent, MouseUpEvent, ObjectFit, PinchEvent, ScrollEvent, img};
 use std::{cell::Cell, rc::Rc};
 
 // Leave room in the shared cache for the filmstrip and visible pool rows.
@@ -21,7 +21,6 @@ fn include_thumbnail(count: usize, track_width: f32, left: f32, right: f32) -> b
 impl Review {
   pub(in crate::review) fn tape_overview(
     &self,
-    clip: &Clip,
     width: Pixels,
     height: Pixels,
     window: &Window,
@@ -30,13 +29,8 @@ impl Review {
     let tape = &self.tape.map;
     let duration = tape.duration_ms();
     let row = self.current_row().unwrap_or_default();
-    let position = self
-      .tape
-      .drag
-      .as_ref()
-      .map(|drag| drag.time_ms)
-      .or_else(|| tape.position(row, self.source_position(clip)))
-      .unwrap_or_default();
+    let position = self.tape_position();
+    let viewport = self.tape.viewport;
     let active = self
       .tape
       .drag
@@ -46,9 +40,13 @@ impl Review {
     let compact = height < px(650.);
     let track_width = f32::from(width) - 36.;
     let track_height = if compact { 21. } else { 37. };
-    let fraction = |time: u64| time as f32 / duration.max(1) as f32;
-    let hover = self.tape.hover_ms.and_then(|ms| tape.at(ms));
-    let cells = tape.entries().iter().enumerate().filter_map(|(i, entry)| {
+    let fraction = |time: u64| viewport.fraction(time) as f32;
+    let hover_ms = self.tape.hover_ms.filter(|ms| viewport.contains(*ms));
+    let hover = hover_ms.and_then(|ms| tape.at(ms));
+    let visible = tape.visible_entries(viewport.start(), viewport.end());
+    let count = visible.len();
+    let cells = visible.filter_map(|i| {
+      let entry = &tape.entries()[i];
       let selected = active == i;
       let highlighted = hover.is_some_and(|(row, _)| row == i);
       let left = (fraction(entry.start_ms) * track_width).round();
@@ -59,8 +57,7 @@ impl Review {
       }
       let source = &self.library.clips[entry.index];
       let image = (!compact
-        && (include_thumbnail(tape.entries().len(), track_width, left, right)
-          || selected && cell_width >= 6.))
+        && (include_thumbnail(count, track_width, left, right) || selected && cell_width >= 6.))
         .then(|| {
           self
             .thumbnails
@@ -133,6 +130,8 @@ impl Review {
     let drag = geometry.clone();
     let up = geometry.clone();
     let outside = geometry.clone();
+    let wheel = geometry.clone();
+    let pinch = geometry.clone();
     let strip = div()
       .id("source-tape-overview")
       .relative()
@@ -149,7 +148,7 @@ impl Review {
         .size_full(),
       )
       .children(cells)
-      .when_some(self.tape.hover_ms, |strip, time| {
+      .when_some(hover_ms, |strip, time| {
         strip.child(
           div()
             .absolute()
@@ -160,24 +159,52 @@ impl Review {
             .bg(rgb(TEXT)),
         )
       })
-      .child(
-        div()
-          .absolute()
-          .top(px(-3.))
-          .bottom(px(-2.))
-          .left(relative(fraction(position)))
-          .ml(px(-1.))
-          .w(px(2.))
-          .bg(rgb(PLAYHEAD))
-          .child(
-            div()
-              .ml(px(-3.))
-              .w(px(8.))
-              .h(px(5.))
-              .rounded(px(1.))
-              .bg(rgb(PLAYHEAD)),
-          ),
-      )
+      .when(viewport.contains(position), |strip| {
+        strip.child(
+          div()
+            .absolute()
+            .top(px(-3.))
+            .bottom(px(-2.))
+            .left(relative(fraction(position)))
+            .ml(px(-1.))
+            .w(px(2.))
+            .bg(rgb(PLAYHEAD))
+            .child(
+              div()
+                .ml(px(-3.))
+                .w(px(8.))
+                .h(px(5.))
+                .rounded(px(1.))
+                .bg(rgb(PLAYHEAD)),
+            ),
+        )
+      })
+      .on_scroll(cx.listener(move |view, event: &ScrollEvent, _, cx| {
+        if let Some(bounds) = wheel.get() {
+          let delta = event.delta.pixel_delta(px(24.));
+          let distance = if delta.x.abs() > delta.y.abs() {
+            delta.x
+          } else {
+            delta.y
+          };
+          let factor = event
+            .modifiers
+            .alt
+            .then(|| 2.0f64.powf(f64::from(f32::from(distance)) / 120.));
+          view.browse_tape(bounds, event.position.x, factor, distance, cx);
+        }
+      }))
+      .on_pinch(cx.listener(move |view, event: &PinchEvent, _, cx| {
+        if let Some(bounds) = pinch.get() {
+          view.browse_tape(
+            bounds,
+            event.position.x,
+            Some(1. + f64::from(event.delta)),
+            px(0.),
+            cx,
+          );
+        }
+      }))
       .on_mouse_down(
         MouseButton::Left,
         cx.listener(move |view, event: &MouseDownEvent, window, cx| {
@@ -255,14 +282,20 @@ impl Review {
               .text_color(rgb(if hover.is_some() { TEXT } else { MUTED }))
               .child(title),
           )
-          .child(
-            timecode(format!(
-              "-{}",
-              format_time(duration.saturating_sub(position))
-            ))
-            .text_color(rgb(MUTED)),
-          ),
+          .when(width >= px(700.) && viewport.contains(position), |header| {
+            header.child(
+              timecode(format!(
+                "-{}",
+                format_time(duration.saturating_sub(position))
+              ))
+              .text_color(rgb(MUTED)),
+            )
+          })
+          .child(self.zoom_controls(position, cx)),
       )
+      .when(viewport.zoomed(), |panel| {
+        panel.child(self.tape_navigator(position, cx))
+      })
       .child(strip)
   }
 
@@ -302,9 +335,9 @@ impl Review {
     cx: &mut Context<Self>,
   ) {
     let fraction = ((x - bounds.left()) / bounds.size.width.max(px(1.))).clamp(0., 1.);
-    let position = (f64::from(fraction) * self.tape.map.duration_ms() as f64).round() as u64;
+    let position = self.tape.viewport.time(f64::from(fraction));
     let Some(mut drag) = self.tape.drag.take() else {
-      if !finish && self.tape.hover_ms != Some(position) {
+      if !finish && !self.tape.dragging() && self.tape.hover_ms != Some(position) {
         self.tape.hover_ms = Some(position);
         cx.notify();
       }
