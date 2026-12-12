@@ -6,6 +6,7 @@ mod music;
 mod notes;
 mod pool;
 mod preview;
+mod projects;
 mod reference;
 mod skim;
 mod tape;
@@ -107,6 +108,9 @@ enum Directory {
 }
 
 pub struct Review {
+  project: Option<crate::project::Project>,
+  project_start: Option<String>,
+  sequence_positions: std::collections::HashMap<String, u64>,
   clips_dir: PathBuf,
   source_dir: Option<PathBuf>,
   library: Library,
@@ -158,6 +162,7 @@ impl Review {
   pub fn new(
     clips_dir: PathBuf,
     source_dir: Option<PathBuf>,
+    project: Option<crate::project::Project>,
     window: &mut Window,
     cx: &mut Context<Self>,
   ) -> Self {
@@ -207,6 +212,9 @@ impl Review {
       }
     });
     let mut view = Self {
+      project_start: project.as_ref().and_then(|p| p.default_sequence_id.clone()),
+      project,
+      sequence_positions: Default::default(),
       clips_dir,
       source_dir,
       library: Library {
@@ -307,7 +315,7 @@ impl Review {
   fn current(&self) -> Option<&Clip> {
     self
       .selected
-      .and_then(|index| self.library.clips.get(index))
+      .and_then(|index| self.library.clips.get(self.tape.placements.source(index)))
   }
 
   fn point<'a>(&self, clip: &'a Clip) -> Option<&'a TimePoint> {
@@ -336,6 +344,7 @@ impl Review {
     self.clear_skim(cx);
     self.tape.reset_clip();
     let path = self.clips_dir.clone();
+    let named = self.project.is_some();
     self.load_generation += 1;
     let generation = self.load_generation;
     self.loading = true;
@@ -345,7 +354,7 @@ impl Review {
       library::load(&path).map(|library| {
         let search_index = library.clips.iter().map(search_text).collect();
         let flags = flags::Store::load(&path, &library.clips);
-        let edits = drafts::Drafts::load(&path);
+        let edits = drafts::Drafts::load(&path, named);
         let notes = notes::Notes::load(&path, &library.clips);
         (library, search_index, flags, edits, notes)
       })
@@ -381,6 +390,11 @@ impl Review {
             });
             view.point_index = None;
             view.filter(cx, true);
+            if let Some(id) = view.project_start.take()
+              && let Err(error) = view.open_sequence(&id, false, cx)
+            {
+              view.drafts.error = Some(error);
+            }
           }
           Err(error) => {
             view.load_error = Some(format!("Could not load clips: {error}"));

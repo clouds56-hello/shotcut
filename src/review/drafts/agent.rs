@@ -56,6 +56,7 @@ impl Review {
       can_export && !self.comparing_versions() && !self.notes.composing() && !self.notes.saving();
     json!({
       "mode": mode,
+      "sequence_id":self.tape.sequence_id,
       "versions": self.drafts.versions,
       "selected_version": self.drafts.selected(),
       "current_version": self.preview.as_ref().and_then(|p| p.version),
@@ -64,6 +65,7 @@ impl Review {
       "exit_pending": self.tape.order_exit_pending(),
       "error": self.drafts.error.as_deref().map(edit_error),
       "order_changed": self.tape.order_changed(),
+      "music_changed": self.sequence_music_changed(),
       "cut_adjusted": self.comparison.adjusted(),
       "can_trim": self.can_trim(),
       "can_apply_cut": self.can_apply_cut(),
@@ -165,7 +167,13 @@ impl Review {
           return Err("The viewer is already in review.".into());
         }
         if matches!(action, Action::Return {})
-          && (self.tape.order_changed() || self.comparison.adjusted())
+          && self.tape.sequence_id.is_some()
+          && self.music.loading()
+        {
+          return Err("Wait for the soundtrack to load or use discard explicitly.".into());
+        }
+        if matches!(action, Action::Return {})
+          && (self.sequence_changed() || self.comparison.adjusted())
         {
           return Err("Unsaved sequence changes. Save first or use discard explicitly.".into());
         }

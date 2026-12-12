@@ -107,16 +107,19 @@ impl Review {
       serde_json::from_value(args).map_err(|_| "Invalid notes action or fields.")?;
     let change = match action {
       Action::List {} => {
-        let notes: Vec<_> = self.notes.records.iter().map(|item| {
+        let notes: Vec<_> = self.notes.records.iter().enumerate().map(|(record, item)| {
           let n = &item.note;
           let a = &n.anchor;
-          let position = self.tape.note_position(item.index, a.source_ms);
+          let position = item.position(record, &self.tape, self.note_scope());
           json!({
             "id":n.id, "note_revision":control::fingerprint(n), "text":n.text, "resolved":n.resolved,
             "segment_id":a.segment_id, "source_ms":a.source_ms, "source_file":a.source_file,
             "original_scope":a.scope, "original_shot":a.shot, "original_timeline_ms":a.timeline_ms,
+            "original_sequence_id":a.sequence_id, "original_shot_id":a.shot_id,
             "original_draft":a.draft, "edge":a.edge, "on_tape":position.is_some(),
-            "current_tape_ms":position.map(|(_, t)|t),
+            "current_sequence_id":position.and(self.tape.sequence_id.as_deref()),
+            "current_shot_id":position.and_then(|at|self.tape.placements.shot_id(at.key)),
+            "current_tape_ms":position.map(|at|at.tape_ms),
           })
         }).collect();
         return Ok(Value::Array(notes));
@@ -128,7 +131,7 @@ impl Review {
         let positions = self.note_positions(false);
         let json = self
           .notes
-          .handoff(self.note_scope(), self.note_draft(), &positions)
+          .handoff(&self.tape, self.note_scope(), self.note_draft(), &positions)
           .ok_or("No open notes in the current filter.")?;
         return serde_json::from_str(&json).map_err(|_| "Could not prepare notes.".into());
       }
@@ -159,22 +162,11 @@ impl Review {
         }
         let record = self.notes.find(&id)?;
         let item = &self.notes.records[record];
-        let source_ms = item.note.anchor.source_ms;
-        let (row, tape_ms) = self
-          .tape
-          .note_position(item.index, source_ms)
-          .ok_or("This frame is absent from the current sequence.")?;
-        self.notes.all |= item.note.anchor.scope != self.note_scope();
-        self.jump_note(
-          Position {
-            record,
-            row,
-            source_ms,
-            tape_ms,
-          },
-          window,
-          cx,
-        );
+        let at = item
+          .position(record, &self.tape, self.note_scope())
+          .ok_or("This frame is missing or ambiguous in the current sequence.")?;
+        self.notes.all |= !item.in_scope(&self.tape, self.note_scope());
+        self.jump_note(at, window, cx);
         return Ok(json!({"id":id}));
       }
       Action::Add { text } => {

@@ -1,7 +1,13 @@
 mod share;
 mod trim;
 
-use crate::{library::Clip, review::music::MusicSettings};
+use crate::{
+  library::Clip,
+  review::{
+    music::MusicSettings,
+    tape::{Placements, SourceTape},
+  },
+};
 use serde::{Deserialize, Serialize};
 use std::{
   collections::{HashMap, HashSet},
@@ -10,10 +16,12 @@ use std::{
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(super) struct Edit {
+pub(in crate::review) struct Edit {
   schema_version: u32,
   pub parent_version: Option<u64>,
-  pub resume: Cursor,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub sequence_id: Option<String>,
+  pub(super) resume: Cursor,
   pub music: Option<MusicSettings>,
   shots: Vec<Shot>,
 }
@@ -30,6 +38,8 @@ pub(super) enum Cursor {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Shot {
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  shot_id: Option<String>,
   segment_id: String,
   source_collection: String,
   source_file: String,
@@ -40,8 +50,9 @@ struct Shot {
 }
 
 impl Shot {
-  fn new(source: &Clip, kept: Range<u64>) -> Self {
+  fn new(source: &Clip, kept: Range<u64>, shot_id: Option<String>) -> Self {
     Self {
+      shot_id,
       segment_id: source.segment_id.clone(),
       source_file: source.source_file.clone(),
       source_collection: source.source_collection.clone(),
@@ -61,6 +72,7 @@ impl Shot {
 }
 
 pub(in crate::review) struct Sequence {
+  pub placements: Placements,
   pub indices: Vec<usize>,
   pub trims: HashMap<usize, Range<u64>>,
 }
@@ -70,9 +82,22 @@ pub(in crate::review) struct Sequence {
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(in crate::review) struct ShotInput {
-  segment_id: String,
+  #[serde(alias = "clip_id")]
+  segment_id: Option<String>,
+  shot_id: Option<String>,
   start_ms: Option<u64>,
   end_ms: Option<u64>,
+}
+
+impl From<&crate::project::Shot> for ShotInput {
+  fn from(value: &crate::project::Shot) -> Self {
+    Self {
+      shot_id: Some(value.shot_id.clone()),
+      segment_id: Some(value.clip_id.clone()),
+      start_ms: Some(value.start_ms),
+      end_ms: Some(value.end_ms),
+    }
+  }
 }
 
 impl Sequence {
@@ -82,23 +107,44 @@ impl Sequence {
       .enumerate()
       .map(|(i, c)| (c.segment_id.as_str(), i))
       .collect();
-    let mut intervals = Vec::with_capacity(shots.len());
+    let mut resolved = Vec::with_capacity(shots.len());
     for (row, shot) in shots.into_iter().enumerate() {
       let &index = by_id
-        .get(shot.segment_id.as_str())
+        .get(
+          shot
+            .segment_id
+            .as_deref()
+            .ok_or("Each shot needs a clip_id.")?,
+        )
         .ok_or_else(|| format!("Unknown segment_id at shot {}.", row + 1))?;
       let clip = &clips[index];
       let start = shot.start_ms.unwrap_or(clip.start_ms);
       let end = shot.end_ms.unwrap_or(clip.end_ms);
-      intervals.push((index, start..end));
+      resolved.push(Shot::new(clip, start..end, shot.shot_id));
     }
-    Edit::capture(clips, intervals.into_iter(), None, 0, None, None)?.resolve(clips)
+    Edit {
+      schema_version: 1,
+      sequence_id: None,
+      parent_version: None,
+      resume: Cursor::Playhead { tape_ms: 0 },
+      music: None,
+      shots: resolved,
+    }
+    .resolve(clips)
   }
 }
 
 impl Edit {
+  pub fn summary(&self) -> (usize, u64) {
+    (
+      self.shots.len(),
+      self.shots.iter().map(|s| s.end_ms - s.start_ms).sum(),
+    )
+  }
+
   pub fn capture(
     originals: &[Clip],
+    tape: &SourceTape,
     shots: impl Iterator<Item = (usize, Range<u64>)>,
     comparison: Option<(usize, [Range<u64>; 2])>,
     tape_ms: u64,
@@ -106,7 +152,13 @@ impl Edit {
     parent_version: Option<u64>,
   ) -> Result<Self, String> {
     let mut shots: Vec<_> = shots
-      .map(|(index, range)| Shot::new(&originals[index], range))
+      .map(|(index, range)| {
+        Shot::new(
+          &originals[tape.placements.source(index)],
+          range,
+          tape.placements.shot_id(index).map(str::to_owned),
+        )
+      })
       .collect();
     let resume = if let Some((incoming, [left, right])) = comparison {
       if incoming == 0 || incoming >= shots.len() {
@@ -122,6 +174,7 @@ impl Edit {
     let edit = Self {
       schema_version: 1,
       shots,
+      sequence_id: tape.sequence_id.clone(),
       music,
       resume,
       parent_version,
@@ -140,12 +193,14 @@ impl Edit {
     let mut total = 0u64;
     let mut seen = HashSet::new();
     for shot in &self.shots {
-      if !seen.insert(&shot.segment_id)
+      let id = shot.shot_id.as_deref().unwrap_or(&shot.segment_id);
+      if id.trim().is_empty()
+        || !seen.insert(id)
         || shot.start_ms < shot.source_start_ms
         || shot.end_ms > shot.source_end_ms
         || shot.start_ms >= shot.end_ms
       {
-        return Err("The edit contains a duplicate or invalid shot interval.".into());
+        return Err("Each shot needs a unique shot_id and valid source interval.".into());
       }
       total = total
         .checked_add(shot.end_ms - shot.start_ms)
@@ -158,6 +213,34 @@ impl Edit {
     }
   }
 
+  // An in-place edit must keep the current occurrence keys even after a
+  // move or removal has changed the first occurrence of a repeated clip.
+  pub fn retained_on(
+    &self,
+    clips: &[Clip],
+    tape: &SourceTape,
+    keys: &[usize],
+  ) -> Result<Vec<(usize, Range<u64>)>, String> {
+    if keys.len() != self.shots.len() {
+      return Err("The shot list changed.".into());
+    }
+    self
+      .shots
+      .iter()
+      .zip(keys)
+      .map(|(shot, &key)| {
+        let clip = &clips[tape.placements.source(key)];
+        if !shot.matches(clip)
+          || shot.segment_id != clip.segment_id
+          || tape.placements.shot_id(key) != shot.shot_id.as_deref()
+        {
+          return Err("The shot list changed.".into());
+        }
+        Ok((key, shot.start_ms..shot.end_ms))
+      })
+      .collect()
+  }
+
   pub fn resolve(&self, clips: &[Clip]) -> Result<Sequence, String> {
     self.validate()?;
     let by_id: HashMap<_, _> = clips
@@ -165,6 +248,7 @@ impl Edit {
       .enumerate()
       .map(|(index, clip)| (clip.segment_id.as_str(), index))
       .collect();
+    let mut placements = Placements::default();
     let mut indices = Vec::with_capacity(self.shots.len());
     let mut trims = HashMap::new();
     for (row, shot) in self.shots.iter().enumerate() {
@@ -178,12 +262,17 @@ impl Edit {
             row + 1
           )
         })?;
+      let index = placements.push(index, shot.shot_id.clone(), clips.len());
       indices.push(index);
       if shot.start_ms != shot.source_start_ms || shot.end_ms != shot.source_end_ms {
         trims.insert(index, shot.start_ms..shot.end_ms);
       }
     }
-    Ok(Sequence { indices, trims })
+    Ok(Sequence {
+      placements,
+      indices,
+      trims,
+    })
   }
 }
 
@@ -226,6 +315,7 @@ mod tests {
     let clips = [source("a"), source("b"), source("c")];
     let first = Edit::capture(
       &clips,
+      &SourceTape::default(),
       (0..3).map(|index| (index, 500..1800)),
       Some((1, [500..1700, 600..1800])),
       0,
@@ -236,6 +326,7 @@ mod tests {
     let retained = first.resolve(&clips).unwrap();
     let second = Edit::capture(
       &clips,
+      &SourceTape::default(),
       retained
         .indices
         .iter()
@@ -274,6 +365,7 @@ mod tests {
     };
     let mut edit = Edit::capture(
       &clips,
+      &SourceTape::default(),
       [(1, 700..1600), (0, 600..1200)].into_iter(),
       Some((1, [700..1540, 635..1200])),
       0,
@@ -300,7 +392,17 @@ mod tests {
   #[test]
   fn invalid_edits_never_fall_back_to_a_subset_or_to_new_source_edges() {
     let mut clips = [source("a"), source("b")];
-    let capture = |a, b| Edit::capture(&clips, [(0, a), (1, b)].into_iter(), None, 0, None, None);
+    let capture = |a, b| {
+      Edit::capture(
+        &clips,
+        &SourceTape::default(),
+        [(0, a), (1, b)].into_iter(),
+        None,
+        0,
+        None,
+        None,
+      )
+    };
     assert!(capture(490..1000, 500..1800).is_err());
     assert!(capture(500..1000, 900..900).is_err());
     let mut edit = capture(500..1000, 600..1700).unwrap();

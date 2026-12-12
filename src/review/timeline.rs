@@ -130,8 +130,7 @@ impl Review {
         track.when_some(self.selected, |track, index| {
           track.child(
             self
-              .waveforms
-              .lane(index, span.start..span.end, waveforms::Lane::Clip)
+              .waveform_lane(index, span.start..span.end, waveforms::Lane::Clip)
               .absolute()
               .left_0()
               .right_0()

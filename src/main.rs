@@ -3,6 +3,7 @@ mod decisions;
 mod library;
 mod media;
 mod player;
+mod project;
 mod review;
 mod search;
 mod session;
@@ -14,6 +15,7 @@ use gpui::{
 use std::{env, path::PathBuf, process::ExitCode};
 
 struct Options {
+  project: Option<project::Project>,
   clips_dir: PathBuf,
   source_dir: Option<PathBuf>,
   music: Option<PathBuf>,
@@ -23,7 +25,10 @@ struct Options {
 }
 
 fn options() -> Result<Option<Options>, String> {
+  let mut project_path = None;
+  let mut explicit_dirs = false;
   let mut result = Options {
+    project: None,
     clips_dir: PathBuf::from("clips"),
     source_dir: None,
     music: None,
@@ -35,6 +40,14 @@ fn options() -> Result<Option<Options>, String> {
   while let Some(arg) = args.next() {
     match arg.to_str() {
       Some("--help" | "-h") => return Ok(None),
+      Some("--project") => {
+        if project_path.is_some() {
+          return Err("Choose only one project.".into());
+        }
+        project_path = Some(PathBuf::from(
+          args.next().ok_or("--project needs a manifest")?,
+        ));
+      }
       Some("--resume") => result.resume = true,
       Some("--agent-socket") => {
         result.agent_socket = Some(args.next().ok_or("--agent-socket needs a path")?.into());
@@ -51,13 +64,33 @@ fn options() -> Result<Option<Options>, String> {
         result.music = Some(args.next().ok_or("--music needs an audio file")?.into());
       }
       Some("--clips-dir") => {
+        explicit_dirs = true;
         result.clips_dir = args.next().ok_or("--clips-dir needs a directory")?.into();
       }
       Some("--source-dir") => {
+        explicit_dirs = true;
         result.source_dir = Some(args.next().ok_or("--source-dir needs a directory")?.into());
       }
       _ => return Err(format!("Unknown argument: {}", arg.to_string_lossy())),
     }
+  }
+  if let Some(path) = project_path {
+    if explicit_dirs || result.music.is_some() {
+      return Err("A project supplies its clip, source and music paths.".into());
+    }
+    let project = project::Project::load(&path)?;
+    result.clips_dir = project.clips_dir.clone();
+    result.source_dir = Some(project.source_dir.clone());
+    if result.agent_socket.is_some() {
+      for sequence in &project.sequences {
+        for path in sequence.music.iter().chain(&sequence.mix) {
+          if !result.agent_tracks.contains(path) {
+            result.agent_tracks.push(path.clone());
+          }
+        }
+      }
+    }
+    result.project = Some(project);
   }
   // A folder opened again through the native picker has an absolute path.
   result.clips_dir = std::path::absolute(&result.clips_dir).map_err(|error| error.to_string())?;
@@ -80,7 +113,7 @@ fn main() -> ExitCode {
   if args.next().as_deref() == Some(std::ffi::OsStr::new("agent")) {
     return agent::client(args);
   }
-  const USAGE: &str = "Usage: clip-review [--clips-dir DIRECTORY] [--source-dir DIRECTORY] [--music FILE] [--resume] [--agent-socket PATH] [--agent-track FILE]...\n       clip-review agent --socket PATH [JSON]";
+  const USAGE: &str = "Usage: clip-review [--project MANIFEST | [--clips-dir DIRECTORY] [--source-dir DIRECTORY] [--music FILE]] [--resume] [--agent-socket PATH] [--agent-track FILE]...\n       clip-review agent --socket PATH [JSON]";
   let options = match options() {
     Ok(Some(options)) => options,
     Ok(None) => {
@@ -89,6 +122,20 @@ fn main() -> ExitCode {
     }
     Err(error) => {
       eprintln!("{error}\n{USAGE}");
+      return ExitCode::FAILURE;
+    }
+  };
+  // Keep the lock for the lifetime of the native event loop. The launcher
+  // can focus an existing session without creating a second player.
+  let _project_lock = match options
+    .project
+    .as_ref()
+    .map(project::Project::lock)
+    .transpose()
+  {
+    Ok(lock) => lock,
+    Err(error) => {
+      eprintln!("{error}");
       return ExitCode::FAILURE;
     }
   };
@@ -112,7 +159,16 @@ fn main() -> ExitCode {
       let bounds = Bounds::centered(None, size(px(1200.), px(815.)), cx);
       let mut window_options = WindowOptions {
         titlebar: Some(TitlebarOptions {
-          title: Some("Clip Review".into()),
+          title: Some(
+            options
+              .project
+              .as_ref()
+              .map_or_else(
+                || "Clip Review".to_owned(),
+                |p| format!("{} · Clip Review", p.name),
+              )
+              .into(),
+          ),
           ..Default::default()
         }),
         window_bounds: Some(WindowBounds::Windowed(bounds)),
@@ -123,8 +179,15 @@ fn main() -> ExitCode {
         .resume
         .then(|| session::Session::open(&options.clips_dir, &mut window_options, cx));
       let window = cx.open_window(window_options, |window, cx| {
-        let review =
-          cx.new(|cx| review::Review::new(options.clips_dir, options.source_dir, window, cx));
+        let review = cx.new(|cx| {
+          review::Review::new(
+            options.clips_dir,
+            options.source_dir,
+            options.project,
+            window,
+            cx,
+          )
+        });
         review.update(cx, |review, cx| {
           if let Some(session) = session {
             session.attach(review, window, cx);

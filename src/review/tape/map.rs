@@ -1,3 +1,4 @@
+use super::Placements;
 use crate::library::Clip;
 use std::{collections::HashMap, ops::Range};
 
@@ -37,7 +38,7 @@ impl Entry {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(in crate::review) struct Cut {
-  pub(super) incoming: usize,
+  pub(in crate::review) incoming: usize,
   pub(in crate::review) start_ms: u64,
   pub(super) join_ms: u64,
   pub(super) end_ms: u64,
@@ -53,10 +54,20 @@ impl TapeMap {
     visible: &[usize],
     trims: &HashMap<usize, Range<u64>>,
   ) -> Self {
+    Self::placed(clips, visible, trims, &Placements::default())
+  }
+
+  pub(super) fn placed(
+    clips: &[Clip],
+    visible: &[usize],
+    trims: &HashMap<usize, Range<u64>>,
+    placements: &Placements,
+  ) -> Self {
     Self::from_shots(
       clips,
+      placements,
       visible.iter().map(|&index| {
-        let clip = &clips[index];
+        let clip = &clips[placements.source(index)];
         let source = trims
           .get(&index)
           .cloned()
@@ -68,13 +79,14 @@ impl TapeMap {
 
   pub(super) fn from_shots(
     clips: &[Clip],
+    placements: &Placements,
     shots: impl ExactSizeIterator<Item = (usize, Range<u64>)>,
   ) -> Self {
     let mut entries = Vec::with_capacity(shots.len());
     let mut markers = Vec::new();
     let mut start_ms = 0u64;
     for (row, (index, source)) in shots.enumerate() {
-      let clip = &clips[index];
+      let clip = &clips[placements.source(index)];
       let from = markers.len();
       markers.extend(
         clip
@@ -185,13 +197,6 @@ impl TapeMap {
     self.cut_at(incoming)
   }
 
-  // Compare the lead-in to the same shot, even if the preceding shot or
-  // the exact trim differs. An opening shot has no incoming cut.
-  pub(super) fn matching_cut(&self, cut: Cut, other: &Self) -> Option<Cut> {
-    let index = self.entry(cut.incoming)?.index;
-    other.cut_at(other.row(index)?)
-  }
-
   pub(super) fn cut_at(&self, incoming: usize) -> Option<Cut> {
     let left = self.entries.get(incoming.checked_sub(1)?)?;
     let right = self.entries.get(incoming)?;
@@ -264,21 +269,19 @@ mod tests {
   use super::*;
 
   #[test]
-  fn pair_cuts_by_incoming_identity_with_independent_trimmed_handles() {
+  fn each_version_uses_its_own_trimmed_cut_handles() {
     let clips = [clip(0, 3000), clip(5000, 5600), clip(8000, 9400)];
     let a = TapeMap::new(&clips, &[0, 1, 2]);
     let b = TapeMap::trimmed(&clips, &[0, 2], &HashMap::from([(2, 8300..8800)]));
     let cut = b.cut_at(1).unwrap();
     assert_eq!((cut.start_ms, cut.join_ms, cut.end_ms), (2000, 3000, 3500));
-    let paired = b.matching_cut(cut, &a).unwrap();
+    let paired = a.cut_at(2).unwrap();
     assert_eq!(
       (paired.start_ms, paired.join_ms, paired.end_ms),
       (3000, 3600, 4600)
     );
-    assert_eq!(a.matching_cut(paired, &b), Some(cut));
-    assert_eq!(a.matching_cut(a.cut_at(1).unwrap(), &b), None);
-    let first = TapeMap::new(&clips, &[2, 0]);
-    assert_eq!(b.matching_cut(cut, &first), None);
+    assert_eq!(a.cut_at(0), None);
+    assert_eq!(b.cut_at(2), None);
   }
 
   fn clip(start_ms: u64, end_ms: u64) -> Clip {

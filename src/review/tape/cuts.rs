@@ -7,9 +7,8 @@ pub(in crate::review) enum PairPass {
 }
 
 impl SourceTape {
-  pub(in crate::review) fn paired_cuts(&self, position: u64, other: &Self) -> Option<(Cut, Cut)> {
-    let here = self.cut.or_else(|| self.map.nearest_cut(position))?;
-    Some((here, self.map.matching_cut(here, &other.map)?))
+  pub(in crate::review) fn cut_at(&self, incoming: usize) -> Option<Cut> {
+    self.map.cut_at(incoming)
   }
 
   pub(in crate::review) fn arm_pair(&mut self, cut: Cut, pass: PairPass) {

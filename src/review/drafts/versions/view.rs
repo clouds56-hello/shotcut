@@ -110,6 +110,7 @@ impl Review {
     let message = match target {
       Err(Miss::Missing) => Some(format!("Shot absent in {other}")),
       Err(Miss::Trimmed) => Some(format!("Trimmed out of {other}")),
+      Err(Miss::Ambiguous) => Some(format!("Several matches in {other}. Choose Time.")),
       Ok(time) if session.mode == Mode::Time && time < position => {
         Some(format!("{other} ends earlier"))
       }
@@ -265,7 +266,7 @@ impl Review {
                 format!(
                   "{:02}   {}",
                   i + 1,
-                  self.library.clips[span.index].source_file
+                  self.library.clips[span.clip_index].source_file
                 )
               } else {
                 format!("{:02}", i + 1)

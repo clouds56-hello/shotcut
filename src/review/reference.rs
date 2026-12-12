@@ -28,20 +28,38 @@ impl SourceReference {
 }
 
 #[derive(Serialize)]
-struct CutReference {
+pub(super) struct ShotReference<'a> {
+  #[serde(flatten)]
+  source: SourceReference,
+  #[serde(skip_serializing_if = "Option::is_none")]
+  shot_id: Option<&'a str>,
+}
+
+impl<'a> ShotReference<'a> {
+  pub(super) fn new(clip: &Clip, range: Range<u64>, shot_id: Option<&'a str>) -> Self {
+    Self {
+      source: SourceReference::new(clip, range),
+      shot_id,
+    }
+  }
+}
+
+#[derive(Serialize)]
+struct CutReference<'a> {
   schema_version: u32,
-  outgoing: SourceReference,
-  incoming: SourceReference,
+  outgoing: ShotReference<'a>,
+  incoming: ShotReference<'a>,
 }
 
 pub(super) fn cut_json(
   [left, right]: [&Clip; 2],
   [outgoing, incoming]: [Range<u64>; 2],
+  [outgoing_id, incoming_id]: [Option<&str>; 2],
 ) -> Option<String> {
   serde_json::to_string_pretty(&CutReference {
     schema_version: 1,
-    outgoing: SourceReference::new(left, outgoing),
-    incoming: SourceReference::new(right, incoming),
+    outgoing: ShotReference::new(left, outgoing, outgoing_id),
+    incoming: ShotReference::new(right, incoming, incoming_id),
   })
   .ok()
 }
@@ -93,7 +111,7 @@ mod tests {
       end_ms: 7100,
       ..left.clone()
     };
-    let output = cut_json([&left, &right], [10..2466, 2741..7100]).unwrap();
+    let output = cut_json([&left, &right], [10..2466, 2741..7100], [None; 2]).unwrap();
     assert_eq!(
       serde_json::from_str::<serde_json::Value>(&output).unwrap(),
       json!({
@@ -103,5 +121,26 @@ mod tests {
       })
     );
     assert_eq!((left.end_ms, right.start_ms), (2500, 2700));
+  }
+
+  #[test]
+  fn cut_identifies_both_placements_even_with_identical_source_frames() {
+    let clip: Clip = serde_json::from_value(json!({
+      "schema_version": 1, "source_collection": "test", "segment_id": "turn",
+      "source_file": "sample.mp4", "start_ms": 0, "end_ms": 2000,
+      "description": "Turn", "image_quality": {"score": 4, "reason": "Clear"}
+    }))
+    .unwrap();
+    let output = cut_json(
+      [&clip, &clip],
+      [100..1500, 100..1500],
+      [Some("first"), Some("repeat")],
+    )
+    .unwrap();
+    let cut: serde_json::Value = serde_json::from_str(&output).unwrap();
+    assert_eq!(cut["outgoing"]["segment_id"], "turn");
+    assert_eq!(cut["incoming"]["segment_id"], "turn");
+    assert_eq!(cut["outgoing"]["shot_id"], "first");
+    assert_eq!(cut["incoming"]["shot_id"], "repeat");
   }
 }

@@ -120,8 +120,7 @@ impl Review {
         let source = entry.visible_source(viewport.start()..viewport.end())?;
         Some(
           self
-            .waveforms
-            .lane(
+            .waveform_lane(
               entry.index,
               source,
               waveforms::Lane::Tape {
@@ -147,9 +146,10 @@ impl Review {
       if cell_width < 1. && !selected {
         return None;
       }
-      let source = &self.library.clips[entry.index];
+      let index = self.tape.placements.source(entry.index);
+      let source = &self.library.clips[index];
       // Draw above the images in both the single-poster and tiled views.
-      let flag = self.flags.get(entry.index).filter(|_| !preview);
+      let flag = self.flags.get(index).filter(|_| !preview);
       let stripe = flag.map(|value| {
         div()
           .absolute()
@@ -468,12 +468,13 @@ impl Review {
         }),
       );
 
-    let title_index = self.visible[hover.map_or(active, |(row, _)| row)];
+    let title_key = self.visible[hover.map_or(active, |(row, _)| row)];
+    let title_index = self.tape.placements.source(title_key);
+    let target = &self.library.clips[title_index];
     let title_flag = self.flags.get(title_index).filter(|_| !preview);
     let title = if let Some(label) = self.move_label() {
       label
     } else if let Some((row, source_ms)) = hover {
-      let target = &self.library.clips[self.visible[row]];
       format!(
         "{:02}    {}    {}    {}",
         row + 1,
@@ -482,7 +483,7 @@ impl Review {
         target.description
       )
     } else {
-      self.library.clips[self.visible[active]].description.clone()
+      target.description.clone()
     };
     div()
       .flex_none()

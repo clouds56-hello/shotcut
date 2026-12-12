@@ -5,6 +5,8 @@ mod map;
 mod navigation;
 mod order;
 mod overview;
+mod placements;
+pub(super) use placements::Placements;
 mod viewport;
 
 use super::*;
@@ -18,6 +20,9 @@ use viewport::Viewport;
 
 #[derive(Default)]
 pub(super) struct SourceTape {
+  pub(super) placements: Placements,
+  pub(super) sequence_id: Option<String>,
+  pub(super) baseline_music: Option<music::MusicSettings>,
   pub(super) enabled: bool,
   map: TapeMap,
   viewport: Viewport,
@@ -131,9 +136,11 @@ impl SourceTape {
     clips: &[Clip],
     visible: &[usize],
     trims: &std::collections::HashMap<usize, std::ops::Range<u64>>,
+    placements: Placements,
   ) -> Self {
-    let map = TapeMap::trimmed(clips, visible, trims);
+    let map = TapeMap::placed(clips, visible, trims, &placements);
     Self {
+      placements,
       enabled: true,
       viewport: Viewport::fit(map.duration_ms()),
       map,
@@ -271,7 +278,7 @@ impl Review {
     let Some(&index) = self.visible.get(row) else {
       return;
     };
-    if self.library.clips[index].time_points.get(point).is_none() {
+    if self.clip_at(index).time_points.get(point).is_none() {
       return;
     }
     self.select(index, cx);
@@ -293,10 +300,22 @@ impl Review {
     self.tape.map.row(self.selected?)
   }
 
+  pub(super) fn clip_at(&self, index: usize) -> &Clip {
+    &self.library.clips[self.tape.placements.source(index)]
+  }
+
+  pub(super) fn shot_id(&self, key: usize) -> &str {
+    self
+      .tape
+      .placements
+      .shot_id(key)
+      .unwrap_or(&self.clip_at(key).segment_id)
+  }
+
   // Player items use the retained range. Thumbnails, comparison handles
   // and audio caches keep the full source so a later edit can extend it.
   pub(super) fn playback_clip(&self, index: usize) -> Clip {
-    let mut clip = self.library.clips[index].clone();
+    let mut clip = self.clip_at(index).clone();
     if let Some(entry) = self
       .tape
       .map
@@ -321,10 +340,11 @@ impl Review {
   pub(super) fn set_edit_tape(
     &mut self,
     trims: &std::collections::HashMap<usize, std::ops::Range<u64>>,
+    placements: Placements,
   ) {
-    self
-      .tape
-      .set_map(TapeMap::trimmed(&self.library.clips, &self.visible, trims));
+    let map = TapeMap::placed(&self.library.clips, &self.visible, trims, &placements);
+    self.tape.placements = placements;
+    self.tape.set_map(map);
   }
 
   pub(super) fn compare_at(

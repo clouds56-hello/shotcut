@@ -10,6 +10,7 @@ use std::{collections::HashMap, path::Path};
 pub(super) enum Scope {
   Source,
   Picks,
+  Sequence,
   Edit { version: u64 },
 }
 
@@ -18,6 +19,7 @@ impl Scope {
     match self {
       Self::Source => "Source".into(),
       Self::Picks => "Picks".into(),
+      Self::Sequence => "Sequence".into(),
       Self::Edit { version } => format!("v{version}"),
     }
   }
@@ -34,6 +36,10 @@ pub(in crate::review) enum Edge {
 #[serde(deny_unknown_fields)]
 pub(super) struct Anchor {
   pub scope: Scope,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub sequence_id: Option<String>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub shot_id: Option<String>,
   pub segment_id: String,
   pub source_collection: String,
   pub source_file: String,
@@ -50,6 +56,8 @@ impl Anchor {
   pub(super) fn new(clip: &Clip, source_ms: u64, scope: Scope) -> Self {
     Self {
       scope,
+      sequence_id: None,
+      shot_id: None,
       segment_id: clip.segment_id.clone(),
       source_collection: clip.source_collection.clone(),
       source_file: clip.source_file.clone(),
@@ -71,14 +79,30 @@ impl Anchor {
       && self.end_ms == clip.end_ms
       && (self.start_ms..self.end_ms).contains(&self.source_ms)
       && !matches!(self.scope, Scope::Edit { version: 0 })
+      && self.shot_id.as_ref().is_none_or(|id| !id.trim().is_empty())
+      && self
+        .sequence_id
+        .as_ref()
+        .is_none_or(|id| !id.trim().is_empty())
+      && (self.scope != Scope::Sequence || self.sequence_id.is_some())
       && match self.scope {
-        Scope::Source => self.shot.is_none() && self.timeline_ms.is_none() && self.edge.is_none(),
+        Scope::Source => {
+          self.shot.is_none()
+            && self.shot_id.is_none()
+            && self.sequence_id.is_none()
+            && self.timeline_ms.is_none()
+            && self.edge.is_none()
+        }
         _ => self.shot.is_some_and(|n| n > 0) && self.timeline_ms.is_some(),
       }
   }
 
   pub(super) fn label(&self) -> String {
     let mut text = self.scope.label();
+    if let Some(id) = &self.sequence_id {
+      text.push(' ');
+      text.push_str(id);
+    }
     if self.draft {
       text.push('*');
     }
@@ -131,9 +155,54 @@ pub(super) struct Record {
 #[derive(Clone, Copy)]
 pub(super) struct Position {
   pub record: usize,
+  pub key: usize,
   pub row: usize,
   pub source_ms: u64,
   pub tape_ms: u64,
+}
+
+impl Record {
+  pub(super) fn in_scope(&self, tape: &tape::SourceTape, scope: Scope) -> bool {
+    self.note.anchor.scope == scope && self.note.anchor.sequence_id == tape.sequence_id
+  }
+
+  // Never move a note to another use of the same clip when its original
+  // placement was trimmed or removed. Legacy anchors and source notes can
+  // follow a frame only if exactly one visible placement contains it.
+  pub(super) fn position(
+    &self,
+    record: usize,
+    tape: &tape::SourceTape,
+    scope: Scope,
+  ) -> Option<Position> {
+    let anchor = &self.note.anchor;
+    if anchor.sequence_id.is_some()
+      && tape.sequence_id.is_some()
+      && anchor.sequence_id != tape.sequence_id
+    {
+      return None;
+    }
+    let match_shot = scope != Scope::Source && anchor.sequence_id == tape.sequence_id;
+    let source_ms = anchor.source_ms;
+    let mut matches = tape.placements.keys_for(self.index).filter_map(|key| {
+      if match_shot
+        && anchor.shot_id.is_some()
+        && anchor.shot_id.as_deref() != tape.placements.shot_id(key)
+      {
+        return None;
+      }
+      let (row, tape_ms) = tape.note_position(key, source_ms)?;
+      Some(Position {
+        record,
+        key,
+        row,
+        source_ms,
+        tape_ms,
+      })
+    });
+    let at = matches.next()?;
+    matches.next().is_none().then_some(at)
+  }
 }
 
 impl Notes {
@@ -177,18 +246,10 @@ impl Notes {
       .iter()
       .enumerate()
       .filter_map(|(record, item)| {
-        let note = &item.note;
-        if note.resolved != resolved || (!self.all && note.anchor.scope != scope) {
+        if item.note.resolved != resolved || (!self.all && !item.in_scope(tape, scope)) {
           return None;
         }
-        let source_ms = note.anchor.source_ms;
-        let (row, tape_ms) = tape.note_position(item.index, source_ms)?;
-        Some(Position {
-          record,
-          row,
-          source_ms,
-          tape_ms,
-        })
+        item.position(record, tape, scope)
       })
       .collect();
     result.sort_unstable_by_key(|at| (at.tape_ms, at.record));
@@ -206,10 +267,16 @@ struct SharedNote<'a> {
   source_file: &'a str,
   source_ms: u64,
   shot: Option<usize>,
+  #[serde(skip_serializing_if = "Option::is_none")]
+  shot_id: Option<&'a str>,
   timeline_ms: Option<u64>,
   original_scope: Scope,
   original_timeline_ms: Option<u64>,
   original_shot: Option<usize>,
+  #[serde(skip_serializing_if = "Option::is_none")]
+  original_shot_id: Option<&'a str>,
+  #[serde(skip_serializing_if = "Option::is_none")]
+  original_sequence_id: Option<&'a str>,
   original_draft: bool,
   edge: Option<Edge>,
 }
@@ -218,6 +285,8 @@ struct SharedNote<'a> {
 struct Handoff<'a> {
   schema_version: u32,
   scope: Scope,
+  #[serde(skip_serializing_if = "Option::is_none")]
+  sequence_id: Option<&'a str>,
   draft: bool,
   notes: Vec<SharedNote<'a>>,
 }
@@ -225,6 +294,7 @@ struct Handoff<'a> {
 impl Notes {
   pub(super) fn handoff(
     &self,
+    tape: &tape::SourceTape,
     scope: Scope,
     draft: bool,
     positions: &[Position],
@@ -242,10 +312,13 @@ impl Notes {
           source_file: &anchor.source_file,
           source_ms: at.source_ms,
           shot: preview.then_some(at.row + 1),
+          shot_id: tape.placements.shot_id(at.key),
           timeline_ms: preview.then_some(at.tape_ms),
           original_scope: anchor.scope,
           original_timeline_ms: anchor.timeline_ms,
           original_shot: anchor.shot,
+          original_shot_id: anchor.shot_id.as_deref(),
+          original_sequence_id: anchor.sequence_id.as_deref(),
           original_draft: anchor.draft,
           edge: anchor.edge,
         })
@@ -257,6 +330,7 @@ impl Notes {
     serde_json::to_string_pretty(&Handoff {
       schema_version: 1,
       scope,
+      sequence_id: tape.sequence_id.as_deref(),
       draft,
       notes,
     })

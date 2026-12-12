@@ -82,6 +82,14 @@ impl Review {
     self.selected = None;
   }
 
+  pub(super) fn park_sequence_music(&mut self) {
+    if let Some(saved) = &mut self.preview
+      && saved.music.is_none()
+    {
+      saved.music = Some(mem::take(&mut self.music));
+    }
+  }
+
   pub(super) fn preview_finished(&self, boundary: Option<f32>) -> bool {
     // Only a natural forward stop ends the preview. Seeking to the last
     // frame, pausing, or stepping backward must leave the viewer open.
@@ -89,6 +97,7 @@ impl Review {
       .preview
       .as_ref()
       .is_some_and(|saved| saved.version.is_none())
+      && self.tape.sequence_id.is_none()
       && !self.tape.order_changed()
       && !self.tape.moving_shot()
       && boundary.is_some()
@@ -102,6 +111,9 @@ impl Review {
   }
 
   pub(super) fn return_to_review(&mut self, cx: &mut Context<Self>) {
+    if let Some(id) = self.tape.sequence_id.clone() {
+      self.sequence_positions.insert(id, self.tape_position());
+    }
     let Some(saved) = self.preview.take() else {
       return;
     };

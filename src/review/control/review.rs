@@ -76,8 +76,16 @@ impl Review {
     let clips: Vec<_> = (offset..total)
       .take(limit)
       .map(|row| {
-        let index = if visible { self.visible[row] } else { row };
+        let index = if visible {
+          self.tape.placements.source(self.visible[row])
+        } else {
+          row
+        };
         let mut clip = json!(&self.library.clips[index]);
+        clip["clip_id"] = clip["segment_id"].clone();
+        if visible && self.preview.is_some() {
+          clip["shot_id"] = json!(self.shot_id(self.visible[row]));
+        }
         clip["decision"] = json!(self.flags.get(index));
         clip["flag_blocked"] = json!(self.flags.blocked(index));
         clip
@@ -95,6 +103,11 @@ impl Review {
       .filter(|point| range.contains(&point.time_ms));
     let mut result = json!(reference::SourceReference::new(&clip, range));
     result["marker"] = json!(point);
+    result["clip_id"] = json!(clip.segment_id);
+    if self.preview.is_some() {
+      result["shot_id"] = json!(self.shot_id(index));
+      result["sequence_id"] = json!(self.tape.sequence_id);
+    }
     Ok(result)
   }
 
@@ -198,7 +211,7 @@ impl Review {
     cx: &mut Context<Self>,
   ) -> Result<(), String> {
     self.require_review()?;
-    let row = self.agent_row(id)?;
+    let row = self.agent_row(Some(id), None)?;
     let index = self.visible[row];
     if self.flags.blocked(index) {
       return Err("Flag unavailable for this clip.".into());

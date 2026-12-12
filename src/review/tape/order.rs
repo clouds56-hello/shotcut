@@ -105,6 +105,7 @@ impl Review {
       && !self.visible.is_empty()
       && !self.loading
       && !self.drafts.busy()
+      && (self.tape.sequence_id.is_none() || !self.music.loading())
       && !self.comparison.adjusted()
       && (!self.comparison.active() || self.comparison.proposed().is_some())
       && self.scrub.is_none()
@@ -115,7 +116,7 @@ impl Review {
     self.visible.len() > 1 && self.can_change_shots()
   }
 
-  pub(super) fn active_shot(&self) -> Option<usize> {
+  pub(in crate::review) fn active_shot(&self) -> Option<usize> {
     self
       .comparison
       .selected_row()
@@ -223,7 +224,7 @@ impl Review {
     let (index, range) = &shots[row];
     let time = if self.selected == Some(*index) && !self.comparison.active() {
       self
-        .review_position(&self.library.clips[*index])
+        .review_position(self.clip_at(*index))
         .clamp(range.start, range.end - 1)
     } else {
       range.start
@@ -233,10 +234,13 @@ impl Review {
     self.music.pause();
     let viewport = self.tape.viewport;
     self.visible = shots.iter().map(|(index, _)| *index).collect();
-    self
-      .tape
-      .set_map(TapeMap::from_shots(&self.library.clips, shots.into_iter()));
+    self.tape.set_map(TapeMap::from_shots(
+      &self.library.clips,
+      &self.tape.placements,
+      shots.into_iter(),
+    ));
     self.tape.viewport = viewport.resized(self.tape_duration());
+    self.project_soundtrack_changed(cx);
     // Invalidate the old player's pending seeks and the old neighbor decoder.
     self.selected = None;
     if let Some((incoming, side)) = pair {
@@ -369,7 +373,10 @@ impl Review {
       let _ = self.keep_editing(cx);
       return true;
     }
-    if !self.tape.order_changed() {
+    if self.comparison.decoding() || (self.tape.sequence_id.is_some() && self.music.loading()) {
+      return true;
+    }
+    if !self.sequence_changed() && !self.comparison.adjusted() {
       return false;
     }
     self.tape.order.confirm_exit = true;

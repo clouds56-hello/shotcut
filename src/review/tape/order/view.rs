@@ -21,10 +21,7 @@ impl Review {
     let available = self.can_reorder();
     let id = format!("{:02}", row + 1);
     let label = if width > 92. {
-      format!(
-        "{id}   {}",
-        self.library.clips[self.visible[row]].source_file
-      )
+      format!("{id}   {}", self.clip_at(self.visible[row]).source_file)
     } else {
       id
     };

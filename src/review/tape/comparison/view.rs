@@ -189,7 +189,7 @@ impl Review {
       Phase::Playing(Side::Outgoing) => (Side::Outgoing, "Outgoing"),
       Phase::Playing(Side::Incoming) => (Side::Incoming, "Incoming"),
     };
-    let clip = &self.library.clips[self.visible[pair.row(side)]];
+    let clip = self.clip_at(self.visible[pair.row(side)]);
     let [left, right] = &trial.ranges;
     let join = left.end - left.start;
     let duration = join + (right.end - right.start);
@@ -281,8 +281,7 @@ impl Review {
                     let index = self.visible[pair.row(side)];
                     let range = trial.ranges[side as usize].clone();
                     self
-                      .waveforms
-                      .lane(index, range, waveforms::Lane::Handle)
+                      .waveform_lane(index, range, waveforms::Lane::Handle)
                       .absolute()
                       .top_0()
                       .h(px(source_height))
@@ -385,7 +384,7 @@ impl Review {
               .w(width(duration))
               .flex()
               .flex_col()
-              .child(self.waveforms.lane(index, range, kind).w_full().flex_1())
+              .child(self.waveform_lane(index, range, kind).w_full().flex_1())
               .children(music.map(|lane| lane.w_full().flex_none().h(px(16.)))),
           )
           .child(
@@ -401,7 +400,7 @@ impl Review {
     let slot = side as usize;
     let pane = &pair.panes[slot];
     let row = pair.row(side);
-    let clip = &self.library.clips[self.visible[row]];
+    let clip = self.clip_at(self.visible[row]);
     let outgoing = side == Side::Outgoing;
     let selected = side == pair.selected;
     let label = if outgoing { "Outgoing" } else { "Incoming" };

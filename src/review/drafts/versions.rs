@@ -78,15 +78,19 @@ struct Version {
 
 impl Version {
   fn new(number: u64, sequence: &model::Sequence, clips: &[Clip], edit: &Edit) -> Self {
-    let timeline = Timeline::new(sequence.indices.iter().map(|&index| {
-      let clip = &clips[index];
-      let source = sequence
-        .trims
-        .get(&index)
-        .cloned()
-        .unwrap_or(clip.start_ms..clip.end_ms);
-      (index, source)
-    }));
+    let timeline = Timeline::from_placements(
+      edit.sequence_id.as_deref(),
+      sequence.indices.iter().map(|&key| {
+        let clip_index = sequence.placements.source(key);
+        let clip = &clips[clip_index];
+        let source = sequence
+          .trims
+          .get(&key)
+          .cloned()
+          .unwrap_or(clip.start_ms..clip.end_ms);
+        (key, clip_index, sequence.placements.shot_id(key), source)
+      }),
+    );
     let mix = edit.music.as_ref().map_or_else(
       || "No music".into(),
       |track| {
@@ -233,9 +237,18 @@ impl Review {
     let (a, reference) = resolve(0)?;
     let (b, selected) = resolve(1)?;
     let [other_music, active_music] = pair.music.open()?;
-    let other_tape = tape::SourceTape::for_edit(clips, &reference.indices, &reference.trims);
+    let mut other_tape = tape::SourceTape::for_edit(
+      clips,
+      &reference.indices,
+      &reference.trims,
+      reference.placements,
+    );
+    other_tape.sequence_id = pair.edits[0].sequence_id.clone();
+    other_tape.baseline_music = pair.edits[0].music.clone();
     self.park_review(selected.indices, Some(b.number), cx);
-    self.set_edit_tape(&selected.trims);
+    self.set_edit_tape(&selected.trims, selected.placements);
+    self.tape.sequence_id = pair.edits[1].sequence_id.clone();
+    self.tape.baseline_music = pair.edits[1].music.clone();
     self.music = active_music;
     self.versions = Some(Session {
       versions: [a, b],
@@ -305,7 +318,10 @@ impl Review {
         .is_some_and(|((i, _), (j, _))| {
           let old = &current.spans()[i];
           let new = &next.spans()[j];
-          old.index == new.index && old.source == new.source && self.selected == Some(old.index)
+          old.key == new.key
+            && old.clip_index == new.clip_index
+            && old.source == new.source
+            && self.selected == Some(old.key)
         });
     let Some(preview) = &mut self.preview else {
       return;

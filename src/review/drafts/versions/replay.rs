@@ -4,9 +4,11 @@ use tape::{Cut, PairPass};
 impl Review {
   pub(in crate::review) fn version_cuts(&self) -> Option<[Cut; 2]> {
     let session = self.versions.as_ref()?;
-    let (here, there) = self
-      .tape
-      .paired_cuts(self.tape_position(), &session.other_tape)?;
+    let here = self.cut_target(tape::CutCommand::Current)?;
+    let from = &session.version(session.active).timeline;
+    let to = &session.version(session.active.other()).timeline;
+    let incoming = from.paired_incoming(here.incoming, to)?;
+    let there = session.other_tape.cut_at(incoming)?;
     Some(match session.active {
       Side::A => [here, there],
       Side::B => [there, here],

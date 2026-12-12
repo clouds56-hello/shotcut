@@ -64,6 +64,7 @@ impl Review {
       from.target(position, to, mode).map_err(|miss| match miss {
         Miss::Missing => "The other version does not contain this shot.",
         Miss::Trimmed => "The other version trimmed this frame.",
+        Miss::Ambiguous => "Several shots contain this frame. Choose time matching.",
       })?;
     }
     self.set_version_mode(mode, cx);

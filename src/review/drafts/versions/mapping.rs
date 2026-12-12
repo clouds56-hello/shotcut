@@ -10,39 +10,57 @@ pub(super) enum Mode {
 pub(super) enum Miss {
   Missing,
   Trimmed,
+  Ambiguous,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct Span {
-  pub index: usize,
+  pub key: usize,
+  pub clip_index: usize,
+  shot_id: Option<String>,
   pub source: Range<u64>,
   pub tape: Range<u64>,
 }
 
 pub(super) struct Timeline {
+  sequence_id: Option<String>,
   spans: Vec<Span>,
   rows: HashMap<usize, usize>,
+  by_clip: HashMap<usize, Vec<usize>>,
 }
 
 impl Timeline {
-  // Each validated version contains at most one shot per library index.
-  pub(super) fn new(shots: impl IntoIterator<Item = (usize, Range<u64>)>) -> Self {
+  // Playback keys identify placements within one version. The same key can
+  // belong to an entirely different source after switching versions.
+  pub(super) fn from_placements<'a>(
+    sequence_id: Option<&str>,
+    shots: impl IntoIterator<Item = (usize, usize, Option<&'a str>, Range<u64>)>,
+  ) -> Self {
     let shots = shots.into_iter();
     let count = shots.size_hint().0;
     let mut spans = Vec::with_capacity(count);
     let mut rows = HashMap::with_capacity(count);
+    let mut by_clip: HashMap<_, Vec<_>> = HashMap::new();
     let mut start = 0;
-    for (index, source) in shots {
+    for (key, clip_index, shot_id, source) in shots {
       let end = start + (source.end - source.start);
-      rows.insert(index, spans.len());
+      rows.insert(key, spans.len());
+      by_clip.entry(clip_index).or_default().push(spans.len());
       spans.push(Span {
-        index,
+        key,
+        clip_index,
+        shot_id: shot_id.map(str::to_owned),
         source,
         tape: start..end,
       });
       start = end;
     }
-    Self { spans, rows }
+    Self {
+      sequence_id: sequence_id.map(str::to_owned),
+      spans,
+      rows,
+      by_clip,
+    }
   }
 
   pub(super) fn duration(&self) -> u64 {
@@ -79,16 +97,42 @@ impl Timeline {
     Some((row, span.source.start + (time - span.tape.start)))
   }
 
+  // Cuts follow the incoming shot even when its trim changed. Source matching
+  // additionally requires the frame to survive. For edits with no shared ID,
+  // accept a fallback only when it identifies one placement unambiguously.
+  fn matching_row(&self, row: usize, other: &Self, frame: Option<u64>) -> Result<usize, Miss> {
+    let from = self.spans.get(row).ok_or(Miss::Missing)?;
+    let rows = other.by_clip.get(&from.clip_index).ok_or(Miss::Missing)?;
+    let retained = |i: usize| frame.is_none_or(|ms| other.spans[i].source.contains(&ms));
+    if self.sequence_id == other.sequence_id
+      && from.shot_id.is_some()
+      && let Some(&i) = rows
+        .iter()
+        .find(|&&i| other.spans[i].shot_id == from.shot_id)
+    {
+      return retained(i).then_some(i).ok_or(Miss::Trimmed);
+    }
+    if frame.is_none() && self.by_clip[&from.clip_index].len() > 1 {
+      return Err(Miss::Ambiguous);
+    }
+    let mut candidates = rows.iter().copied().filter(|&i| retained(i));
+    let candidate = candidates.next().ok_or(Miss::Trimmed)?;
+    if candidates.next().is_some() {
+      return Err(Miss::Ambiguous);
+    }
+    Ok(candidate)
+  }
+
+  pub(super) fn paired_incoming(&self, incoming: usize, other: &Self) -> Option<usize> {
+    self.matching_row(incoming, other, None).ok()
+  }
+
   pub(super) fn target(&self, time: u64, other: &Self, mode: Mode) -> Result<u64, Miss> {
     if mode == Mode::Time {
       return Ok(time.min(other.duration()));
     }
     let (row, source_ms) = self.locate(time).ok_or(Miss::Missing)?;
-    let index = self.spans[row].index;
-    let target = &other.spans[*other.rows.get(&index).ok_or(Miss::Missing)?];
-    if !target.source.contains(&source_ms) {
-      return Err(Miss::Trimmed);
-    }
+    let target = &other.spans[self.matching_row(row, other, Some(source_ms))?];
     Ok(target.tape.start + (source_ms - target.source.start))
   }
 }
@@ -96,6 +140,72 @@ impl Timeline {
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  impl Timeline {
+    fn new(shots: impl IntoIterator<Item = (usize, Range<u64>)>) -> Self {
+      Self::from_placements(
+        None,
+        shots.into_iter().map(|(i, range)| (i, i, None, range)),
+      )
+    }
+  }
+
+  #[test]
+  fn repeated_shots_follow_their_ids_and_hold_the_correct_outgoing_frame() {
+    let a = Timeline::from_placements(
+      Some("main"),
+      [
+        (7, 7, Some("first"), 100..500),
+        (20, 7, Some("second"), 200..400),
+      ],
+    );
+    let b = Timeline::from_placements(
+      Some("main"),
+      [
+        (7, 7, Some("second"), 200..300),
+        (20, 9, Some("insert"), 100..130),
+        (21, 7, Some("first"), 100..500),
+      ],
+    );
+    assert_eq!(a.held_position(400, Some(7)), 399);
+    assert_eq!(a.held_position(400, Some(20)), 400);
+    assert_eq!(a.target(100, &b, Mode::Source), Ok(230));
+    assert_eq!(a.target(400, &b, Mode::Source), Ok(0));
+    assert_eq!(a.target(500, &b, Mode::Source), Err(Miss::Trimmed));
+    assert_eq!(a.paired_incoming(1, &b), Some(0));
+    assert_eq!(b.paired_incoming(2, &a), Some(0));
+    assert_eq!(b.paired_incoming(1, &a), None);
+    assert_eq!(b.target(110, &a, Mode::Source), Err(Miss::Missing));
+  }
+
+  #[test]
+  fn different_sequences_may_reuse_a_shot_id_for_unrelated_placements() {
+    let a = Timeline::from_placements(Some("short"), [(2, 2, Some("open"), 0..300)]);
+    let b = Timeline::from_placements(
+      Some("long"),
+      [(2, 2, Some("open"), 400..500), (9, 2, Some("end"), 0..300)],
+    );
+    assert_eq!(a.target(50, &b, Mode::Source), Ok(150));
+    assert_eq!(a.paired_incoming(0, &b), None);
+  }
+
+  #[test]
+  fn a_source_frame_can_disambiguate_independent_placements_but_a_cut_cannot() {
+    let a = Timeline::new([(2, 0..500)]);
+    let b = Timeline::from_placements(
+      None,
+      [
+        (2, 2, Some("end"), 300..500),
+        (9, 2, Some("start"), 50..350),
+      ],
+    );
+    assert_eq!(a.target(25, &b, Mode::Source), Err(Miss::Trimmed));
+    assert_eq!(a.target(50, &b, Mode::Source), Ok(200));
+    assert_eq!(a.target(300, &b, Mode::Source), Err(Miss::Ambiguous));
+    assert_eq!(a.target(350, &b, Mode::Source), Ok(50));
+    assert_eq!(a.paired_incoming(0, &b), None);
+    assert_eq!(b.paired_incoming(1, &a), None);
+  }
 
   #[test]
   fn short_intro_holds_the_current_shot_at_its_exclusive_end() {

@@ -7,6 +7,8 @@ use serde::Serialize;
 struct Timeline<'a> {
   schema_version: u32,
   base_version: Option<u64>,
+  #[serde(skip_serializing_if = "Option::is_none")]
+  sequence_id: Option<&'a str>,
   total_duration_ms: u64,
   shots: Vec<Interval<'a>>,
   music: Option<MusicCue<'a>>,
@@ -14,6 +16,8 @@ struct Timeline<'a> {
 
 #[derive(Serialize)]
 struct Interval<'a> {
+  #[serde(skip_serializing_if = "Option::is_none")]
+  shot_id: Option<&'a str>,
   segment_id: &'a str,
   source_file: &'a str,
   start_ms: u64,
@@ -62,6 +66,7 @@ impl Edit {
         total_duration_ms += shot.end_ms - shot.start_ms;
         Interval {
           segment_id: &shot.segment_id,
+          shot_id: shot.shot_id.as_deref(),
           source_file: &shot.source_file,
           start_ms: shot.start_ms,
           end_ms: shot.end_ms,
@@ -74,6 +79,7 @@ impl Edit {
     serde_json::to_string_pretty(&Timeline {
       schema_version: 1,
       base_version: self.parent_version,
+      sequence_id: self.sequence_id.as_deref(),
       total_duration_ms,
       shots,
       music,

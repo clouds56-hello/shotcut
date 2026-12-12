@@ -31,6 +31,7 @@ impl Connection {
 
 const OPS: &[&str] = &[
   "capabilities",
+  "project",
   "state",
   "wait",
   "watch",
@@ -65,6 +66,7 @@ fn read_only(command: &Value) -> bool {
       "state" | "wait" | "capabilities" | "clips" | "timeline" | "reference" | "picks"
       | "cut_reference",
     ) => true,
+    Some("project") => action == Some("list"),
     Some("trim") => command["dry_run"] == true,
     Some("edit" | "notes") => matches!(action, Some("list" | "export")),
     Some("music") => matches!(action, None | Some("state" | "hits" | "tracks")),
@@ -106,11 +108,15 @@ enum Command {
     dry_run: bool,
   },
   Move {
-    segment_id: String,
+    #[serde(alias = "clip_id")]
+    segment_id: Option<String>,
+    shot_id: Option<String>,
     to_shot: usize,
   },
   Remove {
-    segment_id: String,
+    #[serde(alias = "clip_id")]
+    segment_id: Option<String>,
+    shot_id: Option<String>,
   },
   Undo {},
   Redo {},
@@ -240,7 +246,11 @@ impl Review {
       "window_visible":window.is_visible(), "settled":self.agent_settled(false), "loading":self.loading, "load_failed":self.load_error.is_some(),
       "clip_count":self.library.clips.len(), "unreadable_clips":self.library.errors.len(),
       "visible_count":self.visible.len(), "shot":shot, "segment_id":self.current().map(|c| &c.segment_id),
-      "flag":self.selected.and_then(|index|self.flags.get(index)), "flag_error":self.flags.error().is_some(),
+      "sequence_id":self.tape.sequence_id,
+      "project":self.project.as_ref().map(|p| &p.name),
+      "shot_id":self.selected.filter(|_| self.preview.is_some()).map(|key| self.shot_id(key)),
+      "clip_id":self.current().map(|c| &c.segment_id),
+      "flag":self.selected.and_then(|index|self.flags.get(self.tape.placements.source(index))), "flag_error":self.flags.error().is_some(),
       "flags_pending":self.flags.saving(),
       "media":media, "playing":self.snapshot.playing, "rate":self.transport_rate(), "muted":self.muted,
       "handoff_pending":self.tape.handoff_pending(),
@@ -287,6 +297,7 @@ impl Review {
       }
     }
     match command["op"].as_str() {
+      Some("project") => return self.agent_project(command, window, cx),
       Some("edit") => return self.agent_edit(command, window, cx),
       Some("notes") => return self.agent_notes(command, window, cx),
       Some("music") => return self.agent_music(command, window, cx),
@@ -299,6 +310,7 @@ impl Review {
         return Ok(json!({
           "watch_topics":watch::TOPICS, "max_watch_ms":watch::MAX_WAIT_MS,
           "schema_version":1,"operations":OPS, "time_unit":"ms", "shot_base":1,
+          "project_actions":["list","library","open","source","replace","focus","reload"],
           "edit_actions":["list","picks","open","compare","cancel_compare","switch","edit_active","save","export","keep_editing","return","discard"],
           "notes_actions":["list","add","update","resolve","jump","panel","export"],
           "music_actions":["state","tracks","load","set","hits","align","undo","remove"],
@@ -339,7 +351,11 @@ impl Review {
       }
       Command::Reload {} => {
         self.require_review()?;
-        self.reload(cx);
+        if self.project.is_some() {
+          self.reload_project(cx)?;
+        } else {
+          self.reload(cx);
+        }
       }
       Command::Sequence { shots } => {
         self.require_review()?;
@@ -349,7 +365,7 @@ impl Review {
         let sequence = drafts::Sequence::assemble(&self.library.clips, shots)?;
         self.focus_player(window, cx);
         self.park_review(sequence.indices, None, cx);
-        self.set_edit_tape(&sequence.trims);
+        self.set_edit_tape(&sequence.trims, sequence.placements);
         self.tape.mark_new_sequence();
         self.seek_tape(0, 0., cx);
         return Ok(self.agent_timeline());
@@ -357,17 +373,21 @@ impl Review {
       Command::Trim { shots, dry_run } => return self.agent_trim(shots, dry_run, cx),
       Command::Move {
         segment_id,
+        shot_id,
         to_shot,
       } => {
-        let row = self.agent_row(&segment_id)?;
+        let row = self.agent_row(segment_id.as_deref(), shot_id.as_deref())?;
         self.change_shot(
           row,
           Some(to_shot.checked_sub(1).ok_or("Shot numbers start at one.")?),
           cx,
         )?;
       }
-      Command::Remove { segment_id } => {
-        let row = self.agent_row(&segment_id)?;
+      Command::Remove {
+        segment_id,
+        shot_id,
+      } => {
+        let row = self.agent_row(segment_id.as_deref(), shot_id.as_deref())?;
         self.change_shot(row, None, cx)?;
       }
       Command::Undo {} => self.agent_history(false, window, cx)?,
@@ -394,11 +414,12 @@ impl Review {
     }
   }
 
-  fn agent_row(&self, id: &str) -> Result<usize, String> {
-    self
-      .visible
-      .iter()
-      .position(|&index| self.library.clips[index].segment_id == id)
-      .ok_or_else(|| "Segment is absent from the active tape.".into())
+  fn agent_row(&self, clip_id: Option<&str>, shot_id: Option<&str>) -> Result<usize, String> {
+    self.tape.placements.locate(
+      &self.library.clips,
+      self.visible.iter().copied(),
+      clip_id,
+      shot_id,
+    )
   }
 }

@@ -8,7 +8,13 @@ impl Review {
         .version
         .map_or_else(|| "Picks".into(), |v| format!("Edit v{v}")),
     };
-    if self.tape.order_changed() {
+    if let Some(id) = &self.tape.sequence_id {
+      title = format!("Sequence {id}");
+      if let Some(v) = self.preview.as_ref().and_then(|p| p.version) {
+        title.push_str(&format!(" · v{v}"));
+      }
+    }
+    if self.sequence_changed() {
       title.push_str(" *");
     }
     title

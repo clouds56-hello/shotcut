@@ -8,6 +8,48 @@ The [local JSON API](docs/agent.md) accepts complete shot lists, transport and c
 
 An agent can [preview a batch of trims](docs/agent.md#trim-an-active-sequence) with `dry_run`, then apply the batch as one undoable change. Passing the current `timeline_id` as `if_timeline` protects a write if someone has changed the shot order or timing in the meantime.
 
+## Open a project
+
+A project uses one window and one player. **Library** browses the original clips. Each named sequence has its own ordered shots, playhead and saved versions. **Match source** goes from the current shot to its frame in the library. **Show export** reveals the existing render in Finder. The viewer reads the original media for timeline playback, so grading and stabilization applied during export are visible only in the render.
+
+Run `cargo run -- --project ./local/project.json` on macOS. The manifest owns the source and clip directories. Relative paths resolve from the manifest directory. For example, place this manifest in `local/project.json` with one shot list in `local/sequences/short.json`.
+
+```json
+{
+  "schema_version": 1,
+  "name": "Weekend",
+  "clips_dir": "clips",
+  "source_dir": "media",
+  "default_sequence_id": "short",
+  "sequences": [
+    {
+      "sequence_id": "short",
+      "name": "Short cut",
+      "file": "sequences/short.json",
+      "music": "audio/score.wav",
+      "mix": "audio/mix.wav",
+      "export": "exports/short.mp4"
+    }
+  ]
+}
+```
+
+A shot's `clip_id` refers to the `segment_id` in an existing clip JSON. Give every occurrence a stable `shot_id` unique within its sequence. Both times are measured from the beginning of the original recording. The end is exclusive. This shot list uses two different moments from the same clip.
+
+```json
+{
+  "schema_version": 1,
+  "shots": [
+    { "shot_id": "arrival", "clip_id": "wide", "start_ms": 1200, "end_ms": 2700 },
+    { "shot_id": "return", "clip_id": "wide", "start_ms": 3500, "end_ms": 4800 }
+  ]
+}
+```
+
+Omit `default_sequence_id` to start in the library. The optional `mix` is the finished soundtrack for the original shot list. When a trim or reorder breaks that alignment, the viewer returns to camera audio and optional `music`. The optional `export` stays outside the library. **Save version** records an edit without overwriting the shot list or export. Selecting a sequence opens its latest saved version. The [project API](docs/agent.md#work-in-one-project) also lets an agent open the original, replace a sequence, reload definitions and focus the existing window.
+
+Keep local projects, including clip JSON, manifests, shot lists and media, under the ignored `local/` directory.
+
 ## Run locally
 
 Install Rust and Xcode with the Metal toolchain. Start the app with Cargo.
@@ -135,7 +177,7 @@ After moving either frame, press A to play the original cut or B to hear and see
 
 Choose **Copy cut** or press Cmd-C in **Compare** to share the adjusted cut as JSON. The `outgoing` and `incoming` entries include each segment ID, source filename, and the full retained interval in source milliseconds. The start is inclusive and the end is exclusive. The original clips and pick list stay unchanged.
 
-A fresh picks preview returns to review when the final pick finishes playing forward. Saved edits and previews with unsaved shot changes stay open at the end. Press Escape or P to leave early. The original clip returns paused with the same marker, In and Out points, filters and tape framing. An unreadable source stops the preview on that clip so you can inspect the error, move to another pick or go back.
+A fresh picks preview returns to review when the final pick finishes playing forward. Named sequences, saved edits and previews with unsaved shot changes stay open at the end. Press Escape or P to leave early. The original clip returns paused with the same marker, In and Out points, filters and tape framing. An unreadable source stops the preview on that clip so you can inspect the error, move to another pick or go back.
 
 Use **Undo** or **Redo** to revisit a decision. The current filters stay in effect. If the affected clip comes back into view, the player returns to it with its previous source time, selected marker, and In and Out points. Editing a flag on the current clip leaves playback alone. Flag history lasts until the clip folder is refreshed, changed, or closed. The flag itself survives a restart.
 

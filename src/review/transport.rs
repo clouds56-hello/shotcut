@@ -319,7 +319,7 @@ impl Review {
     let (title, filename, source_ms) = if let Some(frame) = skim {
       (
         "Skim",
-        self.library.clips[frame.index].source_file.clone(),
+        self.clip_at(frame.index).source_file.clone(),
         frame.source_ms,
       )
     } else {
@@ -452,7 +452,7 @@ impl Review {
       }))
       .child(video)
       .child(if let Some(frame) = skim {
-        frame.caption(&self.library.clips[frame.index], &self.visible)
+        frame.caption(self.clip_at(frame.index), &self.visible)
       } else {
         div()
           .flex_none()

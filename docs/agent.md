@@ -4,14 +4,16 @@ The running viewer owns playback and the active timeline. An agent can build a d
 
 ## Open a private connection
 
-Build once with `cargo build`. Start the viewer with the clip and media folders you want the agent to use. One socket belongs to one window. The socket is optional and is local to this machine.
+Build once with `cargo build`. Start the viewer with a project manifest to share one source library and several named sequences in the same window. One local socket controls that window.
 
 ```sh
 mkdir -p ./local
 session=$(mktemp -d ./local/viewer-XXXXXX)
 socket="$session/review.sock"
-./target/debug/clip-review --clips-dir ./clips --source-dir ./media --agent-socket "$socket" &
+./target/debug/clip-review --project ./local/project.json --agent-socket "$socket" &
 ```
+
+For standalone clip review, replace `--project ./local/project.json` with `--clips-dir ./clips --source-dir ./media`. A project supplies both directories and its own music paths. Combining `--project` with either directory flag or `--music` is an error.
 
 The socket directory must belong to the current account, have mode 0700 and contain no symlink components. Use a new socket name of at most 103 bytes including its directory. The viewer checks the peer account and creates the socket with mode 0600. Other processes under that account with access to the socket can read the clip data and change the review. The endpoint refuses commands after a switch to another clip folder. Closing the viewer ends the connection. Use a fresh directory after an unclean exit.
 
@@ -25,6 +27,33 @@ After the viewer opens, run these commands in the same shell.
 
 The CLI accepts a JSON object as its final argument or from standard input. For private notes, prefer standard input. Each invocation prints a JSON reply and exits unsuccessfully on an error. A direct Unix stream client sends one compact JSON object followed by a newline, reads one newline-terminated response, then closes. The maximum command size is 1 MiB.
 
+## Work in one project
+
+Send one JSON object at a time. The `capabilities` response lists `project_actions`. Each project request returns the project summary in `data`.
+
+| Request | Result |
+| --- | --- |
+| `{"op":"project","action":"list"}` | Read the project name, clip count, active sequence ID and each sequence's duration, shot count, latest version and export filename. |
+| `{"op":"project","action":"focus"}` | Bring the existing window forward. |
+| `{"op":"project","action":"open","sequence_id":"short"}` | Open the latest saved version of `short`, falling back to its manifest shot list. Add `"base":true` to open that original list directly. |
+| `{"op":"project","action":"source"}` | Match the selected shot's frame in the source library. Add `"shot_id":"return"` to target another shot at its retained start. Filters hiding the source are cleared. |
+| `{"op":"project","action":"library"}` | Return to the library at its previous selection. |
+| `{"op":"project","action":"reload"}` | Refresh the manifest, shot lists, library and versions. Reopen the active named sequence if it still exists. Changing either directory requires reopening the project. |
+
+Use `state.project`, `state.sequence_id`, `state.shot_id` and `state.clip_id` to identify what the reviewer sees. A clip is a source range. A shot is one use of a clip in a sequence. Keep its ID stable across moves and trims. Two shots can use the same clip, including overlapping frames.
+
+To replace an existing named sequence, send its **complete** shot list. Every entry requires all four fields below. Use clip IDs from `clips` and times within their source bounds.
+
+```jsonl
+{"op":"project","action":"replace","sequence_id":"short","shots":[{"shot_id":"opening","clip_id":"wide","start_ms":1200,"end_ms":2700},{"shot_id":"return","clip_id":"wide","start_ms":3500,"end_ms":4800}]}
+{"op":"wait"}
+{"op":"timeline"}
+{"op":"edit","action":"save"}
+{"op":"wait"}
+```
+
+`replace` validates the list before opening it as an unsaved draft. Read `timeline` for the live shot list. The project summary describes the latest saved or base cut. Save or explicitly discard pending shot, cut and sequence music changes before switching views, replacing a sequence or reloading. See [saved edits and project audio](agent-edits.md#named-sequences).
+
 ## Make a draft
 
 [The Bun example](../examples/rough-cut.ts) reads the current picks, takes up to two seconds from each of the first three, waits for the preview and prints the exported edit. It leaves the sequence open and unsaved.
@@ -33,30 +62,32 @@ The CLI accepts a JSON object as its final argument or from standard input. For 
 bun examples/rough-cut.ts "$socket"
 ```
 
-For a custom draft, start in source review and use segment IDs from `clips`. Substitute real IDs and times in the following example.
+For a standalone draft, start in source review and use clip IDs from `clips`. Substitute real IDs and times in the following example.
 
 ```sh
 ./target/debug/clip-review agent --socket "$socket" <<'JSON'
 {
   "op": "sequence",
   "shots": [
-    {"segment_id": "arrival", "start_ms": 1200, "end_ms": 2700},
-    {"segment_id": "wide"},
-    {"segment_id": "close", "end_ms": 4200}
+    {"shot_id": "opening", "clip_id": "wide", "start_ms": 1200, "end_ms": 2700},
+    {"shot_id": "return", "clip_id": "wide", "start_ms": 3500, "end_ms": 4800},
+    {"shot_id": "detail", "clip_id": "close", "end_ms": 4200}
   ]
 }
 JSON
 ```
 
-The viewer checks the complete list before switching to a paused preview. Every shot needs a distinct segment ID. Times are integer milliseconds in the original file. The start is inclusive and the end is exclusive. An omitted edge uses the clip boundary. A missing ID, repeated ID, reversed range or out-of-bounds trim rejects the whole list. Playback or decoding failures can still occur if media is offline. Check the response state.
+The viewer validates the complete list before switching to a paused preview. Times are integer milliseconds in the original file, including the start and excluding the end. An omitted edge uses the clip boundary. Unknown clips, duplicate shot IDs, empty or reversed intervals and out-of-bounds trims reject the whole list. Check the response state for offline media and decoding failures.
+
+For `sequence`, `trim`, `move`, `remove` and `seek`, the legacy field `segment_id` is an alias for `clip_id`. Use one spelling per request entry. In `sequence`, an omitted `shot_id` defaults to the clip ID. For the other operations, a clip ID alone must identify exactly one visible shot. Use `shot_id` to target a repeated clip. If you supply both IDs, they must match the same shot.
 
 Send dependent requests one at a time. These examples show individual payloads.
 
 ```jsonl
 {"op":"wait"}
 {"op":"timeline"}
-{"op":"move","segment_id":"close","to_shot":2}
-{"op":"remove","segment_id":"wide"}
+{"op":"move","shot_id":"detail","to_shot":2}
+{"op":"remove","shot_id":"return"}
 {"op":"undo"}
 {"op":"redo"}
 {"op":"cut","action":"compare","incoming_shot":2}
@@ -79,15 +110,15 @@ During cut comparison, `timeline` shows the retained intervals and tape position
 
 Use `trim` in an editable preview. Check `state.edit.can_trim` first. In A/B, use `edit_active` to continue with one version. If Compare has a pending adjustment, apply, save or reset it first.
 
-Use the same shot fields as `sequence`. Specify at least one edge per shot in absolute source milliseconds. An omitted edge keeps the **current retained bound**. You can extend a shot up to its original clip boundaries. The request can list a subset of shots in any order. The viewer preserves the existing shot order.
+Identify each shot by `shot_id` and specify at least one edge in absolute source milliseconds. An omitted edge keeps the **current retained bound**. You can extend a shot up to its original clip boundaries. The request can list a subset of shots in any order. The viewer preserves the existing shot order.
 
-The viewer validates the batch before changing any shot. An empty list, unknown or repeated segment ID, missing edges, empty or reversed range, or an edge outside the original clip rejects the entire request.
+The viewer validates the batch before changing any shot. An empty list, unknown or ambiguous target, duplicate request for one shot, missing edges, empty or reversed range, or an edge outside the original clip rejects the entire request.
 
 First read `data.timeline_id` from `timeline` or the response to `sequence`. Replace `CURRENT_ID` in both commands below with that value. Use IDs and times from the active sequence.
 
 ```jsonl
-{"op":"trim","if_timeline":"CURRENT_ID","dry_run":true,"shots":[{"segment_id":"close","end_ms":4000},{"segment_id":"arrival","start_ms":1400}]}
-{"op":"trim","if_timeline":"CURRENT_ID","shots":[{"segment_id":"close","end_ms":4000},{"segment_id":"arrival","start_ms":1400}]}
+{"op":"trim","if_timeline":"CURRENT_ID","dry_run":true,"shots":[{"shot_id":"detail","end_ms":4000},{"shot_id":"opening","start_ms":1400}]}
+{"op":"trim","if_timeline":"CURRENT_ID","shots":[{"shot_id":"detail","end_ms":4000},{"shot_id":"opening","start_ms":1400}]}
 {"op":"wait"}
 ```
 
@@ -97,7 +128,7 @@ Inspect the first response before sending the second command. A dry run leaves t
 | --- | --- |
 | `timeline_id`, `duration_ms`, `shots` | Proposed or applied timeline, in the same format as `timeline`. |
 | `prior_timeline_id`, `prior_duration_ms` | Timeline ID and total length before this batch. |
-| `changes` | Each change has `segment_id`, one-based `shot`, and `before` and `after` objects containing `start_ms` and `end_ms`. |
+| `changes` | Each change has `shot_id`, `clip_id`, legacy `segment_id`, one-based `shot`, and `before` and `after` objects containing `start_ms` and `end_ms`. |
 | `applied` | Whether the viewer applied the changes. A dry run returns `false`. |
 
 An applied batch counts as one undo or redo step. Later shots shift to close gaps. In single view, if the current source frame remains in the shot, the viewer keeps it selected at its new tape time. Save explicitly with `{"op":"edit","action":"save"}` to create a version.
@@ -106,13 +137,13 @@ An applied batch counts as one undo or redo step. Later shots shift to close gap
 
 A successful command returns `ok`, `data` and `state`. A rejection returns `ok: false` and `error`. Transport errors can omit state. The interface distinguishes accepting a command from finishing its work.
 
-- `timeline` and `sequence` return `data.timeline_id`. Treat it as an opaque SHA-256 fingerprint of the ordered shots, their source identities, original source bounds and retained intervals. Playback, notes and the saved version number leave it unchanged.
+- `timeline` and `sequence` return `data.timeline_id`. Treat it as an opaque SHA-256 fingerprint of the sequence ID, ordered shot IDs, source identities, original source bounds and retained intervals. Playback, notes and the saved version number leave it unchanged.
 - Add an optional top-level `if_timeline` to any write or a `trim` dry run to require a matching timeline ID. A stale ID rejects the command before it changes the viewer. Read `timeline` again and review the changed shots before retrying. The check covers the shot list and timing only.
 - `state.revision` counts accepted agent writes in this window. `state.rendered_revision` records the latest such revision handled by the GPUI view after its required work finished. Neither number is a saved edit version. Reviewer actions can change the timeline or notes while both counts stay the same.
 - `{"op":"wait"}` waits for loading, seeks, playback handoffs between shots, comparison frames and pending writes. While the window is visible, it also waits for the updated view. A hidden window or sleeping display can suspend drawing. In that case, editing continues and the next draw uses the latest state.
 - `{"op":"wait","rendered":true}` requires a view update even if obscured. `rendered:false` waits only for the model. A wait times out after three seconds. Retry the read if necessary. Check state before repeating a write, especially a save.
 - `settled` means background work for the model is complete. Check `media`, `load_failed`, `flag_error`, `edit.error`, `notes.error`, `music.failed` and each cut pane's `failed` value. Playback, thumbnail generation and screen presentation are independent of this barrier.
-- Source JSON changed by another process requires `{"op":"reload"}` in source review. The viewer tries to keep the current segment and time. Direct agent commands require no reload. Finish dragging or writing a note before handing control to the agent.
+- After external JSON changes, use `{"op":"project","action":"reload"}` in a project or `{"op":"reload"}` in standalone source review. Follow with `wait`. Direct agent commands require no reload. Finish dragging or writing a note before handing control to the agent.
 
 ## Watch the open viewer
 
@@ -167,9 +198,9 @@ Each line is one command. The viewer accepts the same operations from the CLI an
 {"op":"view","source_tape":true,"filmstrips":true,"zoom":"clip"}
 ```
 
-- **Clips** returns 100 records per page by default, with a limit of 500. Use `visible` for the current filtered or preview order. Offset starts at zero. Source descriptions and review text can contain private information.
+- **Clips** returns library records in pages of 100 by default, with a limit of 500. Offset starts at zero. Use `visible:true` for the filtered or preview order. In a preview each visible item includes its `shot_id` and full source bounds. Read `timeline` for retained bounds. Source descriptions and review text can contain private information.
 - **Filter** replaces the previous query. Omit fields to clear them. Usage accepts `all`, `used` and `unused`. Flags accept `pick`, `maybe`, `reject` and `clear`. In filters, `clear` selects unflagged clips. **Picks** exports all ready picks independent of filters.
-- **Seek** pauses on a tape time or a source time. A segment alone selects its retained start. A source time alone uses the active segment. A named segment must be visible.
+- **Seek** pauses on a tape time or a source time. An ID alone selects the retained start. A source time alone uses the active shot. For example, `{"op":"seek","shot_id":"return","source_ms":3700}` selects one placement of a repeated clip.
 - **Transport** supports `play`, `pause`, `mute`, `step_back`, `step_forward`, `previous`, `next`, `forward` and `reverse`. Repeating a shuttle direction increases speed. Master mute applies to source and music. During a handoff the outgoing player can be paused while `state.handoff_pending` is true. The signed `state.rate` includes queued playback. Repeating `play` preserves its speed and direction. Use `pause` to cancel it.
 - **Marks** supports `in`, `out`, `set`, `clear`, `marker`, `previous`, `next`, `play` and `loop`. The out mark includes the displayed frame. Use **reference** for the resulting interval and selected marker.
 - **View** accepts `source_tape`, `filmstrips`, `media_pool`, `inspector`, `skim` and `cinema` in source review. The `waveforms` switch, `waveform_scale` setting (`normal`, `double`, `quadruple`) and `zoom` action (`in`, `out`, `clip`, `fit`, `center`) also work in previews. Panel preferences are subject to the available window width.
@@ -190,7 +221,9 @@ Each line is one command. The viewer accepts the same operations from the CLI an
 {"op":"notes","action":"export"}
 ```
 
-Add pauses on the current frame. In cut comparison it captures the selected side. Use the ID from the add response or list. Resolve with `false` to reopen. List includes all local notes and flags whether each frame remains on the active tape. Jump rejects a missing frame. Export shares open notes in the current filter, with original and current placements. The clipboard is untouched.
+Add pauses on the current frame. In cut comparison it captures the selected side. Use the ID from the add response or list. Resolve with `false` to reopen. List includes all local notes, `on_tape`, and the original and current sequence and shot IDs. Export shares open notes in the current filter with both placements. The clipboard is untouched.
+
+Notes on a named sequence follow the same shot through reorders and trims. Removing that shot or trimming away the frame keeps the note off the timeline even if another shot contains the frame. Named sequences have separate notes. With `all_versions` enabled, source and legacy notes appear only when a single placement contains the frame. Jump rejects missing or ambiguous frames.
 
 When collaborating, pass the note's `note_revision` as `if_note` on update or resolve. The guard is optional for backward compatibility. It checks the saved text, resolution status, ID and original frame, independently of timeline placement. A mismatch rejects the request. Re-read the note and decide whether the change still makes sense.
 

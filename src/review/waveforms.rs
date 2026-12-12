@@ -89,6 +89,20 @@ impl Waveforms {
     self.clips.clear();
   }
 
+  // Jobs read the full library clip. Each placement draws its own interval
+  // from those same peaks, including when two handles share a source.
+  fn next_source(
+    &mut self,
+    placements: &tape::Placements,
+    current: usize,
+    mut visible: Vec<usize>,
+  ) -> Option<usize> {
+    for key in &mut visible {
+      *key = placements.source(*key);
+    }
+    self.next(placements.source(current), &visible)
+  }
+
   fn next(&mut self, current: usize, visible: &[usize]) -> Option<usize> {
     let selected_missing = !self.clips.contains_key(&current);
     if let Some(job) = &self.job {
@@ -114,7 +128,7 @@ impl Waveforms {
     Some(index)
   }
 
-  pub fn lane(&self, index: usize, source: Range<u64>, kind: Lane) -> Div {
+  fn lane(&self, index: usize, source: Range<u64>, kind: Lane) -> Div {
     let result = self.clips.get(&index);
     let label = match result {
       Some(Audio::Ready(peaks)) if peaks.silent => "Silent",
@@ -179,6 +193,12 @@ impl Waveforms {
 }
 
 impl Review {
+  pub(super) fn waveform_lane(&self, key: usize, source: Range<u64>, kind: Lane) -> Div {
+    self
+      .waveforms
+      .lane(self.tape.placements.source(key), source, kind)
+  }
+
   // Run one bounded reader at a time. Keep the old job until it acknowledges
   // cancellation so rapid scrubs cannot accumulate background readers.
   pub(super) fn request_audio(&mut self, cx: &mut Context<Self>) {
@@ -197,7 +217,10 @@ impl Review {
     if let Some(outgoing) = self.comparison.outgoing_index(&self.visible) {
       visible.insert(0, outgoing);
     }
-    let Some(index) = self.waveforms.next(current, &visible) else {
+    let Some(index) = self
+      .waveforms
+      .next_source(&self.tape.placements, current, visible)
+    else {
       return;
     };
     let clip = self.library.clips[index].clone();
@@ -371,6 +394,25 @@ mod tests {
     assert_eq!(normal.next().next().height(512, 16.), 8.);
     assert_eq!(normal.next().next().height(32768, 16.), 16.);
     assert_eq!(normal.next().next().height(0, 16.), 0.);
+  }
+
+  #[test]
+  fn repeated_placements_share_the_selected_and_visible_audio_read() {
+    let mut placements = tape::Placements::default();
+    let first = placements.push(0, Some("wide".into()), 2);
+    let second = placements.push(0, Some("close".into()), 2);
+    assert_ne!(first, second);
+    let mut cache = Waveforms::default();
+    assert_eq!(cache.next_source(&placements, second, vec![first]), Some(0));
+    cache.clips.insert(0, Audio::Absent);
+    assert_eq!(cache.next_source(&placements, first, vec![second]), None);
+    assert_eq!(
+      cache.next_source(&placements, second, vec![first, 1]),
+      Some(1)
+    );
+    cache.clips.insert(1, Audio::Absent);
+    cache.clips.remove(&0);
+    assert_eq!(cache.next_source(&placements, 1, vec![second]), Some(0));
   }
 
   #[test]

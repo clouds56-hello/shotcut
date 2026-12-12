@@ -39,7 +39,7 @@ fn record(clips: &[Clip], index: usize, source_ms: u64, scope: Scope) -> Record 
 fn positions_follow_reordered_shots_and_exclude_removed_or_trimmed_frames() {
   let clips = [clip("first"), clip("second"), clip("removed")];
   let trims = HashMap::from([(0, 2000..3000), (1, 1500..2100)]);
-  let tape = tape::SourceTape::for_edit(&clips, &[1, 0], &trims);
+  let tape = tape::SourceTape::for_edit(&clips, &[1, 0], &trims, Default::default());
   let mut notes = Notes::default();
   for (index, ms) in [
     (0, 2000),
@@ -71,7 +71,7 @@ fn positions_follow_reordered_shots_and_exclude_removed_or_trimmed_frames() {
 #[test]
 fn all_scopes_keeps_resolved_notes_separate_and_out_of_handoffs() {
   let clips = [clip("opening")];
-  let tape = tape::SourceTape::for_edit(&clips, &[0], &HashMap::new());
+  let tape = tape::SourceTape::for_edit(&clips, &[0], &HashMap::new(), Default::default());
   let active = Scope::Edit { version: 2 };
   let mut notes = Notes::default();
   for scope in [
@@ -88,7 +88,7 @@ fn all_scopes_keeps_resolved_notes_separate_and_out_of_handoffs() {
   assert_eq!(open.iter().map(|p| p.record).collect::<Vec<_>>(), [3]);
   let resolved = notes.positions(&tape, active, true);
   assert_eq!(resolved.iter().map(|p| p.record).collect::<Vec<_>>(), [4]);
-  assert!(notes.handoff(active, false, &resolved).is_none());
+  assert!(notes.handoff(&tape, active, false, &resolved).is_none());
 
   notes.all = true;
   let mut mixed = notes.positions(&tape, active, false);
@@ -97,7 +97,8 @@ fn all_scopes_keeps_resolved_notes_separate_and_out_of_handoffs() {
     [0, 1, 2, 3]
   );
   mixed.extend(resolved);
-  let shared: Value = serde_json::from_str(&notes.handoff(active, false, &mixed).unwrap()).unwrap();
+  let shared: Value =
+    serde_json::from_str(&notes.handoff(&tape, active, false, &mixed).unwrap()).unwrap();
   let entries = shared["notes"].as_array().unwrap();
   assert_eq!(entries.len(), 4);
   assert!(
@@ -111,7 +112,7 @@ fn all_scopes_keeps_resolved_notes_separate_and_out_of_handoffs() {
 fn handoff_shares_original_and_current_positions_without_private_metadata() {
   let clips = [clip("opening"), clip("insert")];
   let trims = HashMap::from([(0, 1800..3000), (1, 1500..2100)]);
-  let tape = tape::SourceTape::for_edit(&clips, &[1, 0], &trims);
+  let tape = tape::SourceTape::for_edit(&clips, &[1, 0], &trims, Default::default());
   let mut item = record(&clips, 0, 2000, Scope::Edit { version: 4 });
   item.note.anchor.draft = true;
   item.note.anchor.shot = Some(3);
@@ -124,7 +125,7 @@ fn handoff_shares_original_and_current_positions_without_private_metadata() {
   let active = Scope::Edit { version: 7 };
   let positions = notes.positions(&tape, active, false);
   let share = |scope| -> Value {
-    serde_json::from_str(&notes.handoff(scope, false, &positions).unwrap()).unwrap()
+    serde_json::from_str(&notes.handoff(&tape, scope, false, &positions).unwrap()).unwrap()
   };
   let mut expected = json!({
     "schema_version": 1,
@@ -150,6 +151,58 @@ fn handoff_shares_original_and_current_positions_without_private_metadata() {
   expected["notes"][0]["shot"] = Value::Null;
   expected["notes"][0]["timeline_ms"] = Value::Null;
   assert_eq!(share(Scope::Source), expected);
+}
+
+#[test]
+fn repeated_source_notes_follow_only_their_original_sequence_and_shot() {
+  let clips = [clip("shared")];
+  let mut item = record(&clips, 0, 2000, Scope::Sequence);
+  item.note.anchor.sequence_id = Some("first".into());
+  item.note.anchor.shot_id = Some("closing".into());
+  item.note.anchor.shot = Some(2);
+  let folder = tempdir().unwrap();
+  store::save(folder.path(), &item.note.id, None, &item.note).unwrap();
+  let mut notes = Notes::load(folder.path(), &clips);
+  assert_eq!(notes.records[0].index, 0);
+  let mut placements = tape::Placements::default();
+  let opening = placements.push(0, Some("opening".into()), clips.len());
+  let closing = placements.push(0, Some("closing".into()), clips.len());
+  let mut tape =
+    tape::SourceTape::for_edit(&clips, &[closing, opening], &HashMap::new(), placements);
+  tape.sequence_id = Some("first".into());
+  let positions = notes.positions(&tape, Scope::Sequence, false);
+  assert_eq!(positions.len(), 1);
+  assert_eq!((positions[0].row, positions[0].tape_ms), (0, 1000));
+  let export = notes
+    .handoff(&tape, Scope::Sequence, false, &positions)
+    .unwrap();
+  let shared: Value = serde_json::from_str(&export).unwrap();
+  assert_eq!(shared["sequence_id"], "first");
+  assert_eq!(shared["notes"][0]["shot_id"], "closing");
+  assert_eq!(shared["notes"][0]["original_shot_id"], "closing");
+  assert_eq!(shared["notes"][0]["original_sequence_id"], "first");
+  assert_eq!(shared["notes"][0]["original_shot"], 2);
+  assert_eq!(shared["notes"][0]["shot"], 1);
+
+  notes.all = true;
+  tape.sequence_id = Some("second".into());
+  assert!(notes.positions(&tape, Scope::Sequence, false).is_empty());
+  tape.sequence_id = Some("first".into());
+  let version = Scope::Edit { version: 2 };
+  assert_eq!(notes.positions(&tape, version, false).len(), 1);
+  notes.records.push(record(&clips, 0, 2000, Scope::Source));
+  assert!(notes.records[1].position(1, &tape, version).is_none());
+  let trims = HashMap::from([(closing, 2100..3500)]);
+  let mut trimmed =
+    tape::SourceTape::for_edit(&clips, &[closing, opening], &trims, tape.placements);
+  trimmed.sequence_id = Some("first".into());
+  assert!(notes.records[0].position(0, &trimmed, version).is_none());
+  assert_eq!(
+    notes.records[1].position(1, &trimmed, version).unwrap().row,
+    1
+  );
+  let library = tape::SourceTape::for_edit(&clips, &[0], &HashMap::new(), Default::default());
+  assert_eq!(notes.positions(&library, Scope::Source, false).len(), 2);
 }
 
 #[test]

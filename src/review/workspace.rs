@@ -74,6 +74,8 @@ impl Review {
           .or_else(|| self.restore.take()),
       };
       let next = self.visits.switch(self.clips_dir.clone(), leaving, &path);
+      self.project = None;
+      self.sequence_positions.clear();
       self.clips_dir = path;
       self.music = Default::default();
       self.sync_music(cx);
@@ -144,30 +146,33 @@ impl Review {
           })),
       )
       .child(div().mx_2().w(px(1.)).h(px(18.)).bg(rgb(BORDER)))
-      .child(
-        folder(
-          "clips-dir",
-          format!("Clips   {}", folder_name(&self.clips_dir)),
-          false,
-        )
-        .on_click(cx.listener(|view, _, _, cx| view.choose_dir(Directory::Clips, cx))),
-      )
-      .child(
-        folder(
-          "source-dir",
-          self.source_dir.as_ref().map_or_else(
-            || "Choose source".to_owned(),
-            |dir| format!("Media   {}", folder_name(dir)),
-          ),
-          self.source_dir.is_none(),
-        )
-        .on_click(cx.listener(|view, _, _, cx| view.choose_dir(Directory::Source, cx))),
-      )
+      .when(self.project.is_none(), |bar| {
+        bar
+          .child(
+            folder(
+              "clips-dir",
+              format!("Clips   {}", folder_name(&self.clips_dir)),
+              false,
+            )
+            .on_click(cx.listener(|view, _, _, cx| view.choose_dir(Directory::Clips, cx))),
+          )
+          .child(
+            folder(
+              "source-dir",
+              self.source_dir.as_ref().map_or_else(
+                || "Choose source".to_owned(),
+                |dir| format!("Media   {}", folder_name(dir)),
+              ),
+              self.source_dir.is_none(),
+            )
+            .on_click(cx.listener(|view, _, _, cx| view.choose_dir(Directory::Source, cx))),
+          )
+      })
       .child(
         button("refresh", "Refresh", false)
           .flex_none()
           .tooltip(hint("Reload clips and flags    ⌘R"))
-          .on_click(cx.listener(|view, _, _, cx| view.reload(cx))),
+          .on_click(cx.listener(|view, _, _, cx| view.refresh_library(cx))),
       )
       .child(div().mx_1().w(px(1.)).h(px(18.)).bg(rgb(BORDER)))
       .child(self.history_controls(cx))
@@ -383,7 +388,7 @@ impl Render for Review {
       .when(!preview && !composing, |root| {
         root
           .on_action(cx.listener(|view, _: &FocusSearch, window, cx| view.focus_search(window, cx)))
-          .on_action(cx.listener(|view, _: &ReloadClips, _, cx| view.reload(cx)))
+          .on_action(cx.listener(|view, _: &ReloadClips, _, cx| view.refresh_library(cx)))
           .on_action(cx.listener(|view, _: &UndoReview, window, cx| {
             view.revisit_flag(flags::Step::Undo, window, cx)
           }))
@@ -419,6 +424,7 @@ impl Render for Review {
           .flex_col()
           .flex_1()
           .min_h(px(0.))
+          .children(self.project_bar(cx))
           .when(!preview, |root| {
             root.child(self.toolbar(pool, inspector, cx))
           })

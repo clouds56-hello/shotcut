@@ -262,8 +262,10 @@ impl Review {
 
   pub(in crate::review) fn cut_reference(&self) -> Option<String> {
     let (incoming, ranges) = self.comparison.proposed()?;
-    let clips = [incoming - 1, incoming].map(|row| &self.library.clips[self.visible[row]]);
-    reference::cut_json(clips, ranges)
+    let keys = [self.visible[incoming - 1], self.visible[incoming]];
+    let clips = keys.map(|key| self.clip_at(key));
+    let shot_ids = keys.map(|key| self.tape.placements.shot_id(key));
+    reference::cut_json(clips, ranges, shot_ids)
   }
 
   pub(in crate::review) fn copy_cut(&mut self, cx: &mut Context<Self>) {
@@ -332,7 +334,7 @@ impl Review {
       return;
     };
     let row = pair.row(side);
-    let index = self.visible[row];
+    let index = self.tape.placements.source(self.visible[row]);
     let Some(entry) = self.tape.map.entry(row) else {
       return;
     };

@@ -63,14 +63,16 @@ impl Review {
   fn note_scope(&self) -> Scope {
     match &self.preview {
       None => Scope::Source,
-      Some(preview) => preview
-        .version
-        .map_or(Scope::Picks, |version| Scope::Edit { version }),
+      Some(preview) => match preview.version {
+        Some(version) => Scope::Edit { version },
+        None if self.tape.sequence_id.is_some() => Scope::Sequence,
+        None => Scope::Picks,
+      },
     }
   }
 
   fn note_draft(&self) -> bool {
-    self.tape.order_changed() || self.comparison.adjusted()
+    self.sequence_changed() || self.comparison.adjusted()
   }
 
   fn note_positions(&self, resolved: bool) -> Vec<Position> {
@@ -123,14 +125,17 @@ impl Review {
   }
 
   fn capture_note(&self) -> Result<Record, &'static str> {
-    let (index, time, edge) = self.note_frame()?;
+    let (key, time, edge) = self.note_frame()?;
+    let index = self.tape.placements.source(key);
     let clip = &self.library.clips[index];
     let (row, timeline_ms) = self
       .tape
-      .note_position(index, time)
+      .note_position(key, time)
       .ok_or("Save the extended cut before annotating this frame.")?;
     let mut anchor = Anchor::new(clip, time, self.note_scope());
     if self.preview.is_some() {
+      anchor.sequence_id = self.tape.sequence_id.clone();
+      anchor.shot_id = self.tape.placements.shot_id(key).map(str::to_owned);
       anchor.shot = Some(row + 1);
       anchor.timeline_ms = Some(if edge == Some(Edge::Incoming) {
         self
@@ -336,6 +341,7 @@ impl Review {
     }
     if !self.notes.saving()
       && let Some(json) = self.notes.handoff(
+        &self.tape,
         self.note_scope(),
         self.note_draft(),
         &self.note_positions(false),

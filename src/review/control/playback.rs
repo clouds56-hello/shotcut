@@ -21,7 +21,9 @@ pub(super) const CUTS: &[&str] = &[
 #[serde(deny_unknown_fields)]
 pub(super) struct Seek {
   tape_ms: Option<u64>,
+  #[serde(alias = "clip_id")]
   segment_id: Option<String>,
+  shot_id: Option<String>,
   source_ms: Option<u64>,
 }
 
@@ -73,13 +75,20 @@ impl Review {
 
   pub(super) fn agent_seek(&mut self, target: Seek, cx: &mut Context<Self>) -> Result<(), String> {
     self.keep_cut()?;
-    match (target.tape_ms, target.segment_id, target.source_ms) {
-      (Some(time), None, None) if self.tape_duration() > 0 && time <= self.tape_duration() => {
+    match (
+      target.tape_ms,
+      target.segment_id,
+      target.shot_id,
+      target.source_ms,
+    ) {
+      (Some(time), None, None, None)
+        if self.tape_duration() > 0 && time <= self.tape_duration() =>
+      {
         self.seek_tape(time, 0., cx)
       }
-      (None, id, ms) if id.is_some() || ms.is_some() => {
-        let row = if let Some(id) = id {
-          self.agent_row(&id)?
+      (None, id, shot, ms) if id.is_some() || ms.is_some() || shot.is_some() => {
+        let row = if id.is_some() || shot.is_some() {
+          self.agent_row(id.as_deref(), shot.as_deref())?
         } else {
           self.current_row().ok_or("Select a clip.")?
         };

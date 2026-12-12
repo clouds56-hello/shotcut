@@ -6,7 +6,8 @@ pub(super) use versions::Session as VersionSession;
 mod view;
 
 use super::*;
-use model::{Cursor, Edit};
+use model::Cursor;
+pub(super) use model::Edit;
 pub(super) use model::{Sequence, ShotInput};
 use std::{
   path::Path,
@@ -25,6 +26,7 @@ enum Completed {
 #[derive(Default)]
 pub(super) struct Drafts {
   versions: Vec<u64>,
+  pub(super) latest: std::collections::HashMap<String, (u64, Edit)>,
   selected: usize,
   reference: Option<usize>,
   preparing: Option<versions::Request>,
@@ -34,11 +36,23 @@ pub(super) struct Drafts {
 }
 
 impl Drafts {
-  pub(super) fn load(path: &Path) -> Self {
+  pub(super) fn load(path: &Path, named: bool) -> Self {
     let mut drafts = Self::default();
     match store::versions(path) {
       Ok(versions) => {
         drafts.selected = versions.len().saturating_sub(1);
+        if named {
+          for &version in &versions {
+            match store::read::<Edit>(path, version) {
+              Ok(edit) if edit.validate().is_ok() => drafts.remember(version, &edit),
+              _ => {
+                drafts.error = Some(format!(
+                  "Cannot read saved edit v{version}. Review earlier versions before editing."
+                ))
+              }
+            }
+          }
+        }
         drafts.versions = versions;
       }
       Err(_) => {
@@ -46,6 +60,12 @@ impl Drafts {
       }
     }
     drafts
+  }
+
+  fn remember(&mut self, version: u64, edit: &Edit) {
+    if let Some(id) = &edit.sequence_id {
+      self.latest.insert(id.clone(), (version, edit.clone()));
+    }
   }
 
   pub(super) fn busy(&self) -> bool {
@@ -86,6 +106,7 @@ impl Review {
       && !self.comparing_versions()
       && !self.drafts.busy()
       && !self.loading
+      && (self.tape.sequence_id.is_none() || !self.music.loading())
       && !self.tape.order_exit_pending()
       && !self.tape.dragging()
       && self.scrub.is_none()
@@ -102,6 +123,7 @@ impl Review {
     }
     let edit = Edit::capture(
       &self.library.clips,
+      &self.tape,
       self.tape_shots(),
       self.comparison.proposed(),
       0,
@@ -112,8 +134,8 @@ impl Review {
   }
 
   fn apply_saved_intervals(&mut self, edit: &Edit, cx: &mut Context<Self>) -> Result<(), String> {
-    let sequence = edit.resolve(&self.library.clips)?;
-    self.apply_intervals(sequence.intervals(&self.library.clips), cx)?;
+    let after = edit.retained_on(&self.library.clips, &self.tape, &self.visible)?;
+    self.apply_intervals(after, cx)?;
     Ok(())
   }
 
@@ -132,14 +154,20 @@ impl Review {
     } else {
       None
     };
-    Edit::capture(
+    let mut edit = Edit::capture(
       &self.library.clips,
+      &self.tape,
       self.tape_shots(),
       proposal,
       self.tape_position(),
       self.music.settings()?,
       preview.version,
-    )
+    )?;
+    if self.comparison.adjusted() && self.tape.sequence_id.is_some() {
+      let shots = edit.retained_on(&self.library.clips, &self.tape, &self.visible)?;
+      edit.music = self.music_after_change(edit.music, shots.into_iter());
+    }
+    Ok(edit)
   }
 
   pub(super) fn save_edit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -238,7 +266,9 @@ impl Review {
         }
         let sequence = edit.resolve(&self.library.clips)?;
         self.park_review(sequence.indices, Some(version), cx);
-        self.set_edit_tape(&sequence.trims);
+        self.set_edit_tape(&sequence.trims, sequence.placements);
+        self.tape.sequence_id = edit.sequence_id;
+        self.tape.baseline_music = edit.music.clone();
         self.restore_music(edit.music, cx);
         edit.resume
       }
@@ -247,6 +277,7 @@ impl Review {
         edit,
         leave,
       } => {
+        self.drafts.remember(version, &edit);
         self.drafts.versions.push(version);
         self.drafts.selected = self.drafts.versions.len() - 1;
         // A completed save must not move a viewer that has since left the
@@ -269,6 +300,7 @@ impl Review {
         }
         if let Some(preview) = &mut self.preview {
           preview.version = Some(version);
+          self.tape.baseline_music = edit.music;
           self.tape.order_saved();
         }
         return Ok(());
