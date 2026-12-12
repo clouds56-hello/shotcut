@@ -1,0 +1,276 @@
+mod history;
+mod view;
+
+use super::*;
+use history::History;
+pub(super) use view::{HANDLE_HEIGHT, INSERT};
+
+#[derive(Default)]
+pub(super) struct Order {
+  history: History,
+  drag: Option<ShotDrag>,
+  confirm_exit: bool,
+}
+
+struct ShotDrag {
+  from: usize,
+  origin: Pixels,
+  viewport: Viewport,
+  fraction: f64,
+  pan: f64,
+  moved: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Destination {
+  row: usize,
+  edge: u64,
+}
+
+impl Destination {
+  // The pointer chooses an insertion gap in the original timeline. Removing
+  // the dragged shot shifts every later gap one slot to the left.
+  fn at(from: usize, over: usize, time: u64, start: u64, end: u64) -> Self {
+    let after = time - start >= end - time;
+    let gap = over + usize::from(after);
+    Self {
+      row: gap - usize::from(gap > from),
+      edge: if after { end } else { start },
+    }
+  }
+}
+
+enum Action {
+  Move(usize, usize),
+  Undo,
+  Redo,
+}
+
+impl SourceTape {
+  pub(in crate::review) fn moving_shot(&self) -> bool {
+    self.order.drag.is_some()
+  }
+
+  pub(in crate::review) fn order_changed(&self) -> bool {
+    self.order.history.dirty()
+  }
+
+  pub(in crate::review) fn order_exit_pending(&self) -> bool {
+    self.order.confirm_exit
+  }
+
+  pub(in crate::review) fn order_saved(&mut self) {
+    self.order.history.mark_saved();
+    self.order.confirm_exit = false;
+  }
+
+  fn destination(&self) -> Option<Destination> {
+    let drag = self.order.drag.as_ref().filter(|drag| drag.moved)?;
+    let time = self.viewport.time(drag.fraction);
+    let (row, _) = self.map.at(time)?;
+    let entry = self.map.entry(row)?;
+    let target = Destination::at(drag.from, row, time, entry.start_ms, entry.end_ms);
+    (target.row != drag.from).then_some(target)
+  }
+
+  pub(super) fn cancel_move(&mut self) -> bool {
+    if let Some(drag) = self.order.drag.take() {
+      self.viewport = drag.viewport;
+      return true;
+    }
+    false
+  }
+}
+
+impl Review {
+  fn can_reorder(&self) -> bool {
+    self.preview.is_some()
+      && self.visible.len() > 1
+      && !self.loading
+      && !self.drafts.busy()
+      && !self.comparison.adjusted()
+      && (!self.comparison.active() || self.comparison.proposed().is_some())
+      && self.scrub.is_none()
+      && !self.tape.dragging()
+  }
+
+  pub(in crate::review) fn nudge_shot(&mut self, forward: bool, cx: &mut Context<Self>) {
+    let Some(from) = self
+      .comparison
+      .selected_row()
+      .or_else(|| self.current_row())
+    else {
+      return;
+    };
+    if let Some(to) = from.checked_add_signed(if forward { 1 } else { -1 }) {
+      self.change_order(Action::Move(from, to), cx);
+    }
+  }
+
+  pub(in crate::review) fn undo_order(&mut self, cx: &mut Context<Self>) {
+    self.change_order(Action::Undo, cx);
+  }
+
+  pub(in crate::review) fn redo_order(&mut self, cx: &mut Context<Self>) {
+    self.change_order(Action::Redo, cx);
+  }
+
+  fn change_order(&mut self, action: Action, cx: &mut Context<Self>) {
+    if !self.can_reorder() {
+      return;
+    }
+    let history = &mut self.tape.order.history;
+    let Some(row) = (match action {
+      Action::Move(from, to) => history.apply(&mut self.visible, from, to).then_some(to),
+      Action::Undo => history.undo(&mut self.visible),
+      Action::Redo => history.redo(&mut self.visible),
+    }) else {
+      return;
+    };
+    // The old map still holds the latest saved trims, even when undoing a
+    // move that predates a trim. Only the order belongs in the undo stack.
+    let trims = self
+      .tape_shots()
+      .collect::<std::collections::HashMap<_, _>>();
+    let index = self.visible[row];
+    let range = &trims[&index];
+    let time = if self.selected == Some(index) && !self.comparison.active() {
+      self
+        .review_position(&self.library.clips[index])
+        .clamp(range.start, range.end - 1)
+    } else {
+      range.start
+    };
+    self.tape.order.confirm_exit = false;
+    self.drafts.clear_copy();
+    self.music.pause();
+    let viewport = self.tape.viewport;
+    self.set_edit_tape(&trims);
+    self.tape.viewport = viewport;
+    // Invalidate the old player's pending seeks and the old neighbor decoder.
+    self.selected = None;
+    self.seek_row(row, time, 0., cx);
+    self.follow_tape_view();
+    self.sync_music(cx);
+  }
+
+  pub(super) fn begin_shot_move(
+    &mut self,
+    row: usize,
+    x: Pixels,
+    window: &mut Window,
+    cx: &mut Context<Self>,
+  ) {
+    if !self.can_reorder() || row >= self.visible.len() {
+      return;
+    }
+    self.focus_player(window, cx);
+    self.tape.hover_ms = None;
+    self.tape.order.drag = Some(ShotDrag {
+      from: row,
+      origin: x,
+      viewport: self.tape.viewport,
+      fraction: 0.,
+      pan: 0.,
+      moved: false,
+    });
+    self.pause_for_order(cx);
+  }
+
+  fn pause_for_order(&mut self, cx: &mut Context<Self>) {
+    if self.comparison.active() {
+      self.stop_trial(cx);
+      cx.notify();
+      return;
+    }
+    self.tape.stop_autoplay();
+    self.music.pause();
+    if let Ok(player) = &mut self.player {
+      player.pause();
+    }
+    self.refresh_player(cx);
+    cx.notify();
+  }
+
+  pub(super) fn drag_shot(
+    &mut self,
+    bounds: Bounds<Pixels>,
+    x: Pixels,
+    finish: bool,
+    cx: &mut Context<Self>,
+  ) {
+    let Some(drag) = &mut self.tape.order.drag else {
+      return;
+    };
+    let width = bounds.size.width.max(px(1.));
+    drag.moved |= (x - drag.origin).abs() >= px(4.);
+    drag.fraction = f64::from(((x - bounds.left()) / width).clamp(0., 1.));
+    drag.pan = if !drag.moved || x < bounds.left() || x > bounds.right() {
+      0.
+    } else if x < bounds.left() + px(22.) {
+      -0.012
+    } else if x > bounds.right() - px(22.) {
+      0.012
+    } else {
+      0.
+    };
+    if finish {
+      let from = drag.from;
+      let moved = drag.moved;
+      let target = self.tape.destination();
+      if let Some(target) = target {
+        self.tape.order.drag = None;
+        self.change_order(Action::Move(from, target.row), cx);
+      } else {
+        self.tape.cancel_move();
+        if !moved && let Some(entry) = self.tape.map.entry(from) {
+          self.seek_row(from, entry.source.start, 0., cx);
+        }
+      }
+    }
+    cx.notify();
+  }
+
+  pub(in crate::review) fn pan_during_move(&mut self, cx: &mut Context<Self>) {
+    if let Some(drag) = &self.tape.order.drag
+      && drag.pan != 0.
+    {
+      let previous = self.tape.viewport;
+      self.tape.viewport.pan(drag.pan);
+      if previous != self.tape.viewport {
+        cx.notify();
+      }
+    }
+  }
+
+  pub(in crate::review) fn intercept_preview_exit(&mut self, cx: &mut Context<Self>) -> bool {
+    if self.tape.cancel_move() {
+      cx.notify();
+      return true;
+    }
+    if !self.tape.order_changed() {
+      return false;
+    }
+    self.tape.order.confirm_exit = !self.tape.order.confirm_exit;
+    self.pause_for_order(cx);
+    true
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  #[test]
+  fn insert_before_or_after_the_target_without_off_by_one_moves() {
+    let at = |from, over, time| Destination::at(from, over, time, 200, 400);
+    assert_eq!(at(3, 0, 200), Destination { row: 0, edge: 200 });
+    assert_eq!(at(3, 0, 299).row, 0);
+    assert_eq!(at(3, 0, 300), Destination { row: 1, edge: 400 });
+    assert_eq!(at(1, 3, 299).row, 2);
+    assert_eq!(at(1, 3, 400), Destination { row: 3, edge: 400 });
+    for (row, time) in [(0, 400), (1, 200), (1, 400), (2, 200)] {
+      assert_eq!(at(1, row, time).row, 1);
+    }
+  }
+}

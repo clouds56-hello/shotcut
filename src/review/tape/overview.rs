@@ -47,7 +47,11 @@ impl Review {
   ) -> Div {
     let tape = &self.tape.map;
     let duration = tape.duration_ms();
-    let row = self.current_row().unwrap_or_default();
+    let row = self
+      .comparison
+      .selected_row()
+      .or_else(|| self.current_row())
+      .unwrap_or_default();
     let position = self.tape_position();
     // The filmstrip stays on the original cut during a comparison. The
     // music playhead instead follows the proposed outgoing frame.
@@ -62,13 +66,15 @@ impl Review {
     let preview = self.preview.is_some();
     let compact = height < px(650.) && !preview;
     let track_width = f32::from(width) - 36.;
-    let track_height = if compact {
+    let film_height = if compact {
       21.
     } else if preview && height >= px(650.) {
       56.
     } else {
       37.
     };
+    let handles = preview && self.visible.len() > 1;
+    let track_height = film_height + if handles { order::HANDLE_HEIGHT } else { 0. };
     let fraction = |time: u64| viewport.fraction(time) as f32;
     let hover_ms = self.tape.hover_ms.filter(|ms| viewport.contains(*ms));
     let hover = hover_ms.and_then(|ms| tape.at(ms));
@@ -178,6 +184,7 @@ impl Review {
       } else {
         0x2b3b4a
       };
+      let handle = handles.then(|| self.shot_handle(i, cell_width, selected, cx));
       let cell = div()
         .absolute()
         .left(px(left))
@@ -197,7 +204,7 @@ impl Review {
         }));
       if let Some(poster) = &image {
         let size = poster.size(0);
-        let frame_height = track_height - 2.;
+        let frame_height = film_height - 2.;
         let frame_width = frame_height * size.width.0 as f32 / size.height.0 as f32;
         if let Some(tiles) = grid.tiles(
           entry.start_ms..entry.end_ms,
@@ -223,28 +230,32 @@ impl Review {
             Some(
               tape_image(frame?, width, frame_height)
                 .absolute()
+                .top_0()
                 .left(px(tile.left)),
             )
           });
           return Some(
             cell
               .children(frames)
-              .child(
-                div()
-                  .absolute()
-                  .bottom(px(if flag.is_some() { 3. } else { 0. }))
-                  .left_0()
-                  .max_w(px(cell_width - 4.))
-                  .truncate()
-                  .px_1()
-                  .bg(gpui::rgba(if selected { 0x184642eb } else { 0x10171fde }))
-                  .text_size(px(10.))
-                  .child(if preview && cell_width > 178. {
-                    format!("{:02}   {}", i + 1, source.source_file)
-                  } else {
-                    format!("{:02}", i + 1)
-                  }),
-              )
+              .when(!handles, |cell| {
+                cell.child(
+                  div()
+                    .absolute()
+                    .bottom(px(if flag.is_some() { 3. } else { 0. }))
+                    .left_0()
+                    .max_w(px(cell_width - 4.))
+                    .truncate()
+                    .px_1()
+                    .bg(gpui::rgba(if selected { 0x184642eb } else { 0x10171fde }))
+                    .text_size(px(10.))
+                    .child(if preview && cell_width > 178. {
+                      format!("{:02}   {}", i + 1, source.source_file)
+                    } else {
+                      format!("{:02}", i + 1)
+                    }),
+                )
+              })
+              .children(handle)
               .children(stripe),
           );
         }
@@ -262,11 +273,15 @@ impl Review {
       Some(
         cell
           .when_some(image, |cell, frame| {
-            cell.child(tape_image(frame, thumb_width, track_height - 2.))
+            cell.child(
+              tape_image(frame, thumb_width, film_height - 2.)
+                .when(handles, |frame| frame.absolute().top_0().left_0()),
+            )
           })
-          .when(cell_width - thumb_width >= 26., |cell| {
+          .when(!handles && cell_width - thumb_width >= 26., |cell| {
             cell.child(div().px_1().truncate().text_size(px(11.)).child(label))
           })
+          .children(handle)
           .children(stripe),
       )
     });
@@ -387,6 +402,8 @@ impl Review {
           )
         },
       )
+      .children(self.insertion_line(music_height))
+      .when(self.tape.moving_shot(), |strip| strip.cursor_grabbing())
       .on_scroll(cx.listener(move |view, event: &ScrollEvent, _, cx| {
         if let Some(bounds) = wheel.get() {
           let delta = event.delta.pixel_delta(px(24.));
@@ -442,7 +459,9 @@ impl Review {
       .on_mouse_up_out(
         MouseButton::Left,
         cx.listener(move |view, event: &MouseUpEvent, _, cx| {
-          if let Some(bounds) = outside.get() {
+          if view.tape.cancel_move() {
+            cx.notify();
+          } else if let Some(bounds) = outside.get() {
             view.move_tape_drag(bounds, event.position.x, true, cx);
           }
         }),
@@ -450,7 +469,9 @@ impl Review {
 
     let title_index = self.visible[hover.map_or(active, |(row, _)| row)];
     let title_flag = self.flags.get(title_index).filter(|_| !preview);
-    let title = if let Some((row, source_ms)) = hover {
+    let title = if let Some(label) = self.move_label() {
+      label
+    } else if let Some((row, source_ms)) = hover {
       let target = &self.library.clips[self.visible[row]];
       format!(
         "{:02}    {}    {}    {}",
@@ -497,7 +518,13 @@ impl Review {
               .flex_1()
               .min_w(px(0.))
               .truncate()
-              .text_color(rgb(if hover.is_some() { TEXT } else { MUTED }))
+              .text_color(rgb(if self.tape.moving_shot() {
+                order::INSERT
+              } else if hover.is_some() {
+                TEXT
+              } else {
+                MUTED
+              }))
               .child(title),
           )
           .when(
@@ -567,6 +594,10 @@ impl Review {
     finish: bool,
     cx: &mut Context<Self>,
   ) {
+    if self.tape.moving_shot() {
+      self.drag_shot(bounds, x, finish, cx);
+      return;
+    }
     let fraction = ((x - bounds.left()) / bounds.size.width.max(px(1.))).clamp(0., 1.);
     let position = self.tape.viewport.time(f64::from(fraction));
     let Some(mut drag) = self.tape.drag.take() else {

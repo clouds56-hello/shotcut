@@ -45,8 +45,8 @@ actions!(
     TogglePlayback,
     SaveEdit,
     LoopRange,
-    UndoFlag,
-    RedoFlag
+    UndoReview,
+    RedoReview
   ]
 );
 
@@ -57,8 +57,8 @@ pub fn install_key_bindings(cx: &mut App) {
     KeyBinding::new("cmd-s", SaveEdit, Some("ClipReview && !ClipSearch")),
     KeyBinding::new("space", TogglePlayback, Some("ClipReview && !ClipSearch")),
     KeyBinding::new("cmd-l", LoopRange, Some("ClipReview && !ClipSearch")),
-    KeyBinding::new("cmd-z", UndoFlag, Some("ClipReview && !ClipSearch")),
-    KeyBinding::new("cmd-shift-z", RedoFlag, Some("ClipReview && !ClipSearch")),
+    KeyBinding::new("cmd-z", UndoReview, Some("ClipReview && !ClipSearch")),
+    KeyBinding::new("cmd-shift-z", RedoReview, Some("ClipReview && !ClipSearch")),
   ]);
 }
 
@@ -164,8 +164,8 @@ impl Review {
       surface.reserve_action::<TogglePlayback>();
       surface.reserve_action::<SaveEdit>();
       surface.reserve_action::<LoopRange>();
-      surface.reserve_action::<UndoFlag>();
-      surface.reserve_action::<RedoFlag>();
+      surface.reserve_action::<UndoReview>();
+      surface.reserve_action::<RedoReview>();
     });
     let poll_player = cx.spawn(async move |view, cx| {
       let mut interval_ms = 16;
@@ -176,6 +176,7 @@ impl Review {
         let Ok(active) = view.update(cx, |view, cx| {
           view.poll_flags(cx);
           view.poll_edit(cx);
+          view.pan_during_move(cx);
           if view.comparison.expire_feedback() {
             cx.notify();
           }
@@ -185,6 +186,7 @@ impl Review {
             || view.snapshot.seeking
             || view.comparison.playing()
             || view.scrub.is_some()
+            || view.tape.moving_shot()
             || view.tape.active_rate().is_some()
         }) else {
           break;
@@ -440,6 +442,9 @@ impl Review {
         Ok(Ok(Some(paths))) => {
           if let Some(path) = paths.into_iter().next() {
             view.end_pick_preview(cx);
+            if view.preview.is_some() {
+              return;
+            }
             view.status = None;
             match kind {
               Directory::Clips => view.open_clip_folder(path, cx),

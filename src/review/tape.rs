@@ -3,6 +3,7 @@ mod cuts;
 mod frames;
 mod map;
 mod navigation;
+mod order;
 mod overview;
 mod viewport;
 
@@ -22,6 +23,7 @@ pub(super) struct SourceTape {
   thumb_grab: Option<f32>,
   detached: bool,
   drag: Option<Drag>,
+  order: order::Order,
   hover_ms: Option<u64>,
   neighbor: Option<Neighbor>,
   waiting_rate: Option<f32>,
@@ -130,6 +132,7 @@ impl SourceTape {
   // An explicit transport action wins over an in-progress handoff.
   pub(super) fn cancel(&mut self) {
     self.stop_autoplay();
+    self.cancel_move();
     self.drag = None;
     self.thumb_grab = None;
     self.detached = false;
@@ -155,7 +158,7 @@ impl SourceTape {
   }
 
   pub(super) fn dragging(&self) -> bool {
-    self.drag.is_some() || self.thumb_grab.is_some()
+    self.drag.is_some() || self.thumb_grab.is_some() || self.moving_shot()
   }
 
   pub(super) fn resume_follow(&mut self) {
@@ -298,6 +301,7 @@ impl Review {
       || self.snapshot.rate != 1.
       || self.snapshot.error.is_some()
       || self.tape.drag.is_some()
+      || self.tape.moving_shot()
     {
       return None;
     }
@@ -403,6 +407,7 @@ impl Review {
       || self.loading
       || self.scrub.is_some()
       || self.tape.drag.is_some()
+      || self.tape.moving_shot()
       || self.snapshot.audition.is_some()
     {
       return;

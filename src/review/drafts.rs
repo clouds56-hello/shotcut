@@ -10,7 +10,11 @@ use std::{
 };
 
 enum Completed {
-  Saved(u64, Edit),
+  Saved {
+    version: u64,
+    edit: Edit,
+    leave: bool,
+  },
   Opened(u64, Edit),
 }
 
@@ -42,6 +46,10 @@ impl Drafts {
     self.pending.is_some()
   }
 
+  pub(super) fn clear_copy(&mut self) {
+    self.feedback.clear();
+  }
+
   fn selected(&self) -> Option<u64> {
     self.versions.get(self.selected).copied()
   }
@@ -57,7 +65,7 @@ impl Drop for Drafts {
 }
 
 impl Review {
-  fn can_save_edit(&self) -> bool {
+  pub(super) fn can_save_edit(&self) -> bool {
     self.preview.is_some()
       && !self.drafts.busy()
       && !self.loading
@@ -93,6 +101,10 @@ impl Review {
   }
 
   pub(super) fn save_edit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    self.save_version(false, window, cx);
+  }
+
+  pub(super) fn save_version(&mut self, leave: bool, window: &mut Window, cx: &mut Context<Self>) {
     if !self.can_save_edit() {
       return;
     }
@@ -104,7 +116,11 @@ impl Review {
       Ok(edit) => {
         self.drafts.pending = Some(thread::spawn(move || {
           store::append(&directory, &edit)
-            .map(|version| Completed::Saved(version, edit))
+            .map(|version| Completed::Saved {
+              version,
+              edit,
+              leave,
+            })
             .map_err(|error| format!("Could not save this edit. {error}"))
         }));
       }
@@ -184,12 +200,23 @@ impl Review {
         self.restore_music(edit.music, cx);
         edit.resume
       }
-      Completed::Saved(version, edit) => {
+      Completed::Saved {
+        version,
+        edit,
+        leave,
+      } => {
         self.drafts.versions.push(version);
         self.drafts.selected = self.drafts.versions.len() - 1;
         // A completed save must not move a viewer that has since left the
         // preview, selected another join or started trying different frames.
         if self.preview.is_none() {
+          return Ok(());
+        }
+        if leave
+          && self.tape.order_exit_pending()
+          && self.capture_edit().as_ref().ok() == Some(&edit)
+        {
+          self.return_to_review(cx);
           return Ok(());
         }
         if matches!(edit.resume, Cursor::Compare { .. })
@@ -199,6 +226,7 @@ impl Review {
         }
         if let Some(preview) = &mut self.preview {
           preview.version = Some(version);
+          self.tape.order_saved();
         }
         if matches!(edit.resume, Cursor::Playhead { .. }) {
           return Ok(());

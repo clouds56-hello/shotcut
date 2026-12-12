@@ -1,0 +1,220 @@
+use super::*;
+use gpui::MouseDownEvent;
+
+pub(in crate::review::tape) const HANDLE_HEIGHT: f32 = 17.;
+pub(in crate::review::tape) const INSERT: u32 = 0xffc660;
+
+impl Review {
+  pub(in crate::review::tape) fn shot_handle(
+    &self,
+    row: usize,
+    width: f32,
+    active: bool,
+    cx: &Context<Self>,
+  ) -> Stateful<Div> {
+    let dragging = self
+      .tape
+      .order
+      .drag
+      .as_ref()
+      .is_some_and(|drag| drag.from == row);
+    let available = self.can_reorder();
+    let id = format!("{:02}", row + 1);
+    let label = if width > 92. {
+      format!(
+        "{id}   {}",
+        self.library.clips[self.visible[row]].source_file
+      )
+    } else {
+      id
+    };
+    let color = if dragging {
+      0x63421d
+    } else if active {
+      0x1d524f
+    } else {
+      0x283e50
+    };
+    div()
+      .id(("shot-handle", row))
+      .absolute()
+      .bottom_0()
+      .left_0()
+      .w_full()
+      .h(px(HANDLE_HEIGHT))
+      .bg(rgb(color))
+      .flex()
+      .items_center()
+      .gap(px(6.))
+      .px_1()
+      .overflow_hidden()
+      .text_size(px(10.))
+      .text_color(rgb(if dragging { INSERT } else { TEXT }))
+      .when(width > 38. && self.visible.len() > 1, |bar| {
+        bar.child(
+          div()
+            .flex()
+            .flex_none()
+            .gap(px(2.))
+            .children((0..2).map(|_| {
+              div()
+                .flex()
+                .flex_col()
+                .gap(px(2.))
+                .children((0..3).map(|_| {
+                  div()
+                    .size(px(2.))
+                    .bg(rgb(if active { ACCENT } else { MUTED }))
+                }))
+            })),
+        )
+      })
+      .child(div().truncate().child(label))
+      .when(available, |bar| {
+        bar
+          .cursor_grab()
+          .hover(|style| style.bg(rgb(0x3e606c)))
+          .tooltip(hint("Drag to reorder or click to select    ⌥← / ⌥→"))
+      })
+      .when(self.tape.moving_shot(), |bar| bar.cursor_grabbing())
+      .when(self.comparison.adjusted(), |bar| {
+        bar
+          .cursor_default()
+          .tooltip(hint("Save or reset the proposed cut before reordering"))
+      })
+      .on_mouse_down(
+        MouseButton::Left,
+        cx.listener(move |view, event: &MouseDownEvent, window, cx| {
+          cx.stop_propagation();
+          view.begin_shot_move(row, event.position.x, window, cx);
+        }),
+      )
+  }
+
+  pub(in crate::review::tape) fn insertion_line(&self, music_height: f32) -> Option<Div> {
+    let edge = self.tape.destination()?.edge;
+    let viewport = self.tape.viewport;
+    if !viewport.contains(edge) {
+      return None;
+    }
+    Some(
+      div()
+        .absolute()
+        .top_0()
+        .bottom(px(music_height))
+        .left(relative(viewport.fraction(edge) as f32))
+        .ml(px(-1.5))
+        .w(px(3.))
+        .bg(rgb(INSERT))
+        .children([true, false].map(|top| {
+          div()
+            .absolute()
+            .when_else(top, |cap| cap.top_0(), |cap| cap.bottom_0())
+            .left(px(-3.))
+            .w(px(9.))
+            .h(px(3.))
+            .bg(rgb(INSERT))
+        })),
+    )
+  }
+
+  pub(in crate::review::tape) fn move_label(&self) -> Option<String> {
+    let drag = self.tape.order.drag.as_ref()?;
+    Some(match self.tape.destination() {
+      Some(target) => format!("Move {:02} → {:02}", drag.from + 1, target.row + 1),
+      None => format!("Move {:02}", drag.from + 1),
+    })
+  }
+
+  pub(in crate::review) fn order_controls(&self, cx: &Context<Self>) -> Option<Div> {
+    let history = &self.tape.order.history;
+    if !history.can_undo() && !history.can_redo() {
+      return None;
+    }
+    let step = |redo| {
+      let (id, symbol, tip, enabled) = if redo {
+        (
+          "redo-order",
+          "↷",
+          "Redo shot move    ⇧⌘Z",
+          history.can_redo(),
+        )
+      } else {
+        (
+          "undo-order",
+          "↶",
+          "Undo shot move    ⌘Z",
+          history.can_undo(),
+        )
+      };
+      button(id, symbol, false)
+        .w(px(23.))
+        .h(px(21.))
+        .px_0()
+        .text_size(px(16.))
+        .tooltip(hint(tip))
+        .when_else(
+          enabled && self.can_reorder(),
+          |item| {
+            item.on_click(cx.listener(move |view, _, _, cx| {
+              if redo {
+                view.redo_order(cx);
+              } else {
+                view.undo_order(cx);
+              }
+            }))
+          },
+          |item| item.opacity(0.4).cursor_default(),
+        )
+    };
+    Some(div().flex().gap_1().child(step(false)).child(step(true)))
+  }
+
+  pub(in crate::review) fn order_notice(&self, cx: &Context<Self>) -> Option<Div> {
+    if !self.tape.order.confirm_exit {
+      return None;
+    }
+    Some(
+      div()
+        .flex()
+        .flex_none()
+        .items_center()
+        .px_3()
+        .gap_2()
+        .h(px(34.))
+        .bg(rgb(0x413324))
+        .text_color(rgb(0xffdba1))
+        .child(
+          div()
+            .flex_1()
+            .truncate()
+            .child("Shot order changed. Save a version before leaving?"),
+        )
+        .child(
+          button("cancel-exit", "Keep editing", false)
+            .h(px(23.))
+            .on_click(cx.listener(|view, _, _, cx| {
+              view.tape.order.confirm_exit = false;
+              cx.notify();
+            })),
+        )
+        .child(
+          button("discard-order", "Discard & return", false)
+            .h(px(23.))
+            .on_click(cx.listener(|view, _, _, cx| view.return_to_review(cx))),
+        )
+        .child(
+          button("save-order", "Save & return", true)
+            .h(px(23.))
+            .when_else(
+              self.can_save_edit(),
+              |item| {
+                item
+                  .on_click(cx.listener(|view, _, window, cx| view.save_version(true, window, cx)))
+              },
+              |item| item.opacity(0.45).cursor_default(),
+            ),
+        ),
+    )
+  }
+}

@@ -55,6 +55,21 @@ impl Review {
     if searching || key.modifiers.platform || key.modifiers.control {
       return;
     }
+    if self.tape.moving_shot() {
+      cx.stop_propagation();
+      return;
+    }
+    if self.preview.is_some()
+      && key.modifiers.alt
+      && !key.modifiers.shift
+      && matches!(key.key.as_str(), "left" | "right")
+    {
+      if !event.is_held {
+        self.nudge_shot(key.key == "right", cx);
+      }
+      cx.stop_propagation();
+      return;
+    }
     if key.key == "p" && key.modifiers.shift && !key.modifiers.alt {
       if !event.is_held {
         if self.preview.is_some() {

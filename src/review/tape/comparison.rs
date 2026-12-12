@@ -146,6 +146,11 @@ pub(in crate::review) struct Comparison {
 }
 
 impl Comparison {
+  pub(super) fn selected_row(&self) -> Option<usize> {
+    let pair = self.pair.as_ref()?;
+    Some(pair.row(pair.selected))
+  }
+
   pub(in crate::review) fn proposed(&self) -> Option<(usize, [Range<u64>; 2])> {
     let pair = self.pair.as_ref()?;
     if pair.trial.is_some() || self.busy.contains(&true) {

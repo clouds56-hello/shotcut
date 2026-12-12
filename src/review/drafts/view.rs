@@ -2,12 +2,16 @@ use super::*;
 
 impl Review {
   pub(in crate::review) fn edit_title(&self) -> String {
-    match &self.preview {
+    let mut title = match &self.preview {
       None => "Source Tape".into(),
       Some(saved) => saved
         .version
         .map_or_else(|| "Picks".into(), |v| format!("Edit v{v}")),
+    };
+    if self.tape.order_changed() {
+      title.push_str(" *");
     }
+    title
   }
 
   pub(in crate::review) fn edit_controls(&self, cx: &Context<Self>) -> Div {
@@ -19,6 +23,7 @@ impl Review {
       .flex()
       .gap_1()
       .items_center()
+      .children(self.order_controls(cx))
       .child(
         button("play-edit", "Play all", false)
           .h(px(21.))

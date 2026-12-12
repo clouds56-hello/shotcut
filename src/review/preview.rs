@@ -89,11 +89,19 @@ impl Review {
       .preview
       .as_ref()
       .is_some_and(|saved| saved.version.is_none())
+      && !self.tape.order_changed()
+      && !self.tape.moving_shot()
       && boundary.is_some()
       && finished(boundary, self.current_row(), self.visible.len())
   }
 
   pub(super) fn end_pick_preview(&mut self, cx: &mut Context<Self>) {
+    if !self.intercept_preview_exit(cx) {
+      self.return_to_review(cx);
+    }
+  }
+
+  pub(super) fn return_to_review(&mut self, cx: &mut Context<Self>) {
     let Some(saved) = self.preview.take() else {
       return;
     };
