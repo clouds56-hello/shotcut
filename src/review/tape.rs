@@ -130,6 +130,14 @@ impl SourceTape {
     self.landing.as_ref().map(|target| target.source_ms)
   }
 
+  pub(super) fn restore_paused(&mut self, source_ms: u64) {
+    self.landing = Some(Landing {
+      source_ms,
+      rate: 0.,
+      last_frame: false,
+    });
+  }
+
   pub(super) fn take_landing(&mut self) -> Option<Landing> {
     self.landing.take()
   }
@@ -143,7 +151,7 @@ impl SourceTape {
 }
 
 impl Review {
-  fn review_position(&self, clip: &Clip) -> u64 {
+  pub(super) fn review_position(&self, clip: &Clip) -> u64 {
     if self.snapshot.ready || self.tape.requested_time().is_some() {
       self.source_position(clip)
     } else {

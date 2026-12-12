@@ -37,6 +37,7 @@ The source viewer displays the original file timestamp. The ruler below it measu
 | 1 / 2 / 3 | Flag the selected clip as Pick, Maybe, or Reject |
 | 0 | Clear the selected clip's flag |
 | Shift + 0 / 1 / 2 / 3 | Apply the same action and advance one result |
+| Command-Z / Command-Shift-Z | Undo or redo a review flag |
 | + / − | Zoom the tape in or out around the playhead |
 | Z / Shift-Z | Frame the current clip or fit the entire tape |
 | J / K / L | Play backward, pause, or play forward. Repeat J or L for 2× and 4× |
@@ -65,6 +66,8 @@ Choose **Loop** to repeat the marked action. Space pauses the loop and returns t
 Choose **Pick**, **Maybe**, or **Reject** above the viewer. Click the active flag again to clear it. Flags record editorial preferences independently of image quality. Rejecting a clip keeps the media and its original JSON intact. Keyboard shortcuts always apply to the selected clip, even while skimming a different thumbnail.
 
 Choose **New** in the Flags row to review unflagged clips. Assigning a flag moves to the next matching result, or the previous one at the end. Choose **Pick** and turn on **Source Tape** to watch the picks in order. These filters combine with search, usage, and quality. Choose **Any** to see all flag states.
+
+Use **Undo** or **Redo** to revisit a decision. The current filters stay in effect. If the affected clip comes back into view, the player returns to it with its previous source time, selected marker, and In and Out points. Editing a flag on the current clip leaves playback alone. Flag history lasts until the clip folder is refreshed, changed, or closed. The flag itself survives a restart.
 
 Each flagged clip has a separate JSON record in `.clip-review/decisions/` under the open clip folder, even without `--resume`. The filename is the SHA-256 digest of the UTF-8 segment ID followed by `.json`. The record includes the ID, source collection, filename, source interval, schema version, and lowercase `decision`. Clearing the flag removes that record. The app checks the clip identity and previous decision before replacing a record. Use **Refresh** to read external changes. An unreadable or mismatched record stays on disk and its clip remains visible under **Any**.
 

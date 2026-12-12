@@ -3,7 +3,15 @@ mod store;
 use super::*;
 use crate::decisions::Decision;
 use store::Change;
-pub(super) use store::Store;
+
+// Volatile editing context belongs to the undo entry, never the sidecar.
+#[derive(Clone, Copy, Default)]
+struct Position {
+  source_ms: u64,
+  marker: Option<usize>,
+  marks: marks::Marks,
+}
+pub(super) use store::{Step, Store};
 
 impl Decision {
   const ALL: [Self; 3] = [Self::Pick, Self::Maybe, Self::Reject];
@@ -86,6 +94,56 @@ pub(super) fn nearest(visible: &[usize], index: usize) -> Option<usize> {
 }
 
 impl Review {
+  pub(super) fn history_controls(&self, cx: &mut Context<Self>) -> Div {
+    let actions = [
+      (Step::Undo, "undo-flag", "Undo", "Undo flag    ⌘Z"),
+      (Step::Redo, "redo-flag", "Redo", "Redo flag    ⇧⌘Z"),
+    ];
+    div()
+      .flex()
+      .gap_1()
+      .flex_none()
+      .children(actions.into_iter().map(|(step, id, label, tip)| {
+        let enabled = !self.loading && self.flags.next(step).is_some();
+        button(id, label, false)
+          .tooltip(move |_, cx| cx.new(|_| transport::Tip(tip)).into())
+          .when_else(
+            enabled,
+            |item| {
+              item.on_click(
+                cx.listener(move |view, _, window, cx| view.revisit_flag(step, window, cx)),
+              )
+            },
+            |item| item.opacity(0.45).cursor_default(),
+          )
+      }))
+  }
+
+  pub(super) fn revisit_flag(&mut self, step: Step, window: &mut Window, cx: &mut Context<Self>) {
+    if self.loading || self.scrub.is_some() || self.tape.dragging() {
+      return;
+    }
+    let Some((change, position)) = self.flags.revisit(&self.library.clips, step) else {
+      cx.notify();
+      return;
+    };
+    self.clear_skim(cx);
+    self.focus_player(window, cx);
+    // Restore the affected row when the current filters permit it, even when
+    // the previous flag left the pool empty.
+    let previous = self.selected;
+    self.filter_near(cx, false, Some(change.index));
+    if self.selected == Some(change.index) && self.selected != previous {
+      self.marks = position.marks;
+      if let Some(point) = position.marker {
+        self.set_point(Some(point), window, cx);
+      }
+      if matches!(self.media, MediaState::Loading) {
+        self.tape.restore_paused(position.source_ms);
+      }
+    }
+  }
+
   pub(super) fn flag_filter_bar(&self, cx: &mut Context<Self>) -> Div {
     div()
       .flex()
@@ -184,7 +242,13 @@ impl Review {
         before,
         after,
       };
-      if !self.flags.apply(&self.library.clips[index], change) {
+      let clip = &self.library.clips[index];
+      let position = Position {
+        source_ms: self.review_position(clip),
+        marker: self.point_index,
+        marks: self.marks,
+      };
+      if !self.flags.apply(clip, change, position) {
         cx.notify();
         return;
       }

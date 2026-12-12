@@ -1,7 +1,7 @@
 use super::*;
 use std::ops::Range;
 
-#[derive(Default)]
+#[derive(Clone, Copy, Default)]
 pub(super) struct Marks {
   pub(super) start: Option<u64>,
   pub(super) end: Option<u64>,

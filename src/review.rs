@@ -34,7 +34,14 @@ const PLAYHEAD: u32 = 0xff725e;
 
 actions!(
   clip_review,
-  [FocusSearch, ReloadClips, TogglePlayback, LoopRange]
+  [
+    FocusSearch,
+    ReloadClips,
+    TogglePlayback,
+    LoopRange,
+    UndoFlag,
+    RedoFlag
+  ]
 );
 
 pub fn install_key_bindings(cx: &mut App) {
@@ -43,6 +50,8 @@ pub fn install_key_bindings(cx: &mut App) {
     KeyBinding::new("cmd-r", ReloadClips, Some("ClipReview")),
     KeyBinding::new("space", TogglePlayback, Some("ClipReview && !ClipSearch")),
     KeyBinding::new("cmd-l", LoopRange, Some("ClipReview && !ClipSearch")),
+    KeyBinding::new("cmd-z", UndoFlag, Some("ClipReview && !ClipSearch")),
+    KeyBinding::new("cmd-shift-z", RedoFlag, Some("ClipReview && !ClipSearch")),
   ]);
 }
 
@@ -141,6 +150,8 @@ impl Review {
       surface.reserve_action::<ReloadClips>();
       surface.reserve_action::<TogglePlayback>();
       surface.reserve_action::<LoopRange>();
+      surface.reserve_action::<UndoFlag>();
+      surface.reserve_action::<RedoFlag>();
     });
     let poll_player = cx.spawn(async move |view, cx| {
       let mut interval_ms = 16;
@@ -307,7 +318,7 @@ impl Review {
     self.clear_skim(cx);
     let query = self.search.read(cx).query().trim().to_lowercase();
     let terms: Vec<_> = query.split_whitespace().collect();
-    self.visible = self
+    let visible: Vec<_> = self
       .library
       .clips
       .iter()
@@ -324,11 +335,14 @@ impl Review {
         .then_some(index)
       })
       .collect();
-    self.tape.rebuild(&self.library.clips, &self.visible);
+    if near.is_none() || visible != self.visible {
+      self.visible = visible;
+      self.tape.rebuild(&self.library.clips, &self.visible);
+    }
     let previous = self.selected;
-    self.selected = self
-      .selected
-      .filter(|value| self.visible.contains(value))
+    self.selected = near
+      .filter(|value| self.visible.binary_search(value).is_ok())
+      .or_else(|| previous.filter(|value| self.visible.binary_search(value).is_ok()))
       .or_else(|| near.and_then(|anchor| flags::nearest(&self.visible, anchor)))
       .or_else(|| self.visible.first().copied());
     if self.selected != previous {

@@ -92,6 +92,8 @@ impl Review {
       .child(
         button("refresh", "Refresh", false).on_click(cx.listener(|view, _, _, cx| view.reload(cx))),
       )
+      .child(div().mx_1().w(px(1.)).h(px(18.)).bg(rgb(BORDER)))
+      .child(self.history_controls(cx))
       .child(div().flex_1())
       .child(
         button("tape", "Source Tape", self.tape.enabled)
@@ -283,6 +285,12 @@ impl Render for Review {
       .capture_key_down(cx.listener(|view, _, _, cx| view.clear_skim(cx)))
       .on_action(cx.listener(|view, _: &FocusSearch, window, cx| view.focus_search(window, cx)))
       .on_action(cx.listener(|view, _: &ReloadClips, _, cx| view.reload(cx)))
+      .on_action(cx.listener(|view, _: &UndoFlag, window, cx| {
+        view.revisit_flag(flags::Step::Undo, window, cx)
+      }))
+      .on_action(cx.listener(|view, _: &RedoFlag, window, cx| {
+        view.revisit_flag(flags::Step::Redo, window, cx)
+      }))
       .on_action(
         cx.listener(|view, _: &TogglePlayback, window, cx| view.toggle_playback(window, cx)),
       )

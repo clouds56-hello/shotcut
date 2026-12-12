@@ -1,3 +1,4 @@
+use super::Position;
 use crate::{
   decisions::{self, Decision},
   library::Clip,
@@ -14,6 +15,12 @@ pub(super) struct Change {
   pub index: usize,
   pub before: Option<Decision>,
   pub after: Option<Decision>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Step {
+  Undo,
+  Redo,
 }
 
 struct Write {
@@ -77,6 +84,8 @@ pub(crate) struct Store {
   directory: PathBuf,
   writer: Option<Writer>,
   pending: usize,
+  undo: Vec<(Change, Position)>,
+  redo: Vec<(Change, Position)>,
 }
 
 impl Store {
@@ -112,7 +121,41 @@ impl Store {
     self.pending > 0
   }
 
-  pub(super) fn apply(&mut self, clip: &Clip, change: Change) -> bool {
+  pub(super) fn apply(&mut self, clip: &Clip, change: Change, position: Position) -> bool {
+    if !self.write(clip, change) {
+      return false;
+    }
+    self.undo.push((change, position));
+    self.redo.clear();
+    true
+  }
+
+  pub(super) fn next(&self, step: Step) -> Option<Change> {
+    match step {
+      Step::Undo => self.undo.last().map(|(change, _)| Change {
+        index: change.index,
+        before: change.after,
+        after: change.before,
+      }),
+      Step::Redo => self.redo.last().map(|(change, _)| *change),
+    }
+  }
+
+  pub(super) fn revisit(&mut self, clips: &[Clip], step: Step) -> Option<(Change, Position)> {
+    let change = self.next(step)?;
+    if !self.write(clips.get(change.index)?, change) {
+      return None;
+    }
+    let (from, to) = match step {
+      Step::Undo => (&mut self.undo, &mut self.redo),
+      Step::Redo => (&mut self.redo, &mut self.undo),
+    };
+    let entry = from.pop()?;
+    to.push(entry);
+    Some((change, entry.1))
+  }
+
+  fn write(&mut self, clip: &Clip, change: Change) -> bool {
     if self.blocked(change.index) || self.get(change.index) != change.before {
       return false;
     }
@@ -156,6 +199,8 @@ impl Store {
       if let Err(error) = result {
         self.errors.entry(index).or_insert(error);
         self.values[index] = None;
+        self.undo.retain(|(change, _)| change.index != index);
+        self.redo.retain(|(change, _)| change.index != index);
         failed.push(index);
       }
     }
@@ -196,7 +241,7 @@ mod tests {
         before: store.get(index),
         after,
       };
-      assert!(store.apply(&clips[index], change));
+      assert!(store.apply(&clips[index], change, Position::default()));
     }
     drop(store);
     let saved = Store::load(directory.path(), &clips);
@@ -216,14 +261,51 @@ mod tests {
         before: store.get(index),
         after,
       };
-      assert!(store.apply(&clips[index], change));
+      assert!(store.apply(&clips[index], change, Position::default()));
     }
     store.finish();
     assert!(store.blocked(0));
+    assert_eq!(store.undo.len(), 1);
+    assert_eq!(store.next(Step::Undo).unwrap().index, 1);
     assert_eq!(store.get(0), None);
     assert_eq!(store.get(1), Some(Maybe));
     assert!(!store.saving());
     let saved = Store::load(directory.path(), &clips);
     assert_eq!(saved.values, [Some(Pick), Some(Maybe)]);
+  }
+
+  #[test]
+  fn undo_redo_and_branching_write_the_final_flag_for_each_clip() {
+    let directory = tempdir().unwrap();
+    let clips = [sample("first"), sample("second")];
+    let mut store = Store::load(directory.path(), &clips);
+    for (index, after) in [(0, Some(Pick)), (1, Some(Reject)), (0, None)] {
+      let change = Change {
+        index,
+        before: store.get(index),
+        after,
+      };
+      assert!(store.apply(&clips[index], change, Position::default()));
+    }
+    assert_eq!(store.revisit(&clips, Step::Undo).unwrap().0.index, 0);
+    assert_eq!(store.revisit(&clips, Step::Undo).unwrap().0.index, 1);
+    assert_eq!(store.values, [Some(Pick), None]);
+    assert_eq!(store.revisit(&clips, Step::Redo).unwrap().0.index, 1);
+    assert_eq!(store.values, [Some(Pick), Some(Reject)]);
+    assert!(store.apply(
+      &clips[1],
+      Change {
+        index: 1,
+        before: Some(Reject),
+        after: Some(Maybe)
+      },
+      Position::default()
+    ));
+    assert!(store.next(Step::Redo).is_none());
+    store.finish();
+    let reloaded = Store::load(directory.path(), &clips);
+    assert_eq!(reloaded.values, [Some(Pick), Some(Maybe)]);
+    assert!(reloaded.errors.is_empty());
+    assert!(reloaded.next(Step::Undo).is_none());
   }
 }
