@@ -47,8 +47,11 @@ objc2-core-media = { version = "0.3.2", default-features = false, features = ["C
 objc2-foundation = { version = "0.3.2", default-features = false, features = [
   "NSArray",
   "NSDictionary",
+  "NSNotification",
+  "NSOperation",
   "NSString",
   "NSURL",
   "NSValue",
   "alloc",
+  "block2",
 ] }

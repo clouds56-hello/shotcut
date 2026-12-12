@@ -44,7 +44,15 @@ impl Review {
     self
       .scrub
       .as_ref()
-      .map_or(self.snapshot.source_ms, |scrub| scrub.source_ms)
+      .map_or_else(
+        || {
+          self
+            .tape
+            .requested_time()
+            .unwrap_or(self.snapshot.source_ms)
+        },
+        |scrub| scrub.source_ms,
+      )
       .clamp(span.start, span.end)
   }
 

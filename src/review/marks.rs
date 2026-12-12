@@ -81,6 +81,7 @@ impl Review {
     if !self.snapshot.ready || self.scrub.is_some() {
       return;
     }
+    self.tape.cancel();
     let Ok(player) = &mut self.player else { return };
     player.cancel_preview();
     if let Some(frame) = player.frame_bounds() {
@@ -94,6 +95,7 @@ impl Review {
   }
 
   pub(super) fn clear_marks(&mut self, cx: &mut Context<Self>) {
+    self.tape.cancel();
     self.marks = Marks::default();
     self.status = None;
     if let Ok(player) = &mut self.player {
@@ -114,6 +116,7 @@ impl Review {
       && let Some(range) = self.selection()
       && let Ok(player) = &mut self.player
     {
+      self.tape.cancel();
       if mode == Audition::Loop && self.snapshot.audition == Some(Audition::Loop) {
         player.pause();
       } else {

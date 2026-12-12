@@ -55,6 +55,9 @@ impl Review {
         "k" => self.transport(Transport::Stop, window, cx),
         "l" if !event.is_held => self.transport(Transport::Forward, window, cx),
         "f" if !event.is_held => self.toggle_cinema(window, cx),
+        "t" if !event.is_held => self.toggle_tape(window, cx),
+        "home" if self.tape.enabled => self.tape_edge(false, cx),
+        "end" if self.tape.enabled => self.tape_edge(true, cx),
         "home" => self.set_point(None, window, cx),
         "i" if !event.is_held => self.mark(Mark::In, window, cx),
         "o" if !event.is_held => self.mark(Mark::Out, window, cx),
@@ -78,24 +81,44 @@ impl Review {
       Transport::Toggle => return self.toggle_playback(window, cx),
       _ => {}
     }
+    if matches!(command, Transport::Stop) && self.stop_handoff(cx) {
+      return;
+    }
     if !self.snapshot.ready || self.scrub.is_some() {
       return;
     }
-    let Ok(player) = &mut self.player else { return };
+    let rate = self.transport_rate();
+    self.tape.cancel();
     self.point_index = None;
     self.status = None;
     match command {
-      Transport::StepBack => player.step_frame(-1),
-      Transport::StepForward => player.step_frame(1),
-      Transport::Stop => player.pause(),
+      Transport::StepBack | Transport::StepForward => {
+        let back = matches!(command, Transport::StepBack);
+        if self.tape.enabled && self.step_across_cut(back, cx) {
+          return;
+        }
+        if let Ok(player) = &mut self.player {
+          player.step_frame(if back { -1 } else { 1 });
+        }
+      }
+      Transport::Stop => {
+        if let Ok(player) = &mut self.player {
+          player.pause();
+        }
+      }
       Transport::Reverse | Transport::Forward => {
         let direction = if matches!(command, Transport::Reverse) {
           -1.
         } else {
           1.
         };
-        let rate = (self.snapshot.rate * direction * 2.).clamp(1., 4.);
-        player.shuttle(direction * rate);
+        let rate = direction * (rate * direction * 2.).clamp(1., 4.);
+        if self.start_at_cut(rate, cx) {
+          return;
+        }
+        if let Ok(player) = &mut self.player {
+          player.shuttle(rate);
+        }
       }
       _ => unreachable!(),
     }
@@ -140,24 +163,22 @@ impl Review {
           stage.child(player_message(message.to_owned()))
         }
       });
-    let current = self
-      .visible
-      .iter()
-      .position(|index| Some(*index) == self.selected)
-      .unwrap_or(0);
+    let current = self.current_row().unwrap_or(0);
+    let rate = self.transport_rate();
+    let playing = rate != 0.;
     let controls = [
       (Transport::PreviousClip, "Previous clip    ↑", current > 0),
       (Transport::StepBack, "Previous frame    ←", ready),
       (
         Transport::Toggle,
-        if self.snapshot.playing {
+        if playing {
           "Pause    Space"
         } else if source_ms == self.snapshot.end_ms {
           "Replay    Space"
         } else {
           "Play    Space"
         },
-        ready,
+        ready || playing,
       ),
       (Transport::StepForward, "Next frame    →", ready),
       (
@@ -185,7 +206,7 @@ impl Review {
         .justify_center()
         .items_center()
         .rounded(px(3.))
-        .child(symbol(command, self.snapshot.playing, color))
+        .child(symbol(command, playing, color))
         .tooltip(move |_, cx| cx.new(|_| Tip(label)).into())
         .when(enabled, |button| {
           button
@@ -194,7 +215,6 @@ impl Review {
             .on_click(cx.listener(move |view, _, window, cx| view.transport(command, window, cx)))
         })
     });
-    let rate = self.snapshot.rate;
     div()
       .flex_1()
       .min_w(px(0.))
@@ -225,7 +245,7 @@ impl Review {
           .items_center()
           .px_3()
           .child(div().flex_1().text_color(rgb(MUTED)).when_else(
-            self.snapshot.playing && rate != 1.,
+            playing && rate != 1.,
             |label| label.child(format!("{rate}×")),
             |label| label.child(format!("{} / {}", current + 1, self.visible.len())),
           ))
@@ -247,7 +267,7 @@ impl Review {
   }
 }
 
-struct Tip(&'static str);
+pub(super) struct Tip(pub(super) &'static str);
 impl Render for Tip {
   fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
     div()

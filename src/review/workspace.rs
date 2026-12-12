@@ -43,6 +43,9 @@ impl Panels {
 
 impl Review {
   pub(super) fn toggle_cinema(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    if self.scrub.is_some() || self.tape.dragging() {
+      return;
+    }
     self.panels.cinema = !self.panels.cinema;
     self.focus_player(window, cx);
     cx.notify();
@@ -91,6 +94,14 @@ impl Review {
         button("refresh", "Refresh", false).on_click(cx.listener(|view, _, _, cx| view.reload(cx))),
       )
       .child(div().flex_1())
+      .child(
+        button("tape", "Source Tape", self.tape.enabled)
+          .tooltip(|_, cx| {
+            cx.new(|_| transport::Tip("Play filtered clips in sequence    T"))
+              .into()
+          })
+          .on_click(cx.listener(|view, _, window, cx| view.toggle_tape(window, cx))),
+      )
       .child(
         button("cinema", "Cinema", self.panels.cinema)
           .on_click(cx.listener(|view, _, window, cx| view.toggle_cinema(window, cx))),
@@ -410,7 +421,11 @@ impl Render for Review {
                       .when(inspector, |this| this.child(self.inspector(clip, cx))),
                   )
                   .when(!self.panels.cinema, |this| {
-                    this.child(self.timeline(clip, width, viewport.height, window, cx))
+                    this
+                      .when(self.tape.enabled, |stack| {
+                        stack.child(self.tape_overview(clip, width, viewport.height, window, cx))
+                      })
+                      .child(self.timeline(clip, width, viewport.height, window, cx))
                   }),
                 None => main.child(
                   div()

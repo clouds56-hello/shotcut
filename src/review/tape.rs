@@ -1,0 +1,378 @@
+mod map;
+mod overview;
+
+use super::*;
+use crate::player::WarmClip;
+use map::TapeMap;
+
+#[derive(Default)]
+pub(super) struct SourceTape {
+  pub(super) enabled: bool,
+  map: TapeMap,
+  drag: Option<Drag>,
+  hover_ms: Option<u64>,
+  neighbor: Option<Neighbor>,
+  waiting_rate: Option<f32>,
+  landing: Option<Landing>,
+}
+
+struct Drag {
+  time_ms: u64,
+  resume_rate: f32,
+  last_seek: Option<std::time::Instant>,
+}
+
+struct Neighbor {
+  index: usize,
+  reverse: bool,
+  state: Preparation,
+}
+
+enum Preparation {
+  Opening,
+  Loaded(WarmClip, f32),
+  Failed(String),
+}
+
+impl Preparation {
+  fn ready(&mut self) -> bool {
+    match self {
+      Self::Opening => false,
+      Self::Failed(_) => true,
+      Self::Loaded(warm, _) => match warm.prepare() {
+        Ok(ready) => ready,
+        Err(error) => {
+          *self = Self::Failed(error);
+          true
+        }
+      },
+    }
+  }
+}
+
+pub(super) struct Landing {
+  pub(super) source_ms: u64,
+  rate: f32,
+  last_frame: bool,
+}
+
+impl Landing {
+  pub(super) fn apply(self, player: &mut Player) {
+    if self.last_frame {
+      player.step_frame(-1);
+    } else if self.rate != 0. {
+      player.shuttle(self.rate);
+    }
+  }
+}
+
+impl SourceTape {
+  pub(super) fn rebuild(&mut self, clips: &[Clip], visible: &[usize]) {
+    self.map = TapeMap::new(clips, visible);
+    self.cancel();
+    self.neighbor = None;
+  }
+
+  pub(super) fn reset_clip(&mut self) {
+    self.cancel();
+    self.neighbor = None;
+    self.landing = None;
+  }
+
+  // An explicit transport action wins over an in-progress handoff.
+  pub(super) fn cancel(&mut self) {
+    self.waiting_rate = None;
+    self.drag = None;
+    self.hover_ms = None;
+    if let Some(landing) = &mut self.landing {
+      landing.rate = 0.;
+    }
+  }
+
+  pub(super) fn active_rate(&self) -> Option<f32> {
+    self.waiting_rate.or_else(|| {
+      self
+        .landing
+        .as_ref()
+        .map(|target| target.rate)
+        .filter(|rate| *rate != 0.)
+    })
+  }
+
+  pub(super) fn dragging(&self) -> bool {
+    self.drag.is_some()
+  }
+
+  pub(super) fn requested_time(&self) -> Option<u64> {
+    self.landing.as_ref().map(|target| target.source_ms)
+  }
+
+  pub(super) fn take_landing(&mut self) -> Option<Landing> {
+    self.landing.take()
+  }
+
+  pub(super) fn at_edge(&self, snapshot: &Snapshot, rate: f32) -> bool {
+    self.enabled
+      && snapshot.ready
+      && ((rate > 0. && snapshot.source_ms == snapshot.end_ms)
+        || (rate < 0. && snapshot.source_ms == snapshot.start_ms))
+  }
+}
+
+impl Review {
+  pub(super) fn toggle_tape(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    self.tape.enabled = !self.tape.enabled;
+    self.tape.cancel();
+    self.tape.neighbor = None;
+    self.status = None;
+    self.focus_player(window, cx);
+    cx.notify();
+  }
+
+  pub(super) fn current_row(&self) -> Option<usize> {
+    self.visible.binary_search(&self.selected?).ok()
+  }
+
+  pub(super) fn transport_rate(&self) -> f32 {
+    self.tape.active_rate().unwrap_or(self.snapshot.rate)
+  }
+
+  pub(super) fn stop_handoff(&mut self, cx: &mut Context<Self>) -> bool {
+    if self.snapshot.playing
+      && !self.snapshot.ready
+      && let Ok(player) = &mut self.player
+    {
+      player.pause();
+      self.refresh_player(cx);
+      return true;
+    }
+    if self.tape.active_rate().is_none() {
+      return false;
+    }
+    self.tape.cancel();
+    cx.notify();
+    true
+  }
+
+  fn tape_neighbor(&self, reverse: bool) -> Option<usize> {
+    let row = self
+      .current_row()?
+      .checked_add_signed(if reverse { -1 } else { 1 })?;
+    self.tape.map.entry(row).map(|item| item.index)
+  }
+
+  // Only the next visible item is decoded offscreen. Filters and directory
+  // changes discard it, and a late result cannot start a different clip.
+  fn prepare_neighbor(&mut self, index: usize, reverse: bool, cx: &mut Context<Self>) {
+    if self
+      .tape
+      .neighbor
+      .as_ref()
+      .is_some_and(|n| n.index == index && n.reverse == reverse)
+    {
+      return;
+    }
+    let Some(path) = self.source_dir.clone() else {
+      return;
+    };
+    let clip = self.library.clips[index].clone();
+    let generation = self.media_generation;
+    self.tape.neighbor = Some(Neighbor {
+      index,
+      reverse,
+      state: Preparation::Opening,
+    });
+    let work = cx.background_spawn(async move { media::prepare_media(&path, &clip) });
+    cx.spawn(async move |view, cx| {
+      let result = work.await;
+      let _ = view.update(cx, |view, cx| {
+        let Some(next) = &mut view.tape.neighbor else {
+          return;
+        };
+        if view.media_generation != generation
+          || next.index != index
+          || next.reverse != reverse
+          || !matches!(next.state, Preparation::Opening)
+        {
+          return;
+        }
+        let Ok(player) = &view.player else { return };
+        next.state = result
+          .and_then(|asset| {
+            let aspect_ratio = asset.aspect_ratio;
+            player
+              .warm(asset, reverse)
+              .map(|warm| Preparation::Loaded(warm, aspect_ratio))
+          })
+          .unwrap_or_else(Preparation::Failed);
+        view.refresh_player(cx);
+      });
+    })
+    .detach();
+  }
+
+  pub(super) fn follow_tape(&mut self, boundary: Option<f32>, cx: &mut Context<Self>) {
+    if !self.tape.enabled
+      || !self.snapshot.ready
+      || self.loading
+      || self.scrub.is_some()
+      || self.tape.dragging()
+      || self.snapshot.audition.is_some()
+    {
+      return;
+    }
+    if let Some(rate) = boundary {
+      self.tape.waiting_rate = Some(rate);
+    }
+    let rate = self.transport_rate();
+    let reverse = if rate == 0. {
+      self.tape.neighbor.as_ref().is_some_and(|n| n.reverse)
+    } else {
+      rate < 0.
+    };
+    let Some(index) = self.tape_neighbor(reverse) else {
+      self.tape.neighbor = None;
+      self.tape.waiting_rate = None;
+      return;
+    };
+    self.prepare_neighbor(index, reverse, cx);
+    let Some(next) = &mut self.tape.neighbor else {
+      return;
+    };
+    if !next.state.ready() {
+      return;
+    }
+    let Some(rate) = self.tape.waiting_rate.take() else {
+      return;
+    };
+    let Some(next) = self.tape.neighbor.take() else {
+      return;
+    };
+    self.media_generation += 1;
+    self.selected = Some(index);
+    self.point_index = None;
+    self.marks = marks::Marks::default();
+    self.status = None;
+    if let Some(row) = self.current_row() {
+      self.scroll.scroll_to_item(row, ScrollStrategy::Nearest);
+    }
+    let Ok(player) = &mut self.player else { return };
+    self.media = match next.state {
+      Preparation::Loaded(warm, aspect_ratio) => {
+        player.swap(warm, rate);
+        MediaState::Loaded { aspect_ratio }
+      }
+      Preparation::Failed(error) => {
+        player.unload();
+        MediaState::Failed(error)
+      }
+      Preparation::Opening => unreachable!(),
+    };
+    self.snapshot = player.snapshot();
+    cx.notify();
+  }
+
+  // Restart from the far edge only on explicit play. Natural playback stops
+  // after the final result, and an audition always stops inside its own clip.
+  pub(super) fn start_at_cut(&mut self, rate: f32, cx: &mut Context<Self>) -> bool {
+    if !self.tape.at_edge(&self.snapshot, rate) || self.visible.len() < 2 {
+      return false;
+    }
+    if self.tape_neighbor(rate < 0.).is_some() {
+      if let Ok(player) = &mut self.player {
+        player.pause();
+        self.snapshot = player.snapshot();
+      }
+      self.follow_tape(Some(rate), cx);
+    } else {
+      self.seek_tape(
+        if rate > 0. {
+          0
+        } else {
+          self.tape.map.duration_ms()
+        },
+        rate,
+        cx,
+      );
+    }
+    cx.notify();
+    true
+  }
+
+  pub(super) fn tape_edge(&mut self, last: bool, cx: &mut Context<Self>) {
+    self.seek_tape(if last { self.tape.map.duration_ms() } else { 0 }, 0., cx);
+  }
+
+  pub(super) fn step_across_cut(&mut self, back: bool, cx: &mut Context<Self>) -> bool {
+    let Some(entry) = self.current_row().and_then(|row| self.tape.map.entry(row)) else {
+      return false;
+    };
+    if back {
+      if self.snapshot.source_ms > self.snapshot.start_ms || entry.start_ms == 0 {
+        return false;
+      }
+      self.move_selection(-1, cx);
+      if matches!(self.media, MediaState::Loading)
+        && let Some(clip) = self.current()
+      {
+        self.tape.landing = Some(Landing {
+          source_ms: clip.end_ms,
+          rate: 0.,
+          last_frame: true,
+        });
+      }
+    } else {
+      if entry.end_ms == self.tape.map.duration_ms()
+        || !self
+          .player
+          .as_ref()
+          .ok()
+          .and_then(Player::frame_bounds)
+          .is_some_and(|frame| frame.end == self.snapshot.end_ms)
+      {
+        return false;
+      }
+      self.seek_tape(entry.end_ms, 0., cx);
+    }
+    true
+  }
+
+  fn seek_tape(&mut self, time_ms: u64, rate: f32, cx: &mut Context<Self>) {
+    let Some((row, source_ms)) = self.tape.map.playback_at(time_ms, rate) else {
+      return;
+    };
+    let Some(&index) = self.visible.get(row) else {
+      return;
+    };
+    let rate =
+      if (rate < 0. && time_ms == 0) || (rate > 0. && time_ms >= self.tape.map.duration_ms()) {
+        0.
+      } else {
+        rate
+      };
+    self.tape.cancel();
+    self.point_index = None;
+    self.scrub = None;
+    self.restore = None;
+    self.status = None;
+    self.scroll.scroll_to_item(row, ScrollStrategy::Nearest);
+    self.select(index, cx);
+    if matches!(self.media, MediaState::Loading) {
+      self.tape.landing = Some(Landing {
+        source_ms,
+        rate,
+        last_frame: false,
+      });
+    } else if matches!(self.media, MediaState::Loaded { .. })
+      && let Ok(player) = &mut self.player
+    {
+      player.pause();
+      player.seek(source_ms);
+      if rate != 0. {
+        player.shuttle(rate);
+      }
+      self.refresh_player(cx);
+    }
+    cx.notify();
+  }
+}

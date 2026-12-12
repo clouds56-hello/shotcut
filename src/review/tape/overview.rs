@@ -1,0 +1,309 @@
+use super::*;
+use gpui::{MouseDownEvent, MouseMoveEvent, MouseUpEvent, ObjectFit, img};
+use std::{cell::Cell, rc::Rc};
+
+impl Review {
+  pub(in crate::review) fn tape_overview(
+    &self,
+    clip: &Clip,
+    width: Pixels,
+    height: Pixels,
+    window: &Window,
+    cx: &mut Context<Self>,
+  ) -> Div {
+    let tape = &self.tape.map;
+    let duration = tape.duration_ms();
+    let row = self.current_row().unwrap_or_default();
+    let position = self
+      .tape
+      .drag
+      .as_ref()
+      .map(|drag| drag.time_ms)
+      .or_else(|| tape.position(row, self.source_position(clip)))
+      .unwrap_or_default();
+    let active = self
+      .tape
+      .drag
+      .as_ref()
+      .and_then(|drag| tape.at(drag.time_ms))
+      .map_or(row, |(target, _)| target);
+    let compact = height < px(650.);
+    let track_width = f32::from(width) - 36.;
+    let track_height = if compact { 21. } else { 37. };
+    let fraction = |time: u64| time as f32 / duration.max(1) as f32;
+    let hover = self.tape.hover_ms.and_then(|ms| tape.at(ms));
+    // Bound the overview's share of the in-memory thumbnail cache. The
+    // remaining slots are reserved for visible pool rows and the filmstrip.
+    let min_thumb = (track_width / 56.).max(14.);
+    let cells = tape.entries().iter().enumerate().filter_map(|(i, entry)| {
+      let selected = active == i;
+      let highlighted = hover.is_some_and(|(row, _)| row == i);
+      let left = (fraction(entry.start_ms) * track_width).round();
+      let right = (fraction(entry.end_ms) * track_width).round();
+      let cell_width = right - left;
+      if cell_width < 1. && !selected {
+        return None;
+      }
+      let source = &self.library.clips[entry.index];
+      let image = ((cell_width >= min_thumb || selected && cell_width >= 10.) && !compact)
+        .then(|| {
+          self
+            .thumbnails
+            .get(self.source_dir.as_deref(), source, window, cx)
+        })
+        .flatten();
+      let band = if selected {
+        0x265954
+      } else if highlighted {
+        0x425c70
+      } else if i % 2 == 0 {
+        0x344656
+      } else {
+        0x2b3b4a
+      };
+      let label = if cell_width >= 156. {
+        source.source_file.clone()
+      } else {
+        format!("{:02}", i + 1)
+      };
+      let thumb_width = if image.is_some() {
+        (cell_width - 1.).clamp(1., 60.)
+      } else {
+        0.
+      };
+      Some(
+        div()
+          .absolute()
+          .left(px(left))
+          .w(px((cell_width - 1.).max(1.)))
+          .h_full()
+          .flex()
+          .items_center()
+          .overflow_hidden()
+          .bg(rgb(band))
+          .border_t_2()
+          .border_color(rgb(if selected {
+            ACCENT
+          } else if highlighted {
+            TEXT
+          } else {
+            0x607b91
+          }))
+          .when_some(image, |cell, frame| {
+            cell.child(
+              img(frame)
+                .flex_none()
+                .w(px(thumb_width))
+                .h(px(track_height - 2.))
+                .aspect_ratio(thumb_width / (track_height - 2.))
+                .object_fit(if thumb_width < 22. {
+                  ObjectFit::Cover
+                } else {
+                  ObjectFit::Contain
+                }),
+            )
+          })
+          .when(cell_width - thumb_width >= 26., |cell| {
+            cell.child(div().px_1().truncate().text_size(px(11.)).child(label))
+          }),
+      )
+    });
+    let geometry = Rc::new(Cell::new(None));
+    let down = geometry.clone();
+    let drag = geometry.clone();
+    let up = geometry.clone();
+    let outside = geometry.clone();
+    let strip = div()
+      .id("source-tape-overview")
+      .relative()
+      .w_full()
+      .h(px(track_height))
+      .bg(rgb(0x07090c))
+      .cursor_pointer()
+      .child(
+        canvas(
+          move |bounds, _, _| geometry.set(Some(bounds)),
+          |_, (), _, _| {},
+        )
+        .absolute()
+        .size_full(),
+      )
+      .children(cells)
+      .when_some(self.tape.hover_ms, |strip, time| {
+        strip.child(
+          div()
+            .absolute()
+            .top_0()
+            .bottom_0()
+            .left(relative(fraction(time)))
+            .w(px(1.))
+            .bg(rgb(TEXT)),
+        )
+      })
+      .child(
+        div()
+          .absolute()
+          .top(px(-3.))
+          .bottom(px(-2.))
+          .left(relative(fraction(position)))
+          .ml(px(-1.))
+          .w(px(2.))
+          .bg(rgb(PLAYHEAD))
+          .child(
+            div()
+              .ml(px(-3.))
+              .w(px(8.))
+              .h(px(5.))
+              .rounded(px(1.))
+              .bg(rgb(PLAYHEAD)),
+          ),
+      )
+      .on_mouse_down(
+        MouseButton::Left,
+        cx.listener(move |view, event: &MouseDownEvent, window, cx| {
+          if let Some(bounds) = down.get() {
+            view.begin_tape_drag(bounds, event.position.x, window, cx);
+          }
+        }),
+      )
+      .on_mouse_move(cx.listener(move |view, event: &MouseMoveEvent, _, cx| {
+        if let Some(bounds) = drag.get() {
+          view.move_tape_drag(bounds, event.position.x, false, cx);
+        }
+      }))
+      .on_hover(cx.listener(|view, over: &bool, _, cx| {
+        if !*over && view.tape.hover_ms.take().is_some() {
+          cx.notify();
+        }
+      }))
+      .on_mouse_up(
+        MouseButton::Left,
+        cx.listener(move |view, event: &MouseUpEvent, _, cx| {
+          if let Some(bounds) = up.get() {
+            view.move_tape_drag(bounds, event.position.x, true, cx);
+          }
+        }),
+      )
+      .on_mouse_up_out(
+        MouseButton::Left,
+        cx.listener(move |view, event: &MouseUpEvent, _, cx| {
+          if let Some(bounds) = outside.get() {
+            view.move_tape_drag(bounds, event.position.x, true, cx);
+          }
+        }),
+      );
+
+    let title = if let Some((row, source_ms)) = hover {
+      let target = &self.library.clips[self.visible[row]];
+      format!(
+        "{:02}    {}    {}    {}",
+        row + 1,
+        target.source_file,
+        format_time(source_ms),
+        target.description
+      )
+    } else {
+      self.library.clips[self.visible[active]].description.clone()
+    };
+    div()
+      .flex_none()
+      .flex()
+      .flex_col()
+      .border_t_1()
+      .border_color(rgb(0x070809))
+      .bg(rgb(0x16191d))
+      .px(px(18.))
+      .pb(px(8.))
+      .child(
+        div()
+          .h(px(28.))
+          .flex()
+          .items_center()
+          .gap_2()
+          .child(
+            div()
+              .font_weight(gpui::FontWeight::SEMIBOLD)
+              .child("Source Tape"),
+          )
+          .child(timecode(format_time(position)).text_color(rgb(ACCENT)))
+          .child(timecode(format!("/ {}", format_time(duration))).text_color(rgb(MUTED)))
+          .child(
+            div()
+              .flex_1()
+              .min_w(px(0.))
+              .truncate()
+              .text_color(rgb(if hover.is_some() { TEXT } else { MUTED }))
+              .child(title),
+          )
+          .child(
+            timecode(format!(
+              "-{}",
+              format_time(duration.saturating_sub(position))
+            ))
+            .text_color(rgb(MUTED)),
+          ),
+      )
+      .child(strip)
+  }
+
+  fn begin_tape_drag(
+    &mut self,
+    bounds: Bounds<Pixels>,
+    x: Pixels,
+    window: &mut Window,
+    cx: &mut Context<Self>,
+  ) {
+    if self.scrub.is_some() || self.tape.dragging() {
+      return;
+    }
+    self.focus_player(window, cx);
+    let resume_rate = if self.snapshot.audition.is_some() {
+      0.
+    } else {
+      self.transport_rate()
+    };
+    self.tape.cancel();
+    if let Ok(player) = &mut self.player {
+      player.pause();
+    }
+    self.tape.drag = Some(Drag {
+      time_ms: 0,
+      resume_rate,
+      last_seek: None,
+    });
+    self.move_tape_drag(bounds, x, false, cx);
+  }
+
+  fn move_tape_drag(
+    &mut self,
+    bounds: Bounds<Pixels>,
+    x: Pixels,
+    finish: bool,
+    cx: &mut Context<Self>,
+  ) {
+    let fraction = ((x - bounds.left()) / bounds.size.width.max(px(1.))).clamp(0., 1.);
+    let position = (f64::from(fraction) * self.tape.map.duration_ms() as f64).round() as u64;
+    let Some(mut drag) = self.tape.drag.take() else {
+      if !finish && self.tape.hover_ms != Some(position) {
+        self.tape.hover_ms = Some(position);
+        cx.notify();
+      }
+      return;
+    };
+    drag.time_ms = position;
+    if finish {
+      self.seek_tape(position, drag.resume_rate, cx);
+    } else {
+      // Coalesce pointer events so a long drag cannot queue a decoder per pixel.
+      if drag
+        .last_seek
+        .is_none_or(|last| last.elapsed() >= Duration::from_millis(60))
+      {
+        self.seek_tape(position, 0., cx);
+        drag.last_seek = Some(std::time::Instant::now());
+      }
+      self.tape.drag = Some(drag);
+      cx.notify();
+    }
+  }
+}

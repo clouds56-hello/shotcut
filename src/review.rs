@@ -1,4 +1,5 @@
 mod marks;
+mod tape;
 mod timeline;
 mod transport;
 mod workspace;
@@ -93,6 +94,7 @@ pub struct Review {
   restore: Option<(String, u64)>,
   point_index: Option<usize>,
   marks: marks::Marks,
+  tape: tape::SourceTape,
   usage: Usage,
   score: Option<u8>,
   search: Entity<SearchInput>,
@@ -141,7 +143,10 @@ impl Review {
           .await;
         let Ok(active) = view.update(cx, |view, cx| {
           view.refresh_player(cx);
-          view.snapshot.playing || view.snapshot.seeking || view.scrub.is_some()
+          view.snapshot.playing
+            || view.snapshot.seeking
+            || view.scrub.is_some()
+            || view.tape.active_rate().is_some()
         }) else {
           break;
         };
@@ -161,6 +166,7 @@ impl Review {
       restore: None,
       point_index: None,
       marks: marks::Marks::default(),
+      tape: tape::SourceTape::default(),
       usage: Usage::All,
       score: None,
       search,
@@ -194,7 +200,7 @@ impl Review {
   }
 
   pub fn resume_position(&self) -> Option<(&str, u64)> {
-    if self.loading || self.scrub.is_some() || !self.snapshot.ready {
+    if self.loading || self.scrub.is_some() || self.tape.dragging() || !self.snapshot.ready {
       return None;
     }
     Some((&self.current()?.segment_id, self.snapshot.source_ms))
@@ -221,6 +227,7 @@ impl Review {
   }
 
   fn reload(&mut self, cx: &mut Context<Self>) {
+    self.tape.reset_clip();
     let path = self.clips_dir.clone();
     self.load_generation += 1;
     let generation = self.load_generation;
@@ -294,6 +301,7 @@ impl Review {
         .then_some(index)
       })
       .collect();
+    self.tape.rebuild(&self.library.clips, &self.visible);
     let previous = self.selected;
     self.selected = self
       .selected
@@ -303,10 +311,7 @@ impl Review {
       self.point_index = None;
       self.load_media(cx);
     }
-    if let Some(position) = self
-      .selected
-      .and_then(|selected| self.visible.iter().position(|index| *index == selected))
-    {
+    if let Some(position) = self.current_row() {
       self
         .scroll
         .scroll_to_item(position, ScrollStrategy::Nearest);
@@ -368,10 +373,7 @@ impl Review {
   }
 
   fn move_selection(&mut self, direction: isize, cx: &mut Context<Self>) {
-    let Some(position) = self
-      .selected
-      .and_then(|selected| self.visible.iter().position(|index| *index == selected))
-    else {
+    let Some(position) = self.current_row() else {
       return;
     };
     let Some(target) = position.checked_add_signed(direction) else {
@@ -384,6 +386,8 @@ impl Review {
   }
 
   fn set_point(&mut self, index: Option<usize>, window: &mut Window, cx: &mut Context<Self>) {
+    self.tape.cancel();
+    self.tape.take_landing();
     self.focus.focus(window, cx);
     self.point_index = index;
     self.status = None;
@@ -406,6 +410,7 @@ impl Review {
   }
 
   fn load_media(&mut self, cx: &mut Context<Self>) {
+    self.tape.reset_clip();
     self.marks = marks::Marks::default();
     self.status = None;
     self.media_generation += 1;
@@ -432,6 +437,7 @@ impl Review {
           return;
         }
         let restore = view.restore.take();
+        let landing = view.tape.take_landing();
         let Some(clip) = view.current() else {
           return;
         };
@@ -445,7 +451,11 @@ impl Review {
         view.media = result
           .and_then(|asset| {
             let aspect_ratio = asset.aspect_ratio;
+            let at_ms = landing.as_ref().map_or(at_ms, |target| target.source_ms);
             player.load(asset, at_ms)?;
+            if let Some(target) = landing {
+              target.apply(player);
+            }
             Ok(MediaState::Loaded { aspect_ratio })
           })
           .unwrap_or_else(MediaState::Failed);
@@ -461,19 +471,25 @@ impl Review {
       && let Ok(player) = &mut self.player
     {
       let snapshot = player.snapshot();
+      let boundary = player.take_boundary_rate();
       if self.snapshot != snapshot {
         self.snapshot = snapshot;
         cx.notify();
       }
+      self.follow_tape(boundary, cx);
     }
   }
 
   fn toggle_playback(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-    if self.snapshot.ready
-      && self.scrub.is_none()
-      && let Ok(player) = &mut self.player
+    if self.stop_handoff(cx) || !self.snapshot.ready || self.scrub.is_some() || self.tape.dragging()
     {
-      self.focus.focus(window, cx);
+      return;
+    }
+    self.focus_player(window, cx);
+    if !self.snapshot.playing && self.start_at_cut(1., cx) {
+      return;
+    }
+    if let Ok(player) = &mut self.player {
       if self.snapshot.playing {
         player.pause();
       } else {
@@ -518,6 +534,7 @@ impl Review {
     let Some(source_ms) = self.scrub_time(bounds, x) else {
       return;
     };
+    self.tape.cancel();
     let Ok(player) = &mut self.player else { return };
     self.focus.focus(window, cx);
     self.scrub = Some(Scrub {

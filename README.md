@@ -23,6 +23,7 @@ The source viewer displays the original file timestamp. The ruler below it measu
 | Key | Action |
 | --- | --- |
 | Space or click the viewer | Play, pause, or replay from the in point |
+| T | Toggle Source Tape for the filtered clips |
 | J / K / L | Play backward, pause, or play forward. Repeat J or L for 2× and 4× |
 | Left / Right | Step one frame backward or forward |
 | Up / Down | Select the previous or next filtered clip |
@@ -32,7 +33,8 @@ The source viewer displays the original file timestamp. The ruler below it measu
 | / | Play the marked range once |
 | Command-L | Start or stop looping the marked range |
 | Option-X | Clear both marks |
-| Home | Return to the clip start |
+| Home | Go to the start of the clip or tape |
+| End | Go to the end of the tape |
 | F | Toggle cinema view |
 | Command-F / Escape | Focus search or return to the viewer |
 | Command-R | Reload the clip folder |
@@ -43,9 +45,17 @@ Markers with an end time have a horizontal line on the ruler. Choose **Mark rang
 
 Choose **Loop** to repeat the marked action. Space pauses the loop and returns to normal clip playback on the next press. Dragging the playhead, changing the marks, or switching clips also ends the loop.
 
+### Review a sequence
+
+Choose **Source Tape** to play the current Media Pool results in order. Search, usage, and quality filters determine which clips are included. The upper strip shows their relative lengths, elapsed time, total duration, and time remaining. Hover to read a source timestamp or drag to another clip. The lower strip still shows the current clip. The source viewer and copied references always use original file times.
+
+Space starts and pauses playback. J and L shuttle across cuts in either direction. Left and Right step across cuts one frame at a time. Playback stops at either end or at an unreadable file. Press Space at the end to replay from the beginning. Marks and range previews stay within a single clip. Switching clips clears the marks.
+
+### Playback details
+
 The player uses macOS AVFoundation and AVKit to read the original video. It supports formats macOS can decode and applies the clip's optional rotation and crop during playback.
 
-Thumbnails are generated locally on demand and cached in memory. Playback stops at the clip boundaries. If the decoder lacks native support for a shuttle speed, the viewer samples frames at that speed. Frame stepping uses the track's sample timestamps when available and otherwise estimates the interval from the frame rate.
+Thumbnails are generated locally on demand and cached in memory. Single-clip playback stops at the clip boundaries. Source Tape prepares the next clip in the current direction while playing. If the decoder lacks native support for a shuttle speed, the viewer samples frames at that speed. Frame stepping uses the track's sample timestamps when available and otherwise estimates the interval from the frame rate.
 
 The reviewer makes the editorial choices and sends precise feedback. The editing agent uses those references to assemble or revise the cut.
 

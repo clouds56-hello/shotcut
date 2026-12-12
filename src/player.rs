@@ -3,12 +3,18 @@ mod frames;
 use crate::media::PreparedMedia;
 use block2::RcBlock;
 use gpui::{App, NativeView, Window, rgb};
-use objc2::{MainThreadMarker, MainThreadOnly, rc::Retained, runtime::Bool};
+use objc2::{
+  MainThreadMarker, MainThreadOnly,
+  rc::Retained,
+  runtime::{Bool, ProtocolObject},
+};
 use objc2_av_foundation::{
-  AVAssetTrack, AVPlayer, AVPlayerActionAtItemEnd, AVPlayerItem, AVPlayerItemStatus, AVPlayerStatus,
+  AVAssetTrack, AVPlayer, AVPlayerActionAtItemEnd, AVPlayerItem,
+  AVPlayerItemDidPlayToEndTimeNotification, AVPlayerItemStatus, AVPlayerStatus,
 };
 use objc2_av_kit::{AVPlayerView, AVPlayerViewControlsStyle};
 use objc2_core_media::{CMTime, CMTimeMapping};
+use objc2_foundation::{NSNotification, NSNotificationCenter, NSObjectProtocol};
 use std::{
   ops::Range,
   ptr::NonNull,
@@ -47,6 +53,19 @@ pub struct Player {
   muted: bool,
 }
 
+/// A paused neighbor whose initial seek runs without disturbing the viewer.
+pub struct WarmClip(Playback);
+
+impl WarmClip {
+  pub fn prepare(&mut self) -> Result<bool, String> {
+    self.0.update_seek(None);
+    if let Some(error) = self.0.error() {
+      return Err(error);
+    }
+    Ok(self.0.seek.is_none())
+  }
+}
+
 impl Player {
   pub fn new(window: &mut Window, cx: &mut App) -> Result<Self, String> {
     let main_thread = MainThreadMarker::new()
@@ -77,53 +96,41 @@ impl Player {
 
   pub fn load(&mut self, asset: PreparedMedia, at_ms: u64) -> Result<(), String> {
     self.unload();
-    if asset.start_ms >= asset.end_ms || asset.end_ms > i64::MAX as u64 {
-      return Err("Invalid clip time range.".into());
-    }
-
-    let main_thread = MainThreadMarker::new()
-      .ok_or_else(|| "The video player must load media on the main thread.".to_string())?;
-    let track = asset
-      .video_track()
-      .ok_or_else(|| "The video track is unavailable.".to_string())?;
-    let item = asset.create_item(main_thread);
-    // SAFETY: AVFoundation objects are configured and accessed on the main thread.
-    let player = unsafe {
-      item.setForwardPlaybackEndTime(media_time(asset.end_ms));
-      item.setReversePlaybackEndTime(media_time(asset.start_ms));
-      let player = AVPlayer::playerWithPlayerItem(Some(&item), main_thread);
-      player.setActionAtItemEnd(AVPlayerActionAtItemEnd::Pause);
-      player.setMuted(self.muted);
-      player
-    };
-    let mut clip = Playback {
-      item,
-      player,
-      track,
-      time_mappings: asset.time_mappings,
-      start_ms: asset.start_ms,
-      end_ms: asset.end_ms,
-      preview: None,
-      seek: None,
-      scan: None,
-      at_end: false,
-      attached: false,
-      seek_failed: false,
-    };
-    clip.request_seek(at_ms, 0.);
-    self.clip = Some(clip);
+    self.clip = Some(Playback::new(asset, at_ms, self.muted)?);
     Ok(())
   }
 
-  pub fn unload(&mut self) {
-    let Some(clip) = self.clip.take() else {
-      return;
+  pub fn warm(&self, asset: PreparedMedia, reverse: bool) -> Result<WarmClip, String> {
+    let at_ms = if reverse {
+      asset.end_ms
+    } else {
+      asset.start_ms
     };
-    // SAFETY: The view and player are still live and accessed on the main thread.
-    unsafe {
-      clip.player.pause();
-      self.surface.setPlayer(None);
-      clip.player.replaceCurrentItemWithPlayerItem(None);
+    Playback::new(asset, at_ms, self.muted).map(WarmClip)
+  }
+
+  /// Switch only after `WarmClip::prepare` has confirmed the initial seek.
+  pub fn swap(&mut self, warm: WarmClip, rate: f32) {
+    let mut next = warm.0;
+    if next.seek.is_some() || next.seek_failed {
+      return;
+    }
+    // Mute may have changed while the neighbor was seeking.
+    unsafe { next.player.setMuted(self.muted) };
+    // Retarget the live surface before dropping the outgoing player. Starting
+    // directly at the prepared edge avoids a second seek when moving backward.
+    next.attach(&self.surface);
+    let clip = self.clip.insert(next);
+    if rate.is_finite() && rate != 0. {
+      clip.start_playback(rate);
+    }
+  }
+
+  pub fn unload(&mut self) {
+    if self.clip.is_some() {
+      // SAFETY: The view is live and accessed on the main thread.
+      unsafe { self.surface.setPlayer(None) };
+      self.clip = None;
     }
   }
 
@@ -171,6 +178,7 @@ impl Player {
     let Some(clip) = &mut self.clip else {
       return;
     };
+    clip.boundary = None;
     clip.clear_preview();
     let position = clip.source_ms();
     clip.scan = None;
@@ -187,6 +195,7 @@ impl Player {
 
   pub fn pause(&mut self) {
     if let Some(clip) = &mut self.clip {
+      clip.boundary = None;
       clip.scan = None;
       if let Some(seek) = &mut clip.seek {
         seek.resume_rate = 0.;
@@ -220,13 +229,26 @@ impl Player {
     }
   }
 
+  /// After polling, consume a natural stop once, preserving the signed shuttle rate.
+  pub fn take_boundary_rate(&mut self) -> Option<f32> {
+    let clip = self.clip.as_mut()?;
+    let boundary = clip.boundary.as_ref()?;
+    if clip.seek.is_some() || clip.rate() != 0. {
+      return None;
+    }
+    let rate = boundary.completed_rate()?;
+    clip.boundary = None;
+    Some(rate)
+  }
+
   pub fn snapshot(&mut self) -> Snapshot {
     let Some(clip) = &mut self.clip else {
       return Snapshot::default();
     };
-    clip.update_seek(&self.surface);
+    clip.update_seek(Some(&self.surface));
     let error = clip.error();
     let rate = if error.is_some() {
+      clip.boundary = None;
       0.
     } else {
       clip.finish_preview();
@@ -261,6 +283,7 @@ struct Playback {
   start_ms: u64,
   end_ms: u64,
   preview: Option<Preview>,
+  boundary: Option<Boundary>,
   seek: Option<PendingSeek>,
   scan: Option<Scan>,
   at_end: bool,
@@ -274,6 +297,57 @@ struct Scan {
   rate: f32,
 }
 
+/// Native notifications belong to exactly one uninterrupted playback pass.
+/// Scanning uses exact seeks instead, so it signals the final seek explicitly.
+enum Boundary {
+  Native {
+    rate: f32,
+    observer: Retained<ProtocolObject<dyn NSObjectProtocol>>,
+    ended: Receiver<()>,
+  },
+  Scanned(f32),
+}
+
+impl Boundary {
+  fn observe(item: &AVPlayerItem, rate: f32) -> Self {
+    let (sender, ended) = mpsc::channel();
+    let block = RcBlock::new(move |_: NonNull<NSNotification>| {
+      let _ = sender.send(());
+    });
+    // SAFETY: The center copies the block. Delivery can occur on any thread,
+    // and the callback only signals its own pass's channel.
+    let observer = unsafe {
+      NSNotificationCenter::defaultCenter().addObserverForName_object_queue_usingBlock(
+        Some(AVPlayerItemDidPlayToEndTimeNotification),
+        Some(item),
+        None,
+        &block,
+      )
+    };
+    Self::Native {
+      rate,
+      observer,
+      ended,
+    }
+  }
+
+  fn completed_rate(&self) -> Option<f32> {
+    match self {
+      Self::Native { rate, ended, .. } => ended.try_recv().ok().map(|()| *rate),
+      Self::Scanned(rate) => Some(*rate),
+    }
+  }
+}
+
+impl Drop for Boundary {
+  fn drop(&mut self) {
+    if let Self::Native { observer, .. } = self {
+      // SAFETY: This is the same token and center used for registration.
+      unsafe { NSNotificationCenter::defaultCenter().removeObserver(observer.as_ref()) };
+    }
+  }
+}
+
 struct PendingSeek {
   source_ms: u64,
   resume_rate: f32,
@@ -285,7 +359,67 @@ struct InFlightSeek {
   completion: Receiver<bool>,
 }
 
+impl Drop for Playback {
+  fn drop(&mut self) {
+    self.boundary = None;
+    // A discarded neighbor may still be seeking. Its completion handler only
+    // owns a sender and cannot affect a replacement player.
+    unsafe {
+      self.player.pause();
+      self.item.cancelPendingSeeks();
+      self.player.replaceCurrentItemWithPlayerItem(None);
+    }
+  }
+}
+
 impl Playback {
+  fn new(asset: PreparedMedia, at_ms: u64, muted: bool) -> Result<Self, String> {
+    if asset.start_ms >= asset.end_ms || asset.end_ms > i64::MAX as u64 {
+      return Err("Invalid clip time range.".into());
+    }
+
+    let main_thread = MainThreadMarker::new()
+      .ok_or_else(|| "The video player must load media on the main thread.".to_string())?;
+    let track = asset
+      .video_track()
+      .ok_or_else(|| "The video track is unavailable.".to_string())?;
+    let item = asset.create_item(main_thread);
+    // SAFETY: AVFoundation objects are configured and accessed on the main thread.
+    let player = unsafe {
+      item.setForwardPlaybackEndTime(media_time(asset.end_ms));
+      item.setReversePlaybackEndTime(media_time(asset.start_ms));
+      let player = AVPlayer::playerWithPlayerItem(Some(&item), main_thread);
+      player.setActionAtItemEnd(AVPlayerActionAtItemEnd::Pause);
+      player.setMuted(muted);
+      player
+    };
+    let mut clip = Self {
+      item,
+      player,
+      track,
+      time_mappings: asset.time_mappings,
+      start_ms: asset.start_ms,
+      end_ms: asset.end_ms,
+      preview: None,
+      boundary: None,
+      seek: None,
+      scan: None,
+      at_end: false,
+      attached: false,
+      seek_failed: false,
+    };
+    clip.request_seek(at_ms, 0.);
+    Ok(clip)
+  }
+
+  fn attach(&mut self, surface: &AVPlayerView) {
+    if !self.attached {
+      // SAFETY: The player and view are live on the AppKit main thread.
+      unsafe { surface.setPlayer(Some(&self.player)) };
+      self.attached = true;
+    }
+  }
+
   fn finish_preview(&mut self) {
     let Some(preview) = &self.preview else { return };
     if self.seek.is_some() || self.rate() != 0. || self.source_ms() < preview.range.end {
@@ -305,6 +439,7 @@ impl Playback {
   }
 
   fn request_seek(&mut self, source_ms: u64, rate: f32) {
+    self.boundary = None;
     self.scan = None;
     let source_ms = source_ms.clamp(self.start_ms, self.end_ms);
     let resume_rate =
@@ -364,7 +499,7 @@ impl Playback {
     }
   }
 
-  fn update_seek(&mut self, surface: &AVPlayerView) {
+  fn update_seek(&mut self, surface: Option<&AVPlayerView>) {
     self.start_seek();
     let Some(seek) = &mut self.seek else {
       return;
@@ -384,17 +519,12 @@ impl Playback {
     }
     if finished {
       self.at_end = seek.source_ms == self.end_ms;
-      // SAFETY: The view and player are live and accessed on the main thread.
-      unsafe {
-        if !self.attached {
-          // Reveal the video only once the initial seek reaches the clip.
-          surface.setPlayer(Some(&self.player));
-          self.attached = true;
+      let rate = seek.resume_rate;
+      if let Some(surface) = surface {
+        self.attach(surface);
+        if rate != 0. {
+          self.start_playback(rate);
         }
-      }
-      if seek.resume_rate != 0. {
-        let rate = seek.resume_rate;
-        self.start_playback(rate);
       }
     }
     self.seek_failed = !finished;
@@ -422,6 +552,10 @@ impl Playback {
       return scan.rate;
     }
     if let Some(seek) = &self.seek {
+      // Keep the transport direction until a scan's final frame is decoded.
+      if let Some(Boundary::Scanned(rate)) = &self.boundary {
+        return *rate;
+      }
       return seek.resume_rate;
     }
     // SAFETY: The player is live and accessed on the main thread.
@@ -441,6 +575,10 @@ impl Playback {
         _ => true,
       };
       if supported {
+        self.boundary = self
+          .preview
+          .is_none()
+          .then(|| Boundary::observe(&self.item, rate));
         self.player.setRate(rate);
       } else {
         self.player.pause();
@@ -469,6 +607,9 @@ impl Playback {
     }
     if (scan.rate > 0. && target < self.end_ms) || (scan.rate < 0. && target > self.start_ms) {
       self.scan = Some(scan);
+    } else if self.preview.is_none() {
+      // A failed or canceled seek discards this signal before it can be taken.
+      self.boundary = Some(Boundary::Scanned(scan.rate));
     }
   }
 
