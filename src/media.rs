@@ -23,6 +23,7 @@ use std::{ffi::CString, fs, os::unix::ffi::OsStrExt, path::Path, ptr::NonNull};
 pub struct PreparedMedia {
   pub start_ms: u64,
   pub end_ms: u64,
+  pub aspect_ratio: f32,
   asset: Retained<AVURLAsset>,
   composition: Option<VideoComposition>,
 }
@@ -222,26 +223,23 @@ fn inspect_asset(source: &CString, clip: &Clip) -> Result<PreparedMedia, String>
       return Err("The clip time range is outside the source video.".into());
     }
 
-    let composition = clip
+    let framing = clip
       .framing
       .as_ref()
-      .filter(|framing| framing.rotation_degrees.is_some() || framing.landscape_crop.is_some())
-      .map(|framing| {
-        let size = track.naturalSize();
-        let preferred = track.preferredTransform();
-        let (transform, render_size) = video_framing(size, preferred, framing)?;
-        Ok::<_, String>(VideoComposition {
-          track_id: track.trackID(),
-          asset_duration,
-          frame_duration,
-          transform,
-          render_size,
-        })
-      })
-      .transpose()?;
+      .filter(|framing| framing.rotation_degrees.is_some() || framing.landscape_crop.is_some());
+    let (transform, render_size) =
+      video_framing(track.naturalSize(), track.preferredTransform(), framing)?;
+    let composition = framing.map(|_| VideoComposition {
+      track_id: track.trackID(),
+      asset_duration,
+      frame_duration,
+      transform,
+      render_size,
+    });
     Ok(PreparedMedia {
       start_ms,
       end_ms,
+      aspect_ratio: (render_size.width / render_size.height) as f32,
       asset,
       composition,
     })
@@ -266,9 +264,12 @@ fn time_in_ms(time: CMTime, rounding: CMTimeRoundingMethod) -> Option<i64> {
 fn video_framing(
   size: CGSize,
   preferred: CGAffineTransform,
-  framing: &Framing,
+  framing: Option<&Framing>,
 ) -> Result<(CGAffineTransform, CGSize), String> {
-  let mut transform = match framing.rotation_degrees.map(|angle| angle.rem_euclid(360)) {
+  let mut transform = match framing
+    .and_then(|f| f.rotation_degrees)
+    .map(|angle| angle.rem_euclid(360))
+  {
     None => preferred,
     Some(angle) => {
       let (a, b) = match angle {
@@ -321,7 +322,7 @@ fn video_framing(
   if render_size.width < 1.0 || render_size.height < 1.0 {
     return Err("The display orientation has invalid dimensions.".into());
   }
-  if let Some(crop) = &framing.landscape_crop {
+  if let Some(crop) = framing.and_then(|f| f.landscape_crop.as_ref()) {
     let x = f64::from(crop.x);
     let y = f64::from(crop.y);
     let width = f64::from(crop.width);

@@ -86,7 +86,12 @@ impl Review {
     let compact = height < px(650.);
     let strip_height = if compact { 38. } else { 60. };
     let track_width = f32::from(width) - 36.;
-    let count = (track_width / (strip_height * 1.78)).round().clamp(4., 24.) as usize;
+    let count = match self.media {
+      MediaState::Loaded { aspect_ratio } => (track_width / (strip_height * aspect_ratio))
+        .round()
+        .clamp(4., 32.) as usize,
+      _ => 0,
+    };
     let frames = (0..count)
       .map(|index| {
         let image = self
@@ -109,7 +114,12 @@ impl Review {
           .overflow_hidden()
           .bg(rgb(RAISED))
           .when_some(image, |cell, frame| {
-            cell.child(img(frame).size_full().object_fit(ObjectFit::Cover))
+            cell.child(
+              img(frame)
+                .size_full()
+                .aspect_ratio(track_width / count as f32 / strip_height)
+                .object_fit(ObjectFit::Contain),
+            )
           })
       })
       .collect::<Vec<_>>();

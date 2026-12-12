@@ -64,7 +64,7 @@ impl Usage {
 enum MediaState {
   Empty,
   Loading,
-  Loaded,
+  Loaded { aspect_ratio: f32 },
   Failed(String),
 }
 
@@ -356,7 +356,7 @@ impl Review {
     self.status = None;
     let source_ms = self.current().map(|clip| self.selected_time(clip));
     if let (Ok(player), Some(source_ms)) = (&mut self.player, source_ms)
-      && matches!(self.media, MediaState::Loaded)
+      && matches!(self.media, MediaState::Loaded { .. })
     {
       self.scrub = None;
       player.pause();
@@ -402,10 +402,13 @@ impl Review {
           return;
         };
         let Ok(player) = &mut view.player else { return };
-        view.media = match result.and_then(|asset| player.load(asset, at_ms)) {
-          Ok(()) => MediaState::Loaded,
-          Err(error) => MediaState::Failed(error),
-        };
+        view.media = result
+          .and_then(|asset| {
+            let aspect_ratio = asset.aspect_ratio;
+            player.load(asset, at_ms)?;
+            Ok(MediaState::Loaded { aspect_ratio })
+          })
+          .unwrap_or_else(MediaState::Failed);
         view.refresh_player(cx);
         cx.notify();
       });
@@ -414,7 +417,7 @@ impl Review {
   }
 
   fn refresh_player(&mut self, cx: &mut Context<Self>) {
-    if matches!(self.media, MediaState::Loaded)
+    if matches!(self.media, MediaState::Loaded { .. })
       && let Ok(player) = &mut self.player
     {
       let snapshot = player.snapshot();

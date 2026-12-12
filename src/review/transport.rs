@@ -129,7 +129,7 @@ impl Review {
             .map(String::as_str)
             .unwrap_or_else(|| match &self.media {
               MediaState::Empty => "Choose the folder containing the original videos.",
-              MediaState::Loading | MediaState::Loaded => "Loading video…",
+              MediaState::Loading | MediaState::Loaded { .. } => "Loading video…",
               MediaState::Failed(error) => error,
             });
           stage.child(player_message(message.to_owned()))

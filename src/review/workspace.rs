@@ -402,7 +402,7 @@ impl Render for Review {
 }
 
 fn clip_row(clip: &Clip, selected: bool, thumbnail: Option<Arc<RenderImage>>) -> Stateful<Div> {
-  let duration = format_time(clip.end_ms - clip.start_ms);
+  let duration = format!("{:.2}s", (clip.end_ms - clip.start_ms) as f64 / 1000.);
   div()
     .id(SharedString::from(clip.segment_id.clone()))
     .w_full()
@@ -426,19 +426,14 @@ fn clip_row(clip: &Clip, selected: bool, thumbnail: Option<Arc<RenderImage>>) ->
         .overflow_hidden()
         .rounded(px(2.))
         .when_some(thumbnail, |slot, image| {
-          slot.child(img(image).size_full().object_fit(ObjectFit::Cover))
-        })
-        .child(
-          div()
-            .absolute()
-            .right_0()
-            .bottom_0()
-            .bg(gpui::rgba(0x080a0ce0))
-            .px_1()
-            .text_size(px(10.))
-            .font_family("Menlo")
-            .child(duration),
-        ),
+          slot.child(
+            img(image)
+              .w(px(92.))
+              .h(px(53.))
+              .aspect_ratio(92. / 53.)
+              .object_fit(ObjectFit::Contain),
+          )
+        }),
     )
     .child(
       div()
@@ -474,7 +469,13 @@ fn clip_row(clip: &Clip, selected: bool, thumbnail: Option<Arc<RenderImage>>) ->
             .justify_between()
             .text_color(rgb(MUTED))
             .text_size(px(11.))
-            .child(timecode(format_time(clip.start_ms)).text_size(px(11.)))
+            .child(
+              div()
+                .truncate()
+                .font_family("Menlo")
+                .child(format_time(clip.start_ms)),
+            )
+            .child(duration)
             .child(if clip.used_in.is_empty() {
               "Unused"
             } else {
