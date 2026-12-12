@@ -11,7 +11,7 @@ struct Undo {
 }
 
 pub(super) struct Hits {
-  times: Arc<[u64]>,
+  pub(super) times: Arc<[u64]>,
   undo: Option<Undo>,
   pub visible: bool,
 }
@@ -30,7 +30,7 @@ impl Hits {
   }
 
   // Positive means the picture cuts late, so delay the music to match.
-  fn offset(&self, placement: Placement, join: u64, duration: u64) -> Option<i64> {
+  pub(super) fn offset(&self, placement: Placement, join: u64, duration: u64) -> Option<i64> {
     let source = placement.source_at(join)?;
     let at = self.times.partition_point(|&time| time < source);
     let closest = self.times[at.saturating_sub(1)..(at + 1).min(self.times.len())]
@@ -47,11 +47,11 @@ impl Hits {
     (closest.abs_diff(source) <= MAX_DISTANCE_MS).then_some(delta as i64)
   }
 
-  fn can_restore(&self, join: u64) -> bool {
+  pub(super) fn can_restore(&self, join: u64) -> bool {
     self.undo.as_ref().is_some_and(|undo| undo.join_ms == join)
   }
 
-  fn align(&mut self, placement: &mut Placement, join: u64, duration: u64) {
+  pub(super) fn align(&mut self, placement: &mut Placement, join: u64, duration: u64) {
     if self.can_restore(join) {
       if let Some(undo) = self.undo.take() {
         placement.move_to(undo.previous_start, duration);

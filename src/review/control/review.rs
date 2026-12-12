@@ -1,0 +1,304 @@
+use super::*;
+use crate::{decisions::Decision, session::WaveformScale};
+
+#[derive(Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum Flag {
+  Pick,
+  Maybe,
+  Reject,
+  Clear,
+}
+
+impl Flag {
+  fn decision(self) -> Option<Decision> {
+    match self {
+      Self::Pick => Some(Decision::Pick),
+      Self::Maybe => Some(Decision::Maybe),
+      Self::Reject => Some(Decision::Reject),
+      Self::Clear => None,
+    }
+  }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Filter {
+  query: Option<String>,
+  decision: Option<Flag>,
+  score: Option<u8>,
+  usage: Option<Usage>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct View {
+  source_tape: Option<bool>,
+  filmstrips: Option<bool>,
+  waveforms: Option<bool>,
+  waveform_scale: Option<WaveformScale>,
+  zoom: Option<tape::Zoom>,
+  media_pool: Option<bool>,
+  inspector: Option<bool>,
+  skim: Option<bool>,
+  cinema: Option<bool>,
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
+pub(super) enum Marks {
+  In {},
+  Out {},
+  Clear {},
+  Set { start_ms: u64, end_ms: u64 },
+  Marker { number: usize, range: Option<bool> },
+  Previous {},
+  Next {},
+  Play {},
+  Loop {},
+}
+
+impl Review {
+  pub(super) fn agent_clips(
+    &self,
+    offset: usize,
+    limit: usize,
+    visible: bool,
+  ) -> Result<Value, String> {
+    if !(1..=500).contains(&limit) {
+      return Err("Use a page size of 1 to 500 clips.".into());
+    }
+    let total = if visible {
+      self.visible.len()
+    } else {
+      self.library.clips.len()
+    };
+    let clips: Vec<_> = (offset..total)
+      .take(limit)
+      .map(|row| {
+        let index = if visible { self.visible[row] } else { row };
+        let mut clip = json!(&self.library.clips[index]);
+        clip["decision"] = json!(self.flags.get(index));
+        clip["flag_blocked"] = json!(self.flags.blocked(index));
+        clip
+      })
+      .collect();
+    Ok(json!({"offset":offset,"total":total,"clips":clips}))
+  }
+
+  pub(super) fn agent_reference(&self) -> Result<Value, String> {
+    let index = self.selected.ok_or("Select a source clip first.")?;
+    let clip = self.playback_clip(index);
+    let range = self.selection().unwrap_or(clip.start_ms..clip.end_ms);
+    let point = self
+      .point(&clip)
+      .filter(|point| range.contains(&point.time_ms));
+    let mut result = json!(reference::SourceReference::new(&clip, range));
+    result["marker"] = json!(point);
+    Ok(result)
+  }
+
+  pub(super) fn agent_view(
+    &mut self,
+    view: View,
+    window: &mut Window,
+    cx: &mut Context<Self>,
+  ) -> Result<(), String> {
+    if view.source_tape.is_some()
+      || view.filmstrips.is_some()
+      || view.cinema.is_some()
+      || view.media_pool.is_some()
+      || view.inspector.is_some()
+      || view.skim.is_some()
+    {
+      self.require_review()?;
+    }
+    if view.zoom.is_some() && !view.source_tape.unwrap_or(self.tape.enabled) {
+      return Err("Enable Source Tape before zooming.".into());
+    }
+    if view
+      .source_tape
+      .is_some_and(|enabled| enabled != self.tape.enabled)
+    {
+      self.toggle_tape(window, cx);
+    }
+    if let Some(pool) = view.media_pool {
+      self.panels.pool = pool;
+      self.panels.prefer_inspector = !pool;
+    }
+    if let Some(inspector) = view.inspector {
+      self.panels.inspector = inspector;
+      self.panels.prefer_inspector = inspector;
+      if inspector {
+        self.notes.open = false;
+      }
+    }
+    if view
+      .skim
+      .is_some_and(|enabled| enabled == self.skim.disabled)
+    {
+      self.toggle_skim(window, cx);
+    }
+    if let Some(filmstrips) = view.filmstrips
+      && self.panels.filmstrips != filmstrips
+    {
+      self.panels.filmstrips = filmstrips;
+      self.scroll = UniformListScrollHandle::new();
+      if let Some(row) = self.current_row() {
+        self.scroll.scroll_to_item(row, ScrollStrategy::Nearest);
+      }
+    }
+    if let Some(visible) = view.waveforms {
+      self.waveforms.hidden = !visible;
+    }
+    if let Some(scale) = view.waveform_scale {
+      self.waveforms.scale = scale;
+    }
+    if view.cinema.is_some_and(|on| on != self.panels.cinema) {
+      self.toggle_cinema(window, cx);
+    }
+    if let Some(zoom) = view.zoom {
+      self.zoom_tape(zoom, window, cx);
+    }
+    Ok(())
+  }
+
+  pub(super) fn agent_filter(
+    &mut self,
+    filter: Filter,
+    cx: &mut Context<Self>,
+  ) -> Result<(), String> {
+    self.require_review()?;
+    if filter.score.is_some_and(|score| !(1..=5).contains(&score)) {
+      return Err("Choose an image quality score from 1 to 5.".into());
+    }
+    let query = filter.query.unwrap_or_default();
+    if query.contains(['\n', '\r', '\0']) {
+      return Err("Use one line for the search query.".into());
+    }
+    self
+      .search
+      .update(cx, |search, cx| search.set_text(query, cx));
+    self.usage = filter.usage.unwrap_or(Usage::All);
+    self.score = filter.score;
+    self.flag_filter = filter.decision.map_or(flags::Filter::Any, |flag| {
+      flag
+        .decision()
+        .map_or(flags::Filter::New, flags::Filter::Only)
+    });
+    self.filter(cx, false);
+    Ok(())
+  }
+
+  pub(super) fn agent_flag(
+    &mut self,
+    id: &str,
+    flag: Flag,
+    window: &mut Window,
+    cx: &mut Context<Self>,
+  ) -> Result<(), String> {
+    self.require_review()?;
+    let row = self.agent_row(id)?;
+    let index = self.visible[row];
+    if self.flags.blocked(index) {
+      return Err("Flag unavailable for this clip.".into());
+    }
+    self.select(index, cx);
+    self.scroll.scroll_to_item(row, ScrollStrategy::Nearest);
+    let decision = flag.decision();
+    self.flag_current(decision, false, window, cx);
+    if self.flags.get(index) != decision {
+      return Err("Could not apply the flag.".into());
+    }
+    Ok(())
+  }
+
+  pub(super) fn agent_history(
+    &mut self,
+    redo: bool,
+    window: &mut Window,
+    cx: &mut Context<Self>,
+  ) -> Result<(), String> {
+    if self.preview.is_some() {
+      if !self.can_revisit_order(redo) {
+        return Err("No available shot history in this sequence.".into());
+      }
+      if redo {
+        self.redo_order(cx);
+      } else {
+        self.undo_order(cx);
+      }
+    } else {
+      let step = if redo {
+        flags::Step::Redo
+      } else {
+        flags::Step::Undo
+      };
+      if !self.can_revisit_flag(step) {
+        return Err("No available flag history.".into());
+      }
+      self.revisit_flag(step, window, cx);
+    }
+    Ok(())
+  }
+
+  pub(super) fn agent_marks(
+    &mut self,
+    action: Marks,
+    window: &mut Window,
+    cx: &mut Context<Self>,
+  ) -> Result<(), String> {
+    self.require_review()?;
+    self.require_frame()?;
+    match action {
+      Marks::In {} => self.mark(marks::Mark::In, window, cx),
+      Marks::Out {} => self.mark(marks::Mark::Out, window, cx),
+      Marks::Clear {} => self.clear_marks(cx),
+      Marks::Set { start_ms, end_ms } => {
+        if start_ms < self.snapshot.start_ms || end_ms > self.snapshot.end_ms || start_ms >= end_ms
+        {
+          return Err("Marks must stay inside the active clip.".into());
+        }
+        self.clear_marks(cx);
+        self.marks = marks::Marks {
+          start: Some(start_ms),
+          end: Some(end_ms),
+        };
+      }
+      Marks::Marker { number, range } => {
+        let index = number
+          .checked_sub(1)
+          .ok_or("Marker numbers start at one.")?;
+        let point = self
+          .current()
+          .and_then(|clip| clip.time_points.get(index))
+          .ok_or("Unknown marker.")?;
+        if range.unwrap_or(false) {
+          self
+            .playable_marker(point)
+            .ok_or("The marker has no range.")?;
+          self.use_marker_range(index, window, cx);
+        } else {
+          self.set_point(Some(index), window, cx);
+        }
+      }
+      Marks::Next {} | Marks::Previous {} => {
+        self.jump_marker(matches!(action, Marks::Next {}), window, cx)
+      }
+      Marks::Play {} | Marks::Loop {} => {
+        self
+          .selection()
+          .ok_or("Set marks before playing a range.")?;
+        let mode = if matches!(action, Marks::Loop {}) {
+          Audition::Loop
+        } else {
+          Audition::Once
+        };
+        if mode != Audition::Loop || self.snapshot.audition != Some(Audition::Loop) {
+          self.preview_range(mode, window, cx);
+        }
+      }
+    }
+    Ok(())
+  }
+}

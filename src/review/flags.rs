@@ -59,7 +59,7 @@ impl Filter {
     Self::Only(Decision::Reject),
   ];
 
-  fn label(self) -> &'static str {
+  pub(super) fn label(self) -> &'static str {
     match self {
       Self::Any => "Any",
       Self::New => "New",
@@ -115,6 +115,10 @@ impl Review {
           |item| item.opacity(0.45).cursor_default(),
         )
       }))
+  }
+
+  pub(super) fn can_revisit_flag(&self, step: Step) -> bool {
+    self.flags.next(step).is_some()
   }
 
   pub(super) fn revisit_flag(&mut self, step: Step, window: &mut Window, cx: &mut Context<Self>) {

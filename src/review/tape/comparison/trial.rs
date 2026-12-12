@@ -112,7 +112,7 @@ impl Comparison {
 }
 
 impl Review {
-  pub(in crate::review::tape) fn can_play_comparison(&self) -> bool {
+  pub(in crate::review) fn can_play_comparison(&self) -> bool {
     self.snapshot.ready
       && !self.snapshot.seeking
       && self
@@ -122,11 +122,7 @@ impl Review {
         .is_some_and(|pair| pair.ranges(Version::Adjusted).is_some())
   }
 
-  pub(in crate::review::tape) fn play_comparison(
-    &mut self,
-    version: Version,
-    cx: &mut Context<Self>,
-  ) {
+  pub(in crate::review) fn play_comparison(&mut self, version: Version, cx: &mut Context<Self>) {
     if self.comparison.playing() {
       self.stop_trial(cx);
     }

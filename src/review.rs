@@ -1,3 +1,4 @@
+mod control;
 mod drafts;
 mod flags;
 mod marks;
@@ -63,7 +64,8 @@ pub fn install_key_bindings(cx: &mut App) {
   ]);
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
 enum Usage {
   All,
   Used,
@@ -146,6 +148,8 @@ pub struct Review {
   snapshot: Snapshot,
   scrub: Option<Scrub>,
   muted: bool,
+  control: control::Connection,
+  agent_tracks: Vec<PathBuf>,
   _poll_player: Task<()>,
   _search_subscription: Subscription,
 }
@@ -247,6 +251,8 @@ impl Review {
       snapshot: Snapshot::default(),
       scrub: None,
       muted: false,
+      control: Default::default(),
+      agent_tracks: Vec::new(),
       _poll_player: poll_player,
       _search_subscription: subscription,
     };
@@ -319,6 +325,10 @@ impl Review {
     if self.notes.saving() || self.notes.composing() {
       return;
     }
+    if self.restore.is_none() && !self.snapshot.seeking {
+      self.restore = self.resume_position().map(|(id, ms)| (id.to_owned(), ms));
+    }
+    let note_panel = self.notes.open && self.current().is_some();
     self.notes = Default::default();
     self.note_scroll = gpui::ScrollHandle::new();
     self.flags.finish();
@@ -360,6 +370,7 @@ impl Review {
             view.flags = flags;
             view.drafts = edits;
             view.notes = notes;
+            view.notes.open = note_panel;
             view.search_index = search_index;
             view.selected = retain.and_then(|id| {
               view

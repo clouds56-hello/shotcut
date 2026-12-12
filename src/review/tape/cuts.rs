@@ -90,7 +90,7 @@ pub(crate) enum CutCommand {
 }
 
 impl Review {
-  pub(super) fn cut_target(&self, command: CutCommand) -> Option<Cut> {
+  pub(in crate::review) fn cut_target(&self, command: CutCommand) -> Option<Cut> {
     // A very short incoming shot may end closer to another cut. Keep the
     // inspected join as the anchor until a manual transport action releases it.
     let anchor = self

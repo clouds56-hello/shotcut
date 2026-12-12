@@ -73,10 +73,15 @@ impl Review {
       && !self.flags.picks.entries.is_empty()
   }
 
+  pub(in crate::review) fn pick_reference(&self) -> Option<String> {
+    self
+      .picks_ready()
+      .then(|| self.flags.picks.json())
+      .flatten()
+  }
+
   fn copy_picks(&mut self, cx: &mut Context<Self>) {
-    if self.picks_ready()
-      && let Some(json) = self.flags.picks.json()
-    {
+    if let Some(json) = self.pick_reference() {
       self.flags.picks.feedback.copy(json, cx);
     }
   }

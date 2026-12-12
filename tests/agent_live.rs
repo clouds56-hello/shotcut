@@ -1,0 +1,363 @@
+#![cfg(target_os = "macos")]
+
+use serde_json::{Value, json};
+use std::{
+  env, fs,
+  os::unix::fs::PermissionsExt,
+  path::{Path, PathBuf},
+  process::{Child, Command},
+  thread,
+  time::{Duration, Instant},
+};
+
+const APP: &str = env!("CARGO_BIN_EXE_clip-review");
+
+fn fixtures(root: &Path) -> Vec<(PathBuf, Vec<u8>)> {
+  let clips = root.join("clips");
+  let media = root.join("media");
+  fs::create_dir(&clips).unwrap();
+  fs::create_dir(&media).unwrap();
+  // Silent, all-intra video with exact 40 ms frame boundaries.
+  let ffmpeg = env::var_os("CLIP_REVIEW_FFMPEG").unwrap_or_else(|| "ffmpeg".into());
+  let status = Command::new(ffmpeg)
+    .args([
+      "-nostdin",
+      "-v",
+      "error",
+      "-f",
+      "lavfi",
+      "-i",
+      "testsrc2=s=160x90:r=25:d=3",
+    ])
+    .args(["-an", "-c:v", "libx264", "-preset", "ultrafast", "-g", "1"])
+    .arg(media.join("sample.mp4"))
+    .status()
+    .expect("Set CLIP_REVIEW_FFMPEG to an ffmpeg executable with libx264");
+  assert!(status.success(), "Could not generate the test video");
+
+  ["intro", "middle", "outro"]
+    .into_iter()
+    .enumerate()
+    .map(|(i, id)| {
+      let path = clips.join(format!("{id}.json"));
+      let bytes = serde_json::to_vec(&json!({
+        "schema_version":1, "source_collection":"synthetic", "source_file":"sample.mp4",
+        "segment_id":id, "start_ms":i*1000, "end_ms":(i+1)*1000,
+        "description":"Test pattern", "image_quality":{"score":4,"reason":"Clear"}
+      }))
+      .unwrap();
+      fs::write(&path, &bytes).unwrap();
+      (path, bytes)
+    })
+    .collect()
+}
+
+struct Viewer {
+  child: Child,
+  socket: PathBuf,
+  state: Value,
+}
+
+impl Drop for Viewer {
+  fn drop(&mut self) {
+    let _ = self.child.kill();
+    let _ = self.child.wait();
+  }
+}
+
+impl Viewer {
+  fn launch(root: &Path) -> Self {
+    let socket = root.join("s");
+    let child = Command::new(APP)
+      .current_dir(root)
+      .args([
+        "--clips-dir",
+        "clips",
+        "--source-dir",
+        "media",
+        "--agent-socket",
+      ])
+      .arg(&socket)
+      .spawn()
+      .unwrap();
+    let mut viewer = Self {
+      child,
+      socket,
+      state: Value::Null,
+    };
+    let deadline = Instant::now() + Duration::from_secs(15);
+    while !viewer
+      .socket
+      .metadata()
+      .is_ok_and(|m| m.permissions().mode() & 0o777 == 0o600)
+    {
+      assert!(
+        viewer.child.try_wait().unwrap().is_none(),
+        "Viewer exited during launch"
+      );
+      assert!(Instant::now() < deadline, "Viewer socket did not appear");
+      thread::sleep(Duration::from_millis(25));
+    }
+    let initial = viewer.call(json!({"op":"state"}));
+    assert_eq!(initial["state"]["revision"], 0);
+    viewer.wait_for(0);
+    viewer
+  }
+
+  fn request(&self, command: &Value) -> Value {
+    let output = Command::new(APP)
+      .args(["agent", "--socket"])
+      .arg(&self.socket)
+      .arg(command.to_string())
+      .output()
+      .unwrap();
+    let reply: Value = serde_json::from_slice(&output.stdout).unwrap_or_else(|error| {
+      panic!(
+        "{command} returned invalid JSON ({error}): {}",
+        String::from_utf8_lossy(&output.stderr)
+      )
+    });
+    assert_eq!(reply["ok"], output.status.success(), "{command}: {reply}");
+    reply
+  }
+
+  fn call(&self, command: Value) -> Value {
+    let reply = self.request(&command);
+    assert_eq!(reply["ok"], true, "{command}: {reply}");
+    reply
+  }
+
+  fn wait_for(&mut self, revision: u64) {
+    // The viewer bounds each wait. Only retry this read, never the mutation.
+    let deadline = Instant::now() + Duration::from_secs(12);
+    loop {
+      let reply = self.request(&json!({"op":"wait"}));
+      if reply["ok"] == false && reply["state"]["settled"] == false && Instant::now() < deadline {
+        continue;
+      }
+      assert_eq!(reply["ok"], true, "wait: {reply}");
+      self.state = reply["state"].clone();
+      assert_eq!(self.state["settled"], true, "{reply}");
+      assert_eq!(self.state["revision"], revision, "{reply}");
+      if self.state["window_visible"] == true {
+        assert_eq!(self.state["rendered_revision"], revision, "{reply}");
+      }
+      assert_eq!(self.state["media"], "ready", "{reply}");
+      assert_eq!(self.state["playing"], false, "{reply}");
+      assert_eq!(self.state["flag_error"], false, "{reply}");
+      assert!(self.state["edit"]["error"].is_null(), "{reply}");
+      assert!(self.state["notes"]["error"].is_null(), "{reply}");
+      break;
+    }
+  }
+
+  fn change(&mut self, command: Value) -> Value {
+    let revision = self.state["revision"].as_u64().unwrap() + 1;
+    let mut reply = self.call(command);
+    assert_eq!(reply["state"]["revision"], revision, "{reply}");
+    self.wait_for(revision);
+    reply["data"].take()
+  }
+
+  fn reject(&self, command: Value) {
+    let reply = self.request(&command);
+    assert_eq!(reply["ok"], false, "{command}: {reply}");
+    assert!(reply["error"].is_string());
+    assert_eq!(reply["state"]["revision"], self.state["revision"]);
+    assert_eq!(reply["state"]["edit"], self.state["edit"]);
+  }
+}
+
+fn filter_and_flag(viewer: &mut Viewer) {
+  let clips = viewer.call(json!({"op":"clips"}));
+  assert_eq!(clips["data"]["clips"].as_array().unwrap().len(), 3);
+  assert_eq!(clips["data"]["clips"][0]["segment_id"], "intro");
+  viewer.change(json!({"op":"filter","query":"MiDdLe"}));
+  assert_eq!(viewer.state["visible_count"], 1);
+  assert_eq!(viewer.state["segment_id"], "middle");
+  viewer.change(json!({"op":"flag","segment_id":"middle","decision":"pick"}));
+  viewer.change(json!({"op":"filter","decision":"pick"}));
+  let picks = viewer.call(json!({"op":"clips","visible":true}));
+  assert_eq!(picks["data"]["total"], 1);
+  assert_eq!(picks["data"]["clips"][0]["decision"], "pick");
+  let reference = viewer.call(json!({"op":"picks"}));
+  assert_eq!(reference["data"]["picks"][0]["segment_id"], "middle");
+
+  // The picks preview includes clips hidden by the current search.
+  viewer.change(json!({"op":"filter","query":"intro"}));
+  viewer.change(json!({"op":"edit","action":"picks"}));
+  assert_eq!(viewer.state["segment_id"], "middle");
+  viewer.change(json!({"op":"edit","action":"return"}));
+  assert_eq!(viewer.state["segment_id"], "intro");
+  assert_eq!(viewer.state["view"]["query"], "intro");
+  viewer.change(json!({"op":"filter"}));
+  assert_eq!(viewer.state["visible_count"], 3);
+  viewer.change(json!({"op":"undo"}));
+  assert_eq!(viewer.state["segment_id"], "middle");
+  assert!(viewer.state["flag"].is_null());
+}
+
+fn mark_source_frames(viewer: &mut Viewer) {
+  viewer.change(json!({"op":"transport","action":"mute","muted":true}));
+  assert_eq!(viewer.state["muted"], true);
+  viewer.change(json!({"op":"seek","segment_id":"intro","source_ms":200}));
+  viewer.change(json!({"op":"marks","action":"in"}));
+  viewer.change(json!({"op":"transport","action":"step_forward"}));
+  assert_eq!(viewer.state["source_ms"], 240);
+  viewer.change(json!({"op":"marks","action":"out"}));
+  // Both marked frames are included. The exclusive out point is at 280.
+  let reference = viewer.call(json!({"op":"reference"}));
+  assert_eq!(reference["data"]["segment_id"], "intro");
+  assert_eq!(reference["data"]["start_ms"], 200);
+  assert_eq!(reference["data"]["end_ms"], 280);
+  viewer.change(json!({"op":"marks","action":"clear"}));
+  assert!(viewer.state["range"].is_null());
+  viewer.change(json!({"op":"transport","action":"step_back"}));
+  assert_eq!(viewer.state["source_ms"], 200);
+  viewer.change(json!({"op":"reload"}));
+  assert_eq!(viewer.state["source_ms"], 200);
+  viewer.reject(json!({"op":"seek", "tape_ms":200, "source_ms":100}));
+  viewer.reject(json!({"op":"sequence", "shots":[]}));
+  viewer.reject(json!({"op":"filter", "score":6}));
+  viewer.reject(json!({"op":"notes","action":"add","text":"  "}));
+}
+
+fn save_and_reopen_sequence(viewer: &mut Viewer) {
+  viewer.reject(json!({"op":"sequence","shots":[{"segment_id":"intro","end_ms":1040}]}));
+  let sequence = viewer.change(json!({"op":"sequence","shots":[
+    {"segment_id":"outro","start_ms":2200,"end_ms":2800},
+    {"segment_id":"middle"},
+    {"segment_id":"intro","start_ms":200,"end_ms":800}
+  ]}));
+  assert_eq!(sequence["duration_ms"], 2200);
+  assert_eq!(sequence["shots"][1]["timeline_start_ms"], 600);
+  viewer.reject(json!({"op":"edit","action":"return"}));
+  viewer.change(json!({"op":"move","segment_id":"intro","to_shot":1}));
+  let moved = viewer.call(json!({"op":"timeline"}));
+  assert_eq!(moved["data"]["shots"][0]["segment_id"], "intro");
+  viewer.change(json!({"op":"undo"}));
+  assert_eq!(viewer.call(json!({"op":"timeline"}))["data"], sequence);
+  viewer.change(json!({"op":"remove","segment_id":"middle"}));
+  assert_eq!(viewer.state["duration_ms"], 1200);
+
+  viewer.change(json!({"op":"edit","action":"save"}));
+  assert_eq!(viewer.state["edit"]["current_version"], 1);
+  assert_eq!(viewer.state["edit"]["order_changed"], false);
+  let export = json!({"op":"edit","action":"export"});
+  let saved = viewer.call(export.clone());
+  assert_eq!(saved["data"]["total_duration_ms"], 1200);
+  assert_eq!(saved["data"]["shots"].as_array().unwrap().len(), 2);
+  assert_eq!(saved["data"]["shots"][0]["start_ms"], 2200);
+  assert_eq!(saved["data"]["shots"][1]["end_ms"], 800);
+  viewer.change(json!({"op":"edit","action":"return"}));
+  assert_eq!(viewer.state["edit"]["mode"], "review");
+  viewer.change(json!({"op":"edit","action":"open","version":1}));
+  assert_eq!(viewer.call(export)["data"], saved["data"]);
+}
+
+fn revisit_and_resolve_note(viewer: &mut Viewer) {
+  viewer.change(json!({"op":"seek","tape_ms":200}));
+  let note = viewer.change(json!({"op":"notes","action":"add","text":"Hold this frame"}));
+  let notes = viewer.call(json!({"op":"notes","action":"list"}));
+  assert_eq!(notes["data"].as_array().unwrap().len(), 1);
+  let frame = &notes["data"][0];
+  assert_eq!(frame["id"], note["id"]);
+  assert_eq!(frame["text"], "Hold this frame");
+  assert_eq!(frame["original_scope"], json!({"kind":"edit","version":1}));
+  assert_eq!(frame["source_ms"], 2400);
+  viewer.change(json!({"op":"seek","tape_ms":800}));
+  assert_eq!(viewer.state["segment_id"], "intro");
+  viewer.change(json!({"op":"notes","action":"jump","id":note["id"]}));
+  assert_eq!(viewer.state["segment_id"], "outro");
+  assert_eq!(viewer.state["source_ms"], frame["source_ms"]);
+  assert_eq!(viewer.state["tape_ms"], 200);
+
+  let id = note["id"].as_str().unwrap();
+  viewer.change(json!({"op":"notes","action":"update","id":id,"text":"Hold two frames"}));
+  viewer.change(json!({"op":"notes","action":"resolve","id":id,"resolved":true}));
+  assert_eq!(viewer.state["notes"]["done_count"], 1);
+  assert_eq!(viewer.state["notes"]["open_count"], 0);
+  viewer.reject(json!({"op":"notes","action":"export"}));
+  viewer.change(json!({"op":"notes","action":"resolve","id":id,"resolved":false}));
+  assert_eq!(viewer.state["notes"]["open_count"], 1);
+  let shared = viewer.call(json!({"op":"notes","action":"export"}));
+  let reopened = &shared["data"]["notes"][0];
+  assert_eq!(reopened["id"], id);
+  assert_eq!(reopened["text"], "Hold two frames");
+  assert_eq!(reopened["source_ms"], 2400);
+  assert_eq!(reopened["timeline_ms"], 200);
+}
+
+fn inspect_cut(viewer: &mut Viewer) {
+  viewer.change(json!({"op":"cut","action":"compare","incoming_shot":2}));
+  let cut = &viewer.state["cut"];
+  assert_eq!(cut["incoming_shot"], 2);
+  assert_eq!(cut["outgoing"]["bounds"]["end"], 2800);
+  assert_eq!(cut["incoming"]["bounds"]["start"], 200);
+  viewer.change(json!({"op":"cut","action":"step","side":"incoming","forward":true}));
+  assert_eq!(viewer.state["cut"]["adjusted"], true);
+  assert_eq!(viewer.state["cut"]["incoming"]["bounds"]["start"], 240);
+  let proposal = viewer.call(json!({"op":"edit","action":"export"}));
+  assert_eq!(proposal["data"]["total_duration_ms"], 1160);
+  let pair = viewer.call(json!({"op":"cut_reference"}));
+  assert_eq!(pair["data"]["incoming"]["start_ms"], 240);
+  viewer.reject(json!({"op":"cut","action":"single"}));
+  viewer.change(json!({"op":"cut","action":"reset"}));
+  assert_eq!(viewer.state["cut"]["adjusted"], false);
+  assert_eq!(viewer.state["cut"]["incoming"]["bounds"]["start"], 200);
+  viewer.change(json!({"op":"cut","action":"single"}));
+  assert!(viewer.state["cut"].is_null());
+}
+
+fn compare_reordered_versions(viewer: &mut Viewer) {
+  // Version 1 is outro, intro. Version 2 reverses the two 600 ms shots.
+  viewer.change(json!({"op":"move","segment_id":"intro","to_shot":1}));
+  viewer.change(json!({"op":"edit","action":"save"}));
+  assert_eq!(viewer.state["edit"]["current_version"], 2);
+  viewer.change(json!({"op":"edit","action":"return"}));
+  viewer.change(json!({"op":"edit","action":"compare","a":1,"b":2}));
+  assert_eq!(viewer.state["edit"]["comparison"]["side"], "b");
+  assert_eq!(viewer.state["notes"]["open_count"], 0);
+  viewer.reject(json!({"op":"edit","action":"save"}));
+  viewer.change(json!({"op":"seek","tape_ms":200}));
+  assert_eq!(viewer.state["source_ms"], 400);
+  viewer.change(json!({"op":"edit","action":"switch","side":"a","matching":"source"}));
+  assert_eq!(viewer.state["edit"]["current_version"], 1);
+  assert_eq!(viewer.state["segment_id"], "intro");
+  assert_eq!(viewer.state["source_ms"], 400);
+  assert_eq!(viewer.state["tape_ms"], 800);
+  assert_eq!(viewer.state["notes"]["open_count"], 1);
+  viewer.change(json!({"op":"edit","action":"switch","side":"b","matching":"time"}));
+  assert_eq!(viewer.state["edit"]["current_version"], 2);
+  assert_eq!(viewer.state["segment_id"], "outro");
+  assert_eq!(viewer.state["source_ms"], 2400);
+  assert_eq!(viewer.state["tape_ms"], 800);
+  viewer.change(json!({"op":"notes","action":"panel","open":true,"all_versions":true}));
+  let shared = viewer.call(json!({"op":"notes","action":"export"}));
+  let moved_note = &shared["data"]["notes"][0];
+  assert_eq!(moved_note["original_timeline_ms"], 200);
+  assert_eq!(moved_note["timeline_ms"], 800);
+  viewer.change(json!({"op":"edit","action":"return"}));
+  assert_eq!(viewer.state["edit"]["mode"], "review");
+  assert_eq!(viewer.state["source_ms"], 200);
+}
+
+#[test]
+#[ignore = "launches a native GPUI window"]
+fn edit_and_revisit_a_frame_through_the_live_agent() {
+  let folder = tempfile::tempdir().unwrap();
+  let root = folder.path().canonicalize().unwrap();
+  fs::set_permissions(&root, fs::Permissions::from_mode(0o700)).unwrap();
+  let originals = fixtures(&root);
+  let mut viewer = Viewer::launch(&root);
+  filter_and_flag(&mut viewer);
+  mark_source_frames(&mut viewer);
+  save_and_reopen_sequence(&mut viewer);
+  revisit_and_resolve_note(&mut viewer);
+  inspect_cut(&mut viewer);
+  compare_reordered_versions(&mut viewer);
+  drop(viewer);
+  for (path, bytes) in originals {
+    assert_eq!(fs::read(path).unwrap(), bytes);
+  }
+}

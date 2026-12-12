@@ -1,13 +1,17 @@
 # Clip Review
 
-Clip Review is a local macOS app for browsing video selects, reviewing individual moments, and sharing exact references with an editing agent. The desktop UI uses GPUI 0.3.0. [Zed GPUI](https://github.com/zed-industries/gpui)
+Clip Review lets an editing agent assemble a rough cut while a reviewer watches the same timeline in a native macOS window. The viewer uses [Zed GPUI](https://github.com/zed-industries/gpui) and the system media player.
+
+## Control the viewer from code
+
+The [local JSON API](docs/agent.md) accepts complete shot lists, transport and cut commands, review notes, music settings and version operations. Commands change the running viewer directly. The agent can read the same playhead, decisions and annotations as the reviewer. Start with the [Bun example](examples/rough-cut.ts) to assemble a draft from three picks. See [saved edits](docs/agent-edits.md) and [music](docs/agent-music.md) for detailed commands.
 
 ## Run locally
 
 Install Rust and Xcode with the Metal toolchain. Start the app with Cargo.
 
 ```sh
-cargo run -- --clips-dir ./clips --source-dir /path/to/source-videos
+cargo run -- --clips-dir ./clips --source-dir ./media
 ```
 
 Both directory flags are optional. The clip directory defaults to `./clips`. Choose the source folder in the app if you omit `--source-dir`.

@@ -1,0 +1,379 @@
+//! Local commands run on the same Review instance that owns the visible
+//! player. Socket workers never touch GPUI or the native decoders.
+mod playback;
+mod review;
+
+use super::*;
+use crate::agent::Server;
+use serde::Deserialize;
+use serde_json::{Value, json};
+use std::time::Instant;
+
+#[derive(Default)]
+pub(super) struct Connection {
+  worker: Option<Task<()>>,
+  revision: u64,
+  rendered: u64,
+}
+
+impl Connection {
+  pub(super) fn rendered(&mut self, pending: bool) {
+    if !pending {
+      self.rendered = self.revision;
+    }
+  }
+}
+
+const OPS: &[&str] = &[
+  "capabilities",
+  "state",
+  "wait",
+  "clips",
+  "timeline",
+  "reference",
+  "picks",
+  "cut_reference",
+  "reload",
+  "filter",
+  "flag",
+  "view",
+  "marks",
+  "sequence",
+  "move",
+  "remove",
+  "undo",
+  "redo",
+  "seek",
+  "transport",
+  "cut",
+  "notes",
+  "edit",
+  "music",
+];
+
+fn read_only(command: &Value) -> bool {
+  let action = command.get("action").and_then(Value::as_str);
+  match command.get("op").and_then(Value::as_str) {
+    Some(
+      "state" | "wait" | "capabilities" | "clips" | "timeline" | "reference" | "picks"
+      | "cut_reference",
+    ) => true,
+    Some("edit" | "notes") => matches!(action, Some("list" | "export")),
+    Some("music") => matches!(action, None | Some("state" | "hits" | "tracks")),
+    _ => false,
+  }
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
+enum Command {
+  Capabilities {},
+  State {},
+  Wait {
+    rendered: Option<bool>,
+  },
+  Clips {
+    offset: Option<usize>,
+    limit: Option<usize>,
+    visible: Option<bool>,
+  },
+  Timeline {},
+  Reference {},
+  Picks {},
+  CutReference {},
+  Reload {},
+  Filter(review::Filter),
+  Flag {
+    segment_id: String,
+    decision: review::Flag,
+  },
+  View(review::View),
+  Marks(review::Marks),
+  Sequence {
+    shots: Vec<drafts::ShotInput>,
+  },
+  Move {
+    segment_id: String,
+    to_shot: usize,
+  },
+  Remove {
+    segment_id: String,
+  },
+  Undo {},
+  Redo {},
+  Seek(playback::Seek),
+  Transport(playback::Transport),
+  Cut(playback::Cut),
+}
+
+impl Review {
+  pub(crate) fn connect_agent(
+    &mut self,
+    server: Server,
+    tracks: Vec<PathBuf>,
+    window: &Window,
+    cx: &mut Context<Self>,
+  ) {
+    self.agent_tracks = tracks;
+    let folder = self.clips_dir.clone();
+    self.control.worker = Some(cx.spawn_in(window, async move |view, cx| {
+      loop {
+        cx.background_executor()
+          .timer(Duration::from_millis(16))
+          .await;
+        let Some(mut request) = server.try_recv() else {
+          continue;
+        };
+        let command = request.command.take();
+        let deadline = Instant::now() + Duration::from_secs(3);
+        if command["op"] == "wait" {
+          let rendered = command["rendered"].as_bool();
+          while Instant::now() < deadline
+            && cx
+              .update(|window, cx| {
+                view
+                  .read_with(cx, |view, _| {
+                    !view.agent_settled(rendered.unwrap_or_else(|| window.is_visible()))
+                  })
+                  .unwrap_or(false)
+              })
+              .unwrap_or(false)
+          {
+            cx.background_executor()
+              .timer(Duration::from_millis(16))
+              .await;
+          }
+        }
+        let result = cx.update(|window, cx| {
+          view.update(cx, |view, cx| {
+            if view.clips_dir != folder {
+              return json!({"ok":false, "error":"The window switched clip folders."});
+            }
+            let write = !read_only(&command);
+            match view.execute(command, write, window, cx) {
+              Ok(data) => {
+                if write {
+                  view.control.revision += 1;
+                  window.refresh();
+                  cx.notify();
+                }
+                json!({"ok":true, "data":data, "state":view.agent_state(window,cx)})
+              }
+              Err(error) => json!({"ok":false,"error":error,"state":view.agent_state(window,cx)}),
+            }
+          })
+        });
+        let Ok(Ok(response)) = result else { break };
+        request.respond(response);
+      }
+    }));
+  }
+
+  pub(super) fn agent_pending(&self) -> bool {
+    self.loading
+      || self.drafts.busy()
+      || self.flags.saving()
+      || self.notes.saving()
+      || self.music.loading()
+      || self.comparison.decoding()
+      || self.snapshot.seeking
+      || matches!(self.media, MediaState::Loading)
+      || (matches!(self.media, MediaState::Loaded { .. })
+        && !self.snapshot.ready
+        && self.snapshot.error.is_none())
+  }
+
+  fn agent_settled(&self, rendered: bool) -> bool {
+    !self.agent_pending() && (!rendered || self.control.rendered == self.control.revision)
+  }
+
+  fn agent_state(&self, window: &Window, cx: &Context<Self>) -> Value {
+    let media = match self.media {
+      MediaState::Empty => "empty",
+      MediaState::Loading => "loading",
+      MediaState::Loaded { .. } if self.snapshot.error.is_some() => "failed",
+      MediaState::Loaded { .. } if self.snapshot.ready => "ready",
+      MediaState::Loaded { .. } => "preparing",
+      MediaState::Failed(_) => "failed",
+    };
+    let shot = self.current_row().map(|row| row + 1);
+    json!({
+      "revision":self.control.revision, "rendered_revision":self.control.rendered,
+      "window_visible":window.is_visible(), "settled":self.agent_settled(false), "loading":self.loading, "load_failed":self.load_error.is_some(),
+      "clip_count":self.library.clips.len(), "unreadable_clips":self.library.errors.len(),
+      "visible_count":self.visible.len(), "shot":shot, "segment_id":self.current().map(|c| &c.segment_id),
+      "flag":self.selected.and_then(|index|self.flags.get(index)), "flag_error":self.flags.error().is_some(),
+      "flags_pending":self.flags.saving(),
+      "media":media, "playing":self.snapshot.playing, "rate":self.transport_rate(), "muted":self.muted,
+      "seeking":self.snapshot.seeking, "source_ms":self.snapshot.ready.then_some(self.snapshot.source_ms),
+      "tape_ms":self.tape_position(), "duration_ms":self.tape_duration(),
+      "range":self.selection(), "marker":self.point_index.map(|index|index+1),
+      "edit":self.agent_edit_state(),"cut":self.comparison.agent_cut_state(),
+      "music":self.agent_music_state(),"notes":self.agent_notes_state(),
+      "view":{
+        "layout":self.layout(), "viewport":self.tape.view_interval(),
+        "source_tape":self.tape.enabled, "cinema":self.panels.cinema, "skim":!self.skim.disabled,
+        "media_pool":self.panels.pool, "inspector":self.panels.inspector,
+        "query":self.search.read(cx).query(), "usage":self.usage, "score":self.score,
+        "decision":self.flag_filter.label().to_ascii_lowercase(),
+      },
+    })
+  }
+
+  fn execute(
+    &mut self,
+    command: Value,
+    write: bool,
+    window: &mut Window,
+    cx: &mut Context<Self>,
+  ) -> Result<Value, String> {
+    if write {
+      if self.loading
+        || self.scrub.is_some()
+        || self.tape.dragging()
+        || self.notes.composing()
+        || self.notes.saving()
+        || self.search.read(cx).is_composing()
+      {
+        return Err("Finish loading, dragging or writing before changing the viewer.".into());
+      }
+      if self.drafts.busy() && !(command["op"] == "edit" && command["action"] == "cancel_compare") {
+        return Err("An edit operation is in progress.".into());
+      }
+      if self.comparison.playing()
+        && !(command["op"] == "transport" && command["action"] == "pause")
+      {
+        return Err("Pause the cut trial first.".into());
+      }
+    }
+    match command["op"].as_str() {
+      Some("edit") => return self.agent_edit(command, window, cx),
+      Some("notes") => return self.agent_notes(command, window, cx),
+      Some("music") => return self.agent_music(command, window, cx),
+      _ => {}
+    }
+    let request = serde_json::from_value::<Command>(command)
+      .map_err(|error| format!("Invalid command. {error}"))?;
+    match request {
+      Command::Capabilities {} => {
+        return Ok(json!({
+          "schema_version":1,"operations":OPS, "time_unit":"ms", "shot_base":1,
+          "edit_actions":["list","picks","open","compare","cancel_compare","switch","edit_active","save","export","return","discard"],
+          "notes_actions":["list","add","update","resolve","jump","panel","export"],
+          "music_actions":["state","tracks","load","set","hits","align","undo","remove"],
+          "marks_actions":["in","out","clear","set","marker","next","previous","play","loop"],
+          "transport_actions":playback::TRANSPORT, "cut_actions":playback::CUTS,
+        }));
+      }
+      Command::State {} => {}
+      Command::Wait { rendered } => {
+        if !self.agent_settled(rendered.unwrap_or_else(|| window.is_visible())) {
+          return Err("Still waiting on the viewer. Check state or wait again.".into());
+        }
+      }
+      Command::Timeline {} => return Ok(self.agent_timeline()),
+      Command::Clips {
+        offset,
+        limit,
+        visible,
+      } => {
+        return self.agent_clips(
+          offset.unwrap_or(0),
+          limit.unwrap_or(100),
+          visible.unwrap_or(false),
+        );
+      }
+      Command::Reference {} => return self.agent_reference(),
+      Command::Picks {} | Command::CutReference {} => {
+        let json = if matches!(request, Command::Picks {}) {
+          self
+            .pick_reference()
+            .ok_or("No shareable picks are ready.")?
+        } else {
+          self
+            .cut_reference()
+            .ok_or("Open a cut and wait for both frames.")?
+        };
+        return serde_json::from_str(&json).map_err(|_| "Unable to prepare the reference.".into());
+      }
+      Command::Reload {} => {
+        self.require_review()?;
+        self.reload(cx);
+      }
+      Command::Sequence { shots } => {
+        self.require_review()?;
+        if self.source_dir.is_none() {
+          return Err("Choose source media first.".into());
+        }
+        let sequence = drafts::Sequence::assemble(&self.library.clips, shots)?;
+        self.focus_player(window, cx);
+        self.park_review(sequence.indices, None, cx);
+        self.set_edit_tape(&sequence.trims);
+        self.tape.mark_new_sequence();
+        self.seek_tape(0, 0., cx);
+        return Ok(self.agent_timeline());
+      }
+      Command::Move {
+        segment_id,
+        to_shot,
+      } => {
+        let row = self.agent_row(&segment_id)?;
+        self.change_shot(
+          row,
+          Some(to_shot.checked_sub(1).ok_or("Shot numbers start at one.")?),
+          cx,
+        )?;
+      }
+      Command::Remove { segment_id } => {
+        let row = self.agent_row(&segment_id)?;
+        self.change_shot(row, None, cx)?;
+      }
+      Command::Undo {} => self.agent_history(false, window, cx)?,
+      Command::Redo {} => self.agent_history(true, window, cx)?,
+      Command::Filter(filter) => self.agent_filter(filter, cx)?,
+      Command::Flag {
+        segment_id,
+        decision,
+      } => self.agent_flag(&segment_id, decision, window, cx)?,
+      Command::View(view) => self.agent_view(view, window, cx)?,
+      Command::Marks(action) => self.agent_marks(action, window, cx)?,
+      Command::Seek(target) => self.agent_seek(target, cx)?,
+      Command::Cut(action) => self.agent_cut(action, window, cx)?,
+      Command::Transport(action) => self.agent_transport(action, window, cx)?,
+    }
+    Ok(Value::Null)
+  }
+
+  fn require_review(&self) -> Result<(), String> {
+    if self.preview.is_some() {
+      Err("Return to source review first.".into())
+    } else {
+      Ok(())
+    }
+  }
+
+  fn agent_row(&self, id: &str) -> Result<usize, String> {
+    self
+      .visible
+      .iter()
+      .position(|&index| self.library.clips[index].segment_id == id)
+      .ok_or_else(|| "Segment is absent from the active tape.".into())
+  }
+
+  fn agent_timeline(&self) -> Value {
+    let mut start = 0;
+    let shots: Vec<_> = self
+      .tape_shots()
+      .enumerate()
+      .map(|(row, (index, range))| {
+        let clip = &self.library.clips[index];
+        let end = u64::saturating_add(start, range.end - range.start);
+        let item = json!({"shot":row+1,"segment_id":clip.segment_id, "source_file":clip.source_file,
+        "start_ms":range.start,"end_ms":range.end,"timeline_start_ms":start,"timeline_end_ms":end});
+        start = end;
+        item
+      })
+      .collect();
+    json!({"shots":shots,"duration_ms":start})
+  }
+}

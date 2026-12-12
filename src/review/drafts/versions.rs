@@ -1,3 +1,4 @@
+pub(super) mod agent;
 mod mapping;
 mod replay;
 mod view;
@@ -337,7 +338,7 @@ impl Review {
     cx.notify();
   }
 
-  fn edit_active_version(&mut self, cx: &mut Context<Self>) {
+  pub(super) fn edit_active_version(&mut self, cx: &mut Context<Self>) {
     if self.tape.dragging() || self.scrub.is_some() {
       return;
     }

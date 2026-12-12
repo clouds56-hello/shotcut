@@ -59,9 +59,40 @@ impl Shot {
   }
 }
 
-pub(super) struct Sequence {
+pub(in crate::review) struct Sequence {
   pub indices: Vec<usize>,
   pub trims: HashMap<usize, Range<u64>>,
+}
+
+/// A request carries source intervals. Identity, full bounds and placement
+/// always come from the loaded clips and the same validation as saved edits.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(in crate::review) struct ShotInput {
+  segment_id: String,
+  start_ms: Option<u64>,
+  end_ms: Option<u64>,
+}
+
+impl Sequence {
+  pub(in crate::review) fn assemble(clips: &[Clip], shots: Vec<ShotInput>) -> Result<Self, String> {
+    let by_id: HashMap<_, _> = clips
+      .iter()
+      .enumerate()
+      .map(|(i, c)| (c.segment_id.as_str(), i))
+      .collect();
+    let mut intervals = Vec::with_capacity(shots.len());
+    for (row, shot) in shots.into_iter().enumerate() {
+      let &index = by_id
+        .get(shot.segment_id.as_str())
+        .ok_or_else(|| format!("Unknown segment_id at shot {}.", row + 1))?;
+      let clip = &clips[index];
+      let start = shot.start_ms.unwrap_or(clip.start_ms);
+      let end = shot.end_ms.unwrap_or(clip.end_ms);
+      intervals.push((index, start..end));
+    }
+    Edit::capture(clips, intervals.into_iter(), None, 0, None, None)?.resolve(clips)
+  }
 }
 
 impl Edit {
@@ -167,6 +198,26 @@ mod tests {
       "description": "unused", "image_quality": { "score": 4, "reason": "unused" }
     }))
     .unwrap()
+  }
+
+  #[test]
+  fn assemble_validates_the_entire_sequence_before_exposing_it() {
+    let clips = [source("one"), source("two")];
+    let build = |shots| Sequence::assemble(&clips, serde_json::from_value(shots).unwrap());
+    let result = build(json!([{"segment_id":"two","start_ms":600},{"segment_id":"one"}])).unwrap();
+    assert_eq!(result.indices, [1, 0]);
+    assert_eq!(result.trims[&1], 600..1800);
+    assert!(!result.trims.contains_key(&0));
+    for invalid in [
+      json!([]),
+      json!([{"segment_id":"one"},{"segment_id":"one"}]),
+      json!([{"segment_id":"one"},{"segment_id":"missing"}]),
+      json!([{"segment_id":"one","start_ms":499}]),
+      json!([{"segment_id":"one","end_ms":1801}]),
+      json!([{"segment_id":"one","start_ms":1200,"end_ms":1200}]),
+    ] {
+      assert!(build(invalid).is_err());
+    }
   }
 
   #[test]

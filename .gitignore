@@ -2,6 +2,7 @@
 /clips/
 /local/
 .clip-review/
+*.sock
 /media/
 /exports/
 *.mp4

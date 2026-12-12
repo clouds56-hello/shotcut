@@ -1,0 +1,212 @@
+use super::*;
+use transport::Transport as Playback;
+
+pub(super) const TRANSPORT: &[&str] = &[
+  "play",
+  "pause",
+  "mute",
+  "step_forward",
+  "step_back",
+  "previous",
+  "next",
+  "forward",
+  "reverse",
+];
+pub(super) const CUTS: &[&str] = &[
+  "compare", "single", "select", "step", "reset", "original", "play", "previous", "next", "pair",
+];
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Seek {
+  tape_ms: Option<u64>,
+  segment_id: Option<String>,
+  source_ms: Option<u64>,
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
+pub(super) enum Transport {
+  Play {},
+  Pause {},
+  Mute { muted: bool },
+  StepForward {},
+  StepBack {},
+  Previous {},
+  Next {},
+  Forward {},
+  Reverse {},
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
+pub(super) enum Cut {
+  Compare { incoming_shot: Option<usize> },
+  Single {},
+  Select { side: tape::Side },
+  Step { side: tape::Side, forward: bool },
+  Reset {},
+  Original {},
+  Play {},
+  Previous {},
+  Next {},
+  Pair {},
+}
+
+impl Review {
+  pub(super) fn require_frame(&self) -> Result<(), String> {
+    if self.snapshot.ready && !self.snapshot.seeking && self.snapshot.error.is_none() {
+      Ok(())
+    } else {
+      Err("Wait for a playable frame.".into())
+    }
+  }
+
+  fn keep_cut(&self) -> Result<(), String> {
+    if self.comparison.adjusted() {
+      return Err("Save or reset the proposed cut first.".into());
+    }
+    Ok(())
+  }
+
+  pub(super) fn agent_seek(&mut self, target: Seek, cx: &mut Context<Self>) -> Result<(), String> {
+    self.keep_cut()?;
+    match (target.tape_ms, target.segment_id, target.source_ms) {
+      (Some(time), None, None) if self.tape_duration() > 0 && time <= self.tape_duration() => {
+        self.seek_tape(time, 0., cx)
+      }
+      (None, id, ms) if id.is_some() || ms.is_some() => {
+        let row = if let Some(id) = id {
+          self.agent_row(&id)?
+        } else {
+          self.current_row().ok_or("Select a clip.")?
+        };
+        let clip = self.playback_clip(self.visible[row]);
+        let time = ms.unwrap_or(clip.start_ms);
+        if !(clip.start_ms..clip.end_ms).contains(&time) {
+          return Err("Source time is outside the retained interval.".into());
+        }
+        self.seek_row(row, time, 0., cx);
+      }
+      _ => return Err("Provide a valid tape_ms or a segment_id and optional source_ms.".into()),
+    }
+    self.clear_skim(cx);
+    Ok(())
+  }
+
+  pub(super) fn agent_transport(
+    &mut self,
+    action: Transport,
+    window: &mut Window,
+    cx: &mut Context<Self>,
+  ) -> Result<(), String> {
+    if matches!(action, Transport::Pause {}) {
+      if self.comparison.playing() {
+        self.stop_trial(cx);
+      } else {
+        self.transport(Playback::Stop, window, cx);
+      }
+      return Ok(());
+    }
+    self.require_frame()?;
+    if let Transport::Mute { muted } = action {
+      if self.muted != muted {
+        self.toggle_mute(window, cx);
+      }
+      return Ok(());
+    }
+    if self.comparison.active() {
+      return Err("Use cut controls or switch to single view.".into());
+    }
+    let command = match action {
+      Transport::Play {} => {
+        if !self.snapshot.playing {
+          self.toggle_playback(window, cx);
+        }
+        return Ok(());
+      }
+      Transport::Next {} => Playback::NextClip,
+      Transport::Previous {} => Playback::PreviousClip,
+      Transport::StepForward {} => Playback::StepForward,
+      Transport::StepBack {} => Playback::StepBack,
+      Transport::Forward {} => Playback::Forward,
+      Transport::Reverse {} => Playback::Reverse,
+      Transport::Mute { .. } | Transport::Pause {} => unreachable!(),
+    };
+    self.transport(command, window, cx);
+    Ok(())
+  }
+
+  pub(super) fn agent_cut(
+    &mut self,
+    action: Cut,
+    window: &mut Window,
+    cx: &mut Context<Self>,
+  ) -> Result<(), String> {
+    if self.preview.is_none() || self.source_dir.is_none() || self.visible.len() < 2 {
+      return Err("Open a sequence with two or more shots.".into());
+    }
+    if self.comparison.decoding() {
+      return Err("Wait for both cut frames.".into());
+    }
+    match action {
+      Cut::Pair {} => {
+        self
+          .version_cuts()
+          .ok_or("Compare two versions with a matching incoming shot.")?;
+        if self.tape.pair_pass().is_none() {
+          self.play_version_cuts(cx);
+        }
+      }
+      Cut::Previous {} | Cut::Next {} | Cut::Play {} => {
+        let command = match action {
+          Cut::Previous {} => tape::CutCommand::Previous,
+          Cut::Next {} => tape::CutCommand::Next,
+          _ => tape::CutCommand::Current,
+        };
+        if !matches!(command, tape::CutCommand::Current) {
+          self.keep_cut()?;
+        } else if self.comparison.active() && !self.can_play_comparison() {
+          return Err("Wait for a playable cut.".into());
+        }
+        self.cut_target(command).ok_or("No matching cut.")?;
+        self.play_cut(command, window, cx);
+      }
+      Cut::Compare { incoming_shot } => {
+        if self.comparing_versions() {
+          return Err("Leave A/B to compare individual frames.".into());
+        }
+        self.keep_cut()?;
+        if let Some(shot) = incoming_shot {
+          self.compare_at(
+            shot.checked_sub(1).ok_or("Shot numbers start at one.")?,
+            window,
+            cx,
+          )?;
+        } else if !self.comparison.active() {
+          self.toggle_comparison(window, cx);
+        }
+      }
+      _ if !self.comparison.active() => return Err("Open cut comparison first.".into()),
+      Cut::Single {} => {
+        self.keep_cut()?;
+        self.toggle_comparison(window, cx);
+      }
+      Cut::Reset {} => self.reset_comparison(cx),
+      Cut::Select { side } => self.choose_pane(side, cx),
+      Cut::Step { side, forward } => {
+        if !self.comparison.can_step(side, forward) {
+          return Err("No adjacent frame on this side.".into());
+        }
+        self.step_pane(side, forward, cx);
+      }
+      Cut::Original {} => {
+        if !self.can_play_comparison() {
+          return Err("Wait for a playable cut.".into());
+        }
+        self.play_comparison(tape::CutVersion::Original, cx);
+      }
+    }
+    Ok(())
+  }
+}

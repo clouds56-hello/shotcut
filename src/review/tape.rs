@@ -9,7 +9,7 @@ mod viewport;
 
 use super::*;
 use crate::player::WarmClip;
-pub(super) use comparison::Comparison;
+pub(super) use comparison::{Comparison, Side, Version as CutVersion};
 pub(super) use cuts::{CutCommand, PairPass};
 pub(super) use map::Cut;
 use map::TapeMap;
@@ -91,6 +91,10 @@ impl SourceTape {
       return None;
     }
     Some((row, entry.start_ms + (source_ms - entry.source.start)))
+  }
+
+  pub(super) fn view_interval(&self) -> std::ops::Range<u64> {
+    self.viewport.start()..self.viewport.end()
   }
 
   pub(super) fn audio_indices(&self) -> Vec<usize> {
@@ -317,6 +321,21 @@ impl Review {
     self
       .tape
       .set_map(TapeMap::trimmed(&self.library.clips, &self.visible, trims));
+  }
+
+  pub(super) fn compare_at(
+    &mut self,
+    incoming: usize,
+    window: &mut Window,
+    cx: &mut Context<Self>,
+  ) -> Result<(), String> {
+    let cut = self
+      .tape
+      .map
+      .cut_at(incoming)
+      .ok_or("That shot has no incoming cut.")?;
+    self.compare_cut(cut, window, cx);
+    Ok(())
   }
 
   pub(super) fn resume_join(&mut self, incoming: usize, cx: &mut Context<Self>) {

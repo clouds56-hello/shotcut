@@ -1,3 +1,4 @@
+mod agent;
 mod decisions;
 mod library;
 mod media;
@@ -17,6 +18,8 @@ struct Options {
   source_dir: Option<PathBuf>,
   music: Option<PathBuf>,
   resume: bool,
+  agent_socket: Option<PathBuf>,
+  agent_tracks: Vec<PathBuf>,
 }
 
 fn options() -> Result<Option<Options>, String> {
@@ -25,12 +28,25 @@ fn options() -> Result<Option<Options>, String> {
     source_dir: None,
     music: None,
     resume: false,
+    agent_socket: None,
+    agent_tracks: Vec::new(),
   };
   let mut args = env::args_os().skip(1);
   while let Some(arg) = args.next() {
     match arg.to_str() {
       Some("--help" | "-h") => return Ok(None),
       Some("--resume") => result.resume = true,
+      Some("--agent-socket") => {
+        result.agent_socket = Some(args.next().ok_or("--agent-socket needs a path")?.into());
+      }
+      Some("--agent-track") => {
+        result.agent_tracks.push(
+          args
+            .next()
+            .ok_or("--agent-track needs an audio file")?
+            .into(),
+        );
+      }
       Some("--music") => {
         result.music = Some(args.next().ok_or("--music needs an audio file")?.into());
       }
@@ -45,12 +61,26 @@ fn options() -> Result<Option<Options>, String> {
   }
   // A folder opened again through the native picker has an absolute path.
   result.clips_dir = std::path::absolute(&result.clips_dir).map_err(|error| error.to_string())?;
+  if !result.agent_tracks.is_empty() && result.agent_socket.is_none() {
+    return Err("--agent-track requires --agent-socket".into());
+  }
+  if result.agent_socket.is_some() {
+    if let Some(track) = &result.music {
+      result.agent_tracks.insert(0, track.clone());
+    }
+    for track in &mut result.agent_tracks {
+      *track = std::path::absolute(&*track).map_err(|error| error.to_string())?;
+    }
+  }
   Ok(Some(result))
 }
 
 fn main() -> ExitCode {
-  const USAGE: &str =
-    "Usage: clip-review [--clips-dir DIRECTORY] [--source-dir DIRECTORY] [--music FILE] [--resume]";
+  let mut args = env::args_os().skip(1);
+  if args.next().as_deref() == Some(std::ffi::OsStr::new("agent")) {
+    return agent::client(args);
+  }
+  const USAGE: &str = "Usage: clip-review [--clips-dir DIRECTORY] [--source-dir DIRECTORY] [--music FILE] [--resume] [--agent-socket PATH] [--agent-track FILE]...\n       clip-review agent --socket PATH [JSON]";
   let options = match options() {
     Ok(Some(options)) => options,
     Ok(None) => {
@@ -59,6 +89,18 @@ fn main() -> ExitCode {
     }
     Err(error) => {
       eprintln!("{error}\n{USAGE}");
+      return ExitCode::FAILURE;
+    }
+  };
+  let server = match options
+    .agent_socket
+    .as_deref()
+    .map(agent::Server::bind)
+    .transpose()
+  {
+    Ok(server) => server,
+    Err(error) => {
+      eprintln!("Cannot start the agent interface: {error}");
       return ExitCode::FAILURE;
     }
   };
@@ -89,6 +131,9 @@ fn main() -> ExitCode {
           }
           if let Some(path) = options.music {
             review.start_with_music(path, cx);
+          }
+          if let Some(server) = server {
+            review.connect_agent(server, options.agent_tracks, window, cx);
           }
           review.focus_player(window, cx);
         });

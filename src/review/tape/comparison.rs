@@ -6,14 +6,15 @@ use gpui::RenderImage;
 use map::Cut;
 use std::{ops::Range, sync::Arc};
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Side {
+#[derive(Clone, Copy, PartialEq, Eq, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(in crate::review) enum Side {
   Outgoing,
   Incoming,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(in crate::review::tape) enum Version {
+pub(in crate::review) enum Version {
   Original,
   Adjusted,
 }
@@ -146,6 +147,36 @@ pub(in crate::review) struct Comparison {
 }
 
 impl Comparison {
+  pub(in crate::review) fn decoding(&self) -> bool {
+    self.active() && self.busy.contains(&true)
+  }
+
+  pub(in crate::review) fn agent_cut_state(&self) -> serde_json::Value {
+    let Some(pair) = self.pair.as_ref() else {
+      return serde_json::Value::Null;
+    };
+    let frames = pair.panes.each_ref().map(|pane| {
+      serde_json::json!({
+        "bounds": pane.still.as_ref().map(|still| &still.bounds),
+        "offset_frames": pane.offset,
+        "failed": pane.error.is_some(),
+      })
+    });
+    serde_json::json!({
+      "incoming_shot": pair.incoming + 1,
+      "selected": if pair.selected == Side::Incoming { "incoming" } else {"outgoing"},
+      "outgoing": frames[0], "incoming": frames[1],
+      "pending": self.decoding(), "playing": self.playing(), "adjusted": pair.adjusted(),
+    })
+  }
+
+  pub(in crate::review) fn can_step(&self, side: Side, forward: bool) -> bool {
+    self
+      .pair
+      .as_ref()
+      .is_some_and(|pair| pair.panes[side as usize].step(side, forward).is_some())
+  }
+
   pub(in crate::review) fn note_frame(&self) -> Option<(usize, u64, notes::Edge)> {
     let pair = self.pair.as_ref()?;
     if pair.trial.is_some() || self.busy.contains(&true) {
@@ -222,16 +253,15 @@ impl Review {
       .outgoing_position(pair.row(Side::Outgoing), end)
   }
 
+  pub(in crate::review) fn cut_reference(&self) -> Option<String> {
+    let (incoming, ranges) = self.comparison.proposed()?;
+    let clips = [incoming - 1, incoming].map(|row| &self.library.clips[self.visible[row]]);
+    reference::cut_json(clips, ranges)
+  }
+
   pub(in crate::review) fn copy_cut(&mut self, cx: &mut Context<Self>) {
-    let Some(pair) = &mut self.comparison.pair else {
-      return;
-    };
-    if pair.trial.is_some() {
-      return;
-    }
-    let clips = Side::BOTH.map(|side| &self.library.clips[self.visible[pair.row(side)]]);
-    if let Some(ranges) = pair.ranges(Version::Adjusted)
-      && let Some(json) = reference::cut_json(clips, ranges)
+    if let Some(json) = self.cut_reference()
+      && let Some(pair) = &mut self.comparison.pair
     {
       pair.feedback.copy(json, cx);
     }
@@ -385,14 +415,14 @@ impl Review {
     cx.notify();
   }
 
-  fn choose_pane(&mut self, side: Side, cx: &mut Context<Self>) {
+  pub(in crate::review) fn choose_pane(&mut self, side: Side, cx: &mut Context<Self>) {
     if let Some(pair) = &mut self.comparison.pair {
       pair.selected = side;
       cx.notify();
     }
   }
 
-  fn step_pane(&mut self, side: Side, forward: bool, cx: &mut Context<Self>) {
+  pub(in crate::review) fn step_pane(&mut self, side: Side, forward: bool, cx: &mut Context<Self>) {
     self.choose_pane(side, cx);
     if let Some(pair) = &self.comparison.pair
       && let Some(request) = pair.panes[side as usize].step(side, forward)
@@ -429,7 +459,7 @@ impl Review {
     true
   }
 
-  fn reset_comparison(&mut self, cx: &mut Context<Self>) {
+  pub(in crate::review) fn reset_comparison(&mut self, cx: &mut Context<Self>) {
     for side in Side::BOTH {
       if let Some(pair) = &mut self.comparison.pair {
         let pane = &mut pair.panes[side as usize];

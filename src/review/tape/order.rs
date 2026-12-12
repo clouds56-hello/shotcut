@@ -9,6 +9,8 @@ pub(super) use view::{HANDLE_HEIGHT, INSERT};
 #[derive(Default)]
 pub(super) struct Order {
   history: History,
+  // A programmatically assembled sequence has no saved baseline yet.
+  unsaved_sequence: bool,
   // Keep a removed shot's last trim until it can no longer be restored.
   removed: HashMap<usize, Range<u64>>,
   drag: Option<ShotDrag>,
@@ -56,7 +58,7 @@ impl SourceTape {
   }
 
   pub(in crate::review) fn order_changed(&self) -> bool {
-    self.order.history.dirty()
+    self.order.unsaved_sequence || self.order.history.dirty()
   }
 
   pub(in crate::review) fn order_exit_pending(&self) -> bool {
@@ -64,8 +66,13 @@ impl SourceTape {
   }
 
   pub(in crate::review) fn order_saved(&mut self) {
+    self.order.unsaved_sequence = false;
     self.order.history.mark_saved();
     self.order.confirm_exit = false;
+  }
+
+  pub(in crate::review) fn mark_new_sequence(&mut self) {
+    self.order.unsaved_sequence = true;
   }
 
   fn destination(&self) -> Option<Destination> {
@@ -108,6 +115,38 @@ impl Review {
       .comparison
       .selected_row()
       .or_else(|| self.current_row())
+  }
+
+  pub(in crate::review) fn change_shot(
+    &mut self,
+    from: usize,
+    to: Option<usize>,
+    cx: &mut Context<Self>,
+  ) -> Result<(), String> {
+    if !self.can_change_shots() || from >= self.visible.len() {
+      return Err("Shot unavailable or the sequence is read-only.".into());
+    }
+    match to {
+      Some(to) if to >= self.visible.len() => {
+        return Err("Destination is outside the sequence.".into());
+      }
+      Some(to) => self.change_order(Action::Move(from, to), cx),
+      None if self.visible.len() < 2 => {
+        return Err("Keep at least one shot in the sequence.".into());
+      }
+      None => self.change_order(Action::Remove(from), cx),
+    }
+    Ok(())
+  }
+
+  pub(in crate::review) fn can_revisit_order(&self, redo: bool) -> bool {
+    let history = &self.tape.order.history;
+    self.can_change_shots()
+      && if redo {
+        history.can_redo()
+      } else {
+        history.can_undo()
+      }
   }
 
   pub(in crate::review) fn remove_shot(&mut self, cx: &mut Context<Self>) {

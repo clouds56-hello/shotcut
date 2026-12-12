@@ -1,3 +1,4 @@
+mod agent;
 mod model;
 mod store;
 mod versions;
@@ -6,6 +7,7 @@ mod view;
 
 use super::*;
 use model::{Cursor, Edit};
+pub(super) use model::{Sequence, ShotInput};
 use std::{
   path::Path,
   thread::{self, JoinHandle},

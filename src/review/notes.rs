@@ -1,3 +1,4 @@
+mod agent;
 mod model;
 mod store;
 mod view;
@@ -18,6 +19,7 @@ struct Change {
 pub(super) struct Notes {
   records: Vec<Record>,
   selected: Option<usize>,
+  reveal_after_save: bool,
   pub(super) open: bool,
   all: bool,
   resolved: bool,
@@ -179,15 +181,14 @@ impl Review {
     let Some(editor) = &self.notes.editor else {
       return;
     };
-    let text = self.note_input.read(cx).text().trim();
-    if text.is_empty() {
-      self.notes.error = Some("Write a note before saving.".into());
+    let Ok(text) = agent::clean_line(self.note_input.read(cx).text()) else {
+      self.notes.error = Some("Write a single line before saving.".into());
       cx.focus_view(&self.note_input, window);
       cx.notify();
       return;
-    }
+    };
     let mut record = editor.record.clone();
-    record.note.text = text.to_owned();
+    record.note.text = text;
     let change = Change {
       record,
       prior: editor.prior,
@@ -246,7 +247,7 @@ impl Review {
           self.notes.records.push(record);
           self.notes.records.len() - 1
         };
-        if self.notes.editor.take().is_some() {
+        if self.notes.editor.take().is_some() || self.notes.reveal_after_save {
           self.note_input.update(cx, |input, cx| input.clear(cx));
           self.notes.open = true;
           if self.preview.is_none() {
@@ -260,6 +261,7 @@ impl Review {
         }
       }
     }
+    self.notes.reveal_after_save = false;
     cx.notify();
   }
 

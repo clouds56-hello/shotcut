@@ -23,10 +23,10 @@ impl FolderViews {
 }
 
 pub(super) struct Panels {
-  pool: bool,
+  pub(super) pool: bool,
   pub(super) filmstrips: bool,
-  inspector: bool,
-  prefer_inspector: bool,
+  pub(super) inspector: bool,
+  pub(super) prefer_inspector: bool,
   pub(super) cinema: bool,
 }
 
@@ -347,6 +347,7 @@ impl Review {
 
 impl Render for Review {
   fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    self.control.rendered(self.agent_pending());
     let trial = self.comparison.playing();
     if !trial {
       self.follow_tape_view();

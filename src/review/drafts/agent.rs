@@ -1,0 +1,222 @@
+use super::*;
+use serde::Deserialize;
+use serde_json::{Value, json};
+
+#[derive(Deserialize)]
+#[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
+enum Request {
+  Edit(Action),
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
+enum Action {
+  List {},
+  Picks {},
+  Open { version: u64 },
+  Compare { a: u64, b: u64 },
+  CancelCompare {},
+  Switch(versions::agent::Switch),
+  EditActive {},
+  Save {},
+  Export {},
+  Return {},
+  Discard {},
+}
+
+impl Drafts {
+  fn version_index(&self, version: u64) -> Result<usize, String> {
+    self
+      .versions
+      .binary_search(&version)
+      .map_err(|_| format!("Saved edit v{version} is unavailable."))
+  }
+}
+
+fn edit_error(message: &str) -> &str {
+  if message.contains(['/', '\\']) {
+    "Could not complete the edit operation. Check the saved version and its media."
+  } else {
+    message
+  }
+}
+
+impl Review {
+  pub(in crate::review) fn agent_edit_state(&self) -> Value {
+    let mode = if self.comparing_versions() {
+      "compare"
+    } else if self.preview.is_some() {
+      "sequence"
+    } else {
+      "review"
+    };
+    let can_export = self.can_save_edit();
+    let can_save =
+      can_export && !self.comparing_versions() && !self.notes.composing() && !self.notes.saving();
+    json!({
+      "mode": mode,
+      "versions": self.drafts.versions,
+      "selected_version": self.drafts.selected(),
+      "current_version": self.preview.as_ref().and_then(|p| p.version),
+      "comparison": self.agent_version_state(),
+      "pending": self.drafts.busy(),
+      "error": self.drafts.error.as_deref().map(edit_error),
+      "order_changed": self.tape.order_changed(),
+      "cut_adjusted": self.comparison.adjusted(),
+      "can_export": can_export,
+      "can_save": can_save,
+    })
+  }
+
+  pub(in crate::review) fn agent_edit(
+    &mut self,
+    args: Value,
+    window: &mut Window,
+    cx: &mut Context<Self>,
+  ) -> Result<Value, String> {
+    let Request::Edit(action) = serde_json::from_value(args)
+      .map_err(|_| "Invalid edit request. Check the action and its fields.")?;
+    match action {
+      Action::List {} => return Ok(self.agent_edit_state()),
+      Action::CancelCompare {} => {
+        if !self.cancel_version_load(cx) {
+          return Err("No version comparison is loading.".into());
+        }
+      }
+      _ if self.loading || self.drafts.busy() => {
+        return Err("Wait for the clip folder or edit operation to finish.".into());
+      }
+      _ if self.scrub.is_some() || self.tape.dragging() => {
+        return Err("Finish dragging before changing the sequence.".into());
+      }
+      Action::Export {} => {
+        if !self.can_save_edit() {
+          return Err("Open a sequence and wait for its cut and music to load.".into());
+        }
+        // Reuse the public handoff format. Serializing Edit directly would
+        // expose private metadata and the full music path.
+        let json = self
+          .capture_edit()
+          .and_then(|edit| edit.clipboard_json())
+          .map_err(|message| edit_error(&message).to_owned())?;
+        return serde_json::from_str(&json).map_err(|_| "Could not export this edit.".into());
+      }
+      _ if self.notes.composing() || self.notes.saving() => {
+        return Err("Finish the current review note first.".into());
+      }
+      Action::Picks {} => {
+        if !self.can_play_picks() || self.music.loading() {
+          return Err("Start in review with a playable source and at least one saved pick.".into());
+        }
+        self.focus_player(window, cx);
+        self.drafts.error = None;
+        self.park_review(self.picked_indices(), None, cx);
+        self.tape.rebuild(&self.library.clips, &self.visible);
+        self.seek_tape(0, 0., cx);
+      }
+      Action::Open { .. } | Action::Compare { .. } if !self.can_open_edit() => {
+        return Err(
+          "Start in review with a saved edit and wait for media and flags to load.".into(),
+        );
+      }
+      Action::Open { version } => {
+        let index = self.drafts.version_index(version)?;
+        self.drafts.selected = index;
+        self.open_edit(window, cx);
+      }
+      Action::Compare { a, b } => {
+        if a == b {
+          return Err("Choose two different saved versions.".into());
+        }
+        let reference = self.drafts.version_index(a)?;
+        let selected = self.drafts.version_index(b)?;
+        self.drafts.selected = selected;
+        self.drafts.reference = Some(reference);
+        self.compare_versions(window, cx);
+      }
+      Action::Switch(request) => self.agent_switch_version(request, cx)?,
+      Action::EditActive {} => {
+        if !self.comparing_versions() {
+          return Err("Compare two saved versions first.".into());
+        }
+        self.edit_active_version(cx);
+      }
+      Action::Save {} => {
+        if self.comparing_versions() {
+          return Err("Use edit_active before saving the active version.".into());
+        }
+        if !self.can_save_edit() {
+          return Err("Open a sequence and wait for its cut and music to load.".into());
+        }
+        self.save_edit(window, cx);
+        if let Some(error) = &self.drafts.error {
+          return Err(edit_error(error).to_owned());
+        }
+      }
+      Action::Return {} | Action::Discard {} => {
+        if self.preview.is_none() {
+          return Err("The viewer is already in review.".into());
+        }
+        if matches!(action, Action::Return {})
+          && (self.tape.order_changed() || self.comparison.adjusted())
+        {
+          return Err("Unsaved sequence changes. Save first or use discard explicitly.".into());
+        }
+        if matches!(action, Action::Return {})
+          && self.comparison.active()
+          && self.comparison.proposed().is_none()
+        {
+          return Err("Wait for the proposed cut to settle or use discard explicitly.".into());
+        }
+        self.return_to_review(cx);
+      }
+    }
+    Ok(self.agent_edit_state())
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  #[test]
+  fn edit_fields_are_strict_and_specific_to_each_action() {
+    for request in [
+      json!({"op":"edit","action":"list"}),
+      json!({"op":"edit","action":"compare","a":1,"b":7}),
+      json!({"op":"edit","action":"switch","side":"a","matching":"source"}),
+      json!({"op":"edit","action":"switch","side":"b"}),
+      json!({"op":"edit","action":"edit_active"}),
+      json!({"op":"edit","action":"discard"}),
+    ] {
+      assert!(serde_json::from_value::<Request>(request).is_ok());
+    }
+    for request in [
+      json!({"op":"other","action":"list"}),
+      json!({"op":"edit","action":"save","version":1}),
+      json!({"op":"edit","action":"return","discard":true}),
+      json!({"op":"edit","action":"open","version":-1}),
+      json!({"op":"edit","action":"compare","a":1}),
+      json!({"op":"edit","action":"switch","side":"c"}),
+      json!({"op":"edit","action":"switch","side":"a","matching":"nearest"}),
+      json!({"op":"edit","action":"switch","side":"b","play":true}),
+    ] {
+      assert!(serde_json::from_value::<Request>(request).is_err());
+    }
+  }
+
+  #[test]
+  fn versions_are_resolved_by_number_even_after_deletions() {
+    let mut drafts = Drafts::default();
+    drafts.versions.extend([1, 4, 8]);
+    assert_eq!(drafts.version_index(4), Ok(1));
+    assert!(drafts.version_index(2).is_err());
+    assert!(drafts.version_index(0).is_err());
+  }
+
+  #[test]
+  fn control_errors_omit_file_locations() {
+    assert_eq!(edit_error("No saved edits."), "No saved edits.");
+    assert!(!edit_error("Unavailable: private/track.wav").contains("private"));
+  }
+}

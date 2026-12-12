@@ -2,7 +2,8 @@ use super::*;
 use gpui::{MouseDownEvent, MouseMoveEvent, MouseUpEvent, fill, point};
 use std::{cell::Cell, rc::Rc};
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub(in crate::review) enum Zoom {
   In,
   Out,

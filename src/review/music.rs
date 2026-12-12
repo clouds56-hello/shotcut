@@ -1,3 +1,4 @@
+mod agent;
 mod attacks;
 mod hits;
 mod prepare;

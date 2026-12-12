@@ -2,7 +2,7 @@ use super::*;
 use tape::{Cut, PairPass};
 
 impl Review {
-  fn version_cuts(&self) -> Option<[Cut; 2]> {
+  pub(in crate::review) fn version_cuts(&self) -> Option<[Cut; 2]> {
     let session = self.versions.as_ref()?;
     let (here, there) = self
       .tape
@@ -13,7 +13,7 @@ impl Review {
     })
   }
 
-  pub(super) fn play_version_cuts(&mut self, cx: &mut Context<Self>) {
+  pub(in crate::review) fn play_version_cuts(&mut self, cx: &mut Context<Self>) {
     if self.tape.dragging() || self.scrub.is_some() {
       return;
     }

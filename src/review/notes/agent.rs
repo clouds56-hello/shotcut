@@ -1,0 +1,183 @@
+use super::*;
+use serde::Deserialize;
+use serde_json::{Value, json};
+
+#[derive(Deserialize)]
+#[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
+enum Request {
+  Notes(Action),
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
+enum Action {
+  List {},
+  Export {},
+  Add {
+    text: String,
+  },
+  Update {
+    id: String,
+    text: String,
+  },
+  Resolve {
+    id: String,
+    resolved: bool,
+  },
+  Jump {
+    id: String,
+  },
+  Panel {
+    open: bool,
+    all_versions: Option<bool>,
+    resolved: Option<bool>,
+  },
+}
+
+pub(super) fn clean_line(text: &str) -> Result<String, String> {
+  let text = text.trim();
+  if text.is_empty() || text.contains(['\n', '\r', '\0']) {
+    return Err("Provide one nonempty line of note text.".into());
+  }
+  Ok(text.to_owned())
+}
+
+impl Notes {
+  fn find(&self, id: &str) -> Result<usize, String> {
+    self
+      .records
+      .iter()
+      .position(|record| record.note.id == id)
+      .ok_or_else(|| "Unknown note ID.".into())
+  }
+}
+
+impl Review {
+  pub(in crate::review) fn agent_notes_state(&self) -> Value {
+    json!({
+      "panel": self.notes.open,
+      "all_versions": self.notes.all,
+      "resolved": self.notes.resolved,
+      "open_count": self.note_positions(false).len(),
+      "done_count": self.note_positions(true).len(),
+      "writing": self.notes.composing(),
+      "pending": self.notes.saving(),
+      "error": self.notes.error,
+    })
+  }
+
+  pub(in crate::review) fn agent_notes(
+    &mut self,
+    args: Value,
+    window: &mut Window,
+    cx: &mut Context<Self>,
+  ) -> Result<Value, String> {
+    let Request::Notes(action) =
+      serde_json::from_value(args).map_err(|_| "Invalid notes action or fields.")?;
+    let change = match action {
+      Action::List {} => {
+        let notes: Vec<_> = self.notes.records.iter().map(|item| {
+          let n = &item.note;
+          let a = &n.anchor;
+          let position = self.tape.note_position(item.index, a.source_ms);
+          json!({
+            "id":n.id, "text":n.text, "resolved":n.resolved,
+            "segment_id":a.segment_id, "source_ms":a.source_ms, "source_file":a.source_file,
+            "original_scope":a.scope, "original_shot":a.shot, "original_timeline_ms":a.timeline_ms,
+            "original_draft":a.draft, "edge":a.edge, "on_tape":position.is_some(),
+            "current_tape_ms":position.map(|(_, t)|t),
+          })
+        }).collect();
+        return Ok(Value::Array(notes));
+      }
+      Action::Export {} => {
+        if self.comparison.adjusted() {
+          return Err("Save or reset the cut before exporting notes.".into());
+        }
+        let positions = self.note_positions(false);
+        let json = self
+          .notes
+          .handoff(self.note_scope(), self.note_draft(), &positions)
+          .ok_or("No open notes in the current filter.")?;
+        return serde_json::from_str(&json).map_err(|_| "Could not prepare notes.".into());
+      }
+      Action::Panel {
+        open,
+        all_versions,
+        resolved,
+      } => {
+        if self.notes.open != open {
+          self.toggle_notes(window, cx);
+        }
+        if let Some(all) = all_versions {
+          self.notes.all = all;
+        }
+        if let Some(done) = resolved {
+          self.notes.resolved = done;
+        }
+        self.notes.feedback.clear();
+        self.note_scroll.scroll_to_item(0);
+        return Ok(self.agent_notes_state());
+      }
+      _ if !self.note_available() => {
+        return Err("Cannot change notes during another operation.".into());
+      }
+      Action::Jump { id } => {
+        if self.comparison.adjusted() {
+          return Err("Save or reset the cut first.".into());
+        }
+        let record = self.notes.find(&id)?;
+        let item = &self.notes.records[record];
+        let source_ms = item.note.anchor.source_ms;
+        let (row, tape_ms) = self
+          .tape
+          .note_position(item.index, source_ms)
+          .ok_or("This frame is absent from the current sequence.")?;
+        self.notes.all |= item.note.anchor.scope != self.note_scope();
+        self.jump_note(
+          Position {
+            record,
+            row,
+            source_ms,
+            tape_ms,
+          },
+          window,
+          cx,
+        );
+        return Ok(json!({"id":id}));
+      }
+      Action::Add { text } => {
+        let text = clean_line(&text)?;
+        self.pause_for_note(cx);
+        let mut record = self.capture_note()?;
+        record.note.text = text;
+        Change {
+          record,
+          prior: None,
+        }
+      }
+      Action::Update { id, text } => {
+        let index = self.notes.find(&id)?;
+        let mut record = self.notes.records[index].clone();
+        record.note.text = clean_line(&text)?;
+        Change {
+          record,
+          prior: Some(index),
+        }
+      }
+      Action::Resolve { id, resolved } => {
+        let index = self.notes.find(&id)?;
+        let mut record = self.notes.records[index].clone();
+        record.note.resolved = resolved;
+        Change {
+          record,
+          prior: Some(index),
+        }
+      }
+    };
+    let id = change.record.note.id.clone();
+    self.notes.reveal_after_save = change.prior.is_none();
+    self.notes.publish(self.clips_dir.clone(), change);
+    Ok(json!({"id":id}))
+  }
+}

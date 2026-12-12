@@ -3,7 +3,7 @@ use super::*;
 use gpui::{Focusable, KeyDownEvent, PathBuilder, point};
 
 #[derive(Clone, Copy)]
-enum Transport {
+pub(super) enum Transport {
   PreviousClip,
   StepBack,
   Toggle,
@@ -246,7 +246,12 @@ impl Review {
     cx.stop_propagation();
   }
 
-  fn transport(&mut self, command: Transport, window: &mut Window, cx: &mut Context<Self>) {
+  pub(super) fn transport(
+    &mut self,
+    command: Transport,
+    window: &mut Window,
+    cx: &mut Context<Self>,
+  ) {
     self.focus_player(window, cx);
     match command {
       Transport::PreviousClip => return self.move_selection(-1, cx),
