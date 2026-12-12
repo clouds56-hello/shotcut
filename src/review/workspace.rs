@@ -343,6 +343,7 @@ impl Render for Review {
     if !trial {
       self.follow_tape_view();
     }
+    self.request_audio(cx);
     let viewport = window.viewport_size();
     let preview = self.preview.is_some();
     let (pool, inspector) = if preview {
@@ -459,6 +460,7 @@ mod tests {
       layout: Layout {
         source_tape: true,
         filmstrips: true,
+        hide_waveforms: true,
       },
       position: Some(("same-id".into(), 1234)),
     };
@@ -469,6 +471,7 @@ mod tests {
     let restored = views.switch(b.clone(), other, &a);
     assert_eq!(restored.position.as_ref().unwrap().1, 1234);
     assert!(restored.layout.source_tape && restored.layout.filmstrips);
+    assert!(restored.layout.hide_waveforms);
     let other = views.switch(a, restored, &b);
     assert_eq!(other.position.unwrap().1, 5678);
     assert_eq!(other.layout, Layout::default());

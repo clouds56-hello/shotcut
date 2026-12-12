@@ -70,6 +70,13 @@ impl Review {
     let selection = self.selection();
     let compact = height < px(650.);
     let strip_height = if compact { 38. } else { 60. };
+    let wave_height = if self.waveforms.hidden || self.source_dir.is_none() {
+      0.
+    } else if compact {
+      20.
+    } else {
+      38.
+    };
     let track_width = f32::from(width) - 36.;
     let count = match self.media {
       MediaState::Loaded { aspect_ratio } => (track_width / (strip_height * aspect_ratio))
@@ -106,7 +113,7 @@ impl Review {
       })
       .collect::<Vec<_>>();
     let track = self
-      .track(clip, span, track_width, strip_height, cx)
+      .track(clip, span, track_width, strip_height + wave_height, cx)
       .child(
         div()
           .absolute()
@@ -119,6 +126,20 @@ impl Review {
           .overflow_hidden()
           .children(frames),
       )
+      .when(wave_height > 0., |track| {
+        track.when_some(self.selected, |track, index| {
+          track.child(
+            self
+              .waveforms
+              .lane(index, span.start..span.end, waveforms::Lane::Clip)
+              .absolute()
+              .left_0()
+              .right_0()
+              .bottom_0()
+              .h(px(wave_height)),
+          )
+        })
+      })
       .when_some(selection.clone(), |track, range| {
         let left = relative(span.fraction(range.start));
         let right = relative(1. - span.fraction(range.end));

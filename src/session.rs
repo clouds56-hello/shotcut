@@ -75,6 +75,7 @@ impl Placement {
 pub(crate) struct Layout {
   pub(crate) source_tape: bool,
   pub(crate) filmstrips: bool,
+  pub(crate) hide_waveforms: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -261,6 +262,7 @@ mod tests {
       layout: Layout {
         source_tape: true,
         filmstrips: false,
+        hide_waveforms: true,
       },
     };
     let value = serde_json::to_value(&state).unwrap();

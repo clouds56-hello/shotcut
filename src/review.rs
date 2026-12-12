@@ -7,6 +7,7 @@ mod skim;
 mod tape;
 mod timeline;
 mod transport;
+mod waveforms;
 mod workspace;
 
 use crate::{
@@ -117,6 +118,7 @@ pub struct Review {
   score: Option<u8>,
   search: Entity<SearchInput>,
   thumbnails: Thumbnails,
+  waveforms: waveforms::Waveforms,
   skim: skim::Skimmer,
   panels: workspace::Panels,
   visits: workspace::FolderViews,
@@ -203,6 +205,7 @@ impl Review {
       score: None,
       search,
       thumbnails: Thumbnails::default(),
+      waveforms: Default::default(),
       skim: skim::Skimmer::default(),
       panels: workspace::Panels::default(),
       visits: workspace::FolderViews::default(),
@@ -238,11 +241,13 @@ impl Review {
     crate::session::Layout {
       source_tape: self.review_tape().enabled,
       filmstrips: self.panels.filmstrips,
+      hide_waveforms: self.waveforms.hidden,
     }
   }
 
   pub(crate) fn restore_layout(&mut self, layout: crate::session::Layout) {
     self.tape.enabled = layout.source_tape;
+    self.waveforms.hidden = layout.hide_waveforms;
     if self.panels.filmstrips != layout.filmstrips {
       self.panels.filmstrips = layout.filmstrips;
       self.scroll = UniformListScrollHandle::new();
@@ -307,6 +312,7 @@ impl Review {
         }
         view.loading = false;
         view.thumbnails.clear(cx);
+        view.waveforms.clear();
         match result {
           Ok((library, search_index, flags)) => {
             let retain = view
@@ -424,6 +430,7 @@ impl Review {
               Directory::Source => {
                 view.source_dir = Some(path);
                 view.thumbnails.clear(cx);
+                view.waveforms.clear();
                 view.load_media(cx);
               }
             }

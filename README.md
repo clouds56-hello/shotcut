@@ -12,7 +12,7 @@ cargo run -- --clips-dir ./clips --source-dir /path/to/source-videos
 
 Both directory flags are optional. The clip directory defaults to `./clips`. Choose the source folder in the app if you omit `--source-dir`.
 
-Pass `--resume` to remember the last clip, source position, window bounds, and **Source Tape** and **Filmstrip** settings between launches. Clip Review saves these in `.clip-review/session.json` in the clip folder specified at launch. Playback always starts paused. Search, filters, temporary marks, and zoom reset on launch.
+Pass `--resume` to remember the last clip, source position, window bounds, and the **Source Tape**, **Filmstrip** and waveform settings between launches. Clip Review saves these in `.clip-review/session.json` in the clip folder specified at launch. Playback always starts paused. Search, filters, temporary marks, and zoom reset on launch.
 
 Changing clip folders resets the search and filters. The window remembers each folder's layout and playhead until it closes. To save another folder's session across launches, start with that folder as `--clips-dir` and pass `--resume`.
 
@@ -30,10 +30,15 @@ The small squares below a filmstrip show marker positions. A line from a square 
 
 The source viewer displays the original file timestamp. The ruler below it measures time from the start of the clip. Drag across the filmstrip to scrub, or click a marker on the ruler or in **Inspector** to pause on that moment. **Copy reference** copies the clip ID, source interval, and selected marker. **Show JSON** reveals the clip file in Finder.
 
+Drag across the green waveform under either filmstrip to locate a sound. The outer shape shows peaks and the brighter center shows root mean square level across all channels of the first enabled audio track. **Silent** means that the clip contains a track with no audible samples. **No audio** means that there is no enabled audio track. Press W or use the waveform button to hide or show both lanes independently of muting playback.
+
+Waveforms are read locally on demand, starting with the current clip. A bounded in-memory cache is cleared on refresh or a source folder change. When the tape spans more than 96 visible clips, zoom in to see their waveforms. The lower filmstrip still shows the selected clip.
+
 | Key | Action |
 | --- | --- |
 | Space or click the viewer | Play, pause, or replay from the in point |
 | T | Toggle Source Tape for the filtered clips |
+| W | Show or hide source audio waveforms |
 | P | Play all picks or return to review |
 | C | Play or replay the nearest cut in the picks preview |
 | Q | Compare the two frames at a cut or return to single view |

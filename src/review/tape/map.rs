@@ -23,6 +23,17 @@ pub(crate) struct Entry {
   source: Range<u64>,
 }
 
+impl Entry {
+  pub(super) fn visible_source(&self, viewport: Range<u64>) -> Option<Range<u64>> {
+    let start = self.start_ms.max(viewport.start);
+    let end = self.end_ms.min(viewport.end);
+    (start < end).then(|| {
+      let source_at = |time: u64| self.source.start + (time - self.start_ms);
+      source_at(start)..source_at(end)
+    })
+  }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct Cut {
   pub(super) incoming: usize,
@@ -214,6 +225,17 @@ mod tests {
       editorial_note: None,
       framing: None,
     }
+  }
+
+  #[test]
+  fn a_zoomed_tape_preserves_source_times_across_a_filtered_cut() {
+    let clips = [clip(1000, 5000), clip(0, 2000), clip(7000, 10_000)];
+    let map = TapeMap::new(&clips, &[0, 2]);
+    let entries = map.entries();
+    assert_eq!(entries[0].visible_source(3500..4500), Some(4500..5000));
+    assert_eq!(entries[1].visible_source(3500..4500), Some(7000..7500));
+    assert_eq!(entries[1].visible_source(2000..4000), None);
+    assert_eq!(entries[1].visible_source(4500..5000), Some(7500..8000));
   }
 
   #[test]

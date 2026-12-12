@@ -1,4 +1,7 @@
+mod audio;
+
 use crate::library::{Clip, Framing};
+pub(crate) use audio::AudioBuffer;
 use image::{Frame, RgbaImage};
 use objc2::{
   MainThreadMarker,

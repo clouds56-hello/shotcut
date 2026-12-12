@@ -51,6 +51,13 @@ impl Review {
     if searching || key.modifiers.platform || key.modifiers.control {
       return;
     }
+    if key.key == "w" && !key.modifiers.shift && !key.modifiers.alt && !self.comparison.playing() {
+      if !event.is_held {
+        self.toggle_waveforms(window, cx);
+      }
+      cx.stop_propagation();
+      return;
+    }
     if self.comparison.active()
       && !key.modifiers.shift
       && !key.modifiers.alt
@@ -396,7 +403,10 @@ impl Review {
             div()
               .flex_1()
               .flex()
+              .gap_1()
+              .items_center()
               .justify_end()
+              .when(!preview, |bar| bar.child(self.waveform_button(cx)))
               .child(self.mute_button(cx)),
           )
       })

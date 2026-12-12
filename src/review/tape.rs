@@ -80,6 +80,22 @@ impl Landing {
 }
 
 impl SourceTape {
+  pub(super) fn audio_indices(&self) -> Vec<usize> {
+    if !self.enabled {
+      return Vec::new();
+    }
+    let rows = self
+      .map
+      .visible_entries(self.viewport.start(), self.viewport.end());
+    if rows.len() > waveforms::MAX_VISIBLE {
+      return Vec::new();
+    }
+    self.map.entries()[rows]
+      .iter()
+      .map(|entry| entry.index)
+      .collect()
+  }
+
   pub(super) fn park(&mut self) {
     // Keep the user's framing, including a viewport panned off the playhead.
     // Decoders and in-flight playback commands belong to the outgoing pass.

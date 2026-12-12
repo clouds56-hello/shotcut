@@ -71,6 +71,57 @@ impl Review {
     let hover = hover_ms.and_then(|ms| tape.at(ms));
     let visible = tape.visible_entries(viewport.start(), viewport.end());
     let count = visible.len();
+    let wave_height = if self.waveforms.hidden || self.source_dir.is_none() {
+      0.
+    } else if preview {
+      28.
+    } else if compact {
+      12.
+    } else {
+      18.
+    };
+    let audio = (wave_height > 0.).then(|| {
+      let row = div()
+        .absolute()
+        .bottom_0()
+        .left_0()
+        .right_0()
+        .h(px(wave_height));
+      if count > waveforms::MAX_VISIBLE {
+        return row
+          .flex()
+          .items_center()
+          .justify_center()
+          .text_size(px(10.))
+          .text_color(rgb(MUTED))
+          .child("Zoom in for audio");
+      }
+      row.children(visible.clone().filter_map(|i| {
+        let entry = &tape.entries()[i];
+        let left = (fraction(entry.start_ms) * track_width).round();
+        let right = (fraction(entry.end_ms) * track_width).round();
+        if right - left < 1. {
+          return None;
+        }
+        let source = entry.visible_source(viewport.start()..viewport.end())?;
+        Some(
+          self
+            .waveforms
+            .lane(
+              entry.index,
+              source,
+              waveforms::Lane::Tape {
+                selected: active == i,
+                width: right - left,
+              },
+            )
+            .absolute()
+            .left(px(left))
+            .w(px((right - left - 1.).max(1.)))
+            .h_full(),
+        )
+      }))
+    });
     let mut grid = FrameGrid::new(viewport, track_width, TAPE_THUMBNAILS.saturating_sub(count));
     let cells = visible.filter_map(|i| {
       let entry = &tape.entries()[i];
@@ -115,7 +166,7 @@ impl Review {
         .absolute()
         .left(px(left))
         .w(px((cell_width - 1.).max(1.)))
-        .h_full()
+        .h(px(track_height))
         .flex()
         .items_center()
         .overflow_hidden()
@@ -211,7 +262,7 @@ impl Review {
       .id("source-tape-overview")
       .relative()
       .w_full()
-      .h(px(track_height))
+      .h(px(track_height + wave_height))
       .bg(rgb(0x07090c))
       .cursor_pointer()
       .child(
@@ -223,6 +274,7 @@ impl Review {
         .size_full(),
       )
       .children(cells)
+      .children(audio)
       .when_some(self.tape.cut, |strip, cut| {
         strip
           .when(
@@ -408,6 +460,7 @@ impl Review {
               .text_color(rgb(MUTED)),
             )
           })
+          .when(preview, |bar| bar.child(self.waveform_button(cx)))
           .child(self.zoom_controls(position, cx)),
       )
       .when(viewport.zoomed(), |panel| {
