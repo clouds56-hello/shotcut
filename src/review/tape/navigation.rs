@@ -88,7 +88,7 @@ impl Review {
         .h(px(20.))
         .w(px(width))
         .px_1()
-        .tooltip(move |_, cx| cx.new(|_| transport::Tip(tip)).into())
+        .tooltip(hint(tip))
         .on_click(cx.listener(move |view, _, window, cx| view.zoom_tape(action, window, cx)))
     };
     div()

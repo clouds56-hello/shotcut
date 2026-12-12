@@ -138,7 +138,7 @@ impl Review {
         .h(px(24.))
         .flex_none()
         .when(!copied, |item| item.bg(rgb(BORDER)))
-        .tooltip(move |_, cx| cx.new(|_| transport::Tip(tip)).into())
+        .tooltip(hint(tip))
         .when_else(
           self.picks_ready(),
           |item| item.on_click(cx.listener(|view, _, _, cx| view.copy_picks(cx))),

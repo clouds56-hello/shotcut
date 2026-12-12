@@ -106,17 +106,14 @@ impl Review {
       .flex_none()
       .children(actions.into_iter().map(|(step, id, label, tip)| {
         let enabled = !self.loading && self.flags.next(step).is_some();
-        button(id, label, false)
-          .tooltip(move |_, cx| cx.new(|_| transport::Tip(tip)).into())
-          .when_else(
-            enabled,
-            |item| {
-              item.on_click(
-                cx.listener(move |view, _, window, cx| view.revisit_flag(step, window, cx)),
-              )
-            },
-            |item| item.opacity(0.45).cursor_default(),
-          )
+        button(id, label, false).tooltip(hint(tip)).when_else(
+          enabled,
+          |item| {
+            item
+              .on_click(cx.listener(move |view, _, window, cx| view.revisit_flag(step, window, cx)))
+          },
+          |item| item.opacity(0.45).cursor_default(),
+        )
       }))
   }
 
@@ -161,10 +158,7 @@ impl Review {
             Filter::Only(flag) if active => button
               .bg(rgb(flag.background()))
               .text_color(rgb(flag.color())),
-            Filter::New => button.tooltip(|_, cx| {
-              cx.new(|_| transport::Tip("Clips with no review flag"))
-                .into()
-            }),
+            Filter::New => button.tooltip(hint("Clips with no review flag")),
             _ => button,
           })
           .on_click(cx.listener(move |view, _, window, cx| {
@@ -207,7 +201,7 @@ impl Review {
               .bg(rgb(flag.background()))
               .text_color(rgb(flag.color()))
           })
-          .tooltip(move |_, cx| cx.new(|_| transport::Tip(label)).into())
+          .tooltip(hint(label))
           .when_else(
             disabled,
             |button| button.opacity(0.4).cursor_default(),

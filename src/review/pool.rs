@@ -242,20 +242,14 @@ impl Review {
             button("skim", "Skim", !self.skim.disabled)
               .h(px(22.))
               .flex_none()
-              .tooltip(|_, cx| {
-                cx.new(|_| transport::Tip("Preview by moving across a thumbnail    S"))
-                  .into()
-              })
+              .tooltip(hint("Preview by moving across a thumbnail    S"))
               .on_click(cx.listener(|view, _, window, cx| view.toggle_skim(window, cx))),
           )
           .child(
             button("pool-view", "Filmstrip", filmstrips)
               .h(px(22.))
               .flex_none()
-              .tooltip(|_, cx| {
-                cx.new(|_| transport::Tip("Switch between list and filmstrip    V"))
-                  .into()
-              })
+              .tooltip(hint("Switch between list and filmstrip    V"))
               .on_click(cx.listener(|view, _, window, cx| view.toggle_pool_view(window, cx))),
           ),
       )

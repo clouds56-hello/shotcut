@@ -814,6 +814,30 @@ fn button_base(id: impl Into<gpui::ElementId>, label: impl Into<SharedString>) -
     .child(div().truncate().child(label.into()))
 }
 
+fn hint(
+  text: impl Into<SharedString>,
+) -> impl Fn(&mut Window, &mut App) -> gpui::AnyView + 'static {
+  let text = text.into();
+  move |_, cx| cx.new(|_| Tip(text.clone())).into()
+}
+
+struct Tip(SharedString);
+
+impl Render for Tip {
+  fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+    div()
+      .px_2()
+      .py_1()
+      .bg(rgb(RAISED))
+      .border_1()
+      .border_color(rgb(BORDER))
+      .rounded(px(3.))
+      .text_xs()
+      .text_color(rgb(TEXT))
+      .child(self.0.clone())
+  }
+}
+
 fn section_header(label: &'static str) -> Div {
   div()
     .h(px(36.))

@@ -106,10 +106,13 @@ impl Review {
   }
 
   fn toolbar(&self, pool: bool, inspector: bool, cx: &mut Context<Self>) -> Div {
-    let source = self.source_dir.as_ref().map_or_else(
-      || "Choose source".to_string(),
-      |dir| format!("Media   {}", folder_name(dir)),
-    );
+    // Let the folder labels absorb a narrow window. Keep every action readable.
+    let folder = |id: &'static str, label: String, missing| {
+      button(id, label.clone(), missing)
+        .min_w(px(100.))
+        .max_w(px(260.))
+        .tooltip(hint(label))
+    };
     div()
       .flex()
       .items_center()
@@ -120,20 +123,22 @@ impl Review {
       .bg(rgb(PANEL))
       .border_b_1()
       .border_color(rgb(0x08090a))
-      .child(button("pool", "Media Pool", pool).on_click(cx.listener(
-        move |view, _, window, cx| {
-          if pool {
-            view.panels.pool = false;
-          } else {
-            view.panels.show_pool();
-          }
-          view.focus_player(window, cx);
-          cx.notify();
-        },
-      )))
+      .child(
+        button("pool", "Media Pool", pool)
+          .flex_none()
+          .on_click(cx.listener(move |view, _, window, cx| {
+            if pool {
+              view.panels.pool = false;
+            } else {
+              view.panels.show_pool();
+            }
+            view.focus_player(window, cx);
+            cx.notify();
+          })),
+      )
       .child(div().mx_2().w(px(1.)).h(px(18.)).bg(rgb(BORDER)))
       .child(
-        button(
+        folder(
           "clips-dir",
           format!("Clips   {}", folder_name(&self.clips_dir)),
           false,
@@ -141,37 +146,47 @@ impl Review {
         .on_click(cx.listener(|view, _, _, cx| view.choose_dir(Directory::Clips, cx))),
       )
       .child(
-        button("source-dir", source, self.source_dir.is_none())
-          .on_click(cx.listener(|view, _, _, cx| view.choose_dir(Directory::Source, cx))),
+        folder(
+          "source-dir",
+          self.source_dir.as_ref().map_or_else(
+            || "Choose source".to_owned(),
+            |dir| format!("Media   {}", folder_name(dir)),
+          ),
+          self.source_dir.is_none(),
+        )
+        .on_click(cx.listener(|view, _, _, cx| view.choose_dir(Directory::Source, cx))),
       )
       .child(
-        button("refresh", "Refresh", false).on_click(cx.listener(|view, _, _, cx| view.reload(cx))),
+        button("refresh", "Refresh", false)
+          .flex_none()
+          .tooltip(hint("Reload clips and flags    ⌘R"))
+          .on_click(cx.listener(|view, _, _, cx| view.reload(cx))),
       )
       .child(div().mx_1().w(px(1.)).h(px(18.)).bg(rgb(BORDER)))
       .child(self.history_controls(cx))
       .child(div().flex_1())
       .child(
         button("tape", "Source Tape", self.tape.enabled)
-          .tooltip(|_, cx| {
-            cx.new(|_| transport::Tip("Play filtered clips in sequence    T"))
-              .into()
-          })
+          .flex_none()
+          .tooltip(hint("Play filtered clips in sequence    T"))
           .on_click(cx.listener(|view, _, window, cx| view.toggle_tape(window, cx))),
       )
       .child(
         button("cinema", "Cinema", self.panels.cinema)
+          .flex_none()
+          .tooltip(hint("Toggle cinema view    F"))
           .on_click(cx.listener(|view, _, window, cx| view.toggle_cinema(window, cx))),
       )
       .child(
-        button("inspector", "Inspector", inspector).on_click(cx.listener(
-          move |view, _, window, cx| {
+        button("inspector", "Inspector", inspector)
+          .flex_none()
+          .on_click(cx.listener(move |view, _, window, cx| {
             view.panels.cinema = false;
             view.panels.inspector = !inspector;
             view.panels.prefer_inspector = true;
             view.focus_player(window, cx);
             cx.notify();
-          },
-        )),
+          })),
       )
   }
 

@@ -237,7 +237,7 @@ impl Review {
         .items_center()
         .rounded(px(3.))
         .child(symbol(command, playing, color))
-        .tooltip(move |_, cx| cx.new(|_| Tip(label)).into())
+        .tooltip(hint(label))
         .when(enabled, |button| {
           button
             .cursor_pointer()
@@ -300,22 +300,6 @@ impl Review {
             ),
           )
       })
-  }
-}
-
-pub(super) struct Tip(pub(super) &'static str);
-impl Render for Tip {
-  fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-    div()
-      .px_2()
-      .py_1()
-      .bg(rgb(RAISED))
-      .border_1()
-      .border_color(rgb(BORDER))
-      .rounded(px(3.))
-      .text_xs()
-      .text_color(rgb(TEXT))
-      .child(self.0)
   }
 }
 
