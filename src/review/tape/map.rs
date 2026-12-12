@@ -21,6 +21,14 @@ pub(crate) struct Entry {
   source: Range<u64>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct Cut {
+  pub(super) incoming: usize,
+  pub(super) start_ms: u64,
+  pub(super) join_ms: u64,
+  pub(super) end_ms: u64,
+}
+
 impl TapeMap {
   pub(crate) fn new(clips: &[Clip], visible: &[usize]) -> Self {
     let mut entries = Vec::with_capacity(visible.len());
@@ -93,6 +101,49 @@ impl TapeMap {
     &self.entries
   }
 
+  // Only interior edges are cuts. A short shot never borrows time from a
+  // third shot, and a tie between the two edges favors the next cut.
+  pub(super) fn nearest_cut(&self, position: u64) -> Option<Cut> {
+    if self.entries.len() < 2 {
+      return None;
+    }
+    let mut incoming = self
+      .entries
+      .partition_point(|e| e.start_ms < position)
+      .clamp(1, self.entries.len() - 1);
+    if incoming > 1
+      && position.abs_diff(self.entries[incoming - 1].start_ms)
+        < position.abs_diff(self.entries[incoming].start_ms)
+    {
+      incoming -= 1;
+    }
+    self.cut_at(incoming)
+  }
+
+  pub(super) fn adjacent_cut(&self, position: u64, forward: bool) -> Option<Cut> {
+    let incoming = if forward {
+      self.entries.partition_point(|e| e.start_ms <= position)
+    } else {
+      self
+        .entries
+        .partition_point(|e| e.start_ms < position)
+        .checked_sub(1)?
+    };
+    self.cut_at(incoming)
+  }
+
+  fn cut_at(&self, incoming: usize) -> Option<Cut> {
+    let left = self.entries.get(incoming.checked_sub(1)?)?;
+    let right = self.entries.get(incoming)?;
+    let join_ms = right.start_ms;
+    Some(Cut {
+      incoming,
+      start_ms: left.start_ms.max(join_ms.saturating_sub(1000)),
+      join_ms,
+      end_ms: right.end_ms.min(join_ms.saturating_add(1000)),
+    })
+  }
+
   pub(super) fn visible_entries(&self, start_ms: u64, end_ms: u64) -> Range<usize> {
     if start_ms >= end_ms {
       return 0..0;
@@ -161,6 +212,57 @@ mod tests {
       editorial_note: None,
       framing: None,
     }
+  }
+
+  #[test]
+  fn cut_playback_is_bounded_by_the_two_visible_neighbors() {
+    let clips = [
+      clip(500, 1000),
+      clip(0, 600),
+      clip(3520, 5720),
+      clip(6000, 6180),
+    ];
+    assert!(TapeMap::new(&clips, &[]).nearest_cut(0).is_none());
+    assert!(TapeMap::new(&clips, &[1]).nearest_cut(20).is_none());
+    let map = TapeMap::new(&clips, &[0, 2, 3]);
+    let first = Cut {
+      incoming: 1,
+      start_ms: 0,
+      join_ms: 500,
+      end_ms: 1500,
+    };
+    let second = Cut {
+      incoming: 2,
+      start_ms: 1700,
+      join_ms: 2700,
+      end_ms: 2880,
+    };
+    for time in [0, 500, 1599] {
+      assert_eq!(map.nearest_cut(time), Some(first));
+    }
+    for time in [1600, 2700, 2880] {
+      assert_eq!(map.nearest_cut(time), Some(second));
+    }
+    assert_eq!(map.at(second.start_ms), Some((1, 4720)));
+    assert_eq!(map.at(second.join_ms), Some((2, 6000)));
+  }
+
+  #[test]
+  fn cut_navigation_skips_the_current_join_and_never_wraps() {
+    let clips = [clip(500, 1000), clip(8000, 8370), clip(1200, 5200)];
+    let map = TapeMap::new(&clips, &[0, 1, 2]);
+    let prev = |time| map.adjacent_cut(time, false).map(|cut| cut.join_ms);
+    let next = |time| map.adjacent_cut(time, true).map(|cut| cut.join_ms);
+    assert_eq!(prev(0), None);
+    assert_eq!(next(0), Some(500));
+    assert_eq!(prev(500), None);
+    assert_eq!(next(500), Some(870));
+    assert_eq!(prev(510), Some(500));
+    assert_eq!(next(510), Some(870));
+    assert_eq!(prev(870), Some(500));
+    assert_eq!(next(870), None);
+    assert_eq!(prev(map.duration_ms()), Some(870));
+    assert_eq!(next(map.duration_ms()), None);
   }
 
   #[test]

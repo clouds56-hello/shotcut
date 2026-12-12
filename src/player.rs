@@ -57,6 +57,15 @@ pub struct Player {
 pub struct WarmClip(Playback);
 
 impl WarmClip {
+  /// Limit the initial playback pass without seeking the prepared frame again.
+  pub fn preview_intro(&mut self, duration_ms: u64) {
+    let clip = &mut self.0;
+    let end = clip.start_ms.saturating_add(duration_ms).min(clip.end_ms);
+    if end > clip.start_ms {
+      clip.set_preview(clip.start_ms..end, Audition::Once);
+    }
+  }
+
   pub fn prepare(&mut self) -> Result<bool, String> {
     self.0.update_seek(None);
     if let Some(error) = self.0.error() {
@@ -151,9 +160,7 @@ impl Player {
       return;
     }
     clip.request_seek(range.start, 1.);
-    // AVFoundation enforces the stop even between UI updates.
-    unsafe { clip.item.setForwardPlaybackEndTime(media_time(range.end)) };
-    clip.preview = Some(Preview { range, mode });
+    clip.set_preview(range, mode);
   }
 
   pub fn cancel_preview(&mut self) {
@@ -429,6 +436,12 @@ impl Playback {
       Audition::Loop => self.request_seek(preview.range.start, 1.),
       Audition::Once => self.clear_preview(),
     }
+  }
+
+  fn set_preview(&mut self, range: Range<u64>, mode: Audition) {
+    // AVFoundation enforces the stop even between UI updates.
+    unsafe { self.item.setForwardPlaybackEndTime(media_time(range.end)) };
+    self.preview = Some(Preview { range, mode });
   }
 
   fn clear_preview(&mut self) {

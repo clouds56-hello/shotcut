@@ -1,3 +1,4 @@
+mod cuts;
 mod frames;
 mod map;
 mod navigation;
@@ -6,6 +7,7 @@ mod viewport;
 
 use super::*;
 use crate::player::WarmClip;
+pub(super) use cuts::CutCommand;
 use map::TapeMap;
 pub(super) use navigation::Zoom;
 use viewport::Viewport;
@@ -22,6 +24,7 @@ pub(super) struct SourceTape {
   neighbor: Option<Neighbor>,
   waiting_rate: Option<f32>,
   landing: Option<Landing>,
+  cut: Option<map::Cut>,
 }
 
 struct Drag {
@@ -82,6 +85,7 @@ impl SourceTape {
     self.hover_ms = None;
     self.landing = None;
     self.waiting_rate = None;
+    self.cut = None;
   }
 
   pub(super) fn has_markers(&self) -> bool {
@@ -111,6 +115,7 @@ impl SourceTape {
   }
 
   pub(super) fn stop_autoplay(&mut self) {
+    self.cut = None;
     self.waiting_rate = None;
     if let Some(landing) = &mut self.landing {
       landing.rate = 0.;
@@ -229,6 +234,7 @@ impl Review {
   }
 
   pub(super) fn stop_handoff(&mut self, cx: &mut Context<Self>) -> bool {
+    self.tape.cut = None;
     if self.snapshot.playing
       && !self.snapshot.ready
       && let Ok(player) = &mut self.player
@@ -350,7 +356,13 @@ impl Review {
     }
     let Ok(player) = &mut self.player else { return };
     self.media = match next.state {
-      Preparation::Loaded(warm, aspect_ratio) => {
+      Preparation::Loaded(mut warm, aspect_ratio) => {
+        if let Some(cut) = self.tape.cut
+          && self.visible.get(cut.incoming) == Some(&index)
+          && rate > 0.
+        {
+          warm.preview_intro(cut.end_ms - cut.join_ms);
+        }
         player.swap(warm, rate);
         MediaState::Loaded { aspect_ratio }
       }

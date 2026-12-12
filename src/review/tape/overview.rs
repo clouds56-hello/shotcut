@@ -223,6 +223,38 @@ impl Review {
         .size_full(),
       )
       .children(cells)
+      .when_some(self.tape.cut, |strip, cut| {
+        strip
+          .when(
+            cut.start_ms < viewport.end() && cut.end_ms > viewport.start(),
+            |strip| {
+              strip.child(
+                div()
+                  .absolute()
+                  .top_0()
+                  .bottom_0()
+                  .left(relative(fraction(cut.start_ms)))
+                  .right(relative(1. - fraction(cut.end_ms)))
+                  .border_b_2()
+                  .border_t_2()
+                  .border_color(rgb(ACCENT))
+                  .bg(gpui::rgba(0x73d6ce24)),
+              )
+            },
+          )
+          .when(viewport.contains(cut.join_ms), |strip| {
+            strip.child(
+              div()
+                .absolute()
+                .top_0()
+                .bottom_0()
+                .left(relative(fraction(cut.join_ms)))
+                .ml(px(-1.))
+                .w(px(2.))
+                .bg(rgb(ACCENT)),
+            )
+          })
+      })
       .when_some(hover_ms, |strip, time| {
         strip.child(
           div()

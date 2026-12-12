@@ -41,6 +41,7 @@ impl Review {
       && !matches!(
         key.key.as_str(),
         "p"
+          | "c"
           | "j"
           | "k"
           | "l"
@@ -69,6 +70,12 @@ impl Review {
       }
     } else if key.modifiers.shift {
       match key.key.as_str() {
+        "left" if self.preview.is_some() && !event.is_held => {
+          self.play_cut(tape::CutCommand::Previous, window, cx)
+        }
+        "right" if self.preview.is_some() && !event.is_held => {
+          self.play_cut(tape::CutCommand::Next, window, cx)
+        }
         "z" if self.tape.enabled && !event.is_held => self.zoom_tape(tape::Zoom::Fit, window, cx),
         "=" | "+" if self.tape.enabled => self.zoom_tape(tape::Zoom::In, window, cx),
         "up" => self.jump_marker(false, window, cx),
@@ -83,6 +90,9 @@ impl Review {
           } else {
             self.start_pick_preview(window, cx);
           }
+        }
+        "c" if self.preview.is_some() && !event.is_held => {
+          self.play_cut(tape::CutCommand::Current, window, cx)
         }
         "=" | "+" if self.tape.enabled => self.zoom_tape(tape::Zoom::In, window, cx),
         "-" if self.tape.enabled => self.zoom_tape(tape::Zoom::Out, window, cx),
@@ -320,11 +330,20 @@ impl Review {
           .flex()
           .items_center()
           .px_3()
-          .child(div().flex_1().text_color(rgb(MUTED)).when_else(
-            playing && rate != 1.,
-            |label| label.child(format!("{rate}×")),
-            |label| label.child(format!("{} / {}", current + 1, self.visible.len())),
-          ))
+          .child(
+            div()
+              .flex_1()
+              .flex()
+              .items_center()
+              .gap_3()
+              .text_color(rgb(MUTED))
+              .when_else(
+                playing && rate != 1.,
+                |label| label.child(format!("{rate}×")),
+                |label| label.child(format!("{} / {}", current + 1, self.visible.len())),
+              )
+              .children(self.cut_control(cx)),
+          )
           .children(controls)
           .child(
             div().flex_1().flex().justify_end().child(
