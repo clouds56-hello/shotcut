@@ -167,7 +167,15 @@ impl Review {
           );
           let weak = view.downgrade();
           Some(
-            clip_row(clip, selected, slot, label, filmstrips).on_click(move |_, window, cx| {
+            clip_row(
+              clip,
+              selected,
+              slot,
+              label,
+              filmstrips,
+              state.flags.get(index),
+            )
+            .on_click(move |_, window, cx| {
               let _ = weak.update(cx, |view, cx| {
                 view.clear_skim(cx);
                 view.focus_player(window, cx);
@@ -270,7 +278,8 @@ impl Review {
               .text_color(rgb(MUTED))
               .child(div().flex_1().child("Quality"))
               .children(scores),
-          ),
+          )
+          .child(self.flag_filter_bar(cx)),
       )
       .child(rows)
       .when(!self.library.errors.is_empty(), |pool| {
@@ -434,6 +443,7 @@ fn clip_row(
   slot: Stateful<Div>,
   skim: Option<String>,
   filmstrips: bool,
+  flag: Option<crate::decisions::Decision>,
 ) -> Stateful<Div> {
   let duration = format!("{:.2}s", (clip.end_ms - clip.start_ms) as f64 / 1000.);
   div()
@@ -474,6 +484,15 @@ fn clip_row(
                 .text_color(rgb(if selected { ACCENT } else { TEXT }))
                 .child(clip.source_file.clone()),
             )
+            .when_some(flag, |row, flag| {
+              row.child(
+                div()
+                  .flex_none()
+                  .text_size(px(11.))
+                  .text_color(rgb(flag.color()))
+                  .child(flag.label()),
+              )
+            })
             .child(
               div()
                 .text_color(rgb(MUTED))

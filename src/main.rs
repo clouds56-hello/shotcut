@@ -1,3 +1,4 @@
+mod decisions;
 mod library;
 mod media;
 mod player;

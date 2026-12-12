@@ -1,3 +1,4 @@
+mod flags;
 mod marks;
 mod pool;
 mod skim;
@@ -96,6 +97,8 @@ pub struct Review {
   restore: Option<(String, u64)>,
   point_index: Option<usize>,
   marks: marks::Marks,
+  flags: flags::Store,
+  flag_filter: flags::Filter,
   tape: tape::SourceTape,
   usage: Usage,
   score: Option<u8>,
@@ -146,6 +149,7 @@ impl Review {
           .timer(Duration::from_millis(interval_ms))
           .await;
         let Ok(active) = view.update(cx, |view, cx| {
+          view.poll_flags(cx);
           view.refresh_player(cx);
           view.snapshot.playing
             || view.snapshot.seeking
@@ -170,6 +174,8 @@ impl Review {
       restore: None,
       point_index: None,
       marks: marks::Marks::default(),
+      flags: flags::Store::default(),
+      flag_filter: flags::Filter::Any,
       tape: tape::SourceTape::default(),
       usage: Usage::All,
       score: None,
@@ -233,6 +239,7 @@ impl Review {
   }
 
   fn reload(&mut self, cx: &mut Context<Self>) {
+    self.flags.finish();
     self.clear_skim(cx);
     self.tape.reset_clip();
     let path = self.clips_dir.clone();
@@ -244,7 +251,8 @@ impl Review {
     let work = cx.background_spawn(async move {
       library::load(&path).map(|library| {
         let search_index = library.clips.iter().map(search_text).collect();
-        (library, search_index)
+        let flags = flags::Store::load(&path, &library.clips);
+        (library, search_index, flags)
       })
     });
     cx.spawn(async move |view, cx| {
@@ -256,13 +264,14 @@ impl Review {
         view.loading = false;
         view.thumbnails.clear(cx);
         match result {
-          Ok((library, search_index)) => {
+          Ok((library, search_index, flags)) => {
             let retain = view
               .restore
               .as_ref()
               .map(|(id, _)| id.clone())
               .or_else(|| view.current().map(|clip| clip.segment_id.clone()));
             view.library = library;
+            view.flags = flags;
             view.search_index = search_index;
             view.selected = retain.and_then(|id| {
               view
@@ -277,6 +286,7 @@ impl Review {
           Err(error) => {
             view.load_error = Some(format!("Could not load clips: {error}"));
             view.search_index.clear();
+            view.flags = flags::Store::default();
             view.library = Library {
               clips: Vec::new(),
               errors: Vec::new(),
@@ -290,6 +300,10 @@ impl Review {
   }
 
   fn filter(&mut self, cx: &mut Context<Self>, reload_media: bool) {
+    self.filter_near(cx, reload_media, None);
+  }
+
+  fn filter_near(&mut self, cx: &mut Context<Self>, reload_media: bool, near: Option<usize>) {
     self.clear_skim(cx);
     let query = self.search.read(cx).query().trim().to_lowercase();
     let terms: Vec<_> = query.split_whitespace().collect();
@@ -300,6 +314,7 @@ impl Review {
       .enumerate()
       .filter_map(|(index, clip)| {
         (self.usage.matches(clip)
+          && self.flag_filter.matches(&self.flags, index)
           && self
             .score
             .is_none_or(|score| clip.image_quality.score == score)
@@ -314,7 +329,14 @@ impl Review {
     self.selected = self
       .selected
       .filter(|value| self.visible.contains(value))
+      .or_else(|| near.and_then(|anchor| flags::nearest(&self.visible, anchor)))
       .or_else(|| self.visible.first().copied());
+    if self.selected != previous {
+      self.restore = None;
+    }
+    if self.visible.is_empty() && self.flag_filter != flags::Filter::Any {
+      self.panels.show_pool();
+    }
     if reload_media || self.selected != previous {
       self.point_index = None;
       self.load_media(cx);
@@ -348,6 +370,7 @@ impl Review {
             view.status = None;
             match kind {
               Directory::Clips => {
+                view.flag_filter = flags::Filter::Any;
                 view.restore = None;
                 view.clips_dir = path;
                 view.reload(cx);
@@ -673,6 +696,20 @@ impl Review {
       .items_start()
       .text_color(rgb(MUTED))
       .child(message)
+      .when(
+        self.flag_filter != flags::Filter::Any && !self.loading,
+        |this| {
+          this.child(
+            button("show-all-flags", "Show all flags", false).on_click(cx.listener(
+              |view, _, window, cx| {
+                view.focus_player(window, cx);
+                view.flag_filter = flags::Filter::Any;
+                view.filter(cx, false);
+              },
+            )),
+          )
+        },
+      )
       .when(!self.loading && self.library.clips.is_empty(), |this| {
         this.child(
           button("open-empty", "Choose clip folder", false)
@@ -730,6 +767,13 @@ fn button(
   label: impl Into<SharedString>,
   active: bool,
 ) -> Stateful<Div> {
+  button_base(id, label)
+    .bg(rgb(if active { SELECTED } else { RAISED }))
+    .hover(|style| style.bg(rgb(if active { 0x2d5053 } else { 0x353b43 })))
+    .text_color(rgb(if active { ACCENT } else { TEXT }))
+}
+
+fn button_base(id: impl Into<gpui::ElementId>, label: impl Into<SharedString>) -> Stateful<Div> {
   div()
     .id(id)
     .cursor_pointer()
@@ -740,10 +784,7 @@ fn button(
     .px_2()
     .rounded(px(3.))
     .min_w(px(0.))
-    .bg(rgb(if active { SELECTED } else { RAISED }))
-    .hover(|style| style.bg(rgb(if active { 0x2d5053 } else { 0x353b43 })))
     .text_size(px(12.))
-    .text_color(rgb(if active { ACCENT } else { TEXT }))
     .child(div().truncate().child(label.into()))
 }
 

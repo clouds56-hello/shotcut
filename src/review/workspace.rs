@@ -299,6 +299,17 @@ impl Render for Review {
       .text_color(rgb(TEXT))
       .text_size(px(12.))
       .child(self.toolbar(pool, inspector, cx))
+      .when_some(self.flag_error(), |root, message| {
+        root.child(
+          div()
+            .flex_none()
+            .px_3()
+            .py_1()
+            .bg(rgb(0x492d24))
+            .text_color(rgb(0xffc4a4))
+            .child(message),
+        )
+      })
       .child(
         div()
           .flex_1()

@@ -1,0 +1,229 @@
+use crate::{
+  decisions::{self, Decision},
+  library::Clip,
+};
+use std::{
+  collections::{BTreeMap, HashSet},
+  path::{Path, PathBuf},
+  sync::mpsc::{self, Receiver, Sender},
+  thread::{self, JoinHandle},
+};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct Change {
+  pub index: usize,
+  pub before: Option<Decision>,
+  pub after: Option<Decision>,
+}
+
+struct Write {
+  change: Change,
+  clip: Clip,
+}
+
+// A single writer keeps rapid edits in order. It owns no UI resources and
+// drains all accepted edits before the library is refreshed or closed.
+struct Writer {
+  sender: Sender<Option<Write>>,
+  replies: Receiver<(usize, Result<(), String>)>,
+  thread: Option<JoinHandle<()>>,
+}
+
+impl Writer {
+  fn new(directory: PathBuf) -> Self {
+    let (sender, jobs) = mpsc::channel::<Option<Write>>();
+    let (results, replies) = mpsc::channel();
+    let thread = thread::spawn(move || {
+      let mut blocked = HashSet::new();
+      while let Ok(Some(Write { change, clip })) = jobs.recv() {
+        let index = change.index;
+        // A queued change may have been based on an edit that failed.
+        let result = if blocked.contains(&index) {
+          Err("An earlier change to this clip failed.".to_string())
+        } else {
+          decisions::save(&directory, &clip, change.before, change.after).map_err(|error| {
+            blocked.insert(index);
+            error.to_string()
+          })
+        };
+        let _ = results.send((index, result));
+      }
+    });
+    Self {
+      sender,
+      replies,
+      thread: Some(thread),
+    }
+  }
+
+  fn finish(&mut self) {
+    if let Some(thread) = self.thread.take() {
+      let _ = self.sender.send(None);
+      let _ = thread.join();
+    }
+  }
+}
+
+impl Drop for Writer {
+  fn drop(&mut self) {
+    self.finish();
+  }
+}
+
+#[derive(Default)]
+pub(crate) struct Store {
+  values: Vec<Option<Decision>>,
+  errors: BTreeMap<usize, String>,
+  directory: PathBuf,
+  writer: Option<Writer>,
+  pending: usize,
+}
+
+impl Store {
+  pub(crate) fn load(directory: &Path, clips: &[Clip]) -> Self {
+    let mut store = Self {
+      directory: directory.to_owned(),
+      ..Self::default()
+    };
+    for (index, clip) in clips.iter().enumerate() {
+      let value = decisions::load(directory, clip).unwrap_or_else(|error| {
+        store.errors.insert(index, error.to_string());
+        None
+      });
+      store.values.push(value);
+    }
+    store
+  }
+
+  pub(crate) fn get(&self, index: usize) -> Option<Decision> {
+    self.values.get(index).copied().flatten()
+  }
+
+  pub(crate) fn blocked(&self, index: usize) -> bool {
+    self.errors.contains_key(&index)
+  }
+
+  pub(crate) fn error(&self) -> Option<(usize, &str)> {
+    let (&index, error) = self.errors.first_key_value()?;
+    Some((index, error))
+  }
+
+  pub(crate) fn saving(&self) -> bool {
+    self.pending > 0
+  }
+
+  pub(super) fn apply(&mut self, clip: &Clip, change: Change) -> bool {
+    if self.blocked(change.index) || self.get(change.index) != change.before {
+      return false;
+    }
+    let writer = self
+      .writer
+      .get_or_insert_with(|| Writer::new(self.directory.clone()));
+    if writer
+      .sender
+      .send(Some(Write {
+        change,
+        clip: clip.clone(),
+      }))
+      .is_err()
+    {
+      self
+        .errors
+        .insert(change.index, "The flag writer stopped.".into());
+      return false;
+    }
+    self.pending += 1;
+    self.values[change.index] = change.after;
+    true
+  }
+
+  pub(crate) fn finish(&mut self) {
+    if let Some(writer) = &mut self.writer {
+      writer.finish();
+      self.poll();
+      self.writer = None;
+    }
+  }
+
+  // Report which optimistic updates must be removed from the UI.
+  pub(crate) fn poll(&mut self) -> Vec<usize> {
+    let mut failed = Vec::new();
+    let Some(writer) = &self.writer else {
+      return failed;
+    };
+    while let Ok((index, result)) = writer.replies.try_recv() {
+      self.pending -= 1;
+      if let Err(error) = result {
+        self.errors.entry(index).or_insert(error);
+        self.values[index] = None;
+        failed.push(index);
+      }
+    }
+    failed
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+  use crate::decisions::Decision::*;
+  use serde_json::json;
+  use tempfile::tempdir;
+
+  fn sample(id: &str) -> Clip {
+    serde_json::from_value(json!({
+      "schema_version": 1, "segment_id": id,
+      "source_file": "clip.mp4", "source_collection": "example",
+      "start_ms": 300, "end_ms": 4800, "description": "Pan",
+      "image_quality": {"score": 3, "reason": "Soft"}
+    }))
+    .unwrap()
+  }
+
+  #[test]
+  fn closing_drains_pending_changes_in_order() {
+    let directory = tempdir().unwrap();
+    let clips = [sample("a"), sample("b")];
+    let mut store = Store::load(directory.path(), &clips);
+    for (index, after) in [
+      (0, Some(Maybe)),
+      (0, Some(Reject)),
+      (1, Some(Pick)),
+      (0, None),
+    ] {
+      let change = Change {
+        index,
+        before: store.get(index),
+        after,
+      };
+      assert!(store.apply(&clips[index], change));
+    }
+    drop(store);
+    let saved = Store::load(directory.path(), &clips);
+    assert_eq!(saved.values, [None, Some(Pick)]);
+    assert!(saved.errors.is_empty());
+  }
+
+  #[test]
+  fn a_conflict_blocks_later_edits_to_that_clip_only() {
+    let directory = tempdir().unwrap();
+    let clips = [sample("a"), sample("b")];
+    let mut store = Store::load(directory.path(), &clips);
+    decisions::save(directory.path(), &clips[0], None, Some(Pick)).unwrap();
+    for (index, after) in [(0, Some(Pick)), (0, Some(Reject)), (1, Some(Maybe))] {
+      let change = Change {
+        index,
+        before: store.get(index),
+        after,
+      };
+      assert!(store.apply(&clips[index], change));
+    }
+    store.finish();
+    assert!(store.blocked(0));
+    assert_eq!(store.get(0), None);
+    assert_eq!(store.get(1), Some(Maybe));
+    assert!(!store.saving());
+    let saved = Store::load(directory.path(), &clips);
+    assert_eq!(saved.values, [Some(Pick), Some(Maybe)]);
+  }
+}

@@ -12,7 +12,7 @@ cargo run -- --clips-dir ./clips --source-dir /path/to/source-videos
 
 Both directory flags are optional. The clip directory defaults to `./clips`. Choose the source folder in the app if you omit `--source-dir`.
 
-Pass `--resume` to remember the last clip, source position, and window bounds between launches. Clip Review saves this state in `.clip-review/session.json` in the clip folder specified at launch. Opening another folder in the window leaves that folder untouched. Launch with its own `--clips-dir` to resume it separately.
+Pass `--resume` to remember the last clip, source position, and window bounds between launches. Clip Review saves this state in `.clip-review/session.json` in the clip folder specified at launch. Session history applies only to that folder. Launch with a different `--clips-dir` to resume another folder separately.
 
 ## Review footage
 
@@ -34,6 +34,9 @@ The source viewer displays the original file timestamp. The ruler below it measu
 | T | Toggle Source Tape for the filtered clips |
 | S | Toggle skimming in the Media Pool |
 | V | Switch the Media Pool between list and filmstrip views |
+| 1 / 2 / 3 | Flag the selected clip as Pick, Maybe, or Reject |
+| 0 | Clear the selected clip's flag |
+| Shift + 0 / 1 / 2 / 3 | Apply the same action and advance one result |
 | + / − | Zoom the tape in or out around the playhead |
 | Z / Shift-Z | Frame the current clip or fit the entire tape |
 | J / K / L | Play backward, pause, or play forward. Repeat J or L for 2× and 4× |
@@ -56,6 +59,14 @@ To request a shorter cut, mark a range on the filmstrip and use **Play range** t
 Markers with an end time have a horizontal line on the ruler. Choose **Mark range** in the inspector to use the marker's exact timestamps, even when they fall between frames. Clicking the marker itself only moves the playhead and preserves any existing marks.
 
 Choose **Loop** to repeat the marked action. Space pauses the loop and returns to normal clip playback on the next press. Dragging the playhead, changing the marks, or switching clips also ends the loop.
+
+### Flag a take
+
+Choose **Pick**, **Maybe**, or **Reject** above the viewer. Click the active flag again to clear it. Flags record editorial preferences independently of image quality. Rejecting a clip keeps the media and its original JSON intact. Keyboard shortcuts always apply to the selected clip, even while skimming a different thumbnail.
+
+Choose **New** in the Flags row to review unflagged clips. Assigning a flag moves to the next matching result, or the previous one at the end. Choose **Pick** and turn on **Source Tape** to watch the picks in order. These filters combine with search, usage, and quality. Choose **Any** to see all flag states.
+
+Each flagged clip has a separate JSON record in `.clip-review/decisions/` under the open clip folder, even without `--resume`. The filename is the SHA-256 digest of the UTF-8 segment ID followed by `.json`. The record includes the ID, source collection, filename, source interval, schema version, and lowercase `decision`. Clearing the flag removes that record. The app checks the clip identity and previous decision before replacing a record. Use **Refresh** to read external changes. An unreadable or mismatched record stays on disk and its clip remains visible under **Any**.
 
 ### Review a sequence
 

@@ -39,6 +39,10 @@ impl Review {
         return;
       }
       self.clear_marks(cx);
+    } else if let Some((flag, advance)) = flags::shortcut(&key.key, key.modifiers.shift) {
+      if !event.is_held {
+        self.flag_current(flag, advance, window, cx);
+      }
     } else if key.modifiers.shift {
       match key.key.as_str() {
         "z" if self.tape.enabled && !event.is_held => self.zoom_tape(tape::Zoom::Fit, window, cx),
@@ -191,6 +195,7 @@ impl Review {
     let current = self.current_row().unwrap_or(0);
     let rate = self.transport_rate();
     let playing = rate != 0.;
+    let flags = skim.is_none().then(|| self.flag_controls(cx));
     let controls = [
       (Transport::PreviousClip, "Previous clip    ↑", current > 0),
       (Transport::StepBack, "Previous frame    ←", ready),
@@ -258,6 +263,7 @@ impl Review {
               .text_color(rgb(MUTED))
               .child(filename),
           )
+          .children(flags)
           .child(
             timecode(format_time(source_ms))
               .text_color(rgb(ACCENT))
