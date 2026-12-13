@@ -1,10 +1,10 @@
 # Saved edits and A/B comparison
 
-Send one JSON object per request with `"op": "edit"`. Version numbers come from `list` and can have gaps. Every action except `export` returns the edit state. Writes accept an optional [`if_timeline` check](agent.md#synchronization). Unknown fields are rejected.
+Send one JSON object per request with `"op": "edit"`. Version numbers come from `list` and can have gaps. Foreground actions other than `export` return the edit state. Writes accept an optional [`if_timeline` check](agent.md#synchronization). Unknown fields are rejected.
 
 ## Named sequences
 
-In a [project](agent.md#work-in-one-project), use `{"op":"project","action":"open","sequence_id":"short"}` to continue the latest saved cut of `short`. Add `"base":true` to inspect its original shot list. Each save creates a new version in the shared clip folder and associates it with the active sequence. The original shot list and rendered media stay intact. To revisit a specific save, return to the library and open the numbered version.
+In a [project](agent.md#work-in-one-project), use `{"op":"project","action":"open","sequence_id":"short"}` to resume the open draft of `short` or load its latest saved cut. Add `"base":true` to inspect its original shot list. Each save creates a new version in the shared clip folder and associates it with the addressed sequence. See [background editing](agent.md#edit-while-the-reviewer-browses) to keep editing while the reviewer switches tabs. The original shot list and rendered media stay intact. To revisit a specific save, return to the library and open the numbered version.
 
 An optional `mix` is a rendered soundtrack timed to the original shot list. The original cut plays it solo at 100%. When a trim, move or removal changes that timing, the viewer switches to source audio and the optional `music` track at 70%. Saved versions remember their own audio settings. Wait for music to load before saving.
 
@@ -45,7 +45,7 @@ An example response after comparison finishes follows.
 }
 ```
 
-`mode` is `review`, `sequence` or `compare`. The selected version is the saved edit picker value. The current version follows the active side and is null in review or when starting from the original shot list. A replacement draft can have a base version before you save it. Check `order_changed` and `cut_adjusted` for pending shot changes. In a named sequence, `music_changed` also tracks unsaved soundtrack changes. Save or explicitly discard these before switching views. The comparison object is null outside A/B. Media, cut frames and music may still be loading after the edit operation finishes. Check `can_save` or `can_export` before those actions.
+`mode` is `review`, `sequence` or `compare`. The selected version is the saved edit picker value. The current version follows the active side and is null in review or when starting from the original shot list. A replacement draft can have a base version before you save it. Check `order_changed` and `cut_adjusted` for pending shot changes. In a named sequence, `music_changed` also tracks unsaved soundtrack changes. Switching tabs retains these changes in memory. `draft_sequences` lists the IDs of all unsaved project tabs. The comparison object is null outside A/B. Media, cut frames and music may still be loading after the edit operation finishes. Check `can_save` or `can_export` before those actions.
 
 ## Switch versions
 

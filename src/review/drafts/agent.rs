@@ -61,6 +61,7 @@ impl Review {
       "selected_version": self.drafts.selected(),
       "current_version": self.preview.as_ref().and_then(|p| p.version),
       "comparison": self.agent_version_state(),
+      "draft_sequences":self.draft_ids(),
       "pending": self.drafts.busy(),
       "exit_pending": self.tape.order_exit_pending(),
       "error": self.drafts.error.as_deref().map(edit_error),
@@ -78,12 +79,37 @@ impl Review {
 
   pub(in crate::review) fn agent_edit(
     &mut self,
+    parked: Option<&str>,
     args: Value,
     window: &mut Window,
     cx: &mut Context<Self>,
   ) -> Result<Value, String> {
     let Request::Edit(action) = serde_json::from_value(args)
       .map_err(|_| "Invalid edit request. Check the action and its fields.")?;
+    if let Some(id) = parked {
+      let tab = &self.tabs[id];
+      if self.drafts.busy() || tab.comparison.active() {
+        return Err("Finish the target edit or cut adjustment first.".into());
+      }
+      let edit = Edit::capture(
+        &self.library.clips,
+        &tab.tape,
+        tab.tape.shots(),
+        None,
+        tab.position,
+        tab.music.settings()?,
+        tab.version,
+      )?;
+      return match action {
+        Action::Save {} => {
+          self.write_version(edit, false);
+          Ok(json!({"sequence_id":id,"pending":true}))
+        }
+        Action::Export {} => serde_json::from_str(&edit.clipboard_json()?)
+          .map_err(|_| "Could not export this edit.".into()),
+        _ => Err("Unsupported background edit action.".into()),
+      };
+    }
     match action {
       Action::List {} => return Ok(self.agent_edit_state()),
       Action::CancelCompare {} => {

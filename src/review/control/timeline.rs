@@ -61,12 +61,12 @@ fn timeline(clips: &[Clip], tape: &tape::SourceTape, shots: &[Shot]) -> Result<V
   )
 }
 
-impl Review {
-  pub(in crate::review) fn current_timeline_id(&self) -> String {
+impl super::target::EditView<'_> {
+  pub(in crate::review) fn timeline_id(&self) -> String {
     timeline_id(
-      &self.library.clips,
-      &self.tape,
-      &self.tape_shots().collect::<Vec<_>>(),
+      self.clips,
+      self.tape,
+      &self.tape.shots().collect::<Vec<_>>(),
     )
   }
 
@@ -74,7 +74,7 @@ impl Review {
     let expected = expected
       .as_str()
       .ok_or("if_timeline must be a timeline_id string.")?;
-    if expected != self.current_timeline_id() {
+    if expected != self.timeline_id() {
       return Err("The timeline has changed. Read timeline again before retrying.".into());
     }
     Ok(())
@@ -82,28 +82,36 @@ impl Review {
 
   pub(super) fn agent_timeline(&self) -> Value {
     timeline(
-      &self.library.clips,
-      &self.tape,
-      &self.tape_shots().collect::<Vec<_>>(),
+      self.clips,
+      self.tape,
+      &self.tape.shots().collect::<Vec<_>>(),
     )
     .expect("validated active timeline")
+  }
+}
+
+impl Review {
+  pub(in crate::review) fn current_timeline_id(&self) -> String {
+    self.edit_view(None).timeline_id()
   }
 
   pub(super) fn agent_trim(
     &mut self,
+    parked: Option<&str>,
     requests: Vec<drafts::ShotInput>,
     dry_run: bool,
     cx: &mut Context<Self>,
   ) -> Result<Value, String> {
-    if !self.can_trim() {
+    if parked.is_none() && !self.can_trim() {
       return Err(
         "Open an editable sequence and finish any pending cut or interaction first.".into(),
       );
     }
-    let clips = &self.library.clips;
-    let before: Vec<_> = self.tape_shots().collect();
-    let after = drafts::Sequence::trimmed(clips, &self.tape.placements, before.clone(), requests)?;
-    let mut result = timeline(clips, &self.tape, &after)?;
+    let view = self.edit_view(parked);
+    let clips = view.clips;
+    let before: Vec<_> = view.tape.shots().collect();
+    let after = drafts::Sequence::trimmed(clips, &view.tape.placements, before.clone(), requests)?;
+    let mut result = timeline(clips, view.tape, &after)?;
     let changes = before
       .iter()
       .zip(&after)
@@ -111,16 +119,16 @@ impl Review {
       .filter(|(_, (a, b))| a != b)
       .map(|(row, ((index, previous), (_, next)))| {
         json!({
-          "shot":row+1, "shot_id":self.shot_id(*index), "clip_id":self.clip_at(*index).segment_id, "segment_id":self.clip_at(*index).segment_id,
+          "shot":row+1, "shot_id":view.shot_id(*index), "clip_id":view.clip_at(*index).segment_id, "segment_id":view.clip_at(*index).segment_id,
           "before":{"start_ms":previous.start, "end_ms":previous.end},
           "after":{"start_ms":next.start, "end_ms":next.end}
         })
       })
       .collect();
     result["changes"] = Value::Array(changes);
-    result["prior_timeline_id"] = json!(timeline_id(clips, &self.tape, &before));
-    result["prior_duration_ms"] = json!(self.tape_duration());
-    result["applied"] = json!(!dry_run && self.apply_intervals(after, cx)?);
+    result["prior_timeline_id"] = json!(timeline_id(clips, view.tape, &before));
+    result["prior_duration_ms"] = json!(view.tape.duration());
+    result["applied"] = json!(!dry_run && self.trim_target(parked, after, cx)?);
     Ok(result)
   }
 }

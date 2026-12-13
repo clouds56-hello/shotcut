@@ -876,7 +876,10 @@ fn project_reuses_clips_across_shots_and_reopens_saved_sequences() {
   viewer.change(json!({"op":"music","action":"set","level":82}));
   assert_eq!(viewer.state["edit"]["music_changed"], true);
   assert_eq!(viewer.state["edit"]["order_changed"], false);
-  viewer.reject(second.clone());
+  viewer.change(second.clone());
+  assert_eq!(viewer.state["edit"]["draft_sequences"], json!(["first"]));
+  viewer.change(first.clone());
+  assert_eq!(viewer.state["music"]["level"], 82);
   viewer.reject(json!({"op":"edit","action":"return"}));
   viewer.change(json!({"op":"music","action":"set","level":100}));
   assert_eq!(viewer.state["edit"]["music_changed"], false);
@@ -923,9 +926,20 @@ fn project_reuses_clips_across_shots_and_reopens_saved_sequences() {
   assert_eq!(viewer.timeline()["shots"][0]["shot_id"], "first-shot-id");
   assert_eq!(viewer.state["duration_ms"], 920);
   viewer.change(json!({"op":"undo"}));
-  viewer.reject(second.clone());
-  viewer.reject(library.clone());
-  viewer.reject(source);
+  let paused = viewer.state["tape_ms"].clone();
+  viewer.change(second.clone());
+  viewer.change(library.clone());
+  viewer.reject(json!({"op":"project","action":"reload"}));
+  viewer.reject(json!({"op":"project","action":"open","base":true,"sequence_id":"first"}));
+  viewer.change(first.clone());
+  assert_eq!(viewer.state["tape_ms"], paused);
+  viewer.change(source);
+  assert_eq!(viewer.state["edit"]["mode"], "review");
+  viewer.change(first.clone());
+  assert_eq!(viewer.timeline(), moved);
+  viewer.change(json!({"op":"redo"}));
+  assert_eq!(viewer.state["duration_ms"], 920);
+  viewer.change(json!({"op":"undo"}));
   assert_eq!(viewer.timeline(), moved);
 
   // Switching sequences and reloading the saved order reassigns the internal
@@ -968,6 +982,14 @@ fn project_reuses_clips_across_shots_and_reopens_saved_sequences() {
   viewer.change(json!({"op":"cut","action":"compare","incoming_shot":2}));
   viewer.change(json!({"op":"cut","action":"step","side":"incoming","forward":true}));
   let proposed = viewer.call(json!({"op":"edit","action":"export"}));
+  let panes = viewer.state["cut"].clone();
+  viewer.change(library.clone());
+  viewer.change(json!({"op":"project","action":"open","sequence_id":"first"}));
+  assert_eq!(viewer.state["cut"], panes);
+  assert_eq!(
+    viewer.call(json!({"op":"edit","action":"export"}))["data"],
+    proposed["data"]
+  );
   assert_eq!(proposed["data"]["music"]["file_name"], "score.wav");
   viewer.change(json!({"op":"edit","action":"save"}));
   assert_eq!(viewer.state["edit"]["music_changed"], false);
@@ -981,6 +1003,200 @@ fn project_reuses_clips_across_shots_and_reopens_saved_sequences() {
   assert_eq!(viewer.state["edit"]["mode"], "review");
   assert_eq!(viewer.call(json!({"op":"clips"}))["data"]["total"], 3);
   drop(viewer);
+  for (path, bytes) in originals {
+    assert_eq!(fs::read(path).unwrap(), bytes);
+  }
+}
+
+#[test]
+#[ignore = "launches a native GPUI window"]
+fn project_background_edits_follow_the_sequence_while_the_viewer_browses() {
+  let folder = tempfile::tempdir().unwrap();
+  let root = folder.path().canonicalize().unwrap();
+  fs::set_permissions(&root, fs::Permissions::from_mode(0o700)).unwrap();
+  let originals = project_fixtures(&root);
+  let mut v = Viewer::launch_with(&root, &["--project", "project.json"]);
+  let first = json!({"op":"project","action":"open","sequence_id":"first"});
+  let second = json!({"op":"project","action":"open","sequence_id":"second"});
+  let library = json!({"op":"project","action":"library"});
+  let timeline = json!({"op":"timeline","target_sequence":"first"});
+  v.change(second.clone());
+  v.change(json!({"op":"seek","tape_ms":360}));
+  v.change(json!({"op":"trim","shots":[{"shot_id":"first-shot-id","end_ms":2840}]}));
+  let foreground = v.timeline();
+  let paused = v.state["tape_ms"].clone();
+  let mut background = first.clone();
+  background["background"] = json!(true);
+  v.change(background);
+  assert_eq!(v.timeline(), foreground);
+  assert_eq!(v.state["tape_ms"], paused);
+  assert_eq!(v.state["music"]["attached"], false);
+  assert_eq!(v.state["edit"]["draft_sequences"], json!(["second"]));
+  let initial = v.call(timeline.clone())["data"].take();
+  assert_eq!(initial["sequence_id"], "first");
+  // The same shot ID exists on both sequences. Never use the visible one
+  // as a fallback when a legacy client or stale client tries to write.
+  let patch = json!({"op":"shot","action":"patch","shot_id":"first-shot-id","patch":{"color":{"exposure":0.25}}});
+  v.reject(patch.clone());
+  let mut patch = patch;
+  patch["target_sequence"] = json!("missing");
+  v.reject(patch.clone());
+  patch["target_sequence"] = json!("first");
+  patch["if_timeline"] = foreground["timeline_id"].clone();
+  v.reject(patch.clone());
+  patch["if_timeline"] = initial["timeline_id"].clone();
+  v.change(patch.clone());
+  v.reject(patch);
+  v.reject(json!({"op":"seek","target_sequence":"first","tape_ms":0}));
+  v.reject(json!({"op":"edit","action":"discard","target_sequence":"first"}));
+  assert_eq!(
+    v.state["edit"]["draft_sequences"],
+    json!(["first", "second"])
+  );
+  let sample =
+    v.call(json!({"op":"effects","action":"sample","target_sequence":"first","time_ms":100}));
+  assert_eq!(
+    sample["data"]["first"]["layer"]["grade"]["color"]["exposure"],
+    0.25
+  );
+  let audio = json!({"op":"music","action":"state","target_sequence":"first"});
+  assert_eq!(v.call(audio.clone())["data"]["solo"], true);
+  let trim = json!({"op":"trim","target_sequence":"first","shots":[{"shot_id":"second-shot-id","start_ms":1520}]});
+  let mut dry = trim.clone();
+  dry["dry_run"] = json!(true);
+  let proposal = v.call(dry)["data"].take();
+  assert_eq!(proposal["applied"], false);
+  let before = v.watch_cursor();
+  let applied = v.change(trim);
+  let update = v.call(json!({"op":"watch","since":before,"timeout_ms":0}));
+  assert!(
+    update["data"]["changed"]
+      .as_array()
+      .unwrap()
+      .contains(&json!("edit"))
+  );
+  assert_eq!(
+    update["data"]["cursor"]["timeline"],
+    foreground["timeline_id"]
+  );
+  assert_eq!(applied["timeline_id"], proposal["timeline_id"]);
+  assert_eq!(v.call(audio.clone())["data"]["solo"], false);
+  v.change(json!({"op":"music","action":"set","target_sequence":"first","level":47}));
+  v.change(json!({"op":"move","target_sequence":"first","shot_id":"second-shot-id","to_shot":1}));
+  let moved = v.call(timeline.clone())["data"].take();
+  assert_eq!(moved["shots"][0]["shot_id"], "second-shot-id");
+  v.change(json!({"op":"remove","target_sequence":"first","shot_id":"cutaway"}));
+  v.change(json!({"op":"undo","target_sequence":"first"}));
+  assert_eq!(v.call(timeline.clone())["data"], moved);
+  assert_eq!(v.state["sequence_id"], "second");
+  assert_eq!(v.state["tape_ms"], paused);
+  assert_eq!(v.timeline(), foreground);
+  v.change(library.clone());
+  let source = v.state["clip_id"].clone();
+  v.change(json!({"op":"redo","target_sequence":"first"}));
+  v.change(json!({"op":"undo","target_sequence":"first"}));
+  let edit = v.call(json!({"op":"edit","action":"export","target_sequence":"first"}));
+  assert_eq!(edit["data"]["music"]["level_percent"], 47);
+  assert_eq!(edit["data"]["shots"][0]["start_ms"], 1520);
+  let job=v.change(json!({"op":"render","action":"frame","target_sequence":"first","output":"other.png","width":160,"time_ms":100}));
+  assert_eq!(job["sequence_id"], "first");
+  assert_eq!(job["timeline_id"], moved["timeline_id"]);
+  v.change(json!({"op":"edit","action":"save","target_sequence":"first","if_timeline":moved["timeline_id"]}));
+  assert_eq!(v.state["edit"]["draft_sequences"], json!(["second"]));
+  assert_eq!(v.state["clip_id"], source);
+  assert_eq!(v.state["edit"]["mode"], "review");
+  v.change(second.clone());
+  assert_eq!(v.timeline(), foreground);
+  assert!(v.state["edit"]["current_version"].is_null());
+  v.change(first.clone());
+  assert_eq!(v.timeline(), moved);
+  assert_eq!(v.state["edit"]["current_version"], 1);
+  assert_eq!(v.state["music"]["level"], 47);
+  v.change(json!({"op":"undo"}));
+  v.change(second.clone());
+  v.change(first.clone());
+  v.change(json!({"op":"redo"}));
+  assert_eq!(v.timeline(), moved);
+  v.change(second);
+  v.change(json!({"op":"edit","action":"discard"}));
+  v.change(json!({"op":"project","action":"reload"}));
+  v.change(first);
+  assert_eq!(v.timeline(), moved);
+  assert_eq!(v.state["music"]["level"], 47);
+  assert_eq!(
+    v.call(json!({"op":"render","action":"status","id":job["id"]}))["data"]["status"],
+    "completed"
+  );
+  drop(v);
+  for (path, bytes) in originals {
+    assert_eq!(fs::read(path).unwrap(), bytes);
+  }
+}
+
+#[test]
+#[ignore = "launches a native GPUI window"]
+fn project_background_replacement_and_playback_use_independent_cursors() {
+  let folder = tempfile::tempdir().unwrap();
+  let root = folder.path().canonicalize().unwrap();
+  fs::set_permissions(&root, fs::Permissions::from_mode(0o700)).unwrap();
+  let originals = project_fixtures(&root);
+  let mut v = Viewer::launch_with(&root, &["--project", "project.json"]);
+  let first = json!({"op":"project","action":"open","sequence_id":"first"});
+  let second = json!({"op":"project","action":"open","sequence_id":"second"});
+  v.change(second.clone());
+  v.change(
+    json!({"op":"speed","action":"set_curve","shot_id":"first-shot-id","speed":{"rate":0.4}}),
+  );
+  let foreground = v.timeline();
+  let replace = json!({"op":"project","action":"replace","sequence_id":"first","background":true,
+    "shots":[{"shot_id":"app","clip_id":"intro","start_ms":120,"end_ms":920}]});
+  v.change(replace.clone());
+  v.reject(replace);
+  assert_eq!(v.timeline(), foreground);
+  assert_eq!(
+    v.state["edit"]["draft_sequences"],
+    json!(["first", "second"])
+  );
+  let revision = v.state["revision"].as_u64().unwrap();
+  v.call(json!({"op":"transport","action":"play"}));
+  let deadline = Instant::now() + Duration::from_secs(5);
+  loop {
+    if v.call(json!({"op":"state"}))["state"]["playing"] == true {
+      break;
+    }
+    assert!(Instant::now() < deadline, "Playback never started");
+    thread::sleep(Duration::from_millis(16));
+  }
+  let edit =
+    v.call(json!({"op":"trim","target_sequence":"first","shots":[{"shot_id":"app","end_ms":840}]}));
+  assert_eq!(edit["state"]["sequence_id"], "second");
+  assert_eq!(edit["state"]["playing"], true);
+  let playing = v.call(json!({"op":"music","action":"load","target_sequence":"first","number":2}));
+  assert_eq!(playing["state"]["playing"], true);
+  assert_eq!(playing["state"]["music"]["attached"], false);
+  v.call(first.clone());
+  v.wait_for(revision + 4);
+  assert_eq!(v.state["music"]["number"], 2);
+  assert_eq!(v.state["duration_ms"], 720);
+  v.change(json!({"op":"music","action":"set","solo":true,"level":94}));
+  v.change(second.clone());
+  assert_eq!(v.timeline(), foreground);
+  v.change(
+    json!({"op":"shot","action":"patch","target_sequence":"first","shot_id":"app",
+    "patch":{"color":{"exposure":0.4}}}),
+  );
+  let music = v.call(json!({"op":"music","action":"state","target_sequence":"first"}));
+  assert_eq!(music["data"]["level"], 94);
+  assert_eq!(music["data"]["solo"], true);
+  assert_eq!(music["data"]["number"], 2);
+  v.change(first);
+  assert_eq!(v.state["music"]["number"], 2);
+  v.change(json!({"op":"edit","action":"discard"}));
+  assert_eq!(v.state["edit"]["draft_sequences"], json!(["second"]));
+  v.reject(json!({"op":"timeline","target_sequence":"first"}));
+  v.change(second);
+  assert_eq!(v.timeline(), foreground);
+  drop(v);
   for (path, bytes) in originals {
     assert_eq!(fs::read(path).unwrap(), bytes);
   }

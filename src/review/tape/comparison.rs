@@ -243,6 +243,26 @@ impl Comparison {
 }
 
 impl Review {
+  // Both panes are already decoded. Reattach them after the underlying
+  // player has been positioned, without applying or resetting a trial trim.
+  pub(in crate::review) fn restore_comparison(
+    &mut self,
+    comparison: Comparison,
+    cx: &mut Context<Self>,
+  ) {
+    let Some((row, _)) = comparison.current_join() else {
+      return;
+    };
+    let Some(cut) = self.tape.map.cut_at(row) else {
+      return;
+    };
+    if let Some((row, source)) = self.tape.map.playback_at(cut.join_ms, 0.) {
+      self.seek_native(row, source, 0., cx);
+    }
+    self.tape.cut = Some(cut);
+    self.comparison = comparison;
+  }
+
   pub(in crate::review) fn comparison_join(&self) -> Option<u64> {
     let pair = self.comparison.pair.as_ref()?;
     let end = if let Some(trial) = &pair.trial {

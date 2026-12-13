@@ -37,7 +37,7 @@ Send one JSON object at a time. The `capabilities` response lists `project_actio
 | --- | --- |
 | `{"op":"project","action":"list"}` | Read the project name, clip count, active sequence ID and each sequence's duration, shot count, latest version and export filename. |
 | `{"op":"project","action":"focus"}` | Bring the existing window forward. |
-| `{"op":"project","action":"open","sequence_id":"short"}` | Open the latest saved version of `short`, falling back to its manifest shot list. Add `"base":true` to open that original list directly. |
+| `{"op":"project","action":"open","sequence_id":"short"}` | Resume the open tab for `short` or load its latest saved version, falling back to its manifest shot list. Add `"base":true` to open that original list directly. |
 | `{"op":"project","action":"source"}` | Match the selected shot's frame in the source library. Add `"shot_id":"return"` to target another shot at its retained start or `"segment_id":"turn"` to open a library clip, including one outside the cut. Filters hiding the source are cleared. |
 | `{"op":"project","action":"library"}` | Return to the library at its previous selection. |
 | `{"op":"project","action":"reload"}` | Refresh the manifest, shot lists, library and versions. Reopen the active named sequence if it still exists. Changing either directory requires reopening the project. |
@@ -54,7 +54,31 @@ To replace an existing named sequence, send its **complete** shot list. Every en
 {"op":"wait"}
 ```
 
-`replace` validates the list before opening it as an unsaved draft. Read `timeline` for the live shot list. The project summary describes the latest saved or base cut. Save or explicitly discard pending shot, cut and sequence music changes before switching views, replacing a sequence or reloading. See [saved edits and project audio](agent-edits.md#named-sequences).
+`replace` validates the list before opening it as an unsaved draft. Read `timeline` for the live shot list. The project summary describes the latest saved or base cut. Opening another project tab keeps the draft in memory. A reload requires all drafts to be saved or discarded. Replacing a sequence or opening its base requires resolving changes on that sequence only. See [saved edits and project audio](agent-edits.md#named-sequences).
+
+## Edit while the reviewer browses
+
+Use `background: true` on `project.open` or `project.replace` to prepare a named sequence without navigating to it. Then pass `target_sequence` on each editing request, even if the reviewer is currently watching that sequence. Keep the target ID stable across calls. An open draft stays attached to its tab while the reviewer uses Library, Match source or other sequences.
+
+For example, this trims the second shot in the [sample project](../README.md#open-a-project). Substitute the ID from the timeline response before submitting the trim. Use the new timeline ID from the trim response when saving.
+
+```jsonl
+{"op":"project","action":"open","sequence_id":"short","background":true}
+{"op":"wait","rendered":false}
+{"op":"timeline","target_sequence":"short"}
+{"op":"trim","target_sequence":"short","if_timeline":"CURRENT_ID","shots":[{"shot_id":"return","end_ms":4700}]}
+{"op":"wait","rendered":false}
+{"op":"edit","action":"export","target_sequence":"short"}
+{"op":"edit","action":"save","target_sequence":"short","if_timeline":"NEW_ID"}
+{"op":"wait","rendered":false}
+{"op":"project","action":"list"}
+```
+
+- The response `state` describes the visible player. Read the requested sequence's result in `data`. Use `state.edit.draft_sequences` for unsaved tabs and `project.list` for each sequence's `open`, `draft` and `latest_version`. A background save returns a pending acknowledgement. Wait for completion and check `state.edit.error` and the saved version.
+- `target_sequence` supports `timeline`, `trim`, `move`, `remove`, `undo`, `redo`, `shot`, `speed`, `transition`, `camera`, effects list/sample/patch/replace/bypass, music state/hits/load/set/remove, edit export/save and render frame/range/export. Render status and cancellation use the job ID. Each job reports its sequence ID.
+- Playback, seeking, focus and cut comparison belong to the visible player. Leave them alone when editing in the background. A pending proposed cut must be resolved on its tab before further background writes.
+- A missing target or an unsupported targeted operation fails. The viewer checks `if_timeline` and `if_effects` against the addressed sequence. After the reviewer switches tabs, an unscoped edit can fail if the last agent target differs from the visible sequence. Keep using explicit IDs to prevent an edit from landing on another sequence with matching shot names.
+- Drafts live in the open window. Use Save for durability. Explicitly discarding the visible draft leaves other tabs intact.
 
 ## Make a draft
 
@@ -170,7 +194,7 @@ The optional positive integer counts changed replies, including the initial snap
 | `render` | Job ID, progress, status, output name and any worker error. |
 | `timeline` | Shot order, retained bounds and effects. `data.cursor.timeline` equals `data.timeline_id` from `timeline` for the same snapshot. |
 | `notes` | Note contents, resolution and panel state. |
-| `edit` | Active sequence, saved versions and editing state. |
+| `edit` | Active sequence, draft markers, saved versions and background edits. To inspect a changed draft, request its timeline with `target_sequence`. |
 | `cut` | Comparison panes and adjustments. |
 | `decisions` | Review flags across all clips. |
 | `view` | Filters, panels and timeline view. |

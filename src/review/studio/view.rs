@@ -365,6 +365,11 @@ impl Review {
     }
     let id = job["id"].as_u64()?;
     let file = job["output"].as_str().unwrap_or_default();
+    let file = if let Some(id) = job["sequence_id"].as_str() {
+      format!("{id} · {file}")
+    } else {
+      file.to_owned()
+    };
     let label = match status {
       "failed" => format!(
         "Render failed   {}",

@@ -31,6 +31,7 @@ pub(super) struct Drafts {
   reference: Option<usize>,
   preparing: Option<versions::Request>,
   pending: Option<JoinHandle<Result<Completed, String>>>,
+  saving_tab: Option<String>,
   feedback: reference::CopyFeedback,
   pub(super) error: Option<String>,
 }
@@ -70,6 +71,14 @@ impl Drafts {
 
   pub(super) fn busy(&self) -> bool {
     self.pending.is_some() || self.preparing.is_some()
+  }
+
+  pub(super) fn saving_tab(&self, id: &str) -> bool {
+    self.saving_tab.as_deref() == Some(id)
+  }
+
+  pub(super) fn blocks_navigation(&self) -> bool {
+    self.busy() && self.saving_tab.is_none()
   }
 
   pub(super) fn clear_copy(&mut self) {
@@ -165,7 +174,7 @@ impl Review {
     )?;
     if self.comparison.adjusted() && self.tape.sequence_id.is_some() {
       let shots = edit.retained_on(&self.library.clips, &self.tape, &self.visible)?;
-      edit.music = self.music_after_change(edit.music, shots.into_iter());
+      edit.music = self.music_after_change(None, edit.music, shots.into_iter());
     }
     Ok(edit)
   }
@@ -181,22 +190,27 @@ impl Review {
     self.focus_player(window, cx);
     self.drafts.feedback.clear();
     self.drafts.error = None;
-    let directory = self.clips_dir.clone();
     match self.capture_edit() {
-      Ok(edit) => {
-        self.drafts.pending = Some(thread::spawn(move || {
-          store::append(&directory, &edit)
-            .map(|version| Completed::Saved {
-              version,
-              edit,
-              leave,
-            })
-            .map_err(|error| format!("Could not save this edit. {error}"))
-        }));
-      }
+      Ok(edit) => self.write_version(edit, leave),
       Err(message) => self.drafts.error = Some(message),
     }
     cx.notify();
+  }
+
+  fn write_version(&mut self, edit: Edit, leave: bool) {
+    let directory = self.clips_dir.clone();
+    if !leave && matches!(edit.resume, Cursor::Playhead { .. }) && self.project.is_some() {
+      self.drafts.saving_tab = edit.sequence_id.clone();
+    }
+    self.drafts.pending = Some(thread::spawn(move || {
+      store::append(&directory, &edit)
+        .map(|version| Completed::Saved {
+          version,
+          edit,
+          leave,
+        })
+        .map_err(|error| format!("Could not save this edit. {error}"))
+    }));
   }
 
   pub(super) fn copy_edit(&mut self, cx: &mut Context<Self>) {
@@ -250,6 +264,7 @@ impl Review {
     let Some(job) = self.drafts.pending.take_if(|job| job.is_finished()) else {
       return;
     };
+    self.drafts.saving_tab = None;
     let result = job
       .join()
       .unwrap_or_else(|_| Err("The edit operation stopped unexpectedly.".into()))
@@ -265,6 +280,9 @@ impl Review {
           return Ok(());
         }
         let sequence = edit.resolve(&self.library.clips)?;
+        if let Some(id) = &edit.sequence_id {
+          self.release_tab(id)?;
+        }
         self.park_review(sequence.indices, Some(version), cx);
         self.set_edit_tape(&sequence.trims, sequence.placements, sequence.effects);
         self.tape.sequence_id = edit.sequence_id;
@@ -279,6 +297,16 @@ impl Review {
       } => {
         self.drafts.remember(version, &edit);
         self.drafts.versions.push(version);
+        if let Some(id) = edit.sequence_id.as_deref()
+          && let Some(tab) = self.tabs.get_mut(id)
+        {
+          // The save finished while another tab was visible. Never mark
+          // the foreground timeline (or its soundtrack) as saved.
+          tab.version = Some(version);
+          tab.tape.baseline_music = edit.music;
+          tab.tape.order_saved();
+          return Ok(());
+        }
         self.drafts.selected = self.drafts.versions.len() - 1;
         // A completed save must not move a viewer that has since left the
         // preview, selected another join or started trying different frames.

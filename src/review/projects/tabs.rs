@@ -1,0 +1,135 @@
+//! A tab owns editing decisions and its paused position. Video surfaces,
+//! playback workers and the source library stay with the window.
+use super::*;
+use std::mem;
+
+#[derive(Default)]
+pub(in crate::review) struct Tab {
+  pub(in crate::review) tape: tape::SourceTape,
+  pub(in crate::review) music: music::Music,
+  pub(in crate::review) position: u64,
+  pub(in crate::review) version: Option<u64>,
+  pub(in crate::review) comparison: tape::Comparison,
+}
+
+impl Tab {
+  pub(in crate::review) fn changed(&self) -> bool {
+    self.tape.order_changed()
+      || self.comparison.adjusted()
+      || self.music.changed_since(self.tape.baseline_music.as_ref())
+  }
+}
+
+impl Review {
+  pub(in crate::review) fn has_draft(&self, id: &str) -> bool {
+    if self.tape.sequence_id.as_deref() == Some(id) && !self.comparing_versions() {
+      self.sequence_changed() || self.comparison.adjusted()
+    } else {
+      self.tabs.get(id).is_some_and(Tab::changed)
+    }
+  }
+
+  pub(in crate::review) fn draft_ids(&self) -> Vec<&str> {
+    self
+      .project
+      .iter()
+      .flat_map(|p| &p.sequences)
+      .map(|s| s.sequence_id.as_str())
+      .filter(|id| self.has_draft(id))
+      .collect()
+  }
+
+  pub(in crate::review) fn check_reset(&self) -> Result<(), String> {
+    if self.drafts.busy() {
+      return Err("Wait for the edit operation to finish.".into());
+    }
+    if !self.draft_ids().is_empty() {
+      return Err("Save or discard the marked drafts before reloading the project.".into());
+    }
+    Ok(())
+  }
+
+  // Opening a historical edit for writing must never shadow a draft that
+  // belongs to the same named sequence. Reading it in A/B is still safe.
+  pub(in crate::review) fn release_tab(&mut self, id: &str) -> Result<(), String> {
+    if self.drafts.saving_tab(id) {
+      return Err("Wait for the edit operation to finish.".into());
+    }
+    if self.has_draft(id) {
+      return Err("Save or discard this sequence's draft before replacing it.".into());
+    }
+    self.tabs.remove(id);
+    Ok(())
+  }
+
+  pub(super) fn can_park_tab(&self) -> bool {
+    !self.comparing_versions()
+      && self
+        .tape
+        .sequence_id
+        .as_deref()
+        .is_some_and(|id| self.sequence(id).is_ok())
+  }
+
+  pub(super) fn park_tab(&mut self) {
+    let Some(id) = self.tape.sequence_id.clone() else {
+      return;
+    };
+    if !self.can_park_tab() {
+      return;
+    }
+    let position = self.tape_position();
+    self.sequence_positions.insert(id.clone(), position);
+    self.music.pause();
+    self.tape.park();
+    self.tape.dismiss_exit();
+    // Unadjusted Compare is just a view. A proposed edge is part of the draft.
+    let comparison = if self.comparison.adjusted() {
+      mem::take(&mut self.comparison)
+    } else {
+      tape::Comparison::default()
+    };
+    let tab = Tab {
+      tape: mem::take(&mut self.tape),
+      music: mem::take(&mut self.music),
+      version: self.preview.as_ref().and_then(|p| p.version),
+      position,
+      comparison,
+    };
+    debug_assert!(!self.tabs.contains_key(&id));
+    self.tabs.insert(id, tab);
+  }
+
+  pub(super) fn show_tab(&mut self, tab: Tab, cx: &mut Context<Self>) {
+    if self.tape.sequence_id != tab.tape.sequence_id {
+      self.park_tab();
+    }
+    let rows = tab.tape.keys().collect();
+    if let Some(saved) = &mut self.preview {
+      saved.version = tab.version;
+      self.music.pause();
+      self.versions = None;
+      self.visible = rows;
+      self.selected = None;
+    } else {
+      self.park_review(rows, tab.version, cx);
+      self.park_sequence_music();
+    }
+    self.drafts.clear_copy();
+    self.drafts.error = None;
+    self.tape = tab.tape;
+    self.music = tab.music;
+    if tab.comparison.active() {
+      self.restore_comparison(tab.comparison, cx);
+    } else {
+      self.seek_tape(tab.position, 0., cx);
+    }
+    self.sync_music(cx);
+  }
+
+  pub(super) fn show_library(&mut self, cx: &mut Context<Self>) {
+    self.park_tab();
+    self.return_to_review(cx);
+    self.drafts.error = None;
+  }
+}

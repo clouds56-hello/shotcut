@@ -112,6 +112,7 @@ pub struct Review {
   project: Option<crate::project::Project>,
   project_start: Option<String>,
   sequence_positions: std::collections::HashMap<String, u64>,
+  tabs: std::collections::HashMap<String, projects::Tab>,
   clips_dir: PathBuf,
   source_dir: Option<PathBuf>,
   library: Library,
@@ -218,6 +219,7 @@ impl Review {
       project_start: project.as_ref().and_then(|p| p.default_sequence_id.clone()),
       project,
       sequence_positions: Default::default(),
+      tabs: Default::default(),
       clips_dir,
       source_dir,
       library: Library {

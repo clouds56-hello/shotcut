@@ -367,6 +367,13 @@ impl Review {
     if self.tape.dragging() || self.scrub.is_some() {
       return;
     }
+    if let Some(id) = self.tape.sequence_id.clone()
+      && let Err(message) = self.release_tab(&id)
+    {
+      self.drafts.error = Some(message);
+      cx.notify();
+      return;
+    }
     let time = self.version_position();
     let Some(session) = self.versions.take() else {
       return;

@@ -186,8 +186,17 @@ impl Music {
     self.loading.is_some()
   }
 
-  // Returning to a different sequence can cancel a restore. A music
-  // replacement initiated by the reviewer still needs to finish first.
+  pub(super) fn changed_since(&self, baseline: Option<&MusicSettings>) -> bool {
+    if self.loading() {
+      return !self.restoring(baseline);
+    }
+    match self.settings() {
+      Ok(current) => current.as_ref() != baseline,
+      Err(_) => self.unresolved.as_ref() != baseline,
+    }
+  }
+
+  // A baseline restore is safe to abandon. A replacement belongs to the draft.
   pub(super) fn restoring(&self, baseline: Option<&MusicSettings>) -> bool {
     self.loading()
       && self.track.is_none()
@@ -206,8 +215,7 @@ impl Music {
   }
 
   fn finish_request(&mut self, token: &Arc<AtomicBool>) -> bool {
-    // A parked tape can still own a live token. Only the currently displayed
-    // edit may receive a file picker result or a background decode.
+    // A superseded request cannot update a newer selection.
     self
       .loading
       .take_if(|pending| Arc::ptr_eq(&pending.0, token))
@@ -248,59 +256,103 @@ impl Music {
 
 impl Review {
   pub(super) fn restore_music(&mut self, settings: Option<MusicSettings>, cx: &mut Context<Self>) {
-    self.music = Music {
-      unresolved: settings,
+    self.restore_tab_music(None, settings, cx);
+  }
+
+  pub(super) fn tab_music_mut(&mut self, parked: Option<&str>) -> &mut Music {
+    match parked {
+      Some(id) => &mut self.tabs.get_mut(id).expect("resolved sequence").music,
+      None => &mut self.music,
+    }
+  }
+
+  pub(super) fn restore_tab_music(
+    &mut self,
+    parked: Option<&str>,
+    settings: Option<MusicSettings>,
+    cx: &mut Context<Self>,
+  ) {
+    *self.tab_music_mut(parked) = Music {
+      unresolved: settings.clone(),
       ..Music::default()
     };
-    self.sync_music(cx);
-    if let Some(saved) = &self.music.unresolved {
-      self.tape.enabled = true;
+    if parked.is_none() {
+      self.sync_music(cx);
+    }
+    if let Some(saved) = settings {
       match saved.validate() {
-        Ok(()) => self.load_music(saved.path.clone(), cx),
-        Err(error) => self.music.error = Some(error),
+        Ok(()) => self.load_tab_music(parked, saved.path, cx),
+        Err(error) => self.tab_music_mut(parked).error = Some(error),
       }
     }
     cx.notify();
   }
 
   pub(crate) fn start_with_music(&mut self, path: PathBuf, cx: &mut Context<Self>) {
-    self.tape.enabled = true;
-    self.load_music(path, cx);
+    self.load_tab_music(None, path, cx);
   }
 
-  fn load_music(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+  // A picker or decoder can finish after the reviewer has changed tabs.
+  // Follow the unique token, even if the same song is open in both tabs.
+  fn pending_music_tab(&self, token: &Arc<AtomicBool>) -> Option<String> {
+    self.tabs.iter().find_map(|(id, tab)| {
+      tab
+        .music
+        .loading
+        .as_ref()
+        .filter(|p| Arc::ptr_eq(&p.0, token))
+        .map(|_| id.clone())
+    })
+  }
+
+  pub(super) fn load_tab_music(
+    &mut self,
+    parked: Option<&str>,
+    path: PathBuf,
+    cx: &mut Context<Self>,
+  ) {
+    if let Some(id) = parked {
+      self.tabs.get_mut(id).unwrap().tape.enabled = true;
+    } else {
+      self.tape.enabled = true;
+    }
+    let music = self.tab_music_mut(parked);
     let Ok(path) = std::path::absolute(path) else {
-      self.music.loading = None;
-      self.music.error = Some("Could not resolve the music file path.".into());
+      music.loading = None;
+      music.error = Some("Could not resolve the music file path.".into());
       cx.notify();
       return;
     };
-    let token = self.music.begin_request();
+    let token = music.begin_request();
     let cancelled = token.clone();
-    self.music.error = None;
+    music.error = None;
     let file = path.clone();
     let read = cx.background_spawn(async move { prepare::Analysis::read(&file, &cancelled) });
     cx.spawn(async move |view, cx| {
       let decoded = read.await;
       let _ = view.update(cx, |view, cx| {
-        if !view.music.finish_request(&token) {
+        let owner = view.pending_music_tab(&token);
+        let music = view.tab_music_mut(owner.as_deref());
+        if !music.finish_request(&token) {
           return;
         }
         let track = decoded.and_then(|analysis| {
-          let (start_ms, mix) = view.music.controls();
+          let (start_ms, mix) = music.controls();
           analysis.open(MusicSettings::snapshot(path, start_ms, mix))
         });
         match track {
           Ok(track) => {
-            view.music.track = Some(track);
-            view.music.unresolved = None;
+            music.track = Some(track);
+            music.unresolved = None;
           }
-          Err(_) if view.music.unresolved.is_some() => {
-            view.music.error = Some(MISSING_MUSIC.into());
+          Err(_) if music.unresolved.is_some() => {
+            music.error = Some(MISSING_MUSIC.into());
           }
-          Err(message) => view.music.error = Some(message),
+          Err(message) => music.error = Some(message),
         }
-        view.sync_music(cx);
+        if owner.is_none() {
+          view.sync_music(cx);
+        }
         cx.notify();
       });
     })
@@ -332,18 +384,20 @@ impl Review {
     cx.spawn(async move |view, cx| {
       let result = pick.await;
       let _ = view.update(cx, |view, cx| {
-        if !view.music.finish_request(&token) || folder != view.clips_dir {
+        let owner = view.pending_music_tab(&token);
+        if !view.tab_music_mut(owner.as_deref()).finish_request(&token) || folder != view.clips_dir
+        {
           return;
         }
         match result {
           Ok(Ok(Some(paths))) => {
             if let Some(path) = paths.into_iter().next() {
-              view.tape.enabled = true;
-              view.load_music(path, cx);
+              view.load_tab_music(owner.as_deref(), path, cx);
             }
           }
           Ok(Err(_)) => {
-            view.music.error = Some("Could not open the audio file picker.".into());
+            view.tab_music_mut(owner.as_deref()).error =
+              Some("Could not open the audio file picker.".into());
           }
           _ => {}
         }

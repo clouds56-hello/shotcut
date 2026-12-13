@@ -46,7 +46,11 @@ A shot's `clip_id` refers to the `segment_id` in an existing clip JSON. Give eve
 }
 ```
 
-Omit `default_sequence_id` to start in the library. The optional `mix` is the finished soundtrack for the original shot list. When a trim, reordered shot, speed curve or overlap breaks that alignment, the viewer returns to camera audio and optional `music`. The optional `export` stays outside the library. **Save version** records an edit without overwriting the shot list or export. Selecting a sequence opens its latest saved version. The [project API](docs/agent.md#work-in-one-project) also lets an agent open the original, replace a sequence, reload definitions and focus the existing window.
+Omit `default_sequence_id` to start in the library. The optional `mix` is the finished soundtrack for the original shot list. When a trim, reordered shot, speed curve or overlap breaks that alignment, the viewer returns to camera audio and optional `music`. The optional `export` stays outside the library. **Save version** records an edit without overwriting the shot list or export. Selecting a sequence resumes its open draft or loads its latest saved version. The [project API](docs/agent.md#work-in-one-project) also lets an agent open the original, replace a sequence, reload definitions and focus the existing window.
+
+You can browse **Library**, choose **Match source** or watch another sequence while an agent edits. A dot beside a sequence marks unsaved changes. Switching tabs pauses that sequence and keeps its playhead, shot history, effects, music and pending cut adjustments in memory. Reopen the tab to see the latest changes. Save the drafts you want to keep before reloading or closing the project. Switching tabs never creates a saved version.
+
+Agents can [edit a named sequence in the background](docs/agent.md#edit-while-the-reviewer-browses) without moving the viewer. The same player shows the changes when the reviewer returns.
 
 Keep local projects, including clip JSON, manifests, shot lists and media, under the ignored `local/` directory.
 
@@ -209,7 +213,7 @@ Click a name strip to select a shot, then use Option-Left or Option-Right to mov
 
 Choose **Remove** or press Delete to take the selected shot out of the sequence. Later shots slide left to close the gap. The highlighted shot becomes the next shot, or the previous one if you removed the last shot. At least one shot must stay on the tape. The original file, clip record and Pick flag stay intact. If the shortened edit no longer overlaps the music, **Outside edit** appears next to the music controls. Reset its start or undo the removal to hear it again.
 
-An asterisk beside the sequence title marks unsaved shot changes. Command-Z and Shift-Command-Z undo and redo moves, removals and trims until you leave the preview, including across saves. Undo changes the open draft and keeps saved versions intact. Press Command-S to keep the sequence in a new version. If you leave with unsaved shot changes, choose **Keep editing**, **Discard & return** or **Save & return**.
+An asterisk beside the sequence title marks unsaved shot changes. Command-Z and Shift-Command-Z undo and redo moves, removals and trims, including across saves and project tab switches. Undo changes the open draft and keeps saved versions intact. Press Command-S to keep the sequence in a new version. If you explicitly exit a preview with unsaved shot changes, choose **Keep editing**, **Discard & return** or **Save & return**.
 
 ### Save and reopen a rough cut
 

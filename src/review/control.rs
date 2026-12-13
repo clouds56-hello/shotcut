@@ -3,6 +3,7 @@
 mod fingerprint;
 mod playback;
 mod review;
+mod target;
 mod timeline;
 mod watch;
 
@@ -17,6 +18,8 @@ use std::time::Instant;
 pub(super) struct Connection {
   worker: Option<Task<()>>,
   watching: bool,
+  agent_sequence: Option<String>,
+  background_revision: u64,
   revision: u64,
   rendered: u64,
 }
@@ -203,10 +206,21 @@ impl Review {
               return json!({"ok":false, "error":"The window switched clip folders."});
             }
             let write = !read_only(&command);
+            let binding = view.next_binding(&command);
+            let background = command["background"] == true
+              || command["target_sequence"]
+                .as_str()
+                .is_some_and(|id| view.tabs.contains_key(id));
             match view.execute(command, write, window, cx) {
               Ok(data) => {
                 if write {
+                  if let Some(next) = binding {
+                    view.control.agent_sequence = next;
+                  }
                   view.control.revision += 1;
+                  if background {
+                    view.control.background_revision = view.control.revision;
+                  }
                   window.refresh();
                   cx.notify();
                 }
@@ -229,6 +243,7 @@ impl Review {
       || self.flags.saving()
       || self.notes.saving()
       || self.music.loading()
+      || self.tabs.values().any(|tab| tab.music.loading())
       || self.comparison.decoding()
       || self.snapshot.seeking
       || matches!(self.media, MediaState::Loading)
@@ -299,14 +314,40 @@ impl Review {
     window: &mut Window,
     cx: &mut Context<Self>,
   ) -> Result<Value, String> {
+    let target = command
+      .as_object_mut()
+      .and_then(|fields| fields.remove("target_sequence"));
+    let parked = self.resolve_target(&command, target.as_ref(), write)?;
     if (write || command["dry_run"] == true || command["op"] == "trim")
       && let Some(expected) = command
         .as_object_mut()
         .and_then(|fields| fields.remove("if_timeline"))
     {
-      self.check_timeline(&expected)?;
+      let guarded = if command["op"] == "project" && command["background"] == true {
+        let id = command["sequence_id"]
+          .as_str()
+          .ok_or("Specify a sequence ID.")?;
+        if self.tabs.contains_key(id) {
+          Some(id)
+        } else if self.tape.sequence_id.as_deref() == Some(id) && !self.comparing_versions() {
+          None
+        } else {
+          return Err("Open the named sequence before checking its timeline.".into());
+        }
+      } else {
+        parked
+      };
+      self.edit_view(guarded).check_timeline(&expected)?;
     }
-    if write {
+    if write && let Some(id) = parked {
+      let tab = &self.tabs[id];
+      if self.loading || self.drafts.busy() || tab.comparison.active() || tab.music.loading() {
+        return Err(
+          "Finish the target sequence's pending operation or cut adjustment first.".into(),
+        );
+      }
+    }
+    if write && parked.is_none() {
       if self.loading
         || self.scrub.is_some()
         || self.tape.dragging()
@@ -316,7 +357,15 @@ impl Review {
       {
         return Err("Finish loading, dragging or writing before changing the viewer.".into());
       }
-      if self.drafts.busy() && !(command["op"] == "edit" && command["action"] == "cancel_compare") {
+      let navigate = command["op"] == "project"
+        && matches!(
+          command["action"].as_str(),
+          Some("library" | "source" | "open")
+        );
+      if self.drafts.busy()
+        && !(navigate && !self.drafts.blocks_navigation())
+        && !(command["op"] == "edit" && command["action"] == "cancel_compare")
+      {
         return Err("An edit operation is in progress.".into());
       }
       if self.comparison.playing()
@@ -327,13 +376,13 @@ impl Review {
     }
     match command["op"].as_str() {
       Some("effects" | "camera" | "shot" | "transition" | "speed") => {
-        return self.agent_effects(command, cx);
+        return self.agent_effects(parked, command, cx);
       }
-      Some("render") => return self.agent_render(command, cx),
+      Some("render") => return self.render_target(parked, command, cx),
       Some("project") => return self.agent_project(command, window, cx),
-      Some("edit") => return self.agent_edit(command, window, cx),
+      Some("edit") => return self.agent_edit(parked, command, window, cx),
       Some("notes") => return self.agent_notes(command, window, cx),
-      Some("music") => return self.agent_music(command, window, cx),
+      Some("music") => return self.agent_music(parked, command, window, cx),
       _ => {}
     }
     let request = serde_json::from_value::<Command>(command)
@@ -347,6 +396,7 @@ impl Review {
           "camera_actions":["recommend","apply"],"shot_actions":["patch"],"speed_actions":["set_curve"],
           "transition_actions":["set"],"render_actions":["frame","range","export","status","cancel"],
           "monitor_views":["program","source","framing","source_incoming","framing_incoming"],
+          "target_sequence":true,"background_sequences":true,
           "project_actions":["list","library","open","source","replace","focus","reload"],
           "edit_actions":["list","picks","open","compare","cancel_compare","switch","edit_active","save","export","keep_editing","return","discard"],
           "notes_actions":["list","add","update","resolve","jump","panel","export"],
@@ -368,7 +418,7 @@ impl Review {
           return Err("Still waiting on the viewer. Check state or wait again.".into());
         }
       }
-      Command::Timeline {} => return Ok(self.agent_timeline()),
+      Command::Timeline {} => return Ok(self.edit_view(parked).agent_timeline()),
       Command::Clips {
         offset,
         limit,
@@ -412,30 +462,37 @@ impl Review {
         self.set_edit_tape(&sequence.trims, sequence.placements, sequence.effects);
         self.tape.mark_new_sequence();
         self.seek_tape(0, 0., cx);
-        return Ok(self.agent_timeline());
+        return Ok(self.edit_view(None).agent_timeline());
       }
-      Command::Trim { shots, dry_run } => return self.agent_trim(shots, dry_run, cx),
+      Command::Trim { shots, dry_run } => return self.agent_trim(parked, shots, dry_run, cx),
       Command::Move {
         segment_id,
         shot_id,
         to_shot,
       } => {
-        let row = self.agent_row(segment_id.as_deref(), shot_id.as_deref())?;
-        self.change_shot(
-          row,
-          Some(to_shot.checked_sub(1).ok_or("Shot numbers start at one.")?),
-          cx,
-        )?;
+        let row = self
+          .edit_view(parked)
+          .locate(segment_id.as_deref(), shot_id.as_deref())?;
+        let to = Some(to_shot.checked_sub(1).ok_or("Shot numbers start at one.")?);
+        self.change_shot(parked, row, to, cx)?;
       }
       Command::Remove {
         segment_id,
         shot_id,
       } => {
-        let row = self.agent_row(segment_id.as_deref(), shot_id.as_deref())?;
-        self.change_shot(row, None, cx)?;
+        let row = self
+          .edit_view(parked)
+          .locate(segment_id.as_deref(), shot_id.as_deref())?;
+        self.change_shot(parked, row, None, cx)?;
       }
-      Command::Undo {} => self.agent_history(false, window, cx)?,
-      Command::Redo {} => self.agent_history(true, window, cx)?,
+      Command::Undo {} | Command::Redo {} => {
+        let redo = matches!(request, Command::Redo {});
+        if let Some(id) = parked {
+          self.parked_history(id, redo, cx)?;
+        } else {
+          self.agent_history(redo, window, cx)?;
+        }
+      }
       Command::Filter(filter) => self.agent_filter(filter, cx)?,
       Command::Flag {
         segment_id,

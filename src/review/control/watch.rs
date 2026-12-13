@@ -88,7 +88,13 @@ impl Review {
       "decisions".into(),
       fingerprint(&(flags, &state["flags_pending"], &state["flag_error"])),
     );
-    for key in ["edit", "cut", "music", "view", "effects", "render"] {
+    // Subsequent edits to an already dirty background tab leave the visible
+    // timeline and draft markers untouched. Wake project observers anyway.
+    cursor.insert(
+      "edit".into(),
+      fingerprint(&(&state["edit"], self.control.background_revision)),
+    );
+    for key in ["cut", "music", "view", "effects", "render"] {
       cursor.insert(key.into(), fingerprint(&state[key]));
     }
     cursor.insert("playback".into(), playback_token(state));

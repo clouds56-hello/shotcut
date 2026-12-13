@@ -132,7 +132,12 @@ fn bypass(
 }
 
 impl Review {
-  fn requested_clip(&self, shot: Option<&str>, clip: Option<&str>) -> Result<&Clip, String> {
+  fn requested_clip(
+    &self,
+    parked: Option<&str>,
+    shot: Option<&str>,
+    clip: Option<&str>,
+  ) -> Result<&Clip, String> {
     if shot.is_none()
       && let Some(id) = clip
     {
@@ -143,11 +148,15 @@ impl Review {
         .find(|c| c.segment_id == id)
         .ok_or_else(|| "Unknown clip.".into());
     }
+    if shot.is_none() && parked.is_some() {
+      return Err("Specify a shot_id or clip_id for a background recommendation.".into());
+    }
     if shot.is_none() {
       return self.current().ok_or_else(|| "Select a clip.".into());
     }
-    let row = self.agent_row(clip, shot)?;
-    Ok(self.clip_at(self.visible[row]))
+    let target = self.edit_view(parked);
+    let row = target.locate(clip, shot)?;
+    Ok(target.clip_at(target.tape.keys().nth(row).unwrap()))
   }
 
   pub(in crate::review) fn effects_state(&self) -> Value {
@@ -157,17 +166,18 @@ impl Review {
       "advisory":self.preview.is_none() && self.current().is_some_and(|clip|clip.recommended_camera_path.is_some())})
   }
 
-  fn sample_effects(&self, t: u64) -> Result<Value, String> {
-    if t >= self.tape_duration() {
+  fn sample_effects(&self, parked: Option<&str>, t: u64) -> Result<Value, String> {
+    let target = self.edit_view(parked);
+    if t >= target.tape.duration() {
       return Err("Choose a time inside the timeline.".into());
     }
-    let plan = self.render_plan(false)?;
+    let plan = self.render_plan(parked, false)?;
     let s = plan.timeline.sample(t as f64);
     let layer = |p: crate::timing::Point| {
       let id = &plan.shots[p.row].id;
       let local = t - plan.timeline.start_ms(p.row);
       let mut layer = plan.recipe.layer(id, p.source_ms, local as f64);
-      let clip = self.clip_at(self.visible[p.row]);
+      let clip = target.clip_at(target.tape.keys().nth(p.row).unwrap());
       let aspect = source_aspect(clip);
       layer.camera = layer.camera.constrained(aspect);
       json!({"shot_id":id,"shot_ms":local,"source_ms":p.source_ms,"frozen":p.frozen,
@@ -181,12 +191,14 @@ impl Review {
 
   pub(in crate::review) fn agent_effects(
     &mut self,
+    parked: Option<&str>,
     mut command: Value,
     cx: &mut Context<Self>,
   ) -> Result<Value, String> {
+    let target = self.edit_view(parked);
     let fields = command.as_object_mut().ok_or("Expected a command.")?;
     if let Some(expected) = fields.remove("if_effects")
-      && expected != control::fingerprint(&self.tape.recipe)
+      && expected != control::fingerprint(&target.tape.recipe)
     {
       return Err("Effects have changed. Read the latest recipe first.".into());
     }
@@ -197,7 +209,7 @@ impl Review {
       .unwrap_or(false);
     let request: Command =
       serde_json::from_value(command).map_err(|e| format!("Invalid effects request. {e}"))?;
-    let mut recipe = self.tape.recipe.clone();
+    let mut recipe = target.tape.recipe.clone();
     match request {
       Command::Effects(Effects::Inspect {}) => return self.inspect_state(),
       Command::Effects(Effects::Hold { down }) => {
@@ -210,15 +222,18 @@ impl Review {
       Command::Effects(Effects::List {}) => {
         return Ok(
           json!({"recipe":recipe,"effects_id":control::fingerprint(&recipe),
-        "timeline_id":self.current_timeline_id()}),
+        "timeline_id":target.timeline_id()}),
         );
       }
       Command::Effects(Effects::Sample { time_ms }) => {
-        return self.sample_effects(time_ms.unwrap_or_else(|| {
-          self
-            .tape_position()
-            .min(self.tape_duration().saturating_sub(1))
-        }));
+        return self.sample_effects(
+          parked,
+          time_ms.unwrap_or_else(|| {
+            target
+              .position
+              .min(target.tape.duration().saturating_sub(1))
+          }),
+        );
       }
       Command::Effects(Effects::View { view, details }) => {
         if dry_run || self.comparison.active() {
@@ -256,14 +271,14 @@ impl Review {
         clip_id,
         intent,
       }) => {
-        let c = self.requested_clip(shot_id.as_deref(), clip_id.as_deref())?;
+        let c = self.requested_clip(parked, shot_id.as_deref(), clip_id.as_deref())?;
         return Ok(
           json!({"clip_id":c.segment_id,"camera":effects::recommend(c,intent)?,
           "guides":effects::guides(c),"advisory":true}),
         );
       }
       Command::Camera(Camera::Apply { shot_id, intent }) => {
-        let c = self.requested_clip(Some(&shot_id), None)?;
+        let c = self.requested_clip(parked, Some(&shot_id), None)?;
         let s = recipe.shots.entry(shot_id).or_default();
         s.camera = Some(effects::recommend(c, intent)?);
         s.bypass.camera = false;
@@ -295,8 +310,8 @@ impl Review {
         kind,
         duration_ms,
       }) => {
-        let a = self.agent_row(None, Some(&from))?;
-        if self.agent_row(None, Some(&to))? != a + 1 {
+        let a = target.locate(None, Some(&from))?;
+        if target.locate(None, Some(&to))? != a + 1 {
           return Err("Use adjacent shots in order.".into());
         }
         crate::timing::Transition { kind, duration_ms }.validate()?;
@@ -311,20 +326,20 @@ impl Review {
         }
       }
     }
-    if self.preview.is_none() {
+    if parked.is_none() && self.preview.is_none() {
       return Err("Open a sequence before editing effects.".into());
     }
-    let timeline = recipe.timeline(self.tape_shots().map(|(i, r)| (self.shot_id(i), r)))?;
+    let timeline = recipe.timeline(target.tape.shots().map(|(i, r)| (target.shot_id(i), r)))?;
     self.validate_luts(&recipe)?;
     recipe.shots.retain(|_, s| *s != Default::default());
-    let changed = recipe != self.tape.recipe;
+    let changed = recipe != target.tape.recipe;
     let effects_id = control::fingerprint(&recipe);
     if !dry_run && changed {
-      self.apply_recipe(recipe, cx)?
+      self.apply_recipe(parked, recipe, cx)?
     }
     Ok(
       json!({"applied":!dry_run && changed,"changed":changed,"duration_ms":timeline.duration_ms(),
-      "effects_id":effects_id,"timeline_id":self.current_timeline_id()}),
+      "effects_id":effects_id,"timeline_id":self.edit_view(parked).timeline_id()}),
     )
   }
 
@@ -364,7 +379,7 @@ impl Review {
       _ => self.tape.recipe.look.bypass,
     };
     let args = json!({"op":"effects","action":"bypass","shot_id":(field!="look").then_some(id),"field":field,"enabled":!active});
-    if let Err(e) = self.agent_effects(args, cx) {
+    if let Err(e) = self.agent_effects(None, args, cx) {
       self.studio.error = Some(e);
       cx.notify()
     }

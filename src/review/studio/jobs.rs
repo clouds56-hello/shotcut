@@ -83,6 +83,7 @@ pub(super) struct Jobs(Option<Job>);
 struct Job {
   id: u64,
   timeline_id: String,
+  sequence_id: Option<String>,
   output: String,
   status: &'static str,
   progress: Arc<AtomicU32>,
@@ -131,6 +132,7 @@ impl Review {
     json!({
       "id":job.map(|j|j.id),
       "timeline_id":job.map(|j|&j.timeline_id),
+      "sequence_id":job.and_then(|j|j.sequence_id.as_deref()),
       "status":job.map_or("idle", |j|j.status),
       "progress":job.map_or(0.,|j|f64::from(j.progress.load(Ordering::Relaxed))/1000.),
       "output":job.map(|j|&j.output),
@@ -146,6 +148,15 @@ impl Review {
 
   pub(in crate::review) fn agent_render(
     &mut self,
+    command: Value,
+    cx: &mut Context<Self>,
+  ) -> Result<Value, String> {
+    self.render_target(None, command, cx)
+  }
+
+  pub(in crate::review) fn render_target(
+    &mut self,
+    parked: Option<&str>,
     command: Value,
     cx: &mut Context<Self>,
   ) -> Result<Value, String> {
@@ -175,10 +186,11 @@ impl Review {
     {
       return Err("Wait for the current render or cancel it first.".into());
     }
-    if self.preview.is_none() {
+    if parked.is_none() && self.preview.is_none() {
       return Err("Open a sequence before rendering.".into());
     }
-    let plan = self.render_plan(true)?;
+    let target = self.edit_view(parked);
+    let plan = self.render_plan(parked, true)?;
     let duration = plan.timeline.duration_ms();
     let frame = matches!(action, Command::Frame { .. });
     let (range, width, view, output, hardware) = match action {
@@ -188,7 +200,7 @@ impl Review {
         view,
         output,
       } => {
-        let time = time_ms.unwrap_or_else(|| self.tape_position().min(duration.saturating_sub(1)));
+        let time = time_ms.unwrap_or_else(|| target.position.min(duration.saturating_sub(1)));
         (
           time..time.saturating_add(1),
           width.unwrap_or(960),
@@ -234,7 +246,8 @@ impl Review {
     let view = view.unwrap_or_default();
     let mut job = Job {
       id,
-      timeline_id: self.current_timeline_id(),
+      timeline_id: target.timeline_id(),
+      sequence_id: target.tape.sequence_id.clone(),
       output: name,
       status: "running",
       progress: Arc::default(),

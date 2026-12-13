@@ -314,6 +314,7 @@ impl Review {
     let job = self.render_state();
     let status = job["status"].as_str().unwrap_or("idle");
     let busy = matches!(status, "running" | "cancelling");
+    let current = job["sequence_id"].as_str() == self.tape.sequence_id.as_deref();
     let view = self.studio.view;
     let render = |id: &'static str, label: &'static str, tip: &'static str, command: Value| {
       button(id, label, false)
@@ -338,7 +339,7 @@ impl Review {
     let row = self.monitor_point().map_or(0, |(_, p)| p.row);
     let timing = self.tape.timing();
     div().flex_none().border_t_1().border_color(rgb(BASE)).p_2()
-      .when(status=="completed",|d|{
+      .when(current && status=="completed",|d|{
         let file=job["output"].as_str().unwrap_or_default().to_owned();
         d.child(div().id("last-render").text_size(px(11.)).text_color(rgb(ACCENT)).pb_1().cursor_pointer()
           .tooltip(hint("Show rendered file in Finder")).child(div().truncate().child(format!("Saved   ·   {file}")))
@@ -346,7 +347,7 @@ impl Review {
             if let Ok(dir)=v.studio_dir("renders"){cx.reveal_path(&dir.join(&file));}
           })))
       })
-      .when(status=="cancelled",|d|d.child(div().pb_1().text_size(px(11.)).text_color(rgb(MUTED)).child("Render cancelled")))
+      .when(current && status=="cancelled",|d|d.child(div().pb_1().text_size(px(11.)).text_color(rgb(MUTED)).child("Render cancelled")))
       .child(div().flex().gap_1()
         .child(render("render-still","Frame","Save the current monitor frame as a PNG",json!({"op":"render","action":"frame","view":view})))
         .child(render("render-shot","Shot","Render this shot in Program with audio",json!({"op":"render","action":"range","start_ms":timing.start_ms(row),"end_ms":timing.end_ms(row)})))

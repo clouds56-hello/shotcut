@@ -99,7 +99,8 @@ impl Review {
     Ok(path)
   }
 
-  fn render_plan(&self, audio: bool) -> Result<render::Plan, String> {
+  fn render_plan(&self, parked: Option<&str>, audio: bool) -> Result<render::Plan, String> {
+    let target = self.edit_view(parked);
     if self
       .clips_dir
       .join(".clip-review")
@@ -109,14 +110,15 @@ impl Review {
       return Err("Local render storage must use a real directory.".into());
     }
     let root = self.source_dir.as_ref().ok_or("Choose a source folder.")?;
-    let mut recipe = self.tape.recipe.clone();
-    let is_library = self.preview.is_none();
+    let mut recipe = target.tape.recipe.clone();
+    let is_library = parked.is_none() && self.preview.is_none();
 
-    let shots = self
-      .tape_shots()
+    let shots = target
+      .tape
+      .shots()
       .map(|(key, source)| {
-        let clip = self.clip_at(key);
-        let id = self.shot_id(key).to_owned();
+        let clip = target.clip_at(key);
+        let id = target.shot_id(key).to_owned();
         if is_library && let Ok(path) = crate::effects::recommend(clip, None) {
           recipe.shots.entry(id.clone()).or_default().camera = Some(path);
         }
@@ -129,8 +131,8 @@ impl Review {
         })
       })
       .collect::<Result<Vec<_>, _>>()?;
-    let music = if audio && self.tape.enabled {
-      self
+    let music = if audio && target.tape.enabled {
+      target
         .music
         .settings()?
         .filter(|m| m.enabled)
@@ -145,7 +147,7 @@ impl Review {
     };
     Ok(render::Plan {
       shots,
-      timeline: self.tape.timing().clone(),
+      timeline: target.tape.timing().clone(),
       recipe,
       music,
       lut_dir: self.clips_dir.join(".clip-review/luts"),
@@ -339,7 +341,7 @@ impl Review {
         }
       });
     let build = || -> Result<Monitor, String> {
-      let plan = self.render_plan(rate == 1.)?;
+      let plan = self.render_plan(None, rate == 1.)?;
       let cache = if rate == 1. {
         self.studio_dir("cache")?
       } else {

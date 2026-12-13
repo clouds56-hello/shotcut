@@ -179,20 +179,26 @@ fn align(
 
 impl Review {
   pub(in crate::review) fn agent_music_state(&self) -> Value {
+    self.music_state_for(None)
+  }
+
+  fn music_state_for(&self, parked: Option<&str>) -> Value {
     // Project only the controls. Never serialize the stored track settings.
-    let track = self.music.track.as_ref();
-    let join = self.comparison_join();
-    let (start_ms, mix) = self.music.controls();
-    let referenced = track.is_some() || self.music.unresolved.is_some();
-    let duration = self.tape_duration();
+    let target = self.edit_view(parked);
+    let music = target.music;
+    let track = music.track.as_ref();
+    let join = parked.is_none().then(|| self.comparison_join()).flatten();
+    let (start_ms, mix) = music.controls();
+    let referenced = track.is_some() || music.unresolved.is_some();
+    let duration = target.tape.duration();
     json!({
       "attached": track.is_some(),
       "number": track.and_then(|t| track_number(&self.agent_tracks, &t.path)),
-      "loading": self.music.loading(),
-      "missing": self.music.unresolved.is_some() && !self.music.loading(),
-      "failed": self.music.error.is_some(),
-      "read_only": self.comparing_versions(),
-      "tape_enabled": self.tape.enabled,
+      "loading": music.loading(),
+      "missing": music.unresolved.is_some() && !music.loading(),
+      "failed": music.error.is_some(),
+      "read_only": parked.is_none() && self.comparing_versions(),
+      "tape_enabled": target.tape.enabled,
       "master_muted": self.muted,
       "duration_ms": track.map(|t| t.placement.duration_ms),
       "start_ms": referenced.then_some(start_ms),
@@ -209,23 +215,25 @@ impl Review {
 
   pub(in crate::review) fn agent_music(
     &mut self,
+    parked: Option<&str>,
     args: Value,
     window: &mut Window,
     cx: &mut Context<Self>,
   ) -> Result<Value, String> {
     let command = parse(args)?;
     if matches!(command, Command::State {}) {
-      return Ok(self.agent_music_state());
+      return Ok(self.music_state_for(parked));
     }
     if matches!(command, Command::Tracks {}) {
       return Ok(tracks(&self.agent_tracks));
     }
-    if self.music.loading() {
+    let target = self.edit_view(parked);
+    if target.music.loading() {
       return Err("Wait for music to finish loading.".into());
     }
-    let duration = self.tape_duration();
+    let duration = target.tape.duration();
     if let Command::Hits { offset, limit } = command {
-      let track = self
+      let track = target
         .music
         .track
         .as_ref()
@@ -238,20 +246,25 @@ impl Review {
         limit.unwrap_or(100),
       );
     }
-    if self.comparing_versions() {
+    if parked.is_none() && self.comparing_versions() {
       return Err("Saved version comparison is read-only.".into());
     }
-    if self.loading
-      || self.drafts.busy()
-      || self.tape.dragging()
-      || self.scrub.is_some()
-      || self.comparison.playing()
-      || self.tape.order_exit_pending()
+    if parked.is_none()
+      && (self.loading
+        || self.drafts.busy()
+        || self.tape.dragging()
+        || self.scrub.is_some()
+        || self.comparison.playing()
+        || self.tape.order_exit_pending())
     {
       return Err("Wait for the current review action to finish.".into());
     }
     if let Command::Load { number } = command {
       let path = registered_path(&self.agent_tracks, number)?;
+      if parked.is_some() {
+        self.load_tab_music(parked, path, cx);
+        return Ok(self.music_state_for(parked));
+      }
       // Match the file picker's pause behavior, including a queued handoff.
       // Keep the active comparison anchored to its proposed join.
       if !self.comparison.active() {
@@ -264,22 +277,23 @@ impl Review {
       self.refresh_player(cx);
       self.drafts.clear_copy();
       self.start_with_music(path, cx);
-      return Ok(self.agent_music_state());
+      return Ok(self.music_state_for(parked));
     }
     if matches!(command, Command::Remove {}) {
-      if !self.music.attached() && self.music.unresolved.is_none() {
+      if !target.music.attached() && target.music.unresolved.is_none() {
         return Err("No music reference to remove.".into());
       }
-      self.drafts.clear_copy();
-      self.restore_music(None, cx);
-      return Ok(self.agent_music_state());
+      if parked.is_none() {
+        self.drafts.clear_copy();
+      }
+      self.restore_tab_music(parked, None, cx);
+      return Ok(self.music_state_for(parked));
     }
-    let join = self.comparison_join();
-    let track = self
-      .music
-      .track
-      .as_mut()
-      .ok_or("No music track is loaded.")?;
+    let join = parked.is_none().then(|| self.comparison_join()).flatten();
+    let join = join.filter(|_| self.comparison.proposed().is_some());
+    let mut enable_tape = false;
+    let music = self.tab_music_mut(parked);
+    let track = music.track.as_mut().ok_or("No music track is loaded.")?;
     let start = track.placement.start_ms;
     match command {
       Command::Set(changes) => {
@@ -293,13 +307,11 @@ impl Review {
           track.hits.visible = visible;
         }
         if changes.enabled == Some(true) || changes.solo == Some(true) {
-          self.tape.enabled = true;
+          enable_tape = true;
         }
       }
       Command::Align {} | Command::Undo {} => {
-        let join = join
-          .filter(|_| self.comparison.proposed().is_some())
-          .ok_or("Open a cut in Compare and wait for both frames.")?;
+        let join = join.ok_or("Open a cut in Compare and wait for both frames.")?;
         align(
           &mut track.hits,
           &mut track.placement,
@@ -311,14 +323,23 @@ impl Review {
       _ => unreachable!(),
     }
     if track.placement.start_ms != start {
-      self.music.pause();
+      music.pause();
     }
-    self.music.error = None;
+    music.error = None;
+    if let Some(id) = parked {
+      if enable_tape {
+        self.tabs.get_mut(id).unwrap().tape.enabled = true;
+      }
+      return Ok(self.music_state_for(parked));
+    }
+    if enable_tape {
+      self.tape.enabled = true;
+    }
     self.drafts.clear_copy();
     self.focus_player(window, cx);
     self.sync_music(cx);
     cx.notify();
-    Ok(self.agent_music_state())
+    Ok(self.music_state_for(parked))
   }
 }
 

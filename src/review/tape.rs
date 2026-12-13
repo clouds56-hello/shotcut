@@ -91,6 +91,29 @@ impl Landing {
 }
 
 impl SourceTape {
+  pub(super) fn shots(&self) -> impl ExactSizeIterator<Item = (usize, std::ops::Range<u64>)> + '_ {
+    self
+      .map
+      .entries()
+      .iter()
+      .map(|e| (e.index, e.source.clone()))
+  }
+
+  pub(super) fn keys(&self) -> impl ExactSizeIterator<Item = usize> + '_ {
+    self.map.entries().iter().map(|e| e.index)
+  }
+
+  pub(super) fn shot_name<'a>(&'a self, clips: &'a [Clip], key: usize) -> &'a str {
+    self
+      .placements
+      .shot_id(key)
+      .unwrap_or(&clips[self.placements.source(key)].segment_id)
+  }
+
+  pub(super) fn duration(&self) -> u64 {
+    self.map.duration_ms()
+  }
+
   pub(super) fn monitor_cut_end(&self) -> Option<u64> {
     self.cut.map(|c| c.end_ms)
   }
@@ -359,12 +382,7 @@ impl Review {
   }
 
   pub(super) fn tape_shots(&self) -> impl Iterator<Item = (usize, std::ops::Range<u64>)> + '_ {
-    self
-      .tape
-      .map
-      .entries()
-      .iter()
-      .map(|entry| (entry.index, entry.source.clone()))
+    self.tape.shots()
   }
 
   pub(super) fn set_edit_tape(
@@ -429,7 +447,7 @@ impl Review {
   }
 
   pub(super) fn tape_duration(&self) -> u64 {
-    self.tape.map.duration_ms()
+    self.tape.duration()
   }
 
   pub(super) fn transport_rate(&self) -> f32 {

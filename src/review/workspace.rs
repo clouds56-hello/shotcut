@@ -65,6 +65,12 @@ impl Review {
     if self.notes.composing() || self.notes.saving() {
       return;
     }
+    if let Err(message) = self.check_reset() {
+      self.drafts.error = Some(message);
+      cx.notify();
+      return;
+    }
+    self.tabs.clear();
     if self.clips_dir != path {
       let leaving = Visit {
         layout: self.layout(),

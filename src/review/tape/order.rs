@@ -66,6 +66,10 @@ impl SourceTape {
     self.order.confirm_exit
   }
 
+  pub(in crate::review) fn dismiss_exit(&mut self) {
+    self.order.confirm_exit = false;
+  }
+
   pub(in crate::review) fn order_saved(&mut self) {
     self.order.unsaved_sequence = false;
     self.order.history.mark_saved();
@@ -129,24 +133,23 @@ impl Review {
 
   pub(in crate::review) fn change_shot(
     &mut self,
+    parked: Option<&str>,
     from: usize,
     to: Option<usize>,
     cx: &mut Context<Self>,
   ) -> Result<(), String> {
-    if !self.can_change_shots() || from >= self.visible.len() {
+    let count = self.edit_view(parked).tape.keys().len();
+    if (parked.is_none() && !self.can_change_shots()) || from >= count {
       return Err("Shot unavailable or the sequence is read-only.".into());
     }
-    match to {
-      Some(to) if to >= self.visible.len() => {
-        return Err("Destination is outside the sequence.".into());
-      }
-      Some(to) => self.change_order(Action::Move(from, to), cx),
-      None if self.visible.len() < 2 => {
-        return Err("Keep at least one shot in the sequence.".into());
-      }
-      None => self.change_order(Action::Remove(from), cx),
-    }
-    Ok(())
+    let action = match to {
+      Some(to) if to >= count => return Err("Destination is outside the sequence.".into()),
+      Some(to) if to == from => return Ok(()),
+      Some(to) => Action::Move(from, to),
+      None if count < 2 => return Err("Keep at least one shot in the sequence.".into()),
+      None => Action::Remove(from),
+    };
+    self.revise_target_order(parked, action, cx)
   }
 
   pub(in crate::review) fn can_revisit_order(&self, redo: bool) -> bool {
@@ -181,14 +184,13 @@ impl Review {
   pub(in crate::review) fn redo_order(&mut self, cx: &mut Context<Self>) {
     self.change_order(Action::Redo, cx);
   }
+}
 
-  fn change_order(&mut self, action: Action, cx: &mut Context<Self>) {
-    if !self.can_change_shots() {
-      return;
-    }
-    let mut shots: Vec<Shot> = self.tape_shots().collect();
-    let history = &mut self.tape.order.history;
-    history.initialize(&self.tape.recipe);
+impl SourceTape {
+  fn revise_order(&mut self, clips: &[Clip], action: Action) -> Option<(Vec<Shot>, Focus)> {
+    let mut shots: Vec<Shot> = self.shots().collect();
+    let history = &mut self.order.history;
+    history.initialize(&self.recipe);
     let focus = match action {
       Action::Move(from, to) => history
         .apply(&mut shots, from, to)
@@ -199,43 +201,127 @@ impl Review {
     };
     if let Some(focus) = focus {
       if matches!(action, Action::Move(..) | Action::Remove(..)) {
-        let mut next = self.tape.recipe.clone();
+        let mut next = self.recipe.clone();
         next.retain(
           &shots
             .iter()
-            .map(|(key, _)| self.shot_id(*key).to_owned())
+            .map(|(key, _)| self.shot_name(clips, *key).to_owned())
             .collect::<Vec<_>>(),
         );
-        self.tape.order.history.store_effects(next);
+        self.order.history.store_effects(next);
       }
-      self.install_shots(shots, focus, cx);
+      return Some((shots, focus));
     }
+    None
   }
 
-  pub(in crate::review) fn apply_recipe(
+  fn revise_effects(
     &mut self,
+    clips: &[Clip],
     next: crate::effects::Recipe,
-    cx: &mut Context<Self>,
-  ) -> Result<(), String> {
-    if !self.can_trim() || self.comparison.active() {
-      return Err("Open an editable sequence and end cut comparison first.".into());
+  ) -> Result<Option<Vec<Shot>>, String> {
+    if self.recipe == next {
+      return Ok(None);
     }
-    if self.tape.recipe == next {
-      return Ok(());
-    }
-    let shots: Vec<_> = self.tape_shots().collect();
+    let shots: Vec<_> = self.shots().collect();
     next.timeline(
       shots
         .iter()
-        .map(|(key, range)| (self.shot_id(*key), range.clone())),
+        .map(|(key, range)| (self.shot_name(clips, *key), range.clone())),
     )?;
-    let history = &mut self.tape.order.history;
-    history.initialize(&self.tape.recipe);
+    let history = &mut self.order.history;
+    history.initialize(&self.recipe);
     if !history.patch(&shots) {
       return Err("The shot list changed.".into());
     }
     history.store_effects(next);
-    self.install_shots(shots, Focus::Playhead, cx);
+
+    Ok(Some(shots))
+  }
+
+  fn same_timing(&self, clips: &[Clip], shots: &[Shot]) -> bool {
+    let next = self.order.history.effects();
+    self.shots().eq(shots.iter().cloned())
+      && self.recipe.transitions == next.transitions
+      && shots.iter().all(|(key, _)| {
+        let name = self.shot_name(clips, *key);
+        self.recipe.speed(name) == next.speed(name)
+      })
+  }
+
+  fn revise_intervals(&mut self, clips: &[Clip], after: &[Shot]) -> Result<bool, String> {
+    let before: Vec<_> = self.shots().collect();
+    if before == after {
+      return Ok(false);
+    }
+    self.recipe.timeline(
+      after
+        .iter()
+        .map(|(key, r)| (self.shot_name(clips, *key), r.clone())),
+    )?;
+    self.order.history.initialize(&self.recipe);
+    if !self.order.history.trim(&before, after) {
+      return Err("The edited shots no longer match the active timeline.".into());
+    }
+
+    Ok(true)
+  }
+
+  fn commit_shots(&mut self, clips: &[Clip], shots: Vec<Shot>) {
+    self.dismiss_exit();
+    let viewport = self.viewport;
+    self.recipe = self.order.history.effects().clone();
+    self.set_map(
+      TapeMap::from_timed_shots(clips, &self.placements, shots.into_iter(), &self.recipe)
+        .expect("validated history entry"),
+    );
+    self.viewport = viewport.resized(self.duration());
+  }
+}
+
+impl Review {
+  fn change_order(&mut self, action: Action, cx: &mut Context<Self>) {
+    if self.can_change_shots() {
+      let _ = self.revise_target_order(None, action, cx);
+    }
+  }
+
+  pub(in crate::review) fn parked_history(
+    &mut self,
+    id: &str,
+    redo: bool,
+    cx: &mut Context<Self>,
+  ) -> Result<(), String> {
+    self.revise_target_order(Some(id), if redo { Action::Redo } else { Action::Undo }, cx)
+  }
+
+  fn revise_target_order(
+    &mut self,
+    parked: Option<&str>,
+    action: Action,
+    cx: &mut Context<Self>,
+  ) -> Result<(), String> {
+    let (clips, tape) = self.edit_tape_mut(parked);
+    let (shots, focus) = tape
+      .revise_order(clips, action)
+      .ok_or("No available shot history in this sequence.")?;
+    self.install_target(parked, shots, focus, cx);
+    Ok(())
+  }
+
+  pub(in crate::review) fn apply_recipe(
+    &mut self,
+    parked: Option<&str>,
+    next: crate::effects::Recipe,
+    cx: &mut Context<Self>,
+  ) -> Result<(), String> {
+    if parked.is_none() && (!self.can_trim() || self.comparison.active()) {
+      return Err("Open an editable sequence and end cut comparison first.".into());
+    }
+    let (clips, tape) = self.edit_tape_mut(parked);
+    if let Some(shots) = tape.revise_effects(clips, next)? {
+      self.install_target(parked, shots, Focus::Playhead, cx);
+    }
     Ok(())
   }
 
@@ -244,20 +330,54 @@ impl Review {
     after: Vec<Shot>,
     cx: &mut Context<Self>,
   ) -> Result<bool, String> {
-    let before: Vec<_> = self.tape_shots().collect();
-    if before == after {
+    self.trim_target(None, after, cx)
+  }
+
+  pub(in crate::review) fn trim_target(
+    &mut self,
+    parked: Option<&str>,
+    after: Vec<Shot>,
+    cx: &mut Context<Self>,
+  ) -> Result<bool, String> {
+    let (clips, tape) = self.edit_tape_mut(parked);
+    if !tape.revise_intervals(clips, &after)? {
       return Ok(false);
     }
-    self
-      .tape
-      .recipe
-      .timeline(after.iter().map(|(key, r)| (self.shot_id(*key), r.clone())))?;
-    self.tape.order.history.initialize(&self.tape.recipe);
-    if !self.tape.order.history.trim(&before, &after) {
-      return Err("The edited shots no longer match the active timeline.".into());
-    }
-    self.install_shots(after, Focus::Playhead, cx);
+    self.install_target(parked, after, Focus::Playhead, cx);
     Ok(true)
+  }
+
+  fn install_target(
+    &mut self,
+    parked: Option<&str>,
+    shots: Vec<Shot>,
+    focus: Focus,
+    cx: &mut Context<Self>,
+  ) {
+    let Some(id) = parked else {
+      return self.install_shots(shots, focus, cx);
+    };
+    let tab = self.tabs.get_mut(id).unwrap();
+    let anchor = tab
+      .tape
+      .map
+      .at(tab.position)
+      .map(|(row, source)| (tab.tape.map.entry(row).unwrap().index, source));
+    let keep_clock = tab.tape.same_timing(&self.library.clips, &shots);
+    tab.tape.commit_shots(&self.library.clips, shots);
+    if !keep_clock {
+      tab.position = anchor
+        .and_then(|(key, source)| {
+          let row = tab.tape.map.row(key)?;
+          let range = &tab.tape.map.entry(row)?.source;
+          tab
+            .tape
+            .map
+            .position(row, source.clamp(range.start, range.end - 1))
+        })
+        .unwrap_or_else(|| tab.position.min(tab.tape.duration().saturating_sub(1)));
+      self.target_soundtrack_changed(parked, cx);
+    }
   }
 
   fn install_shots(&mut self, shots: Vec<Shot>, focus: Focus, cx: &mut Context<Self>) {
@@ -278,32 +398,17 @@ impl Review {
     };
     // A source instant can occupy a long hold. Keep the precise output
     // position when changing only the visual treatment of an edit.
-    let keep_clock = focus == Focus::Playhead
-      && pair.is_none()
-      && self.tape_shots().eq(shots.iter().cloned())
-      && self.tape.recipe.transitions == self.tape.order.history.effects().transitions
-      && shots.iter().all(|(key, _)| {
-        let id = self.shot_id(*key);
-        self.tape.recipe.speed(id) == self.tape.order.history.effects().speed(id)
-      });
-    let clock = keep_clock.then(|| self.tape_position());
-    self.tape.order.confirm_exit = false;
+    let keep_clock = self.tape.same_timing(&self.library.clips, &shots);
+    let clock =
+      (focus == Focus::Playhead && pair.is_none() && keep_clock).then(|| self.tape_position());
+
     self.drafts.clear_copy();
     self.music.pause();
-    let viewport = self.tape.viewport;
     self.visible = shots.iter().map(|(index, _)| *index).collect();
-    self.tape.recipe = self.tape.order.history.effects().clone();
-    self.tape.set_map(
-      TapeMap::from_timed_shots(
-        &self.library.clips,
-        &self.tape.placements,
-        shots.into_iter(),
-        &self.tape.recipe,
-      )
-      .expect("validated history entry"),
-    );
-    self.tape.viewport = viewport.resized(self.tape_duration());
-    self.project_soundtrack_changed(cx);
+    self.tape.commit_shots(&self.library.clips, shots);
+    if !keep_clock {
+      self.target_soundtrack_changed(None, cx);
+    }
     // Invalidate the old player's pending seeks and the old neighbor decoder.
     self.selected = None;
     if let Some((incoming, side)) = pair {

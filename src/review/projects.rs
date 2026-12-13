@@ -1,9 +1,11 @@
 //! A project shares one immutable source library, native viewer and agent
 //! connection. A named sequence owns a timeline, never a second clip folder.
+mod tabs;
 use super::*;
 use crate::project::Sequence;
 use serde::Deserialize;
 use serde_json::{Value, json};
+pub(super) use tabs::Tab;
 
 #[derive(Deserialize)]
 #[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
@@ -16,6 +18,8 @@ enum Action {
     sequence_id: String,
     #[serde(default)]
     base: bool,
+    #[serde(default)]
+    background: bool,
   },
   Source {
     shot_id: Option<String>,
@@ -24,6 +28,8 @@ enum Action {
   Replace {
     sequence_id: String,
     shots: Vec<crate::project::Shot>,
+    #[serde(default)]
+    background: bool,
   },
 }
 
@@ -61,6 +67,7 @@ impl Review {
 
   pub(super) fn reload_project(&mut self, cx: &mut Context<Self>) -> Result<(), String> {
     self.can_navigate_project()?;
+    self.check_reset()?;
     let previous = self.project.as_ref().ok_or("Open a project first.")?;
     let project = crate::project::Project::load(&previous.path)
       .map_err(|_| "Cannot reload project. Check the manifest and shot lists.")?;
@@ -82,6 +89,7 @@ impl Review {
         }
       }
     }
+    self.tabs.clear();
     self.project = Some(project);
     self.reload(cx);
     Ok(())
@@ -99,20 +107,18 @@ impl Review {
   fn can_navigate_project(&self) -> Result<(), String> {
     if self.loading
       || self.flags.saving()
-      || self.drafts.busy()
+      || self.drafts.blocks_navigation()
       || self.notes.saving()
       || self.notes.composing()
       || self.scrub.is_some()
       || self.tape.dragging()
       || self.comparison.playing()
       || self.comparison.decoding()
-      || (self.music.loading()
-        && !(self.tape.sequence_id.is_some()
-          && self.music.restoring(self.tape.baseline_music.as_ref())))
+      || (self.music.loading() && !self.can_park_tab())
     {
       return Err("Finish the current operation before switching views.".into());
     }
-    if self.sequence_changed() || self.comparison.adjusted() {
+    if !self.can_park_tab() && (self.sequence_changed() || self.comparison.adjusted()) {
       return Err("Save or discard the current changes before switching views.".into());
     }
     Ok(())
@@ -124,7 +130,44 @@ impl Review {
     base: bool,
     cx: &mut Context<Self>,
   ) -> Result<(), String> {
-    self.can_navigate_project()?;
+    self.prepare_sequence(id, base, false, cx)
+  }
+
+  fn prepare_sequence(
+    &mut self,
+    id: &str,
+    base: bool,
+    background: bool,
+    cx: &mut Context<Self>,
+  ) -> Result<(), String> {
+    if !background {
+      self.can_navigate_project()?;
+    }
+    self.sequence(id)?;
+    if background
+      && !base
+      && (self.tabs.contains_key(id)
+        || (self.tape.sequence_id.as_deref() == Some(id) && !self.comparing_versions()))
+    {
+      return Ok(());
+    }
+    if background && self.tape.sequence_id.as_deref() == Some(id) {
+      return Err("The requested sequence is already on screen.".into());
+    }
+    if !base {
+      if self.tape.sequence_id.as_deref() == Some(id)
+        && !self.comparing_versions()
+        && (self.has_draft(id)
+          || self.preview.as_ref().and_then(|p| p.version)
+            == self.drafts.latest.get(id).map(|x| x.0))
+      {
+        return Ok(());
+      }
+      if let Some(tab) = self.tabs.remove(id) {
+        self.show_tab(tab, cx);
+        return Ok(());
+      }
+    }
     let sequence = self.sequence(id)?;
     // Resolve every source before leaving the currently playable timeline.
     let (resolved, music, version) =
@@ -141,7 +184,8 @@ impl Review {
           None,
         )
       };
-    self.install_sequence(id, resolved, music, version, cx);
+    self.release_tab(id)?;
+    self.install_sequence(id, resolved, music, version, background, cx);
     Ok(())
   }
 
@@ -151,49 +195,43 @@ impl Review {
     resolved: drafts::Sequence,
     music: Option<music::MusicSettings>,
     version: Option<u64>,
+    background: bool,
     cx: &mut Context<Self>,
   ) {
-    if let Some(id) = &self.tape.sequence_id {
-      self
-        .sequence_positions
-        .insert(id.clone(), self.tape_position());
-    }
-    if let Some(saved) = &mut self.preview {
-      // Keep the parked source selection and avoid loading a source player
-      // between sequences. A new seek will replace the previous decoder.
-      saved.version = version;
-      self.music.pause();
-      self.versions = None;
-      self.drafts.clear_copy();
-      self.tape = Default::default();
-      self.tape.enabled = true;
-      self.visible = resolved.indices;
-      self.selected = None;
-    } else {
-      self.park_review(resolved.indices, version, cx);
-    }
-    self.drafts.error = None;
-    self.park_sequence_music();
-    self.set_edit_tape(&resolved.trims, resolved.placements, resolved.effects);
-    self.tape.sequence_id = Some(id.to_owned());
-    self.tape.baseline_music = music.clone();
-    self.restore_music(music, cx);
+    let mut tape = tape::SourceTape::for_edit(
+      &self.library.clips,
+      &resolved.indices,
+      &resolved.trims,
+      resolved.placements,
+      resolved.effects,
+    );
+    tape.sequence_id = Some(id.to_owned());
+    tape.baseline_music = music.clone();
     let position = self
       .sequence_positions
       .get(id)
       .copied()
-      .filter(|&t| t < self.tape_duration())
+      .filter(|t| *t < tape.duration())
       .unwrap_or(0);
-    self.seek_tape(position, 0., cx);
+    let tab = Tab {
+      tape,
+      version,
+      position,
+      ..Default::default()
+    };
+    if background {
+      self.tabs.insert(id.to_owned(), tab);
+      self.restore_tab_music(Some(id), music, cx);
+    } else {
+      self.show_tab(tab, cx);
+      self.restore_music(music, cx);
+    }
   }
 
   pub(super) fn sequence_music_changed(&self) -> bool {
     self.tape.sequence_id.is_some()
       && !self.comparing_versions()
-      && self
-        .music
-        .settings()
-        .is_ok_and(|current| current != self.tape.baseline_music)
+      && self.music.changed_since(self.tape.baseline_music.as_ref())
   }
 
   pub(super) fn sequence_changed(&self) -> bool {
@@ -204,10 +242,12 @@ impl Review {
   // be saved directly, before its proposed edges reach the live timeline.
   pub(super) fn music_after_change(
     &self,
+    parked: Option<&str>,
     current: Option<music::MusicSettings>,
     shots: impl Iterator<Item = (usize, std::ops::Range<u64>)>,
   ) -> Option<music::MusicSettings> {
-    let Some(seq) = self
+    let target = self.edit_view(parked);
+    let Some(seq) = target
       .tape
       .sequence_id
       .as_deref()
@@ -216,12 +256,12 @@ impl Review {
       return current;
     };
     let Some(mix) = &seq.mix else { return current };
-    let base = !self.tape.recipe.changes_time()
+    let base = !target.tape.recipe.changes_time()
       && shots
         .map(|(key, range)| {
           (
-            self.shot_id(key),
-            self.clip_at(key).segment_id.as_str(),
+            target.shot_id(key),
+            target.clip_at(key).segment_id.as_str(),
             range,
           )
         })
@@ -238,7 +278,7 @@ impl Review {
     }
     if base && current == seq.soundtrack(false) && mix.is_file() {
       // Undoing the trim should also restore any level set on the saved mix.
-      if let Some(saved) = self.tape.baseline_music.as_ref().filter(|m| locked(m)) {
+      if let Some(saved) = target.tape.baseline_music.as_ref().filter(|m| locked(m)) {
         return Some(saved.clone());
       }
       if current.is_some() {
@@ -248,13 +288,14 @@ impl Review {
     current
   }
 
-  pub(super) fn project_soundtrack_changed(&mut self, cx: &mut Context<Self>) {
-    let Ok(current) = self.music.settings() else {
+  pub(super) fn target_soundtrack_changed(&mut self, parked: Option<&str>, cx: &mut Context<Self>) {
+    let target = self.edit_view(parked);
+    let Ok(current) = target.music.settings() else {
       return;
     };
-    let next = self.music_after_change(current.clone(), self.tape_shots());
+    let next = self.music_after_change(parked, current.clone(), target.tape.shots());
     if next != current {
-      self.restore_music(next, cx);
+      self.restore_tab_music(parked, next, cx);
     }
   }
 
@@ -302,7 +343,7 @@ impl Review {
     cx: &mut Context<Self>,
   ) -> Result<(), String> {
     self.can_navigate_project()?;
-    self.return_to_review(cx);
+    self.show_library(cx);
     if !self.visible.contains(&index) {
       self.search.update(cx, |search, cx| search.clear(cx));
       self.usage = Usage::All;
@@ -344,8 +385,9 @@ impl Review {
                 .unwrap_or_default(),
             )
           });
-        json!({"sequence_id":s.sequence_id,"name":s.name,"shot_count":shot_count,
-        "duration_ms":duration_ms,"latest_version":latest.map(|(v,_)|v),
+        let open=self.tabs.contains_key(&s.sequence_id) || (!self.comparing_versions() && self.tape.sequence_id.as_ref()==Some(&s.sequence_id));
+        json!({"sequence_id":s.sequence_id,"name":s.name,"shot_count":shot_count,"open":open,
+        "draft":self.has_draft(&s.sequence_id),"duration_ms":duration_ms,"latest_version":latest.map(|(v,_)|v),
         "export":s.export.as_ref().and_then(|p|p.file_name()).map(|v|v.to_string_lossy())})
       })
       .collect();
@@ -389,7 +431,16 @@ impl Review {
         return Ok(());
       }
       Action::Reload {} => self.reload_project(cx)?,
-      Action::Open { sequence_id, base } => self.open_sequence(&sequence_id, base, cx)?,
+      Action::Open {
+        sequence_id,
+        base,
+        background,
+      } => {
+        self.prepare_sequence(&sequence_id, base, background, cx)?;
+        if background {
+          return Ok(());
+        }
+      }
       Action::Source {
         shot_id,
         segment_id: None,
@@ -409,18 +460,35 @@ impl Review {
       Action::Source { .. } => return Err("Choose either a shot or a library clip.".into()),
       Action::Library {} => {
         self.can_navigate_project()?;
-        self.return_to_review(cx);
+        self.show_library(cx);
         self.panels.show_pool();
         self.notes.open = false;
       }
-      Action::Replace { sequence_id, shots } => {
-        self.can_navigate_project()?;
+      Action::Replace {
+        sequence_id,
+        shots,
+        background,
+      } => {
+        let parked = background && self.tape.sequence_id.as_deref() != Some(&sequence_id);
+        if !parked {
+          self.can_navigate_project()?;
+        }
         let base = self.sequence(&sequence_id)?;
         let music = base.soundtrack(shots == base.shots);
         let resolved =
           drafts::Sequence::assemble(&self.library.clips, shots.iter().map(Into::into).collect())?;
         let version = self.drafts.latest.get(&sequence_id).map(|(v, _)| *v);
-        self.install_sequence(&sequence_id, resolved, music, version, cx);
+        self.release_tab(&sequence_id)?;
+        self.install_sequence(&sequence_id, resolved, music, version, parked, cx);
+        if parked {
+          self
+            .tabs
+            .get_mut(&sequence_id)
+            .unwrap()
+            .tape
+            .mark_new_sequence();
+          return Ok(());
+        }
         self.tape.mark_new_sequence();
       }
     }
@@ -492,14 +560,25 @@ impl Review {
             .children(project.sequences.iter().enumerate().map(|(i, sequence)| {
               let id = sequence.sequence_id.clone();
               let selected = self.tape.sequence_id.as_ref() == Some(&id);
-              button(("sequence", i), sequence.name.clone(), selected)
+              let dirty = self.has_draft(&id);
+              let title = if dirty {
+                format!("{} •", sequence.name)
+              } else {
+                sequence.name.clone()
+              };
+              button(("sequence", i), title, selected)
                 .flex_none()
-                .tooltip(hint(format!("Open sequence · {}", sequence.name)))
+                .tooltip(hint(if dirty {
+                  format!("Resume unsaved draft · {}", sequence.name)
+                } else {
+                  format!("Open sequence · {}", sequence.name)
+                }))
                 .on_click(cx.listener(move |v, _, w, cx| {
                   v.navigate_project(
                     Action::Open {
                       sequence_id: id.clone(),
                       base: false,
+                      background: false,
                     },
                     w,
                     cx,
