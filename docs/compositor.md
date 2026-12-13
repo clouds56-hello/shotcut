@@ -14,11 +14,11 @@ detection.
 - **Source** shows the original picture at the same playhead time. **Program**
   shows the composed picture. During an overlap, **A** selects the outgoing
   shot and **B** selects the incoming shot for inspection. Press `G` to toggle
-  framing. Hold the `B` key for a temporary view of the original.
-- Expand **Details** or **Effects** for the camera key positions and shot clock.
-  The small rail maps keys into shot output time. The red mark is the playhead.
-  A sequence also has switches for the camera, color, filters, speed and
-  sequence-wide look. **Loop join** repeats the region around a cut.
+  framing. Hold the `B` key or the **Hold B** button for a temporary view of the original.
+- Open **Camera** in the sequence Inspector to browse the keys at their timeline
+  times. The library’s **Details** and the compact **Effects** strip use shot
+  output time. The timeline converts both source and shot keys through the
+  same playback clock. **Loop join** repeats the region around a cut.
 
 ## Camera coordinates
 

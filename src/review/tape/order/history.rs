@@ -15,7 +15,7 @@ struct Trim {
 }
 
 enum Edit {
-  Effects,
+  Effects(Vec<String>),
   Move { from: usize, to: usize },
   Remove { shot: Shot, row: usize },
   Trim(Vec<Trim>),
@@ -66,7 +66,7 @@ fn remove_shot(order: &mut Vec<Shot>, row: usize) -> usize {
 impl Edit {
   fn undo(&self, order: &mut Vec<Shot>) -> Focus {
     match self {
-      Self::Effects => Focus::Playhead,
+      Self::Effects(_) => Focus::Playhead,
       Self::Move { from, to } => Focus::Row(move_shot(order, *to, *from)),
       Self::Remove { shot, row } => {
         order.insert(*row, shot.clone());
@@ -83,7 +83,7 @@ impl Edit {
 
   fn redo(&self, order: &mut Vec<Shot>) -> Focus {
     match self {
-      Self::Effects => Focus::Playhead,
+      Self::Effects(_) => Focus::Playhead,
       Self::Move { from, to } => Focus::Row(move_shot(order, *from, *to)),
       Self::Remove { row, .. } => Focus::Row(remove_shot(order, *row)),
       Self::Trim(changes) => {
@@ -108,10 +108,15 @@ impl History {
     if !self.begin(shots) {
       return false;
     }
-    self.record(Edit::Effects);
+    self.record(Edit::Effects(Vec::new()));
     true
   }
   pub fn store_effects(&mut self, recipe: crate::effects::Recipe) {
+    if self.cursor > 0
+      && let Edit::Effects(lines) = &mut self.edits[self.cursor - 1]
+    {
+      *lines = describe_effects(&self.effects[self.cursor - 1], &recipe);
+    }
     if recipe != *self.effects[self.cursor] {
       self.effects[self.cursor] = std::sync::Arc::new(recipe);
     }
@@ -192,6 +197,34 @@ impl History {
     Some(focus)
   }
 
+  pub fn changes(&self) -> impl Iterator<Item = (bool, Vec<String>)> + '_ {
+    self.edits.iter().enumerate().rev().map(|(i, edit)| {
+      let lines = match edit {
+        Edit::Effects(lines) => lines.clone(),
+        Edit::Move { from, to } => vec![format!("Move shot   {:02} → {:02}", from + 1, to + 1)],
+        Edit::Remove { row, shot } => vec![format!(
+          "Removed shot {:02}   ·   {:.2}s",
+          row + 1,
+          (shot.1.end - shot.1.start) as f64 / 1000.
+        )],
+        Edit::Trim(trims) => trims
+          .iter()
+          .map(|trim| {
+            let interval =
+              |r: &Range<u64>| format!("{:.3}–{:.3}", r.start as f64 / 1000., r.end as f64 / 1000.);
+            format!(
+              "Trim {:02}   {} → {}s",
+              trim.row + 1,
+              interval(&trim.before),
+              interval(&trim.after)
+            )
+          })
+          .collect(),
+      };
+      (i < self.cursor, lines)
+    })
+  }
+
   pub fn can_undo(&self) -> bool {
     self.cursor > 0
   }
@@ -236,6 +269,152 @@ impl History {
   }
 }
 
+// Build the text once per command. Keep all fields in a multi-shot patch
+// grouped under the same undo step and avoid copying camera paths on repaint.
+fn describe_effects(
+  before: &crate::effects::Recipe,
+  after: &crate::effects::Recipe,
+) -> Vec<String> {
+  let mut lines = Vec::new();
+  let empty = crate::effects::ShotEffects::default();
+  for id in before
+    .shots
+    .keys()
+    .chain(after.shots.keys())
+    .collect::<std::collections::BTreeSet<_>>()
+  {
+    let a = before.shots.get(id).unwrap_or(&empty);
+    let b = after.shots.get(id).unwrap_or(&empty);
+    if a == b {
+      continue;
+    }
+    if a.camera != b.camera {
+      let state = |p: &Option<crate::effects::CameraPath>| {
+        p.as_ref().map_or("Full frame".into(), |p| {
+          format!("{} keys", p.keyframes.len())
+        })
+      };
+      lines.push(describe_keys(
+        id,
+        "Camera",
+        state(&a.camera),
+        state(&b.camera),
+      ));
+    }
+    if a.speed != b.speed {
+      let speed = |s: &crate::timing::Speed| format!("{:.2}× · {} keys", s.rate, s.keyframes.len());
+      lines.push(describe_keys(id, "Speed", speed(&a.speed), speed(&b.speed)));
+    }
+    if a.grade_keys != b.grade_keys {
+      lines.push(describe_keys(
+        id,
+        "Grade keys",
+        a.grade_keys.len().to_string(),
+        b.grade_keys.len().to_string(),
+      ));
+    }
+    describe_fields(&mut lines, id, &a.color, &b.color);
+    describe_fields(&mut lines, id, &a.filters, &b.filters);
+    describe_fields(&mut lines, &format!("{id} bypass"), &a.bypass, &b.bypass);
+  }
+  if before.look != after.look {
+    describe_fields(&mut lines, "Look", &before.look.color, &after.look.color);
+    describe_fields(
+      &mut lines,
+      "Look",
+      &before.look.filters,
+      &after.look.filters,
+    );
+    if before.look.bypass != after.look.bypass {
+      lines.push(format!(
+        "Look bypass   {} → {}",
+        before.look.bypass, after.look.bypass
+      ));
+    }
+    if before.look.grade_keys != after.look.grade_keys {
+      lines.push(describe_keys(
+        "Look",
+        "Grade keys",
+        before.look.grade_keys.len().to_string(),
+        after.look.grade_keys.len().to_string(),
+      ));
+    }
+  }
+  if before.transitions != after.transitions {
+    let joins = |r: &crate::effects::Recipe| {
+      r.transitions
+        .iter()
+        .map(|j| {
+          (
+            (j.from.clone(), j.to.clone()),
+            format!("{:?} {}ms", j.kind, j.duration_ms),
+          )
+        })
+        .collect::<std::collections::BTreeMap<_, _>>()
+    };
+    let (a, b) = (joins(before), joins(after));
+    for pair in a
+      .keys()
+      .chain(b.keys())
+      .collect::<std::collections::BTreeSet<_>>()
+    {
+      if a.get(pair) != b.get(pair) {
+        let desc = |entry: Option<&String>| entry.cloned().unwrap_or_else(|| "Cut".into());
+        lines.push(format!(
+          "{} / {}   {} → {}",
+          pair.0,
+          pair.1,
+          desc(a.get(pair)),
+          desc(b.get(pair))
+        ));
+      }
+    }
+  }
+  if lines.is_empty() {
+    lines.push("Updated shot settings".into());
+  }
+  lines
+}
+
+fn describe_keys(id: &str, field: &str, before: String, after: String) -> String {
+  if before == after {
+    format!("{id}   {field}   ·   adjusted {after}")
+  } else {
+    format!("{id}   {field}   {before} → {after}")
+  }
+}
+
+fn describe_fields<T: serde::Serialize + PartialEq>(
+  lines: &mut Vec<String>,
+  label: &str,
+  before: &T,
+  after: &T,
+) {
+  if before == after {
+    return;
+  }
+  let (a, b) = (serde_json::json!(before), serde_json::json!(after));
+  if let Some(fields) = b.as_object() {
+    for (name, y) in fields {
+      let x = &a[name];
+      if x != y {
+        let show = |v: &serde_json::Value| match v {
+          serde_json::Value::Null => "None".into(),
+          serde_json::Value::String(s) => s.clone(),
+          serde_json::Value::Number(n) => format!("{:.3}", n.as_f64().unwrap_or_default()),
+          _ => v.to_string(),
+        };
+        lines.push(format!(
+          "{label}   {}   {} → {}",
+          name.replace('_', " "),
+          show(x),
+          show(y)
+        ));
+      }
+    }
+  }
+}
+
 #[cfg(test)]
 mod tests {
   use super::{Focus::*, *};
@@ -248,6 +427,30 @@ mod tests {
         (index, start..start + 90)
       })
       .collect()
+  }
+
+  #[test]
+  fn history_groups_changes_and_tracks_the_redo_branch() {
+    let mut history = History::default();
+    let mut order = shots([0, 1]);
+    let mut recipe = crate::effects::Recipe::default();
+    history.initialize(&recipe);
+    assert!(history.patch(&order));
+    let shot = recipe.shots.entry("turn".into()).or_default();
+    shot.color.exposure = 0.18;
+    shot.filters.grain = 0.04;
+    history.store_effects(recipe);
+    let entries = history.changes().collect::<Vec<_>>();
+    assert_eq!(entries.len(), 1);
+    assert_eq!(entries[0].1.len(), 2);
+    assert!(entries[0].1[0].contains("0.000 → 0.180"));
+    assert!(entries[0].0);
+    history.undo(&mut order).unwrap();
+    assert!(!history.changes().next().unwrap().0);
+    history.apply(&mut order, 0, 1);
+    assert_eq!(history.changes().count(), 1);
+    assert!(history.changes().next().unwrap().1[0].starts_with("Move"));
+    assert!(!history.can_redo());
   }
 
   #[test]

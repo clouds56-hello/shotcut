@@ -1,6 +1,7 @@
 mod comparison;
 mod cuts;
 mod frames;
+mod lanes;
 mod map;
 mod navigation;
 mod order;

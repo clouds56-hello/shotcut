@@ -7,11 +7,11 @@ use gpui::{
 };
 use std::{cell::Cell, rc::Rc, sync::Arc};
 
-fn tape_image(frame: Arc<RenderImage>, width: f32, height: f32) -> Div {
+fn tape_image(frame: Arc<RenderImage>, width: f32, height: f32, fill: bool) -> Div {
   let size = frame.size(0);
   let ratio = width / height;
   // Crop the sides of narrow tiles, preserving the full height of portraits.
-  let fit = if ratio < size.width.0 as f32 / size.height.0 as f32 {
+  let fit = if fill || ratio < size.width.0 as f32 / size.height.0 as f32 {
     ObjectFit::Cover
   } else {
     ObjectFit::Contain
@@ -62,11 +62,14 @@ impl Review {
       .map_or(row, |(target, _)| target);
     let preview = self.preview.is_some();
     let compact = height < px(650.) && !preview;
-    let track_width = f32::from(width) - 36.;
+    let small = height < px(715.);
+    let lanes = lanes::Lanes::new(preview, small);
+    let gutter = if preview { lanes::GUTTER } else { 0. };
+    let track_width = (f32::from(width) - 36. - gutter).max(1.);
     let film_height = if compact {
       21.
-    } else if preview && height >= px(650.) {
-      56.
+    } else if preview && !small {
+      46.
     } else {
       37.
     };
@@ -80,10 +83,10 @@ impl Review {
       .map(|t| timing.sample(t as f64));
     let visible = tape.visible_entries(viewport.start(), viewport.end());
     let count = visible.len();
-    let music_height = if !self.music.attached() || self.waveforms.hidden {
+    let music_height = if preview {
+      if small { 18. } else { 28. }
+    } else if !self.music.attached() || self.waveforms.hidden {
       0.
-    } else if preview {
-      26.
     } else if compact {
       13.
     } else {
@@ -92,7 +95,7 @@ impl Review {
     let wave_height = if self.waveforms.hidden || self.source_dir.is_none() {
       0.
     } else if preview {
-      28.
+      if small { 10. } else { 16. }
     } else if compact {
       12.
     } else {
@@ -101,7 +104,7 @@ impl Review {
     let audio = (wave_height > 0.).then(|| {
       let row = div()
         .absolute()
-        .bottom(px(music_height))
+        .bottom(px(music_height + lanes.height()))
         .left_0()
         .right_0()
         .h(px(wave_height));
@@ -147,6 +150,9 @@ impl Review {
       }))
     });
     let mut grid = FrameGrid::new(viewport, track_width, TAPE_THUMBNAILS.saturating_sub(count));
+    if preview {
+      grid.fill_shots(film_height);
+    }
     let cells = visible.clone().filter_map(|i| {
       let entry = &tape.entries()[i];
       let selected = active == i;
@@ -233,7 +239,7 @@ impl Review {
           let frames = tiles.into_iter().zip(images).filter_map(|(tile, frame)| {
             let width = (tile.width - 1.).max(1.);
             Some(
-              tape_image(frame?, width, frame_height)
+              tape_image(frame?, width, frame_height, preview)
                 .absolute()
                 .top_0()
                 .left(px(tile.left)),
@@ -270,7 +276,9 @@ impl Review {
       } else {
         format!("{:02}", i + 1)
       };
-      let thumb_width = if image.is_some() {
+      let thumb_width = if preview && image.is_some() {
+        (cell_width - 1.).max(1.)
+      } else if image.is_some() {
         (cell_width - 1.).clamp(1., 60.)
       } else {
         0.
@@ -279,7 +287,7 @@ impl Review {
         cell
           .when_some(image, |cell, frame| {
             cell.child(
-              tape_image(frame, thumb_width, film_height - 2.)
+              tape_image(frame, thumb_width, film_height - 2., preview)
                 .when(handles, |frame| frame.absolute().top_0().left_0()),
             )
           })
@@ -317,11 +325,13 @@ impl Review {
     let outside = geometry.clone();
     let wheel = geometry.clone();
     let pinch = geometry.clone();
+    let video_height = track_height + wave_height;
+    let motion_top = lanes.ruler + video_height;
     let strip = div()
       .id("source-tape-overview")
       .relative()
       .w_full()
-      .h(px(track_height + wave_height + music_height))
+      .h(px(motion_top + lanes.height() + music_height))
       .bg(rgb(0x07090c))
       .cursor_pointer()
       .child(
@@ -332,10 +342,48 @@ impl Review {
         .absolute()
         .size_full(),
       )
-      .children(cells)
-      .children(overlaps)
+      .when(preview, |strip| {
+        strip.child(lanes::ruler(viewport, track_width))
+      })
+      .child(
+        div()
+          .absolute()
+          .top(px(lanes.ruler))
+          .left_0()
+          .right_0()
+          .h(px(track_height))
+          .children(cells)
+          .children(overlaps),
+      )
       .children(audio)
-      .when(music_height > 0., |strip| {
+      .when(preview, |strip| {
+        strip.child(self.motion_lanes(lanes, track_width, motion_top, active))
+      })
+      .when(
+        preview && (!self.music.attached() || self.waveforms.hidden),
+        |strip| {
+          strip.child(
+            div()
+              .absolute()
+              .bottom_0()
+              .left_0()
+              .right_0()
+              .h(px(music_height - 1.))
+              .pl_2()
+              .flex()
+              .items_center()
+              .bg(rgb(0x191522))
+              .text_size(px(10.))
+              .text_color(rgb(MUTED))
+              .child(if self.waveforms.hidden {
+                "Waveforms hidden"
+              } else {
+                "No soundtrack"
+              }),
+          )
+        },
+      )
+      .when(music_height > 0. && !self.waveforms.hidden, |strip| {
         strip.children(
           self
             .music
@@ -465,6 +513,14 @@ impl Review {
         MouseButton::Left,
         cx.listener(move |view, event: &MouseDownEvent, window, cx| {
           if let Some(bounds) = down.get() {
+            let y = f32::from(event.position.y - bounds.top()) - motion_top;
+            if preview && (0.0..lanes.height()).contains(&y) && !view.comparison.active() {
+              view.studio.section = if y < lanes.camera {
+                studio::Section::Camera
+              } else {
+                studio::Section::Speed
+              };
+            }
             view.begin_tape_drag(bounds, event.position.x, window, cx);
           }
         }),
@@ -521,6 +577,19 @@ impl Review {
         sample.progress * 100.,
         label(sample.first),
         label(second)
+      )
+    } else if preview && let (Some(t), Some((row, source_ms))) = (hover_ms, hover) {
+      let rate = timing.rate_at(row, t as f64);
+      let speed = if rate == 0. {
+        "Freeze".into()
+      } else {
+        format!("{rate:.2}×")
+      };
+      format!(
+        "{}    {}    {speed}    Source {}",
+        format_time(t),
+        self.shot_id(self.visible[row]),
+        format_time(source_ms)
       )
     } else if let Some((row, source_ms)) = hover {
       format!(
@@ -604,7 +673,15 @@ impl Review {
       .when(viewport.zoomed(), |panel| {
         panel.child(self.tape_navigator(position, cx))
       })
-      .child(strip)
+      .child(
+        div()
+          .flex_none()
+          .flex()
+          .when(preview, |d| {
+            d.child(lanes.labels(video_height, music_height))
+          })
+          .child(div().flex_1().min_w(px(0.)).child(strip)),
+      )
       .when(!self.comparing_versions(), |row| {
         row.children(self.music_controls(width, music_position, cx))
       })

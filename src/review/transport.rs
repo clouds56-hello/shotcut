@@ -29,13 +29,13 @@ impl Review {
     if key.key == "escape" {
       if self.cancel_version_load(cx) {
         cx.stop_propagation();
+      } else if self.active_panels().cinema {
+        self.toggle_cinema(window, cx);
       } else if self.preview.is_some() {
         self.end_pick_preview(cx);
         cx.stop_propagation();
       } else if searching {
         self.focus_player(window, cx);
-      } else if self.panels.cinema {
-        self.toggle_cinema(window, cx);
       }
       return;
     }
@@ -161,6 +161,9 @@ impl Review {
         key.key.as_str(),
         "p"
           | "q"
+          | "g"
+          | "b"
+          | "f"
           | "c"
           | "j"
           | "k"
@@ -323,7 +326,7 @@ impl Review {
     cx.notify();
   }
 
-  pub(super) fn viewer(&self, clip: &Clip, cx: &mut Context<Self>) -> Div {
+  pub(super) fn viewer(&self, clip: &Clip, inspector: bool, cx: &mut Context<Self>) -> Div {
     if !self.comparison.playing()
       && let Some(two_up) = self.comparison_view(cx)
     {
@@ -471,7 +474,7 @@ impl Review {
               .text_size(px(14.)),
           )
       }))
-      .child(self.studio_bar(cx))
+      .child(self.studio_bar(inspector, cx))
       .child(video)
       .child(if let Some(frame) = skim {
         frame.caption(self.clip_at(frame.index), &self.visible)

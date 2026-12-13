@@ -103,12 +103,70 @@ impl Review {
     self.reload(cx);
   }
 
+  pub(super) fn active_panels(&self) -> &Panels {
+    if self.preview.is_some() {
+      &self.studio.panels
+    } else {
+      &self.panels
+    }
+  }
+
+  pub(super) fn panel_visibility(&self, width: Pixels) -> (bool, bool) {
+    let sequence = self.preview.is_some();
+    let panels = self.active_panels();
+    let (mut pool, mut inspector) = if sequence {
+      let pool = studio::LIBRARY_WIDTH;
+      let right = studio::INSPECTOR_WIDTH;
+      if panels.cinema || self.comparison.active() || width < px(470. + pool) {
+        (false, false)
+      } else if panels.pool && panels.inspector && width < px(pool + right + 485.) {
+        (!panels.prefer_inspector, panels.prefer_inspector)
+      } else {
+        (panels.pool, panels.inspector)
+      }
+    } else {
+      panels.visible(width)
+    };
+    if self.notes.open && !self.comparison.playing() {
+      inspector = false;
+      if width < px(POOL_WIDTH + notes::PANEL_WIDTH + 476.) {
+        pool = false;
+      }
+    }
+    (pool, inspector)
+  }
+
+  pub(super) fn set_panels(&mut self, pool: Option<bool>, inspector: Option<bool>) {
+    let panels = if self.preview.is_some() {
+      &mut self.studio.panels
+    } else {
+      &mut self.panels
+    };
+    if let Some(pool) = pool {
+      panels.pool = pool;
+      panels.prefer_inspector = !pool;
+    }
+    if let Some(inspector) = inspector {
+      panels.inspector = inspector;
+      panels.prefer_inspector = inspector;
+    }
+    if inspector == Some(true) || pool == Some(true) {
+      panels.cinema = false;
+      self.notes.open = false;
+    }
+  }
+
   pub(super) fn toggle_cinema(&mut self, window: &mut Window, cx: &mut Context<Self>) {
     if self.scrub.is_some() || self.tape.dragging() {
       return;
     }
     self.notes.open = false;
-    self.panels.cinema = !self.panels.cinema;
+    let panels = if self.preview.is_some() {
+      &mut self.studio.panels
+    } else {
+      &mut self.panels
+    };
+    panels.cinema = !panels.cinema;
     self.focus_player(window, cx);
     cx.notify();
   }
@@ -363,19 +421,9 @@ impl Render for Review {
     let composing = self.notes.composing();
     let notes_open = self.notes.open && !trial;
     let narrow_notes = notes_open && preview && viewport.width < px(820. + notes::PANEL_WIDTH);
-    let (mut pool, mut inspector) = if preview {
-      (false, false)
-    } else {
-      self.panels.visible(viewport.width)
-    };
-    if notes_open {
-      inspector = false;
-      if viewport.width < px(POOL_WIDTH + notes::PANEL_WIDTH + 476.) {
-        pool = false;
-      }
-    }
-    self.check_skim(pool, window, cx);
-    let width = if pool {
+    let (pool, inspector) = self.panel_visibility(viewport.width);
+    self.check_skim(!preview && pool, window, cx);
+    let width = if pool && !preview {
       viewport.width - px(POOL_WIDTH)
     } else {
       viewport.width
@@ -429,7 +477,7 @@ impl Render for Review {
           .flex_col()
           .flex_1()
           .min_h(px(0.))
-          .children(self.project_bar(cx))
+          .children(self.project_bar(pool, inspector, cx))
           .when(!preview, |root| {
             root.child(self.toolbar(pool, inspector, cx))
           })
@@ -453,7 +501,7 @@ impl Render for Review {
               .min_h(px(0.))
               .flex()
               .overflow_hidden()
-              .when(pool, |this| this.child(self.media_pool(cx)))
+              .when(pool && !preview, |this| this.child(self.media_pool(cx)))
               .child(
                 div()
                   .flex()
@@ -468,14 +516,22 @@ impl Render for Review {
                           .flex()
                           .flex_1()
                           .min_h(px(0.))
-                          .child(self.viewer(clip, cx))
-                          .when(inspector, |this| this.child(self.inspector(clip, cx)))
+                          .when(pool && preview, |this| {
+                            this.child(self.sequence_library(cx))
+                          })
+                          .child(self.viewer(clip, inspector, cx))
+                          .when(inspector && !preview, |this| {
+                            this.child(self.inspector(clip, cx))
+                          })
+                          .when(inspector && preview, |this| {
+                            this.child(self.shot_inspector(cx))
+                          })
                           .when(notes_open && !narrow_notes, |this| {
                             this.child(self.note_panel(false, cx))
                           }),
                       )
                       .when(narrow_notes, |this| this.child(self.note_panel(true, cx)))
-                      .when(!trial && (preview || !self.panels.cinema), |this| {
+                      .when(!trial && !self.active_panels().cinema, |this| {
                         // Give the current clip first use of the shared decoder.
                         let detail = (!preview)
                           .then(|| self.timeline(clip, width, viewport.height, window, cx));

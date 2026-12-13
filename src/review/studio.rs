@@ -1,6 +1,13 @@
 //! The monitor is a presentation choice on one edit. It never modifies a
 //! clip, and advisory paths are previewed only in library framing mode.
+pub(super) const LIBRARY_WIDTH: f32 = 227.;
+pub(super) const INSPECTOR_WIDTH: f32 = 262.;
+
+mod browser;
 mod commands;
+mod inspector;
+pub(super) use browser::Scope;
+pub(super) use inspector::Section;
 mod jobs;
 mod monitor;
 mod view;
@@ -12,6 +19,12 @@ use std::{ops::Range, os::unix::fs::DirBuilderExt};
 
 #[derive(Default)]
 pub(super) struct Studio {
+  pub(super) panels: workspace::Panels,
+  pub(super) section: Section,
+  key_list: UniformListScrollHandle,
+  key_focus: std::cell::Cell<Option<(usize, Section, usize)>>,
+  requested_key: std::cell::Cell<Option<usize>>,
+  pub(super) scope: Scope,
   view: View,
   previous: Option<View>,
   details: bool,
@@ -33,7 +46,43 @@ pub(super) fn frame_edge(t: u64, back: bool) -> u64 {
   (frame * 1000 / 30).min(u64::MAX as u128) as u64
 }
 
+fn source_aspect(clip: &Clip) -> f64 {
+  clip
+    .recommended_camera_path
+    .as_ref()
+    .and_then(|v| {
+      let w = v["source_size"][0].as_u64()?;
+      let h = v["source_size"][1].as_u64()?;
+      (w > 0 && h > 0).then_some(w as f64 / h as f64)
+    })
+    .unwrap_or(16. / 9.)
+}
+
 impl Review {
+  // Exercise the scene presented by the live window, including GPUI monitor frames.
+  // Keep pixel readback and its local-only storage out of production builds.
+  #[cfg(feature = "visual-tests")]
+  pub(super) fn capture_scene(&self, window: &Window) -> Result<serde_json::Value, String> {
+    let image = window.render_to_image().map_err(|err| err.to_string())?;
+    let now = std::time::SystemTime::now()
+      .duration_since(std::time::UNIX_EPOCH)
+      .unwrap_or_default();
+    let name = format!("window-{}.png", now.as_nanos());
+    let mut file = std::fs::File::create_new(self.studio_dir("ui-checks")?.join(&name))
+      .map_err(|e| e.to_string())?;
+    let width = f32::from(window.viewport_size().width).round() as u32;
+    let frame = image::DynamicImage::ImageRgba8(image);
+    let frame = if frame.width() > width {
+      frame.resize(width, u32::MAX, image::imageops::FilterType::Triangle)
+    } else {
+      frame
+    };
+    frame
+      .write_to(&mut file, image::ImageFormat::Png)
+      .map_err(|e| e.to_string())?;
+    Ok(serde_json::json!({"file":name, "width":frame.width(),"height":frame.height()}))
+  }
+
   fn studio_dir(&self, leaf: &str) -> Result<PathBuf, String> {
     let mut path = self.clips_dir.clone();
     for folder in [".clip-review", leaf] {
@@ -152,7 +201,10 @@ impl Review {
     if down && self.studio.previous.is_none() {
       self.studio.previous = Some(self.studio.view);
       self.set_monitor_view(
-        if self.studio.view == View::FramingIncoming {
+        if matches!(
+          self.studio.view,
+          View::FramingIncoming | View::SourceIncoming
+        ) {
           View::SourceIncoming
         } else {
           View::Source
@@ -196,17 +248,31 @@ impl Review {
     )
   }
 
+  fn monitor_point(&self) -> Option<(u64, crate::timing::Point)> {
+    let timing = self.tape.timing();
+    if timing.is_empty() {
+      return None;
+    }
+    let t = self.tape_position().min(timing.duration_ms() - 1);
+    Some((t, self.view_point(timing.sample(t as f64))))
+  }
+
+  fn view_point(&self, sample: crate::timing::Sample) -> crate::timing::Point {
+    let incoming = match self.studio.view {
+      View::Program => sample.progress >= 0.5,
+      View::SourceIncoming | View::FramingIncoming => true,
+      _ => false,
+    };
+    sample.second.filter(|_| incoming).unwrap_or(sample.first)
+  }
+
   fn update_monitor_position(&mut self) {
     let Some(m) = self.studio.monitor.as_ref() else {
       return;
     };
     let timing = self.tape.timing();
     let s = timing.sample(m.time.min(timing.duration_ms() - 1) as f64);
-    let point = match self.studio.view {
-      View::FramingIncoming | View::SourceIncoming => s.second.unwrap_or(s.first),
-      View::Program if s.progress >= 0.5 => s.second.unwrap_or(s.first),
-      _ => s.first,
-    };
+    let point = self.view_point(s);
     let key = self.visible[point.row];
     if self.selected != Some(key) {
       self.selected = Some(key);

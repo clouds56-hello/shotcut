@@ -40,6 +40,9 @@ pub(super) struct View {
   zoom: Option<tape::Zoom>,
   media_pool: Option<bool>,
   inspector: Option<bool>,
+  library_scope: Option<studio::Scope>,
+  inspector_section: Option<studio::Section>,
+  key_index: Option<usize>,
   skim: Option<bool>,
   cinema: Option<bool>,
 }
@@ -117,14 +120,15 @@ impl Review {
     window: &mut Window,
     cx: &mut Context<Self>,
   ) -> Result<(), String> {
-    if view.source_tape.is_some()
-      || view.filmstrips.is_some()
-      || view.cinema.is_some()
-      || view.media_pool.is_some()
-      || view.inspector.is_some()
-      || view.skim.is_some()
-    {
+    if view.source_tape.is_some() || view.filmstrips.is_some() || view.skim.is_some() {
       self.require_review()?;
+    }
+    if self.preview.is_none() && (view.library_scope.is_some() || view.inspector_section.is_some())
+    {
+      return Err("Open a sequence to inspect shots.".into());
+    }
+    if let Some(index) = view.key_index {
+      self.validate_key(view.inspector_section.unwrap_or(self.studio.section), index)?;
     }
     if view.zoom.is_some() && !view.source_tape.unwrap_or(self.tape.enabled) {
       return Err("Enable Source Tape before zooming.".into());
@@ -135,16 +139,15 @@ impl Review {
     {
       self.toggle_tape(window, cx);
     }
-    if let Some(pool) = view.media_pool {
-      self.panels.pool = pool;
-      self.panels.prefer_inspector = !pool;
+    self.set_panels(view.media_pool, view.inspector);
+    if let Some(section) = view.inspector_section {
+      self.studio.section = section;
     }
-    if let Some(inspector) = view.inspector {
-      self.panels.inspector = inspector;
-      self.panels.prefer_inspector = inspector;
-      if inspector {
-        self.notes.open = false;
-      }
+    if let Some(index) = view.key_index {
+      self.browse_key(index);
+    }
+    if let Some(scope) = view.library_scope {
+      self.studio.scope = scope;
     }
     if view
       .skim
@@ -167,7 +170,10 @@ impl Review {
     if let Some(scale) = view.waveform_scale {
       self.waveforms.scale = scale;
     }
-    if view.cinema.is_some_and(|on| on != self.panels.cinema) {
+    if view
+      .cinema
+      .is_some_and(|on| on != self.active_panels().cinema)
+    {
       self.toggle_cinema(window, cx);
     }
     if let Some(zoom) = view.zoom {

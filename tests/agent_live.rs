@@ -702,6 +702,31 @@ fn frame_retime_and_render_an_edit_through_the_live_agent() {
   let held = viewer.call(json!({"op":"effects","action":"sample"}));
   assert_eq!(held["data"]["first"]["frozen"], true);
   assert!(held["data"]["second"].is_null());
+  let inspect = json!({"op":"effects","action":"inspect"});
+  let readout = viewer.call(inspect.clone());
+  assert_eq!(readout["state"]["revision"], viewer.state["revision"]);
+  let modules = &readout["data"]["inspector"]["modules"];
+  assert_eq!(modules[0]["keys_ms"], json!([0]));
+  assert_eq!(modules[1]["summary"], "Freeze");
+  assert_eq!(modules[1]["keys_ms"], json!([200]));
+  assert_eq!(modules[2]["status"], "active");
+  assert_eq!(modules[3]["status"], "active");
+  assert_eq!(modules[4]["status"], "off");
+  assert_eq!(modules[5]["status"], "ready");
+  assert_eq!(readout["data"]["history"].as_array().unwrap().len(), 3);
+  viewer
+    .change(json!({"op":"view","inspector_section":"speed","key_index":1,"library_scope":"all"}));
+  assert_eq!(viewer.state["tape_ms"], 300);
+  assert_eq!(viewer.state["view"]["inspector_section"], "speed");
+  assert_eq!(viewer.state["view"]["library_scope"], "all");
+  viewer.reject(json!({"op":"view","key_index":2}));
+  viewer.change(json!({"op":"view","media_pool":false,"inspector":false}));
+  assert_eq!(
+    viewer.state["view"]["visible_panels"],
+    json!({"media_pool":false,"inspector":false})
+  );
+  viewer.change(json!({"op":"view","media_pool":true,"inspector":true,"library_scope":"in_cut"}));
+  assert_eq!(viewer.timeline(), edited);
   play_effects_monitor(&mut viewer);
 
   let sample = json!({"op":"effects","action":"sample","time_ms":700});
@@ -727,6 +752,12 @@ fn frame_retime_and_render_an_edit_through_the_live_agent() {
     assert_eq!(viewer.state["shot_id"], id);
     assert_eq!(viewer.state["source_ms"], source);
     assert_eq!(viewer.state["tape_ms"], 700);
+    let readout = viewer.call(inspect.clone());
+    assert_eq!(readout["data"]["inspector"]["shot_id"], id);
+    assert_eq!(
+      readout["data"]["inspector"]["modules"][5]["status"],
+      "active"
+    );
   }
   assert_eq!(viewer.timeline(), edited);
   render_transition_frame(&mut viewer, &root);
@@ -827,6 +858,12 @@ fn project_reuses_clips_across_shots_and_reopens_saved_sequences() {
   assert_eq!(viewer.state["sequence_id"], "first");
   assert_eq!(viewer.state["shot_id"], "first-shot-id");
   let original = viewer.timeline();
+  viewer.change(json!({"op":"project","action":"source","segment_id":"outro"}));
+  assert_eq!(viewer.state["segment_id"], "outro");
+  assert_eq!(viewer.state["edit"]["mode"], "review");
+  viewer.reject(json!({"op":"view","inspector_section":"camera"}));
+  viewer.change(first.clone());
+  assert_eq!(viewer.timeline(), original);
   assert_eq!(original["duration_ms"], 1360);
   let shots = &original["shots"];
   assert_eq!(shots[0]["shot_id"], "first-shot-id");

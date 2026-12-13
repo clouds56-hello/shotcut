@@ -14,6 +14,8 @@ Start with the [local socket](agent.md). The following examples use a placement 
 {"op":"effects","action":"view","view":"program"}
 ```
 
+Use `{"op":"effects","action":"inspect"}` to read the sequence Inspector at the current playhead. Each module reports `active`, `ready`, `off` or `bypassed`. A ready adjustment is configured and currently neutral. The Inspector follows the same input as the monitor. Use `{"op":"effects","action":"hold","down":true}` to inspect the original temporarily and repeat with `false` to return. The saved recipe remains unchanged.
+
 `list` returns the complete recipe, its `effects_id` and the current `timeline_id`. The view can be `program`, `source`, `framing`, `source_incoming` or `framing_incoming`. The [monitor controls](compositor.md) and the API act on the same viewer. Changing the monitor leaves the saved edit and export view alone. During a transition, inspect the outgoing shot with `framing` and the incoming shot with `framing_incoming`.
 
 `sample` evaluates the recipe at the playhead or at an optional timeline `time_ms`. It reports the active layers, source and shot times, freeze state, subject guides, normalized crop corners, transition progress and sequence look. Corners start at the top left in output order. The geometry calculation uses the clip's recommended source size when given and otherwise assumes 16∶9. The renderer fits the actual decoded dimensions.

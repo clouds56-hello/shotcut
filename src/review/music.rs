@@ -186,6 +186,15 @@ impl Music {
     self.loading.is_some()
   }
 
+  // Returning to a different sequence can cancel a restore. A music
+  // replacement initiated by the reviewer still needs to finish first.
+  pub(super) fn restoring(&self, baseline: Option<&MusicSettings>) -> bool {
+    self.loading()
+      && self.track.is_none()
+      && self.unresolved.is_some()
+      && self.unresolved.as_ref() == baseline
+  }
+
   pub(super) fn ready_to_save(&self) -> bool {
     !self.loading() && self.unresolved.is_none()
   }
@@ -466,6 +475,8 @@ mod tests {
       ..Music::default()
     };
     let token = music.begin_request();
+    assert!(music.restoring(Some(&saved())));
+    assert!(!music.restoring(None));
     assert!(!music.ready_to_save());
     assert!(music.settings().is_err());
     music.loading = None;

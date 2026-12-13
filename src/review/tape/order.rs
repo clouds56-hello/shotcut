@@ -50,6 +50,10 @@ enum Action {
 }
 
 impl SourceTape {
+  pub(in crate::review) fn changes(&self) -> impl Iterator<Item = (bool, Vec<String>)> + '_ {
+    self.order.history.changes()
+  }
+
   pub(in crate::review) fn moving_shot(&self) -> bool {
     self.order.drag.is_some()
   }

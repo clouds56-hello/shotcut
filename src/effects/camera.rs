@@ -63,6 +63,32 @@ impl Pose {
 }
 
 impl CameraPath {
+  /// Resolve both key timebases against the exact playback clock. Keep the
+  /// terminal pose for drawing, even though the playable range is half-open.
+  pub fn output_keys(
+    &self,
+    timeline: &crate::timing::Timeline,
+    row: usize,
+    source: &std::ops::Range<u64>,
+  ) -> Vec<u64> {
+    let start = timeline.start_ms(row);
+    let end = timeline.end_ms(row);
+    self
+      .keyframes
+      .iter()
+      .filter_map(|k| {
+        if self.uses_source_time() {
+          if !(source.start..=source.end).contains(&k.time_ms) {
+            return None;
+          }
+          timeline.position(row, k.time_ms)
+        } else {
+          start.checked_add(k.time_ms).filter(|t| *t <= end)
+        }
+      })
+      .collect()
+  }
+
   pub fn uses_source_time(&self) -> bool {
     self.timebase == Timebase::SourceMs
   }

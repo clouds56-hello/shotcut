@@ -259,6 +259,18 @@ impl Timeline {
     self.join_ms(row)..end
   }
 
+  /// Output-time velocity, including held frames. Each side of an overlap
+  /// has its own clock and can be inspected independently.
+  pub(crate) fn rate_at(&self, row: usize, time: f64) -> f64 {
+    let shot = &self.rows[row];
+    let p = shot.point(row, time);
+    if p.frozen {
+      0.
+    } else {
+      shot.speed.rate_at(p.source_ms.round() as u64)
+    }
+  }
+
   pub(crate) fn retimed(&self, row: usize) -> bool {
     !self.rows[row].curve.is_identity()
   }

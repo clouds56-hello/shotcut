@@ -38,6 +38,10 @@ enum Shot {
 #[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
 enum Effects {
   List {},
+  Inspect {},
+  Hold {
+    down: bool,
+  },
   Sample {
     time_ms: Option<u64>,
   },
@@ -147,7 +151,7 @@ impl Review {
   }
 
   pub(in crate::review) fn effects_state(&self) -> Value {
-    json!({"effects_id":control::fingerprint(&self.tape.recipe),"view":self.studio.view,"details":self.studio.details,
+    json!({"effects_id":control::fingerprint(&self.tape.recipe),"view":self.studio.view,"holding":self.studio.previous.is_some(),"details":self.studio.details,
       "applied":!self.tape.recipe.is_empty(),"monitor":self.studio.monitor.is_some(),
       "error":self.studio.error,"loop":self.studio.repeat,
       "advisory":self.preview.is_none() && self.current().is_some_and(|clip|clip.recommended_camera_path.is_some())})
@@ -164,15 +168,7 @@ impl Review {
       let local = t - plan.timeline.start_ms(p.row);
       let mut layer = plan.recipe.layer(id, p.source_ms, local as f64);
       let clip = self.clip_at(self.visible[p.row]);
-      let aspect = clip
-        .recommended_camera_path
-        .as_ref()
-        .and_then(|v| {
-          let w = v["source_size"][0].as_u64()?;
-          let h = v["source_size"][1].as_u64()?;
-          (w > 0 && h > 0).then_some(w as f64 / h as f64)
-        })
-        .unwrap_or(16. / 9.);
+      let aspect = source_aspect(clip);
       layer.camera = layer.camera.constrained(aspect);
       json!({"shot_id":id,"shot_ms":local,"source_ms":p.source_ms,"frozen":p.frozen,
       "layer":layer,"source_aspect":aspect,"guide":plan.shots[p.row].guide(p.source_ms),"corners":layer.camera.corners(aspect)})
@@ -203,6 +199,14 @@ impl Review {
       serde_json::from_value(command).map_err(|e| format!("Invalid effects request. {e}"))?;
     let mut recipe = self.tape.recipe.clone();
     match request {
+      Command::Effects(Effects::Inspect {}) => return self.inspect_state(),
+      Command::Effects(Effects::Hold { down }) => {
+        if dry_run || self.comparison.active() {
+          return Err("Use the single viewer to compare the original.".into());
+        }
+        self.hold_original(down, cx);
+        return Ok(self.effects_state());
+      }
       Command::Effects(Effects::List {}) => {
         return Ok(
           json!({"recipe":recipe,"effects_id":control::fingerprint(&recipe),
@@ -221,8 +225,19 @@ impl Review {
           return Err("Use the single viewer to change framing.".into());
         }
         if let Some(v) = details {
-          self.studio.details = v
+          self.studio.details = v;
+          if self.preview.is_some() {
+            self.studio.section = if v {
+              Section::Camera
+            } else {
+              Section::Overview
+            };
+            if v {
+              self.set_panels(None, Some(true));
+            }
+          }
         }
+        self.studio.previous = None;
         self.set_monitor_view(view, cx);
         return Ok(self.effects_state());
       }
@@ -330,8 +345,10 @@ impl Review {
   }
 
   pub(in crate::review) fn toggle_bypass(&mut self, field: &str, cx: &mut Context<Self>) {
-    let Some(key) = self.selected else { return };
-    let id = self.shot_id(key);
+    let Some((_, point)) = self.monitor_point() else {
+      return;
+    };
+    let id = self.shot_id(self.visible[point.row]);
     let b = self
       .tape
       .recipe

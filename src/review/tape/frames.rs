@@ -8,6 +8,7 @@ pub(super) struct FrameGrid {
   viewport: Viewport,
   track_width: f32,
   remaining: usize,
+  min_width: f64,
 }
 
 pub(super) struct Tile {
@@ -22,7 +23,12 @@ impl FrameGrid {
       viewport,
       track_width,
       remaining,
+      min_width: 150.,
     }
+  }
+
+  pub(super) fn fill_shots(&mut self, film_height: f32) {
+    self.min_width = f64::from(film_height * 2.25);
   }
 
   pub(super) fn tiles(
@@ -40,7 +46,7 @@ impl FrameGrid {
     let span = view.end() - view.start();
     let pixels_per_ms = f64::from(self.track_width) / span as f64;
     let visible_width = (end - start) as f64 * pixels_per_ms;
-    if visible_width < 150. {
+    if visible_width < self.min_width {
       return None;
     }
     let frame_width = f64::from(width.max(self.track_width / 44.));

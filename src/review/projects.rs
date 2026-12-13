@@ -19,6 +19,7 @@ enum Action {
   },
   Source {
     shot_id: Option<String>,
+    segment_id: Option<String>,
   },
   Replace {
     sequence_id: String,
@@ -105,7 +106,9 @@ impl Review {
       || self.tape.dragging()
       || self.comparison.playing()
       || self.comparison.decoding()
-      || self.music.loading()
+      || (self.music.loading()
+        && !(self.tape.sequence_id.is_some()
+          && self.music.restoring(self.tape.baseline_music.as_ref())))
     {
       return Err("Finish the current operation before switching views.".into());
     }
@@ -289,6 +292,16 @@ impl Review {
     } else {
       shot.start_ms
     };
+    self.open_library_clip(index, at, cx)
+  }
+
+  pub(super) fn open_library_clip(
+    &mut self,
+    index: usize,
+    at: u64,
+    cx: &mut Context<Self>,
+  ) -> Result<(), String> {
+    self.can_navigate_project()?;
     self.return_to_review(cx);
     if !self.visible.contains(&index) {
       self.search.update(cx, |search, cx| search.clear(cx));
@@ -377,7 +390,23 @@ impl Review {
       }
       Action::Reload {} => self.reload_project(cx)?,
       Action::Open { sequence_id, base } => self.open_sequence(&sequence_id, base, cx)?,
-      Action::Source { shot_id } => self.match_source(shot_id.as_deref(), cx)?,
+      Action::Source {
+        shot_id,
+        segment_id: None,
+      } => self.match_source(shot_id.as_deref(), cx)?,
+      Action::Source {
+        shot_id: None,
+        segment_id: Some(id),
+      } => {
+        let index = self
+          .library
+          .clips
+          .iter()
+          .position(|c| c.segment_id == id)
+          .ok_or("Unknown source clip.")?;
+        self.open_library_clip(index, self.library.clips[index].start_ms, cx)?;
+      }
+      Action::Source { .. } => return Err("Choose either a shot or a library clip.".into()),
       Action::Library {} => {
         self.can_navigate_project()?;
         self.return_to_review(cx);
@@ -407,7 +436,7 @@ impl Review {
     }
   }
 
-  pub(super) fn project_bar(&self, cx: &Context<Self>) -> Option<Div> {
+  pub(super) fn project_bar(&self, pool: bool, inspector: bool, cx: &Context<Self>) -> Option<Div> {
     let project = self.project.as_ref()?;
     let active = self
       .tape
@@ -479,14 +508,37 @@ impl Review {
             })),
         )
         .when(self.preview.is_some(), |bar| {
-          bar.child(
-            button("match-source", "Match source", false)
-              .flex_none()
-              .tooltip(hint("Find this frame in the source library"))
-              .on_click(cx.listener(|v, _, w, cx| {
-                v.navigate_project(Action::Source { shot_id: None }, w, cx)
-              })),
-          )
+          bar
+            .when_some(self.preview.as_ref().and_then(|p| p.version), |bar, v| {
+              bar.child(
+                div()
+                  .flex_none()
+                  .px_2()
+                  .text_color(rgb(ACCENT))
+                  .child(format!(
+                    "v{v}{}",
+                    if self.sequence_changed() { " *" } else { "" }
+                  )),
+              )
+            })
+            .when(!self.comparison.active(), |bar| {
+              bar.child(self.panel_buttons(pool, inspector, cx))
+            })
+            .child(
+              button("match-source", "Match source", false)
+                .flex_none()
+                .tooltip(hint("Find this frame in the source library"))
+                .on_click(cx.listener(|v, _, w, cx| {
+                  v.navigate_project(
+                    Action::Source {
+                      shot_id: None,
+                      segment_id: None,
+                    },
+                    w,
+                    cx,
+                  )
+                })),
+            )
         })
         .when_some(export, |bar, file| {
           bar.child(

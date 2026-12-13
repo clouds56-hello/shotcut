@@ -20,7 +20,11 @@ impl Review {
       .is_some_and(|drag| drag.from == row);
     let available = self.can_reorder();
     let id = format!("{:02}", row + 1);
-    let label = if width > 92. {
+    let label = if width > 48.
+      && let Some(shot) = self.tape.placements.shot_id(self.visible[row])
+    {
+      shot.to_owned()
+    } else if width > 92. {
       format!("{id}   {}", self.clip_at(self.visible[row]).source_file)
     } else {
       id

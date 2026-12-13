@@ -30,6 +30,8 @@ impl Connection {
 }
 
 const OPS: &[&str] = &[
+  #[cfg(feature = "visual-tests")]
+  "window_frame",
   "capabilities",
   "camera",
   "shot",
@@ -72,8 +74,10 @@ fn read_only(command: &Value) -> bool {
       "state" | "wait" | "capabilities" | "clips" | "timeline" | "reference" | "picks"
       | "cut_reference",
     ) => true,
+    #[cfg(feature = "visual-tests")]
+    Some("window_frame") => true,
     Some("camera") if action == Some("recommend") => true,
-    Some("effects") if matches!(action, Some("list" | "sample")) => true,
+    Some("effects") if matches!(action, Some("list" | "sample" | "inspect")) => true,
     Some("render") => action == Some("status"),
     Some("shot" | "speed" | "transition" | "effects" | "camera") => {
       command["dry_run"] == true
@@ -93,6 +97,8 @@ fn read_only(command: &Value) -> bool {
 #[derive(Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 enum Command {
+  #[cfg(feature = "visual-tests")]
+  WindowFrame {},
   Capabilities {},
   State {},
   Wait {
@@ -235,13 +241,19 @@ impl Review {
     !self.agent_pending() && (!rendered || self.control.rendered == self.control.revision)
   }
 
-  fn agent_view_state(&self, cx: &Context<Self>) -> Value {
+  fn agent_view_state(&self, window: &Window, cx: &Context<Self>) -> Value {
+    let (pool, inspector) = self.panel_visibility(window.viewport_size().width);
+    let panels = self.active_panels();
     json!({
       "layout":self.layout(), "viewport":self.tape.view_interval(),
       "filmstrips":self.panels.filmstrips,"waveforms":!self.waveforms.hidden,
       "waveform_scale":self.waveforms.scale,
-      "source_tape":self.tape.enabled, "cinema":self.panels.cinema, "skim":!self.skim.disabled,
-      "media_pool":self.panels.pool, "inspector":self.panels.inspector,
+      "source_tape":self.tape.enabled, "cinema":panels.cinema, "skim":!self.skim.disabled,
+      "media_pool":panels.pool, "inspector":panels.inspector,
+      "visible_panels":{"media_pool":pool,"inspector":inspector},
+      "first_visible_key":self.first_visible_key(inspector),
+      "inspector_section":self.preview.as_ref().map(|_|self.studio.section),
+      "library_scope":self.preview.as_ref().map(|_|self.studio.scope),
       "query":self.search.read(cx).query(), "usage":self.usage, "score":self.score,
       "decision":self.flag_filter.label().to_ascii_lowercase(),
     })
@@ -275,7 +287,7 @@ impl Review {
       "range":self.selection(), "marker":self.point_index.map(|index|index+1),
       "edit":self.agent_edit_state(),"cut":self.comparison.agent_cut_state(),
       "music":self.agent_music_state(),"notes":self.agent_notes_state(),
-      "view":self.agent_view_state(cx),
+      "view":self.agent_view_state(window, cx),
       "effects":self.effects_state(),"render":self.render_state(),
     })
   }
@@ -331,7 +343,7 @@ impl Review {
         return Ok(json!({
           "watch_topics":watch::TOPICS, "max_watch_ms":watch::MAX_WAIT_MS,
           "schema_version":1,"operations":OPS, "time_unit":"ms", "shot_base":1,
-          "effects_actions":["list","sample","patch","replace","bypass","view","loop_join"],
+          "effects_actions":["list","sample","inspect","hold","patch","replace","bypass","view","loop_join"],
           "camera_actions":["recommend","apply"],"shot_actions":["patch"],"speed_actions":["set_curve"],
           "transition_actions":["set"],"render_actions":["frame","range","export","status","cancel"],
           "monitor_views":["program","source","framing","source_incoming","framing_incoming"],
@@ -342,6 +354,13 @@ impl Review {
           "marks_actions":["in","out","clear","set","marker","next","previous","play","loop"],
           "transport_actions":playback::TRANSPORT, "cut_actions":playback::CUTS,
         }));
+      }
+      #[cfg(feature = "visual-tests")]
+      Command::WindowFrame {} => {
+        if !window.is_visible() || !self.agent_settled(true) {
+          return Err("Wait for a visible, settled window.".into());
+        }
+        return self.capture_scene(window);
       }
       Command::State {} => {}
       Command::Wait { rendered } => {

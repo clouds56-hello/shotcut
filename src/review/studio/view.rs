@@ -91,12 +91,7 @@ impl Review {
       .tape_position()
       .min(timing.duration_ms().saturating_sub(1));
     let sample = timing.sample(time as f64);
-    let incoming = match self.studio.view {
-      View::Program => sample.progress >= 0.5,
-      View::SourceIncoming | View::FramingIncoming => true,
-      _ => false,
-    };
-    let point = sample.second.filter(|_| incoming).unwrap_or(sample.first);
+    let point = self.view_point(sample);
     let (index, source) = self.tape_shots().nth(point.row)?;
     let id = self.shot_id(index);
     let shot_ms = time.saturating_sub(timing.start_ms(point.row));
@@ -141,21 +136,9 @@ impl Review {
       .filter(|_| self.studio.details)
       .map(|path: &CameraPath| {
         path
-          .keyframes
-          .iter()
-          .filter_map(|key| {
-            let t = if path.uses_source_time() {
-              if key.time_ms < source.start || key.time_ms > source.end {
-                return None;
-              }
-              timing
-                .position(point.row, key.time_ms)?
-                .saturating_sub(timing.start_ms(point.row))
-            } else {
-              key.time_ms
-            };
-            (t <= span).then(|| fraction(t))
-          })
+          .output_keys(timing, point.row, &source)
+          .into_iter()
+          .map(|t| fraction(t.saturating_sub(timing.start_ms(point.row))))
           .collect()
       })
       .unwrap_or_default();
@@ -171,7 +154,7 @@ impl Review {
     })
   }
 
-  pub(in crate::review) fn studio_bar(&self, cx: &Context<Self>) -> Div {
+  pub(in crate::review) fn studio_bar(&self, inspector: bool, cx: &Context<Self>) -> Div {
     if self.comparison.active() || self.visible.is_empty() {
       return div();
     }
@@ -180,7 +163,7 @@ impl Review {
     let program = sequence && view == View::Program;
     let framing = matches!(view, View::Framing | View::FramingIncoming);
     let incoming = matches!(view, View::SourceIncoming | View::FramingIncoming);
-    let details = self.studio.details;
+    let details = self.studio.details && !(sequence && inspector);
     let info = self.monitor_readout();
     let description = info.as_ref().map(Readout::description).unwrap_or_default();
     let overlap = info.as_ref().and_then(|i| i.transition.as_deref());
@@ -243,6 +226,32 @@ impl Review {
         },
         "Teal marks the crop. Amber marks the subject when available.    G",
       ))
+      .when(sequence, |bar| {
+        bar.child(
+          button("hold-source", "Hold B", self.studio.previous.is_some())
+            .flex_none()
+            .h(px(23.))
+            .text_size(px(11.))
+            .tooltip(hint(
+              "Hold to see the original picture, then release to return",
+            ))
+            .on_mouse_down(
+              MouseButton::Left,
+              cx.listener(|v, _, w, cx| {
+                v.focus_player(w, cx);
+                v.hold_original(true, cx);
+              }),
+            )
+            .on_mouse_up(
+              MouseButton::Left,
+              cx.listener(|v, _, _, cx| v.hold_original(false, cx)),
+            )
+            .on_mouse_up_out(
+              MouseButton::Left,
+              cx.listener(|v, _, _, cx| v.hold_original(false, cx)),
+            ),
+        )
+      })
       .when(overlap.is_some(), |bar| {
         bar
           .child(tab(
@@ -269,11 +278,15 @@ impl Review {
           .text_size(px(11.))
           .text_color(rgb(if framing { ACCENT } else { MUTED }))
           .tooltip(hint(summary.clone()))
-          .child(div().truncate().child(if details {
-            overlap.unwrap_or_default().to_owned()
-          } else {
-            summary
-          })),
+          .child(
+            div()
+              .truncate()
+              .child(if details || (sequence && inspector) {
+                overlap.unwrap_or_default().to_owned()
+              } else {
+                summary
+              }),
+          ),
       )
       .when(sequence && self.visible.len() > 1, |bar| {
         bar.child(
@@ -288,22 +301,24 @@ impl Review {
             })),
         )
       })
-      .child(
-        button(
-          "studio-details",
-          if sequence { "Effects" } else { "Details" },
-          details,
+      .when(!sequence || !inspector, |bar| {
+        bar.child(
+          button(
+            "studio-details",
+            if sequence { "Effects" } else { "Details" },
+            details,
+          )
+          .flex_none()
+          .h(px(23.))
+          .text_size(px(11.))
+          .tooltip(hint("Inspect camera keys and effect settings"))
+          .on_click(cx.listener(|view, _, window, cx| {
+            view.studio.details = !view.studio.details;
+            view.focus_player(window, cx);
+            cx.notify();
+          })),
         )
-        .flex_none()
-        .h(px(23.))
-        .text_size(px(11.))
-        .tooltip(hint("Inspect camera keys and effect settings"))
-        .on_click(cx.listener(|view, _, window, cx| {
-          view.studio.details = !view.studio.details;
-          view.focus_player(window, cx);
-          cx.notify();
-        })),
-      );
+      });
     div()
       .flex()
       .flex_col()
@@ -381,46 +396,5 @@ impl Review {
           )
         }),
     )
-  }
-  fn bypass_strip(&self, cx: &Context<Self>) -> Div {
-    let recipe = &self.tape.recipe;
-    let bypass = self
-      .selected
-      .and_then(|index| recipe.shots.get(self.shot_id(index)))
-      .map(|s| s.bypass)
-      .unwrap_or_default();
-    let switches = [
-      ("camera", "Camera", bypass.camera),
-      ("color", "Color", bypass.color),
-      ("filters", "Filters", bypass.filters),
-      ("speed", "Speed", bypass.speed),
-      ("look", "Global look", recipe.look.bypass),
-    ];
-    div()
-      .flex()
-      .items_center()
-      .gap_1()
-      .h(px(30.))
-      .children(
-        switches
-          .into_iter()
-          .enumerate()
-          .map(|(i, (field, label, off))| {
-            let action = if off { "Restore" } else { "Bypass" };
-            let text = if off {
-              format!("{label} off")
-            } else {
-              label.to_owned()
-            };
-            button(("studio-bypass", i), text, !off)
-              .h(px(22.))
-              .text_size(px(11.))
-              .tooltip(hint(format!("{action} {}", label.to_lowercase())))
-              .on_click(cx.listener(move |view, _, window, cx| {
-                view.toggle_bypass(field, cx);
-                view.focus_player(window, cx);
-              }))
-          }),
-      )
   }
 }

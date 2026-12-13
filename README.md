@@ -66,6 +66,18 @@ Pass `--resume` to remember the last clip, source position, window bounds, and t
 
 Changing clip folders resets the search and filters. The window remembers each folder's layout and playhead until it closes. To save another folder's session across launches, start with that folder as `--clips-dir` and pass `--resume`.
 
+## Inspect a sequence
+
+Open a sequence to see its clips, one viewer, the Inspector and four synchronized tracks. The version beside the panel controls belongs to the open sequence. An asterisk marks unsaved changes. **In cut** follows the shot order, including repeated uses of one clip. **All** lists the original clips. Select a shot in **In cut** to seek, or a clip in **All** to open it in the library. **Match source** takes the current frame back to the library.
+
+- Click a section name in **Inspector** to see its parameters. Scroll the key list to browse times and values without moving the picture. Click a row to seek. The highlighted key follows the playhead.
+- A teal dot means the adjustment is active at this frame. Blue means configured but neutral here. An empty circle means no adjustment. Click an adjustment's dot to bypass it, then click the amber dot to restore it. A transition indicator reports the overlap and has no bypass switch.
+- **Changes** shows this session’s shot order, trim and effect edits, grouped by undo step. Undo and redo use the same history as the agent. Music has its own undo control. A saved version stores the resulting edit. Reopening it starts a fresh history.
+- **Video**, **Camera**, **Speed** and **Music** share one output clock. Scrub a camera or speed track to inspect it. Zoom in to separate crowded keys. The speed curve shows playback rate with a lower plateau for a freeze. At a transition, tracks switch to the incoming shot at the midpoint.
+- **Frame** saves the current view. **Shot** renders the current shot's timeline interval, including overlaps. **Export** renders the full sequence. Both video jobs use Program and the current mix. [Local renders](docs/render-engine.md) have unique filenames. Click the completed filename to reveal it.
+
+Press **F** for a larger picture. Press it again or Escape to restore the panels. Panel preferences for the sequence and library are independent. See [the local interface](docs/agent.md) to control the same view from code.
+
 ## Check the framing
 
 Press **G** or choose **Framing** above the video. The teal rectangle moves with the camera and the darkened area falls outside the shot. Amber marks the approximate subject position when a source guide is available. In the library this shows the clip’s suggestion. In a sequence it shows the actual shot camera. Scrub, play or step through a turn, then switch to **Program** to judge the result. Hold **B** to see the source. Use **A** and **B** in the toolbar to inspect either input during an overlap.
