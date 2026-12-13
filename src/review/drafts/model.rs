@@ -14,7 +14,7 @@ use std::{
   ops::Range,
 };
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(in crate::review) struct Edit {
   schema_version: u32,
@@ -23,6 +23,8 @@ pub(in crate::review) struct Edit {
   pub sequence_id: Option<String>,
   pub(super) resume: Cursor,
   pub music: Option<MusicSettings>,
+  #[serde(default, skip_serializing_if = "crate::effects::Recipe::is_empty")]
+  pub effects: crate::effects::Recipe,
   shots: Vec<Shot>,
 }
 
@@ -72,6 +74,7 @@ impl Shot {
 }
 
 pub(in crate::review) struct Sequence {
+  pub effects: crate::effects::Recipe,
   pub placements: Placements,
   pub indices: Vec<usize>,
   pub trims: HashMap<usize, Range<u64>>,
@@ -128,6 +131,7 @@ impl Sequence {
       parent_version: None,
       resume: Cursor::Playhead { tape_ms: 0 },
       music: None,
+      effects: Default::default(),
       shots: resolved,
     }
     .resolve(clips)
@@ -138,8 +142,17 @@ impl Edit {
   pub fn summary(&self) -> (usize, u64) {
     (
       self.shots.len(),
-      self.shots.iter().map(|s| s.end_ms - s.start_ms).sum(),
+      self.timing().map(|t| t.duration_ms()).unwrap_or_default(),
     )
+  }
+
+  fn timing(&self) -> Result<crate::timing::Timeline, String> {
+    self.effects.timeline(self.shots.iter().map(|s| {
+      (
+        s.shot_id.as_deref().unwrap_or(&s.segment_id),
+        s.start_ms..s.end_ms,
+      )
+    }))
   }
 
   pub fn capture(
@@ -174,6 +187,7 @@ impl Edit {
     let edit = Self {
       schema_version: 1,
       shots,
+      effects: tape.recipe.clone(),
       sequence_id: tape.sequence_id.clone(),
       music,
       resume,
@@ -206,6 +220,7 @@ impl Edit {
         .checked_add(shot.end_ms - shot.start_ms)
         .ok_or("The edit is too long.")?;
     }
+    let total = self.timing()?.duration_ms();
     match self.resume {
       Cursor::Playhead { tape_ms } if tape_ms <= total => Ok(()),
       Cursor::Compare { incoming } if (1..self.shots.len()).contains(&incoming) => Ok(()),
@@ -269,6 +284,7 @@ impl Edit {
       }
     }
     Ok(Sequence {
+      effects: self.effects.clone(),
       placements,
       indices,
       trims,

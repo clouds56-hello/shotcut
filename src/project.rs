@@ -32,6 +32,8 @@ pub struct Sequence {
   pub export: Option<PathBuf>,
   #[serde(skip)]
   pub shots: Vec<Shot>,
+  #[serde(skip)]
+  pub effects: crate::effects::Recipe,
 }
 
 #[derive(Deserialize)]
@@ -39,6 +41,8 @@ pub struct Sequence {
 struct ShotList {
   schema_version: u32,
   shots: Vec<Shot>,
+  #[serde(default)]
+  effects: crate::effects::Recipe,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
@@ -101,8 +105,10 @@ impl Project {
       {
         *path = resolve(root, path)?;
       }
-      sequence.shots =
+      let list =
         ShotList::load(&sequence.file).map_err(|error| format!("Sequence {}: {error}", i + 1))?;
+      sequence.effects = list.effects;
+      sequence.shots = list.shots;
     }
     if let Some(default) = &project.default_sequence_id
       && !ids.contains(default)
@@ -115,7 +121,7 @@ impl Project {
 }
 
 impl ShotList {
-  fn load(path: &Path) -> Result<Vec<Shot>, String> {
+  fn load(path: &Path) -> Result<Self, String> {
     let list: Self = read_json(path, "sequence")?;
     if list.schema_version != 1 || list.shots.is_empty() {
       return Err("Expected schema_version 1 and at least one shot.".into());
@@ -136,7 +142,13 @@ impl ShotList {
         .checked_add(shot.end_ms - shot.start_ms)
         .ok_or("The sequence is too long.")?;
     }
-    Ok(list.shots)
+    list.effects.timeline(
+      list
+        .shots
+        .iter()
+        .map(|s| (s.shot_id.as_str(), s.start_ms..s.end_ms)),
+    )?;
+    Ok(list)
   }
 }
 

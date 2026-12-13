@@ -9,6 +9,8 @@ struct Timeline<'a> {
   base_version: Option<u64>,
   #[serde(skip_serializing_if = "Option::is_none")]
   sequence_id: Option<&'a str>,
+  #[serde(skip_serializing_if = "crate::effects::Recipe::is_empty")]
+  effects: &'a crate::effects::Recipe,
   total_duration_ms: u64,
   shots: Vec<Interval<'a>>,
   music: Option<MusicCue<'a>>,
@@ -56,14 +58,14 @@ impl<'a> TryFrom<&'a MusicSettings> for MusicCue<'a> {
 
 impl Edit {
   pub(in crate::review::drafts) fn clipboard_json(&self) -> Result<String, String> {
-    let mut total_duration_ms = 0;
+    let timeline = self.timing()?;
+    let total_duration_ms = timeline.duration_ms();
     let shots = self
       .shots
       .iter()
-      .map(|shot| {
-        let timeline_start_ms = total_duration_ms;
-        // Capture has checked both the source bounds and the total length.
-        total_duration_ms += shot.end_ms - shot.start_ms;
+      .enumerate()
+      .map(|(row, shot)| {
+        let timeline_start_ms = timeline.start_ms(row);
         Interval {
           segment_id: &shot.segment_id,
           shot_id: shot.shot_id.as_deref(),
@@ -71,7 +73,7 @@ impl Edit {
           start_ms: shot.start_ms,
           end_ms: shot.end_ms,
           timeline_start_ms,
-          timeline_end_ms: total_duration_ms,
+          timeline_end_ms: timeline.end_ms(row),
         }
       })
       .collect();
@@ -80,6 +82,7 @@ impl Edit {
       schema_version: 1,
       base_version: self.parent_version,
       sequence_id: self.sequence_id.as_deref(),
+      effects: &self.effects,
       total_duration_ms,
       shots,
       music,

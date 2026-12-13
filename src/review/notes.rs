@@ -94,6 +94,7 @@ impl Review {
   fn pause_for_note(&mut self, cx: &mut Context<Self>) {
     self.clear_skim(cx);
     if !self.comparison.active() {
+      self.pause_monitor(cx);
       self.tape.stop_autoplay();
       if let Ok(player) = &mut self.player {
         player.pause();

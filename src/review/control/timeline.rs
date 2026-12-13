@@ -27,30 +27,42 @@ fn timeline_id(clips: &[Clip], tape: &tape::SourceTape, shots: &[Shot]) -> Strin
       digest.update(edge.to_be_bytes());
     }
   }
+  if !tape.recipe.is_empty() {
+    digest.update(fingerprint(&tape.recipe))
+  }
   fingerprint::hex(digest)
 }
 
-fn timeline(clips: &[Clip], tape: &tape::SourceTape, shots: &[Shot]) -> Value {
-  let mut start = 0u64;
+fn timeline(clips: &[Clip], tape: &tape::SourceTape, shots: &[Shot]) -> Result<Value, String> {
+  let timing = tape.recipe.timeline(shots.iter().map(|(index, range)| {
+    (
+      tape
+        .placements
+        .shot_id(*index)
+        .unwrap_or(&clips[tape.placements.source(*index)].segment_id),
+      range.clone(),
+    )
+  }))?;
   let rows: Vec<_> = shots
     .iter()
     .enumerate()
     .map(|(row, (index, range))| {
       let clip = &clips[tape.placements.source(*index)];
-      let end = start.saturating_add(range.end - range.start);
-      let item = json!({
+      let start=timing.start_ms(row);
+      let end=timing.end_ms(row);
+      json!({
         "shot":row+1, "shot_id":tape.placements.shot_id(*index).unwrap_or(&clip.segment_id), "clip_id":clip.segment_id, "segment_id":clip.segment_id, "source_file":clip.source_file,
         "start_ms":range.start, "end_ms":range.end, "timeline_start_ms":start, "timeline_end_ms":end
-      });
-      start = end;
-      item
+      })
     })
     .collect();
-  json!({"sequence_id":tape.sequence_id, "shots":rows,"duration_ms":start,"timeline_id":timeline_id(clips, tape, shots)})
+  Ok(
+    json!({"sequence_id":tape.sequence_id,"shots":rows,"duration_ms":timing.duration_ms(),"timeline_id":timeline_id(clips,tape,shots),"effects_id":fingerprint(&tape.recipe)}),
+  )
 }
 
 impl Review {
-  pub(super) fn current_timeline_id(&self) -> String {
+  pub(in crate::review) fn current_timeline_id(&self) -> String {
     timeline_id(
       &self.library.clips,
       &self.tape,
@@ -74,6 +86,7 @@ impl Review {
       &self.tape,
       &self.tape_shots().collect::<Vec<_>>(),
     )
+    .expect("validated active timeline")
   }
 
   pub(super) fn agent_trim(
@@ -90,7 +103,7 @@ impl Review {
     let clips = &self.library.clips;
     let before: Vec<_> = self.tape_shots().collect();
     let after = drafts::Sequence::trimmed(clips, &self.tape.placements, before.clone(), requests)?;
-    let mut result = timeline(clips, &self.tape, &after);
+    let mut result = timeline(clips, &self.tape, &after)?;
     let changes = before
       .iter()
       .zip(&after)

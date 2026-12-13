@@ -205,9 +205,15 @@ impl Review {
     let music = self
       .tape
       .map
-      .outgoing_position(pair.row(Side::Outgoing), left.start)
+      .proposed_join(pair.incoming, left.end)
       .filter(|_| show_audio)
-      .and_then(|start| self.music.lane(start..start.saturating_add(duration)));
+      .and_then(|anchor| {
+        let visible = anchor.saturating_sub(join)..anchor.saturating_add(duration - join);
+        self
+          .music
+          .lane(visible)
+          .map(|lane| lane.left(ratio(join.saturating_sub(anchor))))
+      });
     let source_height = if music.is_some() { 19. } else { 26. };
     let progress_height = if !show_audio {
       4.
@@ -224,7 +230,7 @@ impl Review {
       .bg(rgb(PANEL))
       .child(
         section_header(match (pair.adjusted(), trial.version) {
-          (false, _) => "Cut preview",
+          (false, _) => "Source cut",
           (true, Version::Original) => self.baseline_labels().1,
           (true, Version::Adjusted) => "B   Adjusted",
         })
@@ -232,7 +238,7 @@ impl Review {
           timecode(format!("{:02} → {:02}", pair.incoming, pair.incoming + 1))
             .text_color(rgb(ACCENT)),
         )
-        .child(div().flex_none().child(label))
+        .child(div().flex_none().child(format!("{label}   Source 1×")))
         .child(
           div()
             .flex_1()
@@ -291,9 +297,7 @@ impl Review {
                         |lane| lane.right_0().w(ratio(duration - join)),
                       )
                   }))
-                  .children(
-                    music.map(|lane| lane.absolute().left_0().right_0().bottom_0().h(px(15.))),
-                  )
+                  .children(music.map(|lane| lane.absolute().right_0().bottom_0().h(px(15.))))
                   .child(
                     div()
                       .absolute()

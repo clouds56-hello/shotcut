@@ -20,6 +20,7 @@ use viewport::Viewport;
 
 #[derive(Default)]
 pub(super) struct SourceTape {
+  pub(super) recipe: crate::effects::Recipe,
   pub(super) placements: Placements,
   pub(super) sequence_id: Option<String>,
   pub(super) baseline_music: Option<music::MusicSettings>,
@@ -89,13 +90,19 @@ impl Landing {
 }
 
 impl SourceTape {
+  pub(super) fn monitor_cut_end(&self) -> Option<u64> {
+    self.cut.map(|c| c.end_ms)
+  }
+  pub(super) fn timing(&self) -> &crate::timing::Timeline {
+    self.map.timing()
+  }
   pub(super) fn note_position(&self, index: usize, source_ms: u64) -> Option<(usize, u64)> {
     let row = self.map.row(index)?;
     let entry = self.map.entry(row)?;
     if !entry.source.contains(&source_ms) {
       return None;
     }
-    Some((row, entry.start_ms + (source_ms - entry.source.start)))
+    Some((row, self.map.position(row, source_ms)?))
   }
 
   pub(super) fn view_interval(&self) -> std::ops::Range<u64> {
@@ -137,15 +144,34 @@ impl SourceTape {
     visible: &[usize],
     trims: &std::collections::HashMap<usize, std::ops::Range<u64>>,
     placements: Placements,
+    recipe: crate::effects::Recipe,
   ) -> Self {
-    let map = TapeMap::placed(clips, visible, trims, &placements);
+    let map = Self::edit_map(clips, visible, trims, &placements, &recipe);
     Self {
+      recipe,
       placements,
       enabled: true,
       viewport: Viewport::fit(map.duration_ms()),
       map,
       ..Self::default()
     }
+  }
+
+  fn edit_map(
+    clips: &[Clip],
+    visible: &[usize],
+    trims: &std::collections::HashMap<usize, std::ops::Range<u64>>,
+    placements: &Placements,
+    recipe: &crate::effects::Recipe,
+  ) -> TapeMap {
+    let shots = visible.iter().map(|&key| {
+      let c = &clips[placements.source(key)];
+      (
+        key,
+        trims.get(&key).cloned().unwrap_or(c.start_ms..c.end_ms),
+      )
+    });
+    TapeMap::from_timed_shots(clips, placements, shots, recipe).expect("validated edit")
   }
 
   pub(super) fn rebuild(&mut self, clips: &[Clip], visible: &[usize]) {
@@ -290,6 +316,9 @@ impl Review {
     self.tape.enabled = !self.tape.enabled;
     self.tape.cancel();
     self.tape.neighbor = None;
+    if let Some(t) = self.monitor_position() {
+      self.open_monitor(t, self.snapshot.rate, cx)
+    }
     self.sync_music(cx);
     self.status = None;
     self.focus_player(window, cx);
@@ -341,8 +370,16 @@ impl Review {
     &mut self,
     trims: &std::collections::HashMap<usize, std::ops::Range<u64>>,
     placements: Placements,
+    recipe: crate::effects::Recipe,
   ) {
-    let map = TapeMap::placed(&self.library.clips, &self.visible, trims, &placements);
+    let map = SourceTape::edit_map(
+      &self.library.clips,
+      &self.visible,
+      trims,
+      &placements,
+      &recipe,
+    );
+    self.tape.recipe = recipe;
     self.tape.placements = placements;
     self.tape.set_map(map);
   }
@@ -626,10 +663,30 @@ impl Review {
       } else {
         rate
       };
-    self.seek_row(row, source_ms, rate, cx);
+    self.studio_clear_repeat();
+    if self.use_monitor() {
+      self.open_monitor(time_ms, rate, cx);
+    } else {
+      self.seek_native(row, source_ms, rate, cx)
+    }
   }
 
   pub(super) fn seek_row(&mut self, row: usize, source_ms: u64, rate: f32, cx: &mut Context<Self>) {
+    self.studio_clear_repeat();
+    if self.use_monitor() {
+      if let Some(t) = self.tape.map.position(row, source_ms) {
+        self.open_monitor(t, rate, cx)
+      }
+      return;
+    }
+    self.seek_native(row, source_ms, rate, cx)
+  }
+
+  fn seek_native(&mut self, row: usize, source_ms: u64, rate: f32, cx: &mut Context<Self>) {
+    if self.monitor_position().is_some() {
+      self.reset_monitor(cx);
+      self.selected = None
+    }
     let Some(&index) = self.visible.get(row) else {
       return;
     };

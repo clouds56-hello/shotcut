@@ -31,6 +31,12 @@ impl Connection {
 
 const OPS: &[&str] = &[
   "capabilities",
+  "camera",
+  "shot",
+  "transition",
+  "speed",
+  "effects",
+  "render",
   "project",
   "state",
   "wait",
@@ -66,6 +72,16 @@ fn read_only(command: &Value) -> bool {
       "state" | "wait" | "capabilities" | "clips" | "timeline" | "reference" | "picks"
       | "cut_reference",
     ) => true,
+    Some("camera") if action == Some("recommend") => true,
+    Some("effects") if matches!(action, Some("list" | "sample")) => true,
+    Some("render") => action == Some("status"),
+    Some("shot" | "speed" | "transition" | "effects" | "camera") => {
+      command["dry_run"] == true
+        && matches!(
+          action,
+          Some("patch" | "set_curve" | "set" | "apply" | "bypass" | "replace")
+        )
+    }
     Some("project") => action == Some("list"),
     Some("trim") => command["dry_run"] == true,
     Some("edit" | "notes") => matches!(action, Some("list" | "export")),
@@ -260,6 +276,7 @@ impl Review {
       "edit":self.agent_edit_state(),"cut":self.comparison.agent_cut_state(),
       "music":self.agent_music_state(),"notes":self.agent_notes_state(),
       "view":self.agent_view_state(cx),
+      "effects":self.effects_state(),"render":self.render_state(),
     })
   }
 
@@ -270,7 +287,7 @@ impl Review {
     window: &mut Window,
     cx: &mut Context<Self>,
   ) -> Result<Value, String> {
-    if (write || command["op"] == "trim")
+    if (write || command["dry_run"] == true || command["op"] == "trim")
       && let Some(expected) = command
         .as_object_mut()
         .and_then(|fields| fields.remove("if_timeline"))
@@ -297,6 +314,10 @@ impl Review {
       }
     }
     match command["op"].as_str() {
+      Some("effects" | "camera" | "shot" | "transition" | "speed") => {
+        return self.agent_effects(command, cx);
+      }
+      Some("render") => return self.agent_render(command, cx),
       Some("project") => return self.agent_project(command, window, cx),
       Some("edit") => return self.agent_edit(command, window, cx),
       Some("notes") => return self.agent_notes(command, window, cx),
@@ -310,6 +331,10 @@ impl Review {
         return Ok(json!({
           "watch_topics":watch::TOPICS, "max_watch_ms":watch::MAX_WAIT_MS,
           "schema_version":1,"operations":OPS, "time_unit":"ms", "shot_base":1,
+          "effects_actions":["list","sample","patch","replace","bypass","view","loop_join"],
+          "camera_actions":["recommend","apply"],"shot_actions":["patch"],"speed_actions":["set_curve"],
+          "transition_actions":["set"],"render_actions":["frame","range","export","status","cancel"],
+          "monitor_views":["program","source","framing","source_incoming","framing_incoming"],
           "project_actions":["list","library","open","source","replace","focus","reload"],
           "edit_actions":["list","picks","open","compare","cancel_compare","switch","edit_active","save","export","keep_editing","return","discard"],
           "notes_actions":["list","add","update","resolve","jump","panel","export"],
@@ -365,7 +390,7 @@ impl Review {
         let sequence = drafts::Sequence::assemble(&self.library.clips, shots)?;
         self.focus_player(window, cx);
         self.park_review(sequence.indices, None, cx);
-        self.set_edit_tape(&sequence.trims, sequence.placements);
+        self.set_edit_tape(&sequence.trims, sequence.placements, sequence.effects);
         self.tape.mark_new_sequence();
         self.seek_tape(0, 0., cx);
         return Ok(self.agent_timeline());
@@ -414,7 +439,11 @@ impl Review {
     }
   }
 
-  fn agent_row(&self, clip_id: Option<&str>, shot_id: Option<&str>) -> Result<usize, String> {
+  pub(in crate::review) fn agent_row(
+    &self,
+    clip_id: Option<&str>,
+    shot_id: Option<&str>,
+  ) -> Result<usize, String> {
     self.tape.placements.locate(
       &self.library.clips,
       self.visible.iter().copied(),

@@ -46,6 +46,7 @@ impl Review {
     cx: &mut Context<Self>,
   ) -> Div {
     let tape = &self.tape.map;
+    let timing = tape.timing();
     let duration = tape.duration_ms();
     let row = self.active_shot().unwrap_or_default();
     let position = self.tape_position();
@@ -74,6 +75,9 @@ impl Review {
     let fraction = |time: u64| viewport.fraction(time) as f32;
     let hover_ms = self.tape.hover_ms.filter(|ms| viewport.contains(*ms));
     let hover = hover_ms.and_then(|ms| tape.at(ms));
+    let hover_sample = hover_ms
+      .filter(|_| !timing.is_empty())
+      .map(|t| timing.sample(t as f64));
     let visible = tape.visible_entries(viewport.start(), viewport.end());
     let count = visible.len();
     let music_height = if !self.music.attached() || self.waveforms.hidden {
@@ -112,20 +116,27 @@ impl Review {
       }
       row.children(visible.clone().filter_map(|i| {
         let entry = &tape.entries()[i];
-        let left = (fraction(entry.start_ms) * track_width).round();
-        let right = (fraction(entry.end_ms) * track_width).round();
+        let span = timing.dominant_range(i);
+        let left = (fraction(span.start) * track_width).round();
+        let right = (fraction(span.end) * track_width).round();
         if right - left < 1. {
           return None;
         }
-        let source = entry.visible_source(viewport.start()..viewport.end())?;
+        let output = span.start.max(viewport.start())..span.end.min(viewport.end());
+        let (interval, clock) = if timing.retimed(i) {
+          (output, Some((timing.clone(), i)))
+        } else {
+          (entry.visible_source(output)?, None)
+        };
         Some(
           self
             .waveform_lane(
               entry.index,
-              source,
+              interval,
               waveforms::Lane::Tape {
                 selected: active == i,
                 width: right - left,
+                timing: clock,
               },
             )
             .absolute()
@@ -136,12 +147,13 @@ impl Review {
       }))
     });
     let mut grid = FrameGrid::new(viewport, track_width, TAPE_THUMBNAILS.saturating_sub(count));
-    let cells = visible.filter_map(|i| {
+    let cells = visible.clone().filter_map(|i| {
       let entry = &tape.entries()[i];
       let selected = active == i;
       let highlighted = hover.is_some_and(|(row, _)| row == i);
-      let left = (fraction(entry.start_ms) * track_width).round();
-      let right = (fraction(entry.end_ms) * track_width).round();
+      let span = timing.dominant_range(i);
+      let left = (fraction(span.start) * track_width).round();
+      let right = (fraction(span.end) * track_width).round();
       let cell_width = right - left;
       if cell_width < 1. && !selected {
         return None;
@@ -162,10 +174,11 @@ impl Review {
       let image = (!compact
         && (include_thumbnail(count, track_width, left, right) || selected && cell_width >= 6.))
         .then(|| {
+          let midpoint = entry.source_at(span.start + (span.end - span.start) / 2);
           self.thumbnails.poster(
             self.source_dir.as_deref(),
             source,
-            entry.source.clone(),
+            midpoint..midpoint.saturating_add(1),
             window,
             cx,
           )
@@ -202,11 +215,7 @@ impl Review {
         let size = poster.size(0);
         let frame_height = film_height - 2.;
         let frame_width = frame_height * size.width.0 as f32 / size.height.0 as f32;
-        if let Some(tiles) = grid.tiles(
-          entry.start_ms..entry.end_ms,
-          entry.source.start,
-          frame_width,
-        ) {
+        if let Some(tiles) = grid.tiles(span, |t| entry.source_at(t), frame_width) {
           let mut images = self.thumbnails.strip(
             self.source_dir.as_deref(),
             source,
@@ -281,6 +290,26 @@ impl Review {
           .children(stripe),
       )
     });
+    // Show the full overlap across the two dominant cells. Hovering the
+    // highlighted region reveals both source times, including either freeze.
+    let overlaps = visible.filter_map(|row| {
+      let start = timing.start_ms(row);
+      let end = timing.end_ms(row.checked_sub(1)?);
+      if start >= end || start >= viewport.end() || end <= viewport.start() {
+        return None;
+      }
+      Some(
+        div()
+          .absolute()
+          .top_0()
+          .h(px(film_height))
+          .left(relative(fraction(start)))
+          .right(relative(1. - fraction(end)))
+          .border_t_2()
+          .border_color(rgb(0xeab367))
+          .bg(gpui::rgba(0xeab36730)),
+      )
+    });
     let geometry = Rc::new(Cell::new(None));
     let down = geometry.clone();
     let drag = geometry.clone();
@@ -304,6 +333,7 @@ impl Review {
         .size_full(),
       )
       .children(cells)
+      .children(overlaps)
       .children(audio)
       .when(music_height > 0., |strip| {
         strip.children(
@@ -474,6 +504,24 @@ impl Review {
     let title_flag = self.flags.get(title_index).filter(|_| !preview);
     let title = if let Some(label) = self.move_label() {
       label
+    } else if let Some(sample) = hover_sample
+      && let Some(second) = sample.second
+    {
+      let label = |point: crate::timing::Point| {
+        let hold = if point.frozen { " Hold" } else { "" };
+        format!(
+          "{:02}  {}{hold}",
+          point.row + 1,
+          format_time(point.source_ms.round() as u64)
+        )
+      };
+      format!(
+        "{:?}  {:.0}%    {}  →  {}",
+        sample.kind,
+        sample.progress * 100.,
+        label(sample.first),
+        label(second)
+      )
     } else if let Some((row, source_ms)) = hover {
       format!(
         "{:02}    {}    {}    {}",

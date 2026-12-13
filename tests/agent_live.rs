@@ -136,6 +136,8 @@ impl Viewer {
     let cursor = &reply["data"]["cursor"];
     let changed = reply["data"]["changed"].as_array().unwrap();
     let domains = [
+      "effects",
+      "render",
       "timeline",
       "notes",
       "edit",
@@ -568,6 +570,177 @@ fn edit_and_revisit_a_frame_through_the_live_agent() {
   inspect_cut(&mut viewer);
   compare_reordered_versions(&mut viewer);
   reopen_trimmed_version(&mut viewer);
+  drop(viewer);
+  for (path, bytes) in originals {
+    assert_eq!(fs::read(path).unwrap(), bytes);
+  }
+}
+
+fn play_effects_monitor(viewer: &mut Viewer) {
+  let start = viewer.state["tape_ms"].as_u64().unwrap();
+  let revision = viewer.state["revision"].as_u64().unwrap();
+  let play = viewer.call(json!({"op":"transport","action":"play"}));
+  assert_eq!(play["state"]["revision"], revision + 1);
+  assert_eq!(play["state"]["playing"], true, "{play}");
+  // A playing monitor can still be preparing its first composited frame.
+  // Check the output clock, since a held source image may stay stationary.
+  let deadline = Instant::now() + Duration::from_secs(20);
+  loop {
+    let reply = viewer.call(json!({"op":"state"}));
+    let state = &reply["state"];
+    assert_eq!(state["effects"]["monitor"], true, "{reply}");
+    assert!(state["effects"]["error"].is_null(), "{reply}");
+    if state["tape_ms"].as_u64().unwrap() >= start + 66 {
+      break;
+    }
+    assert!(Instant::now() < deadline, "Monitor never advanced. {reply}");
+    thread::sleep(Duration::from_millis(40));
+  }
+  let pause = viewer.call(json!({"op":"transport","action":"pause"}));
+  assert_eq!(pause["state"]["revision"], revision + 2);
+  viewer.wait_for(revision + 2);
+  assert!(viewer.state["tape_ms"].as_u64().unwrap() >= start + 66);
+}
+
+fn render_transition_frame(viewer: &mut Viewer, root: &Path) {
+  let timeline = viewer.timeline();
+  let frame = json!({
+    "op":"render", "action":"frame", "view":"program", "time_ms":700,
+    "width":160, "output":"transition.png", "if_timeline":timeline["timeline_id"]
+  });
+  let job = viewer.change(frame.clone());
+  let id = job["id"].as_u64().unwrap();
+  assert_eq!(job["timeline_id"], timeline["timeline_id"]);
+  let deadline = Instant::now() + Duration::from_secs(20);
+  loop {
+    let reply = viewer.call(json!({"op":"render","action":"status","id":id}));
+    assert_eq!(reply["state"]["revision"], viewer.state["revision"]);
+    let status = &reply["data"];
+    assert_eq!(status["id"], id);
+    if status["status"] == "completed" {
+      assert_eq!(status["progress"], 1.);
+      assert_eq!(status["output"], "transition.png");
+      assert!(status["error"].is_null());
+      break;
+    }
+    assert_eq!(status["status"], "running", "{reply}");
+    assert!(Instant::now() < deadline, "Render did not finish. {reply}");
+    thread::sleep(Duration::from_millis(40));
+  }
+  let output = root.join("clips/.clip-review/renders/transition.png");
+  let png = fs::read(&output).unwrap();
+  assert_eq!(&png[..8], b"\x89PNG\r\n\x1a\n");
+  assert_eq!(&png[12..16], b"IHDR");
+  assert_eq!(&png[16..20], &160u32.to_be_bytes());
+  assert_eq!(&png[20..24], &90u32.to_be_bytes());
+  viewer.reject(frame);
+  assert_eq!(fs::read(output).unwrap(), png);
+}
+
+#[test]
+#[ignore = "launches a native GPUI window"]
+fn frame_retime_and_render_an_edit_through_the_live_agent() {
+  let folder = tempfile::tempdir().unwrap();
+  let root = folder.path().canonicalize().unwrap();
+  fs::set_permissions(&root, fs::Permissions::from_mode(0o700)).unwrap();
+  let mut originals = fixtures(&root);
+  let media = root.join("media/sample.mp4");
+  originals.push((media.clone(), fs::read(media).unwrap()));
+  let mut viewer = Viewer::launch(&root);
+  let original = viewer.change(json!({"op":"sequence","shots":[
+    {"segment_id":"intro"}, {"segment_id":"middle"}, {"segment_id":"outro"}
+  ]}));
+  assert_eq!(original["duration_ms"], 3000);
+  let mut patch = json!({
+    "op":"shot", "action":"patch", "shot_id":"intro", "dry_run":true,
+    "if_effects":original["effects_id"],
+    "patch":{
+      "camera":{"keyframes":[{"time_ms":0,"center_x":0.5,"center_y":0.5,"zoom":2}]},
+      "color":{"exposure":0.25}, "filters":{"vignette":0.1}
+    }
+  });
+  let proposal = viewer.call(patch.clone());
+  assert_eq!(proposal["state"]["revision"], viewer.state["revision"]);
+  assert_eq!(proposal["data"]["changed"], true);
+  assert_eq!(proposal["data"]["applied"], false);
+  assert_eq!(viewer.timeline(), original);
+  patch["dry_run"] = json!(false);
+  let applied = viewer.change(patch.clone());
+  assert_eq!(applied["applied"], true);
+  assert_eq!(applied["effects_id"], proposal["data"]["effects_id"]);
+  viewer.reject(patch); // The first write invalidated the original effects ID.
+  viewer.reject(json!({"op":"speed","action":"set_curve","shot_id":"intro","speed":{"rate":0}}));
+
+  // 1,000 ms at double speed plus 300 ms frozen, then two normal seconds.
+  let retimed = viewer.change(json!({
+    "op":"speed","action":"set_curve","shot_id":"intro",
+    "speed":{"rate":2,"keyframes":[{"source_ms":400,"hold_ms":300}]}
+  }));
+  assert_eq!(retimed["duration_ms"], 2800);
+  let before_join = viewer.timeline();
+  assert_eq!(before_join["shots"][0]["timeline_end_ms"], 800);
+  let join = json!({
+    "op":"transition","action":"set","from":"intro","to":"middle",
+    "kind":"dissolve","duration_ms":200
+  });
+  let mut invalid = join.clone();
+  invalid["duration_ms"] = json!(800);
+  viewer.reject(invalid);
+  assert_eq!(viewer.timeline(), before_join);
+  viewer.change(join);
+  let edited = viewer.timeline();
+  assert_eq!(edited["duration_ms"], 2600);
+  assert_eq!(edited["shots"][1]["timeline_start_ms"], 600);
+  viewer.change(json!({"op":"undo"}));
+  assert_eq!(viewer.timeline(), before_join);
+  viewer.change(json!({"op":"redo"}));
+  assert_eq!(viewer.timeline(), edited);
+
+  viewer.change(json!({"op":"seek","tape_ms":300}));
+  assert_eq!(viewer.state["tape_ms"], 300);
+  assert_eq!(viewer.state["source_ms"], 400);
+  let held = viewer.call(json!({"op":"effects","action":"sample"}));
+  assert_eq!(held["data"]["first"]["frozen"], true);
+  assert!(held["data"]["second"].is_null());
+  play_effects_monitor(&mut viewer);
+
+  let sample = json!({"op":"effects","action":"sample","time_ms":700});
+  let midpoint = viewer.call(sample.clone())["data"].take();
+  assert_eq!(midpoint["transition"], "dissolve");
+  assert_eq!(midpoint["progress"], 0.5);
+  let first = &midpoint["first"];
+  assert_eq!(first["shot_id"], "intro");
+  assert_eq!(first["source_ms"], 800.);
+  assert_eq!(first["corners"][0], json!([0.25, 0.25]));
+  assert_eq!(first["layer"]["grade"]["color"]["exposure"], 0.25);
+  assert_eq!(first["layer"]["grade"]["filters"]["vignette"], 0.1);
+  assert_eq!(midpoint["second"]["shot_id"], "middle");
+  assert_eq!(midpoint["second"]["source_ms"], 1100.);
+  viewer.change(json!({"op":"seek","tape_ms":700}));
+  for (view, id, source) in [
+    ("framing", "intro", 800),
+    ("framing_incoming", "middle", 1100),
+  ] {
+    viewer.change(json!({"op":"effects","action":"view","view":view}));
+    assert_eq!(viewer.state["effects"]["view"], view);
+    assert_eq!(viewer.state["effects"]["monitor"], true);
+    assert_eq!(viewer.state["shot_id"], id);
+    assert_eq!(viewer.state["source_ms"], source);
+    assert_eq!(viewer.state["tape_ms"], 700);
+  }
+  assert_eq!(viewer.timeline(), edited);
+  render_transition_frame(&mut viewer, &root);
+  viewer.change(json!({"op":"effects","action":"view","view":"program"}));
+  let list = json!({"op":"effects","action":"list"});
+  let effects = viewer.call(list.clone())["data"].take();
+  viewer.change(json!({"op":"edit","action":"save"}));
+  assert_eq!(viewer.state["edit"]["current_version"], 1);
+  viewer.change(json!({"op":"edit","action":"return"}));
+  assert_eq!(viewer.state["effects"]["applied"], false);
+  viewer.change(json!({"op":"edit","action":"open","version":1}));
+  assert_eq!(viewer.timeline(), edited);
+  assert_eq!(viewer.call(list)["data"], effects);
+  assert_eq!(viewer.call(sample)["data"], midpoint);
   drop(viewer);
   for (path, bytes) in originals {
     assert_eq!(fs::read(path).unwrap(), bytes);

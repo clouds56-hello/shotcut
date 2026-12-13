@@ -1,7 +1,7 @@
 mod peaks;
 
 use super::*;
-use crate::session::WaveformScale;
+use crate::{session::WaveformScale, timing::Timeline};
 use gpui::{fill, point};
 pub(super) use peaks::{Builder, Peaks};
 use std::{
@@ -18,7 +18,11 @@ const CAPACITY: usize = 128;
 
 pub(super) enum Lane {
   Clip,
-  Tape { selected: bool, width: f32 },
+  Tape {
+    selected: bool,
+    width: f32,
+    timing: Option<(Timeline, usize)>,
+  },
   Handle,
 }
 
@@ -128,7 +132,7 @@ impl Waveforms {
     Some(index)
   }
 
-  fn lane(&self, index: usize, source: Range<u64>, kind: Lane) -> Div {
+  fn lane(&self, index: usize, visible: Range<u64>, kind: Lane) -> Div {
     let result = self.clips.get(&index);
     let label = match result {
       Some(Audio::Ready(peaks)) if peaks.silent => "Silent",
@@ -137,12 +141,17 @@ impl Waveforms {
       Some(Audio::Failed) => "Audio unavailable",
       None => "Reading audio…",
     };
-    let (active, show_label) = match kind {
-      Lane::Clip => (true, true),
-      Lane::Handle => (true, false),
-      Lane::Tape { selected, width } => (
+    let (active, show_label, timing) = match kind {
+      Lane::Clip => (true, true, None),
+      Lane::Handle => (true, false, None),
+      Lane::Tape {
+        selected,
+        width,
+        timing,
+      } => (
         selected,
         result.is_some() && width > 16. + 6. * label.len() as f32,
+        timing,
       ),
     };
     let background = if result.is_none() || matches!(result, Some(Audio::Absent | Audio::Failed)) {
@@ -171,7 +180,15 @@ impl Waveforms {
         canvas(
           |_, _, _| (),
           move |bounds, (), window, _| {
-            paint(&peaks, source.clone(), palette, scale, bounds, window)
+            paint(
+              &peaks,
+              visible.clone(),
+              timing.as_ref(),
+              palette,
+              scale,
+              bounds,
+              window,
+            )
           },
         )
         .absolute()
@@ -193,10 +210,10 @@ impl Waveforms {
 }
 
 impl Review {
-  pub(super) fn waveform_lane(&self, key: usize, source: Range<u64>, kind: Lane) -> Div {
+  pub(super) fn waveform_lane(&self, key: usize, visible: Range<u64>, kind: Lane) -> Div {
     self
       .waveforms
-      .lane(self.tape.placements.source(key), source, kind)
+      .lane(self.tape.placements.source(key), visible, kind)
   }
 
   // Run one bounded reader at a time. Keep the old job until it acknowledges
@@ -321,6 +338,7 @@ pub(super) fn music_wave(peaks: Arc<Peaks>, source: Range<u64>) -> Div {
         paint(
           &peaks,
           source.clone(),
+          None,
           Palette::Music,
           WaveformScale::Normal,
           bounds,
@@ -335,7 +353,8 @@ pub(super) fn music_wave(peaks: Arc<Peaks>, source: Range<u64>) -> Div {
 
 fn paint(
   peaks: &Peaks,
-  source: Range<u64>,
+  visible: Range<u64>,
+  timing: Option<&(Timeline, usize)>,
   palette: Palette,
   zoom: WaveformScale,
   bounds: Bounds<Pixels>,
@@ -370,7 +389,7 @@ fn paint(
   }
   // Use the same scale across clips so changes in loudness remain visible.
   let scale = |level| zoom.height(level, height / 2. - 1.);
-  for (x, level) in peaks.columns(source, width).enumerate() {
+  for (x, level) in peaks.columns(visible, width, timing).enumerate() {
     if level.peak == 0 {
       continue;
     }

@@ -20,6 +20,7 @@ fn clip(id: &str) -> Clip {
     used_in: vec![],
     editorial_note: None,
     framing: None,
+    recommended_camera_path: None,
   }
 }
 
@@ -39,7 +40,13 @@ fn record(clips: &[Clip], index: usize, source_ms: u64, scope: Scope) -> Record 
 fn positions_follow_reordered_shots_and_exclude_removed_or_trimmed_frames() {
   let clips = [clip("first"), clip("second"), clip("removed")];
   let trims = HashMap::from([(0, 2000..3000), (1, 1500..2100)]);
-  let tape = tape::SourceTape::for_edit(&clips, &[1, 0], &trims, Default::default());
+  let tape = tape::SourceTape::for_edit(
+    &clips,
+    &[1, 0],
+    &trims,
+    Default::default(),
+    Default::default(),
+  );
   let mut notes = Notes::default();
   for (index, ms) in [
     (0, 2000),
@@ -71,7 +78,13 @@ fn positions_follow_reordered_shots_and_exclude_removed_or_trimmed_frames() {
 #[test]
 fn all_scopes_keeps_resolved_notes_separate_and_out_of_handoffs() {
   let clips = [clip("opening")];
-  let tape = tape::SourceTape::for_edit(&clips, &[0], &HashMap::new(), Default::default());
+  let tape = tape::SourceTape::for_edit(
+    &clips,
+    &[0],
+    &HashMap::new(),
+    Default::default(),
+    Default::default(),
+  );
   let active = Scope::Edit { version: 2 };
   let mut notes = Notes::default();
   for scope in [
@@ -112,7 +125,13 @@ fn all_scopes_keeps_resolved_notes_separate_and_out_of_handoffs() {
 fn handoff_shares_original_and_current_positions_without_private_metadata() {
   let clips = [clip("opening"), clip("insert")];
   let trims = HashMap::from([(0, 1800..3000), (1, 1500..2100)]);
-  let tape = tape::SourceTape::for_edit(&clips, &[1, 0], &trims, Default::default());
+  let tape = tape::SourceTape::for_edit(
+    &clips,
+    &[1, 0],
+    &trims,
+    Default::default(),
+    Default::default(),
+  );
   let mut item = record(&clips, 0, 2000, Scope::Edit { version: 4 });
   item.note.anchor.draft = true;
   item.note.anchor.shot = Some(3);
@@ -167,8 +186,13 @@ fn repeated_source_notes_follow_only_their_original_sequence_and_shot() {
   let mut placements = tape::Placements::default();
   let opening = placements.push(0, Some("opening".into()), clips.len());
   let closing = placements.push(0, Some("closing".into()), clips.len());
-  let mut tape =
-    tape::SourceTape::for_edit(&clips, &[closing, opening], &HashMap::new(), placements);
+  let mut tape = tape::SourceTape::for_edit(
+    &clips,
+    &[closing, opening],
+    &HashMap::new(),
+    placements,
+    Default::default(),
+  );
   tape.sequence_id = Some("first".into());
   let positions = notes.positions(&tape, Scope::Sequence, false);
   assert_eq!(positions.len(), 1);
@@ -193,15 +217,26 @@ fn repeated_source_notes_follow_only_their_original_sequence_and_shot() {
   notes.records.push(record(&clips, 0, 2000, Scope::Source));
   assert!(notes.records[1].position(1, &tape, version).is_none());
   let trims = HashMap::from([(closing, 2100..3500)]);
-  let mut trimmed =
-    tape::SourceTape::for_edit(&clips, &[closing, opening], &trims, tape.placements);
+  let mut trimmed = tape::SourceTape::for_edit(
+    &clips,
+    &[closing, opening],
+    &trims,
+    tape.placements,
+    Default::default(),
+  );
   trimmed.sequence_id = Some("first".into());
   assert!(notes.records[0].position(0, &trimmed, version).is_none());
   assert_eq!(
     notes.records[1].position(1, &trimmed, version).unwrap().row,
     1
   );
-  let library = tape::SourceTape::for_edit(&clips, &[0], &HashMap::new(), Default::default());
+  let library = tape::SourceTape::for_edit(
+    &clips,
+    &[0],
+    &HashMap::new(),
+    Default::default(),
+    Default::default(),
+  );
   assert_eq!(notes.positions(&library, Scope::Source, false).len(), 2);
 }
 

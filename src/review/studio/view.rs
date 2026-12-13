@@ -1,0 +1,426 @@
+//! Monitor controls follow the timeline sample used to render the picture.
+//! The library can inspect a suggestion without changing any edit decisions.
+use super::*;
+use crate::{compositor::Camera, effects::CameraPath, timing::TransitionKind};
+use gpui::{fill, point};
+
+struct Readout {
+  camera: Camera,
+  state: &'static str,
+  shot_ms: u64,
+  speed: String,
+  transition: Option<String>,
+  keys: Vec<f32>,
+  playhead: f32,
+}
+
+impl Readout {
+  fn description(&self) -> String {
+    let c = self.camera;
+    format!(
+      "{}   {:.2}×   X {:.1}%   Y {:.1}%   {:+.1}°   ·   {}   ·   {}",
+      self.state,
+      c.zoom,
+      100. * c.center_x,
+      100. * c.center_y,
+      c.roll_deg,
+      self.speed,
+      format_time(self.shot_ms)
+    )
+  }
+
+  fn key_strip(&self) -> Div {
+    let x = self.playhead;
+    let keys = self.keys.clone();
+    let count = keys.len();
+    div()
+      .flex()
+      .items_center()
+      .gap_2()
+      .h(px(18.))
+      .child(div().flex_none().text_color(rgb(MUTED)).child(format!(
+        "{count} camera {}",
+        if count == 1 { "key" } else { "keys" }
+      )))
+      .child(
+        canvas(
+          |_, _, _| {},
+          move |bounds, (), window, _| {
+            let width = (f32::from(bounds.size.width) - 3.).max(0.);
+            let mut tick = |start: f32, end: f32, inset: f32, color| {
+              window.paint_quad(fill(
+                Bounds::from_corners(
+                  point(bounds.left() + px(start), bounds.top() + px(inset)),
+                  point(bounds.left() + px(end), bounds.bottom() - px(inset)),
+                ),
+                rgb(color),
+              ));
+            };
+            tick(0., width + 3., 6., BORDER);
+            for key in &keys {
+              tick(key * width, key * width + 3., 3., ACCENT);
+            }
+            tick(x * width, x * width + 2., 0., PLAYHEAD);
+          },
+        )
+        .flex_1()
+        .h(px(14.)),
+      )
+  }
+}
+
+fn transition_label(kind: TransitionKind, progress: f64) -> String {
+  let name = match kind {
+    TransitionKind::Cut => "Cut",
+    TransitionKind::Dissolve => "Dissolve",
+    TransitionKind::Fade => "Fade",
+    TransitionKind::Whip => "Whip",
+    TransitionKind::Blur => "Blur",
+  };
+  format!("{name} {:.0}%", progress * 100.)
+}
+
+impl Review {
+  fn monitor_readout(&self) -> Option<Readout> {
+    let sequence = self.preview.is_some();
+    let timing = self.tape.timing();
+    if timing.is_empty() {
+      return None;
+    }
+    let time = self
+      .tape_position()
+      .min(timing.duration_ms().saturating_sub(1));
+    let sample = timing.sample(time as f64);
+    let incoming = match self.studio.view {
+      View::Program => sample.progress >= 0.5,
+      View::SourceIncoming | View::FramingIncoming => true,
+      _ => false,
+    };
+    let point = sample.second.filter(|_| incoming).unwrap_or(sample.first);
+    let (index, source) = self.tape_shots().nth(point.row)?;
+    let id = self.shot_id(index);
+    let shot_ms = time.saturating_sub(timing.start_ms(point.row));
+    let recipe = &self.tape.recipe;
+    let shot = recipe.shots.get(id);
+    let suggested = (!sequence)
+      .then(|| crate::effects::recommend(self.clip_at(index), None).ok())
+      .flatten();
+    let path = if sequence {
+      shot.and_then(|s| s.camera.as_ref())
+    } else {
+      suggested.as_ref()
+    };
+    let bypass = sequence && shot.is_some_and(|s| s.bypass.camera);
+    let state = match (sequence, path.is_some(), bypass) {
+      (_, false, _) => "Full frame",
+      (false, true, _) => "Suggested",
+      (true, true, true) => "Bypassed",
+      (true, true, false) => "Applied",
+    };
+    let camera = path
+      .filter(|_| !bypass)
+      .map(|path| path.at(point.source_ms, shot_ms as f64))
+      .unwrap_or_default();
+    let rate = shot
+      .filter(|s| sequence && !s.bypass.speed)
+      .map_or(1., |s| s.speed.rate_at(point.source_ms.round() as u64));
+    let speed = if point.frozen {
+      "Freeze".into()
+    } else {
+      format!("Speed {rate:.2}×")
+    };
+    let transition = sample
+      .second
+      .map(|_| transition_label(sample.kind, sample.progress));
+
+    // The small rail is always in output time. Convert absolute source keys
+    // through the same retime curve as the viewer, including held frames.
+    let span = timing.end_ms(point.row) - timing.start_ms(point.row);
+    let fraction = |ms: u64| (ms as f32 / span.max(1) as f32).clamp(0., 1.);
+    let keys = path
+      .filter(|_| self.studio.details)
+      .map(|path: &CameraPath| {
+        path
+          .keyframes
+          .iter()
+          .filter_map(|key| {
+            let t = if path.uses_source_time() {
+              if key.time_ms < source.start || key.time_ms > source.end {
+                return None;
+              }
+              timing
+                .position(point.row, key.time_ms)?
+                .saturating_sub(timing.start_ms(point.row))
+            } else {
+              key.time_ms
+            };
+            (t <= span).then(|| fraction(t))
+          })
+          .collect()
+      })
+      .unwrap_or_default();
+
+    Some(Readout {
+      camera,
+      state,
+      shot_ms,
+      speed,
+      transition,
+      keys,
+      playhead: fraction(shot_ms),
+    })
+  }
+
+  pub(in crate::review) fn studio_bar(&self, cx: &Context<Self>) -> Div {
+    if self.comparison.active() || self.visible.is_empty() {
+      return div();
+    }
+    let sequence = self.preview.is_some();
+    let view = self.studio.view;
+    let program = sequence && view == View::Program;
+    let framing = matches!(view, View::Framing | View::FramingIncoming);
+    let incoming = matches!(view, View::SourceIncoming | View::FramingIncoming);
+    let details = self.studio.details;
+    let info = self.monitor_readout();
+    let description = info.as_ref().map(Readout::description).unwrap_or_default();
+    let overlap = info.as_ref().and_then(|i| i.transition.as_deref());
+    let summary = overlap.map_or_else(
+      || description.clone(),
+      |join| format!("{join}   ·   {description}"),
+    );
+    let source_view = |b| match (framing, b) {
+      (false, false) => View::Source,
+      (false, true) => View::SourceIncoming,
+      (true, false) => View::Framing,
+      (true, true) => View::FramingIncoming,
+    };
+    let tab =
+      |id: &'static str, label: &'static str, active: bool, next: View, tip: &'static str| {
+        button(id, label, active)
+          .flex_none()
+          .h(px(23.))
+          .text_size(px(11.))
+          .tooltip(hint(tip))
+          .on_click(cx.listener(move |view, _, window, cx| {
+            view.set_monitor_view(next, cx);
+            view.focus_player(window, cx);
+          }))
+      };
+
+    let controls = div()
+      .flex()
+      .items_center()
+      .gap_1()
+      .h(px(34.))
+      .when(sequence, |bar| {
+        bar.child(tab(
+          "studio-program",
+          "Program",
+          program,
+          View::Program,
+          "Watch the edited sequence",
+        ))
+      })
+      .child(tab(
+        "studio-source",
+        "Source",
+        !program && !framing,
+        if incoming && overlap.is_some() {
+          View::SourceIncoming
+        } else {
+          View::Source
+        },
+        "Show the original picture at the playhead    Hold B",
+      ))
+      .child(tab(
+        "studio-framing",
+        "Framing",
+        framing,
+        if incoming && overlap.is_some() {
+          View::FramingIncoming
+        } else {
+          View::Framing
+        },
+        "Teal marks the crop. Amber marks the subject when available.    G",
+      ))
+      .when(overlap.is_some(), |bar| {
+        bar
+          .child(tab(
+            "studio-a",
+            "A",
+            !program && !incoming,
+            source_view(false),
+            "Inspect the outgoing shot",
+          ))
+          .child(tab(
+            "studio-b",
+            "B",
+            incoming,
+            source_view(true),
+            "Inspect the incoming shot",
+          ))
+      })
+      .child(
+        div()
+          .id("studio-readout")
+          .flex_1()
+          .min_w(px(0.))
+          .px_1()
+          .text_size(px(11.))
+          .text_color(rgb(if framing { ACCENT } else { MUTED }))
+          .tooltip(hint(summary.clone()))
+          .child(div().truncate().child(if details {
+            overlap.unwrap_or_default().to_owned()
+          } else {
+            summary
+          })),
+      )
+      .when(sequence && self.visible.len() > 1, |bar| {
+        bar.child(
+          button("studio-loop", "Loop join", self.studio.repeat.is_some())
+            .flex_none()
+            .h(px(23.))
+            .text_size(px(11.))
+            .tooltip(hint("Repeat the cut and its surrounding frames"))
+            .on_click(cx.listener(|view, _, window, cx| {
+              view.loop_join(cx);
+              view.focus_player(window, cx);
+            })),
+        )
+      })
+      .child(
+        button(
+          "studio-details",
+          if sequence { "Effects" } else { "Details" },
+          details,
+        )
+        .flex_none()
+        .h(px(23.))
+        .text_size(px(11.))
+        .tooltip(hint("Inspect camera keys and effect settings"))
+        .on_click(cx.listener(|view, _, window, cx| {
+          view.studio.details = !view.studio.details;
+          view.focus_player(window, cx);
+          cx.notify();
+        })),
+      );
+    div()
+      .flex()
+      .flex_col()
+      .flex_none()
+      .px_2()
+      .bg(rgb(PANEL))
+      .text_size(px(11.))
+      .border_b_1()
+      .border_color(rgb(BORDER))
+      .child(controls)
+      .children(self.render_progress(cx))
+      .when_some(self.studio.error.clone(), |bar, error| {
+        bar.child(
+          div()
+            .id("studio-error")
+            .text_color(rgb(PLAYHEAD))
+            .cursor_pointer()
+            .pb_1()
+            .tooltip(hint(format!("{error}    Click to dismiss")))
+            .child(div().truncate().child(error))
+            .on_click(cx.listener(|view, _, _, cx| {
+              view.studio.error = None;
+              cx.notify();
+            })),
+        )
+      })
+      .when(details, |bar| {
+        bar.pb_1().when_some(info, |bar, readout| {
+          bar
+            .child(div().truncate().text_color(rgb(TEXT)).child(description))
+            .when(!readout.keys.is_empty(), |bar| {
+              bar.child(readout.key_strip())
+            })
+            .when(sequence, |bar| bar.child(self.bypass_strip(cx)))
+        })
+      })
+  }
+
+  fn render_progress(&self, cx: &Context<Self>) -> Option<Div> {
+    let job = self.render_state();
+    let status = job["status"].as_str()?;
+    if !matches!(status, "running" | "cancelling" | "failed") {
+      return None;
+    }
+    let id = job["id"].as_u64()?;
+    let file = job["output"].as_str().unwrap_or_default();
+    let label = match status {
+      "failed" => format!(
+        "Render failed   {}",
+        job["error"].as_str().unwrap_or_default()
+      ),
+      "cancelling" => format!("Stopping   {file}"),
+      _ => format!(
+        "Rendering   {file}    {:.0}%",
+        job["progress"].as_f64().unwrap_or_default() * 100.
+      ),
+    };
+    Some(
+      div()
+        .flex()
+        .h(px(28.))
+        .items_center()
+        .gap_2()
+        .child(div().flex_1().truncate().child(label))
+        .when(status == "running", |row| {
+          row.child(
+            button("cancel-render", "Cancel", false)
+              .h(px(21.))
+              .on_click(cx.listener(move |view, _, _, cx| {
+                let _ = view.agent_render(
+                  serde_json::json!({"op":"render","action":"cancel","id":id}),
+                  cx,
+                );
+              })),
+          )
+        }),
+    )
+  }
+  fn bypass_strip(&self, cx: &Context<Self>) -> Div {
+    let recipe = &self.tape.recipe;
+    let bypass = self
+      .selected
+      .and_then(|index| recipe.shots.get(self.shot_id(index)))
+      .map(|s| s.bypass)
+      .unwrap_or_default();
+    let switches = [
+      ("camera", "Camera", bypass.camera),
+      ("color", "Color", bypass.color),
+      ("filters", "Filters", bypass.filters),
+      ("speed", "Speed", bypass.speed),
+      ("look", "Global look", recipe.look.bypass),
+    ];
+    div()
+      .flex()
+      .items_center()
+      .gap_1()
+      .h(px(30.))
+      .children(
+        switches
+          .into_iter()
+          .enumerate()
+          .map(|(i, (field, label, off))| {
+            let action = if off { "Restore" } else { "Bypass" };
+            let text = if off {
+              format!("{label} off")
+            } else {
+              label.to_owned()
+            };
+            button(("studio-bypass", i), text, !off)
+              .h(px(22.))
+              .text_size(px(11.))
+              .tooltip(hint(format!("{action} {}", label.to_lowercase())))
+              .on_click(cx.listener(move |view, _, window, cx| {
+                view.toggle_bypass(field, cx);
+                view.focus_player(window, cx);
+              }))
+          }),
+      )
+  }
+}

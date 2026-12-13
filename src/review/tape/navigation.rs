@@ -17,6 +17,9 @@ impl Review {
     if let Some(drag) = &self.tape.drag {
       return drag.time_ms;
     }
+    if let Some(t) = self.monitor_position() {
+      return t;
+    }
     let (Some(row), Some(clip)) = (self.current_row(), self.current()) else {
       return 0;
     };

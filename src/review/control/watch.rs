@@ -6,6 +6,8 @@ use std::{collections::BTreeMap, path::Path};
 
 pub(super) const TOPICS: &[&str] = &[
   "timeline",
+  "effects",
+  "render",
   "notes",
   "decisions",
   "edit",
@@ -86,7 +88,7 @@ impl Review {
       "decisions".into(),
       fingerprint(&(flags, &state["flags_pending"], &state["flag_error"])),
     );
-    for key in ["edit", "cut", "music", "view"] {
+    for key in ["edit", "cut", "music", "view", "effects", "render"] {
       cursor.insert(key.into(), fingerprint(&state[key]));
     }
     cursor.insert("playback".into(), playback_token(state));

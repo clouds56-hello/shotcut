@@ -411,6 +411,11 @@ impl Render for Review {
           .on_action(cx.listener(|view, _: &RedoReview, _, cx| view.redo_order(cx)))
       })
       .on_key_down(cx.listener(Self::review_key))
+      .on_key_up(cx.listener(|v, e: &gpui::KeyUpEvent, _, cx| {
+        if e.keystroke.key == "b" {
+          v.hold_original(false, cx)
+        }
+      }))
       .size_full()
       .flex()
       .flex_col()

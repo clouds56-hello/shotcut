@@ -254,10 +254,7 @@ impl Review {
         .bounds
         .end
     };
-    self
-      .tape
-      .map
-      .outgoing_position(pair.row(Side::Outgoing), end)
+    self.tape.map.proposed_join(pair.incoming, end)
   }
 
   pub(in crate::review) fn cut_reference(&self) -> Option<String> {
@@ -305,7 +302,9 @@ impl Review {
   pub(super) fn load_join(&mut self, cut: Cut, cx: &mut Context<Self>) {
     // Seeking replaces any in-flight autoplay command, including a pending
     // neighbor swap. The single viewer will be paused at the incoming frame.
-    self.seek_tape(cut.join_ms, 0., cx);
+    if let Some((row, source)) = self.tape.map.playback_at(cut.join_ms, 0.) {
+      self.seek_native(row, source, 0., cx)
+    }
     self.tape.cut = Some(cut);
     self.comparison.pair = Some(Pair {
       incoming: cut.incoming,

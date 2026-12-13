@@ -23,6 +23,8 @@ pub struct Clip {
   pub used_in: Vec<String>,
   pub editorial_note: Option<String>,
   pub framing: Option<Framing>,
+  #[serde(default, skip_serializing)]
+  pub recommended_camera_path: Option<serde_json::Value>,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]

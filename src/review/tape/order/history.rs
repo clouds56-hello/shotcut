@@ -15,6 +15,7 @@ struct Trim {
 }
 
 enum Edit {
+  Effects,
   Move { from: usize, to: usize },
   Remove { shot: Shot, row: usize },
   Trim(Vec<Trim>),
@@ -23,6 +24,9 @@ enum Edit {
 #[derive(Default)]
 pub(super) struct History {
   edits: Vec<Edit>,
+  // Unchanged decisions share storage across order and trim operations.
+  effects: Vec<std::sync::Arc<crate::effects::Recipe>>,
+  saved_effects: Option<std::sync::Arc<crate::effects::Recipe>>,
   cursor: usize,
   saved: Vec<Shot>,
   // A single expected layout guards against stale callers, including changes
@@ -62,6 +66,7 @@ fn remove_shot(order: &mut Vec<Shot>, row: usize) -> usize {
 impl Edit {
   fn undo(&self, order: &mut Vec<Shot>) -> Focus {
     match self {
+      Self::Effects => Focus::Playhead,
       Self::Move { from, to } => Focus::Row(move_shot(order, *to, *from)),
       Self::Remove { shot, row } => {
         order.insert(*row, shot.clone());
@@ -78,6 +83,7 @@ impl Edit {
 
   fn redo(&self, order: &mut Vec<Shot>) -> Focus {
     match self {
+      Self::Effects => Focus::Playhead,
       Self::Move { from, to } => Focus::Row(move_shot(order, *from, *to)),
       Self::Remove { row, .. } => Focus::Row(remove_shot(order, *row)),
       Self::Trim(changes) => {
@@ -91,6 +97,29 @@ impl Edit {
 }
 
 impl History {
+  pub fn initialize(&mut self, recipe: &crate::effects::Recipe) {
+    if self.effects.is_empty() {
+      let baseline = std::sync::Arc::new(recipe.clone());
+      self.saved_effects = Some(baseline.clone());
+      self.effects.push(baseline);
+    }
+  }
+  pub fn patch(&mut self, shots: &[Shot]) -> bool {
+    if !self.begin(shots) {
+      return false;
+    }
+    self.record(Edit::Effects);
+    true
+  }
+  pub fn store_effects(&mut self, recipe: crate::effects::Recipe) {
+    if recipe != *self.effects[self.cursor] {
+      self.effects[self.cursor] = std::sync::Arc::new(recipe);
+    }
+  }
+  pub fn effects(&self) -> &crate::effects::Recipe {
+    &self.effects[self.cursor]
+  }
+
   pub fn apply(&mut self, order: &mut [Shot], from: usize, to: usize) -> bool {
     if from == to || from >= order.len() || to >= order.len() || !self.begin(order) {
       return false;
@@ -172,12 +201,13 @@ impl History {
   }
 
   pub fn mark_saved(&mut self) {
+    self.saved_effects = self.effects.get(self.cursor).cloned();
     self.saved.clone_from(&self.current);
     self.dirty = false;
   }
 
   pub fn dirty(&self) -> bool {
-    self.dirty
+    self.dirty || self.effects.get(self.cursor) != self.saved_effects.as_ref()
   }
 
   fn begin(&mut self, order: &[Shot]) -> bool {
@@ -195,6 +225,10 @@ impl History {
 
   fn record(&mut self, edit: Edit) {
     self.edits.truncate(self.cursor);
+    self.effects.truncate(self.cursor + 1);
+    if let Some(prev) = self.effects.last().cloned() {
+      self.effects.push(prev)
+    }
     edit.redo(&mut self.current);
     self.edits.push(edit);
     self.cursor += 1;

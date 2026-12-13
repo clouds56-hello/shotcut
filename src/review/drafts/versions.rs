@@ -77,20 +77,28 @@ struct Version {
 }
 
 impl Version {
-  fn new(number: u64, sequence: &model::Sequence, clips: &[Clip], edit: &Edit) -> Self {
-    let timeline = Timeline::from_placements(
-      edit.sequence_id.as_deref(),
-      sequence.indices.iter().map(|&key| {
-        let clip_index = sequence.placements.source(key);
-        let clip = &clips[clip_index];
-        let source = sequence
-          .trims
-          .get(&key)
-          .cloned()
-          .unwrap_or(clip.start_ms..clip.end_ms);
-        (key, clip_index, sequence.placements.shot_id(key), source)
-      }),
-    );
+  fn new(
+    number: u64,
+    sequence: &model::Sequence,
+    clips: &[Clip],
+    edit: &Edit,
+  ) -> Result<Self, String> {
+    let shots = sequence.indices.iter().map(|&key| {
+      let clip_index = sequence.placements.source(key);
+      let clip = &clips[clip_index];
+      let source = sequence
+        .trims
+        .get(&key)
+        .cloned()
+        .unwrap_or(clip.start_ms..clip.end_ms);
+      (key, clip_index, sequence.placements.shot_id(key), source)
+    });
+    let timing = sequence.effects.timeline(
+      shots
+        .clone()
+        .map(|(_, index, id, source)| (id.unwrap_or(&clips[index].segment_id), source)),
+    )?;
+    let timeline = Timeline::timed(edit.sequence_id.as_deref(), shots, timing);
     let mix = edit.music.as_ref().map_or_else(
       || "No music".into(),
       |track| {
@@ -103,11 +111,11 @@ impl Version {
         }
       },
     );
-    Self {
+    Ok(Self {
       number,
       timeline,
       mix,
-    }
+    })
   }
 }
 
@@ -232,7 +240,7 @@ impl Review {
       let sequence = edit
         .resolve(clips)
         .map_err(|error| format!("Edit v{number}. {error}"))?;
-      Ok::<_, String>((Version::new(number, &sequence, clips, edit), sequence))
+      Ok::<_, String>((Version::new(number, &sequence, clips, edit)?, sequence))
     };
     let (a, reference) = resolve(0)?;
     let (b, selected) = resolve(1)?;
@@ -242,11 +250,12 @@ impl Review {
       &reference.indices,
       &reference.trims,
       reference.placements,
+      reference.effects,
     );
     other_tape.sequence_id = pair.edits[0].sequence_id.clone();
     other_tape.baseline_music = pair.edits[0].music.clone();
     self.park_review(selected.indices, Some(b.number), cx);
-    self.set_edit_tape(&selected.trims, selected.placements);
+    self.set_edit_tape(&selected.trims, selected.placements, selected.effects);
     self.tape.sequence_id = pair.edits[1].sequence_id.clone();
     self.tape.baseline_music = pair.edits[1].music.clone();
     self.music = active_music;

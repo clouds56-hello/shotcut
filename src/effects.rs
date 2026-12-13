@@ -1,0 +1,224 @@
+//! Non-destructive editing decisions, independent of files, the GPU and the UI.
+mod camera;
+#[cfg(test)]
+mod tests;
+use crate::{
+  compositor::{Color, Filters, Grade, Layer},
+  timing::{Speed, Timeline, Transition, TransitionKind},
+};
+pub use camera::{CameraPath, Intent, guides, recommend};
+use serde::{Deserialize, Serialize};
+use std::{
+  collections::{BTreeMap, HashSet},
+  ops::Range,
+};
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+#[serde(default, deny_unknown_fields)]
+pub struct Recipe {
+  pub shots: BTreeMap<String, ShotEffects>,
+  pub transitions: Vec<Join>,
+  pub look: Look,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Join {
+  pub from: String,
+  pub to: String,
+  pub kind: TransitionKind,
+  #[serde(default)]
+  pub duration_ms: u64,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+#[serde(default, deny_unknown_fields)]
+pub struct ShotEffects {
+  pub camera: Option<CameraPath>,
+  pub color: Color,
+  pub filters: Filters,
+  pub grade_keys: Vec<GradeKey>,
+  pub speed: Speed,
+  pub bypass: Bypass,
+}
+
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq)]
+#[serde(default, deny_unknown_fields)]
+pub struct Bypass {
+  pub camera: bool,
+  pub color: bool,
+  pub filters: bool,
+  pub speed: bool,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+#[serde(default, deny_unknown_fields)]
+pub struct Look {
+  pub color: Color,
+  pub filters: Filters,
+  pub grade_keys: Vec<GradeKey>,
+  pub bypass: bool,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct GradeKey {
+  pub time_ms: u64,
+  pub grade: Grade,
+}
+
+fn validate_grade(color: Color, filters: &Filters, keys: &[GradeKey]) -> Result<(), String> {
+  color.validate()?;
+  filters.validate()?;
+  let mut last = None;
+  for k in keys {
+    if last.is_some_and(|v| v >= k.time_ms) {
+      return Err("Grade keys must be in strictly increasing time order.".into());
+    }
+    last = Some(k.time_ms);
+    k.grade.validate()?;
+  }
+  Ok(())
+}
+
+fn evaluate(color: Color, filters: &Filters, keys: &[GradeKey], t: f64) -> Grade {
+  let n = keys.partition_point(|k| k.time_ms as f64 <= t);
+  if n == 0 {
+    return Grade {
+      color,
+      filters: filters.clone(),
+    };
+  }
+  let a = &keys[n - 1];
+  let Some(b) = keys.get(n) else {
+    return a.grade.clone();
+  };
+  let u = (t - a.time_ms as f64) / (b.time_ms - a.time_ms) as f64;
+  let mix = |x: f64, y: f64| x + (y - x) * u;
+  let (x, y) = (a.grade.color, b.grade.color);
+  let color = Color {
+    exposure: mix(x.exposure, y.exposure),
+    temperature: mix(x.temperature, y.temperature),
+    tint: mix(x.tint, y.tint),
+    contrast: mix(x.contrast, y.contrast),
+    highlights: mix(x.highlights, y.highlights),
+    shadows: mix(x.shadows, y.shadows),
+    saturation: mix(x.saturation, y.saturation),
+  };
+  let (x, y) = (&a.grade.filters, &b.grade.filters);
+  let filters = Filters {
+    grain: mix(x.grain, y.grain),
+    glow: mix(x.glow, y.glow),
+    vignette: mix(x.vignette, y.vignette),
+    sharpen: mix(x.sharpen, y.sharpen),
+    lut: x.lut.clone(),
+    lut_strength: mix(x.lut_strength, y.lut_strength),
+  };
+  Grade { color, filters }
+}
+
+impl Recipe {
+  pub fn is_empty(&self) -> bool {
+    self.shots.is_empty() && self.transitions.is_empty() && self.look == Look::default()
+  }
+  pub fn changes_time(&self) -> bool {
+    !self.transitions.is_empty()
+      || self
+        .shots
+        .keys()
+        .any(|id| self.speed(id) != Speed::default())
+  }
+
+  pub fn speed(&self, id: &str) -> Speed {
+    self
+      .shots
+      .get(id)
+      .filter(|s| !s.bypass.speed)
+      .map(|s| s.speed.clone())
+      .unwrap_or_default()
+  }
+  pub fn transition(&self, from: &str, to: &str) -> Transition {
+    self
+      .transitions
+      .iter()
+      .find(|j| j.from == from && j.to == to)
+      .map(|j| Transition {
+        kind: j.kind,
+        duration_ms: j.duration_ms,
+      })
+      .unwrap_or_default()
+  }
+  pub fn layer(&self, id: &str, source_ms: f64, shot_ms: f64) -> Layer {
+    let Some(s) = self.shots.get(id) else {
+      return Layer::default();
+    };
+    let camera = s
+      .camera
+      .as_ref()
+      .filter(|_| !s.bypass.camera)
+      .map(|p| p.at(source_ms, shot_ms))
+      .unwrap_or_default();
+    let mut grade = evaluate(s.color, &s.filters, &s.grade_keys, shot_ms);
+    if s.bypass.color {
+      grade.color = Color::default()
+    }
+    if s.bypass.filters {
+      grade.filters = Filters::default()
+    }
+    Layer { camera, grade }
+  }
+  pub fn grade(&self, timeline_ms: f64) -> Grade {
+    let g = &self.look;
+    if g.bypass {
+      Grade::default()
+    } else {
+      evaluate(g.color, &g.filters, &g.grade_keys, timeline_ms)
+    }
+  }
+
+  pub fn retain(&mut self, ids: &[String]) {
+    self.shots.retain(|id, _| ids.contains(id));
+    self
+      .transitions
+      .retain(|j| ids.windows(2).any(|w| w[0] == j.from && w[1] == j.to));
+  }
+
+  pub fn timeline<'a>(
+    &self,
+    rows: impl IntoIterator<Item = (&'a str, Range<u64>)>,
+  ) -> Result<Timeline, String> {
+    let rows: Vec<_> = rows.into_iter().collect();
+    validate_grade(self.look.color, &self.look.filters, &self.look.grade_keys)?;
+    let ids: HashSet<_> = rows.iter().map(|(id, _)| *id).collect();
+    if !self.is_empty() && rows.len() != ids.len() {
+      return Err("Use unique shot IDs for effects.".into());
+    }
+    for (id, s) in &self.shots {
+      if !ids.contains(id.as_str()) {
+        return Err(format!("Unknown shot {id}."));
+      }
+      if let Some(p) = &s.camera {
+        p.validate()?
+      }
+      validate_grade(s.color, &s.filters, &s.grade_keys)?;
+      s.speed.validate()?;
+    }
+    let mut joins = HashSet::new();
+    for j in &self.transitions {
+      if !joins.insert(&j.from) || !rows.windows(2).any(|w| w[0].0 == j.from && w[1].0 == j.to) {
+        return Err("Transitions need a unique, adjacent pair in timeline order.".into());
+      }
+      self.transition(&j.from, &j.to).validate()?;
+    }
+    Timeline::new(rows.iter().enumerate().map(|(i, (id, range))| {
+      (
+        range.clone(),
+        self.speed(id),
+        rows
+          .get(i + 1)
+          .map(|(next, _)| self.transition(id, next))
+          .unwrap_or_default(),
+      )
+    }))
+  }
+}

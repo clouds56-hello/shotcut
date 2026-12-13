@@ -1,3 +1,4 @@
+use crate::timing::Timeline as Timing;
 use std::{collections::HashMap, ops::Range};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -24,39 +25,49 @@ pub(super) struct Span {
 
 pub(super) struct Timeline {
   sequence_id: Option<String>,
+  timing: Timing,
   spans: Vec<Span>,
   rows: HashMap<usize, usize>,
   by_clip: HashMap<usize, Vec<usize>>,
 }
 
 impl Timeline {
-  // Playback keys identify placements within one version. The same key can
-  // belong to an entirely different source after switching versions.
-  pub(super) fn from_placements<'a>(
+  #[cfg(test)]
+  fn from_placements<'a>(
     sequence_id: Option<&str>,
     shots: impl IntoIterator<Item = (usize, usize, Option<&'a str>, Range<u64>)>,
+  ) -> Self {
+    let shots = shots.into_iter().collect::<Vec<_>>();
+    let timing = Timing::identity(shots.iter().map(|(_, _, _, source)| source.clone()));
+    Self::timed(sequence_id, shots, timing)
+  }
+
+  // Playback keys identify placements within one version. The same key can
+  // belong to an entirely different source after switching versions.
+  pub(super) fn timed<'a>(
+    sequence_id: Option<&str>,
+    shots: impl IntoIterator<Item = (usize, usize, Option<&'a str>, Range<u64>)>,
+    timing: Timing,
   ) -> Self {
     let shots = shots.into_iter();
     let count = shots.size_hint().0;
     let mut spans = Vec::with_capacity(count);
     let mut rows = HashMap::with_capacity(count);
     let mut by_clip: HashMap<_, Vec<_>> = HashMap::new();
-    let mut start = 0;
-    for (key, clip_index, shot_id, source) in shots {
-      let end = start + (source.end - source.start);
-      rows.insert(key, spans.len());
-      by_clip.entry(clip_index).or_default().push(spans.len());
+    for (row, (key, clip_index, shot_id, source)) in shots.enumerate() {
+      rows.insert(key, row);
+      by_clip.entry(clip_index).or_default().push(row);
       spans.push(Span {
         key,
         clip_index,
         shot_id: shot_id.map(str::to_owned),
         source,
-        tape: start..end,
+        tape: timing.dominant_range(row),
       });
-      start = end;
     }
     Self {
       sequence_id: sequence_id.map(str::to_owned),
+      timing,
       spans,
       rows,
       by_clip,
@@ -64,7 +75,7 @@ impl Timeline {
   }
 
   pub(super) fn duration(&self) -> u64 {
-    self.spans.last().map_or(0, |span| span.tape.end)
+    self.timing.duration_ms()
   }
 
   pub(super) fn spans(&self) -> &[Span] {
@@ -92,9 +103,10 @@ impl Timeline {
     } else {
       time
     };
-    let row = self.spans.partition_point(|span| span.tape.end <= time);
-    let span = self.spans.get(row)?;
-    Some((row, span.source.start + (time - span.tape.start)))
+    if time >= self.duration() {
+      return None;
+    }
+    self.timing.at(time)
   }
 
   // Cuts follow the incoming shot even when its trim changed. Source matching
@@ -132,8 +144,11 @@ impl Timeline {
       return Ok(time.min(other.duration()));
     }
     let (row, source_ms) = self.locate(time).ok_or(Miss::Missing)?;
-    let target = &other.spans[self.matching_row(row, other, Some(source_ms))?];
-    Ok(target.tape.start + (source_ms - target.source.start))
+    let target = self.matching_row(row, other, Some(source_ms))?;
+    other
+      .timing
+      .position(target, source_ms)
+      .ok_or(Miss::Missing)
   }
 }
 
@@ -148,6 +163,46 @@ mod tests {
         shots.into_iter().map(|(i, range)| (i, i, None, range)),
       )
     }
+  }
+
+  #[test]
+  fn source_matching_uses_both_versions_clocks_and_the_dominant_shot() {
+    use crate::timing::{Speed, Transition, TransitionKind};
+    let timing = Timing::new([
+      (
+        100..1100,
+        Speed {
+          rate: 2.,
+          ..Speed::default()
+        },
+        Transition {
+          kind: TransitionKind::Dissolve,
+          duration_ms: 200,
+        },
+      ),
+      (
+        2000..2500,
+        Speed {
+          rate: 0.5,
+          ..Speed::default()
+        },
+        Transition::default(),
+      ),
+    ])
+    .unwrap();
+    let edited = Timeline::timed(
+      None,
+      [(1, 1, None, 100..1100), (2, 2, None, 2000..2500)],
+      timing,
+    );
+    let original = Timeline::new([(1, 100..1100), (2, 2000..2500)]);
+    assert_eq!(edited.duration(), 1300);
+    assert_eq!(edited.spans()[0].tape, 0..400);
+    assert_eq!(edited.spans()[1].tape, 400..1300);
+    assert_eq!(edited.target(399, &original, Mode::Source), Ok(798));
+    assert_eq!(edited.target(400, &original, Mode::Source), Ok(1050));
+    assert_eq!(original.target(1050, &edited, Mode::Source), Ok(400));
+    assert_eq!(original.target(1050, &edited, Mode::Time), Ok(1050));
   }
 
   #[test]

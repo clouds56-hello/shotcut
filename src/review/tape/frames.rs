@@ -28,7 +28,7 @@ impl FrameGrid {
   pub(super) fn tiles(
     &mut self,
     clip: Range<u64>,
-    source_start: u64,
+    source_at: impl Fn(u64) -> u64,
     width: f32,
   ) -> Option<Vec<Tile>> {
     let view = self.viewport;
@@ -49,15 +49,12 @@ impl FrameGrid {
       // equal-width cell, sharing the same time rule as the clip filmstrip.
       let count = ((visible_width / frame_width).round() as usize).clamp(2, self.remaining);
       self.remaining -= count;
-      let source = Span {
-        start: source_start,
-        end: source_start + (end - start),
-      };
+      let tape = Span { start, end };
       let pixel = |index: usize| (visible_width * index as f64 / count as f64).round() as f32;
       return Some(
         (0..count)
           .map(|i| Tile {
-            source_ms: source.sample(i, count),
+            source_ms: source_at(tape.sample(i, count)),
             left: pixel(i),
             width: pixel(i + 1) - pixel(i),
           })
@@ -85,7 +82,7 @@ impl FrameGrid {
           let left = pixel(from.max(start));
           let right = pixel(to.min(end));
           Tile {
-            source_ms: source_start + (from - clip.start) + (to - from) / 2,
+            source_ms: source_at(from + (to - from) / 2),
             left,
             width: right - left,
           }
@@ -106,7 +103,7 @@ mod tests {
     view.zoom(4., 0.);
     let samples = |view| {
       let mut grid = FrameGrid::new(view, 1000., 48);
-      grid.tiles(0..15_900, 8000, 64.).unwrap()
+      grid.tiles(0..15_900, |t| 8000 + t, 64.).unwrap()
     };
     let first = samples(view);
     view.pan(0.25);
@@ -132,29 +129,42 @@ mod tests {
   #[test]
   fn fitted_clips_fill_their_width_and_reuse_the_middle_poster() {
     let mut grid = FrameGrid::new(Viewport::fit(10_000), 1000., 7);
-    let tiles = grid.tiles(0..5000, 1250, 96.).unwrap();
+    let tiles = grid.tiles(0..5000, |t| 1250 + t, 96.).unwrap();
     assert_eq!(tiles.len(), 5);
     for (i, tile) in tiles.iter().enumerate() {
       assert_eq!(tile.source_ms, 1750 + 1000 * i as u64);
       assert_eq!(tile.left, i as f32 * 100.);
       assert_eq!(tile.width, 100.);
     }
-    assert!(grid.tiles(5000..6000, 100, 40.).is_none());
-    assert_eq!(grid.tiles(6000..8000, 50, 20.).unwrap().len(), 2);
-    assert!(grid.tiles(8000..10_000, 100, 80.).is_none());
+    assert!(grid.tiles(5000..6000, |t| t, 40.).is_none());
+    assert_eq!(grid.tiles(6000..8000, |t| t, 20.).unwrap().len(), 2);
+    assert!(grid.tiles(8000..10_000, |t| t, 80.).is_none());
+  }
+
+  #[test]
+  fn fitted_strip_samples_each_tile_on_the_output_clock_before_mapping_to_source() {
+    let mut grid = FrameGrid::new(Viewport::fit(10_000), 1000., 5);
+    let tiles = grid
+      .tiles(3000..8000, |ms| 700 + 2 * (ms - 3000), 100.)
+      .unwrap();
+    assert_eq!(
+      tiles.iter().map(|tile| tile.source_ms).collect::<Vec<_>>(),
+      [1700, 3700, 5700, 7700, 9700]
+    );
   }
 
   #[test]
   fn mixed_lengths_share_one_budget_even_on_wide_displays() {
     let mut view = Viewport::fit(24_000);
     let mut fit = FrameGrid::new(view, 3840., 56);
-    assert_eq!(fit.tiles(0..12_000, 300, 48.).unwrap().len(), 22);
+    assert_eq!(fit.tiles(0..12_000, |t| 300 + t, 48.).unwrap().len(), 22);
     view.zoom(2., 0.);
     let mut grid = FrameGrid::new(view, 3840., 20);
     let mut samples = 0;
     for range in [0..3000, 3000..3010, 3010..7000, 7000..12_000] {
       let duration = range.end - range.start;
-      if let Some(tiles) = grid.tiles(range, 300, 62.) {
+      let start = range.start;
+      if let Some(tiles) = grid.tiles(range, |t| 300 + (t - start), 62.) {
         assert!(
           tiles
             .iter()

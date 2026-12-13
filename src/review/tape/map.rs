@@ -1,11 +1,12 @@
 use super::Placements;
-use crate::library::Clip;
+use crate::{effects::Recipe, library::Clip, timing::Timeline};
 use std::{collections::HashMap, ops::Range};
 
 pub(super) const CUT_HANDLE_MS: u64 = 1000;
 
 #[derive(Default)]
 pub(crate) struct TapeMap {
+  timing: Timeline,
   entries: Vec<Entry>,
   rows: HashMap<usize, usize>,
   markers: Vec<Marker>,
@@ -13,12 +14,15 @@ pub(crate) struct TapeMap {
 
 #[derive(Clone, Copy, PartialOrd, Ord, PartialEq, Eq)]
 struct Marker {
+  tape_ms: u64,
   row: usize,
   source_ms: u64,
   point: usize,
 }
 
 pub(crate) struct Entry {
+  timing: Timeline,
+  row: usize,
   pub(crate) index: usize,
   pub(crate) start_ms: u64,
   pub(crate) end_ms: u64,
@@ -26,12 +30,21 @@ pub(crate) struct Entry {
 }
 
 impl Entry {
+  pub(super) fn source_at(&self, t: u64) -> u64 {
+    self.timing.source_ms(self.row, t)
+  }
+
+  fn join_ms(&self) -> u64 {
+    self.timing.join_ms(self.row)
+  }
+
   pub(super) fn visible_source(&self, viewport: Range<u64>) -> Option<Range<u64>> {
     let start = self.start_ms.max(viewport.start);
     let end = self.end_ms.min(viewport.end);
     (start < end).then(|| {
-      let source_at = |time: u64| self.source.start + (time - self.start_ms);
-      source_at(start)..source_at(end)
+      let from = self.source_at(start);
+      // A viewport wholly inside a hold still shows one source image.
+      from..self.source_at(end).max(from + 1)
     })
   }
 }
@@ -82,12 +95,37 @@ impl TapeMap {
     placements: &Placements,
     shots: impl ExactSizeIterator<Item = (usize, Range<u64>)>,
   ) -> Self {
+    let shots = shots.collect::<Vec<_>>();
+    let timing = Timeline::identity(shots.iter().map(|(_, source)| source.clone()));
+    Self::build(clips, placements, shots, timing)
+  }
+
+  pub(super) fn from_timed_shots(
+    clips: &[Clip],
+    placements: &Placements,
+    shots: impl ExactSizeIterator<Item = (usize, Range<u64>)>,
+    recipe: &Recipe,
+  ) -> Result<Self, String> {
+    let shots = shots.collect::<Vec<_>>();
+    let timing = recipe.timeline(shots.iter().map(|(index, source)| {
+      let id = placements
+        .shot_id(*index)
+        .unwrap_or(&clips[placements.source(*index)].segment_id);
+      (id, source.clone())
+    }))?;
+    Ok(Self::build(clips, placements, shots, timing))
+  }
+
+  fn build(
+    clips: &[Clip],
+    placements: &Placements,
+    shots: Vec<(usize, Range<u64>)>,
+    timing: Timeline,
+  ) -> Self {
     let mut entries = Vec::with_capacity(shots.len());
     let mut markers = Vec::new();
-    let mut start_ms = 0u64;
-    for (row, (index, source)) in shots.enumerate() {
+    for (row, (index, source)) in shots.into_iter().enumerate() {
       let clip = &clips[placements.source(index)];
-      let from = markers.len();
       markers.extend(
         clip
           .time_points
@@ -95,33 +133,39 @@ impl TapeMap {
           .enumerate()
           .filter(|(_, item)| source.contains(&item.time_ms))
           .map(|(point, item)| Marker {
+            tape_ms: timing.position(row, item.time_ms).unwrap(),
             row,
             source_ms: item.time_ms,
             point,
           }),
       );
-      // Keep the original index for the inspector even if the file lists
-      // markers out of order or has multiple notes on the same frame.
-      markers[from..].sort_unstable();
-      let end_ms = start_ms.saturating_add(source.end - source.start);
       entries.push(Entry {
+        timing: timing.clone(),
+        row,
         index,
-        start_ms,
-        end_ms,
+        start_ms: timing.start_ms(row),
+        end_ms: timing.end_ms(row),
         source,
       });
-      start_ms = end_ms;
     }
+    // During an overlap the incoming shot may have an earlier marker than
+    // the outgoing one. Keep the original point indices for the inspector.
+    markers.sort_unstable();
     let rows = entries
       .iter()
       .enumerate()
       .map(|(row, entry)| (entry.index, row))
       .collect();
     Self {
+      timing,
       entries,
       markers,
       rows,
     }
+  }
+
+  pub(crate) fn timing(&self) -> &Timeline {
+    &self.timing
   }
 
   pub(super) fn row(&self, index: usize) -> Option<usize> {
@@ -140,6 +184,7 @@ impl TapeMap {
     forward: bool,
   ) -> Option<(usize, usize)> {
     let anchor = Marker {
+      tape_ms: self.position(row, source_ms)?,
       row,
       source_ms,
       point: selected.unwrap_or(if forward { usize::MAX } else { 0 }),
@@ -159,7 +204,7 @@ impl TapeMap {
   }
 
   pub(crate) fn duration_ms(&self) -> u64 {
-    self.entries.last().map_or(0, |entry| entry.end_ms)
+    self.timing.duration_ms()
   }
 
   pub(crate) fn entries(&self) -> &[Entry] {
@@ -174,11 +219,11 @@ impl TapeMap {
     }
     let mut incoming = self
       .entries
-      .partition_point(|e| e.start_ms < position)
+      .partition_point(|e| e.join_ms() < position)
       .clamp(1, self.entries.len() - 1);
     if incoming > 1
-      && position.abs_diff(self.entries[incoming - 1].start_ms)
-        < position.abs_diff(self.entries[incoming].start_ms)
+      && position.abs_diff(self.entries[incoming - 1].join_ms())
+        < position.abs_diff(self.entries[incoming].join_ms())
     {
       incoming -= 1;
     }
@@ -187,11 +232,11 @@ impl TapeMap {
 
   pub(super) fn adjacent_cut(&self, position: u64, forward: bool) -> Option<Cut> {
     let incoming = if forward {
-      self.entries.partition_point(|e| e.start_ms <= position)
+      self.entries.partition_point(|e| e.join_ms() <= position)
     } else {
       self
         .entries
-        .partition_point(|e| e.start_ms < position)
+        .partition_point(|e| e.join_ms() < position)
         .checked_sub(1)?
     };
     self.cut_at(incoming)
@@ -200,12 +245,16 @@ impl TapeMap {
   pub(super) fn cut_at(&self, incoming: usize) -> Option<Cut> {
     let left = self.entries.get(incoming.checked_sub(1)?)?;
     let right = self.entries.get(incoming)?;
-    let join_ms = right.start_ms;
+    let join_ms = right.join_ms();
     Some(Cut {
       incoming,
-      start_ms: left.start_ms.max(join_ms.saturating_sub(CUT_HANDLE_MS)),
+      start_ms: left.join_ms().max(join_ms.saturating_sub(CUT_HANDLE_MS)),
       join_ms,
-      end_ms: right.end_ms.min(join_ms.saturating_add(CUT_HANDLE_MS)),
+      end_ms: self
+        .entries
+        .get(incoming + 1)
+        .map_or(right.end_ms, Entry::join_ms)
+        .min(join_ms.saturating_add(CUT_HANDLE_MS)),
     })
   }
 
@@ -226,39 +275,35 @@ impl TapeMap {
     self.entries.get(row)
   }
 
-  // Each cut belongs to the incoming clip. The tape's right edge holds the last out point.
+  // At the midpoint of a transition, selection passes to the incoming shot.
   pub(crate) fn at(&self, ms: u64) -> Option<(usize, u64)> {
-    let last = self.entries.last()?;
-    if ms >= last.end_ms {
-      return Some((self.entries.len() - 1, last.source.end));
-    }
-    let row = self.entries.partition_point(|entry| entry.end_ms <= ms);
-    let entry = &self.entries[row];
-    Some((row, entry.source.start + (ms - entry.start_ms)))
+    self.timing.at(ms)
   }
 
   pub(crate) fn position(&self, row: usize, source_ms: u64) -> Option<u64> {
-    let entry = self.entry(row)?;
-    self.outgoing_position(row, source_ms.min(entry.source.end))
+    self.timing.position(row, source_ms)
   }
 
   // A proposed out point can extend past the saved edge. The rest of the
   // tape keeps its saved duration until the user saves the new cut.
   pub(super) fn outgoing_position(&self, row: usize, source_ms: u64) -> Option<u64> {
-    let entry = self.entry(row)?;
-    Some(
-      entry
-        .start_ms
-        .saturating_add(source_ms.saturating_sub(entry.source.start)),
-    )
+    self.timing.outgoing_position(row, source_ms)
+  }
+
+  pub(super) fn proposed_join(&self, incoming: usize, source_end: u64) -> Option<u64> {
+    let outgoing = incoming.checked_sub(1)?;
+    let left = self.entry(outgoing)?;
+    let tail = left.end_ms - self.entry(incoming)?.join_ms();
+    let end = self.outgoing_position(outgoing, source_end)?;
+    Some(end.saturating_sub(tail).max(left.start_ms))
   }
 
   // Reverse playback starts immediately before a cut. Starting at the incoming
   // clip's first instant would wrap a negative shuttle to that clip's end.
   pub(super) fn playback_at(&self, ms: u64, rate: f32) -> Option<(usize, u64)> {
     let (row, source) = self.at(ms)?;
-    if rate < 0. && row > 0 && ms == self.entries[row].start_ms {
-      return Some((row - 1, self.entries[row - 1].source.end));
+    if rate < 0. && row > 0 && ms == self.entries[row].join_ms() {
+      return Some((row - 1, self.entries[row - 1].source_at(ms)));
     }
     Some((row, source))
   }
@@ -302,7 +347,49 @@ mod tests {
       used_in: vec![],
       editorial_note: None,
       framing: None,
+      recommended_camera_path: None,
     }
+  }
+
+  #[test]
+  fn repeated_shots_resolve_their_own_rates_and_overlapping_markers_in_tape_order() {
+    let mut clips = [clip(1000, 3000)];
+    clips[0].time_points = [1050, 2900]
+      .map(|time_ms| crate::library::TimePoint {
+        time_ms,
+        end_ms: None,
+        description: String::new(),
+      })
+      .to_vec();
+    let mut placements = Placements::default();
+    let first = placements.push(0, Some("fast".into()), clips.len());
+    let second = placements.push(0, Some("slow".into()), clips.len());
+    let effects: Recipe = serde_json::from_value(serde_json::json!({
+      "shots": {
+        "fast": { "speed": { "rate": 2.0 } },
+        "slow": { "speed": { "rate": 0.5 } }
+      },
+      "transitions": [{"from":"fast", "to":"slow", "kind":"dissolve", "duration_ms":400}]
+    }))
+    .unwrap();
+    let tape = TapeMap::from_timed_shots(
+      &clips,
+      &placements,
+      [(first, 1000..3000), (second, 1000..3000)].into_iter(),
+      &effects,
+    )
+    .unwrap();
+    assert_eq!(tape.duration_ms(), 4600);
+    assert_eq!(tape.visible_entries(650, 900), 0..2);
+    assert_eq!(tape.position(0, 2900), Some(950));
+    assert_eq!(tape.position(1, 1050), Some(700));
+    assert_eq!(tape.adjacent_marker(0, 1050, Some(0), true), Some((1, 0)));
+    assert_eq!(tape.adjacent_marker(1, 1050, Some(0), true), Some((0, 1)));
+    assert_eq!(tape.adjacent_marker(0, 2900, Some(1), false), Some((1, 0)));
+    assert_eq!(tape.adjacent_cut(700, true).unwrap().join_ms, 800);
+    assert_eq!(tape.proposed_join(1, 2800), Some(700));
+    assert_eq!(tape.playback_at(800, 1.), Some((1, 1100)));
+    assert_eq!(tape.playback_at(800, -1.), Some((0, 2600)));
   }
 
   #[test]

@@ -1,0 +1,270 @@
+use super::*;
+use crate::timing::{Speed, Transition};
+use std::fs;
+use std::os::unix::fs::symlink;
+use std::process::Command;
+
+fn plan(path: &Path) -> Plan {
+  let shot = |id: &str, source| Shot {
+    id: id.into(),
+    path: path.to_path_buf(),
+    source,
+    audio: false,
+    guides: Vec::new(),
+  };
+  let shots = vec![shot("a", 100..2700), shot("b", 3000..5400)];
+  let timeline = Timeline::new([
+    (
+      shots[0].source.clone(),
+      Speed::default(),
+      Transition {
+        kind: TransitionKind::Dissolve,
+        duration_ms: 500,
+      },
+    ),
+    (
+      shots[1].source.clone(),
+      Speed::default(),
+      Transition::default(),
+    ),
+  ])
+  .unwrap();
+  Plan {
+    shots,
+    timeline,
+    recipe: Recipe::default(),
+    music: None,
+    lut_dir: PathBuf::new(),
+  }
+}
+
+#[test]
+fn frame_grid_is_half_open_and_does_not_drift() {
+  let grid: Vec<_> = times(&(10..1010)).collect();
+  assert_eq!(grid.len(), 30);
+  assert_eq!(&grid[..4], &[10, 43, 76, 110]);
+  assert_eq!(times(&(0..1)).count(), 1);
+  assert_eq!(times(&(0..60_000)).last(), Some(59_966));
+  assert!(dimensions(961).is_err());
+}
+
+#[test]
+fn overlap_keeps_source_and_framing_on_the_requested_layer() {
+  let mut plan = plan(Path::new("video.mp4"));
+  let guide = |x| {
+    Some(Guide {
+      x,
+      top_y: 0.2,
+      bottom_y: 0.9,
+    })
+  };
+  plan.shots[1].guides = vec![(3000, guide(0.2)), (3500, guide(0.8)), (3600, None)];
+  let program = plan.picture(2350, View::Program).unwrap();
+  assert_eq!(program.first.source_ms, 2450.);
+  assert_eq!(program.second.unwrap().source_ms, 3250.);
+  assert_eq!(program.progress, 0.5);
+  let source = plan.picture(2350, View::Source).unwrap();
+  assert!(source.second.is_none() && !source.framing && source.first.row == 0);
+  let framing = plan.picture(2350, View::FramingIncoming).unwrap();
+  assert!(framing.second.is_none() && framing.framing && framing.first.row == 1);
+  assert_eq!(framing.guide, guide(0.5));
+  assert!(plan.picture(2750, View::Framing).unwrap().guide.is_none());
+}
+
+#[test]
+fn audio_cache_is_immutable_and_rejects_links() {
+  let work = tempfile::tempdir().unwrap();
+  let plan = plan(Path::new("muted.mp4"));
+  let cancel = AtomicBool::new(false);
+  let render = || cached_audio(&plan, 2100..2110, work.path(), &cancel);
+  let path = render().unwrap();
+  let data = fs::read(&path).unwrap();
+  assert_eq!(data.len(), 44 + 10 * 48 * 4);
+  assert!(data[44..].iter().all(|&x| x == 0));
+  assert_eq!(path, render().unwrap());
+  assert!(audio(&plan, 0..10, &path, &cancel).is_err());
+  let saved = work.path().join("saved.wav");
+  fs::rename(&path, &saved).unwrap();
+  symlink(&saved, &path).unwrap();
+  assert!(render().is_err());
+  cancel.store(true, Ordering::Relaxed);
+  let output = work.path().join("cancel.wav");
+  assert!(audio(&plan, 0..10, &output, &cancel).is_err());
+  assert!(!output.exists());
+}
+
+#[test]
+fn interval_skips_unrelated_missing_media_and_refuses_corrupt_audio() {
+  let work = tempfile::tempdir().unwrap();
+  let mut plan = plan(Path::new("missing.mp4"));
+  plan.shots[1].audio = true;
+  plan.music = Some(Music {
+    path: PathBuf::from("later.wav"),
+    start_ms: 2100,
+    level: 100,
+    solo: false,
+  });
+  let cancel = AtomicBool::new(false);
+  let read = || cached_audio(&plan, 0..80, work.path(), &cancel);
+  let path = read().unwrap();
+  fs::write(path, [0; 128]).unwrap();
+  assert!(read().is_err());
+}
+
+fn fixture(path: &Path) {
+  let status = Command::new("ffmpeg")
+    .args([
+      "-nostdin",
+      "-v",
+      "error",
+      "-f",
+      "lavfi",
+      "-i",
+      "testsrc2=size=192x108:rate=30:duration=6",
+    ])
+    .args([
+      "-f",
+      "lavfi",
+      "-i",
+      "sine=frequency=440:sample_rate=48000:duration=6",
+    ])
+    .args(["-c:v", "libx264", "-c:a", "aac"])
+    .arg(path)
+    .status()
+    .unwrap();
+  assert!(status.success());
+}
+
+#[test]
+#[ignore = "requires FFmpeg and ffprobe"]
+fn codecs_stream_frames_and_mix_signed_offsets() {
+  let work = tempfile::tempdir().unwrap();
+  let path = work.path().join("a 'source'.mp4");
+  fixture(&path);
+  let cancel = AtomicBool::new(false);
+  let mut plan = plan(&path);
+  let mut sources = decode::Sources::new(192, false);
+  let picture = plan.picture(0, View::Program).unwrap();
+  let pixels = sources.read(&plan, &picture, &cancel).unwrap().0;
+  assert_eq!(pixels.bgra.len(), 192 * 108 * 4);
+  let initial = pixels.bgra.clone();
+  let picture = plan.picture(200, View::Program).unwrap();
+  assert_ne!(
+    initial,
+    sources.read(&plan, &picture, &cancel).unwrap().0.bgra
+  );
+  let picture = plan.picture(2350, View::Program).unwrap();
+  assert!(sources.read(&plan, &picture, &cancel).unwrap().1.is_some());
+  plan.shots[0].audio = true;
+  let read = |plan: &Plan| {
+    let path = cached_audio(plan, 0..120, work.path(), &cancel).unwrap();
+    fs::read(path).unwrap()[44..].to_vec()
+  };
+  let camera = read(&plan);
+  assert!(camera.iter().any(|&x| x != 0));
+  plan.music = Some(Music {
+    path,
+    level: 100,
+    start_ms: 50,
+    solo: true,
+  });
+  let solo = read(&plan);
+  assert!(solo[..50 * 192].iter().all(|&x| x == 0));
+  assert!(solo[50 * 192..].iter().any(|&x| x != 0));
+  plan.music.as_mut().unwrap().start_ms = -100;
+  assert_eq!(read(&plan), camera);
+  plan.music = None;
+  plan.timeline = Timeline::new([(
+    plan.shots[0].source.clone(),
+    Speed {
+      rate: 2.,
+      keyframes: vec![crate::timing::SpeedKey {
+        source_ms: 100,
+        rate: 1.,
+        hold_ms: 50,
+      }],
+    },
+    Transition::default(),
+  )])
+  .unwrap();
+  plan.shots.truncate(1);
+  let fast = read(&plan);
+  assert!(fast[..50 * 192].iter().all(|&x| x == 0));
+  assert_eq!(&fast[50 * 192 + 4..50 * 192 + 8], &camera[8..12]);
+}
+
+#[test]
+#[ignore = "requires Metal, FFmpeg and ffprobe"]
+fn export_matches_frame_count_and_reuses_completed_chunks() {
+  let work = tempfile::tempdir().unwrap();
+  let source = work.path().join("source.mp4");
+  fixture(&source);
+  let mut plan = plan(&source);
+  plan.shots[0].audio = true;
+  let cancel = AtomicBool::new(false);
+  let output = work.path().join("frame.png");
+  png(&plan, 2350, 192, View::FramingIncoming, &output, &cancel).unwrap();
+  let rgb = image::open(output).unwrap().to_rgba8();
+  stream(
+    &plan,
+    2350..2351,
+    192,
+    View::FramingIncoming,
+    &cancel,
+    |time, frame| {
+      assert_eq!(time, 2350);
+      for (bgra, rgba) in frame.bgra.as_chunks::<4>().0.iter().zip(rgb.pixels()) {
+        assert_eq!([bgra[2], bgra[1], bgra[0], bgra[3]], rgba.0);
+      }
+      Ok(())
+    },
+  )
+  .unwrap();
+  let mut request = Video {
+    range: 0..4500,
+    width: 192,
+    view: View::Program,
+    output: work.path().join("out.mp4"),
+    cache_dir: work.path().join("cache 'folder'"),
+    hardware: false,
+  };
+  let mut progress = Vec::new();
+  video(&plan, &request, &cancel, |p| progress.push(p)).unwrap();
+  assert_eq!(progress.last(), Some(&1.));
+  assert!(progress.windows(2).all(|p| p[0] <= p[1]));
+  let report = Command::new("ffprobe")
+    .args([
+      "-v",
+      "quiet",
+      "-show_entries",
+      "stream=codec_name,nb_frames",
+      "-of",
+      "json",
+      "-i",
+    ])
+    .arg(&request.output)
+    .output()
+    .unwrap();
+  let report: serde_json::Value = serde_json::from_slice(&report.stdout).unwrap();
+  assert_eq!(report["streams"][0]["nb_frames"], "135");
+  assert_eq!(report["streams"][1]["codec_name"], "aac");
+  assert_eq!(fs::read_dir(&request.cache_dir).unwrap().count(), 3);
+  request.output = work.path().join("repeat.mp4");
+  let mut callbacks = 0;
+  video(&plan, &request, &cancel, |_| callbacks += 1).unwrap();
+  assert!(callbacks < 10);
+  request.output = work.path().join("partial.mp4");
+  request.range = 2200..2500;
+  request.hardware = true;
+  video(&plan, &request, &cancel, |_| {}).unwrap();
+  assert!(request.output.is_file());
+  request.output = work.path().join("cancel.mp4");
+  request.view = View::Framing;
+  assert!(
+    video(&plan, &request, &cancel, |p| if p > 0.2 {
+      cancel.store(true, Ordering::Relaxed)
+    })
+    .is_err()
+  );
+  assert!(!request.output.exists());
+}

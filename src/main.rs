@@ -1,13 +1,17 @@
 mod agent;
+mod compositor;
 mod decisions;
+mod effects;
 mod library;
 mod media;
 mod player;
 mod project;
+mod render;
 mod review;
 mod search;
 mod session;
 mod thumbnails;
+mod timing;
 
 use gpui::{
   App, AppContext, Bounds, QuitMode, TitlebarOptions, WindowBounds, WindowOptions, px, size,

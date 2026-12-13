@@ -89,6 +89,18 @@ fn elapsed(ranges: &[Range<u64>; 2], phase: Phase, source_ms: u64) -> u64 {
   }
 }
 
+// This inspection pass plays original source handles at 1x. Anchor the
+// physical splice to the output join rather than advancing a retimed clock
+// underneath native playback. Leave any pre-roll before tape zero silent.
+fn music_at(join: u64, left: &Range<u64>, elapsed: u64) -> Option<u64> {
+  let handle = left.end - left.start;
+  if elapsed < handle {
+    join.checked_sub(handle - elapsed)
+  } else {
+    Some(join.saturating_add(elapsed - handle))
+  }
+}
+
 impl Comparison {
   pub(in crate::review::tape) fn music_position(
     &self,
@@ -100,10 +112,9 @@ impl Comparison {
     if trial.phase == Phase::Preparing {
       return None;
     }
-    // The tape cursor stays parked at the incoming shot. Map the outgoing
-    // handle once, then follow the trial without jumping over trimmed audio.
-    let start = tape.outgoing_position(pair.row(Side::Outgoing), trial.ranges[0].start)?;
-    Some(start.saturating_add(trial.elapsed(source_ms)))
+    let left = &trial.ranges[0];
+    let join = tape.proposed_join(pair.incoming, left.end)?;
+    music_at(join, left, trial.elapsed(source_ms))
   }
 
   pub(in crate::review) fn playing(&self) -> bool {
@@ -154,7 +165,7 @@ impl Review {
         self
           .tape
           .map
-          .outgoing_position(pair.incoming - 1, trial.ranges[0].end)
+          .proposed_join(pair.incoming, trial.ranges[0].end)
       })
       .and_then(|join| self.music.handoff_delay(join));
     let result = match &self.snapshot.error {
@@ -200,6 +211,15 @@ impl Review {
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  #[test]
+  fn source_handles_keep_the_music_on_the_adjusted_output_join() {
+    let left = 5000..6000;
+    assert_eq!(music_at(250, &left, 500), None);
+    assert_eq!(music_at(250, &left, 750), Some(0));
+    assert_eq!(music_at(250, &left, 1000), Some(250));
+    assert_eq!(music_at(250, &left, 1500), Some(750));
+  }
 
   #[test]
   fn music_and_progress_stay_continuous_across_disjoint_source_intervals() {

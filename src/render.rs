@@ -1,0 +1,315 @@
+//! Local media workers. The viewer and the exporter sample the same timeline and
+//! pass the same scene to the compositor. FFmpeg only handles codecs and muxing.
+mod cache;
+mod decode;
+mod mix;
+mod process;
+
+use crate::compositor::{Compositor, Grade, Guide, Input, Layer, Scene};
+use crate::effects::Recipe;
+use crate::timing::{Point, Timeline, TransitionKind};
+use serde::{Deserialize, Serialize};
+use std::ops::Range;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+
+pub use cache::video;
+pub use mix::{audio, cached_audio};
+
+const FPS: u64 = 30;
+
+#[derive(Clone, Debug)]
+pub struct Plan {
+  pub shots: Vec<Shot>,
+  pub timeline: Timeline,
+  pub recipe: Recipe,
+  pub music: Option<Music>,
+  pub lut_dir: PathBuf,
+}
+
+#[derive(Clone, Debug)]
+pub struct Shot {
+  pub id: String,
+  pub path: PathBuf,
+  pub source: Range<u64>,
+  pub audio: bool,
+  /// Sorted in absolute source milliseconds. None interrupts interpolation.
+  pub guides: Vec<(u64, Option<Guide>)>,
+}
+
+#[derive(Clone, Debug)]
+pub struct Music {
+  pub path: PathBuf,
+  pub start_ms: i64,
+  pub level: u8,
+  pub solo: bool,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum View {
+  #[default]
+  Program,
+  Source,
+  Framing,
+  SourceIncoming,
+  FramingIncoming,
+}
+
+#[derive(Debug)]
+pub struct Frame {
+  pub width: u32,
+  pub height: u32,
+  pub bgra: Vec<u8>,
+}
+
+#[derive(Clone, Debug)]
+pub struct Video {
+  pub range: Range<u64>,
+  pub width: u32,
+  pub view: View,
+  pub output: PathBuf,
+  pub cache_dir: PathBuf,
+  pub hardware: bool,
+}
+
+fn check(cancel: &AtomicBool) -> Result<(), String> {
+  if cancel.load(Ordering::Relaxed) {
+    return Err("Render cancelled.".into());
+  }
+  Ok(())
+}
+
+fn validate(plan: &Plan, range: &Range<u64>) -> Result<(), String> {
+  if plan.shots.is_empty() || range.is_empty() || range.end > plan.timeline.duration_ms() {
+    return Err("Select a nonempty interval inside the sequence.".into());
+  }
+  Ok(())
+}
+
+pub(crate) fn dimensions(width: u32) -> Result<(u32, u32), String> {
+  if !(32..=4096).contains(&width) || !width.is_multiple_of(32) {
+    return Err("Use a width divisible by 32, from 32 through 4096.".into());
+  }
+  Ok((width, width * 9 / 16))
+}
+
+fn times(range: &Range<u64>) -> impl Iterator<Item = u64> + '_ {
+  let count = (u128::from(range.end - range.start) * u128::from(FPS)).div_ceil(1000);
+  (0..count).map(|index| range.start + (index * 1000 / u128::from(FPS)) as u64)
+}
+
+impl Shot {
+  pub(crate) fn guide(&self, ms: f64) -> Option<Guide> {
+    let next = self.guides.partition_point(|(t, _)| (*t as f64) <= ms);
+    let &(start, current) = self.guides.get(next.checked_sub(1)?)?;
+    let a = current?;
+    let Some(&(end, Some(b))) = self.guides.get(next) else {
+      return Some(a);
+    };
+    let fraction = (ms - start as f64) / (end - start) as f64;
+    let lerp = |a: f64, b: f64| a + (b - a) * fraction;
+    Some(Guide {
+      x: lerp(a.x, b.x),
+      top_y: lerp(a.top_y, b.top_y),
+      bottom_y: lerp(a.bottom_y, b.bottom_y),
+    })
+  }
+}
+
+// Keep the sampled values as plain data so the cache key covers exactly what
+// reaches the GPU, including guide selection and both sides of a transition.
+#[derive(Serialize)]
+struct Picture {
+  time_ms: u64,
+  first: Image,
+  second: Option<Image>,
+  transition: TransitionKind,
+  progress: f64,
+  global: Grade,
+  framing: bool,
+  guide: Option<Guide>,
+}
+
+#[derive(Serialize)]
+struct Image {
+  row: usize,
+  source_ms: f64,
+  layer: Layer,
+}
+
+impl Image {
+  fn input<'a>(&'a self, frame: &'a Frame) -> Input<'a> {
+    Input {
+      width: frame.width,
+      height: frame.height,
+      bgra: &frame.bgra,
+      layer: &self.layer,
+    }
+  }
+}
+
+impl Plan {
+  fn shot(&self, row: usize) -> Result<&Shot, String> {
+    self
+      .shots
+      .get(row)
+      .ok_or_else(|| "Shot list and timing disagree.".into())
+  }
+
+  fn picture(&self, time_ms: u64, view: View) -> Result<Picture, String> {
+    let sample = self.timeline.sample(time_ms as f64);
+    let program = view == View::Program;
+    let framing = matches!(view, View::Framing | View::FramingIncoming);
+    let image = |point: Point| -> Result<Image, String> {
+      let shot = self.shot(point.row)?;
+      let layer = if program || framing {
+        let local = time_ms.saturating_sub(self.timeline.start_ms(point.row));
+        self.recipe.layer(&shot.id, point.source_ms, local as f64)
+      } else {
+        Layer::default()
+      };
+      Ok(Image {
+        row: point.row,
+        source_ms: point.source_ms,
+        layer,
+      })
+    };
+    let point = match view {
+      View::SourceIncoming | View::FramingIncoming => sample.second.unwrap_or(sample.first),
+      _ => sample.first,
+    };
+    let first = image(point)?;
+    let guide = if framing {
+      self.shot(first.row)?.guide(first.source_ms)
+    } else {
+      None
+    };
+    Ok(Picture {
+      time_ms,
+      first,
+      second: if program {
+        sample.second.map(image).transpose()?
+      } else {
+        None
+      },
+      transition: if program {
+        sample.kind
+      } else {
+        TransitionKind::Cut
+      },
+      progress: if program { sample.progress } else { 0.0 },
+      global: if program {
+        self.recipe.grade(time_ms as f64)
+      } else {
+        Grade::default()
+      },
+      framing,
+      guide,
+    })
+  }
+}
+
+struct Renderer<'a> {
+  plan: &'a Plan,
+  compositor: Compositor,
+  sources: decode::Sources,
+  width: u32,
+  height: u32,
+}
+
+impl<'a> Renderer<'a> {
+  fn new(plan: &'a Plan, width: u32, hardware: bool) -> Result<Self, String> {
+    let (width, height) = dimensions(width)?;
+    Ok(Self {
+      plan,
+      compositor: Compositor::new(&plan.lut_dir)?,
+      sources: decode::Sources::new(width, hardware),
+      width,
+      height,
+    })
+  }
+
+  fn draw(&mut self, p: &Picture, cancel: &AtomicBool) -> Result<Frame, String> {
+    check(cancel)?;
+    let (a, b) = self.sources.read(self.plan, p, cancel)?;
+    let bgra = self.compositor.render(Scene {
+      width: self.width,
+      height: self.height,
+      time_ms: p.time_ms,
+      first: p.first.input(a),
+      second: p
+        .second
+        .as_ref()
+        .zip(b)
+        .map(|(image, frame)| image.input(frame)),
+      transition: p.transition,
+      progress: p.progress,
+      global: &p.global,
+      framing: p.framing,
+      guide: p.guide,
+    })?;
+    Ok(Frame {
+      width: self.width,
+      height: self.height,
+      bgra,
+    })
+  }
+}
+
+pub fn frame(plan: &Plan, time_ms: u64, width: u32, view: View) -> Result<Frame, String> {
+  validate(plan, &(time_ms..time_ms.saturating_add(1)))?;
+  let mut worker = Renderer::new(plan, width, cfg!(target_os = "macos"))?;
+  worker.draw(&plan.picture(time_ms, view)?, &AtomicBool::new(false))
+}
+
+pub fn png(
+  plan: &Plan,
+  time_ms: u64,
+  width: u32,
+  view: View,
+  output: &Path,
+  cancel: &AtomicBool,
+) -> Result<(), String> {
+  check(cancel)?;
+  let pending = process::Pending::new(output)?;
+  let mut frame = frame(plan, time_ms, width, view)?;
+  check(cancel)?;
+  for pixel in frame.bgra.as_chunks_mut::<4>().0 {
+    pixel.swap(0, 2);
+  }
+  image::save_buffer_with_format(
+    &pending.path,
+    &frame.bgra,
+    frame.width,
+    frame.height,
+    image::ColorType::Rgba8,
+    image::ImageFormat::Png,
+  )
+  .map_err(|_| "Cannot encode the render as a PNG.")?;
+  pending.publish(output, cancel)
+}
+
+/// Push frames with absolute timeline timestamps. The caller owns playback
+/// pacing. Backpressure stops the decoders without queueing an entire shot.
+pub fn stream(
+  plan: &Plan,
+  range: Range<u64>,
+  width: u32,
+  view: View,
+  cancel: &AtomicBool,
+  mut consume: impl FnMut(u64, Frame) -> Result<(), String>,
+) -> Result<(), String> {
+  validate(plan, &range)?;
+  check(cancel)?;
+  let mut worker = Renderer::new(plan, width, cfg!(target_os = "macos"))?;
+  for time_ms in times(&range) {
+    let frame = worker.draw(&plan.picture(time_ms, view)?, cancel)?;
+    check(cancel)?;
+    consume(time_ms, frame)?;
+  }
+  Ok(())
+}
+
+#[cfg(test)]
+mod tests;

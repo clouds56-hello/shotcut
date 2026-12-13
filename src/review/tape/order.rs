@@ -184,6 +184,7 @@ impl Review {
     }
     let mut shots: Vec<Shot> = self.tape_shots().collect();
     let history = &mut self.tape.order.history;
+    history.initialize(&self.tape.recipe);
     let focus = match action {
       Action::Move(from, to) => history
         .apply(&mut shots, from, to)
@@ -193,8 +194,45 @@ impl Review {
       Action::Redo => history.redo(&mut shots),
     };
     if let Some(focus) = focus {
+      if matches!(action, Action::Move(..) | Action::Remove(..)) {
+        let mut next = self.tape.recipe.clone();
+        next.retain(
+          &shots
+            .iter()
+            .map(|(key, _)| self.shot_id(*key).to_owned())
+            .collect::<Vec<_>>(),
+        );
+        self.tape.order.history.store_effects(next);
+      }
       self.install_shots(shots, focus, cx);
     }
+  }
+
+  pub(in crate::review) fn apply_recipe(
+    &mut self,
+    next: crate::effects::Recipe,
+    cx: &mut Context<Self>,
+  ) -> Result<(), String> {
+    if !self.can_trim() || self.comparison.active() {
+      return Err("Open an editable sequence and end cut comparison first.".into());
+    }
+    if self.tape.recipe == next {
+      return Ok(());
+    }
+    let shots: Vec<_> = self.tape_shots().collect();
+    next.timeline(
+      shots
+        .iter()
+        .map(|(key, range)| (self.shot_id(*key), range.clone())),
+    )?;
+    let history = &mut self.tape.order.history;
+    history.initialize(&self.tape.recipe);
+    if !history.patch(&shots) {
+      return Err("The shot list changed.".into());
+    }
+    history.store_effects(next);
+    self.install_shots(shots, Focus::Playhead, cx);
+    Ok(())
   }
 
   pub(in crate::review) fn apply_intervals(
@@ -206,6 +244,11 @@ impl Review {
     if before == after {
       return Ok(false);
     }
+    self
+      .tape
+      .recipe
+      .timeline(after.iter().map(|(key, r)| (self.shot_id(*key), r.clone())))?;
+    self.tape.order.history.initialize(&self.tape.recipe);
     if !self.tape.order.history.trim(&before, &after) {
       return Err("The edited shots no longer match the active timeline.".into());
     }
@@ -229,16 +272,32 @@ impl Review {
     } else {
       range.start
     };
+    // A source instant can occupy a long hold. Keep the precise output
+    // position when changing only the visual treatment of an edit.
+    let keep_clock = focus == Focus::Playhead
+      && pair.is_none()
+      && self.tape_shots().eq(shots.iter().cloned())
+      && self.tape.recipe.transitions == self.tape.order.history.effects().transitions
+      && shots.iter().all(|(key, _)| {
+        let id = self.shot_id(*key);
+        self.tape.recipe.speed(id) == self.tape.order.history.effects().speed(id)
+      });
+    let clock = keep_clock.then(|| self.tape_position());
     self.tape.order.confirm_exit = false;
     self.drafts.clear_copy();
     self.music.pause();
     let viewport = self.tape.viewport;
     self.visible = shots.iter().map(|(index, _)| *index).collect();
-    self.tape.set_map(TapeMap::from_shots(
-      &self.library.clips,
-      &self.tape.placements,
-      shots.into_iter(),
-    ));
+    self.tape.recipe = self.tape.order.history.effects().clone();
+    self.tape.set_map(
+      TapeMap::from_timed_shots(
+        &self.library.clips,
+        &self.tape.placements,
+        shots.into_iter(),
+        &self.tape.recipe,
+      )
+      .expect("validated history entry"),
+    );
     self.tape.viewport = viewport.resized(self.tape_duration());
     self.project_soundtrack_changed(cx);
     // Invalidate the old player's pending seeks and the old neighbor decoder.
@@ -246,6 +305,8 @@ impl Review {
     if let Some((incoming, side)) = pair {
       self.resume_join(incoming, cx);
       self.choose_pane(side, cx);
+    } else if let Some(t) = clock {
+      self.seek_tape(t, 0., cx)
     } else {
       self.seek_row(row, time, 0., cx);
     }
@@ -282,6 +343,7 @@ impl Review {
       cx.notify();
       return;
     }
+    self.pause_monitor(cx);
     self.tape.stop_autoplay();
     self.music.pause();
     if let Ok(player) = &mut self.player {

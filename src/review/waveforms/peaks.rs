@@ -1,4 +1,4 @@
-use crate::media::AudioBuffer;
+use crate::{media::AudioBuffer, timing::Timeline};
 use std::ops::Range;
 
 // At most 32 KiB per finished clip. A short clip keeps one bin per millisecond.
@@ -92,18 +92,35 @@ pub(in crate::review) struct Peaks {
 }
 
 impl Peaks {
-  pub(super) fn columns(
-    &self,
+  pub(super) fn columns<'a>(
+    &'a self,
     visible: Range<u64>,
     width: usize,
-  ) -> impl Iterator<Item = Level> + '_ {
+    timing: Option<&'a (Timeline, usize)>,
+  ) -> impl Iterator<Item = Level> + 'a {
     let bins_per_ms = self.levels.len() as f64 / (self.source.end - self.source.start) as f64;
     let offset = (visible.start as i128 - self.source.start as i128) as f64 * bins_per_ms;
     let scale = (visible.end - visible.start) as f64 * bins_per_ms / width.max(1) as f64;
-    let edge = move |i: usize| (offset + scale * i as f64).clamp(0., self.levels.len() as f64);
+    // A retimed column spans the source interval between two *output*
+    // edges. A freeze has no moving samples, so it contributes silence.
+    let edge = move |i: usize| {
+      let bin = if let Some((timeline, row)) = timing {
+        let t =
+          visible.start as f64 + (visible.end - visible.start) as f64 * i as f64 / width as f64;
+        let source_ms = timeline.source_at(*row, t).unwrap_or_default();
+        (source_ms - self.source.start as f64) * bins_per_ms
+      } else {
+        offset + scale * i as f64
+      };
+      bin.clamp(0., self.levels.len() as f64)
+    };
     (0..width).map(move |i| {
-      let start = edge(i).floor() as usize;
-      let end = edge(i + 1).ceil() as usize;
+      let (left, right) = (edge(i), edge(i + 1));
+      if left >= right {
+        return Level::default();
+      }
+      let start = left.floor() as usize;
+      let end = right.ceil() as usize;
       let slice = &self.levels[start..end];
       if let [only] = slice {
         return *only;
@@ -144,7 +161,7 @@ mod tests {
     let data = builder.finish();
     let peaks = |range, width| {
       data
-        .columns(range, width)
+        .columns(range, width, None)
         .map(|c| c.peak)
         .collect::<Vec<_>>()
     };
@@ -155,12 +172,34 @@ mod tests {
   }
 
   #[test]
+  fn retimed_columns_follow_output_time_and_mute_held_frames() {
+    use crate::timing::{Speed, SpeedKey, Transition};
+    let mut builder = Builder::new(1000..1006);
+    builder.push(buffer(1., &[1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6]));
+    let speed = Speed {
+      rate: 2.,
+      keyframes: vec![SpeedKey {
+        source_ms: 1002,
+        rate: 1.,
+        hold_ms: 2,
+      }],
+    };
+    let timing = Timeline::new([(1000..1006, speed, Transition::default())]).unwrap();
+    let data = builder.finish();
+    let peaks = data
+      .columns(0..5, 5, Some(&(timing, 0)))
+      .map(|level| level.peak)
+      .collect::<Vec<_>>();
+    assert_eq!(peaks, [2, 0, 0, 4, 6]);
+  }
+
+  #[test]
   fn opposite_channels_do_not_cancel_and_the_negative_limit_is_valid() {
     let mut builder = Builder::new(0..2);
     builder.push(buffer(0., &[20_000, -20_000, 0, i16::MIN]));
     let data = builder.finish();
-    assert_eq!(data.columns(0..2, 2).next().unwrap().rms, 20_000);
-    assert_eq!(data.columns(0..2, 1).next().unwrap().peak, 32_768);
+    assert_eq!(data.columns(0..2, 2, None).next().unwrap().rms, 20_000);
+    assert_eq!(data.columns(0..2, 1, None).next().unwrap().peak, 32_768);
   }
 
   #[test]
@@ -171,7 +210,7 @@ mod tests {
     assert_eq!(data.levels.len(), MAX_BINS as usize);
     assert_eq!(
       data
-        .columns(120_000..3_720_000, 4)
+        .columns(120_000..3_720_000, 4, None)
         .map(|c| c.peak)
         .collect::<Vec<_>>(),
       [0, 32_000, 0, 0]

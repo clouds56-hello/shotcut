@@ -26,8 +26,15 @@ impl SourceTape {
     &mut self,
     row: Option<usize>,
     snapshot: &Snapshot,
+    monitor_ms: Option<u64>,
   ) -> Option<PairPass> {
     let cut = self.cut?;
+    if let Some(t) = monitor_ms {
+      if t >= cut.end_ms && snapshot.ready && !snapshot.playing && !snapshot.seeking {
+        return self.pair_pass.take();
+      }
+      return None;
+    }
     if row != Some(cut.incoming)
       || !snapshot.ready
       || snapshot.seeking
@@ -63,21 +70,21 @@ mod tests {
       ..Snapshot::default()
     };
     tape.arm_pair(cut, PairPass::A { next: cut });
-    assert!(tape.completed_pass(Some(1), &snapshot).is_none());
+    assert!(tape.completed_pass(Some(1), &snapshot, None).is_none());
     snapshot.source_ms -= 1;
-    assert!(tape.completed_pass(Some(2), &snapshot).is_none());
+    assert!(tape.completed_pass(Some(2), &snapshot, None).is_none());
     snapshot.source_ms += 1;
     snapshot.audition = Some(Audition::Once);
-    assert!(tape.completed_pass(Some(2), &snapshot).is_none());
+    assert!(tape.completed_pass(Some(2), &snapshot, None).is_none());
     snapshot.audition = None;
     assert!(matches!(
-      tape.completed_pass(Some(2), &snapshot),
+      tape.completed_pass(Some(2), &snapshot, None),
       Some(PairPass::A { .. })
     ));
-    assert!(tape.completed_pass(Some(2), &snapshot).is_none());
+    assert!(tape.completed_pass(Some(2), &snapshot, None).is_none());
     tape.arm_pair(cut, PairPass::A { next: cut });
     tape.cancel();
-    assert!(tape.completed_pass(Some(2), &snapshot).is_none());
+    assert!(tape.completed_pass(Some(2), &snapshot, None).is_none());
   }
 }
 

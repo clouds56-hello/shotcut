@@ -266,7 +266,7 @@ impl Review {
         }
         let sequence = edit.resolve(&self.library.clips)?;
         self.park_review(sequence.indices, Some(version), cx);
-        self.set_edit_tape(&sequence.trims, sequence.placements);
+        self.set_edit_tape(&sequence.trims, sequence.placements, sequence.effects);
         self.tape.sequence_id = edit.sequence_id;
         self.tape.baseline_music = edit.music.clone();
         self.restore_music(edit.music, cx);

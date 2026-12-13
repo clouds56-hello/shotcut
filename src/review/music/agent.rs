@@ -257,6 +257,7 @@ impl Review {
       if !self.comparison.active() {
         self.tape.stop_autoplay();
       }
+      self.pause_monitor(cx);
       if let Ok(player) = &mut self.player {
         player.pause();
       }

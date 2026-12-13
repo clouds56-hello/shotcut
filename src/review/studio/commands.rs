@@ -1,0 +1,355 @@
+use super::*;
+use crate::{
+  effects::{self, Intent, Join, Recipe},
+  timing::{Speed, TransitionKind},
+};
+use serde::Deserialize;
+use serde_json::{Value, json};
+
+#[derive(Deserialize)]
+#[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
+enum Command {
+  Camera(Camera),
+  Shot(Shot),
+  Effects(Effects),
+  Speed(Retime),
+  Transition(Transition),
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
+enum Camera {
+  Recommend {
+    shot_id: Option<String>,
+    clip_id: Option<String>,
+    intent: Option<Intent>,
+  },
+  Apply {
+    shot_id: String,
+    intent: Option<Intent>,
+  },
+}
+#[derive(Deserialize)]
+#[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
+enum Shot {
+  Patch { shot_id: String, patch: Value },
+}
+#[derive(Deserialize)]
+#[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
+enum Effects {
+  List {},
+  Sample {
+    time_ms: Option<u64>,
+  },
+  View {
+    view: View,
+    details: Option<bool>,
+  },
+  LoopJoin {
+    incoming_shot: Option<usize>,
+    padding_ms: Option<u64>,
+  },
+  Patch {
+    patch: Value,
+  },
+  Replace {
+    recipe: Recipe,
+  },
+  Bypass {
+    shot_id: Option<String>,
+    field: String,
+    enabled: bool,
+  },
+}
+#[derive(Deserialize)]
+#[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
+enum Retime {
+  SetCurve { shot_id: String, speed: Speed },
+}
+#[derive(Deserialize)]
+#[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
+enum Transition {
+  Set {
+    from: String,
+    to: String,
+    kind: TransitionKind,
+    #[serde(default)]
+    duration_ms: u64,
+  },
+}
+
+// Merge objects recursively. Arrays are atomic. A null resets a field to
+// its schema default, so deleting one control never resets its siblings.
+fn merge(target: &mut Value, patch: Value) -> Result<(), String> {
+  let Value::Object(fields) = patch else {
+    return Err("Use an object for a patch.".into());
+  };
+  if !target.is_object() {
+    *target = json!({})
+  }
+  let target = target.as_object_mut().unwrap();
+  for (field, v) in fields {
+    if v.is_null() {
+      if target.remove(&field).is_none() {
+        return Err(format!("Cannot reset missing field {field}."));
+      }
+    } else if v.is_object() {
+      merge(target.entry(field).or_insert(Value::Null), v)?;
+    } else {
+      target.insert(field, v);
+    }
+  }
+  Ok(())
+}
+
+fn bypass(
+  recipe: &mut Recipe,
+  shot_id: Option<String>,
+  field: &str,
+  enabled: bool,
+) -> Result<(), String> {
+  if field == "look" && shot_id.is_none() {
+    recipe.look.bypass = enabled;
+    return Ok(());
+  }
+  let s = &mut recipe
+    .shots
+    .entry(shot_id.ok_or("Shot bypass needs a shot_id.")?)
+    .or_default()
+    .bypass;
+  match field {
+    "camera" => s.camera = enabled,
+    "color" => s.color = enabled,
+    "filters" => s.filters = enabled,
+    "speed" => s.speed = enabled,
+    _ => return Err("Choose camera, color, filters, speed or the global look.".into()),
+  }
+  Ok(())
+}
+
+impl Review {
+  fn requested_clip(&self, shot: Option<&str>, clip: Option<&str>) -> Result<&Clip, String> {
+    if shot.is_none()
+      && let Some(id) = clip
+    {
+      return self
+        .library
+        .clips
+        .iter()
+        .find(|c| c.segment_id == id)
+        .ok_or_else(|| "Unknown clip.".into());
+    }
+    if shot.is_none() {
+      return self.current().ok_or_else(|| "Select a clip.".into());
+    }
+    let row = self.agent_row(clip, shot)?;
+    Ok(self.clip_at(self.visible[row]))
+  }
+
+  pub(in crate::review) fn effects_state(&self) -> Value {
+    json!({"effects_id":control::fingerprint(&self.tape.recipe),"view":self.studio.view,"details":self.studio.details,
+      "applied":!self.tape.recipe.is_empty(),"monitor":self.studio.monitor.is_some(),
+      "error":self.studio.error,"loop":self.studio.repeat,
+      "advisory":self.preview.is_none() && self.current().is_some_and(|clip|clip.recommended_camera_path.is_some())})
+  }
+
+  fn sample_effects(&self, t: u64) -> Result<Value, String> {
+    if t >= self.tape_duration() {
+      return Err("Choose a time inside the timeline.".into());
+    }
+    let plan = self.render_plan(false)?;
+    let s = plan.timeline.sample(t as f64);
+    let layer = |p: crate::timing::Point| {
+      let id = &plan.shots[p.row].id;
+      let local = t - plan.timeline.start_ms(p.row);
+      let mut layer = plan.recipe.layer(id, p.source_ms, local as f64);
+      let clip = self.clip_at(self.visible[p.row]);
+      let aspect = clip
+        .recommended_camera_path
+        .as_ref()
+        .and_then(|v| {
+          let w = v["source_size"][0].as_u64()?;
+          let h = v["source_size"][1].as_u64()?;
+          (w > 0 && h > 0).then_some(w as f64 / h as f64)
+        })
+        .unwrap_or(16. / 9.);
+      layer.camera = layer.camera.constrained(aspect);
+      json!({"shot_id":id,"shot_ms":local,"source_ms":p.source_ms,"frozen":p.frozen,
+      "layer":layer,"source_aspect":aspect,"guide":plan.shots[p.row].guide(p.source_ms),"corners":layer.camera.corners(aspect)})
+    };
+    Ok(
+      json!({"time_ms":t,"first":layer(s.first),"second":s.second.map(layer),
+      "transition":s.kind,"progress":s.progress,"look":plan.recipe.grade(t as f64)}),
+    )
+  }
+
+  pub(in crate::review) fn agent_effects(
+    &mut self,
+    mut command: Value,
+    cx: &mut Context<Self>,
+  ) -> Result<Value, String> {
+    let fields = command.as_object_mut().ok_or("Expected a command.")?;
+    if let Some(expected) = fields.remove("if_effects")
+      && expected != control::fingerprint(&self.tape.recipe)
+    {
+      return Err("Effects have changed. Read the latest recipe first.".into());
+    }
+    let dry_run = fields
+      .remove("dry_run")
+      .map(|v| v.as_bool().ok_or("dry_run must be a boolean."))
+      .transpose()?
+      .unwrap_or(false);
+    let request: Command =
+      serde_json::from_value(command).map_err(|e| format!("Invalid effects request. {e}"))?;
+    let mut recipe = self.tape.recipe.clone();
+    match request {
+      Command::Effects(Effects::List {}) => {
+        return Ok(
+          json!({"recipe":recipe,"effects_id":control::fingerprint(&recipe),
+        "timeline_id":self.current_timeline_id()}),
+        );
+      }
+      Command::Effects(Effects::Sample { time_ms }) => {
+        return self.sample_effects(time_ms.unwrap_or_else(|| {
+          self
+            .tape_position()
+            .min(self.tape_duration().saturating_sub(1))
+        }));
+      }
+      Command::Effects(Effects::View { view, details }) => {
+        if dry_run || self.comparison.active() {
+          return Err("Use the single viewer to change framing.".into());
+        }
+        if let Some(v) = details {
+          self.studio.details = v
+        }
+        self.set_monitor_view(view, cx);
+        return Ok(self.effects_state());
+      }
+      Command::Effects(Effects::LoopJoin {
+        incoming_shot,
+        padding_ms,
+      }) => {
+        if dry_run {
+          return Err("Loop playback does not accept dry_run.".into());
+        }
+        self.start_join_loop(incoming_shot, padding_ms.unwrap_or(950), cx)?;
+        return Ok(self.effects_state());
+      }
+      Command::Camera(Camera::Recommend {
+        shot_id,
+        clip_id,
+        intent,
+      }) => {
+        let c = self.requested_clip(shot_id.as_deref(), clip_id.as_deref())?;
+        return Ok(
+          json!({"clip_id":c.segment_id,"camera":effects::recommend(c,intent)?,
+          "guides":effects::guides(c),"advisory":true}),
+        );
+      }
+      Command::Camera(Camera::Apply { shot_id, intent }) => {
+        let c = self.requested_clip(Some(&shot_id), None)?;
+        let s = recipe.shots.entry(shot_id).or_default();
+        s.camera = Some(effects::recommend(c, intent)?);
+        s.bypass.camera = false;
+      }
+      Command::Shot(Shot::Patch { shot_id, patch }) => {
+        let s = recipe.shots.entry(shot_id).or_default();
+        let mut value = json!(s);
+        merge(&mut value, patch)?;
+        *s = serde_json::from_value(value).map_err(|e| format!("Invalid shot patch. {e}"))?;
+      }
+      Command::Effects(Effects::Patch { patch }) => {
+        let mut value = json!(recipe);
+        merge(&mut value, patch)?;
+        recipe =
+          serde_json::from_value(value).map_err(|e| format!("Invalid effects patch. {e}"))?;
+      }
+      Command::Effects(Effects::Replace { recipe: next }) => recipe = next,
+      Command::Effects(Effects::Bypass {
+        shot_id,
+        field,
+        enabled,
+      }) => bypass(&mut recipe, shot_id, &field, enabled)?,
+      Command::Speed(Retime::SetCurve { shot_id, speed }) => {
+        recipe.shots.entry(shot_id).or_default().speed = speed
+      }
+      Command::Transition(Transition::Set {
+        from,
+        to,
+        kind,
+        duration_ms,
+      }) => {
+        let a = self.agent_row(None, Some(&from))?;
+        if self.agent_row(None, Some(&to))? != a + 1 {
+          return Err("Use adjacent shots in order.".into());
+        }
+        crate::timing::Transition { kind, duration_ms }.validate()?;
+        recipe.transitions.retain(|j| j.from != from);
+        if kind != TransitionKind::Cut {
+          recipe.transitions.push(Join {
+            from,
+            to,
+            kind,
+            duration_ms,
+          })
+        }
+      }
+    }
+    if self.preview.is_none() {
+      return Err("Open a sequence before editing effects.".into());
+    }
+    let timeline = recipe.timeline(self.tape_shots().map(|(i, r)| (self.shot_id(i), r)))?;
+    self.validate_luts(&recipe)?;
+    recipe.shots.retain(|_, s| *s != Default::default());
+    let changed = recipe != self.tape.recipe;
+    let effects_id = control::fingerprint(&recipe);
+    if !dry_run && changed {
+      self.apply_recipe(recipe, cx)?
+    }
+    Ok(
+      json!({"applied":!dry_run && changed,"changed":changed,"duration_ms":timeline.duration_ms(),
+      "effects_id":effects_id,"timeline_id":self.current_timeline_id()}),
+    )
+  }
+
+  fn validate_luts(&self, r: &Recipe) -> Result<(), String> {
+    let shots = r.shots.values().map(|s| (&s.filters, &s.grade_keys));
+    for (base, keys) in shots.chain(std::iter::once((&r.look.filters, &r.look.grade_keys))) {
+      for filters in std::iter::once(base).chain(keys.iter().map(|k| &k.grade.filters)) {
+        if let Some(name) = &filters.lut {
+          let root = self.clips_dir.join(".clip-review");
+          if !root.symlink_metadata().is_ok_and(|m| m.is_dir()) {
+            return Err("Missing local LUT storage.".into());
+          }
+          crate::compositor::lut_path(&root.join("luts"), name)?;
+        }
+      }
+    }
+    Ok(())
+  }
+
+  pub(in crate::review) fn toggle_bypass(&mut self, field: &str, cx: &mut Context<Self>) {
+    let Some(key) = self.selected else { return };
+    let id = self.shot_id(key);
+    let b = self
+      .tape
+      .recipe
+      .shots
+      .get(id)
+      .map(|s| s.bypass)
+      .unwrap_or_default();
+    let active = match field {
+      "camera" => b.camera,
+      "filters" => b.filters,
+      "speed" => b.speed,
+      "color" => b.color,
+      _ => self.tape.recipe.look.bypass,
+    };
+    let args = json!({"op":"effects","action":"bypass","shot_id":(field!="look").then_some(id),"field":field,"enabled":!active});
+    if let Err(e) = self.agent_effects(args, cx) {
+      self.studio.error = Some(e);
+      cx.notify()
+    }
+  }
+}

@@ -9,6 +9,7 @@ mod preview;
 mod projects;
 mod reference;
 mod skim;
+mod studio;
 mod tape;
 mod timeline;
 mod transport;
@@ -153,6 +154,7 @@ pub struct Review {
   scrub: Option<Scrub>,
   muted: bool,
   control: control::Connection,
+  studio: studio::Studio,
   agent_tracks: Vec<PathBuf>,
   _poll_player: Task<()>,
   _search_subscription: Subscription,
@@ -189,6 +191,7 @@ impl Review {
           .await;
         let Ok(active) = view.update(cx, |view, cx| {
           view.poll_flags(cx);
+          view.poll_render(cx);
           view.poll_edit(cx);
           view.poll_notes(cx);
           view.pan_during_move(cx);
@@ -260,6 +263,7 @@ impl Review {
       scrub: None,
       muted: false,
       control: Default::default(),
+      studio: Default::default(),
       agent_tracks: Vec::new(),
       _poll_player: poll_player,
       _search_subscription: subscription,
@@ -440,7 +444,8 @@ impl Review {
         .then_some(index)
       })
       .collect();
-    if near.is_none() || visible != self.visible {
+    let changed = visible != self.visible;
+    if near.is_none() || changed {
       self.visible = visible;
       self.tape.rebuild(&self.library.clips, &self.visible);
     }
@@ -459,6 +464,11 @@ impl Review {
     if reload_media || self.selected != previous {
       self.point_index = None;
       self.load_media(cx);
+    } else if changed
+      && self.monitor_position().is_some()
+      && let Some(row) = self.current_row()
+    {
+      self.seek_row(row, self.snapshot.source_ms, self.snapshot.rate, cx);
     }
     if let Some(position) = self.current_row() {
       self
@@ -537,6 +547,24 @@ impl Review {
     };
     if let Some(&index) = self.visible.get(target) {
       if self.preview.is_some() {
+        if self.monitor_position().is_some() {
+          let range = self.tape.timing().dominant_range(target);
+          let rate = self.transport_rate();
+          let mut t = if rate < 0. {
+            range.end - 1
+          } else {
+            range.start
+          };
+          if matches!(
+            self.monitor_view(),
+            crate::render::View::Framing | crate::render::View::Source
+          ) && target > 0
+          {
+            t = t.max(self.tape.timing().end_ms(target - 1))
+          }
+          self.seek_tape(t, rate, cx);
+          return;
+        }
         let clip = self.playback_clip(index);
         let rate = self.transport_rate();
         let at = if rate < 0. {
@@ -563,6 +591,12 @@ impl Review {
     }
     self.status = None;
     let source_ms = self.current().map(|clip| self.selected_time(clip));
+    if let (Some(_), Some(row), Some(ms)) = (self.monitor_position(), self.current_row(), source_ms)
+    {
+      self.seek_row(row, ms, 0., cx);
+      self.point_index = index;
+      return;
+    }
     if let (Ok(player), Some(source_ms)) = (&mut self.player, source_ms)
       && matches!(self.media, MediaState::Loaded { .. })
     {
@@ -581,6 +615,7 @@ impl Review {
   }
 
   fn load_media(&mut self, cx: &mut Context<Self>) {
+    self.reset_monitor(cx);
     self.music.pause();
     self.comparison.clear(cx);
     self.clear_skim(cx);
@@ -643,6 +678,20 @@ impl Review {
   }
 
   fn refresh_player(&mut self, cx: &mut Context<Self>) {
+    if self.poll_monitor(cx) {
+      return;
+    }
+    if self.use_monitor()
+      && !self.comparison.active()
+      && matches!(self.media, MediaState::Loaded { .. })
+      && self.selected.is_some()
+      && let Ok(player) = &mut self.player
+    {
+      self.snapshot = player.snapshot();
+      let t = self.tape_position();
+      self.open_monitor(t, self.snapshot.rate, cx);
+      return;
+    }
     if matches!(self.media, MediaState::Loaded { .. })
       && let Ok(player) = &mut self.player
     {
@@ -670,6 +719,10 @@ impl Review {
     }
     if self.comparison.active() {
       self.play_cut(tape::CutCommand::Current, window, cx);
+      return;
+    }
+    if self.monitor_transport(transport::Transport::Toggle, cx) {
+      self.focus_player(window, cx);
       return;
     }
     if self.stop_handoff(cx) || !self.snapshot.ready || self.scrub.is_some() || self.tape.dragging()
@@ -727,7 +780,6 @@ impl Review {
       return;
     };
     self.tape.cancel();
-    let Ok(player) = &mut self.player else { return };
     self.focus.focus(window, cx);
     self.scrub = Some(Scrub {
       source_ms,
@@ -739,6 +791,11 @@ impl Review {
     });
     self.point_index = None;
     self.status = None;
+    if let (Some(_), Some(row)) = (self.monitor_position(), self.current_row()) {
+      self.seek_row(row, source_ms, 0., cx);
+      return;
+    }
+    let Ok(player) = &mut self.player else { return };
     player.pause();
     player.seek(source_ms);
     self.refresh_player(cx);
@@ -752,11 +809,17 @@ impl Review {
     let Some(source_ms) = self.scrub_time(bounds, x) else {
       return;
     };
-    if let (Some(scrub), Ok(player)) = (&mut self.scrub, &mut self.player)
+    if let Some(scrub) = &mut self.scrub
       && scrub.source_ms != source_ms
     {
       scrub.source_ms = source_ms;
-      player.seek(source_ms);
+      if self.monitor_position().is_some()
+        && let Some(row) = self.current_row()
+      {
+        self.seek_row(row, source_ms, 0., cx)
+      } else if let Ok(player) = &mut self.player {
+        player.seek(source_ms)
+      }
       cx.notify();
     }
   }
@@ -766,6 +829,12 @@ impl Review {
     let Some(scrub) = self.scrub.take() else {
       return;
     };
+    if let Some(t) = self.monitor_position() {
+      if scrub.resume_rate != 0. {
+        self.open_monitor(t, scrub.resume_rate, cx)
+      }
+      return;
+    }
     if ((scrub.resume_rate > 0. && scrub.source_ms < self.snapshot.end_ms)
       || (scrub.resume_rate < 0. && scrub.source_ms > self.snapshot.start_ms))
       && let Ok(player) = &mut self.player

@@ -225,6 +225,18 @@ impl Review {
         "j" if !event.is_held => self.transport(Transport::Reverse, window, cx),
         "k" => self.transport(Transport::Stop, window, cx),
         "l" if !event.is_held => self.transport(Transport::Forward, window, cx),
+        "g" if !event.is_held && !self.comparison.active() => {
+          let view = if matches!(
+            self.monitor_view(),
+            crate::render::View::Framing | crate::render::View::FramingIncoming
+          ) {
+            crate::render::View::Program
+          } else {
+            crate::render::View::Framing
+          };
+          self.set_monitor_view(view, cx)
+        }
+        "b" if !event.is_held && !self.comparison.active() => self.hold_original(true, cx),
         "f" if !event.is_held => self.toggle_cinema(window, cx),
         "t" if !event.is_held => self.toggle_tape(window, cx),
         "s" if !event.is_held => self.toggle_skim(window, cx),
@@ -258,6 +270,9 @@ impl Review {
       Transport::NextClip => return self.move_selection(1, cx),
       Transport::Toggle => return self.toggle_playback(window, cx),
       _ => {}
+    }
+    if self.monitor_transport(command, cx) {
+      return;
     }
     if matches!(command, Transport::Stop) && self.stop_handoff(cx) {
       return;
@@ -324,7 +339,11 @@ impl Review {
       )
     } else {
       (
-        "Source",
+        if self.preview.is_some() {
+          "Sequence"
+        } else {
+          "Source"
+        },
         clip.source_file.clone(),
         self.source_position(clip),
       )
@@ -336,7 +355,9 @@ impl Review {
       .w_full()
       .bg(rgb(0x050607))
       .map(|stage| {
-        if let Ok(player) = &self.player
+        if let Some(surface) = self.monitor_surface(cx) {
+          stage.child(surface)
+        } else if let Ok(player) = &self.player
           && ready
         {
           stage.child(player.view()).child(
@@ -450,6 +471,7 @@ impl Review {
               .text_size(px(14.)),
           )
       }))
+      .child(self.studio_bar(cx))
       .child(video)
       .child(if let Some(frame) = skim {
         frame.caption(self.clip_at(frame.index), &self.visible)

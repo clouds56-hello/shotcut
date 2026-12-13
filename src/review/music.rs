@@ -307,6 +307,7 @@ impl Review {
     if !self.comparison.active() {
       self.tape.stop_autoplay();
     }
+    self.pause_monitor(cx);
     if let Ok(player) = &mut self.player {
       player.pause();
     }
@@ -344,6 +345,10 @@ impl Review {
   }
 
   pub(super) fn sync_music(&mut self, cx: &mut Context<Self>) {
+    if self.sync_monitor_audio() {
+      self.music.pause();
+      return;
+    }
     let enabled = self.tape.enabled;
     let target = if enabled
       && self.music.track.is_some()

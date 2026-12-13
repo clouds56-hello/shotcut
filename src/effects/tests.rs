@@ -1,0 +1,110 @@
+use super::*;
+use crate::library::Clip;
+use serde_json::json;
+
+#[test]
+fn source_and_output_clocks_drive_different_parts_of_a_held_frame() {
+  let mut recipe: Recipe = serde_json::from_value(json!({
+    "shots":{"a":{
+      "camera":{"timebase":"source_ms","keyframes":[
+        {"time_ms":1000,"center_x":0.4,"center_y":0.5,"zoom":2},
+        {"time_ms":2000,"center_x":0.6,"center_y":0.5,"zoom":2}]},
+      "speed":{"keyframes":[{"source_ms":1500,"hold_ms":500}]},
+      "grade_keys":[{"time_ms":500,"grade":{"color":{"exposure":0}}},
+        {"time_ms":1000,"grade":{"color":{"exposure":2},"filters":{"vignette":1}}}]
+    }},"look":{"grade_keys":[
+      {"time_ms":100,"grade":{"color":{"saturation":0.1}}},
+      {"time_ms":300,"grade":{"color":{"saturation":0.3}}}]}
+  }))
+  .unwrap();
+  let timeline = recipe.timeline([("a", 1000..2000)]).unwrap();
+  assert_eq!(timeline.duration_ms(), 1500);
+  let source = timeline.sample(750.).first;
+  assert!(source.frozen);
+  let layer = recipe.layer("a", source.source_ms, 750.);
+  assert_eq!(layer.camera.center_x, 0.5);
+  assert_eq!(layer.grade.color.exposure, 1.);
+  assert_eq!(layer.grade.filters.vignette, 0.5);
+  assert_eq!(recipe.grade(200.).color.saturation, 0.2);
+  recipe.shots.get_mut("a").unwrap().bypass = Bypass {
+    color: true,
+    camera: true,
+    speed: true,
+    filters: false,
+  };
+  let layer = recipe.layer("a", source.source_ms, 750.);
+  assert_eq!(layer.camera, Default::default());
+  assert_eq!(layer.grade.color, Default::default());
+  assert_eq!(layer.grade.filters.vignette, 0.5);
+  assert_eq!(
+    recipe.timeline([("a", 1000..2000)]).unwrap().duration_ms(),
+    1000
+  );
+}
+
+#[test]
+fn follow_uses_only_visible_guides_and_preserves_the_advisory_path() {
+  let clip:Clip=serde_json::from_value(json!({
+    "schema_version":1,"source_collection":"test","segment_id":"turn","source_file":"turn.mp4",
+    "start_ms":1000,"end_ms":4000,"description":"turn","image_quality":{"score":4,"reason":"clear"},
+    "recommended_camera_path":{"schema_version":1,"timebase":"source_ms",
+      "framing_guides":[{"time_ms":1000,"visible":false},{"time_ms":2000,"x":0.65,"top_y":0.4,"bottom_y":0.6}],
+      "keyframes":[{"time_ms":1000,"center_x":0.5,"center_y":0.5,"zoom":1.1,"zoom_range":[1,2]}]}
+  })).unwrap();
+  let raw = recommend(&clip, None).unwrap();
+  let intent = serde_json::from_value(
+    json!({"target_x":0.4,"target_y":0.5,"anchor":0.5,"zoom":2,"dead_zone":0}),
+  )
+  .unwrap();
+  let follow = recommend(&clip, Some(intent)).unwrap();
+  assert_eq!(guides(&clip)[0], (1000, None));
+  assert_eq!(follow.at(1000., 0.), raw.at(1000., 0.));
+  let pose = follow.at(2000., 0.);
+  assert!((0.5 + (0.65 - pose.center_x) * pose.zoom - 0.4).abs() < 1e-6);
+  assert_eq!(recommend(&clip, None).unwrap(), raw);
+}
+
+#[test]
+fn camera_rejects_edge_crossings_and_constrains_intermediate_rotation() {
+  let path: CameraPath = serde_json::from_value(
+    json!({"timebase":"shot_ms","interpolation":"monotone","keyframes":[
+      {"time_ms":0,"center_x":0.5,"center_y":0.5,"zoom":1},
+      {"time_ms":1000,"center_x":0.5,"center_y":0.5,"zoom":1,"roll_deg":180}
+    ]}),
+  )
+  .unwrap();
+  path.validate().unwrap();
+  for t in 0..1001 {
+    path.at(10000., t as f64).validate().unwrap()
+  }
+  assert!(path.at(0., 500.).zoom > 1.7);
+  let bad: Recipe = serde_json::from_value(json!({"shots":{"a":{"camera":{"keyframes":[
+    {"time_ms":0,"center_x":0.1,"center_y":0.5,"zoom":2}
+  ]}}}}))
+  .unwrap();
+  assert!(bad.timeline([("a", 0..1000)]).is_err());
+}
+
+#[test]
+fn reordering_prunes_only_detached_transitions() {
+  let mut recipe: Recipe = serde_json::from_value(json!({"shots":{"b":{"filters":{"grain":0.2}}},
+    "transitions":[{"from":"a","to":"b","kind":"whip","duration_ms":150},
+    {"from":"b","to":"c","kind":"blur","duration_ms":100}]}))
+  .unwrap();
+  assert!(
+    recipe
+      .timeline([("a", 0..500), ("b", 100..350), ("c", 400..900)])
+      .is_err()
+  );
+  recipe.retain(&["b".into(), "c".into(), "a".into()]);
+  assert_eq!(recipe.transitions.len(), 1);
+  assert_eq!(
+    recipe
+      .timeline([("b", 0..500), ("c", 0..500), ("a", 0..500)])
+      .unwrap()
+      .duration_ms(),
+    1400
+  );
+  recipe.retain(&["c".into(), "a".into()]);
+  assert!(recipe.is_empty());
+}

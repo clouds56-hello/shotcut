@@ -21,6 +21,7 @@ impl Review {
     }
     if self.tape.pair_pass().is_some() {
       self.tape.stop_autoplay();
+      self.pause_monitor(cx);
       if let Ok(player) = &mut self.player {
         player.pause();
       }
@@ -46,7 +47,11 @@ impl Review {
       cx.notify();
       return;
     }
-    let Some(pass) = self.tape.completed_pass(self.current_row(), &self.snapshot) else {
+    let Some(pass) =
+      self
+        .tape
+        .completed_pass(self.current_row(), &self.snapshot, self.monitor_position())
+    else {
       return;
     };
     if let PairPass::A { next } = pass {

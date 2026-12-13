@@ -28,7 +28,10 @@ enum Action {
 
 impl Sequence {
   fn resolve(&self, clips: &[Clip]) -> Result<drafts::Sequence, String> {
-    drafts::Sequence::assemble(clips, self.shots.iter().map(Into::into).collect())
+    let mut resolved =
+      drafts::Sequence::assemble(clips, self.shots.iter().map(Into::into).collect())?;
+    resolved.effects = self.effects.clone();
+    Ok(resolved)
   }
 
   // A final mix is locked to the original cut. A new order or trim needs
@@ -131,7 +134,7 @@ impl Review {
       } else {
         (
           sequence.resolve(&self.library.clips)?,
-          sequence.soundtrack(true),
+          sequence.soundtrack(!sequence.effects.changes_time()),
           None,
         )
       };
@@ -168,7 +171,7 @@ impl Review {
     }
     self.drafts.error = None;
     self.park_sequence_music();
-    self.set_edit_tape(&resolved.trims, resolved.placements);
+    self.set_edit_tape(&resolved.trims, resolved.placements, resolved.effects);
     self.tape.sequence_id = Some(id.to_owned());
     self.tape.baseline_music = music.clone();
     self.restore_music(music, cx);
@@ -210,21 +213,22 @@ impl Review {
       return current;
     };
     let Some(mix) = &seq.mix else { return current };
-    let base = shots
-      .map(|(key, range)| {
-        (
-          self.shot_id(key),
-          self.clip_at(key).segment_id.as_str(),
-          range,
-        )
-      })
-      .eq(seq.shots.iter().map(|shot| {
-        (
-          shot.shot_id.as_str(),
-          shot.clip_id.as_str(),
-          shot.start_ms..shot.end_ms,
-        )
-      }));
+    let base = !self.tape.recipe.changes_time()
+      && shots
+        .map(|(key, range)| {
+          (
+            self.shot_id(key),
+            self.clip_at(key).segment_id.as_str(),
+            range,
+          )
+        })
+        .eq(seq.shots.iter().map(|shot| {
+          (
+            shot.shot_id.as_str(),
+            shot.clip_id.as_str(),
+            shot.start_ms..shot.end_ms,
+          )
+        }));
     let locked = |settings: &music::MusicSettings| settings.path == *mix;
     if !base && current.as_ref().is_some_and(locked) {
       return seq.soundtrack(false);
@@ -317,7 +321,14 @@ impl Review {
           latest.map(|(_, edit)| edit.summary()).unwrap_or_else(|| {
             (
               s.shots.len(),
-              s.shots.iter().map(|s| s.end_ms - s.start_ms).sum::<u64>(),
+              s.effects
+                .timeline(
+                  s.shots
+                    .iter()
+                    .map(|s| (s.shot_id.as_str(), s.start_ms..s.end_ms)),
+                )
+                .map(|t| t.duration_ms())
+                .unwrap_or_default(),
             )
           });
         json!({"sequence_id":s.sequence_id,"name":s.name,"shot_count":shot_count,

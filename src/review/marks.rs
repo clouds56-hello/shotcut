@@ -82,6 +82,16 @@ impl Review {
       return;
     }
     self.tape.cancel();
+    if self.monitor_position().is_some() {
+      let s = &self.snapshot;
+      let ms = s.source_ms.min(s.end_ms - 1);
+      let end = studio::frame_edge(ms, false).min(s.end_ms);
+      let start = studio::frame_edge(ms.saturating_add(1), true).max(s.start_ms);
+      self.marks.set(edge, start..end);
+      self.pause_monitor(cx);
+      self.focus_player(window, cx);
+      return;
+    }
     let Ok(player) = &mut self.player else { return };
     player.cancel_preview();
     if let Some(frame) = player.frame_bounds() {
@@ -96,6 +106,9 @@ impl Review {
 
   pub(super) fn clear_marks(&mut self, cx: &mut Context<Self>) {
     self.tape.cancel();
+    if self.snapshot.audition.is_some() {
+      self.pause_monitor(cx)
+    }
     self.marks = Marks::default();
     self.status = None;
     if let Ok(player) = &mut self.player {
@@ -111,6 +124,15 @@ impl Review {
     window: &mut Window,
     cx: &mut Context<Self>,
   ) {
+    if self.monitor_position().is_some()
+      && self.snapshot.ready
+      && self.scrub.is_none()
+      && let Some(range) = self.selection()
+    {
+      self.monitor_range(range, mode, cx);
+      self.focus_player(window, cx);
+      return;
+    }
     if self.snapshot.ready
       && self.scrub.is_none()
       && let Some(range) = self.selection()
