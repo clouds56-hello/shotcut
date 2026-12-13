@@ -1,6 +1,6 @@
 # Clip Review
 
-Clip Review lets an editing agent assemble a rough cut while a reviewer watches the same timeline in a native macOS window. The viewer uses [Zed GPUI](https://github.com/zed-industries/gpui) and the system media player.
+Clip Review lets an editing agent assemble a rough cut while a reviewer watches the same timeline in a native macOS window. The viewer uses [Zed GPUI](https://github.com/zed-industries/gpui) with AVFoundation and a Metal compositor.
 
 ## Control the viewer from code
 
@@ -10,7 +10,7 @@ An agent can [preview a batch of trims](docs/agent.md#trim-an-active-sequence) w
 
 ## Open a project
 
-A project uses one window and one player. **Library** browses the original clips. Each named sequence has its own ordered shots, playhead and saved versions. **Match source** goes from the current shot to its frame in the library. **Show export** reveals the existing render in Finder. The viewer reads the original media for timeline playback, so grading and stabilization applied during export are visible only in the render.
+A project uses one window and one player. **Library** browses the original clips. Each named sequence has its own ordered shots, playhead and saved versions. **Match source** goes from the current shot to its frame in the library. **Show export** reveals the existing render in Finder. The live timeline reads source files and applies the saved shot effects. To reproduce a previously rendered crop or grade, import the corresponding edit decisions.
 
 Run `cargo run -- --project ./local/project.json` on macOS. The manifest owns the source and clip directories. Relative paths resolve from the manifest directory. For example, place this manifest in `local/project.json` with one shot list in `local/sequences/short.json`.
 
@@ -46,13 +46,13 @@ A shot's `clip_id` refers to the `segment_id` in an existing clip JSON. Give eve
 }
 ```
 
-Omit `default_sequence_id` to start in the library. The optional `mix` is the finished soundtrack for the original shot list. When a trim or reorder breaks that alignment, the viewer returns to camera audio and optional `music`. The optional `export` stays outside the library. **Save version** records an edit without overwriting the shot list or export. Selecting a sequence opens its latest saved version. The [project API](docs/agent.md#work-in-one-project) also lets an agent open the original, replace a sequence, reload definitions and focus the existing window.
+Omit `default_sequence_id` to start in the library. The optional `mix` is the finished soundtrack for the original shot list. When a trim, reordered shot, speed curve or overlap breaks that alignment, the viewer returns to camera audio and optional `music`. The optional `export` stays outside the library. **Save version** records an edit without overwriting the shot list or export. Selecting a sequence opens its latest saved version. The [project API](docs/agent.md#work-in-one-project) also lets an agent open the original, replace a sequence, reload definitions and focus the existing window.
 
 Keep local projects, including clip JSON, manifests, shot lists and media, under the ignored `local/` directory.
 
 ## Run locally
 
-Install Rust and Xcode with the Metal toolchain. Start the app with Cargo.
+Install Rust and Xcode with the Metal toolchain. Make `ffmpeg` and `ffprobe` available on the viewer process’s `PATH` for framing, processed playback and rendering. Start the app with Cargo.
 
 ```sh
 cargo run -- --clips-dir ./clips --source-dir ./media
@@ -65,6 +65,12 @@ Pass `--music ./music.wav` to open Source Tape with a local reference track. You
 Pass `--resume` to remember the last clip, source position, window bounds, and the **Source Tape**, **Filmstrip** and waveform settings between launches. Clip Review saves these in `.clip-review/session.json` in the clip folder specified at launch. Playback always starts paused. Search, filters, temporary marks, and zoom reset on launch.
 
 Changing clip folders resets the search and filters. The window remembers each folder's layout and playhead until it closes. To save another folder's session across launches, start with that folder as `--clips-dir` and pass `--resume`.
+
+## Check the framing
+
+Press **G** or choose **Framing** above the video. The teal rectangle moves with the camera and the darkened area falls outside the shot. Amber marks the approximate subject position when a source guide is available. In the library this shows the clip’s suggestion. In a sequence it shows the actual shot camera. Scrub, play or step through a turn, then switch to **Program** to judge the result. Hold **B** to see the source. Use **A** and **B** in the toolbar to inspect either input during an overlap.
+
+An agent can [inspect and apply a camera path](docs/effects.md), [set a speed ramp or transition](docs/timing.md), adjust the [image treatment](docs/compositor.md) and [render frames or video](docs/render-engine.md). These commands operate on the same window and participate in versioning and review.
 
 ## Review footage
 
@@ -246,7 +252,9 @@ Music plays at normal forward speed and pauses during scrubbing, seeking and shu
 
 ### Playback details
 
-The player uses macOS AVFoundation and AVKit to read the original video. It supports formats macOS can decode and applies the clip's optional rotation and crop during playback.
+Plain playback uses macOS AVFoundation and AVKit to read the original video. It supports formats macOS can decode and applies the clip's optional rotation and crop during playback.
+
+The effects monitor samples a 30 fps output clock. Its paused, playing and reverse previews use different decode resolutions. A local worker prepares short audio blocks in advance. Shuttle speeds other than 1× are silent. The [rendering guide](docs/render-engine.md) covers source timing, audio and export settings.
 
 Thumbnails are generated locally on demand and cached in memory. Single-clip playback stops at the clip boundaries. Source Tape prepares the next clip in the current direction while playing. If the decoder lacks native support for a shuttle speed, the viewer samples frames at that speed. Frame stepping uses the track's sample timestamps when available and otherwise estimates the interval from the frame rate.
 

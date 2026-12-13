@@ -1,0 +1,65 @@
+# Render a sequence
+
+Open a sequence and send one JSON request per line to the [local agent API](agent.md). A render takes a snapshot of the edit, its timing and the active mix. You can keep reviewing and editing during the render. Pass the timeline ID from `timeline` as `if_timeline` to reject a stale render request.
+
+## Inspect framing
+
+Render a PNG at the playhead, or choose a specific timeline millisecond. These two examples let a reviewer compare the framing guide to the processed picture. Wait for the first job to complete before starting the second.
+
+```jsonl
+{"op":"render","action":"frame","view":"framing","time_ms":1250,"output":"framing.png"}
+{"op":"render","action":"frame","view":"program","time_ms":1250,"output":"picture.png"}
+```
+
+| View | Contents |
+| --- | --- |
+| `program` | The camera move, shot look, transition and global look. This is the default. |
+| `source` | Full source picture, following the speed curve. |
+| `framing` | Full source with the animated camera boundary and available subject guide. |
+| `source_incoming` | Incoming source during a transition. |
+| `framing_incoming` | Incoming framing during a transition. |
+
+During a transition, `source` and `framing` show the outgoing shot. Both incoming modes show the current shot when there is no overlap. A subject guide comes from the clip metadata. A gap marked invisible interrupts interpolation between measurements. Selecting a view for a render leaves the live monitor unchanged.
+
+## Render a range or the full sequence
+
+```jsonl
+{"op":"render","action":"range","start_ms":800,"end_ms":2300,"width":960,"view":"framing","output":"move.mp4"}
+{"op":"render","action":"export","width":1920,"hardware":true,"output":"cut.mp4"}
+```
+
+Times are integer milliseconds measured from the start of the edited timeline. The start is inclusive and the end exclusive. A frame defaults to the playhead. Range requires both endpoints. Export uses the full sequence. All actions support the five views. Leave the view at `program` for a clean delivery without guides.
+
+Output is 16:9. Width defaults to 960 for frames and ranges, 1920 for exports. Use a multiple of 32 between 32 and 4096. Video uses 30 fps, SDR H.264 and stereo AAC in MP4. The final video frame can extend less than one frame beyond the selected interval. On macOS, video requests try VideoToolbox by default and can fall back to software codecs. Set `hardware` to false to request software codecs. The compositor still requires Metal.
+
+The viewer needs local `ffmpeg` and `ffprobe` executables on its search path, including the libx264 and AAC encoders for software export. Supply a plain filename ending in `.png` for frames or `.mp4` for videos. Omit `output` for an automatic name. Files land in `.clip-review/renders/` under the clip folder. Existing names and symbolic links are refused. The worker publishes a complete output only after encoding succeeds.
+
+## Follow a job
+
+```jsonl
+{"op":"render","action":"status"}
+{"op":"render","action":"cancel","id":1}
+```
+
+A start request returns immediately. The response data and `state.render` contain the same fields. The `render` topic on `watch` tracks changes. The regular viewer `wait` command does not wait for delivery.
+
+| Field | Meaning |
+| --- | --- |
+| `id` | Numeric job ID in this viewer session. Optional on status and cancel to guard against acting on a newer job. |
+| `timeline_id` | Timeline snapshot at submission. |
+| `status` | `idle`, `running`, `cancelling`, `cancelled`, `completed` or `failed`. |
+| `progress` | Fraction from 0 to 1. Frames report completion in a single step. |
+| `output` | Requested or generated filename. Read it when the status is `completed`. |
+| `error` | Failure description, otherwise null. |
+
+One job runs at a time. Its final state remains available until another job starts. Cancellation is cooperative. A job that already published can finish as completed. Closing the viewer requests cancellation of its active job.
+
+## Shared rendering and cache
+
+Preview, frame extraction and export sample the same timeline and feed the same Metal compositor. FFmpeg decodes presentation timestamps and BGRA pixels. At most two video sources are active during an overlap. The preview uses reduced decode resolution to limit work. The delivery worker allows higher source resolution for reframing. Fine detail can therefore differ between a small preview and a large export.
+
+The mixer follows the speed curve by resampling camera audio, which also changes pitch. It silences camera audio on holds and linearly crossfades overlaps. Music follows timeline time at the selected offset and level. Solo uses only that track, including when it is a finished mix. Peaks pass through a soft limiter. The same stereo 48 kHz WAV feeds normal-speed preview and video encoding.
+
+The local `.clip-review/cache/` directory holds completed four-second video chunks and mixed WAV files. A video key covers sampled scene values, source and LUT file metadata, output dimensions and codec mode. An audio key covers the requested interval, timeline, mix and relevant media. Picture-only edits can reuse audio. Changing music can reuse picture chunks. Cache entries persist until removed. Close the viewer before clearing the cache. The original media, LUT files in `.clip-review/luts/` and completed renders live separately.
+
+To exercise the real codecs and Metal device with temporary synthetic footage, run `cargo test render:: -- --include-ignored` on a Mac with GPU access.

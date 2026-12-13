@@ -27,6 +27,8 @@ After the viewer opens, run these commands in the same shell.
 
 The CLI accepts a JSON object as its final argument or from standard input. For private notes, prefer standard input. Each invocation prints a JSON reply and exits unsuccessfully on an error. A direct Unix stream client sends one compact JSON object followed by a newline, reads one newline-terminated response, then closes. The maximum command size is 1 MiB.
 
+For the editing commands, see [camera and effects](effects.md), [speed and transitions](timing.md) and [render jobs](render-engine.md). Use `wait` after changing the view or playhead. Send `{"op":"render","action":"status"}` to check a background export.
+
 ## Work in one project
 
 Send one JSON object at a time. The `capabilities` response lists `project_actions`. Each project request returns the project summary in `data`.
@@ -137,7 +139,7 @@ An applied batch counts as one undo or redo step. Later shots shift to close gap
 
 A successful command returns `ok`, `data` and `state`. A rejection returns `ok: false` and `error`. Transport errors can omit state. The interface distinguishes accepting a command from finishing its work.
 
-- `timeline` and `sequence` return `data.timeline_id`. Treat it as an opaque SHA-256 fingerprint of the sequence ID, ordered shot IDs, source identities, original source bounds and retained intervals. Playback, notes and the saved version number leave it unchanged.
+- `timeline` and `sequence` return `data.timeline_id`. Treat it as an opaque SHA-256 fingerprint of the sequence ID, ordered shot IDs, source identities, original source bounds, retained intervals and the effects recipe. Playback, notes and the saved version number leave it unchanged.
 - Add an optional top-level `if_timeline` to any write or a `trim` dry run to require a matching timeline ID. A stale ID rejects the command before it changes the viewer. Read `timeline` again and review the changed shots before retrying. The check covers the shot list and timing only.
 - `state.revision` counts accepted agent writes in this window. `state.rendered_revision` records the latest such revision handled by the GPUI view after its required work finished. Neither number is a saved edit version. Reviewer actions can change the timeline or notes while both counts stay the same.
 - `{"op":"wait"}` waits for loading, seeks, playback handoffs between shots, comparison frames and pending writes. While the window is visible, it also waits for the updated view. A hidden window or sleeping display can suspend drawing. In that case, editing continues and the next draw uses the latest state.
@@ -158,13 +160,15 @@ bun examples/watch.ts "$socket"
 
 The optional positive integer counts changed replies, including the initial snapshot. Use `1` for a quick check. Omit the number to watch until Ctrl-C.
 
-1. Send `{"op":"watch"}`. The reply includes `state`, a `data.cursor` object with one value per topic and a `data.changed` array listing all eight topic names.
+1. Send `{"op":"watch"}`. The reply includes `state`, a `data.cursor` object with one value per topic and a `data.changed` array listing all ten topic names.
 2. Pass the entire cursor back as `since`. For an immediate check, send the JavaScript object `{ op: "watch", since: cursor, timeout_ms: 0 }`. Omit `timeout_ms` to wait up to 1500 ms for a change. The maximum is 2500 ms.
 3. Keep the latest `data.cursor` for the next request. An empty `data.changed` array means no difference was observed. This is a successful reply and the example skips it.
 
 | Topic | What to check |
 | --- | --- |
-| `timeline` | Shot order and retained bounds. `data.cursor.timeline` equals `data.timeline_id` from `timeline` for the same snapshot. |
+| `effects` | Recipe ID, monitor view, inspector and loop state. Read `effects` with action `list` for the complete recipe. |
+| `render` | Job ID, progress, status, output name and any worker error. |
+| `timeline` | Shot order, retained bounds and effects. `data.cursor.timeline` equals `data.timeline_id` from `timeline` for the same snapshot. |
 | `notes` | Note contents, resolution and panel state. |
 | `edit` | Active sequence, saved versions and editing state. |
 | `cut` | Comparison panes and adjustments. |
