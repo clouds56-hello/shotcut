@@ -13,8 +13,17 @@ enum Request {
 enum Action {
   List {},
   Picks {},
-  Open { version: u64 },
-  Compare { a: u64, b: u64 },
+  Select {
+    version: u64,
+    reference: Option<u64>,
+  },
+  Open {
+    version: u64,
+  },
+  Compare {
+    a: u64,
+    b: u64,
+  },
   CancelCompare {},
   Switch(versions::agent::Switch),
   EditActive {},
@@ -51,6 +60,10 @@ impl Review {
     } else {
       "review"
     };
+    let reference = self
+      .drafts
+      .reference_index()
+      .map(|i| self.drafts.versions[i]);
     let can_export = self.can_save_edit();
     let can_save =
       can_export && !self.comparing_versions() && !self.notes.composing() && !self.notes.saving();
@@ -61,6 +74,9 @@ impl Review {
       "sequence_id":self.tape.sequence_id,
       "versions": self.drafts.versions,
       "selected_version": self.drafts.selected(),
+      "selected_sequence": self.drafts.selected().and_then(|v| self.drafts.owner(v)),
+      "reference_version": reference,
+      "reference_sequence": reference.and_then(|v| self.drafts.owner(v)),
       "current_version": self.preview.as_ref().and_then(|p| p.version),
       "comparison": self.agent_version_state(),
       "draft_sequences":self.draft_ids(),
@@ -116,7 +132,11 @@ impl Review {
       };
     }
     match action {
-      Action::List {} => return Ok(self.agent_edit_state()),
+      Action::List {} => {
+        let mut state = self.agent_edit_state();
+        state["version_sequences"] = json!(self.drafts.owners);
+        return Ok(state);
+      }
       Action::CancelCompare {} => {
         if !self.cancel_version_load(cx) {
           return Err("No version comparison is loading.".into());
@@ -158,9 +178,25 @@ impl Review {
           "Start in review with a saved edit and wait for media and flags to load.".into(),
         );
       }
+      Action::Select { version, reference } => {
+        if self.preview.is_some() {
+          return Err("Select saved edits in the Library.".into());
+        }
+        if reference == Some(version) {
+          return Err("Choose two different saved versions.".into());
+        }
+        let selected = self.drafts.version_index(version)?;
+        let reference = reference
+          .map(|v| self.drafts.version_index(v))
+          .transpose()?;
+        self.drafts.select_version(selected);
+        self.drafts.reference = reference;
+        self.drafts.error = None;
+        cx.notify();
+      }
       Action::Open { version } => {
         let index = self.drafts.version_index(version)?;
-        self.drafts.selected = index;
+        self.drafts.select_version(index);
         self.open_edit(window, cx);
       }
       Action::Compare { a, b } => {
@@ -169,7 +205,7 @@ impl Review {
         }
         let reference = self.drafts.version_index(a)?;
         let selected = self.drafts.version_index(b)?;
-        self.drafts.selected = selected;
+        self.drafts.select_version(selected);
         self.drafts.reference = Some(reference);
         self.compare_versions(window, cx);
       }

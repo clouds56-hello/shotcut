@@ -240,11 +240,13 @@ impl Review {
               .child(count),
           )
           .child(
-            button("skim", "Skim", !self.skim.disabled)
-              .h(px(22.))
-              .flex_none()
-              .tooltip(hint("Preview by moving across a thumbnail    S"))
-              .on_click(cx.listener(|view, _, window, cx| view.toggle_skim(window, cx))),
+            icon_button(
+              "skim",
+              Icon::Skim,
+              !self.skim.disabled,
+              "Skim across thumbnails to preview    S",
+            )
+            .on_click(cx.listener(|view, _, window, cx| view.toggle_skim(window, cx))),
           )
           .child(
             icon_button(
@@ -279,8 +281,7 @@ impl Review {
           .child(self.flag_filter_bar(cx)),
       )
       .child(rows)
-      .children(self.edit_picker(cx))
-      .children(self.reference_picker(cx))
+      .children(self.saved_edit_picker(cx))
       .child(self.pick_summary(cx))
       .when(!self.library.errors.is_empty(), |pool| {
         pool.child(

@@ -478,7 +478,7 @@ impl Review {
       .flex()
       .flex_col()
       .bg(rgb(PANEL))
-      .children(self.version_header(cx))
+      .children(self.version_header(compact, cx))
       .child(self.studio_bar(clip, inspector, compact, window, cx))
       .child(video)
       .child(if let Some(frame) = skim {

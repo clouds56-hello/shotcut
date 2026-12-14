@@ -204,7 +204,7 @@ The Media Pool footer shows the number and combined duration of **all picks in t
 
 Click the play icon beside the picks count or press P to preview all picks in source order from the first frame. This works even when the current search has no results. Space, J/K/L, frame stepping, marker navigation and tape zoom work during the preview. Up and Down change clips at the current play speed. Review flags are read-only during playback in this mode.
 
-To check a transition, choose **Play cut** or press C. Playback starts up to one second before the nearest join and pauses up to one second after it. The highlighted interval stays within the two adjacent clips. Press C to replay the same cut, even when a short shot ends on the next join. Use the arrows beside **Replay cut** or Shift-Left and Shift-Right to inspect neighboring cuts. Press Space to resume ordinary playback.
+To check a transition, use the play icon between the cut arrows or press C. Playback starts up to one second before the nearest join and pauses up to one second after it. The highlighted interval stays within the two adjacent clips. Press C to replay the same cut, even when a short shot ends on the next join. Use the arrows beside **Replay cut** or Shift-Left and Shift-Right to inspect neighboring cuts. Press Space to resume ordinary playback.
 
 In the picks preview, press Q for **Compare**. The outgoing pane shows the last displayed frame of the first clip. The incoming pane shows the first frame of the second clip. Each timecode interval is clipped to the playable part of that sample. Click a pane or press Tab to select a side, then use Left and Right to step through the shot. R restores both edge frames. Click the tape to compare its nearest join, or use Shift-Left and Shift-Right to move between cuts. Press Q again to pause the single viewer on the incoming frame.
 
@@ -239,7 +239,7 @@ An asterisk beside the sequence title marks unsaved shot changes. Command-Z and 
 1. Press P to preview your picks. Press Q to inspect a join and adjust its frames. Choose **Save version** or press Command-S. You can also save from the single viewer.
 2. The preview becomes **Edit v1** on the first save. Each save creates another version. The retained intervals, shot order and music travel together. The source clips and pick flags stay unchanged.
 3. Apply or save each adjusted join you want to keep before moving to the next. You can shorten a saved shot or extend it back to the original clip boundary. A plays the current cut, B plays the proposed one and R resets the proposal. **Play all** or Shift-P plays from the beginning. A saved edit stays open at the end.
-4. Press Escape to return to review. In **Saved edits** at the bottom of the Media Pool, use the arrows to select a version. **Open edit** or Shift-P opens it paused. Legacy versions can also restore a saved playhead or pair of frames. The latest version is selected on launch. Saving an older version creates a new branch of the edit history.
+4. Press Escape to return to review. In **Saved edits** at the bottom of the Media Pool, use the arrows to select a version. The open icon or Shift-P opens it paused. Legacy versions can also restore a saved playhead or pair of frames. The latest version is selected on launch. Saving an older version creates a new branch of the edit history.
 
 In a sequence workspace each applied change creates a revision in the sequence document. **Save version** gives the cut a number. The playhead and pending comparison stay local to the window.
 
@@ -251,7 +251,7 @@ Use **Copy edit** to send a sequence to the editing agent. The clipboard JSON in
 
 ### Compare two saved versions
 
-With two or more saved edits, choose the current edit (B) in **Saved edits** and a reference (A) in **Compare with**. Choose **A/B** or press Shift-V. Both versions and their soundtracks load before the viewer leaves review. Escape cancels loading. The comparison opens paused at the beginning of B.
+With two or more saved edits, choose the current edit (B) in **Saved edits** and a reference (A) in **Compare with**. Each row identifies its sequence and version. By default, A is the preceding saved version of the same sequence, or the next one for the first version. A dash means there is no other save for this sequence. Use the reference arrows to choose another sequence explicitly. Choose **A/B** or press Shift-V. Both versions and their soundtracks load before the viewer leaves review. Escape cancels loading. The comparison opens paused at the beginning of B.
 
 The two rows share one time scale. Each shows the playhead position and total duration. Click a shot in either row to pause there. The larger filmstrip, source audio and music waveforms follow the active version. Each version retains its own music offset, level and Solo setting. Master mute applies to both.
 
@@ -259,7 +259,7 @@ The two rows share one time scale. Each shows the playhead position and total du
 - **Time** compares the same elapsed time from the beginning of each edit. Switching beyond the shorter edit pauses at its end.
 - Press S to switch matching modes. A, B and Tab switch versions while paused or playing. Shift-A and Shift-B play a version from the beginning, even when there is no matching frame.
 - Choose **Cuts A → B** or press Shift-C to play the nearest cut in A followed by the corresponding cut in B. The incoming shot identifies the pair even if its trim or the preceding shot changed. This works in either matching mode. Each pass uses up to one second on either side with that version's mix. The control is unavailable if the incoming shot is absent or opens the other version. Space or Shift-C stops the sequence. C still plays the active cut alone.
-- Comparison is read-only. Use **Copy edit** to share the active sequence. Choose **Edit** or press E to continue editing that version at the current position. Escape returns to the original review.
+- Comparison is read-only. Use **Copy edit** to share the active sequence. Choose the pencil icon or press E to continue editing that version at the current position. Escape returns to the original review.
 
 ### Review a sequence
 

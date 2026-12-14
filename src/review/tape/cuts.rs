@@ -142,13 +142,21 @@ impl Review {
       return None;
     }
     let comparing = self.comparison.active();
-    let label = if comparing {
-      "Play cut    C".to_owned()
+    let tip = if comparing {
+      "Play through the selected frames and return here    C / Space"
     } else {
-      self.tape.cut.map_or_else(
-        || "Play cut".to_owned(),
-        |cut| format!("{:02} → {:02}", cut.incoming, cut.incoming + 1),
+      "Play one second on each side of the nearest cut    C"
+    };
+    let play = if let Some(cut) = self.tape.cut.filter(|_| !comparing) {
+      button(
+        "play-cut",
+        format!("{:02} → {:02}", cut.incoming, cut.incoming + 1),
+        true,
       )
+      .flex_none()
+      .tooltip(hint(tip))
+    } else {
+      icon_button("play-cut", Icon::PlayCut, false, tip)
     };
     let step = |id: &'static str, icon: Icon, command: CutCommand, tip: &'static str| {
       icon_button(id, icon, false, tip)
@@ -182,15 +190,9 @@ impl Review {
           |row| row.child(self.version_controls(cx)),
           |row| {
             row.child(
-              button("play-cut", label, self.tape.cut.is_some())
+              play
                 .h(px(25.))
-                .flex_none()
-                .when(multiple && !comparing, |item| item.w(px(76.)))
-                .tooltip(hint(if comparing {
-                  "Play through the selected frames and return here    C / Space"
-                } else {
-                  "Play one second on each side of the nearest cut    C"
-                }))
+                .when(!comparing, |item| item.w(px(68.)))
                 .when_else(
                   !comparing || self.can_play_comparison(),
                   |item| {

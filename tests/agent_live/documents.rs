@@ -18,6 +18,54 @@ fn migrate(root: &Path) {
 
 #[test]
 #[ignore = "launches a native GPUI window"]
+fn saved_edit_references_follow_sequence_ownership() {
+  let folder = tempfile::tempdir().unwrap();
+  let root = folder.path().canonicalize().unwrap();
+  fs::set_permissions(&root, fs::Permissions::from_mode(0o700)).unwrap();
+  let originals = project_fixtures(&root);
+  migrate(&root);
+  let mut v = Viewer::launch_with(&root, &["--project", "workspace/project.cutproj"]);
+  let open = |id: &str| json!({"op":"project","action":"open","sequence_id":id});
+  let pick = json!({"op":"edit","action":"select","version":3});
+  for id in ["first", "second", "first"] {
+    v.change(open(id));
+    v.change(json!({"op":"edit","action":"save"}));
+  }
+  v.reject(pick.clone());
+  v.change(json!({"op":"project","action":"source"}));
+  let info = v.call(json!({"op":"edit","action":"list"}))["data"].take();
+  assert_eq!(
+    info["version_sequences"],
+    json!({"1":"first","2":"second","3":"first"})
+  );
+  assert_eq!(info["selected_sequence"], "first");
+  assert_eq!(info["selected_version"], 3);
+  assert_eq!(info["reference_version"], 1);
+  assert_eq!(info["reference_sequence"], "first");
+  let original = v.state["source_ms"].clone();
+  v.change(json!({"op":"edit","action":"select","version":3,"reference":2}));
+  assert_eq!(v.state["edit"]["reference_sequence"], "second");
+  v.reject(json!({"op":"edit","action":"select","version":2,"reference":2}));
+  v.reject(json!({"op":"edit","action":"select","version":2,"reference":99}));
+  v.change(pick);
+  assert_eq!(v.state["edit"]["reference_version"], 1);
+  assert_eq!(v.state["source_ms"], original);
+  v.change(open("second"));
+  v.change(json!({"op":"project","action":"library"}));
+  assert_eq!(v.state["edit"]["selected_version"], 2);
+  assert!(v.state["edit"]["reference_version"].is_null());
+  v.change(json!({"op":"edit","action":"select","version":1}));
+  assert_eq!(v.state["edit"]["reference_version"], 3);
+  v.change(json!({"op":"edit","action":"save","target_sequence":"second"}));
+  assert_eq!(v.state["edit"]["selected_version"], 1);
+  assert_eq!(v.state["edit"]["reference_version"], 3);
+  for (path, bytes) in originals {
+    assert_eq!(fs::read(path).unwrap(), bytes);
+  }
+}
+
+#[test]
+#[ignore = "launches a native GPUI window"]
 fn match_frame_round_trips_repeated_clips_and_both_sides_of_a_dissolve() {
   let folder = tempfile::tempdir().unwrap();
   let root = folder.path().canonicalize().unwrap();

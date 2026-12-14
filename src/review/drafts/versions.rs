@@ -150,28 +150,31 @@ impl Session {
 }
 
 impl Drafts {
-  // B is the edit selected in the existing picker. Prefer its predecessor
-  // for A until the reviewer explicitly chooses a reference.
-  fn reference_index(&self) -> Option<usize> {
-    let count = self.versions.len();
-    if count < 2 || self.selected >= count {
-      return None;
+  fn version_label(&self, version: u64) -> String {
+    self
+      .owner(version)
+      .map_or_else(|| format!("v{version}"), |id| format!("{id} · v{version}"))
+  }
+
+  // Keep automatic comparisons within a sequence. Explicit references can
+  // still cross sequences, for example to compare two alternate edits.
+  pub(super) fn reference_index(&self) -> Option<usize> {
+    let selected = self.selected()?;
+    if let Some(index) = self
+      .reference
+      .filter(|&i| i != self.selected && i < self.versions.len())
+    {
+      return Some(index);
     }
-    let default = if self.selected == 0 {
-      1
-    } else {
-      self.selected - 1
-    };
-    Some(
-      self
-        .reference
-        .filter(|&index| index != self.selected && index < count)
-        .unwrap_or(default),
-    )
+    let same = |&i: &usize| self.owner(self.versions[i]) == self.owner(selected);
+    (0..self.selected)
+      .rev()
+      .chain(self.selected + 1..self.versions.len())
+      .find(same)
   }
 
   fn step_reference(&self, forward: bool) -> Option<usize> {
-    let index = self.reference_index()?;
+    let index = self.reference_index().unwrap_or(self.selected);
     let step = if forward { 1 } else { -1 };
     let next = index.checked_add_signed(step)?;
     let next = if next == self.selected {
@@ -390,7 +393,7 @@ impl Review {
     let number = session.version(session.active).number;
     self.tape.historical = self.drafts.book.by_version(number);
     if let Some(selected) = self.drafts.versions.iter().position(|&v| v == number) {
-      self.drafts.selected = selected;
+      self.drafts.select_version(selected);
     }
     self.seek_tape(time, 0., cx);
   }
@@ -435,6 +438,27 @@ impl Review {
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  #[test]
+  fn references_follow_the_sequence_until_the_reviewer_chooses_another() {
+    let mut d = Drafts::default();
+    d.versions = vec![1, 3, 4, 7, 9];
+    d.owners = [(1, "one"), (3, "two"), (4, "one"), (7, "three"), (9, "two")]
+      .map(|(n, id)| (n, id.to_owned()))
+      .into();
+    d.follow_version(9);
+    assert_eq!(d.reference_index(), Some(1));
+    d.reference = d.step_reference(true);
+    assert_eq!(d.reference_index(), Some(2));
+    d.follow_version(7);
+    assert_eq!(d.reference_index(), None);
+    assert_eq!(d.step_reference(false), Some(2));
+    assert_eq!(d.step_reference(true), Some(4));
+    d.follow_version(1);
+    assert_eq!(d.reference_index(), Some(2));
+    d.follow_version(4);
+    assert_eq!(d.reference_index(), Some(0));
+  }
 
   #[test]
   fn reference_picker_skips_the_selected_edit_and_missing_numbers() {

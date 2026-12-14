@@ -15,97 +15,174 @@ impl Side {
 }
 
 impl Review {
-  pub(in crate::review) fn reference_picker(&self, cx: &Context<Self>) -> Option<Div> {
-    let index = self.drafts.reference_index()?;
-    let version = self.drafts.versions[index];
+  pub(in crate::review) fn saved_edit_picker(&self, cx: &Context<Self>) -> Option<Div> {
+    let selected = self.drafts.selected()?;
+    let reference = self
+      .drafts
+      .reference_index()
+      .map(|i| self.drafts.versions[i]);
     let preparing = self.drafts.preparing.is_some();
-    let step = |forward| {
-      let next = self.drafts.step_reference(forward);
-      let (id, icon, tip) = if forward {
-        (
-          "newer-ref",
-          Icon::Next,
-          "Select a newer reference for side A",
-        )
+    let available = self.can_open_edit();
+    let open = icon_button(
+      "open-edit",
+      if self.drafts.busy() {
+        Icon::Pending
       } else {
-        (
-          "older-ref",
-          Icon::Previous,
-          "Select an older reference for side A",
-        )
-      };
-      icon_button(id, icon, false, tip)
-        .h(px(22.))
-        .w(px(23.))
-        .when_else(
-          next.is_some() && !self.drafts.busy(),
-          |item| {
-            item
-              .bg(rgb(BORDER))
-              .on_click(cx.listener(move |view, _, window, cx| {
-                if !view.drafts.busy()
-                  && let Some(index) = view.drafts.step_reference(forward)
-                {
-                  view.drafts.reference = Some(index);
-                  view.drafts.error = None;
-                  view.focus_player(window, cx);
-                  cx.notify();
-                }
-              }))
-          },
-          |item| item.opacity(0.4).cursor_default(),
-        )
-    };
+        Icon::OpenVersion
+      },
+      false,
+      "Open this saved edit paused    ⇧P",
+    )
+    .w(px(36.))
+    .h(px(23.))
+    .when_else(
+      available,
+      |item| item.on_click(cx.listener(|view, _, window, cx| view.open_edit(window, cx))),
+      |item| item.opacity(0.45).cursor_default(),
+    );
+    let compare = if preparing {
+      icon_button(
+        "cancel-compare",
+        Icon::Close,
+        false,
+        "Cancel comparison    Esc",
+      )
+    } else {
+      button("compare-versions", "A/B", false)
+        .px_0()
+        .text_color(rgb(BLUE))
+        .tooltip(hint(if reference.is_none() {
+          "Choose a reference with the arrows to compare across sequences"
+        } else {
+          "Compare this reference (A) with the saved edit (B)    ⇧V"
+        }))
+    }
+    .h(px(23.))
+    .w(px(36.))
+    .flex_none()
+    .when_else(
+      preparing || (available && reference.is_some()),
+      |item| {
+        item.on_click(cx.listener(|view, _, window, cx| {
+          if !view.cancel_version_load(cx) {
+            view.compare_versions(window, cx);
+          }
+        }))
+      },
+      |item| item.opacity(0.45).cursor_default(),
+    );
     Some(
       div()
         .flex_none()
-        .flex()
-        .items_center()
-        .gap_1()
-        .h(px(31.))
+        .py_1()
         .px_2()
-        .pb(px(4.))
         .bg(rgb(PANEL))
-        .child(div().flex_1().text_color(rgb(MUTED)).child("Compare with"))
-        .child(step(false))
-        .child(
-          timecode(format!("v{version}"))
-            .min_w(px(38.))
-            .text_center()
-            .text_color(rgb(BLUE)),
-        )
-        .child(step(true))
-        .child(
-          button(
-            "compare-versions",
-            if preparing { "Cancel" } else { "A/B" },
-            false,
-          )
-          .h(px(23.))
-          .w(px(82.))
-          .ml_1()
-          .text_color(rgb(BLUE))
-          .tooltip(hint(if preparing {
-            "Cancel comparison    Esc"
-          } else {
-            "Compare this reference (A) with the selected edit (B)    Shift-V"
-          }))
-          .when_else(
-            preparing || self.can_open_edit(),
-            |item| {
-              item.on_click(cx.listener(|view, _, window, cx| {
-                if !view.cancel_version_load(cx) {
-                  view.compare_versions(window, cx);
-                }
-              }))
-            },
-            |item| item.opacity(0.45).cursor_default(),
-          ),
-        ),
+        .border_t_1()
+        .border_color(rgb(BORDER))
+        .child(self.picker_row(Side::B, Some(selected), cx).child(open))
+        .when(self.drafts.versions.len() > 1, |box_| {
+          box_.child(self.picker_row(Side::A, reference, cx).child(compare))
+        }),
     )
   }
 
-  pub(in crate::review) fn version_header(&self, cx: &Context<Self>) -> Option<Div> {
+  fn picker_row(&self, side: Side, version: Option<u64>, cx: &Context<Self>) -> Div {
+    let reference = side == Side::A;
+    let step = |forward: bool| {
+      let index = if reference {
+        self.drafts.step_reference(forward)
+      } else {
+        self
+          .drafts
+          .selected
+          .checked_add_signed(if forward { 1 } else { -1 })
+          .filter(|&i| i < self.drafts.versions.len())
+      };
+      let id = match (reference, forward) {
+        (true, true) => "newer-ref",
+        (true, false) => "older-ref",
+        (false, true) => "next-edit",
+        (false, false) => "previous-edit",
+      };
+      let direction = if forward { "newer" } else { "older" };
+      let what = if reference { "reference" } else { "saved edit" };
+      let mut tip = format!("Select {direction} {what}");
+      let target = index.map(|i| self.drafts.versions[i]);
+      if let Some(v) = target {
+        tip.push_str(&format!(" · {}", self.drafts.version_label(v)));
+      }
+      icon_button(
+        id,
+        if forward { Icon::Next } else { Icon::Previous },
+        false,
+        tip,
+      )
+      .w(px(24.))
+      .h(px(23.))
+      .when_else(
+        target.is_some() && !self.drafts.busy(),
+        |item| {
+          item
+            .bg(rgb(RAISED))
+            .on_click(cx.listener(move |v, _, w, cx| {
+              if !v.drafts.busy()
+                && let Some(index) = index
+                && v.drafts.versions.get(index).copied() == target
+              {
+                if reference {
+                  v.drafts.reference = Some(index);
+                } else {
+                  v.drafts.select_version(index);
+                }
+                v.drafts.error = None;
+                v.focus_player(w, cx);
+                cx.notify();
+              }
+            }))
+        },
+        |item| item.opacity(0.35).cursor_default(),
+      )
+    };
+    let value = div()
+      .id(if reference {
+        "reference-version"
+      } else {
+        "selected-version"
+      })
+      .w(px(104.))
+      .flex_none()
+      .flex()
+      .justify_center()
+      .items_center()
+      .gap_1()
+      .text_color(rgb(side.color()));
+    let value = if let Some(version) = version {
+      value
+        .tooltip(hint(self.drafts.version_label(version)))
+        .when_some(self.drafts.owner(version), |d, id| {
+          d.child(div().truncate().min_w(px(0.)).child(id.to_owned()))
+            .child(div().text_color(rgb(MUTED)).child("·"))
+        })
+        .child(timecode(format!("v{version}")))
+    } else {
+      value.text_color(rgb(MUTED)).child("—")
+    };
+    div()
+      .h(px(28.))
+      .flex()
+      .items_center()
+      .gap_1()
+      .child(div().flex_1().text_color(rgb(MUTED)).child(if reference {
+        "Compare with"
+      } else {
+        "Saved edits"
+      }))
+      .child(step(false))
+      .child(value)
+      .child(step(true))
+  }
+
+  pub(in crate::review) fn version_header(&self, compact: bool, cx: &Context<Self>) -> Option<Div> {
     let session = self.versions.as_ref()?;
     let active = session.active;
     let position = self.version_position();
@@ -131,11 +208,15 @@ impl Review {
       };
       button(
         ("select-version", side as usize),
-        format!("{label}   v{}", session.version(side).number),
+        format!(
+          "{label}   {}",
+          self.drafts.version_label(session.version(side).number)
+        ),
         selected,
       )
       .h(px(24.))
       .min_w(px(60.))
+      .max_w(px(134.))
       .text_color(rgb(side.color()))
       .tooltip(hint(tip))
       .when(selected, |item| {
@@ -169,7 +250,7 @@ impl Review {
         .when(selected, |item| item.text_color(rgb(ACCENT)))
         .on_click(cx.listener(move |view, _, _, cx| view.set_version_mode(mode, cx)))
     };
-    let version = session.version(active);
+    let selected_edit = self.drafts.version_label(session.version(active).number);
     let clip = self.current()?;
     let warning = message.is_some();
     let status = message.unwrap_or_else(|| {
@@ -192,7 +273,9 @@ impl Review {
         .gap_2()
         .child(side_button(Side::A))
         .child(side_button(Side::B))
-        .child(div().ml_2().text_color(rgb(MUTED)).child("Match"))
+        .when(!compact, |d| {
+          d.child(div().ml_2().text_color(rgb(MUTED)).child("Match"))
+        })
         .child(mode_button(Mode::Source))
         .child(mode_button(Mode::Time))
         .child(
@@ -201,19 +284,17 @@ impl Review {
             .min_w(px(0.))
             .truncate()
             .text_color(rgb(if warning { GOLD } else { MUTED }))
+            .id("version-comparison-status")
+            .tooltip(hint(status.clone()))
             .child(status),
         )
         .child(
-          button(
+          icon_button(
             "edit-current-version",
-            format!("Edit v{}    E", version.number),
+            Icon::Edit,
             false,
+            format!("Edit {selected_edit} at the current frame    E"),
           )
-          .flex_none()
-          .h(px(24.))
-          .tooltip(hint(
-            "Keep this version open for editing at the current frame    E",
-          ))
           .on_click(cx.listener(|view, _, _, cx| view.edit_active_version(cx))),
         )
         .child(self.back_to_review_button(cx)),

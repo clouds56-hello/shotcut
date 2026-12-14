@@ -27,6 +27,9 @@ enum Completed {
 #[derive(Default)]
 pub(super) struct Drafts {
   versions: Vec<u64>,
+  // Display numbers are project-wide. Neighboring numbers can belong to
+  // completely different sequences, including older imported documents.
+  owners: std::collections::BTreeMap<u64, String>,
   pub(super) book: cut::Book,
   pub(super) latest: std::collections::HashMap<String, (u64, Edit)>,
   selected: usize,
@@ -67,6 +70,7 @@ impl Drafts {
 
   fn remember(&mut self, version: u64, edit: &Edit) {
     if let Some(id) = &edit.sequence_id {
+      self.owners.insert(version, id.clone());
       self.latest.insert(id.clone(), (version, edit.clone()));
     }
   }
@@ -85,6 +89,23 @@ impl Drafts {
 
   pub(super) fn clear_copy(&mut self) {
     self.feedback.clear();
+  }
+
+  fn select_version(&mut self, index: usize) {
+    if self.selected != index {
+      self.selected = index;
+      self.reference = None;
+    }
+  }
+
+  fn owner(&self, version: u64) -> Option<&str> {
+    self.owners.get(&version).map(String::as_str)
+  }
+
+  pub(super) fn follow_version(&mut self, version: u64) {
+    if let Ok(index) = self.versions.binary_search(&version) {
+      self.select_version(index);
+    }
   }
 
   fn selected(&self) -> Option<u64> {
@@ -330,7 +351,7 @@ impl Review {
           tab.tape.order_saved();
           return Ok(());
         }
-        self.drafts.selected = self.drafts.versions.len() - 1;
+        self.drafts.select_version(self.drafts.versions.len() - 1);
         // A completed save must not move a viewer that has since left the
         // preview, selected another join or started trying different frames.
         if self.preview.is_none() {
@@ -340,6 +361,9 @@ impl Review {
           && self.tape.order_exit_pending()
           && self.capture_edit().as_ref().ok() == Some(&edit)
         {
+          if let Some(preview) = &mut self.preview {
+            preview.version = Some(version);
+          }
           self.return_to_review(cx);
           return Ok(());
         }

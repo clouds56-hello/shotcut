@@ -270,28 +270,31 @@ impl Review {
       ))
       .when(sequence && (!compact || overlap.is_none()), |bar| {
         bar.child(
-          button("hold-source", "Hold B", self.studio.previous.is_some())
-            .flex_none()
-            .h(px(23.))
-            .text_size(px(11.))
-            .tooltip(hint(
-              "Hold to see the original picture, then release to return",
-            ))
-            .on_mouse_down(
-              MouseButton::Left,
-              cx.listener(|v, _, w, cx| {
-                v.focus_player(w, cx);
-                v.hold_original(true, cx);
-              }),
-            )
-            .on_mouse_up(
-              MouseButton::Left,
-              cx.listener(|v, _, _, cx| v.hold_original(false, cx)),
-            )
-            .on_mouse_up_out(
-              MouseButton::Left,
-              cx.listener(|v, _, _, cx| v.hold_original(false, cx)),
-            ),
+          icon_button(
+            "hold-source",
+            Icon::Original,
+            self.studio.previous.is_some(),
+            if self.comparing_versions() {
+              "Hold to see the original picture"
+            } else {
+              "Hold to see the original picture    B"
+            },
+          )
+          .on_mouse_down(
+            MouseButton::Left,
+            cx.listener(|v, _, w, cx| {
+              v.focus_player(w, cx);
+              v.hold_original(true, cx);
+            }),
+          )
+          .on_mouse_up(
+            MouseButton::Left,
+            cx.listener(|v, _, _, cx| v.hold_original(false, cx)),
+          )
+          .on_mouse_up_out(
+            MouseButton::Left,
+            cx.listener(|v, _, _, cx| v.hold_original(false, cx)),
+          ),
         )
       })
       .when(overlap.is_some(), |bar| {

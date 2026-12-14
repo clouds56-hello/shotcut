@@ -116,6 +116,11 @@ impl Review {
     let Some(saved) = self.preview.take() else {
       return;
     };
+    if !self.comparing_versions()
+      && let Some(version) = saved.version
+    {
+      self.drafts.follow_version(version);
+    }
     self.versions = None;
     self.drafts.clear_copy();
     self.visible = saved.visible;
