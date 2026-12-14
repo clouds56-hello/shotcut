@@ -21,7 +21,7 @@ Open **History** beside the sequence tabs to preview an earlier cut, return to t
 
 ### Legacy projects
 
-A project uses one window and one player. **Library** browses the original clips. Each named sequence has its own ordered shots, playhead and saved versions. **Match source** goes from the current shot to its frame in the library. **Show export** reveals the existing render in Finder. The live timeline reads source files and applies the saved shot effects. To reproduce a previously rendered crop or grade, import the corresponding edit decisions.
+A project uses one window and one player. **Library** browses the original clips. Each named sequence has its own ordered shots, playhead and saved versions. Press **Shift-F** to match the current shot to its frame in the Library. Blue lines above the source filmstrip show which intervals appear in working sequences. The teal In/Out range stays independent. Use the arrow beside a placement in the Inspector to return to that frame in the cut, or to the shot start when the frame falls outside the trim. **Show export** reveals the existing render in Finder. The live timeline reads source files and applies the saved shot effects. To reproduce a previously rendered crop or grade, import the corresponding edit decisions.
 
 Run `cargo run -- --project ./local/project.json` on macOS. The manifest owns the source and clip directories. Relative paths resolve from the manifest directory. For example, place this manifest in `local/project.json` with one shot list in `local/sequences/short.json`.
 
@@ -174,6 +174,7 @@ Waveforms are read locally on demand, starting with the current clip. A bounded 
 | Home | Go to the start of the clip or tape |
 | End | Go to the end of the tape |
 | F | Toggle cinema view |
+| Shift-F | Match the frame between a project sequence and the Library. If multiple shots are possible, choose one in the Inspector. |
 | Command-F / Escape | Focus search or return to the viewer |
 | Command-R | Reload the clip folder |
 

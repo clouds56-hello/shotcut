@@ -163,6 +163,7 @@ impl Review {
               .border_color(rgb(ACCENT)),
           )
       })
+      .children(self.usage_strips(clip, span))
       .when(self.snapshot.ready, |track| {
         track.child(
           div()
@@ -257,6 +258,7 @@ impl Review {
                 )
             },
           )
+          .children(self.match_timeline_button(clip, cx))
           .when(self.snapshot.ready, |bar| {
             bar
               .child(

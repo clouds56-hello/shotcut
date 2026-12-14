@@ -2,13 +2,14 @@
 //! A detached history preview must not change the library's usage filters.
 use super::*;
 use serde::Serialize;
-use std::collections::HashMap;
+use std::{collections::HashMap, ops::Range};
 
 #[derive(Debug, PartialEq, Eq, Serialize)]
 pub(in crate::review) struct Placement {
   pub sequence_id: String,
   pub shot_id: String,
   pub shot: usize,
+  pub retained: Range<u64>,
 }
 
 #[derive(Default, PartialEq, Eq)]
@@ -31,32 +32,7 @@ impl ClipUses {
       .placements(clip)
       .map_or_else(|| !clip.used_in.is_empty(), |uses| !uses.is_empty())
   }
-
-  pub(in crate::review) fn description(&self, clip: &Clip) -> String {
-    if !self.used(clip) {
-      return "Unused".into();
-    }
-    match self.placements(clip) {
-      Some(uses) => uses
-        .iter()
-        .map(|p| {
-          format!(
-            "Used in {}  ·  {:02}   {}",
-            p.sequence_id, p.shot, p.shot_id
-          )
-        })
-        .collect::<Vec<_>>()
-        .join("\n"),
-      None => clip
-        .used_in
-        .iter()
-        .map(|name| name.replace('_', " "))
-        .collect::<Vec<_>>()
-        .join(" · "),
-    }
-  }
 }
-
 impl Review {
   pub(super) fn working_tape(&self, id: &str) -> Option<&tape::SourceTape> {
     let tape = if self.tape.sequence_id.as_deref() == Some(id) && !self.comparing_versions() {
@@ -77,30 +53,35 @@ impl Review {
     let mut map: HashMap<String, Vec<Placement>> = HashMap::new();
     for sequence in &project.sequences {
       let id = &sequence.sequence_id;
-      let add = |(row, (clip_id, shot_id)): (usize, (&str, &str))| {
+      let add = |(row, (clip_id, shot_id, retained)): (usize, (&str, &str, Range<u64>))| {
         map.entry(clip_id.to_owned()).or_default().push(Placement {
           sequence_id: id.clone(),
           shot_id: shot_id.to_owned(),
           shot: row + 1,
+          retained,
         });
       };
       if let Some(tape) = self.working_tape(id) {
         let clips = &self.library.clips;
         tape
-          .keys()
-          .map(|key| {
+          .shots()
+          .map(|(key, retained)| {
             let clip = &clips[tape.placements.source(key)];
-            (clip.segment_id.as_str(), tape.shot_name(clips, key))
+            (
+              clip.segment_id.as_str(),
+              tape.shot_name(clips, key),
+              retained,
+            )
           })
           .enumerate()
           .for_each(add);
       } else if let Some((edit, _)) = self.latest_edit(id) {
-        edit.shot_ids().enumerate().for_each(add);
+        edit.retained_shots().enumerate().for_each(add);
       } else {
         sequence
           .shots
           .iter()
-          .map(|s| (s.clip_id.as_str(), s.shot_id.as_str()))
+          .map(|s| (s.clip_id.as_str(), s.shot_id.as_str(), s.start_ms..s.end_ms))
           .enumerate()
           .for_each(add);
       }

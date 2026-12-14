@@ -218,6 +218,17 @@ impl Review {
     }
   }
 
+  pub(in crate::review) fn resume_history(
+    &mut self,
+    id: &str,
+    cx: &mut Context<Self>,
+  ) -> Result<(), String> {
+    self
+      .history_action(id, Action::Resume {}, cx)
+      .map(|_| ())
+      .map_err(|err| err.to_string())
+  }
+
   pub(in crate::review) fn agent_revisions(
     &mut self,
     mut command: Value,

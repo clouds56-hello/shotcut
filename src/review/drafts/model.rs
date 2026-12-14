@@ -143,11 +143,12 @@ impl Edit {
     self.shots.iter().map(|s| s.segment_id.as_str())
   }
 
-  pub(in crate::review) fn shot_ids(&self) -> impl Iterator<Item = (&str, &str)> {
+  pub(in crate::review) fn retained_shots(&self) -> impl Iterator<Item = (&str, &str, Range<u64>)> {
     self.shots.iter().map(|s| {
       (
         s.segment_id.as_str(),
         s.shot_id.as_deref().unwrap_or(&s.segment_id),
+        s.start_ms..s.end_ms,
       )
     })
   }

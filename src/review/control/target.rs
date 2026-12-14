@@ -91,7 +91,9 @@ impl Review {
   pub(super) fn next_binding(&self, command: &Value) -> Option<Option<String>> {
     if command["op"] == "project" {
       return match command["action"].as_str() {
-        Some("open" | "replace") => Some(command["sequence_id"].as_str().map(str::to_owned)),
+        Some("open" | "replace" | "match_frame") => {
+          Some(command["sequence_id"].as_str().map(str::to_owned))
+        }
         Some("library" | "source" | "reload") => Some(None),
         _ => None,
       };

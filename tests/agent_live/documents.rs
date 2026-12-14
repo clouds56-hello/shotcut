@@ -18,6 +18,79 @@ fn migrate(root: &Path) {
 
 #[test]
 #[ignore = "launches a native GPUI window"]
+fn match_frame_round_trips_repeated_clips_and_both_sides_of_a_dissolve() {
+  let folder = tempfile::tempdir().unwrap();
+  let root = folder.path().canonicalize().unwrap();
+  fs::set_permissions(&root, fs::Permissions::from_mode(0o700)).unwrap();
+  let originals = project_fixtures(&root);
+  migrate(&root);
+  let mut v = Viewer::launch_with(&root, &["--project", "workspace/project.cutproj"]);
+  let source = json!({"op":"project","action":"source"});
+  let target = |clip: &str, shot: &str| {
+    json!({
+      "op":"project","action":"match_frame","sequence_id":"first","clip_id":clip,"shot_id":shot
+    })
+  };
+  let first = target("middle", "first-shot-id");
+  let last = target("middle", "second-shot-id");
+  v.change(json!({"op":"project","action":"library"}));
+  v.change(json!({"op":"seek","segment_id":"middle","source_ms":1560}));
+  v.change(json!({"op":"marks","action":"set","start_ms":1160,"end_ms":1840}));
+  let marks = v.state["range"].clone();
+  assert!(!marks.is_null());
+  v.reject(target("intro", "cutaway"));
+  v.reject(target("middle", "cutaway"));
+  let mut wrong = first.clone();
+  wrong["sequence_id"] = json!("second");
+  v.reject(wrong);
+  for invalid in [999, 1320] {
+    let mut request = first.clone();
+    request["source_ms"] = json!(invalid);
+    v.reject(request);
+  }
+  v.change(last.clone());
+  assert_eq!(v.state["shot_id"], "second-shot-id");
+  assert_eq!(v.state["source_ms"], 1560);
+  assert_eq!(v.state["tape_ms"], 1040);
+  v.reject(first.clone());
+  v.change(source.clone());
+  assert_eq!(v.state["source_ms"], 1560);
+  assert_eq!(v.state["range"], marks);
+  v.change(first.clone());
+  assert_eq!(v.state["source_ms"], 1000);
+  assert_eq!(v.state["tape_ms"], 0);
+  v.change(json!({
+    "op":"transition","action":"set","from":"first-shot-id","to":"cutaway",
+    "kind":"dissolve","duration_ms":200
+  }));
+  let edited = v.timeline();
+  v.change(source.clone());
+  v.change(json!({"op":"history","action":"preview","sequence_id":"first","revision":1}));
+  let mut outgoing = first;
+  outgoing["source_ms"] = json!(1280);
+  v.change(outgoing);
+  assert_eq!(v.timeline(), edited);
+  assert_eq!(v.state["tape_ms"], 280);
+  assert_eq!(v.state["source_ms"], 1280);
+  assert_eq!(v.state["shot_id"], "first-shot-id");
+  assert_eq!(v.state["effects"]["view"], "source");
+  v.change(source.clone());
+  assert_eq!(v.state["source_ms"], 1280);
+  v.change(json!({"op":"seek","segment_id":"intro","source_ms":240}));
+  v.change(target("intro", "cutaway"));
+  assert_eq!(v.state["tape_ms"], 160);
+  assert_eq!(v.state["source_ms"], 240);
+  assert_eq!(v.state["shot_id"], "cutaway");
+  assert_eq!(v.state["effects"]["view"], "source_incoming");
+  v.change(source);
+  assert_eq!(v.state["source_ms"], 240);
+  for (path, bytes) in originals {
+    assert_eq!(fs::read(path).unwrap(), bytes);
+  }
+}
+
+#[test]
+#[ignore = "launches a native GPUI window"]
 fn library_usage_tracks_the_working_cut_across_background_edits_and_history() {
   let folder = tempfile::tempdir().unwrap();
   let root = folder.path().canonicalize().unwrap();

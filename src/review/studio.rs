@@ -180,6 +180,12 @@ impl Review {
   pub(super) fn monitor_view(&self) -> View {
     self.studio.view
   }
+  // The next seek opens a new monitor. Avoid opening one on the outgoing tape.
+  pub(super) fn prepare_monitor_view(&mut self, view: View) {
+    self.studio.previous = None;
+    self.studio.view = view;
+  }
+
   pub(super) fn set_monitor_view(&mut self, view: View, cx: &mut Context<Self>) {
     if self.comparison.active() {
       return;

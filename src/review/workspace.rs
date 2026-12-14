@@ -282,7 +282,6 @@ impl Review {
   }
 
   fn inspector(&self, clip: &Clip, cx: &mut Context<Self>) -> Div {
-    let usage = self.library_uses.description(clip);
     let markers = clip.time_points.iter().enumerate().map(|(index, point)| {
       let selected = self.point_index == Some(index);
       let time = match point.end_ms {
@@ -374,7 +373,7 @@ impl Review {
                   .line_height(px(21.))
                   .child(clip.description.clone()),
               )
-              .child(div().text_color(rgb(MUTED)).child(usage))
+              .child(self.placement_list(clip, cx))
               .child(
                 div()
                   .flex()

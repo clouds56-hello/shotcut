@@ -1,5 +1,6 @@
 //! A project shares one immutable source library, native viewer and agent
 //! connection. A named sequence owns a timeline, never a second clip folder.
+mod matching;
 mod tabs;
 mod usage;
 use super::*;
@@ -9,7 +10,7 @@ use serde_json::{Value, json};
 pub(super) use tabs::Tab;
 pub(super) use usage::ClipUses;
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 #[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
 enum Action {
   List {},
@@ -33,6 +34,12 @@ enum Action {
   Source {
     shot_id: Option<String>,
     segment_id: Option<String>,
+  },
+  MatchFrame {
+    sequence_id: String,
+    shot_id: String,
+    clip_id: String,
+    source_ms: Option<u64>,
   },
   Replace {
     sequence_id: String,
@@ -544,6 +551,14 @@ impl Review {
           .ok_or("Unknown source clip.")?;
         self.open_library_clip(index, self.library.clips[index].start_ms, cx)?;
       }
+      Action::MatchFrame {
+        sequence_id,
+        shot_id,
+        clip_id,
+        source_ms,
+      } => {
+        self.match_frame(&sequence_id, &shot_id, &clip_id, source_ms, cx)?;
+      }
       Action::Source { .. } => return Err("Choose either a shot or a library clip.".into()),
       Action::Library {} => {
         self.can_navigate_project()?;
@@ -727,7 +742,7 @@ impl Review {
                 "match-source",
                 Icon::Match,
                 false,
-                "Match source    Find this frame in the Library",
+                "Match this frame in the Library    ⇧F",
               )
               .on_click(cx.listener(|v, _, w, cx| {
                 v.navigate_project(

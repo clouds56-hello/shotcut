@@ -47,6 +47,7 @@ pub(super) enum Icon {
   Export,
   Folder,
   Match,
+  MatchTimeline,
   MarkIn,
   MarkOut,
   MarkerBack,
@@ -65,6 +66,14 @@ macro_rules! glyph {
 }
 
 impl Icon {
+  pub(super) fn glyph(self, color: u32) -> gpui::Svg {
+    gpui::svg()
+      .data(self.data())
+      .size(px(17.))
+      .flex_none()
+      .text_color(rgb(color))
+  }
+
   fn data(self) -> &'static [u8] {
     match self {
       Self::PanelLeft => glyph!("M2 3h16v14H2z M7 3v14 M4.5 6v8"),
@@ -124,6 +133,7 @@ impl Icon {
       }
       Self::Export => glyph!("M3 12v5h14v-5 M10 13V2 M5 7l5-5 5 5"),
       Self::Folder => glyph!("M2 5V3h6l2 2h7v3 M2 5v12h14l2-9H5l-3 9"),
+      Self::MatchTimeline => glyph!("M2 3h9v7H2z M7 13v4h11v-4 M9 10h8 M14 7l3 3-3 3 M12 14v3"),
       Self::Match => glyph!("M3 3h10v4 M3 3v11h4 M12 10H6 M6 10l3-3 M6 10l3 3 M11 13h7v5h-7z"),
       Self::MarkIn => glyph!("M11 3H5v14h6 M6 10h10 M13 7l3 3-3 3"),
       Self::MarkOut => glyph!("M9 3h6v14H9 M14 10H4 M7 7l-3 3 3 3"),
@@ -162,12 +172,6 @@ pub(super) fn icon_button(
     .text_color(rgb(color))
     .when(active, |item| item.bg(rgb(SELECTED)))
     .hover(|s| s.bg(rgb(if active { 0x31595b } else { BORDER })))
-    .child(
-      gpui::svg()
-        .data(icon.data())
-        .size(px(17.))
-        .flex_none()
-        .text_color(rgb(color)),
-    )
+    .child(icon.glyph(color))
     .tooltip(hint(tip))
 }

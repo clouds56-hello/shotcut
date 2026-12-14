@@ -82,6 +82,13 @@ impl Review {
     if searching || key.modifiers.platform || key.modifiers.control {
       return;
     }
+    if key.key == "f" && key.modifiers.shift && !key.modifiers.alt && self.project.is_some() {
+      if !event.is_held {
+        self.match_shortcut(window, cx);
+      }
+      cx.stop_propagation();
+      return;
+    }
     if key.key == "v" && key.modifiers.shift && !key.modifiers.alt && self.preview.is_none() {
       if !event.is_held {
         self.compare_versions(window, cx);

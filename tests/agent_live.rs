@@ -879,8 +879,8 @@ fn project_reuses_clips_across_shots_and_reopens_saved_sequences() {
   assert_eq!(
     middle["project_uses"],
     json!([
-      {"sequence_id":"first","shot_id":"first-shot-id","shot":1},
-      {"sequence_id":"first","shot_id":"second-shot-id","shot":3}
+      {"sequence_id":"first","shot_id":"first-shot-id","shot":1,"retained":{"start":1000,"end":1320}},
+      {"sequence_id":"first","shot_id":"second-shot-id","shot":3,"retained":{"start":1440,"end":1880}}
     ])
   );
   assert_eq!(
@@ -998,7 +998,7 @@ fn project_reuses_clips_across_shots_and_reopens_saved_sequences() {
   assert_eq!(
     page["data"]["clips"][0]["project_uses"],
     json!([
-      {"sequence_id":"first", "shot_id":"first-shot-id", "shot":1}
+      {"sequence_id":"first", "shot_id":"first-shot-id", "shot":1,"retained":{"start":1000,"end":1320}}
     ])
   );
   assert_eq!(viewer.state["duration_ms"], 920);
