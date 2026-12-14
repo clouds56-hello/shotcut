@@ -176,6 +176,10 @@ impl Session {
       }
     }
 
+    // A visual test may restore a saved layout, but never replace the user's session.
+    if review.offscreen() {
+      return;
+    }
     let (sender, receiver) = mpsc::channel();
     let folder = self.clips_dir.clone();
     let writer = thread::spawn(move || self.write_changes(receiver));

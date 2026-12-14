@@ -8,6 +8,8 @@ The [local JSON API](docs/agent.md) accepts complete shot lists, transport and c
 
 An agent can [preview a batch of trims](docs/agent.md#trim-an-active-sequence) with `dry_run`, then apply the batch as one undoable change. Passing the current `timeline_id` as `if_timeline` protects a write if someone has changed the shot order or timing in the meantime.
 
+For [automated checks](docs/agent.md#test-the-native-workflow), run the viewer with `--offscreen` and a private `--agent-socket` on a disposable project. Tests can inspect the native scene without taking focus or opening a second window on the desktop.
+
 ## Open a project
 
 Use a [sequence workspace](docs/sequence-files.md) to keep each timeline, its drafts, branches, saved versions, notes and audio in one local `.cut` file. A small `.cutproj` joins those files to a shared library. To migrate an existing project, choose a new output directory.

@@ -17,7 +17,7 @@ fn migrate(root: &Path) {
 }
 
 #[test]
-#[ignore = "launches a native GPUI window"]
+#[ignore = "runs an offscreen native viewer with local media"]
 fn viewer_zoom_is_local_to_the_monitor_and_keeps_the_edit_intact() {
   let folder = tempfile::tempdir().unwrap();
   let root = folder.path().canonicalize().unwrap();
@@ -101,7 +101,7 @@ fn viewer_zoom_is_local_to_the_monitor_and_keeps_the_edit_intact() {
 }
 
 #[test]
-#[ignore = "launches a native GPUI window"]
+#[ignore = "runs an offscreen native viewer with local media"]
 fn panel_widths_reflow_without_editing_or_switching_the_active_shot() {
   let folder = tempfile::tempdir().unwrap();
   let root = folder.path().canonicalize().unwrap();
@@ -162,7 +162,7 @@ fn panel_widths_reflow_without_editing_or_switching_the_active_shot() {
 }
 
 #[test]
-#[ignore = "launches a native GPUI window"]
+#[ignore = "runs an offscreen native viewer with local media"]
 fn fixed_playhead_follows_the_output_clock_without_changing_edits() {
   let folder = tempfile::tempdir().unwrap();
   let root = folder.path().canonicalize().unwrap();
@@ -226,7 +226,7 @@ fn fixed_playhead_follows_the_output_clock_without_changing_edits() {
 }
 
 #[test]
-#[ignore = "launches a native GPUI window"]
+#[ignore = "runs an offscreen native viewer with local media"]
 fn saved_edit_references_follow_sequence_ownership() {
   let folder = tempfile::tempdir().unwrap();
   let root = folder.path().canonicalize().unwrap();
@@ -274,7 +274,7 @@ fn saved_edit_references_follow_sequence_ownership() {
 }
 
 #[test]
-#[ignore = "launches a native GPUI window"]
+#[ignore = "runs an offscreen native viewer with local media"]
 fn match_frame_round_trips_repeated_clips_and_both_sides_of_a_dissolve() {
   let folder = tempfile::tempdir().unwrap();
   let root = folder.path().canonicalize().unwrap();
@@ -347,7 +347,7 @@ fn match_frame_round_trips_repeated_clips_and_both_sides_of_a_dissolve() {
 }
 
 #[test]
-#[ignore = "launches a native GPUI window"]
+#[ignore = "runs an offscreen native viewer with local media"]
 fn library_usage_tracks_the_working_cut_across_background_edits_and_history() {
   let folder = tempfile::tempdir().unwrap();
   let root = folder.path().canonicalize().unwrap();
@@ -411,7 +411,7 @@ fn library_usage_tracks_the_working_cut_across_background_edits_and_history() {
 }
 
 #[test]
-#[ignore = "launches a native GPUI window"]
+#[ignore = "runs an offscreen native viewer with local media"]
 fn history_survives_navigation_restart_and_a_standalone_relink() {
   let folder = tempfile::tempdir().unwrap();
   let root = folder.path().canonicalize().unwrap();
@@ -565,7 +565,7 @@ fn history_survives_navigation_restart_and_a_standalone_relink() {
 }
 
 #[test]
-#[ignore = "launches a native GPUI window"]
+#[ignore = "runs an offscreen native viewer with local media"]
 fn merge_preserves_both_legacy_saves_and_an_exported_draft() {
   let folder = tempfile::tempdir().unwrap();
   let root = folder.path().canonicalize().unwrap();

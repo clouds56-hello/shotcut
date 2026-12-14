@@ -441,9 +441,11 @@ impl Review {
     } else {
       None
     };
-    let mut mute_source = self.muted;
+    // Test playback exercises the same mix and timing while the local outputs stay silent.
+    let silent = self.offscreen || self.muted;
+    let mut mute_source = silent;
     if let Some(track) = self.music.track.as_mut() {
-      let (muted, volume) = track.mix.levels(enabled, self.muted);
+      let (muted, volume) = track.mix.levels(enabled, silent);
       if track.update(target, volume) {
         mute_source = muted;
       } else if self.comparing_versions() {

@@ -24,6 +24,7 @@ struct Options {
   source_dir: Option<PathBuf>,
   music: Option<PathBuf>,
   resume: bool,
+  offscreen: bool,
   agent_socket: Option<PathBuf>,
   agent_tracks: Vec<PathBuf>,
 }
@@ -37,6 +38,7 @@ fn options() -> Result<Option<Options>, String> {
     source_dir: None,
     music: None,
     resume: false,
+    offscreen: false,
     agent_socket: None,
     agent_tracks: Vec::new(),
   };
@@ -53,6 +55,7 @@ fn options() -> Result<Option<Options>, String> {
         ));
       }
       Some("--resume") => result.resume = true,
+      Some("--offscreen") => result.offscreen = true,
       Some("--agent-socket") => {
         result.agent_socket = Some(args.next().ok_or("--agent-socket needs a path")?.into());
       }
@@ -76,6 +79,9 @@ fn options() -> Result<Option<Options>, String> {
       }
       _ => return Err(format!("Unknown argument: {}", arg.to_string_lossy())),
     }
+  }
+  if result.offscreen && result.agent_socket.is_none() {
+    return Err("--offscreen requires --agent-socket".into());
   }
   if let Some(path) = project_path {
     if explicit_dirs || result.music.is_some() {
@@ -129,7 +135,7 @@ fn main() -> ExitCode {
   if cmd.as_deref() == Some(std::ffi::OsStr::new("agent")) {
     return agent::client(args);
   }
-  const USAGE: &str = "Usage: clip-review [--project MANIFEST | [--clips-dir DIRECTORY] [--source-dir DIRECTORY] [--music FILE]] [--resume] [--agent-socket PATH] [--agent-track FILE]...\n       clip-review agent --socket PATH [JSON]\n       clip-review migrate (--project MANIFEST [--earlier MANIFEST] | --clips-dir DIRECTORY --source-dir DIRECTORY) [--merge alternate=sequence] [--draft EXPORT] --output NEW_DIRECTORY [--full]\n       clip-review verify --project FILE [--source-dir DIRECTORY] [--full]\n       clip-review --sequence FILE.cut [--source-dir DIRECTORY]";
+  const USAGE: &str = "Usage: clip-review [--project MANIFEST | [--clips-dir DIRECTORY] [--source-dir DIRECTORY] [--music FILE]] [--resume] [--agent-socket PATH [--offscreen]] [--agent-track FILE]...\n       clip-review agent --socket PATH [JSON]\n       clip-review migrate (--project MANIFEST [--earlier MANIFEST] | --clips-dir DIRECTORY --source-dir DIRECTORY) [--merge alternate=sequence] [--draft EXPORT] --output NEW_DIRECTORY [--full]\n       clip-review verify --project FILE [--source-dir DIRECTORY] [--full]\n       clip-review --sequence FILE.cut [--source-dir DIRECTORY]";
   let options = match options() {
     Ok(Some(options)) => options,
     Ok(None) => {
@@ -167,13 +173,22 @@ fn main() -> ExitCode {
       return ExitCode::FAILURE;
     }
   };
-  gpui_platform::application()
+  // Keep AppKit and Metal available without registering a Dock app or presenting
+  // a window. The activation policy must be in place before the event loop starts.
+  let offscreen = options.offscreen;
+  let platform = gpui_platform::current_platform(false);
+  if offscreen {
+    platform.set_activation_policy(gpui::ActivationPolicy::Accessory);
+  }
+  gpui::Application::with_platform(platform)
     .with_quit_mode(QuitMode::LastWindowClosed)
     .run(move |cx: &mut App| {
       search::install_key_bindings(cx);
       review::install_key_bindings(cx);
       let bounds = Bounds::centered(None, size(px(1200.), px(815.)), cx);
       let mut window_options = WindowOptions {
+        focus: !offscreen,
+        show: !offscreen,
         titlebar: Some(TitlebarOptions {
           title: Some(
             options
@@ -194,12 +209,13 @@ fn main() -> ExitCode {
       let session = options
         .resume
         .then(|| session::Session::open(&options.clips_dir, &mut window_options, cx));
-      let window = cx.open_window(window_options, |window, cx| {
+      let window = cx.open_window(window_options, move |window, cx| {
         let review = cx.new(|cx| {
           review::Review::new(
             options.clips_dir,
             options.source_dir,
             options.project,
+            offscreen,
             window,
             cx,
           )
@@ -221,7 +237,8 @@ fn main() -> ExitCode {
       cx.spawn(async move |cx| {
         let result = window.await;
         cx.update(|cx| match result {
-          Ok(_) => cx.activate(true),
+          Ok(_) if !offscreen => cx.activate(true),
+          Ok(_) => (),
           Err(error) => {
             eprintln!("Could not open Clip Review: {error}");
             cx.quit();

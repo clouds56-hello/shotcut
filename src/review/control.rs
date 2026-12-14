@@ -1,5 +1,5 @@
-//! Local commands run on the same Review instance that owns the visible
-//! player. Socket workers never touch GPUI or the native decoders.
+//! Local commands run on the same Review instance that owns the player.
+//! Socket workers never touch GPUI or the native decoders.
 mod fingerprint;
 mod playback;
 mod review;
@@ -13,6 +13,11 @@ pub(super) use fingerprint::{fingerprint, hex};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::time::Instant;
+
+fn draw_offscreen(window: &mut Window, cx: &mut App) {
+  window.refresh();
+  window.draw(cx).clear(cx);
+}
 
 #[derive(Default)]
 pub(super) struct Connection {
@@ -163,6 +168,7 @@ impl Review {
   ) {
     self.agent_tracks = tracks;
     let folder = self.clips_dir.clone();
+    let offscreen = self.offscreen;
     self.control.worker = Some(cx.spawn_in(window, async move |view, cx| {
       loop {
         cx.background_executor()
@@ -192,7 +198,8 @@ impl Review {
               .update(|window, cx| {
                 view
                   .read_with(cx, |view, _| {
-                    !view.agent_settled(rendered.unwrap_or_else(|| window.is_visible()))
+                    !view
+                      .agent_settled(!offscreen && rendered.unwrap_or_else(|| window.is_visible()))
                   })
                   .unwrap_or(false)
               })
@@ -203,7 +210,32 @@ impl Review {
               .await;
           }
         }
+        // A hidden window has no display ticks. Thumbnail and waveform jobs
+        // load one item per surface per draw. Only a paused screenshot needs
+        // those extra frames. Bound the work well below the socket deadline.
+        #[cfg(feature = "visual-tests")]
+        if offscreen && command["op"] == "window_frame" {
+          let until = Instant::now() + Duration::from_secs(2);
+          while Instant::now() < until
+            && cx
+              .update(|window, cx| {
+                draw_offscreen(window, cx);
+                view
+                  .read_with(cx, |v, _| v.transport_rate() == 0. && v.previews_pending())
+                  .unwrap_or(false)
+              })
+              .unwrap_or(false)
+          {
+            cx.background_executor()
+              .timer(Duration::from_millis(20))
+              .await;
+          }
+        }
         let result = cx.update(|window, cx| {
+          // Draw outside the Review borrow. Never present this scene.
+          if offscreen && command["op"] == "wait" && command["rendered"] != false {
+            draw_offscreen(window, cx);
+          }
           view.update(cx, |view, cx| {
             if view.clips_dir != folder {
               return json!({"ok":false, "error":"The window switched clip folders."});
@@ -351,6 +383,7 @@ impl Review {
     let tape_ms = self.tape_position();
     json!({
       "revision":self.control.revision, "rendered_revision":self.control.rendered,
+      "offscreen":self.offscreen,"window_active":window.is_window_active(),
       "window_visible":window.is_visible(), "settled":self.agent_settled(false), "loading":self.loading, "load_failed":self.load_error.is_some(),
       "clip_count":self.library.clips.len(), "unreadable_clips":self.library.errors.len(),
       "visible_count":self.visible.len(), "shot":shot, "segment_id":self.current().map(|c| &c.segment_id),
@@ -515,14 +548,14 @@ impl Review {
       }
       #[cfg(feature = "visual-tests")]
       Command::WindowFrame {} => {
-        if !window.is_visible() || !self.agent_settled(true) {
-          return Err("Wait for a visible, settled window.".into());
+        if !(self.offscreen || window.is_visible()) || !self.agent_settled(true) {
+          return Err("Wait for a settled visible or offscreen viewer.".into());
         }
         return self.capture_scene(window);
       }
       Command::State {} => {}
       Command::Wait { rendered } => {
-        if !self.agent_settled(rendered.unwrap_or_else(|| window.is_visible())) {
+        if !self.agent_settled(rendered.unwrap_or_else(|| self.offscreen || window.is_visible())) {
           return Err("Still waiting on the viewer. Check state or wait again.".into());
         }
       }

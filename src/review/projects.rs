@@ -503,8 +503,10 @@ impl Review {
     match action {
       Action::List {} => {}
       Action::Focus {} => {
-        cx.activate(true);
-        window.activate_window();
+        if !self.offscreen {
+          cx.activate(true);
+          window.activate_window();
+        }
         return Ok(());
       }
       Action::Reload {} => self.reload_project(cx)?,

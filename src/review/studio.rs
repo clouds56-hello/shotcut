@@ -59,7 +59,12 @@ fn source_aspect(clip: &Clip) -> f64 {
 }
 
 impl Review {
-  // Exercise the scene presented by the live window, including GPUI monitor frames.
+  #[cfg(feature = "visual-tests")]
+  pub(super) fn previews_pending(&self) -> bool {
+    self.thumbnails.pending() || self.waveforms.pending()
+  }
+
+  // Exercise the GPUI scene, including processed monitor frames.
   // Keep pixel readback and its local-only storage out of production builds.
   #[cfg(feature = "visual-tests")]
   pub(super) fn capture_scene(&self, window: &Window) -> Result<serde_json::Value, String> {
@@ -80,7 +85,10 @@ impl Review {
     frame
       .write_to(&mut file, image::ImageFormat::Png)
       .map_err(|e| e.to_string())?;
-    Ok(serde_json::json!({"file":name, "width":frame.width(),"height":frame.height()}))
+    Ok(serde_json::json!({
+      "file":name, "width":frame.width(),"height":frame.height(),
+      "previews_pending":self.previews_pending(),
+    }))
   }
 
   fn studio_dir(&self, leaf: &str) -> Result<PathBuf, String> {
@@ -447,7 +455,7 @@ impl Review {
       self.open_monitor(t, 1., cx);
       return true;
     }
-    match m.poll(self.muted, cx) {
+    match m.poll(self.offscreen || self.muted, cx) {
       Ok(false) => return true,
       Ok(true) if m.end && m.rate != 0. => {
         if let Some(r) = &self.studio.repeat {
@@ -481,7 +489,7 @@ impl Review {
 
   pub(super) fn sync_monitor_audio(&self) -> bool {
     if let Some(m) = &self.studio.monitor {
-      m.mute(self.muted);
+      m.mute(self.offscreen || self.muted);
       true
     } else {
       false

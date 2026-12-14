@@ -82,6 +82,11 @@ pub(super) struct Waveforms {
 }
 
 impl Waveforms {
+  #[cfg(feature = "visual-tests")]
+  pub fn pending(&self) -> bool {
+    self.job.is_some()
+  }
+
   fn cancel(&self) {
     if let Some(job) = &self.job {
       job.cancelled.store(true, Ordering::Relaxed);

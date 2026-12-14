@@ -76,6 +76,7 @@ impl Viewer {
     let child = Command::new(APP)
       .current_dir(root)
       .args(args)
+      .arg("--offscreen")
       .arg("--agent-socket")
       .arg(&socket)
       .spawn()
@@ -118,6 +119,11 @@ impl Viewer {
       )
     });
     assert_eq!(reply["ok"], output.status.success(), "{command}: {reply}");
+    if let Some(state) = reply.get("state") {
+      assert_eq!(state["offscreen"], true, "{command}");
+      assert_eq!(state["window_visible"], false, "{command}");
+      assert_eq!(state["window_active"], false, "{command}");
+    }
     reply
   }
 
@@ -171,9 +177,7 @@ impl Viewer {
       assert_eq!(self.state["settled"], true, "{reply}");
       assert_eq!(self.state["handoff_pending"], false, "{reply}");
       assert_eq!(self.state["revision"], revision, "{reply}");
-      if self.state["window_visible"] == true {
-        assert_eq!(self.state["rendered_revision"], revision, "{reply}");
-      }
+      assert_eq!(self.state["rendered_revision"], revision, "{reply}");
       assert_eq!(self.state["media"], "ready", "{reply}");
       assert_eq!(self.state["playing"], false, "{reply}");
       assert_eq!(self.state["flag_error"], false, "{reply}");
@@ -198,6 +202,61 @@ impl Viewer {
     assert_eq!(reply["state"]["revision"], self.state["revision"]);
     assert_eq!(reply["state"]["edit"], self.state["edit"]);
   }
+}
+
+#[test]
+fn offscreen_requires_a_control_socket() {
+  let output = Command::new(APP).arg("--offscreen").output().unwrap();
+  assert!(!output.status.success());
+  assert!(String::from_utf8_lossy(&output.stderr).contains("requires --agent-socket"));
+}
+
+#[cfg(feature = "visual-tests")]
+#[test]
+#[ignore = "renders a local offscreen Metal scene"]
+fn offscreen_renders_without_activation_or_writing_a_session() {
+  let folder = tempfile::tempdir().unwrap();
+  let root = folder.path().canonicalize().unwrap();
+  fs::set_permissions(&root, fs::Permissions::from_mode(0o700)).unwrap();
+  fixtures(&root);
+  let mut viewer = Viewer::launch_with(
+    &root,
+    &["--clips-dir", "clips", "--source-dir", "media", "--resume"],
+  );
+  let capture = |v: &Viewer| {
+    let result = v.call(json!({"op":"window_frame"}));
+    let info = &result["data"];
+    let file = root
+      .join("clips/.clip-review/ui-checks")
+      .join(info["file"].as_str().unwrap());
+    let image = image::open(file).unwrap().into_rgba8();
+    assert_eq!(info["width"], image.width());
+    assert_eq!(info["height"], image.height());
+    assert_eq!(info["previews_pending"], false);
+    assert!(image.width() >= 820 && image.height() >= 540);
+    image
+  };
+  viewer.change(json!({"op":"effects","action":"view","view":"framing"}));
+  let fit = capture(&viewer);
+  viewer.change(json!({"op":"view","viewer_zoom":3.}));
+  let detail = capture(&viewer);
+  assert_eq!(fit.dimensions(), detail.dimensions());
+  let center = |image: &image::RgbaImage| {
+    image::imageops::crop_imm(
+      image,
+      image.width() / 2 - 60,
+      image.height() / 3 - 50,
+      120,
+      100,
+    )
+    .to_image()
+  };
+  assert_ne!(
+    center(&fit),
+    center(&detail),
+    "A rendered wait must update the hidden picture"
+  );
+  assert!(!root.join("clips/.clip-review/session.json").exists());
 }
 
 fn trim_intro() -> Value {
@@ -602,7 +661,7 @@ fn reopen_trimmed_version(viewer: &mut Viewer) {
 }
 
 #[test]
-#[ignore = "launches a native GPUI window"]
+#[ignore = "runs an offscreen native viewer with local media"]
 fn edit_and_revisit_a_frame_through_the_live_agent() {
   let folder = tempfile::tempdir().unwrap();
   let root = folder.path().canonicalize().unwrap();
@@ -685,7 +744,7 @@ fn render_transition_frame(viewer: &mut Viewer, root: &Path) {
 }
 
 #[test]
-#[ignore = "launches a native GPUI window"]
+#[ignore = "runs an offscreen native viewer with local media"]
 fn frame_retime_and_render_an_edit_through_the_live_agent() {
   let folder = tempfile::tempdir().unwrap();
   let root = folder.path().canonicalize().unwrap();
@@ -961,7 +1020,7 @@ fn project_fixtures(root: &Path) -> Vec<(PathBuf, Vec<u8>)> {
 }
 
 #[test]
-#[ignore = "launches a native GPUI window"]
+#[ignore = "runs an offscreen native viewer with local media"]
 fn project_reuses_clips_across_shots_and_reopens_saved_sequences() {
   let folder = tempfile::tempdir().unwrap();
   let root = folder.path().canonicalize().unwrap();
@@ -1209,7 +1268,7 @@ fn project_reuses_clips_across_shots_and_reopens_saved_sequences() {
 }
 
 #[test]
-#[ignore = "launches a native GPUI window"]
+#[ignore = "runs an offscreen native viewer with local media"]
 fn project_background_edits_follow_the_sequence_while_the_viewer_browses() {
   let folder = tempfile::tempdir().unwrap();
   let root = folder.path().canonicalize().unwrap();
@@ -1334,7 +1393,7 @@ fn project_background_edits_follow_the_sequence_while_the_viewer_browses() {
 }
 
 #[test]
-#[ignore = "launches a native GPUI window"]
+#[ignore = "runs an offscreen native viewer with local media"]
 fn project_background_replacement_and_playback_use_independent_cursors() {
   let folder = tempfile::tempdir().unwrap();
   let root = folder.path().canonicalize().unwrap();

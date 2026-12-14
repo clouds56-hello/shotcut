@@ -118,6 +118,7 @@ pub struct Review {
   project_start: Option<String>,
   sequence_positions: std::collections::HashMap<String, u64>,
   tabs: std::collections::HashMap<String, projects::Tab>,
+  offscreen: bool,
   clips_dir: PathBuf,
   source_dir: Option<PathBuf>,
   library: Library,
@@ -177,6 +178,7 @@ impl Review {
     clips_dir: PathBuf,
     source_dir: Option<PathBuf>,
     project: Option<crate::project::Project>,
+    offscreen: bool,
     window: &mut Window,
     cx: &mut Context<Self>,
   ) -> Self {
@@ -190,7 +192,7 @@ impl Review {
       cx.notify();
     });
     let focus = cx.focus_handle();
-    let player = Player::new(window, cx).inspect(|player| {
+    let mut player = Player::new(window, cx).inspect(|player| {
       let surface = player.view();
       surface.reserve_action::<FocusSearch>();
       surface.reserve_action::<ReloadClips>();
@@ -200,6 +202,9 @@ impl Review {
       surface.reserve_action::<UndoReview>();
       surface.reserve_action::<RedoReview>();
     });
+    if let Ok(player) = &mut player {
+      player.set_muted(offscreen);
+    }
     let poll_player = cx.spawn(async move |view, cx| {
       let mut interval_ms = 16;
       loop {
@@ -235,6 +240,7 @@ impl Review {
       }
     });
     let mut view = Self {
+      offscreen,
       project_start: project.as_ref().and_then(|p| p.default_sequence_id.clone()),
       project,
       sequence_positions: Default::default(),
@@ -297,6 +303,10 @@ impl Review {
     };
     view.reload(cx);
     view
+  }
+
+  pub(crate) fn offscreen(&self) -> bool {
+    self.offscreen
   }
 
   pub fn focus_player(&self, window: &mut Window, cx: &mut Context<Self>) {

@@ -72,6 +72,12 @@ enum Target {
 }
 
 impl Thumbnails {
+  #[cfg(feature = "visual-tests")]
+  pub fn pending(&self) -> bool {
+    let cache = self.0.borrow();
+    cache.pool.is_some() || cache.strip.is_some()
+  }
+
   pub fn poster(
     &self,
     source_dir: Option<&Path>,

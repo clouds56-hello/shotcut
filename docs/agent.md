@@ -38,7 +38,7 @@ Send one JSON object at a time. The `capabilities` response lists `project_actio
 | Request | Result |
 | --- | --- |
 | `{"op":"project","action":"list"}` | Read the project name, clip count, active sequence ID and each sequence's duration, shot count, latest version and export filename. |
-| `{"op":"project","action":"focus"}` | Bring the existing window forward. |
+| `{"op":"project","action":"focus"}` | Bring the existing interactive window forward. Offscreen instances stay hidden. |
 | `{"op":"project","action":"open","sequence_id":"short"}` | Resume the open tab for `short` or load its latest saved version, falling back to its manifest shot list. Add `"base":true` to open that original list directly. |
 | `{"op":"project","action":"source"}` | Match the selected shot's frame in the source library. Add `"shot_id":"return"` to target another shot at its retained start or `"segment_id":"turn"` to open a library clip, including one outside the cut. Filters hiding the source are cleared. |
 | `{"op":"project","action":"match_frame","clip_id":"turn","sequence_id":"main","shot_id":"return"}` | From the Library, open this placement of the selected clip in the working cut. Uses the current source time if retained, otherwise the shot start. Optional `source_ms` must lie inside the retained interval. Resumes the working tab from history. In a transition the viewer selects the matching input if Program favors the adjacent shot. |
@@ -285,6 +285,27 @@ Add, update and resolve return the proposed `data.note_revision`. Wait for the w
 
 ## Test the native workflow
 
-Run `cargo test` for model and socket tests. Run `cargo test --test agent_live -- --ignored` on macOS to launch a separate viewer with generated silent footage. The test uses FFmpeg with libx264. Set `CLIP_REVIEW_FFMPEG` if it is outside the executable search path.
+Run `cargo test` for model and socket tests. The macOS integration suite generates silent footage with FFmpeg and libx264. Set `CLIP_REVIEW_FFMPEG` if FFmpeg is outside the executable search path. Use one test thread to bound concurrent decoders and GPU work.
 
-For a visual check, build with `cargo build --features visual-tests`. In the visible viewer send `{"op":"wait","rendered":true}`, then `{"op":"window_frame"}`. The second request reads the most recently drawn GPUI scene and returns a filename under the clip folder’s `.clip-review/ui-checks/`. It includes frames from the processed monitor. A separate native video surface may be absent from a GPUI readback. Verify native playback and pointer input in the actual window as well. This operation is omitted from default builds. Keep the resulting PNGs local.
+```sh
+cargo test --features visual-tests --test agent_live -- --include-ignored --test-threads=1
+```
+
+The test harness always launches the native viewer with `--offscreen`. That option requires a private agent socket. The process runs without a Dock icon or visible window, keeps local audio outputs silent and ignores requests to bring the window forward. The logical mute setting and rendered media are unchanged. With `--resume`, an offscreen viewer can read an existing session without overwriting it. Edits still write to disk. Use temporary media and an isolated project copy.
+
+For a visual check, start a dedicated offscreen viewer in one terminal. Substitute your test clip and media folders.
+
+```sh
+cargo build --features visual-tests
+mkdir -m 700 ./test-control
+./target/debug/clip-review --offscreen --agent-socket ./test-control/viewer.sock --clips-dir ./test-clips --source-dir ./test-media
+```
+
+Send commands to the private test socket from a second terminal. Check that `state.offscreen` is true and both `window_visible` and `window_active` are false.
+
+```sh
+./target/debug/clip-review agent --socket ./test-control/viewer.sock '{"op":"wait","rendered":true}'
+./target/debug/clip-review agent --socket ./test-control/viewer.sock '{"op":"window_frame"}'
+```
+
+In offscreen mode a rendered wait draws a GPUI scene on demand without displaying it. This is the default for `wait`. Use `rendered:false` for model-only checks. The `visual-tests` feature adds `window_frame`, which returns a PNG filename under the clip folder’s `.clip-review/ui-checks/`. Keep these files local. For a paused offscreen capture, the viewer draws for up to two seconds to load thumbnails and waveforms. If `data.previews_pending` is true, request another frame for a complete strip. The scene includes processed frames and viewer overlays. The separate AVPlayer surface can be absent. Use a processed preview or Framing for pixel comparisons. Stop the test process when finished.
