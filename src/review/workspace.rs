@@ -429,6 +429,8 @@ impl Render for Review {
       .capture_any_mouse_up(cx.listener(Self::finish_view_pan))
       .on_mouse_up_out(MouseButton::Left, cx.listener(Self::finish_view_pan))
       .on_mouse_up_out(MouseButton::Middle, cx.listener(Self::finish_view_pan))
+      .capture_any_mouse_up(cx.listener(Self::finish_mark_drag))
+      .on_mouse_up_out(MouseButton::Left, cx.listener(Self::finish_mark_drag))
       .capture_any_mouse_up(cx.listener(Self::finish_resize))
       .on_mouse_up_out(MouseButton::Left, cx.listener(Self::finish_resize))
       .key_context("ClipReview")
@@ -592,6 +594,9 @@ impl Render for Review {
           )
           .when(self.viewer.dragging(), |body| {
             body.child(self.pan_layer(cx))
+          })
+          .when(self.dragged_mark().is_some(), |body| {
+            body.child(self.mark_drag_layer(cx))
           })
           .when(self.panel_drag.is_some(), |body| {
             body.child(self.resize_layer(cx))

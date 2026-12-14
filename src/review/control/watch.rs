@@ -215,7 +215,7 @@ fn playback_token(state: &Value) -> String {
     &state["media"],
     &state["seeking"],
     &state["handoff_pending"],
-    &state["range"],
+    (&state["range"], &state["mark_drag"]),
     &state["marker"],
     &state["loading"],
     &state["load_failed"],

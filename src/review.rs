@@ -106,6 +106,7 @@ enum MediaState {
 }
 
 struct Scrub {
+  mark: Option<marks::Drag>,
   span: timeline::Span,
   source_ms: u64,
   resume_rate: f32,
@@ -904,18 +905,28 @@ impl Review {
     let Some(source_ms) = span.scrub_time(bounds, x) else {
       return;
     };
+    self.begin_scrub(
+      Scrub {
+        span,
+        source_ms,
+        mark: None,
+        resume_rate: if self.snapshot.audition.is_some() {
+          0.
+        } else {
+          self.snapshot.rate
+        },
+      },
+      window,
+      cx,
+    );
+  }
+
+  fn begin_scrub(&mut self, scrub: Scrub, window: &mut Window, cx: &mut Context<Self>) {
     self.clear_skim(cx);
     self.tape.cancel();
     self.focus.focus(window, cx);
-    self.scrub = Some(Scrub {
-      span,
-      source_ms,
-      resume_rate: if self.snapshot.audition.is_some() {
-        0.
-      } else {
-        self.snapshot.rate
-      },
-    });
+    let source_ms = scrub.source_ms;
+    self.scrub = Some(scrub);
     self.point_index = None;
     self.status = None;
     if let (Some(_), Some(row)) = (self.monitor_position(), self.current_row()) {
@@ -930,8 +941,16 @@ impl Review {
   }
 
   fn drag_scrub(&mut self, bounds: Bounds<Pixels>, x: Pixels, cx: &mut Context<Self>) {
-    if let Some(scrub) = &mut self.scrub
+    if let Some(scrub) = &self.scrub
+      && scrub.mark.is_none()
       && let Some(source_ms) = scrub.span.scrub_time(bounds, x)
+    {
+      self.scrub_to(source_ms, cx);
+    }
+  }
+
+  fn scrub_to(&mut self, source_ms: u64, cx: &mut Context<Self>) {
+    if let Some(scrub) = &mut self.scrub
       && scrub.source_ms != source_ms
     {
       scrub.source_ms = source_ms;
@@ -947,6 +966,9 @@ impl Review {
   }
 
   fn end_scrub(&mut self, bounds: Bounds<Pixels>, x: Pixels, cx: &mut Context<Self>) {
+    if self.dragged_mark().is_some() {
+      return;
+    }
     self.drag_scrub(bounds, x, cx);
     let Some(scrub) = self.scrub.take() else {
       return;

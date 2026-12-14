@@ -1,6 +1,8 @@
 //! Local commands run on the same Review instance that owns the player.
 //! Socket workers never touch GPUI or the native decoders.
 mod fingerprint;
+#[cfg(feature = "visual-tests")]
+mod gestures;
 mod playback;
 mod review;
 mod target;
@@ -22,6 +24,8 @@ fn draw_offscreen(window: &mut Window, cx: &mut App) {
 #[derive(Default)]
 pub(super) struct Connection {
   #[cfg(feature = "visual-tests")]
+  mark_centers: [gestures::Center; 2],
+  #[cfg(feature = "visual-tests")]
   pub(super) still: Option<std::sync::Arc<gpui::RenderImage>>,
   worker: Option<Task<()>>,
   watching: bool,
@@ -33,6 +37,10 @@ pub(super) struct Connection {
 
 impl Connection {
   pub(super) fn rendered(&mut self, pending: bool) {
+    #[cfg(feature = "visual-tests")]
+    for center in &self.mark_centers {
+      center.set(None);
+    }
     if !pending {
       self.rendered = self.revision;
     }
@@ -464,7 +472,7 @@ impl Review {
       "seeking":self.snapshot.seeking, "source_ms":self.snapshot.ready.then_some(self.snapshot.source_ms),
       "tape_ms":tape_ms, "duration_ms":self.tape_duration(),
       "timecode":self.preview.as_ref().map(|_| playhead::format(tape_ms)),
-      "range":self.selection(), "marker":self.point_index.map(|index|index+1),
+      "range":self.selection(), "mark_drag": self.dragged_mark(), "marker":self.point_index.map(|index|index+1),
       "edit":self.agent_edit_state(),"cut":self.comparison.agent_cut_state(),
       "music":self.agent_music_state(),"notes":self.agent_notes_state(),
       "view":self.agent_view_state(window, cx),
@@ -628,7 +636,7 @@ impl Review {
           "edit_actions":["list","picks","select","open","compare","cancel_compare","switch","edit_active","save","export","keep_editing","return","discard"],
           "notes_actions":["list","add","update","resolve","jump","previous","next","panel","export"],
           "music_actions":["state","tracks","load","set","hits","align","undo","remove"],
-          "marks_actions":["in","out","go_in","go_out","clear","set","marker","next","previous","play","loop"],
+          "marks_actions":["in","out","go_in","go_out","adjust","clear","set","marker","next","previous","play","loop"],
           "transport_actions":playback::TRANSPORT, "cut_actions":playback::CUTS,
         });
         capabilities["file_scopes"] = json!(["all", "unclipped", "marked"]);

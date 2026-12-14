@@ -199,11 +199,19 @@ impl Player {
     Some(self.clip.as_ref()?.frame_bounds(false))
   }
 
+  pub fn frame_at_ms(&self, source_ms: u64) -> Option<Range<u64>> {
+    Some(
+      self
+        .clip
+        .as_ref()?
+        .frame_bounds_at(media_time(source_ms), false),
+    )
+  }
+
   // Out is exclusive in the data model. Navigate to the first instant
   // of its last sample so stepping forward leaves the selection.
   pub fn last_frame_start(&self, range: &Range<u64>) -> Option<u64> {
-    let clip = self.clip.as_ref()?;
-    let frame = clip.frame_bounds_at(media_time(range.end.checked_sub(1)?), false);
+    let frame = self.frame_at_ms(range.end.checked_sub(1)?)?;
     Some(frame.start.max(range.start))
   }
 

@@ -106,3 +106,83 @@ fn waveform_tracks_source_time_through_zoom_silence_and_file_switches() {
   v.change(json!({"op":"files","action":"clips"}));
   assert!(v.state["files"]["waveform"].is_null());
 }
+
+#[test]
+#[ignore = "runs an offscreen native viewer with local media"]
+fn moving_one_source_edge_preserves_the_other_and_shows_the_included_frame() {
+  let dir = tempfile::tempdir().unwrap();
+  let root = dir.path().canonicalize().unwrap();
+  fs::set_permissions(&root, fs::Permissions::from_mode(0o700)).unwrap();
+  let originals = fixtures(&root);
+  let mut v = Viewer::launch(&root);
+  let adjust = |edge: &str, source_ms: u64| json!({"op":"marks","action":"adjust","edge":edge,"source_ms":source_ms});
+  v.change(json!({"op":"files","action":"open","source_file":"sample.mp4","source_ms":800}));
+  v.reject(adjust("in", 457));
+  v.change(json!({"op":"marks","action":"set","start_ms":400,"end_ms":1600}));
+  v.change(json!({"op":"files","action":"filter","scope":"marked"}));
+  v.reject(adjust("out", 3000));
+  v.reject(adjust("left", 100));
+  v.change(adjust("in", 457));
+  assert_eq!(v.state["range"], json!(440..1600));
+  assert_eq!(v.state["source_ms"], 440);
+  v.change(adjust("out", 1221));
+  assert_eq!(v.state["range"], json!(440..1240));
+  assert_eq!(v.state["source_ms"], 1200);
+  v.change(adjust("in", 2000));
+  assert_eq!(v.state["range"], json!(1200..1240));
+  v.change(adjust("out", 0));
+  assert_eq!(v.state["range"], json!(1200..1240));
+  assert_eq!(v.state["files"]["visible_count"], 1);
+  v.change(json!({"op":"files","action":"clips","clip_id":"middle"}));
+  assert!(v.state["range"].is_null());
+  v.change(json!({"op":"marks","action":"in"}));
+  v.reject(adjust("out", 2000));
+  v.change(adjust("out", 1655));
+  assert_eq!(v.state["range"], json!(1200..1680));
+  assert_eq!(v.state["source_ms"], 1640);
+  v.change(json!({"op":"files","action":"match"}));
+  assert_eq!(v.state["range"], json!(1200..1240));
+  for (path, bytes) in originals {
+    assert_eq!(fs::read(path).unwrap(), bytes);
+  }
+}
+
+#[cfg(feature = "visual-tests")]
+#[test]
+#[ignore = "dispatches a drag inside a hidden GPUI scene"]
+fn drag_handles_in_zoomed_files_and_clips_cancel_without_rounding_existing_marks() {
+  let dir = tempfile::tempdir().unwrap();
+  let root = dir.path().canonicalize().unwrap();
+  fs::set_permissions(&root, fs::Permissions::from_mode(0o700)).unwrap();
+  fixtures(&root);
+  let mut v = Viewer::launch(&root);
+  let drag = |edge: &str, delta_px: i32, cancel: bool| json!({"op":"marks","action":"test_drag","edge":edge,"delta_px":delta_px,"cancel":cancel});
+  v.change(json!({"op":"files","action":"open","source_file":"sample.mp4","source_ms":1480}));
+  v.change(json!({"op":"view","zoom":"frames"}));
+  let viewport = v.state["view"]["viewport"].clone();
+  v.change(json!({"op":"marks","action":"set","start_ms":1207,"end_ms":1741}));
+  v.change(drag("out", -120, true));
+  assert!(v.state["mark_drag"].is_null());
+  assert_eq!(v.state["range"], json!(1207..1741));
+  assert_eq!(v.state["source_ms"], 1480);
+  assert_eq!(v.state["view"]["viewport"], viewport);
+  v.change(drag("in", 100, false));
+  assert!(v.state["mark_drag"].is_null());
+  let start = v.state["range"]["start"].as_u64().unwrap();
+  assert!(start > 1207 && start < 1510, "{start}");
+  assert_eq!(start % 40, 0);
+  assert_eq!(v.state["source_ms"], start);
+  assert_eq!(v.state["range"]["end"], 1741);
+  v.change(drag("out", -2000, false));
+  assert_eq!(v.state["range"], json!(start..start + 40));
+  v.change(json!({"op":"files","action":"clips","clip_id":"middle"}));
+  v.change(json!({"op":"marks","action":"set","start_ms":1000,"end_ms":2000}));
+  v.change(drag("out", -140, false));
+  assert!(v.state["mark_drag"].is_null());
+  let end = v.state["range"]["end"].as_u64().unwrap();
+  assert!(end < 2000 && end > 1400, "{end}");
+  assert_eq!(v.state["source_ms"], end - 40);
+  assert_eq!(v.state["range"]["start"], 1000);
+  v.change(drag("in", 2000, false));
+  assert_eq!(v.state["range"], json!(end - 40..end));
+}

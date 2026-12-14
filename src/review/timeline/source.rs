@@ -3,7 +3,12 @@ use super::*;
 use crate::review::marks::Mark;
 
 impl Review {
-  pub(in crate::review) fn source_selection(&self, span: Span, footer: f32) -> Option<Div> {
+  pub(in crate::review) fn source_selection(
+    &self,
+    span: Span,
+    width: f32,
+    cx: &Context<Self>,
+  ) -> Option<Div> {
     let range = self.selection()?;
     if range.start >= span.end || range.end <= span.start {
       return None;
@@ -17,21 +22,52 @@ impl Review {
         .bottom_0()
         .bg(gpui::rgba(0x080a0dc0))
     };
-    // Keep the boundary flags visible even when the two samples are less
-    // than a screen pixel apart. The actual interval is never widened.
-    let flag = || {
-      div()
+    // Put both grips outside the range so a one-frame selection still
+    // provides two independent targets. Leave the waveform free to scrub.
+    let grip = |edge| {
+      let (label, at) = match edge {
+        Mark::In => ("Adjust In", range.start),
+        Mark::Out => ("Adjust Out", range.end),
+      };
+      let line = || div().w(px(1.)).h(px(10.)).bg(rgb(SELECTED));
+      let handle = div()
+        .id(label)
+        .role(gpui::Role::Slider)
+        .aria_label(format!("{label}  {}", format_time(at)))
+        .tooltip(hint(format!("{label}  ·  Drag to trim, Esc to cancel")))
+        .occlude()
+        .cursor_col_resize()
         .absolute()
-        .top(px(25.))
-        .w(px(7.))
-        .h(px(6.))
-        .bg(rgb(ACCENT))
+        .top(px(29.))
+        .w(px(12.))
+        .h(px(24.))
+        .flex()
+        .items_center()
+        .justify_center()
+        .gap(px(2.))
+        .bg(rgb(if self.dragged_mark() == Some(edge) {
+          TEXT
+        } else {
+          ACCENT
+        }))
+        .hover(|s| s.bg(rgb(TEXT)))
+        .child(line())
+        .child(line())
+        .on_mouse_down(
+          MouseButton::Left,
+          cx.listener(move |v, event: &gpui::MouseDownEvent, w, cx| {
+            cx.stop_propagation();
+            v.begin_mark_drag(edge, span, width, event.position.x, w, cx);
+          }),
+        );
+      #[cfg(feature = "visual-tests")]
+      let handle = handle.when(self.offscreen, |d| d.child(self.measure_mark(edge)));
+      handle
     };
     Some(
       div()
         .absolute()
         .inset_0()
-        .bottom(px(footer))
         .child(shade().left_0().w(left))
         .child(shade().right_0().w(right))
         .child(
@@ -48,10 +84,10 @@ impl Review {
             .border_color(rgb(ACCENT)),
         )
         .when(range.start >= span.start, |d| {
-          d.child(flag().left(left).ml(px(-6.)))
+          d.child(grip(Mark::In).left(left).ml(px(-12.)))
         })
         .when(range.end <= span.end, |d| {
-          d.child(flag().right(right).mr(px(-6.)))
+          d.child(grip(Mark::Out).right(right).mr(px(-12.)))
         }),
     )
   }
@@ -71,7 +107,11 @@ impl Review {
         .id(id)
         .role(gpui::Role::Button)
         .aria_label(label)
-        .text_color(rgb(ACCENT))
+        .text_color(rgb(if self.dragged_mark() == Some(edge) {
+          TEXT
+        } else {
+          ACCENT
+        }))
         .cursor_pointer()
         .hover(|s| s.text_color(rgb(TEXT)))
         .tooltip(hint(label))

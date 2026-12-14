@@ -156,7 +156,7 @@ impl Review {
           )
         })
       })
-      .children(self.source_selection(span, 0.))
+      .children(self.source_selection(span, track_width, cx))
       .children(self.usage_strips(clip, span))
       .when(self.snapshot.ready, |track| {
         track.child(Self::source_playhead(span, span.start + elapsed))

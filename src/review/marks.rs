@@ -1,13 +1,16 @@
+mod adjust;
+pub(super) use adjust::Drag;
+
 use super::*;
 use std::ops::Range;
 
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy, Default, Debug, Eq, PartialEq)]
 pub(super) struct Marks {
   pub(super) start: Option<u64>,
   pub(super) end: Option<u64>,
 }
 
-#[derive(Clone, Copy, serde::Deserialize)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Deserialize, serde::Serialize)]
 #[serde(rename_all = "snake_case")]
 pub(super) enum Mark {
   In,
@@ -111,8 +114,13 @@ impl Review {
     if self.scrub.is_some() || !self.snapshot.ready || self.preview.is_some() {
       return Err("Choose a playable source.".into());
     }
+    let t = self.mark_time(edge)?;
+    self.seek_mark(t, window, cx)
+  }
+
+  fn mark_time(&self, edge: Mark) -> Result<u64, String> {
     let range = self.selection().ok_or("Set a source range first.")?;
-    let t = match edge {
+    Ok(match edge {
       Mark::In => range.start,
       Mark::Out if self.monitor_position().is_some() => {
         studio::frame_edge(range.end, true).max(range.start)
@@ -123,7 +131,15 @@ impl Review {
         .ok()
         .and_then(|p| p.last_frame_start(&range))
         .ok_or("Video track unavailable.")?,
-    };
+    })
+  }
+
+  fn seek_mark(
+    &mut self,
+    t: u64,
+    window: &mut Window,
+    cx: &mut Context<Self>,
+  ) -> Result<(), String> {
     if self.files.active() {
       self.seek_file(t, cx)?;
     } else {
@@ -168,11 +184,7 @@ impl Review {
     self.tape.cancel();
     let mut marks = self.source_marks();
     if self.monitor_position().is_some() {
-      let s = &self.snapshot;
-      let ms = s.source_ms.min(s.end_ms - 1);
-      let end = studio::frame_edge(ms, false).min(s.end_ms);
-      let start = studio::frame_edge(ms.saturating_add(1), true).max(s.start_ms);
-      marks.set(edge, start..end);
+      marks.set(edge, self.monitor_sample(self.snapshot.source_ms));
       self.set_source_marks(marks, cx);
       self.pause_monitor(cx);
       self.focus_player(window, cx);

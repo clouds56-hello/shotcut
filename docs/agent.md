@@ -103,6 +103,10 @@ Use the same `marks` operations in Files and Clips. The current range is availab
 {"op":"reference"}
 ```
 
+To move one edge of an existing range, send `{"op":"marks","action":"adjust","edge":"out","source_ms":3125}` and then `wait`. Use `in` to set the first included frame or `out` to set the last included frame. Supply a time inside the source in either case. The viewer pauses on the included frame. A move past the opposite mark stops on its sample and preserves that mark's exact timestamp. Use `set` for literal millisecond boundaries.
+
+The teal handles on the filmstrip use the same frame rules. Watch `playback` for the live range and `state.mark_drag` (`in`, `out` or null). Wait for null before sending commands that change the active viewer. Esc restores the original range and playhead.
+
 In Files, `reference` returns just `source_file`, `start_ms` and `end_ms`. Without marks it covers the whole video track. The end is exclusive. `go_out` lands on the last included video sample. To review it repeatedly, send `{"op":"marks","action":"loop"}` and stop with `{"op":"transport","action":"pause"}`. Marker navigation remains specific to Clips.
 
 In Files use `{"op":"view","zoom":"clip"}` to frame the marked range, the clip at the playhead, or one second in that order. The `frames`, `in`, `out`, `fit` and `center` zoom actions also work in Files. A request such as `{"op":"view","viewport_span_ms":5000}` sets a five-second view around the playhead. All zoom requests leave the playhead and marks unchanged. `state.view.viewport` gives the visible filmstrip interval in source milliseconds. The overview still covers the entire recording.
@@ -306,7 +310,7 @@ The optional positive integer counts changed replies, including the initial snap
 | `cut` | Comparison panes and adjustments. |
 | `decisions` | Review flags across all clips. |
 | `view` | Filters, panels and timeline view. |
-| `playback` | Current shot, transport transitions, marks and paused playhead. Normal frame advance during playback is omitted. |
+| `playback` | Current shot, transport transitions, marks, active range handle and paused playhead. Normal frame advance during playback is omitted. |
 | `music` | Track and mix settings. |
 
 The viewer compares snapshots roughly every 120 ms. Several changes can appear together, and a change reversed between samples can go unseen. There is no event replay. A reply can show work in progress. Use `wait` when you need a settled result, then read the relevant details again.
@@ -416,4 +420,6 @@ Send commands to the private test socket from a second terminal. Check that `sta
 ./target/debug/clip-review agent --socket ./test-control/viewer.sock '{"op":"window_frame"}'
 ```
 
-In offscreen mode a rendered wait draws a GPUI scene on demand without displaying it. This is the default for `wait`. Use `rendered:false` for model-only checks. The `visual-tests` feature adds `window_frame`, which returns a PNG filename under the clip folder’s `.clip-review/ui-checks/`. Keep these files local. For a paused offscreen capture, the viewer draws for up to two seconds to load thumbnails and waveforms. If `data.previews_pending` is true, request another frame for a complete strip. The scene includes processed frames and viewer overlays. For a paused native player, the offscreen capture decodes a still from the loaded video asset at the playhead. This checks source framing and layout. It does not capture the separate AVPlayer surface during live playback. Stop the test process when finished.
+In offscreen mode a rendered wait draws a GPUI scene on demand without displaying it. This is the default for `wait`. Use `rendered:false` for model-only checks. The `visual-tests` feature adds `window_frame`, which returns a PNG filename under the clip folder’s `.clip-review/ui-checks/`. Keep these files local. For a paused offscreen capture, the viewer draws for up to two seconds to load thumbnails and waveforms. If `data.previews_pending` is true, request another frame for a complete strip. The scene includes processed frames and viewer overlays. For a paused native player, the offscreen capture decodes a still from the loaded video asset at the playhead. This checks source framing and layout. It does not capture the separate AVPlayer surface during live playback.
+
+To test a rendered handle, set marks, wait for the scene and send `{"op":"marks","action":"test_drag","edge":"in","delta_px":60,"cancel":true}`. This test action requires `visual-tests` and a hidden, inactive offscreen viewer. It dispatches a drag from the measured handle inside GPUI, optionally presses Esc before release and leaves system input alone. Wait again before checking the result. Stop the test process when finished.

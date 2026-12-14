@@ -11,13 +11,19 @@ impl Review {
       .viewport
       .resized(range.end.saturating_sub(range.start));
     let at = self.file_time();
-    if view.zoomed() && (self.files.detached_at != Some(at) || self.transport_rate() != 0.) {
+    if self.dragged_mark().is_none()
+      && view.zoomed()
+      && (self.files.detached_at != Some(at) || self.transport_rate() != 0.)
+    {
       view.follow(at.saturating_sub(range.start), self.transport_rate());
     }
     view
   }
 
   pub(in crate::review) fn follow_file_view(&mut self) {
+    if self.dragged_mark().is_some() {
+      return;
+    }
     self.files.viewport = self.recording_view();
     if self.files.detached_at != Some(self.file_time()) || self.transport_rate() != 0. {
       self.files.detached_at = None;

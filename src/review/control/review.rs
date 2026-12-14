@@ -73,9 +73,26 @@ pub(super) enum Marks {
   Out {},
   GoIn {},
   GoOut {},
+  #[cfg(feature = "visual-tests")]
+  TestDrag {
+    edge: marks::Mark,
+    delta_px: i16,
+    #[serde(default)]
+    cancel: bool,
+  },
+  Adjust {
+    edge: marks::Mark,
+    source_ms: u64,
+  },
   Clear {},
-  Set { start_ms: u64, end_ms: u64 },
-  Marker { number: usize, range: Option<bool> },
+  Set {
+    start_ms: u64,
+    end_ms: u64,
+  },
+  Marker {
+    number: usize,
+    range: Option<bool>,
+  },
   Previous {},
   Next {},
   Play {},
@@ -428,6 +445,13 @@ impl Review {
       Marks::Out {} => self.mark(marks::Mark::Out, window, cx),
       Marks::GoIn {} => self.jump_mark(marks::Mark::In, window, cx)?,
       Marks::GoOut {} => self.jump_mark(marks::Mark::Out, window, cx)?,
+      #[cfg(feature = "visual-tests")]
+      Marks::TestDrag {
+        edge,
+        delta_px,
+        cancel,
+      } => self.test_mark_drag(edge, delta_px, cancel, window, cx)?,
+      Marks::Adjust { edge, source_ms } => self.adjust_mark(edge, source_ms, window, cx)?,
       Marks::Clear {} => self.clear_marks(cx),
       Marks::Set { start_ms, end_ms } => {
         if start_ms < self.snapshot.start_ms || end_ms > self.snapshot.end_ms || start_ms >= end_ms
