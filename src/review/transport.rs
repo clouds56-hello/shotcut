@@ -21,6 +21,23 @@ impl Review {
     window: &mut Window,
     cx: &mut Context<Self>,
   ) {
+    if self.preview.is_some()
+      && self
+        .pool_search
+        .read(cx)
+        .focus_handle(cx)
+        .is_focused(window)
+    {
+      if !self.pool_search.read(cx).is_composing() && !event.is_held {
+        match event.keystroke.key.as_str() {
+          "escape" => self.clear_pool_search(window, cx),
+          "enter" => self.focus_player(window, cx),
+          _ => return,
+        }
+        cx.stop_propagation();
+      }
+      return;
+    }
     if self.note_key(event, window, cx) {
       return;
     }

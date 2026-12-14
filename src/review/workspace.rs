@@ -455,9 +455,12 @@ impl Render for Review {
       .track_focus(&self.focus)
       .key_context("ClipReview")
       .capture_key_down(cx.listener(|view, _, _, cx| view.clear_skim(cx)))
-      .when(!preview && !composing, |root| {
+      .when(!composing && !self.comparison.active(), |root| {
         root
           .on_action(cx.listener(|view, _: &FocusSearch, window, cx| view.focus_search(window, cx)))
+      })
+      .when(!preview && !composing, |root| {
+        root
           .on_action(cx.listener(|view, _: &ReloadClips, _, cx| view.refresh_library(cx)))
           .on_action(cx.listener(|view, _: &UndoReview, window, cx| {
             view.revisit_flag(flags::Step::Undo, window, cx)

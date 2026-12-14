@@ -864,7 +864,43 @@ fn project_reuses_clips_across_shots_and_reopens_saved_sequences() {
   assert_eq!(viewer.state["sequence_id"], "first");
   assert_eq!(viewer.state["shot_id"], "first-shot-id");
   let original = viewer.timeline();
+  let pool = json!({"op":"clips","pool":true});
+  viewer.change(json!({"op":"view","library_mode":"list","library_query":"SECOND middle"}));
+  let page = viewer.call(pool.clone())["data"].take();
+  assert_eq!(page["total"], 1);
+  assert_eq!(page["clips"][0]["shot_id"], "second-shot-id");
+  assert_eq!(page["clips"][0]["shot"], 3);
+  assert_eq!(
+    page["clips"][0]["retained"],
+    json!({"start":1440,"end":1880})
+  );
+  assert_eq!(viewer.state["view"]["library_mode"], "list");
+  assert_eq!(viewer.state["view"]["query"], "");
+  assert_eq!(viewer.state["view"]["library_query"], "SECOND middle");
+  assert_eq!(viewer.state["shot_id"], "first-shot-id");
+  assert_eq!(
+    viewer.call(json!({"op":"clips","visible":true}))["data"]["total"],
+    3
+  );
+  viewer.reject(json!({"op":"clips","visible":true,"pool":true}));
+  viewer.reject(json!({"op":"view","library_query":"a\nb"}));
+  viewer.change(
+    json!({"op":"view","library_scope":"all","library_mode":"grid","library_query":"middle"}),
+  );
+  let page = viewer.call(pool.clone())["data"].take();
+  assert_eq!(page["total"], 1);
+  assert!(page["clips"][0]["shot_id"].is_null());
+  viewer.change(json!({"op":"view","library_scope":"in_cut"}));
+  assert_eq!(viewer.call(pool.clone())["data"]["total"], 2);
+  let page = viewer.call(json!({"op":"clips","pool":true,"offset":1,"limit":1}))["data"].take();
+  assert_eq!(page["clips"][0]["shot_id"], "second-shot-id");
+  viewer.change(json!({"op":"view","library_query":"no such source"}));
+  assert_eq!(viewer.call(pool.clone())["data"]["total"], 0);
+  viewer.change(json!({"op":"view","library_query":""}));
+  assert_eq!(viewer.timeline(), original);
   viewer.change(json!({"op":"project","action":"source","segment_id":"outro"}));
+  viewer.reject(pool);
+  viewer.reject(json!({"op":"view","library_mode":"grid"}));
   assert_eq!(viewer.state["segment_id"], "outro");
   assert_eq!(viewer.state["edit"]["mode"], "review");
   viewer.reject(json!({"op":"view","inspector_section":"camera"}));

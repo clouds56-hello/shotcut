@@ -6,7 +6,7 @@ pub(super) const INSPECTOR_WIDTH: f32 = 262.;
 mod browser;
 mod commands;
 mod inspector;
-pub(super) use browser::Scope;
+pub(super) use browser::{PoolMode, Scope};
 pub(super) use inspector::Section;
 mod jobs;
 mod monitor;
@@ -25,6 +25,10 @@ pub(super) struct Studio {
   key_focus: std::cell::Cell<Option<(usize, Section, usize)>>,
   requested_key: std::cell::Cell<Option<usize>>,
   pub(super) scope: Scope,
+  pub(super) pool_mode: PoolMode,
+  pool_scroll: UniformListScrollHandle,
+  source_matches: std::cell::RefCell<Option<browser::SourceMatches>>,
+  pub(super) pool_focus: std::cell::Cell<Option<browser::PoolFocus>>,
   pub(super) hide_curves: bool,
   view: View,
   previous: Option<View>,

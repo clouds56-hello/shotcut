@@ -113,6 +113,7 @@ enum Command {
     offset: Option<usize>,
     limit: Option<usize>,
     visible: Option<bool>,
+    pool: Option<bool>,
   },
   Timeline {},
   Reference {},
@@ -311,6 +312,8 @@ impl Review {
       "first_visible_key":self.first_visible_key(inspector),
       "inspector_section":self.preview.as_ref().map(|_|self.studio.section),
       "library_scope":self.preview.as_ref().map(|_|self.studio.scope),
+      "library_mode":self.preview.as_ref().map(|_|self.studio.pool_mode),
+      "library_query":self.preview.as_ref().map(|_|self.pool_search.read(cx).query()),
       "query":self.search.read(cx).query(), "usage":self.usage, "score":self.score,
       "decision":self.flag_filter.label().to_ascii_lowercase(),
     })
@@ -413,6 +416,7 @@ impl Review {
         || self.notes.composing()
         || self.notes.saving()
         || self.search.read(cx).is_composing()
+        || self.pool_search.read(cx).is_composing()
       {
         return Err("Finish loading, dragging or writing before changing the viewer.".into());
       }
@@ -456,6 +460,7 @@ impl Review {
           "camera_actions":["recommend","apply"],"shot_actions":["patch"],"speed_actions":["set_curve"],
           "transition_actions":["set"],"render_actions":["frame","range","export","status","cancel"],
           "timecode":{"format":"HH:MM:SS:FF","fps":crate::render::FPS,"drop_frame":false},
+          "library_modes":["grid","list"],"pool_search":true,
           "timeline_lanes":["video","source_audio","camera","speed","music"],"curves":true,
           "monitor_views":["program","source","framing","source_incoming","framing_incoming"],
           "target_sequence":true,"background_sequences":true,
@@ -486,11 +491,14 @@ impl Review {
         offset,
         limit,
         visible,
+        pool,
       } => {
         return self.agent_clips(
           offset.unwrap_or(0),
           limit.unwrap_or(100),
           visible.unwrap_or(false),
+          pool.unwrap_or(false),
+          cx,
         );
       }
       Command::Reference {} => return self.agent_reference(),

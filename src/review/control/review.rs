@@ -42,6 +42,8 @@ pub(super) struct View {
   media_pool: Option<bool>,
   inspector: Option<bool>,
   library_scope: Option<studio::Scope>,
+  library_mode: Option<studio::PoolMode>,
+  library_query: Option<String>,
   inspector_section: Option<studio::Section>,
   key_index: Option<usize>,
   skim: Option<bool>,
@@ -68,18 +70,30 @@ impl Review {
     offset: usize,
     limit: usize,
     visible: bool,
+    pool: bool,
+    cx: &App,
   ) -> Result<Value, String> {
     if !(1..=500).contains(&limit) {
       return Err("Use a page size of 1 to 500 clips.".into());
     }
-    let total = if visible {
+    if pool && (visible || self.preview.is_none()) {
+      return Err("Use pool alone on an open sequence.".into());
+    }
+    let matches = pool.then(|| self.pool_rows(cx));
+    let visible = visible || (pool && self.studio.scope == studio::Scope::InCut);
+    let total = if let Some(rows) = &matches {
+      rows.len()
+    } else if visible {
       self.visible.len()
     } else {
       self.library.clips.len()
     };
     let clips: Vec<_> = (offset..total)
       .take(limit)
-      .map(|row| {
+      .map(|offset| {
+        let row = matches.as_ref().map_or(offset, |rows| {
+          rows.get(offset).expect("pool position within total")
+        });
         let index = if visible {
           self.tape.placements.source(self.visible[row])
         } else {
@@ -89,6 +103,10 @@ impl Review {
         clip["clip_id"] = clip["segment_id"].clone();
         if visible && self.preview.is_some() {
           clip["shot_id"] = json!(self.shot_id(self.visible[row]));
+          if pool {
+            clip["shot"] = json!(row + 1);
+            clip["retained"] = json!(self.tape.shot_range(row));
+          }
         }
         clip["decision"] = json!(self.flags.get(index));
         clip["flag_blocked"] = json!(self.flags.blocked(index));
@@ -125,9 +143,20 @@ impl Review {
       self.require_review()?;
     }
     if self.preview.is_none()
-      && (view.library_scope.is_some() || view.inspector_section.is_some() || view.curves.is_some())
+      && (view.library_scope.is_some()
+        || view.library_mode.is_some()
+        || view.library_query.is_some()
+        || view.inspector_section.is_some()
+        || view.curves.is_some())
     {
       return Err("Open a sequence to inspect shots.".into());
+    }
+    if view
+      .library_query
+      .as_ref()
+      .is_some_and(|q| q.contains(['\n', '\r']))
+    {
+      return Err("Use a single-line Media Pool search.".into());
     }
     if let Some(index) = view.key_index {
       self.validate_key(view.inspector_section.unwrap_or(self.studio.section), index)?;
@@ -147,6 +176,15 @@ impl Review {
     }
     if let Some(index) = view.key_index {
       self.browse_key(index);
+    }
+    if let Some(mode) = view.library_mode {
+      self.studio.pool_mode = mode;
+    }
+    if let Some(query) = view.library_query {
+      self
+        .pool_search
+        .update(cx, |input, cx| input.set_text(query, cx));
+      self.studio.pool_focus.set(None);
     }
     if let Some(scope) = view.library_scope {
       self.studio.scope = scope;

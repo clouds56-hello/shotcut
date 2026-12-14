@@ -91,6 +91,14 @@ impl SearchInput {
     }
   }
 
+  pub fn for_pool(cx: &mut Context<Self>) -> Self {
+    Self {
+      element_id: "pool-search-input",
+      placeholder: "Find shots and clips    ⌘F",
+      ..Self::new(cx)
+    }
+  }
+
   pub fn for_note(cx: &mut Context<Self>) -> Self {
     Self {
       element_id: "frame-note-input",

@@ -134,6 +134,7 @@ pub struct Review {
   usage: Usage,
   score: Option<u8>,
   search: Entity<SearchInput>,
+  pool_search: Entity<SearchInput>,
   notes: notes::Notes,
   note_input: Entity<SearchInput>,
   note_scroll: gpui::ScrollHandle,
@@ -161,7 +162,7 @@ pub struct Review {
   studio: studio::Studio,
   agent_tracks: Vec<PathBuf>,
   _poll_player: Task<()>,
-  _search_subscription: Subscription,
+  _search_subscriptions: [Subscription; 2],
 }
 
 impl Review {
@@ -175,6 +176,11 @@ impl Review {
     let search = cx.new(SearchInput::new);
     let subscription = cx.subscribe(&search, |view, _, _: &SearchChanged, cx| {
       view.filter(cx, false);
+    });
+    let pool_search = cx.new(SearchInput::for_pool);
+    let pool_subscription = cx.subscribe(&pool_search, |view, _, _: &SearchChanged, cx| {
+      view.studio.pool_focus.set(None);
+      cx.notify();
     });
     let focus = cx.focus_handle();
     let player = Player::new(window, cx).inspect(|player| {
@@ -246,6 +252,7 @@ impl Review {
       usage: Usage::All,
       score: None,
       search,
+      pool_search,
       notes: Default::default(),
       note_input: cx.new(SearchInput::for_note),
       note_scroll: gpui::ScrollHandle::new(),
@@ -273,7 +280,7 @@ impl Review {
       studio: Default::default(),
       agent_tracks: Vec::new(),
       _poll_player: poll_player,
-      _search_subscription: subscription,
+      _search_subscriptions: [subscription, pool_subscription],
     };
     view.reload(cx);
     view
@@ -335,8 +342,13 @@ impl Review {
 
   fn focus_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
     self.notes.open = false;
-    self.panels.show_pool();
-    cx.focus_view(&self.search, window);
+    if self.preview.is_some() {
+      self.studio.panels.show_pool();
+      cx.focus_view(&self.pool_search, window);
+    } else {
+      self.panels.show_pool();
+      cx.focus_view(&self.search, window);
+    }
     cx.notify();
   }
 

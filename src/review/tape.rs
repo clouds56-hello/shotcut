@@ -93,6 +93,10 @@ impl Landing {
 }
 
 impl SourceTape {
+  pub(super) fn shot_range(&self, row: usize) -> Option<std::ops::Range<u64>> {
+    self.map.entry(row).map(|entry| entry.source.clone())
+  }
+
   pub(super) fn shots(&self) -> impl ExactSizeIterator<Item = (usize, std::ops::Range<u64>)> + '_ {
     self
       .map
