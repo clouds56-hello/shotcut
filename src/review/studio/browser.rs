@@ -485,14 +485,7 @@ impl Review {
                     .child(format!("{} / 5    {source_time}", clip.image_quality.score)),
                 )
                 .when(layout.width >= 315, |d| {
-                  d.child(
-                    div()
-                      .flex_1()
-                      .min_w(px(0.))
-                      .truncate()
-                      .text_ellipsis_start()
-                      .child(clip.source_file.clone()),
-                  )
+                  d.child(source_label(&clip.source_file).flex_1())
                 }),
             ),
         )

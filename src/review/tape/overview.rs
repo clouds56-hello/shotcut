@@ -282,15 +282,14 @@ impl Review {
                   .bottom(px(if flag.is_some() { 3. } else { 0. }))
                   .left_0()
                   .max_w(px(cell_width - 4.))
-                  .truncate()
-                  .text_ellipsis_middle()
+                  .flex()
+                  .overflow_hidden()
                   .px_1()
                   .bg(gpui::rgba(if selected { 0x184642eb } else { 0x10171fde }))
                   .text_size(px(10.))
-                  .child(if preview && cell_width > 178. {
-                    format!("{:02}   {}", i + 1, source.source_file)
-                  } else {
-                    format!("{:02}", i + 1)
+                  .child(div().flex_none().child(format!("{:02}", i + 1)))
+                  .when(preview && cell_width > 178., |d| {
+                    d.gap_1().child(source_label(&source.source_file))
                   }),
               )
             })
@@ -299,9 +298,9 @@ impl Review {
         );
       }
       let label = if cell_width >= 156. {
-        source.source_file.clone()
+        source_label(&source.source_file)
       } else {
-        format!("{:02}", i + 1)
+        div().truncate().child(format!("{:02}", i + 1))
       };
       let thumb_width = if preview && image.is_some() {
         (cell_width - 1.).max(1.)
@@ -336,14 +335,7 @@ impl Review {
             },
           )
           .when(!handles && cell_width - thumb_width >= 26., |cell| {
-            cell.child(
-              div()
-                .px_1()
-                .truncate()
-                .text_ellipsis_middle()
-                .text_size(px(11.))
-                .child(label),
-            )
+            cell.child(label.px_1().text_size(px(11.)))
           })
           .children(handle)
           .children(stripe),

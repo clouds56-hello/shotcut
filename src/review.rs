@@ -1137,6 +1137,16 @@ fn section_header(label: &'static str) -> Div {
     )
 }
 
+// Cameras often put the take number just before the file extension.
+// Keep the suffix legible when neighboring clips share a long prefix.
+fn source_label(file: &str) -> Div {
+  div()
+    .min_w(px(0.))
+    .truncate()
+    .text_ellipsis_start()
+    .child(file.to_owned())
+}
+
 fn timecode(value: String) -> Div {
   div()
     .font_family("Menlo")

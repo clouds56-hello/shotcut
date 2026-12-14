@@ -235,12 +235,9 @@ impl Review {
         )
         .child(div().flex_none().child(format!("{label}   Source 1×")))
         .child(
-          div()
+          source_label(&clip.source_file)
             .flex_1()
-            .min_w(px(0.))
-            .truncate()
-            .text_color(rgb(MUTED))
-            .child(clip.source_file.clone()),
+            .text_color(rgb(MUTED)),
         )
         .children(self.cut_hit(cx))
         .child(timecode(format_time(time)).text_color(rgb(ACCENT)))
@@ -464,12 +461,9 @@ impl Review {
               .child(label),
           )
           .child(
-            div()
+            source_label(&clip.source_file)
               .flex_1()
-              .min_w(px(0.))
-              .truncate()
-              .text_color(rgb(MUTED))
-              .child(clip.source_file.clone()),
+              .text_color(rgb(MUTED)),
           )
           .when(outgoing, |bar| bar.children(self.cut_hit(cx)))
           .child(timecode(format!("{:02}", row + 1)).text_color(rgb(MUTED))),

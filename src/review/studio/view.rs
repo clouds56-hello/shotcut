@@ -189,13 +189,7 @@ impl Review {
       return section_header("Skim")
         .bg(rgb(SELECTED))
         .text_color(rgb(ACCENT))
-        .child(
-          div()
-            .flex_1()
-            .truncate()
-            .text_ellipsis_middle()
-            .child(self.clip_at(frame.index).source_file.clone()),
-        )
+        .child(source_label(&self.clip_at(frame.index).source_file).flex_1())
         .child(source_clock(frame.source_ms));
     }
     let sequence = self.preview.is_some();
@@ -344,12 +338,7 @@ impl Review {
               } else {
                 file
               };
-              div()
-                .flex_1()
-                .min_w(px(0.))
-                .truncate()
-                .text_ellipsis_start()
-                .child(label.to_owned())
+              source_label(label).flex_1()
             };
             let row = div().flex().items_center().gap_2().overflow_hidden();
             if let Some(i) = info.as_ref().filter(|_| sequence) {

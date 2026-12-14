@@ -465,12 +465,7 @@ fn shot_ranges(info: &Inspector<'_>) -> Div {
         .id("shot-media")
         .pb_1()
         .tooltip(hint(info.source_file.to_owned()))
-        .child(
-          div()
-            .truncate()
-            .text_ellipsis_middle()
-            .child(info.source_file.to_owned()),
-        ),
+        .child(source_label(info.source_file)),
     )
     .child(line("Source", &info.retained))
     .child(line("Timeline", &info.output))

@@ -488,14 +488,10 @@ fn clip_row(
             .items_center()
             .gap_1()
             .child(
-              div()
+              source_label(&clip.source_file)
                 .flex_1()
-                .min_w(px(0.))
-                .truncate()
-                .text_ellipsis_middle()
                 .font_weight(FontWeight::SEMIBOLD)
-                .text_color(rgb(if selected { ACCENT } else { TEXT }))
-                .child(clip.source_file.clone()),
+                .text_color(rgb(if selected { ACCENT } else { TEXT })),
             )
             .when_some(flag, |row, flag| {
               row.child(

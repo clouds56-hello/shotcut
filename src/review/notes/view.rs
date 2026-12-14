@@ -125,13 +125,10 @@ impl Review {
       .gap_1()
       .when(!compact, |row| {
         row.child(
-          div()
+          source_label(&note.anchor.source_file)
             .flex_1()
-            .truncate()
-            .text_ellipsis_start()
             .text_size(px(11.))
-            .text_color(rgb(MUTED))
-            .child(note.anchor.source_file.clone()),
+            .text_color(rgb(MUTED)),
         )
       })
       .child(
