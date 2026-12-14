@@ -3,6 +3,8 @@ mod cuts;
 mod display;
 mod frames;
 pub(super) use display::{Slider, Track};
+mod index;
+pub(super) use index::EditEvent;
 mod lanes;
 mod map;
 mod navigation;

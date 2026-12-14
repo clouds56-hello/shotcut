@@ -189,6 +189,7 @@ impl Review {
     let pool_search = cx.new(SearchInput::for_pool);
     let pool_subscription = cx.subscribe(&pool_search, |view, _, _: &SearchChanged, cx| {
       view.studio.pool_focus.set(None);
+      view.studio.index_focus.set(None);
       cx.notify();
     });
     let focus = cx.focus_handle();

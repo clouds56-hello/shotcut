@@ -3,7 +3,7 @@
 mod browser;
 mod commands;
 mod inspector;
-pub(super) use browser::{PoolMode, Scope};
+pub(super) use browser::{IndexFilter, PoolMode, Scope};
 pub(super) use inspector::Section;
 mod jobs;
 mod monitor;
@@ -27,6 +27,9 @@ pub(super) struct Studio {
   requested_key: std::cell::Cell<Option<usize>>,
   pub(super) scope: Scope,
   pub(super) pool_mode: PoolMode,
+  pub(super) index_filter: IndexFilter,
+  index_scroll: UniformListScrollHandle,
+  pub(super) index_focus: std::cell::Cell<Option<(IndexFilter, Option<usize>)>>,
   pool_scroll: UniformListScrollHandle,
   source_matches: std::cell::RefCell<Option<browser::SourceMatches>>,
   pub(super) pool_focus: std::cell::Cell<Option<browser::PoolFocus>>,

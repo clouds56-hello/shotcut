@@ -23,6 +23,7 @@ pub(super) const CUTS: &[&str] = &[
 #[serde(deny_unknown_fields)]
 pub(super) struct Seek {
   tape_ms: Option<u64>,
+  event: Option<usize>,
   timecode: Option<String>,
   #[serde(alias = "clip_id")]
   segment_id: Option<String>,
@@ -80,7 +81,16 @@ impl Review {
 
   pub(super) fn agent_seek(&mut self, target: Seek, cx: &mut Context<Self>) -> Result<(), String> {
     self.keep_cut()?;
-    let tape_ms = if let Some(value) = target.timecode {
+    let tape_ms = if let Some(number) = target.event {
+      if target.timecode.is_some() || target.tape_ms.is_some() || self.preview.is_none() {
+        return Err("Use event alone on an open sequence.".into());
+      }
+      let event = number
+        .checked_sub(1)
+        .and_then(|i| self.tape.events().get(i))
+        .ok_or("Choose a one-based event number from the edit index.")?;
+      Some(event.seek_ms(self.tape.timing()))
+    } else if let Some(value) = target.timecode {
       if target.tape_ms.is_some() || self.preview.is_none() {
         return Err("Use timecode alone on an open sequence.".into());
       }
@@ -109,7 +119,7 @@ impl Review {
       }
       _ => {
         return Err(
-          "Provide one timeline position (tape_ms or timecode), or a shot and optional source_ms."
+          "Provide one timeline position (tape_ms, timecode or event), or a shot and optional source_ms."
             .into(),
         );
       }

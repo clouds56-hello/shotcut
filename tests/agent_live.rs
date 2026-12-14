@@ -342,6 +342,9 @@ fn mark_source_frames(viewer: &mut Viewer) {
   viewer.change(json!({"op":"reload"}));
   assert_eq!(viewer.state["source_ms"], 200);
   viewer.reject(json!({"op":"seek", "tape_ms":200, "source_ms":100}));
+  viewer.reject(json!({"op":"edit_index"}));
+  viewer.reject(json!({"op":"view","index_filter":"all"}));
+  viewer.reject(json!({"op":"seek","event":1}));
   viewer.reject(json!({"op":"sequence", "shots":[]}));
   viewer.reject(trim_intro());
   viewer.reject(json!({"op":"filter", "score":6}));
@@ -708,6 +711,55 @@ fn play_effects_monitor(viewer: &mut Viewer) {
   assert!(viewer.state["tape_ms"].as_u64().unwrap() >= start + 66);
 }
 
+fn inspect_edit_index(viewer: &mut Viewer, timeline: &Value) {
+  viewer.change(json!({"op":"view","media_pool":true,"library_mode":"index"}));
+  let read = json!({"op":"edit_index"});
+  let data = viewer.call(read.clone())["data"].take();
+  assert_eq!(data["timeline_id"], timeline["timeline_id"]);
+  assert_eq!(data["event_count"], 4);
+  let rows = data["events"].as_array().unwrap();
+  assert_eq!(rows[0]["shot_id"], "intro");
+  assert_eq!(rows[0]["retimed"], true);
+  assert_eq!(rows[0]["duration_ms"], 800);
+  assert_eq!(
+    rows[1],
+    json!({
+      "event":2,"type":"transition","kind":"dissolve",
+      "from_shot_id":"intro","to_shot_id":"middle",
+      "timeline_start_ms":600,"timeline_end_ms":800,"duration_ms":200,"seek_ms":700
+    })
+  );
+  assert_eq!(rows[2]["timeline_start_ms"], 600);
+  assert_eq!(rows[2]["seek_ms"], 800);
+  assert_eq!(rows[2]["start_ms"], 1000);
+  assert_eq!(rows[2]["end_ms"], 2000);
+  assert_eq!(rows[3]["event"], 4);
+  assert_eq!(rows[3]["shot"], 3);
+  assert_eq!(rows[3]["timeline_end_ms"], 2600);
+  let page = viewer.call(json!({"op":"edit_index","offset":1,"limit":1}));
+  assert_eq!(page["data"]["events"], json!([rows[1]]));
+  viewer.reject(json!({"op":"edit_index","limit":501}));
+  viewer.reject(json!({"op":"seek","event":0}));
+  viewer.reject(json!({"op":"seek","event":5}));
+  viewer.reject(json!({"op":"seek","event":1,"tape_ms":0}));
+  viewer.reject(json!({"op":"seek","event":2,"if_timeline":"stale"}));
+  viewer.change(
+    json!({"op":"view","index_filter":"transitions","library_query":"Intro MIDDLE dissolve"}),
+  );
+  let matches = viewer.call(json!({"op":"edit_index","pool":true}));
+  assert_eq!(matches["data"]["events"], json!([rows[1]]));
+  assert_eq!(matches["data"]["total"], 1);
+  assert_eq!(matches["data"]["event_count"], 4);
+  assert_eq!(matches["state"]["view"]["index_filter"], "transitions");
+  for (event, time) in [(2, 700), (3, 800), (4, 1600)] {
+    viewer.change(json!({"op":"seek","event":event,"if_timeline":data["timeline_id"]}));
+    assert_eq!(viewer.state["tape_ms"], time);
+    assert_eq!(viewer.call(read.clone())["data"]["active_event"], event);
+  }
+  assert_eq!(viewer.timeline(), *timeline);
+  viewer.change(json!({"op":"view","library_mode":"grid","index_filter":"all","library_query":""}));
+}
+
 fn render_transition_frame(viewer: &mut Viewer, root: &Path) {
   let timeline = viewer.timeline();
   let frame = json!({
@@ -797,9 +849,18 @@ fn frame_retime_and_render_an_edit_through_the_live_agent() {
   let edited = viewer.timeline();
   assert_eq!(edited["duration_ms"], 2600);
   assert_eq!(edited["shots"][1]["timeline_start_ms"], 600);
+  inspect_edit_index(&mut viewer, &edited);
   viewer.change(json!({"op":"undo"}));
   assert_eq!(viewer.timeline(), before_join);
+  assert_eq!(
+    viewer.call(json!({"op":"edit_index"}))["data"]["event_count"],
+    3
+  );
   viewer.change(json!({"op":"redo"}));
+  assert_eq!(
+    viewer.call(json!({"op":"edit_index"}))["data"]["event_count"],
+    4
+  );
   assert_eq!(viewer.timeline(), edited);
 
   viewer.change(json!({"op":"seek","tape_ms":300}));
@@ -1293,6 +1354,15 @@ fn project_background_edits_follow_the_sequence_while_the_viewer_browses() {
   assert_eq!(v.state["edit"]["draft_sequences"], json!(["second"]));
   let initial = v.call(timeline.clone())["data"].take();
   assert_eq!(initial["sequence_id"], "first");
+  let parked = v.call(json!({"op":"edit_index","target_sequence":"first"}));
+  assert_eq!(parked["state"]["sequence_id"], "second");
+  assert_eq!(parked["state"]["tape_ms"], paused);
+  assert_eq!(parked["data"]["timeline_id"], initial["timeline_id"]);
+  let items = &parked["data"]["events"];
+  assert_eq!(items[0]["clip_id"], items[2]["clip_id"]);
+  assert_eq!(items[0]["shot_id"], "first-shot-id");
+  assert_eq!(items[2]["shot_id"], "second-shot-id");
+  assert_eq!(items[2]["start_ms"], 1440);
   // The same shot ID exists on both sequences. Never use the visible one
   // as a fallback when a legacy client or stale client tries to write.
   let patch = json!({"op":"shot","action":"patch","shot_id":"first-shot-id","patch":{"color":{"exposure":0.25}}});

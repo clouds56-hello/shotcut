@@ -54,6 +54,7 @@ const OPS: &[&str] = &[
   "watch",
   "clips",
   "timeline",
+  "edit_index",
   "reference",
   "picks",
   "cut_reference",
@@ -80,8 +81,8 @@ fn read_only(command: &Value) -> bool {
   let action = command.get("action").and_then(Value::as_str);
   match command.get("op").and_then(Value::as_str) {
     Some(
-      "state" | "wait" | "capabilities" | "clips" | "timeline" | "reference" | "picks"
-      | "cut_reference",
+      "state" | "wait" | "capabilities" | "clips" | "timeline" | "edit_index" | "reference"
+      | "picks" | "cut_reference",
     ) => true,
     #[cfg(feature = "visual-tests")]
     Some("window_frame") => true,
@@ -121,6 +122,11 @@ enum Command {
     pool: Option<bool>,
   },
   Timeline {},
+  EditIndex {
+    offset: Option<usize>,
+    limit: Option<usize>,
+    pool: Option<bool>,
+  },
   Reference {},
   Picks {},
   CutReference {},
@@ -339,7 +345,7 @@ impl Review {
     let inspector = layout.inspector > 0;
     let panels = self.active_panels();
     let (viewport, span) = self.viewport_state();
-    json!({
+    let mut view = json!({
       "layout":self.layout(), "viewport":viewport, "viewport_span_ms":span,
       "fixed_playhead":self.preview.as_ref().map(|_|self.studio.fixed_playhead),
       "filmstrips":self.panels.filmstrips,"waveforms":!self.waveforms.hidden,
@@ -362,12 +368,15 @@ impl Review {
       "timecode_entry":self.clock.editing(window),
       "first_visible_key":self.first_visible_key(inspector),
       "inspector_section":self.preview.as_ref().map(|_|self.studio.section),
-      "library_scope":self.preview.as_ref().map(|_|self.studio.scope),
-      "library_mode":self.preview.as_ref().map(|_|self.studio.pool_mode),
-      "library_query":self.preview.as_ref().map(|_|self.pool_search.read(cx).query()),
       "query":self.search.read(cx).query(), "usage":self.usage, "score":self.score,
       "decision":self.flag_filter, "flag_counts":self.preview.is_none().then_some(self.flag_counts),
-    })
+    });
+    let sequence = self.preview.is_some();
+    view["library_mode"] = json!(sequence.then_some(self.studio.pool_mode));
+    view["library_scope"] = json!(sequence.then_some(self.studio.scope));
+    view["library_query"] = json!(sequence.then(|| self.pool_search.read(cx).query()));
+    view["index_filter"] = json!(sequence.then_some(self.studio.index_filter));
+    view
   }
 
   fn agent_state(&self, window: &Window, cx: &Context<Self>) -> Value {
@@ -522,7 +531,8 @@ impl Review {
           "transition_actions":["set"],"render_actions":["frame","range","export","status","cancel"],
           "timecode":{"format":"HH:MM:SS:FF","fps":crate::render::FPS,"drop_frame":false},
           "zoom":["fit","clip","center","frames","in","out"],"min_viewport_span_ms":tape::MIN_VIEWPORT_SPAN,
-          "library_modes":["grid","list"],"pool_search":true,
+          "library_modes":["grid","list","index"],"pool_search":true,
+          "index_filters":["all","transitions"],"event_base":1,
           "timeline_options":true,"fixed_playhead":true,"timeline_thumbnails":["filmstrip","head_tail","none"],
           "track_heights":{"auto":0, "video":tape::Track::Video.bounds(),"audio":tape::Track::Audio.bounds()},
           "timeline_lanes":["video","source_audio","camera","speed","music"],"curves":true,
@@ -560,6 +570,19 @@ impl Review {
         }
       }
       Command::Timeline {} => return Ok(self.edit_view(parked).agent_timeline()),
+      Command::EditIndex {
+        offset,
+        limit,
+        pool,
+      } => {
+        return self.agent_index(
+          parked,
+          offset.unwrap_or(0),
+          limit.unwrap_or(100),
+          pool.unwrap_or(false),
+          cx,
+        );
+      }
       Command::Clips {
         offset,
         limit,

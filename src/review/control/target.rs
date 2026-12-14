@@ -34,8 +34,8 @@ fn supports_target(command: &Value) -> bool {
   let action = command["action"].as_str().unwrap_or("");
   match command["op"].as_str() {
     Some(
-      "timeline" | "trim" | "move" | "remove" | "undo" | "redo" | "shot" | "transition" | "speed"
-      | "camera",
+      "timeline" | "edit_index" | "trim" | "move" | "remove" | "undo" | "redo" | "shot"
+      | "transition" | "speed" | "camera",
     ) => true,
     Some("edit") => matches!(action, "save" | "export"),
     Some("effects") => matches!(action, "list" | "sample" | "patch" | "replace" | "bypass"),

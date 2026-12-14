@@ -8,6 +8,7 @@ pub(super) const CUT_HANDLE_MS: u64 = 1000;
 pub(crate) struct TapeMap {
   timing: Timeline,
   entries: Vec<Entry>,
+  pub(super) events: Vec<super::EditEvent>,
   rows: HashMap<usize, usize>,
   markers: Vec<Marker>,
 }
@@ -123,6 +124,7 @@ impl TapeMap {
     timing: Timeline,
   ) -> Self {
     let mut entries = Vec::with_capacity(shots.len());
+    let mut events = Vec::with_capacity(shots.len());
     let mut markers = Vec::new();
     for (row, (index, source)) in shots.into_iter().enumerate() {
       let clip = &clips[placements.source(index)];
@@ -139,6 +141,23 @@ impl TapeMap {
             point,
           }),
       );
+      if row > 0 {
+        let transition = timing.outgoing(row - 1);
+        if transition.duration_ms > 0 {
+          events.push(super::EditEvent {
+            row: row - 1,
+            first_ms: timing.start_ms(row),
+            transition: Some(transition.kind),
+          });
+        }
+      }
+      events.push(super::EditEvent {
+        row,
+        first_ms: row
+          .checked_sub(1)
+          .map_or(0, |previous| timing.end_ms(previous)),
+        transition: None,
+      });
       entries.push(Entry {
         timing: timing.clone(),
         row,
@@ -159,6 +178,7 @@ impl TapeMap {
     Self {
       timing,
       entries,
+      events,
       markers,
       rows,
     }
@@ -391,6 +411,23 @@ mod tests {
     assert_eq!(tape.proposed_join(1, 2800), Some(700));
     assert_eq!(tape.playback_at(800, 1.), Some((1, 1100)));
     assert_eq!(tape.playback_at(800, -1.), Some((0, 2600)));
+    let tape = super::super::SourceTape {
+      map: tape,
+      ..Default::default()
+    };
+    for (ms, event) in [(0, 0), (599, 0), (600, 1), (999, 1), (1000, 2), (4600, 2)] {
+      assert_eq!(tape.event_at(ms), Some(event));
+    }
+    let recorded: Vec<_> = tape
+      .events()
+      .iter()
+      .enumerate()
+      .map(|(n, event)| {
+        assert_eq!(tape.event_at(event.seek_ms(tape.timing())), Some(n));
+        event.record(tape.timing())
+      })
+      .collect();
+    assert_eq!(recorded, [0..1000, 600..1000, 600..4600]);
   }
 
   #[test]

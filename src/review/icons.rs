@@ -43,6 +43,7 @@ pub(super) enum Icon {
   ClipLabels,
   Grid,
   List,
+  EditIndex,
   ViewerTools,
   GuideVisibility,
   Thirds,
@@ -161,6 +162,9 @@ impl Icon {
         glyph!("M2 3h16v14H2z M2 6h16 M2 14h16 M6 3v3m4-3v3m4-3v3 M6 14v3m4-3v3m4-3v3")
       }
       Self::Grid => glyph!("M3 3h5v5H3z M12 3h5v5h-5z M3 12h5v5H3z M12 12h5v5h-5z"),
+      Self::EditIndex => {
+        glyph!("M4 2v16 M2 5h4 M2 10h4 M2 15h4 M9 4h9v2H9z M9 9h6v2H9z M9 14h8v2H9z")
+      }
       Self::List => glyph!("M2 4h1m4 0h11 M2 10h1m4 0h11 M2 16h1m4 0h11"),
       Self::GuideVisibility => glyph!(
         "M2 7V3h4 M14 3h4v4 M2 13v4h4 M14 17h4v-4 M4 10Q10 2 16 10Q10 18 4 10 M11.5 10a1.5 1.5 0 1 0-3 0 1.5 1.5 0 1 0 3 0"

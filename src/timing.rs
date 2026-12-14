@@ -245,6 +245,10 @@ impl Timeline {
     self.rows[row].end_ms
   }
 
+  pub(crate) fn outgoing(&self, row: usize) -> Transition {
+    self.rows[row].outgoing
+  }
+
   /// First integer millisecond at which this row is dominant.
   pub fn join_ms(&self, row: usize) -> u64 {
     self.rows[row].join_ms

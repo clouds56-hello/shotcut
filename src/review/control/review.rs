@@ -56,6 +56,7 @@ pub(super) struct View {
   inspector: Option<bool>,
   library_scope: Option<studio::Scope>,
   library_mode: Option<studio::PoolMode>,
+  index_filter: Option<studio::IndexFilter>,
   library_query: Option<String>,
   inspector_section: Option<studio::Section>,
   key_index: Option<usize>,
@@ -165,6 +166,7 @@ impl Review {
     if self.preview.is_none()
       && (view.library_scope.is_some()
         || view.library_mode.is_some()
+        || view.index_filter.is_some()
         || view.library_query.is_some()
         || view.inspector_section.is_some()
         || view.curves.is_some()
@@ -238,6 +240,9 @@ impl Review {
     }
     if let Some(mode) = view.library_mode {
       self.studio.pool_mode = mode;
+    }
+    if let Some(filter) = view.index_filter {
+      self.studio.index_filter = filter;
     }
     if let Some(query) = view.library_query {
       self

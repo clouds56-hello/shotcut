@@ -1,7 +1,9 @@
 //! The sequence list is indexed by placement. The library list is indexed
 //! by source, so a clip can appear in several shots without being duplicated.
+mod index;
 use super::*;
 use gpui::{ObjectFit, img};
+pub(in crate::review) use index::IndexFilter;
 use std::rc::Rc;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -18,13 +20,14 @@ pub(in crate::review) enum PoolMode {
   #[default]
   Grid,
   List,
+  Index,
 }
 
 impl PoolMode {
   pub(in crate::review) fn columns(self, width: u16) -> usize {
     match self {
       Self::Grid => ((usize::from(width) + 50) / 110).max(2),
-      Self::List => 1,
+      Self::List | Self::Index => 1,
     }
   }
 }
@@ -164,6 +167,11 @@ impl Review {
 
   pub(in crate::review) fn sequence_library(&self, width: u16, cx: &Context<Self>) -> Div {
     let mode = self.studio.pool_mode;
+    if mode == PoolMode::Index {
+      self.studio.pool_focus.set(None);
+      return self.index_panel(width, cx);
+    }
+    self.studio.index_focus.set(None);
     let scope = self.studio.scope;
     let rows = self.pool_rows(cx);
     let columns = mode.columns(width);
@@ -237,14 +245,53 @@ impl Review {
           cx.notify();
         }))
     };
+    let tabs = div()
+      .flex()
+      .flex_none()
+      .px_1()
+      .items_center()
+      .child(tab("in-cut", "In cut", Scope::InCut, self.visible.len()))
+      .child(tab(
+        "all-sources",
+        "All",
+        Scope::All,
+        self.library.clips.len(),
+      ));
+    self.pool_panel(width, tabs, cx).when_else(
+      count == 0,
+      |panel| {
+        panel.child(
+          div()
+            .px_3()
+            .py_2()
+            .text_color(rgb(MUTED))
+            .child(if scope == Scope::InCut {
+              "No matching shots in this cut"
+            } else {
+              "No matching clips"
+            }),
+        )
+      },
+      |panel| panel.child(list),
+    )
+  }
+
+  fn pool_panel(&self, width: u16, tabs: Div, cx: &Context<Self>) -> Div {
+    let mode = self.studio.pool_mode;
+    let searching = !self.pool_search.read(cx).text().is_empty();
+    let title = if mode == PoolMode::Index {
+      "Edit Index"
+    } else {
+      "Media Pool"
+    };
     let switch = |id: &'static str, title: &'static str, value| {
       let active = mode == value;
       icon_button(
         id,
-        if value == PoolMode::Grid {
-          Icon::Grid
-        } else {
-          Icon::List
+        match value {
+          PoolMode::Grid => Icon::Grid,
+          PoolMode::List => Icon::List,
+          PoolMode::Index => Icon::EditIndex,
         },
         active,
         title,
@@ -264,28 +311,16 @@ impl Review {
       .border_r_1()
       .border_color(rgb(BASE))
       .child(
-        section_header("Media Pool").child(
+        section_header(title).px_2().gap_1().child(
           div()
             .flex()
             .gap_1()
             .child(switch("pool-grid", "Thumbnail view", PoolMode::Grid))
-            .child(switch("pool-list", "List view", PoolMode::List)),
+            .child(switch("pool-list", "List view", PoolMode::List))
+            .child(switch("pool-index", "Edit Index", PoolMode::Index)),
         ),
       )
-      .child(
-        div()
-          .flex()
-          .flex_none()
-          .px_1()
-          .items_center()
-          .child(tab("in-cut", "In cut", Scope::InCut, self.visible.len()))
-          .child(tab(
-            "all-sources",
-            "All",
-            Scope::All,
-            self.library.clips.len(),
-          )),
-      )
+      .child(tabs)
       .child(
         div()
           .flex_none()
@@ -306,23 +341,6 @@ impl Review {
               .on_click(cx.listener(|v, _, w, cx| v.clear_pool_search(w, cx))),
             )
           }),
-      )
-      .when_else(
-        count == 0,
-        |panel| {
-          panel.child(
-            div()
-              .px_3()
-              .py_2()
-              .text_color(rgb(MUTED))
-              .child(if scope == Scope::InCut {
-                "No matching shots in this cut"
-              } else {
-                "No matching clips"
-              }),
-          )
-        },
-        |panel| panel.child(list),
       )
   }
 

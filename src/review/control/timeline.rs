@@ -95,6 +95,60 @@ impl Review {
     self.edit_view(None).timeline_id()
   }
 
+  pub(super) fn agent_index(
+    &self,
+    parked: Option<&str>,
+    offset: usize,
+    limit: usize,
+    pool: bool,
+    cx: &App,
+  ) -> Result<Value, String> {
+    if parked.is_none() && self.preview.is_none() {
+      return Err("Open a sequence to inspect its edit index.".into());
+    }
+    if !(1..=500).contains(&limit) {
+      return Err("Use a page size of 1 to 500 events.".into());
+    }
+    let view = self.edit_view(parked);
+    let tape = view.tape;
+    let timing = tape.timing();
+    let rows = self.index_rows(tape, pool, cx);
+    let events = (offset..rows.len())
+      .take(limit)
+      .filter_map(|row| {
+        let index = rows.get(row)?;
+        let event = tape.events()[index];
+        let range = event.record(timing);
+        let key = tape.shot_key(event.row);
+        let mut item = if let Some(kind) = event.transition {
+          json!({
+            "type":"transition", "kind":kind,
+            "from_shot_id":view.shot_id(key), "to_shot_id":view.shot_id(tape.shot_key(event.row+1))
+          })
+        } else {
+          let source = tape.shot_range(event.row)?;
+          let clip = view.clip_at(key);
+          json!({
+            "type":"shot", "shot":event.row+1, "shot_id":view.shot_id(key),
+            "clip_id":clip.segment_id, "source_file":clip.source_file,
+            "start_ms":source.start, "end_ms":source.end, "retimed":timing.retimed(event.row)
+          })
+        };
+        item["event"] = json!(index + 1);
+        item["timeline_start_ms"] = json!(range.start);
+        item["timeline_end_ms"] = json!(range.end);
+        item["duration_ms"] = json!(range.end - range.start);
+        item["seek_ms"] = json!(event.seek_ms(timing));
+        Some(item)
+      })
+      .collect::<Vec<_>>();
+    Ok(json!({
+      "timeline_id":view.timeline_id(), "sequence_id":tape.sequence_id,
+      "active_event":tape.event_at(view.position).map(|n| n+1),
+      "event_count":tape.events().len(), "total":rows.len(), "offset":offset, "events":events,
+    }))
+  }
+
   pub(super) fn agent_trim(
     &mut self,
     parked: Option<&str>,
