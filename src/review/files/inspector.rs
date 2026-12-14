@@ -114,6 +114,34 @@ impl Review {
       return panel;
     };
     let n = file.clips.len();
+    let panel = panel
+      .child(
+        div()
+          .flex()
+          .flex_col()
+          .flex_none()
+          .p_3()
+          .gap_1()
+          .child(source_label(&file.name))
+          .child(
+            div()
+              .flex()
+              .gap_2()
+              .text_color(rgb(MUTED))
+              .child(size_label(file))
+              .when_some(self.files.dimensions, |d, [w, h]| {
+                d.child(format!("{w} × {h}"))
+              })
+              .when(self.snapshot.ready, |d| {
+                d.child(format_time(self.snapshot.end_ms - self.snapshot.start_ms))
+              }),
+          ),
+      )
+      .children(self.clip_creation_notice(file, cx))
+      .child(self.file_inspector_tabs(n, cx));
+    if self.files.inspector == Inspector::Shots && self.project.is_some() {
+      return self.file_shot_list(panel, cx);
+    }
     let active = self
       .active_file_clip()
       .and_then(|index| file.clips.iter().position(|&i| i == index));
@@ -245,30 +273,6 @@ impl Review {
     .flex_1()
     .min_h(px(0.));
     panel
-      .child(
-        div()
-          .flex()
-          .flex_col()
-          .flex_none()
-          .p_3()
-          .gap_1()
-          .child(source_label(&file.name))
-          .child(
-            div()
-              .flex()
-              .gap_2()
-              .text_color(rgb(MUTED))
-              .child(size_label(file))
-              .when_some(self.files.dimensions, |d, [w, h]| {
-                d.child(format!("{w} × {h}"))
-              })
-              .when(self.snapshot.ready, |d| {
-                d.child(format_time(self.snapshot.end_ms - self.snapshot.start_ms))
-              }),
-          ),
-      )
-      .children(self.clip_creation_notice(file, cx))
-      .child(section_header("Clips").child(div().text_color(rgb(MUTED)).child(n.to_string())))
       .when(n == 0, |p| {
         p.child(
           div()

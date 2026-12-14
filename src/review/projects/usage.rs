@@ -4,7 +4,7 @@ use super::*;
 use serde::Serialize;
 use std::{collections::HashMap, ops::Range};
 
-#[derive(Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub(in crate::review) struct Placement {
   pub sequence_id: String,
   pub shot_id: String,
@@ -92,7 +92,13 @@ impl Review {
   // While the library is visible, retain the index between playback frames.
   // An agent can still change the contents of parked timelines.
   pub(in crate::review) fn refresh_library_uses(&mut self, cx: &mut Context<Self>) {
-    if self.preview.is_some() || self.files.active() || self.project.is_none() || self.loading {
+    if self.preview.is_some() || self.project.is_none() || self.loading {
+      return;
+    }
+    // The parked clip list still owns its filters. Refresh its usage on
+    // return and update only the displayed recording while Files is open.
+    if self.files.active() {
+      self.refresh_file_shots(cx);
       return;
     }
     let next = self.clip_uses();

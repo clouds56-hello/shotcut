@@ -416,6 +416,7 @@ impl Review {
     });
     let sequence = self.preview.is_some();
     view["file_mode"] = json!(self.files.mode);
+    view["file_inspector"] = json!(self.files.inspector);
     view["file_columns"] = json!(
       (self.files.active() && layout.media_pool > 0)
         .then(|| self.files.mode.columns(layout.media_pool))
@@ -629,6 +630,7 @@ impl Review {
         });
         capabilities["file_scopes"] = json!(["all", "unclipped", "marked"]);
         capabilities["file_modes"] = json!(["list", "grid"]);
+        capabilities["file_inspectors"] = json!(["clips", "shots"]);
         capabilities["files_actions"] = json!([
           "list",
           "open",

@@ -47,6 +47,23 @@ A file is a complete recording. A clip is a saved source range in that recording
 | `{"op":"files","action":"mark_clip","clip_id":"turn"}` | Copy the linked range to In and Out in the open recording. Keep the playhead in place. |
 | `{"op":"files","action":"clips","clip_id":"turn"}` | Open a linked clip at the current frame if retained, otherwise at the clip start. Omit the ID to resume the previous Clips selection. |
 
+### Match a recording to a timeline shot
+
+In a project, each linked clip in `files.list` includes `project_uses` for the working sequences. Each use identifies a sequence, a shot, its one-based row and the retained source interval. Open a recording, wait for its frame and use `state.files.matches` to find every shot that retains that frame, including shots linked to a different overlapping clip. Use the identifiers from a single match together.
+
+```jsonl
+{"op":"view","inspector":true,"file_inspector":"shots"}
+{"op":"wait"}
+{"op":"project","action":"match_frame","sequence_id":"main","shot_id":"return","clip_id":"turn","source_ms":2400}
+{"op":"wait"}
+```
+
+With several matches, choose by sequence and shot ID. Supply the observed `source_ms` to reject a stale match if the frame has been trimmed out. Without it, a shot outside the current frame opens at its start. `files.match` returns to the full recording from a shot. Use `file_inspector:"clips"` to see saved ranges again.
+
+`state.files.shot_count` counts all uses of the open recording. `state.files.usage_id` changes when placements or trims change, even away from the playhead. It is null when there are no uses. The `watch` playback cursor includes this ID and the matching shots. A background change to a working cut updates the list without moving the source playhead.
+
+### Inspect the loaded recording
+
 Use `wait` after opening or seeking. Check `state.files.active`, `state.files.source_file`, `state.files.start_ms`, `state.files.end_ms`, `state.files.dimensions` and `state.source_ms`. While a file is open, `state.duration_ms` covers the video track. The clip, shot, sequence and tape position are null. Use `target_sequence` to keep editing a parked sequence. The `watch` playback cursor follows file selection and paused seeks. The view cursor follows the filename search, scope and number of marked recordings.
 
 Read `state.files.active_clip_id` for the clip under the playhead and `state.files.marked_clip_id` for an exact match to the marks. Either can be null. Among overlapping clips at a frame, the Inspector and skim caption prefer an exact match to the marks, then the shortest span. The most recent successful save breaks a tie. The playhead can move outside the marks.
@@ -115,7 +132,7 @@ Send one JSON object at a time. The `capabilities` response lists `project_actio
 | `{"op":"project","action":"focus"}` | Bring the existing interactive window forward. Offscreen instances stay hidden. |
 | `{"op":"project","action":"open","sequence_id":"short"}` | Resume the open tab for `short` or load its latest saved version, falling back to its manifest shot list. Add `"base":true` to open that original list directly. |
 | `{"op":"project","action":"source"}` | Match the selected shot's frame in Clips. Add `"shot_id":"return"` to target another shot at its retained start or `"segment_id":"turn"` to open a library clip, including one outside the cut. Filters hiding the source are cleared. |
-| `{"op":"project","action":"match_frame","clip_id":"turn","sequence_id":"main","shot_id":"return"}` | From Clips, open this placement of the selected clip in the working cut. Uses the current source time if retained, otherwise the shot start. Optional `source_ms` must lie inside the retained interval. Resumes the working tab from history. In a transition the viewer selects the matching input if Program favors the adjacent shot. |
+| `{"op":"project","action":"match_frame","clip_id":"turn","sequence_id":"main","shot_id":"return"}` | From Clips or Files, open this placement of the selected clip or recording in the working cut. Uses the current source time if retained, otherwise the shot start. Optional `source_ms` must lie inside the retained interval. Resumes the working tab from history. In a transition the viewer selects the matching input if Program favors the adjacent shot. |
 | `{"op":"project","action":"library"}` | Return to Clips at its previous selection. |
 | `{"op":"project","action":"reload"}` | Refresh the manifest, shot lists, library and versions. Reopen the active named sequence if it still exists. Changing either directory requires reopening the project. |
 
@@ -311,7 +328,7 @@ Each line is one command. The viewer accepts the same operations from the CLI an
 - **Seek** pauses on a tape time or a source time. An ID alone selects the retained start. A source time alone uses the active shot. For example, `{"op":"seek","shot_id":"return","source_ms":3700}` selects one placement of a repeated clip.
 - **Transport** supports `play`, `pause`, `mute`, `step_back`, `step_forward`, `previous`, `next`, `previous_key`, `next_key`, `forward` and `reverse`. Repeating a shuttle direction increases speed. Master mute applies to source and music. During a handoff the outgoing player can be paused while `state.handoff_pending` is true. The signed `state.rate` includes queued playback. Repeating `play` preserves its speed and direction. Use `pause` to cancel it.
 - **Marks** supports `in`, `out`, `go_in`, `go_out`, `set`, `clear`, `marker`, `previous`, `next`, `play` and `loop`. The out mark includes the displayed frame. Use **reference** for the resulting interval and selected marker.
-- **View** accepts `media_pool`, `inspector`, `cinema`, `waveforms`, `waveform_scale` (`normal`, `double`, `quadruple`) and `zoom` (`in`, `out`, `clip`, `fit`, `center`, `frames`) in both modes. Clips also accepts `source_tape` and `filmstrips`. Files accepts `file_mode`. Both accept `skim`. The actual panels in `state.view.visible_panels` depend on available width, cut comparison, notes and cinema mode. The two modes keep independent preferences.
+- **View** accepts `media_pool`, `inspector`, `cinema`, `waveforms`, `waveform_scale` (`normal`, `double`, `quadruple`) and `zoom` (`in`, `out`, `clip`, `fit`, `center`, `frames`) in both modes. Clips also accepts `source_tape` and `filmstrips`. Files accepts `file_mode` and `file_inspector` (`clips` or `shots`). Both accept `skim`. The actual panels in `state.view.visible_panels` depend on available width, cut comparison, notes and cinema mode. The two modes keep independent preferences.
 - Magnify the monitor with `{"op":"view","viewer_zoom":2.5,"viewer_center":[0.7,0.4],"viewer_tools":true}`. All three fields are optional. The scale ranges from 1 (fit) to 8. The center is a normalized point in the whole picture, measured from the upper left. Fit resets it to the middle. The source and sequence views keep separate settings for this session. Playback, effects, rendered media and the tape viewport stay unchanged.
 - Read those settings in `state.view`. After a rendered wait, `viewer_region` gives the visible rectangle as normalized `[left,top,right,bottom]`, excluding black bars. The requested center is constrained at picture edges for display. The rectangle is null without a single active picture, including during skimming or two-up comparison.
 - Set individual monitor guides with `{"op":"view","viewer_guides":{"aspect":"9:16","thirds":true,"center":true,"action_safe":true,"title_safe":false}}`. Supported aspects are `original`, `9:16`, `4:5` and `1:1`. Safety margins are 5% for action and 10% for titles, measured inside the chosen aspect. Changing the selection shows the guides until the last guide is removed. Use `{"op":"view","viewer_guides":{"enabled":false}}` to hide them while keeping the selection. Enabling an empty selection starts with thirds.

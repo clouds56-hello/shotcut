@@ -99,6 +99,13 @@ impl Review {
           .overflow_hidden()
           .children(frames),
       )
+      .children(
+        self
+          .files
+          .shots
+          .iter()
+          .filter_map(|s| s.placement.usage_strip(span)),
+      )
       .children(self.source_selection(span, 0.))
       .when((span.start..=span.end).contains(&at), |t| {
         t.child(Self::source_playhead(span, at))

@@ -86,6 +86,10 @@ impl Form {
 }
 
 impl Browser {
+  pub(in crate::review) fn has_form(&self) -> bool {
+    self.form().is_some()
+  }
+
   pub(super) fn form(&self) -> Option<&Form> {
     self.forms.get(&self.selected()?.name)
   }

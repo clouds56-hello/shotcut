@@ -6,6 +6,8 @@ mod form;
 mod inspector;
 mod navigation;
 mod pool;
+mod shots;
+pub(super) use shots::Inspector;
 mod strip;
 mod view;
 pub(super) use view::count_label;
@@ -52,6 +54,11 @@ pub(super) struct Browser {
   pub(super) scope: Scope,
   scroll: UniformListScrollHandle,
   segments: UniformListScrollHandle,
+  pub(super) inspector: Inspector,
+  pub(super) shots: Vec<shots::FileShot>,
+  usage_id: Option<String>,
+  shot_scroll: UniformListScrollHandle,
+  shot_focus: Cell<Option<usize>>,
   focus: Cell<Option<usize>>,
   dimensions: Option<[u32; 2]>,
   viewport: viewport::Viewport,
@@ -191,6 +198,7 @@ impl Review {
         if let Some((i, unchanged)) = current {
           if unchanged && v.snapshot.ready {
             v.files.selected = Some(i);
+            v.refresh_file_shots(cx);
             v.files.reveal();
           } else {
             v.load_file(Some((i, Some(t))), cx);
@@ -305,6 +313,8 @@ impl Review {
       self.files.bookmark = Some((file.name.clone(), self.file_time()));
     }
     self.files.selected = None;
+    self.files.shots.clear();
+    self.files.usage_id = None;
     self.files.dimensions = None;
     self.status = None;
     self.media_generation += 1;
@@ -331,6 +341,9 @@ impl Review {
     self.media = MediaState::Empty;
     self.snapshot = Snapshot::default();
     self.files.selected = target.map(|(i, _)| i);
+    self.files.shot_scroll = UniformListScrollHandle::new();
+    self.files.shot_focus.set(None);
+    self.refresh_file_shots(cx);
     self.files.viewport = Default::default();
     self.files.detached_at = None;
     self.files.dimensions = None;

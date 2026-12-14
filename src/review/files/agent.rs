@@ -65,6 +65,8 @@ impl Review {
         "pending":self.skim.busy(),"ready":frame.is_some(),"error":self.skim.failed(),"pinned":self.skim.pinned()}))
     });
     json!({
+      "usage_id":self.files.usage_id,
+      "matches":self.file_matches().collect::<Vec<_>>(),"shot_count":self.files.shots.len(),
       "marked_clip_id":self.clip_at_marks().map(|i|&self.library.clips[i].segment_id),
       "active_clip_id":self.active_file_clip().map(|i|&self.library.clips[i].segment_id),
       "creation":self.files.creation,"clip_form":self.files.form().map(|f|f.state(cx)),
@@ -121,6 +123,7 @@ impl Review {
         } else {
           self.files.count()
         };
+        let uses = self.clip_uses();
         let files: Vec<_> = (offset..total)
           .take(limit)
           .map(|row| {
@@ -139,7 +142,12 @@ impl Review {
               .iter()
               .map(|&index| {
                 let c = &self.library.clips[index];
-                json!({"clip_id":c.segment_id,"start_ms":c.start_ms,"end_ms":c.end_ms})
+                let mut clip =
+                  json!({"clip_id":c.segment_id,"start_ms":c.start_ms,"end_ms":c.end_ms});
+                if let Some(shots) = uses.placements(c) {
+                  clip["project_uses"] = json!(shots);
+                }
+                clip
               })
               .collect();
             json!({"source_file":file.name,"available":file.path.is_some(),"bytes":file.bytes,

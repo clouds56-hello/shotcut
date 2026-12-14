@@ -270,3 +270,89 @@ fn a_failed_save_keeps_the_index_and_original_files_intact() {
   assert_eq!(v.state["source_ms"], before["source_ms"]);
   v.change(json!({"op":"files","action":"cancel_clip"}));
 }
+
+#[test]
+#[ignore = "runs an offscreen native viewer with local media"]
+fn files_match_actual_shot_ranges_even_when_an_unused_clip_covers_the_frame() {
+  let (_dir, root) = folder();
+  let originals = project_fixtures(&root);
+  let mut v = Viewer::launch_with(&root, &["--project", "project.json"]);
+  let source = json!({"op":"files","action":"match"});
+  let target = json!({"op":"project","action":"match_frame","sequence_id":"first",
+    "clip_id":"middle","shot_id":"second-shot-id"});
+  let timeline = json!({"op":"view","file_inspector":"shots","inspector":true});
+  v.change(json!({"op":"project","action":"open","sequence_id":"first"}));
+  v.reject(timeline.clone());
+  v.change(json!({"op":"seek","shot_id":"second-shot-id","source_ms":1560}));
+  let before = v.state.clone();
+  v.change(source.clone());
+  v.change(timeline);
+  assert_eq!(v.state["view"]["file_inspector"], "shots");
+  assert_eq!(v.state["files"]["shot_count"], 4);
+  let retained = json!({"start":1440,"end":1880});
+  let exact = json!([{"sequence_id":"first","clip_id":"middle","shot_id":"second-shot-id",
+    "retained":retained,"shot":3}]);
+  assert_eq!(v.state["files"]["matches"], exact);
+  v.change(json!({"op":"marks","action":"set","start_ms":1520,"end_ms":1640}));
+  let range = v.state["range"].clone();
+  v.change(create("tight"));
+  assert_eq!(v.state["files"]["active_clip_id"], "tight");
+  assert_eq!(v.state["files"]["matches"], exact);
+  let list = v.call(json!({"op":"files","action":"list"}));
+  let clips = &list["data"]["files"][0]["clips"];
+  assert_eq!(clips[1]["project_uses"][1]["retained"], retained);
+  assert_eq!(clips[2]["project_uses"], json!([]));
+  let mut wrong = target.clone();
+  wrong["clip_id"] = json!("tight");
+  v.reject(wrong);
+  v.change(target.clone());
+  assert_eq!(v.state["tape_ms"], before["tape_ms"]);
+  assert_eq!(v.state["source_ms"], before["source_ms"]);
+  assert_eq!(v.state["shot_id"], "second-shot-id");
+  v.change(source);
+  assert_eq!(v.state["range"], range);
+  v.change(json!({"op":"seek","source_ms":1880}));
+  assert_eq!(v.state["files"]["matches"], json!([]));
+  let mut past = target.clone();
+  past["source_ms"] = json!(1880);
+  v.reject(past);
+  v.change(json!({"op":"seek","source_ms":1560}));
+
+  // A trim away from the displayed frame changes the file indicators even
+  // when the shot count and the list of current matches stay the same.
+  let cursor = v.watch_cursor();
+  let usage = v.state["files"]["usage_id"].clone();
+  v.change(
+    json!({"op":"trim","target_sequence":"first","shots":[{"shot_id":"cutaway","end_ms":720}]}),
+  );
+  assert_ne!(v.state["files"]["usage_id"], usage);
+  assert_ne!(v.watch_cursor()["playback"], cursor["playback"]);
+  assert_eq!(v.state["files"]["shot_count"], 4);
+  assert_eq!(v.state["files"]["matches"], exact);
+  assert_eq!(v.state["source_ms"], 1560);
+  let cursor = v.watch_cursor();
+  v.change(
+    json!({"op":"project","action":"replace","sequence_id":"second","background":true,
+    "shots":[{"shot_id":"same","clip_id":"tight","start_ms":1520,"end_ms":1640}]}),
+  );
+  let matches = &v.state["files"]["matches"];
+  assert_eq!(matches[0], exact[0]);
+  assert_eq!(matches[1]["sequence_id"], "second");
+  assert_eq!(matches[1]["clip_id"], "tight");
+  assert_ne!(v.watch_cursor()["playback"], cursor["playback"]);
+  v.change(json!({"op":"remove","target_sequence":"first","shot_id":"second-shot-id"}));
+  assert_eq!(v.state["files"]["shot_count"], 3);
+  assert_eq!(v.state["files"]["matches"].as_array().unwrap().len(), 1);
+  v.reject(target);
+  assert_eq!(v.state["source_ms"], 1560);
+  assert_eq!(v.state["range"], range);
+  v.change(
+    json!({"op":"project","action":"match_frame","sequence_id":"second",
+    "shot_id":"same","clip_id":"tight","source_ms":1560}),
+  );
+  assert_eq!(v.state["shot_id"], "same");
+  assert_eq!(v.state["source_ms"], 1560);
+  for (path, bytes) in originals {
+    assert_eq!(fs::read(path).unwrap(), bytes);
+  }
+}

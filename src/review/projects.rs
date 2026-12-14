@@ -1,4 +1,4 @@
-//! A project shares one immutable source library, native viewer and agent
+//! A project shares one source library, native viewer and agent
 //! connection. A named sequence owns a timeline, never a second clip folder.
 mod matching;
 mod tabs;
@@ -8,7 +8,9 @@ use crate::project::Sequence;
 use serde::Deserialize;
 use serde_json::{Value, json};
 pub(super) use tabs::Tab;
-pub(super) use usage::ClipUses;
+pub(super) use usage::{ClipUses, Placement};
+
+pub(super) const USED: u32 = 0x88bfff;
 
 #[derive(Clone, Deserialize)]
 #[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]

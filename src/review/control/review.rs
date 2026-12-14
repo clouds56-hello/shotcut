@@ -57,6 +57,7 @@ pub(super) struct View {
   library_scope: Option<studio::Scope>,
   library_mode: Option<studio::PoolMode>,
   file_mode: Option<files::Mode>,
+  file_inspector: Option<files::Inspector>,
   index_filter: Option<studio::IndexFilter>,
   library_query: Option<String>,
   inspector_section: Option<studio::Section>,
@@ -174,8 +175,11 @@ impl Review {
     {
       self.require_review()?;
     }
-    if view.file_mode.is_some() && !self.files.active() {
+    if (view.file_mode.is_some() || view.file_inspector.is_some()) && !self.files.active() {
       return Err("Open Files to change the source file layout.".into());
+    }
+    if view.file_inspector == Some(files::Inspector::Shots) && self.project.is_none() {
+      return Err("Open a project to inspect timeline uses.".into());
     }
     if self.preview.is_none()
       && (view.library_scope.is_some()
@@ -255,6 +259,9 @@ impl Review {
     }
     if let Some(index) = view.key_index {
       self.browse_key(index);
+    }
+    if let Some(panel) = view.file_inspector {
+      self.select_file_inspector(panel, cx);
     }
     if let Some(mode) = view.file_mode {
       self.set_file_mode(mode, cx);

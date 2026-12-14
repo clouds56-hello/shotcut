@@ -1,16 +1,16 @@
 //! Match one source frame to an identified placement in the working cut.
 //! A shot ID is local to its sequence. Never seek by a cached row number.
-use super::{usage::Placement, *};
+use super::*;
 use crate::{render::View, timing::Timeline};
 
 mod view;
 
 impl Placement {
-  fn action(&self, clip: &Clip) -> Action {
+  fn action(&self, clip_id: &str) -> Action {
     Action::MatchFrame {
       sequence_id: self.sequence_id.clone(),
       shot_id: self.shot_id.clone(),
-      clip_id: clip.segment_id.clone(),
+      clip_id: clip_id.to_owned(),
       source_ms: None,
     }
   }
@@ -72,20 +72,32 @@ impl Review {
   ) -> Result<(), String> {
     self.can_navigate_project()?;
     if self.preview.is_some() {
-      return Err("Match a frame from Clips.".into());
+      return Err("Match a frame from Files or Clips.".into());
     }
-    let clip = self
-      .current()
-      .filter(|c| c.segment_id == clip_id)
-      .ok_or("The selected source clip changed. Read the current clip again.")?;
-    let placement = self
-      .library_uses
-      .placements(clip)
-      .unwrap_or_default()
-      .iter()
-      .find(|p| p.sequence_id == id && p.shot_id == shot_id)
-      .ok_or("This clip is no longer used by the requested shot.")?;
-    let at = placement.destination(self.source_position(clip), source_ms)?;
+    let (placement, current) = if self.files.active() {
+      if !self.snapshot.ready || self.snapshot.seeking {
+        return Err("Wait for a playable source frame.".into());
+      }
+      let linked = self.files.shots.iter().find(|s| {
+        s.clip_id == clip_id && s.placement.sequence_id == id && s.placement.shot_id == shot_id
+      });
+      (linked.map(|s| &s.placement), self.file_time())
+    } else {
+      let clip = self
+        .current()
+        .filter(|c| c.segment_id == clip_id)
+        .ok_or("The selected source clip changed. Read the current clip again.")?;
+      let linked = self
+        .library_uses
+        .placements(clip)
+        .unwrap_or_default()
+        .iter()
+        .find(|p| p.sequence_id == id && p.shot_id == shot_id);
+      (linked, self.source_position(clip))
+    };
+    let at = placement
+      .ok_or("This clip is no longer used by the requested shot.")?
+      .destination(current, source_ms)?;
 
     // Prepare off screen so an unresolved source or an invalid target
     // leaves the selected clip, filters and temporary marks intact.
@@ -132,10 +144,34 @@ impl Review {
       );
       return;
     }
+    if self.files.active() {
+      if self.files.shots.is_empty()
+        || !self.snapshot.ready
+        || self.snapshot.seeking
+        || self.files.has_form()
+      {
+        return;
+      }
+      let target = {
+        let mut matches = self.file_matches();
+        match (matches.next(), matches.next()) {
+          (Some(shot), None) => Some(shot.placement.action(&shot.clip_id)),
+          _ => None,
+        }
+      };
+      if let Some(action) = target {
+        self.navigate_project(action, window, cx);
+      } else {
+        self.set_panels(None, Some(true));
+        self.select_file_inspector(files::Inspector::Shots, cx);
+        self.focus_player(window, cx);
+      }
+      return;
+    }
     let Some(clip) = self.current() else { return };
     let uses = self.library_uses.placements(clip).unwrap_or_default();
     if let Some(target) = single_use(uses, self.source_position(clip)) {
-      self.navigate_project(target.action(clip), window, cx);
+      self.navigate_project(target.action(&clip.segment_id), window, cx);
     } else if !uses.is_empty() {
       self.set_panels(None, Some(true));
       self

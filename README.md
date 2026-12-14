@@ -43,6 +43,11 @@ The [files API](docs/agent.md#browse-source-files) can [save a clip in the backg
 
 ### Review a sequence
 
+In **Files**, open the **Shots** tab in the File Inspector to see every use of the recording across the working timelines. Teal bars below the filmstrip show the saved ranges. Blue lines on the filmstrip show what survived the trims. Click either colored count to open its list.
+
+- Press **Shift-F** in Files to open the one shot that uses the current frame. If several shots use it, the Inspector highlights them all. If the recording has shots elsewhere, the list lets you choose one.
+- Click a shot to return to the same frame in the working cut. If the frame falls outside that shot, the viewer goes to its first frame. The list follows background edits while you stay in Files.
+
 Each named sequence has its own ordered shots, playhead and saved versions. Press **Shift-F** to match the current shot to its frame in **Clips**. Blue lines above the source filmstrip show which intervals appear in working sequences. The teal In/Out range stays independent. Use the arrow beside a placement in the Inspector to return to that frame in the cut, or to the shot start when the frame falls outside the trim. **Show export** reveals the existing render in Finder. The live timeline reads source files and applies the saved shot effects. To reproduce a previously rendered crop or grade, import the corresponding edit decisions.
 
 ### Legacy projects

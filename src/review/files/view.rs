@@ -170,6 +170,11 @@ impl Review {
       if m.control || m.platform {
         return;
       }
+      if key.key == "f" && m.shift && !m.alt && !event.is_held {
+        self.match_shortcut(window, cx);
+        cx.stop_propagation();
+        return;
+      }
       if key.key == "b" && m.alt && !m.shift && !event.is_held {
         self.open_marked_clip(window, cx);
         cx.stop_propagation();
@@ -251,14 +256,15 @@ impl Review {
               )
               .on_click(cx.listener(|v, _, w, cx| {
                 v.set_panels(None, Some(true));
+                v.select_file_inspector(Inspector::Clips, cx);
                 v.focus_player(w, cx);
-                cx.notify();
               })),
             )
           })
       })
       .when(self.snapshot.ready, |bar| {
         bar
+          .children(self.file_timeline_button(cx))
           .child(self.new_clip_button(cx))
           .child(timecode(format_time(self.file_time())).text_color(rgb(ACCENT)))
       })

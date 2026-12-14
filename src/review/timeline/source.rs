@@ -161,18 +161,7 @@ impl Review {
       )
       .when(
         clip.is_none() && selection.is_none() && width >= px(635.),
-        |bar| {
-          bar.when_some(self.files.selected(), |d, file| {
-            d.when(!file.clips.is_empty(), |d| {
-              d.child(div().size(px(8.)).bg(rgb(ACCENT)))
-            })
-            .child(
-              div()
-                .text_color(rgb(MUTED))
-                .child(files::count_label(file.clips.len())),
-            )
-          })
-        },
+        |bar| bar.children(self.file_range_legend(width, cx)),
       )
       .when(
         clip.is_none() && span.duration() > tape::MIN_VIEWPORT_SPAN,

@@ -1,8 +1,6 @@
 use super::*;
 use crate::review::timeline::Span;
 
-const USED: u32 = 0x88bfff;
-
 impl Review {
   pub(in crate::review) fn usage_strips(&self, clip: &Clip, span: Span) -> Vec<Div> {
     self
@@ -10,19 +8,7 @@ impl Review {
       .placements(clip)
       .unwrap_or_default()
       .iter()
-      .filter(|p| p.retained.start < span.end && span.start < p.retained.end)
-      .map(|p| {
-        let tick = || div().absolute().top_0().w(px(2.)).h(px(7.)).bg(rgb(USED));
-        div()
-          .absolute()
-          .top(px(32.))
-          .left(relative(span.fraction(p.retained.start)))
-          .right(relative(1. - span.fraction(p.retained.end)))
-          .h(px(3.))
-          .bg(rgb(USED))
-          .child(tick().left_0())
-          .child(tick().right_0())
-      })
+      .filter_map(|p| p.usage_strip(span))
       .collect()
   }
 
@@ -85,50 +71,90 @@ impl Review {
           .child(div().w(px(14.)).h(px(3.)).bg(rgb(USED)))
           .child(format!("Used in timeline · {}", placements.len())),
       )
-      .children(placements.iter().enumerate().map(|(i, p)| {
-        let action = p.action(clip);
-        let active = p.retained.contains(&current);
-        let label = format!("{}   ·   {:02}   {}", p.sequence_id, p.shot, p.shot_id);
-        let interval = format!(
-          "{} – {}",
-          format_time(p.retained.start),
-          format_time(p.retained.end)
-        );
-        let verb = if active {
-          "Match frame in"
-        } else {
-          "Go to the start of"
-        };
-        let tip = format!("{verb} {label}   {interval}");
+      .children(
+        placements
+          .iter()
+          .enumerate()
+          .map(|(i, p)| p.match_row(i, &clip.segment_id, current, &cx.entity())),
+      )
+  }
+}
+
+impl Placement {
+  pub(in crate::review) fn usage_strip(&self, span: Span) -> Option<Div> {
+    (self.retained.start < span.end && span.start < self.retained.end).then(|| {
+      let tick = || div().absolute().top_0().w(px(2.)).h(px(7.)).bg(rgb(USED));
+      div()
+        .absolute()
+        .top(px(32.))
+        .left(relative(span.fraction(self.retained.start)))
+        .right(relative(1. - span.fraction(self.retained.end)))
+        .h(px(3.))
+        .bg(rgb(USED))
+        .when(self.retained.start >= span.start, |bar| {
+          bar.child(tick().left_0())
+        })
+        .when(self.retained.end <= span.end, |bar| {
+          bar.child(tick().right_0())
+        })
+    })
+  }
+
+  pub(in crate::review) fn match_row(
+    &self,
+    i: usize,
+    clip_id: &str,
+    current: u64,
+    entity: &Entity<Review>,
+  ) -> Stateful<Div> {
+    let view = entity.downgrade();
+    let action = self.action(clip_id);
+    let active = self.retained.contains(&current);
+    let label = format!(
+      "{}   ·   {:02}   {}",
+      self.sequence_id, self.shot, self.shot_id
+    );
+    let interval = format!(
+      "{} – {}",
+      format_time(self.retained.start),
+      format_time(self.retained.end)
+    );
+    let verb = if active {
+      "Match frame in"
+    } else {
+      "Go to the start of"
+    };
+    let tip = format!("{verb} {label}   {interval}");
+    div()
+      .id(("library-placement", i))
+      .role(gpui::Role::Button)
+      .aria_label(tip.clone())
+      .tooltip(hint(tip))
+      .cursor_pointer()
+      .flex()
+      .items_center()
+      .gap_1()
+      .px_2()
+      .py_1()
+      .rounded(px(3.))
+      .bg(rgb(if active { 0x243c56 } else { RAISED }))
+      .hover(|s| s.bg(rgb(if active { 0x2a4c71 } else { BORDER })))
+      .child(
         div()
-          .id(("library-placement", i))
-          .role(gpui::Role::Button)
-          .aria_label(tip.clone())
-          .tooltip(hint(tip))
-          .cursor_pointer()
+          .flex_1()
+          .min_w(px(0.))
           .flex()
-          .items_center()
-          .gap_1()
-          .px_2()
-          .py_1()
-          .rounded(px(3.))
-          .bg(rgb(if active { 0x243c56 } else { RAISED }))
-          .hover(|s| s.bg(rgb(if active { 0x2a4c71 } else { BORDER })))
+          .flex_col()
+          .child(div().truncate().child(label))
           .child(
-            div()
-              .flex_1()
-              .min_w(px(0.))
-              .flex()
-              .flex_col()
-              .child(div().truncate().child(label))
-              .child(
-                timecode(interval)
-                  .text_size(px(11.))
-                  .text_color(rgb(if active { USED } else { MUTED })),
-              ),
-          )
-          .child(Icon::MatchTimeline.glyph(if active { USED } else { MUTED }))
-          .on_click(cx.listener(move |v, _, w, cx| v.navigate_project(action.clone(), w, cx)))
-      }))
+            timecode(interval)
+              .text_size(px(11.))
+              .text_color(rgb(if active { USED } else { MUTED })),
+          ),
+      )
+      .child(Icon::MatchTimeline.glyph(if active { USED } else { MUTED }))
+      .on_click(move |_, w, cx| {
+        let _ = view.update(cx, |v, cx| v.navigate_project(action.clone(), w, cx));
+      })
   }
 }
