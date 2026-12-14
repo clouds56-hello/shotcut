@@ -98,28 +98,54 @@ impl Review {
     &self,
     pool: bool,
     inspector: bool,
+    compact: bool,
     cx: &Context<Self>,
   ) -> Div {
+    let toggle = |id: &'static str, label: &'static str, left: bool, active: bool| {
+      let color = if active { ACCENT } else { MUTED };
+      let icon = div()
+        .flex_none()
+        .flex()
+        .items_center()
+        .p(px(2.))
+        .w(px(17.))
+        .h(px(13.))
+        .rounded(px(2.))
+        .border_1()
+        .border_color(rgb(color))
+        .when(!left, |d| d.justify_end())
+        .child(div().h_full().w(px(4.)).bg(rgb(color)));
+      div()
+        .id(id)
+        .flex()
+        .flex_none()
+        .h(px(26.))
+        .px(px(7.))
+        .gap(px(6.))
+        .items_center()
+        .rounded(px(3.))
+        .cursor_pointer()
+        .text_color(rgb(if active { TEXT } else { MUTED }))
+        .when(active, |d| d.bg(rgb(RAISED)))
+        .hover(|s| s.bg(rgb(BORDER)))
+        .child(icon)
+        .when(!compact, |d| d.child(label))
+        .tooltip(hint(format!(
+          "{} {label}",
+          if active { "Hide" } else { "Show" }
+        )))
+        .on_click(cx.listener(move |v, _, w, cx| {
+          v.set_panels(left.then_some(!active), (!left).then_some(!active));
+          v.focus_player(w, cx);
+          cx.notify();
+        }))
+    };
     div()
       .flex()
       .gap_1()
       .flex_none()
-      .child(
-        button("sequence-sources", "Media Pool", pool).on_click(cx.listener(move |v, _, w, cx| {
-          v.set_panels(Some(!pool), None);
-          v.focus_player(w, cx);
-          cx.notify();
-        })),
-      )
-      .child(
-        button("sequence-inspector", "Inspector", inspector).on_click(cx.listener(
-          move |v, _, w, cx| {
-            v.set_panels(None, Some(!inspector));
-            v.focus_player(w, cx);
-            cx.notify();
-          },
-        )),
-      )
+      .child(toggle("sequence-sources", "Media Pool", true, pool))
+      .child(toggle("sequence-inspector", "Inspector", false, inspector))
   }
 
   pub(in crate::review) fn clear_pool_search(

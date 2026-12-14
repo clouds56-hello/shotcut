@@ -237,7 +237,7 @@ impl Review {
         },
         "Teal marks the crop. Amber marks the subject when available.    G",
       ))
-      .when(sequence && !compact, |bar| {
+      .when(sequence && (!compact || overlap.is_none()), |bar| {
         bar.child(
           button("hold-source", "Hold B", self.studio.previous.is_some())
             .flex_none()

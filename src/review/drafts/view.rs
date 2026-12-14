@@ -24,6 +24,7 @@ impl Review {
     let save = self.can_save_edit();
     let play = self.can_play_edit();
     let copied = self.drafts.feedback.visible();
+    let narrow = width < px(950.);
     div()
       .flex_none()
       .flex()
@@ -55,6 +56,8 @@ impl Review {
             "save-edit",
             if self.drafts.busy() {
               "Saving…"
+            } else if narrow {
+              "Save"
             } else {
               "Save version"
             },
@@ -75,11 +78,17 @@ impl Review {
       .child(
         button(
           "copy-edit",
-          if copied { "Copied" } else { "Copy edit" },
+          if copied {
+            "Copied"
+          } else if narrow {
+            "Copy"
+          } else {
+            "Copy edit"
+          },
           copied,
         )
         .h(px(21.))
-        .w(px(69.))
+        .w(px(if narrow { 51. } else { 69. }))
         .px_1()
         .tooltip(hint(
           "Copy all shots and music timing as JSON without folder paths    ⇧⌘C",

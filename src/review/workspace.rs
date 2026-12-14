@@ -502,7 +502,7 @@ impl Render for Review {
           .flex_col()
           .flex_1()
           .min_h(px(0.))
-          .children(self.project_bar(pool, inspector, cx))
+          .children(self.project_bar(pool, inspector, viewport.width, cx))
           .children(self.history_panel(cx))
           .when(!preview, |root| {
             root.child(self.toolbar(pool, inspector, cx))

@@ -15,11 +15,17 @@ impl Review {
     cx.notify();
   }
 
-  pub(in crate::review) fn history_button(&self, cx: &Context<Self>) -> Option<Stateful<Div>> {
+  pub(in crate::review) fn history_button(
+    &self,
+    compact: bool,
+    cx: &Context<Self>,
+  ) -> Option<Stateful<Div>> {
     let id = self.tape.sequence_id.as_ref()?;
     let h = self.drafts.book.files.get(id)?;
     let label = if let Some(rev) = self.tape.historical {
       format!("Preview r{rev}")
+    } else if compact {
+      "History".to_owned()
     } else {
       format!(
         "History · {}{}",
@@ -32,7 +38,10 @@ impl Review {
         .flex_none()
         .max_w(px(158.))
         .truncate()
-        .tooltip(hint("Browse drafts, versions and branches"))
+        .tooltip(hint(format!(
+          "Browse drafts, versions and branches   ·   {}",
+          h.branch
+        )))
         .on_click(cx.listener(|v, _, _, cx| {
           v.drafts.book.panel = !v.drafts.book.panel;
           cx.notify();

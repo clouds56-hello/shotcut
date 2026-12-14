@@ -586,7 +586,13 @@ impl Review {
     }
   }
 
-  pub(super) fn project_bar(&self, pool: bool, inspector: bool, cx: &Context<Self>) -> Option<Div> {
+  pub(super) fn project_bar(
+    &self,
+    pool: bool,
+    inspector: bool,
+    width: Pixels,
+    cx: &Context<Self>,
+  ) -> Option<Div> {
     let project = self.project.as_ref()?;
     let active = self
       .tape
@@ -594,6 +600,9 @@ impl Review {
       .as_deref()
       .and_then(|id| self.sequence(id).ok());
     let export = active.and_then(|s| s.export.clone());
+    let compact = width < px(1090.);
+    let tight = width < px(970.);
+    let tab_height = px(37.);
     let title = project
       .path
       .file_name()
@@ -604,29 +613,41 @@ impl Review {
         .flex()
         .flex_none()
         .items_center()
-        .h(px(42.))
+        .h(px(38.))
         .px_2()
         .gap_1()
         .bg(rgb(BASE))
         .border_b_1()
         .border_color(rgb(BORDER))
+        .when(width >= px(1200.), |bar| {
+          bar.child(
+            div()
+              .id("project-name")
+              .text_color(rgb(TEXT))
+              .mx_1()
+              .max_w(px(156.))
+              .truncate()
+              .tooltip(hint(title.into_owned()))
+              .child(project.name.clone()),
+          )
+        })
         .child(
-          div()
-            .id("project-name")
-            .text_color(rgb(TEXT))
-            .mx_1()
-            .max_w(px(156.))
-            .truncate()
-            .tooltip(hint(title.into_owned()))
-            .child(project.name.clone()),
-        )
-        .child(
-          button(
+          tab_button(
             "project-library",
-            format!("Library   {}", self.library.clips.len()),
+            if compact {
+              "Library".to_owned()
+            } else {
+              format!("Library   {}", self.library.clips.len())
+            },
             self.preview.is_none(),
           )
           .flex_none()
+          .h(tab_height)
+          .tooltip(hint(format!(
+            "{}   ·   {} clips",
+            project.name,
+            self.library.clips.len()
+          )))
           .on_click(cx.listener(|v, _, w, cx| v.navigate_project(Action::Library {}, w, cx))),
         )
         .child(div().w(px(1.)).h(px(16.)).mx_1().bg(rgb(BORDER)))
@@ -637,19 +658,28 @@ impl Review {
             .items_center()
             .flex_1()
             .min_w(px(0.))
-            .gap_1()
+            .gap(px(2.))
             .overflow_x_scroll()
             .children(project.sequences.iter().enumerate().map(|(i, sequence)| {
               let id = sequence.sequence_id.clone();
               let selected = self.tape.sequence_id.as_ref() == Some(&id);
               let dirty = self.has_draft(&id);
-              let title = if dirty {
-                format!("{} •", sequence.name)
-              } else {
-                sequence.name.clone()
-              };
-              button(("sequence", i), title, selected)
+              let short = compact && !selected;
+              let title = if short { &id } else { &sequence.name };
+              tab_button(("sequence", i), title.to_owned(), selected)
                 .flex_none()
+                .h(tab_height)
+                .min_w(px(36.))
+                .max_w(px(if short {
+                  66.
+                } else if compact {
+                  145.
+                } else {
+                  176.
+                }))
+                .when(dirty, |tab| {
+                  tab.child(div().ml_1().size(px(5.)).rounded_full().bg(rgb(0xf2b76a)))
+                })
                 .tooltip(hint(if dirty {
                   format!("Resume unsaved draft · {}", sequence.name)
                 } else {
@@ -670,7 +700,7 @@ impl Review {
         )
         .when(self.preview.is_some(), |bar| {
           bar
-            .children(self.history_button(cx))
+            .children(self.history_button(compact, cx))
             .when_some(self.preview.as_ref().and_then(|p| p.version), |bar, v| {
               bar.child(
                 div()
@@ -684,11 +714,13 @@ impl Review {
               )
             })
             .when(!self.comparison.active(), |bar| {
-              bar.child(self.panel_buttons(pool, inspector, cx))
+              bar.child(self.panel_buttons(pool, inspector, tight, cx))
             })
             .child(
-              button("match-source", "Match source", false)
+              button_base("match-source", "Match source")
                 .flex_none()
+                .text_color(rgb(MUTED))
+                .hover(|s| s.bg(rgb(RAISED)).text_color(rgb(TEXT)))
                 .tooltip(hint("Find this frame in the source library"))
                 .on_click(cx.listener(|v, _, w, cx| {
                   v.navigate_project(
@@ -704,8 +736,10 @@ impl Review {
         })
         .when_some(export, |bar, file| {
           bar.child(
-            button("reveal-export", "Show export", false)
+            button_base("reveal-export", "Show export")
               .flex_none()
+              .text_color(rgb(MUTED))
+              .hover(|s| s.bg(rgb(RAISED)).text_color(rgb(TEXT)))
               .tooltip(hint("Reveal the original export in Finder"))
               .on_click(cx.listener(move |_, _, _, cx| cx.reveal_path(&file))),
           )

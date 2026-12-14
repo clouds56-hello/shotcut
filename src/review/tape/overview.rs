@@ -648,7 +648,15 @@ impl Review {
             div()
               .flex_none()
               .font_weight(gpui::FontWeight::SEMIBOLD)
-              .child(self.edit_title()),
+              .child(if preview && width < px(950.) {
+                self
+                  .tape
+                  .sequence_id
+                  .clone()
+                  .unwrap_or_else(|| self.edit_title())
+              } else {
+                self.edit_title()
+              }),
           )
           .child(timecode(format_time(position)).text_color(rgb(ACCENT)))
           .when(!preview || width > px(900.), |bar| {
@@ -674,7 +682,10 @@ impl Review {
               } else {
                 MUTED
               }))
-              .child(title),
+              .when(
+                !preview || width > px(940.) || hover.is_some() || self.tape.moving_shot(),
+                |d| d.child(title),
+              ),
           )
           .when(
             width >= px(if preview { 1260. } else { 700. })
