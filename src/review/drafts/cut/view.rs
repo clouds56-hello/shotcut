@@ -1,9 +1,62 @@
 use super::{
-  Review,
+  Review, Revision,
   history::{Action, Mode},
 };
-use crate::review::{ACCENT, BASE, BORDER, MUTED, PANEL, RAISED, SELECTED, TEXT, button, hint};
+use crate::review::{
+  ACCENT, BASE, BORDER, Icon, MUTED, PANEL, RAISED, SELECTED, TEXT, button, hint, icon_button,
+};
 use gpui::{Context, Div, Stateful, div, prelude::*, px, rgb, uniform_list};
+
+// Both revision lists and the current branch must return to the same parked
+// tab. Checking out the current branch again would lose the local undo stack.
+fn revision_action(head: u64, preview: Option<u64>, revision: u64) -> Option<Action> {
+  if revision == head {
+    preview.map(|_| Action::Resume {})
+  } else if preview == Some(revision) {
+    None
+  } else {
+    Some(Action::Preview { revision })
+  }
+}
+
+impl Revision {
+  fn title(&self) -> String {
+    match (self.version, self.operation.as_str()) {
+      (Some(v), _) => format!("Version {v}"),
+      (_, "base") => "Original cut".into(),
+      (_, "earlier manifest") => "Earlier cut".into(),
+      _ => self.operation.replace('_', " "),
+    }
+  }
+
+  fn byline(&self) -> &str {
+    match self.actor.as_str() {
+      "legacy" => "Imported",
+      "agent" => "Agent",
+      "human" => "Human",
+      other => other,
+    }
+  }
+
+  fn tip(&self, head: u64, preview: Option<u64>) -> String {
+    let verb = match revision_action(head, preview, self.revision) {
+      Some(Action::Resume {}) => "Return to head",
+      Some(_) => "Preview",
+      None if self.revision == head => "Current head",
+      None => "Previewing",
+    };
+    let parent = self
+      .parent
+      .map_or_else(String::new, |p| format!("   ·   From r{p}"));
+    format!(
+      "{verb} r{}   ·   {}   ·   {}   ·   {}{parent}",
+      self.revision,
+      self.title(),
+      self.byline(),
+      self.branch
+    )
+  }
+}
 
 impl Review {
   fn history_click(&mut self, id: &str, action: Action, cx: &mut Context<Self>) {
@@ -22,26 +75,25 @@ impl Review {
   ) -> Option<Stateful<Div>> {
     let id = self.tape.sequence_id.as_ref()?;
     let h = self.drafts.book.files.get(id)?;
-    let label = if let Some(rev) = self.tape.historical {
-      format!("Preview r{rev}")
-    } else if compact {
-      "History".to_owned()
-    } else {
-      format!(
-        "History · {}{}",
-        h.branch,
-        if h.dirty() { " •" } else { "" }
-      )
+    let preview = self.tape.historical;
+    let label = match preview {
+      Some(rev) => Some(format!("Preview r{rev}")),
+      None if compact => None,
+      None => Some(format!("{}{}", h.branch, if h.dirty() { " •" } else { "" })),
     };
+    let head = h.active().head;
+    let tip = format!("History and branches    {} · Head r{head}", h.branch);
     Some(
-      button("history-panel", label, self.drafts.book.panel)
-        .flex_none()
-        .max_w(px(158.))
-        .truncate()
-        .tooltip(hint(format!(
-          "Browse drafts, versions and branches   ·   {}",
-          h.branch
-        )))
+      icon_button("history-panel", Icon::History, self.drafts.book.panel, tip)
+        .when_some(label, |item, label| {
+          item.w_auto().max_w(px(158.)).px_2().gap_1().child(
+            div()
+              .min_w(px(0.))
+              .truncate()
+              .text_color(rgb(if preview.is_some() { ACCENT } else { TEXT }))
+              .child(label),
+          )
+        })
         .on_click(cx.listener(|v, _, _, cx| {
           v.drafts.book.panel = !v.drafts.book.panel;
           cx.notify();
@@ -58,7 +110,25 @@ impl Review {
     let id = self.tape.sequence_id.as_ref()?;
     let history = self.drafts.book.files.get(id)?;
     let head = history.active().head;
-    let selected = self.tape.historical.unwrap_or(head);
+    let preview = self.tape.historical;
+    let selected = preview.unwrap_or(head);
+    let focus = &self.studio.revision_focus;
+    if focus
+      .borrow()
+      .as_ref()
+      .is_none_or(|(seq, rev)| seq != id || *rev != selected)
+    {
+      if let Ok(index) = history
+        .revisions
+        .binary_search_by_key(&selected, |r| r.revision)
+      {
+        self.studio.revision_list.scroll_to_item_strict(
+          history.revisions.len() - index - 1,
+          gpui::ScrollStrategy::Center,
+        );
+      }
+      focus.replace(Some((id.clone(), selected)));
+    }
     let sequence = id.clone();
     let entity = cx.entity();
     let list = uniform_list(
@@ -77,24 +147,10 @@ impl Review {
             let revision = r.revision;
             let current = revision == head;
             let active = revision == selected;
-            let title = match (r.version, r.operation.as_str()) {
-              (Some(v), _) => format!("Version {v}"),
-              (_, "base") => "Original cut".to_owned(),
-              (_, "earlier manifest") => "Earlier cut".to_owned(),
-              _ => r.operation.replace('_', " "),
-            };
-            let actor = match r.actor.as_str() {
-              "legacy" => "Imported",
-              "agent" => "Agent",
-              "human" => "Human",
-              other => other,
-            };
-            let meta = format!("{actor}   ·   {}", r.branch);
-            let tip = if current {
-              "Return to head".into()
-            } else {
-              format!("Preview r{revision}   ·   {meta}")
-            };
+            let title = r.title();
+            let meta = format!("{}   ·   {}", r.byline(), r.branch);
+            let action = revision_action(head, preview, revision);
+            let tip = r.tip(head, preview);
             let id = sequence.clone();
             let weak = entity.downgrade();
             Some(
@@ -144,19 +200,14 @@ impl Review {
                       "›"
                     }),
                 )
-                .when(!active, |d| {
+                .when_some(action, |d, action| {
                   d.cursor_pointer()
                     .hover(|s| s.bg(rgb(RAISED)))
                     .tooltip(hint(tip))
                     .on_click(move |_, w, cx| {
                       let _ = weak.update(cx, |v, cx| {
                         if v.tape.sequence_id.as_ref() == Some(&id) {
-                          let action = if current {
-                            Action::Resume {}
-                          } else {
-                            Action::Preview { revision }
-                          };
-                          v.history_click(&id, action, cx);
+                          v.history_click(&id, action.clone(), cx);
                           v.focus_player(w, cx);
                         }
                       });
@@ -167,6 +218,7 @@ impl Review {
           .collect()
       },
     )
+    .track_scroll(&self.studio.revision_list)
     .flex_1()
     .min_h(px(0.));
     let id = id.clone();
@@ -209,15 +261,17 @@ impl Review {
               },
               |bar| {
                 bar.child(
-                  button("inspector-branches", "Branches", self.drafts.book.panel)
-                    .h(px(22.))
-                    .text_size(px(11.))
-                    .bg(rgb(BASE))
-                    .tooltip(hint("Show branch and media controls"))
-                    .on_click(cx.listener(|v, _, _, cx| {
-                      v.drafts.book.panel = !v.drafts.book.panel;
-                      cx.notify();
-                    })),
+                  icon_button(
+                    "inspector-branches",
+                    Icon::Branch,
+                    self.drafts.book.panel,
+                    "Branches and media verification",
+                  )
+                  .h(px(22.))
+                  .on_click(cx.listener(|v, _, _, cx| {
+                    v.drafts.book.panel = !v.drafts.book.panel;
+                    cx.notify();
+                  })),
                 )
               },
             ),
@@ -243,59 +297,68 @@ impl Review {
     let id = self.tape.sequence_id.as_ref()?;
     let h = self.drafts.book.files.get(id)?;
     let current = h.active();
-    let selected = self.tape.historical.unwrap_or(current.head);
-    let action = |key: &'static str, label: &str, op: Action| {
+    let preview = self.tape.historical;
+    let selected = preview.unwrap_or(current.head);
+    let bind = |button: Stateful<Div>, op: Option<Action>| {
       let id = id.clone();
-      button(key, label.to_owned(), false)
-        .flex_none()
-        .on_click(cx.listener(move |v, _, _, cx| v.history_click(&id, op.clone(), cx)))
+      let disabled = op.is_none();
+      button
+        .when_some(op, |b, action| {
+          b.on_click(cx.listener(move |v, _, w, cx| {
+            v.history_click(&id, action.clone(), cx);
+            v.focus_player(w, cx);
+          }))
+        })
+        .when(disabled, |b| b.cursor_default())
+    };
+    let action = |key: &'static str, label: &str, op: Action| {
+      bind(button(key, label.to_owned(), false).flex_none(), Some(op))
     };
     let branches = h.branches.iter().enumerate().map(|(i, (name, reference))| {
-      let id = id.clone();
-      let branch = name.clone();
-      let label = if reference.head == reference.checkpoint {
-        name.clone()
+      let active = h.branch == *name;
+      let op = if active {
+        revision_action(current.head, preview, current.head)
       } else {
-        format!("{name} •")
+        Some(Action::Checkout { name: name.clone() })
       };
-      button(("branch", i), label, h.branch == *name)
-        .flex_none()
-        .tooltip(hint(format!("Open {name} at r{}", reference.head)))
-        .on_click(cx.listener(move |v, _, _, cx| {
-          v.history_click(
-            &id,
-            Action::Checkout {
-              name: branch.clone(),
-            },
-            cx,
-          )
-        }))
+      let verb = match op {
+        Some(Action::Resume {}) => "Return to",
+        Some(_) => "Open",
+        None => "Current branch",
+      };
+      let mark = if reference.head == reference.checkpoint {
+        ""
+      } else {
+        " •"
+      };
+      let item = button(
+        ("branch", i),
+        format!("{name}{mark}  ·  r{}", reference.head),
+        active,
+      )
+      .max_w(px(180.))
+      .flex_none()
+      .tooltip(hint(format!("{verb} {name} at r{}", reference.head)));
+      bind(item, op)
     });
     let revisions = h.revisions.iter().rev().enumerate().map(|(i, r)| {
-      let id = id.clone();
       let revision = r.revision;
-      let kind = r
-        .version
-        .map(|v| format!("v{v}"))
-        .unwrap_or_else(|| r.operation.clone());
-      let label = format!("r{revision}   {kind} · {}", r.actor);
-      let title = format!(
-        "{} · {} · {}",
-        r.branch,
-        r.parent
-          .map_or_else(|| "Root".into(), |p| format!("From r{p}")),
-        if r.revision == current.head {
-          "Current"
-        } else {
-          "Preview"
-        }
-      );
-      button(("revision", i), label, selected == revision)
+      let op = revision_action(current.head, preview, revision);
+      let kind = r.version.map_or_else(|| r.title(), |v| format!("v{v}"));
+      let label = format!("r{revision}   {kind} · {}", r.byline());
+      let item = button(("revision", i), label, selected == revision)
         .flex_none()
-        .tooltip(hint(title))
-        .on_click(
-          cx.listener(move |v, _, _, cx| v.history_click(&id, Action::Preview { revision }, cx)),
-        )
+        .when(revision == current.head, |b| {
+          b.child(
+            div()
+              .ml_2()
+              .text_size(px(10.))
+              .text_color(rgb(ACCENT))
+              .child("Head"),
+          )
+        })
+        .tooltip(hint(r.tip(current.head, preview)));
+      bind(item, op)
     });
     let status = &h.verification;
     let mode = if status["mode"] == "full" {
@@ -309,6 +372,21 @@ impl Review {
       Some("offline") => format!("Offline · {}/{}", status["matched"], status["total"]),
       Some("failed") => format!("{mode} · Failed"),
       _ => "Check media".into(),
+    };
+    let running = status["status"] == "running";
+    let verify = |key: &'static str, icon: Icon, mode: Mode, tip: &'static str| {
+      let item = icon_button(
+        key,
+        icon,
+        false,
+        if running {
+          "Verification in progress"
+        } else {
+          tip
+        },
+      )
+      .when(running, |b| b.opacity(0.4));
+      bind(item, (!running).then_some(Action::Verify { mode }))
     };
     let name = (1..)
       .map(|n| format!("take-{n}"))
@@ -330,7 +408,7 @@ impl Review {
             .flex()
             .items_center()
             .gap_1()
-            .child(div().text_color(rgb(MUTED)).px_1().child("Branches"))
+            .child(Icon::Branch.glyph(MUTED))
             .child(
               div()
                 .id("branches")
@@ -342,40 +420,64 @@ impl Review {
                 .overflow_x_scroll()
                 .children(branches),
             )
-            .when(self.tape.historical.is_some(), |bar| {
+            .when(preview.is_some(), |bar| {
               bar
-                .child(
-                  div()
-                    .text_color(rgb(ACCENT))
-                    .child(format!("Preview r{selected}")),
-                )
                 .child(action("resume-head", "Return to head", Action::Resume {}))
-                .child(action(
-                  "restore-revision",
-                  "Restore as draft",
-                  Action::Restore { revision: selected },
-                ))
+                .when(selected != current.head, |bar| {
+                  bar.child(
+                    action(
+                      "restore-revision",
+                      "Restore as draft",
+                      Action::Restore { revision: selected },
+                    )
+                    .tooltip(hint(format!(
+                      "Copy r{selected} into a new draft on {}",
+                      h.branch
+                    ))),
+                  )
+                })
             })
             .child(
-              action("check-quick", &label, Action::Verify { mode: Mode::Quick }).tooltip(hint(
-                status["error"]
-                  .as_str()
-                  .unwrap_or("Check media size and sampled contents")
-                  .to_owned(),
-              )),
+              div()
+                .id("media-status")
+                .flex_none()
+                .px_1()
+                .text_color(rgb(match status["status"].as_str() {
+                  Some("failed" | "offline") => 0xf2b76a,
+                  Some("running") => ACCENT,
+                  _ => MUTED,
+                }))
+                .child(label)
+                .tooltip(hint(
+                  status["error"]
+                    .as_str()
+                    .unwrap_or("Media verification status")
+                    .to_owned(),
+                )),
             )
-            .child(action(
-              "check-full",
-              "Verify full",
-              Action::Verify { mode: Mode::Full },
+            .child(verify(
+              "check-quick",
+              Icon::VerifyQuick,
+              Mode::Quick,
+              "Quick check of file sizes and sampled media",
             ))
-            .child(action(
-              "fork-revision",
-              "New branch",
-              Action::Branch {
+            .child(verify(
+              "check-full",
+              Icon::VerifyFull,
+              Mode::Full,
+              "Verify full media files",
+            ))
+            .child(bind(
+              icon_button(
+                "fork-revision",
+                Icon::NewBranch,
+                false,
+                format!("New branch    {name} from r{selected}"),
+              ),
+              Some(Action::Branch {
                 name,
                 revision: Some(selected),
-              },
+              }),
             ))
             .when(h.dirty() && self.tape.historical.is_none(), |bar| {
               bar.child(action("discard-draft", "Discard draft", Action::Discard {}))
@@ -391,5 +493,28 @@ impl Review {
             .children(revisions),
         ),
     )
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  #[test]
+  fn selecting_head_only_resumes_an_existing_preview() {
+    assert!(revision_action(5, None, 5).is_none());
+    for preview in [3, 5] {
+      assert!(matches!(
+        revision_action(5, Some(preview), 5),
+        Some(Action::Resume {})
+      ));
+    }
+    assert!(revision_action(5, Some(3), 3).is_none());
+    for preview in [None, Some(3), Some(5)] {
+      assert!(matches!(
+        revision_action(5, preview, 2),
+        Some(Action::Preview { revision: 2 })
+      ));
+    }
   }
 }

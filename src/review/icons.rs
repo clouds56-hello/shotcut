@@ -7,6 +7,11 @@ use crate::decisions::Decision;
 pub(super) enum Icon {
   PanelLeft,
   PanelRight,
+  History,
+  Branch,
+  NewBranch,
+  VerifyQuick,
+  VerifyFull,
   Cinema,
   Refresh,
   Reset,
@@ -107,6 +112,15 @@ impl Icon {
     match self {
       Self::PanelLeft => glyph!("M2 3h16v14H2z M7 3v14 M4.5 6v8"),
       Self::PanelRight => glyph!("M2 3h16v14H2z M13 3v14 M15.5 6v8"),
+      Self::History => glyph!("M2 4v5h5 M2 9a8 8 0 1 1 1.2 5 M10 5v5l3 2"),
+      Self::Branch => glyph!(
+        "M5 6v8 M5 14c1-5 10-1 10-8 M7 4a2 2 0 1 1-4 0 2 2 0 1 1 4 0 M7 16a2 2 0 1 1-4 0 2 2 0 1 1 4 0 M17 4a2 2 0 1 1-4 0 2 2 0 1 1 4 0"
+      ),
+      Self::NewBranch => glyph!(
+        "M5 6v8 M5 14c1-5 9-1 9-5 M7 4a2 2 0 1 1-4 0 2 2 0 1 1 4 0 M7 16a2 2 0 1 1-4 0 2 2 0 1 1 4 0 M11 5h6 M14 2v6"
+      ),
+      Self::VerifyQuick => glyph!("M10 2H3v16h14V8 M13 2l-6 9h4l-1 4 5-8h-4z"),
+      Self::VerifyFull => glyph!("M3 2h9l5 5v11H3z M12 2v5h5 M6.5 11.5l2.5 2.5 4.5-5"),
       Self::Cinema => glyph!("M2 7V3h5 M13 3h5v4 M18 13v4h-5 M7 17H2v-4"),
       Self::Reset => glyph!("M3 3v5h5 M3 8a7.2 7.2 0 1 1 .6 6"),
       Self::Stop => glyph!("M4 4h12v12H4z"),

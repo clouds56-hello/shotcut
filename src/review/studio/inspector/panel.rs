@@ -47,6 +47,12 @@ impl Review {
       self.studio.key_focus.set(None);
     }
     let revisions = full.then(|| self.inspector_revisions(cx)).flatten();
+    if revisions.is_none() {
+      self.studio.revision_focus.take();
+    }
+    // Keep at least a couple of revisions readable when the branch strip is
+    // open. Back to shot restores the shot heading and render actions.
+    let short_history = revisions.is_some() && height < px(760.);
     let header = section_header("Inspector")
       .child(
         div()
@@ -63,13 +69,16 @@ impl Review {
           .text_color(rgb(MUTED)),
       );
     panel
-      .child(header)
+      .when(!short_history, |p| p.child(header))
       .child(
         div()
           .id(("shot-parameters", self.studio.section as usize))
           .when_else(
             revisions.is_some(),
-            |d| d.max_h(px(135.)).flex_none(),
+            |d| {
+              d.max_h(px(if short_history { 77. } else { 135. }))
+                .flex_none()
+            },
             |d| d.flex_1(),
           )
           .min_h(px(0.))
@@ -97,7 +106,9 @@ impl Review {
       .when(!compact && !full, |d| {
         d.child(self.changes_panel(false, cx))
       })
-      .when(!compact, |d| d.child(self.output_panel(cx)))
+      .when(!compact && !short_history, |d| {
+        d.child(self.output_panel(cx))
+      })
   }
 
   fn module_row(&self, i: usize, m: &Module, t: u64, compact: bool, cx: &Context<Self>) -> Div {

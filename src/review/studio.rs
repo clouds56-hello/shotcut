@@ -20,6 +20,8 @@ pub(super) struct Studio {
   pub(super) section: Section,
   parameters: gpui::ScrollHandle,
   parameter_focus: std::cell::Cell<Option<(Section, bool)>>,
+  pub(super) revision_list: UniformListScrollHandle,
+  pub(super) revision_focus: std::cell::RefCell<Option<(String, u64)>>,
   key_list: UniformListScrollHandle,
   key_focus: std::cell::Cell<Option<(usize, Section, usize)>>,
   requested_key: std::cell::Cell<Option<usize>>,
