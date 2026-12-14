@@ -36,6 +36,7 @@ pub(super) struct View {
   source_tape: Option<bool>,
   filmstrips: Option<bool>,
   waveforms: Option<bool>,
+  curves: Option<bool>,
   waveform_scale: Option<WaveformScale>,
   zoom: Option<tape::Zoom>,
   media_pool: Option<bool>,
@@ -123,7 +124,8 @@ impl Review {
     if view.source_tape.is_some() || view.filmstrips.is_some() || view.skim.is_some() {
       self.require_review()?;
     }
-    if self.preview.is_none() && (view.library_scope.is_some() || view.inspector_section.is_some())
+    if self.preview.is_none()
+      && (view.library_scope.is_some() || view.inspector_section.is_some() || view.curves.is_some())
     {
       return Err("Open a sequence to inspect shots.".into());
     }
@@ -163,6 +165,9 @@ impl Review {
       if let Some(row) = self.current_row() {
         self.scroll.scroll_to_item(row, ScrollStrategy::Nearest);
       }
+    }
+    if let Some(visible) = view.curves {
+      self.studio.hide_curves = !visible;
     }
     if let Some(visible) = view.waveforms {
       self.waveforms.hidden = !visible;

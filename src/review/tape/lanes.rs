@@ -2,8 +2,10 @@
 use super::*;
 use gpui::{PathBuilder, fill, point};
 
-pub(super) const GUTTER: f32 = 66.;
-pub(super) const RULER: f32 = 21.;
+pub(super) const GUTTER: f32 = 96.;
+pub(super) const RULER: f32 = 23.;
+const VIDEO: u32 = 0x9acbff;
+const AUDIO: u32 = 0x8bd9ae;
 const SPEED: u32 = 0x97b9ff;
 const MUSIC: u32 = 0xd4baff;
 
@@ -15,49 +17,158 @@ pub(super) struct Lanes {
 }
 
 impl Lanes {
-  pub fn new(sequence: bool, compact: bool) -> Self {
-    match (sequence, compact) {
-      (false, _) => Self {
-        camera: 0.,
-        speed: 0.,
-        ruler: 0.,
-      },
-      (true, true) => Self {
-        camera: 18.,
-        speed: 24.,
-        ruler: RULER,
-      },
-      (true, false) => Self {
-        camera: 26.,
-        speed: 36.,
-        ruler: RULER,
-      },
+  pub fn new(sequence: bool, compact: bool, curves: bool) -> Self {
+    let (camera, speed) = match (sequence && curves, compact) {
+      (false, _) => (0., 0.),
+      (true, true) => (19., 24.),
+      (true, false) => (24., 33.),
+    };
+    Self {
+      camera,
+      speed,
+      ruler: if sequence { RULER } else { 0. },
     }
   }
+
   pub fn height(self) -> f32 {
     self.camera + self.speed
   }
-  pub fn labels(self, video: f32, music: f32) -> Div {
-    div().flex_none().w(px(GUTTER)).text_size(px(11.)).children(
-      [
-        ("Time", self.ruler, MUTED),
-        ("Video", video, TEXT),
-        ("Camera", self.camera, ACCENT),
-        ("Speed", self.speed, SPEED),
-        ("Music", music, MUSIC),
-      ]
-      .into_iter()
-      .filter(|(_, h, _)| *h > 0.)
-      .map(|(label, h, color)| {
+}
+
+impl Review {
+  pub(super) fn track_headers(
+    &self,
+    lanes: Lanes,
+    video: f32,
+    audio: f32,
+    music: f32,
+    cx: &Context<Self>,
+  ) -> Div {
+    use studio::Section;
+    let track = |id: &'static str, label: &'static str, height: f32, color: u32| {
+      div()
+        .id(id)
+        .h(px(height))
+        .flex()
+        .items_center()
+        .gap(px(6.))
+        .pl(px(5.))
+        .border_b_1()
+        .border_color(rgb(BASE))
+        .bg(rgb(RAISED))
+        .child(
+          div()
+            .w(px(23.))
+            .flex_none()
+            .flex()
+            .justify_center()
+            .items_center()
+            .text_size(px(10.))
+            .font_weight(gpui::FontWeight::SEMIBOLD)
+            .text_color(rgb(color))
+            .rounded(px(2.))
+            .bg(rgb(BASE))
+            .child(id),
+        )
+        .child(label)
+    };
+    let inspect = |id, label, height, color, section| {
+      track(id, label, height, color).when(
+        !self.comparison.active() && !self.notes.composing(),
+        |item| {
+          item
+            .cursor_pointer()
+            .hover(|s| s.bg(rgb(BORDER)))
+            .tooltip(hint(format!("Inspect {label} at the playhead")))
+            .on_click(cx.listener(move |v, _, w, cx| {
+              v.set_panels(None, Some(true));
+              v.studio.section = section;
+              v.focus_player(w, cx);
+              cx.notify();
+            }))
+        },
+      )
+    };
+    div()
+      .flex_none()
+      .w(px(GUTTER))
+      .pr(px(2.))
+      .text_size(px(11.))
+      .child(
         div()
-          .h(px(h))
+          .h(px(lanes.ruler))
           .flex()
           .items_center()
-          .text_color(rgb(color))
-          .child(label)
-      }),
-    )
+          .pl_2()
+          .text_color(rgb(MUTED))
+          .child(format!("{} fps", crate::render::FPS)),
+      )
+      .child(inspect("V1", "Video", video, VIDEO, Section::Overview))
+      .when(audio > 0., |d| {
+        d.child(
+          track("A1", "Source", audio, AUDIO)
+            .cursor_pointer()
+            .tooltip(hint("Cycle source waveform height    Shift-W"))
+            .hover(|s| s.bg(rgb(BORDER)))
+            .on_click(cx.listener(|v, _, w, cx| v.toggle_waveforms(true, w, cx))),
+        )
+      })
+      .when(lanes.height() > 0., |d| {
+        d.child(inspect(
+          "◆",
+          "Camera",
+          lanes.camera,
+          ACCENT,
+          Section::Camera,
+        ))
+        .child(inspect("↗", "Speed", lanes.speed, SPEED, Section::Speed))
+      })
+      .child(track("A2", "Music", music, MUSIC).when(
+        self.music.attached() && !self.waveforms.hidden,
+        |item| {
+          item
+            .cursor_pointer()
+            .hover(|s| s.bg(rgb(BORDER)))
+            .tooltip(hint("Show or hide music hits    H"))
+            .on_click(cx.listener(|v, _, w, cx| v.hits_key(false, w, cx)))
+        },
+      ))
   }
+
+  pub(super) fn curves_button(&self, cx: &Context<Self>) -> Stateful<Div> {
+    button("motion-curves", "Curves", !self.studio.hide_curves)
+      .flex_none()
+      .h(px(23.))
+      .text_size(px(11.))
+      .tooltip(hint("Show or hide camera keys and the speed curve"))
+      .on_click(cx.listener(|v, _, w, cx| {
+        v.studio.hide_curves = !v.studio.hide_curves;
+        v.focus_player(w, cx);
+        cx.notify();
+      }))
+  }
+}
+
+pub(super) fn playhead_cap() -> impl IntoElement {
+  canvas(
+    |_, _, _| {},
+    |bounds, (), window, _| {
+      let p = |x, y| bounds.origin + point(px(x), px(y));
+      let mut tab = PathBuilder::fill();
+      tab.move_to(p(0., 0.));
+      for (x, y) in [(12., 0.), (12., 6.), (6., 11.), (0., 6.)] {
+        tab.line_to(p(x, y));
+      }
+      tab.close();
+      if let Ok(shape) = tab.build() {
+        window.paint_path(shape, rgb(PLAYHEAD));
+      }
+    },
+  )
+  .absolute()
+  .left(px(-5.))
+  .w(px(12.))
+  .h(px(11.))
 }
 
 fn spacing(span: u64, width: f32) -> u64 {
@@ -313,6 +424,19 @@ impl Review {
 #[cfg(test)]
 mod tests {
   use super::*;
+  #[test]
+  fn folding_motion_tracks_keeps_the_ruler_and_removes_the_hit_area() {
+    for small in [true, false] {
+      let folded = Lanes::new(true, small, false);
+      assert_eq!(folded.ruler, RULER);
+      assert_eq!(folded.height(), 0.);
+      let visible = Lanes::new(true, small, true);
+      assert!(visible.camera > 0. && visible.speed > 0.);
+      let source = Lanes::new(false, small, true);
+      assert_eq!(source.ruler + source.height(), 0.);
+    }
+  }
+
   #[test]
   fn ruler_and_curve_remain_legible_across_zoom_levels() {
     assert_eq!(spacing(60000, 1100.), 5000);

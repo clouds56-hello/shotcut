@@ -719,6 +719,12 @@ fn frame_retime_and_render_an_edit_through_the_live_agent() {
   assert_eq!(viewer.state["tape_ms"], 300);
   assert_eq!(viewer.state["view"]["inspector_section"], "speed");
   assert_eq!(viewer.state["view"]["library_scope"], "all");
+  assert_eq!(viewer.state["view"]["curves"], true);
+  viewer.change(json!({"op":"view","curves":false}));
+  assert_eq!(viewer.state["view"]["curves"], false);
+  assert_eq!(viewer.state["tape_ms"], 300);
+  assert_eq!(viewer.timeline(), edited);
+  viewer.change(json!({"op":"view","curves":true}));
   viewer.reject(json!({"op":"view","key_index":2}));
   viewer.change(json!({"op":"view","media_pool":false,"inspector":false}));
   assert_eq!(

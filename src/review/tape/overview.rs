@@ -63,7 +63,7 @@ impl Review {
     let preview = self.preview.is_some();
     let compact = height < px(650.) && !preview;
     let small = height < px(715.);
-    let lanes = lanes::Lanes::new(preview, small);
+    let lanes = lanes::Lanes::new(preview, small, !self.studio.hide_curves);
     let gutter = if preview { lanes::GUTTER } else { 0. };
     let track_width = (f32::from(width) - 36. - gutter).max(1.);
     let film_height = if compact {
@@ -95,7 +95,7 @@ impl Review {
     let wave_height = if self.waveforms.hidden || self.source_dir.is_none() {
       0.
     } else if preview {
-      if small { 10. } else { 16. }
+      if small { 18. } else { 24. }
     } else if compact {
       12.
     } else {
@@ -153,6 +153,18 @@ impl Review {
     if preview {
       grid.fill_shots(film_height);
     }
+    let selection = (preview && visible.contains(&active)).then(|| {
+      let span = timing.dominant_range(active);
+      let left = (fraction(span.start) * track_width).round();
+      let right = (fraction(span.end) * track_width).round();
+      div()
+        .absolute()
+        .left(px(left))
+        .w(px((right - left - 1.).max(1.)))
+        .h(px(track_height))
+        .border_2()
+        .border_color(rgb(0xff6859))
+    });
     let cells = visible.clone().filter_map(|i| {
       let entry = &tape.entries()[i];
       let selected = active == i;
@@ -353,10 +365,11 @@ impl Review {
           .right_0()
           .h(px(track_height))
           .children(cells)
-          .children(overlaps),
+          .children(overlaps)
+          .children(selection),
       )
       .children(audio)
-      .when(preview, |strip| {
+      .when(lanes.height() > 0., |strip| {
         strip.child(self.motion_lanes(lanes, track_width, motion_top, active))
       })
       .when(
@@ -445,19 +458,25 @@ impl Review {
         strip.child(
           div()
             .absolute()
-            .top(px(-3.))
+            .top(px(if preview { 0. } else { -3. }))
             .bottom(px(if music_height > 0. { music_height } else { -2. }))
             .left(relative(fraction(position)))
             .ml(px(-1.))
             .w(px(2.))
             .bg(rgb(PLAYHEAD))
-            .child(
-              div()
-                .ml(px(-3.))
-                .w(px(8.))
-                .h(px(5.))
-                .rounded(px(1.))
-                .bg(rgb(PLAYHEAD)),
+            .when_else(
+              preview,
+              |head| head.child(lanes::playhead_cap()),
+              |head| {
+                head.child(
+                  div()
+                    .ml(px(-3.))
+                    .w(px(8.))
+                    .h(px(5.))
+                    .rounded(px(1.))
+                    .bg(rgb(PLAYHEAD)),
+                )
+              },
             ),
         )
       })
@@ -599,6 +618,13 @@ impl Review {
         format_time(source_ms),
         target.description
       )
+    } else if preview {
+      format!(
+        "{:02}   {}    ·    {:.2}×",
+        active + 1,
+        self.shot_id(title_key),
+        timing.rate_at(active, position as f64)
+      )
     } else {
       target.description.clone()
     };
@@ -614,17 +640,20 @@ impl Review {
       .children(self.version_tracks(width, cx))
       .child(
         div()
-          .h(px(28.))
+          .h(px(if preview { 34. } else { 28. }))
           .flex()
           .items_center()
           .gap_2()
           .child(
             div()
+              .flex_none()
               .font_weight(gpui::FontWeight::SEMIBOLD)
               .child(self.edit_title()),
           )
           .child(timecode(format_time(position)).text_color(rgb(ACCENT)))
-          .child(timecode(format!("/ {}", format_time(duration))).text_color(rgb(MUTED)))
+          .when(!preview || width > px(900.), |bar| {
+            bar.child(timecode(format!("/ {}", format_time(duration))).text_color(rgb(MUTED)))
+          })
           .when_some(title_flag, |bar, flag| {
             bar.child(
               div()
@@ -648,7 +677,9 @@ impl Review {
               .child(title),
           )
           .when(
-            width >= px(if preview { 990. } else { 700. }) && viewport.contains(position),
+            width >= px(if preview { 1260. } else { 700. })
+              && viewport.contains(position)
+              && hover.is_none(),
             |header| {
               header.child(
                 timecode(format!(
@@ -667,7 +698,12 @@ impl Review {
               .child(self.notes_button(cx))
               .child(self.edit_controls(width, cx))
           })
-          .when(preview, |bar| bar.child(self.waveform_button(cx)))
+          .when(preview, |bar| {
+            bar
+              .child(div().h(px(17.)).w(px(1.)).bg(rgb(BORDER)))
+              .child(self.curves_button(cx))
+              .child(self.waveform_button(cx))
+          })
           .child(self.zoom_controls(position, cx)),
       )
       .when(viewport.zoomed(), |panel| {
@@ -678,7 +714,7 @@ impl Review {
           .flex_none()
           .flex()
           .when(preview, |d| {
-            d.child(lanes.labels(video_height, music_height))
+            d.child(self.track_headers(lanes, track_height, wave_height, music_height, cx))
           })
           .child(div().flex_1().min_w(px(0.)).child(strip)),
       )

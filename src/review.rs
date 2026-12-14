@@ -41,7 +41,7 @@ const TEXT: u32 = 0xe8eaed;
 const MUTED: u32 = 0xa2aab4;
 const ACCENT: u32 = 0x73d6ce;
 const SELECTED: u32 = 0x233f41;
-const PLAYHEAD: u32 = 0xff725e;
+const PLAYHEAD: u32 = 0xff564c;
 
 actions!(
   clip_review,

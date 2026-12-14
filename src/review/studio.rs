@@ -25,6 +25,7 @@ pub(super) struct Studio {
   key_focus: std::cell::Cell<Option<(usize, Section, usize)>>,
   requested_key: std::cell::Cell<Option<usize>>,
   pub(super) scope: Scope,
+  pub(super) hide_curves: bool,
   view: View,
   previous: Option<View>,
   details: bool,

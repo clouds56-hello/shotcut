@@ -32,9 +32,9 @@ impl Review {
     let color = if dragging {
       0x63421d
     } else if active {
-      0x1d524f
+      0x35648a
     } else {
-      0x283e50
+      0x2d4a65
     };
     div()
       .id(("shot-handle", row))
@@ -65,7 +65,7 @@ impl Review {
                 .children((0..3).map(|_| {
                   div()
                     .size(px(2.))
-                    .bg(rgb(if active { ACCENT } else { MUTED }))
+                    .bg(rgb(if active { TEXT } else { MUTED }))
                 }))
             })),
         )
