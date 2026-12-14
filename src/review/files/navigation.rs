@@ -8,12 +8,13 @@ impl Review {
     let range = self.file_range();
     let mut view = self
       .files
+      .view
       .viewport
       .resized(range.end.saturating_sub(range.start));
     let at = self.file_time();
     if self.dragged_mark().is_none()
       && view.zoomed()
-      && (self.files.detached_at != Some(at) || self.transport_rate() != 0.)
+      && (self.files.view.detached_at != Some(at) || self.transport_rate() != 0.)
     {
       view.follow(at.saturating_sub(range.start), self.transport_rate());
     }
@@ -21,12 +22,12 @@ impl Review {
   }
 
   pub(in crate::review) fn follow_file_view(&mut self) {
-    if self.dragged_mark().is_some() {
+    if !self.snapshot.ready || self.dragged_mark().is_some() {
       return;
     }
-    self.files.viewport = self.recording_view();
-    if self.files.detached_at != Some(self.file_time()) || self.transport_rate() != 0. {
-      self.files.detached_at = None;
+    self.files.view.viewport = self.recording_view();
+    if self.files.view.detached_at != Some(self.file_time()) || self.transport_rate() != 0. {
+      self.files.view.detached_at = None;
     }
   }
 
@@ -40,11 +41,18 @@ impl Review {
   }
 
   fn file_focus_range(&self) -> Option<Range<u64>> {
-    self.selection().or_else(|| {
-      let clip = &self.library.clips[self.active_file_clip()?];
-      let range = self.file_range();
-      Some(clip.start_ms.max(range.start)..clip.end_ms.min(range.end))
-    })
+    self
+      .selection()
+      .or_else(|| {
+        self
+          .matched_span()
+          .filter(|s| s.contains(&self.file_time()))
+      })
+      .or_else(|| {
+        let clip = &self.library.clips[self.active_file_clip()?];
+        let range = self.file_range();
+        Some(clip.start_ms.max(range.start)..clip.end_ms.min(range.end))
+      })
   }
 
   pub(in crate::review) fn zoom_file(
@@ -63,10 +71,10 @@ impl Review {
       .file_focus_range()
       .map(|span| span.start - origin..span.end - origin);
     zoom.apply(&mut view, position, focus);
-    self.files.viewport = view;
+    self.files.view.viewport = view;
     // Let the user inspect an earlier range without seeking away from
     // the paused frame. Follow resumes as soon as the transport moves.
-    self.files.detached_at = (!view.contains(position)).then(|| self.file_time());
+    self.files.view.detached_at = (!view.contains(position)).then(|| self.file_time());
     self.focus_player(window, cx);
     cx.notify();
   }

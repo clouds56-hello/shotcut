@@ -36,14 +36,17 @@ A file is a complete recording. A clip is a saved source range in that recording
 | Request | Result |
 | --- | --- |
 | `{"op":"files","action":"list","offset":0,"limit":100}` | Return `total` and `files`. Each row includes `source_file`, `available`, `bytes`, `clip_count` and the linked `clips` in source order with their IDs and bounds. Set `visible:true` to apply the file filters. The page size is 1 to 500. |
-| `{"op":"files","action":"open","source_file":"take.mp4","source_ms":2400}` | Open the full recording and pause at the requested position. Use the exact filename from the list. Omitting the time starts at the marked In when browsing Marked or the first playable video sample otherwise. Omit both fields to resume Files. |
-| `{"op":"files","action":"match"}` | Match the displayed shot or clip frame in the full recording. An explicit target clears file filters that would hide it. |
+| `{"op":"files","action":"open","source_file":"take.mp4","source_ms":2400}` | Open the full recording and pause at the requested position. Use the exact filename from the list. Omitting the time starts at the marked In when browsing Marked or the first playable video sample otherwise. Omit both fields to resume the previous Files playhead, zoom and match. |
+| `{"op":"files","action":"match"}` | Show the same frame in the full recording and zoom to the retained range. Clear file filters that would hide the recording. |
+| `{"op":"files","action":"focus_match"}` | Reframe the match with room on both sides. Preserve the playhead and marks. |
+| `{"op":"files","action":"mark_match"}` | Use the matched range as source In and Out. Keep the playhead in place. |
+| `{"op":"files","action":"clear_match"}` | Dismiss the match while keeping the ruler and marks. |
 | `{"op":"files","action":"filter","query":"","scope":"marked"}` | Filter by a case-insensitive filename substring and a scope of `all`, `unclipped` or `marked`. Omitted fields keep their previous values. Filtering leaves the playhead alone. |
 | `{"op":"view","file_mode":"grid","skim":true}` | Switch the Files panel to a thumbnail grid and enable skimming. Use `file_mode:"list"` to return to rows. Files and Clips share the skim toggle. |
 | `{"op":"files","action":"skim","source_file":"take.mp4","source_ms":2400}` | Temporarily show a frame in the paused source viewer. Omit both fields to dismiss it. |
 | `{"op":"files","action":"refresh"}` | In Files, rescan the source folder while preserving parked edits and the current recording when available. |
 | `{"op":"seek","source_ms":5200}` | Seek inside the open file, including time outside all saved ranges. Use the standard transport actions for playback, frame steps, previous and next file. |
-| `{"op":"files","action":"locate","clip_id":"turn"}` | Seek to the start of a linked clip in the open recording. Keep the marks. |
+| `{"op":"files","action":"locate","clip_id":"turn"}` | Show a linked clip as the match, frame its full range and seek to its start. Keep the marks. |
 | `{"op":"files","action":"mark_clip","clip_id":"turn"}` | Copy the linked range to In and Out in the open recording. Keep the playhead in place. |
 | `{"op":"files","action":"clips","clip_id":"turn"}` | Open a linked clip at the current frame if retained, otherwise at the clip start. Omit the ID to resume the previous Clips selection. |
 
@@ -60,6 +63,16 @@ The waveform follows the visible source interval. Reading begins near the playhe
 Check `state.files.waveform` after the seek. `wait` lets playback settle while audio loading continues. While the status is `reading`, use `watch` on the view or repeat the read-only `files.waveform` request. `ready_ms` counts the decoded duration within the view. Sections can finish out of order. For automation without a visible window, a waveform request also starts any missing reads. `absent` means no enabled audio track, `failed` means a read failed, `hidden` means the display is off or cinema mode is active, and `unavailable` means the recording is not ready.
 
 For `ready` and `silent`, the response includes aligned arrays of `peak` and `rms` magnitudes from 0 to 32768 across all channels of the first enabled track. Request 1 to 512 columns, default 64. Each covers an equal part of `[start_ms, end_ms)`. At 50 columns over 5 seconds, each covers 100 ms. Use the array indices and returned bounds to seek. The routine state response omits the arrays. No audio samples are sent.
+
+### Inspect the range that led to Files
+
+After `files.match` or `files.locate`, read `state.files.origin`. Its `clip_id`, original `source_ms` and `retained` interval identify the match. A match leaves the teal selection in `state.range` alone. Wait for the recording to load before reading `state.view.viewport` or copying the match to In and Out.
+
+- `kind:"shot"` includes the working `sequence_id`, `shot_id` and one-based `shot`. The bracket and playback watch cursor track trims and reorders while you stay in Files. A removed shot or a reassignment to another clip clears the match. The original frame, current playhead, ruler and source marks stay independent.
+- `kind:"preview"` reports the retained range of a preview, including a detached historical edit, and its shot ID and row.
+- `kind:"clip"` reports the saved clip range. The first and last playable frames can be inside that range if the video track is shorter.
+
+Opening a file by name starts a fresh view with a null origin. A tab resume can restore a zoomed view even when the playhead lies outside it. Use `{"op":"view","zoom":"center"}` to see the playhead.
 
 ### Match a recording to a timeline shot
 
@@ -109,7 +122,7 @@ The teal handles on the filmstrip use the same frame rules. Watch `playback` for
 
 In Files, `reference` returns just `source_file`, `start_ms` and `end_ms`. Without marks it covers the whole video track. The end is exclusive. `go_out` lands on the last included video sample. To review it repeatedly, send `{"op":"marks","action":"loop"}` and stop with `{"op":"transport","action":"pause"}`. Marker navigation remains specific to Clips.
 
-In Files use `{"op":"view","zoom":"clip"}` to frame the marked range, the clip at the playhead, or one second in that order. The `frames`, `in`, `out`, `fit` and `center` zoom actions also work in Files. A request such as `{"op":"view","viewport_span_ms":5000}` sets a five-second view around the playhead. All zoom requests leave the playhead and marks unchanged. `state.view.viewport` gives the visible filmstrip interval in source milliseconds. The overview still covers the entire recording.
+In Files use `{"op":"view","zoom":"clip"}` to frame the marked range, a match containing the playhead, the clip at the playhead, or one second in that order. The `frames`, `in`, `out`, `fit` and `center` zoom actions also work in Files. A request such as `{"op":"view","viewport_span_ms":5000}` sets a five-second view around the playhead. All zoom requests leave the playhead and marks unchanged. `state.view.viewport` gives the visible filmstrip interval in source milliseconds. The overview still covers the entire recording.
 
 ## Save a source range
 

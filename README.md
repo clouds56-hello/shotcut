@@ -32,8 +32,10 @@ Open **History** beside the sequence tabs to preview an earlier cut, return to t
 - **Shift-I** and **Shift-O** jump to the first and last included frames. Press **/** to play the range, **⌘L** to loop, **⌘C** to copy its reference and **⌥X** to clear it. Files remembers a separate temporary range for each recording in the window. The saved clips and their ratings stay unchanged.
 - In **Files**, choose **Marked** to revisit those selections. Each thumbnail shows the middle of the range. Skim it to review just that portion, then open it to access the full recording. The teal badge shows the selection length and the dark clock shows the file length. Closing the window clears these marks.
 - In **Files**, press **W** to see the green audio waveform below the filmstrip. Use **Shift-W** to cycle its height. The waveform and video share the ruler, so a click or drag on either one seeks to the same source position. Zoom in to inspect the leading edge of a sound.
-- In Files, **Z** frames a marked range with a little footage on each side. With no marks it frames the saved clip under the playhead or shows one second. Use **+** and **−** to change the scale, **⌥Z** for one second and **Shift-Z** to fit the entire file. The lower strip always spans the whole recording. Drag there to travel farther without leaving the close view.
-- In **Clips** or a sequence, use the page with the play symbol to see the same frame in the original recording. Reopening **Files** resumes the previous recording. Return to **Clips** to resume the clip selection or click a sequence tab to resume that edit.
+- In Files, **Z** frames a marked range with a little footage on each side. With no marks it frames the match under the playhead, the saved clip under the playhead or one second in that order. Use **+** and **−** to change the scale, **⌥Z** for one second and **Shift-Z** to fit the entire file. The lower strip always spans the whole recording. Drag there to travel farther without leaving the close view.
+- In **Clips** or a sequence, press **⌥F** or click the page with the play symbol. Files shows the same frame in the recording, with a little room before and after the matched range. A blue bracket below the filmstrip follows the working shot as it changes. An amber bracket identifies a saved clip or a preview.
+- Click the match timecodes to see that range again. Press **Shift-X** or click the brackets beside the timecodes to copy it to source In and Out. The close icon in this group dismisses the match and keeps the marks.
+- Reopening **Files** from its tab resumes the previous recording, zoom and playhead. Return to **Clips** to resume the clip selection or click a sequence tab to resume that edit.
 
 ### Save a clip from Files
 
@@ -216,7 +218,9 @@ In Files, the viewer reads the visible part of the recording in sections, starti
 | Left / Right | Step one frame backward or forward |
 | Up / Down | Select the previous or next filtered clip |
 | Shift-Up / Shift-Down | Jump to the previous or next marker |
-| X | Set both marks from the selected marker's time range |
+| X | In Files, mark the clip under the playhead. In Clips, use the selected marker's time range. |
+| Shift-X | Use the matched shot or clip as In and Out in Files |
+| Option-F | Show the same frame and range in the full recording |
 | I / O | Mark the start or include the current frame as the last frame |
 | Shift-I / Shift-O | Jump to the first or last marked frame in Files or Clips |
 | / | Play the marked range once |

@@ -356,3 +356,90 @@ fn files_match_actual_shot_ranges_even_when_an_unused_clip_covers_the_frame() {
     assert_eq!(fs::read(path).unwrap(), bytes);
   }
 }
+
+#[test]
+#[ignore = "runs an offscreen native viewer with local media"]
+fn a_matched_ruler_follows_its_placement_without_changing_source_marks_or_playheads() {
+  let (_dir, root) = folder();
+  let originals = project_fixtures(&root);
+  let mut v = Viewer::launch_with(&root, &["--project", "project.json"]);
+  let file = |action: &str| json!({"op":"files","action":action});
+  let open = json!({"op":"project","action":"open","sequence_id":"first"});
+  let seek = |time| json!({"op":"seek","source_ms":time});
+  v.reject(file("focus_match"));
+  v.reject(file("mark_match"));
+  v.reject(file("clear_match"));
+  v.change(open.clone());
+  v.change(json!({"op":"seek","shot_id":"second-shot-id","source_ms":1560}));
+  let tape = v.state["tape_ms"].clone();
+  v.change(file("match"));
+  let origin = json!({"kind":"shot", "sequence_id":"first", "shot_id":"second-shot-id","shot":3,
+    "clip_id":"middle","source_ms":1560,"retained":1440..1880});
+  assert_eq!(v.state["files"]["origin"], origin);
+  assert_eq!(v.state["source_ms"], 1560);
+  assert!(v.state["range"].is_null());
+  assert_eq!(v.state["view"]["viewport"], json!(1160..2160));
+  v.change(file("mark_match"));
+  assert_eq!(v.state["range"], origin["retained"]);
+  v.change(json!({"op":"marks","action":"set","start_ms":1203,"end_ms":1563}));
+  let saved = v.state["range"].clone();
+  v.change(seek(2800));
+  v.change(file("focus_match"));
+  assert_eq!(v.state["source_ms"], 2800);
+  assert_eq!(v.state["view"]["viewport"], json!(1160..2160));
+  v.change(open.clone());
+  assert_eq!(v.state["tape_ms"], tape);
+  assert!(v.state["files"]["origin"].is_null());
+  v.change(file("open"));
+  assert_eq!(v.state["source_ms"], 2800);
+  assert_eq!(v.state["range"], saved);
+  assert_eq!(v.state["view"]["viewport"], json!(1160..2160));
+  assert_eq!(v.state["files"]["origin"], origin);
+
+  // The other use of "middle" keeps its own range. Only the selected
+  // placement can change this bracket, even when it moves to another row.
+  v.change(json!({"op":"trim","target_sequence":"first",
+    "shots":[{"shot_id":"first-shot-id","end_ms":1240}]}));
+  assert_eq!(v.state["files"]["origin"], origin);
+  v.change(json!({"op":"trim","target_sequence":"first",
+    "shots":[{"shot_id":"second-shot-id","start_ms":1600}]}));
+  assert_eq!(v.state["files"]["origin"]["retained"], json!(1600..1880));
+  assert_eq!(v.state["files"]["origin"]["source_ms"], 1560);
+  v.change(json!({"op":"move","target_sequence":"first","shot_id":"second-shot-id","to_shot":1}));
+  assert_eq!(v.state["files"]["origin"]["shot"], 1);
+  assert_eq!(v.state["view"]["viewport"], json!(1160..2160));
+  assert_eq!(v.state["range"], saved);
+  assert_eq!(v.state["source_ms"], 2800);
+  v.change(file("focus_match"));
+  assert_eq!(v.state["view"]["viewport"], json!(1240..2240));
+  v.change(json!({"op":"remove","target_sequence":"first","shot_id":"second-shot-id"}));
+  assert!(v.state["files"]["origin"].is_null());
+  v.reject(file("mark_match"));
+  assert_eq!(v.state["range"], saved);
+  v.change(json!({"op":"files","action":"locate","clip_id":"middle"}));
+  assert_eq!(v.state["files"]["origin"]["kind"], "clip");
+  assert_eq!(v.state["source_ms"], 1000);
+  assert_eq!(v.state["range"], saved);
+  assert_eq!(v.state["view"]["viewport"], json!(875..2125));
+  let cursor = v.watch_cursor();
+  v.change(file("clear_match"));
+  assert!(v.state["files"]["origin"].is_null());
+  assert_ne!(v.watch_cursor()["playback"], cursor["playback"]);
+  assert_eq!(v.state["range"], saved);
+  v.change(json!({"op":"files","action":"clips","clip_id":"middle"}));
+  v.change(file("match"));
+  assert_eq!(v.state["files"]["origin"]["kind"], "clip");
+  assert_eq!(v.state["files"]["origin"]["retained"], json!(1000..2000));
+  assert_eq!(v.state["range"], saved);
+  v.change(json!({"op":"view","zoom":"fit"}));
+  v.change(file("clips"));
+  v.change(file("open"));
+  assert_eq!(v.state["view"]["viewport"], json!(0..3000));
+  assert_eq!(v.state["files"]["origin"]["kind"], "clip");
+  v.change(json!({"op":"files","action":"open","source_file":"sample.mp4"}));
+  assert!(v.state["files"]["origin"].is_null());
+  assert_eq!(v.state["range"], saved);
+  for (path, bytes) in originals {
+    assert_eq!(fs::read(path).unwrap(), bytes);
+  }
+}

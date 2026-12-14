@@ -58,26 +58,25 @@ impl Review {
     self.file_clip_at(self.files.selected()?, self.file_time())
   }
 
-  pub(super) fn locate_file_clip(
-    &mut self,
-    index: usize,
-    cx: &mut Context<Self>,
-  ) -> Result<(), String> {
-    let start = self.linked_clip(index)?.start_ms;
-    self.seek_file(start.max(self.snapshot.start_ms), cx)
-  }
-
   pub(super) fn mark_file_clip(
     &mut self,
     index: usize,
     cx: &mut Context<Self>,
   ) -> Result<(), String> {
     let clip = self.linked_clip(index)?;
+    self.mark_file_range(clip.start_ms..clip.end_ms, cx)
+  }
+
+  pub(super) fn mark_file_range(
+    &mut self,
+    range: Range<u64>,
+    cx: &mut Context<Self>,
+  ) -> Result<(), String> {
     if !self.snapshot.ready || self.scrub.is_some() {
       return Err("Wait for a playable recording.".into());
     }
-    let start = self.snapshot.start_ms.max(clip.start_ms);
-    let end = self.snapshot.end_ms.min(clip.end_ms);
+    let start = self.snapshot.start_ms.max(range.start);
+    let end = self.snapshot.end_ms.min(range.end);
     if start >= end {
       return Err("This range falls outside the loaded video track.".into());
     }
@@ -229,7 +228,7 @@ impl Review {
                     ("locate-clip", index),
                     Icon::Match,
                     false,
-                    "Seek to clip start in this file",
+                    "Show this range in the recording and seek to its start",
                   )
                   .w(px(25.))
                   .on_click(move |_, w, cx| {

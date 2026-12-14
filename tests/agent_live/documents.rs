@@ -339,6 +339,12 @@ fn match_frame_round_trips_repeated_clips_and_both_sides_of_a_dissolve() {
   assert_eq!(v.state["source_ms"], 240);
   assert_eq!(v.state["shot_id"], "cutaway");
   assert_eq!(v.state["effects"]["view"], "source_incoming");
+  v.change(json!({"op":"files","action":"match"}));
+  assert_eq!(v.state["files"]["origin"]["shot_id"], "cutaway");
+  assert_eq!(v.state["source_ms"], 240);
+  v.change(target("intro", "cutaway"));
+  assert_eq!(v.state["effects"]["view"], "source_incoming");
+  assert_eq!(v.state["tape_ms"], 160);
   v.change(source);
   assert_eq!(v.state["source_ms"], 240);
   for (path, bytes) in originals {
@@ -398,6 +404,16 @@ fn library_usage_tracks_the_working_cut_across_background_edits_and_history() {
     v.call(json!({"op":"clips"}))["data"]["clips"][0]["used"],
     false
   );
+  // Match the shot that only exists in the history preview. Its range
+  // must not be taken from the working cut or counted as a current use.
+  v.change(json!({"op":"seek","shot_id":"cutaway","source_ms":480}));
+  v.change(json!({"op":"files","action":"match"}));
+  assert_eq!(v.state["source_ms"], 480);
+  assert_eq!(v.state["files"]["origin"]["kind"], "preview");
+  assert_eq!(v.state["files"]["origin"]["retained"], json!(200..800));
+  assert_eq!(v.state["files"]["matches"], json!([]));
+  v.change(json!({"op":"files","action":"mark_match"}));
+  assert_eq!(v.state["range"], json!(200..800));
   v.change(library);
   assert_eq!(v.state["visible_count"], 2);
   let state = v.call(json!({"op":"project","action":"list"}));

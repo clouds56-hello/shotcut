@@ -1,0 +1,243 @@
+//! A match keeps the precise shot or clip that led to this recording.
+//! A later selection in Files is independent, even on the same frames.
+mod view;
+use super::*;
+use crate::review::viewport::Viewport;
+use serde::Serialize;
+
+#[derive(Serialize)]
+pub(super) struct Origin {
+  pub(super) source_ms: u64,
+  clip_id: String,
+  retained: Range<u64>,
+  #[serde(flatten)]
+  target: Target,
+}
+
+#[derive(Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+enum Target {
+  Clip,
+  Shot {
+    sequence_id: String,
+    shot_id: String,
+    shot: usize,
+  },
+  Preview {
+    shot_id: String,
+    shot: usize,
+  },
+}
+
+impl Origin {
+  fn clip(clip: &Clip, source_ms: u64) -> Self {
+    Self {
+      clip_id: clip.segment_id.clone(),
+      retained: clip.start_ms..clip.end_ms,
+      source_ms,
+      target: Target::Clip,
+    }
+  }
+
+  fn span_in(&self, track: Range<u64>) -> Option<Range<u64>> {
+    let span = self.retained.start.max(track.start)..self.retained.end.min(track.end);
+    (!span.is_empty()).then_some(span)
+  }
+
+  fn sync_shot(&mut self, shots: &[shots::FileShot]) -> bool {
+    let Target::Shot {
+      sequence_id,
+      shot_id,
+      shot,
+    } = &mut self.target
+    else {
+      return true;
+    };
+    let Some(current) = shots.iter().find(|s| {
+      s.clip_id == self.clip_id
+        && s.placement.shot_id == *shot_id
+        && s.placement.sequence_id == *sequence_id
+    }) else {
+      return false;
+    };
+    *shot = current.placement.shot;
+    self.retained = current.placement.retained.clone();
+    true
+  }
+}
+
+impl SourceView {
+  pub(super) fn check_clip(&mut self, file: &SourceFile, clips: &[Clip]) {
+    // Metadata may be reloaded while Files is parked. Resolve a saved
+    // range by ID in this recording, never by a previous library index.
+    self.origin.take_if(|o| {
+      if !matches!(o.target, Target::Clip) {
+        return false;
+      }
+      let Some(clip) = file
+        .clips
+        .iter()
+        .map(|&i| &clips[i])
+        .find(|c| c.segment_id == o.clip_id)
+      else {
+        return true;
+      };
+      o.retained = clip.start_ms..clip.end_ms;
+      false
+    });
+  }
+
+  pub(super) fn sync_shot(&mut self, shots: &[shots::FileShot]) {
+    self.origin.take_if(|o| !o.sync_shot(shots));
+  }
+
+  pub(super) fn prepare(&mut self, track: Range<u64>) {
+    // A resumed tab already has a ruler, including an intentional full fit.
+    let fresh = self.viewport.duration() == 0;
+    self.viewport = self.viewport.resized(track.end - track.start);
+    if fresh && let Some(range) = self.origin.as_ref().and_then(|o| o.span_in(track.clone())) {
+      self
+        .viewport
+        .focus(range.start - track.start, range.end - track.start);
+    }
+  }
+}
+
+impl Review {
+  pub(super) fn matched_file(&self) -> Result<(usize, Origin), String> {
+    if self.files.active() {
+      return Err("Match a frame from a clip or sequence.".into());
+    }
+    let (index, origin) = if self.preview.is_some() {
+      let frame = self.shot_source_frame(None)?;
+      let key = self.visible[frame.row];
+      let shot = frame.row + 1;
+      let shot_id = self.shot_id(key).to_owned();
+      let target = match self.tape.sequence_id.as_ref() {
+        Some(id)
+          if !self.comparing_versions()
+            && self.tape.historical.is_none()
+            && self.project.is_some() =>
+        {
+          Target::Shot {
+            sequence_id: id.clone(),
+            shot_id,
+            shot,
+          }
+        }
+        _ => Target::Preview { shot_id, shot },
+      };
+      let origin = Origin {
+        source_ms: frame.at,
+        clip_id: self.library.clips[frame.clip_index].segment_id.clone(),
+        retained: self
+          .tape
+          .shot_range(frame.row)
+          .ok_or("Choose a shot first.")?,
+        target,
+      };
+      (frame.clip_index, origin)
+    } else {
+      let index = self.selected.ok_or("Select a clip or shot to match.")?;
+      let clip = self.current().ok_or("Select a clip or shot to match.")?;
+      let at = self
+        .review_position(clip)
+        .clamp(clip.start_ms, clip.end_ms - 1);
+      (index, Origin::clip(clip, at))
+    };
+    let file = self
+      .files
+      .sources
+      .containing(index)
+      .ok_or("Source file unavailable.")?;
+    Ok((file, origin))
+  }
+
+  pub(in crate::review) fn match_file(&mut self, cx: &mut Context<Self>) -> Result<(), String> {
+    let (index, origin) = self.matched_file()?;
+    self.open_files_at(
+      Some((index, Some(origin.source_ms))),
+      SourceView {
+        origin: Some(origin),
+        ..Default::default()
+      },
+      cx,
+    )
+  }
+
+  pub(super) fn matched_span(&self) -> Option<Range<u64>> {
+    self.files.view.origin.as_ref()?.span_in(self.file_range())
+  }
+
+  pub(super) fn locate_file_clip(
+    &mut self,
+    index: usize,
+    cx: &mut Context<Self>,
+  ) -> Result<(), String> {
+    let clip = self.linked_clip(index)?;
+    let start = self.snapshot.start_ms.max(clip.start_ms);
+    if start >= clip.end_ms.min(self.snapshot.end_ms) {
+      return Err("This range falls outside the loaded video track.".into());
+    }
+    let origin = Origin::clip(clip, start);
+    self.seek_file(start, cx)?;
+    self.files.view.origin = Some(origin);
+    self.focus_match(cx)
+  }
+
+  fn match_range(&self) -> Result<Range<u64>, String> {
+    if !self.snapshot.ready || self.scrub.is_some() {
+      return Err("Wait for a playable recording.".into());
+    }
+    self
+      .matched_span()
+      .ok_or_else(|| "Match a clip or shot in this recording first.".into())
+  }
+
+  pub(super) fn focus_match(&mut self, cx: &mut Context<Self>) -> Result<(), String> {
+    let range = self.match_range()?;
+    let start = self.snapshot.start_ms;
+    let at = self.file_time();
+    let mut view = Viewport::fit(self.snapshot.end_ms - start);
+    view.focus(range.start - start, range.end - start);
+    self.files.view.viewport = view;
+    self.files.view.detached_at = (!view.contains(at.saturating_sub(start))).then_some(at);
+    cx.notify();
+    Ok(())
+  }
+
+  pub(super) fn mark_match(&mut self, cx: &mut Context<Self>) -> Result<(), String> {
+    self.mark_file_range(self.match_range()?, cx)
+  }
+
+  pub(super) fn clear_match(&mut self, cx: &mut Context<Self>) {
+    self.files.view.origin = None;
+    cx.notify();
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  #[test]
+  fn match_padding_is_relative_to_the_video_track_and_restores_a_detached_view() {
+    let mut state = SourceView {
+      origin: Some(Origin {
+        source_ms: 21580,
+        clip_id: "clip".into(),
+        retained: 21400..23400,
+        target: Target::Clip,
+      }),
+      ..Default::default()
+    };
+    state.prepare(10_000..45_000);
+    assert_eq!(state.viewport.start(), 11_150);
+    assert_eq!(state.viewport.end(), 13_650);
+    state.viewport.pan(2.);
+    state.detached_at = Some(21_580);
+    state.prepare(10_000..45_000);
+    assert_eq!(state.viewport.start(), 16_150);
+    assert_eq!(state.detached_at, Some(21_580));
+  }
+}

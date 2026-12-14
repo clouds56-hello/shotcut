@@ -118,6 +118,7 @@ impl Review {
           .filter_map(|s| s.placement.usage_strip(span)),
       )
       .children(self.source_selection(span, w, cx))
+      .children(self.origin_strip(span, h))
       .when((span.start..=span.end).contains(&at), |t| {
         t.child(Self::source_playhead(span, at))
       });

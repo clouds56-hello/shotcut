@@ -20,7 +20,7 @@ pub(in crate::review) fn count_label(n: usize) -> String {
 }
 
 impl Review {
-  pub(super) fn finish_navigation(
+  pub(in crate::review) fn finish_navigation(
     &mut self,
     result: Result<(), String>,
     window: &mut Window,
@@ -97,13 +97,11 @@ impl Review {
         "match-file",
         Icon::MatchFile,
         false,
-        "Show this frame in the full recording",
+        "Match this frame and show its range in the full recording    ⌥F",
       )
       .on_click(cx.listener(|v, _, w, cx| {
-        if let Some((i, t)) = v.matched_file() {
-          let result = v.open_files(Some((i, Some(t))), cx);
-          v.finish_navigation(result, w, cx);
-        }
+        let result = v.match_file(cx);
+        v.finish_navigation(result, w, cx);
       })),
     )
   }
@@ -179,6 +177,14 @@ impl Review {
       }
       if key.key == "f" && m.shift && !m.alt && !event.is_held {
         self.match_shortcut(window, cx);
+        cx.stop_propagation();
+        return;
+      }
+      if key.key == "x" && m.shift && !m.alt && self.files.view.origin.is_some() {
+        if !event.is_held {
+          let result = self.mark_match(cx);
+          self.finish_navigation(result, window, cx);
+        }
         cx.stop_propagation();
         return;
       }

@@ -5,6 +5,8 @@ mod create;
 mod form;
 mod inspector;
 mod navigation;
+mod origin;
+use origin::Origin;
 mod pool;
 mod shots;
 pub(super) use shots::Inspector;
@@ -39,6 +41,19 @@ pub(super) enum Scope {
 }
 
 #[derive(Default)]
+struct SourceView {
+  viewport: viewport::Viewport,
+  detached_at: Option<u64>,
+  origin: Option<Origin>,
+}
+
+struct Bookmark {
+  file: String,
+  at: u64,
+  view: SourceView,
+}
+
+#[derive(Default)]
 pub(super) struct Browser {
   pub(super) mode: Mode,
   layout: Cell<Option<pool::Layout>>,
@@ -50,7 +65,7 @@ pub(super) struct Browser {
   creation: Option<create::Creation>,
   forms: HashMap<String, form::Form>,
   saved: Option<Box<preview::ReturnPoint>>,
-  bookmark: Option<(String, u64)>,
+  bookmark: Option<Bookmark>,
   pub(super) scope: Scope,
   scroll: UniformListScrollHandle,
   segments: UniformListScrollHandle,
@@ -61,8 +76,7 @@ pub(super) struct Browser {
   shot_focus: Cell<Option<usize>>,
   focus: Cell<Option<usize>>,
   dimensions: Option<[u32; 2]>,
-  viewport: viewport::Viewport,
-  detached_at: Option<u64>,
+  view: SourceView,
 }
 
 impl Browser {
@@ -157,6 +171,7 @@ impl Review {
         .zip(sources.find(name))
         .is_some_and(|(a, b)| previous.items[a].unchanged(&sources.items[b]))
     };
+    self.files.bookmark.take_if(|b| !unchanged(&b.file));
     self.files.forms.retain(|name, _| unchanged(name));
     self
       .files
@@ -205,11 +220,11 @@ impl Review {
             v.refresh_file_shots(cx);
             v.files.reveal();
           } else {
-            v.load_file(Some((i, Some(t))), cx);
+            v.load_file(Some((i, Some(t))), SourceView::default(), cx);
           }
         } else {
           let next = v.files.visible.first().map(|&i| (i, None));
-          v.load_file(next, cx);
+          v.load_file(next, SourceView::default(), cx);
         }
       });
     })
@@ -257,35 +272,45 @@ impl Review {
       .map_or(self.snapshot.source_ms, |s| s.source_ms)
   }
 
-  fn matched_file(&self) -> Option<(usize, u64)> {
-    let (source, time) = if self.preview.is_some() {
-      self.shot_source_frame(None).ok()?
-    } else {
-      (self.selected?, self.review_position(self.current()?))
-    };
-    Some((self.files.sources.containing(source)?, time))
-  }
-
   pub(super) fn open_files(
     &mut self,
     target: Option<(usize, Option<u64>)>,
+    cx: &mut Context<Self>,
+  ) -> Result<(), String> {
+    self.open_files_at(target, SourceView::default(), cx)
+  }
+
+  fn open_files_at(
+    &mut self,
+    target: Option<(usize, Option<u64>)>,
+    mut view: SourceView,
     cx: &mut Context<Self>,
   ) -> Result<(), String> {
     self.can_navigate_project()?;
     if self.files.active() && target.is_none() {
       return Ok(());
     }
-    let prior = self
-      .files
-      .bookmark
-      .as_ref()
-      .and_then(|(name, time)| self.files.find(name).map(|i| (i, *time)));
+    // An explicit open starts a fresh view. Only the Files tab resumes
+    // the previous camera file, playhead and magnified source ruler.
+    let bookmark = self.files.bookmark.take();
     let choice = target
       .or_else(|| {
-        prior
-          .or_else(|| self.matched_file())
-          .filter(|(i, _)| self.files.visible.contains(i))
-          .map(|(i, time)| (i, Some(time)))
+        let saved = bookmark?;
+        let i = self.files.find(&saved.file)?;
+        if !self.files.visible.contains(&i) {
+          return None;
+        }
+        view = saved.view;
+        view.check_clip(&self.files.sources.items[i], &self.library.clips);
+        Some((i, Some(saved.at)))
+      })
+      .or_else(|| {
+        let (i, origin) = self.matched_file().ok()?;
+        self
+          .files
+          .visible
+          .contains(&i)
+          .then_some((i, Some(origin.source_ms)))
       })
       .or_else(|| self.files.visible.first().map(|&i| (i, None)));
     if !self.files.active() {
@@ -303,7 +328,7 @@ impl Review {
       self.files.scope = Scope::All;
       self.clear_file_query(cx);
     }
-    self.load_file(choice, cx);
+    self.load_file(choice, view, cx);
     Ok(())
   }
 
@@ -314,7 +339,11 @@ impl Review {
     let saved = self.files.saved.take()?;
     self.clear_skim(cx);
     if let Some(file) = self.files.selected() {
-      self.files.bookmark = Some((file.name.clone(), self.file_time()));
+      self.files.bookmark = Some(Bookmark {
+        file: file.name.clone(),
+        at: self.file_time(),
+        view: std::mem::take(&mut self.files.view),
+      });
     }
     self.files.selected = None;
     self.files.shots.clear();
@@ -337,7 +366,12 @@ impl Review {
     }
   }
 
-  fn load_file(&mut self, target: Option<(usize, Option<u64>)>, cx: &mut Context<Self>) {
+  fn load_file(
+    &mut self,
+    target: Option<(usize, Option<u64>)>,
+    view: SourceView,
+    cx: &mut Context<Self>,
+  ) {
     self.clear_skim(cx);
     self.reset_monitor(cx);
     self.media_generation += 1;
@@ -347,9 +381,8 @@ impl Review {
     self.files.selected = target.map(|(i, _)| i);
     self.files.shot_scroll = UniformListScrollHandle::new();
     self.files.shot_focus.set(None);
+    self.files.view = view;
     self.refresh_file_shots(cx);
-    self.files.viewport = Default::default();
-    self.files.detached_at = None;
     self.files.dimensions = None;
     self.files.segments = UniformListScrollHandle::new();
     self.files.focus.set(None);
@@ -389,6 +422,7 @@ impl Review {
               .unwrap_or(asset.start_ms)
               .clamp(asset.start_ms, asset.end_ms);
             player.set_muted(view.offscreen || view.muted);
+            view.files.view.prepare(asset.start_ms..asset.end_ms);
             player.load(asset, at)?;
             Ok(MediaState::Loaded { aspect_ratio })
           })
@@ -406,7 +440,7 @@ impl Review {
       .row()
       .map_or(Some(0), |i| i.checked_add_signed(delta));
     if let Some(&i) = row.and_then(|row| self.files.visible.get(row)) {
-      self.load_file(Some((i, None)), cx)
+      self.load_file(Some((i, None)), SourceView::default(), cx)
     }
   }
 
@@ -417,7 +451,7 @@ impl Review {
     self.clear_skim(cx);
     let player = self.player.as_mut().map_err(|e| e.clone())?;
     self.status = None;
-    self.files.detached_at = None;
+    self.files.view.detached_at = None;
     player.pause();
     player.seek(ms);
     self.refresh_player(cx);

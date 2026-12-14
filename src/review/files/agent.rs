@@ -38,6 +38,9 @@ enum Request {
   SaveClip {},
   CancelClip {},
   Match {},
+  FocusMatch {},
+  MarkMatch {},
+  ClearMatch {},
   Refresh {},
   Filter {
     query: Option<String>,
@@ -68,7 +71,7 @@ impl Review {
         "pending":self.skim.busy(),"ready":frame.is_some(),"error":self.skim.failed(),"pinned":self.skim.pinned()}))
     });
     json!({
-      "waveform":self.file_audio_status(),
+      "waveform":self.file_audio_status(), "origin": self.files.view.origin,
       "usage_id":self.files.usage_id,
       "matches":self.file_matches().collect::<Vec<_>>(),"shot_count":self.files.shots.len(),
       "marked_clip_id":self.clip_at_marks().map(|i|&self.library.clips[i].segment_id),
@@ -213,11 +216,14 @@ impl Review {
         }
         self.refresh_files(cx);
       }
-      Request::Match {} => {
-        let (file, time) = self
-          .matched_file()
-          .ok_or("Select a clip or shot to match.")?;
-        self.open_files(Some((file, Some(time))), cx)?;
+      Request::Match {} => self.match_file(cx)?,
+      Request::FocusMatch {} => self.focus_match(cx)?,
+      Request::MarkMatch {} => self.mark_match(cx)?,
+      Request::ClearMatch {} => {
+        if !self.files.active() {
+          return Err("Open Files first.".into());
+        }
+        self.clear_match(cx)
       }
       Request::Filter {
         query,

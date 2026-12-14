@@ -43,6 +43,7 @@ impl Review {
       self.files.shot_focus.set(None);
       cx.notify();
     }
+    self.files.view.sync_shot(&self.files.shots);
   }
 
   pub(in crate::review) fn file_matches(&self) -> impl Iterator<Item = &FileShot> {

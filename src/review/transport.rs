@@ -124,6 +124,14 @@ impl Review {
       cx.stop_propagation();
       return;
     }
+    if key.key == "f" && key.modifiers.alt && !key.modifiers.shift {
+      if !event.is_held && self.current().is_some() {
+        let result = self.match_file(cx);
+        self.finish_navigation(result, window, cx);
+      }
+      cx.stop_propagation();
+      return;
+    }
     if key.key == "f" && key.modifiers.shift && !key.modifiers.alt && self.project.is_some() {
       if !event.is_held {
         self.match_shortcut(window, cx);

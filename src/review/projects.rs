@@ -10,6 +10,12 @@ use serde_json::{Value, json};
 pub(super) use tabs::Tab;
 pub(super) use usage::{ClipUses, Placement};
 
+pub(super) struct ShotFrame {
+  pub(super) row: usize,
+  pub(super) clip_index: usize,
+  pub(super) at: u64,
+}
+
 pub(super) const USED: u32 = 0x88bfff;
 
 #[derive(Clone, Deserialize)]
@@ -377,11 +383,11 @@ impl Review {
 
   fn match_source(&mut self, shot_id: Option<&str>, cx: &mut Context<Self>) -> Result<(), String> {
     self.can_navigate_project()?;
-    let (index, at) = self.shot_source_frame(shot_id)?;
-    self.open_library_clip(index, at, cx)
+    let frame = self.shot_source_frame(shot_id)?;
+    self.open_library_clip(frame.clip_index, frame.at, cx)
   }
 
-  pub(super) fn shot_source_frame(&self, shot_id: Option<&str>) -> Result<(usize, u64), String> {
+  pub(super) fn shot_source_frame(&self, shot_id: Option<&str>) -> Result<ShotFrame, String> {
     if self.preview.is_none() {
       return Err("Open a sequence first.".into());
     }
@@ -414,7 +420,11 @@ impl Review {
     } else {
       shot.start_ms
     };
-    Ok((index, at))
+    Ok(ShotFrame {
+      row,
+      clip_index: index,
+      at,
+    })
   }
 
   pub(super) fn open_library_clip(

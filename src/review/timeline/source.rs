@@ -101,6 +101,8 @@ impl Review {
     cx: &Context<Self>,
   ) -> Div {
     let selection = self.selection();
+    let origin = self.origin_controls(width, cx);
+    let matched = origin.is_some();
     let marks = self.source_marks();
     let edge_time = |id: &'static str, ms, edge, label: &'static str| {
       timecode(format_time(ms))
@@ -124,14 +126,23 @@ impl Review {
       .items_center()
       .gap_2()
       .h(px(if clip.is_some() { 40. } else { 34. }))
+      .children(origin)
       .map(|bar| {
         if let Some(range) = &selection {
           let duration = format_time(range.end - range.start);
           let bounds = format!("{} – {}", format_time(range.start), format_time(range.end));
-          if width < px(if clip.is_some() { 610. } else { 775. }) {
+          if width
+            < px(if clip.is_some() {
+              610.
+            } else if matched {
+              885.
+            } else {
+              775.
+            })
+          {
             return bar.child(
               div().id("marked-duration").tooltip(hint(bounds)).child(
-                timecode(if width < px(515.) {
+                timecode(if width < px(515.) || (matched && width < px(660.)) {
                   duration
                 } else {
                   format!("Marked  {duration}")
@@ -155,6 +166,8 @@ impl Review {
               "Go to last marked frame    ⇧O",
             ))
             .child(timecode(duration).text_color(rgb(MUTED)))
+        } else if matched {
+          bar
         } else {
           bar
             .child(timecode(format_time(at.saturating_sub(span.start))).text_color(rgb(ACCENT)))
@@ -200,7 +213,7 @@ impl Review {
         },
       )
       .when(
-        clip.is_none() && selection.is_none() && width >= px(635.),
+        clip.is_none() && selection.is_none() && width >= px(if matched { 1020. } else { 635. }),
         |bar| bar.children(self.file_range_legend(width, cx)),
       )
       .when(
