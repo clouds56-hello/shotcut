@@ -209,6 +209,7 @@ impl Review {
           view.flush_history(cx);
           view.poll_notes(cx);
           view.pan_during_move(cx);
+          view.poll_wheel_seek(cx);
           if view.comparison.expire_feedback() {
             cx.notify();
           }
@@ -221,6 +222,7 @@ impl Review {
             || view.comparison.playing()
             || view.scrub.is_some()
             || view.tape.moving_shot()
+            || view.tape.wheel_seek.is_some()
             || view.tape.active_rate().is_some()
         }) else {
           break;
@@ -305,6 +307,7 @@ impl Review {
       hide_waveforms: self.waveforms.hidden,
       waveform_scale: self.waveforms.scale,
       tracks: self.studio.tracks,
+      fixed_playhead: self.studio.fixed_playhead,
     }
   }
 
@@ -313,6 +316,7 @@ impl Review {
     self.waveforms.hidden = layout.hide_waveforms;
     self.waveforms.scale = layout.waveform_scale;
     self.studio.tracks = layout.tracks.validated().unwrap_or_default();
+    self.studio.fixed_playhead = layout.fixed_playhead;
     self.set_timeline_options(false);
     if self.panels.filmstrips != layout.filmstrips {
       self.panels.filmstrips = layout.filmstrips;

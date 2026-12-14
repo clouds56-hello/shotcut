@@ -3,6 +3,24 @@ use gpui::{MouseDownEvent, MouseMoveEvent, MouseUpEvent};
 use std::{cell::Cell, rc::Rc};
 
 impl Review {
+  pub(in crate::review::tape) fn pin_button(
+    &self,
+    id: &'static str,
+    cx: &Context<Self>,
+  ) -> Stateful<Div> {
+    let fixed = self.fixed_playhead();
+    let tip = if fixed {
+      "Release the fixed playhead    Y"
+    } else {
+      "Fix the playhead at the center    Y"
+    };
+    icon_button(id, Icon::FixedPlayhead, fixed, tip).on_click(cx.listener(|v, _, w, cx| {
+      v.set_fixed_playhead(!v.studio.fixed_playhead);
+      v.focus_player(w, cx);
+      cx.notify();
+    }))
+  }
+
   pub(in crate::review::tape) fn timeline_options_button(
     &self,
     cx: &Context<Self>,
@@ -54,6 +72,8 @@ impl Review {
       .gap_2()
       .border_t_1()
       .border_color(rgb(BORDER))
+      .child(self.pin_button("options-pin", cx))
+      .child(div().h(px(17.)).w(px(1.)).bg(rgb(BORDER)))
       .child(div().text_color(rgb(MUTED)).child("Thumbnails"))
       .child(
         div()

@@ -101,6 +101,7 @@ pub(crate) struct TrackLayout {
 #[serde(default)]
 pub(crate) struct Layout {
   pub(crate) tracks: TrackLayout,
+  pub(crate) fixed_playhead: bool,
   pub(crate) source_tape: bool,
   pub(crate) filmstrips: bool,
   pub(crate) hide_waveforms: bool,
@@ -289,6 +290,7 @@ mod tests {
       position: None,
       window: placement(),
       layout: Layout {
+        fixed_playhead: true,
         source_tape: true,
         filmstrips: false,
         hide_waveforms: true,

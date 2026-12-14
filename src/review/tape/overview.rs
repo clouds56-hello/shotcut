@@ -436,8 +436,8 @@ impl Review {
               music
                 .absolute()
                 .bottom_0()
-                .left_0()
-                .right_0()
+                .left(relative(fraction(viewport.start())))
+                .right(relative(1. - fraction(viewport.end())))
                 .h(px(music_height - 1.))
             }),
         )
@@ -571,7 +571,7 @@ impl Review {
                 studio::Section::Speed
               };
             }
-            view.begin_tape_drag(bounds, event.position.x, window, cx);
+            view.begin_tape_drag(bounds, event.position.x, viewport, window, cx);
           }
         }),
       )
@@ -749,7 +749,7 @@ impl Review {
           })
           .child(self.zoom_controls(position, cx)),
       )
-      .when(viewport.zoomed(), |panel| {
+      .when(viewport.zoomed() || viewport.pinned(), |panel| {
         panel.child(self.tape_navigator(position, cx))
       })
       .child(
@@ -769,10 +769,11 @@ impl Review {
       })
   }
 
-  fn begin_tape_drag(
+  pub(super) fn begin_tape_drag(
     &mut self,
     bounds: Bounds<Pixels>,
     x: Pixels,
+    origin: Viewport,
     window: &mut Window,
     cx: &mut Context<Self>,
   ) {
@@ -781,7 +782,7 @@ impl Review {
     }
     if self.comparison.active() {
       let fraction = ((x - bounds.left()) / bounds.size.width.max(px(1.))).clamp(0., 1.);
-      let time = self.tape.viewport.time(f64::from(fraction));
+      let time = origin.time(f64::from(fraction));
       if let Some(cut) = self.tape.map.nearest_cut(time) {
         self.compare_cut(cut, window, cx);
       }
@@ -798,6 +799,8 @@ impl Review {
       player.pause();
     }
     self.tape.drag = Some(Drag {
+      origin,
+      bounds,
       time_ms: 0,
       resume_rate,
       last_seek: None,
@@ -805,7 +808,7 @@ impl Review {
     self.move_tape_drag(bounds, x, false, cx);
   }
 
-  fn move_tape_drag(
+  pub(super) fn move_tape_drag(
     &mut self,
     bounds: Bounds<Pixels>,
     x: Pixels,
@@ -816,15 +819,17 @@ impl Review {
       self.drag_shot(bounds, x, finish, cx);
       return;
     }
-    let fraction = ((x - bounds.left()) / bounds.size.width.max(px(1.))).clamp(0., 1.);
-    let position = self.tape.viewport.time(f64::from(fraction));
+    let fraction =
+      |rect: Bounds<Pixels>| f64::from((x - rect.left()) / rect.size.width.max(px(1.)));
     let Some(mut drag) = self.tape.drag.take() else {
-      if !finish && !self.tape.dragging() && self.tape.hover_ms != Some(position) {
-        self.tape.hover_ms = Some(position);
+      let hover = self.tape.viewport.hit(fraction(bounds));
+      if !finish && !self.tape.dragging() && self.tape.hover_ms != hover {
+        self.tape.hover_ms = hover;
         cx.notify();
       }
       return;
     };
+    let position = drag.origin.time(fraction(drag.bounds));
     drag.time_ms = position;
     if finish {
       self.seek_tape(position, drag.resume_rate, cx);

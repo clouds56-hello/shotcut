@@ -91,6 +91,7 @@ Open a sequence to see the Media Pool, one viewer, the Inspector and the timelin
 - A teal dot means the adjustment is active at this frame. Blue means configured but neutral here. An empty circle means no adjustment. Click an adjustment's dot to bypass it, then click the amber dot to restore it. A transition indicator reports the overlap and has no bypass switch.
 - **Changes** separates this session's undo steps from the sequence's stored revisions. Click a revision to preview it. **Return to head** resumes the working cut at its previous playhead and zoom. Editing an older revision starts a branch. Undo and redo use the same history as the agent. Music has its own undo control.
 - **V1 Video**, linked **A1 Source** audio, **Camera**, **Speed** and **A2 Music** share one output clock. Use **Curves** to fold both motion lanes. Click a track label to inspect the shot, camera or speed, cycle the source waveform height or toggle music hits. Scrub a camera or speed track to inspect it. Zoom in to separate crowded keys. The speed curve shows playback rate with a lower plateau for a freeze. At a transition, tracks switch to the incoming shot at the midpoint.
+- Press **Y** or click the playhead icon beside the frame rate to keep the red line centered. Scroll to scrub under it, or drag the overview bar to jump across the sequence. Zoom stays centered on the playhead. Press **Y** again to resume free panning or **Shift-Z** to fit the entire tape. The setting follows sequence tabs and persists with `--resume`.
 - Open **Timeline view options** at the left of the timeline toolbar. Use a continuous filmstrip, show the head and tail at each cut, or hide thumbnails for a compact view. The head and tail are sampled on the output frame grid and mapped back to the original media. Very narrow cells and still images show a single thumbnail.
 - Drag **Video** or **Audio** to size the tracks. Double-click a slider for automatic sizing. Reset restores both automatic heights and the filmstrip. Escape closes the controls. These settings apply across sequence tabs and leave the cut and mix unchanged.
 - **Frame** saves the current view. **Shot** renders the current shot's timeline interval, including overlaps. **Export** renders the full sequence. Both video jobs use Program and the current mix. [Local renders](docs/render-engine.md) have unique filenames. Click the completed filename to reveal it.
@@ -162,6 +163,7 @@ Waveforms are read locally on demand, starting with the current clip. A bounded 
 | Option-Left / Option-Right | Move the selected shot one place earlier or later in the preview |
 | Delete / Backspace | Remove the selected shot from this preview and close the gap |
 | Command-Z / Command-Shift-Z | Undo or redo a shot change in the preview or a flag in review |
+| Y | Fix or release the playhead in a sequence |
 | + / − | Zoom the tape in or out around the playhead |
 | Z / Shift-Z | Frame the current clip or fit the entire tape |
 | J / K / L | Play backward, pause, or play forward. Repeat J or L for 2× and 4× |
@@ -267,7 +269,7 @@ Choose **Source Tape** to play the current Media Pool results in order. Search, 
 
 Pinch or hold Option and scroll over the upper strip to zoom around the pointer. Click the zoom value to frame the current clip. **Fit** shows the entire tape. Changing filters also resets the zoom.
 
-When zoomed in, scroll the strip or drag the small bar above it to look ahead without moving the playhead. The red tick on the bar tracks playback across the whole tape. If the playhead is offscreen, click **Playhead** to return to it. Playback follows the playhead again when it enters the visible interval.
+With the playhead released, zoom in and scroll the strip or drag the small bar above it to look ahead without moving the playhead. The red tick on the bar tracks playback across the whole tape. If the playhead is offscreen, click **Playhead** to return to it. Playback follows the playhead again when it enters the visible interval.
 
 Wider clips show a sequence of frames even when the entire tape fits on screen. The viewer loads frames across the current clip first, then fills in the tape above it. Panning reuses frames from the overlapping interval. Compact windows use colored blocks when both timelines are visible. The picks preview keeps a single filmstrip with source labels.
 

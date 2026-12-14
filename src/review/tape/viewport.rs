@@ -5,6 +5,9 @@ pub(super) struct Viewport {
   duration: u64,
   start: u64,
   span: u64,
+  // A fixed playhead can put half the screen before zero or past the cut.
+  // Keep the center in real tape time instead of inventing negative seeks.
+  pin: Option<u64>,
 }
 
 impl Viewport {
@@ -13,6 +16,7 @@ impl Viewport {
       duration,
       start: 0,
       span: duration,
+      pin: None,
     }
   }
 
@@ -26,19 +30,41 @@ impl Viewport {
       duration,
       start: self.start.min(duration - self.span),
       span: self.span,
+      pin: self.pin.map(|t| t.min(duration)),
     }
   }
 
+  pub(super) fn pinned(self) -> bool {
+    self.pin.is_some()
+  }
+
+  pub(super) fn set_pin(&mut self, position: Option<u64>) {
+    self.pin = position.map(|t| t.min(self.duration));
+    if let Some(t) = self.pin {
+      self.place(t, 0.5);
+    }
+  }
+
+  // Scale, filmstrip samples and ruler spacing use the nominal screen span.
+  // Only the decoders and hit tests need the clipped interval.
+  pub(super) fn span(self) -> u64 {
+    self.span
+  }
+
   pub(super) fn start(self) -> u64 {
-    self.start
+    self
+      .pin
+      .map_or(self.start, |t| t.saturating_sub(self.span.div_ceil(2)))
   }
 
   pub(super) fn end(self) -> u64 {
-    self.start + self.span
+    self.pin.map_or(self.start + self.span, |t| {
+      t.saturating_add(self.span.div_ceil(2)).min(self.duration)
+    })
   }
 
   pub(super) fn contains(self, time: u64) -> bool {
-    (self.start..=self.end()).contains(&time)
+    (self.start()..=self.end()).contains(&time)
   }
 
   pub(super) fn zoomed(self) -> bool {
@@ -50,13 +76,28 @@ impl Viewport {
   }
 
   pub(super) fn fraction(self, time: u64) -> f64 {
-    let offset = time.clamp(self.start, self.end()) - self.start;
-    offset as f64 / self.span.max(1) as f64
+    let scale = self.span.max(1) as f64;
+    if let Some(center) = self.pin {
+      let offset = i128::from(time.min(self.duration)) - i128::from(center);
+      return (0.5 + offset as f64 / scale).clamp(0., 1.);
+    }
+    (time.clamp(self.start, self.end()) - self.start) as f64 / scale
   }
 
   pub(super) fn time(self, fraction: f64) -> u64 {
-    let offset = (self.span as f64 * fraction.clamp(0., 1.)).round() as u64;
+    let fraction = fraction.clamp(0., 1.);
+    if let Some(center) = self.pin {
+      let delta = (self.span as f64 * (fraction - 0.5)).round() as i128;
+      return (i128::from(center) + delta).clamp(0, i128::from(self.duration)) as u64;
+    }
+    let offset = (self.span as f64 * fraction).round() as u64;
     self.start + offset.min(self.span)
+  }
+
+  pub(super) fn hit(self, fraction: f64) -> Option<u64> {
+    (self.fraction(0)..=self.fraction(self.duration))
+      .contains(&fraction)
+      .then(|| self.time(fraction))
   }
 
   fn place(&mut self, anchor: u64, fraction: f64) {
@@ -75,13 +116,23 @@ impl Viewport {
     if !factor.is_finite() || factor <= 0. || !fraction.is_finite() {
       return;
     }
-    let fraction = fraction.clamp(0., 1.);
+    let fraction = if self.pinned() {
+      0.5
+    } else {
+      fraction.clamp(0., 1.)
+    };
     let anchor = self.time(fraction);
     self.set_span((self.span as f64 / factor).round() as u64);
     self.place(anchor, fraction);
   }
 
   pub(super) fn focus(&mut self, start: u64, end: u64) {
+    if let Some(center) = self.pin {
+      let half = center.abs_diff(start).max(center.abs_diff(end));
+      self.set_span(half.saturating_mul(2).saturating_add(half / 2));
+      self.place(center, 0.5);
+      return;
+    }
     let length = end.saturating_sub(start);
     self.set_span(length.saturating_add(length / 4));
     self.center(start + length / 2);
@@ -96,6 +147,15 @@ impl Viewport {
       return;
     }
     let distance = (self.span as f64 * fraction.abs()).round() as u64;
+    if let Some(center) = self.pin {
+      let next = if fraction < 0. {
+        center.saturating_sub(distance)
+      } else {
+        center.saturating_add(distance)
+      };
+      self.set_pin(Some(next));
+      return;
+    }
     self.start = if fraction < 0. {
       self.start.saturating_sub(distance)
     } else {
@@ -117,6 +177,12 @@ impl Viewport {
 
   // Use the usable travel of the thumb, including its minimum hit width.
   pub(super) fn thumb(self, width: f32) -> (f32, f32) {
+    if self.pinned() {
+      let full = Self::fit(self.duration);
+      let left = width * full.fraction(self.start()) as f32;
+      let right = width * full.fraction(self.end()) as f32;
+      return (left, (right - left).max(1.).min(width - left));
+    }
     let size = (width / self.scale() as f32).max(22.).min(width);
     let progress = self.start as f64 / (self.duration - self.span).max(1) as f64;
     ((width - size) * progress as f32, size)
@@ -135,6 +201,49 @@ impl Viewport {
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  #[test]
+  fn fixed_playhead_keeps_screen_scale_and_clips_both_ends() {
+    let mut v = Viewport::fit(20_000);
+    v.set_pin(Some(0));
+    assert_eq!((v.start(), v.end(), v.span()), (0, 10_000, 20_000));
+    assert_eq!(v.fraction(0), 0.5);
+    assert_eq!(v.time(0.2), 0);
+    assert_eq!(v.hit(0.2), None);
+    assert_eq!(v.hit(0.5), Some(0));
+    assert_eq!(v.thumb(800.), (0., 400.));
+    v.pan(0.25);
+    v.zoom(4., 0.2);
+    assert_eq!((v.start(), v.end(), v.time(0.5)), (2500, 7500, 5000));
+    v.focus(4900, 8000);
+    assert!(v.contains(4900) && v.contains(8000));
+    assert_eq!(v.time(0.5), 5000);
+    v.pan(4.);
+    assert_eq!(v.fraction(20_000), 0.5);
+    assert_eq!(v.hit(0.8), None);
+    assert_eq!(v.thumb(800.), (650., 150.));
+    v.set_pin(None);
+    assert_eq!((v.start(), v.end()), (12_500, 20_000));
+    assert_eq!(v.fraction(20_000), 1.);
+  }
+
+  #[test]
+  fn fixed_playhead_inverts_odd_screen_spans_and_large_tape_positions() {
+    for duration in [0, 1, 5799, 60_767, u64::MAX] {
+      let mut v = Viewport::fit(duration);
+      v.zoom(duration as f64 / 1501., 0.);
+      for t in [0, duration / 2, duration] {
+        v.set_pin(Some(t));
+        assert_eq!(v.time(0.), v.start());
+        assert_eq!(v.time(1.), v.end());
+        assert_eq!(v.fraction(t), 0.5);
+        assert_eq!(v.time(0.5), t);
+        for ms in v.start()..=v.end() {
+          assert_eq!(v.time(v.fraction(ms)), ms);
+        }
+      }
+    }
+  }
 
   #[test]
   fn ripple_keeps_fit_or_preserves_a_clamped_zoom_window() {

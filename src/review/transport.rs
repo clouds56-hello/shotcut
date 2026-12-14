@@ -86,6 +86,14 @@ impl Review {
     if searching || key.modifiers.platform || key.modifiers.control {
       return;
     }
+    if key.key == "y" && !key.modifiers.shift && !key.modifiers.alt && self.preview.is_some() {
+      if !event.is_held {
+        self.set_fixed_playhead(!self.studio.fixed_playhead);
+        cx.notify();
+      }
+      cx.stop_propagation();
+      return;
+    }
     if key.key == "f" && key.modifiers.shift && !key.modifiers.alt && self.project.is_some() {
       if !event.is_held {
         self.match_shortcut(window, cx);

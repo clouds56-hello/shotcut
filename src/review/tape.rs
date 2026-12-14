@@ -38,6 +38,7 @@ pub(super) struct SourceTape {
   thumb_grab: Option<f32>,
   detached: bool,
   drag: Option<Drag>,
+  pub(super) wheel_seek: Option<(u64, std::time::Instant)>,
   order: order::Order,
   hover_ms: Option<u64>,
   neighbor: Option<Neighbor>,
@@ -48,6 +49,10 @@ pub(super) struct SourceTape {
 }
 
 struct Drag {
+  // Moving a pinned playhead changes the window underneath the pointer.
+  // Resolve the entire gesture on the clock captured at mouse down.
+  origin: Viewport,
+  bounds: Bounds<Pixels>,
   time_ms: u64,
   resume_rate: f32,
   last_seek: Option<std::time::Instant>,
@@ -140,10 +145,6 @@ impl SourceTape {
     Some((row, self.map.position(row, source_ms)?))
   }
 
-  pub(super) fn view_interval(&self) -> std::ops::Range<u64> {
-    self.viewport.start()..self.viewport.end()
-  }
-
   pub(super) fn audio_indices(&self) -> Vec<usize> {
     if !self.enabled {
       return Vec::new();
@@ -231,6 +232,7 @@ impl SourceTape {
     self.stop_autoplay();
     self.cancel_move();
     self.drag = None;
+    self.wheel_seek = None;
     self.thumb_grab = None;
     self.detached = false;
     self.hover_ms = None;
@@ -264,7 +266,10 @@ impl SourceTape {
   }
 
   pub(super) fn dragging(&self) -> bool {
-    self.drag.is_some() || self.thumb_grab.is_some() || self.moving_shot()
+    self.drag.is_some()
+      || self.thumb_grab.is_some()
+      || self.moving_shot()
+      || self.wheel_seek.is_some()
   }
 
   pub(super) fn resume_follow(&mut self) {

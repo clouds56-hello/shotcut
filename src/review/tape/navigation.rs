@@ -17,6 +17,9 @@ impl Review {
     if let Some(drag) = &self.tape.drag {
       return drag.time_ms;
     }
+    if let Some((time, _)) = self.tape.wheel_seek {
+      return time;
+    }
     if let Some(t) = self.monitor_position() {
       return t;
     }
@@ -30,19 +33,66 @@ impl Review {
       .unwrap_or_default()
   }
 
-  pub(in crate::review) fn follow_tape_view(&mut self) {
-    if !self.tape.enabled || !self.tape.viewport.zoomed() || self.tape.dragging() {
+  pub(in crate::review) fn fixed_playhead(&self) -> bool {
+    self.preview.is_some() && self.studio.fixed_playhead
+  }
+
+  pub(in crate::review) fn set_fixed_playhead(&mut self, enabled: bool) {
+    if self.preview.is_none() || self.scrub.is_some() || self.tape.dragging() {
       return;
+    }
+    self.studio.fixed_playhead = enabled;
+    self.tape.resume_follow();
+    self.tape.hover_ms = None;
+    self.follow_tape_view();
+  }
+
+  // Both the renderer and synchronous agent replies project the current clock.
+  // A drag of a shot or the free navigator owns its viewport until release.
+  fn projected_viewport(&self) -> Viewport {
+    let mut view = self.tape.viewport;
+    if !self.tape.enabled || self.tape.moving_shot() || self.tape.thumb_grab.is_some() {
+      return view;
     }
     let position = self.tape_position();
-    let previous = self.tape.viewport;
-    if self.tape.detached && !previous.contains(position) {
-      return;
+    view.set_pin(self.fixed_playhead().then_some(position));
+    if !view.pinned()
+      && view.zoomed()
+      && self.tape.drag.is_none()
+      && (!self.tape.detached || view.contains(position))
+      && !self.comparison.playing()
+    {
+      view.follow(position, self.transport_rate());
     }
-    self.tape.resume_follow();
-    self.tape.viewport.follow(position, self.transport_rate());
-    if self.tape.viewport != previous {
+    view
+  }
+
+  pub(in crate::review) fn viewport_state(&self) -> (std::ops::Range<u64>, u64) {
+    let view = self.projected_viewport();
+    (view.start()..view.end(), view.span())
+  }
+
+  pub(in crate::review) fn follow_tape_view(&mut self) {
+    let view = self.projected_viewport();
+    if self.tape.detached && self.tape.thumb_grab.is_none() && view.contains(self.tape_position()) {
+      self.tape.resume_follow();
+    }
+    if self.tape.viewport != view {
+      self.tape.viewport = view;
       self.tape.hover_ms = None;
+    }
+  }
+
+  // A trackpad can produce several events within a display frame. Accumulate
+  // their distance, then decode only the latest position at each scrub tick.
+  pub(in crate::review) fn poll_wheel_seek(&mut self, cx: &mut Context<Self>) {
+    if let Some((time, since)) = self.tape.wheel_seek
+      && since.elapsed() >= Duration::from_millis(45)
+    {
+      self.tape.wheel_seek = None;
+      if self.fixed_playhead() && !self.comparison.active() {
+        self.seek_tape(time, 0., cx);
+      }
     }
   }
 
@@ -55,13 +105,19 @@ impl Review {
     if self.scrub.is_some() || self.tape.dragging() {
       return;
     }
+    self.follow_tape_view();
     let Some(entry) = self.current_row().and_then(|row| self.tape.map.entry(row)) else {
       return;
     };
     let position = self.tape_position();
     let viewport = &mut self.tape.viewport;
     match zoom {
-      Zoom::Fit => *viewport = Viewport::fit(self.tape.map.duration_ms()),
+      Zoom::Fit => {
+        if self.preview.is_some() {
+          self.studio.fixed_playhead = false;
+        }
+        *viewport = Viewport::fit(self.tape.map.duration_ms());
+      }
       Zoom::Center => viewport.center(position),
       Zoom::Clip => viewport.focus(entry.start_ms, entry.end_ms),
       Zoom::In | Zoom::Out => {
@@ -74,6 +130,7 @@ impl Review {
     }
     self.tape.hover_ms = None;
     self.tape.resume_follow();
+    self.follow_tape_view();
     self.focus_player(window, cx);
     cx.notify();
   }
@@ -90,7 +147,7 @@ impl Review {
       let item = match action {
         Zoom::In => icon_button(id, Icon::ZoomIn, false, tip),
         Zoom::Out => icon_button(id, Icon::ZoomOut, false, tip),
-        Zoom::Fit => icon_button(id, Icon::Fit, !viewport.zoomed(), tip),
+        Zoom::Fit => icon_button(id, Icon::Fit, !viewport.zoomed() && !viewport.pinned(), tip),
         Zoom::Center => {
           let direction = if position < viewport.start() {
             "‹ Playhead"
@@ -122,10 +179,19 @@ impl Review {
       .child(control("zoom-out", Zoom::Out, "Zoom out    −"))
       .child(control("focus-clip", Zoom::Clip, "Zoom to this clip    Z"))
       .child(control("zoom-in", Zoom::In, "Zoom in    +"))
-      .child(control("fit-tape", Zoom::Fit, "Show the entire tape    ⇧Z"))
+      .child(control(
+        "fit-tape",
+        Zoom::Fit,
+        if viewport.pinned() {
+          "Show the entire tape and release the playhead    ⇧Z"
+        } else {
+          "Show the entire tape    ⇧Z"
+        },
+      ))
   }
 
-  // Moving the viewport never seeks, pauses, or cancels a pending cut.
+  // Free scrolling only pans. With the playhead fixed, rolling the tape
+  // underneath it scrubs the sequence. Leave a pending comparison intact.
   pub(super) fn browse_tape(
     &mut self,
     bounds: Bounds<Pixels>,
@@ -134,7 +200,7 @@ impl Review {
     delta: Pixels,
     cx: &mut Context<Self>,
   ) {
-    if self.scrub.is_some() || self.tape.dragging() {
+    if self.scrub.is_some() || self.tape.dragging() && self.tape.wheel_seek.is_none() {
       return;
     }
     let width = bounds.size.width.max(px(1.));
@@ -143,11 +209,22 @@ impl Review {
     if let Some(factor) = factor {
       self.tape.viewport.zoom(factor, anchor);
     } else {
+      if previous.pinned() && self.comparison.active() {
+        return;
+      }
       self.tape.viewport.pan(-f64::from(delta / width));
+      if previous.pinned() && self.tape.viewport != previous {
+        let since = self
+          .tape
+          .wheel_seek
+          .map(|(_, since)| since)
+          .unwrap_or_else(std::time::Instant::now);
+        self.tape.wheel_seek = Some((self.tape.viewport.time(0.5), since));
+      }
     }
     if self.tape.viewport != previous {
       self.tape.detached = !self.tape.viewport.contains(self.tape_position());
-      self.tape.hover_ms = Some(self.tape.viewport.time(anchor));
+      self.tape.hover_ms = self.tape.viewport.hit(anchor);
       cx.notify();
     }
     cx.stop_propagation();
@@ -173,12 +250,19 @@ impl Review {
     let geometry = Rc::new(Cell::new(None));
     let down = geometry.clone();
     let drag = geometry.clone();
-    let release = |view: &mut Self, _: &MouseUpEvent, _: &mut Window, cx: &mut Context<Self>| {
-      if view.tape.thumb_grab.take().is_some() {
-        view.tape.detached = !view.tape.viewport.contains(view.tape_position());
-        cx.notify();
-      }
-    };
+    let finish = geometry.clone();
+    let release =
+      move |view: &mut Self, event: &MouseUpEvent, _: &mut Window, cx: &mut Context<Self>| {
+        if view.tape.drag.is_some()
+          && let Some(bounds) = finish.get()
+        {
+          view.move_tape_drag(bounds, event.position.x, true, cx);
+        }
+        if view.tape.thumb_grab.take().is_some() {
+          view.tape.detached = !view.tape.viewport.contains(view.tape_position());
+          cx.notify();
+        }
+      };
     let rail = div()
       .id("tape-navigator")
       .flex_1()
@@ -202,8 +286,9 @@ impl Review {
             };
             bar(0., width, 6., BORDER);
             bar(left, size, 4., 0x477d7a);
-            bar(left, 2., 4., ACCENT);
-            bar(left + size - 2., 2., 4., ACCENT);
+            let edge = size.min(2.);
+            bar(left, edge, 4., ACCENT);
+            bar(left + size - edge, edge, 4., ACCENT);
             bar(
               (width - 2.) * full.fraction(position) as f32,
               2.,
@@ -221,6 +306,10 @@ impl Review {
             return;
           }
           if let Some(bounds) = down.get() {
+            if viewport.pinned() {
+              view.begin_tape_drag(bounds, event.position.x, full, window, cx);
+              return;
+            }
             view.focus_player(window, cx);
             let x = f32::from(event.position.x - bounds.left());
             let (left, size) = view.tape.viewport.thumb(f32::from(bounds.size.width));
@@ -235,10 +324,14 @@ impl Review {
       )
       .on_mouse_move(cx.listener(move |view, event: &MouseMoveEvent, _, cx| {
         if let Some(bounds) = drag.get() {
-          view.move_navigator(bounds, event.position.x, cx);
+          if view.tape.drag.is_some() {
+            view.move_tape_drag(bounds, event.position.x, false, cx);
+          } else {
+            view.move_navigator(bounds, event.position.x, cx);
+          }
         }
       }))
-      .on_mouse_up(MouseButton::Left, cx.listener(release))
+      .on_mouse_up(MouseButton::Left, cx.listener(release.clone()))
       .on_mouse_up_out(MouseButton::Left, cx.listener(release));
     let clock = |ms| {
       timecode(format_time(ms))

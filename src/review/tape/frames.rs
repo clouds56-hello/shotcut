@@ -78,14 +78,14 @@ impl FrameGrid {
     if self.remaining < 2 || start >= end {
       return None;
     }
-    let span = view.end() - view.start();
+    let span = view.span();
     let pixels_per_ms = f64::from(self.track_width) / span as f64;
     let visible_width = (end - start) as f64 * pixels_per_ms;
-    if visible_width < self.min_width {
+    if (clip.end - clip.start) as f64 * pixels_per_ms < self.min_width {
       return None;
     }
     let frame_width = f64::from(width.max(self.track_width / 44.));
-    if !view.zoomed() {
+    if !view.zoomed() && !view.pinned() {
       // Entire clips have no partial edge tiles. Sample the middle of each
       // equal-width cell, sharing the same time rule as the clip filmstrip.
       let count = ((visible_width / frame_width).round() as usize).clamp(2, self.remaining);
@@ -110,18 +110,21 @@ impl FrameGrid {
     let first = (start - clip.start) / step;
     let past = (end - clip.start).div_ceil(step);
     let count = usize::try_from(past - first).ok()?;
-    if count < 2 || count > self.remaining {
+    if count > self.remaining || (count == 1 && start == clip.start && end == clip.end) {
       return None;
     }
     self.remaining -= count;
-    let pixel = |time: u64| ((time - start) as f64 * pixels_per_ms).round() as f32;
+    // Keep the full tile behind the cell's clip mask. Reframing a partial
+    // image every tick makes the first and last thumbnails slide in place.
+    let pixel =
+      |time: u64| ((i128::from(time) - i128::from(start)) as f64 * pixels_per_ms).round() as f32;
     Some(
       (first..past)
         .map(|index| {
           let from = clip.start + index * step;
           let to = from.saturating_add(step).min(clip.end);
-          let left = pixel(from.max(start));
-          let right = pixel(to.min(end));
+          let left = pixel(from);
+          let right = pixel(to);
           Tile {
             source_ms: source_at(from + (to - from) / 2),
             left,
@@ -168,12 +171,10 @@ mod tests {
     let first = samples(view);
     view.pan(0.25);
     let next = samples(view);
-    assert_eq!(next.first().unwrap().left, 0.);
-    assert_eq!(
-      next.last().unwrap().left + next.last().unwrap().width,
-      1000.
-    );
-    assert!(next[0].width < next[1].width);
+    assert!(next[0].left < 0.);
+    assert!(next.last().unwrap().left + next.last().unwrap().width >= 1000.);
+    assert_eq!(next[0].width, first[3].width);
+    assert_eq!(next[0].left, first[3].left - 250.);
     assert_eq!(next[0].source_ms, first[3].source_ms);
     assert_eq!(next[1].source_ms, first[4].source_ms);
     view.pan(10.);

@@ -38,6 +38,7 @@ pub(super) struct View {
   waveforms: Option<bool>,
   curves: Option<bool>,
   timeline_options: Option<bool>,
+  fixed_playhead: Option<bool>,
   timeline_thumbnails: Option<crate::session::TimelineThumbnails>,
   video_height: Option<u8>,
   audio_height: Option<u8>,
@@ -160,6 +161,7 @@ impl Review {
         || view.inspector_section.is_some()
         || view.curves.is_some()
         || view.timeline_options.is_some()
+        || view.fixed_playhead.is_some()
         || view.timeline_thumbnails.is_some()
         || view.video_height.is_some()
         || view.audio_height.is_some())
@@ -247,6 +249,9 @@ impl Review {
     }
     if let Some(zoom) = view.zoom {
       self.zoom_tape(zoom, window, cx);
+    }
+    if let Some(enabled) = view.fixed_playhead {
+      self.set_fixed_playhead(enabled);
     }
     Ok(())
   }

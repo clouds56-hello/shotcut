@@ -422,7 +422,7 @@ impl Render for Review {
   fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
     self.control.rendered(self.agent_pending());
     let trial = self.comparison.playing();
-    if !trial {
+    if !trial || self.fixed_playhead() {
       self.follow_tape_view();
     }
     self.request_audio(cx);

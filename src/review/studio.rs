@@ -32,6 +32,7 @@ pub(super) struct Studio {
   pub(super) hide_curves: bool,
   pub(super) tracks: crate::session::TrackLayout,
   pub(super) timeline_options: bool,
+  pub(super) fixed_playhead: bool,
   pub(super) resizing: Option<tape::Track>,
   view: View,
   previous: Option<View>,

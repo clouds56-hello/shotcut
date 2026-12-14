@@ -18,6 +18,59 @@ fn migrate(root: &Path) {
 
 #[test]
 #[ignore = "launches a native GPUI window"]
+fn fixed_playhead_follows_the_output_clock_without_changing_edits() {
+  let folder = tempfile::tempdir().unwrap();
+  let root = folder.path().canonicalize().unwrap();
+  fs::set_permissions(&root, fs::Permissions::from_mode(0o700)).unwrap();
+  let originals = project_fixtures(&root);
+  migrate(&root);
+  let mut v = Viewer::launch_with(&root, &["--project", "workspace/project.cutproj"]);
+  let first = json!({"op":"project","action":"open","sequence_id":"first"});
+  let pin = json!({"op":"view","fixed_playhead":true,"zoom":"in"});
+  assert_eq!(
+    v.call(json!({"op":"capabilities"}))["data"]["fixed_playhead"],
+    true
+  );
+  v.change(first.clone());
+  let original = v.timeline();
+  assert_eq!(v.state["view"]["fixed_playhead"], false);
+  v.change(pin.clone());
+  assert_eq!(v.state["view"]["fixed_playhead"], true);
+  for (ms, start, end) in [
+    (0, 0, 500),
+    (680, 180, 1180),
+    (1240, 740, 1360),
+    (400, 0, 900),
+  ] {
+    v.change(json!({"op":"seek","tape_ms":ms}));
+    assert_eq!(v.state["tape_ms"], ms);
+    assert_eq!(v.state["view"]["viewport_span_ms"], 1000);
+    assert_eq!(
+      v.state["view"]["viewport"],
+      json!({"start":start,"end":end})
+    );
+  }
+  v.change(json!({"op":"project","action":"library"}));
+  assert!(v.state["view"]["fixed_playhead"].is_null());
+  v.reject(pin);
+  v.change(first);
+  assert_eq!(v.state["view"]["fixed_playhead"], true);
+  assert_eq!(v.state["tape_ms"], 400);
+  v.change(json!({"op":"view","zoom":"fit"}));
+  assert_eq!(v.state["view"]["fixed_playhead"], false);
+  assert_eq!(v.state["view"]["viewport"], json!({"start":0,"end":1360}));
+  v.change(json!({"op":"view","zoom":"fit","fixed_playhead":true}));
+  assert_eq!(v.state["view"]["viewport"], json!({"start":0,"end":1080}));
+  v.change(json!({"op":"view","fixed_playhead":false}));
+  assert_eq!(v.state["tape_ms"], 400);
+  assert_eq!(v.timeline(), original);
+  for (path, bytes) in originals {
+    assert_eq!(fs::read(path).unwrap(), bytes);
+  }
+}
+
+#[test]
+#[ignore = "launches a native GPUI window"]
 fn saved_edit_references_follow_sequence_ownership() {
   let folder = tempfile::tempdir().unwrap();
   let root = folder.path().canonicalize().unwrap();

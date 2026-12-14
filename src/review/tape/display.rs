@@ -97,7 +97,7 @@ impl Review {
     if self.studio.timeline_options {
       available -= OPTIONS_HEIGHT;
     }
-    if self.tape.viewport.zoomed() {
+    if self.tape.viewport.zoomed() || self.fixed_playhead() {
       available -= 18.;
     }
     if self.notes.open && size.width < px(820. + notes::PANEL_WIDTH) {

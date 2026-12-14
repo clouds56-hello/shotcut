@@ -284,6 +284,7 @@ impl Review {
   pub(super) fn agent_pending(&self) -> bool {
     self.loading
       || self.tape.handoff_pending()
+      || self.tape.wheel_seek.is_some()
       || self.drafts.busy()
       || self.flags.saving()
       || self.notes.saving()
@@ -304,8 +305,10 @@ impl Review {
   fn agent_view_state(&self, window: &Window, cx: &Context<Self>) -> Value {
     let (pool, inspector) = self.panel_visibility(window.viewport_size().width);
     let panels = self.active_panels();
+    let (viewport, span) = self.viewport_state();
     json!({
-      "layout":self.layout(), "viewport":self.tape.view_interval(),
+      "layout":self.layout(), "viewport":viewport, "viewport_span_ms":span,
+      "fixed_playhead":self.preview.as_ref().map(|_|self.studio.fixed_playhead),
       "filmstrips":self.panels.filmstrips,"waveforms":!self.waveforms.hidden,
       "waveform_scale":self.waveforms.scale,
       "source_tape":self.tape.enabled, "cinema":panels.cinema, "skim":!self.skim.disabled,
@@ -470,7 +473,7 @@ impl Review {
           "transition_actions":["set"],"render_actions":["frame","range","export","status","cancel"],
           "timecode":{"format":"HH:MM:SS:FF","fps":crate::render::FPS,"drop_frame":false},
           "library_modes":["grid","list"],"pool_search":true,
-          "timeline_options":true,"timeline_thumbnails":["filmstrip","head_tail","none"],
+          "timeline_options":true,"fixed_playhead":true,"timeline_thumbnails":["filmstrip","head_tail","none"],
           "track_heights":{"auto":0, "video":tape::Track::Video.bounds(),"audio":tape::Track::Audio.bounds()},
           "timeline_lanes":["video","source_audio","camera","speed","music"],"curves":true,
           "monitor_views":["program","source","framing","source_incoming","framing_incoming"],

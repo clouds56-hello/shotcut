@@ -101,7 +101,9 @@ impl Review {
           .items_center()
           .pl_2()
           .text_color(rgb(MUTED))
-          .child(format!("{} fps", crate::render::FPS)),
+          .justify_between()
+          .child(format!("{} fps", crate::render::FPS))
+          .child(self.pin_button("ruler-pin", cx).h(px(21.)).w(px(26.))),
       )
       .child(inspect("V1", "Video", video, VIDEO, Section::Overview))
       .when(audio > 0., |d| {
@@ -187,7 +189,7 @@ fn spacing(span: u64, width: f32) -> u64 {
 }
 
 pub(super) fn ruler(view: Viewport, width: f32) -> Div {
-  let major = spacing(view.end() - view.start(), width);
+  let major = spacing(view.span(), width);
   let step = major / 5;
   let first = view.start().div_ceil(step);
   let last = view.end() / step;

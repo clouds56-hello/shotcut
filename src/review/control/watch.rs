@@ -98,7 +98,8 @@ impl Review {
         self.control.background_revision,
       )),
     );
-    for key in ["cut", "music", "view", "effects", "render"] {
+    cursor.insert("view".into(), view_token(state));
+    for key in ["cut", "music", "effects", "render"] {
       cursor.insert(key.into(), fingerprint(&state[key]));
     }
     cursor.insert("playback".into(), playback_token(state));
@@ -171,6 +172,19 @@ fn folder_changed() -> Value {
   json!({"ok":false, "error":"The window switched clip folders."})
 }
 
+// During fixed playback the moving edges are derived from the transport.
+// Keep zoom, layout and paused positions observable without waking on each frame.
+fn view_token(state: &Value) -> String {
+  let view = &state["view"];
+  if state["playing"] == true && view["fixed_playhead"] == true {
+    let mut stable = view.clone();
+    stable["viewport"] = Value::Null;
+    fingerprint(&stable)
+  } else {
+    fingerprint(view)
+  }
+}
+
 // Moving within a playing shot should not generate a reply per frame.
 // A paused seek or a handoff to a different shot is meaningful to a reviewer.
 fn playback_token(state: &Value) -> String {
@@ -196,6 +210,22 @@ fn playback_token(state: &Value) -> String {
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  #[test]
+  fn fixed_playhead_reports_zoom_and_paused_seeks_but_skips_playback_ticks() {
+    let mut state = json!({"playing":true, "view":{
+      "fixed_playhead":true,"viewport":{"start":0,"end":500},"viewport_span_ms":1000
+    }});
+    let playing = view_token(&state);
+    state["view"]["viewport"]["end"] = json!(800);
+    assert_eq!(view_token(&state), playing);
+    state["view"]["viewport_span_ms"] = json!(2000);
+    assert_ne!(view_token(&state), playing);
+    state["playing"] = json!(false);
+    let paused = view_token(&state);
+    state["view"]["viewport"]["end"] = json!(900);
+    assert_ne!(view_token(&state), paused);
+  }
 
   #[test]
   fn active_playback_tracks_shot_changes_and_paused_seeks() {
