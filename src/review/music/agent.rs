@@ -102,10 +102,7 @@ impl Changes {
       if solo && self.enabled == Some(false) {
         return Err("Solo requires enabled music.".into());
       }
-      mix.solo = solo;
-      if solo {
-        mix.enabled = true;
-      }
+      mix.set_solo(solo);
     }
     if let Some(enabled) = self.enabled {
       mix.enabled = enabled;
@@ -189,6 +186,7 @@ impl Review {
     let track = music.track.as_ref();
     let join = parked.is_none().then(|| self.comparison_join()).flatten();
     let (start_ms, mix) = music.controls();
+    let (source_muted, output_level) = music.monitor_levels(target.tape.enabled, self.muted);
     let referenced = track.is_some() || music.unresolved.is_some();
     let duration = target.tape.duration();
     json!({
@@ -200,6 +198,8 @@ impl Review {
       "read_only": parked.is_none() && self.comparing_versions(),
       "tape_enabled": target.tape.enabled,
       "master_muted": self.muted,
+      "source_muted": source_muted,
+      "output_level": output_level,
       "duration_ms": track.map(|t| t.placement.duration_ms),
       "start_ms": referenced.then_some(start_ms),
       "level": referenced.then_some(mix.level),

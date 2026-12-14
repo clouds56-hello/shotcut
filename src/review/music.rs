@@ -90,10 +90,19 @@ impl Default for Mix {
 }
 
 impl Mix {
+  fn solo_active(self) -> bool {
+    self.enabled && self.solo
+  }
+
+  fn set_solo(&mut self, solo: bool) {
+    self.solo = solo;
+    self.enabled |= solo;
+  }
+
   fn levels(self, tape: bool, muted: bool) -> (bool, u8) {
     let active = tape && self.enabled;
     (
-      muted || (active && self.solo),
+      muted || (tape && self.solo_active()),
       if active && !muted { self.level } else { 0 },
     )
   }
@@ -230,6 +239,13 @@ impl Music {
     } else {
       (0, Mix::default())
     }
+  }
+
+  pub(super) fn monitor_levels(&self, tape: bool, muted: bool) -> (bool, u8) {
+    self
+      .track
+      .as_ref()
+      .map_or((muted, 0), |track| track.mix.levels(tape, muted))
   }
 
   pub(super) fn handoff_delay(&self, tape_ms: u64) -> Option<u64> {
@@ -565,6 +581,21 @@ mod tests {
     assert!(!music.loading());
     drop(other);
     assert!(unrelated.load(Ordering::Relaxed));
+  }
+
+  #[test]
+  fn solo_uses_the_visible_state_when_reenabling_a_disabled_track() {
+    let mut mix = Mix {
+      enabled: false,
+      solo: true,
+      level: 55,
+    };
+    assert!(!mix.solo_active());
+    mix.set_solo(!mix.solo_active());
+    assert_eq!(mix.levels(true, false), (true, 55));
+    mix.set_solo(!mix.solo_active());
+    assert_eq!(mix.levels(true, false), (false, 55));
+    assert_eq!(Music::default().monitor_levels(true, false), (false, 0));
   }
 
   #[test]

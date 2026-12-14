@@ -151,18 +151,17 @@ impl Review {
         .child(div().text_color(rgb(GOLD)).child(label))
         .when(!self.comparison.playing() && (delta != 0 || undo), |row| {
           row.child(
-            button(
+            icon_button(
               "sync-music",
-              if undo { "Undo sync" } else { "Align music" },
+              if undo { Icon::Undo } else { Icon::SyncHit },
               false,
+              if undo {
+                "Restore the previous music offset    Shift-H"
+              } else {
+                "Align the nearest music hit with this cut    Shift-H"
+              },
             )
             .h(px(22.))
-            .bg(rgb(BORDER))
-            .tooltip(hint(if undo {
-              "Restore the previous music offset    Shift-H"
-            } else {
-              "Move the whole song to put the nearest hit on this cut    Shift-H"
-            }))
             .on_click(cx.listener(|view, _, window, cx| view.hits_key(true, window, cx))),
           )
         }),

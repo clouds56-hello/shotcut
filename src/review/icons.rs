@@ -46,6 +46,7 @@ pub(super) enum Icon {
   Notes,
   Edit,
   Add,
+  Minus,
   Close,
   Copy,
   Check,
@@ -54,6 +55,12 @@ pub(super) enum Icon {
   Trash,
   PlayFromStart,
   AddMusic,
+  Music,
+  MusicOff,
+  SoloMusic,
+  MusicHits,
+  MusicStart,
+  SyncHit,
   Camera,
   Export,
   Folder,
@@ -142,6 +149,7 @@ impl Icon {
       }
       Self::Edit => glyph!("M3 13 14 2l4 4L7 17l-5 1z M11 5l4 4 M3 13l4 4"),
       Self::Add => glyph!("M3 10h14 M10 3v14"),
+      Self::Minus => glyph!("M3 10h14"),
       Self::Close => glyph!("M4 4l12 12 M4 16 16 4"),
       Self::Copy => glyph!("M7 7h10v11H7z M3 13H2V2h10v1.5"),
       Self::Check => glyph!("M2.5 10l5 5 10-11"),
@@ -152,6 +160,20 @@ impl Icon {
       Self::AddMusic => {
         glyph!("M12 15V4l5-1v4l-5 1 M12 15a3.2 2.5 0 1 0-6.4 0 3.2 2.5 0 1 0 6.4 0 M2 6h6 M5 3v6")
       }
+      Self::Music => glyph!(
+        "M7.5 15V5L17 3v10 M7.5 8L17 6 M7.5 15a2.8 2.3 0 1 0-5.6 0 2.8 2.3 0 1 0 5.6 0 M17 13a2.8 2.3 0 1 0-5.6 0 2.8 2.3 0 1 0 5.6 0"
+      ),
+      Self::MusicOff => {
+        glyph!("M10 5l7-2v9 M7.5 10v5a2.8 2.3 0 1 1-5.6 0 2.8 2.3 0 1 1 5.6 0 M2 2l16 16")
+      }
+      Self::SoloMusic => {
+        glyph!("M2 13v-3a8 8 0 0 1 16 0v3 M2 11h4v6H4q-2 0-2-2z M18 11h-4v6h2q2 0 2-2z")
+      }
+      Self::MusicHits => glyph!("M2 12h3l2-5 3 10 3-7 2 2h3 M5 2h4L7 5z M12 2h4l-2 3z"),
+      Self::MusicStart => glyph!(
+        "M2 2h6v3L5 8 2 5z M5 8v10 M14 15V5l4-1v4l-4 1 M14 15a2.8 2.3 0 1 0-5.6 0 2.8 2.3 0 1 0 5.6 0"
+      ),
+      Self::SyncHit => glyph!("M10 2v16 M2 6h5L4 3 M7 6L4 9 M18 14h-5l3-3 M13 14l3 3"),
       Self::Camera => {
         glyph!("M2 6h4l2-3h4l2 3h4v11H2z M13.2 11a3.2 3.2 0 1 0-6.4 0 3.2 3.2 0 1 0 6.4 0")
       }
@@ -175,10 +197,11 @@ pub(super) fn icon_button(
 ) -> Stateful<Div> {
   let tip = description.into();
   let label = tip.split("    ").next().unwrap_or(&tip).to_owned();
-  let color = match icon {
-    Icon::Flag(decision) => decision.color(),
-    _ if active => ACCENT,
-    _ => TEXT,
+  let (color, selected, hover) = match icon {
+    Icon::Music | Icon::SoloMusic if active => (0xd4baff, 0x413357, 0x574274),
+    Icon::MusicHits if active => (0xffcd78, 0x473c2d, 0x594a34),
+    Icon::Flag(decision) => (decision.color(), SELECTED, 0x31595b),
+    _ => (if active { ACCENT } else { TEXT }, SELECTED, 0x31595b),
   };
   div()
     .id(id)
@@ -194,8 +217,8 @@ pub(super) fn icon_button(
     .items_center()
     .rounded(px(3.))
     .text_color(rgb(color))
-    .when(active, |item| item.bg(rgb(SELECTED)))
-    .hover(|s| s.bg(rgb(if active { 0x31595b } else { BORDER })))
+    .when(active, |item| item.bg(rgb(selected)))
+    .hover(move |s| s.bg(rgb(if active { hover } else { BORDER })))
     .child(icon.glyph(color))
     .tooltip(hint(tip))
 }

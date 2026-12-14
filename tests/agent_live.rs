@@ -973,7 +973,19 @@ fn project_reuses_clips_across_shots_and_reopens_saved_sequences() {
     assert_eq!(shots[row]["segment_id"], "middle");
   }
   assert_eq!(viewer.state["music"]["solo"], true);
-  viewer.change(json!({"op":"music","action":"set","level":82}));
+  viewer.change(json!({"op":"transport","action":"mute","muted":false}));
+  assert_eq!(viewer.state["music"]["source_muted"], true);
+  assert_eq!(viewer.state["music"]["output_level"], 100);
+  viewer.change(json!({"op":"transport","action":"mute","muted":true}));
+  assert_eq!(viewer.state["music"]["output_level"], 0);
+  viewer.change(json!({"op":"transport","action":"mute","muted":false}));
+  viewer.change(json!({"op":"music","action":"set","enabled":false}));
+  assert_eq!(viewer.state["music"]["solo"], true);
+  assert_eq!(viewer.state["music"]["source_muted"], false);
+  assert_eq!(viewer.state["music"]["output_level"], 0);
+  viewer.change(json!({"op":"music","action":"set","solo":true,"level":82}));
+  assert_eq!(viewer.state["music"]["source_muted"], true);
+  assert_eq!(viewer.state["music"]["output_level"], 82);
   assert_eq!(viewer.state["edit"]["music_changed"], true);
   assert_eq!(viewer.state["edit"]["order_changed"], false);
   viewer.change(second.clone());

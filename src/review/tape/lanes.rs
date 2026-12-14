@@ -45,6 +45,8 @@ impl Review {
     cx: &Context<Self>,
   ) -> Div {
     use studio::Section;
+    let (source_muted, music_level) = self.music.monitor_levels(self.tape.enabled, self.muted);
+    let mute_icon = || Icon::Muted.glyph(0xff938b).size(px(13.));
     let track = |id: &'static str, label: &'static str, height: f32, color: u32| {
       div()
         .id(id)
@@ -109,8 +111,15 @@ impl Review {
       .when(audio > 0., |d| {
         d.child(
           track("A1", "Source", audio, AUDIO)
+            .when(source_muted, |header| header.child(mute_icon()))
             .cursor_pointer()
-            .tooltip(hint("Cycle source waveform height    Shift-W"))
+            .tooltip(hint(if self.muted {
+              "Playback muted. Cycle source waveform height    Shift-W"
+            } else if source_muted {
+              "Music solo mutes source audio. Cycle waveform height    Shift-W"
+            } else {
+              "Cycle source waveform height    Shift-W"
+            }))
             .hover(|s| s.bg(rgb(BORDER)))
             .on_click(cx.listener(|v, _, w, cx| v.toggle_waveforms(true, w, cx))),
         )
@@ -125,16 +134,19 @@ impl Review {
         ))
         .child(inspect("↗", "Speed", lanes.speed, SPEED, Section::Speed))
       })
-      .child(track("A2", "Music", music, MUSIC).when(
-        self.music.attached() && !self.waveforms.hidden,
-        |item| {
-          item
-            .cursor_pointer()
-            .hover(|s| s.bg(rgb(BORDER)))
-            .tooltip(hint("Show or hide music hits    H"))
-            .on_click(cx.listener(|v, _, w, cx| v.hits_key(false, w, cx)))
-        },
-      ))
+      .child(
+        track("A2", "Music", music, MUSIC)
+          .when(self.music.attached() && music_level == 0, |header| {
+            header.child(mute_icon())
+          })
+          .when(self.music.attached() && !self.waveforms.hidden, |item| {
+            item
+              .cursor_pointer()
+              .hover(|s| s.bg(rgb(BORDER)))
+              .tooltip(hint("Show or hide music hits    H"))
+              .on_click(cx.listener(|v, _, w, cx| v.hits_key(false, w, cx)))
+          }),
+      )
   }
 
   pub(super) fn curves_button(&self, cx: &Context<Self>) -> Stateful<Div> {

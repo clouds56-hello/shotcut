@@ -56,12 +56,7 @@ impl Review {
     self.music.error = None;
     match change {
       Change::Remove => self.music = Music::default(),
-      Change::Solo => {
-        track.mix.solo = !track.mix.solo;
-        if track.mix.solo {
-          track.mix.enabled = true;
-        }
-      }
+      Change::Solo => track.mix.set_solo(!track.mix.solo_active()),
       Change::Volume(delta) => {
         track.mix.level = track.mix.level.saturating_add_signed(delta).min(100);
       }
@@ -189,19 +184,25 @@ impl Review {
       },
       format_time(start.unsigned_abs())
     );
-    let edit = |id: &'static str, label: &'static str, tip: &'static str, change: Change| {
-      button(id, label, false)
-        .flex_none()
-        .h(px(21.))
-        .px(px(6.))
-        .tooltip(hint(tip))
-        .on_click(cx.listener(move |view, event: &ClickEvent, window, cx| {
-          let change = match change {
-            Change::Move(delta) if event.modifiers().shift => Change::Move(delta / 10),
-            _ => change,
-          };
-          view.edit_music(change, window, cx);
-        }))
+    let edit = |id: &'static str, icon: Icon, tip: &'static str, change: Change| {
+      let selected = matches!(change, Change::Solo) && mix.solo_active();
+      let at_limit = matches!(change, Change::Volume(d) if (d > 0 && mix.level == 100) || (d < 0 && mix.level == 0));
+      icon_button(id, icon, selected, tip)
+        .h(px(22.))
+        .w(px(24.))
+        .when_else(
+          at_limit,
+          |item| item.opacity(0.38).cursor_default(),
+          |item| {
+            item.on_click(cx.listener(move |view, event: &ClickEvent, window, cx| {
+              let change = match change {
+                Change::Move(delta) if event.modifiers().shift => Change::Move(delta / 10),
+                _ => change,
+              };
+              view.edit_music(change, window, cx);
+            }))
+          },
+        )
     };
     let outside = self.preview.is_some()
       && mix.enabled
@@ -225,18 +226,30 @@ impl Review {
         .gap_1()
         .pt(px(3.))
         .child(
-          button("music-toggle", "Music", false)
-            .h(px(21.))
-            .flex_none()
-            .when(mix.enabled, |item| {
-              item.bg(rgb(PURPLE)).text_color(rgb(LILAC))
-            })
-            .tooltip(hint("Toggle music playback    M"))
-            .on_click(cx.listener(|view, _, window, cx| view.music_key(false, window, cx))),
+          icon_button(
+            "music-toggle",
+            if mix.enabled {
+              Icon::Music
+            } else {
+              Icon::MusicOff
+            },
+            mix.enabled,
+            if mix.enabled {
+              "Disable music    M"
+            } else {
+              "Enable music    M"
+            },
+          )
+          .h(px(22.))
+          .w(px(27.))
+          .on_click(cx.listener(|view, _, window, cx| view.music_key(false, window, cx))),
         )
         .child(
           div()
             .id("replace-music")
+            .role(gpui::Role::Button)
+            .aria_label(format!("Replace music file {name}"))
+            .aria_description("Choose another music file    Shift-M")
             .flex_1()
             .min_w(px(0.))
             .truncate()
@@ -262,37 +275,41 @@ impl Review {
           )
         })
         .child(
-          button("music-hits", "Hits", false)
-            .h(px(21.))
-            .px(px(6.))
-            .flex_none()
-            .when(track.hits.visible, |item| {
-              item.bg(rgb(0x473c2d)).text_color(rgb(0xffcd78))
-            })
-            .tooltip(hint("Show detected music attacks and cut timing    H"))
-            .on_click(cx.listener(|view, _, window, cx| view.hits_key(false, window, cx))),
-        )
-        .child(
-          edit(
-            "music-solo",
-            "Solo",
-            "Listen to the music alone",
-            Change::Solo,
+          icon_button(
+            "music-hits",
+            Icon::MusicHits,
+            track.hits.visible,
+            if track.hits.visible {
+              "Hide detected music hits    H"
+            } else {
+              "Show detected music hits    H"
+            },
           )
-          .when(mix.enabled && mix.solo, |item| {
-            item.bg(rgb(PURPLE)).text_color(rgb(LILAC))
-          }),
+          .h(px(22.))
+          .w(px(26.))
+          .on_click(cx.listener(|view, _, window, cx| view.hits_key(false, window, cx))),
         )
         .child(edit(
+          "music-solo",
+          Icon::SoloMusic,
+          if mix.solo_active() {
+            "End music solo and listen to source audio too"
+          } else {
+            "Solo music and mute source audio"
+          },
+          Change::Solo,
+        ))
+        .child(div().mx_1().w(px(1.)).h(px(16.)).bg(rgb(BORDER)))
+        .child(edit(
           "music-down",
-          "−",
+          Icon::Minus,
           "Lower music by five percentage points",
           Change::Volume(-5),
         ))
         .child(timecode(format!("{}%", mix.level)).w(px(38.)).text_center())
         .child(edit(
           "music-up",
-          "+",
+          Icon::Add,
           "Raise music by five percentage points",
           Change::Volume(5),
         ))
@@ -302,12 +319,14 @@ impl Review {
         })
         .child(edit(
           "music-earlier",
-          "‹",
+          Icon::Previous,
           "Move music 100 ms earlier    Shift-click for 10 ms",
           Change::Move(-100),
         ))
         .child(
-          button("music-reset", offset, false)
+          button("music-reset", offset.clone(), false)
+            .role(gpui::Role::Button)
+            .aria_label(format!("Music offset {offset}. Reset to zero"))
             .flex_none()
             .h(px(21.))
             .px_1()
@@ -319,14 +338,14 @@ impl Review {
         )
         .child(edit(
           "music-later",
-          "›",
+          Icon::Next,
           "Move music 100 ms later    Shift-click for 10 ms",
           Change::Move(100),
         ))
         .when(width >= px(610.), |row| {
           row.child(edit(
             "music-align",
-            if comparing { "At cut" } else { "Here" },
+            Icon::MusicStart,
             if comparing {
               "Start music at the proposed cut"
             } else {
@@ -337,7 +356,7 @@ impl Review {
         })
         .child(edit(
           "remove-music",
-          "×",
+          Icon::Close,
           "Remove music from this preview",
           Change::Remove,
         )),

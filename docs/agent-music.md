@@ -16,6 +16,8 @@ Register local tracks at launch with `--music FILE` and repeatable `--agent-trac
 
 **State** is the default action. It reports track availability, mix, timing and the number of detected hits. The active track's `number` is null if no registered track is attached. Check `loading` before acting. `missing` indicates an unresolved saved track. Successful changes return the updated state. During saved-version A/B playback only `state`, `tracks` and `hits` are available.
 
+The `source_muted` and `output_level` fields describe the monitor mix for A1 and A2 after applying master mute, music enablement and solo. The music output level is an integer from 0 to 100. These readings describe the controls, independent of playhead position or instantaneous signal strength. A disabled song can retain its saved solo preference while source audio plays normally.
+
 **Tracks** returns a `tracks` array of `number` and `file_name` pairs. Numbers start at 1. Files with matching basenames in different directories have distinct numbers. A track restored from an edit can be adjusted without adding it to this list.
 
 **Load** accepts one registered `number`. It pauses playback, enables Source Tape and starts background analysis. Use `wait` and check `state.music.failed` and `state.music.number` before playing. Replacing a track keeps the current mix and offset. A failed load keeps the previous track.
