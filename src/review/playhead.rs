@@ -1,17 +1,11 @@
 //! Output timecode uses the same integer frame starts as the renderer.
 //! Source timestamps have their own time base and stay in milliseconds.
 use super::*;
-use crate::render::FPS;
+use crate::render::{
+  FPS,
+  clock::{frame_at, frame_start},
+};
 use gpui::KeyDownEvent;
-
-fn frame_at(ms: u64) -> u64 {
-  // Frame n starts at floor(n * 1000 / FPS), including 33 and 66 ms.
-  (((u128::from(ms) + 1) * u128::from(FPS) - 1) / 1000) as u64
-}
-
-fn frame_start(frame: u64) -> u64 {
-  (u128::from(frame) * 1000 / u128::from(FPS)).min(u128::from(u64::MAX)) as u64
-}
 
 pub(super) fn frame_edge(ms: u64, back: bool) -> u64 {
   if back {

@@ -108,7 +108,7 @@ impl Monitor {
         if reverse {
           let mut end = t + 1;
           while end > span.start && !cancel.load(Ordering::Acquire) {
-            let start = end.saturating_sub(500).max(span.start);
+            let start = render::clock::reverse_block_start(span.start, end);
             let mut block = Vec::new();
             render::stream(&plan, start..end, 640, view, &cancel, |at, f| {
               block.push((at, f));

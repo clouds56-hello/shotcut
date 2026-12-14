@@ -1,6 +1,7 @@
 //! Local media workers. The viewer and the exporter sample the same timeline and
 //! pass the same scene to the compositor. FFmpeg only handles codecs and muxing.
 mod cache;
+pub(crate) mod clock;
 mod decode;
 mod mix;
 mod process;
@@ -303,7 +304,7 @@ pub fn stream(
   validate(plan, &range)?;
   check(cancel)?;
   let mut worker = Renderer::new(plan, width, cfg!(target_os = "macos"))?;
-  for time_ms in times(&range) {
+  for time_ms in clock::preview_times(&range) {
     let frame = worker.draw(&plan.picture(time_ms, view)?, cancel)?;
     check(cancel)?;
     consume(time_ms, frame)?;
