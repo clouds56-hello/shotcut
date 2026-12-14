@@ -24,6 +24,7 @@ pub(in crate::review) enum FileButton {
   PreviousRecording,
   NextRecording,
   ZoomRecording,
+  FrameRecording,
   FitTape,
 }
 

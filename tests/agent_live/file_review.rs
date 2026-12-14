@@ -237,3 +237,95 @@ fn file_review_jumps_between_recordings_in_filtered_clip_order() {
   assert_eq!(v.state["clip_id"], "middle");
   assert_eq!(v.state["recording"]["section"], 1);
 }
+
+#[test]
+#[ignore = "runs an offscreen native viewer with local media"]
+fn dense_tape_frames_a_recording_without_moving_the_playhead() {
+  let (_dir, root) = folder();
+  let originals = fixtures(&root);
+  let mut clip: Value = serde_json::from_slice(&originals[0].1).unwrap();
+  for take in 1..=4 {
+    let file = format!("take-{take}.mp4");
+    fs::copy(
+      root.join("media/sample.mp4"),
+      root.join("media").join(&file),
+    )
+    .unwrap();
+    clip["source_file"] = json!(file);
+    for i in 0..25 {
+      let id = format!("part-{take}-{i}");
+      clip["segment_id"] = json!(id);
+      clip["start_ms"] = json!(i * 100);
+      clip["end_ms"] = json!((i + 1) * 100);
+      fs::write(
+        root.join(format!("clips/{id}.json")),
+        serde_json::to_vec(&clip).unwrap(),
+      )
+      .unwrap();
+    }
+  }
+  let mut v = Viewer::launch(&root);
+  let overview = json!({"op":"source_tape","action":"overview","offset":2,"limit":1});
+  let frame = |n| json!({"op":"source_tape","action":"frame_recording","section":n});
+  v.change(json!({"op":"view","source_tape":false}));
+  v.reject(overview.clone());
+  v.reject(frame(1));
+  v.change(json!({"op":"view","source_tape":true,"zoom":"fit","waveforms":true}));
+  v.change(json!({"op":"seek","clip_id":"intro","source_ms":400}));
+  v.change(json!({"op":"marks","action":"set","start_ms":120,"end_ms":800}));
+  let saved = v.state.clone();
+  let page = v.call(overview.clone())["data"].take();
+  assert_eq!(page["overview"], saved["view"]["tape_overview"]);
+  assert_eq!(page["overview"]["detail"], "recordings");
+  assert_eq!(page["overview"]["lane"], "recordings");
+  assert_eq!(page["overview"]["visible_clips"], 103);
+  assert_eq!(page["total"], 5);
+  assert_eq!(
+    page["sections"],
+    json!([{
+      "section":3,"source_file":"take-2.mp4","clip_count":25,"first_clip_id":"part-2-0",
+      "tape_range":5500..8000,"visible":true
+    }])
+  );
+  let samples = page["samples"].as_array().unwrap();
+  assert!((5..=56).contains(&samples.len()));
+  for sample in samples {
+    let t = sample["tape_ms"].as_u64().unwrap();
+    if t >= 3000 {
+      let file = (t - 3000) / 2500 + 1;
+      let source = (t - 3000) % 2500;
+      assert_eq!(sample["section"], file + 1);
+      assert_eq!(sample["source_ms"], source);
+      assert_eq!(sample["clip_id"], format!("part-{file}-{}", source / 100));
+    }
+  }
+  v.reject(frame(0));
+  v.reject(frame(6));
+  v.reject(json!({"op":"source_tape","action":"overview","limit":501}));
+  v.reject(json!({"op":"source_tape","action":"frame_recording","section":2,"extra":true}));
+  let before = v.watch_cursor();
+  let result = v.change(frame(4));
+  assert_eq!(result, v.state["view"]["tape_overview"]);
+  assert_eq!(result["detail"], "clips");
+  assert_eq!(result["lane"], "waveforms");
+  let viewport = v.state["view"]["viewport"].clone();
+  assert_eq!(viewport, json!(7687..10812));
+  assert_ne!(v.watch_cursor()["view"], before["view"]);
+  assert_eq!(v.watch_cursor()["timeline"], before["timeline"]);
+  #[cfg(feature = "visual-tests")]
+  {
+    v.change(json!({"op":"view","zoom":"fit"}));
+    v.change(json!({"op":"files","action":"test_click","button":"frame_recording","row":4}));
+    assert_eq!(v.state["view"]["viewport"], viewport);
+  }
+  for field in ["tape_ms", "clip_id", "source_ms", "range", "recording"] {
+    assert_eq!(v.state[field], saved[field], "{field}");
+  }
+  v.change(json!({"op":"filter","query":"intro"}));
+  v.reject(frame(2));
+  assert_eq!(v.call(overview.clone())["data"]["total"], 1);
+  v.change(json!({"op":"files","action":"open","source_file":"sample.mp4"}));
+  v.reject(overview);
+  v.reject(frame(1));
+  assert!(v.state["view"]["tape_overview"].is_null());
+}

@@ -80,7 +80,7 @@ impl Review {
 
   // Both the renderer and synchronous agent replies project the current clock.
   // A drag of a shot or the free navigator owns its viewport until release.
-  fn projected_viewport(&self) -> Viewport {
+  pub(super) fn projected_viewport(&self) -> Viewport {
     let mut view = self.tape.viewport;
     if !self.tape.enabled || self.tape.moving_shot() || self.tape.thumb_grab.is_some() {
       return view;

@@ -74,6 +74,7 @@ const OPS: &[&str] = &[
   "watch",
   "clips",
   "files",
+  "source_tape",
   "timeline",
   "edit_index",
   "reference",
@@ -117,6 +118,7 @@ fn read_only(command: &Value) -> bool {
           Some("patch" | "set_curve" | "set" | "apply" | "bypass" | "replace")
         )
     }
+    Some("source_tape") => action == Some("overview"),
     Some("files") => matches!(action, Some("list" | "waveform")),
     Some("history") => matches!(action, Some("get" | "list")),
     Some("project") => action == Some("list"),
@@ -143,6 +145,7 @@ enum Command {
     visible: Option<bool>,
     pool: Option<bool>,
   },
+  SourceTape(tape::SourceRequest),
   Timeline {},
   EditIndex {
     offset: Option<usize>,
@@ -436,6 +439,7 @@ impl Review {
       "decision":self.flag_filter, "flag_counts":self.preview.is_none().then_some(self.flag_counts),
     });
     let sequence = self.preview.is_some();
+    view["tape_overview"] = self.source_overview_state(window);
     view["file_mode"] = json!(self.files.mode);
     view["file_inspector"] = json!(self.files.inspector);
     view["file_columns"] = json!(
@@ -653,6 +657,7 @@ impl Review {
           "marks_actions":["in","out","go_in","go_out","adjust","clear","set","marker","next","previous","play","loop"],
           "transport_actions":playback::TRANSPORT, "cut_actions":playback::CUTS,
         });
+        capabilities["source_tape_actions"] = json!(["overview", "frame_recording"]);
         capabilities["file_viewport_start_ms"] = json!(true);
         capabilities["file_scopes"] = json!(["all", "clipped", "unclipped", "marked"]);
         capabilities["file_review_scopes"] = json!(["visible", "current"]);
@@ -706,6 +711,7 @@ impl Review {
           return Err("Still waiting on the viewer. Check state or wait again.".into());
         }
       }
+      Command::SourceTape(request) => return self.agent_source_tape(request, window, cx),
       Command::Timeline {} => return Ok(self.edit_view(parked).agent_timeline()),
       Command::EditIndex {
         offset,

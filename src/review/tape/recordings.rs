@@ -2,7 +2,125 @@
 use super::{map::RecordingSection, *};
 use serde_json::{Value, json};
 
+#[derive(serde::Deserialize)]
+#[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
+pub(in crate::review) enum SourceRequest {
+  Overview {
+    offset: Option<usize>,
+    limit: Option<usize>,
+  },
+  FrameRecording {
+    section: usize,
+  },
+}
+
 impl Review {
+  fn source_overview(&self, window: &Window) -> Option<density::Overview> {
+    if !self.tape.enabled || self.current_recording().is_none() {
+      return None;
+    }
+    let size = window.viewport_size();
+    let pool = self.panel_layout(size.width).media_pool;
+    Some(density::Overview::new(
+      &self.tape.map,
+      self.projected_viewport(),
+      (f32::from(size.width) - f32::from(pool) - 36.).max(1.),
+      size.height < px(650.),
+      !self.waveforms.hidden && self.source_dir.is_some(),
+    ))
+  }
+
+  pub(in crate::review) fn source_overview_state(&self, window: &Window) -> Value {
+    let Some(overview) = self.source_overview(window) else {
+      return Value::Null;
+    };
+    json!({
+      "detail":overview.detail, "lane":overview.lane,
+      "visible_clips":overview.rows.len(), "visible_sections":overview.sections.len(),
+      "first_section":overview.sections.into_iter().next(),
+    })
+  }
+
+  pub(super) fn frame_recording(
+    &mut self,
+    number: usize,
+    window: &mut Window,
+    cx: &mut Context<Self>,
+  ) -> Result<(), String> {
+    if self.loading || self.scrub.is_some() || self.tape.dragging() {
+      return Err("Finish loading or dragging before framing a recording.".into());
+    }
+    if !self.tape.enabled || self.current_recording().is_none() {
+      return Err("Open Source Tape in Clips first.".into());
+    }
+    let map = &self.tape.map;
+    let section = map.recording(number).ok_or("Unknown recording section.")?;
+    let range = map.recording_range(&section);
+    self.tape.viewport.focus(range.start, range.end);
+    self.tape.detached = !self.tape.viewport.contains(self.tape_position());
+    self.tape.hover_ms = None;
+    self.focus_player(window, cx);
+    cx.notify();
+    Ok(())
+  }
+
+  pub(in crate::review) fn agent_source_tape(
+    &mut self,
+    request: SourceRequest,
+    window: &mut Window,
+    cx: &mut Context<Self>,
+  ) -> Result<Value, String> {
+    match request {
+      SourceRequest::FrameRecording { section } => {
+        self.frame_recording(section, window, cx)?;
+        Ok(self.source_overview_state(window))
+      }
+      SourceRequest::Overview { offset, limit } => {
+        let overview = self
+          .source_overview(window)
+          .ok_or("Open Source Tape in Clips first.")?;
+        let offset = offset.unwrap_or(0);
+        let limit = limit.unwrap_or(100);
+        if !(1..=500).contains(&limit) {
+          return Err("Use a page size of 1 to 500 sections.".into());
+        }
+        let map = &self.tape.map;
+        let total = map.recording_count();
+        let sections: Vec<_> = (offset..total)
+          .take(limit)
+          .filter_map(|index| {
+            let section = map.recording(index + 1)?;
+            let clip = self.clip_at(self.visible[section.first]);
+            Some(json!({
+              "section":section.number, "source_file":clip.recording_name(),
+              "first_clip_id":clip.segment_id,
+              "clip_count":section.next.unwrap_or(self.visible.len()) - section.first,
+              "tape_range":map.recording_range(&section),
+              "visible":overview.sections.contains(&section.number),
+            }))
+          })
+          .collect();
+        let samples: Vec<_> = overview
+          .bands(map)
+          .into_iter()
+          .flat_map(|band| band.tiles)
+          .filter_map(|tile| {
+            let (row, source_ms) = map.at(tile.source_ms)?;
+            Some(json!({
+              "tape_ms":tile.source_ms, "source_ms":source_ms,
+              "clip_id":self.clip_at(self.visible[row]).segment_id,
+              "section":map.recording_section(row)?.number,
+            }))
+          })
+          .collect();
+        Ok(json!({
+          "total":total, "offset":offset, "sections":sections, "samples":samples,
+          "overview":self.source_overview_state(window),
+        }))
+      }
+    }
+  }
+
   fn current_recording(&self) -> Option<RecordingSection> {
     if self.preview.is_some() || self.files.active() {
       return None;

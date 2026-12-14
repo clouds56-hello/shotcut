@@ -133,6 +133,14 @@ The group remembers the recordings that contributed clips. Changing Files filter
 
 Read `capabilities.file_review_scopes` for supported values. While a group exists, `state.view.file_review` reports its scope, a stable ID for the file set, file and clip counts before clip filters, and `source_file` for a single recording. Inspect `in_review` on `files.list` rows for membership and watch `view` for changes. Opening another group replaces the current one. Ending the review restores the original Clips view with any new clips, decisions and working usage applied. Opening an explicit clip outside the group or reloading the clip library also ends the review. The group is local to the window.
 
+### Inspect the Source Tape by recording
+
+Enable the tape in Clips with `{"op":"view","source_tape":true}`. Use `{"op":"source_tape","action":"overview","offset":0,"limit":100}` to read consecutive recording sections in the current filtered order. The offset starts at zero. Pages accept 1 to 500 sections. Each entry includes the one-based section number, filename, first clip ID, clip count, tape range and visibility. A recording can occupy multiple sections.
+
+`state.view.tape_overview` reports the visible clip and section counts, the first visible section, the filmstrip detail (`clips`, `recordings` or evenly spaced `samples`) and the lower lane (`waveforms`, `recordings`, `ruler` or `none`). It is null outside the enabled Clips tape. For grouped and sampled views, the response also includes the current strip's thumbnail targets in tape and source milliseconds. Pagination only affects `sections`. A target can be present before its image loads.
+
+Use `{"op":"source_tape","action":"frame_recording","section":3}` to frame a section without changing selection, marks or playback. Send the observed `if_timeline` token when acting on a prior listing. Read `state.view.viewport` or watch `view` for the new span. Use `{"op":"view","zoom":"fit"}` to return to the full tape.
+
 ### Mark a range in a recording
 
 Use the same `marks` operations in Files and Clips. The current range is available in `state.range`. A single In or Out extends to the opposite source edge. In Files each recording retains its own range in memory, independently of clip marks. A rescan drops ranges for removed or changed files. `files.list` includes the optional `range` on each row and `state.files.marked_count` counts marked files. No clip metadata is written.
@@ -475,6 +483,6 @@ To test a rendered handle, set marks, wait for the scene and send `{"op":"marks"
 
 Test the recording ruler with `{"op":"files","action":"test_ruler","anchor":0.25,"pinch":0.5}` or `{"op":"files","action":"test_ruler","anchor":0.25,"pixels":120,"alt":true}`. The anchor is a fraction of the measured strip width. Omit `alt` to pan. These events are likewise restricted to a settled offscreen test scene.
 
-Use `{"op":"files","action":"test_click","button":"usage","row":1}` to click a visible recording's shot count in the filtered list or grid. Use `button:"locate_shot"` for the source button in the Shots list. Rows start at one in display order. These test actions use measured button positions in a settled hidden viewer with `visual-tests` enabled.
+Use `{"op":"files","action":"test_click","button":"usage","row":1}` to click a visible recording's shot count in the filtered list or grid. Use `button:"locate_shot"` for the source button in the Shots list. Use `button:"frame_recording"` with a one-based section number to click its visible band below the Source Tape. Other rows start at one in display order. These test actions use measured button positions in a settled hidden viewer with `visual-tests` enabled.
 
 Stop the test process when finished.

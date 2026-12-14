@@ -1,5 +1,6 @@
 mod comparison;
 mod cuts;
+mod density;
 mod display;
 pub(super) use display::{Slider, Track};
 mod index;
@@ -11,6 +12,7 @@ mod order;
 mod overview;
 mod placements;
 mod recordings;
+pub(super) use recordings::SourceRequest;
 mod ruler;
 mod transitions;
 pub(super) use placements::Placements;

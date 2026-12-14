@@ -338,6 +338,8 @@ With the playhead released, zoom in and scroll the strip or drag the small bar a
 
 A white divider on the upper strip marks a change of recording. The arrows beside the file counter under the viewer jump to the first visible clip of the previous or next recording. **Option-Up** and **Option-Down** do the same in Clips, even with Source Tape off. Click the file counter to frame all consecutive clips from that recording without moving the playhead. The separate clip counter shows the position in the entire filtered list. If newly saved clips put the same recording in two places, each section has its own stop.
 
+On a long tape, the viewer groups thumbnails by recording. The width of each group follows the duration of its saved clips. When there are too many clips for audio waveforms, click a numbered section below the images to frame that recording. The current clip, playhead and marks stay in place. If even the recording boundaries would crowd the strip, the viewer samples frames across the tape at regular intervals. Zoom in to see the clips and their waveforms again.
+
 Wider clips show a sequence of frames even in compact windows. The viewer loads frames across the current clip first, then fills in the tape above it. Panning reuses frames from the overlapping interval. Short clips show a single frame when space allows. Zoom in for detail on dense tapes. The picks preview keeps a single filmstrip with source labels.
 
 Space starts and pauses playback. J and L shuttle across cuts in either direction. Left and Right step across cuts one frame at a time. Playback stops at either end or at an unreadable file. Press Space at the end to replay from the beginning. Marks and range previews stay within a single clip. Switching clips clears the marks.

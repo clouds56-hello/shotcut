@@ -1,4 +1,9 @@
-use super::*;
+use super::{
+  density::{Detail, Lane, Overview},
+  *,
+};
+
+mod recording_bands;
 use crate::review::filmstrip::FrameGrid;
 use crate::{session::TimelineThumbnails, thumbnails::TAPE_THUMBNAILS};
 use gpui::{MouseDownEvent, MouseMoveEvent, MouseUpEvent, ObjectFit, RenderImage, img};
@@ -56,6 +61,7 @@ impl Review {
       .map_or(row, |(target, _)| target);
     let preview = self.preview.is_some();
     let compact = height < px(650.) && !preview;
+    let audio_enabled = !self.waveforms.hidden && self.source_dir.is_some();
     let narrow = !preview && width <= px(620.);
     let small = height < px(715.);
     let lanes = lanes::Lanes::new(preview, small, !self.studio.hide_curves);
@@ -68,13 +74,11 @@ impl Review {
     } else {
       TimelineThumbnails::Filmstrip
     };
-    let track_height = if preview {
-      heights.video
-    } else if compact {
-      21.
-    } else {
-      37.
-    };
+    let source =
+      (!preview).then(|| Overview::new(tape, viewport, track_width, compact, audio_enabled));
+    let track_height = source.as_ref().map_or(heights.video, |t| t.height);
+    let lane = source.as_ref().map_or(Lane::None, |t| t.lane);
+    let bands = source.as_ref().map(|t| t.bands(tape)).unwrap_or_default();
     let film_height = track_height - if handles { order::HANDLE_HEIGHT } else { 0. };
     let fraction = |time: u64| viewport.fraction(time) as f32;
     let hover_ms = self.tape.hover_ms.filter(|ms| viewport.contains(*ms));
@@ -82,7 +86,10 @@ impl Review {
     let hover_sample = hover_ms
       .filter(|_| !timing.is_empty())
       .map(|t| timing.sample(t as f64));
-    let visible = tape.visible_entries(viewport.start(), viewport.end());
+    let visible = source.as_ref().map_or_else(
+      || tape.visible_entries(viewport.start(), viewport.end()),
+      |t| t.rows.clone(),
+    );
     let count = visible.len();
     let music_height = if preview {
       heights.music
@@ -93,7 +100,11 @@ impl Review {
     } else {
       19.
     };
-    let wave_height = if self.waveforms.hidden || self.source_dir.is_none() {
+    let wave_height = if lane == Lane::Recordings {
+      if compact { 17. } else { 20. }
+    } else if lane == Lane::Ruler {
+      lanes::RULER
+    } else if !audio_enabled {
       0.
     } else if preview {
       heights.source_audio
@@ -109,6 +120,16 @@ impl Review {
         .left_0()
         .right_0()
         .h(px(wave_height));
+      if lane == Lane::Recordings {
+        return row.children(
+          bands
+            .iter()
+            .filter_map(|band| self.recording_button(band, active, cx)),
+        );
+      }
+      if lane == Lane::Ruler {
+        return row.child(ruler::ruler(viewport, track_width, position, hover_ms));
+      }
       if count > waveforms::MAX_VISIBLE {
         return row
           .flex()
@@ -165,7 +186,10 @@ impl Review {
         .border_color(rgb(0xff6859))
     });
     let overlaps = self.transition_overlays(track_width, film_height, lanes.ruler, cx);
-    let cells = visible.filter_map(|i| {
+    let dense = source.as_ref().filter(|t| t.detail != Detail::Clips);
+    let filmstrip =
+      dense.map(|overview| self.recording_filmstrip(overview, &bands, active, window, cx));
+    let cells = (if dense.is_some() { 0..0 } else { visible }).filter_map(|i| {
       let entry = &tape.entries()[i];
       let selected = active == i;
       let highlighted = hover.is_some_and(|(row, _)| row == i);
@@ -366,6 +390,7 @@ impl Review {
           .left_0()
           .right_0()
           .h(px(track_height))
+          .children(filmstrip)
           .children(cells)
           .children(overlaps.bands)
           .children(selection),

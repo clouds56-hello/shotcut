@@ -90,12 +90,20 @@ impl TapeMap {
 
   pub(super) fn recording_section(&self, row: usize) -> Option<RecordingSection> {
     self.entries.get(row)?;
+    self.recording(self.recording_starts.partition_point(|&first| first <= row))
+  }
+
+  pub(super) fn recording_count(&self) -> usize {
+    self.recording_starts.len()
+  }
+
+  pub(super) fn recording(&self, number: usize) -> Option<RecordingSection> {
     let starts = &self.recording_starts;
-    let number = starts.partition_point(|&first| first <= row);
+    let first = *starts.get(number.checked_sub(1)?)?;
     Some(RecordingSection {
       number,
       count: starts.len(),
-      first: starts[number.checked_sub(1)?],
+      first,
       previous: number.checked_sub(2).map(|i| starts[i]),
       next: starts.get(number).copied(),
     })
@@ -381,6 +389,73 @@ mod tests {
   use super::*;
 
   #[test]
+  fn dense_overviews_sample_disjoint_sources_on_the_filtered_clock() {
+    use super::super::{
+      Viewport,
+      density::{Detail, Lane, Overview},
+    };
+    let mut clips: Vec<_> = (0..205u64)
+      .map(|i| {
+        let mut c = clip(i * 750, i * 750 + 250);
+        c.source_file = format!("take-{}.mp4", i / 15);
+        c
+      })
+      .collect();
+    let rows: Vec<_> = (0..clips.len()).rev().collect();
+    let map = TapeMap::new(&clips, &rows);
+    let mut view = Viewport::fit(map.duration_ms());
+    let full = Overview::new(&map, view, 440., true, true);
+    assert_eq!(full.detail, Detail::Recordings);
+    assert_eq!(full.lane, Lane::Recordings);
+    let bands = full.bands(&map);
+    assert_eq!(bands.len(), 14);
+    assert!(
+      bands
+        .windows(2)
+        .all(|p| p[0].left + p[0].width == p[1].left)
+    );
+    assert_eq!(
+      bands.last().unwrap().left + bands.last().unwrap().width,
+      440.
+    );
+    for band in bands {
+      assert!(!band.tiles.is_empty());
+      for tile in band.tiles {
+        let (row, source_ms) = map.at(tile.source_ms).unwrap();
+        assert!(band.rows.contains(&row));
+        assert_eq!(source_ms, clips[rows[row]].start_ms + tile.source_ms % 250);
+      }
+    }
+    view.window_from(4010, 12000);
+    let pan = Overview::new(&map, view, 440., true, true);
+    assert_eq!(pan.detail, Detail::Recordings);
+    assert_eq!(pan.lane, Lane::Waveforms);
+    assert_eq!(pan.bands(&map)[0].left, 0.);
+    assert_eq!(
+      Overview::new(&map, view, 900., false, true).detail,
+      Detail::Clips
+    );
+    view.window_from(8250, 1500);
+    let zoom = Overview::new(&map, view, 440., true, false);
+    assert_eq!(zoom.detail, Detail::Clips);
+    assert_eq!(zoom.lane, Lane::None);
+    assert!(zoom.bands(&map).is_empty());
+
+    for (i, clip) in clips.iter_mut().enumerate() {
+      clip.source_file = format!("take-{i}.mp4");
+    }
+    let map = TapeMap::new(&clips, &rows);
+    let full = Overview::new(&map, Viewport::fit(map.duration_ms()), 1200., false, true);
+    assert_eq!(full.detail, Detail::Samples);
+    assert_eq!(full.lane, Lane::Ruler);
+    let bands = full.bands(&map);
+    assert_eq!(bands.len(), 1);
+    let tiles = &bands[0].tiles;
+    assert!((3..=crate::thumbnails::CLIP_THUMBNAILS).contains(&tiles.len()));
+    assert!(tiles.windows(2).all(|t| t[0].source_ms < t[1].source_ms));
+  }
+
+  #[test]
   fn recording_sections_follow_resolved_names_and_filtered_order() {
     let mut clips = [clip(0, 100), clip(100, 200), clip(200, 300), clip(300, 400)];
     clips[1].source_file = "before.mov".into();
@@ -412,6 +487,11 @@ mod tests {
       300..400
     );
     assert!(all.recording_section(4).is_none());
+    assert_eq!(all.recording_count(), 3);
+    assert_eq!(all.recording(2), all.recording_section(2));
+    assert!(all.recording(0).is_none());
+    assert!(all.recording(4).is_none());
+    assert!(all.recording(usize::MAX).is_none());
     let filtered = TapeMap::new(&clips, &[0, 1, 3]);
     assert_eq!(filtered.recording_section(2).unwrap().count, 1);
     assert!(TapeMap::new(&clips, &[]).recording_section(0).is_none());
