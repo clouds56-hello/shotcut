@@ -3,8 +3,26 @@ use gpui::RenderImage;
 use std::sync::Arc;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Item {
+  Clip(usize),
+  File(usize),
+}
+
+impl Item {
+  fn source(self, view: &Review) -> Option<(std::path::PathBuf, Option<Clip>)> {
+    match self {
+      Self::Clip(i) => Some((
+        view.source_dir.clone()?,
+        Some(view.library.clips.get(i)?.clone()),
+      )),
+      Self::File(i) => Some((view.files.path(i)?.to_owned(), None)),
+    }
+  }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Target {
-  index: usize,
+  item: Item,
   source_ms: u64,
   point: Option<usize>,
 }
@@ -31,7 +49,7 @@ impl PoolPosition {
 }
 
 pub(super) struct Preview {
-  pub(super) index: usize,
+  pub(super) item: Item,
   pub(super) source_ms: u64,
   pub(super) image: Arc<RenderImage>,
   point: Option<usize>,
@@ -48,10 +66,11 @@ pub(super) struct Skimmer {
   failed: bool,
   pool_offset: Pixels,
   large: bool,
+  agent: bool,
 }
 
 // The right edge is still inside this clip, even if the next clip starts there.
-fn source_time(start: u64, end: u64, fraction: f32) -> u64 {
+pub(super) fn source_time(start: u64, end: u64, fraction: f32) -> u64 {
   let duration = end - start;
   let offset = (duration as f64 * f64::from(fraction.clamp(0., 1.))).round() as u64;
   start + offset.min(duration - 1)
@@ -81,24 +100,65 @@ impl Skimmer {
   }
 
   fn accepts(&self, request: Request) -> bool {
-    self.generation == request.generation && self.hovering(request.target.index)
+    self.generation == request.generation
+      && self
+        .target
+        .is_some_and(|target| target.item == request.target.item)
   }
 
   pub(super) fn hovering(&self, index: usize) -> bool {
-    self.target.is_some_and(|target| target.index == index)
+    self
+      .target
+      .is_some_and(|target| target.item == Item::Clip(index))
+  }
+
+  pub(super) fn file_target(&self) -> Option<(usize, u64)> {
+    let target = self.target?;
+    match target.item {
+      Item::File(index) => Some((index, target.source_ms)),
+      _ => None,
+    }
+  }
+
+  pub(super) fn file_preview(&self, index: usize) -> Option<&Preview> {
+    self
+      .preview
+      .as_ref()
+      .filter(|frame| frame.item == Item::File(index))
+  }
+
+  pub(super) fn busy(&self) -> bool {
+    self.busy
+  }
+  pub(super) fn pinned(&self) -> bool {
+    self.agent
+  }
+  pub(super) fn pending(&self) -> bool {
+    self.agent && self.busy
+  }
+  pub(super) fn failed(&self) -> bool {
+    self.failed || (!self.busy && self.preview.is_none())
   }
 
   pub(super) fn marker(&self, index: usize) -> Option<usize> {
-    self.target.filter(|target| target.index == index)?.point
+    self
+      .target
+      .filter(|target| target.item == Item::Clip(index))?
+      .point
   }
 
   pub(super) fn preview(&self, index: usize) -> Option<&Preview> {
-    self.preview.as_ref().filter(|frame| frame.index == index)
+    self
+      .preview
+      .as_ref()
+      .filter(|frame| frame.item == Item::Clip(index))
   }
 
   pub(super) fn label(&self, index: usize) -> Option<String> {
-    let target = self.target.filter(|target| target.index == index)?;
-    Some(if self.failed || (!self.busy && self.preview.is_none()) {
+    let target = self
+      .target
+      .filter(|target| target.item == Item::Clip(index))?;
+    Some(if self.failed() {
       "Unavailable".into()
     } else {
       format_time(target.source_ms)
@@ -106,7 +166,9 @@ impl Skimmer {
   }
 
   pub(super) fn fraction(&self, index: usize, clip: &Clip) -> Option<f32> {
-    let target = self.target.filter(|target| target.index == index)?;
+    let target = self
+      .target
+      .filter(|target| target.item == Item::Clip(index))?;
     Some((target.source_ms - clip.start_ms) as f32 / (clip.end_ms - clip.start_ms) as f32)
   }
 
@@ -121,6 +183,7 @@ impl Skimmer {
       return false;
     }
     self.generation += 1;
+    self.agent = false;
     self.replace(None, cx);
     self.asset = None;
     self.failed = false;
@@ -129,8 +192,14 @@ impl Skimmer {
 }
 
 impl Preview {
-  pub(super) fn caption(&self, clip: &Clip, visible: &[usize]) -> Div {
-    let row = visible.binary_search(&self.index).unwrap_or_default() + 1;
+  pub(super) fn caption(&self, review: &Review, cx: &Context<Review>) -> Div {
+    let index = match self.item {
+      Item::File(i) => return review.file_skim_caption(i, self.source_ms, cx),
+      Item::Clip(i) => i,
+    };
+    let clip = review.clip_at(index);
+    let visible = &review.visible;
+    let row = visible.binary_search(&index).unwrap_or_default() + 1;
     let note = self
       .point
       .and_then(|point| clip.time_points.get(point))
@@ -180,11 +249,19 @@ impl Review {
     cx.notify();
   }
 
+  fn skim_offset(&self) -> Pixels {
+    if self.files.active() {
+      self.files.scroll_offset()
+    } else {
+      self.scroll.0.borrow().base_handle.offset().y
+    }
+  }
   pub(super) fn check_skim(&mut self, pool_visible: bool, window: &Window, cx: &mut App) {
     if self.skim.target.is_some()
+      && !self.skim.pinned()
       && (!pool_visible
         || !window.is_window_hovered()
-        || self.skim.pool_offset != self.scroll.0.borrow().base_handle.offset().y)
+        || self.skim.pool_offset != self.skim_offset())
     {
       self.skim.clear(cx);
     }
@@ -230,6 +307,7 @@ impl Review {
 
   pub(super) fn skim_at(&mut self, index: usize, position: PoolPosition, cx: &mut Context<Self>) {
     if self.skim.disabled
+      || self.files.active()
       || self.loading
       || self.source_dir.is_none()
       || self.scrub.is_some()
@@ -245,19 +323,53 @@ impl Review {
       PoolPosition::Marker(point) => Some(point),
       PoolPosition::Time(_) => None,
     };
-    let target = Target {
-      index,
-      source_ms,
-      point,
-    };
-    if self.skim.target == Some(target) {
+    self.start_skim(
+      Target {
+        item: Item::Clip(index),
+        source_ms,
+        point,
+      },
+      false,
+      cx,
+    );
+  }
+
+  pub(super) fn skim_file(
+    &mut self,
+    index: usize,
+    source_ms: u64,
+    agent: bool,
+    cx: &mut Context<Self>,
+  ) -> Result<(), String> {
+    if self.skim.disabled || self.loading || !self.files.active() || self.scrub.is_some() {
+      return Err("Open Files and enable skimming first.".into());
+    }
+    if agent && !self.can_show_skim() {
+      return Err("Pause playback before previewing another source.".into());
+    }
+    self.files.path(index).ok_or("File unavailable.")?;
+    self.start_skim(
+      Target {
+        item: Item::File(index),
+        source_ms,
+        point: None,
+      },
+      agent,
+      cx,
+    );
+    Ok(())
+  }
+
+  fn start_skim(&mut self, target: Target, agent: bool, cx: &mut Context<Self>) {
+    if self.skim.target == Some(target) && self.skim.agent == agent {
       return;
     }
-    if !self.skim.hovering(index) {
+    if self.skim.agent != agent || self.skim.target.is_none_or(|t| t.item != target.item) {
       self.skim.clear(cx);
       self.skim.large = self.can_show_skim();
     }
-    self.skim.pool_offset = self.scroll.0.borrow().base_handle.offset().y;
+    self.skim.agent = agent;
+    self.skim.pool_offset = self.skim_offset();
     self.skim.target = Some(target);
     cx.notify();
     if self.skim.busy || self.skim.failed {
@@ -269,36 +381,42 @@ impl Review {
     // A single worker samples the latest pointer position after each decode.
     // A new row or a dismissed preview invalidates the entire in-flight result.
     cx.spawn(async move |view, cx| {
-      if cold {
+      if cold && !agent {
         cx.background_executor()
           .timer(Duration::from_millis(75))
           .await;
       }
       loop {
         let Ok(Some((request, work))) = view.update(cx, |view, cx| {
-          let (Some(request), Some(directory)) = (view.skim.request(), view.source_dir.as_ref())
-          else {
+          let Some(request) = view.skim.request() else {
             view.skim.busy = false;
             return None;
           };
           let prepared = view.skim.asset.take();
           let target = request.target;
-          let source = prepared
-            .is_none()
-            .then(|| (directory.clone(), view.library.clips[target.index].clone()));
+          let source = if prepared.is_some() {
+            None
+          } else {
+            target.item.source(view)
+          };
           let large = view.skim.large;
           let work = cx.background_spawn(async move {
             let media = prepared.or_else(|| {
-              let (directory, clip) = source?;
-              media::prepare_media(&directory, &clip).ok()
+              let (path, clip) = source?;
+              match clip {
+                Some(clip) => media::prepare_media(&path, &clip).ok(),
+                None => media::prepare_file(&path).ok(),
+              }
             })?;
+            let actual = target.source_ms.clamp(media.start_ms, media.end_ms - 1);
             let frame = if large {
-              media.skim_frame(target.source_ms)
+              media.skim_frame(actual)
             } else {
-              media.thumbnail(target.source_ms)
+              media.thumbnail(actual)
             };
             Some((
               media,
+              actual,
               frame.map(|frame| Arc::new(RenderImage::new([frame]))),
             ))
           });
@@ -310,20 +428,22 @@ impl Review {
         let Ok(true) = view.update(cx, |view, cx| {
           let skim = &mut view.skim;
           if skim.accepts(request) {
-            let frame = result.and_then(|(asset, frame)| {
+            let frame = result.and_then(|(asset, actual, frame)| {
+              if let Item::File(index) = request.target.item
+                && let Some(path) = view.files.path(index)
+              {
+                view.thumbnails.remember_file(path, &asset);
+              }
               skim.asset = Some(asset);
-              frame
-            });
-            skim.failed = skim.asset.is_none();
-            skim.replace(
               frame.map(|image| Preview {
-                index: request.target.index,
-                source_ms: request.target.source_ms,
+                item: request.target.item,
+                source_ms: actual,
                 point: request.target.point,
                 image,
-              }),
-              cx,
-            );
+              })
+            });
+            skim.failed = skim.asset.is_none();
+            skim.replace(frame, cx);
             cx.notify();
           }
           skim.busy = !skim.failed && skim.request().is_some_and(|next| next != request);
@@ -355,7 +475,7 @@ mod tests {
   fn moving_within_a_row_can_show_intermediate_frames_but_leaving_discards_them() {
     let mut skim = Skimmer {
       target: Some(Target {
-        index: 2,
+        item: Item::Clip(2),
         source_ms: 4100,
         point: None,
       }),
@@ -363,16 +483,21 @@ mod tests {
     };
     let first = skim.request().unwrap();
     skim.target = Some(Target {
-      index: 2,
+      item: Item::Clip(2),
       source_ms: 4600,
       point: None,
     });
     assert!(skim.accepts(first));
     assert_ne!(skim.request(), Some(first));
+    skim.target = Some(Target {
+      item: Item::File(2),
+      ..first.target
+    });
+    assert!(!skim.accepts(first));
     skim.target = None;
     assert!(!skim.accepts(first));
     skim.target = Some(Target {
-      index: 5,
+      item: Item::Clip(5),
       source_ms: 4600,
       point: None,
     });

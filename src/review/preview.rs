@@ -54,7 +54,7 @@ impl Review {
     version: Option<u64>,
     cx: &mut Context<Self>,
   ) {
-    let saved = if let Some(mut saved) = self.take_file_return() {
+    let saved = if let Some(mut saved) = self.take_file_return(cx) {
       self.visible = shots;
       saved.version = version;
       saved

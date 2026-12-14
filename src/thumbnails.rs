@@ -3,7 +3,13 @@ use crate::{
   media::{self, PreparedMedia},
 };
 use gpui::{App, AppContext, RenderImage, Window};
-use std::{cell::RefCell, collections::VecDeque, path::Path, rc::Rc, sync::Arc};
+use std::{
+  cell::RefCell,
+  collections::{HashMap, VecDeque},
+  path::{Path, PathBuf},
+  rc::Rc,
+  sync::Arc,
+};
 
 pub(crate) const TAPE_THUMBNAILS: usize = 56;
 pub(crate) const CLIP_THUMBNAILS: usize = 32;
@@ -25,8 +31,28 @@ fn decode_order(count: usize) -> Vec<usize> {
 #[derive(Default)]
 pub struct Thumbnails(Rc<RefCell<Cache>>);
 
+// Read track metadata once as visible thumbnails are generated. The
+// directory scan never needs to open a decoder.
+#[derive(Clone, Copy)]
+pub(crate) struct FileInfo {
+  pub start_ms: u64,
+  pub end_ms: u64,
+  pub dimensions: [u32; 2],
+}
+
+impl From<&PreparedMedia> for FileInfo {
+  fn from(media: &PreparedMedia) -> Self {
+    Self {
+      start_ms: media.start_ms,
+      end_ms: media.end_ms,
+      dimensions: media.dimensions,
+    }
+  }
+}
+
 #[derive(Default)]
 struct Cache {
+  files: HashMap<PathBuf, FileInfo>,
   generation: u64,
   frames: VecDeque<Thumbnail>,
   pool: Option<FrameKey>,
@@ -111,6 +137,7 @@ impl Thumbnails {
     let mut cache = self.0.borrow_mut();
     cache.generation += 1;
     cache.strip_asset = None;
+    cache.files.clear();
     for frame in cache.frames.drain(..) {
       if let Some(image) = frame.image {
         cx.drop_image(image, None);
@@ -150,6 +177,18 @@ impl Thumbnails {
       }
     }
     images
+  }
+
+  pub fn file_info(&self, path: &Path) -> Option<FileInfo> {
+    self.0.borrow().files.get(path).copied()
+  }
+
+  pub fn remember_file(&self, path: &Path, media: &PreparedMedia) {
+    self
+      .0
+      .borrow_mut()
+      .files
+      .insert(path.to_owned(), media.into());
   }
 
   pub fn file_poster(&self, path: &Path, window: &Window, cx: &App) -> Option<Arc<RenderImage>> {
@@ -259,6 +298,9 @@ impl Thumbnails {
           }
           if cache.generation == generation {
             let image = result.and_then(|(media, image)| {
+              if let AssetKey::File(path) = &key.asset {
+                cache.files.insert(path.clone(), FileInfo::from(&media));
+              }
               if matches!(target, Target::Strip) {
                 cache.strip_asset = Some((key.asset.clone(), media));
               }

@@ -844,6 +844,7 @@ impl Review {
   }
 
   fn toggle_playback(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    self.clear_skim(cx);
     if self.comparison.playing() {
       self.stop_trial(cx);
       return;
@@ -900,6 +901,7 @@ impl Review {
     let Some(source_ms) = span.scrub_time(bounds, x) else {
       return;
     };
+    self.clear_skim(cx);
     self.tape.cancel();
     self.focus.focus(window, cx);
     self.scrub = Some(Scrub {

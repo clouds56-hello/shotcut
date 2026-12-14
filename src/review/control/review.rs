@@ -56,6 +56,7 @@ pub(super) struct View {
   inspector: Option<bool>,
   library_scope: Option<studio::Scope>,
   library_mode: Option<studio::PoolMode>,
+  file_mode: Option<files::Mode>,
   index_filter: Option<studio::IndexFilter>,
   library_query: Option<String>,
   inspector_section: Option<studio::Section>,
@@ -167,8 +168,14 @@ impl Review {
     window: &mut Window,
     cx: &mut Context<Self>,
   ) -> Result<(), String> {
-    if view.source_tape.is_some() || view.filmstrips.is_some() || view.skim.is_some() {
+    if view.source_tape.is_some()
+      || view.filmstrips.is_some()
+      || (view.skim.is_some() && !self.files.active())
+    {
       self.require_review()?;
+    }
+    if view.file_mode.is_some() && !self.files.active() {
+      return Err("Open Files to change the source file layout.".into());
     }
     if self.preview.is_none()
       && (view.library_scope.is_some()
@@ -248,6 +255,9 @@ impl Review {
     }
     if let Some(index) = view.key_index {
       self.browse_key(index);
+    }
+    if let Some(mode) = view.file_mode {
+      self.set_file_mode(mode, cx);
     }
     if let Some(mode) = view.library_mode {
       self.studio.pool_mode = mode;

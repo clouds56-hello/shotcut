@@ -1,8 +1,8 @@
 use super::super::transport::Transport;
 use super::*;
-use gpui::{Focusable, KeyDownEvent, ObjectFit, img};
+use gpui::{Focusable, KeyDownEvent};
 
-fn size_label(file: &SourceFile) -> String {
+pub(super) fn size_label(file: &SourceFile) -> String {
   match file.bytes {
     Some(n) if n >= 1_000_000_000 => format!("{:.2} GB", n as f64 / 1e9),
     Some(n) => format!("{:.1} MB", n as f64 / 1e6),
@@ -20,7 +20,7 @@ pub(in crate::review) fn count_label(n: usize) -> String {
 }
 
 impl Review {
-  fn finish_navigation(
+  pub(super) fn finish_navigation(
     &mut self,
     result: Result<(), String>,
     window: &mut Window,
@@ -186,6 +186,8 @@ impl Review {
       match key.key.as_str() {
         "escape" if self.panels.cinema => self.toggle_cinema(window, cx),
         "escape" => self.show_clips(window, cx),
+        "s" if !event.is_held => self.toggle_skim(window, cx),
+        "v" if !event.is_held => self.set_file_mode(self.files.mode.other(), cx),
         "up" => self.move_file(-1, cx),
         "down" => self.move_file(1, cx),
         "left" => self.transport(Transport::StepBack, window, cx),
@@ -211,6 +213,16 @@ impl Review {
   }
 
   pub(in crate::review) fn file_header(&self, inspector: bool, cx: &Context<Self>) -> Div {
+    if let Some(preview) = self.viewer_skim()
+      && let skim::Item::File(i) = preview.item
+      && let Some(file) = self.files.sources.items.get(i)
+    {
+      return section_header("Skim")
+        .bg(rgb(SELECTED))
+        .text_color(rgb(ACCENT))
+        .child(source_label(&file.name).flex_1())
+        .child(timecode(format_time(preview.source_ms)));
+    }
     section_header("Source")
       .when_some(self.files.selected(), |bar, file| {
         bar
@@ -237,109 +249,7 @@ impl Review {
   }
 
   pub(in crate::review) fn file_pool(&self, width: u16, cx: &Context<Self>) -> Div {
-    let entity = cx.entity();
-    let rows = uniform_list(
-      "source-files",
-      self.files.visible_count(),
-      move |range, window, cx| {
-        let state = entity.read(cx);
-        range
-          .filter_map(|row| {
-            let &i = state.files.visible.get(row)?;
-            let file = state.files.sources.items.get(i)?;
-            let selected = state.files.selected == Some(i);
-            let picture = file
-              .path
-              .as_deref()
-              .and_then(|p| state.thumbnails.file_poster(p, window, cx));
-            let weak = entity.downgrade();
-            let generation = state.load_generation;
-            Some(
-              div()
-                .id(("source-file", i))
-                .h(px(64.))
-                .w_full()
-                .flex()
-                .items_center()
-                .gap_2()
-                .px_2()
-                .border_b_1()
-                .border_color(rgb(BASE))
-                .cursor_pointer()
-                .bg(rgb(if selected { SELECTED } else { PANEL }))
-                .hover(|d| d.bg(rgb(if selected { 0x2b5151 } else { RAISED })))
-                .tooltip(hint(file.name.clone()))
-                .child(
-                  div()
-                    .flex_none()
-                    .relative()
-                    .w(px(84.))
-                    .h(px(48.))
-                    .bg(rgb(BASE))
-                    .overflow_hidden()
-                    .when_some(picture, |d, p| {
-                      d.child(img(p).size_full().object_fit(ObjectFit::Cover))
-                    })
-                    .when(state.files.selections.contains_key(&file.name), |d| {
-                      d.child(
-                        div()
-                          .absolute()
-                          .bottom_0()
-                          .left_0()
-                          .right_0()
-                          .h(px(3.))
-                          .bg(rgb(ACCENT)),
-                      )
-                    }),
-                )
-                .child(
-                  div()
-                    .flex_1()
-                    .min_w(px(0.))
-                    .flex()
-                    .flex_col()
-                    .gap_1()
-                    .child(source_label(&file.name).text_color(rgb(if selected {
-                      ACCENT
-                    } else {
-                      TEXT
-                    })))
-                    .child(
-                      div()
-                        .text_size(px(11.))
-                        .text_color(rgb(if file.path.is_none() {
-                          TRANSITION
-                        } else {
-                          MUTED
-                        }))
-                        .truncate()
-                        .child(format!(
-                          "{}   ·   {}",
-                          size_label(file),
-                          count_label(file.clips.len())
-                        )),
-                    ),
-                )
-                .on_click(move |_, w, cx| {
-                  let _ = weak.update(cx, |v, cx| {
-                    if v.load_generation != generation
-                      || !v.files.active()
-                      || v.files.visible.get(row) != Some(&i)
-                    {
-                      return;
-                    }
-                    let result = v.open_files(Some((i, None)), cx);
-                    v.finish_navigation(result, w, cx);
-                  });
-                }),
-            )
-          })
-          .collect()
-      },
-    )
-    .track_scroll(&self.files.scroll)
-    .flex_1()
-    .min_h(px(0.));
+    let rows = self.file_rows(width, cx);
     let scope = |id: &'static str, label: String, empty: bool| {
       tab_button(id, label, self.files.unclipped == empty)
         .flex_1()
@@ -358,13 +268,7 @@ impl Review {
       .flex()
       .flex_col()
       .overflow_hidden()
-      .child(
-        section_header("Source Files").child(
-          div()
-            .text_color(rgb(MUTED))
-            .child(self.files.visible_count().to_string()),
-        ),
-      )
+      .child(self.file_pool_header(cx))
       .child(
         div()
           .flex()

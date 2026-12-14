@@ -2,6 +2,7 @@
 //! native viewer as clips and never enter the clip or sequence ID space.
 mod agent;
 mod navigation;
+mod pool;
 mod strip;
 mod view;
 pub(super) use view::count_label;
@@ -15,8 +16,19 @@ struct Selection {
   range: Range<u64>,
 }
 
+#[derive(Default, Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum Mode {
+  #[default]
+  List,
+  Grid,
+}
+
 #[derive(Default)]
 pub(super) struct Browser {
+  pub(super) mode: Mode,
+  layout: Cell<Option<pool::Layout>>,
+  rows_generation: u64,
   sources: SourceFiles,
   visible: Vec<usize>,
   selected: Option<usize>,
@@ -59,6 +71,14 @@ impl Browser {
   fn find(&self, name: &str) -> Option<usize> {
     self.sources.find(name)
   }
+  pub(super) fn path(&self, i: usize) -> Option<&std::path::Path> {
+    self.sources.items.get(i)?.path.as_deref()
+  }
+
+  pub(super) fn scroll_offset(&self) -> Pixels {
+    self.scroll.0.borrow().base_handle.offset().y
+  }
+
   pub(super) fn current_marks(&self) -> marks::Marks {
     self
       .selected()
@@ -75,11 +95,6 @@ impl Browser {
       self.selections.remove(&name);
     }
   }
-  fn reveal(&self) {
-    if let Some(row) = self.row() {
-      self.scroll.scroll_to_item(row, ScrollStrategy::Nearest);
-    }
-  }
 }
 
 impl Review {
@@ -94,6 +109,7 @@ impl Review {
     self.files.sources = sources;
     self.files.selected = None;
     self.files.scroll = UniformListScrollHandle::new();
+    self.files.layout.set(None);
     self.filter_files(cx);
   }
 
@@ -142,6 +158,10 @@ impl Review {
   }
 
   pub(super) fn filter_files(&mut self, cx: &mut Context<Self>) {
+    self.files.rows_generation += 1;
+    if self.files.active() {
+      self.clear_skim(cx)
+    }
     let query = self.file_search.read(cx).query().trim().to_lowercase();
     self.files.visible = self
       .files
@@ -224,8 +244,12 @@ impl Review {
     Ok(())
   }
 
-  pub(super) fn take_file_return(&mut self) -> Option<preview::ReturnPoint> {
+  pub(super) fn take_file_return(
+    &mut self,
+    cx: &mut Context<Self>,
+  ) -> Option<preview::ReturnPoint> {
     let saved = self.files.saved.take()?;
+    self.clear_skim(cx);
     if let Some(file) = self.files.selected() {
       self.files.bookmark = Some((file.name.clone(), self.file_time()));
     }
@@ -243,12 +267,13 @@ impl Review {
   }
 
   pub(super) fn close_files(&mut self, cx: &mut Context<Self>) {
-    if let Some(saved) = self.take_file_return() {
+    if let Some(saved) = self.take_file_return(cx) {
       self.restore_review(saved, cx);
     }
   }
 
   fn load_file(&mut self, target: Option<(usize, Option<u64>)>, cx: &mut Context<Self>) {
+    self.clear_skim(cx);
     self.reset_monitor(cx);
     self.media_generation += 1;
     let generation = self.media_generation;
@@ -286,6 +311,9 @@ impl Review {
           .and_then(|asset| {
             let aspect_ratio = asset.aspect_ratio;
             view.files.dimensions = Some(asset.dimensions);
+            if let Some(path) = view.files.selected().and_then(|f| f.path.as_deref()) {
+              view.thumbnails.remember_file(path, &asset);
+            }
             let at = target
               .and_then(|(_, t)| t)
               .unwrap_or(asset.start_ms)
@@ -316,6 +344,7 @@ impl Review {
     if !self.snapshot.ready || !(self.snapshot.start_ms..=self.snapshot.end_ms).contains(&ms) {
       return Err("Choose a position inside the loaded source file.".into());
     }
+    self.clear_skim(cx);
     let player = self.player.as_mut().map_err(|e| e.clone())?;
     self.status = None;
     self.files.detached_at = None;

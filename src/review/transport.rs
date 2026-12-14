@@ -330,6 +330,7 @@ impl Review {
     window: &mut Window,
     cx: &mut Context<Self>,
   ) {
+    self.clear_skim(cx);
     self.focus_player(window, cx);
     match command {
       Transport::PreviousClip if self.files.active() => return self.move_file(-1, cx),
@@ -415,7 +416,9 @@ impl Review {
       .w_full()
       .bg(rgb(0x050607))
       .map(|stage| {
-        if let Some(surface) = self.monitor_surface(cx) {
+        if let Some(frame) = skim {
+          stage.child(frame.overlay())
+        } else if let Some(surface) = self.monitor_surface(cx) {
           stage.child(surface)
         } else if let Ok(player) = &self.player
           && ready
@@ -444,8 +447,7 @@ impl Review {
             });
           stage.child(player_message(message.to_owned()))
         }
-      })
-      .when_some(skim, |stage, frame| stage.child(frame.overlay()));
+      });
     if self.comparison.playing() {
       return self.trial_view(video, cx);
     }
@@ -538,7 +540,7 @@ impl Review {
       })
       .child(video)
       .child(if let Some(frame) = skim {
-        frame.caption(self.clip_at(frame.index), &self.visible)
+        frame.caption(self, cx)
       } else {
         div()
           .flex_none()

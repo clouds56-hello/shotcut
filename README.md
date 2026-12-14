@@ -26,7 +26,8 @@ Open **History** beside the sequence tabs to preview an earlier cut, return to t
 **Files** lists the recordings in the media folder, including movies without any clip metadata. **Clips** lists the saved source ranges with their ratings, flags and notes. Both views share the same player with the sequence tabs. When the clip folder is empty, opening a media folder starts in Files.
 
 - In **Files**, use **No clips** to find recordings with no saved ranges. Press **⌘F** to search filenames and **⌘R** to rescan the media folder. A clip's absence from an edit does not affect this filter.
-- Select a file to play its full video track. Teal bars under the filmstrip show the saved clip ranges. Click or drag to seek anywhere in the recording. The **File Inspector** follows the playhead. Click the arrow beside a clip to seek to its start in the full file. Click the clip itself to open it in **Clips**, keeping the current frame if it falls inside its range.
+- Switch between the list and thumbnail grid with **V**. Move across a thumbnail to skim the entire recording. When paused, the viewer shows the sampled image and source time. Moving away restores the loaded frame. During playback, only the thumbnail changes. Press **S** to toggle skimming in both Files and Clips.
+- With skimming enabled, click a loaded thumbnail to open that moment. Click the filename to start at the beginning. Teal bars under the filmstrip show the saved clip ranges. Click or drag to seek anywhere in the recording. The **File Inspector** follows the playhead. Click the arrow beside a clip to seek to its start in the full file. Click the clip itself to open it in **Clips**, keeping the current frame if it falls inside its range.
 - Press **I** and **O** in Files or Clips to select a range. **Shift-I** and **Shift-O** jump to the first and last included frames. Press **/** to play the range, **⌘L** to loop, **⌘C** to copy its reference and **⌥X** to clear it. Files remembers a separate temporary range for each recording in the window. A teal line under its thumbnail identifies a marked file. The saved clips and their ratings stay unchanged.
 - In Files, **Z** frames a marked range with a little footage on each side. With no marks it frames the saved clip under the playhead or shows one second. Use **+** and **−** to change the scale, **⌥Z** for one second and **Shift-Z** to fit the entire file. The lower strip always spans the whole recording. Drag there to travel farther without leaving the close view.
 - In **Clips** or a sequence, use the page with the play symbol to see the same frame in the original recording. Reopening **Files** resumes the previous recording. Return to **Clips** to resume the clip selection or click a sequence tab to resume that edit.
@@ -182,8 +183,8 @@ Waveforms are read locally on demand, starting with the current clip. A bounded 
 | Enter | In Compare, apply the adjusted cut to the draft without saving a version |
 | R | Reset both comparison frames to the cut |
 | Shift-Left / Shift-Right | Preview the previous or next cut in the picks preview |
-| S | Toggle skimming in the Media Pool |
-| V | Switch the Media Pool between list and filmstrip views |
+| S | Toggle thumbnail skimming in Files and Clips |
+| V | Switch between list and grid in Files, or list and filmstrip in Clips |
 | 1 / 2 / 3 | Flag the selected clip as Pick, Maybe, or Reject |
 | 0 | Clear the selected clip's flag |
 | Shift + 0 / 1 / 2 / 3 | Apply the same action and advance one result |

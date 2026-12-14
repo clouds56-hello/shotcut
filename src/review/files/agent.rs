@@ -14,6 +14,10 @@ enum Request {
     source_file: Option<String>,
     source_ms: Option<u64>,
   },
+  Skim {
+    source_file: Option<String>,
+    source_ms: Option<u64>,
+  },
   Match {},
   Refresh {},
   Filter {
@@ -37,7 +41,14 @@ impl Review {
     } else {
       None
     };
+    let skim = self.skim.file_target().and_then(|(index,at)| {
+      let file = self.files.sources.items.get(index)?;
+      let frame = self.skim.file_preview(index);
+      Some(json!({"source_file":file.name,"requested_ms":at,"source_ms":frame.map(|p|p.source_ms),
+        "pending":self.skim.busy(),"ready":frame.is_some(),"error":self.skim.failed(),"pinned":self.skim.pinned()}))
+    });
     json!({
+      "skim":skim,
       "marked_count":self.files.selections.len(),
       "active":self.files.active(),"count":self.files.count(),"visible_count":self.files.visible.len(),
       "unclipped_count":self.files.unclipped_count(),
@@ -86,6 +97,10 @@ impl Review {
               row
             };
             let file = &self.files.sources.items[i];
+            let info = file
+              .path
+              .as_deref()
+              .and_then(|p| self.thumbnails.file_info(p));
             let clips: Vec<_> = file
               .clips
               .iter()
@@ -95,6 +110,8 @@ impl Review {
               })
               .collect();
             json!({"source_file":file.name,"available":file.path.is_some(),"bytes":file.bytes,
+            "duration_ms":info.map(|m|m.end_ms-m.start_ms),"dimensions":info.map(|m|m.dimensions),
+            "start_ms":info.map(|m|m.start_ms),"end_ms":info.map(|m|m.end_ms),
             "range":self.files.selections.get(&file.name).map(|s|&s.range),
             "clip_count":clips.len(),"clips":clips})
           })
@@ -116,6 +133,27 @@ impl Review {
           None => None,
         };
         self.open_files(target, cx)?;
+      }
+      Request::Skim {
+        source_file,
+        source_ms,
+      } => {
+        if !self.files.active() {
+          return Err("Open Files before previewing a recording.".into());
+        }
+        match (source_file, source_ms) {
+          (Some(name), Some(at)) => {
+            let index = self.files.find(&name).ok_or("Unknown source file.")?;
+            self.skim_file(index, at, true, cx)?;
+          }
+          (None, None) => self.clear_skim(cx),
+          _ => {
+            return Err(
+              "Supply both source_file and source_ms, or neither to close the preview.".into(),
+            );
+          }
+        }
+        return Ok(self.file_state(cx));
       }
       Request::Refresh {} => {
         if !self.files.active() {

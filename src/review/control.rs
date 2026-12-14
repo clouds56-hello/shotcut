@@ -230,6 +230,7 @@ impl Review {
           let still = view
             .read_with(cx, |v, _| {
               if v.transport_rate() != 0.
+                || v.viewer_skim().is_some()
                 || v.snapshot.seeking
                 || !v.snapshot.ready
                 || v.monitor_position().is_some()
@@ -363,6 +364,7 @@ impl Review {
       || self.notes.saving()
       || self.music.loading()
       || self.tabs.values().any(|tab| tab.music.loading())
+      || self.skim.pending()
       || self.comparison.decoding()
       || self.snapshot.seeking
       || matches!(self.media, MediaState::Loading)
@@ -412,6 +414,11 @@ impl Review {
       "decision":self.flag_filter, "flag_counts":self.preview.is_none().then_some(self.flag_counts),
     });
     let sequence = self.preview.is_some();
+    view["file_mode"] = json!(self.files.mode);
+    view["file_columns"] = json!(
+      (self.files.active() && layout.media_pool > 0)
+        .then(|| self.files.mode.columns(layout.media_pool))
+    );
     view["file_count"] = json!(self.files.count());
     view["file_query"] = json!(self.file_search.read(cx).query());
     view["files_unclipped"] = json!(self.files.unclipped);
@@ -608,8 +615,10 @@ impl Review {
           "marks_actions":["in","out","go_in","go_out","clear","set","marker","next","previous","play","loop"],
           "transport_actions":playback::TRANSPORT, "cut_actions":playback::CUTS,
         });
-        capabilities["files_actions"] =
-          json!(["list", "open", "match", "filter", "clips", "refresh"]);
+        capabilities["file_modes"] = json!(["list", "grid"]);
+        capabilities["files_actions"] = json!([
+          "list", "open", "match", "filter", "clips", "refresh", "skim"
+        ]);
         capabilities["flag_filters"] = json!(flags::Filter::ALL);
         capabilities["viewer_zoom"] = json!([1., viewer::MAX_ZOOM]);
         capabilities["viewer_center"] = json!([0., 1.]);

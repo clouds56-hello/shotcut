@@ -275,6 +275,82 @@ fn source_files_and_clips_have_independent_selections_and_playback_ranges() {
 
 #[test]
 #[ignore = "runs an offscreen native viewer with local media"]
+fn file_previews_preserve_the_loaded_recording_playhead_and_marks() {
+  let folder = tempfile::tempdir().unwrap();
+  let root = folder.path().canonicalize().unwrap();
+  fs::set_permissions(&root, fs::Permissions::from_mode(0o700)).unwrap();
+  let originals = fixtures(&root);
+  let media = root.join("media");
+  fs::copy(media.join("sample.mp4"), media.join("take.mp4")).unwrap();
+  let mut v = Viewer::launch(&root);
+  let grid =
+    json!({"op":"view","media_pool":true,"media_pool_width":302,"file_mode":"grid","skim":true});
+  let preview = json!({"op":"files","action":"skim","source_file":"take.mp4","source_ms":2440});
+  let close = json!({"op":"files","action":"skim"});
+  v.reject(grid.clone());
+  v.reject(preview.clone());
+  v.change(json!({"op":"files","action":"match"}));
+  v.reject(json!({"op":"files","action":"skim","source_file":"../take.mp4","source_ms":0}));
+  v.reject(json!({"op":"files","action":"skim","source_file":"take.mp4"}));
+  v.reject(json!({"op":"files","action":"skim","source_ms":0}));
+  v.change(grid.clone());
+  assert_eq!(v.state["view"]["file_mode"], "grid");
+  assert_eq!(v.state["view"]["file_columns"], 2);
+  v.change(json!({"op":"view","inspector":false,"media_pool_width":460}));
+  assert_eq!(v.state["view"]["file_columns"], 3);
+  v.change(json!({"op":"marks","action":"set","start_ms":200,"end_ms":800}));
+  let before = v.state.clone();
+  let reference = v.call(json!({"op":"reference"}))["data"].clone();
+  let cursor = v.call(json!({"op":"watch"}))["data"]["cursor"].clone();
+  v.change(preview.clone());
+  assert_eq!(
+    v.state["files"]["skim"],
+    json!({"source_file":"take.mp4","source_ms":2440,"requested_ms":2440,
+    "ready":true,"pinned":true,"pending":false,"error":false})
+  );
+  assert_eq!(v.state["files"]["source_file"], "sample.mp4");
+  assert_eq!(v.state["source_ms"], before["source_ms"]);
+  assert_eq!(v.state["range"], before["range"]);
+  assert_eq!(v.call(json!({"op":"reference"}))["data"], reference);
+  let changes = v.call(json!({"op":"watch","since":cursor}));
+  assert!(
+    changes["data"]["changed"]
+      .as_array()
+      .unwrap()
+      .contains(&json!("playback"))
+  );
+  let list = v.call(json!({"op":"files","action":"list"}));
+  let item = &list["data"]["files"][1];
+  assert_eq!(item["duration_ms"], 3000);
+  assert_eq!(item["dimensions"], json!([160, 90]));
+  assert_eq!(item["clip_count"], 0);
+  assert!(item["range"].is_null());
+  v.change(close);
+  assert!(v.state["files"]["skim"].is_null());
+  v.change(preview.clone());
+  v.change(json!({"op":"view","skim":false}));
+  assert!(v.state["files"]["skim"].is_null());
+  v.reject(preview.clone());
+  v.change(grid);
+  v.change(preview.clone());
+  v.change(json!({"op":"seek","source_ms":400}));
+  assert!(v.state["files"]["skim"].is_null());
+  v.change(preview.clone());
+  v.change(json!({"op":"files","action":"open","source_file":"take.mp4","source_ms":2440}));
+  assert_eq!(v.state["source_ms"], 2440);
+  assert_eq!(v.state["files"]["source_file"], "take.mp4");
+  assert!(v.state["files"]["skim"].is_null());
+  assert!(v.state["range"].is_null());
+  v.change(preview);
+  v.change(json!({"op":"files","action":"clips"}));
+  assert!(v.state["files"]["skim"].is_null());
+  for (path, bytes) in originals {
+    assert_eq!(fs::read(path).unwrap(), bytes);
+  }
+}
+
+#[test]
+#[ignore = "runs an offscreen native viewer with local media"]
 fn file_marks_include_the_last_sample_and_stay_with_their_recording() {
   let folder = tempfile::tempdir().unwrap();
   let root = folder.path().canonicalize().unwrap();
@@ -453,6 +529,19 @@ fn offscreen_renders_without_activation_or_writing_a_session() {
   viewer.change(json!({"op":"view","viewer_zoom":1.0,"media_pool":true,"inspector":true}));
   assert_eq!(viewer.state["view"]["visible_panels"]["inspector"], true);
   let original = capture(&viewer);
+  viewer.change(json!({"op":"files","action":"skim","source_file":"sample.mp4","source_ms":2400}));
+  let skim = capture(&viewer);
+  assert_ne!(
+    center(&original),
+    center(&skim),
+    "The preview frame must replace the paused image"
+  );
+  viewer.change(json!({"op":"files","action":"skim"}));
+  assert_eq!(
+    center(&original),
+    center(&capture(&viewer)),
+    "Dismissing the preview must restore the same frame"
+  );
   viewer.change(json!({"op":"seek","source_ms":2400}));
   let later = capture(&viewer);
   assert_ne!(

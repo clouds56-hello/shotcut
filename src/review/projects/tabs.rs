@@ -131,7 +131,7 @@ impl Review {
   }
 
   pub(in crate::review) fn show_library(&mut self, cx: &mut Context<Self>) {
-    if let Some(saved) = self.take_file_return() {
+    if let Some(saved) = self.take_file_return(cx) {
       self.restore_review(saved, cx);
       return;
     }

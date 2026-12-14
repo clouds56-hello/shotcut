@@ -160,6 +160,7 @@ impl Review {
     if !self.snapshot.ready || self.scrub.is_some() {
       return;
     }
+    self.clear_skim(cx);
     self.tape.cancel();
     let mut marks = self.source_marks();
     if self.monitor_position().is_some() {
@@ -187,6 +188,7 @@ impl Review {
   }
 
   pub(super) fn clear_marks(&mut self, cx: &mut Context<Self>) {
+    self.clear_skim(cx);
     self.tape.cancel();
     if self.snapshot.audition.is_some() {
       self.pause_monitor(cx)
@@ -206,6 +208,7 @@ impl Review {
     window: &mut Window,
     cx: &mut Context<Self>,
   ) {
+    self.clear_skim(cx);
     if self.monitor_position().is_some()
       && self.snapshot.ready
       && self.scrub.is_none()

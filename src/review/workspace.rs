@@ -417,7 +417,7 @@ impl Render for Review {
     let layout = self.panel_layout(viewport.width);
     let pool = layout.media_pool > 0;
     let inspector = layout.inspector > 0;
-    self.check_skim(!preview && !files && pool, window, cx);
+    self.check_skim(!preview && pool, window, cx);
     let width = if preview {
       viewport.width
     } else {
@@ -433,7 +433,12 @@ impl Render for Review {
       .capture_any_mouse_up(cx.listener(Self::finish_resize))
       .on_mouse_up_out(MouseButton::Left, cx.listener(Self::finish_resize))
       .key_context("ClipReview")
-      .capture_key_down(cx.listener(|view, _, _, cx| view.clear_skim(cx)))
+      .capture_key_down(cx.listener(|view, event: &gpui::KeyDownEvent, _, cx| {
+        if view.skim.file_target().is_some() && event.keystroke.key == "escape" {
+          cx.stop_propagation()
+        }
+        view.clear_skim(cx)
+      }))
       .when(!composing && !self.comparison.active(), |root| {
         root
           .on_action(cx.listener(|view, _: &FocusSearch, window, cx| view.focus_search(window, cx)))
