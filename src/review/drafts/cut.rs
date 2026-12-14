@@ -1,0 +1,431 @@
+//! One SQLite document per sequence. Edits are immutable. Only the selected
+//! branch and its head/checkpoint move. No path from a document is trusted.
+mod events;
+mod history;
+mod migrate;
+mod numbers;
+mod resources;
+mod view;
+
+pub(in crate::review) use events::{record_render, save_note};
+use numbers::Numbers;
+use resources::Check;
+
+use super::{Drafts, Edit, store};
+use crate::{
+  library::{Clip, Library},
+  project::{Project, Sequence},
+  review::Review,
+};
+use anyhow::{Context as _, Result, bail, ensure};
+pub(crate) use migrate::cli;
+use rusqlite::{Connection, OpenFlags, OptionalExtension, TransactionBehavior, params};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use std::{
+  collections::{BTreeMap, HashMap},
+  fs,
+  path::{Path, PathBuf},
+  time::{SystemTime, UNIX_EPOCH},
+};
+
+fn now() -> u64 {
+  SystemTime::now()
+    .duration_since(UNIX_EPOCH)
+    .unwrap_or_default()
+    .as_millis() as u64
+}
+
+fn open(path: &Path, write: bool) -> Result<Connection> {
+  let flags = if write {
+    OpenFlags::SQLITE_OPEN_READ_WRITE
+  } else {
+    OpenFlags::SQLITE_OPEN_READ_ONLY
+  };
+  ensure!(
+    path.symlink_metadata()?.is_file(),
+    "Expected a regular sequence file"
+  );
+  let db = Connection::open_with_flags(
+    path,
+    flags | OpenFlags::SQLITE_OPEN_NO_MUTEX | OpenFlags::SQLITE_OPEN_NOFOLLOW,
+  )?;
+  db.execute_batch("PRAGMA trusted_schema=OFF; PRAGMA foreign_keys=ON;")?;
+  let pragma = |key: &str| db.pragma_query_value(None, key, |r| r.get::<_, u32>(0));
+  ensure!(
+    pragma("application_id")? == 1129665585 && pragma("user_version")? == 1,
+    "Unsupported sequence document"
+  );
+  Ok(db)
+}
+
+pub(crate) fn lock_file(path: &Path) -> Result<fs::File> {
+  // Darwin flock and SQLite byte-range locks can conflict in one process.
+  // A separate stable inode also survives atomic manifest replacement.
+  let parent = path.parent().context("No project directory")?;
+  let name = path.file_name().context("Missing document name")?;
+  let folder = resources::folder(parent, &[".clip-review", "locks"])?;
+  let file = rustix::fs::open(
+    folder.join(name),
+    rustix::fs::OFlags::CREATE
+      | rustix::fs::OFlags::RDWR
+      | rustix::fs::OFlags::NOFOLLOW
+      | rustix::fs::OFlags::CLOEXEC,
+    rustix::fs::Mode::RUSR | rustix::fs::Mode::WUSR,
+  )?;
+  Ok(file.into())
+}
+
+pub(crate) fn local_library(root: &Path) -> Result<PathBuf> {
+  resources::folder(root, &[".clip-review", "library"])
+}
+
+pub(crate) fn standalone(path: &Path, source: Option<&Path>) -> Result<Project> {
+  let path = std::path::absolute(path)?;
+  let root = path.parent().context("Missing document directory")?;
+  let clips = resources::folder(root, &[".clip-review", "standalone"])?;
+  let mut seq = Sequence {
+    file: path.clone(),
+    ..Default::default()
+  };
+  read_definition(&mut seq, &clips)?;
+  Ok(Project {
+    schema_version: 2,
+    path: path.clone(),
+    name: seq.name.clone(),
+    clips_dir: clips,
+    source_dir: std::path::absolute(source.unwrap_or(root))?,
+    default_sequence_id: Some(seq.sequence_id.clone()),
+    sequences: vec![seq],
+    snapshots: Default::default(),
+  })
+}
+
+pub(crate) fn read_definition(seq: &mut Sequence, root: &Path) -> Result<()> {
+  let db = open(&seq.file, false)?;
+  let (id, name, music, mix): (String, String, Option<String>, Option<String>) =
+    db.query_row("SELECT id,name,music,mix FROM document", [], |r| {
+      Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
+    })?;
+  ensure!(
+    !id.trim().is_empty()
+      && !name.trim().is_empty()
+      && (seq.sequence_id.is_empty() || seq.sequence_id == id),
+    "Sequence identity mismatch"
+  );
+  seq.sequence_id = id;
+  if seq.name.is_empty() {
+    seq.name = name;
+  }
+  let resolve = |key: &str| resources::asset_path(root, key, "music");
+  seq.music = music.as_deref().map(resolve).transpose()?;
+  seq.mix = mix.as_deref().map(resolve).transpose()?;
+  let base = resources::thaw(&db, root, 1)?;
+  ensure!(
+    base.sequence_id.as_ref() == Some(&seq.sequence_id),
+    "Invalid initial revision"
+  );
+  seq.shots = base.project_shots();
+  seq.effects = base.effects;
+  Ok(())
+}
+
+#[derive(Clone, Serialize, Debug)]
+struct Revision {
+  revision: u64,
+  parent: Option<u64>,
+  copied_from: Option<u64>,
+  branch: String,
+  actor: String,
+  operation: String,
+  created_ms: Option<u64>,
+  version: Option<u64>,
+}
+
+impl Revision {
+  fn insert(&self, db: &Connection, body: &str) -> Result<()> {
+    db.execute(
+      "INSERT INTO revisions VALUES (?,?,?,?,?,?,?,?,?)",
+      params![
+        self.revision,
+        self.parent,
+        self.copied_from,
+        self.branch,
+        self.actor,
+        self.operation,
+        self.created_ms,
+        self.version,
+        body
+      ],
+    )?;
+    Ok(())
+  }
+}
+
+#[derive(Clone, Copy, Debug, Serialize)]
+struct Ref {
+  head: u64,
+  checkpoint: u64,
+}
+
+struct History {
+  path: PathBuf,
+  branch: String,
+  branches: BTreeMap<String, Ref>,
+  revisions: Vec<Revision>,
+  current: Edit,
+  verification: Value,
+  numbers: Numbers,
+}
+
+impl History {
+  fn active(&self) -> Ref {
+    self.branches[&self.branch]
+  }
+  fn info(&self, rev: u64) -> Result<&Revision> {
+    let idx = self
+      .revisions
+      .binary_search_by_key(&rev, |r| r.revision)
+      .map_err(|_| anyhow::anyhow!("Unknown revision"))?;
+    Ok(&self.revisions[idx])
+  }
+  fn version(&self, rev: u64) -> Option<u64> {
+    let mut next = Some(rev);
+    while let Some(id) = next {
+      let entry = self.info(id).ok()?;
+      if entry.version.is_some() {
+        return entry.version;
+      }
+      next = entry.parent;
+    }
+    None
+  }
+  fn dirty(&self) -> bool {
+    self.active().head != self.active().checkpoint
+  }
+  fn summary(&self) -> Value {
+    let at = self.active();
+    json!({"branch":self.branch,"head":at.head,"checkpoint":at.checkpoint,"draft":self.dirty(),
+      "version":self.version(at.checkpoint),"count":self.revisions.len(),"verification":self.verification})
+  }
+  fn load(db: &Connection, path: &Path, root: &Path, numbers: Numbers) -> Result<Self> {
+    let branch: String = db.query_row("SELECT current_branch FROM document", [], |r| r.get(0))?;
+    let branches = db
+      .prepare("SELECT name,head,checkpoint FROM branches")?
+      .query_map([], |r| {
+        Ok((
+          r.get::<_, String>(0)?,
+          Ref {
+            head: r.get(1)?,
+            checkpoint: r.get(2)?,
+          },
+        ))
+      })?
+      .collect::<rusqlite::Result<BTreeMap<_, _>>>()?;
+    let active = branches.get(&branch).context("Missing current branch")?;
+    let revisions = db
+      .prepare(
+        "SELECT id,parent,copied_from,branch,actor,operation,created_ms,version
+       FROM revisions ORDER BY id",
+      )?
+      .query_map([], |r| {
+        Ok(Revision {
+          revision: r.get(0)?,
+          parent: r.get(1)?,
+          copied_from: r.get(2)?,
+          branch: r.get(3)?,
+          actor: r.get(4)?,
+          operation: r.get(5)?,
+          created_ms: r.get(6)?,
+          version: r.get(7)?,
+        })
+      })?
+      .collect::<rusqlite::Result<Vec<_>>>()?;
+    ensure!(
+      revisions
+        .iter()
+        .all(|r| r.parent.is_none_or(|p| p < r.revision)),
+      "Invalid revision ancestry"
+    );
+    let mut current = resources::thaw(db, root, active.head)?;
+    current.parent_version = current.parent_version.map(|n| numbers.display(n));
+    let mut revisions = revisions;
+    for r in &mut revisions {
+      r.version = r.version.map(|n| numbers.display(n));
+    }
+    Ok(Self {
+      path: path.to_owned(),
+      branch,
+      branches,
+      revisions,
+      current,
+      verification: Value::Null,
+      numbers,
+    })
+  }
+  fn check(&self, db: &Connection) -> Result<()> {
+    let same: bool = db.query_row(
+      "SELECT EXISTS(
+        SELECT 1 FROM document d JOIN branches b ON d.current_branch=b.name
+        WHERE b.name=? AND b.head=? AND b.checkpoint=?
+      )",
+      (&self.branch, self.active().head, self.active().checkpoint),
+      |r| r.get(0),
+    )?;
+    ensure!(same, "Sequence changed on disk. Reload before editing");
+    Ok(())
+  }
+}
+
+#[derive(Default)]
+pub(in crate::review) struct Book {
+  files: BTreeMap<String, History>,
+  pub(super) saved: BTreeMap<u64, Edit>,
+  pub(in crate::review) panel: bool,
+  pub(in crate::review) agent: bool,
+  pending: HashMap<String, String>,
+}
+
+impl Book {
+  pub(in crate::review) fn load(project: &Project, library: &mut Library) -> Result<Self> {
+    Self::read(project, library, Check::Open)
+  }
+  fn read(project: &Project, library: &mut Library, mode: Check) -> Result<Self> {
+    let verify = mode != Check::Open;
+    let mut book = Self::default();
+    let root = &project.clips_dir;
+    let mut matched = HashMap::new();
+    let mut numbers = Numbers::project(project)?;
+    for sequence in &project.sequences {
+      let id = &sequence.sequence_id;
+      let db = open(&sequence.file, false)?;
+      if verify {
+        let check: String = db.query_row("PRAGMA integrity_check", [], |r| r.get(0))?;
+        ensure!(
+          check == "ok" && !db.prepare("PRAGMA foreign_key_check")?.exists([])?,
+          "Failed document integrity check"
+        );
+      }
+      resources::extract(&db, root)?;
+      let (files, bytes, full) =
+        resources::match_sources(&db, &project.source_dir, mode, &mut matched)?;
+      resources::merge(&db, library, &matched)?;
+      let mut history = History::load(
+        &db,
+        &sequence.file,
+        root,
+        numbers.remove(id).unwrap_or_default(),
+      )?;
+      let total: usize = db.query_row("SELECT count(*) FROM sources", [], |r| r.get(0))?;
+      history.verification = json!({
+        "mode":if mode==Check::Full{"full"}else{"quick"},
+        "matched":files,"total":total,"bytes_read":bytes,"full_hashes":full,
+        "status":if files==total{"verified"}else{"offline"}
+      });
+      for rev in &history.revisions {
+        if verify || rev.version.is_some() || rev.revision == history.active().head {
+          let mut edit = resources::thaw(&db, root, rev.revision)?;
+          edit.parent_version = edit.parent_version.map(|n| history.numbers.display(n));
+          ensure!(
+            edit.sequence_id.as_ref() == Some(id),
+            "Mismatched revision identity"
+          );
+          edit.resolve(&library.clips).map_err(anyhow::Error::msg)?;
+          if let Some(version) = rev.version {
+            ensure!(
+              book.saved.insert(version, edit).is_none(),
+              "Duplicate saved version number in project"
+            );
+          }
+        }
+      }
+      book.files.insert(id.clone(), history);
+    }
+    Ok(book)
+  }
+
+  pub(in crate::review) fn register_tracks(&self, tracks: &mut Vec<PathBuf>) {
+    for edit in self
+      .files
+      .values()
+      .map(|h| &h.current)
+      .chain(self.saved.values())
+    {
+      if let Some(music) = &edit.music
+        && !tracks.contains(&music.path)
+      {
+        tracks.push(music.path.clone())
+      }
+    }
+  }
+
+  // Each imported mix is synchronized to its own saved cut, even when a
+  // previous alternate has become a branch under another sequence.
+  pub(in crate::review) fn mix_for(&self, id: &str, track: &Path) -> Option<&Edit> {
+    self.saved.iter().find_map(|(&v, edit)| {
+      let h = self.files.get(id)?;
+      (edit.sequence_id.as_deref() == Some(id)
+        && edit
+          .music
+          .as_ref()
+          .is_some_and(|m| m.solo && m.path == track)
+        && h
+          .revisions
+          .iter()
+          .any(|r| r.actor == "legacy" && r.version == Some(v)))
+      .then_some(edit)
+    })
+  }
+  pub(in crate::review) fn state(&self, id: &str) -> Value {
+    self.files.get(id).map_or(Value::Null, History::summary)
+  }
+  pub(in crate::review) fn contains(&self, id: &str) -> bool {
+    self.files.contains_key(id)
+  }
+  pub(in crate::review) fn dirty(&self, id: &str) -> bool {
+    self.files.get(id).is_some_and(History::dirty)
+  }
+  pub(in crate::review) fn head(&self, id: &str) -> Option<(&Edit, Option<u64>)> {
+    let h = self.files.get(id)?;
+    Some((&h.current, h.version(h.active().checkpoint)))
+  }
+  pub(in crate::review) fn actor(&self) -> &'static str {
+    if self.agent { "agent" } else { "human" }
+  }
+  pub(in crate::review) fn location(
+    &self,
+    id: &str,
+    revision: Option<u64>,
+  ) -> Option<(PathBuf, u64)> {
+    let h = self.files.get(id)?;
+    Some((h.path.clone(), revision.unwrap_or(h.active().head)))
+  }
+  pub(in crate::review) fn document_version(&self, id: Option<&str>, v: u64) -> u64 {
+    id.and_then(|id| self.files.get(id))
+      .map_or(v, |h| h.numbers.local(v))
+  }
+  pub(in crate::review) fn by_version(&self, version: u64) -> Option<u64> {
+    let id = self.saved.get(&version)?.sequence_id.as_ref()?;
+    self
+      .files
+      .get(id)?
+      .revisions
+      .iter()
+      .find(|r| r.version == Some(version))
+      .map(|r| r.revision)
+  }
+}
+
+impl Drafts {
+  pub(in crate::review) fn from_book(book: Book) -> Self {
+    let versions: Vec<_> = book.saved.keys().copied().collect();
+    let mut drafts = Self::default();
+    drafts.selected = versions.len().saturating_sub(1);
+    drafts.versions = versions;
+    for (&v, edit) in &book.saved {
+      drafts.remember(v, edit);
+    }
+    drafts.book = book;
+    drafts
+  }
+}

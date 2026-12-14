@@ -1,0 +1,65 @@
+# Sequence workspaces
+
+A workspace contains a small JSON manifest named `project.cutproj` and one SQLite `.cut` file for each independently edited sequence. The manifest keeps names, relative file locations, the shared library, source directory, optional export links and project snapshots. Each snapshot maps a sequence ID to a revision number. A snapshot can cover a subset of the current sequences.
+
+Each document includes the shot lists, retained source ranges, camera, timing, transitions, grades, effects, music settings, used clip metadata, source fingerprints, embedded soundtracks and LUTs. It also stores sequence note changes and references to successful renders. Keep these files private. A single document can contain multiple historical mixes and review text. Original video files, rendered movies, source review flags and the unused library stay external. Playback position, pending cut comparisons and session undo stacks belong to the viewer.
+
+## Migration
+
+Build the app with `cargo build`. Run the following commands from the repository root. Use a fresh destination each time.
+
+```sh
+./target/debug/clip-review migrate --project ./local/project.json --output ./local/cuts
+./target/debug/clip-review verify --project ./local/cuts/project.cutproj
+./target/debug/clip-review --project ./local/cuts/project.cutproj
+```
+
+The importer validates the source clips, imports numbered saves, resolves the historical parent links, checks the embedded versions against the old shots, effects and soundtracks, and publishes the directory only after verifying the staged files. It keeps the original project, media and JSON saves. Stop editing the legacy project during the final transfer. The two formats then have separate histories.
+
+| Option | Purpose |
+| --- | --- |
+| `--merge alternate=short` | Import the sequence named `alternate` as a branch of `short`. The main cut stays on `main`. The branch with the newest saved version opens first. |
+| `--earlier ./local/backups/previous.json` | Capture an earlier manifest as a project snapshot. Its relative references resolve from the primary manifest directory. Repeat for earlier sets of shot lists. |
+| `--draft ./local/draft.json` | Include the `data` object returned by the running viewer's `edit.export`. Each named draft must match its base version and a unique registered score or mix when audio is present. Check that the draft has settled before exporting. |
+| `--full` | Record full SHA-256 digests for the imported source files in addition to the quick fingerprints. |
+
+For a clip folder with unnamed saved edits, use `migrate --clips-dir ./local/clips --source-dir ./local/media --output ./local/cuts`. The importer creates one sequence and uses the earliest save as its initial shot list. Legacy imports carry the actor `legacy`. Missing authors, timestamps, intermediate decisions and undo steps cannot be recovered.
+
+## Playback and verification
+
+To play one document after moving it, use `./target/debug/clip-review --sequence ./local/cuts/short.cut --source-dir ./local/media`. The viewer rebuilds its local audio and LUT cache under `.clip-review`. It looks for the original video basename first and checks equal-size candidates in that directory if the name changed. A conflicting file fails validation. Missing sources can stay offline when opening. The verification command requires every referenced file.
+
+The default check hashes the size, offsets and bytes of 16 evenly spaced 128 KiB windows including the first and last blocks. A file up to 2 MiB is read in full. This caps sampled reads at 2 MiB per candidate. The result can miss changes between windows. A matching sample establishes a quick match only.
+
+For a complete comparison, run `./target/debug/clip-review verify --project ./local/cuts/project.cutproj --full`. This reads every referenced source and compares its SHA-256 against the recorded digest. It requires a full digest for every file. Sources added during normal editing have quick fingerprints. The CLI shares checks across sequences within a single run. Per-sequence `bytes_read` counts only the source bytes read for that sequence during this run.
+
+## Working with history
+
+An applied edit creates an immutable revision on the active branch. Each branch has a head and a checkpoint. A draft is the work since the checkpoint. **Save version** creates a numbered checkpoint. Undo and redo within the session also record the resulting cut. A seek, playback or tab switch does not create a revision.
+
+**History** opens a scrollable list of revisions. **Return to head** leaves the preview. **New branch** starts from the selected revision. Editing an older revision automatically forks to protect the existing head. **Restore as draft** copies the selected cut into a new revision of the current branch. **Discard draft** records a return to the checkpoint. Earlier revisions stay available. Each branch retains its own head across restarts.
+
+Use the sequence ID and revision number for permanent references. The version picker and legacy A/B API share a number space across open documents. If two independently edited files use the same save number, the workspace gives the later save a display number. The history list reports both `version` and `document_version`.
+
+## Agent requests
+
+Send one object at a time on the [local socket](agent.md). Use `sequence_id` for history operations. Requests for another sequence prepare that tab in the background. Use `target_sequence` for timeline operations. The response state always describes the visible player. Read the addressed sequence through `history.list` or `project.list`. A change to a background draft wakes the `edit` watch topic.
+
+```json
+{"op":"history","action":"list","sequence_id":"short"}
+{"op":"history","action":"get","sequence_id":"short","revision":2}
+{"op":"history","action":"panel","sequence_id":"short","open":true}
+{"op":"history","action":"preview","sequence_id":"short","revision":2}
+{"op":"history","action":"resume","sequence_id":"short"}
+{"op":"history","action":"branch","sequence_id":"short","revision":2,"name":"alternate"}
+{"op":"history","action":"checkout","sequence_id":"short","name":"main"}
+{"op":"history","action":"restore","sequence_id":"short","revision":2,"if_revision":4}
+{"op":"history","action":"discard","sequence_id":"short"}
+{"op":"history","action":"verify","sequence_id":"short","mode":"quick"}
+{"op":"project","action":"snapshot","name":"Review"}
+{"op":"project","action":"preview_snapshot","name":"Review","sequence_id":"short"}
+```
+
+Use revision numbers from the relevant `list` response. The optional `if_revision` guard checks the branch head before a write. Combine it with `if_timeline` for timeline mutations. A branch request without a revision uses the preview or the current head. Verification runs in the background. Poll `current.verification` in the history list for completion, counts and any error. Select `mode` of `quick` or `full`.
+
+A history list includes parent and restore references, author category, operation, version numbers, branches, note events and completed renders. `get` returns an edit in the same portable handoff shape as `edit.export`. The project snapshot operation records the current heads, including drafts. Previewing a snapshot selects one sequence without moving the other heads.

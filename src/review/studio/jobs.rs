@@ -256,6 +256,13 @@ impl Review {
       worker: None,
       error: None,
     };
+    let archive = target
+      .tape
+      .sequence_id
+      .as_deref()
+      .and_then(|id| self.drafts.book.location(id, target.tape.historical));
+    let actor = self.drafts.book.actor();
+    let render = json!({"timeline_id":job.timeline_id,"output":job.output,"start_ms":range.start,"end_ms":range.end,"width":width,"view":view,"frame":frame});
     let progress = job.progress.clone();
     let cancel = job.cancel.clone();
     let worker = std::thread::Builder::new()
@@ -275,7 +282,13 @@ impl Review {
           render::video(&plan, &request, &cancel, |fraction| {
             progress.store(((fraction * 1000.) as u32).min(999), Ordering::Relaxed);
           })
+        }?;
+        if let Some((path, rev)) = archive {
+          crate::review::cut::record_render(&path, rev, actor, render).map_err(|_| {
+            "Rendered the output but could not save its revision reference.".to_owned()
+          })?;
         }
+        Ok(())
       })
       .map_err(|_| "Cannot start the render worker.")?;
     job.worker = Some(worker);

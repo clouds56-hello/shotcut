@@ -248,7 +248,11 @@ impl Review {
         .child(
           button("discard-order", "Discard & return", false)
             .h(px(23.))
-            .on_click(cx.listener(|view, _, _, cx| view.return_to_review(cx))),
+            .on_click(cx.listener(|view, _, _, cx| {
+              if view.discard_history(cx) {
+                view.return_to_review(cx)
+              }
+            })),
         )
         .child(
           button("save-order", "Save & return", true)

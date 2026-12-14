@@ -1,5 +1,6 @@
 mod control;
 mod drafts;
+pub(crate) use drafts::cut;
 mod flags;
 mod marks;
 mod music;
@@ -194,6 +195,7 @@ impl Review {
           view.poll_flags(cx);
           view.poll_render(cx);
           view.poll_edit(cx);
+          view.flush_history(cx);
           view.poll_notes(cx);
           view.pan_during_move(cx);
           if view.comparison.expire_feedback() {
@@ -350,19 +352,28 @@ impl Review {
     self.clear_skim(cx);
     self.tape.reset_clip();
     let path = self.clips_dir.clone();
-    let named = self.project.is_some();
+    let project = self.project.clone();
     self.load_generation += 1;
     let generation = self.load_generation;
     self.loading = true;
     self.load_error = None;
     cx.notify();
     let work = cx.background_spawn(async move {
-      library::load(&path).map(|library| {
+      library::load(&path).and_then(|mut library| {
+        let edits = if let Some(project) = project.as_ref().filter(|p| p.portable()) {
+          let book = cut::Book::load(project, &mut library).map_err(std::io::Error::other)?;
+          drafts::Drafts::from_book(book)
+        } else {
+          drafts::Drafts::load(&path, project.is_some())
+        };
         let search_index = library.clips.iter().map(search_text).collect();
         let flags = flags::Store::load(&path, &library.clips);
-        let edits = drafts::Drafts::load(&path, named);
-        let notes = notes::Notes::load(&path, &library.clips);
-        (library, search_index, flags, edits, notes)
+        let notes = if project.as_ref().is_some_and(|p| p.portable()) {
+          notes::Notes::load_with_history(&path, &library.clips, &edits.book)
+        } else {
+          notes::Notes::load(&path, &library.clips)
+        };
+        Ok((library, search_index, flags, edits, notes))
       })
     });
     cx.spawn(async move |view, cx| {
@@ -383,6 +394,7 @@ impl Review {
               .or_else(|| view.current().map(|clip| clip.segment_id.clone()));
             view.library = library;
             view.flags = flags;
+            edits.book.register_tracks(&mut view.agent_tracks);
             view.drafts = edits;
             view.notes = notes;
             view.notes.open = note_panel;
@@ -403,6 +415,7 @@ impl Review {
             }
           }
           Err(error) => {
+            eprintln!("Could not load the library or its sequence documents. {error}");
             view.load_error = Some(format!("Could not load clips: {error}"));
             view.search_index.clear();
             view.flags = flags::Store::default();

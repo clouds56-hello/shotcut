@@ -188,7 +188,7 @@ pub fn prepare_media(source_dir: &Path, clip: &Clip) -> Result<PreparedMedia, St
     return Err("The clip time range is invalid.".into());
   }
 
-  let source = fs::canonicalize(source_dir.join(clip.source_basename()?))
+  let source = fs::canonicalize(clip.media_path(source_dir)?)
     .ok()
     .filter(|path| path.is_file())
     .ok_or_else(|| {

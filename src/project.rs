@@ -3,15 +3,15 @@
 
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use std::{
-  collections::HashSet,
+  collections::{BTreeMap, HashSet},
   fs,
   path::{Path, PathBuf},
 };
 
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Project {
-  schema_version: u32,
+  pub(crate) schema_version: u32,
   #[serde(skip)]
   pub path: PathBuf,
   pub name: String,
@@ -19,9 +19,11 @@ pub struct Project {
   pub source_dir: PathBuf,
   pub sequences: Vec<Sequence>,
   pub default_sequence_id: Option<String>,
+  #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+  pub snapshots: BTreeMap<String, BTreeMap<String, u64>>,
 }
 
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Sequence {
   pub sequence_id: String,
@@ -71,26 +73,64 @@ fn resolve(root: &Path, path: &Path) -> Result<PathBuf, String> {
 }
 
 impl Project {
-  pub fn lock(&self) -> Result<fs::File, String> {
-    let file = fs::File::open(&self.path).map_err(|e| format!("Cannot open the project. {e}"))?;
-    file.try_lock().map_err(|e| match e {
-      fs::TryLockError::WouldBlock => "This project is already open in Clip Review.".to_owned(),
-      fs::TryLockError::Error(e) => format!("Cannot lock the project. {e}"),
-    })?;
-    Ok(file)
+  pub fn portable(&self) -> bool {
+    self.schema_version == 2
+  }
+
+  pub fn lock(&self) -> Result<Vec<fs::File>, String> {
+    let mut locks = Vec::new();
+    let mut paths = vec![&self.path];
+    if self.portable() {
+      paths.extend(
+        self
+          .sequences
+          .iter()
+          .map(|s| &s.file)
+          .filter(|path| **path != self.path),
+      );
+    }
+    for path in paths {
+      let file = if self.portable() {
+        crate::review::cut::lock_file(path).map_err(|e| e.to_string())?
+      } else {
+        fs::File::open(path).map_err(|e| format!("Cannot open the project. {e}"))?
+      };
+      file.try_lock().map_err(|e| match e {
+        fs::TryLockError::WouldBlock => "This project is already open in Clip Review.".to_owned(),
+        fs::TryLockError::Error(e) => format!("Cannot lock the project. {e}"),
+      })?;
+      locks.push(file);
+    }
+    Ok(locks)
   }
   pub fn load(path: &Path) -> Result<Self, String> {
+    Self::load_at(path, None)
+  }
+  pub fn load_at(path: &Path, base: Option<&Path>) -> Result<Self, String> {
+    if path.extension().is_some_and(|s| s == "cut") {
+      return crate::review::cut::standalone(path, None).map_err(|e| e.to_string());
+    }
     let path = std::path::absolute(path).map_err(|e| e.to_string())?;
     let mut project: Self = read_json(&path, "project")?;
-    if project.schema_version != 1 || project.name.trim().is_empty() {
-      return Err("Expected a named project with schema_version 1.".into());
+    if !matches!(project.schema_version, 1 | 2) || project.name.trim().is_empty() {
+      return Err("Expected a named project with schema_version 1 or 2.".into());
     }
-    let root = path.parent().ok_or("Missing project directory.")?;
+    let root = base.or(path.parent()).ok_or("Missing project directory.")?;
     project.clips_dir = resolve(root, &project.clips_dir)?;
     project.source_dir = resolve(root, &project.source_dir)?;
+    if project.portable() {
+      if project.clips_dir.is_dir() {
+        project.clips_dir = project
+          .clips_dir
+          .canonicalize()
+          .map_err(|e| e.to_string())?;
+      } else {
+        project.clips_dir = crate::review::cut::local_library(root).map_err(|e| e.to_string())?;
+      }
+    }
     let mut ids = HashSet::new();
     for (i, sequence) in project.sequences.iter_mut().enumerate() {
-      if sequence.sequence_id.trim().is_empty() || !ids.insert(&sequence.sequence_id) {
+      if sequence.sequence_id.trim().is_empty() || !ids.insert(sequence.sequence_id.clone()) {
         return Err(format!("Sequence {} needs a unique sequence_id.", i + 1));
       }
       if sequence.name.trim().is_empty() {
@@ -104,6 +144,14 @@ impl Project {
         .chain(&mut sequence.export)
       {
         *path = resolve(root, path)?;
+      }
+      if project.schema_version == 2 {
+        if sequence.file.extension().is_none_or(|s| s != "cut") {
+          return Err("Expected a .cut document.".into());
+        }
+        crate::review::cut::read_definition(sequence, &project.clips_dir)
+          .map_err(|e| format!("Sequence {}: {e}", i + 1))?;
+        continue;
       }
       let list =
         ShotList::load(&sequence.file).map_err(|error| format!("Sequence {}: {error}", i + 1))?;

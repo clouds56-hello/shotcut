@@ -1,6 +1,6 @@
 mod agent;
 mod model;
-mod store;
+pub(super) mod store;
 mod view;
 
 use super::*;
@@ -46,25 +46,64 @@ impl Notes {
     self.pending.is_some()
   }
 
-  fn publish(&mut self, directory: PathBuf, change: Change) {
+  fn publish(
+    &mut self,
+    directory: PathBuf,
+    change: Change,
+    location: Option<(PathBuf, u64)>,
+    actor: &'static str,
+  ) {
     let before = change.prior.map(|index| self.records[index].note.clone());
     self.error = None;
     self.feedback.clear();
     self.pending = Some(thread::spawn(move || {
       let note = &change.record.note;
-      store::save(&directory, &note.id, before.as_ref(), note)
-        .map(|()| change)
-        .map_err(|error| format!("Could not save note. {error}"))
+      if let Some((path, revision)) = location {
+        cut::save_note(&path, revision, actor, &note.id, before.as_ref(), note)
+          .map_err(std::io::Error::other)
+      } else {
+        store::save(&directory, &note.id, before.as_ref(), note)
+      }
+      .map(|()| change)
+      .map_err(|error| format!("Could not save note. {error}"))
     }));
   }
 }
 
 impl Review {
+  fn publish_note(&mut self, change: Change) {
+    let anchor = &change.record.note.anchor;
+    let location = anchor.sequence_id.as_deref().and_then(|id| {
+      let preview = if self.tape.sequence_id.as_deref() == Some(id) {
+        self.tape.historical.or_else(|| {
+          self
+            .preview
+            .as_ref()
+            .filter(|_| self.comparing_versions())
+            .and_then(|p| self.drafts.book.by_version(p.version?))
+        })
+      } else {
+        None
+      };
+      self.drafts.book.location(id, preview)
+    });
+    self.notes.publish(
+      self.clips_dir.clone(),
+      change,
+      location,
+      self.drafts.book.actor(),
+    );
+  }
   fn note_scope(&self) -> Scope {
     match &self.preview {
       None => Scope::Source,
       Some(preview) => match preview.version {
-        Some(version) => Scope::Edit { version },
+        Some(version) => Scope::Edit {
+          version: self
+            .drafts
+            .book
+            .document_version(self.tape.sequence_id.as_deref(), version),
+        },
         None if self.tape.sequence_id.is_some() => Scope::Sequence,
         None => Scope::Picks,
       },
@@ -199,7 +238,7 @@ impl Review {
       record,
       prior: editor.prior,
     };
-    self.notes.publish(self.clips_dir.clone(), change);
+    self.publish_note(change);
     self.focus_player(window, cx);
     cx.notify();
   }
@@ -220,13 +259,10 @@ impl Review {
     }
     let mut record = self.notes.records[index].clone();
     record.note.resolved = !record.note.resolved;
-    self.notes.publish(
-      self.clips_dir.clone(),
-      Change {
-        record,
-        prior: Some(index),
-      },
-    );
+    self.publish_note(Change {
+      record,
+      prior: Some(index),
+    });
     self.focus_player(window, cx);
     cx.notify();
   }

@@ -139,6 +139,30 @@ impl Sequence {
 }
 
 impl Edit {
+  pub(super) fn inputs(&self) -> impl Iterator<Item = &str> {
+    self.shots.iter().map(|s| s.segment_id.as_str())
+  }
+
+  pub(in crate::review) fn project_shots(&self) -> Vec<crate::project::Shot> {
+    self
+      .shots
+      .iter()
+      .map(|s| crate::project::Shot {
+        shot_id: s.shot_id.clone().unwrap_or_else(|| s.segment_id.clone()),
+        clip_id: s.segment_id.clone(),
+        start_ms: s.start_ms,
+        end_ms: s.end_ms,
+      })
+      .collect()
+  }
+
+  pub(super) fn same_cut(&self, other: &Self) -> bool {
+    self.sequence_id == other.sequence_id
+      && self.shots == other.shots
+      && self.effects == other.effects
+      && self.music == other.music
+  }
+
   pub fn summary(&self) -> (usize, u64) {
     (
       self.shots.len(),

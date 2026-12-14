@@ -92,7 +92,11 @@ impl Review {
     // timeline and draft markers untouched. Wake project observers anyway.
     cursor.insert(
       "edit".into(),
-      fingerprint(&(&state["edit"], self.control.background_revision)),
+      fingerprint(&(
+        &state["edit"],
+        self.project_summary(),
+        self.control.background_revision,
+      )),
     );
     for key in ["cut", "music", "view", "effects", "render"] {
       cursor.insert(key.into(), fingerprint(&state[key]));

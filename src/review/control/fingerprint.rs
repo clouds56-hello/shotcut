@@ -2,7 +2,7 @@ use serde::Serialize;
 use sha2::{Digest, Sha256};
 use std::fmt::Write;
 
-pub(super) fn hex(digest: Sha256) -> String {
+pub(in crate::review) fn hex(digest: Sha256) -> String {
   let mut id = String::with_capacity(64);
   for byte in digest.finalize() {
     write!(id, "{byte:02x}").unwrap();

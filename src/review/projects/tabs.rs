@@ -23,9 +23,9 @@ impl Tab {
 impl Review {
   pub(in crate::review) fn has_draft(&self, id: &str) -> bool {
     if self.tape.sequence_id.as_deref() == Some(id) && !self.comparing_versions() {
-      self.sequence_changed() || self.comparison.adjusted()
+      self.sequence_changed() || self.comparison.adjusted() || self.drafts.book.dirty(id)
     } else {
-      self.tabs.get(id).is_some_and(Tab::changed)
+      self.tabs.get(id).is_some_and(Tab::changed) || self.drafts.book.dirty(id)
     }
   }
 

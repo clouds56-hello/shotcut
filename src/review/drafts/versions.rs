@@ -50,16 +50,23 @@ struct Prepared {
 }
 
 impl Prepared {
-  fn read(directory: &Path, versions: [u64; 2], cancelled: &AtomicBool) -> Result<Self, String> {
-    let read = |version| -> Result<Edit, String> {
-      let edit: Edit = store::read(directory, version)
+  fn read(
+    directory: &Path,
+    versions: [u64; 2],
+    saved: [Option<Edit>; 2],
+    cancelled: &AtomicBool,
+  ) -> Result<Self, String> {
+    let read = |version, stored: Option<Edit>| -> Result<Edit, String> {
+      let edit: Edit = stored
+        .map_or_else(|| store::read(directory, version), Ok)
         .map_err(|_| format!("Could not read edit v{version}. Refresh the clip folder."))?;
       edit
         .validate()
         .map_err(|error| format!("Edit v{version}. {error}"))?;
       Ok(edit)
     };
-    let edits = [read(versions[0])?, read(versions[1])?];
+    let [a, b] = saved;
+    let edits = [read(versions[0], a)?, read(versions[1], b)?];
     let music =
       music::PreparedPair::prepare(edits.each_ref().map(|edit| edit.music.clone()), cancelled)?;
     Ok(Self {
@@ -210,7 +217,9 @@ impl Review {
     let token = Arc::new(AtomicBool::new(false));
     self.drafts.preparing = Some(Request(token.clone()));
     let cancelled = token.clone();
-    let work = cx.background_spawn(async move { Prepared::read(&directory, versions, &cancelled) });
+    let saved = versions.map(|v| self.drafts.book.saved.get(&v).cloned());
+    let work =
+      cx.background_spawn(async move { Prepared::read(&directory, versions, saved, &cancelled) });
     cx.spawn(async move |view, cx| {
       let result = work.await;
       let _ = view.update(cx, |view, cx| {
@@ -379,6 +388,7 @@ impl Review {
       return;
     };
     let number = session.version(session.active).number;
+    self.tape.historical = self.drafts.book.by_version(number);
     if let Some(selected) = self.drafts.versions.iter().position(|&v| v == number) {
       self.drafts.selected = selected;
     }

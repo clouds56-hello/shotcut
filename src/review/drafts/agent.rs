@@ -56,6 +56,8 @@ impl Review {
       can_export && !self.comparing_versions() && !self.notes.composing() && !self.notes.saving();
     json!({
       "mode": mode,
+      "history":self.tape.sequence_id.as_deref().map(|id|self.drafts.book.state(id)),
+      "preview_revision":self.tape.historical,"history_panel":self.drafts.book.panel,
       "sequence_id":self.tape.sequence_id,
       "versions": self.drafts.versions,
       "selected_version": self.drafts.selected(),
@@ -102,8 +104,11 @@ impl Review {
       )?;
       return match action {
         Action::Save {} => {
-          self.write_version(edit, false);
-          Ok(json!({"sequence_id":id,"pending":true}))
+          self.write_version(edit, false, cx);
+          if let Some(message) = &self.drafts.error {
+            return Err(edit_error(message).to_owned());
+          }
+          Ok(json!({"sequence_id":id,"pending":self.drafts.busy()}))
         }
         Action::Export {} => serde_json::from_str(&edit.clipboard_json()?)
           .map_err(|_| "Could not export this edit.".into()),
@@ -208,6 +213,9 @@ impl Review {
           && self.comparison.proposed().is_none()
         {
           return Err("Wait for the proposed cut to settle or use discard explicitly.".into());
+        }
+        if matches!(action, Action::Discard {}) && !self.discard_history(cx) {
+          return Err("Could not discard the draft.".into());
         }
         self.return_to_review(cx);
       }

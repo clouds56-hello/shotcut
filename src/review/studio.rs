@@ -124,7 +124,7 @@ impl Review {
         }
         Ok::<_, String>(render::Shot {
           id,
-          path: root.join(clip.source_basename()?),
+          path: clip.media_path(root)?,
           source,
           audio,
           guides: crate::effects::guides(clip),

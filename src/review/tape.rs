@@ -24,6 +24,8 @@ pub(super) struct SourceTape {
   pub(super) recipe: crate::effects::Recipe,
   pub(super) placements: Placements,
   pub(super) sequence_id: Option<String>,
+  pub(super) historical: Option<u64>,
+  pub(super) changed_cut: bool,
   pub(super) baseline_music: Option<music::MusicSettings>,
   pub(super) enabled: bool,
   map: TapeMap,

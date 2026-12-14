@@ -9,7 +9,7 @@ mod watch;
 
 use super::*;
 use crate::agent::Server;
-pub(super) use fingerprint::fingerprint;
+pub(super) use fingerprint::{fingerprint, hex};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::time::Instant;
@@ -43,6 +43,7 @@ const OPS: &[&str] = &[
   "effects",
   "render",
   "project",
+  "history",
   "state",
   "wait",
   "watch",
@@ -89,6 +90,7 @@ fn read_only(command: &Value) -> bool {
           Some("patch" | "set_curve" | "set" | "apply" | "bypass" | "replace")
         )
     }
+    Some("history") => matches!(action, Some("get" | "list")),
     Some("project") => action == Some("list"),
     Some("trim") => command["dry_run"] == true,
     Some("edit" | "notes") => matches!(action, Some("list" | "export")),
@@ -211,7 +213,45 @@ impl Review {
               || command["target_sequence"]
                 .as_str()
                 .is_some_and(|id| view.tabs.contains_key(id));
-            match view.execute(command, write, window, cx) {
+            if write {
+              view.flush_history(cx);
+            }
+            let mut target = command["target_sequence"].as_str().map(str::to_owned);
+            if matches!(command["op"].as_str(), Some("project" | "history")) {
+              target = command["sequence_id"].as_str().map(str::to_owned);
+            }
+            let op = command["op"].as_str().unwrap_or_default();
+            let operation = command["action"]
+              .as_str()
+              .map_or_else(|| op.into(), |action| format!("{op}.{action}"));
+            let record = write
+              && (matches!(
+                op,
+                "trim"
+                  | "move"
+                  | "remove"
+                  | "undo"
+                  | "redo"
+                  | "shot"
+                  | "transition"
+                  | "speed"
+                  | "camera"
+                  | "effects"
+                  | "music"
+                  | "cut"
+              ) || operation == "project.replace");
+            view.drafts.book.agent = true;
+            let response = view.execute(command, write, window, cx).and_then(|data| {
+              if record && let Some(id) = target.or_else(|| view.tape.sequence_id.clone()) {
+                view.record_cut(&id, Some(&operation)).map_err(|e| {
+                  view.drafts.error = Some(format!("Could not record draft. {e}"));
+                  "The edit is in memory but the draft write failed.".to_owned()
+                })?;
+              }
+              Ok(data)
+            });
+            view.drafts.book.agent = false;
+            match response {
               Ok(data) => {
                 if write {
                   if let Some(next) = binding {
@@ -318,6 +358,17 @@ impl Review {
       .as_object_mut()
       .and_then(|fields| fields.remove("target_sequence"));
     let parked = self.resolve_target(&command, target.as_ref(), write)?;
+    if let Some(expected) = command
+      .as_object_mut()
+      .and_then(|f| f.remove("if_revision"))
+    {
+      let id = if matches!(command["op"].as_str(), Some("project" | "history")) {
+        command["sequence_id"].as_str()
+      } else {
+        self.edit_view(parked).tape.sequence_id.as_deref()
+      };
+      self.check_revision(id, &expected)?;
+    }
     if (write || command["dry_run"] == true || command["op"] == "trim")
       && let Some(expected) = command
         .as_object_mut()
@@ -379,6 +430,7 @@ impl Review {
         return self.agent_effects(parked, command, cx);
       }
       Some("render") => return self.render_target(parked, command, cx),
+      Some("history") => return self.agent_revisions(command, cx),
       Some("project") => return self.agent_project(command, window, cx),
       Some("edit") => return self.agent_edit(parked, command, window, cx),
       Some("notes") => return self.agent_notes(command, window, cx),
@@ -397,7 +449,8 @@ impl Review {
           "transition_actions":["set"],"render_actions":["frame","range","export","status","cancel"],
           "monitor_views":["program","source","framing","source_incoming","framing_incoming"],
           "target_sequence":true,"background_sequences":true,
-          "project_actions":["list","library","open","source","replace","focus","reload"],
+          "history_actions":["list","get","verify","preview","resume","branch","checkout","restore","discard","panel"],"if_revision":true,
+          "project_actions":["list","library","open","source","replace","focus","reload","snapshot","preview_snapshot"],
           "edit_actions":["list","picks","open","compare","cancel_compare","switch","edit_active","save","export","keep_editing","return","discard"],
           "notes_actions":["list","add","update","resolve","jump","panel","export"],
           "music_actions":["state","tracks","load","set","hits","align","undo","remove"],

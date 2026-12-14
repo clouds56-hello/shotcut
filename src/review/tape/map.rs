@@ -332,6 +332,7 @@ mod tests {
   fn clip(start_ms: u64, end_ms: u64) -> Clip {
     Clip {
       metadata_path: Default::default(),
+      linked_source: None,
       schema_version: 1,
       source_collection: "sample".into(),
       segment_id: start_ms.to_string(),

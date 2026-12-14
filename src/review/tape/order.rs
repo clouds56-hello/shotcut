@@ -268,6 +268,7 @@ impl SourceTape {
   }
 
   fn commit_shots(&mut self, clips: &[Clip], shots: Vec<Shot>) {
+    self.changed_cut = true;
     self.dismiss_exit();
     let viewport = self.viewport;
     self.recipe = self.order.history.effects().clone();

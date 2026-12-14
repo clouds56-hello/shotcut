@@ -13,7 +13,7 @@ socket="$session/review.sock"
 ./target/debug/clip-review --project ./local/project.json --agent-socket "$socket" &
 ```
 
-For standalone clip review, replace `--project ./local/project.json` with `--clips-dir ./clips --source-dir ./media`. A project supplies both directories and its own music paths. Combining `--project` with either directory flag or `--music` is an error.
+For standalone clip review, replace `--project ./local/project.json` with `--clips-dir ./clips --source-dir ./media`. A project supplies both directories and its music paths. The `.cutproj` and standalone `.cut` formats also accept a `--source-dir` override to relink media. See [sequence documents](sequence-files.md) for migration and verification.
 
 The socket directory must belong to the current account, have mode 0700 and contain no symlink components. Use a new socket name of at most 103 bytes including its directory. The viewer checks the peer account and creates the socket with mode 0600. Other processes under that account with access to the socket can read the clip data and change the review. The endpoint refuses commands after a switch to another clip folder. Closing the viewer ends the connection. Use a fresh directory after an unclean exit.
 
@@ -30,6 +30,8 @@ The CLI accepts a JSON object as its final argument or from standard input. For 
 For the editing commands, see [camera and effects](effects.md), [speed and transitions](timing.md) and [render jobs](render-engine.md). Use `wait` after changing the view or playhead. Send `{"op":"render","action":"status"}` to check a background export.
 
 ## Work in one project
+
+In a `.cutproj` workspace the [history API](sequence-files.md#agent-requests) can inspect or switch branches, preview a revision and restore a cut. Use `project.snapshot` to remember all heads together. Read `project.list` for the snapshot map and each sequence's current head, branch and media check.
 
 Send one JSON object at a time. The `capabilities` response lists `project_actions`. Each project request returns the project summary in `data`.
 
@@ -54,7 +56,7 @@ To replace an existing named sequence, send its **complete** shot list. Every en
 {"op":"wait"}
 ```
 
-`replace` validates the list before opening it as an unsaved draft. Read `timeline` for the live shot list. The project summary describes the latest saved or base cut. Opening another project tab keeps the draft in memory. A reload requires all drafts to be saved or discarded. Replacing a sequence or opening its base requires resolving changes on that sequence only. See [saved edits and project audio](agent-edits.md#named-sequences).
+`replace` validates the list before opening it as an unsaved draft. Read `timeline` for the live shot list. The project summary describes the branch head in a sequence document or the latest saved or base cut in a legacy project. Opening another project tab keeps the draft in memory. A reload requires all drafts to be saved or discarded. Replacing a sequence or opening its base requires resolving changes on that sequence only. See [saved edits and project audio](agent-edits.md#named-sequences).
 
 ## Edit while the reviewer browses
 
@@ -78,7 +80,7 @@ For example, this trims the second shot in the [sample project](../README.md#ope
 - `target_sequence` supports `timeline`, `trim`, `move`, `remove`, `undo`, `redo`, `shot`, `speed`, `transition`, `camera`, effects list/sample/patch/replace/bypass, music state/hits/load/set/remove, edit export/save and render frame/range/export. Render status and cancellation use the job ID. Each job reports its sequence ID.
 - Playback, seeking, focus and cut comparison belong to the visible player. Leave them alone when editing in the background. A pending proposed cut must be resolved on its tab before further background writes.
 - A missing target or an unsupported targeted operation fails. The viewer checks `if_timeline` and `if_effects` against the addressed sequence. After the reviewer switches tabs, an unscoped edit can fail if the last agent target differs from the visible sequence. Keep using explicit IDs to prevent an edit from landing on another sequence with matching shot names.
-- Drafts live in the open window. Use Save for durability. Explicitly discarding the visible draft leaves other tabs intact.
+- The viewer records applied changes in each `.cut` document. Use Save to assign a version number. In a legacy project drafts live in memory until saved. Explicitly discarding the visible draft leaves other tabs intact.
 
 ## Make a draft
 

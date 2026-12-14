@@ -52,3 +52,7 @@
 *.WEBP
 *.mlt
 *.fcpxml
+
+*.cut
+*.cut-*
+*.cutproj

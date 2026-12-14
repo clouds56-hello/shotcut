@@ -4,6 +4,7 @@ mod metal;
 
 use crate::timing::TransitionKind;
 pub use lut::lut_path;
+pub(crate) use lut::validate_name as validate_lut_name;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 

@@ -353,6 +353,9 @@ impl Review {
         if owner.is_none() {
           view.sync_music(cx);
         }
+        // Publish any edit waiting on this tab's track before reporting
+        // a settled viewer to the agent.
+        view.flush_history(cx);
         cx.notify();
       });
     })

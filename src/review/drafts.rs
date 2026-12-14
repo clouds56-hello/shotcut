@@ -1,4 +1,5 @@
 mod agent;
+pub(crate) mod cut;
 mod model;
 mod store;
 mod versions;
@@ -26,6 +27,7 @@ enum Completed {
 #[derive(Default)]
 pub(super) struct Drafts {
   versions: Vec<u64>,
+  pub(super) book: cut::Book,
   pub(super) latest: std::collections::HashMap<String, (u64, Edit)>,
   selected: usize,
   reference: Option<usize>,
@@ -191,13 +193,31 @@ impl Review {
     self.drafts.feedback.clear();
     self.drafts.error = None;
     match self.capture_edit() {
-      Ok(edit) => self.write_version(edit, leave),
+      Ok(edit) => self.write_version(edit, leave, cx),
       Err(message) => self.drafts.error = Some(message),
     }
     cx.notify();
   }
 
-  fn write_version(&mut self, edit: Edit, leave: bool) {
+  fn write_version(&mut self, edit: Edit, leave: bool, cx: &mut Context<Self>) {
+    if self.project.as_ref().is_some_and(|p| p.portable()) {
+      self.drafts.error = self
+        .save_document(&edit)
+        .map_err(|e| e.to_string())
+        .and_then(|version| {
+          self.finish_edit(
+            Completed::Saved {
+              version,
+              edit,
+              leave,
+            },
+            cx,
+          )
+        })
+        .err();
+      cx.notify();
+      return;
+    }
     let directory = self.clips_dir.clone();
     if !leave && matches!(edit.resume, Cursor::Playhead { .. }) && self.project.is_some() {
       self.drafts.saving_tab = edit.sequence_id.clone();
@@ -249,8 +269,10 @@ impl Review {
     self.focus_player(window, cx);
     self.drafts.error = None;
     let directory = self.clips_dir.clone();
+    let saved = self.drafts.book.saved.get(&version).cloned();
     self.drafts.pending = Some(thread::spawn(move || {
-      store::read(&directory, version)
+      saved
+        .map_or_else(|| store::read(&directory, version), Ok)
         .map(|edit| Completed::Opened(version, edit))
         .map_err(|_| format!("Could not read edit v{version}. Try another version or refresh."))
     }));
@@ -286,6 +308,7 @@ impl Review {
         self.park_review(sequence.indices, Some(version), cx);
         self.set_edit_tape(&sequence.trims, sequence.placements, sequence.effects);
         self.tape.sequence_id = edit.sequence_id;
+        self.tape.historical = self.drafts.book.by_version(version);
         self.tape.baseline_music = edit.music.clone();
         self.restore_music(edit.music, cx);
         edit.resume

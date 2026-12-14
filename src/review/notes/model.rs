@@ -207,11 +207,37 @@ impl Record {
 
 impl Notes {
   pub(in crate::review) fn load(root: &Path, clips: &[Clip]) -> Self {
+    Self::load_with_history(root, clips, &cut::Book::default())
+  }
+
+  pub(in crate::review) fn load_with_history(
+    root: &Path,
+    clips: &[Clip],
+    book: &cut::Book,
+  ) -> Self {
     let mut notes = Self::default();
-    let Ok(files) = store::load::<Note>(root) else {
+    let Ok(mut files) = store::load::<Note>(root) else {
       notes.error = Some("Could not read review notes. Check the folder and refresh.".into());
       return notes;
     };
+    let Ok(embedded) = book.notes() else {
+      notes.error = Some("Could not read sequence notes.".into());
+      return notes;
+    };
+    files.retain(|(key, entry)| {
+      !embedded.contains_key(key)
+        && !entry
+          .as_ref()
+          .ok()
+          .and_then(|n| n.anchor.sequence_id.as_deref())
+          .is_some_and(|id| book.contains(id))
+    });
+    for (key, body) in embedded {
+      files.push((
+        key,
+        serde_json::from_str(&body).map_err(std::io::Error::other),
+      ));
+    }
     let indices: HashMap<_, _> = clips
       .iter()
       .enumerate()

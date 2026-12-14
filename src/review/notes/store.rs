@@ -45,7 +45,9 @@ fn read<T: DeserializeOwned>(dir: &File, name: &str) -> io::Result<T> {
   Ok(serde_json::from_reader(BufReader::new(file))?)
 }
 
-pub(super) fn load<T: DeserializeOwned>(root: &Path) -> io::Result<Vec<(String, io::Result<T>)>> {
+pub(in crate::review) fn load<T: DeserializeOwned>(
+  root: &Path,
+) -> io::Result<Vec<(String, io::Result<T>)>> {
   let dir = match folder(root, false) {
     Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
     other => other?,

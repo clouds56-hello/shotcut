@@ -1,0 +1,129 @@
+use super::*;
+use std::io::Write;
+
+pub(in crate::review) fn record_render(
+  path: &Path,
+  rev: u64,
+  actor: &str,
+  render: Value,
+) -> Result<()> {
+  let db = open(path, true)?;
+  db.execute(
+    "INSERT INTO renders(revision,created_ms,actor,body) VALUES(?,?,?,?)",
+    (rev, now(), actor, render.to_string()),
+  )?;
+  Ok(())
+}
+
+pub(in crate::review) fn save_note<T: Serialize>(
+  path: &Path,
+  rev: u64,
+  actor: &str,
+  id: &str,
+  before: Option<&T>,
+  note: &T,
+) -> Result<()> {
+  let mut db = open(path, true)?;
+  let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+  let previous: Option<String> = tx
+    .query_row(
+      "SELECT body FROM annotations WHERE id=? ORDER BY event DESC LIMIT 1",
+      [id],
+      |r| r.get(0),
+    )
+    .optional()?;
+  let expected = before.map(serde_json::to_value).transpose()?;
+  let current = previous
+    .as_deref()
+    .map(serde_json::from_str::<Value>)
+    .transpose()?;
+  ensure!(
+    expected == current,
+    "The note changed. Refresh before editing"
+  );
+  tx.execute(
+    "INSERT INTO annotations(id,revision,actor,body) VALUES(?,?,?,?)",
+    (id, rev, actor, serde_json::to_string(note)?),
+  )?;
+  tx.commit()?;
+  Ok(())
+}
+
+impl Book {
+  pub(in crate::review) fn notes(&self) -> Result<BTreeMap<String, String>> {
+    let mut notes = BTreeMap::new();
+    for history in self.files.values() {
+      let db = open(&history.path, false)?;
+      let mut query=db.prepare("SELECT id,body FROM annotations WHERE event IN (SELECT MAX(event) FROM annotations GROUP BY id)")?;
+      for result in query.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))? {
+        let (id, body) = result?;
+        ensure!(
+          notes.insert(id, body).is_none(),
+          "Conflicting annotation ID"
+        );
+      }
+    }
+    Ok(notes)
+  }
+}
+
+impl Review {
+  pub(in crate::review) fn pin_snapshot(
+    &mut self,
+    name: &str,
+    cx: &mut gpui::Context<Self>,
+  ) -> Result<(), String> {
+    self.flush_history(cx);
+    let mut work = || -> Result<()> {
+      let p = self.project.as_mut().context("No open project")?;
+      ensure!(
+        p.portable() && p.path.extension().is_some_and(|s| s == "cutproj"),
+        "A snapshot needs a .cutproj workspace"
+      );
+      ensure!(
+        name.trim() == name
+          && !name.is_empty()
+          && name.len() <= 100
+          && !name.chars().any(char::is_control),
+        "Use a short snapshot name"
+      );
+      ensure!(
+        !self.drafts.busy()
+          && self.drafts.book.pending.is_empty()
+          && self.drafts.error.is_none()
+          && !self.music.loading()
+          && !self.tabs.values().any(|t| t.music.loading()),
+        "Wait for all drafts to finish saving"
+      );
+      let mut manifest: Project = serde_json::from_slice(&fs::read(&p.path)?)?;
+      ensure!(
+        manifest.snapshots == p.snapshots
+          && manifest
+            .sequences
+            .iter()
+            .map(|s| &s.sequence_id)
+            .eq(p.sequences.iter().map(|s| &s.sequence_id)),
+        "Project changed on disk. Reload first"
+      );
+      let entries = self
+        .drafts
+        .book
+        .files
+        .iter()
+        .map(|(id, h)| (id.clone(), h.active().head))
+        .collect::<BTreeMap<_, _>>();
+      ensure!(
+        manifest.snapshots.insert(name.into(), entries).is_none(),
+        "This snapshot already exists"
+      );
+      let mut tmp = tempfile::NamedTempFile::new_in(p.path.parent().unwrap())?;
+      tmp.write_all(&serde_json::to_vec_pretty(&manifest)?)?;
+      tmp.as_file().sync_all()?;
+      tmp.persist(&p.path)?;
+      p.snapshots = manifest.snapshots;
+      cx.notify();
+      Ok(())
+    };
+    work().map_err(|e| e.to_string())
+  }
+}

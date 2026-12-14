@@ -44,7 +44,7 @@ fn options() -> Result<Option<Options>, String> {
   while let Some(arg) = args.next() {
     match arg.to_str() {
       Some("--help" | "-h") => return Ok(None),
-      Some("--project") => {
+      Some("--project" | "--sequence") => {
         if project_path.is_some() {
           return Err("Choose only one project.".into());
         }
@@ -72,7 +72,6 @@ fn options() -> Result<Option<Options>, String> {
         result.clips_dir = args.next().ok_or("--clips-dir needs a directory")?.into();
       }
       Some("--source-dir") => {
-        explicit_dirs = true;
         result.source_dir = Some(args.next().ok_or("--source-dir needs a directory")?.into());
       }
       _ => return Err(format!("Unknown argument: {}", arg.to_string_lossy())),
@@ -82,7 +81,13 @@ fn options() -> Result<Option<Options>, String> {
     if explicit_dirs || result.music.is_some() {
       return Err("A project supplies its clip, source and music paths.".into());
     }
-    let project = project::Project::load(&path)?;
+    let mut project = project::Project::load(&path)?;
+    if let Some(source) = &result.source_dir {
+      if !project.portable() {
+        return Err("Use --source-dir with a .cut or .cutproj only.".into());
+      }
+      project.source_dir = std::path::absolute(source).map_err(|e| e.to_string())?;
+    }
     result.clips_dir = project.clips_dir.clone();
     result.source_dir = Some(project.source_dir.clone());
     if result.agent_socket.is_some() {
@@ -114,10 +119,17 @@ fn options() -> Result<Option<Options>, String> {
 
 fn main() -> ExitCode {
   let mut args = env::args_os().skip(1);
-  if args.next().as_deref() == Some(std::ffi::OsStr::new("agent")) {
+  let cmd = args.next();
+  if matches!(
+    cmd.as_ref().and_then(|c| c.to_str()),
+    Some("migrate" | "verify")
+  ) {
+    return review::cut::cli(cmd.as_deref().unwrap() == "verify", args);
+  }
+  if cmd.as_deref() == Some(std::ffi::OsStr::new("agent")) {
     return agent::client(args);
   }
-  const USAGE: &str = "Usage: clip-review [--project MANIFEST | [--clips-dir DIRECTORY] [--source-dir DIRECTORY] [--music FILE]] [--resume] [--agent-socket PATH] [--agent-track FILE]...\n       clip-review agent --socket PATH [JSON]";
+  const USAGE: &str = "Usage: clip-review [--project MANIFEST | [--clips-dir DIRECTORY] [--source-dir DIRECTORY] [--music FILE]] [--resume] [--agent-socket PATH] [--agent-track FILE]...\n       clip-review agent --socket PATH [JSON]\n       clip-review migrate (--project MANIFEST [--earlier MANIFEST] | --clips-dir DIRECTORY --source-dir DIRECTORY) [--merge alternate=sequence] [--draft EXPORT] --output NEW_DIRECTORY [--full]\n       clip-review verify --project FILE [--source-dir DIRECTORY] [--full]\n       clip-review --sequence FILE.cut [--source-dir DIRECTORY]";
   let options = match options() {
     Ok(Some(options)) => options,
     Ok(None) => {

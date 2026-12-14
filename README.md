@@ -10,6 +10,17 @@ An agent can [preview a batch of trims](docs/agent.md#trim-an-active-sequence) w
 
 ## Open a project
 
+Use a [sequence workspace](docs/sequence-files.md) to keep each timeline, its drafts, branches, saved versions, notes and audio in one local `.cut` file. A small `.cutproj` joins those files to a shared library. To migrate an existing project, choose a new output directory.
+
+```sh
+cargo run -- migrate --project ./local/project.json --output ./local/cuts
+cargo run -- --project ./local/cuts/project.cutproj
+```
+
+Open **History** beside the sequence tabs to preview an earlier cut, return to the current draft, start a branch or restore an edit. The [history API](docs/sequence-files.md#agent-requests) supports the same operations on a background sequence.
+
+### Legacy projects
+
 A project uses one window and one player. **Library** browses the original clips. Each named sequence has its own ordered shots, playhead and saved versions. **Match source** goes from the current shot to its frame in the library. **Show export** reveals the existing render in Finder. The live timeline reads source files and applies the saved shot effects. To reproduce a previously rendered crop or grade, import the corresponding edit decisions.
 
 Run `cargo run -- --project ./local/project.json` on macOS. The manifest owns the source and clip directories. Relative paths resolve from the manifest directory. For example, place this manifest in `local/project.json` with one shot list in `local/sequences/short.json`.
@@ -173,7 +184,7 @@ Press N while reviewing a source, picks or a saved edit. In Compare, Tab selects
 
 Notes follow the original source frame through a reorder. The panel shows source time during review and current timeline time in previews. **All versions** includes notes from other versions, picks and source review for frames still visible. Removing or trimming away a frame hides its notes and keeps their files. An asterisk marks a note made on a draft. Apply or save an extended cut before annotating a newly included frame. Apply, save or reset a proposed cut before jumping or copying.
 
-**Copy** in Notes shares the open notes in the current filter as JSON. Each entry includes the text, source frame, current placement and original context. Check the text and file names before sharing. Each note lives in its own local file under `.clip-review/notes/`. A conflicting edit from another window requires a refresh. Saving a note leaves clip files, review flags and saved versions unchanged.
+**Copy** in Notes shares the open notes in the current filter as JSON. Each entry includes the text, source frame, current placement and original context. Check the text and file names before sharing. Sequence documents store their own note history. Library and legacy notes use individual files under `.clip-review/notes/`. A conflicting edit from another window requires a refresh. Saving a note leaves clip files, review flags and saved versions unchanged.
 
 ### Flag a take
 
@@ -220,11 +231,13 @@ An asterisk beside the sequence title marks unsaved shot changes. Command-Z and 
 1. Press P to preview your picks. Press Q to inspect a join and adjust its frames. Choose **Save version** or press Command-S. You can also save from the single viewer.
 2. The preview becomes **Edit v1** on the first save. Each save creates another version. The retained intervals, shot order and music travel together. The source clips and pick flags stay unchanged.
 3. Apply or save each adjusted join you want to keep before moving to the next. You can shorten a saved shot or extend it back to the original clip boundary. A plays the current cut, B plays the proposed one and R resets the proposal. **Play all** or Shift-P plays from the beginning. A saved edit stays open at the end.
-4. Press Escape to return to review. In **Saved edits** at the bottom of the Media Pool, use the arrows to select a version. **Open edit** or Shift-P opens it paused at the saved playhead or pair of frames. The latest version is selected on launch. Saving an older version creates a new branch of the edit history.
+4. Press Escape to return to review. In **Saved edits** at the bottom of the Media Pool, use the arrows to select a version. **Open edit** or Shift-P opens it paused. Legacy versions can also restore a saved playhead or pair of frames. The latest version is selected on launch. Saving an older version creates a new branch of the edit history.
 
-The viewer keeps each version in its own numbered JSON file under `.clip-review/edits/` in the clip folder. Saving works without `--resume`. Pick changes do not affect an existing edit. If a referenced clip is missing or its source identity or original interval has changed, the viewer reports the problem before loading the sequence. Restore the original clip and refresh to try again.
+In a sequence workspace each applied change creates a revision in the sequence document. **Save version** gives the cut a number. The playhead and pending comparison stay local to the window.
 
-Version files are local and can include the full path to the music file, its start offset, volume, enabled state and Solo setting. Keep them private. If the file moves, choose a replacement to retain the mix or remove the reference before saving again. Master mute belongs to the viewer. Returning from a reopened version restores the previous review track.
+Legacy projects and clip folders keep each saved version in its own numbered JSON file under `.clip-review/edits/` in the clip folder. Saving works without `--resume`. Pick changes do not affect an existing edit. If a referenced clip is missing or its source identity or original interval has changed, the viewer reports the problem before loading the sequence. Restore the original clip and refresh to try again.
+
+Legacy version files are local and can include the full path to the music file, its start offset, volume, enabled state and Solo setting. Keep them private. If the file moves, choose a replacement to retain the mix or remove the reference before saving again. Master mute belongs to the viewer. Returning from a reopened version restores the previous review track.
 
 Use **Copy edit** to send a sequence to the editing agent. The clipboard JSON includes the current proposal even before saving. It gives the base version, total duration and ordered shots, each with its segment ID, source filename, source bounds and matching timeline bounds in milliseconds. Ends are exclusive. The music cue includes only the filename, signed start offset, volume percentage, enabled state and Solo setting. Folder paths, notes, flags, ratings and playback position stay in the viewer. Copying leaves every version unchanged.
 

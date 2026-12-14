@@ -1,0 +1,211 @@
+use super::*;
+
+fn migrate(root: &Path) {
+  let status = Command::new(APP)
+    .current_dir(root)
+    .args([
+      "migrate",
+      "--project",
+      "project.json",
+      "--output",
+      "workspace",
+      "--full",
+    ])
+    .status()
+    .unwrap();
+  assert!(status.success());
+}
+
+#[test]
+#[ignore = "launches a native GPUI window"]
+fn history_survives_navigation_restart_and_a_standalone_relink() {
+  let folder = tempfile::tempdir().unwrap();
+  let root = folder.path().canonicalize().unwrap();
+  fs::set_permissions(&root, fs::Permissions::from_mode(0o700)).unwrap();
+  let originals = project_fixtures(&root);
+  migrate(&root);
+  let args = ["--project", "workspace/project.cutproj"];
+  let mut viewer = Viewer::launch_with(&root, &args);
+  let first = json!({"op":"project","action":"open","sequence_id":"first"});
+  let second = json!({"op":"project","action":"open","sequence_id":"second"});
+  let history = json!({"op":"history","action":"list","sequence_id":"first"});
+  let save = json!({"op":"edit","action":"save","target_sequence":"first"});
+  viewer.change(first.clone());
+  viewer.change(json!({"op":"history","action":"panel","sequence_id":"first","open":true}));
+  viewer.change(json!({"op":"notes","action":"add","text":"Review this opening"}));
+  viewer.change(save.clone());
+  viewer.change(second);
+  let screen = viewer.timeline();
+  let trim = json!({"op":"trim","target_sequence":"first","if_revision":2,"shots":[{"shot_id":"second-shot-id","start_ms":1520}]});
+  viewer.change(trim.clone());
+  viewer.reject(trim);
+  let data = viewer.call(history.clone())["data"].take();
+  assert_eq!(data["current"]["head"], 3, "{data}");
+  assert_eq!(data["current"]["draft"], true);
+  assert_eq!(data["revisions"][2]["actor"], "agent");
+  assert_eq!(data["revisions"][2]["operation"], "trim");
+  assert_eq!(data["annotations"][0]["revision"], 1);
+  assert_eq!(viewer.timeline()["shots"], screen["shots"]);
+  viewer.change(json!({"op":"project","action":"snapshot","name":"Together"}));
+  viewer.change(json!({"op":"history","action":"branch","name":"alternative","sequence_id":"first","revision":1}));
+  viewer.change(json!({"op":"history","action":"checkout","name":"main","sequence_id":"first"}));
+  viewer.change(first.clone());
+  assert_eq!(viewer.timeline()["shots"][2]["start_ms"], 1520);
+  drop(viewer);
+  fs::remove_file(root.join("s")).unwrap();
+  let mut viewer = Viewer::launch_with(&root, &args);
+  viewer.change(first.clone());
+  assert_eq!(viewer.timeline()["shots"][2]["start_ms"], 1520);
+  assert_eq!(viewer.state["edit"]["current_version"], 1);
+  viewer.change(save);
+  assert_eq!(viewer.state["edit"]["current_version"], 2);
+  viewer.change(json!({"op":"history","action":"preview","revision":2,"sequence_id":"first"}));
+  assert_eq!(viewer.timeline()["shots"][2]["start_ms"], 1440);
+  assert_eq!(viewer.state["edit"]["history"]["head"], 4);
+  viewer.change(json!({"op":"history","action":"resume","sequence_id":"first"}));
+  assert_eq!(viewer.timeline()["shots"][2]["start_ms"], 1520);
+  viewer.change(json!({"op":"history","action":"restore","revision":2,"sequence_id":"first"}));
+  assert_eq!(viewer.timeline()["shots"][2]["start_ms"], 1440);
+  assert_eq!(viewer.state["edit"]["history"]["head"], 5);
+  viewer.change(json!({"op":"history","action":"discard","sequence_id":"first"}));
+  assert_eq!(viewer.timeline()["shots"][2]["start_ms"], 1520);
+  viewer.change(
+    json!({"op":"project","action":"preview_snapshot","name":"Together","sequence_id":"first"}),
+  );
+  assert_eq!(viewer.state["edit"]["preview_revision"], 3);
+  viewer.change(json!({"op":"project","action":"library"}));
+  viewer.change(json!({"op":"edit","action":"compare","a":1,"b":2}));
+  assert_eq!(viewer.state["edit"]["mode"], "compare");
+  drop(viewer);
+  fs::remove_file(root.join("s")).unwrap();
+  for (p, original) in originals {
+    assert_eq!(fs::read(p).unwrap(), original);
+  }
+  assert!(!root.join("clips/.clip-review/edits").exists());
+  let standalone = root.join("standalone");
+  fs::create_dir(&standalone).unwrap();
+  fs::copy(
+    root.join("workspace/first.cut"),
+    standalone.join("single.cut"),
+  )
+  .unwrap();
+  fs::rename(
+    root.join("media/sample.mp4"),
+    root.join("media/renamed.mp4"),
+  )
+  .unwrap();
+  fs::rename(root.join("clips"), root.join("unavailable")).unwrap();
+  let mut viewer = Viewer::launch_with(
+    &root,
+    &[
+      "--sequence",
+      "standalone/single.cut",
+      "--source-dir",
+      "media",
+    ],
+  );
+  assert_eq!(viewer.timeline()["shots"][2]["start_ms"], 1520);
+  assert_eq!(viewer.state["clip_count"], 2);
+  assert_eq!(viewer.state["edit"]["versions"], json!([1, 2]));
+  assert_eq!(
+    viewer.call(json!({"op":"notes","action":"list"}))["data"][0]["text"],
+    "Review this opening"
+  );
+  viewer.change(json!({"op":"history","action":"verify","mode":"full","sequence_id":"first"}));
+  let deadline = Instant::now() + Duration::from_secs(5);
+  loop {
+    let data = viewer.call(history.clone())["data"].take();
+    if data["current"]["verification"]["status"] == "verified" {
+      assert_eq!(data["current"]["verification"]["mode"], "full");
+      break;
+    }
+    assert!(Instant::now() < deadline, "{data}");
+    thread::sleep(Duration::from_millis(50));
+  }
+  viewer.change(json!({"op":"render","action":"frame","width":160,"output":"check.png"}));
+  loop {
+    let info = viewer.call(json!({"op":"render","action":"status"}));
+    if info["data"]["status"] == "completed" {
+      break;
+    }
+    assert!(Instant::now() < deadline, "{info}");
+    thread::sleep(Duration::from_millis(50));
+  }
+  assert_eq!(viewer.call(history)["data"]["renders"][0]["revision"], 6);
+}
+
+#[test]
+#[ignore = "launches a native GPUI window"]
+fn merge_preserves_both_legacy_saves_and_an_exported_draft() {
+  let folder = tempfile::tempdir().unwrap();
+  let root = folder.path().canonicalize().unwrap();
+  fs::set_permissions(&root, fs::Permissions::from_mode(0o700)).unwrap();
+  let originals = project_fixtures(&root);
+  let mut legacy = Viewer::launch_with(&root, &["--project", "project.json"]);
+  for name in ["first", "second"] {
+    legacy.change(json!({"op":"project","action":"open","sequence_id":name}));
+    legacy.change(json!({"op":"edit","action":"save"}));
+  }
+  legacy.change(json!({"op":"trim","shots":[{"shot_id":"first-shot-id","start_ms":2240}]}));
+  let mut draft = legacy.call(json!({"op":"edit","action":"export"}))["data"].take();
+  let input = root.join("draft.json");
+  fs::write(&input, serde_json::to_vec(&draft).unwrap()).unwrap();
+  drop(legacy);
+  fs::remove_file(root.join("s")).unwrap();
+  let run = || {
+    Command::new(APP)
+      .current_dir(&root)
+      .args([
+        "migrate",
+        "--project",
+        "project.json",
+        "--draft",
+        "draft.json",
+        "--merge",
+        "second=first",
+        "--output",
+        "cuts",
+      ])
+      .output()
+      .unwrap()
+  };
+  let result = run();
+  assert!(
+    result.status.success(),
+    "{}",
+    String::from_utf8_lossy(&result.stderr)
+  );
+  assert!(!run().status.success());
+  let mut v = Viewer::launch_with(&root, &["--project", "cuts/project.cutproj"]);
+  assert_eq!(
+    v.call(json!({"op":"project","action":"list"}))["data"]["sequences"]
+      .as_array()
+      .unwrap()
+      .len(),
+    1
+  );
+  v.change(json!({"op":"project","action":"open","sequence_id":"first"}));
+  draft["sequence_id"] = json!("first");
+  assert_eq!(
+    v.call(json!({"op":"edit","action":"export"}))["data"],
+    draft
+  );
+  assert_eq!(v.state["edit"]["history"]["draft"], true);
+  assert_eq!(v.state["edit"]["history"]["branch"], "second");
+  assert_eq!(v.state["edit"]["versions"], json!([1, 2]));
+  v.change(json!({"op":"history","action":"checkout","sequence_id":"first","name":"main"}));
+  assert_eq!(v.state["edit"]["current_version"], 1);
+  assert_eq!(v.timeline()["shots"].as_array().unwrap().len(), 3);
+  v.change(json!({"op":"history","action":"checkout","sequence_id":"first","name":"second"}));
+  assert_eq!(v.state["edit"]["current_version"], 2);
+  assert_eq!(v.timeline()["shots"][0]["start_ms"], 2240);
+  v.change(json!({"op":"history","action":"preview","sequence_id":"first","revision":3}));
+  v.change(json!({"op":"trim","shots":[{"shot_id":"first-shot-id","start_ms":1080}]}));
+  assert_eq!(v.state["edit"]["history"]["branch"], "edit-6");
+  let list = v.call(json!({"op":"history","action":"list","sequence_id":"first"}));
+  assert_eq!(list["data"]["branches"]["second"]["head"], 5);
+  assert_eq!(list["data"]["revisions"][5]["parent"], 3);
+  for (p, original) in originals {
+    assert_eq!(fs::read(p).unwrap(), original);
+  }
+}

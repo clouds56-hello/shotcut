@@ -10,7 +10,7 @@ use std::{
 
 const MAX_BYTES: u64 = 32 * 1024 * 1024;
 
-pub(super) fn validate_name(name: &str) -> Result<(), String> {
+pub(crate) fn validate_name(name: &str) -> Result<(), String> {
   if name.len() > 255
     || name.starts_with('.')
     || name.contains(['/', '\\', ':'])

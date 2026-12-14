@@ -13,6 +13,13 @@ enum Action {
   List {},
   Focus {},
   Reload {},
+  Snapshot {
+    name: String,
+  },
+  PreviewSnapshot {
+    name: String,
+    sequence_id: String,
+  },
   Library {},
   Open {
     sequence_id: String,
@@ -34,7 +41,7 @@ enum Action {
 }
 
 impl Sequence {
-  fn resolve(&self, clips: &[Clip]) -> Result<drafts::Sequence, String> {
+  pub(in crate::review) fn resolve(&self, clips: &[Clip]) -> Result<drafts::Sequence, String> {
     let mut resolved =
       drafts::Sequence::assemble(clips, self.shots.iter().map(Into::into).collect())?;
     resolved.effects = self.effects.clone();
@@ -43,7 +50,7 @@ impl Sequence {
 
   // A final mix is locked to the original cut. A new order or trim needs
   // the camera audio and standalone music instead.
-  fn soundtrack(&self, base: bool) -> Option<music::MusicSettings> {
+  pub(in crate::review) fn soundtrack(&self, base: bool) -> Option<music::MusicSettings> {
     let mix = self.mix.as_ref().filter(|path| base && path.is_file());
     let path = mix.or(self.music.as_ref())?;
     Some(music::MusicSettings {
@@ -69,8 +76,20 @@ impl Review {
     self.can_navigate_project()?;
     self.check_reset()?;
     let previous = self.project.as_ref().ok_or("Open a project first.")?;
-    let project = crate::project::Project::load(&previous.path)
+    let mut project = crate::project::Project::load(&previous.path)
       .map_err(|_| "Cannot reload project. Check the manifest and shot lists.")?;
+    if previous.portable() {
+      if !project.portable()
+        || !previous
+          .sequences
+          .iter()
+          .map(|s| &s.file)
+          .eq(project.sequences.iter().map(|s| &s.file))
+      {
+        return Err("Reopen the workspace to change document files.".into());
+      }
+      project.source_dir = previous.source_dir.clone();
+    }
     if previous.clips_dir != project.clips_dir || previous.source_dir != project.source_dir {
       return Err("Reopen the project to change its source or clip directory.".into());
     }
@@ -157,7 +176,8 @@ impl Review {
     if !base {
       if self.tape.sequence_id.as_deref() == Some(id)
         && !self.comparing_versions()
-        && (self.has_draft(id)
+        && (self.drafts.book.contains(id)
+          || self.has_draft(id)
           || self.preview.as_ref().and_then(|p| p.version)
             == self.drafts.latest.get(id).map(|x| x.0))
       {
@@ -171,7 +191,13 @@ impl Review {
     let sequence = self.sequence(id)?;
     // Resolve every source before leaving the currently playable timeline.
     let (resolved, music, version) =
-      if let Some((number, edit)) = self.drafts.latest.get(id).filter(|_| !base) {
+      if let Some((edit, version)) = self.drafts.book.head(id).filter(|_| !base) {
+        (
+          edit.resolve(&self.library.clips)?,
+          edit.music.clone(),
+          version,
+        )
+      } else if let Some((number, edit)) = self.drafts.latest.get(id).filter(|_| !base) {
         (
           edit.resolve(&self.library.clips)?,
           edit.music.clone(),
@@ -184,12 +210,25 @@ impl Review {
           None,
         )
       };
-    self.release_tab(id)?;
+    if self.drafts.book.contains(id) && !base {
+      self.tabs.remove(id);
+    } else {
+      self.release_tab(id)?;
+    }
     self.install_sequence(id, resolved, music, version, background, cx);
+    if self.drafts.book.contains(id) {
+      let dirty = self.drafts.book.dirty(id);
+      let (_, tape) = self.edit_tape_mut(background.then_some(id));
+      if base {
+        tape.historical = Some(1);
+      } else if dirty {
+        tape.mark_new_sequence();
+      }
+    }
     Ok(())
   }
 
-  fn install_sequence(
+  pub(in crate::review) fn install_sequence(
     &mut self,
     id: &str,
     resolved: drafts::Sequence,
@@ -255,8 +294,28 @@ impl Review {
     else {
       return current;
     };
-    let Some(mix) = &seq.mix else { return current };
-    let base = !target.tape.recipe.changes_time()
+    let imported = current
+      .as_ref()
+      .into_iter()
+      .chain(target.tape.baseline_music.as_ref())
+      .filter(|m| Some(&m.path) != seq.music.as_ref())
+      .find_map(|m| self.drafts.book.mix_for(&seq.sequence_id, &m.path));
+    let imported_shots = imported.map(|edit| edit.project_shots());
+    let original = imported_shots.as_ref().unwrap_or(&seq.shots);
+    let mix = imported
+      .and_then(|e| e.music.as_ref().map(|m| &m.path))
+      .or(seq.mix.as_ref());
+    let Some(mix) = mix else { return current };
+    let timing_matches = imported.map_or_else(
+      || !target.tape.recipe.changes_time(),
+      |e| {
+        e.effects.transitions == target.tape.recipe.transitions
+          && original
+            .iter()
+            .all(|s| e.effects.speed(&s.shot_id) == target.tape.recipe.speed(&s.shot_id))
+      },
+    );
+    let base = timing_matches
       && shots
         .map(|(key, range)| {
           (
@@ -265,7 +324,7 @@ impl Review {
             range,
           )
         })
-        .eq(seq.shots.iter().map(|shot| {
+        .eq(original.iter().map(|shot| {
           (
             shot.shot_id.as_str(),
             shot.clip_id.as_str(),
@@ -282,7 +341,9 @@ impl Review {
         return Some(saved.clone());
       }
       if current.is_some() {
-        return seq.soundtrack(true);
+        return imported
+          .and_then(|e| e.music.clone())
+          .or_else(|| seq.soundtrack(true));
       }
     }
     current
@@ -372,7 +433,7 @@ impl Review {
       .map(|s| {
         let latest = self.drafts.latest.get(&s.sequence_id);
         let (shot_count, duration_ms) =
-          latest.map(|(_, edit)| edit.summary()).unwrap_or_else(|| {
+          self.drafts.book.head(&s.sequence_id).map(|(edit,_)|edit).or_else(||latest.map(|(_,edit)|edit)).map(|edit| edit.summary()).unwrap_or_else(|| {
             (
               s.shots.len(),
               s.effects
@@ -387,12 +448,12 @@ impl Review {
           });
         let open=self.tabs.contains_key(&s.sequence_id) || (!self.comparing_versions() && self.tape.sequence_id.as_ref()==Some(&s.sequence_id));
         json!({"sequence_id":s.sequence_id,"name":s.name,"shot_count":shot_count,"open":open,
-        "draft":self.has_draft(&s.sequence_id),"duration_ms":duration_ms,"latest_version":latest.map(|(v,_)|v),
+        "history":self.drafts.book.state(&s.sequence_id),"draft":self.has_draft(&s.sequence_id),"duration_ms":duration_ms,"latest_version":self.drafts.book.head(&s.sequence_id).map(|(_,version)|version).unwrap_or_else(||latest.map(|(v,_)|*v)),
         "export":s.export.as_ref().and_then(|p|p.file_name()).map(|v|v.to_string_lossy())})
       })
       .collect();
     json!({"name":project.name,"clip_count":self.library.clips.len(),
-      "sequence_id":self.tape.sequence_id,"sequences":sequences})
+      "sequence_id":self.tape.sequence_id,"sequences":sequences,"schema_version":project.schema_version,"snapshots":project.snapshots})
   }
 
   pub(super) fn agent_project(
@@ -431,6 +492,20 @@ impl Review {
         return Ok(());
       }
       Action::Reload {} => self.reload_project(cx)?,
+      Action::Snapshot { name } => self.pin_snapshot(&name, cx)?,
+      Action::PreviewSnapshot { name, sequence_id } => {
+        let revision = *self
+          .project
+          .as_ref()
+          .and_then(|p| p.snapshots.get(&name))
+          .and_then(|entries| entries.get(&sequence_id))
+          .ok_or("Unknown sequence or snapshot.")?;
+        self.agent_revisions(
+          json!({"op":"history","action":"preview","sequence_id":sequence_id,"revision":revision}),
+          cx,
+        )?;
+        return Ok(());
+      }
       Action::Open {
         sequence_id,
         base,
@@ -477,7 +552,12 @@ impl Review {
         let music = base.soundtrack(shots == base.shots);
         let resolved =
           drafts::Sequence::assemble(&self.library.clips, shots.iter().map(Into::into).collect())?;
-        let version = self.drafts.latest.get(&sequence_id).map(|(v, _)| *v);
+        let version = self
+          .drafts
+          .book
+          .head(&sequence_id)
+          .map(|(_, v)| v)
+          .unwrap_or_else(|| self.drafts.latest.get(&sequence_id).map(|(v, _)| *v));
         self.release_tab(&sequence_id)?;
         self.install_sequence(&sequence_id, resolved, music, version, parked, cx);
         if parked {
@@ -487,9 +567,11 @@ impl Review {
             .unwrap()
             .tape
             .mark_new_sequence();
+          self.tabs.get_mut(&sequence_id).unwrap().tape.changed_cut = true;
           return Ok(());
         }
         self.tape.mark_new_sequence();
+        self.tape.changed_cut = true;
       }
     }
     self.focus_player(window, cx);
@@ -588,6 +670,7 @@ impl Review {
         )
         .when(self.preview.is_some(), |bar| {
           bar
+            .children(self.history_button(cx))
             .when_some(self.preview.as_ref().and_then(|p| p.version), |bar, v| {
               bar.child(
                 div()

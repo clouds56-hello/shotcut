@@ -4,7 +4,7 @@ Send one JSON object per request with `"op": "edit"`. Version numbers come from 
 
 ## Named sequences
 
-In a [project](agent.md#work-in-one-project), use `{"op":"project","action":"open","sequence_id":"short"}` to resume the open draft of `short` or load its latest saved cut. Add `"base":true` to inspect its original shot list. Each save creates a new version in the shared clip folder and associates it with the addressed sequence. See [background editing](agent.md#edit-while-the-reviewer-browses) to keep editing while the reviewer switches tabs. The original shot list and rendered media stay intact. To revisit a specific save, return to the library and open the numbered version.
+In a [project](agent.md#work-in-one-project), use `{"op":"project","action":"open","sequence_id":"short"}` to resume the open draft of `short` or load its latest saved cut. Add `"base":true` to inspect its original shot list. In a [sequence workspace](sequence-files.md), each save assigns a version number in that sequence's document. Legacy projects save numbered edits under the shared clip folder. See [background editing](agent.md#edit-while-the-reviewer-browses) to keep editing while the reviewer switches tabs. The original shot list and rendered media stay intact. To revisit a specific save, return to the library and open the numbered version.
 
 An optional `mix` is a rendered soundtrack timed to the original shot list. The original cut plays it solo at 100%. When a trim, move or removal changes that timing, the viewer switches to source audio and the optional `music` track at 70%. Saved versions remember their own audio settings. Wait for music to load before saving.
 
@@ -16,10 +16,10 @@ Start in review. Choose one of these requests.
 | --- | --- |
 | `{"op":"edit","action":"list"}` | Read the versions known to the viewer and the current state. |
 | `{"op":"edit","action":"picks"}` | Open all picks from this folder in source order, paused on the first shot. Filters do not limit the picks. |
-| `{"op":"edit","action":"open","version":4}` | Open version 4 paused at its saved playhead or pair of cut frames. |
+| `{"op":"edit","action":"open","version":4}` | Open version 4 paused. Legacy versions may supply a saved position. |
 | `{"op":"edit","action":"compare","a":1,"b":4}` | Load two distinct saved versions and their music. Start paused at the beginning of B in source matching mode. |
 
-`open`, `compare` and `save` run asynchronously. Poll `list` until `pending` is false, then check `error`, `mode` and `current_version`. A pending save is already in progress. Sending another save after it completes creates another version. To cancel a comparison while it loads, send `{"op":"edit","action":"cancel_compare"}`.
+`open` and `compare` run asynchronously. A document save completes in its SQLite transaction. Legacy saves run in the background. Poll `list` until `pending` is false, then check `error`, `mode` and `current_version`. A pending save is already in progress. Sending another save after it completes creates another version. To cancel a comparison while it loads, send `{"op":"edit","action":"cancel_compare"}`.
 
 An example response after comparison finishes follows.
 

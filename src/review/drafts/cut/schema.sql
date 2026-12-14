@@ -1,0 +1,28 @@
+PRAGMA application_id = 1129665585;
+PRAGMA user_version = 1;
+CREATE TABLE document (
+  id TEXT PRIMARY KEY, name TEXT NOT NULL, current_branch TEXT NOT NULL,
+  music TEXT, mix TEXT
+) STRICT;
+CREATE TABLE revisions (
+  id INTEGER PRIMARY KEY,
+  parent INTEGER REFERENCES revisions, copied_from INTEGER REFERENCES revisions,
+  branch TEXT NOT NULL, actor TEXT NOT NULL, operation TEXT NOT NULL,
+  created_ms INTEGER, version INTEGER UNIQUE, body TEXT NOT NULL
+) STRICT;
+CREATE TABLE branches (
+  name TEXT PRIMARY KEY,
+  head INTEGER NOT NULL REFERENCES revisions,
+  checkpoint INTEGER NOT NULL REFERENCES revisions
+) STRICT;
+CREATE TABLE sources (name TEXT PRIMARY KEY, bytes INTEGER NOT NULL, quick_v1 TEXT NOT NULL, sha256 TEXT) STRICT;
+CREATE TABLE clips (id TEXT PRIMARY KEY, source TEXT NOT NULL REFERENCES sources, body TEXT NOT NULL) STRICT;
+CREATE TABLE assets (key TEXT PRIMARY KEY, kind TEXT NOT NULL, data BLOB NOT NULL) STRICT;
+CREATE TABLE annotations (
+  event INTEGER PRIMARY KEY, id TEXT NOT NULL,
+  revision INTEGER REFERENCES revisions, actor TEXT NOT NULL, body TEXT NOT NULL
+) STRICT;
+CREATE TABLE renders (
+  id INTEGER PRIMARY KEY, revision INTEGER NOT NULL REFERENCES revisions,
+  created_ms INTEGER NOT NULL, actor TEXT NOT NULL, body TEXT NOT NULL
+) STRICT;

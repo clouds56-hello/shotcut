@@ -196,7 +196,7 @@ impl Review {
     };
     let result = json!({"id":change.record.note.id, "note_revision":control::fingerprint(&change.record.note)});
     self.notes.reveal_after_save = change.prior.is_none();
-    self.notes.publish(self.clips_dir.clone(), change);
+    self.publish_note(change);
     Ok(result)
   }
 }

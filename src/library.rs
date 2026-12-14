@@ -9,6 +9,8 @@ use std::{
 pub struct Clip {
   #[serde(skip)]
   pub metadata_path: PathBuf,
+  #[serde(skip)]
+  pub linked_source: Option<PathBuf>,
   pub schema_version: u32,
   pub source_collection: String,
   pub segment_id: String,
@@ -143,7 +145,16 @@ impl Clip {
     Ok(name)
   }
 
-  fn validate(&self) -> Result<(), String> {
+  pub fn media_path(&self, root: &Path) -> Result<PathBuf, String> {
+    Ok(
+      self
+        .linked_source
+        .clone()
+        .unwrap_or(root.join(self.source_basename()?)),
+    )
+  }
+
+  pub(crate) fn validate(&self) -> Result<(), String> {
     if self.schema_version != 1 {
       return Err(format!(
         "Unsupported clip schema version {}.",
