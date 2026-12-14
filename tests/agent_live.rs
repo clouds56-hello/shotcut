@@ -351,6 +351,66 @@ fn file_previews_preserve_the_loaded_recording_playhead_and_marks() {
 
 #[test]
 #[ignore = "runs an offscreen native viewer with local media"]
+fn marked_recordings_follow_live_range_changes_without_creating_clips() {
+  let folder = tempfile::tempdir().unwrap();
+  let root = folder.path().canonicalize().unwrap();
+  fs::set_permissions(&root, fs::Permissions::from_mode(0o700)).unwrap();
+  let originals = fixtures(&root);
+  let media = root.join("media");
+  fs::copy(media.join("sample.mp4"), media.join("take.mp4")).unwrap();
+  let mut v = Viewer::launch(&root);
+  let filter = |scope: &str| json!({"op":"files","action":"filter","scope":scope});
+  let list = json!({"op":"files","action":"list","visible":true});
+  let mark =
+    |start_ms: u64| json!({"op":"marks","action":"set","start_ms":start_ms,"end_ms":start_ms+440});
+  let take = json!({"op":"files","action":"open","source_file":"take.mp4"});
+  v.change(take.clone());
+  v.change(filter("marked"));
+  assert_eq!(v.state["files"]["scope"], "marked");
+  assert_eq!(v.state["view"]["file_scope"], "marked");
+  assert_eq!(v.call(list.clone())["data"]["total"], 0);
+  v.reject(json!({"op":"files","action":"filter","scope":"all","unclipped":true,"query":"take"}));
+  assert_eq!(v.call(json!({"op":"state"}))["state"]["files"]["query"], "");
+  v.change(mark(760));
+  v.change(mark(840));
+  let result = v.call(list.clone());
+  assert_eq!(result["data"]["total"], 1);
+  let file = &result["data"]["files"][0];
+  assert_eq!(file["source_file"], "take.mp4");
+  assert_eq!(file["range"], json!({"start":840,"end":1280}));
+  assert_eq!(file["clip_count"], 0);
+  v.change(take.clone());
+  assert_eq!(v.state["source_ms"], 840);
+  assert_eq!(v.state["duration_ms"], 3000);
+  v.change(json!({"op":"seek","source_ms":2400}));
+  v.change(json!({"op":"marks","action":"clear"}));
+  assert_eq!(v.state["files"]["visible_count"], 0);
+  assert_eq!(v.state["source_ms"], 2400);
+  assert_eq!(v.state["view"]["file_marked_count"], 0);
+  v.change(mark(240));
+  v.change(json!({"op":"files","action":"open","source_file":"sample.mp4"}));
+  assert_eq!(v.state["files"]["scope"], "all");
+  v.change(mark(120));
+  v.change(filter("marked"));
+  assert_eq!(v.state["files"]["visible_count"], 2);
+  v.change(json!({"op":"transport","action":"next"}));
+  assert_eq!(v.state["source_ms"], 240);
+  v.change(json!({"op":"files","action":"filter","query":"SAMPLE"}));
+  assert_eq!(v.call(list.clone())["data"]["total"], 1);
+  assert_eq!(v.state["files"]["source_file"], "take.mp4");
+  v.change(json!({"op":"files","action":"filter","query":"","unclipped":true}));
+  assert_eq!(v.state["files"]["scope"], "unclipped");
+  v.change(take);
+  assert_eq!(v.state["source_ms"], 0);
+  assert_eq!(v.state["range"], json!({"start":240,"end":680}));
+  assert_eq!(v.call(list)["data"]["files"][0]["clip_count"], 0);
+  for (path, bytes) in originals {
+    assert_eq!(fs::read(path).unwrap(), bytes);
+  }
+}
+
+#[test]
+#[ignore = "runs an offscreen native viewer with local media"]
 fn file_marks_include_the_last_sample_and_stay_with_their_recording() {
   let folder = tempfile::tempdir().unwrap();
   let root = folder.path().canonicalize().unwrap();

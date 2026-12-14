@@ -24,6 +24,15 @@ pub(super) enum Mode {
   Grid,
 }
 
+#[derive(Default, Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum Scope {
+  #[default]
+  All,
+  Unclipped,
+  Marked,
+}
+
 #[derive(Default)]
 pub(super) struct Browser {
   pub(super) mode: Mode,
@@ -35,7 +44,7 @@ pub(super) struct Browser {
   selections: HashMap<String, Selection>,
   saved: Option<Box<preview::ReturnPoint>>,
   bookmark: Option<(String, u64)>,
-  pub(super) unclipped: bool,
+  pub(super) scope: Scope,
   scroll: UniformListScrollHandle,
   segments: UniformListScrollHandle,
   focus: Cell<Option<usize>>,
@@ -54,6 +63,24 @@ impl Browser {
   pub(super) fn visible_count(&self) -> usize {
     self.visible.len()
   }
+  pub(super) fn marked_count(&self) -> usize {
+    self.selections.len()
+  }
+
+  fn marked_range(&self, file: &SourceFile) -> Option<&Range<u64>> {
+    self.selections.get(&file.name).map(|s| &s.range)
+  }
+
+  // Only the Marked tab narrows the thumbnail to the retained action.
+  // The player still loads the complete file, including both handles.
+  fn preview_range(&self, file: &SourceFile) -> Option<&Range<u64>> {
+    if self.scope == Scope::Marked {
+      self.marked_range(file)
+    } else {
+      None
+    }
+  }
+
   fn unclipped_count(&self) -> usize {
     self.sources.unclipped_count
   }
@@ -86,13 +113,19 @@ impl Browser {
       .map(|s| s.marks)
       .unwrap_or_default()
   }
-  pub(super) fn set_marks(&mut self, marks: marks::Marks, bounds: Range<u64>) {
-    let Some(file) = self.selected() else { return };
+  // Return whether membership of the Marked tab changed.
+  pub(super) fn set_marks(&mut self, marks: marks::Marks, bounds: Range<u64>) -> bool {
+    let Some(file) = self.selected() else {
+      return false;
+    };
     let name = file.name.clone();
     if let Some(range) = marks.range(bounds) {
-      self.selections.insert(name, Selection { marks, range });
+      self
+        .selections
+        .insert(name, Selection { marks, range })
+        .is_none()
     } else {
-      self.selections.remove(&name);
+      self.selections.remove(&name).is_some()
     }
   }
 }
@@ -169,7 +202,11 @@ impl Review {
       .items
       .iter()
       .enumerate()
-      .filter(|(_, file)| !self.files.unclipped || file.clips.is_empty())
+      .filter(|(_, file)| match self.files.scope {
+        Scope::All => true,
+        Scope::Unclipped => file.clips.is_empty(),
+        Scope::Marked => self.files.selections.contains_key(&file.name),
+      })
       .filter(|(_, file)| query.is_empty() || file.name.to_lowercase().contains(&query))
       .map(|(i, _)| i)
       .collect();
@@ -237,7 +274,7 @@ impl Review {
     if let Some((index, _)) = choice
       && !self.files.visible.contains(&index)
     {
-      self.files.unclipped = false;
+      self.files.scope = Scope::All;
       self.clear_file_query(cx);
     }
     self.load_file(choice, cx);
@@ -294,6 +331,9 @@ impl Review {
     let Some(file) = self.files.selected() else {
       return;
     };
+    let requested = target
+      .and_then(|(_, t)| t)
+      .or_else(|| self.files.preview_range(file).map(|range| range.start));
     let Some(path) = file.path.clone() else {
       self.media = MediaState::Failed("Source file offline".into());
       return;
@@ -314,8 +354,7 @@ impl Review {
             if let Some(path) = view.files.selected().and_then(|f| f.path.as_deref()) {
               view.thumbnails.remember_file(path, &asset);
             }
-            let at = target
-              .and_then(|(_, t)| t)
+            let at = requested
               .unwrap_or(asset.start_ms)
               .clamp(asset.start_ms, asset.end_ms);
             player.set_muted(view.offscreen || view.muted);

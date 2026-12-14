@@ -421,7 +421,9 @@ impl Review {
     );
     view["file_count"] = json!(self.files.count());
     view["file_query"] = json!(self.file_search.read(cx).query());
-    view["files_unclipped"] = json!(self.files.unclipped);
+    view["file_scope"] = json!(self.files.scope);
+    view["file_marked_count"] = json!(self.files.marked_count());
+    view["files_unclipped"] = json!(self.files.scope == files::Scope::Unclipped);
     view["library_mode"] = json!(sequence.then_some(self.studio.pool_mode));
     view["library_scope"] = json!(sequence.then_some(self.studio.scope));
     view["library_query"] = json!(sequence.then(|| self.pool_search.read(cx).query()));
@@ -615,6 +617,7 @@ impl Review {
           "marks_actions":["in","out","go_in","go_out","clear","set","marker","next","previous","play","loop"],
           "transport_actions":playback::TRANSPORT, "cut_actions":playback::CUTS,
         });
+        capabilities["file_scopes"] = json!(["all", "unclipped", "marked"]);
         capabilities["file_modes"] = json!(["list", "grid"]);
         capabilities["files_actions"] = json!([
           "list", "open", "match", "filter", "clips", "refresh", "skim"

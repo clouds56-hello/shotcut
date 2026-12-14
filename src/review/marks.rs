@@ -82,11 +82,14 @@ impl Review {
     }
   }
 
-  pub(super) fn set_source_marks(&mut self, marks: Marks) {
+  pub(super) fn set_source_marks(&mut self, marks: Marks, cx: &mut Context<Self>) {
     if self.files.active() {
-      self
+      let changed = self
         .files
-        .set_marks(marks, self.snapshot.start_ms..self.snapshot.end_ms)
+        .set_marks(marks, self.snapshot.start_ms..self.snapshot.end_ms);
+      if changed && self.files.scope == files::Scope::Marked {
+        self.filter_files(cx);
+      }
     } else {
       self.marks = marks
     }
@@ -169,7 +172,7 @@ impl Review {
       let end = studio::frame_edge(ms, false).min(s.end_ms);
       let start = studio::frame_edge(ms.saturating_add(1), true).max(s.start_ms);
       marks.set(edge, start..end);
-      self.set_source_marks(marks);
+      self.set_source_marks(marks, cx);
       self.pause_monitor(cx);
       self.focus_player(window, cx);
       return;
@@ -178,7 +181,7 @@ impl Review {
     player.cancel_preview();
     if let Some(frame) = player.frame_bounds() {
       marks.set(edge, frame);
-      self.set_source_marks(marks);
+      self.set_source_marks(marks, cx);
       self.point_index = None;
       self.status = None;
       self.focus_player(window, cx);
@@ -193,7 +196,7 @@ impl Review {
     if self.snapshot.audition.is_some() {
       self.pause_monitor(cx)
     }
-    self.set_source_marks(Marks::default());
+    self.set_source_marks(Marks::default(), cx);
     self.status = None;
     if let Ok(player) = &mut self.player {
       player.cancel_preview();

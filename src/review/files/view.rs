@@ -250,11 +250,11 @@ impl Review {
 
   pub(in crate::review) fn file_pool(&self, width: u16, cx: &Context<Self>) -> Div {
     let rows = self.file_rows(width, cx);
-    let scope = |id: &'static str, label: String, empty: bool| {
-      tab_button(id, label, self.files.unclipped == empty)
+    let scope = |id: &'static str, label: String, filter: Scope| {
+      tab_button(id, label, self.files.scope == filter)
         .flex_1()
         .on_click(cx.listener(move |v, _, w, cx| {
-          v.files.unclipped = empty;
+          v.files.scope = filter;
           v.filter_files(cx);
           v.focus_player(w, cx);
         }))
@@ -298,12 +298,17 @@ impl Review {
           .child(scope(
             "all-files",
             format!("All   {}", self.files.count()),
-            false,
+            Scope::All,
           ))
           .child(scope(
             "unclipped",
             format!("No clips   {}", self.files.unclipped_count()),
-            true,
+            Scope::Unclipped,
+          ))
+          .child(scope(
+            "marked-files",
+            format!("Marked   {}", self.files.marked_count()),
+            Scope::Marked,
           )),
       )
       .when_some(self.files.sources.error.as_ref(), |d, e| {
@@ -316,6 +321,8 @@ impl Review {
             .text_color(rgb(MUTED))
             .child(if self.files.count() == 0 {
               "No video files in the media folder."
+            } else if self.files.scope == Scope::Marked && self.files.marked_count() == 0 {
+              "Press I or O in a recording to mark a range for this session."
             } else {
               "No matching files."
             }),

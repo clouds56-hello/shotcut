@@ -191,8 +191,15 @@ impl Thumbnails {
       .insert(path.to_owned(), media.into());
   }
 
-  pub fn file_poster(&self, path: &Path, window: &Window, cx: &App) -> Option<Arc<RenderImage>> {
-    self.request(Source::File(path), 1000, Target::Pool, window, cx)
+  pub fn file_poster(
+    &self,
+    path: &Path,
+    range: Option<&std::ops::Range<u64>>,
+    window: &Window,
+    cx: &App,
+  ) -> Option<Arc<RenderImage>> {
+    let at_ms = range.map_or(1000, |r| r.start + (r.end - r.start) / 2);
+    self.request(Source::File(path), at_ms, Target::Pool, window, cx)
   }
 
   pub fn file_strip(

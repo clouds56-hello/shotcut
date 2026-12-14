@@ -23,6 +23,7 @@ enum Request {
   Filter {
     query: Option<String>,
     unclipped: Option<bool>,
+    scope: Option<Scope>,
   },
   Clips {
     clip_id: Option<String>,
@@ -49,10 +50,10 @@ impl Review {
     });
     json!({
       "skim":skim,
-      "marked_count":self.files.selections.len(),
+      "scope":self.files.scope,"marked_count":self.files.marked_count(),
       "active":self.files.active(),"count":self.files.count(),"visible_count":self.files.visible.len(),
       "unclipped_count":self.files.unclipped_count(),
-      "query":self.file_search.read(cx).query(),"unclipped":self.files.unclipped,
+      "query":self.file_search.read(cx).query(),"unclipped":self.files.scope==Scope::Unclipped,
       "source_file":file.map(|f|&f.name),"clip_count":file.map(|f|f.clips.len()),
       "start_ms":ready.then_some(self.snapshot.start_ms),"end_ms":ready.then_some(self.snapshot.end_ms),
       "dimensions":self.files.dimensions,"error":error,"folder_error":self.files.sources.error,
@@ -112,7 +113,7 @@ impl Review {
             json!({"source_file":file.name,"available":file.path.is_some(),"bytes":file.bytes,
             "duration_ms":info.map(|m|m.end_ms-m.start_ms),"dimensions":info.map(|m|m.dimensions),
             "start_ms":info.map(|m|m.start_ms),"end_ms":info.map(|m|m.end_ms),
-            "range":self.files.selections.get(&file.name).map(|s|&s.range),
+            "range":self.files.marked_range(file),
             "clip_count":clips.len(),"clips":clips})
           })
           .collect();
@@ -167,7 +168,17 @@ impl Review {
           .ok_or("Select a clip or shot to match.")?;
         self.open_files(Some((file, Some(time))), cx)?;
       }
-      Request::Filter { query, unclipped } => {
+      Request::Filter {
+        query,
+        unclipped,
+        scope,
+      } => {
+        let scope = match (scope, unclipped) {
+          (Some(_), Some(_)) => return Err("Use either scope or unclipped.".into()),
+          (None, Some(true)) => Scope::Unclipped,
+          (None, Some(false)) => Scope::All,
+          (value, None) => value.unwrap_or(self.files.scope),
+        };
         if query
           .as_ref()
           .is_some_and(|text| text.contains(['\r', '\n', '\0']))
@@ -177,9 +188,7 @@ impl Review {
         if let Some(query) = query {
           self.file_search.update(cx, |s, cx| s.set_text(query, cx))
         }
-        if let Some(unclipped) = unclipped {
-          self.files.unclipped = unclipped
-        }
+        self.files.scope = scope;
         self.filter_files(cx);
         return Ok(self.file_state(cx));
       }

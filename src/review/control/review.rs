@@ -428,10 +428,13 @@ impl Review {
           return Err("Marks must stay inside the current source.".into());
         }
         self.clear_marks(cx);
-        self.set_source_marks(marks::Marks {
-          start: Some(start_ms),
-          end: Some(end_ms),
-        });
+        self.set_source_marks(
+          marks::Marks {
+            start: Some(start_ms),
+            end: Some(end_ms),
+          },
+          cx,
+        );
       }
       Marks::Marker { number, range } => {
         let index = number

@@ -36,16 +36,18 @@ A file is a complete recording. A clip is a saved source range in that recording
 | Request | Result |
 | --- | --- |
 | `{"op":"files","action":"list","offset":0,"limit":100}` | Return `total` and `files`. Each row includes `source_file`, `available`, `bytes`, `clip_count` and the linked `clips` in source order with their IDs and bounds. Set `visible:true` to apply the file filters. The page size is 1 to 500. |
-| `{"op":"files","action":"open","source_file":"take.mp4","source_ms":2400}` | Open the full recording and pause at the requested position. Use the exact filename from the list. Omitting the time starts at the first playable video sample. Omit both fields to resume Files. |
+| `{"op":"files","action":"open","source_file":"take.mp4","source_ms":2400}` | Open the full recording and pause at the requested position. Use the exact filename from the list. Omitting the time starts at the marked In when browsing Marked or the first playable video sample otherwise. Omit both fields to resume Files. |
 | `{"op":"files","action":"match"}` | Match the displayed shot or clip frame in the full recording. An explicit target clears file filters that would hide it. |
-| `{"op":"files","action":"filter","query":"","unclipped":true}` | Limit the list to filenames matching a case-insensitive substring and recordings with zero clips. Omitted fields keep their previous values. Filtering leaves the playhead alone. |
+| `{"op":"files","action":"filter","query":"","scope":"marked"}` | Filter by a case-insensitive filename substring and a scope of `all`, `unclipped` or `marked`. Omitted fields keep their previous values. Filtering leaves the playhead alone. |
 | `{"op":"view","file_mode":"grid","skim":true}` | Switch the Files panel to a thumbnail grid and enable skimming. Use `file_mode:"list"` to return to rows. Files and Clips share the skim toggle. |
 | `{"op":"files","action":"skim","source_file":"take.mp4","source_ms":2400}` | Temporarily show a frame in the paused source viewer. Omit both fields to dismiss it. |
 | `{"op":"files","action":"refresh"}` | In Files, rescan the source folder while preserving parked edits and the current recording when available. |
 | `{"op":"seek","source_ms":5200}` | Seek inside the open file, including time outside all saved ranges. Use the standard transport actions for playback, frame steps, previous and next file. |
 | `{"op":"files","action":"clips","clip_id":"turn"}` | Open a linked clip at the current frame if retained, otherwise at the clip start. Omit the ID to resume the previous Clips selection. |
 
-Use `wait` after opening or seeking. Check `state.files.active`, `state.files.source_file`, `state.files.start_ms`, `state.files.end_ms`, `state.files.dimensions` and `state.source_ms`. While a file is open, `state.duration_ms` covers the video track. The clip, shot, sequence and tape position are null. Use `target_sequence` to keep editing a parked sequence. The `watch` playback cursor follows file selection and paused seeks. The view cursor follows the filename search and the No clips filter.
+Use `wait` after opening or seeking. Check `state.files.active`, `state.files.source_file`, `state.files.start_ms`, `state.files.end_ms`, `state.files.dimensions` and `state.source_ms`. While a file is open, `state.duration_ms` covers the video track. The clip, shot, sequence and tape position are null. Use `target_sequence` to keep editing a parked sequence. The `watch` playback cursor follows file selection and paused seeks. The view cursor follows the filename search, scope and number of marked recordings.
+
+Use `state.files.scope` and `state.files.visible_count` to inspect the filter. The older `unclipped` boolean selects `unclipped` when true or `all` when false. Supply only one of `scope` and `unclipped`. In Marked, the thumbnail covers the marked interval. Previous and next file start at the marked In. Explicit source times for open, seek and skim still address the full recording. Clearing marks removes that row from Marked while leaving its recording loaded.
 
 Read `state.view.file_mode` and `state.view.file_columns` after layout. The column count is null when the file pane is hidden. Each `files.list` row gains `start_ms`, `end_ms`, `duration_ms` and `dimensions` when the viewer loads the recording or decodes a thumbnail. Until then these fields are null.
 

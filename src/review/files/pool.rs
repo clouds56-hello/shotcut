@@ -1,5 +1,5 @@
 //! One virtualized list for both source layouts. The picture area maps
-//! to source time, while the filename opens the start of a recording.
+//! to the complete recording or to its marked range in the Marked tab.
 use super::view::size_label;
 use super::*;
 use crate::thumbnails::FileInfo;
@@ -101,6 +101,44 @@ fn duration_label(info: FileInfo) -> String {
   }
 }
 
+fn marked_duration(ms: u64) -> String {
+  if ms < 60_000 {
+    format!("{}s", ms as f64 / 1000.)
+  } else if ms < 3_600_000 {
+    format_time(ms)
+      .trim_end_matches('0')
+      .trim_end_matches('.')
+      .to_owned()
+  } else {
+    format!(
+      "{}:{:02}:{:02}",
+      ms / 3_600_000,
+      ms / 60_000 % 60,
+      ms / 1_000 % 60
+    )
+  }
+}
+
+fn range_badge(range: &Range<u64>) -> Div {
+  div()
+    .flex_none()
+    .h(px(16.))
+    .rounded(px(2.))
+    .flex()
+    .items_center()
+    .gap(px(2.))
+    .px(px(3.))
+    .bg(rgb(ACCENT))
+    .text_color(rgb(BASE))
+    .child(Icon::MarkRange.glyph(BASE).size(px(12.)))
+    .child(
+      div()
+        .font_family("Menlo")
+        .text_size(px(10.))
+        .child(marked_duration(range.end - range.start)),
+    )
+}
+
 impl Review {
   pub(in crate::review) fn set_file_mode(&mut self, mode: Mode, cx: &mut Context<Self>) {
     if mode == self.files.mode {
@@ -197,13 +235,25 @@ impl Review {
       .path
       .as_deref()
       .and_then(|path| self.thumbnails.file_info(path));
+    let range = self.files.preview_range(file);
+    let span = range
+      .map(|r| timeline::Span {
+        start: r.start,
+        end: r.end,
+      })
+      .or_else(|| {
+        info.map(|m| timeline::Span {
+          start: m.start_ms,
+          end: m.end_ms,
+        })
+      });
     let frame = self.skim.file_preview(i);
     let picture = frame.map(|f| f.image.clone()).or_else(|| {
       self
         .thumbnails
-        .file_poster(file.path.as_deref()?, window, cx)
+        .file_poster(file.path.as_deref()?, range, window, cx)
     });
-    let marker = self.files.selections.get(&file.name);
+    let marker = self.files.marked_range(file);
     let cursor = self.skim.file_target().filter(|(index, _)| *index == i);
     let badge = if let Some((_, t)) = cursor {
       Some(if self.skim.failed() {
@@ -219,9 +269,9 @@ impl Review {
       let bounds = bounds.clone();
       move |x: Pixels| {
         let b = bounds.get()?;
-        let info = info?;
+        let span = span?;
         let fraction = ((x - b.left()) / b.size.width.max(px(1.))).clamp(0., 1.);
-        Some(skim::source_time(info.start_ms, info.end_ms, fraction))
+        Some(skim::source_time(span.start, span.end, fraction))
       }
     };
     let hover = entity.downgrade();
@@ -262,14 +312,11 @@ impl Review {
         )
       })
       .when_some(marker, |d, m| {
-        let (start, end) = info.map_or((0., 1.), |info| {
-          let span = timeline::Span {
-            start: info.start_ms,
-            end: info.end_ms,
-          };
-          (span.fraction(m.range.start), span.fraction(m.range.end))
-        });
-        d.child(
+        let (start, end) = span.map_or((0., 1.), |s| (s.fraction(m.start), s.fraction(m.end)));
+        d.when(grid, |d| {
+          d.child(range_badge(m).absolute().top(px(2.)).left(px(2.)))
+        })
+        .child(
           div()
             .absolute()
             .bottom_0()
@@ -280,23 +327,24 @@ impl Review {
             .bg(rgb(ACCENT)),
         )
       })
-      .when_some(cursor.zip(info), |d, ((_, at), info)| {
-        let span = timeline::Span {
-          start: info.start_ms,
-          end: info.end_ms,
-        };
-        d.child(
-          div()
-            .absolute()
-            .left(relative(span.fraction(at)))
-            .ml(px(-1.))
-            .top_0()
-            .bottom_0()
-            .w(px(2.))
-            .bg(rgb(PLAYHEAD)),
-        )
-      })
-      .when(!self.skim.disabled && info.is_some(), |d| {
+      .when_some(
+        cursor
+          .zip(span)
+          .filter(|((_, t), s)| (s.start..s.end).contains(t)),
+        |d, ((_, at), span)| {
+          d.child(
+            div()
+              .absolute()
+              .left(relative(span.fraction(at)))
+              .ml(px(-1.))
+              .top_0()
+              .bottom_0()
+              .w(px(2.))
+              .bg(rgb(PLAYHEAD)),
+          )
+        },
+      )
+      .when(!self.skim.disabled && span.is_some(), |d| {
         let at = point.clone();
         d.child(
           canvas(move |b, _, _| bounds.set(Some(b)), |_, (), _, _| {})
@@ -358,10 +406,17 @@ impl Review {
         format_time(m.end_ms - m.start_ms)
       )
     });
+    let mark_label = marker.map_or_else(String::new, |m| {
+      format!(
+        "   ·   Marked {} – {}",
+        format_time(m.start),
+        format_time(m.end)
+      )
+    });
     let tile = div()
       .id(("source-file", i))
       .role(gpui::Role::Button)
-      .aria_label(file.name.clone())
+      .aria_label(format!("{}{mark_label}", file.name))
       .cursor_pointer()
       .flex()
       .overflow_hidden()
@@ -369,7 +424,7 @@ impl Review {
       .border_color(rgb(BASE))
       .bg(rgb(if selected { SELECTED } else { PANEL }))
       .hover(|d| d.bg(rgb(if selected { 0x2b5151 } else { RAISED })))
-      .tooltip(hint(format!("{}{info_label}", file.name)))
+      .tooltip(hint(format!("{}{info_label}{mark_label}", file.name)))
       .when_else(
         grid,
         |d| {
@@ -397,7 +452,15 @@ impl Review {
           .min_w(px(0.))
           .flex_1()
           .child(title)
-          .child(summary),
+          .child(
+            div()
+              .flex()
+              .items_center()
+              .gap_1()
+              .min_w(px(0.))
+              .child(summary.min_w(px(0.)).flex_1())
+              .when_some(marker.filter(|_| !grid), |d, m| d.child(range_badge(m))),
+          ),
       );
     Some(tile.on_click(move |_, w, cx| {
       let _ = open.update(cx, |v, cx| {
@@ -472,6 +535,17 @@ impl Review {
 #[cfg(test)]
 mod tests {
   use super::*;
+  #[test]
+  fn marked_durations_preserve_frame_length_for_short_actions() {
+    assert_eq!(marked_duration(33), "0.033s");
+    assert_eq!(marked_duration(1835), "1.835s");
+    assert_eq!(marked_duration(4300), "4.3s");
+    assert_eq!(marked_duration(15000), "15s");
+    assert_eq!(marked_duration(60000), "01:00");
+    assert_eq!(marked_duration(65_934), "01:05.934");
+    assert_eq!(marked_duration(3_721_000), "1:02:01");
+  }
+
   #[test]
   fn resizing_anchors_the_first_visible_recording() {
     let old = Layout::new(Mode::Grid, 302);
