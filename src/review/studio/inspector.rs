@@ -70,6 +70,9 @@ struct Module {
 #[derive(Serialize)]
 struct Inspector<'a> {
   shot_id: &'a str,
+  source_file: &'a str,
+  retained: Range<u64>,
+  output: Range<u64>,
   time_ms: u64,
   source_ms: u64,
   shot_ms: u64,
@@ -375,6 +378,9 @@ impl Review {
     });
     Some(Inspector {
       shot_id: id,
+      source_file: &self.clip_at(key).source_file,
+      retained: source,
+      output: start..end,
       time_ms: time,
       source_ms: p.source_ms.round() as u64,
       shot_ms: local,

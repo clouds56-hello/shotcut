@@ -21,6 +21,7 @@ impl Review {
     {
       self.studio.key_focus.set(None);
     }
+    let revisions = full.then(|| self.inspector_revisions(cx)).flatten();
     let header = section_header("Inspector")
       .child(
         div()
@@ -31,7 +32,7 @@ impl Review {
           .child(info.shot_id.to_owned()),
       )
       .child(
-        timecode(format_time(info.shot_ms))
+        timecode(format!("+{}", format_time(info.shot_ms)))
           .text_size(px(11.))
           .text_color(rgb(MUTED)),
       );
@@ -40,7 +41,11 @@ impl Review {
       .child(
         div()
           .id(("shot-parameters", self.studio.section as usize))
-          .flex_1()
+          .when_else(
+            revisions.is_some(),
+            |d| d.max_h(px(135.)).flex_none(),
+            |d| d.flex_1(),
+          )
           .min_h(px(0.))
           .overflow_y_scroll()
           .when(!full, |d| {
@@ -52,8 +57,12 @@ impl Review {
                 .map(|(i, m)| self.module_row(i, m, info.time_ms, cx)),
             )
           })
+          .when(self.studio.section == Section::Overview, |d| {
+            d.child(shot_ranges(&info))
+          })
           .when(full, |d| d.child(self.changes_panel(true, cx))),
       )
+      .children(revisions)
       .when(!full, |d| d.child(self.changes_panel(false, cx)))
       .child(self.output_panel(cx))
   }
@@ -217,12 +226,14 @@ impl Review {
       .as_ref()
       .and_then(|p| p.version)
       .map_or_else(|| "Base cut".into(), |v| format!("v{v}"));
-    let status = if self.sequence_changed() {
+    let status = if self.tape.historical.is_some() {
+      "Revision preview"
+    } else if self.sequence_changed() {
       "Unsaved changes"
     } else if has_edits {
       "Saved state"
     } else {
-      "No changes this session"
+      "No edits this session"
     };
     let expanded = self.studio.section != Section::Overview && !full;
     let rows = history
@@ -296,6 +307,9 @@ impl Review {
           .child(undo(false))
           .child(undo(true)),
       )
+      .when(full && has_edits, |d| {
+        d.child(div().py_1().text_color(rgb(MUTED)).child("Session edits"))
+      })
       .when(!expanded, |d| {
         d.child(
           div()
@@ -353,4 +367,42 @@ impl Review {
         .child(render("render-shot","Shot","Render this shot in Program with audio",json!({"op":"render","action":"range","start_ms":timing.start_ms(row),"end_ms":timing.end_ms(row)})))
         .child(render("render-all","Export","Render the whole sequence in Program with audio",json!({"op":"render","action":"export"}))))
   }
+}
+
+fn shot_ranges(info: &Inspector<'_>) -> Div {
+  let line = |label: &'static str, range: &Range<u64>| {
+    div()
+      .flex()
+      .items_center()
+      .h(px(22.))
+      .gap_1()
+      .child(div().flex_1().text_color(rgb(MUTED)).child(label))
+      .child(timecode(format_time(range.start)).text_size(px(10.)))
+      .child(div().text_color(rgb(MUTED)).child("→"))
+      .child(timecode(format_time(range.end)).text_size(px(10.)))
+  };
+  div()
+    .mt_2()
+    .px_3()
+    .py_2()
+    .text_size(px(11.))
+    .border_t_1()
+    .border_color(rgb(BORDER))
+    .child(
+      div()
+        .id("shot-media")
+        .pb_1()
+        .tooltip(hint(info.source_file.to_owned()))
+        .child(div().truncate().child(info.source_file.to_owned())),
+    )
+    .child(line("Source", &info.retained))
+    .child(line("Timeline", &info.output))
+    .child(
+      div()
+        .flex()
+        .items_center()
+        .h(px(22.))
+        .child(div().flex_1().text_color(rgb(MUTED)).child("Duration"))
+        .child(timecode(format_time(info.output.end - info.output.start)).text_size(px(10.))),
+    )
 }

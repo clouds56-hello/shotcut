@@ -1084,6 +1084,8 @@ struct Tip(SharedString);
 impl Render for Tip {
   fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
     div()
+      .max_w(px(340.))
+      .overflow_hidden()
       .px_2()
       .py_1()
       .bg(rgb(RAISED))

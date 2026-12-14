@@ -760,6 +760,12 @@ fn frame_retime_and_render_an_edit_through_the_live_agent() {
     assert_eq!(viewer.state["tape_ms"], 700);
     let readout = viewer.call(inspect.clone());
     assert_eq!(readout["data"]["inspector"]["shot_id"], id);
+    let inspector = &readout["data"]["inspector"];
+    assert_eq!(inspector["source_ms"], source);
+    assert!(inspector["retained"]["start"].as_u64().unwrap() <= source as u64);
+    assert!((source as u64) < inspector["retained"]["end"].as_u64().unwrap());
+    assert!(inspector["output"]["start"].as_u64().unwrap() <= 700);
+    assert!(inspector["output"]["end"].as_u64().unwrap() > 700);
     assert_eq!(
       readout["data"]["inspector"]["modules"][5]["status"],
       "active"

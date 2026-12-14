@@ -72,14 +72,19 @@ impl Review {
   }
 
   pub(super) fn park_tab(&mut self) {
-    let Some(id) = self.tape.sequence_id.clone() else {
-      return;
-    };
     if !self.can_park_tab() {
       return;
     }
+    if let Some(id) = self.tape.sequence_id.clone() {
+      let tab = self.take_active_tab();
+      self.sequence_positions.insert(id.clone(), tab.position);
+      debug_assert!(!self.tabs.contains_key(&id));
+      self.tabs.insert(id, tab);
+    }
+  }
+
+  pub(in crate::review) fn take_active_tab(&mut self) -> Tab {
     let position = self.tape_position();
-    self.sequence_positions.insert(id.clone(), position);
     self.music.pause();
     self.tape.park();
     self.tape.dismiss_exit();
@@ -89,18 +94,16 @@ impl Review {
     } else {
       tape::Comparison::default()
     };
-    let tab = Tab {
+    Tab {
       tape: mem::take(&mut self.tape),
       music: mem::take(&mut self.music),
       version: self.preview.as_ref().and_then(|p| p.version),
       position,
       comparison,
-    };
-    debug_assert!(!self.tabs.contains_key(&id));
-    self.tabs.insert(id, tab);
+    }
   }
 
-  pub(super) fn show_tab(&mut self, tab: Tab, cx: &mut Context<Self>) {
+  pub(in crate::review) fn show_tab(&mut self, tab: Tab, cx: &mut Context<Self>) {
     if self.tape.sequence_id != tab.tape.sequence_id {
       self.park_tab();
     }

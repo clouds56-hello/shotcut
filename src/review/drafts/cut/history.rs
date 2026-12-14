@@ -345,6 +345,27 @@ impl Review {
       !busy && !book.pending.contains_key(id),
       "Finish the pending music or cut adjustment first"
     );
+    if matches!(action, Action::Resume {}) {
+      let saved = if parked {
+        self
+          .tabs
+          .get_mut(id)
+          .and_then(|tab| tab.tape.preview_return.take())
+      } else {
+        self.tape.preview_return.take()
+      };
+      if let Some(tab) = saved {
+        let summary = h.summary();
+        self.sequence_positions.insert(id.into(), tab.position);
+        if parked {
+          self.tabs.insert(id.into(), *tab);
+        } else {
+          self.show_tab(*tab, cx);
+        }
+        cx.notify();
+        return Ok(json!({"sequence_id":id,"current":summary,"preview":null,"background":parked}));
+      }
+    }
     let clips = &self.library.clips;
     let mut detached = None;
     match action {
@@ -401,9 +422,25 @@ impl Review {
         .sequence_positions
         .insert(id.into(), self.tape_position());
     }
+    // Resolve before detaching the working cut. A failed lookup must leave
+    // the playhead, undo stack and any earlier return point untouched.
+    let resume = if detached.is_none() {
+      None
+    } else if preview.is_some() {
+      self
+        .edit_tape_mut(parked.then_some(id))
+        .1
+        .preview_return
+        .take()
+    } else if parked {
+      self.tabs.remove(id).map(Box::new)
+    } else {
+      Some(Box::new(self.take_active_tab()))
+    };
     self.install_sequence(id, resolved, edit.music, version, parked, cx);
     let (_, tape) = self.edit_tape_mut(parked.then_some(id));
     tape.historical = detached;
+    tape.preview_return = resume;
     if dirty {
       tape.mark_new_sequence();
     }
@@ -480,6 +517,7 @@ impl Review {
     self.drafts.book.saved.insert(version, edit.clone());
     let (_, tape) = self.edit_tape_mut(parked);
     tape.historical = None;
+    tape.preview_return = None;
     tape.changed_cut = false;
     Ok(version)
   }
@@ -562,6 +600,7 @@ impl Review {
     let (_, tape) = self.edit_tape_mut(parked);
     tape.changed_cut = false;
     tape.historical = None;
+    tape.preview_return = None;
     Ok(different)
   }
 

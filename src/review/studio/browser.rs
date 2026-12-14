@@ -427,8 +427,8 @@ impl Review {
       .bg(rgb(if selected && !grid { SELECTED } else { PANEL }))
       .hover(|s| s.bg(rgb(RAISED)))
       .tooltip(hint(format!(
-        "{action}    {}    {source_time}    {}",
-        clip.source_file, clip.description
+        "{action}  ·  {source_time}\n{}",
+        clip.source_file
       )));
     item = if grid {
       item

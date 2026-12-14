@@ -25,6 +25,9 @@ pub(super) struct SourceTape {
   pub(super) placements: Placements,
   pub(super) sequence_id: Option<String>,
   pub(super) historical: Option<u64>,
+  // Only a temporary revision preview owns a return point. Further previews
+  // transfer it, so browsing history never builds a chain of suspended tabs.
+  pub(super) preview_return: Option<Box<projects::Tab>>,
   pub(super) changed_cut: bool,
   pub(super) baseline_music: Option<music::MusicSettings>,
   pub(super) enabled: bool,
