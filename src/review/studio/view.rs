@@ -193,6 +193,7 @@ impl Review {
           div()
             .flex_1()
             .truncate()
+            .text_ellipsis_middle()
             .child(self.clip_at(frame.index).source_file.clone()),
         )
         .child(source_clock(frame.source_ms));
@@ -331,24 +332,42 @@ impl Review {
             Some(_) => format!("{}    ·    {summary}", clip.source_file),
             None => clip.source_file.clone(),
           }))
-          .child(
-            div()
-              .truncate()
-              .child(if let Some(i) = info.as_ref().filter(|_| sequence) {
-                let source = format!("SRC {}", format_time(i.source_ms));
-                if let Some(join) = overlap {
-                  format!("{join}   ·   {source}")
-                } else if details || inspector {
-                  format!("{source}    {}", i.source_file)
-                } else {
-                  format!("{source}    {summary}")
-                }
-              } else if let Some(i) = info.as_ref().filter(|_| framing && !details) {
-                i.framing_label(compact)
+          .child({
+            let name = |file: &str| {
+              // Leave the last few characters of the clip ID beside the clock.
+              // The tooltip always has the original name and extension.
+              let label = if sequence && compact {
+                std::path::Path::new(file)
+                  .file_stem()
+                  .and_then(|s| s.to_str())
+                  .unwrap_or(file)
               } else {
-                clip.source_file.clone()
-              }),
-          ),
+                file
+              };
+              div()
+                .flex_1()
+                .min_w(px(0.))
+                .truncate()
+                .text_ellipsis_start()
+                .child(label.to_owned())
+            };
+            let row = div().flex().items_center().gap_2().overflow_hidden();
+            if let Some(i) = info.as_ref().filter(|_| sequence) {
+              let source = format!("SRC {}", format_time(i.source_ms));
+              let row = row.child(div().flex_none().child(source));
+              if let Some(join) = overlap {
+                row.child(div().truncate().child(join.to_owned()))
+              } else if details || inspector {
+                row.child(name(&i.source_file))
+              } else {
+                row.child(div().truncate().child(summary.clone()))
+              }
+            } else if let Some(i) = info.as_ref().filter(|_| framing && !details) {
+              row.child(div().truncate().child(i.framing_label(compact)))
+            } else {
+              row.child(name(&clip.source_file))
+            }
+          }),
       )
       .when(!sequence, |bar| bar.child(self.flag_controls(cx)))
       .when(sequence && self.visible.len() > 1, |bar| {

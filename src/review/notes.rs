@@ -8,7 +8,6 @@ use gpui::Focusable;
 pub(super) use model::Edge;
 use model::{Anchor, Note, Position, Record, Scope};
 use std::thread::{self, JoinHandle};
-pub(super) use view::PANEL_WIDTH;
 
 struct Change {
   record: Record,

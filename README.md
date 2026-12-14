@@ -97,6 +97,8 @@ Open a sequence to see the Media Pool, one viewer, the Inspector and the timelin
 - Drag **Video** or **Audio** to size the tracks. Double-click a slider for automatic sizing. Reset restores both automatic heights and the filmstrip. Escape closes the controls. These settings apply across sequence tabs and leave the cut and mix unchanged.
 - **Frame** saves the current view. **Shot** renders the current shot's timeline interval, including overlaps. **Export** renders the full sequence. Both video jobs use Program and the current mix. [Local renders](docs/render-engine.md) have unique filenames. Click the completed filename to reveal it.
 
+Drag the divider beside Media Pool, Inspector or Notes to adjust its width. Double-click to reset that side, or press **Escape** during a drag to cancel. The thumbnail grid changes column count as you drag. Narrow windows prioritize the most recently opened side. Notes use the Inspector's space and move below a split viewer when both pictures need the width.
+
 Press **F** for a larger picture. Press it again or Escape to restore the panels. Panel preferences for the sequence and library are independent. See [the local interface](docs/agent.md) to control the same view from code.
 
 ## Check the framing

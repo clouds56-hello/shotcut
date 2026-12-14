@@ -106,7 +106,7 @@ impl Review {
     if self.tape.viewport.zoomed() || self.fixed_playhead() {
       available -= 18.;
     }
-    if self.notes.open && size.width < px(820. + notes::PANEL_WIDTH) {
+    if self.panel_layout(size.width).notes_below {
       available -= 112.;
     }
     if self.comparing_versions() {

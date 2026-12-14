@@ -1,9 +1,9 @@
-use super::pool::POOL_WIDTH;
 use super::*;
-use crate::session::Layout;
+use crate::session::{Layout, PanelWidths};
 use std::collections::HashMap;
 
-const INSPECTOR_WIDTH: f32 = 250.;
+mod panels;
+pub(super) use panels::{Panel, PanelDrag};
 
 #[derive(Default)]
 struct Visit {
@@ -23,6 +23,7 @@ impl FolderViews {
 }
 
 pub(super) struct Panels {
+  pub(super) widths: PanelWidths,
   pub(super) pool: bool,
   pub(super) filmstrips: bool,
   pub(super) inspector: bool,
@@ -33,6 +34,7 @@ pub(super) struct Panels {
 impl Default for Panels {
   fn default() -> Self {
     Self {
+      widths: PanelWidths::default(),
       pool: true,
       filmstrips: false,
       inspector: true,
@@ -47,16 +49,6 @@ impl Panels {
     self.pool = true;
     self.prefer_inspector = false;
     self.cinema = false;
-  }
-
-  fn visible(&self, width: Pixels) -> (bool, bool) {
-    if self.cinema {
-      return (false, false);
-    }
-    if width < px(POOL_WIDTH + INSPECTOR_WIDTH + 476.) && self.pool && self.inspector {
-      return (!self.prefer_inspector, self.prefer_inspector);
-    }
-    (self.pool, self.inspector)
   }
 }
 
@@ -118,37 +110,8 @@ impl Review {
     }
   }
 
-  pub(super) fn panel_visibility(&self, width: Pixels) -> (bool, bool) {
-    let sequence = self.preview.is_some();
-    let panels = self.active_panels();
-    let (mut pool, mut inspector) = if sequence {
-      let pool = studio::LIBRARY_WIDTH;
-      let right = studio::INSPECTOR_WIDTH;
-      if panels.cinema || self.comparison.active() || width < px(470. + pool) {
-        (false, false)
-      } else if panels.pool && panels.inspector && width < px(pool + right + 485.) {
-        (!panels.prefer_inspector, panels.prefer_inspector)
-      } else {
-        (panels.pool, panels.inspector)
-      }
-    } else {
-      panels.visible(width)
-    };
-    if self.notes.open && !self.comparison.playing() {
-      inspector = false;
-      if width < px(POOL_WIDTH + notes::PANEL_WIDTH + 476.) {
-        pool = false;
-      }
-    }
-    (pool, inspector)
-  }
-
   pub(super) fn set_panels(&mut self, pool: Option<bool>, inspector: Option<bool>) {
-    let panels = if self.preview.is_some() {
-      &mut self.studio.panels
-    } else {
-      &mut self.panels
-    };
+    let panels = self.active_panels_mut();
     if let Some(pool) = pool {
       panels.pool = pool;
       panels.prefer_inspector = !pool;
@@ -168,11 +131,7 @@ impl Review {
       return;
     }
     self.notes.open = false;
-    let panels = if self.preview.is_some() {
-      &mut self.studio.panels
-    } else {
-      &mut self.panels
-    };
+    let panels = self.active_panels_mut();
     panels.cinema = !panels.cinema;
     self.focus_player(window, cx);
     cx.notify();
@@ -281,7 +240,7 @@ impl Review {
       .child(self.panel_buttons(pool, inspector, cx))
   }
 
-  fn inspector(&self, clip: &Clip, cx: &mut Context<Self>) -> Div {
+  fn inspector(&self, clip: &Clip, width: u16, cx: &mut Context<Self>) -> Div {
     let markers = clip.time_points.iter().enumerate().map(|(index, point)| {
       let selected = self.point_index == Some(index);
       let time = match point.end_ms {
@@ -338,7 +297,7 @@ impl Review {
     });
     let quality = &clip.image_quality;
     div()
-      .w(px(INSPECTOR_WIDTH))
+      .w(px(f32::from(width)))
       .flex_none()
       .flex()
       .flex_col()
@@ -430,33 +389,21 @@ impl Render for Review {
     let preview = self.preview.is_some();
     let composing = self.notes.composing() || self.clock.editing(window);
     let notes_open = self.notes.open && !trial;
-    let narrow_notes = notes_open && preview && viewport.width < px(820. + notes::PANEL_WIDTH);
-    let (pool, inspector) = self.panel_visibility(viewport.width);
+    let layout = self.panel_layout(viewport.width);
+    let pool = layout.media_pool > 0;
+    let inspector = layout.inspector > 0;
     self.check_skim(!preview && pool, window, cx);
-    let width = if pool && !preview {
-      viewport.width - px(POOL_WIDTH)
-    } else {
+    let width = if preview {
       viewport.width
+    } else {
+      viewport.width - px(f32::from(layout.media_pool))
     };
-    let viewer_width = width
-      - px(if pool && preview {
-        studio::LIBRARY_WIDTH
-      } else {
-        0.
-      })
-      - px(match (inspector, preview) {
-        (true, true) => studio::INSPECTOR_WIDTH,
-        (true, false) => INSPECTOR_WIDTH,
-        _ => 0.,
-      })
-      - px(if notes_open && !narrow_notes {
-        notes::PANEL_WIDTH
-      } else {
-        0.
-      });
+    let viewer_width = px(f32::from(layout.viewer));
     div()
       .id("clip-review")
       .track_focus(&self.focus)
+      .capture_any_mouse_up(cx.listener(Self::finish_resize))
+      .on_mouse_up_out(MouseButton::Left, cx.listener(Self::finish_resize))
       .key_context("ClipReview")
       .capture_key_down(cx.listener(|view, _, _, cx| view.clear_skim(cx)))
       .when(!composing && !self.comparison.active(), |root| {
@@ -530,8 +477,11 @@ impl Render for Review {
               .flex_1()
               .min_h(px(0.))
               .flex()
+              .relative()
               .overflow_hidden()
-              .when(pool && !preview, |this| this.child(self.media_pool(cx)))
+              .when(pool && !preview, |this| {
+                this.child(self.media_pool(layout.media_pool, cx))
+              })
               .child(
                 div()
                   .flex()
@@ -546,21 +496,33 @@ impl Render for Review {
                           .flex()
                           .flex_1()
                           .min_h(px(0.))
+                          .relative()
                           .when(pool && preview, |this| {
-                            this.child(self.sequence_library(cx))
+                            this.child(self.sequence_library(layout.media_pool, cx))
                           })
                           .child(self.viewer(clip, inspector, viewer_width, window, cx))
                           .when(inspector && !preview, |this| {
-                            this.child(self.inspector(clip, cx))
+                            this.child(self.inspector(clip, layout.inspector, cx))
                           })
                           .when(inspector && preview, |this| {
-                            this.child(self.shot_inspector(cx))
+                            this.child(self.shot_inspector(layout.inspector, cx))
                           })
-                          .when(notes_open && !narrow_notes, |this| {
-                            this.child(self.note_panel(false, cx))
+                          .when(notes_open && !layout.notes_below, |this| {
+                            this.child(self.note_panel(false, layout.notes, cx))
+                          })
+                          .when(pool && preview, |row| {
+                            row.child(self.divider(Panel::MediaPool, layout, cx))
+                          })
+                          .when(inspector, |row| {
+                            row.child(self.divider(Panel::Inspector, layout, cx))
+                          })
+                          .when(layout.notes > 0, |row| {
+                            row.child(self.divider(Panel::Notes, layout, cx))
                           }),
                       )
-                      .when(narrow_notes, |this| this.child(self.note_panel(true, cx)))
+                      .when(layout.notes_below, |this| {
+                        this.child(self.note_panel(true, 0, cx))
+                      })
                       .when(!trial && !self.active_panels().cinema, |this| {
                         // Give the current clip first use of the shared decoder.
                         let detail = (!preview)
@@ -579,8 +541,14 @@ impl Render for Review {
                         .child(self.empty_detail(cx)),
                     ),
                   }),
-              ),
+              )
+              .when(pool && !preview, |row| {
+                row.child(self.divider(Panel::MediaPool, layout, cx))
+              }),
           )
+          .when(self.panel_drag.is_some(), |body| {
+            body.child(self.resize_layer(cx))
+          })
           .when(composing, |body| body.child(self.note_shield(cx))),
       )
       .children(self.note_notice(cx))

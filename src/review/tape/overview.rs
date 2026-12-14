@@ -283,6 +283,7 @@ impl Review {
                   .left_0()
                   .max_w(px(cell_width - 4.))
                   .truncate()
+                  .text_ellipsis_middle()
                   .px_1()
                   .bg(gpui::rgba(if selected { 0x184642eb } else { 0x10171fde }))
                   .text_size(px(10.))
@@ -335,7 +336,14 @@ impl Review {
             },
           )
           .when(!handles && cell_width - thumb_width >= 26., |cell| {
-            cell.child(div().px_1().truncate().text_size(px(11.)).child(label))
+            cell.child(
+              div()
+                .px_1()
+                .truncate()
+                .text_ellipsis_middle()
+                .text_size(px(11.))
+                .child(label),
+            )
           })
           .children(handle)
           .children(stripe),

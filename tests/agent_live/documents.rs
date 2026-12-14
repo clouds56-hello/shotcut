@@ -18,6 +18,67 @@ fn migrate(root: &Path) {
 
 #[test]
 #[ignore = "launches a native GPUI window"]
+fn panel_widths_reflow_without_editing_or_switching_the_active_shot() {
+  let folder = tempfile::tempdir().unwrap();
+  let root = folder.path().canonicalize().unwrap();
+  fs::set_permissions(&root, fs::Permissions::from_mode(0o700)).unwrap();
+  let originals = project_fixtures(&root);
+  migrate(&root);
+  let mut v = Viewer::launch_with(&root, &["--project", "workspace/project.cutproj"]);
+  let first = json!({"op":"project","action":"open","sequence_id":"first"});
+  let caps = v.call(json!({"op":"capabilities"}));
+  assert_eq!(
+    caps["data"]["panel_widths"]["sequence"]["media_pool"],
+    json!([200, 640])
+  );
+  v.change(json!({"op":"view","media_pool_width":380,"inspector_width":245}));
+  v.reject(json!({"op":"view","media_pool_width":220}));
+  v.change(first.clone());
+  v.change(json!({"op":"seek","tape_ms":720}));
+  let timeline = v.timeline();
+  let shot = v.state["shot_id"].clone();
+  let source = v.state["source_ms"].clone();
+  let original = v.state["view"]["panel_widths"].clone();
+  assert_eq!(v.state["view"]["media_pool_width"], 0);
+  v.change(json!({"op":"view","media_pool":true,"inspector":true,
+    "media_pool_width":345,"inspector_width":300,"notes_width":325}));
+  let view = &v.state["view"];
+  assert_eq!(view["library_columns"], 3);
+  assert_eq!(view["panel_widths"]["media_pool"], 345);
+  assert_eq!(view["panel_widths"]["inspector"], 300);
+  v.reject(json!({"op":"view","media_pool_width":500,"inspector_width":245,"library_mode":"list"}));
+  v.reject(json!({"op":"view","notes_width":641}));
+  v.change(json!({"op":"notes","action":"panel","open":true}));
+  let view = &v.state["view"];
+  assert_eq!(view["library_columns"], 3);
+  assert_eq!(view["panel_widths"]["media_pool"], 345);
+  assert_eq!(view["panel_widths"]["notes"], 325);
+  assert_eq!(view["panel_widths"]["inspector"], 0);
+  v.change(json!({"op":"view","inspector":true,"library_mode":"list"}));
+  assert_eq!(v.state["view"]["panel_widths"]["inspector"], 300);
+  assert_eq!(v.state["view"]["library_columns"], 1);
+  v.change(json!({"op":"view","cinema":true}));
+  assert!(v.state["view"]["library_columns"].is_null());
+  assert_eq!(v.state["view"]["panel_widths"]["media_pool"], 0);
+  v.change(json!({"op":"view","cinema":false}));
+  v.change(json!({"op":"project","action":"library"}));
+  assert_eq!(v.state["view"]["media_pool_width"], 380);
+  assert_eq!(v.state["view"]["inspector_width"], 245);
+  v.change(first);
+  assert_eq!(v.state["view"]["media_pool_width"], 345);
+  v.change(json!({"op":"view","media_pool_width":0,"inspector_width":0,"notes_width":0}));
+  assert_eq!(v.state["view"]["panel_widths"], original);
+  assert_eq!(v.state["shot_id"], shot);
+  assert_eq!(v.state["source_ms"], source);
+  assert_eq!(v.state["tape_ms"], 720);
+  assert_eq!(v.timeline(), timeline);
+  for (path, bytes) in originals {
+    assert_eq!(fs::read(path).unwrap(), bytes);
+  }
+}
+
+#[test]
+#[ignore = "launches a native GPUI window"]
 fn fixed_playhead_follows_the_output_clock_without_changing_edits() {
   let folder = tempfile::tempdir().unwrap();
   let root = folder.path().canonicalize().unwrap();

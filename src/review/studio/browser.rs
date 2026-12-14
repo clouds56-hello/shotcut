@@ -21,17 +21,49 @@ pub(in crate::review) enum PoolMode {
 }
 
 impl PoolMode {
-  fn columns(self) -> usize {
+  pub(in crate::review) fn columns(self, width: u16) -> usize {
     match self {
-      Self::Grid => 2,
+      Self::Grid => ((usize::from(width) + 50) / 110).max(2),
       Self::List => 1,
     }
   }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
+struct PoolGrid {
+  width: u16,
+  columns: usize,
+}
+
+impl PoolGrid {
+  fn tile_width(self) -> f32 {
+    f32::from(self.width - 1) / self.columns as f32
+  }
+
+  fn picture_width(self) -> f32 {
+    if self.columns == 1 {
+      78.
+    } else {
+      self.tile_width() - 11.
+    }
+  }
+
+  fn picture_height(self) -> f32 {
+    (self.picture_width() * 9. / 16.).ceil()
+  }
+
+  fn row_height(self) -> f32 {
+    if self.columns == 1 {
+      63.
+    } else {
+      self.picture_height() + 28.
+    }
+  }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub(in crate::review) struct PoolFocus {
-  mode: PoolMode,
+  grid: PoolGrid,
   scope: Scope,
   row: Option<usize>,
 }
@@ -130,26 +162,39 @@ impl Review {
     PoolRows { count, hits }
   }
 
-  pub(in crate::review) fn sequence_library(&self, cx: &Context<Self>) -> Div {
+  pub(in crate::review) fn sequence_library(&self, width: u16, cx: &Context<Self>) -> Div {
     let mode = self.studio.pool_mode;
     let scope = self.studio.scope;
     let rows = self.pool_rows(cx);
-    let columns = mode.columns();
+    let columns = mode.columns(width);
+    let grid = PoolGrid { width, columns };
     let selected = match scope {
       Scope::InCut => self.current_row(),
       Scope::All => self.selected.map(|key| self.tape.placements.source(key)),
     };
     let focus = PoolFocus {
-      mode,
+      grid,
       scope,
       row: selected.and_then(|row| rows.position(row)),
     };
-    // Track changes of selection, never snap back while scrolling at a fixed time.
-    if self.studio.pool_focus.replace(Some(focus)) != Some(focus) {
-      self
-        .studio
-        .pool_scroll
-        .scroll_to_item_strict(focus.row.unwrap_or(0) / columns, ScrollStrategy::Center);
+    let previous = self.studio.pool_focus.replace(Some(focus));
+    let scroll = &self.studio.pool_scroll;
+    if let Some(old) = previous
+      && old.row == focus.row
+      && old.scope == scope
+    {
+      // Reflow around the clip at the top of a manually scrolled list.
+      // A paused selection may have been deliberately scrolled offscreen.
+      if old.grid.columns != columns || old.grid.row_height() != grid.row_height() {
+        let top = f32::from(-scroll.0.borrow().base_handle.offset().y).max(0.);
+        let first = (top / old.grid.row_height()) as usize * old.grid.columns;
+        scroll.scroll_to_item_strict(
+          first.min(rows.len().saturating_sub(1)) / columns,
+          ScrollStrategy::Top,
+        );
+      }
+    } else {
+      scroll.scroll_to_item_strict(focus.row.unwrap_or(0) / columns, ScrollStrategy::Center);
     }
     let entity = cx.entity();
     let count = rows.len();
@@ -166,7 +211,7 @@ impl Review {
               .w_full()
               .children((start..start + columns).filter_map(|index| {
                 let row = rows.get(index)?;
-                state.pool_item(row, scope, mode, window, cx, &entity)
+                state.pool_item(row, scope, grid, window, cx, &entity)
               }))
           })
           .collect()
@@ -212,7 +257,7 @@ impl Review {
     };
     div()
       .flex_none()
-      .w(px(LIBRARY_WIDTH))
+      .w(px(f32::from(width)))
       .flex()
       .flex_col()
       .bg(rgb(PANEL))
@@ -285,7 +330,7 @@ impl Review {
     &self,
     row: usize,
     scope: Scope,
-    mode: PoolMode,
+    layout: PoolGrid,
     window: &Window,
     cx: &App,
     entity: &Entity<Self>,
@@ -326,13 +371,13 @@ impl Review {
     } else {
       "Open in Library"
     };
-    let grid = mode == PoolMode::Grid;
+    let grid = layout.columns > 1;
     let weak = entity.downgrade();
     let thumbnail = div()
       .relative()
       .flex_none()
-      .w(px(if grid { 102. } else { 78. }))
-      .h(px(if grid { 58. } else { 44. }))
+      .w(px(layout.picture_width()))
+      .h(px(layout.picture_height()))
       .overflow_hidden()
       .bg(rgb(BASE))
       .when_some(picture, |d, p| {
@@ -363,8 +408,9 @@ impl Review {
       .flex_1()
       .min_w(px(0.))
       .truncate()
+      .text_ellipsis_middle()
       .text_color(rgb(if selected { ACCENT } else { TEXT }))
-      .child(title);
+      .child(title.clone());
     let mut item = div()
       .id(("sequence-clip", row))
       .flex_none()
@@ -376,20 +422,20 @@ impl Review {
       .bg(rgb(if selected && !grid { SELECTED } else { PANEL }))
       .hover(|s| s.bg(rgb(RAISED)))
       .tooltip(hint(format!(
-        "{action}  ·  {source_time}\n{}",
+        "{action}  ·  {title}  ·  {source_time}\n{}",
         clip.source_file
       )));
     item = if grid {
       item
-        .w(px((LIBRARY_WIDTH - 1.) / 2.))
-        .h(px(86.))
+        .w(px(layout.tile_width()))
+        .h(px(layout.row_height()))
         .pt(px(4.))
         .gap(px(2.))
         .flex_col()
         .child(thumbnail)
         .child(
           div()
-            .w(px(102.))
+            .w(px(layout.picture_width()))
             .flex()
             .items_center()
             .gap_1()
@@ -406,7 +452,7 @@ impl Review {
     } else {
       item
         .w_full()
-        .h(px(63.))
+        .h(px(layout.row_height()))
         .px_2()
         .gap_2()
         .border_l_2()
@@ -429,10 +475,25 @@ impl Review {
             .child(div().w_full().truncate().child(clip.description.clone()))
             .child(
               div()
-                .truncate()
+                .flex()
+                .gap_2()
                 .text_color(rgb(MUTED))
                 .text_size(px(10.))
-                .child(format!("{} / 5    {source_time}", clip.image_quality.score)),
+                .child(
+                  div()
+                    .flex_none()
+                    .child(format!("{} / 5    {source_time}", clip.image_quality.score)),
+                )
+                .when(layout.width >= 315, |d| {
+                  d.child(
+                    div()
+                      .flex_1()
+                      .min_w(px(0.))
+                      .truncate()
+                      .text_ellipsis_start()
+                      .child(clip.source_file.clone()),
+                  )
+                }),
             ),
         )
     };
@@ -461,12 +522,27 @@ mod tests {
   use super::*;
 
   #[test]
+  fn thumbnails_reflow_with_the_available_width() {
+    for (width, expected) in [(200, 2), (227, 2), (345, 3), (445, 4), (640, 6)] {
+      let columns = PoolMode::Grid.columns(width);
+      assert_eq!(columns, expected);
+      assert_eq!(PoolMode::List.columns(width), 1);
+      let grid = PoolGrid { width, columns };
+      assert!(grid.picture_width() >= 80.);
+      assert_eq!(
+        grid.picture_height(),
+        (grid.picture_width() * 9. / 16.).ceil()
+      );
+    }
+  }
+
+  #[test]
   fn filtered_grid_keeps_shot_indices_and_handles_an_odd_final_row() {
     let rows = PoolRows {
       count: 27,
       hits: Some(Rc::new(vec![2, 10, 26])),
     };
-    assert_eq!(rows.len().div_ceil(PoolMode::Grid.columns()), 2);
+    assert_eq!(rows.len().div_ceil(PoolMode::Grid.columns(227)), 2);
     assert_eq!(rows.position(26), Some(2));
     assert_eq!(rows.get(2), Some(26));
     assert_eq!(rows.get(3), None);

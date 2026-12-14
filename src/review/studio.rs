@@ -1,8 +1,5 @@
 //! The monitor is a presentation choice on one edit. It never modifies a
 //! clip, and advisory paths are previewed only in library framing mode.
-pub(super) const LIBRARY_WIDTH: f32 = 227.;
-pub(super) const INSPECTOR_WIDTH: f32 = 262.;
-
 mod browser;
 mod commands;
 mod inspector;

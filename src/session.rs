@@ -99,8 +99,21 @@ pub(crate) struct TrackLayout {
 
 #[derive(Clone, Copy, Default, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
+pub(crate) struct PanelWidths {
+  // Zero uses the default for the current workspace.
+  pub(crate) media_pool: u16,
+  pub(crate) inspector: u16,
+  pub(crate) notes: u16,
+  pub(crate) pool_before_inspector: bool,
+  pub(crate) pool_before_notes: bool,
+}
+
+#[derive(Clone, Copy, Default, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub(crate) struct Layout {
   pub(crate) tracks: TrackLayout,
+  pub(crate) library_widths: PanelWidths,
+  pub(crate) sequence_widths: PanelWidths,
   pub(crate) fixed_playhead: bool,
   pub(crate) source_tape: bool,
   pub(crate) filmstrips: bool,
@@ -290,6 +303,17 @@ mod tests {
       position: None,
       window: placement(),
       layout: Layout {
+        library_widths: PanelWidths {
+          media_pool: 410,
+          pool_before_inspector: true,
+          pool_before_notes: true,
+          ..Default::default()
+        },
+        sequence_widths: PanelWidths {
+          inspector: 330,
+          notes: 300,
+          ..Default::default()
+        },
         fixed_playhead: true,
         source_tape: true,
         filmstrips: false,

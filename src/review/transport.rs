@@ -21,6 +21,13 @@ impl Review {
     window: &mut Window,
     cx: &mut Context<Self>,
   ) {
+    if self.panel_drag.is_some() {
+      if event.keystroke.key == "escape" {
+        self.cancel_panel_drag(cx);
+      }
+      cx.stop_propagation();
+      return;
+    }
     if self.preview.is_some()
       && self
         .pool_search

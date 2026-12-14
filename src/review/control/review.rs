@@ -46,6 +46,9 @@ pub(super) struct View {
   zoom: Option<tape::Zoom>,
   viewport_span_ms: Option<u64>,
   media_pool: Option<bool>,
+  media_pool_width: Option<u16>,
+  inspector_width: Option<u16>,
+  notes_width: Option<u16>,
   inspector: Option<bool>,
   library_scope: Option<studio::Scope>,
   library_mode: Option<studio::PoolMode>,
@@ -169,6 +172,17 @@ impl Review {
     {
       return Err("Open a sequence to inspect shots.".into());
     }
+    use workspace::Panel::*;
+    let mut widths = self.active_panels().widths;
+    for (panel, requested) in [
+      (MediaPool, view.media_pool_width),
+      (Inspector, view.inspector_width),
+      (Notes, view.notes_width),
+    ] {
+      if let Some(width) = requested {
+        widths = widths.with_width(panel, width, self.preview.is_some())?;
+      }
+    }
     let current = self.studio.tracks;
     let tracks = crate::session::TrackLayout {
       thumbnails: view.timeline_thumbnails.unwrap_or(current.thumbnails),
@@ -201,6 +215,7 @@ impl Review {
     {
       self.toggle_tape(window, cx);
     }
+    self.active_panels_mut().widths = widths;
     self.set_panels(view.media_pool, view.inspector);
     if let Some(section) = view.inspector_section {
       self.studio.section = section;

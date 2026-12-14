@@ -146,6 +146,7 @@ pub struct Review {
   music: music::Music,
   skim: skim::Skimmer,
   panels: workspace::Panels,
+  panel_drag: Option<workspace::PanelDrag>,
   visits: workspace::FolderViews,
   focus: FocusHandle,
   clock: playhead::Clock,
@@ -267,6 +268,7 @@ impl Review {
       music: Default::default(),
       skim: skim::Skimmer::default(),
       panels: workspace::Panels::default(),
+      panel_drag: None,
       visits: workspace::FolderViews::default(),
       focus,
       clock: playhead::Clock::new(cx),
@@ -307,12 +309,17 @@ impl Review {
       hide_waveforms: self.waveforms.hidden,
       waveform_scale: self.waveforms.scale,
       tracks: self.studio.tracks,
+      library_widths: self.panels.widths,
+      sequence_widths: self.studio.panels.widths,
       fixed_playhead: self.studio.fixed_playhead,
     }
   }
 
   pub(crate) fn restore_layout(&mut self, layout: crate::session::Layout) {
     self.tape.enabled = layout.source_tape;
+    self.panel_drag = None;
+    self.panels.widths = layout.library_widths.sanitized(false);
+    self.studio.panels.widths = layout.sequence_widths.sanitized(true);
     self.waveforms.hidden = layout.hide_waveforms;
     self.waveforms.scale = layout.waveform_scale;
     self.studio.tracks = layout.tracks.validated().unwrap_or_default();

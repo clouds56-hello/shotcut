@@ -253,6 +253,7 @@ impl Review {
             .flex_1()
             .min_w(px(0.))
             .truncate()
+            .text_ellipsis_middle()
             .text_color(rgb(if mix.enabled { LILAC } else { MUTED }))
             .cursor_pointer()
             .hover(|item| item.text_color(rgb(TEXT)))

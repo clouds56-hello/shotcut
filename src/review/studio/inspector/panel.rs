@@ -1,10 +1,10 @@
 use super::*;
 
 impl Review {
-  pub(in crate::review) fn shot_inspector(&self, cx: &Context<Self>) -> Div {
+  pub(in crate::review) fn shot_inspector(&self, width: u16, cx: &Context<Self>) -> Div {
     let panel = div()
       .flex_none()
-      .w(px(INSPECTOR_WIDTH))
+      .w(px(f32::from(width)))
       .flex()
       .flex_col()
       .border_l_1()
@@ -28,6 +28,7 @@ impl Review {
           .flex_1()
           .min_w(px(0.))
           .truncate()
+          .text_ellipsis_middle()
           .text_color(rgb(ACCENT))
           .child(info.shot_id.to_owned()),
       )
@@ -353,7 +354,12 @@ impl Review {
             .pb_1()
             .cursor_pointer()
             .tooltip(hint("Show rendered file in Finder"))
-            .child(div().truncate().child(format!("Saved   ·   {file}")))
+            .child(
+              div()
+                .truncate()
+                .text_ellipsis_middle()
+                .child(format!("Saved   ·   {file}")),
+            )
             .on_click(cx.listener(move |v, _, _, cx| {
               if let Ok(dir) = v.studio_dir("renders") {
                 cx.reveal_path(&dir.join(&file));
@@ -422,7 +428,12 @@ fn shot_ranges(info: &Inspector<'_>) -> Div {
         .id("shot-media")
         .pb_1()
         .tooltip(hint(info.source_file.to_owned()))
-        .child(div().truncate().child(info.source_file.to_owned())),
+        .child(
+          div()
+            .truncate()
+            .text_ellipsis_middle()
+            .child(info.source_file.to_owned()),
+        ),
     )
     .child(line("Source", &info.retained))
     .child(line("Timeline", &info.output))

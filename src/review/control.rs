@@ -303,7 +303,8 @@ impl Review {
   }
 
   fn agent_view_state(&self, window: &Window, cx: &Context<Self>) -> Value {
-    let (pool, inspector) = self.panel_visibility(window.viewport_size().width);
+    let layout = self.panel_layout(window.viewport_size().width);
+    let inspector = layout.inspector > 0;
     let panels = self.active_panels();
     let (viewport, span) = self.viewport_state();
     json!({
@@ -313,7 +314,10 @@ impl Review {
       "waveform_scale":self.waveforms.scale,
       "source_tape":self.tape.enabled, "cinema":panels.cinema, "skim":!self.skim.disabled,
       "media_pool":panels.pool, "inspector":panels.inspector,
-      "visible_panels":{"media_pool":pool,"inspector":inspector},
+      "visible_panels":{"media_pool":layout.media_pool > 0,"inspector":inspector},
+      "media_pool_width":panels.widths.media_pool, "inspector_width":panels.widths.inspector,
+      "notes_width":panels.widths.notes, "panel_widths":layout,
+      "library_columns":self.preview.as_ref().filter(|_|layout.media_pool>0).map(|_|self.studio.pool_mode.columns(layout.media_pool)),
       "curves":self.preview.as_ref().map(|_| !self.studio.hide_curves),
       "timeline_options":self.preview.as_ref().map(|_| self.studio.timeline_options),
       "timeline_thumbnails":self.preview.as_ref().map(|_| self.studio.tracks.thumbnails),
@@ -425,6 +429,7 @@ impl Review {
       if self.loading
         || self.scrub.is_some()
         || self.tape.dragging()
+        || self.panel_drag.is_some()
         || self.notes.composing()
         || self.notes.saving()
         || self.search.read(cx).is_composing()
@@ -465,7 +470,14 @@ impl Review {
       .map_err(|error| format!("Invalid command. {error}"))?;
     match request {
       Command::Capabilities {} => {
+        use workspace::Panel::*;
+        let widths = |sequence| {
+          json!({
+            "media_pool":MediaPool.bounds(sequence),"inspector":Inspector.bounds(sequence),"notes":Notes.bounds(sequence)
+          })
+        };
         return Ok(json!({
+          "panel_widths":{"auto":0,"library":widths(false),"sequence":widths(true)},
           "watch_topics":watch::TOPICS, "max_watch_ms":watch::MAX_WAIT_MS,
           "schema_version":1,"operations":OPS, "time_unit":"ms", "shot_base":1,
           "effects_actions":["list","sample","inspect","hold","patch","replace","bypass","view","loop_join"],

@@ -4,11 +4,9 @@ use crate::thumbnails::POOL_THUMBNAILS;
 use gpui::{FontWeight, ObjectFit, RenderImage, img};
 use std::{cell::Cell, rc::Rc, sync::Arc};
 
-pub(super) const POOL_WIDTH: f32 = 302.;
-
 const STRIP_ROW_HEIGHT: f32 = 150.;
 const IMAGE_HEIGHT: f32 = 53.;
-const STRIP_WIDTH: f32 = POOL_WIDTH - 25.;
+const ROW_INSETS: f32 = 25.;
 
 struct Marker {
   start: f32,
@@ -34,7 +32,7 @@ impl Marker {
       .collect()
   }
 
-  fn hit(markers: &[Self], fraction: f32) -> Option<usize> {
+  fn hit(markers: &[Self], fraction: f32, width: f32) -> Option<usize> {
     // Give each square a usable hit area. A square takes precedence over
     // an overlapping duration bar, even with notes out of time order.
     let distance = |marker: &Self| (fraction - marker.start).abs();
@@ -42,7 +40,7 @@ impl Marker {
     markers
       .iter()
       .enumerate()
-      .filter(|(_, marker)| distance(marker) * STRIP_WIDTH <= 7.)
+      .filter(|(_, marker)| distance(marker) * width <= 7.)
       .min_by(|(_, a), (_, b)| nearest(a, b))
       .or_else(|| {
         markers
@@ -102,14 +100,11 @@ impl Marker {
 // Odd counts reuse the poster as the middle tile. The toolbar and pool
 // controls take more than one row of the full viewport, leaving room for
 // partial rows. Allow an extra row for the virtual list's layout pass.
-fn samples_per_row(aspect: f32, height: f32) -> usize {
-  let target = if aspect >= 1.2 {
-    3
-  } else if aspect >= 0.8 {
-    5
-  } else {
-    9
-  };
+fn samples_per_row(aspect: f32, height: f32, width: f32) -> usize {
+  // The middle sample is the cached poster. Keep an odd count as the row
+  // widens so the remaining tiles cover equal portions on either side.
+  let desired = width / (aspect.clamp(0.5, 2.) * IMAGE_HEIGHT);
+  let target = 1 + 2 * ((desired / 2.).floor() as usize).max(1);
   let rows = (height / STRIP_ROW_HEIGHT).ceil() as usize + 1;
   let pairs = POOL_THUMBNAILS / rows / 2;
   target.min(1 + 2 * pairs)
@@ -133,9 +128,14 @@ impl Review {
     cx.notify();
   }
 
-  pub(super) fn media_pool(&self, cx: &mut Context<Self>) -> Div {
+  pub(super) fn media_pool(&self, width: u16, cx: &mut Context<Self>) -> Div {
     let view = cx.entity();
     let filmstrips = self.panels.filmstrips;
+    let thumbnail_width = if filmstrips {
+      f32::from(width) - ROW_INSETS
+    } else {
+      92.
+    };
     let id = if filmstrips { "pool-strips" } else { "clips" };
     let rows = uniform_list(id, self.visible.len(), move |range, window, cx| {
       let state = view.read(cx);
@@ -144,7 +144,7 @@ impl Review {
           let &index = state.visible.get(row)?;
           let clip = &state.library.clips[index];
           let selected = state.selected == Some(index);
-          let mut frames = state.pool_frames(clip, window, cx);
+          let mut frames = state.pool_frames(clip, thumbnail_width, window, cx);
           let cursor = state.skim.fraction(index, clip);
           if let Some(frame) = state.skim.preview(index) {
             let fraction =
@@ -161,6 +161,7 @@ impl Review {
             &view,
             index,
             frames,
+            thumbnail_width,
             cursor,
             filmstrips.then(|| Marker::row(clip, marker)),
             !state.skim.disabled && state.source_dir.is_some(),
@@ -222,7 +223,7 @@ impl Review {
       format!("{shown} of {total}")
     };
     div()
-      .w(px(POOL_WIDTH))
+      .w(px(f32::from(width)))
       .flex_none()
       .flex()
       .flex_col()
@@ -294,7 +295,13 @@ impl Review {
       })
   }
 
-  fn pool_frames(&self, clip: &Clip, window: &Window, cx: &App) -> Vec<Option<Arc<RenderImage>>> {
+  fn pool_frames(
+    &self,
+    clip: &Clip,
+    width: f32,
+    window: &Window,
+    cx: &App,
+  ) -> Vec<Option<Arc<RenderImage>>> {
     let source = self.source_dir.as_deref();
     let poster = self.thumbnails.get(source, clip, window, cx);
     if !self.panels.filmstrips {
@@ -307,6 +314,7 @@ impl Review {
     let count = samples_per_row(
       size.width.0 as f32 / size.height.0 as f32,
       f32::from(window.viewport_size().height),
+      width,
     );
     let span = timeline::Span {
       start: clip.start_ms,
@@ -322,11 +330,11 @@ fn pool_thumbnail(
   view: &Entity<Review>,
   index: usize,
   frames: Vec<Option<Arc<RenderImage>>>,
+  width: f32,
   cursor: Option<f32>,
   markers: Option<Vec<Marker>>,
   enabled: bool,
 ) -> Stateful<Div> {
-  let width = if markers.is_some() { STRIP_WIDTH } else { 92. };
   let ratio = (width - (frames.len() - 1) as f32) / frames.len() as f32 / IMAGE_HEIGHT;
   let images = div()
     .relative()
@@ -375,7 +383,7 @@ fn pool_thumbnail(
       let b = bounds.get()?;
       let fraction = ((position.x - b.left()) / b.size.width.max(px(1.))).clamp(0., 1.);
       if position.y >= b.top() + px(IMAGE_HEIGHT)
-        && let Some(point) = Marker::hit(&markers, fraction)
+        && let Some(point) = Marker::hit(&markers, fraction, f32::from(b.size.width))
       {
         return Some(PoolPosition::Marker(point));
       }
@@ -468,6 +476,8 @@ fn clip_row(
       div()
         .flex_1()
         .min_w(px(0.))
+        .id("clip-label")
+        .tooltip(hint(format!("{}\n{}", clip.source_file, clip.description)))
         .when(filmstrips, |info| info.w_full())
         .flex()
         .flex_col()
@@ -482,6 +492,7 @@ fn clip_row(
                 .flex_1()
                 .min_w(px(0.))
                 .truncate()
+                .text_ellipsis_middle()
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(rgb(if selected { ACCENT } else { TEXT }))
                 .child(clip.source_file.clone()),
@@ -539,13 +550,15 @@ mod tests {
       marker(0.61, None),
       marker(0.6, None),
     ];
-    assert_eq!(Marker::hit(&markers, 0.3), Some(1));
-    assert_eq!(Marker::hit(&markers, 0.5), Some(2));
-    assert_eq!(Marker::hit(&markers, 0.6), Some(0));
-    assert_eq!(Marker::hit(&markers, 0.609), Some(3));
-    assert_eq!(Marker::hit(&markers, 0.7), Some(1));
-    assert_eq!(Marker::hit(&markers, 0.8), None);
-    assert_eq!(Marker::hit(&[], 0.1), None);
+    assert_eq!(Marker::hit(&markers, 0.3, 277.), Some(1));
+    assert_eq!(Marker::hit(&markers, 0.5, 277.), Some(2));
+    assert_eq!(Marker::hit(&markers, 0.6, 277.), Some(0));
+    assert_eq!(Marker::hit(&markers, 0.609, 277.), Some(3));
+    assert_eq!(Marker::hit(&markers, 0.7, 277.), Some(1));
+    assert_eq!(Marker::hit(&markers, 0.8, 277.), None);
+    assert_eq!(Marker::hit(&[], 0.1, 277.), None);
+    assert_eq!(Marker::hit(&markers, 0.58, 277.), Some(0));
+    assert_eq!(Marker::hit(&markers, 0.58, 570.), Some(2));
   }
 
   #[test]
@@ -556,14 +569,14 @@ mod tests {
     };
     for aspect in [0.5625, 1., 1.333, 1.777] {
       for height in [540., 803., 1440., 2160., 4320.] {
-        let count = samples_per_row(aspect, height);
+        let count = samples_per_row(aspect, height, 615.);
         assert_eq!(count % 2, 1);
         assert_eq!(span.sample(count / 2, count), 4982);
         let rows = ((height - 190.) / STRIP_ROW_HEIGHT).ceil() as usize + 2;
         assert!((count - 1) * rows <= POOL_THUMBNAILS);
       }
     }
-    assert_eq!(samples_per_row(16. / 9., 803.), 3);
-    assert_eq!(samples_per_row(9. / 16., 803.), 9);
+    assert_eq!(samples_per_row(16. / 9., 803., 277.), 3);
+    assert_eq!(samples_per_row(9. / 16., 803., 277.), 9);
   }
 }

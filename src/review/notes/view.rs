@@ -1,6 +1,5 @@
 use super::*;
 
-pub(in crate::review) const PANEL_WIDTH: f32 = 292.;
 const GOLD: u32 = 0xffc660;
 
 fn control(
@@ -163,7 +162,7 @@ impl Review {
       .child(actions)
   }
 
-  pub(in crate::review) fn note_panel(&self, compact: bool, cx: &Context<Self>) -> Div {
+  pub(in crate::review) fn note_panel(&self, compact: bool, width: u16, cx: &Context<Self>) -> Div {
     let open = self.note_positions(false);
     let done = self.note_positions(true);
     let entries = if self.notes.resolved { &done } else { &open };
@@ -241,7 +240,7 @@ impl Review {
       .when_else(
         compact,
         |p| p.h(px(112.)).border_t_1(),
-        |p| p.w(px(PANEL_WIDTH)).border_l_1(),
+        |p| p.w(px(f32::from(width))).border_l_1(),
       )
       .border_color(rgb(BASE))
       .child(
