@@ -33,7 +33,7 @@ pub(super) struct Studio {
   pub(super) tracks: crate::session::TrackLayout,
   pub(super) timeline_options: bool,
   pub(super) fixed_playhead: bool,
-  pub(super) resizing: Option<tape::Track>,
+  pub(super) resizing: Option<tape::Slider>,
   view: View,
   previous: Option<View>,
   details: bool,

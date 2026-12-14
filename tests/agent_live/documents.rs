@@ -61,8 +61,19 @@ fn fixed_playhead_follows_the_output_clock_without_changing_edits() {
   assert_eq!(v.state["view"]["viewport"], json!({"start":0,"end":1360}));
   v.change(json!({"op":"view","zoom":"fit","fixed_playhead":true}));
   assert_eq!(v.state["view"]["viewport"], json!({"start":0,"end":1080}));
+  v.reject(json!({"op":"view","zoom":"frames","viewport_span_ms":1000}));
+  v.reject(json!({"op":"view","fixed_playhead":false,"viewport_span_ms":0}));
+  assert_eq!(v.state["view"]["fixed_playhead"], true);
+  v.change(json!({"op":"view","viewport_span_ms":1250}));
+  assert_eq!(v.state["view"]["viewport"], json!({"start":0,"end":1025}));
+  v.change(json!({"op":"view","zoom":"frames"}));
+  assert_eq!(v.state["view"]["viewport_span_ms"], 1000);
+  assert_eq!(v.state["view"]["viewport"], json!({"start":0,"end":900}));
   v.change(json!({"op":"view","fixed_playhead":false}));
   assert_eq!(v.state["tape_ms"], 400);
+  assert_eq!(v.state["view"]["viewport"], json!({"start":0,"end":1000}));
+  v.change(json!({"op":"view","viewport_span_ms":50_000}));
+  assert_eq!(v.state["view"]["viewport_span_ms"], 1360);
   assert_eq!(v.timeline(), original);
   for (path, bytes) in originals {
     assert_eq!(fs::read(path).unwrap(), bytes);

@@ -174,64 +174,6 @@ pub(super) fn playhead_cap() -> impl IntoElement {
   .h(px(11.))
 }
 
-fn spacing(span: u64, width: f32) -> u64 {
-  let min_ms = (span as f64 * 76. / f64::from(width.max(1.))).ceil() as u64;
-  let mut base = 100u64;
-  loop {
-    for multiplier in [1, 2, 5] {
-      let step = base.saturating_mul(multiplier);
-      if step >= min_ms {
-        return step;
-      }
-    }
-    base = base.saturating_mul(10);
-  }
-}
-
-pub(super) fn ruler(view: Viewport, width: f32) -> Div {
-  let major = spacing(view.span(), width);
-  let step = major / 5;
-  let first = view.start().div_ceil(step);
-  let last = view.end() / step;
-  div()
-    .absolute()
-    .top_0()
-    .left_0()
-    .right_0()
-    .h(px(RULER))
-    .bg(rgb(0x16191d))
-    .overflow_hidden()
-    .children((first..=last).map(|i| {
-      let t = i * step;
-      let x = (view.fraction(t) as f32 * width).round();
-      let label = if major < 1000 {
-        format_time(t)
-      } else {
-        format!("{:02}:{:02}", t / 60000, (t / 1000) % 60)
-      };
-      let big = i % 5 == 0;
-      div()
-        .absolute()
-        .left(px(x))
-        .bottom_0()
-        .h(px(if big { 8. } else { 4. }))
-        .w(px(1.))
-        .bg(rgb(if big { MUTED } else { BORDER }))
-        .when(big && width - x > 50., |d| {
-          d.child(
-            div()
-              .absolute()
-              .left(px(4.))
-              .bottom(px(2.))
-              .text_size(px(10.))
-              .text_color(rgb(MUTED))
-              .w(px(70.))
-              .child(label),
-          )
-        })
-    }))
-}
-
 // Give acceleration and deceleration equal room around 1×, leaving a
 // separate baseline below the slowest legal rate for held frames.
 fn speed_y(rate: f64) -> f32 {
@@ -441,9 +383,7 @@ mod tests {
   }
 
   #[test]
-  fn ruler_and_curve_remain_legible_across_zoom_levels() {
-    assert_eq!(spacing(60000, 1100.), 5000);
-    assert_eq!(spacing(1000, 1100.), 100);
+  fn speed_curve_keeps_distinct_positions_for_every_rate() {
     let rates = [0., 0.0625, 0.5, 1., 2., 16.];
     assert!(rates.windows(2).all(|w| speed_y(w[0]) > speed_y(w[1])));
     assert!(speed_y(16.) > 0. && speed_y(0.) < 1.);

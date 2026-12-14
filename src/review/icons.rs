@@ -36,6 +36,9 @@ pub(super) enum Icon {
   Grid,
   List,
   ZoomIn,
+  ZoomFrames,
+  PlayheadLeft,
+  PlayheadRight,
   FixedPlayhead,
   ZoomOut,
   Fit,
@@ -127,6 +130,9 @@ impl Icon {
       Self::ZoomIn => glyph!("M14 8a6 6 0 1 0-12 0 6 6 0 1 0 12 0 M13 13l5 5 M5 8h6 M8 5v6"),
       Self::ZoomOut => glyph!("M14 8a6 6 0 1 0-12 0 6 6 0 1 0 12 0 M13 13l5 5 M5 8h6"),
       Self::Fit => glyph!("M2 4v12 M18 4v12 M5 10h10 M8 7l-3 3 3 3 M12 7l3 3-3 3"),
+      Self::ZoomFrames => glyph!("M2 4h16v12H2z M2 7h16 M6 4v3 M10 4v3 M14 4v3 M7 7v9 M13 7v9"),
+      Self::PlayheadLeft => glyph!("M2 2h6v3L5 8 2 5z M5 8v10 M18 12H9l3-3 M9 12l3 3"),
+      Self::PlayheadRight => glyph!("M12 2h6v3l-3 3-3-3z M15 8v10 M2 12h9l-3-3 M11 12l-3 3"),
       Self::FixedPlayhead => glyph!(
         "M7.5 2.5h5V5L10 7.5 7.5 5Z M10 7.5v10 M1 12h6l-3-3 M7 12l-3 3 M19 12h-6l3-3 M13 12l3 3"
       ),

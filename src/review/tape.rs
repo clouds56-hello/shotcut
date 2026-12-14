@@ -2,13 +2,14 @@ mod comparison;
 mod cuts;
 mod display;
 mod frames;
-pub(super) use display::Track;
+pub(super) use display::{Slider, Track};
 mod lanes;
 mod map;
 mod navigation;
 mod order;
 mod overview;
 mod placements;
+mod ruler;
 pub(super) use placements::Placements;
 mod viewport;
 
@@ -20,6 +21,7 @@ pub(super) use map::Cut;
 use map::TapeMap;
 pub(super) use navigation::Zoom;
 use viewport::Viewport;
+pub(super) const MIN_VIEWPORT_SPAN: u64 = Viewport::MIN_SPAN;
 
 #[derive(Default)]
 pub(super) struct SourceTape {
@@ -52,6 +54,7 @@ struct Drag {
   // Moving a pinned playhead changes the window underneath the pointer.
   // Resolve the entire gesture on the clock captured at mouse down.
   origin: Viewport,
+  on_ruler: bool,
   bounds: Bounds<Pixels>,
   time_ms: u64,
   resume_rate: f32,

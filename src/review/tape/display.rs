@@ -13,6 +13,12 @@ pub(in crate::review) enum Track {
   Audio,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(in crate::review) enum Slider {
+  Height(Track),
+  Zoom,
+}
+
 impl Track {
   pub(in crate::review) fn bounds(self) -> [u8; 2] {
     match self {

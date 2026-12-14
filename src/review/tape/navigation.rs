@@ -10,6 +10,9 @@ pub(in crate::review) enum Zoom {
   Clip,
   Fit,
   Center,
+  Frames,
+  #[serde(skip)]
+  Span(u64),
 }
 
 impl Review {
@@ -120,6 +123,8 @@ impl Review {
       }
       Zoom::Center => viewport.center(position),
       Zoom::Clip => viewport.focus(entry.start_ms, entry.end_ms),
+      Zoom::Frames => viewport.frame_window(Viewport::MIN_SPAN, position),
+      Zoom::Span(span) => viewport.frame_window(span, position),
       Zoom::In | Zoom::Out => {
         if !viewport.contains(position) {
           viewport.center(position);
@@ -135,8 +140,10 @@ impl Review {
     cx.notify();
   }
 
-  pub(super) fn zoom_controls(&self, position: u64, cx: &mut Context<Self>) -> Div {
+  pub(super) fn zoom_controls(&self, position: u64, width: Pixels, cx: &mut Context<Self>) -> Div {
     let viewport = self.tape.viewport;
+    let show_slider = width >= px(if self.preview.is_some() { 1050. } else { 940. })
+      && viewport.duration() > Viewport::MIN_SPAN;
     let scale = (viewport.scale() * 10.).round() / 10.;
     let label = if scale.fract() == 0. || scale >= 100. {
       format!("{scale:.0}×")
@@ -148,18 +155,23 @@ impl Review {
         Zoom::In => icon_button(id, Icon::ZoomIn, false, tip),
         Zoom::Out => icon_button(id, Icon::ZoomOut, false, tip),
         Zoom::Fit => icon_button(id, Icon::Fit, !viewport.zoomed() && !viewport.pinned(), tip),
-        Zoom::Center => {
-          let direction = if position < viewport.start() {
-            "‹ Playhead"
+        Zoom::Frames => icon_button(
+          id,
+          Icon::ZoomFrames,
+          viewport.span() == Viewport::MIN_SPAN && viewport.zoomed(),
+          tip,
+        ),
+        Zoom::Center => icon_button(
+          id,
+          if position < viewport.start() {
+            Icon::PlayheadLeft
           } else {
-            "Playhead ›"
-          };
-          button(id, direction, true)
-            .flex_none()
-            .px_1()
-            .w(px(78.))
-            .tooltip(hint(tip))
-        }
+            Icon::PlayheadRight
+          },
+          true,
+          tip,
+        ),
+        Zoom::Span(_) => unreachable!("Only the zoom slider supplies a span"),
         Zoom::Clip => button(id, label.clone(), false)
           .flex_none()
           .px_1()
@@ -176,9 +188,20 @@ impl Review {
       .when(!viewport.contains(position), |controls| {
         controls.child(control("playhead", Zoom::Center, "Show the playhead"))
       })
+      .when(show_slider, |bar| {
+        bar.child(control("focus-clip", Zoom::Clip, "Zoom to this clip    Z"))
+      })
       .child(control("zoom-out", Zoom::Out, "Zoom out    −"))
-      .child(control("focus-clip", Zoom::Clip, "Zoom to this clip    Z"))
+      .when(show_slider, |bar| bar.child(self.zoom_slider(&label, cx)))
+      .when(!show_slider, |bar| {
+        bar.child(control("focus-clip", Zoom::Clip, "Zoom to this clip    Z"))
+      })
       .child(control("zoom-in", Zoom::In, "Zoom in    +"))
+      .child(control(
+        "zoom-frames",
+        Zoom::Frames,
+        "Show one second around the playhead    ⌥Z",
+      ))
       .child(control(
         "fit-tape",
         Zoom::Fit,
@@ -256,7 +279,7 @@ impl Review {
         if view.tape.drag.is_some()
           && let Some(bounds) = finish.get()
         {
-          view.move_tape_drag(bounds, event.position.x, true, cx);
+          view.move_tape_drag(bounds, event.position, true, cx);
         }
         if view.tape.thumb_grab.take().is_some() {
           view.tape.detached = !view.tape.viewport.contains(view.tape_position());
@@ -307,7 +330,7 @@ impl Review {
           }
           if let Some(bounds) = down.get() {
             if viewport.pinned() {
-              view.begin_tape_drag(bounds, event.position.x, full, window, cx);
+              view.begin_tape_drag(bounds, event.position, full, false, window, cx);
               return;
             }
             view.focus_player(window, cx);
@@ -325,7 +348,7 @@ impl Review {
       .on_mouse_move(cx.listener(move |view, event: &MouseMoveEvent, _, cx| {
         if let Some(bounds) = drag.get() {
           if view.tape.drag.is_some() {
-            view.move_tape_drag(bounds, event.position.x, false, cx);
+            view.move_tape_drag(bounds, event.position, false, cx);
           } else {
             view.move_navigator(bounds, event.position.x, cx);
           }

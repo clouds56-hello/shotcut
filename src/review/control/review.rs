@@ -44,6 +44,7 @@ pub(super) struct View {
   audio_height: Option<u8>,
   waveform_scale: Option<WaveformScale>,
   zoom: Option<tape::Zoom>,
+  viewport_span_ms: Option<u64>,
   media_pool: Option<bool>,
   inspector: Option<bool>,
   library_scope: Option<studio::Scope>,
@@ -185,7 +186,13 @@ impl Review {
     if let Some(index) = view.key_index {
       self.validate_key(view.inspector_section.unwrap_or(self.studio.section), index)?;
     }
-    if view.zoom.is_some() && !view.source_tape.unwrap_or(self.tape.enabled) {
+    let zoom = match (view.zoom, view.viewport_span_ms) {
+      (Some(_), Some(_)) => return Err("Choose zoom or viewport_span_ms.".into()),
+      (_, Some(0)) => return Err("Use a positive viewport_span_ms.".into()),
+      (_, Some(span)) => Some(tape::Zoom::Span(span)),
+      (zoom, None) => zoom,
+    };
+    if zoom.is_some() && !view.source_tape.unwrap_or(self.tape.enabled) {
       return Err("Enable Source Tape before zooming.".into());
     }
     if view
@@ -247,11 +254,16 @@ impl Review {
     {
       self.toggle_cinema(window, cx);
     }
-    if let Some(zoom) = view.zoom {
+    if let Some(enabled) = view.fixed_playhead
+      && !matches!(zoom, Some(tape::Zoom::Fit))
+    {
+      self.set_fixed_playhead(enabled);
+    }
+    if let Some(zoom) = zoom {
       self.zoom_tape(zoom, window, cx);
     }
-    if let Some(enabled) = view.fixed_playhead {
-      self.set_fixed_playhead(enabled);
+    if view.fixed_playhead == Some(true) && matches!(zoom, Some(tape::Zoom::Fit)) {
+      self.set_fixed_playhead(true);
     }
     Ok(())
   }

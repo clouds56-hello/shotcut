@@ -11,6 +11,8 @@ pub(super) struct Viewport {
 }
 
 impl Viewport {
+  pub(super) const MIN_SPAN: u64 = 1_000;
+
   pub(super) fn fit(duration: u64) -> Self {
     Self {
       duration,
@@ -47,6 +49,10 @@ impl Viewport {
 
   // Scale, filmstrip samples and ruler spacing use the nominal screen span.
   // Only the decoders and hit tests need the clipped interval.
+  pub(super) fn duration(self) -> u64 {
+    self.duration
+  }
+
   pub(super) fn span(self) -> u64 {
     self.span
   }
@@ -108,8 +114,30 @@ impl Viewport {
   }
 
   fn set_span(&mut self, span: u64) {
-    // The lower strip handles frame-level inspection.
-    self.span = span.clamp(1000.min(self.duration), self.duration);
+    self.span = span.clamp(Self::MIN_SPAN.min(self.duration), self.duration);
+  }
+
+  pub(super) fn frame_window(&mut self, span: u64, time: u64) {
+    self.set_span(span);
+    self.center(time);
+  }
+
+  // Equal distances on the slider represent equal ratios, so half the rail
+  // remains useful even on a multi-hour source tape.
+  pub(super) fn zoom_fraction(self) -> f32 {
+    if self.duration <= Self::MIN_SPAN {
+      return 0.;
+    }
+    (self.scale().ln() / (self.duration as f64 / Self::MIN_SPAN as f64).ln()) as f32
+  }
+
+  pub(super) fn span_at(self, fraction: f32) -> u64 {
+    if self.duration <= Self::MIN_SPAN {
+      return self.duration;
+    }
+    let f = f64::from(fraction.clamp(0., 1.));
+    let max_scale = self.duration as f64 / Self::MIN_SPAN as f64;
+    (self.duration as f64 / max_scale.powf(f)).round() as u64
   }
 
   pub(super) fn zoom(&mut self, factor: f64, fraction: f64) {
@@ -201,6 +229,25 @@ impl Viewport {
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  #[test]
+  fn logarithmic_zoom_reaches_fit_and_frame_detail_without_moving_time() {
+    for duration in [0, 500, 2600, 60_767, 3_600_000] {
+      let mut v = Viewport::fit(duration);
+      assert_eq!(v.span_at(0.), duration);
+      assert_eq!(v.span_at(1.), duration.min(Viewport::MIN_SPAN));
+      let position = duration / 2;
+      v.set_pin(Some(position));
+      for f in [0., 0.03, 0.4, 0.9, 1.] {
+        v.frame_window(v.span_at(f), position);
+        assert_eq!(v.time(0.5), position);
+        assert_eq!(v.span_at(v.zoom_fraction()), v.span());
+        if duration > Viewport::MIN_SPAN {
+          assert!((v.zoom_fraction() - f).abs() < 0.001);
+        }
+      }
+    }
+  }
 
   #[test]
   fn fixed_playhead_keeps_screen_scale_and_clips_both_ends() {

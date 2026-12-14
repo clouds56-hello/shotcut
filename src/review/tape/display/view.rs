@@ -147,19 +147,68 @@ impl Review {
     } else {
       format!("{label} track height. Double-click for automatic sizing")
     };
+    let slider = self.timeline_slider(
+      Slider::Height(track),
+      id,
+      fraction,
+      format!("{label} track height {value}"),
+      tip,
+      cx,
+    );
+    div()
+      .flex()
+      .items_center()
+      .gap_3()
+      .flex_1()
+      .max_w(px(275.))
+      .child(div().pl_1().text_color(rgb(MUTED)).child(label))
+      .child(slider)
+      .child(timecode(value).w(px(49.)).text_size(px(11.)))
+  }
+
+  pub(in crate::review::tape) fn zoom_slider(&self, value: &str, cx: &Context<Self>) -> Div {
+    let viewport = self.tape.viewport;
+    div()
+      .w(px(102.))
+      .px_2()
+      .flex()
+      .flex_none()
+      .items_center()
+      .child(self.timeline_slider(
+        Slider::Zoom,
+        "timeline-zoom",
+        viewport.zoom_fraction(),
+        format!("Timeline zoom {value}"),
+        format!(
+          "Timeline zoom {value}  ·  {} visible. Double-click to fit",
+          format_time(viewport.span())
+        ),
+        cx,
+      ))
+  }
+
+  fn timeline_slider(
+    &self,
+    slider: Slider,
+    id: &'static str,
+    fraction: f32,
+    label: String,
+    tip: String,
+    cx: &Context<Self>,
+  ) -> Stateful<Div> {
     let bounds = Rc::new(Cell::new(Option::<Bounds<Pixels>>::None));
     let down = bounds.clone();
     let drag = bounds.clone();
     let release = move |v: &mut Self, _: &MouseUpEvent, _: &mut Window, cx: &mut Context<Self>| {
-      if v.studio.resizing == Some(track) {
+      if v.studio.resizing == Some(slider) {
         v.studio.resizing = None;
         cx.notify();
       }
     };
-    let slider = div()
+    div()
       .id(id)
       .role(gpui::Role::Slider)
-      .aria_label(format!("{label} track height {value}"))
+      .aria_label(label)
       .tooltip(hint(tip))
       .cursor_pointer()
       .relative()
@@ -188,7 +237,7 @@ impl Review {
           .rounded_full()
           .left(relative(fraction))
           .ml(px(-5.5))
-          .bg(rgb(if self.studio.resizing == Some(track) {
+          .bg(rgb(if self.studio.resizing == Some(slider) {
             ACCENT
           } else {
             TEXT
@@ -200,45 +249,46 @@ impl Review {
           let Some(b) = down.get() else { return };
           v.focus_player(w, cx);
           let reset = e.click_count == 2;
-          v.studio.resizing = (!reset).then_some(track);
-          v.resize_track(track, (!reset).then_some((b, e.position.x)), cx);
+          v.studio.resizing = (!reset).then_some(slider);
+          v.adjust_slider(slider, (!reset).then_some((b, e.position.x)), w, cx);
         }),
       )
-      .on_mouse_move(cx.listener(move |v, e: &MouseMoveEvent, _, cx| {
-        if v.studio.resizing == Some(track)
+      .on_mouse_move(cx.listener(move |v, e: &MouseMoveEvent, w, cx| {
+        if v.studio.resizing == Some(slider)
           && e.pressed_button == Some(MouseButton::Left)
           && let Some(b) = drag.get()
         {
-          v.resize_track(track, Some((b, e.position.x)), cx);
+          v.adjust_slider(slider, Some((b, e.position.x)), w, cx);
         }
       }))
       .on_mouse_up(MouseButton::Left, cx.listener(release))
-      .on_mouse_up_out(MouseButton::Left, cx.listener(release));
-    div()
-      .flex()
-      .items_center()
-      .gap_3()
-      .flex_1()
-      .max_w(px(275.))
-      .child(div().pl_1().text_color(rgb(MUTED)).child(label))
-      .child(slider)
-      .child(timecode(value).w(px(49.)).text_size(px(11.)))
+      .on_mouse_up_out(MouseButton::Left, cx.listener(release))
   }
 
-  fn resize_track(
+  fn adjust_slider(
     &mut self,
-    track: Track,
+    slider: Slider,
     drag: Option<(Bounds<Pixels>, Pixels)>,
+    window: &mut Window,
     cx: &mut Context<Self>,
   ) {
-    let value = drag.map_or(0, |(b, x)| {
-      track.at((x - b.left()) / b.size.width.max(px(1.)))
-    });
-    match track {
-      Track::Video => self.studio.tracks.video_height = value,
-      Track::Audio => self.studio.tracks.audio_height = value,
+    let position = drag.map(|(b, x)| (x - b.left()) / b.size.width.max(px(1.)));
+    match slider {
+      Slider::Height(track) => {
+        let value = position.map_or(0, |fraction| track.at(fraction));
+        match track {
+          Track::Video => self.studio.tracks.video_height = value,
+          Track::Audio => self.studio.tracks.audio_height = value,
+        }
+        cx.notify();
+      }
+      Slider::Zoom => {
+        let zoom = position.map_or(Zoom::Fit, |fraction| {
+          Zoom::Span(self.tape.viewport.span_at(fraction))
+        });
+        self.zoom_tape(zoom, window, cx);
+      }
     }
     cx.stop_propagation();
-    cx.notify();
   }
 }

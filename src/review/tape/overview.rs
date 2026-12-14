@@ -386,7 +386,7 @@ impl Review {
         .size_full(),
       )
       .when(preview, |strip| {
-        strip.child(lanes::ruler(viewport, track_width))
+        strip.child(ruler::ruler(viewport, track_width, position, hover_ms))
       })
       .child(
         div()
@@ -571,13 +571,14 @@ impl Review {
                 studio::Section::Speed
               };
             }
-            view.begin_tape_drag(bounds, event.position.x, viewport, window, cx);
+            let on_ruler = preview && event.position.y - bounds.top() < px(lanes::RULER);
+            view.begin_tape_drag(bounds, event.position, viewport, on_ruler, window, cx);
           }
         }),
       )
       .on_mouse_move(cx.listener(move |view, event: &MouseMoveEvent, _, cx| {
         if let Some(bounds) = drag.get() {
-          view.move_tape_drag(bounds, event.position.x, false, cx);
+          view.move_tape_drag(bounds, event.position, false, cx);
         }
       }))
       .on_hover(cx.listener(|view, over: &bool, _, cx| {
@@ -589,7 +590,7 @@ impl Review {
         MouseButton::Left,
         cx.listener(move |view, event: &MouseUpEvent, _, cx| {
           if let Some(bounds) = up.get() {
-            view.move_tape_drag(bounds, event.position.x, true, cx);
+            view.move_tape_drag(bounds, event.position, true, cx);
           }
         }),
       )
@@ -599,7 +600,7 @@ impl Review {
           if view.tape.cancel_move() {
             cx.notify();
           } else if let Some(bounds) = outside.get() {
-            view.move_tape_drag(bounds, event.position.x, true, cx);
+            view.move_tape_drag(bounds, event.position, true, cx);
           }
         }),
       );
@@ -637,7 +638,7 @@ impl Review {
       };
       format!(
         "{}    {}    {speed}    Source {}",
-        format_time(t),
+        playhead::format(t),
         self.shot_id(self.visible[row]),
         format_time(source_ms)
       )
@@ -747,7 +748,7 @@ impl Review {
               .child(self.curves_button(cx))
               .child(self.waveform_button(cx))
           })
-          .child(self.zoom_controls(position, cx)),
+          .child(self.zoom_controls(position, width, cx)),
       )
       .when(viewport.zoomed() || viewport.pinned(), |panel| {
         panel.child(self.tape_navigator(position, cx))
@@ -772,8 +773,9 @@ impl Review {
   pub(super) fn begin_tape_drag(
     &mut self,
     bounds: Bounds<Pixels>,
-    x: Pixels,
+    pointer: gpui::Point<Pixels>,
     origin: Viewport,
+    on_ruler: bool,
     window: &mut Window,
     cx: &mut Context<Self>,
   ) {
@@ -781,8 +783,13 @@ impl Review {
       return;
     }
     if self.comparison.active() {
-      let fraction = ((x - bounds.left()) / bounds.size.width.max(px(1.))).clamp(0., 1.);
+      let fraction = ((pointer.x - bounds.left()) / bounds.size.width.max(px(1.))).clamp(0., 1.);
       let time = origin.time(f64::from(fraction));
+      let time = if on_ruler {
+        origin.ruler_time(time)
+      } else {
+        time
+      };
       if let Some(cut) = self.tape.map.nearest_cut(time) {
         self.compare_cut(cut, window, cx);
       }
@@ -800,21 +807,23 @@ impl Review {
     }
     self.tape.drag = Some(Drag {
       origin,
+      on_ruler,
       bounds,
       time_ms: 0,
       resume_rate,
       last_seek: None,
     });
-    self.move_tape_drag(bounds, x, false, cx);
+    self.move_tape_drag(bounds, pointer, false, cx);
   }
 
   pub(super) fn move_tape_drag(
     &mut self,
     bounds: Bounds<Pixels>,
-    x: Pixels,
+    pointer: gpui::Point<Pixels>,
     finish: bool,
     cx: &mut Context<Self>,
   ) {
+    let x = pointer.x;
     if self.tape.moving_shot() {
       self.drag_shot(bounds, x, finish, cx);
       return;
@@ -822,7 +831,11 @@ impl Review {
     let fraction =
       |rect: Bounds<Pixels>| f64::from((x - rect.left()) / rect.size.width.max(px(1.)));
     let Some(mut drag) = self.tape.drag.take() else {
-      let hover = self.tape.viewport.hit(fraction(bounds));
+      let view = self.tape.viewport;
+      let on_ruler = self.preview.is_some() && pointer.y - bounds.top() < px(lanes::RULER);
+      let hover = view
+        .hit(fraction(bounds))
+        .map(|t| if on_ruler { view.ruler_time(t) } else { t });
       if !finish && !self.tape.dragging() && self.tape.hover_ms != hover {
         self.tape.hover_ms = hover;
         cx.notify();
@@ -830,6 +843,11 @@ impl Review {
       return;
     };
     let position = drag.origin.time(fraction(drag.bounds));
+    let position = if drag.on_ruler {
+      drag.origin.ruler_time(position)
+    } else {
+      position
+    };
     drag.time_ms = position;
     if finish {
       self.seek_tape(position, drag.resume_rate, cx);

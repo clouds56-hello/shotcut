@@ -224,10 +224,13 @@ impl Review {
       return;
     }
     if key.modifiers.alt {
-      if key.key != "x" {
-        return;
+      match key.key.as_str() {
+        "z" if self.tape.enabled && !key.modifiers.shift && !event.is_held => {
+          self.zoom_tape(tape::Zoom::Frames, window, cx)
+        }
+        "x" => self.clear_marks(cx),
+        _ => return,
       }
-      self.clear_marks(cx);
     } else if let Some((flag, advance)) = flags::shortcut(&key.key, key.modifiers.shift) {
       if !event.is_held {
         self.flag_current(flag, advance, window, cx);

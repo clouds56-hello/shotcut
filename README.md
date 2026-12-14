@@ -91,6 +91,7 @@ Open a sequence to see the Media Pool, one viewer, the Inspector and the timelin
 - A teal dot means the adjustment is active at this frame. Blue means configured but neutral here. An empty circle means no adjustment. Click an adjustment's dot to bypass it, then click the amber dot to restore it. A transition indicator reports the overlap and has no bypass switch.
 - **Changes** separates this session's undo steps from the sequence's stored revisions. Click a revision to preview it. **Return to head** resumes the working cut at its previous playhead and zoom. Editing an older revision starts a branch. Undo and redo use the same history as the agent. Music has its own undo control.
 - **V1 Video**, linked **A1 Source** audio, **Camera**, **Speed** and **A2 Music** share one output clock. Use **Curves** to fold both motion lanes. Click a track label to inspect the shot, camera or speed, cycle the source waveform height or toggle music hits. Scrub a camera or speed track to inspect it. Zoom in to separate crowded keys. The speed curve shows playback rate with a lower plateau for a freeze. At a transition, tracks switch to the incoming shot at the midpoint.
+- Drag the timeline zoom slider to change how much time you see. Double-click to fit. On small windows use the magnifying glasses or **+** and **−**. The frame detail icon or **Option-Z** shows one second around the playhead. At high zoom the ruler shows frame numbers. Click or drag the ruler to land on the nearest output frame. Dragging below it retains millisecond precision.
 - Press **Y** or click the playhead icon beside the frame rate to keep the red line centered. Scroll to scrub under it, or drag the overview bar to jump across the sequence. Zoom stays centered on the playhead. Press **Y** again to resume free panning or **Shift-Z** to fit the entire tape. The setting follows sequence tabs and persists with `--resume`.
 - Open **Timeline view options** at the left of the timeline toolbar. Use a continuous filmstrip, show the head and tail at each cut, or hide thumbnails for a compact view. The head and tail are sampled on the output frame grid and mapped back to the original media. Very narrow cells and still images show a single thumbnail.
 - Drag **Video** or **Audio** to size the tracks. Double-click a slider for automatic sizing. Reset restores both automatic heights and the filmstrip. Escape closes the controls. These settings apply across sequence tabs and leave the cut and mix unchanged.
@@ -166,6 +167,7 @@ Waveforms are read locally on demand, starting with the current clip. A bounded 
 | Y | Fix or release the playhead in a sequence |
 | + / − | Zoom the tape in or out around the playhead |
 | Z / Shift-Z | Frame the current clip or fit the entire tape |
+| Option-Z | Show one second around the playhead |
 | J / K / L | Play backward, pause, or play forward. Repeat J or L for 2× and 4× |
 | Left / Right | Step one frame backward or forward |
 | Up / Down | Select the previous or next filtered clip |
