@@ -368,6 +368,7 @@ impl Review {
   pub fn resume_position(&self) -> Option<(&str, u64)> {
     // The session writer keeps the last playable position during a preview.
     if self.preview.is_some()
+      || self.files.before_review().is_some()
       || self.loading
       || self.scrub.is_some()
       || self.tape.dragging()
@@ -412,8 +413,16 @@ impl Review {
       return;
     }
     self.close_files(cx);
+    self.restore_before_file_review(cx);
+    // Returning from Files or a timeline can leave a paused seek pending.
+    // Only the decoder opened after the rescan may consume that position.
+    self.media_generation += 1;
     if self.restore.is_none() && !self.snapshot.seeking {
-      self.restore = self.resume_position().map(|(id, ms)| (id.to_owned(), ms));
+      self.restore = self
+        .tape
+        .requested_time()
+        .and_then(|ms| self.current().map(|clip| (clip.segment_id.clone(), ms)))
+        .or_else(|| self.resume_position().map(|(id, ms)| (id.to_owned(), ms)));
     }
     let note_panel = self.notes.open && self.current().is_some();
     self.notes = Default::default();
@@ -545,7 +554,8 @@ impl Review {
   }
 
   fn matches_library_filters(&self, index: usize, clip: &Clip, terms: &[&str]) -> bool {
-    self.usage.matches(self.library_uses.used(clip))
+    self.files.includes_clip(clip)
+      && self.usage.matches(self.library_uses.used(clip))
       && self
         .score
         .is_none_or(|score| clip.image_quality.score == score)
@@ -1252,6 +1262,15 @@ impl Render for Tip {
 }
 
 fn section_header(label: &'static str) -> Div {
+  section_header_row().child(
+    div()
+      .flex_none()
+      .font_weight(gpui::FontWeight::SEMIBOLD)
+      .child(label),
+  )
+}
+
+fn section_header_row() -> Div {
   div()
     .h(px(36.))
     .flex_none()
@@ -1263,12 +1282,6 @@ fn section_header(label: &'static str) -> Div {
     .border_b_1()
     .border_color(rgb(BASE))
     .px_3()
-    .child(
-      div()
-        .flex_none()
-        .font_weight(gpui::FontWeight::SEMIBOLD)
-        .child(label),
-    )
 }
 
 // Cameras often put the take number just before the file extension.

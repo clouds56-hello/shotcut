@@ -18,6 +18,9 @@ pub(super) type ButtonCenters = Rc<RefCell<HashMap<(FileButton, usize), Point<Pi
 pub(in crate::review) enum FileButton {
   Usage,
   LocateShot,
+  ReviewVisible,
+  ReviewCurrent,
+  EndReview,
 }
 
 fn mouse_button(window: &mut Window, cx: &mut App, position: Point<Pixels>, down: bool) {

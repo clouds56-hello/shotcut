@@ -242,15 +242,17 @@ impl Review {
       .border_r_1()
       .border_color(rgb(0x070809))
       .child(
-        section_header("Media Pool")
-          .gap_2()
-          .child(
-            div()
-              .flex_1()
-              .truncate()
-              .text_color(rgb(MUTED))
-              .child(count),
-          )
+        self
+          .file_review_header(cx)
+          .unwrap_or_else(|| {
+            section_header("Media Pool").gap_2().child(
+              div()
+                .flex_1()
+                .truncate()
+                .text_color(rgb(MUTED))
+                .child(count),
+            )
+          })
           .when(self.filters_active(cx) && !self.loading, |header| {
             header.child(self.clear_filters_button("reset-filters", cx))
           })

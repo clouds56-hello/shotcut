@@ -66,6 +66,7 @@ impl Browser {
   pub(super) fn filter(&mut self, query: &str) {
     let mut counts = Counts::default();
     self.visible.clear();
+    self.visible_clip_count = 0;
     for (i, file) in self.sources.items.iter().enumerate() {
       let in_scope = match self.scope {
         Scope::All => true,
@@ -85,6 +86,7 @@ impl Browser {
       }
       if self.usage.matches(used) {
         self.visible.push(i);
+        self.visible_clip_count += file.clips.len();
       }
     }
     self.counts = counts;

@@ -445,6 +445,7 @@ impl Review {
     view["file_count"] = json!(self.files.count());
     view["file_query"] = json!(self.file_search.read(cx).query());
     view["file_scope"] = json!(self.files.scope);
+    view["file_review"] = self.file_review_state();
     view["file_usage"] = json!(self.files.usage);
     view["file_usage_counts"] = json!(self.files.counts);
     view["file_marked_count"] = json!(self.files.marked_count());
@@ -653,6 +654,7 @@ impl Review {
         });
         capabilities["file_viewport_start_ms"] = json!(true);
         capabilities["file_scopes"] = json!(["all", "clipped", "unclipped", "marked"]);
+        capabilities["file_review_scopes"] = json!(["visible", "current"]);
         capabilities["file_usage"] = json!(["all", "used", "unused"]);
         capabilities["file_modes"] = json!(["list", "grid"]);
         capabilities["file_inspectors"] = json!(["clips", "shots"]);
@@ -665,6 +667,8 @@ impl Review {
           "clear_match",
           "filter",
           "clips",
+          "review_clips",
+          "end_review",
           "refresh",
           "skim",
           "waveform",

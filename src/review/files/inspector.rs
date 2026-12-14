@@ -108,7 +108,9 @@ impl Review {
     if let Some(form) = self.files.form() {
       return panel.child(self.clip_form_panel(form, window, cx));
     }
-    let panel = panel.child(section_header("File Inspector"));
+    let panel = panel.child(
+      section_header("File Inspector").child(self.review_clips_button(ReviewScope::Current, cx)),
+    );
     let Some(file) = self.files.selected() else {
       return panel;
     };

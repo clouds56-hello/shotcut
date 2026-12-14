@@ -673,3 +673,6 @@ fn usage_buttons_select_recording_shots_without_clicking_the_thumbnail_or_timeli
   assert_eq!(v.state["files"]["active"], true);
   assert_eq!(v.state["source_ms"], 2120);
 }
+
+#[path = "file_review.rs"]
+mod file_review;

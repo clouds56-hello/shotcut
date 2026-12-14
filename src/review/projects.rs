@@ -438,6 +438,9 @@ impl Review {
   ) -> Result<(), String> {
     self.can_navigate_project()?;
     self.show_library(cx);
+    if !self.files.includes_clip(&self.library.clips[index]) {
+      self.restore_before_file_review(cx);
+    }
     if !self.visible.contains(&index) {
       self.reset_library_filters(cx);
       self.filter(cx, false);

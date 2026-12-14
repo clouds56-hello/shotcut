@@ -8,6 +8,8 @@ mod navigation;
 mod origin;
 use origin::Origin;
 mod pool;
+mod review;
+use review::ReviewScope;
 mod shots;
 pub(super) use shots::Inspector;
 mod strip;
@@ -62,6 +64,8 @@ pub(super) struct Browser {
   rows_generation: u64,
   sources: SourceFiles,
   visible: Vec<usize>,
+  pub(super) visible_clip_count: usize,
+  review: Option<review::FileReview>,
   selected: Option<usize>,
   selections: HashMap<String, Selection>,
   creation: Option<create::Creation>,
@@ -254,6 +258,7 @@ impl Review {
   }
 
   pub(super) fn reset_source_folder(&mut self, cx: &mut Context<Self>) {
+    self.restore_before_file_review(cx);
     self.files = Browser::default();
     self.file_search.update(cx, |s, cx| s.clear(cx));
   }

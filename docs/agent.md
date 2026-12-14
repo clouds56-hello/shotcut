@@ -42,6 +42,8 @@ A file is a complete recording. A clip is a saved source range in that recording
 | `{"op":"files","action":"mark_match"}` | Use the matched range as source In and Out. Keep the playhead in place. |
 | `{"op":"files","action":"clear_match"}` | Dismiss the match while keeping the ruler and marks. |
 | `{"op":"files","action":"filter","query":"","scope":"clipped","usage":"unused"}` | Find recordings that have saved clips but no shots in the working timelines. Omitted fields keep their previous values. Filtering leaves the playhead alone. |
+| `{"op":"files","action":"review_clips","scope":"visible"}` | From Files, open the saved clips from the matching recordings as a paused Source Tape. Use `current` for the loaded recording alone. |
+| `{"op":"files","action":"end_review"}` | From Clips, restore the filters, selection, marks and tape mode from before the group was opened. |
 | `{"op":"view","file_mode":"grid","skim":true}` | Switch the Files panel to a thumbnail grid and enable skimming. Use `file_mode:"list"` to return to rows. Files and Clips share the skim toggle. |
 | `{"op":"files","action":"skim","source_file":"take.mp4","source_ms":2400}` | Temporarily show a frame in the paused source viewer. Omit both fields to dismiss it. |
 | `{"op":"files","action":"refresh"}` | In Files, rescan the source folder while preserving parked edits and the current recording when available. |
@@ -112,6 +114,24 @@ Read `state.view.file_mode` and `state.view.file_columns` after layout. The colu
 A `files.skim` request needs Files open, skimming enabled and playback paused. Use `wait`, then read `state.files.skim` for `source_file`, `requested_ms`, the displayed `source_ms` clamped to the track, `pending`, `ready`, `error` and `pinned`. The playback cursor in `watch` includes this preview. The inspector, `reference`, `state.source_ms` and marks still refer to the loaded recording. To load the preview, pass its filename and displayed time to `files.open`. To get back to the original picture, send `{"op":"files","action":"skim"}`. The preview also clears on a seek, source change or Escape. A pointer preview disappears when the pointer leaves the thumbnail. An agent preview stays pinned until dismissed or replaced.
 
 The scan uses directory entries and sizes in the configured media folder. It does not recurse or decode every movie. Hidden files and camera proxy sidecars such as `.LRF` are skipped. Links to unavailable media remain visible as offline. Playback depends on native video support. `unclipped` counts saved ranges independently of whether a sequence uses them.
+
+### Review saved clips from matching recordings
+
+```jsonl
+{"op":"files","action":"open"}
+{"op":"files","action":"filter","scope":"clipped","usage":"unused","query":""}
+{"op":"files","action":"review_clips","scope":"visible"}
+{"op":"clips","visible":true}
+{"op":"filter","score":4}
+{"op":"filter"}
+{"op":"files","action":"end_review"}
+```
+
+Check `state.files.visible_clip_count` for the number of saved clips in the full Files result. The default `visible` scope opens all of them in library order, starting at the first clip. The `current` scope uses `state.files.clip_count` and opens the highlighted clip at the current frame, falling back to the first clip. Both reject an empty group without moving the playhead. Even in Marked, each clip keeps its full saved range.
+
+The group remembers the recordings that contributed clips. Changing Files filters or editing a timeline in the background leaves this set intact. A new clip from a member recording joins the group. Clip filters operate inside it. `{"op":"filter"}` clears only those filters. The ordinary `files.clips` action resumes the current Clips view, including any open group.
+
+Read `capabilities.file_review_scopes` for supported values. While a group exists, `state.view.file_review` reports its scope, a stable ID for the file set, file and clip counts before clip filters, and `source_file` for a single recording. Inspect `in_review` on `files.list` rows for membership and watch `view` for changes. Opening another group replaces the current one. Ending the review restores the original Clips view with any new clips, decisions and working usage applied. Opening an explicit clip outside the group or reloading the clip library also ends the review. The group is local to the window.
 
 ### Mark a range in a recording
 

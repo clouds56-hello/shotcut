@@ -74,9 +74,25 @@ enum Request {
   Clips {
     clip_id: Option<String>,
   },
+  ReviewClips {
+    #[serde(default)]
+    scope: ReviewScope,
+  },
+  EndReview {},
 }
 
 impl Review {
+  pub(in crate::review) fn file_review_state(&self) -> Value {
+    let Some(review) = &self.files.review else {
+      return Value::Null;
+    };
+    json!({
+      "id":review.id, "scope":review.scope,
+      "file_count":review.files.len(), "clip_count":review.clip_count,
+      "source_file":review.files.first().filter(|_| review.files.len() == 1)
+    })
+  }
+
   pub(in crate::review) fn file_state(&self, cx: &App) -> Value {
     let file = self.files.selected();
     let ready = self.snapshot.ready && self.files.active();
@@ -106,6 +122,7 @@ impl Review {
       "pool_usage_id":self.files.pool_usage_id,
       "scope":self.files.scope,"marked_count":self.files.marked_count(),
       "active":self.files.active(),"count":self.files.count(),"visible_count":self.files.visible.len(),
+      "visible_clip_count":self.files.visible_clip_count,
       "clipped_count":self.files.clipped_count(),"unclipped_count":self.files.unclipped_count(),
       "query":self.file_search.read(cx).query(),"unclipped":self.files.scope==Scope::Unclipped,
       "source_file":file.map(|f|&f.name),"clip_count":file.map(|f|f.clips.len()),
@@ -206,6 +223,7 @@ impl Review {
               })
               .collect();
             json!({"source_file":file.name,"available":file.path.is_some(),"bytes":file.bytes,
+            "in_review":self.files.review.as_ref().is_some_and(|r|r.files.contains(&file.name)),
             "used":shots.is_some(),"shot_count":self.project.as_ref().map(|_|shots.map_or(0,Vec::len)),
             "duration_ms":info.map(|m|m.end_ms-m.start_ms),"dimensions":info.map(|m|m.dimensions),
             "start_ms":info.map(|m|m.start_ms),"end_ms":info.map(|m|m.end_ms),
@@ -265,7 +283,10 @@ impl Review {
           .ok_or("Number source rows starting at one.")?;
         let index = match button {
           control::FileButton::Usage => *self.files.visible.get(row).ok_or("No such file row.")?,
-          control::FileButton::LocateShot => row,
+          control::FileButton::LocateShot
+          | control::FileButton::ReviewVisible
+          | control::FileButton::ReviewCurrent
+          | control::FileButton::EndReview => row,
         };
         self.test_file_click(button, index, window, cx)?;
       }
@@ -315,6 +336,8 @@ impl Review {
         self.filter_files(cx);
         return Ok(self.file_state(cx));
       }
+      Request::ReviewClips { scope } => self.review_file_clips(scope, cx)?,
+      Request::EndReview {} => self.end_file_review(cx)?,
       Request::Clips { clip_id } => {
         if let Some(id) = clip_id {
           let index = self.linked_index(&id)?;

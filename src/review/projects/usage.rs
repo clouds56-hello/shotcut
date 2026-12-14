@@ -111,7 +111,7 @@ impl Review {
       .as_mut()
       .or_else(|| self.files.saved_review_mut())
     {
-      saved.usage_changed = true;
+      saved.refilter = true;
       false
     } else {
       self.filter_near(cx, false, self.selected);

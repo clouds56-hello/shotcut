@@ -175,10 +175,17 @@ impl Review {
     self.library.clips.push(clip);
     let clips = &self.library.clips;
     self.files.sources.link_clip(file, clips, index);
+    if let Some(review) = self.files.review.as_mut()
+      && review.contains(&clips[index])
+    {
+      review.clip_count += 1;
+    }
     if matches!(self.files.scope, Scope::Clipped | Scope::Unclipped)
       && self.files.sources.items[file].clips.len() == 1
     {
       self.filter_files(cx);
+    } else if self.files.visible.binary_search(&file).is_ok() {
+      self.files.visible_clip_count += 1;
     }
     if self.files.selected == Some(file) {
       self.files.focus.set(None);

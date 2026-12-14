@@ -49,21 +49,28 @@ fn movie(name: &str) -> bool {
     )
 }
 
+impl Clip {
+  // Relinking can rename a movie without changing the original clip JSON.
+  pub(crate) fn recording_name(&self) -> &str {
+    self
+      .linked_source
+      .as_deref()
+      .and_then(Path::file_name)
+      .and_then(|s| s.to_str())
+      .unwrap_or(&self.source_file)
+  }
+}
+
 impl SourceFiles {
   pub fn scan(root: Option<&Path>, clips: &[Clip]) -> Self {
     let mut links = BTreeMap::new();
     for (i, clip) in clips.iter().enumerate() {
-      // A sequence can relink a renamed movie. Group clips by the file the
-      // player opens, preserving the original clip IDs and time base.
-      let resolved = clip.linked_source.as_deref();
-      let name = resolved
-        .and_then(Path::file_name)
-        .and_then(|s| s.to_str())
-        .unwrap_or(&clip.source_file);
+      let name = clip.recording_name();
       let file = links.entry(name.to_owned()).or_insert_with(|| SourceFile {
         name: name.into(),
-        path: resolved
-          .map(Path::to_owned)
+        path: clip
+          .linked_source
+          .clone()
           .or_else(|| root.and_then(|dir| clip.media_path(dir).ok())),
         bytes: None,
         modified: None,

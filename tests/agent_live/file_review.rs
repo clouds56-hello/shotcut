@@ -1,0 +1,151 @@
+use super::*;
+
+fn range(id: &str, file: &str, start: u64, end: u64) -> Value {
+  let mut input = create(id);
+  input["source_file"] = json!(file);
+  input["start_ms"] = json!(start);
+  input["end_ms"] = json!(end);
+  input
+}
+
+#[test]
+#[ignore = "runs an offscreen native viewer with local media"]
+fn file_review_holds_the_group_across_filtering_background_edits_and_new_clips() {
+  let (_dir, root) = folder();
+  let originals = project_fixtures(&root);
+  for name in ["a.mp4", "b.mp4", "blank.mp4"] {
+    fs::copy(root.join("media/sample.mp4"), root.join("media").join(name)).unwrap();
+  }
+  let mut v = Viewer::launch_with(&root, &["--project", "project.json"]);
+  let review = json!({"op":"files","action":"review_clips"});
+  let end = json!({"op":"files","action":"end_review"});
+  let files = json!({"op":"files","action":"open"});
+  let visible = json!({"op":"clips","visible":true});
+  v.reject(review.clone());
+  v.reject(end.clone());
+  v.change(json!({"op":"view","source_tape":false}));
+  v.change(json!({"op":"filter","usage":"used","query":"middle","score":4,"decision":"new"}));
+  v.change(json!({"op":"seek","clip_id":"middle","source_ms":1480}));
+  v.change(json!({"op":"marks","action":"set","start_ms":1160,"end_ms":1800}));
+  let original = v.state.clone();
+
+  v.change(json!({"op":"files","action":"open","source_file":"blank.mp4","source_ms":640}));
+  v.change(json!({"op":"files","action":"filter","usage":"unused","scope":"clipped"}));
+  v.reject(review.clone());
+  v.reject(json!({"op":"files","action":"review_clips","scope":"current"}));
+  v.reject(json!({"op":"files","action":"review_clips","scope":"wrong"}));
+  v.change(range("left", "a.mp4", 200, 800));
+  v.change(range("right", "b.mp4", 400, 1200));
+  v.change(range("alt", "b.mp4", 1600, 1800));
+  assert_eq!(v.state["files"]["visible_clip_count"], 3);
+  assert_eq!(v.state["source_ms"], 640);
+  let before = v.watch_cursor();
+  v.change(review.clone());
+  let group = v.state["view"]["file_review"].clone();
+  assert_ne!(before["view"], v.watch_cursor()["view"]);
+  assert_eq!(group["file_count"], 2);
+  assert_eq!(group["clip_count"], 3);
+  assert_eq!(group["scope"], "visible");
+  assert_eq!(v.state["visible_count"], 3);
+  assert_eq!(v.state["view"]["query"], "");
+  assert_eq!(v.state["view"]["source_tape"], true);
+  assert_eq!(v.state["view"]["layout"]["source_tape"], false);
+  assert_eq!(v.state["duration_ms"], 1600);
+  assert_eq!(v.state["tape_ms"], 0);
+  assert!(v.state["range"].is_null());
+  v.change(json!({"op":"seek","tape_ms":600}));
+  assert_eq!(v.state["clip_id"], "right");
+  assert_eq!(v.state["source_ms"], 400);
+  v.change(
+    json!({"op":"project","action":"replace","sequence_id":"second","background":true,
+    "shots":[{"shot_id":"turn","clip_id":"right","start_ms":440,"end_ms":960}]}),
+  );
+  assert_eq!(v.state["files"]["visible_clip_count"], 1);
+  assert_eq!(v.state["view"]["file_review"], group);
+  assert_eq!(v.state["visible_count"], 3);
+  assert_eq!(v.state["tape_ms"], 600);
+  v.change(json!({"op":"filter","usage":"used"}));
+  assert_eq!(v.call(visible.clone())["data"]["total"], 1);
+  assert_eq!(v.state["clip_id"], "right");
+  v.change(json!({"op":"filter"}));
+  assert_eq!(v.state["visible_count"], 3);
+
+  v.change(files);
+  v.reject(end.clone());
+  v.change(json!({"op":"files","action":"filter","usage":"all","scope":"all"}));
+  v.change(range("member", "b.mp4", 1800, 2040));
+  v.change(range("outsider", "blank.mp4", 0, 400));
+  assert_eq!(v.state["files"]["visible_clip_count"], 8);
+  assert_eq!(v.state["view"]["file_review"]["clip_count"], 4);
+  let pool = v.call(json!({"op":"files","action":"list"}));
+  let members: Vec<_> = pool["data"]["files"]
+    .as_array()
+    .unwrap()
+    .iter()
+    .filter(|file| file["in_review"] == true)
+    .map(|file| file["source_file"].as_str().unwrap())
+    .collect();
+  assert_eq!(members, ["a.mp4", "b.mp4"]);
+  v.change(json!({"op":"files","action":"clips"}));
+  assert_eq!(v.call(visible)["data"]["total"], 4);
+  assert_eq!(v.state["duration_ms"], 1840);
+  assert_eq!(v.state["tape_ms"], 600);
+  v.change(end);
+  assert!(v.state["view"]["file_review"].is_null());
+  for key in ["clip_id", "source_ms", "visible_count", "range"] {
+    assert_eq!(v.state[key], original[key], "{key}");
+  }
+  for key in ["query", "score", "usage", "decision", "source_tape"] {
+    assert_eq!(v.state["view"][key], original["view"][key], "{key}");
+  }
+  for (path, bytes) in originals {
+    assert_eq!(fs::read(path).unwrap(), bytes);
+  }
+}
+
+#[cfg(feature = "visual-tests")]
+#[test]
+#[ignore = "clicks the measured controls inside a hidden GPUI scene"]
+fn file_review_buttons_preserve_both_playheads_and_replace_the_group() {
+  let (_dir, root) = folder();
+  fixtures(&root);
+  fs::copy(root.join("media/sample.mp4"), root.join("media/extra.mp4")).unwrap();
+  let mut v = Viewer::launch(&root);
+  let click = |button: &str| json!({"op":"files","action":"test_click","button":button,"row":1});
+  let open = json!({"op":"files","action":"open"});
+  v.change(json!({"op":"seek","clip_id":"intro","source_ms":360}));
+  v.change(json!({"op":"files","action":"open","source_file":"sample.mp4","source_ms":1480}));
+  v.change(json!({"op":"marks","action":"set","start_ms":200,"end_ms":1840}));
+  v.change(json!({"op":"view","zoom":"clip","media_pool":true,"inspector":true}));
+  let recording = v.state.clone();
+  v.change(range("extra", "extra.mp4", 800, 1240));
+  v.change(json!({"op":"files","action":"filter","query":"extra"}));
+  v.change(click("review_visible"));
+  assert_eq!(v.state["clip_id"], "extra");
+  assert_eq!(v.state["visible_count"], 1);
+  v.change(json!({"op":"files","action":"filter","query":""}));
+  v.change(open.clone());
+  assert_eq!(v.state["range"], recording["range"]);
+  assert_eq!(v.state["view"]["viewport"], recording["view"]["viewport"]);
+  assert_eq!(v.state["source_ms"], 1480);
+  v.change(click("review_current"));
+  assert_eq!(v.state["view"]["file_review"]["scope"], "current");
+  assert_eq!(v.state["visible_count"], 3);
+  assert_eq!(v.state["source_ms"], 1480);
+  assert_eq!(v.state["clip_id"], "middle");
+  v.change(click("end_review"));
+  assert!(v.state["view"]["file_review"].is_null());
+  assert_eq!(v.state["visible_count"], 4);
+  assert_eq!(v.state["clip_id"], "intro");
+  assert_eq!(v.state["source_ms"], 360);
+  v.change(open);
+  v.change(json!({"op":"files","action":"filter","scope":"unclipped"}));
+  v.reject(click("review_visible"));
+  v.change(click("review_current"));
+  assert_eq!(v.state["clip_id"], "middle");
+  v.change(json!({"op":"reload"}));
+  assert!(v.state["view"]["file_review"].is_null());
+  assert_eq!(v.state["visible_count"], 4);
+  assert_eq!(v.state["clip_id"], "intro");
+  assert_eq!(v.state["source_ms"], 360);
+}

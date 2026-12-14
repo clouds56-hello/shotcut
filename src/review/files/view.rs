@@ -333,7 +333,8 @@ impl Review {
                 }),
               ),
             )
-          }),
+          })
+          .child(self.review_clips_button(ReviewScope::Visible, cx)),
       )
       .child(
         div()
