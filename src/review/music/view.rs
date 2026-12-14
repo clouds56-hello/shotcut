@@ -145,12 +145,13 @@ impl Review {
       return None;
     }
     Some(
-      button("add-music", "+ Music", false)
-        .flex_none()
-        .h(px(22.))
-        .text_color(rgb(LILAC))
-        .tooltip(hint("Choose a music file for the tape    M"))
-        .on_click(cx.listener(|view, _, window, cx| view.choose_music(window, cx))),
+      icon_button(
+        "add-music",
+        Icon::AddMusic,
+        false,
+        "Choose music for the tape    M",
+      )
+      .on_click(cx.listener(|view, _, window, cx| view.choose_music(window, cx))),
     )
   }
 

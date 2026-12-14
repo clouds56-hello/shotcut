@@ -317,15 +317,12 @@ impl Review {
       )
       .when(sequence && self.visible.len() > 1, |bar| {
         bar.child(
-          button(
+          icon_button(
             "studio-loop",
-            if compact { "Loop" } else { "Loop join" },
+            Icon::Loop,
             self.studio.repeat.is_some(),
+            "Loop the cut and surrounding frames",
           )
-          .flex_none()
-          .h(px(23.))
-          .text_size(px(11.))
-          .tooltip(hint("Repeat the cut and its surrounding frames"))
           .on_click(cx.listener(|view, _, window, cx| {
             view.loop_join(cx);
             view.focus_player(window, cx);
@@ -334,15 +331,12 @@ impl Review {
       })
       .when(!sequence || !inspector, |bar| {
         bar.child(
-          button(
+          icon_button(
             "studio-details",
-            if sequence { "Effects" } else { "Details" },
+            Icon::Sliders,
             details,
+            "Inspect camera keys and effect settings",
           )
-          .flex_none()
-          .h(px(23.))
-          .text_size(px(11.))
-          .tooltip(hint("Inspect camera keys and effect settings"))
           .on_click(cx.listener(|view, _, window, cx| {
             view.studio.details = !view.studio.details;
             view.focus_player(window, cx);

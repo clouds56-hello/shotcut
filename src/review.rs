@@ -2,6 +2,8 @@ mod control;
 mod drafts;
 pub(crate) use drafts::cut;
 mod flags;
+mod icons;
+use icons::{Icon, icon_button};
 mod marks;
 mod music;
 mod notes;

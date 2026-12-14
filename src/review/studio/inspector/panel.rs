@@ -198,14 +198,16 @@ impl Review {
     let has_edits = history.peek().is_some();
     let undo = |redo: bool| {
       let enabled = self.can_revisit_order(redo);
-      button(
+      icon_button(
         if redo { "history-redo" } else { "history-undo" },
-        if redo { "Redo" } else { "Undo" },
+        if redo { Icon::Redo } else { Icon::Undo },
         false,
+        if redo {
+          "Redo sequence edit    ⇧⌘Z"
+        } else {
+          "Undo sequence edit    ⌘Z"
+        },
       )
-      .h(px(21.))
-      .px_1()
-      .text_size(px(11.))
       .when_else(
         enabled,
         |b| {
@@ -330,42 +332,88 @@ impl Review {
     let busy = matches!(status, "running" | "cancelling");
     let current = job["sequence_id"].as_str() == self.tape.sequence_id.as_deref();
     let view = self.studio.view;
-    let render = |id: &'static str, label: &'static str, tip: &'static str, command: Value| {
-      button(id, label, false)
-        .flex_1()
-        .h(px(23.))
-        .text_size(px(11.))
-        .tooltip(hint(tip))
-        .when_else(
-          busy,
-          |b| b.opacity(0.4).cursor_default(),
-          |b| {
-            b.on_click(cx.listener(move |v, _, w, cx| {
-              if let Err(err) = v.agent_render(command.clone(), cx) {
-                v.studio.error = Some(err);
-                cx.notify();
-              }
-              v.focus_player(w, cx);
-            }))
-          },
-        )
+    let render = |id: &'static str, icon, tip: &'static str, command: Value| {
+      icon_button(id, icon, false, tip).when_else(
+        busy,
+        |b| b.opacity(0.4).cursor_default(),
+        |b| {
+          b.on_click(cx.listener(move |v, _, w, cx| {
+            if let Err(err) = v.agent_render(command.clone(), cx) {
+              v.studio.error = Some(err);
+              cx.notify();
+            }
+            v.focus_player(w, cx);
+          }))
+        },
+      )
     };
     let row = self.monitor_point().map_or(0, |(_, p)| p.row);
     let timing = self.tape.timing();
-    div().flex_none().border_t_1().border_color(rgb(BASE)).p_2()
-      .when(current && status=="completed",|d|{
-        let file=job["output"].as_str().unwrap_or_default().to_owned();
-        d.child(div().id("last-render").text_size(px(11.)).text_color(rgb(ACCENT)).pb_1().cursor_pointer()
-          .tooltip(hint("Show rendered file in Finder")).child(div().truncate().child(format!("Saved   ·   {file}")))
-          .on_click(cx.listener(move|v,_,_,cx|{
-            if let Ok(dir)=v.studio_dir("renders"){cx.reveal_path(&dir.join(&file));}
-          })))
+    let still = json!({"op": "render", "action": "frame", "view": view});
+    let shot = json!({
+      "op": "render",
+      "action": "range",
+      "start_ms": timing.start_ms(row),
+      "end_ms": timing.end_ms(row),
+    });
+    let export = json!({"op": "render", "action": "export"});
+    div()
+      .flex_none()
+      .border_t_1()
+      .border_color(rgb(BASE))
+      .p_2()
+      .when(current && status == "completed", |d| {
+        let file = job["output"].as_str().unwrap_or_default().to_owned();
+        d.child(
+          div()
+            .id("last-render")
+            .text_size(px(11.))
+            .text_color(rgb(ACCENT))
+            .pb_1()
+            .cursor_pointer()
+            .tooltip(hint("Show rendered file in Finder"))
+            .child(div().truncate().child(format!("Saved   ·   {file}")))
+            .on_click(cx.listener(move |v, _, _, cx| {
+              if let Ok(dir) = v.studio_dir("renders") {
+                cx.reveal_path(&dir.join(&file));
+              }
+            })),
+        )
       })
-      .when(current && status=="cancelled",|d|d.child(div().pb_1().text_size(px(11.)).text_color(rgb(MUTED)).child("Render cancelled")))
-      .child(div().flex().gap_1()
-        .child(render("render-still","Frame","Save the current monitor frame as a PNG",json!({"op":"render","action":"frame","view":view})))
-        .child(render("render-shot","Shot","Render this shot in Program with audio",json!({"op":"render","action":"range","start_ms":timing.start_ms(row),"end_ms":timing.end_ms(row)})))
-        .child(render("render-all","Export","Render the whole sequence in Program with audio",json!({"op":"render","action":"export"}))))
+      .when(current && status == "cancelled", |d| {
+        d.child(
+          div()
+            .pb_1()
+            .text_size(px(11.))
+            .text_color(rgb(MUTED))
+            .child("Render cancelled"),
+        )
+      })
+      .child(
+        div()
+          .flex()
+          .gap_2()
+          .items_center()
+          .child(div().flex_1().text_color(rgb(MUTED)).child("Render"))
+          .child(render(
+            "render-still",
+            Icon::Camera,
+            "Save the current monitor frame as a PNG",
+            still,
+          ))
+          .child(render(
+            "render-shot",
+            Icon::RenderShot,
+            "Render this shot in Program with audio",
+            shot,
+          ))
+          .child(render(
+            "render-all",
+            Icon::Export,
+            "Export the whole sequence with audio",
+            export,
+          )),
+      )
   }
 }
 

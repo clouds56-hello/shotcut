@@ -71,83 +71,7 @@ impl PoolRows {
   }
 }
 
-fn mode_icon(grid: bool, active: bool) -> Div {
-  let color = if active { ACCENT } else { MUTED };
-  let block = |width, height| {
-    div()
-      .w(px(width))
-      .h(px(height))
-      .bg(rgb(color))
-      .rounded(px(0.7))
-  };
-  div()
-    .flex()
-    .flex_col()
-    .gap(px(2.))
-    .children((0..if grid { 2 } else { 3 }).map(|_| {
-      div().flex().gap(px(2.)).when_else(
-        grid,
-        |row| row.child(block(6., 5.)).child(block(6., 5.)),
-        |row| row.child(block(2., 2.)).child(block(10., 2.)),
-      )
-    }))
-}
-
 impl Review {
-  pub(in crate::review) fn panel_buttons(
-    &self,
-    pool: bool,
-    inspector: bool,
-    compact: bool,
-    cx: &Context<Self>,
-  ) -> Div {
-    let toggle = |id: &'static str, label: &'static str, left: bool, active: bool| {
-      let color = if active { ACCENT } else { MUTED };
-      let icon = div()
-        .flex_none()
-        .flex()
-        .items_center()
-        .p(px(2.))
-        .w(px(17.))
-        .h(px(13.))
-        .rounded(px(2.))
-        .border_1()
-        .border_color(rgb(color))
-        .when(!left, |d| d.justify_end())
-        .child(div().h_full().w(px(4.)).bg(rgb(color)));
-      div()
-        .id(id)
-        .flex()
-        .flex_none()
-        .h(px(26.))
-        .px(px(7.))
-        .gap(px(6.))
-        .items_center()
-        .rounded(px(3.))
-        .cursor_pointer()
-        .text_color(rgb(if active { TEXT } else { MUTED }))
-        .when(active, |d| d.bg(rgb(RAISED)))
-        .hover(|s| s.bg(rgb(BORDER)))
-        .child(icon)
-        .when(!compact, |d| d.child(label))
-        .tooltip(hint(format!(
-          "{} {label}",
-          if active { "Hide" } else { "Show" }
-        )))
-        .on_click(cx.listener(move |v, _, w, cx| {
-          v.set_panels(left.then_some(!active), (!left).then_some(!active));
-          v.focus_player(w, cx);
-          cx.notify();
-        }))
-    };
-    div()
-      .flex()
-      .gap_1()
-      .flex_none()
-      .child(toggle("sequence-sources", "Media Pool", true, pool))
-      .child(toggle("sequence-inspector", "Inspector", false, inspector))
-  }
-
   pub(in crate::review) fn clear_pool_search(
     &mut self,
     window: &mut Window,
@@ -270,25 +194,21 @@ impl Review {
     };
     let switch = |id: &'static str, title: &'static str, value| {
       let active = mode == value;
-      div()
-        .id(id)
-        .flex_none()
-        .w(px(28.))
-        .h(px(24.))
-        .flex()
-        .justify_center()
-        .items_center()
-        .rounded(px(3.))
-        .when(active, |b| b.bg(rgb(BASE)))
-        .child(mode_icon(value == PoolMode::Grid, active))
-        .cursor_pointer()
-        .hover(|s| s.bg(rgb(BORDER)))
-        .tooltip(hint(title))
-        .on_click(cx.listener(move |v, _, w, cx| {
-          v.studio.pool_mode = value;
-          v.focus_player(w, cx);
-          cx.notify();
-        }))
+      icon_button(
+        id,
+        if value == PoolMode::Grid {
+          Icon::Grid
+        } else {
+          Icon::List
+        },
+        active,
+        title,
+      )
+      .on_click(cx.listener(move |v, _, w, cx| {
+        v.studio.pool_mode = value;
+        v.focus_player(w, cx);
+        cx.notify();
+      }))
     };
     div()
       .flex_none()
@@ -332,10 +252,13 @@ impl Review {
           .child(div().flex_1().min_w(px(0.)).child(self.pool_search.clone()))
           .when(searching, |bar| {
             bar.child(
-              button("clear-pool-search", "×", false)
-                .flex_none()
-                .tooltip(hint("Clear search    Esc"))
-                .on_click(cx.listener(|v, _, w, cx| v.clear_pool_search(w, cx))),
+              icon_button(
+                "clear-pool-search",
+                Icon::Close,
+                false,
+                "Clear search    Esc",
+              )
+              .on_click(cx.listener(|v, _, w, cx| v.clear_pool_search(w, cx))),
             )
           }),
       )

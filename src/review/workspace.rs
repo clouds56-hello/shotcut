@@ -177,7 +177,33 @@ impl Review {
     cx.notify();
   }
 
-  fn toolbar(&self, pool: bool, inspector: bool, cx: &mut Context<Self>) -> Div {
+  pub(super) fn panel_buttons(&self, pool: bool, inspector: bool, cx: &Context<Self>) -> Div {
+    let toggle = |id: &'static str, label: &'static str, left: bool, active: bool| {
+      icon_button(
+        id,
+        if left {
+          Icon::PanelLeft
+        } else {
+          Icon::PanelRight
+        },
+        active,
+        format!("{} {label}", if active { "Hide" } else { "Show" }),
+      )
+      .on_click(cx.listener(move |v, _, w, cx| {
+        v.set_panels(left.then_some(!active), (!left).then_some(!active));
+        v.focus_player(w, cx);
+        cx.notify();
+      }))
+    };
+    div()
+      .flex()
+      .gap_1()
+      .flex_none()
+      .child(toggle("media-pool-toggle", "Media Pool", true, pool))
+      .child(toggle("inspector-toggle", "Inspector", false, inspector))
+  }
+
+  fn folder_toolbar(&self, pool: bool, inspector: bool, cx: &Context<Self>) -> Div {
     // Let the folder labels absorb a narrow window. Keep every action readable.
     let folder = |id: &'static str, label: String, missing| {
       button(id, label.clone(), missing)
@@ -196,51 +222,46 @@ impl Review {
       .border_b_1()
       .border_color(rgb(0x08090a))
       .child(
-        button("pool", "Media Pool", pool)
-          .flex_none()
-          .on_click(cx.listener(move |view, _, window, cx| {
-            if pool {
-              view.panels.pool = false;
-            } else {
-              view.notes.open = false;
-              view.panels.show_pool();
-            }
-            view.focus_player(window, cx);
-            cx.notify();
-          })),
+        folder(
+          "clips-dir",
+          format!("Clips   {}", folder_name(&self.clips_dir)),
+          false,
+        )
+        .on_click(cx.listener(|view, _, _, cx| view.choose_dir(Directory::Clips, cx))),
       )
-      .child(div().mx_2().w(px(1.)).h(px(18.)).bg(rgb(BORDER)))
-      .when(self.project.is_none(), |bar| {
-        bar
-          .child(
-            folder(
-              "clips-dir",
-              format!("Clips   {}", folder_name(&self.clips_dir)),
-              false,
-            )
-            .on_click(cx.listener(|view, _, _, cx| view.choose_dir(Directory::Clips, cx))),
-          )
-          .child(
-            folder(
-              "source-dir",
-              self.source_dir.as_ref().map_or_else(
-                || "Choose source".to_owned(),
-                |dir| format!("Media   {}", folder_name(dir)),
-              ),
-              self.source_dir.is_none(),
-            )
-            .on_click(cx.listener(|view, _, _, cx| view.choose_dir(Directory::Source, cx))),
-          )
-      })
       .child(
-        button("refresh", "Refresh", false)
-          .flex_none()
-          .tooltip(hint("Reload clips and flags    ⌘R"))
-          .on_click(cx.listener(|view, _, _, cx| view.refresh_library(cx))),
+        folder(
+          "source-dir",
+          self.source_dir.as_ref().map_or_else(
+            || "Choose source".to_owned(),
+            |dir| format!("Media   {}", folder_name(dir)),
+          ),
+          self.source_dir.is_none(),
+        )
+        .on_click(cx.listener(|view, _, _, cx| view.choose_dir(Directory::Source, cx))),
+      )
+      .child(div().flex_1())
+      .child(self.library_tools(pool, inspector, cx))
+  }
+
+  pub(super) fn library_tools(&self, pool: bool, inspector: bool, cx: &Context<Self>) -> Div {
+    div()
+      .flex_none()
+      .flex()
+      .items_center()
+      .gap_1()
+      .child(
+        icon_button(
+          "refresh",
+          Icon::Refresh,
+          false,
+          "Reload clips and flags    ⌘R",
+        )
+        .on_click(cx.listener(|view, _, _, cx| view.refresh_library(cx))),
       )
       .child(div().mx_1().w(px(1.)).h(px(18.)).bg(rgb(BORDER)))
       .child(self.history_controls(cx))
-      .child(div().flex_1())
+      .child(div().mx_1().w(px(1.)).h(px(18.)).bg(rgb(BORDER)))
       .child(
         button("tape", "Source Tape", self.tape.enabled)
           .flex_none()
@@ -248,23 +269,15 @@ impl Review {
           .on_click(cx.listener(|view, _, window, cx| view.toggle_tape(window, cx))),
       )
       .child(
-        button("cinema", "Cinema", self.panels.cinema)
-          .flex_none()
-          .tooltip(hint("Toggle cinema view    F"))
-          .on_click(cx.listener(|view, _, window, cx| view.toggle_cinema(window, cx))),
+        icon_button(
+          "cinema",
+          Icon::Cinema,
+          self.panels.cinema,
+          "Toggle cinema view    F",
+        )
+        .on_click(cx.listener(|view, _, window, cx| view.toggle_cinema(window, cx))),
       )
-      .child(
-        button("inspector", "Inspector", inspector)
-          .flex_none()
-          .on_click(cx.listener(move |view, _, window, cx| {
-            view.panels.cinema = false;
-            view.notes.open = false;
-            view.panels.inspector = !inspector;
-            view.panels.prefer_inspector = true;
-            view.focus_player(window, cx);
-            cx.notify();
-          })),
-      )
+      .child(self.panel_buttons(pool, inspector, cx))
   }
 
   fn inspector(&self, clip: &Clip, cx: &mut Context<Self>) -> Div {
@@ -341,15 +354,15 @@ impl Review {
       .border_l_1()
       .border_color(rgb(0x08090a))
       .bg(rgb(PANEL))
-      .child(
-        section_header("Inspector").child(button("show-json", "Show JSON", false).on_click(
+      .child(section_header("Inspector").child(
+        icon_button("show-json", Icon::Folder, false, "Show clip JSON in Finder").on_click(
           cx.listener(|view, _, _, cx| {
             if let Some(clip) = view.current() {
               cx.reveal_path(&clip.metadata_path);
             }
           }),
-        )),
-      )
+        ),
+      ))
       .child(
         div()
           .id(SharedString::from(format!("notes-{}", clip.segment_id)))
@@ -504,8 +517,8 @@ impl Render for Review {
           .min_h(px(0.))
           .children(self.project_bar(pool, inspector, viewport.width, cx))
           .children(self.history_panel(cx))
-          .when(!preview, |root| {
-            root.child(self.toolbar(pool, inspector, cx))
+          .when(!preview && self.project.is_none(), |root| {
+            root.child(self.folder_toolbar(pool, inspector, cx))
           })
           .children(self.music_notice(cx))
           .children(self.edit_notice(cx))

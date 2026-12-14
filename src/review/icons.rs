@@ -1,0 +1,148 @@
+//! One set of monochrome toolbar glyphs on a 20-point grid. GPUI caches
+//! the inline SVGs by content, including in an unbundled development build.
+use super::*;
+
+#[derive(Clone, Copy)]
+pub(super) enum Icon {
+  PanelLeft,
+  PanelRight,
+  Cinema,
+  Refresh,
+  Reset,
+  Stop,
+  PlayRange,
+  Waveform,
+  RenderShot,
+  Undo,
+  Redo,
+  Volume,
+  Muted,
+  Loop,
+  Compare,
+  Sliders,
+  Filmstrip,
+  Grid,
+  List,
+  ZoomIn,
+  ZoomOut,
+  Fit,
+  Curves,
+  Notes,
+  Edit,
+  Add,
+  Close,
+  Copy,
+  Check,
+  Save,
+  Pending,
+  Trash,
+  PlayFromStart,
+  AddMusic,
+  Camera,
+  Export,
+  Folder,
+  Match,
+  MarkerBack,
+  MarkerNext,
+}
+
+macro_rules! glyph {
+  ($path:literal) => {
+    concat!(
+      r#"<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 20 20">"#,
+      r#"<path fill="none" stroke="black" stroke-width="1.65" stroke-linejoin="round" stroke-linecap="round" d=""#,
+      $path,
+      r#""/></svg>"#
+    ).as_bytes()
+  };
+}
+
+impl Icon {
+  fn data(self) -> &'static [u8] {
+    match self {
+      Self::PanelLeft => glyph!("M2 3h16v14H2z M7 3v14 M4.5 6v8"),
+      Self::PanelRight => glyph!("M2 3h16v14H2z M13 3v14 M15.5 6v8"),
+      Self::Cinema => glyph!("M2 7V3h5 M13 3h5v4 M18 13v4h-5 M7 17H2v-4"),
+      Self::Reset => glyph!("M3 3v5h5 M3 8a7.2 7.2 0 1 1 .6 6"),
+      Self::Stop => glyph!("M4 4h12v12H4z"),
+      Self::PlayRange => glyph!("M4 3H2v14h2 M16 3h2v14h-2 M7 5l7 5-7 5z"),
+      Self::Waveform => glyph!("M2 8v4 M5 5v10 M8 2v16 M11 7v6 M14 4v12 M17 8v4"),
+      Self::RenderShot => glyph!("M2 3h16v14H2z M8 6l5 4-5 4z"),
+      Self::Refresh => glyph!("M17 8a7.2 7.2 0 1 0-.6 6 M17 3v5h-5"),
+      Self::Undo => glyph!("M7 3 2 8l5 5 M2 8h9q6 0 6 6v2"),
+      Self::Redo => glyph!("M13 3l5 5-5 5 M18 8H9q-6 0-6 6v2"),
+      Self::Volume => glyph!("M2 7h3l5-4v14l-5-4H2z M13 7q3 3 0 6 M15.5 4q5.8 6 0 12"),
+      Self::Muted => glyph!("M2 7h3l5-4v14l-5-4H2z M13.5 7.5l5 5 M13.5 12.5l5-5"),
+      Self::Loop => glyph!("M2 9V8q0-3 3-3h12 M14 2l3 3-3 3 M18 11v1q0 3-3 3H3 M6 12l-3 3 3 3"),
+      Self::Compare => glyph!("M2 4h16v12H2z M10 2v16 M5 10h2 M13 10h2"),
+      Self::Sliders => glyph!("M2 5h3m4 0h9 M5 3h4v4H5z M2 14h9m4 0h3 M11 12h4v4h-4z"),
+      Self::Filmstrip => {
+        glyph!("M2 3h16v14H2z M2 6h16 M2 14h16 M6 3v3m4-3v3m4-3v3 M6 14v3m4-3v3m4-3v3")
+      }
+      Self::Grid => glyph!("M3 3h5v5H3z M12 3h5v5h-5z M3 12h5v5H3z M12 12h5v5h-5z"),
+      Self::List => glyph!("M2 4h1m4 0h11 M2 10h1m4 0h11 M2 16h1m4 0h11"),
+      Self::ZoomIn => glyph!("M14 8a6 6 0 1 0-12 0 6 6 0 1 0 12 0 M13 13l5 5 M5 8h6 M8 5v6"),
+      Self::ZoomOut => glyph!("M14 8a6 6 0 1 0-12 0 6 6 0 1 0 12 0 M13 13l5 5 M5 8h6"),
+      Self::Fit => glyph!("M2 4v12 M18 4v12 M5 10h10 M8 7l-3 3 3 3 M12 7l3 3-3 3"),
+      Self::Curves => glyph!("M2 3v14h16 M5 13c8 0 2-9 12-9 M6 11l-2 2 2 2 M15 2l2 2-2 2"),
+      Self::Notes => {
+        glyph!("M4 3h12q2 0 2 2v7q0 2-2 2H9l-5 4v-4q-2 0-2-2V5q0-2 2-2z M6 7h8 M6 10h5")
+      }
+      Self::Edit => glyph!("M3 13 14 2l4 4L7 17l-5 1z M11 5l4 4 M3 13l4 4"),
+      Self::Add => glyph!("M3 10h14 M10 3v14"),
+      Self::Close => glyph!("M4 4l12 12 M4 16 16 4"),
+      Self::Copy => glyph!("M7 7h10v11H7z M3 13H2V2h10v1.5"),
+      Self::Check => glyph!("M2.5 10l5 5 10-11"),
+      Self::Save => glyph!("M3 2h11l4 4v12H2V2z M6 2v5h7V2 M6 18v-7h8v7"),
+      Self::Pending => glyph!("M18 10a8 8 0 1 0-16 0 8 8 0 1 0 16 0 M10 5v5l3 2"),
+      Self::Trash => glyph!("M2 5h16 M7 5V2h6v3 M4 5l1 13h10l1-13 M8 9v5 M12 9v5"),
+      Self::PlayFromStart => glyph!("M3 3v14 M7 3l11 7-11 7z"),
+      Self::AddMusic => {
+        glyph!("M12 15V4l5-1v4l-5 1 M12 15a3.2 2.5 0 1 0-6.4 0 3.2 2.5 0 1 0 6.4 0 M2 6h6 M5 3v6")
+      }
+      Self::Camera => {
+        glyph!("M2 6h4l2-3h4l2 3h4v11H2z M13.2 11a3.2 3.2 0 1 0-6.4 0 3.2 3.2 0 1 0 6.4 0")
+      }
+      Self::Export => glyph!("M3 12v5h14v-5 M10 13V2 M5 7l5-5 5 5"),
+      Self::Folder => glyph!("M2 5V3h6l2 2h7v3 M2 5v12h14l2-9H5l-3 9"),
+      Self::Match => glyph!("M3 3h10v4 M3 3v11h4 M12 10H6 M6 10l3-3 M6 10l3 3 M11 13h7v5h-7z"),
+      Self::MarkerBack => glyph!("M6 5l-4 5 4 5 M10 3h7v14l-3.5-3L10 17z"),
+      Self::MarkerNext => glyph!("M14 5l4 5-4 5 M3 3h7v14l-3.5-3L3 17z"),
+    }
+  }
+}
+
+pub(super) fn icon_button(
+  id: impl Into<gpui::ElementId>,
+  icon: Icon,
+  active: bool,
+  description: impl Into<SharedString>,
+) -> Stateful<Div> {
+  let tip = description.into();
+  let label = tip.split("    ").next().unwrap_or(&tip).to_owned();
+  let color = if active { ACCENT } else { TEXT };
+  div()
+    .id(id)
+    .role(gpui::Role::Button)
+    .aria_label(label)
+    .aria_description(tip.clone())
+    .cursor_pointer()
+    .flex_none()
+    .w(px(30.))
+    .h(px(26.))
+    .flex()
+    .justify_center()
+    .items_center()
+    .rounded(px(3.))
+    .text_color(rgb(color))
+    .when(active, |item| item.bg(rgb(SELECTED)))
+    .hover(|s| s.bg(rgb(if active { 0x31595b } else { BORDER })))
+    .child(
+      gpui::svg()
+        .data(icon.data())
+        .size(px(17.))
+        .flex_none()
+        .text_color(rgb(color)),
+    )
+    .tooltip(hint(tip))
+}

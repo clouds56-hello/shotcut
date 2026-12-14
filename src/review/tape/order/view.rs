@@ -127,21 +127,11 @@ impl Review {
     })
   }
 
-  pub(in crate::review) fn remove_shot_button(
-    &self,
-    width: Pixels,
-    cx: &Context<Self>,
-  ) -> Option<Stateful<Div>> {
+  pub(in crate::review) fn remove_shot_button(&self, cx: &Context<Self>) -> Option<Stateful<Div>> {
     let row = self.active_shot()?;
     if self.visible.len() < 2 {
       return None;
     }
-    let compact = width < px(930.);
-    let label = if compact {
-      "⌫".to_owned()
-    } else {
-      format!("Remove {:02}", row + 1)
-    };
     let tip = if self.comparison.adjusted() {
       "Apply or reset the cut before removing a shot".to_owned()
     } else {
@@ -151,65 +141,57 @@ impl Review {
       )
     };
     Some(
-      button("remove-shot", label, false)
-        .h(px(21.))
-        .w(px(if compact { 25. } else { 78. }))
-        .px_0()
-        .tooltip(hint(tip))
-        .when_else(
-          self.can_reorder(),
-          |item| item.on_click(cx.listener(|view, _, _, cx| view.remove_shot(cx))),
-          |item| item.opacity(0.4).cursor_default(),
-        ),
+      icon_button("remove-shot", Icon::Trash, false, tip).when_else(
+        self.can_reorder(),
+        |item| item.on_click(cx.listener(|view, _, _, cx| view.remove_shot(cx))),
+        |item| item.opacity(0.4).cursor_default(),
+      ),
     )
   }
 
-  pub(in crate::review) fn order_controls(&self, cx: &Context<Self>) -> Option<Div> {
+  pub(in crate::review) fn order_controls(&self, cx: &Context<Self>) -> Div {
     let history = &self.tape.order.history;
-    if !history.can_undo() && !history.can_redo() {
-      return None;
-    }
     let step = |redo| {
       let (id, symbol, tip, enabled) = if redo {
         (
           "redo-order",
-          "↷",
+          Icon::Redo,
           "Redo sequence edit    ⇧⌘Z",
           history.can_redo(),
         )
       } else {
         (
           "undo-order",
-          "↶",
+          Icon::Undo,
           "Undo sequence edit    ⌘Z",
           history.can_undo(),
         )
       };
-      button(id, symbol, false)
-        .w(px(23.))
-        .h(px(21.))
-        .px_0()
-        .text_size(px(16.))
-        .tooltip(hint(if self.comparison.adjusted() {
+      icon_button(
+        id,
+        symbol,
+        false,
+        if self.comparison.adjusted() {
           "Apply or reset the cut before using undo or redo"
         } else {
           tip
-        }))
-        .when_else(
-          enabled && self.can_change_shots(),
-          |item| {
-            item.on_click(cx.listener(move |view, _, _, cx| {
-              if redo {
-                view.redo_order(cx);
-              } else {
-                view.undo_order(cx);
-              }
-            }))
-          },
-          |item| item.opacity(0.4).cursor_default(),
-        )
+        },
+      )
+      .when_else(
+        enabled && self.can_change_shots(),
+        |item| {
+          item.on_click(cx.listener(move |view, _, _, cx| {
+            if redo {
+              view.redo_order(cx);
+            } else {
+              view.undo_order(cx);
+            }
+          }))
+        },
+        |item| item.opacity(0.4).cursor_default(),
+      )
     };
-    Some(div().flex().gap_1().child(step(false)).child(step(true)))
+    div().flex().gap_1().child(step(false)).child(step(true))
   }
 
   pub(in crate::review) fn order_notice(&self, cx: &Context<Self>) -> Option<Div> {

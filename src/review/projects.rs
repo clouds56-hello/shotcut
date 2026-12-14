@@ -601,7 +601,6 @@ impl Review {
       .and_then(|id| self.sequence(id).ok());
     let export = active.and_then(|s| s.export.clone());
     let compact = width < px(1090.);
-    let tight = width < px(970.);
     let tab_height = px(37.);
     let title = project
       .path
@@ -714,34 +713,39 @@ impl Review {
               )
             })
             .when(!self.comparison.active(), |bar| {
-              bar.child(self.panel_buttons(pool, inspector, tight, cx))
+              bar.child(self.panel_buttons(pool, inspector, cx))
             })
             .child(
-              button_base("match-source", "Match source")
-                .flex_none()
-                .text_color(rgb(MUTED))
-                .hover(|s| s.bg(rgb(RAISED)).text_color(rgb(TEXT)))
-                .tooltip(hint("Find this frame in the source library"))
-                .on_click(cx.listener(|v, _, w, cx| {
-                  v.navigate_project(
-                    Action::Source {
-                      shot_id: None,
-                      segment_id: None,
-                    },
-                    w,
-                    cx,
-                  )
-                })),
+              icon_button(
+                "match-source",
+                Icon::Match,
+                false,
+                "Match source    Find this frame in the Library",
+              )
+              .on_click(cx.listener(|v, _, w, cx| {
+                v.navigate_project(
+                  Action::Source {
+                    shot_id: None,
+                    segment_id: None,
+                  },
+                  w,
+                  cx,
+                )
+              })),
             )
+        })
+        .when(self.preview.is_none(), |bar| {
+          bar.child(self.library_tools(pool, inspector, cx))
         })
         .when_some(export, |bar, file| {
           bar.child(
-            button_base("reveal-export", "Show export")
-              .flex_none()
-              .text_color(rgb(MUTED))
-              .hover(|s| s.bg(rgb(RAISED)).text_color(rgb(TEXT)))
-              .tooltip(hint("Reveal the original export in Finder"))
-              .on_click(cx.listener(move |_, _, _, cx| cx.reveal_path(&file))),
+            icon_button(
+              "reveal-export",
+              Icon::Folder,
+              false,
+              "Show export in Finder",
+            )
+            .on_click(cx.listener(move |_, _, _, cx| cx.reveal_path(&file))),
           )
         }),
     )

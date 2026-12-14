@@ -57,15 +57,20 @@ impl Review {
       return;
     }
     if !searching
-      && self.preview.is_some()
       && key.modifiers.platform
       && !key.modifiers.control
       && !key.modifiers.alt
       && key.key == "c"
-      && (key.modifiers.shift || self.comparison.active())
+      && if self.preview.is_some() {
+        key.modifiers.shift || self.comparison.active()
+      } else {
+        !key.modifiers.shift
+      }
     {
       if !event.is_held {
-        if key.modifiers.shift {
+        if self.preview.is_none() {
+          self.copy_reference(cx);
+        } else if key.modifiers.shift {
           self.copy_edit(cx);
         } else {
           self.copy_cut(cx);
@@ -452,6 +457,8 @@ impl Review {
       };
       div()
         .id(("transport", index))
+        .role(gpui::Role::Button)
+        .aria_label(label)
         .w(px(if central { 42. } else { 32. }))
         .h(px(30.))
         .flex()
@@ -551,10 +558,19 @@ impl Review {
   }
 
   pub(super) fn mute_button(&self, cx: &Context<Self>) -> Stateful<Div> {
-    button(
+    icon_button(
       "mute",
-      if self.muted { "Unmute" } else { "Mute" },
+      if self.muted {
+        Icon::Muted
+      } else {
+        Icon::Volume
+      },
       self.muted,
+      if self.muted {
+        "Unmute playback"
+      } else {
+        "Mute playback"
+      },
     )
     .when_else(
       self.snapshot.ready,

@@ -299,34 +299,21 @@ impl Review {
   pub(super) fn waveform_button(&self, cx: &Context<Self>) -> Stateful<Div> {
     let active = !self.waveforms.hidden;
     let magnified = active && self.waveforms.scale != WaveformScale::Normal;
-    button("waveforms", "", active)
-      .px_0()
-      .gap_1()
-      .w(px(if magnified { 54. } else { 32. }))
-      .h(px(25.))
-      .flex_none()
-      .child(
-        div()
-          .flex()
-          .gap(px(2.))
-          .items_center()
-          .children([5., 11., 17., 7., 13., 5.].map(|height| {
-            div()
-              .w(px(2.))
-              .h(px(height))
-              .bg(rgb(if active { ACCENT } else { MUTED }))
-              .rounded(px(1.))
-          })),
-      )
-      .when(magnified, |button| {
-        button.child(format!("{}×", self.waveforms.scale.factor()))
-      })
-      .tooltip(hint(
-        "Show or hide waveforms    W     Change height    Shift-W or Shift-click",
-      ))
-      .on_click(cx.listener(|view, event: &gpui::ClickEvent, window, cx| {
-        view.toggle_waveforms(event.modifiers().shift, window, cx)
-      }))
+    icon_button(
+      "waveforms",
+      Icon::Waveform,
+      active,
+      "Show or hide waveforms    W     Change height    Shift-W or Shift-click",
+    )
+    .when(magnified, |button| {
+      button
+        .w(px(52.))
+        .gap_1()
+        .child(format!("{}×", self.waveforms.scale.factor()))
+    })
+    .on_click(cx.listener(|view, event: &gpui::ClickEvent, window, cx| {
+      view.toggle_waveforms(event.modifiers().shift, window, cx)
+    }))
   }
 }
 

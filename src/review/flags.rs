@@ -95,18 +95,18 @@ pub(super) fn nearest(visible: &[usize], index: usize) -> Option<usize> {
 }
 
 impl Review {
-  pub(super) fn history_controls(&self, cx: &mut Context<Self>) -> Div {
+  pub(super) fn history_controls(&self, cx: &Context<Self>) -> Div {
     let actions = [
-      (Step::Undo, "undo-flag", "Undo", "Undo flag    ⌘Z"),
-      (Step::Redo, "redo-flag", "Redo", "Redo flag    ⇧⌘Z"),
+      (Step::Undo, "undo-flag", Icon::Undo, "Undo flag    ⌘Z"),
+      (Step::Redo, "redo-flag", Icon::Redo, "Redo flag    ⇧⌘Z"),
     ];
     div()
       .flex()
       .gap_1()
       .flex_none()
-      .children(actions.into_iter().map(|(step, id, label, tip)| {
+      .children(actions.into_iter().map(|(step, id, icon, tip)| {
         let enabled = !self.loading && self.flags.next(step).is_some();
-        button(id, label, false).tooltip(hint(tip)).when_else(
+        icon_button(id, icon, false, tip).when_else(
           enabled,
           |item| {
             item

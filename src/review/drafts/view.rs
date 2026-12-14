@@ -20,11 +20,10 @@ impl Review {
     title
   }
 
-  pub(in crate::review) fn edit_controls(&self, width: Pixels, cx: &Context<Self>) -> Div {
+  pub(in crate::review) fn edit_controls(&self, cx: &Context<Self>) -> Div {
     let save = self.can_save_edit();
     let play = self.can_play_edit();
     let copied = self.drafts.feedback.visible();
-    let narrow = width < px(950.);
     div()
       .flex_none()
       .flex()
@@ -32,42 +31,42 @@ impl Review {
       .items_center()
       .when(!self.comparing_versions(), |bar| {
         bar
-          .children(self.order_controls(cx))
-          .children(self.remove_shot_button(width, cx))
+          .child(self.order_controls(cx))
+          .children(self.remove_shot_button(cx))
       })
       .child(
-        button("play-edit", "Play all", false)
-          .h(px(21.))
-          .px(px(6.))
-          .tooltip(hint(if self.comparison.adjusted() {
+        icon_button(
+          "play-edit",
+          Icon::PlayFromStart,
+          false,
+          if self.comparison.adjusted() {
             "Apply or reset the cut before playing the whole edit"
           } else {
             "Play the sequence from the beginning    Shift-P"
-          }))
-          .when_else(
-            play,
-            |item| item.on_click(cx.listener(|view, _, window, cx| view.play_edit(window, cx))),
-            |item| item.opacity(0.4).cursor_default(),
-          ),
+          },
+        )
+        .when_else(
+          play,
+          |item| item.on_click(cx.listener(|view, _, window, cx| view.play_edit(window, cx))),
+          |item| item.opacity(0.4).cursor_default(),
+        ),
       )
       .when(!self.comparing_versions(), |bar| {
         bar.child(
-          button(
+          icon_button(
             "save-edit",
             if self.drafts.busy() {
-              "Saving…"
-            } else if narrow {
-              "Save"
+              Icon::Pending
             } else {
-              "Save version"
+              Icon::Save
             },
-            save,
+            self.drafts.busy(),
+            if self.drafts.busy() {
+              "Saving version…"
+            } else {
+              "Save as a new version    ⌘S"
+            },
           )
-          .h(px(21.))
-          .px(px(6.))
-          .tooltip(hint(
-            "Save shot order, trims, the proposed cut and music as a new local version    ⌘S",
-          ))
           .when_else(
             save,
             |item| item.on_click(cx.listener(|view, _, window, cx| view.save_edit(window, cx))),
@@ -76,23 +75,16 @@ impl Review {
         )
       })
       .child(
-        button(
+        icon_button(
           "copy-edit",
-          if copied {
-            "Copied"
-          } else if narrow {
-            "Copy"
-          } else {
-            "Copy edit"
-          },
+          if copied { Icon::Check } else { Icon::Copy },
           copied,
+          if copied {
+            "Copied edit"
+          } else {
+            "Copy edit as JSON    ⇧⌘C"
+          },
         )
-        .h(px(21.))
-        .w(px(if narrow { 51. } else { 69. }))
-        .px_1()
-        .tooltip(hint(
-          "Copy all shots and music timing as JSON without folder paths    ⇧⌘C",
-        ))
         .when_else(
           save,
           |item| item.on_click(cx.listener(|view, _, _, cx| view.copy_edit(cx))),

@@ -58,21 +58,16 @@ impl Review {
 
   pub(in crate::review) fn comparison_button(&self, cx: &Context<Self>) -> Stateful<Div> {
     let comparing = self.comparison.active();
-    button(
+    icon_button(
       "compare-cut",
+      Icon::Compare,
+      comparing,
       if comparing {
-        "Single view    Q"
+        "Return to single view    Q"
       } else {
-        "Compare"
+        "Compare both frames at the cut    Q"
       },
-      false,
     )
-    .bg(rgb(BORDER))
-    .h(px(24.))
-    .flex_none()
-    .tooltip(hint(
-      "Switch between playback and the two frames at a cut    Q",
-    ))
     .on_click(cx.listener(|view, _, window, cx| view.toggle_comparison(window, cx)))
   }
 
@@ -100,17 +95,17 @@ impl Review {
             )
             .children(self.cut_control(cx))
             .child(
-              button("reset-comparison", "Reset", false)
-                .h(px(24.))
-                .px(px(6.))
-                .flex_none()
-                .bg(rgb(BORDER))
-                .tooltip(hint("Reset both frames to the current cut    R"))
-                .when_else(
-                  reset,
-                  |item| item.on_click(cx.listener(|view, _, _, cx| view.reset_comparison(cx))),
-                  |item| item.opacity(0.4).cursor_default(),
-                ),
+              icon_button(
+                "reset-comparison",
+                Icon::Reset,
+                false,
+                "Reset both frames to the current cut    R",
+              )
+              .when_else(
+                reset,
+                |item| item.on_click(cx.listener(|view, _, _, cx| view.reset_comparison(cx))),
+                |item| item.opacity(0.4).cursor_default(),
+              ),
             )
             .child(
               button("apply-cut", "Apply cut  ↵", apply)
@@ -132,20 +127,20 @@ impl Review {
                 ),
             )
             .child(
-              button(
+              icon_button(
                 "copy-cut",
                 if pair.feedback.visible() {
-                  "Copied"
+                  Icon::Check
                 } else {
-                  "Copy cut"
+                  Icon::Copy
                 },
                 pair.feedback.visible(),
+                if pair.feedback.visible() {
+                  "Copied cut"
+                } else {
+                  "Copy both retained source intervals as JSON    ⌘C"
+                },
               )
-              .h(px(24.))
-              .w(px(66.))
-              .px_1()
-              .flex_none()
-              .tooltip(hint("Copy both retained source intervals as JSON    ⌘C"))
               .when_else(
                 pair.ranges(Version::Adjusted).is_some(),
                 |item| item.on_click(cx.listener(|view, _, _, cx| view.copy_cut(cx))),
@@ -268,10 +263,13 @@ impl Review {
           .h(px(46.))
           .flex_none()
           .child(
-            button("stop-trial", "Stop    Space", false)
-              .bg(rgb(BORDER))
-              .tooltip(hint("Stop and return to the selected frames"))
-              .on_click(cx.listener(|view, _, _, cx| view.stop_trial(cx))),
+            icon_button(
+              "stop-trial",
+              Icon::Stop,
+              false,
+              "Stop and return to the selected frames    Space",
+            )
+            .on_click(cx.listener(|view, _, _, cx| view.stop_trial(cx))),
           )
           .when(pair.adjusted(), |row| row.child(self.version_controls(cx)))
           .child(timecode(format_time(elapsed)))

@@ -246,11 +246,13 @@ impl Review {
               .on_click(cx.listener(|view, _, window, cx| view.toggle_skim(window, cx))),
           )
           .child(
-            button("pool-view", "Filmstrip", filmstrips)
-              .h(px(22.))
-              .flex_none()
-              .tooltip(hint("Switch between list and filmstrip    V"))
-              .on_click(cx.listener(|view, _, window, cx| view.toggle_pool_view(window, cx))),
+            icon_button(
+              "pool-view",
+              Icon::Filmstrip,
+              filmstrips,
+              "Switch between list and filmstrip    V",
+            )
+            .on_click(cx.listener(|view, _, window, cx| view.toggle_pool_view(window, cx))),
           ),
       )
       .child(

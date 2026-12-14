@@ -139,17 +139,17 @@ impl Review {
           ),
       )
       .child(
-        button("copy-picks", if copied { "Copied" } else { "Copy" }, copied)
-          .w(px(60.))
-          .h(px(24.))
-          .flex_none()
-          .when(!copied, |item| item.bg(rgb(BORDER)))
-          .tooltip(hint(tip))
-          .when_else(
-            self.picks_ready(),
-            |item| item.on_click(cx.listener(|view, _, _, cx| view.copy_picks(cx))),
-            |item| item.opacity(0.45).cursor_default(),
-          ),
+        icon_button(
+          "copy-picks",
+          if copied { Icon::Check } else { Icon::Copy },
+          copied,
+          tip,
+        )
+        .when_else(
+          self.picks_ready(),
+          |item| item.on_click(cx.listener(|view, _, _, cx| view.copy_picks(cx))),
+          |item| item.opacity(0.45).cursor_default(),
+        ),
       )
   }
 }

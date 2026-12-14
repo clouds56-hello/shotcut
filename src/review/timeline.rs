@@ -240,14 +240,19 @@ impl Review {
             |bar| {
               bar
                 .child(
-                  button("marker-back", "‹ Marker", false).on_click(
-                    cx.listener(|view, _, window, cx| view.jump_marker(false, window, cx)),
-                  ),
+                  icon_button(
+                    "marker-back",
+                    Icon::MarkerBack,
+                    false,
+                    "Previous marker    ⇧↑",
+                  )
+                  .on_click(cx.listener(|view, _, window, cx| view.jump_marker(false, window, cx))),
                 )
                 .child(
-                  button("marker-next", "Marker ›", false).on_click(
-                    cx.listener(|view, _, window, cx| view.jump_marker(true, window, cx)),
-                  ),
+                  icon_button("marker-next", Icon::MarkerNext, false, "Next marker    ⇧↓")
+                    .on_click(
+                      cx.listener(|view, _, window, cx| view.jump_marker(true, window, cx)),
+                    ),
                 )
             },
           )
@@ -255,49 +260,59 @@ impl Review {
             bar
               .child(
                 button("mark-in", "In", self.marks.start.is_some())
+                  .tooltip(hint("Mark in    I"))
                   .on_click(cx.listener(|view, _, window, cx| view.mark(Mark::In, window, cx))),
               )
               .child(
                 button("mark-out", "Out", self.marks.end.is_some())
+                  .tooltip(hint("Mark out    O"))
                   .on_click(cx.listener(|view, _, window, cx| view.mark(Mark::Out, window, cx))),
               )
           })
           .when(selection.is_some(), |bar| {
             bar
               .child(
-                button(
+                icon_button(
                   "preview-range",
-                  "Play range",
+                  Icon::PlayRange,
                   self.snapshot.audition == Some(Audition::Once),
+                  "Play marked range once    /",
                 )
                 .on_click(
                   cx.listener(|view, _, window, cx| view.preview_range(Audition::Once, window, cx)),
                 ),
               )
               .child(
-                button(
+                icon_button(
                   "loop-range",
-                  "Loop",
+                  Icon::Loop,
                   self.snapshot.audition == Some(Audition::Loop),
+                  "Loop marked range    ⌘L",
                 )
                 .on_click(
                   cx.listener(|view, _, window, cx| view.preview_range(Audition::Loop, window, cx)),
                 ),
               )
               .child(
-                button("clear-range", "Clear", false)
-                  .on_click(cx.listener(|view, _, _, cx| view.clear_marks(cx))),
+                icon_button(
+                  "clear-range",
+                  Icon::Close,
+                  false,
+                  "Clear marked range    ⌥X",
+                )
+                .on_click(cx.listener(|view, _, _, cx| view.clear_marks(cx))),
               )
           })
           .child(
-            button(
+            icon_button(
               "copy-reference",
-              if selection.is_some() {
-                "Copy range"
-              } else {
-                "Copy reference"
-              },
+              Icon::Copy,
               false,
+              if selection.is_some() {
+                "Copy marked range    ⌘C"
+              } else {
+                "Copy clip reference    ⌘C"
+              },
             )
             .on_click(cx.listener(|view, _, _, cx| view.copy_reference(cx))),
           ),

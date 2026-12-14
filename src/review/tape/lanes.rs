@@ -136,16 +136,17 @@ impl Review {
   }
 
   pub(super) fn curves_button(&self, cx: &Context<Self>) -> Stateful<Div> {
-    button("motion-curves", "Curves", !self.studio.hide_curves)
-      .flex_none()
-      .h(px(23.))
-      .text_size(px(11.))
-      .tooltip(hint("Show or hide camera keys and the speed curve"))
-      .on_click(cx.listener(|v, _, w, cx| {
-        v.studio.hide_curves = !v.studio.hide_curves;
-        v.focus_player(w, cx);
-        cx.notify();
-      }))
+    icon_button(
+      "motion-curves",
+      Icon::Curves,
+      !self.studio.hide_curves,
+      "Show or hide camera keys and the speed curve",
+    )
+    .on_click(cx.listener(|v, _, w, cx| {
+      v.studio.hide_curves = !v.studio.hide_curves;
+      v.focus_player(w, cx);
+      cx.notify();
+    }))
   }
 }
 

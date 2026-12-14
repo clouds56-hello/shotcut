@@ -103,6 +103,8 @@ An agent can [inspect and apply a camera path](docs/effects.md), [set a speed ra
 
 ## Review footage
 
+Hover over a toolbar icon to see its action and keyboard shortcut, when available. A teal background marks an active toggle. Unavailable actions are dimmed.
+
 Select the text beside a thumbnail in **Media Pool** to open a different clip at its first frame. Filter by usage or image quality and search descriptions, sources, and notes. Use **Refresh** after changing the JSON files. The media pool and inspector can be hidden independently. Narrow windows show one side panel at a time.
 
 Move across a thumbnail to skim a clip. When paused, the viewer temporarily shows the sampled frame, source time, and a nearby marker note or clip description. During playback, only the thumbnail changes. The inspector, timeline, and marks stay on the selected clip. Move away or press Escape to dismiss the preview.
@@ -113,7 +115,7 @@ Switch to **Filmstrip** to compare motion across several clips. Each row shows f
 
 The small squares below a filmstrip show marker positions. A line from a square shows the duration of a ranged marker. Hover over either to preview the start and read the note. Click to open it in the viewer and reveal the note in the inspector. Press X to mark the range. Marker clicks work with **Skim** and **Source Tape** off.
 
-The source viewer displays the original file timestamp. The ruler below it measures time from the start of the clip. Drag across the filmstrip to scrub, or click a marker on the ruler or in **Inspector** to pause on that moment. **Copy reference** copies the clip ID, source interval, and selected marker. **Show JSON** reveals the clip file in Finder.
+The source viewer displays the original file timestamp. The ruler below it measures time from the start of the clip. Drag across the filmstrip to scrub, or click a marker on the ruler or in **Inspector** to pause on that moment. Press Command-C or click the copy icon on the ruler to copy the clip ID, source interval, and selected marker. The folder icon in the inspector reveals the clip file in Finder.
 
 Drag across the green waveform under either filmstrip to locate a sound. The outer shape shows peaks and the brighter center shows root mean square level across all channels of the first enabled audio track. **Silent** means all decoded samples in the clip are zero. **No audio** means there is no enabled audio track.
 
@@ -142,6 +144,7 @@ Waveforms are read locally on demand, starting with the current clip. A bounded 
 | Shift-C | Play the cut into the same shot in A and B, or stop both previews |
 | S / E | In version comparison, switch matching mode or edit the current version |
 | Command-S | Save a new version of the preview, including the proposed cut |
+| Command-C | Copy the source reference or marked range in the library, or the proposed cut in Compare |
 | Shift-Command-C | Copy the whole preview with source, timeline and music timing |
 | C | Play or replay the nearest cut in the picks preview |
 | Q | Compare the two frames at a cut or return to single view |

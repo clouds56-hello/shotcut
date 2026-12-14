@@ -14,17 +14,20 @@ fn control(
 impl Review {
   pub(in crate::review) fn notes_button(&self, cx: &Context<Self>) -> Stateful<Div> {
     let count = self.note_positions(false).len();
-    control(
+    icon_button(
       "notes",
-      if count == 0 {
-        "Notes".into()
-      } else {
-        format!("Notes {count}")
-      },
+      Icon::Notes,
       self.notes.open,
+      format!("Review notes ({count} open)    ⇧N    Add at frame    N"),
     )
-    .when(count > 0, |button| button.text_color(rgb(GOLD)))
-    .tooltip(hint("Review notes    ⇧N     Add at frame    N"))
+    .when(count > 0, |button| {
+      button
+        .w_auto()
+        .px_1()
+        .gap_1()
+        .text_color(rgb(GOLD))
+        .child(count.to_string())
+    })
     .on_click(cx.listener(|view, _, window, cx| view.toggle_notes(window, cx)))
   }
 
@@ -129,9 +132,11 @@ impl Review {
             .child(note.anchor.source_file.clone()),
         )
       })
-      .child(control(("edit-note", index), "Edit", false).on_click(
-        cx.listener(move |view, _, window, cx| view.compose_note(Some(index), window, cx)),
-      ))
+      .child(
+        icon_button(("edit-note", index), Icon::Edit, false, "Edit note").on_click(
+          cx.listener(move |view, _, window, cx| view.compose_note(Some(index), window, cx)),
+        ),
+      )
       .child(
         control(
           ("resolve-note", index),
@@ -172,24 +177,28 @@ impl Review {
       .child(div().px_1().child("Notes"))
       .child(div().flex_1())
       .child(
-        control("add-note", "+ Note  N", false)
-          .tooltip(hint("Pause and annotate this frame    N"))
+        icon_button("add-note", Icon::Add, false, "Pause and add a note    N")
           .on_click(cx.listener(|view, _, window, cx| view.compose_note(None, window, cx))),
       )
       .child(
-        control("copy-notes", if copied { "Copied" } else { "Copy" }, copied)
-          .tooltip(hint(
-            "Copy open notes in the current filter with their timecodes as JSON",
-          ))
-          .when_else(
-            !open.is_empty(),
-            |b| b.on_click(cx.listener(|view, _, _, cx| view.copy_notes(cx))),
-            |b| b.opacity(0.42).cursor_default(),
-          ),
+        icon_button(
+          "copy-notes",
+          if copied { Icon::Check } else { Icon::Copy },
+          copied,
+          if copied {
+            "Copied notes"
+          } else {
+            "Copy open notes and timecodes as JSON"
+          },
+        )
+        .when_else(
+          !open.is_empty(),
+          |b| b.on_click(cx.listener(|view, _, _, cx| view.copy_notes(cx))),
+          |b| b.opacity(0.42).cursor_default(),
+        ),
       )
       .child(
-        control("close-notes", "×", false)
-          .tooltip(hint("Close notes    ⇧N"))
+        icon_button("close-notes", Icon::Close, false, "Close notes    ⇧N")
           .on_click(cx.listener(|view, _, window, cx| view.toggle_notes(window, cx))),
       );
     let tab = |id, name, resolved| {

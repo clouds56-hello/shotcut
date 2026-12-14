@@ -86,14 +86,30 @@ impl Review {
     } else {
       format!("{scale:.1}×")
     };
-    let control = |id: &'static str, label: String, width: f32, action: Zoom, tip: &'static str| {
-      button(id, label, matches!(action, Zoom::Center))
-        .flex_none()
-        .h(px(20.))
-        .w(px(width))
-        .px_1()
-        .tooltip(hint(tip))
-        .on_click(cx.listener(move |view, _, window, cx| view.zoom_tape(action, window, cx)))
+    let control = |id: &'static str, action: Zoom, tip: &'static str| {
+      let item = match action {
+        Zoom::In => icon_button(id, Icon::ZoomIn, false, tip),
+        Zoom::Out => icon_button(id, Icon::ZoomOut, false, tip),
+        Zoom::Fit => icon_button(id, Icon::Fit, !viewport.zoomed(), tip),
+        Zoom::Center => {
+          let direction = if position < viewport.start() {
+            "‹ Playhead"
+          } else {
+            "Playhead ›"
+          };
+          button(id, direction, true)
+            .flex_none()
+            .px_1()
+            .w(px(78.))
+            .tooltip(hint(tip))
+        }
+        Zoom::Clip => button(id, label.clone(), false)
+          .flex_none()
+          .px_1()
+          .w(px(50.))
+          .tooltip(hint(tip)),
+      };
+      item.on_click(cx.listener(move |view, _, window, cx| view.zoom_tape(action, window, cx)))
     };
     div()
       .flex()
@@ -101,47 +117,12 @@ impl Review {
       .gap(px(3.))
       .flex_none()
       .when(!viewport.contains(position), |controls| {
-        let label = if position < viewport.start() {
-          "‹ Playhead"
-        } else {
-          "Playhead ›"
-        };
-        controls.child(control(
-          "playhead",
-          label.into(),
-          78.,
-          Zoom::Center,
-          "Show the playhead",
-        ))
+        controls.child(control("playhead", Zoom::Center, "Show the playhead"))
       })
-      .child(control(
-        "zoom-out",
-        "−".into(),
-        23.,
-        Zoom::Out,
-        "Zoom out  (−)",
-      ))
-      .child(control(
-        "focus-clip",
-        label,
-        50.,
-        Zoom::Clip,
-        "Zoom to this clip  (Z)",
-      ))
-      .child(control(
-        "zoom-in",
-        "+".into(),
-        23.,
-        Zoom::In,
-        "Zoom in  (+)",
-      ))
-      .child(control(
-        "fit-tape",
-        "Fit".into(),
-        34.,
-        Zoom::Fit,
-        "Show the entire tape  (Shift Z)",
-      ))
+      .child(control("zoom-out", Zoom::Out, "Zoom out    −"))
+      .child(control("focus-clip", Zoom::Clip, "Zoom to this clip    Z"))
+      .child(control("zoom-in", Zoom::In, "Zoom in    +"))
+      .child(control("fit-tape", Zoom::Fit, "Show the entire tape    ⇧Z"))
   }
 
   // Moving the viewport never seeks, pauses, or cancels a pending cut.

@@ -707,7 +707,7 @@ impl Review {
           .when(preview, |bar| {
             bar
               .child(self.notes_button(cx))
-              .child(self.edit_controls(width, cx))
+              .child(self.edit_controls(cx))
           })
           .when(preview, |bar| {
             bar
