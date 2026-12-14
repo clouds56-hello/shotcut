@@ -35,6 +35,7 @@ pub(super) enum Icon {
   ClipLabels,
   Grid,
   List,
+  ViewerTools,
   ZoomIn,
   ZoomFrames,
   PlayheadLeft,
@@ -136,6 +137,9 @@ impl Icon {
       }
       Self::Grid => glyph!("M3 3h5v5H3z M12 3h5v5h-5z M3 12h5v5H3z M12 12h5v5h-5z"),
       Self::List => glyph!("M2 4h1m4 0h11 M2 10h1m4 0h11 M2 16h1m4 0h11"),
+      Self::ViewerTools => {
+        glyph!("M2 6V3h4 M14 3h4v3 M2 14v3h4 M14 9a5 5 0 1 0-10 0 5 5 0 1 0 10 0 M13 13l5 5")
+      }
       Self::ZoomIn => glyph!("M14 8a6 6 0 1 0-12 0 6 6 0 1 0 12 0 M13 13l5 5 M5 8h6 M8 5v6"),
       Self::ZoomOut => glyph!("M14 8a6 6 0 1 0-12 0 6 6 0 1 0 12 0 M13 13l5 5 M5 8h6"),
       Self::Fit => glyph!("M2 4v12 M18 4v12 M5 10h10 M8 7l-3 3 3 3 M12 7l3 3-3 3"),

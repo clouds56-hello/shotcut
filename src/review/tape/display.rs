@@ -100,6 +100,9 @@ impl Review {
     let curves = lanes::Lanes::new(true, small, !self.studio.hide_curves).height();
     // Keep room for the viewer and its controls, the ruler and music toolbar.
     let mut available = f32::from(size.height) - 350. - curves;
+    if self.active_panels().viewer.tools && !self.comparison.active() {
+      available -= crate::review::viewer::TOOLS_HEIGHT;
+    }
     if self.studio.timeline_options {
       available -= OPTIONS_HEIGHT;
     }

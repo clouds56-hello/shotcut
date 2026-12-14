@@ -245,7 +245,14 @@ impl Review {
     let m = self.studio.monitor.as_ref()?;
     let image = match (&m.failed, &m.image) {
       (Some(e), _) => player_message(e.clone()),
-      (_, Some(image)) => still_image(image.clone()),
+      (_, Some(image)) => {
+        let size = image.size(0);
+        self.viewer_picture(
+          still_image(image.clone()),
+          size.width.0 as f32 / size.height.0 as f32,
+          cx,
+        )
+      }
       _ => player_message("Preparing preview…"),
     };
     Some(
@@ -253,8 +260,12 @@ impl Review {
         .id("monitor-surface")
         .absolute()
         .inset_0()
-        .cursor_pointer()
         .child(image)
+        .when(m.image.is_none() && m.failed.is_none(), |stage| {
+          stage
+            .cursor_pointer()
+            .on_click(cx.listener(|v, _, w, cx| v.toggle_playback(w, cx)))
+        })
         .when(m.pending && m.image.is_some(), |stage| {
           stage.child(
             div()
@@ -268,7 +279,6 @@ impl Review {
               .child("Preparing…"),
           )
         })
-        .on_click(cx.listener(|v, _, w, cx| v.toggle_playback(w, cx)))
         .into_any_element(),
     )
   }

@@ -43,6 +43,9 @@ pub(super) struct View {
   video_height: Option<u8>,
   audio_height: Option<u8>,
   waveform_scale: Option<WaveformScale>,
+  viewer_zoom: Option<f32>,
+  viewer_center: Option<[f32; 2]>,
+  viewer_tools: Option<bool>,
   zoom: Option<tape::Zoom>,
   viewport_span_ms: Option<u64>,
   media_pool: Option<bool>,
@@ -172,6 +175,11 @@ impl Review {
     {
       return Err("Open a sequence to inspect shots.".into());
     }
+    let viewer = self.active_panels().viewer.updated(
+      view.viewer_zoom,
+      view.viewer_center,
+      view.viewer_tools,
+    )?;
     use workspace::Panel::*;
     let mut widths = self.active_panels().widths;
     for (panel, requested) in [
@@ -215,6 +223,7 @@ impl Review {
     {
       self.toggle_tape(window, cx);
     }
+    self.active_panels_mut().viewer = viewer;
     self.active_panels_mut().widths = widths;
     self.set_panels(view.media_pool, view.inspector);
     if let Some(section) = view.inspector_section {

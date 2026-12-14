@@ -17,6 +17,7 @@ mod studio;
 mod tape;
 mod timeline;
 mod transport;
+mod viewer;
 mod waveforms;
 mod workspace;
 
@@ -146,6 +147,7 @@ pub struct Review {
   music: music::Music,
   skim: skim::Skimmer,
   panels: workspace::Panels,
+  viewer: viewer::Interaction,
   panel_drag: Option<workspace::PanelDrag>,
   visits: workspace::FolderViews,
   focus: FocusHandle,
@@ -268,6 +270,7 @@ impl Review {
       music: Default::default(),
       skim: skim::Skimmer::default(),
       panels: workspace::Panels::default(),
+      viewer: viewer::Interaction::default(),
       panel_drag: None,
       visits: workspace::FolderViews::default(),
       focus,
@@ -318,6 +321,9 @@ impl Review {
   pub(crate) fn restore_layout(&mut self, layout: crate::session::Layout) {
     self.tape.enabled = layout.source_tape;
     self.panel_drag = None;
+    self.viewer = viewer::Interaction::default();
+    self.panels.viewer = viewer::Settings::default();
+    self.studio.panels.viewer = viewer::Settings::default();
     self.panels.widths = layout.library_widths.sanitized(false);
     self.studio.panels.widths = layout.sequence_widths.sanitized(true);
     self.waveforms.hidden = layout.hide_waveforms;

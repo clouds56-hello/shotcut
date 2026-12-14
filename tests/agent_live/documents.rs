@@ -18,6 +18,67 @@ fn migrate(root: &Path) {
 
 #[test]
 #[ignore = "launches a native GPUI window"]
+fn viewer_zoom_is_local_to_the_monitor_and_keeps_the_edit_intact() {
+  let folder = tempfile::tempdir().unwrap();
+  let root = folder.path().canonicalize().unwrap();
+  fs::set_permissions(&root, fs::Permissions::from_mode(0o700)).unwrap();
+  let originals = project_fixtures(&root);
+  migrate(&root);
+  let mut v = Viewer::launch_with(&root, &["--project", "workspace/project.cutproj"]);
+  let caps = v.call(json!({"op":"capabilities"}));
+  assert_eq!(caps["data"]["viewer_zoom"], json!([1., 8.]));
+  v.change(json!({"op":"view","viewer_zoom":3.,"viewer_center":[0.25,0.5]}));
+  assert_eq!(v.state["view"]["viewer_zoom"], 3.);
+  v.change(json!({"op":"project","action":"open","sequence_id":"first"}));
+  v.change(json!({"op":"seek","tape_ms":720}));
+  let before = v.state.clone();
+  let timeline = v.timeline();
+  assert_eq!(before["view"]["viewer_zoom"], 1.);
+  let cursor = v.watch_cursor();
+  v.change(json!({"op":"view","viewer_zoom":4.,"viewer_center":[1.,0.],"viewer_tools":true}));
+  let after = &v.state["view"];
+  assert_eq!(after["viewer_zoom"], 4.);
+  assert_eq!(after["viewer_tools"], true);
+  assert_eq!(after["viewport"], before["view"]["viewport"]);
+  let region = after["viewer_region"].as_array().unwrap();
+  assert!(region[0].as_f64().unwrap() > 0.4);
+  assert!(region[1].as_f64().unwrap() < 0.0001);
+  assert!(region[2].as_f64().unwrap() > 0.9999);
+  assert_ne!(v.watch_cursor()["view"], cursor["view"]);
+  for invalid in [
+    json!({"op":"view","viewer_zoom":0.5,"viewer_tools":false}),
+    json!({"op":"view","viewer_zoom":8.1}),
+    json!({"op":"view","viewer_center":[-0.1,0.],"inspector":false}),
+    json!({"op":"view","viewer_center":[1.]}),
+    json!({"op":"view","viewer_zoom":2.,"video_height":1}),
+  ] {
+    v.reject(invalid);
+  }
+  let state = v.call(json!({"op":"state"}));
+  assert_eq!(state["state"]["view"], *after);
+  v.change(json!({"op":"view","viewer_zoom":1.,"viewer_tools":false}));
+  assert_eq!(v.state["view"]["viewer_center"], json!([0.5, 0.5]));
+  for field in [
+    "source_ms",
+    "shot_id",
+    "tape_ms",
+    "edit",
+    "effects",
+    "playing",
+  ] {
+    assert_eq!(before[field], v.state[field], "{field}");
+  }
+  assert_eq!(v.timeline(), timeline);
+  v.change(json!({"op":"project","action":"library"}));
+  assert_eq!(v.state["view"]["viewer_zoom"], 3.);
+  assert_eq!(v.state["view"]["viewer_center"], json!([0.25, 0.5]));
+  for (path, bytes) in originals {
+    assert_eq!(fs::read(path).unwrap(), bytes);
+  }
+}
+
+#[test]
+#[ignore = "launches a native GPUI window"]
 fn panel_widths_reflow_without_editing_or_switching_the_active_shot() {
   let folder = tempfile::tempdir().unwrap();
   let root = folder.path().canonicalize().unwrap();

@@ -21,6 +21,13 @@ impl Review {
     window: &mut Window,
     cx: &mut Context<Self>,
   ) {
+    if self.viewer.dragging() {
+      if event.keystroke.key == "escape" {
+        self.cancel_view_pan(cx);
+      }
+      cx.stop_propagation();
+      return;
+    }
     if self.panel_drag.is_some() {
       if event.keystroke.key == "escape" {
         self.cancel_panel_drag(cx);
@@ -50,10 +57,28 @@ impl Review {
     }
     let key = &event.keystroke;
     let searching = self.search.read(cx).focus_handle(cx).is_focused(window);
+    if !searching && !self.comparison.active() && !key.modifiers.control && !key.modifiers.alt {
+      let toggle = key.key == "g" && key.modifiers.shift && !key.modifiers.platform;
+      let fit = key.key == "0" && key.modifiers.platform && !key.modifiers.shift;
+      if toggle || fit {
+        if !event.is_held {
+          if fit {
+            self.fit_viewer(cx);
+          } else {
+            self.toggle_viewer_tools(cx);
+          }
+        }
+        cx.stop_propagation();
+        return;
+      }
+    }
     if key.key == "escape" {
       if self.preview.is_some() && self.studio.timeline_options && !self.active_panels().cinema {
         self.set_timeline_options(false);
         cx.notify();
+        cx.stop_propagation();
+      } else if !searching && !self.comparison.active() && self.active_panels().viewer.tools {
+        self.toggle_viewer_tools(cx);
         cx.stop_propagation();
       } else if self.cancel_version_load(cx) {
         cx.stop_propagation();
@@ -408,15 +433,11 @@ impl Review {
         } else if let Ok(player) = &self.player
           && ready
         {
-          stage.child(player.view()).child(
-            div()
-              .id("player-surface")
-              .absolute()
-              .inset_0()
-              .occlude()
-              .cursor_pointer()
-              .on_click(cx.listener(|view, _, window, cx| view.toggle_playback(window, cx))),
-          )
+          let aspect = match self.media {
+            MediaState::Loaded { aspect_ratio } => aspect_ratio,
+            _ => 16. / 9.,
+          };
+          stage.child(self.viewer_picture(player.view(), aspect, cx))
         } else {
           let message = self
             .player
@@ -501,6 +522,9 @@ impl Review {
       .bg(rgb(PANEL))
       .children(self.version_header(compact, cx))
       .child(self.studio_bar(clip, inspector, compact, window, cx))
+      .when(self.active_panels().viewer.tools && skim.is_none(), |bar| {
+        bar.child(self.viewer_tools(cx))
+      })
       .child(video)
       .child(if let Some(frame) = skim {
         frame.caption(self.clip_at(frame.index), &self.visible)
@@ -538,6 +562,7 @@ impl Review {
               .gap_1()
               .items_center()
               .justify_end()
+              .child(self.viewer_tools_button(width, cx))
               .when(!preview, |bar| {
                 bar
                   .child(self.notes_button(cx))

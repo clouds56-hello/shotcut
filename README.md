@@ -103,6 +103,10 @@ Press **F** for a larger picture. Press it again or Escape to restore the panels
 
 ## Check the framing
 
+Scroll or pinch over the picture to zoom toward a detail. Drag with the left or middle mouse button to pan. A click still plays or pauses. Use the magnifier below the viewer or **Shift-G** to open the controls. **Command-0** fits the whole picture again.
+
+The scale runs from 1× (fit) to 8× the displayed preview. It leaves the camera, timeline zoom, playback position and exported video unchanged. The Library and the sequence workspace keep separate settings until the window closes. Skimming and two-up comparison show the full image.
+
 Press **G** or choose **Framing** above the video. The teal rectangle moves with the camera and the darkened area falls outside the shot. Amber marks the approximate subject position when a source guide is available. In the library this shows the clip’s suggestion. In a sequence it shows the actual shot camera. Scrub, play or step through a turn, then switch to **Program** to judge the result. Hold **B** to see the source. Use **A** and **B** in the toolbar to inspect either input during an overlap.
 
 An agent can [inspect and apply a camera path](docs/effects.md), [set a speed ramp or transition](docs/timing.md), adjust the [image treatment](docs/compositor.md) and [render frames or video](docs/render-engine.md). These commands operate on the same window and participate in versioning and review.
@@ -182,6 +186,8 @@ Waveforms are read locally on demand, starting with the current clip. A bounded 
 | Option-X | Clear both marks |
 | Home | Go to the start of the clip or tape |
 | End | Go to the end of the tape |
+| Shift-G | Toggle viewer tools |
+| Command-0 | Fit the picture in the viewer |
 | F | Toggle cinema view |
 | Shift-F | Match the frame between a project sequence and the Library. If multiple shots are possible, choose one in the Inspector. |
 | Command-F / Escape | Focus search or return to the viewer |

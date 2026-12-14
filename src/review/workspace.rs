@@ -23,6 +23,7 @@ impl FolderViews {
 }
 
 pub(super) struct Panels {
+  pub(super) viewer: viewer::Settings,
   pub(super) widths: PanelWidths,
   pub(super) pool: bool,
   pub(super) filmstrips: bool,
@@ -34,6 +35,7 @@ pub(super) struct Panels {
 impl Default for Panels {
   fn default() -> Self {
     Self {
+      viewer: viewer::Settings::default(),
       widths: PanelWidths::default(),
       pool: true,
       filmstrips: false,
@@ -379,6 +381,7 @@ impl Review {
 
 impl Render for Review {
   fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    self.viewer.clear_frame();
     self.control.rendered(self.agent_pending());
     let trial = self.comparison.playing();
     if !trial || self.fixed_playhead() {
@@ -402,6 +405,9 @@ impl Render for Review {
     div()
       .id("clip-review")
       .track_focus(&self.focus)
+      .capture_any_mouse_up(cx.listener(Self::finish_view_pan))
+      .on_mouse_up_out(MouseButton::Left, cx.listener(Self::finish_view_pan))
+      .on_mouse_up_out(MouseButton::Middle, cx.listener(Self::finish_view_pan))
       .capture_any_mouse_up(cx.listener(Self::finish_resize))
       .on_mouse_up_out(MouseButton::Left, cx.listener(Self::finish_resize))
       .key_context("ClipReview")
@@ -546,6 +552,9 @@ impl Render for Review {
                 row.child(self.divider(Panel::MediaPool, layout, cx))
               }),
           )
+          .when(self.viewer.dragging(), |body| {
+            body.child(self.pan_layer(cx))
+          })
           .when(self.panel_drag.is_some(), |body| {
             body.child(self.resize_layer(cx))
           })

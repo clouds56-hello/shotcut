@@ -316,6 +316,8 @@ impl Review {
       "media_pool":panels.pool, "inspector":panels.inspector,
       "visible_panels":{"media_pool":layout.media_pool > 0,"inspector":inspector},
       "media_pool_width":panels.widths.media_pool, "inspector_width":panels.widths.inspector,
+      "viewer_zoom":panels.viewer.zoom, "viewer_center":panels.viewer.center,
+      "viewer_tools":panels.viewer.tools, "viewer_region":self.viewer.region(),
       "notes_width":panels.widths.notes, "panel_widths":layout,
       "library_columns":self.preview.as_ref().filter(|_|layout.media_pool>0).map(|_|self.studio.pool_mode.columns(layout.media_pool)),
       "curves":self.preview.as_ref().map(|_| !self.studio.hide_curves),
@@ -430,6 +432,7 @@ impl Review {
         || self.scrub.is_some()
         || self.tape.dragging()
         || self.panel_drag.is_some()
+        || self.viewer.dragging()
         || self.notes.composing()
         || self.notes.saving()
         || self.search.read(cx).is_composing()
@@ -477,6 +480,7 @@ impl Review {
           })
         };
         return Ok(json!({
+          "viewer_zoom":[1.,viewer::MAX_ZOOM], "viewer_center":[0.,1.], "viewer_tools":true,
           "panel_widths":{"auto":0,"library":widths(false),"sequence":widths(true)},
           "watch_topics":watch::TOPICS, "max_watch_ms":watch::MAX_WAIT_MS,
           "schema_version":1,"operations":OPS, "time_unit":"ms", "shot_base":1,
