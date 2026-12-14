@@ -21,9 +21,7 @@ fn finished(boundary: Option<f32>, row: Option<usize>, count: usize) -> bool {
 
 impl Review {
   pub(super) fn back_to_review_button(&self, cx: &Context<Self>) -> Stateful<Div> {
-    button("back-to-review", "Exit", false)
-      .tooltip(hint("Back to review    Esc"))
-      .flex_none()
+    icon_button("back-to-review", Icon::Back, false, "Back to review    Esc")
       .h(px(24.))
       .on_click(cx.listener(|view, _, _, cx| view.end_pick_preview(cx)))
   }

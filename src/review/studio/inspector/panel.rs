@@ -196,33 +196,6 @@ impl Review {
   fn changes_panel(&self, full: bool, cx: &Context<Self>) -> Div {
     let mut history = self.tape.changes().peekable();
     let has_edits = history.peek().is_some();
-    let undo = |redo: bool| {
-      let enabled = self.can_revisit_order(redo);
-      icon_button(
-        if redo { "history-redo" } else { "history-undo" },
-        if redo { Icon::Redo } else { Icon::Undo },
-        false,
-        if redo {
-          "Redo sequence edit    ⇧⌘Z"
-        } else {
-          "Undo sequence edit    ⌘Z"
-        },
-      )
-      .when_else(
-        enabled,
-        |b| {
-          b.on_click(cx.listener(move |v, _, w, cx| {
-            if redo {
-              v.redo_order(cx)
-            } else {
-              v.undo_order(cx)
-            }
-            v.focus_player(w, cx);
-          }))
-        },
-        |b| b.opacity(0.4).cursor_default(),
-      )
-    };
     let baseline = self
       .preview
       .as_ref()
@@ -306,13 +279,21 @@ impl Review {
                 cx.notify();
               })),
           )
-          .child(undo(false))
-          .child(undo(true)),
+          .when(full, |row| row.child(self.order_controls(cx)))
+          .when(!full, |row| {
+            row.child(
+              div()
+                .min_w(px(0.))
+                .truncate()
+                .text_color(rgb(MUTED))
+                .child(format!("{baseline}   ·   {status}")),
+            )
+          }),
       )
       .when(full && has_edits, |d| {
         d.child(div().py_1().text_color(rgb(MUTED)).child("Session edits"))
       })
-      .when(!expanded, |d| {
+      .when(full, |d| {
         d.child(
           div()
             .pb_1()

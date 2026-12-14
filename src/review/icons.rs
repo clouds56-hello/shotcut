@@ -1,6 +1,7 @@
 //! One set of monochrome toolbar glyphs on a 20-point grid. GPUI caches
 //! the inline SVGs by content, including in an unbundled development build.
 use super::*;
+use crate::decisions::Decision;
 
 #[derive(Clone, Copy)]
 pub(super) enum Icon {
@@ -16,6 +17,10 @@ pub(super) enum Icon {
   Undo,
   Redo,
   Volume,
+  Flag(Decision),
+  Back,
+  Previous,
+  Next,
   Muted,
   Loop,
   Compare,
@@ -42,6 +47,8 @@ pub(super) enum Icon {
   Export,
   Folder,
   Match,
+  MarkIn,
+  MarkOut,
   MarkerBack,
   MarkerNext,
 }
@@ -71,6 +78,18 @@ impl Icon {
       Self::Refresh => glyph!("M17 8a7.2 7.2 0 1 0-.6 6 M17 3v5h-5"),
       Self::Undo => glyph!("M7 3 2 8l5 5 M2 8h9q6 0 6 6v2"),
       Self::Redo => glyph!("M13 3l5 5-5 5 M18 8H9q-6 0-6 6v2"),
+      Self::Flag(Decision::Pick) => {
+        glyph!("M18 10a8 8 0 1 0-16 0 8 8 0 1 0 16 0 M6 10l2.6 2.6 5.4-5.4")
+      }
+      Self::Flag(Decision::Maybe) => glyph!(
+        "M18 10a8 8 0 1 0-16 0 8 8 0 1 0 16 0 M7.5 7.5a2.5 2.4 0 1 1 4 1.8Q10 10.3 10 11.2 M10 14v.1"
+      ),
+      Self::Flag(Decision::Reject) => {
+        glyph!("M18 10a8 8 0 1 0-16 0 8 8 0 1 0 16 0 M7 7l6 6 M13 7l-6 6")
+      }
+      Self::Back => glyph!("M2 10h15 M8 4l-6 6 6 6"),
+      Self::Previous => glyph!("M12 4l-6 6 6 6"),
+      Self::Next => glyph!("M8 4l6 6-6 6"),
       Self::Volume => glyph!("M2 7h3l5-4v14l-5-4H2z M13 7q3 3 0 6 M15.5 4q5.8 6 0 12"),
       Self::Muted => glyph!("M2 7h3l5-4v14l-5-4H2z M13.5 7.5l5 5 M13.5 12.5l5-5"),
       Self::Loop => glyph!("M2 9V8q0-3 3-3h12 M14 2l3 3-3 3 M18 11v1q0 3-3 3H3 M6 12l-3 3 3 3"),
@@ -106,6 +125,8 @@ impl Icon {
       Self::Export => glyph!("M3 12v5h14v-5 M10 13V2 M5 7l5-5 5 5"),
       Self::Folder => glyph!("M2 5V3h6l2 2h7v3 M2 5v12h14l2-9H5l-3 9"),
       Self::Match => glyph!("M3 3h10v4 M3 3v11h4 M12 10H6 M6 10l3-3 M6 10l3 3 M11 13h7v5h-7z"),
+      Self::MarkIn => glyph!("M11 3H5v14h6 M6 10h10 M13 7l3 3-3 3"),
+      Self::MarkOut => glyph!("M9 3h6v14H9 M14 10H4 M7 7l-3 3 3 3"),
       Self::MarkerBack => glyph!("M6 5l-4 5 4 5 M10 3h7v14l-3.5-3L10 17z"),
       Self::MarkerNext => glyph!("M14 5l4 5-4 5 M3 3h7v14l-3.5-3L3 17z"),
     }
@@ -120,7 +141,11 @@ pub(super) fn icon_button(
 ) -> Stateful<Div> {
   let tip = description.into();
   let label = tip.split("    ").next().unwrap_or(&tip).to_owned();
-  let color = if active { ACCENT } else { TEXT };
+  let color = match icon {
+    Icon::Flag(decision) => decision.color(),
+    _ if active => ACCENT,
+    _ => TEXT,
+  };
   div()
     .id(id)
     .role(gpui::Role::Button)

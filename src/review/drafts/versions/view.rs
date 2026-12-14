@@ -21,17 +21,22 @@ impl Review {
     let preparing = self.drafts.preparing.is_some();
     let step = |forward| {
       let next = self.drafts.step_reference(forward);
-      let (id, label) = if forward {
-        ("newer-ref", "›")
+      let (id, icon, tip) = if forward {
+        (
+          "newer-ref",
+          Icon::Next,
+          "Select a newer reference for side A",
+        )
       } else {
-        ("older-ref", "‹")
+        (
+          "older-ref",
+          Icon::Previous,
+          "Select an older reference for side A",
+        )
       };
-      button(id, label, false)
+      icon_button(id, icon, false, tip)
         .h(px(22.))
         .w(px(23.))
-        .px_0()
-        .text_size(px(16.))
-        .tooltip(hint("Choose a different reference for side A"))
         .when_else(
           next.is_some() && !self.drafts.busy(),
           |item| {

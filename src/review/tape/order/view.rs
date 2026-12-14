@@ -150,22 +150,11 @@ impl Review {
   }
 
   pub(in crate::review) fn order_controls(&self, cx: &Context<Self>) -> Div {
-    let history = &self.tape.order.history;
     let step = |redo| {
-      let (id, symbol, tip, enabled) = if redo {
-        (
-          "redo-order",
-          Icon::Redo,
-          "Redo sequence edit    ⇧⌘Z",
-          history.can_redo(),
-        )
+      let (id, symbol, tip) = if redo {
+        ("redo-order", Icon::Redo, "Redo sequence edit    ⇧⌘Z")
       } else {
-        (
-          "undo-order",
-          Icon::Undo,
-          "Undo sequence edit    ⌘Z",
-          history.can_undo(),
-        )
+        ("undo-order", Icon::Undo, "Undo sequence edit    ⌘Z")
       };
       icon_button(
         id,
@@ -178,9 +167,10 @@ impl Review {
         },
       )
       .when_else(
-        enabled && self.can_change_shots(),
+        self.can_revisit_order(redo),
         |item| {
-          item.on_click(cx.listener(move |view, _, _, cx| {
+          item.on_click(cx.listener(move |view, _, window, cx| {
+            view.focus_player(window, cx);
             if redo {
               view.redo_order(cx);
             } else {

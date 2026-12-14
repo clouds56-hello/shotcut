@@ -126,17 +126,19 @@ impl Review {
       .child(timecode(duration).text_color(rgb(MUTED)))
       .child(div().flex_1())
       .child(
-        button("play-picks", "Play picks", self.can_play_picks())
-          .h(px(24.))
-          .flex_none()
-          .tooltip(hint("Play all picks from this folder    P"))
-          .when_else(
-            self.can_play_picks(),
-            |item| {
-              item.on_click(cx.listener(|view, _, window, cx| view.start_pick_preview(window, cx)))
-            },
-            |item| item.opacity(0.45).cursor_default(),
-          ),
+        icon_button(
+          "play-picks",
+          Icon::PlayFromStart,
+          false,
+          "Play all picks from this folder    P",
+        )
+        .when_else(
+          self.can_play_picks(),
+          |item| {
+            item.on_click(cx.listener(|view, _, window, cx| view.start_pick_preview(window, cx)))
+          },
+          |item| item.opacity(0.45).cursor_default(),
+        ),
       )
       .child(
         icon_button(

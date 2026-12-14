@@ -200,19 +200,20 @@ impl Review {
           .items_center()
           .h(px(40.))
           .map(|bar| {
-            if let Some(range) = selection.as_ref().filter(|_| width >= px(620.)) {
+            if let Some(range) = selection.as_ref() {
+              let interval = format!("{} – {}", format_time(range.start), format_time(range.end));
+              let duration = format_time(range.end - range.start);
+              if width < px(590.) {
+                return bar.child(
+                  div()
+                    .id("marked-duration")
+                    .tooltip(hint(interval))
+                    .child(timecode(format!("Marked  {duration}")).text_color(rgb(ACCENT))),
+                );
+              }
               bar
-                .child(
-                  timecode(format!(
-                    "{} – {}",
-                    format_time(range.start),
-                    format_time(range.end)
-                  ))
-                  .text_color(rgb(ACCENT)),
-                )
-                .when(width >= px(790.), |bar| {
-                  bar.child(timecode(format_time(range.end - range.start)).text_color(rgb(MUTED)))
-                })
+                .child(timecode(interval).text_color(rgb(ACCENT)))
+                .child(timecode(duration).text_color(rgb(MUTED)))
             } else {
               bar
                 .child(timecode(format_time(elapsed)).text_color(rgb(ACCENT)))
@@ -259,14 +260,22 @@ impl Review {
           .when(self.snapshot.ready, |bar| {
             bar
               .child(
-                button("mark-in", "In", self.marks.start.is_some())
-                  .tooltip(hint("Mark in    I"))
-                  .on_click(cx.listener(|view, _, window, cx| view.mark(Mark::In, window, cx))),
+                icon_button(
+                  "mark-in",
+                  Icon::MarkIn,
+                  self.marks.start.is_some(),
+                  "Mark in    I",
+                )
+                .on_click(cx.listener(|view, _, window, cx| view.mark(Mark::In, window, cx))),
               )
               .child(
-                button("mark-out", "Out", self.marks.end.is_some())
-                  .tooltip(hint("Mark out    O"))
-                  .on_click(cx.listener(|view, _, window, cx| view.mark(Mark::Out, window, cx))),
+                icon_button(
+                  "mark-out",
+                  Icon::MarkOut,
+                  self.marks.end.is_some(),
+                  "Mark out    O",
+                )
+                .on_click(cx.listener(|view, _, window, cx| view.mark(Mark::Out, window, cx))),
               )
           })
           .when(selection.is_some(), |bar| {

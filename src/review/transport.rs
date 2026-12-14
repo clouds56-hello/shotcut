@@ -363,19 +363,7 @@ impl Review {
     }
     let ready = self.snapshot.ready;
     let skim = self.viewer_skim();
-    let (title, filename, source_ms) = if let Some(frame) = skim {
-      (
-        "Skim",
-        self.clip_at(frame.index).source_file.clone(),
-        frame.source_ms,
-      )
-    } else {
-      (
-        "Source",
-        clip.source_file.clone(),
-        self.source_position(clip),
-      )
-    };
+    let source_ms = self.source_position(clip);
     let video = div()
       .relative()
       .flex_1()
@@ -422,7 +410,6 @@ impl Review {
     let preview = self.preview.is_some();
     let single = preview && !self.comparing_versions();
     let compact = width < px(610.);
-    let flags = (skim.is_none() && !preview).then(|| self.flag_controls(cx));
     let controls = [
       (Transport::PreviousClip, "Previous clip    ↑", current > 0),
       (Transport::StepBack, "Previous frame    ←", ready),
@@ -481,28 +468,7 @@ impl Review {
       .flex_col()
       .bg(rgb(PANEL))
       .children(self.version_header(cx))
-      .when(!preview, |viewer| {
-        viewer.child(
-          section_header(title)
-            .when(skim.is_some(), |bar| {
-              bar.bg(rgb(SELECTED)).text_color(rgb(ACCENT))
-            })
-            .child(
-              div()
-                .flex_1()
-                .truncate()
-                .text_color(rgb(MUTED))
-                .child(filename),
-            )
-            .children(flags)
-            .child(
-              timecode(format_time(source_ms))
-                .text_color(rgb(ACCENT))
-                .text_size(px(14.)),
-            ),
-        )
-      })
-      .child(self.studio_bar(inspector, compact, window, cx))
+      .child(self.studio_bar(clip, inspector, compact, window, cx))
       .child(video)
       .child(if let Some(frame) = skim {
         frame.caption(self.clip_at(frame.index), &self.visible)

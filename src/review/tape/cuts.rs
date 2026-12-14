@@ -150,13 +150,10 @@ impl Review {
         |cut| format!("{:02} → {:02}", cut.incoming, cut.incoming + 1),
       )
     };
-    let step = |id: &'static str, label: &'static str, command: CutCommand, tip: &'static str| {
-      button(id, label, false)
-        .h(px(25.))
+    let step = |id: &'static str, icon: Icon, command: CutCommand, tip: &'static str| {
+      icon_button(id, icon, false, tip)
         .w(px(25.))
-        .px_0()
-        .text_size(px(16.))
-        .tooltip(hint(tip))
+        .h(px(25.))
         .when_else(
           self.cut_target(command).is_some(),
           |item| {
@@ -175,7 +172,7 @@ impl Review {
         .when(multiple, |row| {
           row.child(step(
             "prev-cut",
-            "‹",
+            Icon::Previous,
             CutCommand::Previous,
             "Previous cut    Shift ←",
           ))
@@ -209,7 +206,7 @@ impl Review {
         .when(multiple, |row| {
           row.child(step(
             "next-cut",
-            "›",
+            Icon::Next,
             CutCommand::Next,
             "Next cut    Shift →",
           ))

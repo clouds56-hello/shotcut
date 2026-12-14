@@ -102,17 +102,18 @@ impl Review {
         .selected
         .checked_add_signed(if forward { 1 } else { -1 })
         .filter(|&index| index < self.drafts.versions.len());
-      let (id, label, tip) = if forward {
-        ("next-edit", "›", "Select the next saved version")
+      let (id, icon, tip) = if forward {
+        ("next-edit", Icon::Next, "Select the next saved version")
       } else {
-        ("previous-edit", "‹", "Select the previous saved version")
+        (
+          "previous-edit",
+          Icon::Previous,
+          "Select the previous saved version",
+        )
       };
-      button(id, label, false)
-        .h(px(22.))
+      icon_button(id, icon, false, tip)
         .w(px(23.))
-        .px_0()
-        .text_size(px(16.))
-        .tooltip(hint(tip))
+        .h(px(22.))
         .when_else(
           next.is_some() && !self.drafts.busy(),
           |item| {
@@ -188,13 +189,12 @@ impl Review {
         .text_color(rgb(0xffc4a4))
         .child(div().truncate().min_w(px(0.)).child(message.clone()))
         .child(
-          button("dismiss-edit", "Dismiss", false)
-            .h(px(22.))
-            .flex_none()
-            .on_click(cx.listener(|view, _, _, cx| {
+          icon_button("dismiss-edit", Icon::Close, false, "Dismiss edit message").on_click(
+            cx.listener(|view, _, _, cx| {
               view.drafts.error = None;
               cx.notify();
-            })),
+            }),
+          ),
         ),
     )
   }

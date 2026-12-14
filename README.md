@@ -105,7 +105,7 @@ An agent can [inspect and apply a camera path](docs/effects.md), [set a speed ra
 
 Hover over a toolbar icon to see its action and keyboard shortcut, when available. A teal background marks an active toggle. Unavailable actions are dimmed.
 
-Select the text beside a thumbnail in **Media Pool** to open a different clip at its first frame. Filter by usage or image quality and search descriptions, sources, and notes. Use **Refresh** after changing the JSON files. The media pool and inspector can be hidden independently. Narrow windows show one side panel at a time.
+Select the text beside a thumbnail in **Media Pool** to open a different clip at its first frame. Filter by usage or image quality and search descriptions, sources, and notes. Click the refresh icon or press Command-R after changing the JSON files. The media pool and inspector can be hidden independently. Narrow windows show one side panel at a time.
 
 Move across a thumbnail to skim a clip. When paused, the viewer temporarily shows the sampled frame, source time, and a nearby marker note or clip description. During playback, only the thumbnail changes. The inspector, timeline, and marks stay on the selected clip. Move away or press Escape to dismiss the preview.
 
@@ -115,7 +115,7 @@ Switch to **Filmstrip** to compare motion across several clips. Each row shows f
 
 The small squares below a filmstrip show marker positions. A line from a square shows the duration of a ranged marker. Hover over either to preview the start and read the note. Click to open it in the viewer and reveal the note in the inspector. Press X to mark the range. Marker clicks work with **Skim** and **Source Tape** off.
 
-The source viewer displays the original file timestamp. The ruler below it measures time from the start of the clip. Drag across the filmstrip to scrub, or click a marker on the ruler or in **Inspector** to pause on that moment. Press Command-C or click the copy icon on the ruler to copy the clip ID, source interval, and selected marker. The folder icon in the inspector reveals the clip file in Finder.
+The source viewer places the original file timestamp beside the review flags. The sliders icon expands the suggested camera settings and keyframes. The ruler below it measures time from the start of the clip. Drag across the filmstrip to scrub, or click a marker on the ruler or in **Inspector** to pause on that moment. Press Command-C or click the copy icon on the ruler to copy the clip ID, source interval, and selected marker. The folder icon in the inspector reveals the clip file in Finder.
 
 Drag across the green waveform under either filmstrip to locate a sound. The outer shape shows peaks and the brighter center shows root mean square level across all channels of the first enabled audio track. **Silent** means all decoded samples in the clip are zero. **No audio** means there is no enabled audio track.
 
@@ -177,7 +177,7 @@ Waveforms are read locally on demand, starting with the current clip. A bounded 
 | Command-F / Escape | Focus search or return to the viewer |
 | Command-R | Reload the clip folder |
 
-To request a shorter cut, mark a range on the filmstrip and use **Play range** to audition it. **Copy range** includes the original source timestamps. Manual marks include the entire first and last frames within the clip. A single mark uses the opposite clip boundary. If the marks cross, the newest mark takes precedence. The range is temporary and clears when switching clips or reloading the media.
+Mark a range with the two bracket icons on the filmstrip or press I and O. Press / to audition the selection. Command-C copies the original source timestamps. Manual marks include the entire first and last frames within the clip. A single mark uses the opposite clip boundary. If the marks cross, the newest mark takes precedence. The range is temporary and clears when switching clips or reloading the media.
 
 Markers with an end time have a horizontal line on the ruler. Choose **Mark range** in the inspector to use the marker's exact timestamps, even when they fall between frames. Clicking the marker itself only moves the playhead and preserves any existing marks.
 
@@ -193,13 +193,13 @@ Notes follow the original source frame through a reorder. The panel shows source
 
 ### Flag a take
 
-Choose **Pick**, **Maybe**, or **Reject** above the viewer. Click the active flag again to clear it. Flags record editorial preferences independently of image quality. Rejecting a clip keeps the media and its original JSON intact. Keyboard shortcuts always apply to the selected clip, even while skimming a different thumbnail.
+Above the source viewer, use the green check for **Pick**, the amber question mark for **Maybe**, or the red cross for **Reject**. Click the active flag again to clear it. Flags record editorial preferences independently of image quality. Rejecting a clip keeps the media and its original JSON intact. Keyboard shortcuts always apply to the selected clip, even while skimming a different thumbnail.
 
 Choose **New** in the Flags row to review unflagged clips. Assigning a flag moves to the next matching result, or the previous one at the end. Choose **Pick** and turn on **Source Tape** to watch the picks in order. These filters combine with search, usage, and quality. Choose **Any** to see all flag states.
 
-The Media Pool footer shows the number and combined duration of **all picks in the open folder**, even when filters hide them. **Copy** in this footer puts a JSON list on the clipboard in source order. Each entry contains `segment_id`, `source_file`, `start_ms`, and `end_ms` for the full clip. The list also includes `schema_version` and `total_duration_ms`. Use **Copy range** for a temporary trim. Copying the list is disabled while saving or if a clip or flag could not be read.
+The Media Pool footer shows the number and combined duration of **all picks in the open folder**, even when filters hide them. **Copy** in this footer puts a JSON list on the clipboard in source order. Each entry contains `segment_id`, `source_file`, `start_ms`, and `end_ms` for the full clip. The list also includes `schema_version` and `total_duration_ms`. Use Command-C for a temporary trim. Copying the list is disabled while saving or if a clip or flag could not be read.
 
-Choose **Play picks** or press P to preview all picks in source order from the first frame. This works even when the current search has no results. Space, J/K/L, frame stepping, marker navigation and tape zoom work during the preview. Up and Down change clips at the current play speed. Review flags are read-only during playback in this mode.
+Click the play icon beside the picks count or press P to preview all picks in source order from the first frame. This works even when the current search has no results. Space, J/K/L, frame stepping, marker navigation and tape zoom work during the preview. Up and Down change clips at the current play speed. Review flags are read-only during playback in this mode.
 
 To check a transition, choose **Play cut** or press C. Playback starts up to one second before the nearest join and pauses up to one second after it. The highlighted interval stays within the two adjacent clips. Press C to replay the same cut, even when a short shot ends on the next join. Use the arrows beside **Replay cut** or Shift-Left and Shift-Right to inspect neighboring cuts. Press Space to resume ordinary playback.
 

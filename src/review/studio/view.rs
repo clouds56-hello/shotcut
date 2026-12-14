@@ -17,15 +17,25 @@ struct Readout {
 }
 
 impl Readout {
-  fn description(&self) -> String {
+  fn framing_label(&self, compact: bool) -> String {
     let c = self.camera;
+    if compact {
+      return format!("{}   {:.2}×", self.state, c.zoom);
+    }
     format!(
-      "{}   {:.2}×   X {:.1}%   Y {:.1}%   {:+.1}°   ·   {}   ·   {}",
+      "{}   {:.2}×   X {:.1}%   Y {:.1}%   {:+.1}°",
       self.state,
       c.zoom,
       100. * c.center_x,
       100. * c.center_y,
       c.roll_deg,
+    )
+  }
+
+  fn description(&self) -> String {
+    format!(
+      "{}   ·   {}   ·   {}",
+      self.framing_label(false),
       self.speed,
       format_time(self.shot_ms)
     )
@@ -69,6 +79,12 @@ impl Readout {
         .h(px(14.)),
       )
   }
+}
+
+fn source_clock(source_ms: u64) -> Div {
+  timecode(format_time(source_ms))
+    .text_color(rgb(ACCENT))
+    .text_size(px(14.))
 }
 
 fn transition_label(kind: TransitionKind, progress: f64) -> String {
@@ -160,6 +176,7 @@ impl Review {
 
   pub(in crate::review) fn studio_bar(
     &self,
+    clip: &Clip,
     inspector: bool,
     compact: bool,
     window: &Window,
@@ -168,13 +185,27 @@ impl Review {
     if self.comparison.active() || self.visible.is_empty() {
       return div();
     }
+    if let Some(frame) = self.viewer_skim() {
+      return section_header("Skim")
+        .bg(rgb(SELECTED))
+        .text_color(rgb(ACCENT))
+        .child(
+          div()
+            .flex_1()
+            .truncate()
+            .child(self.clip_at(frame.index).source_file.clone()),
+        )
+        .child(source_clock(frame.source_ms));
+    }
     let sequence = self.preview.is_some();
     let view = self.studio.view;
     let program = sequence && view == View::Program;
     let framing = matches!(view, View::Framing | View::FramingIncoming);
     let incoming = matches!(view, View::SourceIncoming | View::FramingIncoming);
     let details = self.studio.details && !(sequence && inspector);
-    let info = self.monitor_readout();
+    let info = (sequence || framing || details)
+      .then(|| self.monitor_readout())
+      .flatten();
     let description = info.as_ref().map(Readout::description).unwrap_or_default();
     let overlap = info.as_ref().and_then(|i| i.transition.as_deref());
     let summary = overlap.map_or_else(
@@ -294,7 +325,8 @@ impl Review {
               i.source_file,
               format_time(i.source_ms)
             ),
-            _ => summary.clone(),
+            Some(_) => format!("{}    ·    {summary}", clip.source_file),
+            None => clip.source_file.clone(),
           }))
           .child(
             div()
@@ -308,13 +340,14 @@ impl Review {
                 } else {
                   format!("{source}    {summary}")
                 }
-              } else if details {
-                String::new()
+              } else if let Some(i) = info.as_ref().filter(|_| framing && !details) {
+                i.framing_label(compact)
               } else {
-                summary
+                clip.source_file.clone()
               }),
           ),
       )
+      .when(!sequence, |bar| bar.child(self.flag_controls(cx)))
       .when(sequence && self.visible.len() > 1, |bar| {
         bar.child(
           icon_button(
@@ -344,9 +377,11 @@ impl Review {
           })),
         )
       })
-      .when(sequence, |bar| {
-        bar.child(self.output_clock(window, cx).ml_1())
-      });
+      .when_else(
+        sequence,
+        |bar| bar.child(self.output_clock(window, cx).ml_1()),
+        |bar| bar.child(source_clock(self.source_position(clip)).ml_1()),
+      );
     div()
       .flex()
       .flex_col()
@@ -418,14 +453,14 @@ impl Review {
         .child(div().flex_1().truncate().child(label))
         .when(status == "running", |row| {
           row.child(
-            button("cancel-render", "Cancel", false)
-              .h(px(21.))
-              .on_click(cx.listener(move |view, _, _, cx| {
+            icon_button("cancel-render", Icon::Stop, false, "Cancel render").on_click(cx.listener(
+              move |view, _, _, cx| {
                 let _ = view.agent_render(
                   serde_json::json!({"op":"render","action":"cancel","id":id}),
                   cx,
                 );
-              })),
+              },
+            )),
           )
         }),
     )

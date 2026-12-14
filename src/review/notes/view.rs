@@ -323,12 +323,16 @@ impl Review {
         .text_color(rgb(0xffc4a4))
         .child(div().flex_1().child(error.clone()))
         .child(
-          control("dismiss-note-error", "Dismiss", false).on_click(cx.listener(
-            |view, _, _, cx| {
-              view.notes.error = None;
-              cx.notify();
-            },
-          )),
+          icon_button(
+            "dismiss-note-error",
+            Icon::Close,
+            false,
+            "Dismiss note error",
+          )
+          .on_click(cx.listener(|view, _, _, cx| {
+            view.notes.error = None;
+            cx.notify();
+          })),
         ),
     )
   }
@@ -367,13 +371,11 @@ impl Review {
             bar
               .child(div().flex_1().min_w(px(0.)).child(self.note_input.clone()))
               .child(
-                button("cancel-note", "Cancel  Esc", false)
-                  .flex_none()
+                icon_button("cancel-note", Icon::Close, false, "Cancel note    Esc")
                   .on_click(cx.listener(|view, _, window, cx| view.cancel_note(window, cx))),
               )
               .child(
-                button("save-note", "Save note  ↵", true)
-                  .flex_none()
+                icon_button("save-note", Icon::Check, true, "Save note    Enter")
                   .on_click(cx.listener(|view, _, window, cx| view.submit_note(window, cx))),
               )
           },

@@ -107,29 +107,36 @@ impl Review {
         .when(unresolved, |row| {
           row
             .child(
-              button("relink-music", "Choose file    M", false)
-                .flex_none()
-                .h(px(22.))
-                .tooltip(hint("Keep the saved offset and mix with the new file"))
-                .on_click(cx.listener(|view, _, window, cx| view.choose_music(window, cx))),
+              icon_button(
+                "relink-music",
+                Icon::Folder,
+                false,
+                "Choose music and keep the saved offset and mix    M",
+              )
+              .on_click(cx.listener(|view, _, window, cx| view.choose_music(window, cx))),
             )
             .child(
-              button("remove-missing-music", "Remove music", false)
-                .flex_none()
-                .h(px(22.))
-                .tooltip(hint("Remove this music reference from the current preview"))
-                .on_click(cx.listener(|view, _, _, cx| view.restore_music(None, cx))),
+              icon_button(
+                "remove-missing-music",
+                Icon::Trash,
+                false,
+                "Remove this music reference from the current preview",
+              )
+              .on_click(cx.listener(|view, _, _, cx| view.restore_music(None, cx))),
             )
         })
         .when(!unresolved, |row| {
           row.child(
-            button(
+            icon_button(
               "cancel-music",
-              if loading { "Cancel" } else { "Dismiss" },
+              Icon::Close,
               false,
+              if loading {
+                "Cancel loading music"
+              } else {
+                "Dismiss music message"
+              },
             )
-            .flex_none()
-            .h(px(22.))
             .on_click(cx.listener(|view, _, _, cx| {
               view.music.loading = None;
               view.music.error = None;

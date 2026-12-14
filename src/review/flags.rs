@@ -33,6 +33,22 @@ impl Decision {
     }
   }
 
+  fn button(self, index: usize, active: bool) -> Stateful<Div> {
+    let label = if active {
+      format!("Clear {} flag    0", self.label())
+    } else {
+      let key = index + 1;
+      let flag = self.label();
+      format!("{flag}    {key}     ·     {flag} and advance    Shift {key}")
+    };
+    icon_button(("flag", index), Icon::Flag(self), active, label).when(active, |button| {
+      button
+        .bg(rgb(self.background()))
+        .border_1()
+        .border_color(rgb(self.color()))
+    })
+  }
+
   fn background(self) -> u32 {
     match self {
       Self::Pick => 0x244437,
@@ -173,7 +189,7 @@ impl Review {
       }))
   }
 
-  pub(super) fn flag_controls(&self, cx: &mut Context<Self>) -> Div {
+  pub(super) fn flag_controls(&self, cx: &Context<Self>) -> Div {
     let current = self.selected.and_then(|index| self.flags.get(index));
     let disabled = self.loading || self.selected.is_none_or(|index| self.flags.blocked(index));
     div()
@@ -186,35 +202,15 @@ impl Review {
       })
       .children(Decision::ALL.into_iter().enumerate().map(|(i, flag)| {
         let active = current == Some(flag);
-        let tip = match flag {
-          Decision::Pick => "Pick    1     ·     Pick and advance    Shift 1",
-          Decision::Maybe => "Maybe    2     ·     Maybe and advance    Shift 2",
-          Decision::Reject => "Reject    3     ·     Reject and advance    Shift 3",
-        };
-        let label = if active { "Clear flag    0" } else { tip };
-        button_base(("flag", i), flag.label())
-          .px(px(8.))
-          .h(px(22.))
-          .flex_none()
-          .bg(rgb(if active { flag.background() } else { PANEL }))
-          .text_color(rgb(if active { flag.color() } else { MUTED }))
-          .border_1()
-          .border_color(rgb(if active { flag.color() } else { BORDER }))
-          .hover(move |style| {
-            style
-              .bg(rgb(flag.background()))
-              .text_color(rgb(flag.color()))
-          })
-          .tooltip(hint(label))
-          .when_else(
-            disabled,
-            |button| button.opacity(0.4).cursor_default(),
-            |button| {
-              button.on_click(cx.listener(move |view, _, window, cx| {
-                view.flag_current((!active).then_some(flag), false, window, cx);
-              }))
-            },
-          )
+        flag.button(i, active).when_else(
+          disabled,
+          |button| button.opacity(0.4).cursor_default(),
+          |button| {
+            button.on_click(cx.listener(move |view, _, window, cx| {
+              view.flag_current((!active).then_some(flag), false, window, cx);
+            }))
+          },
+        )
       }))
   }
 
@@ -293,6 +289,16 @@ impl Review {
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  #[test]
+  fn flag_icons_build_with_and_without_a_selection() {
+    // GPUI rejects duplicate hover or tooltip registrations during construction.
+    for (index, flag) in Decision::ALL.into_iter().enumerate() {
+      for active in [false, true] {
+        let _button = flag.button(index, active);
+      }
+    }
+  }
 
   #[test]
   fn selection_advances_in_filter_order_and_stays_at_the_last_result() {
