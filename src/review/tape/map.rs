@@ -11,6 +11,16 @@ pub(crate) struct TapeMap {
   pub(super) events: Vec<super::EditEvent>,
   rows: HashMap<usize, usize>,
   markers: Vec<Marker>,
+  recording_starts: Vec<usize>,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub(super) struct RecordingSection {
+  pub number: usize,
+  pub count: usize,
+  pub first: usize,
+  pub previous: Option<usize>,
+  pub next: Option<usize>,
 }
 
 #[derive(Clone, Copy, PartialOrd, Ord, PartialEq, Eq)]
@@ -60,7 +70,43 @@ pub(in crate::review) struct Cut {
 
 impl TapeMap {
   pub(crate) fn new(clips: &[Clip], visible: &[usize]) -> Self {
-    Self::trimmed(clips, visible, &HashMap::new())
+    let mut tape = Self::trimmed(clips, visible, &HashMap::new());
+    // New clips append in save order. The same recording can therefore
+    // appear again later on the tape, separated by another file.
+    let mut last = None;
+    for (row, &index) in visible.iter().enumerate() {
+      let name = clips[index].recording_name();
+      if last != Some(name) {
+        tape.recording_starts.push(row);
+        last = Some(name);
+      }
+    }
+    tape
+  }
+
+  pub(super) fn recording_boundary(&self, row: usize) -> bool {
+    row > 0 && self.recording_starts.binary_search(&row).is_ok()
+  }
+
+  pub(super) fn recording_section(&self, row: usize) -> Option<RecordingSection> {
+    self.entries.get(row)?;
+    let starts = &self.recording_starts;
+    let number = starts.partition_point(|&first| first <= row);
+    Some(RecordingSection {
+      number,
+      count: starts.len(),
+      first: starts[number.checked_sub(1)?],
+      previous: number.checked_sub(2).map(|i| starts[i]),
+      next: starts.get(number).copied(),
+    })
+  }
+
+  pub(super) fn recording_range(&self, section: &RecordingSection) -> Range<u64> {
+    let start = self.entries[section.first].start_ms;
+    let end = section
+      .next
+      .map_or_else(|| self.duration_ms(), |row| self.entries[row].start_ms);
+    start..end
   }
 
   pub(super) fn trimmed(
@@ -181,6 +227,7 @@ impl TapeMap {
       events,
       markers,
       rows,
+      recording_starts: Vec::new(),
     }
   }
 
@@ -332,6 +379,43 @@ impl TapeMap {
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  #[test]
+  fn recording_sections_follow_resolved_names_and_filtered_order() {
+    let mut clips = [clip(0, 100), clip(100, 200), clip(200, 300), clip(300, 400)];
+    clips[1].source_file = "before.mov".into();
+    clips[1].linked_source = Some("source.mp4".into());
+    clips[2].source_file = "another.mov".into();
+    let all = TapeMap::new(&clips, &[0, 1, 2, 3]);
+    assert!(!all.recording_boundary(0));
+    assert!(!all.recording_boundary(1));
+    assert!(all.recording_boundary(2));
+    assert!(all.recording_boundary(3));
+    assert_eq!(
+      all.recording_section(1),
+      Some(RecordingSection {
+        number: 1,
+        count: 3,
+        first: 0,
+        previous: None,
+        next: Some(2),
+      })
+    );
+    assert_eq!(all.recording_section(2).unwrap().previous, Some(0));
+    assert_eq!(all.recording_section(3).unwrap().next, None);
+    assert_eq!(
+      all.recording_range(&all.recording_section(1).unwrap()),
+      0..200
+    );
+    assert_eq!(
+      all.recording_range(&all.recording_section(3).unwrap()),
+      300..400
+    );
+    assert!(all.recording_section(4).is_none());
+    let filtered = TapeMap::new(&clips, &[0, 1, 3]);
+    assert_eq!(filtered.recording_section(2).unwrap().count, 1);
+    assert!(TapeMap::new(&clips, &[]).recording_section(0).is_none());
+  }
 
   #[test]
   fn each_version_uses_its_own_trimmed_cut_handles() {

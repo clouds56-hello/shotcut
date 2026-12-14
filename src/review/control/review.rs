@@ -264,6 +264,12 @@ impl Review {
     } else {
       None
     };
+    if matches!(zoom, Some(tape::Zoom::Recording)) {
+      self.require_review()?;
+      if self.current_row().is_none() {
+        return Err("Select a clip to frame its recording.".into());
+      }
+    }
     if zoom.is_some() {
       if self.files.active() {
         self.require_frame()?

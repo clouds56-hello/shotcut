@@ -149,3 +149,91 @@ fn file_review_buttons_preserve_both_playheads_and_replace_the_group() {
   assert_eq!(v.state["clip_id"], "intro");
   assert_eq!(v.state["source_ms"], 360);
 }
+
+#[test]
+#[ignore = "runs an offscreen native viewer with local media"]
+fn file_review_jumps_between_recordings_in_filtered_clip_order() {
+  let (_dir, root) = folder();
+  project_fixtures(&root);
+  for name in ["a.mp4", "b.mp4"] {
+    fs::copy(root.join("media/sample.mp4"), root.join("media").join(name)).unwrap();
+  }
+  let mut v = Viewer::launch_with(&root, &["--project", "project.json"]);
+  let prev = json!({"op":"transport","action":"previous_recording"});
+  let next = json!({"op":"transport","action":"next_recording"});
+  let zoom = json!({"op":"view","zoom":"recording"});
+  v.change(json!({"op":"files","action":"open","source_file":"sample.mp4"}));
+  v.reject(next.clone());
+  v.reject(zoom.clone());
+  for (id, name, start) in [
+    ("a1", "a.mp4", 200),
+    ("a2", "a.mp4", 600),
+    ("b", "b.mp4", 440),
+  ] {
+    v.change(range(id, name, start, start + 400));
+  }
+  v.change(json!({"op":"files","action":"review_clips"}));
+  assert_eq!(v.state["recording"]["section_count"], 3);
+  v.reject(prev.clone());
+  v.change(json!({"op":"seek","clip_id":"outro","source_ms":2320}));
+  #[cfg(feature = "visual-tests")]
+  {
+    let click = |button: &str| json!({"op":"files","action":"test_click","button":button,"row":1});
+    v.reject(click("previous_recording"));
+    v.change(click("next_recording"));
+    assert_eq!(v.state["clip_id"], "a1");
+    v.change(click("zoom_recording"));
+    assert_eq!(v.state["view"]["viewport"], json!(2900..3900));
+    v.change(click("fit_tape"));
+    assert_eq!(v.state["view"]["viewport_span_ms"], v.state["duration_ms"]);
+    assert_eq!(v.state["clip_id"], "a1");
+    v.change(click("previous_recording"));
+    assert_eq!(v.state["clip_id"], "intro");
+  }
+  let before = v.watch_cursor();
+  v.change(next.clone());
+  assert_ne!(v.watch_cursor()["playback"], before["playback"]);
+  assert_eq!(
+    v.state["recording"],
+    json!({
+      "source_file":"a.mp4","first_clip_id":"a1","previous_clip_id":"intro",
+      "next_clip_id":"b","section":2,"section_count":3,"tape_range":(3000..3800)
+    })
+  );
+  assert_eq!(v.state["source_ms"], 200);
+  assert_eq!(v.state["tape_ms"], 3000);
+  v.change(zoom.clone());
+  assert_eq!(v.state["view"]["viewport"], json!(2900..3900));
+  assert_eq!(v.state["tape_ms"], 3000);
+  v.change(json!({"op":"transport","action":"next"}));
+  assert_eq!(v.state["clip_id"], "a2");
+  v.change(next.clone());
+  assert_eq!(v.state["clip_id"], "b");
+  assert_eq!(v.state["source_ms"], 440);
+  v.reject(next.clone());
+  v.change(json!({"op":"filter","usage":"unused"}));
+  assert_eq!(v.state["recording"]["section_count"], 2);
+  v.change(prev.clone());
+  assert_eq!(v.state["clip_id"], "a1");
+  assert_eq!(v.state["tape_ms"], 0);
+  v.reject(prev.clone());
+  v.change(json!({"op":"view","source_tape":false}));
+  v.change(next.clone());
+  assert_eq!(v.state["clip_id"], "b");
+  assert_eq!(v.state["view"]["source_tape"], false);
+  v.reject(zoom.clone());
+  v.change(json!({"op":"view","source_tape":true,"zoom":"recording"}));
+  assert_eq!(v.state["view"]["viewport"], json!(200..1200));
+  v.change(json!({"op":"files","action":"open","source_file":"b.mp4"}));
+  v.change(json!({"op":"files","action":"review_clips","scope":"current"}));
+  assert_eq!(v.state["view"]["file_review"]["source_file"], "b.mp4");
+  v.change(json!({"op":"project","action":"open","sequence_id":"first"}));
+  assert!(v.state["recording"].is_null());
+  v.reject(zoom);
+  v.reject(prev);
+  v.reject(next);
+  v.change(json!({"op":"project","action":"source","segment_id":"middle"}));
+  assert!(v.state["view"]["file_review"].is_null());
+  assert_eq!(v.state["clip_id"], "middle");
+  assert_eq!(v.state["recording"]["section"], 1);
+}

@@ -4,21 +4,18 @@ use crate::{session::TimelineThumbnails, thumbnails::TAPE_THUMBNAILS};
 use gpui::{MouseDownEvent, MouseMoveEvent, MouseUpEvent, ObjectFit, RenderImage, img};
 use std::{cell::Cell, rc::Rc, sync::Arc};
 
-fn tape_image(frame: Arc<RenderImage>, width: f32, height: f32, fill: bool) -> Div {
-  let size = frame.size(0);
-  let ratio = width / height;
-  // Crop the sides of narrow tiles, preserving the full height of portraits.
-  let fit = if fill || ratio < size.width.0 as f32 / size.height.0 as f32 {
-    ObjectFit::Cover
-  } else {
-    ObjectFit::Contain
-  };
+fn tape_image(frame: Arc<RenderImage>, width: f32, height: f32) -> Div {
   div()
     .flex_none()
     .overflow_hidden()
     .w(px(width))
     .h(px(height))
-    .child(img(frame).size_full().aspect_ratio(ratio).object_fit(fit))
+    .child(
+      img(frame)
+        .size_full()
+        .aspect_ratio(width / height)
+        .object_fit(ObjectFit::Cover),
+    )
 }
 
 fn include_thumbnail(count: usize, track_width: f32, left: f32, right: f32) -> bool {
@@ -59,6 +56,7 @@ impl Review {
       .map_or(row, |(target, _)| target);
     let preview = self.preview.is_some();
     let compact = height < px(650.) && !preview;
+    let narrow = !preview && width <= px(620.);
     let small = height < px(715.);
     let lanes = lanes::Lanes::new(preview, small, !self.studio.hide_curves);
     let gutter = if preview { lanes::GUTTER } else { 0. };
@@ -153,9 +151,7 @@ impl Review {
       }))
     });
     let mut grid = FrameGrid::new(viewport, track_width, TAPE_THUMBNAILS.saturating_sub(count));
-    if preview {
-      grid.fill_shots(film_height);
-    }
+    grid.fill_shots(film_height);
     let selection = (preview && visible.contains(&active)).then(|| {
       let span = timing.dominant_range(active);
       let left = (fraction(span.start) * track_width).round();
@@ -193,8 +189,7 @@ impl Review {
           .h(px(3.))
           .bg(rgb(value.color()))
       });
-      let show = !compact
-        && thumbnails != TimelineThumbnails::None
+      let show = thumbnails != TimelineThumbnails::None
         && (include_thumbnail(count, track_width, left, right) || selected && cell_width >= 6.);
       let image = (show && thumbnails == TimelineThumbnails::Filmstrip)
         .then(|| {
@@ -208,6 +203,7 @@ impl Review {
           )
         })
         .flatten();
+      let file_boundary = !preview && span.start >= viewport.start() && tape.recording_boundary(i);
       let band = if selected {
         0x265954
       } else if highlighted {
@@ -245,8 +241,11 @@ impl Review {
       } else {
         None
       };
-      if let Some(tiles) = tiles {
-        let mut images = self.thumbnails.strip(
+      // Keep the same label and cell geometry while the poster gives way to
+      // individual frames. Source Tape uses the same grid in compact windows.
+      let pictured = tiles.is_some() || image.is_some();
+      let cell = if let Some(tiles) = tiles {
+        let images = self.thumbnails.strip(
           self.source_dir.as_deref(),
           source,
           tiles.len(),
@@ -254,67 +253,29 @@ impl Review {
           window,
           cx,
         );
-        // Keep one recognizable frame on screen as the strip fills.
-        if images.iter().all(Option::is_none)
-          && let Some(poster) = &image
-          && let Some(first) = images.first_mut()
-        {
-          *first = Some(poster.clone());
-        }
-        let frames = tiles.into_iter().zip(images).filter_map(|(tile, frame)| {
-          let width = (tile.width - 1.).max(1.);
+        cell.children(tiles.into_iter().zip(images).filter_map(|(tile, frame)| {
+          let frame = frame.or_else(|| image.clone())?;
           Some(
-            tape_image(frame?, width, frame_height, preview)
+            tape_image(frame, (tile.width - 1.).max(1.), frame_height)
               .absolute()
               .top_0()
               .left(px(tile.left)),
           )
-        });
-        return Some(
-          cell
-            .children(frames)
-            .when(!handles, |cell| {
-              cell.child(
-                div()
-                  .absolute()
-                  .bottom(px(if flag.is_some() { 3. } else { 0. }))
-                  .left_0()
-                  .max_w(px(cell_width - 4.))
-                  .flex()
-                  .overflow_hidden()
-                  .px_1()
-                  .bg(gpui::rgba(if selected { 0x184642eb } else { 0x10171fde }))
-                  .text_size(px(10.))
-                  .child(div().flex_none().child(format!("{:02}", i + 1)))
-                  .when(preview && cell_width > 178., |d| {
-                    d.gap_1().child(source_label(&source.source_file))
-                  }),
-              )
-            })
-            .children(handle)
-            .children(stripe),
-        );
-      }
-      let label = if cell_width >= 156. {
-        source_label(&source.source_file)
+        }))
+      } else if let Some(frame) = image {
+        cell.child(
+          tape_image(frame, (cell_width - 1.).max(1.), frame_height)
+            .absolute()
+            .top_0()
+            .left_0(),
+        )
       } else {
-        div().truncate().child(format!("{:02}", i + 1))
+        cell
       };
-      let thumb_width = if preview && image.is_some() {
-        (cell_width - 1.).max(1.)
-      } else if image.is_some() {
-        (cell_width - 1.).clamp(1., 60.)
-      } else {
-        0.
-      };
+      let label_width =
+        if compact { 42. } else { 23. } + ((i + 1).ilog10().saturating_sub(1) * 6) as f32;
       Some(
         cell
-          .when_some(image, |cell, frame| {
-            cell.child(
-              tape_image(frame, thumb_width, film_height - 2., preview)
-                .when(handles, |frame| frame.absolute().top_0().left_0()),
-            )
-          })
           .when(
             handles && thumbnails == TimelineThumbnails::None && cell_width >= 39.,
             |cell| {
@@ -336,11 +297,40 @@ impl Review {
               )
             },
           )
-          .when(!handles && cell_width - thumb_width >= 26., |cell| {
-            cell.child(label.px_1().text_size(px(11.)))
+          .when(!handles && cell_width >= label_width, |cell| {
+            let label = div()
+              .absolute()
+              .bottom(px(if flag.is_some() { 3. } else { 0. }))
+              .left_0()
+              .max_w(px(cell_width - 3.))
+              .flex()
+              .overflow_hidden()
+              .px_1()
+              .when(pictured, |d| {
+                d.bg(gpui::rgba(if selected { 0x184642eb } else { 0x10171fd6 }))
+              })
+              .text_size(px(10.))
+              .child(div().flex_none().child(format!("{:02}", i + 1)))
+              .when(cell_width > 178. && !compact, |d| {
+                d.gap_1().child(source_label(source.recording_name()))
+              });
+            cell.child(label)
           })
           .children(handle)
-          .children(stripe),
+          .children(stripe)
+          .when(file_boundary, |cell| {
+            cell.child(
+              div()
+                .absolute()
+                .top_0()
+                .bottom_0()
+                .left_0()
+                .w(px(3.))
+                .border_r_1()
+                .border_color(rgb(BASE))
+                .bg(rgb(TEXT)),
+            )
+          }),
       )
     });
     let geometry = Rc::new(Cell::new(None));
@@ -603,8 +593,8 @@ impl Review {
       format!(
         "{:02}    {}    {}    {}",
         row + 1,
-        target.source_file,
         format_time(source_ms),
+        target.recording_name(),
         target.description
       )
     } else if preview {
@@ -632,26 +622,45 @@ impl Review {
           .h(px(if preview { 34. } else { 28. }))
           .flex()
           .items_center()
-          .gap_2()
+          .gap(px(if narrow { 4. } else { 8. }))
           .when(preview, |bar| bar.child(self.timeline_options_button(cx)))
-          .child(
-            div()
-              .flex_none()
-              .font_weight(gpui::FontWeight::SEMIBOLD)
-              .child(if preview && width < px(950.) {
-                self
-                  .tape
-                  .sequence_id
-                  .clone()
-                  .unwrap_or_else(|| self.edit_title())
-              } else {
-                self.edit_title()
-              }),
-          )
-          .child(timecode(format_time(position)).text_color(rgb(ACCENT)))
-          .when(!preview || width > px(900.), |bar| {
-            bar.child(timecode(format!("/ {}", format_time(duration))).text_color(rgb(MUTED)))
+          .when(narrow, |bar| {
+            bar.child(
+              div()
+                .id("source-tape-label")
+                .flex_none()
+                .aria_label("Source Tape")
+                .tooltip(hint("Source Tape"))
+                .child(Icon::SourceTape.glyph(TEXT).size(px(17.))),
+            )
           })
+          .when(!narrow, |bar| {
+            bar.child(
+              div()
+                .flex_none()
+                .font_weight(gpui::FontWeight::SEMIBOLD)
+                .child(if preview && width < px(950.) {
+                  self
+                    .tape
+                    .sequence_id
+                    .clone()
+                    .unwrap_or_else(|| self.edit_title())
+                } else {
+                  self.edit_title()
+                }),
+            )
+          })
+          .child(timecode(format_time(position)).text_color(rgb(ACCENT)))
+          .when(
+            if preview {
+              width > px(900.)
+            } else {
+              !narrow || (hover.is_none() && viewport.contains(position))
+            },
+            |bar| {
+              bar.child(timecode(format!("/ {}", format_time(duration))).text_color(rgb(MUTED)))
+            },
+          )
           .when_some(title_flag, |bar, flag| bar.child(flag.badge()))
           .child(
             div()
@@ -666,7 +675,9 @@ impl Review {
                 MUTED
               }))
               .when(
-                !preview || width > px(940.) || hover.is_some() || self.tape.moving_shot(),
+                (!narrow && (!preview || width > px(940.)))
+                  || hover.is_some()
+                  || self.tape.moving_shot(),
                 |d| d.child(title),
               ),
           )

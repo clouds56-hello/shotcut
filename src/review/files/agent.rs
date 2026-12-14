@@ -286,6 +286,10 @@ impl Review {
           control::FileButton::LocateShot
           | control::FileButton::ReviewVisible
           | control::FileButton::ReviewCurrent
+          | control::FileButton::PreviousRecording
+          | control::FileButton::NextRecording
+          | control::FileButton::ZoomRecording
+          | control::FileButton::FitTape
           | control::FileButton::EndReview => row,
         };
         self.test_file_click(button, index, window, cx)?;

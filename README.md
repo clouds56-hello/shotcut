@@ -213,7 +213,7 @@ In Files, the viewer reads the visible part of the recording in sections, starti
 | 1 / 2 / 3 | Flag the selected clip as Pick, Maybe, or Reject |
 | 0 | Clear the selected clip's flag |
 | Shift + 0 / 1 / 2 / 3 | Apply the same action and advance one result |
-| Option-Up / Option-Down | Jump to the previous or next key in the selected Inspector section |
+| Option-Up / Option-Down | In Clips, jump to the previous or next recording. In a sequence, jump to the previous or next key in the selected Inspector section |
 | Option-Left / Option-Right | Move the selected shot one place earlier or later in the preview |
 | Delete / Backspace | Remove the selected shot from this preview and close the gap |
 | Command-Z / Command-Shift-Z | Undo or redo a shot change in the preview or a flag in review |
@@ -336,7 +336,9 @@ Pinch or hold Option and scroll over the upper strip to zoom around the pointer.
 
 With the playhead released, zoom in and scroll the strip or drag the small bar above it to look ahead without moving the playhead. The red tick on the bar tracks playback across the whole tape. If the playhead is offscreen, click the arrow pointing to it to return. Playback follows the playhead again when it enters the visible interval.
 
-Wider clips show a sequence of frames even when the entire tape fits on screen. The viewer loads frames across the current clip first, then fills in the tape above it. Panning reuses frames from the overlapping interval. Compact windows use colored blocks when both timelines are visible. The picks preview keeps a single filmstrip with source labels.
+A white divider on the upper strip marks a change of recording. The arrows beside the file counter under the viewer jump to the first visible clip of the previous or next recording. **Option-Up** and **Option-Down** do the same in Clips, even with Source Tape off. Click the file counter to frame all consecutive clips from that recording without moving the playhead. The separate clip counter shows the position in the entire filtered list. If newly saved clips put the same recording in two places, each section has its own stop.
+
+Wider clips show a sequence of frames even in compact windows. The viewer loads frames across the current clip first, then fills in the tape above it. Panning reuses frames from the overlapping interval. Short clips show a single frame when space allows. Zoom in for detail on dense tapes. The picks preview keeps a single filmstrip with source labels.
 
 Space starts and pauses playback. J and L shuttle across cuts in either direction. Left and Right step across cuts one frame at a time. Playback stops at either end or at an unreadable file. Press Space at the end to replay from the beginning. Marks and range previews stay within a single clip. Switching clips clears the marks.
 

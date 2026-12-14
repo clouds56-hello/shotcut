@@ -8,6 +8,7 @@ pub(in crate::review) enum Zoom {
   In,
   Out,
   Clip,
+  Recording,
   Fit,
   Center,
   Frames,
@@ -25,7 +26,7 @@ impl Zoom {
     match self {
       Zoom::Fit => *viewport = Viewport::fit(viewport.duration()),
       Zoom::Center => viewport.center(position),
-      Zoom::Clip => match focus {
+      Zoom::Clip | Zoom::Recording => match focus {
         Some(range) => viewport.focus(range.start, range.end),
         None => viewport.frame_window(Viewport::MIN_SPAN, position),
       },
@@ -136,18 +137,20 @@ impl Review {
       return;
     }
     self.follow_tape_view();
-    let Some(entry) = self.current_row().and_then(|row| self.tape.map.entry(row)) else {
+    let Some(row) = self.current_row() else {
       return;
+    };
+    let map = &self.tape.map;
+    let focus = if matches!(zoom, Zoom::Recording) {
+      map.recording_section(row).map(|s| map.recording_range(&s))
+    } else {
+      map.entry(row).map(|entry| entry.start_ms..entry.end_ms)
     };
     let position = self.tape_position();
     if self.preview.is_some() && matches!(zoom, Zoom::Fit) {
       self.studio.fixed_playhead = false;
     }
-    zoom.apply(
-      &mut self.tape.viewport,
-      position,
-      Some(entry.start_ms..entry.end_ms),
-    );
+    zoom.apply(&mut self.tape.viewport, position, focus);
     self.tape.hover_ms = None;
     self.tape.resume_follow();
     self.follow_tape_view();
@@ -164,7 +167,14 @@ impl Review {
       let item = match action {
         Zoom::In => icon_button(id, Icon::ZoomIn, false, tip),
         Zoom::Out => icon_button(id, Icon::ZoomOut, false, tip),
-        Zoom::Fit => icon_button(id, Icon::Fit, !viewport.zoomed() && !viewport.pinned(), tip),
+        Zoom::Fit => {
+          let button = icon_button(id, Icon::Fit, !viewport.zoomed() && !viewport.pinned(), tip);
+          #[cfg(feature = "visual-tests")]
+          let button = button.when(self.offscreen && self.preview.is_none(), |b| {
+            b.child(self.measure_file_button(control::FileButton::FitTape, 0))
+          });
+          button
+        }
         Zoom::Frames => icon_button(
           id,
           Icon::ZoomFrames,
@@ -181,7 +191,7 @@ impl Review {
           true,
           tip,
         ),
-        Zoom::Span(_) => unreachable!("Only the zoom slider supplies a span"),
+        Zoom::Span(_) | Zoom::Recording => unreachable!("No matching zoom bar control"),
         Zoom::Clip => button(id, label.clone(), false)
           .flex_none()
           .px_1()

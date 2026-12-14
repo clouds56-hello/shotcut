@@ -21,6 +21,10 @@ pub(in crate::review) enum FileButton {
   ReviewVisible,
   ReviewCurrent,
   EndReview,
+  PreviousRecording,
+  NextRecording,
+  ZoomRecording,
+  FitTape,
 }
 
 fn mouse_button(window: &mut Window, cx: &mut App, position: Point<Pixels>, down: bool) {

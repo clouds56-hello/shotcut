@@ -266,8 +266,12 @@ impl Review {
         "z" if self.tape.enabled && !key.modifiers.shift && !event.is_held => {
           self.zoom_tape(tape::Zoom::Frames, window, cx)
         }
-        "up" | "down" if self.preview.is_some() && !key.modifiers.shift && !event.is_held => {
-          let _ = self.step_inspector_key(key.key == "down", window, cx);
+        "up" | "down" if !key.modifiers.shift && !event.is_held => {
+          if self.preview.is_some() {
+            let _ = self.step_inspector_key(key.key == "down", window, cx);
+          } else {
+            let _ = self.jump_recording(key.key == "down", window, cx);
+          }
         }
         _ => return,
       }
@@ -571,12 +575,18 @@ impl Review {
               .items_center()
               .gap_2()
               .text_color(rgb(MUTED))
+              .children(self.recording_controls(width, cx))
               .when_else(
                 playing && rate != 1.,
                 |label| label.child(format!("{rate}×")),
                 |label| {
                   label.when((!preview || !compact) && current.is_some(), |l| {
-                    l.child(format!("{} / {}", current.unwrap_or_default() + 1, total))
+                    let row = current.unwrap_or_default() + 1;
+                    if compact && !files && total >= 100 {
+                      l.child(format!("{row}/{total}"))
+                    } else {
+                      l.child(format!("{row} / {total}"))
+                    }
                   })
                 },
               )

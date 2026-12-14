@@ -9,6 +9,8 @@ pub(super) const TRANSPORT: &[&str] = &[
   "step_back",
   "previous",
   "next",
+  "previous_recording",
+  "next_recording",
   "previous_key",
   "next_key",
   "forward",
@@ -43,6 +45,8 @@ pub(super) enum Transport {
   StepBack {},
   Previous {},
   Next {},
+  PreviousRecording {},
+  NextRecording {},
   PreviousKey {},
   NextKey {},
   Forward {},
@@ -159,6 +163,13 @@ impl Review {
     window: &mut Window,
     cx: &mut Context<Self>,
   ) -> Result<(), String> {
+    // Allow skipping away from an offline recording without decoding it.
+    if matches!(
+      action,
+      Transport::PreviousRecording {} | Transport::NextRecording {}
+    ) {
+      return self.jump_recording(matches!(action, Transport::NextRecording {}), window, cx);
+    }
     if self.files.active() && matches!(action, Transport::Previous {} | Transport::Next {}) {
       self.move_file(
         if matches!(action, Transport::Next {}) {
@@ -209,7 +220,10 @@ impl Review {
       Transport::StepBack {} => Playback::StepBack,
       Transport::Forward {} => Playback::Forward,
       Transport::Reverse {} => Playback::Reverse,
-      Transport::Mute { .. } | Transport::Pause {} => unreachable!(),
+      Transport::Mute { .. }
+      | Transport::Pause {}
+      | Transport::PreviousRecording {}
+      | Transport::NextRecording {} => unreachable!(),
     };
     self.transport(command, window, cx);
     Ok(())

@@ -10,6 +10,7 @@ mod navigation;
 mod order;
 mod overview;
 mod placements;
+mod recordings;
 mod ruler;
 mod transitions;
 pub(super) use placements::Placements;
