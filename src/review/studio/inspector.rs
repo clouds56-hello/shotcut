@@ -399,6 +399,7 @@ impl Review {
       .collect::<Vec<_>>();
     Ok(
       json!({"inspector":info,"section":self.studio.section,"history":changes,
+      "key_navigation":info.key_navigation(self.studio.section, self.tape_duration()),
       "version":self.preview.as_ref().and_then(|p|p.version),"unsaved":self.sequence_changed(),
       "music_changed":self.sequence_music_changed(),"can_undo":self.can_revisit_order(false),"can_redo":self.can_revisit_order(true)}),
     )

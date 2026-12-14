@@ -505,7 +505,7 @@ impl Render for Review {
                             this.child(self.inspector(clip, layout.inspector, cx))
                           })
                           .when(inspector && preview, |this| {
-                            this.child(self.shot_inspector(layout.inspector, cx))
+                            this.child(self.shot_inspector(layout.inspector, viewport.height, cx))
                           })
                           .when(notes_open && !layout.notes_below, |this| {
                             this.child(self.note_panel(false, layout.notes, cx))

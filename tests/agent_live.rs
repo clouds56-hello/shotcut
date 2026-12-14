@@ -725,6 +725,23 @@ fn frame_retime_and_render_an_edit_through_the_live_agent() {
     .change(json!({"op":"view","inspector_section":"speed","key_index":1,"library_scope":"all"}));
   assert_eq!(viewer.state["tape_ms"], 300);
   assert_eq!(viewer.state["view"]["inspector_section"], "speed");
+  assert_eq!(viewer.state["view"]["first_visible_key"], 1);
+  let back = json!({"op":"transport","action":"previous_key"});
+  let next = json!({"op":"transport","action":"next_key"});
+  let navigation = viewer.call(inspect.clone())["data"]["key_navigation"].clone();
+  assert_eq!(
+    navigation,
+    json!({"current_index":1,"previous_ms":200,"next_ms":null,"seek_ms":[200]})
+  );
+  viewer.reject(next.clone());
+  viewer.change(back.clone());
+  assert_eq!(viewer.state["tape_ms"], 200);
+  viewer.reject(back);
+  viewer.change(json!({"op":"seek","tape_ms":100}));
+  viewer.change(next);
+  assert_eq!(viewer.state["tape_ms"], 200);
+  viewer.change(json!({"op":"seek","tape_ms":300}));
+  assert_eq!(viewer.timeline(), edited);
   assert_eq!(viewer.state["view"]["library_scope"], "all");
   assert_eq!(viewer.state["view"]["curves"], true);
   viewer.change(json!({"op":"view","curves":false}));

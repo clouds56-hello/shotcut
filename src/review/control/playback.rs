@@ -9,6 +9,8 @@ pub(super) const TRANSPORT: &[&str] = &[
   "step_back",
   "previous",
   "next",
+  "previous_key",
+  "next_key",
   "forward",
   "reverse",
 ];
@@ -38,6 +40,8 @@ pub(super) enum Transport {
   StepBack {},
   Previous {},
   Next {},
+  PreviousKey {},
+  NextKey {},
   Forward {},
   Reverse {},
 }
@@ -151,6 +155,8 @@ impl Review {
         self.toggle_playback(window, cx);
         return Ok(());
       }
+      Transport::NextKey {} => return self.step_inspector_key(true, window, cx),
+      Transport::PreviousKey {} => return self.step_inspector_key(false, window, cx),
       Transport::Next {} => Playback::NextClip,
       Transport::Previous {} => Playback::PreviousClip,
       Transport::StepForward {} => Playback::StepForward,

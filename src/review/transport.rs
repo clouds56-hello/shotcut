@@ -235,6 +235,9 @@ impl Review {
         "z" if self.tape.enabled && !key.modifiers.shift && !event.is_held => {
           self.zoom_tape(tape::Zoom::Frames, window, cx)
         }
+        "up" | "down" if self.preview.is_some() && !key.modifiers.shift && !event.is_held => {
+          let _ = self.step_inspector_key(key.key == "down", window, cx);
+        }
         "x" => self.clear_marks(cx),
         _ => return,
       }

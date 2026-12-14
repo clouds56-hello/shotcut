@@ -87,7 +87,7 @@ Open a sequence to see the Media Pool, one viewer, the Inspector and the timelin
 
 - Switch between thumbnails and list view in **Media Pool**. Press ⌘F to search for a shot ID or clip metadata. Escape clears the pool search. Filtering leaves the edit, playhead and Library filters intact.
 - The viewer clock displays the output frame in HH:MM:SS:FF at 30 fps. Click it and type 123 to jump to 00:00:01:23 with Enter. Escape cancels entry. **SRC** shows the original frame's timestamp in milliseconds.
-- Click a section name in **Inspector** to see its parameters. Scroll the key list to browse times and values without moving the picture. Click a row to seek. The highlighted key follows the playhead.
+- Click a section name in **Inspector** to see its parameters. Scroll the key list to browse times and values without moving the picture. Click a row to seek. The highlighted key follows the playhead. The diamond arrows jump to the preceding or following key in that section. In short windows the keys appear above the values. Scroll outside the key list to see Changes and Render.
 - A teal dot means the adjustment is active at this frame. Blue means configured but neutral here. An empty circle means no adjustment. Click an adjustment's dot to bypass it, then click the amber dot to restore it. A transition indicator reports the overlap and has no bypass switch.
 - **Changes** separates this session's undo steps from the sequence's stored revisions. Click a revision to preview it. **Return to head** resumes the working cut at its previous playhead and zoom. Editing an older revision starts a branch. Undo and redo use the same history as the agent. Music has its own undo control.
 - **V1 Video**, linked **A1 Source** audio, **Camera**, **Speed** and **A2 Music** share one output clock. Use **Curves** to fold both motion lanes. Click a track label to inspect the shot, camera or speed, cycle the source waveform height or toggle music hits. Scrub a camera or speed track to inspect it. Zoom in to separate crowded keys. The speed curve shows playback rate with a lower plateau for a freeze. At a transition, tracks switch to the incoming shot at the midpoint.
@@ -163,6 +163,7 @@ Waveforms are read locally on demand, starting with the current clip. A bounded 
 | 1 / 2 / 3 | Flag the selected clip as Pick, Maybe, or Reject |
 | 0 | Clear the selected clip's flag |
 | Shift + 0 / 1 / 2 / 3 | Apply the same action and advance one result |
+| Option-Up / Option-Down | Jump to the previous or next key in the selected Inspector section |
 | Option-Left / Option-Right | Move the selected shot one place earlier or later in the preview |
 | Delete / Backspace | Remove the selected shot from this preview and close the gap |
 | Command-Z / Command-Shift-Z | Undo or redo a shot change in the preview or a flag in review |

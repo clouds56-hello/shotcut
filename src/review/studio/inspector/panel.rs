@@ -1,7 +1,12 @@
 use super::*;
 
 impl Review {
-  pub(in crate::review) fn shot_inspector(&self, width: u16, cx: &Context<Self>) -> Div {
+  pub(in crate::review) fn shot_inspector(
+    &self,
+    width: u16,
+    height: Pixels,
+    cx: &Context<Self>,
+  ) -> Div {
     let panel = div()
       .flex_none()
       .w(px(f32::from(width)))
@@ -13,7 +18,27 @@ impl Review {
     let Some(info) = self.shot_readout() else {
       return panel;
     };
-    let full = self.studio.section == Section::History;
+    let section = self.studio.section;
+    let full = section == Section::History;
+    // In short windows, fixed Changes and Render rows consume up to half
+    // the Inspector. Allow them to scroll with the expanded parameters.
+    let compact = !full && section != Section::Overview && height < px(760.);
+    let focus = (section, compact);
+    let scroll = &self.studio.parameters;
+    if self.studio.parameter_focus.replace(Some(focus)) != Some(focus)
+      || self.studio.requested_key.get().is_some()
+    {
+      let index = info
+        .modules
+        .iter()
+        .position(|m| m.section == section)
+        .unwrap_or_default();
+      if compact {
+        scroll.scroll_to_top_of_item(index);
+      } else {
+        scroll.scroll_to_item(index);
+      }
+    }
     if !info
       .modules
       .iter()
@@ -49,26 +74,33 @@ impl Review {
           )
           .min_h(px(0.))
           .overflow_y_scroll()
+          .track_scroll(scroll)
           .when(!full, |d| {
             d.children(
               info
                 .modules
                 .iter()
                 .enumerate()
-                .map(|(i, m)| self.module_row(i, m, info.time_ms, cx)),
+                .map(|(i, m)| self.module_row(i, m, info.time_ms, compact, cx)),
             )
           })
           .when(self.studio.section == Section::Overview, |d| {
             d.child(shot_ranges(&info))
           })
+          .when(compact, |d| {
+            d.child(self.changes_panel(false, cx))
+              .child(self.output_panel(cx))
+          })
           .when(full, |d| d.child(self.changes_panel(true, cx))),
       )
       .children(revisions)
-      .when(!full, |d| d.child(self.changes_panel(false, cx)))
-      .child(self.output_panel(cx))
+      .when(!compact && !full, |d| {
+        d.child(self.changes_panel(false, cx))
+      })
+      .when(!compact, |d| d.child(self.output_panel(cx)))
   }
 
-  fn module_row(&self, i: usize, m: &Module, t: u64, cx: &Context<Self>) -> Div {
+  fn module_row(&self, i: usize, m: &Module, t: u64, compact: bool, cx: &Context<Self>) -> Div {
     let section = m.section;
     let open = self.studio.section == section;
     let color = m.status.color();
@@ -174,12 +206,15 @@ impl Review {
           .child(indicator),
       )
       .when(open, |d| {
+        let has_keys = !m.keys_ms.is_empty();
+        let keys_first = compact || m.values.len() > 5;
         d.child(
           div()
             .bg(rgb(0x16191d))
             .px_3()
             .py_1()
             .text_size(px(11.))
+            .when(has_keys && keys_first, |d| d.child(self.key_list(m, t, cx)))
             .children(m.values.iter().map(|(k, v)| {
               div()
                 .flex()
@@ -189,7 +224,9 @@ impl Review {
                 .child(div().flex_none().text_color(rgb(MUTED)).child(*k))
                 .child(div().flex_1().truncate().text_right().child(v.clone()))
             }))
-            .when(!m.keys_ms.is_empty(), |d| d.child(self.key_list(m, t, cx))),
+            .when(has_keys && !keys_first, |d| {
+              d.child(self.key_list(m, t, cx))
+            }),
         )
       })
   }
