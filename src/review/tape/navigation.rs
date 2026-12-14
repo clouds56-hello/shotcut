@@ -15,6 +15,33 @@ pub(in crate::review) enum Zoom {
   Span(u64),
 }
 
+impl Zoom {
+  pub(in crate::review) fn apply(
+    self,
+    viewport: &mut Viewport,
+    position: u64,
+    focus: Option<std::ops::Range<u64>>,
+  ) {
+    match self {
+      Zoom::Fit => *viewport = Viewport::fit(viewport.duration()),
+      Zoom::Center => viewport.center(position),
+      Zoom::Clip => match focus {
+        Some(range) => viewport.focus(range.start, range.end),
+        None => viewport.frame_window(Viewport::MIN_SPAN, position),
+      },
+      Zoom::Frames => viewport.frame_window(Viewport::MIN_SPAN, position),
+      Zoom::Span(span) => viewport.frame_window(span, position),
+      Zoom::In | Zoom::Out => {
+        if !viewport.contains(position) {
+          viewport.center(position)
+        }
+        let factor = if matches!(self, Zoom::In) { 2. } else { 0.5 };
+        viewport.zoom(factor, viewport.fraction(position));
+      }
+    }
+  }
+}
+
 impl Review {
   pub(in crate::review) fn tape_position(&self) -> u64 {
     if let Some(drag) = &self.tape.drag {
@@ -113,26 +140,14 @@ impl Review {
       return;
     };
     let position = self.tape_position();
-    let viewport = &mut self.tape.viewport;
-    match zoom {
-      Zoom::Fit => {
-        if self.preview.is_some() {
-          self.studio.fixed_playhead = false;
-        }
-        *viewport = Viewport::fit(self.tape.map.duration_ms());
-      }
-      Zoom::Center => viewport.center(position),
-      Zoom::Clip => viewport.focus(entry.start_ms, entry.end_ms),
-      Zoom::Frames => viewport.frame_window(Viewport::MIN_SPAN, position),
-      Zoom::Span(span) => viewport.frame_window(span, position),
-      Zoom::In | Zoom::Out => {
-        if !viewport.contains(position) {
-          viewport.center(position);
-        }
-        let factor = if matches!(zoom, Zoom::In) { 2. } else { 0.5 };
-        viewport.zoom(factor, viewport.fraction(position));
-      }
+    if self.preview.is_some() && matches!(zoom, Zoom::Fit) {
+      self.studio.fixed_playhead = false;
     }
+    zoom.apply(
+      &mut self.tape.viewport,
+      position,
+      Some(entry.start_ms..entry.end_ms),
+    );
     self.tape.hover_ms = None;
     self.tape.resume_follow();
     self.follow_tape_view();

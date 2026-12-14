@@ -30,10 +30,12 @@ impl Review {
     let Some(path) = file.path.as_deref() else {
       return panel;
     };
-    let span = Span {
+    let whole = Span {
       start: range.start,
       end: range.end,
     };
+    let span = self.file_view_span();
+    let zoomed = span.start != whole.start || span.end != whole.end;
     let at = self.file_time();
     let w = (f32::from(width) - 36.).max(1.);
     let h = if height < px(650.) { 36. } else { 60. };
@@ -44,7 +46,7 @@ impl Review {
     let count = (w / (h * aspect)).round().clamp(3., CLIP_THUMBNAILS as f32) as usize;
     let frames = self
       .thumbnails
-      .file_strip(path, count, range, window, cx)
+      .file_strip(path, count, span.start..span.end, window, cx)
       .into_iter()
       .map(|image| {
         div()
@@ -59,16 +61,16 @@ impl Review {
       });
     let ranges = file.clips.iter().filter_map(|&index| {
       let clip = &self.library.clips[index];
-      let start = span.fraction(clip.start_ms);
-      let end = span.fraction(clip.end_ms);
+      let start = whole.fraction(clip.start_ms);
+      let end = whole.fraction(clip.end_ms);
       let current = (clip.start_ms..clip.end_ms).contains(&at);
       (end > start).then(|| {
         div()
           .absolute()
           .left(relative(start))
           .right(relative(1. - end))
-          .bottom_0()
-          .h(px(10.))
+          .top(px(3.))
+          .bottom(px(3.))
           .min_w(px(2.))
           .border_r_1()
           .border_color(rgb(PANEL))
@@ -76,7 +78,7 @@ impl Review {
       })
     });
     let track = self
-      .track(None, span, w, h + 14., cx)
+      .track(None, span, w, h, cx)
       .child(
         div()
           .absolute()
@@ -89,11 +91,51 @@ impl Review {
           .overflow_hidden()
           .children(frames),
       )
+      .children(self.source_selection(span, 0.))
+      .when((span.start..=span.end).contains(&at), |t| {
+        t.child(Self::source_playhead(span, at))
+      });
+    // The overview always uses the full recording, even while its detail
+    // strip is magnified. Its red line and clip indicators stay in context.
+    let rail = self
+      .source_scrubber(
+        "recording-overview",
+        whole,
+        if zoomed { 18. } else { 14. },
+        cx,
+      )
+      .mt(px(3.))
+      .bg(rgb(BASE))
       .children(ranges)
-      .children(self.source_selection(span, 14.))
-      .child(Self::source_playhead(span, at));
+      .when(zoomed, |rail| {
+        let left = relative(whole.fraction(span.start));
+        let right = relative(1. - whole.fraction(span.end));
+        rail.child(
+          div()
+            .absolute()
+            .left(left)
+            .right(right)
+            .top_0()
+            .bottom_0()
+            .min_w(px(3.))
+            .bg(gpui::rgba(0xe7e8ef36))
+            .border_1()
+            .border_color(rgb(TEXT)),
+        )
+      })
+      .child(
+        div()
+          .absolute()
+          .left(relative(whole.fraction(at)))
+          .ml(px(-1.))
+          .top_0()
+          .bottom_0()
+          .w(px(2.))
+          .bg(rgb(PLAYHEAD)),
+      );
     panel
-      .child(self.source_controls(None, span, at, width, cx))
+      .child(self.source_controls(None, whole, at, width, cx))
       .child(track)
+      .child(rail)
   }
 }

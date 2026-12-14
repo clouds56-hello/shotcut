@@ -379,7 +379,12 @@ impl Review {
     let layout = self.panel_layout(window.viewport_size().width);
     let inspector = layout.inspector > 0;
     let panels = self.active_panels();
-    let (viewport, span) = self.viewport_state();
+    let (viewport, span) = if self.files.active() {
+      let span = self.file_view_span();
+      (span.start..span.end, span.end - span.start)
+    } else {
+      self.viewport_state()
+    };
     let mut view = json!({
       "layout":self.layout(), "viewport":viewport, "viewport_span_ms":span,
       "fixed_playhead":self.preview.as_ref().map(|_|self.studio.fixed_playhead),

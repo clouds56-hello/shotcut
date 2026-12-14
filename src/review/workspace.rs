@@ -401,7 +401,9 @@ impl Render for Review {
     self.viewer.clear_frame();
     self.control.rendered(self.agent_pending());
     let trial = self.comparison.playing();
-    if !trial || self.fixed_playhead() {
+    if self.files.active() {
+      self.follow_file_view();
+    } else if !trial || self.fixed_playhead() {
       self.follow_tape_view();
     }
     let files = self.files.active();

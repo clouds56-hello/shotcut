@@ -5,6 +5,9 @@ use crate::review::marks::Mark;
 impl Review {
   pub(in crate::review) fn source_selection(&self, span: Span, footer: f32) -> Option<Div> {
     let range = self.selection()?;
+    if range.start >= span.end || range.end <= span.start {
+      return None;
+    }
     let left = relative(span.fraction(range.start));
     let right = relative(1. - span.fraction(range.end));
     let shade = || {
@@ -38,11 +41,18 @@ impl Review {
             .right(right)
             .top(px(29.))
             .bottom_0()
-            .border_2()
+            .border_t_2()
+            .border_b_2()
+            .when(range.start >= span.start, |d| d.border_l_2())
+            .when(range.end <= span.end, |d| d.border_r_2())
             .border_color(rgb(ACCENT)),
         )
-        .child(flag().left(left).ml(px(-6.)))
-        .child(flag().right(right).mr(px(-6.))),
+        .when(range.start >= span.start, |d| {
+          d.child(flag().left(left).ml(px(-6.)))
+        })
+        .when(range.end <= span.end, |d| {
+          d.child(flag().right(right).mr(px(-6.)))
+        }),
     )
   }
 
@@ -78,12 +88,16 @@ impl Review {
         if let Some(range) = &selection {
           let duration = format_time(range.end - range.start);
           let bounds = format!("{} – {}", format_time(range.start), format_time(range.end));
-          if width < px(610.) {
+          if width < px(if clip.is_some() { 610. } else { 775. }) {
             return bar.child(
-              div()
-                .id("marked-duration")
-                .tooltip(hint(bounds))
-                .child(timecode(format!("Marked  {duration}")).text_color(rgb(ACCENT))),
+              div().id("marked-duration").tooltip(hint(bounds)).child(
+                timecode(if width < px(515.) {
+                  duration
+                } else {
+                  format!("Marked  {duration}")
+                })
+                .text_color(rgb(ACCENT)),
+              ),
             );
           }
           bar
@@ -104,11 +118,14 @@ impl Review {
         } else {
           bar
             .child(timecode(format_time(at.saturating_sub(span.start))).text_color(rgb(ACCENT)))
-            .when(width >= px(610.) || clip.is_none(), |bar| {
-              bar.child(
-                timecode(format!("/ {}", format_time(span.duration()))).text_color(rgb(MUTED)),
-              )
-            })
+            .when(
+              width >= px(610.) || (clip.is_none() && width >= px(505.)),
+              |bar| {
+                bar.child(
+                  timecode(format!("/ {}", format_time(span.duration()))).text_color(rgb(MUTED)),
+                )
+              },
+            )
         }
       })
       .child(
@@ -143,7 +160,7 @@ impl Review {
         },
       )
       .when(
-        clip.is_none() && selection.is_none() && width >= px(475.),
+        clip.is_none() && selection.is_none() && width >= px(635.),
         |bar| {
           bar.when_some(self.files.selected(), |d, file| {
             d.when(!file.clips.is_empty(), |d| {
@@ -156,6 +173,10 @@ impl Review {
             )
           })
         },
+      )
+      .when(
+        clip.is_none() && span.duration() > tape::MIN_VIEWPORT_SPAN,
+        |d| d.child(self.file_zoom_controls(width, cx)),
       )
       .children(clip.and_then(|clip| self.match_timeline_button(clip, cx)))
       .when(self.snapshot.ready, |bar| {

@@ -227,8 +227,12 @@ impl Review {
       (_, Some(span)) => Some(tape::Zoom::Span(span)),
       (zoom, None) => zoom,
     };
-    if zoom.is_some() && !view.source_tape.unwrap_or(self.tape.enabled) {
-      return Err("Enable Source Tape before zooming.".into());
+    if zoom.is_some() {
+      if self.files.active() {
+        self.require_frame()?
+      } else if !view.source_tape.unwrap_or(self.tape.enabled) {
+        return Err("Enable Source Tape before zooming.".into());
+      }
     }
     if view
       .source_tape
@@ -300,7 +304,11 @@ impl Review {
       self.set_fixed_playhead(enabled);
     }
     if let Some(zoom) = zoom {
-      self.zoom_tape(zoom, window, cx);
+      if self.files.active() {
+        self.zoom_file(zoom, window, cx)
+      } else {
+        self.zoom_tape(zoom, window, cx);
+      }
     }
     if view.fixed_playhead == Some(true) && matches!(zoom, Some(tape::Zoom::Fit)) {
       self.set_fixed_playhead(true);

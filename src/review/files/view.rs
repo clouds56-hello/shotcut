@@ -164,7 +164,23 @@ impl Review {
       self.focus_player(window, cx);
     } else if !self.viewer_shortcut(event, cx) && !self.source_shortcut(event, window, cx) {
       let m = &key.modifiers;
-      if m.alt || m.control || m.platform || m.shift {
+      if m.control || m.platform {
+        return;
+      }
+      let zoom = match (key.key.as_str(), m.shift, m.alt) {
+        ("+" | "=", _, false) => Some(tape::Zoom::In),
+        ("-", false, false) => Some(tape::Zoom::Out),
+        ("z", true, false) => Some(tape::Zoom::Fit),
+        ("z", false, true) => Some(tape::Zoom::Frames),
+        ("z", false, false) => Some(tape::Zoom::Clip),
+        _ => None,
+      };
+      if let Some(zoom) = zoom {
+        self.zoom_file(zoom, window, cx);
+        cx.stop_propagation();
+        return;
+      }
+      if m.alt || m.shift {
         return;
       }
       match key.key.as_str() {

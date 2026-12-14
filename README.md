@@ -28,6 +28,7 @@ Open **History** beside the sequence tabs to preview an earlier cut, return to t
 - In **Files**, use **No clips** to find recordings with no saved ranges. Press **⌘F** to search filenames and **⌘R** to rescan the media folder. A clip's absence from an edit does not affect this filter.
 - Select a file to play its full video track. Teal bars under the filmstrip show the saved clip ranges. Click or drag to seek anywhere in the recording. The **File Inspector** follows the playhead. Click the arrow beside a clip to seek to its start in the full file. Click the clip itself to open it in **Clips**, keeping the current frame if it falls inside its range.
 - Press **I** and **O** in Files or Clips to select a range. **Shift-I** and **Shift-O** jump to the first and last included frames. Press **/** to play the range, **⌘L** to loop, **⌘C** to copy its reference and **⌥X** to clear it. Files remembers a separate temporary range for each recording in the window. A teal line under its thumbnail identifies a marked file. The saved clips and their ratings stay unchanged.
+- In Files, **Z** frames a marked range with a little footage on each side. With no marks it frames the saved clip under the playhead or shows one second. Use **+** and **−** to change the scale, **⌥Z** for one second and **Shift-Z** to fit the entire file. The lower strip always spans the whole recording. Drag there to travel farther without leaving the close view.
 - In **Clips** or a sequence, use the page with the play symbol to see the same frame in the original recording. Reopening **Files** resumes the previous recording. Return to **Clips** to resume the clip selection or click a sequence tab to resume that edit.
 
 The [files API](docs/agent.md#browse-source-files) exposes the same controls. Browsing a recording never writes a clip or changes a sequence.
@@ -191,8 +192,8 @@ Waveforms are read locally on demand, starting with the current clip. A bounded 
 | Delete / Backspace | Remove the selected shot from this preview and close the gap |
 | Command-Z / Command-Shift-Z | Undo or redo a shot change in the preview or a flag in review |
 | Y | Fix or release the playhead in a sequence |
-| + / − | Zoom the tape in or out around the playhead |
-| Z / Shift-Z | Frame the current clip or fit the entire tape |
+| + / − | Zoom the tape or source recording around the playhead |
+| Z / Shift-Z | Frame the current clip or marked file range, or fit the entire tape or file |
 | Option-Z | Show one second around the playhead |
 | J / K / L | Play backward, pause, or play forward. Repeat J or L for 2× and 4× |
 | Left / Right | Step one frame backward or forward |

@@ -1,6 +1,7 @@
 //! Full recordings have a separate selection and search. They use the same
 //! native viewer as clips and never enter the clip or sequence ID space.
 mod agent;
+mod navigation;
 mod strip;
 mod view;
 pub(super) use view::count_label;
@@ -27,6 +28,8 @@ pub(super) struct Browser {
   segments: UniformListScrollHandle,
   focus: Cell<Option<usize>>,
   dimensions: Option<[u32; 2]>,
+  viewport: viewport::Viewport,
+  detached_at: Option<u64>,
 }
 
 impl Browser {
@@ -252,6 +255,8 @@ impl Review {
     self.media = MediaState::Empty;
     self.snapshot = Snapshot::default();
     self.files.selected = target.map(|(i, _)| i);
+    self.files.viewport = Default::default();
+    self.files.detached_at = None;
     self.files.dimensions = None;
     self.files.segments = UniformListScrollHandle::new();
     self.files.focus.set(None);
@@ -313,6 +318,7 @@ impl Review {
     }
     let player = self.player.as_mut().map_err(|e| e.clone())?;
     self.status = None;
+    self.files.detached_at = None;
     player.pause();
     player.seek(ms);
     self.refresh_player(cx);

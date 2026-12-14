@@ -329,11 +329,40 @@ fn file_marks_include_the_last_sample_and_stay_with_their_recording() {
   assert_eq!(v.state["source_ms"], 200);
   v.change(json!({"op":"files","action":"match"}));
   assert_eq!(v.state["range"], json!({"start":888,"end":1400}));
+  let zoom = |mode: &str| json!({"op":"view","zoom":mode});
+  v.change(zoom("clip"));
+  assert_eq!(v.state["source_ms"], 200);
+  assert_eq!(v.state["view"]["viewport_span_ms"], 1000);
+  assert_eq!(v.state["view"]["viewport"], json!({"start":644,"end":1644}));
+  v.change(mark("go_in"));
+  assert_eq!(v.state["source_ms"], 888);
+  v.change(seek(2600));
+  assert_eq!(
+    v.state["view"]["viewport"],
+    json!({"start":2000,"end":3000})
+  );
+  v.change(json!({"op":"view","viewport_span_ms":1600}));
+  assert_eq!(v.state["view"]["viewport_span_ms"], 1600);
+  v.change(zoom("fit"));
+  assert_eq!(v.state["view"]["viewport"], json!({"start":0,"end":3000}));
+  assert_eq!(v.state["source_ms"], 2600);
   v.change(mark("clear"));
+  v.change(zoom("clip"));
+  assert_eq!(
+    v.state["view"]["viewport"],
+    json!({"start":1750,"end":3000})
+  );
+  v.change(zoom("out"));
+  assert_eq!(v.state["view"]["viewport_span_ms"], 2500);
+  v.change(zoom("in"));
+  assert_eq!(v.state["view"]["viewport_span_ms"], 1250);
+  v.change(zoom("frames"));
+  assert_eq!(v.state["view"]["viewport_span_ms"], 1000);
   fs::copy(media.join("sample.mp4"), media.join("another.mp4")).unwrap();
   v.change(json!({"op":"files","action":"refresh"}));
   v.change(open("take.mp4"));
   assert_eq!(v.state["range"], marked);
+  assert_eq!(v.state["view"]["viewport_span_ms"], 3000);
   assert_eq!(v.state["files"]["marked_count"], 1);
   v.change(open("sample.mp4"));
   fs::rename(media.join("take.mp4"), media.join("new.mp4")).unwrap();

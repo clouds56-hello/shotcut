@@ -19,6 +19,7 @@ mod tape;
 mod timeline;
 mod transport;
 mod viewer;
+mod viewport;
 mod waveforms;
 mod workspace;
 
@@ -105,6 +106,7 @@ enum MediaState {
 }
 
 struct Scrub {
+  span: timeline::Span,
   source_ms: u64,
   resume_rate: f32,
 }
@@ -884,19 +886,9 @@ impl Review {
     }
   }
 
-  fn scrub_time(&self, bounds: Bounds<Pixels>, x: Pixels) -> Option<u64> {
-    if bounds.size.width <= px(0.) {
-      return None;
-    }
-    let Snapshot {
-      start_ms, end_ms, ..
-    } = self.snapshot;
-    let fraction = ((x - bounds.left()) / bounds.size.width).clamp(0., 1.);
-    Some(start_ms + (f64::from(fraction) * (end_ms - start_ms) as f64).round() as u64)
-  }
-
   fn start_scrub(
     &mut self,
+    span: timeline::Span,
     bounds: Bounds<Pixels>,
     x: Pixels,
     window: &mut Window,
@@ -905,12 +897,13 @@ impl Review {
     if !self.snapshot.ready || self.scrub.is_some() {
       return;
     }
-    let Some(source_ms) = self.scrub_time(bounds, x) else {
+    let Some(source_ms) = span.scrub_time(bounds, x) else {
       return;
     };
     self.tape.cancel();
     self.focus.focus(window, cx);
     self.scrub = Some(Scrub {
+      span,
       source_ms,
       resume_rate: if self.snapshot.audition.is_some() {
         0.
@@ -932,13 +925,8 @@ impl Review {
   }
 
   fn drag_scrub(&mut self, bounds: Bounds<Pixels>, x: Pixels, cx: &mut Context<Self>) {
-    if self.scrub.is_none() {
-      return;
-    }
-    let Some(source_ms) = self.scrub_time(bounds, x) else {
-      return;
-    };
     if let Some(scrub) = &mut self.scrub
+      && let Some(source_ms) = scrub.span.scrub_time(bounds, x)
       && scrub.source_ms != source_ms
     {
       scrub.source_ms = source_ms;

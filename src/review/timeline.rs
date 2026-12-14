@@ -15,6 +15,14 @@ impl Span {
     self.end - self.start
   }
 
+  pub(super) fn scrub_time(self, bounds: Bounds<Pixels>, x: Pixels) -> Option<u64> {
+    if bounds.size.width <= px(0.) || self.end <= self.start {
+      return None;
+    }
+    let fraction = ((x - bounds.left()) / bounds.size.width).clamp(0., 1.);
+    Some(self.start + (f64::from(fraction) * self.duration() as f64).round() as u64)
+  }
+
   pub(super) fn fraction(self, time: u64) -> f32 {
     (time.clamp(self.start, self.end) - self.start) as f32 / self.duration() as f32
   }
@@ -190,34 +198,34 @@ impl Review {
     height: f32,
     cx: &mut Context<Self>,
   ) -> Stateful<Div> {
-    let bounds = Rc::new(Cell::new(None::<Bounds<Pixels>>));
-    let down = bounds.clone();
-    let drag = bounds.clone();
-    let up = bounds.clone();
-    let outside = bounds.clone();
     let step = tick_interval(span.duration(), width);
-    let major = (span.duration() / step).min(80);
-    let ticks = (0..=major).map(|index| {
-      let offset = index * step;
-      let fraction = offset as f32 / span.duration() as f32;
-      div()
-        .absolute()
-        .left(relative(fraction))
-        .top(px(3.))
-        .h(px(25.))
-        .flex()
-        .items_end()
-        .child(div().h(px(8.)).w(px(1.)).bg(rgb(0x78818b)))
-        .when((1. - fraction) * width > 76., |tick| {
-          tick.child(
-            timecode(format_time(offset))
-              .ml(px(3.))
-              .mb(px(8.))
-              .text_size(px(10.))
-              .text_color(rgb(MUTED)),
-          )
-        })
-    });
+    // Clips show elapsed time. A zoomed recording keeps the absolute time
+    // on its ruler so adjacent pages retain the same tick positions.
+    let origin = if clip.is_none() { span.start } else { 0 };
+    let first = origin.next_multiple_of(step) - origin;
+    let ticks = (first..=span.duration())
+      .step_by(step as usize)
+      .take(81)
+      .map(|offset| {
+        let fraction = offset as f32 / span.duration() as f32;
+        div()
+          .absolute()
+          .left(relative(fraction))
+          .top(px(3.))
+          .h(px(25.))
+          .flex()
+          .items_end()
+          .child(div().h(px(8.)).w(px(1.)).bg(rgb(0x78818b)))
+          .when((1. - fraction) * width > 76., |tick| {
+            tick.child(
+              timecode(format_time(origin + offset))
+                .ml(px(3.))
+                .mb(px(8.))
+                .text_size(px(10.))
+                .text_color(rgb(MUTED)),
+            )
+          })
+      });
     let points = clip.map_or(&[][..], |c| c.time_points.as_slice());
     let ranges = points.iter().enumerate().filter_map(|(index, point)| {
       let end = point.end_ms?;
@@ -262,11 +270,30 @@ impl Review {
           }),
         )
     });
+    self
+      .source_scrubber("player-scrubber", span, height + 32., cx)
+      .children(ticks)
+      .children(ranges)
+      .children(markers)
+  }
+
+  pub(super) fn source_scrubber(
+    &self,
+    id: &'static str,
+    span: Span,
+    height: f32,
+    cx: &Context<Self>,
+  ) -> Stateful<Div> {
+    let bounds = Rc::new(Cell::new(None::<Bounds<Pixels>>));
+    let down = bounds.clone();
+    let drag = bounds.clone();
+    let up = bounds.clone();
+    let outside = bounds.clone();
     div()
-      .id("player-scrubber")
+      .id(id)
       .relative()
       .w_full()
-      .h(px(height + 32.))
+      .h(px(height))
       .when(self.snapshot.ready, |track| track.cursor_pointer())
       .child(
         canvas(
@@ -276,14 +303,11 @@ impl Review {
         .absolute()
         .size_full(),
       )
-      .children(ticks)
-      .children(ranges)
-      .children(markers)
       .on_mouse_down(
         MouseButton::Left,
         cx.listener(move |view, event: &gpui::MouseDownEvent, window, cx| {
           if let Some(bounds) = down.get() {
-            view.start_scrub(bounds, event.position.x, window, cx);
+            view.start_scrub(span, bounds, event.position.x, window, cx);
           }
         }),
       )
@@ -321,4 +345,28 @@ fn tick_interval(duration: u64, width: f32) -> u64 {
     .map(|factor| base.saturating_mul(factor))
     .find(|step| *step >= minimum)
     .unwrap_or(minimum)
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+  use gpui::{point, size};
+  #[test]
+  fn scrubbing_uses_the_displayed_source_span_and_clamps_pointer_overrun() {
+    let detail = Span {
+      start: 70_865,
+      end: 73_165,
+    };
+    let full = Span {
+      start: 24,
+      end: 720_024,
+    };
+    let bounds = Bounds::new(point(px(120.), px(20.)), size(px(800.), px(42.)));
+    assert_eq!(detail.scrub_time(bounds, px(50.)), Some(detail.start));
+    assert_eq!(detail.scrub_time(bounds, px(520.)), Some(72_015));
+    assert_eq!(detail.scrub_time(bounds, px(940.)), Some(detail.end));
+    assert_eq!(full.scrub_time(bounds, px(520.)), Some(360_024));
+    assert_eq!(full.scrub_time(Bounds::default(), px(120.)), None);
+    assert_eq!(detail.sample(1, 3), 72_015);
+  }
 }

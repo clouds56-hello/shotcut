@@ -14,8 +14,8 @@ mod placements;
 mod ruler;
 mod transitions;
 pub(super) use placements::Placements;
-mod viewport;
 
+use super::viewport::Viewport;
 use super::*;
 use crate::player::WarmClip;
 pub(super) use comparison::{Comparison, Side, Version as CutVersion};
@@ -23,7 +23,6 @@ pub(super) use cuts::{CutCommand, PairPass};
 pub(super) use map::Cut;
 use map::TapeMap;
 pub(super) use navigation::Zoom;
-use viewport::Viewport;
 pub(super) const MIN_VIEWPORT_SPAN: u64 = Viewport::MIN_SPAN;
 
 #[derive(Default)]

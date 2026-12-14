@@ -1,4 +1,4 @@
-// The viewport is measured in tape milliseconds. Rendering, scrubbing, and
+// The viewport measures milliseconds from a tape or recording start. Rendering, scrubbing, and
 // pointer zoom must all convert through the same two edges.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(super) struct Viewport {

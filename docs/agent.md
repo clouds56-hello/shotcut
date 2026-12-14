@@ -62,6 +62,8 @@ Use the same `marks` operations in Files and Clips. The current range is availab
 
 In Files, `reference` returns just `source_file`, `start_ms` and `end_ms`. Without marks it covers the whole video track. The end is exclusive. `go_out` lands on the last included video sample. To review it repeatedly, send `{"op":"marks","action":"loop"}` and stop with `{"op":"transport","action":"pause"}`. Marker navigation remains specific to Clips.
 
+In Files use `{"op":"view","zoom":"clip"}` to frame the marked range, the clip at the playhead, or one second in that order. The `frames`, `in`, `out`, `fit` and `center` zoom actions also work in Files. A request such as `{"op":"view","viewport_span_ms":5000}` sets a five-second view around the playhead. All zoom requests leave the playhead and marks unchanged. `state.view.viewport` gives the visible filmstrip interval in source milliseconds. The overview still covers the entire recording.
+
 ## Work in one project
 
 In a `.cutproj` workspace the [history API](sequence-files.md#agent-requests) can inspect or switch branches, preview a revision and restore a cut. Use `project.snapshot` to remember all heads together. Read `project.list` for the snapshot map and each sequence's current head, branch and media check.
