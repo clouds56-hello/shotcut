@@ -95,10 +95,8 @@ impl Review {
       self.library.errors.clear();
       self.search_index.clear();
       self.tape.rebuild(&[], &[]);
-      self.usage = Usage::All;
-      self.score = None;
-      self.flag_filter = flags::Filter::Any;
-      self.search.update(cx, |search, cx| search.clear(cx));
+      self.reset_library_filters(cx);
+      self.flag_counts = flags::Counts::default();
       self.scroll = UniformListScrollHandle::new();
     }
     self.reload(cx);
@@ -225,10 +223,17 @@ impl Review {
       .child(self.history_controls(cx))
       .child(div().mx_1().w(px(1.)).h(px(18.)).bg(rgb(BORDER)))
       .child(
-        button("tape", "Source Tape", self.tape.enabled)
-          .flex_none()
-          .tooltip(hint("Play filtered clips in sequence    T"))
-          .on_click(cx.listener(|view, _, window, cx| view.toggle_tape(window, cx))),
+        icon_button(
+          "tape",
+          Icon::SourceTape,
+          self.tape.enabled,
+          if self.tape.enabled {
+            "Disable Source Tape    T · Stop at each clip boundary"
+          } else {
+            "Enable Source Tape    T · Play filtered clips in sequence"
+          },
+        )
+        .on_click(cx.listener(|view, _, window, cx| view.toggle_tape(window, cx))),
       )
       .child(
         icon_button(
@@ -286,12 +291,19 @@ impl Review {
               .pl(px(15.))
               .child(timecode(format_time(range.end - range.start)).text_color(rgb(MUTED)))
               .child(
-                button(("mark-range", index), "Mark range  X", marked).on_click(cx.listener(
-                  move |view, _, window, cx| {
-                    cx.stop_propagation();
-                    view.use_marker_range(index, window, cx);
-                  },
-                )),
+                icon_button(
+                  ("mark-range", index),
+                  Icon::MarkRange,
+                  marked,
+                  format!(
+                    "Mark range for marker {}    X · Set both in and out points",
+                    index + 1
+                  ),
+                )
+                .on_click(cx.listener(move |view, _, window, cx| {
+                  cx.stop_propagation();
+                  view.use_marker_range(index, window, cx);
+                })),
               ),
           )
         })
@@ -544,7 +556,7 @@ impl Render for Review {
                         .id("empty")
                         .flex_1()
                         .overflow_y_scroll()
-                        .child(self.empty_detail(cx)),
+                        .child(self.empty_detail(pool, cx)),
                     ),
                   }),
               )

@@ -131,6 +131,7 @@ pub struct Review {
   drafts: drafts::Drafts,
   versions: Option<drafts::VersionSession>,
   flag_filter: flags::Filter,
+  flag_counts: flags::Counts,
   tape: tape::SourceTape,
   preview: Option<preview::ReturnPoint>,
   comparison: tape::Comparison,
@@ -254,6 +255,7 @@ impl Review {
       drafts: Default::default(),
       versions: None,
       flag_filter: flags::Filter::Any,
+      flag_counts: flags::Counts::default(),
       tape: tape::SourceTape::default(),
       preview: None,
       comparison: tape::Comparison::default(),
@@ -471,6 +473,34 @@ impl Review {
     .detach();
   }
 
+  fn filters_active(&self, cx: &App) -> bool {
+    self.flag_filter != flags::Filter::Any
+      || self.usage != Usage::All
+      || self.score.is_some()
+      || !self.search.read(cx).query().is_empty()
+  }
+
+  fn reset_library_filters(&mut self, cx: &mut Context<Self>) {
+    self.search.update(cx, |search, cx| search.clear(cx));
+    self.usage = Usage::All;
+    self.score = None;
+    self.flag_filter = flags::Filter::Any;
+  }
+
+  fn clear_filters_button(&self, id: &'static str, cx: &Context<Self>) -> Stateful<Div> {
+    icon_button(
+      id,
+      Icon::ClearFilters,
+      true,
+      "Clear search and all clip filters",
+    )
+    .on_click(cx.listener(|v, _, window, cx| {
+      v.focus_player(window, cx);
+      v.reset_library_filters(cx);
+      v.filter(cx, false);
+    }))
+  }
+
   fn filter(&mut self, cx: &mut Context<Self>, reload_media: bool) {
     self.filter_near(cx, reload_media, None);
   }
@@ -482,23 +512,31 @@ impl Review {
     self.clear_skim(cx);
     let query = self.search.read(cx).query().trim().to_lowercase();
     let terms: Vec<_> = query.split_whitespace().collect();
+    let mut counts = flags::Counts::default();
     let visible: Vec<_> = self
       .library
       .clips
       .iter()
       .enumerate()
       .filter_map(|(index, clip)| {
-        (self.usage.matches(self.library_uses.used(clip))
-          && self.flag_filter.matches(&self.flags, index)
-          && self
+        if !self.usage.matches(self.library_uses.used(clip))
+          || self
             .score
-            .is_none_or(|score| clip.image_quality.score == score)
-          && terms
+            .is_some_and(|score| clip.image_quality.score != score)
+          || !terms
             .iter()
-            .all(|term| self.search_index[index].contains(term)))
-        .then_some(index)
+            .all(|term| self.search_index[index].contains(term))
+        {
+          return None;
+        }
+        counts.include(&self.flags, index);
+        self
+          .flag_filter
+          .matches(&self.flags, index)
+          .then_some(index)
       })
       .collect();
+    self.flag_counts = counts;
     let changed = visible != self.visible;
     if near.is_none() || changed {
       self.visible = visible;
@@ -513,7 +551,7 @@ impl Review {
     if self.selected != previous {
       self.restore = None;
     }
-    if self.visible.is_empty() && self.flag_filter != flags::Filter::Any {
+    if self.visible.is_empty() && self.filters_active(cx) {
       self.panels.show_pool();
     }
     if reload_media || self.selected != previous {
@@ -951,7 +989,8 @@ impl Review {
       )
   }
 
-  fn empty_detail(&self, cx: &mut Context<Self>) -> Div {
+  fn empty_detail(&self, pool_visible: bool, cx: &mut Context<Self>) -> Div {
+    let other_matches = self.flag_counts.count(flags::Filter::Any);
     let message = if self.loading {
       "Loading clips…".into()
     } else if let Some(error) = &self.load_error {
@@ -970,17 +1009,41 @@ impl Review {
       .text_color(rgb(MUTED))
       .child(message)
       .when(
-        self.flag_filter != flags::Filter::Any && !self.loading,
+        !self.loading && !self.library.clips.is_empty() && self.filters_active(cx),
         |this| {
-          this.child(
-            button("show-all-flags", "Show all flags", false).on_click(cx.listener(
-              |view, _, window, cx| {
-                view.focus_player(window, cx);
-                view.flag_filter = flags::Filter::Any;
-                view.filter(cx, false);
+          this
+            .when(
+              self.flag_filter != flags::Filter::Any && other_matches > 0,
+              |this| {
+                let flag = self.flag_filter.label();
+                let matches = if other_matches == 1 {
+                  "1 clip matches".into()
+                } else {
+                  format!("{other_matches} clips match")
+                };
+                this.child(
+                  div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(
+                      icon_button(
+                        "show-all-flags",
+                        Icon::Reset,
+                        false,
+                        format!("Clear only the {flag} filter"),
+                      )
+                      .on_click(
+                        cx.listener(|v, _, w, cx| v.set_flag_filter(flags::Filter::Any, w, cx)),
+                      ),
+                    )
+                    .child(format!("{matches} without the {flag} filter.")),
+                )
               },
-            )),
-          )
+            )
+            .when(!pool_visible, |this| {
+              this.child(self.clear_filters_button("reset-empty-filters", cx))
+            })
         },
       )
       .when(!self.loading && self.library.clips.is_empty(), |this| {

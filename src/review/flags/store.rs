@@ -317,6 +317,16 @@ mod tests {
     assert_eq!(store.next(Step::Undo).unwrap().index, 1);
     assert_eq!(store.get(0), None);
     assert_eq!(store.get(1), Some(Maybe));
+    let mut counts = crate::review::flags::Counts::default();
+    for index in 0..clips.len() {
+      counts.include(&store, index);
+    }
+    for filter in crate::review::flags::Filter::ALL {
+      let matched = (0..clips.len())
+        .filter(|&i| filter.matches(&store, i))
+        .count();
+      assert_eq!(counts.count(filter), matched);
+    }
     assert!(!store.saving());
     let saved = Store::load(directory.path(), &clips);
     assert_eq!(saved.values, [Some(Pick), Some(Maybe)]);

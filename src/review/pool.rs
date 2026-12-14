@@ -197,6 +197,8 @@ impl Review {
       .enumerate()
       .map(|(index, (filter, label))| {
         button(("usage", index), label, self.usage == filter)
+          .role(gpui::Role::Button)
+          .aria_label(format!("Filter by usage · {label}"))
           .flex_1()
           .on_click(cx.listener(move |view, _, _, cx| {
             view.usage = filter;
@@ -206,12 +208,20 @@ impl Review {
     let scores = (0..=5u8).map(|score| {
       let value = (score != 0).then_some(score);
       let label = value.map_or("Any".into(), |n| n.to_string());
-      button(("quality", score as usize), label, self.score == value)
-        .h(px(23.))
-        .on_click(cx.listener(move |view, _, _, cx| {
-          view.score = value;
-          view.filter(cx, false);
-        }))
+      button(
+        ("quality", score as usize),
+        label.clone(),
+        self.score == value,
+      )
+      .role(gpui::Role::Button)
+      .aria_label(format!("Filter by image quality · {label}"))
+      .px_0()
+      .w(px(if score == 0 { 37. } else { 33. }))
+      .h(px(23.))
+      .on_click(cx.listener(move |view, _, _, cx| {
+        view.score = value;
+        view.filter(cx, false);
+      }))
     });
     let shown = self.visible.len();
     let total = self.library.clips.len();
@@ -240,6 +250,9 @@ impl Review {
               .text_color(rgb(MUTED))
               .child(count),
           )
+          .when(self.filters_active(cx) && !self.loading, |header| {
+            header.child(self.clear_filters_button("reset-filters", cx))
+          })
           .child(
             icon_button(
               "skim",
@@ -493,15 +506,7 @@ fn clip_row(
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(rgb(if selected { ACCENT } else { TEXT })),
             )
-            .when_some(flag, |row, flag| {
-              row.child(
-                div()
-                  .flex_none()
-                  .text_size(px(11.))
-                  .text_color(rgb(flag.color()))
-                  .child(flag.label()),
-              )
-            })
+            .when_some(flag, |row, flag| row.child(flag.badge()))
             .child(
               div()
                 .text_color(rgb(MUTED))

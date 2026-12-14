@@ -695,14 +695,7 @@ impl Review {
           .when(!preview || width > px(900.), |bar| {
             bar.child(timecode(format!("/ {}", format_time(duration))).text_color(rgb(MUTED)))
           })
-          .when_some(title_flag, |bar, flag| {
-            bar.child(
-              div()
-                .flex_none()
-                .text_color(rgb(flag.color()))
-                .child(flag.label()),
-            )
-          })
+          .when_some(title_flag, |bar, flag| bar.child(flag.badge()))
           .child(
             div()
               .flex_1()

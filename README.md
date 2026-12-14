@@ -200,7 +200,7 @@ Waveforms are read locally on demand, starting with the current clip. A bounded 
 
 Mark a range with the two bracket icons on the filmstrip or press I and O. Press / to audition the selection. Command-C copies the original source timestamps. Manual marks include the entire first and last frames within the clip. A single mark uses the opposite clip boundary. If the marks cross, the newest mark takes precedence. The range is temporary and clears when switching clips or reloading the media.
 
-Markers with an end time have a horizontal line on the ruler. Choose **Mark range** in the inspector to use the marker's exact timestamps, even when they fall between frames. Clicking the marker itself only moves the playhead and preserves any existing marks.
+Markers with an end time have a horizontal line on the ruler. Use the bracketed range icon in the Inspector to use the marker's exact timestamps, even when they fall between frames. Clicking the marker itself only moves the playhead and preserves any existing marks.
 
 Choose **Loop** to repeat the marked action. Space pauses the loop and returns to normal clip playback on the next press. Dragging the playhead, changing the marks, or switching clips also ends the loop.
 
@@ -218,7 +218,9 @@ Notes follow the original source frame through a reorder. The panel shows source
 
 Above the source viewer, use the green check for **Pick**, the amber question mark for **Maybe**, or the red cross for **Reject**. Click the active flag again to clear it. Flags record editorial preferences independently of image quality. Rejecting a clip keeps the media and its original JSON intact. Keyboard shortcuts always apply to the selected clip, even while skimming a different thumbnail.
 
-Choose **New** in the Flags row to review unflagged clips. Assigning a flag moves to the next matching result, or the previous one at the end. Choose **Pick** and turn on **Source Tape** to watch the picks in order. These filters combine with search, usage, and quality. Choose **Any** to see all flag states.
+Use the same symbols in the **Flags** row to filter the Media Pool. The counts reflect search, usage and quality across all flag states. Hover to read an exact count above 999. Choose **New** to review unflagged clips. Assigning a flag moves to the next matching result, or the previous one at the end. Choose the green check and press **T** to watch picks in order.
+
+**Any** clears the flag filter. The crossed funnel in the Media Pool header resets the search and all filters. If a flag filter leaves the pool empty, the curved arrow shows clips matching the other filters.
 
 The Media Pool footer shows the number and combined duration of **all picks in the open folder**, even when filters hide them. **Copy** in this footer puts a JSON list on the clipboard in source order. Each entry contains `segment_id`, `source_file`, `start_ms`, and `end_ms` for the full clip. The list also includes `schema_version` and `total_duration_ms`. Use Command-C for a temporary trim. Copying the list is disabled while saving or if a clip or flag could not be read.
 
@@ -283,7 +285,7 @@ The two rows share one time scale. Each shows the playhead position and total du
 
 ### Review a sequence
 
-Choose **Source Tape** to play the current Media Pool results in order. Search, usage, quality, and flag filters determine which clips are included. The upper strip shows their relative lengths, elapsed time, total duration, and time remaining. Green, amber, and red stripes identify picks, maybes, and rejects. Hover to read the flag and source timestamp or drag to another clip. The lower strip still shows the current clip. The source viewer and copied references always use original file times.
+Click the filmstrip with a play triangle in the top toolbar or press **T** to play the filtered clips in order as a **Source Tape**. Search, usage, quality, and flag filters determine which clips are included. The upper strip shows their relative lengths, elapsed time, total duration, and time remaining. Green, amber, and red stripes identify picks, maybes, and rejects. Hover to read the flag and source timestamp or drag to another clip. The lower strip still shows the current clip. The source viewer and copied references always use original file times.
 
 Pinch or hold Option and scroll over the upper strip to zoom around the pointer. Click the zoom value to frame the current clip. **Fit** shows the entire tape. Changing filters also resets the zoom.
 

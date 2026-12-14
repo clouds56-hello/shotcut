@@ -334,7 +334,7 @@ impl Review {
       "library_mode":self.preview.as_ref().map(|_|self.studio.pool_mode),
       "library_query":self.preview.as_ref().map(|_|self.pool_search.read(cx).query()),
       "query":self.search.read(cx).query(), "usage":self.usage, "score":self.score,
-      "decision":self.flag_filter.label().to_ascii_lowercase(),
+      "decision":self.flag_filter, "flag_counts":self.preview.is_none().then_some(self.flag_counts),
     })
   }
 
@@ -503,6 +503,7 @@ impl Review {
           "marks_actions":["in","out","clear","set","marker","next","previous","play","loop"],
           "transport_actions":playback::TRANSPORT, "cut_actions":playback::CUTS,
         });
+        capabilities["flag_filters"] = json!(flags::Filter::ALL);
         capabilities["viewer_zoom"] = json!([1., viewer::MAX_ZOOM]);
         capabilities["viewer_center"] = json!([0., 1.]);
         capabilities["viewer_tools"] = json!(true);

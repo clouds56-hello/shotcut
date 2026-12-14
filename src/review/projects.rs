@@ -419,10 +419,7 @@ impl Review {
     self.can_navigate_project()?;
     self.show_library(cx);
     if !self.visible.contains(&index) {
-      self.search.update(cx, |search, cx| search.clear(cx));
-      self.usage = Usage::All;
-      self.score = None;
-      self.flag_filter = flags::Filter::Any;
+      self.reset_library_filters(cx);
       self.filter(cx, false);
     }
     let row = self

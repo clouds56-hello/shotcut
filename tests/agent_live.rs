@@ -205,6 +205,11 @@ fn trim_intro() -> Value {
 }
 
 fn filter_and_flag(viewer: &mut Viewer) {
+  let caps = viewer.call(json!({"op":"capabilities"}));
+  assert_eq!(
+    caps["data"]["flag_filters"],
+    json!(["any", "new", "pick", "maybe", "reject"])
+  );
   let clips = viewer.call(json!({"op":"clips"}));
   assert_eq!(clips["data"]["clips"].as_array().unwrap().len(), 3);
   assert_eq!(clips["data"]["clips"][0]["segment_id"], "intro");
@@ -214,11 +219,26 @@ fn filter_and_flag(viewer: &mut Viewer) {
   viewer.change(json!({"op":"filter","usage":"used"}));
   assert_eq!(viewer.state["visible_count"], 1);
   assert_eq!(viewer.state["clip_id"], "intro");
+  assert_eq!(viewer.state["view"]["flag_counts"]["any"], 1);
   viewer.change(json!({"op":"filter","query":"MiDdLe"}));
   assert_eq!(viewer.state["visible_count"], 1);
   assert_eq!(viewer.state["segment_id"], "middle");
+  assert_eq!(viewer.state["view"]["flag_counts"]["new"], 1);
   viewer.change(json!({"op":"flag","segment_id":"middle","decision":"pick"}));
+  assert_eq!(
+    viewer.state["view"]["flag_counts"],
+    json!({"any":1,"new":0,"pick":1,"maybe":0,"reject":0})
+  );
+  for new in ["new", "clear"] {
+    viewer.change(json!({"op":"filter","decision":new}));
+    assert_eq!(viewer.state["view"]["decision"], "new");
+    assert_eq!(viewer.state["visible_count"], 2);
+  }
   viewer.change(json!({"op":"filter","decision":"pick"}));
+  assert_eq!(
+    viewer.state["view"]["flag_counts"],
+    json!({"any":3,"new":2,"pick":1,"maybe":0,"reject":0})
+  );
   let picks = viewer.call(json!({"op":"clips","visible":true}));
   assert_eq!(picks["data"]["total"], 1);
   assert_eq!(picks["data"]["clips"][0]["decision"], "pick");
@@ -228,6 +248,7 @@ fn filter_and_flag(viewer: &mut Viewer) {
   // The picks preview includes clips hidden by the current search.
   viewer.change(json!({"op":"filter","query":"intro"}));
   viewer.change(json!({"op":"edit","action":"picks"}));
+  assert!(viewer.state["view"]["flag_counts"].is_null());
   assert_eq!(viewer.state["segment_id"], "middle");
   viewer.change(json!({"op":"edit","action":"return"}));
   assert_eq!(viewer.state["segment_id"], "intro");
@@ -237,6 +258,9 @@ fn filter_and_flag(viewer: &mut Viewer) {
   viewer.change(json!({"op":"undo"}));
   assert_eq!(viewer.state["segment_id"], "middle");
   assert!(viewer.state["flag"].is_null());
+  assert_eq!(viewer.state["view"]["flag_counts"]["new"], 3);
+  viewer.change(json!({"op":"filter","decision":"any"}));
+  assert_eq!(viewer.state["visible_count"], 3);
 }
 
 fn mark_source_frames(viewer: &mut Viewer) {

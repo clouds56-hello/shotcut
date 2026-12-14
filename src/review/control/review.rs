@@ -25,7 +25,7 @@ impl Flag {
 #[serde(deny_unknown_fields)]
 pub(super) struct Filter {
   query: Option<String>,
-  decision: Option<Flag>,
+  decision: Option<flags::Filter>,
   score: Option<u8>,
   usage: Option<Usage>,
 }
@@ -314,11 +314,7 @@ impl Review {
       .update(cx, |search, cx| search.set_text(query, cx));
     self.usage = filter.usage.unwrap_or(Usage::All);
     self.score = filter.score;
-    self.flag_filter = filter.decision.map_or(flags::Filter::Any, |flag| {
-      flag
-        .decision()
-        .map_or(flags::Filter::New, flags::Filter::Only)
-    });
+    self.flag_filter = filter.decision.unwrap_or_default();
     self.filter(cx, false);
     Ok(())
   }
