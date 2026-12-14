@@ -37,6 +37,10 @@ pub(super) struct View {
   filmstrips: Option<bool>,
   waveforms: Option<bool>,
   curves: Option<bool>,
+  timeline_options: Option<bool>,
+  timeline_thumbnails: Option<crate::session::TimelineThumbnails>,
+  video_height: Option<u8>,
+  audio_height: Option<u8>,
   waveform_scale: Option<WaveformScale>,
   zoom: Option<tape::Zoom>,
   media_pool: Option<bool>,
@@ -154,10 +158,21 @@ impl Review {
         || view.library_mode.is_some()
         || view.library_query.is_some()
         || view.inspector_section.is_some()
-        || view.curves.is_some())
+        || view.curves.is_some()
+        || view.timeline_options.is_some()
+        || view.timeline_thumbnails.is_some()
+        || view.video_height.is_some()
+        || view.audio_height.is_some())
     {
       return Err("Open a sequence to inspect shots.".into());
     }
+    let current = self.studio.tracks;
+    let tracks = crate::session::TrackLayout {
+      thumbnails: view.timeline_thumbnails.unwrap_or(current.thumbnails),
+      video_height: view.video_height.unwrap_or(current.video_height),
+      audio_height: view.audio_height.unwrap_or(current.audio_height),
+    }
+    .validated()?;
     if view
       .library_query
       .as_ref()
@@ -210,6 +225,10 @@ impl Review {
       if let Some(row) = self.current_row() {
         self.scroll.scroll_to_item(row, ScrollStrategy::Nearest);
       }
+    }
+    self.studio.tracks = tracks;
+    if let Some(open) = view.timeline_options {
+      self.set_timeline_options(open);
     }
     if let Some(visible) = view.curves {
       self.studio.hide_curves = !visible;

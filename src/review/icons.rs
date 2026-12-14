@@ -26,6 +26,9 @@ pub(super) enum Icon {
   Compare,
   Sliders,
   Filmstrip,
+  TimelineOptions,
+  HeadTail,
+  ClipLabels,
   Grid,
   List,
   ZoomIn,
@@ -104,6 +107,9 @@ impl Icon {
       Self::Loop => glyph!("M2 9V8q0-3 3-3h12 M14 2l3 3-3 3 M18 11v1q0 3-3 3H3 M6 12l-3 3 3 3"),
       Self::Compare => glyph!("M2 4h16v12H2z M10 2v16 M5 10h2 M13 10h2"),
       Self::Sliders => glyph!("M2 5h3m4 0h9 M5 3h4v4H5z M2 14h9m4 0h3 M11 12h4v4h-4z"),
+      Self::TimelineOptions => glyph!("M2 3h16v6H2z M6 3v6 M2 12h9v5H2z M14 13l2 2 2-2"),
+      Self::HeadTail => glyph!("M2 4h16v12H2z M7 4v12 M13 4v12 M2 12l2-3 3 4 M13 13l2-4 3 4"),
+      Self::ClipLabels => glyph!("M2 4h16v12H2z M5 8h10 M5 12h6"),
       Self::Filmstrip => {
         glyph!("M2 3h16v14H2z M2 6h16 M2 14h16 M6 3v3m4-3v3m4-3v3 M6 14v3m4-3v3m4-3v3")
       }

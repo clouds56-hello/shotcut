@@ -44,7 +44,11 @@ impl Review {
     let key = &event.keystroke;
     let searching = self.search.read(cx).focus_handle(cx).is_focused(window);
     if key.key == "escape" {
-      if self.cancel_version_load(cx) {
+      if self.preview.is_some() && self.studio.timeline_options && !self.active_panels().cinema {
+        self.set_timeline_options(false);
+        cx.notify();
+        cx.stop_propagation();
+      } else if self.cancel_version_load(cx) {
         cx.stop_propagation();
       } else if self.active_panels().cinema {
         self.toggle_cinema(window, cx);

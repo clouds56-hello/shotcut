@@ -304,6 +304,7 @@ impl Review {
       filmstrips: self.panels.filmstrips,
       hide_waveforms: self.waveforms.hidden,
       waveform_scale: self.waveforms.scale,
+      tracks: self.studio.tracks,
     }
   }
 
@@ -311,6 +312,8 @@ impl Review {
     self.tape.enabled = layout.source_tape;
     self.waveforms.hidden = layout.hide_waveforms;
     self.waveforms.scale = layout.waveform_scale;
+    self.studio.tracks = layout.tracks.validated().unwrap_or_default();
+    self.set_timeline_options(false);
     if self.panels.filmstrips != layout.filmstrips {
       self.panels.filmstrips = layout.filmstrips;
       self.scroll = UniformListScrollHandle::new();

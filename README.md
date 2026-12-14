@@ -77,7 +77,7 @@ Both directory flags are optional. The clip directory defaults to `./clips`. Cho
 
 Pass `--music ./music.wav` to open Source Tape with a local reference track. You can also select a track in the app.
 
-Pass `--resume` to remember the last clip, source position, window bounds, and the **Source Tape**, **Filmstrip** and waveform settings between launches. Clip Review saves these in `.clip-review/session.json` in the clip folder specified at launch. Playback always starts paused. Search, filters, temporary marks, and zoom reset on launch.
+Pass `--resume` to remember the last clip, source position, window bounds, and the Source Tape, filmstrip, waveform and sequence track display settings between launches. Clip Review saves these in `.clip-review/session.json` in the clip folder specified at launch. Playback always starts paused. Search, filters, temporary marks, and zoom reset on launch.
 
 Changing clip folders resets the search and filters. The window remembers each folder's layout and playhead until it closes. To save another folder's session across launches, start with that folder as `--clips-dir` and pass `--resume`.
 
@@ -91,6 +91,8 @@ Open a sequence to see the Media Pool, one viewer, the Inspector and the timelin
 - A teal dot means the adjustment is active at this frame. Blue means configured but neutral here. An empty circle means no adjustment. Click an adjustment's dot to bypass it, then click the amber dot to restore it. A transition indicator reports the overlap and has no bypass switch.
 - **Changes** separates this session's undo steps from the sequence's stored revisions. Click a revision to preview it. **Return to head** resumes the working cut at its previous playhead and zoom. Editing an older revision starts a branch. Undo and redo use the same history as the agent. Music has its own undo control.
 - **V1 Video**, linked **A1 Source** audio, **Camera**, **Speed** and **A2 Music** share one output clock. Use **Curves** to fold both motion lanes. Click a track label to inspect the shot, camera or speed, cycle the source waveform height or toggle music hits. Scrub a camera or speed track to inspect it. Zoom in to separate crowded keys. The speed curve shows playback rate with a lower plateau for a freeze. At a transition, tracks switch to the incoming shot at the midpoint.
+- Open **Timeline view options** at the left of the timeline toolbar. Use a continuous filmstrip, show the head and tail at each cut, or hide thumbnails for a compact view. The head and tail are sampled on the output frame grid and mapped back to the original media. Very narrow cells and still images show a single thumbnail.
+- Drag **Video** or **Audio** to size the tracks. Double-click a slider for automatic sizing. Reset restores both automatic heights and the filmstrip. Escape closes the controls. These settings apply across sequence tabs and leave the cut and mix unchanged.
 - **Frame** saves the current view. **Shot** renders the current shot's timeline interval, including overlaps. **Export** renders the full sequence. Both video jobs use Program and the current mix. [Local renders](docs/render-engine.md) have unique filenames. Click the completed filename to reveal it.
 
 Press **F** for a larger picture. Press it again or Escape to restore the panels. Panel preferences for the sequence and library are independent. See [the local interface](docs/agent.md) to control the same view from code.

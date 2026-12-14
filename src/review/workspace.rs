@@ -603,6 +603,7 @@ mod tests {
         filmstrips: true,
         hide_waveforms: true,
         waveform_scale: crate::session::WaveformScale::Quadruple,
+        ..Layout::default()
       },
       position: Some(("same-id".into(), 1234)),
     };

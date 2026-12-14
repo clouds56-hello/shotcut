@@ -31,6 +31,41 @@ impl FrameGrid {
     self.min_width = f64::from(film_height * 2.25);
   }
 
+  // Keep both edit edges in view while panning a long shot. Use the first
+  // and last output frame belonging to this cell, then map to source time.
+  pub(super) fn head_tail(
+    &mut self,
+    span: Range<u64>,
+    source_at: impl Fn(u64) -> u64,
+    cell: f32,
+    height: f32,
+  ) -> Vec<Tile> {
+    use crate::review::playhead::frame_edge;
+    let first = if span.start == 0 {
+      0
+    } else {
+      frame_edge(span.start - 1, false)
+    };
+    let head = source_at(if first < span.end { first } else { span.start });
+    let tail = source_at(frame_edge(span.end, true).max(span.start));
+    let pair = self.remaining > 0 && cell >= 38. && head != tail;
+    let width = (cell / if pair { 2. } else { 1. }).min(height * 16. / 9.);
+    let mut tiles = vec![Tile {
+      source_ms: head,
+      left: 0.,
+      width,
+    }];
+    if pair {
+      tiles.push(Tile {
+        source_ms: tail,
+        left: cell - width,
+        width,
+      });
+      self.remaining -= 1;
+    }
+    tiles
+  }
+
   pub(super) fn tiles(
     &mut self,
     clip: Range<u64>,
@@ -102,6 +137,25 @@ impl FrameGrid {
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  #[test]
+  fn head_and_tail_sample_output_frames_before_source_mapping() {
+    let mut grid = FrameGrid::new(Viewport::fit(3000), 900., 1);
+    let tiles = grid.head_tail(113..200, |t| 500 + t * 2, 300., 45.);
+    assert_eq!(tiles.len(), 2);
+    assert_eq!(tiles[0].source_ms, 500 + 133 * 2);
+    assert_eq!(tiles[1].source_ms, 500 + 166 * 2);
+    assert_eq!(tiles[1].left + tiles[1].width, 300.);
+    assert_eq!(grid.head_tail(0..1000, |t| t, 250., 40.).len(), 1);
+    let mut grid = FrameGrid::new(Viewport::fit(3000), 900., 1);
+    assert_eq!(grid.head_tail(0..1000, |_| 120, 300., 45.).len(), 1);
+    assert_eq!(grid.head_tail(201..202, |t| t, 150., 45.)[0].source_ms, 201);
+    assert_eq!(grid.head_tail(0..1000, |t| t, 35., 40.).len(), 1);
+    let frames = grid.head_tail(0..1000, |t| t, 100., 40.);
+    assert_eq!(frames.len(), 2);
+    assert_eq!(frames[0].source_ms, 0);
+    assert_eq!(frames[1].source_ms, 966);
+  }
 
   #[test]
   fn panning_reuses_clip_samples_and_preserves_partial_tiles() {

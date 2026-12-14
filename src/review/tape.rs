@@ -1,6 +1,8 @@
 mod comparison;
 mod cuts;
+mod display;
 mod frames;
+pub(super) use display::Track;
 mod lanes;
 mod map;
 mod navigation;

@@ -80,8 +80,27 @@ pub(crate) enum WaveformScale {
 }
 
 #[derive(Clone, Copy, Default, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum TimelineThumbnails {
+  #[default]
+  Filmstrip,
+  HeadTail,
+  None,
+}
+
+#[derive(Clone, Copy, Default, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub(crate) struct TrackLayout {
+  pub(crate) thumbnails: TimelineThumbnails,
+  // Zero follows the window's automatic track size.
+  pub(crate) video_height: u8,
+  pub(crate) audio_height: u8,
+}
+
+#[derive(Clone, Copy, Default, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub(crate) struct Layout {
+  pub(crate) tracks: TrackLayout,
   pub(crate) source_tape: bool,
   pub(crate) filmstrips: bool,
   pub(crate) hide_waveforms: bool,
@@ -274,6 +293,11 @@ mod tests {
         filmstrips: false,
         hide_waveforms: true,
         waveform_scale: WaveformScale::Double,
+        tracks: TrackLayout {
+          thumbnails: TimelineThumbnails::HeadTail,
+          video_height: 82,
+          audio_height: 36,
+        },
       },
     };
     let value = serde_json::to_value(&state).unwrap();

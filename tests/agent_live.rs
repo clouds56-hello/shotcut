@@ -731,7 +731,35 @@ fn frame_retime_and_render_an_edit_through_the_live_agent() {
   assert_eq!(viewer.state["view"]["curves"], false);
   assert_eq!(viewer.state["tape_ms"], 300);
   assert_eq!(viewer.timeline(), edited);
-  viewer.change(json!({"op":"view","curves":true}));
+  let cursor = viewer.watch_cursor();
+  viewer.change(json!({
+    "op":"view","curves":true,"timeline_options":true,
+    "timeline_thumbnails":"head_tail","video_height":62,"audio_height":24
+  }));
+  let view = &viewer.state["view"];
+  assert_eq!(view["timeline_options"], true);
+  assert_eq!(view["timeline_thumbnails"], "head_tail");
+  assert_eq!(view["track_heights"]["video"], 62.0);
+  assert_eq!(view["track_heights"]["source_audio"], 24.0);
+  assert_eq!(view["track_heights"]["music"], 24.0);
+  let watch = viewer.call(json!({"op":"watch","since":cursor,"timeout_ms":0}));
+  let changed = watch["data"]["changed"].as_array().unwrap();
+  assert!(changed.contains(&json!("view")));
+  assert!(!changed.contains(&json!("timeline")));
+  for command in [
+    json!({"op":"view","timeline_thumbnails":"invalid"}),
+    json!({"op":"view","video_height":31,"curves":false}),
+    json!({"op":"view","audio_height":73,"timeline_options":false}),
+  ] {
+    viewer.reject(command);
+  }
+  assert_eq!(viewer.call(json!({"op":"state"}))["state"]["view"], *view);
+  viewer
+    .change(json!({"op":"view","timeline_thumbnails":"none","video_height":0,"audio_height":0}));
+  assert_eq!(viewer.state["view"]["track_heights"]["video"], 32.0);
+  assert_eq!(viewer.state["tape_ms"], 300);
+  assert_eq!(viewer.timeline(), edited);
+  viewer.change(json!({"op":"view","timeline_thumbnails":"filmstrip","timeline_options":false}));
   viewer.reject(json!({"op":"view","key_index":2}));
   viewer.change(json!({"op":"view","media_pool":false,"inspector":false}));
   assert_eq!(
@@ -932,6 +960,8 @@ fn project_reuses_clips_across_shots_and_reopens_saved_sequences() {
   assert_eq!(viewer.state["segment_id"], "outro");
   assert_eq!(viewer.state["edit"]["mode"], "review");
   viewer.reject(json!({"op":"view","inspector_section":"camera"}));
+  viewer.reject(json!({"op":"view","timeline_options":true}));
+  viewer.reject(json!({"op":"view","video_height":80}));
   viewer.change(first.clone());
   assert_eq!(viewer.timeline(), original);
   assert_eq!(original["duration_ms"], 1360);

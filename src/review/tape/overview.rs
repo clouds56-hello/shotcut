@@ -1,5 +1,5 @@
 use super::*;
-use crate::thumbnails::TAPE_THUMBNAILS;
+use crate::{session::TimelineThumbnails, thumbnails::TAPE_THUMBNAILS};
 use frames::FrameGrid;
 use gpui::{
   MouseDownEvent, MouseMoveEvent, MouseUpEvent, ObjectFit, PinchEvent, RenderImage, ScrollEvent,
@@ -66,15 +66,21 @@ impl Review {
     let lanes = lanes::Lanes::new(preview, small, !self.studio.hide_curves);
     let gutter = if preview { lanes::GUTTER } else { 0. };
     let track_width = (f32::from(width) - 36. - gutter).max(1.);
-    let film_height = if compact {
+    let handles = preview && self.visible.len() > 1 && !self.comparing_versions();
+    let heights = self.track_heights(window.viewport_size());
+    let thumbnails = if preview {
+      self.studio.tracks.thumbnails
+    } else {
+      TimelineThumbnails::Filmstrip
+    };
+    let track_height = if preview {
+      heights.video
+    } else if compact {
       21.
-    } else if preview && !small {
-      46.
     } else {
       37.
     };
-    let handles = preview && self.visible.len() > 1 && !self.comparing_versions();
-    let track_height = film_height + if handles { order::HANDLE_HEIGHT } else { 0. };
+    let film_height = track_height - if handles { order::HANDLE_HEIGHT } else { 0. };
     let fraction = |time: u64| viewport.fraction(time) as f32;
     let hover_ms = self.tape.hover_ms.filter(|ms| viewport.contains(*ms));
     let hover = hover_ms.and_then(|ms| tape.at(ms));
@@ -84,7 +90,7 @@ impl Review {
     let visible = tape.visible_entries(viewport.start(), viewport.end());
     let count = visible.len();
     let music_height = if preview {
-      if small { 18. } else { 28. }
+      heights.music
     } else if !self.music.attached() || self.waveforms.hidden {
       0.
     } else if compact {
@@ -95,7 +101,7 @@ impl Review {
     let wave_height = if self.waveforms.hidden || self.source_dir.is_none() {
       0.
     } else if preview {
-      if small { 18. } else { 24. }
+      heights.source_audio
     } else if compact {
       12.
     } else {
@@ -189,8 +195,10 @@ impl Review {
           .h(px(3.))
           .bg(rgb(value.color()))
       });
-      let image = (!compact
-        && (include_thumbnail(count, track_width, left, right) || selected && cell_width >= 6.))
+      let show = !compact
+        && thumbnails != TimelineThumbnails::None
+        && (include_thumbnail(count, track_width, left, right) || selected && cell_width >= 6.);
+      let image = (show && thumbnails == TimelineThumbnails::Filmstrip)
         .then(|| {
           let midpoint = entry.source_at(span.start + (span.end - span.start) / 2);
           self.thumbnails.poster(
@@ -229,59 +237,65 @@ impl Review {
         } else {
           0x607b91
         }));
-      if let Some(poster) = &image {
+      let frame_height = film_height - 2.;
+      let tiles = if show && thumbnails == TimelineThumbnails::HeadTail {
+        Some(grid.head_tail(span, |t| entry.source_at(t), cell_width, frame_height))
+      } else if let Some(poster) = &image {
         let size = poster.size(0);
-        let frame_height = film_height - 2.;
         let frame_width = frame_height * size.width.0 as f32 / size.height.0 as f32;
-        if let Some(tiles) = grid.tiles(span, |t| entry.source_at(t), frame_width) {
-          let mut images = self.thumbnails.strip(
-            self.source_dir.as_deref(),
-            source,
-            tiles.len(),
-            |index| tiles[index].source_ms,
-            window,
-            cx,
-          );
-          // Keep one recognizable frame on screen as the strip fills.
-          if images.iter().all(Option::is_none)
-            && let Some(first) = images.first_mut()
-          {
-            *first = Some(poster.clone());
-          }
-          let frames = tiles.into_iter().zip(images).filter_map(|(tile, frame)| {
-            let width = (tile.width - 1.).max(1.);
-            Some(
-              tape_image(frame?, width, frame_height, preview)
-                .absolute()
-                .top_0()
-                .left(px(tile.left)),
-            )
-          });
-          return Some(
-            cell
-              .children(frames)
-              .when(!handles, |cell| {
-                cell.child(
-                  div()
-                    .absolute()
-                    .bottom(px(if flag.is_some() { 3. } else { 0. }))
-                    .left_0()
-                    .max_w(px(cell_width - 4.))
-                    .truncate()
-                    .px_1()
-                    .bg(gpui::rgba(if selected { 0x184642eb } else { 0x10171fde }))
-                    .text_size(px(10.))
-                    .child(if preview && cell_width > 178. {
-                      format!("{:02}   {}", i + 1, source.source_file)
-                    } else {
-                      format!("{:02}", i + 1)
-                    }),
-                )
-              })
-              .children(handle)
-              .children(stripe),
-          );
+        grid.tiles(span, |t| entry.source_at(t), frame_width)
+      } else {
+        None
+      };
+      if let Some(tiles) = tiles {
+        let mut images = self.thumbnails.strip(
+          self.source_dir.as_deref(),
+          source,
+          tiles.len(),
+          |index| tiles[index].source_ms,
+          window,
+          cx,
+        );
+        // Keep one recognizable frame on screen as the strip fills.
+        if images.iter().all(Option::is_none)
+          && let Some(poster) = &image
+          && let Some(first) = images.first_mut()
+        {
+          *first = Some(poster.clone());
         }
+        let frames = tiles.into_iter().zip(images).filter_map(|(tile, frame)| {
+          let width = (tile.width - 1.).max(1.);
+          Some(
+            tape_image(frame?, width, frame_height, preview)
+              .absolute()
+              .top_0()
+              .left(px(tile.left)),
+          )
+        });
+        return Some(
+          cell
+            .children(frames)
+            .when(!handles, |cell| {
+              cell.child(
+                div()
+                  .absolute()
+                  .bottom(px(if flag.is_some() { 3. } else { 0. }))
+                  .left_0()
+                  .max_w(px(cell_width - 4.))
+                  .truncate()
+                  .px_1()
+                  .bg(gpui::rgba(if selected { 0x184642eb } else { 0x10171fde }))
+                  .text_size(px(10.))
+                  .child(if preview && cell_width > 178. {
+                    format!("{:02}   {}", i + 1, source.source_file)
+                  } else {
+                    format!("{:02}", i + 1)
+                  }),
+              )
+            })
+            .children(handle)
+            .children(stripe),
+        );
       }
       let label = if cell_width >= 156. {
         source.source_file.clone()
@@ -303,6 +317,23 @@ impl Review {
                 .when(handles, |frame| frame.absolute().top_0().left_0()),
             )
           })
+          .when(
+            handles && thumbnails == TimelineThumbnails::None && cell_width >= 39.,
+            |cell| {
+              let duration = entry.end_ms - entry.start_ms;
+              cell.child(
+                div()
+                  .absolute()
+                  .top_0()
+                  .left(px(5.))
+                  .max_w(px(cell_width - 7.))
+                  .truncate()
+                  .text_size(px(10.))
+                  .text_color(rgb(0xb3cfe8))
+                  .child(format!("{:.2}s", duration as f64 / 1000.)),
+              )
+            },
+          )
           .when(!handles && cell_width - thumb_width >= 26., |cell| {
             cell.child(div().px_1().truncate().text_size(px(11.)).child(label))
           })
@@ -644,6 +675,7 @@ impl Review {
           .flex()
           .items_center()
           .gap_2()
+          .when(preview, |bar| bar.child(self.timeline_options_button(cx)))
           .child(
             div()
               .flex_none()
@@ -731,6 +763,9 @@ impl Review {
       )
       .when(!self.comparing_versions(), |row| {
         row.children(self.music_controls(width, music_position, cx))
+      })
+      .when(preview && self.studio.timeline_options, |panel| {
+        panel.child(self.timeline_options_bar(heights, cx))
       })
   }
 
