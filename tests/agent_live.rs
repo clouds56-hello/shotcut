@@ -361,6 +361,17 @@ fn revisit_and_resolve_note(viewer: &mut Viewer) {
   assert_eq!(frame["source_ms"], 2400);
   viewer.change(json!({"op":"seek","tape_ms":800}));
   assert_eq!(viewer.state["segment_id"], "intro");
+  let previous = json!({"op":"notes","action":"previous"});
+  let next = json!({"op":"notes","action":"next"});
+  viewer.reject(next.clone());
+  assert_eq!(viewer.change(previous.clone())["id"], note["id"]);
+  assert_eq!(viewer.state["notes"]["selected_id"], note["id"]);
+  assert_eq!(viewer.state["tape_ms"], 200);
+  viewer.reject(previous.clone());
+  viewer.reject(next.clone());
+  viewer.change(json!({"op":"seek","tape_ms":100}));
+  assert_eq!(viewer.change(next.clone())["id"], note["id"]);
+  viewer.change(json!({"op":"seek","tape_ms":800}));
   viewer.change(json!({"op":"notes","action":"jump","id":note["id"]}));
   assert_eq!(viewer.state["segment_id"], "outro");
   assert_eq!(viewer.state["source_ms"], frame["source_ms"]);
@@ -384,6 +395,11 @@ fn revisit_and_resolve_note(viewer: &mut Viewer) {
   assert_eq!(viewer.state["notes"]["done_count"], 1);
   assert_eq!(viewer.state["notes"]["open_count"], 0);
   viewer.reject(json!({"op":"notes","action":"export"}));
+  viewer.change(json!({"op":"seek","tape_ms":100}));
+  viewer.reject(next.clone());
+  viewer.change(json!({"op":"notes","action":"panel","open":true,"resolved":true}));
+  assert_eq!(viewer.change(next)["id"], note["id"]);
+  viewer.change(json!({"op":"notes","action":"panel","open":true,"resolved":false}));
   viewer.change(json!({"op":"notes","action":"resolve","id":id,"resolved":false}));
   assert_eq!(viewer.state["notes"]["open_count"], 1);
   let shared = viewer.call(json!({"op":"notes","action":"export"}));
@@ -709,6 +725,12 @@ fn frame_retime_and_render_an_edit_through_the_live_agent() {
   let held = viewer.call(json!({"op":"effects","action":"sample"}));
   assert_eq!(held["data"]["first"]["frozen"], true);
   assert!(held["data"]["second"].is_null());
+  let hold_note = viewer.change(json!({"op":"notes","action":"add","text":"Check the held frame"}));
+  viewer.change(json!({"op":"seek","tape_ms":50}));
+  viewer.change(json!({"op":"notes","action":"jump","id":hold_note["id"]}));
+  assert_eq!(viewer.state["source_ms"], 400);
+  assert_eq!(viewer.state["tape_ms"], 300);
+  viewer.change(json!({"op":"notes","action":"panel","open":false}));
   let inspect = json!({"op":"effects","action":"inspect"});
   let readout = viewer.call(inspect.clone());
   assert_eq!(readout["state"]["revision"], viewer.state["revision"]);
@@ -800,6 +822,7 @@ fn frame_retime_and_render_an_edit_through_the_live_agent() {
   assert_eq!(midpoint["second"]["shot_id"], "middle");
   assert_eq!(midpoint["second"]["source_ms"], 1100.);
   viewer.change(json!({"op":"seek","tape_ms":700}));
+  let mut sides = Vec::new();
   for (view, id, source) in [
     ("framing", "intro", 800),
     ("framing_incoming", "middle", 1100),
@@ -822,7 +845,24 @@ fn frame_retime_and_render_an_edit_through_the_live_agent() {
       readout["data"]["inspector"]["modules"][5]["status"],
       "active"
     );
+    let note = viewer.change(json!({"op":"notes","action":"add","text":view}));
+    sides.push(note["id"].clone());
   }
+  let list = viewer.call(json!({"op":"notes","action":"list"}));
+  let entries = list["data"].as_array().unwrap();
+  for (index, source) in [800, 1100].into_iter().enumerate() {
+    let note = entries.iter().find(|n| n["id"] == sides[index]).unwrap();
+    assert_eq!(note["source_ms"], source);
+    assert_eq!(note["current_tape_ms"], 700);
+  }
+  // Both notes share a timeline time, but belong to opposite source pictures.
+  for (action, view, index) in [("previous", "framing", 0), ("next", "framing_incoming", 1)] {
+    let note = viewer.change(json!({"op":"notes","action":action}));
+    assert_eq!(note["id"], sides[index]);
+    assert_eq!(viewer.state["tape_ms"], 700);
+    assert_eq!(viewer.state["effects"]["view"], view);
+  }
+  viewer.change(json!({"op":"notes","action":"panel","open":false}));
   assert_eq!(viewer.timeline(), edited);
   render_transition_frame(&mut viewer, &root);
   viewer.change(json!({"op":"effects","action":"view","view":"program"}));

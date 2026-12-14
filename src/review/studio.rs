@@ -189,6 +189,23 @@ impl Review {
     self.studio.view = view;
   }
 
+  // Program keeps the blended output. When reviewing a single source at a
+  // dissolve, show the side that owns the note, even after a reorder.
+  pub(super) fn follow_note_side(&mut self, row: usize, at: u64) {
+    if self.studio.previous.is_some() || self.studio.view == View::Program {
+      return;
+    }
+    let Some(second) = self.tape.timing().sample(at as f64).second else {
+      return;
+    };
+    self.studio.view = match (self.studio.view, second.row == row) {
+      (View::Framing | View::FramingIncoming, true) => View::FramingIncoming,
+      (View::Framing | View::FramingIncoming, false) => View::Framing,
+      (_, true) => View::SourceIncoming,
+      (_, false) => View::Source,
+    };
+  }
+
   pub(super) fn set_monitor_view(&mut self, view: View, cx: &mut Context<Self>) {
     if self.comparison.active() {
       return;

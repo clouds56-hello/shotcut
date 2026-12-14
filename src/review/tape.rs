@@ -139,11 +139,26 @@ impl SourceTape {
   pub(super) fn timing(&self) -> &crate::timing::Timeline {
     self.map.timing()
   }
-  pub(super) fn note_position(&self, index: usize, source_ms: u64) -> Option<(usize, u64)> {
+  pub(super) fn note_position(
+    &self,
+    index: usize,
+    source_ms: u64,
+    preferred_ms: Option<u64>,
+  ) -> Option<(usize, u64)> {
     let row = self.map.row(index)?;
     let entry = self.map.entry(row)?;
     if !entry.source.contains(&source_ms) {
       return None;
+    }
+    // A freeze can show a single source frame for many output frames.
+    // Retain its reviewed instant only while the same shot still maps to it.
+    let timing = self.timing();
+    if let Some(time) = preferred_ms
+      && (timing.start_ms(row)..timing.end_ms(row)).contains(&time)
+      && let Some(at) = timing.source_at(row, time as f64)
+      && (at.round() as u64).min(entry.source.end - 1) == source_ms
+    {
+      return Some((row, time));
     }
     Some((row, self.map.position(row, source_ms)?))
   }

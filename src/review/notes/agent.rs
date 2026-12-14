@@ -31,6 +31,8 @@ enum Action {
   Jump {
     id: String,
   },
+  Previous {},
+  Next {},
   Panel {
     open: bool,
     all_versions: Option<bool>,
@@ -87,6 +89,7 @@ impl Review {
   pub(in crate::review) fn agent_notes_state(&self) -> Value {
     json!({
       "panel": self.notes.open,
+      "selected_id": self.notes.selected.and_then(|i| self.notes.records.get(i)).map(|r| &r.note.id),
       "all_versions": self.notes.all,
       "resolved": self.notes.resolved,
       "open_count": self.note_positions(false).len(),
@@ -155,6 +158,15 @@ impl Review {
       }
       _ if !self.note_available() => {
         return Err("Cannot change notes during another operation.".into());
+      }
+      Action::Previous {} | Action::Next {} => {
+        if self.comparison.adjusted() {
+          return Err("Apply or reset the cut first.".into());
+        }
+        let record = self
+          .step_note(matches!(action, Action::Next {}), window, cx)
+          .ok_or("No note in that direction in the current filter.")?;
+        return Ok(json!({"id":self.notes.records[record].note.id}));
       }
       Action::Jump { id } => {
         if self.comparison.adjusted() {

@@ -151,16 +151,33 @@ impl Review {
       if !self.snapshot.ready || self.snapshot.seeking || self.snapshot.error.is_some() {
         return Err(unavailable);
       }
-      let frame = self
-        .player
-        .as_ref()
-        .ok()
-        .and_then(Player::frame_bounds)
-        .ok_or(unavailable)?;
-      (self.current_row().ok_or(unavailable)?, frame.start, None)
+      let time = if self.monitor_position().is_some() {
+        // The effects monitor unloads the native player. Its snapshot already
+        // follows the selected side of a transition and the speed curve.
+        self
+          .snapshot
+          .source_ms
+          .min(self.snapshot.end_ms.saturating_sub(1))
+      } else {
+        self
+          .player
+          .as_ref()
+          .ok()
+          .and_then(Player::frame_bounds)
+          .ok_or(unavailable)?
+          .start
+      };
+      (self.current_row().ok_or(unavailable)?, time, None)
     };
     let index = *self.visible.get(row).ok_or(unavailable)?;
     Ok((index, time, edge))
+  }
+
+  fn note_playhead(&self, edge: Option<Edge>) -> Option<u64> {
+    self
+      .monitor_position()
+      .filter(|_| edge.is_none())
+      .map(|t| t.min(self.tape_duration().saturating_sub(1)))
   }
 
   fn capture_note(&self) -> Result<Record, &'static str> {
@@ -169,7 +186,7 @@ impl Review {
     let clip = &self.library.clips[index];
     let (row, timeline_ms) = self
       .tape
-      .note_position(key, time)
+      .note_position(key, time, self.note_playhead(edge))
       .ok_or("Save the extended cut before annotating this frame.")?;
     let mut anchor = Anchor::new(clip, time, self.note_scope());
     if self.preview.is_some() {
@@ -339,34 +356,53 @@ impl Review {
     self.notes.open = true;
     self.notes.resolved = self.notes.records[at.record].note.resolved;
     self.focus_player(window, cx);
-    self.seek_row(at.row, at.source_ms, 0., cx);
+    if self.use_monitor() {
+      self.follow_note_side(at.row, at.tape_ms);
+      self.seek_tape(at.tape_ms, 0., cx);
+    } else {
+      self.seek_row(at.row, at.source_ms, 0., cx);
+    }
     self.reveal_note(at.record);
   }
 
-  fn step_note(&mut self, forward: bool, window: &mut Window, cx: &mut Context<Self>) {
-    let entries = self.note_positions(self.notes.open && self.notes.resolved);
-    let position = self
-      .note_frame()
-      .ok()
-      .and_then(|(index, ms, _)| self.tape.note_position(index, ms))
-      .map_or_else(|| self.tape_position(), |(_, time)| time);
+  fn note_neighbors(&self, entries: &[Position]) -> (Option<Position>, Option<Position>) {
+    if entries.is_empty() {
+      return (None, None);
+    }
+    // Avoid opening a sample cursor on every native playback frame just
+    // to update the two arrow buttons. A paused comparison uses its pane.
+    let position = if self.snapshot.playing && !self.comparison.active() {
+      self.tape_position()
+    } else {
+      self
+        .note_frame()
+        .ok()
+        .and_then(|(index, ms, edge)| self.tape.note_position(index, ms, self.note_playhead(edge)))
+        .map_or_else(|| self.tape_position(), |(_, time)| time)
+    };
     let current = entries
       .iter()
       .position(|at| Some(at.record) == self.notes.selected && at.tape_ms == position);
-    let next = if forward {
-      current.map_or_else(
-        || entries.partition_point(|at| at.tape_ms <= position),
-        |i| i + 1,
-      )
-    } else {
-      current
-        .unwrap_or_else(|| entries.partition_point(|at| at.tape_ms < position))
-        .checked_sub(1)
-        .unwrap_or(entries.len())
-    };
-    if let Some(&at) = entries.get(next) {
-      self.jump_note(at, window, cx);
-    }
+    let start = current.unwrap_or_else(|| entries.partition_point(|at| at.tape_ms < position));
+    let end = current.map_or_else(
+      || entries.partition_point(|at| at.tape_ms <= position),
+      |i| i + 1,
+    );
+    let previous = start.checked_sub(1).and_then(|i| entries.get(i));
+    (previous.copied(), entries.get(end).copied())
+  }
+
+  fn step_note(
+    &mut self,
+    forward: bool,
+    window: &mut Window,
+    cx: &mut Context<Self>,
+  ) -> Option<usize> {
+    let entries = self.note_positions(self.notes.open && self.notes.resolved);
+    let (back, next) = self.note_neighbors(&entries);
+    let at = if forward { next } else { back }?;
+    self.jump_note(at, window, cx);
+    Some(at.record)
   }
 
   fn copy_notes(&mut self, cx: &mut Context<Self>) {

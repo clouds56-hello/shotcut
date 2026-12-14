@@ -494,7 +494,7 @@ impl Review {
           "history_actions":["list","get","verify","preview","resume","branch","checkout","restore","discard","panel"],"if_revision":true,
           "project_actions":["list","library","open","source","match_frame","replace","focus","reload","snapshot","preview_snapshot"],
           "edit_actions":["list","picks","select","open","compare","cancel_compare","switch","edit_active","save","export","keep_editing","return","discard"],
-          "notes_actions":["list","add","update","resolve","jump","panel","export"],
+          "notes_actions":["list","add","update","resolve","jump","previous","next","panel","export"],
           "music_actions":["state","tracks","load","set","hits","align","undo","remove"],
           "marks_actions":["in","out","clear","set","marker","next","previous","play","loop"],
           "transport_actions":playback::TRANSPORT, "cut_actions":playback::CUTS,

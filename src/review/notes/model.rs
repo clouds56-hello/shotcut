@@ -191,7 +191,7 @@ impl Record {
       {
         return None;
       }
-      let (row, tape_ms) = tape.note_position(key, source_ms)?;
+      let (row, tape_ms) = tape.note_position(key, source_ms, anchor.timeline_ms)?;
       Some(Position {
         record,
         key,

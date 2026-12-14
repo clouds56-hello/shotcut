@@ -259,6 +259,8 @@ Each line is one command. The viewer accepts the same operations from the CLI an
 {"op":"wait"}
 {"op":"notes","action":"list"}
 {"op":"notes","action":"jump","id":"NOTE_ID"}
+{"op":"notes","action":"previous"}
+{"op":"notes","action":"next"}
 {"op":"notes","action":"update","id":"NOTE_ID","if_note":"REVISION_FROM_LIST","text":"Keep the last two frames."}
 {"op":"wait"}
 {"op":"notes","action":"resolve","id":"NOTE_ID","if_note":"REVISION_FROM_UPDATE","resolved":true}
@@ -267,9 +269,11 @@ Each line is one command. The viewer accepts the same operations from the CLI an
 {"op":"notes","action":"export"}
 ```
 
-Add pauses on the current frame. In cut comparison it captures the selected side. Use the ID from the add response or list. Resolve with `false` to reopen. List includes all local notes, `on_tape`, and the original and current sequence and shot IDs. Export shares open notes in the current filter with both placements. The clipboard is untouched.
+Add pauses on the current frame. In cut comparison it captures the selected side. On the effects monitor it uses the displayed shot and its mapped source time. A note inside a freeze keeps its exact timeline position while that position still shows the same source frame. Jumping between notes on either side of a dissolve selects the corresponding picture in Source and Framing. Program keeps the blended picture. Use the ID from the add response or list. Resolve with `false` to reopen. List includes all local notes, `on_tape`, and the original and current sequence and shot IDs. Export shares open notes in the current filter with both placements. The clipboard is untouched.
 
 Notes on a named sequence follow the same shot through reorders and trims. Removing that shot or trimming away the frame keeps the note off the timeline even if another shot contains the frame. Named sequences have separate notes. With `all_versions` enabled, source and legacy notes appear only when a single placement contains the frame. Jump rejects missing or ambiguous frames.
+
+`previous` and `next` follow the panel's filter, using open notes when the panel is closed. They visit notes at the same frame in list order once one is selected. They return the selected ID and reject a missing neighbor without wrapping. Read `state.notes.selected_id` to follow the highlighted note.
 
 When collaborating, pass the note's `note_revision` as `if_note` on update or resolve. The guard is optional for backward compatibility. It checks the saved text, resolution status, ID and original frame, independently of timeline placement. A mismatch rejects the request. Re-read the note and decide whether the change still makes sense.
 

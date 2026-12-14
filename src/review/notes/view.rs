@@ -93,6 +93,8 @@ impl Review {
     );
     let jump = div()
       .id(("jump-note", index))
+      .role(gpui::Role::Button)
+      .aria_label(format!("Go to note at {stamp}, {}", note.text))
       .flex()
       .flex_1()
       .min_w(px(0.))
@@ -126,6 +128,7 @@ impl Review {
           div()
             .flex_1()
             .truncate()
+            .text_ellipsis_start()
             .text_size(px(11.))
             .text_color(rgb(MUTED))
             .child(note.anchor.source_file.clone()),
@@ -137,10 +140,19 @@ impl Review {
         ),
       )
       .child(
-        control(
+        icon_button(
           ("resolve-note", index),
-          if note.resolved { "Reopen" } else { "Resolve" },
+          if note.resolved {
+            Icon::Reset
+          } else {
+            Icon::Check
+          },
           false,
+          if note.resolved {
+            "Reopen note"
+          } else {
+            "Resolve note"
+          },
         )
         .on_click(cx.listener(move |view, _, window, cx| view.resolve_note(index, window, cx))),
       );
@@ -167,6 +179,25 @@ impl Review {
     let done = self.note_positions(true);
     let entries = if self.notes.resolved { &done } else { &open };
     let copied = self.notes.feedback.visible();
+    let (back, next) = self.note_neighbors(entries);
+    let step = |forward: bool| {
+      let (id, icon, label) = if forward {
+        ("next-note", Icon::Next, "Next note    ]")
+      } else {
+        ("previous-note", Icon::Previous, "Previous note    [")
+      };
+      let target = if forward { next } else { back };
+      let enabled = target.is_some() && self.note_available() && !self.comparison.adjusted();
+      icon_button(id, icon, false, label).w(px(25.)).when_else(
+        enabled,
+        |b| {
+          b.on_click(cx.listener(move |view, _, window, cx| {
+            view.step_note(forward, window, cx);
+          }))
+        },
+        |b| b.opacity(0.36).cursor_default(),
+      )
+    };
     let header = div()
       .flex()
       .items_center()
@@ -174,6 +205,8 @@ impl Review {
       .flex_none()
       .when(!compact, |row| row.w_full())
       .child(div().px_1().child("Notes"))
+      .child(step(false))
+      .child(step(true))
       .child(div().flex_1())
       .child(
         icon_button("add-note", Icon::Add, false, "Pause and add a note    N")
@@ -276,18 +309,6 @@ impl Review {
           })
           .children(entries.iter().map(|&at| self.note_row(at, compact, cx))),
       )
-      .when(!compact, |panel| {
-        panel.child(
-          div()
-            .flex_none()
-            .px_3()
-            .py_2()
-            .border_t_1()
-            .border_color(rgb(BORDER))
-            .text_color(rgb(MUTED))
-            .child("[   Previous note      ]   Next note"),
-        )
-      })
   }
 
   pub(in crate::review) fn note_shield(&self, cx: &Context<Self>) -> Stateful<Div> {

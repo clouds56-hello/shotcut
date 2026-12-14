@@ -197,6 +197,8 @@ Choose **Loop** to repeat the marked action. Space pauses the loop and returns t
 
 Press N while reviewing a source, picks or a saved edit. In Compare, Tab selects the outgoing or incoming frame. In A/B, the note belongs to the active version. Enter saves the single line after text composition finishes. Click a gold dot, a timecode or a note to return to its frame. Resolve moves the note to **Done**. Reopen brings it back.
 
+Use the arrows in the Notes header or the bracket keys to move between matching notes. The checkmark resolves a note. In **Done**, the curved arrow reopens it.
+
 Notes follow the original source frame through a reorder. The panel shows source time during review and current timeline time in previews. **All versions** includes notes from other versions, picks and source review for frames still visible. Removing or trimming away a frame hides its notes and keeps their files. An asterisk marks a note made on a draft. Apply or save an extended cut before annotating a newly included frame. Apply, save or reset a proposed cut before jumping or copying.
 
 **Copy** in Notes shares the open notes in the current filter as JSON. Each entry includes the text, source frame, current placement and original context. Check the text and file names before sharing. Sequence documents store their own note history. Library and legacy notes use individual files under `.clip-review/notes/`. A conflicting edit from another window requires a refresh. Saving a note leaves clip files, review flags and saved versions unchanged.

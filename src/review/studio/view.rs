@@ -357,7 +357,7 @@ impl Review {
               let row = row.child(div().flex_none().child(source));
               if let Some(join) = overlap {
                 row.child(div().truncate().child(join.to_owned()))
-              } else if details || inspector {
+              } else if details || inspector || compact {
                 row.child(name(&i.source_file))
               } else {
                 row.child(div().truncate().child(summary.clone()))
