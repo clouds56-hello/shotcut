@@ -18,7 +18,94 @@ pub(in crate::review) struct FileShot {
   pub placement: projects::Placement,
 }
 
+impl FileShot {
+  fn locate_button(
+    &self,
+    index: usize,
+    matched: bool,
+    view: &Review,
+    entity: &Entity<Review>,
+  ) -> Stateful<Div> {
+    let link = entity.downgrade();
+    let generation = view.media_generation;
+    let clip = self.clip_id.clone();
+    let sequence = self.placement.sequence_id.clone();
+    let name = self.placement.shot_id.clone();
+    let button = icon_button(
+      ("locate-source-shot", index),
+      Icon::MatchFile,
+      matched,
+      format!("Show {sequence} · {name} in this recording and seek to its start"),
+    )
+    .w(px(26.));
+    if !view.snapshot.ready {
+      return button.cursor_default().opacity(0.35);
+    }
+    #[cfg(feature = "visual-tests")]
+    let button = button.when(view.offscreen, |button| {
+      button.child(view.measure_file_button(control::FileButton::LocateShot, index))
+    });
+    button.on_click(move |_, w, cx| {
+      let _ = link.update(cx, |v, cx| {
+        if v.media_generation == generation {
+          let result = v.locate_file_shot(&sequence, &name, &clip, cx);
+          v.finish_navigation(result, w, cx);
+        }
+      });
+    })
+  }
+
+  pub(in crate::review) fn matches(&self, sequence: &str, shot: &str, clip: &str) -> bool {
+    self.placement.sequence_id == sequence && self.placement.shot_id == shot && self.clip_id == clip
+  }
+}
+
 impl Review {
+  // Opening the list on the loaded file is a panel change. On another
+  // recording start at its earliest use rather than an unrelated first frame.
+  pub(super) fn show_file_shots(
+    &mut self,
+    index: usize,
+    cx: &mut Context<Self>,
+  ) -> Result<(), String> {
+    let name = &self.files.sources.items[index].name;
+    let first = self
+      .files
+      .uses
+      .get(name)
+      .and_then(|shots| shots.first())
+      .ok_or("No working timeline shots in this recording.")?;
+    if self.files.forms.contains_key(name) {
+      return Err("Finish the clip form for this recording first.".into());
+    }
+    if self.files.selected_index() == Some(index) {
+      self.clear_skim(cx);
+    } else {
+      self.open_file_match(index, Origin::shot(first), cx)?;
+    }
+    self.set_panels(None, Some(true));
+    self.select_file_inspector(Inspector::Shots, cx);
+    Ok(())
+  }
+
+  pub(super) fn locate_file_shot(
+    &mut self,
+    sequence: &str,
+    shot: &str,
+    clip: &str,
+    cx: &mut Context<Self>,
+  ) -> Result<(), String> {
+    // The list can be reordered or trimmed between paint and click.
+    let origin = self
+      .files
+      .shots()
+      .iter()
+      .find(|s| s.matches(sequence, shot, clip))
+      .map(Origin::shot)
+      .ok_or("This shot is no longer linked to the open recording.")?;
+    self.locate_origin(origin, cx)
+  }
+
   pub(in crate::review) fn file_matches(&self) -> impl Iterator<Item = &FileShot> {
     let t = self.file_time();
     self
@@ -186,9 +273,19 @@ impl Review {
       );
     }
     let at = self.file_time();
-    let row = shots
-      .iter()
-      .position(|s| s.placement.retained.contains(&at))
+    let matched = self
+      .files
+      .view
+      .origin
+      .as_ref()
+      .and_then(|o| shots.iter().position(|s| o.identifies(s)));
+    let row = matched
+      .filter(|&i| shots[i].placement.retained.contains(&at))
+      .or_else(|| {
+        shots
+          .iter()
+          .position(|s| s.placement.retained.contains(&at))
+      })
       .unwrap_or_else(|| {
         shots
           .partition_point(|s| s.placement.retained.start <= at)
@@ -207,13 +304,23 @@ impl Review {
         .filter_map(|i| {
           let shot = view.files.shots().get(i)?;
           let placement = &shot.placement;
+          let locate = shot.locate_button(i, matched == Some(i), view, &entity);
           Some(
-            div().px_2().py(px(2.)).child(
-              placement
-                .match_row(i, &shot.clip_id, at, &entity)
-                .w_full()
-                .h(px(48.)),
-            ),
+            div()
+              .w_full()
+              .px_2()
+              .py(px(2.))
+              .flex()
+              .items_center()
+              .gap(px(3.))
+              .child(locate)
+              .child(
+                placement
+                  .match_row(i, &shot.clip_id, at, &entity)
+                  .flex_1()
+                  .min_w(px(0.))
+                  .h(px(48.)),
+              ),
           )
         })
         .collect()

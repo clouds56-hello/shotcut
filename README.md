@@ -52,6 +52,8 @@ The [files API](docs/agent.md#browse-source-files) can [save a clip in the backg
 
 In **Files**, open the **Shots** tab in the File Inspector to see every use of the recording across the working timelines. Teal bars below the filmstrip show the saved ranges. Blue lines on the filmstrip show what survived the trims. Click either colored count to open its list.
 
+- Click a blue shot count on a recording thumbnail to open **Shots**. On the loaded recording this keeps the playhead and zoom. A different recording opens on its earliest used source frame.
+- In **Shots**, click the page with a play symbol on the left of a row to inspect the retained section in the original recording. This seeks to the start of the shot and frames it with room on both sides. Your manual In and Out points stay in place. Click the shot name to go to the timeline.
 - Press **Shift-F** in Files to open the one shot that uses the current frame. If several shots use it, the Inspector highlights them all. If the recording has shots elsewhere, the list lets you choose one.
 - Click a shot to return to the same frame in the working cut. If the frame falls outside that shot, the viewer goes to its first frame. The list follows background edits while you stay in Files.
 

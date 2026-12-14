@@ -4,9 +4,42 @@ use super::*;
 use gpui::{
   KeyDownEvent, Keystroke, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PlatformInput, Point,
 };
-use std::{cell::Cell, rc::Rc};
+use std::{
+  cell::{Cell, RefCell},
+  collections::HashMap,
+  rc::Rc,
+};
 
 pub(super) type Center = Rc<Cell<Option<Point<Pixels>>>>;
+pub(super) type ButtonCenters = Rc<RefCell<HashMap<(FileButton, usize), Point<Pixels>>>>;
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(in crate::review) enum FileButton {
+  Usage,
+  LocateShot,
+}
+
+fn mouse_button(window: &mut Window, cx: &mut App, position: Point<Pixels>, down: bool) {
+  let button = MouseButton::Left;
+  let click_count = 1;
+  let event = if down {
+    PlatformInput::MouseDown(MouseDownEvent {
+      position,
+      button,
+      click_count,
+      ..Default::default()
+    })
+  } else {
+    PlatformInput::MouseUp(MouseUpEvent {
+      position,
+      button,
+      click_count,
+      ..Default::default()
+    })
+  };
+  window.dispatch_event(event, cx);
+}
 
 impl Review {
   pub(in crate::review) fn measure_mark(&self, edge: marks::Mark) -> impl IntoElement + use<> {
@@ -28,6 +61,51 @@ impl Review {
     {
       return Err("Wait for a settled offscreen viewer.".into());
     }
+    Ok(())
+  }
+
+  pub(in crate::review) fn measure_file_button(
+    &self,
+    button: FileButton,
+    index: usize,
+  ) -> impl IntoElement + use<> {
+    let centers = self.control.file_buttons.clone();
+    canvas(
+      |_, _, _| (),
+      move |bounds, _, window, _| {
+        // Virtual lists also lay out neighboring items behind the clip mask.
+        let point = bounds.center();
+        if window.content_mask().bounds.contains(&point) {
+          centers.borrow_mut().insert((button, index), point);
+        }
+      },
+    )
+    .absolute()
+    .inset_0()
+    .size_full()
+  }
+
+  pub(in crate::review) fn test_file_click(
+    &self,
+    button: FileButton,
+    index: usize,
+    window: &mut Window,
+    cx: &mut Context<Self>,
+  ) -> Result<(), String> {
+    self.require_test_scene(window)?;
+    let position = *self
+      .control
+      .file_buttons
+      .borrow()
+      .get(&(button, index))
+      .ok_or("This source button is outside the view.")?;
+    window.defer(cx, move |window, cx| {
+      if !window.is_visible() && !window.is_window_active() {
+        mouse_button(window, cx, position, true);
+        draw_offscreen(window, cx);
+        mouse_button(window, cx, position, false);
+      }
+    });
     Ok(())
   }
 
@@ -95,22 +173,13 @@ impl Review {
       if window.is_visible() || window.is_window_active() {
         return;
       }
-      let button = MouseButton::Left;
-      window.dispatch_event(
-        PlatformInput::MouseDown(MouseDownEvent {
-          position,
-          button,
-          click_count: 1,
-          ..Default::default()
-        }),
-        cx,
-      );
+      mouse_button(window, cx, position, true);
       draw_offscreen(window, cx);
       position.x += px(f32::from(delta_px));
       window.dispatch_event(
         PlatformInput::MouseMove(MouseMoveEvent {
           position,
-          pressed_button: Some(button),
+          pressed_button: Some(MouseButton::Left),
           ..Default::default()
         }),
         cx,
@@ -127,15 +196,7 @@ impl Review {
         );
         draw_offscreen(window, cx);
       }
-      window.dispatch_event(
-        PlatformInput::MouseUp(MouseUpEvent {
-          position,
-          button,
-          click_count: 1,
-          ..Default::default()
-        }),
-        cx,
-      );
+      mouse_button(window, cx, position, false);
     });
     Ok(())
   }

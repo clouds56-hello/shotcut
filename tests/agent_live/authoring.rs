@@ -574,3 +574,102 @@ fn recording_filters_track_all_working_cuts_without_moving_the_viewer() {
     assert_eq!(fs::read(path).unwrap(), bytes);
   }
 }
+
+#[test]
+#[ignore = "runs an offscreen native viewer with local media"]
+fn locate_a_working_shot_inside_the_recording_without_leaving_files() {
+  let (_dir, root) = folder();
+  let originals = project_fixtures(&root);
+  let mut v = Viewer::launch_with(&root, &["--project", "project.json"]);
+  let show = json!({"op":"files","action":"show_shots","source_file":"sample.mp4"});
+  let locate = |sequence: &str, shot: &str, clip: &str| {
+    json!({
+      "op":"files","action":"locate_shot","sequence_id":sequence,"shot_id":shot,"clip_id":clip
+    })
+  };
+  let second = locate("first", "second-shot-id", "middle");
+  v.reject(second.clone());
+  v.change(json!({"op":"project","action":"open","sequence_id":"first","background":true}));
+  v.reject(json!({"op":"files","action":"show_shots","source_file":"unknown.mp4"}));
+  v.change(show.clone());
+  assert_eq!(v.state["files"]["origin"]["shot_id"], "cutaway");
+  assert_eq!(v.state["source_ms"], 200);
+  assert_eq!(v.state["view"]["file_inspector"], "shots");
+  v.change(json!({"op":"view","file_inspector":"clips","inspector":false,"zoom":"fit"}));
+  v.change(json!({"op":"marks","action":"set","start_ms":280,"end_ms":560}));
+  v.change(json!({"op":"seek","source_ms":2400}));
+  v.change(show.clone());
+  assert_eq!(v.state["source_ms"], 2400);
+  assert_eq!(v.state["view"]["viewport"], json!(0..3000));
+  assert_eq!(v.state["view"]["visible_panels"]["inspector"], true);
+  assert_eq!(v.state["view"]["file_inspector"], "shots");
+  v.change(second.clone());
+  assert_eq!(v.state["source_ms"], 1440);
+  assert_eq!(v.state["files"]["origin"]["retained"], json!(1440..1880));
+  assert_eq!(v.state["view"]["viewport"], json!(1160..2160));
+  assert_eq!(v.state["range"], json!(280..560));
+  v.reject(locate("first", "second-shot-id", "intro"));
+  v.reject(locate("second", "second-shot-id", "middle"));
+  // The same shot ID in a different sequence refers to a different clip.
+  v.change(locate("second", "first-shot-id", "outro"));
+  assert_eq!(v.state["source_ms"], 2120);
+  assert_eq!(v.state["files"]["origin"]["sequence_id"], "second");
+  v.change(json!({"op":"move","target_sequence":"first","shot_id":"second-shot-id","to_shot":1}));
+  v.change(json!({"op":"trim","target_sequence":"first","shots":[{"shot_id":"second-shot-id","start_ms":1600}]}));
+  v.change(second.clone());
+  assert_eq!(v.state["files"]["origin"]["shot"], 1);
+  assert_eq!(v.state["source_ms"], 1600);
+  v.change(json!({"op":"remove","target_sequence":"first","shot_id":"second-shot-id"}));
+  v.reject(second);
+  let state = v.call(json!({"op":"state"}));
+  assert!(state["state"]["files"]["origin"].is_null());
+  assert_eq!(state["state"]["source_ms"], 1600);
+  assert_eq!(state["state"]["range"], json!(280..560));
+  v.change(json!({"op":"files","action":"compose_clip","description":"Keep this take"}));
+  v.reject(show);
+  assert_eq!(
+    v.call(json!({"op":"state"}))["state"]["files"]["clip_form"]["has_description"],
+    true
+  );
+  for (path, bytes) in originals {
+    assert_eq!(fs::read(path).unwrap(), bytes);
+  }
+}
+
+#[cfg(feature = "visual-tests")]
+#[test]
+#[ignore = "clicks the measured controls inside a hidden GPUI scene"]
+fn usage_buttons_select_recording_shots_without_clicking_the_thumbnail_or_timeline() {
+  let (_dir, root) = folder();
+  project_fixtures(&root);
+  fs::copy(root.join("media/sample.mp4"), root.join("media/other.mp4")).unwrap();
+  let mut v = Viewer::launch_with(&root, &["--project", "project.json"]);
+  let click = |button: &str, row: usize| json!({"op":"files","action":"test_click","button":button,"row":row});
+  let badge = click("usage", 2);
+  v.reject(badge.clone());
+  v.change(json!({"op":"files","action":"open","source_file":"other.mp4"}));
+  v.change(json!({"op":"view","file_mode":"grid","inspector":false,"media_pool":true}));
+  v.reject(click("usage", 0));
+  v.reject(click("usage", 1));
+  v.reject(click("locate_shot", 1));
+  v.change(badge.clone());
+  assert_eq!(v.state["files"]["source_file"], "sample.mp4");
+  assert_eq!(v.state["source_ms"], 200);
+  assert_eq!(v.state["view"]["file_inspector"], "shots");
+  v.change(json!({"op":"marks","action":"set","start_ms":900,"end_ms":1800}));
+  v.change(click("locate_shot", 3));
+  assert!(v.state["sequence_id"].is_null());
+  assert_eq!(v.state["source_ms"], 1440);
+  assert_eq!(v.state["files"]["origin"]["shot_id"], "second-shot-id");
+  assert_eq!(v.state["range"], json!(900..1800));
+  v.change(json!({"op":"view","file_mode":"list","file_inspector":"clips","zoom":"fit"}));
+  v.change(badge);
+  assert_eq!(v.state["view"]["file_inspector"], "shots");
+  assert_eq!(v.state["source_ms"], 1440);
+  assert_eq!(v.state["view"]["viewport"], json!(0..3000));
+  assert_eq!(v.state["range"], json!(900..1800));
+  v.change(click("locate_shot", 4));
+  assert_eq!(v.state["files"]["origin"]["sequence_id"], "second");
+  assert_eq!(v.state["files"]["active"], true);
+  assert_eq!(v.state["source_ms"], 2120);
+}

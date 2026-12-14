@@ -3,6 +3,8 @@
 mod fingerprint;
 #[cfg(feature = "visual-tests")]
 mod gestures;
+#[cfg(feature = "visual-tests")]
+pub(super) use gestures::FileButton;
 mod playback;
 mod review;
 mod target;
@@ -26,6 +28,8 @@ pub(super) struct Connection {
   #[cfg(feature = "visual-tests")]
   mark_centers: [gestures::Center; 2],
   #[cfg(feature = "visual-tests")]
+  file_buttons: gestures::ButtonCenters,
+  #[cfg(feature = "visual-tests")]
   pub(super) file_ruler: std::rc::Rc<std::cell::Cell<Option<Bounds<Pixels>>>>,
   #[cfg(feature = "visual-tests")]
   pub(super) still: Option<std::sync::Arc<gpui::RenderImage>>,
@@ -42,6 +46,7 @@ impl Connection {
     #[cfg(feature = "visual-tests")]
     {
       self.file_ruler.set(None);
+      self.file_buttons.borrow_mut().clear();
       for center in &self.mark_centers {
         center.set(None);
       }
@@ -664,6 +669,8 @@ impl Review {
           "skim",
           "waveform",
           "locate",
+          "show_shots",
+          "locate_shot",
           "mark_clip",
           "create_clip",
           "compose_clip",

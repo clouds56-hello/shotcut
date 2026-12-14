@@ -30,6 +30,25 @@ enum Target {
 }
 
 impl Origin {
+  pub(super) fn shot(s: &shots::FileShot) -> Self {
+    let p = &s.placement;
+    Self {
+      source_ms: p.retained.start,
+      clip_id: s.clip_id.clone(),
+      retained: p.retained.clone(),
+      target: Target::Shot {
+        sequence_id: p.sequence_id.clone(),
+        shot_id: p.shot_id.clone(),
+        shot: p.shot,
+      },
+    }
+  }
+
+  pub(super) fn identifies(&self, s: &shots::FileShot) -> bool {
+    matches!(&self.target, Target::Shot { sequence_id, shot_id, .. }
+      if s.matches(sequence_id, shot_id, &self.clip_id))
+  }
+
   fn clip(clip: &Clip, source_ms: u64) -> Self {
     Self {
       clip_id: clip.segment_id.clone(),
@@ -53,11 +72,10 @@ impl Origin {
     else {
       return true;
     };
-    let Some(current) = shots.iter().find(|s| {
-      s.clip_id == self.clip_id
-        && s.placement.shot_id == *shot_id
-        && s.placement.sequence_id == *sequence_id
-    }) else {
+    let Some(current) = shots
+      .iter()
+      .find(|s| s.matches(sequence_id, shot_id, &self.clip_id))
+    else {
       return false;
     };
     *shot = current.placement.shot;
@@ -155,6 +173,15 @@ impl Review {
 
   pub(in crate::review) fn match_file(&mut self, cx: &mut Context<Self>) -> Result<(), String> {
     let (index, origin) = self.matched_file()?;
+    self.open_file_match(index, origin, cx)
+  }
+
+  pub(super) fn open_file_match(
+    &mut self,
+    index: usize,
+    origin: Origin,
+    cx: &mut Context<Self>,
+  ) -> Result<(), String> {
     self.open_files_at(
       Some((index, Some(origin.source_ms))),
       SourceView {
@@ -187,14 +214,25 @@ impl Review {
     cx: &mut Context<Self>,
   ) -> Result<(), String> {
     let clip = self.linked_clip(index)?;
-    let start = self.snapshot.start_ms.max(clip.start_ms);
-    if start >= clip.end_ms.min(self.snapshot.end_ms) {
-      return Err("This range falls outside the loaded video track.".into());
+    self.locate_origin(Origin::clip(clip, clip.start_ms), cx)
+  }
+
+  pub(super) fn locate_origin(
+    &mut self,
+    mut origin: Origin,
+    cx: &mut Context<Self>,
+  ) -> Result<(), String> {
+    if !self.files.active() || !self.snapshot.ready || self.scrub.is_some() {
+      return Err("Wait for a playable recording.".into());
     }
-    let origin = Origin::clip(clip, start);
-    self.seek_file(start, cx)?;
+    let range = origin
+      .span_in(self.file_range())
+      .ok_or("This range falls outside the loaded video track.")?;
+    origin.source_ms = range.start;
+    self.seek_file(range.start, cx)?;
     self.files.view.origin = Some(origin);
-    self.focus_match(cx)
+    self.frame_source_range(range, cx);
+    Ok(())
   }
 
   fn match_range(&self) -> Result<Range<u64>, String> {
@@ -208,11 +246,15 @@ impl Review {
 
   pub(super) fn focus_match(&mut self, cx: &mut Context<Self>) -> Result<(), String> {
     let range = self.match_range()?;
+    self.frame_source_range(range, cx);
+    Ok(())
+  }
+
+  fn frame_source_range(&mut self, range: Range<u64>, cx: &mut Context<Self>) {
     let start = self.snapshot.start_ms;
     let mut view = Viewport::fit(self.snapshot.end_ms - start);
     view.focus(range.start - start, range.end - start);
     self.set_file_view(view, cx);
-    Ok(())
   }
 
   pub(super) fn mark_match(&mut self, cx: &mut Context<Self>) -> Result<(), String> {

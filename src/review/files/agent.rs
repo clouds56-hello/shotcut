@@ -24,6 +24,14 @@ enum Request {
   Locate {
     clip_id: String,
   },
+  ShowShots {
+    source_file: String,
+  },
+  LocateShot {
+    sequence_id: String,
+    shot_id: String,
+    clip_id: String,
+  },
   MarkClip {
     clip_id: String,
   },
@@ -37,6 +45,11 @@ enum Request {
   },
   SaveClip {},
   CancelClip {},
+  #[cfg(feature = "visual-tests")]
+  TestClick {
+    button: control::FileButton,
+    row: usize,
+  },
   #[cfg(feature = "visual-tests")]
   TestRuler {
     anchor: f32,
@@ -122,6 +135,20 @@ impl Review {
         return Ok(data);
       }
       Request::Locate { clip_id } => self.locate_file_clip(self.linked_index(&clip_id)?, cx)?,
+      Request::ShowShots { source_file } => {
+        let index = self
+          .files
+          .find(&source_file)
+          .ok_or("Unknown source file.")?;
+        self.show_file_shots(index, cx)?;
+      }
+      Request::LocateShot {
+        sequence_id,
+        shot_id,
+        clip_id,
+      } => {
+        self.locate_file_shot(&sequence_id, &shot_id, &clip_id, cx)?;
+      }
       Request::MarkClip { clip_id } => self.mark_file_clip(self.linked_index(&clip_id)?, cx)?,
       Request::CreateClip(input) => return self.create_clip(*input, false, cx),
       Request::ComposeClip {
@@ -230,6 +257,17 @@ impl Review {
           return Err("Open Files before refreshing the folder.".into());
         }
         self.refresh_files(cx);
+      }
+      #[cfg(feature = "visual-tests")]
+      Request::TestClick { button, row } => {
+        let row = row
+          .checked_sub(1)
+          .ok_or("Number source rows starting at one.")?;
+        let index = match button {
+          control::FileButton::Usage => *self.files.visible.get(row).ok_or("No such file row.")?,
+          control::FileButton::LocateShot => row,
+        };
+        self.test_file_click(button, index, window, cx)?;
       }
       #[cfg(feature = "visual-tests")]
       Request::TestRuler {

@@ -327,14 +327,18 @@ impl Review {
         d.child(img(p).size_full().object_fit(ObjectFit::Cover))
       })
       .when_some(shots, |d, shots| {
-        d.child(projects::usage_badge(shots.len()))
-          .when_some(span, |d, span| {
-            d.children(projects::retained_strip(
-              span,
-              layout.image_width,
-              shots.iter().map(|s| &s.placement.retained),
-            ))
-          })
+        let d = if shots.is_empty() {
+          d.child(projects::usage_badge(0))
+        } else {
+          d.child(self.shot_count_button(i, shots.len(), entity, current))
+        };
+        d.when_some(span, |d, span| {
+          d.children(projects::retained_strip(
+            span,
+            layout.image_width,
+            shots.iter().map(|s| &s.placement.retained),
+          ))
+        })
       })
       .when_some(badge, |d, time| {
         d.child(

@@ -46,6 +46,8 @@ A file is a complete recording. A clip is a saved source range in that recording
 | `{"op":"files","action":"skim","source_file":"take.mp4","source_ms":2400}` | Temporarily show a frame in the paused source viewer. Omit both fields to dismiss it. |
 | `{"op":"files","action":"refresh"}` | In Files, rescan the source folder while preserving parked edits and the current recording when available. |
 | `{"op":"seek","source_ms":5200}` | Seek inside the open file, including time outside all saved ranges. Use the standard transport actions for playback, frame steps, previous and next file. |
+| `{"op":"files","action":"show_shots","source_file":"take.mp4"}` | Show this recording's working shots in the Inspector. Keep the loaded frame and zoom if already open. For a different recording, frame its earliest retained shot in source order. |
+| `{"op":"files","action":"locate_shot","sequence_id":"main","shot_id":"turn-2","clip_id":"turn"}` | Stay in Files, frame the specified placement and seek to its first retained instant. Keep the source marks. |
 | `{"op":"files","action":"locate","clip_id":"turn"}` | Show a linked clip as the match, frame its full range and seek to its start. Keep the marks. |
 | `{"op":"files","action":"mark_clip","clip_id":"turn"}` | Copy the linked range to In and Out in the open recording. Keep the playhead in place. |
 | `{"op":"files","action":"clips","clip_id":"turn"}` | Open a linked clip at the current frame if retained, otherwise at the clip start. Omit the ID to resume the previous Clips selection. |
@@ -66,7 +68,7 @@ For `ready` and `silent`, the response includes aligned arrays of `peak` and `rm
 
 ### Inspect the range that led to Files
 
-After `files.match` or `files.locate`, read `state.files.origin`. Its `clip_id`, original `source_ms` and `retained` interval identify the match. A match leaves the teal selection in `state.range` alone. Wait for the recording to load before reading `state.view.viewport` or copying the match to In and Out.
+After `files.match`, `files.locate` or `files.locate_shot`, read `state.files.origin`. Its `clip_id`, original `source_ms` and `retained` interval identify the match. A match leaves the teal selection in `state.range` alone. Wait for the recording to load before reading `state.view.viewport` or copying the match to In and Out.
 
 - `kind:"shot"` includes the working `sequence_id`, `shot_id` and one-based `shot`. The bracket and playback watch cursor track trims and reorders while you stay in Files. A removed shot or a reassignment to another clip clears the match. The original frame, current playhead, ruler and source marks stay independent.
 - `kind:"preview"` reports the retained range of a preview, including a detached historical edit, and its shot ID and row.
@@ -75,6 +77,8 @@ After `files.match` or `files.locate`, read `state.files.origin`. Its `clip_id`,
 Opening a file by name starts a fresh view with a null origin. A tab resume can restore a zoomed view even when the playhead lies outside it. Use `{"op":"view","zoom":"center"}` to see the playhead.
 
 ### Match a recording to a timeline shot
+
+To inspect several placements without switching timelines, send `files.show_shots`, wait for the recording to load and send `files.locate_shot` for each placement. The Inspector needs a working shot and no open clip form on that recording. A lookup uses the current trim after a background edit. It rejects an obsolete link, even if another clip now occupies the same row. To open the timeline itself, use `project.match_frame`.
 
 In a project, each linked clip in `files.list` includes `project_uses` for the working sequences. Each use identifies a sequence, a shot, its one-based row and the retained source interval. Open a recording, wait for its frame and use `state.files.matches` to find every shot that retains that frame, including shots linked to a different overlapping clip. Use the identifiers from a single match together.
 
@@ -448,5 +452,7 @@ In offscreen mode a rendered wait draws a GPUI scene on demand without displayin
 To test a rendered handle, set marks, wait for the scene and send `{"op":"marks","action":"test_drag","edge":"in","delta_px":60,"cancel":true}`. This test action requires `visual-tests` and a hidden, inactive offscreen viewer. It dispatches a drag from the measured handle inside GPUI, optionally presses Esc before release and leaves system input alone. Wait again before checking the result.
 
 Test the recording ruler with `{"op":"files","action":"test_ruler","anchor":0.25,"pinch":0.5}` or `{"op":"files","action":"test_ruler","anchor":0.25,"pixels":120,"alt":true}`. The anchor is a fraction of the measured strip width. Omit `alt` to pan. These events are likewise restricted to a settled offscreen test scene.
+
+Use `{"op":"files","action":"test_click","button":"usage","row":1}` to click a visible recording's shot count in the filtered list or grid. Use `button:"locate_shot"` for the source button in the Shots list. Rows start at one in display order. These test actions use measured button positions in a settled hidden viewer with `visual-tests` enabled.
 
 Stop the test process when finished.

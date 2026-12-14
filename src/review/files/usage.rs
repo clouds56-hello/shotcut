@@ -112,6 +112,64 @@ impl Review {
     }
   }
 
+  pub(super) fn shot_count_button(
+    &self,
+    index: usize,
+    count: usize,
+    entity: &Entity<Self>,
+    current: impl Fn(&Self) -> bool + Copy + 'static,
+  ) -> Stateful<Div> {
+    let name = &self.files.sources.items[index].name;
+    let enabled = !self.files.forms.contains_key(name);
+    let tip = if enabled {
+      format!(
+        "Show {} from {name} in the Inspector",
+        projects::shot_count_label(count)
+      )
+    } else {
+      "Finish this recording’s clip form to show its shots".to_owned()
+    };
+    let hover = entity.downgrade();
+    let show = hover.clone();
+    let badge = projects::usage_badge(count)
+      .id(("file-uses", index))
+      .role(gpui::Role::Button)
+      .aria_label(tip.clone())
+      .tooltip(hint(tip))
+      .occlude()
+      .when_else(
+        enabled,
+        |d| {
+          d.cursor_pointer()
+            .hover(|d| d.bg(rgb(0x254c70)).text_color(rgb(TEXT)))
+        },
+        |d| d.cursor_default().opacity(0.45),
+      )
+      .on_mouse_move(move |_, _, cx| {
+        cx.stop_propagation();
+        let _ = hover.update(cx, |v, cx| {
+          if current(v) && !v.skim.pinned() {
+            v.clear_skim(cx);
+          }
+        });
+      })
+      .on_click(move |_, w, cx| {
+        // The badge sits over a skimmable picture and a selectable file.
+        cx.stop_propagation();
+        let _ = show.update(cx, |v, cx| {
+          if enabled && current(v) {
+            let result = v.show_file_shots(index, cx);
+            v.finish_navigation(result, w, cx);
+          }
+        });
+      });
+    #[cfg(feature = "visual-tests")]
+    let badge = badge.when(self.offscreen && enabled, |button| {
+      button.child(self.measure_file_button(control::FileButton::Usage, index))
+    });
+    badge
+  }
+
   pub(super) fn file_usage_controls(&self, cx: &Context<Self>) -> Div {
     let counts = self.files.counts;
     let choices = [
