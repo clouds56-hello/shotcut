@@ -65,6 +65,16 @@ impl Review {
       .clamp(span.start, span.end)
   }
 
+  pub(super) fn source_wave_height(&self, height: Pixels) -> f32 {
+    if self.waveforms.hidden || (!self.files.active() && self.source_dir.is_none()) {
+      0.
+    } else if height < px(650.) {
+      20.
+    } else {
+      38.
+    }
+  }
+
   pub(super) fn timeline(
     &self,
     clip: &Clip,
@@ -77,13 +87,7 @@ impl Review {
     let elapsed = self.source_position(clip) - span.start;
     let compact = height < px(650.);
     let strip_height = if compact { 38. } else { 60. };
-    let wave_height = if self.waveforms.hidden || self.source_dir.is_none() {
-      0.
-    } else if compact {
-      20.
-    } else {
-      38.
-    };
+    let wave_height = self.source_wave_height(height);
     let track_width = f32::from(width) - 36.;
     let count = match self.media {
       MediaState::Loaded { aspect_ratio } => (track_width / (strip_height * aspect_ratio))

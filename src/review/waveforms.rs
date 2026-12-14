@@ -1,4 +1,5 @@
 mod peaks;
+mod recording;
 
 use super::*;
 use crate::{session::WaveformScale, timing::Timeline};
@@ -62,8 +63,14 @@ enum Audio {
   Failed,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Target {
+  Clip(usize),
+  File(recording::Page),
+}
+
 struct Job {
-  index: usize,
+  target: Target,
   cancelled: Arc<AtomicBool>,
 }
 
@@ -78,6 +85,7 @@ pub(super) struct Waveforms {
   pub hidden: bool,
   pub scale: WaveformScale,
   clips: HashMap<usize, Audio>,
+  files: recording::Cache,
   job: Option<Job>,
 }
 
@@ -96,6 +104,18 @@ impl Waveforms {
   pub fn clear(&mut self) {
     self.cancel();
     self.clips.clear();
+    self.files = Default::default();
+  }
+
+  pub fn clear_files(&mut self) {
+    if self
+      .job
+      .as_ref()
+      .is_some_and(|j| matches!(j.target, Target::File(_)))
+    {
+      self.cancel();
+    }
+    self.files = Default::default();
   }
 
   // Jobs read the full library clip. Each placement draws its own interval
@@ -115,7 +135,8 @@ impl Waveforms {
   fn next(&mut self, current: usize, visible: &[usize]) -> Option<usize> {
     let selected_missing = !self.clips.contains_key(&current);
     if let Some(job) = &self.job {
-      if job.index != current && (selected_missing || !visible.contains(&job.index)) {
+      if !matches!(job.target,Target::Clip(i) if i==current || (!selected_missing && visible.contains(&i)))
+      {
         self.cancel();
       }
       return None;
@@ -226,6 +247,10 @@ impl Review {
   pub(super) fn request_audio(&mut self, cx: &mut Context<Self>) {
     let enabled =
       !self.waveforms.hidden && !self.loading && (self.preview.is_some() || !self.panels.cinema);
+    if enabled && self.files.active() {
+      self.request_file_audio(cx);
+      return;
+    }
     let (true, Some(current), Some(source)) = (enabled, self.selected, self.source_dir.as_ref())
     else {
       self.waveforms.cancel();
@@ -247,15 +272,32 @@ impl Review {
     };
     let clip = self.library.clips[index].clone();
     let source = source.clone();
+    self.start_audio(
+      Target::Clip(index),
+      move || media::prepare_media(&source, &clip),
+      cx,
+    );
+  }
+
+  fn start_audio(
+    &mut self,
+    target: Target,
+    prepare: impl FnOnce() -> Result<media::PreparedMedia, String> + Send + 'static,
+    cx: &mut Context<Self>,
+  ) {
     let cancelled = Arc::new(AtomicBool::new(false));
     self.waveforms.job = Some(Job {
-      index,
+      target,
       cancelled: cancelled.clone(),
     });
     let task = cx.background_spawn(async move {
-      let media = media::prepare_media(&source, &clip)?;
-      let mut builder = Builder::new(media.start_ms..media.end_ms);
-      let present = media.read_audio(|buffer| {
+      let media = prepare()?;
+      let range = match target {
+        Target::Clip(_) => media.start_ms..media.end_ms,
+        Target::File(page) => page.range(),
+      };
+      let mut builder = Builder::new(range.clone());
+      let present = media.read_audio(range, |buffer| {
         if cancelled.load(Ordering::Relaxed) {
           return false;
         }
@@ -274,7 +316,17 @@ impl Review {
         if let Some(job) = view.waveforms.job.take()
           && !job.cancelled.load(Ordering::Relaxed)
         {
-          view.waveforms.clips.insert(index, result);
+          match target {
+            Target::Clip(index) => {
+              view.waveforms.clips.insert(index, result);
+            }
+            Target::File(page) => view.waveforms.files.insert(page, result),
+          }
+        }
+        // An offscreen viewer has no regular display ticks. Continue reading
+        // the visible interval without waiting for another screenshot.
+        if view.files.active() {
+          view.request_audio(cx);
         }
         cx.notify();
       });
@@ -352,7 +404,31 @@ fn paint(
   bounds: Bounds<Pixels>,
   window: &mut Window,
 ) {
-  let width = f32::from(bounds.size.width).round().max(0.) as usize;
+  let width = pixel_width(bounds);
+  paint_columns(
+    peaks
+      .columns(visible, width, timing)
+      .enumerate()
+      .take(if peaks.silent { 0 } else { width }),
+    palette,
+    zoom,
+    bounds,
+    window,
+  );
+}
+
+fn pixel_width(bounds: Bounds<Pixels>) -> usize {
+  f32::from(bounds.size.width).round().max(0.) as usize
+}
+
+fn paint_columns(
+  columns: impl Iterator<Item = (usize, peaks::Level)>,
+  palette: Palette,
+  zoom: WaveformScale,
+  bounds: Bounds<Pixels>,
+  window: &mut Window,
+) {
+  let width = pixel_width(bounds);
   let height = f32::from(bounds.size.height);
   if width == 0 || height < 2. {
     return;
@@ -376,12 +452,9 @@ fn paint(
     Palette::Music => (0x71658c, 0x9f88d5, 0xd8c3ff),
   };
   bar(0, width, 0.5, centerline);
-  if peaks.silent {
-    return;
-  }
   // Use the same scale across clips so changes in loudness remain visible.
   let scale = |level| zoom.height(level, height / 2. - 1.);
-  for (x, level) in peaks.columns(visible, width, timing).enumerate() {
+  for (x, level) in columns {
     if level.peak == 0 {
       continue;
     }
@@ -434,7 +507,7 @@ mod tests {
     assert_eq!(cache.next(2, &[0, 1, 2]), Some(0));
     let cancelled = Arc::new(AtomicBool::new(false));
     cache.job = Some(Job {
-      index: 0,
+      target: Target::Clip(0),
       cancelled: cancelled.clone(),
     });
     assert_eq!(cache.next(2, &[0, 1, 2]), None);
@@ -455,7 +528,7 @@ mod tests {
     assert_eq!(cache.clips.len(), 3);
     let cancelled = Arc::new(AtomicBool::new(false));
     cache.job = Some(Job {
-      index: 2,
+      target: Target::Clip(2),
       cancelled: cancelled.clone(),
     });
     cache.clear();

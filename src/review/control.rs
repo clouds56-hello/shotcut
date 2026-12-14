@@ -99,7 +99,7 @@ fn read_only(command: &Value) -> bool {
           Some("patch" | "set_curve" | "set" | "apply" | "bypass" | "replace")
         )
     }
-    Some("files") => action == Some("list"),
+    Some("files") => matches!(action, Some("list" | "waveform")),
     Some("history") => matches!(action, Some("get" | "list")),
     Some("project") => action == Some("list"),
     Some("trim") => command["dry_run"] == true,
@@ -238,7 +238,10 @@ impl Review {
               {
                 return None;
               }
-              Some((v.player.as_ref().ok()?.still_asset()?, v.snapshot.source_ms))
+              Some((
+                v.player.as_ref().ok()?.loaded_asset()?,
+                v.snapshot.source_ms,
+              ))
             })
             .ok()
             .flatten();
@@ -639,6 +642,7 @@ impl Review {
           "clips",
           "refresh",
           "skim",
+          "waveform",
           "locate",
           "mark_clip",
           "create_clip",

@@ -12,7 +12,7 @@ impl Playback {
   pub(super) fn frame_bounds_at(&self, time: CMTime, previous: bool) -> Range<u64> {
     let frames = TrackFrames {
       track: &self.track,
-      mappings: &self.time_mappings,
+      mappings: &self.asset.time_mappings,
     };
     resolve_frame(time, previous, self.start_ms..self.end_ms, |at| {
       frames.at(at)

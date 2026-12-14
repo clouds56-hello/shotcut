@@ -102,6 +102,9 @@ impl Browser {
   pub(super) fn count(&self) -> usize {
     self.sources.items.len()
   }
+  pub(super) fn selected_index(&self) -> Option<usize> {
+    self.selected
+  }
   pub(super) fn selected(&self) -> Option<&SourceFile> {
     self.selected.and_then(|i| self.sources.items.get(i))
   }
@@ -160,6 +163,7 @@ impl Review {
       .creation
       .take_if(|job| !unchanged(&job.source_file));
     self.files.selections.retain(|name, _| unchanged(name));
+    self.waveforms.clear_files();
     self.files.sources = sources;
     self.files.selected = None;
     self.files.scroll = UniformListScrollHandle::new();

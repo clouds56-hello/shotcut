@@ -576,9 +576,9 @@ impl Review {
               .items_center()
               .justify_end()
               .child(self.viewer_tools_button(width, cx))
-              .when(!preview && !files, |bar| {
+              .when(!preview, |bar| {
                 bar
-                  .child(self.notes_button(cx))
+                  .when(!files, |b| b.child(self.notes_button(cx)))
                   .child(self.waveform_button(cx))
               })
               .when(single && self.visible.len() > 1, |bar| {

@@ -13,7 +13,7 @@ use objc2_av_foundation::{
   AVPlayerItemDidPlayToEndTimeNotification, AVPlayerItemStatus, AVPlayerStatus,
 };
 use objc2_av_kit::{AVPlayerView, AVPlayerViewControlsStyle};
-use objc2_core_media::{CMClock, CMTime, CMTimeMapping, kCMTimeInvalid};
+use objc2_core_media::{CMClock, CMTime, kCMTimeInvalid};
 use objc2_foundation::{NSNotification, NSNotificationCenter, NSObjectProtocol};
 use std::{
   ops::Range,
@@ -99,8 +99,9 @@ impl Player {
     })
   }
 
-  #[cfg(feature = "visual-tests")]
-  pub fn still_asset(&self) -> Option<PreparedMedia> {
+  // The waveform reader and offscreen still decoder reuse the inspected
+  // asset. Neither needs to open the current recording a second time.
+  pub fn loaded_asset(&self) -> Option<PreparedMedia> {
     self
       .clip
       .as_ref()
@@ -326,12 +327,10 @@ impl Drop for Player {
 }
 
 struct Playback {
-  #[cfg(feature = "visual-tests")]
   asset: Box<PreparedMedia>,
   item: Retained<AVPlayerItem>,
   player: Retained<AVPlayer>,
   track: Retained<AVAssetTrack>,
-  time_mappings: Vec<CMTimeMapping>,
   start_ms: u64,
   end_ms: u64,
   preview: Option<Preview>,
@@ -449,11 +448,9 @@ impl Playback {
       item,
       player,
       track,
-      #[cfg(feature = "visual-tests")]
-      asset: Box::new(asset.clone()),
-      time_mappings: asset.time_mappings,
       start_ms: asset.start_ms,
       end_ms: asset.end_ms,
+      asset: Box::new(asset),
       preview: None,
       boundary: None,
       seek: None,

@@ -408,9 +408,7 @@ impl Render for Review {
       self.follow_tape_view();
     }
     let files = self.files.active();
-    if !files {
-      self.request_audio(cx);
-    }
+    self.request_audio(cx);
     let viewport = window.viewport_size();
     let preview = self.preview.is_some();
     let composing = self.notes.composing() || self.clock.editing(window);

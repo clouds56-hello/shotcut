@@ -54,13 +54,17 @@ impl PreparedMedia {
   /// audio track. Returning false from the consumer cancels the read early.
   pub(crate) fn read_audio(
     &self,
+    source: std::ops::Range<u64>,
     consume: impl FnMut(AudioBuffer<'_>) -> bool,
   ) -> Result<bool, String> {
+    if source.is_empty() || source.start < self.start_ms || source.end > self.end_ms {
+      return Err("Audio range is outside the video track.".into());
+    }
     // The validated time range fits in i64.
     let range = unsafe {
       CMTimeRange::new(
-        CMTime::new(self.start_ms as i64, 1000),
-        CMTime::new((self.end_ms - self.start_ms) as i64, 1000),
+        CMTime::new(source.start as i64, 1000),
+        CMTime::new((source.end - source.start) as i64, 1000),
       )
     };
     autoreleasepool(|_| {

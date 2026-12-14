@@ -170,6 +170,13 @@ impl Review {
       if m.control || m.platform {
         return;
       }
+      if key.key == "w" && !m.alt {
+        if !event.is_held {
+          self.toggle_waveforms(m.shift, window, cx);
+        }
+        cx.stop_propagation();
+        return;
+      }
       if key.key == "f" && m.shift && !m.alt && !event.is_held {
         self.match_shortcut(window, cx);
         cx.stop_propagation();

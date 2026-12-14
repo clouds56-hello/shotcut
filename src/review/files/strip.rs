@@ -39,6 +39,7 @@ impl Review {
     let at = self.file_time();
     let w = (f32::from(width) - 36.).max(1.);
     let h = if height < px(650.) { 36. } else { 60. };
+    let wave_height = self.source_wave_height(height);
     let aspect = match self.media {
       MediaState::Loaded { aspect_ratio } => aspect_ratio,
       _ => 16. / 9.,
@@ -86,7 +87,7 @@ impl Review {
         })
       });
     let track = self
-      .track(None, span, w, h, cx)
+      .track(None, span, w, h + wave_height, cx)
       .child(
         div()
           .absolute()
@@ -99,6 +100,16 @@ impl Review {
           .overflow_hidden()
           .children(frames),
       )
+      .when_some(self.file_audio_lane(w), |track, wave| {
+        track.child(
+          wave
+            .absolute()
+            .left_0()
+            .right_0()
+            .bottom_0()
+            .h(px(wave_height)),
+        )
+      })
       .children(
         self
           .files

@@ -18,6 +18,9 @@ enum Request {
     source_file: Option<String>,
     source_ms: Option<u64>,
   },
+  Waveform {
+    columns: Option<usize>,
+  },
   Locate {
     clip_id: String,
   },
@@ -65,6 +68,7 @@ impl Review {
         "pending":self.skim.busy(),"ready":frame.is_some(),"error":self.skim.failed(),"pinned":self.skim.pinned()}))
     });
     json!({
+      "waveform":self.file_audio_status(),
       "usage_id":self.files.usage_id,
       "matches":self.file_matches().collect::<Vec<_>>(),"shot_count":self.files.shots.len(),
       "marked_clip_id":self.clip_at_marks().map(|i|&self.library.clips[i].segment_id),
@@ -94,6 +98,13 @@ impl Review {
     let action: Request =
       serde_json::from_value(command).map_err(|_| "Invalid files action or fields.")?;
     match action {
+      Request::Waveform { columns } => {
+        let data = self.file_audio_columns(columns.unwrap_or(64))?;
+        if self.offscreen {
+          self.request_audio(cx);
+        }
+        return Ok(data);
+      }
       Request::Locate { clip_id } => self.locate_file_clip(self.linked_index(&clip_id)?, cx)?,
       Request::MarkClip { clip_id } => self.mark_file_clip(self.linked_index(&clip_id)?, cx)?,
       Request::CreateClip(input) => return self.create_clip(*input, false, cx),

@@ -47,6 +47,20 @@ A file is a complete recording. A clip is a saved source range in that recording
 | `{"op":"files","action":"mark_clip","clip_id":"turn"}` | Copy the linked range to In and Out in the open recording. Keep the playhead in place. |
 | `{"op":"files","action":"clips","clip_id":"turn"}` | Open a linked clip at the current frame if retained, otherwise at the clip start. Omit the ID to resume the previous Clips selection. |
 
+### Inspect audio in Files
+
+```jsonl
+{"op":"view","waveforms":true,"waveform_scale":"normal","viewport_span_ms":5000}
+{"op":"wait"}
+{"op":"files","action":"waveform","columns":50}
+```
+
+The waveform follows the visible source interval. Reading begins near the playhead. The viewer shares the waveform toggle and scale across Files and Clips. Heights of `normal`, `double` and `quadruple` affect the drawing only.
+
+Check `state.files.waveform` after the seek. `wait` lets playback settle while audio loading continues. While the status is `reading`, use `watch` on the view or repeat the read-only `files.waveform` request. `ready_ms` counts the decoded duration within the view. Sections can finish out of order. For automation without a visible window, a waveform request also starts any missing reads. `absent` means no enabled audio track, `failed` means a read failed, `hidden` means the display is off or cinema mode is active, and `unavailable` means the recording is not ready.
+
+For `ready` and `silent`, the response includes aligned arrays of `peak` and `rms` magnitudes from 0 to 32768 across all channels of the first enabled track. Request 1 to 512 columns, default 64. Each covers an equal part of `[start_ms, end_ms)`. At 50 columns over 5 seconds, each covers 100 ms. Use the array indices and returned bounds to seek. The routine state response omits the arrays. No audio samples are sent.
+
 ### Match a recording to a timeline shot
 
 In a project, each linked clip in `files.list` includes `project_uses` for the working sequences. Each use identifies a sequence, a shot, its one-based row and the retained source interval. Open a recording, wait for its frame and use `state.files.matches` to find every shot that retains that frame, including shots linked to a different overlapping clip. Use the identifiers from a single match together.

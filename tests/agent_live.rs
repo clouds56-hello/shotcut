@@ -1910,3 +1910,5 @@ fn project_background_replacement_and_playback_use_independent_cursors() {
 mod authoring;
 #[path = "agent_live/documents.rs"]
 mod documents;
+#[path = "agent_live/recordings.rs"]
+mod recordings;

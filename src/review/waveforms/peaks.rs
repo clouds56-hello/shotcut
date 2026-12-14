@@ -2,9 +2,9 @@ use crate::{media::AudioBuffer, timing::Timeline};
 use std::ops::Range;
 
 // At most 32 KiB per finished clip. A short clip keeps one bin per millisecond.
-const MAX_BINS: u64 = 8192;
+pub(super) const MAX_BINS: u64 = 8192;
 
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(super) struct Level {
   pub peak: u16,
   pub rms: u16,
@@ -18,12 +18,20 @@ struct Bucket {
 }
 
 impl Bucket {
-  fn add(&mut self, frame: &[i16]) {
-    for &value in frame {
-      self.peak = self.peak.max(value.unsigned_abs());
-      self.sum_squared += f64::from(value).powi(2);
+  fn add(&mut self, samples: &[i16]) {
+    // Duration is bounded by one decoder buffer. Sum integers in the
+    // inner loop, then account for the whole run in one operation.
+    let mut energy = 0u64;
+    let mut peak = self.peak;
+    for &value in samples {
+      let magnitude = value.unsigned_abs();
+      peak = peak.max(magnitude);
+      let sample = u64::from(magnitude);
+      energy += sample * sample;
     }
-    self.count += frame.len() as u64;
+    self.peak = peak;
+    self.sum_squared += energy as f64;
+    self.count += samples.len() as u64;
   }
 
   fn level(self) -> Level {
@@ -61,16 +69,19 @@ impl Builder {
     let bins_per_ms = self.bins.len() as f64 / (self.source.end - self.source.start) as f64;
     let origin = (buffer.start_seconds * 1000. - self.source.start as f64) * bins_per_ms;
     let step = 1000. * bins_per_ms / buffer.sample_rate;
-    for (i, frame) in buffer.samples.chunks_exact(buffer.channels).enumerate() {
-      // Absorb floating point noise for exact millisecond boundaries.
-      let position = origin + i as f64 * step + 1e-8;
-      if position < 0. {
-        continue;
-      }
-      let Some(bucket) = self.bins.get_mut(position as usize) else {
+    // A 48 kHz stereo stream may put hundreds of samples in the same
+    // bucket. Compute its next boundary once, keeping frames together.
+    let origin = origin + 1e-8;
+    let count = buffer.samples.len() / buffer.channels;
+    let mut i = ((-origin / step).ceil() as usize).min(count);
+    while i < count {
+      let bin = (origin + i as f64 * step) as usize;
+      let Some(bucket) = self.bins.get_mut(bin) else {
         break;
       };
-      bucket.add(frame);
+      let past = (((bin as f64 + 1. - origin) / step).ceil() as usize).clamp(i + 1, count);
+      bucket.add(&buffer.samples[i * buffer.channels..past * buffer.channels]);
+      i = past;
     }
   }
 
@@ -92,6 +103,15 @@ pub(in crate::review) struct Peaks {
 }
 
 impl Peaks {
+  pub(super) fn silent_in(&self, range: Range<u64>) -> bool {
+    if self.silent || self.source == range {
+      return self.silent;
+    }
+    let left = self.source_bin(range.start as f64).floor() as usize;
+    let right = self.source_bin(range.end as f64).ceil() as usize;
+    self.levels[left..right].iter().all(|level| level.peak == 0)
+  }
+
   pub(super) fn columns<'a>(
     &'a self,
     visible: Range<u64>,
@@ -114,29 +134,40 @@ impl Peaks {
       };
       bin.clamp(0., self.levels.len() as f64)
     };
-    (0..width).map(move |i| {
-      let (left, right) = (edge(i), edge(i + 1));
-      if left >= right {
-        return Level::default();
-      }
-      let start = left.floor() as usize;
-      let end = right.ceil() as usize;
-      let slice = &self.levels[start..end];
-      if let [only] = slice {
-        return *only;
-      }
-      // Preserve transients when many bins map to one display column.
-      let mut peak = 0;
-      let mut energy = 0u64;
-      for level in slice {
-        peak = peak.max(level.peak);
-        energy += u64::from(level.rms).pow(2);
-      }
-      Level {
-        peak,
-        rms: (energy as f64 / slice.len().max(1) as f64).sqrt() as u16,
-      }
-    })
+    (0..width).map(move |i| self.level(edge(i), edge(i + 1)))
+  }
+
+  fn source_bin(&self, time: f64) -> f64 {
+    ((time - self.source.start as f64) * self.levels.len() as f64
+      / (self.source.end - self.source.start) as f64)
+      .clamp(0., self.levels.len() as f64)
+  }
+
+  pub(super) fn source_level(&self, start: f64, end: f64) -> Level {
+    self.level(self.source_bin(start), self.source_bin(end))
+  }
+
+  fn level(&self, left: f64, right: f64) -> Level {
+    if left >= right {
+      return Level::default();
+    }
+    let start = left.floor() as usize;
+    let end = right.ceil() as usize;
+    let slice = &self.levels[start..end];
+    if let [only] = slice {
+      return *only;
+    }
+    // Preserve transients when many bins map to one display column.
+    let mut peak = 0;
+    let mut energy = 0u64;
+    for level in slice {
+      peak = peak.max(level.peak);
+      energy += u64::from(level.rms).pow(2);
+    }
+    Level {
+      peak,
+      rms: (energy as f64 / slice.len().max(1) as f64).sqrt() as u16,
+    }
   }
 }
 
@@ -150,6 +181,37 @@ mod tests {
       sample_rate: 1000.,
       channels: 2,
       samples,
+    }
+  }
+
+  #[test]
+  fn batched_pcm_matches_per_frame_binning_across_rates_and_partial_buffers() {
+    let samples: Vec<i16> = (0..9011).map(|i| (i * 701) as i16).collect();
+    for rate in [44100., 48000., 96000.] {
+      for channels in [1, 2, 6] {
+        for offset in [-0.011, 0., 0.000913] {
+          let source = 1_025_567..1_025_634;
+          let start = source.start as f64 / 1000. + offset;
+          let mut grouped = Builder::new(source.clone());
+          let mut reference = Builder::new(source.clone());
+          grouped.push(AudioBuffer {
+            start_seconds: start,
+            sample_rate: rate,
+            channels,
+            samples: &samples,
+          });
+          let origin = start * 1000. - source.start as f64;
+          for (i, frame) in samples.chunks_exact(channels).enumerate() {
+            let bin = origin + i as f64 * (1000. / rate) + 1e-8;
+            if bin >= 0.
+              && let Some(bucket) = reference.bins.get_mut(bin as usize)
+            {
+              bucket.add(frame);
+            }
+          }
+          assert_eq!(grouped.finish().levels, reference.finish().levels);
+        }
+      }
     }
   }
 
