@@ -1,6 +1,7 @@
 mod control;
 mod drafts;
 pub(crate) use drafts::cut;
+mod files;
 mod flags;
 mod icons;
 use icons::{Icon, icon_button};
@@ -123,6 +124,8 @@ pub struct Review {
   clips_dir: PathBuf,
   source_dir: Option<PathBuf>,
   library: Library,
+  files: files::Browser,
+  file_search: Entity<SearchInput>,
   search_index: Vec<String>,
   visible: Vec<usize>,
   selected: Option<usize>,
@@ -171,7 +174,7 @@ pub struct Review {
   studio: studio::Studio,
   agent_tracks: Vec<PathBuf>,
   _poll_player: Task<()>,
-  _search_subscriptions: [Subscription; 2],
+  _search_subscriptions: [Subscription; 3],
 }
 
 impl Review {
@@ -186,6 +189,10 @@ impl Review {
     let search = cx.new(SearchInput::new);
     let subscription = cx.subscribe(&search, |view, _, _: &SearchChanged, cx| {
       view.filter(cx, false);
+    });
+    let file_search = cx.new(SearchInput::for_files);
+    let file_subscription = cx.subscribe(&file_search, |view, _, _: &SearchChanged, cx| {
+      view.filter_files(cx);
     });
     let pool_search = cx.new(SearchInput::for_pool);
     let pool_subscription = cx.subscribe(&pool_search, |view, _, _: &SearchChanged, cx| {
@@ -253,6 +260,8 @@ impl Review {
         clips: Vec::new(),
         errors: Vec::new(),
       },
+      files: files::Browser::default(),
+      file_search,
       search_index: Vec::new(),
       visible: Vec::new(),
       selected: None,
@@ -301,7 +310,7 @@ impl Review {
       studio: Default::default(),
       agent_tracks: Vec::new(),
       _poll_player: poll_player,
-      _search_subscriptions: [subscription, pool_subscription],
+      _search_subscriptions: [subscription, pool_subscription, file_subscription],
     };
     view.reload(cx);
     view
@@ -380,7 +389,10 @@ impl Review {
 
   fn focus_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
     self.notes.open = false;
-    if self.preview.is_some() {
+    if self.files.active() {
+      self.panels.show_pool();
+      cx.focus_view(&self.file_search, window);
+    } else if self.preview.is_some() {
       self.studio.panels.show_pool();
       cx.focus_view(&self.pool_search, window);
     } else {
@@ -394,6 +406,7 @@ impl Review {
     if self.notes.saving() || self.notes.composing() {
       return;
     }
+    self.close_files(cx);
     if self.restore.is_none() && !self.snapshot.seeking {
       self.restore = self.resume_position().map(|(id, ms)| (id.to_owned(), ms));
     }
@@ -406,13 +419,14 @@ impl Review {
     self.tape.reset_clip();
     let path = self.clips_dir.clone();
     let project = self.project.clone();
+    let sources = self.source_dir.clone();
     self.load_generation += 1;
     let generation = self.load_generation;
     self.loading = true;
     self.load_error = None;
     cx.notify();
     let work = cx.background_spawn(async move {
-      library::load(&path).and_then(|mut library| {
+      let result = library::load(&path).and_then(|mut library| {
         let edits = if let Some(project) = project.as_ref().filter(|p| p.portable()) {
           let book = cut::Book::load(project, &mut library).map_err(std::io::Error::other)?;
           drafts::Drafts::from_book(book)
@@ -427,15 +441,21 @@ impl Review {
           notes::Notes::load(&path, &library.clips)
         };
         Ok((library, search_index, flags, edits, notes))
-      })
+      });
+      let clips = result
+        .as_ref()
+        .map_or(&[][..], |(library, ..)| library.clips.as_slice());
+      let files = library::SourceFiles::scan(sources.as_deref(), clips);
+      (result, files)
     });
     cx.spawn(async move |view, cx| {
-      let result = work.await;
+      let (result, files) = work.await;
       let _ = view.update(cx, |view, cx| {
         if view.load_generation != generation {
           return;
         }
         view.loading = false;
+        view.replace_files(files, cx);
         view.thumbnails.clear(cx);
         view.waveforms.clear();
         match result {
@@ -480,6 +500,10 @@ impl Review {
             view.filter(cx, true);
           }
         }
+        if view.project.is_none() && view.library.clips.is_empty() && view.files.count() > 0 {
+          // A fresh card can be reviewed before any ranges have been authored.
+          let _ = view.open_files(None, cx);
+        }
       });
     })
     .detach();
@@ -518,7 +542,7 @@ impl Review {
   }
 
   fn filter_near(&mut self, cx: &mut Context<Self>, reload_media: bool, near: Option<usize>) {
-    if self.preview.is_some() {
+    if self.preview.is_some() || self.files.active() {
       return;
     }
     self.clear_skim(cx);
@@ -609,13 +633,13 @@ impl Review {
               return;
             }
             view.status = None;
+            view.close_files(cx);
             match kind {
               Directory::Clips => view.open_clip_folder(path, cx),
               Directory::Source => {
+                view.reset_source_folder(cx);
                 view.source_dir = Some(path);
-                view.thumbnails.clear(cx);
-                view.waveforms.clear();
-                view.load_media(cx);
+                view.reload(cx);
               }
             }
           }

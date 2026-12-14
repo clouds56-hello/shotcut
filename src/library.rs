@@ -1,3 +1,6 @@
+mod files;
+pub(crate) use files::{SourceFile, SourceFiles};
+
 use serde::{Deserialize, Serialize};
 use std::{
   collections::HashSet,

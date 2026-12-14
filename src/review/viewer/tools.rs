@@ -13,7 +13,10 @@ impl Review {
   ) -> bool {
     let key = &event.keystroke;
     let m = &key.modifiers;
-    if self.comparison.active() || m.control || self.current().is_none() {
+    if self.comparison.active()
+      || m.control
+      || (self.current().is_none() && self.files.selected().is_none())
+    {
       return false;
     }
     let action = match (key.key.as_str(), m.shift, m.alt, m.platform) {

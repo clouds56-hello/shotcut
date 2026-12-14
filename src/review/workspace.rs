@@ -181,6 +181,7 @@ impl Review {
       .bg(rgb(PANEL))
       .border_b_1()
       .border_color(rgb(0x08090a))
+      .child(self.library_tabs(true, cx))
       .child(
         folder(
           "clips-dir",
@@ -205,6 +206,9 @@ impl Review {
   }
 
   pub(super) fn library_tools(&self, pool: bool, inspector: bool, cx: &Context<Self>) -> Div {
+    if self.files.active() {
+      return self.file_tools(pool, inspector, cx);
+    }
     div()
       .flex_none()
       .flex()
@@ -220,6 +224,7 @@ impl Review {
         .on_click(cx.listener(|view, _, _, cx| view.refresh_library(cx))),
       )
       .child(div().mx_1().w(px(1.)).h(px(18.)).bg(rgb(BORDER)))
+      .children(self.file_match_button(cx))
       .child(self.history_controls(cx))
       .child(div().mx_1().w(px(1.)).h(px(18.)).bg(rgb(BORDER)))
       .child(
@@ -399,7 +404,10 @@ impl Render for Review {
     if !trial || self.fixed_playhead() {
       self.follow_tape_view();
     }
-    self.request_audio(cx);
+    let files = self.files.active();
+    if !files {
+      self.request_audio(cx);
+    }
     let viewport = window.viewport_size();
     let preview = self.preview.is_some();
     let composing = self.notes.composing() || self.clock.editing(window);
@@ -407,7 +415,7 @@ impl Render for Review {
     let layout = self.panel_layout(viewport.width);
     let pool = layout.media_pool > 0;
     let inspector = layout.inspector > 0;
-    self.check_skim(!preview && pool, window, cx);
+    self.check_skim(!preview && !files && pool, window, cx);
     let width = if preview {
       viewport.width
     } else {
@@ -428,7 +436,10 @@ impl Render for Review {
         root
           .on_action(cx.listener(|view, _: &FocusSearch, window, cx| view.focus_search(window, cx)))
       })
-      .when(!preview && !composing, |root| {
+      .when(files, |root| {
+        root.on_action(cx.listener(|view, _: &ReloadClips, _, cx| view.refresh_files(cx)))
+      })
+      .when(!preview && !files && !composing, |root| {
         root
           .on_action(cx.listener(|view, _: &ReloadClips, _, cx| view.refresh_library(cx)))
           .on_action(cx.listener(|view, _: &UndoReview, window, cx| {
@@ -498,7 +509,11 @@ impl Render for Review {
               .relative()
               .overflow_hidden()
               .when(pool && !preview, |this| {
-                this.child(self.media_pool(layout.media_pool, cx))
+                if files {
+                  this.child(self.file_pool(layout.media_pool, cx))
+                } else {
+                  this.child(self.media_pool(layout.media_pool, cx))
+                }
               })
               .child(
                 div()
@@ -508,7 +523,7 @@ impl Render for Review {
                   .min_w(px(0.))
                   .min_h(px(0.))
                   .map(|main| match self.current() {
-                    Some(clip) => main
+                    clip if clip.is_some() || files => main
                       .child(
                         div()
                           .flex()
@@ -519,8 +534,9 @@ impl Render for Review {
                             this.child(self.sequence_library(layout.media_pool, cx))
                           })
                           .child(self.viewer(clip, inspector, viewer_width, window, cx))
-                          .when(inspector && !preview, |this| {
-                            this.child(self.inspector(clip, layout.inspector, cx))
+                          .when(inspector && !preview, |this| match clip {
+                            Some(clip) => this.child(self.inspector(clip, layout.inspector, cx)),
+                            None => this.child(self.file_inspector(layout.inspector, cx)),
                           })
                           .when(inspector && preview, |this| {
                             this.child(self.shot_inspector(layout.inspector, viewport.height, cx))
@@ -543,15 +559,17 @@ impl Render for Review {
                       })
                       .when(!trial && !self.active_panels().cinema, |this| {
                         // Give the current clip first use of the shared decoder.
-                        let detail = (!preview)
-                          .then(|| self.timeline(clip, width, viewport.height, window, cx));
+                        let detail = (!preview).then(|| match clip {
+                          Some(clip) => self.timeline(clip, width, viewport.height, window, cx),
+                          None => self.file_timeline(width, viewport.height, window, cx),
+                        });
                         this
                           .when(self.tape.enabled, |stack| {
                             stack.child(self.tape_overview(width, viewport.height, window, cx))
                           })
                           .children(detail)
                       }),
-                    None => main.child(
+                    _ => main.child(
                       div()
                         .id("empty")
                         .flex_1()

@@ -99,6 +99,14 @@ impl Player {
     })
   }
 
+  #[cfg(feature = "visual-tests")]
+  pub fn still_asset(&self) -> Option<PreparedMedia> {
+    self
+      .clip
+      .as_ref()
+      .map(|playback| playback.asset.as_ref().clone())
+  }
+
   pub fn view(&self) -> NativeView {
     self.view.clone()
   }
@@ -310,6 +318,8 @@ impl Drop for Player {
 }
 
 struct Playback {
+  #[cfg(feature = "visual-tests")]
+  asset: Box<PreparedMedia>,
   item: Retained<AVPlayerItem>,
   player: Retained<AVPlayer>,
   track: Retained<AVAssetTrack>,
@@ -431,6 +441,8 @@ impl Playback {
       item,
       player,
       track,
+      #[cfg(feature = "visual-tests")]
+      asset: Box::new(asset.clone()),
       time_mappings: asset.time_mappings,
       start_ms: asset.start_ms,
       end_ms: asset.end_ms,

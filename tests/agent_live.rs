@@ -205,6 +205,99 @@ impl Viewer {
 }
 
 #[test]
+#[ignore = "runs an offscreen native viewer with local media"]
+fn source_files_and_clips_have_independent_selections_and_playback_ranges() {
+  let folder = tempfile::tempdir().unwrap();
+  let root = folder.path().canonicalize().unwrap();
+  fs::set_permissions(&root, fs::Permissions::from_mode(0o700)).unwrap();
+  let originals = fixtures(&root);
+  let media = root.join("media");
+  fs::copy(media.join("sample.mp4"), media.join("unclipped.MOV")).unwrap();
+  fs::write(media.join("sample.LRF"), b"camera proxy").unwrap();
+  let mut viewer = Viewer::launch(&root);
+  let list = viewer.call(json!({"op":"files","action":"list"}));
+  assert_eq!(list["data"]["total"], 2);
+  assert_eq!(
+    list["data"]["files"][0]["clips"][1],
+    json!({"clip_id":"middle","start_ms":1000,"end_ms":2000})
+  );
+  assert_eq!(list["data"]["files"][1]["clip_count"], 0);
+  assert_eq!(viewer.state["files"]["unclipped_count"], 1);
+  viewer.reject(json!({"op":"files","action":"open","source_file":"../media/sample.mp4"}));
+  viewer.change(json!({"op":"seek","segment_id":"middle","source_ms":1200}));
+  viewer.change(json!({"op":"files","action":"match"}));
+  assert_eq!(viewer.state["files"]["source_file"], "sample.mp4");
+  assert_eq!(viewer.state["files"]["dimensions"], json!([160, 90]));
+  assert_eq!(viewer.state["files"]["end_ms"], 3000);
+  assert_eq!(viewer.state["duration_ms"], 3000);
+  assert_eq!(viewer.state["source_ms"], 1200);
+  assert!(viewer.state["clip_id"].is_null());
+  viewer.reject(json!({"op":"seek","tape_ms":200}));
+  viewer.reject(json!({"op":"seek","source_ms":3100}));
+  viewer.reject(json!({"op":"flag","segment_id":"middle","decision":"pick"}));
+  viewer.change(json!({"op":"seek","source_ms":2640}));
+  viewer.change(json!({"op":"transport","action":"step_forward"}));
+  assert_eq!(viewer.state["source_ms"], 2680);
+  viewer.change(json!({"op":"files","action":"filter","query":"CLIP","unclipped":true}));
+  let visible = viewer.call(json!({"op":"files","action":"list","visible":true}));
+  assert_eq!(visible["data"]["total"], 1);
+  assert_eq!(visible["data"]["files"][0]["source_file"], "unclipped.MOV");
+  viewer
+    .change(json!({"op":"files","action":"open","source_file":"unclipped.MOV","source_ms":600}));
+  assert_eq!(viewer.state["files"]["clip_count"], 0);
+  assert_eq!(viewer.state["source_ms"], 600);
+  viewer.reject(json!({"op":"files","action":"clips","clip_id":"middle"}));
+  fs::copy(media.join("sample.mp4"), media.join("added.mp4")).unwrap();
+  viewer.change(json!({"op":"files","action":"refresh"}));
+  assert_eq!(viewer.state["files"]["count"], 3);
+  assert_eq!(viewer.state["files"]["unclipped_count"], 2);
+  assert_eq!(viewer.state["files"]["source_file"], "unclipped.MOV");
+  assert_eq!(viewer.state["source_ms"], 600);
+  viewer.change(json!({"op":"files","action":"clips"}));
+  assert_eq!(viewer.state["clip_id"], "middle");
+  assert_eq!(viewer.state["source_ms"], 1200);
+  assert_eq!(viewer.state["view"]["query"], "");
+  viewer.change(json!({"op":"files","action":"open"}));
+  assert_eq!(viewer.state["files"]["source_file"], "unclipped.MOV");
+  assert_eq!(viewer.state["source_ms"], 600);
+  viewer.change(json!({"op":"files","action":"open","source_file":"sample.mp4","source_ms":2640}));
+  assert_eq!(viewer.state["files"]["visible_count"], 3);
+  viewer.change(json!({"op":"files","action":"clips","clip_id":"outro"}));
+  assert_eq!(viewer.state["clip_id"], "outro");
+  assert_eq!(viewer.state["source_ms"], 2640);
+  viewer.change(json!({"op":"files","action":"match"}));
+  viewer.change(json!({"op":"files","action":"clips","clip_id":"intro"}));
+  assert_eq!(viewer.state["source_ms"], 0);
+  for (path, bytes) in originals {
+    assert_eq!(fs::read(path).unwrap(), bytes)
+  }
+}
+
+#[test]
+#[ignore = "runs an offscreen native viewer with local media"]
+fn a_card_can_be_reviewed_before_any_clip_is_written() {
+  let folder = tempfile::tempdir().unwrap();
+  let root = folder.path().canonicalize().unwrap();
+  fs::set_permissions(&root, fs::Permissions::from_mode(0o700)).unwrap();
+  fixtures(&root);
+  fs::create_dir(root.join("empty")).unwrap();
+  let mut viewer = Viewer::launch_with(&root, &["--clips-dir", "empty", "--source-dir", "media"]);
+  assert_eq!(viewer.state["clip_count"], 0);
+  assert_eq!(viewer.state["files"]["active"], true);
+  assert_eq!(viewer.state["files"]["source_file"], "sample.mp4");
+  assert_eq!(viewer.state["files"]["unclipped_count"], 1);
+  viewer.change(json!({"op":"seek","source_ms":1440}));
+  assert_eq!(viewer.state["source_ms"], 1440);
+  assert_eq!(viewer.call(json!({"op":"clips"}))["data"]["total"], 0);
+  assert!(fs::read_dir(root.join("empty")).unwrap().all(|e| {
+    e.unwrap()
+      .path()
+      .extension()
+      .is_none_or(|ext| ext != "json")
+  }));
+}
+
+#[test]
 fn offscreen_requires_a_control_socket() {
   let output = Command::new(APP).arg("--offscreen").output().unwrap();
   assert!(!output.status.success());
@@ -255,6 +348,17 @@ fn offscreen_renders_without_activation_or_writing_a_session() {
     center(&fit),
     center(&detail),
     "A rendered wait must update the hidden picture"
+  );
+  viewer.change(json!({"op":"files","action":"match"}));
+  viewer.change(json!({"op":"view","viewer_zoom":1.0,"media_pool":true,"inspector":true}));
+  assert_eq!(viewer.state["view"]["visible_panels"]["inspector"], true);
+  let original = capture(&viewer);
+  viewer.change(json!({"op":"seek","source_ms":2400}));
+  let later = capture(&viewer);
+  assert_ne!(
+    center(&original),
+    center(&later),
+    "The paused recording must be in the offscreen picture"
   );
   assert!(!root.join("clips/.clip-review/session.json").exists());
 }
@@ -1386,8 +1490,18 @@ fn project_background_edits_follow_the_sequence_while_the_viewer_browses() {
   patch["if_timeline"] = foreground["timeline_id"].clone();
   v.reject(patch.clone());
   patch["if_timeline"] = initial["timeline_id"].clone();
+  let at = v.state["source_ms"].clone();
+  v.change(json!({"op":"files","action":"match"}));
+  assert_eq!(v.state["files"]["source_file"], "sample.mp4");
+  assert_eq!(v.state["source_ms"], at);
+  v.change(json!({"op":"seek","source_ms":120}));
   v.change(patch.clone());
   v.reject(patch);
+  assert_eq!(v.state["files"]["active"], true);
+  assert_eq!(v.state["source_ms"], 120);
+  v.change(second.clone());
+  assert_eq!(v.state["tape_ms"], paused);
+  assert_eq!(v.timeline(), foreground);
   v.reject(json!({"op":"seek","target_sequence":"first","tape_ms":0}));
   v.reject(json!({"op":"edit","action":"discard","target_sequence":"first"}));
   assert_eq!(

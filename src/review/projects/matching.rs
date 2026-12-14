@@ -72,7 +72,7 @@ impl Review {
   ) -> Result<(), String> {
     self.can_navigate_project()?;
     if self.preview.is_some() {
-      return Err("Match a frame from the Library.".into());
+      return Err("Match a frame from Clips.".into());
     }
     let clip = self
       .current()

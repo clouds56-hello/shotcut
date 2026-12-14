@@ -180,7 +180,7 @@ impl Review {
       }
       Action::Select { version, reference } => {
         if self.preview.is_some() {
-          return Err("Select saved edits in the Library.".into());
+          return Err("Select saved edits in Clips.".into());
         }
         if reference == Some(version) {
           return Err("Choose two different saved versions.".into());

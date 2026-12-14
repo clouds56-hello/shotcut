@@ -1,0 +1,188 @@
+//! Directory entries and clip metadata have independent lifetimes. A movie
+//! may have no clips, and clips may still refer to an offline movie.
+use super::{Clip, Path, PathBuf, fs};
+use std::collections::BTreeMap;
+
+#[derive(Clone)]
+pub(crate) struct SourceFile {
+  pub name: String,
+  pub path: Option<PathBuf>,
+  pub bytes: Option<u64>,
+  pub clips: Vec<usize>,
+}
+
+#[derive(Default)]
+pub(crate) struct SourceFiles {
+  pub items: Vec<SourceFile>,
+  pub error: Option<String>,
+  pub unclipped_count: usize,
+}
+
+fn movie(name: &str) -> bool {
+  let Some((_, extension)) = name.rsplit_once('.') else {
+    return false;
+  };
+  !name.starts_with('.')
+    && matches!(
+      extension.to_ascii_lowercase().as_str(),
+      "mov" | "mp4" | "m4v" | "mxf" | "avi" | "mts" | "m2ts" | "mkv" | "webm" | "3gp"
+    )
+}
+
+impl SourceFiles {
+  pub fn scan(root: Option<&Path>, clips: &[Clip]) -> Self {
+    let mut links = BTreeMap::new();
+    for (i, clip) in clips.iter().enumerate() {
+      // A sequence can relink a renamed movie. Group clips by the file the
+      // player opens, preserving the original clip IDs and time base.
+      let resolved = clip.linked_source.as_deref();
+      let name = resolved
+        .and_then(Path::file_name)
+        .and_then(|s| s.to_str())
+        .unwrap_or(&clip.source_file);
+      let file = links.entry(name.to_owned()).or_insert_with(|| SourceFile {
+        name: name.into(),
+        path: resolved
+          .map(Path::to_owned)
+          .or_else(|| root.and_then(|dir| clip.media_path(dir).ok())),
+        bytes: None,
+        clips: Vec::new(),
+      });
+      file.clips.push(i);
+    }
+    for file in links.values_mut() {
+      file
+        .clips
+        .sort_by_key(|&i| (clips[i].start_ms, clips[i].end_ms, i));
+    }
+    Self::read_folder(root, links)
+  }
+
+  /// Pass only the per-file links to the worker. Descriptions, camera
+  /// samples and grading metadata stay with the clip library.
+  pub fn rescan(&self, root: Option<PathBuf>) -> impl FnOnce() -> Self + Send + 'static {
+    let links = self
+      .items
+      .iter()
+      .filter(|f| !f.clips.is_empty())
+      .map(|f| (f.name.clone(), f.clone()))
+      .collect();
+    move || Self::read_folder(root.as_deref(), links)
+  }
+
+  // Use directory metadata only. A camera card may hold hours of video.
+  fn read_folder(root: Option<&Path>, mut by_name: BTreeMap<String, SourceFile>) -> Self {
+    let mut error = None;
+    if let Some(root) = root {
+      match fs::read_dir(root) {
+        Err(e) => error = Some(format!("Could not read the media folder ({})", e.kind())),
+        Ok(entries) => {
+          for entry in entries {
+            let Ok(entry) = entry else {
+              error = Some("Some folder entries could not be read.".into());
+              continue;
+            };
+            let Ok(name) = entry.file_name().into_string() else {
+              continue;
+            };
+            if !movie(&name) || !entry.file_type().is_ok_and(|t| t.is_file()) {
+              continue;
+            }
+            let file = by_name.entry(name.clone()).or_insert_with(|| SourceFile {
+              name,
+              path: None,
+              bytes: None,
+              clips: Vec::new(),
+            });
+            file.path.get_or_insert_with(|| entry.path());
+          }
+        }
+      }
+    }
+    let mut items = Vec::with_capacity(by_name.len());
+    let mut unclipped_count = 0;
+    for mut file in by_name.into_values() {
+      file.bytes = file
+        .path
+        .as_deref()
+        .and_then(|p| p.metadata().ok())
+        .filter(|m| m.is_file())
+        .map(|m| m.len());
+      if file.bytes.is_none() {
+        file.path = None;
+      }
+      if file.clips.is_empty() {
+        unclipped_count += 1
+      }
+      items.push(file);
+    }
+    Self {
+      items,
+      error,
+      unclipped_count,
+    }
+  }
+
+  pub fn containing(&self, clip: usize) -> Option<usize> {
+    self.items.iter().position(|f| f.clips.contains(&clip))
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  fn clip(id: &str, name: &str, start: u64) -> Clip {
+    serde_json::from_value(serde_json::json!({
+      "schema_version":1,"source_collection":"camera","source_file":name,
+      "segment_id":id,"start_ms":start,"end_ms":start+200,"description":"Frame",
+      "image_quality":{"score":3,"reason":"Clear"}
+    }))
+    .unwrap()
+  }
+
+  #[test]
+  fn file_membership_follows_real_movies_and_keeps_unclipped_and_offline_rows() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    for name in [
+      "one.MP4",
+      "two.mov",
+      "one.LRF",
+      ".hidden.mp4",
+      "audio.wav",
+      "thumb.jpg",
+    ] {
+      fs::write(root.join(name), [0u8; 7]).unwrap();
+    }
+    fs::create_dir(root.join("folder.mp4")).unwrap();
+    let mut earlier = clip("early", "old-name.mp4", 100);
+    earlier.linked_source = Some(root.join("one.MP4"));
+    let clips = [
+      clip("late", "one.MP4", 500),
+      earlier,
+      clip("missing", "offline.mov", 20),
+    ];
+    let files = SourceFiles::scan(Some(root), &clips);
+    assert!(files.error.is_none());
+    assert_eq!(files.items.len(), 3);
+    let one = &files.items[files.containing(0).unwrap()];
+    assert_eq!(one.name, "one.MP4");
+    assert_eq!(one.clips, [1, 0]);
+    assert_eq!(one.bytes, Some(7));
+    assert!(files.items[files.containing(2).unwrap()].path.is_none());
+    assert!(
+      files
+        .items
+        .iter()
+        .any(|f| f.name == "two.mov" && f.clips.is_empty())
+    );
+    assert_eq!(SourceFiles::scan(Some(root), &[]).items.len(), 2);
+    assert!(
+      SourceFiles::scan(None, &clips)
+        .items
+        .iter()
+        .any(|f| f.name == "offline.mov")
+    );
+  }
+}

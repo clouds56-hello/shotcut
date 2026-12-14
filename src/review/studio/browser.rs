@@ -387,7 +387,7 @@ impl Review {
     let action = if key.is_some() {
       "Seek to shot"
     } else {
-      "Open in Library"
+      "Open in Clips"
     };
     let grid = layout.columns > 1;
     let weak = entity.downgrade();

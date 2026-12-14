@@ -30,6 +30,7 @@ impl Review {
     self
       .preview
       .as_ref()
+      .or_else(|| self.files.saved_review())
       .map_or(&self.tape, |saved| &saved.tape)
   }
 
@@ -53,6 +54,45 @@ impl Review {
     version: Option<u64>,
     cx: &mut Context<Self>,
   ) {
+    let saved = if let Some(mut saved) = self.take_file_return() {
+      self.visible = shots;
+      saved.version = version;
+      saved
+    } else {
+      self.take_review(shots, version, cx)
+    };
+    self.preview = Some(saved);
+    self.tape.enabled = true;
+  }
+
+  pub(super) fn take_review_for_file(&mut self, cx: &mut Context<Self>) -> ReturnPoint {
+    // A timeline already owns the parked clip view. Hand it directly to
+    // Files without seeking or opening a decoder for the intervening clip.
+    self.park_tab();
+    let mut saved = if let Some(saved) = self.detach_review() {
+      self.comparison.clear(cx);
+      self.visible.clear();
+      self.selected = None;
+      self.tape = Default::default();
+      self.music.pause();
+      saved
+    } else {
+      self.take_review(Vec::new(), None, cx)
+    };
+    let music = mem::take(&mut self.music);
+    if saved.music.is_none() {
+      saved.music = Some(music);
+    }
+    saved
+  }
+
+  // The same paused clip workspace backs both a timeline and a source file.
+  fn take_review(
+    &mut self,
+    shots: Vec<usize>,
+    version: Option<u64>,
+    cx: &mut Context<Self>,
+  ) -> ReturnPoint {
     self.clear_skim(cx);
     let cursor = self.selected.map(|index| {
       let clip = &self.library.clips[index];
@@ -65,7 +105,7 @@ impl Review {
     });
     self.tape.park();
     self.music.pause();
-    self.preview = Some(ReturnPoint {
+    let saved = ReturnPoint {
       version,
       music: version.map(|_| mem::take(&mut self.music)),
       visible: mem::replace(&mut self.visible, shots),
@@ -75,10 +115,10 @@ impl Review {
       tape: mem::take(&mut self.tape),
       pool_scroll: mem::replace(&mut self.scroll, UniformListScrollHandle::new()),
       inspector_scroll: self.inspector_scroll.clone(),
-    });
-    self.tape.enabled = true;
+    };
     // A fresh load also cancels a range loop on the same first clip.
     self.selected = None;
+    saved
   }
 
   pub(super) fn park_sequence_music(&mut self) {
@@ -110,12 +150,16 @@ impl Review {
   }
 
   pub(super) fn return_to_review(&mut self, cx: &mut Context<Self>) {
+    if let Some(saved) = self.detach_review() {
+      self.restore_review(saved, cx);
+    }
+  }
+
+  fn detach_review(&mut self) -> Option<ReturnPoint> {
     if let Some(id) = self.tape.sequence_id.clone() {
       self.sequence_positions.insert(id, self.tape_position());
     }
-    let Some(saved) = self.preview.take() else {
-      return;
-    };
+    let saved = self.preview.take()?;
     if !self.comparing_versions()
       && let Some(version) = saved.version
     {
@@ -123,6 +167,10 @@ impl Review {
     }
     self.versions = None;
     self.drafts.clear_copy();
+    Some(saved)
+  }
+
+  pub(super) fn restore_review(&mut self, saved: ReturnPoint, cx: &mut Context<Self>) {
     self.visible = saved.visible;
     self.selected = saved.cursor.map(|(index, _)| index);
     self.point_index = saved.marker;

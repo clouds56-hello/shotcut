@@ -35,6 +35,10 @@ impl Review {
       cx.stop_propagation();
       return;
     }
+    if self.files.active() {
+      self.file_key(event, window, cx);
+      return;
+    }
     if self.preview.is_some()
       && self
         .pool_search
@@ -334,6 +338,8 @@ impl Review {
   ) {
     self.focus_player(window, cx);
     match command {
+      Transport::PreviousClip if self.files.active() => return self.move_file(-1, cx),
+      Transport::NextClip if self.files.active() => return self.move_file(1, cx),
       Transport::PreviousClip => return self.move_selection(-1, cx),
       Transport::NextClip => return self.move_selection(1, cx),
       Transport::Toggle => return self.toggle_playback(window, cx),
@@ -393,7 +399,7 @@ impl Review {
 
   pub(super) fn viewer(
     &self,
-    clip: &Clip,
+    clip: Option<&Clip>,
     inspector: bool,
     width: Pixels,
     window: &Window,
@@ -406,7 +412,8 @@ impl Review {
     }
     let ready = self.snapshot.ready;
     let skim = self.viewer_skim();
-    let source_ms = self.source_position(clip);
+    let files = self.files.active();
+    let source_ms = clip.map_or_else(|| self.file_time(), |clip| self.source_position(clip));
     let video = div()
       .relative()
       .flex_1()
@@ -423,6 +430,10 @@ impl Review {
             MediaState::Loaded { aspect_ratio } => aspect_ratio,
             _ => 16. / 9.,
           };
+          #[cfg(feature = "visual-tests")]
+          if let Some(image) = self.control.still.as_ref() {
+            return stage.child(self.viewer_picture(still_image(image.clone()), aspect, cx));
+          }
           stage.child(self.viewer_picture(player.view(), aspect, cx))
         } else {
           let message = self
@@ -432,6 +443,7 @@ impl Review {
             .or(self.snapshot.error.as_ref())
             .map(String::as_str)
             .unwrap_or_else(|| match &self.media {
+              MediaState::Empty if files => "Choose a source file.",
               MediaState::Empty => "Choose the folder containing the original videos.",
               MediaState::Loading | MediaState::Loaded { .. } => "Loading video…",
               MediaState::Failed(error) => error,
@@ -443,14 +455,26 @@ impl Review {
     if self.comparison.playing() {
       return self.trial_view(video, cx);
     }
-    let current = self.current_row().unwrap_or(0);
+    let (current, total) = if files {
+      (self.files.row(), self.files.visible_count())
+    } else {
+      (self.current_row(), self.visible.len())
+    };
     let rate = self.transport_rate();
     let playing = rate != 0.;
     let preview = self.preview.is_some();
     let single = preview && !self.comparing_versions();
     let compact = width < px(610.);
     let controls = [
-      (Transport::PreviousClip, "Previous clip    ↑", current > 0),
+      (
+        Transport::PreviousClip,
+        if files {
+          "Previous file    ↑"
+        } else {
+          "Previous clip    ↑"
+        },
+        current.is_some_and(|r| r > 0),
+      ),
       (Transport::StepBack, "Previous frame    ←", ready),
       (
         Transport::Toggle,
@@ -466,8 +490,12 @@ impl Review {
       (Transport::StepForward, "Next frame    →", ready),
       (
         Transport::NextClip,
-        "Next clip    ↓",
-        current + 1 < self.visible.len(),
+        if files {
+          "Next file    ↓"
+        } else {
+          "Next clip    ↓"
+        },
+        current.map_or(0, |row| row + 1) < total,
       ),
     ]
     .into_iter()
@@ -507,7 +535,10 @@ impl Review {
       .flex_col()
       .bg(rgb(PANEL))
       .children(self.version_header(compact, cx))
-      .child(self.studio_bar(clip, inspector, compact, window, cx))
+      .child(match clip {
+        Some(clip) => self.studio_bar(clip, inspector, compact, window, cx),
+        None => self.file_header(inspector, cx),
+      })
       .when(self.active_panels().viewer.tools && skim.is_none(), |bar| {
         bar.child(self.viewer_tools(cx))
       })
@@ -533,8 +564,8 @@ impl Review {
                 playing && rate != 1.,
                 |label| label.child(format!("{rate}×")),
                 |label| {
-                  label.when(!preview || !compact, |l| {
-                    l.child(format!("{} / {}", current + 1, self.visible.len()))
+                  label.when((!preview || !compact) && current.is_some(), |l| {
+                    l.child(format!("{} / {}", current.unwrap_or_default() + 1, total))
                   })
                 },
               )
@@ -549,7 +580,7 @@ impl Review {
               .items_center()
               .justify_end()
               .child(self.viewer_tools_button(width, cx))
-              .when(!preview, |bar| {
+              .when(!preview && !files, |bar| {
                 bar
                   .child(self.notes_button(cx))
                   .child(self.waveform_button(cx))

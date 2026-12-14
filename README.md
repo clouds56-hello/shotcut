@@ -21,9 +21,19 @@ cargo run -- --project ./local/cuts/project.cutproj
 
 Open **History** beside the sequence tabs to preview an earlier cut, return to the current draft, start a branch or restore an edit. The [history API](docs/sequence-files.md#agent-requests) supports the same operations on a background sequence.
 
-### Legacy projects
+### Browse files and clips
 
-A project uses one window and one player. **Library** browses the original clips. Each named sequence has its own ordered shots, playhead and saved versions. Press **Shift-F** to match the current shot to its frame in the Library. Blue lines above the source filmstrip show which intervals appear in working sequences. The teal In/Out range stays independent. Use the arrow beside a placement in the Inspector to return to that frame in the cut, or to the shot start when the frame falls outside the trim. **Show export** reveals the existing render in Finder. The live timeline reads source files and applies the saved shot effects. To reproduce a previously rendered crop or grade, import the corresponding edit decisions.
+**Files** lists the recordings in the media folder, including movies without any clip metadata. **Clips** lists the saved source ranges with their ratings, flags and notes. Both views share the same player with the sequence tabs. When the clip folder is empty, opening a media folder starts in Files.
+
+- In **Files**, use **No clips** to find recordings with no saved ranges. Press **⌘F** to search filenames and **⌘R** to rescan the media folder. A clip's absence from an edit does not affect this filter.
+- Select a file to play its full video track. Teal bars under the filmstrip show the saved clip ranges. Click or drag to seek anywhere in the recording. The **File Inspector** follows the playhead. Click the arrow beside a clip to seek to its start in the full file. Click the clip itself to open it in **Clips**, keeping the current frame if it falls inside its range.
+- In **Clips** or a sequence, use the page with the play symbol to see the same frame in the original recording. Reopening **Files** resumes the previous recording. Return to **Clips** to resume the clip selection or click a sequence tab to resume that edit.
+
+The [files API](docs/agent.md#browse-source-files) exposes the same controls. Browsing a recording never writes a clip or changes a sequence.
+
+Each named sequence has its own ordered shots, playhead and saved versions. Press **Shift-F** to match the current shot to its frame in **Clips**. Blue lines above the source filmstrip show which intervals appear in working sequences. The teal In/Out range stays independent. Use the arrow beside a placement in the Inspector to return to that frame in the cut, or to the shot start when the frame falls outside the trim. **Show export** reveals the existing render in Finder. The live timeline reads source files and applies the saved shot effects. To reproduce a previously rendered crop or grade, import the corresponding edit decisions.
+
+### Legacy projects
 
 Run `cargo run -- --project ./local/project.json` on macOS. The manifest owns the source and clip directories. Relative paths resolve from the manifest directory. For example, place this manifest in `local/project.json` with one shot list in `local/sequences/short.json`.
 
@@ -61,7 +71,7 @@ A shot's `clip_id` refers to the `segment_id` in an existing clip JSON. Give eve
 
 Omit `default_sequence_id` to start in the library. The optional `mix` is the finished soundtrack for the original shot list. When a trim, reordered shot, speed curve or overlap breaks that alignment, the viewer returns to camera audio and optional `music`. The optional `export` stays outside the library. **Save version** records an edit without overwriting the shot list or export. Selecting a sequence resumes its open draft or loads its latest saved version. The [project API](docs/agent.md#work-in-one-project) also lets an agent open the original, replace a sequence, reload definitions and focus the existing window.
 
-You can browse **Library**, choose **Match source** or watch another sequence while an agent edits. A dot beside a sequence marks unsaved changes. Switching tabs pauses that sequence and keeps its playhead, shot history, effects, music and pending cut adjustments in memory. Reopen the tab to see the latest changes. Save the drafts you want to keep before reloading or closing the project. Switching tabs never creates a saved version.
+You can browse **Files** or **Clips**, choose **Match source** or watch another sequence while an agent edits. A dot beside a sequence marks unsaved changes. Switching tabs pauses that sequence and keeps its playhead, shot history, effects, music and pending cut adjustments in memory. Reopen the tab to see the latest changes. Save the drafts you want to keep before reloading or closing the project. Switching tabs never creates a saved version.
 
 Agents can [edit a named sequence in the background](docs/agent.md#edit-while-the-reviewer-browses) without moving the viewer. The same player shows the changes when the reviewer returns.
 
@@ -85,9 +95,9 @@ Changing clip folders resets the search and filters. The window remembers each f
 
 ## Inspect a sequence
 
-Open a sequence to see the Media Pool, one viewer, the Inspector and the timeline. The version beside the panel controls belongs to the open sequence. An asterisk marks unsaved changes. **In cut** follows the shot order, including repeated uses of one clip. **All** lists the original clips. Select a shot in **In cut** to seek, or a clip in **All** to open it in the library. **Match source** takes the current frame back to the library.
+Open a sequence to see the Media Pool, one viewer, the Inspector and the timeline. The version beside the panel controls belongs to the open sequence. An asterisk marks unsaved changes. **In cut** follows the shot order, including repeated uses of one clip. **All** lists the original clips. Select a shot in **In cut** to seek, or a clip in **All** to open it in **Clips**. **Match source** takes the current frame back to **Clips**.
 
-- Switch between thumbnails and list view in **Media Pool**. Press ⌘F to search for a shot ID or clip metadata. Escape clears the pool search. Filtering leaves the edit, playhead and Library filters intact.
+- Switch between thumbnails and list view in **Media Pool**. Press ⌘F to search for a shot ID or clip metadata. Escape clears the pool search. Filtering leaves the edit, playhead and clip filters intact.
 - The third Media Pool icon opens the **Edit Index**. Each placement and each transition has a numbered row. The curve symbol marks a speed change or hold. Search by shot, file or transition name, or choose **Transitions** to isolate overlaps. Click a row to see the shot on its own or pause midway through the transition. Widen the panel for record out, duration and source times. Hover for the full timing.
 - The viewer clock displays the output frame in HH:MM:SS:FF at 30 fps. Click it and type 123 to jump to 00:00:01:23 with Enter. Escape cancels entry. **SRC** shows the original frame's timestamp in milliseconds.
 - Click a section name in **Inspector** to see its parameters. Scroll the key list to browse times and values without moving the picture. Click a row to seek. The highlighted key follows the playhead. The diamond arrows jump to the preceding or following key in that section. In short windows the keys appear above the values. Scroll outside the key list to see Changes and Render.
@@ -109,7 +119,7 @@ Press **F** for a larger picture. Press it again or Escape to restore the panels
 
 Scroll or pinch over the picture to zoom toward a detail. Drag with the left or middle mouse button to pan. A click still plays or pauses. Use the magnifier below the viewer or **Shift-G** to open the controls. **Command-0** fits the whole picture again.
 
-The scale runs from 1× (fit) to 8× the displayed preview. It leaves the camera, timeline zoom, playback position and exported video unchanged. The Library and the sequence workspace keep separate settings until the window closes. Skimming and two-up comparison show the full image.
+The scale runs from 1× (fit) to 8× the displayed preview. It leaves the camera, timeline zoom, playback position and exported video unchanged. The source and sequence views keep separate settings until the window closes. Skimming and two-up comparison show the full image.
 
 In **Source** or **Program**, open viewer tools to check the rule of thirds, center crosshair, action safe area (5% inset) or title safe area (10% inset). Choose **9:16**, **4:5** or **1:1** to check a centered crop. Click the same ratio to return to the original aspect. **Option-G** hides and restores the selected guides. The first toggle starts with thirds. The guides stay attached to the picture when you pan or zoom. Closing the toolbar leaves them in place.
 
@@ -198,7 +208,7 @@ Waveforms are read locally on demand, starting with the current clip. A bounded 
 | Option-G | Show or hide composition guides in Source or Program |
 | Command-0 | Fit the picture in the viewer |
 | F | Toggle cinema view |
-| Shift-F | Match the frame between a project sequence and the Library. If multiple shots are possible, choose one in the Inspector. |
+| Shift-F | Match the frame between a project sequence and **Clips**. If multiple shots are possible, choose one in the Inspector. |
 | Command-F / Escape | Focus search or return to the viewer |
 | Command-R | Reload the clip folder |
 

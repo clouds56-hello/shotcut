@@ -142,7 +142,7 @@ impl Review {
     }
   }
 
-  fn can_navigate_project(&self) -> Result<(), String> {
+  pub(super) fn can_navigate_project(&self) -> Result<(), String> {
     if self.loading
       || self.flags.saving()
       || self.drafts.blocks_navigation()
@@ -375,6 +375,11 @@ impl Review {
 
   fn match_source(&mut self, shot_id: Option<&str>, cx: &mut Context<Self>) -> Result<(), String> {
     self.can_navigate_project()?;
+    let (index, at) = self.shot_source_frame(shot_id)?;
+    self.open_library_clip(index, at, cx)
+  }
+
+  pub(super) fn shot_source_frame(&self, shot_id: Option<&str>) -> Result<(usize, u64), String> {
     if self.preview.is_none() {
       return Err("Open a sequence first.".into());
     }
@@ -407,7 +412,7 @@ impl Review {
     } else {
       shot.start_ms
     };
-    self.open_library_clip(index, at, cx)
+    Ok((index, at))
   }
 
   pub(super) fn open_library_clip(
@@ -651,25 +656,7 @@ impl Review {
               .child(project.name.clone()),
           )
         })
-        .child(
-          tab_button(
-            "project-library",
-            if compact {
-              "Library".to_owned()
-            } else {
-              format!("Library   {}", self.library.clips.len())
-            },
-            self.preview.is_none(),
-          )
-          .flex_none()
-          .h(tab_height)
-          .tooltip(hint(format!(
-            "{}   ·   {} clips",
-            project.name,
-            self.library.clips.len()
-          )))
-          .on_click(cx.listener(|v, _, w, cx| v.navigate_project(Action::Library {}, w, cx))),
-        )
+        .child(self.library_tabs(compact, cx))
         .child(div().w(px(1.)).h(px(16.)).mx_1().bg(rgb(BORDER)))
         .child(
           div()
@@ -741,7 +728,7 @@ impl Review {
                 "match-source",
                 Icon::Match,
                 false,
-                "Match this frame in the Library    ⇧F",
+                "Match this frame in Clips    ⇧F",
               )
               .on_click(cx.listener(|v, _, w, cx| {
                 v.navigate_project(
@@ -754,6 +741,7 @@ impl Review {
                 )
               })),
             )
+            .children(self.file_match_button(cx))
         })
         .when(self.preview.is_none(), |bar| {
           bar.child(self.library_tools(pool, inspector, cx))

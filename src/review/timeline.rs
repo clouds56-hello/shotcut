@@ -113,7 +113,13 @@ impl Review {
       })
       .collect::<Vec<_>>();
     let track = self
-      .track(clip, span, track_width, strip_height + wave_height, cx)
+      .track(
+        Some(clip),
+        span,
+        track_width,
+        strip_height + wave_height,
+        cx,
+      )
       .child(
         div()
           .absolute()
@@ -165,24 +171,7 @@ impl Review {
       })
       .children(self.usage_strips(clip, span))
       .when(self.snapshot.ready, |track| {
-        track.child(
-          div()
-            .absolute()
-            .left(relative(span.fraction(span.start + elapsed)))
-            .top(px(1.))
-            .bottom_0()
-            .ml(px(-1.))
-            .w(px(2.))
-            .bg(rgb(PLAYHEAD))
-            .child(
-              div()
-                .ml(px(-4.))
-                .w(px(10.))
-                .h(px(8.))
-                .bg(rgb(PLAYHEAD))
-                .rounded(px(1.)),
-            ),
-        )
+        track.child(Self::source_playhead(span, span.start + elapsed))
       })
       .children(self.note_markers(false, |time| Some(span.fraction(time)), cx));
     div()
@@ -331,9 +320,28 @@ impl Review {
       .child(track)
   }
 
-  fn track(
+  pub(super) fn source_playhead(span: Span, at: u64) -> Div {
+    div()
+      .absolute()
+      .left(relative(span.fraction(at)))
+      .top(px(1.))
+      .bottom_0()
+      .ml(px(-1.))
+      .w(px(2.))
+      .bg(rgb(PLAYHEAD))
+      .child(
+        div()
+          .ml(px(-4.))
+          .w(px(10.))
+          .h(px(8.))
+          .bg(rgb(PLAYHEAD))
+          .rounded(px(1.)),
+      )
+  }
+
+  pub(super) fn track(
     &self,
-    clip: &Clip,
+    clip: Option<&Clip>,
     span: Span,
     width: f32,
     height: f32,
@@ -367,27 +375,24 @@ impl Review {
           )
         })
     });
-    let ranges = clip
-      .time_points
-      .iter()
-      .enumerate()
-      .filter_map(|(index, point)| {
-        let end = point.end_ms?;
-        Some(
-          div()
-            .absolute()
-            .left(relative(span.fraction(point.time_ms)))
-            .right(relative(1. - span.fraction(end)))
-            .top(px(25.))
-            .h(px(3.))
-            .bg(rgb(if self.point_index == Some(index) {
-              TEXT
-            } else {
-              ACCENT
-            })),
-        )
-      });
-    let markers = clip.time_points.iter().enumerate().map(|(index, point)| {
+    let points = clip.map_or(&[][..], |c| c.time_points.as_slice());
+    let ranges = points.iter().enumerate().filter_map(|(index, point)| {
+      let end = point.end_ms?;
+      Some(
+        div()
+          .absolute()
+          .left(relative(span.fraction(point.time_ms)))
+          .right(relative(1. - span.fraction(end)))
+          .top(px(25.))
+          .h(px(3.))
+          .bg(rgb(if self.point_index == Some(index) {
+            TEXT
+          } else {
+            ACCENT
+          })),
+      )
+    });
+    let markers = points.iter().enumerate().map(|(index, point)| {
       let selected = self.point_index == Some(index);
       div()
         .id(("ruler-marker", index))

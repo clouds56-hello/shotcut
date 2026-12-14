@@ -92,7 +92,7 @@ impl Review {
   // While the library is visible, retain the index between playback frames.
   // An agent can still change the contents of parked timelines.
   pub(in crate::review) fn refresh_library_uses(&mut self, cx: &mut Context<Self>) {
-    if self.preview.is_some() || self.project.is_none() || self.loading {
+    if self.preview.is_some() || self.files.active() || self.project.is_none() || self.loading {
       return;
     }
     let next = self.clip_uses();

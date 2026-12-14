@@ -31,6 +31,7 @@ pub struct PreparedMedia {
   pub start_ms: u64,
   pub end_ms: u64,
   pub aspect_ratio: f32,
+  pub dimensions: [u32; 2],
   pub time_mappings: Vec<CMTimeMapping>,
   asset: Retained<AVURLAsset>,
   composition: Option<VideoComposition>,
@@ -199,7 +200,24 @@ pub fn prepare_media(source_dir: &Path, clip: &Clip) -> Result<PreparedMedia, St
     })?;
   autoreleasepool(|_| {
     let url = file_url(&source)?;
-    inspect_asset(precise_asset(&url), clip)
+    inspect_asset(precise_asset(&url), &clip.source_file, Some(clip))
+  })
+}
+
+/// Open the native track in its own time base, without any clip framing
+/// or retained range. Only directory entries selected by the viewer are used.
+pub fn prepare_file(path: &Path) -> Result<PreparedMedia, String> {
+  let name = path
+    .file_name()
+    .and_then(|s| s.to_str())
+    .ok_or("Invalid media filename.")?;
+  if !path.is_file() {
+    return Err(format!("Source file {name} is offline."));
+  }
+  let absolute = std::path::absolute(path).map_err(|e| e.to_string())?;
+  autoreleasepool(|_| {
+    let url = file_url(&absolute)?;
+    inspect_asset(precise_asset(&url), name, None)
   })
 }
 
@@ -230,20 +248,21 @@ fn precise_asset(url: &NSURL) -> Retained<AVURLAsset> {
 
 // The synchronous AVFoundation metadata getters are used only on the background executor.
 #[allow(deprecated)]
-fn inspect_asset(asset: Retained<AVURLAsset>, clip: &Clip) -> Result<PreparedMedia, String> {
+fn inspect_asset(
+  asset: Retained<AVURLAsset>,
+  name: &str,
+  clip: Option<&Clip>,
+) -> Result<PreparedMedia, String> {
   unsafe {
     if !asset.isPlayable() {
-      return Err(format!(
-        "macOS could not play source file {}.",
-        clip.source_file
-      ));
+      return Err(format!("macOS could not play source file {name}."));
     }
     let video_type =
       AVMediaTypeVideo.ok_or_else(|| "The video media type is unavailable.".to_string())?;
     let track = asset
       .tracksWithMediaType(video_type)
       .firstObject()
-      .ok_or_else(|| format!("Source file {} has no video track.", clip.source_file))?;
+      .ok_or_else(|| format!("Source file {name} has no video track."))?;
     let asset_duration = asset.duration();
     let track_range = track.timeRange();
     let track_start = time_in_ms(
@@ -273,18 +292,18 @@ fn inspect_asset(asset: Retained<AVURLAsset>, clip: &Clip) -> Result<PreparedMed
 
     // Accept timestamps rounded at the source's edges by at most one frame.
     let tolerance = frame_ms.unwrap_or(34) as u64;
-    let start_ms = clip.start_ms.max(video_start);
-    let end_ms = clip.end_ms.min(video_end);
+    let requested = clip.map_or(video_start..video_end, |c| c.start_ms..c.end_ms);
+    let start_ms = requested.start.max(video_start);
+    let end_ms = requested.end.min(video_end);
     if start_ms >= end_ms
-      || start_ms - clip.start_ms > tolerance
-      || clip.end_ms - end_ms > tolerance
+      || start_ms - requested.start > tolerance
+      || requested.end - end_ms > tolerance
     {
-      return Err("The clip time range is outside the source video.".into());
+      return Err("The requested time range is outside the source video.".into());
     }
 
     let framing = clip
-      .framing
-      .as_ref()
+      .and_then(|c| c.framing.as_ref())
       .filter(|framing| framing.rotation_degrees.is_some() || framing.landscape_crop.is_some());
     let (transform, render_size) =
       video_framing(track.naturalSize(), track.preferredTransform(), framing)?;
@@ -307,6 +326,10 @@ fn inspect_asset(asset: Retained<AVURLAsset>, clip: &Clip) -> Result<PreparedMed
       start_ms,
       end_ms,
       aspect_ratio: (render_size.width / render_size.height) as f32,
+      dimensions: [
+        render_size.width.round() as u32,
+        render_size.height.round() as u32,
+      ],
       time_mappings,
       asset,
       composition,

@@ -31,7 +31,7 @@ struct Cache {
   frames: VecDeque<Thumbnail>,
   pool: Option<FrameKey>,
   strip: Option<FrameKey>,
-  strip_asset: Option<(String, PreparedMedia)>,
+  strip_asset: Option<(AssetKey, PreparedMedia)>,
 }
 
 struct Thumbnail {
@@ -59,9 +59,21 @@ impl Cache {
   }
 }
 
+#[derive(Clone, PartialEq, Eq, Debug)]
+enum AssetKey {
+  Clip(String),
+  File(std::path::PathBuf),
+}
+
+#[derive(Clone, Copy)]
+enum Source<'a> {
+  Clip(&'a Path, &'a Clip),
+  File(&'a Path),
+}
+
 #[derive(Clone)]
 struct FrameKey {
-  segment_id: String,
+  asset: AssetKey,
   source_ms: u64,
 }
 
@@ -87,8 +99,7 @@ impl Thumbnails {
     cx: &App,
   ) -> Option<Arc<RenderImage>> {
     self.request(
-      source_dir?,
-      clip,
+      Source::Clip(source_dir?, clip),
       kept.start + (kept.end - kept.start) / 2,
       Target::Pool,
       window,
@@ -129,24 +140,62 @@ impl Thumbnails {
     let mut images = vec![None; count];
     if let Some(dir) = source_dir {
       for index in decode_order(count) {
-        images[index] = self.request(dir, clip, source_ms(index), Target::Strip, window, cx);
+        images[index] = self.request(
+          Source::Clip(dir, clip),
+          source_ms(index),
+          Target::Strip,
+          window,
+          cx,
+        );
       }
     }
     images
   }
 
+  pub fn file_poster(&self, path: &Path, window: &Window, cx: &App) -> Option<Arc<RenderImage>> {
+    self.request(Source::File(path), 1000, Target::Pool, window, cx)
+  }
+
+  pub fn file_strip(
+    &self,
+    path: &Path,
+    count: usize,
+    span: std::ops::Range<u64>,
+    window: &Window,
+    cx: &App,
+  ) -> Vec<Option<Arc<RenderImage>>> {
+    let mut frames = vec![None; count];
+    for index in decode_order(count) {
+      let time = span.start
+        + ((span.end - span.start) as u128 * (2 * index + 1) as u128 / (2 * count) as u128) as u64;
+      frames[index] = self.request(Source::File(path), time, Target::Strip, window, cx);
+    }
+    frames
+  }
+
   fn request(
     &self,
-    source_dir: &Path,
-    clip: &Clip,
+    source: Source<'_>,
     at_ms: u64,
     target: Target,
     window: &Window,
     cx: &App,
   ) -> Option<Arc<RenderImage>> {
-    let at_ms = at_ms.clamp(clip.start_ms, clip.end_ms - 1);
-    let poster = at_ms == poster_time(clip);
-    let requested = |key: &FrameKey| key.source_ms == at_ms && key.segment_id == clip.segment_id;
+    let (at_ms, poster) = match source {
+      Source::Clip(_, clip) => {
+        let at = at_ms.clamp(clip.start_ms, clip.end_ms - 1);
+        (at, at == poster_time(clip))
+      }
+      Source::File(_) => (at_ms, matches!(target, Target::Pool)),
+    };
+    let requested = |key: &FrameKey| {
+      key.source_ms == at_ms
+        && match (&key.asset, source) {
+          (AssetKey::Clip(id), Source::Clip(_, clip)) => *id == clip.segment_id,
+          (AssetKey::File(stored), Source::File(path)) => stored == path,
+          _ => false,
+        }
+    };
     let mut cache = self.0.borrow_mut();
     if let Some(index) = cache.frames.iter().position(|frame| requested(&frame.key)) {
       let frame = cache.frames.remove(index)?;
@@ -168,7 +217,10 @@ impl Thumbnails {
       return None;
     }
     let key = FrameKey {
-      segment_id: clip.segment_id.clone(),
+      asset: match source {
+        Source::Clip(_, clip) => AssetKey::Clip(clip.segment_id.clone()),
+        Source::File(path) => AssetKey::File(path.to_owned()),
+      },
       source_ms: at_ms,
     };
     *pending = Some(key.clone());
@@ -177,15 +229,20 @@ impl Thumbnails {
       Target::Strip => cache
         .strip_asset
         .take()
-        .filter(|(segment_id, _)| *segment_id == key.segment_id)
+        .filter(|(id, _)| *id == key.asset)
         .map(|(_, asset)| asset),
     };
-    let clip = clip.clone();
-    let directory = source_dir.to_owned();
+    let (path, clip) = match source {
+      Source::File(path) => (path.to_owned(), None),
+      Source::Clip(dir, clip) => (dir.to_owned(), Some(clip.clone())),
+    };
     let generation = cache.generation;
     let cache = self.0.clone();
     let task = cx.background_spawn(async move {
-      let media = prepared.or_else(|| media::prepare_media(&directory, &clip).ok())?;
+      let media = prepared.or_else(|| match clip {
+        Some(clip) => media::prepare_media(&path, &clip).ok(),
+        None => media::prepare_file(&path).ok(),
+      })?;
       let image = media
         .thumbnail(at_ms)
         .map(|frame| Arc::new(RenderImage::new([frame])));
@@ -203,7 +260,7 @@ impl Thumbnails {
           if cache.generation == generation {
             let image = result.and_then(|(media, image)| {
               if matches!(target, Target::Strip) {
-                cache.strip_asset = Some((key.segment_id.clone(), media));
+                cache.strip_asset = Some((key.asset.clone(), media));
               }
               image
             });
@@ -238,7 +295,7 @@ mod tests {
     let mut cache = Cache::default();
     let entry = |index: usize, poster| Thumbnail {
       key: FrameKey {
-        segment_id: index.to_string(),
+        asset: AssetKey::Clip(index.to_string()),
         source_ms: u64::from(poster),
       },
       poster,
@@ -255,9 +312,15 @@ mod tests {
       cache.frames.iter().filter(|item| item.poster).count(),
       TAPE_THUMBNAILS
     );
-    assert_eq!(cache.frames.back().unwrap().key.segment_id, "0");
+    assert_eq!(
+      cache.frames.back().unwrap().key.asset,
+      AssetKey::Clip("0".into())
+    );
     cache.insert(entry(TAPE_THUMBNAILS, true));
-    assert_eq!(cache.frames.back().unwrap().key.segment_id, "1");
+    assert_eq!(
+      cache.frames.back().unwrap().key.asset,
+      AssetKey::Clip("1".into())
+    );
     assert_eq!(cache.frames.len(), CACHE_CAPACITY);
   }
 }

@@ -83,6 +83,19 @@ impl Review {
 
   pub(super) fn agent_seek(&mut self, target: Seek, cx: &mut Context<Self>) -> Result<(), String> {
     self.keep_cut()?;
+    if self.files.active() {
+      if target.segment_id.is_none()
+        && target.shot_id.is_none()
+        && target.event.is_none()
+        && !target.inspect
+        && target.timecode.is_none()
+        && target.tape_ms.is_none()
+        && let Some(t) = target.source_ms
+      {
+        return self.seek_file(t, cx);
+      }
+      return Err("Seek within a file using source_ms alone.".into());
+    }
     if let Some(number) = target.event {
       if target.timecode.is_some()
         || target.tape_ms.is_some()
@@ -146,6 +159,17 @@ impl Review {
     window: &mut Window,
     cx: &mut Context<Self>,
   ) -> Result<(), String> {
+    if self.files.active() && matches!(action, Transport::Previous {} | Transport::Next {}) {
+      self.move_file(
+        if matches!(action, Transport::Next {}) {
+          1
+        } else {
+          -1
+        },
+        cx,
+      );
+      return Ok(());
+    }
     if matches!(action, Transport::Pause {}) {
       if self.comparison.playing() {
         self.stop_trial(cx);

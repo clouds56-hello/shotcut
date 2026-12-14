@@ -71,7 +71,7 @@ impl Review {
         .is_some_and(|id| self.sequence(id).is_ok())
   }
 
-  pub(super) fn park_tab(&mut self) {
+  pub(in crate::review) fn park_tab(&mut self) {
     if !self.can_park_tab() {
       return;
     }
@@ -130,7 +130,11 @@ impl Review {
     self.sync_music(cx);
   }
 
-  pub(super) fn show_library(&mut self, cx: &mut Context<Self>) {
+  pub(in crate::review) fn show_library(&mut self, cx: &mut Context<Self>) {
+    if let Some(saved) = self.take_file_return() {
+      self.restore_review(saved, cx);
+      return;
+    }
     self.park_tab();
     self.return_to_review(cx);
     self.drafts.error = None;

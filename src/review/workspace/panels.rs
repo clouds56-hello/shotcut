@@ -206,7 +206,7 @@ impl Review {
   pub(in crate::review) fn panel_layout(&self, width: Pixels) -> PanelLayout {
     let width = f32::from(width).round() as u16;
     let panels = self.active_panels();
-    if self.current().is_none() {
+    if self.current().is_none() && !self.files.active() {
       let empty = Panels {
         pool: self.preview.is_none() && panels.pool,
         inspector: false,

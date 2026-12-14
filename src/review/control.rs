@@ -21,6 +21,8 @@ fn draw_offscreen(window: &mut Window, cx: &mut App) {
 
 #[derive(Default)]
 pub(super) struct Connection {
+  #[cfg(feature = "visual-tests")]
+  pub(super) still: Option<std::sync::Arc<gpui::RenderImage>>,
   worker: Option<Task<()>>,
   watching: bool,
   agent_sequence: Option<String>,
@@ -53,6 +55,7 @@ const OPS: &[&str] = &[
   "wait",
   "watch",
   "clips",
+  "files",
   "timeline",
   "edit_index",
   "reference",
@@ -96,6 +99,7 @@ fn read_only(command: &Value) -> bool {
           Some("patch" | "set_curve" | "set" | "apply" | "bypass" | "replace")
         )
     }
+    Some("files") => action == Some("list"),
     Some("history") => matches!(action, Some("get" | "list")),
     Some("project") => action == Some("list"),
     Some("trim") => command["dry_run"] == true,
@@ -221,6 +225,33 @@ impl Review {
         // those extra frames. Bound the work well below the socket deadline.
         #[cfg(feature = "visual-tests")]
         if offscreen && command["op"] == "window_frame" {
+          // A native AVPlayerView is outside the GPUI scene. Decode the
+          // paused sample on demand from the exact asset in the player.
+          let still = view
+            .read_with(cx, |v, _| {
+              if v.transport_rate() != 0.
+                || v.snapshot.seeking
+                || !v.snapshot.ready
+                || v.monitor_position().is_some()
+                || v.comparison.active()
+              {
+                return None;
+              }
+              Some((v.player.as_ref().ok()?.still_asset()?, v.snapshot.source_ms))
+            })
+            .ok()
+            .flatten();
+          if let Some((asset, at)) = still {
+            let image = cx
+              .background_executor()
+              .spawn(async move { asset.skim_frame(at) })
+              .await;
+            if let Some(frame) = image {
+              let _ = view.update(cx, |v, _| {
+                v.control.still = Some(std::sync::Arc::new(gpui::RenderImage::new([frame])))
+              });
+            }
+          }
           let until = Instant::now() + Duration::from_secs(2);
           while Instant::now() < until
             && cx
@@ -290,6 +321,10 @@ impl Review {
               }
               Ok(data)
             });
+            #[cfg(feature = "visual-tests")]
+            if let Some(frame) = view.control.still.take() {
+              cx.drop_image(frame, Some(window));
+            }
             view.drafts.book.agent = false;
             if update_uses {
               view.refresh_library_uses(cx);
@@ -372,6 +407,9 @@ impl Review {
       "decision":self.flag_filter, "flag_counts":self.preview.is_none().then_some(self.flag_counts),
     });
     let sequence = self.preview.is_some();
+    view["file_count"] = json!(self.files.count());
+    view["file_query"] = json!(self.file_search.read(cx).query());
+    view["files_unclipped"] = json!(self.files.unclipped);
     view["library_mode"] = json!(sequence.then_some(self.studio.pool_mode));
     view["library_scope"] = json!(sequence.then_some(self.studio.scope));
     view["library_query"] = json!(sequence.then(|| self.pool_search.read(cx).query()));
@@ -390,7 +428,7 @@ impl Review {
     };
     let shot = self.current_row().map(|row| row + 1);
     let tape_ms = self.tape_position();
-    json!({
+    let mut state = json!({
       "revision":self.control.revision, "rendered_revision":self.control.rendered,
       "offscreen":self.offscreen,"window_active":window.is_window_active(),
       "window_visible":window.is_visible(), "settled":self.agent_settled(false), "loading":self.loading, "load_failed":self.load_error.is_some(),
@@ -412,7 +450,13 @@ impl Review {
       "music":self.agent_music_state(),"notes":self.agent_notes_state(),
       "view":self.agent_view_state(window, cx),
       "effects":self.effects_state(),"render":self.render_state(),
-    })
+    });
+    state["files"] = self.file_state(cx);
+    if self.files.active() {
+      state["duration_ms"] = json!(self.snapshot.end_ms.saturating_sub(self.snapshot.start_ms));
+      state["tape_ms"] = Value::Null;
+    }
+    state
   }
 
   fn execute(
@@ -480,14 +524,16 @@ impl Review {
         || self.notes.saving()
         || self.search.read(cx).is_composing()
         || self.pool_search.read(cx).is_composing()
+        || self.file_search.read(cx).is_composing()
       {
         return Err("Finish loading, dragging or writing before changing the viewer.".into());
       }
-      let navigate = command["op"] == "project"
-        && matches!(
-          command["action"].as_str(),
-          Some("library" | "source" | "open" | "match_frame")
-        );
+      let navigate = command["op"] == "files"
+        || command["op"] == "project"
+          && matches!(
+            command["action"].as_str(),
+            Some("library" | "source" | "open" | "match_frame")
+          );
       if self.drafts.busy()
         && !(navigate && !self.drafts.blocks_navigation())
         && !(command["op"] == "edit" && command["action"] == "cancel_compare")
@@ -500,7 +546,18 @@ impl Review {
         return Err("Pause the cut trial first.".into());
       }
     }
+    if write
+      && parked.is_none()
+      && self.files.active()
+      && !matches!(
+        command["op"].as_str(),
+        Some("files" | "view" | "transport" | "seek" | "project" | "history" | "reload")
+      )
+    {
+      return Err("Return to Clips or open a sequence before changing clip decisions.".into());
+    }
     match command["op"].as_str() {
+      Some("files") => return self.agent_files(command, window, cx),
       Some("effects" | "camera" | "shot" | "transition" | "speed") => {
         return self.agent_effects(parked, command, cx);
       }
@@ -546,6 +603,8 @@ impl Review {
           "marks_actions":["in","out","clear","set","marker","next","previous","play","loop"],
           "transport_actions":playback::TRANSPORT, "cut_actions":playback::CUTS,
         });
+        capabilities["files_actions"] =
+          json!(["list", "open", "match", "filter", "clips", "refresh"]);
         capabilities["flag_filters"] = json!(flags::Filter::ALL);
         capabilities["viewer_zoom"] = json!([1., viewer::MAX_ZOOM]);
         capabilities["viewer_center"] = json!([0., 1.]);
@@ -611,10 +670,13 @@ impl Review {
         return serde_json::from_str(&json).map_err(|_| "Unable to prepare the reference.".into());
       }
       Command::Reload {} => {
-        self.require_review()?;
-        if self.project.is_some() {
+        if self.files.active() {
+          self.refresh_files(cx);
+        } else if self.project.is_some() {
+          self.require_review()?;
           self.reload_project(cx)?;
         } else {
+          self.require_review()?;
           self.reload(cx);
         }
       }
@@ -675,7 +737,7 @@ impl Review {
   }
 
   fn require_review(&self) -> Result<(), String> {
-    if self.preview.is_some() {
+    if self.preview.is_some() || self.files.active() {
       Err("Return to source review first.".into())
     } else {
       Ok(())

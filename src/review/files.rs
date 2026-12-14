@@ -1,0 +1,319 @@
+//! Full recordings have a separate selection and search. They use the same
+//! native viewer as clips and never enter the clip or sequence ID space.
+mod agent;
+mod strip;
+mod view;
+
+use super::*;
+use crate::library::{SourceFile, SourceFiles};
+use std::{cell::Cell, ops::Range};
+
+#[derive(Default)]
+pub(super) struct Browser {
+  sources: SourceFiles,
+  visible: Vec<usize>,
+  selected: Option<usize>,
+  saved: Option<Box<preview::ReturnPoint>>,
+  bookmark: Option<(String, u64)>,
+  pub(super) unclipped: bool,
+  scroll: UniformListScrollHandle,
+  segments: UniformListScrollHandle,
+  focus: Cell<Option<usize>>,
+  dimensions: Option<[u32; 2]>,
+}
+
+impl Browser {
+  pub(super) fn active(&self) -> bool {
+    self.saved.is_some()
+  }
+  pub(super) fn saved_review(&self) -> Option<&preview::ReturnPoint> {
+    self.saved.as_deref()
+  }
+  pub(super) fn visible_count(&self) -> usize {
+    self.visible.len()
+  }
+  fn unclipped_count(&self) -> usize {
+    self.sources.unclipped_count
+  }
+  pub(super) fn count(&self) -> usize {
+    self.sources.items.len()
+  }
+  pub(super) fn selected(&self) -> Option<&SourceFile> {
+    self.selected.and_then(|i| self.sources.items.get(i))
+  }
+  pub(super) fn row(&self) -> Option<usize> {
+    self
+      .selected
+      .and_then(|i| self.visible.binary_search(&i).ok())
+  }
+  fn find(&self, name: &str) -> Option<usize> {
+    self
+      .sources
+      .items
+      .binary_search_by(|file| file.name.as_str().cmp(name))
+      .ok()
+  }
+  fn reveal(&self) {
+    if let Some(row) = self.row() {
+      self.scroll.scroll_to_item(row, ScrollStrategy::Nearest);
+    }
+  }
+}
+
+impl Review {
+  pub(super) fn replace_files(&mut self, sources: SourceFiles, cx: &mut Context<Self>) {
+    self.files.sources = sources;
+    self.files.selected = None;
+    self.files.scroll = UniformListScrollHandle::new();
+    self.filter_files(cx);
+  }
+
+  // Refresh just the source folder. This must leave parked drafts, clip
+  // decisions and the current decoder alone when the file is unchanged.
+  pub(super) fn refresh_files(&mut self, cx: &mut Context<Self>) {
+    if self.loading || !self.files.active() || self.scrub.is_some() {
+      return;
+    }
+    let scan = self.files.sources.rescan(self.source_dir.clone());
+    let generation = self.load_generation;
+    self.loading = true;
+    cx.notify();
+    let work = cx.background_spawn(async move { scan() });
+    cx.spawn(async move |view, cx| {
+      let files = work.await;
+      let _ = view.update(cx, |v, cx| {
+        if v.load_generation != generation {
+          return;
+        }
+        v.loading = false;
+        let current = v
+          .files
+          .selected()
+          .map(|f| (f.name.clone(), f.path.clone(), f.bytes));
+        let t = v.file_time();
+        v.replace_files(files, cx);
+        v.thumbnails.clear(cx);
+        if !v.files.active() {
+          return;
+        }
+        if let Some((name, path, size)) = current
+          && let Some(i) = v.files.find(&name)
+        {
+          let file = &v.files.sources.items[i];
+          if file.path == path && file.bytes == size && v.snapshot.ready {
+            v.files.selected = Some(i);
+            v.files.reveal();
+          } else {
+            v.load_file(Some((i, Some(t))), cx);
+          }
+        } else {
+          let next = v.files.visible.first().map(|&i| (i, None));
+          v.load_file(next, cx);
+        }
+      });
+    })
+    .detach();
+  }
+
+  pub(super) fn filter_files(&mut self, cx: &mut Context<Self>) {
+    let query = self.file_search.read(cx).query().trim().to_lowercase();
+    self.files.visible = self
+      .files
+      .sources
+      .items
+      .iter()
+      .enumerate()
+      .filter(|(_, file)| !self.files.unclipped || file.clips.is_empty())
+      .filter(|(_, file)| query.is_empty() || file.name.to_lowercase().contains(&query))
+      .map(|(i, _)| i)
+      .collect();
+    self.files.reveal();
+    cx.notify();
+  }
+
+  pub(super) fn reset_source_folder(&mut self, cx: &mut Context<Self>) {
+    self.files = Browser::default();
+    self.file_search.update(cx, |s, cx| s.clear(cx));
+  }
+
+  fn clear_file_query(&mut self, cx: &mut Context<Self>) {
+    self.file_search.update(cx, |s, cx| s.clear(cx));
+    self.filter_files(cx);
+  }
+
+  pub(super) fn file_time(&self) -> u64 {
+    self
+      .scrub
+      .as_ref()
+      .map_or(self.snapshot.source_ms, |s| s.source_ms)
+  }
+
+  fn matched_file(&self) -> Option<(usize, u64)> {
+    let (source, time) = if self.preview.is_some() {
+      self.shot_source_frame(None).ok()?
+    } else {
+      (self.selected?, self.review_position(self.current()?))
+    };
+    Some((self.files.sources.containing(source)?, time))
+  }
+
+  pub(super) fn open_files(
+    &mut self,
+    target: Option<(usize, Option<u64>)>,
+    cx: &mut Context<Self>,
+  ) -> Result<(), String> {
+    self.can_navigate_project()?;
+    if self.files.active() && target.is_none() {
+      return Ok(());
+    }
+    let prior = self
+      .files
+      .bookmark
+      .as_ref()
+      .and_then(|(name, time)| self.files.find(name).map(|i| (i, *time)));
+    let choice = target
+      .or_else(|| {
+        prior
+          .or_else(|| self.matched_file())
+          .filter(|(i, _)| self.files.visible.contains(i))
+          .map(|(i, time)| (i, Some(time)))
+      })
+      .or_else(|| self.files.visible.first().map(|&i| (i, None)));
+    if !self.files.active() {
+      let saved = self.take_review_for_file(cx);
+      self.files.saved = Some(Box::new(saved));
+      self.notes.open = false;
+      self.panels.show_pool();
+      self.restore = None;
+      self.point_index = None;
+      self.marks = Default::default();
+    }
+    if let Some((index, _)) = choice
+      && !self.files.visible.contains(&index)
+    {
+      self.files.unclipped = false;
+      self.clear_file_query(cx);
+    }
+    self.load_file(choice, cx);
+    Ok(())
+  }
+
+  pub(super) fn take_file_return(&mut self) -> Option<preview::ReturnPoint> {
+    let saved = self.files.saved.take()?;
+    if let Some(file) = self.files.selected() {
+      self.files.bookmark = Some((file.name.clone(), self.file_time()));
+    }
+    self.files.selected = None;
+    self.files.dimensions = None;
+    self.media_generation += 1;
+    if let Ok(player) = &mut self.player {
+      player.unload()
+    }
+    self.snapshot = Default::default();
+    self.media = MediaState::Empty;
+    self.scrub = None;
+    Some(*saved)
+  }
+
+  pub(super) fn close_files(&mut self, cx: &mut Context<Self>) {
+    if let Some(saved) = self.take_file_return() {
+      self.restore_review(saved, cx);
+    }
+  }
+
+  fn load_file(&mut self, target: Option<(usize, Option<u64>)>, cx: &mut Context<Self>) {
+    self.reset_monitor(cx);
+    self.media_generation += 1;
+    let generation = self.media_generation;
+    self.media = MediaState::Empty;
+    self.snapshot = Snapshot::default();
+    self.files.selected = target.map(|(i, _)| i);
+    self.files.dimensions = None;
+    self.files.segments = UniformListScrollHandle::new();
+    self.files.focus.set(None);
+    self.files.reveal();
+    self.scrub = None;
+    self.status = None;
+    cx.notify();
+    let Ok(player) = &mut self.player else { return };
+    player.unload();
+    let Some(file) = self.files.selected() else {
+      return;
+    };
+    let Some(path) = file.path.clone() else {
+      self.media = MediaState::Failed("Source file offline".into());
+      return;
+    };
+    self.media = MediaState::Loading;
+    let task = cx.background_spawn(async move { media::prepare_file(&path) });
+    cx.spawn(async move |view, cx| {
+      let result = task.await;
+      let _ = view.update(cx, |view, cx| {
+        if view.media_generation != generation || !view.files.active() {
+          return;
+        }
+        let Ok(player) = &mut view.player else { return };
+        view.media = result
+          .and_then(|asset| {
+            let aspect_ratio = asset.aspect_ratio;
+            view.files.dimensions = Some(asset.dimensions);
+            let at = target
+              .and_then(|(_, t)| t)
+              .unwrap_or(asset.start_ms)
+              .clamp(asset.start_ms, asset.end_ms);
+            player.set_muted(view.offscreen || view.muted);
+            player.load(asset, at)?;
+            Ok(MediaState::Loaded { aspect_ratio })
+          })
+          .unwrap_or_else(MediaState::Failed);
+        view.refresh_player(cx);
+        cx.notify();
+      });
+    })
+    .detach();
+  }
+
+  pub(super) fn move_file(&mut self, delta: isize, cx: &mut Context<Self>) {
+    let row = self
+      .files
+      .row()
+      .map_or(Some(0), |i| i.checked_add_signed(delta));
+    if let Some(&i) = row.and_then(|row| self.files.visible.get(row)) {
+      self.load_file(Some((i, None)), cx)
+    }
+  }
+
+  pub(super) fn seek_file(&mut self, ms: u64, cx: &mut Context<Self>) -> Result<(), String> {
+    if !self.snapshot.ready || !(self.snapshot.start_ms..=self.snapshot.end_ms).contains(&ms) {
+      return Err("Choose a position inside the loaded source file.".into());
+    }
+    let player = self.player.as_mut().map_err(|e| e.clone())?;
+    player.pause();
+    player.seek(ms);
+    self.refresh_player(cx);
+    cx.notify();
+    Ok(())
+  }
+
+  fn clip_from_file(&mut self, index: usize, cx: &mut Context<Self>) -> Result<(), String> {
+    if !self
+      .files
+      .selected()
+      .is_some_and(|f| f.clips.contains(&index))
+    {
+      return Err("The selected file does not contain that clip.".into());
+    }
+    let clip = &self.library.clips[index];
+    let t = self.file_time();
+    let at = if (clip.start_ms..clip.end_ms).contains(&t) {
+      t
+    } else {
+      clip.start_ms
+    };
+    self.open_library_clip(index, at, cx)
+  }
+
+  fn file_range(&self) -> Range<u64> {
+    self.snapshot.start_ms..self.snapshot.end_ms
+  }
+}

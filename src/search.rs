@@ -91,6 +91,14 @@ impl SearchInput {
     }
   }
 
+  pub fn for_files(cx: &mut Context<Self>) -> Self {
+    Self {
+      element_id: "file-search-input",
+      placeholder: "Find source files    ⌘F",
+      ..Self::new(cx)
+    }
+  }
+
   pub fn for_pool(cx: &mut Context<Self>) -> Self {
     Self {
       element_id: "pool-search-input",

@@ -1,0 +1,166 @@
+use super::*;
+use serde::Deserialize;
+use serde_json::{Value, json};
+
+#[derive(Deserialize)]
+#[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
+enum Request {
+  List {
+    offset: Option<usize>,
+    limit: Option<usize>,
+    visible: Option<bool>,
+  },
+  Open {
+    source_file: Option<String>,
+    source_ms: Option<u64>,
+  },
+  Match {},
+  Refresh {},
+  Filter {
+    query: Option<String>,
+    unclipped: Option<bool>,
+  },
+  Clips {
+    clip_id: Option<String>,
+  },
+}
+
+impl Review {
+  pub(in crate::review) fn file_state(&self, cx: &App) -> Value {
+    let file = self.files.selected();
+    let ready = self.snapshot.ready && self.files.active();
+    let error = if self.files.active() {
+      match &self.media {
+        MediaState::Failed(message) => Some(message),
+        _ => self.snapshot.error.as_ref(),
+      }
+    } else {
+      None
+    };
+    json!({
+      "active":self.files.active(),"count":self.files.count(),"visible_count":self.files.visible.len(),
+      "unclipped_count":self.files.unclipped_count(),
+      "query":self.file_search.read(cx).query(),"unclipped":self.files.unclipped,
+      "source_file":file.map(|f|&f.name),"clip_count":file.map(|f|f.clips.len()),
+      "start_ms":ready.then_some(self.snapshot.start_ms),"end_ms":ready.then_some(self.snapshot.end_ms),
+      "dimensions":self.files.dimensions,"error":error,"folder_error":self.files.sources.error,
+    })
+  }
+
+  pub(in crate::review) fn agent_files(
+    &mut self,
+    mut command: Value,
+    window: &mut Window,
+    cx: &mut Context<Self>,
+  ) -> Result<Value, String> {
+    command
+      .as_object_mut()
+      .ok_or("Expected a files request.")?
+      .remove("op");
+    let action: Request =
+      serde_json::from_value(command).map_err(|_| "Invalid files action or fields.")?;
+    match action {
+      Request::List {
+        offset,
+        limit,
+        visible,
+      } => {
+        let offset = offset.unwrap_or(0);
+        let limit = limit.unwrap_or(100);
+        if !(1..=500).contains(&limit) {
+          return Err("Use a page size of 1 to 500 files.".into());
+        }
+        let filtered = visible.unwrap_or(false);
+        let total = if filtered {
+          self.files.visible.len()
+        } else {
+          self.files.count()
+        };
+        let files: Vec<_> = (offset..total)
+          .take(limit)
+          .map(|row| {
+            let i = if filtered {
+              self.files.visible[row]
+            } else {
+              row
+            };
+            let file = &self.files.sources.items[i];
+            let clips: Vec<_> = file
+              .clips
+              .iter()
+              .map(|&index| {
+                let c = &self.library.clips[index];
+                json!({"clip_id":c.segment_id,"start_ms":c.start_ms,"end_ms":c.end_ms})
+              })
+              .collect();
+            json!({"source_file":file.name,"available":file.path.is_some(),"bytes":file.bytes,
+            "clip_count":clips.len(),"clips":clips})
+          })
+          .collect();
+        return Ok(
+          json!({"offset":offset,"total":total,"files":files,"error":self.files.sources.error}),
+        );
+      }
+      Request::Open {
+        source_file,
+        source_ms,
+      } => {
+        let target = match source_file {
+          Some(name) => Some((
+            self.files.find(&name).ok_or("Unknown source file.")?,
+            source_ms,
+          )),
+          None if source_ms.is_some() => return Err("Specify source_file with source_ms.".into()),
+          None => None,
+        };
+        self.open_files(target, cx)?;
+      }
+      Request::Refresh {} => {
+        if !self.files.active() {
+          return Err("Open Files before refreshing the folder.".into());
+        }
+        self.refresh_files(cx);
+      }
+      Request::Match {} => {
+        let (file, time) = self
+          .matched_file()
+          .ok_or("Select a clip or shot to match.")?;
+        self.open_files(Some((file, Some(time))), cx)?;
+      }
+      Request::Filter { query, unclipped } => {
+        if query
+          .as_ref()
+          .is_some_and(|text| text.contains(['\r', '\n', '\0']))
+        {
+          return Err("Use a single-line file search.".into());
+        }
+        if let Some(query) = query {
+          self.file_search.update(cx, |s, cx| s.set_text(query, cx))
+        }
+        if let Some(unclipped) = unclipped {
+          self.files.unclipped = unclipped
+        }
+        self.filter_files(cx);
+        return Ok(self.file_state(cx));
+      }
+      Request::Clips { clip_id } => {
+        if let Some(id) = clip_id {
+          let index = self
+            .library
+            .clips
+            .iter()
+            .position(|c| c.segment_id == id)
+            .ok_or("Unknown clip.")?;
+          self.clip_from_file(index, cx)?;
+        } else {
+          self.can_navigate_project()?;
+          self.show_library(cx);
+          self.panels.show_pool();
+          self.notes.open = false;
+        }
+      }
+    }
+    self.focus_player(window, cx);
+    Ok(self.file_state(cx))
+  }
+}
