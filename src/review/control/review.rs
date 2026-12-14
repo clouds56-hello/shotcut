@@ -69,6 +69,8 @@ pub(super) struct View {
 pub(super) enum Marks {
   In {},
   Out {},
+  GoIn {},
+  GoOut {},
   Clear {},
   Set { start_ms: u64, end_ms: u64 },
   Marker { number: usize, range: Option<bool> },
@@ -138,6 +140,11 @@ impl Review {
   }
 
   pub(super) fn agent_reference(&self) -> Result<Value, String> {
+    if self.files.active() {
+      self.require_frame()?;
+      let (file, range) = self.file_reference().ok_or("Choose a recording first.")?;
+      return Ok(json!({"source_file":file,"start_ms":range.start,"end_ms":range.end}));
+    }
     let index = self.selected.ok_or("Select a source clip first.")?;
     let clip = self.playback_clip(index);
     let range = self.selection().unwrap_or(clip.start_ms..clip.end_ms);
@@ -382,22 +389,31 @@ impl Review {
     window: &mut Window,
     cx: &mut Context<Self>,
   ) -> Result<(), String> {
-    self.require_review()?;
+    if !self.files.active()
+      || matches!(
+        action,
+        Marks::Marker { .. } | Marks::Next {} | Marks::Previous {}
+      )
+    {
+      self.require_review()?;
+    }
     self.require_frame()?;
     match action {
       Marks::In {} => self.mark(marks::Mark::In, window, cx),
       Marks::Out {} => self.mark(marks::Mark::Out, window, cx),
+      Marks::GoIn {} => self.jump_mark(marks::Mark::In, window, cx)?,
+      Marks::GoOut {} => self.jump_mark(marks::Mark::Out, window, cx)?,
       Marks::Clear {} => self.clear_marks(cx),
       Marks::Set { start_ms, end_ms } => {
         if start_ms < self.snapshot.start_ms || end_ms > self.snapshot.end_ms || start_ms >= end_ms
         {
-          return Err("Marks must stay inside the active clip.".into());
+          return Err("Marks must stay inside the current source.".into());
         }
         self.clear_marks(cx);
-        self.marks = marks::Marks {
+        self.set_source_marks(marks::Marks {
           start: Some(start_ms),
           end: Some(end_ms),
-        };
+        });
       }
       Marks::Marker { number, range } => {
         let index = number

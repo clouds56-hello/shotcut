@@ -38,6 +38,7 @@ impl Review {
       None
     };
     json!({
+      "marked_count":self.files.selections.len(),
       "active":self.files.active(),"count":self.files.count(),"visible_count":self.files.visible.len(),
       "unclipped_count":self.files.unclipped_count(),
       "query":self.file_search.read(cx).query(),"unclipped":self.files.unclipped,
@@ -94,6 +95,7 @@ impl Review {
               })
               .collect();
             json!({"source_file":file.name,"available":file.path.is_some(),"bytes":file.bytes,
+            "range":self.files.selections.get(&file.name).map(|s|&s.range),
             "clip_count":clips.len(),"clips":clips})
           })
           .collect();

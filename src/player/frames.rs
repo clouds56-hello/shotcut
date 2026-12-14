@@ -6,16 +6,17 @@ use std::ops::Range;
 
 impl Playback {
   pub(super) fn frame_bounds(&self, previous: bool) -> Range<u64> {
+    self.frame_bounds_at(self.source_time(), previous)
+  }
+
+  pub(super) fn frame_bounds_at(&self, time: CMTime, previous: bool) -> Range<u64> {
     let frames = TrackFrames {
       track: &self.track,
       mappings: &self.time_mappings,
     };
-    resolve_frame(
-      self.source_time(),
-      previous,
-      self.start_ms..self.end_ms,
-      |at| frames.at(at),
-    )
+    resolve_frame(time, previous, self.start_ms..self.end_ms, |at| {
+      frames.at(at)
+    })
   }
 }
 

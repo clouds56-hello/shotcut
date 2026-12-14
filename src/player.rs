@@ -198,6 +198,14 @@ impl Player {
     Some(self.clip.as_ref()?.frame_bounds(false))
   }
 
+  // Out is exclusive in the data model. Navigate to the first instant
+  // of its last sample so stepping forward leaves the selection.
+  pub fn last_frame_start(&self, range: &Range<u64>) -> Option<u64> {
+    let clip = self.clip.as_ref()?;
+    let frame = clip.frame_bounds_at(media_time(range.end.checked_sub(1)?), false);
+    Some(frame.start.max(range.start))
+  }
+
   pub fn shuttle(&mut self, rate: f32) {
     if rate == 0. || !rate.is_finite() {
       self.pause();

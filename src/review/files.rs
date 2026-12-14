@@ -3,16 +3,23 @@
 mod agent;
 mod strip;
 mod view;
+pub(super) use view::count_label;
 
 use super::*;
 use crate::library::{SourceFile, SourceFiles};
-use std::{cell::Cell, ops::Range};
+use std::{cell::Cell, collections::HashMap, ops::Range};
+
+struct Selection {
+  marks: marks::Marks,
+  range: Range<u64>,
+}
 
 #[derive(Default)]
 pub(super) struct Browser {
   sources: SourceFiles,
   visible: Vec<usize>,
   selected: Option<usize>,
+  selections: HashMap<String, Selection>,
   saved: Option<Box<preview::ReturnPoint>>,
   bookmark: Option<(String, u64)>,
   pub(super) unclipped: bool,
@@ -47,11 +54,23 @@ impl Browser {
       .and_then(|i| self.visible.binary_search(&i).ok())
   }
   fn find(&self, name: &str) -> Option<usize> {
+    self.sources.find(name)
+  }
+  pub(super) fn current_marks(&self) -> marks::Marks {
     self
-      .sources
-      .items
-      .binary_search_by(|file| file.name.as_str().cmp(name))
-      .ok()
+      .selected()
+      .and_then(|f| self.selections.get(&f.name))
+      .map(|s| s.marks)
+      .unwrap_or_default()
+  }
+  pub(super) fn set_marks(&mut self, marks: marks::Marks, bounds: Range<u64>) {
+    let Some(file) = self.selected() else { return };
+    let name = file.name.clone();
+    if let Some(range) = marks.range(bounds) {
+      self.selections.insert(name, Selection { marks, range });
+    } else {
+      self.selections.remove(&name);
+    }
   }
   fn reveal(&self) {
     if let Some(row) = self.row() {
@@ -62,6 +81,13 @@ impl Browser {
 
 impl Review {
   pub(super) fn replace_files(&mut self, sources: SourceFiles, cx: &mut Context<Self>) {
+    let previous = &self.files.sources;
+    self.files.selections.retain(|name, _| {
+      previous
+        .find(name)
+        .zip(sources.find(name))
+        .is_some_and(|(a, b)| previous.items[a].unchanged(&sources.items[b]))
+    });
     self.files.sources = sources;
     self.files.selected = None;
     self.files.scroll = UniformListScrollHandle::new();
@@ -86,21 +112,18 @@ impl Review {
           return;
         }
         v.loading = false;
-        let current = v
-          .files
-          .selected()
-          .map(|f| (f.name.clone(), f.path.clone(), f.bytes));
+        let current = v.files.selected().and_then(|file| {
+          let i = files.find(&file.name)?;
+          Some((i, file.unchanged(&files.items[i])))
+        });
         let t = v.file_time();
         v.replace_files(files, cx);
         v.thumbnails.clear(cx);
         if !v.files.active() {
           return;
         }
-        if let Some((name, path, size)) = current
-          && let Some(i) = v.files.find(&name)
-        {
-          let file = &v.files.sources.items[i];
-          if file.path == path && file.bytes == size && v.snapshot.ready {
+        if let Some((i, unchanged)) = current {
+          if unchanged && v.snapshot.ready {
             v.files.selected = Some(i);
             v.files.reveal();
           } else {
@@ -205,6 +228,7 @@ impl Review {
     }
     self.files.selected = None;
     self.files.dimensions = None;
+    self.status = None;
     self.media_generation += 1;
     if let Ok(player) = &mut self.player {
       player.unload()
@@ -288,6 +312,7 @@ impl Review {
       return Err("Choose a position inside the loaded source file.".into());
     }
     let player = self.player.as_mut().map_err(|e| e.clone())?;
+    self.status = None;
     player.pause();
     player.seek(ms);
     self.refresh_player(cx);
@@ -311,6 +336,16 @@ impl Review {
       clip.start_ms
     };
     self.open_library_clip(index, at, cx)
+  }
+
+  pub(super) fn file_reference(&self) -> Option<(&str, Range<u64>)> {
+    let file = self.files.selected()?;
+    self.snapshot.ready.then(|| {
+      (
+        file.name.as_str(),
+        self.selection().unwrap_or_else(|| self.file_range()),
+      )
+    })
   }
 
   fn file_range(&self) -> Range<u64> {

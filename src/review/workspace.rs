@@ -448,9 +448,11 @@ impl Render for Review {
           .on_action(cx.listener(|view, _: &RedoReview, window, cx| {
             view.revisit_flag(flags::Step::Redo, window, cx)
           }))
-          .on_action(cx.listener(|view, _: &LoopRange, window, cx| {
-            view.preview_range(Audition::Loop, window, cx)
-          }))
+      })
+      .when(!preview && !composing, |root| {
+        root.on_action(cx.listener(|view, _: &LoopRange, window, cx| {
+          view.preview_range(Audition::Loop, window, cx)
+        }))
       })
       .when(!composing, |root| {
         root.on_action(

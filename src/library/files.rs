@@ -8,7 +8,17 @@ pub(crate) struct SourceFile {
   pub name: String,
   pub path: Option<PathBuf>,
   pub bytes: Option<u64>,
+  modified: Option<std::time::SystemTime>,
   pub clips: Vec<usize>,
+}
+
+impl SourceFile {
+  pub fn unchanged(&self, other: &Self) -> bool {
+    self.path.is_some()
+      && self.path == other.path
+      && self.bytes == other.bytes
+      && self.modified == other.modified
+  }
 }
 
 #[derive(Default)]
@@ -46,6 +56,7 @@ impl SourceFiles {
           .map(Path::to_owned)
           .or_else(|| root.and_then(|dir| clip.media_path(dir).ok())),
         bytes: None,
+        modified: None,
         clips: Vec::new(),
       });
       file.clips.push(i);
@@ -92,6 +103,7 @@ impl SourceFiles {
               name,
               path: None,
               bytes: None,
+              modified: None,
               clips: Vec::new(),
             });
             file.path.get_or_insert_with(|| entry.path());
@@ -102,12 +114,13 @@ impl SourceFiles {
     let mut items = Vec::with_capacity(by_name.len());
     let mut unclipped_count = 0;
     for mut file in by_name.into_values() {
-      file.bytes = file
+      let metadata = file
         .path
         .as_deref()
         .and_then(|p| p.metadata().ok())
-        .filter(|m| m.is_file())
-        .map(|m| m.len());
+        .filter(|m| m.is_file());
+      file.bytes = metadata.as_ref().map(|m| m.len());
+      file.modified = metadata.and_then(|m| m.modified().ok());
       if file.bytes.is_none() {
         file.path = None;
       }
@@ -121,6 +134,13 @@ impl SourceFiles {
       error,
       unclipped_count,
     }
+  }
+
+  pub fn find(&self, name: &str) -> Option<usize> {
+    self
+      .items
+      .binary_search_by(|file| file.name.as_str().cmp(name))
+      .ok()
   }
 
   pub fn containing(&self, clip: usize) -> Option<usize> {

@@ -1,4 +1,4 @@
-use super::marks::Mark;
+mod source;
 use super::*;
 use crate::thumbnails::CLIP_THUMBNAILS;
 use gpui::{ObjectFit, img};
@@ -67,7 +67,6 @@ impl Review {
   ) -> Div {
     let span = self.span(clip);
     let elapsed = self.source_position(clip) - span.start;
-    let selection = self.selection();
     let compact = height < px(650.);
     let strip_height = if compact { 38. } else { 60. };
     let wave_height = if self.waveforms.hidden || self.source_dir.is_none() {
@@ -145,30 +144,7 @@ impl Review {
           )
         })
       })
-      .when_some(selection.clone(), |track, range| {
-        let left = relative(span.fraction(range.start));
-        let right = relative(1. - span.fraction(range.end));
-        let shade = || {
-          div()
-            .absolute()
-            .top(px(31.))
-            .bottom_0()
-            .bg(gpui::rgba(0x080a0dc0))
-        };
-        track
-          .child(shade().left_0().w(left))
-          .child(shade().right_0().w(right))
-          .child(
-            div()
-              .absolute()
-              .left(left)
-              .right(right)
-              .top(px(29.))
-              .bottom_0()
-              .border_2()
-              .border_color(rgb(ACCENT)),
-          )
-      })
+      .children(self.source_selection(span, 0.))
       .children(self.usage_strips(clip, span))
       .when(self.snapshot.ready, |track| {
         track.child(Self::source_playhead(span, span.start + elapsed))
@@ -183,140 +159,7 @@ impl Review {
       .bg(rgb(PANEL))
       .pb_3()
       .px(px(18.))
-      .child(
-        div()
-          .flex()
-          .gap_2()
-          .items_center()
-          .h(px(40.))
-          .map(|bar| {
-            if let Some(range) = selection.as_ref() {
-              let interval = format!("{} – {}", format_time(range.start), format_time(range.end));
-              let duration = format_time(range.end - range.start);
-              if width < px(590.) {
-                return bar.child(
-                  div()
-                    .id("marked-duration")
-                    .tooltip(hint(interval))
-                    .child(timecode(format!("Marked  {duration}")).text_color(rgb(ACCENT))),
-                );
-              }
-              bar
-                .child(timecode(interval).text_color(rgb(ACCENT)))
-                .child(timecode(duration).text_color(rgb(MUTED)))
-            } else {
-              bar
-                .child(timecode(format_time(elapsed)).text_color(rgb(ACCENT)))
-                .when(width >= px(610.), |bar| {
-                  bar.child(
-                    timecode(format!("/ {}", format_time(span.duration()))).text_color(rgb(MUTED)),
-                  )
-                })
-            }
-          })
-          .child(
-            div()
-              .flex_1()
-              .min_w(px(0.))
-              .truncate()
-              .text_color(rgb(MUTED))
-              .when_some(self.status.as_ref(), |message, text| {
-                message.child(text.clone())
-              }),
-          )
-          .when(
-            (!clip.time_points.is_empty() || self.tape.has_markers())
-              && width >= px(710.)
-              && selection.is_none(),
-            |bar| {
-              bar
-                .child(
-                  icon_button(
-                    "marker-back",
-                    Icon::MarkerBack,
-                    false,
-                    "Previous marker    ⇧↑",
-                  )
-                  .on_click(cx.listener(|view, _, window, cx| view.jump_marker(false, window, cx))),
-                )
-                .child(
-                  icon_button("marker-next", Icon::MarkerNext, false, "Next marker    ⇧↓")
-                    .on_click(
-                      cx.listener(|view, _, window, cx| view.jump_marker(true, window, cx)),
-                    ),
-                )
-            },
-          )
-          .children(self.match_timeline_button(clip, cx))
-          .when(self.snapshot.ready, |bar| {
-            bar
-              .child(
-                icon_button(
-                  "mark-in",
-                  Icon::MarkIn,
-                  self.marks.start.is_some(),
-                  "Mark in    I",
-                )
-                .on_click(cx.listener(|view, _, window, cx| view.mark(Mark::In, window, cx))),
-              )
-              .child(
-                icon_button(
-                  "mark-out",
-                  Icon::MarkOut,
-                  self.marks.end.is_some(),
-                  "Mark out    O",
-                )
-                .on_click(cx.listener(|view, _, window, cx| view.mark(Mark::Out, window, cx))),
-              )
-          })
-          .when(selection.is_some(), |bar| {
-            bar
-              .child(
-                icon_button(
-                  "preview-range",
-                  Icon::PlayRange,
-                  self.snapshot.audition == Some(Audition::Once),
-                  "Play marked range once    /",
-                )
-                .on_click(
-                  cx.listener(|view, _, window, cx| view.preview_range(Audition::Once, window, cx)),
-                ),
-              )
-              .child(
-                icon_button(
-                  "loop-range",
-                  Icon::Loop,
-                  self.snapshot.audition == Some(Audition::Loop),
-                  "Loop marked range    ⌘L",
-                )
-                .on_click(
-                  cx.listener(|view, _, window, cx| view.preview_range(Audition::Loop, window, cx)),
-                ),
-              )
-              .child(
-                icon_button(
-                  "clear-range",
-                  Icon::Close,
-                  false,
-                  "Clear marked range    ⌥X",
-                )
-                .on_click(cx.listener(|view, _, _, cx| view.clear_marks(cx))),
-              )
-          })
-          .child(
-            icon_button(
-              "copy-reference",
-              Icon::Copy,
-              false,
-              if selection.is_some() {
-                "Copy marked range    ⌘C"
-              } else {
-                "Copy clip reference    ⌘C"
-              },
-            )
-            .on_click(cx.listener(|view, _, _, cx| view.copy_reference(cx))),
-          ),
-      )
+      .child(self.source_controls(Some(clip), span, span.start + elapsed, width, cx))
       .child(track)
   }
 

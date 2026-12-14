@@ -27,6 +27,7 @@ Open **History** beside the sequence tabs to preview an earlier cut, return to t
 
 - In **Files**, use **No clips** to find recordings with no saved ranges. Press **⌘F** to search filenames and **⌘R** to rescan the media folder. A clip's absence from an edit does not affect this filter.
 - Select a file to play its full video track. Teal bars under the filmstrip show the saved clip ranges. Click or drag to seek anywhere in the recording. The **File Inspector** follows the playhead. Click the arrow beside a clip to seek to its start in the full file. Click the clip itself to open it in **Clips**, keeping the current frame if it falls inside its range.
+- Press **I** and **O** in Files or Clips to select a range. **Shift-I** and **Shift-O** jump to the first and last included frames. Press **/** to play the range, **⌘L** to loop, **⌘C** to copy its reference and **⌥X** to clear it. Files remembers a separate temporary range for each recording in the window. A teal line under its thumbnail identifies a marked file. The saved clips and their ratings stay unchanged.
 - In **Clips** or a sequence, use the page with the play symbol to see the same frame in the original recording. Reopening **Files** resumes the previous recording. Return to **Clips** to resume the clip selection or click a sequence tab to resume that edit.
 
 The [files API](docs/agent.md#browse-source-files) exposes the same controls. Browsing a recording never writes a clip or changes a sequence.
@@ -199,6 +200,7 @@ Waveforms are read locally on demand, starting with the current clip. A bounded 
 | Shift-Up / Shift-Down | Jump to the previous or next marker |
 | X | Set both marks from the selected marker's time range |
 | I / O | Mark the start or include the current frame as the last frame |
+| Shift-I / Shift-O | Jump to the first or last marked frame in Files or Clips |
 | / | Play the marked range once |
 | Command-L | Start or stop looping the marked range |
 | Option-X | Clear both marks |

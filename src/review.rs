@@ -975,26 +975,36 @@ impl Review {
   }
 
   fn copy_reference(&mut self, cx: &mut Context<Self>) {
-    let Some(clip) = self.current() else { return };
     let selection = self.selection();
-    let interval = selection.clone().unwrap_or(clip.start_ms..clip.end_ms);
-    let mut reference = format!(
-      "{} {}–{} [clip: {}]",
-      clip.source_file,
-      format_time(interval.start),
-      format_time(interval.end),
-      clip.segment_id
-    );
-    if let Some(point) = self
-      .point(clip)
-      .filter(|point| interval.contains(&point.time_ms))
-    {
-      reference.push_str(&format!(
-        "\nAt {}: {}",
-        format_time(point.time_ms),
-        point.description
-      ));
-    }
+    let reference = if let Some((file, range)) = self.file_reference() {
+      format!(
+        "{} {}–{}",
+        file,
+        format_time(range.start),
+        format_time(range.end)
+      )
+    } else {
+      let Some(clip) = self.current() else { return };
+      let interval = selection.clone().unwrap_or(clip.start_ms..clip.end_ms);
+      let mut reference = format!(
+        "{} {}–{} [clip: {}]",
+        clip.source_file,
+        format_time(interval.start),
+        format_time(interval.end),
+        clip.segment_id
+      );
+      if let Some(point) = self
+        .point(clip)
+        .filter(|point| interval.contains(&point.time_ms))
+      {
+        reference.push_str(&format!(
+          "\nAt {}: {}",
+          format_time(point.time_ms),
+          point.description
+        ));
+      }
+      reference
+    };
     cx.write_to_clipboard(ClipboardItem::new_string(reference));
     self.status = Some(
       if selection.is_some() {

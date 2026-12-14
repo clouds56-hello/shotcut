@@ -47,6 +47,21 @@ Use `wait` after opening or seeking. Check `state.files.active`, `state.files.so
 
 The scan uses directory entries and sizes in the configured media folder. It does not recurse or decode every movie. Hidden files and camera proxy sidecars such as `.LRF` are skipped. Links to unavailable media remain visible as offline. Playback depends on native video support. `unclipped` counts saved ranges independently of whether a sequence uses them.
 
+### Mark a range in a recording
+
+Use the same `marks` operations in Files and Clips. The current range is available in `state.range`. A single In or Out extends to the opposite source edge. In Files each recording retains its own range in memory, independently of clip marks. A rescan drops ranges for removed or changed files. `files.list` includes the optional `range` on each row and `state.files.marked_count` counts marked files. No clip metadata is written.
+
+```jsonl
+{"op":"marks","action":"set","start_ms":2000,"end_ms":3400}
+{"op":"marks","action":"go_in"}
+{"op":"wait"}
+{"op":"marks","action":"go_out"}
+{"op":"wait"}
+{"op":"reference"}
+```
+
+In Files, `reference` returns just `source_file`, `start_ms` and `end_ms`. Without marks it covers the whole video track. The end is exclusive. `go_out` lands on the last included video sample. To review it repeatedly, send `{"op":"marks","action":"loop"}` and stop with `{"op":"transport","action":"pause"}`. Marker navigation remains specific to Clips.
+
 ## Work in one project
 
 In a `.cutproj` workspace the [history API](sequence-files.md#agent-requests) can inspect or switch branches, preview a revision and restore a cut. Use `project.snapshot` to remember all heads together. Read `project.list` for the snapshot map and each sequence's current head, branch and media check.
@@ -254,7 +269,7 @@ Each line is one command. The viewer accepts the same operations from the CLI an
 - **Timecode** in a sequence uses the output frame rate in `capabilities.timecode` (30 fps, non-drop). `state.timecode` identifies the frame at `tape_ms`. A seek by `timecode` takes `HH:MM:SS:FF` alone and lands at that frame's start. For example, `00:00:01:23` lands at 1766 ms. Click the viewer clock to pause and type HHMMSSFF with optional leading zeroes. Press Enter to seek or Esc to cancel. While `state.view.timecode_entry` is true, wait for the user to finish before changing the visible edit. The viewer's SRC readout uses the original file's milliseconds.
 - **Seek** pauses on a tape time or a source time. An ID alone selects the retained start. A source time alone uses the active shot. For example, `{"op":"seek","shot_id":"return","source_ms":3700}` selects one placement of a repeated clip.
 - **Transport** supports `play`, `pause`, `mute`, `step_back`, `step_forward`, `previous`, `next`, `previous_key`, `next_key`, `forward` and `reverse`. Repeating a shuttle direction increases speed. Master mute applies to source and music. During a handoff the outgoing player can be paused while `state.handoff_pending` is true. The signed `state.rate` includes queued playback. Repeating `play` preserves its speed and direction. Use `pause` to cancel it.
-- **Marks** supports `in`, `out`, `set`, `clear`, `marker`, `previous`, `next`, `play` and `loop`. The out mark includes the displayed frame. Use **reference** for the resulting interval and selected marker.
+- **Marks** supports `in`, `out`, `go_in`, `go_out`, `set`, `clear`, `marker`, `previous`, `next`, `play` and `loop`. The out mark includes the displayed frame. Use **reference** for the resulting interval and selected marker.
 - **View** accepts `media_pool`, `inspector`, `cinema`, `waveforms`, `waveform_scale` (`normal`, `double`, `quadruple`) and `zoom` (`in`, `out`, `clip`, `fit`, `center`, `frames`) in both modes. Source review also accepts `source_tape`, `filmstrips` and `skim`. The actual panels in `state.view.visible_panels` depend on available width, cut comparison, notes and cinema mode. The two modes keep independent preferences.
 - Magnify the monitor with `{"op":"view","viewer_zoom":2.5,"viewer_center":[0.7,0.4],"viewer_tools":true}`. All three fields are optional. The scale ranges from 1 (fit) to 8. The center is a normalized point in the whole picture, measured from the upper left. Fit resets it to the middle. The source and sequence views keep separate settings for this session. Playback, effects, rendered media and the tape viewport stay unchanged.
 - Read those settings in `state.view`. After a rendered wait, `viewer_region` gives the visible rectangle as normalized `[left,top,right,bottom]`, excluding black bars. The requested center is constrained at picture edges for display. The rectangle is null without a single active picture, including during skimming or two-up comparison.

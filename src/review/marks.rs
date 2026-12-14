@@ -33,7 +33,7 @@ impl Marks {
     }
   }
 
-  fn range(&self, bounds: Range<u64>) -> Option<Range<u64>> {
+  pub(super) fn range(&self, bounds: Range<u64>) -> Option<Range<u64>> {
     if self.start.is_none() && self.end.is_none() {
       return None;
     }
@@ -44,10 +44,89 @@ impl Marks {
 }
 
 impl Review {
+  pub(super) fn source_shortcut(
+    &mut self,
+    event: &gpui::KeyDownEvent,
+    window: &mut Window,
+    cx: &mut Context<Self>,
+  ) -> bool {
+    let key = &event.keystroke;
+    let m = &key.modifiers;
+    if m.control {
+      return false;
+    }
+    match (key.key.as_str(), m.shift, m.alt, m.platform) {
+      ("i" | "o", jump, false, false) if !event.is_held => {
+        let edge = if key.key == "i" { Mark::In } else { Mark::Out };
+        if jump {
+          let _ = self.jump_mark(edge, window, cx);
+        } else {
+          self.mark(edge, window, cx)
+        }
+      }
+      ("c", false, false, true) if !event.is_held => self.copy_reference(cx),
+      ("x", false, true, false) => self.clear_marks(cx),
+      ("/", false, false, false) if !event.is_held => {
+        self.preview_range(Audition::Once, window, cx)
+      }
+      _ => return false,
+    }
+    true
+  }
+
+  pub(super) fn source_marks(&self) -> Marks {
+    if self.files.active() {
+      self.files.current_marks()
+    } else {
+      self.marks
+    }
+  }
+
+  pub(super) fn set_source_marks(&mut self, marks: Marks) {
+    if self.files.active() {
+      self
+        .files
+        .set_marks(marks, self.snapshot.start_ms..self.snapshot.end_ms)
+    } else {
+      self.marks = marks
+    }
+  }
+
   pub(super) fn selection(&self) -> Option<Range<u64>> {
     self
-      .marks
+      .source_marks()
       .range(self.snapshot.start_ms..self.snapshot.end_ms)
+  }
+
+  pub(super) fn jump_mark(
+    &mut self,
+    edge: Mark,
+    window: &mut Window,
+    cx: &mut Context<Self>,
+  ) -> Result<(), String> {
+    if self.scrub.is_some() || !self.snapshot.ready || self.preview.is_some() {
+      return Err("Choose a playable source.".into());
+    }
+    let range = self.selection().ok_or("Set a source range first.")?;
+    let t = match edge {
+      Mark::In => range.start,
+      Mark::Out if self.monitor_position().is_some() => {
+        studio::frame_edge(range.end, true).max(range.start)
+      }
+      Mark::Out => self
+        .player
+        .as_ref()
+        .ok()
+        .and_then(|p| p.last_frame_start(&range))
+        .ok_or("Video track unavailable.")?,
+    };
+    if self.files.active() {
+      self.seek_file(t, cx)?;
+    } else {
+      self.seek_row(self.current_row().ok_or("Choose a clip first.")?, t, 0., cx);
+    }
+    self.focus_player(window, cx);
+    Ok(())
   }
 
   pub(super) fn playable_marker(&self, point: &TimePoint) -> Option<Range<u64>> {
@@ -82,12 +161,14 @@ impl Review {
       return;
     }
     self.tape.cancel();
+    let mut marks = self.source_marks();
     if self.monitor_position().is_some() {
       let s = &self.snapshot;
       let ms = s.source_ms.min(s.end_ms - 1);
       let end = studio::frame_edge(ms, false).min(s.end_ms);
       let start = studio::frame_edge(ms.saturating_add(1), true).max(s.start_ms);
-      self.marks.set(edge, start..end);
+      marks.set(edge, start..end);
+      self.set_source_marks(marks);
       self.pause_monitor(cx);
       self.focus_player(window, cx);
       return;
@@ -95,7 +176,8 @@ impl Review {
     let Ok(player) = &mut self.player else { return };
     player.cancel_preview();
     if let Some(frame) = player.frame_bounds() {
-      self.marks.set(edge, frame);
+      marks.set(edge, frame);
+      self.set_source_marks(marks);
       self.point_index = None;
       self.status = None;
       self.focus_player(window, cx);
@@ -109,7 +191,7 @@ impl Review {
     if self.snapshot.audition.is_some() {
       self.pause_monitor(cx)
     }
-    self.marks = Marks::default();
+    self.set_source_marks(Marks::default());
     self.status = None;
     if let Ok(player) = &mut self.player {
       player.cancel_preview();

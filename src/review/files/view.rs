@@ -11,7 +11,7 @@ fn size_label(file: &SourceFile) -> String {
   }
 }
 
-pub(super) fn count_label(n: usize) -> String {
+pub(in crate::review) fn count_label(n: usize) -> String {
   match n {
     0 => "No clips".into(),
     1 => "1 clip".into(),
@@ -162,7 +162,7 @@ impl Review {
         _ => return,
       }
       self.focus_player(window, cx);
-    } else if !self.viewer_shortcut(event, cx) {
+    } else if !self.viewer_shortcut(event, cx) && !self.source_shortcut(event, window, cx) {
       let m = &key.modifiers;
       if m.alt || m.control || m.platform || m.shift {
         return;
@@ -256,12 +256,24 @@ impl Review {
                 .child(
                   div()
                     .flex_none()
+                    .relative()
                     .w(px(84.))
                     .h(px(48.))
                     .bg(rgb(BASE))
                     .overflow_hidden()
                     .when_some(picture, |d, p| {
                       d.child(img(p).size_full().object_fit(ObjectFit::Cover))
+                    })
+                    .when(state.files.selections.contains_key(&file.name), |d| {
+                      d.child(
+                        div()
+                          .absolute()
+                          .bottom_0()
+                          .left_0()
+                          .right_0()
+                          .h(px(3.))
+                          .bg(rgb(ACCENT)),
+                      )
                     }),
                 )
                 .child(

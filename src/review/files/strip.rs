@@ -90,28 +90,10 @@ impl Review {
           .children(frames),
       )
       .children(ranges)
+      .children(self.source_selection(span, 14.))
       .child(Self::source_playhead(span, at));
     panel
-      .child(
-        div()
-          .flex()
-          .items_center()
-          .gap_2()
-          .h(px(32.))
-          .child(timecode(format_time(at.saturating_sub(span.start))).text_color(rgb(ACCENT)))
-          .child(
-            timecode(format!("/ {}", format_time(span.end - span.start))).text_color(rgb(MUTED)),
-          )
-          .child(div().flex_1())
-          .when(!file.clips.is_empty(), |d| {
-            d.child(div().size(px(8.)).bg(rgb(ACCENT)))
-          })
-          .child(
-            div()
-              .text_color(rgb(MUTED))
-              .child(super::view::count_label(file.clips.len())),
-          ),
-      )
+      .child(self.source_controls(None, span, at, width, cx))
       .child(track)
   }
 }

@@ -551,7 +551,7 @@ impl Review {
       && self.files.active()
       && !matches!(
         command["op"].as_str(),
-        Some("files" | "view" | "transport" | "seek" | "project" | "history" | "reload")
+        Some("files" | "marks" | "view" | "transport" | "seek" | "project" | "history" | "reload")
       )
     {
       return Err("Return to Clips or open a sequence before changing clip decisions.".into());
@@ -600,7 +600,7 @@ impl Review {
           "edit_actions":["list","picks","select","open","compare","cancel_compare","switch","edit_active","save","export","keep_editing","return","discard"],
           "notes_actions":["list","add","update","resolve","jump","previous","next","panel","export"],
           "music_actions":["state","tracks","load","set","hits","align","undo","remove"],
-          "marks_actions":["in","out","clear","set","marker","next","previous","play","loop"],
+          "marks_actions":["in","out","go_in","go_out","clear","set","marker","next","previous","play","loop"],
           "transport_actions":playback::TRANSPORT, "cut_actions":playback::CUTS,
         });
         capabilities["files_actions"] =

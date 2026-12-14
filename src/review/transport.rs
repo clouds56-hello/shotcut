@@ -1,4 +1,3 @@
-use super::marks::Mark;
 use super::*;
 use gpui::{Focusable, KeyDownEvent, PathBuilder, point};
 
@@ -85,21 +84,20 @@ impl Review {
       }
       return;
     }
+    if !searching && self.preview.is_none() && self.source_shortcut(event, window, cx) {
+      cx.stop_propagation();
+      return;
+    }
     if !searching
+      && self.preview.is_some()
       && key.modifiers.platform
       && !key.modifiers.control
       && !key.modifiers.alt
       && key.key == "c"
-      && if self.preview.is_some() {
-        key.modifiers.shift || self.comparison.active()
-      } else {
-        !key.modifiers.shift
-      }
+      && (key.modifiers.shift || self.comparison.active())
     {
       if !event.is_held {
-        if self.preview.is_none() {
-          self.copy_reference(cx);
-        } else if key.modifiers.shift {
+        if key.modifiers.shift {
           self.copy_edit(cx);
         } else {
           self.copy_cut(cx);
@@ -256,7 +254,6 @@ impl Review {
         "up" | "down" if self.preview.is_some() && !key.modifiers.shift && !event.is_held => {
           let _ = self.step_inspector_key(key.key == "down", window, cx);
         }
-        "x" => self.clear_marks(cx),
         _ => return,
       }
     } else if let Some((flag, advance)) = flags::shortcut(&key.key, key.modifiers.shift) {
@@ -316,14 +313,11 @@ impl Review {
         "home" if self.tape.enabled => self.tape_edge(false, cx),
         "end" if self.tape.enabled => self.tape_edge(true, cx),
         "home" => self.set_point(None, window, cx),
-        "i" if !event.is_held => self.mark(Mark::In, window, cx),
-        "o" if !event.is_held => self.mark(Mark::Out, window, cx),
         "x" if !event.is_held => {
           if let Some(index) = self.point_index {
             self.use_marker_range(index, window, cx);
           }
         }
-        "/" if !event.is_held => self.preview_range(Audition::Once, window, cx),
         _ => return,
       }
     }
