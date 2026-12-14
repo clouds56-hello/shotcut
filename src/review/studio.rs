@@ -36,15 +36,7 @@ pub(super) struct Studio {
   error: Option<String>,
 }
 
-// Milliseconds on a 30 fps grid alternate between 33 and 34 ms.
-pub(super) fn frame_edge(t: u64, back: bool) -> u64 {
-  let frame = if back {
-    (t as u128 * 30).div_ceil(1000).saturating_sub(1)
-  } else {
-    ((t as u128 + 1) * 30).div_ceil(1000)
-  };
-  (frame * 1000 / 30).min(u64::MAX as u128) as u64
-}
+pub(super) use playhead::frame_edge;
 
 fn source_aspect(clip: &Clip) -> f64 {
   clip

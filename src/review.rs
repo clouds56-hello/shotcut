@@ -5,6 +5,7 @@ mod flags;
 mod marks;
 mod music;
 mod notes;
+mod playhead;
 mod pool;
 mod preview;
 mod projects;
@@ -143,6 +144,7 @@ pub struct Review {
   panels: workspace::Panels,
   visits: workspace::FolderViews,
   focus: FocusHandle,
+  clock: playhead::Clock,
   scroll: UniformListScrollHandle,
   inspector_scroll: gpui::ScrollHandle,
   load_generation: u64,
@@ -254,6 +256,7 @@ impl Review {
       panels: workspace::Panels::default(),
       visits: workspace::FolderViews::default(),
       focus,
+      clock: playhead::Clock::new(cx),
       scroll: UniformListScrollHandle::new(),
       inspector_scroll: gpui::ScrollHandle::new(),
       load_generation: 0,
@@ -1022,6 +1025,24 @@ fn button(
     .bg(rgb(if active { SELECTED } else { RAISED }))
     .hover(|style| style.bg(rgb(if active { 0x2d5053 } else { 0x353b43 })))
     .text_color(rgb(if active { ACCENT } else { TEXT }))
+}
+
+fn tab_button(
+  id: impl Into<gpui::ElementId>,
+  label: impl Into<SharedString>,
+  active: bool,
+) -> Stateful<Div> {
+  button_base(id, label)
+    .rounded_none()
+    .border_b_2()
+    .border_color(if active {
+      rgb(ACCENT).into()
+    } else {
+      gpui::transparent_black()
+    })
+    .text_color(rgb(if active { TEXT } else { MUTED }))
+    .when(active, |item| item.bg(rgb(RAISED)))
+    .hover(|item| item.bg(rgb(BORDER)).text_color(rgb(TEXT)))
 }
 
 fn button_base(id: impl Into<gpui::ElementId>, label: impl Into<SharedString>) -> Stateful<Div> {

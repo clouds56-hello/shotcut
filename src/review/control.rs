@@ -306,6 +306,7 @@ impl Review {
       "source_tape":self.tape.enabled, "cinema":panels.cinema, "skim":!self.skim.disabled,
       "media_pool":panels.pool, "inspector":panels.inspector,
       "visible_panels":{"media_pool":pool,"inspector":inspector},
+      "timecode_entry":self.clock.editing(window),
       "first_visible_key":self.first_visible_key(inspector),
       "inspector_section":self.preview.as_ref().map(|_|self.studio.section),
       "library_scope":self.preview.as_ref().map(|_|self.studio.scope),
@@ -324,6 +325,7 @@ impl Review {
       MediaState::Failed(_) => "failed",
     };
     let shot = self.current_row().map(|row| row + 1);
+    let tape_ms = self.tape_position();
     json!({
       "revision":self.control.revision, "rendered_revision":self.control.rendered,
       "window_visible":window.is_visible(), "settled":self.agent_settled(false), "loading":self.loading, "load_failed":self.load_error.is_some(),
@@ -338,7 +340,8 @@ impl Review {
       "media":media, "playing":self.snapshot.playing, "rate":self.transport_rate(), "muted":self.muted,
       "handoff_pending":self.tape.handoff_pending(),
       "seeking":self.snapshot.seeking, "source_ms":self.snapshot.ready.then_some(self.snapshot.source_ms),
-      "tape_ms":self.tape_position(), "duration_ms":self.tape_duration(),
+      "tape_ms":tape_ms, "duration_ms":self.tape_duration(),
+      "timecode":self.preview.as_ref().map(|_| playhead::format(tape_ms)),
       "range":self.selection(), "marker":self.point_index.map(|index|index+1),
       "edit":self.agent_edit_state(),"cut":self.comparison.agent_cut_state(),
       "music":self.agent_music_state(),"notes":self.agent_notes_state(),
@@ -399,6 +402,10 @@ impl Review {
       }
     }
     if write && parked.is_none() {
+      if self.clock.editing(window) && !(command["op"] == "project" && command["action"] == "focus")
+      {
+        return Err("Finish entering the timeline timecode with Enter or Esc.".into());
+      }
       if self.loading
         || self.scrub.is_some()
         || self.tape.dragging()
@@ -447,6 +454,7 @@ impl Review {
           "effects_actions":["list","sample","inspect","hold","patch","replace","bypass","view","loop_join"],
           "camera_actions":["recommend","apply"],"shot_actions":["patch"],"speed_actions":["set_curve"],
           "transition_actions":["set"],"render_actions":["frame","range","export","status","cancel"],
+          "timecode":{"format":"HH:MM:SS:FF","fps":crate::render::FPS,"drop_frame":false},
           "monitor_views":["program","source","framing","source_incoming","framing_incoming"],
           "target_sequence":true,"background_sequences":true,
           "history_actions":["list","get","verify","preview","resume","branch","checkout","restore","discard","panel"],"if_revision":true,

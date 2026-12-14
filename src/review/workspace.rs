@@ -424,7 +424,7 @@ impl Render for Review {
     self.request_audio(cx);
     let viewport = window.viewport_size();
     let preview = self.preview.is_some();
-    let composing = self.notes.composing();
+    let composing = self.notes.composing() || self.clock.editing(window);
     let notes_open = self.notes.open && !trial;
     let narrow_notes = notes_open && preview && viewport.width < px(820. + notes::PANEL_WIDTH);
     let (pool, inspector) = self.panel_visibility(viewport.width);
@@ -434,6 +434,22 @@ impl Render for Review {
     } else {
       viewport.width
     };
+    let viewer_width = width
+      - px(if pool && preview {
+        studio::LIBRARY_WIDTH
+      } else {
+        0.
+      })
+      - px(match (inspector, preview) {
+        (true, true) => studio::INSPECTOR_WIDTH,
+        (true, false) => INSPECTOR_WIDTH,
+        _ => 0.,
+      })
+      - px(if notes_open && !narrow_notes {
+        notes::PANEL_WIDTH
+      } else {
+        0.
+      });
     div()
       .id("clip-review")
       .track_focus(&self.focus)
@@ -526,7 +542,7 @@ impl Render for Review {
                           .when(pool && preview, |this| {
                             this.child(self.sequence_library(cx))
                           })
-                          .child(self.viewer(clip, inspector, cx))
+                          .child(self.viewer(clip, inspector, viewer_width, window, cx))
                           .when(inspector && !preview, |this| {
                             this.child(self.inspector(clip, cx))
                           })

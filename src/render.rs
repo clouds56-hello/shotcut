@@ -16,7 +16,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 pub use cache::video;
 pub use mix::{audio, cached_audio};
 
-const FPS: u64 = 30;
+pub(crate) const FPS: u64 = 30;
 
 #[derive(Clone, Debug)]
 pub struct Plan {

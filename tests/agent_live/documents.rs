@@ -31,6 +31,18 @@ fn history_survives_navigation_restart_and_a_standalone_relink() {
   let history = json!({"op":"history","action":"list","sequence_id":"first"});
   let save = json!({"op":"edit","action":"save","target_sequence":"first"});
   viewer.change(first.clone());
+  assert_eq!(
+    viewer.call(json!({"op":"capabilities"}))["data"]["timecode"]["fps"],
+    30
+  );
+  viewer.change(json!({"op":"seek","timecode":"00:00:00:02"}));
+  assert_eq!(viewer.state["tape_ms"], 66);
+  assert_eq!(viewer.state["timecode"], "00:00:00:02");
+  viewer.reject(json!({"op":"seek","timecode":"00:00:00:30"}));
+  viewer.reject(json!({"op":"seek","timecode":"01:30:00:00"}));
+  viewer.reject(json!({"op":"seek","timecode":"00:00:00:00","tape_ms":0}));
+  viewer.reject(json!({"op":"seek","timecode":"00:00:00:00","source_ms":0}));
+  viewer.change(json!({"op":"seek","tape_ms":0}));
   viewer.change(json!({"op":"history","action":"panel","sequence_id":"first","open":true}));
   viewer.change(json!({"op":"notes","action":"add","text":"Review this opening"}));
   viewer.change(save.clone());

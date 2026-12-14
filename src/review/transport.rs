@@ -326,7 +326,14 @@ impl Review {
     cx.notify();
   }
 
-  pub(super) fn viewer(&self, clip: &Clip, inspector: bool, cx: &mut Context<Self>) -> Div {
+  pub(super) fn viewer(
+    &self,
+    clip: &Clip,
+    inspector: bool,
+    width: Pixels,
+    window: &Window,
+    cx: &mut Context<Self>,
+  ) -> Div {
     if !self.comparison.playing()
       && let Some(two_up) = self.comparison_view(cx)
     {
@@ -342,11 +349,7 @@ impl Review {
       )
     } else {
       (
-        if self.preview.is_some() {
-          "Sequence"
-        } else {
-          "Source"
-        },
+        "Source",
         clip.source_file.clone(),
         self.source_position(clip),
       )
@@ -395,6 +398,8 @@ impl Review {
     let rate = self.transport_rate();
     let playing = rate != 0.;
     let preview = self.preview.is_some();
+    let single = preview && !self.comparing_versions();
+    let compact = width < px(610.);
     let flags = (skim.is_none() && !preview).then(|| self.flag_controls(cx));
     let controls = [
       (Transport::PreviousClip, "Previous clip    ↑", current > 0),
@@ -451,51 +456,55 @@ impl Review {
       .flex()
       .flex_col()
       .bg(rgb(PANEL))
-      .child(self.version_header(cx).unwrap_or_else(|| {
-        section_header(title)
-          .when(skim.is_some(), |bar| {
-            bar.bg(rgb(SELECTED)).text_color(rgb(ACCENT))
-          })
-          .child(
-            div()
-              .flex_1()
-              .truncate()
-              .text_color(rgb(MUTED))
-              .child(filename),
-          )
-          .children(flags)
-          .when(preview && self.visible.len() > 1, |bar| {
-            bar.child(self.comparison_button(cx))
-          })
-          .when(preview, |bar| bar.child(self.back_to_review_button(cx)))
-          .child(
-            timecode(format_time(source_ms))
-              .text_color(rgb(ACCENT))
-              .text_size(px(14.)),
-          )
-      }))
-      .child(self.studio_bar(inspector, cx))
+      .children(self.version_header(cx))
+      .when(!preview, |viewer| {
+        viewer.child(
+          section_header(title)
+            .when(skim.is_some(), |bar| {
+              bar.bg(rgb(SELECTED)).text_color(rgb(ACCENT))
+            })
+            .child(
+              div()
+                .flex_1()
+                .truncate()
+                .text_color(rgb(MUTED))
+                .child(filename),
+            )
+            .children(flags)
+            .child(
+              timecode(format_time(source_ms))
+                .text_color(rgb(ACCENT))
+                .text_size(px(14.)),
+            ),
+        )
+      })
+      .child(self.studio_bar(inspector, compact, window, cx))
       .child(video)
       .child(if let Some(frame) = skim {
         frame.caption(self.clip_at(frame.index), &self.visible)
       } else {
         div()
           .flex_none()
-          .h(px(46.))
+          .h(px(40.))
           .flex()
           .items_center()
-          .px_3()
+          .px_2()
           .child(
             div()
               .flex_1()
+              .min_w(px(0.))
               .flex()
               .items_center()
-              .gap_3()
+              .gap_2()
               .text_color(rgb(MUTED))
               .when_else(
                 playing && rate != 1.,
                 |label| label.child(format!("{rate}×")),
-                |label| label.child(format!("{} / {}", current + 1, self.visible.len())),
+                |label| {
+                  label.when(!preview || !compact, |l| {
+                    l.child(format!("{} / {}", current + 1, self.visible.len()))
+                  })
+                },
               )
               .children(self.cut_control(cx)),
           )
@@ -511,6 +520,12 @@ impl Review {
                 bar
                   .child(self.notes_button(cx))
                   .child(self.waveform_button(cx))
+              })
+              .when(single && self.visible.len() > 1, |bar| {
+                bar.child(self.comparison_button(cx))
+              })
+              .when(single && self.project.is_none(), |bar| {
+                bar.child(self.back_to_review_button(cx))
               })
               .children(self.version_cut_button(cx))
               .child(self.mute_button(cx)),

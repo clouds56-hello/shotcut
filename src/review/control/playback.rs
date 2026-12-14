@@ -21,6 +21,7 @@ pub(super) const CUTS: &[&str] = &[
 #[serde(deny_unknown_fields)]
 pub(super) struct Seek {
   tape_ms: Option<u64>,
+  timecode: Option<String>,
   #[serde(alias = "clip_id")]
   segment_id: Option<String>,
   shot_id: Option<String>,
@@ -75,12 +76,15 @@ impl Review {
 
   pub(super) fn agent_seek(&mut self, target: Seek, cx: &mut Context<Self>) -> Result<(), String> {
     self.keep_cut()?;
-    match (
-      target.tape_ms,
-      target.segment_id,
-      target.shot_id,
-      target.source_ms,
-    ) {
+    let tape_ms = if let Some(value) = target.timecode {
+      if target.tape_ms.is_some() || self.preview.is_none() {
+        return Err("Use timecode alone on an open sequence.".into());
+      }
+      Some(playhead::parse(&value).ok_or("Expected HH:MM:SS:FF in the output frame rate.")?)
+    } else {
+      target.tape_ms
+    };
+    match (tape_ms, target.segment_id, target.shot_id, target.source_ms) {
       (Some(time), None, None, None)
         if self.tape_duration() > 0 && time <= self.tape_duration() =>
       {
@@ -99,7 +103,12 @@ impl Review {
         }
         self.seek_row(row, time, 0., cx);
       }
-      _ => return Err("Provide a valid tape_ms or a segment_id and optional source_ms.".into()),
+      _ => {
+        return Err(
+          "Provide one timeline position (tape_ms or timecode), or a shot and optional source_ms."
+            .into(),
+        );
+      }
     }
     self.clear_skim(cx);
     Ok(())

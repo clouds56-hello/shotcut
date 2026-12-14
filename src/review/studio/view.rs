@@ -8,6 +8,8 @@ struct Readout {
   camera: Camera,
   state: &'static str,
   shot_ms: u64,
+  source_ms: u64,
+  source_file: String,
   speed: String,
   transition: Option<String>,
   keys: Vec<f32>,
@@ -147,6 +149,8 @@ impl Review {
       camera,
       state,
       shot_ms,
+      source_ms: point.source_ms.round() as u64,
+      source_file: self.clip_at(index).source_file.clone(),
       speed,
       transition,
       keys,
@@ -154,7 +158,13 @@ impl Review {
     })
   }
 
-  pub(in crate::review) fn studio_bar(&self, inspector: bool, cx: &Context<Self>) -> Div {
+  pub(in crate::review) fn studio_bar(
+    &self,
+    inspector: bool,
+    compact: bool,
+    window: &Window,
+    cx: &Context<Self>,
+  ) -> Div {
     if self.comparison.active() || self.visible.is_empty() {
       return div();
     }
@@ -179,9 +189,10 @@ impl Review {
     };
     let tab =
       |id: &'static str, label: &'static str, active: bool, next: View, tip: &'static str| {
-        button(id, label, active)
+        tab_button(id, label, active)
           .flex_none()
-          .h(px(23.))
+          .h(px(35.))
+          .px(px(if compact { 4. } else { 8. }))
           .text_size(px(11.))
           .tooltip(hint(tip))
           .on_click(cx.listener(move |view, _, window, cx| {
@@ -193,8 +204,8 @@ impl Review {
     let controls = div()
       .flex()
       .items_center()
-      .gap_1()
-      .h(px(34.))
+      .gap(px(2.))
+      .h(px(35.))
       .when(sequence, |bar| {
         bar.child(tab(
           "studio-program",
@@ -226,7 +237,7 @@ impl Review {
         },
         "Teal marks the crop. Amber marks the subject when available.    G",
       ))
-      .when(sequence, |bar| {
+      .when(sequence && !compact, |bar| {
         bar.child(
           button("hold-source", "Hold B", self.studio.previous.is_some())
             .flex_none()
@@ -277,12 +288,28 @@ impl Review {
           .px_1()
           .text_size(px(11.))
           .text_color(rgb(if framing { ACCENT } else { MUTED }))
-          .tooltip(hint(summary.clone()))
+          .tooltip(hint(match info.as_ref() {
+            Some(i) if sequence => format!(
+              "{}    SRC {}    ·    {summary}",
+              i.source_file,
+              format_time(i.source_ms)
+            ),
+            _ => summary.clone(),
+          }))
           .child(
             div()
               .truncate()
-              .child(if details || (sequence && inspector) {
-                overlap.unwrap_or_default().to_owned()
+              .child(if let Some(i) = info.as_ref().filter(|_| sequence) {
+                let source = format!("SRC {}", format_time(i.source_ms));
+                if let Some(join) = overlap {
+                  format!("{join}   ·   {source}")
+                } else if details || inspector {
+                  format!("{source}    {}", i.source_file)
+                } else {
+                  format!("{source}    {summary}")
+                }
+              } else if details {
+                String::new()
               } else {
                 summary
               }),
@@ -290,15 +317,19 @@ impl Review {
       )
       .when(sequence && self.visible.len() > 1, |bar| {
         bar.child(
-          button("studio-loop", "Loop join", self.studio.repeat.is_some())
-            .flex_none()
-            .h(px(23.))
-            .text_size(px(11.))
-            .tooltip(hint("Repeat the cut and its surrounding frames"))
-            .on_click(cx.listener(|view, _, window, cx| {
-              view.loop_join(cx);
-              view.focus_player(window, cx);
-            })),
+          button(
+            "studio-loop",
+            if compact { "Loop" } else { "Loop join" },
+            self.studio.repeat.is_some(),
+          )
+          .flex_none()
+          .h(px(23.))
+          .text_size(px(11.))
+          .tooltip(hint("Repeat the cut and its surrounding frames"))
+          .on_click(cx.listener(|view, _, window, cx| {
+            view.loop_join(cx);
+            view.focus_player(window, cx);
+          })),
         )
       })
       .when(!sequence || !inspector, |bar| {
@@ -318,6 +349,9 @@ impl Review {
             cx.notify();
           })),
         )
+      })
+      .when(sequence, |bar| {
+        bar.child(self.output_clock(window, cx).ml_1())
       });
     div()
       .flex()

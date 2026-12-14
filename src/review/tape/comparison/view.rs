@@ -63,7 +63,7 @@ impl Review {
       if comparing {
         "Single view    Q"
       } else {
-        "Compare    Q"
+        "Compare"
       },
       false,
     )

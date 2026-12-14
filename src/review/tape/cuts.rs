@@ -147,7 +147,7 @@ impl Review {
     } else {
       self.tape.cut.map_or_else(
         || "Play cut".to_owned(),
-        |cut| format!("Replay cut   {:02} → {:02}", cut.incoming, cut.incoming + 1),
+        |cut| format!("{:02} → {:02}", cut.incoming, cut.incoming + 1),
       )
     };
     let step = |id: &'static str, label: &'static str, command: CutCommand, tip: &'static str| {
@@ -188,7 +188,7 @@ impl Review {
               button("play-cut", label, self.tape.cut.is_some())
                 .h(px(25.))
                 .flex_none()
-                .when(multiple && !comparing, |item| item.w(px(140.)))
+                .when(multiple && !comparing, |item| item.w(px(76.)))
                 .tooltip(hint(if comparing {
                   "Play through the selected frames and return here    C / Space"
                 } else {

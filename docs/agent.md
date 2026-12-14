@@ -220,6 +220,7 @@ Each line is one command. The viewer accepts the same operations from the CLI an
 {"op":"picks"}
 {"op":"seek","segment_id":"wide","source_ms":3200}
 {"op":"seek","tape_ms":900}
+{"op":"seek","timecode":"00:00:01:23"}
 {"op":"transport","action":"mute","muted":true}
 {"op":"transport","action":"step_forward"}
 {"op":"marks","action":"set","start_ms":2000,"end_ms":3400}
@@ -230,6 +231,7 @@ Each line is one command. The viewer accepts the same operations from the CLI an
 
 - **Clips** returns library records in pages of 100 by default, with a limit of 500. Offset starts at zero. Use `visible:true` for the filtered or preview order. In a preview each visible item includes its `shot_id` and full source bounds. Read `timeline` for retained bounds. Source descriptions and review text can contain private information.
 - **Filter** replaces the previous query. Omit fields to clear them. Usage accepts `all`, `used` and `unused`. Flags accept `pick`, `maybe`, `reject` and `clear`. In filters, `clear` selects unflagged clips. **Picks** exports all ready picks independent of filters.
+- **Timecode** in a sequence uses the output frame rate in `capabilities.timecode` (30 fps, non-drop). `state.timecode` identifies the frame at `tape_ms`. A seek by `timecode` takes `HH:MM:SS:FF` alone and lands at that frame's start. For example, `00:00:01:23` lands at 1766 ms. Click the viewer clock to pause and type HHMMSSFF with optional leading zeroes. Press Enter to seek or Esc to cancel. While `state.view.timecode_entry` is true, wait for the user to finish before changing the visible edit. The viewer's SRC readout uses the original file's milliseconds.
 - **Seek** pauses on a tape time or a source time. An ID alone selects the retained start. A source time alone uses the active shot. For example, `{"op":"seek","shot_id":"return","source_ms":3700}` selects one placement of a repeated clip.
 - **Transport** supports `play`, `pause`, `mute`, `step_back`, `step_forward`, `previous`, `next`, `forward` and `reverse`. Repeating a shuttle direction increases speed. Master mute applies to source and music. During a handoff the outgoing player can be paused while `state.handoff_pending` is true. The signed `state.rate` includes queued playback. Repeating `play` preserves its speed and direction. Use `pause` to cancel it.
 - **Marks** supports `in`, `out`, `set`, `clear`, `marker`, `previous`, `next`, `play` and `loop`. The out mark includes the displayed frame. Use **reference** for the resulting interval and selected marker.
