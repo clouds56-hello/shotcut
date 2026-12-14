@@ -1,6 +1,6 @@
 //! One event per placement and one per overlap. Events are built alongside
 //! the tape map so a trim, a changed speed or a branch switch replaces both.
-use super::SourceTape;
+use super::{Context, Review, SourceTape, studio};
 use crate::timing::{Timeline, TransitionKind};
 use std::ops::Range;
 
@@ -44,5 +44,35 @@ impl SourceTape {
 
   pub(in crate::review) fn shot_key(&self, row: usize) -> usize {
     self.map.entries()[row].index
+  }
+}
+
+impl Review {
+  pub(in crate::review) fn seek_event(
+    &mut self,
+    event: EditEvent,
+    inspect: bool,
+    cx: &mut Context<Self>,
+  ) -> Result<(), String> {
+    if self.preview.is_none()
+      || self.comparison.active()
+      || self.tape.dragging()
+      || self.scrub.is_some()
+      || self.notes.composing()
+      || self.notes.saving()
+    {
+      return Err("Finish the current interaction and use a single sequence viewer.".into());
+    }
+    if inspect {
+      self.set_panels(None, Some(true));
+      self.studio.section = if event.transition.is_some() {
+        studio::Section::Transition
+      } else {
+        studio::Section::Overview
+      };
+    }
+    self.seek_tape(event.seek_ms(self.tape.timing()), 0., cx);
+    self.clear_skim(cx);
+    Ok(())
   }
 }

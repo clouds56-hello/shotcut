@@ -343,13 +343,29 @@ impl Review {
             let row = div().flex().items_center().gap_2().overflow_hidden();
             if let Some(i) = info.as_ref().filter(|_| sequence) {
               let source = format!("SRC {}", format_time(i.source_ms));
-              let row = row.child(div().flex_none().child(source));
               if let Some(join) = overlap {
-                row.child(div().truncate().child(join.to_owned()))
-              } else if details || inspector || compact {
-                row.child(name(&i.source_file))
+                row
+                  .when(compact, |r| {
+                    r.flex_col()
+                      .items_start()
+                      .gap_0()
+                      .text_size(px(10.))
+                      .line_height(px(14.))
+                  })
+                  .child(div().flex_none().child(source))
+                  .child(
+                    div()
+                      .flex_none()
+                      .text_color(rgb(TRANSITION))
+                      .child(join.to_owned()),
+                  )
               } else {
-                row.child(div().truncate().child(summary.clone()))
+                let row = row.child(div().flex_none().child(source));
+                if details || inspector || compact {
+                  row.child(name(&i.source_file))
+                } else {
+                  row.child(div().truncate().child(summary.clone()))
+                }
               }
             } else if let Some(i) = info.as_ref().filter(|_| framing && !details) {
               row.child(div().truncate().child(i.framing_label(compact)))

@@ -1,0 +1,226 @@
+//! Transition bounds stay on the output clock. Only the button has a minimum
+//! width, so a short dissolve remains findable at fit zoom.
+use super::*;
+use gpui::{MouseDownEvent, PathBuilder, point, rgba};
+use std::ops::Range;
+
+#[derive(Default)]
+pub(super) struct Overlays {
+  pub(super) bands: Vec<Div>,
+  pub(super) buttons: Vec<Stateful<Div>>,
+  slots: Vec<Range<f32>>,
+}
+
+impl Overlays {
+  // On the labels-only track, duration text shares a line with the buttons.
+  // Prefer the widest available interval if the viewport clips a button.
+  pub(super) fn label_span(&self, cell: Range<f32>) -> Range<f32> {
+    let first = self.slots.partition_point(|s| s.end <= cell.start);
+    let mut start = cell.start;
+    let mut best = start..start;
+    for s in &self.slots[first..] {
+      if s.start >= cell.end {
+        break;
+      }
+      if s.start - start > best.end - best.start {
+        best = start..s.start;
+      }
+      start = s.end;
+    }
+    if cell.end - start > best.end - best.start {
+      start..cell.end
+    } else {
+      best
+    }
+  }
+}
+
+fn band(view: Viewport, range: Range<u64>, width: f32, height: f32) -> Div {
+  let left = view.fraction(range.start) as f32;
+  let right = view.fraction(range.end) as f32;
+  div()
+    .absolute()
+    .top_0()
+    .h(px(height))
+    .left(relative(left))
+    .right(relative(1. - right))
+    .bg(rgba(0xeab36730))
+    .border_t_2()
+    .border_color(rgb(TRANSITION))
+    .when((right - left) * width >= 14., |d| {
+      // Zooming or panning across one edge clips the existing diagonals.
+      // Their crossing must not migrate to the middle of the viewport.
+      let progress = |t: u64| {
+        (t.clamp(range.start, range.end) - range.start) as f32 / (range.end - range.start) as f32
+      };
+      let a = progress(view.start());
+      let b = progress(view.end());
+      d.bg(rgba(0x281e136c)).child(
+        canvas(
+          |_, _, _| {},
+          move |bounds, (), window, _| {
+            let y = |f| bounds.top() + bounds.size.height * f;
+            let mut path = PathBuilder::stroke(px(1.4));
+            for (from, to) in [(a, b), (1. - a, 1. - b)] {
+              path.move_to(point(bounds.left(), y(from)));
+              path.line_to(point(bounds.right(), y(to)));
+            }
+            if let Ok(lines) = path.build() {
+              window.paint_path(lines, rgb(TRANSITION));
+            }
+          },
+        )
+        .size_full(),
+      )
+    })
+}
+
+fn button_bounds(center: f32, span: f32, width: f32) -> Range<f32> {
+  let size = if span >= 142. {
+    138.
+  } else if span >= 80. {
+    76.
+  } else {
+    22.
+  };
+  let size = f32::min(size, width);
+  let left = (center - size * 0.5).clamp(0., width - size);
+  left..left + size
+}
+
+impl Review {
+  pub(super) fn transition_overlays(
+    &self,
+    width: f32,
+    height: f32,
+    top: f32,
+    cx: &Context<Self>,
+  ) -> Overlays {
+    let mut result = Overlays::default();
+    let events = self.tape.events();
+    if self.preview.is_none() || events.len() == self.tape.keys().len() {
+      return result;
+    }
+    let view = self.tape.viewport;
+    let timing = self.tape.timing();
+    let first = self.tape.event_at(view.start()).unwrap_or(0);
+    let last = self.tape.event_at(view.end()).unwrap_or(first);
+    let active = self.tape.event_at(self.tape_position());
+    let bounds = |event: EditEvent| {
+      let mid = event.seek_ms(timing);
+      let center = view.fraction(mid) as f32 * width;
+      let (start, end) = (event.first_ms, timing.end_ms(event.row));
+      let span = (view.fraction(end) - view.fraction(start)) as f32 * width;
+      view
+        .contains(mid)
+        .then(|| button_bounds(center, span, width))
+    };
+    let reserved = active
+      .and_then(|i| events.get(i))
+      .filter(|e| e.transition.is_some())
+      .and_then(|e| bounds(*e));
+    // A dense overview keeps the current button and skips colliding neighbors.
+    // Their true spans remain visible and all events are in the Edit Index.
+    let mut prior = -2.;
+    for (index, &event) in events.iter().enumerate().take(last + 1).skip(first) {
+      let Some(kind) = event.transition else {
+        continue;
+      };
+      let record = event.record(timing);
+      if record.end <= view.start() || record.start >= view.end() {
+        continue;
+      }
+      let duration = record.end - record.start;
+      result.bands.push(band(view, record, width, height));
+      if self.comparison.active() || self.tape.moving_shot() {
+        continue;
+      }
+      let Some(slot) = bounds(event) else { continue };
+      let selected = active == Some(index);
+      if !selected
+        && (slot.start < prior + 2.
+          || reserved
+            .as_ref()
+            .is_some_and(|r| slot.end + 2. > r.start && slot.start < r.end + 2.))
+      {
+        continue;
+      }
+      prior = slot.end;
+      let size = slot.end - slot.start;
+      let tip = format!(
+        "Inspect {kind:?}    {} → {} · {duration} ms",
+        self.shot_id(self.tape.shot_key(event.row)),
+        self.shot_id(self.tape.shot_key(event.row + 1))
+      );
+      let shade = if selected { BASE } else { TRANSITION };
+      let item = div()
+        .id(("inspect-transition", index))
+        .role(gpui::Role::Button)
+        .aria_label(tip.clone())
+        .absolute()
+        .left(px(slot.start))
+        .top(px(top + 1.))
+        .w(px(size))
+        .h(px((height - 2.).min(18.)))
+        .flex()
+        .items_center()
+        .justify_center()
+        .gap_1()
+        .rounded(px(2.))
+        .overflow_hidden()
+        .border_1()
+        .border_color(rgb(if selected { BASE } else { TRANSITION }))
+        .bg(rgb(if selected { TRANSITION } else { 0x2c241c }))
+        .text_color(rgb(shade))
+        .text_size(px(10.))
+        .cursor_pointer()
+        .hover(|s| s.border_color(rgb(TEXT)))
+        .child(Icon::Transition.glyph(shade).size(px(14.)))
+        .when(size >= 76., |b| {
+          b.child(if size >= 138. {
+            format!("{kind:?} · {duration} ms")
+          } else {
+            format!("{duration} ms")
+          })
+        })
+        .tooltip(hint(tip))
+        .on_mouse_down(
+          MouseButton::Left,
+          cx.listener(move |v, _: &MouseDownEvent, w, cx| {
+            cx.stop_propagation();
+            if v.tape.events().get(index) == Some(&event) && v.seek_event(event, true, cx).is_ok() {
+              v.focus_player(w, cx);
+            }
+          }),
+        );
+      result.buttons.push(item);
+      result.slots.push(slot);
+    }
+    result
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  #[test]
+  fn duration_labels_avoid_clipped_and_adjacent_buttons() {
+    let overlays = Overlays {
+      slots: vec![0.0..22., 60.0..82.],
+      ..Default::default()
+    };
+    assert_eq!(overlays.label_span(0.0..65.), 22.0..60.);
+    assert_eq!(overlays.label_span(70.0..130.), 82.0..130.);
+    assert_eq!(overlays.label_span(150.0..200.), 150.0..200.);
+    assert!(overlays.label_span(5.0..18.).is_empty());
+  }
+
+  #[test]
+  fn short_transitions_keep_a_target_at_either_edge_and_gain_labels_at_high_zoom() {
+    assert_eq!(button_bounds(1., 2., 600.), 0.0..22.);
+    assert_eq!(button_bounds(599., 2., 600.), 578.0..600.);
+    assert_eq!(button_bounds(225., 100., 600.), 187.0..263.);
+    assert_eq!(button_bounds(380., 280., 600.), 311.0..449.);
+  }
+}

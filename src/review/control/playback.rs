@@ -24,6 +24,8 @@ pub(super) const CUTS: &[&str] = &[
 pub(super) struct Seek {
   tape_ms: Option<u64>,
   event: Option<usize>,
+  #[serde(default)]
+  inspect: bool,
   timecode: Option<String>,
   #[serde(alias = "clip_id")]
   segment_id: Option<String>,
@@ -81,16 +83,26 @@ impl Review {
 
   pub(super) fn agent_seek(&mut self, target: Seek, cx: &mut Context<Self>) -> Result<(), String> {
     self.keep_cut()?;
-    let tape_ms = if let Some(number) = target.event {
-      if target.timecode.is_some() || target.tape_ms.is_some() || self.preview.is_none() {
+    if let Some(number) = target.event {
+      if target.timecode.is_some()
+        || target.tape_ms.is_some()
+        || target.segment_id.is_some()
+        || target.shot_id.is_some()
+        || target.source_ms.is_some()
+        || self.preview.is_none()
+      {
         return Err("Use event alone on an open sequence.".into());
       }
       let event = number
         .checked_sub(1)
         .and_then(|i| self.tape.events().get(i))
         .ok_or("Choose a one-based event number from the edit index.")?;
-      Some(event.seek_ms(self.tape.timing()))
-    } else if let Some(value) = target.timecode {
+      return self.seek_event(*event, target.inspect, cx);
+    }
+    if target.inspect {
+      return Err("Choose an event number to inspect.".into());
+    }
+    let tape_ms = if let Some(value) = target.timecode {
       if target.tape_ms.is_some() || self.preview.is_none() {
         return Err("Use timecode alone on an open sequence.".into());
       }

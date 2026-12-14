@@ -171,7 +171,8 @@ impl Review {
         .border_2()
         .border_color(rgb(0xff6859))
     });
-    let cells = visible.clone().filter_map(|i| {
+    let overlaps = self.transition_overlays(track_width, film_height, lanes.ruler, cx);
+    let cells = visible.filter_map(|i| {
       let entry = &tape.entries()[i];
       let selected = active == i;
       let highlighted = hover.is_some_and(|(row, _)| row == i);
@@ -320,13 +321,17 @@ impl Review {
           .when(
             handles && thumbnails == TimelineThumbnails::None && cell_width >= 39.,
             |cell| {
+              let span = overlaps.label_span(left..right);
+              if span.end - span.start < 39. {
+                return cell;
+              }
               let duration = entry.end_ms - entry.start_ms;
               cell.child(
                 div()
                   .absolute()
                   .top_0()
-                  .left(px(5.))
-                  .max_w(px(cell_width - 7.))
+                  .left(px(span.start - left + 5.))
+                  .max_w(px(span.end - span.start - 7.))
                   .truncate()
                   .text_size(px(10.))
                   .text_color(rgb(0xb3cfe8))
@@ -339,26 +344,6 @@ impl Review {
           })
           .children(handle)
           .children(stripe),
-      )
-    });
-    // Show the full overlap across the two dominant cells. Hovering the
-    // highlighted region reveals both source times, including either freeze.
-    let overlaps = visible.filter_map(|row| {
-      let start = timing.start_ms(row);
-      let end = timing.end_ms(row.checked_sub(1)?);
-      if start >= end || start >= viewport.end() || end <= viewport.start() {
-        return None;
-      }
-      Some(
-        div()
-          .absolute()
-          .top_0()
-          .h(px(film_height))
-          .left(relative(fraction(start)))
-          .right(relative(1. - fraction(end)))
-          .border_t_2()
-          .border_color(rgb(0xeab367))
-          .bg(gpui::rgba(0xeab36730)),
       )
     });
     let geometry = Rc::new(Cell::new(None));
@@ -396,7 +381,7 @@ impl Review {
           .right_0()
           .h(px(track_height))
           .children(cells)
-          .children(overlaps)
+          .children(overlaps.bands)
           .children(selection),
       )
       .children(audio)
@@ -526,6 +511,7 @@ impl Review {
           )
         },
       )
+      .children(overlaps.buttons)
       .children(self.note_markers(
         true,
         |time| viewport.contains(time).then(|| fraction(time)),

@@ -742,6 +742,8 @@ fn inspect_edit_index(viewer: &mut Viewer, timeline: &Value) {
   viewer.reject(json!({"op":"seek","event":0}));
   viewer.reject(json!({"op":"seek","event":5}));
   viewer.reject(json!({"op":"seek","event":1,"tape_ms":0}));
+  viewer.reject(json!({"op":"seek","event":1,"shot_id":"intro"}));
+  viewer.reject(json!({"op":"seek","inspect":true,"tape_ms":100}));
   viewer.reject(json!({"op":"seek","event":2,"if_timeline":"stale"}));
   viewer.change(
     json!({"op":"view","index_filter":"transitions","library_query":"Intro MIDDLE dissolve"}),
@@ -751,6 +753,16 @@ fn inspect_edit_index(viewer: &mut Viewer, timeline: &Value) {
   assert_eq!(matches["data"]["total"], 1);
   assert_eq!(matches["data"]["event_count"], 4);
   assert_eq!(matches["state"]["view"]["index_filter"], "transitions");
+  viewer.change(json!({"op":"seek","event":2,"inspect":true}));
+  assert_eq!(viewer.state["view"]["inspector_section"], "transition");
+  assert_eq!(viewer.state["view"]["visible_panels"]["inspector"], true);
+  let inspection = viewer.call(json!({"op":"effects","action":"inspect"}));
+  assert_eq!(
+    inspection["data"]["inspector"]["modules"][5]["keys_ms"],
+    json!([600, 700, 800])
+  );
+  viewer.change(json!({"op":"seek","event":1,"inspect":true}));
+  assert_eq!(viewer.state["view"]["inspector_section"], "overview");
   for (event, time) in [(2, 700), (3, 800), (4, 1600)] {
     viewer.change(json!({"op":"seek","event":event,"if_timeline":data["timeline_id"]}));
     assert_eq!(viewer.state["tape_ms"], time);

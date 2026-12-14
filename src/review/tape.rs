@@ -12,6 +12,7 @@ mod order;
 mod overview;
 mod placements;
 mod ruler;
+mod transitions;
 pub(super) use placements::Placements;
 mod viewport;
 

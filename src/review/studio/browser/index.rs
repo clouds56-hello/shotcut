@@ -70,8 +70,6 @@ impl Review {
   }
 }
 
-const TRANSITION: u32 = 0xf2b76a;
-
 #[derive(Clone, Copy)]
 struct Columns(u16);
 
@@ -245,6 +243,9 @@ impl Review {
       .flex()
       .gap_1()
       .items_center()
+      .when(event.transition.is_some(), |d| {
+        d.child(Icon::Transition.glyph(TRANSITION).size(px(13.)))
+      })
       .when(
         event.transition.is_none() && timing.retimed(event.row),
         |d| d.child(Icon::Curves.glyph(ACCENT).size(px(12.))),
@@ -298,18 +299,12 @@ impl Review {
       .tooltip(hint(tip))
       .on_click(move |_, w, cx| {
         let _ = weak.update(cx, |v, cx| {
-          if v.preview.is_none()
-            || v.tape.dragging()
-            || v.scrub.is_some()
-            || v.notes.composing()
-            || v.comparison.adjusted()
-            || v.tape.events().get(index) != Some(&event)
-            || v.tape.shot_key(event.row) != key
+          if v.tape.events().get(index) == Some(&event)
+            && v.tape.shot_key(event.row) == key
+            && v.seek_event(event, false, cx).is_ok()
           {
-            return;
+            v.focus_player(w, cx);
           }
-          v.seek_tape(event.seek_ms(v.tape.timing()), 0., cx);
-          v.focus_player(w, cx);
         });
       });
     Some(item)
