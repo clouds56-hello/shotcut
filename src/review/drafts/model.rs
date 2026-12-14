@@ -143,6 +143,15 @@ impl Edit {
     self.shots.iter().map(|s| s.segment_id.as_str())
   }
 
+  pub(in crate::review) fn shot_ids(&self) -> impl Iterator<Item = (&str, &str)> {
+    self.shots.iter().map(|s| {
+      (
+        s.segment_id.as_str(),
+        s.shot_id.as_deref().unwrap_or(&s.segment_id),
+      )
+    })
+  }
+
   pub(in crate::review) fn project_shots(&self) -> Vec<crate::project::Shot> {
     self
       .shots

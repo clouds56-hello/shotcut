@@ -43,7 +43,8 @@ fn fixtures(root: &Path) -> Vec<(PathBuf, Vec<u8>)> {
       let bytes = serde_json::to_vec(&json!({
         "schema_version":1, "source_collection":"synthetic", "source_file":"sample.mp4",
         "segment_id":id, "start_ms":i*1000, "end_ms":(i+1)*1000,
-        "description":"Test pattern", "image_quality":{"score":4,"reason":"Clear"}
+        "description":"Test pattern", "image_quality":{"score":4,"reason":"Clear"},
+        "used_in": if i == 0 { vec!["past_edit"] } else { Vec::new() }
       }))
       .unwrap();
       fs::write(&path, &bytes).unwrap();
@@ -207,6 +208,12 @@ fn filter_and_flag(viewer: &mut Viewer) {
   let clips = viewer.call(json!({"op":"clips"}));
   assert_eq!(clips["data"]["clips"].as_array().unwrap().len(), 3);
   assert_eq!(clips["data"]["clips"][0]["segment_id"], "intro");
+  assert_eq!(clips["data"]["clips"][0]["used"], true);
+  assert_eq!(clips["data"]["clips"][1]["used"], false);
+  assert!(clips["data"]["clips"][0].get("project_uses").is_none());
+  viewer.change(json!({"op":"filter","usage":"used"}));
+  assert_eq!(viewer.state["visible_count"], 1);
+  assert_eq!(viewer.state["clip_id"], "intro");
   viewer.change(json!({"op":"filter","query":"MiDdLe"}));
   assert_eq!(viewer.state["visible_count"], 1);
   assert_eq!(viewer.state["segment_id"], "middle");
@@ -865,6 +872,21 @@ fn project_reuses_clips_across_shots_and_reopens_saved_sequences() {
   assert_eq!(sequences[1]["sequence_id"], "second");
   assert_eq!(sequences[1]["shot_count"], 1);
 
+  let page = viewer.call(json!({"op":"clips"}));
+  let middle = &page["data"]["clips"][1];
+  assert_eq!(middle["used"], true);
+  assert_eq!(middle["used_in"], json!([]));
+  assert_eq!(
+    middle["project_uses"],
+    json!([
+      {"sequence_id":"first","shot_id":"first-shot-id","shot":1},
+      {"sequence_id":"first","shot_id":"second-shot-id","shot":3}
+    ])
+  );
+  assert_eq!(
+    page["data"]["clips"][2]["project_uses"][0]["sequence_id"],
+    "second"
+  );
   viewer.change(json!({"op":"project","action":"focus"}));
   viewer.change(first.clone());
   assert_eq!(viewer.state["sequence_id"], "first");
@@ -972,6 +994,13 @@ fn project_reuses_clips_across_shots_and_reopens_saved_sequences() {
   assert_eq!(moved["shots"][1]["shot_id"], "first-shot-id");
   viewer.change(json!({"op":"remove","shot_id":"second-shot-id"}));
   assert_eq!(viewer.timeline()["shots"][0]["shot_id"], "first-shot-id");
+  let page = viewer.call(json!({"op":"clips","visible":true}));
+  assert_eq!(
+    page["data"]["clips"][0]["project_uses"],
+    json!([
+      {"sequence_id":"first", "shot_id":"first-shot-id", "shot":1}
+    ])
+  );
   assert_eq!(viewer.state["duration_ms"], 920);
   viewer.change(json!({"op":"undo"}));
   let paused = viewer.state["tape_ms"].clone();

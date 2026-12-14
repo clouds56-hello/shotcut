@@ -296,7 +296,7 @@ The reviewer makes the editorial choices and sends precise feedback. The editing
 
 ## Clip files
 
-Save one JSON file per clip in the clip directory. `source_file` is the basename of the original video in the selected source folder. Times are integer milliseconds from the start of that file, with an exclusive `end_ms`. For a ranged time point, add an `end_ms`. `image_quality.score` ranges from 1 through 5. An empty `used_in` list marks an unused candidate.
+Save one JSON file per clip in the clip directory. `source_file` is the basename of the original video in the selected source folder. Times are integer milliseconds from the start of that file, with an exclusive `end_ms`. For a ranged time point, add an `end_ms`. `image_quality.score` ranges from 1 through 5. In a standalone folder, **Used** follows the clip’s `used_in` list. In a project, **Used** follows the current cut of each sequence, including background edits. The inspector lists every matching shot in project order. Browsing a past revision leaves the counts unchanged. Restoring it updates the counts. Clip files remain unchanged.
 
 `editorial_note` and `framing` are optional. Use `rotation_degrees` for a clockwise rotation in 90-degree steps. A `landscape_crop` uses pixel coordinates `x`, `y`, `width`, and `height` after rotation.
 

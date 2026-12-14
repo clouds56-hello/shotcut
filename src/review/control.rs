@@ -241,6 +241,7 @@ impl Review {
                   | "music"
                   | "cut"
               ) || operation == "project.replace");
+            let update_uses = write && (background || target.is_some());
             view.drafts.book.agent = true;
             let response = view.execute(command, write, window, cx).and_then(|data| {
               if record && let Some(id) = target.or_else(|| view.tape.sequence_id.clone()) {
@@ -252,6 +253,9 @@ impl Review {
               Ok(data)
             });
             view.drafts.book.agent = false;
+            if update_uses {
+              view.refresh_library_uses(cx);
+            }
             match response {
               Ok(data) => {
                 if write {

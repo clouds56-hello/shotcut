@@ -138,6 +138,7 @@ impl Review {
     self.marks = saved.marks;
     self.scroll = saved.pool_scroll;
     self.inspector_scroll = saved.inspector_scroll;
+    self.refresh_library_uses(cx);
     cx.notify();
   }
 }

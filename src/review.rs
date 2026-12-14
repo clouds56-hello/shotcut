@@ -85,11 +85,11 @@ impl Usage {
     (Self::Unused, "Unused"),
   ];
 
-  fn matches(self, clip: &Clip) -> bool {
+  fn matches(self, used: bool) -> bool {
     match self {
       Self::All => true,
-      Self::Used => !clip.used_in.is_empty(),
-      Self::Unused => clip.used_in.is_empty(),
+      Self::Used => used,
+      Self::Unused => !used,
     }
   }
 }
@@ -134,6 +134,7 @@ pub struct Review {
   preview: Option<preview::ReturnPoint>,
   comparison: tape::Comparison,
   usage: Usage,
+  library_uses: projects::ClipUses,
   score: Option<u8>,
   search: Entity<SearchInput>,
   pool_search: Entity<SearchInput>,
@@ -252,6 +253,7 @@ impl Review {
       preview: None,
       comparison: tape::Comparison::default(),
       usage: Usage::All,
+      library_uses: Default::default(),
       score: None,
       search,
       pool_search,
@@ -413,6 +415,7 @@ impl Review {
             view.flags = flags;
             edits.book.register_tracks(&mut view.agent_tracks);
             view.drafts = edits;
+            view.library_uses = view.clip_uses();
             view.notes = notes;
             view.notes.open = note_panel;
             view.search_index = search_index;
@@ -465,7 +468,7 @@ impl Review {
       .iter()
       .enumerate()
       .filter_map(|(index, clip)| {
-        (self.usage.matches(clip)
+        (self.usage.matches(self.library_uses.used(clip))
           && self.flag_filter.matches(&self.flags, index)
           && self
             .score

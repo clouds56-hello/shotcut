@@ -1,11 +1,13 @@
 //! A project shares one immutable source library, native viewer and agent
 //! connection. A named sequence owns a timeline, never a second clip folder.
 mod tabs;
+mod usage;
 use super::*;
 use crate::project::Sequence;
 use serde::Deserialize;
 use serde_json::{Value, json};
 pub(super) use tabs::Tab;
+pub(super) use usage::ClipUses;
 
 #[derive(Deserialize)]
 #[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
@@ -64,6 +66,16 @@ impl Sequence {
 }
 
 impl Review {
+  fn latest_edit(&self, id: &str) -> Option<(&drafts::Edit, Option<u64>)> {
+    self.drafts.book.head(id).or_else(|| {
+      self
+        .drafts
+        .latest
+        .get(id)
+        .map(|(number, edit)| (edit, Some(*number)))
+    })
+  }
+
   fn sequence(&self, id: &str) -> Result<&Sequence, String> {
     self
       .project
@@ -191,17 +203,11 @@ impl Review {
     let sequence = self.sequence(id)?;
     // Resolve every source before leaving the currently playable timeline.
     let (resolved, music, version) =
-      if let Some((edit, version)) = self.drafts.book.head(id).filter(|_| !base) {
+      if let Some((edit, version)) = self.latest_edit(id).filter(|_| !base) {
         (
           edit.resolve(&self.library.clips)?,
           edit.music.clone(),
           version,
-        )
-      } else if let Some((number, edit)) = self.drafts.latest.get(id).filter(|_| !base) {
-        (
-          edit.resolve(&self.library.clips)?,
-          edit.music.clone(),
-          Some(*number),
         )
       } else {
         (
@@ -431,25 +437,31 @@ impl Review {
       .sequences
       .iter()
       .map(|s| {
-        let latest = self.drafts.latest.get(&s.sequence_id);
-        let (shot_count, duration_ms) =
-          self.drafts.book.head(&s.sequence_id).map(|(edit,_)|edit).or_else(||latest.map(|(_,edit)|edit)).map(|edit| edit.summary()).unwrap_or_else(|| {
-            (
-              s.shots.len(),
-              s.effects
-                .timeline(
-                  s.shots
-                    .iter()
-                    .map(|s| (s.shot_id.as_str(), s.start_ms..s.end_ms)),
-                )
-                .map(|t| t.duration_ms())
-                .unwrap_or_default(),
-            )
-          });
-        let open=self.tabs.contains_key(&s.sequence_id) || (!self.comparing_versions() && self.tape.sequence_id.as_ref()==Some(&s.sequence_id));
-        json!({"sequence_id":s.sequence_id,"name":s.name,"shot_count":shot_count,"open":open,
-        "history":self.drafts.book.state(&s.sequence_id),"draft":self.has_draft(&s.sequence_id),"duration_ms":duration_ms,"latest_version":self.drafts.book.head(&s.sequence_id).map(|(_,version)|version).unwrap_or_else(||latest.map(|(v,_)|*v)),
-        "export":s.export.as_ref().and_then(|p|p.file_name()).map(|v|v.to_string_lossy())})
+        let id = &s.sequence_id;
+        let latest = self.latest_edit(id);
+        let (shot_count, duration_ms) = if let Some(tape) = self.working_tape(id) {
+          (tape.keys().len(), tape.duration())
+        } else if let Some((edit, _)) = latest {
+          edit.summary()
+        } else {
+          let timing = s.effects.timeline(
+            s.shots
+              .iter()
+              .map(|s| (s.shot_id.as_str(), s.start_ms..s.end_ms)),
+          );
+          (
+            s.shots.len(),
+            timing.map(|t| t.duration_ms()).unwrap_or_default(),
+          )
+        };
+        let open = self.tabs.contains_key(id)
+          || (!self.comparing_versions() && self.tape.sequence_id.as_ref() == Some(id));
+        json!({
+          "sequence_id": id, "name": s.name, "shot_count": shot_count, "open": open,
+          "history": self.drafts.book.state(id), "draft": self.has_draft(id),
+          "duration_ms": duration_ms, "latest_version": latest.and_then(|(_, version)| version),
+          "export": s.export.as_ref().and_then(|p| p.file_name()).map(|v| v.to_string_lossy())
+        })
       })
       .collect();
     json!({"name":project.name,"clip_count":self.library.clips.len(),
@@ -552,12 +564,7 @@ impl Review {
         let music = base.soundtrack(shots == base.shots);
         let resolved =
           drafts::Sequence::assemble(&self.library.clips, shots.iter().map(Into::into).collect())?;
-        let version = self
-          .drafts
-          .book
-          .head(&sequence_id)
-          .map(|(_, v)| v)
-          .unwrap_or_else(|| self.drafts.latest.get(&sequence_id).map(|(v, _)| *v));
+        let version = self.latest_edit(&sequence_id).and_then(|(_, v)| v);
         self.release_tab(&sequence_id)?;
         self.install_sequence(&sequence_id, resolved, music, version, parked, cx);
         if parked {

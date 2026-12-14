@@ -174,6 +174,7 @@ impl Review {
               label,
               filmstrips,
               state.flags.get(index),
+              state.library_uses.used(clip),
             )
             .on_click(move |_, window, cx| {
               let _ = weak.update(cx, |view, cx| {
@@ -443,6 +444,7 @@ fn clip_row(
   skim: Option<String>,
   filmstrips: bool,
   flag: Option<crate::decisions::Decision>,
+  used: bool,
 ) -> Stateful<Div> {
   let duration = format!("{:.2}s", (clip.end_ms - clip.start_ms) as f64 / 1000.);
   div()
@@ -513,11 +515,7 @@ fn clip_row(
                 .child(skim.unwrap_or_else(|| format_time(clip.start_ms))),
             )
             .child(duration)
-            .child(if clip.used_in.is_empty() {
-              "Unused"
-            } else {
-              "Used"
-            }),
+            .child(if used { "Used" } else { "Unused" }),
         ),
     )
 }

@@ -79,6 +79,8 @@ impl Review {
     if pool && (visible || self.preview.is_none()) {
       return Err("Use pool alone on an open sequence.".into());
     }
+    let live = self.preview.is_some().then(|| self.clip_uses());
+    let uses = live.as_ref().unwrap_or(&self.library_uses);
     let matches = pool.then(|| self.pool_rows(cx));
     let visible = visible || (pool && self.studio.scope == studio::Scope::InCut);
     let total = if let Some(rows) = &matches {
@@ -99,7 +101,12 @@ impl Review {
         } else {
           row
         };
-        let mut clip = json!(&self.library.clips[index]);
+        let source = &self.library.clips[index];
+        let mut clip = json!(source);
+        clip["used"] = json!(uses.used(source));
+        if let Some(placements) = uses.placements(source) {
+          clip["project_uses"] = json!(placements);
+        }
         clip["clip_id"] = clip["segment_id"].clone();
         if visible && self.preview.is_some() {
           clip["shot_id"] = json!(self.shot_id(self.visible[row]));

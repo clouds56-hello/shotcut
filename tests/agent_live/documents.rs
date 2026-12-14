@@ -18,6 +18,70 @@ fn migrate(root: &Path) {
 
 #[test]
 #[ignore = "launches a native GPUI window"]
+fn library_usage_tracks_the_working_cut_across_background_edits_and_history() {
+  let folder = tempfile::tempdir().unwrap();
+  let root = folder.path().canonicalize().unwrap();
+  fs::set_permissions(&root, fs::Permissions::from_mode(0o700)).unwrap();
+  let originals = project_fixtures(&root);
+  migrate(&root);
+  let mut v = Viewer::launch_with(&root, &["--project", "workspace/project.cutproj"]);
+  let library = json!({"op":"project","action":"library"});
+  let open = json!({"op":"project","action":"open","sequence_id":"first"});
+  let used = json!({"op":"filter","usage":"used"});
+  let remove = json!({"op":"remove","target_sequence":"first","shot_id":"cutaway"});
+  let page = json!({"op":"clips","visible":true});
+  v.change(library.clone());
+  v.change(used.clone());
+  assert_eq!(v.state["visible_count"], 3);
+  v.change(open.clone());
+  v.change(remove);
+  v.change(library.clone());
+  assert_eq!(v.state["visible_count"], 2);
+  assert_eq!(v.state["clip_id"], "middle");
+  v.change(json!({"op":"seek","source_ms":1400}));
+  v.change(json!({"op":"undo","target_sequence":"first"}));
+  assert_eq!(v.state["visible_count"], 3);
+  assert_eq!(v.state["source_ms"], 1400);
+  v.change(json!({"op":"redo","target_sequence":"first"}));
+  assert_eq!(v.state["visible_count"], 2);
+  assert_eq!(v.state["source_ms"], 1400);
+  assert_eq!(
+    v.call(page.clone())["data"]["clips"][0]["project_uses"][1]["shot"],
+    2
+  );
+  v.change(json!({"op":"filter","usage":"unused"}));
+  assert_eq!(v.state["visible_count"], 1);
+  let result = v.call(page);
+  let intro = &result["data"]["clips"][0];
+  assert_eq!(intro["clip_id"], "intro");
+  assert_eq!(intro["used_in"], json!(["past_edit"]));
+  assert_eq!(intro["used"], false);
+  assert_eq!(intro["project_uses"], json!([]));
+
+  // Previewing an earlier cut is read-only, restoring it changes usage.
+  v.change(used);
+  v.change(json!({"op":"history","action":"preview","sequence_id":"first","revision":1}));
+  assert_eq!(v.state["visible_count"], 2);
+  v.change(open);
+  assert_eq!(v.timeline()["shots"].as_array().unwrap().len(), 3);
+  assert_eq!(
+    v.call(json!({"op":"clips"}))["data"]["clips"][0]["used"],
+    false
+  );
+  v.change(library);
+  assert_eq!(v.state["visible_count"], 2);
+  let state = v.call(json!({"op":"project","action":"list"}));
+  assert_eq!(state["data"]["sequences"][0]["shot_count"], 2);
+  v.change(json!({"op":"history","action":"restore","sequence_id":"first","revision":1}));
+  assert_eq!(v.state["visible_count"], 3);
+  assert_eq!(v.state["edit"]["mode"], "review");
+  for (path, bytes) in originals {
+    assert_eq!(fs::read(path).unwrap(), bytes);
+  }
+}
+
+#[test]
+#[ignore = "launches a native GPUI window"]
 fn history_survives_navigation_restart_and_a_standalone_relink() {
   let folder = tempfile::tempdir().unwrap();
   let root = folder.path().canonicalize().unwrap();

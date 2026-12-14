@@ -81,6 +81,7 @@ impl Review {
       };
       let next = self.visits.switch(self.clips_dir.clone(), leaving, &path);
       self.project = None;
+      self.library_uses = Default::default();
       self.sequence_positions.clear();
       self.clips_dir = path;
       self.music = Default::default();
@@ -281,16 +282,7 @@ impl Review {
   }
 
   fn inspector(&self, clip: &Clip, cx: &mut Context<Self>) -> Div {
-    let usage = if clip.used_in.is_empty() {
-      "Unused".into()
-    } else {
-      clip
-        .used_in
-        .iter()
-        .map(|name| name.replace('_', " "))
-        .collect::<Vec<_>>()
-        .join(" · ")
-    };
+    let usage = self.library_uses.description(clip);
     let markers = clip.time_points.iter().enumerate().map(|(index, point)| {
       let selected = self.point_index == Some(index);
       let time = match point.end_ms {
