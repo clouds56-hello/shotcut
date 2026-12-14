@@ -195,7 +195,7 @@ impl Review {
     let sequence = self.preview.is_some();
     let view = self.studio.view;
     let program = sequence && view == View::Program;
-    let framing = matches!(view, View::Framing | View::FramingIncoming);
+    let framing = view.is_framing();
     let incoming = matches!(view, View::SourceIncoming | View::FramingIncoming);
     let details = self.studio.details && !(sequence && inspector);
     let info = (sequence || framing || details)

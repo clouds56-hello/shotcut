@@ -1,5 +1,8 @@
 //! Magnification lives in the monitor, downstream of playback and effects.
 mod geometry;
+mod guides;
+use guides::Guides;
+pub(super) use guides::{Aspect, GuideChange};
 mod tools;
 
 use super::*;
@@ -17,6 +20,7 @@ pub(super) struct Settings {
   pub zoom: f32,
   pub center: [f32; 2],
   pub tools: bool,
+  pub guides: Guides,
 }
 
 impl Default for Settings {
@@ -25,6 +29,7 @@ impl Default for Settings {
       zoom: 1.,
       center: [0.5; 2],
       tools: false,
+      guides: Guides::default(),
     }
   }
 }
@@ -48,6 +53,7 @@ impl Settings {
       zoom,
       center: if zoom == 1. { [0.5; 2] } else { center },
       tools: tools.unwrap_or(self.tools),
+      ..self
     })
   }
 }
@@ -82,6 +88,16 @@ impl Interaction {
 }
 
 impl Review {
+  // Framing already has a rotating grid drawn by the compositor.
+  fn composition_guides(&self) -> Option<Guides> {
+    let guides = self.active_panels().viewer.guides;
+    (guides.enabled && !self.monitor_view().is_framing()).then_some(guides)
+  }
+
+  pub(super) fn guide_region(&self) -> Option<[f32; 4]> {
+    Some(self.composition_guides()?.region(self.viewer.frame.get()?))
+  }
+
   /// Lay out the native player and rendered frames in the same coordinate space.
   /// Only the outer stage clips, so magnification never changes the renderer.
   pub(super) fn viewer_picture(
@@ -103,6 +119,7 @@ impl Review {
 
     let settings = self.active_panels().viewer;
     let frame = self.viewer.frame.clone();
+    let guides = self.composition_guides();
     let mut surface = div()
       .size_full()
       .relative()
@@ -138,9 +155,14 @@ impl Review {
               window,
               cx,
             );
-            surface
+            (surface, projection.picture)
           },
-          |_, mut surface, window, cx| surface.paint(window, cx),
+          move |_, (mut surface, picture), window, cx| {
+            surface.paint(window, cx);
+            if let Some(guides) = guides {
+              guides.paint(picture, window);
+            }
+          },
         )
         .size_full(),
       )

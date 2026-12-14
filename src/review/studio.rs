@@ -162,7 +162,7 @@ impl Review {
       && self.tape_duration() > 0
       && (!self.tape.recipe.is_empty()
         || self.studio.repeat.is_some()
-        || matches!(self.studio.view, View::Framing | View::FramingIncoming)
+        || self.studio.view.is_framing()
         || (self.preview.is_some() && self.studio.view != View::Program))
   }
   pub(super) fn studio_clear_repeat(&mut self) {

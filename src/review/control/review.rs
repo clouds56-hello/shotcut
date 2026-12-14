@@ -46,6 +46,7 @@ pub(super) struct View {
   viewer_zoom: Option<f32>,
   viewer_center: Option<[f32; 2]>,
   viewer_tools: Option<bool>,
+  viewer_guides: Option<viewer::GuideChange>,
   zoom: Option<tape::Zoom>,
   viewport_span_ms: Option<u64>,
   media_pool: Option<bool>,
@@ -175,11 +176,14 @@ impl Review {
     {
       return Err("Open a sequence to inspect shots.".into());
     }
-    let viewer = self.active_panels().viewer.updated(
+    let mut viewer = self.active_panels().viewer.updated(
       view.viewer_zoom,
       view.viewer_center,
       view.viewer_tools,
     )?;
+    if let Some(change) = view.viewer_guides {
+      viewer.guides = viewer.guides.updated(change);
+    }
     use workspace::Panel::*;
     let mut widths = self.active_panels().widths;
     for (panel, requested) in [

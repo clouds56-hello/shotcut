@@ -36,6 +36,11 @@ pub(super) enum Icon {
   Grid,
   List,
   ViewerTools,
+  GuideVisibility,
+  Thirds,
+  Crosshair,
+  ActionSafe,
+  TitleSafe,
   ZoomIn,
   ZoomFrames,
   PlayheadLeft,
@@ -137,6 +142,17 @@ impl Icon {
       }
       Self::Grid => glyph!("M3 3h5v5H3z M12 3h5v5h-5z M3 12h5v5H3z M12 12h5v5h-5z"),
       Self::List => glyph!("M2 4h1m4 0h11 M2 10h1m4 0h11 M2 16h1m4 0h11"),
+      Self::GuideVisibility => glyph!(
+        "M2 7V3h4 M14 3h4v4 M2 13v4h4 M14 17h4v-4 M4 10Q10 2 16 10Q10 18 4 10 M11.5 10a1.5 1.5 0 1 0-3 0 1.5 1.5 0 1 0 3 0"
+      ),
+      Self::Thirds => glyph!("M2 3h16v14H2z M7.33 3v14 M12.67 3v14 M2 7.67h16 M2 12.33h16"),
+      Self::Crosshair => {
+        glyph!("M2 10h6 M12 10h6 M10 2v6 M10 12v6 M15 10a5 5 0 1 1-10 0 5 5 0 1 1 10 0")
+      }
+      Self::ActionSafe => glyph!("M2 7V3h5 M13 3h5v4 M2 13v4h5 M13 17h5v-4 M5 6h10v8H5z"),
+      Self::TitleSafe => {
+        glyph!("M2 7V3h5 M13 3h5v4 M2 13v4h5 M13 17h5v-4 M6 8V6h8v2 M10 6v8 M8 14h4")
+      }
       Self::ViewerTools => {
         glyph!("M2 6V3h4 M14 3h4v3 M2 14v3h4 M14 9a5 5 0 1 0-10 0 5 5 0 1 0 10 0 M13 13l5 5")
       }

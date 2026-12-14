@@ -316,6 +316,7 @@ impl Review {
       "media_pool":panels.pool, "inspector":panels.inspector,
       "visible_panels":{"media_pool":layout.media_pool > 0,"inspector":inspector},
       "media_pool_width":panels.widths.media_pool, "inspector_width":panels.widths.inspector,
+      "viewer_guides":panels.viewer.guides, "viewer_guide_region":self.guide_region(),
       "viewer_zoom":panels.viewer.zoom, "viewer_center":panels.viewer.center,
       "viewer_tools":panels.viewer.tools, "viewer_region":self.viewer.region(),
       "notes_width":panels.widths.notes, "panel_widths":layout,
@@ -479,8 +480,7 @@ impl Review {
             "media_pool":MediaPool.bounds(sequence),"inspector":Inspector.bounds(sequence),"notes":Notes.bounds(sequence)
           })
         };
-        return Ok(json!({
-          "viewer_zoom":[1.,viewer::MAX_ZOOM], "viewer_center":[0.,1.], "viewer_tools":true,
+        let mut capabilities = json!({
           "panel_widths":{"auto":0,"library":widths(false),"sequence":widths(true)},
           "watch_topics":watch::TOPICS, "max_watch_ms":watch::MAX_WAIT_MS,
           "schema_version":1,"operations":OPS, "time_unit":"ms", "shot_base":1,
@@ -502,7 +502,15 @@ impl Review {
           "music_actions":["state","tracks","load","set","hits","align","undo","remove"],
           "marks_actions":["in","out","clear","set","marker","next","previous","play","loop"],
           "transport_actions":playback::TRANSPORT, "cut_actions":playback::CUTS,
-        }));
+        });
+        capabilities["viewer_zoom"] = json!([1., viewer::MAX_ZOOM]);
+        capabilities["viewer_center"] = json!([0., 1.]);
+        capabilities["viewer_tools"] = json!(true);
+        capabilities["viewer_guides"] = json!({
+          "aspect": std::iter::once(viewer::Aspect::Original).chain(viewer::Aspect::OPTIONS).collect::<Vec<_>>(),
+          "enabled":true, "thirds":true, "center":true, "action_safe":true, "title_safe":true
+        });
+        return Ok(capabilities);
       }
       #[cfg(feature = "visual-tests")]
       Command::WindowFrame {} => {

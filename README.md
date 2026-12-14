@@ -107,6 +107,10 @@ Scroll or pinch over the picture to zoom toward a detail. Drag with the left or 
 
 The scale runs from 1× (fit) to 8× the displayed preview. It leaves the camera, timeline zoom, playback position and exported video unchanged. The Library and the sequence workspace keep separate settings until the window closes. Skimming and two-up comparison show the full image.
 
+In **Source** or **Program**, open viewer tools to check the rule of thirds, center crosshair, action safe area (5% inset) or title safe area (10% inset). Choose **9:16**, **4:5** or **1:1** to check a centered crop. Click the same ratio to return to the original aspect. **Option-G** hides and restores the selected guides. The first toggle starts with thirds. The guides stay attached to the picture when you pan or zoom. Closing the toolbar leaves them in place.
+
+**Framing** has its own rotating grid, so it suspends the fixed guides until you switch back.
+
 Press **G** or choose **Framing** above the video. The teal rectangle moves with the camera and the darkened area falls outside the shot. Amber marks the approximate subject position when a source guide is available. In the library this shows the clip’s suggestion. In a sequence it shows the actual shot camera. Scrub, play or step through a turn, then switch to **Program** to judge the result. Hold **B** to see the source. Use **A** and **B** in the toolbar to inspect either input during an overlap.
 
 An agent can [inspect and apply a camera path](docs/effects.md), [set a speed ramp or transition](docs/timing.md), adjust the [image treatment](docs/compositor.md) and [render frames or video](docs/render-engine.md). These commands operate on the same window and participate in versioning and review.
@@ -187,6 +191,7 @@ Waveforms are read locally on demand, starting with the current clip. A bounded 
 | Home | Go to the start of the clip or tape |
 | End | Go to the end of the tape |
 | Shift-G | Toggle viewer tools |
+| Option-G | Show or hide composition guides in Source or Program |
 | Command-0 | Fit the picture in the viewer |
 | F | Toggle cinema view |
 | Shift-F | Match the frame between a project sequence and the Library. If multiple shots are possible, choose one in the Inspector. |

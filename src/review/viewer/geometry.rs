@@ -48,8 +48,12 @@ impl Frame {
   }
 
   pub fn region(self) -> [f32; 4] {
-    let [left, top] = self.normalized(self.stage.origin);
-    let [right, bottom] = self.normalized(self.stage.bottom_right());
+    self.normalized_rect(self.stage)
+  }
+
+  pub fn normalized_rect(self, bounds: Bounds<Pixels>) -> [f32; 4] {
+    let [left, top] = self.normalized(bounds.origin);
+    let [right, bottom] = self.normalized(bounds.bottom_right());
     [left, top, right, bottom]
   }
 

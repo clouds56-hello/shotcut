@@ -57,6 +57,12 @@ pub enum View {
   FramingIncoming,
 }
 
+impl View {
+  pub fn is_framing(self) -> bool {
+    matches!(self, Self::Framing | Self::FramingIncoming)
+  }
+}
+
 #[derive(Debug)]
 pub struct Frame {
   pub width: u32,
@@ -161,7 +167,7 @@ impl Plan {
   fn picture(&self, time_ms: u64, view: View) -> Result<Picture, String> {
     let sample = self.timeline.sample(time_ms as f64);
     let program = view == View::Program;
-    let framing = matches!(view, View::Framing | View::FramingIncoming);
+    let framing = view.is_framing();
     let image = |point: Point| -> Result<Image, String> {
       let shot = self.shot(point.row)?;
       let layer = if program || framing {

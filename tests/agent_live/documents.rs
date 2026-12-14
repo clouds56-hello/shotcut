@@ -27,6 +27,10 @@ fn viewer_zoom_is_local_to_the_monitor_and_keeps_the_edit_intact() {
   let mut v = Viewer::launch_with(&root, &["--project", "workspace/project.cutproj"]);
   let caps = v.call(json!({"op":"capabilities"}));
   assert_eq!(caps["data"]["viewer_zoom"], json!([1., 8.]));
+  assert_eq!(
+    caps["data"]["viewer_guides"]["aspect"],
+    json!(["original", "9:16", "4:5", "1:1"])
+  );
   v.change(json!({"op":"view","viewer_zoom":3.,"viewer_center":[0.25,0.5]}));
   assert_eq!(v.state["view"]["viewer_zoom"], 3.);
   v.change(json!({"op":"project","action":"open","sequence_id":"first"}));
@@ -51,12 +55,26 @@ fn viewer_zoom_is_local_to_the_monitor_and_keeps_the_edit_intact() {
     json!({"op":"view","viewer_center":[-0.1,0.],"inspector":false}),
     json!({"op":"view","viewer_center":[1.]}),
     json!({"op":"view","viewer_zoom":2.,"video_height":1}),
+    json!({"op":"view","viewer_zoom":1.,"viewer_guides":{"aspect":"5:4"}}),
+    json!({"op":"view","viewer_zoom":1.,"viewer_guides":{"unknown":true}}),
   ] {
     v.reject(invalid);
   }
   let state = v.call(json!({"op":"state"}));
   assert_eq!(state["state"]["view"], *after);
+
+  assert!(after["viewer_guide_region"].is_null());
+  v.change(json!({"op":"view","viewer_guides":{"aspect":"9:16","center":true,"thirds":true}}));
+  let guide = v.state["view"]["viewer_guide_region"].clone();
+  assert!(guide.is_array());
+  assert_eq!(v.state["view"]["viewer_guides"]["enabled"], true);
+  v.change(json!({"op":"view","viewer_guides":{"enabled":false}}));
+  assert!(v.state["view"]["viewer_guide_region"].is_null());
+  v.change(json!({"op":"view","viewer_guides":{"enabled":true,"title_safe":true}}));
+  assert_eq!(v.state["view"]["viewer_guide_region"], guide);
+  assert_eq!(v.state["view"]["viewer_guides"]["thirds"], true);
   v.change(json!({"op":"view","viewer_zoom":1.,"viewer_tools":false}));
+  assert_eq!(v.state["view"]["viewer_guide_region"], guide);
   assert_eq!(v.state["view"]["viewer_center"], json!([0.5, 0.5]));
   for field in [
     "source_ms",
@@ -69,7 +87,12 @@ fn viewer_zoom_is_local_to_the_monitor_and_keeps_the_edit_intact() {
     assert_eq!(before[field], v.state[field], "{field}");
   }
   assert_eq!(v.timeline(), timeline);
+  v.change(json!({"op":"effects","action":"view","view":"framing"}));
+  assert!(v.state["view"]["viewer_guide_region"].is_null());
+  v.change(json!({"op":"effects","action":"view","view":"program"}));
+  assert_eq!(v.state["view"]["viewer_guide_region"], guide);
   v.change(json!({"op":"project","action":"library"}));
+  assert_eq!(v.state["view"]["viewer_guides"]["enabled"], false);
   assert_eq!(v.state["view"]["viewer_zoom"], 3.);
   assert_eq!(v.state["view"]["viewer_center"], json!([0.25, 0.5]));
   for (path, bytes) in originals {

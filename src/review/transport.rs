@@ -57,20 +57,9 @@ impl Review {
     }
     let key = &event.keystroke;
     let searching = self.search.read(cx).focus_handle(cx).is_focused(window);
-    if !searching && !self.comparison.active() && !key.modifiers.control && !key.modifiers.alt {
-      let toggle = key.key == "g" && key.modifiers.shift && !key.modifiers.platform;
-      let fit = key.key == "0" && key.modifiers.platform && !key.modifiers.shift;
-      if toggle || fit {
-        if !event.is_held {
-          if fit {
-            self.fit_viewer(cx);
-          } else {
-            self.toggle_viewer_tools(cx);
-          }
-        }
-        cx.stop_propagation();
-        return;
-      }
+    if !searching && self.viewer_shortcut(event, cx) {
+      cx.stop_propagation();
+      return;
     }
     if key.key == "escape" {
       if self.preview.is_some() && self.studio.timeline_options && !self.active_panels().cinema {
@@ -308,10 +297,7 @@ impl Review {
         "k" => self.transport(Transport::Stop, window, cx),
         "l" if !event.is_held => self.transport(Transport::Forward, window, cx),
         "g" if !event.is_held && !self.comparison.active() => {
-          let view = if matches!(
-            self.monitor_view(),
-            crate::render::View::Framing | crate::render::View::FramingIncoming
-          ) {
+          let view = if self.monitor_view().is_framing() {
             crate::render::View::Program
           } else {
             crate::render::View::Framing
