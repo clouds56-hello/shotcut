@@ -175,13 +175,15 @@ impl Review {
     self.library.clips.push(clip);
     let clips = &self.library.clips;
     self.files.sources.link_clip(file, clips, index);
-    if self.files.scope == Scope::Unclipped {
-      self.files.visible.retain(|&i| i != file);
-      self.files.rows_generation += 1;
+    if matches!(self.files.scope, Scope::Clipped | Scope::Unclipped)
+      && self.files.sources.items[file].clips.len() == 1
+    {
+      self.filter_files(cx);
     }
     if self.files.selected == Some(file) {
       self.files.focus.set(None);
     }
+    let clips = &self.library.clips;
     let query = self.search.read(cx).query().trim().to_lowercase();
     let terms: Vec<_> = query.split_whitespace().collect();
     if !self.matches_library_filters(index, &clips[index], &terms) {

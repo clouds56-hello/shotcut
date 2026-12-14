@@ -78,7 +78,7 @@ impl Review {
       if !self.snapshot.ready || self.snapshot.seeking {
         return Err("Wait for a playable source frame.".into());
       }
-      let linked = self.files.shots.iter().find(|s| {
+      let linked = self.files.shots().iter().find(|s| {
         s.clip_id == clip_id && s.placement.sequence_id == id && s.placement.shot_id == shot_id
       });
       (linked.map(|s| &s.placement), self.file_time())
@@ -145,7 +145,7 @@ impl Review {
       return;
     }
     if self.files.active() {
-      if self.files.shots.is_empty()
+      if self.files.shots().is_empty()
         || !self.snapshot.ready
         || self.snapshot.seeking
         || self.files.has_form()

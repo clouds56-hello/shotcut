@@ -75,9 +75,10 @@ pub fn install_key_bindings(cx: &mut App) {
   ]);
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
+#[derive(Clone, Copy, Default, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
 #[serde(rename_all = "snake_case")]
 enum Usage {
+  #[default]
   All,
   Used,
   Unused,
@@ -459,7 +460,6 @@ impl Review {
           return;
         }
         view.loading = false;
-        view.replace_files(files, cx);
         view.thumbnails.clear(cx);
         view.waveforms.clear();
         match result {
@@ -474,6 +474,7 @@ impl Review {
             edits.book.register_tracks(&mut view.agent_tracks);
             view.drafts = edits;
             view.library_uses = view.clip_uses();
+            view.replace_files(files, cx);
             view.notes = notes;
             view.notes.open = note_panel;
             view.search_index = search_index;
@@ -501,6 +502,8 @@ impl Review {
               clips: Vec::new(),
               errors: Vec::new(),
             };
+            view.library_uses = Default::default();
+            view.replace_files(files, cx);
             view.filter(cx, true);
           }
         }

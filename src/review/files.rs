@@ -11,6 +11,7 @@ mod pool;
 mod shots;
 pub(super) use shots::Inspector;
 mod strip;
+mod usage;
 mod view;
 pub(super) use view::count_label;
 
@@ -36,6 +37,7 @@ pub(super) enum Mode {
 pub(super) enum Scope {
   #[default]
   All,
+  Clipped,
   Unclipped,
   Marked,
 }
@@ -67,10 +69,13 @@ pub(super) struct Browser {
   saved: Option<Box<preview::ReturnPoint>>,
   bookmark: Option<Bookmark>,
   pub(super) scope: Scope,
+  pub(super) usage: Usage,
+  pub(super) counts: usage::Counts,
+  uses: usage::FileUses,
+  pub(super) pool_usage_id: Option<String>,
   scroll: UniformListScrollHandle,
   segments: UniformListScrollHandle,
   pub(super) inspector: Inspector,
-  pub(super) shots: Vec<shots::FileShot>,
   usage_id: Option<String>,
   shot_scroll: UniformListScrollHandle,
   shot_focus: Cell<Option<usize>>,
@@ -110,6 +115,9 @@ impl Browser {
     }
   }
 
+  fn clipped_count(&self) -> usize {
+    self.count() - self.unclipped_count()
+  }
   fn unclipped_count(&self) -> usize {
     self.sources.unclipped_count
   }
@@ -180,6 +188,9 @@ impl Review {
     self.files.selections.retain(|name, _| unchanged(name));
     self.waveforms.clear_files();
     self.files.sources = sources;
+    self
+      .files
+      .index_usage(&self.library.clips, &self.library_uses);
     self.files.selected = None;
     self.files.scroll = UniformListScrollHandle::new();
     self.files.layout.set(None);
@@ -217,7 +228,7 @@ impl Review {
         if let Some((i, unchanged)) = current {
           if unchanged && v.snapshot.ready {
             v.files.selected = Some(i);
-            v.refresh_file_shots(cx);
+            v.files.sync_selected_shots();
             v.files.reveal();
           } else {
             v.load_file(Some((i, Some(t))), SourceView::default(), cx);
@@ -237,20 +248,7 @@ impl Review {
       self.clear_skim(cx)
     }
     let query = self.file_search.read(cx).query().trim().to_lowercase();
-    self.files.visible = self
-      .files
-      .sources
-      .items
-      .iter()
-      .enumerate()
-      .filter(|(_, file)| match self.files.scope {
-        Scope::All => true,
-        Scope::Unclipped => file.clips.is_empty(),
-        Scope::Marked => self.files.selections.contains_key(&file.name),
-      })
-      .filter(|(_, file)| query.is_empty() || file.name.to_lowercase().contains(&query))
-      .map(|(i, _)| i)
-      .collect();
+    self.files.filter(&query);
     self.files.reveal();
     cx.notify();
   }
@@ -258,6 +256,12 @@ impl Review {
   pub(super) fn reset_source_folder(&mut self, cx: &mut Context<Self>) {
     self.files = Browser::default();
     self.file_search.update(cx, |s, cx| s.clear(cx));
+  }
+
+  fn reset_file_filters(&mut self, cx: &mut Context<Self>) {
+    self.files.scope = Scope::All;
+    self.files.usage = Usage::All;
+    self.clear_file_query(cx);
   }
 
   fn clear_file_query(&mut self, cx: &mut Context<Self>) {
@@ -289,6 +293,9 @@ impl Review {
     self.can_navigate_project()?;
     if self.files.active() && target.is_none() {
       return Ok(());
+    }
+    if !self.files.active() {
+      self.refresh_library_uses(cx);
     }
     // An explicit open starts a fresh view. Only the Files tab resumes
     // the previous camera file, playhead and magnified source ruler.
@@ -325,8 +332,7 @@ impl Review {
     if let Some((index, _)) = choice
       && !self.files.visible.contains(&index)
     {
-      self.files.scope = Scope::All;
-      self.clear_file_query(cx);
+      self.reset_file_filters(cx);
     }
     self.load_file(choice, view, cx);
     Ok(())
@@ -346,7 +352,6 @@ impl Review {
       });
     }
     self.files.selected = None;
-    self.files.shots.clear();
     self.files.usage_id = None;
     self.files.dimensions = None;
     self.status = None;
@@ -382,7 +387,7 @@ impl Review {
     self.files.shot_scroll = UniformListScrollHandle::new();
     self.files.shot_focus.set(None);
     self.files.view = view;
-    self.refresh_file_shots(cx);
+    self.files.sync_selected_shots();
     self.files.dimensions = None;
     self.files.segments = UniformListScrollHandle::new();
     self.files.focus.set(None);

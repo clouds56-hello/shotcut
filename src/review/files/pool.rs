@@ -165,13 +165,34 @@ impl Review {
         div()
           .flex_1()
           .text_color(rgb(MUTED))
-          .child(self.files.visible_count().to_string()),
+          .when(self.files.visible_count() != self.files.count(), |d| {
+            d.child(self.files.visible_count().to_string())
+          }),
       )
       .child(
         div()
           .flex()
           .items_center()
           .gap(px(2.))
+          .when(
+            self.files.scope != Scope::All
+              || self.files.usage != Usage::All
+              || !self.file_search.read(cx).query().is_empty(),
+            |d| {
+              d.child(
+                icon_button(
+                  "reset-file-filters",
+                  Icon::ClearFilters,
+                  true,
+                  "Clear search and all recording filters",
+                )
+                .on_click(cx.listener(|v, _, w, cx| {
+                  v.reset_file_filters(cx);
+                  v.focus_player(w, cx);
+                })),
+              )
+            },
+          )
           .child(
             icon_button(
               "skim-files",
@@ -254,6 +275,15 @@ impl Review {
         .file_poster(file.path.as_deref()?, range, window, cx)
     });
     let marker = self.files.marked_range(file);
+    let shots = self.files.uses.get(&file.name);
+    let usage = match shots {
+      Some(shots) if shots.is_empty() => "Tagged as used".to_owned(),
+      Some(shots) => format!(
+        "{} in working timelines",
+        projects::shot_count_label(shots.len())
+      ),
+      None => "Unused".to_owned(),
+    };
     let cursor = self.skim.file_target().filter(|(index, _)| *index == i);
     let badge = if let Some((_, t)) = cursor {
       Some(if self.skim.failed() {
@@ -296,6 +326,16 @@ impl Review {
       .when_some(picture, |d, p| {
         d.child(img(p).size_full().object_fit(ObjectFit::Cover))
       })
+      .when_some(shots, |d, shots| {
+        d.child(projects::usage_badge(shots.len()))
+          .when_some(span, |d, span| {
+            d.children(projects::retained_strip(
+              span,
+              layout.image_width,
+              shots.iter().map(|s| &s.placement.retained),
+            ))
+          })
+      })
       .when_some(badge, |d, time| {
         d.child(
           div()
@@ -314,7 +354,7 @@ impl Review {
       .when_some(marker, |d, m| {
         let (start, end) = span.map_or((0., 1.), |s| (s.fraction(m.start), s.fraction(m.end)));
         d.when(grid, |d| {
-          d.child(range_badge(m).absolute().top(px(2.)).left(px(2.)))
+          d.child(range_badge(m).absolute().top(px(6.)).left(px(2.)))
         })
         .child(
           div()
@@ -416,7 +456,7 @@ impl Review {
     let tile = div()
       .id(("source-file", i))
       .role(gpui::Role::Button)
-      .aria_label(format!("{}{mark_label}", file.name))
+      .aria_label(format!("{}  ·  {usage}{mark_label}", file.name))
       .cursor_pointer()
       .flex()
       .overflow_hidden()
@@ -424,7 +464,10 @@ impl Review {
       .border_color(rgb(BASE))
       .bg(rgb(if selected { SELECTED } else { PANEL }))
       .hover(|d| d.bg(rgb(if selected { 0x2b5151 } else { RAISED })))
-      .tooltip(hint(format!("{}{info_label}{mark_label}", file.name)))
+      .tooltip(hint(format!(
+        "{}{info_label}\n{usage}{mark_label}",
+        file.name
+      )))
       .when_else(
         grid,
         |d| {

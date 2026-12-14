@@ -455,6 +455,7 @@ impl Review {
     if dirty {
       tape.mark_new_sequence();
     }
+    self.refresh_library_uses(cx);
     cx.notify();
     Ok(json!({"sequence_id":id,"current":summary,"preview":detached,"background":parked}))
   }

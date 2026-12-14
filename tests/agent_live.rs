@@ -223,6 +223,17 @@ fn source_files_and_clips_have_independent_selections_and_playback_ranges() {
   );
   assert_eq!(list["data"]["files"][1]["clip_count"], 0);
   assert_eq!(viewer.state["files"]["unclipped_count"], 1);
+  // A folder can report saved usage labels but has no working timelines.
+  assert_eq!(list["data"]["files"][0]["used"], true);
+  assert_eq!(list["data"]["files"][1]["used"], false);
+  assert!(list["data"]["files"][0]["shot_count"].is_null());
+  viewer.change(json!({"op":"files","action":"filter","usage":"used"}));
+  assert_eq!(viewer.state["files"]["visible_count"], 1);
+  assert_eq!(
+    viewer.state["files"]["usage_counts"],
+    json!({"all":2,"used":1,"unused":1})
+  );
+  viewer.change(json!({"op":"files","action":"filter","usage":"all"}));
   viewer.reject(json!({"op":"files","action":"open","source_file":"../media/sample.mp4"}));
   viewer.change(json!({"op":"seek","segment_id":"middle","source_ms":1200}));
   viewer.change(json!({"op":"files","action":"match"}));

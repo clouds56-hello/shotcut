@@ -1,5 +1,7 @@
 //! A project shares one source library, native viewer and agent
 //! connection. A named sequence owns a timeline, never a second clip folder.
+mod indicators;
+pub(super) use indicators::{retained_strip, shot_count_label, usage_badge};
 mod matching;
 mod tabs;
 mod usage;
@@ -246,6 +248,7 @@ impl Review {
         tape.mark_new_sequence();
       }
     }
+    self.refresh_library_uses(cx);
     Ok(())
   }
 

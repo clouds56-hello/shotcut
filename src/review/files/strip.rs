@@ -113,7 +113,7 @@ impl Review {
       .children(
         self
           .files
-          .shots
+          .shots()
           .iter()
           .filter_map(|s| s.placement.usage_strip(span)),
       )

@@ -382,6 +382,7 @@ impl Review {
           .is_some_and(|k| self.tape.placements.source(k) == index),
       )
     };
+    let usage = (scope == Scope::All).then(|| self.library_uses.label(clip));
     let source_time = format_time(range.start);
     let picture = self
       .thumbnails
@@ -403,6 +404,13 @@ impl Review {
       .bg(rgb(BASE))
       .when_some(picture, |d, p| {
         d.child(img(p).size_full().object_fit(ObjectFit::Cover))
+      })
+      .when(scope == Scope::All, |d| {
+        d.children(
+          self
+            .library_uses
+            .thumbnail(clip, layout.picture_width(), true),
+        )
       })
       .when(grid, |d| {
         d.child(
@@ -443,8 +451,11 @@ impl Review {
       .bg(rgb(if selected && !grid { SELECTED } else { PANEL }))
       .hover(|s| s.bg(rgb(RAISED)))
       .tooltip(hint(format!(
-        "{action}  ·  {title}  ·  {source_time}\n{}",
-        clip.source_file
+        "{action}  ·  {title}  ·  {source_time}\n{}{}",
+        clip.source_file,
+        usage
+          .map(|label| format!("  ·  {label}"))
+          .unwrap_or_default()
       )));
     item = if grid {
       item

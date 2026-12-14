@@ -56,6 +56,7 @@ enum Request {
     query: Option<String>,
     unclipped: Option<bool>,
     scope: Option<Scope>,
+    usage: Option<Usage>,
   },
   Clips {
     clip_id: Option<String>,
@@ -83,14 +84,16 @@ impl Review {
     json!({
       "waveform":self.file_audio_status(), "origin": self.files.view.origin,
       "usage_id":self.files.usage_id,
-      "matches":self.file_matches().collect::<Vec<_>>(),"shot_count":self.files.shots.len(),
+      "matches":self.file_matches().collect::<Vec<_>>(),"shot_count":self.files.shots().len(),
       "marked_clip_id":self.clip_at_marks().map(|i|&self.library.clips[i].segment_id),
       "active_clip_id":self.active_file_clip().map(|i|&self.library.clips[i].segment_id),
       "creation":self.files.creation,"clip_form":self.files.form().map(|f|f.state(cx)),
       "skim":skim,
+      "usage":self.files.usage,"usage_counts":self.files.counts,
+      "pool_usage_id":self.files.pool_usage_id,
       "scope":self.files.scope,"marked_count":self.files.marked_count(),
       "active":self.files.active(),"count":self.files.count(),"visible_count":self.files.visible.len(),
-      "unclipped_count":self.files.unclipped_count(),
+      "clipped_count":self.files.clipped_count(),"unclipped_count":self.files.unclipped_count(),
       "query":self.file_search.read(cx).query(),"unclipped":self.files.scope==Scope::Unclipped,
       "source_file":file.map(|f|&f.name),"clip_count":file.map(|f|f.clips.len()),
       "start_ms":ready.then_some(self.snapshot.start_ms),"end_ms":ready.then_some(self.snapshot.end_ms),
@@ -147,7 +150,7 @@ impl Review {
         } else {
           self.files.count()
         };
-        let uses = self.clip_uses();
+        let uses = &self.library_uses;
         let files: Vec<_> = (offset..total)
           .take(limit)
           .map(|row| {
@@ -157,6 +160,7 @@ impl Review {
               row
             };
             let file = &self.files.sources.items[i];
+            let shots = self.files.uses.get(&file.name);
             let info = file
               .path
               .as_deref()
@@ -175,6 +179,7 @@ impl Review {
               })
               .collect();
             json!({"source_file":file.name,"available":file.path.is_some(),"bytes":file.bytes,
+            "used":shots.is_some(),"shot_count":self.project.as_ref().map(|_|shots.map_or(0,Vec::len)),
             "duration_ms":info.map(|m|m.end_ms-m.start_ms),"dimensions":info.map(|m|m.dimensions),
             "start_ms":info.map(|m|m.start_ms),"end_ms":info.map(|m|m.end_ms),
             "range":self.files.marked_range(file),
@@ -248,6 +253,7 @@ impl Review {
         query,
         unclipped,
         scope,
+        usage,
       } => {
         let scope = match (scope, unclipped) {
           (Some(_), Some(_)) => return Err("Use either scope or unclipped.".into()),
@@ -265,6 +271,9 @@ impl Review {
           self.file_search.update(cx, |s, cx| s.set_text(query, cx))
         }
         self.files.scope = scope;
+        if let Some(usage) = usage {
+          self.files.usage = usage;
+        }
         self.filter_files(cx);
         return Ok(self.file_state(cx));
       }

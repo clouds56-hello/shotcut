@@ -19,38 +19,11 @@ pub(in crate::review) struct FileShot {
 }
 
 impl Review {
-  pub(in crate::review) fn refresh_file_shots(&mut self, cx: &mut Context<Self>) {
-    let Some(file) = self.files.selected().filter(|_| self.project.is_some()) else {
-      self.files.shots.clear();
-      self.files.usage_id = None;
-      return;
-    };
-    let uses = self.clip_uses();
-    let mut shots = Vec::new();
-    for &index in &file.clips {
-      let clip = &self.library.clips[index];
-      for p in uses.placements(clip).unwrap_or_default() {
-        shots.push(FileShot {
-          clip_id: clip.segment_id.clone(),
-          placement: p.clone(),
-        });
-      }
-    }
-    shots.sort_by_key(|s| (s.placement.retained.start, s.placement.retained.end));
-    if self.files.shots != shots {
-      self.files.usage_id = (!shots.is_empty()).then(|| control::fingerprint(&shots));
-      self.files.shots = shots;
-      self.files.shot_focus.set(None);
-      cx.notify();
-    }
-    self.files.view.sync_shot(&self.files.shots);
-  }
-
   pub(in crate::review) fn file_matches(&self) -> impl Iterator<Item = &FileShot> {
     let t = self.file_time();
     self
       .files
-      .shots
+      .shots()
       .iter()
       .filter(move |s| self.snapshot.ready && s.placement.retained.contains(&t))
   }
@@ -72,7 +45,7 @@ impl Review {
       return None;
     }
     let mut matches = self.file_matches();
-    let enabled = !self.files.shots.is_empty() && !self.snapshot.seeking;
+    let enabled = !self.files.shots().is_empty() && !self.snapshot.seeking;
     let (tip, active) = match (matches.next(), matches.next()) {
       (Some(s), None) => (
         format!(
@@ -82,7 +55,7 @@ impl Review {
         true,
       ),
       (Some(_), Some(_)) => ("Choose a matching shot in the Inspector".into(), true),
-      _ if self.files.shots.is_empty() => ("Recording unused in timelines".into(), false),
+      _ if self.files.shots().is_empty() => ("Recording unused in timelines".into(), false),
       _ => ("Show timeline shots from this recording".into(), false),
     };
     Some(
@@ -106,7 +79,7 @@ impl Review {
     cx: &Context<Self>,
   ) -> Option<Div> {
     let file = self.files.selected()?;
-    let shots = self.files.shots.len();
+    let shots = self.files.shots().len();
     if self.files.has_form() {
       return None;
     }
@@ -149,11 +122,7 @@ impl Review {
             "legend-shots",
             Inspector::Shots,
             projects::USED,
-            if shots == 1 {
-              "1 shot".into()
-            } else {
-              format!("{shots} shots")
-            },
+            projects::shot_count_label(shots),
             "Show shots in working timelines",
           ))
         }),
@@ -201,13 +170,13 @@ impl Review {
       .child(tab(
         "file-inspector-uses",
         Inspector::Shots,
-        format!("Shots  {}", self.files.shots.len()),
+        format!("Shots  {}", self.files.shots().len()),
         "Show shots in working timelines",
       ))
   }
 
   pub(super) fn file_shot_list(&self, panel: Div, cx: &Context<Self>) -> Div {
-    let shots = &self.files.shots;
+    let shots = self.files.shots();
     if shots.is_empty() {
       return panel.child(
         div()
@@ -236,7 +205,7 @@ impl Review {
       let view = entity.read(cx);
       range
         .filter_map(|i| {
-          let shot = view.files.shots.get(i)?;
+          let shot = view.files.shots().get(i)?;
           let placement = &shot.placement;
           Some(
             div().px_2().py(px(2.)).child(

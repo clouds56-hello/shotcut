@@ -452,3 +452,125 @@ fn a_matched_ruler_follows_its_placement_without_changing_source_marks_or_playhe
     assert_eq!(fs::read(path).unwrap(), bytes);
   }
 }
+
+#[test]
+#[ignore = "runs an offscreen native viewer with local media"]
+fn recording_filters_track_all_working_cuts_without_moving_the_viewer() {
+  let (_dir, root) = folder();
+  let originals = project_fixtures(&root);
+  let movie = root.join("media/sample.mp4");
+  for file in ["extra.mp4", "raw.mp4"] {
+    fs::copy(&movie, root.join("media").join(file)).unwrap();
+  }
+  let mut v = Viewer::launch_with(&root, &["--project", "project.json"]);
+  let filter =
+    |scope: &str, usage: &str| json!({"op":"files","action":"filter","scope":scope,"usage":usage});
+  let visible = json!({"op":"files","action":"list","visible":true});
+  let open = |file: &str| json!({"op":"files","action":"open","source_file":file, "source_ms":520});
+  v.change(json!({"op":"filter","usage":"used"}));
+  v.change(open("raw.mp4"));
+  v.change(json!({"op":"marks","action":"set","start_ms":220,"end_ms":640}));
+  v.change(filter("clipped", "unused"));
+  assert_eq!(
+    v.state["files"]["usage_counts"],
+    json!({"all":1, "used":1, "unused":0})
+  );
+  assert_eq!(v.state["files"]["visible_count"], 0);
+  let mut save = create("option");
+  save["source_file"] = json!("extra.mp4");
+  save["start_ms"] = json!(280);
+  save["end_ms"] = json!(1340);
+  v.change(save);
+  assert_eq!(v.state["files"]["clipped_count"], 2);
+  assert_eq!(v.state["files"]["unclipped_count"], 1);
+  assert_eq!(
+    v.state["files"]["usage_counts"],
+    json!({"all":2,"used":1,"unused":1})
+  );
+  let list = v.call(visible.clone());
+  assert_eq!(list["data"]["total"], 1);
+  let extra = &list["data"]["files"][0];
+  assert_eq!(extra["source_file"], "extra.mp4");
+  assert_eq!(extra["used"], false);
+  assert_eq!(extra["shot_count"], 0);
+  assert_eq!(extra["clip_count"], 1);
+  v.reject(json!({"op":"files","action":"filter","usage":"missing","query":"bad"}));
+  assert_eq!(v.call(visible.clone())["data"], list["data"]);
+
+  let parked = v.state.clone();
+  let cursor = v.watch_cursor();
+  v.change(
+    json!({"op":"project","action":"replace","sequence_id":"second","background":true,
+    "shots":[{"shot_id":"a","clip_id":"option","start_ms":320,"end_ms":800},
+             {"shot_id":"b","clip_id":"option","start_ms":640,"end_ms":1120}]}),
+  );
+  assert_eq!(v.state["files"]["visible_count"], 0);
+  assert_eq!(v.state["view"]["file_usage"], "unused");
+  assert_eq!(
+    v.state["view"]["file_usage_counts"],
+    json!({"all":2,"used":2,"unused":0})
+  );
+  assert_ne!(v.watch_cursor()["view"], cursor["view"]);
+  assert_eq!(v.watch_cursor()["playback"], cursor["playback"]);
+  v.change(filter("clipped", "used"));
+  let list = v.call(visible.clone());
+  let used = list["data"]["files"].as_array().unwrap();
+  assert_eq!(used.len(), 2);
+  assert_eq!(used[0]["shot_count"], 2);
+  assert_eq!(used[0]["clips"][0]["project_uses"][1]["shot_id"], "b");
+  assert_eq!(used[1]["shot_count"], 3);
+  // A trim on a recording other than the one in the viewer changes its
+  // thumbnail and view cursor without changing any usage counts.
+  let cursor = v.watch_cursor();
+  let counts = v.state["files"]["usage_counts"].clone();
+  v.change(json!({"op":"trim","target_sequence":"second","shots":[{"shot_id":"b","end_ms":1000}]}));
+  assert_eq!(v.state["files"]["usage_counts"], counts);
+  assert_ne!(v.watch_cursor()["view"], cursor["view"]);
+  assert_eq!(v.watch_cursor()["playback"], cursor["playback"]);
+  assert_eq!(
+    v.call(visible.clone())["data"]["files"][0]["clips"][0]["project_uses"][1]["retained"]["end"],
+    1000
+  );
+  v.change(json!({"op":"files","action":"filter","query":"EXTRA"}));
+  assert_eq!(
+    v.state["files"]["usage_counts"],
+    json!({"all":1,"used":1,"unused":0})
+  );
+  assert_eq!(v.state["files"]["visible_count"], 1);
+  assert_eq!(v.state["files"]["source_file"], "raw.mp4");
+  assert_eq!(v.state["source_ms"], parked["source_ms"]);
+  assert_eq!(v.state["range"], parked["range"]);
+
+  v.change(open("sample.mp4"));
+  assert_eq!(v.state["files"]["query"], "");
+  assert_eq!(v.state["files"]["usage"], "all");
+  assert_eq!(v.state["files"]["scope"], "all");
+  assert_eq!(v.state["files"]["shot_count"], 3);
+  v.change(filter("marked", "unused"));
+  assert_eq!(
+    v.call(visible.clone())["data"]["files"][0]["source_file"],
+    "raw.mp4"
+  );
+  v.change(json!({"op":"files","action":"clips"}));
+  assert_eq!(v.state["view"]["usage"], "used");
+  let restored = v.call(json!({"op":"clips","visible":true}));
+  let ids: Vec<_> = restored["data"]["clips"]
+    .as_array()
+    .unwrap()
+    .iter()
+    .map(|clip| &clip["segment_id"])
+    .collect();
+  assert_eq!(ids, ["intro", "middle", "option"]);
+
+  // A foreground edit must keep a parked, filtered file list up to date.
+  v.change(filter("clipped", "unused"));
+  v.change(json!({"op":"project","action":"open","sequence_id":"second"}));
+  v.change(json!({"op":"project","action":"open","sequence_id":"first"}));
+  v.change(json!({"op":"remove","shot_id":"cutaway"}));
+  let sample = &v.call(json!({"op":"files","action":"list"}))["data"]["files"][2];
+  assert_eq!(sample["shot_count"], 2);
+  assert_eq!(v.call(visible)["data"]["total"], 0);
+  for (path, bytes) in originals {
+    assert_eq!(fs::read(path).unwrap(), bytes);
+  }
+}

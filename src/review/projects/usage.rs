@@ -89,26 +89,33 @@ impl Review {
     ClipUses::Project(map)
   }
 
-  // While the library is visible, retain the index between playback frames.
-  // An agent can still change the contents of parked timelines.
-  pub(in crate::review) fn refresh_library_uses(&mut self, cx: &mut Context<Self>) {
-    if self.preview.is_some() || self.project.is_none() || self.loading {
-      return;
-    }
-    // The parked clip list still owns its filters. Refresh its usage on
-    // return and update only the displayed recording while Files is open.
-    if self.files.active() {
-      self.refresh_file_shots(cx);
-      return;
+  // All three browsers share the working placements. Rebuild on edits,
+  // never per playback frame. Return true when Clips was filtered here.
+  pub(in crate::review) fn refresh_library_uses(&mut self, cx: &mut Context<Self>) -> bool {
+    if self.project.is_none() || self.loading {
+      return false;
     }
     let next = self.clip_uses();
     if next == self.library_uses {
-      return;
+      return false;
     }
     self.library_uses = next;
-    if self.usage != Usage::All {
-      self.filter_near(cx, false, self.selected);
-    }
+    self.refresh_file_usage(cx);
     cx.notify();
+    if self.usage == Usage::All {
+      return false;
+    }
+    // A parked Source Tape must keep its position and its own filter.
+    if let Some(saved) = self
+      .preview
+      .as_mut()
+      .or_else(|| self.files.saved_review_mut())
+    {
+      saved.usage_changed = true;
+      false
+    } else {
+      self.filter_near(cx, false, self.selected);
+      true
+    }
   }
 }

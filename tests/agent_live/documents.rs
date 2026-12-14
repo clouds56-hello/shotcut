@@ -396,8 +396,12 @@ fn library_usage_tracks_the_working_cut_across_background_edits_and_history() {
 
   // Previewing an earlier cut is read-only, restoring it changes usage.
   v.change(used);
+  let files = json!({"op":"files","action":"list"});
+  let before = v.state["files"]["pool_usage_id"].clone();
+  assert_eq!(v.call(files.clone())["data"]["files"][0]["shot_count"], 3);
   v.change(json!({"op":"history","action":"preview","sequence_id":"first","revision":1}));
   assert_eq!(v.state["visible_count"], 2);
+  assert_eq!(v.state["files"]["pool_usage_id"], before);
   v.change(open);
   assert_eq!(v.timeline()["shots"].as_array().unwrap().len(), 3);
   assert_eq!(
@@ -410,6 +414,8 @@ fn library_usage_tracks_the_working_cut_across_background_edits_and_history() {
   v.change(json!({"op":"files","action":"match"}));
   assert_eq!(v.state["source_ms"], 480);
   assert_eq!(v.state["files"]["origin"]["kind"], "preview");
+  assert_eq!(v.state["files"]["pool_usage_id"], before);
+  assert_eq!(v.state["files"]["shot_count"], 3);
   assert_eq!(v.state["files"]["origin"]["retained"], json!(200..800));
   assert_eq!(v.state["files"]["matches"], json!([]));
   v.change(json!({"op":"files","action":"mark_match"}));
@@ -420,6 +426,8 @@ fn library_usage_tracks_the_working_cut_across_background_edits_and_history() {
   assert_eq!(state["data"]["sequences"][0]["shot_count"], 2);
   v.change(json!({"op":"history","action":"restore","sequence_id":"first","revision":1}));
   assert_eq!(v.state["visible_count"], 3);
+  assert_ne!(v.state["files"]["pool_usage_id"], before);
+  assert_eq!(v.call(files)["data"]["files"][0]["shot_count"], 4);
   assert_eq!(v.state["edit"]["mode"], "review");
   for (path, bytes) in originals {
     assert_eq!(fs::read(path).unwrap(), bytes);

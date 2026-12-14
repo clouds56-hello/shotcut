@@ -5,6 +5,7 @@ use std::mem;
 // and flag history continue to belong to the review behind the preview.
 pub(super) struct ReturnPoint {
   pub(super) version: Option<u64>,
+  pub(super) usage_changed: bool,
   music: Option<music::Music>,
   visible: Vec<usize>,
   cursor: Option<(usize, u64)>,
@@ -115,6 +116,7 @@ impl Review {
     self.music.pause();
     let saved = ReturnPoint {
       version,
+      usage_changed: false,
       music: version.map(|_| mem::take(&mut self.music)),
       visible: mem::replace(&mut self.visible, shots),
       cursor,
@@ -197,7 +199,9 @@ impl Review {
     self.marks = saved.marks;
     self.scroll = saved.pool_scroll;
     self.inspector_scroll = saved.inspector_scroll;
-    self.refresh_library_uses(cx);
+    if !self.refresh_library_uses(cx) && saved.usage_changed {
+      self.filter_near(cx, false, self.selected);
+    }
     cx.notify();
   }
 }

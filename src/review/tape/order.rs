@@ -408,6 +408,7 @@ impl Review {
     self.visible = shots.iter().map(|(index, _)| *index).collect();
     self.tape.commit_shots(&self.library.clips, shots);
     if !keep_clock {
+      self.refresh_library_uses(cx);
       self.target_soundtrack_changed(None, cx);
     }
     // Invalidate the old player's pending seeks and the old neighbor decoder.

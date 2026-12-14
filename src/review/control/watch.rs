@@ -181,6 +181,7 @@ fn view_token(state: &Value) -> String {
       v,
       &state["files"]["creation"],
       &state["files"]["clip_form"],
+      &state["files"]["pool_usage_id"],
       &state["files"]["waveform"]["status"],
     ))
   };

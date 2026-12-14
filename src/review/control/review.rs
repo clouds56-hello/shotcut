@@ -115,8 +115,7 @@ impl Review {
     if pool && (visible || self.preview.is_none()) {
       return Err("Use pool alone on an open sequence.".into());
     }
-    let live = (self.preview.is_some() || self.files.active()).then(|| self.clip_uses());
-    let uses = live.as_ref().unwrap_or(&self.library_uses);
+    let uses = &self.library_uses;
     let matches = pool.then(|| self.pool_rows(cx));
     let visible = visible || (pool && self.studio.scope == studio::Scope::InCut);
     let total = if let Some(rows) = &matches {

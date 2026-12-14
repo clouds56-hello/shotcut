@@ -41,7 +41,7 @@ A file is a complete recording. A clip is a saved source range in that recording
 | `{"op":"files","action":"focus_match"}` | Reframe the match with room on both sides. Preserve the playhead and marks. |
 | `{"op":"files","action":"mark_match"}` | Use the matched range as source In and Out. Keep the playhead in place. |
 | `{"op":"files","action":"clear_match"}` | Dismiss the match while keeping the ruler and marks. |
-| `{"op":"files","action":"filter","query":"","scope":"marked"}` | Filter by a case-insensitive filename substring and a scope of `all`, `unclipped` or `marked`. Omitted fields keep their previous values. Filtering leaves the playhead alone. |
+| `{"op":"files","action":"filter","query":"","scope":"clipped","usage":"unused"}` | Find recordings that have saved clips but no shots in the working timelines. Omitted fields keep their previous values. Filtering leaves the playhead alone. |
 | `{"op":"view","file_mode":"grid","skim":true}` | Switch the Files panel to a thumbnail grid and enable skimming. Use `file_mode:"list"` to return to rows. Files and Clips share the skim toggle. |
 | `{"op":"files","action":"skim","source_file":"take.mp4","source_ms":2400}` | Temporarily show a frame in the paused source viewer. Omit both fields to dismiss it. |
 | `{"op":"files","action":"refresh"}` | In Files, rescan the source folder while preserving parked edits and the current recording when available. |
@@ -95,7 +95,13 @@ Use `wait` after opening or seeking. Check `state.files.active`, `state.files.so
 
 Read `state.files.active_clip_id` for the clip under the playhead and `state.files.marked_clip_id` for an exact match to the marks. Either can be null. Among overlapping clips at a frame, the Inspector and skim caption prefer an exact match to the marks, then the shortest span. The most recent successful save breaks a tie. The playhead can move outside the marks.
 
-Use `state.files.scope` and `state.files.visible_count` to inspect the filter. The older `unclipped` boolean selects `unclipped` when true or `all` when false. Supply only one of `scope` and `unclipped`. In Marked, the thumbnail covers the marked interval. Previous and next file start at the marked In. Explicit source times for open, seek and skim still address the full recording. Clearing marks removes that row from Marked while leaving its recording loaded.
+Combine the case-insensitive filename substring `query` with `scope` (`all`, `clipped`, `unclipped` or `marked`) and `usage` (`all`, `used` or `unused`). The recording filter is independent of the Clips filter. To reset all three fields send `{"op":"files","action":"filter","query":"","scope":"all","usage":"all"}`. An explicit open or match outside the results clears the filters.
+
+Check `capabilities.file_scopes` and `capabilities.file_usage` for supported values. Read `state.files.scope`, `state.files.usage` and `state.files.visible_count` for the current results. `usage_counts` counts recordings after search and scope, before the usage filter. `clipped_count` and `unclipped_count` cover the entire folder. Use `files.list` with `visible:true` for the filtered rows.
+
+Each recording in `files.list` includes `used` and `shot_count`. The count includes every shot across the working timelines that references any linked clip. Repeated shots count separately. In a standalone folder, `used` follows linked clips' `used_in` labels and `shot_count` is null. Scope and usage apply to the entire recording, including in Marked. The blue line on a marked thumbnail is clipped to its displayed interval. Watch the `view` cursor for changes to `state.files.pool_usage_id`, including a trim on a different recording. The open recording has its own `usage_id` in the `playback` cursor.
+
+The older `unclipped` boolean selects `unclipped` when true or `all` when false. Supply only one of `scope` and `unclipped`. In Marked, the thumbnail covers the marked interval. Previous and next file start at the marked In. Explicit source times for open, seek and skim still address the full recording. Clearing marks removes that row from Marked while leaving its recording loaded.
 
 Read `state.view.file_mode` and `state.view.file_columns` after layout. The column count is null when the file pane is hidden. Each `files.list` row gains `start_ms`, `end_ms`, `duration_ms` and `dimensions` when the viewer loads the recording or decodes a thumbnail. Until then these fields are null.
 

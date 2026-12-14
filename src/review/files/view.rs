@@ -285,8 +285,19 @@ impl Review {
 
   pub(in crate::review) fn file_pool(&self, width: u16, cx: &Context<Self>) -> Div {
     let rows = self.file_rows(width, cx);
-    let scope = |id: &'static str, label: String, filter: Scope| {
+    let scope = |id: &'static str, name: &'static str, count: usize, filter: Scope| {
+      let tip = format!("{name}  ·  {count} recordings");
+      let label = if count > 99 && width < 345 {
+        name.to_owned()
+      } else {
+        format!("{name}  {count}")
+      };
       tab_button(id, label, self.files.scope == filter)
+        .role(gpui::Role::Button)
+        .aria_label(tip.clone())
+        .tooltip(hint(tip))
+        .text_size(px(if width < 345 { 11. } else { 12. }))
+        .px(px(2.))
         .flex_1()
         .on_click(cx.listener(move |v, _, w, cx| {
           v.files.scope = filter;
@@ -330,22 +341,27 @@ impl Review {
           .flex_none()
           .border_b_1()
           .border_color(rgb(BASE))
+          .child(scope("all-files", "All", self.files.count(), Scope::All))
           .child(scope(
-            "all-files",
-            format!("All   {}", self.files.count()),
-            Scope::All,
+            "clipped",
+            "Has clips",
+            self.files.clipped_count(),
+            Scope::Clipped,
           ))
           .child(scope(
             "unclipped",
-            format!("No clips   {}", self.files.unclipped_count()),
+            "No clips",
+            self.files.unclipped_count(),
             Scope::Unclipped,
           ))
           .child(scope(
             "marked-files",
-            format!("Marked   {}", self.files.marked_count()),
+            "Marked",
+            self.files.marked_count(),
             Scope::Marked,
           )),
       )
+      .child(self.file_usage_controls(cx))
       .when_some(self.files.sources.error.as_ref(), |d, e| {
         d.child(div().p_2().text_color(rgb(TRANSITION)).child(e.clone()))
       })
@@ -359,7 +375,11 @@ impl Review {
             } else if self.files.scope == Scope::Marked && self.files.marked_count() == 0 {
               "Press I or O in a recording to mark a range for this session."
             } else {
-              "No matching files."
+              match self.files.usage {
+                Usage::Used => "No used recordings match these filters.",
+                Usage::Unused => "No unused recordings match these filters.",
+                Usage::All => "No matching files.",
+              }
             }),
         )
       })
