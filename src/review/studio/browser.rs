@@ -71,10 +71,11 @@ pub(in crate::review) struct PoolFocus {
   row: Option<usize>,
 }
 
-// Source metadata stays fixed for a library generation. Reuse the result
-// during playback, even when the visible placement changes every frame.
+// Library rows stay stable until reload. Invalidate a cached search when
+// a newly authored clip is appended during playback.
 pub(super) struct SourceMatches {
   generation: u64,
+  count: usize,
   query: String,
   rows: Rc<Vec<usize>>,
 }
@@ -130,6 +131,7 @@ impl Review {
       if !used
         && let Some(cached) = self.studio.source_matches.borrow().as_ref()
         && cached.generation == self.load_generation
+        && cached.count == count
         && cached.query == query
       {
         return cached.rows.clone();
@@ -156,6 +158,7 @@ impl Review {
       if !used {
         self.studio.source_matches.replace(Some(SourceMatches {
           generation: self.load_generation,
+          count,
           query,
           rows: rows.clone(),
         }));

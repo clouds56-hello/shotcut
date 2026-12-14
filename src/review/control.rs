@@ -360,6 +360,7 @@ impl Review {
       || self.tape.handoff_pending()
       || self.tape.wheel_seek.is_some()
       || self.drafts.busy()
+      || self.files.saving()
       || self.flags.saving()
       || self.notes.saving()
       || self.music.loading()
@@ -524,6 +525,14 @@ impl Review {
         );
       }
     }
+    if write
+      && self.files.saving()
+      && (command["op"] == "reload"
+        || matches!(command["op"].as_str(), Some("project" | "files"))
+          && matches!(command["action"].as_str(), Some("refresh" | "reload")))
+    {
+      return Err("Wait for the new clip before reloading the library.".into());
+    }
     if write && parked.is_none() {
       if self.clock.editing(window) && !(command["op"] == "project" && command["action"] == "focus")
       {
@@ -539,6 +548,7 @@ impl Review {
         || self.search.read(cx).is_composing()
         || self.pool_search.read(cx).is_composing()
         || self.file_search.read(cx).is_composing()
+        || self.files.composing(cx)
       {
         return Err("Finish loading, dragging or writing before changing the viewer.".into());
       }
@@ -620,7 +630,20 @@ impl Review {
         capabilities["file_scopes"] = json!(["all", "unclipped", "marked"]);
         capabilities["file_modes"] = json!(["list", "grid"]);
         capabilities["files_actions"] = json!([
-          "list", "open", "match", "filter", "clips", "refresh", "skim"
+          "list",
+          "open",
+          "match",
+          "filter",
+          "clips",
+          "refresh",
+          "skim",
+          "locate",
+          "mark_clip",
+          "create_clip",
+          "compose_clip",
+          "form_frame",
+          "save_clip",
+          "cancel_clip"
         ]);
         capabilities["flag_filters"] = json!(flags::Filter::ALL);
         capabilities["viewer_zoom"] = json!([1., viewer::MAX_ZOOM]);

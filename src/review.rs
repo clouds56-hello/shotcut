@@ -405,7 +405,7 @@ impl Review {
   }
 
   fn reload(&mut self, cx: &mut Context<Self>) {
-    if self.notes.saving() || self.notes.composing() {
+    if self.files.saving() || self.notes.saving() || self.notes.composing() {
       return;
     }
     self.close_files(cx);
@@ -539,6 +539,16 @@ impl Review {
     }))
   }
 
+  fn matches_library_filters(&self, index: usize, clip: &Clip, terms: &[&str]) -> bool {
+    self.usage.matches(self.library_uses.used(clip))
+      && self
+        .score
+        .is_none_or(|score| clip.image_quality.score == score)
+      && terms
+        .iter()
+        .all(|term| self.search_index[index].contains(term))
+  }
+
   fn filter(&mut self, cx: &mut Context<Self>, reload_media: bool) {
     self.filter_near(cx, reload_media, None);
   }
@@ -557,14 +567,7 @@ impl Review {
       .iter()
       .enumerate()
       .filter_map(|(index, clip)| {
-        if !self.usage.matches(self.library_uses.used(clip))
-          || self
-            .score
-            .is_some_and(|score| clip.image_quality.score != score)
-          || !terms
-            .iter()
-            .all(|term| self.search_index[index].contains(term))
-        {
+        if !self.matches_library_filters(index, clip, &terms) {
           return None;
         }
         counts.include(&self.flags, index);
@@ -627,7 +630,7 @@ impl Review {
       let _ = view.update(cx, |view, cx| match result {
         Ok(Ok(Some(paths))) => {
           if let Some(path) = paths.into_iter().next() {
-            if view.notes.composing() || view.notes.saving() {
+            if view.files.saving() || view.notes.composing() || view.notes.saving() {
               return;
             }
             view.end_pick_preview(cx);

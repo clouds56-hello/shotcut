@@ -7,7 +7,8 @@ pub(super) struct Marks {
   pub(super) end: Option<u64>,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub(super) enum Mark {
   In,
   Out,
@@ -191,12 +192,17 @@ impl Review {
   }
 
   pub(super) fn clear_marks(&mut self, cx: &mut Context<Self>) {
+    self.replace_source_marks(Marks::default(), cx);
+  }
+
+  // Replace both edges in one step so a marked recording keeps its row.
+  pub(super) fn replace_source_marks(&mut self, marks: Marks, cx: &mut Context<Self>) {
     self.clear_skim(cx);
     self.tape.cancel();
     if self.snapshot.audition.is_some() {
       self.pause_monitor(cx)
     }
-    self.set_source_marks(Marks::default(), cx);
+    self.set_source_marks(marks, cx);
     self.status = None;
     if let Ok(player) = &mut self.player {
       player.cancel_preview();

@@ -40,6 +40,9 @@ impl Review {
   }
 
   pub(in crate::review) fn check_reset(&self) -> Result<(), String> {
+    if self.files.saving() {
+      return Err("Wait for the new clip before reloading the library.".into());
+    }
     if self.drafts.busy() {
       return Err("Wait for the edit operation to finish.".into());
     }

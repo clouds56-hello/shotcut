@@ -13,6 +13,16 @@ pub(crate) struct SourceFile {
 }
 
 impl SourceFile {
+  pub fn is_current(&self) -> bool {
+    self
+      .path
+      .as_deref()
+      .and_then(|p| p.metadata().ok())
+      .is_some_and(|m| {
+        m.is_file() && self.bytes == Some(m.len()) && self.modified == m.modified().ok()
+      })
+  }
+
   pub fn unchanged(&self, other: &Self) -> bool {
     self.path.is_some()
       && self.path == other.path
@@ -64,7 +74,7 @@ impl SourceFiles {
     for file in links.values_mut() {
       file
         .clips
-        .sort_by_key(|&i| (clips[i].start_ms, clips[i].end_ms, i));
+        .sort_by_key(|&i| (clips[i].start_ms, clips[i].end_ms, &clips[i].segment_id));
     }
     Self::read_folder(root, links)
   }
@@ -141,6 +151,16 @@ impl SourceFiles {
       .items
       .binary_search_by(|file| file.name.as_str().cmp(name))
       .ok()
+  }
+
+  pub fn link_clip(&mut self, file: usize, clips: &[Clip], index: usize) {
+    let list = &mut self.items[file].clips;
+    if list.is_empty() {
+      self.unclipped_count -= 1;
+    }
+    let key = |i: usize| (clips[i].start_ms, clips[i].end_ms, &clips[i].segment_id);
+    let position = list.partition_point(|&i| key(i) < key(index));
+    list.insert(position, index);
   }
 
   pub fn containing(&self, clip: usize) -> Option<usize> {

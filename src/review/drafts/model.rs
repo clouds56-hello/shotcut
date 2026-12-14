@@ -311,7 +311,7 @@ impl Edit {
             row + 1
           )
         })?;
-      let index = placements.push(index, shot.shot_id.clone(), clips.len());
+      let index = placements.push(index, shot.shot_id.clone());
       indices.push(index);
       if shot.start_ms != shot.source_start_ms || shot.end_ms != shot.source_end_ms {
         trims.insert(index, shot.start_ms..shot.end_ms);

@@ -1,0 +1,282 @@
+//! Navigate the ranges linked to a full recording without leaving Files.
+use super::{view::size_label, *};
+
+impl Review {
+  pub(super) fn linked_index(&self, id: &str) -> Result<usize, String> {
+    self
+      .files
+      .selected()
+      .and_then(|file| {
+        file
+          .clips
+          .iter()
+          .copied()
+          .find(|&i| self.library.clips[i].segment_id == id)
+      })
+      .ok_or_else(|| "The selected file does not contain that clip.".into())
+  }
+
+  // An exact mark wins. Otherwise prefer the most specific action over a
+  // longer take containing it. A newly saved alternative wins equal spans.
+  pub(super) fn file_clip_at(&self, file: &SourceFile, at: u64) -> Option<usize> {
+    let marked = self.files.marked_range(file);
+    let saved = self
+      .files
+      .creation
+      .as_ref()
+      .filter(|c| !c.pending && c.error.is_none());
+    file
+      .clips
+      .iter()
+      .copied()
+      .filter(|&i| {
+        let c = &self.library.clips[i];
+        (c.start_ms..c.end_ms).contains(&at)
+      })
+      .min_by_key(|&i| {
+        let c = &self.library.clips[i];
+        (
+          marked != Some(&(c.start_ms..c.end_ms)),
+          c.end_ms - c.start_ms,
+          saved.is_none_or(|job| job.clip_id != c.segment_id),
+        )
+      })
+  }
+
+  pub(super) fn clip_at_marks(&self) -> Option<usize> {
+    let file = self.files.selected()?;
+    let range = self.files.marked_range(file)?;
+    let i = self.file_clip_at(file, range.start)?;
+    let c = &self.library.clips[i];
+    (c.start_ms == range.start && c.end_ms == range.end).then_some(i)
+  }
+
+  pub(super) fn active_file_clip(&self) -> Option<usize> {
+    if !self.snapshot.ready {
+      return None;
+    }
+    self.file_clip_at(self.files.selected()?, self.file_time())
+  }
+
+  pub(super) fn locate_file_clip(
+    &mut self,
+    index: usize,
+    cx: &mut Context<Self>,
+  ) -> Result<(), String> {
+    let start = self.linked_clip(index)?.start_ms;
+    self.seek_file(start.max(self.snapshot.start_ms), cx)
+  }
+
+  pub(super) fn mark_file_clip(
+    &mut self,
+    index: usize,
+    cx: &mut Context<Self>,
+  ) -> Result<(), String> {
+    let clip = self.linked_clip(index)?;
+    if !self.snapshot.ready || self.scrub.is_some() {
+      return Err("Wait for a playable recording.".into());
+    }
+    let start = self.snapshot.start_ms.max(clip.start_ms);
+    let end = self.snapshot.end_ms.min(clip.end_ms);
+    if start >= end {
+      return Err("This range falls outside the loaded video track.".into());
+    }
+    self.replace_source_marks(
+      marks::Marks {
+        start: Some(start),
+        end: Some(end),
+      },
+      cx,
+    );
+    Ok(())
+  }
+
+  pub(in crate::review) fn file_inspector(
+    &self,
+    width: u16,
+    window: &Window,
+    cx: &Context<Self>,
+  ) -> Div {
+    let panel = div()
+      .flex_none()
+      .flex()
+      .flex_col()
+      .w(px(f32::from(width)))
+      .overflow_hidden()
+      .bg(rgb(PANEL))
+      .border_l_1()
+      .border_color(rgb(BASE));
+    if let Some(form) = self.files.form() {
+      return panel.child(self.clip_form_panel(form, window, cx));
+    }
+    let panel = panel.child(section_header("File Inspector"));
+    let Some(file) = self.files.selected() else {
+      return panel;
+    };
+    let n = file.clips.len();
+    let active = self
+      .active_file_clip()
+      .and_then(|index| file.clips.iter().position(|&i| i == index));
+    if self.files.focus.replace(active) != active
+      && let Some(row) = active
+    {
+      self
+        .files
+        .segments
+        .scroll_to_item(row, ScrollStrategy::Nearest);
+    }
+    let entity = cx.entity();
+    let rows = uniform_list("file-clips", n, move |range, _, cx| {
+      let state = entity.read(cx);
+      range
+        .filter_map(|row| {
+          let index = *state.files.selected()?.clips.get(row)?;
+          let clip = &state.library.clips[index];
+          let selected = active == Some(row);
+          let weak = entity.downgrade();
+          let jump = weak.clone();
+          let mark = weak.clone();
+          let marked = state.files.marked_range(state.files.selected()?)
+            == Some(&(clip.start_ms..clip.end_ms));
+          let quality = &clip.image_quality;
+          let start = clip.start_ms;
+          let generation = state.media_generation;
+          Some(
+            div()
+              .w_full()
+              .h(px(72.))
+              .flex()
+              .items_center()
+              .gap(px(2.))
+              .px_2()
+              .border_b_1()
+              .border_color(rgb(BASE))
+              .bg(rgb(if selected { SELECTED } else { PANEL }))
+              .child(
+                div()
+                  .id(("file-clip", index))
+                  .flex_1()
+                  .min_w(px(0.))
+                  .flex()
+                  .flex_col()
+                  .gap(px(1.))
+                  .cursor_pointer()
+                  .hover(|d| d.text_color(rgb(ACCENT)))
+                  .role(gpui::Role::Button)
+                  .aria_label(format!("Open clip · {}", clip.description))
+                  .tooltip(hint(format!(
+                    "Open clip · {}\n{} · {}/5 · {}",
+                    clip.description, clip.segment_id, quality.score, quality.reason
+                  )))
+                  .child(div().truncate().child(clip.description.clone()))
+                  .child(
+                    timecode(format!(
+                      "{} – {}",
+                      format_time(start),
+                      format_time(clip.end_ms)
+                    ))
+                    .text_size(px(10.))
+                    .text_color(rgb(ACCENT)),
+                  )
+                  .child(
+                    div()
+                      .truncate()
+                      .text_color(rgb(MUTED))
+                      .text_size(px(11.))
+                      .child(format!("{}/5  ·  {}", quality.score, clip.segment_id)),
+                  )
+                  .on_click(move |_, w, cx| {
+                    let _ = weak.update(cx, |v, cx| {
+                      if v.media_generation != generation {
+                        return;
+                      }
+                      let result = v.clip_from_file(index, cx);
+                      v.finish_navigation(result, w, cx);
+                    });
+                  }),
+              )
+              .when(state.snapshot.ready, |d| {
+                d.child(
+                  icon_button(
+                    ("locate-clip", index),
+                    Icon::Match,
+                    false,
+                    "Seek to clip start in this file",
+                  )
+                  .w(px(25.))
+                  .on_click(move |_, w, cx| {
+                    let _ = jump.update(cx, |v, cx| {
+                      if v.media_generation != generation {
+                        return;
+                      }
+                      let result = v.locate_file_clip(index, cx);
+                      v.finish_navigation(result, w, cx);
+                    });
+                  }),
+                )
+                .child(
+                  icon_button(
+                    ("mark-file-clip", index),
+                    Icon::MarkRange,
+                    marked,
+                    if selected {
+                      "Use clip as source In and Out    X"
+                    } else {
+                      "Use clip as source In and Out"
+                    },
+                  )
+                  .w(px(25.))
+                  .on_click(move |_, w, cx| {
+                    let _ = mark.update(cx, |v, cx| {
+                      if v.media_generation != generation {
+                        return;
+                      }
+                      let result = v.mark_file_clip(index, cx);
+                      v.finish_navigation(result, w, cx);
+                    });
+                  }),
+                )
+              }),
+          )
+        })
+        .collect()
+    })
+    .track_scroll(&self.files.segments)
+    .flex_1()
+    .min_h(px(0.));
+    panel
+      .child(
+        div()
+          .flex()
+          .flex_col()
+          .flex_none()
+          .p_3()
+          .gap_1()
+          .child(source_label(&file.name))
+          .child(
+            div()
+              .flex()
+              .gap_2()
+              .text_color(rgb(MUTED))
+              .child(size_label(file))
+              .when_some(self.files.dimensions, |d, [w, h]| {
+                d.child(format!("{w} × {h}"))
+              })
+              .when(self.snapshot.ready, |d| {
+                d.child(format_time(self.snapshot.end_ms - self.snapshot.start_ms))
+              }),
+          ),
+      )
+      .children(self.clip_creation_notice(file, cx))
+      .child(section_header("Clips").child(div().text_color(rgb(MUTED)).child(n.to_string())))
+      .when(n == 0, |p| {
+        p.child(
+          div()
+            .p_3()
+            .text_color(rgb(MUTED))
+            .child("No clips from this recording."),
+        )
+      })
+      .child(rows)
+  }
+}

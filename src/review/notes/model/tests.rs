@@ -185,8 +185,8 @@ fn repeated_source_notes_follow_only_their_original_sequence_and_shot() {
   let mut notes = Notes::load(folder.path(), &clips);
   assert_eq!(notes.records[0].index, 0);
   let mut placements = tape::Placements::default();
-  let opening = placements.push(0, Some("opening".into()), clips.len());
-  let closing = placements.push(0, Some("closing".into()), clips.len());
+  let opening = placements.push(0, Some("opening".into()));
+  let closing = placements.push(0, Some("closing".into()));
   let mut tape = tape::SourceTape::for_edit(
     &clips,
     &[closing, opening],

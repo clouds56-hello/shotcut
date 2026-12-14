@@ -146,6 +146,9 @@ impl Review {
     window: &mut Window,
     cx: &mut Context<Self>,
   ) {
+    if self.clip_form_key(event, window, cx) {
+      return;
+    }
     let key = &event.keystroke;
     if self
       .file_search
@@ -167,6 +170,11 @@ impl Review {
       if m.control || m.platform {
         return;
       }
+      if key.key == "b" && m.alt && !m.shift && !event.is_held {
+        self.open_marked_clip(window, cx);
+        cx.stop_propagation();
+        return;
+      }
       let zoom = match (key.key.as_str(), m.shift, m.alt) {
         ("+" | "=", _, false) => Some(tape::Zoom::In),
         ("-", false, false) => Some(tape::Zoom::Out),
@@ -186,6 +194,12 @@ impl Review {
       match key.key.as_str() {
         "escape" if self.panels.cinema => self.toggle_cinema(window, cx),
         "escape" => self.show_clips(window, cx),
+        "x" if !event.is_held => {
+          if let Some(index) = self.active_file_clip() {
+            let result = self.mark_file_clip(index, cx);
+            self.finish_navigation(result, window, cx);
+          }
+        }
         "s" if !event.is_held => self.toggle_skim(window, cx),
         "v" if !event.is_held => self.set_file_mode(self.files.mode.other(), cx),
         "up" => self.move_file(-1, cx),
@@ -244,7 +258,9 @@ impl Review {
           })
       })
       .when(self.snapshot.ready, |bar| {
-        bar.child(timecode(format_time(self.file_time())).text_color(rgb(ACCENT)))
+        bar
+          .child(self.new_clip_button(cx))
+          .child(timecode(format_time(self.file_time())).text_color(rgb(ACCENT)))
       })
   }
 
@@ -326,155 +342,6 @@ impl Review {
             } else {
               "No matching files."
             }),
-        )
-      })
-      .child(rows)
-  }
-
-  pub(in crate::review) fn file_inspector(&self, width: u16, cx: &Context<Self>) -> Div {
-    let panel = div()
-      .flex_none()
-      .flex()
-      .flex_col()
-      .w(px(f32::from(width)))
-      .overflow_hidden()
-      .bg(rgb(PANEL))
-      .border_l_1()
-      .border_color(rgb(BASE))
-      .child(section_header("File Inspector"));
-    let Some(file) = self.files.selected() else {
-      return panel;
-    };
-    let n = file.clips.len();
-    let at = self.file_time();
-    let active = file.clips.iter().position(|&i| {
-      let c = &self.library.clips[i];
-      self.snapshot.ready && (c.start_ms..c.end_ms).contains(&at)
-    });
-    if self.files.focus.replace(active) != active
-      && let Some(row) = active
-    {
-      self
-        .files
-        .segments
-        .scroll_to_item(row, ScrollStrategy::Nearest);
-    }
-    let entity = cx.entity();
-    let rows = uniform_list("file-clips", n, move |range, _, cx| {
-      let state = entity.read(cx);
-      range
-        .filter_map(|row| {
-          let index = *state.files.selected()?.clips.get(row)?;
-          let clip = &state.library.clips[index];
-          let selected = active == Some(row);
-          let weak = entity.downgrade();
-          let jump = weak.clone();
-          let start = clip.start_ms;
-          let generation = state.media_generation;
-          Some(
-            div()
-              .w_full()
-              .h(px(72.))
-              .flex()
-              .items_center()
-              .gap_1()
-              .px_2()
-              .border_b_1()
-              .border_color(rgb(BASE))
-              .bg(rgb(if selected { SELECTED } else { PANEL }))
-              .child(
-                div()
-                  .id(("file-clip", index))
-                  .flex_1()
-                  .min_w(px(0.))
-                  .flex()
-                  .flex_col()
-                  .gap(px(1.))
-                  .cursor_pointer()
-                  .hover(|d| d.text_color(rgb(ACCENT)))
-                  .tooltip(hint(format!("Open clip · {}", clip.description)))
-                  .child(div().truncate().child(clip.segment_id.clone()))
-                  .child(
-                    timecode(format!(
-                      "{} – {}",
-                      format_time(start),
-                      format_time(clip.end_ms)
-                    ))
-                    .text_size(px(10.))
-                    .text_color(rgb(ACCENT)),
-                  )
-                  .child(
-                    div()
-                      .truncate()
-                      .text_color(rgb(MUTED))
-                      .child(clip.description.clone()),
-                  )
-                  .on_click(move |_, w, cx| {
-                    let _ = weak.update(cx, |v, cx| {
-                      if v.media_generation != generation {
-                        return;
-                      }
-                      let result = v.clip_from_file(index, cx);
-                      v.finish_navigation(result, w, cx);
-                    });
-                  }),
-              )
-              .when(state.snapshot.ready, |d| {
-                d.child(
-                  icon_button(
-                    ("locate-clip", index),
-                    Icon::Match,
-                    false,
-                    "Seek to clip start in this file",
-                  )
-                  .on_click(move |_, w, cx| {
-                    let _ = jump.update(cx, |v, cx| {
-                      if v.media_generation != generation {
-                        return;
-                      }
-                      let result = v.seek_file(start, cx);
-                      v.finish_navigation(result, w, cx);
-                    });
-                  }),
-                )
-              }),
-          )
-        })
-        .collect()
-    })
-    .track_scroll(&self.files.segments)
-    .flex_1()
-    .min_h(px(0.));
-    panel
-      .child(
-        div()
-          .flex()
-          .flex_col()
-          .flex_none()
-          .p_3()
-          .gap_1()
-          .child(source_label(&file.name))
-          .child(
-            div()
-              .flex()
-              .gap_2()
-              .text_color(rgb(MUTED))
-              .child(size_label(file))
-              .when_some(self.files.dimensions, |d, [w, h]| {
-                d.child(format!("{w} × {h}"))
-              })
-              .when(self.snapshot.ready, |d| {
-                d.child(format_time(self.snapshot.end_ms - self.snapshot.start_ms))
-              }),
-          ),
-      )
-      .child(section_header("Clips").child(div().text_color(rgb(MUTED)).child(n.to_string())))
-      .when(n == 0, |p| {
-        p.child(
-          div()
-            .p_3()
-            .text_color(rgb(MUTED))
-            .child("No clips from this recording."),
         )
       })
       .child(rows)

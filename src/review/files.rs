@@ -1,6 +1,9 @@
 //! Full recordings have a separate selection and search. They use the same
 //! native viewer as clips and never enter the clip or sequence ID space.
 mod agent;
+mod create;
+mod form;
+mod inspector;
 mod navigation;
 mod pool;
 mod strip;
@@ -42,6 +45,8 @@ pub(super) struct Browser {
   visible: Vec<usize>,
   selected: Option<usize>,
   selections: HashMap<String, Selection>,
+  creation: Option<create::Creation>,
+  forms: HashMap<String, form::Form>,
   saved: Option<Box<preview::ReturnPoint>>,
   bookmark: Option<(String, u64)>,
   pub(super) scope: Scope,
@@ -59,6 +64,9 @@ impl Browser {
   }
   pub(super) fn saved_review(&self) -> Option<&preview::ReturnPoint> {
     self.saved.as_deref()
+  }
+  pub(super) fn saved_review_mut(&mut self) -> Option<&mut preview::ReturnPoint> {
+    self.saved.as_deref_mut()
   }
   pub(super) fn visible_count(&self) -> usize {
     self.visible.len()
@@ -133,12 +141,18 @@ impl Browser {
 impl Review {
   pub(super) fn replace_files(&mut self, sources: SourceFiles, cx: &mut Context<Self>) {
     let previous = &self.files.sources;
-    self.files.selections.retain(|name, _| {
+    let unchanged = |name: &str| {
       previous
         .find(name)
         .zip(sources.find(name))
         .is_some_and(|(a, b)| previous.items[a].unchanged(&sources.items[b]))
-    });
+    };
+    self.files.forms.retain(|name, _| unchanged(name));
+    self
+      .files
+      .creation
+      .take_if(|job| !unchanged(&job.source_file));
+    self.files.selections.retain(|name, _| unchanged(name));
     self.files.sources = sources;
     self.files.selected = None;
     self.files.scroll = UniformListScrollHandle::new();
@@ -149,7 +163,7 @@ impl Review {
   // Refresh just the source folder. This must leave parked drafts, clip
   // decisions and the current decoder alone when the file is unchanged.
   pub(super) fn refresh_files(&mut self, cx: &mut Context<Self>) {
-    if self.loading || !self.files.active() || self.scrub.is_some() {
+    if self.loading || self.files.saving() || !self.files.active() || self.scrub.is_some() {
       return;
     }
     let scan = self.files.sources.rescan(self.source_dir.clone());
@@ -394,7 +408,7 @@ impl Review {
     Ok(())
   }
 
-  fn clip_from_file(&mut self, index: usize, cx: &mut Context<Self>) -> Result<(), String> {
+  fn linked_clip(&self, index: usize) -> Result<&Clip, String> {
     if !self
       .files
       .selected()
@@ -402,7 +416,11 @@ impl Review {
     {
       return Err("The selected file does not contain that clip.".into());
     }
-    let clip = &self.library.clips[index];
+    Ok(&self.library.clips[index])
+  }
+
+  fn clip_from_file(&mut self, index: usize, cx: &mut Context<Self>) -> Result<(), String> {
+    let clip = self.linked_clip(index)?;
     let t = self.file_time();
     let at = if (clip.start_ms..clip.end_ms).contains(&t) {
       t

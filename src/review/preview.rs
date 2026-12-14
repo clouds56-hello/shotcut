@@ -15,6 +15,14 @@ pub(super) struct ReturnPoint {
   inspector_scroll: gpui::ScrollHandle,
 }
 
+impl ReturnPoint {
+  pub(super) fn include_clip(&mut self, clips: &[Clip], index: usize) {
+    self.visible.push(index);
+    self.tape.extend_library(clips, &self.visible);
+    self.cursor.get_or_insert((index, clips[index].start_ms));
+  }
+}
+
 fn finished(boundary: Option<f32>, row: Option<usize>, count: usize) -> bool {
   boundary.is_some_and(|rate| rate > 0.) && row.is_some_and(|index| index + 1 == count)
 }

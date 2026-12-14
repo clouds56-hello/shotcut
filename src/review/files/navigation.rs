@@ -35,13 +35,9 @@ impl Review {
 
   fn file_focus_range(&self) -> Option<Range<u64>> {
     self.selection().or_else(|| {
-      let at = self.file_time();
+      let clip = &self.library.clips[self.active_file_clip()?];
       let range = self.file_range();
-      self.files.selected()?.clips.iter().find_map(|&i| {
-        let clip = &self.library.clips[i];
-        let span = clip.start_ms.max(range.start)..clip.end_ms.min(range.end);
-        span.contains(&at).then_some(span)
-      })
+      Some(clip.start_ms.max(range.start)..clip.end_ms.min(range.end))
     })
   }
 

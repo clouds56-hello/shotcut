@@ -410,8 +410,8 @@ mod tests {
   #[test]
   fn repeated_placements_share_the_selected_and_visible_audio_read() {
     let mut placements = tape::Placements::default();
-    let first = placements.push(0, Some("wide".into()), 2);
-    let second = placements.push(0, Some("close".into()), 2);
+    let first = placements.push(0, Some("wide".into()));
+    let second = placements.push(0, Some("close".into()));
     assert_ne!(first, second);
     let mut cache = Waveforms::default();
     assert_eq!(cache.next_source(&placements, second, vec![first]), Some(0));

@@ -176,12 +176,14 @@ fn folder_changed() -> Value {
 // Keep zoom, layout and paused positions observable without waking on each frame.
 fn view_token(state: &Value) -> String {
   let view = &state["view"];
+  let token =
+    |v: &Value| fingerprint(&(v, &state["files"]["creation"], &state["files"]["clip_form"]));
   if state["playing"] == true && view["fixed_playhead"] == true {
     let mut stable = view.clone();
     stable["viewport"] = Value::Null;
-    fingerprint(&stable)
+    token(&stable)
   } else {
-    fingerprint(view)
+    token(view)
   }
 }
 
@@ -191,7 +193,11 @@ fn playback_token(state: &Value) -> String {
   let position = (state["playing"] != true).then_some((&state["source_ms"], &state["tape_ms"]));
   fingerprint(&(
     &state["files"]["active"],
-    (&state["files"]["source_file"], &state["files"]["skim"]),
+    (
+      &state["files"]["source_file"],
+      &state["files"]["skim"],
+      &state["files"]["active_clip_id"],
+    ),
     &state["segment_id"],
     &state["shot"],
     position,

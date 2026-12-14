@@ -234,6 +234,13 @@ impl SourceTape {
     self.set_map(TapeMap::new(clips, visible));
   }
 
+  // New clips append to the source tape. Earlier entries, including any
+  // decoder handoff or user drag already in progress, keep their positions.
+  pub(super) fn extend_library(&mut self, clips: &[Clip], visible: &[usize]) {
+    self.map = TapeMap::new(clips, visible);
+    self.viewport = self.viewport.resized(self.map.duration_ms());
+  }
+
   fn set_map(&mut self, map: TapeMap) {
     self.map = map;
     self.viewport = Viewport::fit(self.map.duration_ms());

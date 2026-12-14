@@ -15,14 +15,12 @@ struct Placement {
 }
 
 impl Placements {
-  pub(in crate::review) fn push(
-    &mut self,
-    source: usize,
-    shot_id: Option<String>,
-    library_len: usize,
-  ) -> usize {
+  pub(in crate::review) fn push(&mut self, source: usize, shot_id: Option<String>) -> usize {
     let key = if self.slots.contains_key(&source) {
-      let key = library_len + self.extras;
+      // The library may grow while this tape is parked. A Vec of clips can
+      // never reach the upper half of usize, so appended sources cannot
+      // alias an existing repeated placement (including one held by undo).
+      let key = (1usize << (usize::BITS - 1)) | self.extras;
       self.extras += 1;
       key
     } else {
@@ -71,5 +69,22 @@ impl Placements {
       return Err("This clip occurs more than once. Specify a shot_id.".into());
     }
     Ok(row)
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  #[test]
+  fn adding_sources_does_not_give_them_an_existing_shot() {
+    let mut placements = Placements::default();
+    assert_eq!(placements.push(0, Some("one".into())), 0);
+    let other = placements.push(0, Some("again".into()));
+    assert_ne!(other, 1);
+    assert_eq!(placements.source(other), 0);
+    assert_eq!(placements.source(1), 1);
+    assert_eq!(placements.shot_id(1), None);
+    assert_eq!(placements.keys_for(1).collect::<Vec<_>>(), [1]);
   }
 }

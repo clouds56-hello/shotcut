@@ -383,8 +383,8 @@ mod tests {
       })
       .to_vec();
     let mut placements = Placements::default();
-    let first = placements.push(0, Some("fast".into()), clips.len());
-    let second = placements.push(0, Some("slow".into()), clips.len());
+    let first = placements.push(0, Some("fast".into()));
+    let second = placements.push(0, Some("slow".into()));
     let effects: Recipe = serde_json::from_value(serde_json::json!({
       "shots": {
         "fast": { "speed": { "rate": 2.0 } },

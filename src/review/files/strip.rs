@@ -59,24 +59,32 @@ impl Review {
             d.child(img(p).size_full().object_fit(ObjectFit::Cover))
           })
       });
-    let ranges = file.clips.iter().filter_map(|&index| {
-      let clip = &self.library.clips[index];
-      let start = whole.fraction(clip.start_ms);
-      let end = whole.fraction(clip.end_ms);
-      let current = (clip.start_ms..clip.end_ms).contains(&at);
-      (end > start).then(|| {
-        div()
-          .absolute()
-          .left(relative(start))
-          .right(relative(1. - end))
-          .top(px(3.))
-          .bottom(px(3.))
-          .min_w(px(2.))
-          .border_r_1()
-          .border_color(rgb(PANEL))
-          .bg(rgb(if current { ACCENT } else { 0x387d79 }))
-      })
-    });
+    // Draw the current range last so a nested clip cannot cover it.
+    let active = self.active_file_clip();
+    let ranges = file
+      .clips
+      .iter()
+      .copied()
+      .filter(|&i| Some(i) != active)
+      .chain(active)
+      .filter_map(|index| {
+        let clip = &self.library.clips[index];
+        let start = whole.fraction(clip.start_ms);
+        let end = whole.fraction(clip.end_ms);
+        let current = Some(index) == active;
+        (end > start).then(|| {
+          div()
+            .absolute()
+            .left(relative(start))
+            .right(relative(1. - end))
+            .top(px(3.))
+            .bottom(px(3.))
+            .min_w(px(2.))
+            .border_r_1()
+            .border_color(rgb(PANEL))
+            .bg(rgb(if current { ACCENT } else { 0x387d79 }))
+        })
+      });
     let track = self
       .track(None, span, w, h, cx)
       .child(

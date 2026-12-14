@@ -33,7 +33,15 @@ Open **History** beside the sequence tabs to preview an earlier cut, return to t
 - In Files, **Z** frames a marked range with a little footage on each side. With no marks it frames the saved clip under the playhead or shows one second. Use **+** and **−** to change the scale, **⌥Z** for one second and **Shift-Z** to fit the entire file. The lower strip always spans the whole recording. Drag there to travel farther without leaving the close view.
 - In **Clips** or a sequence, use the page with the play symbol to see the same frame in the original recording. Reopening **Files** resumes the previous recording. Return to **Clips** to resume the clip selection or click a sequence tab to resume that edit.
 
-The [files API](docs/agent.md#browse-source-files) exposes the same controls. Browsing a recording never writes a clip or changes a sequence.
+### Save a clip from Files
+
+1. Mark the action with **I** and **O** and press **⌥B** or click the filmstrip with a plus. **New Clip** opens in the Inspector. Click either thumbnail to inspect the first or last included frame. The panel keeps the range you started with, even if you switch tabs or change the marks.
+2. Describe the action, choose an image quality score from 1 to 5 and explain the rating. Press **⌘Enter** to save or **Esc** to cancel. Each save adds one JSON file to the clip folder and updates **Clips** immediately. The movie and sequence stay unchanged.
+3. Mark the next action to save another clip from the same recording. If the marks already match a saved clip, **⌥B** opens it in **Clips**. To refine a saved range, press **X** on a highlighted clip in Files or click the brackets beside any row. Adjust either edge and save a new clip. Both versions remain available.
+
+The [files API](docs/agent.md#browse-source-files) can [save a clip in the background](docs/agent.md#save-a-source-range) while you watch a sequence.
+
+### Review a sequence
 
 Each named sequence has its own ordered shots, playhead and saved versions. Press **Shift-F** to match the current shot to its frame in **Clips**. Blue lines above the source filmstrip show which intervals appear in working sequences. The teal In/Out range stays independent. Use the arrow beside a placement in the Inspector to return to that frame in the cut, or to the shot start when the frame falls outside the trim. **Show export** reveals the existing render in Finder. The live timeline reads source files and applies the saved shot effects. To reproduce a previously rendered crop or grade, import the corresponding edit decisions.
 

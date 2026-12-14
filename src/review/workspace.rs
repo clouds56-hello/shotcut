@@ -77,6 +77,7 @@ impl Review {
       self.project = None;
       self.library_uses = Default::default();
       self.sequence_positions.clear();
+      self.reset_source_folder(cx);
       self.clips_dir = path;
       self.music = Default::default();
       self.sync_music(cx);
@@ -545,7 +546,7 @@ impl Render for Review {
                           .child(self.viewer(clip, inspector, viewer_width, window, cx))
                           .when(inspector && !preview, |this| match clip {
                             Some(clip) => this.child(self.inspector(clip, layout.inspector, cx)),
-                            None => this.child(self.file_inspector(layout.inspector, cx)),
+                            None => this.child(self.file_inspector(layout.inspector, window, cx)),
                           })
                           .when(inspector && preview, |this| {
                             this.child(self.shot_inspector(layout.inspector, viewport.height, cx))

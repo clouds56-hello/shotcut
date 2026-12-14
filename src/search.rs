@@ -3,9 +3,9 @@ use std::ops::Range;
 use gpui::{
   App, Bounds, ClipboardItem, ContentMask, Context, CursorStyle, ElementInputHandler,
   EntityInputHandler, EventEmitter, FocusHandle, Focusable, KeyBinding, MouseButton,
-  MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, ShapedLine, SharedString, TextAlign,
-  TextRun, UTF16Selection, UnderlineStyle, Window, actions, canvas, div, fill, point, prelude::*,
-  px, rgb, rgba,
+  MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, SharedString, TextAlign, TextRun,
+  UTF16Selection, UnderlineStyle, Window, WrappedLine, actions, canvas, div, fill, point,
+  prelude::*, px, rgb, rgba,
 };
 use unicode_segmentation::UnicodeSegmentation;
 
@@ -56,14 +56,91 @@ pub struct SearchChanged;
 
 struct SearchGeometry {
   bounds: Bounds<Pixels>,
-  scroll_x: Pixels,
-  line: ShapedLine,
+  scroll: Point<Pixels>,
+  line: WrappedLine,
+  line_height: Pixels,
+}
+
+impl SearchGeometry {
+  fn position(&self, index: usize) -> Point<Pixels> {
+    let mut p = self
+      .line
+      .position_for_index(index, self.line_height)
+      .unwrap_or_default();
+    // GPUI reports an index shared by two rows at the previous row's end.
+    // Carets and input method candidates belong at the next row's start.
+    let row = (p.y / self.line_height) as usize;
+    if let Some(b) = self.line.wrap_boundaries.get(row)
+      && self.line.unwrapped_layout.runs[b.run_ix].glyphs[b.glyph_ix].index == index
+    {
+      p.x = px(0.);
+      p.y += self.line_height;
+    }
+    p
+  }
+
+  fn closest(&self, mut p: Point<Pixels>) -> usize {
+    if self.line.wrap_width.is_none() {
+      return self.line.unwrapped_layout.closest_index_for_x(p.x);
+    }
+    if p.y >= self.line.size(self.line_height).height {
+      return self.line.len();
+    }
+    p.y = p.y.max(px(0.));
+    self
+      .line
+      .closest_index_for_position(p, self.line_height)
+      .unwrap_or_else(|index| index)
+  }
+
+  fn follow(&mut self, caret: Point<Pixels>) {
+    let height = self.bounds.size.height;
+    let width = (self.bounds.size.width - px(2.)).max(px(0.));
+    let size = self.line.size(self.line_height);
+    self.scroll.x = self
+      .scroll
+      .x
+      .min(caret.x)
+      .max(caret.x - width)
+      .min((size.width - width).max(px(0.)));
+    self.scroll.y = self
+      .scroll
+      .y
+      .min(caret.y)
+      .max(caret.y + self.line_height - height)
+      .min((size.height - height).max(px(0.)));
+  }
+
+  fn paint_selection(&self, range: Range<usize>, window: &mut Window) {
+    let a = self.position(range.start);
+    let b = self.position(range.end);
+    let origin = self.bounds.origin - self.scroll;
+    let mut y = a.y.max(self.scroll.y);
+    while y <= b.y && y < self.scroll.y + self.bounds.size.height {
+      let left = if y == a.y { a.x } else { px(0.) };
+      let right = if y == b.y {
+        b.x
+      } else {
+        self.bounds.size.width + self.scroll.x
+      };
+      window.paint_quad(fill(
+        Bounds::from_corners(
+          origin + point(left.min(right), y),
+          origin + point(left.max(right), y + self.line_height),
+        ),
+        rgba(0x739bab50),
+      ));
+      y += self.line_height;
+    }
+  }
 }
 
 pub struct SearchInput {
   focus: FocusHandle,
   element_id: &'static str,
   placeholder: &'static str,
+  // Metadata remains one logical line, but can wrap on a narrow Inspector.
+  wrap: bool,
   text: String,
   query: String,
   anchor: usize,
@@ -81,6 +158,7 @@ impl SearchInput {
       focus: cx.focus_handle(),
       element_id: "clip-search-input",
       placeholder: "Search clips and notes",
+      wrap: false,
       text: String::new(),
       query: String::new(),
       anchor: 0,
@@ -88,6 +166,15 @@ impl SearchInput {
       marked: None,
       geometry: None,
       dragging: false,
+    }
+  }
+
+  pub fn field(id: &'static str, placeholder: &'static str, cx: &mut Context<Self>) -> Self {
+    Self {
+      element_id: id,
+      placeholder,
+      wrap: true,
+      ..Self::new(cx)
     }
   }
 
@@ -200,11 +287,7 @@ impl SearchInput {
     if geometry.line.text.as_ref() != self.text {
       return None;
     }
-    Some(
-      geometry
-        .line
-        .closest_index_for_x(point.x - geometry.bounds.left() + geometry.scroll_x),
-    )
+    Some(geometry.closest(point - geometry.bounds.origin + geometry.scroll))
   }
 
   fn edit_range(&self, range_utf16: Option<Range<usize>>) -> Range<usize> {
@@ -393,17 +476,21 @@ impl EntityInputHandler for SearchInput {
     if !self.text.is_empty() && geometry.line.text.as_ref() != self.text {
       return None;
     }
-    let start = geometry.line.x_for_index(range.start) - geometry.scroll_x;
-    let end = geometry.line.x_for_index(range.end) - geometry.scroll_x;
+    let start = geometry.position(range.start) - geometry.scroll;
+    let end = geometry.position(range.end) - geometry.scroll;
+    let top = start.y.clamp(
+      px(0.),
+      (bounds.size.height - geometry.line_height).max(px(0.)),
+    );
+    let left = start.x.clamp(px(0.), bounds.size.width);
+    let right = if start.y == end.y {
+      end.x.clamp(px(0.), bounds.size.width)
+    } else {
+      bounds.size.width
+    };
     Some(Bounds::from_corners(
-      point(
-        bounds.left() + start.min(end).max(px(0.)).min(bounds.size.width),
-        bounds.top(),
-      ),
-      point(
-        bounds.left() + start.max(end).max(px(0.)).min(bounds.size.width),
-        bounds.bottom(),
-      ),
+      bounds.origin + point(left.min(right), top),
+      bounds.origin + point(left.max(right), top + geometry.line_height),
     ))
   }
 
@@ -424,6 +511,12 @@ impl EntityInputHandler for SearchInput {
 impl Render for SearchInput {
   fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
     let focused = self.focus.is_focused(window);
+    let line_height = px(if self.wrap { 19. } else { 22. });
+    let height = if self.wrap {
+      line_height * 2.
+    } else {
+      line_height
+    };
     let entity = cx.entity();
     div()
       .id(self.element_id)
@@ -432,7 +525,8 @@ impl Render for SearchInput {
       .tab_stop(true)
       .cursor(CursorStyle::IBeam)
       .w_full()
-      .h(px(29.))
+      .h(height + px(7.))
+      .flex_none()
       .px(px(10.))
       .flex()
       .items_center()
@@ -442,7 +536,7 @@ impl Render for SearchInput {
       .bg(rgb(0x111315))
       .text_color(rgb(0xe2e8eb))
       .text_size(px(13.))
-      .line_height(px(22.))
+      .line_height(line_height)
       .on_mouse_down(MouseButton::Left, cx.listener(Self::mouse_down))
       .on_mouse_up(MouseButton::Left, cx.listener(Self::mouse_up))
       .on_mouse_up_out(MouseButton::Left, cx.listener(Self::mouse_up))
@@ -464,6 +558,38 @@ impl Render for SearchInput {
         input.set_caret(input.text.len(), true, window, cx)
       }))
       .on_action(cx.listener(|input, _: &SelectAll, window, cx| input.select_all(window, cx)))
+      .when(self.wrap, |d| {
+        d.on_key_down(
+          cx.listener(|input, event: &gpui::KeyDownEvent, window, cx| {
+            let k = &event.keystroke;
+            if input.marked.is_some()
+              || k.modifiers.platform
+              || k.modifiers.alt
+              || k.modifiers.control
+            {
+              return;
+            }
+            let direction = match k.key.as_str() {
+              "up" => -1.,
+              "down" => 1.,
+              _ => return,
+            };
+            if let Some(geometry) = &input.geometry
+              && geometry.line.text.as_ref() == input.text
+            {
+              let at = geometry.position(input.caret);
+              let point = point(at.x, at.y + geometry.line_height * (direction + 0.5));
+              let next = if point.y < px(0.) {
+                0
+              } else {
+                geometry.closest(point)
+              };
+              input.set_caret(next, k.modifiers.shift, window, cx);
+            }
+            cx.stop_propagation();
+          }),
+        )
+      })
       .on_action(cx.listener(|input, _: &Backspace, window, cx| input.erase(true, window, cx)))
       .on_action(cx.listener(|input, _: &Delete, window, cx| input.erase(false, window, cx)))
       .on_action(cx.listener(|input, _: &Copy, _, cx| input.copy_selection(cx)))
@@ -528,65 +654,61 @@ impl Render for SearchInput {
             };
             runs.retain(|run| run.len > 0);
             let font_size = style.font_size.to_pixels(window.rem_size());
-            let line = window
+            let wrap = input.wrap.then(|| (bounds.size.width - px(2.)).max(px(1.)));
+            let Ok(mut lines) = window
               .text_system()
-              .shape_line(text, font_size, &runs, None);
-            let caret = line.x_for_index(input.caret);
-            let prior_scroll = input
-              .geometry
-              .as_ref()
-              .map_or(px(0.), |geometry| geometry.scroll_x);
-            let visible_width = (bounds.size.width - px(2.)).max(px(0.));
-            let scroll_x = prior_scroll
-              .min(caret)
-              .max(caret - visible_width)
-              .min((line.width() - visible_width).max(px(0.)));
-            let origin = point(bounds.left() - scroll_x, bounds.top());
+              .shape_text(text, font_size, &runs, wrap, None)
+            else {
+              return;
+            };
+            let Some(line) = lines.pop() else {
+              return;
+            };
+            let mut geometry = SearchGeometry {
+              line,
+              bounds,
+              line_height,
+              scroll: input
+                .geometry
+                .as_ref()
+                .map(|g| g.scroll)
+                .unwrap_or_default(),
+            };
+            let caret = geometry.position(input.caret);
+            if focused {
+              geometry.follow(caret);
+            } else {
+              geometry.scroll = Point::default();
+            }
+            let origin = bounds.origin - geometry.scroll;
             let selected = input.selection();
 
             window.handle_input(&focus, ElementInputHandler::new(bounds, entity.clone()), cx);
             window.with_content_mask(Some(ContentMask { bounds }), |window| {
               if focus.is_focused(window) && !selected.is_empty() {
-                let a = origin.x + line.x_for_index(selected.start);
-                let b = origin.x + line.x_for_index(selected.end);
-                window.paint_quad(fill(
-                  Bounds::from_corners(
-                    point(a.min(b), bounds.top()),
-                    point(a.max(b), bounds.bottom()),
-                  ),
-                  rgba(0x739bab50),
-                ));
+                geometry.paint_selection(selected.clone(), window);
               }
-              let _ = line.paint(
-                origin,
-                bounds.size.height,
-                TextAlign::Left,
-                None,
-                window,
-                cx,
-              );
-              if focus.is_focused(window) && selected.is_empty() {
-                let left = origin.x + caret;
+              let _ = geometry
+                .line
+                .paint(origin, line_height, TextAlign::Left, None, window, cx);
+              if focused && selected.is_empty() {
+                let pos = origin + caret;
                 window.paint_quad(fill(
                   Bounds::from_corners(
-                    point(left, bounds.top() + px(3.)),
-                    point(left + px(1.), bounds.bottom() - px(3.)),
+                    pos + point(px(0.), px(2.)),
+                    pos + point(px(1.), line_height - px(2.)),
                   ),
                   rgb(0xa8cedd),
                 ));
               }
             });
             entity.update(cx, |input, _| {
-              input.geometry = Some(SearchGeometry {
-                bounds,
-                scroll_x,
-                line,
-              });
+              input.geometry = Some(geometry);
             });
           },
         )
         .w_full()
-        .h(px(22.)),
+        .h(height),
       )
   }
 }

@@ -202,6 +202,16 @@ impl Thumbnails {
     self.request(Source::File(path), at_ms, Target::Pool, window, cx)
   }
 
+  pub fn file_frame(
+    &self,
+    path: &Path,
+    at_ms: u64,
+    window: &Window,
+    cx: &App,
+  ) -> Option<Arc<RenderImage>> {
+    self.request(Source::File(path), at_ms, Target::Strip, window, cx)
+  }
+
   pub fn file_strip(
     &self,
     path: &Path,
@@ -214,7 +224,7 @@ impl Thumbnails {
     for index in decode_order(count) {
       let time = span.start
         + ((span.end - span.start) as u128 * (2 * index + 1) as u128 / (2 * count) as u128) as u64;
-      frames[index] = self.request(Source::File(path), time, Target::Strip, window, cx);
+      frames[index] = self.file_frame(path, time, window, cx);
     }
     frames
   }

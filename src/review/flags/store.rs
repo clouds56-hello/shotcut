@@ -95,17 +95,22 @@ impl Store {
       directory: directory.to_owned(),
       ..Self::default()
     };
-    for (index, clip) in clips.iter().enumerate() {
-      let value = decisions::load(directory, clip).unwrap_or_else(|error| {
-        store.errors.insert(index, error.to_string());
-        None
-      });
-      if value == Some(Decision::Pick) {
-        store.picks.insert(index, clip);
-      }
-      store.values.push(value);
+    for clip in clips {
+      store.include_clip(clip);
     }
     store
+  }
+
+  pub(crate) fn include_clip(&mut self, clip: &Clip) {
+    let index = self.values.len();
+    let value = decisions::load(&self.directory, clip).unwrap_or_else(|error| {
+      self.errors.insert(index, error.to_string());
+      None
+    });
+    if value == Some(Decision::Pick) {
+      self.picks.insert(index, clip);
+    }
+    self.values.push(value);
   }
 
   pub(crate) fn get(&self, index: usize) -> Option<Decision> {

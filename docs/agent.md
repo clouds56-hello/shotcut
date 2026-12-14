@@ -43,9 +43,13 @@ A file is a complete recording. A clip is a saved source range in that recording
 | `{"op":"files","action":"skim","source_file":"take.mp4","source_ms":2400}` | Temporarily show a frame in the paused source viewer. Omit both fields to dismiss it. |
 | `{"op":"files","action":"refresh"}` | In Files, rescan the source folder while preserving parked edits and the current recording when available. |
 | `{"op":"seek","source_ms":5200}` | Seek inside the open file, including time outside all saved ranges. Use the standard transport actions for playback, frame steps, previous and next file. |
+| `{"op":"files","action":"locate","clip_id":"turn"}` | Seek to the start of a linked clip in the open recording. Keep the marks. |
+| `{"op":"files","action":"mark_clip","clip_id":"turn"}` | Copy the linked range to In and Out in the open recording. Keep the playhead in place. |
 | `{"op":"files","action":"clips","clip_id":"turn"}` | Open a linked clip at the current frame if retained, otherwise at the clip start. Omit the ID to resume the previous Clips selection. |
 
 Use `wait` after opening or seeking. Check `state.files.active`, `state.files.source_file`, `state.files.start_ms`, `state.files.end_ms`, `state.files.dimensions` and `state.source_ms`. While a file is open, `state.duration_ms` covers the video track. The clip, shot, sequence and tape position are null. Use `target_sequence` to keep editing a parked sequence. The `watch` playback cursor follows file selection and paused seeks. The view cursor follows the filename search, scope and number of marked recordings.
+
+Read `state.files.active_clip_id` for the clip under the playhead and `state.files.marked_clip_id` for an exact match to the marks. Either can be null. Among overlapping clips at a frame, the Inspector and skim caption prefer an exact match to the marks, then the shortest span. The most recent successful save breaks a tie. The playhead can move outside the marks.
 
 Use `state.files.scope` and `state.files.visible_count` to inspect the filter. The older `unclipped` boolean selects `unclipped` when true or `all` when false. Supply only one of `scope` and `unclipped`. In Marked, the thumbnail covers the marked interval. Previous and next file start at the marked In. Explicit source times for open, seek and skim still address the full recording. Clearing marks removes that row from Marked while leaving its recording loaded.
 
@@ -71,6 +75,33 @@ Use the same `marks` operations in Files and Clips. The current range is availab
 In Files, `reference` returns just `source_file`, `start_ms` and `end_ms`. Without marks it covers the whole video track. The end is exclusive. `go_out` lands on the last included video sample. To review it repeatedly, send `{"op":"marks","action":"loop"}` and stop with `{"op":"transport","action":"pause"}`. Marker navigation remains specific to Clips.
 
 In Files use `{"op":"view","zoom":"clip"}` to frame the marked range, the clip at the playhead, or one second in that order. The `frames`, `in`, `out`, `fit` and `center` zoom actions also work in Files. A request such as `{"op":"view","viewport_span_ms":5000}` sets a five-second view around the playhead. All zoom requests leave the playhead and marks unchanged. `state.view.viewport` gives the visible filmstrip interval in source milliseconds. The overview still covers the entire recording.
+
+## Save a source range
+
+To save an action without switching tabs, use the exact filename from `files.list` and integer source milliseconds. The first command below starts a write. The second waits for it to finish.
+
+```jsonl
+{"op":"files","action":"create_clip","source_file":"take.mp4","start_ms":2000,"end_ms":3400,"clip_id":"turn","description":"The skier crosses the ridge.","image_quality":{"score":4,"reason":"Sharp edges with slight camera roll."},"time_points":[{"time_ms":2680,"description":"The skis clear the ridge."}]}
+{"op":"wait"}
+```
+
+- To use the marks on a named recording, omit both times. To use the marks on the open recording, also omit `source_file`. Explicit times require the filename and both edges. The start is inclusive and the end is exclusive.
+- Supply a nonempty description, an integer score from 1 to 5 and a reason. Optional `time_points` use source times within the clip. Each needs a description and a `time_ms`, with an optional exclusive `end_ms`. You can also supply `editorial_note` and `source_collection`. The default collection comes from the recording's other clips if they agree, then from the library if it agrees, then from `source`.
+- The default ID is derived from the filename and range. A custom `clip_id` accepts up to 128 ASCII letters, digits, dots, dashes and underscores with no leading dot. The viewer never replaces an existing clip or JSON file.
+- Check the receipt in `data` for `clip_id`, `source_file`, `start_ms` and `end_ms`. After `wait`, verify that `state.files.creation` has the same ID, `pending:false` and `error:null`. A failure leaves the library unchanged. Wait for each save before starting the next one.
+- A successful save adds one JSON file to the configured clip directory. The Files list stays in source order. New clips append to the source tape when they match its filters. Reloading sorts the library again. Use clip IDs for references. Saving does not place a shot, change a sequence revision or copy video.
+
+To prepare a clip for review, open Files and mark a range first. Use `files.compose_clip` to open the Inspector. The following requests demonstrate a prefilled form and a check of its final frame.
+
+```jsonl
+{"op":"files","action":"compose_clip","description":"The skier enters from the right.","image_quality":{"score":4,"reason":"Steady framing and clean focus."}}
+{"op":"files","action":"form_frame","edge":"out"}
+{"op":"wait"}
+```
+
+Both prefill fields are optional. Omit them to resume an existing form. A form captures the original range and survives tab changes in the same window. Inspect `state.files.clip_form` for `start_ms`, `end_ms`, `last_frame_ms`, `has_description`, `score`, `has_reason`, `pending` and `error`. Use `edge:"in"` for the first frame. For an exact match to a saved range, use `files.clips` with `state.files.marked_clip_id` to open it.
+
+Send `{"op":"files","action":"save_clip"}` to save the form and check the receipt as above. Use `{"op":"files","action":"cancel_clip"}` to discard the form and keep the marks. The `watch` view cursor follows form and save status. The playback cursor follows the active clip in Files.
 
 ## Work in one project
 

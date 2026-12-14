@@ -488,11 +488,9 @@ impl Review {
       .gap_2()
       .bg(rgb(SELECTED));
     if let Some(file) = self.files.sources.items.get(index) {
-      let message = file
-        .clips
-        .iter()
-        .map(|&i| &self.library.clips[i])
-        .find(|c| (c.start_ms..c.end_ms).contains(&at))
+      let message = self
+        .file_clip_at(file, at)
+        .map(|i| &self.library.clips[i])
         .map_or_else(
           || count_label(file.clips.len()),
           |clip| clip.description.clone(),

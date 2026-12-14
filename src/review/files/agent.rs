@@ -18,6 +18,22 @@ enum Request {
     source_file: Option<String>,
     source_ms: Option<u64>,
   },
+  Locate {
+    clip_id: String,
+  },
+  MarkClip {
+    clip_id: String,
+  },
+  CreateClip(Box<create::NewClip>),
+  ComposeClip {
+    description: Option<String>,
+    image_quality: Option<crate::library::ImageQuality>,
+  },
+  FormFrame {
+    edge: marks::Mark,
+  },
+  SaveClip {},
+  CancelClip {},
   Match {},
   Refresh {},
   Filter {
@@ -49,6 +65,9 @@ impl Review {
         "pending":self.skim.busy(),"ready":frame.is_some(),"error":self.skim.failed(),"pinned":self.skim.pinned()}))
     });
     json!({
+      "marked_clip_id":self.clip_at_marks().map(|i|&self.library.clips[i].segment_id),
+      "active_clip_id":self.active_file_clip().map(|i|&self.library.clips[i].segment_id),
+      "creation":self.files.creation,"clip_form":self.files.form().map(|f|f.state(cx)),
       "skim":skim,
       "scope":self.files.scope,"marked_count":self.files.marked_count(),
       "active":self.files.active(),"count":self.files.count(),"visible_count":self.files.visible.len(),
@@ -73,6 +92,19 @@ impl Review {
     let action: Request =
       serde_json::from_value(command).map_err(|_| "Invalid files action or fields.")?;
     match action {
+      Request::Locate { clip_id } => self.locate_file_clip(self.linked_index(&clip_id)?, cx)?,
+      Request::MarkClip { clip_id } => self.mark_file_clip(self.linked_index(&clip_id)?, cx)?,
+      Request::CreateClip(input) => return self.create_clip(*input, false, cx),
+      Request::ComposeClip {
+        description,
+        image_quality,
+      } => {
+        self.compose_clip(description, image_quality, window, cx)?;
+        return Ok(self.file_state(cx));
+      }
+      Request::FormFrame { edge } => self.seek_form_frame(edge, cx)?,
+      Request::SaveClip {} => return self.save_clip_form(window, cx),
+      Request::CancelClip {} => self.cancel_clip_form(window, cx)?,
       Request::List {
         offset,
         limit,
@@ -194,12 +226,7 @@ impl Review {
       }
       Request::Clips { clip_id } => {
         if let Some(id) = clip_id {
-          let index = self
-            .library
-            .clips
-            .iter()
-            .position(|c| c.segment_id == id)
-            .ok_or("Unknown clip.")?;
+          let index = self.linked_index(&id)?;
           self.clip_from_file(index, cx)?;
         } else {
           self.can_navigate_project()?;
