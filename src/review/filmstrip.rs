@@ -1,4 +1,4 @@
-use super::Viewport;
+use super::viewport::Viewport;
 use crate::review::timeline::Span;
 use std::ops::Range;
 
@@ -25,6 +25,33 @@ impl FrameGrid {
       remaining,
       min_width: 150.,
     }
+  }
+
+  // Use the same track-relative grid as a zoomed shot. Partial cells at
+  // either end slide behind the mask and keep their original thumbnails.
+  pub(super) fn recording(
+    viewport: Viewport,
+    origin: u64,
+    track_width: f32,
+    frame_width: f32,
+  ) -> Vec<Tile> {
+    use crate::thumbnails::CLIP_THUMBNAILS;
+    if viewport.span() == 0 || track_width <= 0. {
+      return Vec::new();
+    }
+    let mut grid = Self::new(viewport, track_width, CLIP_THUMBNAILS);
+    grid.min_width = 0.;
+    // Quarter-octave rounding can shrink the step by 9%. Allow two
+    // partial edge cells and stay within the decoder's working set.
+    let limit = if viewport.zoomed() {
+      (CLIP_THUMBNAILS - 2) * 9 / 10
+    } else {
+      CLIP_THUMBNAILS
+    };
+    let cell = frame_width.clamp(track_width / limit as f32, track_width / 3.);
+    grid
+      .tiles(0..viewport.duration(), |t| origin + t, cell)
+      .unwrap_or_default()
   }
 
   pub(super) fn fill_shots(&mut self, film_height: f32) {
@@ -140,6 +167,55 @@ impl FrameGrid {
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  #[test]
+  fn recording_keeps_samples_stationary_in_source_time_while_panning() {
+    let mut view = Viewport::fit(705_004);
+    let tiles = |v| FrameGrid::recording(v, 321, 900., 106.);
+    view.window_from(156_000, 11_000);
+    let before = tiles(view);
+    view.pan(0.05);
+    let after = tiles(view);
+    let mut shared = 0;
+    for tile in &before {
+      if let Some(next) = after.iter().find(|p| p.source_ms == tile.source_ms) {
+        assert_eq!(tile.left - next.left, 45.);
+        assert_eq!(tile.width, next.width);
+        shared += 1;
+      }
+    }
+    assert!(shared >= before.len() - 1);
+  }
+
+  #[test]
+  fn recording_strip_covers_the_visible_interval_with_bounded_sampling() {
+    let origin = 40_001;
+    for duration in [361, 1000, 1001, 5451, 705_004, 14_400_000] {
+      for width in [427., 948., 1300., 3320., 5712.] {
+        for span in [1000, 2035, 8500, 70_000, duration] {
+          let mut view = Viewport::fit(duration);
+          for start in [0, 188, duration / 2, duration - 1] {
+            view.window_from(start, span);
+            let frames = FrameGrid::recording(view, origin, width, 64.);
+            assert!(!frames.is_empty() && frames.len() <= crate::thumbnails::CLIP_THUMBNAILS);
+            assert!(frames[0].left <= 0.);
+            assert!(
+              frames
+                .iter()
+                .all(|f| (origin..origin + duration).contains(&f.source_ms))
+            );
+            assert!(
+              frames
+                .windows(2)
+                .all(|w| w[0].left + w[0].width == w[1].left)
+            );
+            let last = frames.last().unwrap();
+            assert!(last.left + last.width >= width);
+          }
+        }
+      }
+    }
+  }
 
   #[test]
   fn head_and_tail_sample_output_frames_before_source_mapping() {

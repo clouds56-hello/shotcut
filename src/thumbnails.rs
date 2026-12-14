@@ -164,16 +164,27 @@ impl Thumbnails {
     window: &Window,
     cx: &App,
   ) -> Vec<Option<Arc<RenderImage>>> {
+    self.strip_frames(
+      source_dir.map(|dir| Source::Clip(dir, clip)),
+      count,
+      source_ms,
+      window,
+      cx,
+    )
+  }
+
+  fn strip_frames(
+    &self,
+    source: Option<Source<'_>>,
+    count: usize,
+    source_ms: impl Fn(usize) -> u64,
+    window: &Window,
+    cx: &App,
+  ) -> Vec<Option<Arc<RenderImage>>> {
     let mut images = vec![None; count];
-    if let Some(dir) = source_dir {
+    if let Some(source) = source {
       for index in decode_order(count) {
-        images[index] = self.request(
-          Source::Clip(dir, clip),
-          source_ms(index),
-          Target::Strip,
-          window,
-          cx,
-        );
+        images[index] = self.request(source, source_ms(index), Target::Strip, window, cx);
       }
     }
     images
@@ -216,17 +227,11 @@ impl Thumbnails {
     &self,
     path: &Path,
     count: usize,
-    span: std::ops::Range<u64>,
+    source_ms: impl Fn(usize) -> u64,
     window: &Window,
     cx: &App,
   ) -> Vec<Option<Arc<RenderImage>>> {
-    let mut frames = vec![None; count];
-    for index in decode_order(count) {
-      let time = span.start
-        + ((span.end - span.start) as u128 * (2 * index + 1) as u128 / (2 * count) as u128) as u64;
-      frames[index] = self.file_frame(path, time, window, cx);
-    }
-    frames
+    self.strip_frames(Some(Source::File(path)), count, source_ms, window, cx)
   }
 
   fn request(

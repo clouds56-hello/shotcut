@@ -48,6 +48,7 @@ pub(super) struct View {
   viewer_tools: Option<bool>,
   viewer_guides: Option<viewer::GuideChange>,
   zoom: Option<tape::Zoom>,
+  viewport_start_ms: Option<u64>,
   viewport_span_ms: Option<u64>,
   media_pool: Option<bool>,
   media_pool_width: Option<u16>,
@@ -255,6 +256,15 @@ impl Review {
       (_, Some(span)) => Some(tape::Zoom::Span(span)),
       (zoom, None) => zoom,
     };
+    let file_window = if let Some(start) = view.viewport_start_ms {
+      if view.zoom.is_some() {
+        return Err("Choose a viewport start or a zoom action.".into());
+      }
+      self.require_frame()?;
+      Some(self.file_window_from(start, view.viewport_span_ms)?)
+    } else {
+      None
+    };
     if zoom.is_some() {
       if self.files.active() {
         self.require_frame()?
@@ -337,7 +347,10 @@ impl Review {
     {
       self.set_fixed_playhead(enabled);
     }
-    if let Some(zoom) = zoom {
+    if let Some(file_window) = file_window {
+      self.set_file_view(file_window, cx);
+      self.focus_player(window, cx);
+    } else if let Some(zoom) = zoom {
       if self.files.active() {
         self.zoom_file(zoom, window, cx)
       } else {

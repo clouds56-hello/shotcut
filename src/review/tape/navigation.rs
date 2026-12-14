@@ -159,12 +159,7 @@ impl Review {
     let viewport = self.tape.viewport;
     let show_slider = width >= px(if self.preview.is_some() { 1050. } else { 940. })
       && viewport.duration() > Viewport::MIN_SPAN;
-    let scale = (viewport.scale() * 10.).round() / 10.;
-    let label = if scale.fract() == 0. || scale >= 100. {
-      format!("{scale:.0}×")
-    } else {
-      format!("{scale:.1}×")
-    };
+    let label = viewport.scale_label();
     let control = |id: &'static str, action: Zoom, tip: &'static str| {
       let item = match action {
         Zoom::In => icon_button(id, Icon::ZoomIn, false, tip),
@@ -230,19 +225,13 @@ impl Review {
 
   // Free scrolling only pans. With the playhead fixed, rolling the tape
   // underneath it scrubs the sequence. Leave a pending comparison intact.
-  pub(super) fn browse_tape(
+  pub(in crate::review) fn browse_tape(
     &mut self,
-    bounds: Bounds<Pixels>,
-    x: Pixels,
+    anchor: f64,
     factor: Option<f64>,
-    delta: Pixels,
+    pan: f64,
     cx: &mut Context<Self>,
   ) {
-    if self.scrub.is_some() || self.tape.dragging() && self.tape.wheel_seek.is_none() {
-      return;
-    }
-    let width = bounds.size.width.max(px(1.));
-    let anchor = f64::from(((x - bounds.left()) / width).clamp(0., 1.));
     let previous = self.tape.viewport;
     if let Some(factor) = factor {
       self.tape.viewport.zoom(factor, anchor);
@@ -250,7 +239,7 @@ impl Review {
       if previous.pinned() && self.comparison.active() {
         return;
       }
-      self.tape.viewport.pan(-f64::from(delta / width));
+      self.tape.viewport.pan(pan);
       if previous.pinned() && self.tape.viewport != previous {
         let since = self
           .tape
@@ -265,7 +254,6 @@ impl Review {
       self.tape.hover_ms = self.tape.viewport.hit(anchor);
       cx.notify();
     }
-    cx.stop_propagation();
   }
 
   fn move_navigator(&mut self, bounds: Bounds<Pixels>, x: Pixels, cx: &mut Context<Self>) {

@@ -37,6 +37,16 @@ enum Request {
   },
   SaveClip {},
   CancelClip {},
+  #[cfg(feature = "visual-tests")]
+  TestRuler {
+    anchor: f32,
+    #[serde(default)]
+    pixels: Option<i16>,
+    #[serde(default)]
+    alt: bool,
+    #[serde(default)]
+    pinch: Option<f32>,
+  },
   Match {},
   FocusMatch {},
   MarkMatch {},
@@ -215,6 +225,15 @@ impl Review {
           return Err("Open Files before refreshing the folder.".into());
         }
         self.refresh_files(cx);
+      }
+      #[cfg(feature = "visual-tests")]
+      Request::TestRuler {
+        anchor,
+        pixels,
+        alt,
+        pinch,
+      } => {
+        self.test_file_ruler(anchor, pixels, alt, pinch, window, cx)?;
       }
       Request::Match {} => self.match_file(cx)?,
       Request::FocusMatch {} => self.focus_match(cx)?,

@@ -81,6 +81,15 @@ impl Viewport {
     self.duration.max(1) as f64 / self.span.max(1) as f64
   }
 
+  pub(super) fn scale_label(self) -> String {
+    let scale = (self.scale() * 10.).round() / 10.;
+    if scale.fract() == 0. || scale >= 100. {
+      format!("{scale:.0}×")
+    } else {
+      format!("{scale:.1}×")
+    }
+  }
+
   pub(super) fn fraction(self, time: u64) -> f64 {
     let scale = self.span.max(1) as f64;
     if let Some(center) = self.pin {
@@ -115,6 +124,12 @@ impl Viewport {
 
   fn set_span(&mut self, span: u64) {
     self.span = span.clamp(Self::MIN_SPAN.min(self.duration), self.duration);
+  }
+
+  pub(super) fn window_from(&mut self, start: u64, span: u64) {
+    self.pin = None;
+    self.set_span(span);
+    self.start = start.min(self.duration - self.span);
   }
 
   pub(super) fn frame_window(&mut self, span: u64, time: u64) {

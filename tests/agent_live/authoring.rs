@@ -204,6 +204,12 @@ fn a_form_remembers_its_range_and_nested_clips_can_be_marked_again() {
   v.change(json!({"op":"view","zoom":"clip"}));
   // A 400 ms action fits inside the minimum one-second viewport.
   assert_eq!(v.state["view"]["viewport_span_ms"], 1000);
+  assert_eq!(v.state["files"]["origin"]["clip_id"], "intro");
+  v.change(json!({"op":"files","action":"focus_match"}));
+  assert_eq!(v.state["view"]["viewport_span_ms"], 1250);
+  assert_eq!(v.state["files"]["active_clip_id"], id);
+  assert_eq!(v.state["source_ms"], 360);
+  assert!(v.state["range"].is_null());
   v.change(json!({"op":"seek","source_ms":600}));
   assert_eq!(v.state["files"]["active_clip_id"], "intro");
   v.change(json!({"op":"files","action":"mark_clip","clip_id":id}));
@@ -378,6 +384,9 @@ fn a_matched_ruler_follows_its_placement_without_changing_source_marks_or_playhe
   assert_eq!(v.state["files"]["origin"], origin);
   assert_eq!(v.state["source_ms"], 1560);
   assert!(v.state["range"].is_null());
+  assert_eq!(v.state["view"]["viewport"], json!(1160..2160));
+  v.change(json!({"op":"view","zoom":"fit"}));
+  v.change(json!({"op":"view","zoom":"clip"}));
   assert_eq!(v.state["view"]["viewport"], json!(1160..2160));
   v.change(file("mark_match"));
   assert_eq!(v.state["range"], origin["retained"]);

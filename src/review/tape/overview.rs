@@ -1,10 +1,7 @@
 use super::*;
+use crate::review::filmstrip::FrameGrid;
 use crate::{session::TimelineThumbnails, thumbnails::TAPE_THUMBNAILS};
-use frames::FrameGrid;
-use gpui::{
-  MouseDownEvent, MouseMoveEvent, MouseUpEvent, ObjectFit, PinchEvent, RenderImage, ScrollEvent,
-  img,
-};
+use gpui::{MouseDownEvent, MouseMoveEvent, MouseUpEvent, ObjectFit, RenderImage, img};
 use std::{cell::Cell, rc::Rc, sync::Arc};
 
 fn tape_image(frame: Arc<RenderImage>, width: f32, height: f32, fill: bool) -> Div {
@@ -352,7 +349,6 @@ impl Review {
     let up = geometry.clone();
     let outside = geometry.clone();
     let wheel = geometry.clone();
-    let pinch = geometry.clone();
     let video_height = track_height + wave_height;
     let motion_top = lanes.ruler + video_height;
     let strip = div()
@@ -519,32 +515,7 @@ impl Review {
       ))
       .children(self.insertion_line(music_height))
       .when(self.tape.moving_shot(), |strip| strip.cursor_grabbing())
-      .on_scroll(cx.listener(move |view, event: &ScrollEvent, _, cx| {
-        if let Some(bounds) = wheel.get() {
-          let delta = event.delta.pixel_delta(px(24.));
-          let distance = if delta.x.abs() > delta.y.abs() {
-            delta.x
-          } else {
-            delta.y
-          };
-          let factor = event
-            .modifiers
-            .alt
-            .then(|| 2.0f64.powf(f64::from(f32::from(distance)) / 120.));
-          view.browse_tape(bounds, event.position.x, factor, distance, cx);
-        }
-      }))
-      .on_pinch(cx.listener(move |view, event: &PinchEvent, _, cx| {
-        if let Some(bounds) = pinch.get() {
-          view.browse_tape(
-            bounds,
-            event.position.x,
-            Some(1. + f64::from(event.delta)),
-            px(0.),
-            cx,
-          );
-        }
-      }))
+      .map(|strip| Self::ruler_gestures(strip, wheel, cx))
       .on_mouse_down(
         MouseButton::Left,
         cx.listener(move |view, event: &MouseDownEvent, window, cx| {

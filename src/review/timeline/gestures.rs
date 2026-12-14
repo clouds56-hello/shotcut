@@ -1,0 +1,65 @@
+//! The source filmstrip and timeline use the same scroll direction,
+//! trackpad sensitivity and pointer anchor. Their transport rules differ.
+use super::*;
+use gpui::{PinchEvent, ScrollEvent};
+
+type Geometry = Rc<Cell<Option<Bounds<Pixels>>>>;
+
+impl Review {
+  pub(in crate::review) fn ruler_gestures(
+    strip: Stateful<Div>,
+    bounds: Geometry,
+    cx: &Context<Self>,
+  ) -> Stateful<Div> {
+    let wheel = bounds.clone();
+    strip
+      .on_scroll(cx.listener(move |v, event: &ScrollEvent, _, cx| {
+        if let Some(bounds) = wheel.get() {
+          let delta = event.delta.pixel_delta(px(24.));
+          let distance = if delta.x.abs() > delta.y.abs() {
+            delta.x
+          } else {
+            delta.y
+          };
+          let factor = event
+            .modifiers
+            .alt
+            .then(|| 2.0f64.powf(f64::from(f32::from(distance)) / 120.));
+          v.browse_ruler(bounds, event.position.x, factor, distance, cx);
+        }
+      }))
+      .on_pinch(cx.listener(move |v, event: &PinchEvent, _, cx| {
+        if let Some(bounds) = bounds.get() {
+          v.browse_ruler(
+            bounds,
+            event.position.x,
+            Some(1. + f64::from(event.delta)),
+            px(0.),
+            cx,
+          );
+        }
+      }))
+  }
+
+  fn browse_ruler(
+    &mut self,
+    bounds: Bounds<Pixels>,
+    x: Pixels,
+    factor: Option<f64>,
+    distance: Pixels,
+    cx: &mut Context<Self>,
+  ) {
+    if self.scrub.is_some() || self.tape.dragging() && self.tape.wheel_seek.is_none() {
+      return;
+    }
+    let width = bounds.size.width.max(px(1.));
+    let anchor = f64::from(((x - bounds.left()) / width).clamp(0., 1.));
+    let pan = -f64::from(distance / width);
+    if self.files.active() {
+      self.browse_file(anchor, factor, pan, cx);
+    } else if self.tape.enabled {
+      self.browse_tape(anchor, factor, pan, cx);
+    }
+    cx.stop_propagation();
+  }
+}

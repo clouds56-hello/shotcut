@@ -1,3 +1,4 @@
+mod gestures;
 mod source;
 use super::*;
 use crate::thumbnails::CLIP_THUMBNAILS;
@@ -275,7 +276,7 @@ impl Review {
         )
     });
     self
-      .source_scrubber("player-scrubber", span, height + 32., cx)
+      .source_scrubber(span, height + 32., false, cx)
       .children(ticks)
       .children(ranges)
       .children(markers)
@@ -283,18 +284,31 @@ impl Review {
 
   pub(super) fn source_scrubber(
     &self,
-    id: &'static str,
     span: Span,
     height: f32,
+    overview: bool,
     cx: &Context<Self>,
   ) -> Stateful<Div> {
+    let detail = self.files.active() && !overview;
     let bounds = Rc::new(Cell::new(None::<Bounds<Pixels>>));
+    #[cfg(feature = "visual-tests")]
+    let bounds = if detail && self.offscreen {
+      self.control.file_ruler.clone()
+    } else {
+      bounds
+    };
+    let wheel = bounds.clone();
     let down = bounds.clone();
     let drag = bounds.clone();
     let up = bounds.clone();
     let outside = bounds.clone();
     div()
-      .id(id)
+      .id(if overview {
+        "recording-overview"
+      } else {
+        "player-scrubber"
+      })
+      .when(detail, |d| Self::ruler_gestures(d, wheel, cx))
       .relative()
       .w_full()
       .h(px(height))

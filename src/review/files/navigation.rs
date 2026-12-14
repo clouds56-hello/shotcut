@@ -4,7 +4,7 @@ use crate::review::{tape::Zoom, timeline::Span, viewport::Viewport};
 impl Review {
   // AVFoundation tracks can start after time zero. Only the viewport is
   // relative to the video track. Agent, ruler and marks use source time.
-  fn recording_view(&self) -> Viewport {
+  pub(super) fn recording_view(&self) -> Viewport {
     let range = self.file_range();
     let mut view = self
       .files
@@ -43,11 +43,7 @@ impl Review {
   fn file_focus_range(&self) -> Option<Range<u64>> {
     self
       .selection()
-      .or_else(|| {
-        self
-          .matched_span()
-          .filter(|s| s.contains(&self.file_time()))
-      })
+      .or_else(|| self.matched_shot_at_playhead())
       .or_else(|| {
         let clip = &self.library.clips[self.active_file_clip()?];
         let range = self.file_range();
@@ -71,12 +67,53 @@ impl Review {
       .file_focus_range()
       .map(|span| span.start - origin..span.end - origin);
     zoom.apply(&mut view, position, focus);
-    self.files.view.viewport = view;
-    // Let the user inspect an earlier range without seeking away from
-    // the paused frame. Follow resumes as soon as the transport moves.
-    self.files.view.detached_at = (!view.contains(position)).then(|| self.file_time());
+    self.set_file_view(view, cx);
     self.focus_player(window, cx);
+  }
+
+  // Keep a paused frame in the viewer while inspecting a different part
+  // of the file. The next transport movement brings it back onto the ruler.
+  pub(in crate::review) fn set_file_view(&mut self, view: Viewport, cx: &mut Context<Self>) {
+    let at = self.file_time();
+    self.files.view.viewport = view;
+    self.files.view.detached_at =
+      (!view.contains(at.saturating_sub(self.snapshot.start_ms))).then_some(at);
     cx.notify();
+  }
+
+  pub(in crate::review) fn browse_file(
+    &mut self,
+    anchor: f64,
+    factor: Option<f64>,
+    pan: f64,
+    cx: &mut Context<Self>,
+  ) {
+    if !self.snapshot.ready {
+      return;
+    }
+    let mut view = self.recording_view();
+    let previous = view;
+    if let Some(factor) = factor {
+      view.zoom(factor, anchor);
+    } else {
+      view.pan(pan);
+    }
+    if previous != view {
+      self.set_file_view(view, cx);
+    }
+  }
+
+  pub(in crate::review) fn file_window_from(
+    &self,
+    start: u64,
+    span: Option<u64>,
+  ) -> Result<Viewport, String> {
+    if !self.files.active() || !self.file_range().contains(&start) {
+      return Err("Choose a viewport start inside the open recording.".into());
+    }
+    let mut view = self.recording_view();
+    view.window_from(start - self.snapshot.start_ms, span.unwrap_or(view.span()));
+    Ok(view)
   }
 
   pub(in crate::review) fn file_zoom_controls(&self, width: Pixels, cx: &Context<Self>) -> Div {
@@ -118,11 +155,13 @@ impl Review {
         ))
       })
       .child(
-        button("focus-file-range", format!("{:.0}×", view.scale()), false)
+        button("focus-file-range", view.scale_label(), false)
           .flex_none()
           .w(px(46.))
           .px_1()
-          .tooltip(hint("Zoom to marked range or current clip    Z"))
+          .tooltip(hint(
+            "Frame marks, matched shot or current clip    Z   ·   Pinch or ⌥ scroll on the ruler to zoom",
+          ))
           .on_click(cx.listener(|v, _, w, cx| v.zoom_file(Zoom::Clip, w, cx))),
       )
       .when(!compact, |d| {

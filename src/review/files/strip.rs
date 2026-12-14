@@ -1,5 +1,5 @@
 use super::*;
-use crate::{review::timeline::Span, thumbnails::CLIP_THUMBNAILS};
+use crate::review::{filmstrip::FrameGrid, timeline::Span};
 use gpui::{ObjectFit, img};
 
 impl Review {
@@ -44,16 +44,18 @@ impl Review {
       MediaState::Loaded { aspect_ratio } => aspect_ratio,
       _ => 16. / 9.,
     };
-    let count = (w / (h * aspect)).round().clamp(3., CLIP_THUMBNAILS as f32) as usize;
+    let tiles = FrameGrid::recording(self.recording_view(), whole.start, w, h * aspect);
     let frames = self
       .thumbnails
-      .file_strip(path, count, span.start..span.end, window, cx)
+      .file_strip(path, tiles.len(), |i| tiles[i].source_ms, window, cx)
       .into_iter()
-      .map(|image| {
+      .zip(tiles)
+      .map(|(image, tile)| {
         div()
-          .flex_1()
+          .absolute()
+          .left(px(tile.left))
+          .w(px((tile.width - 1.).max(1.)))
           .h_full()
-          .min_w(px(0.))
           .overflow_hidden()
           .bg(rgb(RAISED))
           .when_some(image, |d, p| {
@@ -95,8 +97,6 @@ impl Review {
           .left_0()
           .right_0()
           .h(px(h))
-          .flex()
-          .gap(px(1.))
           .overflow_hidden()
           .children(frames),
       )
@@ -125,12 +125,7 @@ impl Review {
     // The overview always uses the full recording, even while its detail
     // strip is magnified. Its red line and clip indicators stay in context.
     let rail = self
-      .source_scrubber(
-        "recording-overview",
-        whole,
-        if zoomed { 18. } else { 14. },
-        cx,
-      )
+      .source_scrubber(whole, if zoomed { 18. } else { 14. }, true, cx)
       .mt(px(3.))
       .bg(rgb(BASE))
       .children(ranges)

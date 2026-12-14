@@ -169,6 +169,18 @@ impl Review {
     self.files.view.origin.as_ref()?.span_in(self.file_range())
   }
 
+  // A shot has its own trims. A saved clip follows the Inspector's
+  // selection rules, so a shorter action inside it can still be framed.
+  pub(super) fn matched_shot_at_playhead(&self) -> Option<Range<u64>> {
+    let origin = self.files.view.origin.as_ref()?;
+    if matches!(origin.target, Target::Clip) {
+      return None;
+    }
+    origin
+      .span_in(self.file_range())
+      .filter(|range| range.contains(&self.file_time()))
+  }
+
   pub(super) fn locate_file_clip(
     &mut self,
     index: usize,
@@ -197,12 +209,9 @@ impl Review {
   pub(super) fn focus_match(&mut self, cx: &mut Context<Self>) -> Result<(), String> {
     let range = self.match_range()?;
     let start = self.snapshot.start_ms;
-    let at = self.file_time();
     let mut view = Viewport::fit(self.snapshot.end_ms - start);
     view.focus(range.start - start, range.end - start);
-    self.files.view.viewport = view;
-    self.files.view.detached_at = (!view.contains(at.saturating_sub(start))).then_some(at);
-    cx.notify();
+    self.set_file_view(view, cx);
     Ok(())
   }
 

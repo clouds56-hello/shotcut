@@ -26,6 +26,8 @@ pub(super) struct Connection {
   #[cfg(feature = "visual-tests")]
   mark_centers: [gestures::Center; 2],
   #[cfg(feature = "visual-tests")]
+  pub(super) file_ruler: std::rc::Rc<std::cell::Cell<Option<Bounds<Pixels>>>>,
+  #[cfg(feature = "visual-tests")]
   pub(super) still: Option<std::sync::Arc<gpui::RenderImage>>,
   worker: Option<Task<()>>,
   watching: bool,
@@ -38,8 +40,11 @@ pub(super) struct Connection {
 impl Connection {
   pub(super) fn rendered(&mut self, pending: bool) {
     #[cfg(feature = "visual-tests")]
-    for center in &self.mark_centers {
-      center.set(None);
+    {
+      self.file_ruler.set(None);
+      for center in &self.mark_centers {
+        center.set(None);
+      }
     }
     if !pending {
       self.rendered = self.revision;
@@ -639,6 +644,7 @@ impl Review {
           "marks_actions":["in","out","go_in","go_out","adjust","clear","set","marker","next","previous","play","loop"],
           "transport_actions":playback::TRANSPORT, "cut_actions":playback::CUTS,
         });
+        capabilities["file_viewport_start_ms"] = json!(true);
         capabilities["file_scopes"] = json!(["all", "unclipped", "marked"]);
         capabilities["file_modes"] = json!(["list", "grid"]);
         capabilities["file_inspectors"] = json!(["clips", "shots"]);

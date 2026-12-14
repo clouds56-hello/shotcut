@@ -80,7 +80,7 @@ fn waveform_tracks_source_time_through_zoom_silence_and_file_switches() {
   assert!(data["rms"][131].as_u64().unwrap() < 24576);
   v.change(json!({"op":"view","zoom":"frames","waveform_scale":"quadruple"}));
   let detail = read_waveform(&v, 100);
-  let viewport = &v.state["view"]["viewport"];
+  let viewport = v.state["view"]["viewport"].clone();
   assert_eq!(detail["start_ms"], viewport["start"]);
   assert_eq!(detail["end_ms"], viewport["end"]);
   let start = detail["start_ms"].as_u64().unwrap();
@@ -92,6 +92,25 @@ fn waveform_tracks_source_time_through_zoom_silence_and_file_switches() {
   v.reject(read);
   v.change(json!({"op":"view","waveforms":true,"waveform_scale":"normal"}));
   assert_eq!(read_waveform(&v, 100), detail);
+  // Reading another interval must leave the saved frame and source marks
+  // alone. The second pulse is now centered in a different time window.
+  v.change(json!({"op":"marks","action":"set","start_ms":8160,"end_ms":8240}));
+  let cursor = v.watch_cursor();
+  v.change(json!({"op":"view","viewport_start_ms":12600,"viewport_span_ms":1000}));
+  assert_eq!(v.state["source_ms"], 8400);
+  assert_eq!(v.state["range"], json!(8160..8240));
+  assert_ne!(cursor["view"], v.watch_cursor()["view"]);
+  assert_eq!(v.state["view"]["viewport"], json!(12600..13600));
+  let later = read_waveform(&v, 100);
+  assert_eq!(later["start_ms"], 12600);
+  assert_eq!(later["peak"][51], 24576);
+  v.reject(json!({"op":"view","viewport_start_ms":20000,"waveforms":false}));
+  v.reject(json!({"op":"view","viewport_start_ms":12000,"zoom":"in"}));
+  v.reject(json!({"op":"view","viewport_start_ms":12000,"viewport_span_ms":0}));
+  v.change(json!({"op":"view","viewport_start_ms":19999}));
+  assert_eq!(v.state["view"]["viewport"], json!(19000..20000));
+  v.change(json!({"op":"view","zoom":"center"}));
+  assert_eq!(v.state["view"]["viewport"], viewport);
   v.change(json!({"op":"seek","source_ms":11200}));
   v.change(json!({"op":"view","zoom":"frames"}));
   let quiet = read_waveform(&v, 16);
@@ -104,6 +123,7 @@ fn waveform_tracks_source_time_through_zoom_silence_and_file_switches() {
   v.change(open);
   assert_eq!(read_waveform(&v, 200), data);
   v.change(json!({"op":"files","action":"clips"}));
+  v.reject(json!({"op":"view","viewport_start_ms":0}));
   assert!(v.state["files"]["waveform"].is_null());
 }
 
@@ -185,4 +205,39 @@ fn drag_handles_in_zoomed_files_and_clips_cancel_without_rounding_existing_marks
   assert_eq!(v.state["range"]["start"], 1000);
   v.change(drag("in", 2000, false));
   assert_eq!(v.state["range"], json!(end - 40..end));
+}
+
+#[cfg(feature = "visual-tests")]
+#[test]
+#[ignore = "dispatches scroll and pinch events inside a hidden GPUI scene"]
+fn source_ruler_gestures_zoom_around_the_pointer_and_pan_without_seeking() {
+  let dir = tempfile::tempdir().unwrap();
+  let root = dir.path().canonicalize().unwrap();
+  fs::set_permissions(&root, fs::Permissions::from_mode(0o700)).unwrap();
+  fixtures(&root);
+  let mut v = Viewer::launch(&root);
+  let pinch = json!({"op":"files","action":"test_ruler","anchor":0.25,"pinch":1.0});
+  let wheel = |px: i32, alt: bool| json!({"op":"files","action":"test_ruler","anchor":0.25,"pixels":px,"alt":alt});
+  v.reject(pinch.clone());
+  v.change(json!({"op":"files","action":"open","source_file":"sample.mp4","source_ms":2680}));
+  v.change(json!({"op":"marks","action":"set","start_ms":2440,"end_ms":2880}));
+  v.reject(json!({"op":"files","action":"test_ruler","anchor":1.1,"pinch":0.1}));
+  v.change(pinch);
+  assert_eq!(v.state["view"]["viewport"], json!(375..1875));
+  assert_eq!(v.state["source_ms"], 2680);
+  v.change(wheel(-120, true));
+  assert_eq!(v.state["view"]["viewport"], json!(0..3000));
+  v.change(wheel(120, true));
+  assert_eq!(v.state["view"]["viewport"], json!(375..1875));
+  assert_eq!(v.state["view"]["viewport_span_ms"], 1500);
+  v.change(wheel(-100, false));
+  let next = v.state["view"]["viewport"]["start"].as_u64().unwrap();
+  assert!((376..850).contains(&next));
+  v.change(wheel(100, false));
+  assert_eq!(v.state["view"]["viewport"], json!(375..1875));
+  assert_eq!(v.state["range"], json!(2440..2880));
+  assert_eq!(v.state["source_ms"], 2680);
+  v.change(json!({"op":"transport","action":"step_forward"}));
+  assert_eq!(v.state["source_ms"], 2720);
+  assert_eq!(v.state["view"]["viewport"], json!(1500..3000));
 }

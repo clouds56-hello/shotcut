@@ -2,6 +2,7 @@ mod control;
 mod drafts;
 pub(crate) use drafts::cut;
 mod files;
+mod filmstrip;
 mod flags;
 mod icons;
 use icons::{Icon, icon_button};
