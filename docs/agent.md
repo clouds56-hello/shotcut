@@ -290,6 +290,27 @@ Read `state.source_viewer.focus` for `source` or `timeline` while both pictures 
 
 Read `state.source_viewer` for the loaded item or null. Inspect `visible` and the explicit `hidden` preference, `ready`, `pending`, `error`, `source_file`, `clip_id`, `start_ms`, `end_ms`, `source_ms`, `source_time`, `playing`, `playing_range`, `skimming`, `muted` and effective `silent` state. The raw `in_ms` and `out_ms` marks are optional. A non-null `range` contains the resolved `start_ms` and `end_ms`. The `playback` watch follows changes and paused seeks, skipping clock ticks during playback.
 
+#### Find a source frame in the open timeline
+
+Pause Source and wait for the frame to settle. Dismiss or load a skim first. The read-only `matches` action returns `data.sequence_id`, `timeline_id`, `source_file`, `source_ms`, `uses` and `matches`. The lookup follows the open edit, including unsaved trims or a revision preview. Two clips from the same recording can match even when their IDs differ.
+
+- `uses` lists shots whose retained footage overlaps the loaded item in timeline order. Each entry includes the one-based `shot`, `shot_id`, `clip_id` and full source interval from `start_ms` to the exclusive `end_ms`.
+- `matches` lists only the shots retaining the displayed source frame. Each adds `tape_ms` on the output clock, accounting for speed changes. A playhead inside a hold on that frame keeps its position. At the loaded item's end the viewer holds its last picture.
+- `state.source_matches` exposes the same frame matches. An empty list means the frame is unused. Null means the viewer is unavailable or busy. The `playback` watch includes paused match changes.
+
+```jsonl
+{"op":"source_viewer","action":"matches"}
+{"op":"source_viewer","action":"reverse_match","shot_id":"turn","source_file":"take.mov","source_ms":3400}
+{"op":"wait"}
+{"op":"source_viewer","action":"mark_match","shot_id":"turn","source_file":"take.mov","source_ms":3400}
+```
+
+Use values from the lookup. Both actions require `shot_id` when more than one shot matches. Optional `source_file` and `source_ms` reject a changed source or timestamp. Send the returned `timeline_id` as `if_timeline` to guard against changes to the edit.
+
+- `reverse_match` pauses the timeline at the match and follows the requested input during a transition. Source and both sets of marks stay in place.
+- `mark_match` sets Source In and Out to the retained range clipped to the loaded item. Both playheads stay in place. Neither agent action changes keyboard focus.
+- To offer the choice in the viewer, send `{"op":"source_viewer","action":"match_menu","open":true}`. Optionally supply `shot_id` to highlight a row or `mark:true` to offer source ranges. Read `state.view.source_match_menu` for the highlighted `shot_id` and `mark` flag, or null when closed. Send `open:false` alone to dismiss. The menu closes if its source frame, timeline selection or matches change.
+
 ### Preview sources in a sequence
 
 Pause on a timeline outside comparison with `{"op":"view","skim":true}`. Address the source directly even with the Media Pool hidden or filtered. With both viewers open, the preview temporarily replaces the left picture. Otherwise it replaces the timeline picture. The playhead, Inspector, loaded source and marks stay in place.
@@ -729,6 +750,8 @@ Use `{"op":"media_pool","action":"test_menu","shot_id":"turn"}` for a secondary 
 In the same test scene use `{"op":"media_pool","action":"test_pointer","row":1,"anchor":0.5}` to move across a rendered thumbnail. Rows count filtered results starting at one. Omit `anchor` to leave the picture or set `open:true` with an anchor to Shift-click. For an ordinary or Option-click, pass `click:"select"` or `click:"source"` with an anchor and omit `open`. Use `test_monitor` with `pool-skim`, `key-s`, `key-escape`, `open-pool-skim` and `end-pool-skim` to exercise the toggle, keyboard and pinned preview buttons.
 
 With `test_monitor`, use `dual-viewer`, `match-source-viewer`, `key-dual-viewer` and `key-match-viewer` to toggle or match the source. Use `source-ruler` or `record-ruler` with `drag_px` for a scrub. Source controls include `source-play`, `source-step-back`, `source-step-forward`, `source-in`, `source-out`, `source-clear`, `source-play-range` and `source-mute`. A pinned preview exposes `load-source-skim` and `dismiss-source-skim`.
+
+Use `reverse-match` or `key-reverse-match` for Option-D. Use `mark-source-match` or, with Source focused, `key-mark-match` for Shift-X. With multiple matches, move the highlight using `key-up`, `key-down`, `key-home` or `key-end`. Click `source-match-choice` or press `key-enter` to choose. Use `key-escape` to dismiss.
 
 In the same scene, click `focus-source` or `focus-timeline` or send `key-switch-viewer` for Q. Use `key-compare-cut` for Shift-Q. Check the focused side with `key-space`, `key-left`, `key-right`, `key-reverse`, `key-stop`, `key-forward`, the mark shortcuts and `key-loop`. In a disposable fixture, `key-delete` and `key-move-left` can verify that source focus protects the edit.
 

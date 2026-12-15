@@ -1,6 +1,6 @@
 use super::Placements;
 use crate::{effects::Recipe, library::Clip, timing::Timeline};
-use std::{collections::HashMap, ops::Range};
+use std::{collections::HashMap, ops::Range, sync::OnceLock};
 
 pub(super) const CUT_HANDLE_MS: u64 = 1000;
 
@@ -12,6 +12,7 @@ pub(crate) struct TapeMap {
   rows: HashMap<usize, usize>,
   pub(super) markers: Vec<ClipMarker>,
   recording_starts: Vec<usize>,
+  pub(super) by_recording: OnceLock<HashMap<String, Vec<usize>>>,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -261,6 +262,7 @@ impl TapeMap {
       markers,
       rows,
       recording_starts: Vec::new(),
+      by_recording: OnceLock::new(),
     }
   }
 

@@ -3,6 +3,10 @@ use super::*;
 mod source_viewer;
 
 fn setup() -> (tempfile::TempDir, Viewer) {
+  setup_with(|_| {})
+}
+
+fn setup_with(prepare: impl FnOnce(&Path)) -> (tempfile::TempDir, Viewer) {
   let dir = tempfile::tempdir().unwrap();
   let root = dir.path().canonicalize().unwrap();
   fs::set_permissions(&root, fs::Permissions::from_mode(0o700)).unwrap();
@@ -12,6 +16,7 @@ fn setup() -> (tempfile::TempDir, Viewer) {
     root.join("media/untouched.MOV"),
   )
   .unwrap();
+  prepare(&root);
   let mut v = Viewer::launch_with(&root, &["--project", "project.json"]);
   v.change(json!({"op":"project","action":"open","sequence_id":"first"}));
   v.change(json!({"op":"seek","tape_ms":120}));

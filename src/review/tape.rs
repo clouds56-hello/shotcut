@@ -158,6 +158,28 @@ impl SourceTape {
     self.map.entries().iter().map(|e| e.index)
   }
 
+  // Build this index only for maps viewed alongside a source. Replacing
+  // the map after an edit also invalidates every cached placement.
+  pub(super) fn recording_shots<'a>(
+    &'a self,
+    clips: &[Clip],
+    file: &str,
+  ) -> impl Iterator<Item = (usize, &'a std::ops::Range<u64>)> + 'a {
+    let rows = self.map.by_recording.get_or_init(|| {
+      let mut rows = std::collections::HashMap::<String, Vec<usize>>::new();
+      for (row, key) in self.keys().enumerate() {
+        let name = clips[self.placements.source(key)].recording_name();
+        rows.entry(name.to_owned()).or_default().push(row);
+      }
+      rows
+    });
+    rows
+      .get(file)
+      .into_iter()
+      .flatten()
+      .map(|&row| (row, &self.map.entries()[row].source))
+  }
+
   pub(super) fn shot_name<'a>(&'a self, clips: &'a [Clip], key: usize) -> &'a str {
     self
       .placements

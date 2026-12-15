@@ -3,6 +3,8 @@
 mod controls;
 mod focus;
 pub(super) use focus::Pane;
+mod matching;
+use matching::{MatchAction, MatchMenu};
 mod resume;
 pub(super) use resume::SavedSource;
 mod view;
@@ -24,6 +26,15 @@ pub(super) enum Request {
     source_ms: Option<u64>,
   },
   Match {},
+  Matches {},
+  ReverseMatch(matching::Target),
+  MarkMatch(matching::Target),
+  MatchMenu {
+    open: bool,
+    #[serde(default)]
+    mark: bool,
+    shot_id: Option<String>,
+  },
   LoadSkim {},
   Reference {},
   Focus {
@@ -84,6 +95,8 @@ pub(super) struct SourceViewer {
   focus: Pane,
   request: Rc<()>,
   drag: Option<Pane>,
+  match_menu: Option<MatchMenu>,
+  match_anchor: Rc<std::cell::Cell<gpui::Point<Pixels>>>,
 }
 
 impl SourceViewer {
@@ -450,6 +463,29 @@ impl Review {
         let (item, time) = self.timeline_source()?;
         (item, Some(time))
       }
+      Request::ReverseMatch(target) => {
+        return self.apply_source_match(MatchAction::Reverse, target, cx);
+      }
+      Request::MarkMatch(target) => return self.apply_source_match(MatchAction::Mark, target, cx),
+      Request::MatchMenu {
+        open,
+        mark,
+        shot_id,
+      } => {
+        if !open {
+          if mark || shot_id.is_some() {
+            return Err("Choose a shot or mark action only when opening the menu.".into());
+          }
+          self.dismiss_match_menu(cx);
+          return Ok(());
+        }
+        let action = if mark {
+          MatchAction::Mark
+        } else {
+          MatchAction::Reverse
+        };
+        return self.show_match_menu(action, shot_id.as_deref(), cx);
+      }
       Request::LoadSkim {} => {
         let (item, _, _) = self
           .skim
@@ -574,6 +610,8 @@ impl Review {
       focus,
       request: request.clone(),
       drag: None,
+      match_menu: None,
+      match_anchor: Default::default(),
     });
     let asset = cx.background_spawn(async move {
       match clip {

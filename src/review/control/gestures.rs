@@ -320,6 +320,8 @@ impl Review {
       "key-delete" => (Some("delete"), None),
       "key-move-left" => (Some("alt-left"), None),
       "key-match-viewer" => (Some("shift-d"), None),
+      "key-reverse-match" => (Some("alt-d"), None),
+      "key-mark-match" => (Some("shift-x"), None),
       "key-version-wipe" => (Some("shift-d"), None),
       "key-find-source" => (Some("alt-shift-f"), None),
       "key-up" => (Some("up"), None),

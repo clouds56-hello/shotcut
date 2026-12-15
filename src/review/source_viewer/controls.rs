@@ -26,7 +26,13 @@ impl Review {
     }
   }
 
-  pub(super) fn monitor_ruler(&self, side: Pane, cx: &Context<Self>) -> Div {
+  pub(super) fn monitor_ruler(
+    &self,
+    side: Pane,
+    width: Pixels,
+    hits: &[matching::Hit],
+    cx: &Context<Self>,
+  ) -> Div {
     let s = self.source_viewer.as_ref().expect("visible source viewer");
     let frame = &s.snapshot;
     let (id, name, span, position, range, color) = match side {
@@ -83,6 +89,16 @@ impl Review {
         format_time(span.end)
       )
     };
+    let usage = self.match_indicators(side, span, width, hits);
+    let tip = if usage.is_some() {
+      let label = match side {
+        Pane::Source => "Blue bars show parts used in the open timeline",
+        Pane::Timeline => "Teal ticks mark the paused source frame in this edit",
+      };
+      format!("{tip}\n{label}")
+    } else {
+      tip
+    };
     let ruler = div()
       .id(id)
       .role(gpui::Role::Slider)
@@ -105,6 +121,7 @@ impl Review {
           .h(px(3.))
           .bg(rgb(BORDER)),
       )
+      .children(usage)
       .when_some(range, |d, r| {
         d.child(
           div()

@@ -40,15 +40,10 @@ fn single_use(uses: &[Placement], source_ms: u64) -> Option<&Placement> {
   matches.next().is_none().then_some(first)
 }
 
-// Preserve the exact playhead when returning from a hold or from a rounded
-// source timestamp. Otherwise use the inverse of the actual playback curve.
 fn match_position(timing: &Timeline, row: usize, source_ms: u64, parked: u64) -> (u64, View) {
-  let in_shot = timing.start_ms(row)..timing.end_ms(row);
-  let time = if in_shot.contains(&parked) && timing.source_ms(row, parked) == source_ms {
-    parked
-  } else {
-    timing.position(row, source_ms).expect("resolved placement")
-  };
+  let time = timing
+    .match_time(row, source_ms, parked)
+    .expect("retained frame");
   // In the other half of a dissolve Program selects the adjacent shot.
   // Show the requested input at the same output time instead of moving the cut.
   let view = View::Program.for_row(timing.sample(time as f64), row);

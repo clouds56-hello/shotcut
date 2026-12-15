@@ -228,6 +228,7 @@ fn playback_token(state: &Value) -> String {
   let position = (state["playing"] != true).then_some((
     &state["source_ms"],
     &state["tape_ms"],
+    &state["source_matches"],
     &state["files"]["marker"],
   ));
   fingerprint(&(

@@ -1,4 +1,6 @@
 use super::*;
+#[path = "source_viewer/matching.rs"]
+mod matching;
 
 fn source(action: &str) -> Value {
   json!({"op":"source_viewer","action":action})

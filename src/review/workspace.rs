@@ -485,6 +485,7 @@ impl Render for Review {
     self.check_skim(pool, window, cx);
     self.check_source_menu(window, cx);
     self.check_sequence_menu(window);
+    self.check_match_menu(window, cx);
     let width = if preview {
       viewport.width
     } else {
@@ -505,7 +506,10 @@ impl Render for Review {
       .on_mouse_up_out(MouseButton::Left, cx.listener(Self::finish_resize))
       .key_context("ClipReview")
       .capture_key_down(cx.listener(|view, event: &gpui::KeyDownEvent, w, cx| {
-        if view.sequence_menu_key(event, w, cx) || view.source_menu_key(event, w, cx) {
+        if view.match_menu_key(event, w, cx)
+          || view.sequence_menu_key(event, w, cx)
+          || view.source_menu_key(event, w, cx)
+        {
           cx.stop_propagation();
           return;
         }
@@ -683,6 +687,7 @@ impl Render for Review {
       )
       .children(self.note_notice(cx))
       .children(self.note_editor(cx))
+      .children(self.match_menu_overlay(window, cx))
       .children(self.source_menu_overlay(window, cx))
       .children(self.sequence_menu_overlay(window, cx))
   }

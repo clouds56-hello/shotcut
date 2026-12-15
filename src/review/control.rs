@@ -150,7 +150,7 @@ fn read_only(command: &Value) -> bool {
         )
     }
     Some("source_tape") => action == Some("overview"),
-    Some("source_viewer") => action == Some("reference"),
+    Some("source_viewer") => matches!(action, Some("reference" | "matches")),
     Some("timeline_marks") => action == Some("state"),
     Some("files") => matches!(action, Some("list" | "markers" | "waveform")),
     Some("history") => matches!(action, Some("get" | "list")),
@@ -566,6 +566,7 @@ impl Review {
     view["library_query"] = json!(sequence.then(|| self.pool_search.read(cx).query()));
     view["library_reveal"] = self.pool_lookup_state(cx);
     view["source_menu"] = self.source_menu_state();
+    view["source_match_menu"] = self.match_menu_state();
     view["index_filter"] = json!(sequence.then_some(self.studio.index_filter));
     view["timeline_markers"] = json!(sequence.then_some(!self.studio.tracks.hide_clip_markers));
     view["viewer_markers"] = json!(panels.viewer.markers);
@@ -622,6 +623,7 @@ impl Review {
     state["tape_skim"] = self.tape_skim_state();
     state["pool_skim"] = self.pool_skim_state();
     state["source_viewer"] = self.source_viewer_state().unwrap_or(Value::Null);
+    state["source_matches"] = self.source_match_state();
     if self.files.active() {
       state["duration_ms"] = json!(self.snapshot.end_ms.saturating_sub(self.snapshot.start_ms));
       state["tape_ms"] = Value::Null;
@@ -845,6 +847,10 @@ impl Review {
         capabilities["source_viewer_actions"] = json!([
           "load",
           "match",
+          "matches",
+          "reverse_match",
+          "mark_match",
+          "match_menu",
           "load_skim",
           "reference",
           "focus",
@@ -963,6 +969,9 @@ impl Review {
       Command::SourceTape(request) => return self.agent_source_tape(request, window, cx),
       Command::SourceViewer(source_viewer::Request::Reference {}) => {
         return self.source_viewer_reference();
+      }
+      Command::SourceViewer(source_viewer::Request::Matches {}) => {
+        return self.source_match_details();
       }
       Command::SourceViewer(request) => self.source_viewer_action(request, window, cx)?,
       Command::MediaPool(request) => self.agent_media_pool(request, window, cx)?,

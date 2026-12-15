@@ -87,6 +87,12 @@ impl Review {
     if m.control || !self.source_viewer_visible() {
       return false;
     }
+    if key.key == "d" && m.alt && !m.platform && !m.shift {
+      if !event.is_held {
+        self.match_from_source(MatchAction::Reverse, window, cx);
+      }
+      return true;
+    }
     let Some(s) = &self.source_viewer else {
       return false;
     };
@@ -102,6 +108,12 @@ impl Review {
     }
     if s.focus != Pane::Source {
       return false;
+    }
+    if key.key == "x" && m.shift && !m.alt && !m.platform {
+      if !event.is_held {
+        self.match_from_source(MatchAction::Mark, window, cx);
+      }
+      return true;
     }
     if m.platform {
       if key.key != "c" || m.shift || m.alt {

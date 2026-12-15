@@ -180,6 +180,8 @@ Press **D** on a timeline to see the original on the left and your cut on the ri
 
 - **Option-click** a Media Pool thumbnail to load that instant in Source. With both viewers open, a regular click in **Clips** or **Files** also loads the source. **In cut** still seeks the timeline. Skimming changes only the left picture while both viewers are paused.
 - Press **Q** or click a viewer title to choose which side gets the keyboard. The highlighted title and underline identify the active side. Wider panes also show a keyboard icon. Clicking a playback control or dragging a ruler selects that side. Clicking the timeline selects the right viewer.
+- Pause Source to see where that frame appears in the open edit. Blue bars under Source show the parts of the recording used in the cut. Teal ticks under Timeline locate the paused frame. Click the match icon in the Source header or press **Option-D** to jump there. If several shots use the frame, choose by shot name and time with the arrow keys and **Enter**. **Esc** cancels. The icon dims when there is no match.
+- To reuse the cut's exact source range, click the range icon beside the right frame step in Source or press **Shift-X** with Source active. If the frame appears more than once, choose the range you want. This sets Source In and Out within the loaded clip and leaves both pictures in place. Press **/** to watch the selection.
 - Click either clock or press **Enter** in the active viewer. In **Source**, type `-500` to go back half a second in the recording. In **Timeline**, type `+1` to advance one output frame. Check the destination on that picture, then press **Enter** to jump or **Esc** to cancel. Clicking the other clock cancels the unfinished entry. **Timeline source** above the pair shows the original timestamp used by the cut.
 - **Space**, **J/K/L**, **Left/Right**, **Home/End** and the mark shortcuts follow the active viewer. Use **I** and **O** to select the action, **/** to play it once and **Command-L** to loop. The other playhead and marks stay in place. When both pictures play, you hear the timeline. Source respects master mute and has its own mute button.
 - In Source, **X** selects the whole loaded clip or recording. **Shift-I** and **Shift-O** jump to the first and last selected frames. Use **Option-I**, **Option-O** or **Option-X** to clear either or both marks. Click the copy icon beside the selection duration or press **Command-C** to copy the [source times for the agent](docs/agent.md#use-the-source-viewer-alongside-the-timeline). Loading a different source clears the range.
@@ -269,6 +271,7 @@ In Files, the viewer reads the visible part of the recording in sections, starti
 | Shift-V | Enter or leave A/B at the timeline playhead. In Clips, compare two saved edits |
 | D | Show or hide the source viewer. In A/B, switch between side by side and the active picture |
 | Shift-D | Match the timeline frame in Source. In A/B, switch between a wipe and side by side |
+| Option-D | Locate the paused source frame in the open timeline |
 | A / B / Tab | In version comparison, switch to A, switch to B or alternate between versions |
 | Shift-A / Shift-B | In version comparison, play A or B from the start |
 | Shift-C | Play the cut into the same shot in A and B, or stop both previews |
@@ -301,7 +304,7 @@ In Files, the viewer reads the visible part of the recording in sections, starti
 | Up / Down | Select the previous or next filtered clip |
 | Shift-Up / Shift-Down | Jump to the previous or next marker |
 | X | Mark the current timeline shot, the full item in Source, the clip under the playhead in Files or the marker range in Clips |
-| Shift-X | Use the matched shot or clip as In and Out in Files |
+| Shift-X | Set In and Out from a matched shot in Source, or from a matched shot or clip in Files |
 | Option-F | Show the same frame and range in the full recording |
 | Option-Shift-F | Find the current source in the sequence Media Pool |
 | I / O | Mark the start or include the current frame as the last frame |

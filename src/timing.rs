@@ -294,6 +294,20 @@ impl Timeline {
     Some(self.rows.get(row)?.position(source_ms))
   }
 
+  /// Keep the current point in a freeze or slow passage when the viewer
+  /// already shows this source time. Otherwise invert this shot's curve.
+  pub(crate) fn match_time(&self, row: usize, source_ms: u64, parked: u64) -> Option<u64> {
+    let shot = self.rows.get(row)?;
+    if !shot.source.contains(&source_ms) {
+      return None;
+    }
+    if (shot.start_ms..shot.end_ms).contains(&parked) && shot.source_ms(parked) == source_ms {
+      Some(parked)
+    } else {
+      Some(shot.position(source_ms))
+    }
+  }
+
   /// Preview a proposed out point using this shot's original keyframes,
   /// including those outside its saved trim. Other rows remain parked.
   pub(crate) fn outgoing_position(&self, row: usize, source_ms: u64) -> Option<u64> {

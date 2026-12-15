@@ -27,7 +27,8 @@ impl Review {
   ) -> Div {
     let s = self.source_viewer.as_ref().expect("visible source viewer");
     let skim = self.source_viewer_skim();
-    let half = width * 0.5;
+    let half = (width - px(2.)) * 0.5;
+    let hits = self.viewer_hits();
     let pane = || {
       div()
         .flex_1()
@@ -68,8 +69,16 @@ impl Review {
         .min_w(px(0.))
         .h_full()
         .flex()
-        .gap_1()
-        .items_center()
+        .when_else(
+          half < px(280.),
+          |d| {
+            d.flex_col()
+              .justify_center()
+              .line_height(px(12.))
+              .text_size(px(10.))
+          },
+          |d| d.gap_1().items_center(),
+        )
         .hover(|d| d.bg(rgb(bg)))
         .when(active && half >= px(280.), |title| {
           title.child(Icon::Keyboard.glyph(color).size(px(15.)))
@@ -81,7 +90,7 @@ impl Review {
             .text_color(rgb(if active { color } else { MUTED }))
             .child(label),
         )
-        .child(source_label(display).flex_1())
+        .child(source_label(display).when_else(half < px(280.), |d| d.w_full(), |d| d.flex_1()))
         .when(rate != 0. && rate != 1. && half >= px(300.), |d| {
           d.child(
             timecode(format!("{rate}×"))
@@ -143,13 +152,7 @@ impl Review {
             })),
         )
       })
-      .child(self.source_button(
-        "match-source-viewer",
-        Icon::Match,
-        "Match the timeline frame in Source    ⇧D",
-        Request::Match {},
-        cx,
-      ))
+      .when(skim.is_none(), |bar| bar.child(self.match_button(MatchAction::Reverse, &hits, cx)))
       .map(|bar| {
         if let Some((_, at)) = skim_frame {
           bar.child(timecode(format_time(at)).px_1().text_color(rgb(SOURCE)))
@@ -159,6 +162,13 @@ impl Review {
       });
     let shot = self.selected.map_or("", |key| self.shot_id(key));
     let right = header(Pane::Timeline, "Timeline", shot, self.transport_rate())
+      .child(self.source_button(
+        "match-source-viewer",
+        Icon::Match,
+        "Match the timeline frame in Source    ⇧D",
+        Request::Match {},
+        cx,
+      ))
       .child(self.viewer_clock(playhead::Target::Primary, window, cx))
       .child(self.source_viewer_toggle(cx).w(px(24.)).h(px(22.)));
     let strip = || {
@@ -239,8 +249,12 @@ impl Review {
             },
             |pane| {
               pane
-                .child(self.monitor_ruler(Pane::Source, cx))
-                .child(strip().children(self.source_transport_buttons(s, half, cx)))
+                .child(self.monitor_ruler(Pane::Source, half, &hits, cx))
+                .child(
+                  strip()
+                    .when(half < px(280.), |bar| bar.gap(px(1.)))
+                    .children(self.source_transport_buttons(s, half, &hits, cx)),
+                )
             },
           ),
       )
@@ -248,7 +262,7 @@ impl Review {
         pane()
           .child(right)
           .child(self.timeline_input(video, cx))
-          .child(self.monitor_ruler(Pane::Timeline, cx))
+          .child(self.monitor_ruler(Pane::Timeline, half, &hits, cx))
           .child(self.timeline_input(program_controls, cx)),
       )
   }
@@ -355,16 +369,18 @@ impl Review {
     &self,
     s: &SourceViewer,
     width: Pixels,
+    hits: &[matching::Hit],
     cx: &Context<Self>,
   ) -> Vec<Stateful<Div>> {
     let transport = |id: &'static str, cmd: Transport, tip: &'static str, request: Request| {
       let play = matches!(cmd, Transport::Toggle);
+      let size = if play { 36. } else { 26. };
       let button = div()
         .id(id)
         .role(gpui::Role::Button)
         .aria_label(tip)
         .tooltip(hint(tip))
-        .w(px(if play { 36. } else { 26. }))
+        .w(px(if width < px(280.) { size - 4. } else { size }))
         .h(px(30.))
         .flex_none()
         .flex()
@@ -449,6 +465,7 @@ impl Review {
         Request::StepForward {},
       )
       .when(width >= px(280.), |d| d.mr_2()),
+      self.match_button(MatchAction::Mark, hits, cx),
       self.source_button(
         "source-play-range",
         if s.snapshot.audition == Some(Audition::Loop) {

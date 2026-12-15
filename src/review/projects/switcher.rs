@@ -85,7 +85,6 @@ impl TabStrip {
     .size_full()
   }
 
-  #[cfg(feature = "visual-tests")]
   pub(in crate::review) fn menu_open(&self) -> bool {
     self.menu.is_some()
   }
