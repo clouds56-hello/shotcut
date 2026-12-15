@@ -167,6 +167,14 @@ impl Review {
     if self.scrub.is_some() || self.tape.dragging() {
       return;
     }
+    if matches!(zoom, Zoom::Clip)
+      && !self.comparison.active()
+      && let Some(range) = self.tape.marked_range()
+    {
+      self.zoom_to_marks(range, cx);
+      self.focus_player(window, cx);
+      return;
+    }
     self.follow_tape_view();
     let Some(row) = self.current_row() else {
       return;
@@ -226,6 +234,12 @@ impl Review {
 
   pub(super) fn zoom_controls(&self, position: u64, width: Pixels, cx: &mut Context<Self>) -> Div {
     let viewport = self.tape.viewport;
+    let compact = self.preview.is_some() && width < px(940.);
+    let focus_tip = if self.tape.marked_range().is_some() && !self.comparison.active() {
+      "Zoom to marked range    Z"
+    } else {
+      "Zoom to this clip    Z"
+    };
     let show_slider = width >= px(if self.preview.is_some() { 1050. } else { 940. })
       && viewport.duration() > Viewport::MIN_SPAN;
     let label = viewport.scale_label();
@@ -256,12 +270,14 @@ impl Review {
           .w(px(50.))
           .tooltip(hint(tip)),
       };
-      item.on_click(cx.listener(move |view, _, window, cx| view.zoom_tape(action, window, cx)))
+      item
+        .when(compact && !matches!(action, Zoom::Clip), |d| d.w(px(24.)))
+        .on_click(cx.listener(move |view, _, window, cx| view.zoom_tape(action, window, cx)))
     };
     div()
       .flex()
       .items_center()
-      .gap(px(3.))
+      .gap(px(if compact { 1. } else { 3. }))
       .flex_none()
       .when(viewport.duration() > Viewport::MIN_SPAN, |controls| {
         controls.child(self.playhead_locator(
@@ -273,12 +289,12 @@ impl Review {
         ))
       })
       .when(show_slider, |bar| {
-        bar.child(control("focus-clip", Zoom::Clip, "Zoom to this clip    Z"))
+        bar.child(control("focus-clip", Zoom::Clip, focus_tip))
       })
       .child(control("zoom-out", Zoom::Out, "Zoom out    −"))
       .when(show_slider, |bar| bar.child(self.zoom_slider(&label, cx)))
       .when(!show_slider, |bar| {
-        bar.child(control("focus-clip", Zoom::Clip, "Zoom to this clip    Z"))
+        bar.child(control("focus-clip", Zoom::Clip, focus_tip))
       })
       .child(control("zoom-in", Zoom::In, "Zoom in    +"))
       .child(control(

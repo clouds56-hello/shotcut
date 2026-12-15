@@ -1,7 +1,9 @@
 //! A small bounded queue separates decoding from presentation. Dropping a
 //! monitor interrupts its decoders, including a producer waiting for the UI.
 use super::*;
+mod repeat;
 use crate::media::MusicPlayer;
+use repeat::Repeat;
 use std::{
   ops::Range,
   sync::{
@@ -21,10 +23,18 @@ enum Event {
 
 // The queue drops or presents the entire pair. Two independent queues
 // could show frames from different instants when a decoder falls behind.
+#[derive(Clone)]
 struct Picture {
   at: u64,
-  active: render::Frame,
-  other: Option<render::Frame>,
+  active: Arc<gpui::RenderImage>,
+  other: Option<Arc<gpui::RenderImage>>,
+}
+
+pub(super) struct Playback {
+  pub time: u64,
+  pub rate: f32,
+  pub bounds: Range<u64>,
+  pub looping: bool,
 }
 
 fn display_image(frame: render::Frame) -> Result<Arc<gpui::RenderImage>, String> {
@@ -44,6 +54,7 @@ pub(super) struct Monitor {
   pub pending: bool,
   pub end: bool,
   drained: bool,
+  repeat: Repeat,
   pub failed: Option<String>,
   pub settings: Option<music::MusicSettings>,
   bounds: Range<u64>,
@@ -65,13 +76,17 @@ impl Monitor {
   pub fn start(
     plans: (render::Plan, Option<drafts::Reference>),
     view: View,
-    time: u64,
-    rate: f32,
-    bounds: Range<u64>,
+    playback: Playback,
     cache: PathBuf,
     settings: Option<music::MusicSettings>,
   ) -> Self {
-    let (tx, rx) = mpsc::sync_channel(6);
+    let repeat = Repeat::new(&playback);
+    let streaming = matches!(repeat, Repeat::Stream);
+    let Playback {
+      time, rate, bounds, ..
+    } = playback;
+    // Give a long loop up to a second to seek and warm its next pass.
+    let (tx, rx) = mpsc::sync_channel(if streaming { 30 } else { 6 });
     let stop = Arc::new(AtomicBool::new(false));
     let cancel = stop.clone();
     let reverse = rate < 0.;
@@ -107,7 +122,11 @@ impl Monitor {
               .transpose()?,
             None => None,
           };
-          Ok(Picture { at, active, other })
+          Ok(Picture {
+            at,
+            active: display_image(active)?,
+            other: other.map(display_image).transpose()?,
+          })
         };
         if rate == 0. {
           return render::stream(&plan, t..t + 1, width, view, &cancel, |at, f| {
@@ -118,34 +137,42 @@ impl Monitor {
           // Preparing a long source tape in full can delay the first picture
           // by minutes. Stay one audio block ahead of the bounded video queue.
           const BLOCK: u64 = 8_000;
-          return std::thread::scope(|scope| {
-            let (writer, reader) = mpsc::sync_channel(1);
-            let plan = &plan;
-            let cancel = &cancel;
-            let cache = &cache;
-            let span = &span;
-            scope.spawn(move || {
-              let mut start = span.start + (t - span.start) / BLOCK * BLOCK;
-              while start < span.end && !cancel.load(Ordering::Acquire) {
-                let end = start.saturating_add(BLOCK).min(span.end);
-                let result = render::cached_audio(plan, start..end, cache, cancel);
-                let failed = result.is_err();
-                if writer.send(result.map(|path| (path, start, end))).is_err() || failed {
-                  break;
+          let mut pass = |start_at: u64| {
+            std::thread::scope(|scope| {
+              let (writer, reader) = mpsc::sync_channel(1);
+              let plan = &plan;
+              let cancel = &cancel;
+              let cache = &cache;
+              let span = &span;
+              scope.spawn(move || {
+                let mut start = span.start + (start_at - span.start) / BLOCK * BLOCK;
+                while start < span.end && !cancel.load(Ordering::Acquire) {
+                  let end = start.saturating_add(BLOCK).min(span.end);
+                  let result = render::cached_audio(plan, start..end, cache, cancel);
+                  let failed = result.is_err();
+                  if writer.send(result.map(|path| (path, start, end))).is_err() || failed {
+                    break;
+                  }
+                  start = end;
                 }
-                start = end;
-              }
-            });
-            let mut until = 0;
-            render::stream(plan, t..span.end, width, view, cancel, |at, f| {
-              if at >= until {
-                let (path, start, end) = reader.recv().map_err(|_| "Audio worker stopped.")??;
-                send(Event::Audio(path, start))?;
-                until = end;
-              }
-              send(Event::Picture(picture(at, f)?))
+              });
+              let mut until = 0;
+              render::stream(plan, start_at..span.end, width, view, cancel, |at, f| {
+                if at >= until {
+                  let (path, start, end) = reader.recv().map_err(|_| "Audio worker stopped.")??;
+                  send(Event::Audio(path, start))?;
+                  until = end;
+                }
+                send(Event::Picture(picture(at, f)?))
+              })
             })
-          });
+          };
+          pass(t)?;
+          while streaming && !cancel.load(Ordering::Acquire) {
+            send(Event::Complete)?;
+            pass(span.start)?;
+          }
+          return Ok(());
         }
         if reverse {
           let mut end = t + 1;
@@ -183,6 +210,7 @@ impl Monitor {
       pending: true,
       end: false,
       drained: false,
+      repeat,
       failed: None,
       settings,
       bounds,
@@ -232,6 +260,7 @@ impl Monitor {
   }
   pub fn pause(&mut self) {
     self.rate = 0.;
+    self.repeat = Repeat::Once;
     self.audio = None;
     self.queued_audio = None;
     if !self.pending {
@@ -256,11 +285,16 @@ impl Monitor {
       if (self.rate > 0. && target >= self.bounds.end)
         || (self.rate < 0. && target <= self.bounds.start)
       {
-        self.end = true;
-        self.audio = None;
-        return Ok(true);
+        if !self.repeat.rewind() {
+          self.end = true;
+          self.audio = None;
+          return Ok(true);
+        }
+        self.drained = false;
+        self.clock = None;
+      } else {
+        return Ok(false);
       }
-      return Ok(false);
     }
     let mut latest = None;
     loop {
@@ -279,7 +313,7 @@ impl Monitor {
           break;
         }
       }
-      match self.rx.try_recv() {
+      match self.repeat.receive(&self.rx) {
         Err(TryRecvError::Empty) => break,
         Err(TryRecvError::Disconnected) => return Err("The preview worker stopped.".into()),
         Ok(Event::Failed(e)) => return Err(e),
@@ -295,10 +329,8 @@ impl Monitor {
       }
     }
     if let Some(Picture { at, active, other }) = latest {
-      let next = display_image(active)?;
-      let other = other.map(display_image).transpose()?;
       self.drop_images(cx);
-      self.image = Some(next);
+      self.image = Some(active);
       self.other_image = other;
       if self.rate != 0. {
         self.time = at;

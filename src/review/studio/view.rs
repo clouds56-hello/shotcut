@@ -195,21 +195,24 @@ impl Review {
           .into_any_element()
       })
       .when(!sequence, |bar| bar.child(self.flag_controls(cx)))
-      .when(sequence && self.visible.len() > 1, |bar| {
-        bar.child(
-          icon_button(
-            "studio-loop",
-            Icon::Loop,
-            self.studio.loop_range().is_some(),
-            "Loop the cut and surrounding frames",
+      .when(
+        sequence && self.visible.len() > 1 && self.tape.marked_range().is_none(),
+        |bar| {
+          bar.child(
+            icon_button(
+              "studio-loop",
+              Icon::Loop,
+              self.studio.loop_range().is_some(),
+              "Loop the cut and surrounding frames",
+            )
+            .when(compact, |b| b.w(px(23.)))
+            .on_click(cx.listener(|view, _, window, cx| {
+              view.loop_join(cx);
+              view.focus_player(window, cx);
+            })),
           )
-          .when(compact, |b| b.w(px(23.)))
-          .on_click(cx.listener(|view, _, window, cx| {
-            view.loop_join(cx);
-            view.focus_player(window, cx);
-          })),
-        )
-      })
+        },
+      )
       .when(!sequence || !inspector, |bar| {
         bar.child(
           icon_button(

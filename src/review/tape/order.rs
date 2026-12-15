@@ -272,6 +272,7 @@ impl SourceTape {
     self.dismiss_exit();
     let viewport = self.viewport;
     let zoom_memory = self.zoom_memory;
+    let marks = self.timeline_marks;
     self.recipe = self.order.history.effects().clone();
     self.set_map(
       TapeMap::from_timed_shots(clips, &self.placements, shots.into_iter(), &self.recipe)
@@ -279,6 +280,7 @@ impl SourceTape {
     );
     self.viewport = viewport.resized(self.duration());
     self.zoom_memory = zoom_memory;
+    self.timeline_marks = marks.on_timeline(self.duration());
   }
 }
 

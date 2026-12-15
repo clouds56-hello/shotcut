@@ -525,7 +525,7 @@ impl Render for Review {
             view.revisit_flag(flags::Step::Redo, window, cx)
           }))
       })
-      .when(!preview && !composing, |root| {
+      .when(!composing && !self.comparison.active(), |root| {
         root.on_action(cx.listener(|view, _: &LoopRange, window, cx| {
           view.preview_range(Audition::Loop, window, cx)
         }))

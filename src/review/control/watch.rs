@@ -102,7 +102,15 @@ impl Review {
     for key in ["cut", "music", "effects", "render"] {
       cursor.insert(key.into(), fingerprint(&state[key]));
     }
-    cursor.insert("playback".into(), playback_token(state));
+    let parked: BTreeMap<_, _> = self
+      .tabs
+      .iter()
+      .filter_map(|(id, tab)| tab.tape.marked_range().map(|_| (id, tab.tape.mark_edges())))
+      .collect();
+    cursor.insert(
+      "playback".into(),
+      fingerprint(&(playback_token(state), parked)),
+    );
     cursor
   }
 
@@ -232,7 +240,11 @@ fn playback_token(state: &Value) -> String {
     &state["media"],
     &state["seeking"],
     &state["handoff_pending"],
-    (&state["range"], &state["mark_drag"]),
+    (
+      &state["range"],
+      &state["mark_drag"],
+      &state["timeline_marks"],
+    ),
     &state["marker"],
     &state["loading"],
     &state["load_failed"],

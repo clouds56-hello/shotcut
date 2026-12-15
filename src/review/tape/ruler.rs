@@ -78,25 +78,34 @@ fn caption(text: String, left: f32, color: u32) -> Div {
     .w(px(76.))
 }
 
-pub(super) fn ruler(view: Viewport, width: f32, position: u64, hover: Option<u64>) -> Div {
+pub(super) fn ruler(
+  view: Viewport,
+  width: f32,
+  position: u64,
+  hover: Option<u64>,
+  marks: Option<&selection::RulerMarks>,
+) -> Div {
   let spacing = Spacing::new(view.span(), width);
   let pixel = |t| (view.fraction(t) as f32 * width).round();
   let head = view.contains(position).then(|| pixel(position));
   let pointer = hover.map(pixel);
   let clock = short_clock(position);
   let length = label_width(&clock);
+  let clear = |left: f32, right: f32| {
+    left >= 0.
+      && right <= width
+      && pointer.is_none_or(|p| p <= left - 2. || p >= right + 2.)
+      && marks.is_none_or(|m| m.clear(left, right))
+  };
   // Keep the readout on the side with space and reserve the cap's width.
   // Hide colliding labels while retaining the ticks beneath them.
   let readout = head
     .filter(|_| spacing.minor == 1 || view.pinned())
-    .map(|x| {
-      if width - x >= length + 10. {
-        x + 9.
-      } else {
-        x - length - 9.
-      }
-    })
-    .filter(|&x| x >= 0. && !pointer.is_some_and(|p| (x - 2. ..=x + length + 2.).contains(&p)));
+    .and_then(|x| {
+      [x + 9., x - length - 9.]
+        .into_iter()
+        .find(|&start| clear(start, start + length))
+    });
   let reserved = head.map(|x| {
     let left = readout.map_or(x - 6., |start| start.min(x - 6.));
     let right = readout.map_or(x + 6., |start| (start + length).max(x + 6.));
@@ -123,11 +132,10 @@ pub(super) fn ruler(view: Viewport, width: f32, position: u64, hover: Option<u64
           let label = spacing.label(t);
           let left = x + 7.;
           let end = left + label_width(&label);
-          let clear = end <= width
+          let clear = clear(left, end)
             && reserved
               .as_ref()
-              .is_none_or(|r| r.end <= left || r.start >= end)
-            && pointer.is_none_or(|p| p <= left - 2. || p >= end + 2.);
+              .is_none_or(|r| r.end <= left || r.start >= end);
           tick.when(clear, |tick| tick.child(caption(label, 7., MUTED)))
         })
     }))

@@ -121,7 +121,13 @@ impl Review {
         );
       }
       if lane == Lane::Ruler {
-        return row.child(ruler::ruler(viewport, track_width, position, hover_ms));
+        return row.child(ruler::ruler(
+          viewport,
+          track_width,
+          position,
+          hover_ms,
+          None,
+        ));
       }
       if count > waveforms::MAX_VISIBLE {
         return row
@@ -374,6 +380,12 @@ impl Review {
       geometry
     };
     let down = geometry.clone();
+    let mark_bounds = geometry.clone();
+    let marks = self
+      .tape
+      .marked_range()
+      .filter(|_| preview && !self.comparison.active())
+      .map(|range| selection::RulerMarks::new(viewport, track_width, range));
     let drag = geometry.clone();
     let up = geometry.clone();
     let outside = geometry.clone();
@@ -410,7 +422,13 @@ impl Review {
         .size_full(),
       )
       .when(preview, |strip| {
-        strip.child(ruler::ruler(viewport, track_width, position, hover_ms))
+        strip.child(ruler::ruler(
+          viewport,
+          track_width,
+          position,
+          hover_ms,
+          marks.as_ref(),
+        ))
       })
       .child(
         div()
@@ -496,6 +514,9 @@ impl Review {
                 .bg(rgb(ACCENT)),
             )
           })
+      })
+      .when_some(marks.as_ref(), |strip, marks| {
+        strip.child(self.timeline_selection(marks, mark_bounds, cx))
       })
       .when_some(hover_ms, |strip, time| {
         strip.child(
@@ -733,7 +754,11 @@ impl Review {
           .h(px(if preview { 34. } else { 28. }))
           .flex()
           .items_center()
-          .gap(px(if narrow { 4. } else { 8. }))
+          .gap(px(if narrow || (preview && width < px(1120.)) {
+            4.
+          } else {
+            8.
+          }))
           .when(preview, |bar| bar.child(self.timeline_options_button(cx)))
           .when(narrow, |bar| {
             bar.child(
@@ -745,26 +770,30 @@ impl Review {
                 .child(Icon::SourceTape.glyph(TEXT).size(px(17.))),
             )
           })
-          .when(!narrow, |bar| {
+          .when(!narrow && (!preview || width >= px(980.)), |bar| {
             bar.child(
               div()
-                .flex_none()
+                .when_else(
+                  preview,
+                  |label| label.min_w(px(0.)).max_w(px(145.)).truncate(),
+                  |label| label.flex_none(),
+                )
                 .font_weight(gpui::FontWeight::SEMIBOLD)
-                .child(if preview && width < px(950.) {
-                  self
-                    .tape
-                    .sequence_id
-                    .clone()
-                    .unwrap_or_else(|| self.edit_title())
-                } else {
-                  self.edit_title()
+                .child(self.edit_title()),
+            )
+          })
+          .when(!preview || width >= px(930.), |bar| {
+            bar.child(
+              timecode(format_time(position))
+                .text_color(rgb(ACCENT))
+                .when(preview && width < px(930.), |label| {
+                  label.text_size(px(11.))
                 }),
             )
           })
-          .child(timecode(format_time(position)).text_color(rgb(ACCENT)))
           .when(
             if preview {
-              width > px(900.)
+              width > px(1180.)
             } else {
               !narrow || (hover.is_none() && skim_time.is_none() && viewport.contains(position))
             },
@@ -787,6 +816,9 @@ impl Review {
             title_flag.filter(|_| !narrow || skim_time.is_none()),
             |bar, flag| bar.child(flag.badge()),
           )
+          .when(preview && !self.comparison.active(), |bar| {
+            bar.child(self.timeline_marks_bar(width, cx))
+          })
           .child(
             div()
               .flex_1()
@@ -808,7 +840,7 @@ impl Review {
               ),
           )
           .when(
-            width >= px(if preview { 1260. } else { 700. })
+            width >= px(if preview { 1380. } else { 700. })
               && viewport.contains(position)
               && hover.is_none()
               && skim_time.is_none(),
@@ -917,6 +949,13 @@ impl Review {
     cx: &mut Context<Self>,
   ) {
     let x = pointer.x;
+    if self.timeline_drag_edge().is_some() {
+      self.move_timeline_mark(x, cx);
+      if finish {
+        self.end_timeline_mark(false, cx);
+      }
+      return;
+    }
     if self.tape.moving_shot() {
       self.drag_shot(bounds, x, finish, cx);
       return;

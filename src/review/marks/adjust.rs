@@ -39,7 +39,7 @@ impl Drag {
 }
 
 impl Marks {
-  fn adjusted(
+  pub(in crate::review) fn adjusted(
     mut self,
     edge: Mark,
     at: u64,
@@ -47,9 +47,9 @@ impl Marks {
     sample: impl FnOnce(u64) -> Option<Range<u64>>,
   ) -> Result<(Self, u64), String> {
     if !bounds.contains(&at) {
-      return Err("Choose a frame inside the loaded source.".into());
+      return Err("Choose a frame within the playable interval.".into());
     }
-    let selected = self.range(bounds).ok_or("Set a source range first.")?;
+    let selected = self.range(bounds).ok_or("Mark a range first.")?;
     let probe = match edge {
       Mark::In => at.min(selected.end - 1),
       Mark::Out => at.max(selected.start),
@@ -110,7 +110,9 @@ impl Review {
   }
 
   pub(in crate::review) fn dragged_mark(&self) -> Option<Mark> {
-    Some(self.scrub.as_ref()?.mark?.edge)
+    self
+      .timeline_drag_edge()
+      .or_else(|| self.scrub.as_ref()?.mark.map(|drag| drag.edge))
   }
 
   pub(in crate::review) fn begin_mark_drag(
@@ -162,6 +164,10 @@ impl Review {
   }
 
   fn move_mark(&mut self, x: Pixels, cx: &mut Context<Self>) {
+    if self.timeline_drag_edge().is_some() {
+      self.move_timeline_mark(x, cx);
+      return;
+    }
     let Some(scrub) = &self.scrub else { return };
     let Some(drag) = scrub.mark else { return };
     let (marks, at) = match drag.probe(scrub.span, x) {
@@ -181,6 +187,10 @@ impl Review {
   }
 
   fn release_mark(&mut self, cancel: bool, cx: &mut Context<Self>) {
+    if self.timeline_drag_edge().is_some() {
+      self.end_timeline_mark(cancel, cx);
+      return;
+    }
     let Some(drag) = self.scrub.as_ref().and_then(|s| s.mark) else {
       return;
     };
@@ -214,7 +224,7 @@ impl Review {
 
   pub(in crate::review) fn mark_drag_layer(&self, cx: &Context<Self>) -> Stateful<Div> {
     div()
-      .id("adjusting-source-mark")
+      .id("adjusting-mark")
       .absolute()
       .inset_0()
       .occlude()

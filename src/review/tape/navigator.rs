@@ -95,6 +95,7 @@ impl Review {
     let viewport = self.tape.viewport;
     let full = Viewport::fit(viewport.duration());
     let cuts = self.navigator_divisions(full);
+    let selection = self.tape.marked_range();
     let selected = position
       .filter(|_| viewport.fitted())
       .and_then(|at| self.navigator_selection(at));
@@ -185,6 +186,20 @@ impl Review {
                 2.,
                 PLAYHEAD,
               );
+            }
+            if let Some(range) = selection {
+              let start = (width * full.fraction(range.start) as f32).min(width - 1.);
+              let end = width * full.fraction(range.end) as f32;
+              window.paint_quad(fill(
+                Bounds::from_corners(
+                  point(bounds.left() + px(start), bounds.bottom() - px(3.)),
+                  point(
+                    bounds.left() + px(end.max(start + 1.)),
+                    bounds.bottom() - px(1.),
+                  ),
+                ),
+                rgb(selection::MARK_COLOR),
+              ));
             }
           },
         )

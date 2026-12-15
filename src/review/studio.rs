@@ -12,7 +12,6 @@ mod readout;
 mod view;
 
 use super::*;
-use crate::player::Preview;
 use crate::render::{self, Side, View};
 use monitor::Monitor;
 use readout::speed_label;
@@ -51,9 +50,16 @@ pub(super) struct Studio {
   details: bool,
   jobs: jobs::Jobs,
   monitor: Option<Monitor>,
-  audition: Option<Preview>,
+  audition: Option<MonitorPass>,
   deferred_play: bool,
   error: Option<String>,
+}
+
+struct MonitorPass {
+  range: Range<u64>,
+  mode: Audition,
+  // A timeline range and a join loop can have identical bounds.
+  marked: bool,
 }
 
 impl Studio {
@@ -206,6 +212,14 @@ impl Review {
   }
   pub(super) fn clear_monitor_audition(&mut self) {
     self.studio.audition = None;
+  }
+  pub(super) fn marked_playback(&self) -> Option<Audition> {
+    self
+      .studio
+      .audition
+      .as_ref()
+      .filter(|pass| pass.marked)
+      .map(|pass| pass.mode)
   }
   pub(super) fn reset_monitor(&mut self, cx: &mut App) {
     if let Some(mut m) = self.studio.monitor.take() {
@@ -426,9 +440,12 @@ impl Review {
       Ok(Monitor::start(
         (plan, self.version_reference()?),
         self.studio.view,
-        time,
-        rate,
-        bounds,
+        monitor::Playback {
+          time,
+          rate,
+          bounds,
+          looping: self.studio.loop_range().is_some(),
+        },
         cache,
         self.music.settings().ok().flatten(),
       ))
@@ -513,6 +530,15 @@ impl Review {
               }
               return true;
             }
+            Audition::Once if preview.marked => {
+              // The monitor already holds the last included picture. Moving
+              // to the exclusive edge could select the next shot.
+              self.studio.audition = None;
+              m.pause();
+              self.update_monitor_position();
+              cx.notify();
+              return true;
+            }
             Audition::Once => {}
           }
         }
@@ -575,7 +601,9 @@ impl Review {
         self.open_monitor(target, 0., cx);
       }
       Toggle | Forward | Reverse => {
-        if matches!(self.snapshot.audition, Some(Audition::Around(_))) {
+        if matches!(self.snapshot.audition, Some(Audition::Around(_)))
+          || self.marked_playback().is_some()
+        {
           self.clear_monitor_audition();
         }
         let d = if matches!(cmd, Reverse) { -1. } else { 1. };
@@ -620,17 +648,22 @@ impl Review {
     if start >= end {
       return;
     }
-    self.audition_monitor(start..end, mode, cx)
+    self.audition_monitor(start..end, mode, false, cx)
   }
 
   pub(super) fn audition_monitor(
     &mut self,
     range: Range<u64>,
     mode: Audition,
+    marked: bool,
     cx: &mut Context<Self>,
   ) {
     let start = range.start;
-    self.studio.audition = Some(Preview { range, mode });
+    self.studio.audition = Some(MonitorPass {
+      range,
+      mode,
+      marked,
+    });
     self.open_monitor(start, 1., cx)
   }
 
@@ -670,7 +703,7 @@ impl Review {
       .saturating_add(pad)
       .min(self.tape_duration());
     self.prepare_monitor_view(View::Program);
-    self.audition_monitor(start..end, Audition::Loop, cx);
+    self.audition_monitor(start..end, Audition::Loop, false, cx);
     Ok(())
   }
 }

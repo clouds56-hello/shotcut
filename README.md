@@ -76,6 +76,18 @@ In **Files**, open the **Shots** tab in the File Inspector to see every use of t
 
 Each named sequence has its own ordered shots, playhead and saved versions. Press **Shift-F** to match the current shot to its frame in **Clips**. Blue lines above the source filmstrip show which intervals appear in working sequences. The teal In/Out range stays independent. Use the arrow beside a placement in the Inspector to return to that frame in the cut, or to the shot start when the frame falls outside the trim. **Show export** reveals the existing render in Finder. The live timeline reads source files and applies the saved shot effects. To reproduce a previously rendered crop or grade, import the corresponding edit decisions.
 
+### Review a timeline range
+
+Press **I** where the action starts and **O** on the last frame you want to see. The amber range can span several shots. The ruler dims the footage outside it and the overview keeps the whole range visible when you zoom in.
+
+- Press **X** to mark the current shot. During a dissolve, the selection changes shots at the midpoint.
+- Drag either amber handle to adjust the range. Escape cancels the drag. Shift-click an In or Out button to jump there, or Option-click it to clear that edge.
+- Click the amber duration or press **Z** to zoom to the range. **Shift-Z** returns to the full timeline.
+- Press **/** to watch once and stop on the last included picture. **⌘L** starts or stops a loop. **Option-/** previews the area around the playhead without changing the marks.
+- Press **Option-X** to clear both marks. A single mark extends to the opposite end of the timeline.
+
+Every open timeline has its own temporary marks. The two A/B versions keep independent ranges. Source marks stay separate. Setting a range leaves edits, saved versions and exports unchanged.
+
 ### Legacy projects
 
 Run `cargo run -- --project ./local/project.json` on macOS. The manifest owns the source and clip directories. Relative paths resolve from the manifest directory. For example, place this manifest in `local/project.json` with one shot list in `local/sequences/short.json`.
@@ -271,14 +283,15 @@ In Files, the viewer reads the visible part of the recording in sections, starti
 | Left / Right | Step one frame backward or forward |
 | Up / Down | Select the previous or next filtered clip |
 | Shift-Up / Shift-Down | Jump to the previous or next marker |
-| X | In Files, mark the clip under the playhead. In Clips, use the selected marker's time range. |
+| X | Mark the current timeline shot, the clip under the playhead in Files or the selected marker's range in Clips |
 | Shift-X | Use the matched shot or clip as In and Out in Files |
 | Option-F | Show the same frame and range in the full recording |
 | Option-Shift-F | Find the current source in the sequence Media Pool |
 | I / O | Mark the start or include the current frame as the last frame |
-| Shift-I / Shift-O | Jump to the first or last marked frame in Files or Clips |
-| / | Play two seconds on each side of the playhead, then return. With source marks, play the marked range once. |
-| Option-/ | Play around the playhead even with source marks. Pause or seek to stay elsewhere. |
+| Shift-I / Shift-O | Jump to the first or last included frame |
+| Option-I / Option-O | Clear the timeline In or Out mark |
+| / | Play the marked range once. Without marks, play two seconds on either side of the playhead and return. |
+| Option-/ | Play around the playhead even with marks. Pause or seek to stay elsewhere. |
 | Command-L | Start or stop looping the marked range |
 | Option-X | Clear both marks |
 | Home | Go to the start of the clip or tape |

@@ -112,6 +112,7 @@ const OPS: &[&str] = &[
   "flag",
   "view",
   "marks",
+  "timeline_marks",
   "sequence",
   "trim",
   "move",
@@ -146,6 +147,7 @@ fn read_only(command: &Value) -> bool {
         )
     }
     Some("source_tape") => action == Some("overview"),
+    Some("timeline_marks") => action == Some("state"),
     Some("files") => matches!(action, Some("list" | "markers" | "waveform")),
     Some("history") => matches!(action, Some("get" | "list")),
     Some("project") => action == Some("list"),
@@ -208,6 +210,7 @@ enum Command {
   },
   View(review::View),
   Marks(review::Marks),
+  TimelineMarks(tape::TimelineMarks),
   Sequence {
     shots: Vec<drafts::ShotInput>,
   },
@@ -380,7 +383,8 @@ impl Review {
                   | "music"
                   | "cut"
               ) || operation == "project.replace");
-            let update_uses = write && (background || target.is_some());
+            let mark_change = op == "timeline_marks";
+            let update_uses = write && !mark_change && (background || target.is_some());
             view.drafts.book.agent = true;
             let response = view.execute(command, write, window, cx).and_then(|data| {
               if record && let Some(id) = target.or_else(|| view.tape.sequence_id.clone()) {
@@ -406,7 +410,7 @@ impl Review {
                     view.control.agent_sequence = next;
                   }
                   view.control.revision += 1;
-                  if background {
+                  if background && !mark_change {
                     view.control.background_revision = view.control.revision;
                   }
                   window.refresh();
@@ -586,6 +590,7 @@ impl Review {
     });
     state["version_view"] = self.version_view_state().unwrap_or(Value::Null);
     state["files"] = self.file_state(cx);
+    state["timeline_marks"] = self.timeline_marks_state(None);
     state["recording"] = self.recording_state();
     state["tape_skim"] = self.tape_skim_state();
     state["pool_skim"] = self.pool_skim_state();
@@ -780,6 +785,22 @@ impl Review {
           "transport_actions":playback::TRANSPORT, "cut_actions":playback::CUTS,
         });
         capabilities["comparison_layouts"] = json!(["split", "single"]);
+        capabilities["timeline_marks_actions"] = json!([
+          "state",
+          "in",
+          "out",
+          "go_in",
+          "go_out",
+          "clear_in",
+          "clear_out",
+          "clear",
+          "set",
+          "adjust",
+          "shot",
+          "play",
+          "loop",
+          "zoom"
+        ]);
         capabilities["index_filters"] = json!(["all", "transitions", "markers"]);
         capabilities["event_base"] = json!(1);
         capabilities["index_marker_base"] = json!(1);
@@ -978,6 +999,10 @@ impl Review {
       } => self.agent_flag(&segment_id, decision, window, cx)?,
       Command::View(view) => self.agent_view(view, window, cx)?,
       Command::Marks(action) => self.agent_marks(action, window, cx)?,
+      Command::TimelineMarks(action) => {
+        self.apply_timeline_marks(parked, action, cx)?;
+        return Ok(self.timeline_marks_state(parked));
+      }
       Command::Seek(target) => self.agent_seek(target, cx)?,
       Command::Cut(action) => self.agent_cut(action, window, cx)?,
       Command::Transport(action) => self.agent_transport(action, window, cx)?,

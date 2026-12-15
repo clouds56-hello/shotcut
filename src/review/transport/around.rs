@@ -65,7 +65,7 @@ impl Review {
     if self.preview.is_some() {
       // Render across edits in output time. One source timestamp can occupy
       // many output frames in a hold, so never invert it for the return.
-      self.audition_monitor(range, mode, cx);
+      self.audition_monitor(range, mode, false, cx);
     } else if self.monitor_position().is_some() {
       self.monitor_range(range, mode, cx);
     } else {
@@ -100,7 +100,7 @@ impl Review {
 
   pub(super) fn play_around_button(&self, cx: &Context<Self>) -> Stateful<Div> {
     let active = self.active_play_around().is_some();
-    let tip = if self.preview.is_none() && self.selection().is_some() {
+    let tip = if self.has_playable_marks() {
       "Play two seconds on either side and return to the playhead    ⌥/"
     } else {
       "Play two seconds on either side and return to the playhead    /"

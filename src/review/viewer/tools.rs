@@ -20,9 +20,29 @@ impl Review {
     {
       return false;
     }
+    if self.preview.is_some() && !m.platform {
+      use tape::TimelineMarks::*;
+      let action = match (key.key.as_str(), m.shift, m.alt) {
+        ("i", false, false) => Some(In {}),
+        ("o", false, false) => Some(Out {}),
+        ("x", false, false) => Some(Shot {}),
+        ("i", true, false) => Some(GoIn {}),
+        ("o", true, false) => Some(GoOut {}),
+        ("i", false, true) => Some(ClearIn {}),
+        ("o", false, true) => Some(ClearOut {}),
+        ("x", false, true) => Some(Clear {}),
+        _ => None,
+      };
+      if let Some(action) = action {
+        if !event.is_held {
+          self.timeline_mark_action(action, window, cx);
+        }
+        return true;
+      }
+    }
     if key.key == "/" && !m.shift && !m.platform {
       if !event.is_held {
-        if !m.alt && self.preview.is_none() && self.selection().is_some() {
+        if !m.alt && self.has_playable_marks() {
           self.preview_range(Audition::Once, window, cx);
         } else {
           self.preview_playhead(window, cx);

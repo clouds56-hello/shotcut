@@ -16,6 +16,8 @@ mod placements;
 mod recordings;
 pub(super) use recordings::SourceRequest;
 mod ruler;
+mod selection;
+pub(super) use selection::TimelineMarks;
 mod skimming;
 mod transitions;
 pub(super) use placements::Placements;
@@ -45,6 +47,8 @@ pub(super) struct SourceTape {
   map: TapeMap,
   viewport: Viewport,
   zoom_memory: viewport::ZoomMemory,
+  // These marks live on the sequence clock and stay with a parked tab.
+  timeline_marks: marks::Marks,
   thumb_grab: Option<f32>,
   detached: bool,
   drag: Option<Drag>,
@@ -77,6 +81,7 @@ impl Hover {
 enum DragTarget {
   Tape,
   Ruler,
+  Mark(selection::Handle),
   Key(lanes::Key, gpui::Point<Pixels>),
 }
 
@@ -272,6 +277,7 @@ impl SourceTape {
 
   fn set_map(&mut self, map: TapeMap) {
     self.map = map;
+    self.timeline_marks = Default::default();
     self.viewport = Viewport::fit(self.map.duration_ms());
     self.zoom_memory = Default::default();
     self.cancel();

@@ -556,6 +556,15 @@ impl Review {
     window: &mut Window,
     cx: &mut Context<Self>,
   ) -> Result<(), String> {
+    #[cfg(feature = "visual-tests")]
+    if let Marks::TestDrag {
+      edge,
+      delta_px,
+      cancel,
+    } = action
+    {
+      return self.test_mark_drag(edge, delta_px, cancel, window, cx);
+    }
     if self.preview.is_some() && matches!(action, Marks::Next {} | Marks::Previous {}) {
       return self.step_index_marker(matches!(action, Marks::Next {}), window, cx);
     }
@@ -569,11 +578,7 @@ impl Review {
       Marks::GoIn {} => self.jump_mark(marks::Mark::In, window, cx)?,
       Marks::GoOut {} => self.jump_mark(marks::Mark::Out, window, cx)?,
       #[cfg(feature = "visual-tests")]
-      Marks::TestDrag {
-        edge,
-        delta_px,
-        cancel,
-      } => self.test_mark_drag(edge, delta_px, cancel, window, cx)?,
+      Marks::TestDrag { .. } => unreachable!(),
       Marks::Adjust { edge, source_ms } => self.adjust_mark(edge, source_ms, window, cx)?,
       Marks::Clear {} => self.clear_marks(cx),
       Marks::Set { start_ms, end_ms } => {

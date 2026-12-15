@@ -1982,6 +1982,35 @@ fn project_background_replacement_and_playback_use_independent_cursors() {
   }
 }
 
+fn until(v: &Viewer, predicate: impl Fn(&Value) -> bool) -> Value {
+  let deadline = Instant::now() + Duration::from_secs(12);
+  loop {
+    let state = v.call(json!({"op":"state"}))["state"].take();
+    if predicate(&state) {
+      return state;
+    }
+    assert!(
+      Instant::now() < deadline,
+      "playback timed out at source {:?}, tape {:?}, media {:?}, playing {:?}, preview {:?}, error {:?}",
+      state["source_ms"],
+      state["tape_ms"],
+      state["media"],
+      state["playing"],
+      state["play_around"],
+      state["effects"]["error"]
+    );
+    thread::sleep(Duration::from_millis(20));
+  }
+}
+
+fn finished(v: &mut Viewer) {
+  let state = until(v, |s| {
+    s["playing"] == false && s["play_around"].is_null() && s["settled"] == true
+  });
+  v.wait_for(state["revision"].as_u64().unwrap());
+  assert!(v.state["play_around"].is_null());
+}
+
 #[path = "agent_live/authoring.rs"]
 mod authoring;
 #[path = "agent_live/clip_markers.rs"]
@@ -2002,6 +2031,8 @@ mod recordings;
 mod resume;
 #[path = "agent_live/sequence_tabs.rs"]
 mod sequence_tabs;
+#[path = "agent_live/timeline_marks.rs"]
+mod timeline_marks;
 #[path = "agent_live/versions.rs"]
 mod versions;
 #[path = "agent_live/zoom.rs"]

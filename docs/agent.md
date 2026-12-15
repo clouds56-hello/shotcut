@@ -273,6 +273,36 @@ Use `if_timeline` to guard against intervening edits. Range ends are exclusive. 
 
 Pointer previews leave the viewer when the pointer leaves a thumbnail. During playback they update only the thumbnail. Agent previews stay pinned until dismissed, replaced, or cleared by navigation or a pool change. Escape dismisses a preview before it clears the pool search. The `skim` toggle is shared with Files and Clips.
 
+### Mark a range on the timeline
+
+Use `timeline_marks` for a sequence or the active A/B version. Its clock is the sequence output in milliseconds. Source marks belong to Files and Clips. The two selections are independent.
+
+```jsonl
+{"op":"timeline_marks","action":"set","start_ms":1300,"end_ms":2900}
+{"op":"timeline_marks","action":"zoom"}
+{"op":"timeline_marks","action":"loop"}
+{"op":"transport","action":"pause"}
+{"op":"timeline_marks","action":"adjust","edge":"out","tape_ms":2499}
+{"op":"wait"}
+{"op":"timeline_marks","action":"play"}
+```
+
+| Action | Behavior |
+| --- | --- |
+| `state` | Read the current marks without changing the revision. The result is null when there are no marks. |
+| `in`, `out` | Set the edge from the current output frame. Out includes that frame. Crossing the opposite mark clears it. |
+| `shot` | Mark the dominant shot between joins, using the midpoint of any overlap. |
+| `set` | Use literal `start_ms` and exclusive `end_ms` within the sequence. |
+| `adjust` | Move `edge` (`in` or `out`) to the frame containing `tape_ms`. Keep the opposite edge and pause on the included picture in the active sequence. |
+| `go_in`, `go_out` | Pause on the first or last included picture. |
+| `zoom` | Frame the marked interval without seeking. The fixed playhead stays centered. |
+| `play`, `loop` | Play once through the last included picture or repeat the selection. Stop with `transport.pause`. |
+| `clear_in`, `clear_out`, `clear` | Remove one edge or both. A missing edge defaults to the corresponding timeline boundary. |
+
+Check `capabilities.timeline_marks_actions` for support. The command result and `state.timeline_marks` include the explicit `in_ms` and `out_ms` (nullable), the effective `range` with `start` and exclusive `end`, `duration_ms`, `frames`, `last_frame_ms`, `sequence_id` and `playback` (`once`, `loop` or null). The frame count includes an exact initial seek followed by output frame starts inside the interval. For a single pass, wait for `playing` to become false. A ready picture can appear before playback ends.
+
+The `playback` watch cursor covers mark changes in active and parked tabs. Specify `target_sequence` to read or change a parked tab's marks without moving either playhead. Seek, zoom and playback require the active tab. Use `if_timeline` on writes to guard against a different edit. Changes to the edit keep marks at their timeline times, clipping or clearing them if the sequence gets shorter. Marks last for the open view and stay out of undo history, drafts and exports.
+
 ### Mark a range in a recording
 
 Use the same `marks` operations in Files and Clips. The current range is available in `state.range`. A single In or Out extends to the opposite source edge. In Files each recording retains its own range in memory, independently of clip marks. A rescan drops ranges for removed or changed files. `files.list` includes the optional `range` on each row and `state.files.marked_count` counts marked files. No clip metadata is written.
@@ -382,7 +412,7 @@ For example, this trims the second shot in the [sample project](../README.md#ope
 ```
 
 - The response `state` describes the visible player. Read the requested sequence's result in `data`. Use `state.edit.draft_sequences` for unsaved tabs and `project.list` for each sequence's `open`, `draft` and `latest_version`. A background save returns a pending acknowledgement. Wait for completion and check `state.edit.error` and the saved version.
-- `target_sequence` supports `timeline`, `edit_index`, `trim`, `move`, `remove`, `undo`, `redo`, `shot`, `speed`, `transition`, `camera`, effects list/sample/keys/patch/replace/bypass, music state/hits/load/set/remove, edit export/save and render frame/range/export. Render status and cancellation use the job ID. Each job reports its sequence ID.
+- `target_sequence` supports `timeline`, `timeline_marks`, `edit_index`, `trim`, `move`, `remove`, `undo`, `redo`, `shot`, `speed`, `transition`, `camera`, effects list/sample/keys/patch/replace/bypass, music state/hits/load/set/remove, edit export/save and render frame/range/export. Render status and cancellation use the job ID. Each job reports its sequence ID.
 - Playback, seeking, focus and cut comparison belong to the visible player. Leave them alone when editing in the background. A pending proposed cut must be resolved on its tab before further background writes.
 - A missing target or an unsupported targeted operation fails. The viewer checks `if_timeline` and `if_effects` against the addressed sequence. After the reviewer switches tabs, an unscoped edit can fail if the last agent target differs from the visible sequence. Keep using explicit IDs to prevent an edit from landing on another sequence with matching shot names.
 - The viewer records applied changes in each `.cut` document. Use Save to assign a version number. In a legacy project drafts live in memory until saved. Explicitly discarding the visible draft leaves other tabs intact.

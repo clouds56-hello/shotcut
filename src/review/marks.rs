@@ -24,7 +24,7 @@ fn marker_range(point: &TimePoint, bounds: Range<u64>) -> Option<Range<u64>> {
 }
 
 impl Marks {
-  fn set(&mut self, edge: Mark, frame: Range<u64>) {
+  pub(super) fn set(&mut self, edge: Mark, frame: Range<u64>) {
     match edge {
       Mark::In => {
         self.start = Some(frame.start);
@@ -226,6 +226,17 @@ impl Review {
     window: &mut Window,
     cx: &mut Context<Self>,
   ) {
+    if self.preview.is_some() {
+      let action = if mode == Audition::Loop {
+        tape::TimelineMarks::Loop {}
+      } else {
+        tape::TimelineMarks::Play {}
+      };
+      if self.tape.marked_range().is_some() {
+        self.timeline_mark_action(action, window, cx);
+      }
+      return;
+    }
     self.clear_skim(cx);
     if self.monitor_position().is_some()
       && self.snapshot.ready
