@@ -15,22 +15,26 @@ fn adjacent(keys: &[u64], time: u64, forward: bool) -> Option<u64> {
   keys.get(index).copied()
 }
 
-impl Module {
-  // A key at the exclusive shot end belongs to the outgoing picture.
-  // Transition edges and global grades can cross that boundary.
-  fn seek_times(&self, end: u64, duration: u64) -> Vec<u64> {
-    let limit = match self.section {
-      Section::Transition | Section::Look => duration,
-      _ => end,
-    }
-    .saturating_sub(1);
-    self.keys_ms.iter().map(|&ms| ms.min(limit)).collect()
+impl Section {
+  fn shot_local(self) -> bool {
+    matches!(
+      self,
+      Self::Camera | Self::Speed | Self::Color | Self::Filters
+    )
+  }
+
+  // A terminal pose belongs to the outgoing picture. Global grades and
+  // transition edges can cross that boundary, but never leave the edit.
+  pub(in crate::review) fn key_time(self, ms: u64, end: u64, duration: u64) -> u64 {
+    let limit = if self.shot_local() { end } else { duration };
+    ms.min(limit.saturating_sub(1))
   }
 }
 
 #[derive(Serialize)]
 pub(super) struct KeyNavigation {
   current_index: Option<usize>,
+  exact_index: Option<usize>,
   previous_ms: Option<u64>,
   next_ms: Option<u64>,
   seek_ms: Vec<u64>,
@@ -38,9 +42,15 @@ pub(super) struct KeyNavigation {
 
 impl KeyNavigation {
   fn new(module: &Module, t: u64, end: u64, duration: u64) -> Self {
-    let seek_ms = module.seek_times(end, duration);
+    let seek_ms: Vec<_> = module
+      .keys_ms
+      .iter()
+      .map(|&ms| module.section.key_time(ms, end, duration))
+      .collect();
+    let current = current_index(&seek_ms, t);
     Self {
-      current_index: current_index(&seek_ms, t).map(|i| i + 1),
+      current_index: current.map(|i| i + 1),
+      exact_index: current.filter(|&i| seek_ms[i] == t).map(|i| i + 1),
       previous_ms: adjacent(&seek_ms, t, false),
       next_ms: adjacent(&seek_ms, t, true),
       seek_ms,
@@ -64,6 +74,100 @@ impl Inspector<'_> {
 }
 
 impl Review {
+  // The Inspector, timeline and API all number the same retained keys.
+  // Keep exclusive endpoints here so the original pose remains inspectable.
+  pub(in crate::review) fn shot_key_times(&self, row: usize, section: Section) -> Vec<u64> {
+    let Some(source) = self.tape.shot_range(row) else {
+      return Vec::new();
+    };
+    let id = self.shot_id(self.tape.shot_key(row));
+    let Some(shot) = self.tape.recipe.shots.get(id) else {
+      return Vec::new();
+    };
+    let timing = self.tape.timing();
+    match section {
+      Section::Camera => shot
+        .camera
+        .as_ref()
+        .map(|path| path.output_keys(timing, row, &source))
+        .unwrap_or_default(),
+      Section::Speed => shot
+        .speed
+        .keyframes
+        .iter()
+        .filter(|k| source.contains(&k.source_ms))
+        .filter_map(|k| timing.position(row, k.source_ms))
+        .collect(),
+      Section::Color | Section::Filters => shot
+        .grade_keys
+        .iter()
+        .filter_map(|k| {
+          timing
+            .start_ms(row)
+            .checked_add(k.time_ms)
+            .filter(|t| *t <= timing.end_ms(row))
+        })
+        .collect(),
+      _ => Vec::new(),
+    }
+  }
+
+  pub(in crate::review) fn seek_key(
+    &mut self,
+    shot_id: Option<&str>,
+    section: Section,
+    index: usize,
+    inspect: bool,
+    cx: &mut Context<Self>,
+  ) -> Result<(), String> {
+    const INVALID: &str = "Choose a one-based key index in the selected Inspector section.";
+    let i = index.checked_sub(1).ok_or(INVALID)?;
+    let row = if let Some(id) = shot_id {
+      if !section.shot_local() {
+        return Err("Use shot_id only for Camera, Speed, Color or Effects keys.".into());
+      }
+      self.agent_row(None, Some(id))?
+    } else {
+      self.monitor_point().ok_or("Open a sequence first.")?.1.row
+    };
+    let time = if section.shot_local() {
+      let ms = *self.shot_key_times(row, section).get(i).ok_or(INVALID)?;
+      section.key_time(ms, self.tape.timing().end_ms(row), self.tape_duration())
+    } else {
+      self
+        .shot_readout()
+        .and_then(|info| info.key_navigation(section, self.tape_duration()))
+        .and_then(|nav| nav.seek_ms.get(i).copied())
+        .ok_or(INVALID)?
+    };
+    self.jump_to_key(row, section, time, inspect, cx)
+  }
+
+  pub(in crate::review) fn jump_to_key(
+    &mut self,
+    row: usize,
+    section: Section,
+    time: u64,
+    inspect: bool,
+    cx: &mut Context<Self>,
+  ) -> Result<(), String> {
+    self.require_sequence_seek()?;
+    if section.shot_local() {
+      self.follow_shot_side(row, time);
+    }
+    if inspect {
+      self.set_panels(None, Some(true));
+    }
+    self.studio.section = section;
+    // Recenter even after a manual scroll away from the current key.
+    self.studio.requested_key.set(None);
+    self.studio.parameter_focus.set(None);
+    self.studio.key_focus.set(None);
+    self.clear_skim(cx);
+    self.seek_tape(time, 0., cx);
+    Ok(())
+  }
+
   pub(in crate::review) fn step_inspector_key(
     &mut self,
     forward: bool,
@@ -80,10 +184,8 @@ impl Review {
       nav.previous_ms
     }
     .ok_or("No key in that direction in the selected section.")?;
-    // A jump can land on the active key after the user browsed away.
-    self.studio.parameter_focus.set(None);
-    self.studio.key_focus.set(None);
-    self.seek_tape(time, 0., cx);
+    let row = self.monitor_point().ok_or("Open a sequence first.")?.1.row;
+    self.jump_to_key(row, self.studio.section, time, false, cx)?;
     self.focus_player(window, cx);
     Ok(())
   }
@@ -124,7 +226,13 @@ impl Review {
     Some((f32::from(offset).max(0.) / ROW_HEIGHT) as usize + 1)
   }
 
-  fn key_value(&self, row: usize, section: Section, t: u64, index: usize) -> String {
+  pub(in crate::review) fn key_value(
+    &self,
+    row: usize,
+    section: Section,
+    t: u64,
+    index: usize,
+  ) -> String {
     let timing = self.tape.timing();
     let source = timing.source_at(row, t as f64).unwrap_or_default();
     let local = t.saturating_sub(timing.start_ms(row));
@@ -135,7 +243,10 @@ impl Review {
       Section::Camera => {
         let pose = shot
           .and_then(|s| s.camera.as_ref())
-          .map(|c| c.at(source, local as f64))
+          .map(|c| {
+            c.at(source, local as f64)
+              .constrained(source_aspect(self.clip_at(self.visible[row])))
+          })
           .unwrap_or_default();
         format!("{:.2}×   {:+.1}°", pose.zoom, pose.roll_deg)
       }
@@ -197,6 +308,7 @@ impl Review {
           .map(|i| {
             let ms = keys[i];
             let active = Some(i) == current;
+            let exact = Some(i + 1) == navigation.exact_index;
             let value = view.key_value(row, section, ms, i);
             let weak = entity.downgrade();
             div()
@@ -215,15 +327,26 @@ impl Review {
               .gap_2()
               .items_center()
               .cursor_pointer()
-              .bg(rgb(if active { SELECTED } else { BASE }))
-              .text_color(rgb(if active { ACCENT } else { MUTED }))
+              .bg(rgb(if exact {
+                0x45351f
+              } else if active {
+                SELECTED
+              } else {
+                BASE
+              }))
+              .text_color(rgb(if exact {
+                TRANSITION
+              } else if active {
+                ACCENT
+              } else {
+                MUTED
+              }))
               .hover(|s| s.bg(rgb(RAISED)).text_color(rgb(TEXT)))
-              .child(
-                div()
-                  .w(px(23.))
-                  .text_size(px(10.))
-                  .child(format!("{:02}", i + 1)),
-              )
+              .child(div().w(px(23.)).text_size(px(10.)).child(if exact {
+                format!("◆{:02}", i + 1)
+              } else {
+                format!("{:02}", i + 1)
+              }))
               .child(timecode(format_time(ms)).text_size(px(10.)))
               .child(
                 div()
@@ -235,8 +358,9 @@ impl Review {
               )
               .on_click(move |_, w, cx| {
                 let _ = weak.update(cx, |v, cx| {
-                  v.seek_tape(ms, 0., cx);
-                  v.focus_player(w, cx);
+                  if v.jump_to_key(row, section, ms, false, cx).is_ok() {
+                    v.focus_player(w, cx);
+                  }
                 });
               })
           })
@@ -331,6 +455,8 @@ mod tests {
     let nav = KeyNavigation::new(&module, 499, 500, 900);
     assert_eq!(nav.seek_ms, [0, 480, 499]);
     assert_eq!(nav.current_index, Some(3));
+    assert_eq!(nav.exact_index, Some(3));
+    assert_eq!(KeyNavigation::new(&module, 498, 500, 900).exact_index, None);
     assert_eq!(nav.previous_ms, Some(480));
     assert_eq!(nav.next_ms, None);
     module.section = Section::Transition;

@@ -176,7 +176,8 @@ impl Review {
     self.preview.as_ref()?;
     let (time, p) = self.monitor_point()?;
     let timing = self.tape.timing();
-    let (key, source) = self.tape_shots().nth(p.row)?;
+    let source = self.tape.shot_range(p.row)?;
+    let key = self.tape.shot_key(p.row);
     let id = self.shot_id(key);
     let start = timing.start_ms(p.row);
     let end = timing.end_ms(p.row);
@@ -187,11 +188,7 @@ impl Review {
     let b = shot.bypass;
     let layer = recipe.layer(id, p.source_ms, local as f64);
     let camera = layer.camera.constrained(source_aspect(self.clip_at(key)));
-    let keys = shot
-      .camera
-      .as_ref()
-      .map(|path| path.output_keys(timing, p.row, &source))
-      .unwrap_or_default();
+    let keys = self.shot_key_times(p.row, Section::Camera);
     let mut modules = vec![Module {
       section: Section::Camera,
       label: "Camera",
@@ -230,12 +227,6 @@ impl Review {
     }];
     let rate = timing.rate_at(p.row, time as f64);
     let speed = &shot.speed;
-    let speed_keys = speed
-      .keyframes
-      .iter()
-      .filter(|k| source.contains(&k.source_ms))
-      .filter_map(|k| timing.position(p.row, k.source_ms))
-      .collect();
     modules.push(Module {
       section: Section::Speed,
       label: "Speed",
@@ -259,13 +250,9 @@ impl Review {
           ),
         ),
       ],
-      keys_ms: speed_keys,
+      keys_ms: self.shot_key_times(p.row, Section::Speed),
     });
-    let grade_keys: Vec<_> = shot
-      .grade_keys
-      .iter()
-      .filter_map(|k| start.checked_add(k.time_ms).filter(|t| *t <= end))
-      .collect();
+    let grade_keys = self.shot_key_times(p.row, Section::Color);
     let g = layer.grade;
     modules.push(Module {
       section: Section::Color,

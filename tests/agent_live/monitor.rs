@@ -14,6 +14,86 @@ fn dissolve() -> (tempfile::TempDir, Viewer) {
   (dir, viewer)
 }
 
+fn keyed_dissolve() -> (tempfile::TempDir, Viewer) {
+  let (dir, mut v) = dissolve();
+  for (id, times) in [
+    ("intro", vec![0, 343, 950, 1000]),
+    ("middle", vec![1020, 1390, 1800]),
+  ] {
+    let keys = times
+      .into_iter()
+      .map(|ms| json!({"time_ms":ms,"center_x":0.5,"center_y":0.5,"zoom":1.2}))
+      .collect::<Vec<_>>();
+    v.change(json!({
+      "op":"shot","action":"patch","shot_id":id,"patch":{"camera":{"keyframes":keys}}
+    }));
+  }
+  v.change(json!({
+    "op":"speed","action":"set_curve","shot_id":"middle",
+    "speed":{"keyframes":[{"source_ms":1040},{"source_ms":1500,"hold_ms":120}]}
+  }));
+  (dir, v)
+}
+
+#[test]
+#[ignore = "reviews shot keys on both sides of an offscreen dissolve"]
+fn motion_key_seeks_preserve_the_input_and_keep_browsing_independent() {
+  let (_dir, mut v) = keyed_dissolve();
+  let initial = v.timeline();
+  v.change(json!({"op":"seek","tape_ms":500}));
+  v.change(json!({"op":"view","inspector_section":"camera","key_index":4}));
+  assert_eq!(v.state["tape_ms"], 500);
+  let nav = |v: &Viewer| {
+    v.call(json!({"op":"effects","action":"inspect"}))["data"]["key_navigation"].clone()
+  };
+  assert_eq!(nav(&v)["current_index"], 2);
+  assert!(nav(&v)["exact_index"].is_null());
+  v.change(json!({"op":"transport","action":"next_key"}));
+  check_frame(&v, 950, "source", "intro", 950, "outgoing");
+  assert_eq!(nav(&v)["exact_index"], 3);
+  v.change(json!({"op":"seek","key_index":4}));
+  check_frame(&v, 999, "source", "intro", 999, "outgoing");
+  assert_eq!(nav(&v)["exact_index"], 4);
+  v.change(json!({"op":"effects","action":"view","view":"framing"}));
+  v.change(
+    json!({"op":"seek","shot_id":"middle","inspector_section":"camera",
+    "key_index":1,"if_timeline":initial["timeline_id"]}),
+  );
+  check_frame(&v, 787, "framing_incoming", "middle", 1020, "incoming");
+  v.change(json!({"op":"view","inspector":false}));
+  v.change(json!({"op":"seek","inspector_section":"speed","key_index":1,"inspect":true}));
+  check_frame(&v, 807, "framing_incoming", "middle", 1040, "incoming");
+  assert_eq!(v.state["view"]["visible_panels"]["inspector"], true);
+  assert_eq!(v.state["view"]["inspector_section"], "speed");
+  v.change(json!({"op":"seek","key_index":2}));
+  assert_eq!(v.state["tape_ms"], 1267);
+  assert_eq!(v.state["source_ms"], 1500);
+  assert_eq!(nav(&v)["exact_index"], 2);
+  v.change(json!({"op":"seek","tape_ms":1300}));
+  assert_eq!(v.state["source_ms"], 1500);
+  assert!(nav(&v)["exact_index"].is_null());
+  for invalid in [
+    json!({"op":"seek","key_index":0}),
+    json!({"op":"seek","key_index":3}),
+    json!({"op":"seek","key_index":1,"shot_id":"absent"}),
+    json!({"op":"seek","key_index":1,"tape_ms":900}),
+    json!({"op":"seek","key_index":1,"event":1}),
+    json!({"op":"seek","key_index":1,"if_timeline":"stale"}),
+    json!({"op":"seek","key_index":1,"shot_id":"intro","inspector_section":"look"}),
+    json!({"op":"seek","tape_ms":0,"inspector_section":"speed"}),
+  ] {
+    v.reject(invalid);
+  }
+  assert_eq!(v.call(json!({"op":"state"}))["state"]["tape_ms"], 1300);
+  v.change(json!({"op":"effects","action":"view","view":"program"}));
+  v.change(json!({"op":"seek","shot_id":"intro","inspector_section":"camera","key_index":2}));
+  assert_eq!(v.state["tape_ms"], 343);
+  assert_eq!(v.state["effects"]["view"], "program");
+  v.change(json!({"op":"seek","inspector_section":"transition","key_index":2}));
+  check_frame(&v, 884, "program", "middle", 1117, "incoming");
+  assert_eq!(v.timeline(), initial);
+}
+
 fn check_frame(v: &Viewer, time: u64, view: &str, shot: &str, source: u64, input: &str) {
   let state = &v.state;
   assert_eq!(state["tape_ms"], time);

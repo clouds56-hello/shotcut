@@ -1273,7 +1273,7 @@ fn frame_retime_and_render_an_edit_through_the_live_agent() {
   let navigation = viewer.call(inspect.clone())["data"]["key_navigation"].clone();
   assert_eq!(
     navigation,
-    json!({"current_index":1,"previous_ms":200,"next_ms":null,"seek_ms":[200]})
+    json!({"current_index":1,"exact_index":null,"previous_ms":200,"next_ms":null,"seek_ms":[200]})
   );
   viewer.reject(next.clone());
   viewer.change(back.clone());

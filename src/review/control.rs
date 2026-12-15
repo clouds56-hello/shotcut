@@ -727,6 +727,7 @@ impl Review {
           "marks_actions":["in","out","go_in","go_out","adjust","clear","set","marker","next","previous","play","loop"],
           "transport_actions":playback::TRANSPORT, "cut_actions":playback::CUTS,
         });
+        capabilities["seek_key_base"] = json!(1);
         capabilities["source_tape_actions"] = json!(["overview", "frame_recording", "skim"]);
         capabilities["file_tape"] = json!(true);
         capabilities["file_tape_zoom"] = json!(["fit", "recording", "center", "in", "out"]);

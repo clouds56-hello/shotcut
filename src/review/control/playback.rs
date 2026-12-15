@@ -26,6 +26,8 @@ pub(super) const CUTS: &[&str] = &[
 pub(super) struct Seek {
   tape_ms: Option<u64>,
   event: Option<usize>,
+  key_index: Option<usize>,
+  inspector_section: Option<studio::Section>,
   #[serde(default)]
   inspect: bool,
   timecode: Option<String>,
@@ -87,6 +89,27 @@ impl Review {
 
   pub(super) fn agent_seek(&mut self, target: Seek, cx: &mut Context<Self>) -> Result<(), String> {
     self.keep_cut()?;
+    if let Some(index) = target.key_index {
+      if self.preview.is_none()
+        || target.event.is_some()
+        || target.timecode.is_some()
+        || target.tape_ms.is_some()
+        || target.segment_id.is_some()
+        || target.source_ms.is_some()
+      {
+        return Err("Use key_index as the only position on an open sequence.".into());
+      }
+      return self.seek_key(
+        target.shot_id.as_deref(),
+        target.inspector_section.unwrap_or(self.studio.section),
+        index,
+        target.inspect,
+        cx,
+      );
+    }
+    if target.inspector_section.is_some() {
+      return Err("Specify a key_index to seek in an Inspector section.".into());
+    }
     if self.files.active() {
       if target.segment_id.is_none()
         && target.shot_id.is_none()
@@ -119,7 +142,7 @@ impl Review {
       return self.seek_event(*event, target.inspect, cx);
     }
     if target.inspect {
-      return Err("Choose an event number to inspect.".into());
+      return Err("Choose an event or key number to inspect.".into());
     }
     let tape_ms = if let Some(value) = target.timecode {
       if target.tape_ms.is_some() || self.preview.is_none() {

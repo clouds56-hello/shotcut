@@ -47,12 +47,7 @@ impl SourceTape {
 }
 
 impl Review {
-  pub(in crate::review) fn seek_event(
-    &mut self,
-    event: EditEvent,
-    inspect: bool,
-    cx: &mut Context<Self>,
-  ) -> Result<(), String> {
+  pub(in crate::review) fn require_sequence_seek(&self) -> Result<(), String> {
     if self.preview.is_none()
       || self.comparison.active()
       || self.tape.dragging()
@@ -62,6 +57,16 @@ impl Review {
     {
       return Err("Finish the current interaction and use a single sequence viewer.".into());
     }
+    Ok(())
+  }
+
+  pub(in crate::review) fn seek_event(
+    &mut self,
+    event: EditEvent,
+    inspect: bool,
+    cx: &mut Context<Self>,
+  ) -> Result<(), String> {
+    self.require_sequence_seek()?;
     if inspect {
       self.set_panels(None, Some(true));
       self.studio.section = if event.transition.is_some() {
