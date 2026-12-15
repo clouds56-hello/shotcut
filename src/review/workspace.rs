@@ -532,14 +532,11 @@ impl Render for Review {
           }))
       })
       .when(!composing && !self.comparison.active(), |root| {
-        root.on_action(cx.listener(|view, _: &LoopRange, window, cx| {
-          view.preview_range(Audition::Loop, window, cx)
-        }))
+        root.on_action(cx.listener(|view, _: &LoopRange, window, cx| view.loop_key(window, cx)))
       })
       .when(!composing, |root| {
-        root.on_action(
-          cx.listener(|view, _: &TogglePlayback, window, cx| view.toggle_playback(window, cx)),
-        )
+        root
+          .on_action(cx.listener(|view, _: &TogglePlayback, window, cx| view.play_key(window, cx)))
       })
       .when(preview && !composing, |root| {
         root
@@ -623,7 +620,10 @@ impl Render for Review {
                             None => this.child(self.file_inspector(layout.inspector, window, cx)),
                           })
                           .when(inspector && preview, |this| {
-                            this.child(self.shot_inspector(layout.inspector, viewport.height, cx))
+                            this.child(self.timeline_input(
+                              self.shot_inspector(layout.inspector, viewport.height, cx),
+                              cx,
+                            ))
                           })
                           .when(notes_open && !layout.notes_below, |this| {
                             this.child(self.note_panel(false, layout.notes, cx))
@@ -649,7 +649,8 @@ impl Render for Review {
                         });
                         this
                           .when(self.tape.enabled, |stack| {
-                            stack.child(self.tape_overview(width, viewport.height, window, cx))
+                            let tape = self.tape_overview(width, viewport.height, window, cx);
+                            stack.child(self.timeline_input(tape, cx))
                           })
                           .children(detail)
                       }),

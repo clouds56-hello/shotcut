@@ -83,7 +83,9 @@ pub(crate) struct MusicPlayer {
 }
 
 impl MusicPlayer {
-  pub(crate) fn open(path: &Path) -> Result<Self, String> {
+  /// Validate the decoded file and duration in both modes. Hidden review
+  /// uses the picture clock and must never start the hardware output queue.
+  pub(crate) fn open(path: &Path, offscreen: bool) -> Result<(u64, Option<Self>), String> {
     // The file URL is retained during initialization. The player stays on
     // this thread and starts muted until the viewer applies its mix.
     autoreleasepool(|_| unsafe {
@@ -94,19 +96,22 @@ impl MusicPlayer {
       if !duration.is_finite() || duration < 1. || duration > i64::MAX as f64 {
         return Err(MusicError::Duration.into());
       }
+      let duration_ms = duration as u64;
+      if offscreen {
+        return Ok((duration_ms, None));
+      }
       player.setVolume(0.);
       if !player.prepareToPlay() {
         return Err(MusicError::Output.into());
       }
-      Ok(Self {
-        player,
-        duration_ms: duration as u64,
-      })
+      Ok((
+        duration_ms,
+        Some(Self {
+          player,
+          duration_ms,
+        }),
+      ))
     })
-  }
-
-  pub(crate) fn duration_ms(&self) -> u64 {
-    self.duration_ms
   }
 
   pub(crate) fn position_ms(&self) -> u64 {

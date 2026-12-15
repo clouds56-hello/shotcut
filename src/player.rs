@@ -9,7 +9,7 @@ use objc2::{
   runtime::{Bool, ProtocolObject},
 };
 use objc2_av_foundation::{
-  AVAssetTrack, AVPlayer, AVPlayerActionAtItemEnd, AVPlayerItem,
+  AVAssetTrack, AVMediaTypeAudio, AVPlayer, AVPlayerActionAtItemEnd, AVPlayerItem,
   AVPlayerItemDidPlayToEndTimeNotification, AVPlayerItemStatus, AVPlayerStatus,
 };
 use objc2_av_kit::{AVPlayerView, AVPlayerViewControlsStyle};
@@ -61,6 +61,7 @@ pub struct Player {
   surface: Retained<AVPlayerView>,
   clip: Option<Playback>,
   muted: bool,
+  offscreen: bool,
 }
 
 /// A paused neighbor whose initial seek runs without disturbing the viewer.
@@ -86,7 +87,7 @@ impl WarmClip {
 }
 
 impl Player {
-  pub fn new(window: &mut Window, cx: &mut App) -> Result<Self, String> {
+  pub fn new(window: &mut Window, cx: &mut App, offscreen: bool) -> Result<Self, String> {
     let main_thread = MainThreadMarker::new()
       .ok_or_else(|| "The video view must be created on the main thread.".to_string())?;
     // SAFETY: The player view is created and configured on the AppKit main thread.
@@ -105,7 +106,8 @@ impl Player {
       surface,
       view,
       clip: None,
-      muted: false,
+      muted: offscreen,
+      offscreen,
     })
   }
 
@@ -124,7 +126,7 @@ impl Player {
 
   pub fn load(&mut self, asset: PreparedMedia, at_ms: u64) -> Result<(), String> {
     self.unload();
-    self.clip = Some(Playback::new(asset, at_ms, self.muted)?);
+    self.clip = Some(Playback::new(asset, at_ms, self.muted, self.offscreen)?);
     Ok(())
   }
 
@@ -134,7 +136,7 @@ impl Player {
     } else {
       asset.start_ms
     };
-    Playback::new(asset, at_ms, self.muted).map(WarmClip)
+    Playback::new(asset, at_ms, self.muted, self.offscreen).map(WarmClip)
   }
 
   /// Switch only after `WarmClip::prepare` has confirmed the initial seek.
@@ -277,6 +279,7 @@ impl Player {
   }
 
   pub fn set_muted(&mut self, muted: bool) {
+    let muted = muted || self.offscreen;
     if self.muted == muted {
       return;
     }
@@ -359,6 +362,7 @@ struct Playback {
   at_end: bool,
   attached: bool,
   seek_failed: bool,
+  disable_audio_on_ready: bool,
 }
 
 struct Scan {
@@ -443,7 +447,7 @@ impl Drop for Playback {
 }
 
 impl Playback {
-  fn new(asset: PreparedMedia, at_ms: u64, muted: bool) -> Result<Self, String> {
+  fn new(asset: PreparedMedia, at_ms: u64, muted: bool, offscreen: bool) -> Result<Self, String> {
     if asset.start_ms >= asset.end_ms || asset.end_ms > i64::MAX as u64 {
       return Err("Invalid clip time range.".into());
     }
@@ -477,6 +481,7 @@ impl Playback {
       at_end: false,
       attached: false,
       seek_failed: false,
+      disable_audio_on_ready: offscreen,
     };
     clip.request_seek(at_ms, 0.);
     Ok(clip)
@@ -553,6 +558,24 @@ impl Playback {
     if seek.in_flight.is_some() || unsafe { self.item.status() } != AVPlayerItemStatus::ReadyToPlay
     {
       return;
+    }
+    if self.disable_audio_on_ready {
+      // Muting alone still starts an output queue. Its hardware clock can
+      // stall a hidden player's video and even block currentTime on pause.
+      // SAFETY: Track selection is available at ReadyToPlay. This runs on
+      // the main thread before the first seek of each local item.
+      unsafe {
+        if let Some(audio) = AVMediaTypeAudio {
+          let tracks = self.item.tracks();
+          for index in 0..tracks.count() {
+            let track = tracks.objectAtIndex(index);
+            if track.assetTrack().is_some_and(|t| &*t.mediaType() == audio) {
+              track.setEnabled(false);
+            }
+          }
+        }
+      }
+      self.disable_audio_on_ready = false;
     }
     // At the out point, hold a frame from within the clip while reporting the
     // exact out point to the timeline.

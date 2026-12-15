@@ -511,7 +511,7 @@ impl Review {
       self.open_monitor(t, 1., cx);
       return true;
     }
-    match m.poll(self.offscreen || self.muted, cx) {
+    match m.poll(self.offscreen, self.muted, cx) {
       Ok(false) => return true,
       Ok(true) if m.end && m.rate != 0. => {
         if let Some(preview) = &self.studio.audition {
@@ -574,7 +574,7 @@ impl Review {
 
   pub(super) fn sync_monitor_audio(&self) -> bool {
     if let Some(m) = &self.studio.monitor {
-      m.mute(self.offscreen || self.muted);
+      m.mute(self.muted);
       true
     } else {
       false
@@ -606,15 +606,14 @@ impl Review {
         {
           self.clear_monitor_audition();
         }
-        let d = if matches!(cmd, Reverse) { -1. } else { 1. };
         let speed = if matches!(cmd, Toggle) {
           1.
         } else {
-          d * (rate * d * 2.).clamp(1., 4.)
+          transport::shuttle_rate(rate, matches!(cmd, Reverse))
         };
-        let t = if t == duration && d > 0. {
+        let t = if t == duration && speed > 0. {
           0
-        } else if t == 0 && d < 0. {
+        } else if t == 0 && speed < 0. {
           duration
         } else {
           t

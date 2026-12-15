@@ -159,6 +159,7 @@ impl Review {
             && v.tape.shot_key(marker.row) == key
             && v.seek_index_marker(index, false, cx).is_ok()
           {
+            v.select_timeline(cx);
             v.focus_player(w, cx);
           }
         });

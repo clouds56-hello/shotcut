@@ -37,7 +37,7 @@ After a settled wait, `{"op":"session"}` returns the current session snapshot wi
 
 Check `capabilities.sequence_monitors`. Each working sequence in `project.list` has a `monitor` value, including tabs that have yet to load. In a session, `workspace.monitors` maps sequence IDs to non-default modes. Missing entries use `program`. `workspace.clip_monitor` belongs to Clips. A temporary hold and a history preview leave the working view intact. The [monitor API](effects.md#inspect-a-camera) also accepts a parked target.
 
-The optional `workspace.source_viewer` bookmark is shared across timeline tabs. On resume the app looks up the recording by name and the clip by ID when present. It restores the paused frame, visibility preference and mute setting. Marks return only when the media bounds still match. A missing recording or clip leaves the timeline usable.
+The optional `workspace.source_viewer` bookmark is shared across timeline tabs. On resume the app looks up the recording by name and the clip by ID when present. It restores the paused frame, visibility preference, focus and mute setting. Bookmarks saved before focus support default to the timeline. Marks return only when the media bounds still match. A missing recording or clip leaves the timeline usable.
 
 Saved A/B comparisons have `workspace.page` set to `comparison` and a [comparison bookmark](agent-edits.md#resume-a-comparison). While comparing, the live `state.view.page` remains `preview` and `state.edit.mode` is `compare`. Cut inspection, paired cut playback and pick previews keep the last usable workspace. Historical previews reopen at the working head. A missing tab falls back to Clips. Offscreen windows may read a session but never save it.
 
@@ -265,6 +265,10 @@ Send `{"op":"view","viewer_markers":true}` to show marker text on the paused vie
 
 Check `capabilities.source_viewer_actions`. Open a sequence outside cinema and comparison. `source_viewer` controls the original on the left independently of the timeline on the right. All source times are absolute recording milliseconds. Wait for the loaded item or a seek to settle before marking a frame.
 
+The keyboard target is independent of agent commands. Use `transport`, `seek` and `timeline_marks` for the timeline, and `source_viewer` actions for the source. Loading or seeking from code preserves the current target. The first agent load leaves keyboard control on the timeline. Selecting a clip in the side-by-side viewer by hand activates Source.
+
+Read `state.source_viewer.focus` for `source` or `timeline` while both pictures are visible and null while the source is hidden. To change the keyboard target explicitly, send `{"op":"source_viewer","action":"focus","viewer":"source"}` or use `"viewer":"timeline"`. The accepted values are in `capabilities.source_viewer_focus`. This changes neither playhead and leaves text input and window activation alone.
+
 ```jsonl
 {"op":"source_viewer","action":"load","source_file":"take.mov","source_ms":3400}
 {"op":"wait"}
@@ -277,8 +281,9 @@ Check `capabilities.source_viewer_actions`. Open a sequence outside cinema and c
 ```
 
 - Supply exactly one of `source_file` or `clip_id` for `load`. Omit `source_ms` to start at the beginning of the recording or clip. Use `match` for the source frame at the timeline playhead, or `load_skim` to keep a ready Media Pool preview. Loading a different item clears the marks.
-- Use `play`, `pause`, `step_back`, `step_forward` and `seek` for the left picture. Use `mute` with `muted:true` or `false` for its audio. The timeline has audio priority during playback. The master mute applies to both viewers.
-- `in` includes the displayed frame and `out` sets the exclusive end just past it. An unset edge uses the loaded item's boundary. `play_range` plays the selection once. `clear` removes both marks.
+- Use `play`, `pause`, `step_back`, `step_forward` and `seek` for the left picture. Use `forward` and `reverse` to shuttle at 1×, 2× and 4× with repeated calls. Use `mute` with `muted:true` or `false` for its audio. The timeline has audio priority during playback. The master mute applies to both viewers.
+- `in` includes the displayed frame and `out` sets the exclusive end just past it. An unset edge uses the loaded item's boundary. `go_in` and `go_out` pause on the first and last included frames. `mark_all` selects the full item. `clear_in`, `clear_out` and `clear` remove one mark or both.
+- `play_range` plays the selection once. `loop` starts or stops repeating it. `play_around` plays through the source playhead and returns to it. Optional `before_ms` and `after_ms` each default to 2000 and the preview stays inside the loaded item. Read `rate`, `looping` and `play_around` for the playback speed, repetition and any temporary preview bounds and anchor.
 - The read-only `reference` action returns `data.source_file`, optional `data.clip_id`, `data.start_ms` and `data.end_ms`. With no marks it returns the entire loaded item. Load or dismiss an on-screen skim first. The top-level `reference` operation still addresses the timeline.
 - `hide` pauses the source and keeps its marks for `show`. `close` unloads it. Switching to A/B temporarily hides the source.
 
@@ -671,7 +676,7 @@ Run `cargo test` for model and socket tests. The macOS integration suite generat
 cargo test --features visual-tests --test agent_live -- --include-ignored --test-threads=1
 ```
 
-The test harness always launches the native viewer with `--offscreen`. That option requires a private agent socket. The process runs without a Dock icon or visible window, keeps local audio outputs silent and ignores requests to bring the window forward. The logical mute setting and rendered media are unchanged. With `--resume`, an offscreen viewer can read an existing session without overwriting it. Edits still write to disk. Use temporary media and an isolated project copy.
+The test harness always launches the native viewer with `--offscreen`. That option requires a private agent socket. The process runs without a Dock icon or visible window, keeps local audio outputs silent and ignores requests to bring the window forward. In offscreen mode native players disable audio tracks before their first seek. Soundtracks still decode and the monitor checks the rendered mix without starting the hardware output queue. Logical mute, mix settings and exported audio are unchanged. These checks do not measure audible output or hardware synchronization. With `--resume`, an offscreen viewer can read an existing session without overwriting it. Edits still write to disk. Use temporary media and an isolated project copy.
 
 For a visual check, start a dedicated offscreen viewer in one terminal. Substitute your test clip and media folders.
 
@@ -723,6 +728,8 @@ Use `{"op":"media_pool","action":"test_menu","shot_id":"turn"}` for a secondary 
 In the same test scene use `{"op":"media_pool","action":"test_pointer","row":1,"anchor":0.5}` to move across a rendered thumbnail. Rows count filtered results starting at one. Omit `anchor` to leave the picture or set `open:true` with an anchor to Shift-click. For an ordinary or Option-click, pass `click:"select"` or `click:"source"` with an anchor and omit `open`. Use `test_monitor` with `pool-skim`, `key-s`, `key-escape`, `open-pool-skim` and `end-pool-skim` to exercise the toggle, keyboard and pinned preview buttons.
 
 With `test_monitor`, use `dual-viewer`, `match-source-viewer`, `key-dual-viewer` and `key-match-viewer` to toggle or match the source. Use `source-ruler` or `record-ruler` with `drag_px` for a scrub. Source controls include `source-play`, `source-step-back`, `source-step-forward`, `source-in`, `source-out`, `source-clear`, `source-play-range` and `source-mute`. A pinned preview exposes `load-source-skim` and `dismiss-source-skim`.
+
+In the same scene, click `focus-source` or `focus-timeline` or send `key-switch-viewer` for Q. Use `key-compare-cut` for Shift-Q. Check the focused side with `key-space`, `key-left`, `key-right`, `key-reverse`, `key-stop`, `key-forward`, the mark shortcuts and `key-loop`. In a disposable fixture, `key-delete` and `key-move-left` can verify that source focus protects the edit.
 
 In a settled offscreen thumbnail grid, send `{"op":"test_grid_slider","start":0.4,"end":1.0}` to drag the rendered slider to the largest thumbnail. Fractions run from 0 to 1. Omit `end` to click, or pass `reset:true` without `end` for a double-click. This requires `visual-tests`.
 

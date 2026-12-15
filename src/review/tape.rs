@@ -381,6 +381,7 @@ impl Review {
   pub(super) fn jump_marker(&mut self, forward: bool, window: &mut Window, cx: &mut Context<Self>) {
     if self.preview.is_some() {
       if self.step_index_marker(forward, window, cx).is_ok() {
+        self.select_timeline(cx);
         self.focus_player(window, cx);
       }
       return;

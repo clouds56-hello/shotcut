@@ -715,6 +715,7 @@ impl Review {
           return;
         }
         if key.is_some() {
+          v.select_timeline(cx);
           let time = v.tape.timing().join_ms(row);
           v.follow_shot_side(row, time);
           v.seek_tape(time, 0., cx);

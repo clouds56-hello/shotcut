@@ -5,7 +5,12 @@ use std::ops::Range;
 pub(in crate::review) const DEFAULT_ROLL_MS: u64 = 2000;
 
 impl PlayAround {
-  fn bounded(anchor_ms: u64, bounds: Range<u64>, before: u64, after: u64) -> Option<Self> {
+  pub(in crate::review) fn bounded(
+    anchor_ms: u64,
+    bounds: Range<u64>,
+    before: u64,
+    after: u64,
+  ) -> Option<Self> {
     let start_ms = anchor_ms.saturating_sub(before).max(bounds.start);
     let end_ms = anchor_ms.saturating_add(after).min(bounds.end);
     (start_ms < end_ms && start_ms <= anchor_ms && anchor_ms <= end_ms).then_some(Self {

@@ -272,7 +272,7 @@ impl Monitor {
     }
   }
 
-  pub fn poll(&mut self, muted: bool, cx: &mut App) -> Result<bool, String> {
+  pub fn poll(&mut self, offscreen: bool, muted: bool, cx: &mut App) -> Result<bool, String> {
     if self.end {
       return Ok(false);
     }
@@ -322,8 +322,8 @@ impl Monitor {
           break;
         }
         Ok(Event::Audio(path, offset)) => {
-          let audio = MusicPlayer::open(&path)?;
-          self.queued_audio = Some((audio, offset));
+          let (_, output) = MusicPlayer::open(&path, offscreen)?;
+          self.queued_audio = output.map(|audio| (audio, offset));
         }
         Ok(Event::Picture(pair)) => self.next = Some(pair),
       }

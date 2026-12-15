@@ -43,9 +43,9 @@ impl Analysis {
     })
   }
 
-  pub(super) fn open(self, settings: MusicSettings) -> Result<Track, String> {
-    let player = MusicPlayer::open(&settings.path)?;
-    let duration_ms = self.duration_ms.min(player.duration_ms());
+  pub(super) fn open(self, settings: MusicSettings, offscreen: bool) -> Result<Track, String> {
+    let (duration, player) = MusicPlayer::open(&settings.path, offscreen)?;
+    let duration_ms = self.duration_ms.min(duration);
     Ok(Track {
       mix: settings.mix(),
       path: settings.path,
@@ -104,14 +104,14 @@ impl PreparedPair {
 
   // Called on the viewer thread. If B fails, A is dropped before either
   // player can replace the current soundtrack.
-  pub(in crate::review) fn open(self) -> Result<[Music; 2], String> {
+  pub(in crate::review) fn open(self, offscreen: bool) -> Result<[Music; 2], String> {
     let mut music = [Music::default(), Music::default()];
     for (i, prepared) in self.0.into_iter().enumerate() {
       if let Some(track) = prepared {
         let side = ["A", "B"][i];
         let opened = track
           .analysis
-          .open(track.settings)
+          .open(track.settings, offscreen)
           .map_err(|error| format!("Could not open music for {side}. {error}"))?;
         music[i].track = Some(opened);
       }
@@ -192,7 +192,7 @@ mod tests {
   #[test]
   fn absent_tracks_need_no_player() {
     let pair = PreparedPair::prepare([None, None], &AtomicBool::new(false)).unwrap();
-    for music in pair.open().unwrap() {
+    for music in pair.open(true).unwrap() {
       assert_eq!(music.settings().unwrap(), None);
     }
   }

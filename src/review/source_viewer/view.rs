@@ -35,24 +35,49 @@ impl Review {
         .flex_col()
         .overflow_hidden()
     };
-    let header = |label, name: &str, time: Option<u64>, color| {
-      div()
-        .flex_none()
-        .h(px(26.))
-        .px_1()
+    let header = |side: Pane, label: &'static str, name: &str, time: Option<u64>, rate: f32| {
+      let (id, color, bg, target) = match side {
+        Pane::Source => ("focus-source", SOURCE, 0x203349, "Source"),
+        Pane::Timeline => ("focus-timeline", ACCENT, SELECTED, "Timeline"),
+      };
+      let active = s.focus == side;
+      let tip = if active {
+        format!("{target} has keyboard focus    Q to switch viewers")
+      } else {
+        format!("Focus {target}    Q")
+      };
+      let title = div()
+        .id(id)
+        .relative()
+        .role(gpui::Role::Button)
+        .aria_label(tip.clone())
+        .tooltip(hint(tip))
+        .cursor_pointer()
+        .flex_1()
+        .min_w(px(0.))
+        .h_full()
         .flex()
         .gap_1()
         .items_center()
-        .text_size(px(11.))
-        .bg(rgb(PANEL))
+        .hover(|d| d.bg(rgb(bg)))
+        .when(active && half >= px(280.), |title| {
+          title.child(Icon::Keyboard.glyph(color).size(px(15.)))
+        })
         .child(
           div()
             .flex_none()
             .font_weight(gpui::FontWeight::SEMIBOLD)
-            .text_color(rgb(color))
+            .text_color(rgb(if active { color } else { MUTED }))
             .child(label),
         )
-        .child(source_label(name).flex_1().min_w(px(0.)))
+        .child(source_label(name).flex_1())
+        .when(rate != 0. && rate != 1. && half >= px(300.), |d| {
+          d.child(
+            timecode(format!("{rate}×"))
+              .text_size(px(10.))
+              .text_color(rgb(color)),
+          )
+        })
         .when_some(time, |bar, t| {
           bar.child(
             timecode(format_time(t))
@@ -60,6 +85,24 @@ impl Review {
               .text_color(rgb(color)),
           )
         })
+        .on_click(cx.listener(move |v, _, w, cx| {
+          v.select_pane(side, cx);
+          v.focus_player(w, cx);
+        }));
+      #[cfg(feature = "visual-tests")]
+      let title = title.child(self.measure_monitor(id));
+      div()
+        .flex_none()
+        .h(px(28.))
+        .px_1()
+        .flex()
+        .gap_1()
+        .items_center()
+        .text_size(px(11.))
+        .bg(rgb(if active { bg } else { PANEL }))
+        .border_b_2()
+        .border_color(rgb(if active { color } else { BASE }))
+        .child(title)
     };
     let skim_frame = skim.and_then(|f| match f.item {
       skim::Item::Pool(item) => Some((item.recording_name(self)?, f.source_ms)),
@@ -80,11 +123,11 @@ impl Review {
     } else {
       name
     };
-    let left = header(label, short_name, at, SOURCE)
+    let left = header(Pane::Source, label, short_name, at, s.snapshot.rate)
       .when_some(range, |bar, range| {
         let duration = format_time(range.end - range.start);
         let tip = format!(
-          "Copy source selection for the editor    {}    {} – {}    Duration {duration}",
+          "Copy source selection for the editor    ⌘C in Source    {}    {} – {}    Duration {duration}",
           s.file,
           format_time(range.start),
           format_time(range.end)
@@ -106,11 +149,8 @@ impl Review {
                 .text_color(rgb(SOURCE)),
             )
             .on_click(cx.listener(|v, _, _, cx| {
-              if let Ok(reference) = v.source_viewer_reference()
-                && let Some(s) = &mut v.source_viewer
-              {
-                s.copied.copy(reference.to_string(), cx);
-              }
+              v.select_pane(Pane::Source, cx);
+              v.copy_viewer_range(cx);
             })),
         )
       })
@@ -122,8 +162,14 @@ impl Review {
         cx,
       ));
     let shot = self.selected.map_or("", |key| self.shot_id(key));
-    let right = header("Timeline", shot, Some(self.tape_position()), ACCENT)
-      .child(self.source_viewer_toggle(cx).w(px(24.)).h(px(22.)));
+    let right = header(
+      Pane::Timeline,
+      "Timeline",
+      shot,
+      Some(self.tape_position()),
+      self.transport_rate(),
+    )
+    .child(self.source_viewer_toggle(cx).w(px(24.)).h(px(22.)));
     let strip = || {
       div()
         .flex_none()
@@ -133,8 +179,6 @@ impl Review {
         .justify_center()
         .gap(px(2.))
     };
-    // The timeline owns the usual keyboard transport. Its picture retains
-    // the normal playback, zoom, overlay and framing gestures.
     let program_controls = strip()
       .child(
         div()
@@ -200,7 +244,7 @@ impl Review {
             },
             |pane| {
               pane
-                .child(self.monitor_ruler(controls::Side::Source, cx))
+                .child(self.monitor_ruler(Pane::Source, cx))
                 .child(strip().children(self.source_transport_buttons(s, half, cx)))
             },
           ),
@@ -208,9 +252,9 @@ impl Review {
       .child(
         pane()
           .child(right)
-          .child(video)
-          .child(self.monitor_ruler(controls::Side::Timeline, cx))
-          .child(program_controls),
+          .child(self.timeline_input(video, cx))
+          .child(self.monitor_ruler(Pane::Timeline, cx))
+          .child(self.timeline_input(program_controls, cx)),
       )
   }
 
@@ -260,18 +304,18 @@ impl Review {
         .occlude()
         .role(gpui::Role::Button)
         .aria_label("Play or pause source")
+        .tooltip(hint("Play or pause source    Space in Source"))
         .cursor_pointer()
         .on_click(cx.listener(|v, _, w, cx| v.toggle_source_playback(w, cx))),
     )
   }
 
-  fn toggle_source_playback(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-    let playing = self
-      .source_viewer
-      .as_ref()
-      .is_some_and(|s| s.snapshot.playing);
+  pub(super) fn toggle_source_playback(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    let Some(s) = self.source_viewer.as_ref().filter(|s| s.snapshot.ready) else {
+      return;
+    };
     self.source_viewer_click(
-      if playing {
+      if s.snapshot.playing {
         Request::Pause {}
       } else {
         Request::Play {}
@@ -293,7 +337,7 @@ impl Review {
     let active = match action {
       Request::In {} => s.marks.start.is_some(),
       Request::Out {} => s.marks.end.is_some(),
-      Request::PlayRange {} => s.snapshot.audition.is_some(),
+      Request::PlayRange {} => matches!(s.snapshot.audition, Some(Audition::Loop | Audition::Once)),
       Request::Mute { .. } => s.muted,
       _ => false,
     };
@@ -363,28 +407,28 @@ impl Review {
       self.source_button(
         "source-in",
         Icon::MarkIn,
-        "Mark source in",
+        "Mark source in    I in Source · ⇧I to go to In",
         Request::In {},
         cx,
       ),
       self.source_button(
         "source-out",
         Icon::MarkOut,
-        "Mark source out",
+        "Mark source out    O in Source · ⇧O to go to Out",
         Request::Out {},
         cx,
       ),
       self.source_button(
         "source-clear",
         Icon::Reset,
-        "Clear source marks",
+        "Clear source marks    ⌥X in Source",
         Request::Clear {},
         cx,
       ),
       transport(
         "source-step-back",
         Transport::StepBack,
-        "Previous source frame",
+        "Previous source frame    ← in Source",
         Request::StepBack {},
       )
       .when(width >= px(280.), |d| d.ml_2()),
@@ -392,28 +436,32 @@ impl Review {
         transport(
           "source-play",
           Transport::Toggle,
-          "Pause source",
+          "Pause source    Space in Source",
           Request::Pause {},
         )
       } else {
         transport(
           "source-play",
           Transport::Toggle,
-          "Play source",
+          "Play source    Space in Source",
           Request::Play {},
         )
       },
       transport(
         "source-step-forward",
         Transport::StepForward,
-        "Next source frame",
+        "Next source frame    → in Source",
         Request::StepForward {},
       )
       .when(width >= px(280.), |d| d.mr_2()),
       self.source_button(
         "source-play-range",
-        Icon::PlayRange,
-        "Play marked source range",
+        if s.snapshot.audition == Some(Audition::Loop) {
+          Icon::Loop
+        } else {
+          Icon::PlayRange
+        },
+        "Play marked source range    / in Source · ⌘L to loop",
         Request::PlayRange {},
         cx,
       ),

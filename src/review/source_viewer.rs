@@ -1,11 +1,14 @@
 //! A source player belongs to the open media folder. It has no placement on
 //! the timeline, so scrubs, source marks and playback cannot edit the cut.
 mod controls;
+mod focus;
+use focus::Pane;
 mod resume;
 pub(super) use resume::SavedSource;
 mod view;
 
 use super::*;
+use crate::player::PlayAround;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{ops::Range, rc::Rc};
@@ -22,6 +25,9 @@ pub(super) enum Request {
   Match {},
   LoadSkim {},
   Reference {},
+  Focus {
+    viewer: Pane,
+  },
   Show {},
   Hide {},
   Seek {
@@ -29,12 +35,24 @@ pub(super) enum Request {
   },
   Play {},
   Pause {},
+  Reverse {},
+  Forward {},
   StepBack {},
   StepForward {},
   In {},
   Out {},
+  MarkAll {},
+  GoIn {},
+  GoOut {},
+  ClearIn {},
+  ClearOut {},
   Clear {},
   PlayRange {},
+  Loop {},
+  PlayAround {
+    before_ms: Option<u64>,
+    after_ms: Option<u64>,
+  },
   Mute {
     muted: bool,
   },
@@ -51,8 +69,9 @@ pub(super) struct SourceViewer {
   copied: reference::CopyFeedback,
   muted: bool,
   hidden: bool,
+  focus: Pane,
   request: Rc<()>,
-  drag: Option<controls::Side>,
+  drag: Option<Pane>,
 }
 
 impl SourceViewer {
@@ -66,10 +85,27 @@ impl SourceViewer {
     self.snapshot.error.is_none() && (self.snapshot.seeking || !self.snapshot.ready)
   }
 
+  fn play_around(&self) -> Option<PlayAround> {
+    match self.snapshot.audition {
+      Some(Audition::Around(around)) => Some(around),
+      _ => None,
+    }
+  }
+
+  fn bookmark_ms(&self) -> u64 {
+    self
+      .play_around()
+      .map_or(self.snapshot.source_ms, |a| a.anchor_ms)
+  }
+
   fn run(&mut self, action: Request) -> Result<(), String> {
     if !self.snapshot.ready || self.snapshot.error.is_some() {
       return Err("Wait for a playable source.".into());
     }
+    let bounds = self.snapshot.start_ms..self.snapshot.end_ms;
+    let range = self.range();
+    let marked = || range.clone().ok_or("Mark a source range first.");
+    let anchor = self.bookmark_ms();
     let p = &mut self.player;
     match action {
       Request::Seek { source_ms } => {
@@ -81,6 +117,12 @@ impl SourceViewer {
       }
       Request::Play {} => p.play(),
       Request::Pause {} => p.pause(),
+      Request::Forward {} | Request::Reverse {} => {
+        p.shuttle(transport::shuttle_rate(
+          self.snapshot.rate,
+          matches!(action, Request::Reverse {}),
+        ));
+      }
       Request::StepBack {} => p.step_frame(-1),
       Request::StepForward {} => p.step_frame(1),
       Request::In {} | Request::Out {} => {
@@ -92,25 +134,53 @@ impl SourceViewer {
         } else {
           marks::Mark::Out
         };
-        self
-          .marks
-          .set(edge, p.frame_bounds().ok_or("Source frame unavailable.")?);
-      }
-      Request::Clear {} => {
+        let frame = p.frame_bounds().ok_or("Source frame unavailable.")?;
         p.cancel_preview();
-        self.marks = marks::Marks::default();
+        self.marks.set(edge, frame);
       }
-      Request::PlayRange {} => {
-        let range = self
-          .marks
-          .range(self.snapshot.start_ms..self.snapshot.end_ms)
-          .ok_or("Mark a source range first.")?;
-        p.play_range(range, Audition::Once);
+      Request::GoIn {} | Request::GoOut {} => {
+        let range = marked()?;
+        let target = if matches!(action, Request::GoIn {}) {
+          range.start
+        } else {
+          p.last_frame_start(&range)
+            .ok_or("Source frame unavailable.")?
+        };
+        p.pause();
+        p.seek(target);
+      }
+      Request::MarkAll {} | Request::Clear {} | Request::ClearIn {} | Request::ClearOut {} => {
+        p.cancel_preview();
+        match action {
+          Request::MarkAll {} => {
+            self.marks.start = Some(bounds.start);
+            self.marks.end = Some(bounds.end);
+          }
+          Request::ClearIn {} => self.marks.start = None,
+          Request::ClearOut {} => self.marks.end = None,
+          _ => self.marks = marks::Marks::default(),
+        }
+      }
+      Request::PlayRange {} => p.play_range(marked()?, Audition::Once),
+      Request::Loop {} if self.snapshot.audition == Some(Audition::Loop) => p.pause(),
+      Request::Loop {} => p.play_range(marked()?, Audition::Loop),
+      Request::PlayAround {
+        before_ms,
+        after_ms,
+      } => {
+        let around = PlayAround::bounded(
+          anchor,
+          bounds,
+          before_ms.unwrap_or(transport::DEFAULT_ROLL_MS),
+          after_ms.unwrap_or(transport::DEFAULT_ROLL_MS),
+        )
+        .ok_or("Choose a nonempty source preview.")?;
+        p.play_range(around.start_ms..around.end_ms, Audition::Around(around));
       }
       Request::Mute { muted } => self.muted = muted,
       _ => return Err("Choose a source playback action.".into()),
     }
-    if matches!(action, Request::In {} | Request::Out {} | Request::Clear {}) {
+    if self.range() != range {
       self.copied.clear();
     }
     Ok(())
@@ -151,7 +221,14 @@ impl Review {
     window: &mut Window,
     cx: &mut Context<Self>,
   ) {
+    let choose_source = !matches!(
+      action,
+      Request::Show {} | Request::Hide {} | Request::Focus { .. }
+    );
     let result = self.source_viewer_action(action, window, cx);
+    if choose_source && result.is_ok() {
+      self.select_pane(Pane::Source, cx);
+    }
     self.finish_navigation(result, window, cx);
   }
 
@@ -212,7 +289,7 @@ impl Review {
       return false;
     }
     let visible = self.source_viewer_visible();
-    let silent = self.source_silent() || self.offscreen;
+    let silent = self.source_silent();
     let Some(s) = self.source_viewer.as_mut() else {
       return false;
     };
@@ -245,13 +322,17 @@ impl Review {
       .map(|r| json!({"start_ms":r.start,"end_ms":r.end}));
     Some(json!({
       "visible":self.source_viewer_visible(), "hidden":s.hidden,
+      "focus":self.source_viewer_visible().then_some(s.focus),
       "clip_id":s.clip.map(|i| &self.library.clips[i].segment_id),
       "source_file":s.file,
       "start_ms":frame.start_ms, "end_ms":frame.end_ms, "source_ms":frame.source_ms,
       "playing":frame.playing, "muted":s.muted, "silent":s.muted || self.source_silent(),
       "ready":frame.ready && !frame.seeking, "pending":s.pending(), "error":frame.error,
       "in_ms":s.marks.start,"out_ms":s.marks.end,"range":range,
-      "playing_range":frame.audition.is_some(),
+      "rate":frame.rate,
+      "playing_range":matches!(frame.audition, Some(Audition::Once | Audition::Loop)),
+      "looping":frame.audition==Some(Audition::Loop),
+      "play_around":s.play_around().map(|a|json!({"anchor_ms":a.anchor_ms,"start_ms":a.start_ms,"end_ms":a.end_ms})),
       "skimming":self.source_viewer_skim().is_some(),
     }))
   }
@@ -306,6 +387,13 @@ impl Review {
       return Err("Open a timeline outside cinema or comparison to use the source viewer.".into());
     }
     let (item, at) = match action {
+      Request::Focus { viewer } => {
+        if !self.source_viewer_visible() {
+          return Err("Show both viewers before choosing a keyboard target.".into());
+        }
+        self.select_pane(viewer, cx);
+        return Ok(());
+      }
       Request::Close {} => {
         self.clear_skim(cx);
         self.source_viewer = None;
@@ -371,7 +459,7 @@ impl Review {
         return Ok(());
       }
     };
-    self.load_source_viewer(item, at, window, cx)
+    self.prepare_source_viewer(item, at, None, window, cx)
   }
 
   pub(super) fn load_source_viewer(
@@ -385,7 +473,9 @@ impl Review {
     if !self.can_show_source_viewer() {
       return Err("Finish the current comparison first.".into());
     }
-    self.prepare_source_viewer(item, at, None, window, cx)
+    self.prepare_source_viewer(item, at, None, window, cx)?;
+    self.select_pane(Pane::Source, cx);
+    Ok(())
   }
 
   fn prepare_source_viewer(
@@ -439,14 +529,19 @@ impl Review {
       cx.notify();
       return Ok(());
     }
+    let focus = restore
+      .as_ref()
+      .map(|r| r.focus)
+      .or_else(|| self.source_viewer.as_ref().map(|s| s.focus))
+      .unwrap_or_default();
     let (mut player, muted) = if let Some(mut old) = self.source_viewer.take() {
       old.player.unload();
       (old.player, old.muted)
     } else {
-      (Self::native_player(window, cx)?, false)
+      (Self::native_player(window, cx, self.offscreen)?, false)
     };
     let muted = restore.as_ref().map_or(muted, |r| r.muted);
-    player.set_muted(muted || self.muted || self.transport_rate() != 0. || self.offscreen);
+    player.set_muted(muted || self.muted || self.transport_rate() != 0.);
     let request = Rc::new(());
     self.source_viewer = Some(SourceViewer {
       clip: index,
@@ -457,6 +552,7 @@ impl Review {
       copied: Default::default(),
       muted,
       hidden: restore.as_ref().is_some_and(|r| r.hidden),
+      focus,
       request: request.clone(),
       drag: None,
     });

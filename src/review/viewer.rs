@@ -146,7 +146,10 @@ impl Review {
     cx: &Context<Self>,
   ) -> Div {
     let stage = div().absolute().inset_0().overflow_hidden();
-    let input = div().id("player-surface").absolute().inset_0().occlude();
+    let input = self.timeline_input(
+      div().id("player-surface").absolute().inset_0().occlude(),
+      cx,
+    );
     let play = |input: Stateful<Div>| {
       input
         .cursor_pointer()

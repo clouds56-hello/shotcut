@@ -847,20 +847,31 @@ impl Review {
           "match",
           "load_skim",
           "reference",
+          "focus",
           "hide",
           "show",
           "seek",
           "play",
           "pause",
+          "reverse",
+          "forward",
           "step_back",
           "step_forward",
           "in",
           "out",
+          "mark_all",
+          "go_in",
+          "go_out",
+          "clear_in",
+          "clear_out",
           "clear",
           "play_range",
+          "loop",
+          "play_around",
           "mute",
           "close"
         ]);
+        capabilities["source_viewer_focus"] = json!(["source", "timeline"]);
         capabilities["seek_key_base"] = json!(1);
         capabilities["source_tape_actions"] = json!(["overview", "frame_recording", "skim"]);
         capabilities["file_tape"] = json!(true);

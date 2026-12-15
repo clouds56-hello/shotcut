@@ -110,7 +110,7 @@ impl Mix {
 
 struct Track {
   path: PathBuf,
-  player: MusicPlayer,
+  player: Option<MusicPlayer>,
   peaks: Arc<Peaks>,
   hits: hits::Hits,
   placement: Placement,
@@ -123,14 +123,17 @@ struct Track {
 
 impl Track {
   fn update(&mut self, target: Option<u64>, volume: u8) -> bool {
+    let Some(player) = &self.player else {
+      return true;
+    };
     let tape_ms = target.filter(|_| self.mix.enabled);
     let ready = self.gate.ready(tape_ms, self.running);
     // Start the audio device silently on the first play request, while
     // the picture is still preparing. Opening a file stays silent.
     if self.needs_prime && tape_ms.is_some() {
       self.needs_prime = false;
-      if self.player.play() {
-        self.player.pause();
+      if player.play() {
+        player.pause();
       }
     }
     let target = tape_ms.and_then(|position| self.placement.source_at(position));
@@ -138,28 +141,28 @@ impl Track {
       return true;
     }
     if self.volume != volume {
-      self.player.set_volume(f32::from(volume) / 100.);
+      player.set_volume(f32::from(volume) / 100.);
       self.volume = volume;
     }
     let action = timing::action(
       target,
-      self.player.position_ms(),
-      self.player.playing(),
+      player.position_ms(),
+      player.playing(),
       self.running,
       self.placement.duration_ms,
     );
     self.running = target.is_some();
     match action {
       Action::Start(ms) => {
-        self.player.seek(ms);
-        if !self.player.play() {
+        player.seek(ms);
+        if !player.play() {
           self.mix.enabled = false;
           self.running = false;
           return false;
         }
       }
-      Action::Seek(ms) => self.player.seek(ms),
-      Action::Pause => self.player.pause(),
+      Action::Seek(ms) => player.seek(ms),
+      Action::Pause => player.pause(),
       Action::Hold => {}
     }
     true
@@ -250,11 +253,12 @@ impl Music {
 
   pub(super) fn handoff_delay(&self, tape_ms: u64) -> Option<u64> {
     let track = self.track.as_ref()?;
-    if !track.running || !track.player.playing() {
+    let player = track.player.as_ref()?;
+    if !track.running || !player.playing() {
       return None;
     }
     let target = track.placement.source_at(tape_ms)?;
-    let actual = track.player.position_ms();
+    let actual = player.position_ms();
     (actual.abs_diff(target) <= 160).then(|| actual.saturating_sub(target))
   }
 
@@ -264,7 +268,9 @@ impl Music {
       if !track.running {
         return;
       }
-      track.player.pause();
+      if let Some(player) = &track.player {
+        player.pause();
+      }
       track.running = false;
     }
   }
@@ -348,13 +354,14 @@ impl Review {
       let decoded = read.await;
       let _ = view.update(cx, |view, cx| {
         let owner = view.pending_music_tab(&token);
+        let offscreen = view.offscreen;
         let music = view.tab_music_mut(owner.as_deref());
         if !music.finish_request(&token) {
           return;
         }
         let track = decoded.and_then(|analysis| {
           let (start_ms, mix) = music.controls();
-          analysis.open(MusicSettings::snapshot(path, start_ms, mix))
+          analysis.open(MusicSettings::snapshot(path, start_ms, mix), offscreen)
         });
         match track {
           Ok(track) => {
@@ -441,8 +448,7 @@ impl Review {
     } else {
       None
     };
-    // Test playback exercises the same mix and timing while the local outputs stay silent.
-    let silent = self.offscreen || self.muted;
+    let silent = self.muted;
     let mut mute_source = silent;
     if let Some(track) = self.music.track.as_mut() {
       let (muted, volume) = track.mix.levels(enabled, silent);

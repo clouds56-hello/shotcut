@@ -2,16 +2,10 @@ use super::*;
 use gpui::{MouseDownEvent, MouseMoveEvent, MouseUpEvent};
 use std::cell::Cell;
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum Side {
-  Source,
-  Timeline,
-}
-
 impl Review {
   fn scrub_viewer(
     &mut self,
-    side: Side,
+    side: Pane,
     span: timeline::Span,
     bounds: Bounds<Pixels>,
     x: Pixels,
@@ -22,8 +16,9 @@ impl Review {
       return;
     };
     match side {
-      Side::Source => self.source_viewer_click(Request::Seek { source_ms: time }, window, cx),
-      Side::Timeline => {
+      Pane::Source => self.source_viewer_click(Request::Seek { source_ms: time }, window, cx),
+      Pane::Timeline => {
+        self.select_timeline(cx);
         self.clear_skim(cx);
         self.seek_tape(time, 0., cx);
         self.focus_player(window, cx);
@@ -31,11 +26,11 @@ impl Review {
     }
   }
 
-  pub(super) fn monitor_ruler(&self, side: Side, cx: &Context<Self>) -> Div {
+  pub(super) fn monitor_ruler(&self, side: Pane, cx: &Context<Self>) -> Div {
     let s = self.source_viewer.as_ref().expect("visible source viewer");
     let frame = &s.snapshot;
     let (id, name, span, position, range, color) = match side {
-      Side::Source => (
+      Pane::Source => (
         "source-ruler",
         "Scrub source",
         timeline::Span {
@@ -46,7 +41,7 @@ impl Review {
         s.range(),
         super::view::SOURCE,
       ),
-      Side::Timeline => (
+      Pane::Timeline => (
         "record-ruler",
         "Scrub timeline",
         timeline::Span {
@@ -132,7 +127,7 @@ impl Review {
           .w(px(2.))
           .top(px(2.))
           .bottom(px(1.))
-          .bg(rgb(if side == Side::Source {
+          .bg(rgb(if side == Pane::Source {
             color
           } else {
             PLAYHEAD

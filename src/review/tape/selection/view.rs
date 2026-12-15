@@ -121,6 +121,7 @@ impl Review {
           cx.listener(move |v, e: &gpui::MouseDownEvent, w, cx| {
             cx.stop_propagation();
             if let Some(rect) = bounds.get() {
+              v.select_timeline(cx);
               v.begin_timeline_mark(edge, rect, e.position, w, cx);
             }
           }),

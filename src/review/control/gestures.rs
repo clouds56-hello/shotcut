@@ -277,7 +277,7 @@ impl Review {
           | "show-file-time"
           | "file-tape-center"
       ))
-      || self.comparison.active()
+      || (self.comparison.active() && !matches!(control, "key-switch-viewer" | "key-compare-cut"))
       || self.transport_rate() != 0.
     {
       return Err("Pause the viewer and select a control on the current page.".into());
@@ -297,6 +297,16 @@ impl Review {
       "key-edit-active" => (Some("e"), None),
       "key-version-layout" => (Some("d"), None),
       "key-dual-viewer" => (Some("d"), None),
+      "key-switch-viewer" => (Some("q"), None),
+      "key-compare-cut" => (Some("shift-q"), None),
+      "key-space" => (Some("space"), None),
+      "key-left" => (Some("left"), None),
+      "key-right" => (Some("right"), None),
+      "key-reverse" => (Some("j"), None),
+      "key-stop" => (Some("k"), None),
+      "key-forward" => (Some("l"), None),
+      "key-delete" => (Some("delete"), None),
+      "key-move-left" => (Some("alt-left"), None),
       "key-match-viewer" => (Some("shift-d"), None),
       "key-version-wipe" => (Some("shift-d"), None),
       "key-find-source" => (Some("alt-shift-f"), None),

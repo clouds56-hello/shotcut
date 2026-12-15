@@ -521,7 +521,7 @@ impl Review {
     };
     let (a, tape_a, indices_a) = resolve(Side::A)?;
     let (b, tape_b, indices_b) = resolve(Side::B)?;
-    let [music_a, music_b] = pair.music.open()?;
+    let [music_a, music_b] = pair.music.open(self.offscreen)?;
     // Start directly on the saved side. Its frame may have no source match
     // in the other edit, so switching from B after a seek would lose it.
     let active = resume.as_ref().map_or(Side::B, |s| s.settings.side);

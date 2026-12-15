@@ -16,6 +16,11 @@ pub(super) enum Transport {
   Forward,
 }
 
+pub(super) fn shuttle_rate(rate: f32, reverse: bool) -> f32 {
+  let direction = if reverse { -1. } else { 1. };
+  direction * (rate * direction * 2.).clamp(1., 4.)
+}
+
 impl Review {
   pub(super) fn review_key(
     &mut self,
@@ -77,7 +82,9 @@ impl Review {
     }
     let key = &event.keystroke;
     let searching = self.search.read(cx).focus_handle(cx).is_focused(window);
-    if !searching && self.viewer_shortcut(event, window, cx) {
+    if !searching
+      && (self.dual_viewer_shortcut(event, window, cx) || self.viewer_shortcut(event, window, cx))
+    {
       cx.stop_propagation();
       return;
     }
@@ -317,6 +324,7 @@ impl Review {
       }
     } else if key.modifiers.shift {
       match key.key.as_str() {
+        "q" if self.preview.is_some() && !event.is_held => self.toggle_comparison(window, cx),
         "left" if self.preview.is_some() && !event.is_held => {
           self.play_cut(tape::CutCommand::Previous, window, cx)
         }
@@ -347,8 +355,10 @@ impl Review {
         "=" | "+" if self.tape.enabled => self.zoom_tape(tape::Zoom::In, window, cx),
         "-" if self.tape.enabled => self.zoom_tape(tape::Zoom::Out, window, cx),
         "z" if self.tape.enabled && !event.is_held => self.zoom_tape(tape::Zoom::Clip, window, cx),
-        "up" => self.move_selection(-1, cx),
-        "down" => self.move_selection(1, cx),
+        "up" | "down" => {
+          self.select_timeline(cx);
+          self.move_selection(if key.key == "up" { -1 } else { 1 }, cx);
+        }
         "left" => self.transport(Transport::StepBack, window, cx),
         "right" => self.transport(Transport::StepForward, window, cx),
         "j" if !event.is_held => self.transport(Transport::Reverse, window, cx),
@@ -432,12 +442,7 @@ impl Review {
         }
       }
       Transport::Reverse | Transport::Forward => {
-        let direction = if matches!(command, Transport::Reverse) {
-          -1.
-        } else {
-          1.
-        };
-        let rate = direction * (rate * direction * 2.).clamp(1., 4.);
+        let rate = shuttle_rate(rate, matches!(command, Transport::Reverse));
         if self.start_at_cut(rate, cx) {
           return;
         }
@@ -611,7 +616,7 @@ impl Review {
       .bg(rgb(PANEL))
       .children(self.version_header(compact, cx))
       .child(match clip {
-        Some(clip) => self.studio_bar(clip, inspector, width, window, cx),
+        Some(clip) => self.timeline_input(self.studio_bar(clip, inspector, width, window, cx), cx),
         None => self.file_header(inspector, window, cx),
       })
       .when(self.active_panels().viewer.tools && skim.is_none(), |bar| {

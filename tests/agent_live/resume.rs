@@ -188,6 +188,7 @@ fn source_viewer_restores_its_frame_and_marks_with_the_working_timeline() {
   v.change(json!({"op":"source_viewer","action":"seek","source_ms":2680}));
   v.change(json!({"op":"source_viewer","action":"out"}));
   v.change(json!({"op":"source_viewer","action":"mute","muted":true}));
+  v.change(json!({"op":"source_viewer","action":"focus","viewer":"source"}));
   let original = v.state["source_viewer"].clone();
   let saved = snapshot(&v);
   let mut v = reopen(v, &root, &saved, ARGS);
@@ -197,9 +198,18 @@ fn source_viewer_restores_its_frame_and_marks_with_the_working_timeline() {
   let saved = snapshot(&v);
   let mut v = reopen(v, &root, &saved, ARGS);
   assert_eq!(v.state["source_viewer"]["visible"], false);
+  assert!(v.state["source_viewer"]["focus"].is_null());
   v.change(json!({"op":"source_viewer","action":"show"}));
   assert_eq!(v.state["source_viewer"], original);
+  assert_eq!(v.state["source_viewer"]["focus"], "source");
   let mut stale = snapshot(&v);
+  stale["workspace"]["source_viewer"]
+    .as_object_mut()
+    .unwrap()
+    .remove("focus");
+  let v = reopen(v, &root, &stale, ARGS);
+  assert_eq!(v.state["source_viewer"]["focus"], "timeline");
+  assert_eq!(v.state["source_viewer"]["range"], original["range"]);
   stale["workspace"]["source_viewer"]["source_file"] = json!("missing.mov");
   let v = reopen(v, &root, &stale, ARGS);
   assert_eq!(v.state["tape_ms"], 560);

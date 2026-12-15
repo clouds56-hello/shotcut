@@ -230,10 +230,7 @@ impl Review {
       cx.notify();
     });
     let focus = cx.focus_handle();
-    let mut player = Self::native_player(window, cx);
-    if let Ok(player) = &mut player {
-      player.set_muted(offscreen);
-    }
+    let player = Self::native_player(window, cx, offscreen);
     let poll_player = cx.spawn(async move |view, cx| {
       let mut interval_ms = 16;
       loop {
@@ -348,8 +345,8 @@ impl Review {
     view
   }
 
-  fn native_player(window: &mut Window, cx: &mut App) -> Result<Player, String> {
-    let player = Player::new(window, cx)?;
+  fn native_player(window: &mut Window, cx: &mut App, offscreen: bool) -> Result<Player, String> {
+    let player = Player::new(window, cx, offscreen)?;
     let surface = player.view();
     surface.reserve_action::<FocusSearch>();
     surface.reserve_action::<ReloadClips>();

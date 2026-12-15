@@ -361,6 +361,7 @@ impl Review {
             && v.tape.shot_key(event.row) == key
             && v.seek_event(event, false, cx).is_ok()
           {
+            v.select_timeline(cx);
             v.focus_player(w, cx);
           }
         });

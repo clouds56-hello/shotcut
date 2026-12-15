@@ -150,7 +150,7 @@ Pass `--music ./music.wav` to open Source Tape with a local reference track. You
 
 Pass `--resume` to reopen the last active tab or saved A/B comparison, paused. Files remembers its recording, Clips remembers its selection, position and monitor mode, and each sequence remembers its own output time and monitor mode. The last view takes precedence over `default_sequence_id` for the same project. Changing the manifest path or opening a legacy session uses the project default. If a saved recording or sequence disappears, the viewer falls back to Clips.
 
-Clip Review stores this context in `.clip-review/session.json` in the launch clip folder. It also remembers window bounds, panel visibility and widths, the Files and timeline Inspector tabs, grid preferences, selected and reference versions, and the tape, filmstrip, waveform and track display settings. Reopening a timeline always uses its current working head. A history preview keeps the working edit's playhead, and Play Around keeps its return frame. The side-by-side source viewer keeps its recording, position, marks, visibility and mute setting. Search, filters, other temporary marks and zoom reset on launch.
+Clip Review stores this context in `.clip-review/session.json` in the launch clip folder. It also remembers window bounds, panel visibility and widths, the Files and timeline Inspector tabs, grid preferences, selected and reference versions, and the tape, filmstrip, waveform and track display settings. Reopening a timeline always uses its current working head. A history preview keeps the working edit's playhead, and Play Around keeps its return frame. The side-by-side source viewer keeps its recording, position, marks, visibility, keyboard target and mute setting. Search, filters, other temporary marks and zoom reset on launch.
 
 Changing clip folders resets the search and filters. The window remembers each folder's layout and playhead until it closes. To save another folder's session across launches, start with that folder as `--clips-dir` and pass `--resume`.
 
@@ -179,9 +179,10 @@ Move away or press **Escape** to see the edit again. The playhead, Inspector and
 Press **D** on a timeline to see the original on the left and your cut on the right. The first time, Source opens at the matching frame or the current thumbnail preview. **Shift-D** matches the frame under the timeline playhead again, including the selected input of a dissolve.
 
 - **Option-click** a Media Pool thumbnail to load that instant in Source. With both viewers open, a regular click in **Clips** or **Files** also loads the source. **In cut** still seeks the timeline. Skimming changes only the left picture while both viewers are paused.
-- Drag either ruler or use the playback buttons under its picture. Keyboard playback and mark shortcuts stay on the timeline. When both pictures play, you hear the timeline. The source has its own mute button and respects master mute.
-- Use the left In and Out buttons to select a range. Play it once or click the duration beside the copy icon to copy the source times [for the agent](docs/agent.md#use-the-source-viewer-alongside-the-timeline). Loading a different source clears the range.
-- Press **D** to hide Source and keep your frame and marks. **Shift-V** opens a version comparison. When you leave A/B, Source returns paused.
+- Press **Q** or click a viewer title to choose which side gets the keyboard. The highlighted title and underline identify the active side. Wider panes also show a keyboard icon. Clicking a playback control or dragging a ruler selects that side. Clicking the timeline selects the right viewer.
+- **Space**, **J/K/L**, **Left/Right**, **Home/End** and the mark shortcuts follow the active viewer. Use **I** and **O** to select the action, **/** to play it once and **Command-L** to loop. The other playhead and marks stay in place. When both pictures play, you hear the timeline. Source respects master mute and has its own mute button.
+- In Source, **X** selects the whole loaded clip or recording. **Shift-I** and **Shift-O** jump to the first and last selected frames. Use **Option-I**, **Option-O** or **Option-X** to clear either or both marks. Click the selection duration or press **Command-C** to copy the [source times for the agent](docs/agent.md#use-the-source-viewer-alongside-the-timeline). Loading a different source clears the range.
+- Press **D** to hide Source and keep the frame, marks and keyboard target for next time. **Shift-Q** compares both frames at the nearest cut. **Shift-V** compares versions. Returning from either comparison restores Source paused.
 
 ### Inspect the timeline
 
@@ -272,10 +273,11 @@ In Files, the viewer reads the visible part of the recording in sections, starti
 | Shift-C | Play the cut into the same shot in A and B, or stop both previews |
 | S / E | Switch A/B matching mode or continue editing at this frame. Timeline comparisons always return to B |
 | Command-S | Save a new version of the preview, including the proposed cut |
-| Command-C | Copy the source reference or marked range in the library, or the proposed cut in Compare |
+| Command-C | Copy the source reference or marked range in the library or the active Source viewer, or the proposed cut in Compare |
 | Shift-Command-C | Copy the whole preview with source, timeline and music timing |
 | C | Play or replay the nearest cut in the picks preview |
-| Q | Compare the two frames at a cut or return to single view |
+| Q | Switch keyboard control between Source and Timeline. With a single viewer, enter or leave cut comparison |
+| Shift-Q | Compare the two frames at a cut, including with both viewers open |
 | Tab | Switch the active side in Compare |
 | Enter | In Compare, apply the adjusted cut to the draft without saving a version |
 | R | Reset both comparison frames to the cut |
@@ -286,8 +288,8 @@ In Files, the viewer reads the visible part of the recording in sections, starti
 | 0 | Clear the selected clip's flag |
 | Shift + 0 / 1 / 2 / 3 | Apply the same action and advance one result |
 | Option-Up / Option-Down | In Clips, jump to the previous or next recording. In a sequence, jump to the previous or next key in the selected Inspector section |
-| Option-Left / Option-Right | Move the selected shot one place earlier or later in the preview |
-| Delete / Backspace | Remove the selected shot from this preview and close the gap |
+| Option-Left / Option-Right | With Timeline active, move the selected shot one place earlier or later |
+| Delete / Backspace | With Timeline active, remove the selected shot and close the gap |
 | Command-Z / Command-Shift-Z | Undo or redo a shot change in the preview or a flag in review |
 | Y | Fix or release the playhead in a sequence |
 | + / − | Zoom the tape or source recording around the playhead |
@@ -297,13 +299,13 @@ In Files, the viewer reads the visible part of the recording in sections, starti
 | Left / Right | Step one frame backward or forward |
 | Up / Down | Select the previous or next filtered clip |
 | Shift-Up / Shift-Down | Jump to the previous or next marker |
-| X | Mark the current timeline shot, the clip under the playhead in Files or the selected marker's range in Clips |
+| X | Mark the current timeline shot, the full item in Source, the clip under the playhead in Files or the marker range in Clips |
 | Shift-X | Use the matched shot or clip as In and Out in Files |
 | Option-F | Show the same frame and range in the full recording |
 | Option-Shift-F | Find the current source in the sequence Media Pool |
 | I / O | Mark the start or include the current frame as the last frame |
 | Shift-I / Shift-O | Jump to the first or last included frame |
-| Option-I / Option-O | Clear the timeline In or Out mark |
+| Option-I / Option-O | Clear In or Out in Timeline or the side-by-side Source viewer |
 | / | Play the marked range once. Without marks, play two seconds on either side of the playhead and return. |
 | Option-/ | Play around the playhead even with marks. Pause or seek to stay elsewhere. |
 | Command-L | Start or stop looping the marked range |
@@ -348,7 +350,7 @@ Click the play icon beside the picks count or press P to preview all picks in so
 
 To check a transition, use the play icon between the cut arrows or press C. Playback starts up to one second before the nearest join and pauses up to one second after it. The highlighted interval stays within the two adjacent clips. Press C to replay the same cut, even when a short shot ends on the next join. Use the arrows beside **Replay cut** or Shift-Left and Shift-Right to inspect neighboring cuts. Press Space to resume ordinary playback.
 
-In the picks preview, press Q for **Compare**. The outgoing pane shows the last displayed frame of the first clip. The incoming pane shows the first frame of the second clip. Each timecode interval is clipped to the playable part of that sample. Click a pane or press Tab to select a side, then use Left and Right to step through the shot. R restores both edge frames. Click the tape to compare its nearest join, or use Shift-Left and Shift-Right to move between cuts. Press Q again to pause the single viewer on the incoming frame.
+In the picks preview, press **Shift-Q** for **Compare**. With a single viewer, **Q** works too. The outgoing pane shows the last displayed frame of the first clip. The incoming pane shows the first frame of the second clip. Each timecode interval is clipped to the playable part of that sample. Click a pane or press Tab to select a side, then use Left and Right to step through the shot. R restores both edge frames. Click the tape to compare its nearest join, or use Shift-Left and Shift-Right to move between cuts. Press **Q** to return to the edit on the incoming frame.
 
 In **Compare**, press C or Space to play the proposed cut. Playback includes the selected outgoing frame through its end and starts the incoming shot at the beginning of its selected frame. Both shots are prepared before playback begins. Each side plays for up to one second, bounded by the clip. The red tick marks the join. Playback returns to the same two frames automatically. Press Space to return early.
 
@@ -378,7 +380,7 @@ An asterisk beside the sequence title marks unsaved shot changes. Command-Z and 
 
 ### Save and reopen a rough cut
 
-1. Press P to preview your picks. Press Q to inspect a join and adjust its frames. Choose **Save version** or press Command-S. You can also save from the single viewer.
+1. Press P to preview your picks. Press Shift-Q to inspect a join and adjust its frames. Choose **Save version** or press Command-S. You can also save from the single viewer.
 2. The preview becomes **Edit v1** on the first save. Each save creates another version. The retained intervals, shot order and music travel together. The source clips and pick flags stay unchanged.
 3. Apply or save each adjusted join you want to keep before moving to the next. You can shorten a saved shot or extend it back to the original clip boundary. A plays the current cut, B plays the proposed one and R resets the proposal. **Play all** or Shift-P plays from the beginning. A saved edit stays open at the end.
 4. Press Escape to return to review. In **Saved edits** at the bottom of the Media Pool, use the arrows to select a version. The open icon or Shift-P opens it paused. Legacy versions can also restore a saved playhead or pair of frames. The latest version is selected on launch. Saving an older version creates a new branch of the edit history.

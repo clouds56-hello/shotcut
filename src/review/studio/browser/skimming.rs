@@ -250,6 +250,9 @@ impl Review {
                 };
                 v.load_source_viewer(item, Some(source), w, cx)
               } else {
+                if matches!(item, PoolItem::Shot { .. }) {
+                  v.select_timeline(cx);
+                }
                 v.open_pool_frame(item, time, cx)
               };
               v.finish_navigation(result, w, cx);

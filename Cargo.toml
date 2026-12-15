@@ -39,6 +39,7 @@ objc2-av-foundation = { version = "0.3.2", default-features = false, features = 
   "AVMetadataItem",
   "AVPlayer",
   "AVPlayerItem",
+  "AVPlayerItemTrack",
   "AVSampleCursor",
   "AVVideoCompositing",
   "AVVideoComposition",

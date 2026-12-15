@@ -63,7 +63,9 @@ impl Review {
       Icon::Compare,
       comparing,
       if comparing {
-        "Return to single view    Q"
+        "Return to the edit    Q"
+      } else if self.source_viewer_visible() {
+        "Compare both frames at the cut    ⇧Q"
       } else {
         "Compare both frames at the cut    Q"
       },

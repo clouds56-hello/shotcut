@@ -12,6 +12,8 @@ pub(in crate::review) struct SavedSource {
   out_ms: Option<u64>,
   pub(super) muted: bool,
   pub(super) hidden: bool,
+  #[serde(default)]
+  pub(super) focus: Pane,
 }
 
 impl SavedSource {
@@ -53,11 +55,12 @@ impl Review {
         .map(|index| self.library.clips[index].segment_id.clone()),
       source_file: source.file.clone(),
       bounds: frame.start_ms..frame.end_ms,
-      source_ms: frame.source_ms,
+      source_ms: source.bookmark_ms(),
       in_ms: source.marks.start,
       out_ms: source.marks.end,
       muted: source.muted,
       hidden: source.hidden,
+      focus: source.focus,
     })
   }
 
