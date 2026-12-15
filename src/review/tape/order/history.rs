@@ -453,6 +453,16 @@ fn describe_effects(
     if a == b {
       continue;
     }
+    if a.audio.gain_db != b.audio.gain_db {
+      lines.push(format!(
+        "{id} A1 gain   {:+.1} dB → {:+.1} dB",
+        a.audio.gain_db, b.audio.gain_db
+      ));
+    }
+    if a.audio.muted != b.audio.muted {
+      let change = if b.audio.muted { "Muted" } else { "Unmuted" };
+      lines.push(format!("{id} A1   {change}"));
+    }
     if a.camera != b.camera {
       let state = |p: &Option<crate::effects::CameraPath>| {
         p.as_ref().map_or("Full frame".into(), |p| {

@@ -10,6 +10,16 @@ pub(super) struct Level {
   pub rms: u16,
 }
 
+impl Level {
+  pub(super) fn scaled(self, gain: f64) -> Self {
+    let scale = |n: u16| (f64::from(n) * gain).round() as u16;
+    Self {
+      peak: scale(self.peak),
+      rms: scale(self.rms),
+    }
+  }
+}
+
 #[derive(Clone, Default)]
 struct Bucket {
   peak: u16,

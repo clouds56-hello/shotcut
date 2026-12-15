@@ -38,6 +38,13 @@ impl Review {
     window: &mut Window,
     cx: &mut Context<Self>,
   ) {
+    if self.tape.gain_drag.is_some() {
+      if event.keystroke.key == "escape" {
+        self.cancel_clip_gain(cx);
+      }
+      cx.stop_propagation();
+      return;
+    }
     if self.tape.music_drag.is_some() {
       if event.keystroke.key == "escape" {
         self.cancel_music_drag(cx);

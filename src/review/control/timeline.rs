@@ -48,10 +48,12 @@ fn timeline(clips: &[Clip], tape: &tape::SourceTape, shots: &[Shot]) -> Result<V
     .enumerate()
     .map(|(row, (index, range))| {
       let clip = &clips[tape.placements.source(*index)];
+      let id=tape.shot_name(clips,*index);
       let start=timing.start_ms(row);
       let end=timing.end_ms(row);
       json!({
-        "shot":row+1, "shot_id":tape.placements.shot_id(*index).unwrap_or(&clip.segment_id), "clip_id":clip.segment_id, "segment_id":clip.segment_id, "source_file":clip.source_file,
+        "shot":row+1, "shot_id":id, "clip_id":clip.segment_id, "segment_id":clip.segment_id, "source_file":clip.source_file,
+        "audio":clip.image_sha256.is_none().then(||tape.recipe.audio(id)),
         "start_ms":range.start, "end_ms":range.end, "timeline_start_ms":start, "timeline_end_ms":end,
         "kind":if clip.image_sha256.is_some() {"image"}else{"video"}
       })

@@ -169,7 +169,7 @@ impl Review {
       .playhead_sample()
       .and_then(|(_, sample)| self.studio.view.side(sample));
     json!({"effects_id":control::fingerprint(&self.tape.recipe),"view":self.studio.view,"holding":self.studio.previous.is_some(),"details":self.studio.details,
-      "input":input,
+      "input":input,"clip_audio":self.clip_audio_state(),"gain_drag":self.clip_gain_drag_state(),
       "applied":!self.tape.recipe.is_empty(),"monitor":self.studio.monitor.is_some(),
       "error":self.studio.error,"loop":self.studio.loop_range(),
       "advisory":self.preview.is_none() && self.current().is_some_and(|clip|clip.recommended_camera_path.is_some())})
@@ -182,18 +182,28 @@ impl Review {
     }
     let plan = self.render_plan(parked, false)?;
     let s = plan.timeline.sample(t as f64);
-    let layer = |p: crate::timing::Point| {
+    let solo = target.music.monitor_levels(target.tape.enabled, false).0;
+    let layer = |p: crate::timing::Point, weight: f64| {
       let id = &plan.shots[p.row].id;
       let local = t - plan.timeline.start_ms(p.row);
       let mut layer = plan.recipe.layer(id, p.source_ms, local as f64);
       let clip = target.clip_at(target.tape.keys().nth(p.row).unwrap());
       let aspect = source_aspect(clip);
       layer.camera = layer.camera.constrained(aspect);
+      let audio = clip.image_sha256.is_none().then(|| {
+        let a = plan.recipe.audio(id);
+        let gain = if p.frozen || solo {
+          0.
+        } else {
+          weight * a.amplitude()
+        };
+        json!({"gain_db":a.gain_db,"muted":a.muted,"mix_gain":gain})
+      });
       json!({"shot_id":id,"shot_ms":local,"source_ms":p.source_ms,"frozen":p.frozen,
-      "layer":layer,"source_aspect":aspect,"guide":plan.shots[p.row].guide(p.source_ms),"corners":layer.camera.corners(aspect)})
+      "audio":audio,"layer":layer,"source_aspect":aspect,"guide":plan.shots[p.row].guide(p.source_ms),"corners":layer.camera.corners(aspect)})
     };
     Ok(
-      json!({"time_ms":t,"first":layer(s.first),"second":s.second.map(layer),
+      json!({"time_ms":t,"first":layer(s.first,1.-s.progress),"second":s.second.map(|p| layer(p,s.progress)),
       "transition":s.kind,"progress":s.progress,"look":plan.recipe.grade(t as f64)}),
     )
   }
@@ -359,6 +369,13 @@ impl Review {
     }
     let mut recipe = recipe.into_owned();
     let timeline = recipe.timeline(target.tape.shots().map(|(i, r)| (target.shot_id(i), r)))?;
+    for key in target.tape.keys() {
+      if target.clip_at(key).image_sha256.is_some()
+        && !recipe.audio(target.shot_id(key)).is_default()
+      {
+        return Err("Still images have no A1 clip audio.".into());
+      }
+    }
     self.validate_luts(&recipe)?;
     recipe.shots.retain(|_, s| *s != Default::default());
     let changed = recipe != target.tape.recipe;

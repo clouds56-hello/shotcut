@@ -112,16 +112,26 @@ impl Review {
       !self.waveforms.hidden && self.source_dir.is_some(),
       available,
     );
-    // Keep the auto-sized waveform legible beneath the A2 name strip.
-    if self.music.attached() && self.studio.volume_curve {
-      let spare = available - tracks.video - tracks.source_audio - tracks.music;
-      tracks.music += spare.floor().clamp(0., (92. - tracks.music).max(0.));
-    } else if self.music.attached()
-      && !self.waveforms.hidden
-      && self.studio.tracks.audio_height == 0
-    {
-      let spare = available - tracks.video - tracks.source_audio - tracks.music;
-      tracks.music += spare.floor().clamp(0., 14.);
+    // Both gain editors share only the space left after the requested
+    // heights. A2 also needs room below its name strip at automatic size.
+    let a1 = tracks.source_audio > 0. && self.studio.clip_gain;
+    let a2 = self.music.attached() && self.studio.volume_curve;
+    let mut spare = (available - tracks.video - tracks.source_audio - tracks.music)
+      .floor()
+      .max(0.);
+    if self.music.attached() && !self.waveforms.hidden && self.studio.tracks.audio_height == 0 {
+      let strip = spare.min(14.);
+      tracks.music += strip;
+      spare -= strip;
+    }
+    if a1 {
+      let share = if a2 { (spare / 2.).ceil() } else { spare };
+      let add = share.min((76. - tracks.source_audio).max(0.));
+      tracks.source_audio += add;
+      spare -= add;
+    }
+    if a2 {
+      tracks.music += spare.min((92. - tracks.music).max(0.));
     }
     tracks
   }

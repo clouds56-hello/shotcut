@@ -478,6 +478,7 @@ impl Render for Review {
     self.viewer.clear_frame();
     if !self.offscreen && !window.is_window_active() {
       self.tape.music_drag = None;
+      self.tape.gain_drag = None;
     }
     self.control.rendered(self.agent_pending());
     if self.assets.docked() && !self.can_dock_assets() {

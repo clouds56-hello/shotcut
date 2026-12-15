@@ -1,4 +1,4 @@
-# Edit the picture from code
+# Edit picture and clip audio from code
 
 Start with the [local socket](agent.md). The following examples use a placement named `turn`. Replace it with a `shot_id` read from `timeline`. Source files and clip JSON stay unchanged.
 
@@ -93,6 +93,32 @@ Camera time defaults to absolute source milliseconds. `shot_ms` starts at the be
 ```
 
 Place a local LUT under `.clip-review/luts/` in the clip folder before referencing it. Each grade key supplies a full grade, with neutral defaults for omitted controls. Numeric values interpolate linearly between keys. The LUT name changes on the key. The base grade applies until the first key, and the last key holds. Shot grade keys use shot output time. Sequence `look.grade_keys` use timeline time. A shot can bypass `camera`, `color`, `filters` or `speed`. The global `look` bypass takes no shot ID.
+
+## Adjust A1 clip gain
+
+Read `timeline` to choose a placement. A video shot has an `audio` object with `gain_db` and `muted`. These are edit settings. A video without a recorded soundtrack stays silent. A still image has `audio:null`. A gain or mute override on a still rejects the entire edit. Check `capabilities.clip_audio` for the supported range.
+
+For example, lower one windy shot by 8.5 dB and then audition the edit with that shot muted.
+
+```jsonl
+{"op":"shot","action":"patch","shot_id":"turn","patch":{"audio":{"gain_db":-8.5}},"dry_run":true}
+{"op":"shot","action":"patch","shot_id":"turn","patch":{"audio":{"gain_db":-8.5}}}
+{"op":"shot","action":"patch","shot_id":"turn","patch":{"audio":{"muted":true}}}
+{"op":"shot","action":"patch","shot_id":"turn","patch":{"audio":{"muted":false}}}
+```
+
+Gain accepts a number from −60 through +12 dB. Unity is 0 dB. Use `muted:true` for silence. Muting and unmuting leave the gain intact. Send `"audio":null` to clear an existing override, or set both fields explicitly to their defaults. Each placement keeps its own settings through moves, trims, undo, redo and saves. The input file remains unchanged.
+
+To adjust multiple shots in one undo step, use a single recipe patch. Supply `target_sequence` for a parked sequence. For concurrent work, send the current `if_effects` or `if_timeline` guard and `if_revision` from the target. A gain edit updates the recipe and timeline identifiers even though the timing stays the same.
+
+```jsonl
+{"op":"effects","action":"patch","target_sequence":"short","patch":{"shots":{"turn":{"audio":{"gain_db":-6}},"wide":{"audio":{"muted":true}}}}}
+{"op":"effects","action":"sample","target_sequence":"short","time_ms":1250}
+```
+
+Each video input of `effects.sample` reports its A1 settings and `audio.mix_gain`. This linear multiplier includes the transition weight, mute, freeze and A2 Solo. It excludes master mute, the final limiter and the amplitude of the recorded sound. At the middle of a dissolve, a shot at 0 dB contributes half of its original amplitude. The two inputs can have different gains.
+
+Use `{"op":"view","waveforms":true,"clip_gain":true}` to open the controls on the visible timeline. Watch the `effects` topic for the active shot's committed `state.effects.clip_audio` and a temporary `state.effects.gain_drag`. A drag may refer to another shot. The timeline and history change only on release.
 
 ## Edit and verify a batch
 

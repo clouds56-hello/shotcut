@@ -42,6 +42,7 @@ pub(super) struct Studio {
   pub(super) pool_focus: std::cell::Cell<Option<browser::PoolFocus>>,
   pub(super) hide_curves: bool,
   pub(super) volume_curve: bool,
+  pub(super) clip_gain: bool,
   pub(super) tracks: crate::session::TrackLayout,
   pub(super) timeline_options: bool,
   pub(super) fixed_playhead: bool,

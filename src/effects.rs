@@ -34,12 +34,46 @@ pub struct Join {
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
 #[serde(default, deny_unknown_fields)]
 pub struct ShotEffects {
+  #[serde(skip_serializing_if = "ClipAudio::is_default")]
+  pub audio: ClipAudio,
   pub camera: Option<CameraPath>,
   pub color: Color,
   pub filters: Filters,
   pub grade_keys: Vec<GradeKey>,
   pub speed: Speed,
   pub bypass: Bypass,
+}
+
+/// Gain belongs to one placement. Muting keeps the fader position intact.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct ClipAudio {
+  pub gain_db: f64,
+  pub muted: bool,
+}
+
+impl ClipAudio {
+  pub const MIN_DB: f64 = -60.;
+  pub const MAX_DB: f64 = 12.;
+
+  pub fn is_default(&self) -> bool {
+    *self == Self::default()
+  }
+
+  fn validate(self) -> Result<(), String> {
+    if !(Self::MIN_DB..=Self::MAX_DB).contains(&self.gain_db) {
+      return Err("Set A1 clip gain between -60 dB and +12 dB.".into());
+    }
+    Ok(())
+  }
+
+  pub fn amplitude(self) -> f64 {
+    if self.muted {
+      0.
+    } else {
+      10_f64.powf(self.gain_db / 20.)
+    }
+  }
 }
 
 #[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq)]
@@ -129,6 +163,10 @@ impl Recipe {
         .any(|id| self.speed(id) != Speed::default())
   }
 
+  pub fn audio(&self, id: &str) -> ClipAudio {
+    self.shots.get(id).map(|s| s.audio).unwrap_or_default()
+  }
+
   pub fn speed(&self, id: &str) -> Speed {
     self
       .shots
@@ -200,6 +238,7 @@ impl Recipe {
       if let Some(p) = &s.camera {
         p.validate()?
       }
+      s.audio.validate()?;
       validate_grade(s.color, &s.filters, &s.grade_keys)?;
       s.speed.validate()?;
     }

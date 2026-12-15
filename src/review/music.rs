@@ -29,7 +29,6 @@ use waveforms::{Builder, Peaks};
 
 const MISSING_MUSIC: &str = "Saved music unavailable. Choose a replacement or remove the track.";
 const LILAC: u32 = 0xd4baff;
-const GOLD: u32 = 0xffcd78;
 const MAX_DISTANCE_MS: u64 = 350;
 pub(super) const DEFAULT_LEVEL: u8 = 25;
 

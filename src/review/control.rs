@@ -35,6 +35,10 @@ pub(super) struct Connection {
   #[cfg(feature = "visual-tests")]
   shot_cells: gestures::ShotCells,
   #[cfg(feature = "visual-tests")]
+  pub(super) gain_lines: gestures::ShotCells,
+  #[cfg(feature = "visual-tests")]
+  pub(super) gain_badges: gestures::ShotCells,
+  #[cfg(feature = "visual-tests")]
   monitor_buttons: gestures::MonitorCenters,
   #[cfg(feature = "visual-tests")]
   pub(super) motion_keys: MotionCenters,
@@ -69,6 +73,8 @@ impl Connection {
       self.file_buttons.borrow_mut().clear();
       self.pool_thumbnails.borrow_mut().clear();
       self.shot_cells.borrow_mut().clear();
+      self.gain_lines.borrow_mut().clear();
+      self.gain_badges.borrow_mut().clear();
       self.monitor_buttons.borrow_mut().clear();
       self.motion_keys.borrow_mut().clear();
       for center in &self.mark_centers {
@@ -546,6 +552,7 @@ impl Review {
     });
     let sequence = self.preview.is_some();
     view["volume_curve"] = json!(sequence.then_some(self.studio.volume_curve));
+    view["clip_gain"] = json!(sequence.then_some(self.studio.clip_gain));
     view["hovered_key"] = json!(self.hovered_key_state());
     view["sequence_tabs"] = self.sequence_tab_state();
     view["monitor_sections"] = json!(self.monitor_sections(layout.viewer, inspector));
@@ -739,10 +746,12 @@ impl Review {
       #[cfg(feature = "visual-tests")]
       let finish_test_drag = test_input
         && command["drag_px"].is_null()
-        && self.tape.music_drag.as_ref().is_some_and(|drag| {
+        && (self.tape.music_drag.as_ref().is_some_and(|drag| {
           command["control"] == "key-escape"
             || command["control"] == drag.control() && command["down"] == false
-        });
+        }) || self.tape.gain_drag.is_some()
+          && (command["control"] == "key-escape"
+            || command["control"] == "clip-gain-line" && command["down"] == false));
       #[cfg(not(feature = "visual-tests"))]
       let finish_test_drag = false;
       if self.clock.editing(window)
@@ -871,6 +880,10 @@ impl Review {
           "max_keys":crate::soundtrack::VolumeCurve::MAX_KEYS,
           "gain_percent":[0,crate::soundtrack::VolumeCurve::MAX_GAIN],
           "interpolation":"linear_amplitude"
+        });
+        capabilities["clip_audio"] = json!({
+          "op":"shot","action":"patch","field":"audio","muted":true,
+          "gain_db":[crate::effects::ClipAudio::MIN_DB,crate::effects::ClipAudio::MAX_DB]
         });
         capabilities["assets_actions"] = json!(assets::ACTIONS);
         capabilities["assets_layouts"] = json!(["dock", "browser"]);

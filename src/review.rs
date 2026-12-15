@@ -58,6 +58,7 @@ const ACCENT: u32 = 0x73d6ce;
 const SPEED: u32 = 0x97b9ff;
 const SELECTED: u32 = 0x233f41;
 const TRANSITION: u32 = 0xf2b76a;
+const GOLD: u32 = 0xffcd78;
 const PLAYHEAD: u32 = 0xff564c;
 
 actions!(

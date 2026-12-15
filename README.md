@@ -214,7 +214,7 @@ Press **D** on a timeline to see the original on the left and your cut on the ri
 - A teal dot means the adjustment is active at this frame. Blue means configured but neutral here. An empty circle means no adjustment. Click an adjustment's dot to bypass it, then click the amber dot to restore it. A transition indicator reports the overlap and has no bypass switch.
 - **Changes** separates this session's undo steps from the sequence's stored revisions. Click a revision to preview it. **Return to head** resumes the working cut at its previous playhead and zoom. Editing an older revision starts a branch. You and the agent share one undo history for picture and music. In Compare, Shift-H also restores the most recent hit alignment at that cut.
 - In a short window, click the history icon at the bottom of the Inspector to open **Changes**. Hover for the version and any soundtrack change. The three buttons on the right save a frame, render the shot and export the sequence. When a render finishes, the folder icon reveals its file. The edit status stays visible.
-- **V1 Video**, linked **A1 Source** audio, **Camera**, **Speed** and **A2 Music** share one output clock. Use **Curves** to fold both motion lanes. Click a track label to inspect the shot, camera or speed, cycle the source waveform height or toggle music hits. The speed curve shows playback rate with a lower plateau for a freeze.
+- **V1 Video**, linked **A1 Source** audio, **Camera**, **Speed** and **A2 Music** share one output clock. Use **Curves** to fold both motion lanes. Click a track label to inspect the shot, camera or speed, cycle the source waveform height or toggle music hits. The speed curve shows playback rate with a lower plateau for a freeze. Use the faders beside A1 to [adjust one shot's sound](#adjust-the-sound-of-one-shot).
 - Hover over a **Camera** or **Speed** diamond to see its key number, time and values. Click it to pause on the key and open its Inspector. Drag across either lane to scrub freely, including when starting on a diamond. Crowded keys share a marker. Use the arrow buttons beside the track name to step through every distinct key time in the shot without opening the Inspector. **⌥↑** and **⌥↓** follow the most recently selected section. The motion tracks follow the incoming shot from the midpoint of a transition unless you lock a source. V1 keeps the original edit boundary.
 - An amber button on **V1** marks a transition. Click it to pause at its midpoint and open **Transition** in the Inspector. Zoom in to see the exact overlap, name and duration. When several buttons would collide, the current transition takes priority. Every transition stays available in the **Edit Index**.
 - Blue bookmarks on **V1** show clip markers. A blue line shows a range. Click to pause on the marker, or Shift-click to also reveal it in the **Edit Index**. A plus means several markers share a button at this zoom. Click repeatedly to cycle through them. On short tracks a transition button can hide the marker beneath it. Use the bookmark beside **Video** to hide or restore markers across sequence tabs. The setting persists with `--resume`.
@@ -461,6 +461,17 @@ Wider clips show a sequence of frames even in compact windows. The viewer loads 
 Space starts and pauses playback. J and L shuttle across cuts in either direction. Left and Right step across cuts one frame at a time. Playback stops at either end or at an unreadable file. Press Space at the end to replay from the beginning. Marks and range previews stay within a single clip. Switching clips clears the marks.
 
 Use Shift-Up and Shift-Down or the marker buttons to visit clip markers across the filtered tape. These controls skip clips without markers and reveal the selected marker in the inspector. With Source Tape off, marker navigation stays in the current clip.
+
+### Adjust the sound of one shot
+
+Click the faders beside **A1 Source** to expand clip gain. Each shot with audio has a horizontal line. Drag it up or down to change the level. Hold Option to pass through 0 dB without snapping. Double-click the line to return to 0 dB. The waveform and dB reading follow a drag. Playback pauses until you play again. Release to record one edit or press Escape to cancel.
+
+- Click the speaker and dB badge on a shot to mute or unmute it without moving the playhead. Muting keeps its gain setting. Very narrow shots have less room for labels. Zoom in or use the speaker beside A1 at the playhead.
+- The reset arrow on A1 restores the current shot to 0 dB and unmutes it. Command-Z undoes a gain or mute change.
+- If you use one recording twice, the two placements can have different levels. The original recording and its source waveform stay intact. Clicking the **Source** label or pressing Shift-W still changes only the display scale.
+- Enable waveforms with W if A1 is hidden. If A2 is soloed, turn off its headphones to hear A1. Master mute silences the viewer and leaves export levels unchanged.
+
+Agents can [adjust the same clip gain](docs/effects.md#adjust-a1-clip-gain) on the active sequence or a background tab.
 
 ### Check cuts against music
 

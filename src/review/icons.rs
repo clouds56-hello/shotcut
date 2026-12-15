@@ -101,6 +101,7 @@ pub(super) enum Icon {
   SoloMusic,
   MusicHits,
   VolumeCurve,
+  ClipGain,
   VolumeKey,
   DuckMusic,
   MusicStart,
@@ -281,6 +282,7 @@ impl Icon {
         glyph!("M2 13v-3a8 8 0 0 1 16 0v3 M2 11h4v6H4q-2 0-2-2z M18 11h-4v6h2q2 0 2-2z")
       }
       Self::MusicHits => glyph!("M2 12h3l2-5 3 10 3-7 2 2h3 M5 2h4L7 5z M12 2h4l-2 3z"),
+      Self::ClipGain => glyph!("M5 2v8m0 4v4 M2 10h6v4H2z M15 2v4m0 4v8 M12 6h6v4h-6z"),
       Self::VolumeCurve => {
         glyph!("M2 15h2 M8 13l4-6 M16 5h2 M4 15l2-2 2 2-2 2z M12 5l2-2 2 2-2 2z")
       }

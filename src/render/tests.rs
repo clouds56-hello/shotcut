@@ -416,3 +416,71 @@ fn export_matches_frame_count_and_reuses_completed_chunks() {
   );
   assert!(!request.output.exists());
 }
+
+#[test]
+fn clip_gain_scales_each_source_before_the_dissolve_and_skips_muted_inputs() {
+  let work = tempfile::tempdir().unwrap();
+  let path = work.path().join("source.wav");
+  // Each placement uses a different interval of one stereo recording.
+  assert!(
+    Command::new("ffmpeg")
+      .args([
+        "-nostdin",
+        "-v",
+        "error",
+        "-f",
+        "lavfi",
+        "-i",
+        r"aevalsrc=0.25-0.375*gte(t\,2.9)|0.25:s=48000:d=6",
+        "-c:a",
+        "pcm_s16le"
+      ])
+      .arg(&path)
+      .status()
+      .unwrap()
+      .success()
+  );
+  let mut plan = plan(&path);
+  for shot in &mut plan.shots {
+    shot.audio = true;
+  }
+  let cancel = AtomicBool::new(false);
+  let render = |p: &Plan, range| cached_audio(p, range, work.path(), &cancel).unwrap();
+  let raw = render(&plan, 2000..2700);
+  let db = 20. * 2_f64.log10();
+  plan
+    .recipe
+    .shots
+    .entry("a".into())
+    .or_default()
+    .audio
+    .gain_db = -db;
+  plan
+    .recipe
+    .shots
+    .entry("b".into())
+    .or_default()
+    .audio
+    .gain_db = db;
+  let edited = render(&plan, 2000..2700);
+  assert_ne!(raw, edited);
+  let full = fs::read(&edited).unwrap();
+  let sample = |data: &[u8], ms: usize, channel: usize| {
+    let i = 44 + ms * 192 + channel * 2;
+    i16::from_le_bytes([data[i], data[i + 1]])
+  };
+  for (ms, left, right) in [(0, 4096, 4096), (350, -2048, 10240), (699, -8192, 16384)] {
+    assert!(sample(&full, ms, 0).abs_diff(left) <= 1);
+    assert!(sample(&full, ms, 1).abs_diff(right) <= 1);
+  }
+  let part = fs::read(render(&plan, 2200..2500)).unwrap();
+  assert_eq!(&part[44..], &full[44 + 200 * 192..44 + 500 * 192]);
+  plan.recipe.shots.get_mut("b").unwrap().audio.muted = true;
+  plan.shots[1].path = work.path().join("muted-source-not-needed.wav");
+  let muted = render(&plan, 2000..2700);
+  assert_ne!(edited, muted);
+  let muted = fs::read(muted).unwrap();
+  assert!(sample(&muted, 350, 0).abs_diff(2048) <= 1);
+  assert!(muted[44 + 600 * 192..].iter().all(|&v| v == 0));
+  assert_eq!(plan.recipe.audio("b").gain_db, db);
+}

@@ -29,7 +29,10 @@ pub(super) type Center = Rc<Cell<Option<Point<Pixels>>>>;
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct VolumeGesture {
-  tape_ms: u64,
+  tape_ms: Option<u64>,
+  shot_id: Option<String>,
+  #[serde(default)]
+  toggle_mute: bool,
   #[serde(default)]
   dx: i16,
   #[serde(default)]
@@ -342,6 +345,8 @@ impl Review {
       return Err("Pause the viewer and select a control on the current page.".into());
     }
     let hold_drag = music_drag && down == Some(true);
+    let gain_release =
+      control == "clip-gain-line" && down == Some(false) && self.tape.gain_drag.is_some();
     if music_drag {
       if down.is_some()
         && (cancel
@@ -350,7 +355,7 @@ impl Review {
       {
         return Err("Start an A2 drag with a distance and release it without a distance.".into());
       }
-    } else if down.is_some() != matches!(control, "hold-source" | "key-b") {
+    } else if !gain_release && down.is_some() != matches!(control, "hold-source" | "key-b") {
       return Err("Only hold-source and key-b require a down state.".into());
     }
     if let Some((gesture, id @ ("source-picture" | "primary-picture"))) = control.split_once('-')
@@ -389,7 +394,9 @@ impl Review {
       _ => (control, false),
     };
     let (key, position) = match control {
-      _ if music_drag && down == Some(false) => (None, Some(window.mouse_position())),
+      _ if gain_release || music_drag && down == Some(false) => {
+        (None, Some(window.mouse_position()))
+      }
       "key-b" => (Some("b"), None),
       "key-g" => (Some("g"), None),
       "key-s" => (Some("s"), None),
@@ -522,15 +529,35 @@ impl Review {
     cx: &mut Context<Self>,
   ) -> Result<(), String> {
     self.require_test_scene(window)?;
-    if !self.can_move_music()
-      || self.transport_rate() != 0.
+    if self.transport_rate() != 0.
       || gesture.double && (gesture.hold || gesture.dx != 0 || gesture.dy != 0)
+      || gesture.toggle_mute
+        && (gesture.shot_id.is_none()
+          || gesture.hold
+          || gesture.double
+          || gesture.dy != 0
+          || gesture.alt)
     {
       return Err("Pause the editable sequence and use a single volume gesture.".into());
     }
-    let mut position = self
-      .volume_test_point(gesture.tape_ms)
-      .ok_or("Show the requested part of A2.")?;
+    let mut position = match (gesture.tape_ms, gesture.shot_id.as_deref()) {
+      (Some(ms), None) if self.can_move_music() => self
+        .volume_test_point(ms)
+        .ok_or("Show the requested part of A2.")?,
+      (None, Some(id)) if self.can_edit_clip_gain() && gesture.dx == 0 => {
+        let row = self.agent_row(None, Some(id))?;
+        let targets = if gesture.toggle_mute {
+          &self.control.gain_badges
+        } else {
+          &self.control.gain_lines
+        };
+        *targets
+          .borrow()
+          .get(&self.visible[row])
+          .ok_or("Expand A1 and show a clip with audio.")?
+      }
+      _ => return Err("Use a visible A1 shot_id or an A2 tape_ms on an editable sequence.".into()),
+    };
     window.defer(cx, move |window, cx| {
       if window.is_visible() || window.is_window_active() {
         return;
@@ -741,7 +768,18 @@ impl Review {
   }
 
   pub(in crate::review) fn measure_shot_cell(&self, row: usize) -> impl IntoElement + use<> {
-    let shots = self.control.shot_cells.clone();
+    Self::measure_cell(self.control.shot_cells.clone(), row)
+  }
+
+  pub(in crate::review) fn measure_gain_line(&self, key: usize) -> impl IntoElement + use<> {
+    Self::measure_cell(self.control.gain_lines.clone(), key)
+  }
+
+  pub(in crate::review) fn measure_gain_badge(&self, key: usize) -> impl IntoElement + use<> {
+    Self::measure_cell(self.control.gain_badges.clone(), key)
+  }
+
+  fn measure_cell(shots: ShotCells, row: usize) -> impl IntoElement + use<> {
     canvas(
       |_, _, _| (),
       move |bounds, _, window, _| {

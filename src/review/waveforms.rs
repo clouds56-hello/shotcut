@@ -22,6 +22,7 @@ pub(super) enum Lane {
   Tape {
     selected: bool,
     width: f32,
+    gain: f64,
     timing: Option<(Timeline, usize)>,
   },
   Handle,
@@ -177,17 +178,19 @@ impl Waveforms {
       Some(Audio::Failed) => "Audio unavailable",
       None => "Reading audio…",
     };
-    let (active, show_label, timing) = match kind {
-      Lane::Clip => (true, true, None),
-      Lane::Handle => (true, false, None),
+    let (active, show_label, timing, gain) = match kind {
+      Lane::Clip => (true, true, None, 1.),
+      Lane::Handle => (true, false, None, 1.),
       Lane::Tape {
         selected,
         width,
         timing,
+        gain,
       } => (
         selected,
         result.is_some() && width > 16. + 6. * label.len() as f32,
         timing,
+        gain,
       ),
     };
     let background = if result.is_none() || matches!(result, Some(Audio::Absent | Audio::Failed)) {
@@ -216,15 +219,13 @@ impl Waveforms {
         canvas(
           |_, _, _| (),
           move |bounds, (), window, _| {
-            paint(
-              &peaks,
-              visible.clone(),
-              timing.as_ref(),
-              palette,
-              scale,
-              bounds,
-              window,
-            )
+            let width = pixel_width(bounds);
+            let columns = peaks
+              .columns(visible.clone(), width, timing.as_ref())
+              .enumerate()
+              .take(if peaks.silent || gain == 0. { 0 } else { width })
+              .map(|(i, level)| (i, level.scaled(gain)));
+            paint_columns(columns, palette, scale, bounds, window)
           },
         )
         .absolute()
@@ -246,6 +247,11 @@ impl Waveforms {
 }
 
 impl Review {
+  pub(super) fn clip_has_waveform(&self, key: usize) -> bool {
+    let source = self.tape.placements.source(key);
+    matches!(self.waveforms.clips.get(&source), Some(Audio::Ready(_)))
+  }
+
   pub(super) fn waveform_lane(&self, key: usize, visible: Range<u64>, kind: Lane) -> Div {
     let index = self.tape.placements.source(key);
     if self.library.clips[index].image_sha256.is_some() {
@@ -416,14 +422,7 @@ pub(super) fn music_wave_with_gain(
           .take(if peaks.silent { 0 } else { width })
           .map(|(i, level)| {
             let level_gain = gain(source.start as f64 + (i as f64 + 0.5) * step);
-            let scale = |n: u16| (f64::from(n) * level_gain).round() as u16;
-            (
-              i,
-              peaks::Level {
-                peak: scale(level.peak),
-                rms: scale(level.rms),
-              },
-            )
+            (i, level.scaled(level_gain))
           });
         paint_columns(
           columns,
@@ -437,28 +436,6 @@ pub(super) fn music_wave_with_gain(
     .absolute()
     .size_full(),
   )
-}
-
-fn paint(
-  peaks: &Peaks,
-  visible: Range<u64>,
-  timing: Option<&(Timeline, usize)>,
-  palette: Palette,
-  zoom: WaveformScale,
-  bounds: Bounds<Pixels>,
-  window: &mut Window,
-) {
-  let width = pixel_width(bounds);
-  paint_columns(
-    peaks
-      .columns(visible, width, timing)
-      .enumerate()
-      .take(if peaks.silent { 0 } else { width }),
-    palette,
-    zoom,
-    bounds,
-    window,
-  );
 }
 
 fn pixel_width(bounds: Bounds<Pixels>) -> usize {

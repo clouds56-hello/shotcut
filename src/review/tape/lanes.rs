@@ -127,21 +127,36 @@ impl Review {
           }),
       )
       .when(audio > 0., |d| {
-        d.child(
-          track("A1", "Source", audio, AUDIO)
-            .id("A1")
-            .when(source_muted, |header| header.child(mute_icon()))
-            .cursor_pointer()
-            .tooltip(hint(if self.muted {
-              "Playback muted. Cycle source waveform height    Shift-W"
-            } else if source_muted {
-              "Music solo mutes source audio. Cycle waveform height    Shift-W"
-            } else {
-              "Cycle source waveform height    Shift-W"
-            }))
-            .hover(|s| s.bg(rgb(BORDER)))
-            .on_click(cx.listener(|v, _, w, cx| v.toggle_waveforms(true, w, cx))),
+        let tools = self.clip_gain_tools(audio, cx);
+        let height = if tools.is_some() { 22. } else { audio };
+        let title = track(
+          "A1",
+          if source_muted { "" } else { "Source" },
+          height,
+          AUDIO,
         )
+        .id("A1")
+        .when(source_muted, |header| header.child(mute_icon()))
+        .cursor_pointer()
+        .tooltip(hint(if self.muted {
+          "Playback muted. Cycle source waveform height    Shift-W"
+        } else if source_muted {
+          "Music solo mutes source audio. Cycle waveform height    Shift-W"
+        } else {
+          "Cycle source waveform height    Shift-W"
+        }))
+        .hover(|s| s.bg(rgb(BORDER)))
+        .on_click(cx.listener(|v, _, w, cx| v.toggle_waveforms(true, w, cx)));
+        d.child(
+          div()
+            .flex()
+            .items_center()
+            .h(px(height))
+            .bg(rgb(RAISED))
+            .child(title.flex_1())
+            .child(self.clip_gain_button(height, cx)),
+        )
+        .children(tools)
       })
       .when(lanes.height() > 0., |d| {
         d.child(self.motion_header(Section::Camera, lanes.camera, cx))

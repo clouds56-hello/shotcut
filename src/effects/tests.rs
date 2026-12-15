@@ -108,3 +108,27 @@ fn reordering_prunes_only_detached_transitions() {
   recipe.retain(&["c".into(), "a".into()]);
   assert!(recipe.is_empty());
 }
+
+#[test]
+fn a1_defaults_leave_older_recipes_unchanged_and_invalid_gains_are_rejected() {
+  let mut recipe: Recipe =
+    serde_json::from_value(json!({"shots":{"take":{"speed":{"rate":2.}}}})).unwrap();
+  assert!(recipe.audio("take").is_default());
+  assert_eq!(recipe.audio("new").amplitude(), 1.);
+  assert!(
+    serde_json::to_value(&recipe).unwrap()["shots"]["take"]
+      .get("audio")
+      .is_none()
+  );
+  for gain in [f64::NAN, -60.1, 12.1, f64::INFINITY] {
+    recipe.shots.get_mut("take").unwrap().audio.gain_db = gain;
+    assert!(recipe.timeline([("take", 100..600)]).is_err());
+  }
+  for gain in [-60., 0., 12.] {
+    recipe.shots.get_mut("take").unwrap().audio.gain_db = gain;
+    assert!(recipe.timeline([("take", 100..600)]).is_ok());
+  }
+  recipe.shots.get_mut("take").unwrap().audio.muted = true;
+  assert_eq!(recipe.audio("take").amplitude(), 0.);
+  assert!(serde_json::from_value::<ShotEffects>(json!({"audio":{"gain":0.5}})).is_err());
+}

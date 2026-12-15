@@ -52,7 +52,7 @@ pub fn cached_audio(
 ) -> Result<PathBuf, String> {
   validate(plan, &range)?;
   check(cancel)?;
-  let mut key = Key::new("audio-3");
+  let mut key = Key::new("audio-4");
   key.add(&(&range, &plan.timeline))?;
   if let Some(track) = &plan.music {
     key.add(&(track.level, track.region, track.solo, &track.curve))?;
@@ -67,8 +67,9 @@ pub fn cached_audio(
     let end = plan.timeline.sample((range.end - 1) as f64);
     for row in first..=end.second.unwrap_or(end.first).row {
       let shot = plan.shot(row)?;
-      key.add(&(&shot.source, shot.audio))?;
-      if shot.audio {
+      let gain = clip_gain(plan, shot);
+      key.add(&(&shot.source, gain))?;
+      if gain != 0. {
         key.media(&shot.path)?;
       }
     }
@@ -109,8 +110,17 @@ fn limited(x: f32) -> i16 {
   (value * i16::MAX as f32).round() as i16
 }
 
+fn clip_gain(plan: &Plan, shot: &super::Shot) -> f64 {
+  if !shot.audio || shot.still {
+    0.
+  } else {
+    plan.recipe.audio(&shot.id).amplitude()
+  }
+}
+
 struct Mixer<'a> {
   plan: &'a Plan,
+  gains: Vec<f64>,
   music: Option<Track>,
   rows: HashMap<usize, Option<Track>>,
   available: HashMap<&'a Path, bool>,
@@ -139,6 +149,11 @@ impl<'a> Mixer<'a> {
     };
     Ok(Self {
       plan,
+      gains: plan
+        .shots
+        .iter()
+        .map(|shot| clip_gain(plan, shot))
+        .collect(),
       music,
       rows: HashMap::new(),
       available: HashMap::new(),
@@ -196,7 +211,8 @@ impl<'a> Mixer<'a> {
       return Ok(());
     }
     let shot = self.plan.shot(first.row)?;
-    if !shot.audio {
+    let level = self.gains[first.row];
+    if level == 0. {
       return Ok(());
     }
     if let std::collections::hash_map::Entry::Vacant(slot) = self.rows.entry(first.row) {
@@ -219,7 +235,7 @@ impl<'a> Mixer<'a> {
         block,
         first.source_ms * SAMPLES as f64,
         last.source_ms * SAMPLES as f64,
-        |u| gain.0 + u * (gain.1 - gain.0),
+        |u| level * (gain.0 + u * (gain.1 - gain.0)),
         cancel,
       )?;
     }
