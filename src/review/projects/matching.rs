@@ -51,13 +51,7 @@ fn match_position(timing: &Timeline, row: usize, source_ms: u64, parked: u64) ->
   };
   // In the other half of a dissolve Program selects the adjacent shot.
   // Show the requested input at the same output time instead of moving the cut.
-  let view = if timing.dominant_range(row).contains(&time) {
-    View::Program
-  } else if time < timing.join_ms(row) {
-    View::SourceIncoming
-  } else {
-    View::Source
-  };
+  let view = View::Program.for_row(timing.sample(time as f64), row);
   (time, view)
 }
 

@@ -6,7 +6,7 @@ mod wipe;
 
 use super::*;
 use crate::render;
-use mapping::{Miss, Mode, Timeline};
+use mapping::{Frame, Miss, Mode, Timeline};
 use std::{
   mem,
   sync::{
@@ -202,14 +202,23 @@ pub(in crate::review) struct Reference {
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(in crate::review) struct VersionFrame {
   number: u64,
-  time: u64,
-  view: render::View,
+  frame: Frame,
 }
 
 impl Reference {
-  pub(in crate::review) fn frame_time(&self, at: u64) -> Option<u64> {
-    let matched = self.from.target(at, &self.to, self.mode).ok()?;
-    Some(matched.min(self.to.duration().saturating_sub(1)))
+  pub(in crate::review) fn picture(
+    &self,
+    time: u64,
+    view: render::View,
+  ) -> Option<(u64, render::View)> {
+    let matched = self
+      .from
+      .match_frame(Frame { time, view }, &self.to, self.mode)
+      .ok()?;
+    Some((
+      matched.time.min(self.to.duration().saturating_sub(1)),
+      matched.view,
+    ))
   }
 }
 
@@ -227,8 +236,8 @@ impl Session {
 
   // If one picture has no match, keep the usable image and the recovery
   // action side by side. Never fill a wipe with the last matched frame.
-  fn displayed_layout(&self, position: u64) -> Layout {
-    if self.layout == Layout::Wipe && self.target(position).is_err() {
+  fn displayed_layout(&self, active: Frame) -> Layout {
+    if self.layout == Layout::Wipe && self.target(active).is_err() {
       Layout::Split
     } else {
       self.layout
@@ -236,15 +245,19 @@ impl Session {
   }
 
   pub(in crate::review) fn frames(&self, at: u64, view: render::View) -> [Option<VersionFrame>; 2] {
-    let frame = |side, time| VersionFrame {
+    let frame = |side, frame| VersionFrame {
       number: self.version(side).number,
-      time,
-      view,
+      frame,
     };
-    let other = self.layout.paired().then(|| self.target(at).ok()).flatten();
+    let active = Frame { time: at, view };
+    let other = self
+      .layout
+      .paired()
+      .then(|| self.target(active).ok())
+      .flatten();
     [
-      Some(frame(self.active, at)),
-      other.map(|time| frame(self.active.other(), time)),
+      Some(frame(self.active, active)),
+      other.map(|target| frame(self.active.other(), target)),
     ]
   }
 
@@ -252,10 +265,18 @@ impl Session {
     &self.versions[side as usize]
   }
 
-  fn target(&self, position: u64) -> Result<u64, Miss> {
+  fn picture(&self, active: Frame, side: Side) -> Result<Frame, Miss> {
+    if side == self.active {
+      Ok(active)
+    } else {
+      self.target(active)
+    }
+  }
+
+  fn target(&self, active: Frame) -> Result<Frame, Miss> {
     let from = &self.version(self.active).timeline;
     let to = &self.version(self.active.other()).timeline;
-    from.target(position, to, self.mode)
+    from.match_frame(active, to, self.mode)
   }
 }
 
@@ -491,6 +512,13 @@ impl Review {
     Ok(())
   }
 
+  fn version_frame(&self) -> Frame {
+    Frame {
+      time: self.version_position(),
+      view: self.monitor_view(),
+    }
+  }
+
   fn version_position(&self) -> u64 {
     let time = self.tape_position();
     if let Some(session) = &self.versions
@@ -519,6 +547,7 @@ impl Review {
       return Err("Finish scrubbing before changing comparison settings.");
     }
     let position = self.tape_position();
+    let view = self.monitor_view();
     let session = self
       .versions
       .as_mut()
@@ -532,9 +561,14 @@ impl Review {
       } else {
         position
       };
-      from.target(time, to, mode).map_err(Miss::message)?
+      from
+        .match_frame(Frame { time, view }, to, mode)
+        .map_err(Miss::message)?
     } else {
-      position
+      Frame {
+        time: position,
+        view,
+      }
     };
     // Split and wipe consume exactly the same decoded pair. Moving the
     // divider or changing its direction must not seek or reset a loop.
@@ -544,7 +578,8 @@ impl Review {
     session.layout = layout;
     session.wipe = wipe;
     if switching {
-      self.show_version(side, target, self.transport_rate(), cx);
+      self.follow_monitor_input(target.view);
+      self.show_version(side, target.time, self.transport_rate(), cx);
     } else if refresh {
       self.open_monitor(position, self.transport_rate(), cx);
     }

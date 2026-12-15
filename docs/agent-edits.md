@@ -59,7 +59,9 @@ An example response after comparison finishes follows.
 - `time` follows elapsed timeline time from the beginning of each edit. A shorter edit holds its final picture.
 - `source` matches the clip and source frame. Within a sequence, a shared `shot_id` identifies the exact placement across reorders. Without a shared ID, the target must contain exactly one placement of that frame. If a requested side switch has no match, the entire request fails. A matching-only change can show a missing frame and keep the current side.
 
-During comparison, `state.version_view.a` and `state.version_view.b` report `tape_ms`, `source_ms`, `status`, `visible` and `ready`. The positions are null for `missing`, `trimmed` or `ambiguous`. A resolved frame has status `matched` or `end`. A hidden pane still reports the mapped time. Wait for both visible panes to be ready before reading a matched pair. Outside comparison `state.version_view` is null.
+During comparison, `state.version_view.a` and `state.version_view.b` report `tape_ms`, `source_ms`, `shot_id`, `view`, `status`, `visible` and `ready`. The positions, shot ID and view are null for `missing`, `trimmed` or `ambiguous`. A resolved frame has status `matched` or `end`. A hidden pane still reports the mapped time. Wait for both visible panes to be ready before reading a matched pair. Outside comparison `state.version_view` is null.
+
+The pane clocks show output time in Time mode and recording time in Source mode. The timeline rows always show output time. When using source matching, Source and Framing follow the input on screen. For example, an incoming shot locked before the midpoint of a dissolve matches that same shot in a version with a hard cut. If the other picture needs a different input lock to display it, that pane reports its own `view`. Activating the pane retains that view. Program composites both versions normally and reports the dominant shot on each side.
 
 Comparison is read-only. Send `{"op":"edit","action":"edit_active"}` to continue editing the active side at its current position.
 
@@ -81,7 +83,7 @@ Supplying any wipe field activates the wipe and preserves the other divider sett
 
 ### Resume a comparison
 
-Check `capabilities.resume_comparison`. After a settled wait, `{"op":"session"}` returns `workspace.page` set to `comparison`. The `workspace.comparison` object carries the settings from `state.edit.comparison`, including an active wipe, the active side's output `tape_ms`, the `monitor` mode and an opaque `edits_key` for the pair. The parked clip and `workspace.positions_ms` retain their own playheads. Temporary marks and playback loops end with the session.
+Check `capabilities.resume_comparison`. After a settled wait, `{"op":"session"}` returns `workspace.page` set to `comparison`. The `workspace.comparison` object carries the settings from `state.edit.comparison`, including an active wipe, the active side's output `tape_ms`, the `monitor` mode and an opaque `edits_key` for the pair. The parked clip and working sequences retain [independent playheads and monitor modes](agent.md#resume-a-workspace). Temporary marks and playback loops end with the session.
 
 When launched with `--resume`, the viewer opens the saved side paused at that time, even if the other side trimmed away the matching frame. Check `state.edit.mode` and `state.version_view` after loading. If either version is missing or the pair no longer matches its key, the viewer stays in Clips and reports the reason in `state.edit.error`.
 

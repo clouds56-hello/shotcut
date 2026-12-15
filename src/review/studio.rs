@@ -247,6 +247,12 @@ impl Review {
   // The next seek opens a new monitor. Avoid opening one on the outgoing tape.
   pub(super) fn prepare_monitor_view(&mut self, view: View) {
     self.studio.previous = None;
+    self.follow_monitor_input(view);
+  }
+
+  // Moving to the matching input in another version keeps any temporary
+  // hold alive until the reviewer releases it.
+  pub(super) fn follow_monitor_input(&mut self, view: View) {
     self.studio.view = view;
   }
 
@@ -263,17 +269,7 @@ impl Review {
   // monitor when the current mode would show a different shot's parameters.
   pub(super) fn follow_shot_side(&mut self, row: usize, at: u64) {
     let sample = self.tape.timing().sample(at as f64);
-    let Some(second) = sample.second else {
-      return;
-    };
-    if self.studio.view.point(sample).row != row {
-      let side = if second.row == row {
-        Side::Incoming
-      } else {
-        Side::Outgoing
-      };
-      self.studio.view = View::single(self.studio.view.is_framing(), Some(side));
-    }
+    self.follow_monitor_input(self.studio.view.for_row(sample, row));
   }
 
   pub(super) fn set_monitor_view(&mut self, view: View, cx: &mut Context<Self>) {

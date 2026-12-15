@@ -190,8 +190,8 @@ impl Review {
     cx: &Context<Self>,
   ) -> Option<gpui::AnyElement> {
     let session = self.versions.as_ref()?;
-    let position = self.version_position();
-    if session.displayed_layout(position) == Layout::Wipe {
+    let frame = self.version_frame();
+    if session.displayed_layout(frame) == Layout::Wipe {
       let surface = match (error, current, other) {
         (Some(message), _, _) => player_message(message.to_owned()),
         (None, Some(active), Some(reference)) => self.wipe_surface(session, active, reference, cx),
@@ -204,11 +204,7 @@ impl Review {
       let version = session.version(side);
       let label = side.label();
       let color = side.color();
-      let target = if active {
-        Ok(position)
-      } else {
-        session.target(position)
-      };
+      let target = session.picture(frame, side);
       let image = if active { current } else { other };
       let screen = div().relative().flex_1().min_h(px(0.)).overflow_hidden();
       let screen = match (error, target, image) {
@@ -275,14 +271,21 @@ impl Review {
           };
           bar.child(audio.glyph(color).size(px(15.)))
         })
-        .when(target == Ok(version.timeline.duration()), |bar| {
-          bar.child(div().text_color(rgb(GOLD)).child("End"))
-        })
-        .children(
-          target
-            .ok()
-            .map(|ms| timecode(playhead::format(ms)).text_size(px(11.))),
-        );
+        .when(
+          target.is_ok_and(|f| f.time == version.timeline.duration()),
+          |bar| bar.child(div().text_color(rgb(GOLD)).child("End")),
+        )
+        .children(target.ok().map(|f| {
+          let clock = match session.mode {
+            Mode::Source => version
+              .timeline
+              .visible_source(f)
+              .map(|(_, source)| format!("SRC {}", format_time(source)))
+              .unwrap_or_else(|| "—".into()),
+            Mode::Time => playhead::format(f.time),
+          };
+          timecode(clock).text_size(px(11.))
+        }));
       let pane = div()
         .id(("version-pane", side as usize))
         .flex_1()
@@ -328,15 +331,15 @@ impl Review {
   pub(in crate::review) fn version_header(&self, compact: bool, cx: &Context<Self>) -> Option<Div> {
     let session = self.versions.as_ref()?;
     let active = session.active;
-    let position = self.version_position();
-    let target = session.target(position);
+    let frame = self.version_frame();
+    let target = session.target(frame);
     let other = active.other().label();
     let can_switch = target.is_ok() && !self.tape.dragging();
     let message = match target {
       Err(Miss::Missing) => Some(format!("Shot absent in {other}")),
       Err(Miss::Trimmed) => Some(format!("Trimmed out of {other}")),
       Err(Miss::Ambiguous) => Some(format!("Several matches in {other}. Choose Time.")),
-      Ok(time) if session.mode == Mode::Time && time < position => {
+      Ok(other_frame) if session.mode == Mode::Time && other_frame.time < frame.time => {
         Some(format!("{other} ends earlier"))
       }
       _ => None,
@@ -452,7 +455,7 @@ impl Review {
       .map(|v| v.timeline.duration())
       .max()?
       .max(1);
-    let position = self.version_position();
+    let frame = self.version_frame();
     let show_mix = width >= px(1010.);
     let lane_width = (f32::from(width) - 36. - 201. - if show_mix { 224. } else { 0. }).max(1.);
     let x = |ms| (lane_width * (ms as f64 / duration as f64) as f32).round();
@@ -460,12 +463,11 @@ impl Review {
       let version = session.version(side);
       let timeline = &version.timeline;
       let active = side == session.active;
-      let time = if active {
-        Some(position)
-      } else {
-        session.target(position).ok()
-      };
-      let row = time.and_then(|ms| timeline.locate(ms)).map(|(row, _)| row);
+      let picture = session.picture(frame, side).ok();
+      let time = picture.map(|f| f.time);
+      let row = picture
+        .and_then(|f| timeline.visible_source(f))
+        .map(|(row, _)| row);
       let cells = timeline.spans().iter().enumerate().filter_map(|(i, span)| {
         let left = x(span.tape.start);
         let width = x(span.tape.end) - left;

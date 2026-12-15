@@ -22,35 +22,41 @@ impl Review {
   // Keep the moving clocks out of the edit fingerprint used by watch.
   pub(in crate::review) fn version_view_state(&self) -> Option<Value> {
     let session = self.versions.as_ref()?;
-    let position = self.version_position();
-    let layout = session.displayed_layout(position);
+    let frame = self.version_frame();
+    let layout = session.displayed_layout(frame);
     let pane = |side| {
       let active = side == session.active;
       let timeline = &session.version(side).timeline;
-      let target = if active {
-        Ok(position)
-      } else {
-        session.target(position)
-      };
+      let target = session.picture(frame, side);
       let status = match target {
         Err(Miss::Missing) => "missing",
         Err(Miss::Trimmed) => "trimmed",
         Err(Miss::Ambiguous) => "ambiguous",
-        Ok(t) if t >= timeline.duration() => "end",
+        Ok(frame) if frame.time >= timeline.duration() => "end",
         Ok(_) => "matched",
       };
-      let time = target.ok();
+      let picture = target.ok();
+      let source = picture.and_then(|f| timeline.visible_source(f));
+      let shot = source.map(|(row, _)| {
+        let span = &timeline.spans()[row];
+        span
+          .shot_id
+          .as_deref()
+          .unwrap_or(&self.library.clips[span.clip_index].segment_id)
+      });
       let visible = match layout {
         Layout::Split => true,
         Layout::Single => active,
         Layout::Wipe => session.wipe.visible(side),
       };
       json!({
-        "tape_ms": time,
-        "source_ms": time.and_then(|ms| timeline.locate(ms)).map(|(_, source)| source),
+        "tape_ms": picture.map(|f| f.time),
+        "source_ms": source.map(|(_, source)| source),
+        "shot_id": shot,
+        "view": picture.map(|f| f.view),
         "status": status,
         "visible": visible,
-        "ready": visible && time.is_some() && self.snapshot.ready && !self.snapshot.seeking,
+        "ready": visible && picture.is_some() && self.snapshot.ready && !self.snapshot.seeking,
       })
     };
     Some(json!({

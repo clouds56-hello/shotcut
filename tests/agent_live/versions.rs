@@ -31,6 +31,100 @@ fn compare(v: &mut Viewer) {
   assert_eq!(v.state["version_view"]["b"]["ready"], true);
 }
 
+#[cfg(feature = "visual-tests")]
+fn right_picture(v: &Viewer) -> Vec<u8> {
+  let image = v.capture();
+  let widths = &v.state["view"]["panel_widths"];
+  let half = widths["viewer"].as_u64().unwrap() as u32 / 2;
+  let left = widths["media_pool"].as_u64().unwrap() as u32 + half;
+  let play = play_button_y(v, &image);
+  image::imageops::crop_imm(&image, left + half / 6, play - 105, half * 2 / 3, 68)
+    .to_image()
+    .into_raw()
+}
+
+#[test]
+#[ignore = "matches the actual input during a dissolve against a hard cut"]
+fn source_matching_follows_the_visible_input_on_both_sides_of_an_overlap() {
+  let (_dir, mut v) = setup();
+  v.change(
+    json!({"op":"transition","action":"set","from":"intro","to":"middle",
+    "kind":"dissolve","duration_ms":200}),
+  );
+  compare(&mut v);
+  let view = |name: &str| json!({"op":"effects","action":"view","view":name});
+  let side = |name: &str| json!({"op":"edit","action":"switch","side":name});
+  let check = |v: &Viewer, a, b, source, shot: &str| {
+    let pair = &v.state["version_view"];
+    assert_eq!(v.state["source_ms"], source);
+    assert_eq!(v.state["shot_id"], shot);
+    assert_eq!(pair["a"]["tape_ms"], a);
+    assert_eq!(pair["b"]["tape_ms"], b);
+    for pane in ["a", "b"] {
+      assert_eq!(pair[pane]["ready"], true);
+      assert_eq!(pair[pane]["source_ms"], source);
+      assert_eq!(pair[pane]["shot_id"], shot);
+    }
+  };
+  v.change(json!({"op":"seek","tape_ms":840}));
+  // With A active, record both possible B pictures at the very same output
+  // time. An automatically matched B must reproduce the incoming pixels.
+  #[cfg(feature = "visual-tests")]
+  let (outgoing, incoming) = {
+    v.change(side("a"));
+    v.change(view("source_follow"));
+    let outgoing = right_picture(&v);
+    v.change(view("source_incoming"));
+    let incoming = right_picture(&v);
+    v.change(side("b"));
+    (outgoing, incoming)
+  };
+  v.change(view("source_incoming"));
+  assert_eq!(v.state["source_ms"], 1040);
+  assert_eq!(v.state["version_view"]["a"]["source_ms"], 840);
+  v.change(json!({"op":"edit","action":"switch","matching":"source"}));
+  check(&v, 1040, 840, 1040, "middle");
+  v.change(side("a"));
+  v.change(view("source_follow"));
+  check(&v, 1040, 840, 1040, "middle");
+  assert_eq!(v.state["version_view"]["b"]["view"], "source_incoming");
+  #[cfg(feature = "visual-tests")]
+  {
+    let matched = right_picture(&v);
+    let differences = |other: &[u8]| {
+      assert_eq!(incoming.len(), other.len());
+      incoming
+        .iter()
+        .zip(other)
+        .filter(|(a, b)| a.abs_diff(**b) > 15)
+        .count()
+    };
+    let distinct = differences(&outgoing);
+    let mismatch = differences(&matched);
+    assert!(
+      distinct > 150 && mismatch < distinct / 8,
+      "{mismatch} mismatches across {distinct} distinct samples"
+    );
+  }
+  v.change(side("b"));
+  assert_eq!(v.state["effects"]["view"], "source_incoming");
+  check(&v, 1040, 840, 1040, "middle");
+  v.change(view("framing"));
+  v.change(json!({"op":"edit","action":"switch","layout":"wipe"}));
+  for at in [900, 960] {
+    v.change(json!({"op":"seek","tape_ms":at}));
+    check(&v, at, at, at, "intro");
+    v.change(side("a"));
+    v.change(view("framing_follow"));
+    check(&v, at, at, at, "intro");
+    v.change(side("b"));
+    assert_eq!(v.state["effects"]["view"], "framing");
+    check(&v, at, at, at, "intro");
+  }
+  v.change(view("program"));
+  check(&v, 1160, 960, 1160, "middle");
+}
+
 #[test]
 #[ignore = "checks a hidden comparison with trims, retiming and unmatched shots"]
 fn shared_playhead_maps_both_edits_and_clears_a_missing_reference() {

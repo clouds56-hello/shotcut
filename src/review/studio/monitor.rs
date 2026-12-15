@@ -117,8 +117,8 @@ impl Monitor {
         let mut picture = |at, active| -> Result<Picture, String> {
           let other = match &mut other {
             Some((r, renderer)) => r
-              .frame_time(at)
-              .map(|time| renderer.sample(time, view, &cancel))
+              .picture(at, view)
+              .map(|(time, input)| renderer.sample(time, input, &cancel))
               .transpose()?,
             None => None,
           };

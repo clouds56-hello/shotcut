@@ -110,6 +110,23 @@ impl View {
       _ => sample.first,
     }
   }
+
+  // Preserve Follow when it already shows the requested shot. A match can
+  // also land on the lighter input of a dissolve, which needs an explicit lock.
+  pub(crate) fn for_row(self, sample: Sample, row: usize) -> Self {
+    let Some(second) = sample.second else {
+      return self;
+    };
+    if self.point(sample).row == row {
+      return self;
+    }
+    let side = if second.row == row {
+      Side::Incoming
+    } else {
+      Side::Outgoing
+    };
+    Self::single(self.is_framing(), Some(side))
+  }
 }
 
 #[derive(Debug)]

@@ -1,5 +1,12 @@
-use crate::timing::Timeline as Timing;
+use crate::{render::View, timing::Timeline as Timing};
 use std::{collections::HashMap, ops::Range};
+
+// During an overlap the clock alone does not identify the visible picture.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct Frame {
+  pub time: u64,
+  pub view: View,
+}
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, serde::Deserialize, serde::Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -29,7 +36,7 @@ impl Miss {
 pub(super) struct Span {
   pub key: usize,
   pub clip_index: usize,
-  shot_id: Option<String>,
+  pub(super) shot_id: Option<String>,
   pub source: Range<u64>,
   pub tape: Range<u64>,
 }
@@ -93,12 +100,11 @@ impl Timeline {
     &self.spans
   }
 
-  // At the end of a short intro the player can hold the outgoing frame
-  // exactly on the next join. A click at that join selects the incoming
-  // shot instead, so use the player's current identity to disambiguate.
+  // The player may hold the outgoing image on a hard cut. A dissolve's
+  // midpoint is still inside both shots, even with the outgoing input locked.
   pub(super) fn held_position(&self, time: u64, selected: Option<usize>) -> u64 {
     if let Some(row) = selected.and_then(|index| self.rows.get(&index))
-      && time == self.spans[*row].tape.end
+      && time == self.timing.end_ms(*row)
       && time < self.duration()
     {
       return time.saturating_sub(1);
@@ -106,7 +112,8 @@ impl Timeline {
     time
   }
 
-  pub(super) fn locate(&self, time: u64) -> Option<(usize, u64)> {
+  pub(super) fn visible_source(&self, frame: Frame) -> Option<(usize, u64)> {
+    let time = frame.time;
     // A join belongs to the incoming shot. At EOF the viewer holds the
     // last frame, so match a timestamp inside the final retained interval.
     let time = if time == self.duration() {
@@ -117,7 +124,8 @@ impl Timeline {
     if time >= self.duration() {
       return None;
     }
-    self.timing.at(time)
+    let row = frame.view.point(self.timing.sample(time as f64)).row;
+    Some((row, self.timing.source_ms(row, time)))
   }
 
   // Cuts follow the incoming shot even when its trim changed. Source matching
@@ -150,16 +158,27 @@ impl Timeline {
     self.matching_row(incoming, other, None).ok()
   }
 
-  pub(super) fn target(&self, time: u64, other: &Self, mode: Mode) -> Result<u64, Miss> {
+  pub(super) fn match_frame(&self, frame: Frame, other: &Self, mode: Mode) -> Result<Frame, Miss> {
     if mode == Mode::Time {
-      return Ok(time.min(other.duration()));
+      return Ok(Frame {
+        time: frame.time.min(other.duration()),
+        ..frame
+      });
     }
-    let (row, source_ms) = self.locate(time).ok_or(Miss::Missing)?;
+    let (row, source_ms) = self.visible_source(frame).ok_or(Miss::Missing)?;
     let target = self.matching_row(row, other, Some(source_ms))?;
-    other
+    let time = other
       .timing
       .position(target, source_ms)
-      .ok_or(Miss::Missing)
+      .ok_or(Miss::Missing)?;
+    // Program always composites the edit. Source and Framing must display
+    // the actual matching placement, even before it becomes dominant.
+    let view = if frame.view == View::Program {
+      View::Program
+    } else {
+      frame.view.for_row(other.timing.sample(time as f64), target)
+    };
+    Ok(Frame { time, view })
   }
 }
 
@@ -168,6 +187,26 @@ mod tests {
   use super::*;
 
   impl Timeline {
+    fn locate(&self, time: u64) -> Option<(usize, u64)> {
+      self.visible_source(Frame {
+        time,
+        view: View::Program,
+      })
+    }
+
+    fn target(&self, time: u64, other: &Self, mode: Mode) -> Result<u64, Miss> {
+      self
+        .match_frame(
+          Frame {
+            time,
+            view: View::Program,
+          },
+          other,
+          mode,
+        )
+        .map(|frame| frame.time)
+    }
+
     fn new(shots: impl IntoIterator<Item = (usize, Range<u64>)>) -> Self {
       Self::from_placements(
         None,
@@ -214,6 +253,45 @@ mod tests {
     assert_eq!(edited.target(400, &original, Mode::Source), Ok(1050));
     assert_eq!(original.target(1050, &edited, Mode::Source), Ok(400));
     assert_eq!(original.target(1050, &edited, Mode::Time), Ok(1050));
+    assert_eq!(edited.held_position(400, Some(1)), 400);
+
+    let incoming = Frame {
+      time: 360,
+      view: View::FramingIncoming,
+    };
+    let early = Frame {
+      time: 1030,
+      view: View::FramingFollow,
+    };
+    assert_eq!(edited.visible_source(incoming), Some((1, 2030)));
+    assert_eq!(
+      original.match_frame(early, &edited, Mode::Source),
+      Ok(incoming)
+    );
+    let outgoing = Frame {
+      time: 450,
+      view: View::Source,
+    };
+    let late = Frame {
+      time: 900,
+      view: View::SourceFollow,
+    };
+    assert_eq!(edited.visible_source(outgoing), Some((0, 1000)));
+    assert_eq!(
+      original.match_frame(late, &edited, Mode::Source),
+      Ok(outgoing)
+    );
+    assert_eq!(
+      edited
+        .match_frame(outgoing, &original, Mode::Source)
+        .unwrap()
+        .time,
+      900
+    );
+    assert_eq!(
+      edited.match_frame(outgoing, &original, Mode::Time),
+      Ok(outgoing)
+    );
   }
 
   #[test]

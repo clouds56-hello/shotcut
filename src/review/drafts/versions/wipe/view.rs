@@ -142,11 +142,9 @@ impl Review {
       let label = side.label();
       let color = side.color();
       let version = session.version(side);
-      let end = if active {
-        Ok(self.version_position())
-      } else {
-        session.target(self.version_position())
-      } == Ok(version.timeline.duration());
+      let end = session
+        .picture(self.version_frame(), side)
+        .is_ok_and(|frame| frame.time == version.timeline.duration());
       let tip = format!(
         "{}    Activate {label}",
         self.drafts.version_label(version.number)
