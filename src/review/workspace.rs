@@ -75,6 +75,8 @@ impl Review {
       };
       let next = self.visits.switch(self.clips_dir.clone(), leaving, &path);
       self.project = None;
+      self.project_start = None;
+      self.resume_workspace = None;
       self.library_uses = Default::default();
       self.sequence_positions.clear();
       self.reset_source_folder(cx);

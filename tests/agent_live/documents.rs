@@ -1,6 +1,6 @@
 use super::*;
 
-fn migrate(root: &Path) {
+pub(super) fn migrate(root: &Path) {
   let status = Command::new(APP)
     .current_dir(root)
     .args([

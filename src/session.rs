@@ -1,4 +1,4 @@
-use crate::review::Review;
+use crate::review::{ResumeWorkspace, Review};
 use gpui::{App, Bounds, Context, Pixels, Size, Window, WindowBounds, WindowOptions, px};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -136,17 +136,54 @@ struct Checkpoint {
   window: Placement,
   #[serde(default)]
   layout: Layout,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  workspace: Option<ResumeWorkspace>,
 }
 
 impl Checkpoint {
+  fn capture(view: &Review, window: Placement) -> Self {
+    let workspace = view.workspace_snapshot();
+    let position = workspace
+      .as_ref()
+      .and_then(|_| view.parked_clip_position())
+      .map(|(id, source_ms)| Position {
+        segment_id: id.to_owned(),
+        source_ms,
+      });
+    Self {
+      workspace,
+      position,
+      window,
+      layout: view.layout(),
+    }
+  }
+
   // A layout can change while the player is loading, scrubbing or offline.
   // Keep even an unsaved playhead update from the same debounce interval.
   fn continuing(mut self, previous: Option<Self>) -> Self {
-    if self.position.is_none() {
-      self.position = previous.and_then(|state| state.position);
+    if let Some(previous) = previous {
+      if self.position.is_none() {
+        self.position = previous.position;
+      }
+      if self.workspace.is_none() {
+        self.workspace = previous.workspace;
+      }
     }
     self
   }
+}
+
+/// Return the same state the session writer would use, without any disk IO.
+pub(crate) fn snapshot(
+  view: &Review,
+  window: &Window,
+  cx: &App,
+) -> Result<serde_json::Value, String> {
+  let state = Checkpoint::capture(view, Placement::capture(window, cx));
+  if state.workspace.is_none() {
+    return Err("Wait for a playable file, clip or sequence in single view.".into());
+  }
+  serde_json::to_value(&state).map_err(|_| "Cannot encode the viewer session.".into())
 }
 
 pub struct Session {
@@ -169,9 +206,15 @@ impl Session {
     }
   }
 
-  pub fn attach(self, review: &mut Review, window: &mut Window, cx: &mut Context<Review>) {
-    if let Some(saved) = &self.saved {
+  pub fn attach(mut self, review: &mut Review, window: &mut Window, cx: &mut Context<Review>) {
+    if let Some(saved) = &mut self.saved {
       review.restore_layout(saved.layout);
+      if let Some(workspace) = &saved.workspace
+        && !review.queue_workspace(workspace.clone())
+      {
+        saved.workspace = None;
+        saved.position = None;
+      }
       if let Some(position) = &saved.position {
         review.resume_at(position.segment_id.clone(), position.source_ms);
       }
@@ -198,14 +241,7 @@ impl Session {
       if view.clips_dir() != folder {
         return None;
       }
-      Some(Checkpoint {
-        position: view.resume_position().map(|(id, source_ms)| Position {
-          segment_id: id.to_owned(),
-          source_ms,
-        }),
-        window: placement.get(),
-        layout: view.layout(),
-      })
+      Some(Checkpoint::capture(view, placement.get()))
     };
     let changes = sender.clone();
     let capture = checkpoint.clone();
@@ -306,6 +342,7 @@ mod tests {
   fn a_layout_can_round_trip_before_any_media_is_ready() {
     let state = Checkpoint {
       position: None,
+      workspace: None,
       window: placement(),
       layout: Layout {
         library_widths: PanelWidths {
@@ -342,6 +379,7 @@ mod tests {
   fn closing_flushes_the_latest_layout_and_last_playable_position() {
     let folder = tempdir().unwrap();
     let mut state = Checkpoint {
+      workspace: None,
       position: Some(Position {
         segment_id: "first".into(),
         source_ms: 1234,

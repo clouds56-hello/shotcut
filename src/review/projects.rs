@@ -274,8 +274,8 @@ impl Review {
       .sequence_positions
       .get(id)
       .copied()
-      .filter(|t| *t < tape.duration())
-      .unwrap_or(0);
+      .unwrap_or(0)
+      .min(tape.duration());
     let tab = Tab {
       tape,
       version,
@@ -485,6 +485,7 @@ impl Review {
           || (!self.comparing_versions() && self.tape.sequence_id.as_ref() == Some(id));
         json!({
           "sequence_id": id, "name": s.name, "shot_count": shot_count, "open": open,
+          "playhead_ms": self.sequence_resume_ms(id).map(|at| at.min(duration_ms)),
           "history": self.drafts.book.state(id), "draft": self.has_draft(id),
           "duration_ms": duration_ms, "latest_version": latest.and_then(|(_, version)| version),
           "export": s.export.as_ref().and_then(|p| p.file_name()).map(|v| v.to_string_lossy())

@@ -12,7 +12,9 @@ mod pins;
 use origin::Origin;
 mod pool;
 pub(super) use pool::duration_label;
+mod resume;
 mod review;
+pub(super) use resume::FileWorkspace;
 use review::ReviewScope;
 mod columns;
 pub(super) mod order;
@@ -390,7 +392,9 @@ impl Review {
     if let Some(file) = self.files.selected() {
       self.files.bookmark = Some(Bookmark {
         file: file.name.clone(),
-        at: self.file_time(),
+        at: self
+          .active_play_around()
+          .map_or_else(|| self.file_time(), |p| p.anchor_ms),
         view: std::mem::take(&mut self.files.view),
       });
     }

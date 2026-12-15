@@ -16,6 +16,8 @@ mod pool;
 mod preview;
 mod projects;
 mod reference;
+mod resume;
+pub(crate) use resume::Workspace as ResumeWorkspace;
 mod rows;
 use rows::PoolRows;
 mod skim;
@@ -129,6 +131,7 @@ enum Directory {
 pub struct Review {
   project: Option<crate::project::Project>,
   project_start: Option<String>,
+  resume_workspace: Option<ResumeWorkspace>,
   sequence_positions: std::collections::HashMap<String, u64>,
   tabs: std::collections::HashMap<String, projects::Tab>,
   offscreen: bool,
@@ -273,6 +276,7 @@ impl Review {
     let mut view = Self {
       offscreen,
       project_start: project.as_ref().and_then(|p| p.default_sequence_id.clone()),
+      resume_workspace: None,
       project,
       sequence_positions: Default::default(),
       tabs: Default::default(),
@@ -401,7 +405,7 @@ impl Review {
     {
       return None;
     }
-    Some((&self.current()?.segment_id, self.snapshot.source_ms))
+    Some((&self.current()?.segment_id, self.resume_source_ms()))
   }
 
   pub fn clips_dir(&self) -> &std::path::Path {
@@ -521,9 +525,7 @@ impl Review {
             });
             view.point_index = None;
             view.filter(cx, true);
-            if let Some(id) = view.project_start.take()
-              && let Err(error) = view.open_sequence(&id, false, cx)
-            {
+            if let Err(error) = view.open_start_page(cx) {
               view.drafts.error = Some(error);
             }
           }

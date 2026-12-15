@@ -29,6 +29,14 @@ The CLI accepts a JSON object as its final argument or from standard input. For 
 
 For the editing commands, see [camera and effects](effects.md), [speed and transitions](timing.md) and [render jobs](render-engine.md). Use `wait` after changing the view or playhead. Send `{"op":"render","action":"status"}` to check a background export.
 
+## Resume a workspace
+
+Launch with `--resume` to restore a paused workspace. Check `state.view.page` for `files`, `clips`, `sequence` or a temporary `preview`. The `view` watch follows page changes. With `{"op":"project","action":"list"}`, each sequence includes its `playhead_ms` in output time, or null if it has no remembered position. A timeline can have a saved position before its tab is loaded.
+
+After a settled wait, `{"op":"session"}` returns the current session snapshot without writing to disk or changing the command revision. The top-level `segment_id` and `source_ms` describe the Clips selection, even when it is parked. Read `workspace.page`, `workspace.sequence_id` for a named timeline, `workspace.positions_ms` by sequence ID and `workspace.files.recording` for the separate recording bookmark. The selected version and an explicitly pinned reference are UI preferences. Automatic reference selection stays automatic. The project key scopes these preferences to one manifest.
+
+A snapshot requires playable media in single view. Temporary comparisons and pick previews keep the last usable workspace. Historical previews reopen at the working head. A missing tab falls back to Clips. Offscreen windows may read a session but never save it.
+
 ## Browse source files
 
 A file is a complete recording. A clip is a saved source range in that recording. A shot is one placement of a clip in a sequence. The `files` commands work in project and folder windows. The `clips` command continues to return only saved ranges. Both lists can be read while a sequence is playing.

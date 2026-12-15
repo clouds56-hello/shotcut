@@ -94,6 +94,7 @@ const OPS: &[&str] = &[
   "project",
   "history",
   "state",
+  "session",
   "wait",
   "watch",
   "clips",
@@ -128,8 +129,8 @@ fn read_only(command: &Value) -> bool {
   let action = command.get("action").and_then(Value::as_str);
   match command.get("op").and_then(Value::as_str) {
     Some(
-      "state" | "wait" | "capabilities" | "clips" | "timeline" | "edit_index" | "reference"
-      | "picks" | "cut_reference",
+      "state" | "session" | "wait" | "capabilities" | "clips" | "timeline" | "edit_index"
+      | "reference" | "picks" | "cut_reference",
     ) => true,
     #[cfg(feature = "visual-tests")]
     Some("window_frame") => true,
@@ -175,6 +176,7 @@ enum Command {
   },
   Capabilities {},
   State {},
+  Session {},
   Wait {
     rendered: Option<bool>,
   },
@@ -456,7 +458,7 @@ impl Review {
       self.viewport_state()
     };
     let mut view = json!({
-      "layout":self.layout(), "viewport":viewport, "viewport_span_ms":span,
+      "page":self.viewer_page(), "layout":self.layout(), "viewport":viewport, "viewport_span_ms":span,
       "fixed_playhead":self.preview.as_ref().map(|_|self.studio.fixed_playhead),
       "filmstrips":self.panels.filmstrips,"waveforms":!self.waveforms.hidden,
       "waveform_scale":self.waveforms.scale,
@@ -846,6 +848,7 @@ impl Review {
         return self.capture_scene(window);
       }
       Command::State {} => {}
+      Command::Session {} => return crate::session::snapshot(self, window, cx),
       Command::Wait { rendered } => {
         if !self.agent_settled(rendered.unwrap_or_else(|| self.offscreen || window.is_visible())) {
           return Err("Still waiting on the viewer. Check state or wait again.".into());

@@ -108,6 +108,23 @@ impl Drafts {
     }
   }
 
+  pub(super) fn saved_selection(&self) -> (Option<u64>, Option<u64>) {
+    // An automatic reference should continue following the selected version.
+    (
+      self.selected(),
+      self.reference.and_then(|i| self.versions.get(i).copied()),
+    )
+  }
+
+  pub(super) fn restore_selection(&mut self, version: Option<u64>, reference: Option<u64>) {
+    if let Some(selected) = version.and_then(|v| self.versions.binary_search(&v).ok()) {
+      self.select_version(selected);
+      self.reference = reference
+        .and_then(|v| self.versions.binary_search(&v).ok())
+        .filter(|i| *i != selected);
+    }
+  }
+
   fn selected(&self) -> Option<u64> {
     self.versions.get(self.selected).copied()
   }

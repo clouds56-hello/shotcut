@@ -87,7 +87,7 @@ impl Review {
   }
 
   pub(in crate::review) fn take_active_tab(&mut self) -> Tab {
-    let position = self.tape_position();
+    let position = self.resume_timeline_ms();
     self.music.pause();
     self.tape.park();
     self.tape.dismiss_exit();

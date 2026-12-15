@@ -130,7 +130,9 @@ Pass `--no-activate` to reopen a visible editor without requesting keyboard focu
 
 Pass `--music ./music.wav` to open Source Tape with a local reference track. You can also select a track in the app.
 
-Pass `--resume` to remember the last clip, source position, window bounds, and the Source Tape, filmstrip, waveform and sequence track display settings between launches. Clip Review saves these in `.clip-review/session.json` in the clip folder specified at launch. Playback always starts paused. Search, filters, temporary marks, and zoom reset on launch.
+Pass `--resume` to reopen the last active tab, paused. Files remembers its recording, Clips remembers its selected range, and each sequence remembers its own output time. The last tab takes precedence over `default_sequence_id` for the same project. Changing the manifest path or opening a legacy session uses the project default. If a saved recording or sequence disappears, the viewer falls back to Clips.
+
+Clip Review stores this context in `.clip-review/session.json` in the launch clip folder. It also remembers window bounds, panel visibility and widths, the Files and timeline Inspector tabs, grid preferences, selected and reference versions, and the tape, filmstrip, waveform and track display settings. Reopening a timeline always uses its current working head. A history preview keeps the working edit's playhead, and Play Around keeps its return frame. Search, filters, temporary marks and zoom reset on launch.
 
 Changing clip folders resets the search and filters. The window remembers each folder's layout and playhead until it closes. To save another folder's session across launches, start with that folder as `--clips-dir` and pass `--resume`.
 

@@ -17,6 +17,10 @@ pub(super) struct ReturnPoint {
 }
 
 impl ReturnPoint {
+  pub(super) fn clip_cursor(&self) -> Option<(usize, u64)> {
+    self.cursor
+  }
+
   pub(super) fn include_clip(&mut self, clips: &[Clip], index: usize) {
     self.visible.push(index);
     self.tape.extend_library(clips, &self.visible);
@@ -110,7 +114,14 @@ impl Review {
         .restore
         .as_ref()
         .filter(|(id, _)| *id == clip.segment_id)
-        .map_or_else(|| self.review_position(clip), |(_, time)| *time);
+        .map_or_else(
+          || {
+            self
+              .active_play_around()
+              .map_or_else(|| self.review_position(clip), |p| p.anchor_ms)
+          },
+          |(_, time)| *time,
+        );
       (index, time)
     });
     self.tape.park();

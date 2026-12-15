@@ -1954,3 +1954,5 @@ mod monitor;
 mod play_around;
 #[path = "agent_live/recordings.rs"]
 mod recordings;
+#[path = "agent_live/resume.rs"]
+mod resume;

@@ -127,6 +127,14 @@ impl Index {
 }
 
 impl Browser {
+  pub(super) fn tape_preference(&self) -> bool {
+    self.tape.enabled
+  }
+
+  pub(super) fn restore_tape_preference(&mut self, enabled: bool) {
+    self.tape.enabled = enabled;
+  }
+
   pub(in crate::review) fn file_tape_enabled(&self) -> bool {
     self.active() && self.tape.enabled
   }
