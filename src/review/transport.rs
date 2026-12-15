@@ -512,7 +512,7 @@ impl Review {
           stage.child(player_message(message.to_owned()))
         }
       })
-      .children(self.clock_hint(window));
+      .children(self.clock_hint(playhead::Target::Primary, window));
     if self.comparison.playing() {
       return self.trial_view(video, cx);
     }
@@ -623,7 +623,7 @@ impl Review {
         bar.child(self.viewer_tools(width, cx))
       });
     if dual {
-      return viewer.child(self.dual_monitors(video, width, controls, cx));
+      return viewer.child(self.dual_monitors(video, width, controls, window, cx));
     }
     viewer.child(video).child(if let Some(frame) = skim {
       frame.caption(self, cx)

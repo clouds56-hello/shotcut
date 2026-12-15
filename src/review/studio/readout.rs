@@ -169,15 +169,20 @@ pub(in crate::review) fn speed_label(rate: f64) -> String {
 
 impl Review {
   pub(super) fn readout_space(&self, width: Pixels, inspector: bool) -> f32 {
-    // The outer padding, tabs and timeline clock remain fixed as the
-    // playhead moves. Leave space for the eye, loop and details buttons.
+    // In dual mode the clock moves to the timeline header. Spend some
+    // of its width on distinguishing this readout from the left viewer.
     let (fixed, button) = if width < px(610.) {
       (285., 25.)
     } else {
       (311., 32.)
     };
     let buttons = 1 + u8::from(!inspector) + u8::from(self.visible.len() > 1);
-    f32::from(width) - fixed - button * f32::from(buttons)
+    let extra = if self.source_viewer_visible() {
+      108. - 56.
+    } else {
+      0.
+    };
+    f32::from(width) - fixed - button * f32::from(buttons) + extra
   }
 
   pub(in crate::review) fn monitor_sections(&self, width: u16, inspector: bool) -> Vec<Section> {
@@ -240,13 +245,10 @@ impl Layout {
 }
 
 impl Readout {
-  fn recording(&self, clock: String, layout: &Layout) -> Stateful<Div> {
+  fn recording(&self, clock: String, layout: &Layout, dual: bool) -> Stateful<Div> {
     let file = &self.source_file;
     let name = if layout.stem {
-      std::path::Path::new(file)
-        .file_stem()
-        .and_then(|s| s.to_str())
-        .unwrap_or(file)
+      recording_stem(file)
     } else {
       file
     };
@@ -258,7 +260,12 @@ impl Readout {
       .flex()
       .items_center()
       .gap_1()
-      .child(div().text_size(px(10.)).text_color(rgb(MUTED)).child("SRC"))
+      .child(
+        div()
+          .text_size(px(10.))
+          .text_color(rgb(MUTED))
+          .child(if dual { "Timeline source" } else { "SRC" }),
+      )
       .child(
         timecode(clock.clone())
           .text_color(rgb(TEXT))
@@ -294,7 +301,7 @@ impl Readout {
     let clock = format_time(self.source_ms);
     let layout = Layout::for_space(space, &clock, view, details);
     let source = self
-      .recording(clock, &layout)
+      .recording(clock, &layout, viewer.source_viewer_visible())
       .role(gpui::Role::Button)
       .aria_label("Find source in the Media Pool")
       .aria_description("Show clips from this recording. Shift-click for the whole recording.")

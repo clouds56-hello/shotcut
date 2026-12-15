@@ -223,6 +223,7 @@ fn playback_token(state: &Value) -> String {
   let mut source = state["source_viewer"].clone();
   if source["playing"] == true {
     source["source_ms"] = Value::Null;
+    source["source_time"] = Value::Null;
   }
   let position = (state["playing"] != true).then_some((
     &state["source_ms"],
@@ -297,6 +298,23 @@ mod tests {
     state["playing"] = json!(false);
     let paused = playback_token(&state);
     state["source_ms"] = json!(150);
+    assert_ne!(playback_token(&state), paused);
+  }
+
+  #[test]
+  fn both_source_time_formats_stay_quiet_during_playback() {
+    let mut state = json!({"source_viewer":{
+      "playing":true, "source_ms":100, "source_time":"00:00.100"
+    }});
+    let playing = playback_token(&state);
+    state["source_viewer"]["source_ms"] = json!(200);
+    state["source_viewer"]["source_time"] = json!("00:00.200");
+    assert_eq!(playback_token(&state), playing);
+    state["source_viewer"]["playing"] = json!(false);
+    let paused = playback_token(&state);
+    assert_ne!(paused, playing);
+    state["source_viewer"]["source_ms"] = json!(420);
+    state["source_viewer"]["source_time"] = json!("00:00.420");
     assert_ne!(playback_token(&state), paused);
   }
 

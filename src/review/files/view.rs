@@ -348,7 +348,7 @@ impl Review {
         bar
           .children(self.file_timeline_button(cx))
           .child(self.new_clip_button(cx))
-          .child(self.viewer_clock(window, cx))
+          .child(self.viewer_clock(playhead::Target::Primary, window, cx))
       })
   }
 

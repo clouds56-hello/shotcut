@@ -677,7 +677,9 @@ impl Render for Review {
           .when(self.panel_drag.is_some(), |body| {
             body.child(self.resize_layer(cx))
           })
-          .when(composing, |body| body.child(self.note_shield(cx))),
+          .when(self.notes.composing(), |body| {
+            body.child(self.note_shield(cx))
+          }),
       )
       .children(self.note_notice(cx))
       .children(self.note_editor(cx))

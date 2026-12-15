@@ -58,6 +58,10 @@ fn source_time_and_signed_timecode_seeks_stay_in_their_own_clock() {
   assert_eq!(v.state["tape_ms"], 66);
   v.change(program("+00:00:00:01"));
   assert_eq!(v.state["tape_ms"], 100);
+  v.change(program("-1"));
+  assert_eq!(v.state["tape_ms"], 66);
+  v.change(program("3"));
+  assert_eq!(v.state["tape_ms"], 100);
   v.reject(program("-00:00:00:04"));
   assert_eq!(v.timeline(), before);
 }
@@ -90,8 +94,12 @@ fn clock_keys_preview_the_destination_and_guard_the_playhead() {
   assert_eq!(v.state["view"]["clock_input"], invalid);
   v.change(key("key-escape"));
   assert_eq!(v.state["source_ms"], 1100);
+  v.change(key("key-enter"));
+  assert_eq!(v.state["view"]["clock_input"]["target_ms"], 1100);
+  v.change(key("key-escape"));
   v.change(json!({"op":"files","action":"clips","clip_id":"middle"}));
   v.change(key("source-clock"));
+  assert_eq!(v.state["view"]["clock_input"]["clock"], "source");
   v.change(key("clock:1549"));
   v.change(key("key-backspace"));
   v.change(key("clock:0"));

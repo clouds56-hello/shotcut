@@ -16,7 +16,7 @@ impl Review {
       return;
     };
     match side {
-      Pane::Source => self.source_viewer_click(Request::Seek { source_ms: time }, window, cx),
+      Pane::Source => self.source_viewer_click(Request::seek(time), window, cx),
       Pane::Timeline => {
         self.select_timeline(cx);
         self.clear_skim(cx);
@@ -39,7 +39,7 @@ impl Review {
         },
         frame.source_ms,
         s.range(),
-        super::view::SOURCE,
+        SOURCE,
       ),
       Pane::Timeline => (
         "record-ruler",

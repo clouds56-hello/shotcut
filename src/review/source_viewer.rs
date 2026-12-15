@@ -2,10 +2,11 @@
 //! the timeline, so scrubs, source marks and playback cannot edit the cut.
 mod controls;
 mod focus;
-use focus::Pane;
+pub(super) use focus::Pane;
 mod resume;
 pub(super) use resume::SavedSource;
 mod view;
+pub(super) use view::SOURCE;
 
 use super::*;
 use crate::player::PlayAround;
@@ -30,9 +31,7 @@ pub(super) enum Request {
   },
   Show {},
   Hide {},
-  Seek {
-    source_ms: u64,
-  },
+  Seek(Seek),
   Play {},
   Pause {},
   Reverse {},
@@ -59,6 +58,19 @@ pub(super) enum Request {
   Close {},
 }
 
+#[derive(Clone, Deserialize)]
+#[serde(untagged, deny_unknown_fields)]
+pub(super) enum Seek {
+  At { source_ms: u64 },
+  Time { source_time: String },
+}
+
+impl Request {
+  pub(super) fn seek(source_ms: u64) -> Self {
+    Self::Seek(Seek::At { source_ms })
+  }
+}
+
 pub(super) struct SourceViewer {
   // The source library only appends while open. A reload drops this player.
   clip: Option<usize>,
@@ -75,6 +87,12 @@ pub(super) struct SourceViewer {
 }
 
 impl SourceViewer {
+  pub(super) fn clock_position(&self) -> Option<playhead::Position> {
+    let frame = &self.snapshot;
+    (frame.ready && frame.error.is_none())
+      .then(|| playhead::Position::source(frame.source_ms, frame.start_ms, frame.end_ms))
+  }
+
   fn range(&self) -> Option<Range<u64>> {
     self
       .marks
@@ -99,19 +117,19 @@ impl SourceViewer {
   }
 
   fn run(&mut self, action: Request) -> Result<(), String> {
-    if !self.snapshot.ready || self.snapshot.error.is_some() {
-      return Err("Wait for a playable source.".into());
-    }
+    let position = self.clock_position().ok_or("Wait for a playable source.")?;
     let bounds = self.snapshot.start_ms..self.snapshot.end_ms;
     let range = self.range();
     let marked = || range.clone().ok_or("Mark a source range first.");
     let anchor = self.bookmark_ms();
     let p = &mut self.player;
     match action {
-      Request::Seek { source_ms } => {
-        if !(self.snapshot.start_ms..=self.snapshot.end_ms).contains(&source_ms) {
-          return Err("Seek inside the loaded source.".into());
+      Request::Seek(target) => {
+        let source_ms = match target {
+          Seek::At { source_ms } => position.checked(source_ms),
+          Seek::Time { source_time } => position.entered(&source_time),
         }
+        .ok_or("Seek inside the loaded source.")?;
         p.pause();
         p.seek(source_ms);
       }
@@ -326,6 +344,7 @@ impl Review {
       "clip_id":s.clip.map(|i| &self.library.clips[i].segment_id),
       "source_file":s.file,
       "start_ms":frame.start_ms, "end_ms":frame.end_ms, "source_ms":frame.source_ms,
+      "source_time":s.clock_position().map(|_|format_time(frame.source_ms)),
       "playing":frame.playing, "muted":s.muted, "silent":s.muted || self.source_silent(),
       "ready":frame.ready && !frame.seeking, "pending":s.pending(), "error":frame.error,
       "in_ms":s.marks.start,"out_ms":s.marks.end,"range":range,
@@ -524,7 +543,7 @@ impl Review {
         .unwrap_or(frame.start_ms)
         .clamp(frame.start_ms, frame.end_ms);
       s.hidden = false;
-      s.run(Request::Seek { source_ms })?;
+      s.run(Request::seek(source_ms))?;
       self.poll_source_viewer(cx);
       cx.notify();
       return Ok(());

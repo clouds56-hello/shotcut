@@ -12,7 +12,7 @@ pub(in crate::review) enum Pane {
 }
 
 impl Review {
-  pub(super) fn select_pane(&mut self, pane: Pane, cx: &mut Context<Self>) {
+  pub(in crate::review) fn select_pane(&mut self, pane: Pane, cx: &mut Context<Self>) {
     if self.source_viewer_visible()
       && let Some(s) = &mut self.source_viewer
       && s.focus != pane
@@ -116,12 +116,8 @@ impl Review {
     let action = match (key.key.as_str(), m.shift, m.alt) {
       ("left", false, false) => StepBack {},
       ("right", false, false) => StepForward {},
-      ("home", false, false) => Seek {
-        source_ms: s.snapshot.start_ms,
-      },
-      ("end", false, false) => Seek {
-        source_ms: s.snapshot.end_ms,
-      },
+      ("home", false, false) => Request::seek(s.snapshot.start_ms),
+      ("end", false, false) => Request::seek(s.snapshot.end_ms),
       ("j", false, false) => Reverse {},
       ("k", false, false) => Pause {},
       ("l", false, false) => Forward {},

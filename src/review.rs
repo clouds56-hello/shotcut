@@ -1339,6 +1339,13 @@ fn section_header_row() -> Div {
 
 // Cameras often put the take number just before the file extension.
 // Keep the suffix legible when neighboring clips share a long prefix.
+fn recording_stem(file: &str) -> &str {
+  std::path::Path::new(file)
+    .file_stem()
+    .and_then(|s| s.to_str())
+    .unwrap_or(file)
+}
+
 fn source_label(file: &str) -> Div {
   div()
     .min_w(px(0.))

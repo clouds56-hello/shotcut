@@ -235,7 +235,18 @@ impl Review {
       });
       return Ok(());
     }
-    if entering && !matches!(control, "key-enter" | "key-escape" | "key-backspace") {
+    if entering
+      && !matches!(
+        control,
+        "key-enter"
+          | "key-escape"
+          | "key-backspace"
+          | "source-clock"
+          | "program-clock"
+          | "focus-source"
+          | "focus-timeline"
+      )
+    {
       return Err("Finish the time entry first.".into());
     }
     let source = self.files.active()
@@ -265,6 +276,7 @@ impl Review {
       && !matches!(
         control,
         "source-clock"
+          | "key-enter"
           | "play-around"
           | "key-around"
           | "key-alt-around"

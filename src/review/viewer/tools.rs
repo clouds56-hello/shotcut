@@ -20,6 +20,12 @@ impl Review {
     {
       return false;
     }
+    if key.key == "enter" && !m.shift && !m.alt && !m.platform {
+      if !event.is_held {
+        self.edit_viewer_time(window, cx);
+      }
+      return true;
+    }
     if self.preview.is_some() && !m.platform {
       use tape::TimelineMarks::*;
       let action = match (key.key.as_str(), m.shift, m.alt) {

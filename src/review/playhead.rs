@@ -6,6 +6,7 @@ use crate::render::{
   clock::{frame_at, frame_start},
 };
 use gpui::KeyDownEvent;
+use source_viewer::{Pane, Request};
 mod input;
 use input::Scale;
 
@@ -53,8 +54,17 @@ pub(super) fn parse(text: &str) -> Option<u64> {
     .checked_add(minutes * 60_000 + seconds * 1000 + frame_start(frames))
 }
 
+// The primary clock belongs to Files, Clips or the sequence. Only the
+// independent player on the left can own the second focus handle.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Target {
+  Primary,
+  SourceViewer,
+}
+
 pub(super) struct Clock {
-  focus: FocusHandle,
+  primary: FocusHandle,
+  source: FocusHandle,
   text: String,
   bad_paste: bool,
 }
@@ -62,14 +72,28 @@ pub(super) struct Clock {
 impl Clock {
   pub(super) fn new(cx: &App) -> Self {
     Self {
-      focus: cx.focus_handle(),
+      primary: cx.focus_handle(),
+      source: cx.focus_handle(),
       text: String::new(),
       bad_paste: false,
     }
   }
 
   pub(super) fn editing(&self, window: &Window) -> bool {
-    self.focus.is_focused(window)
+    self.focused(window).is_some()
+  }
+
+  fn focused(&self, window: &Window) -> Option<Target> {
+    [Target::Primary, Target::SourceViewer]
+      .into_iter()
+      .find(|&target| self.handle(target).is_focused(window))
+  }
+
+  fn handle(&self, target: Target) -> &FocusHandle {
+    match target {
+      Target::Primary => &self.primary,
+      Target::SourceViewer => &self.source,
+    }
   }
 
   fn clear(&mut self) {
@@ -116,7 +140,7 @@ impl Clock {
 }
 
 #[derive(Clone, Copy)]
-struct Position {
+pub(super) struct Position {
   scale: Scale,
   at: u64,
   first: u64,
@@ -124,9 +148,25 @@ struct Position {
 }
 
 impl Position {
-  fn target(self, value: &str) -> Option<u64> {
-    let ms = self.scale.resolve(value, self.at)?;
+  pub(super) fn source(at: u64, first: u64, last: u64) -> Self {
+    Self {
+      scale: Scale::Source,
+      at,
+      first,
+      last,
+    }
+  }
+
+  pub(super) fn entered(self, text: &str) -> Option<u64> {
+    self.target(&self.scale.expand(text))
+  }
+
+  pub(super) fn checked(self, ms: u64) -> Option<u64> {
     (self.first..=self.last).contains(&ms).then_some(ms)
+  }
+
+  fn target(self, value: &str) -> Option<u64> {
+    self.checked(self.scale.resolve(value, self.at)?)
   }
 
   fn input(self, clock: &Clock) -> (String, Option<u64>) {
@@ -143,7 +183,13 @@ impl Position {
 }
 
 impl Review {
-  fn clock_position(&self) -> Option<Position> {
+  fn clock_position(&self, target: Target) -> Option<Position> {
+    if target == Target::SourceViewer {
+      if !self.source_viewer_visible() || self.source_viewer_skim().is_some() {
+        return None;
+      }
+      return self.source_viewer.as_ref()?.clock_position();
+    }
     if self.preview.is_some() {
       return Some(Position {
         scale: Scale::Output,
@@ -164,19 +210,16 @@ impl Review {
         self.snapshot.end_ms.checked_sub(1)?,
       )
     };
-    Some(Position {
-      scale: Scale::Source,
-      at,
-      first: self.snapshot.start_ms,
-      last,
-    })
+    Some(Position::source(at, self.snapshot.start_ms, last))
+  }
+
+  fn active_clock(&self, window: &Window) -> Option<(Target, Position)> {
+    let id = self.clock.focused(window)?;
+    Some((id, self.clock_position(id)?))
   }
 
   pub(super) fn clock_input(&self, window: &Window) -> Option<serde_json::Value> {
-    if !self.clock.editing(window) {
-      return None;
-    }
-    let position = self.clock_position()?;
+    let (_, position) = self.active_clock(window)?;
     let (text, target) = position.input(&self.clock);
     Some(serde_json::json!({
       "clock":if position.scale == Scale::Source {"source"} else {"timeline"},
@@ -190,12 +233,16 @@ impl Review {
     cx: &mut Context<Self>,
   ) -> Result<(), String> {
     let position = self
-      .clock_position()
+      .clock_position(Target::Primary)
       .filter(|p| p.scale == Scale::Source)
       .ok_or("Open a playable recording or clip first.")?;
     let at = position
-      .target(&Scale::Source.expand(value))
+      .entered(value)
       .ok_or("Use a source timestamp within the current recording or clip.")?;
+    self.seek_primary_source(at, cx)
+  }
+
+  fn seek_primary_source(&mut self, at: u64, cx: &mut Context<Self>) -> Result<(), String> {
     if self.files.active() {
       self.seek_file(at, cx)
     } else {
@@ -207,9 +254,33 @@ impl Review {
 
   pub(super) fn output_target(&self, value: &str) -> Option<u64> {
     self
-      .clock_position()
+      .clock_position(Target::Primary)
       .filter(|p| p.scale == Scale::Output)?
-      .target(value)
+      .entered(value)
+  }
+
+  fn submit_clock(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    let Some((id, position)) = self.active_clock(window) else {
+      return;
+    };
+    let (_, Some(ms)) = position.input(&self.clock) else {
+      return;
+    };
+    if !self.clock.text.is_empty() {
+      let result = match (id, position.scale) {
+        (Target::SourceViewer, _) => self.source_viewer_action(Request::seek(ms), window, cx),
+        (Target::Primary, Scale::Source) => self.seek_primary_source(ms, cx),
+        (Target::Primary, Scale::Output) => {
+          self.seek_tape(ms, 0., cx);
+          Ok(())
+        }
+      };
+      if result.is_err() {
+        return;
+      }
+    }
+    self.clock.clear();
+    self.focus_player(window, cx);
   }
 
   fn clock_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
@@ -226,7 +297,7 @@ impl Review {
           }
         }
         "c" => {
-          if let Some(position) = self.clock_position()
+          if let Some((_, position)) = self.active_clock(window)
             && !self.clock.bad_paste
           {
             cx.write_to_clipboard(ClipboardItem::new_string(position.input(&self.clock).0));
@@ -240,25 +311,7 @@ impl Review {
           self.clock.clear();
           self.focus_player(window, cx);
         }
-        "enter" => {
-          if !self.clock.bad_paste && self.clock.text.is_empty() {
-            self.focus_player(window, cx);
-          } else if let Some(position) = self.clock_position() {
-            let (value, target) = position.input(&self.clock);
-            if let Some(ms) = target {
-              match position.scale {
-                Scale::Output => self.seek_tape(ms, 0., cx),
-                Scale::Source => {
-                  if self.seek_source_time(&value, cx).is_err() {
-                    return;
-                  }
-                }
-              }
-              self.clock.clear();
-              self.focus_player(window, cx);
-            }
-          }
-        }
+        "enter" if !event.is_held => self.submit_clock(window, cx),
         "=" if key.modifiers.shift => self.clock.key("+"),
         ";" if key.modifiers.shift => self.clock.key(":"),
         value => self.clock.key(value),
@@ -267,11 +320,11 @@ impl Review {
     cx.notify();
   }
 
-  pub(super) fn clock_hint(&self, window: &Window) -> Option<Div> {
-    if !self.clock.editing(window) {
+  pub(super) fn clock_hint(&self, id: Target, window: &Window) -> Option<Div> {
+    if self.clock.focused(window) != Some(id) {
       return None;
     }
-    let position = self.clock_position()?;
+    let position = self.clock_position(id)?;
     let (_, target) = position.input(&self.clock);
     let time = |ms| position.scale.display(ms);
     let value = match target {
@@ -297,17 +350,73 @@ impl Review {
     )
   }
 
-  pub(super) fn viewer_clock(&self, window: &Window, cx: &Context<Self>) -> Stateful<Div> {
-    let Some(position) = self.clock_position() else {
-      let time = self
-        .current()
-        .map(|clip| self.source_position(clip))
-        .unwrap_or_default();
-      return timecode(format_time(time))
+  pub(super) fn edit_viewer_time(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    let target = if self.source_has_keys() {
+      Target::SourceViewer
+    } else {
+      Target::Primary
+    };
+    self.start_clock(target, window, cx);
+  }
+
+  fn start_clock(&mut self, id: Target, window: &mut Window, cx: &mut Context<Self>) {
+    if self.notes.composing()
+      || self.tape.dragging()
+      || self.scrub.is_some()
+      || self.source_viewer_dragging()
+      || self.clock_position(id).is_none()
+    {
+      return;
+    }
+    match id {
+      Target::SourceViewer => {
+        if self
+          .source_viewer_action(Request::Pause {}, window, cx)
+          .is_err()
+        {
+          return;
+        }
+        self.select_pane(Pane::Source, cx);
+      }
+      Target::Primary => {
+        self.select_timeline(cx);
+        if self.transport_rate() != 0. {
+          self.transport(transport::Transport::Stop, window, cx);
+        }
+      }
+    }
+    self.clock.clear();
+    self.clock.handle(id).focus(window, cx);
+    cx.notify();
+  }
+
+  pub(super) fn viewer_clock(
+    &self,
+    owner: Target,
+    window: &Window,
+    cx: &Context<Self>,
+  ) -> Stateful<Div> {
+    let Some(position) = self.clock_position(owner) else {
+      let time = match owner {
+        Target::SourceViewer => "--:--.---".into(),
+        Target::Primary => format_time(
+          self
+            .current()
+            .map(|clip| self.source_position(clip))
+            .unwrap_or_default(),
+        ),
+      };
+      return timecode(time)
         .id("source-clock-offline")
         .text_color(rgb(MUTED));
     };
-    let editing = self.clock.editing(window);
+    let dual = self.source_viewer_visible();
+    let editing = self.clock.focused(window) == Some(owner);
+    let color = if owner == Target::SourceViewer {
+      source_viewer::SOURCE
+    } else {
+      ACCENT
+    };
     let (value, target) = if editing {
       position.input(&self.clock)
     } else {
@@ -326,7 +435,7 @@ impl Review {
       ),
     };
     let tip = format!(
-      "{title}   {} – {}\n{format_hint}\n+ or − for an offset   ·   ⌘C / ⌘V   ·   Enter to seek   ·   Esc to cancel",
+      "{title}   {} – {}\n{format_hint}\n+ or − for an offset   ·   ⌘C / ⌘V\nEnter to edit or seek   ·   Esc to cancel",
       position.scale.display(position.first),
       position.scale.display(position.last)
     );
@@ -336,7 +445,7 @@ impl Review {
       .role(gpui::Role::TextInput)
       .aria_label(format!("{title}  {value}"))
       .aria_description(tip.clone())
-      .track_focus(&self.clock.focus)
+      .track_focus(self.clock.handle(owner))
       .flex_none()
       .cursor_text()
       .rounded(px(3.))
@@ -347,39 +456,41 @@ impl Review {
       .border_color(rgb(if !valid {
         PLAYHEAD
       } else if editing {
-        ACCENT
+        color
       } else {
         BASE
       }))
-      .hover(|style| style.border_color(rgb(ACCENT)))
-      .text_color(rgb(if valid { ACCENT } else { PLAYHEAD }))
+      .hover(|style| style.border_color(rgb(color)))
+      .text_color(rgb(if valid { color } else { PLAYHEAD }))
       .child(
         timecode(value)
-          .text_size(px(if self.files.active() { 12. } else { 14. }))
-          .max_w(px(154.))
+          .text_size(px(if dual || self.files.active() {
+            12.
+          } else {
+            14.
+          }))
+          .when(dual, |label| {
+            label
+              .min_w(px(if owner == Target::Primary { 88. } else { 73. }))
+              .text_right()
+          })
+          .max_w(px(if dual { 106. } else { 154. }))
           .truncate()
           .text_ellipsis_start(),
       )
       .tooltip(hint(tip))
       .on_mouse_down(
         MouseButton::Left,
-        cx.listener(|v, _, w, cx| {
-          if !v.notes.composing() && !v.tape.dragging() && v.scrub.is_none() {
-            if v.transport_rate() != 0. {
-              v.transport(transport::Transport::Stop, w, cx);
-            }
-            v.clock.clear();
-            v.clock.focus.focus(w, cx);
-            cx.notify();
-          }
-        }),
+        cx.listener(move |v, _, w, cx| v.start_clock(owner, w, cx)),
       )
       .on_key_down(cx.listener(Self::clock_key))
       .when(editing, |clock| {
-        clock.on_mouse_down_out(cx.listener(|v, _, w, cx| {
-          v.clock.clear();
-          v.focus_player(w, cx);
-          cx.notify();
+        clock.on_mouse_down_out(cx.listener(move |v, _, w, cx| {
+          if v.clock.focused(w) == Some(owner) {
+            v.clock.clear();
+            v.focus_player(w, cx);
+            cx.notify();
+          }
         }))
       });
     #[cfg(feature = "visual-tests")]

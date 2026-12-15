@@ -9,6 +9,140 @@ fn seek(ms: u64) -> Value {
 }
 
 #[test]
+#[ignore = "checks time entry on the independent source player"]
+fn source_clock_seeks_are_explicit_and_bounded_by_the_loaded_clip() {
+  let (_dir, mut v) = setup();
+  let time = |s: &str| json!({"op":"source_viewer","action":"seek","source_time":s});
+  assert_eq!(
+    v.call(json!({"op":"capabilities"}))["data"]["source_viewer_seek"],
+    json!(["source_ms", "source_time"])
+  );
+  v.reject(time("+500"));
+  v.change(source("match"));
+  v.change(source("in"));
+  let before = v.state.clone();
+  v.change(time("+500"));
+  assert_eq!(v.state["source_viewer"]["source_ms"], 1620);
+  assert_eq!(v.state["source_viewer"]["source_time"], "00:01.620");
+  v.reject(source("seek"));
+  v.reject(json!({"op":"source_viewer","action":"seek","source_ms":1100,"source_time":"1.5"}));
+  v.reject(json!({"op":"seek","source_time":"1.5"}));
+  v.reject(time("00:00:00:01"));
+  v.reject(time("-621"));
+  v.reject(time("2.001"));
+  v.change(time("-0.020"));
+  assert_eq!(v.state["source_viewer"]["source_ms"], 1600);
+  v.change(time("00:02.000"));
+  assert_eq!(v.state["source_viewer"]["source_ms"], 2000);
+  v.change(time("1.0"));
+  assert_eq!(v.state["source_viewer"]["source_ms"], 1000);
+  assert_eq!(v.state["source_viewer"]["focus"], "timeline");
+  assert_eq!(
+    v.state["source_viewer"]["in_ms"],
+    before["source_viewer"]["in_ms"]
+  );
+  for key in ["tape_ms", "source_ms", "timeline_marks", "edit"] {
+    assert_eq!(v.state[key], before[key], "{key}");
+  }
+}
+
+#[cfg(feature = "visual-tests")]
+#[test]
+#[ignore = "checks that time entry only stops playback in the selected viewer"]
+fn opening_a_clock_pauses_its_own_player() {
+  let (_dir, mut v) = setup();
+  let click = |id: &str| json!({"op":"test_monitor","control":id});
+  v.change(json!({"op":"source_viewer","action":"load","source_file":"untouched.MOV"}));
+  v.change(source("mark_all"));
+  v.change(source("loop"));
+  v.change(click("program-clock"));
+  v.change(click("clock:+1"));
+  assert_eq!(v.state["view"]["clock_input"]["target_ms"], 133);
+  assert_eq!(v.state["source_viewer"]["looping"], true);
+  let at = v.state["source_viewer"]["source_ms"].clone();
+  until(&v, |state| state["source_viewer"]["source_ms"] != at);
+  v.change(click("source-clock"));
+  assert_eq!(v.state["source_viewer"]["playing"], false);
+  assert_eq!(
+    v.state["view"]["clock_input"]["target_ms"],
+    v.state["source_viewer"]["source_ms"]
+  );
+  v.change(click("key-escape"));
+  assert_eq!(v.state["tape_ms"], 120);
+}
+
+#[cfg(feature = "visual-tests")]
+#[test]
+#[ignore = "edits both viewer clocks and transfers text focus offscreen"]
+fn dual_clocks_seek_only_the_addressed_picture() {
+  let (_dir, mut v) = setup();
+  let click = |id: &str| json!({"op":"test_monitor","control":id});
+  v.change(source("match"));
+  v.change(source("mark_all"));
+  v.change(json!({"op":"timeline_marks","action":"shot"}));
+  let before = v.state.clone();
+  v.change(click("source-clock"));
+  v.change(click("clock:+500"));
+  assert_eq!(v.state["source_viewer"]["focus"], "source");
+  assert_eq!(
+    v.state["view"]["clock_input"],
+    json!({"clock":"source","text":"+00:00.500","target_ms":1620,"valid":true})
+  );
+  assert_eq!(v.state["source_viewer"]["source_ms"], 1120);
+  v.reject(seek(1000));
+  v.reject(json!({"op":"transport","action":"step_forward"}));
+  v.change(click("key-enter"));
+  assert_eq!(v.state["source_viewer"]["source_ms"], 1620);
+  assert_eq!(v.state["tape_ms"], 120);
+  v.change(click("program-clock"));
+  v.change(click("clock:+1"));
+  assert_eq!(v.state["source_viewer"]["focus"], "timeline");
+  assert_eq!(
+    v.state["view"]["clock_input"],
+    json!({"clock":"timeline","text":"+00:00:00:01","target_ms":133,"valid":true})
+  );
+  v.change(click("key-enter"));
+  assert_eq!(v.state["tape_ms"], 133);
+  v.change(click("source-clock"));
+  v.change(click("clock:999"));
+  v.change(click("key-enter"));
+  assert_eq!(v.state["view"]["clock_input"]["valid"], false);
+  v.change(click("program-clock"));
+  assert_eq!(v.state["view"]["clock_input"]["text"], "00:00:00:04");
+  v.change(click("clock:25"));
+  v.change(click("source-clock"));
+  assert_eq!(v.state["view"]["clock_input"]["text"], "00:01.620");
+  v.change(click("clock:-40"));
+  v.change(click("key-escape"));
+  assert!(v.state["view"]["clock_input"].is_null());
+  assert_eq!(v.state["source_viewer"]["focus"], "source");
+  v.change(click("source-clock"));
+  v.change(click("clock:1200"));
+  v.change(click("focus-timeline"));
+  assert_eq!(v.state["view"]["timecode_entry"], false);
+  assert_eq!(v.state["source_viewer"]["focus"], "timeline");
+  assert_eq!(v.state["source_viewer"]["source_ms"], 1620);
+  assert_eq!(
+    v.state["source_viewer"]["range"],
+    before["source_viewer"]["range"]
+  );
+  assert_eq!(v.state["tape_ms"], 133);
+  assert_eq!(v.state["timeline_marks"], before["timeline_marks"]);
+  assert_eq!(v.state["edit"], before["edit"]);
+  v.change(click("key-enter"));
+  assert_eq!(v.state["view"]["clock_input"]["clock"], "timeline");
+  v.change(click("key-escape"));
+  v.change(click("key-switch-viewer"));
+  v.change(click("key-enter"));
+  assert_eq!(v.state["view"]["clock_input"]["clock"], "source");
+  v.change(click("key-escape"));
+  v.change(clip("outro", 2320));
+  v.reject(click("source-clock"));
+  v.reject(json!({"op":"source_viewer","action":"seek","source_time":"-100"}));
+  assert_eq!(v.state["source_viewer"]["source_ms"], 1620);
+}
+
+#[test]
 #[ignore = "checks independent native source and timeline transports on a hidden project"]
 fn independent_frames_marks_and_playback() {
   let (_dir, mut v) = setup();

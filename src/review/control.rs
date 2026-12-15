@@ -872,6 +872,9 @@ impl Review {
           "close"
         ]);
         capabilities["source_viewer_focus"] = json!(["source", "timeline"]);
+        capabilities["source_viewer_seek"] = json!(["source_ms", "source_time"]);
+        capabilities["timecode"]["compact"] = json!(true);
+        capabilities["source_time"]["compact"] = json!(true);
         capabilities["seek_key_base"] = json!(1);
         capabilities["source_tape_actions"] = json!(["overview", "frame_recording", "skim"]);
         capabilities["file_tape"] = json!(true);

@@ -229,7 +229,13 @@ impl Review {
           })),
         )
       })
-      .child(self.viewer_clock(window, cx).ml_1());
+      .when(!self.source_viewer_visible(), |bar| {
+        bar.child(
+          self
+            .viewer_clock(playhead::Target::Primary, window, cx)
+            .ml_1(),
+        )
+      });
     div()
       .flex()
       .flex_col()

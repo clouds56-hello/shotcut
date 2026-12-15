@@ -1,7 +1,7 @@
 use super::*;
 use transport::Transport;
 
-pub(super) const SOURCE: u32 = 0x92caff;
+pub(in crate::review) const SOURCE: u32 = 0x92caff;
 
 impl Review {
   pub(in crate::review) fn source_viewer_toggle(&self, cx: &Context<Self>) -> Stateful<Div> {
@@ -22,6 +22,7 @@ impl Review {
     video: Div,
     width: Pixels,
     controls: impl IntoIterator<Item = Stateful<Div>>,
+    window: &Window,
     cx: &Context<Self>,
   ) -> Div {
     let s = self.source_viewer.as_ref().expect("visible source viewer");
@@ -35,7 +36,7 @@ impl Review {
         .flex_col()
         .overflow_hidden()
     };
-    let header = |side: Pane, label: &'static str, name: &str, time: Option<u64>, rate: f32| {
+    let header = |side: Pane, label: &'static str, name: &str, rate: f32| {
       let (id, color, bg, target) = match side {
         Pane::Source => ("focus-source", SOURCE, 0x203349, "Source"),
         Pane::Timeline => ("focus-timeline", ACCENT, SELECTED, "Timeline"),
@@ -45,6 +46,16 @@ impl Review {
         format!("{target} has keyboard focus    Q to switch viewers")
       } else {
         format!("Focus {target}    Q")
+      };
+      let tip = if name.is_empty() {
+        tip
+      } else {
+        format!("{tip}\n{name}")
+      };
+      let display = if side == Pane::Source && half < px(420.) {
+        recording_stem(name)
+      } else {
+        name
       };
       let title = div()
         .id(id)
@@ -70,18 +81,11 @@ impl Review {
             .text_color(rgb(if active { color } else { MUTED }))
             .child(label),
         )
-        .child(source_label(name).flex_1())
+        .child(source_label(display).flex_1())
         .when(rate != 0. && rate != 1. && half >= px(300.), |d| {
           d.child(
             timecode(format!("{rate}×"))
               .text_size(px(10.))
-              .text_color(rgb(color)),
-          )
-        })
-        .when_some(time, |bar, t| {
-          bar.child(
-            timecode(format_time(t))
-              .text_size(px(11.))
               .text_color(rgb(color)),
           )
         })
@@ -108,22 +112,9 @@ impl Review {
       skim::Item::Pool(item) => Some((item.recording_name(self)?, f.source_ms)),
       _ => None,
     });
-    let (label, name, at) = if let Some((file, at)) = skim_frame {
-      ("Skim", file, Some(at))
-    } else {
-      (
-        "Source",
-        s.file.as_str(),
-        s.snapshot.ready.then_some(s.snapshot.source_ms),
-      )
-    };
+    let (label, name) = skim_frame.map_or(("Source", s.file.as_str()), |(file, _)| ("Skim", file));
     let range = s.range().filter(|_| skim.is_none());
-    let short_name = if range.is_some() && half < px(340.) {
-      ""
-    } else {
-      name
-    };
-    let left = header(Pane::Source, label, short_name, at, s.snapshot.rate)
+    let left = header(Pane::Source, label, name, s.snapshot.rate)
       .when_some(range, |bar, range| {
         let duration = format_time(range.end - range.start);
         let tip = format!(
@@ -143,11 +134,9 @@ impl Review {
             .h(px(22.))
             .px_1()
             .gap_1()
-            .child(
-              timecode(duration)
-                .text_size(px(10.))
-                .text_color(rgb(SOURCE)),
-            )
+            .when(half >= px(340.), |button| {
+              button.child(timecode(duration).text_size(px(10.)).text_color(rgb(MUTED)))
+            })
             .on_click(cx.listener(|v, _, _, cx| {
               v.select_pane(Pane::Source, cx);
               v.copy_viewer_range(cx);
@@ -160,16 +149,18 @@ impl Review {
         "Match the timeline frame in Source    ⇧D",
         Request::Match {},
         cx,
-      ));
+      ))
+      .map(|bar| {
+        if let Some((_, at)) = skim_frame {
+          bar.child(timecode(format_time(at)).px_1().text_color(rgb(SOURCE)))
+        } else {
+          bar.child(self.viewer_clock(playhead::Target::SourceViewer, window, cx))
+        }
+      });
     let shot = self.selected.map_or("", |key| self.shot_id(key));
-    let right = header(
-      Pane::Timeline,
-      "Timeline",
-      shot,
-      Some(self.tape_position()),
-      self.transport_rate(),
-    )
-    .child(self.source_viewer_toggle(cx).w(px(24.)).h(px(22.)));
+    let right = header(Pane::Timeline, "Timeline", shot, self.transport_rate())
+      .child(self.viewer_clock(playhead::Target::Primary, window, cx))
+      .child(self.source_viewer_toggle(cx).w(px(24.)).h(px(22.)));
     let strip = || {
       div()
         .flex_none()
@@ -211,7 +202,11 @@ impl Review {
       .child(
         pane()
           .child(left)
-          .child(self.source_picture(s, skim, cx))
+          .child(
+            self
+              .source_picture(s, skim, cx)
+              .children(self.clock_hint(playhead::Target::SourceViewer, window)),
+          )
           .when_else(
             skim.is_some(),
             |pane| {
