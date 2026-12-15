@@ -104,7 +104,9 @@ impl Review {
       .child(source)
       .child(
         pane()
-          .child(self.timeline_input(right, cx))
+          // Each header control selects its own pane. Changing focus on
+          // mouse-down would toggle the newly selected zoom tools off on click.
+          .child(right)
           .child(self.timeline_input(video, cx))
           .when(!docked, |pane| {
             pane.child(self.monitor_ruler(Pane::Timeline, half, &hits, cx))
