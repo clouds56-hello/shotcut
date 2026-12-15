@@ -1,11 +1,24 @@
 //! The top strip and the timeline menu share the same order. Highlighting
 //! an entry never opens the sequence or moves the playhead.
 use super::*;
+use crate::render::View;
 use gpui::{ScrollHandle, fill, linear_color_stop, linear_gradient, point, rgba, size};
 use std::cell::Cell;
 
 const ROW_HEIGHT: f32 = 40.;
 const MAX_ROWS: usize = 8;
+
+fn monitor_label(view: View) -> &'static str {
+  match view {
+    View::Program => "Program",
+    View::Source => "Source  ·  Outgoing",
+    View::Framing => "Framing  ·  Outgoing",
+    View::SourceIncoming => "Source  ·  Incoming",
+    View::FramingIncoming => "Framing  ·  Incoming",
+    View::SourceFollow => "Source  ·  Follow",
+    View::FramingFollow => "Framing  ·  Follow",
+  }
+}
 
 #[derive(Default)]
 pub(in crate::review) struct TabStrip {
@@ -122,6 +135,7 @@ impl Review {
         let dirty = self.has_draft(&id);
         let short = compact && !selected;
         let title = if short { &id } else { &sequence.name };
+        let tip = self.sequence_tab_tip(sequence, dirty);
         tab_button(("sequence", i), title.to_owned(), selected)
           .flex_none()
           .h(px(37.))
@@ -138,7 +152,8 @@ impl Review {
           })
           .role(gpui::Role::Button)
           .aria_label(sequence.name.clone())
-          .tooltip(hint(self.sequence_tab_tip(sequence, dirty)))
+          .aria_description(tip.clone())
+          .tooltip(hint(tip))
           .on_click(cx.listener(move |v, _, w, cx| {
             v.navigate_project(
               Action::Open {
@@ -165,8 +180,12 @@ impl Review {
     if dirty {
       label.push_str("  ·  Unsaved changes");
     }
-    if let Some(t) = self.sequence_resume_ms(&s.sequence_id) {
-      label.push_str(&format!("  ·  {}", playhead::format(t)));
+    if let Some(saved) = self.tab_bookmark(&s.sequence_id) {
+      label.push_str(&format!(
+        "  ·  {}  ·  {}",
+        playhead::format(saved.position),
+        monitor_label(saved.monitor)
+      ));
     }
     label
   }
@@ -369,9 +388,9 @@ impl Review {
 
   fn sequence_choice(&self, index: usize, s: &Sequence, entity: &Entity<Self>) -> Stateful<Div> {
     let (shots, duration) = self.sequence_size(s);
-    let at = self
-      .sequence_resume_ms(&s.sequence_id)
-      .map(|t| t.min(duration));
+    let bookmark = self.tab_bookmark(&s.sequence_id);
+    let at = bookmark.map(|b| b.position.min(duration));
+    let monitor = bookmark.unwrap_or_default().monitor;
     let active = self.tape.sequence_id.as_ref() == Some(&s.sequence_id);
     let highlighted = self
       .project_tabs
@@ -379,6 +398,7 @@ impl Review {
       .as_ref()
       .is_some_and(|m| m.row == index);
     let dirty = self.has_draft(&s.sequence_id);
+    let tip = self.sequence_tab_tip(s, dirty);
     let weak = entity.downgrade();
     let clocks = format!(
       "{}  /  {}",
@@ -388,7 +408,8 @@ impl Review {
     let button = div()
       .id(("choose-sequence", index))
       .role(gpui::Role::Button)
-      .aria_label(self.sequence_tab_tip(s, dirty))
+      .aria_label(tip.clone())
+      .tooltip(hint(tip))
       .relative()
       .w_full()
       .h(px(ROW_HEIGHT))
@@ -444,6 +465,14 @@ impl Review {
               }),
           ),
       )
+      .when(monitor != View::Program, |row| {
+        let icon = if monitor.is_framing() {
+          Icon::Crop
+        } else {
+          Icon::Original
+        };
+        row.child(icon.glyph(ACCENT).flex_none().size(px(16.)))
+      })
       .child(
         div()
           .flex_none()

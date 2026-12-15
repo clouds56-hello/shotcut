@@ -1,6 +1,7 @@
 //! Persist navigation separately from the contents of a sequence. Reopening
 //! a tab uses its current working head, never a history operation.
 use super::*;
+use crate::render::View;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
@@ -40,6 +41,12 @@ impl Panels {
   }
 }
 
+#[derive(Clone, Copy, Default)]
+pub(super) struct Bookmark {
+  pub(super) position: u64,
+  pub(super) monitor: View,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct Workspace {
   // Several manifests can share a clip folder. Never cross their timelines
@@ -49,6 +56,10 @@ pub(crate) struct Workspace {
   page: Page,
   files: files::FileWorkspace,
   positions_ms: BTreeMap<String, u64>,
+  #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+  monitors: BTreeMap<String, View>,
+  #[serde(default)]
+  clip_monitor: View,
   selected_version: Option<u64>,
   reference_version: Option<u64>,
   library_panels: Panels,
@@ -72,6 +83,8 @@ impl Review {
     if self.project_key() != saved.project_key {
       return false;
     }
+    // The first library load may be parked before its decoder is ready.
+    self.prepare_monitor_view(saved.clip_monitor);
     self.resume_workspace = Some(saved);
     true
   }
@@ -101,32 +114,48 @@ impl Review {
   }
 
   pub(crate) fn parked_clip_position(&self) -> Option<(&str, u64)> {
-    let parked = self
-      .files
-      .before_review()
-      .or(self.preview.as_ref())
-      .or_else(|| self.files.saved_review());
-    if let Some(saved) = parked {
+    if let Some(saved) = self.parked_clips() {
       let (index, at) = saved.clip_cursor()?;
       return Some((&self.library.clips.get(index)?.segment_id, at));
     }
     self.resume_position()
   }
 
-  pub(super) fn sequence_resume_ms(&self, id: &str) -> Option<u64> {
+  pub(super) fn current_bookmark(&self) -> Bookmark {
+    Bookmark {
+      position: self.resume_timeline_ms(),
+      monitor: self.resume_monitor_view(),
+    }
+  }
+
+  // The switcher returns to the tab as it is, including a historical preview.
+  pub(super) fn tab_bookmark(&self, id: &str) -> Option<Bookmark> {
+    if self.tape.sequence_id.as_deref() == Some(id) && !self.comparing_versions() {
+      return Some(self.current_bookmark());
+    }
+    self
+      .tabs
+      .get(id)
+      .map(|tab| tab.bookmark)
+      .or_else(|| self.sequence_bookmarks.get(id).copied())
+  }
+
+  // A relaunch opens the working cut, so both fields must come from that cut.
+  pub(super) fn working_bookmark(&self, id: &str) -> Option<Bookmark> {
     if self.tape.sequence_id.as_deref() == Some(id) && !self.comparing_versions() {
       return Some(
         self
           .tape
           .preview_return
           .as_ref()
-          .map_or_else(|| self.resume_timeline_ms(), |tab| tab.position),
+          .map_or_else(|| self.current_bookmark(), |saved| saved.bookmark),
       );
     }
-    if let Some(tab) = self.tabs.get(id) {
-      return Some(tab.tape.preview_return.as_deref().unwrap_or(tab).position);
-    }
-    self.sequence_positions.get(id).copied()
+    self
+      .tabs
+      .get(id)
+      .map(projects::Tab::working_bookmark)
+      .or_else(|| self.sequence_bookmarks.get(id).copied())
   }
 
   pub(crate) fn workspace_snapshot(&self) -> Option<Workspace> {
@@ -155,21 +184,27 @@ impl Review {
     } else {
       Page::Clips
     };
-    let positions_ms = self
-      .project
-      .iter()
-      .flat_map(|p| &p.sequences)
-      .filter_map(|s| {
-        let id = &s.sequence_id;
-        Some((id.clone(), self.sequence_resume_ms(id)?))
-      })
-      .collect();
+    let mut positions_ms = BTreeMap::new();
+    let mut monitors = BTreeMap::new();
+    for s in self.project.iter().flat_map(|p| &p.sequences) {
+      if let Some(saved) = self.working_bookmark(&s.sequence_id) {
+        positions_ms.insert(s.sequence_id.clone(), saved.position);
+        if saved.monitor != View::Program {
+          monitors.insert(s.sequence_id.clone(), saved.monitor);
+        }
+      }
+    }
+    let clip_monitor = self
+      .parked_clips()
+      .map_or_else(|| self.resume_monitor_view(), |saved| saved.monitor);
     let (selected_version, reference_version) = self.drafts.saved_selection();
     Some(Workspace {
       project_key: self.project_key(),
       page,
       files: self.file_workspace(),
       positions_ms,
+      monitors,
+      clip_monitor,
       selected_version,
       reference_version,
       library_panels: Panels::capture(&self.panels),
@@ -202,7 +237,18 @@ impl Review {
     let recording = self.restore_file_workspace(saved.files);
     for s in self.project.iter().flat_map(|p| &p.sequences) {
       if let Some(&ms) = saved.positions_ms.get(&s.sequence_id) {
-        self.sequence_positions.insert(s.sequence_id.clone(), ms);
+        let monitor = saved
+          .monitors
+          .get(&s.sequence_id)
+          .copied()
+          .unwrap_or_default();
+        self.sequence_bookmarks.insert(
+          s.sequence_id.clone(),
+          Bookmark {
+            position: ms,
+            monitor,
+          },
+        );
       }
     }
     let result = match saved.page {

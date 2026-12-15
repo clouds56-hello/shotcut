@@ -43,10 +43,138 @@ fn sequence(id: &str) -> Value {
   json!({"op":"project","action":"open","sequence_id":id})
 }
 
+fn monitor(mode: &str) -> Value {
+  json!({"op":"effects","action":"view","view":mode})
+}
+
 fn documents(root: &Path) -> Vec<Vec<u8>> {
   ["project.cutproj", "first.cut", "second.cut"]
     .map(|file| fs::read(root.join("workspace").join(file)).unwrap())
     .into()
+}
+
+#[test]
+#[ignore = "parks independent viewer modes and checks the restored frames in native viewers"]
+fn monitor_follows_the_timeline_without_changing_the_working_edit() {
+  let (_dir, root) = fixture();
+  let mut v = Viewer::launch_with(&root, ARGS);
+  assert_eq!(
+    v.call(json!({"op":"capabilities"}))["data"]["sequence_monitors"],
+    true
+  );
+  let before = documents(&root);
+  v.change(json!({"op":"seek","tape_ms":1040}));
+  v.change(monitor("framing_follow"));
+  v.change(json!({"op":"effects","action":"hold","down":true}));
+  assert_eq!(v.state["effects"]["view"], "source_follow");
+  assert_eq!(
+    snapshot(&v)["workspace"]["monitors"]["first"],
+    "framing_follow"
+  );
+  v.change(sequence("second"));
+  assert_eq!(v.state["effects"]["view"], "program");
+  assert_eq!(v.state["effects"]["holding"], false);
+  v.change(monitor("source_follow"));
+  v.change(json!({"op":"seek","tape_ms":180}));
+  v.change(sequence("first"));
+  assert_eq!(v.state["effects"]["view"], "framing_follow");
+  assert_eq!(v.state["tape_ms"], 1040);
+  assert_eq!(v.state["source_ms"], 1560);
+  let cursor = v.watch_cursor();
+  let target =
+    json!({"op":"effects","action":"view","view":"source_incoming","target_sequence":"second"});
+  for (field, value) in [
+    ("details", json!(true)),
+    ("dry_run", json!(true)),
+    ("if_timeline", json!("stale")),
+  ] {
+    let mut invalid = target.clone();
+    invalid[field] = value;
+    v.reject(invalid);
+  }
+  assert_eq!(cursor["effects"], v.watch_cursor()["effects"]);
+  let applied = v.change(target);
+  assert_eq!(applied["background"], true);
+  assert_eq!(applied["view"], "source_incoming");
+  let after = v.watch_cursor();
+  assert_ne!(cursor["effects"], after["effects"]);
+  assert_eq!(cursor["timeline"], after["timeline"]);
+  assert_eq!(cursor["playback"], after["playback"]);
+  assert_eq!(v.state["sequence_id"], "first");
+  assert_eq!(v.state["tape_ms"], 1040);
+  assert_eq!(v.state["effects"]["view"], "framing_follow");
+  assert_eq!(v.state["edit"]["draft_sequences"], json!([]));
+  let parked = v.call(json!({"op":"effects","action":"list","target_sequence":"second"}));
+  assert_eq!(parked["data"]["view"], "source_incoming");
+  let saved = snapshot(&v);
+  assert_eq!(
+    saved["workspace"]["monitors"],
+    json!({"first":"framing_follow","second":"source_incoming"})
+  );
+  let mut v = reopen(v, &root, &saved, ARGS);
+  assert_eq!(v.state["sequence_id"], "first");
+  assert_eq!(v.state["effects"]["view"], "framing_follow");
+  assert_eq!(v.state["effects"]["holding"], false);
+  assert_eq!(v.state["source_ms"], 1560);
+  let list = v.call(json!({"op":"project","action":"list"}));
+  assert_eq!(list["data"]["sequences"][1]["open"], false);
+  assert_eq!(list["data"]["sequences"][1]["monitor"], "source_incoming");
+  v.change(sequence("second"));
+  assert_eq!(v.state["tape_ms"], 180);
+  assert_eq!(v.state["effects"]["view"], "source_incoming");
+  v.change(json!({"op":"project","action":"reload"}));
+  assert_eq!(v.state["effects"]["view"], "source_incoming");
+  v.change(sequence("first"));
+  assert_eq!(v.state["effects"]["view"], "framing_follow");
+  let mut legacy = saved;
+  let workspace = legacy["workspace"].as_object_mut().unwrap();
+  workspace.remove("monitors");
+  workspace.remove("clip_monitor");
+  let v = reopen(v, &root, &legacy, ARGS);
+  assert_eq!(v.state["effects"]["view"], "program");
+  assert_eq!(v.state["tape_ms"], 1040);
+  assert!(documents(&root) == before);
+}
+
+#[test]
+#[ignore = "checks a saved incoming dissolve frame and a separate clip framing guide"]
+fn locked_input_and_clip_monitor_survive_files_and_match_frame() {
+  let (_dir, root) = fixture();
+  let mut v = Viewer::launch_with(&root, ARGS);
+  v.change(
+    json!({"op":"transition","action":"set","from":"first-shot-id","to":"cutaway",
+    "kind":"dissolve","duration_ms":160}),
+  );
+  v.change(json!({"op":"seek","tape_ms":200}));
+  v.change(monitor("framing_incoming"));
+  assert_eq!(v.state["shot_id"], "cutaway");
+  assert_eq!(v.state["source_ms"], 240);
+  v.change(json!({"op":"project","action":"library"}));
+  assert_eq!(v.state["effects"]["view"], "program");
+  v.change(json!({"op":"seek","clip_id":"intro","source_ms":240}));
+  v.change(monitor("framing"));
+  v.change(json!({"op":"files","action":"open","source_file":"sample.mp4","source_ms":2100}));
+  let saved = snapshot(&v);
+  assert_eq!(saved["workspace"]["clip_monitor"], "framing");
+  let mut v = reopen(v, &root, &saved, ARGS);
+  v.change(sequence("first"));
+  assert_eq!(v.state["effects"]["view"], "framing_incoming");
+  assert_eq!(v.state["effects"]["input"], "incoming");
+  assert_eq!(v.state["shot_id"], "cutaway");
+  assert_eq!(v.state["source_ms"], 240);
+  v.change(json!({"op":"project","action":"library"}));
+  assert_eq!(v.state["effects"]["view"], "framing");
+  assert_eq!(v.state["source_ms"], 240);
+  v.change(json!({"op":"project","action":"match_frame","sequence_id":"first","clip_id":"intro","shot_id":"cutaway"}));
+  assert_eq!(v.state["effects"]["view"], "source_incoming");
+  assert_eq!(v.state["source_ms"], 240);
+  v.change(json!({"op":"project","action":"library"}));
+  assert_eq!(v.state["effects"]["view"], "framing");
+  let saved = snapshot(&v);
+  let v = reopen(v, &root, &saved, ARGS);
+  assert_eq!(v.state["effects"]["view"], "framing");
+  assert_eq!(v.state["effects"]["monitor"], true);
+  assert_eq!(v.state["source_ms"], 240);
 }
 
 #[test]
@@ -154,10 +282,13 @@ fn comparison_restores_the_active_picture_even_if_the_other_version_trimmed_it()
   v.change(json!({"op":"edit","action":"save"}));
   v.change(json!({"op":"trim","shots":[{"shot_id":"second-shot-id","start_ms":1520}]}));
   v.change(json!({"op":"seek","tape_ms":896}));
+  v.change(monitor("framing_follow"));
   v.change(json!({"op":"project","action":"library"}));
   v.change(json!({"op":"seek","clip_id":"middle","source_ms":1523}));
+  v.change(monitor("source"));
   let before = documents(&root);
   v.change(json!({"op":"edit","action":"compare","a":1,"b":2}));
+  assert_eq!(v.state["effects"]["view"], "program");
   v.change(json!({"op":"seek","tape_ms":360}));
   v.change(json!({"op":"edit","action":"switch","side":"a"}));
   let divider = json!({"axis":"horizontal","position":0.3712,"reversed":true});
@@ -203,9 +334,11 @@ fn comparison_restores_the_active_picture_even_if_the_other_version_trimmed_it()
   assert_eq!(v.state["version_view"]["a"]["tape_ms"], 600);
   v.change(json!({"op":"edit","action":"return"}));
   assert_eq!(v.state["source_ms"], 1523);
+  assert_eq!(v.state["effects"]["view"], "source");
   assert_eq!(snapshot(&v)["workspace"]["page"], "clips");
   v.change(sequence("first"));
   assert_eq!(v.state["tape_ms"], 896);
+  assert_eq!(v.state["effects"]["view"], "framing_follow");
   assert!(documents(&root) == before);
 }
 
@@ -262,14 +395,27 @@ fn history_and_play_around_do_not_steal_the_resume_position() {
   let mut v = Viewer::launch_with(&root, ARGS);
   v.change(json!({"op":"trim","shots":[{"shot_id":"second-shot-id","start_ms":1520}]}));
   v.change(json!({"op":"seek","tape_ms":360}));
+  v.change(monitor("framing_follow"));
   let timeline = v.timeline();
   let before = documents(&root);
   v.change(json!({"op":"history","action":"preview","sequence_id":"first","revision":1}));
   v.change(json!({"op":"seek","tape_ms":720}));
+  v.change(monitor("source_follow"));
   let saved = snapshot(&v);
   assert_eq!(saved["workspace"]["positions_ms"]["first"], 360);
+  assert_eq!(saved["workspace"]["monitors"]["first"], "framing_follow");
+  v.change(sequence("second"));
+  assert_eq!(
+    snapshot(&v)["workspace"]["monitors"]["first"],
+    "framing_follow"
+  );
+  v.change(sequence("first"));
+  assert_eq!(v.state["effects"]["view"], "source_follow");
+  v.change(json!({"op":"history","action":"resume","sequence_id":"first"}));
+  assert_eq!(v.state["effects"]["view"], "framing_follow");
   let mut v = reopen(v, &root, &saved, ARGS);
   assert_eq!(v.state["tape_ms"], 360);
+  assert_eq!(v.state["effects"]["view"], "framing_follow");
   assert!(v.state["edit"]["preview_revision"].is_null());
   assert_eq!(v.timeline()["shots"], timeline["shots"]);
   assert!(documents(&root) == before);

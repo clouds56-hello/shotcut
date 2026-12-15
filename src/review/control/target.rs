@@ -40,7 +40,7 @@ fn supports_target(command: &Value) -> bool {
     Some("edit") => matches!(action, "save" | "export"),
     Some("effects") => matches!(
       action,
-      "list" | "sample" | "keys" | "patch" | "replace" | "bypass"
+      "list" | "sample" | "keys" | "patch" | "replace" | "bypass" | "view"
     ),
     Some("music") => matches!(action, "" | "state" | "load" | "set" | "remove" | "hits"),
     Some("render") => matches!(action, "frame" | "range" | "export"),
@@ -142,7 +142,7 @@ impl Review {
   pub(in crate::review) fn edit_view(&self, parked: Option<&str>) -> EditView<'_> {
     let (tape, music, position) = if let Some(id) = parked {
       let tab = &self.tabs[id];
-      (&tab.tape, &tab.music, tab.position)
+      (&tab.tape, &tab.music, tab.bookmark.position)
     } else {
       (&self.tape, &self.music, self.tape_position())
     };

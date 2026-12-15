@@ -124,11 +124,13 @@ impl Review {
     {
       return Err("The shot was trimmed. Read its retained interval again.".into());
     }
-    let (time, view) = match_position(tape.timing(), row, at, tab.position);
+    let (time, view) = match_position(tape.timing(), row, at, tab.bookmark.position);
     let mut tab = self.tabs.remove(id).expect("prepared target");
-    tab.position = time;
+    tab.bookmark = resume::Bookmark {
+      position: time,
+      monitor: view,
+    };
     tab.tape.resume_follow();
-    self.prepare_monitor_view(view);
     self.show_tab(tab, cx);
     self.follow_tape_view();
     Ok(())

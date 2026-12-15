@@ -114,7 +114,7 @@ impl Review {
         &tab.tape,
         tab.tape.shots(),
         None,
-        tab.position,
+        tab.bookmark.position,
         tab.music.settings()?,
         tab.version,
       )?;

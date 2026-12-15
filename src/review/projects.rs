@@ -145,7 +145,7 @@ impl Review {
         }
       }
     }
-    self.tabs.clear();
+    self.close_tabs();
     self.project = Some(project);
     self.reload(cx);
     Ok(())
@@ -242,7 +242,7 @@ impl Review {
         )
       };
     if self.drafts.book.contains(id) && !base {
-      self.tabs.remove(id);
+      self.close_tab(id);
     } else {
       self.release_tab(id)?;
     }
@@ -278,16 +278,12 @@ impl Review {
     );
     tape.sequence_id = Some(id.to_owned());
     tape.baseline_music = music.clone();
-    let position = self
-      .sequence_positions
-      .get(id)
-      .copied()
-      .unwrap_or(0)
-      .min(tape.duration());
+    let mut bookmark = self.tab_bookmark(id).unwrap_or_default();
+    bookmark.position = bookmark.position.min(tape.duration());
     let tab = Tab {
       tape,
       version,
-      position,
+      bookmark,
       ..Default::default()
     };
     if background {
@@ -496,9 +492,11 @@ impl Review {
         let (shot_count, duration_ms) = self.sequence_size(s);
         let open = self.tabs.contains_key(id)
           || (!self.comparing_versions() && self.tape.sequence_id.as_ref() == Some(id));
+        let bookmark = self.working_bookmark(id);
         json!({
           "sequence_id": id, "name": s.name, "shot_count": shot_count, "open": open,
-          "playhead_ms": self.sequence_resume_ms(id).map(|at| at.min(duration_ms)),
+          "playhead_ms": bookmark.map(|b| b.position.min(duration_ms)),
+          "monitor": bookmark.unwrap_or_default().monitor,
           "history": self.drafts.book.state(id), "draft": self.has_draft(id),
           "duration_ms": duration_ms, "latest_version": latest.and_then(|(_, version)| version),
           "export": s.export.as_ref().and_then(|p| p.file_name()).map(|v| v.to_string_lossy())

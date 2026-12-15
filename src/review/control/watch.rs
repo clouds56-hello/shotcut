@@ -99,9 +99,18 @@ impl Review {
       )),
     );
     cursor.insert("view".into(), view_token(state));
-    for key in ["cut", "music", "effects", "render"] {
+    for key in ["cut", "music", "render"] {
       cursor.insert(key.into(), fingerprint(&state[key]));
     }
+    let monitors: BTreeMap<_, _> = self
+      .tabs
+      .iter()
+      .map(|(id, tab)| (id, tab.bookmark.monitor))
+      .collect();
+    cursor.insert(
+      "effects".into(),
+      fingerprint(&(&state["effects"], monitors)),
+    );
     let parked: BTreeMap<_, _> = self
       .tabs
       .iter()

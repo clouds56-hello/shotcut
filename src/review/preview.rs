@@ -5,6 +5,7 @@ use std::mem;
 // and flag history continue to belong to the review behind the preview.
 pub(super) struct ReturnPoint {
   pub(super) version: Option<u64>,
+  pub(super) monitor: crate::render::View,
   pub(super) refilter: bool,
   music: Option<music::Music>,
   visible: Vec<usize>,
@@ -39,13 +40,16 @@ impl Review {
       .on_click(cx.listener(|view, _, _, cx| view.end_pick_preview(cx)))
   }
 
-  pub(super) fn review_tape(&self) -> &tape::SourceTape {
+  pub(super) fn parked_clips(&self) -> Option<&ReturnPoint> {
     self
       .files
       .before_review()
       .or(self.preview.as_ref())
       .or_else(|| self.files.saved_review())
-      .map_or(&self.tape, |saved| &saved.tape)
+  }
+
+  pub(super) fn review_tape(&self) -> &tape::SourceTape {
+    self.parked_clips().map_or(&self.tape, |saved| &saved.tape)
   }
 
   pub(super) fn start_pick_preview(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -76,6 +80,7 @@ impl Review {
       self.take_review(shots, version, cx)
     };
     self.preview = Some(saved);
+    self.prepare_monitor_view(crate::render::View::Program);
     self.tape.enabled = true;
   }
 
@@ -93,6 +98,7 @@ impl Review {
     } else {
       self.take_review(Vec::new(), None, cx)
     };
+    self.prepare_monitor_view(crate::render::View::Program);
     let music = mem::take(&mut self.music);
     if saved.music.is_none() {
       saved.music = Some(music);
@@ -128,6 +134,7 @@ impl Review {
     self.music.pause();
     let saved = ReturnPoint {
       version,
+      monitor: self.resume_monitor_view(),
       refilter: false,
       music: version.map(|_| mem::take(&mut self.music)),
       visible: mem::replace(&mut self.visible, shots),
@@ -180,8 +187,9 @@ impl Review {
   fn detach_review(&mut self) -> Option<ReturnPoint> {
     if !self.comparing_versions()
       && let Some(id) = self.tape.sequence_id.clone()
+      && let Some(bookmark) = self.working_bookmark(&id)
     {
-      self.sequence_positions.insert(id, self.tape_position());
+      self.sequence_bookmarks.insert(id, bookmark);
     }
     let saved = self.preview.take()?;
     if !self.comparing_versions()
@@ -195,6 +203,7 @@ impl Review {
   }
 
   pub(super) fn restore_review(&mut self, saved: ReturnPoint, cx: &mut Context<Self>) {
+    self.prepare_monitor_view(saved.monitor);
     self.visible = saved.visible;
     self.selected = saved.cursor.map(|(index, _)| index);
     self.point_index = saved.marker;

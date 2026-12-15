@@ -366,12 +366,12 @@ impl Review {
     let anchor = tab
       .tape
       .map
-      .at(tab.position)
+      .at(tab.bookmark.position)
       .map(|(row, source)| (tab.tape.map.entry(row).unwrap().index, source));
     let keep_clock = tab.tape.same_timing(&self.library.clips, &shots);
     tab.tape.commit_shots(&self.library.clips, shots);
     if !keep_clock {
-      tab.position = anchor
+      tab.bookmark.position = anchor
         .and_then(|(key, source)| {
           let row = tab.tape.map.row(key)?;
           let range = &tab.tape.map.entry(row)?.source;
@@ -380,7 +380,12 @@ impl Review {
             .map
             .position(row, source.clamp(range.start, range.end - 1))
         })
-        .unwrap_or_else(|| tab.position.min(tab.tape.duration().saturating_sub(1)));
+        .unwrap_or_else(|| {
+          tab
+            .bookmark
+            .position
+            .min(tab.tape.duration().saturating_sub(1))
+        });
       self.target_soundtrack_changed(parked, cx);
     }
   }

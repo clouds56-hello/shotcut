@@ -128,6 +128,8 @@ Omit `default_sequence_id` to start in the library. The optional `mix` is the fi
 
 You can browse **Files** or **Clips**, choose **Match source** or watch another sequence while an agent edits. A dot beside a sequence marks unsaved changes. Switching tabs pauses that sequence and keeps its playhead, shot history, effects, music and pending cut adjustments in memory. Reopen the tab to see the latest changes. Save the drafts you want to keep before reloading or closing the project. Switching tabs never creates a saved version.
 
+Each timeline remembers **Program**, **Source** or **Framing** and the selected transition input. In the timeline menu, an eye marks Source and a crop icon marks Framing. Hover over a tab to check its timecode and monitor mode. Holding **B** to peek at the original leaves the saved mode alone.
+
 Agents can [edit a named sequence in the background](docs/agent.md#edit-while-the-reviewer-browses) without moving the viewer. The same player shows the changes when the reviewer returns.
 
 Keep local projects, including clip JSON, manifests, shot lists and media, under the ignored `local/` directory.
@@ -146,7 +148,7 @@ Pass `--no-activate` to reopen a visible editor without requesting keyboard focu
 
 Pass `--music ./music.wav` to open Source Tape with a local reference track. You can also select a track in the app.
 
-Pass `--resume` to reopen the last active tab or saved A/B comparison, paused. Files remembers its recording, Clips remembers its selected clip and position, and each sequence remembers its own output time. The last view takes precedence over `default_sequence_id` for the same project. Changing the manifest path or opening a legacy session uses the project default. If a saved recording or sequence disappears, the viewer falls back to Clips.
+Pass `--resume` to reopen the last active tab or saved A/B comparison, paused. Files remembers its recording, Clips remembers its selection, position and monitor mode, and each sequence remembers its own output time and monitor mode. The last view takes precedence over `default_sequence_id` for the same project. Changing the manifest path or opening a legacy session uses the project default. If a saved recording or sequence disappears, the viewer falls back to Clips.
 
 Clip Review stores this context in `.clip-review/session.json` in the launch clip folder. It also remembers window bounds, panel visibility and widths, the Files and timeline Inspector tabs, grid preferences, selected and reference versions, and the tape, filmstrip, waveform and track display settings. Reopening a timeline always uses its current working head. A history preview keeps the working edit's playhead, and Play Around keeps its return frame. Search, filters, temporary marks and zoom reset on launch.
 

@@ -379,12 +379,14 @@ impl Review {
                   | "transition"
                   | "speed"
                   | "camera"
-                  | "effects"
                   | "music"
                   | "cut"
-              ) || operation == "project.replace");
-            let mark_change = op == "timeline_marks";
-            let update_uses = write && !mark_change && (background || target.is_some());
+              ) || matches!(
+                operation.as_str(),
+                "project.replace" | "effects.patch" | "effects.replace" | "effects.bypass"
+              ));
+            let local_view = op == "timeline_marks" || operation == "effects.view";
+            let update_uses = write && !local_view && (background || target.is_some());
             view.drafts.book.agent = true;
             let response = view.execute(command, write, window, cx).and_then(|data| {
               if record && let Some(id) = target.or_else(|| view.tape.sequence_id.clone()) {
@@ -410,7 +412,7 @@ impl Review {
                     view.control.agent_sequence = next;
                   }
                   view.control.revision += 1;
-                  if background && !mark_change {
+                  if background && !local_view {
                     view.control.background_revision = view.control.revision;
                   }
                   window.refresh();
@@ -788,6 +790,7 @@ impl Review {
         capabilities["comparison_layouts"] = json!(["split", "single", "wipe"]);
         capabilities["comparison_wipe_axes"] = json!(["vertical", "horizontal"]);
         capabilities["resume_comparison"] = json!(true);
+        capabilities["sequence_monitors"] = json!(true);
         capabilities["timeline_marks_actions"] = json!([
           "state",
           "in",

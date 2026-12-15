@@ -462,6 +462,7 @@ impl Review {
     let mut mode = Mode::Time;
     let mut layout = Layout::Split;
     let mut wipe = Wipe::default();
+    self.park_review(indices, Some(selected), cx);
     if let Some(saved) = resume {
       position = saved
         .tape_ms
@@ -471,7 +472,6 @@ impl Review {
       wipe = saved.settings.wipe.unwrap_or_default();
       self.prepare_monitor_view(saved.monitor);
     }
-    self.park_review(indices, Some(selected), cx);
     self.tape = tape;
     self.music = music;
     self.versions = Some(Session {

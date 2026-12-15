@@ -35,6 +35,8 @@ Launch with `--resume` to restore a paused workspace. Check `state.view.page` fo
 
 After a settled wait, `{"op":"session"}` returns the current session snapshot without writing to disk or changing the command revision. The top-level `segment_id` and `source_ms` describe the Clips selection, even when it is parked. Read `workspace.page`, `workspace.sequence_id` for a named timeline, `workspace.positions_ms` by sequence ID and `workspace.files.recording` for the separate recording bookmark. The selected version and an explicitly pinned reference are UI preferences. Automatic reference selection stays automatic. The project key scopes these preferences to one manifest.
 
+Check `capabilities.sequence_monitors`. Each working sequence in `project.list` has a `monitor` value, including tabs that have yet to load. In a session, `workspace.monitors` maps sequence IDs to non-default modes. Missing entries use `program`. `workspace.clip_monitor` belongs to Clips. A temporary hold and a history preview leave the working view intact. The [monitor API](effects.md#inspect-a-camera) also accepts a parked target.
+
 Saved A/B comparisons have `workspace.page` set to `comparison` and a [comparison bookmark](agent-edits.md#resume-a-comparison). While comparing, the live `state.view.page` remains `preview` and `state.edit.mode` is `compare`. Cut inspection, paired cut playback and pick previews keep the last usable workspace. Historical previews reopen at the working head. A missing tab falls back to Clips. Offscreen windows may read a session but never save it.
 
 ## Browse source files
@@ -412,7 +414,7 @@ For example, this trims the second shot in the [sample project](../README.md#ope
 ```
 
 - The response `state` describes the visible player. Read the requested sequence's result in `data`. Use `state.edit.draft_sequences` for unsaved tabs and `project.list` for each sequence's `open`, `draft` and `latest_version`. A background save returns a pending acknowledgement. Wait for completion and check `state.edit.error` and the saved version.
-- `target_sequence` supports `timeline`, `timeline_marks`, `edit_index`, `trim`, `move`, `remove`, `undo`, `redo`, `shot`, `speed`, `transition`, `camera`, effects list/sample/keys/patch/replace/bypass, music state/hits/load/set/remove, edit export/save and render frame/range/export. Render status and cancellation use the job ID. Each job reports its sequence ID.
+- `target_sequence` supports `timeline`, `timeline_marks`, `edit_index`, `trim`, `move`, `remove`, `undo`, `redo`, `shot`, `speed`, `transition`, `camera`, effects list/sample/keys/view/patch/replace/bypass, music state/hits/load/set/remove, edit export/save and render frame/range/export. Render status and cancellation use the job ID. Each job reports its sequence ID.
 - Playback, seeking, focus and cut comparison belong to the visible player. Leave them alone when editing in the background. A pending proposed cut must be resolved on its tab before further background writes.
 - A missing target or an unsupported targeted operation fails. The viewer checks `if_timeline` and `if_effects` against the addressed sequence. After the reviewer switches tabs, an unscoped edit can fail if the last agent target differs from the visible sequence. Keep using explicit IDs to prevent an edit from landing on another sequence with matching shot names.
 - The viewer records applied changes in each `.cut` document. Use Save to assign a version number. In a legacy project drafts live in memory until saved. Explicitly discarding the visible draft leaves other tabs intact.
@@ -527,7 +529,7 @@ The optional positive integer counts changed replies, including the initial snap
 
 | Topic | What to check |
 | --- | --- |
-| `effects` | Recipe ID, monitor view, inspector and loop state. Read `effects` with action `list` for the complete recipe. |
+| `effects` | Recipe ID, active and parked monitor modes, inspector and loop state. Read `effects` with action `list` for the complete recipe. |
 | `render` | Job ID, progress, status, output name and any worker error. |
 | `timeline` | Shot order, retained bounds and effects. `data.cursor.timeline` equals `data.timeline_id` from `timeline` for the same snapshot. |
 | `notes` | Note contents, resolution and panel state. |

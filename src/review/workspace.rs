@@ -96,7 +96,7 @@ impl Review {
       cx.notify();
       return;
     }
-    self.tabs.clear();
+    self.close_tabs();
     if self.clips_dir != path {
       let leaving = Visit {
         layout: self.layout(),
@@ -111,7 +111,8 @@ impl Review {
       self.project_start = None;
       self.resume_workspace = None;
       self.library_uses = Default::default();
-      self.sequence_positions.clear();
+      self.sequence_bookmarks.clear();
+      self.prepare_monitor_view(crate::render::View::Program);
       self.reset_source_folder(cx);
       self.clips_dir = path;
       self.music = Default::default();

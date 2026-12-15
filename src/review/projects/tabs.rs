@@ -1,4 +1,4 @@
-//! A tab owns editing decisions and its paused position. Video surfaces,
+//! A tab owns editing decisions, a paused position and a monitor mode. Video surfaces,
 //! playback workers and the source library stay with the window.
 use super::*;
 use std::mem;
@@ -7,12 +7,16 @@ use std::mem;
 pub(in crate::review) struct Tab {
   pub(in crate::review) tape: tape::SourceTape,
   pub(in crate::review) music: music::Music,
-  pub(in crate::review) position: u64,
+  pub(in crate::review) bookmark: resume::Bookmark,
   pub(in crate::review) version: Option<u64>,
   pub(in crate::review) comparison: tape::Comparison,
 }
 
 impl Tab {
+  pub(in crate::review) fn working_bookmark(&self) -> resume::Bookmark {
+    self.tape.preview_return.as_deref().unwrap_or(self).bookmark
+  }
+
   pub(in crate::review) fn changed(&self) -> bool {
     self.tape.order_changed()
       || self.comparison.adjusted()
@@ -61,8 +65,22 @@ impl Review {
     if self.has_draft(id) {
       return Err("Save or discard this sequence's draft before replacing it.".into());
     }
-    self.tabs.remove(id);
+    self.close_tab(id);
     Ok(())
+  }
+
+  pub(in crate::review) fn close_tab(&mut self, id: &str) {
+    if let Some(tab) = self.tabs.remove(id) {
+      self
+        .sequence_bookmarks
+        .insert(id.into(), tab.working_bookmark());
+    }
+  }
+
+  pub(in crate::review) fn close_tabs(&mut self) {
+    for (id, tab) in self.tabs.drain() {
+      self.sequence_bookmarks.insert(id, tab.working_bookmark());
+    }
   }
 
   pub(super) fn can_park_tab(&self) -> bool {
@@ -80,14 +98,13 @@ impl Review {
     }
     if let Some(id) = self.tape.sequence_id.clone() {
       let tab = self.take_active_tab();
-      self.sequence_positions.insert(id.clone(), tab.position);
       debug_assert!(!self.tabs.contains_key(&id));
       self.tabs.insert(id, tab);
     }
   }
 
   pub(in crate::review) fn take_active_tab(&mut self) -> Tab {
-    let position = self.resume_timeline_ms();
+    let bookmark = self.current_bookmark();
     self.music.pause();
     self.tape.park();
     self.tape.dismiss_exit();
@@ -101,7 +118,7 @@ impl Review {
       tape: mem::take(&mut self.tape),
       music: mem::take(&mut self.music),
       version: self.preview.as_ref().and_then(|p| p.version),
-      position,
+      bookmark,
       comparison,
     }
   }
@@ -125,10 +142,11 @@ impl Review {
     self.drafts.error = None;
     self.tape = tab.tape;
     self.music = tab.music;
+    self.prepare_monitor_view(tab.bookmark.monitor);
     if tab.comparison.active() {
       self.restore_comparison(tab.comparison, cx);
     } else {
-      self.seek_tape(tab.position, 0., cx);
+      self.seek_tape(tab.bookmark.position, 0., cx);
     }
     self.sync_music(cx);
   }

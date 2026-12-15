@@ -16,7 +16,16 @@ Start with the [local socket](agent.md). The following examples use a placement 
 
 Use `{"op":"effects","action":"inspect"}` to read the sequence Inspector at the current playhead. Each module reports `active`, `ready`, `off` or `bypassed`. A ready adjustment is configured and currently neutral. The Inspector follows the same input as the monitor. Use `{"op":"effects","action":"hold","down":true}` to inspect the original temporarily and repeat with `false` to return. The saved recipe remains unchanged.
 
-`list` returns the complete recipe, its `effects_id` and the current `timeline_id`. Use `program` for the mix. Switch to `source_follow` or `framing_follow` to inspect the shot selected by the timeline, including while crossing a transition. The incoming shot takes over at the midpoint. The [monitor controls](compositor.md) and the API act on the same viewer. Changing the monitor leaves the saved edit and export view alone. During a transition, `source` and `framing` lock the outgoing shot. Use `source_incoming` or `framing_incoming` to lock the incoming shot. `state.effects.input` reports `outgoing` or `incoming` during the overlap and null elsewhere. A temporary hold from Program follows the timeline. A hold from a locked view keeps that input.
+`list` returns the complete recipe, its `effects_id`, the monitor `view` and the current `timeline_id`. Use `program` for the mix. Switch to `source_follow` or `framing_follow` to inspect the shot selected by the timeline, including while crossing a transition. The incoming shot takes over at the midpoint. The [monitor controls](compositor.md) and the API act on the same viewer. Changing the monitor leaves the saved edit and export view alone. During a transition, `source` and `framing` lock the outgoing shot. Use `source_incoming` or `framing_incoming` to lock the incoming shot. `state.effects.input` reports `outgoing` or `incoming` during the overlap and null elsewhere. A temporary hold from Program follows the timeline. A hold from a locked view keeps that input.
+
+To prepare a view for another tab, open the sequence in the background and set its monitor. When the tab is parked, the result in `data` includes `sequence_id`, `view` and `background: true`. The visible player and both playheads stay put. Omit `details` for a parked tab because it controls the visible Inspector. The `effects` watch topic follows monitor changes.
+
+```jsonl
+{"op":"project","action":"open","sequence_id":"short","background":true}
+{"op":"wait","rendered":false}
+{"op":"effects","action":"view","target_sequence":"short","view":"framing_follow"}
+{"op":"effects","action":"list","target_sequence":"short"}
+```
 
 During an overlap, `inspect` also returns `data.overlap`. The `outgoing` and `incoming` entries each contain `shot_id`, `source_file` and `source_ms` at one shared timeline position. `kind` and `progress` describe the transition. `input` identifies the Inspector's side and `locked` distinguishes a fixed side from following the timeline. Outside an overlap the field is null. Use `{"op":"view","inspector":true,"inspector_section":"transition"}` to open the timing controls without changing either input.
 

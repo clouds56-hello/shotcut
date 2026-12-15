@@ -237,8 +237,9 @@ impl Review {
         return Ok(self.effects_state());
       }
       Command::Effects(Effects::List {}) => {
+        let view = parked.map_or_else(|| self.monitor_view(), |id| self.tabs[id].bookmark.monitor);
         return Ok(
-          json!({"recipe":recipe,"effects_id":control::fingerprint(recipe.as_ref()),
+          json!({"recipe":recipe,"view":view,"effects_id":control::fingerprint(recipe.as_ref()),
         "timeline_id":target.timeline_id()}),
         );
       }
@@ -253,8 +254,17 @@ impl Review {
         );
       }
       Command::Effects(Effects::View { view, details }) => {
-        if dry_run || self.comparison.active() {
+        if dry_run || (parked.is_none() && self.comparison.active()) {
           return Err("Use the single viewer to change framing.".into());
+        }
+        if let Some(id) = parked {
+          if details.is_some() {
+            return Err("Change inspector details in the visible viewer.".into());
+          }
+          let tab = self.tabs.get_mut(id).expect("resolved sequence");
+          tab.bookmark.monitor = view;
+          cx.notify();
+          return Ok(json!({"sequence_id":id,"view":view,"background":true}));
         }
         if let Some(v) = details {
           self.studio.details = v;

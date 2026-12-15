@@ -367,7 +367,6 @@ impl Review {
       };
       if let Some(tab) = saved {
         let summary = h.summary();
-        self.sequence_positions.insert(id.into(), tab.position);
         if parked {
           self.tabs.insert(id.into(), *tab);
         } else {
@@ -424,15 +423,6 @@ impl Review {
     let dirty = detached.is_none() && h.dirty();
     let summary = h.summary();
     let resolved = edit.resolve(clips).map_err(anyhow::Error::msg)?;
-    if parked {
-      if let Some(tab) = self.tabs.get(id) {
-        self.sequence_positions.insert(id.into(), tab.position);
-      }
-    } else {
-      self
-        .sequence_positions
-        .insert(id.into(), self.tape_position());
-    }
     // Resolve before detaching the working cut. A failed lookup must leave
     // the playhead, undo stack and any earlier return point untouched.
     let resume = if detached.is_none() {
@@ -448,6 +438,9 @@ impl Review {
     } else {
       Some(Box::new(self.take_active_tab()))
     };
+    if let Some(saved) = &resume {
+      self.sequence_bookmarks.insert(id.into(), saved.bookmark);
+    }
     self.install_sequence(id, resolved, edit.music, version, parked, cx);
     let (_, tape) = self.edit_tape_mut(parked.then_some(id));
     tape.historical = detached;
