@@ -26,6 +26,14 @@ impl Review {
       return;
     }
     self.files.view.viewport = self.recording_view();
+    if self
+      .files
+      .view
+      .selected_marker
+      .is_some_and(|m| m.source_ms != self.file_time())
+    {
+      self.files.view.selected_marker = None;
+    }
     if self.files.view.detached_at != Some(self.file_time()) || self.transport_rate() != 0. {
       self.files.view.detached_at = None;
     }

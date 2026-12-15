@@ -209,6 +209,13 @@ impl Review {
         cx.stop_propagation();
         return;
       }
+      if m.shift && !m.alt && matches!(key.key.as_str(), "up" | "down") {
+        if self.step_file_marker(key.key == "down", cx).is_ok() {
+          self.focus_player(window, cx);
+        }
+        cx.stop_propagation();
+        return;
+      }
       if key.key == "x" && m.shift && !m.alt && self.files.view.origin.is_some() {
         if !event.is_held {
           let result = self.mark_match(cx);

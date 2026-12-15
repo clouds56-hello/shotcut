@@ -7,6 +7,7 @@ use serde::Serialize;
 pub(in crate::review) struct ViewerMarker<'a> {
   marker: usize,
   index_marker: Option<usize>,
+  file_marker: Option<usize>,
   shot_id: Option<&'a str>,
   clip_id: &'a str,
   source_ms: u64,
@@ -19,14 +20,22 @@ impl ViewerMarker<'_> {
     let clock = self
       .tape_ms
       .map_or_else(|| format_time(self.source_ms), playhead::format);
-    let number = self.index_marker.unwrap_or(self.marker);
+    let number = self
+      .index_marker
+      .or(self.file_marker)
+      .unwrap_or(self.marker);
+    let color = if self.file_marker.is_some() {
+      TRANSITION
+    } else {
+      SPEED
+    };
     let header = div()
       .flex()
       .items_center()
       .gap_1()
       .text_size(px(11.))
-      .text_color(rgb(SPEED))
-      .child(Icon::Marker.glyph(SPEED).size(px(13.)))
+      .text_color(rgb(color))
+      .child(Icon::Marker.glyph(color).size(px(13.)))
       .child(format!("{number:02}"))
       .child(timecode(clock).text_size(px(11.)).flex_none())
       .child(
@@ -53,7 +62,7 @@ impl ViewerMarker<'_> {
           .bg(gpui::rgba(0x0c1119e6))
           .rounded(px(3.))
           .border_l_2()
-          .border_color(rgb(SPEED))
+          .border_color(rgb(color))
           .text_size(px(if compact { 11. } else { 12. }))
           .text_color(rgb(TEXT))
           .overflow_hidden()
@@ -128,6 +137,7 @@ impl Review {
       return Some(ViewerMarker {
         marker: marker.point + 1,
         index_marker: Some(index + 1),
+        file_marker: None,
         shot_id: Some(self.shot_id(self.tape.shot_key(marker.row))),
         clip_id: &clip.segment_id,
         source_ms: marker.source_ms,
@@ -135,27 +145,51 @@ impl Review {
         description: &clip.time_points[marker.point].description,
       });
     }
-    // A source clip can have a variable frame rate. Only use its native
-    // sample bounds, never the sequence's 30 fps clock.
-    let (clip, time, selected) = if self.files.active() {
-      // Use the same linked range highlighted in the file inspector. Do
-      // not borrow a point from an overlapping take or the parked player.
-      (
-        &self.library.clips[self.active_file_clip()?],
-        self.file_time(),
-        None,
-      )
+    let (clip, index, file_marker) = if self.files.active() {
+      let file = self.files.selected()?;
+      let i = self.current_file_marker()?;
+      let marker = file.markers[i];
+      (&self.library.clips[marker.clip], marker.point, Some(i + 1))
     } else {
       let clip = self.current()?;
-      (clip, self.source_position(clip), self.point_index)
+      (
+        clip,
+        self.source_marker_at(clip, self.source_position(clip), self.point_index)?,
+        None,
+      )
     };
-    let sample = self
-      .player
-      .as_ref()
-      .ok()?
-      .frame_bounds()
-      .filter(|r| r.contains(&time));
-    let (index, point) = clip
+    let point = &clip.time_points[index];
+    Some(ViewerMarker {
+      marker: index + 1,
+      index_marker: None,
+      file_marker,
+      shot_id: None,
+      clip_id: &clip.segment_id,
+      source_ms: point.time_ms,
+      tape_ms: None,
+      description: &point.description,
+    })
+  }
+
+  // A variable-rate recording has its own frame clock. Avoid a native
+  // sample lookup on each playback tick or while a seek is pending.
+  pub(in crate::review) fn source_marker_at(
+    &self,
+    clip: &Clip,
+    time: u64,
+    selected: Option<usize>,
+  ) -> Option<usize> {
+    let sample = if self.transport_rate() == 0. && !self.snapshot.seeking && self.scrub.is_none() {
+      self
+        .player
+        .as_ref()
+        .ok()?
+        .frame_bounds()
+        .filter(|r| r.contains(&time))
+    } else {
+      None
+    };
+    clip
       .time_points
       .iter()
       .enumerate()
@@ -163,15 +197,7 @@ impl Review {
         Some(end) => (p.time_ms..end).contains(&time),
         None => p.time_ms == time || sample.as_ref().is_some_and(|r| r.contains(&p.time_ms)),
       })
-      .min_by_key(|(i, p)| (p.time_ms.abs_diff(time), Some(*i) != selected))?;
-    Some(ViewerMarker {
-      marker: index + 1,
-      index_marker: None,
-      shot_id: None,
-      clip_id: &clip.segment_id,
-      source_ms: point.time_ms,
-      tape_ms: None,
-      description: &point.description,
-    })
+      .min_by_key(|(i, p)| (p.time_ms.abs_diff(time), Some(*i) != selected))
+      .map(|(index, _)| index)
   }
 }

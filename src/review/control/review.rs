@@ -518,12 +518,7 @@ impl Review {
     if self.preview.is_some() && matches!(action, Marks::Next {} | Marks::Previous {}) {
       return self.step_index_marker(matches!(action, Marks::Next {}), window, cx);
     }
-    if !self.files.active()
-      || matches!(
-        action,
-        Marks::Marker { .. } | Marks::Next {} | Marks::Previous {}
-      )
-    {
+    if !self.files.active() {
       self.require_review()?;
     }
     self.require_frame()?;
@@ -557,6 +552,9 @@ impl Review {
         let index = number
           .checked_sub(1)
           .ok_or("Marker numbers start at one.")?;
+        if self.files.active() {
+          return self.seek_file_marker(index, range.unwrap_or(false), cx);
+        }
         let point = self
           .current()
           .and_then(|clip| clip.time_points.get(index))
@@ -571,6 +569,9 @@ impl Review {
         }
       }
       Marks::Next {} | Marks::Previous {} => {
+        if self.files.active() {
+          return self.step_file_marker(matches!(action, Marks::Next {}), cx);
+        }
         self.jump_marker(matches!(action, Marks::Next {}), window, cx)
       }
       Marks::Play {} | Marks::Loop {} => {

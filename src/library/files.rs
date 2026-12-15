@@ -5,6 +5,15 @@ mod filename_time;
 use super::{Clip, Path, PathBuf, fs};
 use std::collections::BTreeMap;
 
+/// A pointer into the original JSON order. A recording can have several
+/// annotations at one instant, even within the same clip.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct FileMarker {
+  pub source_ms: u64,
+  pub clip: usize,
+  pub point: usize,
+}
+
 #[derive(Clone)]
 pub(crate) struct SourceFile {
   pub name: String,
@@ -13,9 +22,30 @@ pub(crate) struct SourceFile {
   pub bytes: Option<u64>,
   modified: Option<std::time::SystemTime>,
   pub clips: Vec<usize>,
+  pub markers: Vec<FileMarker>,
 }
 
 impl SourceFile {
+  fn index_markers(&mut self, clips: &[Clip]) {
+    self.markers = self
+      .clips
+      .iter()
+      .flat_map(|&clip| {
+        clips[clip]
+          .time_points
+          .iter()
+          .enumerate()
+          .map(move |(point, entry)| FileMarker {
+            source_ms: entry.time_ms,
+            clip,
+            point,
+          })
+      })
+      .collect();
+    // A stable sort breaks ties by the inspector's clip and point order.
+    self.markers.sort_by_key(|m| m.source_ms);
+  }
+
   pub fn is_current(&self) -> bool {
     self
       .path
@@ -79,6 +109,7 @@ impl SourceFiles {
         bytes: None,
         modified: None,
         clips: Vec::new(),
+        markers: Vec::new(),
       });
       file.clips.push(i);
     }
@@ -86,6 +117,7 @@ impl SourceFiles {
       file
         .clips
         .sort_by_key(|&i| (clips[i].start_ms, clips[i].end_ms, &clips[i].segment_id));
+      file.index_markers(clips);
     }
     Self::read_folder(root, links)
   }
@@ -127,6 +159,7 @@ impl SourceFiles {
               bytes: None,
               modified: None,
               clips: Vec::new(),
+              markers: Vec::new(),
             });
             file.path.get_or_insert_with(|| entry.path());
           }
@@ -173,6 +206,9 @@ impl SourceFiles {
     let key = |i: usize| (clips[i].start_ms, clips[i].end_ms, &clips[i].segment_id);
     let position = list.partition_point(|&i| key(i) < key(index));
     list.insert(position, index);
+    if !clips[index].time_points.is_empty() {
+      self.items[file].index_markers(clips);
+    }
   }
 
   pub fn containing(&self, clip: usize) -> Option<usize> {

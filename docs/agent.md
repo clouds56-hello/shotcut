@@ -80,6 +80,14 @@ After `files.match`, `files.locate` or `files.locate_shot`, read `state.files.or
 
 Opening a file by name starts a fresh view with a null origin. A tab resume can restore a zoomed view even when the playhead lies outside it. Use `{"op":"view","zoom":"center"}` to see the playhead.
 
+### Find markers in a recording
+
+Read `{"op":"files","action":"markers","source_file":"take.mov","offset":0,"limit":100}` from any page without changing the viewer. Omit `source_file` for the loaded recording. The default page size is 100, with a maximum of 500. The result includes `source_file`, `offset`, `total` and `markers`. Both `files.list` and `state.files` report `marker_count`.
+
+Each clip time point appears once, even if a sequence omits it or uses it several times. The one-based `file_marker` follows source time, then clip order and original point order. The one-based `marker` identifies the point within `clip_id`. Each row includes `description`, absolute `source_ms` and optional exclusive `end_ms`. Read the list again after changing the metadata.
+
+Open the recording and wait for a playable frame. Use `{"op":"view","inspector":true,"file_inspector":"markers"}` to see the list. Send `{"op":"marks","action":"marker","number":3}` with the recording's `file_marker` number to pause at its source time. Add `"range":true` to set both In and Out from a ranged marker. A point without a range rejects that option. The actions `previous` and `next` stay in the loaded recording, including in File Tape. A jump preserves existing marks unless you request the range. Read `state.files.marker` for the highlighted recording number. Moving between simultaneous markers wakes playback watchers.
+
 ### Match a recording to a timeline shot
 
 To inspect several placements without switching timelines, send `files.show_shots`, wait for the recording to load and send `files.locate_shot` for each placement. The Inspector needs a working shot and no open clip form on that recording. A lookup uses the current trim after a background edit. It rejects an obsolete link, even if another clip now occupies the same row. To open the timeline itself, use `project.match_frame`.
@@ -231,7 +239,7 @@ Send `{"op":"seek","index_marker":2}` with the observed `if_timeline` to pause a
 
 Set `{"op":"view","timeline_markers":false}` to hide V1 bookmarks. `state.view.timeline_markers` follows the preference and is null outside sequences. The list and navigation remain available while bookmarks are hidden. To reveal a marker in the index as well as seek it, send `{"op":"seek","index_marker":2,"inspect":true}`. This opens the Markers tab and clears the search only if it would hide the result.
 
-Send `{"op":"view","viewer_markers":true}` to show marker text on the paused viewer. Files and Clips share a source viewer setting. The sequence viewer has its own setting. Both start off. This is separate from the V1 bookmarks. After `wait`, `state.view.viewer_marker` contains the displayed marker's full `description`, `clip_id`, `marker`, `source_ms` and, for a sequence, `shot_id`, `index_marker` and `tape_ms`. A point matches its native source frame in Clips or Files or its 30 fps output frame in a sequence. A range still ends at its exact exclusive boundary. The value is null during playback, skimming, comparison or when there is no marker on the current input. In Files, the overlay follows `state.files.active_clip_id` even when ranges overlap.
+Send `{"op":"view","viewer_markers":true}` to show marker text on the paused viewer. Files and Clips share a source viewer setting. The sequence viewer has its own setting. Both start off. This is separate from the V1 bookmarks. After `wait`, `state.view.viewer_marker` contains the displayed marker's full `description`, `clip_id`, `marker`, `source_ms` and, for a sequence, `shot_id`, `index_marker` and `tape_ms`. A point matches its native source frame in Clips or Files or its 30 fps output frame in a sequence. A range still ends at its exact exclusive boundary. The value is null during playback, skimming, comparison or when there is no marker on the current input. In Files, the overlay also supplies `file_marker`. It follows `state.files.active_clip_id` except at an explicitly selected marker from an overlapping clip.
 
 ### Preview sources in a sequence
 

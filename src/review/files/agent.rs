@@ -12,6 +12,11 @@ enum Request {
     #[serde(default)]
     pool: bool,
   },
+  Markers {
+    source_file: Option<String>,
+    offset: Option<usize>,
+    limit: Option<usize>,
+  },
   Open {
     source_file: Option<String>,
     source_ms: Option<u64>,
@@ -128,6 +133,8 @@ impl Review {
       "waveform":self.file_audio_status(), "origin": self.files.view.origin,
       "usage_id":self.files.usage_id,
       "matches":self.file_matches().collect::<Vec<_>>(),"shot_count":self.files.shots().len(),
+      "marker_count":file.map(|f|f.markers.len()),
+      "marker":self.current_file_marker().map(|i| i + 1),
       "marked_clip_id":self.clip_at_marks().map(|i|&self.library.clips[i].segment_id),
       "active_clip_id":self.active_file_clip().map(|i|&self.library.clips[i].segment_id),
       "creation":self.files.creation,"clip_form":self.files.form().map(|f|f.state(cx)),
@@ -208,6 +215,44 @@ impl Review {
       Request::FormFrame { edge } => self.seek_form_frame(edge, cx)?,
       Request::SaveClip {} => return self.save_clip_form(window, cx),
       Request::CancelClip {} => self.cancel_clip_form(window, cx)?,
+      Request::Markers {
+        source_file,
+        offset,
+        limit,
+      } => {
+        let file = match source_file {
+          Some(name) => self
+            .files
+            .find(&name)
+            .and_then(|i| self.files.recording(i))
+            .ok_or("Unknown source file.")?,
+          None => self
+            .files
+            .selected()
+            .ok_or("Specify source_file or open a recording.")?,
+        };
+        let offset = offset.unwrap_or(0);
+        let limit = limit.unwrap_or(100);
+        if !(1..=500).contains(&limit) {
+          return Err("Use a page size of 1 to 500 markers.".into());
+        }
+        let markers = file
+          .markers
+          .iter()
+          .enumerate()
+          .skip(offset)
+          .take(limit)
+          .map(|(i, m)| {
+            let clip = &self.library.clips[m.clip];
+            let point = &clip.time_points[m.point];
+            json!({"file_marker":i+1,"marker":m.point+1,"clip_id":clip.segment_id,
+            "source_ms":m.source_ms,"end_ms":point.end_ms,"description":point.description})
+          })
+          .collect::<Vec<_>>();
+        return Ok(
+          json!({"source_file":file.name,"total":file.markers.len(),"offset":offset,"markers":markers}),
+        );
+      }
       Request::List {
         offset,
         limit,
@@ -270,7 +315,7 @@ impl Review {
             "duration_ms":info.map(|m|m.end_ms-m.start_ms),"dimensions":info.map(|m|m.dimensions),
             "start_ms":info.map(|m|m.start_ms),"end_ms":info.map(|m|m.end_ms),
             "range":self.files.marked_range(file), "tape_range":self.files.file_tape_range(i),
-            "clip_count":clips.len(),"clips":clips})
+            "clip_count":clips.len(),"marker_count":file.markers.len(),"clips":clips})
           })
           .collect();
         return Ok(
@@ -343,6 +388,11 @@ impl Review {
           | control::FileButton::SortOption
           | control::FileButton::SortColumn
           | control::FileButton::LocateShot
+          | control::FileButton::MarkerTab
+          | control::FileButton::FileMarker
+          | control::FileButton::MarkerRange
+          | control::FileButton::PreviousMarker
+          | control::FileButton::NextMarker
           | control::FileButton::ReviewVisible
           | control::FileButton::ReviewCurrent
           | control::FileButton::PreviousRecording

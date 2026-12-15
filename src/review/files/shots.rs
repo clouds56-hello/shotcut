@@ -1,15 +1,7 @@
 //! Match a frame of the complete recording against the retained portions
 //! of every working sequence. Overlapping clips may refer to the same frame.
 use super::*;
-use serde::{Deserialize, Serialize};
-
-#[derive(Default, Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub(in crate::review) enum Inspector {
-  #[default]
-  Clips,
-  Shots,
-}
+use serde::Serialize;
 
 #[derive(PartialEq, Eq, Serialize)]
 pub(in crate::review) struct FileShot {
@@ -115,17 +107,6 @@ impl Review {
       .filter(move |s| self.snapshot.ready && s.placement.retained.contains(&t))
   }
 
-  pub(in crate::review) fn select_file_inspector(
-    &mut self,
-    panel: Inspector,
-    cx: &mut Context<Self>,
-  ) {
-    self.files.inspector = panel;
-    self.files.shot_focus.set(None);
-    self.files.focus.set(None);
-    cx.notify();
-  }
-
   pub(super) fn file_timeline_button(&self, cx: &Context<Self>) -> Option<Stateful<Div>> {
     self.project.as_ref()?;
     if self.files.has_form() {
@@ -214,52 +195,6 @@ impl Review {
           ))
         }),
     )
-  }
-
-  pub(super) fn file_inspector_tabs(&self, clips: usize, cx: &Context<Self>) -> Div {
-    if self.project.is_none() {
-      return section_header("Clips").child(div().text_color(rgb(MUTED)).child(clips.to_string()));
-    }
-    let tab = |id: &'static str, panel: Inspector, title: String, tip: &'static str| {
-      let active = self.files.inspector == panel;
-      let color = if panel == Inspector::Clips {
-        ACCENT
-      } else {
-        projects::USED
-      };
-      let label = format!("{tip} · {title}");
-      tab_button(id, title, active)
-        .when(active, |d| {
-          d.border_color(rgb(color)).text_color(rgb(color))
-        })
-        .role(gpui::Role::Button)
-        .aria_label(label)
-        .tooltip(hint(tip))
-        .flex_1()
-        .h_full()
-        .on_click(cx.listener(move |v, _, w, cx| {
-          v.select_file_inspector(panel, cx);
-          v.focus_player(w, cx);
-        }))
-    };
-    div()
-      .flex()
-      .flex_none()
-      .h(px(34.))
-      .border_b_1()
-      .border_color(rgb(BASE))
-      .child(tab(
-        "file-inspector-clips",
-        Inspector::Clips,
-        format!("Clips  {clips}"),
-        "Show saved ranges",
-      ))
-      .child(tab(
-        "file-inspector-uses",
-        Inspector::Shots,
-        format!("Shots  {}", self.files.shots().len()),
-        "Show shots in working timelines",
-      ))
   }
 
   pub(super) fn file_shot_list(&self, panel: Div, cx: &Context<Self>) -> Div {

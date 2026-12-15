@@ -183,6 +183,7 @@ fn view_token(state: &Value) -> String {
       &state["files"]["clip_form"],
       &state["files"]["pool_usage_id"],
       &state["files"]["visible_clip_count"],
+      &state["files"]["marker_count"],
       &state["files"]["waveform"]["status"],
       state["files"]["tape"]["viewport"]
         .as_object()
@@ -201,7 +202,11 @@ fn view_token(state: &Value) -> String {
 // Moving within a playing shot should not generate a reply per frame.
 // A paused seek or a handoff to a different shot is meaningful to a reviewer.
 fn playback_token(state: &Value) -> String {
-  let position = (state["playing"] != true).then_some((&state["source_ms"], &state["tape_ms"]));
+  let position = (state["playing"] != true).then_some((
+    &state["source_ms"],
+    &state["tape_ms"],
+    &state["files"]["marker"],
+  ));
   fingerprint(&(
     &state["files"]["active"],
     (

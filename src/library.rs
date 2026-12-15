@@ -1,6 +1,6 @@
 mod create;
 mod files;
-pub(crate) use files::{SourceFile, SourceFiles};
+pub(crate) use files::{FileMarker, SourceFile, SourceFiles};
 
 use serde::{Deserialize, Serialize};
 use std::{

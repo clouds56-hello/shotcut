@@ -1,7 +1,89 @@
 //! Navigate the ranges linked to a full recording without leaving Files.
 use super::{view::size_label, *};
+use serde::{Deserialize, Serialize};
+
+#[derive(Default, Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(in crate::review) enum Inspector {
+  #[default]
+  Clips,
+  Shots,
+  Markers,
+}
 
 impl Review {
+  pub(in crate::review) fn select_file_inspector(
+    &mut self,
+    panel: Inspector,
+    cx: &mut Context<Self>,
+  ) {
+    self.files.inspector = panel;
+    self.files.shot_focus.set(None);
+    self.files.marker_focus.set(None);
+    self.files.focus.set(None);
+    cx.notify();
+  }
+
+  fn file_inspector_tabs(&self, file: &SourceFile, cx: &Context<Self>) -> Div {
+    let tab = |id: &'static str, panel: Inspector, title: &str, count: usize, tip: &'static str| {
+      let active = self.files.inspector == panel;
+      let color = match panel {
+        Inspector::Clips => ACCENT,
+        Inspector::Shots => projects::USED,
+        Inspector::Markers => TRANSITION,
+      };
+      let label = format!("{tip} · {count}");
+      let button = tab_button(id, format!("{title}  {count}"), active)
+        .when(active, |d| {
+          d.border_color(rgb(color)).text_color(rgb(color))
+        })
+        .role(gpui::Role::Button)
+        .aria_label(label.clone())
+        .tooltip(hint(label))
+        .flex_1()
+        .px(px(2.))
+        .h_full()
+        .on_click(cx.listener(move |v, _, w, cx| {
+          v.select_file_inspector(panel, cx);
+          v.focus_player(w, cx);
+        }));
+      #[cfg(feature = "visual-tests")]
+      let button = button.when(self.offscreen && panel == Inspector::Markers, |d| {
+        d.child(self.measure_file_button(control::FileButton::MarkerTab, 0))
+      });
+      button
+    };
+    div()
+      .flex()
+      .flex_none()
+      .h(px(34.))
+      .border_b_1()
+      .border_color(rgb(BASE))
+      .child(tab(
+        "file-inspector-clips",
+        Inspector::Clips,
+        "Clips",
+        file.clips.len(),
+        "Show saved ranges",
+      ))
+      .when(self.project.is_some(), |bar| {
+        bar.child(tab(
+          "file-inspector-uses",
+          Inspector::Shots,
+          "Shots",
+          self.files.shots().len(),
+          "Show shots in working timelines",
+        ))
+      })
+      .child(tab(
+        "file-inspector-markers",
+        Inspector::Markers,
+        "Markers",
+        file.markers.len(),
+        "Show clip markers in recording order",
+      ))
+  }
+
   pub(super) fn linked_index(&self, id: &str) -> Result<usize, String> {
     self
       .files
@@ -162,7 +244,10 @@ impl Review {
           ),
       )
       .children(self.clip_creation_notice(file, cx))
-      .child(self.file_inspector_tabs(n, cx));
+      .child(self.file_inspector_tabs(file, cx));
+    if self.files.inspector == Inspector::Markers {
+      return self.file_marker_list(file, panel, cx);
+    }
     if self.files.inspector == Inspector::Shots && self.project.is_some() {
       return self.file_shot_list(panel, cx);
     }

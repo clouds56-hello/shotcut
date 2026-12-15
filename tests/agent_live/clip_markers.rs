@@ -115,6 +115,154 @@ fn retained_marker_times_search_navigation_and_background_index_agree() {
 
 #[cfg(feature = "visual-tests")]
 #[test]
+#[ignore = "checks recording marker order and jumps with a parked edit"]
+fn file_markers_keep_source_times_clip_ids_and_in_out_independent_of_the_edit() {
+  let (_dir, mut v) = setup();
+  let before = v.timeline();
+  let listing = json!({"op":"files","action":"markers","source_file":"sample.mp4","limit":2});
+  let page = v.call(listing);
+  assert_eq!(page["state"]["revision"], v.state["revision"]);
+  assert_eq!(page["state"]["sequence_id"], "first");
+  let data = &page["data"];
+  assert_eq!(data["total"], 8);
+  assert_eq!(
+    data["markers"],
+    json!([
+      {"file_marker":1,"marker":2,"source_ms":120,"end_ms":200,"clip_id":"intro","description":"Before the cut"},
+      {"file_marker":2,"marker":1,"source_ms":220,"end_ms":null,"clip_id":"intro","description":"Early arrival"}
+    ])
+  );
+  v.reject(json!({"op":"files","action":"markers"}));
+  v.reject(json!({"op":"files","action":"markers","source_file":"other.mp4"}));
+  v.change(json!({"op":"files","action":"open","source_file":"sample.mp4","source_ms":40}));
+  v.change(json!({"op":"view","file_inspector":"markers","inspector":true}));
+  assert_eq!(v.state["files"]["marker_count"], 8);
+  v.reject(json!({"op":"files","action":"markers","limit":0}));
+  v.reject(json!({"op":"files","action":"markers","limit":501}));
+  let rest = v.call(json!({"op":"files","action":"markers","offset":2}));
+  let rows = rest["data"]["markers"].as_array().unwrap();
+  assert_eq!(
+    rows
+      .iter()
+      .map(|r| r["marker"].as_u64().unwrap())
+      .collect::<Vec<_>>(),
+    vec![1, 2, 4, 5, 3, 6]
+  );
+  assert_eq!(rows[5]["file_marker"], 8);
+  v.change(json!({"op":"marks","action":"set","start_ms":40,"end_ms":160}));
+  let saved = v.state["range"].clone();
+  let step = |forward| json!({"op":"marks","action":if forward {"next"} else {"previous"}});
+  let jump = |number, range| json!({"op":"marks","action":"marker","number":number,"range":range});
+  v.reject(step(false));
+  v.reject(jump(0, false));
+  v.reject(jump(9, false));
+  v.reject(jump(2, true));
+  v.change(jump(3, false));
+  assert_eq!(v.state["source_ms"], 1160);
+  assert_eq!(v.state["files"]["marker"], 3);
+  let cursor = v.call(json!({"op":"watch"}))["data"]["cursor"].clone();
+  v.change(step(true));
+  assert_eq!(v.state["source_ms"], 1160);
+  assert_eq!(v.state["files"]["marker"], 4);
+  let update = v.call(json!({"op":"watch","since":cursor}));
+  assert!(
+    update["data"]["changed"]
+      .as_array()
+      .unwrap()
+      .contains(&json!("playback"))
+  );
+  v.change(json!({"op":"view","viewer_markers":true}));
+  assert_eq!(v.state["view"]["viewer_marker"]["marker"], 2);
+  assert_eq!(v.state["view"]["viewer_marker"]["file_marker"], 4);
+  v.change(step(false));
+  assert_eq!(v.state["view"]["viewer_marker"]["marker"], 1);
+  v.change(jump(8, false));
+  assert_eq!(v.state["source_ms"], 1880);
+  v.reject(step(true));
+  assert_eq!(v.state["range"], saved);
+  v.change(jump(5, true));
+  assert_eq!(v.state["range"], json!({"start":1200,"end":1680}));
+  assert_eq!(v.state["source_ms"], 1200);
+  v.change(json!({"op":"seek","source_ms":1600}));
+  assert_eq!(v.state["files"]["marker"], 5);
+  v.change(step(false));
+  assert_eq!(v.state["files"]["marker"], 7);
+  v.change(json!({"op":"seek","source_ms":1680}));
+  assert!(v.state["files"]["marker"].is_null());
+  v.change(json!({"op":"project","action":"open","sequence_id":"first"}));
+  assert_eq!(v.timeline(), before);
+}
+
+#[test]
+#[ignore = "checks overlapping annotations in a standalone file browser"]
+fn file_markers_resolve_overlapping_clips_without_changing_range_ownership() {
+  let dir = tempfile::tempdir().unwrap();
+  let root = dir.path().canonicalize().unwrap();
+  fs::set_permissions(&root, fs::Permissions::from_mode(0o700)).unwrap();
+  let clips = fixtures(&root);
+  fs::copy(root.join("media/sample.mp4"), root.join("media/empty.mov")).unwrap();
+  for (i, start) in [(0, 400), (1, 0)] {
+    let (path, bytes) = &clips[i];
+    let mut clip: Value = serde_json::from_slice(bytes).unwrap();
+    clip["start_ms"] = json!(start);
+    clip["time_points"] = json!([{"time_ms":480,"description":"Turn"}]);
+    fs::write(path, serde_json::to_vec(&clip).unwrap()).unwrap();
+  }
+  let mut v = Viewer::launch(&root);
+  v.change(json!({"op":"files","action":"open","source_file":"sample.mp4","source_ms":0}));
+  v.change(json!({"op":"view","file_inspector":"markers","viewer_markers":true}));
+  v.change(json!({"op":"marks","action":"next"}));
+  assert_eq!(v.state["files"]["active_clip_id"], "intro");
+  assert_eq!(v.state["view"]["viewer_marker"]["clip_id"], "middle");
+  assert_eq!(v.state["files"]["marker"], 1);
+  v.change(json!({"op":"marks","action":"next"}));
+  assert_eq!(v.state["view"]["viewer_marker"]["clip_id"], "intro");
+  assert_eq!(v.state["files"]["marker"], 2);
+  v.change(json!({"op":"marks","action":"previous"}));
+  v.change(json!({"op":"seek","source_ms":480}));
+  assert_eq!(v.state["view"]["viewer_marker"]["clip_id"], "intro");
+  v.change(json!({"op":"files","action":"open","source_file":"empty.mov","source_ms":480}));
+  assert_eq!(v.state["files"]["marker_count"], 0);
+  assert!(v.state["view"]["viewer_marker"].is_null());
+  assert_eq!(
+    v.call(json!({"op":"files","action":"markers"}))["data"]["markers"],
+    json!([])
+  );
+  v.reject(json!({"op":"marks","action":"next"}));
+}
+
+#[cfg(feature = "visual-tests")]
+#[test]
+#[ignore = "clicks the recording inspector in an offscreen viewer"]
+fn file_marker_tab_and_buttons_share_the_agent_selection() {
+  let (_dir, mut v) = setup();
+  v.change(json!({"op":"files","action":"open","source_file":"sample.mp4","source_ms":0}));
+  v.change(json!({"op":"view","inspector":true,"viewer_markers":true}));
+  let click = |button: &str, row: usize| json!({"op":"files","action":"test_click","button":button,"row":row});
+  v.change(click("marker_tab", 1));
+  assert_eq!(v.state["view"]["file_inspector"], "markers");
+  v.change(click("file_marker", 3));
+  assert_eq!(v.state["files"]["marker"], 3);
+  v.change(click("next_marker", 1));
+  assert_eq!(
+    v.state["view"]["viewer_marker"]["description"],
+    "Simultaneous lift"
+  );
+  v.change(click("previous_marker", 1));
+  assert_eq!(
+    v.state["view"]["viewer_marker"]["description"],
+    "First turn"
+  );
+  v.change(click("marker_range", 1));
+  assert_eq!(v.state["source_ms"], 120);
+  assert_eq!(v.state["range"], json!({"start":120,"end":200}));
+  assert_eq!(v.state["files"]["marker"], 1);
+  v.change(click("file_marker", 2));
+  assert_eq!(v.state["source_ms"], 220);
+  assert_eq!(v.state["range"], json!({"start":120,"end":200}));
+}
+
+#[test]
 #[ignore = "checks marker text on output and native frames in an offscreen viewer"]
 fn marker_overlay_follows_the_monitored_frame_and_stays_out_of_other_views() {
   let (_dir, mut v) = setup();

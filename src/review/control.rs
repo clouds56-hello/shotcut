@@ -144,7 +144,7 @@ fn read_only(command: &Value) -> bool {
         )
     }
     Some("source_tape") => action == Some("overview"),
-    Some("files") => matches!(action, Some("list" | "waveform")),
+    Some("files") => matches!(action, Some("list" | "markers" | "waveform")),
     Some("history") => matches!(action, Some("get" | "list")),
     Some("project") => action == Some("list"),
     Some("trim") => command["dry_run"] == true,
@@ -770,12 +770,14 @@ impl Review {
         capabilities["grid_column_range"] = json!([0, grid::MAX_COLUMNS]);
         capabilities["file_sort_by"] = json!(files::order::Field::ALL);
         capabilities["file_sort_directions"] = json!(["asc", "desc"]);
-        capabilities["file_inspectors"] = json!(["clips", "shots"]);
+        capabilities["file_inspectors"] = json!(["clips", "shots", "markers"]);
+        capabilities["file_marker_base"] = json!(1);
         capabilities["files_actions"] = json!([
           "sort",
           "reveal",
           "tape_view",
           "list",
+          "markers",
           "open",
           "match",
           "focus_match",

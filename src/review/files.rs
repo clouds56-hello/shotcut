@@ -5,6 +5,7 @@ mod create;
 mod file_tape;
 mod form;
 mod inspector;
+mod markers;
 mod navigation;
 mod origin;
 use origin::Origin;
@@ -15,14 +16,14 @@ use review::ReviewScope;
 mod columns;
 pub(super) mod order;
 mod shots;
-pub(super) use shots::Inspector;
+pub(super) use inspector::Inspector;
 mod strip;
 mod usage;
 mod view;
 pub(super) use view::{count_label, size_label};
 
 use super::*;
-use crate::library::{SourceFile, SourceFiles};
+use crate::library::{FileMarker, SourceFile, SourceFiles};
 use std::{cell::Cell, collections::HashMap, ops::Range};
 
 struct Selection {
@@ -53,6 +54,7 @@ struct SourceView {
   viewport: viewport::Viewport,
   detached_at: Option<u64>,
   origin: Option<Origin>,
+  selected_marker: Option<FileMarker>,
 }
 
 struct Bookmark {
@@ -95,6 +97,8 @@ pub(super) struct Browser {
   usage_id: Option<String>,
   shot_scroll: UniformListScrollHandle,
   shot_focus: Cell<Option<usize>>,
+  marker_scroll: UniformListScrollHandle,
+  marker_focus: Cell<Option<usize>>,
   focus: Cell<Option<usize>>,
   dimensions: Option<[u32; 2]>,
   view: SourceView,
@@ -198,6 +202,10 @@ impl Review {
         .is_some_and(|(a, b)| previous.items[a].unchanged(&sources.items[b]))
     };
     self.files.bookmark.take_if(|b| !unchanged(&b.file));
+    // Reloading metadata can reorder clip indices or a clip's time points.
+    if let Some(bookmark) = &mut self.files.bookmark {
+      bookmark.view.selected_marker = None;
+    }
     self.files.forms.retain(|name, _| unchanged(name));
     self
       .files
@@ -406,6 +414,8 @@ impl Review {
     self.files.selected = index;
     self.files.shot_scroll = UniformListScrollHandle::new();
     self.files.shot_focus.set(None);
+    self.files.marker_focus.set(None);
+    self.files.marker_scroll = UniformListScrollHandle::new();
     self.files.view = view;
     self.files.sync_selected_shots();
     self.files.dimensions = None;
@@ -504,6 +514,7 @@ impl Review {
     let player = self.player.as_mut().map_err(|e| e.clone())?;
     self.status = None;
     self.files.view.detached_at = None;
+    self.files.view.selected_marker = None;
     player.pause();
     player.seek(ms);
     self.refresh_player(cx);
