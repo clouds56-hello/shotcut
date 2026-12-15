@@ -10,6 +10,7 @@ fn plan(path: &Path) -> Plan {
     path: path.to_path_buf(),
     source,
     audio: false,
+    still: false,
     guides: Vec::new(),
   };
   let shots = vec![shot("a", 100..2700), shot("b", 3000..5400)];

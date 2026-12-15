@@ -282,6 +282,7 @@ impl Review {
         ));
     if (self.preview.is_none()
       && !source
+      && !control.starts_with("asset")
       && !tabs
       && !entering
       && !matches!(

@@ -2,10 +2,18 @@ use super::super::transport::Transport;
 use super::*;
 use gpui::{Focusable, KeyDownEvent};
 
+pub(in crate::review) fn byte_label(n: u64) -> String {
+  match n {
+    0..1000 => format!("{n} B"),
+    1000..1_000_000 => format!("{:.1} KB", n as f64 / 1e3),
+    1_000_000..1_000_000_000 => format!("{:.1} MB", n as f64 / 1e6),
+    _ => format!("{:.2} GB", n as f64 / 1e9),
+  }
+}
+
 pub(in crate::review) fn size_label(file: &SourceFile) -> String {
   match file.bytes {
-    Some(n) if n >= 1_000_000_000 => format!("{:.2} GB", n as f64 / 1e9),
-    Some(n) => format!("{:.1} MB", n as f64 / 1e6),
+    Some(n) => byte_label(n),
     None if file.path.is_none() => "Offline".into(),
     None => "Unknown size".into(),
   }
@@ -88,10 +96,13 @@ impl Review {
         .tooltip(hint("Browse selected ranges from source files"))
         .on_click(cx.listener(|v, _, w, cx| v.show_clips(w, cx))),
       )
+      .child(self.assets_button(cx))
   }
 
   pub(in crate::review) fn file_match_button(&self, cx: &Context<Self>) -> Option<Stateful<Div>> {
-    self.current()?;
+    if self.current()?.image_sha256.is_some() {
+      return None;
+    }
     Some(
       icon_button(
         "match-file",

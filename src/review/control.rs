@@ -88,6 +88,7 @@ const OPS: &[&str] = &[
   #[cfg(feature = "visual-tests")]
   "test_motion_key",
   "capabilities",
+  "assets",
   "camera",
   "shot",
   "transition",
@@ -151,6 +152,7 @@ fn read_only(command: &Value) -> bool {
     }
     Some("source_tape") => action == Some("overview"),
     Some("source_viewer") => matches!(action, Some("reference" | "matches")),
+    Some("assets") => matches!(action, Some("list" | "state")),
     Some("timeline_marks") => action == Some("state"),
     Some("files") => matches!(action, Some("list" | "markers" | "waveform")),
     Some("history") => matches!(action, Some("get" | "list")),
@@ -404,7 +406,12 @@ impl Review {
                   | "cut"
               ) || matches!(
                 operation.as_str(),
-                "project.replace" | "effects.patch" | "effects.replace" | "effects.bypass"
+                "project.replace"
+                  | "effects.patch"
+                  | "effects.replace"
+                  | "effects.bypass"
+                  | "assets.insert_image"
+                  | "assets.set_music"
               ));
             let local_view = op == "timeline_marks" || operation == "effects.view";
             let update_uses = write && !local_view && (background || target.is_some());
@@ -457,6 +464,7 @@ impl Review {
 
   pub(super) fn agent_pending(&self) -> bool {
     self.loading
+      || self.assets.pending()
       || self.source_viewer_pending()
       || self.tape.handoff_pending()
       || self.tape.wheel_seek.is_some()
@@ -628,6 +636,7 @@ impl Review {
     state["pool_skim"] = self.pool_skim_state();
     state["source_viewer"] = self.source_viewer_state().unwrap_or(Value::Null);
     state["source_matches"] = self.source_match_state();
+    state["assets"] = self.assets.state();
     if self.files.active() {
       state["duration_ms"] = json!(self.snapshot.end_ms.saturating_sub(self.snapshot.start_ms));
       state["tape_ms"] = Value::Null;
@@ -758,6 +767,7 @@ impl Review {
         command["op"].as_str(),
         Some(
           "files"
+            | "assets"
             | "marks"
             | "view"
             | "transport"
@@ -773,6 +783,7 @@ impl Review {
       return Err("Return to Clips or open a sequence before changing clip decisions.".into());
     }
     match command["op"].as_str() {
+      Some("assets") => return self.agent_assets(parked, command, window, cx),
       Some("files") => return self.agent_files(command, window, cx),
       Some("effects" | "camera" | "shot" | "transition" | "speed") => {
         return self.agent_effects(parked, command, cx);
@@ -821,6 +832,8 @@ impl Review {
           "transport_actions":playback::TRANSPORT, "cut_actions":playback::CUTS,
         });
         capabilities["comparison_layouts"] = json!(["split", "single", "wipe"]);
+        capabilities["assets_actions"] = json!(assets::ACTIONS);
+        capabilities["image_max_ms"] = json!(library::inputs::HOLD_MS);
         capabilities["comparison_wipe_axes"] = json!(["vertical", "horizontal"]);
         capabilities["resume_comparison"] = json!(true);
         capabilities["sequence_monitors"] = json!(true);

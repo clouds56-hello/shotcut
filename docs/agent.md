@@ -41,6 +41,57 @@ The optional `workspace.source_viewer` bookmark is shared across timeline tabs. 
 
 Saved A/B comparisons have `workspace.page` set to `comparison` and a [comparison bookmark](agent-edits.md#resume-a-comparison). While comparing, the live `state.view.page` remains `preview` and `state.edit.mode` is `compare`. Cut inspection, paired cut playback and pick previews keep the last usable workspace. Historical previews reopen at the working head. A missing tab falls back to Clips. Offscreen windows may read a session but never save it.
 
+## Photos and audio
+
+Read `capabilities.assets_actions` and `state.assets`. The viewer scans the top level of the project source folder and managed inputs on startup. Refreshing Files also refreshes this list. Hidden entries, symbolic links and subdirectories are skipped. `files.list` and File Tape remain limited to recordings.
+
+| Request | Result |
+| --- | --- |
+| `{"op":"assets","action":"list","offset":0,"limit":100}` | Return `total` and rows with `asset_id`, `kind` (image or audio), `file_name`, `bytes` and `imported`. Use a zero-based offset and a limit of 1–500. |
+| `{"op":"assets","action":"refresh"}` | Rescan in the background without reloading sequences. |
+| `{"op":"assets","action":"open"}` | Pause the viewer and show Images & Audio. Use `close` to stop auditioning and return. |
+| `{"op":"assets","action":"prepare","asset_id":"<id>"}` | Prepare a photo or analyze audio. This can run with the browser closed. |
+| `{"op":"assets","action":"seek","position_ms":1200}` | Seek the prepared audio in its own clock. With the browser open, use `play` and `pause` to audition it. Offscreen playback uses a silent clock. |
+| `{"op":"assets","action":"state"}` | Read the selection and job state. The `view` watch topic includes the media list identity, selection and transport state. |
+
+To import external files, pass 1–100 absolute paths to the local socket. Use paths only in the import request. This example constructs the request in TypeScript.
+
+```ts
+import { resolve } from "node:path"
+
+const request = {
+  op: "assets",
+  action: "import",
+  paths: ["cover.jpg", "score.m4a"].map(file => resolve(file)),
+}
+```
+
+After `import`, `refresh` and `prepare`, issue `{"op":"wait"}` and check `state.assets.error` before proceeding. Resolve imports through `state.assets.imported_ids` in request order. List rows expose basenames only. Input copies use a SHA-256 directory, so same-name files with different bytes stay distinct. A replacement in the source folder gets a new ID on refresh. Preparation pins a local copy for playback. Reuse the prepared ID only while `ready` is true and `selected.asset_id` still matches.
+
+### Place a photo and attach a score
+
+[Run the Bun example](../examples/add-media.ts) with `bun examples/add-media.ts SOCKET SEQUENCE PHOTO MUSIC` from the repository root. It appends a three-second still, replaces A2 and exports the selected open sequence. Each edit is recorded separately. Use a test sequence and inspect the timeline before rerunning after a failure.
+
+Open an editable sequence first. The example assumes two IDs from the list. Replace them with the real IDs. Each line is one request.
+
+```jsonl
+{"op":"assets","action":"prepare","asset_id":"<photo>"}
+{"op":"wait"}
+{"op":"assets","action":"insert_image","asset_id":"<photo>","shot_id":"title","before_shot_id":"opening","duration_ms":2400}
+{"op":"wait"}
+{"op":"assets","action":"prepare","asset_id":"<score>"}
+{"op":"wait"}
+{"op":"assets","action":"set_music","asset_id":"<score>","start_ms":150,"level":25}
+{"op":"wait"}
+{"op":"render","action":"export","width":1920,"output":"review.mp4"}
+{"op":"render","action":"status"}
+```
+
+- `insert_image` accepts 1–60000 ms. Supply one of `before_shot_id` and `after_shot_id`, or omit both to append. Omit `shot_id` to generate one. The reply gives the one-based shot, shot ID and clip ID. Each insertion is one undo step. Inserting across a transition removes that join. Undo restores it. The same photo can be placed again with a different duration. Timeline rows report `kind` as `image` or `video`.
+- `set_music` replaces the sequence's single music track, enables it and clears solo. A negative start skips the beginning of the song. The default is 0 ms at level 25. See [music controls](agent-music.md) for subsequent adjustments. The audition position has no effect on placement.
+- Both writes accept `target_sequence`, `if_timeline` and `if_revision`. For a background edit, open the target in the background and leave the photo browser closed. Prepare each input, wait, then specify the target on the write. Refresh timeline and revision guards after each edit.
+- Check the [render job](render-engine.md#follow-a-job) until completion. Audio remains continuous over stills. The default export uses the program view.
+
 ## Browse source files
 
 A file is a complete recording. A clip is a saved source range in that recording. A shot is one placement of a clip in a sequence. The `files` commands work in project and folder windows. The `clips` command continues to return only saved ranges. Both lists can be read while a sequence is playing.

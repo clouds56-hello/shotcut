@@ -114,12 +114,14 @@ impl Cache {
 
 #[derive(Clone, PartialEq, Eq, Debug)]
 enum AssetKey {
+  Image(String),
   Clip(String),
   File(std::path::PathBuf),
 }
 
 #[derive(Clone, Copy)]
 enum Source<'a> {
+  Image(&'a crate::library::inputs::Asset),
   Clip(&'a Path, &'a Clip),
   File(&'a Path),
 }
@@ -262,6 +264,15 @@ impl Thumbnails {
     self.0.borrow_mut().files.insert(path.to_owned(), info);
   }
 
+  pub fn image_poster(
+    &self,
+    input: &crate::library::inputs::Asset,
+    window: &Window,
+    cx: &App,
+  ) -> Option<Arc<RenderImage>> {
+    self.request(Source::Image(input), 0, Target::Pool, window, cx)
+  }
+
   pub fn file_poster(
     &self,
     path: &Path,
@@ -310,6 +321,8 @@ impl Thumbnails {
     cx: &App,
   ) -> Option<Arc<RenderImage>> {
     let (at_ms, poster) = match source {
+      Source::Image(_) => (0, true),
+      Source::Clip(_, clip) if clip.image_sha256.is_some() => (0, true),
       Source::Clip(_, clip) => {
         let at = at_ms.clamp(clip.start_ms, clip.end_ms - 1);
         (at, at == poster_time(clip))
@@ -319,6 +332,7 @@ impl Thumbnails {
     let requested = |key: &FrameKey| {
       key.source_ms == at_ms
         && match (&key.asset, source) {
+          (AssetKey::Image(id), Source::Image(input)) => *id == input.asset_id,
           (AssetKey::Clip(id), Source::Clip(_, clip)) => *id == clip.segment_id,
           (AssetKey::File(stored), Source::File(path)) => stored == path,
           _ => false,
@@ -359,6 +373,7 @@ impl Thumbnails {
     }
     let key = FrameKey {
       asset: match source {
+        Source::Image(input) => AssetKey::Image(input.asset_id.clone()),
         Source::Clip(_, clip) => AssetKey::Clip(clip.segment_id.clone()),
         Source::File(path) => AssetKey::File(path.to_owned()),
       },
@@ -373,13 +388,19 @@ impl Thumbnails {
         .filter(|(id, _)| *id == key.asset)
         .map(|(_, asset)| asset),
     };
+    let photo = matches!(source, Source::Image(_));
     let (path, clip) = match source {
+      Source::Image(input) => (input.path.clone(), None),
       Source::File(path) => (path.to_owned(), None),
       Source::Clip(dir, clip) => (dir.to_owned(), Some(clip.clone())),
     };
     let generation = cache.generation;
     let cache = self.0.clone();
     let task = cx.background_spawn(async move {
+      if photo {
+        let image = media::photo(&path, 160).map(|frame| Arc::new(RenderImage::new([frame])));
+        return Some((None, image));
+      }
       let media = prepared.or_else(|| match clip {
         Some(clip) => media::prepare_media(&path, &clip).ok(),
         None => media::prepare_file(&path).ok(),
@@ -390,7 +411,7 @@ impl Thumbnails {
         media.thumbnail(at_ms)
       };
       let image = image.map(|frame| Arc::new(RenderImage::new([frame])));
-      Some((media, image))
+      Some((Some(media), image))
     });
     window
       .spawn(cx, async move |cx| {
@@ -403,6 +424,7 @@ impl Thumbnails {
           }
           if cache.generation == generation {
             let image = result.and_then(|(media, image)| {
+              let Some(media) = media else { return image };
               if let AssetKey::File(path) = &key.asset {
                 cache.files.insert(path.clone(), FileInfo::from(&media));
               }

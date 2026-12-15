@@ -50,6 +50,10 @@
 *.HEIC
 *.webp
 *.WEBP
+*.[hH][eE][iI][fF]
+*.[tT][iI][fF]
+*.[tT][iI][fF][fF]
+*.[bB][mM][pP]
 *.mlt
 *.fcpxml
 

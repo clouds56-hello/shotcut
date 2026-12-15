@@ -1,49 +1,14 @@
-//! Source media stays external. Cache full hashes against file identity and
-//! both change clocks. Embedded audio and LUTs are always checked on extraction.
+//! Camera originals stay external. Always check embedded photos, music and
+//! LUTs on extraction. Photo playback copies are disposable.
 use super::*;
 use crate::library::Clip;
-use crate::review::control::hex;
-use sha2::{Digest, Sha256};
-use std::{
-  io::{Read, Seek, SeekFrom, Write},
-  os::unix::fs::MetadataExt,
+pub(super) use crate::library::storage::{fingerprint, folder};
+use crate::library::{
+  inputs,
+  storage::{filename, hash_file, hex, stamp, valid_digest},
 };
-
-pub(super) fn folder(root: &Path, names: &[&str]) -> Result<PathBuf> {
-  let mut path = root.to_path_buf();
-  for name in names {
-    path.push(name);
-    match fs::create_dir(&path) {
-      Ok(()) => (),
-      Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => (),
-      Err(e) => return Err(e.into()),
-    }
-    ensure!(
-      path.symlink_metadata()?.is_dir(),
-      "Invalid local cache directory"
-    );
-  }
-  Ok(path)
-}
-
-fn stamp(path: &Path) -> Result<String> {
-  let m = path.metadata()?;
-  ensure!(m.is_file(), "Expected a regular source");
-  Ok(format!(
-    "{}-{}-{}-{}-{}-{}-{}",
-    m.dev(),
-    m.ino(),
-    m.len(),
-    m.mtime(),
-    m.mtime_nsec(),
-    m.ctime(),
-    m.ctime_nsec()
-  ))
-}
-
-fn valid_digest(key: &str) -> bool {
-  key.len() == 64 && key.bytes().all(|b| b.is_ascii_hexdigit())
-}
+use sha2::{Digest, Sha256};
+use std::io::{Read, Seek, SeekFrom, Write};
 
 // Include the byte length and offsets in a versioned digest. The first
 // and last windows cover container headers and trailers; short inputs
@@ -82,53 +47,6 @@ fn quick(path: &Path) -> Result<String> {
   Ok(result)
 }
 
-fn hash_file(path: &Path) -> Result<String> {
-  let mut source = fs::File::open(path)?;
-  let mut hash = Sha256::new();
-  let mut buffer = vec![0; 1024 * 1024];
-  loop {
-    let size = source.read(&mut buffer)?;
-    if size == 0 {
-      break;
-    }
-    hash.update(&buffer[..size]);
-  }
-  Ok(hex(hash))
-}
-
-pub(super) fn fingerprint(root: &Path, path: &Path, force: bool) -> Result<String> {
-  let id = stamp(path)?;
-  let cache = folder(root, &[".clip-review", "sha256"])?;
-  let record = cache.join(&id);
-  if !force
-    && record
-      .symlink_metadata()
-      .is_ok_and(|m| m.is_file() && m.len() == 64)
-    && let Ok(key) = fs::read_to_string(&record)
-    && valid_digest(&key)
-  {
-    return Ok(key);
-  }
-  let key = hash_file(path)?;
-  ensure!(id == stamp(path)?, "Source changed during hashing");
-  let mut temp = tempfile::NamedTempFile::new_in(cache)?;
-  temp.write_all(key.as_bytes())?;
-  temp.persist(record)?;
-  Ok(key)
-}
-
-fn filename(path: &Path) -> Result<&str> {
-  let name = path
-    .file_name()
-    .and_then(|s| s.to_str())
-    .context("Missing resource name")?;
-  ensure!(
-    !name.contains(['/', '\\', ':', '\0']) && !name.chars().any(char::is_control),
-    "Invalid resource name"
-  );
-  Ok(name)
-}
-
 pub(super) fn embed(db: &Connection, root: &Path, path: &Path, kind: &str) -> Result<String> {
   let name = filename(path)?;
   let hash = fingerprint(root, path, false)?;
@@ -165,6 +83,7 @@ pub(super) fn asset_path(root: &Path, key: &str, kind: &str) -> Result<PathBuf> 
     "Invalid embedded resource"
   );
   let dir = match kind {
+    "image" => return inputs::input_path(root, digest, name),
     "music" => folder(root, &[".clip-review", "audio", digest])?,
     "lut" => {
       crate::compositor::validate_lut_name(name).map_err(anyhow::Error::msg)?;
@@ -188,7 +107,7 @@ pub(super) fn extract(db: &Connection, root: &Path) -> Result<()> {
     if path.symlink_metadata().is_ok() {
       ensure!(
         path.symlink_metadata()?.is_file() && hash_file(&path)? == digest,
-        "Conflicting local resource. Check the audio or LUT cache"
+        "Conflicting local resource. Check the media or LUT cache"
       );
     } else {
       let mut tmp = tempfile::NamedTempFile::new_in(path.parent().unwrap())?;
@@ -205,6 +124,15 @@ fn luts(recipe: &crate::effects::Recipe) -> impl Iterator<Item = &str> {
     .chain(recipe.shots.values().map(|s| (&s.filters, &s.grade_keys)))
     .flat_map(|(filter, keys)| std::iter::once(filter).chain(keys.iter().map(|k| &k.grade.filters)))
     .filter_map(|f| f.lut.as_deref())
+}
+
+// Colons and slashes cannot occur in recording basenames. Two imported
+// photos with the same name can coexist in the same document.
+fn source_key(clip: &Clip) -> String {
+  match &clip.image_sha256 {
+    Some(hash) => format!("image:{hash}/{}", clip.source_file),
+    None => clip.source_file.clone(),
+  }
 }
 
 pub(super) fn freeze(
@@ -225,17 +153,27 @@ pub(super) fn freeze(
       .iter()
       .find(|c| c.segment_id == id)
       .context("Unknown clip")?;
-    let path = clip.media_path(source).map_err(anyhow::Error::msg)?;
+    let name = source_key(clip);
+    let path = if let Some(digest) = &clip.image_sha256 {
+      let path = inputs::input_path(root, digest, &clip.source_file)?;
+      let key = embed(db, root, &path, "image")?;
+      ensure!(
+        name == format!("image:{key}"),
+        "Image changed before saving"
+      );
+      path
+    } else {
+      clip.media_path(source).map_err(anyhow::Error::msg)?
+    };
     let hash = quick(&path).with_context(|| format!("Cannot sample {}", clip.source_file))?;
     db.execute(
-      "INSERT OR IGNORE INTO sources VALUES(?,?,?,NULL)",
-      (&clip.source_file, path.metadata()?.len(), &hash),
+      "INSERT OR IGNORE INTO sources VALUES(?,?,?,?)",
+      (&name, path.metadata()?.len(), &hash, &clip.image_sha256),
     )?;
-    let saved: String = db.query_row(
-      "SELECT quick_v1 FROM sources WHERE name=?",
-      [&clip.source_file],
-      |r| r.get(0),
-    )?;
+    let saved: String =
+      db.query_row("SELECT quick_v1 FROM sources WHERE name=?", [&name], |r| {
+        r.get(0)
+      })?;
     ensure!(hash == saved, "Source content changed");
     let mut value = serde_json::to_value(clip)?;
     if let Some(camera) = &clip.recommended_camera_path {
@@ -243,7 +181,7 @@ pub(super) fn freeze(
     }
     db.execute(
       "INSERT INTO clips VALUES(?,?,?)",
-      (id, &clip.source_file, value.to_string()),
+      (id, &name, value.to_string()),
     )?;
   }
   let mut body = edit.clone();
@@ -294,6 +232,9 @@ pub(super) fn register_full(db: &Connection, root: &Path, sources: &Path) -> Res
   let rows = query.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?;
   for row in rows {
     let (name, expected) = row?;
+    if name.starts_with("image:") {
+      continue;
+    }
     let source = sources.join(&name);
     let hash = fingerprint(root, &source, false)?;
     ensure!(quick(&source)? == expected, "Source changed during import");
@@ -304,6 +245,7 @@ pub(super) fn register_full(db: &Connection, root: &Path, sources: &Path) -> Res
 
 pub(super) fn match_sources(
   db: &Connection,
+  root: &Path,
   sources: &Path,
   mode: Check,
   matched: &mut Matches,
@@ -318,10 +260,26 @@ pub(super) fn match_sources(
     let bytes: u64 = row.get(1)?;
     let hash: String = row.get(2)?;
     let full: Option<String> = row.get(3)?;
+    let image = name.strip_prefix("image:");
+    let expected = if let Some(key) = image {
+      ensure!(
+        db.query_row(
+          "SELECT EXISTS(SELECT 1 FROM assets WHERE key=? AND kind='image')",
+          [key],
+          |r| r.get::<_, bool>(0)
+        )? && key.split_once('/').map(|(hash, _)| hash) == full.as_deref(),
+        "Missing or inconsistent embedded picture"
+      );
+      asset_path(root, key, "image")?
+    } else {
+      ensure!(
+        filename(Path::new(&name))? == name,
+        "Invalid recording name"
+      );
+      sources.join(&name)
+    };
     ensure!(
-      filename(Path::new(&name))? == name
-        && valid_digest(&hash)
-        && full.as_deref().is_none_or(valid_digest),
+      valid_digest(&hash) && full.as_deref().is_none_or(valid_digest),
       "Invalid source fingerprint"
     );
     if full.is_some() {
@@ -333,7 +291,6 @@ pub(super) fn match_sources(
         "No full hash was recorded for {name}. Use quick verification"
       );
     }
-    let expected = sources.join(&name);
     if !matched.contains_key(&name) {
       let mut path = None;
       let mut matches = |candidate: &Path| -> Result<bool> {
@@ -360,7 +317,7 @@ pub(super) fn match_sources(
       if matches(&expected)? {
         path = Some(expected.clone());
       }
-      if path.is_none() && sources.is_dir() {
+      if image.is_none() && path.is_none() && sources.is_dir() {
         for item in fs::read_dir(sources)? {
           let entry = item?;
           if entry.file_type()?.is_file() && entry.path() != expected && matches(&entry.path())? {
@@ -370,7 +327,7 @@ pub(super) fn match_sources(
         }
       }
       ensure!(
-        path.is_some() || (mode == Check::Open && !expected.exists()),
+        path.is_some() || (image.is_none() && mode == Check::Open && !expected.exists()),
         "Media mismatch or missing source: {name}"
       );
       matched.insert(
@@ -390,7 +347,12 @@ pub(super) fn match_sources(
   Ok((files, bytes_read, full_available))
 }
 
-pub(super) fn merge(db: &Connection, library: &mut Library, matched: &Matches) -> Result<()> {
+pub(super) fn merge(
+  db: &Connection,
+  root: &Path,
+  library: &mut Library,
+  matched: &Matches,
+) -> Result<()> {
   let mut stmt = db.prepare("SELECT id,body,source FROM clips")?;
   let mut rows = stmt.query([])?;
   while let Some(row) = rows.next()? {
@@ -399,15 +361,19 @@ pub(super) fn merge(db: &Connection, library: &mut Library, matched: &Matches) -
     clip.validate().map_err(anyhow::Error::msg)?;
     let name: String = row.get(2)?;
     ensure!(
-      id == clip.segment_id && name == clip.source_file,
+      id == clip.segment_id && name == source_key(&clip),
       "Invalid frozen clip identity"
     );
     let (_, _, path) = matched.get(&name).context("Missing source fingerprint")?;
-    clip.linked_source = Some(path.clone());
+    clip.linked_source = Some(if let Some(hash) = &clip.image_sha256 {
+      inputs::prepare_movie(root, hash, path)?
+    } else {
+      path.clone()
+    });
     if let Some(old) = library.clips.iter_mut().find(|c| c.segment_id == id) {
       if old.linked_source.is_some() {
         ensure!(
-          old.source_file == name
+          source_key(old) == name
             && old.source_collection == clip.source_collection
             && old.start_ms == clip.start_ms
             && old.end_ms == clip.end_ms,
@@ -485,7 +451,7 @@ mod tests {
     .unwrap();
     data[BLOCK as usize + 1] = 1;
     fs::write(&src, &data).unwrap();
-    let check = |mode| match_sources(&db, dir.path(), mode, &mut Matches::new());
+    let check = |mode| match_sources(&db, dir.path(), dir.path(), mode, &mut Matches::new());
     assert!(check(Check::Quick).is_ok());
     assert!(check(Check::Full).is_err());
     data[0] = 1;

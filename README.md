@@ -53,6 +53,16 @@ Open **History** beside the sequence tabs to preview an earlier cut, return to t
 - Click the match timecodes to see that range again. Press **Shift-X** or click the brackets beside the timecodes to copy it to source In and Out. The close icon in this group dismisses the match and keeps the marks.
 - Reopening **Files** from its tab resumes the previous recording, zoom and playhead. Return to **Clips** to resume the clip selection or click a sequence tab to resume that edit.
 
+### Add photos and music
+
+Open **Images & Audio** with the picture and note icon beside **Clips**. The list includes photos and sound files at the top level of the source folder. Refresh to pick up new files or use the import arrow to select files from other folders. The viewer keeps local copies under the clip folder. Originals stay in place.
+
+- Select a photo to check its framing. Use **−** and **+** to change the initial three-second hold in half-second steps. The two buttons at the bottom right insert it before or after the current shot. Each placement has its own duration and shot ID. Use the usual trim, undo, camera and transition tools on the timeline.
+- Select an audio file to see its waveform. Click the waveform to seek and press Space to listen. The note with a plus sign adds or replaces A2 on the open sequence. It starts at zero with 25% volume. The timeline music controls adjust the start, level, solo and mute. Esc returns to the viewer without applying a selection.
+- Use the export arrow under **Render** in the Inspector to write the whole cut as a 16:9 MP4 with sound. The default output is 1920 × 1080 at 30 fps. See [rendering](docs/render-engine.md#render-a-range-or-the-full-sequence) for output location, software requirements and resolution options.
+
+The [media commands](docs/agent.md#photos-and-audio) support these actions from code. Photos require FFmpeg with libx264. Supported inputs include JPEG, PNG, WebP, HEIC, HEIF, TIFF, BMP, WAV, MP3, M4A, AAC, AIFF, CAF and FLAC, subject to the installed macOS decoders. Choose up to 100 files per import, each up to 512 MiB.
+
 ### Save a clip from Files
 
 1. Mark the action with **I** and **O** and press **⌥B** or click the filmstrip with a plus. **New Clip** opens in the Inspector. Click either thumbnail to inspect the first or last included frame. The panel keeps the range you started with, even if you switch tabs or change the marks.

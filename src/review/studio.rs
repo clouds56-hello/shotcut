@@ -170,7 +170,8 @@ impl Review {
           id,
           path: clip.media_path(root)?,
           source,
-          audio,
+          audio: audio && clip.image_sha256.is_none(),
+          still: clip.image_sha256.is_some(),
           guides: crate::effects::guides(clip),
         })
       })

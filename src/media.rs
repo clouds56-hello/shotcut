@@ -1,5 +1,7 @@
 mod audio;
 mod music;
+mod photo;
+pub(crate) use photo::photo;
 
 use crate::library::{Clip, Framing};
 pub(crate) use audio::AudioBuffer;

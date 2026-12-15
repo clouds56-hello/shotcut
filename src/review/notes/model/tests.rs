@@ -6,6 +6,7 @@ fn clip(id: &str) -> Clip {
   Clip {
     metadata_path: "private/metadata.json".into(),
     linked_source: None,
+    image_sha256: None,
     schema_version: 1,
     source_collection: "private collection".into(),
     segment_id: id.into(),

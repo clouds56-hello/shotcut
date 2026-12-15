@@ -80,6 +80,7 @@ impl NewClip {
     let clip = Clip {
       metadata_path: Default::default(),
       linked_source: None,
+      image_sha256: None,
       schema_version: 1,
       source_collection,
       segment_id: id,
@@ -155,7 +156,7 @@ impl Review {
             }
           }
           match result {
-            Ok(clip) => v.insert_clip(index, clip, cx),
+            Ok(clip) => v.insert_clip(Some(index), clip, cx),
             Err(message) => job.error = Some(message),
           }
           cx.notify();
@@ -168,11 +169,23 @@ impl Review {
   }
 
   // Existing clips and parked shots keep their keys for this entire session.
-  fn insert_clip(&mut self, file: usize, clip: Clip, cx: &mut Context<Self>) {
+  pub(in crate::review) fn insert_clip(
+    &mut self,
+    file: Option<usize>,
+    clip: Clip,
+    cx: &mut Context<Self>,
+  ) {
     let index = self.library.clips.len();
     self.flags.include_clip(&clip);
     self.search_index.push(search_text(&clip));
     self.library.clips.push(clip);
+    if let Some(file) = file {
+      self.index_recording_clip(file, index, cx);
+    }
+    self.include_library_clip(index, cx);
+  }
+
+  fn index_recording_clip(&mut self, file: usize, index: usize, cx: &mut Context<Self>) {
     let clips = &self.library.clips;
     self.files.sources.link_clip(file, clips, index);
     if let Some(review) = self.files.review.as_mut()
@@ -192,6 +205,9 @@ impl Review {
       self.files.focus.set(None);
       self.files.reset_marker_search();
     }
+  }
+
+  fn include_library_clip(&mut self, index: usize, cx: &mut Context<Self>) {
     let clips = &self.library.clips;
     let query = self.search.read(cx).query().trim().to_lowercase();
     let terms: Vec<_> = query.split_whitespace().collect();

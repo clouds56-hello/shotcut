@@ -1,3 +1,4 @@
+mod assets;
 mod control;
 mod drafts;
 pub(crate) use drafts::cut;
@@ -140,6 +141,7 @@ pub struct Review {
   clips_dir: PathBuf,
   source_dir: Option<PathBuf>,
   library: Library,
+  assets: assets::Pool,
   files: files::Browser,
   file_search: Entity<SearchInput>,
   file_marker_search: Entity<SearchInput>,
@@ -240,6 +242,7 @@ impl Review {
         let Ok(active) = view.update(cx, |view, cx| {
           view.poll_flags(cx);
           view.poll_render(cx);
+          view.poll_assets(cx);
           view.poll_edit(cx);
           view.flush_history(cx);
           view.poll_notes(cx);
@@ -276,6 +279,7 @@ impl Review {
       tabs: Default::default(),
       clips_dir,
       source_dir,
+      assets: Default::default(),
       library: Library {
         clips: Vec::new(),
         errors: Vec::new(),
@@ -504,15 +508,18 @@ impl Review {
         .as_ref()
         .map_or(&[][..], |(library, ..)| library.clips.as_slice());
       let files = library::SourceFiles::scan(sources.as_deref(), clips);
-      (result, files)
+      let assets = library::inputs::scan(&path, sources.as_deref());
+      (result, files, assets)
     });
     cx.spawn(async move |view, cx| {
-      let (result, files) = work.await;
+      let (result, files, assets) = work.await;
       let _ = view.update(cx, |view, cx| {
         if view.load_generation != generation {
           return;
         }
         view.loading = false;
+        view.assets.clear_preview(cx);
+        view.assets = assets::Pool::new(assets);
         view.thumbnails.clear(cx);
         view.waveforms.clear();
         match result {

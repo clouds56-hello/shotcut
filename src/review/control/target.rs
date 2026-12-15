@@ -38,6 +38,7 @@ fn supports_target(command: &Value) -> bool {
       | "shot" | "transition" | "speed" | "camera",
     ) => true,
     Some("edit") => matches!(action, "save" | "export"),
+    Some("assets") => matches!(action, "insert_image" | "set_music"),
     Some("effects") => matches!(
       action,
       "list" | "sample" | "keys" | "patch" | "replace" | "bypass" | "view"

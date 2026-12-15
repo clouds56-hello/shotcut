@@ -17,6 +17,7 @@ struct Trim {
 enum Edit {
   Effects(Vec<String>),
   Move { from: usize, to: usize },
+  Insert { shot: Shot, row: usize },
   Remove { shot: Shot, row: usize },
   Trim(Vec<Trim>),
 }
@@ -68,6 +69,7 @@ impl Edit {
     match self {
       Self::Effects(_) => Focus::Playhead,
       Self::Move { from, to } => Focus::Row(move_shot(order, *to, *from)),
+      Self::Insert { row, .. } => Focus::Row(remove_shot(order, *row)),
       Self::Remove { shot, row } => {
         order.insert(*row, shot.clone());
         Focus::Row(*row)
@@ -85,6 +87,10 @@ impl Edit {
     match self {
       Self::Effects(_) => Focus::Playhead,
       Self::Move { from, to } => Focus::Row(move_shot(order, *from, *to)),
+      Self::Insert { shot, row } => {
+        order.insert(*row, shot.clone());
+        Focus::Row(*row)
+      }
       Self::Remove { row, .. } => Focus::Row(remove_shot(order, *row)),
       Self::Trim(changes) => {
         for change in changes {
@@ -132,6 +138,22 @@ impl History {
     move_shot(order, from, to);
     self.record(Edit::Move { from, to });
     true
+  }
+
+  pub fn insert(&mut self, order: &mut Vec<Shot>, row: usize, shot: Shot) -> Option<usize> {
+    if row > order.len()
+      || shot.1.is_empty()
+      || order.iter().any(|(key, _)| *key == shot.0)
+      || !self.begin(order)
+    {
+      return None;
+    }
+    self.record(Edit::Insert {
+      shot: shot.clone(),
+      row,
+    });
+    order.insert(row, shot);
+    Some(row)
   }
 
   pub fn remove(&mut self, order: &mut Vec<Shot>, row: usize) -> Option<usize> {
@@ -202,6 +224,11 @@ impl History {
       let lines = match edit {
         Edit::Effects(lines) => lines.clone(),
         Edit::Move { from, to } => vec![format!("Move shot   {:02} → {:02}", from + 1, to + 1)],
+        Edit::Insert { row, shot } => vec![format!(
+          "Inserted shot {:02}   ·   {:.2}s",
+          row + 1,
+          (shot.1.end - shot.1.start) as f64 / 1000.
+        )],
         Edit::Remove { row, shot } => vec![format!(
           "Removed shot {:02}   ·   {:.2}s",
           row + 1,

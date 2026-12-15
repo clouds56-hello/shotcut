@@ -106,8 +106,16 @@ fn keyboard_and_pointer_can_choose_the_first_and_last_timeline_in_a_narrow_windo
     assert!((33..38).any(|y| {
       (width / 2..width - 80).any(|x| (x..x + 80).all(|i| matches(i, y, [0x73, 0xd6, 0xce])))
     }));
+    // Locate the menu by the highlighted row. The preceding library tools
+    // can change width without changing where the thumb sits in the menu.
+    let row_y = if at_end { 388 } else { 77 };
+    let edge = (48..width - 8)
+      .rev()
+      .find(|&x| (x - 48..x).all(|i| image.get_pixel(i, row_y).0 == [0x23, 0x3f, 0x41]))
+      .expect("Selected timeline row is visible");
     // The thumb moves between ends even when the keyboard wraps across pages.
-    let thumb = |y| (490..540).any(|x| (y..y + 32).all(|i| matches(x, i, [0x71, 0x81, 0x8c])));
+    let thumb =
+      |y| (edge - 8..edge + 8).any(|x| (y..y + 32).all(|i| matches(x, i, [0x71, 0x81, 0x8c])));
     assert_eq!((thumb(84), thumb(336)), (!at_end, at_end));
   };
   check_menu(&v, true);

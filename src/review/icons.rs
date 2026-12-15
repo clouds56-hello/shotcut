@@ -6,6 +6,13 @@ use crate::decisions::Decision;
 #[derive(Clone, Copy)]
 pub(super) enum Icon {
   PanelLeft,
+  Assets,
+  Image,
+  Import,
+  InsertBefore,
+  InsertAfter,
+  Pause,
+  Play,
   PanelRight,
   History,
   Branch,
@@ -133,6 +140,17 @@ impl Icon {
   fn data(self) -> &'static [u8] {
     match self {
       Self::PanelLeft => glyph!("M2 3h16v14H2z M7 3v14 M4.5 6v8"),
+      Self::Assets => glyph!(
+        "M9 15H2V4h9 M2 13l4-4 3 3 M17 12V3l-4 1v10 M13 14a2 1.5 0 1 1-4 0 2 1.5 0 1 1 4 0 M17 12a2 1.5 0 1 1-4 0 2 1.5 0 1 1 4 0"
+      ),
+      Self::Image => {
+        glyph!("M2 3h16v14H2z M2 14l5-5 4 4 3-3 4 4 M14 7a1.2 1.2 0 1 1-2.4 0 1.2 1.2 0 1 1 2.4 0")
+      }
+      Self::Import => glyph!("M3 12v5h14v-5 M10 2v10 M6 8l4 4 4-4"),
+      Self::InsertBefore => glyph!("M11 4h7v12h-7z M2 10h6 M5 7v6"),
+      Self::InsertAfter => glyph!("M2 4h7v12H2z M12 10h6 M15 7v6"),
+      Self::Play => glyph!("M5 3l11 7-11 7z"),
+      Self::Pause => glyph!("M7 4v12 M13 4v12"),
       Self::PanelRight => glyph!("M2 3h16v14H2z M13 3v14 M15.5 6v8"),
       Self::History => glyph!("M2 4v5h5 M2 9a8 8 0 1 1 1.2 5 M10 5v5l3 2"),
       Self::Branch => glyph!(

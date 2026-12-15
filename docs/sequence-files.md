@@ -4,6 +4,12 @@ A workspace contains a small JSON manifest named `project.cutproj` and one SQLit
 
 Each document includes the shot lists, retained source ranges, camera, timing, transitions, grades, effects, music settings, used clip metadata, source fingerprints, embedded soundtracks and LUTs. It also stores sequence note changes and references to successful renders. Keep these files private. A single document can contain multiple historical mixes and review text. Original video files, rendered movies, source review flags and the unused library stay external. Playback position, pending cut comparisons and session undo stacks belong to the viewer.
 
+### Photos in a sequence
+
+The first placement writes one clip JSON with the original filename and `image_sha256`. Its 60-second source interval allows independent trims on repeated placements. The retained range controls how long the viewer holds each picture. A portable document embeds the original photo and music used by its revisions, including any metadata in the original files. Keep documents private even after removing a shot from the current cut.
+
+Managed inputs live under `.clip-review/inputs/` in the clip folder. ImageIO decodes the oriented picture. FFmpeg makes a reusable 16:9 H.264 hold under `.clip-review/stills-v1/`, fitting the complete image on black up to 3840 × 2160. The renderer samples one frame while continuing to evaluate motion, color and transitions in timeline time. Stills contribute silence to A1. Opening a portable document in a fresh workspace extracts the originals and builds any missing playback copies. Camera originals still need to be linked.
+
 ## Migration
 
 Build the app with `cargo build`. Run the following commands from the repository root. Use a fresh destination each time.

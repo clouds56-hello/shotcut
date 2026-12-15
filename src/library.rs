@@ -1,5 +1,7 @@
 mod create;
 mod files;
+pub(crate) mod inputs;
+pub(crate) mod storage;
 pub(crate) use files::{FileMarker, SourceFile, SourceFiles};
 
 use serde::{Deserialize, Serialize};
@@ -15,6 +17,8 @@ pub struct Clip {
   pub metadata_path: PathBuf,
   #[serde(skip)]
   pub linked_source: Option<PathBuf>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub image_sha256: Option<String>,
   pub schema_version: u32,
   pub source_collection: String,
   pub segment_id: String,
@@ -132,6 +136,9 @@ fn read_clip(entry: &fs::DirEntry) -> Result<Clip, String> {
   let data = fs::read(&metadata_path).map_err(|error| error.to_string())?;
   let mut clip: Clip = serde_json::from_slice(&data).map_err(|error| error.to_string())?;
   clip.validate()?;
+  if let Some(hash) = &clip.image_sha256 {
+    clip.linked_source = Some(inputs::movie_path(metadata_path.parent().unwrap(), hash)?);
+  }
   clip.metadata_path = metadata_path;
   Ok(clip)
 }
@@ -150,6 +157,9 @@ impl Clip {
   }
 
   pub fn media_path(&self, root: &Path) -> Result<PathBuf, String> {
+    if self.image_sha256.is_some() && self.linked_source.is_none() {
+      return Err("The still image has no local playback copy.".into());
+    }
     Ok(
       self
         .linked_source
@@ -169,6 +179,11 @@ impl Clip {
       return Err("The segment ID and source collection must be non-empty.".into());
     }
     self.source_basename()?;
+    if let Some(hash) = &self.image_sha256
+      && (!storage::valid_digest(hash) || self.start_ms != 0 || self.end_ms != inputs::HOLD_MS)
+    {
+      return Err("Invalid still image reference or source range.".into());
+    }
     if self.start_ms >= self.end_ms {
       return Err("The clip end must be later than its start.".into());
     }

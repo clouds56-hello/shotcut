@@ -6,14 +6,14 @@ const CANCELLED: &str = "Music loading canceled.";
 // Only the decoded data crosses threads. Each edit owns its player, mix,
 // start gate and marker controls even when the two files are identical.
 #[derive(Clone)]
-pub(super) struct Analysis {
-  duration_ms: u64,
-  peaks: Arc<Peaks>,
+pub(in crate::review) struct Analysis {
+  pub(in crate::review) duration_ms: u64,
+  pub(in crate::review) peaks: Arc<Peaks>,
   hits: Arc<[u64]>,
 }
 
 impl Analysis {
-  pub(super) fn read(path: &Path, cancelled: &AtomicBool) -> Result<Self, String> {
+  pub(in crate::review) fn read(path: &Path, cancelled: &AtomicBool) -> Result<Self, String> {
     if cancelled.load(Ordering::Relaxed) {
       return Err(CANCELLED.into());
     }

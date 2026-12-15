@@ -43,23 +43,27 @@ impl Sources {
       self.second = None;
     }
     let mut read = |slot: &mut Option<Decoder>, image: &Image| -> Result<(), String> {
-      let path = &plan.shot(image.row)?.path;
+      let shot = plan.shot(image.row)?;
+      let path = &shot.path;
+      // Keep one decoded frame throughout a still. Camera motion, grade
+      // and transition progress continue to use the real timeline clock.
+      let ms = if shot.still { 0. } else { image.source_ms };
       let mut attempt = |hardware: bool| {
         if slot
           .as_ref()
-          .is_none_or(|d| d.row != image.row || d.needs_seek(image.source_ms))
+          .is_none_or(|d| d.row != image.row || d.needs_seek(ms))
         {
-          *slot = Some(Decoder::open(path, image, self.width, hardware)?);
+          *slot = Some(Decoder::open(path, image.row, ms, self.width, hardware)?);
         }
-        slot.as_mut().unwrap().advance(image.source_ms, cancel)
+        slot.as_mut().unwrap().advance(ms, cancel)
       };
       match attempt(self.hardware) {
         Err(_) if self.hardware => {
           check(cancel)?;
           self.hardware = false;
           *slot = None;
-          let mut software = Decoder::open(path, image, self.width, false)?;
-          software.advance(image.source_ms, cancel)?;
+          let mut software = Decoder::open(path, image.row, ms, self.width, false)?;
+          software.advance(ms, cancel)?;
           *slot = Some(software);
           Ok(())
         }
@@ -108,7 +112,7 @@ fn stamp(line: &str) -> Option<Stamp> {
 }
 
 impl Decoder {
-  fn open(path: &Path, image: &Image, width: u32, hardware: bool) -> Result<Self, String> {
+  fn open(path: &Path, row: usize, ms: f64, width: u32, hardware: bool) -> Result<Self, String> {
     let mut command = ffmpeg();
     if hardware {
       command.args(["-hwaccel", "videotoolbox"]);
@@ -130,7 +134,7 @@ impl Decoder {
     );
     // Preserve presentation timestamps including VFR. Read a short preroll
     // so a seek between two frames selects the one on screen at that instant.
-    let seek = ((image.source_ms - 100.0).max(0.0) / 1000.0).to_string();
+    let seek = ((ms - 100.0).max(0.0) / 1000.0).to_string();
     command
       .args(["-loglevel", "info", "-filter_threads", "1", "-threads", "4"])
       .args([
@@ -159,7 +163,7 @@ impl Decoder {
     let pixels = process.0.stdout.take().unwrap();
     let info = BufReader::new(process.0.stderr.take().unwrap());
     Ok(Self {
-      row: image.row,
+      row,
       process,
       pixels,
       info,

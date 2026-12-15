@@ -44,6 +44,7 @@ impl Destination {
 
 enum Action {
   Move(usize, usize),
+  Insert(usize, usize, u64),
   Remove(usize),
   Undo,
   Redo,
@@ -107,7 +108,7 @@ impl Review {
       && !self.notes.saving()
   }
 
-  fn can_change_shots(&self) -> bool {
+  pub(in crate::review) fn can_change_shots(&self) -> bool {
     self.preview.is_some()
       && !self.comparing_versions()
       && !self.visible.is_empty()
@@ -196,11 +197,17 @@ impl SourceTape {
         .apply(&mut shots, from, to)
         .then_some(Focus::Row(to)),
       Action::Remove(row) => history.remove(&mut shots, row).map(Focus::Row),
+      Action::Insert(row, key, ms) => history
+        .insert(&mut shots, row, (key, 0..ms))
+        .map(Focus::Row),
       Action::Undo => history.undo(&mut shots),
       Action::Redo => history.redo(&mut shots),
     };
     if let Some(focus) = focus {
-      if matches!(action, Action::Move(..) | Action::Remove(..)) {
+      if matches!(
+        action,
+        Action::Move(..) | Action::Remove(..) | Action::Insert(..)
+      ) {
         let mut next = self.recipe.clone();
         next.retain(
           &shots
@@ -298,6 +305,20 @@ impl Review {
     cx: &mut Context<Self>,
   ) -> Result<(), String> {
     self.revise_target_order(Some(id), if redo { Action::Redo } else { Action::Undo }, cx)
+  }
+
+  pub(in crate::review) fn insert_photo_shot(
+    &mut self,
+    parked: Option<&str>,
+    source: usize,
+    shot_id: String,
+    row: usize,
+    duration_ms: u64,
+    cx: &mut Context<Self>,
+  ) -> Result<(), String> {
+    let (_, tape) = self.edit_tape_mut(parked);
+    let key = tape.placements.push(source, Some(shot_id));
+    self.revise_target_order(parked, Action::Insert(row, key, duration_ms), cx)
   }
 
   fn revise_target_order(

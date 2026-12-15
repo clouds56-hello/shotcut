@@ -23,7 +23,7 @@ pub(super) use inspector::Inspector;
 mod strip;
 mod usage;
 mod view;
-pub(super) use view::{count_label, size_label};
+pub(super) use view::{byte_label, count_label, size_label};
 
 use super::*;
 use crate::library::{FileMarker, SourceFile, SourceFiles};
@@ -241,6 +241,7 @@ impl Review {
       return;
     }
     let scan = self.files.sources.rescan(self.source_dir.clone());
+    self.refresh_assets(cx);
     let generation = self.load_generation;
     self.loading = true;
     cx.notify();

@@ -356,7 +356,7 @@ impl Review {
     if self.source_viewer.is_none() {
       return false;
     }
-    let visible = self.source_viewer_visible();
+    let visible = self.source_viewer_visible() && !self.assets.open;
     let silent = self.source_silent();
     let Some(s) = self.source_viewer.as_mut() else {
       return false;

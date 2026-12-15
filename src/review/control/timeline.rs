@@ -52,7 +52,8 @@ fn timeline(clips: &[Clip], tape: &tape::SourceTape, shots: &[Shot]) -> Result<V
       let end=timing.end_ms(row);
       json!({
         "shot":row+1, "shot_id":tape.placements.shot_id(*index).unwrap_or(&clip.segment_id), "clip_id":clip.segment_id, "segment_id":clip.segment_id, "source_file":clip.source_file,
-        "start_ms":range.start, "end_ms":range.end, "timeline_start_ms":start, "timeline_end_ms":end
+        "start_ms":range.start, "end_ms":range.end, "timeline_start_ms":start, "timeline_end_ms":end,
+        "kind":if clip.image_sha256.is_some() {"image"}else{"video"}
       })
     })
     .collect();

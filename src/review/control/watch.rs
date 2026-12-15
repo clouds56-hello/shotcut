@@ -193,9 +193,14 @@ fn folder_changed() -> Value {
 // Keep zoom, layout and paused positions observable without waking on each frame.
 fn view_token(state: &Value) -> String {
   let view = &state["view"];
+  let mut media = state["assets"].clone();
+  if media["playing"] == true {
+    media["position_ms"] = Value::Null;
+  }
   let token = |v: &Value| {
     fingerprint(&(
       v,
+      &media,
       &state["files"]["creation"],
       &state["files"]["clip_form"],
       &state["files"]["pool_usage_id"],

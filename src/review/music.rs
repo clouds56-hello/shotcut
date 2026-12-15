@@ -7,7 +7,7 @@ mod view;
 
 use super::*;
 use crate::media::MusicPlayer;
-pub(super) use prepare::PreparedPair;
+pub(super) use prepare::{Analysis, PreparedPair};
 use std::sync::{
   Arc,
   atomic::{AtomicBool, Ordering},
@@ -179,6 +179,33 @@ pub(super) struct Music {
 }
 
 impl Music {
+  pub(super) fn from_asset(
+    analysis: Analysis,
+    path: PathBuf,
+    start_ms: i64,
+    level: u8,
+    tape_duration: u64,
+    offscreen: bool,
+  ) -> Result<Self, String> {
+    let settings = MusicSettings::snapshot(
+      path,
+      start_ms,
+      Mix {
+        level,
+        ..Mix::default()
+      },
+    );
+    settings.validate()?;
+    let track = analysis.open(settings, offscreen)?;
+    if track.placement.slice(0..tape_duration).is_none() {
+      return Err("The requested start leaves no music on the timeline.".into());
+    }
+    Ok(Self {
+      track: Some(track),
+      ..Self::default()
+    })
+  }
+
   pub(super) fn settings(&self) -> Result<Option<MusicSettings>, String> {
     if self.loading() {
       return Err("Wait for music to finish loading before saving.".into());

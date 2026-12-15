@@ -562,6 +562,7 @@ mod tests {
     Clip {
       metadata_path: Default::default(),
       linked_source: None,
+      image_sha256: None,
       schema_version: 1,
       source_collection: "sample".into(),
       segment_id: start_ms.to_string(),

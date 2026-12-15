@@ -191,6 +191,7 @@ impl Review {
     let duration = target.tape.duration();
     json!({
       "attached": track.is_some(),
+      "file_name": track.and_then(|t| t.path.file_name()?.to_str()),
       "number": track.and_then(|t| track_number(&self.agent_tracks, &t.path)),
       "loading": music.loading(),
       "missing": music.unresolved.is_some() && !music.loading(),

@@ -5,6 +5,8 @@ pub(crate) mod clock;
 mod decode;
 mod mix;
 mod process;
+mod still;
+pub(crate) use still::encode_still;
 
 use crate::compositor::{Compositor, Grade, Guide, Input, Layer, Scene};
 use crate::effects::Recipe;
@@ -34,6 +36,7 @@ pub struct Shot {
   pub path: PathBuf,
   pub source: Range<u64>,
   pub audio: bool,
+  pub still: bool,
   /// Sorted in absolute source milliseconds. None interrupts interpolation.
   pub guides: Vec<(u64, Option<Guide>)>,
 }

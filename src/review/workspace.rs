@@ -463,6 +463,9 @@ impl Render for Review {
     }
     self.viewer.clear_frame();
     self.control.rendered(self.agent_pending());
+    if self.assets.open {
+      return self.asset_browser(cx);
+    }
     let trial = self.comparison.playing();
     if self.files.active() {
       self.follow_file_view();

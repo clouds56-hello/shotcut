@@ -110,6 +110,9 @@ fn movie(name: &str) -> bool {
 impl Clip {
   // Relinking can rename a movie without changing the original clip JSON.
   pub(crate) fn recording_name(&self) -> &str {
+    if self.image_sha256.is_some() {
+      return &self.source_file;
+    }
     self
       .linked_source
       .as_deref()
@@ -123,6 +126,9 @@ impl SourceFiles {
   pub fn scan(root: Option<&Path>, clips: &[Clip]) -> Self {
     let mut links = BTreeMap::new();
     for (i, clip) in clips.iter().enumerate() {
+      if clip.image_sha256.is_some() {
+        continue;
+      }
       let name = clip.recording_name();
       let file = links.entry(name.to_owned()).or_insert_with(|| SourceFile {
         name: name.into(),

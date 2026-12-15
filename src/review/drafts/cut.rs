@@ -308,8 +308,8 @@ impl Book {
       }
       resources::extract(&db, root)?;
       let (files, bytes, full) =
-        resources::match_sources(&db, &project.source_dir, mode, &mut matched)?;
-      resources::merge(&db, library, &matched)?;
+        resources::match_sources(&db, root, &project.source_dir, mode, &mut matched)?;
+      resources::merge(&db, root, library, &matched)?;
       let mut history = History::load(
         &db,
         &sequence.file,

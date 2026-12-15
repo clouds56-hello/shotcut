@@ -277,6 +277,7 @@ impl Review {
         );
         let file = h.path.clone();
         let source = p.source_dir.clone();
+        let root = p.clips_dir.clone();
         let name = id.to_owned();
         let expected = h.revisions.len();
         let full = matches!(mode, Mode::Full);
@@ -286,7 +287,7 @@ impl Review {
           let verify = || -> Result<Value> {
             let db = open(&file, false)?;
             let (files, bytes, hashes) =
-              resources::match_sources(&db, &source, check, &mut HashMap::new())?;
+              resources::match_sources(&db, &root, &source, check, &mut HashMap::new())?;
             Ok(json!({
               "mode":label,"matched":files,"total":files,
               "bytes_read":bytes,"full_hashes":hashes,"status":"verified"

@@ -2025,6 +2025,8 @@ mod clip_markers;
 mod clock;
 #[path = "agent_live/documents.rs"]
 mod documents;
+#[path = "agent_live/media_inputs.rs"]
+mod media_inputs;
 #[path = "agent_live/media_pool.rs"]
 mod media_pool;
 #[path = "agent_live/monitor.rs"]
