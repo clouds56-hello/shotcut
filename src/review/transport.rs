@@ -83,6 +83,8 @@ impl Review {
         cx.stop_propagation();
       } else if self.active_panels().cinema {
         self.toggle_cinema(window, cx);
+      } else if self.preview.is_some() && self.return_from_lookup(window, cx).is_ok() {
+        cx.stop_propagation();
       } else if self.preview.is_some() {
         self.end_pick_preview(cx);
         cx.stop_propagation();
@@ -120,6 +122,13 @@ impl Review {
       if !event.is_held {
         self.set_fixed_playhead(!self.studio.fixed_playhead);
         cx.notify();
+      }
+      cx.stop_propagation();
+      return;
+    }
+    if key.key == "f" && key.modifiers.alt && key.modifiers.shift && self.preview.is_some() {
+      if !event.is_held && self.require_sequence_seek().is_ok() {
+        self.find_source(None, studio::Destination::Clips, window, cx);
       }
       cx.stop_propagation();
       return;

@@ -4,6 +4,12 @@ use serde_json::{Value, json};
 #[derive(serde::Deserialize)]
 #[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
 pub(in crate::review) enum PoolRequest {
+  Reveal {
+    shot_id: Option<String>,
+    #[serde(default)]
+    destination: Destination,
+  },
+  Back {},
   Skim {
     source_file: Option<String>,
     clip_id: Option<String>,
@@ -30,6 +36,15 @@ impl Review {
   ) -> Result<(), String> {
     self.require_sequence_seek()?;
     match request {
+      PoolRequest::Reveal {
+        shot_id,
+        destination,
+      } => {
+        self.reveal_source(shot_id.as_deref(), destination, cx)?;
+        self.focus_player(window, cx);
+        Ok(())
+      }
+      PoolRequest::Back {} => self.return_from_lookup(window, cx),
       PoolRequest::Skim {
         source_file,
         clip_id,

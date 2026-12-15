@@ -3,7 +3,7 @@
 mod browser;
 mod commands;
 mod inspector;
-pub(super) use browser::{IndexFilter, PoolItem, PoolMode, PoolRequest, Scope};
+pub(super) use browser::{Destination, IndexFilter, PoolItem, PoolMode, PoolRequest, Scope};
 pub(super) use inspector::Section;
 mod jobs;
 mod monitor;
@@ -30,6 +30,7 @@ pub(super) struct Studio {
   requested_key: std::cell::Cell<Option<usize>>,
   pub(super) scope: Scope,
   pub(super) pool_recording: Option<String>,
+  lookup: Option<browser::Lookup>,
   pub(super) pool_mode: PoolMode,
   pub(super) grid_columns: grid::Columns,
   pub(super) index_filter: IndexFilter,

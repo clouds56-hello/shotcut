@@ -353,7 +353,7 @@ impl Review {
       self.clear_skim(cx);
     }
     if let Some(mode) = view.library_mode {
-      self.studio.pool_mode = mode;
+      self.studio.set_pool_mode(mode);
     }
     if let Some(filter) = view.index_filter {
       self.studio.index_filter = filter;

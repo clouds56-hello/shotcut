@@ -9,6 +9,7 @@ impl Review {
     cx: &mut Context<Self>,
   ) {
     self.clear_skim(cx);
+    self.studio.lookup = None;
     if recording.is_some() {
       self.studio.set_pool_scope(Scope::All);
       if self.studio.pool_mode == PoolMode::Index {
@@ -93,10 +94,11 @@ impl Review {
     let duration = info.map(files::duration_label);
     let count = files::count_label(file.clips.len());
     let size = files::size_label(file);
-    let selected = self
+    let selected = self.pool_selection(Scope::Files) == Some(row);
+    let action = if self
       .current()
-      .is_some_and(|clip| clip.recording_name() == file.name);
-    let action = if selected {
+      .is_some_and(|clip| clip.recording_name() == file.name)
+    {
       "Match frame in Files"
     } else {
       "Open recording in Files"
@@ -161,6 +163,11 @@ impl Review {
               && v.studio.scope == Scope::Files
               && v.files.find(&source) == Some(row)
             {
+              if let Some(clip) = v.found_clip_in_file(row) {
+                let result = v.reveal_pool_clip(clip, Destination::Clips, cx);
+                v.finish_navigation(result, w, cx);
+                return;
+              }
               v.filter_pool_recording(Some(source.clone()), cx);
               v.focus_player(w, cx);
             }

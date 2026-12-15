@@ -29,6 +29,127 @@ fn recording() -> Value {
 }
 
 #[test]
+#[ignore = "locates a source without changing the active sequence"]
+fn a_lookup_can_visit_both_libraries_and_return_to_the_previous_results() {
+  let (_dir, mut v) = setup();
+  let find = json!({"op":"media_pool","action":"reveal"});
+  let back = json!({"op":"media_pool","action":"back"});
+  v.reject(back.clone());
+  v.reject(json!({"op":"media_pool","action":"reveal","shot_id":"unknown"}));
+  v.reject(json!({"op":"media_pool","action":"reveal","destination":"bad"}));
+  v.reject(json!({"op":"media_pool","action":"reveal","if_timeline":"obsolete"}));
+  let initial = v.timeline();
+  for mode in ["grid", "list", "index"] {
+    v.change(
+      json!({"op":"view","library_mode":mode, "library_scope":"files",
+      "library_query":"untouched","media_pool":mode!="index"}),
+    );
+    if mode == "index" {
+      v.change(json!({"op":"view","index_filter":"transitions"}));
+    }
+    let before = v.state.clone();
+    v.change(find.clone());
+    let view = &v.state["view"];
+    assert_eq!(view["library_scope"], "all");
+    assert_eq!(view["library_query"], "");
+    assert_eq!(view["library_source_file"], "sample.mp4");
+    assert_eq!(
+      view["library_reveal"],
+      json!({"clip_id":"middle","source_file":"sample.mp4","row":2})
+    );
+    assert_eq!(view["visible_panels"]["media_pool"], true);
+    assert_eq!(
+      v.call(json!({"op":"clips","pool":true}))["data"]["total"],
+      3
+    );
+    v.change(json!({"op":"media_pool","action":"reveal","shot_id":"cutaway"}));
+    assert_eq!(v.state["view"]["library_reveal"]["clip_id"], "intro");
+    assert_eq!(v.state["view"]["library_reveal"]["row"], 1);
+    v.change(json!({"op":"view","library_query":"outro"}));
+    assert!(v.state["view"]["library_reveal"]["row"].is_null());
+    v.change(
+      json!({"op":"media_pool","action":"reveal","shot_id":"second-shot-id","destination":"files"}),
+    );
+    let view = &v.state["view"];
+    assert_eq!(view["library_scope"], "files");
+    assert!(view["library_source_file"].is_null());
+    assert_eq!(view["library_reveal"]["row"], 1);
+    assert_eq!(
+      v.call(json!({"op":"files","action":"list","pool":true}))["data"]["total"],
+      2
+    );
+    assert_eq!(v.state["tape_ms"], 120);
+    assert_eq!(v.state["shot_id"], "first-shot-id");
+    v.change(back.clone());
+    for field in [
+      "library_scope",
+      "library_mode",
+      "library_query",
+      "library_source_file",
+      "library_rows",
+      "visible_panels",
+      "index_filter",
+      "viewport",
+      "library_reveal",
+    ] {
+      assert_eq!(
+        v.state["view"][field], before["view"][field],
+        "{field} {mode}"
+      );
+    }
+    assert_eq!(v.timeline(), initial);
+    v.reject(back.clone());
+  }
+}
+
+#[cfg(feature = "visual-tests")]
+#[test]
+#[ignore = "exercises the source clocks, Back and the find shortcut in a hidden window"]
+fn source_clock_and_overlap_inputs_find_clips_without_locking_the_monitor() {
+  let (_dir, mut v) = setup();
+  let click = |id: &str| json!({"op":"test_monitor","control":id});
+  v.change(json!({"op":"view","media_pool":false,"library_query":"cutaway"}));
+  v.change(click("studio-readout"));
+  assert_eq!(v.state["view"]["library_reveal"]["clip_id"], "middle");
+  v.change(click("pool-destination"));
+  assert_eq!(v.state["view"]["library_scope"], "files");
+  v.change(click("pool-destination"));
+  assert_eq!(v.state["view"]["library_scope"], "all");
+  v.change(click("pool-back"));
+  assert_eq!(v.state["view"]["library_query"], "cutaway");
+  assert_eq!(v.state["view"]["visible_panels"]["media_pool"], false);
+  v.change(click("shift-studio-readout"));
+  assert_eq!(v.state["view"]["library_scope"], "files");
+  v.change(json!({"op":"files","action":"test_click","button":"pool_clips","row":1}));
+  assert_eq!(v.state["view"]["library_scope"], "all");
+  assert_eq!(v.state["view"]["library_reveal"]["clip_id"], "middle");
+  v.change(click("key-escape"));
+  assert!(v.state["view"]["library_reveal"].is_null());
+  v.change(click("key-find-source"));
+  assert_eq!(v.state["view"]["library_reveal"]["clip_id"], "middle");
+  v.change(click("key-escape"));
+  v.change(
+    json!({"op":"transition","action":"set","from":"first-shot-id",
+    "to":"cutaway","kind":"dissolve","duration_ms":80}),
+  );
+  v.change(json!({"op":"seek","tape_ms":260}));
+  let before = v.state.clone();
+  for (button, clip) in [("shift-studio-b", "intro"), ("shift-studio-a", "middle")] {
+    v.change(click(button));
+    assert_eq!(v.state["view"]["library_reveal"]["clip_id"], clip);
+    for field in ["tape_ms", "shot_id", "source_ms", "effects"] {
+      assert_eq!(v.state[field], before[field], "{field}");
+    }
+  }
+  v.change(click("pool-back"));
+  v.change(click("studio-b"));
+  v.change(click("key-find-source"));
+  assert_eq!(v.state["view"]["library_reveal"]["clip_id"], "intro");
+  assert_eq!(v.state["effects"]["view"], "source_incoming");
+  assert_eq!(v.state["tape_ms"], 260);
+}
+
+#[test]
 #[ignore = "samples a second media source in a paused offscreen sequence"]
 fn previews_do_not_replace_the_edit_or_reassign_the_inspector() {
   let (_dir, mut v) = setup();

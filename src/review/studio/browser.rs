@@ -1,11 +1,16 @@
 //! Keep placements, saved clips and whole recordings in separate row spaces.
 //! A repeated shot never duplicates a clip or a file in its own tab.
+mod agent;
+mod find;
 mod index;
 mod recordings;
 mod skimming;
 use super::*;
+pub(in crate::review) use agent::PoolRequest;
+pub(in crate::review) use find::Destination;
+pub(super) use find::Lookup;
 pub(in crate::review) use index::IndexFilter;
-pub(in crate::review) use skimming::{PoolItem, PoolRequest};
+pub(in crate::review) use skimming::PoolItem;
 use std::rc::Rc;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -158,15 +163,27 @@ impl Studio {
 
   pub(in crate::review) fn invalidate_pool_sources(&mut self) {
     self.source_matches.take();
+    self.lookup = None;
     self.pool_recording = None;
     self.pool_focus.set(None);
   }
 
   pub(in crate::review) fn set_pool_scope(&mut self, scope: Scope) {
+    if self.lookup.is_some() {
+      self.pool_focus.set(None);
+    }
+    self.lookup = None;
     if scope != Scope::All {
       self.pool_recording = None;
     }
     self.scope = scope;
+  }
+
+  pub(in crate::review) fn set_pool_mode(&mut self, mode: PoolMode) {
+    if mode == PoolMode::Index {
+      self.lookup = None;
+    }
+    self.pool_mode = mode;
   }
 }
 
@@ -297,13 +314,7 @@ impl Review {
       width,
       columns,
     };
-    let selected = match scope {
-      Scope::InCut => self.current_row(),
-      Scope::All => self.selected.map(|key| self.tape.placements.source(key)),
-      Scope::Files => self
-        .current()
-        .and_then(|c| self.files.find(c.recording_name())),
-    };
+    let selected = self.pool_selection(scope);
     let focus = PoolFocus {
       grid,
       count: rows.len(),
@@ -412,7 +423,11 @@ impl Review {
       .child(tab("pool-files", "Files", Scope::Files, self.files.count()));
     self
       .pool_panel(width, tabs, cx)
-      .children(self.recording_filter(cx))
+      .children(
+        self
+          .found_source_bar(cx)
+          .or_else(|| self.recording_filter(cx)),
+      )
       .when_else(
         count == 0,
         |panel| {
@@ -454,7 +469,7 @@ impl Review {
       )
       .on_click(cx.listener(move |v, _, w, cx| {
         v.clear_skim(cx);
-        v.studio.pool_mode = value;
+        v.studio.set_pool_mode(value);
         v.focus_player(w, cx);
         cx.notify();
       }))
@@ -552,9 +567,7 @@ impl Review {
         format!("#{:03}", index + 1),
         clip.start_ms..clip.end_ms,
         clip.end_ms - clip.start_ms,
-        self
-          .selected
-          .is_some_and(|k| self.tape.placements.source(k) == index),
+        self.pool_selection(Scope::All) == Some(index),
       )
     };
     let usage = (scope == Scope::All).then(|| self.library_uses.label(clip));

@@ -151,7 +151,7 @@ impl Review {
       state,
       shot_ms,
       source_ms: timing.source_ms(point.row, time),
-      source_file: self.clip_at(index).source_file.clone(),
+      source_file: self.clip_at(index).recording_name().to_owned(),
       speed,
       keys,
       playhead: fraction(shot_ms),
@@ -271,7 +271,7 @@ impl Readout {
       .overflow_hidden()
       .flex()
       .tooltip(hint(format!(
-        "{file}    SRC {clock}\n{}",
+        "{file}    SRC {clock}\n{}\nFind related clips    ⌥⇧F\nShift-click to find the recording",
         self.description()
       )))
       .when_else(
@@ -293,6 +293,24 @@ impl Readout {
     let view = viewer.studio.view;
     let clock = format_time(self.source_ms);
     let layout = Layout::for_space(space, &clock, view, details);
+    let source = self
+      .recording(clock, &layout)
+      .role(gpui::Role::Button)
+      .aria_label("Find source in the Media Pool")
+      .aria_description("Show clips from this recording. Shift-click for the whole recording.")
+      .cursor_pointer()
+      .rounded(px(3.))
+      .hover(|s| s.bg(rgb(BORDER)))
+      .on_click(cx.listener(|v, e: &gpui::ClickEvent, w, cx| {
+        let to = if e.modifiers().shift {
+          Destination::Files
+        } else {
+          Destination::Clips
+        };
+        v.find_source(None, to, w, cx);
+      }));
+    #[cfg(feature = "visual-tests")]
+    let source = source.child(viewer.measure_monitor("studio-readout"));
     let metric = |icon: Icon, color, value: String| {
       div()
         .flex_none()
@@ -311,7 +329,7 @@ impl Readout {
       .items_center()
       .gap(px(2.))
       .px_1()
-      .child(self.recording(clock, &layout))
+      .child(source)
       .when(layout.camera, |row| {
         let c = self.camera;
         let bypass = self.state == CameraState::Bypassed;

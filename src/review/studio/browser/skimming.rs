@@ -1,8 +1,6 @@
 //! The Media Pool samples original pictures on three different clocks.
 //! Only an explicit open moves the transport or changes pages.
-mod agent;
 use super::*;
-pub(in crate::review) use agent::PoolRequest;
 use std::cell::Cell;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -27,7 +25,7 @@ impl PoolItem {
     }
   }
 
-  fn clip_index(self) -> Option<usize> {
+  pub(super) fn clip_index(self) -> Option<usize> {
     match self {
       Self::File(_) => None,
       Self::Clip(i) | Self::Shot { index: i, .. } => Some(i),
@@ -69,7 +67,7 @@ impl Review {
     self.skim.pool_target().is_some_and(|(i, _, _)| i == item)
   }
 
-  fn skim_pool_item(
+  pub(super) fn skim_pool_item(
     &mut self,
     item: PoolItem,
     time: u64,
@@ -123,7 +121,7 @@ impl Review {
     }
   }
 
-  fn open_pool_skim(&mut self, cx: &mut Context<Self>) -> Result<(), String> {
+  pub(super) fn open_pool_skim(&mut self, cx: &mut Context<Self>) -> Result<(), String> {
     let ready = self.viewer_skim().filter(|_| !self.skim.busy());
     let Some((item, time)) = ready.and_then(|frame| match frame.item {
       skim::Item::Pool(item) => Some((item, frame.tape_ms.unwrap_or(frame.source_ms))),

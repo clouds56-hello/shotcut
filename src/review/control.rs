@@ -515,6 +515,7 @@ impl Review {
     view["library_source_file"] = json!(sequence.then_some(&self.studio.pool_recording));
     view["library_scope"] = json!(sequence.then_some(self.studio.scope));
     view["library_query"] = json!(sequence.then(|| self.pool_search.read(cx).query()));
+    view["library_reveal"] = self.pool_lookup_state(cx);
     view["index_filter"] = json!(sequence.then_some(self.studio.index_filter));
     view
   }
@@ -742,7 +743,7 @@ impl Review {
         });
         capabilities["library_source_file"] = json!(true);
         capabilities["library_scopes"] = json!(["in_cut", "all", "files"]);
-        capabilities["media_pool_actions"] = json!(["skim", "open_skim"]);
+        capabilities["media_pool_actions"] = json!(["skim", "open_skim", "reveal", "back"]);
         capabilities["seek_key_base"] = json!(1);
         capabilities["source_tape_actions"] = json!(["overview", "frame_recording", "skim"]);
         capabilities["file_tape"] = json!(true);

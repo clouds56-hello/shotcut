@@ -132,10 +132,15 @@ impl Review {
     if down.is_some() != matches!(control, "hold-source" | "key-b") {
       return Err("Only hold-source and key-b require a down state.".into());
     }
+    let (control, shift_click) = match control.strip_prefix("shift-") {
+      Some(id @ ("studio-a" | "studio-b" | "studio-readout")) => (id, true),
+      _ => (control, false),
+    };
     let (key, position) = match control {
       "key-b" => (Some("b"), None),
       "key-g" => (Some("g"), None),
       "key-s" => (Some("s"), None),
+      "key-find-source" => (Some("alt-shift-f"), None),
       "key-escape" => (Some("escape"), None),
       id => {
         let point = *self
@@ -165,7 +170,7 @@ impl Review {
           };
           window.dispatch_event(event, cx);
         } else if let Some(position) = position {
-          mouse_button(window, cx, position, pressed);
+          modified_button(window, cx, position, pressed, shift_click);
         }
       };
       if let Some(down) = down {

@@ -27,7 +27,7 @@ impl Review {
       let key = self.tape.shot_key(point.row);
       Input {
         shot_id: self.shot_id(key),
-        source_file: &self.clip_at(key).source_file,
+        source_file: self.clip_at(key).recording_name(),
         source_ms: self.tape.timing().source_ms(point.row, time),
       }
     };
@@ -59,7 +59,7 @@ impl Review {
       };
       let clock = format_time(source.source_ms);
       let tip = format!(
-        "{name} shot    {}\n{}    {clock}\n{action}",
+        "{name} shot    {}\n{}    {clock}\n{action}\nShift-click to find this clip in the Media Pool",
         source.shot_id, source.source_file
       );
       let next = View::single(framing, (!locked).then_some(side));
@@ -106,7 +106,12 @@ impl Review {
         .child(timecode(clock).text_size(px(if stacked { 10. } else { 11. })));
       #[cfg(feature = "visual-tests")]
       let button = button.child(self.measure_monitor(id));
-      button.on_click(cx.listener(move |v, _, w, cx| {
+      let shot_id = source.shot_id.to_owned();
+      button.on_click(cx.listener(move |v, e: &gpui::ClickEvent, w, cx| {
+        if e.modifiers().shift {
+          v.find_source(Some(&shot_id), Destination::Clips, w, cx);
+          return;
+        }
         v.set_monitor_view(next, cx);
         v.focus_player(w, cx);
       }))

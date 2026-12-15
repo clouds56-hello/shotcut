@@ -209,6 +209,14 @@ After `wait`, check `state.tape_skim` for `clip_id`, `source_file`, `section`, t
 
 Send `{"op":"source_tape","action":"skim"}` to dismiss the preview. A pointer preview ends on leaving the filmstrip. An agent preview stays pinned across pointer movements. Escape, a seek, a filter change or turning skimming off clears it.
 
+### Find the source of a shot
+
+Use `{"op":"media_pool","action":"reveal"}` to show the current clip among its recording's saved ranges. The viewer keeps its shot, playhead and monitor mode. During a dissolve this follows the active input, including a locked side.
+
+Use `{"op":"media_pool","action":"reveal","shot_id":"turn","destination":"files"}` to find a specific shot's recording without seeking. Both fields are optional. The default destination is `clips`. The command works with the Media Pool hidden and from the Edit Index. Pass `if_timeline` to guard the request. After a rendered wait, `state.view.library_reveal` contains `source_file`, `clip_id` and one-based `row` in the filtered results. A later search can hide this result, in which case `row` is null.
+
+Send `{"op":"media_pool","action":"back"}` to return to the list, search, scroll position and pool visibility from before the first lookup. Subsequent finds replace the target and keep that return point. Manually choosing a pool tab, another recording or the Edit Index leaves lookup mode.
+
 ### Preview sources in a sequence
 
 Pause in a single sequence viewer with `{"op":"view","skim":true}`. Address the source directly even with the Media Pool hidden or filtered. A preview temporarily replaces the monitor image and leaves the timeline, Inspector, current shot and review marks in place.
@@ -579,6 +587,8 @@ With `visual-tests` and a paused, settled offscreen sequence, use `{"op":"test_m
 The `test_monitor` controls `camera-key-back`, `camera-key-next`, `speed-key-back` and `speed-key-next` exercise enabled track buttons. Use `camera-track` or `speed-track` to open the corresponding Inspector section.
 
 On a paused offscreen sequence, use `test_monitor` with `in-cut`, `all-sources` or `pool-files` to exercise Media Pool tabs. In the Files scope, `{"op":"files","action":"test_click","button":"pool_clips","row":1}` clicks the first result's clip count. Use `pool_recording` for its thumbnail. The `clear-pool-recording` monitor control removes the recording filter.
+
+Use `studio-readout`, `shift-studio-readout`, `shift-studio-a`, `shift-studio-b`, `key-find-source`, `pool-destination` and `pool-back` with `test_monitor` to exercise source lookup and return.
 
 In the same test scene use `{"op":"media_pool","action":"test_pointer","row":1,"anchor":0.5}` to move across a rendered thumbnail. Rows count filtered results starting at one. Omit `anchor` to leave the picture or set `open:true` with an anchor to Shift-click. Use `test_monitor` with `pool-skim`, `key-s`, `key-escape`, `open-pool-skim` and `end-pool-skim` to exercise the toggle, keyboard and pinned preview buttons.
 
