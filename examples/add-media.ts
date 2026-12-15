@@ -12,7 +12,14 @@ type Pool = {
 }
 type State = { settled: boolean, assets: Pool, edit: { error: string | null } }
 type Timeline = { timeline_id: string, duration_ms: number }
-type Job = { id: number, status: string, output: string, error: string | null }
+type Job = {
+  id: number
+  status: string
+  output: string
+  error: string | null
+  is_current: boolean | null
+  changed_inputs: ("timeline" | "music")[] | null
+}
 
 const [socket, target_sequence, photo, music] = Bun.argv.slice(2)
 if (Bun.argv.length !== 6 || !socket || !target_sequence || !photo || !music) {
@@ -80,6 +87,11 @@ for (;;) {
   const result = send<Job>({ op: "render", action: "status", id: job.id })
   if (result.status === "running") continue
   if (result.status !== "completed") throw new Error(result.error || result.status)
+  if (result.is_current !== true) {
+    const changed = result.changed_inputs?.join(" and ")
+    const detail = changed ? `The ${changed} changed.` : "Could not verify the target edit."
+    throw new Error(`Export completed. ${detail} Check render status before sharing the file.`)
+  }
   console.log(result.output)
   break
 }

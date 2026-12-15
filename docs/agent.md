@@ -74,7 +74,7 @@ After `import`, `refresh` and `prepare`, issue `{"op":"wait"}` and check `state.
 
 ### Place a photo and attach a score
 
-[Run the Bun example](../examples/add-media.ts) with `bun examples/add-media.ts SOCKET SEQUENCE PHOTO MUSIC` from the repository root. It appends a three-second still, replaces A2 and exports the selected open sequence. Each edit is recorded separately. Use a test sequence and inspect the timeline before rerunning after a failure.
+[Run the Bun example](../examples/add-media.ts) with `bun examples/add-media.ts SOCKET SEQUENCE PHOTO MUSIC` from the repository root. It appends a three-second still, replaces A2 and exports the selected open sequence. Each edit is recorded separately. The example prints the output name only while the file matches the target edit. If the edit changes during delivery, inspect the render status before sharing the file. Use a test sequence and inspect the timeline before rerunning after a failure.
 
 Open an editable sequence first. The example assumes two IDs from the list. Replace them with the real IDs. Each line is one request.
 
