@@ -417,10 +417,8 @@ fn export_matches_frame_count_and_reuses_completed_chunks() {
   assert!(!request.output.exists());
 }
 
-#[test]
-fn clip_gain_scales_each_source_before_the_dissolve_and_skips_muted_inputs() {
-  let work = tempfile::tempdir().unwrap();
-  let path = work.path().join("source.wav");
+fn stereo_plan(root: &Path) -> Plan {
+  let path = root.join("source.wav");
   // Each placement uses a different interval of one stereo recording.
   assert!(
     Command::new("ffmpeg")
@@ -444,6 +442,13 @@ fn clip_gain_scales_each_source_before_the_dissolve_and_skips_muted_inputs() {
   for shot in &mut plan.shots {
     shot.audio = true;
   }
+  plan
+}
+
+#[test]
+fn clip_gain_scales_each_source_before_the_dissolve_and_skips_muted_inputs() {
+  let work = tempfile::tempdir().unwrap();
+  let mut plan = stereo_plan(work.path());
   let cancel = AtomicBool::new(false);
   let render = |p: &Plan, range| cached_audio(p, range, work.path(), &cancel).unwrap();
   let raw = render(&plan, 2000..2700);
@@ -483,4 +488,83 @@ fn clip_gain_scales_each_source_before_the_dissolve_and_skips_muted_inputs() {
   assert!(sample(&muted, 350, 0).abs_diff(2048) <= 1);
   assert!(muted[44 + 600 * 192..].iter().all(|&v| v == 0));
   assert_eq!(plan.recipe.audio("b").gain_db, db);
+}
+
+#[test]
+fn mixer_meters_follow_phase_cancellation_faders_and_limited_wav_samples() {
+  let work = tempfile::tempdir().unwrap();
+  let mut plan = stereo_plan(work.path());
+  let cancel = AtomicBool::new(false);
+  plan.music = Some(Music {
+    path: plan.shots[0].path.clone(),
+    region: Some(Region::new(0..1500, 2100, AudioClip::default())),
+    level: 50,
+    solo: false,
+    curve: Default::default(),
+  });
+  let decode = |p: &Plan| MeterWindow::decode(p.clone(), 2000..3200, &cancel).unwrap();
+  let render = |p: &Plan| cached_audio(p, 2000..3200, work.path(), &cancel).unwrap();
+  let window = decode(&plan);
+  let read = |p: &Plan| {
+    window
+      .read(2799, p.recipe.mixer, p.music.as_ref().unwrap().level)
+      .unwrap()
+  };
+  assert!(window.read(2050, plan.recipe.mixer, 50).is_none());
+  let original = read(&plan);
+  assert_eq!(original.a1, [0.125, 0.25]);
+  assert_eq!(original.a2, [0.125; 2]);
+  assert_eq!(original.before_limiter, [0., 0.375]);
+  let db = 20. * 2_f64.log10();
+  let unity = render(&plan);
+  plan.recipe.mixer.a1.gain_db = db;
+  let adjusted = render(&plan);
+  assert_ne!(unity, adjusted);
+  assert_eq!(read(&plan).before_limiter, [0.125, 0.625]);
+  plan.recipe.mixer.main.gain_db = db;
+  let hot = render(&plan);
+  assert_ne!(hot, adjusted);
+  let peaks = read(&plan);
+  assert_eq!(peaks.before_limiter, [0.25, 1.25]);
+  assert!(peaks.main[1] <= 1. && peaks.main[1] > 0.99);
+  let wav = fs::read(hot).unwrap();
+  for t in [2099, 2150, 2350, 2620, 2799] {
+    let start = 44 + (t + 1 - 80 - 2000) * 192;
+    let mut peak = [0_f32; 2];
+    for pair in wav[start..start + 80 * 192].as_chunks::<4>().0 {
+      for ch in 0..2 {
+        let value = i16::from_le_bytes([pair[2 * ch], pair[2 * ch + 1]]);
+        peak[ch] = peak[ch].max(f32::from(value).abs() / f32::from(i16::MAX));
+      }
+    }
+    assert_eq!(
+      peak,
+      window.read(t as u64, plan.recipe.mixer, 50).unwrap().main
+    );
+  }
+  plan.recipe.mixer.main.muted = true;
+  assert_eq!(read(&plan).main, [0.; 2]);
+  assert_eq!(read(&plan).a1, [0.25, 0.5]);
+  assert!(
+    fs::read(render(&plan)).unwrap()[44..]
+      .iter()
+      .all(|v| *v == 0)
+  );
+  plan.recipe.mixer.main.muted = false;
+  plan.music.as_mut().unwrap().solo = true;
+  assert_eq!(
+    decode(&plan)
+      .read(2799, plan.recipe.mixer, 50)
+      .unwrap()
+      .before_limiter,
+    [0.25; 2]
+  );
+  plan.music.as_mut().unwrap().solo = false;
+  plan.recipe.mixer.a1.muted = true;
+  plan.shots[0].path = work.path().join("missing-a1.wav");
+  assert_eq!(
+    decode(&plan).read(2799, plan.recipe.mixer, 0).unwrap(),
+    Peaks::default()
+  );
+  assert!(render(&plan).is_file());
 }

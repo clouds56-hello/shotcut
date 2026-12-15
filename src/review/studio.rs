@@ -43,6 +43,7 @@ pub(super) struct Studio {
   pub(super) hide_curves: bool,
   pub(super) volume_curve: bool,
   pub(super) clip_gain: bool,
+  pub(super) mixer: mixer::Panel,
   pub(super) tracks: crate::session::TrackLayout,
   pub(super) timeline_options: bool,
   pub(super) fixed_playhead: bool,
@@ -88,7 +89,7 @@ pub(super) fn source_aspect(clip: &Clip) -> f64 {
 impl Review {
   #[cfg(feature = "visual-tests")]
   pub(super) fn previews_pending(&self) -> bool {
-    self.thumbnails.pending() || self.waveforms.pending()
+    self.thumbnails.pending() || self.waveforms.pending() || self.studio.mixer.pending()
   }
 
   // Exercise the GPUI scene, including processed monitor frames.
@@ -134,7 +135,11 @@ impl Review {
     Ok(path)
   }
 
-  fn render_plan(&self, parked: Option<&str>, audio: bool) -> Result<render::Plan, String> {
+  pub(super) fn render_plan(
+    &self,
+    parked: Option<&str>,
+    audio: bool,
+  ) -> Result<render::Plan, String> {
     self.build_render_plan(
       self.edit_view(parked),
       audio,

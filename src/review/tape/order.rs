@@ -106,6 +106,7 @@ impl Review {
     &mut self,
     parked: Option<&str>,
     before: Option<music::MusicSettings>,
+    cx: &mut Context<Self>,
   ) {
     if parked.is_none() && (self.preview.is_none() || self.comparing_versions()) {
       return;
@@ -113,6 +114,11 @@ impl Review {
     let after = self.edit_view(parked).music.history_settings();
     if before == after {
       return;
+    }
+    // A processed monitor plays a pre-mixed WAV. Stop it at the edit point
+    // so a new level cannot be displayed while the previous mix keeps playing.
+    if parked.is_none() && self.monitor_position().is_some() && self.transport_rate() != 0. {
+      self.pause_monitor(cx);
     }
     let (_, tape) = self.edit_tape_mut(parked);
     let shots = tape.shots().collect::<Vec<_>>();

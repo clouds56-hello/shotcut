@@ -39,6 +39,8 @@ pub(super) struct View {
   curves: Option<bool>,
   volume_curve: Option<bool>,
   clip_gain: Option<bool>,
+  mixer: Option<bool>,
+  reset_mixer_peaks: Option<bool>,
   timeline_options: Option<bool>,
   fixed_playhead: Option<bool>,
   timeline_thumbnails: Option<crate::session::TimelineThumbnails>,
@@ -249,6 +251,8 @@ impl Review {
         || view.curves.is_some()
         || view.volume_curve.is_some()
         || view.clip_gain.is_some()
+        || view.mixer.is_some()
+        || view.reset_mixer_peaks.is_some()
         || view.timeline_options.is_some()
         || view.fixed_playhead.is_some()
         || view.timeline_thumbnails.is_some()
@@ -475,6 +479,12 @@ impl Review {
     }
     if let Some(visible) = view.clip_gain {
       self.studio.clip_gain = visible;
+    }
+    if let Some(visible) = view.mixer {
+      self.studio.mixer.open = visible;
+    }
+    if view.reset_mixer_peaks == Some(true) {
+      self.studio.mixer.reset_peaks();
     }
     if let Some(visible) = view.waveforms {
       self.waveforms.hidden = !visible;

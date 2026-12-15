@@ -19,6 +19,22 @@ pub struct Recipe {
   pub shots: BTreeMap<String, ShotEffects>,
   pub transitions: Vec<Join>,
   pub look: Look,
+  #[serde(skip_serializing_if = "TrackMix::is_default")]
+  pub mixer: TrackMix,
+}
+
+/// A2 keeps its existing music controls and source-relative automation.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct TrackMix {
+  pub a1: AudioGain,
+  pub main: AudioGain,
+}
+
+impl TrackMix {
+  fn is_default(&self) -> bool {
+    *self == Self::default()
+  }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
@@ -34,8 +50,8 @@ pub struct Join {
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
 #[serde(default, deny_unknown_fields)]
 pub struct ShotEffects {
-  #[serde(skip_serializing_if = "ClipAudio::is_default")]
-  pub audio: ClipAudio,
+  #[serde(skip_serializing_if = "AudioGain::is_default")]
+  pub audio: AudioGain,
   pub camera: Option<CameraPath>,
   pub color: Color,
   pub filters: Filters,
@@ -44,15 +60,15 @@ pub struct ShotEffects {
   pub bypass: Bypass,
 }
 
-/// Gain belongs to one placement. Muting keeps the fader position intact.
+/// Muting a placement, track or bus keeps its fader position intact.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
-pub struct ClipAudio {
+pub struct AudioGain {
   pub gain_db: f64,
   pub muted: bool,
 }
 
-impl ClipAudio {
+impl AudioGain {
   pub const MIN_DB: f64 = -60.;
   pub const MAX_DB: f64 = 12.;
 
@@ -60,9 +76,9 @@ impl ClipAudio {
     *self == Self::default()
   }
 
-  fn validate(self) -> Result<(), String> {
+  fn validate(self, name: &str) -> Result<(), String> {
     if !(Self::MIN_DB..=Self::MAX_DB).contains(&self.gain_db) {
-      return Err("Set A1 clip gain between -60 dB and +12 dB.".into());
+      return Err(format!("Set {name} gain between -60 dB and +12 dB."));
     }
     Ok(())
   }
@@ -153,7 +169,10 @@ fn evaluate(color: Color, filters: &Filters, keys: &[GradeKey], t: f64) -> Grade
 
 impl Recipe {
   pub fn is_empty(&self) -> bool {
-    self.shots.is_empty() && self.transitions.is_empty() && self.look == Look::default()
+    self.shots.is_empty()
+      && self.transitions.is_empty()
+      && self.look == Look::default()
+      && self.mixer.is_default()
   }
   pub fn changes_time(&self) -> bool {
     !self.transitions.is_empty()
@@ -163,7 +182,7 @@ impl Recipe {
         .any(|id| self.speed(id) != Speed::default())
   }
 
-  pub fn audio(&self, id: &str) -> ClipAudio {
+  pub fn audio(&self, id: &str) -> AudioGain {
     self.shots.get(id).map(|s| s.audio).unwrap_or_default()
   }
 
@@ -227,6 +246,8 @@ impl Recipe {
   ) -> Result<Timeline, String> {
     let rows: Vec<_> = rows.into_iter().collect();
     validate_grade(self.look.color, &self.look.filters, &self.look.grade_keys)?;
+    self.mixer.a1.validate("A1 track")?;
+    self.mixer.main.validate("Main")?;
     let ids: HashSet<_> = rows.iter().map(|(id, _)| *id).collect();
     if !self.is_empty() && rows.len() != ids.len() {
       return Err("Use unique shot IDs for effects.".into());
@@ -238,7 +259,7 @@ impl Recipe {
       if let Some(p) = &s.camera {
         p.validate()?
       }
-      s.audio.validate()?;
+      s.audio.validate("A1 clip")?;
       validate_grade(s.color, &s.filters, &s.grade_keys)?;
       s.speed.validate()?;
     }

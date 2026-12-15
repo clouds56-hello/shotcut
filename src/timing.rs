@@ -164,6 +164,12 @@ impl ShotTime {
 }
 
 impl Timeline {
+  /// Rebuilding a placement map creates a fresh timeline. Clones made for
+  /// background readers share the original allocation until the next edit.
+  pub(crate) fn same_instance(&self, other: &Self) -> bool {
+    Arc::ptr_eq(&self.rows, &other.rows)
+  }
+
   /// The transition on a shot connects it to the following shot. Overlaps are
   /// measured on the output clock, after both shots have been retimed.
   pub fn new(

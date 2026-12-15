@@ -99,6 +99,7 @@ impl Review {
       || self.tape.moving_shot()
       || self.tape.music_drag.is_some()
       || self.tape.gain_drag.is_some()
+      || self.tape.mixer_drag.is_some()
       || self.tape.thumb_grab.is_some()
     {
       return view;

@@ -206,7 +206,9 @@ impl Review {
     let track = music.track.as_ref();
     let join = parked.is_none().then(|| self.comparison_join()).flatten();
     let (start_ms, mix) = music.controls();
-    let (source_muted, output_level) = music.monitor_levels(target.tape.enabled, self.muted);
+    let mixer = target.tape.recipe.mixer;
+    let (source_muted, output_level) =
+      music.monitor_levels(target.tape.enabled, self.muted || mixer.main.muted);
     let referenced = track.is_some() || music.unresolved.is_some();
     let curve = track
       .map(|t| &t.curve)
@@ -222,7 +224,7 @@ impl Review {
       "read_only": parked.is_none() && self.comparing_versions(),
       "tape_enabled": target.tape.enabled,
       "master_muted": self.muted,
-      "source_muted": source_muted,
+      "source_muted": source_muted || mixer.a1.muted,
       "output_level": output_level,
       "duration_ms": track.map(|t| t.placement.duration_ms),
       "start_ms": referenced.then_some(start_ms),
@@ -407,7 +409,7 @@ impl Review {
         self.drafts.clear_copy();
       }
       self.restore_tab_music(parked, None, cx);
-      self.remember_music(parked, before);
+      self.remember_music(parked, before, cx);
       return Ok(self.music_state_for(parked));
     }
     let join = parked.is_none().then(|| self.comparison_join()).flatten();
@@ -451,7 +453,7 @@ impl Review {
       music.pause();
     }
     music.error = None;
-    self.remember_music(parked, before);
+    self.remember_music(parked, before, cx);
     if let Some(id) = parked {
       if enable_tape {
         self.tabs.get_mut(id).unwrap().tape.enabled = true;

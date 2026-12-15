@@ -301,7 +301,12 @@ impl Review {
             && cx
               .update(|window, cx| {
                 view
-                  .read_with(cx, |view, _| {
+                  .update(cx, |view, cx| {
+                    if offscreen && view.studio.mixer.open {
+                      // A hidden window may not have drawn since the edit.
+                      // Start and settle its meter pass before the final draw.
+                      view.request_meters(cx);
+                    }
                     !view
                       .agent_settled(!offscreen && rendered.unwrap_or_else(|| window.is_visible()))
                   })
@@ -492,6 +497,7 @@ impl Review {
       || self.flags.saving()
       || self.notes.saving()
       || self.music.loading()
+      || self.transport_rate() == 0. && self.studio.mixer.pending()
       || self.tabs.values().any(|tab| tab.music.loading())
       || self.skim.pending()
       || self.offscreen && self.skim.active() && self.skim.busy()
@@ -553,6 +559,7 @@ impl Review {
     let sequence = self.preview.is_some();
     view["volume_curve"] = json!(sequence.then_some(self.studio.volume_curve));
     view["clip_gain"] = json!(sequence.then_some(self.studio.clip_gain));
+    view["mixer"] = json!(sequence.then_some(self.studio.mixer.open));
     view["hovered_key"] = json!(self.hovered_key_state());
     view["sequence_tabs"] = self.sequence_tab_state();
     view["monitor_sections"] = json!(self.monitor_sections(layout.viewer, inspector));
@@ -653,6 +660,7 @@ impl Review {
       })
     });
     state["version_view"] = self.version_view_state().unwrap_or(Value::Null);
+    state["mixer"] = self.mixer_state();
     state["files"] = self.file_state(cx);
     state["timeline_marks"] = self.timeline_marks_state(None);
     state["recording"] = self.recording_state();
@@ -747,6 +755,9 @@ impl Review {
       let finish_test_drag = test_input
         && command["drag_px"].is_null()
         && (self.tape.music_drag.as_ref().is_some_and(|drag| {
+          command["control"] == "key-escape"
+            || command["control"] == drag.control() && command["down"] == false
+        }) || self.tape.mixer_drag.is_some_and(|drag| {
           command["control"] == "key-escape"
             || command["control"] == drag.control() && command["down"] == false
         }) || self.tape.gain_drag.is_some()
@@ -883,8 +894,9 @@ impl Review {
         });
         capabilities["clip_audio"] = json!({
           "op":"shot","action":"patch","field":"audio","muted":true,
-          "gain_db":[crate::effects::ClipAudio::MIN_DB,crate::effects::ClipAudio::MAX_DB]
+          "gain_db":[crate::effects::AudioGain::MIN_DB,crate::effects::AudioGain::MAX_DB]
         });
+        capabilities["mixer"] = Self::mixer_capabilities();
         capabilities["assets_actions"] = json!(assets::ACTIONS);
         capabilities["assets_layouts"] = json!(["dock", "browser"]);
         capabilities["assets_align_playheads"] = json!(true);

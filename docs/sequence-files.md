@@ -14,6 +14,8 @@ Managed inputs live under `.clip-review/inputs/` in the clip folder. ImageIO dec
 
 An A1 [clip gain or mute](effects.md#adjust-a1-clip-gain) is stored under the shot ID in the effects recipe. A missing `audio` field means 0 dB and unmuted. The writer omits default settings so unchanged shots in older revisions keep the same recipe representation.
 
+The optional `effects.mixer` stores the [A1 track and Main faders](effects.md#balance-tracks-and-read-stereo-peaks) as `a1` and `main`. Each contains `gain_db` and `muted`. Both start at unity and unmuted. The writer omits `mixer` when both are at their defaults. A2 still uses the music settings below. The panel, meter readings, held peaks and viewer mute belong to the window.
+
 Each revision can reference one A2 track. Its settings include a signed source offset, mix and optional `clip` with `in_ms`, `out_ms`, `fade_in_ms` and `fade_out_ms`. Older revisions without a clip use the whole file with no fades. Moving or trimming a track changes its settings and reuses the embedded audio. The viewer derives the [effective A2 region](agent-music.md#trim-and-fade-a2) from the duration of each revision.
 
 Optional `volume_keys` hold the [A2 volume curve](agent-music.md#automate-music-volume) as ordered `source_ms` and `gain_percent` pairs. Source time is relative to the original audio file, so keys beyond a trim survive moves, saves and relinking. A missing or empty array leaves the track fader unchanged. The viewer omits the array for an empty curve.

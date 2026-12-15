@@ -109,7 +109,13 @@ impl Review {
       .collect();
     cursor.insert(
       "effects".into(),
-      fingerprint(&(&state["effects"], monitors)),
+      fingerprint(&(
+        &state["effects"],
+        monitors,
+        &state["mixer"]["a1"],
+        &state["mixer"]["main"],
+        &state["mixer"]["drag"],
+      )),
     );
     let parked: BTreeMap<_, _> = self
       .tabs
@@ -118,7 +124,11 @@ impl Review {
       .collect();
     cursor.insert(
       "playback".into(),
-      fingerprint(&(playback_token(state), parked)),
+      fingerprint(&(
+        playback_token(state),
+        parked,
+        &state["mixer"]["held_dbfs"]["over"],
+      )),
     );
     cursor
   }
@@ -231,6 +241,7 @@ fn playback_token(state: &Value) -> String {
     source["source_time"] = Value::Null;
   }
   let position = (state["playing"] != true).then_some((
+    &state["mixer"],
     &state["source_ms"],
     &state["tape_ms"],
     &state["source_matches"],

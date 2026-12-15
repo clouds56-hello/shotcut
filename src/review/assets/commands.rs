@@ -339,7 +339,7 @@ impl Review {
           self.pause_for_input(cx);
           self.drafts.clear_copy();
         }
-        self.remember_music(parked, before);
+        self.remember_music(parked, before, cx);
         if parked.is_none() {
           self.sync_music(cx);
         }

@@ -195,7 +195,10 @@ impl Review {
         let gain = if p.frozen || solo {
           0.
         } else {
-          weight * a.amplitude()
+          weight
+            * a.amplitude()
+            * plan.recipe.mixer.a1.amplitude()
+            * plan.recipe.mixer.main.amplitude()
         };
         json!({"gain_db":a.gain_db,"muted":a.muted,"mix_gain":gain})
       });

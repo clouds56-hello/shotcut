@@ -327,6 +327,15 @@ impl Music {
     }
   }
 
+  pub(super) fn fader(&self) -> Option<mixer::MusicFader> {
+    let mix = self.track.as_ref()?.mix;
+    Some(mixer::MusicFader {
+      level: mix.level,
+      enabled: mix.enabled,
+      solo: mix.solo,
+    })
+  }
+
   pub(super) fn monitor_levels(&self, tape: bool, muted: bool) -> (bool, u8) {
     self
       .track
@@ -510,7 +519,7 @@ impl Review {
             music.track = Some(track);
             music.unresolved = None;
             if replacing {
-              view.remember_music(owner.as_deref(), before);
+              view.remember_music(owner.as_deref(), before, cx);
             }
           }
           Err(_) if music.unresolved.is_some() => {
@@ -621,7 +630,7 @@ impl Review {
   /// committed mix with the previous revision. Agent writes record their
   /// operation and actor in the dispatcher instead.
   fn record_music_input(&mut self, before: Option<MusicSettings>, cx: &mut Context<Self>) {
-    self.remember_music(None, before);
+    self.remember_music(None, before, cx);
     self.flush_history(cx);
   }
 

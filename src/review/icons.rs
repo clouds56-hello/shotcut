@@ -44,6 +44,7 @@ pub(super) enum Icon {
   Undo,
   Redo,
   Volume,
+  Mixer,
   Flag(Decision),
   Back,
   Previous,
@@ -207,6 +208,9 @@ impl Icon {
       Self::Previous => glyph!("M12 4l-6 6 6 6"),
       Self::Next => glyph!("M8 4l6 6-6 6"),
       Self::Volume => glyph!("M2 7h3l5-4v14l-5-4H2z M13 7q3 3 0 6 M15.5 4q5.8 6 0 12"),
+      Self::Mixer => {
+        glyph!("M4 2v8m0 4v4 M2 10h4v4H2z M10 2v3m0 4v9 M8 5h4v4H8z M16 2v10m0 4v2 M14 12h4v4h-4z")
+      }
       Self::Muted => glyph!("M2 7h3l5-4v14l-5-4H2z M13.5 7.5l5 5 M13.5 12.5l5-5"),
       Self::Loop => glyph!("M2 9V8q0-3 3-3h12 M14 2l3 3-3 3 M18 11v1q0 3-3 3H3 M6 12l-3 3 3 3"),
       Self::Compare => glyph!("M2 4h16v12H2z M10 2v16 M5 10h2 M13 10h2"),

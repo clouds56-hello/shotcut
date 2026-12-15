@@ -116,13 +116,42 @@ To adjust multiple shots in one undo step, use a single recipe patch. Supply `ta
 {"op":"effects","action":"sample","target_sequence":"short","time_ms":1250}
 ```
 
-Each video input of `effects.sample` reports its A1 settings and `audio.mix_gain`. This linear multiplier includes the transition weight, mute, freeze and A2 Solo. It excludes master mute, the final limiter and the amplitude of the recorded sound. At the middle of a dissolve, a shot at 0 dB contributes half of its original amplitude. The two inputs can have different gains.
+Each video input of `effects.sample` reports its A1 settings and `audio.mix_gain`. This linear multiplier includes shot, A1 track and Main gains, transition weight, mute, freeze and A2 Solo. It excludes viewer mute, the final limiter and the amplitude of the recorded sound. With all gains at unity, each shot contributes half of its original amplitude at the midpoint of a dissolve.
 
 Use `{"op":"view","waveforms":true,"clip_gain":true}` to open the controls on the visible timeline. Watch the `effects` topic for the active shot's committed `state.effects.clip_audio` and a temporary `state.effects.gain_drag`. A drag may refer to another shot. The timeline and history change only on release.
 
+## Balance tracks and read stereo peaks
+
+Open the mixer for the active sequence, adjust two faders together, then set the music level. Send each request separately. The faders work with the panel closed as well.
+
+```jsonl
+{"op":"view","mixer":true}
+{"op":"effects","action":"patch","patch":{"mixer":{"a1":{"gain_db":-6},"main":{"gain_db":-1}}},"dry_run":true}
+{"op":"effects","action":"patch","patch":{"mixer":{"a1":{"gain_db":-6},"main":{"gain_db":-1}}}}
+{"op":"music","action":"set","level":65,"enabled":true,"solo":false}
+{"op":"wait","rendered":true}
+{"op":"state"}
+{"op":"view","reset_mixer_peaks":true}
+```
+
+Both `a1` and `main` accept `gain_db` from −60 to +12 and a boolean `muted`. A mute retains the fader position. Use `"mixer":null` to clear an existing A1 and Main override. [A2](agent-music.md) uses the existing music level, enablement, Solo, fades and volume keys. A1 and Main share the recipe guards, dry run and history described above. Use `target_sequence` for a background tab. To inspect its saved mix, read `effects.list` and `music.state` on that target. Metering follows the visible sequence only.
+
+Read `capabilities.mixer` for supported ranges and channel order. In a sequence, `state.mixer` reports the displayed `a1`, `a2` and `main` faders. A2 is null without a loaded song. During a drag, `drag` identifies the channel and the values preview the proposed mix. The recipe and music settings change on release. A saved comparison is read-only. The panel switch and held peaks stay out of history.
+
+| Field | Meaning |
+| --- | --- |
+| `status` | `hidden`, `loading`, `ready` or `failed`. Check `error` after failure. |
+| `tape_ms` | End of the measured interval on the active sequence clock. Null until a reading is available. |
+| `peak_dbfs` | `a1`, `a2`, `main` and `before_limiter` each contain a left and right peak in dBFS. A silent channel is null. `over` is a pair of booleans for Main before limiting. |
+| `held_dbfs` | Peak values and overloads observed since opening, resetting or changing the mix or timeline. The current sample can immediately set the peak again. |
+
+The meters use up to 80 ms of decoded audio ending at the displayed millisecond. A1 and A2 are post-fader. Main uses the limited stereo PCM sent to the encoder. Monitor volume, viewer mute, playback speed and the output device have no effect on these calculations. These are sample peaks. They do not measure integrated loudness, intersample peaks or the encoded AAC signal.
+
+Use `state` to sample levels during playback. The `playback` watch topic reports paused readings and a change to the held Main overload flags. It skips ordinary frame advances. Closing the panel releases the audio window. Seeking outside the buffered interval temporarily returns `loading` and null readings.
+
 ## Edit and verify a batch
 
-`effects.patch` merges a recipe containing `shots` keyed by placement ID, `transitions` and `look`. Objects merge recursively. Arrays replace their predecessors. A null resets an existing field, for example `"camera":null`. Use `effects.replace` with the `recipe` from `list` to restore an entire recipe in one step. The same optional `effects` object can live beside `shots` in a project shot list.
+`effects.patch` merges a recipe containing `shots` keyed by placement ID, `transitions`, `look` and `mixer`. Objects merge recursively. Arrays replace their predecessors. A null resets an existing field, for example `"camera":null`. Use `effects.replace` with the `recipe` from `list` to restore an entire recipe in one step. The same optional `effects` object can live beside `shots` in a project shot list.
 
 ```jsonl
 {"op":"effects","action":"patch","patch":{"shots":{"turn":{"color":{"saturation":0.08}}},"look":{"filters":{"grain":0.03}}},"dry_run":true}

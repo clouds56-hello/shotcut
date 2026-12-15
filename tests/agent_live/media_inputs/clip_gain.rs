@@ -1,5 +1,8 @@
 use super::*;
 
+#[path = "clip_gain/mixer.rs"]
+mod mixer;
+
 fn open(root: &Path) -> Viewer {
   let mut v = Viewer::launch_with(root, &["--project", "workspace/project.cutproj"]);
   v.change(json!({"op":"project","action":"open","sequence_id":"first"}));

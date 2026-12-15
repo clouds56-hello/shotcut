@@ -492,6 +492,21 @@ fn describe_effects(
     describe_fields(&mut lines, id, &a.filters, &b.filters);
     describe_fields(&mut lines, &format!("{id} bypass"), &a.bypass, &b.bypass);
   }
+  for (name, a, b) in [
+    ("A1 track", before.mixer.a1, after.mixer.a1),
+    ("Main", before.mixer.main, after.mixer.main),
+  ] {
+    if a.gain_db != b.gain_db {
+      lines.push(format!(
+        "{name} gain   {:+.1} dB → {:+.1} dB",
+        a.gain_db, b.gain_db
+      ));
+    }
+    if a.muted != b.muted {
+      let change = if b.muted { "Muted" } else { "Unmuted" };
+      lines.push(format!("{name}   {change}"));
+    }
+  }
   if before.look != after.look {
     describe_fields(&mut lines, "Look", &before.look.color, &after.look.color);
     describe_fields(

@@ -295,3 +295,27 @@ fn repeated_playback_keeps_both_versions_ready_and_preserves_their_own_marks() {
   v.change(json!({"op":"edit","action":"return"}));
   assert!(v.state["timeline_marks"].is_null());
 }
+
+#[cfg(feature = "visual-tests")]
+#[test]
+#[ignore = "checks the smallest hidden viewer with the mixer and a marked selection"]
+fn mixer_shares_ruler_geometry_without_hiding_fit_or_range_controls() {
+  let (_dir, mut v) = project();
+  let click = |control: &str| json!({"op":"test_monitor","control":control});
+  v.change(json!({"op":"music","action":"remove"}));
+  v.change(
+    json!({"op":"view","mixer":true,"waveforms":false,"curves":false,"timeline_thumbnails":"none"}),
+  );
+  v.change(set(333, 900));
+  v.change(click("timeline-range-zoom"));
+  assert!(v.state["view"]["viewport_span_ms"].as_u64().unwrap() < 1360);
+  v.change(click("fit-tape"));
+  assert_eq!(v.state["view"]["viewport_span_ms"], 1360);
+  v.change(json!({"op":"marks","action":"test_drag","edge":"in","delta_px":100,"cancel":false}));
+  // The mixer uses 213px. The 475px ruler advances by 286ms, snapped to frame 18.
+  assert_eq!(v.state["timeline_marks"]["in_ms"], 600);
+  v.change(click("mute-a1"));
+  assert_eq!(v.state["mixer"]["a1"]["muted"], true);
+  assert_eq!(v.state["window_active"], false);
+  assert_eq!(v.state["window_visible"], false);
+}

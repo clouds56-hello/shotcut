@@ -63,10 +63,13 @@ impl Review {
     let compact = height < px(650.) && !preview;
     let audio_enabled = !self.waveforms.hidden && self.source_dir.is_some();
     let narrow = !preview && width <= px(620.);
+    let packed = preview && width < px(960.) && self.tape.marked_range().is_some();
     let small = height < px(715.);
     let lanes = lanes::Lanes::new(preview, small, !self.studio.hide_curves);
     let gutter = if preview { lanes::GUTTER } else { 0. };
-    let track_width = (f32::from(width) - 36. - gutter).max(1.);
+    let mixer_width = self.mixer_width(width);
+    let tape_width = width - mixer_width;
+    let track_width = (f32::from(tape_width) - 36. - gutter).max(1.);
     let handles = preview && self.visible.len() > 1 && !self.comparing_versions();
     let heights = self.track_heights(window.viewport_size());
     let thumbnails = if preview {
@@ -807,137 +810,15 @@ impl Review {
     } else {
       target.description.clone()
     };
-    div()
-      .flex_none()
+    // Keep the transport and zoom controls on the full window width. Only
+    // the tracks, navigator and audio controls share space with the mixer.
+    let tracks = div()
       .flex()
       .flex_col()
-      .border_t_1()
-      .border_color(rgb(0x070809))
-      .bg(rgb(0x16191d))
+      .flex_1()
+      .min_w(px(0.))
       .px(px(18.))
       .pb(px(8.))
-      .children(self.version_tracks(width, cx))
-      .child(
-        div()
-          .h(px(if preview { 34. } else { 28. }))
-          .flex()
-          .items_center()
-          .gap(px(if narrow || (preview && width < px(1120.)) {
-            4.
-          } else {
-            8.
-          }))
-          .when(preview, |bar| bar.child(self.timeline_options_button(cx)))
-          .when(narrow, |bar| {
-            bar.child(
-              div()
-                .id("source-tape-label")
-                .flex_none()
-                .aria_label("Source Tape")
-                .tooltip(hint("Source Tape"))
-                .child(Icon::SourceTape.glyph(TEXT).size(px(17.))),
-            )
-          })
-          .when(!narrow && (!preview || width >= px(980.)), |bar| {
-            bar.child(
-              div()
-                .when_else(
-                  preview,
-                  |label| label.min_w(px(0.)).max_w(px(145.)).truncate(),
-                  |label| label.flex_none(),
-                )
-                .font_weight(gpui::FontWeight::SEMIBOLD)
-                .child(self.edit_title()),
-            )
-          })
-          .when(!preview || width >= px(930.), |bar| {
-            bar.child(
-              timecode(format_time(position))
-                .text_color(rgb(ACCENT))
-                .when(preview && width < px(930.), |label| {
-                  label.text_size(px(11.))
-                }),
-            )
-          })
-          .when(
-            if preview {
-              width > px(1180.)
-            } else {
-              !narrow || (hover.is_none() && skim_time.is_none() && viewport.contains(position))
-            },
-            |bar| {
-              bar.child(timecode(format!("/ {}", format_time(duration))).text_color(rgb(MUTED)))
-            },
-          )
-          .when_some(skim_time, |bar, time| {
-            bar.child(
-              div()
-                .flex()
-                .items_center()
-                .gap_1()
-                .flex_none()
-                .child(Icon::Skim.glyph(ACCENT).size(px(16.)))
-                .child(timecode(format_time(time)).text_color(rgb(TEXT))),
-            )
-          })
-          .when_some(
-            title_flag.filter(|_| !narrow || skim_time.is_none()),
-            |bar, flag| bar.child(flag.badge()),
-          )
-          .when(preview && !self.comparison.active(), |bar| {
-            bar.child(self.timeline_marks_bar(width, cx))
-          })
-          .child(
-            div()
-              .flex_1()
-              .min_w(px(0.))
-              .truncate()
-              .text_color(rgb(if self.tape.moving_shot() {
-                order::INSERT
-              } else if hover.is_some() {
-                TEXT
-              } else {
-                MUTED
-              }))
-              .when(
-                skim_time.is_none()
-                  && ((!narrow && (!preview || width > px(940.)))
-                    || hover.is_some()
-                    || self.tape.moving_shot()),
-                |d| d.child(title),
-              ),
-          )
-          .when(
-            width >= px(if preview { 1380. } else { 700. })
-              && viewport.contains(position)
-              && hover.is_none()
-              && skim_time.is_none(),
-            |header| {
-              header.child(
-                timecode(format!(
-                  "-{}",
-                  format_time(duration.saturating_sub(position))
-                ))
-                .text_color(rgb(MUTED)),
-              )
-            },
-          )
-          .when(!self.comparing_versions(), |row| {
-            row.children(self.add_music_button(cx))
-          })
-          .when(preview, |bar| {
-            bar
-              .child(self.notes_button(false, cx))
-              .child(self.edit_controls(cx))
-          })
-          .when(preview, |bar| {
-            bar
-              .child(div().h(px(17.)).w(px(1.)).bg(rgb(BORDER)))
-              .child(self.curves_button(cx))
-              .child(self.waveform_button(false, cx))
-          })
-          .child(self.zoom_controls(position, width, cx)),
-      )
       .when(
         preview || viewport.duration() > Viewport::MIN_SPAN,
         |panel| panel.child(self.tape_navigator(cx)),
@@ -952,11 +833,155 @@ impl Review {
           .child(div().flex_1().min_w(px(0.)).child(strip)),
       )
       .when(!self.comparing_versions(), |row| {
-        row.children(self.music_controls(width, music_position, cx))
+        row.children(self.music_controls(tape_width, music_position, cx))
       })
       .when(preview && self.studio.timeline_options, |panel| {
         panel.child(self.timeline_options_bar(heights, cx))
-      })
+      });
+    div()
+      .flex_none()
+      .flex()
+      .flex_col()
+      .border_t_1()
+      .border_color(rgb(0x070809))
+      .bg(rgb(0x16191d))
+      .child(
+        div()
+          .flex()
+          .flex_col()
+          .flex_none()
+          .px(px(if packed { 7. } else { 18. }))
+          .children(self.version_tracks(width, cx))
+          .child(
+            div()
+              .h(px(if preview { 34. } else { 28. }))
+              .flex()
+              .items_center()
+              .gap(px(if packed {
+                1.
+              } else if narrow || (preview && width < px(1120.)) {
+                4.
+              } else {
+                8.
+              }))
+              .when(preview, |bar| bar.child(self.timeline_options_button(cx)))
+              .when(preview && !self.comparison.active(), |bar| {
+                bar.child(self.mixer_button(cx))
+              })
+              .when(narrow, |bar| {
+                bar.child(
+                  div()
+                    .id("source-tape-label")
+                    .flex_none()
+                    .aria_label("Source Tape")
+                    .tooltip(hint("Source Tape"))
+                    .child(Icon::SourceTape.glyph(TEXT).size(px(17.))),
+                )
+              })
+              .when(!narrow && (!preview || width >= px(980.)), |bar| {
+                bar.child(
+                  div()
+                    .when_else(
+                      preview,
+                      |label| label.min_w(px(0.)).max_w(px(145.)).truncate(),
+                      |label| label.flex_none(),
+                    )
+                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                    .child(self.edit_title()),
+                )
+              })
+              .when(!preview || !packed && width >= px(930.), |bar| {
+                bar.child(timecode(format_time(position)).text_color(rgb(ACCENT)))
+              })
+              .when(
+                if preview {
+                  width > px(1180.)
+                } else {
+                  !narrow || (hover.is_none() && skim_time.is_none() && viewport.contains(position))
+                },
+                |bar| {
+                  bar.child(timecode(format!("/ {}", format_time(duration))).text_color(rgb(MUTED)))
+                },
+              )
+              .when_some(skim_time.filter(|_| !packed), |bar, time| {
+                bar.child(
+                  div()
+                    .flex()
+                    .items_center()
+                    .gap_1()
+                    .flex_none()
+                    .child(Icon::Skim.glyph(ACCENT).size(px(16.)))
+                    .child(timecode(format_time(time)).text_color(rgb(TEXT))),
+                )
+              })
+              .when_some(
+                title_flag.filter(|_| !narrow || skim_time.is_none()),
+                |bar, flag| bar.child(flag.badge()),
+              )
+              .when(preview && !self.comparison.active(), |bar| {
+                bar.child(self.timeline_marks_bar(width, cx))
+              })
+              .child(
+                div()
+                  .flex_1()
+                  .min_w(px(0.))
+                  .truncate()
+                  .text_color(rgb(if self.tape.moving_shot() {
+                    order::INSERT
+                  } else if hover.is_some() {
+                    TEXT
+                  } else {
+                    MUTED
+                  }))
+                  .when(
+                    skim_time.is_none()
+                      && ((!narrow && (!preview || width > px(940.)))
+                        || hover.is_some()
+                        || self.tape.moving_shot()),
+                    |d| d.child(title),
+                  ),
+              )
+              .when(
+                width >= px(if preview { 1380. } else { 700. })
+                  && viewport.contains(position)
+                  && hover.is_none()
+                  && skim_time.is_none(),
+                |header| {
+                  header.child(
+                    timecode(format!(
+                      "-{}",
+                      format_time(duration.saturating_sub(position))
+                    ))
+                    .text_color(rgb(MUTED)),
+                  )
+                },
+              )
+              .when(!self.comparing_versions(), |row| {
+                row.children(self.add_music_button(cx))
+              })
+              .when(preview, |bar| {
+                bar
+                  .child(self.notes_button(false, cx))
+                  .child(self.edit_controls(cx))
+              })
+              .when(preview, |bar| {
+                bar
+                  .child(div().h(px(17.)).w(px(1.)).bg(rgb(BORDER)))
+                  .child(self.curves_button(cx))
+                  .child(self.waveform_button(false, cx))
+              })
+              .child(self.zoom_controls(position, width, cx)),
+          ),
+      )
+      .child(
+        div()
+          .flex()
+          .flex_none()
+          .child(tracks)
+          .when(mixer_width > px(0.), |row| {
+            row.child(self.mixer_panel(mixer_width, cx))
+          }),
+      )
   }
 
   pub(super) fn begin_tape_drag(

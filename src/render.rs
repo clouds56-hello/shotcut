@@ -17,6 +17,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 pub use cache::video;
+pub(crate) use mix::{MeterWindow, Peaks};
 pub use mix::{audio, cached_audio};
 
 pub(crate) const FPS: u64 = 30;

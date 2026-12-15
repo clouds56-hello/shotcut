@@ -659,7 +659,7 @@ The optional positive integer counts changed replies, including the initial snap
 
 | Topic | What to check |
 | --- | --- |
-| `effects` | Recipe ID, active and parked monitor modes, Inspector, A1 clip settings, live gain drag and loop state. Read `effects` with action `list` for the complete recipe. |
+| `effects` | Recipe ID, active and parked monitor modes, Inspector, A1 clip settings, A1 and Main faders, live gain drag and loop state. Read `effects` with action `list` for the complete recipe. |
 | `render` | Job ID, progress, status, output name and any worker error. |
 | `timeline` | Shot order, retained bounds and effects. `data.cursor.timeline` equals `data.timeline_id` from `timeline` for the same snapshot. |
 | `notes` | Note contents, resolution and panel state. |
@@ -667,7 +667,7 @@ The optional positive integer counts changed replies, including the initial snap
 | `cut` | Comparison panes and adjustments. |
 | `decisions` | Review flags across all clips. |
 | `view` | Filters, panels and timeline view. |
-| `playback` | Current shot, transport transitions, marks, active range handle and paused playhead. Normal frame advance during playback is omitted. |
+| `playback` | Current shot, transport transitions, marks, active range handle paused playhead, paused mixer readings and held output overload flags. Normal frame advance during playback is omitted. |
 | `music` | Track, selection, fades, effective region, volume key count and curve ID, mix settings and the live A2 drag preview. |
 
 The viewer compares snapshots roughly every 120 ms. Several changes can appear together, and a change reversed between samples can go unseen. There is no event replay. A reply can show work in progress. Use `wait` when you need a settled result, then read the relevant details again.
@@ -733,6 +733,7 @@ Each line is one command. The viewer accepts the same operations from the CLI an
 - **Fixed playhead** accepts `{"op":"view","fixed_playhead":true}` in a sequence. Read `state.view.fixed_playhead` (null in the library). `viewport` gives the visible interval clipped to media bounds. `viewport_span_ms` includes empty space before and after the sequence. A pinned view maps the current `tape_ms` to the center at any zoom. Fit releases the playhead unless the same request explicitly fixes it. The `view` watch topic reports zoom and paused seeks without sending a notification for every playback tick.
 - **Timeline display** accepts `{"op":"view","timeline_options":true,"timeline_thumbnails":"head_tail","video_height":80,"audio_height":36}` in a sequence. The bar can stay closed while applying the other fields. Choose `filmstrip`, `head_tail` or `none`. Heights in logical pixels accept 32–128 for video and 18–72 for audio. Pass 0 for automatic sizing. The preferred heights and thumbnail mode persist with `--resume`. Read the actual sizes in `state.view.track_heights` (`video`, `source_audio`, `music`). A small window can limit them and hidden source audio has height 0. These changes appear under the `view` watch topic.
 - **A1 clip gain** accepts `{"op":"view","waveforms":true,"clip_gain":true}` in a sequence. The switch is local to the window. Use [shot.patch](effects.md#adjust-a1-clip-gain) to change a placement's gain or mute with either control layout.
+- **Mixer** accepts `{"op":"view","mixer":true}` on a sequence. Read `state.mixer` for A1, A2 and Main faders, stereo sample peaks and overloads. Reset the held readings with `{"op":"view","reset_mixer_peaks":true}`. See [track settings and meter fields](effects.md#balance-tracks-and-read-stereo-peaks).
 - **Music volume** accepts `{"op":"view","volume_curve":true}` to expand the A2 lane and show its keyframes. This setting changes the window and leaves sequence history intact.
 - **Tracks** in the sequence viewer share the timeline ruler. V1 opens the shot overview, A1 cycles the source waveform height and A2 toggles the music hits. Click Camera or Speed to open that Inspector section at the playhead. The Curves button and `{"op":"view","curves":false}` collapse both motion lanes without changing playback, the recipe or the audio. Read the preference in `state.view.curves`. Hovering over a motion diamond updates `state.view.hovered_key` and the `view` watch cursor. It reports `shot_id`, `inspector_section`, `key_index`, `tape_ms` and the formatted `value`, or null away from a diamond. Clicking uses the same target as a key seek with `inspect:true`. Dragging scrubs continuously.
 - `state.view.monitor_sections` lists the Inspector shortcuts currently available above the sequence viewer. An overlap offers `transition`. Other frames offer `camera`, `speed` or both when space allows. A small viewer may have none. Use `{"op":"view","inspector":true,"inspector_section":"speed"}` to inspect any supported section regardless of available space. The `view` watch cursor follows these changes.

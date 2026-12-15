@@ -1,6 +1,7 @@
 use super::cache::{Key, cached};
 use super::process::{Pending, Process, directory, ffmpeg, local};
-use super::{Plan, Point, check, validate};
+use super::{Music, Plan, Point, check, validate};
+use crate::effects::TrackMix;
 use std::collections::HashMap;
 use std::fs::File;
 use std::io::{BufWriter, Read, Write};
@@ -16,6 +17,54 @@ const WRITE_ERROR: &str = "Cannot write the soundtrack.";
 type Stereo = [f32; 2];
 type Block = [Stereo; SAMPLES];
 
+mod meters;
+pub(crate) use meters::{MeterWindow, Peaks};
+
+struct Inputs {
+  a1: Block,
+  a2: Block,
+}
+
+/// The exporter and the meters use exactly the same summing and limiting.
+/// Keep the raw channels separate until here so opposite phases can cancel.
+struct Bus<'a> {
+  a1: f32,
+  main: f32,
+  music: Option<&'a Music>,
+  level: u8,
+}
+
+impl<'a> Bus<'a> {
+  fn new(settings: TrackMix, music: Option<&'a Music>, level: u8) -> Self {
+    Self {
+      a1: if music.is_some_and(|m| m.solo) {
+        0.
+      } else {
+        settings.a1.amplitude() as f32
+      },
+      main: settings.main.amplitude() as f32,
+      music,
+      level,
+    }
+  }
+
+  fn samples(&self, input: &Inputs, time: u64, mut sample: impl FnMut(usize, f32, f32, f32, i16)) {
+    let music = self.music.and_then(|m| Some((m.region?, &m.curve)));
+    for i in 0..SAMPLES {
+      let gain = music.map_or(0., |(region, curve)| {
+        let t = time as f64 + i as f64 / SAMPLES as f64;
+        region.levels(curve, self.level, t).1 as f32
+      });
+      for ch in 0..2 {
+        let a1 = input.a1[i][ch] * self.a1;
+        let a2 = input.a2[i][ch] * gain;
+        let main = (a1 + a2) * self.main;
+        sample(i * 2 + ch, a1, a2, main, limited(main));
+      }
+    }
+  }
+}
+
 /// Write one stereo 16-bit WAV, with the first sample at range.start.
 pub fn audio(
   plan: &Plan,
@@ -30,13 +79,18 @@ pub fn audio(
   let header = wav_header(range.end - range.start)?;
   file.write_all(&header).map_err(|_| WRITE_ERROR)?;
   let mut mixer = Mixer::new(plan, &range, cancel)?;
+  let bus = Bus::new(
+    plan.recipe.mixer,
+    plan.music.as_ref(),
+    plan.music.as_ref().map_or(0, |m| m.level),
+  );
   for time in range {
     check(cancel)?;
     let block = mixer.block(time, cancel)?;
     let mut bytes = [0; SAMPLES * 4];
-    for (sample, out) in block.iter().flatten().zip(bytes.as_chunks_mut::<2>().0) {
-      out.copy_from_slice(&limited(*sample).to_le_bytes());
-    }
+    bus.samples(&block, time, |index, _, _, _, value| {
+      bytes[index * 2..index * 2 + 2].copy_from_slice(&value.to_le_bytes());
+    });
     file.write_all(&bytes).map_err(|_| WRITE_ERROR)?;
   }
   file.flush().map_err(|_| WRITE_ERROR)?;
@@ -52,15 +106,15 @@ pub fn cached_audio(
 ) -> Result<PathBuf, String> {
   validate(plan, &range)?;
   check(cancel)?;
-  let mut key = Key::new("audio-4");
-  key.add(&(&range, &plan.timeline))?;
+  let mut key = Key::new("audio-5");
+  key.add(&(&range, &plan.timeline, plan.recipe.mixer))?;
   if let Some(track) = &plan.music {
     key.add(&(track.level, track.region, track.solo, &track.curve))?;
     if track.audio_start(&range).is_some() {
       key.media(&track.path)?;
     }
   }
-  if !plan.music.as_ref().is_some_and(|m| m.solo) {
+  if source_active(plan) {
     // A library preview may cover a single clip. Missing media elsewhere
     // on the tape should never stop that interval from playing.
     let first = plan.timeline.sample(range.start as f64).first.row;
@@ -108,6 +162,10 @@ fn limited(x: f32) -> i16 {
     x
   };
   (value * i16::MAX as f32).round() as i16
+}
+
+fn source_active(plan: &Plan) -> bool {
+  !plan.recipe.mixer.a1.muted && !plan.music.as_ref().is_some_and(|m| m.solo)
 }
 
 fn clip_gain(plan: &Plan, shot: &super::Shot) -> f64 {
@@ -160,9 +218,12 @@ impl<'a> Mixer<'a> {
     })
   }
 
-  fn block(&mut self, t: u64, cancel: &AtomicBool) -> Result<Block, String> {
-    let mut block = [[0.; 2]; SAMPLES];
-    if !self.plan.music.as_ref().is_some_and(|m| m.solo) {
+  fn block(&mut self, t: u64, cancel: &AtomicBool) -> Result<Inputs, String> {
+    let mut block = Inputs {
+      a1: [[0.; 2]; SAMPLES],
+      a2: [[0.; 2]; SAMPLES],
+    };
+    if source_active(self.plan) {
       let a = self.plan.timeline.sample(t as f64);
       let b = self
         .plan
@@ -172,14 +233,14 @@ impl<'a> Mixer<'a> {
         .rows
         .retain(|&row, _| row == a.first.row || a.second.is_some_and(|p| p.row == row));
       self.layer(
-        &mut block,
+        &mut block.a1,
         a.first,
         b.first,
         (1. - a.progress, 1. - b.progress),
         cancel,
       )?;
       if let (Some(first), Some(last)) = (a.second, b.second) {
-        self.layer(&mut block, first, last, (a.progress, b.progress), cancel)?;
+        self.layer(&mut block.a1, first, last, (a.progress, b.progress), cancel)?;
       }
     }
     if let (Some(m), Some(track)) = (&self.plan.music, &mut self.music)
@@ -187,12 +248,11 @@ impl<'a> Mixer<'a> {
       && let Some(ms) = region.source_at(t)
     {
       let start = ms as f64 * SAMPLES as f64;
-      let span = (SAMPLES - 1) as f64 / SAMPLES as f64;
       track.mix(
-        &mut block,
+        &mut block.a2,
         start,
         start + (SAMPLES - 1) as f64,
-        |u| region.levels(&m.curve, m.level, t as f64 + u * span).1,
+        |_| 1.,
         cancel,
       )?;
     }

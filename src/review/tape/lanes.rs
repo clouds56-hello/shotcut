@@ -61,7 +61,11 @@ impl Review {
     music: f32,
     cx: &Context<Self>,
   ) -> Div {
-    let (source_muted, music_level) = self.music.monitor_levels(self.tape.enabled, self.muted);
+    let mixer = self.tape.recipe.mixer;
+    let (source_muted, music_level) = self
+      .music
+      .monitor_levels(self.tape.enabled, self.muted || mixer.main.muted);
+    let source_muted = source_muted || mixer.a1.muted;
     let mute_icon = || Icon::Muted.glyph(0xff938b).size(px(13.));
     let track = |id: &'static str, label: &'static str, height: f32, color: u32| {
       div()
@@ -140,6 +144,8 @@ impl Review {
         .cursor_pointer()
         .tooltip(hint(if self.muted {
           "Playback muted. Cycle source waveform height    Shift-W"
+        } else if mixer.a1.muted || mixer.main.muted {
+          "Muted in the mixer. Cycle source waveform height    Shift-W"
         } else if source_muted {
           "Music solo mutes source audio. Cycle waveform height    Shift-W"
         } else {

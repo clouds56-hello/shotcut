@@ -10,6 +10,7 @@ mod icons;
 use icons::{Icon, icon_button};
 mod marker_pins;
 mod marks;
+mod mixer;
 mod music;
 mod notes;
 mod playhead;
@@ -261,6 +262,11 @@ impl Review {
           }
           view.refresh_player(cx);
           view.advance_version_cuts(cx);
+          // Offscreen and occluded windows do not get a draw for every
+          // decoded picture. Keep the meter snapshot on the playback clock.
+          if view.studio.mixer.open {
+            view.request_meters(cx);
+          }
           view.poll_source_viewer(cx)
             || view.drafts.busy()
             || view.notes.saving()

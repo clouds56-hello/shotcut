@@ -89,9 +89,9 @@ impl Review {
         v.commit_audio(
           key,
           if reset {
-            ClipAudio::default()
+            AudioGain::default()
           } else {
-            ClipAudio {
+            AudioGain {
               muted: !muted,
               ..settings
             }
@@ -209,7 +209,7 @@ impl Review {
             v.focus_player(w, cx);
             v.commit_audio(
               key,
-              ClipAudio {
+              AudioGain {
                 muted: !settings.muted,
                 ..settings
               },

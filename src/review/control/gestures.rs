@@ -213,13 +213,15 @@ impl Review {
       "cancel-music-move" => ("music-move", true),
       other => (other, false),
     };
-    let along_y = control == "wipe-divider" && !self.vertical_wipe();
     let (control, double) = match control.strip_prefix("reset-") {
+      Some(id @ ("mixer-a1" | "mixer-a2" | "mixer-main")) => (id, true),
       Some(id @ ("music-trim-in" | "music-trim-out" | "music-fade-in" | "music-fade-out")) => {
         (id, true)
       }
       _ => (control, false),
     };
+    let mixer_drag = matches!(control, "mixer-a1" | "mixer-a2" | "mixer-main");
+    let along_y = mixer_drag || control == "wipe-divider" && !self.vertical_wipe();
     let music_drag = matches!(
       control,
       "music-move"
@@ -231,6 +233,7 @@ impl Review {
     );
     if (drag_px.is_some()
       && !music_drag
+      && !mixer_drag
       && !matches!(
         control,
         "tape-navigator"
@@ -344,16 +347,18 @@ impl Review {
     {
       return Err("Pause the viewer and select a control on the current page.".into());
     }
-    let hold_drag = music_drag && down == Some(true);
+    let hold_drag = (music_drag || mixer_drag) && down == Some(true);
     let gain_release =
       control == "clip-gain-line" && down == Some(false) && self.tape.gain_drag.is_some();
-    if music_drag {
+    if music_drag || mixer_drag {
       if down.is_some()
         && (cancel
           || hold_drag != drag_px.is_some()
-          || !hold_drag && self.tape.music_drag.is_none())
+          || !hold_drag && self.tape.music_drag.is_none() && self.tape.mixer_drag.is_none())
       {
-        return Err("Start an A2 drag with a distance and release it without a distance.".into());
+        return Err(
+          "Start an audio drag with a distance and release it without a distance.".into(),
+        );
       }
     } else if !gain_release && down.is_some() != matches!(control, "hold-source" | "key-b") {
       return Err("Only hold-source and key-b require a down state.".into());
@@ -394,7 +399,7 @@ impl Review {
       _ => (control, false),
     };
     let (key, position) = match control {
-      _ if gain_release || music_drag && down == Some(false) => {
+      _ if gain_release || (music_drag || mixer_drag) && down == Some(false) => {
         (None, Some(window.mouse_position()))
       }
       "key-b" => (Some("b"), None),

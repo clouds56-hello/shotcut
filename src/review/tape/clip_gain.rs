@@ -3,7 +3,7 @@
 mod view;
 
 use super::*;
-use crate::effects::ClipAudio;
+use crate::effects::AudioGain;
 use gpui::MouseDownEvent;
 use serde_json::{Value, json};
 
@@ -12,26 +12,26 @@ pub(in crate::review) struct Drag {
   key: usize,
   origin_y: Pixels,
   span: f32,
-  original: ClipAudio,
-  preview: ClipAudio,
+  original: AudioGain,
+  preview: AudioGain,
 }
 
 // Give the +/-12 dB range most of the travel, with a longer tail for
 // reducing loud background sound. Keep unity at 65% of the lane.
-fn position(db: f64) -> f32 {
+pub(in crate::review) fn position(db: f64) -> f32 {
   if db < -12. {
-    (0.30 * (db - ClipAudio::MIN_DB) / (-12. - ClipAudio::MIN_DB)) as f32
+    (0.30 * (db - AudioGain::MIN_DB) / (-12. - AudioGain::MIN_DB)) as f32
   } else {
-    (0.30 + 0.70 * (db + 12.) / (ClipAudio::MAX_DB + 12.)) as f32
+    (0.30 + 0.70 * (db + 12.) / (AudioGain::MAX_DB + 12.)) as f32
   }
 }
 
-fn gain_at(fraction: f32) -> f64 {
+pub(in crate::review) fn gain_at(fraction: f32) -> f64 {
   let f = f64::from(fraction.clamp(0., 1.));
   let db = if f < 0.30 {
-    ClipAudio::MIN_DB + f / 0.30 * (-12. - ClipAudio::MIN_DB)
+    AudioGain::MIN_DB + f / 0.30 * (-12. - AudioGain::MIN_DB)
   } else {
-    -12. + (f - 0.30) / 0.70 * (ClipAudio::MAX_DB + 12.)
+    -12. + (f - 0.30) / 0.70 * (AudioGain::MAX_DB + 12.)
   };
   (db * 10.).round() / 10.
 }
@@ -73,7 +73,7 @@ impl Review {
     json!({"shot_id":self.shot_id(drag.key),"gain_db":drag.preview.gain_db,"muted":drag.preview.muted})
   }
 
-  pub(in crate::review) fn displayed_audio(&self, key: usize) -> ClipAudio {
+  pub(in crate::review) fn displayed_audio(&self, key: usize) -> AudioGain {
     self
       .tape
       .gain_drag
@@ -85,7 +85,7 @@ impl Review {
     self.can_trim() && !self.comparison.active() && !self.assets.pending()
   }
 
-  fn commit_audio(&mut self, key: usize, settings: ClipAudio, cx: &mut Context<Self>) {
+  fn commit_audio(&mut self, key: usize, settings: AudioGain, cx: &mut Context<Self>) {
     if !self.can_edit_clip_gain() || !self.visible.contains(&key) {
       return;
     }
@@ -119,7 +119,7 @@ impl Review {
     if e.click_count == 2 {
       self.commit_audio(
         key,
-        ClipAudio {
+        AudioGain {
           gain_db: 0.,
           ..original
         },
@@ -174,7 +174,7 @@ mod tests {
       let db = f64::from(tenth) / 10.;
       assert_eq!(gain_at(position(db)), db);
     }
-    let original = ClipAudio {
+    let original = AudioGain {
       gain_db: -2.01,
       muted: true,
     };

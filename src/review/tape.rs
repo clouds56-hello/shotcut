@@ -1,4 +1,5 @@
 mod clip_gain;
+pub(super) use clip_gain::{gain_at, position as gain_position};
 mod clip_markers;
 mod comparison;
 mod cuts;
@@ -55,6 +56,7 @@ pub(super) struct SourceTape {
   drag: Option<Drag>,
   pub(super) music_drag: Option<music::Drag>,
   pub(super) gain_drag: Option<clip_gain::Drag>,
+  pub(super) mixer_drag: Option<mixer::Drag>,
   pub(super) wheel_seek: Option<(u64, std::time::Instant)>,
   order: order::Order,
   hover: Option<Hover>,
@@ -325,6 +327,7 @@ impl SourceTape {
     self.cancel_move();
     self.music_drag = None;
     self.gain_drag = None;
+    self.mixer_drag = None;
     self.drag = None;
     self.wheel_seek = None;
     self.thumb_grab = None;
@@ -363,6 +366,7 @@ impl SourceTape {
     self.drag.is_some()
       || self.music_drag.is_some()
       || self.gain_drag.is_some()
+      || self.mixer_drag.is_some()
       || self.thumb_grab.is_some()
       || self.moving_shot()
       || self.wheel_seek.is_some()
