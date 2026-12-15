@@ -43,7 +43,7 @@ impl Hits {
       .iter()
       .copied()
       .filter(|&time| {
-        time < placement.duration_ms
+        placement.retained().contains(&time)
           && time
             .checked_add_signed(placement.start_ms)
             .is_some_and(|pos| pos < duration)
@@ -204,6 +204,7 @@ mod tests {
     let mut song = Placement {
       start_ms: -150,
       duration_ms: 1700,
+      clip: Default::default(),
     };
     let hits = Hits::new(vec![100, 300, 500, 700, 860, 1100]);
     let offset = |ms| hits.offset(song, ms, 700);
@@ -222,6 +223,7 @@ mod tests {
     let mut song = Placement {
       start_ms: 100,
       duration_ms: 2000,
+      clip: Default::default(),
     };
     let mut hits = Hits::new(vec![550, 1100]);
     hits.align(&mut song, 500, 3000);

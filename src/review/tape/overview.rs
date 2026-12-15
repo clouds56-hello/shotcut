@@ -493,7 +493,7 @@ impl Review {
           strip.children(
             self
               .music
-              .lane(viewport.start()..viewport.end())
+              .lane(viewport.start()..viewport.end(), viewport.duration())
               .map(|music| {
                 music
                   .absolute()

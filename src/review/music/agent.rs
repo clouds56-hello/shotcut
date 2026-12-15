@@ -13,6 +13,10 @@ enum Command {
   },
   Set(Changes),
   Place(placement::Request),
+  Clip(clip::Patch),
+  Sample {
+    tape_ms: u64,
+  },
   Hits {
     #[serde(default)]
     offset: usize,
@@ -49,7 +53,7 @@ fn registered_path(paths: &[PathBuf], number: NonZeroUsize) -> Result<PathBuf, S
 fn track_number(paths: &[PathBuf], current: &Path) -> Option<usize> {
   paths
     .iter()
-    .position(|path| path == current)
+    .position(|path| same_music_source(path, current))
     .map(|index| index + 1)
 }
 
@@ -131,7 +135,7 @@ fn hit_page(
     .map(|&source_ms| {
       let tape_ms = source_ms
         .checked_add_signed(placement.start_ms)
-        .filter(|&ms| ms < duration && source_ms < placement.duration_ms);
+        .filter(|&ms| ms < duration && placement.retained().contains(&source_ms));
       json!({ "source_ms": source_ms, "tape_ms": tape_ms })
     })
     .collect();
@@ -201,7 +205,9 @@ impl Review {
       "output_level": output_level,
       "duration_ms": track.map(|t| t.placement.duration_ms),
       "start_ms": referenced.then_some(start_ms),
-      "drag": target.tape.music_drag.as_ref().map(|drag| drag.plan),
+      "clip": track.map(|t| t.placement.clip).or_else(|| music.unresolved.as_ref().map(|m| m.clip)),
+      "region": music.region(duration),
+      "drag": target.tape.music_drag.as_ref().map(Drag::state),
       "level": referenced.then_some(mix.level),
       "enabled": referenced.then_some(mix.enabled),
       "solo": referenced.then_some(mix.solo),
@@ -232,6 +238,23 @@ impl Review {
       return Err("Wait for music to finish loading.".into());
     }
     let duration = target.tape.duration();
+    if let Command::Sample { tape_ms } = command {
+      if tape_ms >= duration {
+        return Err("Sample a time inside the timeline.".into());
+      }
+      let track = target
+        .music
+        .track
+        .as_ref()
+        .ok_or("No music track is loaded.")?;
+      let region = track.placement.region(duration);
+      let gain = region.map_or(0., |r| r.gain(tape_ms as f64));
+      let (_, level) = track.mix.levels(target.tape.enabled, false);
+      return Ok(json!({
+        "tape_ms":tape_ms, "source_ms":region.and_then(|r| r.source_at(tape_ms)),
+        "gain":gain, "level_percent":f64::from(level)*gain,
+      }));
+    }
     if let Command::Hits { offset, limit } = command {
       let track = target
         .music
@@ -249,23 +272,53 @@ impl Review {
     if parked.is_none() && self.comparing_versions() {
       return Err("Saved version comparison is read-only.".into());
     }
-    let plan = if let Command::Place(request) = &command {
-      if parked.is_none() && self.comparison.active() {
-        return Err("Finish comparing the cut before positioning the soundtrack.".into());
+    if matches!(command, Command::Clip(_) | Command::Place(_))
+      && parked.is_none()
+      && self.comparison.active()
+    {
+      return Err("Finish comparing the cut before editing the music clip.".into());
+    }
+    // Resolve before mutably borrowing the tab. The same plan is returned
+    // for a dry run and a committed edit.
+    let current = || {
+      target
+        .music
+        .track
+        .as_ref()
+        .map(|t| t.placement)
+        .ok_or("No music track is loaded.")
+    };
+    let plan = match &command {
+      Command::Place(request) => {
+        if parked.is_none()
+          && request.uses_playhead()
+          && (self.transport_rate() != 0. || self.snapshot.seeking || self.tape.handoff_pending())
+        {
+          return Err("Pause on the target frame or specify a timeline position.".into());
+        }
+        let spot = request.plan(&target)?;
+        if request.dry_run {
+          return Ok(json!(spot));
+        }
+        Some((
+          Placement {
+            start_ms: spot.start_ms,
+            ..current()?
+          },
+          json!(spot),
+        ))
       }
-      if parked.is_none()
-        && request.uses_playhead()
-        && (self.transport_rate() != 0. || self.snapshot.seeking || self.tape.handoff_pending())
-      {
-        return Err("Pause on the target frame or specify a timeline position.".into());
+      Command::Clip(request) => {
+        let mut placement = current()?;
+        let edit = request.plan(placement, duration)?;
+        if request.dry_run {
+          return Ok(json!(edit));
+        }
+        placement.start_ms = edit.start_ms;
+        placement.clip = edit.clip;
+        Some((placement, json!(edit)))
       }
-      let plan = request.plan(&target)?;
-      if request.dry_run {
-        return Ok(json!(plan));
-      }
-      Some(plan)
-    } else {
-      None
+      _ => None,
     };
     if parked.is_none()
       && (self.loading
@@ -314,36 +367,36 @@ impl Review {
     let mut enable_tape = false;
     let music = self.tab_music_mut(parked);
     let track = music.track.as_mut().ok_or("No music track is loaded.")?;
-    let start = track.placement.start_ms;
-    match command {
-      Command::Set(changes) => {
-        let (mix, placement) = changes.check(track.mix, track.placement, duration)?;
+    let original = track.placement;
+    let response = match (command, plan) {
+      (_, Some((next, data))) => {
+        track.set_placement(next);
+        Some(data)
+      }
+      (Command::Set(changes), _) => {
+        let (mix, placement) = changes.check(track.mix, original, duration)?;
         track.mix = mix;
-        track.set_start(placement.start_ms);
+        track.set_placement(placement);
         if let Some(visible) = changes.show_hits {
           track.hits.visible = visible;
         }
-        if changes.enabled == Some(true) || changes.solo == Some(true) {
-          enable_tape = true;
-        }
+        enable_tape = changes.enabled == Some(true) || changes.solo == Some(true);
+        None
       }
-      Command::Place(_) => {
-        let move_to = plan.expect("validated music placement");
-        track.set_start(move_to.start_ms);
-      }
-      Command::Align {} | Command::Undo {} => {
+      (op @ (Command::Align {} | Command::Undo {}), _) => {
         let join = join.ok_or("Open a cut in Compare and wait for both frames.")?;
         align(
           &mut track.hits,
           &mut track.placement,
           join,
           duration,
-          matches!(command, Command::Undo {}),
+          matches!(op, Command::Undo {}),
         )?;
+        None
       }
       _ => unreachable!(),
-    }
-    if track.placement.start_ms != start {
+    };
+    if track.placement != original {
       music.pause();
     }
     music.error = None;
@@ -361,7 +414,7 @@ impl Review {
       self.sync_music(cx);
       cx.notify();
     }
-    Ok(plan.map_or_else(|| self.music_state_for(parked), |p| json!(p)))
+    Ok(response.unwrap_or_else(|| self.music_state_for(parked)))
   }
 }
 
@@ -373,6 +426,7 @@ mod tests {
     Placement {
       start_ms: 0,
       duration_ms: 1000,
+      clip: Default::default(),
     }
   }
 

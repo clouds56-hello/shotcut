@@ -10,6 +10,12 @@ The first placement writes one clip JSON with the original filename and `image_s
 
 Managed inputs live under `.clip-review/inputs/` in the clip folder. ImageIO decodes the oriented picture. FFmpeg makes a reusable 16:9 H.264 hold under `.clip-review/stills-v1/`, fitting the complete image on black up to 3840 × 2160. The renderer samples one frame while continuing to evaluate motion, color and transitions in timeline time. Stills contribute silence to A1. Opening a portable document in a fresh workspace extracts the originals and builds any missing playback copies. Camera originals still need to be linked.
 
+### Music in a sequence
+
+Each revision can reference one A2 track. Its settings include a signed source offset, mix and optional `clip` with `in_ms`, `out_ms`, `fade_in_ms` and `fade_out_ms`. Older revisions without a clip use the whole file with no fades. Moving or trimming a track changes its settings and reuses the embedded audio. The viewer derives the [effective A2 region](agent-music.md#trim-and-fade-a2) from the duration of each revision.
+
+On reopen the viewer restores embedded audio under `.clip-review/audio/`. When an input in the same workspace has the same filename and verified content hash, selecting it shows the existing A2 placement and lets you move it while keeping the trim and mix. A different recording with the same filename remains a separate input.
+
 ## Migration
 
 Build the app with `cargo build`. Run the following commands from the repository root. Use a fresh destination each time.

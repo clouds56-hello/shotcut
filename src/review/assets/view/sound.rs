@@ -221,7 +221,13 @@ impl Review {
     } else {
       "Add to A2"
     };
-    let offset = self.aligned_music_start(None);
+    let offset = self.aligned_music_start(None, reposition).map(|offset| {
+      if reposition {
+        offset.saturating_sub(self.music.at_tape_start())
+      } else {
+        offset
+      }
+    });
     let apply = |align_playheads: bool| {
       let id = asset_id.clone();
       cx.listener(move |v, _, w, cx| {
@@ -287,14 +293,14 @@ impl Review {
             Icon::AddMusic
           },
           if reposition {
-            "Reset the A2 start to zero and keep the mix".into()
+            "Place the retained A2 selection at the start and keep the mix".into()
           } else {
             format!("{label} from the beginning    Start 0 ms · {level}%")
           },
           !reposition,
         )
         .when_else(
-          usage.is_some_and(|u| u.start_ms == 0),
+          usage.is_some_and(|u| u.start_ms == self.music.at_tape_start()),
           |button| button.opacity(0.4).cursor_default(),
           |button| button.on_click(apply(false)),
         ),

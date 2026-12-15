@@ -84,7 +84,7 @@ pub(super) fn asset_path(root: &Path, key: &str, kind: &str) -> Result<PathBuf> 
   );
   let dir = match kind {
     "image" => return inputs::input_path(root, digest, name),
-    "music" => folder(root, &[".clip-review", "audio", digest])?,
+    "music" => folder(root, &[".clip-review", inputs::EMBEDDED_MUSIC, digest])?,
     "lut" => {
       crate::compositor::validate_lut_name(name).map_err(anyhow::Error::msg)?;
       folder(root, &[".clip-review", "luts"])?

@@ -16,7 +16,8 @@ pub(in crate::review) struct SourceUse {
 impl Review {
   pub(in crate::review) fn music_source_use(&self, path: &Path) -> Option<SourceUse> {
     let track = self.music.track.as_ref()?;
-    if self.preview.is_none() || track.path != path || self.comparing_versions() {
+    if self.preview.is_none() || !same_music_source(&track.path, path) || self.comparing_versions()
+    {
       return None;
     }
     let placement = self.displayed_music()?;
@@ -32,6 +33,20 @@ impl Review {
 }
 
 impl Music {
+  pub(in crate::review) fn at_tape_start(&self) -> i64 {
+    self
+      .track
+      .as_ref()
+      .map_or(0, |track| -(track.placement.clip.in_ms as i64))
+  }
+
+  pub(in crate::review) fn retains(&self, ms: u64) -> bool {
+    self
+      .track
+      .as_ref()
+      .is_some_and(|track| track.placement.retained().contains(&ms))
+  }
+
   pub(in crate::review) fn reposition_asset(
     &mut self,
     path: &Path,
@@ -41,7 +56,7 @@ impl Music {
     let track = self
       .track
       .as_mut()
-      .filter(|track| track.path == path)
+      .filter(|track| same_music_source(&track.path, path))
       .ok_or("The selected file does not match the current A2 track.")?;
     track.placement.at_start(start_ms, duration)?;
     let level = track.mix.level;
@@ -110,8 +125,9 @@ impl Placement {
     target: Target,
   ) -> Result<Plan, String> {
     // Either exclusive end is a valid sync point if the clips still overlap.
-    if source_ms > self.duration_ms || (hit.is_some() && source_ms == self.duration_ms) {
-      return Err("Choose a position inside the soundtrack.".into());
+    let retained = self.retained();
+    if !(retained.contains(&source_ms) || hit.is_none() && source_ms == retained.end) {
+      return Err("Choose a position inside the retained music selection.".into());
     }
     if tape_ms > duration || duration == 0 {
       return Err("Choose a position on the timeline.".into());
@@ -173,8 +189,15 @@ impl Request {
 
 impl Track {
   pub(super) fn set_start(&mut self, start_ms: i64) {
-    if self.placement.start_ms != start_ms {
-      self.placement.start_ms = start_ms;
+    self.set_placement(Placement {
+      start_ms,
+      ..self.placement
+    });
+  }
+
+  pub(super) fn set_placement(&mut self, placement: Placement) {
+    if self.placement != placement {
+      self.placement = placement;
       self.hits.clear_undo();
     }
   }
@@ -189,6 +212,7 @@ mod tests {
     let song = Placement {
       start_ms: -320,
       duration_ms: 2300,
+      clip: Default::default(),
     };
     let place = |source, tape| song.place(1500, source, None, tape, Target::Position);
     let early = place(1800, 200).unwrap();

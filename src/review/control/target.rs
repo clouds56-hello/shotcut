@@ -45,7 +45,7 @@ fn supports_target(command: &Value) -> bool {
     ),
     Some("music") => matches!(
       action,
-      "" | "state" | "load" | "set" | "place" | "remove" | "hits"
+      "" | "state" | "load" | "set" | "place" | "clip" | "sample" | "remove" | "hits"
     ),
     Some("render") => matches!(action, "frame" | "range" | "export"),
     _ => false,

@@ -46,6 +46,7 @@ impl Analysis {
   pub(super) fn open(self, settings: MusicSettings, offscreen: bool) -> Result<Track, String> {
     let (duration, player) = MusicPlayer::open(&settings.path, offscreen)?;
     let duration_ms = self.duration_ms.min(duration);
+    settings.clip.validate(Some(duration_ms))?;
     Ok(Track {
       mix: settings.mix(),
       path: settings.path,
@@ -53,13 +54,14 @@ impl Analysis {
       placement: Placement {
         start_ms: settings.start_ms,
         duration_ms,
+        clip: settings.clip,
       },
       peaks: self.peaks,
       hits: hits::Hits::new(self.hits),
       running: false,
       needs_prime: true,
       gate: Default::default(),
-      volume: 0,
+      volume: 0.,
     })
   }
 }

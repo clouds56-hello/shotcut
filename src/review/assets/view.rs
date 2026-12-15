@@ -188,14 +188,10 @@ impl Review {
     else {
       return row;
     };
-    if self.tape.music_drag.is_some() {
+    if let Some(drag) = &self.tape.music_drag {
       return row
         .text_color(rgb(ACCENT))
-        .child(div().truncate().child(if compact {
-          "Move A2   ·   Esc to cancel"
-        } else {
-          "Move A2   ·   ⌥ Free move   ·   Esc to cancel"
-        }));
+        .child(div().truncate().child(drag.hint(compact)));
     }
     if !self.can_trim() || self.source_dir.is_none() || self.comparison.active() {
       return row

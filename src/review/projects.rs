@@ -83,6 +83,7 @@ impl Sequence {
     Some(music::MusicSettings {
       path: path.clone(),
       start_ms: 0,
+      clip: Default::default(),
       enabled: true,
       level: if mix.is_some() { 100 } else { 70 },
       solo: mix.is_some(),

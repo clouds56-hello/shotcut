@@ -52,11 +52,11 @@ pub fn cached_audio(
 ) -> Result<PathBuf, String> {
   validate(plan, &range)?;
   check(cancel)?;
-  let mut key = Key::new("audio-1");
+  let mut key = Key::new("audio-2");
   key.add(&(&range, &plan.timeline))?;
   if let Some(track) = &plan.music {
-    key.add(&(track.level, track.start_ms, track.solo))?;
-    if track.level != 0 && music_ms(range.end - 1, track.start_ms).is_some() {
+    key.add(&(track.level, track.region, track.solo))?;
+    if track.audio_start(&range).is_some() {
       key.media(&track.path)?;
     }
   }
@@ -116,17 +116,24 @@ struct Mixer<'a> {
   available: HashMap<&'a Path, bool>,
 }
 
+impl super::Music {
+  fn audio_start(&self, range: &Range<u64>) -> Option<u64> {
+    let region = self.region?;
+    let first = range.start.max(region.tape_in_ms);
+    if self.level == 0 || first >= range.end {
+      return None;
+    }
+    region.source_at(first)
+  }
+}
+
 impl<'a> Mixer<'a> {
   fn new(plan: &'a Plan, range: &Range<u64>, cancel: &AtomicBool) -> Result<Self, String> {
     let music = if let Some(m) = &plan.music
-      && m.level != 0
-      && music_ms(range.end - 1, m.start_ms).is_some()
+      && let Some(first) = m.audio_start(range)
     {
       check(cancel)?;
-      Some(Track::open(
-        &m.path,
-        music_ms(range.start, m.start_ms).unwrap_or(0),
-      )?)
+      Some(Track::open(&m.path, first)?)
     } else {
       None
     };
@@ -161,15 +168,17 @@ impl<'a> Mixer<'a> {
       }
     }
     if let (Some(m), Some(track)) = (&self.plan.music, &mut self.music)
-      && let Some(ms) = music_ms(t, m.start_ms)
+      && let Some(region) = m.region
+      && let Some(ms) = region.source_at(t)
     {
       let gain = f64::from(m.level) / 100.;
       let start = ms as f64 * SAMPLES as f64;
+      let last = t as f64 + (SAMPLES - 1) as f64 / SAMPLES as f64;
       track.mix(
         &mut block,
         start,
         start + (SAMPLES - 1) as f64,
-        (gain, gain),
+        (gain * region.gain(t as f64), gain * region.gain(last)),
         cancel,
       )?;
     }
@@ -217,10 +226,6 @@ impl<'a> Mixer<'a> {
     }
     Ok(())
   }
-}
-
-fn music_ms(t: u64, start_ms: i64) -> Option<u64> {
-  u64::try_from(i128::from(t) - i128::from(start_ms)).ok()
 }
 
 fn has_audio(path: &Path) -> Result<bool, String> {

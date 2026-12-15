@@ -44,7 +44,7 @@ pub struct Shot {
 #[derive(Clone, Debug)]
 pub struct Music {
   pub path: PathBuf,
-  pub start_ms: i64,
+  pub region: Option<crate::soundtrack::Region>,
   pub level: u8,
   pub solo: bool,
 }

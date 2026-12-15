@@ -15,8 +15,12 @@ impl Track {
 }
 
 impl Music {
-  pub(in crate::review) fn lane(&self, viewport: Range<u64>) -> Option<Div> {
+  pub(in crate::review) fn lane(&self, viewport: Range<u64>, duration: u64) -> Option<Div> {
     let track = self.track.as_ref()?;
+    let ramps = track
+      .placement
+      .region(duration)
+      .filter(|r| r.fade_in_ms > 0 || r.fade_out_ms > 0);
     Some(
       div()
         .relative()
@@ -30,7 +34,10 @@ impl Music {
               .absolute()
               .left(relative(part.left))
               .w(relative(part.width))
-              .h_full(),
+              .h_full()
+              .when_some(ramps, |wave, r| {
+                wave.child(envelope::draw(r, part.tape, 0., true))
+              }),
           )
         }),
     )
@@ -39,11 +46,14 @@ impl Music {
 
 impl Review {
   pub(super) fn displayed_music(&self) -> Option<Placement> {
-    let mut placement = self.music.track.as_ref()?.placement;
-    if let Some(drag) = &self.tape.music_drag {
-      placement.start_ms = drag.plan.start_ms;
-    }
-    Some(placement)
+    let placement = self.music.track.as_ref()?.placement;
+    Some(
+      self
+        .tape
+        .music_drag
+        .as_ref()
+        .map_or(placement, |d| d.preview),
+    )
   }
 
   pub(in crate::review) fn music_clip(
@@ -72,7 +82,7 @@ impl Review {
     let Some(part) = placement.slice(view.start()..view.end()) else {
       let text = if placement.slice(0..view.duration()).is_none() {
         "Music outside edit"
-      } else if i128::from(placement.start_ms) >= i128::from(view.end()) {
+      } else if i128::from(placement.retained_start()) >= i128::from(view.end()) {
         "Music starts later"
       } else {
         "Music ended"
@@ -104,18 +114,24 @@ impl Review {
       format!("{name}  ·  Music position locked")
     };
     let at = |ms: u64| view.fraction(ms) as f32 * width;
-    let start = part
-      .source
-      .start
-      .checked_add_signed(placement.start_ms)
-      .unwrap();
-    let end = part
-      .source
-      .end
-      .checked_add_signed(placement.start_ms)
-      .unwrap();
+    let start = part.tape.start;
+    let end = part.tape.end;
     let left = at(start);
     let size = (at(end) - left).max(1.);
+    let envelope = envelope::Envelope {
+      region: placement
+        .region(view.duration())
+        .expect("visible music is on the timeline"),
+      visible: start..end,
+      height,
+      width: size,
+      top: if hidden {
+        0.
+      } else {
+        grip_height.min((height - 14.).max(0.))
+      },
+    };
+    let move_bounds = bounds.clone();
     let header = div()
       .id("music-move")
       .role(gpui::Role::Slider)
@@ -136,7 +152,7 @@ impl Review {
       .flex()
       .items_center()
       .gap(px(4.))
-      .px_1()
+      .px(px(if hidden { 12. } else { 4. }))
       .when(grip_height > 8., |header| {
         header
           .when(interactive || moving, |bar| {
@@ -172,8 +188,8 @@ impl Review {
             MouseButton::Left,
             cx.listener(move |v, e: &MouseDownEvent, w, cx| {
               cx.stop_propagation();
-              if let Some(rect) = bounds.get() {
-                v.begin_music_drag(rect, e, w, cx);
+              if let Some(rect) = move_bounds.get() {
+                v.begin_music_drag(None, rect, e, w, cx);
               }
             }),
           )
@@ -211,7 +227,19 @@ impl Review {
                 .child(track.hits.markers(part.source.clone())),
             )
           })
-      });
+      })
+      .when(
+        envelope.region.fade_in_ms > 0 || envelope.region.fade_out_ms > 0,
+        |clip| {
+          clip.child(envelope::draw(
+            envelope.region,
+            part.tape,
+            envelope.top,
+            !hidden,
+          ))
+        },
+      )
+      .children(envelope.controls(self, bounds, cx));
     let edge = |x| {
       div()
         .absolute()
@@ -223,14 +251,17 @@ impl Review {
     };
     lane
       .child(clip)
-      .when(part.source.start == 0, |lane| lane.child(edge(left)))
-      .when(part.source.end == placement.duration_ms, |lane| {
+      .when(start == envelope.region.tape_in_ms, |lane| {
+        lane.child(edge(left))
+      })
+      .when(end == envelope.region.tape_out_ms, |lane| {
         lane.child(edge(left + size - 1.))
       })
   }
 
   pub(in crate::review) fn music_guide(&self, width: f32, height: f32) -> Option<Div> {
-    let plan = self.tape.music_drag.as_ref()?.plan;
+    let drag = self.tape.music_drag.as_ref()?;
+    let plan = drag.plan;
     let view = self.projected_viewport();
     let x = view.fraction(plan.tape_ms) as f32 * width;
     let color = if plan.target == Target::Position {
@@ -238,9 +269,13 @@ impl Review {
     } else {
       GOLD
     };
-    let cue = plan
-      .hit
-      .map_or_else(|| format_time(plan.source_ms), |n| format!("Hit {n}"));
+    let cue = if let Some(handle) = drag.handle {
+      handle.display(drag.preview.region(view.duration())?)
+    } else {
+      plan
+        .hit
+        .map_or_else(|| format_time(plan.source_ms), |n| format!("Hit {n}"))
+    };
     let label = match plan.target {
       Target::Position => "",
       Target::Playhead => "Playhead ",

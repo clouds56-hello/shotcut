@@ -1,0 +1,139 @@
+//! The A2 source selection survives changes to the length of the picture.
+//! Resolve it against the whole sequence before rendering any subrange.
+use serde::{Deserialize, Serialize};
+use std::ops::Range;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub(crate) struct AudioClip {
+  pub in_ms: u64,
+  pub out_ms: Option<u64>,
+  pub fade_in_ms: u64,
+  pub fade_out_ms: u64,
+}
+
+impl AudioClip {
+  pub fn is_default(&self) -> bool {
+    *self == Self::default()
+  }
+
+  pub fn selection(self, limit: u64) -> Result<Range<u64>, String> {
+    let end = self.out_ms.unwrap_or(limit);
+    if self.in_ms >= end || end > limit {
+      return Err("Keep a nonempty selection inside the soundtrack.".into());
+    }
+    Ok(self.in_ms..end)
+  }
+
+  pub fn validate(self, duration: Option<u64>) -> Result<(), String> {
+    let selection = self.selection(duration.unwrap_or(i64::MAX as u64))?;
+    if self
+      .fade_in_ms
+      .checked_add(self.fade_out_ms)
+      .is_none_or(|n| n > selection.end - selection.start)
+    {
+      return Err("The two fades exceed the length of the music selection.".into());
+    }
+    Ok(())
+  }
+
+  /// Shorten both ramps in proportion when the retained or audible
+  /// interval becomes shorter than the requested fade times.
+  pub fn fit_fades(mut self, len: u64) -> Self {
+    let head = u128::from(self.fade_in_ms);
+    let total = head + u128::from(self.fade_out_ms);
+    if total > u128::from(len) {
+      self.fade_in_ms = ((u128::from(len) * head + total / 2) / total) as u64;
+      self.fade_out_ms = len - self.fade_in_ms;
+    }
+    self
+  }
+}
+
+/// The effective span in both clocks. Ends are exclusive. Fades attach to
+/// what actually plays, even when a long song extends past the picture.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub(crate) struct Region {
+  pub source_in_ms: u64,
+  pub source_out_ms: u64,
+  pub tape_in_ms: u64,
+  pub tape_out_ms: u64,
+  pub fade_in_ms: u64,
+  pub fade_out_ms: u64,
+}
+
+impl Region {
+  pub fn new(source: Range<u64>, tape_in_ms: u64, clip: AudioClip) -> Self {
+    let len = source.end - source.start;
+    // Moving A2 or shortening V1 can temporarily expose less audio. Keep
+    // the stored durations so extending the picture restores both fades.
+    let effective = clip.fit_fades(len);
+    Self {
+      source_in_ms: source.start,
+      source_out_ms: source.end,
+      tape_in_ms,
+      tape_out_ms: tape_in_ms + len,
+      fade_in_ms: effective.fade_in_ms,
+      fade_out_ms: effective.fade_out_ms,
+    }
+  }
+
+  pub fn source_at(self, tape_ms: u64) -> Option<u64> {
+    (self.tape_in_ms..self.tape_out_ms)
+      .contains(&tape_ms)
+      .then(|| self.source_in_ms + (tape_ms - self.tape_in_ms))
+  }
+
+  pub fn gain(self, tape_ms: f64) -> f64 {
+    let elapsed = tape_ms - self.tape_in_ms as f64;
+    let remaining = self.tape_out_ms as f64 - tape_ms;
+    if elapsed < 0. || remaining <= 0. {
+      0.
+    } else if elapsed < self.fade_in_ms as f64 {
+      elapsed / self.fade_in_ms as f64
+    } else if remaining < self.fade_out_ms as f64 {
+      remaining / self.fade_out_ms as f64
+    } else {
+      1.
+    }
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  #[test]
+  fn the_same_envelope_covers_the_monitor_and_partial_exports() {
+    let clip = AudioClip {
+      in_ms: 1600,
+      out_ms: Some(3400),
+      fade_in_ms: 400,
+      fade_out_ms: 600,
+    };
+    let full = Region::new(1600..3400, 200, clip);
+    assert_eq!(full.source_at(199), None);
+    assert_eq!(full.source_at(200), Some(1600));
+    assert_eq!(full.source_at(1999), Some(3399));
+    assert_eq!(full.source_at(2000), None);
+    assert_eq!(full.gain(200.), 0.);
+    assert_eq!(full.gain(400.), 0.5);
+    assert_eq!(full.gain(810.), 1.);
+    assert_eq!(full.gain(1700.), 0.5);
+    assert_eq!(full.gain(2000.), 0.);
+    let short = Region::new(1700..1900, 0, clip);
+    assert_eq!((short.fade_in_ms, short.fade_out_ms), (80, 120));
+    assert_eq!(short.gain(79.5), 79.5 / 80.);
+    assert_eq!(short.gain(80.), 1.);
+    assert!(clip.validate(Some(3399)).is_err());
+    assert!(clip.validate(Some(3400)).is_ok());
+    assert!(
+      AudioClip {
+        fade_in_ms: u64::MAX,
+        ..clip
+      }
+      .validate(None)
+      .is_err()
+    );
+  }
+}

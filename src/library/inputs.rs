@@ -14,6 +14,27 @@ use std::{
 
 pub(crate) const HOLD_MS: u64 = 60_000;
 const INPUTS: &str = "inputs";
+pub(crate) const EMBEDDED_MUSIC: &str = "audio";
+
+/// A prepared input and the copy restored from a sequence have different
+/// paths. Both stores verify the content hash before making a file available.
+/// Compare their keys without touching the disk during waveform redraws.
+pub(crate) fn same_music_source(left: &Path, right: &Path) -> bool {
+  fn stored_key(path: &Path) -> Option<(&Path, &str, &str)> {
+    let hash_dir = path.parent()?;
+    let store = hash_dir.parent()?;
+    let cache = store.parent()?;
+    let digest = hash_dir.file_name()?.to_str()?;
+    if cache.file_name()? != ".clip-review"
+      || !matches!(store.file_name()?.to_str()?, INPUTS | EMBEDDED_MUSIC)
+      || !valid_digest(digest)
+    {
+      return None;
+    }
+    Some((cache, digest, path.file_name()?.to_str()?))
+  }
+  left == right || stored_key(left).is_some_and(|key| stored_key(right) == Some(key))
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -266,6 +287,25 @@ pub(crate) fn scan(root: &Path, source: Option<&Path>) -> Vec<Asset> {
 mod tests {
   use super::*;
   use std::os::unix::fs::symlink;
+
+  #[test]
+  fn portable_music_matches_only_the_same_pinned_file() {
+    let key = "a".repeat(64);
+    let input = Path::new(".clip-review/inputs").join(&key).join("song.wav");
+    let saved = Path::new(".clip-review/audio").join(&key).join("song.wav");
+    assert!(same_music_source(&input, &saved));
+    for other in [
+      PathBuf::from("song.wav"),
+      saved.with_file_name("take.wav"),
+      Path::new(".clip-review/audio")
+        .join("b".repeat(64))
+        .join("song.wav"),
+      Path::new("other").join(&saved),
+      Path::new("media/audio").join(key).join("song.wav"),
+    ] {
+      assert!(!same_music_source(&input, &other));
+    }
+  }
 
   #[test]
   fn scan_excludes_links_hidden_files_subfolders_and_video() {

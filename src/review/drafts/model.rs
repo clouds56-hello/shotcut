@@ -409,6 +409,7 @@ mod tests {
     let music = MusicSettings {
       path: std::path::absolute("private/reference.wav").unwrap(),
       start_ms: -125,
+      clip: Default::default(),
       level: 35,
       enabled: true,
       solo: false,

@@ -32,6 +32,8 @@ struct Interval<'a> {
 struct MusicCue<'a> {
   file_name: &'a str,
   start_ms: i64,
+  #[serde(skip_serializing_if = "crate::soundtrack::AudioClip::is_default")]
+  clip: crate::soundtrack::AudioClip,
   level_percent: u8,
   enabled: bool,
   solo: bool,
@@ -49,6 +51,7 @@ impl<'a> TryFrom<&'a MusicSettings> for MusicCue<'a> {
     Ok(Self {
       file_name,
       start_ms: settings.start_ms,
+      clip: settings.clip,
       level_percent: settings.level,
       enabled: settings.enabled,
       solo: settings.solo,

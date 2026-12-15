@@ -160,8 +160,8 @@ fn read_only(command: &Value) -> bool {
     Some("trim") => command["dry_run"] == true,
     Some("edit" | "notes") => matches!(action, Some("list" | "export")),
     Some("music") => {
-      matches!(action, None | Some("state" | "hits" | "tracks"))
-        || (action == Some("place") && command["dry_run"] == true)
+      matches!(action, None | Some("state" | "hits" | "tracks" | "sample"))
+        || (matches!(action, Some("place" | "clip")) && command["dry_run"] == true)
     }
     _ => false,
   }
@@ -726,11 +726,15 @@ impl Review {
     if write && parked.is_none() {
       let test_input =
         cfg!(feature = "visual-tests") && self.offscreen && command["op"] == "test_monitor";
+      #[cfg(feature = "visual-tests")]
       let finish_test_drag = test_input
-        && self.tape.music_drag.is_some()
         && command["drag_px"].is_null()
-        && (command["control"] == "key-escape"
-          || command["control"] == "music-move" && command["down"] == false);
+        && self.tape.music_drag.as_ref().is_some_and(|drag| {
+          command["control"] == "key-escape"
+            || command["control"] == drag.control() && command["down"] == false
+        });
+      #[cfg(not(feature = "visual-tests"))]
+      let finish_test_drag = false;
       if self.clock.editing(window)
         && !test_input
         && !(command["op"] == "project" && command["action"] == "focus")
@@ -844,9 +848,14 @@ impl Review {
         });
         capabilities["comparison_layouts"] = json!(["split", "single", "wipe"]);
         capabilities["music_actions"] = json!([
-          "state", "tracks", "load", "set", "hits", "place", "align", "undo", "remove"
+          "state", "tracks", "load", "set", "hits", "place", "clip", "sample", "align", "undo",
+          "remove"
         ]);
         capabilities["music_place"] = json!({"source":["source_ms","hit"],"target":["tape_ms","shot_id"],"default_target":"playhead","dry_run":true});
+        capabilities["music_clip"] = json!({
+          "source":["in_ms","out_ms"],"placement":"tape_ms",
+          "linear_fades":["fade_in_ms","fade_out_ms"],"reset":true,"dry_run":true
+        });
         capabilities["assets_actions"] = json!(assets::ACTIONS);
         capabilities["assets_layouts"] = json!(["dock", "browser"]);
         capabilities["assets_align_playheads"] = json!(true);

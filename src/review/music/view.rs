@@ -15,6 +15,7 @@ enum Change {
   Volume(i8),
   Move(i64),
   Reset,
+  ClearClip,
   Align,
   Remove,
 }
@@ -39,11 +40,15 @@ impl Review {
       Change::Volume(delta) => {
         track.mix.level = track.mix.level.saturating_add_signed(delta).min(100);
       }
+      Change::ClearClip => {
+        track.set_placement(track.placement.cleared());
+        self.music.pause();
+      }
       Change::Move(_) | Change::Reset | Change::Align => {
         let start = match change {
           Change::Move(delta) => track.placement.start_ms.saturating_add(delta),
-          Change::Align => i64::try_from(at).unwrap_or(i64::MAX),
-          _ => 0,
+          Change::Align => aligned_start(track.placement.clip.in_ms, at).unwrap_or(i64::MAX),
+          _ => -(track.placement.clip.in_ms as i64),
         };
         track.placement.move_to(start, duration);
         track.hits.clear_undo();
@@ -157,7 +162,7 @@ impl Review {
     let comparing = self.comparison_join().is_some();
     let mix = track.mix;
     let placement = self.displayed_music()?;
-    let start = placement.start_ms;
+    let start = placement.retained_start();
     let offset = offset_label(start);
     let edit = |id: &'static str, icon: Icon, tip: &'static str, change: Change| {
       let selected = matches!(change, Change::Solo) && mix.solo_active();
@@ -249,6 +254,24 @@ impl Review {
               .mr_2(),
           )
         })
+        .when(
+          !track.placement.clip.is_default() && !comparing && self.preview.is_some(),
+          |row| {
+            let clear = edit(
+              "music-clear-clip",
+              Icon::Reset,
+              "Clear the A2 trim and fades, keeping the sync offset",
+              Change::ClearClip,
+            );
+            #[cfg(feature = "visual-tests")]
+            let clear = clear.when(self.offscreen, |button| {
+              button
+                .relative()
+                .child(self.measure_monitor("music-clear-clip"))
+            });
+            row.child(clear)
+          },
+        )
         .child(
           icon_button(
             "music-hits",
@@ -301,12 +324,17 @@ impl Review {
         .child(
           button("music-reset", offset.clone(), false)
             .role(gpui::Role::Button)
-            .aria_label(format!("Music offset {offset}. Reset to zero"))
+            .aria_label(format!(
+              "Music starts at {offset}. Align the retained start to zero"
+            ))
             .flex_none()
             .h(px(21.))
             .px_1()
             .font_family("Menlo")
-            .tooltip(hint("Reset music to the start of the tape"))
+            .tooltip(hint(format!(
+              "Place the retained music at the start of the tape\nSource offset  {}",
+              offset_label(placement.start_ms)
+            )))
             .on_click(
               cx.listener(|view, _, window, cx| view.edit_music(Change::Reset, window, cx)),
             ),

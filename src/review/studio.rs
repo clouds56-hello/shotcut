@@ -183,7 +183,7 @@ impl Review {
         .filter(|m| m.enabled)
         .map(|m| render::Music {
           path: m.path,
-          start_ms: m.start_ms,
+          region: target.music.region(target.tape.duration()),
           level: m.level,
           solo: m.solo,
         })

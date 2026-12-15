@@ -195,22 +195,33 @@ impl Review {
       other => (other, false),
     };
     let along_y = control == "wipe-divider" && !self.vertical_wipe();
+    let (control, double) = match control.strip_prefix("reset-") {
+      Some(id @ ("music-trim-in" | "music-trim-out" | "music-fade-in" | "music-fade-out")) => {
+        (id, true)
+      }
+      _ => (control, false),
+    };
+    let music_drag = matches!(
+      control,
+      "music-move" | "music-trim-in" | "music-trim-out" | "music-fade-in" | "music-fade-out"
+    );
     if (drag_px.is_some()
+      && !music_drag
       && !matches!(
         control,
         "tape-navigator"
           | "wipe-divider"
           | "source-ruler"
           | "asset-wave"
-          | "music-move"
           | "record-ruler"
           | "source-picture"
           | "primary-picture"
       ))
       || (cancel && drag_px.is_none())
+      || (double && (down.is_some() || drag_px.is_some()))
     {
       return Err(
-        "Use a drag distance for a picture, waveform, A2 name, ruler, tape overview or wipe divider.".into(),
+        "Use a drag distance for a picture, waveform, A2 strip or handle, ruler, tape overview or wipe divider.".into(),
       );
     }
     let entering = self.clock.editing(window);
@@ -309,8 +320,8 @@ impl Review {
     {
       return Err("Pause the viewer and select a control on the current page.".into());
     }
-    let hold_drag = control == "music-move" && down == Some(true);
-    if control == "music-move" {
+    let hold_drag = music_drag && down == Some(true);
+    if music_drag {
       if down.is_some()
         && (cancel
           || hold_drag != drag_px.is_some()
@@ -357,7 +368,7 @@ impl Review {
       _ => (control, false),
     };
     let (key, position) = match control {
-      "music-move" if down == Some(false) => (None, Some(window.mouse_position())),
+      _ if music_drag && down == Some(false) => (None, Some(window.mouse_position())),
       "key-b" => (Some("b"), None),
       "key-g" => (Some("g"), None),
       "key-s" => (Some("s"), None),
@@ -439,7 +450,19 @@ impl Review {
           modified_button(window, cx, position, pressed, shift_click);
         }
       };
-      if let (Some(mut position), Some(delta)) = (position, drag_px) {
+      if double && let Some(position) = position {
+        window.dispatch_event(
+          PlatformInput::MouseDown(MouseDownEvent {
+            position,
+            button: MouseButton::Left,
+            click_count: 2,
+            ..Default::default()
+          }),
+          cx,
+        );
+        draw_offscreen(window, cx);
+        mouse_button(window, cx, position, false);
+      } else if let (Some(mut position), Some(delta)) = (position, drag_px) {
         mouse_button(window, cx, position, true);
         draw_offscreen(window, cx);
         drag_pointer(window, cx, &mut position, delta, along_y);

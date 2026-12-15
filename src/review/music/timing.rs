@@ -1,42 +1,61 @@
+use crate::soundtrack::{AudioClip, Region};
 use std::ops::Range;
 
 /// Positive starts delay the music. Negative starts trim the head of the song.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct Placement {
   pub start_ms: i64,
   pub duration_ms: u64,
+  pub clip: AudioClip,
 }
 
 #[derive(Debug, PartialEq)]
 pub(super) struct Slice {
   pub source: Range<u64>,
+  pub tape: Range<u64>,
   pub left: f32,
   pub width: f32,
 }
 
 impl Placement {
+  pub fn retained(self) -> Range<u64> {
+    self.clip.in_ms..self.clip.out_ms.unwrap_or(self.duration_ms)
+  }
+
+  pub fn region(self, duration: u64) -> Option<Region> {
+    let part = self.slice(0..duration)?;
+    Some(Region::new(part.source, part.tape.start, self.clip))
+  }
+
+  pub fn retained_start(self) -> i64 {
+    self.start_ms.saturating_add_unsigned(self.clip.in_ms)
+  }
+
   pub fn move_to(&mut self, requested: i64, tape_duration: u64) {
-    let last = i64::try_from(tape_duration.saturating_sub(1)).unwrap_or(i64::MAX);
-    let earliest = -i64::try_from(self.duration_ms.saturating_sub(1)).unwrap_or(i64::MAX);
-    self.start_ms = requested.clamp(earliest, last);
+    let source = self.retained();
+    let last = i128::from(tape_duration.saturating_sub(1)) - i128::from(source.start);
+    let earliest = 1 - i128::from(source.end);
+    self.start_ms = i128::from(requested).clamp(earliest, last) as i64;
   }
 
   pub fn source_at(self, tape_ms: u64) -> Option<u64> {
     let ms = tape_ms.checked_add_signed(self.start_ms.checked_neg()?)?;
-    (ms < self.duration_ms).then_some(ms)
+    self.retained().contains(&ms).then_some(ms)
   }
 
   pub fn slice(self, viewport: Range<u64>) -> Option<Slice> {
     // Subtract before converting to float to keep zoomed windows precise.
     let position = i128::from(self.start_ms);
-    let start = position.max(i128::from(viewport.start));
-    let end = (position + i128::from(self.duration_ms)).min(i128::from(viewport.end));
+    let source = self.retained();
+    let start = (position + i128::from(source.start)).max(i128::from(viewport.start));
+    let end = (position + i128::from(source.end)).min(i128::from(viewport.end));
     if start >= end {
       return None;
     }
     let span = (viewport.end - viewport.start) as f64;
     Some(Slice {
       source: (start - position) as u64..(end - position) as u64,
+      tape: start as u64..end as u64,
       left: ((start - i128::from(viewport.start)) as f64 / span) as f32,
       width: ((end - start) as f64 / span) as f32,
     })
@@ -106,6 +125,7 @@ mod tests {
     let mut song = Placement {
       start_ms: 500,
       duration_ms: 3000,
+      clip: Default::default(),
     };
     assert_eq!(song.source_at(499), None);
     assert_eq!(song.source_at(500), Some(0));
@@ -116,6 +136,7 @@ mod tests {
       song.slice(0..2000),
       Some(Slice {
         source: 0..1500,
+        tape: 500..2000,
         left: 0.25,
         width: 0.75
       })
@@ -124,6 +145,7 @@ mod tests {
       song.slice(3000..4000),
       Some(Slice {
         source: 2500..3000,
+        tape: 3000..3500,
         left: 0.,
         width: 0.5
       })
@@ -134,6 +156,7 @@ mod tests {
       song.slice(500..1500),
       Some(Slice {
         source: 1250..2250,
+        tape: 500..1500,
         left: 0.,
         width: 1.
       })
@@ -147,6 +170,7 @@ mod tests {
     let mut song = Placement {
       start_ms: 0,
       duration_ms: 2000,
+      clip: Default::default(),
     };
     song.move_to(i64::MIN, 4000);
     assert_eq!(song.source_at(0), Some(1999));
@@ -172,6 +196,7 @@ mod tests {
     let placement = Placement {
       start_ms: 500,
       duration_ms: 10,
+      clip: Default::default(),
     };
     assert!(!gate.ready(Some(484), false));
     assert!(gate.ready(Some(500), false));

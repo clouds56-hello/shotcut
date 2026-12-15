@@ -123,6 +123,8 @@ fn live_draft(input: &Path, project: &Project, clips: &[Clip]) -> Result<Edit> {
   struct Cue {
     file_name: String,
     start_ms: i64,
+    #[serde(default)]
+    clip: crate::soundtrack::AudioClip,
     level_percent: u8,
     enabled: bool,
     solo: bool,
@@ -155,6 +157,7 @@ fn live_draft(input: &Path, project: &Project, clips: &[Clip]) -> Result<Edit> {
       Ok(crate::review::music::MusicSettings {
         path,
         start_ms: cue.start_ms,
+        clip: cue.clip,
         level: cue.level_percent,
         enabled: cue.enabled,
         solo: cue.solo,

@@ -1,4 +1,5 @@
 use super::*;
+use crate::soundtrack::{AudioClip, Region};
 use crate::timing::{Speed, Transition};
 use std::fs;
 use std::os::unix::fs::symlink;
@@ -132,7 +133,7 @@ fn interval_skips_unrelated_missing_media_and_refuses_corrupt_audio() {
   plan.shots[1].audio = true;
   plan.music = Some(Music {
     path: PathBuf::from("later.wav"),
-    start_ms: 2100,
+    region: Some(Region::new(0..1800, 2100, AudioClip::default())),
     level: 100,
     solo: false,
   });
@@ -168,6 +169,79 @@ fn fixture(path: &Path) {
 }
 
 #[test]
+#[ignore = "requires FFmpeg"]
+fn music_region_respects_trim_and_sample_gains_in_full_and_partial_mixes() {
+  let work = tempfile::tempdir().unwrap();
+  let path = work.path().join("music.wav");
+  // The source changes polarity at 1.5 s. It must change at 1.2 s on A2,
+  // including when the render starts halfway through the fade.
+  assert!(
+    Command::new("ffmpeg")
+      .args([
+        "-nostdin",
+        "-v",
+        "error",
+        "-f",
+        "lavfi",
+        "-i",
+        r"aevalsrc=0.4-0.8*gte(t\,1.5)|0.4:s=48000:d=4",
+        "-c:a",
+        "pcm_s16le"
+      ])
+      .arg(&path)
+      .status()
+      .unwrap()
+      .success()
+  );
+  let cancel = AtomicBool::new(false);
+  let mut plan = plan(Path::new("unused.mp4"));
+  let clip = AudioClip {
+    in_ms: 800,
+    out_ms: Some(2700),
+    fade_in_ms: 550,
+    fade_out_ms: 750,
+  };
+  plan.music = Some(Music {
+    path,
+    level: 50,
+    region: Some(Region::new(800..2700, 500, clip)),
+    solo: true,
+  });
+  let render = |p: &Plan, range| cached_audio(p, range, work.path(), &cancel).unwrap();
+  let full = render(&plan, 0..2900);
+  let pcm = &fs::read(&full).unwrap()[44..];
+  let sample = |frame: usize| i16::from_le_bytes([pcm[frame * 4], pcm[frame * 4 + 1]]);
+  assert!(pcm[..500 * 192].iter().all(|&x| x == 0));
+  for (ms, expected) in [
+    (500, 0),
+    (775, 3277),
+    (1050, 6554),
+    (1199, 6554),
+    (1200, -6554),
+    (1650, -6554),
+    (2025, -3277),
+  ] {
+    let value = sample(ms * 48);
+    assert!(value.abs_diff(expected) <= 1, "at {ms} ms got {value}");
+  }
+  assert!(sample(2400 * 48 - 1).abs() <= 1);
+  assert!(pcm[2400 * 192..].iter().all(|&x| x == 0));
+  let part = fs::read(render(&plan, 700..2250)).unwrap();
+  assert!(part[44..] == pcm[700 * 192..2250 * 192]);
+  plan
+    .music
+    .as_mut()
+    .unwrap()
+    .region
+    .as_mut()
+    .unwrap()
+    .fade_in_ms = 0;
+  let flat = render(&plan, 0..2900);
+  assert_ne!(flat, full);
+  assert_ne!(fs::read(flat).unwrap()[44 + 500 * 192], 0);
+}
+
+#[test]
 #[ignore = "requires FFmpeg and ffprobe"]
 fn codecs_stream_frames_and_mix_signed_offsets() {
   let work = tempfile::tempdir().unwrap();
@@ -197,13 +271,13 @@ fn codecs_stream_frames_and_mix_signed_offsets() {
   plan.music = Some(Music {
     path,
     level: 100,
-    start_ms: 50,
+    region: Some(Region::new(0..3800, 50, AudioClip::default())),
     solo: true,
   });
   let solo = read(&plan);
   assert!(solo[..50 * 192].iter().all(|&x| x == 0));
   assert!(solo[50 * 192..].iter().any(|&x| x != 0));
-  plan.music.as_mut().unwrap().start_ms = -100;
+  plan.music.as_mut().unwrap().region = Some(Region::new(100..3900, 0, AudioClip::default()));
   assert_eq!(read(&plan), camera);
   plan.music = None;
   plan.timeline = Timeline::new([(

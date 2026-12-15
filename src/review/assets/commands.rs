@@ -69,7 +69,11 @@ pub(super) enum Request {
 }
 
 impl Review {
-  pub(super) fn aligned_music_start(&self, parked: Option<&str>) -> Result<i64, String> {
+  pub(super) fn aligned_music_start(
+    &self,
+    parked: Option<&str>,
+    reposition: bool,
+  ) -> Result<i64, String> {
     let track = self.assets.audio().ok_or("Prepare an audio file first.")?;
     if self.assets.audition.started.is_some()
       || (parked.is_none()
@@ -81,6 +85,9 @@ impl Review {
     let audio = self.assets.audition.position;
     if audio >= track.duration_ms || target.position >= target.tape.duration() {
       return Err("Position both playheads inside the media.".into());
+    }
+    if reposition && !target.music.retains(audio) {
+      return Err("Place the audio cursor inside the retained A2 selection.".into());
     }
     music::aligned_start(audio, target.position)
   }
@@ -294,7 +301,9 @@ impl Review {
           if start_ms.is_some() {
             return Err("Choose an explicit start or align the playheads.".into());
           }
-          self.aligned_music_start(parked)?
+          self.aligned_music_start(parked, reposition)?
+        } else if reposition {
+          start_ms.unwrap_or_else(|| target.music.at_tape_start())
         } else {
           start_ms.unwrap_or(0)
         };

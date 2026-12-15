@@ -1,6 +1,9 @@
 mod agent;
 mod attacks;
+mod clip;
 mod drag;
+mod envelope;
+mod handles;
 mod hits;
 mod lane;
 mod placement;
@@ -9,8 +12,11 @@ mod timing;
 mod view;
 
 use super::*;
+use crate::library::inputs::same_music_source;
 use crate::media::MusicPlayer;
+use crate::soundtrack::{AudioClip, Region};
 pub(super) use drag::Drag;
+use handles::Handle;
 pub(super) use placement::{SourceUse, aligned_start};
 pub(super) use prepare::{Analysis, PreparedPair};
 use std::sync::{
@@ -42,6 +48,8 @@ pub(super) fn offset_label(start: i64) -> String {
 pub(super) struct MusicSettings {
   pub(super) path: PathBuf,
   pub(super) start_ms: i64,
+  #[serde(default, skip_serializing_if = "AudioClip::is_default")]
+  pub(super) clip: AudioClip,
   pub(super) level: u8,
   pub(super) enabled: bool,
   pub(super) solo: bool,
@@ -52,6 +60,7 @@ impl MusicSettings {
     Self {
       path,
       start_ms,
+      clip: AudioClip::default(),
       level: mix.level,
       enabled: mix.enabled,
       solo: mix.solo,
@@ -70,7 +79,7 @@ impl MusicSettings {
     if self.level > 100 || self.start_ms == i64::MIN {
       return Err("The music level or offset is invalid.".into());
     }
-    Ok(())
+    self.clip.validate(None)
   }
 
   fn mix(&self) -> Mix {
@@ -135,16 +144,19 @@ struct Track {
   running: bool,
   needs_prime: bool,
   gate: timing::StartGate,
-  volume: u8,
+  volume: f32,
   mix: Mix,
 }
 
 impl Track {
   fn settings(&self) -> MusicSettings {
-    MusicSettings::snapshot(self.path.clone(), self.placement.start_ms, self.mix)
+    MusicSettings {
+      clip: self.placement.clip,
+      ..MusicSettings::snapshot(self.path.clone(), self.placement.start_ms, self.mix)
+    }
   }
 
-  fn update(&mut self, target: Option<u64>, volume: u8) -> bool {
+  fn update(&mut self, target: Option<u64>, volume: u8, duration: u64) -> bool {
     let Some(player) = &self.player else {
       return true;
     };
@@ -158,12 +170,15 @@ impl Track {
         player.pause();
       }
     }
-    let target = tape_ms.and_then(|position| self.placement.source_at(position));
+    let region = self.placement.region(duration);
+    let target = tape_ms.and_then(|position| region?.source_at(position));
     if !ready || (target.is_none() && !self.running) {
       return true;
     }
+    let gain = region.zip(tape_ms).map_or(0., |(r, t)| r.gain(t as f64));
+    let volume = (f64::from(volume) * gain / 100.) as f32;
     if self.volume != volume {
-      player.set_volume(f32::from(volume) / 100.);
+      player.set_volume(volume);
       self.volume = volume;
     }
     let action = timing::action(
@@ -171,7 +186,7 @@ impl Track {
       player.position_ms(),
       player.playing(),
       self.running,
-      self.placement.duration_ms,
+      self.placement.retained().end,
     );
     self.running = target.is_some();
     match action {
@@ -201,6 +216,10 @@ pub(super) struct Music {
 }
 
 impl Music {
+  pub(super) fn region(&self, duration: u64) -> Option<Region> {
+    self.track.as_ref()?.placement.region(duration)
+  }
+
   pub(super) fn from_asset(
     analysis: Analysis,
     path: PathBuf,
@@ -360,8 +379,13 @@ impl Review {
     if let (Some(settings), Some(track)) = (&saved, music.track.as_mut())
       && settings.path == track.path
     {
-      let moved = track.placement.start_ms != settings.start_ms;
-      track.set_start(settings.start_ms);
+      let next = Placement {
+        start_ms: settings.start_ms,
+        clip: settings.clip,
+        ..track.placement
+      };
+      let moved = track.placement != next;
+      track.set_placement(next);
       track.mix = settings.mix();
       music.error = None;
       if moved {
@@ -459,7 +483,17 @@ impl Review {
         }
         let track = decoded.and_then(|analysis| {
           let (start_ms, mix) = music.controls();
-          analysis.open(MusicSettings::snapshot(path, start_ms, mix), offscreen)
+          let mut settings = MusicSettings::snapshot(path, start_ms, mix);
+          // Restoring a saved track or relinking missing media retains its
+          // source selection. A new song gets its own untrimmed source.
+          if let Some(old) = music.history_settings()
+            && (!replacing
+              || music.unresolved.is_some()
+              || same_music_source(&old.path, &settings.path))
+          {
+            settings.clip = old.clip;
+          }
+          analysis.open(settings, offscreen)
         });
         match track {
           Ok(track) => {
@@ -551,10 +585,11 @@ impl Review {
       None
     };
     let silent = self.muted;
+    let duration = self.tape_duration();
     let mut mute_source = silent;
     if let Some(track) = self.music.track.as_mut() {
       let (muted, volume) = track.mix.levels(enabled, silent);
-      if track.update(target, volume) {
+      if track.update(target, volume, duration) {
         mute_source = muted;
       } else if self.comparing_versions() {
         // Never let a failed soundtrack leave the reviewer auditioning a
@@ -604,6 +639,7 @@ mod tests {
     MusicSettings {
       path: std::path::absolute("reference.wav").unwrap(),
       start_ms: -725,
+      clip: AudioClip::default(),
       level: 65,
       enabled: false,
       solo: true,

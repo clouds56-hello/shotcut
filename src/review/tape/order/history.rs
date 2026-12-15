@@ -367,15 +367,29 @@ fn describe_music(before: Option<&MusicSettings>, after: Option<&MusicSettings>)
   if from.path != to.path {
     lines.push("A2   Replaced music".into());
   }
-  if from.start_ms != to.start_ms {
-    lines.push(format!(
-      "A2   {} → {}",
-      offset_label(from.start_ms),
-      offset_label(to.start_ms)
-    ));
+  let start = |m: &MusicSettings| offset_label(m.start_ms.saturating_add_unsigned(m.clip.in_ms));
+  if from.start_ms != to.start_ms && start(from) != start(to) {
+    lines.push(format!("A2   {} → {}", start(from), start(to)));
   }
   if from.level != to.level {
     lines.push(format!("A2 level   {}% → {}%", from.level, to.level));
+  }
+  for (edge, before, after) in [
+    ("In", Some(from.clip.in_ms), Some(to.clip.in_ms)),
+    ("Out", from.clip.out_ms, to.clip.out_ms),
+  ] {
+    if before != after {
+      let time = |ms: Option<u64>| ms.map_or_else(|| "end".to_owned(), crate::library::format_time);
+      lines.push(format!("A2 {edge}   {} → {}", time(before), time(after)));
+    }
+  }
+  for (name, before, after) in [
+    ("Fade in", from.clip.fade_in_ms, to.clip.fade_in_ms),
+    ("Fade out", from.clip.fade_out_ms, to.clip.fade_out_ms),
+  ] {
+    if before != after {
+      lines.push(format!("A2 {name}   {before} → {after} ms"));
+    }
   }
   if from.enabled != to.enabled {
     lines.push(

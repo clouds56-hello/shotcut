@@ -10,6 +10,7 @@ mod render;
 mod review;
 mod search;
 mod session;
+mod soundtrack;
 mod thumbnails;
 mod timing;
 

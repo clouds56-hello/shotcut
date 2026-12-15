@@ -15,6 +15,8 @@ pub(in crate::review) struct Drag {
   width: Pixels,
   viewport: Viewport,
   initial: Placement,
+  pub(super) preview: Placement,
+  pub(super) handle: Option<Handle>,
   moved: bool,
   pub(super) plan: Plan,
 }
@@ -26,6 +28,20 @@ fn tolerance(view: Viewport, width: Pixels) -> u64 {
 }
 
 impl Drag {
+  pub(in crate::review) fn hint(&self, compact: bool) -> String {
+    let operation = self.handle.map_or("Move A2", Handle::label);
+    if compact {
+      format!("{operation}   ·   Esc to cancel")
+    } else {
+      format!("{operation}   ·   ⌥ Free move   ·   Esc to cancel")
+    }
+  }
+
+  #[cfg(feature = "visual-tests")]
+  pub(in crate::review) fn control(&self) -> &'static str {
+    self.handle.map_or("music-move", Handle::id)
+  }
+
   fn begin(
     initial: Placement,
     hits: Option<&hits::Hits>,
@@ -45,8 +61,8 @@ impl Drag {
       .map(|(number, ms)| (Some(number), ms));
     let (hit, source_ms) = [
       selected,
-      (visible.start == 0).then_some((None, 0)),
-      (visible.end == initial.duration_ms).then_some((None, initial.duration_ms)),
+      (visible.start == initial.retained().start).then_some((None, visible.start)),
+      (visible.end == initial.retained().end).then_some((None, visible.end)),
     ]
     .into_iter()
     .flatten()
@@ -68,9 +84,47 @@ impl Drag {
       width,
       viewport,
       initial,
+      preview: initial,
+      handle: None,
       moved: false,
       plan,
     })
+  }
+
+  pub(super) fn state(&self) -> serde_json::Value {
+    let mut value = serde_json::json!(self.plan);
+    if let Some(handle) = self.handle {
+      value["handle"] = serde_json::json!(handle);
+      value["clip"] = serde_json::json!(self.preview.clip);
+      value["region"] = serde_json::json!(self.preview.region(self.viewport.duration()));
+    }
+    value
+  }
+
+  fn edge(&mut self, handle: Handle, at: u64, target: Target, reset: bool) {
+    let duration = self.viewport.duration();
+    let Some(r) = self.initial.region(duration) else {
+      return;
+    };
+    let anchor = handle.time(r);
+    let mut next = self.initial;
+    if (reset || at != anchor)
+      && let Ok(plan) = handle
+        .patch(next, r, (!reset).then_some(at))
+        .plan(next, duration)
+    {
+      next.clip = plan.clip;
+    }
+    self.handle = Some(handle);
+    self.preview = next;
+    self.plan = Plan {
+      tape_ms: at,
+      source_ms: at.saturating_add_signed(-next.start_ms),
+      hit: None,
+      target,
+      start_ms: next.start_ms,
+      delta_ms: i128::from(at) - i128::from(anchor),
+    };
   }
 
   fn update(&mut self, x: Pixels, free: bool, tape: &tape::SourceTape, playhead: u64) {
@@ -81,10 +135,25 @@ impl Drag {
     }
     let shift = (f64::from(dx / self.width) * self.viewport.span() as f64).round() as i128;
     let source = self.plan.source_ms;
-    let origin = i128::from(source) + i128::from(self.initial.start_ms);
     let duration = self.viewport.duration();
-    let min = u64::from(source == self.initial.duration_ms);
-    let max = duration - u64::from(source == 0);
+    let (origin, (min, max)) = if let Some(handle) = self.handle {
+      let Some(r) = self.initial.region(duration) else {
+        return;
+      };
+      (
+        i128::from(handle.time(r)),
+        handle.limits(self.initial, r, duration),
+      )
+    } else {
+      let retained = self.initial.retained();
+      (
+        i128::from(source) + i128::from(self.initial.start_ms),
+        (
+          u64::from(source == retained.end),
+          duration - u64::from(source == retained.start),
+        ),
+      )
+    };
     let at = (origin + shift).clamp(i128::from(min), i128::from(max)) as u64;
     let radius = tolerance(self.viewport, self.width);
     let snap = [
@@ -104,10 +173,13 @@ impl Drag {
     })
     .min_by_key(|(ms, _)| ms.abs_diff(at));
     let (dest, target) = snap.unwrap_or((at, Target::Position));
-    if let Ok(plan) = self
+    if let Some(handle) = self.handle {
+      self.edge(handle, dest, target, false);
+    } else if let Ok(plan) = self
       .initial
       .place(duration, source, self.plan.hit, dest, target)
     {
+      self.preview.start_ms = plan.start_ms;
       self.plan = plan;
     }
   }
@@ -120,6 +192,7 @@ impl Review {
 
   pub(super) fn begin_music_drag(
     &mut self,
+    handle: Option<Handle>,
     bounds: Bounds<Pixels>,
     event: &MouseDownEvent,
     window: &mut Window,
@@ -131,7 +204,7 @@ impl Review {
     let Some(track) = self.music.track.as_ref() else {
       return;
     };
-    let Some(drag) = Drag::begin(
+    let Some(mut drag) = Drag::begin(
       track.placement,
       (!self.waveforms.hidden).then_some(&track.hits),
       self.projected_viewport(),
@@ -140,12 +213,27 @@ impl Review {
     ) else {
       return;
     };
+    if let Some(handle) = handle {
+      let Some(region) = drag.initial.region(drag.viewport.duration()) else {
+        return;
+      };
+      drag.edge(
+        handle,
+        handle.time(region),
+        Target::Position,
+        event.click_count == 2,
+      );
+    }
     self.clear_skim(cx);
     self.assets.stop();
     self.select_timeline(cx);
     self.focus_player(window, cx);
     self.pause_for_input(cx);
-    self.tape.music_drag = Some(drag);
+    if handle.is_some() && event.click_count == 2 {
+      self.commit_music_drag(drag, cx);
+    } else {
+      self.tape.music_drag = Some(drag);
+    }
     cx.notify();
   }
 
@@ -168,18 +256,24 @@ impl Review {
     drag.update(x, free, &self.tape, self.tape_position());
     if !finish {
       self.tape.music_drag = Some(drag);
-    } else if drag.moved
-      && drag.plan.delta_ms != 0
+    } else if drag.moved {
+      self.commit_music_drag(drag, cx);
+    }
+    cx.notify();
+  }
+
+  fn commit_music_drag(&mut self, drag: Drag, cx: &mut Context<Self>) {
+    if drag.preview != drag.initial
       && self.can_move_music()
       && let Some(track) = &mut self.music.track
+      && track.placement == drag.initial
     {
       let before = track.settings();
-      track.set_start(drag.plan.start_ms);
+      track.set_placement(drag.preview);
       self.music.error = None;
       self.remember_music(None, Some(before));
       self.sync_music(cx);
     }
-    cx.notify();
   }
 }
 
@@ -205,6 +299,7 @@ mod tests {
         Placement {
           start_ms: -750,
           duration_ms: 14_000,
+          clip: Default::default(),
         },
         Some(&hits),
         viewport,

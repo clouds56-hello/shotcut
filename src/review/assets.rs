@@ -240,14 +240,15 @@ impl Review {
 
   pub(super) fn asset_state(&self) -> Value {
     let mut state = self.assets.state();
+    let usage = self.selected_music_use();
     let alignment = if self.assets.audio().is_some() && self.can_trim() && !self.comparison.active()
     {
-      self.aligned_music_start(None).ok()
+      self.aligned_music_start(None, usage.is_some()).ok()
     } else {
       None
     };
     state["aligned_start_ms"] = json!(alignment);
-    state["a2"] = json!(self.selected_music_use());
+    state["a2"] = json!(usage);
     state
   }
 

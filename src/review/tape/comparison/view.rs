@@ -208,7 +208,7 @@ impl Review {
         let visible = anchor.saturating_sub(join)..anchor.saturating_add(duration - join);
         self
           .music
-          .lane(visible)
+          .lane(visible, self.tape_duration())
           .map(|lane| lane.left(ratio(join.saturating_sub(anchor))))
       });
     let source_height = if music.is_some() { 19. } else { 26. };
@@ -373,11 +373,14 @@ impl Review {
         // Both sides share the adjusted outgoing edge. An incoming trim
         // changes the source audio, but the music continues through the cut.
         let music = self.comparison_join().and_then(|join| {
-          self.music.lane(if outgoing {
-            join.saturating_sub(duration)..join
-          } else {
-            join..join.saturating_add(duration)
-          })
+          self.music.lane(
+            if outgoing {
+              join.saturating_sub(duration)..join
+            } else {
+              join..join.saturating_add(duration)
+            },
+            self.tape_duration(),
+          )
         });
         row
           .child(
