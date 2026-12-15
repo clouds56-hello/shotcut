@@ -470,11 +470,84 @@ impl Review {
     )
   }
 
+  fn render_link(&self, job: &jobs::Job, compact: bool, cx: &Context<Self>) -> Stateful<Div> {
+    let file = job.output.clone();
+    let kind = match job.kind {
+      jobs::Kind::Frame => "Frame",
+      jobs::Kind::Range => "Range",
+      jobs::Kind::Export => "Export",
+    };
+    let size = format!("{}×{}", job.width, job.height);
+    let mut time = format_time(job.range.start);
+    if job.kind != jobs::Kind::Frame {
+      time.push_str(&format!(" – {}", format_time(job.range.end)));
+    }
+    let changes = job.changes(self);
+    let current = changes.is_some_and(|c| !c.any());
+    let (label, color) = match changes {
+      Some(c) if c.timeline && c.music => ("Edit and music changed".to_owned(), GOLD),
+      Some(c) if c.timeline => ("Edit changed".to_owned(), GOLD),
+      Some(c) if c.music => ("Music changed".to_owned(), GOLD),
+      Some(_) => (format!("{kind} {size}"), ACCENT),
+      None => ("Unverified".to_owned(), MUTED),
+    };
+    let view = monitor_label(job.view);
+    let description = if current {
+      kind.to_owned()
+    } else {
+      format!("{kind}   ·   {label}")
+    };
+    let tip =
+      format!("Show in Finder   ·   {description}    {file}\n{view}   ·   {time}   ·   {size}");
+    let reveal = if compact {
+      icon_button("last-render", Icon::Folder, current, tip)
+        .w(px(24.))
+        .relative()
+        .when(!current, |b| {
+          b.child(
+            div()
+              .absolute()
+              .top(px(2.))
+              .right(px(1.))
+              .size(px(6.))
+              .rounded_full()
+              .bg(rgb(color)),
+          )
+        })
+    } else {
+      div()
+        .id("last-render")
+        .flex()
+        .items_center()
+        .gap_1()
+        .text_size(px(11.))
+        .text_color(rgb(color))
+        .pb_1()
+        .role(gpui::Role::Button)
+        .aria_label(tip.clone())
+        .cursor_pointer()
+        .tooltip(hint(tip))
+        .child(div().flex_none().child(format!("{label}  ·")))
+        .child(
+          div()
+            .flex_1()
+            .min_w(px(0.))
+            .truncate()
+            .text_ellipsis_middle()
+            .child(file.clone()),
+        )
+    };
+    reveal.on_click(cx.listener(move |v, _, _, cx| {
+      if let Ok(dir) = v.studio_dir("renders") {
+        cx.reveal_path(&dir.join(&file));
+      }
+    }))
+  }
+
   fn output_panel(&self, compact: bool, cx: &Context<Self>) -> Div {
-    let job = self.render_state();
-    let status = job["status"].as_str().unwrap_or("idle");
-    let busy = matches!(status, "running" | "cancelling");
-    let current = job["sequence_id"].as_str() == self.tape.sequence_id.as_deref();
+    let latest = self.latest_render();
+    let busy = latest.is_some_and(|job| matches!(job.status, "running" | "cancelling"));
+    let current = latest.filter(|job| job.sequence_id == self.tape.sequence_id);
     let view = self.studio.view;
     let render = |id: &'static str, icon, tip: &'static str, command: Value| {
       let button = icon_button(id, icon, false, tip);
@@ -506,7 +579,7 @@ impl Review {
       "end_ms": timing.end_ms(row),
     });
     let export = json!({"op": "render", "action": "export"});
-    let cancelled = current && status == "cancelled";
+    let cancelled = current.is_some_and(|job| job.status == "cancelled");
     div()
       .flex_none()
       .border_t_1()
@@ -518,33 +591,8 @@ impl Review {
         |d| d.py_2(),
       )
       .when(compact, |d| d.child(self.changes_shortcut(cancelled, cx)))
-      .when(current && status == "completed", |d| {
-        let file = job["output"].as_str().unwrap_or_default().to_owned();
-        let tip = format!("Show rendered file in Finder   ·   {file}");
-        let reveal = if compact {
-          icon_button("last-render", Icon::Folder, true, tip).w(px(24.))
-        } else {
-          div()
-            .id("last-render")
-            .text_size(px(11.))
-            .text_color(rgb(ACCENT))
-            .pb_1()
-            .role(gpui::Role::Button)
-            .aria_label(tip.clone())
-            .cursor_pointer()
-            .tooltip(hint(tip))
-            .child(
-              div()
-                .truncate()
-                .text_ellipsis_middle()
-                .child(format!("Rendered   ·   {file}")),
-            )
-        };
-        d.child(reveal.on_click(cx.listener(move |v, _, _, cx| {
-          if let Ok(dir) = v.studio_dir("renders") {
-            cx.reveal_path(&dir.join(&file));
-          }
-        })))
+      .when_some(current.filter(|job| job.status == "completed"), |d, job| {
+        d.child(self.render_link(job, compact, cx))
       })
       .when(cancelled, |d| {
         d.child(

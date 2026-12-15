@@ -26,19 +26,29 @@ fn prepare(v: &mut Viewer, id: &Value) {
   assert_eq!(v.state["assets"]["selected"]["asset_id"], *id);
 }
 
-fn render(v: &mut Viewer, root: &Path) {
-  let job = v.change(
-    json!({"op":"render","action":"export","width":320,"output":"finished.mp4","hardware":false}),
-  );
+fn completed_render(v: &Viewer, job: &Value) -> Value {
   let deadline = Instant::now() + Duration::from_secs(25);
   loop {
     let reply = v.call(json!({"op":"render","action":"status","id":job["id"]}));
     match reply["data"]["status"].as_str() {
-      Some("completed") => break,
+      Some("completed") => {
+        assert_eq!(reply["state"]["render"], reply["data"]);
+        return reply["data"].clone();
+      }
       Some("running") if Instant::now() < deadline => thread::sleep(Duration::from_millis(40)),
       _ => panic!("Render did not finish. {}", reply["data"]),
     }
   }
+}
+
+fn render(v: &mut Viewer, root: &Path) {
+  let job = v.change(
+    json!({"op":"render","action":"export","width":320,"output":"finished.mp4","hardware":false}),
+  );
+  let done = completed_render(v, &job);
+  assert_eq!(done["kind"], "export");
+  assert_eq!(done["is_current"], true);
+  assert_eq!(done["range"]["end_ms"], v.timeline()["duration_ms"]);
   let output = root.join("clips/.clip-review/renders/finished.mp4");
   let decode = |args: &[&str]| {
     let data = Command::new(env::var_os("CLIP_REVIEW_FFMPEG").unwrap_or_else(|| "ffmpeg".into()))

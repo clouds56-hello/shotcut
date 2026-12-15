@@ -465,3 +465,90 @@ fn music_source_shows_the_used_range_and_realignment_keeps_the_existing_mix() {
   assert_eq!(v.state["music"]["show_hits"], false);
   assert_eq!(v.timeline(), video);
 }
+
+#[test]
+#[ignore = "uses a hidden native project viewer and local codecs"]
+fn render_status_follows_the_target_mix_through_edits_tab_changes_and_undo() {
+  let (_folder, mut v, id) = cues();
+  assert_eq!(v.state["render"]["status"], "idle");
+  assert_eq!(v.state["render"]["is_current"], Value::Null);
+  v.change(json!({"op":"assets","action":"set_music","asset_id":id,"start_ms":-70,"level":42}));
+  let job = v.change(json!({
+    "op":"render","action":"range","start_ms":90,"end_ms":930,"width":320,
+    "output":"cue.mp4","hardware":false
+  }));
+  assert_eq!(job["is_current"], true);
+  assert_eq!(job["changed_inputs"], json!([]));
+  assert_eq!(job["kind"], "range");
+  assert_eq!(job["view"], "program");
+  assert_eq!(job["width"], 320);
+  assert_eq!(job["height"], 180);
+  assert_eq!(job["range"], json!({"start_ms":90,"end_ms":930}));
+  let done = completed_render(&v, &job);
+  v.change(json!({"op":"seek","tape_ms":1040}));
+  assert_eq!(v.state["render"], done);
+  let cursor = v.watch_cursor();
+  v.change(json!({"op":"music","action":"clip","fade_in_ms":700,"fade_in_midpoint_pct":77}));
+  assert_eq!(v.timeline()["timeline_id"], job["timeline_id"]);
+  let changed = v.call(json!({"op":"watch","since":cursor,"timeout_ms":0}));
+  assert!(
+    changed["data"]["changed"]
+      .as_array()
+      .unwrap()
+      .contains(&json!("render"))
+  );
+  let mut earlier = done.clone();
+  earlier["is_current"] = json!(false);
+  earlier["changed_inputs"] = json!(["music"]);
+  assert_eq!(v.state["render"], earlier);
+  v.change(json!({"op":"undo"}));
+  assert_eq!(v.state["render"], done);
+  v.change(json!({"op":"redo"}));
+  assert_eq!(v.state["render"], earlier);
+
+  v.change(json!({"op":"project","action":"open","sequence_id":"second"}));
+  assert_eq!(v.state["render"], earlier);
+  v.change(json!({"op":"undo","target_sequence":"first"}));
+  assert_eq!(v.state["render"], done);
+  v.change(
+    json!({"op":"shot","action":"patch","target_sequence":"first","shot_id":"cutaway",
+    "patch":{"audio":{"fade_out_ms":80}}}),
+  );
+  earlier["changed_inputs"] = json!(["timeline"]);
+  assert_eq!(v.state["render"], earlier);
+  assert_eq!(v.state["sequence_id"], "second");
+  v.change(json!({"op":"music","action":"set","target_sequence":"first","level":35}));
+  assert_eq!(
+    v.state["render"]["changed_inputs"],
+    json!(["timeline", "music"])
+  );
+  v.change(json!({"op":"undo","target_sequence":"first"}));
+  assert_eq!(v.state["render"], earlier);
+  v.change(json!({"op":"undo","target_sequence":"first"}));
+  assert_eq!(v.state["render"], done);
+}
+
+#[test]
+#[ignore = "uses a hidden native project viewer and local codecs"]
+fn render_frame_tracks_picture_changes_and_ignores_audio() {
+  let (_folder, mut v, id) = cues();
+  v.change(json!({"op":"assets","action":"set_music","asset_id":id,"level":42}));
+  let job = v.change(json!({
+    "op":"render","action":"frame","time_ms":400,"width":160,"output":"still.png","view":"framing"
+  }));
+  let done = completed_render(&v, &job);
+  assert_eq!(done["kind"], "frame");
+  assert_eq!(done["view"], "framing");
+  assert_eq!(done["range"], json!({"start_ms":400,"end_ms":401}));
+  assert_eq!(done["is_current"], true);
+  v.change(json!({"op":"music","action":"set","level":20}));
+  v.change(json!({"op":"shot","action":"patch","shot_id":"cutaway",
+    "patch":{"audio":{"balance":30}}}));
+  assert_ne!(v.timeline()["timeline_id"], job["timeline_id"]);
+  assert_eq!(v.state["render"], done);
+  v.change(json!({"op":"speed","action":"set_curve","shot_id":"cutaway","speed":{"rate":2}}));
+  assert_eq!(v.state["render"]["is_current"], false);
+  assert_eq!(v.state["render"]["changed_inputs"], json!(["timeline"]));
+  v.change(json!({"op":"undo"}));
+  assert_eq!(v.state["render"], done);
+}

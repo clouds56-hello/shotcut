@@ -280,32 +280,36 @@ impl Review {
   }
 
   fn render_progress(&self, cx: &Context<Self>) -> Option<Div> {
-    let job = self.render_state();
-    let status = job["status"].as_str()?;
+    let job = self.latest_render()?;
+    let status = job.status;
     if !matches!(status, "running" | "cancelling" | "failed") {
       return None;
     }
-    let id = job["id"].as_u64()?;
-    let file = job["output"].as_str().unwrap_or_default();
-    let file = if let Some(id) = job["sequence_id"].as_str() {
-      format!("{id} · {file}")
-    } else {
-      file.to_owned()
+    let id = job.id;
+    let file = match &job.sequence_id {
+      Some(id) => format!("{id} · {}", job.output),
+      None => job.output.clone(),
     };
+    let earlier = status == "running" && job.changes(self).is_some_and(jobs::Changes::any);
     let label = match status {
       "failed" => format!(
         "Render failed   {}",
-        job["error"].as_str().unwrap_or_default()
+        job.error.as_deref().unwrap_or_default()
       ),
       "cancelling" => format!("Stopping   {file}"),
-      _ => format!(
-        "Rendering   {file}    {:.0}%",
-        job["progress"].as_f64().unwrap_or_default() * 100.
-      ),
+      _ => {
+        let title = if earlier {
+          "Rendering earlier edit"
+        } else {
+          "Rendering"
+        };
+        format!("{title}   {file}    {:.0}%", job.progress() * 100.)
+      }
     };
     Some(
       div()
         .flex()
+        .when(earlier, |row| row.text_color(rgb(GOLD)))
         .h(px(28.))
         .items_center()
         .gap_2()

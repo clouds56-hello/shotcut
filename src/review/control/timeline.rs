@@ -7,6 +7,15 @@ type Shot = (usize, Range<u64>);
 // Deliberately exclude review state and in-memory library indices. An agent
 // can seek, inspect notes and reopen a version between planning and writing.
 fn timeline_id(clips: &[Clip], tape: &tape::SourceTape, shots: &[Shot]) -> String {
+  timeline_with_recipe(clips, tape, shots, &tape.recipe)
+}
+
+fn timeline_with_recipe(
+  clips: &[Clip],
+  tape: &tape::SourceTape,
+  shots: &[Shot],
+  recipe: &crate::effects::Recipe,
+) -> String {
   let mut digest = Sha256::new();
   digest.update(b"clip-review/timeline/v2");
   let sequence_id = tape.sequence_id.as_deref().unwrap_or("");
@@ -27,8 +36,8 @@ fn timeline_id(clips: &[Clip], tape: &tape::SourceTape, shots: &[Shot]) -> Strin
       digest.update(edge.to_be_bytes());
     }
   }
-  if !tape.recipe.is_empty() {
-    digest.update(fingerprint(&tape.recipe))
+  if !recipe.is_empty() {
+    digest.update(fingerprint(recipe))
   }
   fingerprint::hex(digest)
 }
@@ -71,6 +80,23 @@ impl super::target::EditView<'_> {
       self.clips,
       self.tape,
       &self.tape.shots().collect::<Vec<_>>(),
+    )
+  }
+
+  // An audio-only patch can introduce a shot entry in an otherwise empty
+  // recipe. Strip those entries too when comparing still frame renders.
+  pub(in crate::review) fn picture_id(&self) -> String {
+    let mut recipe = self.tape.recipe.clone();
+    recipe.mixer = Default::default();
+    recipe.shots.retain(|_, shot| {
+      shot.audio = Default::default();
+      *shot != Default::default()
+    });
+    timeline_with_recipe(
+      self.clips,
+      self.tape,
+      &self.tape.shots().collect::<Vec<_>>(),
+      &recipe,
     )
   }
 

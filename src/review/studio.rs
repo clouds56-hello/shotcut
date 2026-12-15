@@ -17,6 +17,18 @@ use monitor::Monitor;
 pub(super) use readout::speed_label;
 use std::{ops::Range, os::unix::fs::DirBuilderExt};
 
+pub(super) fn monitor_label(view: View) -> &'static str {
+  match view {
+    View::Program => "Program",
+    View::Source => "Source  ·  Outgoing",
+    View::Framing => "Framing  ·  Outgoing",
+    View::SourceIncoming => "Source  ·  Incoming",
+    View::FramingIncoming => "Framing  ·  Incoming",
+    View::SourceFollow => "Source  ·  Follow",
+    View::FramingFollow => "Framing  ·  Follow",
+  }
+}
+
 #[derive(Default)]
 pub(super) struct Studio {
   pub(super) panels: workspace::Panels,

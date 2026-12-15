@@ -1,6 +1,6 @@
 # Render a sequence
 
-Open a sequence and send one JSON request per line to the [local agent API](agent.md). A render takes a snapshot of the edit, its timing and the active mix. You can keep reviewing and editing during the render. Pass the timeline ID from `timeline` as `if_timeline` to reject a stale render request.
+Open a sequence and send one JSON request per line to the [local agent API](agent.md). A render takes a snapshot of the edit, its timing and the active mix. You can keep reviewing and editing during the render. Pass `timeline_id` from `timeline` as `if_timeline` to guard shot order, trims and effects. Music has a separate edit history. Check `is_current` when the job finishes to catch a mix change during the render.
 
 ## Inspect framing
 
@@ -48,13 +48,25 @@ A start request returns immediately. The response data and `state.render` contai
 | Field | Meaning |
 | --- | --- |
 | `id` | Numeric job ID in this viewer session. Optional on status and cancel to guard against acting on a newer job. |
-| `timeline_id` | Timeline snapshot at submission. |
+| `sequence_id` | Sequence that supplied the edit. A standalone edit has no sequence ID. |
+| `timeline_id` | Timeline snapshot at submission. This ID excludes A2. |
+| `kind` | `frame`, `range` or `export`. |
+| `range` | Frozen timeline interval in milliseconds, with inclusive `start_ms` and exclusive `end_ms`. A PNG samples `start_ms` and spans one millisecond in this field. |
+| `width`, `height`, `view` | Output dimensions in pixels and the monitor view used for this file. |
+| `is_current` | True if the target edit still matches the snapshot, false after a relevant edit, null when there is no job or a comparison is unavailable. |
+| `changed_inputs` | Array of changed inputs. `timeline` includes shots, visual effects, A1 and Main. `music` covers A2. An empty array indicates a match. Null means the comparison is unavailable. |
 | `status` | `idle`, `running`, `cancelling`, `cancelled`, `completed` or `failed`. |
 | `progress` | Fraction from 0 to 1. Frames report completion in a single step. |
 | `output` | Requested or generated filename. Read it when the status is `completed`. |
 | `error` | Failure description, otherwise null. |
 
 One job runs at a time. Its final state remains available until another job starts. Cancellation is cooperative. A job that already published can finish as completed. Closing the viewer requests cancellation of its active job.
+
+### Check whether an output still matches
+
+Check both `status == "completed"` and `is_current == true` before presenting a file as the current cut. Changing an A2 fade, level or volume key can turn `is_current` false while the job stays completed and `timeline_id` stays the same. Undoing the change restores the match. The Inspector keeps the earlier file available in Finder and marks it in amber. Hover over the link or folder button for the view, time and dimensions.
+
+The check follows the target sequence even when another tab is in front. It compares the whole edit, so a change outside a rendered range can also flag the file. Video includes the active soundtrack. A PNG compares the picture edit only. Seeking, changing the monitor and muting viewer playback leave the match intact. The check does not read the file again or detect media and LUT replacements on disk. If the target is closed or its soundtrack is still resolving, the comparison can return null.
 
 ## Shared rendering and cache
 

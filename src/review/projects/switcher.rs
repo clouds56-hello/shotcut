@@ -8,18 +8,6 @@ use std::cell::Cell;
 const ROW_HEIGHT: f32 = 40.;
 const MAX_ROWS: usize = 8;
 
-fn monitor_label(view: View) -> &'static str {
-  match view {
-    View::Program => "Program",
-    View::Source => "Source  ·  Outgoing",
-    View::Framing => "Framing  ·  Outgoing",
-    View::SourceIncoming => "Source  ·  Incoming",
-    View::FramingIncoming => "Framing  ·  Incoming",
-    View::SourceFollow => "Source  ·  Follow",
-    View::FramingFollow => "Framing  ·  Follow",
-  }
-}
-
 #[derive(Default)]
 pub(in crate::review) struct TabStrip {
   strip: ScrollHandle,
@@ -183,7 +171,7 @@ impl Review {
       label.push_str(&format!(
         "  ·  {}  ·  {}",
         playhead::format(saved.position),
-        monitor_label(saved.monitor)
+        studio::monitor_label(saved.monitor)
       ));
     }
     label

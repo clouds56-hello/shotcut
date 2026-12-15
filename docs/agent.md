@@ -101,7 +101,7 @@ Open an editable sequence first. The example assumes two IDs from the list. Repl
 - Use [music.clip](agent-music.md#trim-and-fade-a2) to set source bounds, timeline placement, fade durations and [midpoints](effects.md#shape-a-fade) in a single edit. `music.sample` reads the gain at an output time. `state.music.clip` stores the source trim and fade settings. `state.music.region` shows which part fits on the timeline.
 - Use [music.volume](agent-music.md#automate-music-volume) to adjust a passage between timeline marks, set a key or replace the whole curve. Read the current points with `music.keys`.
 - Both writes accept `target_sequence`, `if_timeline` and `if_revision`. For a background edit, open the target in the background and leave the photo browser closed. Prepare each input, wait, then specify the target on the write. Refresh timeline and revision guards after each edit.
-- Check the [render job](render-engine.md#follow-a-job) until completion. Audio remains continuous over stills. The default export uses the program view.
+- Follow the [render job](render-engine.md#follow-a-job) until completion. Check `state.render.is_current` before handing off the file. The `render` watch topic also reports a change in this field when the mix is edited. Audio remains continuous over stills. The default export uses the program view.
 
 ## Browse source files
 

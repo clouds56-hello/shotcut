@@ -1,15 +1,19 @@
 //! A job owns a frozen edit and its own worker. The GPUI thread only samples
 //! progress and joins after completion, even while the reviewer changes shots.
 use super::{Context, Review, View, render};
-use serde::Deserialize;
+use crate::{
+  review::{control::EditView, music::MusicSettings},
+  timing::Timeline,
+};
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use std::path::Path;
 use std::sync::{
   Arc,
   atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering},
 };
 use std::thread::JoinHandle;
 use std::time::{SystemTime, UNIX_EPOCH};
+use std::{cell::RefCell, ops::Range, path::Path};
 
 #[derive(Deserialize)]
 #[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
@@ -80,17 +84,55 @@ fn basename(output: Option<String>, id: u64, extension: &str) -> Result<String, 
 #[derive(Default)]
 pub(super) struct Jobs(Option<Job>);
 
-struct Job {
-  id: u64,
+#[derive(Clone, Copy, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum Kind {
+  Frame,
+  Range,
+  Export,
+}
+
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub(super) struct Changes {
+  pub(super) timeline: bool,
+  pub(super) music: bool,
+}
+
+impl Changes {
+  pub(super) fn any(self) -> bool {
+    self.timeline || self.music
+  }
+
+  fn inputs(self) -> Vec<&'static str> {
+    [
+      self.timeline.then_some("timeline"),
+      self.music.then_some("music"),
+    ]
+    .into_iter()
+    .flatten()
+    .collect()
+  }
+}
+
+pub(super) struct Job {
+  pub(super) id: u64,
+  pub(super) sequence_id: Option<String>,
+  pub(super) kind: Kind,
+  pub(super) range: Range<u64>,
+  pub(super) width: u32,
+  pub(super) height: u32,
+  pub(super) view: View,
+  pub(super) output: String,
+  pub(super) status: &'static str,
   timeline_id: String,
-  sequence_id: Option<String>,
-  output: String,
-  status: &'static str,
+  picture_id: Option<String>,
+  music: Option<MusicSettings>,
+  timeline_match: RefCell<(Timeline, bool)>,
   progress: Arc<AtomicU32>,
   displayed: u32,
   cancel: Arc<AtomicBool>,
   worker: Option<JoinHandle<Result<(), String>>>,
-  error: Option<String>,
+  pub(super) error: Option<String>,
 }
 
 impl Drop for Job {
@@ -99,7 +141,52 @@ impl Drop for Job {
   }
 }
 
+fn rendered_music(target: &EditView<'_>) -> Option<MusicSettings> {
+  target
+    .music
+    .history_settings()
+    .filter(|m| target.tape.enabled && m.enabled)
+}
+
 impl Job {
+  pub(super) fn progress(&self) -> f64 {
+    f64::from(self.progress.load(Ordering::Relaxed)) / 1000.
+  }
+
+  pub(super) fn changes(&self, review: &Review) -> Option<Changes> {
+    let target = if review.preview.is_some() && self.sequence_id == review.tape.sequence_id {
+      review.edit_view(None)
+    } else {
+      let id = self.sequence_id.as_deref()?;
+      review
+        .tabs
+        .contains_key(id)
+        .then(|| review.edit_view(Some(id)))?
+    };
+
+    // The placement map is rebuilt on each recipe edit. Hash only on a
+    // map change so scrubbing and meter refreshes stay cheap. Undo may
+    // recreate the same edit with a fresh map.
+    let timing = target.tape.timing();
+    let mut cached = self.timeline_match.borrow_mut();
+    if !cached.0.same_instance(timing) {
+      let matches = match &self.picture_id {
+        Some(id) => target.picture_id() == *id,
+        None => target.timeline_id() == self.timeline_id,
+      };
+      *cached = (timing.clone(), matches);
+    }
+    // A2 has its own history and does not change the timeline guard.
+    let check_music = self.kind != Kind::Frame && target.tape.enabled;
+    if check_music && !target.music.ready_to_save() {
+      return None;
+    }
+    Some(Changes {
+      timeline: !cached.1,
+      music: self.kind != Kind::Frame && self.music != rendered_music(&target),
+    })
+  }
+
   fn poll(&mut self) -> bool {
     if !self.worker.as_ref().is_some_and(JoinHandle::is_finished) {
       let progress = self.progress.load(Ordering::Relaxed) / 10;
@@ -127,14 +214,26 @@ impl Job {
 }
 
 impl Review {
+  pub(super) fn latest_render(&self) -> Option<&Job> {
+    self.studio.jobs.0.as_ref()
+  }
+
   pub(in crate::review) fn render_state(&self) -> Value {
-    let job = self.studio.jobs.0.as_ref();
+    let job = self.latest_render();
+    let changes = job.and_then(|j| j.changes(self));
     json!({
       "id":job.map(|j|j.id),
       "timeline_id":job.map(|j|&j.timeline_id),
       "sequence_id":job.and_then(|j|j.sequence_id.as_deref()),
+      "kind":job.map(|j|j.kind),
+      "view":job.map(|j|j.view),
+      "width":job.map(|j|j.width),
+      "height":job.map(|j|j.height),
+      "range":job.map(|j|json!({"start_ms":j.range.start,"end_ms":j.range.end})),
+      "is_current":changes.map(|c| !c.any()),
+      "changed_inputs":changes.map(Changes::inputs),
       "status":job.map_or("idle", |j|j.status),
-      "progress":job.map_or(0.,|j|f64::from(j.progress.load(Ordering::Relaxed))/1000.),
+      "progress":job.map_or(0.,Job::progress),
       "output":job.map(|j|&j.output),
       "error":job.and_then(|j|j.error.as_deref()),
     })
@@ -190,9 +289,15 @@ impl Review {
       return Err("Open a sequence before rendering.".into());
     }
     let target = self.edit_view(parked);
-    let plan = self.render_plan(parked, true)?;
+    let kind = match action {
+      Command::Frame { .. } => Kind::Frame,
+      Command::Range { .. } => Kind::Range,
+      Command::Export { .. } => Kind::Export,
+      _ => unreachable!(),
+    };
+    let frame = kind == Kind::Frame;
+    let plan = self.render_plan(parked, !frame)?;
     let duration = plan.timeline.duration_ms();
-    let frame = matches!(action, Command::Frame { .. });
     let (range, width, view, output, hardware) = match action {
       Command::Frame {
         time_ms,
@@ -231,7 +336,7 @@ impl Review {
       } => (0..duration, width.unwrap_or(1920), view, output, hardware),
       _ => unreachable!(),
     };
-    render::dimensions(width)?;
+    let (width, height) = render::dimensions(width)?;
     if range.is_empty() || range.end > duration {
       return Err("Choose a frame or nonempty range inside the sequence.".into());
     }
@@ -246,7 +351,15 @@ impl Review {
     let view = view.unwrap_or_default();
     let mut job = Job {
       id,
+      kind,
+      range: range.clone(),
+      width,
+      height,
+      view,
       timeline_id: target.timeline_id(),
+      picture_id: frame.then(|| target.picture_id()),
+      music: if frame { None } else { rendered_music(&target) },
+      timeline_match: RefCell::new((target.tape.timing().clone(), true)),
       sequence_id: target.tape.sequence_id.clone(),
       output: name,
       status: "running",
