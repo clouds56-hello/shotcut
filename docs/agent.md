@@ -290,6 +290,22 @@ Read `state.source_viewer.focus` for `source` or `timeline` while both pictures 
 
 Read `state.source_viewer` for the loaded item or null. Inspect `visible` and the explicit `hidden` preference, `ready`, `pending`, `error`, `source_file`, `clip_id`, `start_ms`, `end_ms`, `source_ms`, `source_time`, `playing`, `playing_range`, `skimming`, `muted` and effective `silent` state. The raw `in_ms` and `out_ms` marks are optional. A non-null `range` contains the resolved `start_ms` and `end_ms`. The `playback` watch follows changes and paused seeks, skipping clock ticks during playback.
 
+#### Inspect the two pictures independently
+
+Use `view.source_monitor` to adjust the left picture with both viewers open. The top-level `viewer_zoom`, `viewer_center`, `viewer_guides` and `viewer_markers` fields still address the main picture. A single request can set both. Validation happens before either side changes. The command preserves keyboard focus, marks, playback and the cut.
+
+```jsonl
+{"op":"source_viewer","action":"match"}
+{"op":"wait"}
+{"op":"view","source_monitor":{"zoom":3.5,"center":[0.45,0.56],"guides":{"thirds":true},"markers":true},"viewer_zoom":1,"viewer_tools":true}
+{"op":"wait","rendered":true}
+```
+
+- `capabilities.source_monitor` lists the supported fields. Zoom runs from 1 (fit) to 8. The normalized center and guide settings use the [same conventions as the main picture](#review-and-transport). A fit resets the center. Each picture uses its own aspect ratio. Timeline Framing suspends guides only on the right.
+- Read `state.view.source_monitor` for `zoom`, `center`, `guides`, `markers` and the visible `marker`. After a rendered wait, `region` and `guide_region` are normalized to the source image. Both are null when Source is hidden or skimming. The guide rectangle is also null with guides disabled. Source marks, transport and focus remain in `state.source_viewer`.
+- The shared tools row follows keyboard focus. While it controls either picture in dual view, `state.view.viewer_tools_target` is `source` or `timeline`. Otherwise it is null. Watch `view` to follow changes. A skim temporarily disables Source controls. Dismiss or load it before sending `source_monitor`.
+- Switching loaded items, hiding Source or entering A/B keeps the Source settings. Closing Source clears them and makes `state.view.source_monitor` null. A/B uses the shared main projection across both versions.
+
 #### Find a source frame in the open timeline
 
 Pause Source and wait for the frame to settle. Dismiss or load a skim first. The read-only `matches` action returns `data.sequence_id`, `timeline_id`, `source_file`, `source_ms`, `uses` and `matches`. The lookup follows the open edit, including unsaved trims or a revision preview. Two clips from the same recording can match even when their IDs differ.
@@ -752,6 +768,8 @@ In the same test scene use `{"op":"media_pool","action":"test_pointer","row":1,"
 With `test_monitor`, use `dual-viewer`, `match-source-viewer`, `key-dual-viewer` and `key-match-viewer` to toggle or match the source. Use `source-ruler` or `record-ruler` with `drag_px` for a scrub. Source controls include `source-play`, `source-step-back`, `source-step-forward`, `source-in`, `source-out`, `source-clear`, `source-play-range` and `source-mute`. A pinned preview exposes `load-source-skim` and `dismiss-source-skim`.
 
 Use `reverse-match` or `key-reverse-match` for Option-D. Use `mark-source-match` or, with Source focused, `key-mark-match` for Shift-X. With multiple matches, move the highlight using `key-up`, `key-down`, `key-home` or `key-end`. Click `source-match-choice` or press `key-enter` to choose. Use `key-escape` to dismiss.
+
+For picture magnification, click `source-zoom` or `timeline-zoom` to open tools for that pane. The strip exposes `viewer-in`, `viewer-out`, `viewer-fit` and `viewer-markers`, plus `viewer-2x`, `viewer-4x` and `viewer-8x` when wide. Use `key-viewer-tools`, `key-viewer-guides`, `key-viewer-fit` or `key-viewer-markers` to target the focused picture. On a settled offscreen sequence, `scroll-source-picture`, `pinch-source-picture`, `scroll-primary-picture` and `pinch-primary-picture` zoom toward an off-center point. Drag a magnified `source-picture` or `primary-picture` with `drag_px`. Use `cancel-source-pan` or `cancel-primary-pan` with the same distance to press Escape before releasing.
 
 In the same scene, click `focus-source` or `focus-timeline` or send `key-switch-viewer` for Q. Use `key-compare-cut` for Shift-Q. Check the focused side with `key-space`, `key-left`, `key-right`, `key-reverse`, `key-stop`, `key-forward`, the mark shortcuts and `key-loop`. In a disposable fixture, `key-delete` and `key-move-left` can verify that source focus protects the edit.
 

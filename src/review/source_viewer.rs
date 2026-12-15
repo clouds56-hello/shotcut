@@ -234,7 +234,7 @@ impl Review {
   }
 
   #[cfg(feature = "visual-tests")]
-  pub(super) fn source_viewer_still(&self) -> Option<(media::PreparedMedia, u64)> {
+  pub(super) fn source_viewer_still(&self) -> Option<(media::PreparedMedia, u64, u32)> {
     let source = self.source_viewer.as_ref()?;
     if !self.source_viewer_visible()
       || source.snapshot.playing
@@ -243,7 +243,11 @@ impl Review {
     {
       return None;
     }
-    Some((source.player.loaded_asset()?, source.snapshot.source_ms))
+    Some((
+      source.player.loaded_asset()?,
+      source.snapshot.source_ms,
+      self.viewer.readback_extent(Pane::Source),
+    ))
   }
 
   pub(super) fn source_viewer_click(
@@ -302,6 +306,39 @@ impl Review {
         .source_viewer
         .as_ref()
         .is_some_and(SourceViewer::pending)
+  }
+
+  pub(super) fn source_viewer_marker(&self) -> Option<viewer::ViewerMarker<'_>> {
+    if !self.viewer.source.markers {
+      return None;
+    }
+    let s = self.paused_source().ok()?;
+    let time = s
+      .snapshot
+      .source_ms
+      .min(s.snapshot.end_ms.saturating_sub(1));
+    let (clip_index, file) = if let Some(clip) = s.clip {
+      (clip, None)
+    } else {
+      let file = self.files.recording(self.files.find(&s.file)?)?;
+      (self.file_clip_at(file, time)?, Some(file))
+    };
+    let clip = &self.library.clips[clip_index];
+    if clip.time_points.is_empty() {
+      return None;
+    }
+    let sample = s.player.frame_bounds().filter(|r| r.contains(&time));
+    let point = Self::marker_on_frame(clip, time, None, sample)?;
+    let number = file
+      .and_then(|f| {
+        f.marker_index(library::FileMarker {
+          source_ms: clip.time_points[point].time_ms,
+          clip: clip_index,
+          point,
+        })
+      })
+      .map(|i| i + 1);
+    Some(viewer::ViewerMarker::source(clip, point, number))
   }
 
   pub(super) fn source_viewer_dragging(&self) -> bool {
@@ -429,6 +466,7 @@ impl Review {
       Request::Close {} => {
         self.clear_skim(cx);
         self.source_viewer = None;
+        self.viewer.source = Default::default();
         cx.notify();
         return Ok(());
       }

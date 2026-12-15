@@ -15,7 +15,25 @@ pub(in crate::review) struct ViewerMarker<'a> {
   description: &'a str,
 }
 
-impl ViewerMarker<'_> {
+impl<'a> ViewerMarker<'a> {
+  pub(in crate::review) fn source(
+    clip: &'a Clip,
+    index: usize,
+    file_marker: Option<usize>,
+  ) -> Self {
+    let point = &clip.time_points[index];
+    Self {
+      marker: index + 1,
+      index_marker: None,
+      file_marker,
+      shot_id: None,
+      clip_id: &clip.segment_id,
+      source_ms: point.time_ms,
+      tape_ms: None,
+      description: &point.description,
+    }
+  }
+
   pub(super) fn overlay(&self) -> impl IntoElement + use<> {
     let clock = self
       .tape_ms
@@ -95,13 +113,13 @@ impl ViewerMarker<'_> {
 
 impl Review {
   pub(super) fn toggle_viewer_markers(&mut self, cx: &mut Context<Self>) {
-    let viewer = &mut self.active_panels_mut().viewer;
+    let viewer = self.picture_settings_mut(self.tool_pane());
     viewer.markers = !viewer.markers;
     cx.notify();
   }
 
   pub(super) fn viewer_marker_button(&self, cx: &Context<Self>) -> Stateful<Div> {
-    let shown = self.active_panels().viewer.markers;
+    let shown = self.picture_settings(self.tool_pane()).markers;
     let tip = if shown {
       "Hide marker overlays    ⌥M"
     } else {
@@ -158,17 +176,7 @@ impl Review {
         None,
       )
     };
-    let point = &clip.time_points[index];
-    Some(ViewerMarker {
-      marker: index + 1,
-      index_marker: None,
-      file_marker,
-      shot_id: None,
-      clip_id: &clip.segment_id,
-      source_ms: point.time_ms,
-      tape_ms: None,
-      description: &point.description,
-    })
+    Some(ViewerMarker::source(clip, index, file_marker))
   }
 
   // A variable-rate recording has its own frame clock. Avoid a native
@@ -189,6 +197,15 @@ impl Review {
     } else {
       None
     };
+    Self::marker_on_frame(clip, time, selected, sample)
+  }
+
+  pub(in crate::review) fn marker_on_frame(
+    clip: &Clip,
+    time: u64,
+    selected: Option<usize>,
+    sample: Option<std::ops::Range<u64>>,
+  ) -> Option<usize> {
     clip
       .time_points
       .iter()

@@ -49,6 +49,7 @@ pub(super) struct View {
   viewer_tools: Option<bool>,
   viewer_markers: Option<bool>,
   viewer_guides: Option<viewer::GuideChange>,
+  source_monitor: Option<viewer::Change>,
   zoom: Option<tape::Zoom>,
   viewport_start_ms: Option<u64>,
   viewport_center_ms: Option<u64>,
@@ -246,17 +247,23 @@ impl Review {
     {
       return Err("Open a sequence to inspect shots.".into());
     }
-    let mut viewer = self.active_panels().viewer.updated(
-      view.viewer_zoom,
-      view.viewer_center,
-      view.viewer_tools,
-    )?;
-    if let Some(enabled) = view.viewer_markers {
-      viewer.markers = enabled;
-    }
-    if let Some(change) = view.viewer_guides {
-      viewer.guides = viewer.guides.updated(change);
-    }
+    let viewer = self.active_panels().viewer.updated(viewer::Change {
+      zoom: view.viewer_zoom,
+      center: view.viewer_center,
+      markers: view.viewer_markers,
+      guides: view.viewer_guides,
+    })?;
+    let source = if let Some(change) = view.source_monitor {
+      if !self.source_viewer_visible() || view.cinema == Some(true) {
+        return Err("Show both viewers to adjust the source monitor.".into());
+      }
+      if self.source_viewer_skim().is_some() {
+        return Err("Load or dismiss the skim before adjusting the source monitor.".into());
+      }
+      Some(self.viewer.source.updated(change)?)
+    } else {
+      None
+    };
     use workspace::Panel::*;
     let mut widths = self.active_panels().widths;
     for (panel, requested) in [
@@ -354,6 +361,12 @@ impl Review {
       self.toggle_tape(window, cx);
     }
     self.active_panels_mut().viewer = viewer;
+    if let Some(tools) = view.viewer_tools {
+      self.active_panels_mut().viewer_tools = tools;
+    }
+    if let Some(source) = source {
+      self.viewer.source = source;
+    }
     self.active_panels_mut().widths = widths;
     self.set_panels(view.media_pool, view.inspector);
     if let Some(section) = view.inspector_section {

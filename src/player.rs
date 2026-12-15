@@ -124,6 +124,10 @@ impl Player {
     self.view.clone()
   }
 
+  pub fn aspect_ratio(&self) -> Option<f32> {
+    self.clip.as_ref().map(|p| p.asset.aspect_ratio)
+  }
+
   pub fn load(&mut self, asset: PreparedMedia, at_ms: u64) -> Result<(), String> {
     self.unload();
     self.clip = Some(Playback::new(asset, at_ms, self.muted, self.offscreen)?);

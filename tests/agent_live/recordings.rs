@@ -314,6 +314,9 @@ fn source_ruler_gestures_zoom_around_the_pointer_and_pan_without_seeking() {
   v.change(json!({"op":"files","action":"open","source_file":"sample.mp4","source_ms":2680}));
   v.change(json!({"op":"marks","action":"set","start_ms":2440,"end_ms":2880}));
   v.reject(json!({"op":"files","action":"test_ruler","anchor":1.1,"pinch":0.1}));
+  // A keyboard command immediately before pinching must not require a mouse move.
+  v.change(json!({"op":"test_monitor","control":"key-enter"}));
+  v.change(json!({"op":"test_monitor","control":"key-escape"}));
   v.change(pinch);
   assert_eq!(v.state["view"]["viewport"], json!(375..1875));
   assert_eq!(v.state["source_ms"], 2680);

@@ -315,14 +315,15 @@ impl Review {
               Some((
                 v.player.as_ref().ok()?.loaded_asset()?,
                 v.snapshot.source_ms,
+                v.viewer.readback_extent(source_viewer::Pane::Timeline),
               ))
             })
             .ok()
             .flatten();
-          if let Some((asset, at)) = still {
+          if let Some((asset, at, extent)) = still {
             let image = cx
               .background_executor()
-              .spawn(async move { asset.skim_frame(at) })
+              .spawn(async move { asset.viewer_still(at, extent) })
               .await;
             if let Some(frame) = image {
               let _ = view.update(cx, |v, _| {
@@ -334,10 +335,10 @@ impl Review {
             .read_with(cx, |v, _| v.source_viewer_still())
             .ok()
             .flatten();
-          if let Some((asset, at)) = source {
+          if let Some((asset, at, extent)) = source {
             let image = cx
               .background_executor()
-              .spawn(async move { asset.skim_frame(at) })
+              .spawn(async move { asset.viewer_still(at, extent) })
               .await;
             if let Some(frame) = image {
               let _ = view.update(cx, |v, _| {
@@ -507,7 +508,7 @@ impl Review {
       "media_pool_width":panels.widths.media_pool, "inspector_width":panels.widths.inspector,
       "viewer_guides":panels.viewer.guides, "viewer_guide_region":self.guide_region(),
       "viewer_zoom":panels.viewer.zoom, "viewer_center":panels.viewer.center,
-      "viewer_tools":panels.viewer.tools, "viewer_region":self.viewer.region(),
+      "viewer_tools":panels.viewer_tools, "viewer_region":self.viewer.region(),
       "notes_width":panels.widths.notes, "panel_widths":layout,
       "library_columns":self.preview.as_ref().filter(|_|layout.media_pool>0).map(|_|self.studio.pool_mode.columns(layout.media_pool,self.studio.grid_columns)),
       "curves":self.preview.as_ref().map(|_| !self.studio.hide_curves),
@@ -570,6 +571,9 @@ impl Review {
     view["index_filter"] = json!(sequence.then_some(self.studio.index_filter));
     view["timeline_markers"] = json!(sequence.then_some(!self.studio.tracks.hide_clip_markers));
     view["viewer_markers"] = json!(panels.viewer.markers);
+    view["source_monitor"] = self.source_monitor_state();
+    view["viewer_tools_target"] =
+      json!((self.show_viewer_tools() && self.source_viewer_visible()).then(|| self.tool_pane()));
     view["viewer_marker"] = json!(self.viewer_marker());
     view["index_marker"] = json!(sequence.then(|| self.current_index_marker().map(|i| i + 1)));
     view
@@ -934,6 +938,7 @@ impl Review {
         capabilities["viewer_zoom"] = json!([1., viewer::MAX_ZOOM]);
         capabilities["viewer_center"] = json!([0., 1.]);
         capabilities["viewer_tools"] = json!(true);
+        capabilities["source_monitor"] = json!(["zoom", "center", "guides", "markers"]);
         capabilities["viewer_guides"] = json!({
           "aspect": std::iter::once(viewer::Aspect::Original).chain(viewer::Aspect::OPTIONS).collect::<Vec<_>>(),
           "enabled":true, "thirds":true, "center":true, "action_safe":true, "title_safe":true

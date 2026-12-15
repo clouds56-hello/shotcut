@@ -65,12 +65,7 @@ impl Review {
         point,
       }
     };
-    let start = file
-      .markers
-      .partition_point(|m| m.source_ms < target.source_ms);
-    (start..file.markers.len())
-      .take_while(|&i| file.markers[i].source_ms == target.source_ms)
-      .find(|&i| file.markers[i] == target)
+    file.marker_index(target)
   }
 
   fn adjacent_file_marker(

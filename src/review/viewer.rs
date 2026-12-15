@@ -4,6 +4,7 @@ mod guides;
 mod markers;
 use guides::Guides;
 pub(super) use guides::{Aspect, GuideChange};
+pub(super) use markers::ViewerMarker;
 mod tools;
 
 use super::*;
@@ -11,6 +12,7 @@ use geometry::Frame;
 use gpui::{
   AvailableSpace, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PinchEvent, Point, ScrollEvent,
 };
+use source_viewer::Pane;
 use std::{cell::Cell, rc::Rc};
 
 pub(super) const MAX_ZOOM: f32 = 8.;
@@ -20,9 +22,17 @@ pub(super) const TOOLS_HEIGHT: f32 = 32.;
 pub(super) struct Settings {
   pub zoom: f32,
   pub center: [f32; 2],
-  pub tools: bool,
   pub guides: Guides,
   pub markers: bool,
+}
+
+#[derive(Default, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Change {
+  pub zoom: Option<f32>,
+  pub center: Option<[f32; 2]>,
+  pub guides: Option<GuideChange>,
+  pub markers: Option<bool>,
 }
 
 impl Default for Settings {
@@ -30,7 +40,6 @@ impl Default for Settings {
     Self {
       zoom: 1.,
       center: [0.5; 2],
-      tools: false,
       guides: Guides::default(),
       markers: false,
     }
@@ -38,31 +47,29 @@ impl Default for Settings {
 }
 
 impl Settings {
-  pub fn updated(
-    self,
-    zoom: Option<f32>,
-    center: Option<[f32; 2]>,
-    tools: Option<bool>,
-  ) -> Result<Self, String> {
-    let zoom = zoom.unwrap_or(self.zoom);
-    let center = center.unwrap_or(self.center);
+  pub fn updated(self, change: Change) -> Result<Self, String> {
+    let zoom = change.zoom.unwrap_or(self.zoom);
+    let center = change.center.unwrap_or(self.center);
     if !(1. ..=MAX_ZOOM).contains(&zoom) {
-      return Err(format!("Use viewer_zoom between 1 and {MAX_ZOOM}."));
+      return Err(format!("Use a viewer zoom between 1 and {MAX_ZOOM}."));
     }
     if !center.iter().all(|v| (0. ..=1.).contains(v)) {
-      return Err("Use normalized x and y coordinates for viewer_center.".into());
+      return Err("Use normalized x and y coordinates for the viewer center.".into());
     }
     Ok(Self {
       zoom,
       center: if zoom == 1. { [0.5; 2] } else { center },
-      tools: tools.unwrap_or(self.tools),
-      ..self
+      guides: change
+        .guides
+        .map_or(self.guides, |g| self.guides.updated(g)),
+      markers: change.markers.unwrap_or(self.markers),
     })
   }
 }
 
 #[derive(Clone, Copy)]
 struct Drag {
+  pane: Pane,
   start: Point<Pixels>,
   button: MouseButton,
   frame: Frame,
@@ -73,6 +80,8 @@ struct Drag {
 #[derive(Default)]
 pub(super) struct Interaction {
   frame: Rc<Cell<Option<Frame>>>,
+  source_frame: Rc<Cell<Option<Frame>>>,
+  pub(super) source: Settings,
   drag: Option<Drag>,
 }
 
@@ -83,10 +92,26 @@ impl Interaction {
 
   pub fn clear_frame(&self) {
     self.frame.set(None);
+    self.source_frame.set(None);
+  }
+
+  fn frame_for(&self, pane: Pane) -> &Rc<Cell<Option<Frame>>> {
+    match pane {
+      Pane::Timeline => &self.frame,
+      Pane::Source => &self.source_frame,
+    }
   }
 
   pub fn region(&self) -> Option<[f32; 4]> {
     self.frame.get().map(Frame::region)
+  }
+
+  #[cfg(feature = "visual-tests")]
+  pub(super) fn readback_extent(&self, pane: Pane) -> u32 {
+    self.frame_for(pane).get().map_or(960, |frame| {
+      let size = frame.picture.size;
+      f32::from(size.width.max(size.height)).ceil() as u32
+    })
   }
 
   pub fn visible_picture(&self) -> Option<gpui::Bounds<Pixels>> {
@@ -127,74 +152,174 @@ impl Interaction {
 }
 
 impl Review {
-  // Framing already has a rotating grid drawn by the compositor.
-  fn composition_guides(&self) -> Option<Guides> {
-    let guides = self.active_panels().viewer.guides;
-    (guides.enabled && !self.monitor_view().is_framing()).then_some(guides)
+  pub(super) fn tool_pane(&self) -> Pane {
+    if self.source_has_keys() {
+      Pane::Source
+    } else {
+      Pane::Timeline
+    }
+  }
+
+  pub(super) fn show_viewer_tools(&self) -> bool {
+    self.active_panels().viewer_tools
+      && self.viewer_skim().is_none()
+      && !(self.source_has_keys() && self.source_viewer_skim().is_some())
+      && !self.comparison.active()
+  }
+
+  fn picture_settings(&self, pane: Pane) -> Settings {
+    match pane {
+      Pane::Timeline => self.active_panels().viewer,
+      Pane::Source => self.viewer.source,
+    }
+  }
+
+  fn picture_settings_mut(&mut self, pane: Pane) -> &mut Settings {
+    match pane {
+      Pane::Timeline => &mut self.active_panels_mut().viewer,
+      Pane::Source => &mut self.viewer.source,
+    }
+  }
+
+  // Only the compositor's framing view supplies a rotating grid. The
+  // independent source player always shows the original recording.
+  fn guides_available(&self, pane: Pane) -> bool {
+    pane == Pane::Source || !self.monitor_view().is_framing()
+  }
+
+  fn composition_guides(&self, pane: Pane) -> Option<Guides> {
+    let guides = self.picture_settings(pane).guides;
+    (guides.enabled && self.guides_available(pane)).then_some(guides)
   }
 
   pub(super) fn guide_region(&self) -> Option<[f32; 4]> {
-    Some(self.composition_guides()?.region(self.viewer.frame.get()?))
+    Some(
+      self
+        .composition_guides(Pane::Timeline)?
+        .region(self.viewer.frame.get()?),
+    )
   }
 
-  /// Lay out the native player and rendered frames in the same coordinate space.
-  /// Only the outer stage clips, so magnification never changes the renderer.
+  pub(super) fn source_monitor_state(&self) -> serde_json::Value {
+    if self.source_viewer.is_none() {
+      return serde_json::Value::Null;
+    }
+    let settings = self.viewer.source;
+    let frame = self
+      .viewer
+      .source_frame
+      .get()
+      .filter(|_| self.source_viewer_visible() && self.source_viewer_skim().is_none());
+    let guide = frame.and_then(|f| self.composition_guides(Pane::Source).map(|g| g.region(f)));
+    serde_json::json!({
+      "zoom":settings.zoom, "center":settings.center, "region":frame.map(Frame::region),
+      "guides":settings.guides, "guide_region":guide,
+      "markers":settings.markers, "marker":self.source_viewer_marker()
+    })
+  }
+
   pub(super) fn viewer_picture(
     &self,
     surface: impl IntoElement,
     aspect: f32,
     cx: &Context<Self>,
   ) -> Div {
+    self.pane_picture(Pane::Timeline, surface, aspect, cx)
+  }
+
+  fn play_picture(&mut self, pane: Pane, window: &mut Window, cx: &mut Context<Self>) {
+    match pane {
+      Pane::Source => self.toggle_source_playback(window, cx),
+      Pane::Timeline => self.toggle_playback(window, cx),
+    }
+  }
+
+  /// Lay out the native player and rendered frames in the same coordinate space.
+  /// Only the outer stage clips, so magnification never changes the renderer.
+  pub(super) fn pane_picture(
+    &self,
+    pane: Pane,
+    surface: impl IntoElement,
+    aspect: f32,
+    cx: &Context<Self>,
+  ) -> Div {
     let stage = div().absolute().inset_0().overflow_hidden();
-    let input = self.timeline_input(
-      div().id("player-surface").absolute().inset_0().occlude(),
-      cx,
-    );
+    let input = |id| div().id(id).absolute().inset_0().occlude();
+    let input = match pane {
+      Pane::Timeline => self.timeline_input(input("player-surface"), cx),
+      Pane::Source => input("source-picture")
+        .role(gpui::Role::Button)
+        .aria_label("Play or pause source")
+        .tooltip(hint("Play or pause source    Space in Source"))
+        .capture_any_mouse_down(cx.listener(|v, _, _, cx| v.select_pane(Pane::Source, cx))),
+    };
+    #[cfg(feature = "visual-tests")]
+    let input = input.child(self.measure_monitor(match pane {
+      Pane::Timeline => "primary-picture",
+      Pane::Source => "source-picture",
+    }));
     let play = |input: Stateful<Div>| {
       input
         .cursor_pointer()
-        .on_click(cx.listener(|v, _, window, cx| v.toggle_playback(window, cx)))
+        .on_click(cx.listener(move |v, _, w, cx| v.play_picture(pane, w, cx)))
     };
     if self.comparison.active() || self.viewer_skim().is_some() {
       return stage.child(surface).child(play(input));
     }
-
-    let settings = self.active_panels().viewer;
     let input = input
-      .on_scroll(cx.listener(|v, e: &ScrollEvent, _, cx| {
+      .on_scroll(cx.listener(move |v, e: &ScrollEvent, _, cx| {
         let dy = f32::from(e.delta.pixel_delta(px(24.)).y);
-        v.zoom_viewer(2_f32.powf(dy / 160.), Some(e.position), cx);
+        v.zoom_viewer(pane, 2_f32.powf(dy / 160.), Some(e.position), cx);
         cx.stop_propagation();
       }))
-      .on_pinch(cx.listener(|v, e: &PinchEvent, _, cx| {
-        v.zoom_viewer(1. + e.delta, Some(e.position), cx);
-        cx.stop_propagation();
-      }));
-    let input = if settings.zoom > 1. {
+      .child(Self::pinch_target(cx.listener(
+        move |v, e: &PinchEvent, _, cx| {
+          v.zoom_viewer(pane, 1. + e.delta, Some(e.position), cx);
+          cx.stop_propagation();
+        },
+      )));
+    let input = if self.picture_settings(pane).zoom > 1. {
+      let pan = move |v: &mut Self, e: &MouseDownEvent, w: &mut Window, cx: &mut Context<Self>| {
+        v.start_view_pan(pane, e, w, cx);
+      };
       input
         .cursor_grab()
-        .on_mouse_down(MouseButton::Left, cx.listener(Self::start_view_pan))
-        .on_mouse_down(MouseButton::Middle, cx.listener(Self::start_view_pan))
+        .on_mouse_down(MouseButton::Left, cx.listener(pan))
+        .on_mouse_down(MouseButton::Middle, cx.listener(pan))
     } else {
       play(input)
     };
+    let marker = match pane {
+      Pane::Timeline => self.viewer_marker(),
+      Pane::Source => self.source_viewer_marker(),
+    };
     stage
-      .child(self.projected_picture(surface, aspect, true))
-      .children(self.viewer_marker().map(|m| m.overlay()))
+      .child(self.project_surface(surface, aspect, pane, true))
+      .children(marker.map(|m| m.overlay()))
       .child(input)
   }
 
-  // Both comparison panes use the same guides and magnification. Only the
-  // active pane owns the pointer coordinate system for zoom and pan.
+  // Saved versions stay linked in A/B. Only the active pane owns the
+  // pointer coordinate system, even if the reference paints last.
   pub(super) fn projected_picture<T: IntoElement>(
     &self,
     surface: T,
     aspect: f32,
     active: bool,
   ) -> impl IntoElement + use<T> {
-    let settings = self.active_panels().viewer;
-    let frame = self.viewer.frame.clone();
-    let guides = self.composition_guides();
+    self.project_surface(surface, aspect, Pane::Timeline, active)
+  }
+
+  fn project_surface<T: IntoElement>(
+    &self,
+    surface: T,
+    aspect: f32,
+    pane: Pane,
+    active: bool,
+  ) -> impl IntoElement + use<T> {
+    let settings = self.picture_settings(pane);
+    let frame = self.viewer.frame_for(pane).clone();
+    let guides = self.composition_guides(pane);
     let mut surface = div()
       .size_full()
       .relative()
@@ -224,37 +349,56 @@ impl Review {
     .size_full()
   }
 
-  fn zoom_viewer(&mut self, factor: f32, anchor: Option<Point<Pixels>>, cx: &mut Context<Self>) {
+  fn zoom_viewer(
+    &mut self,
+    pane: Pane,
+    factor: f32,
+    anchor: Option<Point<Pixels>>,
+    cx: &mut Context<Self>,
+  ) {
     if self.viewer.dragging() {
       return;
     }
-    let current = self.active_panels().viewer;
+    let current = self.picture_settings(pane);
     let zoom = (current.zoom * factor).clamp(1., MAX_ZOOM);
     if zoom == current.zoom || !zoom.is_finite() {
       return;
     }
     let center = self
       .viewer
-      .frame
+      .frame_for(pane)
       .get()
       .map(|frame| frame.projected(current))
       .map(|frame| frame.magnify(anchor.unwrap_or(frame.stage.center()), zoom / current.zoom));
-    if let Ok(next) = current.updated(Some(zoom), center, None) {
-      self.active_panels_mut().viewer = next;
+    if let Ok(next) = current.updated(Change {
+      zoom: Some(zoom),
+      center,
+      ..Default::default()
+    }) {
+      self.select_pane(pane, cx);
+      *self.picture_settings_mut(pane) = next;
       cx.notify();
     }
   }
 
-  fn start_view_pan(&mut self, e: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
-    let Some(frame) = self.viewer.frame.get() else {
+  fn start_view_pan(
+    &mut self,
+    pane: Pane,
+    e: &MouseDownEvent,
+    window: &mut Window,
+    cx: &mut Context<Self>,
+  ) {
+    let Some(frame) = self.viewer.frame_for(pane).get() else {
       return;
     };
+    self.select_pane(pane, cx);
     self.focus_player(window, cx);
     self.viewer.drag = Some(Drag {
+      pane,
       start: e.position,
       button: e.button,
       frame,
-      original: self.active_panels().viewer,
+      original: self.picture_settings(pane),
       moved: false,
     });
     cx.stop_propagation();
@@ -269,7 +413,8 @@ impl Review {
     drag.moved |= delta.x.abs().max(delta.y.abs()) >= px(3.);
     if drag.moved {
       let center = drag.frame.pan(delta);
-      self.active_panels_mut().viewer.center = center;
+      let pane = drag.pane;
+      self.picture_settings_mut(pane).center = center;
       cx.notify();
     }
   }
@@ -289,7 +434,7 @@ impl Review {
       && e.button == MouseButton::Left
       && drag.frame.stage.contains(&e.position)
     {
-      self.toggle_playback(window, cx);
+      self.play_picture(drag.pane, window, cx);
     }
     cx.stop_propagation();
     cx.notify();
@@ -297,7 +442,7 @@ impl Review {
 
   pub(super) fn cancel_view_pan(&mut self, cx: &mut Context<Self>) {
     if let Some(drag) = self.viewer.drag.take() {
-      self.active_panels_mut().viewer = drag.original;
+      *self.picture_settings_mut(drag.pane) = drag.original;
       cx.notify();
     }
   }

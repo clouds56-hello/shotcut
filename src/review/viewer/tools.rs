@@ -58,19 +58,19 @@ impl Review {
     }
     let action = match (key.key.as_str(), m.shift, m.alt, m.platform) {
       ("g", true, false, false) => Self::toggle_viewer_tools,
-      ("g", false, true, false) if !self.monitor_view().is_framing() => Self::toggle_guides,
+      ("g", false, true, false) if self.guides_available(self.tool_pane()) => Self::toggle_guides,
       ("m", false, true, false) => Self::toggle_viewer_markers,
       ("0", false, false, true) => Self::fit_viewer,
       _ => return false,
     };
-    if !event.is_held {
+    if !event.is_held && !(self.source_has_keys() && self.source_viewer_skim().is_some()) {
       action(self, cx);
     }
     true
   }
 
   fn toggle_guides(&mut self, cx: &mut Context<Self>) {
-    let enabled = !self.active_panels().viewer.guides.enabled;
+    let enabled = !self.picture_settings(self.tool_pane()).guides.enabled;
     self.apply_guide(
       GuideChange {
         enabled: Some(enabled),
@@ -81,19 +81,19 @@ impl Review {
   }
 
   fn apply_guide(&mut self, change: GuideChange, cx: &mut Context<Self>) {
-    let settings = &mut self.active_panels_mut().viewer;
+    let settings = self.picture_settings_mut(self.tool_pane());
     settings.guides = settings.guides.updated(change);
     cx.notify();
   }
 
   pub(in crate::review) fn toggle_viewer_tools(&mut self, cx: &mut Context<Self>) {
-    let settings = &mut self.active_panels_mut().viewer;
-    settings.tools = !settings.tools;
+    let panels = self.active_panels_mut();
+    panels.viewer_tools = !panels.viewer_tools;
     cx.notify();
   }
 
   pub(in crate::review) fn fit_viewer(&mut self, cx: &mut Context<Self>) {
-    self.zoom_viewer(0., None, cx);
+    self.zoom_viewer(self.tool_pane(), 0., None, cx);
   }
 
   pub(in crate::review) fn viewer_tools_button(
@@ -105,7 +105,8 @@ impl Review {
     let label = magnification(settings.zoom);
     let action = format!("Viewer zoom ({label}), guides and clip markers");
     let tip = format!("{action}    ⇧G · Scroll or pinch to zoom, drag to pan, ⌘0 to fit");
-    let show_zoom = settings.zoom > 1. && !settings.tools;
+    let tools = self.active_panels().viewer_tools;
+    let show_zoom = settings.zoom > 1. && !tools;
     let control = if show_zoom && compact {
       button("viewer-tools", label, true)
         .role(gpui::Role::Button)
@@ -120,7 +121,7 @@ impl Review {
       icon_button(
         "viewer-tools",
         Icon::ViewerTools,
-        settings.tools || show_zoom || self.composition_guides().is_some() || settings.markers,
+        tools || show_zoom || self.composition_guides(Pane::Timeline).is_some() || settings.markers,
         tip,
       )
       .when(show_zoom, |b| {
@@ -130,14 +131,70 @@ impl Review {
     control.on_click(cx.listener(|v, _, _, cx| v.toggle_viewer_tools(cx)))
   }
 
+  // One tool strip leaves both pictures at equal height. Each header
+  // can open it directly, even when its player does not own the keys.
+  pub(in crate::review) fn pane_zoom_button(
+    &self,
+    pane: Pane,
+    width: Pixels,
+    cx: &Context<Self>,
+  ) -> Stateful<Div> {
+    let (id, name, color) = match pane {
+      Pane::Source => ("source-zoom", "Source", source_viewer::SOURCE),
+      Pane::Timeline => ("timeline-zoom", "Timeline", ACCENT),
+    };
+    let settings = self.picture_settings(pane);
+    let label = if settings.zoom == 1. {
+      "Fit".to_owned()
+    } else {
+      magnification(settings.zoom)
+    };
+    let active = self.show_viewer_tools() && pane == self.tool_pane();
+    let action = format!("{name} zoom ({label}), guides and markers");
+    let tip = format!("{action}    ⇧G · Scroll or pinch to zoom, drag to pan, ⌘0 to fit");
+    let control = button(id, label, active)
+      .role(gpui::Role::Button)
+      .aria_label(action)
+      .aria_description(tip.clone())
+      .tooltip(hint(tip))
+      .flex_none()
+      .h(px(21.))
+      .px_1()
+      .text_size(px(if width < px(300.) { 10. } else { 11. }))
+      .when(width >= px(360.), |d| {
+        d.gap_1()
+          .child(Icon::ViewerTools.glyph(color).size(px(14.)))
+      })
+      .when(
+        active || settings.zoom > 1. || settings.markers || self.composition_guides(pane).is_some(),
+        |d| d.text_color(rgb(color)),
+      );
+    #[cfg(feature = "visual-tests")]
+    let control = control.child(self.measure_monitor(id));
+    control.on_click(cx.listener(move |v, _, w, cx| {
+      v.select_pane(pane, cx);
+      v.active_panels_mut().viewer_tools = !active;
+      v.focus_player(w, cx);
+      cx.notify();
+    }))
+  }
+
   pub(in crate::review) fn viewer_tools(&self, width: Pixels, cx: &Context<Self>) -> Div {
-    let settings = self.active_panels().viewer;
+    let pane = self.tool_pane();
+    let settings = self.picture_settings(pane);
+    let (name, color) = match pane {
+      Pane::Source => ("Source", source_viewer::SOURCE),
+      Pane::Timeline => ("Timeline", ACCENT),
+    };
     let zoom = settings.zoom;
     let size = if width < px(530.) { px(25.) } else { px(30.) };
     let button = |id: &'static str, icon, label: &'static str, factor, enabled| {
-      icon_button(id, icon, false, label).w(size).when_else(
+      let item = icon_button(id, icon, false, label).w(size);
+      #[cfg(feature = "visual-tests")]
+      let item = item.child(self.measure_monitor(id));
+      item.when_else(
         enabled,
-        |b| b.on_click(cx.listener(move |v, _, _, cx| v.zoom_viewer(factor, None, cx))),
+        |b| b.on_click(cx.listener(move |v, _, _, cx| v.zoom_viewer(pane, factor, None, cx))),
         |b| b.opacity(0.4).cursor_default(),
       )
     };
@@ -151,6 +208,20 @@ impl Review {
       .border_b_1()
       .border_color(rgb(BORDER))
       .bg(rgb(PANEL))
+      .when(self.source_viewer_visible(), |bar| {
+        bar
+          .border_l_2()
+          .border_color(rgb(color))
+          .when(width >= px(610.), |bar| {
+            bar.child(
+              div()
+                .flex_none()
+                .text_color(rgb(color))
+                .text_size(px(11.))
+                .child(name),
+            )
+          })
+      })
       .child(button(
         "viewer-out",
         Icon::ZoomOut,
@@ -180,6 +251,27 @@ impl Review {
         0.,
         zoom > 1.,
       ))
+      .when(width >= px(760.), |bar| {
+        bar.children(
+          [("viewer-2x", 2.), ("viewer-4x", 4.), ("viewer-8x", 8.)].map(|(id, scale)| {
+            let label = magnification(scale);
+            let tip = format!("Set viewer magnification to {label}");
+            let item = super::button(id, label, (zoom - scale).abs() < 0.001)
+              .flex_none()
+              .px_0()
+              .w(px(30.))
+              .h(px(23.))
+              .text_size(px(11.))
+              .role(gpui::Role::Button)
+              .aria_label(tip.clone())
+              .tooltip(hint(tip));
+            #[cfg(feature = "visual-tests")]
+            let item = item.child(self.measure_monitor(id));
+            item
+              .on_click(cx.listener(move |v, _, _, cx| v.zoom_viewer(pane, scale / zoom, None, cx)))
+          }),
+        )
+      })
       .child(div().flex_1())
       .child(self.guide_controls(size, cx))
       .child(div().flex_1())
@@ -196,8 +288,9 @@ impl Review {
       )
   }
   fn guide_controls(&self, size: Pixels, cx: &Context<Self>) -> Div {
-    let guides = self.active_panels().viewer.guides;
-    let available = !self.monitor_view().is_framing();
+    let pane = self.tool_pane();
+    let guides = self.picture_settings(pane).guides;
+    let available = self.guides_available(pane);
     let tip = |action: &str| {
       if available {
         action.to_owned()

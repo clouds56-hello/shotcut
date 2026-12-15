@@ -93,7 +93,7 @@ impl Review {
         self.set_timeline_options(false);
         cx.notify();
         cx.stop_propagation();
-      } else if !searching && !self.comparison.active() && self.active_panels().viewer.tools {
+      } else if !searching && !self.comparison.active() && self.active_panels().viewer_tools {
         self.toggle_viewer_tools(cx);
         cx.stop_propagation();
       } else if self.cancel_version_load(cx) {
@@ -619,8 +619,19 @@ impl Review {
         Some(clip) => self.timeline_input(self.studio_bar(clip, inspector, width, window, cx), cx),
         None => self.file_header(inspector, window, cx),
       })
-      .when(self.active_panels().viewer.tools && skim.is_none(), |bar| {
-        bar.child(self.viewer_tools(width, cx))
+      .when(self.active_panels().viewer_tools && skim.is_none(), |bar| {
+        // A pool skim temporarily covers Source. Reserve the tools row so
+        // Timeline and the image under the pointer keep their geometry.
+        let enabled = self.show_viewer_tools();
+        bar.child(self.viewer_tools(width, cx).when(!enabled, |row| {
+          row.relative().opacity(0.4).child(
+            div()
+              .id("inactive-viewer-tools")
+              .absolute()
+              .inset_0()
+              .occlude(),
+          )
+        }))
       });
     if dual {
       return viewer.child(self.dual_monitors(video, width, controls, window, cx));

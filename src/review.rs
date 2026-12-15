@@ -390,6 +390,8 @@ impl Review {
     self.viewer = viewer::Interaction::default();
     self.panels.viewer = viewer::Settings::default();
     self.studio.panels.viewer = viewer::Settings::default();
+    self.panels.viewer_tools = false;
+    self.studio.panels.viewer_tools = false;
     self.panels.widths = layout.library_widths.sanitized(false);
     self.studio.panels.widths = layout.sequence_widths.sanitized(true);
     self.waveforms.hidden = layout.hide_waveforms;
@@ -469,6 +471,7 @@ impl Review {
     self.flags.finish();
     self.drafts = Default::default();
     self.source_viewer = None;
+    self.viewer.source = Default::default();
     self.resume_source = None;
     self.clear_skim(cx);
     self.tape.reset_clip();

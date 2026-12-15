@@ -12,6 +12,27 @@ pub(in crate::review) enum Ruler {
 type Geometry = Rc<Cell<Option<Bounds<Pixels>>>>;
 
 impl Review {
+  // GPUI suppresses hover after a keystroke until the mouse moves. A pinch
+  // can start without pointer motion. Use the same hit test as a wheel so
+  // the picture or ruler under the pointer still responds after a shortcut.
+  pub(in crate::review) fn pinch_target(
+    listener: impl Fn(&PinchEvent, &mut Window, &mut App) + 'static,
+  ) -> impl IntoElement {
+    canvas(
+      |bounds, w, _| w.insert_hitbox(bounds, gpui::HitboxBehavior::Normal),
+      move |_, hitbox, w, _| {
+        w.on_mouse_event(move |event: &PinchEvent, phase, w, cx| {
+          if phase == gpui::DispatchPhase::Bubble && hitbox.should_handle_scroll(w) {
+            listener(event, w, cx);
+          }
+        });
+      },
+    )
+    .absolute()
+    .inset_0()
+    .size_full()
+  }
+
   pub(in crate::review) fn ruler_gestures(
     strip: Stateful<Div>,
     bounds: Geometry,
@@ -35,18 +56,20 @@ impl Review {
           v.browse_ruler(ruler, bounds, event.position.x, factor, distance, cx);
         }
       }))
-      .on_pinch(cx.listener(move |v, event: &PinchEvent, _, cx| {
-        if let Some(bounds) = bounds.get() {
-          v.browse_ruler(
-            ruler,
-            bounds,
-            event.position.x,
-            Some(1. + f64::from(event.delta)),
-            px(0.),
-            cx,
-          );
-        }
-      }))
+      .child(Self::pinch_target(cx.listener(
+        move |v, event: &PinchEvent, _, cx| {
+          if let Some(bounds) = bounds.get() {
+            v.browse_ruler(
+              ruler,
+              bounds,
+              event.position.x,
+              Some(1. + f64::from(event.delta)),
+              px(0.),
+              cx,
+            );
+          }
+        },
+      )))
   }
 
   fn browse_ruler(

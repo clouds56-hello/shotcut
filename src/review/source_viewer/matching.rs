@@ -37,7 +37,7 @@ impl Hit {
 }
 
 impl Review {
-  fn paused_source(&self) -> Result<&SourceViewer, &'static str> {
+  pub(super) fn paused_source(&self) -> Result<&SourceViewer, &'static str> {
     let s = self
       .source_viewer
       .as_ref()

@@ -187,17 +187,28 @@ impl Review {
     cx: &mut Context<Self>,
   ) -> Result<(), String> {
     self.require_test_scene(window)?;
-    let cancel = control == "cancel-wipe-drag";
-    let control = if cancel { "wipe-divider" } else { control };
+    let (control, cancel) = match control {
+      "cancel-wipe-drag" => ("wipe-divider", true),
+      "cancel-source-pan" => ("source-picture", true),
+      "cancel-primary-pan" => ("primary-picture", true),
+      other => (other, false),
+    };
     let along_y = control == "wipe-divider" && !self.vertical_wipe();
     if (drag_px.is_some()
       && !matches!(
         control,
-        "tape-navigator" | "wipe-divider" | "source-ruler" | "record-ruler"
+        "tape-navigator"
+          | "wipe-divider"
+          | "source-ruler"
+          | "record-ruler"
+          | "source-picture"
+          | "primary-picture"
       ))
       || (cancel && drag_px.is_none())
     {
-      return Err("Use a drag distance for a viewer ruler, tape overview or wipe divider.".into());
+      return Err(
+        "Use a drag distance for a picture, viewer ruler, tape overview or wipe divider.".into(),
+      );
     }
     let entering = self.clock.editing(window);
     if let Some(text) = control.strip_prefix("clock:") {
@@ -297,6 +308,37 @@ impl Review {
     if down.is_some() != matches!(control, "hold-source" | "key-b") {
       return Err("Only hold-source and key-b require a down state.".into());
     }
+    if let Some((gesture, id @ ("source-picture" | "primary-picture"))) = control.split_once('-')
+      && matches!(gesture, "scroll" | "pinch")
+    {
+      let mut position = *self
+        .control
+        .monitor_buttons
+        .borrow()
+        .get(id)
+        .ok_or("Wait for a visible viewer picture.")?;
+      // An off-center anchor distinguishes pointer zoom from a toolbar step.
+      position.x += px(32.);
+      let input = if gesture == "pinch" {
+        PlatformInput::Pinch(gpui::PinchEvent {
+          position,
+          delta: 1.,
+          ..Default::default()
+        })
+      } else {
+        PlatformInput::Scroll(gpui::ScrollEvent {
+          position,
+          delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.), px(160.))),
+          ..Default::default()
+        })
+      };
+      window.defer(cx, move |w, cx| {
+        if !w.is_visible() && !w.is_window_active() {
+          w.dispatch_event(input, cx);
+        }
+      });
+      return Ok(());
+    }
     let (control, shift_click) = match control.strip_prefix("shift-") {
       Some(id @ ("studio-a" | "studio-b" | "studio-readout" | "v1-marker-first")) => (id, true),
       _ => (control, false),
@@ -344,6 +386,9 @@ impl Review {
       "key-marker-back" => (Some("shift-up"), None),
       "key-marker-next" => (Some("shift-down"), None),
       "key-viewer-markers" => (Some("alt-m"), None),
+      "key-viewer-tools" => (Some("shift-g"), None),
+      "key-viewer-guides" => (Some("alt-g"), None),
+      "key-viewer-fit" => (Some("cmd-0"), None),
       "key-enter" => (Some("enter"), None),
       "key-around" => (Some("/"), None),
       "key-alt-around" => (Some("alt-/"), None),

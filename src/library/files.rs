@@ -27,6 +27,15 @@ pub(crate) struct SourceFile {
 }
 
 impl SourceFile {
+  pub(crate) fn marker_index(&self, target: FileMarker) -> Option<usize> {
+    let start = self
+      .markers
+      .partition_point(|m| m.source_ms < target.source_ms);
+    (start..self.markers.len())
+      .take_while(|&i| self.markers[i].source_ms == target.source_ms)
+      .find(|&i| self.markers[i] == target)
+  }
+
   fn index_markers(&mut self, clips: &[Clip]) {
     self.markers = self
       .clips

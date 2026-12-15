@@ -91,6 +91,14 @@ impl PreparedMedia {
     self.image_at(at_ms, size)
   }
 
+  // A paused native picture can be magnified far beyond a skim thumbnail.
+  // Bound offscreen captures to a 4K long edge even at maximum zoom.
+  #[cfg(feature = "visual-tests")]
+  pub fn viewer_still(&self, at_ms: u64, projected_extent: u32) -> Option<Frame> {
+    let max_edge = projected_extent.clamp(960, 3840);
+    self.image_at(at_ms, (max_edge, max_edge))
+  }
+
   /// Decode on a background executor. An absent probe selects the frame at
   /// the cut. A source-time probe selects the sample containing that instant.
   pub fn comparison_frame(

@@ -43,6 +43,7 @@ impl Review {
         Pane::Timeline => ("focus-timeline", ACCENT, SELECTED, "Timeline"),
       };
       let active = s.focus == side;
+      let stacked = half < px(370.);
       let tip = if active {
         format!("{target} has keyboard focus    Q to switch viewers")
       } else {
@@ -70,7 +71,7 @@ impl Review {
         .h_full()
         .flex()
         .when_else(
-          half < px(280.),
+          stacked,
           |d| {
             d.flex_col()
               .justify_center()
@@ -80,7 +81,7 @@ impl Review {
           |d| d.gap_1().items_center(),
         )
         .hover(|d| d.bg(rgb(bg)))
-        .when(active && half >= px(280.), |title| {
+        .when(active && !stacked, |title| {
           title.child(Icon::Keyboard.glyph(color).size(px(15.)))
         })
         .child(
@@ -90,8 +91,8 @@ impl Review {
             .text_color(rgb(if active { color } else { MUTED }))
             .child(label),
         )
-        .child(source_label(display).when_else(half < px(280.), |d| d.w_full(), |d| d.flex_1()))
-        .when(rate != 0. && rate != 1. && half >= px(300.), |d| {
+        .child(source_label(display).when_else(stacked, |d| d.w_full(), |d| d.flex_1()))
+        .when(rate != 0. && rate != 1. && !stacked, |d| {
           d.child(
             timecode(format!("{rate}×"))
               .text_size(px(10.))
@@ -109,12 +110,15 @@ impl Review {
         .h(px(28.))
         .px_1()
         .flex()
-        .gap_1()
+        .gap(px(if stacked { 2. } else { 4. }))
         .items_center()
         .text_size(px(11.))
         .bg(rgb(if active { bg } else { PANEL }))
         .border_b_2()
         .border_color(rgb(if active { color } else { BASE }))
+        .when(side == Pane::Timeline || skim.is_none(), |bar| {
+          bar.child(self.pane_zoom_button(side, half, cx))
+        })
         .child(title)
     };
     let skim_frame = skim.and_then(|f| match f.item {
@@ -143,7 +147,7 @@ impl Review {
             .h(px(22.))
             .px_1()
             .gap_1()
-            .when(half >= px(340.), |button| {
+            .when(half >= px(420.), |button| {
               button.child(timecode(duration).text_size(px(10.)).text_color(rgb(MUTED)))
             })
             .on_click(cx.listener(|v, _, _, cx| {
@@ -187,10 +191,7 @@ impl Review {
           .flex_1()
           .flex()
           .justify_end()
-          .when(half >= px(340.), |d| d.child(self.play_around_button(cx)))
-          .when(half >= px(410.), |d| {
-            d.child(self.viewer_tools_button(true, cx))
-          }),
+          .when(half >= px(340.), |d| d.child(self.play_around_button(cx))),
       )
       .children(controls)
       .child(
@@ -298,28 +299,19 @@ impl Review {
     if !s.snapshot.ready {
       return stage.child(player_message("Loading source…"));
     }
-    let stage = stage.map(|d| {
-      #[cfg(feature = "visual-tests")]
-      if let Some(frame) = &self.control.source_still {
-        return d.child(still_image(frame.clone()));
-      }
-      d.child(div().absolute().inset_0().child(s.player.view()))
-    });
-    stage.child(
-      div()
-        .absolute()
-        .inset_0()
-        .id("source-picture")
-        .occlude()
-        .role(gpui::Role::Button)
-        .aria_label("Play or pause source")
-        .tooltip(hint("Play or pause source    Space in Source"))
-        .cursor_pointer()
-        .on_click(cx.listener(|v, _, w, cx| v.toggle_source_playback(w, cx))),
-    )
+    let aspect = s.player.aspect_ratio().unwrap_or(16. / 9.);
+    #[cfg(feature = "visual-tests")]
+    if let Some(frame) = &self.control.source_still {
+      return stage.child(self.pane_picture(Pane::Source, still_image(frame.clone()), aspect, cx));
+    }
+    stage.child(self.pane_picture(Pane::Source, s.player.view(), aspect, cx))
   }
 
-  pub(super) fn toggle_source_playback(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+  pub(in crate::review) fn toggle_source_playback(
+    &mut self,
+    window: &mut Window,
+    cx: &mut Context<Self>,
+  ) {
     let Some(s) = self.source_viewer.as_ref().filter(|s| s.snapshot.ready) else {
       return;
     };

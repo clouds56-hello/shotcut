@@ -56,6 +56,7 @@ impl FolderViews {
 
 pub(super) struct Panels {
   pub(super) viewer: viewer::Settings,
+  pub(super) viewer_tools: bool,
   pub(super) widths: PanelWidths,
   pub(super) pool: bool,
   pub(super) filmstrips: bool,
@@ -68,6 +69,7 @@ impl Default for Panels {
   fn default() -> Self {
     Self {
       viewer: viewer::Settings::default(),
+      viewer_tools: false,
       widths: PanelWidths::default(),
       pool: true,
       filmstrips: false,
