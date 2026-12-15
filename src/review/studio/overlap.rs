@@ -41,40 +41,6 @@ impl Review {
     })
   }
 
-  pub(super) fn inspect_button(
-    &self,
-    id: &'static str,
-    section: Section,
-    label: String,
-    contents: Div,
-    cx: &Context<Self>,
-  ) -> Stateful<Div> {
-    let enabled = !self.notes.composing() && !self.comparison.active();
-    let tip = if enabled {
-      label
-    } else {
-      "Finish reviewing the current note or cut first".into()
-    };
-    let button = contents
-      .id(id)
-      .role(gpui::Role::Button)
-      .aria_label(tip.clone())
-      .rounded(px(3.))
-      .tooltip(hint(tip));
-    #[cfg(feature = "visual-tests")]
-    let button = button.child(self.measure_monitor(id));
-    button.when(enabled, |b| {
-      b.cursor_pointer()
-        .hover(|s| s.bg(rgb(BORDER)))
-        .on_click(cx.listener(move |v, _, w, cx| {
-          v.set_panels(None, Some(true));
-          v.studio.section = section;
-          v.focus_player(w, cx);
-          cx.notify();
-        }))
-    })
-  }
-
   pub(super) fn overlap_controls(&self, join: Overlap<'_>, space: f32, cx: &Context<Self>) -> Div {
     let stacked = space < 280.;
     let identity = space >= 355.;

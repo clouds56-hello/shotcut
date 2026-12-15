@@ -48,6 +48,7 @@ const BORDER: u32 = 0x353a41;
 const TEXT: u32 = 0xe8eaed;
 const MUTED: u32 = 0xa2aab4;
 const ACCENT: u32 = 0x73d6ce;
+const SPEED: u32 = 0x97b9ff;
 const SELECTED: u32 = 0x233f41;
 const TRANSITION: u32 = 0xf2b76a;
 const PLAYHEAD: u32 = 0xff564c;

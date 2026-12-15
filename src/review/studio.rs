@@ -8,11 +8,13 @@ pub(super) use inspector::Section;
 mod jobs;
 mod monitor;
 mod overlap;
+mod readout;
 mod view;
 
 use super::*;
 use crate::render::{self, Side, View};
 use monitor::Monitor;
+use readout::speed_label;
 use std::{ops::Range, os::unix::fs::DirBuilderExt};
 
 #[derive(Default)]

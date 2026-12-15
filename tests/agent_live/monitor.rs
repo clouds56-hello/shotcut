@@ -112,10 +112,34 @@ fn monitor_buttons_and_keys_agree_on_the_current_original() {
   let (_dir, mut v) = dissolve();
   let click = |control| json!({"op":"test_monitor","control":control});
   v.change(json!({"op":"seek","tape_ms":1100}));
+  let hide = json!({"op":"view","media_pool":false,"inspector":false});
+  v.change(hide.clone());
+  let initial = v.timeline();
+  for (button, section) in [("studio-camera", "camera"), ("studio-speed", "speed")] {
+    assert_eq!(
+      v.state["view"]["monitor_sections"],
+      json!(["camera", "speed"])
+    );
+    v.change(click(button));
+    assert_eq!(v.state["view"]["inspector_section"], section);
+    assert_eq!(v.state["view"]["visible_panels"]["inspector"], true);
+    assert_eq!(v.state["tape_ms"], 1100);
+    assert_eq!(v.state["source_ms"], 1333);
+    v.change(hide.clone());
+  }
+  let before = v.watch_cursor();
+  v.change(click("studio-source"));
+  assert_eq!(v.state["view"]["monitor_sections"], json!(["speed"]));
+  assert_ne!(v.watch_cursor()["view"], before["view"]);
+  v.reject(click("studio-camera"));
+  v.change(click("studio-program"));
+  assert_eq!(v.timeline(), initial);
   v.reject(click("studio-a"));
   v.reject(click("key-b"));
   v.reject(click("key-x"));
   v.change(json!({"op":"seek","tape_ms":900}));
+  assert_eq!(v.state["view"]["monitor_sections"], json!(["transition"]));
+  v.reject(click("studio-speed"));
   v.change(click("studio-transition"));
   assert_eq!(v.state["view"]["inspector_section"], "transition");
   assert_eq!(v.state["view"]["visible_panels"]["inspector"], true);

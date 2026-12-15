@@ -1,84 +1,5 @@
-//! Monitor controls follow the timeline sample used to render the picture.
-//! The library can inspect a suggestion without changing any edit decisions.
+//! Viewer tabs, playback comparisons and optional shot details.
 use super::*;
-use crate::{compositor::Camera, effects::CameraPath};
-use gpui::{fill, point};
-
-struct Readout {
-  camera: Camera,
-  state: &'static str,
-  shot_ms: u64,
-  source_ms: u64,
-  source_file: String,
-  speed: String,
-  keys: Vec<f32>,
-  playhead: f32,
-}
-
-impl Readout {
-  fn framing_label(&self, compact: bool) -> String {
-    let c = self.camera;
-    if compact {
-      return format!("{}   {:.2}×", self.state, c.zoom);
-    }
-    format!(
-      "{}   {:.2}×   X {:.1}%   Y {:.1}%   {:+.1}°",
-      self.state,
-      c.zoom,
-      100. * c.center_x,
-      100. * c.center_y,
-      c.roll_deg,
-    )
-  }
-
-  fn description(&self) -> String {
-    format!(
-      "{}   ·   {}   ·   {}",
-      self.framing_label(false),
-      self.speed,
-      format_time(self.shot_ms)
-    )
-  }
-
-  fn key_strip(&self) -> Div {
-    let x = self.playhead;
-    let keys = self.keys.clone();
-    let count = keys.len();
-    div()
-      .flex()
-      .items_center()
-      .gap_2()
-      .h(px(18.))
-      .child(div().flex_none().text_color(rgb(MUTED)).child(format!(
-        "{count} camera {}",
-        if count == 1 { "key" } else { "keys" }
-      )))
-      .child(
-        canvas(
-          |_, _, _| {},
-          move |bounds, (), window, _| {
-            let width = (f32::from(bounds.size.width) - 3.).max(0.);
-            let mut tick = |start: f32, end: f32, inset: f32, color| {
-              window.paint_quad(fill(
-                Bounds::from_corners(
-                  point(bounds.left() + px(start), bounds.top() + px(inset)),
-                  point(bounds.left() + px(end), bounds.bottom() - px(inset)),
-                ),
-                rgb(color),
-              ));
-            };
-            tick(0., width + 3., 6., BORDER);
-            for key in &keys {
-              tick(key * width, key * width + 3., 3., ACCENT);
-            }
-            tick(x * width, x * width + 2., 0., PLAYHEAD);
-          },
-        )
-        .flex_1()
-        .h(px(14.)),
-      )
-  }
-}
 
 fn source_clock(source_ms: u64) -> Div {
   timecode(format_time(source_ms))
@@ -87,67 +8,37 @@ fn source_clock(source_ms: u64) -> Div {
 }
 
 impl Review {
-  fn monitor_readout(&self) -> Option<Readout> {
-    let sequence = self.preview.is_some();
-    let timing = self.tape.timing();
-    let (time, sample) = self.playhead_sample()?;
-    let point = self.studio.view.point(sample);
-    let (index, source) = self.tape_shots().nth(point.row)?;
-    let id = self.shot_id(index);
-    let shot_ms = time.saturating_sub(timing.start_ms(point.row));
-    let recipe = &self.tape.recipe;
-    let shot = recipe.shots.get(id);
-    let suggested = (!sequence)
-      .then(|| crate::effects::recommend(self.clip_at(index), None).ok())
-      .flatten();
-    let path = if sequence {
-      shot.and_then(|s| s.camera.as_ref())
+  pub(super) fn inspect_button(
+    &self,
+    id: &'static str,
+    section: Section,
+    label: String,
+    contents: Div,
+    cx: &Context<Self>,
+  ) -> Stateful<Div> {
+    let enabled = !self.notes.composing() && !self.comparison.active();
+    let tip = if enabled {
+      label
     } else {
-      suggested.as_ref()
+      "Finish reviewing the current note or cut first".into()
     };
-    let bypass = sequence && shot.is_some_and(|s| s.bypass.camera);
-    let state = match (sequence, path.is_some(), bypass) {
-      (_, false, _) => "Full frame",
-      (false, true, _) => "Suggested",
-      (true, true, true) => "Bypassed",
-      (true, true, false) => "Applied",
-    };
-    let camera = path
-      .filter(|_| !bypass)
-      .map(|path| path.at(point.source_ms, shot_ms as f64))
-      .unwrap_or_default();
-    let rate = shot
-      .filter(|s| sequence && !s.bypass.speed)
-      .map_or(1., |s| s.speed.rate_at(point.source_ms.round() as u64));
-    let speed = if point.frozen {
-      "Freeze".into()
-    } else {
-      format!("Speed {rate:.2}×")
-    };
-    // The small rail is always in output time. Convert absolute source keys
-    // through the same retime curve as the viewer, including held frames.
-    let span = timing.end_ms(point.row) - timing.start_ms(point.row);
-    let fraction = |ms: u64| (ms as f32 / span.max(1) as f32).clamp(0., 1.);
-    let keys = path
-      .filter(|_| self.studio.details)
-      .map(|path: &CameraPath| {
-        path
-          .output_keys(timing, point.row, &source)
-          .into_iter()
-          .map(|t| fraction(t.saturating_sub(timing.start_ms(point.row))))
-          .collect()
-      })
-      .unwrap_or_default();
-
-    Some(Readout {
-      camera,
-      state,
-      shot_ms,
-      source_ms: timing.source_ms(point.row, time),
-      source_file: self.clip_at(index).source_file.clone(),
-      speed,
-      keys,
-      playhead: fraction(shot_ms),
+    let button = contents
+      .id(id)
+      .role(gpui::Role::Button)
+      .aria_label(tip.clone())
+      .rounded(px(3.))
+      .tooltip(hint(tip));
+    #[cfg(feature = "visual-tests")]
+    let button = button.child(self.measure_monitor(id));
+    button.when(enabled, |b| {
+      b.cursor_pointer()
+        .hover(|s| s.bg(rgb(BORDER)))
+        .on_click(cx.listener(move |v, _, w, cx| {
+          v.set_panels(None, Some(true));
+          v.studio.section = section;
+          v.focus_player(w, cx);
+          cx.notify();
+        }))
     })
   }
 
@@ -176,13 +67,7 @@ impl Review {
     let program = sequence && view == View::Program;
     let framing = view.is_framing();
     let compact = width < px(610.);
-    // Reserve the three view tabs, eye, loop, details and output clock.
-    let space = f32::from(width) - if compact { 360. } else { 407. }
-      + if inspector {
-        if compact { 25. } else { 32. }
-      } else {
-        0.
-      };
+    let space = self.readout_space(width, inspector);
     let overlap = self
       .playhead_sample()
       .and_then(|(time, s)| self.monitor_overlap(time, s));
@@ -190,7 +75,10 @@ impl Review {
     let info = (sequence || framing || details)
       .then(|| self.monitor_readout())
       .flatten();
-    let description = info.as_ref().map(Readout::description).unwrap_or_default();
+    let description = info
+      .as_ref()
+      .map(|info| info.description())
+      .unwrap_or_default();
     let tab =
       |id: &'static str, label: &'static str, active: bool, next: View, tip: &'static str| {
         let button = tab_button(id, label, active)
@@ -274,52 +162,27 @@ impl Review {
       })
       .child(if let Some(join) = overlap {
         self.overlap_controls(join, space, cx).into_any_element()
+      } else if let Some(i) = info.as_ref().filter(|_| sequence) {
+        i.controls(self, space, details, cx).into_any_element()
       } else {
-        div()
+        let body = if let Some(i) = info.as_ref().filter(|_| framing && !details) {
+          div().child(i.framing_label(compact))
+        } else {
+          source_label(&clip.source_file)
+        };
+        let tip = if info.is_some() {
+          format!("{}\n{description}", clip.source_file)
+        } else {
+          clip.source_file.clone()
+        };
+        body
           .id("studio-readout")
           .flex_1()
           .min_w(px(0.))
           .px_1()
           .text_size(px(11.))
           .text_color(rgb(if framing { ACCENT } else { MUTED }))
-          .tooltip(hint(match info.as_ref() {
-            Some(i) if sequence => format!(
-              "{}    SRC {}    ·    {description}",
-              i.source_file,
-              format_time(i.source_ms)
-            ),
-            Some(_) => format!("{}    ·    {description}", clip.source_file),
-            None => clip.source_file.clone(),
-          }))
-          .child({
-            let name = |file: &str| {
-              // Leave the last few characters of the clip ID beside the clock.
-              // The tooltip always has the original name and extension.
-              let label = if sequence && compact {
-                std::path::Path::new(file)
-                  .file_stem()
-                  .and_then(|s| s.to_str())
-                  .unwrap_or(file)
-              } else {
-                file
-              };
-              source_label(label).flex_1()
-            };
-            let row = div().flex().items_center().gap_2().overflow_hidden();
-            if let Some(i) = info.as_ref().filter(|_| sequence) {
-              let source = format!("SRC {}", format_time(i.source_ms));
-              let row = row.child(div().flex_none().child(source));
-              if details || inspector || compact {
-                row.child(name(&i.source_file))
-              } else {
-                row.child(div().truncate().child(description.clone()))
-              }
-            } else if let Some(i) = info.as_ref().filter(|_| framing && !details) {
-              row.child(div().truncate().child(i.framing_label(compact)))
-            } else {
-              row.child(name(&clip.source_file))
-            }
-          })
+          .tooltip(hint(tip))
           .into_any_element()
       })
       .when(!sequence, |bar| bar.child(self.flag_controls(cx)))
@@ -388,7 +251,12 @@ impl Review {
       .when(details, |bar| {
         bar.pb_1().when_some(info, |bar, readout| {
           bar
-            .child(div().truncate().text_color(rgb(TEXT)).child(description))
+            .child(
+              div()
+                .text_size(px(if compact { 10. } else { 11. }))
+                .text_color(rgb(TEXT))
+                .child(description),
+            )
             .when(!readout.keys.is_empty(), |bar| {
               bar.child(readout.key_strip())
             })

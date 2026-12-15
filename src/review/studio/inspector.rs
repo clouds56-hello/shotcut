@@ -241,11 +241,7 @@ impl Review {
       label: "Speed",
       field: Some("speed"),
       status: Status::new(*speed != Default::default(), b.speed, rate != 1.),
-      summary: if p.frozen {
-        "Freeze".into()
-      } else {
-        format!("{rate:.2}×")
-      },
+      summary: speed_label(rate),
       values: vec![
         ("Base rate", format!("{:.2}×", speed.rate)),
         ("Output", format_time(end - start)),

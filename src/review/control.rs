@@ -468,6 +468,7 @@ impl Review {
       "decision":self.flag_filter, "flag_counts":self.preview.is_none().then_some(self.flag_counts),
     });
     let sequence = self.preview.is_some();
+    view["monitor_sections"] = json!(self.monitor_sections(layout.viewer, inspector));
     view["tape_overview"] = self.source_overview_state(window);
     view["file_mode"] = json!(self.files.mode);
     view["file_grid_columns"] = json!(self.files.grid_columns);

@@ -6,7 +6,6 @@ pub(super) const GUTTER: f32 = 96.;
 pub(super) const RULER: f32 = 23.;
 const VIDEO: u32 = 0x9acbff;
 const AUDIO: u32 = 0x8bd9ae;
-const SPEED: u32 = 0x97b9ff;
 const MUSIC: u32 = 0xd4baff;
 
 #[derive(Clone, Copy)]
