@@ -265,6 +265,12 @@ fn repeated_playback_keeps_both_versions_ready_and_preserves_their_own_marks() {
         && !s["seeking"].as_bool().unwrap()
         && s["tape_ms"].as_u64().unwrap() > end - 360
     });
+    let layout = if end == 1033 { "wipe" } else { "split" };
+    let switched = v.call(json!({"op":"edit","action":"switch","layout":layout}));
+    assert_eq!(switched["state"]["version_view"]["layout"], layout);
+    if layout == "wipe" {
+      v.call(json!({"op":"edit","action":"switch","wipe":{"position":0.35,"reversed":true}}));
+    }
     until(&v, |s| {
       assert_eq!(s["seeking"], false);
       assert_eq!(s["playing"], true);

@@ -53,8 +53,8 @@ An example response after comparison finishes follows.
 {"op":"edit","action":"switch","side":"a","matching":"source","layout":"split"}
 ```
 
-- Supply any combination of `side`, `matching` and `layout`. Omitted settings stay unchanged. For example, `{"op":"edit","action":"switch","layout":"single"}` enlarges the active picture.
-- `split` places A on the left and B on the right. `single` shows only the active version. Read `capabilities.comparison_layouts` for supported values.
+- Supply any combination of `side`, `matching`, `layout` and optional `wipe` controls. For example, `{"op":"edit","action":"switch","layout":"single"}` enlarges the active picture.
+- `split` places A on the left and B on the right. `single` shows only the active version. `wipe` displays the two images through a shared divider. Read `capabilities.comparison_layouts` for supported values.
 - The active side (`a` or `b`) owns the transport, audio, notes and timeline. Switching while paused keeps the viewer paused. During playback it keeps the current rate until the active edit ends.
 - `time` follows elapsed timeline time from the beginning of each edit. A shorter edit holds its final picture.
 - `source` matches the clip and source frame. Within a sequence, a shared `shot_id` identifies the exact placement across reorders. Without a shared ID, the target must contain exactly one placement of that frame. If a requested side switch has no match, the entire request fails. A matching-only change can show a missing frame and keep the current side.
@@ -63,9 +63,25 @@ During comparison, `state.version_view.a` and `state.version_view.b` report `tap
 
 Comparison is read-only. Send `{"op":"edit","action":"edit_active"}` to continue editing the active side at its current position.
 
+### Compare across a divider
+
+Choose the same source frame and put version A on the left. Then swap the images without changing the active mix.
+
+```jsonl
+{"op":"edit","action":"switch","matching":"source","layout":"wipe","wipe":{"axis":"vertical","position":0.4,"reversed":false}}
+{"op":"edit","action":"switch","wipe":{"reversed":true}}
+{"op":"edit","action":"switch","layout":"split"}
+```
+
+The first wipe defaults to a vertical divider at 0.5. `vertical` measures from the left and `horizontal` from the top. Positions range from 0 to 1 across the visible picture, excluding black bars. They round to four decimal places. With `reversed:false`, A is on the left or top. Read `capabilities.comparison_wipe_axes` for supported directions.
+
+Supplying any wipe field activates the wipe and preserves the other divider settings. Combining `wipe` with an explicit `single` or `split` fails without changing the view. Switching between split and wipe, moving the divider and reversing sides reuse the current frames and keep a playing loop running.
+
+`state.edit.comparison` reports the requested layout and includes `wipe` when selected. The `edit` watch topic follows these controls. Read `state.version_view.layout` for the displayed layout and `state.version_view.dragging` for an active drag. If source matching fails, the viewer temporarily shows both panes with a reason in the unmatched pane. It resumes the wipe when both frames are available.
+
 ### Resume a comparison
 
-Check `capabilities.resume_comparison`. After a settled wait, `{"op":"session"}` returns `workspace.page` set to `comparison`. The `workspace.comparison` object carries the same five settings as `state.edit.comparison`, the active side's output `tape_ms`, the `monitor` mode and an opaque `edits_key` for the pair. The parked clip and `workspace.positions_ms` retain their own playheads. Temporary marks and playback loops end with the session.
+Check `capabilities.resume_comparison`. After a settled wait, `{"op":"session"}` returns `workspace.page` set to `comparison`. The `workspace.comparison` object carries the settings from `state.edit.comparison`, including an active wipe, the active side's output `tape_ms`, the `monitor` mode and an opaque `edits_key` for the pair. The parked clip and `workspace.positions_ms` retain their own playheads. Temporary marks and playback loops end with the session.
 
 When launched with `--resume`, the viewer opens the saved side paused at that time, even if the other side trimmed away the matching frame. Check `state.edit.mode` and `state.version_view` after loading. If either version is missing or the pair no longer matches its key, the viewer stays in Clips and reports the reason in `state.edit.error`.
 

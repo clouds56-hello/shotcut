@@ -304,7 +304,7 @@ impl Review {
 
   pub(super) fn monitor_surface(&self, cx: &Context<Self>) -> Option<gpui::AnyElement> {
     let m = self.studio.monitor.as_ref()?;
-    if self.split_versions() {
+    if self.paired_versions() {
       return self.version_surface(
         m.image.as_ref(),
         m.other_image.as_ref(),

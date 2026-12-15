@@ -23,6 +23,13 @@ impl Review {
     window: &mut Window,
     cx: &mut Context<Self>,
   ) {
+    if self.dragging_wipe() {
+      if event.keystroke.key == "escape" {
+        self.cancel_wipe(cx);
+      }
+      cx.stop_propagation();
+      return;
+    }
     if self.dragged_mark().is_some() {
       if event.keystroke.key == "escape" {
         self.cancel_mark_drag(cx);

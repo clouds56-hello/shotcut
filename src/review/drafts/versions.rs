@@ -2,6 +2,7 @@ pub(super) mod agent;
 mod mapping;
 mod replay;
 mod view;
+mod wipe;
 
 use super::*;
 use crate::render;
@@ -13,6 +14,7 @@ use std::{
     atomic::{AtomicBool, Ordering},
   },
 };
+use wipe::Wipe;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -26,6 +28,13 @@ enum Side {
 enum Layout {
   Split,
   Single,
+  Wipe,
+}
+
+impl Layout {
+  fn paired(self) -> bool {
+    self != Self::Single
+  }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
@@ -35,6 +44,8 @@ struct Settings {
   side: Side,
   matching: Mode,
   layout: Layout,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  wipe: Option<Wipe>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
@@ -169,7 +180,9 @@ pub(in crate::review) struct Session {
   edits_key: String,
   active: Side,
   mode: Mode,
-  split: bool,
+  layout: Layout,
+  wipe: Wipe,
+  wipe_drag: Option<wipe::Drag>,
   other_tape: tape::SourceTape,
   other_indices: Vec<usize>,
   other_music: music::Music,
@@ -207,11 +220,18 @@ impl Session {
       b: self.version(Side::B).number,
       side: self.active,
       matching: self.mode,
-      layout: if self.split {
-        Layout::Split
-      } else {
-        Layout::Single
-      },
+      layout: self.layout,
+      wipe: (self.layout == Layout::Wipe).then_some(self.wipe),
+    }
+  }
+
+  // If one picture has no match, keep the usable image and the recovery
+  // action side by side. Never fill a wipe with the last matched frame.
+  fn displayed_layout(&self, position: u64) -> Layout {
+    if self.layout == Layout::Wipe && self.target(position).is_err() {
+      Layout::Split
+    } else {
+      self.layout
     }
   }
 
@@ -221,7 +241,7 @@ impl Session {
       time,
       view,
     };
-    let other = self.split.then(|| self.target(at).ok()).flatten();
+    let other = self.layout.paired().then(|| self.target(at).ok()).flatten();
     [
       Some(frame(self.active, at)),
       other.map(|time| frame(self.active.other(), time)),
@@ -309,12 +329,12 @@ impl Review {
     Ok(())
   }
 
-  pub(in crate::review) fn split_versions(&self) -> bool {
-    self.versions.as_ref().is_some_and(|s| s.split)
+  pub(in crate::review) fn paired_versions(&self) -> bool {
+    self.versions.as_ref().is_some_and(|s| s.layout.paired())
   }
 
   pub(in crate::review) fn version_reference(&self) -> Result<Option<Reference>, String> {
-    let Some(session) = self.versions.as_ref().filter(|s| s.split) else {
+    let Some(session) = self.versions.as_ref().filter(|s| s.layout.paired()) else {
       return Ok(None);
     };
     let view = control::EditView {
@@ -440,13 +460,15 @@ impl Review {
     ] = sides;
     let mut position = 0;
     let mut mode = Mode::Time;
-    let mut split = true;
+    let mut layout = Layout::Split;
+    let mut wipe = Wipe::default();
     if let Some(saved) = resume {
       position = saved
         .tape_ms
         .min(versions[active as usize].timeline.duration());
       mode = saved.settings.matching;
-      split = saved.settings.layout == Layout::Split;
+      layout = saved.settings.layout;
+      wipe = saved.settings.wipe.unwrap_or_default();
       self.prepare_monitor_view(saved.monitor);
     }
     self.park_review(indices, Some(selected), cx);
@@ -457,7 +479,9 @@ impl Review {
       edits_key: pair.edits_key,
       active,
       mode,
-      split,
+      layout,
+      wipe,
+      wipe_drag: None,
       other_tape,
       other_indices,
       other_music,
@@ -487,7 +511,8 @@ impl Review {
     &mut self,
     side: Side,
     mode: Mode,
-    split: bool,
+    layout: Layout,
+    wipe: Wipe,
     cx: &mut Context<Self>,
   ) -> Result<(), &'static str> {
     if self.tape.dragging() || self.scrub.is_some() {
@@ -511,9 +536,13 @@ impl Review {
     } else {
       position
     };
-    let refresh = session.split != split || (split && session.mode != mode);
+    // Split and wipe consume exactly the same decoded pair. Moving the
+    // divider or changing its direction must not seek or reset a loop.
+    let refresh =
+      session.layout.paired() != layout.paired() || (layout.paired() && session.mode != mode);
     session.mode = mode;
-    session.split = split;
+    session.layout = layout;
+    session.wipe = wipe;
     if switching {
       self.show_version(side, target, self.transport_rate(), cx);
     } else if refresh {
@@ -525,13 +554,19 @@ impl Review {
 
   fn set_version_mode(&mut self, mode: Mode, cx: &mut Context<Self>) {
     if let Some(session) = &self.versions {
-      let _ = self.configure_versions(session.active, mode, session.split, cx);
+      let _ = self.configure_versions(session.active, mode, session.layout, session.wipe, cx);
     }
   }
 
-  fn toggle_version_layout(&mut self, cx: &mut Context<Self>) {
+  fn toggle_version_layout(&mut self, wipe: bool, cx: &mut Context<Self>) {
     if let Some(session) = &self.versions {
-      let _ = self.configure_versions(session.active, session.mode, !session.split, cx);
+      let layout = match (session.layout, wipe) {
+        (Layout::Wipe, true) => Layout::Split,
+        (_, true) => Layout::Wipe,
+        (Layout::Split, false) => Layout::Single,
+        (_, false) => Layout::Split,
+      };
+      let _ = self.configure_versions(session.active, session.mode, layout, session.wipe, cx);
     }
   }
 
@@ -542,7 +577,7 @@ impl Review {
     if restart {
       self.show_version(side, 0, 1., cx);
     } else if session.active != side {
-      let _ = self.configure_versions(side, session.mode, session.split, cx);
+      let _ = self.configure_versions(side, session.mode, session.layout, session.wipe, cx);
     }
   }
 
@@ -630,7 +665,7 @@ impl Review {
           },
           cx,
         ),
-        "d" if !shift => self.toggle_version_layout(cx),
+        "d" => self.toggle_version_layout(shift, cx),
         "e" if !shift => self.edit_active_version(cx),
         "c" if shift => self.play_version_cuts(cx),
         _ => {}

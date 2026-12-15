@@ -490,6 +490,8 @@ impl Render for Review {
     div()
       .id("clip-review")
       .track_focus(&self.focus)
+      .capture_any_mouse_up(cx.listener(Self::finish_wipe))
+      .on_mouse_up_out(MouseButton::Left, cx.listener(Self::finish_wipe))
       .capture_any_mouse_up(cx.listener(Self::finish_view_pan))
       .on_mouse_up_out(MouseButton::Left, cx.listener(Self::finish_view_pan))
       .on_mouse_up_out(MouseButton::Middle, cx.listener(Self::finish_view_pan))
@@ -663,6 +665,7 @@ impl Render for Review {
           .when(self.viewer.dragging(), |body| {
             body.child(self.pan_layer(cx))
           })
+          .when(self.dragging_wipe(), |body| body.child(self.wipe_layer(cx)))
           .when(self.dragged_mark().is_some(), |body| {
             body.child(self.mark_drag_layer(cx))
           })

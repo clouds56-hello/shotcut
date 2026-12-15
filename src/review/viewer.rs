@@ -88,6 +88,42 @@ impl Interaction {
   pub fn region(&self) -> Option<[f32; 4]> {
     self.frame.get().map(Frame::region)
   }
+
+  pub fn visible_picture(&self) -> Option<gpui::Bounds<Pixels>> {
+    let frame = self.frame.get()?;
+    Some(frame.stage.intersect(&frame.picture))
+  }
+
+  // Place controls on the visible image after projected_picture has
+  // established the stage. This keeps handles off the letterbox bars.
+  pub fn picture_overlay<F>(&self, build: F) -> impl IntoElement + use<F>
+  where
+    F: FnOnce(gpui::Bounds<Pixels>) -> Div + 'static,
+  {
+    let frame = self.frame.clone();
+    canvas(
+      move |_, window, cx| {
+        let frame = frame.get()?;
+        let visible = frame.stage.intersect(&frame.picture);
+        let mut overlay = build(visible).into_any_element();
+        overlay.prepaint_as_root(
+          visible.origin,
+          visible.size.map(AvailableSpace::Definite),
+          window,
+          cx,
+        );
+        Some(overlay)
+      },
+      |_, overlay, window, cx| {
+        if let Some(mut overlay) = overlay {
+          overlay.paint(window, cx);
+        }
+      },
+    )
+    .absolute()
+    .inset_0()
+    .size_full()
+  }
 }
 
 impl Review {

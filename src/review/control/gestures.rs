@@ -78,13 +78,36 @@ fn mouse_button(window: &mut Window, cx: &mut App, position: Point<Pixels>, down
   modified_button(window, cx, position, down, false);
 }
 
-fn drag_horizontal(window: &mut Window, cx: &mut App, position: &mut Point<Pixels>, delta: i16) {
-  position.x += px(f32::from(delta));
+fn drag_pointer(
+  window: &mut Window,
+  cx: &mut App,
+  position: &mut Point<Pixels>,
+  delta: i16,
+  along_y: bool,
+) {
+  let axis = if along_y {
+    &mut position.y
+  } else {
+    &mut position.x
+  };
+  *axis += px(f32::from(delta));
   window.dispatch_event(
     PlatformInput::MouseMove(MouseMoveEvent {
       position: *position,
       pressed_button: Some(MouseButton::Left),
       ..Default::default()
+    }),
+    cx,
+  );
+  draw_offscreen(window, cx);
+}
+
+fn cancel_drag(window: &mut Window, cx: &mut App) {
+  window.dispatch_event(
+    PlatformInput::KeyDown(KeyDownEvent {
+      keystroke: Keystroke::parse("escape").unwrap(),
+      is_held: false,
+      prefer_character_input: false,
     }),
     cx,
   );
@@ -158,8 +181,13 @@ impl Review {
     cx: &mut Context<Self>,
   ) -> Result<(), String> {
     self.require_test_scene(window)?;
-    if drag_px.is_some() && control != "tape-navigator" {
-      return Err("Only the tape overview accepts a drag distance.".into());
+    let cancel = control == "cancel-wipe-drag";
+    let control = if cancel { "wipe-divider" } else { control };
+    let along_y = control == "wipe-divider" && !self.vertical_wipe();
+    if (drag_px.is_some() && !matches!(control, "tape-navigator" | "wipe-divider"))
+      || (cancel && drag_px.is_none())
+    {
+      return Err("Use a drag distance for the tape overview or wipe divider.".into());
     }
     let entering = self.clock.editing(window);
     if let Some(text) = control.strip_prefix("clock:") {
@@ -256,6 +284,7 @@ impl Review {
       "key-g" => (Some("g"), None),
       "key-s" => (Some("s"), None),
       "key-version-layout" => (Some("d"), None),
+      "key-version-wipe" => (Some("shift-d"), None),
       "key-find-source" => (Some("alt-shift-f"), None),
       "key-up" => (Some("up"), None),
       "key-down" => (Some("down"), None),
@@ -316,7 +345,10 @@ impl Review {
       if let (Some(mut position), Some(delta)) = (position, drag_px) {
         mouse_button(window, cx, position, true);
         draw_offscreen(window, cx);
-        drag_horizontal(window, cx, &mut position, delta);
+        drag_pointer(window, cx, &mut position, delta, along_y);
+        if cancel {
+          cancel_drag(window, cx);
+        }
         mouse_button(window, cx, position, false);
       } else if let Some(down) = down {
         dispatch(down, window, cx);
@@ -439,7 +471,7 @@ impl Review {
       mouse_button(window, cx, position, true);
       draw_offscreen(window, cx);
       if let Some(delta) = gesture.drag_px {
-        drag_horizontal(window, cx, &mut position, delta);
+        drag_pointer(window, cx, &mut position, delta, false);
       }
       mouse_button(window, cx, position, false);
     });
@@ -728,17 +760,9 @@ impl Review {
       }
       mouse_button(window, cx, position, true);
       draw_offscreen(window, cx);
-      drag_horizontal(window, cx, &mut position, delta_px);
+      drag_pointer(window, cx, &mut position, delta_px, false);
       if cancel {
-        window.dispatch_event(
-          PlatformInput::KeyDown(KeyDownEvent {
-            keystroke: Keystroke::parse("escape").unwrap(),
-            is_held: false,
-            prefer_character_input: false,
-          }),
-          cx,
-        );
-        draw_offscreen(window, cx);
+        cancel_drag(window, cx);
       }
       mouse_button(window, cx, position, false);
     });

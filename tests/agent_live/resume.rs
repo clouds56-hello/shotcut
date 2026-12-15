@@ -160,7 +160,8 @@ fn comparison_restores_the_active_picture_even_if_the_other_version_trimmed_it()
   v.change(json!({"op":"edit","action":"compare","a":1,"b":2}));
   v.change(json!({"op":"seek","tape_ms":360}));
   v.change(json!({"op":"edit","action":"switch","side":"a"}));
-  v.change(json!({"op":"edit","action":"switch","matching":"source"}));
+  let divider = json!({"axis":"horizontal","position":0.3712,"reversed":true});
+  v.change(json!({"op":"edit","action":"switch","matching":"source","wipe":divider}));
   v.change(json!({"op":"effects","action":"view","view":"framing"}));
   v.change(json!({"op":"timeline_marks","action":"shot"}));
   assert_eq!(v.state["version_view"]["b"]["status"], "trimmed");
@@ -172,6 +173,8 @@ fn comparison_restores_the_active_picture_even_if_the_other_version_trimmed_it()
   assert_eq!(w["comparison"]["a"], 1);
   assert_eq!(w["comparison"]["b"], 2);
   assert_eq!(w["comparison"]["side"], "a");
+  assert_eq!(w["comparison"]["wipe"], divider);
+  assert_eq!(panes["layout"], "split");
   assert_eq!(w["comparison"]["tape_ms"], 360);
   assert_eq!(w["positions_ms"]["first"], 896);
   assert_eq!(saved["source_ms"], 1523);
@@ -187,6 +190,8 @@ fn comparison_restores_the_active_picture_even_if_the_other_version_trimmed_it()
   assert_eq!(snapshot(&v)["workspace"], saved["workspace"]);
 
   v.change(json!({"op":"seek","tape_ms":600}));
+  assert_eq!(v.state["version_view"]["layout"], "wipe");
+  assert_eq!(v.state["edit"]["comparison"]["wipe"], divider);
   v.change(json!({"op":"edit","action":"switch","side":"b","layout":"single"}));
   let saved = snapshot(&v);
   let mut v = reopen(v, &root, &saved, ARGS);

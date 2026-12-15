@@ -252,7 +252,8 @@ In Files, the viewer reads the visible part of the recording in sections, starti
 | P | Play all picks or return to review |
 | Shift-P | Open the selected saved edit or play the active sequence from the beginning |
 | Shift-V | Compare two saved edits from the Media Pool |
-| D | In version comparison, toggle between side by side and the active picture alone |
+| D | Show both saved versions side by side. From side by side, show the active picture alone |
+| Shift-D | Switch between an image wipe and side-by-side comparison |
 | A / B / Tab | In version comparison, switch to A, switch to B or alternate between versions |
 | Shift-A / Shift-B | In version comparison, play A or B from the start |
 | Shift-C | Play the cut into the same shot in A and B, or stop both previews |
@@ -381,7 +382,11 @@ Use **Copy edit** to send a sequence to the editing agent. The clipboard JSON in
 
 With two or more saved edits, choose the current edit (B) in **Saved edits** and a reference (A) in **Compare with**. Each row identifies its sequence and version. By default, A is the preceding saved version of the same sequence, or the next one for the first version. A dash means there is no other save for this sequence. Use the reference arrows to choose another sequence explicitly. Choose **A/B** or press Shift-V. Both versions and their soundtracks load before the viewer leaves review. Escape cancels loading. The comparison opens paused at the beginning of B.
 
-**A stays on the left and B stays on the right.** Press Space to watch them together. In Program each version uses its own camera moves, grade, transitions and speed curve. The outlined pane supplies the sound. Click the other picture to hear its mix and follow its timeline without exchanging the two pictures. Press D or click the split screen icon to fill the viewer with the active picture. Press it again to see both. Zoom and pan on the active picture to inspect the same region on both sides.
+**Side by side** opens with A on the left and B on the right. Press Space to watch them together. In Program each version uses its own camera moves, grade, transitions and speed curve. The outlined pane supplies the sound. Click the other picture to hear its mix and follow its timeline without exchanging the two pictures. Press D or click the split screen icon to fill the viewer with the active picture. Press it again to see both. Zoom and pan on the active picture to inspect the same region on both sides.
+
+**Image wipe** shows part of each version at full viewer size. To check a change in color or framing, choose **Source** next to **Time**, then press **Shift-D**. Drag the divider across the subject. The two hatched icons choose a vertical or horizontal divider. The arrow button swaps the pictures while keeping the same audio. Click a corner label to follow that version's timeline and mix.
+
+Double-click the divider or click its percentage to return to the center. Escape cancels a drag. **Shift-D** returns to side by side. If there is no matching frame, the viewer shows the two panes with the reason and resumes the wipe at the next match.
 
 The two rows share one time scale. Each shows the playhead position and total duration. Click a shot in either row to pause there. The larger filmstrip, source audio and music waveforms follow the active version. Each version retains its own music offset, level and Solo setting. Master mute applies to both.
 

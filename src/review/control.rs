@@ -687,6 +687,7 @@ impl Review {
         || self.tape.dragging()
         || self.panel_drag.is_some()
         || self.viewer.dragging()
+        || self.dragging_wipe()
         || self.notes.composing()
         || self.notes.saving()
         || self.search.read(cx).is_composing()
@@ -784,7 +785,8 @@ impl Review {
           "marks_actions":["in","out","go_in","go_out","adjust","clear","set","marker","next","previous","play","loop"],
           "transport_actions":playback::TRANSPORT, "cut_actions":playback::CUTS,
         });
-        capabilities["comparison_layouts"] = json!(["split", "single"]);
+        capabilities["comparison_layouts"] = json!(["split", "single", "wipe"]);
+        capabilities["comparison_wipe_axes"] = json!(["vertical", "horizontal"]);
         capabilities["resume_comparison"] = json!(true);
         capabilities["timeline_marks_actions"] = json!([
           "state",

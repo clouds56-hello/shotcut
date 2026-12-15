@@ -133,6 +133,7 @@ impl Review {
     if self.loading
       || self.load_error.is_some()
       || self.scrub.is_some()
+      || self.dragging_wipe()
       || self.tape.dragging()
       || self.tape.handoff_pending()
       || self.snapshot.seeking

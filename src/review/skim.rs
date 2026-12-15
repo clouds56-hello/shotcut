@@ -362,7 +362,7 @@ impl Review {
       .skim
       .preview
       .as_ref()
-      .filter(|_| self.skim.large && self.can_show_skim() && !self.split_versions())
+      .filter(|_| self.skim.large && self.can_show_skim() && !self.paired_versions())
   }
 
   pub(super) fn open_thumbnail(

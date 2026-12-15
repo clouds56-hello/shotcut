@@ -6,7 +6,7 @@ const BLUE: u32 = 0x92caff;
 const GOLD: u32 = 0xffc660;
 
 impl Side {
-  fn color(self) -> u32 {
+  pub(super) fn color(self) -> u32 {
     match self {
       Self::A => BLUE,
       Self::B => ACCENT,
@@ -191,6 +191,14 @@ impl Review {
   ) -> Option<gpui::AnyElement> {
     let session = self.versions.as_ref()?;
     let position = self.version_position();
+    if session.displayed_layout(position) == Layout::Wipe {
+      let surface = match (error, current, other) {
+        (Some(message), _, _) => player_message(message.to_owned()),
+        (None, Some(active), Some(reference)) => self.wipe_surface(session, active, reference, cx),
+        _ => player_message("Preparing preview…"),
+      };
+      return Some(surface.into_any_element());
+    }
     let pane = |side: Side| {
       let active = session.active == side;
       let version = session.version(side);
@@ -341,29 +349,31 @@ impl Review {
       } else {
         format!("Switch to {label}    {label}     Play from beginning    Shift-{label}")
       };
-      button(
-        ("select-version", side as usize),
-        format!(
-          "{label}   {}",
-          self.drafts.version_label(session.version(side).number)
-        ),
-        selected,
-      )
-      .h(px(24.))
-      .min_w(px(60.))
-      .max_w(px(134.))
-      .text_color(rgb(side.color()))
-      .tooltip(hint(tip))
-      .when(selected, |item| {
-        item.border_1().border_color(rgb(side.color()))
-      })
-      .when_else(
-        selected || can_switch,
-        |item| {
-          item.on_click(cx.listener(move |view, _, _, cx| view.switch_version(side, false, cx)))
-        },
-        |item| item.cursor_default().opacity(0.45),
-      )
+      let version = session.version(side).number;
+      let name = if compact {
+        format!("{label}  v{version}")
+      } else {
+        format!("{label}   {}", self.drafts.version_label(version))
+      };
+      button(("select-version", side as usize), name, selected)
+        .h(px(24.))
+        .min_w(px(if compact { 46. } else { 60. }))
+        .max_w(px(134.))
+        .text_color(rgb(side.color()))
+        .tooltip(hint(format!(
+          "{}    {tip}",
+          self.drafts.version_label(version)
+        )))
+        .when(selected, |item| {
+          item.border_1().border_color(rgb(side.color()))
+        })
+        .when_else(
+          selected || can_switch,
+          |item| {
+            item.on_click(cx.listener(move |view, _, _, cx| view.switch_version(side, false, cx)))
+          },
+          |item| item.cursor_default().opacity(0.45),
+        )
     };
     let mode_button = |mode: Mode| {
       let (id, name, tip) = match mode {
@@ -385,41 +395,25 @@ impl Review {
         .when(selected, |item| item.text_color(rgb(ACCENT)))
         .on_click(cx.listener(move |view, _, _, cx| view.set_version_mode(mode, cx)))
     };
-    let layout = icon_button(
-      "version-layout",
-      Icon::Compare,
-      session.split,
-      if session.split {
-        "Show only the active version    D"
-      } else {
-        "Show both versions side by side    D"
-      },
-    )
-    .on_click(cx.listener(|v, _, _, cx| v.toggle_version_layout(cx)));
-    #[cfg(feature = "visual-tests")]
-    let layout = layout.child(self.measure_monitor("version-layout"));
     let selected_edit = self.drafts.version_label(session.version(active).number);
-    let clip = self.current()?;
     let warning = message.is_some();
     let status = message.unwrap_or_else(|| {
       let a = session.version(Side::A).timeline.duration();
       let b = session.version(Side::B).timeline.duration();
       let delta = a.abs_diff(b) as f64 / 1000.;
-      let duration = match a.cmp(&b) {
+      match a.cmp(&b) {
         std::cmp::Ordering::Equal => "Equal duration".to_owned(),
+        std::cmp::Ordering::Greater if compact => format!("B −{delta:.3} s"),
+        std::cmp::Ordering::Less if compact => format!("B +{delta:.3} s"),
         std::cmp::Ordering::Greater => format!("B is {delta:.3} s shorter"),
         std::cmp::Ordering::Less => format!("B is {delta:.3} s longer"),
-      };
-      format!(
-        "{}    {}       {duration}",
-        clip.source_file,
-        format_time(self.review_position(clip))
-      )
+      }
     });
     Some(
       section_header("A/B")
-        .gap_2()
-        .child(layout)
+        .gap(px(if compact { 3. } else { 7. }))
+        .when(compact, |d| d.px_1())
+        .child(self.comparison_tools(session, compact, cx))
         .child(side_button(Side::A))
         .child(side_button(Side::B))
         .when(!compact, |d| {
