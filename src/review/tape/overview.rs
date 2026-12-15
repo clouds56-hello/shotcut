@@ -81,7 +81,10 @@ impl Review {
     let bands = source.as_ref().map(|t| t.bands(tape)).unwrap_or_default();
     let film_height = track_height - if handles { order::HANDLE_HEIGHT } else { 0. };
     let fraction = |time: u64| viewport.fraction(time) as f32;
-    let hover_ms = self.tape.hover_ms.filter(|ms| viewport.contains(*ms));
+    let skim_time = self.tape_skim_time();
+    let hover_ms = skim_time
+      .or(self.tape.hover_ms)
+      .filter(|ms| viewport.contains(*ms));
     let hover = hover_ms.and_then(|ms| tape.at(ms));
     let hover_sample = hover_ms
       .filter(|_| !timing.is_empty())
@@ -358,6 +361,12 @@ impl Review {
       )
     });
     let geometry = Rc::new(Cell::new(None));
+    #[cfg(feature = "visual-tests")]
+    let geometry = if self.offscreen && !preview {
+      self.control.tape_strip.clone()
+    } else {
+      geometry
+    };
     let down = geometry.clone();
     let drag = geometry.clone();
     let up = geometry.clone();
@@ -478,7 +487,19 @@ impl Review {
             .bottom_0()
             .left(relative(fraction(time)))
             .w(px(1.))
-            .bg(rgb(TEXT)),
+            .bg(rgb(TEXT))
+            .when(skim_time.is_some(), |line| {
+              line.ml(px(-1.)).w(px(2.)).bg(rgb(ACCENT)).child(
+                div()
+                  .absolute()
+                  .top(px(-2.))
+                  .left(px(-3.))
+                  .w(px(8.))
+                  .h(px(5.))
+                  .rounded(px(1.))
+                  .bg(rgb(ACCENT)),
+              )
+            }),
         )
       })
       .when(viewport.contains(position), |strip| {
@@ -551,11 +572,21 @@ impl Review {
       .on_mouse_move(cx.listener(move |view, event: &MouseMoveEvent, _, cx| {
         if let Some(bounds) = drag.get() {
           view.move_tape_drag(bounds, event.position, false, cx);
+          if !preview && event.pressed_button.is_none() && !view.tape.dragging() {
+            let on_film = event.position.y - bounds.top() < px(track_height);
+            let time = view.tape.hover_ms.filter(|_| on_film);
+            let _ = view.skim_tape(time, false, cx);
+          }
         }
       }))
-      .on_hover(cx.listener(|view, over: &bool, _, cx| {
-        if !*over && view.tape.hover_ms.take().is_some() {
-          cx.notify();
+      .on_hover(cx.listener(move |view, over: &bool, _, cx| {
+        if !*over {
+          if !preview {
+            let _ = view.skim_tape(None, false, cx);
+          }
+          if view.tape.hover_ms.take().is_some() {
+            cx.notify();
+          }
         }
       }))
       .on_mouse_up(
@@ -680,13 +711,27 @@ impl Review {
             if preview {
               width > px(900.)
             } else {
-              !narrow || (hover.is_none() && viewport.contains(position))
+              !narrow || (hover.is_none() && skim_time.is_none() && viewport.contains(position))
             },
             |bar| {
               bar.child(timecode(format!("/ {}", format_time(duration))).text_color(rgb(MUTED)))
             },
           )
-          .when_some(title_flag, |bar, flag| bar.child(flag.badge()))
+          .when_some(skim_time, |bar, time| {
+            bar.child(
+              div()
+                .flex()
+                .items_center()
+                .gap_1()
+                .flex_none()
+                .child(Icon::Skim.glyph(ACCENT).size(px(16.)))
+                .child(timecode(format_time(time)).text_color(rgb(TEXT))),
+            )
+          })
+          .when_some(
+            title_flag.filter(|_| !narrow || skim_time.is_none()),
+            |bar, flag| bar.child(flag.badge()),
+          )
           .child(
             div()
               .flex_1()
@@ -700,16 +745,18 @@ impl Review {
                 MUTED
               }))
               .when(
-                (!narrow && (!preview || width > px(940.)))
-                  || hover.is_some()
-                  || self.tape.moving_shot(),
+                skim_time.is_none()
+                  && ((!narrow && (!preview || width > px(940.)))
+                    || hover.is_some()
+                    || self.tape.moving_shot()),
                 |d| d.child(title),
               ),
           )
           .when(
             width >= px(if preview { 1260. } else { 700. })
               && viewport.contains(position)
-              && hover.is_none(),
+              && hover.is_none()
+              && skim_time.is_none(),
             |header| {
               header.child(
                 timecode(format!(
@@ -781,6 +828,7 @@ impl Review {
       }
       return;
     }
+    self.clear_skim(cx);
     self.focus_player(window, cx);
     let resume_rate = if self.snapshot.audition.is_some() {
       0.

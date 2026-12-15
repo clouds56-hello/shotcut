@@ -332,6 +332,8 @@ The two rows share one time scale. Each shows the playhead position and total du
 
 Click the filmstrip with a play triangle in the top toolbar or press **T** to play the filtered clips in order as a **Source Tape**. Search, usage, quality, and flag filters determine which clips are included. The upper strip shows their relative lengths, elapsed time, total duration, and time remaining. Green, amber, and red stripes identify picks, maybes, and rejects. Hover to read the flag and source timestamp or drag to another clip. The lower strip still shows the current clip. The source viewer and copied references always use original file times.
 
+While paused, move over the upper filmstrip to skim across recordings. The teal line follows the pointer and the red playhead stays put. The viewer shows the recording name and original source time. The clock beside the skim icon is the position on the tape. The Inspector and lower strip still belong to the selected clip. Move away to return, click to seek or press **S** to turn skimming off. A preview pinned by an agent has controls to go to that frame or dismiss it with **Escape**.
+
 Pinch or hold Option and scroll over the upper strip to zoom around the pointer. Click the zoom value to frame the current clip. **Fit** shows the entire tape. Changing filters also resets the zoom.
 
 With the playhead released, zoom in and scroll the strip or drag the small bar above it to look ahead without moving the playhead. The red tick on the bar tracks playback across the whole tape. If the playhead is offscreen, click the arrow pointing to it to return. Playback follows the playhead again when it enters the visible interval.

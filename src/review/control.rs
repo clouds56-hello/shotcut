@@ -30,6 +30,8 @@ pub(super) struct Connection {
   #[cfg(feature = "visual-tests")]
   file_buttons: gestures::ButtonCenters,
   #[cfg(feature = "visual-tests")]
+  pub(super) tape_strip: std::rc::Rc<std::cell::Cell<Option<Bounds<Pixels>>>>,
+  #[cfg(feature = "visual-tests")]
   pub(super) file_ruler: std::rc::Rc<std::cell::Cell<Option<Bounds<Pixels>>>>,
   #[cfg(feature = "visual-tests")]
   pub(super) still: Option<std::sync::Arc<gpui::RenderImage>>,
@@ -46,6 +48,7 @@ impl Connection {
     #[cfg(feature = "visual-tests")]
     {
       self.file_ruler.set(None);
+      self.tape_strip.set(None);
       self.file_buttons.borrow_mut().clear();
       for center in &self.mark_centers {
         center.set(None);
@@ -390,6 +393,7 @@ impl Review {
       || self.music.loading()
       || self.tabs.values().any(|tab| tab.music.loading())
       || self.skim.pending()
+      || self.offscreen && self.skim.tape_target().is_some() && self.skim.busy()
       || self.comparison.decoding()
       || self.snapshot.seeking
       || matches!(self.media, MediaState::Loading)
@@ -497,6 +501,7 @@ impl Review {
     });
     state["files"] = self.file_state(cx);
     state["recording"] = self.recording_state();
+    state["tape_skim"] = self.tape_skim_state();
     if self.files.active() {
       state["duration_ms"] = json!(self.snapshot.end_ms.saturating_sub(self.snapshot.start_ms));
       state["tape_ms"] = Value::Null;
@@ -657,7 +662,7 @@ impl Review {
           "marks_actions":["in","out","go_in","go_out","adjust","clear","set","marker","next","previous","play","loop"],
           "transport_actions":playback::TRANSPORT, "cut_actions":playback::CUTS,
         });
-        capabilities["source_tape_actions"] = json!(["overview", "frame_recording"]);
+        capabilities["source_tape_actions"] = json!(["overview", "frame_recording", "skim"]);
         capabilities["file_viewport_start_ms"] = json!(true);
         capabilities["file_scopes"] = json!(["all", "clipped", "unclipped", "marked"]);
         capabilities["file_review_scopes"] = json!(["visible", "current"]);

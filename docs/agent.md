@@ -141,6 +141,14 @@ Enable the tape in Clips with `{"op":"view","source_tape":true}`. Use `{"op":"so
 
 Use `{"op":"source_tape","action":"frame_recording","section":3}` to frame a section without changing selection, marks or playback. Send the observed `if_timeline` token when acting on a prior listing. Read `state.view.viewport` or watch `view` for the new span. Use `{"op":"view","zoom":"fit"}` to return to the full tape.
 
+### Skim the Source Tape
+
+Pause in Clips with skimming enabled. Send `{"op":"source_tape","action":"skim","tape_ms":12500}` with a position in the filtered tape, strictly before its end. The preview can be outside the current viewport. It works with the media pool hidden. The viewer fits the still to the available space while the inspector, marks, lower strip and copied references remain on the loaded clip.
+
+After `wait`, check `state.tape_skim` for `clip_id`, `source_file`, `section`, the requested `tape_ms` and source `requested_ms`, the displayed `source_ms` and `displayed_tape_ms`, plus `pending`, `ready`, `error` and `pinned`. The playback cursor in `watch` follows this preview. Read the displayed times after decoding. Use `seek` with the displayed tape time to move there.
+
+Send `{"op":"source_tape","action":"skim"}` to dismiss the preview. A pointer preview ends on leaving the filmstrip. An agent preview stays pinned across pointer movements. Escape, a seek, a filter change or turning skimming off clears it.
+
 ### Mark a range in a recording
 
 Use the same `marks` operations in Files and Clips. The current range is available in `state.range`. A single In or Out extends to the opposite source edge. In Files each recording retains its own range in memory, independently of clip marks. A rescan drops ranges for removed or changed files. `files.list` includes the optional `range` on each row and `state.files.marked_count` counts marked files. No clip metadata is written.
@@ -480,6 +488,8 @@ Send commands to the private test socket from a second terminal. Check that `sta
 In offscreen mode a rendered wait draws a GPUI scene on demand without displaying it. This is the default for `wait`. Use `rendered:false` for model-only checks. The `visual-tests` feature adds `window_frame`, which returns a PNG filename under the clip folder’s `.clip-review/ui-checks/`. Keep these files local. For a paused offscreen capture, the viewer draws for up to two seconds to load thumbnails and waveforms. If `data.previews_pending` is true, request another frame for a complete strip. The scene includes processed frames and viewer overlays. For a paused native player, the offscreen capture decodes a still from the loaded video asset at the playhead. This checks source framing and layout. It does not capture the separate AVPlayer surface during live playback.
 
 To test a rendered handle, set marks, wait for the scene and send `{"op":"marks","action":"test_drag","edge":"in","delta_px":60,"cancel":true}`. This test action requires `visual-tests` and a hidden, inactive offscreen viewer. It dispatches a drag from the measured handle inside GPUI, optionally presses Esc before release and leaves system input alone. Wait again before checking the result.
+
+With `visual-tests` in a settled offscreen window, `{"op":"source_tape","action":"test_pointer","anchor":0.7}` moves over the upper filmstrip. The anchor is in the half-open interval from zero to one. Add `"click":true` to seek or omit the anchor to leave the strip. Use `files.test_click` with row one and `open_tape_skim` or `end_tape_skim` to exercise the pinned preview controls.
 
 Test the recording ruler with `{"op":"files","action":"test_ruler","anchor":0.25,"pinch":0.5}` or `{"op":"files","action":"test_ruler","anchor":0.25,"pixels":120,"alt":true}`. The anchor is a fraction of the measured strip width. Omit `alt` to pan. These events are likewise restricted to a settled offscreen test scene.
 

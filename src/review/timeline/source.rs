@@ -189,6 +189,18 @@ impl Review {
           .text_color(rgb(MUTED))
           .when_some(self.status.as_ref(), |message, text| {
             message.child(text.clone())
+          })
+          .when(self.status.is_none() && self.tape.enabled, |message| {
+            message.when_some(clip, |d, clip| {
+              d.flex()
+                .items_center()
+                .gap_2()
+                .children(self.selected_clip_label())
+                .when(
+                  width >= px(if selection.is_some() { 820. } else { 695. }),
+                  |d| d.child(source_label(clip.recording_name())),
+                )
+            })
           }),
       )
       .when(

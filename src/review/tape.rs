@@ -14,6 +14,7 @@ mod placements;
 mod recordings;
 pub(super) use recordings::SourceRequest;
 mod ruler;
+mod skimming;
 mod transitions;
 pub(super) use placements::Placements;
 
@@ -382,6 +383,8 @@ impl Review {
   }
 
   pub(super) fn toggle_tape(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    self.clear_skim(cx);
+    self.tape.hover_ms = None;
     self.tape.enabled = !self.tape.enabled;
     self.tape.cancel();
     self.tape.neighbor = None;

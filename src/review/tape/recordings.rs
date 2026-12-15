@@ -9,6 +9,14 @@ pub(in crate::review) enum SourceRequest {
     offset: Option<usize>,
     limit: Option<usize>,
   },
+  Skim {
+    tape_ms: Option<u64>,
+  },
+  #[cfg(feature = "visual-tests")]
+  TestPointer {
+    anchor: Option<f32>,
+    click: Option<bool>,
+  },
   FrameRecording {
     section: usize,
   },
@@ -56,6 +64,7 @@ impl Review {
     let map = &self.tape.map;
     let section = map.recording(number).ok_or("Unknown recording section.")?;
     let range = map.recording_range(&section);
+    self.clear_skim(cx);
     self.tape.viewport.focus(range.start, range.end);
     self.tape.detached = !self.tape.viewport.contains(self.tape_position());
     self.tape.hover_ms = None;
@@ -71,6 +80,18 @@ impl Review {
     cx: &mut Context<Self>,
   ) -> Result<Value, String> {
     match request {
+      SourceRequest::Skim { tape_ms } => {
+        if !self.tape.enabled || self.current_recording().is_none() {
+          return Err("Open Source Tape in Clips first.".into());
+        }
+        self.skim_tape(tape_ms, true, cx)?;
+        Ok(self.tape_skim_state())
+      }
+      #[cfg(feature = "visual-tests")]
+      SourceRequest::TestPointer { anchor, click } => {
+        self.test_tape_pointer(anchor, click.unwrap_or(false), window, cx)?;
+        Ok(Value::Null)
+      }
       SourceRequest::FrameRecording { section } => {
         self.frame_recording(section, window, cx)?;
         Ok(self.source_overview_state(window))

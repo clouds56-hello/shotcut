@@ -290,6 +290,8 @@ impl Review {
           | control::FileButton::NextRecording
           | control::FileButton::ZoomRecording
           | control::FileButton::FrameRecording
+          | control::FileButton::OpenTapeSkim
+          | control::FileButton::EndTapeSkim
           | control::FileButton::FitTape
           | control::FileButton::EndReview => row,
         };

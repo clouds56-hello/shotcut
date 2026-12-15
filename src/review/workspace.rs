@@ -253,6 +253,23 @@ impl Review {
       .child(self.panel_buttons(pool, inspector, cx))
   }
 
+  // The viewer can temporarily show a different frame. Keep the owner
+  // of the marks and inspector explicit, even with the media pool hidden.
+  pub(super) fn selected_clip_label(&self) -> Option<Div> {
+    let row = self.current_row()?;
+    (self.tape.enabled && self.preview.is_none() && !self.files.active() && self.visible.len() > 1)
+      .then(|| {
+        div()
+          .flex()
+          .flex_none()
+          .items_center()
+          .gap_1()
+          .text_color(rgb(MUTED))
+          .child(Icon::Filmstrip.glyph(MUTED).size(px(15.)))
+          .child(format!("{} / {}", row + 1, self.visible.len()))
+      })
+  }
+
   fn inspector(&self, clip: &Clip, width: u16, cx: &mut Context<Self>) -> Div {
     let markers = clip.time_points.iter().enumerate().map(|(index, point)| {
       let selected = self.point_index == Some(index);
@@ -324,15 +341,19 @@ impl Review {
       .border_l_1()
       .border_color(rgb(0x08090a))
       .bg(rgb(PANEL))
-      .child(section_header("Inspector").child(
-        icon_button("show-json", Icon::Folder, false, "Show clip JSON in Finder").on_click(
-          cx.listener(|view, _, _, cx| {
-            if let Some(clip) = view.current() {
-              cx.reveal_path(&clip.metadata_path);
-            }
-          }),
-        ),
-      ))
+      .child(
+        section_header("Inspector")
+          .when(width >= 238, |bar| bar.children(self.selected_clip_label()))
+          .child(
+            icon_button("show-json", Icon::Folder, false, "Show clip JSON in Finder").on_click(
+              cx.listener(|view, _, _, cx| {
+                if let Some(clip) = view.current() {
+                  cx.reveal_path(&clip.metadata_path);
+                }
+              }),
+            ),
+          ),
+      )
       .child(
         div()
           .id(SharedString::from(format!("notes-{}", clip.segment_id)))
@@ -435,7 +456,9 @@ impl Render for Review {
       .on_mouse_up_out(MouseButton::Left, cx.listener(Self::finish_resize))
       .key_context("ClipReview")
       .capture_key_down(cx.listener(|view, event: &gpui::KeyDownEvent, _, cx| {
-        if view.skim.file_target().is_some() && event.keystroke.key == "escape" {
+        if (view.skim.file_target().is_some() || view.skim.tape_target().is_some())
+          && event.keystroke.key == "escape"
+        {
           cx.stop_propagation()
         }
         view.clear_skim(cx)

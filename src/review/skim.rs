@@ -5,13 +5,14 @@ use std::sync::Arc;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Item {
   Clip(usize),
+  Tape(usize),
   File(usize),
 }
 
 impl Item {
   fn source(self, view: &Review) -> Option<(std::path::PathBuf, Option<Clip>)> {
     match self {
-      Self::Clip(i) => Some((
+      Self::Clip(i) | Self::Tape(i) => Some((
         view.source_dir.clone()?,
         Some(view.library.clips.get(i)?.clone()),
       )),
@@ -112,6 +113,14 @@ impl Skimmer {
       .is_some_and(|target| target.item == Item::Clip(index))
   }
 
+  pub(super) fn tape_target(&self) -> Option<(usize, u64)> {
+    let target = self.target?;
+    match target.item {
+      Item::Tape(index) => Some((index, target.source_ms)),
+      _ => None,
+    }
+  }
+
   pub(super) fn file_target(&self) -> Option<(usize, u64)> {
     let target = self.target?;
     match target.item {
@@ -195,6 +204,7 @@ impl Preview {
   pub(super) fn caption(&self, review: &Review, cx: &Context<Review>) -> Div {
     let index = match self.item {
       Item::File(i) => return review.file_skim_caption(i, self.source_ms, cx),
+      Item::Tape(i) => return review.tape_skim_caption(i, self.source_ms, cx),
       Item::Clip(i) => i,
     };
     let clip = review.clip_at(index);
@@ -257,6 +267,20 @@ impl Review {
     }
   }
   pub(super) fn check_skim(&mut self, pool_visible: bool, window: &Window, cx: &mut App) {
+    if self.skim.tape_target().is_some() {
+      if !self.tape.enabled
+        || self.preview.is_some()
+        || self.files.active()
+        || !self.can_show_skim()
+        || !self.skim.pinned()
+          && ((!self.offscreen && !window.is_window_hovered())
+            || self.active_panels().cinema
+            || !self.tape_skim_at_pointer())
+      {
+        self.skim.clear(cx);
+      }
+      return;
+    }
     if self.skim.target.is_some()
       && !self.skim.pinned()
       && (!pool_visible
@@ -307,6 +331,7 @@ impl Review {
 
   pub(super) fn skim_at(&mut self, index: usize, position: PoolPosition, cx: &mut Context<Self>) {
     if self.skim.disabled
+      || self.skim.pinned()
       || self.files.active()
       || self.loading
       || self.source_dir.is_none()
@@ -332,6 +357,31 @@ impl Review {
       false,
       cx,
     );
+  }
+
+  pub(super) fn start_tape_skim(
+    &mut self,
+    index: usize,
+    source_ms: u64,
+    agent: bool,
+    cx: &mut Context<Self>,
+  ) -> Result<(), String> {
+    if self.skim.disabled || self.loading || self.source_dir.is_none() {
+      return Err("Load media and enable skimming first.".into());
+    }
+    if !self.can_show_skim() {
+      return Err("Pause playback before previewing the Source Tape.".into());
+    }
+    self.start_skim(
+      Target {
+        item: Item::Tape(index),
+        source_ms,
+        point: None,
+      },
+      agent,
+      cx,
+    );
+    Ok(())
   }
 
   pub(super) fn skim_file(

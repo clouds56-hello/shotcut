@@ -90,6 +90,7 @@ impl Review {
     let label = format!("{number:02}");
     let button = div()
       .id(("tape-recording", number))
+      .role(gpui::Role::Button)
       .absolute()
       .left(px(band.left))
       .w(px(band.width))

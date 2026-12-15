@@ -329,3 +329,90 @@ fn dense_tape_frames_a_recording_without_moving_the_playhead() {
   v.reject(frame(1));
   assert!(v.state["view"]["tape_overview"].is_null());
 }
+
+#[test]
+#[ignore = "runs an offscreen native viewer with local media"]
+fn tape_skimming_is_independent_of_the_playhead_and_the_clip_list() {
+  let (_dir, root) = folder();
+  fixtures(&root);
+  let mut v = Viewer::launch(&root);
+  let skim = |ms| json!({"op":"source_tape","action":"skim","tape_ms":ms});
+  let dismiss = json!({"op":"source_tape","action":"skim"});
+  v.change(json!({"op":"view","source_tape":true,"media_pool":false,"skim":true}));
+  v.change(json!({"op":"seek","tape_ms":320}));
+  v.change(json!({"op":"marks","action":"set","start_ms":80,"end_ms":480}));
+  let before = v.watch_cursor();
+  let saved = v.state.clone();
+  v.reject(skim(3000));
+  v.change(skim(1000));
+  let preview = &v.state["tape_skim"];
+  assert_eq!(preview["section"], 1);
+  assert_eq!(preview["clip_id"], "middle");
+  assert_eq!(preview["tape_ms"], 1000);
+  assert_eq!(preview["source_ms"], 1000);
+  assert_eq!(preview["ready"], true);
+  assert_eq!(preview["pinned"], true);
+  assert_eq!(preview["pending"], false);
+  let after = v.watch_cursor();
+  assert_ne!(before["playback"], after["playback"]);
+  assert_eq!(before["timeline"], after["timeline"]);
+  // A skim temporarily replaces the zoomable picture with a fitted still.
+  assert!(v.state["view"]["viewer_region"].is_null());
+  for field in ["viewport", "tape_overview", "media_pool", "viewer_zoom"] {
+    assert_eq!(v.state["view"][field], saved["view"][field], "{field}");
+  }
+  for field in ["tape_ms", "clip_id", "source_ms", "range", "recording"] {
+    assert_eq!(v.state[field], saved[field], "{field}");
+  }
+  v.change(skim(2999));
+  assert_eq!(v.state["tape_skim"]["clip_id"], "outro");
+  v.change(dismiss);
+  assert!(v.state["tape_skim"].is_null());
+  assert_eq!(before["playback"], v.watch_cursor()["playback"]);
+  assert_eq!(
+    saved["view"]["viewer_region"],
+    v.state["view"]["viewer_region"]
+  );
+
+  #[cfg(feature = "visual-tests")]
+  {
+    let pointer = |anchor: f32| json!({"op":"source_tape","action":"test_pointer","anchor":anchor});
+    let click = |button: &str| json!({"op":"files","action":"test_click","button":button,"row":1});
+    v.change(pointer(0.8));
+    assert_eq!(v.state["tape_skim"]["displayed_tape_ms"], 2400);
+    assert_eq!(v.state["tape_skim"]["pinned"], false);
+    assert_eq!(v.state["tape_ms"], 320);
+    v.change(json!({"op":"source_tape","action":"test_pointer"}));
+    assert!(v.state["tape_skim"].is_null());
+    v.change(skim(1400));
+    v.change(pointer(0.9));
+    assert_eq!(v.state["tape_skim"]["source_ms"], 1400);
+    v.change(click("end_tape_skim"));
+    assert!(v.state["tape_skim"].is_null());
+    assert_eq!(v.state["range"], saved["range"]);
+    v.change(skim(1880));
+    v.change(click("open_tape_skim"));
+    assert!(v.state["tape_skim"].is_null());
+    assert_eq!(v.state["tape_ms"], 1880);
+    assert_eq!(v.state["clip_id"], "middle");
+    v.change(json!({"op":"source_tape","action":"test_pointer","anchor":0.8,"click":true}));
+    assert!(v.state["tape_skim"].is_null());
+    assert_eq!(v.state["tape_ms"], 2400);
+  }
+  v.change(skim(640));
+  v.change(json!({"op":"seek","tape_ms":400}));
+  assert!(v.state["tape_skim"].is_null());
+  v.change(skim(840));
+  v.change(json!({"op":"view","skim":false}));
+  assert!(v.state["tape_skim"].is_null());
+  v.reject(skim(400));
+  v.change(json!({"op":"view","skim":true}));
+  v.change(skim(1000));
+  v.change(json!({"op":"filter","query":"intro"}));
+  assert!(v.state["tape_skim"].is_null());
+  v.reject(skim(1000));
+  v.change(skim(0));
+  v.change(json!({"op":"view","source_tape":false}));
+  assert!(v.state["tape_skim"].is_null());
+  v.reject(skim(400));
+}

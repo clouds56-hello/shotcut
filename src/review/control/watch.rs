@@ -209,7 +209,11 @@ fn playback_token(state: &Value) -> String {
       &state["files"]["origin"],
       &state["files"]["usage_id"],
     ),
-    (&state["segment_id"], &state["recording"]),
+    (
+      &state["segment_id"],
+      &state["recording"],
+      &state["tape_skim"],
+    ),
     &state["shot"],
     position,
     &state["playing"],

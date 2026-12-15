@@ -25,6 +25,8 @@ pub(in crate::review) enum FileButton {
   NextRecording,
   ZoomRecording,
   FrameRecording,
+  OpenTapeSkim,
+  EndTapeSkim,
   FitTape,
 }
 
@@ -109,6 +111,48 @@ impl Review {
       .ok_or("This source button is outside the view.")?;
     window.defer(cx, move |window, cx| {
       if !window.is_visible() && !window.is_window_active() {
+        mouse_button(window, cx, position, true);
+        draw_offscreen(window, cx);
+        mouse_button(window, cx, position, false);
+      }
+    });
+    Ok(())
+  }
+
+  pub(in crate::review) fn test_tape_pointer(
+    &self,
+    anchor: Option<f32>,
+    click: bool,
+    window: &mut Window,
+    cx: &mut Context<Self>,
+  ) -> Result<(), String> {
+    self.require_test_scene(window)?;
+    let bounds = self
+      .control
+      .tape_strip
+      .get()
+      .ok_or("Show the Clips tape first.")?;
+    let position = match anchor {
+      Some(x) if (0.0..1.0).contains(&x) => gpui::point(
+        bounds.left() + bounds.size.width * x,
+        bounds.top() + px(10.),
+      ),
+      None if !click => gpui::point(bounds.center().x, bounds.top() - px(5.)),
+      _ => return Err("Choose a fraction inside the filmstrip.".into()),
+    };
+    window.defer(cx, move |window, cx| {
+      if window.is_visible() || window.is_window_active() {
+        return;
+      }
+      window.dispatch_event(
+        PlatformInput::MouseMove(MouseMoveEvent {
+          position,
+          ..Default::default()
+        }),
+        cx,
+      );
+      draw_offscreen(window, cx);
+      if click {
         mouse_button(window, cx, position, true);
         draw_offscreen(window, cx);
         mouse_button(window, cx, position, false);

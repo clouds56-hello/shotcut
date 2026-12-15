@@ -675,6 +675,9 @@ impl Review {
   }
 
   fn select(&mut self, index: usize, cx: &mut Context<Self>) {
+    if self.skim.tape_target().is_some() {
+      self.clear_skim(cx);
+    }
     if self.selected != Some(index) {
       self.restore = None;
       self.selected = Some(index);

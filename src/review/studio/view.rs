@@ -186,12 +186,12 @@ impl Review {
       return div();
     }
     if let Some(frame) = self.viewer_skim()
-      && let skim::Item::Clip(index) = frame.item
+      && let skim::Item::Clip(index) | skim::Item::Tape(index) = frame.item
     {
       return section_header("Skim")
         .bg(rgb(SELECTED))
         .text_color(rgb(ACCENT))
-        .child(source_label(&self.clip_at(index).source_file).flex_1())
+        .child(source_label(self.clip_at(index).recording_name()).flex_1())
         .child(source_clock(frame.source_ms));
     }
     let sequence = self.preview.is_some();
