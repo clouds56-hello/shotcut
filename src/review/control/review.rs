@@ -65,6 +65,7 @@ pub(super) struct View {
   file_inspector: Option<files::Inspector>,
   index_filter: Option<studio::IndexFilter>,
   library_query: Option<String>,
+  library_source_file: Option<String>,
   inspector_section: Option<studio::Section>,
   key_index: Option<usize>,
   skim: Option<bool>,
@@ -118,6 +119,9 @@ impl Review {
     }
     if pool && (visible || self.preview.is_none()) {
       return Err("Use pool alone on an open sequence.".into());
+    }
+    if pool && self.studio.scope == studio::Scope::Files {
+      return Err("Use files.list with pool:true for whole recordings.".into());
     }
     let uses = &self.library_uses;
     let matches = pool.then(|| self.pool_rows(cx));
@@ -219,6 +223,7 @@ impl Review {
         || view.library_grid_columns.is_some()
         || view.index_filter.is_some()
         || view.library_query.is_some()
+        || view.library_source_file.is_some()
         || view.inspector_section.is_some()
         || view.curves.is_some()
         || view.timeline_options.is_some()
@@ -261,6 +266,18 @@ impl Review {
       .is_some_and(|q| q.contains(['\n', '\r']))
     {
       return Err("Use a single-line Media Pool search.".into());
+    }
+    if let Some(file) = &view.library_source_file
+      && !file.is_empty()
+    {
+      if self.files.find(file).is_none() {
+        return Err("Unknown recording in the Media Pool.".into());
+      }
+      if view.library_scope.is_some_and(|s| s != studio::Scope::All)
+        || view.library_mode == Some(studio::PoolMode::Index)
+      {
+        return Err("Use library_source_file with Clips in grid or list view.".into());
+      }
     }
     if let Some(index) = view.key_index {
       self.validate_key(view.inspector_section.unwrap_or(self.studio.section), index)?;
@@ -336,6 +353,9 @@ impl Review {
     if let Some(filter) = view.index_filter {
       self.studio.index_filter = filter;
     }
+    if let Some(file) = view.library_source_file {
+      self.filter_pool_recording((!file.is_empty()).then_some(file), cx);
+    }
     if let Some(query) = view.library_query {
       self
         .pool_search
@@ -343,7 +363,7 @@ impl Review {
       self.studio.pool_focus.set(None);
     }
     if let Some(scope) = view.library_scope {
-      self.studio.scope = scope;
+      self.studio.set_pool_scope(scope);
     }
     if view
       .skim

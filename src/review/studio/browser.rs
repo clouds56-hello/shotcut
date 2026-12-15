@@ -1,6 +1,7 @@
-//! The sequence list is indexed by placement. The library list is indexed
-//! by source, so a clip can appear in several shots without being duplicated.
+//! Keep placements, saved clips and whole recordings in separate row spaces.
+//! A repeated shot never duplicates a clip or a file in its own tab.
 mod index;
+mod recordings;
 use super::*;
 pub(in crate::review) use index::IndexFilter;
 use std::rc::Rc;
@@ -11,6 +12,7 @@ pub(in crate::review) enum Scope {
   #[default]
   InCut,
   All,
+  Files,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -55,6 +57,39 @@ impl PoolGrid {
     (self.picture_width() * 9. / 16.).ceil()
   }
 
+  fn thumbnail(self, content: Div, duration: Option<&str>, selected: bool) -> Div {
+    content
+      .relative()
+      .flex_none()
+      .w(px(self.picture_width()))
+      .h(px(self.picture_height()))
+      .overflow_hidden()
+      .bg(rgb(BASE))
+      .when(self.is_grid, |d| {
+        d.when_some(duration, |d, label| {
+          d.child(
+            div()
+              .absolute()
+              .right(px(2.))
+              .bottom(px(2.))
+              .px_1()
+              .bg(gpui::rgba(0x0b0c0ecd))
+              .text_size(px(10.))
+              .child(label.to_owned()),
+          )
+        })
+        .when(selected, |d| {
+          d.child(
+            div()
+              .absolute()
+              .inset_0()
+              .border_2()
+              .border_color(rgb(ACCENT)),
+          )
+        })
+      })
+  }
+
   fn row_height(self) -> f32 {
     if !self.is_grid {
       63.
@@ -75,6 +110,9 @@ pub(in crate::review) struct PoolFocus {
 // Library rows stay stable until reload. Invalidate a cached search when
 // a newly authored clip is appended during playback.
 pub(super) struct SourceMatches {
+  scope: Scope,
+  recording: Option<String>,
+  clip_count: usize,
   generation: u64,
   count: usize,
   query: String,
@@ -85,6 +123,8 @@ pub(super) struct SourceMatches {
 // even a large library can be addressed directly by the virtual list.
 pub(in crate::review) struct PoolRows {
   count: usize,
+  // A recording's clips are in source order, independent of library IDs.
+  source_order: bool,
   hits: Option<Rc<Vec<usize>>>,
 }
 
@@ -102,9 +142,25 @@ impl PoolRows {
 
   fn position(&self, row: usize) -> Option<usize> {
     match &self.hits {
+      Some(rows) if self.source_order => rows.iter().position(|&r| r == row),
       Some(rows) => rows.binary_search(&row).ok(),
       None => self.get(row),
     }
+  }
+}
+
+impl Studio {
+  pub(in crate::review) fn invalidate_pool_sources(&mut self) {
+    self.source_matches.take();
+    self.pool_recording = None;
+    self.pool_focus.set(None);
+  }
+
+  pub(in crate::review) fn set_pool_scope(&mut self, scope: Scope) {
+    if scope != Scope::All {
+      self.pool_recording = None;
+    }
+    self.scope = scope;
   }
 }
 
@@ -122,15 +178,21 @@ impl Review {
 
   pub(in crate::review) fn pool_rows(&self, cx: &App) -> PoolRows {
     let query = self.pool_search.read(cx).query().trim().to_lowercase();
-    let used = self.studio.scope == Scope::InCut;
-    let count = if used {
-      self.visible.len()
-    } else {
-      self.library.clips.len()
+    let scope = self.studio.scope;
+    let used = scope == Scope::InCut;
+    let clip_count = self.library.clips.len();
+    let count = match scope {
+      Scope::InCut => self.visible.len(),
+      Scope::All => clip_count,
+      Scope::Files => self.files.count(),
     };
-    let hits = (!query.is_empty()).then(|| {
+    let recording = &self.studio.pool_recording;
+    let hits = (recording.is_some() || !query.is_empty()).then(|| {
       if !used
         && let Some(cached) = self.studio.source_matches.borrow().as_ref()
+        && cached.scope == scope
+        && cached.recording == *recording
+        && cached.clip_count == clip_count
         && cached.generation == self.load_generation
         && cached.count == count
         && cached.query == query
@@ -138,26 +200,44 @@ impl Review {
         return cached.rows.clone();
       }
       let terms: Vec<_> = query.split_whitespace().collect();
-      let rows = Rc::new(
-        (0..count)
-          .filter(|&row| {
-            let (index, label) = if used {
-              let key = self.visible[row];
-              (
-                self.tape.placements.source(key),
-                self.shot_id(key).to_lowercase(),
-              )
-            } else {
-              (row, format!("#{:03}", row + 1))
-            };
-            terms
-              .iter()
-              .all(|term| label.contains(term) || self.search_index[index].contains(term))
-          })
-          .collect::<Vec<_>>(),
-      );
+      let matches = |&row: &usize| {
+        if terms.is_empty() {
+          return true;
+        }
+
+        if scope == Scope::Files {
+          return self.recording_matches(row, &terms);
+        }
+        let (index, label) = if used {
+          let key = self.visible[row];
+          (
+            self.tape.placements.source(key),
+            self.shot_id(key).to_lowercase(),
+          )
+        } else {
+          (row, format!("#{:03}", row + 1))
+        };
+        terms
+          .iter()
+          .all(|term| label.contains(term) || self.search_index[index].contains(term))
+      };
+      let rows = Rc::new(if let Some(name) = recording {
+        self
+          .files
+          .find(name)
+          .and_then(|i| self.files.recording(i))
+          .into_iter()
+          .flat_map(|file| file.clips.iter().copied())
+          .filter(matches)
+          .collect::<Vec<_>>()
+      } else {
+        (0..count).filter(matches).collect()
+      });
       if !used {
         self.studio.source_matches.replace(Some(SourceMatches {
+          scope,
+          recording: recording.clone(),
+          clip_count,
           generation: self.load_generation,
           count,
           query,
@@ -166,7 +246,11 @@ impl Review {
       }
       rows
     });
-    PoolRows { count, hits }
+    PoolRows {
+      count,
+      source_order: recording.is_some(),
+      hits,
+    }
   }
 
   pub(in crate::review) fn drawn_library_rows(&self, width: u16) -> Option<grid::Visible> {
@@ -209,6 +293,9 @@ impl Review {
     let selected = match scope {
       Scope::InCut => self.current_row(),
       Scope::All => self.selected.map(|key| self.tape.placements.source(key)),
+      Scope::Files => self
+        .current()
+        .and_then(|c| self.files.find(c.recording_name())),
     };
     let focus = PoolFocus {
       grid,
@@ -262,20 +349,45 @@ impl Review {
     .min_h(px(0.));
     let searching = !self.pool_search.read(cx).text().is_empty();
     let tab = |id: &'static str, label: &'static str, value, total: usize| {
-      let number = if searching && value == scope {
+      let filtered = (searching || self.studio.pool_recording.is_some()) && value == scope;
+      let number = if filtered {
         format!("{count}/{total}")
       } else {
         total.to_string()
       };
-      tab_button(id, format!("{label}   {number}"), value == scope)
+      let title = format!("{label}  {number}");
+      let tip = match value {
+        Scope::InCut => format!("{number} shot placements on the timeline"),
+        Scope::All => format!("{number} saved clips"),
+        Scope::Files => format!("{number} complete recordings, including files without clips"),
+      };
+      // Keep the number of results even when the full fraction would
+      // crowd a narrow tab. The tooltip always includes the total.
+      let short = format!("{label}  {}", if filtered { count } else { total });
+      let capacity = usize::from(width.saturating_sub(20)) / 20;
+      let caption = if title.len() <= capacity {
+        title.clone()
+      } else if short.len() <= capacity + 1 {
+        short
+      } else {
+        label.to_owned()
+      };
+      let button = tab_button(id, caption, value == scope)
+        .role(gpui::Role::Button)
+        .aria_label(title)
+        .tooltip(hint(tip))
+        .px(px(2.))
         .flex_1()
         .h(px(29.))
         .text_size(px(11.))
         .on_click(cx.listener(move |v, _, w, cx| {
-          v.studio.scope = value;
+          v.studio.set_pool_scope(value);
           v.focus_player(w, cx);
           cx.notify();
-        }))
+        }));
+      #[cfg(feature = "visual-tests")]
+      let button = button.child(self.measure_monitor(id));
+      button
     };
     let tabs = div()
       .flex()
@@ -285,27 +397,31 @@ impl Review {
       .child(tab("in-cut", "In cut", Scope::InCut, self.visible.len()))
       .child(tab(
         "all-sources",
-        "All",
+        "Clips",
         Scope::All,
         self.library.clips.len(),
-      ));
-    self.pool_panel(width, tabs, cx).when_else(
-      count == 0,
-      |panel| {
-        panel.child(
-          div()
-            .px_3()
-            .py_2()
-            .text_color(rgb(MUTED))
-            .child(if scope == Scope::InCut {
-              "No matching shots in this cut"
-            } else {
-              "No matching clips"
-            }),
-        )
-      },
-      |panel| panel.child(list),
-    )
+      ))
+      .child(tab("pool-files", "Files", Scope::Files, self.files.count()));
+    self
+      .pool_panel(width, tabs, cx)
+      .children(self.recording_filter(cx))
+      .when_else(
+        count == 0,
+        |panel| {
+          panel.child(
+            div()
+              .px_3()
+              .py_2()
+              .text_color(rgb(MUTED))
+              .child(match scope {
+                Scope::InCut => "No matching shots in this cut",
+                Scope::All => "No matching clips",
+                Scope::Files => "No matching recordings",
+              }),
+          )
+        },
+        |panel| panel.child(list),
+      )
   }
 
   fn pool_panel(&self, width: u16, tabs: Div, cx: &Context<Self>) -> Div {
@@ -399,6 +515,7 @@ impl Review {
         (Some(key), self.tape.placements.source(key))
       }
       Scope::All => (None, row),
+      Scope::Files => return self.recording_item(row, layout, window, cx, entity),
     };
     let clip = self.library.clips.get(index)?;
     let (title, range, duration, selected) = if let Some(key) = key {
@@ -437,13 +554,7 @@ impl Review {
     };
     let grid = layout.is_grid;
     let weak = entity.downgrade();
-    let thumbnail = div()
-      .relative()
-      .flex_none()
-      .w(px(layout.picture_width()))
-      .h(px(layout.picture_height()))
-      .overflow_hidden()
-      .bg(rgb(BASE))
+    let content = div()
       .when_some(picture, |d, p| d.child(fitted_frame(p)))
       .when(scope == Scope::All, |d| {
         d.children(
@@ -451,28 +562,8 @@ impl Review {
             .library_uses
             .thumbnail(clip, layout.picture_width(), true),
         )
-      })
-      .when(grid, |d| {
-        d.child(
-          div()
-            .absolute()
-            .right(px(2.))
-            .bottom(px(2.))
-            .px_1()
-            .bg(gpui::rgba(0x0b0c0ecd))
-            .text_size(px(10.))
-            .child(duration.clone()),
-        )
-        .when(selected, |d| {
-          d.child(
-            div()
-              .absolute()
-              .inset_0()
-              .border_2()
-              .border_color(rgb(ACCENT)),
-          )
-        })
       });
+    let thumbnail = layout.thumbnail(content, Some(&duration), selected);
     let name = div()
       .flex_1()
       .min_w(px(0.))
@@ -587,6 +678,20 @@ mod tests {
   use super::*;
 
   #[test]
+  fn a_recording_keeps_source_order_when_clip_ids_arrive_out_of_order() {
+    let rows = PoolRows {
+      count: 17,
+      source_order: true,
+      hits: Some(Rc::new(vec![15, 12, 2, 9])),
+    };
+    for (position, clip) in [15, 12, 2, 9].into_iter().enumerate() {
+      assert_eq!(rows.get(position), Some(clip));
+      assert_eq!(rows.position(clip), Some(position));
+    }
+    assert_eq!(rows.position(1), None);
+  }
+
+  #[test]
   fn thumbnails_reflow_with_the_available_width() {
     for (width, expected) in [(200, 2), (227, 2), (345, 3), (445, 4), (640, 6)] {
       let columns = PoolMode::Grid.columns(width, grid::Columns::default());
@@ -609,6 +714,7 @@ mod tests {
   fn filtered_grid_keeps_shot_indices_and_handles_an_odd_final_row() {
     let rows = PoolRows {
       count: 27,
+      source_order: false,
       hits: Some(Rc::new(vec![2, 10, 26])),
     };
     assert_eq!(
@@ -623,6 +729,7 @@ mod tests {
     assert_eq!(rows.position(0), None);
     let all = PoolRows {
       count: 27,
+      source_order: false,
       hits: None,
     };
     assert_eq!(all.position(26), Some(26));

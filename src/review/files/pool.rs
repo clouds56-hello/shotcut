@@ -1,7 +1,6 @@
 //! One virtualized list for both source layouts. The picture area maps
 //! to the complete recording or to its marked range in the Marked tab.
 use super::order::Field;
-use super::view::size_label;
 use super::*;
 use crate::thumbnails::FileInfo;
 use std::rc::Rc;
@@ -135,7 +134,7 @@ impl Browser {
   }
 }
 
-fn duration_label(info: FileInfo) -> String {
+pub(in crate::review) fn duration_label(info: FileInfo) -> String {
   let seconds = ((info.end_ms - info.start_ms) / 1000).max(1);
   if seconds >= 3600 {
     format!(

@@ -129,9 +129,17 @@ Changing clip folders resets the search and filters. The window remembers each f
 
 ## Inspect a sequence
 
-Open a sequence to see the Media Pool, one viewer, the Inspector and the timeline. The version beside the panel controls belongs to the open sequence. An asterisk marks unsaved changes. **In cut** follows the shot order, including repeated uses of one clip. **All** lists the original clips. Select a shot in **In cut** to seek, or a clip in **All** to open it in **Clips**. **Match source** takes the current frame back to **Clips**.
+Open a sequence to see the Media Pool, one viewer, the Inspector and the timeline. The version beside the panel controls belongs to the open sequence. An asterisk marks unsaved changes. Switch between three views of the Media Pool without moving the playhead.
 
-- Switch between thumbnails and list view in **Media Pool**. Press ⌘F to search for a shot ID or clip metadata. Escape clears the pool search. Filtering leaves the edit, playhead and clip filters intact.
+| Tab | One item represents | Open an item |
+| --- | --- | --- |
+| **In cut** | A placement in timeline order. Repeated uses appear separately. | Seek to that shot. |
+| **Clips** | A saved range within a recording. Each clip appears once. | Review the saved range on the Clips page. |
+| **Files** | A complete recording, including files with no saved clips. | Review the whole file on the Files page. The current recording opens at the matching frame. |
+
+Click a recording's **clip count** in the grid or list to see just those clips in source order. The sequence stays open. Search within that recording or click the × beside its name to remove the filter. **Match source** takes the current frame back to **Clips**.
+
+- Switch between thumbnails and list view in **Media Pool**. Press ⌘F to search for a shot ID, filename or clip metadata. Escape clears the pool search. Filtering leaves the edit, playhead and clip filters intact.
 - The third Media Pool icon opens the **Edit Index**. Each placement and each transition has a numbered row. The curve symbol marks a speed change or hold. Search by shot, file or transition name, or choose **Transitions** to isolate overlaps. Click a row to see the shot on its own or pause midway through the transition. Widen the panel for record out, duration and source times. Hover for the full timing.
 - The viewer clock displays the output frame in HH:MM:SS:FF at 30 fps. Click it and type 123 to jump to 00:00:01:23 with Enter. Escape cancels entry. **SRC** shows the original frame's timestamp in milliseconds. Hover over it for the full recording name and shot settings. The teal crop icon shows camera zoom, and the blue speedometer shows the retimed rate or **Freeze**. Click a value to inspect Camera or Speed without moving the playhead. Source hides camera zoom. Narrow viewers keep the clock visible and prioritize zoom in Framing and speed in Program.
 - Click a section name in **Inspector** to see its parameters. Scroll the key list to browse times and values without moving the picture. Click a row to pause on that key. An amber diamond marks the exact key at the playhead. Between keys, teal highlights the most recent one. If a dissolve would show the other shot’s settings, the viewer locks onto the input that owns the key. Click **Program** to return to the blend. The diamond arrows jump to the preceding or following key in that section. In short windows the keys appear above the values. Scroll outside the key list to see Changes and Render.

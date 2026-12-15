@@ -29,6 +29,7 @@ pub(super) struct Studio {
   key_focus: std::cell::Cell<Option<(usize, Section, usize)>>,
   requested_key: std::cell::Cell<Option<usize>>,
   pub(super) scope: Scope,
+  pub(super) pool_recording: Option<String>,
   pub(super) pool_mode: PoolMode,
   pub(super) grid_columns: grid::Columns,
   pub(super) index_filter: IndexFilter,

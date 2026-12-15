@@ -65,6 +65,7 @@ impl Review {
     });
     PoolRows {
       count: events.len(),
+      source_order: false,
       hits,
     }
   }

@@ -31,6 +31,8 @@ pub(super) type MonitorCenters = Rc<RefCell<HashMap<&'static str, Point<Pixels>>
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub(in crate::review) enum FileButton {
+  PoolRecording,
+  PoolClips,
   Usage,
   LocateShot,
   ReviewVisible,

@@ -2,7 +2,7 @@ use super::super::transport::Transport;
 use super::*;
 use gpui::{Focusable, KeyDownEvent};
 
-pub(super) fn size_label(file: &SourceFile) -> String {
+pub(in crate::review) fn size_label(file: &SourceFile) -> String {
   match file.bytes {
     Some(n) if n >= 1_000_000_000 => format!("{:.2} GB", n as f64 / 1e9),
     Some(n) => format!("{:.1} MB", n as f64 / 1e6),

@@ -1159,6 +1159,12 @@ fn search_text(clip: &Clip) -> String {
     clip.description,
     clip.image_quality.reason
   );
+  // A relink can change the displayed filename. Searches from either
+  // the original metadata or the current recording should still match.
+  if clip.recording_name() != clip.source_file {
+    search.push(' ');
+    search.push_str(clip.recording_name());
+  }
   if let Some(note) = &clip.editorial_note {
     search.push(' ');
     search.push_str(note);

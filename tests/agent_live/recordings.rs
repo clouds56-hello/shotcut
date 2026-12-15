@@ -1,5 +1,97 @@
 use super::*;
 
+#[test]
+#[ignore = "browses original recordings and their saved ranges in an offscreen sequence"]
+fn sequence_pool_separates_placements_clips_and_whole_files() {
+  let dir = tempfile::tempdir().unwrap();
+  let root = dir.path().canonicalize().unwrap();
+  fs::set_permissions(&root, fs::Permissions::from_mode(0o700)).unwrap();
+  let originals = project_fixtures(&root);
+  fs::copy(
+    root.join("media/sample.mp4"),
+    root.join("media/untouched.MOV"),
+  )
+  .unwrap();
+  let mut v = Viewer::launch_with(&root, &["--project", "project.json"]);
+  let files = json!({"op":"files","action":"list","pool":true});
+  let clips = json!({"op":"clips","pool":true});
+  v.reject(files.clone());
+  let open = json!({"op":"project","action":"open","sequence_id":"first"});
+  v.change(open.clone());
+  v.change(json!({"op":"seek","tape_ms":120}));
+  let initial = v.timeline();
+  let source = v.state["source_ms"].clone();
+  assert_eq!(source, 1120);
+  v.reject(files.clone());
+  v.change(json!({"op":"view","media_pool":true,"library_mode":"grid","library_scope":"files"}));
+  let rows = v.call(files.clone());
+  assert_eq!(rows["data"]["total"], 2);
+  assert_eq!(rows["data"]["files"][0]["clip_count"], 3);
+  assert_eq!(rows["data"]["files"][1]["clip_count"], 0);
+  assert_eq!(rows["state"]["revision"], v.state["revision"]);
+  v.reject(clips.clone());
+  v.reject(json!({"op":"files","action":"list","pool":true,"visible":true}));
+  let page = v.call(json!({"op":"files","action":"list","pool":true,"offset":1,"limit":1}));
+  assert_eq!(page["data"]["files"][0]["source_file"], "untouched.MOV");
+  v.change(json!({"op":"view","library_query":"untouched"}));
+  assert_eq!(v.call(files.clone())["data"]["total"], 1);
+  assert_eq!(
+    v.call(json!({"op":"files","action":"list"}))["data"]["total"],
+    2
+  );
+  v.change(json!({"op":"view","library_query":"SAMPLE middle"}));
+  assert_eq!(
+    v.call(files.clone())["data"]["files"][0]["source_file"],
+    "sample.mp4"
+  );
+  v.reject(json!({"op":"view","library_source_file":"unknown.mp4"}));
+  v.reject(json!({"op":"view","library_source_file":"sample.mp4","library_scope":"files"}));
+  v.change(json!({"op":"view","library_source_file":"untouched.MOV"}));
+  assert_eq!(v.state["view"]["library_scope"], "all");
+  assert_eq!(v.state["view"]["library_query"], "");
+  assert_eq!(v.call(clips.clone())["data"]["total"], 0);
+  v.change(json!({"op":"view","library_source_file":"sample.mp4","library_query":"middle"}));
+  assert_eq!(v.call(clips.clone())["data"]["total"], 1);
+  v.change(json!({"op":"view","library_scope":"in_cut"}));
+  assert!(v.state["view"]["library_source_file"].is_null());
+  assert_eq!(v.call(clips.clone())["data"]["total"], 2);
+  assert_eq!(v.timeline(), initial);
+  assert_eq!(v.state["tape_ms"], 120);
+  #[cfg(feature = "visual-tests")]
+  {
+    let tab = |control| json!({"op":"test_monitor","control":control});
+    let click = |button| json!({"op":"files","action":"test_click","button":button,"row":1});
+    for mode in ["grid", "list"] {
+      v.change(tab("pool-files"));
+      v.change(json!({"op":"view","library_mode":mode,"library_query":"sample"}));
+      v.change(click("pool_clips"));
+      assert_eq!(v.state["sequence_id"], "first");
+      assert_eq!(v.state["tape_ms"], 120);
+      assert_eq!(v.state["view"]["library_source_file"], "sample.mp4");
+      assert_eq!(v.call(clips.clone())["data"]["total"], 3);
+      v.change(tab("clear-pool-recording"));
+      assert!(v.state["view"]["library_source_file"].is_null());
+    }
+    v.change(tab("pool-files"));
+    v.change(json!({"op":"view","library_query":"untouched"}));
+    v.reject(click("pool_clips"));
+    v.change(click("pool_recording"));
+    assert_eq!(v.state["files"]["source_file"], "untouched.MOV");
+    v.change(open.clone());
+    v.change(json!({"op":"view","library_scope":"files","library_query":"sample"}));
+    v.change(click("pool_recording"));
+    assert_eq!(v.state["files"]["source_file"], "sample.mp4");
+    assert_eq!(v.state["source_ms"], source);
+    v.change(open);
+    assert_eq!(v.state["tape_ms"], 120);
+    assert_eq!(v.timeline(), initial);
+  }
+  drop(v);
+  for (file, bytes) in originals {
+    assert_eq!(fs::read(file).unwrap(), bytes);
+  }
+}
+
 fn read_waveform(v: &Viewer, columns: usize) -> Value {
   let deadline = Instant::now() + Duration::from_secs(8);
   loop {

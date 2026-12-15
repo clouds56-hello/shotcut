@@ -9,6 +9,8 @@ enum Request {
     offset: Option<usize>,
     limit: Option<usize>,
     visible: Option<bool>,
+    #[serde(default)]
+    pool: bool,
   },
   Open {
     source_file: Option<String>,
@@ -210,6 +212,7 @@ impl Review {
         offset,
         limit,
         visible,
+        pool,
       } => {
         let offset = offset.unwrap_or(0);
         let limit = limit.unwrap_or(100);
@@ -217,7 +220,14 @@ impl Review {
           return Err("Use a page size of 1 to 500 files.".into());
         }
         let filtered = visible.unwrap_or(false);
-        let total = if filtered {
+        if pool && (filtered || self.preview.is_none() || self.studio.scope != studio::Scope::Files)
+        {
+          return Err("Use pool alone with the Files scope of a sequence Media Pool.".into());
+        }
+        let matches = pool.then(|| self.pool_rows(cx));
+        let total = if let Some(rows) = &matches {
+          rows.len()
+        } else if filtered {
           self.files.visible.len()
         } else {
           self.files.count()
@@ -226,7 +236,9 @@ impl Review {
         let files: Vec<_> = (offset..total)
           .take(limit)
           .map(|row| {
-            let i = if filtered {
+            let i = if let Some(rows) = &matches {
+              rows.get(row).expect("file position within pool")
+            } else if filtered {
               self.files.visible[row]
             } else {
               row
@@ -314,6 +326,15 @@ impl Review {
           .checked_sub(1)
           .ok_or("Number source rows starting at one.")?;
         let index = match button {
+          control::FileButton::PoolRecording | control::FileButton::PoolClips => {
+            if self.preview.is_none() || self.studio.scope != studio::Scope::Files {
+              return Err("Show Files in the sequence Media Pool first.".into());
+            }
+            self
+              .pool_rows(cx)
+              .get(row)
+              .ok_or("No such recording in the pool.")?
+          }
           control::FileButton::Usage | control::FileButton::FrameFile => {
             *self.files.visible.get(row).ok_or("No such file row.")?
           }

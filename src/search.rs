@@ -189,7 +189,7 @@ impl SearchInput {
   pub fn for_pool(cx: &mut Context<Self>) -> Self {
     Self {
       element_id: "pool-search-input",
-      placeholder: "Find shots and clips    ⌘F",
+      placeholder: "Search Media Pool    ⌘F",
       ..Self::new(cx)
     }
   }

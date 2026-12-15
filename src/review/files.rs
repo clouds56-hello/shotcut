@@ -9,6 +9,7 @@ mod navigation;
 mod origin;
 use origin::Origin;
 mod pool;
+pub(super) use pool::duration_label;
 mod review;
 use review::ReviewScope;
 mod columns;
@@ -18,7 +19,7 @@ pub(super) use shots::Inspector;
 mod strip;
 mod usage;
 mod view;
-pub(super) use view::count_label;
+pub(super) use view::{count_label, size_label};
 
 use super::*;
 use crate::library::{SourceFile, SourceFiles};
@@ -148,7 +149,11 @@ impl Browser {
   pub(super) fn row(&self) -> Option<usize> {
     self.row_by_file.get(&self.selected?).copied()
   }
-  fn find(&self, name: &str) -> Option<usize> {
+  pub(super) fn recording(&self, index: usize) -> Option<&SourceFile> {
+    self.sources.items.get(index)
+  }
+
+  pub(super) fn find(&self, name: &str) -> Option<usize> {
     self.sources.find(name)
   }
   pub(super) fn path(&self, i: usize) -> Option<&std::path::Path> {
@@ -203,6 +208,7 @@ impl Review {
     self.files.clear_index();
     self.files.visible.clear();
     self.files.sources = sources;
+    self.studio.invalidate_pool_sources();
     self
       .files
       .index_usage(&self.library.clips, &self.library_uses);
