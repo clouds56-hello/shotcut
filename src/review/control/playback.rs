@@ -32,6 +32,7 @@ pub(super) struct Seek {
   #[serde(default)]
   inspect: bool,
   timecode: Option<String>,
+  source_time: Option<String>,
   #[serde(alias = "clip_id")]
   segment_id: Option<String>,
   shot_id: Option<String>,
@@ -96,6 +97,23 @@ impl Review {
 
   pub(super) fn agent_seek(&mut self, target: Seek, cx: &mut Context<Self>) -> Result<(), String> {
     self.keep_cut()?;
+    if let Some(value) = target.source_time {
+      if target.tape_ms.is_some()
+        || target.event.is_some()
+        || target.index_marker.is_some()
+        || target.key_index.is_some()
+        || target.inspector_section.is_some()
+        || target.inspect
+        || target.timecode.is_some()
+        || target.segment_id.is_some()
+        || target.shot_id.is_some()
+        || target.source_ms.is_some()
+      {
+        return Err("Use source_time alone on a recording or clip.".into());
+      }
+      self.require_frame()?;
+      return self.seek_source_time(&value, cx);
+    }
     if let Some(number) = target.index_marker {
       if target.tape_ms.is_some()
         || target.event.is_some()
@@ -172,7 +190,11 @@ impl Review {
       if target.tape_ms.is_some() || self.preview.is_none() {
         return Err("Use timecode alone on an open sequence.".into());
       }
-      Some(playhead::parse(&value).ok_or("Expected HH:MM:SS:FF in the output frame rate.")?)
+      Some(
+        self
+          .output_target(&value)
+          .ok_or("Expected HH:MM:SS:FF within the current timeline.")?,
+      )
     } else {
       target.tape_ms
     };

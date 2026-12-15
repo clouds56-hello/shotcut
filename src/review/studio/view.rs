@@ -226,11 +226,7 @@ impl Review {
           })),
         )
       })
-      .when_else(
-        sequence,
-        |bar| bar.child(self.output_clock(window, cx).ml_1()),
-        |bar| bar.child(source_clock(self.source_position(clip)).ml_1()),
-      );
+      .child(self.viewer_clock(window, cx).ml_1());
     div()
       .flex()
       .flex_col()

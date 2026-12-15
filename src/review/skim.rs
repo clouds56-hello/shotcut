@@ -301,6 +301,10 @@ impl Review {
     }
   }
   pub(super) fn check_skim(&mut self, pool_visible: bool, window: &Window, cx: &mut App) {
+    if self.clock.editing(window) {
+      self.skim.clear(cx);
+      return;
+    }
     if let Some((item, _, _)) = self.skim.pool_target() {
       if self.preview.is_none()
         || self.comparison.active()

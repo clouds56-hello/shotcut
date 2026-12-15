@@ -308,7 +308,12 @@ impl Review {
     cx.stop_propagation();
   }
 
-  pub(in crate::review) fn file_header(&self, inspector: bool, cx: &Context<Self>) -> Div {
+  pub(in crate::review) fn file_header(
+    &self,
+    inspector: bool,
+    window: &Window,
+    cx: &Context<Self>,
+  ) -> Div {
     if let Some(preview) = self.viewer_skim()
       && let skim::Item::File(i) | skim::Item::FileTape(i) = preview.item
       && let Some(file) = self.files.sources.items.get(i)
@@ -343,7 +348,7 @@ impl Review {
         bar
           .children(self.file_timeline_button(cx))
           .child(self.new_clip_button(cx))
-          .child(timecode(format_time(self.file_time())).text_color(rgb(ACCENT)))
+          .child(self.viewer_clock(window, cx))
       })
   }
 

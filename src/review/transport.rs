@@ -478,7 +478,8 @@ impl Review {
             });
           stage.child(player_message(message.to_owned()))
         }
-      });
+      })
+      .children(self.clock_hint(window));
     if self.comparison.playing() {
       return self.trial_view(video, cx);
     }
@@ -572,7 +573,7 @@ impl Review {
       .children(self.version_header(compact, cx))
       .child(match clip {
         Some(clip) => self.studio_bar(clip, inspector, width, window, cx),
-        None => self.file_header(inspector, cx),
+        None => self.file_header(inspector, window, cx),
       })
       .when(self.active_panels().viewer.tools && skim.is_none(), |bar| {
         bar.child(self.viewer_tools(width, cx))

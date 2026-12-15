@@ -144,12 +144,51 @@ impl Review {
     cx: &mut Context<Self>,
   ) -> Result<(), String> {
     self.require_test_scene(window)?;
+    let entering = self.clock.editing(window);
+    if let Some(text) = control.strip_prefix("clock:") {
+      if !entering
+        || down.is_some()
+        || text.is_empty()
+        || text.len() > 32
+        || !text
+          .bytes()
+          .all(|b| b.is_ascii_digit() || b"+-:.".contains(&b))
+      {
+        return Err("Click a clock and supply clock digits and separators.".into());
+      }
+      let text = text.to_owned();
+      window.defer(cx, move |w, cx| {
+        if w.is_visible() || w.is_window_active() {
+          return;
+        }
+        for ch in text.chars() {
+          let keystroke = Keystroke {
+            key: ch.to_string(),
+            key_char: Some(ch.to_string()),
+            ..Default::default()
+          };
+          w.dispatch_event(
+            PlatformInput::KeyDown(KeyDownEvent {
+              keystroke: keystroke.clone(),
+              is_held: false,
+              prefer_character_input: false,
+            }),
+            cx,
+          );
+          w.dispatch_event(PlatformInput::KeyUp(gpui::KeyUpEvent { keystroke }), cx);
+        }
+      });
+      return Ok(());
+    }
+    if entering && !matches!(control, "key-enter" | "key-escape" | "key-backspace") {
+      return Err("Finish the time entry first.".into());
+    }
     let source = self.files.active()
       && matches!(
         control,
         "key-marker-back" | "key-marker-next" | "file-marker-search" | "key-enter" | "key-escape"
       );
-    if (self.preview.is_none() && !source)
+    if (self.preview.is_none() && !source && !entering && control != "source-clock")
       || self.comparison.active()
       || self.transport_rate() != 0.
     {
@@ -173,6 +212,7 @@ impl Review {
       "key-marker-next" => (Some("shift-down"), None),
       "key-viewer-markers" => (Some("alt-m"), None),
       "key-enter" => (Some("enter"), None),
+      "key-backspace" if entering => (Some("backspace"), None),
       "key-escape" => (Some("escape"), None),
       id => {
         let point = *self

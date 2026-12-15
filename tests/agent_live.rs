@@ -1942,6 +1942,8 @@ fn project_background_replacement_and_playback_use_independent_cursors() {
 mod authoring;
 #[path = "agent_live/clip_markers.rs"]
 mod clip_markers;
+#[path = "agent_live/clock.rs"]
+mod clock;
 #[path = "agent_live/documents.rs"]
 mod documents;
 #[path = "agent_live/media_pool.rs"]

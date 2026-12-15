@@ -476,7 +476,7 @@ impl Render for Review {
         root
           .on_action(cx.listener(|view, _: &FocusSearch, window, cx| view.focus_search(window, cx)))
       })
-      .when(files, |root| {
+      .when(files && !composing, |root| {
         root.on_action(cx.listener(|view, _: &ReloadClips, _, cx| view.refresh_files(cx)))
       })
       .when(!preview && !files && !composing, |root| {

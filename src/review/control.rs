@@ -476,6 +476,7 @@ impl Review {
       "audio_height":self.preview.as_ref().map(|_| self.studio.tracks.audio_height),
       "track_heights":self.preview.as_ref().map(|_| self.track_heights(window.viewport_size())) ,
       "timecode_entry":self.clock.editing(window),
+      "clock_input":self.clock_input(window),
       "first_visible_key":self.first_visible_key(inspector),
       "inspector_section":self.preview.as_ref().map(|_|self.studio.section),
       "query":self.search.read(cx).query(), "usage":self.usage, "score":self.score,
@@ -559,6 +560,7 @@ impl Review {
       "seeking":self.snapshot.seeking, "source_ms":self.snapshot.ready.then_some(self.snapshot.source_ms),
       "tape_ms":tape_ms, "duration_ms":self.tape_duration(),
       "timecode":self.preview.as_ref().map(|_| playhead::format(tape_ms)),
+      "source_time":self.snapshot.ready.then(||format_time(self.snapshot.source_ms)),
       "range":self.selection(), "mark_drag": self.dragged_mark(), "marker":self.point_index.map(|index|index+1),
       "edit":self.agent_edit_state(),"cut":self.comparison.agent_cut_state(),
       "music":self.agent_music_state(),"notes":self.agent_notes_state(),
@@ -649,9 +651,13 @@ impl Review {
       return Err("Wait for the new clip before reloading the library.".into());
     }
     if write && parked.is_none() {
-      if self.clock.editing(window) && !(command["op"] == "project" && command["action"] == "focus")
+      let offscreen_clock =
+        cfg!(feature = "visual-tests") && self.offscreen && command["op"] == "test_monitor";
+      if self.clock.editing(window)
+        && !offscreen_clock
+        && !(command["op"] == "project" && command["action"] == "focus")
       {
-        return Err("Finish entering the timeline timecode with Enter or Esc.".into());
+        return Err("Finish entering the viewer time with Enter or Esc.".into());
       }
       if self.loading
         || self.scrub.is_some()
@@ -737,7 +743,8 @@ impl Review {
           "effects_actions":["list","sample","keys","inspect","hold","patch","replace","bypass","view","loop_join"],
           "camera_actions":["recommend","apply"],"shot_actions":["patch"],"speed_actions":["set_curve"],
           "transition_actions":["set"],"render_actions":["frame","range","export","status","cancel"],
-          "timecode":{"format":"HH:MM:SS:FF","fps":crate::render::FPS,"drop_frame":false},
+          "timecode":{"format":"HH:MM:SS:FF","fps":crate::render::FPS,"drop_frame":false,"relative":true},
+          "source_time":{"format":"[H:]MM:SS.mmm","relative":true},
           "zoom":["fit","clip","recording","center","frames","in","out"],"min_viewport_span_ms":tape::MIN_VIEWPORT_SPAN,
           "library_modes":["grid","list","index"],"pool_search":true,
           "timeline_options":true,"fixed_playhead":true,"timeline_thumbnails":["filmstrip","head_tail","none"],
