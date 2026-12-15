@@ -32,6 +32,7 @@ pub struct PreparedMedia {
   pub end_ms: u64,
   pub aspect_ratio: f32,
   pub dimensions: [u32; 2],
+  pub created_ms: Option<i64>,
   pub time_mappings: Vec<CMTimeMapping>,
   asset: Retained<AVURLAsset>,
   composition: Option<VideoComposition>,
@@ -322,7 +323,20 @@ fn inspect_asset(
       .filter(|segment| !segment.isEmpty())
       .map(|segment| segment.timeMapping())
       .collect();
+    // Use the recording's embedded creation time. Folder timestamps
+    // change when footage moves between cards, disks and backups.
+    let created_ms = if clip.is_none() {
+      asset
+        .creationDate()
+        .and_then(|item| item.dateValue())
+        .map(|date| date.timeIntervalSince1970() * 1000.)
+        .filter(|ms| ms.is_finite())
+        .map(|ms| ms.round() as i64)
+    } else {
+      None
+    };
     Ok(PreparedMedia {
+      created_ms,
       start_ms,
       end_ms,
       aspect_ratio: (render_size.width / render_size.height) as f32,

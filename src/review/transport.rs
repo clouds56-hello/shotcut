@@ -590,9 +590,12 @@ impl Review {
                 playing && rate != 1.,
                 |label| label.child(format!("{rate}×")),
                 |label| {
+                  if files {
+                    return label.children(self.file_position_button(current, total, cx));
+                  }
                   label.when((!preview || !compact) && current.is_some(), |l| {
                     let row = current.unwrap_or_default() + 1;
-                    if compact && !files && total >= 100 {
+                    if compact && total >= 100 {
                       l.child(format!("{row}/{total}"))
                     } else {
                       l.child(format!("{row} / {total}"))

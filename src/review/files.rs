@@ -11,6 +11,8 @@ use origin::Origin;
 mod pool;
 mod review;
 use review::ReviewScope;
+mod columns;
+mod order;
 mod shots;
 pub(super) use shots::Inspector;
 mod strip;
@@ -62,9 +64,15 @@ struct Bookmark {
 pub(super) struct Browser {
   pub(super) mode: Mode,
   layout: Cell<Option<pool::Layout>>,
+  scroll_request: Cell<Option<pool::ScrollRequest>>,
   rows_generation: u64,
   sources: SourceFiles,
   visible: Vec<usize>,
+  row_by_file: HashMap<usize, usize>,
+  pub(super) sort: order::Sort,
+  pub(super) sort_open: bool,
+  sort_button: std::rc::Rc<Cell<Option<Bounds<Pixels>>>>,
+  headers: order::Headers,
   tape: file_tape::FileTape,
   pub(super) visible_clip_count: usize,
   review: Option<review::FileReview>,
@@ -137,9 +145,7 @@ impl Browser {
     self.selected.and_then(|i| self.sources.items.get(i))
   }
   pub(super) fn row(&self) -> Option<usize> {
-    self
-      .selected
-      .and_then(|i| self.visible.binary_search(&i).ok())
+    self.row_by_file.get(&self.selected?).copied()
   }
   fn find(&self, name: &str) -> Option<usize> {
     self.sources.find(name)
@@ -193,7 +199,8 @@ impl Review {
       .take_if(|job| !unchanged(&job.source_file));
     self.files.selections.retain(|name, _| unchanged(name));
     self.waveforms.clear_files();
-    self.files.tape.clear();
+    self.files.clear_index();
+    self.files.visible.clear();
     self.files.sources = sources;
     self
       .files
@@ -201,6 +208,7 @@ impl Review {
     self.files.selected = None;
     self.files.scroll = UniformListScrollHandle::new();
     self.files.layout.set(None);
+    self.files.scroll_request.set(None);
     self.filter_files(cx);
   }
 
@@ -256,9 +264,9 @@ impl Review {
     }
     let query = self.file_search.read(cx).query().trim().to_lowercase();
     let previous = std::mem::take(&mut self.files.visible);
-    self.files.filter(&query);
-    if self.files.active() && (self.files.visible != previous || !self.files.tape.started()) {
-      self.rebuild_file_tape(cx);
+    self.files.filter(&query, &self.thumbnails);
+    if self.files.visible != previous || self.files.needs_file_index() {
+      self.rebuild_file_index(cx);
     }
     self.files.reveal();
     cx.notify();
@@ -335,7 +343,7 @@ impl Review {
     if !self.files.active() {
       let saved = self.take_review_for_file(cx);
       self.files.saved = Some(Box::new(saved));
-      self.rebuild_file_tape(cx);
+      self.rebuild_file_index(cx);
       self.notes.open = false;
       self.panels.show_pool();
       self.restore = None;
@@ -356,7 +364,8 @@ impl Review {
     cx: &mut Context<Self>,
   ) -> Option<preview::ReturnPoint> {
     let saved = self.files.saved.take()?;
-    self.files.tape.clear();
+    self.files.clear_index();
+    self.files.sort_open = false;
     self.tape.reset_clip();
     self.clear_skim(cx);
     if let Some(file) = self.files.selected() {

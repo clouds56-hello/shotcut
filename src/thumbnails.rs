@@ -38,6 +38,7 @@ pub(crate) struct FileInfo {
   pub start_ms: u64,
   pub end_ms: u64,
   pub dimensions: [u32; 2],
+  pub created_ms: Option<i64>,
 }
 
 impl From<&PreparedMedia> for FileInfo {
@@ -46,6 +47,7 @@ impl From<&PreparedMedia> for FileInfo {
       start_ms: media.start_ms,
       end_ms: media.end_ms,
       dimensions: media.dimensions,
+      created_ms: media.created_ms,
     }
   }
 }

@@ -63,7 +63,7 @@ impl Browser {
     self.view.sync_shot(shots);
   }
 
-  pub(super) fn filter(&mut self, query: &str) {
+  pub(super) fn filter(&mut self, query: &str, thumbnails: &Thumbnails) {
     let mut counts = Counts::default();
     self.visible.clear();
     self.visible_clip_count = 0;
@@ -90,6 +90,7 @@ impl Browser {
       }
     }
     self.counts = counts;
+    self.order_rows(thumbnails);
   }
 }
 
@@ -104,11 +105,11 @@ impl Review {
       // of the visible list. Keep a manually scrolled grid and skim in place.
       let query = self.file_search.read(cx).query().trim().to_lowercase();
       let old = std::mem::take(&mut self.files.visible);
-      self.files.filter(&query);
+      self.files.filter(&query, &self.thumbnails);
       if self.files.visible != old {
         self.files.rows_generation += 1;
         if self.files.active() {
-          self.rebuild_file_tape(cx);
+          self.rebuild_file_index(cx);
           self.clear_skim(cx);
         }
       }

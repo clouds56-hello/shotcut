@@ -15,25 +15,16 @@ use serde_json::{Value, json};
 pub(super) struct FileTape {
   enabled: bool,
   index: Option<Index>,
-  scan: Option<Task<()>>,
-  remaining: usize,
 }
 
 impl FileTape {
   pub(super) fn clear(&mut self) {
-    // Dropping the owning task cancels the scan before it can publish
-    // metadata from the old filter or source directory.
-    self.scan = None;
     self.index = None;
-    self.remaining = 0;
-  }
-
-  pub(super) fn started(&self) -> bool {
-    self.scan.is_some() || self.index.is_some()
   }
 }
 
 struct Index {
+  row_by_file: HashMap<usize, usize>,
   id: String,
   entries: Vec<Entry>,
   duration: u64,
@@ -76,14 +67,19 @@ impl Index {
     }
     Self {
       id: control::fingerprint(&identity),
+      row_by_file: entries
+        .iter()
+        .enumerate()
+        .map(|(row, e)| (e.file, row))
+        .collect(),
       entries,
       duration,
     }
   }
 
-  // The filtered file list is a subsequence of the sorted directory.
+  // Tape rows omit unplayable items and can follow any pool sort.
   fn row(&self, file: usize) -> Option<usize> {
-    self.entries.binary_search_by_key(&file, |e| e.file).ok()
+    self.row_by_file.get(&file).copied()
   }
 
   fn visible(&self, view: Viewport) -> Range<usize> {
@@ -114,8 +110,8 @@ impl Browser {
     self.active() && self.tape.enabled
   }
 
-  pub(in crate::review) fn file_tape_reading(&self) -> bool {
-    self.file_tape_enabled() && self.tape.index.is_none()
+  pub(super) fn needs_file_index(&self) -> bool {
+    self.file_tape_enabled() && self.tape.index.is_none() && self.headers.remaining == 0
   }
 
   pub(in crate::review) fn file_tape_id(&self) -> Option<&str> {
@@ -148,11 +144,11 @@ impl Review {
     }
     self.clear_skim(cx);
     self.files.tape.enabled = enabled;
-    self.rebuild_file_tape(cx);
+    self.rebuild_file_index(cx);
     cx.notify();
   }
 
-  fn finish_file_tape(&mut self, cx: &mut Context<Self>) {
+  pub(super) fn finish_file_tape(&mut self, cx: &mut Context<Self>) {
     let files = &self.files;
     let index = Index::new(files.visible.iter().filter_map(|&i| {
       let file = &files.sources.items[i];
@@ -162,70 +158,6 @@ impl Review {
     let viewport = Viewport::fit(index.duration);
     self.files.tape.index = Some(index);
     self.set_file_tape_viewport(viewport, cx);
-  }
-
-  pub(super) fn rebuild_file_tape(&mut self, cx: &mut Context<Self>) {
-    if !self.files.active() {
-      return;
-    }
-    self.tape.reset_clip();
-    self.files.tape.clear();
-    if !self.files.tape.enabled {
-      return;
-    }
-    // Directory browsing stays lazy. Only a requested tape needs all track
-    // durations. Read missing headers serially off the UI thread and reuse
-    // what the player and the grid already learned about these assets.
-    let paths: Vec<_> = self
-      .files
-      .visible
-      .iter()
-      .filter_map(|&i| {
-        let path = self.files.path(i)?;
-        self
-          .thumbnails
-          .file_info(path)
-          .is_none()
-          .then(|| path.to_owned())
-      })
-      .collect();
-    if paths.is_empty() {
-      self.finish_file_tape(cx);
-      return;
-    }
-    self.files.tape.remaining = paths.len();
-    self.files.tape.scan = Some(cx.spawn(async move |view, cx| {
-      for chunk in paths.chunks(8) {
-        let batch = chunk.to_vec();
-        let results = cx
-          .background_spawn(async move {
-            batch
-              .into_iter()
-              .filter_map(|path| {
-                let asset = media::prepare_file(&path).ok()?;
-                Some((path, FileInfo::from(&asset)))
-              })
-              .collect::<Vec<_>>()
-          })
-          .await;
-        if view
-          .update(cx, |v, cx| {
-            for (path, info) in results {
-              v.thumbnails.remember_file_info(&path, info);
-            }
-            v.files.tape.remaining -= chunk.len();
-            if v.files.tape.remaining == 0 {
-              v.finish_file_tape(cx);
-            } else {
-              cx.notify();
-            }
-          })
-          .is_err()
-        {
-          break;
-        }
-      }
-    }));
   }
 
   pub(in crate::review) fn file_tape_position(&self) -> Option<u64> {
@@ -281,7 +213,7 @@ impl Review {
       return Value::Null;
     }
     let Some(index) = &self.files.tape.index else {
-      return json!({"status":"reading","remaining":self.files.tape.remaining});
+      return json!({"status":"reading","remaining":self.files.headers.remaining});
     };
     let view = self.projected_viewport();
     let section = |file| index.row(file).map(|row| row + 1);
@@ -306,6 +238,7 @@ mod tests {
       start_ms,
       end_ms,
       dimensions: [160, 90],
+      created_ms: None,
     }
   }
 

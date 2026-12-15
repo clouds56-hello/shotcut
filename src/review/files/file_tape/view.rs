@@ -87,7 +87,7 @@ impl Review {
       });
     let Some(index) = &self.files.tape.index else {
       let count = self.files.visible.len();
-      let read = count.saturating_sub(self.files.tape.remaining);
+      let read = count.saturating_sub(self.files.headers.remaining);
       return Some(header.child(format!("Reading recordings   {read} / {count}")));
     };
     if index.entries.is_empty() {

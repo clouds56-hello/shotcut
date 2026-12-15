@@ -58,6 +58,7 @@ pub(super) struct View {
   library_scope: Option<studio::Scope>,
   library_mode: Option<studio::PoolMode>,
   file_mode: Option<files::Mode>,
+  file_sort_menu: Option<bool>,
   file_tape: Option<bool>,
   file_inspector: Option<files::Inspector>,
   index_filter: Option<studio::IndexFilter>,
@@ -193,10 +194,18 @@ impl Review {
     {
       self.require_review()?;
     }
-    if (view.file_mode.is_some() || view.file_inspector.is_some() || view.file_tape.is_some())
+    if (view.file_mode.is_some()
+      || view.file_inspector.is_some()
+      || view.file_tape.is_some()
+      || view.file_sort_menu.is_some())
       && !self.files.active()
     {
       return Err("Open Files to change the source file layout.".into());
+    }
+    if view.file_sort_menu == Some(true)
+      && (view.media_pool == Some(false) || view.cinema == Some(true))
+    {
+      return Err("Show the file pane to open its sort menu.".into());
     }
     if view.file_inspector == Some(files::Inspector::Shots) && self.project.is_none() {
       return Err("Open a project to inspect timeline uses.".into());
@@ -303,6 +312,13 @@ impl Review {
     }
     if let Some(mode) = view.file_mode {
       self.set_file_mode(mode, cx);
+    }
+    if let Some(open) = view.file_sort_menu {
+      self.files.sort_open = open;
+      if open {
+        self.panels.show_pool();
+        self.focus_player(window, cx);
+      }
     }
     if let Some(mode) = view.library_mode {
       self.studio.pool_mode = mode;

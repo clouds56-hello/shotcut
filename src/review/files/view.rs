@@ -167,6 +167,12 @@ impl Review {
     window: &mut Window,
     cx: &mut Context<Self>,
   ) {
+    if self.files.sort_open && event.keystroke.key == "escape" {
+      self.files.sort_open = false;
+      cx.stop_propagation();
+      cx.notify();
+      return;
+    }
     if self.clip_form_key(event, window, cx) {
       return;
     }
@@ -341,7 +347,8 @@ impl Review {
       .flex()
       .flex_col()
       .overflow_hidden()
-      .child(self.file_pool_header(cx))
+      .relative()
+      .child(self.file_pool_header(width, cx))
       .child(
         div()
           .flex()
@@ -390,6 +397,9 @@ impl Review {
           )),
       )
       .child(self.file_usage_controls(cx))
+      .when(self.files.mode == Mode::List, |d| {
+        d.child(self.file_columns(width, cx))
+      })
       .when_some(self.files.sources.error.as_ref(), |d, e| {
         d.child(div().p_2().text_color(rgb(TRANSITION)).child(e.clone()))
       })
@@ -412,5 +422,6 @@ impl Review {
         )
       })
       .child(rows)
+      .when(self.files.sort_open, |d| d.child(self.file_sort_menu(cx)))
   }
 }

@@ -22,6 +22,11 @@ pub(super) enum Icon {
   Skim,
   SourceTape,
   ClearFilters,
+  Locate,
+  SortAscending,
+  SortDescending,
+  Ascending,
+  Descending,
   MarkRange,
   NewClip,
   Waveform,
@@ -131,6 +136,13 @@ impl Icon {
       Self::PlayCut => glyph!("M7 4H2v12h5 M13 4h5v12h-5 M8 7l5 3-5 3z M10 2v3 M10 15v3"),
       Self::Original => glyph!("M2 10Q10 -2 18 10Q10 22 2 10z M13 10a3 3 0 1 1-6 0 3 3 0 1 1 6 0"),
       Self::SourceTape => glyph!("M2 4h16v12H2z M6 4v12 M14 4v12 M9 8l3 2-3 2z"),
+      Self::Locate => {
+        glyph!("M10 2v4 M10 14v4 M2 10h4 M14 10h4 M16 10a6 6 0 1 1-12 0 6 6 0 1 1 12 0 M10 10h.1")
+      }
+      Self::SortAscending => glyph!("M2 4h8 M2 9h6 M2 14h4 M14 17V3 M10 7l4-4 4 4"),
+      Self::SortDescending => glyph!("M2 4h8 M2 9h6 M2 14h4 M14 3v14 M10 13l4 4 4-4"),
+      Self::Ascending => glyph!("M4 13l6-6 6 6"),
+      Self::Descending => glyph!("M4 7l6 6 6-6"),
       Self::ClearFilters => glyph!("M8 15v-4L2 4h16l-4 5 M8 15v2l2-1 M13 12l5 5 M13 17l5-5"),
       Self::NewClip => glyph!("M10 15H3V4h14v6M3 7h14M6 4v3M10 4v3M14 4v3M12 14h6M15 11v6"),
       Self::MarkRange => glyph!("M6 3H3v14h3 M14 3h3v14h-3 M6 10h8 M6 8v4 M14 8v4"),

@@ -439,6 +439,9 @@ impl Render for Review {
     let notes_open = self.notes.open && !trial;
     let layout = self.panel_layout(viewport.width);
     let pool = layout.media_pool > 0;
+    if !pool {
+      self.files.sort_open = false;
+    }
     let inspector = layout.inspector > 0;
     self.check_skim(!preview && pool, window, cx);
     let width = if preview {

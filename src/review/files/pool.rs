@@ -1,5 +1,6 @@
 //! One virtualized list for both source layouts. The picture area maps
 //! to the complete recording or to its marked range in the Marked tab.
+use super::order::Field;
 use super::view::size_label;
 use super::*;
 use crate::thumbnails::FileInfo;
@@ -21,8 +22,15 @@ impl Mode {
   }
 }
 
+#[derive(Clone, Copy)]
+pub(super) enum ScrollRequest {
+  First,
+  Center(usize),
+}
+
 #[derive(Clone, Copy, PartialEq)]
 pub(super) struct Layout {
+  width: u16,
   columns: usize,
   tile: f32,
   image_width: f32,
@@ -33,9 +41,10 @@ impl Layout {
   fn new(mode: Mode, width: u16) -> Self {
     let columns = mode.columns(width);
     let tile = ((f32::from(width) - 1.) / columns as f32).floor();
-    let image_width = if columns > 1 { tile - 12. } else { 86. };
+    let image_width = if columns > 1 { tile - 12. } else { 72. };
     let image_height = (image_width * 9. / 16.).round();
     Self {
+      width,
       columns,
       tile,
       image_width,
@@ -45,7 +54,7 @@ impl Layout {
 
   fn row_height(self) -> f32 {
     if self.columns == 1 {
-      64.
+      56.
     } else {
       self.image_height + 52.
     }
@@ -59,6 +68,7 @@ impl Layout {
 
 impl Browser {
   pub(super) fn reveal(&self) {
+    self.scroll_request.set(None);
     if let Some(layout) = self.layout.get()
       && let Some(row) = self.row()
     {
@@ -68,8 +78,48 @@ impl Browser {
     }
   }
 
+  pub(in crate::review) fn drawn_rows(
+    &self,
+    width: u16,
+  ) -> Option<std::ops::RangeInclusive<usize>> {
+    let layout = self.layout.get()?;
+    if !self.active()
+      || layout.width != width
+      || self.visible.is_empty()
+      || layout.columns != self.mode.columns(width)
+    {
+      return None;
+    }
+    let scroll = self.scroll.0.borrow();
+    let height = f32::from(scroll.base_handle.bounds().size.height);
+    let top = f32::from(-scroll.base_handle.offset().y).max(0.);
+    let first = (top / layout.row_height()).floor() as usize * layout.columns;
+    let end = ((top + height) / layout.row_height()).ceil() as usize * layout.columns;
+    let end = end.min(self.visible.len());
+    (height > 0. && first < end).then_some(first + 1..=end)
+  }
+
   fn reflow(&self, layout: Layout) {
-    match self.layout.replace(Some(layout)) {
+    let previous = self.layout.replace(Some(layout));
+    if let Some(request) = self.scroll_request.get()
+      && !self.sorting_files()
+    {
+      self.scroll_request.set(None);
+      let target = match request {
+        ScrollRequest::First => Some((0, ScrollStrategy::Top)),
+        ScrollRequest::Center(i) => self
+          .row_by_file
+          .get(&i)
+          .map(|row| (row / layout.columns, ScrollStrategy::Center)),
+      };
+      if let Some((row, strategy)) = target {
+        if !self.visible.is_empty() {
+          self.scroll.scroll_to_item_strict(row, strategy);
+        }
+        return;
+      }
+    }
+    match previous {
       Some(previous)
         if previous.columns != layout.columns || previous.row_height() != layout.row_height() =>
       {
@@ -119,7 +169,7 @@ fn marked_duration(ms: u64) -> String {
   }
 }
 
-fn range_badge(range: &Range<u64>) -> Div {
+pub(super) fn range_badge(range: &Range<u64>) -> Div {
   div()
     .flex_none()
     .h(px(16.))
@@ -145,13 +195,77 @@ impl Review {
       return;
     }
     self.clear_skim(cx);
+    self.files.sort_open = false;
     self.files.mode = mode;
-    self.files.scroll = UniformListScrollHandle::new();
-    self.files.layout.set(None);
+    // Let reflow keep the top recording when changing list density.
     cx.notify();
   }
 
-  pub(super) fn file_pool_header(&self, cx: &Context<Self>) -> Div {
+  pub(super) fn reveal_file(
+    &mut self,
+    name: Option<&str>,
+    cx: &mut Context<Self>,
+  ) -> Result<(), String> {
+    if !self.files.active() {
+      return Err("Open Files before revealing a recording.".into());
+    }
+    let file = match name {
+      Some(name) => self.files.find(name).ok_or("Unknown source file.")?,
+      None => self.files.selected.ok_or("Open a recording first.")?,
+    };
+    self.clear_skim(cx);
+    self.files.sort_open = false;
+    self.panels.show_pool();
+    if !self.files.row_by_file.contains_key(&file) {
+      self.reset_file_filters(cx);
+    }
+    self
+      .files
+      .scroll_request
+      .set(Some(ScrollRequest::Center(file)));
+    cx.notify();
+    Ok(())
+  }
+
+  pub(in crate::review) fn file_position_button(
+    &self,
+    current: Option<usize>,
+    total: usize,
+    cx: &Context<Self>,
+  ) -> Option<Stateful<Div>> {
+    let file = self.files.selected()?;
+    let action = if self.files.row().is_some() {
+      "Reveal in Files"
+    } else {
+      "Clear filters and reveal in Files"
+    };
+    let position = current.map_or_else(|| "–".to_owned(), |row| (row + 1).to_string());
+    let button = icon_button(
+      "reveal-file",
+      Icon::Locate,
+      false,
+      format!("{action}    {}", file.name),
+    )
+    .w_auto()
+    .px(px(2.))
+    .gap_1()
+    .child(
+      div()
+        .text_color(rgb(MUTED))
+        .child(format!("{position} / {total}")),
+    )
+    .on_click(cx.listener(|v, _, w, cx| {
+      let result = v.reveal_file(None, cx);
+      v.finish_navigation(result, w, cx);
+    }));
+    #[cfg(feature = "visual-tests")]
+    let button = button.when(self.offscreen, |b| {
+      b.child(self.measure_file_button(control::FileButton::RevealFile, 0))
+    });
+    Some(button)
+  }
+
+  pub(super) fn file_pool_header(&self, width: u16, cx: &Context<Self>) -> Div {
     let mode = |id: &'static str, icon, mode, label: &'static str| {
       icon_button(id, icon, self.files.mode == mode, label).on_click(cx.listener(
         move |v, _, w, cx| {
@@ -160,20 +274,23 @@ impl Review {
         },
       ))
     };
-    section_header("Source Files")
+    section_header(if width < 346 { "Files" } else { "Source Files" })
+      .gap_1()
+      .px_2()
       .child(
         div()
           .flex_1()
+          .min_w(px(0.))
+          .truncate()
           .text_color(rgb(MUTED))
-          .when(self.files.visible_count() != self.files.count(), |d| {
-            d.child(self.files.visible_count().to_string())
-          }),
+          .child(self.files.visible_count().to_string()),
       )
       .child(
         div()
           .flex()
           .items_center()
           .gap(px(2.))
+          .child(self.file_sort_button(width, cx))
           .when(
             self.files.scope != Scope::All
               || self.files.usage != Usage::All
@@ -292,7 +409,7 @@ impl Review {
         format_time(t)
       })
     } else {
-      info.map(duration_label)
+      info.filter(|_| grid).map(duration_label)
     };
     let bounds = Rc::new(Cell::new(None::<Bounds<Pixels>>));
     let point = {
@@ -432,6 +549,21 @@ impl Review {
         })
       });
     let title = source_label(&file.name).text_color(rgb(if selected { ACCENT } else { TEXT }));
+    let width = layout.width;
+    let date = info.and_then(columns::created);
+    let detail = if file.path.is_none() {
+      "Offline".to_owned()
+    } else if self.files.sort.by == Field::Created && (grid || !Field::Created.shown(width)) {
+      date.clone().unwrap_or_else(|| "–".to_owned())
+    } else if grid || !Field::Size.shown(width) {
+      format!("{}  ·  {}", size_label(file), count_label(file.clips.len()))
+    } else if !Field::Clips.shown(width) {
+      count_label(file.clips.len())
+    } else {
+      info.map_or_else(String::new, |m| {
+        format!("{} × {}", m.dimensions[0], m.dimensions[1])
+      })
+    };
     let summary = div()
       .text_size(px(11.))
       .text_color(rgb(if file.path.is_none() {
@@ -440,11 +572,8 @@ impl Review {
         MUTED
       }))
       .truncate()
-      .child(format!(
-        "{}  ·  {}",
-        size_label(file),
-        count_label(file.clips.len())
-      ));
+      .child(detail);
+    let date_tip = date.map_or_else(String::new, |d| format!("\nCreated   {d} UTC"));
     let info_label = info.map_or_else(String::new, |m| {
       format!(
         "   ·   {} × {}   ·   {}",
@@ -472,7 +601,7 @@ impl Review {
       .bg(rgb(if selected { SELECTED } else { PANEL }))
       .hover(|d| d.bg(rgb(if selected { 0x2b5151 } else { RAISED })))
       .tooltip(hint(format!(
-        "{}{info_label}\n{usage}{mark_label}",
+        "{}{info_label}{date_tip}\n{usage}{mark_label}",
         file.name
       )))
       .when_else(
@@ -485,19 +614,14 @@ impl Review {
             .gap(px(2.))
             .border_r_1()
         },
-        |d| {
-          d.w_full()
-            .h(px(layout.row_height()))
-            .px_2()
-            .items_center()
-            .gap_2()
-        },
+        |d| d.w_full().h(px(layout.row_height())).pl_2().items_center(),
       )
       .child(photo)
       .child(
         div()
           .flex()
           .flex_col()
+          .when(!grid, |d| d.px_2())
           .gap(px(if grid { 0. } else { 4. }))
           .min_w(px(0.))
           .flex_1()
@@ -536,16 +660,9 @@ impl Review {
                 d.child(button)
               }),
           )
-          .child(
-            div()
-              .flex()
-              .items_center()
-              .gap_1()
-              .min_w(px(0.))
-              .child(summary.min_w(px(0.)).flex_1())
-              .when_some(marker.filter(|_| !grid), |d, m| d.child(range_badge(m))),
-          ),
-      );
+          .child(summary),
+      )
+      .when(!grid, |d| d.children(self.file_cells(file, info, width)));
     Some(tile.on_click(move |_, w, cx| {
       let _ = open.update(cx, |v, cx| {
         if !current(v) {

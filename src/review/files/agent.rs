@@ -19,6 +19,14 @@ enum Request {
     source_ms: Option<u64>,
     tape_ms: Option<u64>,
   },
+  Reveal {
+    source_file: Option<String>,
+  },
+  Sort {
+    by: order::Field,
+    #[serde(default)]
+    direction: order::Direction,
+  },
   TapeView {
     source_file: Option<String>,
     zoom: Option<tape::Zoom>,
@@ -122,6 +130,11 @@ impl Review {
       "active_clip_id":self.active_file_clip().map(|i|&self.library.clips[i].segment_id),
       "creation":self.files.creation,"clip_form":self.files.form().map(|f|f.state(cx)),
       "skim":skim, "tape":self.file_tape_state(),
+      "sort":self.files.sort, "sorting":self.files.sorting_files(),
+      "headers_remaining":self.files.headers.remaining,
+      "row":self.files.row().map(|row|row+1),
+      "created_ms":self.files.selected.and_then(|i| self.files.path(i))
+        .and_then(|path|self.thumbnails.file_info(path)).and_then(|info|info.created_ms),
       "usage":self.files.usage,"usage_counts":self.files.counts,
       "pool_usage_id":self.files.pool_usage_id,
       "scope":self.files.scope,"marked_count":self.files.marked_count(),
@@ -148,6 +161,8 @@ impl Review {
     let action: Request =
       serde_json::from_value(command).map_err(|_| "Invalid files action or fields.")?;
     match action {
+      Request::Reveal { source_file } => self.reveal_file(source_file.as_deref(), cx)?,
+      Request::Sort { by, direction } => self.sort_files(order::Sort { by, direction }, cx)?,
       Request::TapeView {
         source_file,
         zoom,
@@ -237,6 +252,7 @@ impl Review {
             json!({"source_file":file.name,"available":file.path.is_some(),"bytes":file.bytes,
             "in_review":self.files.review.as_ref().is_some_and(|r|r.files.contains(&file.name)),
             "used":shots.is_some(),"shot_count":self.project.as_ref().map(|_|shots.map_or(0,Vec::len)),
+            "created_ms":info.and_then(|m|m.created_ms),
             "duration_ms":info.map(|m|m.end_ms-m.start_ms),"dimensions":info.map(|m|m.dimensions),
             "start_ms":info.map(|m|m.start_ms),"end_ms":info.map(|m|m.end_ms),
             "range":self.files.marked_range(file), "tape_range":self.files.file_tape_range(i),
@@ -299,7 +315,11 @@ impl Review {
           control::FileButton::Usage | control::FileButton::FrameFile => {
             *self.files.visible.get(row).ok_or("No such file row.")?
           }
-          control::FileButton::LocateShot
+          control::FileButton::RevealFile
+          | control::FileButton::SortMenu
+          | control::FileButton::SortOption
+          | control::FileButton::SortColumn
+          | control::FileButton::LocateShot
           | control::FileButton::ReviewVisible
           | control::FileButton::ReviewCurrent
           | control::FileButton::PreviousRecording

@@ -180,11 +180,12 @@ impl Review {
     {
       review.clip_count += 1;
     }
-    if matches!(self.files.scope, Scope::Clipped | Scope::Unclipped)
-      && self.files.sources.items[file].clips.len() == 1
+    if self.files.sort.by == order::Field::Clips
+      || matches!(self.files.scope, Scope::Clipped | Scope::Unclipped)
+        && self.files.sources.items[file].clips.len() == 1
     {
       self.filter_files(cx);
-    } else if self.files.visible.binary_search(&file).is_ok() {
+    } else if self.files.row_by_file.contains_key(&file) {
       self.files.visible_clip_count += 1;
     }
     if self.files.selected == Some(file) {

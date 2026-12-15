@@ -388,7 +388,7 @@ impl Review {
       || self.tape.wheel_seek.is_some()
       || self.drafts.busy()
       || self.files.saving()
-      || self.files.file_tape_reading()
+      || self.files.reading_headers()
       || self.flags.saving()
       || self.notes.saving()
       || self.music.loading()
@@ -448,6 +448,16 @@ impl Review {
     let sequence = self.preview.is_some();
     view["tape_overview"] = self.source_overview_state(window);
     view["file_mode"] = json!(self.files.mode);
+    view["file_sort"] = json!(self.files.sort);
+    view["file_sort_menu"] = json!(self.files.sort_open);
+    view["file_rows"] = json!(
+      self
+        .files
+        .drawn_rows(layout.media_pool)
+        .map(|rows| json!({"first":rows.start(),"last":rows.end()}))
+    );
+    view["file_list_columns"] = json!(self.files.list_columns(layout.media_pool));
+    view["file_sort_pending"] = json!(self.files.sorting_files());
     view["file_tape"] = json!(self.files.file_tape_enabled());
     view["file_tape_id"] = json!(self.files.file_tape_id());
     view["file_inspector"] = json!(self.files.inspector);
@@ -689,8 +699,12 @@ impl Review {
         capabilities["file_review_scopes"] = json!(["visible", "current"]);
         capabilities["file_usage"] = json!(["all", "used", "unused"]);
         capabilities["file_modes"] = json!(["list", "grid"]);
+        capabilities["file_sort_by"] = json!(["name", "duration", "created", "size", "clips"]);
+        capabilities["file_sort_directions"] = json!(["asc", "desc"]);
         capabilities["file_inspectors"] = json!(["clips", "shots"]);
         capabilities["files_actions"] = json!([
+          "sort",
+          "reveal",
           "tape_view",
           "list",
           "open",

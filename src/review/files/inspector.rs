@@ -124,6 +124,21 @@ impl Review {
           .p_3()
           .gap_1()
           .child(source_label(&file.name))
+          .when_some(
+            file
+              .path
+              .as_deref()
+              .and_then(|p| self.thumbnails.file_info(p))
+              .and_then(columns::created),
+            |d, date| {
+              d.child(
+                div()
+                  .text_color(rgb(MUTED))
+                  .text_size(px(11.))
+                  .child(format!("Created   {date} UTC")),
+              )
+            },
+          )
           .child(
             div()
               .flex()

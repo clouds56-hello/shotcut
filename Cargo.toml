@@ -22,6 +22,7 @@ serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["float_roundtrip"] }
 sha2 = "0.11.3"
 tempfile = "3.27.0"
+time = "0.3.55"
 unicode-segmentation = "1"
 
 [target.'cfg(target_os = "macos")'.dependencies]
@@ -35,6 +36,7 @@ objc2-av-foundation = { version = "0.3.2", default-features = false, features = 
   "AVAssetTrack",
   "AVAssetTrackSegment",
   "AVMediaFormat",
+  "AVMetadataItem",
   "AVPlayer",
   "AVPlayerItem",
   "AVSampleCursor",
@@ -74,6 +76,7 @@ objc2-core-media = { version = "0.3.2", default-features = false, features = [
 ] }
 objc2-foundation = { version = "0.3.2", default-features = false, features = [
   "NSArray",
+  "NSDate",
   "NSDictionary",
   "NSNotification",
   "NSOperation",

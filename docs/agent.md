@@ -35,8 +35,10 @@ A file is a complete recording. A clip is a saved source range in that recording
 
 | Request | Result |
 | --- | --- |
-| `{"op":"files","action":"list","offset":0,"limit":100}` | Return `total` and `files`. Each row includes `source_file`, `available`, `bytes`, `clip_count` and the linked `clips` in source order with their IDs and bounds. Set `visible:true` to apply the file filters. The page size is 1 to 500. |
+| `{"op":"files","action":"list","offset":0,"limit":100}` | Return `total` and `files`. Each row includes `source_file`, `available`, `bytes`, `clip_count` and the linked `clips` in source order with their IDs and bounds. By default, recordings stay in filename order. Set `visible:true` for the filtered rows in display order. The page size is 1 to 500. |
 | `{"op":"files","action":"open","source_file":"take.mp4","source_ms":2400}` | Open the full recording and pause at the requested position. Use the exact filename from the list. Omitting the time starts at the marked In when browsing Marked or the first playable video sample otherwise. Omit both fields to resume the previous Files playhead, zoom and match. |
+| `{"op":"files","action":"sort","by":"duration","direction":"desc"}` | Sort the filtered recordings longest first in both layouts and File Tape. |
+| `{"op":"files","action":"reveal","source_file":"take.mp4"}` | Scroll to a recording without loading it. Omit the name to reveal the loaded file. |
 | `{"op":"files","action":"match"}` | Show the same frame in the full recording and zoom to the retained range. Clear file filters that would hide the recording. |
 | `{"op":"files","action":"focus_match"}` | Reframe the match with room on both sides. Preserve the playhead and marks. |
 | `{"op":"files","action":"mark_match"}` | Use the matched range as source In and Out. Keep the playhead in place. |
@@ -95,6 +97,16 @@ With several matches, choose by sequence and shot ID. Supply the observed `sourc
 
 `state.files.shot_count` counts all uses of the open recording. `state.files.usage_id` changes when placements or trims change, even away from the playhead. It is null when there are no uses. The `watch` playback cursor includes this ID and the matching shots. A background change to a working cut updates the list without moving the source playhead.
 
+### Sort and locate files
+
+Open Files before sending `files.sort`. Choose `by` from `capabilities.file_sort_by` (`name`, `duration`, `created`, `size`, `clips`) and `direction` from `capabilities.file_sort_directions` (`asc` by default or `desc`). The default is ascending filename order. Duration uses the full recording even under Marked. Clip count updates as you save new ranges. Equal values keep ascending filename order. Missing values go last in either direction.
+
+The list, grid, file navigation and File Tape share this order for the window. A different sort returns the scroll position to the top. It preserves the source frame, source zoom, marks and selection. Clips and the sequences keep their own order. Read File Tape again after sorting and guard subsequent seeks with the new `if_file_tape`.
+
+Use `wait` after a sort. Sorting by duration or creation time reads missing track metadata for the filtered recordings in the background, using the same cache as File Tape. Read `state.files.sort`, `sorting`, `headers_remaining` and the one-based selected `row` (null outside the filter). The embedded creation time is `created_ms` in Unix milliseconds, or null when unavailable. The viewer displays it in UTC. It never substitutes a copy or modification date.
+
+`files.reveal` opens the file pane if hidden. It clears the search and filters only when they hide the requested file. Use a rendered wait to read `state.view.file_rows` with inclusive, one-based `first` and `last` positions in the filtered results, including partially visible tiles. This is null when no rows are on screen. `file_list_columns` lists the column headings in the current list layout. Use `{"op":"view","file_sort_menu":true}` to open the sort menu. The `view` watch cursor includes these fields, `file_sort` and `file_sort_pending`.
+
 ### Inspect the loaded recording
 
 Use `wait` after opening or seeking. Check `state.files.active`, `state.files.source_file`, `state.files.start_ms`, `state.files.end_ms`, `state.files.dimensions` and `state.source_ms`. While a file is open, `state.duration_ms` covers the video track. The clip, shot, sequence and tape position are null. Use `target_sequence` to keep editing a parked sequence. The `watch` playback cursor follows file selection and paused seeks. The view cursor follows the filename search, scope and number of marked recordings.
@@ -109,7 +121,7 @@ Each recording in `files.list` includes `used` and `shot_count`. The count inclu
 
 The older `unclipped` boolean selects `unclipped` when true or `all` when false. Supply only one of `scope` and `unclipped`. In Marked, the thumbnail covers the marked interval. Previous and next file start at the marked In. Explicit source times for open, seek and skim still address the full recording. Clearing marks removes that row from Marked while leaving its recording loaded.
 
-Read `state.view.file_mode` and `state.view.file_columns` after layout. The column count is null when the file pane is hidden. Each `files.list` row gains `start_ms`, `end_ms`, `duration_ms` and `dimensions` when the viewer loads the recording or decodes a thumbnail. Until then these fields are null.
+Read `state.view.file_mode` and `state.view.file_columns` after layout. The column count is null when the file pane is hidden. Each `files.list` row gains `start_ms`, `end_ms`, `duration_ms`, `created_ms` and `dimensions` once track information is available. Until then these fields are null.
 
 A `files.skim` request needs Files open, skimming enabled and playback paused. Use `wait`, then read `state.files.skim` for `source_file`, `requested_ms`, the displayed `source_ms` clamped to the track, `pending`, `ready`, `error` and `pinned`. The playback cursor in `watch` includes this preview. The inspector, `reference`, `state.source_ms` and marks still refer to the loaded recording. To load the preview, pass its filename and displayed time to `files.open`. To get back to the original picture, send `{"op":"files","action":"skim"}`. The preview also clears on a seek, source change or Escape. A pointer preview disappears when the pointer leaves the thumbnail. An agent preview stays pinned until dismissed or replaced.
 
@@ -227,7 +239,7 @@ To save an action without switching tabs, use the exact filename from `files.lis
 - Supply a nonempty description, an integer score from 1 to 5 and a reason. Optional `time_points` use source times within the clip. Each needs a description and a `time_ms`, with an optional exclusive `end_ms`. You can also supply `editorial_note` and `source_collection`. The default collection comes from the recording's other clips if they agree, then from the library if it agrees, then from `source`.
 - The default ID is derived from the filename and range. A custom `clip_id` accepts up to 128 ASCII letters, digits, dots, dashes and underscores with no leading dot. The viewer never replaces an existing clip or JSON file.
 - Check the receipt in `data` for `clip_id`, `source_file`, `start_ms` and `end_ms`. After `wait`, verify that `state.files.creation` has the same ID, `pending:false` and `error:null`. A failure leaves the library unchanged. Wait for each save before starting the next one.
-- A successful save adds one JSON file to the configured clip directory. The Files list stays in source order. New clips append to the source tape when they match its filters. Reloading sorts the library again. Use clip IDs for references. Saving does not place a shot, change a sequence revision or copy video.
+- A successful save adds one JSON file to the configured clip directory. The Files list keeps its current sort, which can move a row if its clip count changes. New clips append to the source tape when they match its filters. Reloading sorts the library again. Use clip IDs for references. Saving does not place a shot, change a sequence revision or copy video.
 
 To prepare a clip for review, open Files and mark a range first. Use `files.compose_clip` to open the Inspector. The following requests demonstrate a prefilled form and a check of its final frame.
 
@@ -530,6 +542,8 @@ In offscreen mode a rendered wait draws a GPUI scene on demand without displayin
 To test a rendered handle, set marks, wait for the scene and send `{"op":"marks","action":"test_drag","edge":"in","delta_px":60,"cancel":true}`. This test action requires `visual-tests` and a hidden, inactive offscreen viewer. It dispatches a drag from the measured handle inside GPUI, optionally presses Esc before release and leaves system input alone. Wait again before checking the result.
 
 With `visual-tests` in a settled offscreen window, `{"op":"source_tape","action":"test_pointer","anchor":0.7}` moves over the upper filmstrip. The anchor is in the half-open interval from zero to one. Add `"click":true` to seek or omit the anchor to leave the strip. Use `files.test_click` with row one and `open_tape_skim` or `end_tape_skim` to exercise the pinned preview controls.
+
+Use `files.test_click` with `button:"sort_menu"` or `"reveal_file"` and row one to click the sort or locator icon. For `"sort_option"` and `"sort_column"`, use the one-based position in `capabilities.file_sort_by`. Only rendered targets accept clicks.
 
 For File Tape, click its toolbar icon with `{"op":"files","action":"test_click","button":"file_tape","row":1}`. Use `{"op":"files","action":"test_tape_pointer","anchor":0.75}` for a hover, include `"click":true` to seek or omit the anchor to leave the strip. Use `{"op":"files","action":"test_click","button":"frame_file","row":3}` for the third filtered row in either layout.
 
