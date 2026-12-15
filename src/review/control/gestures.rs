@@ -255,6 +255,7 @@ impl Review {
       "key-b" => (Some("b"), None),
       "key-g" => (Some("g"), None),
       "key-s" => (Some("s"), None),
+      "key-version-layout" => (Some("d"), None),
       "key-find-source" => (Some("alt-shift-f"), None),
       "key-up" => (Some("up"), None),
       "key-down" => (Some("down"), None),

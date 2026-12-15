@@ -240,6 +240,7 @@ In Files, the viewer reads the visible part of the recording in sections, starti
 | P | Play all picks or return to review |
 | Shift-P | Open the selected saved edit or play the active sequence from the beginning |
 | Shift-V | Compare two saved edits from the Media Pool |
+| D | In version comparison, toggle between side by side and the active picture alone |
 | A / B / Tab | In version comparison, switch to A, switch to B or alternate between versions |
 | Shift-A / Shift-B | In version comparison, play A or B from the start |
 | Shift-C | Play the cut into the same shot in A and B, or stop both previews |
@@ -367,10 +368,12 @@ Use **Copy edit** to send a sequence to the editing agent. The clipboard JSON in
 
 With two or more saved edits, choose the current edit (B) in **Saved edits** and a reference (A) in **Compare with**. Each row identifies its sequence and version. By default, A is the preceding saved version of the same sequence, or the next one for the first version. A dash means there is no other save for this sequence. Use the reference arrows to choose another sequence explicitly. Choose **A/B** or press Shift-V. Both versions and their soundtracks load before the viewer leaves review. Escape cancels loading. The comparison opens paused at the beginning of B.
 
+**A stays on the left and B stays on the right.** Press Space to watch them together. In Program each version uses its own camera moves, grade, transitions and speed curve. The outlined pane supplies the sound. Click the other picture to hear its mix and follow its timeline without exchanging the two pictures. Press D or click the split screen icon to fill the viewer with the active picture. Press it again to see both. Zoom and pan on the active picture to inspect the same region on both sides.
+
 The two rows share one time scale. Each shows the playhead position and total duration. Click a shot in either row to pause there. The larger filmstrip, source audio and music waveforms follow the active version. Each version retains its own music offset, level and Solo setting. Master mute applies to both.
 
-- **Source** follows the same shot and source time through a reorder or trim. A missing shot or trimmed frame disables the corresponding switch. Click the other row directly or choose **Time**.
-- **Time** compares the same elapsed time from the beginning of each edit. Switching beyond the shorter edit pauses at its end.
+- **Time** starts both edits together by default. Use it to compare pacing across different shots. The shorter edit holds its last frame with an **End** label. Switching to it then pauses at its end.
+- **Source** follows the same shot and source time through a reorder, trim or speed change. Use it to compare two treatments of the same image. If the shot is absent, the frame was trimmed out or more than one placement matches, the other pane explains why. Click **Match by time** to see both pictures again.
 - Press S to switch matching modes. A, B and Tab switch versions while paused or playing. Shift-A and Shift-B play a version from the beginning, even when there is no matching frame.
 - Choose **Cuts A → B** or press Shift-C to play the nearest cut in A followed by the corresponding cut in B. The incoming shot identifies the pair even if its trim or the preceding shot changed. This works in either matching mode. Each pass uses up to one second on either side with that version's mix. The control is unavailable if the incoming shot is absent or opens the other version. Space or Shift-C stops the sequence. C still plays the active cut alone.
 - Comparison is read-only. Use **Copy edit** to share the active sequence. Choose the pencil icon or press E to continue editing that version at the current position. Escape returns to the original review.

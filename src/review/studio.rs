@@ -127,7 +127,19 @@ impl Review {
   }
 
   fn render_plan(&self, parked: Option<&str>, audio: bool) -> Result<render::Plan, String> {
-    let target = self.edit_view(parked);
+    self.build_render_plan(
+      self.edit_view(parked),
+      audio,
+      parked.is_none() && self.preview.is_none(),
+    )
+  }
+
+  pub(super) fn build_render_plan(
+    &self,
+    target: control::EditView<'_>,
+    audio: bool,
+    is_library: bool,
+  ) -> Result<render::Plan, String> {
     if self
       .clips_dir
       .join(".clip-review")
@@ -138,7 +150,6 @@ impl Review {
     }
     let root = self.source_dir.as_ref().ok_or("Choose a source folder.")?;
     let mut recipe = target.tape.recipe.clone();
-    let is_library = parked.is_none() && self.preview.is_none();
 
     let shots = target
       .tape
@@ -187,7 +198,8 @@ impl Review {
   pub(super) fn use_monitor(&self) -> bool {
     self.source_dir.is_some()
       && self.tape_duration() > 0
-      && (!self.tape.recipe.is_empty()
+      && (self.comparing_versions()
+        || !self.tape.recipe.is_empty()
         || self.studio.audition.is_some()
         || self.studio.view.is_framing()
         || (self.preview.is_some() && self.studio.view != View::Program))
@@ -196,10 +208,8 @@ impl Review {
     self.studio.audition = None;
   }
   pub(super) fn reset_monitor(&mut self, cx: &mut App) {
-    if let Some(mut m) = self.studio.monitor.take()
-      && let Some(image) = m.image.take()
-    {
-      cx.drop_image(image, None)
+    if let Some(mut m) = self.studio.monitor.take() {
+      m.drop_images(cx);
     }
     self.clear_monitor_audition();
     self.studio.deferred_play = false;
@@ -276,6 +286,14 @@ impl Review {
 
   pub(super) fn monitor_surface(&self, cx: &Context<Self>) -> Option<gpui::AnyElement> {
     let m = self.studio.monitor.as_ref()?;
+    if self.split_versions() {
+      return self.version_surface(
+        m.image.as_ref(),
+        m.other_image.as_ref(),
+        m.failed.as_deref(),
+        cx,
+      );
+    }
     let image = match (&m.failed, &m.image) {
       (Some(e), _) => player_message(e.clone()),
       (_, Some(image)) => {
@@ -406,7 +424,7 @@ impl Review {
         PathBuf::new()
       };
       Ok(Monitor::start(
-        plan,
+        (plan, self.version_reference()?),
         self.studio.view,
         time,
         rate,
@@ -417,8 +435,12 @@ impl Review {
     };
     match build() {
       Ok(mut monitor) => {
-        if let Some(old) = self.studio.monitor.take() {
-          monitor.image = old.image.clone()
+        monitor.frames = self
+          .versions
+          .as_ref()
+          .map(|s| s.frames(time, self.studio.view));
+        if let Some(mut old) = self.studio.monitor.take() {
+          monitor.retain_matching_images(&mut old, cx);
         }
         self.studio.monitor = Some(monitor);
         self.media = MediaState::Loaded {
@@ -499,6 +521,10 @@ impl Review {
         m.pause();
       }
       Ok(true) => {
+        m.frames = self
+          .versions
+          .as_ref()
+          .map(|s| s.frames(m.time, self.studio.view));
         if m.rate > 0.
           && let Some(end) = self.tape.monitor_cut_end()
           && m.time >= end

@@ -182,6 +182,141 @@ impl Review {
       .child(step(true))
   }
 
+  pub(in crate::review) fn version_surface(
+    &self,
+    current: Option<&Arc<gpui::RenderImage>>,
+    other: Option<&Arc<gpui::RenderImage>>,
+    error: Option<&str>,
+    cx: &Context<Self>,
+  ) -> Option<gpui::AnyElement> {
+    let session = self.versions.as_ref()?;
+    let position = self.version_position();
+    let pane = |side: Side| {
+      let active = session.active == side;
+      let version = session.version(side);
+      let label = side.label();
+      let color = side.color();
+      let target = if active {
+        Ok(position)
+      } else {
+        session.target(position)
+      };
+      let image = if active { current } else { other };
+      let screen = div().relative().flex_1().min_h(px(0.)).overflow_hidden();
+      let screen = match (error, target, image) {
+        (Some(message), _, _) => screen.child(player_message(message.to_owned())),
+        (_, Err(miss), _) => {
+          let reason = match miss {
+            Miss::Missing => "Shot absent",
+            Miss::Trimmed => "Frame trimmed out",
+            Miss::Ambiguous => "Multiple matching shots",
+          };
+          screen
+            .flex()
+            .flex_col()
+            .items_center()
+            .justify_center()
+            .gap_2()
+            .text_color(rgb(MUTED))
+            .child(reason)
+            .child(
+              button("match-by-time", "Match by time", false)
+                .tooltip(hint("Compare elapsed time instead    S"))
+                .on_click(cx.listener(|v, _, _, cx| v.set_version_mode(Mode::Time, cx))),
+            )
+        }
+        (_, _, Some(image)) => {
+          let still = still_image(image.clone());
+          if active {
+            screen.child(self.viewer_picture(still, 16. / 9., cx))
+          } else {
+            screen.child(self.projected_picture(still, 16. / 9., false))
+          }
+        }
+        _ => screen.child(player_message("Preparing preview…")),
+      };
+      let header = div()
+        .flex()
+        .flex_none()
+        .h(px(24.))
+        .items_center()
+        .gap_2()
+        .px_2()
+        .bg(rgb(if active { RAISED } else { PANEL }))
+        .text_color(rgb(color))
+        .text_size(px(12.))
+        .child(
+          div()
+            .flex_none()
+            .font_weight(gpui::FontWeight::BOLD)
+            .child(label),
+        )
+        .child(
+          div()
+            .flex_1()
+            .min_w(px(0.))
+            .truncate()
+            .text_color(rgb(TEXT))
+            .child(self.drafts.version_label(version.number)),
+        )
+        .when(active, |bar| {
+          let audio = if self.muted {
+            Icon::Muted
+          } else {
+            Icon::Volume
+          };
+          bar.child(audio.glyph(color).size(px(15.)))
+        })
+        .when(target == Ok(version.timeline.duration()), |bar| {
+          bar.child(div().text_color(rgb(GOLD)).child("End"))
+        })
+        .children(
+          target
+            .ok()
+            .map(|ms| timecode(playhead::format(ms)).text_size(px(11.))),
+        );
+      let pane = div()
+        .id(("version-pane", side as usize))
+        .flex_1()
+        .min_w(px(0.))
+        .relative()
+        .flex()
+        .flex_col()
+        .overflow_hidden()
+        .border_1()
+        .border_color(rgb(if active { color } else { BORDER }))
+        .child(header)
+        .child(screen)
+        .when(!active && target.is_ok(), |pane| {
+          pane
+            .role(gpui::Role::Button)
+            .aria_label(format!("Activate version {label}"))
+            .cursor_pointer()
+            .hover(move |s| s.border_color(rgb(color)))
+            .on_click(cx.listener(move |v, _, window, cx| {
+              v.focus_player(window, cx);
+              v.switch_version(side, false, cx);
+            }))
+        });
+      #[cfg(feature = "visual-tests")]
+      let pane = pane.child(self.measure_monitor(match side {
+        Side::A => "version-left",
+        Side::B => "version-right",
+      }));
+      pane
+    };
+    Some(
+      div()
+        .absolute()
+        .inset_0()
+        .flex()
+        .gap(px(2.))
+        .child(pane(Side::A))
+        .child(pane(Side::B))
+        .into_any_element(),
+    )
+  }
+
   pub(in crate::review) fn version_header(&self, compact: bool, cx: &Context<Self>) -> Option<Div> {
     let session = self.versions.as_ref()?;
     let active = session.active;
@@ -250,6 +385,19 @@ impl Review {
         .when(selected, |item| item.text_color(rgb(ACCENT)))
         .on_click(cx.listener(move |view, _, _, cx| view.set_version_mode(mode, cx)))
     };
+    let layout = icon_button(
+      "version-layout",
+      Icon::Compare,
+      session.split,
+      if session.split {
+        "Show only the active version    D"
+      } else {
+        "Show both versions side by side    D"
+      },
+    )
+    .on_click(cx.listener(|v, _, _, cx| v.toggle_version_layout(cx)));
+    #[cfg(feature = "visual-tests")]
+    let layout = layout.child(self.measure_monitor("version-layout"));
     let selected_edit = self.drafts.version_label(session.version(active).number);
     let clip = self.current()?;
     let warning = message.is_some();
@@ -271,6 +419,7 @@ impl Review {
     Some(
       section_header("A/B")
         .gap_2()
+        .child(layout)
         .child(side_button(Side::A))
         .child(side_button(Side::B))
         .when(!compact, |d| {

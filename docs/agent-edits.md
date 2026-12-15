@@ -17,7 +17,7 @@ Start in review. Choose one of these requests.
 | `{"op":"edit","action":"list"}` | Read the versions known to the viewer and the current state. |
 | `{"op":"edit","action":"picks"}` | Open all picks from this folder in source order, paused on the first shot. Filters do not limit the picks. |
 | `{"op":"edit","action":"open","version":4}` | Open version 4 paused. Legacy versions may supply a saved position. |
-| `{"op":"edit","action":"compare","a":1,"b":4}` | Load two distinct saved versions and their music. Start paused at the beginning of B in source matching mode. |
+| `{"op":"edit","action":"compare","a":1,"b":4}` | Open two distinct saved versions side by side. Start paused at zero in time matching mode with B active. |
 
 `open` and `compare` run asynchronously. A document save completes in its SQLite transaction. Legacy saves run in the background. Poll `list` until `pending` is false, then check `error`, `mode` and `current_version`. A pending save is already in progress. Sending another save after it completes creates another version. To cancel a comparison while it loads, send `{"op":"edit","action":"cancel_compare"}`.
 
@@ -30,7 +30,7 @@ An example response after comparison finishes follows.
   "versions": [1, 4],
   "selected_version": 4,
   "current_version": 4,
-  "comparison": {"a": 1, "b": 4, "side": "b", "matching": "source"},
+  "comparison": {"a": 1, "b": 4, "side": "b", "matching": "time", "layout": "split"},
   "pending": false,
   "exit_pending": false,
   "error": null,
@@ -50,13 +50,16 @@ An example response after comparison finishes follows.
 ## Switch versions
 
 ```json
-{"op":"edit","action":"switch","side":"a","matching":"source"}
+{"op":"edit","action":"switch","side":"a","matching":"source","layout":"split"}
 ```
 
-- Use `a` or `b` for the side. Omit `matching` to keep the current mode. Specifying the current side changes only the matching mode.
-- `source` matches the clip and source frame. Within a sequence, a shared `shot_id` identifies the exact placement across reorders. Without a shared ID, the target must contain exactly one placement of that frame. Missing, trimmed or ambiguous frames leave the comparison unchanged.
-- `time` follows elapsed timeline time and clamps to the end of a shorter sequence.
-- Switching preserves paused playback. During playback it follows the viewer's current transport speed.
+- Supply any combination of `side`, `matching` and `layout`. Omitted settings stay unchanged. For example, `{"op":"edit","action":"switch","layout":"single"}` enlarges the active picture.
+- `split` places A on the left and B on the right. `single` shows only the active version. Read `capabilities.comparison_layouts` for supported values.
+- The active side (`a` or `b`) owns the transport, audio, notes and timeline. Switching while paused keeps the viewer paused. During playback it keeps the current rate until the active edit ends.
+- `time` follows elapsed timeline time from the beginning of each edit. A shorter edit holds its final picture.
+- `source` matches the clip and source frame. Within a sequence, a shared `shot_id` identifies the exact placement across reorders. Without a shared ID, the target must contain exactly one placement of that frame. If a requested side switch has no match, the entire request fails. A matching-only change can show a missing frame and keep the current side.
+
+During comparison, `state.version_view.a` and `state.version_view.b` report `tape_ms`, `source_ms`, `status`, `visible` and `ready`. The positions are null for `missing`, `trimmed` or `ambiguous`. A resolved frame has status `matched` or `end`. A hidden pane still reports the mapped time. Wait for both visible panes to be ready before reading a matched pair. Outside comparison `state.version_view` is null.
 
 Comparison is read-only. Send `{"op":"edit","action":"edit_active"}` to continue editing the active side at its current position.
 

@@ -8,6 +8,7 @@ pub(super) use gestures::{FileButton, MotionCenters, RulerGesture};
 mod playback;
 mod review;
 mod target;
+pub(super) use target::EditView;
 mod timeline;
 mod watch;
 
@@ -583,6 +584,7 @@ impl Review {
         "anchor_ms":p.anchor_ms,"start_ms":p.start_ms,"end_ms":p.end_ms
       })
     });
+    state["version_view"] = self.version_view_state().unwrap_or(Value::Null);
     state["files"] = self.file_state(cx);
     state["recording"] = self.recording_state();
     state["tape_skim"] = self.tape_skim_state();
@@ -777,6 +779,7 @@ impl Review {
           "marks_actions":["in","out","go_in","go_out","adjust","clear","set","marker","next","previous","play","loop"],
           "transport_actions":playback::TRANSPORT, "cut_actions":playback::CUTS,
         });
+        capabilities["comparison_layouts"] = json!(["split", "single"]);
         capabilities["index_filters"] = json!(["all", "transitions", "markers"]);
         capabilities["event_base"] = json!(1);
         capabilities["index_marker_base"] = json!(1);

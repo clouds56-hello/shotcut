@@ -14,15 +14,33 @@ use std::{
 
 enum Event {
   Audio(PathBuf, u64),
-  Picture(u64, render::Frame),
+  Picture(Picture),
   Complete,
   Failed(String),
+}
+
+// The queue drops or presents the entire pair. Two independent queues
+// could show frames from different instants when a decoder falls behind.
+struct Picture {
+  at: u64,
+  active: render::Frame,
+  other: Option<render::Frame>,
+}
+
+fn display_image(frame: render::Frame) -> Result<Arc<gpui::RenderImage>, String> {
+  let pixels = image::RgbaImage::from_raw(frame.width, frame.height, frame.bgra)
+    .ok_or("Invalid preview pixels.")?;
+  Ok(Arc::new(gpui::RenderImage::new([image::Frame::new(
+    pixels,
+  )])))
 }
 
 pub(super) struct Monitor {
   pub time: u64,
   pub rate: f32,
   pub image: Option<Arc<gpui::RenderImage>>,
+  pub other_image: Option<Arc<gpui::RenderImage>>,
+  pub frames: Option<[Option<drafts::VersionFrame>; 2]>,
   pub pending: bool,
   pub end: bool,
   drained: bool,
@@ -30,7 +48,7 @@ pub(super) struct Monitor {
   pub settings: Option<music::MusicSettings>,
   bounds: Range<u64>,
   rx: Receiver<Event>,
-  next: Option<(u64, render::Frame)>,
+  next: Option<Picture>,
   stop: Arc<AtomicBool>,
   clock: Option<(Instant, u64)>,
   audio: Option<(MusicPlayer, u64)>,
@@ -45,7 +63,7 @@ impl Drop for Monitor {
 
 impl Monitor {
   pub fn start(
-    plan: render::Plan,
+    plans: (render::Plan, Option<drafts::Reference>),
     view: View,
     time: u64,
     rate: f32,
@@ -60,6 +78,7 @@ impl Monitor {
     let span = bounds.clone();
     let t = time.clamp(span.start, span.end - 1);
     std::thread::spawn(move || {
+      let (plan, reference) = plans;
       let send = |event| tx.send(event).map_err(|_| "Viewer closed.".to_owned());
       let run = || -> Result<(), String> {
         if rate == 0. {
@@ -68,8 +87,31 @@ impl Monitor {
           if cancel.load(Ordering::Acquire) {
             return Ok(());
           }
-          return render::stream(&plan, t..t + 1, 1280, view, &cancel, |at, f| {
-            send(Event::Picture(at, f))
+        }
+        let width = if rate == 0. {
+          1280
+        } else if reverse || reference.is_some() {
+          640
+        } else {
+          960
+        };
+        let mut other = reference
+          .as_ref()
+          .map(|r| render::Renderer::preview(&r.plan, width).map(|renderer| (r, renderer)))
+          .transpose()?;
+        let mut picture = |at, active| -> Result<Picture, String> {
+          let other = match &mut other {
+            Some((r, renderer)) => r
+              .frame_time(at)
+              .map(|time| renderer.sample(time, view, &cancel))
+              .transpose()?,
+            None => None,
+          };
+          Ok(Picture { at, active, other })
+        };
+        if rate == 0. {
+          return render::stream(&plan, t..t + 1, width, view, &cancel, |at, f| {
+            send(Event::Picture(picture(at, f)?))
           });
         }
         if rate == 1. {
@@ -95,13 +137,13 @@ impl Monitor {
               }
             });
             let mut until = 0;
-            render::stream(plan, t..span.end, 960, view, cancel, |at, f| {
+            render::stream(plan, t..span.end, width, view, cancel, |at, f| {
               if at >= until {
                 let (path, start, end) = reader.recv().map_err(|_| "Audio worker stopped.")??;
                 send(Event::Audio(path, start))?;
                 until = end;
               }
-              send(Event::Picture(at, f))
+              send(Event::Picture(picture(at, f)?))
             })
           });
         }
@@ -110,19 +152,19 @@ impl Monitor {
           while end > span.start && !cancel.load(Ordering::Acquire) {
             let start = render::clock::reverse_block_start(span.start, end);
             let mut block = Vec::new();
-            render::stream(&plan, start..end, 640, view, &cancel, |at, f| {
-              block.push((at, f));
+            render::stream(&plan, start..end, width, view, &cancel, |at, f| {
+              block.push(picture(at, f)?);
               Ok(())
             })?;
-            for (at, f) in block.into_iter().rev() {
-              send(Event::Picture(at, f))?
+            for pair in block.into_iter().rev() {
+              send(Event::Picture(pair))?
             }
             end = start;
           }
           Ok(())
         } else {
-          render::stream(&plan, t..span.end, 960, view, &cancel, |at, f| {
-            send(Event::Picture(at, f))
+          render::stream(&plan, t..span.end, width, view, &cancel, |at, f| {
+            send(Event::Picture(picture(at, f)?))
           })
         }
       };
@@ -136,6 +178,8 @@ impl Monitor {
       time,
       rate,
       image: None,
+      other_image: None,
+      frames: None,
       pending: true,
       end: false,
       drained: false,
@@ -150,6 +194,37 @@ impl Monitor {
       queued_audio: None,
     }
   }
+  pub fn retain_matching_images(&mut self, old: &mut Self, cx: &mut App) {
+    match (self.frames, old.frames) {
+      (None, None) => self.image = old.image.take(),
+      (Some(new), Some(previous)) if old.failed.is_none() => {
+        let mut images = [old.image.take(), old.other_image.take()];
+        for (slot, key) in [&mut self.image, &mut self.other_image]
+          .into_iter()
+          .zip(new)
+        {
+          if key.is_some()
+            && let Some(index) = previous.iter().position(|&id| id == key)
+          {
+            *slot = images[index].take();
+          }
+        }
+        [old.image, old.other_image] = images;
+      }
+      _ => {}
+    }
+    old.drop_images(cx);
+  }
+
+  pub fn drop_images(&mut self, cx: &mut App) {
+    for image in [self.image.take(), self.other_image.take()]
+      .into_iter()
+      .flatten()
+    {
+      cx.drop_image(image, None);
+    }
+  }
+
   pub fn mute(&self, muted: bool) {
     if let Some((a, _)) = &self.audio {
       a.set_volume(if muted { 0. } else { 1. })
@@ -189,7 +264,7 @@ impl Monitor {
     }
     let mut latest = None;
     loop {
-      if let Some((at, _)) = &self.next {
+      if let Some(Picture { at, .. }) = &self.next {
         if self.clock.is_some()
           && (if self.rate < 0. {
             *at < target
@@ -216,16 +291,15 @@ impl Monitor {
           let audio = MusicPlayer::open(&path)?;
           self.queued_audio = Some((audio, offset));
         }
-        Ok(Event::Picture(at, f)) => self.next = Some((at, f)),
+        Ok(Event::Picture(pair)) => self.next = Some(pair),
       }
     }
-    if let Some((at, f)) = latest {
-      let pixels =
-        image::RgbaImage::from_raw(f.width, f.height, f.bgra).ok_or("Invalid preview pixels.")?;
-      let next = Arc::new(gpui::RenderImage::new([image::Frame::new(pixels)]));
-      if let Some(previous) = self.image.replace(next) {
-        cx.drop_image(previous, None);
-      }
+    if let Some(Picture { at, active, other }) = latest {
+      let next = display_image(active)?;
+      let other = other.map(display_image).transpose()?;
+      self.drop_images(cx);
+      self.image = Some(next);
+      self.other_image = other;
       if self.rate != 0. {
         self.time = at;
         // A slow decoder must not let the soundtrack run away from the image.

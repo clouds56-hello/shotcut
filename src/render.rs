@@ -266,7 +266,7 @@ impl Plan {
   }
 }
 
-struct Renderer<'a> {
+pub(crate) struct Renderer<'a> {
   plan: &'a Plan,
   compositor: Compositor,
   sources: decode::Sources,
@@ -275,6 +275,22 @@ struct Renderer<'a> {
 }
 
 impl<'a> Renderer<'a> {
+  /// Reuse the decoders when a comparison samples a second edit at mapped
+  /// timestamps. Reorders can jump between shots and holds can repeat a frame.
+  pub(crate) fn preview(plan: &'a Plan, width: u32) -> Result<Self, String> {
+    validate(plan, &(0..plan.timeline.duration_ms()))?;
+    Self::new(plan, width, cfg!(target_os = "macos"))
+  }
+
+  pub(crate) fn sample(
+    &mut self,
+    time_ms: u64,
+    view: View,
+    cancel: &AtomicBool,
+  ) -> Result<Frame, String> {
+    self.draw(&self.plan.picture(time_ms, view)?, cancel)
+  }
+
   fn new(plan: &'a Plan, width: u32, hardware: bool) -> Result<Self, String> {
     let (width, height) = dimensions(width)?;
     Ok(Self {
@@ -315,8 +331,7 @@ impl<'a> Renderer<'a> {
 
 pub fn frame(plan: &Plan, time_ms: u64, width: u32, view: View) -> Result<Frame, String> {
   validate(plan, &(time_ms..time_ms.saturating_add(1)))?;
-  let mut worker = Renderer::new(plan, width, cfg!(target_os = "macos"))?;
-  worker.draw(&plan.picture(time_ms, view)?, &AtomicBool::new(false))
+  Renderer::preview(plan, width)?.sample(time_ms, view, &AtomicBool::new(false))
 }
 
 pub fn png(
@@ -358,9 +373,9 @@ pub fn stream(
 ) -> Result<(), String> {
   validate(plan, &range)?;
   check(cancel)?;
-  let mut worker = Renderer::new(plan, width, cfg!(target_os = "macos"))?;
+  let mut worker = Renderer::preview(plan, width)?;
   for time_ms in clock::preview_times(&range) {
-    let frame = worker.draw(&plan.picture(time_ms, view)?, cancel)?;
+    let frame = worker.sample(time_ms, view, cancel)?;
     check(cancel)?;
     consume(time_ms, frame)?;
   }

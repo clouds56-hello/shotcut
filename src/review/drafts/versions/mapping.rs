@@ -1,7 +1,8 @@
 use crate::timing::Timeline as Timing;
 use std::{collections::HashMap, ops::Range};
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, serde::Deserialize, serde::Serialize)]
+#[serde(rename_all = "lowercase")]
 pub(super) enum Mode {
   Source,
   Time,
@@ -12,6 +13,16 @@ pub(super) enum Miss {
   Missing,
   Trimmed,
   Ambiguous,
+}
+
+impl Miss {
+  pub(super) fn message(self) -> &'static str {
+    match self {
+      Self::Missing => "The other version does not contain this shot.",
+      Self::Trimmed => "The other version trimmed this frame.",
+      Self::Ambiguous => "Several shots contain this frame. Choose time matching.",
+    }
+  }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

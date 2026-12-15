@@ -121,13 +121,6 @@ impl Review {
     }
 
     let settings = self.active_panels().viewer;
-    let frame = self.viewer.frame.clone();
-    let guides = self.composition_guides();
-    let mut surface = div()
-      .size_full()
-      .relative()
-      .child(surface)
-      .into_any_element();
     let input = input
       .on_scroll(cx.listener(|v, e: &ScrollEvent, _, cx| {
         let dy = f32::from(e.delta.pixel_delta(px(24.)).y);
@@ -147,30 +140,49 @@ impl Review {
       play(input)
     };
     stage
-      .child(
-        canvas(
-          move |bounds, window, cx| {
-            let projection = Frame::new(bounds, aspect, settings);
-            frame.set(Some(projection));
-            surface.prepaint_as_root(
-              projection.picture.origin,
-              projection.picture.size.map(AvailableSpace::Definite),
-              window,
-              cx,
-            );
-            (surface, projection.picture)
-          },
-          move |_, (mut surface, picture), window, cx| {
-            surface.paint(window, cx);
-            if let Some(guides) = guides {
-              guides.paint(picture, window);
-            }
-          },
-        )
-        .size_full(),
-      )
+      .child(self.projected_picture(surface, aspect, true))
       .children(self.viewer_marker().map(|m| m.overlay()))
       .child(input)
+  }
+
+  // Both comparison panes use the same guides and magnification. Only the
+  // active pane owns the pointer coordinate system for zoom and pan.
+  pub(super) fn projected_picture<T: IntoElement>(
+    &self,
+    surface: T,
+    aspect: f32,
+    active: bool,
+  ) -> impl IntoElement + use<T> {
+    let settings = self.active_panels().viewer;
+    let frame = self.viewer.frame.clone();
+    let guides = self.composition_guides();
+    let mut surface = div()
+      .size_full()
+      .relative()
+      .child(surface)
+      .into_any_element();
+    canvas(
+      move |bounds, window, cx| {
+        let projection = Frame::new(bounds, aspect, settings);
+        if active {
+          frame.set(Some(projection));
+        }
+        surface.prepaint_as_root(
+          projection.picture.origin,
+          projection.picture.size.map(AvailableSpace::Definite),
+          window,
+          cx,
+        );
+        (surface, projection.picture)
+      },
+      move |_, (mut surface, picture), window, cx| {
+        surface.paint(window, cx);
+        if let Some(guides) = guides {
+          guides.paint(picture, window);
+        }
+      },
+    )
+    .size_full()
   }
 
   fn zoom_viewer(&mut self, factor: f32, anchor: Option<Point<Pixels>>, cx: &mut Context<Self>) {

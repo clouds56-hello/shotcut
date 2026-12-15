@@ -4,6 +4,7 @@ mod replay;
 mod view;
 
 use super::*;
+use crate::render;
 use mapping::{Miss, Mode, Timeline};
 use std::{
   mem,
@@ -13,7 +14,8 @@ use std::{
   },
 };
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
+#[serde(rename_all = "lowercase")]
 enum Side {
   A,
   B,
@@ -79,7 +81,7 @@ impl Prepared {
 
 struct Version {
   number: u64,
-  timeline: Timeline,
+  timeline: Arc<Timeline>,
   mix: String,
 }
 
@@ -120,7 +122,7 @@ impl Version {
     );
     Ok(Self {
       number,
-      timeline,
+      timeline: Arc::new(timeline),
       mix,
     })
   }
@@ -132,12 +134,51 @@ pub(in crate::review) struct Session {
   versions: [Version; 2],
   active: Side,
   mode: Mode,
+  split: bool,
   other_tape: tape::SourceTape,
   other_indices: Vec<usize>,
   other_music: music::Music,
 }
 
+/// The comparison worker follows one transport. It borrows no UI state and
+/// renders the other edit without opening a second soundtrack.
+pub(in crate::review) struct Reference {
+  pub(in crate::review) plan: render::Plan,
+  from: Arc<Timeline>,
+  to: Arc<Timeline>,
+  mode: Mode,
+}
+
+// A saved version is immutable during review. Its timestamp and viewer mode
+// identify reusable pixels, including when the user changes which mix to hear.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(in crate::review) struct VersionFrame {
+  number: u64,
+  time: u64,
+  view: render::View,
+}
+
+impl Reference {
+  pub(in crate::review) fn frame_time(&self, at: u64) -> Option<u64> {
+    let matched = self.from.target(at, &self.to, self.mode).ok()?;
+    Some(matched.min(self.to.duration().saturating_sub(1)))
+  }
+}
+
 impl Session {
+  pub(in crate::review) fn frames(&self, at: u64, view: render::View) -> [Option<VersionFrame>; 2] {
+    let frame = |side, time| VersionFrame {
+      number: self.version(side).number,
+      time,
+      view,
+    };
+    let other = self.split.then(|| self.target(at).ok()).flatten();
+    [
+      Some(frame(self.active, at)),
+      other.map(|time| frame(self.active.other(), time)),
+    ]
+  }
+
   fn version(&self, side: Side) -> &Version {
     &self.versions[side as usize]
   }
@@ -189,6 +230,28 @@ impl Drafts {
 impl Review {
   pub(in crate::review) fn comparing_versions(&self) -> bool {
     self.versions.is_some()
+  }
+
+  pub(in crate::review) fn split_versions(&self) -> bool {
+    self.versions.as_ref().is_some_and(|s| s.split)
+  }
+
+  pub(in crate::review) fn version_reference(&self) -> Result<Option<Reference>, String> {
+    let Some(session) = self.versions.as_ref().filter(|s| s.split) else {
+      return Ok(None);
+    };
+    let view = control::EditView {
+      tape: &session.other_tape,
+      music: &session.other_music,
+      clips: &self.library.clips,
+      position: 0,
+    };
+    Ok(Some(Reference {
+      plan: self.build_render_plan(view, false, false)?,
+      from: session.version(session.active).timeline.clone(),
+      to: session.version(session.active.other()).timeline.clone(),
+      mode: session.mode,
+    }))
   }
 
   pub(in crate::review) fn cancel_version_load(&mut self, cx: &mut Context<Self>) -> bool {
@@ -274,7 +337,8 @@ impl Review {
     self.versions = Some(Session {
       versions: [a, b],
       active: Side::B,
-      mode: Mode::Source,
+      mode: Mode::Time,
+      split: true,
       other_tape,
       other_indices: reference.indices,
       other_music,
@@ -298,10 +362,57 @@ impl Review {
     time
   }
 
+  // Apply side, layout and matching together so an agent request starts at
+  // most one new pair of decoders. Validate before changing any setting.
+  fn configure_versions(
+    &mut self,
+    side: Side,
+    mode: Mode,
+    split: bool,
+    cx: &mut Context<Self>,
+  ) -> Result<(), &'static str> {
+    if self.tape.dragging() || self.scrub.is_some() {
+      return Err("Finish scrubbing before changing comparison settings.");
+    }
+    let position = self.tape_position();
+    let session = self
+      .versions
+      .as_mut()
+      .ok_or("Compare two saved versions first.")?;
+    let switching = side != session.active;
+    let target = if switching {
+      let from = &session.version(session.active).timeline;
+      let to = &session.version(side).timeline;
+      let time = if mode == Mode::Source {
+        from.held_position(position, self.selected)
+      } else {
+        position
+      };
+      from.target(time, to, mode).map_err(Miss::message)?
+    } else {
+      position
+    };
+    let refresh = session.split != split || (split && session.mode != mode);
+    session.mode = mode;
+    session.split = split;
+    if switching {
+      self.show_version(side, target, self.transport_rate(), cx);
+    } else if refresh {
+      self.open_monitor(position, self.transport_rate(), cx);
+    }
+    cx.notify();
+    Ok(())
+  }
+
   fn set_version_mode(&mut self, mode: Mode, cx: &mut Context<Self>) {
-    if let Some(session) = &mut self.versions {
-      session.mode = mode;
-      cx.notify();
+    if let Some(session) = &self.versions {
+      let _ = self.configure_versions(session.active, mode, session.split, cx);
+    }
+  }
+
+  fn toggle_version_layout(&mut self, cx: &mut Context<Self>) {
+    if let Some(session) = &self.versions {
+      let _ = self.configure_versions(session.active, session.mode, !session.split, cx);
     }
   }
 
@@ -311,10 +422,8 @@ impl Review {
     };
     if restart {
       self.show_version(side, 0, 1., cx);
-    } else if session.active != side
-      && let Ok(time) = session.target(self.version_position())
-    {
-      self.show_version(side, time, self.transport_rate(), cx);
+    } else if session.active != side {
+      let _ = self.configure_versions(side, session.mode, session.split, cx);
     }
   }
 
@@ -322,7 +431,6 @@ impl Review {
     if self.tape.dragging() || self.scrub.is_some() {
       return;
     }
-    let position = self.version_position();
     let Some(session) = &mut self.versions else {
       return;
     };
@@ -330,27 +438,12 @@ impl Review {
       self.seek_tape(time, rate, cx);
       return;
     }
-    let current = &session.version(session.active).timeline;
-    let next = &session.version(side).timeline;
-    let same_range =
-      current
-        .locate(position)
-        .zip(next.locate(time))
-        .is_some_and(|((i, _), (j, _))| {
-          let old = &current.spans()[i];
-          let new = &next.spans()[j];
-          old.key == new.key
-            && old.clip_index == new.clip_index
-            && old.source == new.source
-            && self.selected == Some(old.key)
-        });
     let Some(preview) = &mut self.preview else {
       return;
     };
     preview.version = Some(session.version(side).number);
     self.music.pause();
-    // An in-flight neighbor from the old tape can have the same library
-    // index but a different trim, even when the current frame is reusable.
+    // A placement key can refer to different footage on the other tape.
     self.media_generation += 1;
     self.tape.park();
     mem::swap(&mut self.music, &mut session.other_music);
@@ -359,18 +452,10 @@ impl Review {
     session.active = side;
     self.tape.resume_follow();
     self.drafts.clear_copy();
-    // A source match within the same retained range needs no player seek.
-    // A different trim requires a fresh native item even for the same file.
-    if !same_range || !self.snapshot.ready || self.snapshot.error.is_some() {
-      self.selected = None;
-    }
-    if self.selected.is_none()
-      || self.tape_position() != time
-      || self.snapshot.rate != rate
-      || self.snapshot.audition.is_some()
-    {
-      self.seek_tape(time, rate, cx);
-    }
+    // Identical source intervals can still have different grades, motion,
+    // transitions and mixes. Always start the newly active render plan.
+    self.selected = None;
+    self.seek_tape(time, rate, cx);
     self.sync_music(cx);
     cx.notify();
   }
@@ -408,7 +493,7 @@ impl Review {
     let Some(session) = &self.versions else {
       return false;
     };
-    if !(matches!(key, "a" | "b" | "tab" | "s" | "m" | "q" | "e")
+    if !(matches!(key, "a" | "b" | "tab" | "s" | "m" | "q" | "e" | "d")
       || matches!(key, "h" | "c") && shift)
     {
       return false;
@@ -426,6 +511,7 @@ impl Review {
           },
           cx,
         ),
+        "d" if !shift => self.toggle_version_layout(cx),
         "e" if !shift => self.edit_active_version(cx),
         "c" if shift => self.play_version_cuts(cx),
         _ => {}

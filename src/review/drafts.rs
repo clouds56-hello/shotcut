@@ -3,7 +3,7 @@ pub(crate) mod cut;
 mod model;
 mod store;
 mod versions;
-pub(super) use versions::Session as VersionSession;
+pub(super) use versions::{Reference, Session as VersionSession, VersionFrame};
 mod view;
 
 use super::*;
