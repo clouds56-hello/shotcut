@@ -75,7 +75,7 @@ impl Review {
         bar
           .cursor_grab()
           .hover(|style| style.bg(rgb(0x3e606c)))
-          .tooltip(hint("Drag to reorder or click to select    ⌥← / ⌥→"))
+          .tooltip(hint("Drag to reorder or click to select    ⌥← / ⌥→\nRight-click to find the source in the Media Pool"))
       })
       .when(self.tape.moving_shot(), |bar| bar.cursor_grabbing())
       .when(self.comparison.adjusted(), |bar| {

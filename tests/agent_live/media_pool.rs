@@ -28,6 +28,68 @@ fn recording() -> Value {
   json!({"op":"media_pool","action":"skim","source_file":"untouched.MOV","source_ms":2040})
 }
 
+#[cfg(feature = "visual-tests")]
+#[test]
+#[ignore = "uses real secondary clicks on offscreen V1 cells"]
+fn shot_context_menu_keeps_the_playhead_and_does_not_forward_clicks() {
+  let (_dir, mut v) = setup();
+  v.change(json!({"op":"view","zoom":"fit","library_mode":"list","library_query":"first"}));
+  let before = v.timeline();
+  let right = |id: &str| json!({"op":"media_pool","action":"test_menu","shot_id":id});
+  let click = |id: &str| json!({"op":"test_monitor","control":id});
+  let menu = |id: &str| json!({"op":"media_pool","action":"menu","shot_id":id});
+  v.reject(menu("missing"));
+  v.change(right("cutaway"));
+  assert_eq!(v.state["view"]["source_menu"]["shot_id"], "cutaway");
+  assert_eq!(v.state["shot_id"], "first-shot-id");
+  v.change(click("find-pool-clip"));
+  assert!(v.state["view"]["source_menu"].is_null());
+  assert_eq!(v.state["view"]["library_reveal"]["clip_id"], "intro");
+  assert_eq!(v.state["tape_ms"], 120);
+  v.change(click("pool-back"));
+  for thumbnails in ["filmstrip", "head_tail", "none"] {
+    v.change(json!({"op":"view","timeline_thumbnails":thumbnails}));
+    v.change(right("second-shot-id"));
+    assert_eq!(v.state["view"]["source_menu"]["shot_id"], "second-shot-id");
+    v.change(click("find-pool-recording"));
+    assert_eq!(v.state["view"]["library_reveal"]["clip_id"], "middle");
+    assert_eq!(v.state["view"]["library_scope"], "files");
+    v.change(click("pool-back"));
+    assert_eq!(v.state["view"]["library_query"], "first");
+  }
+  v.change(right("first-shot-id"));
+  v.change(click("key-escape"));
+  assert!(v.state["view"]["source_menu"].is_null());
+  v.change(right("cutaway"));
+  v.change(click("key-up"));
+  assert_eq!(v.state["view"]["source_menu"]["highlighted"], "files");
+  v.change(click("key-down"));
+  assert_eq!(v.state["view"]["source_menu"]["highlighted"], "clips");
+  v.change(click("key-enter"));
+  assert_eq!(v.state["view"]["library_reveal"]["clip_id"], "intro");
+  v.change(click("pool-back"));
+  v.change(menu("cutaway"));
+  v.change(json!({"op":"media_pool","action":"menu"}));
+  assert!(v.state["view"]["source_menu"].is_null());
+  v.change(right("second-shot-id"));
+  // A click outside should dismiss the menu without opening the source.
+  v.change(click("studio-readout"));
+  assert!(v.state["view"]["source_menu"].is_null());
+  assert!(v.state["view"]["library_reveal"].is_null());
+  let dismiss_on_v1 =
+    json!({"op":"media_pool","action":"test_menu","shot_id":"second-shot-id","dismiss":true});
+  v.reject(dismiss_on_v1.clone());
+  v.change(right("first-shot-id"));
+  v.change(dismiss_on_v1);
+  assert!(v.state["view"]["source_menu"].is_null());
+  assert_eq!(v.state["shot_id"], "first-shot-id");
+  assert_eq!(v.state["tape_ms"], 120);
+  assert_eq!(v.timeline(), before);
+  v.change(menu("cutaway"));
+  v.change(json!({"op":"project","action":"open","sequence_id":"second"}));
+  assert!(v.state["view"]["source_menu"].is_null());
+}
+
 #[test]
 #[ignore = "locates a source without changing the active sequence"]
 fn a_lookup_can_visit_both_libraries_and_return_to_the_previous_results() {

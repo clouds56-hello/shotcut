@@ -10,6 +10,9 @@ pub(in crate::review) enum PoolRequest {
     destination: Destination,
   },
   Back {},
+  Menu {
+    shot_id: Option<String>,
+  },
   Skim {
     source_file: Option<String>,
     clip_id: Option<String>,
@@ -18,6 +21,12 @@ pub(in crate::review) enum PoolRequest {
     tape_ms: Option<u64>,
   },
   OpenSkim {},
+  #[cfg(feature = "visual-tests")]
+  TestMenu {
+    shot_id: String,
+    #[serde(default)]
+    dismiss: bool,
+  },
   #[cfg(feature = "visual-tests")]
   TestPointer {
     row: usize,
@@ -45,6 +54,26 @@ impl Review {
         Ok(())
       }
       PoolRequest::Back {} => self.return_from_lookup(window, cx),
+      PoolRequest::Menu { shot_id } => {
+        if let Some(id) = shot_id {
+          let row = self.agent_row(None, Some(&id))?;
+          let size = window.viewport_size();
+          self.open_source_menu(
+            row,
+            gpui::point(size.width * 0.5, size.height * 0.65),
+            window,
+            cx,
+          )?;
+        } else {
+          self.close_source_menu(cx);
+        }
+        Ok(())
+      }
+      #[cfg(feature = "visual-tests")]
+      PoolRequest::TestMenu { shot_id, dismiss } => {
+        let row = self.agent_row(None, Some(&shot_id))?;
+        self.test_source_menu(row, dismiss, window, cx)
+      }
       PoolRequest::Skim {
         source_file,
         clip_id,

@@ -3,6 +3,7 @@
 mod agent;
 mod find;
 mod index;
+mod menu;
 mod recordings;
 mod skimming;
 use super::*;
@@ -10,6 +11,7 @@ pub(in crate::review) use agent::PoolRequest;
 pub(in crate::review) use find::Destination;
 pub(super) use find::Lookup;
 pub(in crate::review) use index::IndexFilter;
+pub(super) use menu::SourceMenu;
 pub(in crate::review) use skimming::PoolItem;
 use std::rc::Rc;
 
@@ -164,6 +166,7 @@ impl Studio {
   pub(in crate::review) fn invalidate_pool_sources(&mut self) {
     self.source_matches.take();
     self.lookup = None;
+    self.source_menu = None;
     self.pool_recording = None;
     self.pool_focus.set(None);
   }

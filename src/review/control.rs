@@ -32,6 +32,8 @@ pub(super) struct Connection {
   #[cfg(feature = "visual-tests")]
   pool_thumbnails: gestures::PoolThumbnails,
   #[cfg(feature = "visual-tests")]
+  shot_cells: gestures::ShotCells,
+  #[cfg(feature = "visual-tests")]
   monitor_buttons: gestures::MonitorCenters,
   #[cfg(feature = "visual-tests")]
   pub(super) motion_keys: MotionCenters,
@@ -60,6 +62,7 @@ impl Connection {
       self.tape_strip.set(None);
       self.file_buttons.borrow_mut().clear();
       self.pool_thumbnails.borrow_mut().clear();
+      self.shot_cells.borrow_mut().clear();
       self.monitor_buttons.borrow_mut().clear();
       self.motion_keys.borrow_mut().clear();
       for center in &self.mark_centers {
@@ -516,6 +519,7 @@ impl Review {
     view["library_scope"] = json!(sequence.then_some(self.studio.scope));
     view["library_query"] = json!(sequence.then(|| self.pool_search.read(cx).query()));
     view["library_reveal"] = self.pool_lookup_state(cx);
+    view["source_menu"] = self.source_menu_state();
     view["index_filter"] = json!(sequence.then_some(self.studio.index_filter));
     view
   }
@@ -743,7 +747,7 @@ impl Review {
         });
         capabilities["library_source_file"] = json!(true);
         capabilities["library_scopes"] = json!(["in_cut", "all", "files"]);
-        capabilities["media_pool_actions"] = json!(["skim", "open_skim", "reveal", "back"]);
+        capabilities["media_pool_actions"] = json!(["skim", "open_skim", "reveal", "back", "menu"]);
         capabilities["seek_key_base"] = json!(1);
         capabilities["source_tape_actions"] = json!(["overview", "frame_recording", "skim"]);
         capabilities["file_tape"] = json!(true);

@@ -444,6 +444,7 @@ impl Render for Review {
     }
     let inspector = layout.inspector > 0;
     self.check_skim(pool, window, cx);
+    self.check_source_menu(window, cx);
     let width = if preview {
       viewport.width
     } else {
@@ -461,7 +462,11 @@ impl Render for Review {
       .capture_any_mouse_up(cx.listener(Self::finish_resize))
       .on_mouse_up_out(MouseButton::Left, cx.listener(Self::finish_resize))
       .key_context("ClipReview")
-      .capture_key_down(cx.listener(|view, event: &gpui::KeyDownEvent, _, cx| {
+      .capture_key_down(cx.listener(|view, event: &gpui::KeyDownEvent, w, cx| {
+        if view.source_menu_key(event, w, cx) {
+          cx.stop_propagation();
+          return;
+        }
         if view.skim.active() && event.keystroke.key == "escape" {
           cx.stop_propagation()
         }
@@ -632,6 +637,7 @@ impl Render for Review {
       )
       .children(self.note_notice(cx))
       .children(self.note_editor(cx))
+      .children(self.source_menu_overlay(window, cx))
   }
 }
 

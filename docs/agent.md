@@ -217,6 +217,8 @@ Use `{"op":"media_pool","action":"reveal","shot_id":"turn","destination":"files"
 
 Send `{"op":"media_pool","action":"back"}` to return to the list, search, scroll position and pool visibility from before the first lookup. Subsequent finds replace the target and keep that return point. Manually choosing a pool tab, another recording or the Edit Index leaves lookup mode.
 
+The V1 context menu offers the same two destinations. Agents can call `reveal` directly. To display the menu, use `{"op":"media_pool","action":"menu","shot_id":"turn"}`. Omit `shot_id` to dismiss it. Read `state.view.source_menu` for the targeted shot and clip IDs and the highlighted choice. The menu closes when the shot changes under it.
+
 ### Preview sources in a sequence
 
 Pause in a single sequence viewer with `{"op":"view","skim":true}`. Address the source directly even with the Media Pool hidden or filtered. A preview temporarily replaces the monitor image and leaves the timeline, Inspector, current shot and review marks in place.
@@ -589,6 +591,8 @@ The `test_monitor` controls `camera-key-back`, `camera-key-next`, `speed-key-bac
 On a paused offscreen sequence, use `test_monitor` with `in-cut`, `all-sources` or `pool-files` to exercise Media Pool tabs. In the Files scope, `{"op":"files","action":"test_click","button":"pool_clips","row":1}` clicks the first result's clip count. Use `pool_recording` for its thumbnail. The `clear-pool-recording` monitor control removes the recording filter.
 
 Use `studio-readout`, `shift-studio-readout`, `shift-studio-a`, `shift-studio-b`, `key-find-source`, `pool-destination` and `pool-back` with `test_monitor` to exercise source lookup and return.
+
+Use `{"op":"media_pool","action":"test_menu","shot_id":"turn"}` for a secondary click on a visible V1 cell. With the menu open, add `dismiss:true` for a primary click over a different cell. The `test_monitor` controls `find-pool-clip`, `find-pool-recording`, `key-up`, `key-down`, `key-enter` and `key-escape` exercise the menu actions and keyboard navigation.
 
 In the same test scene use `{"op":"media_pool","action":"test_pointer","row":1,"anchor":0.5}` to move across a rendered thumbnail. Rows count filtered results starting at one. Omit `anchor` to leave the picture or set `open:true` with an anchor to Shift-click. Use `test_monitor` with `pool-skim`, `key-s`, `key-escape`, `open-pool-skim` and `end-pool-skim` to exercise the toggle, keyboard and pinned preview buttons.
 

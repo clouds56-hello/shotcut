@@ -3,7 +3,7 @@
 use super::*;
 use serde_json::{Value, json};
 
-#[derive(Clone, Copy, Default, serde::Deserialize)]
+#[derive(Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub(in crate::review) enum Destination {
   #[default]
@@ -116,6 +116,7 @@ impl Review {
     let file = self.files.find(&name).ok_or("Recording unavailable.")?;
     self.clear_skim(cx);
     let pool = &mut self.studio;
+    pool.source_menu = None;
     // Further finds replace the target. One Back always returns to the
     // list the reviewer was browsing before the first lookup.
     let previous = pool

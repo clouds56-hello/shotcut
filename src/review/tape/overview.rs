@@ -297,8 +297,21 @@ impl Review {
       };
       let label_width =
         if compact { 42. } else { 23. } + ((i + 1).ilog10().saturating_sub(1) * 6) as f32;
+      #[cfg(feature = "visual-tests")]
+      let cell = cell.when(preview && self.offscreen, |cell| {
+        cell.child(self.measure_shot_cell(i))
+      });
       Some(
         cell
+          .when(preview, |cell| {
+            cell.on_mouse_down(
+              MouseButton::Right,
+              cx.listener(move |v, event: &MouseDownEvent, w, cx| {
+                cx.stop_propagation();
+                let _ = v.open_source_menu(i, event.position, w, cx);
+              }),
+            )
+          })
           .when(
             handles && thumbnails == TimelineThumbnails::None && cell_width >= 39.,
             |cell| {

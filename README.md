@@ -141,6 +141,8 @@ Click a recording's **clip count** in the grid or list to see just those clips i
 
 Click **SRC** above the viewer or press **Option-Shift-F** to find the current clip among other clips from its recording. Shift-click **SRC** to locate the whole recording in the Media Pool. During a dissolve, Shift-click **A** or **B** to find either source without changing the blend. The button beside the filename switches between the recording and its clips. The back arrow restores the previous search, list and scroll position, even after several finds.
 
+Right-click any shot on **V1** to find its clip or recording while the playhead stays put. The menu identifies the shot and source clip. Use the arrow keys and Enter to choose, or press Escape to dismiss. The first click outside the menu closes it without acting on the controls underneath.
+
 Move across a Media Pool thumbnail to preview the original picture. **Files** spans the recording, **Clips** spans the saved range and **In cut** follows the shot's speed curve and holds. During a dissolve you see the chosen input. The top clock shows source time. **In cut** also shows sequence time below the picture.
 
 Move away or press **Escape** to see the edit again. The playhead, Inspector and marks stay in place. During playback only the thumbnail changes. **Shift-click** the picture to open that position in Files or Clips, or seek to that instant in the shot. A regular click keeps the actions in the table. Press **S** or use the skim button beside search to turn previews on or off.

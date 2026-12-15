@@ -31,6 +31,7 @@ pub(super) struct Studio {
   pub(super) scope: Scope,
   pub(super) pool_recording: Option<String>,
   lookup: Option<browser::Lookup>,
+  source_menu: Option<browser::SourceMenu>,
   pub(super) pool_mode: PoolMode,
   pub(super) grid_columns: grid::Columns,
   pub(super) index_filter: IndexFilter,

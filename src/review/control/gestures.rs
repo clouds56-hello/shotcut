@@ -28,6 +28,7 @@ pub(super) type Center = Rc<Cell<Option<Point<Pixels>>>>;
 pub(super) type ButtonCenters = Rc<RefCell<HashMap<(FileButton, usize), Point<Pixels>>>>;
 pub(super) type MonitorCenters = Rc<RefCell<HashMap<&'static str, Point<Pixels>>>>;
 pub(super) type PoolThumbnails = Rc<RefCell<HashMap<usize, Bounds<Pixels>>>>;
+pub(super) type ShotCells = Rc<RefCell<HashMap<usize, Point<Pixels>>>>;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -77,11 +78,21 @@ fn modified_button(
   down: bool,
   shift: bool,
 ) {
+  dispatch_button(window, cx, position, down, shift, MouseButton::Left)
+}
+
+fn dispatch_button(
+  window: &mut Window,
+  cx: &mut App,
+  position: Point<Pixels>,
+  down: bool,
+  shift: bool,
+  button: MouseButton,
+) {
   let modifiers = gpui::Modifiers {
     shift,
     ..Default::default()
   };
-  let button = MouseButton::Left;
   let click_count = 1;
   let event = if down {
     PlatformInput::MouseDown(MouseDownEvent {
@@ -141,6 +152,9 @@ impl Review {
       "key-g" => (Some("g"), None),
       "key-s" => (Some("s"), None),
       "key-find-source" => (Some("alt-shift-f"), None),
+      "key-up" => (Some("up"), None),
+      "key-down" => (Some("down"), None),
+      "key-enter" => (Some("enter"), None),
       "key-escape" => (Some("escape"), None),
       id => {
         let point = *self
@@ -361,6 +375,59 @@ impl Review {
         draw_offscreen(window, cx);
       }
       mouse_button(window, cx, position, false);
+    });
+    Ok(())
+  }
+
+  pub(in crate::review) fn measure_shot_cell(&self, row: usize) -> impl IntoElement + use<> {
+    let shots = self.control.shot_cells.clone();
+    canvas(
+      |_, _, _| (),
+      move |bounds, _, window, _| {
+        let mask = window.content_mask().bounds;
+        let position = gpui::point(
+          (bounds.left().max(mask.left()) + bounds.right().min(mask.right())) * 0.5,
+          bounds.center().y,
+        );
+        if mask.contains(&position) && bounds.contains(&position) {
+          shots.borrow_mut().insert(row, position);
+        }
+      },
+    )
+    .absolute()
+    .inset_0()
+    .size_full()
+  }
+
+  pub(in crate::review) fn test_source_menu(
+    &self,
+    row: usize,
+    dismiss: bool,
+    window: &mut Window,
+    cx: &mut Context<Self>,
+  ) -> Result<(), String> {
+    self.require_test_scene(window)?;
+    if dismiss && self.source_menu_state().is_null() {
+      return Err("Open the shot menu before testing dismissal.".into());
+    }
+    let button = if dismiss {
+      MouseButton::Left
+    } else {
+      MouseButton::Right
+    };
+    let position = *self
+      .control
+      .shot_cells
+      .borrow()
+      .get(&row)
+      .ok_or("Show the shot on V1 first.")?;
+    window.defer(cx, move |window, cx| {
+      if window.is_visible() || window.is_window_active() {
+        return;
+      }
+      dispatch_button(window, cx, position, true, false, button);
+      draw_offscreen(window, cx);
+      dispatch_button(window, cx, position, false, false, button);
     });
     Ok(())
   }
