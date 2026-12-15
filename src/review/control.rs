@@ -451,6 +451,11 @@ impl Review {
     let layout = self.panel_layout(window.viewport_size().width);
     let inspector = layout.inspector > 0;
     let panels = self.active_panels();
+    let zoom_return = if self.files.active() {
+      self.recording_zoom_return()
+    } else {
+      self.tape_zoom_return()
+    };
     let (viewport, span) = if self.files.active() {
       let span = self.file_view_span();
       (span.start..span.end, span.end - span.start)
@@ -459,6 +464,7 @@ impl Review {
     };
     let mut view = json!({
       "page":self.viewer_page(), "layout":self.layout(), "viewport":viewport, "viewport_span_ms":span,
+      "zoom_return":zoom_return.map(viewport::Viewport::zoom_return),
       "fixed_playhead":self.preview.as_ref().map(|_|self.studio.fixed_playhead),
       "filmstrips":self.panels.filmstrips,"waveforms":!self.waveforms.hidden,
       "waveform_scale":self.waveforms.scale,
@@ -755,7 +761,7 @@ impl Review {
           "timecode":{"format":"HH:MM:SS:FF","fps":crate::render::FPS,"drop_frame":false,"relative":true},
           "source_time":{"format":"[H:]MM:SS.mmm","relative":true},
           "play_around":{"before_ms":transport::DEFAULT_ROLL_MS,"after_ms":transport::DEFAULT_ROLL_MS},
-          "zoom":["fit","clip","recording","center","frames","in","out"],"min_viewport_span_ms":tape::MIN_VIEWPORT_SPAN,
+          "zoom":["fit","toggle_fit","clip","recording","center","frames","in","out"],"min_viewport_span_ms":tape::MIN_VIEWPORT_SPAN,
           "library_modes":["grid","list","index"],"pool_search":true,
           "timeline_options":true,"fixed_playhead":true,"timeline_thumbnails":["filmstrip","head_tail","none"],
           "track_heights":{"auto":0, "video":tape::Track::Video.bounds(),"audio":tape::Track::Audio.bounds()},
@@ -781,7 +787,8 @@ impl Review {
         capabilities["seek_key_base"] = json!(1);
         capabilities["source_tape_actions"] = json!(["overview", "frame_recording", "skim"]);
         capabilities["file_tape"] = json!(true);
-        capabilities["file_tape_zoom"] = json!(["fit", "recording", "center", "in", "out"]);
+        capabilities["file_tape_zoom"] =
+          json!(["fit", "toggle_fit", "recording", "center", "in", "out"]);
         capabilities["if_file_tape"] = json!(true);
         capabilities["file_viewport_start_ms"] = json!(true);
         capabilities["file_scopes"] = json!(["all", "clipped", "unclipped", "marked"]);

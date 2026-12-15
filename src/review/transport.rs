@@ -300,7 +300,9 @@ impl Review {
         "right" if self.preview.is_some() && !event.is_held => {
           self.play_cut(tape::CutCommand::Next, window, cx)
         }
-        "z" if self.tape.enabled && !event.is_held => self.zoom_tape(tape::Zoom::Fit, window, cx),
+        "z" if self.tape.enabled && !event.is_held => {
+          self.zoom_tape(tape::Zoom::ToggleFit, window, cx)
+        }
         "=" | "+" if self.tape.enabled => self.zoom_tape(tape::Zoom::In, window, cx),
         "up" => self.jump_marker(false, window, cx),
         "down" => self.jump_marker(true, window, cx),

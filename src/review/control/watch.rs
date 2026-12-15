@@ -185,6 +185,7 @@ fn view_token(state: &Value) -> String {
       &state["files"]["visible_clip_count"],
       &state["files"]["marker_count"],
       &state["files"]["waveform"]["status"],
+      &state["files"]["tape"]["zoom_return"],
       state["files"]["tape"]["viewport"]
         .as_object()
         .filter(|_| state["playing"] != true),

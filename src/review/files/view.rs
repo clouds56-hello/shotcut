@@ -256,7 +256,7 @@ impl Review {
       let zoom = match (key.key.as_str(), m.shift, m.alt) {
         ("+" | "=", _, false) => Some(tape::Zoom::In),
         ("-", false, false) => Some(tape::Zoom::Out),
-        ("z", true, false) => Some(tape::Zoom::Fit),
+        ("z", true, false) if !event.is_held => Some(tape::Zoom::ToggleFit),
         ("z", false, true) => Some(tape::Zoom::Frames),
         ("z", false, false) => Some(tape::Zoom::Clip),
         _ => None,

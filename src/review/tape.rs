@@ -43,6 +43,7 @@ pub(super) struct SourceTape {
   pub(super) enabled: bool,
   map: TapeMap,
   viewport: Viewport,
+  zoom_memory: viewport::ZoomMemory,
   thumb_grab: Option<f32>,
   detached: bool,
   drag: Option<Drag>,
@@ -271,6 +272,7 @@ impl SourceTape {
   fn set_map(&mut self, map: TapeMap) {
     self.map = map;
     self.viewport = Viewport::fit(self.map.duration_ms());
+    self.zoom_memory = Default::default();
     self.cancel();
     self.neighbor = None;
   }

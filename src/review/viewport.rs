@@ -10,6 +10,45 @@ pub(super) struct Viewport {
   pin: Option<u64>,
 }
 
+// Keep the return point with the tape or recording that owns the clock.
+// A ruler is copied for drawing, hit testing and scrubbing. Those projections
+// must never replace the user's last detail view.
+#[derive(Clone, Copy, Default)]
+pub(super) struct ZoomMemory {
+  detail: Option<(Viewport, Option<u64>)>,
+}
+
+#[derive(serde::Serialize)]
+pub(super) struct ZoomReturn {
+  viewport_span_ms: u64,
+  fixed_playhead: bool,
+}
+
+impl ZoomMemory {
+  pub(super) fn observe(&mut self, before: Viewport, after: Viewport, at: Option<u64>) {
+    if before.duration == after.duration && !before.fitted() && after.fitted() {
+      self.detail = Some((before, at));
+    }
+  }
+
+  pub(super) fn target(self, view: Viewport, at: Option<u64>) -> Option<Viewport> {
+    let (saved, anchor) = self.detail?;
+    if !view.fitted() || view.duration == 0 {
+      return None;
+    }
+    let mut next = saved.resized(view.duration);
+    if saved.pinned() {
+      next.set_pin(at.or(saved.pin));
+    } else if at != anchor
+      && let Some(position) = at
+    {
+      // A seek while fitted is how a reviewer picks a different edit point.
+      next.center(position);
+    }
+    (!next.fitted()).then_some(next)
+  }
+}
+
 impl Viewport {
   pub(super) const MIN_SPAN: u64 = 1_000;
 
@@ -75,6 +114,17 @@ impl Viewport {
 
   pub(super) fn zoomed(self) -> bool {
     self.span < self.duration
+  }
+
+  pub(super) fn fitted(self) -> bool {
+    !self.zoomed() && !self.pinned()
+  }
+
+  pub(super) fn zoom_return(self) -> ZoomReturn {
+    ZoomReturn {
+      viewport_span_ms: self.span,
+      fixed_playhead: self.pinned(),
+    }
   }
 
   pub(super) fn scale(self) -> f64 {
@@ -244,6 +294,36 @@ impl Viewport {
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  #[test]
+  fn fitted_zoom_preserves_a_detached_window_until_the_playhead_moves() {
+    let full = Viewport::fit(30_000);
+    let mut detail = full;
+    detail.window_from(24_000, 4_000);
+    let mut zoom = ZoomMemory::default();
+    assert!(zoom.target(full, Some(500)).is_none());
+    zoom.observe(detail, full, Some(500));
+    zoom.observe(full, full, Some(500));
+    assert_eq!(zoom.target(full, Some(500)), Some(detail));
+    assert_eq!(zoom.target(full, Some(6000)).unwrap().start(), 4000);
+    let shorter = Viewport::fit(9000);
+    assert_eq!(zoom.target(shorter, Some(500)).unwrap().start(), 5000);
+    assert!(zoom.target(Viewport::fit(3000), Some(500)).is_none());
+    assert!(zoom.target(detail, Some(500)).is_none());
+  }
+
+  #[test]
+  fn full_width_fixed_playhead_can_return_even_when_the_clip_is_short() {
+    let full = Viewport::fit(750);
+    let mut pinned = full;
+    pinned.set_pin(Some(120));
+    let mut zoom = ZoomMemory::default();
+    zoom.observe(pinned, full, Some(120));
+    let restored = zoom.target(full, Some(660)).unwrap();
+    assert!(restored.pinned());
+    assert_eq!(restored.span(), 750);
+    assert_eq!(restored.time(0.5), 660);
+  }
 
   #[test]
   fn logarithmic_zoom_reaches_fit_and_frame_detail_without_moving_time() {

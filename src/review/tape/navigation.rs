@@ -10,6 +10,7 @@ pub(in crate::review) enum Zoom {
   Clip,
   Recording,
   Fit,
+  ToggleFit,
   Center,
   Frames,
   #[serde(skip)]
@@ -22,9 +23,15 @@ impl Zoom {
     viewport: &mut Viewport,
     position: u64,
     focus: Option<std::ops::Range<u64>>,
+    memory: viewport::ZoomMemory,
   ) {
     match self {
       Zoom::Fit => *viewport = Viewport::fit(viewport.duration()),
+      Zoom::ToggleFit => {
+        *viewport = memory
+          .target(*viewport, Some(position))
+          .unwrap_or_else(|| Viewport::fit(viewport.duration()));
+      }
       Zoom::Center => viewport.center(position),
       Zoom::Clip | Zoom::Recording => match focus {
         Some(range) => viewport.focus(range.start, range.end),
@@ -116,6 +123,16 @@ impl Review {
     (view.start()..view.end(), view.span())
   }
 
+  pub(in crate::review) fn tape_zoom_return(&self) -> Option<Viewport> {
+    if !(self.tape.enabled || self.files.file_tape_enabled()) {
+      return None;
+    }
+    self
+      .tape
+      .zoom_memory
+      .target(self.projected_viewport(), self.overview_position())
+  }
+
   pub(in crate::review) fn follow_tape_view(&mut self) {
     let view = self.projected_viewport();
     if self.tape.detached
@@ -163,15 +180,50 @@ impl Review {
       map.entry(row).map(|entry| entry.start_ms..entry.end_ms)
     };
     let position = self.tape_position();
-    if self.preview.is_some() && matches!(zoom, Zoom::Fit) {
-      self.studio.fixed_playhead = false;
+    let before = self.tape.viewport;
+    zoom.apply(
+      &mut self.tape.viewport,
+      position,
+      focus,
+      self.tape.zoom_memory,
+    );
+    let after = self.tape.viewport;
+    self.tape.zoom_memory.observe(before, after, Some(position));
+    if self.preview.is_some() && matches!(zoom, Zoom::Fit | Zoom::ToggleFit) {
+      self.studio.fixed_playhead = after.pinned();
     }
-    zoom.apply(&mut self.tape.viewport, position, focus);
     self.tape.hover = None;
-    self.tape.resume_follow();
+    self.tape.detached = matches!(zoom, Zoom::ToggleFit) && !after.contains(position);
     self.follow_tape_view();
     self.focus_player(window, cx);
     cx.notify();
+  }
+
+  pub(in crate::review) fn fit_zoom_button(
+    &self,
+    id: &'static str,
+    view: Viewport,
+    target: Option<Viewport>,
+    title: &str,
+    shortcut: &str,
+  ) -> Stateful<Div> {
+    let (icon, tip) = if let Some(previous) = target {
+      let pin = if previous.pinned() {
+        " with fixed playhead"
+      } else {
+        ""
+      };
+      (
+        Icon::RestoreZoom,
+        format!("Restore {} zoom{pin}{shortcut}", previous.scale_label()),
+      )
+    } else {
+      (Icon::Fit, format!("{title}{shortcut}"))
+    };
+    let button = icon_button(id, icon, view.fitted(), tip);
+    #[cfg(feature = "visual-tests")]
+    let button = button.when(self.offscreen, |b| b.child(self.measure_monitor(id)));
+    button
   }
 
   pub(super) fn zoom_controls(&self, position: u64, width: Pixels, cx: &mut Context<Self>) -> Div {
@@ -183,8 +235,8 @@ impl Review {
       let item = match action {
         Zoom::In => icon_button(id, Icon::ZoomIn, false, tip),
         Zoom::Out => icon_button(id, Icon::ZoomOut, false, tip),
-        Zoom::Fit => {
-          let button = icon_button(id, Icon::Fit, !viewport.zoomed() && !viewport.pinned(), tip);
+        Zoom::ToggleFit => {
+          let button = self.fit_zoom_button(id, viewport, self.tape_zoom_return(), tip, "    ⇧Z");
           #[cfg(feature = "visual-tests")]
           let button = button.when(self.offscreen && self.preview.is_none(), |b| {
             b.child(self.measure_file_button(control::FileButton::FitTape, 0))
@@ -207,7 +259,7 @@ impl Review {
           true,
           tip,
         ),
-        Zoom::Span(_) | Zoom::Recording => unreachable!("No matching zoom bar control"),
+        Zoom::Fit | Zoom::Span(_) | Zoom::Recording => unreachable!("No matching zoom bar control"),
         Zoom::Clip => button(id, label.clone(), false)
           .flex_none()
           .px_1()
@@ -240,11 +292,13 @@ impl Review {
       ))
       .child(control(
         "fit-tape",
-        Zoom::Fit,
+        Zoom::ToggleFit,
         if viewport.pinned() {
-          "Show the entire tape and release the playhead    ⇧Z"
+          "Show the entire timeline and release the playhead"
+        } else if self.preview.is_some() {
+          "Show the entire timeline"
         } else {
-          "Show the entire tape    ⇧Z"
+          "Show the entire source tape"
         },
       ))
   }
@@ -276,9 +330,12 @@ impl Review {
       }
     }
     if self.tape.viewport != previous {
-      self.tape.detached = self
-        .overview_position()
-        .is_none_or(|t| !self.tape.viewport.contains(t));
+      let at = self.overview_position();
+      self
+        .tape
+        .zoom_memory
+        .observe(previous, self.tape.viewport, at);
+      self.tape.detached = at.is_none_or(|t| !self.tape.viewport.contains(t));
       self.tape.hover = self.tape.viewport.hit(anchor).map(Hover::Time);
       if self.skim.on_file_tape()
         && let Some(Hover::Time(time)) = self.tape.hover
@@ -295,15 +352,27 @@ impl Review {
 
   // File Tape and Clips share the upper navigator. The lower recording
   // ruler keeps its own viewport and always uses source milliseconds.
+  pub(in crate::review) fn reset_file_tape_viewport(
+    &mut self,
+    viewport: Viewport,
+    cx: &mut Context<Self>,
+  ) {
+    self.set_file_tape_viewport(viewport, cx);
+    self.tape.zoom_memory = Default::default();
+  }
+
   pub(in crate::review) fn set_file_tape_viewport(
     &mut self,
     viewport: Viewport,
     cx: &mut Context<Self>,
   ) {
+    let at = self.file_tape_position();
+    self
+      .tape
+      .zoom_memory
+      .observe(self.tape.viewport, viewport, at);
     self.tape.viewport = viewport;
-    self.tape.detached = self
-      .file_tape_position()
-      .is_none_or(|at| !viewport.contains(at));
+    self.tape.detached = at.is_none_or(|at| !viewport.contains(at));
     if self.skim.on_file_tape() && !self.skim.pinned() {
       self.clear_skim(cx);
     }

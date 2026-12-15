@@ -271,12 +271,14 @@ impl SourceTape {
     self.changed_cut = true;
     self.dismiss_exit();
     let viewport = self.viewport;
+    let zoom_memory = self.zoom_memory;
     self.recipe = self.order.history.effects().clone();
     self.set_map(
       TapeMap::from_timed_shots(clips, &self.placements, shots.into_iter(), &self.recipe)
         .expect("validated history entry"),
     );
     self.viewport = viewport.resized(self.duration());
+    self.zoom_memory = zoom_memory;
   }
 }
 

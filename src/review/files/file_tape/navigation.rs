@@ -33,6 +33,11 @@ impl Review {
         view.focus(entry.span.start, entry.span.end);
       }
       (None, Some(Zoom::Fit), None, None) => view = Viewport::fit(index.duration),
+      (None, Some(Zoom::ToggleFit), None, None) => {
+        view = self
+          .tape_zoom_return()
+          .unwrap_or_else(|| Viewport::fit(index.duration));
+      }
       (None, Some(Zoom::Center), None, None) => {
         view.center(position.ok_or("The current file is outside the tape.")?);
       }
@@ -70,7 +75,12 @@ impl Review {
   ) -> Div {
     let view = self.projected_viewport();
     let control = |id: &'static str, icon, action, tip: &'static str| {
-      icon_button(id, icon, matches!(action, Zoom::Fit) && !view.zoomed(), tip)
+      let button = if matches!(action, Zoom::ToggleFit) {
+        self.fit_zoom_button(id, view, self.tape_zoom_return(), tip, "")
+      } else {
+        icon_button(id, icon, false, tip)
+      };
+      button
         .w(px(23.))
         .h(px(22.))
         .on_click(cx.listener(move |v, _, window, cx| {
@@ -137,7 +147,7 @@ impl Review {
       .child(control(
         "file-tape-fit",
         Icon::Fit,
-        Zoom::Fit,
+        Zoom::ToggleFit,
         "Show the entire File Tape",
       ))
   }

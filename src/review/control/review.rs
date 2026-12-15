@@ -314,6 +314,9 @@ impl Review {
     } else {
       None
     };
+    if matches!(zoom, Some(tape::Zoom::ToggleFit)) && view.fixed_playhead.is_some() {
+      return Err("Toggle zoom and change the fixed playhead in separate requests.".into());
+    }
     if matches!(zoom, Some(tape::Zoom::Recording)) {
       self.require_review()?;
       if self.current_row().is_none() {

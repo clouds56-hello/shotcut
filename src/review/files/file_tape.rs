@@ -186,7 +186,7 @@ impl Review {
     }));
     let viewport = Viewport::fit(index.duration);
     self.files.tape.index = Some(index);
-    self.set_file_tape_viewport(viewport, cx);
+    self.reset_file_tape_viewport(viewport, cx);
   }
 
   pub(in crate::review) fn file_tape_position(&self) -> Option<u64> {
@@ -253,6 +253,7 @@ impl Review {
       "duration_ms":index.duration, "section":self.files.selected.and_then(section),
       "skim_section":self.skim.file_target().and_then(|(file, _)| section(file)),
       "viewport":view.start()..view.end(), "visible_files":index.visible(view).len(),
+      "zoom_return": self.tape_zoom_return().map(Viewport::zoom_return),
       "tape_ms":self.file_tape_position(), "skim_ms":self.file_tape_preview(),
     })
   }

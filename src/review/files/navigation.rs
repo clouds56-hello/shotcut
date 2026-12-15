@@ -60,6 +60,15 @@ impl Review {
       })
   }
 
+  pub(in crate::review) fn recording_zoom_return(&self) -> Option<Viewport> {
+    let position = self.file_time().saturating_sub(self.snapshot.start_ms);
+    self
+      .files
+      .view
+      .zoom_memory
+      .target(self.recording_view(), Some(position))
+  }
+
   pub(in crate::review) fn zoom_file(
     &mut self,
     zoom: Zoom,
@@ -75,7 +84,7 @@ impl Review {
     let focus = self
       .file_focus_range()
       .map(|span| span.start - origin..span.end - origin);
-    zoom.apply(&mut view, position, focus);
+    zoom.apply(&mut view, position, focus, self.files.view.zoom_memory);
     self.set_file_view(view, cx);
     self.focus_player(window, cx);
   }
@@ -84,6 +93,12 @@ impl Review {
   // of the file. The next transport movement brings it back onto the ruler.
   pub(in crate::review) fn set_file_view(&mut self, view: Viewport, cx: &mut Context<Self>) {
     let at = self.file_time();
+    let before = self.recording_view();
+    self.files.view.zoom_memory.observe(
+      before,
+      view,
+      Some(at.saturating_sub(self.snapshot.start_ms)),
+    );
     self.files.view.viewport = view;
     self.files.view.detached_at =
       (!view.contains(at.saturating_sub(self.snapshot.start_ms))).then_some(at);
@@ -191,12 +206,8 @@ impl Review {
           "Show one second around the playhead    ⌥Z",
         ))
       })
-      .child(control(
-        "fit-file",
-        Icon::Fit,
-        Zoom::Fit,
-        !zoomed,
-        "Show the full recording    ⇧Z",
-      ))
+      .child(self.fit_zoom_button("fit-file", view, self.recording_zoom_return(), "Show the full recording", "    ⇧Z")
+        .w(px(27.))
+        .on_click(cx.listener(|v, _, w, cx| v.zoom_file(Zoom::ToggleFit, w, cx))))
   }
 }

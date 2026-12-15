@@ -1969,3 +1969,5 @@ mod recordings;
 mod resume;
 #[path = "agent_live/sequence_tabs.rs"]
 mod sequence_tabs;
+#[path = "agent_live/zoom.rs"]
+mod zoom;

@@ -209,7 +209,14 @@ impl Review {
       && !entering
       && !matches!(
         control,
-        "source-clock" | "play-around" | "key-around" | "key-alt-around"
+        "source-clock"
+          | "play-around"
+          | "key-around"
+          | "key-alt-around"
+          | "key-toggle-fit"
+          | "fit-tape"
+          | "fit-file"
+          | "file-tape-fit"
       ))
       || self.comparison.active()
       || self.transport_rate() != 0.
@@ -234,6 +241,7 @@ impl Review {
       "key-previous-sequence" => (Some("ctrl-shift-tab"), None),
       "key-home" => (Some("home"), None),
       "key-end" => (Some("end"), None),
+      "key-toggle-fit" => (Some("shift-z"), None),
       "key-marker-back" => (Some("shift-up"), None),
       "key-marker-next" => (Some("shift-down"), None),
       "key-viewer-markers" => (Some("alt-m"), None),

@@ -55,6 +55,7 @@ pub(super) enum Scope {
 #[derive(Default)]
 struct SourceView {
   viewport: viewport::Viewport,
+  zoom_memory: viewport::ZoomMemory,
   detached_at: Option<u64>,
   origin: Option<Origin>,
   selected_marker: Option<FileMarker>,
