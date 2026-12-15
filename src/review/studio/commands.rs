@@ -160,15 +160,9 @@ impl Review {
   }
 
   pub(in crate::review) fn effects_state(&self) -> Value {
-    let timing = self.tape.timing();
     let input = self
-      .preview
-      .as_ref()
-      .filter(|_| !timing.is_empty())
-      .and_then(|_| {
-        let t = self.tape_position().min(timing.duration_ms() - 1);
-        self.studio.view.side(timing.sample(t as f64))
-      });
+      .playhead_sample()
+      .and_then(|(_, sample)| self.studio.view.side(sample));
     json!({"effects_id":control::fingerprint(&self.tape.recipe),"view":self.studio.view,"holding":self.studio.previous.is_some(),"details":self.studio.details,
       "input":input,
       "applied":!self.tape.recipe.is_empty(),"monitor":self.studio.monitor.is_some(),

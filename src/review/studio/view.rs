@@ -1,7 +1,7 @@
 //! Monitor controls follow the timeline sample used to render the picture.
 //! The library can inspect a suggestion without changing any edit decisions.
 use super::*;
-use crate::{compositor::Camera, effects::CameraPath, timing::TransitionKind};
+use crate::{compositor::Camera, effects::CameraPath};
 use gpui::{fill, point};
 
 struct Readout {
@@ -11,7 +11,6 @@ struct Readout {
   source_ms: u64,
   source_file: String,
   speed: String,
-  transition: Option<String>,
   keys: Vec<f32>,
   playhead: f32,
 }
@@ -87,28 +86,11 @@ fn source_clock(source_ms: u64) -> Div {
     .text_size(px(14.))
 }
 
-fn transition_label(kind: TransitionKind, progress: f64) -> String {
-  let name = match kind {
-    TransitionKind::Cut => "Cut",
-    TransitionKind::Dissolve => "Dissolve",
-    TransitionKind::Fade => "Fade",
-    TransitionKind::Whip => "Whip",
-    TransitionKind::Blur => "Blur",
-  };
-  format!("{name} {:.0}%", progress * 100.)
-}
-
 impl Review {
   fn monitor_readout(&self) -> Option<Readout> {
     let sequence = self.preview.is_some();
     let timing = self.tape.timing();
-    if timing.is_empty() {
-      return None;
-    }
-    let time = self
-      .tape_position()
-      .min(timing.duration_ms().saturating_sub(1));
-    let sample = timing.sample(time as f64);
+    let (time, sample) = self.playhead_sample()?;
     let point = self.studio.view.point(sample);
     let (index, source) = self.tape_shots().nth(point.row)?;
     let id = self.shot_id(index);
@@ -142,10 +124,6 @@ impl Review {
     } else {
       format!("Speed {rate:.2}×")
     };
-    let transition = sample
-      .second
-      .map(|_| transition_label(sample.kind, sample.progress));
-
     // The small rail is always in output time. Convert absolute source keys
     // through the same retime curve as the viewer, including held frames.
     let span = timing.end_ms(point.row) - timing.start_ms(point.row);
@@ -165,10 +143,9 @@ impl Review {
       camera,
       state,
       shot_ms,
-      source_ms: point.source_ms.round() as u64,
+      source_ms: timing.source_ms(point.row, time),
       source_file: self.clip_at(index).source_file.clone(),
       speed,
-      transition,
       keys,
       playhead: fraction(shot_ms),
     })
@@ -178,7 +155,7 @@ impl Review {
     &self,
     clip: &Clip,
     inspector: bool,
-    compact: bool,
+    width: Pixels,
     window: &Window,
     cx: &Context<Self>,
   ) -> Div {
@@ -198,27 +175,27 @@ impl Review {
     let view = self.studio.view;
     let program = sequence && view == View::Program;
     let framing = view.is_framing();
-    let locked = view.locked_side();
+    let compact = width < px(610.);
+    // Reserve the three view tabs, eye, loop, details and output clock.
+    let space = f32::from(width) - if compact { 360. } else { 407. }
+      + if inspector {
+        if compact { 25. } else { 32. }
+      } else {
+        0.
+      };
+    let overlap = self
+      .playhead_sample()
+      .and_then(|(time, s)| self.monitor_overlap(time, s));
     let details = self.studio.details && !(sequence && inspector);
     let info = (sequence || framing || details)
       .then(|| self.monitor_readout())
       .flatten();
     let description = info.as_ref().map(Readout::description).unwrap_or_default();
-    let overlap = info.as_ref().and_then(|i| i.transition.as_deref());
-    let summary = overlap.map_or_else(
-      || description.clone(),
-      |join| format!("{join}   ·   {description}"),
-    );
-    let source_view = |side| View::single(framing, (locked != Some(side)).then_some(side));
     let tab =
       |id: &'static str, label: &'static str, active: bool, next: View, tip: &'static str| {
         let button = tab_button(id, label, active)
           .role(gpui::Role::Button)
-          .aria_label(match id {
-            "studio-a" => "Outgoing shot",
-            "studio-b" => "Incoming shot",
-            _ => label,
-          })
+          .aria_label(label)
           .aria_description(tip)
           .flex_none()
           .h(px(35.))
@@ -295,32 +272,9 @@ impl Review {
             ),
         )
       })
-      .when(overlap.is_some(), |bar| {
-        bar
-          .child(tab(
-            "studio-a",
-            "A",
-            locked == Some(Side::Outgoing),
-            source_view(Side::Outgoing),
-            if locked == Some(Side::Outgoing) {
-              "Follow the timeline through transitions"
-            } else {
-              "Inspect the outgoing shot"
-            },
-          ))
-          .child(tab(
-            "studio-b",
-            "B",
-            locked == Some(Side::Incoming),
-            source_view(Side::Incoming),
-            if locked == Some(Side::Incoming) {
-              "Follow the timeline through transitions"
-            } else {
-              "Inspect the incoming shot"
-            },
-          ))
-      })
-      .child(
+      .child(if let Some(join) = overlap {
+        self.overlap_controls(join, space, cx).into_any_element()
+      } else {
         div()
           .id("studio-readout")
           .flex_1()
@@ -330,11 +284,11 @@ impl Review {
           .text_color(rgb(if framing { ACCENT } else { MUTED }))
           .tooltip(hint(match info.as_ref() {
             Some(i) if sequence => format!(
-              "{}    SRC {}    ·    {summary}",
+              "{}    SRC {}    ·    {description}",
               i.source_file,
               format_time(i.source_ms)
             ),
-            Some(_) => format!("{}    ·    {summary}", clip.source_file),
+            Some(_) => format!("{}    ·    {description}", clip.source_file),
             None => clip.source_file.clone(),
           }))
           .child({
@@ -354,37 +308,20 @@ impl Review {
             let row = div().flex().items_center().gap_2().overflow_hidden();
             if let Some(i) = info.as_ref().filter(|_| sequence) {
               let source = format!("SRC {}", format_time(i.source_ms));
-              if let Some(join) = overlap {
-                row
-                  .when(compact, |r| {
-                    r.flex_col()
-                      .items_start()
-                      .gap_0()
-                      .text_size(px(10.))
-                      .line_height(px(14.))
-                  })
-                  .child(div().flex_none().child(source))
-                  .child(
-                    div()
-                      .flex_none()
-                      .text_color(rgb(TRANSITION))
-                      .child(join.to_owned()),
-                  )
+              let row = row.child(div().flex_none().child(source));
+              if details || inspector || compact {
+                row.child(name(&i.source_file))
               } else {
-                let row = row.child(div().flex_none().child(source));
-                if details || inspector || compact {
-                  row.child(name(&i.source_file))
-                } else {
-                  row.child(div().truncate().child(summary.clone()))
-                }
+                row.child(div().truncate().child(description.clone()))
               }
             } else if let Some(i) = info.as_ref().filter(|_| framing && !details) {
               row.child(div().truncate().child(i.framing_label(compact)))
             } else {
               row.child(name(&clip.source_file))
             }
-          }),
-      )
+          })
+          .into_any_element()
+      })
       .when(!sequence, |bar| bar.child(self.flag_controls(cx)))
       .when(sequence && self.visible.len() > 1, |bar| {
         bar.child(

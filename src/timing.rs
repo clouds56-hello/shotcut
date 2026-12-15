@@ -254,6 +254,12 @@ impl Timeline {
     self.rows[row].join_ms
   }
 
+  /// Seek inside the overlap, rounding a half millisecond the same way as
+  /// the timeline. A one-millisecond transition has only its start to show.
+  pub(crate) fn transition_midpoint(&self, outgoing: usize) -> u64 {
+    self.join_ms(outgoing + 1).min(self.end_ms(outgoing) - 1)
+  }
+
   /// A single-lane strip switches shots at the midpoint of each overlap.
   pub(crate) fn dominant_range(&self, row: usize) -> Range<u64> {
     let end = self

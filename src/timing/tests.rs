@@ -153,9 +153,17 @@ fn odd_overlap_midpoint_switches_at_the_first_dominant_millisecond() {
   ])
   .unwrap();
   assert_eq!(timeline.join_ms(1), 85);
+  assert_eq!(timeline.transition_midpoint(0), 85);
   assert_eq!(timeline.sample(84.5).progress, 0.5);
   assert_eq!(timeline.at(84), Some((0, 84)));
   assert_eq!(timeline.at(85), Some((1, 916)));
+  let brief = Timeline::new([
+    (0..100, speed(1.), dissolve(1)),
+    (900..1000, speed(1.), Transition::default()),
+  ])
+  .unwrap();
+  assert_eq!(brief.transition_midpoint(0), 99);
+  assert!(brief.sample(99.).second.is_some());
 }
 
 #[test]

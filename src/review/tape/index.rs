@@ -22,8 +22,7 @@ impl EditEvent {
 
   pub(in crate::review) fn seek_ms(self, timing: &Timeline) -> u64 {
     if self.transition.is_some() {
-      let span = self.record(timing);
-      span.start + (span.end - span.start) / 2
+      timing.transition_midpoint(self.row)
     } else {
       self.first_ms
     }

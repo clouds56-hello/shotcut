@@ -7,6 +7,7 @@ pub(super) use browser::{IndexFilter, PoolMode, Scope};
 pub(super) use inspector::Section;
 mod jobs;
 mod monitor;
+mod overlap;
 mod view;
 
 use super::*;
@@ -298,13 +299,18 @@ impl Review {
     )
   }
 
-  fn monitor_point(&self) -> Option<(u64, crate::timing::Point)> {
+  fn playhead_sample(&self) -> Option<(u64, crate::timing::Sample)> {
     let timing = self.tape.timing();
     if timing.is_empty() {
       return None;
     }
     let t = self.tape_position().min(timing.duration_ms() - 1);
-    Some((t, self.studio.view.point(timing.sample(t as f64))))
+    Some((t, timing.sample(t as f64)))
+  }
+
+  fn monitor_point(&self) -> Option<(u64, crate::timing::Point)> {
+    let (t, sample) = self.playhead_sample()?;
+    Some((t, self.studio.view.point(sample)))
   }
 
   fn update_monitor_position(&mut self) {

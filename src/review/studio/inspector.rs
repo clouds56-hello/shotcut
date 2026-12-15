@@ -356,7 +356,7 @@ impl Review {
       let begin = timing.start_ms(row + 1);
       times.push(begin);
       if join.duration_ms > 0 {
-        times.push(begin + join.duration_ms / 2);
+        times.push(timing.transition_midpoint(row));
         times.push(timing.end_ms(row));
       }
       values.push(("Start", format_time(begin)));
@@ -382,7 +382,7 @@ impl Review {
       retained: source,
       output: start..end,
       time_ms: time,
-      source_ms: p.source_ms.round() as u64,
+      source_ms: timing.source_ms(p.row, time),
       shot_ms: local,
       modules,
     })
@@ -397,11 +397,11 @@ impl Review {
       .changes()
       .map(|(applied, lines)| json!({"applied":applied,"changes":lines}))
       .collect::<Vec<_>>();
-    Ok(
-      json!({"inspector":info,"section":self.studio.section,"history":changes,
+    Ok(json!({"inspector":info,
+      "overlap":self.monitor_overlap(info.time_ms, self.tape.timing().sample(info.time_ms as f64)),
+      "section":self.studio.section,"history":changes,
       "key_navigation":info.key_navigation(self.studio.section, self.tape_duration()),
       "version":self.preview.as_ref().and_then(|p|p.version),"unsaved":self.sequence_changed(),
-      "music_changed":self.sequence_music_changed(),"can_undo":self.can_revisit_order(false),"can_redo":self.can_revisit_order(true)}),
-    )
+      "music_changed":self.sequence_music_changed(),"can_undo":self.can_revisit_order(false),"can_redo":self.can_revisit_order(true)}))
   }
 }

@@ -23,6 +23,17 @@ fn check_frame(v: &Viewer, time: u64, view: &str, shot: &str, source: u64, input
   assert_eq!(state["source_ms"], source);
   let result = v.call(json!({"op":"effects","action":"inspect"}));
   let inspector = &result["data"]["inspector"];
+  let overlap = &result["data"]["overlap"];
+  assert_eq!(overlap["input"], input);
+  assert_eq!(overlap[input]["shot_id"], shot);
+  assert_eq!(overlap[input]["source_ms"], source);
+  assert_eq!(overlap["outgoing"]["source_ms"], time);
+  assert_eq!(overlap["incoming"]["source_ms"], time + 233);
+  assert_eq!(
+    overlap["locked"],
+    !view.ends_with("_follow") && view != "program"
+  );
+  assert_eq!(overlap["kind"], "dissolve");
   assert_eq!(inspector["shot_id"], shot);
   assert_eq!(inspector["time_ms"], time);
   assert_eq!(inspector["source_ms"], source);
@@ -33,6 +44,15 @@ fn check_frame(v: &Viewer, time: u64, view: &str, shot: &str, source: u64, input
 fn temporary_original_follows_the_playhead_until_a_side_is_locked() {
   let (_dir, mut v) = dissolve();
   let initial = v.timeline();
+  let index = v.call(json!({"op":"edit_index"}));
+  assert_eq!(index["data"]["events"][1]["seek_ms"], 884);
+  v.change(json!({"op":"seek","event":2,"inspect":true}));
+  check_frame(&v, 884, "program", "middle", 1117, "incoming");
+  let details = v.call(json!({"op":"effects","action":"inspect"}));
+  assert_eq!(
+    details["data"]["key_navigation"]["seek_ms"],
+    json!([767, 884, 1000])
+  );
   let caps = v.call(json!({"op":"capabilities"}));
   for view in ["source_follow", "framing_follow"] {
     assert!(
@@ -81,6 +101,7 @@ fn temporary_original_follows_the_playhead_until_a_side_is_locked() {
   }
   v.change(json!({"op":"seek","tape_ms":1000}));
   assert!(v.state["effects"]["input"].is_null());
+  assert!(v.call(json!({"op":"effects","action":"inspect"}))["data"]["overlap"].is_null());
   assert_eq!(v.timeline(), initial);
 }
 
@@ -95,6 +116,9 @@ fn monitor_buttons_and_keys_agree_on_the_current_original() {
   v.reject(click("key-b"));
   v.reject(click("key-x"));
   v.change(json!({"op":"seek","tape_ms":900}));
+  v.change(click("studio-transition"));
+  assert_eq!(v.state["view"]["inspector_section"], "transition");
+  assert_eq!(v.state["view"]["visible_panels"]["inspector"], true);
   for control in ["key-b", "hold-source"] {
     v.change(json!({"op":"test_monitor","control":control,"down":true}));
     check_frame(&v, 900, "source_follow", "middle", 1133, "incoming");

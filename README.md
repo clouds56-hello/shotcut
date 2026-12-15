@@ -161,6 +161,8 @@ In **Source** or **Program**, open viewer tools to check the rule of thirds, cen
 
 Press **G** or choose **Framing** above the video. The teal rectangle moves with the camera and the darkened area falls outside the shot. Amber marks the approximate subject position when a source guide is available. In the library this shows the clip’s suggestion. In a sequence it shows the actual shot camera. Scrub, play or step through a turn, then switch to **Program** to judge the result. Hold **B** or the eye icon to see the original. From Program the viewer follows the timeline through each transition, switching inputs at the midpoint. Click **A** or **B** in the toolbar to lock one input while inspecting an overlap. Click the same letter again to resume following.
 
+During a transition, A and B show the original time of each input. The teal line follows the shot being inspected. A filled background marks a locked input. Click the percentage to open **Transition** at the current position. The Edit Index and the Inspector use the first millisecond of the incoming half for the midpoint. A one-millisecond transition opens at its only sample.
+
 An agent can [inspect and apply a camera path](docs/effects.md), [set a speed ramp or transition](docs/timing.md), adjust the [image treatment](docs/compositor.md) and [render frames or video](docs/render-engine.md). These commands operate on the same window and participate in versioning and review.
 
 ## Review footage

@@ -561,7 +561,7 @@ impl Review {
       .bg(rgb(PANEL))
       .children(self.version_header(compact, cx))
       .child(match clip {
-        Some(clip) => self.studio_bar(clip, inspector, compact, window, cx),
+        Some(clip) => self.studio_bar(clip, inspector, width, window, cx),
         None => self.file_header(inspector, cx),
       })
       .when(self.active_panels().viewer.tools && skim.is_none(), |bar| {
