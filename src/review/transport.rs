@@ -496,6 +496,10 @@ impl Review {
     let preview = self.preview.is_some();
     let single = preview && !self.comparing_versions();
     let compact = width < px(610.);
+    // Leave equal space on both sides of Play. At the minimum 476 px
+    // viewer width each side has 153 px after padding and transport.
+    let tight = width < px(680.);
+    let side_button = |button: Stateful<Div>| button.when(tight, |b| b.w(px(26.)));
     let controls = [
       (
         Transport::PreviousClip,
@@ -631,24 +635,24 @@ impl Review {
               .flex_1()
               .flex()
               .gap_1()
-              .when(width < px(520.), |bar| bar.gap_0())
+              .when(tight, |bar| bar.gap(px(2.)))
               .items_center()
               .justify_end()
               .child(self.play_around_button(cx))
-              .child(self.viewer_tools_button(width, cx))
+              .child(self.viewer_tools_button(tight, cx))
               .when(!preview, |bar| {
                 bar
-                  .when(!files, |b| b.child(self.notes_button(cx)))
-                  .child(self.waveform_button(cx))
+                  .when(!files, |b| b.child(self.notes_button(compact, cx)))
+                  .child(self.waveform_button(compact && !files, cx))
               })
               .when(single && self.visible.len() > 1, |bar| {
-                bar.child(self.comparison_button(cx))
+                bar.child(side_button(self.comparison_button(cx)))
               })
               .when(single && self.project.is_none(), |bar| {
-                bar.child(self.back_to_review_button(cx))
+                bar.child(side_button(self.back_to_review_button(cx)))
               })
-              .children(self.version_cut_button(cx))
-              .child(self.mute_button(cx)),
+              .children(self.version_cut_button(tight, cx))
+              .child(side_button(self.mute_button(cx))),
           )
       })
   }

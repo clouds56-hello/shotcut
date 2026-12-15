@@ -162,3 +162,77 @@ fn viewer_shortcut_respects_marked_playback_and_explicit_play_around() {
   finished(&mut v);
   assert_eq!(v.state["tape_ms"], 266);
 }
+
+#[cfg(feature = "visual-tests")]
+#[test]
+#[ignore = "checks the viewer controls at minimum width and with both panels open"]
+fn play_around_remains_reachable_in_compact_and_expanded_viewers() {
+  for (layout, args) in [
+    ("narrow", &["--project", "project.json", "--resume"][..]),
+    ("wide", &["--project", "project.json"][..]),
+  ] {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().canonicalize().unwrap();
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o700)).unwrap();
+    project_fixtures(&path);
+    let session = path.join("clips/.clip-review");
+    fs::create_dir_all(&session).unwrap();
+    let placement = json!({"window":{
+      "display_index":0, "titlebar_height":28,
+      "frame":{"origin":{"x":40,"y":30},"size":{"width":820,"height":568}}
+    }});
+    fs::write(session.join("session.json"), placement.to_string()).unwrap();
+    let mut v = Viewer::launch_with(&path, args);
+    for page in ["files", "clips", "sequence"] {
+      match page {
+        "files" => v.change(
+          json!({"op":"files","action":"open","source_file":"sample.mp4","source_ms":1480}),
+        ),
+        "clips" => v.change(json!({"op":"files","action":"clips","clip_id":"middle"})),
+        _ => v.change(json!({"op":"project","action":"open","sequence_id":"first"})),
+      };
+      if page == "clips" {
+        v.change(json!({"op":"seek","clip_id":"middle","source_ms":1480}));
+        v.change(json!({"op":"notes","action":"add","text":"Review the landing"}));
+      }
+      let mut view = json!({
+        "op":"view","media_pool":layout=="wide","inspector":true,
+        "viewer_zoom":2.25,"waveforms":true,"waveform_scale":"quadruple"
+      });
+      if layout == "narrow" {
+        view["inspector_width"] = json!(344);
+      }
+      v.change(view);
+      let reply = v.call(json!({"op":"window_frame"}));
+      let image = session
+        .join("ui-checks")
+        .join(reply["data"]["file"].as_str().unwrap());
+      let widths = &v.state["view"]["panel_widths"];
+      let center =
+        (widths["media_pool"].as_u64().unwrap() + widths["viewer"].as_u64().unwrap() / 2) as u32;
+      let picture = image::open(image).unwrap().into_rgb8();
+      // The solid play triangle spans the viewer midpoint for several
+      // consecutive rows. A timecode or a playhead line cannot satisfy this.
+      let accent = |x, y| {
+        let [r, g, b] = picture.get_pixel(x, y).0;
+        r.abs_diff(0x73) < 8 && g.abs_diff(0xd6) < 8 && b.abs_diff(0xce) < 8
+      };
+      assert!(
+        (0..picture.height() - 4)
+          .any(|y| (y..y + 4).all(|row| (center - 4..=center + 2).all(|x| accent(x, row)))),
+        "Play moved off center on {page} in {layout} mode at x={center}"
+      );
+      let at = if page == "sequence" {
+        "tape_ms"
+      } else {
+        "source_ms"
+      };
+      let anchor = v.state[at].clone();
+      assert!(anchor.is_u64());
+      v.call(json!({"op":"test_monitor","control":"play-around"}));
+      until(&v, |s| s["play_around"]["anchor_ms"] == anchor);
+      let pause = v.call(json!({"op":"transport","action":"pause"}));
+      v.wait_for(pause["state"]["revision"].as_u64().unwrap());
+    }
+  }
+}

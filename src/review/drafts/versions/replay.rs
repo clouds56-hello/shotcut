@@ -63,38 +63,52 @@ impl Review {
     cx.notify();
   }
 
-  pub(in crate::review) fn version_cut_button(&self, cx: &Context<Self>) -> Option<Stateful<Div>> {
+  pub(in crate::review) fn version_cut_button(
+    &self,
+    compact: bool,
+    cx: &Context<Self>,
+  ) -> Option<Stateful<Div>> {
     self.versions.as_ref()?;
     let pass = self.tape.pair_pass();
     let cuts = self.version_cuts();
     let (label, tip) = match (pass, cuts) {
-      (Some(PairPass::A { .. }), _) => ("Stop A   1/2", "Stop before version B    Shift-C"),
-      (Some(PairPass::B), _) => ("Stop B   2/2", "Stop version B    Shift-C"),
+      (Some(PairPass::A { .. }), _) => ("1/2", "Stop version A before version B    Shift-C"),
+      (Some(PairPass::B), _) => ("2/2", "Stop version B    Shift-C"),
       (None, Some(_)) => (
-        "Cuts A → B",
+        "A → B",
         "Play both cuts into the same shot, A then B    Shift-C",
       ),
       (None, None) => (
-        "Cuts A → B",
-        "Choose a shot that has a preceding cut in both edits",
+        "A → B",
+        "Play both cuts    Choose a shot that has a preceding cut in both edits",
       ),
     };
     Some(
-      button("play-version-cuts", label, pass.is_some())
-        .flex_none()
-        .h(px(25.))
-        .w(px(96.))
-        .tooltip(hint(tip))
-        .when_else(
-          pass.is_some() || cuts.is_some(),
-          |item| {
-            item.on_click(cx.listener(|view, _, window, cx| {
-              view.focus_player(window, cx);
-              view.play_version_cuts(cx);
-            }))
-          },
-          |item| item.opacity(0.45).cursor_default(),
-        ),
+      icon_button(
+        "play-version-cuts",
+        if pass.is_some() {
+          Icon::Stop
+        } else {
+          Icon::PlayCut
+        },
+        pass.is_some(),
+        tip,
+      )
+      .gap(px(2.))
+      .text_size(px(if compact { 10. } else { 12. }))
+      .child(label)
+      .h(px(25.))
+      .w(px(if compact { 54. } else { 72. }))
+      .when_else(
+        pass.is_some() || cuts.is_some(),
+        |item| {
+          item.on_click(cx.listener(|view, _, window, cx| {
+            view.focus_player(window, cx);
+            view.play_version_cuts(cx);
+          }))
+        },
+        |item| item.opacity(0.45).cursor_default(),
+      ),
     )
   }
 }

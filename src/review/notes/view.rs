@@ -11,7 +11,7 @@ fn control(
 }
 
 impl Review {
-  pub(in crate::review) fn notes_button(&self, cx: &Context<Self>) -> Stateful<Div> {
+  pub(in crate::review) fn notes_button(&self, compact: bool, cx: &Context<Self>) -> Stateful<Div> {
     let count = self.note_positions(false).len();
     icon_button(
       "notes",
@@ -19,7 +19,19 @@ impl Review {
       self.notes.open,
       format!("Review notes ({count} open)    ⇧N    Add at frame    N"),
     )
-    .when(count > 0, |button| {
+    .when(compact, |b| b.relative().w(px(26.)))
+    .when(compact && count > 0, |b| {
+      b.child(
+        div()
+          .absolute()
+          .top(px(3.))
+          .right(px(2.))
+          .size(px(5.))
+          .rounded_full()
+          .bg(rgb(GOLD)),
+      )
+    })
+    .when(!compact && count > 0, |button| {
       button
         .w_auto()
         .px_1()

@@ -837,14 +837,14 @@ impl Review {
           })
           .when(preview, |bar| {
             bar
-              .child(self.notes_button(cx))
+              .child(self.notes_button(false, cx))
               .child(self.edit_controls(cx))
           })
           .when(preview, |bar| {
             bar
               .child(div().h(px(17.)).w(px(1.)).bg(rgb(BORDER)))
               .child(self.curves_button(cx))
-              .child(self.waveform_button(cx))
+              .child(self.waveform_button(false, cx))
           })
           .child(self.zoom_controls(position, width, cx)),
       )

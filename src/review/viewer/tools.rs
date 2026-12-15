@@ -72,7 +72,7 @@ impl Review {
 
   pub(in crate::review) fn viewer_tools_button(
     &self,
-    width: Pixels,
+    compact: bool,
     cx: &Context<Self>,
   ) -> Stateful<Div> {
     let settings = self.active_panels().viewer;
@@ -80,7 +80,7 @@ impl Review {
     let action = format!("Viewer zoom ({label}), guides and clip markers");
     let tip = format!("{action}    ⇧G · Scroll or pinch to zoom, drag to pan, ⌘0 to fit");
     let show_zoom = settings.zoom > 1. && !settings.tools;
-    let control = if show_zoom && width < px(530.) {
+    let control = if show_zoom && compact {
       button("viewer-tools", label, true)
         .role(gpui::Role::Button)
         .aria_label(action)

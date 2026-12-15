@@ -353,16 +353,20 @@ impl Review {
     cx.notify();
   }
 
-  pub(super) fn waveform_button(&self, cx: &Context<Self>) -> Stateful<Div> {
+  pub(super) fn waveform_button(&self, compact: bool, cx: &Context<Self>) -> Stateful<Div> {
     let active = !self.waveforms.hidden;
     let magnified = active && self.waveforms.scale != WaveformScale::Normal;
     icon_button(
       "waveforms",
       Icon::Waveform,
       active,
-      "Show or hide waveforms    W     Change height    Shift-W or Shift-click",
+      format!(
+        "Show or hide waveforms ({}×)    W     Change height    Shift-W or Shift-click",
+        self.waveforms.scale.factor()
+      ),
     )
-    .when(magnified, |button| {
+    .when(compact, |b| b.w(px(26.)))
+    .when(magnified && !compact, |button| {
       button
         .w(px(52.))
         .gap_1()
