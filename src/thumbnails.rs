@@ -25,7 +25,7 @@ fn poster_time(clip: &Clip) -> u64 {
 }
 
 // Spread the first decoded frames across the row, then fill the gaps.
-fn decode_order(count: usize) -> Vec<usize> {
+pub(crate) fn decode_order(count: usize) -> Vec<usize> {
   let mut indices: Vec<_> = (0..count).collect();
   indices.sort_unstable_by_key(|index| index.reverse_bits());
   indices

@@ -17,6 +17,16 @@ pub(super) struct Tile {
   pub(super) width: f32,
 }
 
+impl Tile {
+  // These tiles have absolute positions. Request distant frames first so
+  // the whole recording becomes recognizable while the gaps fill in.
+  pub(super) fn progressive(tiles: &[Self]) -> impl Iterator<Item = &Self> {
+    crate::thumbnails::decode_order(tiles.len())
+      .into_iter()
+      .map(|index| &tiles[index])
+  }
+}
+
 impl FrameGrid {
   pub(super) fn new(viewport: Viewport, track_width: f32, remaining: usize) -> Self {
     Self {
@@ -187,6 +197,28 @@ impl FrameGrid {
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  #[test]
+  fn early_frames_cover_each_quarter_without_changing_tile_positions() {
+    let tiles = FrameGrid::recording(Viewport::fit(32_000), 0, 800., 50.);
+    let mut order: Vec<_> = Tile::progressive(&tiles).collect();
+    assert_eq!(order.len(), 16);
+    assert_eq!(
+      order
+        .iter()
+        .take(4)
+        .map(|tile| tile.left)
+        .collect::<Vec<_>>(),
+      [0., 400., 200., 600.]
+    );
+    order.sort_by_key(|tile| tile.source_ms);
+    assert!(
+      order
+        .into_iter()
+        .zip(&tiles)
+        .all(|(a, b)| std::ptr::eq(a, b))
+    );
+  }
 
   #[test]
   fn recording_keeps_samples_stationary_in_source_time_while_panning() {

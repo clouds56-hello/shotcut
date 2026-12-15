@@ -29,6 +29,16 @@ fn needle(fraction: f32, color: u32) -> Div {
     )
 }
 
+impl Entry {
+  fn frames(&self, grid: &mut FrameGrid, width: f32, height: f32) -> Vec<Tile> {
+    // The current-file line occupies two pixels. Pack vertical images
+    // more closely without changing the time span of the recording.
+    let cell = (height - 2.) * self.aspect();
+    grid.fill_shots(height.min(cell));
+    grid.band(self.span.clone(), width, cell)
+  }
+}
+
 impl Browser {
   // A skim replaces the viewer, but the source ruler always edits the loaded file.
   // Use the playable order on both surfaces, even if some rows were skipped.
@@ -220,8 +230,7 @@ impl Review {
     let view = self.projected_viewport();
     let visible = index.visible(view);
     let count = visible.len();
-    let cell = (h - 2.) * 16. / 9.;
-    let frame = |tile: Tile| {
+    let frame = |tile: &Tile| {
       let (file, at) = index.at(tile.source_ms)?;
       let path = self.files.path(file)?;
       let picture = self.thumbnails.file_frame(path, at, window, cx)?;
@@ -237,11 +246,10 @@ impl Review {
     };
     let strip = div().absolute().inset_0().overflow_hidden();
     if count > TAPE_THUMBNAILS || count as f32 * 9. > w {
-      let tiles = FrameGrid::recording(view, 0, w, cell);
-      return strip.children(tiles.into_iter().filter_map(frame));
+      let tiles = FrameGrid::recording(view, 0, w, h * index.overview_aspect);
+      return strip.children(Tile::progressive(&tiles).filter_map(frame));
     }
     let mut grid = FrameGrid::new(view, w, TAPE_THUMBNAILS - count);
-    grid.fill_shots(h);
     let x = |t| (view.fraction(t) as f32 * w).round();
     strip.children(visible.filter_map(|row| {
       let entry = &index.entries[row];
@@ -251,7 +259,7 @@ impl Review {
         return None;
       }
       let current = self.files.selected == Some(entry.file);
-      let tiles = grid.band(entry.span.clone(), width, cell);
+      let tiles = entry.frames(&mut grid, width, h);
       let file = &self.files.sources.items[entry.file];
       let marks = self.files.marked_range(file);
       Some(
@@ -264,7 +272,7 @@ impl Review {
           .bg(rgb(if current { 0x265954 } else { 0x344656 }))
           .border_t_2()
           .border_color(rgb(if current { ACCENT } else { 0x607b91 }))
-          .children(tiles.into_iter().filter_map(frame))
+          .children(Tile::progressive(&tiles).filter_map(frame))
           .when(width >= 24., |d| {
             d.child(
               div()
@@ -303,5 +311,55 @@ impl Review {
           ),
       )
     }))
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  fn file(dimensions: [u32; 2]) -> FileInfo {
+    FileInfo {
+      start_ms: 400,
+      end_ms: 16400,
+      dimensions,
+      created_ms: None,
+    }
+  }
+
+  #[test]
+  fn mixed_aspects_use_the_same_time_scale_but_more_samples_for_portraits() {
+    let mixed = Index::new([(0, "a", file([160, 90])), (1, "b", file([90, 160]))].into_iter());
+    let wide = Index::new([(0, "a", file([160, 90])), (1, "b", file([160, 90]))].into_iter());
+    assert_eq!(mixed.id, wide.id);
+    assert_eq!(mixed.duration, wide.duration);
+    assert!(mixed.overview_aspect < wide.overview_aspect);
+    let mut view = Viewport::fit(mixed.duration);
+    let mut grid = FrameGrid::new(view, 864., TAPE_THUMBNAILS - 2);
+    let first = mixed.entries[0].frames(&mut grid, 432., 34.);
+    let second = mixed.entries[1].frames(&mut grid, 432., 34.);
+    assert!(second.len() > first.len() * 2);
+    assert!(first.len() + second.len() <= TAPE_THUMBNAILS);
+    for (i, tiles) in [first, second].iter().enumerate() {
+      assert_eq!(tiles.iter().map(|tile| tile.width).sum::<f32>(), 432.);
+      assert!(
+        tiles
+          .iter()
+          .all(|tile| mixed.at(tile.source_ms).unwrap().0 == i)
+      );
+    }
+    view.window_from(16_000, 16_000);
+    let mut grid = FrameGrid::new(view, 864., TAPE_THUMBNAILS - 1);
+    let zoomed = mixed.entries[1].frames(&mut grid, 864., 34.);
+    assert!((35..=TAPE_THUMBNAILS).contains(&zoomed.len()));
+    assert!(zoomed.iter().all(|t| mixed.at(t.source_ms).unwrap().0 == 1));
+  }
+
+  #[test]
+  fn collapsed_portrait_recordings_reuse_their_shape_across_the_tape() {
+    let index = Index::new((0..100).map(|i| (i, "file", file([90, 160]))));
+    assert!((index.overview_aspect - 9. / 16.).abs() < 0.0001);
+    let unknown = Index::new([(0, "unknown", file([0, 0]))].into_iter());
+    assert_eq!(unknown.overview_aspect, 16. / 9.);
   }
 }

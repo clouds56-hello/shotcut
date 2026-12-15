@@ -1,4 +1,5 @@
 use super::{density::Band, *};
+use crate::review::filmstrip::Tile;
 
 impl Review {
   pub(super) fn recording_filmstrip(
@@ -13,7 +14,7 @@ impl Review {
     let height = overview.height - 2.;
     let cells = bands.iter().map(|band| {
       let selected = band.rows.contains(&active) && band.number.is_some();
-      let frames = band.tiles.iter().filter_map(|tile| {
+      let frames = Tile::progressive(&band.tiles).filter_map(|tile| {
         let (row, source_ms) = map.at(tile.source_ms)?;
         let clip = self.clip_at(self.visible[row]);
         let frame =

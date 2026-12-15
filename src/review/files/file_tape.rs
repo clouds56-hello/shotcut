@@ -28,6 +28,7 @@ struct Index {
   id: String,
   entries: Vec<Entry>,
   duration: u64,
+  overview_aspect: f32,
 }
 
 struct Entry {
@@ -38,6 +39,13 @@ struct Entry {
 }
 
 impl Entry {
+  fn aspect(&self) -> f32 {
+    match self.dimensions {
+      [0, _] | [_, 0] => 16. / 9.,
+      [width, height] => width as f32 / height as f32,
+    }
+  }
+
   fn position(&self, source_ms: u64) -> u64 {
     self.span.start + (source_ms.clamp(self.source.start, self.source.end) - self.source.start)
   }
@@ -65,7 +73,20 @@ impl Index {
       });
       duration = end;
     }
+    // Very dense tapes have one continuous strip instead of per-file
+    // bands. Match its sampling density to the full program, so panning
+    // across a change of aspect ratio does not shift all the samples.
+    let density = entries
+      .iter()
+      .map(|entry| (entry.span.end - entry.span.start) as f64 / f64::from(entry.aspect()))
+      .sum::<f64>();
+    let overview_aspect = if density > 0. {
+      (duration as f64 / density) as f32
+    } else {
+      16. / 9.
+    };
     Self {
+      overview_aspect,
       id: control::fingerprint(&identity),
       row_by_file: entries
         .iter()
