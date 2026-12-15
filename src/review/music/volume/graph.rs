@@ -40,14 +40,77 @@ impl Chart {
   }
 }
 
+struct Marker {
+  index: usize,
+  center: Point<Pixels>,
+  compact: bool,
+}
+
+fn distance_squared(a: Point<Pixels>, b: Point<Pixels>) -> f32 {
+  f32::from(a.x - b.x).powi(2) + f32::from(a.y - b.y).powi(2)
+}
+
+// Reduce only the handles. Keep every bend in the line and retain the
+// actual source index of each clickable diamond. Those being dragged
+// take precedence over any nearby handles.
+fn markers(points: &[(usize, Point<Pixels>)], active: &[usize]) -> Vec<Marker> {
+  const SPACING: f32 = 13.;
+  let mut visible: Vec<Marker> = Vec::new();
+  for &(index, center) in points {
+    if let Some(neighbor) = visible
+      .iter_mut()
+      .rev()
+      .take_while(|m| center.x - m.center.x < px(SPACING))
+      .find(|m| distance_squared(m.center, center) < SPACING * SPACING)
+    {
+      neighbor.compact = true;
+    } else {
+      visible.push(Marker {
+        index,
+        center,
+        compact: false,
+      });
+    }
+  }
+  if !active.is_empty() {
+    let selected: Vec<_> = points
+      .iter()
+      .copied()
+      .filter(|(i, _)| active.contains(i))
+      .collect();
+    visible.retain(|m| {
+      !selected
+        .iter()
+        .any(|&(_, p)| distance_squared(m.center, p) < SPACING * SPACING)
+    });
+    visible.extend(selected.into_iter().map(|(index, center)| Marker {
+      index,
+      center,
+      compact: false,
+    }));
+  }
+  visible
+}
+
 impl Graph {
-  fn at(&self, c: &Chart, time: u64) -> Point<Pixels> {
+  fn point(&self, c: &Chart, time: u64, gain: u16) -> Point<Pixels> {
     let fraction =
       (time - self.visible.start) as f32 / (self.visible.end - self.visible.start) as f32;
-    point(
-      c.rect.left() + c.rect.size.width * fraction,
-      c.y(self.curve.percent(time)),
-    )
+    point(c.rect.left() + c.rect.size.width * fraction, c.y(gain))
+  }
+
+  fn at(&self, c: &Chart, time: u64) -> Point<Pixels> {
+    self.point(c, time, self.curve.percent(time))
+  }
+
+  fn points(&self, c: &Chart) -> Vec<(usize, Point<Pixels>)> {
+    self
+      .indices()
+      .map(|index| {
+        let key = self.curve.keys()[index];
+        (index, self.point(c, key.source_ms, key.gain_percent))
+      })
+      .collect()
   }
 
   fn indices(&self) -> Range<usize> {
@@ -57,12 +120,11 @@ impl Graph {
   }
 
   fn hit(&self, c: &Chart, p: Point<Pixels>) -> Option<usize> {
-    self
-      .indices()
-      .filter_map(|idx| {
-        let q = self.at(c, self.curve.keys()[idx].source_ms);
-        let d = f32::from((p.x - q.x).abs()).hypot(f32::from((p.y - q.y).abs()));
-        (d <= 6.).then_some((idx, d))
+    markers(&self.points(c), &[])
+      .into_iter()
+      .filter_map(|m| {
+        let d = distance_squared(p, m.center);
+        (d <= 36.).then_some((m.index, d))
       })
       .min_by(|a, b| a.1.total_cmp(&b.1))
       .map(|pair| pair.0)
@@ -75,10 +137,7 @@ impl Graph {
     let c = Chart::new(rect);
     let left = self.at(&c, self.visible.start);
     let right = self.at(&c, self.visible.end);
-    let points: Vec<_> = self
-      .indices()
-      .map(|i| (i, self.at(&c, self.curve.keys()[i].source_ms)))
-      .collect();
+    let points = self.points(&c);
     if self.expanded && !points.is_empty() {
       let mut unity = PathBuilder::stroke(px(1.));
       unity.move_to(point(rect.left(), c.y(100)));
@@ -116,14 +175,26 @@ impl Graph {
         window.paint_path(path, rgba(color));
       }
     }
-    let radius = if self.expanded { 4.5 } else { 3.5 };
-    for (i, p) in points {
+    for Marker {
+      index: i,
+      center: p,
+      compact,
+    } in markers(&points, active)
+    {
+      let radius = if compact {
+        2.
+      } else if self.expanded {
+        4.5
+      } else {
+        3.5
+      };
       let label = if active.contains(&i) {
         ACCENT
       } else {
         0xffdfa0
       };
-      for (r, color) in [(radius + 1.6, BASE), (radius, label)] {
+      let outline = if compact { 0.9 } else { 1.6 };
+      for (r, color) in [(radius + outline, BASE), (radius, label)] {
         let mut key = PathBuilder::fill();
         key.move_to(point(p.x, p.y - px(r)));
         key.line_to(point(p.x + px(r), p.y));
@@ -166,8 +237,7 @@ impl Graph {
     #[cfg(feature = "visual-tests")]
     let scene = view.control.volume_chart.clone();
     let interactive = view.can_move_music();
-    let hint_text =
-      "A2 volume    ⌥-click to add a key · Drag a key or line · Double-click a key to remove";
+    let hint_text = "A2 volume    ⌥-click to add a key · Drag a key or line · Double-click to remove · Zoom in to separate keys";
     div()
       .id("a2-volume-line")
       .absolute()
@@ -261,6 +331,62 @@ impl Review {
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  #[test]
+  fn crowded_keys_share_only_a_marker_and_separate_at_higher_zoom() {
+    let points = |scale| {
+      (0..4096)
+        .map(|i| (i + 3, point(px(i as f32 * scale), px(20.))))
+        .collect::<Vec<_>>()
+    };
+    let dense = points(0.25);
+    let layout = markers(&dense, &[]);
+    assert!(layout.len() < 82);
+    assert!(layout[0].compact);
+    assert_eq!(layout[0].index, 3);
+    let dragging = markers(&dense, &[11, 12]);
+    assert_eq!(dragging.iter().filter(|m| m.index <= 12).count(), 2);
+    assert!(dragging.iter().any(|m| m.index == 11 && !m.compact));
+    assert!(dragging.iter().any(|m| m.index == 12 && !m.compact));
+    let spaced = markers(&points(18.), &[]);
+    assert_eq!(spaced.len(), 4096);
+    assert!(spaced.iter().all(|m| !m.compact));
+  }
+
+  #[test]
+  fn volume_hit_testing_uses_drawn_keys_but_keeps_a_steep_ramp_separate() {
+    let curve = VolumeCurve::new(
+      vec![
+        VolumeKey {
+          source_ms: 410,
+          gain_percent: 100,
+        },
+        VolumeKey {
+          source_ms: 420,
+          gain_percent: 20,
+        },
+        VolumeKey {
+          source_ms: 430,
+          gain_percent: 100,
+        },
+      ],
+      1000,
+    )
+    .unwrap();
+    let mut graph = Graph {
+      curve,
+      visible: 0..1000,
+      expanded: true,
+    };
+    let chart = Chart::new(Bounds::new(
+      point(px(0.), px(0.)),
+      gpui::size(px(200.), px(90.)),
+    ));
+    assert_eq!(graph.hit(&chart, graph.at(&chart, 420)), Some(1));
+    assert_eq!(graph.hit(&chart, graph.at(&chart, 430)), Some(0));
+    graph.visible = 400..450;
+    assert_eq!(graph.hit(&chart, graph.at(&chart, 430)), Some(2));
+  }
 
   #[test]
   fn graph_handles_hit_the_same_gain_at_all_scales() {
