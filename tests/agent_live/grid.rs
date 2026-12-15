@@ -124,3 +124,129 @@ fn grid_slider_keeps_the_visible_selection_or_the_manually_scrolled_location() {
   assert_eq!(v.state["window_active"], false);
   assert_eq!(v.state["window_visible"], false);
 }
+
+#[cfg(feature = "visual-tests")]
+fn pattern_grid(root: &Path, pattern: &str) -> Viewer {
+  fixtures(root);
+  let ffmpeg = env::var_os("CLIP_REVIEW_FFMPEG").unwrap_or_else(|| "ffmpeg".into());
+  let status = Command::new(ffmpeg)
+    .args([
+      "-nostdin",
+      "-v",
+      "error",
+      "-f",
+      "lavfi",
+      "-i",
+      pattern,
+      "-an",
+      "-c:v",
+      "libx264",
+      "-preset",
+      "ultrafast",
+      "-crf",
+      "12",
+    ])
+    .arg(root.join("media/pattern.mp4"))
+    .status()
+    .unwrap();
+  assert!(status.success());
+  let mut viewer = Viewer::launch(root);
+  viewer.change(json!({"op":"files","action":"open","source_file":"pattern.mp4","source_ms":1000}));
+  viewer.change(json!({"op":"files","action":"filter","query":"pattern"}));
+  viewer
+}
+
+#[cfg(feature = "visual-tests")]
+fn grid_image(viewer: &mut Viewer, root: &Path, columns: u32) -> (image::RgbImage, u32) {
+  viewer.change(json!({"op":"view","media_pool":true,"inspector":false,
+    "file_mode":"grid","file_grid_columns":columns,"media_pool_width":560}));
+  let reply = viewer.call(json!({"op":"window_frame"}));
+  assert_eq!(reply["data"]["previews_pending"], false);
+  let image = image::open(
+    root
+      .join("clips/.clip-review/ui-checks")
+      .join(reply["data"]["file"].as_str().unwrap()),
+  )
+  .unwrap()
+  .into_rgb8();
+  let width = viewer.state["view"]["panel_widths"]["media_pool"]
+    .as_u64()
+    .unwrap() as u32;
+  (image, width)
+}
+
+#[cfg(feature = "visual-tests")]
+#[test]
+#[ignore = "checks all four edges of a synthetic portrait recording in a hidden scene"]
+fn grid_fits_portrait_posters_inside_their_tiles_after_a_size_change() {
+  let (_dir, root) = folder();
+  // A centered crop loses red and blue. Stretching instead of fitting
+  // fills the sides of the cell with green.
+  let mut viewer = pattern_grid(
+    &root,
+    concat!(
+      "color=c=0x00ff00:s=360x640:r=25:d=2,",
+      "drawbox=x=0:y=0:w=iw:h=128:c=red:t=fill,",
+      "drawbox=x=0:y=512:w=iw:h=128:c=blue:t=fill"
+    ),
+  );
+  assert_eq!(viewer.state["files"]["dimensions"], json!([360, 640]));
+  for columns in [3, 1, 2] {
+    let (image, width) = grid_image(&mut viewer, &root, columns);
+    let tile = (width - 1) / columns;
+    let center = tile / 2;
+    let color = |x, y, c: usize| {
+      let pixel = image.get_pixel(x, y).0;
+      pixel[c] > 185 && pixel[(c + 1) % 3] < 65 && pixel[(c + 2) % 3] < 65
+    };
+    let bands = [0, 1, 2].map(|channel| {
+      (0..image.height())
+        .filter(|&y| color(center, y, channel))
+        .collect::<Vec<_>>()
+    });
+    for (channel, band) in bands.iter().enumerate() {
+      assert!(
+        band.len() > tile as usize / 14,
+        "missing band {channel} at {columns} columns"
+      );
+    }
+    assert!(bands[0].last() < bands[1].first() && bands[1].last() < bands[2].first());
+    let middle = bands[1][bands[1].len() / 2];
+    let green_width = (0..tile).filter(|&x| color(x, middle, 1)).count() as f32;
+    let height = (bands[2].last().unwrap() - bands[0].first().unwrap() + 1) as f32;
+    assert!(
+      (green_width / height - 9. / 16.).abs() < 0.05,
+      "distorted {green_width} × {height}"
+    );
+    assert!(!color(tile / 4, middle, 1) && !color(tile * 3 / 4, middle, 1));
+  }
+}
+
+#[cfg(feature = "visual-tests")]
+#[test]
+#[ignore = "checks the detail rendered by an enlarged offscreen thumbnail"]
+fn grid_upgrades_a_small_poster_to_resolve_fine_lines() {
+  let (_dir, root) = folder();
+  // 320 alternating stripes exceed the horizontal resolution of a small
+  // poster. Enlarging the cached pixels alone cannot reproduce them.
+  let mut viewer = pattern_grid(
+    &root,
+    "nullsrc=size=640x360:rate=25:duration=2,geq=lum='if(lt(mod(X,4),2),235,16)':cb=128:cr=128",
+  );
+  let transitions = |(image, width): (image::RgbImage, u32)| {
+    (0..image.height())
+      .step_by(8)
+      .map(|y| {
+        let white = |x| image.get_pixel(x, y)[0] >= 128;
+        (14..width - 14)
+          .filter(|&x| white(x) != white(x - 1))
+          .count()
+      })
+      .max()
+      .unwrap()
+  };
+  let small = transitions(grid_image(&mut viewer, &root, 3));
+  let large = transitions(grid_image(&mut viewer, &root, 1));
+  assert!(small < 240, "unexpected small pattern {small}");
+  assert!(large > 270, "only {large} contrast changes after enlarging");
+}

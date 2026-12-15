@@ -1175,16 +1175,21 @@ fn still_image(image: std::sync::Arc<gpui::RenderImage>) -> Div {
     .inset_0()
     .bg(rgb(0x050607))
     .overflow_hidden()
-    .child(
-      canvas(
-        |_, _, _| {},
-        move |bounds, (), window, _| {
-          let fit = gpui::ObjectFit::Contain.get_bounds(bounds, image.size(0));
-          let _ = window.paint_image(bounds, fit, Default::default(), image, 0, false);
-        },
-      )
-      .size_full(),
-    )
+    .child(fitted_frame(image))
+}
+
+// Let the parent tile set the layout. A GPUI image's intrinsic aspect
+// ratio can otherwise make a portrait frame taller than its clipped cell
+// before object-fit runs. This also matches the paused viewer exactly.
+fn fitted_frame(image: std::sync::Arc<gpui::RenderImage>) -> impl IntoElement {
+  canvas(
+    |_, _, _| {},
+    move |bounds, (), window, _| {
+      let fit = gpui::ObjectFit::Contain.get_bounds(bounds, image.size(0));
+      let _ = window.paint_image(bounds, fit, Default::default(), image, 0, false);
+    },
+  )
+  .size_full()
 }
 
 fn player_message(text: impl Into<SharedString>) -> Div {

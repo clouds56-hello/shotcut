@@ -16,13 +16,10 @@ impl Review {
       let frames = band.tiles.iter().filter_map(|tile| {
         let (row, source_ms) = map.at(tile.source_ms)?;
         let clip = self.clip_at(self.visible[row]);
-        let frame = self.thumbnails.poster(
-          self.source_dir.as_deref(),
-          clip,
-          source_ms..source_ms.saturating_add(1),
-          window,
-          cx,
-        )?;
+        let frame =
+          self
+            .thumbnails
+            .clip_frame(self.source_dir.as_deref(), clip, source_ms, window, cx)?;
         Some(
           tape_image(frame, tile.width, height)
             .absolute()

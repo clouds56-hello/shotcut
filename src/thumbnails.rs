@@ -16,6 +16,9 @@ pub(crate) const CLIP_THUMBNAILS: usize = 32;
 pub(crate) const POOL_THUMBNAILS: usize = 56;
 // Allow a full set of posters to survive the timeline and pool strips filling with detail.
 const CACHE_CAPACITY: usize = TAPE_THUMBNAILS * 2 + CLIP_THUMBNAILS + POOL_THUMBNAILS;
+// A separate pool limits the extra RGBA pixels to about 35 MiB. It cannot
+// displace tape frames or the small posters used while a large tile loads.
+const LARGE_CAPACITY: usize = 40;
 
 fn poster_time(clip: &Clip) -> u64 {
   clip.start_ms + (clip.end_ms - clip.start_ms) / 2
@@ -57,6 +60,7 @@ struct Cache {
   files: HashMap<PathBuf, FileInfo>,
   generation: u64,
   frames: VecDeque<Thumbnail>,
+  large: VecDeque<Thumbnail>,
   pool: Option<FrameKey>,
   strip: Option<FrameKey>,
   strip_asset: Option<(AssetKey, PreparedMedia)>,
@@ -69,6 +73,27 @@ struct Thumbnail {
 }
 
 impl Cache {
+  fn touch(
+    queue: &mut VecDeque<Thumbnail>,
+    matches: impl Fn(&FrameKey) -> bool,
+  ) -> Option<&Thumbnail> {
+    let index = queue.iter().position(|frame| matches(&frame.key))?;
+    if index != 0 {
+      let frame = queue.remove(index)?;
+      queue.push_front(frame);
+    }
+    queue.front()
+  }
+
+  fn insert_large(&mut self, frame: Thumbnail) -> Option<Arc<RenderImage>> {
+    self.large.push_front(frame);
+    if self.large.len() > LARGE_CAPACITY {
+      self.large.pop_back()?.image
+    } else {
+      None
+    }
+  }
+
   fn insert(&mut self, frame: Thumbnail) -> Option<Arc<RenderImage>> {
     self.frames.push_front(frame);
     if self.frames.len() <= CACHE_CAPACITY {
@@ -105,10 +130,24 @@ struct FrameKey {
   source_ms: u64,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Target {
   Pool,
+  LargePool,
   Strip,
+}
+
+impl Target {
+  fn tile(width: f32, viewport_height: f32) -> Self {
+    // At most two tiles this wide fit in a panel. Include partial rows
+    // and virtual-list overscan to avoid evicting still-visible posters.
+    let rows = (viewport_height / (width.max(1.) * 9. / 16.)).ceil() as usize + 2;
+    if width > PreparedMedia::SMALL_TILE.0 as f32 && rows * 2 <= LARGE_CAPACITY {
+      Self::LargePool
+    } else {
+      Self::Pool
+    }
+  }
 }
 
 impl Thumbnails {
@@ -118,18 +157,36 @@ impl Thumbnails {
     cache.pool.is_some() || cache.strip.is_some()
   }
 
-  pub fn poster(
+  pub fn clip_frame(
+    &self,
+    source_dir: Option<&Path>,
+    clip: &Clip,
+    at_ms: u64,
+    window: &Window,
+    cx: &App,
+  ) -> Option<Arc<RenderImage>> {
+    self.request(
+      Source::Clip(source_dir?, clip),
+      at_ms,
+      Target::Pool,
+      window,
+      cx,
+    )
+  }
+
+  pub fn grid_poster(
     &self,
     source_dir: Option<&Path>,
     clip: &Clip,
     kept: std::ops::Range<u64>,
+    width: f32,
     window: &Window,
     cx: &App,
   ) -> Option<Arc<RenderImage>> {
     self.request(
       Source::Clip(source_dir?, clip),
       kept.start + (kept.end - kept.start) / 2,
-      Target::Pool,
+      Target::tile(width, window.viewport_size().height.into()),
       window,
       cx,
     )
@@ -140,7 +197,8 @@ impl Thumbnails {
     cache.generation += 1;
     cache.strip_asset = None;
     cache.files.clear();
-    for frame in cache.frames.drain(..) {
+    let Cache { frames, large, .. } = &mut *cache;
+    for frame in frames.drain(..).chain(large.drain(..)) {
       if let Some(image) = frame.image {
         cx.drop_image(image, None);
       }
@@ -154,7 +212,7 @@ impl Thumbnails {
     window: &Window,
     cx: &App,
   ) -> Option<Arc<RenderImage>> {
-    self.poster(source_dir, clip, clip.start_ms..clip.end_ms, window, cx)
+    self.clip_frame(source_dir, clip, poster_time(clip), window, cx)
   }
 
   pub fn strip(
@@ -208,11 +266,18 @@ impl Thumbnails {
     &self,
     path: &Path,
     range: Option<&std::ops::Range<u64>>,
+    width: f32,
     window: &Window,
     cx: &App,
   ) -> Option<Arc<RenderImage>> {
     let at_ms = range.map_or(1000, |r| r.start + (r.end - r.start) / 2);
-    self.request(Source::File(path), at_ms, Target::Pool, window, cx)
+    self.request(
+      Source::File(path),
+      at_ms,
+      Target::tile(width, window.viewport_size().height.into()),
+      window,
+      cx,
+    )
   }
 
   pub fn file_frame(
@@ -249,7 +314,7 @@ impl Thumbnails {
         let at = at_ms.clamp(clip.start_ms, clip.end_ms - 1);
         (at, at == poster_time(clip))
       }
-      Source::File(_) => (at_ms, matches!(target, Target::Pool)),
+      Source::File(_) => (at_ms, target != Target::Strip),
     };
     let requested = |key: &FrameKey| {
       key.source_ms == at_ms
@@ -260,24 +325,37 @@ impl Thumbnails {
         }
     };
     let mut cache = self.0.borrow_mut();
-    if let Some(index) = cache.frames.iter().position(|frame| requested(&frame.key)) {
-      let frame = cache.frames.remove(index)?;
-      let image = frame.image.clone();
-      cache.frames.push_front(frame);
-      return image;
+    let large = target == Target::LargePool;
+    // A failed decode is a cached result too. Show a smaller frame during
+    // an upgrade and keep it if the large decode fails.
+    if let Some(frame) = Cache::touch(&mut cache.large, requested)
+      && (frame.image.is_some() || large)
+    {
+      return frame
+        .image
+        .clone()
+        .or_else(|| Cache::touch(&mut cache.frames, requested)?.image.clone());
     }
+    let fallback = if let Some(frame) = Cache::touch(&mut cache.frames, requested) {
+      if !large {
+        return frame.image.clone();
+      }
+      frame.image.clone()
+    } else {
+      None
+    };
 
     // One decoder per visible surface. Each completion redraws the current
     // viewport, so scrolling never builds a backlog of offscreen requests.
     if cache.pool.as_ref().is_some_and(requested) || cache.strip.as_ref().is_some_and(requested) {
-      return None;
+      return fallback;
     }
     let pending = match target {
-      Target::Pool => &mut cache.pool,
+      Target::Pool | Target::LargePool => &mut cache.pool,
       Target::Strip => &mut cache.strip,
     };
     if pending.is_some() {
-      return None;
+      return fallback;
     }
     let key = FrameKey {
       asset: match source {
@@ -288,7 +366,7 @@ impl Thumbnails {
     };
     *pending = Some(key.clone());
     let prepared = match target {
-      Target::Pool => None,
+      Target::Pool | Target::LargePool => None,
       Target::Strip => cache
         .strip_asset
         .take()
@@ -306,9 +384,12 @@ impl Thumbnails {
         Some(clip) => media::prepare_media(&path, &clip).ok(),
         None => media::prepare_file(&path).ok(),
       })?;
-      let image = media
-        .thumbnail(at_ms)
-        .map(|frame| Arc::new(RenderImage::new([frame])));
+      let image = if large {
+        media.large_thumbnail(at_ms)
+      } else {
+        media.thumbnail(at_ms)
+      };
+      let image = image.map(|frame| Arc::new(RenderImage::new([frame])));
       Some((media, image))
     });
     window
@@ -317,7 +398,7 @@ impl Thumbnails {
         let _ = cx.update(|window, cx| {
           let mut cache = cache.borrow_mut();
           match target {
-            Target::Pool => cache.pool = None,
+            Target::Pool | Target::LargePool => cache.pool = None,
             Target::Strip => cache.strip = None,
           }
           if cache.generation == generation {
@@ -330,7 +411,13 @@ impl Thumbnails {
               }
               image
             });
-            if let Some(image) = cache.insert(Thumbnail { key, poster, image }) {
+            let frame = Thumbnail { key, poster, image };
+            let discarded = if large {
+              cache.insert_large(frame)
+            } else {
+              cache.insert(frame)
+            };
+            if let Some(image) = discarded {
               cx.drop_image(image, Some(window));
             }
           }
@@ -338,7 +425,7 @@ impl Thumbnails {
         });
       })
       .detach();
-    None
+    fallback
   }
 }
 
@@ -354,6 +441,35 @@ mod tests {
       order.sort_unstable();
       assert!(order.into_iter().eq(0..count));
     }
+  }
+
+  #[test]
+  fn enlarged_tiles_use_a_separate_bounded_cache() {
+    assert_eq!(Target::tile(240., 815.), Target::Pool);
+    assert_eq!(Target::tile(241., 815.), Target::LargePool);
+    assert_eq!(Target::tile(300., 1800.), Target::LargePool);
+    assert_eq!(Target::tile(250., 6000.), Target::Pool);
+    let mut cache = Cache::default();
+    let frame = |at: usize| Thumbnail {
+      key: FrameKey {
+        asset: AssetKey::Clip("slide".into()),
+        source_ms: at as u64,
+      },
+      poster: true,
+      image: None,
+    };
+    cache.insert(frame(1));
+    for i in 0..LARGE_CAPACITY {
+      cache.insert_large(frame(i));
+    }
+    // Reuse the oldest poster before adding a new one. The small version
+    // of the evicted frame must still be available to the filmstrip.
+    assert!(Cache::touch(&mut cache.large, |key| key.source_ms == 0).is_some());
+    cache.insert_large(frame(LARGE_CAPACITY));
+    assert_eq!(cache.large.len(), LARGE_CAPACITY);
+    assert!(Cache::touch(&mut cache.large, |key| key.source_ms == 0).is_some());
+    assert!(Cache::touch(&mut cache.large, |key| key.source_ms == 1).is_none());
+    assert!(Cache::touch(&mut cache.frames, |key| key.source_ms == 1).is_some());
   }
 
   #[test]

@@ -3,7 +3,6 @@ pub(super) use gestures::Ruler;
 mod source;
 use super::*;
 use crate::thumbnails::CLIP_THUMBNAILS;
-use gpui::{ObjectFit, img};
 use std::{cell::Cell, rc::Rc};
 
 #[derive(Clone, Copy)]
@@ -115,14 +114,7 @@ impl Review {
           .min_w(px(0.))
           .overflow_hidden()
           .bg(rgb(RAISED))
-          .when_some(image, |cell, frame| {
-            cell.child(
-              img(frame)
-                .size_full()
-                .aspect_ratio(track_width / count as f32 / strip_height)
-                .object_fit(ObjectFit::Contain),
-            )
-          })
+          .when_some(image, |cell, frame| cell.child(fitted_frame(frame)))
       })
       .collect::<Vec<_>>();
     let track = self

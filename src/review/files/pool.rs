@@ -4,7 +4,6 @@ use super::order::Field;
 use super::view::size_label;
 use super::*;
 use crate::thumbnails::FileInfo;
-use gpui::{ObjectFit, img};
 use std::rc::Rc;
 
 impl Mode {
@@ -393,7 +392,7 @@ impl Review {
     let picture = frame.map(|f| f.image.clone()).or_else(|| {
       self
         .thumbnails
-        .file_poster(file.path.as_deref()?, range, window, cx)
+        .file_poster(file.path.as_deref()?, range, layout.image_width, window, cx)
     });
     let marker = self.files.marked_range(file);
     let shots = self.files.uses.get(&file.name);
@@ -447,9 +446,7 @@ impl Review {
       .h(px(layout.image_height))
       .bg(rgb(BASE))
       .overflow_hidden()
-      .when_some(picture, |d, p| {
-        d.child(img(p).size_full().object_fit(ObjectFit::Cover))
-      })
+      .when_some(picture, |d, p| d.child(fitted_frame(p)))
       .when_some(shots, |d, shots| {
         let d = if shots.is_empty() {
           d.child(projects::usage_badge(0))

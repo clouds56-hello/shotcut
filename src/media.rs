@@ -71,8 +71,15 @@ impl PreparedMedia {
     }
   }
 
+  pub const SMALL_TILE: (u32, u32) = (240, 135);
+  pub const LARGE_TILE: (u32, u32) = (640, 360);
+
   pub fn thumbnail(&self, at_ms: u64) -> Option<Frame> {
-    self.image_at(at_ms, (240, 135))
+    self.image_at(at_ms, Self::SMALL_TILE)
+  }
+
+  pub fn large_thumbnail(&self, at_ms: u64) -> Option<Frame> {
+    self.image_at(at_ms, Self::LARGE_TILE)
   }
 
   pub fn skim_frame(&self, at_ms: u64) -> Option<Frame> {

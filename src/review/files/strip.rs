@@ -1,6 +1,5 @@
 use super::*;
 use crate::review::{filmstrip::FrameGrid, timeline::Span};
-use gpui::{ObjectFit, img};
 
 impl Review {
   pub(in crate::review) fn file_timeline(
@@ -56,9 +55,7 @@ impl Review {
           .h_full()
           .overflow_hidden()
           .bg(rgb(RAISED))
-          .when_some(image, |d, p| {
-            d.child(img(p).size_full().object_fit(ObjectFit::Cover))
-          })
+          .when_some(image, |d, p| d.child(fitted_frame(p)))
       });
     // Draw the current range last so a nested clip cannot cover it.
     let active = self.active_file_clip();

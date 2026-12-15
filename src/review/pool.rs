@@ -1,7 +1,7 @@
 use super::skim::PoolPosition;
 use super::*;
 use crate::thumbnails::POOL_THUMBNAILS;
-use gpui::{FontWeight, ObjectFit, RenderImage, img};
+use gpui::{FontWeight, RenderImage};
 use std::{cell::Cell, rc::Rc, sync::Arc};
 
 const STRIP_ROW_HEIGHT: f32 = 150.;
@@ -351,7 +351,6 @@ fn pool_thumbnail(
   markers: Option<Vec<Marker>>,
   enabled: bool,
 ) -> Stateful<Div> {
-  let ratio = (width - (frames.len() - 1) as f32) / frames.len() as f32 / IMAGE_HEIGHT;
   let images = div()
     .relative()
     .flex_none()
@@ -368,14 +367,7 @@ fn pool_thumbnail(
         .min_w(px(0.))
         .h_full()
         .overflow_hidden()
-        .when_some(image, |tile, image| {
-          tile.child(
-            img(image)
-              .size_full()
-              .aspect_ratio(ratio)
-              .object_fit(ObjectFit::Contain),
-          )
-        })
+        .when_some(image, |tile, image| tile.child(fitted_frame(image)))
     }));
   let slot = div()
     .id("thumbnail")

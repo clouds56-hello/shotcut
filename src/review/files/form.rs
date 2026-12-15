@@ -2,7 +2,7 @@
 //! navigates or the agent changes other tabs.
 use super::{create::NewClip, *};
 use crate::library::ImageQuality;
-use gpui::{Focusable, KeyDownEvent, ObjectFit, img};
+use gpui::{Focusable, KeyDownEvent};
 use serde_json::{Value, json};
 
 pub(super) struct Form {
@@ -362,9 +362,7 @@ impl Review {
           div()
             .h(px(frame_height))
             .w_full()
-            .when_some(image, |d, image| {
-              d.child(img(image).size_full().object_fit(ObjectFit::Contain))
-            }),
+            .when_some(image, |d, image| d.child(fitted_frame(image))),
         )
         .child(
           div()

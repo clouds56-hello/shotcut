@@ -2,7 +2,6 @@
 //! by source, so a clip can appear in several shots without being duplicated.
 mod index;
 use super::*;
-use gpui::{ObjectFit, img};
 pub(in crate::review) use index::IndexFilter;
 use std::rc::Rc;
 
@@ -422,9 +421,14 @@ impl Review {
     };
     let usage = (scope == Scope::All).then(|| self.library_uses.label(clip));
     let source_time = format_time(range.start);
-    let picture = self
-      .thumbnails
-      .poster(self.source_dir.as_deref(), clip, range, window, cx);
+    let picture = self.thumbnails.grid_poster(
+      self.source_dir.as_deref(),
+      clip,
+      range,
+      layout.picture_width(),
+      window,
+      cx,
+    );
     let duration = format!("{:.1}s", duration as f64 / 1000.);
     let action = if key.is_some() {
       "Seek to shot"
@@ -440,9 +444,7 @@ impl Review {
       .h(px(layout.picture_height()))
       .overflow_hidden()
       .bg(rgb(BASE))
-      .when_some(picture, |d, p| {
-        d.child(img(p).size_full().object_fit(ObjectFit::Cover))
-      })
+      .when_some(picture, |d, p| d.child(fitted_frame(p)))
       .when(scope == Scope::All, |d| {
         d.children(
           self

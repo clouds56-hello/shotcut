@@ -6,7 +6,6 @@ use crate::{
   },
   thumbnails::TAPE_THUMBNAILS,
 };
-use gpui::{ObjectFit, img};
 use std::rc::Rc;
 
 fn needle(fraction: f32, color: u32) -> Div {
@@ -233,7 +232,7 @@ impl Review {
           .w(px(tile.width))
           .h_full()
           .overflow_hidden()
-          .child(img(picture).size_full().object_fit(ObjectFit::Cover)),
+          .child(fitted_frame(picture)),
       )
     };
     let strip = div().absolute().inset_0().overflow_hidden();

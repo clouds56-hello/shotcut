@@ -221,13 +221,9 @@ impl Review {
       let image = (show && thumbnails == TimelineThumbnails::Filmstrip)
         .then(|| {
           let midpoint = entry.source_at(span.start + (span.end - span.start) / 2);
-          self.thumbnails.poster(
-            self.source_dir.as_deref(),
-            source,
-            midpoint..midpoint.saturating_add(1),
-            window,
-            cx,
-          )
+          self
+            .thumbnails
+            .clip_frame(self.source_dir.as_deref(), source, midpoint, window, cx)
         })
         .flatten();
       let file_boundary = !preview && span.start >= viewport.start() && tape.recording_boundary(i);
