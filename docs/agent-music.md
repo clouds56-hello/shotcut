@@ -16,13 +16,13 @@ Register local tracks at launch with `--music FILE` and repeatable `--agent-trac
 {"op":"music","action":"remove"}
 ```
 
-**State** is the default action. It reports track availability, mix, timing and the number of detected hits. The active track's `number` is null if no registered track is attached. Check `loading` before acting. `missing` indicates an unresolved saved track. Successful changes return the updated state except for `place` and `clip`, which return their plans. While someone drags the A2 name strip or a handle, `state.music.drag` holds a live plan. `start_ms` and `clip` change on release. The plan clears on release or cancellation. During saved-version A/B playback only `state`, `tracks`, `hits` and `sample` are available.
+**State** is the default action. It reports track availability, mix, timing and the number of detected hits. The active track's `number` is null if no registered track is attached. Check `loading` before acting. `missing` indicates an unresolved saved track. Successful changes return the updated state except for `place`, `clip` and `volume`, which return their plans. While someone drags the A2 name strip or a handle, `state.music.drag` holds a live plan. `start_ms` and `clip` change on release. The plan clears on release or cancellation. During saved-version A/B playback only `state`, `tracks`, `hits`, `keys` and `sample` are available.
 
 The `source_muted` and `output_level` fields describe the monitor mix for A1 and A2 after applying master mute, music enablement and solo. The music output level is an integer from 0 to 100. These readings describe the controls, independent of playhead position or instantaneous signal strength. A disabled song can retain its saved solo preference while source audio plays normally.
 
 **Tracks** returns a `tracks` array of `number` and `file_name` pairs. Numbers start at 1. Files with matching basenames in different directories have distinct numbers. A track restored from an edit can be adjusted without adding it to this list.
 
-**Load** accepts one registered `number`. It pauses playback, enables Source Tape and starts background analysis. Use `wait` and check `state.music.failed` and `state.music.number` before playing. Replacing a track keeps the current mix and offset. A different song starts with its full source and no fades. Relinking a missing track preserves its saved trim and fades. A failed load keeps the previous track.
+**Load** accepts one registered `number`. It pauses playback, enables Source Tape and starts background analysis. Use `wait` and check `state.music.failed` and `state.music.number` before playing. Replacing a track keeps the current mix and offset. A different song starts with its full source, no fades and no volume keys. Relinking a missing track preserves its saved trim, fades and volume keys. A failed load keeps the previous track.
 
 **Set** accepts any nonempty subset of the five fields shown above. Use integers for `level` (0 through 100) and `start_ms`. A positive offset delays the track. A negative offset skips its beginning. A new offset must leave at least one millisecond on the tape. Turning Solo on enables the track. A request to enable Solo and disable music together fails. Master mute stays unchanged. Omit unused fields. Invalid settings reject the entire change.
 
@@ -50,17 +50,58 @@ The response has three parts.
 - `clip` holds the source selection and the two requested fade lengths. Intervals include their first millisecond and exclude their last. An `out_ms` of null in the response means the end of the file.
 - `region` describes what fits on the full timeline. It contains `source_in_ms`, `source_out_ms`, `tape_in_ms`, `tape_out_ms`, `fade_in_ms` and `fade_out_ms`. A song that extends past the picture fades out at the end of the picture. A null region means no overlap. These fields describe timing even when the track is muted.
 
-Supply only the fields to change. Omit `tape_ms` to keep existing beats in sync as you trim. Set `out_ms` to the file's `duration_ms` to restore the tail. Set either fade to zero to remove it. Use `{"op":"music","action":"clip","reset":true}` to restore the entire source and clear both fades while keeping the sync offset. Send reset separately from clip settings.
+Supply only the fields to change. Omit `tape_ms` to keep existing beats in sync as you trim. Set `out_ms` to the file's `duration_ms` to restore the tail. Set either fade to zero to remove it. Use `{"op":"music","action":"clip","reset":true}` to restore the entire source and clear both fades while keeping the sync offset and all volume keys. Send reset separately from clip settings.
 
 Source times must stay within the file. Keep at least one millisecond on the timeline. Explicit fade lengths must fit together inside the audible interval. A shorter source selection scales existing fades down proportionally when necessary. Moving A2 or shortening V1 can also shorten the effective fades. Extending the visible duration of the music restores the stored lengths. Zooming or exporting a subrange leaves the ramps anchored to the full timeline.
 
-`music.sample` is read-only. It returns the mapped source time, linear amplitude gain and A2 level after track enablement and the fade. The level excludes master mute. It describes the volume control independently of the waveform's loudness. With the music enabled at 42%, the last request above returns the following values.
+`music.sample` is read-only. It reports the mapped source time and two linear amplitude readings. `gain` is the product of the volume curve and edge fades. For `level_percent`, the mixer multiplies the enabled track level by the curve, caps it at 100% and then applies fades. The reading excludes master mute and the loudness of the recording. With music enabled at 42% and no volume keys, the last request above returns the following values.
 
 ```json
 {"tape_ms":775,"source_ms":1075,"gain":0.5,"level_percent":21.0}
 ```
 
 Times inside the timeline but outside A2 return a null `source_ms` and zero gain. A sample outside the timeline fails. When a reviewer drags an edge, `music.drag.handle` identifies `trim_in`, `trim_out`, `fade_in` or `fade_out`. Check `music.drag.clip` and `music.drag.region` for the proposed edit. The sample action continues to read the committed mix until release.
+
+## Automate music volume
+
+Open the curve with `{"op":"view","volume_curve":true}`. The switch belongs to the window. An agent can read or edit keys with the curve closed, including on a different `target_sequence`. Check `capabilities.music_volume` for limits and interpolation.
+
+To make room for a line of dialogue, mark the passage with I and O. Preview the proposed keys, then apply the same command without `dry_run`.
+
+```jsonl
+{"op":"music","action":"volume","duck":{},"dry_run":true}
+{"op":"music","action":"volume","duck":{}}
+{"op":"music","action":"keys","offset":0,"limit":100}
+```
+
+For a passage chosen by the agent, provide both timeline times. The following request lowers the music to one quarter of its current amplitude between 1.8 and 3.85 seconds. The music falls over the preceding half second and rises over the following half second.
+
+```jsonl
+{"op":"music","action":"volume","duck":{"start_ms":1800,"end_ms":3850,"gain_percent":25,"ramp_ms":500}}
+{"op":"music","action":"sample","tape_ms":2500}
+```
+
+The default is 25% with 250 ms ramps. Use a gain of 0–99% and a positive ramp duration. The passage must overlap A2. The editor uses the overlap, places the shoulders on either side in the original recording and shortens the ramps at the file edges. It scales existing keys in that interval and rounds to whole percentages. Applying the operation twice lowers the music twice. Use undo to return to the previous curve.
+
+### Read and write individual keys
+
+`music.keys` returns keys in source order with `source_ms`, `gain_percent` and `tape_ms`. A null `tape_ms` means the key lies outside the visible edit. Use `total` and `next_offset` to page through the keys. The default page size is 100 and the maximum is 500. Watch `state.music.volume_key_count` and `state.music.volume_id` for changes to the curve.
+
+Send one operation per `music.volume` request. The examples below replace the curve, adjust one key, move that key, remove it and finally clear the curve. Submitting `keys` replaces **all** keys, including those beyond a trim.
+
+```jsonl
+{"op":"music","action":"volume","keys":[{"source_ms":0,"gain_percent":100},{"source_ms":1200,"gain_percent":50}]}
+{"op":"music","action":"volume","set":{"source_ms":1200,"gain_percent":40}}
+{"op":"music","action":"volume","set":{"from_source_ms":1200,"source_ms":1320,"gain_percent":40}}
+{"op":"music","action":"volume","remove_source_ms":1320}
+{"op":"music","action":"volume","keys":[]}
+```
+
+- `set` accepts either a source time or a `tape_ms` inside A2. It adds or replaces a key. Supply `from_source_ms` to move a key to an unoccupied time.
+- Store up to 4,096 keys at strictly increasing whole milliseconds from zero to one millisecond before the file ends. Moving the track moves the keys with it. Trimming hides keys and extending the clip reveals them again.
+- Each key specifies an integer percentage of the track fader. The range is 0–200%, with silence at 0%, unity at 100% and about +6 dB at 200%. The curve holds the nearest value before the first and after the last key. Between keys it interpolates linear amplitude. An empty curve holds 100%.
+- The reply includes the proposed source `keys` and a `changed` flag. A dry run leaves history and audio unchanged. Use the same timeline and revision guards as for `music.clip`.
+- During a gesture, `state.music.drag.handle` is `volume_key` or `volume_segment`. Read `gain_percent` and `volume_keys` on the drag for a live preview. Release commits one edit. Escape discards the proposal.
 
 ## Position the attached track
 
@@ -88,4 +129,4 @@ The `target` field identifies a `position`, `cut`, `playhead` or `start`. A drag
 
 ## Undo in a sequence
 
-Use `{"op":"undo"}` and `{"op":"redo"}` for the shared session history. This covers loading, replacing, removing, moving, trimming, fading and mixing A2. A mix patch counts as one step. Showing hits, planning a move and reapplying identical settings create no steps. If a picture change switches a finished mix to a separate score, the same undo step restores the original mix and its controls. After a track switch use `wait` and check `music.missing` and `music.failed`. The separate `{"op":"music","action":"undo"}` command applies only to the most recent hit alignment at the current Compare cut.
+Use `{"op":"undo"}` and `{"op":"redo"}` for the shared session history. This covers loading, replacing, removing, moving, trimming, fading, automating and mixing A2. A mix patch or a marked volume change counts as one step. Showing hits, planning a move and reapplying identical settings create no steps. If a picture change switches a finished mix to a separate score, the same undo step restores the original mix and its controls. After a track switch use `wait` and check `music.missing` and `music.failed`. The separate `{"op":"music","action":"undo"}` command applies only to the most recent hit alignment at the current Compare cut.

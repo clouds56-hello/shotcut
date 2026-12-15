@@ -37,6 +37,7 @@ pub(super) struct View {
   filmstrips: Option<bool>,
   waveforms: Option<bool>,
   curves: Option<bool>,
+  volume_curve: Option<bool>,
   timeline_options: Option<bool>,
   fixed_playhead: Option<bool>,
   timeline_thumbnails: Option<crate::session::TimelineThumbnails>,
@@ -245,6 +246,7 @@ impl Review {
         || view.library_source_file.is_some()
         || view.inspector_section.is_some()
         || view.curves.is_some()
+        || view.volume_curve.is_some()
         || view.timeline_options.is_some()
         || view.fixed_playhead.is_some()
         || view.timeline_thumbnails.is_some()
@@ -465,6 +467,9 @@ impl Review {
     }
     if let Some(visible) = view.curves {
       self.studio.hide_curves = !visible;
+    }
+    if let Some(visible) = view.volume_curve {
+      self.studio.volume_curve = visible;
     }
     if let Some(visible) = view.waveforms {
       self.waveforms.hidden = !visible;

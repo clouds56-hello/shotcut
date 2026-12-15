@@ -150,7 +150,7 @@ impl Review {
       return;
     }
     if align {
-      self.remember_music(None, before);
+      self.record_music_input(before, cx);
     }
     self.focus_player(window, cx);
     cx.notify();

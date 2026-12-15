@@ -25,6 +25,22 @@ pub(super) struct MotionGesture {
 }
 
 pub(super) type Center = Rc<Cell<Option<Point<Pixels>>>>;
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct VolumeGesture {
+  tape_ms: u64,
+  #[serde(default)]
+  dx: i16,
+  #[serde(default)]
+  dy: i16,
+  #[serde(default)]
+  alt: bool,
+  #[serde(default)]
+  double: bool,
+  #[serde(default)]
+  hold: bool,
+}
 pub(super) type ButtonCenters = Rc<RefCell<HashMap<(FileButton, usize), Point<Pixels>>>>;
 pub(super) type MonitorCenters = Rc<RefCell<HashMap<&'static str, Point<Pixels>>>>;
 pub(super) type PoolThumbnails = Rc<RefCell<HashMap<usize, Bounds<Pixels>>>>;
@@ -203,7 +219,12 @@ impl Review {
     };
     let music_drag = matches!(
       control,
-      "music-move" | "music-trim-in" | "music-trim-out" | "music-fade-in" | "music-fade-out"
+      "music-move"
+        | "music-trim-in"
+        | "music-trim-out"
+        | "music-fade-in"
+        | "music-fade-out"
+        | "music-volume"
     );
     if (drag_px.is_some()
       && !music_drag
@@ -492,6 +513,69 @@ impl Review {
     .absolute()
     .inset_0()
     .size_full()
+  }
+
+  pub(super) fn test_volume(
+    &self,
+    gesture: VolumeGesture,
+    window: &mut Window,
+    cx: &mut Context<Self>,
+  ) -> Result<(), String> {
+    self.require_test_scene(window)?;
+    if !self.can_move_music()
+      || self.transport_rate() != 0.
+      || gesture.double && (gesture.hold || gesture.dx != 0 || gesture.dy != 0)
+    {
+      return Err("Pause the editable sequence and use a single volume gesture.".into());
+    }
+    let mut position = self
+      .volume_test_point(gesture.tape_ms)
+      .ok_or("Show the requested part of A2.")?;
+    window.defer(cx, move |window, cx| {
+      if window.is_visible() || window.is_window_active() {
+        return;
+      }
+      let modifiers = gpui::Modifiers {
+        alt: gesture.alt,
+        ..Default::default()
+      };
+      window.dispatch_event(
+        PlatformInput::MouseDown(MouseDownEvent {
+          position,
+          button: MouseButton::Left,
+          click_count: if gesture.double { 2 } else { 1 },
+          modifiers,
+          ..Default::default()
+        }),
+        cx,
+      );
+      draw_offscreen(window, cx);
+      if gesture.dx != 0 || gesture.dy != 0 {
+        position.x += px(f32::from(gesture.dx));
+        position.y += px(f32::from(gesture.dy));
+        window.dispatch_event(
+          PlatformInput::MouseMove(MouseMoveEvent {
+            position,
+            pressed_button: Some(MouseButton::Left),
+            modifiers,
+          }),
+          cx,
+        );
+        draw_offscreen(window, cx);
+      }
+      if !gesture.hold {
+        window.dispatch_event(
+          PlatformInput::MouseUp(MouseUpEvent {
+            position,
+            button: MouseButton::Left,
+            modifiers,
+            click_count: 1,
+          }),
+          cx,
+        );
+      }
+    });
+    Ok(())
   }
 
   fn require_test_scene(&self, window: &Window) -> Result<(), String> {

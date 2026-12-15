@@ -5,10 +5,16 @@ use super::{
   *,
 };
 use crate::review::viewport::Viewport;
-use gpui::MouseDownEvent;
+use gpui::{MouseDownEvent, Point};
 
 const SNAP_PX: f64 = 7.;
 const MOVE_PX: f32 = 3.;
+
+pub(super) enum Kind {
+  Move,
+  Edge(Handle),
+  Volume(volume::Gesture),
+}
 
 pub(in crate::review) struct Drag {
   origin_x: Pixels,
@@ -16,7 +22,7 @@ pub(in crate::review) struct Drag {
   viewport: Viewport,
   initial: Placement,
   pub(super) preview: Placement,
-  pub(super) handle: Option<Handle>,
+  pub(super) kind: Kind,
   moved: bool,
   pub(super) plan: Plan,
 }
@@ -28,8 +34,16 @@ fn tolerance(view: Viewport, width: Pixels) -> u64 {
 }
 
 impl Drag {
+  pub(in crate::review) fn adjusting_volume(&self) -> bool {
+    matches!(self.kind, Kind::Volume(_))
+  }
+
   pub(in crate::review) fn hint(&self, compact: bool) -> String {
-    let operation = self.handle.map_or("Move A2", Handle::label);
+    let operation = match self.kind {
+      Kind::Edge(handle) => handle.label(),
+      Kind::Move => "Move A2",
+      Kind::Volume(_) => "Volume",
+    };
     if compact {
       format!("{operation}   ·   Esc to cancel")
     } else {
@@ -39,7 +53,11 @@ impl Drag {
 
   #[cfg(feature = "visual-tests")]
   pub(in crate::review) fn control(&self) -> &'static str {
-    self.handle.map_or("music-move", Handle::id)
+    match self.kind {
+      Kind::Edge(handle) => handle.id(),
+      Kind::Move => "music-move",
+      Kind::Volume(_) => "music-volume",
+    }
   }
 
   fn begin(
@@ -85,7 +103,7 @@ impl Drag {
       viewport,
       initial,
       preview: initial,
-      handle: None,
+      kind: Kind::Move,
       moved: false,
       plan,
     })
@@ -93,10 +111,14 @@ impl Drag {
 
   pub(super) fn state(&self) -> serde_json::Value {
     let mut value = serde_json::json!(self.plan);
-    if let Some(handle) = self.handle {
+    if let Kind::Edge(handle) = self.kind {
       value["handle"] = serde_json::json!(handle);
       value["clip"] = serde_json::json!(self.preview.clip);
       value["region"] = serde_json::json!(self.preview.region(self.viewport.duration()));
+    } else if let Kind::Volume(edit) = &self.kind {
+      value["handle"] = serde_json::json!(edit.handle());
+      value["gain_percent"] = serde_json::json!(edit.preview.percent(self.plan.source_ms));
+      value["volume_keys"] = serde_json::json!(edit.preview);
     }
     value
   }
@@ -115,7 +137,7 @@ impl Drag {
     {
       next.clip = plan.clip;
     }
-    self.handle = Some(handle);
+    self.kind = Kind::Edge(handle);
     self.preview = next;
     self.plan = Plan {
       tape_ms: at,
@@ -127,32 +149,52 @@ impl Drag {
     };
   }
 
-  fn update(&mut self, x: Pixels, free: bool, tape: &tape::SourceTape, playhead: u64) {
-    let dx = x - self.origin_x;
-    self.moved |= dx.abs() >= px(MOVE_PX);
+  fn update(
+    &mut self,
+    position: Point<Pixels>,
+    free: bool,
+    tape: &tape::SourceTape,
+    playhead: u64,
+  ) {
+    let dx = position.x - self.origin_x;
+    self.moved |=
+      dx.abs() >= px(MOVE_PX) || matches!(&self.kind,Kind::Volume(g) if g.moved(position.y));
     if !self.moved {
       return;
     }
-    let shift = (f64::from(dx / self.width) * self.viewport.span() as f64).round() as i128;
+    let shift = if matches!(&self.kind, Kind::Volume(_)) && dx.abs() < px(MOVE_PX) {
+      0
+    } else {
+      (f64::from(dx / self.width) * self.viewport.span() as f64).round() as i128
+    };
     let source = self.plan.source_ms;
     let duration = self.viewport.duration();
-    let (origin, (min, max)) = if let Some(handle) = self.handle {
-      let Some(r) = self.initial.region(duration) else {
-        return;
-      };
-      (
-        i128::from(handle.time(r)),
-        handle.limits(self.initial, r, duration),
-      )
-    } else {
-      let retained = self.initial.retained();
-      (
-        i128::from(source) + i128::from(self.initial.start_ms),
+    let (origin, (min, max)) = match &self.kind {
+      Kind::Edge(handle) => {
+        let Some(r) = self.initial.region(duration) else {
+          return;
+        };
         (
-          u64::from(source == retained.end),
-          duration - u64::from(source == retained.start),
-        ),
-      )
+          i128::from(handle.time(r)),
+          handle.limits(self.initial, r, duration),
+        )
+      }
+      Kind::Volume(g) => {
+        let Some(r) = self.initial.region(duration) else {
+          return;
+        };
+        g.anchor(r)
+      }
+      Kind::Move => {
+        let retained = self.initial.retained();
+        (
+          i128::from(source) + i128::from(self.initial.start_ms),
+          (
+            u64::from(source == retained.end),
+            duration - u64::from(source == retained.start),
+          ),
+        )
+      }
     };
     let at = (origin + shift).clamp(i128::from(min), i128::from(max)) as u64;
     let radius = tolerance(self.viewport, self.width);
@@ -173,26 +215,36 @@ impl Drag {
     })
     .min_by_key(|(ms, _)| ms.abs_diff(at));
     let (dest, target) = snap.unwrap_or((at, Target::Position));
-    if let Some(handle) = self.handle {
-      self.edge(handle, dest, target, false);
-    } else if let Ok(plan) = self
-      .initial
-      .place(duration, source, self.plan.hit, dest, target)
-    {
-      self.preview.start_ms = plan.start_ms;
-      self.plan = plan;
+    match &mut self.kind {
+      Kind::Edge(handle) => {
+        let edge = *handle;
+        self.edge(edge, dest, target, false);
+      }
+      Kind::Volume(g) => {
+        self.plan = g.plan(self.initial, dest, target);
+        g.update(self.plan, position.y, free, self.initial.duration_ms);
+      }
+      Kind::Move => {
+        if let Ok(plan) = self
+          .initial
+          .place(duration, source, self.plan.hit, dest, target)
+        {
+          self.preview.start_ms = plan.start_ms;
+          self.plan = plan;
+        }
+      }
     }
   }
 }
 
 impl Review {
-  pub(super) fn can_move_music(&self) -> bool {
+  pub(in crate::review) fn can_move_music(&self) -> bool {
     self.can_trim() && !self.comparison.active() && !self.music.loading() && !self.assets.pending()
   }
 
   pub(super) fn begin_music_drag(
     &mut self,
-    handle: Option<Handle>,
+    kind: Kind,
     bounds: Bounds<Pixels>,
     event: &MouseDownEvent,
     window: &mut Window,
@@ -213,23 +265,25 @@ impl Review {
     ) else {
       return;
     };
-    if let Some(handle) = handle {
-      let Some(region) = drag.initial.region(drag.viewport.duration()) else {
-        return;
-      };
-      drag.edge(
-        handle,
-        handle.time(region),
-        Target::Position,
-        event.click_count == 2,
-      );
+    let Some(region) = drag.initial.region(drag.viewport.duration()) else {
+      return;
+    };
+    let reset = matches!(kind, Kind::Edge(_)) && event.click_count == 2;
+    match kind {
+      Kind::Move => {}
+      Kind::Edge(handle) => drag.edge(handle, handle.time(region), Target::Position, reset),
+      Kind::Volume(g) => {
+        drag.plan = g.plan(drag.initial, g.anchor(region).0 as u64, Target::Position);
+        drag.moved = event.modifiers.alt && g.initial != g.preview;
+        drag.kind = Kind::Volume(g);
+      }
     }
     self.clear_skim(cx);
     self.assets.stop();
     self.select_timeline(cx);
     self.focus_player(window, cx);
     self.pause_for_input(cx);
-    if handle.is_some() && event.click_count == 2 {
+    if reset {
       self.commit_music_drag(drag, cx);
     } else {
       self.tape.music_drag = Some(drag);
@@ -245,7 +299,7 @@ impl Review {
 
   pub(in crate::review) fn move_music_drag(
     &mut self,
-    x: Pixels,
+    position: Point<Pixels>,
     free: bool,
     finish: bool,
     cx: &mut Context<Self>,
@@ -253,7 +307,7 @@ impl Review {
     let Some(mut drag) = self.tape.music_drag.take() else {
       return;
     };
-    drag.update(x, free, &self.tape, self.tape_position());
+    drag.update(position, free, &self.tape, self.tape_position());
     if !finish {
       self.tape.music_drag = Some(drag);
     } else if drag.moved {
@@ -263,15 +317,22 @@ impl Review {
   }
 
   fn commit_music_drag(&mut self, drag: Drag, cx: &mut Context<Self>) {
-    if drag.preview != drag.initial
-      && self.can_move_music()
+    if self.can_move_music()
       && let Some(track) = &mut self.music.track
       && track.placement == drag.initial
     {
       let before = track.settings();
-      track.set_placement(drag.preview);
+      match drag.kind {
+        Kind::Volume(g) if track.curve == g.initial && g.preview != g.initial => {
+          track.curve = g.preview
+        }
+        Kind::Move | Kind::Edge(_) if drag.preview != drag.initial => {
+          track.set_placement(drag.preview)
+        }
+        _ => return,
+      }
       self.music.error = None;
-      self.remember_music(None, Some(before));
+      self.record_music_input(Some(before), cx);
       self.sync_music(cx);
     }
   }
@@ -310,16 +371,16 @@ mod tests {
     };
     let mut drag = begin(false);
     assert_eq!(drag.plan.hit, Some(2));
-    drag.update(px(700.), false, &tape, 5200);
+    drag.update(point(px(700.), px(3.)), false, &tape, 5200);
     assert_eq!(drag.plan.target, Target::Playhead);
     assert_eq!(drag.plan.start_ms, -554);
-    drag.update(px(700.), true, &tape, 5200);
+    drag.update(point(px(700.), px(3.)), true, &tape, 5200);
     assert_eq!(drag.plan.target, Target::Position);
     assert_eq!(drag.plan.start_ms, -550);
     let mut free = begin(true);
     assert_eq!(free.plan.hit, None);
     assert_eq!(free.plan.source_ms, 5750);
-    free.update(px(697.), true, &tape, 5200);
+    free.update(point(px(697.), px(3.)), true, &tape, 5200);
     assert_eq!(free.plan.tape_ms, 5194);
     assert_eq!(free.plan.start_ms, -556);
     assert_eq!(tolerance(Viewport::fit(3_600_000), px(1000.)), 350);

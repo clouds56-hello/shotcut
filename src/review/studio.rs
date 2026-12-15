@@ -41,6 +41,7 @@ pub(super) struct Studio {
   source_matches: std::cell::RefCell<Option<browser::SourceMatches>>,
   pub(super) pool_focus: std::cell::Cell<Option<browser::PoolFocus>>,
   pub(super) hide_curves: bool,
+  pub(super) volume_curve: bool,
   pub(super) tracks: crate::session::TrackLayout,
   pub(super) timeline_options: bool,
   pub(super) fixed_playhead: bool,
@@ -184,6 +185,7 @@ impl Review {
         .map(|m| render::Music {
           path: m.path,
           region: target.music.region(target.tape.duration()),
+          curve: m.volume_keys,
           level: m.level,
           solo: m.solo,
         })

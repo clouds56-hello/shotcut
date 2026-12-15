@@ -52,10 +52,10 @@ pub fn cached_audio(
 ) -> Result<PathBuf, String> {
   validate(plan, &range)?;
   check(cancel)?;
-  let mut key = Key::new("audio-2");
+  let mut key = Key::new("audio-3");
   key.add(&(&range, &plan.timeline))?;
   if let Some(track) = &plan.music {
-    key.add(&(track.level, track.region, track.solo))?;
+    key.add(&(track.level, track.region, track.solo, &track.curve))?;
     if track.audio_start(&range).is_some() {
       key.media(&track.path)?;
     }
@@ -171,14 +171,13 @@ impl<'a> Mixer<'a> {
       && let Some(region) = m.region
       && let Some(ms) = region.source_at(t)
     {
-      let gain = f64::from(m.level) / 100.;
       let start = ms as f64 * SAMPLES as f64;
-      let last = t as f64 + (SAMPLES - 1) as f64 / SAMPLES as f64;
+      let span = (SAMPLES - 1) as f64 / SAMPLES as f64;
       track.mix(
         &mut block,
         start,
         start + (SAMPLES - 1) as f64,
-        (gain * region.gain(t as f64), gain * region.gain(last)),
+        |u| region.levels(&m.curve, m.level, t as f64 + u * span).1,
         cancel,
       )?;
     }
@@ -220,7 +219,7 @@ impl<'a> Mixer<'a> {
         block,
         first.source_ms * SAMPLES as f64,
         last.source_ms * SAMPLES as f64,
-        gain,
+        |u| gain.0 + u * (gain.1 - gain.0),
         cancel,
       )?;
     }
@@ -322,7 +321,7 @@ impl Track {
     block: &mut Block,
     start: f64,
     end: f64,
-    gain: (f64, f64),
+    gain: impl Fn(f64) -> f64,
     cancel: &AtomicBool,
   ) -> Result<(), String> {
     for (i, out) in block.iter_mut().enumerate() {
@@ -339,7 +338,7 @@ impl Track {
         break;
       };
       let b = self.samples.get(offset + 1).unwrap_or(a);
-      let level = (gain.0 + u * (gain.1 - gain.0)) as f32;
+      let level = gain(u) as f32;
       for channel in 0..2 {
         out[channel] += (a[channel] + (b[channel] - a[channel]) * pos.fract() as f32) * level;
       }

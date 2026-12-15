@@ -89,6 +89,8 @@ impl Review {
         )
         .child(label)
     };
+    let volume = self.volume_tools(music, cx);
+    let header_height = if volume.is_some() { 22. } else { music };
     div()
       .flex_none()
       .w(px(GUTTER))
@@ -146,18 +148,26 @@ impl Review {
           .child(self.motion_header(Section::Speed, lanes.speed, cx))
       })
       .child(
-        track("A2", "Music", music, MUSIC)
-          .id("A2")
-          .when(self.music.attached() && music_level == 0, |header| {
-            header.child(mute_icon())
-          })
-          .when(self.music.attached() && !self.waveforms.hidden, |item| {
-            item
-              .cursor_pointer()
-              .hover(|s| s.bg(rgb(BORDER)))
-              .tooltip(hint("Show or hide music hits    H"))
-              .on_click(cx.listener(|v, _, w, cx| v.hits_key(false, w, cx)))
-          }),
+        div()
+          .h(px(music))
+          .flex()
+          .flex_col()
+          .bg(rgb(RAISED))
+          .child(
+            track("A2", "Music", header_height, MUSIC)
+              .id("A2")
+              .when(self.music.attached() && music_level == 0, |header| {
+                header.child(mute_icon())
+              })
+              .when(self.music.attached() && !self.waveforms.hidden, |item| {
+                item
+                  .cursor_pointer()
+                  .hover(|s| s.bg(rgb(BORDER)))
+                  .tooltip(hint("Show or hide music hits    H"))
+                  .on_click(cx.listener(|v, _, w, cx| v.hits_key(false, w, cx)))
+              }),
+          )
+          .children(volume),
       )
   }
 

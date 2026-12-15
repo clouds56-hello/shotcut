@@ -34,6 +34,8 @@ struct MusicCue<'a> {
   start_ms: i64,
   #[serde(skip_serializing_if = "crate::soundtrack::AudioClip::is_default")]
   clip: crate::soundtrack::AudioClip,
+  #[serde(skip_serializing_if = "crate::soundtrack::VolumeCurve::is_empty")]
+  volume_keys: &'a crate::soundtrack::VolumeCurve,
   level_percent: u8,
   enabled: bool,
   solo: bool,
@@ -52,6 +54,7 @@ impl<'a> TryFrom<&'a MusicSettings> for MusicCue<'a> {
       file_name,
       start_ms: settings.start_ms,
       clip: settings.clip,
+      volume_keys: &settings.volume_keys,
       level_percent: settings.level,
       enabled: settings.enabled,
       solo: settings.solo,

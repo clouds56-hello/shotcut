@@ -56,7 +56,7 @@ impl Review {
         self.music.pause();
       }
     }
-    self.remember_music(None, before);
+    self.record_music_input(before, cx);
     self.focus_player(window, cx);
     self.sync_music(cx);
     cx.notify();
@@ -105,7 +105,7 @@ impl Review {
               .on_click(cx.listener(|view, _, _, cx| {
                 let before = view.music.history_settings();
                 view.restore_music(None, cx);
-                view.remember_music(None, before);
+                view.record_music_input(before, cx);
               })),
             )
         })
@@ -272,6 +272,9 @@ impl Review {
             row.child(clear)
           },
         )
+        .when(!comparing && self.preview.is_some(), |row| {
+          row.child(self.volume_button(cx))
+        })
         .child(
           icon_button(
             "music-hits",

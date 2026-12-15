@@ -14,6 +14,8 @@ Managed inputs live under `.clip-review/inputs/` in the clip folder. ImageIO dec
 
 Each revision can reference one A2 track. Its settings include a signed source offset, mix and optional `clip` with `in_ms`, `out_ms`, `fade_in_ms` and `fade_out_ms`. Older revisions without a clip use the whole file with no fades. Moving or trimming a track changes its settings and reuses the embedded audio. The viewer derives the [effective A2 region](agent-music.md#trim-and-fade-a2) from the duration of each revision.
 
+Optional `volume_keys` hold the [A2 volume curve](agent-music.md#automate-music-volume) as ordered `source_ms` and `gain_percent` pairs. Source time is relative to the original audio file, so keys beyond a trim survive moves, saves and relinking. A missing or empty array leaves the track fader unchanged. The viewer omits the array for an empty curve.
+
 On reopen the viewer restores embedded audio under `.clip-review/audio/`. When an input in the same workspace has the same filename and verified content hash, selecting it shows the existing A2 placement and lets you move it while keeping the trim and mix. A different recording with the same filename remains a separate input.
 
 ## Migration

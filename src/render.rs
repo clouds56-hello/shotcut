@@ -45,6 +45,7 @@ pub struct Shot {
 pub struct Music {
   pub path: PathBuf,
   pub region: Option<crate::soundtrack::Region>,
+  pub curve: crate::soundtrack::VolumeCurve,
   pub level: u8,
   pub solo: bool,
 }

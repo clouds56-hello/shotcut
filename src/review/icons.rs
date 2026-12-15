@@ -100,6 +100,9 @@ pub(super) enum Icon {
   MusicOff,
   SoloMusic,
   MusicHits,
+  VolumeCurve,
+  VolumeKey,
+  DuckMusic,
   MusicStart,
   SyncHit,
   Camera,
@@ -278,6 +281,11 @@ impl Icon {
         glyph!("M2 13v-3a8 8 0 0 1 16 0v3 M2 11h4v6H4q-2 0-2-2z M18 11h-4v6h2q2 0 2-2z")
       }
       Self::MusicHits => glyph!("M2 12h3l2-5 3 10 3-7 2 2h3 M5 2h4L7 5z M12 2h4l-2 3z"),
+      Self::VolumeCurve => {
+        glyph!("M2 15h2 M8 13l4-6 M16 5h2 M4 15l2-2 2 2-2 2z M12 5l2-2 2 2-2 2z")
+      }
+      Self::VolumeKey => glyph!("M10 3l7 7-7 7-7-7z"),
+      Self::DuckMusic => glyph!("M1 6h3l3 9h6l3-9h3 M10 2v9 M7.5 8.5L10 11l2.5-2.5"),
       Self::MusicStart => glyph!(
         "M2 2h6v3L5 8 2 5z M5 8v10 M14 15V5l4-1v4l-4 1 M14 15a2.8 2.3 0 1 0-5.6 0 2.8 2.3 0 1 0 5.6 0"
       ),
@@ -311,7 +319,9 @@ pub(super) fn icon_button(
   let label = tip.split("    ").next().unwrap_or(&tip).to_owned();
   let (color, selected, hover) = match icon {
     Icon::Music | Icon::SoloMusic if active => (0xd4baff, 0x413357, 0x574274),
-    Icon::MusicHits if active => (0xffcd78, 0x473c2d, 0x594a34),
+    Icon::MusicHits | Icon::VolumeCurve | Icon::VolumeKey if active => {
+      (0xffcd78, 0x473c2d, 0x594a34)
+    }
     Icon::Flag(decision) => (decision.color(), SELECTED, 0x31595b),
     _ => (if active { ACCENT } else { TEXT }, SELECTED, 0x31595b),
   };

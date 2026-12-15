@@ -134,6 +134,7 @@ fn interval_skips_unrelated_missing_media_and_refuses_corrupt_audio() {
   plan.music = Some(Music {
     path: PathBuf::from("later.wav"),
     region: Some(Region::new(0..1800, 2100, AudioClip::default())),
+    curve: Default::default(),
     level: 100,
     solo: false,
   });
@@ -205,6 +206,7 @@ fn music_region_respects_trim_and_sample_gains_in_full_and_partial_mixes() {
     path,
     level: 50,
     region: Some(Region::new(800..2700, 500, clip)),
+    curve: Default::default(),
     solo: true,
   });
   let render = |p: &Plan, range| cached_audio(p, range, work.path(), &cancel).unwrap();
@@ -228,6 +230,45 @@ fn music_region_respects_trim_and_sample_gains_in_full_and_partial_mixes() {
   assert!(pcm[2400 * 192..].iter().all(|&x| x == 0));
   let part = fs::read(render(&plan, 700..2250)).unwrap();
   assert!(part[44..] == pcm[700 * 192..2250 * 192]);
+  // The same trimmed source is now automated. A short range must use
+  // the surrounding keys even when neither one is inside that range.
+  let key = |source_ms, gain_percent| crate::soundtrack::VolumeKey {
+    source_ms,
+    gain_percent,
+  };
+  plan.music.as_mut().unwrap().curve = crate::soundtrack::VolumeCurve::new(
+    vec![
+      key(800, 100),
+      key(1350, 0),
+      key(1500, 0),
+      key(1800, 100),
+      key(1950, 100),
+      key(2700, 200),
+    ],
+    4000,
+  )
+  .unwrap();
+  let automated = render(&plan, 0..2900);
+  assert_ne!(automated, full);
+  let mix = &fs::read(automated).unwrap()[44..];
+  for (ms, expected) in [
+    (775, 1638),
+    (1050, 0),
+    (1199, 0),
+    (1200, 0),
+    (1350, -3277),
+    (1500, -6554),
+    (2025, -4915),
+  ] {
+    let idx = ms * 192;
+    let value = i16::from_le_bytes([mix[idx], mix[idx + 1]]);
+    assert!(value.abs_diff(expected) <= 1, "at {ms} ms got {value}");
+  }
+  let muted = fs::read(render(&plan, 1051..1190)).unwrap();
+  assert!(muted[44..].iter().all(|&v| v == 0));
+  let subsection = fs::read(render(&plan, 1290..1470)).unwrap();
+  assert!(subsection[44..] == mix[1290 * 192..1470 * 192]);
+  plan.music.as_mut().unwrap().curve = Default::default();
   plan
     .music
     .as_mut()
@@ -272,6 +313,7 @@ fn codecs_stream_frames_and_mix_signed_offsets() {
     path,
     level: 100,
     region: Some(Region::new(0..3800, 50, AudioClip::default())),
+    curve: Default::default(),
     solo: true,
   });
   let solo = read(&plan);

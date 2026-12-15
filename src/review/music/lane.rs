@@ -7,9 +7,18 @@ use std::{cell::Cell, ops::Range, rc::Rc};
 const LANE: u32 = 0x191522;
 
 impl Track {
-  fn wave(&self, source: Range<u64>) -> Div {
-    waveforms::music_wave(self.peaks.clone(), source.clone()).when(self.hits.visible, |wave| {
-      wave.child(self.hits.markers(source))
+  fn wave(&self, source: Range<u64>, region: Option<Region>, curve: VolumeCurve) -> Div {
+    let level = self.mix.level;
+    waveforms::music_wave_with_gain(self.peaks.clone(), source, move |ms| {
+      let Some(r) = region else { return 0. };
+      let tape_ms = r.tape_in_ms as f64 + (ms - r.source_in_ms as f64);
+      // Show changes relative to the track fader at a consistent scale.
+      let (gain, output) = r.levels(&curve, level, tape_ms);
+      if level == 0 {
+        gain
+      } else {
+        output * 100. / f64::from(level)
+      }
     })
   }
 }
@@ -17,10 +26,8 @@ impl Track {
 impl Music {
   pub(in crate::review) fn lane(&self, viewport: Range<u64>, duration: u64) -> Option<Div> {
     let track = self.track.as_ref()?;
-    let ramps = track
-      .placement
-      .region(duration)
-      .filter(|r| r.fade_in_ms > 0 || r.fade_out_ms > 0);
+    let region = track.placement.region(duration);
+    let ramps = region.filter(|r| r.fade_in_ms > 0 || r.fade_out_ms > 0);
     Some(
       div()
         .relative()
@@ -28,15 +35,26 @@ impl Music {
         .bg(rgb(0x14101c))
         .when(!track.mix.enabled, |lane| lane.opacity(0.4))
         .when_some(track.placement.slice(viewport), |lane, part| {
+          let graph = volume::Graph {
+            visible: part.source.clone(),
+            curve: track.curve.clone(),
+            expanded: false,
+          };
           lane.child(
             track
-              .wave(part.source)
+              .wave(part.source.clone(), region, track.curve.clone())
+              .when(track.hits.visible, |wave| {
+                wave.child(track.hits.markers(part.source))
+              })
               .absolute()
               .left(relative(part.left))
               .w(relative(part.width))
               .h_full()
               .when_some(ramps, |wave, r| {
                 wave.child(envelope::draw(r, part.tape, 0., true))
+              })
+              .when(!graph.curve.is_empty(), |wave| {
+                wave.child(graph.draw(0., Vec::new()))
               }),
           )
         }),
@@ -92,7 +110,9 @@ impl Review {
     let moving = self.tape.music_drag.is_some();
     let interactive = self.can_move_music();
     let hidden = self.waveforms.hidden;
-    let grip_height = if hidden {
+    let expanded = self.studio.volume_curve;
+    let header_only = hidden && !expanded;
+    let grip_height = if header_only {
       height
     } else if height < 29. {
       7.
@@ -125,11 +145,16 @@ impl Review {
       visible: start..end,
       height,
       width: size,
-      top: if hidden {
+      top: if header_only {
         0.
       } else {
         grip_height.min((height - 14.).max(0.))
       },
+    };
+    let graph = volume::Graph {
+      visible: part.source.clone(),
+      curve: self.displayed_volume().unwrap_or(&track.curve).clone(),
+      expanded,
     };
     let move_bounds = bounds.clone();
     let header = div()
@@ -152,7 +177,7 @@ impl Review {
       .flex()
       .items_center()
       .gap(px(4.))
-      .px(px(if hidden { 12. } else { 4. }))
+      .px(px(if header_only { 12. } else { 4. }))
       .when(grip_height > 8., |header| {
         header
           .when(interactive || moving, |bar| {
@@ -189,7 +214,7 @@ impl Review {
             cx.listener(move |v, e: &MouseDownEvent, w, cx| {
               cx.stop_propagation();
               if let Some(rect) = move_bounds.get() {
-                v.begin_music_drag(None, rect, e, w, cx);
+                v.begin_music_drag(drag::Kind::Move, rect, e, w, cx);
               }
             }),
           )
@@ -209,8 +234,14 @@ impl Review {
       .when(!hidden, |clip| {
         clip
           .child(
-            waveforms::music_wave(track.peaks.clone(), part.source.clone())
+            track
+              .wave(
+                part.source.clone(),
+                Some(envelope.region),
+                graph.curve.clone(),
+              )
               .absolute()
+              .when(expanded, |wave| wave.opacity(0.62))
               .top(px(grip_height))
               .bottom_0()
               .w_full(),
@@ -235,10 +266,13 @@ impl Review {
             envelope.region,
             part.tape,
             envelope.top,
-            !hidden,
+            !header_only,
           ))
         },
       )
+      .when(!header_only && height - grip_height >= 9., |clip| {
+        clip.child(graph.layer(self, grip_height, bounds.clone(), cx))
+      })
       .children(envelope.controls(self, bounds, cx));
     let edge = |x| {
       div()
@@ -269,12 +303,15 @@ impl Review {
     } else {
       GOLD
     };
-    let cue = if let Some(handle) = drag.handle {
-      handle.display(drag.preview.region(view.duration())?)
-    } else {
-      plan
+    let cue = match &drag.kind {
+      drag::Kind::Edge(handle) => handle.display(drag.preview.region(view.duration())?),
+      drag::Kind::Volume(g) => {
+        let level = g.preview.percent(plan.source_ms);
+        format!("{}  ·  {level}%", volume::db(level))
+      }
+      drag::Kind::Move => plan
         .hit
-        .map_or_else(|| format_time(plan.source_ms), |n| format!("Hit {n}"))
+        .map_or_else(|| format_time(plan.source_ms), |n| format!("Hit {n}")),
     };
     let label = match plan.target {
       Target::Position => "",

@@ -10,11 +10,12 @@ mod placement;
 mod prepare;
 mod timing;
 mod view;
+mod volume;
 
 use super::*;
 use crate::library::inputs::same_music_source;
 use crate::media::MusicPlayer;
-use crate::soundtrack::{AudioClip, Region};
+use crate::soundtrack::{AudioClip, Region, VolumeCurve, VolumeKey};
 pub(super) use drag::Drag;
 use handles::Handle;
 pub(super) use placement::{SourceUse, aligned_start};
@@ -50,6 +51,8 @@ pub(super) struct MusicSettings {
   pub(super) start_ms: i64,
   #[serde(default, skip_serializing_if = "AudioClip::is_default")]
   pub(super) clip: AudioClip,
+  #[serde(default, skip_serializing_if = "VolumeCurve::is_empty")]
+  pub(super) volume_keys: VolumeCurve,
   pub(super) level: u8,
   pub(super) enabled: bool,
   pub(super) solo: bool,
@@ -61,6 +64,7 @@ impl MusicSettings {
       path,
       start_ms,
       clip: AudioClip::default(),
+      volume_keys: VolumeCurve::default(),
       level: mix.level,
       enabled: mix.enabled,
       solo: mix.solo,
@@ -79,7 +83,8 @@ impl MusicSettings {
     if self.level > 100 || self.start_ms == i64::MIN {
       return Err("The music level or offset is invalid.".into());
     }
-    self.clip.validate(None)
+    self.clip.validate(None)?;
+    self.volume_keys.validate(i64::MAX as u64)
   }
 
   fn mix(&self) -> Mix {
@@ -141,6 +146,7 @@ struct Track {
   peaks: Arc<Peaks>,
   hits: hits::Hits,
   placement: Placement,
+  curve: VolumeCurve,
   running: bool,
   needs_prime: bool,
   gate: timing::StartGate,
@@ -152,6 +158,7 @@ impl Track {
   fn settings(&self) -> MusicSettings {
     MusicSettings {
       clip: self.placement.clip,
+      volume_keys: self.curve.clone(),
       ..MusicSettings::snapshot(self.path.clone(), self.placement.start_ms, self.mix)
     }
   }
@@ -175,8 +182,9 @@ impl Track {
     if !ready || (target.is_none() && !self.running) {
       return true;
     }
-    let gain = region.zip(tape_ms).map_or(0., |(r, t)| r.gain(t as f64));
-    let volume = (f64::from(volume) * gain / 100.) as f32;
+    let volume = region.zip(tape_ms).map_or(0., |(r, t)| {
+      r.levels(&self.curve, volume, t as f64).1 as f32
+    });
     if self.volume != volume {
       player.set_volume(volume);
       self.volume = volume;
@@ -386,6 +394,7 @@ impl Review {
       };
       let moved = track.placement != next;
       track.set_placement(next);
+      track.curve = settings.volume_keys.clone();
       track.mix = settings.mix();
       music.error = None;
       if moved {
@@ -492,6 +501,7 @@ impl Review {
               || same_music_source(&old.path, &settings.path))
           {
             settings.clip = old.clip;
+            settings.volume_keys = old.volume_keys;
           }
           analysis.open(settings, offscreen)
         });
@@ -608,6 +618,14 @@ impl Review {
     }
   }
 
+  /// Publish a human edit on release, before a watcher can observe the
+  /// committed mix with the previous revision. Agent writes record their
+  /// operation and actor in the dispatcher instead.
+  fn record_music_input(&mut self, before: Option<MusicSettings>, cx: &mut Context<Self>) {
+    self.remember_music(None, before);
+    self.flush_history(cx);
+  }
+
   pub(super) fn music_key(&mut self, replace: bool, window: &mut Window, cx: &mut Context<Self>) {
     if self.tape.dragging() || self.scrub.is_some() {
       return;
@@ -623,7 +641,7 @@ impl Review {
       track.mix.enabled = !self.tape.enabled || !track.mix.enabled;
       self.tape.enabled = true;
       self.music.error = None;
-      self.remember_music(None, before);
+      self.record_music_input(before, cx);
       self.focus_player(window, cx);
       self.sync_music(cx);
       cx.notify();
@@ -640,6 +658,7 @@ mod tests {
       path: std::path::absolute("reference.wav").unwrap(),
       start_ms: -725,
       clip: AudioClip::default(),
+      volume_keys: VolumeCurve::default(),
       level: 65,
       enabled: false,
       solo: true,

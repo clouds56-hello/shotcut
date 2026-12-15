@@ -125,6 +125,8 @@ fn live_draft(input: &Path, project: &Project, clips: &[Clip]) -> Result<Edit> {
     start_ms: i64,
     #[serde(default)]
     clip: crate::soundtrack::AudioClip,
+    #[serde(default)]
+    volume_keys: crate::soundtrack::VolumeCurve,
     level_percent: u8,
     enabled: bool,
     solo: bool,
@@ -158,6 +160,7 @@ fn live_draft(input: &Path, project: &Project, clips: &[Clip]) -> Result<Edit> {
         path,
         start_ms: cue.start_ms,
         clip: cue.clip,
+        volume_keys: cue.volume_keys,
         level: cue.level_percent,
         enabled: cue.enabled,
         solo: cue.solo,

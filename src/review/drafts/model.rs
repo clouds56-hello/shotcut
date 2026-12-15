@@ -410,6 +410,7 @@ mod tests {
       path: std::path::absolute("private/reference.wav").unwrap(),
       start_ms: -125,
       clip: Default::default(),
+      volume_keys: Default::default(),
       level: 35,
       enabled: true,
       solo: false,

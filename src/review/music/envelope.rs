@@ -78,7 +78,10 @@ impl Envelope {
     cx: &Context<Review>,
   ) -> Vec<Stateful<Div>> {
     let r = self.region;
-    let active = view.tape.music_drag.as_ref().and_then(|d| d.handle);
+    let active = view.tape.music_drag.as_ref().and_then(|d| match d.kind {
+      drag::Kind::Edge(handle) => Some(handle),
+      _ => None,
+    });
     let enabled = view.can_move_music();
     let mut items = Vec::new();
     if (!enabled && view.tape.music_drag.is_none())
@@ -158,7 +161,7 @@ impl Envelope {
               cx.listener(move |v, e: &MouseDownEvent, w, cx| {
                 cx.stop_propagation();
                 if let Some(bounds) = rect.get() {
-                  v.begin_music_drag(Some(handle), bounds, e, w, cx);
+                  v.begin_music_drag(drag::Kind::Edge(handle), bounds, e, w, cx);
                 }
               }),
             )

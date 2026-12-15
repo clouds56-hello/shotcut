@@ -47,8 +47,10 @@ impl Analysis {
     let (duration, player) = MusicPlayer::open(&settings.path, offscreen)?;
     let duration_ms = self.duration_ms.min(duration);
     settings.clip.validate(Some(duration_ms))?;
+    settings.volume_keys.validate(duration_ms)?;
     Ok(Track {
       mix: settings.mix(),
+      curve: settings.volume_keys,
       path: settings.path,
       player,
       placement: Placement {

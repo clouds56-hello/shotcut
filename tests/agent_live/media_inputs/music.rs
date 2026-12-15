@@ -1,5 +1,8 @@
 use super::*;
 
+#[path = "music/volume.rs"]
+mod volume;
+
 fn cues() -> (tempfile::TempDir, Viewer, Value) {
   let (folder, root) = project();
   let status = Command::new(env::var_os("CLIP_REVIEW_FFMPEG").unwrap_or_else(|| "ffmpeg".into()))

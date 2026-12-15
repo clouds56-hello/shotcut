@@ -41,6 +41,8 @@ pub(super) struct Connection {
   #[cfg(feature = "visual-tests")]
   pub(super) grid_slider: std::rc::Rc<std::cell::Cell<Option<Bounds<Pixels>>>>,
   #[cfg(feature = "visual-tests")]
+  pub(super) volume_chart: std::rc::Rc<std::cell::Cell<Option<Bounds<Pixels>>>>,
+  #[cfg(feature = "visual-tests")]
   pub(super) tape_strip: std::rc::Rc<std::cell::Cell<Option<Bounds<Pixels>>>>,
   #[cfg(feature = "visual-tests")]
   pub(super) file_ruler: std::rc::Rc<std::cell::Cell<Option<Bounds<Pixels>>>>,
@@ -62,6 +64,7 @@ impl Connection {
     {
       self.file_ruler.set(None);
       self.grid_slider.set(None);
+      self.volume_chart.set(None);
       self.tape_strip.set(None);
       self.file_buttons.borrow_mut().clear();
       self.pool_thumbnails.borrow_mut().clear();
@@ -87,6 +90,8 @@ const OPS: &[&str] = &[
   "test_monitor",
   #[cfg(feature = "visual-tests")]
   "test_motion_key",
+  #[cfg(feature = "visual-tests")]
+  "test_volume",
   "capabilities",
   "assets",
   "camera",
@@ -160,8 +165,10 @@ fn read_only(command: &Value) -> bool {
     Some("trim") => command["dry_run"] == true,
     Some("edit" | "notes") => matches!(action, Some("list" | "export")),
     Some("music") => {
-      matches!(action, None | Some("state" | "hits" | "tracks" | "sample"))
-        || (matches!(action, Some("place" | "clip")) && command["dry_run"] == true)
+      matches!(
+        action,
+        None | Some("state" | "hits" | "tracks" | "sample" | "keys")
+      ) || (matches!(action, Some("place" | "clip" | "volume")) && command["dry_run"] == true)
     }
     _ => false,
   }
@@ -174,6 +181,8 @@ enum Command {
   WindowFrame {},
   #[cfg(feature = "visual-tests")]
   TestMotionKey(gestures::MotionGesture),
+  #[cfg(feature = "visual-tests")]
+  TestVolume(gestures::VolumeGesture),
   #[cfg(feature = "visual-tests")]
   TestMonitor {
     control: String,
@@ -536,6 +545,7 @@ impl Review {
       "decision":self.flag_filter, "flag_counts":self.preview.is_none().then_some(self.flag_counts),
     });
     let sequence = self.preview.is_some();
+    view["volume_curve"] = json!(sequence.then_some(self.studio.volume_curve));
     view["hovered_key"] = json!(self.hovered_key_state());
     view["sequence_tabs"] = self.sequence_tab_state();
     view["monitor_sections"] = json!(self.monitor_sections(layout.viewer, inspector));
@@ -848,13 +858,19 @@ impl Review {
         });
         capabilities["comparison_layouts"] = json!(["split", "single", "wipe"]);
         capabilities["music_actions"] = json!([
-          "state", "tracks", "load", "set", "hits", "place", "clip", "sample", "align", "undo",
-          "remove"
+          "state", "tracks", "load", "set", "hits", "place", "clip", "keys", "volume", "sample",
+          "align", "undo", "remove"
         ]);
         capabilities["music_place"] = json!({"source":["source_ms","hit"],"target":["tape_ms","shot_id"],"default_target":"playhead","dry_run":true});
         capabilities["music_clip"] = json!({
           "source":["in_ms","out_ms"],"placement":"tape_ms",
           "linear_fades":["fade_in_ms","fade_out_ms"],"reset":true,"dry_run":true
+        });
+        capabilities["music_volume"] = json!({
+          "actions":["keys","set","remove_source_ms","duck"],"dry_run":true,
+          "max_keys":crate::soundtrack::VolumeCurve::MAX_KEYS,
+          "gain_percent":[0,crate::soundtrack::VolumeCurve::MAX_GAIN],
+          "interpolation":"linear_amplitude"
         });
         capabilities["assets_actions"] = json!(assets::ACTIONS);
         capabilities["assets_layouts"] = json!(["dock", "browser"]);
@@ -987,6 +1003,8 @@ impl Review {
       }
       #[cfg(feature = "visual-tests")]
       Command::TestMotionKey(gesture) => self.test_motion_key(gesture, window, cx)?,
+      #[cfg(feature = "visual-tests")]
+      Command::TestVolume(gesture) => self.test_volume(gesture, window, cx)?,
       #[cfg(feature = "visual-tests")]
       Command::TestMonitor {
         control,

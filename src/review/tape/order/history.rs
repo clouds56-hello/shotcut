@@ -374,6 +374,26 @@ fn describe_music(before: Option<&MusicSettings>, after: Option<&MusicSettings>)
   if from.level != to.level {
     lines.push(format!("A2 level   {}% → {}%", from.level, to.level));
   }
+  if from.volume_keys != to.volume_keys {
+    let a = from.volume_keys.keys();
+    let b = to.volume_keys.keys();
+    lines.push(if a.len() != b.len() {
+      format!("A2 volume keys   {} → {}", a.len(), b.len())
+    } else {
+      let mut changed = a.iter().zip(b).filter(|(old, new)| old != new);
+      match (changed.next(), changed.next()) {
+        (Some((old, new)), None) if old.source_ms == new.source_ms => {
+          format!("A2 gain   {}% → {}%", old.gain_percent, new.gain_percent)
+        }
+        (Some((_, new)), None) => format!(
+          "A2 key   {} · {}%",
+          crate::library::format_time(new.source_ms),
+          new.gain_percent
+        ),
+        _ => "A2 volume curve".to_owned(),
+      }
+    });
+  }
   for (edge, before, after) in [
     ("In", Some(from.clip.in_ms), Some(to.clip.in_ms)),
     ("Out", from.clip.out_ms, to.clip.out_ms),

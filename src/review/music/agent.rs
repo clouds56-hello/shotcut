@@ -14,6 +14,12 @@ enum Command {
   Set(Changes),
   Place(placement::Request),
   Clip(clip::Patch),
+  Volume(volume::Patch),
+  Keys {
+    #[serde(default)]
+    offset: usize,
+    limit: Option<usize>,
+  },
   Sample {
     tape_ms: u64,
   },
@@ -25,6 +31,11 @@ enum Command {
   Align {},
   Undo {},
   Remove {},
+}
+
+enum Edit {
+  Placement(Placement),
+  Volume(VolumeCurve),
 }
 
 fn tracks(paths: &[PathBuf]) -> Value {
@@ -75,7 +86,14 @@ fn parse(mut args: Value) -> Result<Command, String> {
   if fields.is_empty() {
     return Ok(Command::State {});
   }
-  if fields.values().any(Value::is_null) {
+  fn contains_null(value: &Value) -> bool {
+    match value {
+      Value::Object(fields) => fields.values().any(contains_null),
+      Value::Array(entries) => entries.iter().any(contains_null),
+      value => value.is_null(),
+    }
+  }
+  if fields.values().any(contains_null) {
     return Err("Omit unused music fields instead of sending null.".into());
   }
   serde_json::from_value(args).map_err(|_| "Invalid music action or fields.".into())
@@ -190,6 +208,9 @@ impl Review {
     let (start_ms, mix) = music.controls();
     let (source_muted, output_level) = music.monitor_levels(target.tape.enabled, self.muted);
     let referenced = track.is_some() || music.unresolved.is_some();
+    let curve = track
+      .map(|t| &t.curve)
+      .or_else(|| music.unresolved.as_ref().map(|m| &m.volume_keys));
     let duration = target.tape.duration();
     json!({
       "attached": track.is_some(),
@@ -207,6 +228,8 @@ impl Review {
       "start_ms": referenced.then_some(start_ms),
       "clip": track.map(|t| t.placement.clip).or_else(|| music.unresolved.as_ref().map(|m| m.clip)),
       "region": music.region(duration),
+      "volume_key_count":curve.map_or(0, |v| v.keys().len()),
+      "volume_id":curve.filter(|v| !v.is_empty()).map(control::fingerprint),
       "drag": target.tape.music_drag.as_ref().map(Drag::state),
       "level": referenced.then_some(mix.level),
       "enabled": referenced.then_some(mix.enabled),
@@ -248,12 +271,27 @@ impl Review {
         .as_ref()
         .ok_or("No music track is loaded.")?;
       let region = track.placement.region(duration);
-      let gain = region.map_or(0., |r| r.gain(tape_ms as f64));
       let (_, level) = track.mix.levels(target.tape.enabled, false);
+      let (gain, output) =
+        region.map_or((0., 0.), |r| r.levels(&track.curve, level, tape_ms as f64));
       return Ok(json!({
         "tape_ms":tape_ms, "source_ms":region.and_then(|r| r.source_at(tape_ms)),
-        "gain":gain, "level_percent":f64::from(level)*gain,
+        "gain":gain, "level_percent":output*100.,
       }));
+    }
+    if let Command::Keys { offset, limit } = command {
+      let track = target
+        .music
+        .track
+        .as_ref()
+        .ok_or("No music track is loaded.")?;
+      return volume::page(
+        &track.curve,
+        track.placement,
+        duration,
+        offset,
+        limit.unwrap_or(100),
+      );
     }
     if let Command::Hits { offset, limit } = command {
       let track = target
@@ -272,8 +310,10 @@ impl Review {
     if parked.is_none() && self.comparing_versions() {
       return Err("Saved version comparison is read-only.".into());
     }
-    if matches!(command, Command::Clip(_) | Command::Place(_))
-      && parked.is_none()
+    if matches!(
+      command,
+      Command::Clip(_) | Command::Place(_) | Command::Volume(_)
+    ) && parked.is_none()
       && self.comparison.active()
     {
       return Err("Finish comparing the cut before editing the music clip.".into());
@@ -285,7 +325,6 @@ impl Review {
         .music
         .track
         .as_ref()
-        .map(|t| t.placement)
         .ok_or("No music track is loaded.")
     };
     let plan = match &command {
@@ -301,22 +340,31 @@ impl Review {
           return Ok(json!(spot));
         }
         Some((
-          Placement {
+          Edit::Placement(Placement {
             start_ms: spot.start_ms,
-            ..current()?
-          },
+            ..current()?.placement
+          }),
           json!(spot),
         ))
       }
       Command::Clip(request) => {
-        let mut placement = current()?;
+        let mut placement = current()?.placement;
         let edit = request.plan(placement, duration)?;
         if request.dry_run {
           return Ok(json!(edit));
         }
         placement.start_ms = edit.start_ms;
         placement.clip = edit.clip;
-        Some((placement, json!(edit)))
+        Some((Edit::Placement(placement), json!(edit)))
+      }
+      Command::Volume(request) => {
+        let track = current()?;
+        let curve = request.plan(track, target.tape)?;
+        let data = json!({"keys":curve,"changed":curve!=track.curve});
+        if request.dry_run {
+          return Ok(data);
+        }
+        Some((Edit::Volume(curve), data))
       }
       _ => None,
     };
@@ -369,8 +417,11 @@ impl Review {
     let track = music.track.as_mut().ok_or("No music track is loaded.")?;
     let original = track.placement;
     let response = match (command, plan) {
-      (_, Some((next, data))) => {
-        track.set_placement(next);
+      (_, Some((edit, data))) => {
+        match edit {
+          Edit::Placement(next) => track.set_placement(next),
+          Edit::Volume(curve) => track.curve = curve,
+        }
         Some(data)
       }
       (Command::Set(changes), _) => {

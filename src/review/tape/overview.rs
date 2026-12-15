@@ -649,7 +649,7 @@ impl Review {
         if let Some(bounds) = drag.get() {
           if view.tape.music_drag.is_some() {
             if event.pressed_button == Some(MouseButton::Left) {
-              view.move_music_drag(event.position.x, event.modifiers.alt, false, cx);
+              view.move_music_drag(event.position, event.modifiers.alt, false, cx);
             } else {
               view.cancel_music_drag(cx);
             }
@@ -697,7 +697,7 @@ impl Review {
         MouseButton::Left,
         cx.listener(move |view, event: &MouseUpEvent, _, cx| {
           if view.tape.music_drag.is_some() {
-            view.move_music_drag(event.position.x, event.modifiers.alt, true, cx);
+            view.move_music_drag(event.position, event.modifiers.alt, true, cx);
           } else if let Some(bounds) = up.get() {
             view.move_tape_drag(bounds, event.position, true, cx);
           }
@@ -706,8 +706,20 @@ impl Review {
       .on_mouse_up_out(
         MouseButton::Left,
         cx.listener(move |view, event: &MouseUpEvent, _, cx| {
-          if view.tape.music_drag.is_some() {
-            view.cancel_music_drag(cx);
+          if let Some(drag) = &view.tape.music_drag {
+            // The bottom of the volume graph is silence. A downward drag
+            // can naturally end below the lane without leaving A2 in time.
+            if drag.adjusting_volume()
+              && outside.get().is_some_and(|r| {
+                event.position.x >= r.left()
+                  && event.position.x < r.right()
+                  && event.position.y >= r.bottom()
+              })
+            {
+              view.move_music_drag(event.position, event.modifiers.alt, true, cx);
+            } else {
+              view.cancel_music_drag(cx);
+            }
           } else if view.tape.cancel_move() {
             cx.notify();
           } else if let Some(bounds) = outside.get() {

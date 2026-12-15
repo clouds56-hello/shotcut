@@ -3,6 +3,9 @@
 use serde::{Deserialize, Serialize};
 use std::ops::Range;
 
+mod volume;
+pub(crate) use volume::{VolumeCurve, VolumeKey};
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub(crate) struct AudioClip {
@@ -96,6 +99,20 @@ impl Region {
     } else {
       1.
     }
+  }
+
+  /// Evaluate the same source-relative volume and sequence-relative fades
+  /// for the monitor, the agent and each rendered sample.
+  pub fn levels(self, curve: &VolumeCurve, level: u8, tape_ms: f64) -> (f64, f64) {
+    let envelope = self.gain(tape_ms);
+    let source = self.source_in_ms as f64 + (tape_ms - self.tape_in_ms as f64);
+    let gain = curve.gain(source);
+    // The native player accepts 0..1. Limit boosts before the edge fades
+    // so a boosted region still fades over its entire requested duration.
+    (
+      gain * envelope,
+      (gain * f64::from(level) / 100.).min(1.) * envelope,
+    )
   }
 }
 

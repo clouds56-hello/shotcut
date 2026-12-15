@@ -113,7 +113,13 @@ impl Review {
       available,
     );
     // Keep the auto-sized waveform legible beneath the A2 name strip.
-    if self.music.attached() && !self.waveforms.hidden && self.studio.tracks.audio_height == 0 {
+    if self.music.attached() && self.studio.volume_curve {
+      let spare = available - tracks.video - tracks.source_audio - tracks.music;
+      tracks.music += spare.floor().clamp(0., (92. - tracks.music).max(0.));
+    } else if self.music.attached()
+      && !self.waveforms.hidden
+      && self.studio.tracks.audio_height == 0
+    {
       let spare = available - tracks.video - tracks.source_audio - tracks.music;
       tracks.music += spare.floor().clamp(0., 14.);
     }

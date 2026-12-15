@@ -394,19 +394,44 @@ impl Review {
 }
 
 pub(super) fn music_wave(peaks: Arc<Peaks>, source: Range<u64>) -> Div {
+  music_wave_with_gain(peaks, source, |_| 1.)
+}
+
+/// Sample the displayed part of the clip in source time. The source
+/// viewer keeps its raw waveform while A2 previews the changing envelope.
+pub(super) fn music_wave_with_gain(
+  peaks: Arc<Peaks>,
+  source: Range<u64>,
+  gain: impl Fn(f64) -> f64 + 'static,
+) -> Div {
   div().relative().overflow_hidden().bg(rgb(0x292238)).child(
     canvas(
       |_, _, _| (),
       move |bounds, (), window, _| {
-        paint(
-          &peaks,
-          source.clone(),
-          None,
+        let width = pixel_width(bounds);
+        let step = (source.end - source.start) as f64 / width.max(1) as f64;
+        let columns = peaks
+          .columns(source.clone(), width, None)
+          .enumerate()
+          .take(if peaks.silent { 0 } else { width })
+          .map(|(i, level)| {
+            let level_gain = gain(source.start as f64 + (i as f64 + 0.5) * step);
+            let scale = |n: u16| (f64::from(n) * level_gain).round() as u16;
+            (
+              i,
+              peaks::Level {
+                peak: scale(level.peak),
+                rms: scale(level.rms),
+              },
+            )
+          });
+        paint_columns(
+          columns,
           Palette::Music,
           WaveformScale::Normal,
           bounds,
           window,
-        )
+        );
       },
     )
     .absolute()
