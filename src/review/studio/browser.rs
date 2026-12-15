@@ -538,6 +538,9 @@ impl Review {
       Scope::Files => return self.recording_item(row, layout, window, cx, entity),
     };
     let clip = self.library.clips.get(index)?;
+    let image = clip.image_sha256.is_some();
+    let still_source = key.is_none() && image;
+    let quality = clip.reviewed_quality();
     let (title, range, duration, selected) = if let Some(key) = key {
       let timing = self.tape.timing();
       (
@@ -548,7 +551,11 @@ impl Review {
       )
     } else {
       (
-        format!("#{:03}", index + 1),
+        if image {
+          clip.source_file.clone()
+        } else {
+          format!("#{:03}", index + 1)
+        },
         clip.start_ms..clip.end_ms,
         clip.end_ms - clip.start_ms,
         if self.source_viewer_visible() && self.studio.lookup.is_none() {
@@ -579,7 +586,11 @@ impl Review {
           cx,
         )
       });
-    let duration = format!("{:.1}s", duration as f64 / 1000.);
+    let duration = if still_source {
+      "Still".to_string()
+    } else {
+      format!("{:.1}s", duration as f64 / 1000.)
+    };
     let action = if key.is_some() {
       "Seek to shot"
     } else if self.source_viewer_visible() {
@@ -631,71 +642,77 @@ impl Review {
             .unwrap_or_default()
         )))
       });
-    item = if grid {
-      item
-        .w(px(layout.tile_width()))
-        .h(px(layout.row_height()))
-        .pt(px(4.))
-        .gap(px(2.))
-        .flex_col()
-        .child(thumbnail)
-        .child(
-          div()
-            .w(px(layout.picture_width()))
-            .flex()
-            .items_center()
-            .gap_1()
-            .child(name)
-            .when(key.is_none(), |d| {
-              d.child(
+    item =
+      if grid {
+        item
+          .w(px(layout.tile_width()))
+          .h(px(layout.row_height()))
+          .pt(px(4.))
+          .gap(px(2.))
+          .flex_col()
+          .child(thumbnail)
+          .child(
+            div()
+              .w(px(layout.picture_width()))
+              .flex()
+              .items_center()
+              .gap_1()
+              .child(name)
+              .when_some(quality.filter(|_| key.is_none()), |d, q| {
+                d.child(
+                  div()
+                    .text_color(rgb(MUTED))
+                    .text_size(px(10.))
+                    .child(format!("{} / 5", q.score)),
+                )
+              }),
+          )
+      } else {
+        item
+          .w_full()
+          .h(px(layout.row_height()))
+          .px_2()
+          .gap_2()
+          .border_l_2()
+          .border_color(rgb(if selected { ACCENT } else { PANEL }))
+          .child(thumbnail)
+          .child(
+            div()
+              .flex_1()
+              .min_w(px(0.))
+              .flex()
+              .flex_col()
+              .child(
                 div()
+                  .flex()
+                  .items_center()
+                  .gap_1()
+                  .child(name)
+                  .child(div().flex_none().text_color(rgb(MUTED)).child(duration)),
+              )
+              .child(div().w_full().truncate().child(
+                if still_source && clip.description == title {
+                  format!("#{:03}   ·   Still image", index + 1)
+                } else {
+                  clip.description.clone()
+                },
+              ))
+              .child(
+                div()
+                  .flex()
+                  .gap_2()
                   .text_color(rgb(MUTED))
                   .text_size(px(10.))
-                  .child(format!("{} / 5", clip.image_quality.score)),
-              )
-            }),
-        )
-    } else {
-      item
-        .w_full()
-        .h(px(layout.row_height()))
-        .px_2()
-        .gap_2()
-        .border_l_2()
-        .border_color(rgb(if selected { ACCENT } else { PANEL }))
-        .child(thumbnail)
-        .child(
-          div()
-            .flex_1()
-            .min_w(px(0.))
-            .flex()
-            .flex_col()
-            .child(
-              div()
-                .flex()
-                .items_center()
-                .gap_1()
-                .child(name)
-                .child(div().flex_none().text_color(rgb(MUTED)).child(duration)),
-            )
-            .child(div().w_full().truncate().child(clip.description.clone()))
-            .child(
-              div()
-                .flex()
-                .gap_2()
-                .text_color(rgb(MUTED))
-                .text_size(px(10.))
-                .child(
-                  div()
-                    .flex_none()
-                    .child(format!("{} / 5    {source_time}", clip.image_quality.score)),
-                )
-                .when(layout.width >= 315, |d| {
-                  d.child(source_label(&clip.source_file).flex_1())
-                }),
-            ),
-        )
-    };
+                  .child(div().flex_none().child(
+                    quality.map_or_else(|| "Unrated".to_owned(), |q| format!("{} / 5", q.score)),
+                  ))
+                  .when(!image, |d| d.child(source_time))
+                  .when(layout.width >= 315 && !image, |d| {
+                    d.child(source_label(&clip.source_file).flex_1())
+                  }),
+              ),
+          )
+      };
     Some(item.on_click(move |event, w, cx| {
       let _ = weak.update(cx, |v, cx| {
         if v.preview.is_none() || v.tape.dragging() || v.scrub.is_some() || v.notes.composing() {

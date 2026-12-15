@@ -164,7 +164,7 @@ impl Review {
             thumbnail_width,
             cursor,
             filmstrips.then(|| Marker::row(clip, marker)),
-            !state.skim.disabled && state.source_dir.is_some(),
+            !state.skim.disabled && state.source_dir.is_some() && clip.image_sha256.is_none(),
           );
           let slot = slot.children(state.library_uses.thumbnail(clip, thumbnail_width, false));
           let weak = view.downgrade();
@@ -320,7 +320,7 @@ impl Review {
   ) -> Vec<Option<Arc<RenderImage>>> {
     let source = self.source_dir.as_deref();
     let poster = self.thumbnails.get(source, clip, window, cx);
-    if !self.panels.filmstrips {
+    if !self.panels.filmstrips || clip.image_sha256.is_some() {
       return vec![poster];
     }
     let Some(image) = poster else {
@@ -463,7 +463,8 @@ fn clip_row(
   flag: Option<crate::decisions::Decision>,
   usage: String,
 ) -> Stateful<Div> {
-  let duration = format!("{:.2}s", (clip.end_ms - clip.start_ms) as f64 / 1000.);
+  let image = clip.image_sha256.is_some();
+  let quality = clip.reviewed_quality();
   div()
     .id(SharedString::from(clip.segment_id.clone()))
     .w_full()
@@ -495,6 +496,9 @@ fn clip_row(
             .flex()
             .items_center()
             .gap_1()
+            .when(image, |row| {
+              row.child(Icon::Image.glyph(ACCENT).size(px(14.)))
+            })
             .child(
               source_label(&clip.source_file)
                 .flex_1()
@@ -502,27 +506,44 @@ fn clip_row(
                 .text_color(rgb(if selected { ACCENT } else { TEXT })),
             )
             .when_some(flag, |row, flag| row.child(flag.badge()))
-            .child(
-              div()
-                .text_color(rgb(MUTED))
-                .child(format!("{}/5", clip.image_quality.score)),
-            ),
+            .when_some(quality, |row, q| {
+              row.child(div().text_color(rgb(MUTED)).child(format!("{}/5", q.score)))
+            }),
         )
-        .child(div().truncate().child(clip.description.clone()))
+        .child(
+          div()
+            .truncate()
+            .child(if image && clip.description == clip.source_file {
+              if quality.is_none() {
+                "Still image · Unrated"
+              } else {
+                "Still image"
+              }
+              .to_owned()
+            } else {
+              clip.description.clone()
+            }),
+        )
         .child(
           div()
             .flex()
             .justify_between()
             .text_color(rgb(MUTED))
             .text_size(px(11.))
-            .child(
-              div()
-                .truncate()
-                .font_family("Menlo")
-                .when(skim.is_some(), |label| label.text_color(rgb(ACCENT)))
-                .child(skim.unwrap_or_else(|| format_time(clip.start_ms))),
-            )
-            .child(duration)
+            .when(!image, |row| {
+              row
+                .child(
+                  div()
+                    .truncate()
+                    .font_family("Menlo")
+                    .when(skim.is_some(), |label| label.text_color(rgb(ACCENT)))
+                    .child(skim.unwrap_or_else(|| format_time(clip.start_ms))),
+                )
+                .child(format!(
+                  "{:.2}s",
+                  (clip.end_ms - clip.start_ms) as f64 / 1000.
+                ))
+            })
             .child(usage),
         ),
     )

@@ -122,11 +122,13 @@ impl ClipUses {
         .top_0()
         .w_full()
         .h(px(23.))
-        .children(retained_strip(
-          span,
-          width,
-          placements.iter().map(|p| &p.retained),
-        ))
+        .when(clip.image_sha256.is_none(), |d| {
+          d.children(retained_strip(
+            span,
+            width,
+            placements.iter().map(|p| &p.retained),
+          ))
+        })
         .when(badge, |d| d.child(usage_badge(placements.len()))),
     )
   }

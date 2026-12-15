@@ -88,7 +88,7 @@ impl NewClip {
       start_ms: range.start,
       end_ms: range.end,
       description: self.description.trim().to_owned(),
-      image_quality: self.image_quality,
+      image_quality: Some(self.image_quality),
       time_points: self.time_points,
       editorial_note: self.editorial_note,
       used_in: Vec::new(),

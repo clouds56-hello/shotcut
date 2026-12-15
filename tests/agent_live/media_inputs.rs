@@ -252,6 +252,29 @@ fn media_inputs_buttons_preview_and_insert_on_the_selected_sequence() {
   assert_eq!(v.state["music"]["level"], 25);
   click(&mut v, "assets-close");
   assert_eq!(v.state["assets"]["open"], false);
+  let photo_id = v.timeline()["shots"][1]["clip_id"].clone();
+  let clips = v.call(json!({"op":"clips"}))["data"]["clips"].take();
+  let photo = clips
+    .as_array()
+    .unwrap()
+    .iter()
+    .find(|c| c["clip_id"] == photo_id)
+    .unwrap();
+  assert_eq!(photo["kind"], "image");
+  assert_eq!(photo["max_hold_ms"], 60000);
+  assert_eq!(photo.get("image_quality"), Some(&Value::Null));
+  v.change(json!({"op":"view","zoom":"fit"}));
+  v.change(json!({"op":"media_pool","action":"test_menu","shot_id":"cover-1"}));
+  click(&mut v, "key-up");
+  assert_eq!(v.state["view"]["source_menu"]["highlighted"], "clips");
+  click(&mut v, "find-pool-clip");
+  assert_eq!(v.state["view"]["library_reveal"]["clip_id"], photo_id);
+  click(&mut v, "pool-back");
+  v.change(json!({"op":"project","action":"library"}));
+  v.change(json!({"op":"filter","score":4}));
+  assert_eq!(v.state["visible_count"], 3);
+  v.change(json!({"op":"filter","query":"cover"}));
+  assert_eq!(v.state["visible_count"], 1);
 }
 
 #[test]

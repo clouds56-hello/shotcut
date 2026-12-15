@@ -373,7 +373,7 @@ impl Review {
         })
         .on_click(cx.listener(move |view, _, window, cx| view.set_point(Some(index), window, cx)))
     });
-    let quality = &clip.image_quality;
+    let quality = clip.reviewed_quality();
     div()
       .w(px(f32::from(width)))
       .flex_none()
@@ -415,14 +415,21 @@ impl Review {
                   .child(clip.description.clone()),
               )
               .child(self.placement_list(clip, cx))
-              .child(
+              .child(if clip.image_sha256.is_some() {
+                div()
+                  .flex()
+                  .justify_between()
+                  .text_color(rgb(MUTED))
+                  .child("Maximum hold")
+                  .child(timecode(format_time(library::inputs::HOLD_MS)))
+              } else {
                 div()
                   .flex()
                   .justify_between()
                   .child(timecode(format_time(clip.start_ms)))
                   .child(div().text_color(rgb(MUTED)).child("–"))
-                  .child(timecode(format_time(clip.end_ms))),
-              ),
+                  .child(timecode(format_time(clip.end_ms)))
+              }),
           )
           .when(!clip.time_points.is_empty(), |panel| {
             panel
@@ -432,17 +439,21 @@ impl Review {
           .child(
             section_header("Image quality").child(
               div()
-                .text_color(rgb(ACCENT))
-                .child(format!("{} / 5", quality.score)),
+                .text_color(rgb(if quality.is_some() { ACCENT } else { MUTED }))
+                .child(
+                  quality.map_or_else(|| "Unrated".to_owned(), |q| format!("{} / 5", q.score)),
+                ),
             ),
           )
-          .child(
-            div()
-              .p_3()
-              .line_height(px(19.))
-              .text_color(rgb(MUTED))
-              .child(quality.reason.clone()),
-          )
+          .when_some(quality, |panel, q| {
+            panel.child(
+              div()
+                .p_3()
+                .line_height(px(19.))
+                .text_color(rgb(MUTED))
+                .child(q.reason.clone()),
+            )
+          })
           .when_some(clip.editorial_note.as_ref(), |this, note| {
             this.child(section_header("Editorial note")).child(
               div()

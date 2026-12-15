@@ -1,7 +1,7 @@
 //! Photos and sound files have their own index. Nothing here extends the
 //! recording tape or creates a clip until a photo is actually used.
 use super::{
-  Clip, ImageQuality,
+  Clip,
   storage::{filename, fingerprint, folder, hash_file, hex, stamp, valid_digest},
 };
 use anyhow::{Context as _, Result, ensure};
@@ -153,10 +153,7 @@ impl Asset {
       end_ms: HOLD_MS,
       description: self.file_name.clone(),
       time_points: vec![],
-      image_quality: ImageQuality {
-        score: 3,
-        reason: "Imported still, pending review.".into(),
-      },
+      image_quality: None,
       used_in: vec![],
       editorial_note: None,
       framing: None,

@@ -287,7 +287,7 @@ impl Review {
           let mark = weak.clone();
           let marked = state.files.marked_range(state.files.selected()?)
             == Some(&(clip.start_ms..clip.end_ms));
-          let quality = &clip.image_quality;
+          let quality = clip.reviewed_quality()?;
           let start = clip.start_ms;
           let generation = state.media_generation;
           Some(

@@ -144,6 +144,11 @@ impl Review {
     let picture = picture.id(("pool-thumbnail", item.row()));
     #[cfg(feature = "visual-tests")]
     let picture = picture.child(self.measure_pool_thumbnail(item.row()));
+    if let PoolItem::Clip(index) = item
+      && self.library.clips[index].image_sha256.is_some()
+    {
+      return picture;
+    }
     let Some(span) = item.span(self).filter(|_| !self.skim.disabled) else {
       return picture;
     };

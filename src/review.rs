@@ -621,9 +621,11 @@ impl Review {
   fn matches_library_filters(&self, index: usize, clip: &Clip, terms: &[&str]) -> bool {
     self.files.includes_clip(clip)
       && self.usage.matches(self.library_uses.used(clip))
-      && self
-        .score
-        .is_none_or(|score| clip.image_quality.score == score)
+      && self.score.is_none_or(|score| {
+        clip
+          .reviewed_quality()
+          .is_some_and(|quality| quality.score == score)
+      })
       && terms
         .iter()
         .all(|term| self.search_index[index].contains(term))
@@ -1217,7 +1219,7 @@ fn search_text(clip: &Clip) -> String {
     clip.segment_id,
     clip.source_collection,
     clip.description,
-    clip.image_quality.reason
+    clip.reviewed_quality().map_or("", |q| &q.reason)
   );
   // A relink can change the displayed filename. Searches from either
   // the original metadata or the current recording should still match.

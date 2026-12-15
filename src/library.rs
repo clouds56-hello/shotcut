@@ -28,7 +28,7 @@ pub struct Clip {
   pub description: String,
   #[serde(default)]
   pub time_points: Vec<TimePoint>,
-  pub image_quality: ImageQuality,
+  pub image_quality: Option<ImageQuality>,
   #[serde(default)]
   pub used_in: Vec<String>,
   pub editorial_note: Option<String>,
@@ -144,6 +144,16 @@ fn read_clip(entry: &fs::DirEntry) -> Result<Clip, String> {
 }
 
 impl Clip {
+  /// Earlier photo imports wrote a fixed middle score before any review.
+  /// Recognize only that exact placeholder and preserve the saved metadata.
+  pub(crate) fn reviewed_quality(&self) -> Option<&ImageQuality> {
+    self.image_quality.as_ref().filter(|quality| {
+      !(self.image_sha256.is_some()
+        && quality.score == 3
+        && quality.reason == "Imported still, pending review.")
+    })
+  }
+
   pub fn source_basename(&self) -> Result<&Path, String> {
     let name = Path::new(&self.source_file);
     let mut components = name.components();
@@ -187,11 +197,18 @@ impl Clip {
     if self.start_ms >= self.end_ms {
       return Err("The clip end must be later than its start.".into());
     }
-    if self.description.trim().is_empty() || self.image_quality.reason.trim().is_empty() {
-      return Err("The clip description and image quality reason must be non-empty.".into());
+    if self.description.trim().is_empty() {
+      return Err("The clip description must be non-empty.".into());
     }
-    if !(1..=5).contains(&self.image_quality.score) {
-      return Err("The image quality score must be an integer from 1 through 5.".into());
+    if let Some(quality) = &self.image_quality {
+      if quality.reason.trim().is_empty() {
+        return Err("The image quality reason must be non-empty.".into());
+      }
+      if !(1..=5).contains(&quality.score) {
+        return Err("The image quality score must be an integer from 1 through 5.".into());
+      }
+    } else if self.image_sha256.is_none() {
+      return Err("A video clip requires an image quality score and reason.".into());
     }
     for point in &self.time_points {
       if point.time_ms < self.start_ms || point.time_ms >= self.end_ms {

@@ -79,8 +79,31 @@ mod tests {
       assert!(clip.write_new(dir.path()).is_err());
     }
     let mut invalid = new_clip();
-    invalid.image_quality.score = 0;
+    invalid.image_quality.as_mut().unwrap().score = 0;
     assert!(invalid.write_new(dir.path()).is_err());
     assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 0);
+  }
+
+  #[test]
+  fn unreviewed_images_have_no_rating_and_video_still_requires_one() {
+    let mut clip = new_clip();
+    clip.image_quality = None;
+    assert!(clip.check_new().is_err());
+    clip.source_file = "cover.jpg".into();
+    clip.image_sha256 = Some("a".repeat(64));
+    clip.start_ms = 0;
+    clip.end_ms = crate::library::inputs::HOLD_MS;
+    clip.check_new().unwrap();
+    assert!(clip.reviewed_quality().is_none());
+    let stored = serde_json::to_value(&clip).unwrap();
+    assert_eq!(stored.get("image_quality"), Some(&serde_json::Value::Null));
+    let mut old: Clip = serde_json::from_value(stored).unwrap();
+    old.image_quality = Some(crate::library::ImageQuality {
+      score: 3,
+      reason: "Imported still, pending review.".into(),
+    });
+    assert!(old.reviewed_quality().is_none());
+    old.image_quality.as_mut().unwrap().reason = "Soft edges in the snow".into();
+    assert_eq!(old.reviewed_quality().unwrap().score, 3);
   }
 }

@@ -571,10 +571,10 @@ mod tests {
       end_ms,
       description: "Walk".into(),
       time_points: vec![],
-      image_quality: crate::library::ImageQuality {
+      image_quality: Some(crate::library::ImageQuality {
         score: 4,
         reason: "Clear".into(),
-      },
+      }),
       used_in: vec![],
       editorial_note: None,
       framing: None,

@@ -152,6 +152,13 @@ impl Review {
         };
         let source = &self.library.clips[index];
         let mut clip = json!(source);
+        if source.image_sha256.is_some() {
+          clip["kind"] = json!("image");
+          clip["max_hold_ms"] = json!(library::inputs::HOLD_MS);
+          clip["image_quality"] = json!(source.reviewed_quality());
+        } else {
+          clip["kind"] = json!("video");
+        }
         clip["used"] = json!(uses.used(source));
         if let Some(placements) = uses.placements(source) {
           clip["project_uses"] = json!(placements);
