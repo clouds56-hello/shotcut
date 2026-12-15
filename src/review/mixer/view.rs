@@ -423,7 +423,7 @@ impl Review {
       "Unavailable"
     } else if current.is_none() {
       "Reading…"
-    } else if self.tape.mixer_drag.is_some() {
+    } else if self.tape.mixer_drag.is_some() || faders.clip.is_some() {
       "Preview"
     } else {
       "dBFS"

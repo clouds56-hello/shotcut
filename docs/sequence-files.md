@@ -12,7 +12,7 @@ Managed inputs live under `.clip-review/inputs/` in the clip folder. ImageIO dec
 
 ### Music in a sequence
 
-An A1 [clip gain or mute](effects.md#adjust-a1-clip-gain) is stored under the shot ID in the effects recipe. A missing `audio` field means 0 dB and unmuted. The writer omits default settings so unchanged shots in older revisions keep the same recipe representation.
+The effects recipe stores [A1 volume, mute and stereo balance](effects.md#adjust-a1-clip-gain) under each shot ID. A missing `audio` field means 0 dB, unmuted and centered. The writer omits a centered `balance` even when the shot has a gain or mute override. It omits the entire object at defaults. Existing revisions keep their recipe representation.
 
 The optional `effects.mixer` stores the [A1 track and Main faders](effects.md#balance-tracks-and-read-stereo-peaks) as `a1` and `main`. Each contains `gain_db` and `muted`. Both start at unity and unmuted. The writer omits `mixer` when both are at their defaults. A2 still uses the music settings below. The panel, meter readings, held peaks and viewer mute belong to the window.
 

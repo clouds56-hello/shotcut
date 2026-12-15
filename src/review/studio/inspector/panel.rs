@@ -56,7 +56,10 @@ impl Review {
     // In a short window reserve the full height for the revision list or
     // the A/B values. Back to shot restores the heading and render actions.
     let short_history = short && full && (revisions.is_some() || self.comparing_versions());
-    let header = section_header("Inspector")
+    let audio = section == Section::Audio;
+    let header = section_header(if audio { "Audio" } else { "Inspector" })
+      .px_2()
+      .gap(px(7.))
       .child(
         div()
           .flex_1()
@@ -70,7 +73,8 @@ impl Review {
         timecode(format!("+{}", format_time(info.shot_ms)))
           .text_size(px(11.))
           .text_color(rgb(MUTED)),
-      );
+      )
+      .child(self.audio_tab(cx));
     panel
       .when(!short_history, |p| p.child(header))
       .child(
@@ -87,7 +91,10 @@ impl Review {
           .min_h(px(0.))
           .overflow_y_scroll()
           .track_scroll(scroll)
-          .when(!full, |d| {
+          .when(audio, |d| {
+            d.child(self.clip_audio_inspector(height < px(630.), cx))
+          })
+          .when(!full && !audio, |d| {
             d.children(
               info
                 .modules
@@ -128,6 +135,7 @@ impl Review {
       Section::Look => "inspect-look",
       Section::Transition => "inspect-transition",
       Section::History => "inspect-changes",
+      Section::Audio => "inspect-audio",
       Section::Overview => "inspect-overview",
     };
     let button = contents

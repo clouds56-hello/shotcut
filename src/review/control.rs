@@ -558,6 +558,7 @@ impl Review {
     });
     let sequence = self.preview.is_some();
     view["volume_curve"] = json!(sequence.then_some(self.studio.volume_curve));
+    view["audio_input"] = self.audio_input_state();
     view["clip_gain"] = json!(sequence.then_some(self.studio.clip_gain));
     view["mixer"] = json!(sequence.then_some(self.studio.mixer.open));
     view["hovered_key"] = json!(self.hovered_key_state());
@@ -760,11 +761,15 @@ impl Review {
         }) || self.tape.mixer_drag.is_some_and(|drag| {
           command["control"] == "key-escape"
             || command["control"] == drag.control() && command["down"] == false
-        }) || self.tape.gain_drag.is_some()
-          && (command["control"] == "key-escape"
-            || command["control"] == "clip-gain-line" && command["down"] == false));
+        }) || self.tape.gain_drag.is_some_and(|drag| {
+          command["control"] == "key-escape"
+            || command["control"] == drag.control() && command["down"] == false
+        }));
       #[cfg(not(feature = "visual-tests"))]
       let finish_test_drag = false;
+      if self.audio_entry.is_some() && !test_input {
+        return Err("Finish entering clip audio with Enter or Esc.".into());
+      }
       if self.clock.editing(window)
         && !test_input
         && !(command["op"] == "project" && command["action"] == "focus")
@@ -894,6 +899,8 @@ impl Review {
         });
         capabilities["clip_audio"] = json!({
           "op":"shot","action":"patch","field":"audio","muted":true,
+          "balance":[-crate::effects::ClipAudio::MAX_BALANCE,crate::effects::ClipAudio::MAX_BALANCE],
+          "inspector_section":"audio", "channels":["left","right"],
           "gain_db":[crate::effects::AudioGain::MIN_DB,crate::effects::AudioGain::MAX_DB]
         });
         capabilities["mixer"] = Self::mixer_capabilities();

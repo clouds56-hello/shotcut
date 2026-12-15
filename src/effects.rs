@@ -50,8 +50,8 @@ pub struct Join {
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
 #[serde(default, deny_unknown_fields)]
 pub struct ShotEffects {
-  #[serde(skip_serializing_if = "AudioGain::is_default")]
-  pub audio: AudioGain,
+  #[serde(skip_serializing_if = "ClipAudio::is_default")]
+  pub audio: ClipAudio,
   pub camera: Option<CameraPath>,
   pub color: Color,
   pub filters: Filters,
@@ -72,10 +72,6 @@ impl AudioGain {
   pub const MIN_DB: f64 = -60.;
   pub const MAX_DB: f64 = 12.;
 
-  pub fn is_default(&self) -> bool {
-    *self == Self::default()
-  }
-
   fn validate(self, name: &str) -> Result<(), String> {
     if !(Self::MIN_DB..=Self::MAX_DB).contains(&self.gain_db) {
       return Err(format!("Set {name} gain between -60 dB and +12 dB."));
@@ -89,6 +85,56 @@ impl AudioGain {
     } else {
       10_f64.powf(self.gain_db / 20.)
     }
+  }
+}
+
+/// Balance affects only the two channels of one placement. Keep centered
+/// clips byte-compatible with recipes saved before balance was available.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct ClipAudio {
+  pub gain_db: f64,
+  pub muted: bool,
+  #[serde(skip_serializing_if = "centered")]
+  pub balance: i16,
+}
+
+fn centered(balance: &i16) -> bool {
+  *balance == 0
+}
+
+impl ClipAudio {
+  pub const MAX_BALANCE: i16 = 100;
+
+  pub fn is_default(&self) -> bool {
+    *self == Self::default()
+  }
+
+  fn level(self) -> AudioGain {
+    AudioGain {
+      gain_db: self.gain_db,
+      muted: self.muted,
+    }
+  }
+
+  fn validate(self) -> Result<(), String> {
+    self.level().validate("A1 clip")?;
+    if !(-Self::MAX_BALANCE..=Self::MAX_BALANCE).contains(&self.balance) {
+      return Err("Set clip balance between -100 (left) and +100 (right).".into());
+    }
+    Ok(())
+  }
+
+  pub fn amplitude(self) -> f64 {
+    self.level().amplitude()
+  }
+
+  /// Linear stereo balance retains channel separation. Center is unity on
+  /// both sides. Moving left attenuates the right channel and vice versa.
+  pub fn stereo(self) -> [f64; 2] {
+    let gain = self.amplitude();
+    let pan = f64::from(self.balance) / f64::from(Self::MAX_BALANCE);
+    [gain * (1. - pan.max(0.)), gain * (1. + pan.min(0.))]
   }
 }
 
@@ -182,7 +228,7 @@ impl Recipe {
         .any(|id| self.speed(id) != Speed::default())
   }
 
-  pub fn audio(&self, id: &str) -> AudioGain {
+  pub fn audio(&self, id: &str) -> ClipAudio {
     self.shots.get(id).map(|s| s.audio).unwrap_or_default()
   }
 
@@ -259,7 +305,7 @@ impl Recipe {
       if let Some(p) = &s.camera {
         p.validate()?
       }
-      s.audio.validate("A1 clip")?;
+      s.audio.validate()?;
       validate_grade(s.color, &s.filters, &s.grade_keys)?;
       s.speed.validate()?;
     }

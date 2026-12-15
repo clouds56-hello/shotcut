@@ -71,6 +71,7 @@ pub(super) struct MusicFader {
 struct Faders {
   tracks: TrackMix,
   music: Option<MusicFader>,
+  clip: Option<(usize, crate::effects::ClipAudio)>,
 }
 
 impl Faders {
@@ -168,6 +169,7 @@ impl Review {
       || Faders {
         tracks: self.tape.recipe.mixer,
         music: self.music.fader(),
+        clip: self.preview_clip_audio(),
       },
       |drag| drag.preview,
     )

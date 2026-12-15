@@ -656,7 +656,7 @@ impl Review {
       )
       .on_mouse_move(cx.listener(move |view, event: &MouseMoveEvent, _, cx| {
         if let Some(bounds) = drag.get() {
-          if view.tape.gain_drag.is_some() {
+          if view.tape.gain_drag.is_some() && !view.inspector_audio_drag() {
             if event.pressed_button == Some(MouseButton::Left) {
               view.adjust_clip_gain(event.position.y, event.modifiers.alt, false, cx);
             } else {
@@ -713,7 +713,7 @@ impl Review {
       .on_mouse_up(
         MouseButton::Left,
         cx.listener(move |view, event: &MouseUpEvent, _, cx| {
-          if view.tape.gain_drag.is_some() {
+          if view.tape.gain_drag.is_some() && !view.inspector_audio_drag() {
             view.adjust_clip_gain(event.position.y, event.modifiers.alt, true, cx);
           } else if view.tape.music_drag.is_some() {
             view.move_music_drag(event.position, event.modifiers.alt, true, cx);
@@ -725,7 +725,7 @@ impl Review {
       .on_mouse_up_out(
         MouseButton::Left,
         cx.listener(move |view, event: &MouseUpEvent, _, cx| {
-          if view.tape.gain_drag.is_some() {
+          if view.tape.gain_drag.is_some() && !view.inspector_audio_drag() {
             view.cancel_clip_gain(cx);
           } else if let Some(drag) = &view.tape.music_drag {
             // The bottom of the volume graph is silence. A downward drag

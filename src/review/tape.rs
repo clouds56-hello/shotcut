@@ -1,4 +1,5 @@
 mod clip_gain;
+pub(super) use clip_gain::Entry as AudioEntry;
 pub(super) use clip_gain::{gain_at, position as gain_position};
 mod clip_markers;
 mod comparison;

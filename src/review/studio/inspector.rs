@@ -23,6 +23,7 @@ pub(in crate::review) enum Section {
   Look,
   Transition,
   History,
+  Audio,
 }
 
 #[derive(Clone, Copy, Debug, Serialize, PartialEq, Eq)]
@@ -380,7 +381,9 @@ impl Review {
       .changes()
       .map(|(applied, lines)| json!({"applied":applied,"changes":lines}))
       .collect::<Vec<_>>();
-    Ok(json!({"inspector":info,
+    let mut inspector = json!(info);
+    inspector["audio"] = self.inspected_audio();
+    Ok(json!({"inspector":inspector,
       "comparison":self.comparison_readout(),
       "overlap":self.monitor_overlap(info.time_ms, self.tape.timing().sample(info.time_ms as f64)),
       "section":self.studio.section,"history":changes,

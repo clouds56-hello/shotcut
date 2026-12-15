@@ -455,8 +455,15 @@ fn describe_effects(
     }
     if a.audio.gain_db != b.audio.gain_db {
       lines.push(format!(
-        "{id} A1 gain   {:+.1} dB → {:+.1} dB",
-        a.audio.gain_db, b.audio.gain_db
+        "{id} A1 gain   {} → {}",
+        super::super::clip_gain::db(a.audio.gain_db),
+        super::super::clip_gain::db(b.audio.gain_db)
+      ));
+    }
+    if a.audio.balance != b.audio.balance {
+      lines.push(format!(
+        "{id} A1 balance   {:+} → {:+}",
+        a.audio.balance, b.audio.balance
       ));
     }
     if a.audio.muted != b.audio.muted {

@@ -247,6 +247,11 @@ impl Waveforms {
 }
 
 impl Review {
+  pub(super) fn clip_without_audio(&self, key: usize) -> bool {
+    let source = self.tape.placements.source(key);
+    matches!(self.waveforms.clips.get(&source), Some(Audio::Absent))
+  }
+
   pub(super) fn clip_has_waveform(&self, key: usize) -> bool {
     let source = self.tape.placements.source(key);
     matches!(self.waveforms.clips.get(&source), Some(Audio::Ready(_)))

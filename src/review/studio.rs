@@ -366,7 +366,7 @@ impl Review {
     Some((t, timing.sample(t as f64)))
   }
 
-  fn monitor_point(&self) -> Option<(u64, crate::timing::Point)> {
+  pub(super) fn monitor_point(&self) -> Option<(u64, crate::timing::Point)> {
     let (t, sample) = self.playhead_sample()?;
     Some((t, self.studio.view.point(sample)))
   }

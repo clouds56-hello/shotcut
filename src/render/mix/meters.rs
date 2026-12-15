@@ -25,7 +25,7 @@ impl Peaks {
   }
 }
 
-/// Raw audio near the playhead, after shot gain and transition weighting.
+/// Raw audio near the playhead, after transition weighting and before shot gain.
 /// A fader drag can be auditioned visually without restarting the decoders.
 pub(crate) struct MeterWindow {
   pub range: Range<u64>,
@@ -62,12 +62,19 @@ impl MeterWindow {
   }
 
   /// End the sample window at the displayed millisecond, never at a future cut.
-  pub fn read(&self, at: u64, settings: TrackMix, level: u8) -> Option<Peaks> {
+  pub fn read(
+    &self,
+    at: u64,
+    settings: TrackMix,
+    level: u8,
+    preview: Option<(usize, crate::effects::ClipAudio)>,
+  ) -> Option<Peaks> {
     let start = (at + 1).saturating_sub(Self::PEAK_MS);
     if start < self.range.start || at >= self.range.end {
       return None;
     }
-    let bus = Bus::new(settings, self.music.as_ref(), level);
+    let mut bus = Bus::new(settings, self.music.as_ref(), level);
+    bus.preview = preview.map(|(row, audio)| (row, audio.stereo().map(|g| g as f32)));
     let mut peaks = Peaks::default();
     for t in start..=at {
       let block = &self.blocks[(t - self.range.start) as usize];

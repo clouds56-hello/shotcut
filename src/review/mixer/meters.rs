@@ -101,7 +101,7 @@ impl Panel {
         .is_some_and(|(time, values, _)| (time, values) == (at, faders))
       {
         self.readout = window
-          .read(at, faders.tracks, faders.level())
+          .read(at, faders.tracks, faders.level(), faders.clip)
           .map(|v| (at, faders, v));
       }
       if !dragging && let Some((_, _, peak)) = self.readout {
@@ -147,7 +147,7 @@ impl Review {
     // the user cancels the gesture.
     let mut held = panel.held;
     if let Some(p) = peak
-      && self.tape.mixer_drag.is_some()
+      && (self.tape.mixer_drag.is_some() || self.preview_clip_audio().is_some())
     {
       held.include(p);
     }
@@ -176,7 +176,11 @@ impl Review {
     }
     let faders = self.faders();
     let panel = &mut self.studio.mixer;
-    panel.read(at, faders, self.tape.mixer_drag.is_some());
+    panel.read(
+      at,
+      faders,
+      self.tape.mixer_drag.is_some() || faders.clip.is_some(),
+    );
     if let Some(job) = &panel.job {
       if !covers(&job.range, at) {
         job.cancel.store(true, Ordering::Relaxed);

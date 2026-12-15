@@ -192,15 +192,13 @@ impl Review {
       layer.camera = layer.camera.constrained(aspect);
       let audio = clip.image_sha256.is_none().then(|| {
         let a = plan.recipe.audio(id);
-        let gain = if p.frozen || solo {
+        let factor = if p.frozen || solo {
           0.
         } else {
-          weight
-            * a.amplitude()
-            * plan.recipe.mixer.a1.amplitude()
-            * plan.recipe.mixer.main.amplitude()
+          weight * plan.recipe.mixer.a1.amplitude() * plan.recipe.mixer.main.amplitude()
         };
-        json!({"gain_db":a.gain_db,"muted":a.muted,"mix_gain":gain})
+        json!({"gain_db":a.gain_db,"muted":a.muted,"balance":a.balance,
+          "mix_gain":factor*a.amplitude(),"stereo_mix_gain":a.stereo().map(|g|factor*g)})
       });
       json!({"shot_id":id,"shot_ms":local,"source_ms":p.source_ms,"frozen":p.frozen,
       "audio":audio,"layer":layer,"source_aspect":aspect,"guide":plan.shots[p.row].guide(p.source_ms),"corners":layer.camera.corners(aspect)})

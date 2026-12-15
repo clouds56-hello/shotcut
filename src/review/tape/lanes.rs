@@ -139,27 +139,21 @@ impl Review {
           height,
           AUDIO,
         )
-        .id("A1")
-        .when(source_muted, |header| header.child(mute_icon()))
-        .cursor_pointer()
-        .tooltip(hint(if self.muted {
-          "Playback muted. Cycle source waveform height    Shift-W"
-        } else if mixer.a1.muted || mixer.main.muted {
-          "Muted in the mixer. Cycle source waveform height    Shift-W"
-        } else if source_muted {
-          "Music solo mutes source audio. Cycle waveform height    Shift-W"
-        } else {
-          "Cycle source waveform height    Shift-W"
-        }))
-        .hover(|s| s.bg(rgb(BORDER)))
-        .on_click(cx.listener(|v, _, w, cx| v.toggle_waveforms(true, w, cx)));
+        .when(source_muted, |header| header.child(mute_icon()));
+        let title = self.inspect_button(
+          "A1",
+          Section::Audio,
+          "Inspect clip audio    Shift-W cycles waveform height".into(),
+          title.flex_1(),
+          cx,
+        );
         d.child(
           div()
             .flex()
             .items_center()
             .h(px(height))
             .bg(rgb(RAISED))
-            .child(title.flex_1())
+            .child(title)
             .child(self.clip_gain_button(height, cx)),
         )
         .children(tools)

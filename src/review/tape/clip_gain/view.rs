@@ -4,11 +4,12 @@ use gpui::ClickEvent;
 const LEVEL: u32 = 0xb9f9d7;
 const SILENT: u32 = 0xff938b;
 
-fn db(value: f64) -> String {
+pub(in crate::review::tape) fn db(value: f64) -> String {
   if value == 0. {
     "0.0 dB".into()
   } else {
-    format!("{value:+.1} dB")
+    let sign = if value > 0. { "+" } else { "" };
+    format!("{sign}{} dB", Field::GainDb.format(value))
   }
 }
 
@@ -77,7 +78,7 @@ impl Review {
         .h(px(19.));
       let Some((key, settings)) = key
         .zip(settings)
-        .filter(|(_, a)| ready && (!reset || !a.is_default()))
+        .filter(|(_, a)| ready && (!reset || a.gain_db != 0. || a.muted))
       else {
         return button.opacity(0.35).cursor_default();
       };
@@ -89,9 +90,12 @@ impl Review {
         v.commit_audio(
           key,
           if reset {
-            AudioGain::default()
+            ClipAudio {
+              balance: settings.balance,
+              ..ClipAudio::default()
+            }
           } else {
-            AudioGain {
+            ClipAudio {
               muted: !muted,
               ..settings
             }
@@ -145,7 +149,7 @@ impl Review {
     }
     let settings = self.displayed_audio(key);
     let open = self.studio.clip_gain;
-    if !open && settings.is_default() {
+    if !open && !settings.muted && settings.gain_db == 0. {
       return None;
     }
     let held = self.tape.gain_drag.is_some_and(|d| d.key == key);
@@ -209,7 +213,7 @@ impl Review {
             v.focus_player(w, cx);
             v.commit_audio(
               key,
-              AudioGain {
+              ClipAudio {
                 muted: !settings.muted,
                 ..settings
               },

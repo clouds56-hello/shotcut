@@ -507,10 +507,10 @@ fn mixer_meters_follow_phase_cancellation_faders_and_limited_wav_samples() {
   let window = decode(&plan);
   let read = |p: &Plan| {
     window
-      .read(2799, p.recipe.mixer, p.music.as_ref().unwrap().level)
+      .read(2799, p.recipe.mixer, p.music.as_ref().unwrap().level, None)
       .unwrap()
   };
-  assert!(window.read(2050, plan.recipe.mixer, 50).is_none());
+  assert!(window.read(2050, plan.recipe.mixer, 50, None).is_none());
   let original = read(&plan);
   assert_eq!(original.a1, [0.125, 0.25]);
   assert_eq!(original.a2, [0.125; 2]);
@@ -539,7 +539,10 @@ fn mixer_meters_follow_phase_cancellation_faders_and_limited_wav_samples() {
     }
     assert_eq!(
       peak,
-      window.read(t as u64, plan.recipe.mixer, 50).unwrap().main
+      window
+        .read(t as u64, plan.recipe.mixer, 50, None)
+        .unwrap()
+        .main
     );
   }
   plan.recipe.mixer.main.muted = true;
@@ -554,7 +557,7 @@ fn mixer_meters_follow_phase_cancellation_faders_and_limited_wav_samples() {
   plan.music.as_mut().unwrap().solo = true;
   assert_eq!(
     decode(&plan)
-      .read(2799, plan.recipe.mixer, 50)
+      .read(2799, plan.recipe.mixer, 50, None)
       .unwrap()
       .before_limiter,
     [0.25; 2]
@@ -563,8 +566,51 @@ fn mixer_meters_follow_phase_cancellation_faders_and_limited_wav_samples() {
   plan.recipe.mixer.a1.muted = true;
   plan.shots[0].path = work.path().join("missing-a1.wav");
   assert_eq!(
-    decode(&plan).read(2799, plan.recipe.mixer, 0).unwrap(),
+    decode(&plan)
+      .read(2799, plan.recipe.mixer, 0, None)
+      .unwrap(),
     Peaks::default()
   );
   assert!(render(&plan).is_file());
+}
+
+#[test]
+fn audio_inspector_preview_and_cached_output_isolate_each_side_of_a_dissolve() {
+  let work = tempfile::tempdir().unwrap();
+  let mut plan = stereo_plan(work.path());
+  let cancel = AtomicBool::new(false);
+  let render = |plan: &Plan| cached_audio(plan, 2000..2700, work.path(), &cancel).unwrap();
+  let decode = |plan: &Plan| MeterWindow::decode(plan.clone(), 2000..2700, &cancel).unwrap();
+  let raw = render(&plan);
+  let window = decode(&plan);
+  let left = crate::effects::ClipAudio {
+    balance: -100,
+    ..Default::default()
+  };
+  let right = crate::effects::ClipAudio {
+    balance: 100,
+    ..Default::default()
+  };
+  let mix = plan.recipe.mixer;
+  let first = window.read(2350, mix, 0, Some((0, left))).unwrap();
+  plan.recipe.shots.entry("a".into()).or_default().audio = left;
+  let first_render = render(&plan);
+  assert_ne!(first_render, raw);
+  let adjusted = decode(&plan);
+  assert_eq!(first, adjusted.read(2350, mix, 0, None).unwrap());
+  let both = adjusted.read(2350, mix, 0, Some((1, right))).unwrap();
+  assert!(both.a1[0] > first.a1[0]);
+  assert_eq!(both.a1[1], first.a1[1]);
+  plan.recipe.shots.entry("b".into()).or_default().audio = right;
+  let both_render = render(&plan);
+  assert_ne!(both_render, first_render);
+  assert_eq!(both, decode(&plan).read(2350, mix, 0, None).unwrap());
+  let bytes = fs::read(both_render).unwrap();
+  // The outgoing side retains only L and the incoming side only R.
+  for (ms, pair) in [(0_usize, [8192, 0]), (350, [4096, 4096]), (699, [0, 8192])] {
+    for (ch, expected) in pair.into_iter().enumerate() {
+      let i = 44 + ms * 192 + ch * 2;
+      assert!(i16::from_le_bytes([bytes[i], bytes[i + 1]]).abs_diff(expected) <= 1);
+    }
+  }
 }

@@ -132,3 +132,28 @@ fn a1_defaults_leave_older_recipes_unchanged_and_invalid_gains_are_rejected() {
   assert_eq!(recipe.audio("take").amplitude(), 0.);
   assert!(serde_json::from_value::<ShotEffects>(json!({"audio":{"gain":0.5}})).is_err());
 }
+
+#[test]
+fn audio_inspector_balance_keeps_existing_json_and_attenuates_the_opposite_channel() {
+  let stored = json!({"gain_db":-5.25,"muted":true});
+  let old: ClipAudio = serde_json::from_value(stored.clone()).unwrap();
+  assert_eq!(old.balance, 0);
+  assert_eq!(serde_json::to_value(old).unwrap(), stored);
+  assert_eq!(old.stereo(), [0., 0.]);
+  let mut recipe = Recipe::default();
+  for (balance, expected) in [
+    (-100, [1., 0.]),
+    (-25, [1., 0.75]),
+    (0, [1., 1.]),
+    (50, [0.5, 1.]),
+    (100, [0., 1.]),
+  ] {
+    recipe.shots.entry("take".into()).or_default().audio.balance = balance;
+    assert_eq!(recipe.audio("take").stereo(), expected);
+    assert!(recipe.timeline([("take", 100..600)]).is_ok());
+  }
+  for balance in [-101, 101, i16::MIN] {
+    recipe.shots.get_mut("take").unwrap().audio.balance = balance;
+    assert!(recipe.timeline([("take", 100..600)]).is_err());
+  }
+}

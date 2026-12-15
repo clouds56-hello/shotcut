@@ -96,7 +96,7 @@ Place a local LUT under `.clip-review/luts/` in the clip folder before referenci
 
 ## Adjust A1 clip gain
 
-Read `timeline` to choose a placement. A video shot has an `audio` object with `gain_db` and `muted`. These are edit settings. A video without a recorded soundtrack stays silent. A still image has `audio:null`. A gain or mute override on a still rejects the entire edit. Check `capabilities.clip_audio` for the supported range.
+Read `timeline` to choose a placement. A video shot has an `audio` object with `gain_db`, `muted` and an optional `balance` integer. Missing balance means center (0). A video without a recorded soundtrack stays silent. A still image has `audio:null`. An audio override on a still rejects the entire edit. Check `capabilities.clip_audio` for the supported range.
 
 For example, lower one windy shot by 8.5 dB and then audition the edit with that shot muted.
 
@@ -107,7 +107,18 @@ For example, lower one windy shot by 8.5 dB and then audition the edit with that
 {"op":"shot","action":"patch","shot_id":"turn","patch":{"audio":{"muted":false}}}
 ```
 
-Gain accepts a number from −60 through +12 dB. Unity is 0 dB. Use `muted:true` for silence. Muting and unmuting leave the gain intact. Send `"audio":null` to clear an existing override, or set both fields explicitly to their defaults. Each placement keeps its own settings through moves, trims, undo, redo and saves. The input file remains unchanged.
+Gain accepts a number from −60 through +12 dB. Unity is 0 dB. Use `muted:true` for silence. Muting and unmuting preserve both volume and balance. Send `"audio":null` to clear an existing override, or set all three fields explicitly to their defaults. Each placement keeps its own settings through moves, trims, undo, redo and saves. The input file remains unchanged.
+
+Balance ranges from −100 (left) to +100 (right). A value of +50 keeps the right channel at the selected volume and halves the amplitude of the left channel. There is no crossfeed. Send an explicit 0 to recenter. Omitted patch fields retain their prior values.
+
+```jsonl
+{"op":"shot","action":"patch","shot_id":"turn","patch":{"audio":{"gain_db":-6.25,"balance":50}}}
+{"op":"view","inspector":true,"inspector_section":"audio","mixer":true}
+{"op":"effects","action":"inspect"}
+{"op":"shot","action":"patch","shot_id":"turn","patch":{"audio":{"balance":0}}}
+```
+
+`data.inspector.audio` follows the same input as the picture Inspector, including the selected side of an overlap. It reports the shot settings, clip-only `stereo_gain` in left/right order, `preview`, `read_only` and a display `status` when relevant. It is null on stills. During numeric entry, read `state.view.audio_input` for the field, displayed text and validity. Wait for Enter or Escape before writing to that sequence. Edits targeting a different open sequence may proceed.
 
 To adjust multiple shots in one undo step, use a single recipe patch. Supply `target_sequence` for a parked sequence. For concurrent work, send the current `if_effects` or `if_timeline` guard and `if_revision` from the target. A gain edit updates the recipe and timeline identifiers even though the timing stays the same.
 
@@ -116,9 +127,9 @@ To adjust multiple shots in one undo step, use a single recipe patch. Supply `ta
 {"op":"effects","action":"sample","target_sequence":"short","time_ms":1250}
 ```
 
-Each video input of `effects.sample` reports its A1 settings and `audio.mix_gain`. This linear multiplier includes shot, A1 track and Main gains, transition weight, mute, freeze and A2 Solo. It excludes viewer mute, the final limiter and the amplitude of the recorded sound. With all gains at unity, each shot contributes half of its original amplitude at the midpoint of a dissolve.
+Each video input of `effects.sample` reports its A1 settings and `audio.mix_gain`. This shared linear multiplier includes shot, A1 track and Main gains, transition weight, mute, freeze and A2 Solo. The two `audio.stereo_mix_gain` values include the additional balance adjustment in left/right order. Both calculations exclude viewer mute, the final limiter and the amplitude of the recorded sound. With all gains at unity, each shot contributes half of its original amplitude at the midpoint of a dissolve.
 
-Use `{"op":"view","waveforms":true,"clip_gain":true}` to open the controls on the visible timeline. Watch the `effects` topic for the active shot's committed `state.effects.clip_audio` and a temporary `state.effects.gain_drag`. A drag may refer to another shot. The timeline and history change only on release.
+Use `{"op":"view","waveforms":true,"clip_gain":true}` to open the controls on the visible timeline. Watch the `effects` topic for the active shot's committed `state.effects.clip_audio` and a temporary `state.effects.gain_drag`. A drag may refer to another shot. Its `field` is `gain_db` or `balance`, and `inspector` identifies the drag surface. A drag updates the stored timeline and history once, on release. Valid typed values affect the meters immediately and commit with Enter.
 
 ## Balance tracks and read stereo peaks
 

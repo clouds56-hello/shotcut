@@ -20,8 +20,23 @@ type Block = [Stereo; SAMPLES];
 mod meters;
 pub(crate) use meters::{MeterWindow, Peaks};
 
+struct Voice {
+  row: usize,
+  gain: Stereo,
+  samples: Block,
+}
+
+impl Voice {
+  const SILENT: Self = Self {
+    row: usize::MAX,
+    gain: [0.; 2],
+    samples: [[0.; 2]; SAMPLES],
+  };
+}
+
 struct Inputs {
-  a1: Block,
+  // An overlap can have two independently editable A1 placements.
+  a1: [Voice; 2],
   a2: Block,
 }
 
@@ -32,6 +47,7 @@ struct Bus<'a> {
   main: f32,
   music: Option<&'a Music>,
   level: u8,
+  preview: Option<(usize, Stereo)>,
 }
 
 impl<'a> Bus<'a> {
@@ -45,18 +61,27 @@ impl<'a> Bus<'a> {
       main: settings.main.amplitude() as f32,
       music,
       level,
+      preview: None,
     }
   }
 
   fn samples(&self, input: &Inputs, time: u64, mut sample: impl FnMut(usize, f32, f32, f32, i16)) {
     let music = self.music.and_then(|m| Some((m.region?, &m.curve)));
+    let gains = input.a1.each_ref().map(|voice| {
+      self
+        .preview
+        .filter(|(row, _)| *row == voice.row)
+        .map_or(voice.gain, |(_, gain)| gain)
+    });
     for i in 0..SAMPLES {
       let gain = music.map_or(0., |(region, curve)| {
         let t = time as f64 + i as f64 / SAMPLES as f64;
         region.levels(curve, self.level, t).1 as f32
       });
       for ch in 0..2 {
-        let a1 = input.a1[i][ch] * self.a1;
+        let a1 = (input.a1[0].samples[i][ch] * gains[0][ch]
+          + input.a1[1].samples[i][ch] * gains[1][ch])
+          * self.a1;
         let a2 = input.a2[i][ch] * gain;
         let main = (a1 + a2) * self.main;
         sample(i * 2 + ch, a1, a2, main, limited(main));
@@ -106,7 +131,7 @@ pub fn cached_audio(
 ) -> Result<PathBuf, String> {
   validate(plan, &range)?;
   check(cancel)?;
-  let mut key = Key::new("audio-5");
+  let mut key = Key::new("audio-6");
   key.add(&(&range, &plan.timeline, plan.recipe.mixer))?;
   if let Some(track) = &plan.music {
     key.add(&(track.level, track.region, track.solo, &track.curve))?;
@@ -123,7 +148,7 @@ pub fn cached_audio(
       let shot = plan.shot(row)?;
       let gain = clip_gain(plan, shot);
       key.add(&(&shot.source, gain))?;
-      if gain != 0. {
+      if gain != [0.; 2] {
         key.media(&shot.path)?;
       }
     }
@@ -168,17 +193,17 @@ fn source_active(plan: &Plan) -> bool {
   !plan.recipe.mixer.a1.muted && !plan.music.as_ref().is_some_and(|m| m.solo)
 }
 
-fn clip_gain(plan: &Plan, shot: &super::Shot) -> f64 {
+fn clip_gain(plan: &Plan, shot: &super::Shot) -> Stereo {
   if !shot.audio || shot.still {
-    0.
+    [0.; 2]
   } else {
-    plan.recipe.audio(&shot.id).amplitude()
+    plan.recipe.audio(&shot.id).stereo().map(|g| g as f32)
   }
 }
 
 struct Mixer<'a> {
   plan: &'a Plan,
-  gains: Vec<f64>,
+  gains: Vec<Stereo>,
   music: Option<Track>,
   rows: HashMap<usize, Option<Track>>,
   available: HashMap<&'a Path, bool>,
@@ -220,7 +245,7 @@ impl<'a> Mixer<'a> {
 
   fn block(&mut self, t: u64, cancel: &AtomicBool) -> Result<Inputs, String> {
     let mut block = Inputs {
-      a1: [[0.; 2]; SAMPLES],
+      a1: [Voice::SILENT, Voice::SILENT],
       a2: [[0.; 2]; SAMPLES],
     };
     if source_active(self.plan) {
@@ -233,14 +258,20 @@ impl<'a> Mixer<'a> {
         .rows
         .retain(|&row, _| row == a.first.row || a.second.is_some_and(|p| p.row == row));
       self.layer(
-        &mut block.a1,
+        &mut block.a1[0],
         a.first,
         b.first,
         (1. - a.progress, 1. - b.progress),
         cancel,
       )?;
       if let (Some(first), Some(last)) = (a.second, b.second) {
-        self.layer(&mut block.a1, first, last, (a.progress, b.progress), cancel)?;
+        self.layer(
+          &mut block.a1[1],
+          first,
+          last,
+          (a.progress, b.progress),
+          cancel,
+        )?;
       }
     }
     if let (Some(m), Some(track)) = (&self.plan.music, &mut self.music)
@@ -261,7 +292,7 @@ impl<'a> Mixer<'a> {
 
   fn layer(
     &mut self,
-    block: &mut Block,
+    voice: &mut Voice,
     first: Point,
     last: Point,
     gain: (f64, f64),
@@ -271,8 +302,9 @@ impl<'a> Mixer<'a> {
       return Ok(());
     }
     let shot = self.plan.shot(first.row)?;
-    let level = self.gains[first.row];
-    if level == 0. {
+    voice.row = first.row;
+    voice.gain = self.gains[first.row];
+    if voice.gain == [0.; 2] {
       return Ok(());
     }
     if let std::collections::hash_map::Entry::Vacant(slot) = self.rows.entry(first.row) {
@@ -292,10 +324,10 @@ impl<'a> Mixer<'a> {
     }
     if let Some(Some(track)) = self.rows.get_mut(&first.row) {
       track.mix(
-        block,
+        &mut voice.samples,
         first.source_ms * SAMPLES as f64,
         last.source_ms * SAMPLES as f64,
-        |u| level * (gain.0 + u * (gain.1 - gain.0)),
+        |u| gain.0 + u * (gain.1 - gain.0),
         cancel,
       )?;
     }

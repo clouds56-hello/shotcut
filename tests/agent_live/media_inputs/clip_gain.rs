@@ -1,5 +1,7 @@
 use super::*;
 
+#[path = "clip_gain/inspector.rs"]
+mod inspector;
 #[path = "clip_gain/mixer.rs"]
 mod mixer;
 
@@ -58,6 +60,9 @@ fn clip_gain_is_independent_per_placement_and_survives_reopen() {
   for bad in [
     json!({"gain_db":-60.1}),
     json!({"gain_db":12.01}),
+    json!({"balance":-101}),
+    json!({"balance":101}),
+    json!({"balance":1.2}),
     json!({"muted":1}),
     json!({"gain":0.1}),
   ] {
@@ -90,7 +95,7 @@ fn clip_gain_is_independent_per_placement_and_survives_reopen() {
   v.change(patch("first-shot-id", json!({"muted":true})));
   assert_eq!(
     sample(&v, 120)["first"]["audio"],
-    json!({"gain_db":-8.5,"muted":true,"mix_gain":0.})
+    json!({"gain_db":-8.5,"muted":true,"balance":0,"mix_gain":0.,"stereo_mix_gain":[0.,0.]})
   );
   v.change(json!({"op":"undo"}));
   assert_eq!(v.timeline(), timeline);
@@ -167,6 +172,12 @@ fn clip_gain_background_patch_and_still_validation_are_atomic() {
     }}}),
   );
   assert_eq!(v.timeline(), with_image);
+  v.change(json!({"op":"seek","tape_ms":400}));
+  v.change(json!({"op":"view","inspector":true,"inspector_section":"audio"}));
+  let inspection = v.call(json!({"op":"effects","action":"inspect"}));
+  assert_eq!(inspection["data"]["inspector"]["shot_id"], "still");
+  assert!(inspection["data"]["inspector"]["audio"].is_null());
+  assert!(v.state["effects"]["clip_audio"].is_null());
 }
 
 #[cfg(feature = "visual-tests")]

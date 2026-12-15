@@ -231,9 +231,9 @@ impl Review {
         | "music-fade-out"
         | "music-volume"
     );
+    let audio_drag = music_drag || mixer_drag || matches!(control, "audio-gain" | "audio-balance");
     if (drag_px.is_some()
-      && !music_drag
-      && !mixer_drag
+      && !audio_drag
       && !matches!(
         control,
         "tape-navigator"
@@ -252,8 +252,13 @@ impl Review {
       );
     }
     let entering = self.clock.editing(window);
-    if let Some(text) = control.strip_prefix("clock:") {
-      if !entering
+    let editing_audio = self.audio_entry.is_some();
+    if let Some(text) = control
+      .strip_prefix("clock:")
+      .or_else(|| control.strip_prefix("audio:"))
+    {
+      if !(entering && control.starts_with("clock:")
+        || editing_audio && control.starts_with("audio:"))
         || down.is_some()
         || text.is_empty()
         || text.len() > 32
@@ -261,7 +266,7 @@ impl Review {
           .bytes()
           .all(|b| b.is_ascii_digit() || b"+-:.".contains(&b))
       {
-        return Err("Click a clock and supply clock digits and separators.".into());
+        return Err("Focus a clock or audio field and supply digits and separators.".into());
       }
       let text = text.to_owned();
       window.defer(cx, move |w, cx| {
@@ -347,14 +352,17 @@ impl Review {
     {
       return Err("Pause the viewer and select a control on the current page.".into());
     }
-    let hold_drag = (music_drag || mixer_drag) && down == Some(true);
+    let hold_drag = audio_drag && down == Some(true);
     let gain_release =
       control == "clip-gain-line" && down == Some(false) && self.tape.gain_drag.is_some();
-    if music_drag || mixer_drag {
+    if audio_drag {
       if down.is_some()
         && (cancel
           || hold_drag != drag_px.is_some()
-          || !hold_drag && self.tape.music_drag.is_none() && self.tape.mixer_drag.is_none())
+          || !hold_drag
+            && self.tape.music_drag.is_none()
+            && self.tape.mixer_drag.is_none()
+            && self.tape.gain_drag.is_none())
       {
         return Err(
           "Start an audio drag with a distance and release it without a distance.".into(),
@@ -399,7 +407,7 @@ impl Review {
       _ => (control, false),
     };
     let (key, position) = match control {
-      _ if gain_release || (music_drag || mixer_drag) && down == Some(false) => {
+      _ if gain_release || audio_drag && down == Some(false) => {
         (None, Some(window.mouse_position()))
       }
       "key-b" => (Some("b"), None),
@@ -450,7 +458,7 @@ impl Review {
       "key-enter" => (Some("enter"), None),
       "key-around" => (Some("/"), None),
       "key-alt-around" => (Some("alt-/"), None),
-      "key-backspace" if entering => (Some("backspace"), None),
+      "key-backspace" if entering || editing_audio => (Some("backspace"), None),
       "key-escape" => (Some("escape"), None),
       id => {
         let point = *self
