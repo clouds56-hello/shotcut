@@ -100,9 +100,7 @@ impl Review {
     if self.studio.timeline_options {
       available -= OPTIONS_HEIGHT;
     }
-    if self.tape.viewport.zoomed() || self.fixed_playhead() {
-      available -= 18.;
-    }
+    available -= navigator::HEIGHT;
     if self.panel_layout(size.width).notes_below {
       available -= 112.;
     }

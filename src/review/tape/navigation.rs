@@ -1,6 +1,4 @@
 use super::*;
-use gpui::{MouseDownEvent, MouseMoveEvent, MouseUpEvent, fill, point};
-use std::{cell::Cell, rc::Rc};
 
 #[derive(Clone, Copy, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -87,7 +85,7 @@ impl Review {
 
   // Both the renderer and synchronous agent replies project the current clock.
   // A drag of a shot or the free navigator owns its viewport until release.
-  fn overview_position(&self) -> Option<u64> {
+  pub(super) fn overview_position(&self) -> Option<u64> {
     if self.files.active() {
       self.file_tape_position()
     } else {
@@ -249,17 +247,9 @@ impl Review {
           viewport.span() == Viewport::MIN_SPAN && viewport.zoomed(),
           tip,
         ),
-        Zoom::Center => icon_button(
-          id,
-          if position < viewport.start() {
-            Icon::PlayheadLeft
-          } else {
-            Icon::PlayheadRight
-          },
-          true,
-          tip,
-        ),
-        Zoom::Fit | Zoom::Span(_) | Zoom::Recording => unreachable!("No matching zoom bar control"),
+        Zoom::Fit | Zoom::Center | Zoom::Span(_) | Zoom::Recording => {
+          unreachable!("No matching zoom bar control")
+        }
         Zoom::Clip => button(id, label.clone(), false)
           .flex_none()
           .px_1()
@@ -273,8 +263,14 @@ impl Review {
       .items_center()
       .gap(px(3.))
       .flex_none()
-      .when(!viewport.contains(position), |controls| {
-        controls.child(control("playhead", Zoom::Center, "Show the playhead"))
+      .when(viewport.duration() > Viewport::MIN_SPAN, |controls| {
+        controls.child(self.playhead_locator(
+          "playhead",
+          viewport,
+          Some(position),
+          |v, w, cx| v.zoom_tape(Zoom::Center, w, cx),
+          cx,
+        ))
       })
       .when(show_slider, |bar| {
         bar.child(control("focus-clip", Zoom::Clip, "Zoom to this clip    Z"))
@@ -357,150 +353,22 @@ impl Review {
     viewport: Viewport,
     cx: &mut Context<Self>,
   ) {
-    self.set_file_tape_viewport(viewport, cx);
+    self.set_tape_window(viewport, cx);
     self.tape.zoom_memory = Default::default();
   }
 
-  pub(in crate::review) fn set_file_tape_viewport(
-    &mut self,
-    viewport: Viewport,
-    cx: &mut Context<Self>,
-  ) {
-    let at = self.file_tape_position();
+  pub(in crate::review) fn set_tape_window(&mut self, viewport: Viewport, cx: &mut Context<Self>) {
+    let at = self.overview_position();
     self
       .tape
       .zoom_memory
       .observe(self.tape.viewport, viewport, at);
     self.tape.viewport = viewport;
+    self.tape.hover = None;
     self.tape.detached = at.is_none_or(|at| !viewport.contains(at));
     if self.skim.on_file_tape() && !self.skim.pinned() {
       self.clear_skim(cx);
     }
     cx.notify();
-  }
-
-  fn move_navigator(&mut self, bounds: Bounds<Pixels>, x: Pixels, cx: &mut Context<Self>) {
-    let Some(grab) = self.tape.thumb_grab else {
-      return;
-    };
-    self.tape.viewport.move_thumb(
-      f32::from(x - bounds.left()) - grab,
-      f32::from(bounds.size.width),
-    );
-    self.tape.detached = self
-      .overview_position()
-      .is_none_or(|t| !self.tape.viewport.contains(t));
-    self.tape.hover = None;
-    cx.stop_propagation();
-    cx.notify();
-  }
-
-  pub(in crate::review) fn tape_navigator(&self, cx: &Context<Self>) -> Div {
-    let position = self.overview_position();
-    let viewport = self.tape.viewport;
-    let full = Viewport::fit(viewport.duration());
-    let geometry = Rc::new(Cell::new(None));
-    let down = geometry.clone();
-    let drag = geometry.clone();
-    let finish = geometry.clone();
-    let release =
-      move |view: &mut Self, event: &MouseUpEvent, _: &mut Window, cx: &mut Context<Self>| {
-        if view.tape.drag.is_some()
-          && let Some(bounds) = finish.get()
-        {
-          view.move_tape_drag(bounds, event.position, true, cx);
-        }
-        if view.tape.thumb_grab.take().is_some() {
-          view.tape.detached = view
-            .overview_position()
-            .is_none_or(|t| !view.tape.viewport.contains(t));
-          cx.notify();
-        }
-      };
-    let rail = div()
-      .id("tape-navigator")
-      .flex_1()
-      .min_w(px(0.))
-      .h_full()
-      .cursor_pointer()
-      .child(
-        canvas(
-          move |bounds, _, _| geometry.set(Some(bounds)),
-          move |bounds, (), window, _| {
-            let width = f32::from(bounds.size.width);
-            let (left, size) = viewport.thumb(width);
-            let mut bar = |x: f32, w: f32, inset: f32, color| {
-              window.paint_quad(fill(
-                Bounds::from_corners(
-                  point(bounds.left() + px(x), bounds.top() + px(inset)),
-                  point(bounds.left() + px(x + w), bounds.bottom() - px(inset)),
-                ),
-                rgb(color),
-              ));
-            };
-            bar(0., width, 6., BORDER);
-            bar(left, size, 4., 0x477d7a);
-            let edge = size.min(2.);
-            bar(left, edge, 4., ACCENT);
-            bar(left + size - edge, edge, 4., ACCENT);
-            if let Some(position) = position {
-              bar(
-                (width - 2.) * full.fraction(position) as f32,
-                2.,
-                2.,
-                PLAYHEAD,
-              );
-            }
-          },
-        )
-        .size_full(),
-      )
-      .on_mouse_down(
-        MouseButton::Left,
-        cx.listener(move |view, event: &MouseDownEvent, window, cx| {
-          if view.scrub.is_some() || view.tape.dragging() {
-            return;
-          }
-          if let Some(bounds) = down.get() {
-            if viewport.pinned() {
-              view.begin_tape_drag(bounds, event.position, full, DragTarget::Tape, window, cx);
-              return;
-            }
-            view.focus_player(window, cx);
-            let x = f32::from(event.position.x - bounds.left());
-            let (left, size) = view.tape.viewport.thumb(f32::from(bounds.size.width));
-            view.tape.thumb_grab = Some(if (left..=left + size).contains(&x) {
-              x - left
-            } else {
-              size / 2.
-            });
-            view.move_navigator(bounds, event.position.x, cx);
-          }
-        }),
-      )
-      .on_mouse_move(cx.listener(move |view, event: &MouseMoveEvent, _, cx| {
-        if let Some(bounds) = drag.get() {
-          if view.tape.drag.is_some() {
-            view.move_tape_drag(bounds, event.position, false, cx);
-          } else {
-            view.move_navigator(bounds, event.position.x, cx);
-          }
-        }
-      }))
-      .on_mouse_up(MouseButton::Left, cx.listener(release.clone()))
-      .on_mouse_up_out(MouseButton::Left, cx.listener(release));
-    let clock = |ms| {
-      timecode(format_time(ms))
-        .text_size(px(10.))
-        .text_color(rgb(MUTED))
-    };
-    div()
-      .flex()
-      .h(px(18.))
-      .items_center()
-      .gap_2()
-      .child(clock(viewport.start()))
-      .child(rail)
-      .child(clock(viewport.end()))
   }
 }

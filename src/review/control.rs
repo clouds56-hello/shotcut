@@ -166,6 +166,7 @@ enum Command {
   TestMonitor {
     control: String,
     down: Option<bool>,
+    drag_px: Option<i16>,
   },
   #[cfg(feature = "visual-tests")]
   TestGridSlider {
@@ -791,6 +792,7 @@ impl Review {
           json!(["fit", "toggle_fit", "recording", "center", "in", "out"]);
         capabilities["if_file_tape"] = json!(true);
         capabilities["file_viewport_start_ms"] = json!(true);
+        capabilities["tape_viewport_start_ms"] = json!(true);
         capabilities["file_scopes"] = json!(["all", "clipped", "unclipped", "marked"]);
         capabilities["file_review_scopes"] = json!(["visible", "current"]);
         capabilities["file_usage"] = json!(["all", "used", "unused"]);
@@ -843,7 +845,11 @@ impl Review {
       #[cfg(feature = "visual-tests")]
       Command::TestMotionKey(gesture) => self.test_motion_key(gesture, window, cx)?,
       #[cfg(feature = "visual-tests")]
-      Command::TestMonitor { control, down } => self.test_monitor(&control, down, window, cx)?,
+      Command::TestMonitor {
+        control,
+        down,
+        drag_px,
+      } => self.test_monitor(&control, down, drag_px, window, cx)?,
       #[cfg(feature = "visual-tests")]
       Command::TestGridSlider { start, end, reset } => {
         self.test_grid_slider(start, end, reset, window, cx)?

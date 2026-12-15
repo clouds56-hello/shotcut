@@ -9,6 +9,7 @@ pub(super) use index::EditEvent;
 mod lanes;
 mod map;
 mod navigation;
+mod navigator;
 mod order;
 mod overview;
 mod placements;

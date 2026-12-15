@@ -156,18 +156,9 @@ impl Review {
       .items_center()
       .gap(px(2.))
       .flex_none()
-      .when(!view.contains(at), |d| {
-        d.child(control(
-          "show-file-time",
-          if at < view.start() {
-            Icon::PlayheadLeft
-          } else {
-            Icon::PlayheadRight
-          },
-          Zoom::Center,
-          true,
-          "Show playhead",
-        ))
+      .when(view.duration() > Viewport::MIN_SPAN, |d| {
+        d.child(self.playhead_locator("show-file-time", view, Some(at),
+          |v, w, cx| v.zoom_file(Zoom::Center, w, cx), cx).w(px(27.)))
       })
       .when(!compact, |d| {
         d.child(control(

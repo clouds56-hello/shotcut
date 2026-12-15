@@ -305,12 +305,24 @@ impl Review {
       (_, Some(span)) => Some(tape::Zoom::Span(span)),
       (zoom, None) => zoom,
     };
-    let file_window = if let Some(start) = view.viewport_start_ms {
+    let viewport = if let Some(start) = view.viewport_start_ms {
       if view.zoom.is_some() {
         return Err("Choose a viewport start or a zoom action.".into());
       }
       self.require_frame()?;
-      Some(self.file_window_from(start, view.viewport_span_ms)?)
+      if self.files.active() {
+        Some(self.file_window_from(start, view.viewport_span_ms)?)
+      } else {
+        if !view.source_tape.unwrap_or(self.tape.enabled) || start >= self.tape.duration() {
+          return Err("Choose a viewport start on the active timeline or Source Tape.".into());
+        }
+        if view.fixed_playhead.unwrap_or(self.fixed_playhead()) {
+          return Err("Release the fixed playhead to pan independently.".into());
+        }
+        let mut viewport = self.projected_viewport();
+        viewport.window_from(start, view.viewport_span_ms.unwrap_or(viewport.span()));
+        Some(viewport)
+      }
     } else {
       None
     };
@@ -438,8 +450,12 @@ impl Review {
     {
       self.set_fixed_playhead(enabled);
     }
-    if let Some(file_window) = file_window {
-      self.set_file_view(file_window, cx);
+    if let Some(viewport) = viewport {
+      if self.files.active() {
+        self.set_file_view(viewport, cx);
+      } else {
+        self.set_tape_window(viewport, cx);
+      }
       self.focus_player(window, cx);
     } else if let Some(zoom) = zoom {
       if self.files.active() {

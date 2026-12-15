@@ -221,7 +221,9 @@ impl Review {
         .flex()
         .flex_col()
         .child(header)
-        .when(viewport.zoomed(), |d| d.child(self.tape_navigator(cx)))
+        .when(viewport.duration() > Viewport::MIN_SPAN, |d| {
+          d.child(self.tape_navigator(cx))
+        })
         .child(band),
     )
   }

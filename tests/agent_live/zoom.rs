@@ -137,3 +137,140 @@ fn shortcut_and_fit_button_share_zoom_and_fixed_playhead_state() {
   assert_eq!(v.state["files"]["tape"]["viewport"], json!(3350..5050));
   assert_eq!(v.state["source_ms"], 800);
 }
+
+#[test]
+#[ignore = "positions the tape with the agent while keeping the paused picture"]
+fn view_start_pans_only_the_active_tape_and_respects_the_fixed_playhead() {
+  let (_dir, mut v) = setup();
+  assert_eq!(
+    v.call(json!({"op":"capabilities"}))["data"]["tape_viewport_start_ms"],
+    true
+  );
+  v.change(json!({"op":"project","action":"open","sequence_id":"first"}));
+  let original = v.timeline();
+  let before = v.watch_cursor();
+  let window = json!({"op":"view","viewport_start_ms":340,"viewport_span_ms":1000});
+  v.change(window.clone());
+  assert_eq!(v.state["view"]["viewport"], json!(340..1340));
+  assert_eq!(v.state["tape_ms"], 0);
+  let after = v.watch_cursor();
+  assert_eq!(after["playback"], before["playback"]);
+  assert_ne!(after["view"], before["view"]);
+  v.change(zoom("toggle_fit"));
+  v.change(zoom("toggle_fit"));
+  assert_eq!(v.state["view"]["viewport"], json!(340..1340));
+  v.change(json!({"op":"view","viewport_start_ms":1250}));
+  assert_eq!(v.state["view"]["viewport"], json!(360..1360));
+  v.reject(json!({"op":"view","viewport_start_ms":1360}));
+  v.reject(json!({"op":"view","viewport_start_ms":1,"zoom":"center"}));
+  v.change(json!({"op":"view","fixed_playhead":true}));
+  v.reject(window);
+  v.change(json!({"op":"view","viewport_start_ms":250,"fixed_playhead":false}));
+  assert_eq!(v.state["view"]["viewport"], json!(250..1250));
+  assert_eq!(v.timeline(), original);
+  v.change(json!({"op":"project","action":"library"}));
+  v.change(json!({"op":"view","source_tape":false}));
+  v.reject(json!({"op":"view","viewport_start_ms":0}));
+  v.change(
+    json!({"op":"view","source_tape":true,"viewport_start_ms":1500,"viewport_span_ms":1200}),
+  );
+  assert_eq!(v.state["view"]["viewport"], json!(1500..2700));
+  v.change(zoom("center"));
+  assert_eq!(v.state["view"]["viewport"], json!(0..1200));
+}
+
+#[cfg(feature = "visual-tests")]
+#[test]
+#[ignore = "clicks the overview and compares rendered views across zoom changes"]
+fn overview_magnifies_without_changing_the_picture_or_shifting_transport() {
+  let (dir, mut v) = setup();
+  let press = |control: &str| json!({"op":"test_monitor","control":control});
+  let capture = |v: &Viewer| {
+    let reply = v.call(json!({"op":"window_frame"}));
+    let path = dir
+      .path()
+      .join("clips/.clip-review/ui-checks")
+      .join(reply["data"]["file"].as_str().unwrap());
+    image::open(path).unwrap().into_rgb8()
+  };
+  v.change(json!({"op":"project","action":"open","sequence_id":"first"}));
+  v.change(json!({"op":"view","inspector":true,"media_pool":false,"inspector_width":250}));
+  let before = capture(&v);
+  let pos = v.state["source_ms"].clone();
+  v.change(press("tape-navigator"));
+  let detail = capture(&v);
+  let y = play_button_y(&v, &before);
+  assert_eq!(play_button_y(&v, &detail), y);
+  // The first shot and the rest of the tape should both be visible at fit.
+  // The same cut marks must survive zooming the tracks beneath the overview.
+  let rail = (y + 52..y + 82)
+    .find(|&row| {
+      let matches = |x, [r, g, b]: [u8; 3]| {
+        let [red, green, blue] = before.get_pixel(x, row).0;
+        red.abs_diff(r) < 8 && green.abs_diff(g) < 8 && blue.abs_diff(b) < 8
+      };
+      (100..218).all(|x| matches(x, [0x47, 0x7d, 0x7a]))
+        && (250..500).all(|x| matches(x, [0x39, 0x48, 0x55]))
+    })
+    .expect("The full overview disappeared or highlighted the wrong shot");
+  for x in [236, 526] {
+    for frame in [&before, &detail] {
+      let green = |i| frame.get_pixel(i, rail)[1];
+      let background = green(x - 6).min(green(x + 6));
+      assert!((x - 3..=x + 3).any(|i| background.saturating_sub(green(i)) > 24));
+    }
+  }
+  // The editing controls to the left of the zoom group must not shift
+  // horizontally when the locator changes to a directional arrow.
+  for row in y + 31..y + 52 {
+    for x in 260..540 {
+      assert_eq!(
+        before.get_pixel(x, row),
+        detail.get_pixel(x, row),
+        "at {x},{row}"
+      );
+    }
+  }
+  assert_eq!(v.state["view"]["viewport"], json!(180..1180));
+  assert_eq!(v.state["tape_ms"], 0);
+  assert_eq!(v.state["source_ms"], pos);
+  let drag = |px| json!({"op":"test_monitor","control":"tape-navigator","drag_px":px});
+  v.change(drag(64));
+  let start = v.state["view"]["viewport"]["start"].as_u64().unwrap();
+  assert!((300..325).contains(&start));
+  assert_eq!(v.state["view"]["viewport_span_ms"], 1000);
+  v.change(drag(350));
+  assert_eq!(v.state["view"]["viewport"], json!(360..1360));
+  assert_eq!(v.state["tape_ms"], 0);
+  assert_eq!(v.state["source_ms"], pos);
+  v.change(press("playhead"));
+  assert_eq!(v.state["view"]["viewport"], json!(0..1000));
+  v.change(press("key-toggle-fit"));
+  v.change(json!({"op":"view","fixed_playhead":true,"zoom":"frames"}));
+  let fixed = capture(&v);
+  assert_eq!(play_button_y(&v, &fixed), y);
+  v.change(press("tape-navigator"));
+  assert_eq!(v.state["tape_ms"], 680);
+  assert_eq!(v.state["view"]["fixed_playhead"], true);
+  v.change(json!({"op":"project","action":"library"}));
+  v.change(json!({"op":"view","source_tape":true,"zoom":"fit"}));
+  let original = v.state["source_ms"].clone();
+  v.change(press("tape-navigator"));
+  assert_eq!(v.state["view"]["viewport"], json!(1000..2000));
+  assert_eq!(v.state["source_ms"], original);
+  v.change(json!({"op":"files","action":"open","source_file":"sample.mp4","source_ms":740}));
+  v.change(json!({"op":"view","file_tape":true}));
+  let files = capture(&v);
+  v.change(press("tape-navigator"));
+  let focused = capture(&v);
+  assert_eq!(v.state["files"]["tape"]["viewport"], json!(2500..3500));
+  assert_eq!(v.state["source_ms"], 740);
+  assert_eq!(v.state["view"]["viewport"], json!(0..3000));
+  assert_eq!(play_button_y(&v, &files), play_button_y(&v, &focused));
+  v.change(press("file-tape-center"));
+  assert_eq!(v.state["files"]["tape"]["viewport"], json!(240..1240));
+  v.change(json!({"op":"view","viewport_start_ms":1900,"viewport_span_ms":1000}));
+  v.change(press("show-file-time"));
+  assert_eq!(v.state["view"]["viewport"], json!(240..1240));
+  assert_eq!(v.state["source_ms"], 740);
+}

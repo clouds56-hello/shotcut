@@ -93,7 +93,7 @@ impl Review {
                 .modules
                 .iter()
                 .enumerate()
-                .map(|(i, m)| self.module_row(i, m, info.time_ms, compact, cx)),
+                .map(|(i, m)| self.module_row(i, m, info.time_ms, short, cx)),
             )
           })
           .when(self.studio.section == Section::Overview, |d| {
@@ -152,6 +152,11 @@ impl Review {
 
   fn module_row(&self, i: usize, m: &Module, t: u64, compact: bool, cx: &Context<Self>) -> Div {
     let section = m.section;
+    let height = px(if compact && self.studio.section == Section::Overview {
+      25.
+    } else {
+      28.
+    });
     let open = self.studio.section == section;
     let color = m.status.color();
     let off = m.status == Status::Bypassed;
@@ -174,7 +179,7 @@ impl Review {
       .items_center()
       .justify_center()
       .w(px(28.))
-      .h(px(28.))
+      .h(height)
       .rounded(px(3.))
       .child(
         div()
@@ -215,7 +220,7 @@ impl Review {
         div()
           .flex()
           .items_center()
-          .h(px(28.))
+          .h(height)
           .pr_1()
           .when(open, |d| d.bg(rgb(RAISED)))
           .child(

@@ -848,9 +848,10 @@ impl Review {
           })
           .child(self.zoom_controls(position, width, cx)),
       )
-      .when(viewport.zoomed() || viewport.pinned(), |panel| {
-        panel.child(self.tape_navigator(cx))
-      })
+      .when(
+        preview || viewport.duration() > Viewport::MIN_SPAN,
+        |panel| panel.child(self.tape_navigator(cx)),
+      )
       .child(
         div()
           .flex_none()

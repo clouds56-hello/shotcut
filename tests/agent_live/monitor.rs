@@ -25,9 +25,10 @@ fn compact_inspector_keeps_transition_and_session_changes_available_after_edits(
     // The amber status extends beyond the history glyph, including after
     // rendering. A saved image does not save an edit.
     let x = image.width() - 250;
+    let y = play_button_y(v, &image);
     let highlighted = (x + 32..x + 82)
       .filter(|&x| {
-        (287..305).any(|y| {
+        (y - 7..y + 20).any(|y| {
           let [r, g, b] = image.get_pixel(x, y).0;
           r > 145 && r > g && g.saturating_sub(b) > 12
         })

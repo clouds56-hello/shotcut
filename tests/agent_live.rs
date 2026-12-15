@@ -1402,6 +1402,27 @@ fn frame_retime_and_render_an_edit_through_the_live_agent() {
   }
 }
 
+#[cfg(feature = "visual-tests")]
+fn play_button_y(v: &Viewer, picture: &image::RgbImage) -> u32 {
+  let widths = &v.state["view"]["panel_widths"];
+  let center =
+    (widths["media_pool"].as_u64().unwrap() + widths["viewer"].as_u64().unwrap() / 2) as u32;
+  // The solid play triangle spans the viewer midpoint for several
+  // consecutive rows. A timecode or a playhead line cannot satisfy this.
+  let accent = |x, y| {
+    let [r, g, b] = picture.get_pixel(x, y).0;
+    r.abs_diff(0x73) < 8 && g.abs_diff(0xd6) < 8 && b.abs_diff(0xce) < 8
+  };
+  (0..picture.height() - 4)
+    .find(|&y| (y..y + 4).all(|row| (center - 4..=center + 2).all(|x| accent(x, row))))
+    .unwrap_or_else(|| {
+      panic!(
+        "Play moved off center on {} at x={center}",
+        v.state["view"]["page"]
+      )
+    })
+}
+
 fn narrow_session(root: &Path) -> PathBuf {
   let session = root.join("clips/.clip-review");
   fs::create_dir_all(&session).unwrap();

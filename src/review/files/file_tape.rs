@@ -147,6 +147,19 @@ impl Browser {
     Some(&self.tape.index.as_ref()?.id)
   }
 
+  pub(in crate::review) fn file_tape_boundaries(&self) -> impl ExactSizeIterator<Item = u64> {
+    let entries = self
+      .tape
+      .index
+      .as_ref()
+      .map_or(&[][..], |t| t.entries.as_slice());
+    entries.iter().skip(1).map(|entry| entry.span.start)
+  }
+
+  pub(in crate::review) fn selected_file_span(&self) -> Option<Range<u64>> {
+    self.file_tape_range(self.selected?)
+  }
+
   pub(in crate::review) fn playback_row(&self) -> (Option<usize>, usize) {
     match &self.tape.index {
       Some(index) => (

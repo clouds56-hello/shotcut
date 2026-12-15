@@ -201,21 +201,8 @@ fn play_around_remains_reachable_in_compact_and_expanded_viewers() {
       let image = session
         .join("ui-checks")
         .join(reply["data"]["file"].as_str().unwrap());
-      let widths = &v.state["view"]["panel_widths"];
-      let center =
-        (widths["media_pool"].as_u64().unwrap() + widths["viewer"].as_u64().unwrap() / 2) as u32;
       let picture = image::open(image).unwrap().into_rgb8();
-      // The solid play triangle spans the viewer midpoint for several
-      // consecutive rows. A timecode or a playhead line cannot satisfy this.
-      let accent = |x, y| {
-        let [r, g, b] = picture.get_pixel(x, y).0;
-        r.abs_diff(0x73) < 8 && g.abs_diff(0xd6) < 8 && b.abs_diff(0xce) < 8
-      };
-      assert!(
-        (0..picture.height() - 4)
-          .any(|y| (y..y + 4).all(|row| (center - 4..=center + 2).all(|x| accent(x, row)))),
-        "Play moved off center on {page} in {layout} mode at x={center}"
-      );
+      play_button_y(&v, &picture);
       let at = if page == "sequence" {
         "tape_ms"
       } else {

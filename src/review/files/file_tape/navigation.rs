@@ -63,7 +63,7 @@ impl Review {
         );
       }
     }
-    self.set_file_tape_viewport(view, cx);
+    self.set_tape_window(view, cx);
     Ok(())
   }
 
@@ -93,21 +93,23 @@ impl Review {
       .items_center()
       .flex_none()
       .gap(px(2.))
-      .when_some(
-        self.file_tape_position().filter(|at| !view.contains(*at)),
-        |d, at| {
-          d.child(control(
-            "file-tape-center",
-            if at < view.start() {
-              Icon::PlayheadLeft
-            } else {
-              Icon::PlayheadRight
-            },
-            Zoom::Center,
-            "Show File Tape playhead",
-          ))
-        },
-      )
+      .when(view.duration() > Viewport::MIN_SPAN, |d| {
+        d.child(
+          self
+            .playhead_locator(
+              "file-tape-center",
+              view,
+              self.file_tape_position(),
+              |v, w, cx| {
+                let _ = v.set_file_tape_window(None, Some(Zoom::Center), None, None, cx);
+                v.focus_player(w, cx);
+              },
+              cx,
+            )
+            .w(px(23.))
+            .h(px(22.)),
+        )
+      })
       .when(width >= 620., |d| {
         d.child(control(
           "file-tape-out",

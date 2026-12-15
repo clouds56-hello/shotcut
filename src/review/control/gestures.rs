@@ -78,6 +78,19 @@ fn mouse_button(window: &mut Window, cx: &mut App, position: Point<Pixels>, down
   modified_button(window, cx, position, down, false);
 }
 
+fn drag_horizontal(window: &mut Window, cx: &mut App, position: &mut Point<Pixels>, delta: i16) {
+  position.x += px(f32::from(delta));
+  window.dispatch_event(
+    PlatformInput::MouseMove(MouseMoveEvent {
+      position: *position,
+      pressed_button: Some(MouseButton::Left),
+      ..Default::default()
+    }),
+    cx,
+  );
+  draw_offscreen(window, cx);
+}
+
 fn modified_button(
   window: &mut Window,
   cx: &mut App,
@@ -140,10 +153,14 @@ impl Review {
     &self,
     control: &str,
     down: Option<bool>,
+    drag_px: Option<i16>,
     window: &mut Window,
     cx: &mut Context<Self>,
   ) -> Result<(), String> {
     self.require_test_scene(window)?;
+    if drag_px.is_some() && control != "tape-navigator" {
+      return Err("Only the tape overview accepts a drag distance.".into());
+    }
     let entering = self.clock.editing(window);
     if let Some(text) = control.strip_prefix("clock:") {
       if !entering
@@ -217,6 +234,10 @@ impl Review {
           | "fit-tape"
           | "fit-file"
           | "file-tape-fit"
+          | "tape-navigator"
+          | "playhead"
+          | "show-file-time"
+          | "file-tape-center"
       ))
       || self.comparison.active()
       || self.transport_rate() != 0.
@@ -281,7 +302,12 @@ impl Review {
           modified_button(window, cx, position, pressed, shift_click);
         }
       };
-      if let Some(down) = down {
+      if let (Some(mut position), Some(delta)) = (position, drag_px) {
+        mouse_button(window, cx, position, true);
+        draw_offscreen(window, cx);
+        drag_horizontal(window, cx, &mut position, delta);
+        mouse_button(window, cx, position, false);
+      } else if let Some(down) = down {
         dispatch(down, window, cx);
       } else {
         dispatch(true, window, cx);
@@ -402,16 +428,7 @@ impl Review {
       mouse_button(window, cx, position, true);
       draw_offscreen(window, cx);
       if let Some(delta) = gesture.drag_px {
-        position.x += px(f32::from(delta));
-        window.dispatch_event(
-          PlatformInput::MouseMove(MouseMoveEvent {
-            position,
-            pressed_button: Some(MouseButton::Left),
-            ..Default::default()
-          }),
-          cx,
-        );
-        draw_offscreen(window, cx);
+        drag_horizontal(window, cx, &mut position, delta);
       }
       mouse_button(window, cx, position, false);
     });
@@ -700,16 +717,7 @@ impl Review {
       }
       mouse_button(window, cx, position, true);
       draw_offscreen(window, cx);
-      position.x += px(f32::from(delta_px));
-      window.dispatch_event(
-        PlatformInput::MouseMove(MouseMoveEvent {
-          position,
-          pressed_button: Some(MouseButton::Left),
-          ..Default::default()
-        }),
-        cx,
-      );
-      draw_offscreen(window, cx);
+      drag_horizontal(window, cx, &mut position, delta_px);
       if cancel {
         window.dispatch_event(
           PlatformInput::KeyDown(KeyDownEvent {
