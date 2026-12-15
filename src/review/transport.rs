@@ -268,7 +268,7 @@ impl Review {
         }
         "up" | "down" if !key.modifiers.shift && !event.is_held => {
           if self.preview.is_some() {
-            let _ = self.step_inspector_key(key.key == "down", window, cx);
+            let _ = self.step_inspector_key(self.studio.section, key.key == "down", window, cx);
           } else {
             let _ = self.jump_recording(key.key == "down", window, cx);
           }

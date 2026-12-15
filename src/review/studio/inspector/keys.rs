@@ -1,3 +1,5 @@
+mod buttons;
+mod output;
 use super::*;
 
 const ROW_HEIGHT: f32 = 21.;
@@ -42,10 +44,13 @@ pub(super) struct KeyNavigation {
 
 impl KeyNavigation {
   fn new(module: &Module, t: u64, end: u64, duration: u64) -> Self {
-    let seek_ms: Vec<_> = module
-      .keys_ms
+    Self::from_times(module.section, &module.keys_ms, t, end, duration)
+  }
+
+  fn from_times(section: Section, times: &[u64], t: u64, end: u64, duration: u64) -> Self {
+    let seek_ms: Vec<_> = times
       .iter()
-      .map(|&ms| module.section.key_time(ms, end, duration))
+      .map(|&ms| section.key_time(ms, end, duration))
       .collect();
     let current = current_index(&seek_ms, t);
     Self {
@@ -74,44 +79,6 @@ impl Inspector<'_> {
 }
 
 impl Review {
-  // The Inspector, timeline and API all number the same retained keys.
-  // Keep exclusive endpoints here so the original pose remains inspectable.
-  pub(in crate::review) fn shot_key_times(&self, row: usize, section: Section) -> Vec<u64> {
-    let Some(source) = self.tape.shot_range(row) else {
-      return Vec::new();
-    };
-    let id = self.shot_id(self.tape.shot_key(row));
-    let Some(shot) = self.tape.recipe.shots.get(id) else {
-      return Vec::new();
-    };
-    let timing = self.tape.timing();
-    match section {
-      Section::Camera => shot
-        .camera
-        .as_ref()
-        .map(|path| path.output_keys(timing, row, &source))
-        .unwrap_or_default(),
-      Section::Speed => shot
-        .speed
-        .keyframes
-        .iter()
-        .filter(|k| source.contains(&k.source_ms))
-        .filter_map(|k| timing.position(row, k.source_ms))
-        .collect(),
-      Section::Color | Section::Filters => shot
-        .grade_keys
-        .iter()
-        .filter_map(|k| {
-          timing
-            .start_ms(row)
-            .checked_add(k.time_ms)
-            .filter(|t| *t <= timing.end_ms(row))
-        })
-        .collect(),
-      _ => Vec::new(),
-    }
-  }
-
   pub(in crate::review) fn seek_key(
     &mut self,
     shot_id: Option<&str>,
@@ -170,13 +137,14 @@ impl Review {
 
   pub(in crate::review) fn step_inspector_key(
     &mut self,
+    section: Section,
     forward: bool,
     window: &mut Window,
     cx: &mut Context<Self>,
   ) -> Result<(), String> {
     let info = self.shot_readout().ok_or("Open a sequence first.")?;
     let nav = info
-      .key_navigation(self.studio.section, self.tape_duration())
+      .key_navigation(section, self.tape_duration())
       .ok_or("Choose an Inspector section with keys.")?;
     let time = if forward {
       nav.next_ms
@@ -185,7 +153,7 @@ impl Review {
     }
     .ok_or("No key in that direction in the selected section.")?;
     let row = self.monitor_point().ok_or("Open a sequence first.")?.1.row;
-    self.jump_to_key(row, self.studio.section, time, false, cx)?;
+    self.jump_to_key(row, section, time, false, cx)?;
     self.focus_player(window, cx);
     Ok(())
   }
@@ -370,39 +338,6 @@ impl Review {
     .track_scroll(&self.studio.key_list)
     .h(px(ROW_HEIGHT * count.min(5) as f32))
     .w_full();
-    let step = |forward: bool, target: Option<u64>| {
-      let (id, icon, action, shortcut) = if forward {
-        ("next-key", Icon::KeyNext, "Next", "⌥↓")
-      } else {
-        ("previous-key", Icon::KeyBack, "Previous", "⌥↑")
-      };
-      let kind = if section == Section::Transition {
-        "transition edge"
-      } else {
-        "keyframe"
-      };
-      let at = target
-        .map(format_time)
-        .map(|time| format!("    {time}"))
-        .unwrap_or_default();
-      icon_button(
-        id,
-        icon,
-        false,
-        format!("{action} {kind}    {shortcut}{at}"),
-      )
-      .w(px(25.))
-      .h(px(22.))
-      .when_else(
-        target.is_some(),
-        |d| {
-          d.on_click(cx.listener(move |v, _, w, cx| {
-            let _ = v.step_inspector_key(forward, w, cx);
-          }))
-        },
-        |d| d.opacity(0.33).cursor_default(),
-      )
-    };
     div()
       .py(px(2.))
       .child(
@@ -427,8 +362,8 @@ impl Review {
                 "Timeline time"
               }),
           )
-          .child(step(false, back))
-          .child(step(true, next)),
+          .child(self.key_button(section, false, back, None, cx))
+          .child(self.key_button(section, true, next, None, cx)),
       )
       .child(
         div()

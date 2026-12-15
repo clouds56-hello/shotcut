@@ -5,6 +5,7 @@ use crate::{
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
+use std::borrow::Cow;
 
 #[derive(Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
@@ -39,6 +40,10 @@ enum Shot {
 enum Effects {
   List {},
   Inspect {},
+  Keys {
+    shot_id: String,
+    inspector_section: Section,
+  },
   Hold {
     down: bool,
   },
@@ -213,8 +218,16 @@ impl Review {
       .unwrap_or(false);
     let request: Command =
       serde_json::from_value(command).map_err(|e| format!("Invalid effects request. {e}"))?;
-    let mut recipe = target.tape.recipe.clone();
+    // Listing a shot's keys or sampling a frame never needs a private copy
+    // of every other shot's camera path and grade.
+    let mut recipe = Cow::Borrowed(&target.tape.recipe);
     match request {
+      Command::Effects(Effects::Keys {
+        shot_id,
+        inspector_section,
+      }) => {
+        return self.query_keys(parked, &shot_id, inspector_section);
+      }
       Command::Effects(Effects::Inspect {}) => return self.inspect_state(),
       Command::Effects(Effects::Hold { down }) => {
         if dry_run || self.comparison.active() {
@@ -225,7 +238,7 @@ impl Review {
       }
       Command::Effects(Effects::List {}) => {
         return Ok(
-          json!({"recipe":recipe,"effects_id":control::fingerprint(&recipe),
+          json!({"recipe":recipe,"effects_id":control::fingerprint(recipe.as_ref()),
         "timeline_id":target.timeline_id()}),
         );
       }
@@ -282,12 +295,12 @@ impl Review {
       }
       Command::Camera(Camera::Apply { shot_id, intent }) => {
         let c = self.requested_clip(parked, Some(&shot_id), None)?;
-        let s = recipe.shots.entry(shot_id).or_default();
+        let s = recipe.to_mut().shots.entry(shot_id).or_default();
         s.camera = Some(effects::recommend(c, intent)?);
         s.bypass.camera = false;
       }
       Command::Shot(Shot::Patch { shot_id, patch }) => {
-        let s = recipe.shots.entry(shot_id).or_default();
+        let s = recipe.to_mut().shots.entry(shot_id).or_default();
         let mut value = json!(s);
         merge(&mut value, patch)?;
         *s = serde_json::from_value(value).map_err(|e| format!("Invalid shot patch. {e}"))?;
@@ -295,17 +308,18 @@ impl Review {
       Command::Effects(Effects::Patch { patch }) => {
         let mut value = json!(recipe);
         merge(&mut value, patch)?;
-        recipe =
-          serde_json::from_value(value).map_err(|e| format!("Invalid effects patch. {e}"))?;
+        recipe = Cow::Owned(
+          serde_json::from_value(value).map_err(|e| format!("Invalid effects patch. {e}"))?,
+        );
       }
-      Command::Effects(Effects::Replace { recipe: next }) => recipe = next,
+      Command::Effects(Effects::Replace { recipe: next }) => recipe = Cow::Owned(next),
       Command::Effects(Effects::Bypass {
         shot_id,
         field,
         enabled,
-      }) => bypass(&mut recipe, shot_id, &field, enabled)?,
+      }) => bypass(recipe.to_mut(), shot_id, &field, enabled)?,
       Command::Speed(Retime::SetCurve { shot_id, speed }) => {
-        recipe.shots.entry(shot_id).or_default().speed = speed
+        recipe.to_mut().shots.entry(shot_id).or_default().speed = speed
       }
       Command::Transition(Transition::Set {
         from,
@@ -318,6 +332,7 @@ impl Review {
           return Err("Use adjacent shots in order.".into());
         }
         crate::timing::Transition { kind, duration_ms }.validate()?;
+        let recipe = recipe.to_mut();
         recipe.transitions.retain(|j| j.from != from);
         if kind != TransitionKind::Cut {
           recipe.transitions.push(Join {
@@ -332,6 +347,7 @@ impl Review {
     if parked.is_none() && self.preview.is_none() {
       return Err("Open a sequence before editing effects.".into());
     }
+    let mut recipe = recipe.into_owned();
     let timeline = recipe.timeline(target.tape.shots().map(|(i, r)| (target.shot_id(i), r)))?;
     self.validate_luts(&recipe)?;
     recipe.shots.retain(|_, s| *s != Default::default());

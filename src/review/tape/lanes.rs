@@ -65,7 +65,6 @@ impl Review {
     let mute_icon = || Icon::Muted.glyph(0xff938b).size(px(13.));
     let track = |id: &'static str, label: &'static str, height: f32, color: u32| {
       div()
-        .id(id)
         .h(px(height))
         .flex()
         .items_center()
@@ -90,26 +89,6 @@ impl Review {
         )
         .child(label)
     };
-    let inspect = |id, label, height, color, section| {
-      track(id, label, height, color).when(
-        !self.comparison.active() && !self.notes.composing(),
-        |item| {
-          item
-            .role(gpui::Role::Button)
-            .aria_label(format!("Inspect {label} at the playhead"))
-            .when(self.studio.section == section, |d| d.text_color(rgb(color)))
-            .cursor_pointer()
-            .hover(|s| s.bg(rgb(BORDER)))
-            .tooltip(hint(format!("Inspect {label} at the playhead")))
-            .on_click(cx.listener(move |v, _, w, cx| {
-              v.set_panels(None, Some(true));
-              v.studio.section = section;
-              v.focus_player(w, cx);
-              cx.notify();
-            }))
-        },
-      )
-    };
     div()
       .flex_none()
       .w(px(GUTTER))
@@ -126,10 +105,17 @@ impl Review {
           .child(format!("{} fps", crate::render::FPS))
           .child(self.pin_button("ruler-pin", cx).h(px(21.)).w(px(26.))),
       )
-      .child(inspect("V1", "Video", video, VIDEO, Section::Overview))
+      .child(self.inspect_button(
+        "V1",
+        Section::Overview,
+        "Inspect Video at the playhead".into(),
+        track("V1", "Video", video, VIDEO),
+        cx,
+      ))
       .when(audio > 0., |d| {
         d.child(
           track("A1", "Source", audio, AUDIO)
+            .id("A1")
             .when(source_muted, |header| header.child(mute_icon()))
             .cursor_pointer()
             .tooltip(hint(if self.muted {
@@ -144,17 +130,12 @@ impl Review {
         )
       })
       .when(lanes.height() > 0., |d| {
-        d.child(inspect(
-          "◆",
-          "Camera",
-          lanes.camera,
-          ACCENT,
-          Section::Camera,
-        ))
-        .child(inspect("↗", "Speed", lanes.speed, SPEED, Section::Speed))
+        d.child(self.motion_header(Section::Camera, lanes.camera, cx))
+          .child(self.motion_header(Section::Speed, lanes.speed, cx))
       })
       .child(
         track("A2", "Music", music, MUSIC)
+          .id("A2")
           .when(self.music.attached() && music_level == 0, |header| {
             header.child(mute_icon())
           })

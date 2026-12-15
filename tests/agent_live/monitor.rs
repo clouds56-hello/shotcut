@@ -46,6 +46,13 @@ fn motion_key_seeks_preserve_the_input_and_keep_browsing_independent() {
   let nav = |v: &Viewer| {
     v.call(json!({"op":"effects","action":"inspect"}))["data"]["key_navigation"].clone()
   };
+  let keys =
+    v.call(json!({"op":"effects","action":"keys","shot_id":"middle","inspector_section":"camera"}));
+  assert_eq!(keys["data"]["timeline_id"], initial["timeline_id"]);
+  assert_eq!(keys["data"]["keys_ms"], json!([787, 1157, 1687]));
+  assert_eq!(keys["data"]["key_navigation"]["next_ms"], 787);
+  assert_eq!(keys["state"]["revision"], v.state["revision"]);
+  assert_eq!(keys["state"]["shot_id"], "intro");
   assert_eq!(nav(&v)["current_index"], 2);
   assert!(nav(&v)["exact_index"].is_null());
   v.change(json!({"op":"transport","action":"next_key"}));
@@ -121,6 +128,20 @@ fn motion_key_hit_targets_pause_exactly_and_yield_to_scrubbing() {
   assert_eq!(before["playback"], after["playback"]);
   assert_eq!(v.state["view"]["visible_panels"]["inspector"], false);
   assert_eq!(v.state["view"]["inspector_section"], "color");
+  let step = |id| json!({"op":"test_monitor","control":id});
+  v.reject(step("speed-key-next"));
+  v.reject(json!({"op":"transport","action":"next_key","inspector_section":"speed"}));
+  assert_eq!(
+    v.call(json!({"op":"state"}))["state"]["view"]["inspector_section"],
+    "color"
+  );
+  v.change(step("camera-key-next"));
+  assert_eq!(v.state["tape_ms"], 343);
+  assert_eq!(v.state["view"]["visible_panels"]["inspector"], false);
+  assert_eq!(v.state["view"]["inspector_section"], "camera");
+  v.change(step("camera-key-back"));
+  assert_eq!(v.state["tape_ms"], 0);
+  v.reject(step("camera-key-back"));
   let mut drag = marker.clone();
   drag["drag_px"] = json!(55);
   v.change(drag);
@@ -137,6 +158,12 @@ fn motion_key_hit_targets_pause_exactly_and_yield_to_scrubbing() {
     "inspector_section":"speed","key_index":2}));
   assert_eq!(v.state["tape_ms"], 1267);
   assert_eq!(v.state["source_ms"], 1500);
+  assert_eq!(v.state["view"]["inspector_section"], "speed");
+  v.change(json!({"op":"transport","action":"next_key","inspector_section":"camera"}));
+  assert_eq!(v.state["tape_ms"], 1687);
+  assert_eq!(v.state["view"]["inspector_section"], "camera");
+  v.change(step("speed-key-back"));
+  assert_eq!(v.state["tape_ms"], 1267);
   assert_eq!(v.state["view"]["inspector_section"], "speed");
   let outgoing = json!({"op":"test_motion_key","shot_id":"intro",
     "inspector_section":"camera","key_index":4});

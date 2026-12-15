@@ -1741,7 +1741,13 @@ fn project_background_edits_follow_the_sequence_while_the_viewer_browses() {
   assert_eq!(items[2]["start_ms"], 1440);
   // The same shot ID exists on both sequences. Never use the visible one
   // as a fallback when a legacy client or stale client tries to write.
-  let patch = json!({"op":"shot","action":"patch","shot_id":"first-shot-id","patch":{"color":{"exposure":0.25}}});
+  let patch = json!({"op":"shot","action":"patch","shot_id":"first-shot-id","patch":{
+    "color":{"exposure":0.25},
+    "camera":{"keyframes":[
+      {"time_ms":1000,"center_x":0.5,"center_y":0.5,"zoom":1.2},
+      {"time_ms":1320,"center_x":0.5,"center_y":0.5,"zoom":1.5}
+    ]}
+  }});
   v.reject(patch.clone());
   let mut patch = patch;
   patch["target_sequence"] = json!("missing");
@@ -1759,6 +1765,21 @@ fn project_background_edits_follow_the_sequence_while_the_viewer_browses() {
   v.reject(patch);
   assert_eq!(v.state["files"]["active"], true);
   assert_eq!(v.state["source_ms"], 120);
+  let keys = json!({"op":"effects","action":"keys","target_sequence":"first",
+    "shot_id":"first-shot-id","inspector_section":"camera"});
+  let cursor = v.watch_cursor();
+  let parked = v.call(keys);
+  assert_eq!(parked["state"]["revision"], v.state["revision"]);
+  assert_eq!(parked["state"]["files"]["active"], true);
+  assert_eq!(parked["state"]["source_ms"], 120);
+  assert_eq!(parked["data"]["sequence_id"], "first");
+  assert_eq!(
+    parked["data"]["timeline_id"],
+    v.call(timeline.clone())["data"]["timeline_id"]
+  );
+  assert_eq!(parked["data"]["keys_ms"], json!([0, 320]));
+  assert_eq!(parked["data"]["key_navigation"]["seek_ms"], json!([0, 319]));
+  assert_eq!(cursor, v.watch_cursor());
   v.change(second.clone());
   assert_eq!(v.state["tape_ms"], paused);
   assert_eq!(v.timeline(), foreground);

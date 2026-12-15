@@ -8,7 +8,7 @@ fn source_clock(source_ms: u64) -> Div {
 }
 
 impl Review {
-  pub(super) fn inspect_button(
+  pub(in crate::review) fn inspect_button(
     &self,
     id: &'static str,
     section: Section,

@@ -42,15 +42,21 @@ pub(super) struct Seek {
 pub(super) enum Transport {
   Play {},
   Pause {},
-  Mute { muted: bool },
+  Mute {
+    muted: bool,
+  },
   StepForward {},
   StepBack {},
   Previous {},
   Next {},
   PreviousRecording {},
   NextRecording {},
-  PreviousKey {},
-  NextKey {},
+  PreviousKey {
+    inspector_section: Option<studio::Section>,
+  },
+  NextKey {
+    inspector_section: Option<studio::Section>,
+  },
   Forward {},
   Reverse {},
 }
@@ -237,8 +243,14 @@ impl Review {
         self.toggle_playback(window, cx);
         return Ok(());
       }
-      Transport::NextKey {} => return self.step_inspector_key(true, window, cx),
-      Transport::PreviousKey {} => return self.step_inspector_key(false, window, cx),
+      Transport::NextKey { inspector_section } | Transport::PreviousKey { inspector_section } => {
+        return self.step_inspector_key(
+          inspector_section.unwrap_or(self.studio.section),
+          matches!(action, Transport::NextKey { .. }),
+          window,
+          cx,
+        );
+      }
       Transport::Next {} => Playback::NextClip,
       Transport::Previous {} => Playback::PreviousClip,
       Transport::StepForward {} => Playback::StepForward,

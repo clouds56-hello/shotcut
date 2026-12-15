@@ -127,7 +127,7 @@ fn read_only(command: &Value) -> bool {
     #[cfg(feature = "visual-tests")]
     Some("window_frame") => true,
     Some("camera") if action == Some("recommend") => true,
-    Some("effects") if matches!(action, Some("list" | "sample" | "inspect")) => true,
+    Some("effects") if matches!(action, Some("list" | "sample" | "keys" | "inspect")) => true,
     Some("render") => action == Some("status"),
     Some("shot" | "speed" | "transition" | "effects" | "camera") => {
       command["dry_run"] == true
@@ -715,7 +715,7 @@ impl Review {
           "panel_widths":{"auto":0,"library":widths(false),"sequence":widths(true)},
           "watch_topics":watch::TOPICS, "max_watch_ms":watch::MAX_WAIT_MS,
           "schema_version":1,"operations":OPS, "time_unit":"ms", "shot_base":1,
-          "effects_actions":["list","sample","inspect","hold","patch","replace","bypass","view","loop_join"],
+          "effects_actions":["list","sample","keys","inspect","hold","patch","replace","bypass","view","loop_join"],
           "camera_actions":["recommend","apply"],"shot_actions":["patch"],"speed_actions":["set_curve"],
           "transition_actions":["set"],"render_actions":["frame","range","export","status","cancel"],
           "timecode":{"format":"HH:MM:SS:FF","fps":crate::render::FPS,"drop_frame":false},
