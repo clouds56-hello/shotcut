@@ -25,6 +25,7 @@ pub(in crate::review) enum FileButton {
   NextRecording,
   ZoomRecording,
   FrameRecording,
+  FileTape,
   OpenTapeSkim,
   EndTapeSkim,
   FitTape,
@@ -131,7 +132,7 @@ impl Review {
       .control
       .tape_strip
       .get()
-      .ok_or("Show the Clips tape first.")?;
+      .ok_or("Show a tape in Files or Clips first.")?;
     let position = match anchor {
       Some(x) if (0.0..1.0).contains(&x) => gpui::point(
         bounds.left() + bounds.size.width * x,

@@ -409,7 +409,10 @@ impl Review {
         .on_hover(move |over, _, cx| {
           if !*over {
             let _ = leave.update(cx, |v, cx| {
-              if !v.skim.pinned() && v.skim.file_target().is_some_and(|(index, _)| index == i) {
+              if !v.skim.pinned()
+                && !v.skim.on_file_tape()
+                && v.skim.file_target().is_some_and(|(index, _)| index == i)
+              {
                 v.clear_skim(cx);
               }
             });

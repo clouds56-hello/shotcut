@@ -27,6 +27,8 @@ Open **History** beside the sequence tabs to preview an earlier cut, return to t
 
 - In **Files**, choose **Has clips** to see recordings with saved ranges, **No clips** to find untouched recordings or **Marked** to revisit your In and Out points. Use **⌘F** to search filenames and **⌘R** to rescan the media folder.
 - Choose **Has clips** and **Unused** together to find recordings you have already reviewed but have yet to use in any working timeline. Click the active usage filter again to clear it. The crossed-out filter icon clears the filename search and both filters. Filtering leaves the loaded frame and marks in place.
+- In **Files**, press **T** or click the tape icon in the top toolbar to browse the filtered recordings as one **File Tape**. Try **No clips** to review untouched footage. The upper strip covers whole recordings, including in **Marked**. The lower strip, Inspector and In and Out points stay with the loaded file. Move over the upper strip while paused to skim, then click to open that frame.
+- Play or shuttle across file boundaries. Arrow keys step across the cut. **Home** and **End** go to the tape edges. A filter change keeps the paused frame. If it falls outside the results, play starts from the first playable file and reverse starts from the last. Unreadable files are counted as skipped. Press **T** again for single-file playback.
 - Click the filmstrip with the clip count beside the file search to review the matching recordings as one **Source Tape**. The same control in **File Inspector** opens just the current recording's saved clips and keeps the current frame if a clip contains it. Press **Space** to play across the clips.
 - The **Clips** header shows the recordings and clip count for this review. Search, quality, usage and flags narrow that group. Clear the filters to see the whole group again. Click **×** in the header to restore the previous Clips filters, selection and playhead. Flags you set during the review stay with the clips.
 - The blue number on a recording counts shots across all working timelines. The blue line at the top of a thumbnail shows the parts those shots keep. Overlapping shots each count once. A clip thumbnail shows uses of that clip alone. In a standalone folder, the icon without a number indicates a saved `used_in` label.
@@ -185,7 +187,7 @@ In Files, the viewer reads the visible part of the recording in sections, starti
 | N / Shift-N | Pause and write a note on the current frame or toggle the Notes panel |
 | Enter / Escape | Save a note or cancel writing |
 | [ / ] | Jump to the previous or next note |
-| T | Toggle Source Tape for the filtered clips |
+| T | Toggle File Tape in Files or Source Tape in Clips |
 | W | Show or hide source and music waveforms |
 | Shift-W | Cycle source waveform height |
 | M | Choose a music file or toggle the current track |

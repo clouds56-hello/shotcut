@@ -7,6 +7,7 @@ pub(super) enum Item {
   Clip(usize),
   Tape(usize),
   File(usize),
+  FileTape(usize),
 }
 
 impl Item {
@@ -16,7 +17,7 @@ impl Item {
         view.source_dir.clone()?,
         Some(view.library.clips.get(i)?.clone()),
       )),
-      Self::File(i) => Some((view.files.path(i)?.to_owned(), None)),
+      Self::File(i) | Self::FileTape(i) => Some((view.files.path(i)?.to_owned(), None)),
     }
   }
 }
@@ -121,10 +122,16 @@ impl Skimmer {
     }
   }
 
+  pub(super) fn on_file_tape(&self) -> bool {
+    self
+      .target
+      .is_some_and(|t| matches!(t.item, Item::FileTape(_)))
+  }
+
   pub(super) fn file_target(&self) -> Option<(usize, u64)> {
     let target = self.target?;
     match target.item {
-      Item::File(index) => Some((index, target.source_ms)),
+      Item::File(index) | Item::FileTape(index) => Some((index, target.source_ms)),
       _ => None,
     }
   }
@@ -133,7 +140,7 @@ impl Skimmer {
     self
       .preview
       .as_ref()
-      .filter(|frame| frame.item == Item::File(index))
+      .filter(|frame| matches!(frame.item, Item::File(i) | Item::FileTape(i) if i == index))
   }
 
   pub(super) fn busy(&self) -> bool {
@@ -203,7 +210,7 @@ impl Skimmer {
 impl Preview {
   pub(super) fn caption(&self, review: &Review, cx: &Context<Review>) -> Div {
     let index = match self.item {
-      Item::File(i) => return review.file_skim_caption(i, self.source_ms, cx),
+      Item::File(i) | Item::FileTape(i) => return review.file_skim_caption(i, self.source_ms, cx),
       Item::Tape(i) => return review.tape_skim_caption(i, self.source_ms, cx),
       Item::Clip(i) => i,
     };
@@ -267,15 +274,19 @@ impl Review {
     }
   }
   pub(super) fn check_skim(&mut self, pool_visible: bool, window: &Window, cx: &mut App) {
-    if self.skim.tape_target().is_some() {
-      if !self.tape.enabled
-        || self.preview.is_some()
-        || self.files.active()
+    if self.skim.tape_target().is_some() || self.skim.on_file_tape() {
+      let file_tape = self.skim.on_file_tape();
+      let valid = if file_tape {
+        self.files.file_tape_enabled()
+      } else {
+        self.tape.enabled && self.preview.is_none() && !self.files.active()
+      };
+      if !valid
         || !self.can_show_skim()
         || !self.skim.pinned()
           && ((!self.offscreen && !window.is_window_hovered())
             || self.active_panels().cinema
-            || !self.tape_skim_at_pointer())
+            || !file_tape && !self.tape_skim_at_pointer())
       {
         self.skim.clear(cx);
       }
@@ -361,7 +372,7 @@ impl Review {
 
   pub(super) fn start_tape_skim(
     &mut self,
-    index: usize,
+    item: Item,
     source_ms: u64,
     agent: bool,
     cx: &mut Context<Self>,
@@ -374,7 +385,7 @@ impl Review {
     }
     self.start_skim(
       Target {
-        item: Item::Tape(index),
+        item,
         source_ms,
         point: None,
       },
@@ -391,6 +402,9 @@ impl Review {
     agent: bool,
     cx: &mut Context<Self>,
   ) -> Result<(), String> {
+    if !agent && self.skim.pinned() {
+      return Ok(());
+    }
     if self.skim.disabled || self.loading || !self.files.active() || self.scrub.is_some() {
       return Err("Open Files and enable skimming first.".into());
     }
@@ -479,7 +493,7 @@ impl Review {
           let skim = &mut view.skim;
           if skim.accepts(request) {
             let frame = result.and_then(|(asset, actual, frame)| {
-              if let Item::File(index) = request.target.item
+              if let Item::File(index) | Item::FileTape(index) = request.target.item
                 && let Some(path) = view.files.path(index)
               {
                 view.thumbnails.remember_file(path, &asset);

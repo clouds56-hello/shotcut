@@ -124,21 +124,7 @@ impl Overview {
         if width < 1. {
           return None;
         }
-        let tiles = if width < 6. {
-          vec![]
-        } else {
-          grid
-            .tiles(range.clone(), |time| time, cell)
-            .unwrap_or_else(|| {
-              let start = range.start.max(view.start());
-              let end = range.end.min(view.end());
-              vec![Tile {
-                source_ms: start + (end - start) / 2,
-                left: 0.,
-                width,
-              }]
-            })
-        };
+        let tiles = grid.band(range.clone(), width, cell);
         Some(Band {
           number: Some(number),
           rows: section.first..section.next.unwrap_or(map.entries().len()),

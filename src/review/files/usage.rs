@@ -108,6 +108,7 @@ impl Review {
       if self.files.visible != old {
         self.files.rows_generation += 1;
         if self.files.active() {
+          self.rebuild_file_tape(cx);
           self.clear_skim(cx);
         }
       }

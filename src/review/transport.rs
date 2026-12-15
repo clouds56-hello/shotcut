@@ -379,7 +379,9 @@ impl Review {
     match command {
       Transport::StepBack | Transport::StepForward => {
         let back = matches!(command, Transport::StepBack);
-        if self.tape.enabled && self.step_across_cut(back, cx) {
+        if (self.files.file_tape_enabled() && self.step_file_tape(back, cx))
+          || (self.tape.enabled && self.step_across_cut(back, cx))
+        {
           return;
         }
         if let Ok(player) = &mut self.player {
@@ -488,7 +490,11 @@ impl Review {
         } else {
           "Previous clip    ↑"
         },
-        current.is_some_and(|r| r > 0),
+        if self.files.file_tape_enabled() {
+          self.files.adjacent_file(true, true).is_some()
+        } else {
+          current.is_some_and(|r| r > 0)
+        },
       ),
       (Transport::StepBack, "Previous frame    ←", ready),
       (
@@ -510,7 +516,11 @@ impl Review {
         } else {
           "Next clip    ↓"
         },
-        current.map_or(0, |row| row + 1) < total,
+        if self.files.file_tape_enabled() {
+          self.files.adjacent_file(false, true).is_some()
+        } else {
+          current.map_or(0, |row| row + 1) < total
+        },
       ),
     ]
     .into_iter()

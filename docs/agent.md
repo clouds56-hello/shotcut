@@ -115,6 +115,29 @@ A `files.skim` request needs Files open, skimming enabled and playback paused. U
 
 The scan uses directory entries and sizes in the configured media folder. It does not recurse or decode every movie. Hidden files and camera proxy sidecars such as `.LRF` are skipped. Links to unavailable media remain visible as offline. Playback depends on native video support. `unclipped` counts saved ranges independently of whether a sequence uses them.
 
+### Review full recordings without creating clips
+
+Open Files, choose a filter and enable File Tape. The option is local to the Files tab and resumes when returning to it in the same window. It starts off. While enabled, the viewer obtains the playable video track bounds of the filtered files in the background. Cached track information is reused. No metadata files or timeline changes are needed.
+
+```json
+{"op":"files","action":"open"}
+{"op":"files","action":"filter","scope":"unclipped","usage":"all","query":""}
+{"op":"view","file_tape":true,"skim":true}
+{"op":"wait"}
+{"op":"files","action":"list","visible":true}
+{"op":"files","action":"skim","tape_ms":4200}
+{"op":"seek","tape_ms":4200}
+{"op":"transport","action":"play"}
+{"op":"transport","action":"pause"}
+{"op":"view","file_tape":false}
+```
+
+Check `capabilities.file_tape`, `state.view.file_tape` and `state.files.tape`. The last field is null outside File Tape. While reading, `status` is `reading` and `remaining` counts unprocessed paths. After `wait`, check for `ready` or `empty`. Use `file_count`, `skipped_count`, `duration_ms` and `id` to identify the playable set. Each `files.list` row has a half-open `tape_range` or null if excluded. Marked filters membership only. File Tape includes the complete recordings.
+
+`state.files.tape.section` is the one-based position in the playable list. Its `tape_ms` is the loaded position on the combined clock. Both are null for a file outside the results. `skim_ms` follows the preview. The top-level `state.source_ms`, `duration_ms`, `range` and `view.viewport` keep their single-file meanings. The top-level `tape_ms` stays null in Files. Seeking to a boundary opens the incoming file at its first video sample. The final endpoint is accepted for seek only. Use `files.skim` without a position to dismiss the preview.
+
+Send the observed `id` as `if_file_tape` to guard a position against a change of file order or track bounds. The `view` watch cursor follows the tape ID, and `playback` tracks the loaded recording and preview. A change of filters keeps the loaded frame. If the file falls outside a nonempty tape, explicit forward playback starts at the beginning and reverse starts at the end. Playback stops naturally at either end. Clip creation and marks still use source times in the loaded recording.
+
 ### Review saved clips from matching recordings
 
 ```jsonl
@@ -490,6 +513,8 @@ In offscreen mode a rendered wait draws a GPUI scene on demand without displayin
 To test a rendered handle, set marks, wait for the scene and send `{"op":"marks","action":"test_drag","edge":"in","delta_px":60,"cancel":true}`. This test action requires `visual-tests` and a hidden, inactive offscreen viewer. It dispatches a drag from the measured handle inside GPUI, optionally presses Esc before release and leaves system input alone. Wait again before checking the result.
 
 With `visual-tests` in a settled offscreen window, `{"op":"source_tape","action":"test_pointer","anchor":0.7}` moves over the upper filmstrip. The anchor is in the half-open interval from zero to one. Add `"click":true` to seek or omit the anchor to leave the strip. Use `files.test_click` with row one and `open_tape_skim` or `end_tape_skim` to exercise the pinned preview controls.
+
+For File Tape, click its toolbar icon with `{"op":"files","action":"test_click","button":"file_tape","row":1}`. Use `{"op":"files","action":"test_tape_pointer","anchor":0.75}` for a hover, include `"click":true` to seek or omit the anchor to leave the strip.
 
 Test the recording ruler with `{"op":"files","action":"test_ruler","anchor":0.25,"pinch":0.5}` or `{"op":"files","action":"test_ruler","anchor":0.25,"pixels":120,"alt":true}`. The anchor is a fraction of the measured strip width. Omit `alt` to pan. These events are likewise restricted to a settled offscreen test scene.
 

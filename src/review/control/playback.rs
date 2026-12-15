@@ -93,12 +93,14 @@ impl Review {
         && target.event.is_none()
         && !target.inspect
         && target.timecode.is_none()
-        && target.tape_ms.is_none()
-        && let Some(t) = target.source_ms
       {
-        return self.seek_file(t, cx);
+        match (target.source_ms, target.tape_ms) {
+          (Some(at), None) => return self.seek_file(at, cx),
+          (None, Some(at)) => return self.seek_file_tape(at, cx),
+          _ => {}
+        }
       }
-      return Err("Seek within a file using source_ms alone.".into());
+      return Err("Use source_ms in the recording or tape_ms on the active File Tape.".into());
     }
     if let Some(number) = target.event {
       if target.timecode.is_some()

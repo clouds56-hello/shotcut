@@ -388,12 +388,15 @@ impl Review {
       || self.tape.wheel_seek.is_some()
       || self.drafts.busy()
       || self.files.saving()
+      || self.files.file_tape_reading()
       || self.flags.saving()
       || self.notes.saving()
       || self.music.loading()
       || self.tabs.values().any(|tab| tab.music.loading())
       || self.skim.pending()
-      || self.offscreen && self.skim.tape_target().is_some() && self.skim.busy()
+      || self.offscreen
+        && (self.skim.tape_target().is_some() || self.skim.on_file_tape())
+        && self.skim.busy()
       || self.comparison.decoding()
       || self.snapshot.seeking
       || matches!(self.media, MediaState::Loading)
@@ -445,6 +448,8 @@ impl Review {
     let sequence = self.preview.is_some();
     view["tape_overview"] = self.source_overview_state(window);
     view["file_mode"] = json!(self.files.mode);
+    view["file_tape"] = json!(self.files.file_tape_enabled());
+    view["file_tape_id"] = json!(self.files.file_tape_id());
     view["file_inspector"] = json!(self.files.inspector);
     view["file_columns"] = json!(
       (self.files.active() && layout.media_pool > 0)
@@ -530,6 +535,19 @@ impl Review {
         self.edit_view(parked).tape.sequence_id.as_deref()
       };
       self.check_revision(id, &expected)?;
+    }
+    if write
+      && let Some(expected) = command
+        .as_object_mut()
+        .and_then(|m| m.remove("if_file_tape"))
+    {
+      let id = self
+        .files
+        .file_tape_id()
+        .ok_or("Wait for the File Tape in Files.")?;
+      if expected.as_str() != Some(id) {
+        return Err("The file list changed. Read the File Tape again.".into());
+      }
     }
     if (write || command["dry_run"] == true || command["op"] == "trim")
       && let Some(expected) = command
@@ -663,6 +681,8 @@ impl Review {
           "transport_actions":playback::TRANSPORT, "cut_actions":playback::CUTS,
         });
         capabilities["source_tape_actions"] = json!(["overview", "frame_recording", "skim"]);
+        capabilities["file_tape"] = json!(true);
+        capabilities["if_file_tape"] = json!(true);
         capabilities["file_viewport_start_ms"] = json!(true);
         capabilities["file_scopes"] = json!(["all", "clipped", "unclipped", "marked"]);
         capabilities["file_review_scopes"] = json!(["visible", "current"]);

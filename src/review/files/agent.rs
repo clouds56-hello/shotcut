@@ -17,6 +17,7 @@ enum Request {
   Skim {
     source_file: Option<String>,
     source_ms: Option<u64>,
+    tape_ms: Option<u64>,
   },
   Waveform {
     columns: Option<usize>,
@@ -49,6 +50,11 @@ enum Request {
   TestClick {
     button: control::FileButton,
     row: usize,
+  },
+  #[cfg(feature = "visual-tests")]
+  TestTapePointer {
+    anchor: Option<f32>,
+    click: Option<bool>,
   },
   #[cfg(feature = "visual-tests")]
   TestRuler {
@@ -117,7 +123,7 @@ impl Review {
       "marked_clip_id":self.clip_at_marks().map(|i|&self.library.clips[i].segment_id),
       "active_clip_id":self.active_file_clip().map(|i|&self.library.clips[i].segment_id),
       "creation":self.files.creation,"clip_form":self.files.form().map(|f|f.state(cx)),
-      "skim":skim,
+      "skim":skim, "tape":self.file_tape_state(),
       "usage":self.files.usage,"usage_counts":self.files.counts,
       "pool_usage_id":self.files.pool_usage_id,
       "scope":self.files.scope,"marked_count":self.files.marked_count(),
@@ -227,7 +233,7 @@ impl Review {
             "used":shots.is_some(),"shot_count":self.project.as_ref().map(|_|shots.map_or(0,Vec::len)),
             "duration_ms":info.map(|m|m.end_ms-m.start_ms),"dimensions":info.map(|m|m.dimensions),
             "start_ms":info.map(|m|m.start_ms),"end_ms":info.map(|m|m.end_ms),
-            "range":self.files.marked_range(file),
+            "range":self.files.marked_range(file), "tape_range":self.files.file_tape_range(i),
             "clip_count":clips.len(),"clips":clips})
           })
           .collect();
@@ -252,19 +258,21 @@ impl Review {
       Request::Skim {
         source_file,
         source_ms,
+        tape_ms,
       } => {
         if !self.files.active() {
           return Err("Open Files before previewing a recording.".into());
         }
-        match (source_file, source_ms) {
-          (Some(name), Some(at)) => {
+        match (source_file, source_ms, tape_ms) {
+          (None, None, Some(at)) => self.skim_file_tape(at, true, cx)?,
+          (Some(name), Some(at), None) => {
             let index = self.files.find(&name).ok_or("Unknown source file.")?;
             self.skim_file(index, at, true, cx)?;
           }
-          (None, None) => self.clear_skim(cx),
+          (None, None, None) => self.clear_skim(cx),
           _ => {
             return Err(
-              "Supply both source_file and source_ms, or neither to close the preview.".into(),
+              "Supply source_file with source_ms, tape_ms alone or no position to close the preview.".into(),
             );
           }
         }
@@ -290,12 +298,20 @@ impl Review {
           | control::FileButton::NextRecording
           | control::FileButton::ZoomRecording
           | control::FileButton::FrameRecording
+          | control::FileButton::FileTape
           | control::FileButton::OpenTapeSkim
           | control::FileButton::EndTapeSkim
           | control::FileButton::FitTape
           | control::FileButton::EndReview => row,
         };
         self.test_file_click(button, index, window, cx)?;
+      }
+      #[cfg(feature = "visual-tests")]
+      Request::TestTapePointer { anchor, click } => {
+        if !self.files.file_tape_enabled() {
+          return Err("Show the File Tape first.".into());
+        }
+        self.test_tape_pointer(anchor, click.unwrap_or(false), window, cx)?;
       }
       #[cfg(feature = "visual-tests")]
       Request::TestRuler {

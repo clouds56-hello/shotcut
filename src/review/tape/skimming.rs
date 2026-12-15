@@ -34,7 +34,7 @@ impl Review {
     let (index, at) = self
       .tape_skim_point(time)
       .ok_or("Choose a time inside the Clips tape.")?;
-    self.start_tape_skim(index, at, agent, cx)
+    self.start_tape_skim(skim::Item::Tape(index), at, agent, cx)
   }
 
   pub(in crate::review) fn tape_skim_at_pointer(&self) -> bool {

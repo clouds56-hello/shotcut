@@ -58,6 +58,26 @@ impl FrameGrid {
     self.min_width = f64::from(film_height * 2.25);
   }
 
+  // The caller reserves one fallback poster per recording before handing
+  // out the remaining slots to wider bands. All sample times use the same
+  // clock as the viewport, even if a band contains disjoint source clips.
+  pub(super) fn band(&mut self, range: Range<u64>, width: f32, cell: f32) -> Vec<Tile> {
+    if width < 6. {
+      return vec![];
+    }
+    self
+      .tiles(range.clone(), |time| time, cell)
+      .unwrap_or_else(|| {
+        let start = range.start.max(self.viewport.start());
+        let end = range.end.min(self.viewport.end());
+        vec![Tile {
+          source_ms: start + (end - start) / 2,
+          left: 0.,
+          width,
+        }]
+      })
+  }
+
   // Keep both edit edges in view while panning a long shot. Use the first
   // and last output frame belonging to this cell, then map to source time.
   pub(super) fn head_tail(

@@ -1,0 +1,261 @@
+use super::*;
+use crate::{
+  review::{
+    filmstrip::{FrameGrid, Tile},
+    timeline::Span,
+    viewport::Viewport,
+  },
+  thumbnails::TAPE_THUMBNAILS,
+};
+use gpui::{ObjectFit, img};
+use std::rc::Rc;
+
+fn needle(fraction: f32, color: u32) -> Div {
+  div()
+    .absolute()
+    .top_0()
+    .bottom_0()
+    .left(relative(fraction))
+    .ml(px(-1.))
+    .w(px(2.))
+    .bg(rgb(color))
+    .child(
+      div()
+        .absolute()
+        .top(px(-2.))
+        .left(px(-3.))
+        .w(px(8.))
+        .h(px(5.))
+        .rounded(px(1.))
+        .bg(rgb(color)),
+    )
+}
+
+impl Review {
+  pub(in crate::review::files) fn file_tape_strip(
+    &self,
+    width: Pixels,
+    height: Pixels,
+    window: &Window,
+    cx: &Context<Self>,
+  ) -> Option<Div> {
+    if !self.files.file_tape_enabled() {
+      return None;
+    }
+    let w = (f32::from(width) - 36.).max(1.);
+    let h = if height < px(650.) { 31. } else { 46. };
+    let header = div()
+      .flex()
+      .h(px(27.))
+      .items_center()
+      .gap_2()
+      .child(Icon::SourceTape.glyph(ACCENT).size(px(16.)).flex_none())
+      .when(w >= 495., |d| {
+        d.child(
+          div()
+            .flex_none()
+            .font_weight(gpui::FontWeight::SEMIBOLD)
+            .child("File Tape"),
+        )
+      });
+    let Some(index) = &self.files.tape.index else {
+      let count = self.files.visible.len();
+      let read = count.saturating_sub(self.files.tape.remaining);
+      return Some(header.child(format!("Reading recordings   {read} / {count}")));
+    };
+    if index.entries.is_empty() {
+      return Some(header.child(if self.files.visible.is_empty() {
+        "No files match these filters"
+      } else {
+        "No playable recordings"
+      }));
+    }
+    let span = Span {
+      start: 0,
+      end: index.duration,
+    };
+    let position = self.file_tape_position();
+    let skim = self.file_tape_preview();
+    let current = self.files.selected.and_then(|file| index.row(file));
+    let count = index.entries.len();
+    let skipped = self.files.visible.len() - count;
+    let header = header
+      .child(timecode(position.map_or_else(|| "–".into(), format_time)).text_color(rgb(ACCENT)))
+      .child(timecode(format!("/ {}", format_time(index.duration))).text_color(rgb(MUTED)))
+      .when_some(skim, |bar, t| {
+        bar
+          .child(Icon::Skim.glyph(ACCENT).size(px(16.)).flex_none())
+          .child(timecode(format_time(t)))
+      })
+      .child(
+        div()
+          .flex_1()
+          .min_w(px(0.))
+          .truncate()
+          .text_color(rgb(MUTED))
+          .when(skim.is_none() && current.is_none(), |d| {
+            d.child("Outside filter")
+          }),
+      )
+      .when(skipped > 0, |d| {
+        d.child(
+          div()
+            .text_color(rgb(TRANSITION))
+            .child(format!("{skipped} skipped")),
+        )
+      })
+      .child(
+        div()
+          .flex_none()
+          .text_color(rgb(MUTED))
+          .child(if count == 1 {
+            "1 file".into()
+          } else {
+            format!("{count} files")
+          }),
+      );
+    let geometry = Rc::new(Cell::new(None::<Bounds<Pixels>>));
+    #[cfg(feature = "visual-tests")]
+    let geometry = if self.offscreen {
+      self.control.tape_strip.clone()
+    } else {
+      geometry
+    };
+    let hover = geometry.clone();
+    let click = geometry.clone();
+    let id = index.id.clone();
+    let pressed = id.clone();
+    let band = div()
+      .id("file-tape-strip")
+      .relative()
+      .h(px(h))
+      .w_full()
+      .bg(rgb(BASE))
+      .cursor_pointer()
+      .child(
+        canvas(
+          move |bounds, _, _| geometry.set(Some(bounds)),
+          |_, (), _, _| {},
+        )
+        .absolute()
+        .size_full(),
+      )
+      .child(self.file_tape_frames(index, w, h, window, cx))
+      .when_some(position, |d, t| d.child(needle(span.fraction(t), PLAYHEAD)))
+      .when_some(skim, |d, t| d.child(needle(span.fraction(t), ACCENT)))
+      .on_mouse_move(cx.listener(move |v, event: &gpui::MouseMoveEvent, _, cx| {
+        if v.files.file_tape_id() == Some(id.as_str())
+          && let Some(time) = hover
+            .get()
+            .and_then(|b| span.scrub_time(b, event.position.x))
+        {
+          let _ = v.skim_file_tape(time.min(span.end - 1), false, cx);
+        }
+      }))
+      .on_hover(cx.listener(|v, over: &bool, _, cx| {
+        if !over && v.skim.on_file_tape() && !v.skim.pinned() {
+          v.clear_skim(cx);
+        }
+      }))
+      .on_click(cx.listener(move |v, event: &gpui::ClickEvent, window, cx| {
+        if v.files.file_tape_id() == Some(pressed.as_str())
+          && let Some(time) = click
+            .get()
+            .and_then(|b| span.scrub_time(b, event.position().x))
+        {
+          let result = v.seek_file_tape(time, cx);
+          v.finish_navigation(result, window, cx);
+        }
+      }));
+    Some(
+      div()
+        .flex_none()
+        .flex()
+        .flex_col()
+        .child(header)
+        .child(band),
+    )
+  }
+
+  fn file_tape_frames(&self, index: &Index, w: f32, h: f32, window: &Window, cx: &App) -> Div {
+    let count = index.entries.len();
+    let view = Viewport::fit(index.duration);
+    let cell = (h - 2.) * 16. / 9.;
+    let frame = |tile: Tile| {
+      let (file, at) = index.at(tile.source_ms)?;
+      let path = self.files.path(file)?;
+      let picture = self.thumbnails.file_frame(path, at, window, cx)?;
+      Some(
+        div()
+          .absolute()
+          .left(px(tile.left))
+          .w(px(tile.width))
+          .h_full()
+          .overflow_hidden()
+          .child(img(picture).size_full().object_fit(ObjectFit::Cover)),
+      )
+    };
+    let strip = div().absolute().inset_0().overflow_hidden();
+    if count > TAPE_THUMBNAILS || count as f32 * 9. > w {
+      let tiles = FrameGrid::recording(view, 0, w, cell);
+      return strip.children(tiles.into_iter().filter_map(frame));
+    }
+    let mut grid = FrameGrid::new(view, w, TAPE_THUMBNAILS - count);
+    grid.fill_shots(h);
+    let x = |t| (view.fraction(t) as f32 * w).round();
+    strip.children(index.entries.iter().enumerate().filter_map(|(row, entry)| {
+      let left = x(entry.span.start);
+      let width = x(entry.span.end) - left;
+      if width < 1. {
+        return None;
+      }
+      let current = self.files.selected == Some(entry.file);
+      let tiles = grid.band(entry.span.clone(), width, cell);
+      let file = &self.files.sources.items[entry.file];
+      let marks = self.files.marked_range(file);
+      Some(
+        div()
+          .absolute()
+          .left(px(left))
+          .w(px((width - 1.).max(1.)))
+          .h_full()
+          .overflow_hidden()
+          .bg(rgb(if current { 0x265954 } else { 0x344656 }))
+          .border_t_2()
+          .border_color(rgb(if current { ACCENT } else { 0x607b91 }))
+          .children(tiles.into_iter().filter_map(frame))
+          .when(width >= 24., |d| {
+            d.child(
+              div()
+                .absolute()
+                .left_0()
+                .bottom_0()
+                .max_w(px(width - 1.))
+                .overflow_hidden()
+                .flex()
+                .items_center()
+                .gap_1()
+                .px_1()
+                .text_size(px(10.))
+                .bg(gpui::rgba(if current { 0x184642eb } else { 0x10171fd6 }))
+                .child(div().flex_none().child(format!("{:02}", row + 1)))
+                .when(width >= 135., |d| d.child(source_label(&file.name))),
+            )
+          })
+          .when_some(marks, |d, range| {
+            let start = x(entry.position(range.start)) - left;
+            let end = x(entry.position(range.end)) - left;
+            d.child(
+              div()
+                .absolute()
+                .left(px(start))
+                .bottom_0()
+                .w(px((end - start).max(1.)))
+                .h(px(3.))
+                .bg(rgb(ACCENT)),
+            )
+          }),
+      )
+    }))
+  }
+}

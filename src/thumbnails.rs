@@ -195,11 +195,11 @@ impl Thumbnails {
   }
 
   pub fn remember_file(&self, path: &Path, media: &PreparedMedia) {
-    self
-      .0
-      .borrow_mut()
-      .files
-      .insert(path.to_owned(), media.into());
+    self.remember_file_info(path, media.into());
+  }
+
+  pub fn remember_file_info(&self, path: &Path, info: FileInfo) {
+    self.0.borrow_mut().files.insert(path.to_owned(), info);
   }
 
   pub fn file_poster(

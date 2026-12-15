@@ -18,7 +18,8 @@ impl Review {
       .border_t_1()
       .border_color(rgb(BASE))
       .px(px(18.))
-      .pb_3();
+      .pb_3()
+      .children(self.file_tape_strip(width, height, window, cx));
     let range = self.file_range();
     let Some(file) = self
       .files

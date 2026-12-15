@@ -2,6 +2,7 @@
 //! native viewer as clips and never enter the clip or sequence ID space.
 mod agent;
 mod create;
+mod file_tape;
 mod form;
 mod inspector;
 mod navigation;
@@ -64,6 +65,7 @@ pub(super) struct Browser {
   rows_generation: u64,
   sources: SourceFiles,
   visible: Vec<usize>,
+  tape: file_tape::FileTape,
   pub(super) visible_clip_count: usize,
   review: Option<review::FileReview>,
   selected: Option<usize>,
@@ -191,6 +193,7 @@ impl Review {
       .take_if(|job| !unchanged(&job.source_file));
     self.files.selections.retain(|name, _| unchanged(name));
     self.waveforms.clear_files();
+    self.files.tape.clear();
     self.files.sources = sources;
     self
       .files
@@ -224,8 +227,8 @@ impl Review {
           Some((i, file.unchanged(&files.items[i])))
         });
         let t = v.file_time();
-        v.replace_files(files, cx);
         v.thumbnails.clear(cx);
+        v.replace_files(files, cx);
         if !v.files.active() {
           return;
         }
@@ -252,7 +255,11 @@ impl Review {
       self.clear_skim(cx)
     }
     let query = self.file_search.read(cx).query().trim().to_lowercase();
+    let previous = std::mem::take(&mut self.files.visible);
     self.files.filter(&query);
+    if self.files.active() && (self.files.visible != previous || !self.files.tape.started()) {
+      self.rebuild_file_tape(cx);
+    }
     self.files.reveal();
     cx.notify();
   }
@@ -328,6 +335,7 @@ impl Review {
     if !self.files.active() {
       let saved = self.take_review_for_file(cx);
       self.files.saved = Some(Box::new(saved));
+      self.rebuild_file_tape(cx);
       self.notes.open = false;
       self.panels.show_pool();
       self.restore = None;
@@ -348,6 +356,8 @@ impl Review {
     cx: &mut Context<Self>,
   ) -> Option<preview::ReturnPoint> {
     let saved = self.files.saved.take()?;
+    self.files.tape.clear();
+    self.tape.reset_clip();
     self.clear_skim(cx);
     if let Some(file) = self.files.selected() {
       self.files.bookmark = Some(Bookmark {
@@ -376,19 +386,8 @@ impl Review {
     }
   }
 
-  fn load_file(
-    &mut self,
-    target: Option<(usize, Option<u64>)>,
-    view: SourceView,
-    cx: &mut Context<Self>,
-  ) {
-    self.clear_skim(cx);
-    self.reset_monitor(cx);
-    self.media_generation += 1;
-    let generation = self.media_generation;
-    self.media = MediaState::Empty;
-    self.snapshot = Snapshot::default();
-    self.files.selected = target.map(|(i, _)| i);
+  fn select_file(&mut self, index: Option<usize>, view: SourceView) {
+    self.files.selected = index;
     self.files.shot_scroll = UniformListScrollHandle::new();
     self.files.shot_focus.set(None);
     self.files.view = view;
@@ -399,6 +398,22 @@ impl Review {
     self.files.reveal();
     self.scrub = None;
     self.status = None;
+  }
+
+  fn load_file(
+    &mut self,
+    target: Option<(usize, Option<u64>)>,
+    view: SourceView,
+    cx: &mut Context<Self>,
+  ) {
+    self.clear_skim(cx);
+    self.tape.reset_clip();
+    self.reset_monitor(cx);
+    self.media_generation += 1;
+    let generation = self.media_generation;
+    self.media = MediaState::Empty;
+    self.snapshot = Snapshot::default();
+    self.select_file(target.map(|(i, _)| i), view);
     cx.notify();
     let Ok(player) = &mut self.player else { return };
     player.unload();
@@ -420,6 +435,7 @@ impl Review {
         if view.media_generation != generation || !view.files.active() {
           return;
         }
+        let landing = view.tape.take_landing();
         let Ok(player) = &mut view.player else { return };
         view.media = result
           .and_then(|asset| {
@@ -434,6 +450,9 @@ impl Review {
             player.set_muted(view.offscreen || view.muted);
             view.files.view.prepare(asset.start_ms..asset.end_ms);
             player.load(asset, at)?;
+            if let Some(landing) = landing {
+              landing.apply(player);
+            }
             Ok(MediaState::Loaded { aspect_ratio })
           })
           .unwrap_or_else(MediaState::Failed);
@@ -445,6 +464,12 @@ impl Review {
   }
 
   pub(super) fn move_file(&mut self, delta: isize, cx: &mut Context<Self>) {
+    if self.files.file_tape_enabled() {
+      if let Some(index) = self.files.adjacent_file(delta < 0, true) {
+        self.load_file(Some((index, None)), SourceView::default(), cx);
+      }
+      return;
+    }
     let row = self
       .files
       .row()
@@ -459,6 +484,7 @@ impl Review {
       return Err("Choose a position inside the loaded source file.".into());
     }
     self.clear_skim(cx);
+    self.tape.cancel();
     let player = self.player.as_mut().map_err(|e| e.clone())?;
     self.status = None;
     self.files.view.detached_at = None;

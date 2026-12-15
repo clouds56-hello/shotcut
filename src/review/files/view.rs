@@ -128,6 +128,29 @@ impl Review {
       )
       .child(
         icon_button(
+          "file-tape",
+          Icon::SourceTape,
+          self.files.file_tape_enabled(),
+          if self.files.file_tape_enabled() {
+            "Hide File Tape    T · Stop playback at recording boundaries"
+          } else {
+            "Show File Tape    T · Play whole recordings in the filtered list"
+          },
+        )
+        .map(|button| {
+          #[cfg(feature = "visual-tests")]
+          let button = button.when(self.offscreen, |b| {
+            b.child(self.measure_file_button(control::FileButton::FileTape, 0))
+          });
+          button
+        })
+        .on_click(cx.listener(|v, _, w, cx| {
+          v.set_file_tape(!v.files.file_tape_enabled(), cx);
+          v.focus_player(w, cx);
+        })),
+      )
+      .child(
+        icon_button(
           "cinema",
           Icon::Cinema,
           self.panels.cinema,
@@ -218,6 +241,7 @@ impl Review {
             self.finish_navigation(result, window, cx);
           }
         }
+        "t" if !event.is_held => self.set_file_tape(!self.files.file_tape_enabled(), cx),
         "s" if !event.is_held => self.toggle_skim(window, cx),
         "v" if !event.is_held => self.set_file_mode(self.files.mode.other(), cx),
         "up" => self.move_file(-1, cx),
@@ -227,6 +251,9 @@ impl Review {
         "j" if !event.is_held => self.transport(Transport::Reverse, window, cx),
         "k" => self.transport(Transport::Stop, window, cx),
         "l" if !event.is_held => self.transport(Transport::Forward, window, cx),
+        "home" | "end" if self.files.file_tape_enabled() => {
+          self.file_tape_edge(key.key == "end", cx);
+        }
         "home" | "end" => {
           let _ = self.seek_file(
             if key.key == "home" {
@@ -246,7 +273,7 @@ impl Review {
 
   pub(in crate::review) fn file_header(&self, inspector: bool, cx: &Context<Self>) -> Div {
     if let Some(preview) = self.viewer_skim()
-      && let skim::Item::File(i) = preview.item
+      && let skim::Item::File(i) | skim::Item::FileTape(i) = preview.item
       && let Some(file) = self.files.sources.items.get(i)
     {
       return section_header("Skim")

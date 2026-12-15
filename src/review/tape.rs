@@ -67,6 +67,7 @@ struct Drag {
 }
 
 struct Neighbor {
+  request: std::rc::Rc<()>,
   index: usize,
   reverse: bool,
   state: Preparation,
@@ -311,10 +312,14 @@ impl SourceTape {
   }
 
   pub(super) fn restore_paused(&mut self, source_ms: u64) {
+    self.land_at(source_ms, 0., false);
+  }
+
+  pub(super) fn land_at(&mut self, source_ms: u64, rate: f32, last_frame: bool) {
     self.landing = Some(Landing {
       source_ms,
-      rate: 0.,
-      last_frame: false,
+      rate,
+      last_frame,
     });
   }
 
@@ -521,6 +526,9 @@ impl Review {
   }
 
   fn tape_neighbor(&self, reverse: bool) -> Option<usize> {
+    if self.files.active() {
+      return self.files.adjacent_file(reverse, false);
+    }
     let row = self
       .current_row()?
       .checked_add_signed(if reverse { -1 } else { 1 })?;
@@ -538,17 +546,33 @@ impl Review {
     {
       return;
     }
-    let Some(path) = self.source_dir.clone() else {
-      return;
+    let (path, clip) = if self.files.active() {
+      let Some(path) = self.files.path(index) else {
+        return;
+      };
+      (path.to_owned(), None)
+    } else {
+      let Some(path) = self.source_dir.clone() else {
+        return;
+      };
+      (path, Some(self.playback_clip(index)))
     };
-    let clip = self.playback_clip(index);
+    // A rescan can reuse the same row for another recording while the
+    // original asset is still opening on the background executor.
+    let request = std::rc::Rc::new(());
     let generation = self.media_generation;
     self.tape.neighbor = Some(Neighbor {
+      request: request.clone(),
       index,
       reverse,
       state: Preparation::Opening,
     });
-    let work = cx.background_spawn(async move { media::prepare_media(&path, &clip) });
+    let work = cx.background_spawn(async move {
+      match clip {
+        Some(clip) => media::prepare_media(&path, &clip),
+        None => media::prepare_file(&path),
+      }
+    });
     cx.spawn(async move |view, cx| {
       let result = work.await;
       let _ = view.update(cx, |view, cx| {
@@ -556,8 +580,7 @@ impl Review {
           return;
         };
         if view.media_generation != generation
-          || next.index != index
-          || next.reverse != reverse
+          || !std::rc::Rc::ptr_eq(&next.request, &request)
           || !matches!(next.state, Preparation::Opening)
         {
           return;
@@ -578,7 +601,7 @@ impl Review {
   }
 
   pub(super) fn follow_tape(&mut self, boundary: Option<f32>, cx: &mut Context<Self>) {
-    if !self.tape.enabled
+    if !(self.tape.enabled || self.files.file_tape_enabled())
       || self.comparison.active()
       || !self.snapshot.ready
       || self.loading
@@ -617,15 +640,21 @@ impl Review {
       return;
     };
     self.media_generation += 1;
-    self.selected = Some(index);
-    self.inspector_scroll = gpui::ScrollHandle::new();
-    self.point_index = None;
-    self.marks = marks::Marks::default();
-    self.status = None;
-    let row = self.current_row();
-    if let Some(row) = row {
-      self.scroll.scroll_to_item(row, ScrollStrategy::Nearest);
-    }
+    let row = if self.files.active() {
+      self.select_warm_file(index, cx);
+      None
+    } else {
+      self.selected = Some(index);
+      self.inspector_scroll = gpui::ScrollHandle::new();
+      self.point_index = None;
+      self.marks = marks::Marks::default();
+      self.status = None;
+      let row = self.current_row();
+      if let Some(row) = row {
+        self.scroll.scroll_to_item(row, ScrollStrategy::Nearest);
+      }
+      row
+    };
     let Ok(player) = &mut self.player else { return };
     self.media = match next.state {
       Preparation::Loaded(mut warm, aspect_ratio) => {
@@ -658,6 +687,9 @@ impl Review {
   // Restart from the far edge only on explicit play. Natural playback stops
   // after the final result, and an audition always stops inside its own clip.
   pub(super) fn start_at_cut(&mut self, rate: f32, cx: &mut Context<Self>) -> bool {
+    if self.files.active() {
+      return self.start_file_tape(rate, cx);
+    }
     if !self.tape.at_edge(&self.snapshot, rate) || self.visible.len() < 2 {
       return false;
     }
@@ -698,11 +730,7 @@ impl Review {
       if matches!(self.media, MediaState::Loading)
         && let Some(target) = self.current_row().and_then(|row| self.tape.map.entry(row))
       {
-        self.tape.landing = Some(Landing {
-          source_ms: target.source.end,
-          rate: 0.,
-          last_frame: true,
-        });
+        self.tape.land_at(target.source.end, 0., true);
       }
     } else {
       if entry.end_ms == self.tape.map.duration_ms()
@@ -767,11 +795,7 @@ impl Review {
     self.scroll.scroll_to_item(row, ScrollStrategy::Nearest);
     self.select(index, cx);
     if matches!(self.media, MediaState::Loading) {
-      self.tape.landing = Some(Landing {
-        source_ms,
-        rate,
-        last_frame: false,
-      });
+      self.tape.land_at(source_ms, rate, false);
     } else if matches!(self.media, MediaState::Loaded { .. })
       && let Ok(player) = &mut self.player
     {
