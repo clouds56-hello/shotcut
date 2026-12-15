@@ -188,8 +188,24 @@ impl Review {
         control,
         "key-marker-back" | "key-marker-next" | "file-marker-search" | "key-enter" | "key-escape"
       );
+    let tabs = self.project.is_some()
+      && (matches!(
+        control,
+        "sequence-menu" | "key-next-sequence" | "key-previous-sequence"
+      ) || self.project_tabs.menu_open()
+        && matches!(
+          control,
+          "sequence-choice"
+            | "key-home"
+            | "key-end"
+            | "key-up"
+            | "key-down"
+            | "key-enter"
+            | "key-escape"
+        ));
     if (self.preview.is_none()
       && !source
+      && !tabs
       && !entering
       && !matches!(
         control,
@@ -214,6 +230,10 @@ impl Review {
       "key-find-source" => (Some("alt-shift-f"), None),
       "key-up" => (Some("up"), None),
       "key-down" => (Some("down"), None),
+      "key-next-sequence" => (Some("ctrl-tab"), None),
+      "key-previous-sequence" => (Some("ctrl-shift-tab"), None),
+      "key-home" => (Some("home"), None),
+      "key-end" => (Some("end"), None),
       "key-marker-back" => (Some("shift-up"), None),
       "key-marker-next" => (Some("shift-down"), None),
       "key-viewer-markers" => (Some("alt-m"), None),

@@ -131,6 +131,7 @@ enum Directory {
 pub struct Review {
   project: Option<crate::project::Project>,
   project_start: Option<String>,
+  project_tabs: projects::TabStrip,
   resume_workspace: Option<ResumeWorkspace>,
   sequence_positions: std::collections::HashMap<String, u64>,
   tabs: std::collections::HashMap<String, projects::Tab>,
@@ -276,6 +277,7 @@ impl Review {
     let mut view = Self {
       offscreen,
       project_start: project.as_ref().and_then(|p| p.default_sequence_id.clone()),
+      project_tabs: Default::default(),
       resume_workspace: None,
       project,
       sequence_positions: Default::default(),
@@ -441,6 +443,7 @@ impl Review {
     if self.files.saving() || self.notes.saving() || self.notes.composing() {
       return;
     }
+    self.project_tabs.close();
     self.close_files(cx);
     self.restore_before_file_review(cx);
     // Returning from Files or a timeline can leave a paused seek pending.

@@ -75,6 +75,7 @@ impl Review {
       };
       let next = self.visits.switch(self.clips_dir.clone(), leaving, &path);
       self.project = None;
+      self.project_tabs = Default::default();
       self.project_start = None;
       self.resume_workspace = None;
       self.library_uses = Default::default();
@@ -447,6 +448,7 @@ impl Render for Review {
     let inspector = layout.inspector > 0;
     self.check_skim(pool, window, cx);
     self.check_source_menu(window, cx);
+    self.check_sequence_menu(window);
     let width = if preview {
       viewport.width
     } else {
@@ -465,7 +467,7 @@ impl Render for Review {
       .on_mouse_up_out(MouseButton::Left, cx.listener(Self::finish_resize))
       .key_context("ClipReview")
       .capture_key_down(cx.listener(|view, event: &gpui::KeyDownEvent, w, cx| {
-        if view.source_menu_key(event, w, cx) {
+        if view.sequence_menu_key(event, w, cx) || view.source_menu_key(event, w, cx) {
           cx.stop_propagation();
           return;
         }
@@ -640,6 +642,7 @@ impl Render for Review {
       .children(self.note_notice(cx))
       .children(self.note_editor(cx))
       .children(self.source_menu_overlay(window, cx))
+      .children(self.sequence_menu_overlay(window, cx))
   }
 }
 

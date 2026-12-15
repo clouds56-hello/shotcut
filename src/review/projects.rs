@@ -3,6 +3,8 @@
 mod indicators;
 pub(super) use indicators::{retained_strip, shot_count_label, usage_badge};
 mod matching;
+mod switcher;
+pub(super) use switcher::TabStrip;
 mod tabs;
 mod usage;
 use super::*;
@@ -24,6 +26,12 @@ pub(super) const USED: u32 = 0x88bfff;
 #[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
 enum Action {
   List {},
+  Next {},
+  Previous {},
+  Menu {
+    open: bool,
+    sequence_id: Option<String>,
+  },
   Focus {},
   Reload {},
   Snapshot {
@@ -456,6 +464,25 @@ impl Review {
     Ok(())
   }
 
+  fn sequence_size(&self, s: &Sequence) -> (usize, u64) {
+    let id = &s.sequence_id;
+    if let Some(tape) = self.working_tape(id) {
+      (tape.keys().len(), tape.duration())
+    } else if let Some((edit, _)) = self.latest_edit(id) {
+      edit.summary()
+    } else {
+      let timing = s.effects.timeline(
+        s.shots
+          .iter()
+          .map(|s| (s.shot_id.as_str(), s.start_ms..s.end_ms)),
+      );
+      (
+        s.shots.len(),
+        timing.map(|t| t.duration_ms()).unwrap_or_default(),
+      )
+    }
+  }
+
   pub(super) fn project_summary(&self) -> Value {
     let Some(project) = &self.project else {
       return Value::Null;
@@ -466,21 +493,7 @@ impl Review {
       .map(|s| {
         let id = &s.sequence_id;
         let latest = self.latest_edit(id);
-        let (shot_count, duration_ms) = if let Some(tape) = self.working_tape(id) {
-          (tape.keys().len(), tape.duration())
-        } else if let Some((edit, _)) = latest {
-          edit.summary()
-        } else {
-          let timing = s.effects.timeline(
-            s.shots
-              .iter()
-              .map(|s| (s.shot_id.as_str(), s.start_ms..s.end_ms)),
-          );
-          (
-            s.shots.len(),
-            timing.map(|t| t.duration_ms()).unwrap_or_default(),
-          )
-        };
+        let (shot_count, duration_ms) = self.sequence_size(s);
         let open = self.tabs.contains_key(id)
           || (!self.comparing_versions() && self.tape.sequence_id.as_ref() == Some(id));
         json!({
@@ -526,6 +539,13 @@ impl Review {
   ) -> Result<(), String> {
     match action {
       Action::List {} => {}
+      Action::Menu { open, sequence_id } => {
+        return self.set_sequence_menu(open, sequence_id.as_deref(), window, cx);
+      }
+      Action::Next {} | Action::Previous {} => {
+        let id = self.adjacent_sequence(matches!(action, Action::Previous {}))?;
+        self.open_sequence(&id, false, cx)?;
+      }
       Action::Focus {} => {
         if !self.offscreen {
           cx.activate(true);
@@ -619,6 +639,7 @@ impl Review {
         self.tape.changed_cut = true;
       }
     }
+    self.project_tabs.close();
     self.focus_player(window, cx);
     cx.notify();
     Ok(())
@@ -639,14 +660,11 @@ impl Review {
     cx: &Context<Self>,
   ) -> Option<Div> {
     let project = self.project.as_ref()?;
-    let active = self
-      .tape
-      .sequence_id
-      .as_deref()
-      .and_then(|id| self.sequence(id).ok());
+    let active_index = self.active_sequence_index();
+    let active = active_index.map(|i| &project.sequences[i]);
+    self.project_tabs.follow(active_index, width);
     let export = active.and_then(|s| s.export.clone());
     let compact = width < px(1090.);
-    let tab_height = px(37.);
     let title = project
       .path
       .file_name()
@@ -677,53 +695,10 @@ impl Review {
         })
         .child(self.library_tabs(compact, cx))
         .child(div().w(px(1.)).h(px(16.)).mx_1().bg(rgb(BORDER)))
-        .child(
-          div()
-            .id("project-sequences")
-            .flex()
-            .items_center()
-            .flex_1()
-            .min_w(px(0.))
-            .gap(px(2.))
-            .overflow_x_scroll()
-            .children(project.sequences.iter().enumerate().map(|(i, sequence)| {
-              let id = sequence.sequence_id.clone();
-              let selected = self.tape.sequence_id.as_ref() == Some(&id);
-              let dirty = self.has_draft(&id);
-              let short = compact && !selected;
-              let title = if short { &id } else { &sequence.name };
-              tab_button(("sequence", i), title.to_owned(), selected)
-                .flex_none()
-                .h(tab_height)
-                .min_w(px(36.))
-                .max_w(px(if short {
-                  66.
-                } else if compact {
-                  145.
-                } else {
-                  176.
-                }))
-                .when(dirty, |tab| {
-                  tab.child(div().ml_1().size(px(5.)).rounded_full().bg(rgb(0xf2b76a)))
-                })
-                .tooltip(hint(if dirty {
-                  format!("Resume unsaved draft · {}", sequence.name)
-                } else {
-                  format!("Open sequence · {}", sequence.name)
-                }))
-                .on_click(cx.listener(move |v, _, w, cx| {
-                  v.navigate_project(
-                    Action::Open {
-                      sequence_id: id.clone(),
-                      base: false,
-                      background: false,
-                    },
-                    w,
-                    cx,
-                  )
-                }))
-            })),
-        )
+        .when(project.sequences.len() > 1, |bar| {
+          bar.child(self.sequence_menu_button(cx))
+        })
+        .child(self.sequence_strip(&project.sequences, compact, active_index, cx))
         .when(self.preview.is_some(), |bar| {
           bar
             .children(self.history_button(compact, cx))

@@ -63,6 +63,10 @@ The [files API](docs/agent.md#browse-source-files) can [save a clip in the backg
 
 ### Review a sequence
 
+In a project with multiple timelines, click the list icon beside **Clips** to see each timeline's name, shot count, last playhead and duration. A check marks the current timeline. Use the arrows or Home and End to browse, Enter to switch and Escape to cancel. Browsing the list leaves playback alone.
+
+Press **Control-Tab** or **Control-Shift-Tab** to cycle forward or back in project order. From Files or Clips these shortcuts open the first or last timeline. The tab bar scrolls to show the timeline you open. You can still scroll it by hand during playback.
+
 In **Files**, open the **Shots** tab in the File Inspector to see every use of the recording across the working timelines. Teal bars below the filmstrip show the saved ranges. Blue lines on the filmstrip show what survived the trims. Click either colored count to open its list.
 
 - Click a blue shot count on a recording thumbnail to open **Shots**. On the loaded recording this keeps the playhead and zoom. A different recording opens on its earliest used source frame.

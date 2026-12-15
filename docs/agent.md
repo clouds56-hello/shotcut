@@ -333,7 +333,9 @@ Send one JSON object at a time. The `capabilities` response lists `project_actio
 
 | Request | Result |
 | --- | --- |
-| `{"op":"project","action":"list"}` | Read the project name, clip count, active sequence ID and each sequence's duration, shot count, latest version and export filename. |
+| `{"op":"project","action":"list"}` | Read the project name, clip count, active sequence ID and each sequence's duration, shot count, last output position (`playhead_ms`, null until visited), latest version and export filename. |
+| `{"op":"project","action":"menu","open":true,"sequence_id":"short"}` | Show the timeline menu in an active window with multiple timelines. Omit the ID to highlight the active timeline or the first one. Send `"open":false` without an ID to close. Highlighting keeps the viewer and agent edit target unchanged. |
+| `{"op":"project","action":"next"}` | Switch the viewer and agent target to the next timeline in project order, wrapping at the end. Use `previous` for the reverse direction. From Files or Clips these open the first or last timeline respectively. |
 | `{"op":"project","action":"focus"}` | Bring the existing interactive window forward. Offscreen instances stay hidden. |
 | `{"op":"project","action":"open","sequence_id":"short"}` | Resume the open tab for `short` or load its latest saved version, falling back to its manifest shot list. Add `"base":true` to open that original list directly. |
 | `{"op":"project","action":"source"}` | Match the selected shot's frame in Clips. Add `"shot_id":"return"` to target another shot at its retained start or `"segment_id":"turn"` to open a library clip, including one outside the cut. Filters hiding the source are cleared. |
@@ -342,6 +344,8 @@ Send one JSON object at a time. The `capabilities` response lists `project_actio
 | `{"op":"project","action":"reload"}` | Refresh the manifest, shot lists, library and versions. Reopen the active named sequence if it still exists. Changing either directory requires reopening the project. |
 
 Use `state.project`, `state.sequence_id`, `state.shot_id` and `state.clip_id` to identify what the reviewer sees. A clip is a source range. A shot is one use of a clip in a sequence. Keep its ID stable across moves and trims. Two shots can use the same clip, including overlapping frames.
+
+`state.view.sequence_tabs.visible` lists fully visible timeline IDs after layout. `state.view.sequence_tabs.menu` reports the highlighted ID while the menu is open and null when closed. Read `state.sequence_id` for the timeline actually playing. The entire `sequence_tabs` value is null outside projects.
 
 To replace an existing named sequence, send its **complete** shot list. Every entry requires all four fields below. Use clip IDs from `clips` and times within their source bounds.
 
@@ -626,6 +630,8 @@ To test a rendered handle, set marks, wait for the scene and send `{"op":"marks"
 With `visual-tests` in a settled offscreen window, `{"op":"source_tape","action":"test_pointer","anchor":0.7}` moves over the upper filmstrip. The anchor is in the half-open interval from zero to one. Add `"click":true` to seek or omit the anchor to leave the strip. Use `files.test_click` with row one and `open_tape_skim` or `end_tape_skim` to exercise the pinned preview controls.
 
 In a paused offscreen sequence, use `{"op":"test_monitor","control":"studio-framing"}` to click a measured monitor tab. Other controls include `studio-program`, `studio-source`, `studio-a`, `studio-b`, `studio-transition`, `studio-camera`, `studio-speed` and `key-g`. Send `{"op":"test_monitor","control":"hold-source","down":true}` and then repeat with `false` to exercise the eye button. Use `key-b` with the same booleans for the keyboard. These events stay inside the hidden GPUI scene. Wait for a rendered frame between gestures.
+
+In a hidden project with multiple timelines, use `test_monitor` controls `sequence-menu` and `sequence-choice` to click the picker and its highlighted row. Use `key-up`, `key-down`, `key-home`, `key-end`, `key-enter` or `key-escape` inside the menu. With the menu closed, `key-next-sequence` and `key-previous-sequence` simulate the reviewer's Control-Tab shortcuts and preserve the agent's edit target.
 
 With `visual-tests` and a paused, settled offscreen sequence, use `{"op":"test_motion_key","shot_id":"turn","inspector_section":"camera","key_index":3}` to click a visible Camera or Speed diamond. Use `hover_only:true` to move the pointer or `drag_px:48` for a horizontal drag. Hidden and grouped keys without their own marker are rejected.
 

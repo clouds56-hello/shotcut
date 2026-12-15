@@ -332,6 +332,7 @@ impl Review {
     cx: &mut Context<Self>,
   ) -> Result<(), String> {
     self.can_navigate_project()?;
+    self.project_tabs.close();
     if self.files.active() && target.is_none() {
       return Ok(());
     }

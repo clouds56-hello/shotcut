@@ -102,6 +102,9 @@ impl Review {
         Some("open" | "replace" | "match_frame") => {
           Some(command["sequence_id"].as_str().map(str::to_owned))
         }
+        Some("next" | "previous") => {
+          Some(self.adjacent_sequence(command["action"] == "previous").ok())
+        }
         Some("library" | "source" | "reload") => Some(None),
         _ => None,
       };
