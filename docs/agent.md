@@ -99,11 +99,13 @@ With several matches, choose by sequence and shot ID. Supply the observed `sourc
 
 ### Sort and locate files
 
-Open Files before sending `files.sort`. Choose `by` from `capabilities.file_sort_by` (`name`, `duration`, `created`, `size`, `clips`) and `direction` from `capabilities.file_sort_directions` (`asc` by default or `desc`). The default is ascending filename order. Duration uses the full recording even under Marked. Clip count updates as you save new ranges. Equal values keep ascending filename order. Missing values go last in either direction.
+Open Files before sending `files.sort`. Choose `by` from `capabilities.file_sort_by` (`name`, `duration`, `created`, `size`, `clips`, `filename_time`) and `direction` from `capabilities.file_sort_directions` (`asc` by default or `desc`). The default is ascending filename order. Duration uses the full recording even under Marked. Clip count updates as you save new ranges. Equal values keep ascending filename order. Missing values go last in either direction.
 
 The list, grid, file navigation and File Tape share this order for the window. A different sort returns the scroll position to the top. It preserves the source frame, source zoom, marks and selection. Clips and the sequences keep their own order. Read File Tape again after sorting and guard subsequent seeks with the new `if_file_tape`.
 
 Use `wait` after a sort. Sorting by duration or creation time reads missing track metadata for the filtered recordings in the background, using the same cache as File Tape. Read `state.files.sort`, `sorting`, `headers_remaining` and the one-based selected `row` (null outside the filter). The embedded creation time is `created_ms` in Unix milliseconds, or null when unavailable. The viewer displays it in UTC. It never substitutes a copy or modification date.
+
+Use `{"op":"files","action":"sort","by":"filename_time"}` to compare the clock readings written in filenames. Each `files.list` entry and `state.files` expose `filename_time` as `YYYY-MM-DD HH:MM:SS` without a time zone. The folder scan recognizes one complete date and time, including `YYYYMMDDHHMMSS`, `YYYYMMDD_HHMMSS` and `YYYY-MM-DD HH.MM.SS`. Missing, invalid and ambiguous values are null. No media read is needed for this field. Check both dates in the File Inspector if they disagree. In wide list layouts this sort replaces the Created UTC column with Filename time.
 
 `files.reveal` opens the file pane if hidden. It clears the search and filters only when they hide the requested file. Use a rendered wait to read `state.view.file_rows` with inclusive, one-based `first` and `last` positions in the filtered results, including partially visible tiles. This is null when no rows are on screen. `file_list_columns` lists the column headings in the current list layout. Use `{"op":"view","file_sort_menu":true}` to open the sort menu. The `view` watch cursor includes these fields, `file_sort` and `file_sort_pending`.
 

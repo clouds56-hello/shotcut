@@ -133,6 +133,7 @@ impl Review {
       "sort":self.files.sort, "sorting":self.files.sorting_files(),
       "headers_remaining":self.files.headers.remaining,
       "row":self.files.row().map(|row|row+1),
+      "filename_time":file.and_then(|f|f.filename_time.as_deref()),
       "created_ms":self.files.selected.and_then(|i| self.files.path(i))
         .and_then(|path|self.thumbnails.file_info(path)).and_then(|info|info.created_ms),
       "usage":self.files.usage,"usage_counts":self.files.counts,
@@ -252,6 +253,7 @@ impl Review {
             json!({"source_file":file.name,"available":file.path.is_some(),"bytes":file.bytes,
             "in_review":self.files.review.as_ref().is_some_and(|r|r.files.contains(&file.name)),
             "used":shots.is_some(),"shot_count":self.project.as_ref().map(|_|shots.map_or(0,Vec::len)),
+            "filename_time":file.filename_time,
             "created_ms":info.and_then(|m|m.created_ms),
             "duration_ms":info.map(|m|m.end_ms-m.start_ms),"dimensions":info.map(|m|m.dimensions),
             "start_ms":info.map(|m|m.start_ms),"end_ms":info.map(|m|m.end_ms),

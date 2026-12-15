@@ -15,6 +15,7 @@ pub(in crate::review) enum Field {
   Created,
   Size,
   Clips,
+  FilenameTime,
 }
 
 #[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
@@ -52,6 +53,9 @@ impl Sort {
         Some(m.end_ms - m.start_ms)
       }),
       Field::Created => sort_values(rows, self.direction, |i| info(i)?.created_ms),
+      Field::FilenameTime => sort_values(rows, self.direction, |i| {
+        sources.items[i].filename_time.as_deref()
+      }),
     }
   }
 }
@@ -126,8 +130,8 @@ impl Review {
     Ok(())
   }
 
-  // File Tape and time-based sorts share the same background pass. Sorting
-  // by file name, size or clip count needs no decoder or extra metadata.
+  // File Tape, duration and creation time share the same background pass.
+  // The other sorts use only the directory index and clip links.
   pub(super) fn rebuild_file_index(&mut self, cx: &mut Context<Self>) {
     if !self.files.active() {
       return;

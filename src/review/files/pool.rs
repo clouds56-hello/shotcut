@@ -553,8 +553,15 @@ impl Review {
     let date = info.and_then(columns::created);
     let detail = if file.path.is_none() {
       "Offline".to_owned()
-    } else if self.files.sort.by == Field::Created && (grid || !Field::Created.shown(width)) {
-      date.clone().unwrap_or_else(|| "–".to_owned())
+    } else if matches!(self.files.sort.by, Field::Created | Field::FilenameTime)
+      && (grid || !self.files.sort.by.shown(width))
+    {
+      let value = if self.files.sort.by == Field::FilenameTime {
+        &file.filename_time
+      } else {
+        &date
+      };
+      value.as_deref().unwrap_or("–").to_owned()
     } else if grid || !Field::Size.shown(width) {
       format!("{}  ·  {}", size_label(file), count_label(file.clips.len()))
     } else if !Field::Clips.shown(width) {
@@ -574,6 +581,10 @@ impl Review {
       .truncate()
       .child(detail);
     let date_tip = date.map_or_else(String::new, |d| format!("\nCreated   {d} UTC"));
+    let name_tip = file
+      .filename_time
+      .as_ref()
+      .map_or_else(String::new, |t| format!("\nFilename time   {t}"));
     let info_label = info.map_or_else(String::new, |m| {
       format!(
         "   ·   {} × {}   ·   {}",
@@ -601,7 +612,7 @@ impl Review {
       .bg(rgb(if selected { SELECTED } else { PANEL }))
       .hover(|d| d.bg(rgb(if selected { 0x2b5151 } else { RAISED })))
       .tooltip(hint(format!(
-        "{}{info_label}{date_tip}\n{usage}{mark_label}",
+        "{}{info_label}{date_tip}{name_tip}\n{usage}{mark_label}",
         file.name
       )))
       .when_else(

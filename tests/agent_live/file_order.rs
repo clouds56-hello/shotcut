@@ -262,3 +262,51 @@ fn file_order_scrolls_to_first_reveals_by_name_and_preserves_the_loaded_frame() 
   visible(&v.state, 37);
   stable(&v);
 }
+
+#[test]
+#[ignore = "compares camera filename times with embedded UTC dates in an offscreen viewer"]
+fn file_order_filename_time_is_independent_of_the_embedded_date() {
+  let (_dir, root) = folder();
+  fixtures(&root);
+  let first = "z_20240101_090000.mp4";
+  let second = "a_20240102_130000.mp4";
+  recording(&root, first, "1", "2024-01-02T00:00:00Z");
+  recording(&root, second, "2", "2024-01-01T03:00:00Z");
+
+  let mut v = Viewer::launch(&root);
+  v.change(json!({"op":"files","action":"open","source_file":second,"source_ms":440}));
+  v.change(json!({"op":"marks","action":"set","start_ms":200,"end_ms":1200}));
+  v.change(json!({"op":"view","file_tape":true,"file_mode":"list","media_pool":true,"media_pool_width":558,"inspector":false}));
+  v.change(sort("created", "asc"));
+  order(&v, &[second, first, "sample.mp4"]);
+  let old_tape = v.state["files"]["tape"]["id"].clone();
+  let before = v.state.clone();
+
+  v.change(sort("filename_time", "asc"));
+  order(&v, &[first, second, "sample.mp4"]);
+  let files = rows(&v);
+  assert_eq!(files[0]["filename_time"], "2024-01-01 09:00:00");
+  assert_eq!(files[1]["filename_time"], "2024-01-02 13:00:00");
+  assert!(files[2]["filename_time"].is_null());
+  assert_eq!(v.state["files"]["filename_time"], files[1]["filename_time"]);
+  assert_eq!(v.state["files"]["created_ms"], 1704078000000_u64);
+  assert_eq!(v.state["files"]["tape"]["tape_ms"], 1440);
+  assert_eq!(
+    v.state["view"]["file_list_columns"],
+    json!(["name", "duration", "filename_time", "size", "clips"])
+  );
+  v.reject(json!({"op":"seek","tape_ms":1000,"if_file_tape":old_tape}));
+  assert_eq!(v.state["source_ms"], before["source_ms"]);
+  assert_eq!(v.state["range"], before["range"]);
+
+  #[cfg(feature = "visual-tests")]
+  {
+    v.change(json!({"op":"files","action":"test_click","button":"sort_column","row":6}));
+    order(&v, &[second, first, "sample.mp4"]);
+    v.change(json!({"op":"files","action":"test_click","button":"sort_menu","row":1}));
+    v.change(json!({"op":"files","action":"test_click","button":"sort_option","row":6}));
+    order(&v, &[first, second, "sample.mp4"]);
+    assert_eq!(v.state["source_ms"], before["source_ms"]);
+    assert_eq!(v.state["range"], before["range"]);
+  }
+}

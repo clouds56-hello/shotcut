@@ -12,7 +12,7 @@ mod pool;
 mod review;
 use review::ReviewScope;
 mod columns;
-mod order;
+pub(super) mod order;
 mod shots;
 pub(super) use shots::Inspector;
 mod strip;

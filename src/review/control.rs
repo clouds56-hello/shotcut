@@ -699,7 +699,7 @@ impl Review {
         capabilities["file_review_scopes"] = json!(["visible", "current"]);
         capabilities["file_usage"] = json!(["all", "used", "unused"]);
         capabilities["file_modes"] = json!(["list", "grid"]);
-        capabilities["file_sort_by"] = json!(["name", "duration", "created", "size", "clips"]);
+        capabilities["file_sort_by"] = json!(files::order::Field::ALL);
         capabilities["file_sort_directions"] = json!(["asc", "desc"]);
         capabilities["file_inspectors"] = json!(["clips", "shots"]);
         capabilities["files_actions"] = json!([

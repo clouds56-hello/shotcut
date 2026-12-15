@@ -1,11 +1,14 @@
 //! Directory entries and clip metadata have independent lifetimes. A movie
 //! may have no clips, and clips may still refer to an offline movie.
+mod filename_time;
+
 use super::{Clip, Path, PathBuf, fs};
 use std::collections::BTreeMap;
 
 #[derive(Clone)]
 pub(crate) struct SourceFile {
   pub name: String,
+  pub filename_time: Option<String>,
   pub path: Option<PathBuf>,
   pub bytes: Option<u64>,
   modified: Option<std::time::SystemTime>,
@@ -68,6 +71,7 @@ impl SourceFiles {
       let name = clip.recording_name();
       let file = links.entry(name.to_owned()).or_insert_with(|| SourceFile {
         name: name.into(),
+        filename_time: filename_time::read(name),
         path: clip
           .linked_source
           .clone()
@@ -117,6 +121,7 @@ impl SourceFiles {
               continue;
             }
             let file = by_name.entry(name.clone()).or_insert_with(|| SourceFile {
+              filename_time: filename_time::read(&name),
               name,
               path: None,
               bytes: None,

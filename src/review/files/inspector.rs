@@ -124,6 +124,14 @@ impl Review {
           .p_3()
           .gap_1()
           .child(source_label(&file.name))
+          .when_some(file.filename_time.as_ref(), |d, date| {
+            d.child(
+              div()
+                .text_color(rgb(MUTED))
+                .text_size(px(11.))
+                .child(format!("Filename time   {date}")),
+            )
+          })
           .when_some(
             file
               .path

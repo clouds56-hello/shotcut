@@ -18,12 +18,13 @@ pub(super) fn created(info: FileInfo) -> Option<String> {
 }
 
 impl Field {
-  const ALL: [Self; 5] = [
+  pub(in crate::review) const ALL: [Self; 6] = [
     Self::Name,
     Self::Duration,
     Self::Created,
     Self::Size,
     Self::Clips,
+    Self::FilenameTime,
   ];
 
   fn label(self) -> &'static str {
@@ -31,6 +32,7 @@ impl Field {
       Self::Name => "File Name",
       Self::Duration => "Duration",
       Self::Created => "Created UTC",
+      Self::FilenameTime => "Filename time",
       Self::Size => "Size",
       Self::Clips => "Clips",
     }
@@ -41,6 +43,7 @@ impl Field {
       Self::Name => "file name",
       Self::Duration => "full recording length",
       Self::Created => "embedded creation time (UTC)",
+      Self::FilenameTime => "date and time in the filename (no time zone)",
       Self::Size => "file size",
       Self::Clips => "number of saved clips",
     }
@@ -52,7 +55,7 @@ impl Field {
         Self::Name | Self::Duration => 0,
         Self::Size => 368,
         Self::Clips => 420,
-        Self::Created => 526,
+        Self::Created | Self::FilenameTime => 526,
       }
   }
 
@@ -61,9 +64,9 @@ impl Field {
     let width = match self {
       Self::Name => return cell.flex_1().min_w(px(0.)),
       Self::Duration => 82.,
-      Self::Created => 96.,
+      Self::Created | Self::FilenameTime => 104.,
       Self::Size => 70.,
-      Self::Clips => 49.,
+      Self::Clips => 53.,
     };
     cell.w(px(width)).flex_none().justify_end().pr(px(7.))
   }
@@ -85,15 +88,33 @@ impl Direction {
   }
 }
 
+impl Sort {
+  // The two dates share a column. Keep the other cells in place when
+  // switching which timestamp to compare across recordings.
+  fn columns(self, width: u16) -> impl Iterator<Item = Field> {
+    let date = if self.by == Field::FilenameTime {
+      self.by
+    } else {
+      Field::Created
+    };
+    [
+      Field::Name,
+      Field::Duration,
+      date,
+      Field::Size,
+      Field::Clips,
+    ]
+    .into_iter()
+    .filter(move |field| field.shown(width))
+  }
+}
+
 impl Browser {
   pub(in crate::review) fn list_columns(&self, width: u16) -> Vec<Field> {
     if !self.active() || width == 0 || self.mode != Mode::List {
       return Vec::new();
     }
-    Field::ALL
-      .into_iter()
-      .filter(|field| field.shown(width))
-      .collect()
+    self.sort.columns(width).collect()
   }
 }
 
@@ -120,10 +141,13 @@ impl Review {
       tip,
     )
     .when(show_name && active || pending, |b| {
+      // Leave room for the file count and clear-filters button at minimum width.
+      let compact = width < 312;
+      let gap = px(if compact { 2. } else { 4. });
       b.w_auto()
-        .px_1()
-        .gap_1()
-        .text_size(px(11.))
+        .px(gap)
+        .gap(gap)
+        .text_size(px(if compact { 10. } else { 11. }))
         .child(if pending {
           self.files.headers.remaining.to_string()
         } else {
@@ -284,15 +308,16 @@ impl Review {
     info: Option<FileInfo>,
     width: u16,
   ) -> impl IntoIterator<Item = Div> + use<> {
-    let sort = self.files.sort.by;
-    Field::ALL
-      .into_iter()
-      .filter(|&f| f != Field::Name && f.shown(width))
+    let sort = self.files.sort;
+    sort
+      .columns(width)
+      .skip(1)
       .map(|field| {
         let label = match field {
           Field::Name => unreachable!(),
           Field::Duration => info.map(|m| format_time(m.end_ms - m.start_ms)),
           Field::Created => info.and_then(created),
+          Field::FilenameTime => file.filename_time.clone(),
           Field::Size => Some(size_label(file)),
           Field::Clips => Some(file.clips.len().to_string()),
         }
@@ -300,8 +325,8 @@ impl Review {
         let mut cell = field
           .column()
           .text_size(px(11.))
-          .text_color(rgb(if field == sort { TEXT } else { MUTED }));
-        if field == Field::Created
+          .text_color(rgb(if field == sort.by { TEXT } else { MUTED }));
+        if matches!(field, Field::Created | Field::FilenameTime)
           && let Some((date, time)) = label.split_once(' ')
         {
           cell = cell
