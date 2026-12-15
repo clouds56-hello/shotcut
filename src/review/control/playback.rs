@@ -14,6 +14,8 @@ pub(super) const TRANSPORT: &[&str] = &[
   "next_recording",
   "previous_key",
   "next_key",
+  "previous_volume_key",
+  "next_volume_key",
   "forward",
   "reverse",
 ];
@@ -64,6 +66,8 @@ pub(super) enum Transport {
   NextKey {
     inspector_section: Option<studio::Section>,
   },
+  PreviousVolumeKey {},
+  NextVolumeKey {},
   Forward {},
   Reverse {},
 }
@@ -306,6 +310,9 @@ impl Review {
           window,
           cx,
         );
+      }
+      Transport::NextVolumeKey {} | Transport::PreviousVolumeKey {} => {
+        return self.step_volume_key(matches!(action, Transport::NextVolumeKey {}), window, cx);
       }
       Transport::Next {} => Playback::NextClip,
       Transport::Previous {} => Playback::PreviousClip,

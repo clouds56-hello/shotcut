@@ -8,6 +8,7 @@ use gpui::ClickEvent;
 enum Action {
   Expand,
   Toggle(u64),
+  Step(bool),
   Duck,
   Reset,
 }
@@ -62,6 +63,10 @@ impl Review {
       return;
     };
     let next = match action {
+      Action::Step(forward) => {
+        let _ = self.step_volume_key(forward, window, cx);
+        return;
+      }
       Action::Expand => {
         self.studio.volume_curve = !self.studio.volume_curve;
         self.focus_player(window, cx);
@@ -91,7 +96,7 @@ impl Review {
     &self,
     id: &'static str,
     icon: Icon,
-    tip: &'static str,
+    tip: impl Into<gpui::SharedString>,
     active: bool,
     action: Option<Action>,
     cx: &Context<Self>,
@@ -135,7 +140,32 @@ impl Review {
     let ready = self.can_move_music();
     let region = track.placement.region(self.tape_duration());
     let now = region.and_then(|r| r.source_at(self.tape_position()));
-    let keyed = now.is_some_and(|at| track.curve.keys().iter().any(|k| k.source_ms == at));
+    let keys = self.volume_neighbors();
+    let keyed = keys.current_index.is_some();
+    let can_seek =
+      self.require_sequence_seek().is_ok() && !self.music.loading() && !self.assets.pending();
+    let step = |forward: bool| {
+      let (id, icon, label, time) = if forward {
+        ("music-key-next", Icon::KeyNext, "Next", keys.next)
+      } else {
+        ("music-key-back", Icon::KeyBack, "Previous", keys.previous)
+      };
+      let tip = match time {
+        Some(ms) => format!("{label} A2 volume key    {}", format_time(ms)),
+        None => format!("No {} A2 volume key", label.to_lowercase()),
+      };
+      self
+        .volume_control(
+          id,
+          icon,
+          tip,
+          false,
+          (time.is_some() && can_seek).then_some(Action::Step(forward)),
+          cx,
+        )
+        .w(px(19.))
+        .h(px(18.))
+    };
     let changes = self
       .tape
       .music_drag
@@ -158,9 +188,22 @@ impl Review {
         .w_full()
         .when(height >= 65., |tools| {
           tools.child(
-            timecode(level.map_or_else(|| "—".into(), db))
-              .text_size(px(11.))
-              .text_color(rgb(if changes.is_some() { ACCENT } else { GOLD })),
+            div()
+              .flex()
+              .w_full()
+              .items_center()
+              .justify_between()
+              .child(step(false))
+              .child(
+                timecode(level.map_or_else(|| "—".into(), db))
+                  .text_size(px(10.5))
+                  .text_color(rgb(if changes.is_some() || keyed {
+                    ACCENT
+                  } else {
+                    GOLD
+                  })),
+              )
+              .child(step(true)),
           )
         })
         .child(

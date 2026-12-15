@@ -242,3 +242,55 @@ fn music_volume_native_key_and_segment_edits_preview_and_commit_once() {
   assert_eq!(v.state["window_visible"], false);
   assert_eq!(v.state["window_active"], false);
 }
+
+#[test]
+#[ignore = "uses a hidden native project viewer"]
+fn music_volume_navigation_seeks_each_retained_millisecond_without_editing() {
+  let (_folder, mut v) = setup();
+  let forward = json!({"op":"transport","action":"next_volume_key"});
+  let back = json!({"op":"transport","action":"previous_volume_key"});
+  v.reject(forward.clone());
+  v.change(json!({"op":"music","action":"volume","keys":[
+    {"source_ms":40,"gain_percent":100},
+    {"source_ms":190,"gain_percent":100},
+    {"source_ms":191,"gain_percent":99},
+    {"source_ms":192,"gain_percent":98},
+    {"source_ms":1190,"gain_percent":50},
+    {"source_ms":1191,"gain_percent":100}
+  ]}));
+  v.change(json!({"op":"music","action":"clip","in_ms":150,"out_ms":1191}));
+  let head = v.state["edit"]["history"]["head"].clone();
+  let music = v.state["music"].clone();
+  let section = v.state["view"]["inspector_section"].clone();
+  v.reject(back.clone());
+  for ms in [121, 122, 1120] {
+    v.change(forward.clone());
+    assert_eq!(v.state["tape_ms"], ms);
+  }
+  v.reject(forward);
+  v.change(back);
+  assert_eq!(v.state["tape_ms"], 122);
+  assert_eq!(v.state["view"]["volume_curve"], false);
+  assert_eq!(v.state["view"]["inspector_section"], section);
+  assert_eq!(v.state["music"], music);
+  assert_eq!(v.state["edit"]["history"]["head"], head);
+
+  #[cfg(feature = "visual-tests")]
+  {
+    let click = |control: &str| json!({"op":"test_monitor","control":control});
+    v.change(click("music-curve"));
+    v.change(click("music-key-back"));
+    assert_eq!(v.state["tape_ms"], 121);
+    v.change(click("music-key-back"));
+    assert_eq!(v.state["tape_ms"], 120);
+    v.reject(click("music-key-back"));
+    v.change(click("music-key-next"));
+    assert_eq!(v.state["tape_ms"], 121);
+    assert_eq!(v.state["edit"]["history"]["head"], head);
+    v.change(json!({"op":"test_volume","tape_ms":121,"double":true}));
+    assert_eq!(keys(&v)[1]["source_ms"], 190);
+    assert_eq!(keys(&v)[2]["source_ms"], 192);
+    v.change(json!({"op":"undo"}));
+    assert_eq!(v.state["music"], music);
+  }
+}

@@ -119,8 +119,8 @@ impl Graph {
       ..keys.partition_point(|k| k.source_ms < self.visible.end)
   }
 
-  fn hit(&self, c: &Chart, p: Point<Pixels>) -> Option<usize> {
-    markers(&self.points(c), &[])
+  fn hit(&self, c: &Chart, p: Point<Pixels>, active: &[usize]) -> Option<usize> {
+    markers(&self.points(c), active)
       .into_iter()
       .filter_map(|m| {
         let d = distance_squared(p, m.center);
@@ -230,6 +230,7 @@ impl Graph {
   ) -> impl IntoElement + use<> {
     let active = match view.tape.music_drag.as_ref().map(|d| &d.kind) {
       Some(drag::Kind::Volume(g)) => self.indices().filter(|&i| g.active(i)).collect(),
+      None if self.expanded => view.volume_neighbors().current_index.into_iter().collect(),
       _ => Vec::new(),
     };
     let rect = Rc::new(Cell::new(None));
@@ -245,7 +246,7 @@ impl Graph {
       .bottom_0()
       .left_0()
       .w_full()
-      .child(self.draw(0., active))
+      .child(self.draw(0., active.clone()))
       .child(
         canvas(
           move |bounds, _, _| {
@@ -271,7 +272,7 @@ impl Graph {
                 return;
               };
               let c = Chart::new(rect);
-              let hit = self.hit(&c, e.position);
+              let hit = self.hit(&c, e.position, &active);
               let fraction =
                 f64::from((e.position.x - rect.left()) / rect.size.width.max(px(1.))).clamp(0., 1.);
               let at = self.visible.start
@@ -382,10 +383,11 @@ mod tests {
       point(px(0.), px(0.)),
       gpui::size(px(200.), px(90.)),
     ));
-    assert_eq!(graph.hit(&chart, graph.at(&chart, 420)), Some(1));
-    assert_eq!(graph.hit(&chart, graph.at(&chart, 430)), Some(0));
+    assert_eq!(graph.hit(&chart, graph.at(&chart, 420), &[]), Some(1));
+    assert_eq!(graph.hit(&chart, graph.at(&chart, 430), &[]), Some(0));
+    assert_eq!(graph.hit(&chart, graph.at(&chart, 430), &[2]), Some(2));
     graph.visible = 400..450;
-    assert_eq!(graph.hit(&chart, graph.at(&chart, 430)), Some(2));
+    assert_eq!(graph.hit(&chart, graph.at(&chart, 430), &[]), Some(2));
   }
 
   #[test]

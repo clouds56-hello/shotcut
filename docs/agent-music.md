@@ -87,6 +87,15 @@ The default is 25% with 250 ms ramps. Use a gain of 0–99% and a positive ramp 
 
 `music.keys` returns keys in source order with `source_ms`, `gain_percent` and `tape_ms`. A null `tape_ms` means the key lies outside the visible edit. Use `total` and `next_offset` to page through the keys. The default page size is 100 and the maximum is 500. Watch `state.music.volume_key_count` and `state.music.volume_id` for changes to the curve.
 
+To visit each retained key, use the A2 arrows or send the following transport actions on the active sequence. They pause on the exact timeline millisecond of the next or previous key, including keys in a cluster. Keys beyond a trim are skipped. Navigation stops at either end. A request without a key in that direction fails without moving the playhead or changing the edit.
+
+```jsonl
+{"op":"transport","action":"next_volume_key"}
+{"op":"transport","action":"previous_volume_key"}
+```
+
+Stepping works with the curve closed and leaves the Inspector section unchanged. With the curve open, the key at the playhead takes precedence over other keys in the same screen area. For an inactive sequence, use `music.keys` and `music.sample` with `target_sequence` to inspect levels without moving the viewer.
+
 Send one operation per `music.volume` request. The examples below replace the curve, adjust one key, move that key, remove it and finally clear the curve. Submitting `keys` replaces **all** keys, including those beyond a trim.
 
 ```jsonl

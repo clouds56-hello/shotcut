@@ -8,6 +8,7 @@ use std::ops::Range;
 mod controls;
 mod gesture;
 mod graph;
+mod navigation;
 pub(super) use gesture::Gesture;
 pub(super) use graph::Graph;
 
