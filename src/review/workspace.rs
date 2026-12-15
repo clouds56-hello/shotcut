@@ -456,6 +456,9 @@ impl Review {
 
 impl Render for Review {
   fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    if let Some(source) = self.resume_source.take() {
+      self.restore_source_viewer(source, window, cx);
+    }
     self.viewer.clear_frame();
     self.control.rendered(self.agent_pending());
     let trial = self.comparison.playing();

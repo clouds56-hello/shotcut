@@ -25,7 +25,7 @@ impl PoolItem {
     }
   }
 
-  pub(super) fn clip_index(self) -> Option<usize> {
+  pub(in crate::review) fn clip_index(self) -> Option<usize> {
     match self {
       Self::File(_) => None,
       Self::Clip(i) | Self::Shot { index: i, .. } => Some(i),
@@ -122,7 +122,10 @@ impl Review {
   }
 
   pub(super) fn open_pool_skim(&mut self, cx: &mut Context<Self>) -> Result<(), String> {
-    let ready = self.viewer_skim().filter(|_| !self.skim.busy());
+    let ready = self
+      .viewer_skim()
+      .or_else(|| self.source_viewer_skim())
+      .filter(|_| !self.skim.busy());
     let Some((item, time)) = ready.and_then(|frame| match frame.item {
       skim::Item::Pool(item) => Some((item, frame.tape_ms.unwrap_or(frame.source_ms))),
       _ => None,
@@ -226,14 +229,29 @@ impl Review {
         }
       })
       .on_click(move |event, w, cx| {
-        if !event.modifiers().shift {
+        let shift = event.modifiers().shift;
+        let load = event.modifiers().alt
+          || (!shift
+            && !matches!(item, PoolItem::Shot { .. })
+            && click
+              .upgrade()
+              .is_some_and(|v| v.read(cx).source_viewer_visible()));
+        if !shift && !load {
           return;
         }
         cx.stop_propagation();
         if let Some(time) = at(event.position().x) {
           let _ = click.update(cx, |v, cx| {
             if current(v) {
-              let result = v.open_pool_frame(item, time, cx);
+              let result = if load {
+                let source = match item {
+                  PoolItem::Shot { row, .. } => v.tape.timing().source_ms(row, time),
+                  _ => time,
+                };
+                v.load_source_viewer(item, Some(source), w, cx)
+              } else {
+                v.open_pool_frame(item, time, cx)
+              };
               v.finish_navigation(result, w, cx);
             }
           });

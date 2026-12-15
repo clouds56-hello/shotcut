@@ -22,6 +22,7 @@ mod rows;
 use rows::PoolRows;
 mod skim;
 mod slider;
+mod source_viewer;
 mod studio;
 mod tape;
 mod timeline;
@@ -168,6 +169,8 @@ pub struct Review {
   waveforms: waveforms::Waveforms,
   music: music::Music,
   skim: skim::Skimmer,
+  source_viewer: Option<source_viewer::SourceViewer>,
+  resume_source: Option<source_viewer::SavedSource>,
   panels: workspace::Panels,
   viewer: viewer::Interaction,
   panel_drag: Option<workspace::PanelDrag>,
@@ -227,16 +230,7 @@ impl Review {
       cx.notify();
     });
     let focus = cx.focus_handle();
-    let mut player = Player::new(window, cx).inspect(|player| {
-      let surface = player.view();
-      surface.reserve_action::<FocusSearch>();
-      surface.reserve_action::<ReloadClips>();
-      surface.reserve_action::<TogglePlayback>();
-      surface.reserve_action::<SaveEdit>();
-      surface.reserve_action::<LoopRange>();
-      surface.reserve_action::<UndoReview>();
-      surface.reserve_action::<RedoReview>();
-    });
+    let mut player = Self::native_player(window, cx);
     if let Ok(player) = &mut player {
       player.set_muted(offscreen);
     }
@@ -259,7 +253,8 @@ impl Review {
           }
           view.refresh_player(cx);
           view.advance_version_cuts(cx);
-          view.drafts.busy()
+          view.poll_source_viewer(cx)
+            || view.drafts.busy()
             || view.notes.saving()
             || view.snapshot.playing
             || view.snapshot.seeking
@@ -317,6 +312,8 @@ impl Review {
       waveforms: Default::default(),
       music: Default::default(),
       skim: skim::Skimmer::default(),
+      source_viewer: None,
+      resume_source: None,
       panels: workspace::Panels::default(),
       viewer: viewer::Interaction::default(),
       panel_drag: None,
@@ -349,6 +346,19 @@ impl Review {
     };
     view.reload(cx);
     view
+  }
+
+  fn native_player(window: &mut Window, cx: &mut App) -> Result<Player, String> {
+    let player = Player::new(window, cx)?;
+    let surface = player.view();
+    surface.reserve_action::<FocusSearch>();
+    surface.reserve_action::<ReloadClips>();
+    surface.reserve_action::<TogglePlayback>();
+    surface.reserve_action::<SaveEdit>();
+    surface.reserve_action::<LoopRange>();
+    surface.reserve_action::<UndoReview>();
+    surface.reserve_action::<RedoReview>();
+    Ok(player)
   }
 
   pub(crate) fn offscreen(&self) -> bool {
@@ -461,6 +471,8 @@ impl Review {
     self.note_scroll = gpui::ScrollHandle::new();
     self.flags.finish();
     self.drafts = Default::default();
+    self.source_viewer = None;
+    self.resume_source = None;
     self.clear_skim(cx);
     self.tape.reset_clip();
     let path = self.clips_dir.clone();

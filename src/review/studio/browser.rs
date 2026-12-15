@@ -551,7 +551,11 @@ impl Review {
         format!("#{:03}", index + 1),
         clip.start_ms..clip.end_ms,
         clip.end_ms - clip.start_ms,
-        self.pool_selection(Scope::All) == Some(index),
+        if self.source_viewer_visible() {
+          self.source_viewer_selected(PoolItem::Clip(index))
+        } else {
+          self.pool_selection(Scope::All) == Some(index)
+        },
       )
     };
     let usage = (scope == Scope::All).then(|| self.library_uses.label(clip));
@@ -578,6 +582,8 @@ impl Review {
     let duration = format!("{:.1}s", duration as f64 / 1000.);
     let action = if key.is_some() {
       "Seek to shot"
+    } else if self.source_viewer_visible() {
+      "Load in Source"
     } else {
       "Open in Clips"
     };
@@ -618,7 +624,7 @@ impl Review {
       .hover(|s| s.bg(rgb(RAISED)))
       .when(!self.skim_on(item), |d| {
         d.tooltip(hint(format!(
-          "{action}  ·  {title}  ·  {source_time}\n{}{}",
+          "{action}  ·  {title}  ·  {source_time}\n{}{}\nOption-click to load in Source",
           clip.source_file,
           usage
             .map(|label| format!("  ·  {label}"))
@@ -690,15 +696,25 @@ impl Review {
             ),
         )
     };
-    Some(item.on_click(move |_, w, cx| {
+    Some(item.on_click(move |event, w, cx| {
       let _ = weak.update(cx, |v, cx| {
         if v.preview.is_none() || v.tape.dragging() || v.scrub.is_some() || v.notes.composing() {
           return;
         }
+        if key.is_some() && v.visible.get(row).copied() != key {
+          return;
+        }
+        if event.modifiers().alt
+          || key.is_none() && v.source_viewer_visible() && !event.modifiers().shift
+        {
+          let at = key
+            .and_then(|_| v.tape.shot_range(row))
+            .map(|range| range.start);
+          let result = v.load_source_viewer(PoolItem::Clip(index), at, w, cx);
+          v.finish_navigation(result, w, cx);
+          return;
+        }
         if key.is_some() {
-          if v.visible.get(row).copied() != key {
-            return;
-          }
           let time = v.tape.timing().join_ms(row);
           v.follow_shot_side(row, time);
           v.seek_tape(time, 0., cx);

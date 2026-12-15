@@ -150,13 +150,13 @@ Pass `--music ./music.wav` to open Source Tape with a local reference track. You
 
 Pass `--resume` to reopen the last active tab or saved A/B comparison, paused. Files remembers its recording, Clips remembers its selection, position and monitor mode, and each sequence remembers its own output time and monitor mode. The last view takes precedence over `default_sequence_id` for the same project. Changing the manifest path or opening a legacy session uses the project default. If a saved recording or sequence disappears, the viewer falls back to Clips.
 
-Clip Review stores this context in `.clip-review/session.json` in the launch clip folder. It also remembers window bounds, panel visibility and widths, the Files and timeline Inspector tabs, grid preferences, selected and reference versions, and the tape, filmstrip, waveform and track display settings. Reopening a timeline always uses its current working head. A history preview keeps the working edit's playhead, and Play Around keeps its return frame. Search, filters, temporary marks and zoom reset on launch.
+Clip Review stores this context in `.clip-review/session.json` in the launch clip folder. It also remembers window bounds, panel visibility and widths, the Files and timeline Inspector tabs, grid preferences, selected and reference versions, and the tape, filmstrip, waveform and track display settings. Reopening a timeline always uses its current working head. A history preview keeps the working edit's playhead, and Play Around keeps its return frame. The side-by-side source viewer keeps its recording, position, marks, visibility and mute setting. Search, filters, other temporary marks and zoom reset on launch.
 
 Changing clip folders resets the search and filters. The window remembers each folder's layout and playhead until it closes. To save another folder's session across launches, start with that folder as `--clips-dir` and pass `--resume`.
 
 ## Inspect a sequence
 
-Open a sequence to see the Media Pool, one viewer, the Inspector and the timeline. The version beside the panel controls belongs to the open sequence. An asterisk marks unsaved changes. Switch between three views of the Media Pool without moving the playhead.
+Open a sequence to see the Media Pool, the timeline viewer, the Inspector and the timeline. The version beside the panel controls belongs to the open sequence. An asterisk marks unsaved changes. Switch between three views of the Media Pool without moving the playhead. These click actions apply with the source viewer closed.
 
 | Tab | One item represents | Open an item |
 | --- | --- | --- |
@@ -172,7 +172,18 @@ Right-click any shot on **V1** to find its clip or recording while the playhead 
 
 Move across a Media Pool thumbnail to preview the original picture. **Files** spans the recording, **Clips** spans the saved range and **In cut** follows the shot's speed curve and holds. During a dissolve you see the chosen input. The top clock shows source time. **In cut** also shows sequence time below the picture.
 
-Move away or press **Escape** to see the edit again. The playhead, Inspector and marks stay in place. During playback only the thumbnail changes. **Shift-click** the picture to open that position in Files or Clips, or seek to that instant in the shot. A regular click keeps the actions in the table. Press **S** or use the skim button beside search to turn previews on or off.
+Move away or press **Escape** to see the edit again. The playhead, Inspector and marks stay in place. During playback only the thumbnail changes. **Shift-click** the picture to open that position in Files or Clips, or seek to that instant in the shot. Press **S** or use the skim button beside search to turn previews on or off.
+
+### Source and timeline viewers
+
+Press **D** on a timeline to see the original on the left and your cut on the right. The first time, Source opens at the matching frame or the current thumbnail preview. **Shift-D** matches the frame under the timeline playhead again, including the selected input of a dissolve.
+
+- **Option-click** a Media Pool thumbnail to load that instant in Source. With both viewers open, a regular click in **Clips** or **Files** also loads the source. **In cut** still seeks the timeline. Skimming changes only the left picture while both viewers are paused.
+- Drag either ruler or use the playback buttons under its picture. Keyboard playback and mark shortcuts stay on the timeline. When both pictures play, you hear the timeline. The source has its own mute button and respects master mute.
+- Use the left In and Out buttons to select a range. Play it once or click the duration beside the copy icon to copy the source times [for the agent](docs/agent.md#use-the-source-viewer-alongside-the-timeline). Loading a different source clears the range.
+- Press **D** to hide Source and keep your frame and marks. **Shift-V** opens a version comparison. When you leave A/B, Source returns paused.
+
+### Inspect the timeline
 
 - Switch between thumbnails and list view in **Media Pool**. Press ⌘F to search for a shot ID, filename or clip metadata. Escape clears the pool search. Filtering leaves the edit, playhead and clip filters intact.
 - The third Media Pool icon opens the **Edit Index**. Each placement and each transition has a numbered row. The curve symbol marks a speed change or hold. Search by shot, file or transition name, or choose **Transitions** to isolate overlaps. Click a row to see the shot on its own or pause midway through the transition. Widen the panel for record out, duration and source times. Hover for the full timing.
@@ -254,8 +265,8 @@ In Files, the viewer reads the visible part of the recording in sections, starti
 | P | Play all picks or return to review |
 | Shift-P | Open the selected saved edit or play the active sequence from the beginning |
 | Shift-V | Enter or leave A/B at the timeline playhead. In Clips, compare two saved edits |
-| D | Show both pictures side by side. From side by side, show the active picture alone |
-| Shift-D | Switch between an image wipe and side-by-side comparison |
+| D | Show or hide the source viewer. In A/B, switch between side by side and the active picture |
+| Shift-D | Match the timeline frame in Source. In A/B, switch between a wipe and side by side |
 | A / B / Tab | In version comparison, switch to A, switch to B or alternate between versions |
 | Shift-A / Shift-B | In version comparison, play A or B from the start |
 | Shift-C | Play the cut into the same shot in A and B, or stop both previews |

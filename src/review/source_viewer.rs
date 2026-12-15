@@ -1,0 +1,504 @@
+//! A source player belongs to the open media folder. It has no placement on
+//! the timeline, so scrubs, source marks and playback cannot edit the cut.
+mod controls;
+mod resume;
+pub(super) use resume::SavedSource;
+mod view;
+
+use super::*;
+use serde::Deserialize;
+use serde_json::{Value, json};
+use std::{ops::Range, rc::Rc};
+use studio::PoolItem;
+
+#[derive(Clone, Deserialize)]
+#[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
+pub(super) enum Request {
+  Load {
+    clip_id: Option<String>,
+    source_file: Option<String>,
+    source_ms: Option<u64>,
+  },
+  Match {},
+  LoadSkim {},
+  Reference {},
+  Show {},
+  Hide {},
+  Seek {
+    source_ms: u64,
+  },
+  Play {},
+  Pause {},
+  StepBack {},
+  StepForward {},
+  In {},
+  Out {},
+  Clear {},
+  PlayRange {},
+  Mute {
+    muted: bool,
+  },
+  Close {},
+}
+
+pub(super) struct SourceViewer {
+  // The source library only appends while open. A reload drops this player.
+  clip: Option<usize>,
+  file: String,
+  player: Player,
+  snapshot: Snapshot,
+  marks: marks::Marks,
+  copied: reference::CopyFeedback,
+  muted: bool,
+  hidden: bool,
+  request: Rc<()>,
+  drag: Option<controls::Side>,
+}
+
+impl SourceViewer {
+  fn range(&self) -> Option<Range<u64>> {
+    self
+      .marks
+      .range(self.snapshot.start_ms..self.snapshot.end_ms)
+  }
+
+  fn pending(&self) -> bool {
+    self.snapshot.error.is_none() && (self.snapshot.seeking || !self.snapshot.ready)
+  }
+
+  fn run(&mut self, action: Request) -> Result<(), String> {
+    if !self.snapshot.ready || self.snapshot.error.is_some() {
+      return Err("Wait for a playable source.".into());
+    }
+    let p = &mut self.player;
+    match action {
+      Request::Seek { source_ms } => {
+        if !(self.snapshot.start_ms..=self.snapshot.end_ms).contains(&source_ms) {
+          return Err("Seek inside the loaded source.".into());
+        }
+        p.pause();
+        p.seek(source_ms);
+      }
+      Request::Play {} => p.play(),
+      Request::Pause {} => p.pause(),
+      Request::StepBack {} => p.step_frame(-1),
+      Request::StepForward {} => p.step_frame(1),
+      Request::In {} | Request::Out {} => {
+        if self.snapshot.seeking {
+          return Err("Wait for the selected frame before marking it.".into());
+        }
+        let edge = if matches!(action, Request::In {}) {
+          marks::Mark::In
+        } else {
+          marks::Mark::Out
+        };
+        self
+          .marks
+          .set(edge, p.frame_bounds().ok_or("Source frame unavailable.")?);
+      }
+      Request::Clear {} => {
+        p.cancel_preview();
+        self.marks = marks::Marks::default();
+      }
+      Request::PlayRange {} => {
+        let range = self
+          .marks
+          .range(self.snapshot.start_ms..self.snapshot.end_ms)
+          .ok_or("Mark a source range first.")?;
+        p.play_range(range, Audition::Once);
+      }
+      Request::Mute { muted } => self.muted = muted,
+      _ => return Err("Choose a source playback action.".into()),
+    }
+    if matches!(action, Request::In {} | Request::Out {} | Request::Clear {}) {
+      self.copied.clear();
+    }
+    Ok(())
+  }
+}
+
+impl Review {
+  pub(super) fn can_toggle_source_viewer(&self) -> bool {
+    self.can_show_source_viewer() && self.source_dir.is_some() && !self.visible.is_empty()
+  }
+
+  pub(super) fn source_viewer_skim(&self) -> Option<&skim::Preview> {
+    let source = self.source_viewer.as_ref()?;
+    if !self.source_viewer_visible() || source.snapshot.playing || source.drag.is_some() {
+      return None;
+    }
+    self
+      .large_skim()
+      .filter(|f| matches!(f.item, skim::Item::Pool(_)))
+  }
+
+  #[cfg(feature = "visual-tests")]
+  pub(super) fn source_viewer_still(&self) -> Option<(media::PreparedMedia, u64)> {
+    let source = self.source_viewer.as_ref()?;
+    if !self.source_viewer_visible()
+      || source.snapshot.playing
+      || source.pending()
+      || self.source_viewer_skim().is_some()
+    {
+      return None;
+    }
+    Some((source.player.loaded_asset()?, source.snapshot.source_ms))
+  }
+
+  pub(super) fn source_viewer_click(
+    &mut self,
+    action: Request,
+    window: &mut Window,
+    cx: &mut Context<Self>,
+  ) {
+    let result = self.source_viewer_action(action, window, cx);
+    self.finish_navigation(result, window, cx);
+  }
+
+  pub(super) fn toggle_source_viewer(
+    &mut self,
+    match_frame: bool,
+    window: &mut Window,
+    cx: &mut Context<Self>,
+  ) {
+    let action = if match_frame {
+      Request::Match {}
+    } else if self.source_viewer_visible() {
+      Request::Hide {}
+    } else if self.skim.pool_target().is_some() && !self.skim.busy() && !self.skim.failed() {
+      Request::LoadSkim {}
+    } else if self.source_viewer.is_some() {
+      Request::Show {}
+    } else {
+      Request::Match {}
+    };
+    self.source_viewer_click(action, window, cx);
+  }
+
+  fn can_show_source_viewer(&self) -> bool {
+    self.preview.is_some()
+      && !self.loading
+      && !self.files.active()
+      && !self.comparison.active()
+      && !self.comparing_versions()
+      && !self.active_panels().cinema
+  }
+
+  pub(super) fn source_viewer_visible(&self) -> bool {
+    self.source_viewer.as_ref().is_some_and(|s| !s.hidden) && self.can_show_source_viewer()
+  }
+
+  pub(super) fn source_viewer_pending(&self) -> bool {
+    self.resume_source.is_some()
+      || self
+        .source_viewer
+        .as_ref()
+        .is_some_and(SourceViewer::pending)
+  }
+
+  pub(super) fn source_viewer_dragging(&self) -> bool {
+    self
+      .source_viewer
+      .as_ref()
+      .is_some_and(|s| s.drag.is_some())
+  }
+
+  fn source_silent(&self) -> bool {
+    self.muted || self.transport_rate() != 0. || !self.source_viewer_visible()
+  }
+
+  pub(super) fn poll_source_viewer(&mut self, cx: &mut Context<Self>) -> bool {
+    if self.source_viewer.is_none() {
+      return false;
+    }
+    let visible = self.source_viewer_visible();
+    let silent = self.source_silent() || self.offscreen;
+    let Some(s) = self.source_viewer.as_mut() else {
+      return false;
+    };
+    s.player.set_muted(s.muted || silent);
+    if s.copied.expire() {
+      cx.notify();
+    }
+    if !visible {
+      s.drag = None;
+      if s.snapshot.playing {
+        s.player.pause();
+      }
+    }
+    if s.snapshot.error.is_some() || (!s.snapshot.ready && !s.snapshot.seeking) {
+      return false;
+    }
+    let snapshot = s.player.snapshot();
+    if s.snapshot != snapshot {
+      s.snapshot = snapshot;
+      cx.notify();
+    }
+    s.snapshot.playing || s.snapshot.seeking
+  }
+
+  pub(super) fn source_viewer_state(&self) -> Option<Value> {
+    let s = self.source_viewer.as_ref()?;
+    let frame = &s.snapshot;
+    let range = s
+      .range()
+      .map(|r| json!({"start_ms":r.start,"end_ms":r.end}));
+    Some(json!({
+      "visible":self.source_viewer_visible(), "hidden":s.hidden,
+      "clip_id":s.clip.map(|i| &self.library.clips[i].segment_id),
+      "source_file":s.file,
+      "start_ms":frame.start_ms, "end_ms":frame.end_ms, "source_ms":frame.source_ms,
+      "playing":frame.playing, "muted":s.muted, "silent":s.muted || self.source_silent(),
+      "ready":frame.ready && !frame.seeking, "pending":s.pending(), "error":frame.error,
+      "in_ms":s.marks.start,"out_ms":s.marks.end,"range":range,
+      "playing_range":frame.audition.is_some(),
+      "skimming":self.source_viewer_skim().is_some(),
+    }))
+  }
+
+  pub(super) fn source_viewer_selected(&self, item: PoolItem) -> bool {
+    self.source_viewer_visible()
+      && self.source_viewer.as_ref().is_some_and(|s| match item {
+        PoolItem::Clip(index) => s.clip == Some(index),
+        PoolItem::File(_) => item.recording_name(self) == Some(s.file.as_str()),
+        PoolItem::Shot { .. } => false,
+      })
+  }
+
+  pub(super) fn source_viewer_reference(&self) -> Result<Value, String> {
+    let s = self
+      .source_viewer
+      .as_ref()
+      .filter(|s| s.snapshot.ready && s.snapshot.error.is_none())
+      .ok_or("Load a playable source first.")?;
+    if self.source_viewer_skim().is_some() {
+      return Err("Load or dismiss the skim before copying a range.".into());
+    }
+    let range = s.range().unwrap_or(s.snapshot.start_ms..s.snapshot.end_ms);
+    let mut value = json!({"source_file":s.file, "start_ms":range.start, "end_ms":range.end});
+    if let Some(index) = s.clip {
+      value["clip_id"] = json!(self.library.clips[index].segment_id);
+    }
+    Ok(value)
+  }
+
+  fn timeline_source(&self) -> Result<(PoolItem, u64), String> {
+    let timing = self.tape.timing();
+    let time = self.tape_position().min(
+      timing
+        .duration_ms()
+        .checked_sub(1)
+        .ok_or("Empty timeline.")?,
+    );
+    let row = self.monitor_view().point(timing.sample(time as f64)).row;
+    let index = self.tape.placements.source(self.tape.shot_key(row));
+    Ok((PoolItem::Clip(index), timing.source_ms(row, time)))
+  }
+
+  pub(super) fn source_viewer_action(
+    &mut self,
+    action: Request,
+    window: &mut Window,
+    cx: &mut Context<Self>,
+  ) -> Result<(), String> {
+    self.require_sequence_seek()?;
+    if !self.can_show_source_viewer() {
+      return Err("Open a timeline outside cinema or comparison to use the source viewer.".into());
+    }
+    let (item, at) = match action {
+      Request::Close {} => {
+        self.clear_skim(cx);
+        self.source_viewer = None;
+        cx.notify();
+        return Ok(());
+      }
+      Request::Hide {} | Request::Show {} => {
+        let source = self.source_viewer.as_mut().ok_or("Load a source first.")?;
+        source.hidden = matches!(action, Request::Hide {});
+        self.clear_skim(cx);
+        self.poll_source_viewer(cx);
+        cx.notify();
+        return Ok(());
+      }
+      Request::Load {
+        clip_id,
+        source_file,
+        source_ms,
+      } => {
+        let item = match (clip_id, source_file) {
+          (Some(id), None) => PoolItem::Clip(
+            self
+              .library
+              .clips
+              .iter()
+              .position(|c| c.segment_id == id)
+              .ok_or("Unknown clip.")?,
+          ),
+          (None, Some(name)) => PoolItem::File(self.files.find(&name).ok_or("Unknown recording.")?),
+          _ => return Err("Use exactly one clip_id or source_file.".into()),
+        };
+        (item, source_ms)
+      }
+      Request::Match {} => {
+        let (item, time) = self.timeline_source()?;
+        (item, Some(time))
+      }
+      Request::LoadSkim {} => {
+        let (item, _, _) = self
+          .skim
+          .pool_target()
+          .ok_or("Skim a Media Pool source first.")?;
+        let frame = self
+          .skim
+          .pool_preview(item)
+          .filter(|_| !self.skim.busy())
+          .ok_or("Wait for the source preview.")?;
+        (item, Some(frame.source_ms))
+      }
+      _ => {
+        if self.source_viewer_skim().is_some() {
+          return Err("Load or dismiss the skim before using source controls.".into());
+        }
+        let s = self
+          .source_viewer
+          .as_mut()
+          .filter(|s| !s.hidden)
+          .ok_or("Load a clip in the source viewer first.")?;
+        s.run(action)?;
+        self.clear_skim(cx);
+        self.poll_source_viewer(cx);
+        cx.notify();
+        return Ok(());
+      }
+    };
+    self.load_source_viewer(item, at, window, cx)
+  }
+
+  pub(super) fn load_source_viewer(
+    &mut self,
+    item: PoolItem,
+    at: Option<u64>,
+    window: &mut Window,
+    cx: &mut Context<Self>,
+  ) -> Result<(), String> {
+    self.require_sequence_seek()?;
+    if !self.can_show_source_viewer() {
+      return Err("Finish the current comparison first.".into());
+    }
+    self.prepare_source_viewer(item, at, None, window, cx)
+  }
+
+  fn prepare_source_viewer(
+    &mut self,
+    item: PoolItem,
+    at: Option<u64>,
+    restore: Option<SavedSource>,
+    window: &mut Window,
+    cx: &mut Context<Self>,
+  ) -> Result<(), String> {
+    let file = item
+      .recording_name(self)
+      .ok_or("Unknown source.")?
+      .to_owned();
+    let index = item.clip_index();
+    let (path, clip) = if let Some(i) = index {
+      let c = &self.library.clips[i];
+      if at.is_some_and(|time| !(c.start_ms..=c.end_ms).contains(&time)) {
+        return Err("Choose a frame in the specified clip.".into());
+      }
+      (
+        self.source_dir.clone().ok_or("Choose a source folder.")?,
+        Some(c.clone()),
+      )
+    } else if let PoolItem::File(i) = item {
+      (
+        self
+          .files
+          .path(i)
+          .ok_or("The recording is unavailable.")?
+          .to_owned(),
+        None,
+      )
+    } else {
+      return Err("Unknown Media Pool source.".into());
+    };
+    self.clear_skim(cx);
+    if let Some(s) = &mut self.source_viewer
+      && s.file == file
+      && s.clip == index
+      && s.snapshot.ready
+      && s.snapshot.error.is_none()
+    {
+      let frame = &s.snapshot;
+      let source_ms = at
+        .unwrap_or(frame.start_ms)
+        .clamp(frame.start_ms, frame.end_ms);
+      s.hidden = false;
+      s.run(Request::Seek { source_ms })?;
+      self.poll_source_viewer(cx);
+      cx.notify();
+      return Ok(());
+    }
+    let (mut player, muted) = if let Some(mut old) = self.source_viewer.take() {
+      old.player.unload();
+      (old.player, old.muted)
+    } else {
+      (Self::native_player(window, cx)?, false)
+    };
+    let muted = restore.as_ref().map_or(muted, |r| r.muted);
+    player.set_muted(muted || self.muted || self.transport_rate() != 0. || self.offscreen);
+    let request = Rc::new(());
+    self.source_viewer = Some(SourceViewer {
+      clip: index,
+      file,
+      player,
+      snapshot: Snapshot::default(),
+      marks: marks::Marks::default(),
+      copied: Default::default(),
+      muted,
+      hidden: restore.as_ref().is_some_and(|r| r.hidden),
+      request: request.clone(),
+      drag: None,
+    });
+    let asset = cx.background_spawn(async move {
+      match clip {
+        Some(c) => media::prepare_media(&path, &c),
+        None => media::prepare_file(&path),
+      }
+    });
+    cx.spawn(async move |view, cx| {
+      let result = asset.await;
+      let _ = view.update(cx, |v, cx| {
+        // A slower request must never replace a more recent choice or a
+        // recording from a different folder with the same filename.
+        let Some(s) = v
+          .source_viewer
+          .as_mut()
+          .filter(|s| Rc::ptr_eq(&s.request, &request))
+        else {
+          return;
+        };
+        let loaded = result.and_then(|media| {
+          if let Some(saved) = restore {
+            s.marks = saved.marks(&media);
+          }
+          let time = at
+            .unwrap_or(media.start_ms)
+            .clamp(media.start_ms, media.end_ms);
+          s.player.load(media, time)
+        });
+        s.snapshot = match loaded {
+          Ok(()) => s.player.snapshot(),
+          Err(error) => Snapshot {
+            error: Some(error),
+            ..Default::default()
+          },
+        };
+        cx.notify();
+      });
+    })
+    .detach();
+    cx.notify();
+    Ok(())
+  }
+}

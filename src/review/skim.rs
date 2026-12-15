@@ -357,12 +357,16 @@ impl Review {
       && !self.tape.dragging()
   }
 
-  pub(super) fn viewer_skim(&self) -> Option<&Preview> {
+  pub(super) fn large_skim(&self) -> Option<&Preview> {
     self
       .skim
       .preview
       .as_ref()
       .filter(|_| self.skim.large && self.can_show_skim() && !self.paired_versions())
+  }
+
+  pub(super) fn viewer_skim(&self) -> Option<&Preview> {
+    self.large_skim().filter(|_| !self.source_viewer_visible())
   }
 
   pub(super) fn open_thumbnail(

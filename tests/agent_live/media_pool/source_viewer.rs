@@ -1,0 +1,194 @@
+use super::*;
+
+fn source(action: &str) -> Value {
+  json!({"op":"source_viewer","action":action})
+}
+
+fn seek(ms: u64) -> Value {
+  json!({"op":"source_viewer","action":"seek","source_ms":ms})
+}
+
+#[test]
+#[ignore = "checks independent native source and timeline transports on a hidden project"]
+fn independent_frames_marks_and_playback() {
+  let (_dir, mut v) = setup();
+  v.change(json!({"op":"timeline_marks","action":"shot"}));
+  let cursor = v.watch_cursor();
+  let before = v.state.clone();
+  assert!(before["source_viewer"].is_null());
+  v.reject(source("play"));
+  v.reject(source("load"));
+  v.reject(json!({"op":"source_viewer","action":"load","source_file":"missing"}));
+  v.reject(json!({"op":"source_viewer","action":"load","clip_id":"intro","source_ms":1110}));
+  v.change(source("match"));
+  let original = &v.state["source_viewer"];
+  assert_eq!(original["visible"], true);
+  assert_eq!(original["ready"], true);
+  assert_eq!(original["clip_id"], "middle");
+  assert_eq!(original["source_ms"], 1120);
+  assert_eq!(original["end_ms"], 2000);
+  assert_ne!(v.watch_cursor()["playback"], cursor["playback"]);
+  v.reject(seek(999));
+  v.reject(source("play_range"));
+  v.change(source("in"));
+  v.change(source("step_forward"));
+  assert_eq!(v.state["source_viewer"]["source_ms"], 1160);
+  v.change(source("step_back"));
+  assert_eq!(v.state["source_viewer"]["source_ms"], 1120);
+  v.change(seek(1563));
+  v.change(source("out"));
+  assert_eq!(
+    v.state["source_viewer"]["range"],
+    json!({"start_ms":1120,"end_ms":1600})
+  );
+  let selection = v.call(source("reference"));
+  assert_eq!(selection["state"]["revision"], v.state["revision"]);
+  assert_eq!(
+    selection["data"],
+    json!({
+      "source_file":"sample.mp4","clip_id":"middle","start_ms":1120,"end_ms":1600
+    })
+  );
+  v.change(source("hide"));
+  v.reject(source("play"));
+  assert_eq!(v.call(source("reference"))["data"], selection["data"]);
+  v.change(source("show"));
+  assert_eq!(v.state["source_viewer"]["source_ms"], 1563);
+  v.change(source("play_range"));
+  let played = until(&v, |state| {
+    state["source_viewer"]["playing"] == false && state["source_viewer"]["pending"] == false
+  });
+  assert_eq!(played["source_viewer"]["source_ms"], 1600);
+  v.change(source("clear"));
+  assert!(v.state["source_viewer"]["range"].is_null());
+  v.change(
+    json!({"op":"source_viewer","action":"load","source_file":"untouched.MOV","source_ms":240}),
+  );
+  v.change(source("play"));
+  until(&v, |s| {
+    s["source_viewer"]["source_ms"]
+      .as_u64()
+      .is_some_and(|t| t > 320)
+  });
+  v.change(source("pause"));
+  assert_eq!(v.state["source_viewer"]["playing"], false);
+  assert_eq!(v.state["source_viewer"]["source_file"], "untouched.MOV");
+  assert!(v.state["source_viewer"]["clip_id"].is_null());
+  assert_eq!(
+    v.call(source("reference"))["data"],
+    json!({
+      "source_file":"untouched.MOV","start_ms":0,"end_ms":3000
+    })
+  );
+  for key in [
+    "source_ms",
+    "tape_ms",
+    "timeline_marks",
+    "shot_id",
+    "effects",
+    "edit",
+    "sequence_id",
+    "playing",
+  ] {
+    assert_eq!(v.state[key], before[key], "{key}");
+  }
+  assert_eq!(v.watch_cursor()["timeline"], cursor["timeline"]);
+  let parked = v.state["source_viewer"].clone();
+  v.change(json!({"op":"seek","tape_ms":500}));
+  assert_eq!(v.state["source_viewer"], parked);
+  v.change(source("match"));
+  assert_eq!(v.state["source_viewer"]["clip_id"], "intro");
+  assert_eq!(v.state["source_viewer"]["source_ms"], 380);
+  v.change(source("close"));
+  assert!(v.state["source_viewer"].is_null());
+  assert_eq!(v.state["tape_ms"], 500);
+}
+
+#[test]
+#[ignore = "keeps source selection separate from skimming, revision comparisons and tabs"]
+fn a_skim_can_be_loaded_and_the_source_survives_ab() {
+  let (_dir, mut v) = setup();
+  v.change(json!({"op":"edit","action":"save"}));
+  v.change(json!({"op":"trim","shots":[{"shot_id":"cutaway","start_ms":240}]}));
+  v.change(json!({"op":"source_viewer","action":"load","clip_id":"intro","source_ms":80}));
+  v.change(clip("outro", 2320));
+  assert_eq!(v.state["pool_skim"]["in_source_viewer"], true);
+  assert_eq!(v.state["source_viewer"]["source_ms"], 80);
+  v.change(source("load_skim"));
+  assert!(v.state["pool_skim"].is_null());
+  assert_eq!(v.state["source_viewer"]["clip_id"], "outro");
+  assert_eq!(v.state["source_viewer"]["source_ms"], 2320);
+  v.change(source("in"));
+  let loaded = v.state["source_viewer"].clone();
+  v.change(recording());
+  v.reject(source("reference"));
+  v.reject(source("out"));
+  v.change(json!({"op":"media_pool","action":"skim"}));
+  assert_eq!(v.state["source_viewer"], loaded);
+  v.change(json!({"op":"edit","action":"compare_timeline"}));
+  assert_eq!(v.state["source_viewer"]["visible"], false);
+  assert_eq!(v.state["version_view"]["layout"], "split");
+  v.reject(source("match"));
+  v.change(json!({"op":"edit","action":"return"}));
+  assert_eq!(v.state["source_viewer"], loaded);
+  v.change(json!({"op":"project","action":"open","sequence_id":"second"}));
+  assert_eq!(v.state["source_viewer"], loaded);
+  v.change(json!({"op":"project","action":"library"}));
+  assert_eq!(v.state["source_viewer"]["visible"], false);
+  v.change(json!({"op":"project","action":"open","sequence_id":"first"}));
+  assert_eq!(v.state["source_viewer"], loaded);
+}
+
+#[cfg(feature = "visual-tests")]
+#[test]
+#[ignore = "uses the actual pool thumbnails, dual viewer controls and both scrub bars"]
+fn measured_dual_viewer_gestures() {
+  let (_dir, mut v) = setup();
+  let click = |id: &str| json!({"op":"test_monitor","control":id});
+  let pointer = |kind: &str| json!({"op":"media_pool","action":"test_pointer","row":1,"anchor":0.5,"click":kind});
+  v.change(json!({"op":"view","media_pool":true,"library_mode":"grid","library_scope":"in_cut","library_query":"second-shot","skim":true}));
+  v.change(pointer("source"));
+  assert_eq!(v.state["source_viewer"]["source_ms"], 1660);
+  assert_eq!(v.state["tape_ms"], 120);
+  v.change(click("match-source-viewer"));
+  assert_eq!(v.state["source_viewer"]["source_ms"], 1120);
+  v.change(click("source-in"));
+  v.change(click("source-step-forward"));
+  v.change(click("source-out"));
+  assert_eq!(
+    v.state["source_viewer"]["range"],
+    json!({"start_ms":1120,"end_ms":1200})
+  );
+  v.change(click("source-clear"));
+  v.change(click("source-mute"));
+  assert_eq!(v.state["source_viewer"]["muted"], true);
+  v.change(json!({"op":"test_monitor","control":"source-ruler","drag_px":46}));
+  assert!(v.state["source_viewer"]["source_ms"].as_u64().unwrap() > 1500);
+  assert_eq!(v.state["tape_ms"], 120);
+  let frame = v.state["source_viewer"]["source_ms"].clone();
+  v.change(click("record-ruler"));
+  assert_eq!(v.state["source_viewer"]["source_ms"], frame);
+  assert_eq!(v.state["tape_ms"], 680);
+  v.change(click("key-match-viewer"));
+  assert_eq!(v.state["source_viewer"]["source_ms"], 560);
+  v.change(json!({"op":"view","library_scope":"all","library_query":"outro"}));
+  v.change(pointer("select"));
+  assert_eq!(v.state["source_viewer"]["source_ms"], 2500);
+  v.change(
+    json!({"op":"view","library_mode":"list","library_scope":"files","library_query":"untouched"}),
+  );
+  v.call(json!({"op":"window_frame"}));
+  v.change(pointer("select"));
+  assert_eq!(v.state["source_viewer"]["source_file"], "untouched.MOV");
+  assert_eq!(v.state["source_viewer"]["source_ms"], 1500);
+  v.change(clip("intro", 240));
+  v.change(click("dismiss-source-skim"));
+  assert_eq!(v.state["source_viewer"]["source_ms"], 1500);
+  v.change(click("dual-viewer"));
+  assert_eq!(v.state["source_viewer"]["visible"], false);
+  v.change(click("key-dual-viewer"));
+  assert_eq!(v.state["source_viewer"]["source_ms"], 1500);
+  v.change(click("key-escape"));
+  assert_eq!(v.state["source_viewer"]["hidden"], true);
+  assert_eq!(v.state["tape_ms"], 680);
+}

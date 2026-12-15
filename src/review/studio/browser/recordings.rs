@@ -94,8 +94,14 @@ impl Review {
     let duration = info.map(files::duration_label);
     let count = files::count_label(file.clips.len());
     let size = files::size_label(file);
-    let selected = self.pool_selection(Scope::Files) == Some(row);
-    let action = if self
+    let selected = if self.source_viewer_visible() {
+      self.source_viewer_selected(PoolItem::File(row))
+    } else {
+      self.pool_selection(Scope::Files) == Some(row)
+    };
+    let action = if self.source_viewer_visible() {
+      "Load recording in Source"
+    } else if self
       .current()
       .is_some_and(|clip| clip.recording_name() == file.name)
     {
@@ -103,7 +109,10 @@ impl Review {
     } else {
       "Open recording in Files"
     };
-    let tip = format!("{action}    {}\n{count}   ·   {size}", file.name);
+    let tip = format!(
+      "{action}    {}\n{count}   ·   {size}\nOption-click to load in Source",
+      file.name
+    );
     let item = PoolItem::File(row);
     let image = self
       .skim
@@ -248,7 +257,7 @@ impl Review {
             .child(div().text_color(rgb(MUTED)).text_size(px(10.)).child(size)),
         )
     };
-    Some(item.on_click(move |_, w, cx| {
+    Some(item.on_click(move |event, w, cx| {
       let _ = weak.update(cx, |view, cx| {
         if view.preview.is_none()
           || view.studio.scope != Scope::Files
@@ -256,14 +265,17 @@ impl Review {
         {
           return;
         }
-        let result = if view
-          .current()
-          .is_some_and(|clip| clip.recording_name() == source)
-        {
-          view.match_file(cx)
-        } else {
-          view.open_files(Some((row, None)), cx)
-        };
+        let result =
+          if event.modifiers().alt || view.source_viewer_visible() && !event.modifiers().shift {
+            view.load_source_viewer(PoolItem::File(row), None, w, cx)
+          } else if view
+            .current()
+            .is_some_and(|clip| clip.recording_name() == source)
+          {
+            view.match_file(cx)
+          } else {
+            view.open_files(Some((row, None)), cx)
+          };
         view.finish_navigation(result, w, cx);
       });
     }))

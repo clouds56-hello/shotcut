@@ -93,6 +93,9 @@ impl Review {
         cx.stop_propagation();
       } else if self.active_panels().cinema {
         self.toggle_cinema(window, cx);
+      } else if self.source_viewer_visible() {
+        self.source_viewer_click(source_viewer::Request::Hide {}, window, cx);
+        cx.stop_propagation();
       } else if self.preview.is_some() && self.return_from_lookup(window, cx).is_ok() {
         cx.stop_propagation();
       } else if self.preview.is_some() {
@@ -172,6 +175,13 @@ impl Review {
       return;
     }
     if !key.modifiers.alt && self.version_key(&key.key, key.modifiers.shift, event.is_held, cx) {
+      cx.stop_propagation();
+      return;
+    }
+    if key.key == "d" && !key.modifiers.alt && self.can_toggle_source_viewer() {
+      if !event.is_held {
+        self.toggle_source_viewer(key.modifiers.shift, window, cx);
+      }
       cx.stop_propagation();
       return;
     }
@@ -510,6 +520,7 @@ impl Review {
     let playing = rate != 0.;
     let preview = self.preview.is_some();
     let single = preview && !self.comparing_versions();
+    let dual = self.source_viewer_visible();
     let compact = width < px(610.);
     // Leave equal space on both sides of Play. At the minimum 476 px
     // viewer width each side has 153 px after padding and transport.
@@ -573,7 +584,7 @@ impl Review {
         .aria_label(label)
         .w(px(if central {
           42.
-        } else if width < px(500.) {
+        } else if width < px(500.) || dual && width < px(1000.) {
           28.
         } else {
           32.
@@ -592,7 +603,7 @@ impl Review {
             .on_click(cx.listener(move |view, _, window, cx| view.transport(command, window, cx)))
         })
     });
-    div()
+    let viewer = div()
       .flex_1()
       .min_w(px(0.))
       .flex()
@@ -605,71 +616,76 @@ impl Review {
       })
       .when(self.active_panels().viewer.tools && skim.is_none(), |bar| {
         bar.child(self.viewer_tools(width, cx))
-      })
-      .child(video)
-      .child(if let Some(frame) = skim {
-        frame.caption(self, cx)
-      } else {
-        div()
-          .flex_none()
-          .h(px(40.))
-          .flex()
-          .items_center()
-          .px_2()
-          .child(
-            div()
-              .flex_1()
-              .min_w(px(0.))
-              .flex()
-              .items_center()
-              .gap_2()
-              .text_color(rgb(MUTED))
-              .children(self.recording_controls(width, cx))
-              .when_else(
-                playing && rate != 1.,
-                |label| label.child(format!("{rate}×")),
-                |label| {
-                  if files {
-                    return label.children(self.file_position_button(current, total, cx));
+      });
+    if dual {
+      return viewer.child(self.dual_monitors(video, width, controls, cx));
+    }
+    viewer.child(video).child(if let Some(frame) = skim {
+      frame.caption(self, cx)
+    } else {
+      div()
+        .flex_none()
+        .h(px(40.))
+        .flex()
+        .items_center()
+        .px_2()
+        .child(
+          div()
+            .flex_1()
+            .min_w(px(0.))
+            .flex()
+            .items_center()
+            .gap_2()
+            .text_color(rgb(MUTED))
+            .children(self.recording_controls(width, cx))
+            .when_else(
+              playing && rate != 1.,
+              |label| label.child(format!("{rate}×")),
+              |label| {
+                if files {
+                  return label.children(self.file_position_button(current, total, cx));
+                }
+                label.when((!preview || !compact) && current.is_some(), |l| {
+                  let row = current.unwrap_or_default() + 1;
+                  if compact && total >= 100 {
+                    l.child(format!("{row}/{total}"))
+                  } else {
+                    l.child(format!("{row} / {total}"))
                   }
-                  label.when((!preview || !compact) && current.is_some(), |l| {
-                    let row = current.unwrap_or_default() + 1;
-                    if compact && total >= 100 {
-                      l.child(format!("{row}/{total}"))
-                    } else {
-                      l.child(format!("{row} / {total}"))
-                    }
-                  })
-                },
-              )
-              .children(self.cut_control(cx)),
-          )
-          .children(controls)
-          .child(
-            div()
-              .flex_1()
-              .flex()
-              .gap_1()
-              .when(tight, |bar| bar.gap(px(2.)))
-              .items_center()
-              .justify_end()
-              .child(self.play_around_button(cx))
-              .child(self.viewer_tools_button(tight, cx))
-              .when(!preview, |bar| {
-                bar
-                  .when(!files, |b| b.child(self.notes_button(compact, cx)))
-                  .child(self.waveform_button(compact && !files, cx))
-              })
-              .when(single && self.visible.len() > 1, |bar| {
-                bar.child(side_button(self.comparison_button(cx)))
-              })
-              .when(single && self.project.is_none(), |bar| {
-                bar.child(side_button(self.back_to_review_button(cx)))
-              })
-              .children(self.version_cut_button(tight, cx))
-              .child(side_button(self.mute_button(cx))),
-          )
-      })
+                })
+              },
+            )
+            .children(self.cut_control(cx)),
+        )
+        .children(controls)
+        .child(
+          div()
+            .flex_1()
+            .flex()
+            .gap_1()
+            .when(tight, |bar| bar.gap(px(2.)))
+            .items_center()
+            .justify_end()
+            .when(self.can_toggle_source_viewer(), |bar| {
+              bar.child(side_button(self.source_viewer_toggle(cx)))
+            })
+            .child(self.play_around_button(cx))
+            .child(self.viewer_tools_button(tight, cx))
+            .when(!preview, |bar| {
+              bar
+                .when(!files, |b| b.child(self.notes_button(compact, cx)))
+                .child(self.waveform_button(compact && !files, cx))
+            })
+            .when(single && self.visible.len() > 1, |bar| {
+              bar.child(side_button(self.comparison_button(cx)))
+            })
+            .when(single && self.project.is_none(), |bar| {
+              bar.child(side_button(self.back_to_review_button(cx)))
+            })
+            .children(self.version_cut_button(tight, cx))
+            .child(side_button(self.mute_button(cx))),
+        )
+    })
   }
 
   pub(super) fn mute_button(&self, cx: &Context<Self>) -> Stateful<Div> {
@@ -695,7 +711,7 @@ impl Review {
   }
 }
 
-fn symbol(command: Transport, playing: bool, color: u32) -> impl IntoElement {
+pub(super) fn symbol(command: Transport, playing: bool, color: u32) -> impl IntoElement {
   canvas(
     |_, _, _| (),
     move |bounds, (), window, _| {

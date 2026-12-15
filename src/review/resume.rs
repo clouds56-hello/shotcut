@@ -60,6 +60,8 @@ pub(crate) struct Workspace {
   monitors: BTreeMap<String, View>,
   #[serde(default)]
   clip_monitor: View,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  source_viewer: Option<source_viewer::SavedSource>,
   selected_version: Option<u64>,
   reference_version: Option<u64>,
   library_panels: Panels,
@@ -163,6 +165,8 @@ impl Review {
       || self.load_error.is_some()
       || self.scrub.is_some()
       || self.dragging_wipe()
+      || self.source_viewer_dragging()
+      || self.source_viewer_pending()
       || self.tape.dragging()
       || self.tape.handoff_pending()
       || self.snapshot.seeking
@@ -209,6 +213,7 @@ impl Review {
       positions_ms,
       monitors,
       clip_monitor,
+      source_viewer: self.saved_source_viewer(),
       selected_version,
       reference_version,
       library_panels: Panels::capture(&self.panels),
@@ -237,6 +242,7 @@ impl Review {
     self.studio.grid_columns = saved.grid_columns;
     self.studio.section = saved.inspector_section;
     self.studio.hide_curves = saved.hide_curves;
+    self.resume_source = saved.source_viewer;
     saved.sequence_panels.restore(&mut self.studio.panels);
     let recording = self.restore_file_workspace(saved.files);
     for s in self.project.iter().flat_map(|p| &p.sequences) {

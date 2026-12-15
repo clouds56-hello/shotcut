@@ -178,6 +178,35 @@ fn locked_input_and_clip_monitor_survive_files_and_match_frame() {
 }
 
 #[test]
+#[ignore = "reopens a marked source alongside another shot and rejects a replacement file"]
+fn source_viewer_restores_its_frame_and_marks_with_the_working_timeline() {
+  let (_dir, root) = fixture();
+  let mut v = Viewer::launch_with(&root, ARGS);
+  v.change(json!({"op":"seek","tape_ms":560}));
+  v.change(json!({"op":"source_viewer","action":"load","clip_id":"outro","source_ms":2200}));
+  v.change(json!({"op":"source_viewer","action":"in"}));
+  v.change(json!({"op":"source_viewer","action":"seek","source_ms":2680}));
+  v.change(json!({"op":"source_viewer","action":"out"}));
+  v.change(json!({"op":"source_viewer","action":"mute","muted":true}));
+  let original = v.state["source_viewer"].clone();
+  let saved = snapshot(&v);
+  let mut v = reopen(v, &root, &saved, ARGS);
+  assert_eq!(v.state["tape_ms"], 560);
+  assert_eq!(v.state["source_viewer"], original);
+  v.change(json!({"op":"source_viewer","action":"hide"}));
+  let saved = snapshot(&v);
+  let mut v = reopen(v, &root, &saved, ARGS);
+  assert_eq!(v.state["source_viewer"]["visible"], false);
+  v.change(json!({"op":"source_viewer","action":"show"}));
+  assert_eq!(v.state["source_viewer"], original);
+  let mut stale = snapshot(&v);
+  stale["workspace"]["source_viewer"]["source_file"] = json!("missing.mov");
+  let v = reopen(v, &root, &stale, ARGS);
+  assert_eq!(v.state["tape_ms"], 560);
+  assert!(v.state["source_viewer"].is_null());
+}
+
+#[test]
 #[ignore = "compares a timeline at the playhead, restores the working tab and resumes its comparison"]
 fn timeline_comparison_preserves_position_and_never_uses_another_sequences_save() {
   let (_dir, root) = fixture();

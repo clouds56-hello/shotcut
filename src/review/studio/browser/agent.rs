@@ -1,6 +1,14 @@
 use super::*;
 use serde_json::{Value, json};
 
+#[cfg(feature = "visual-tests")]
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(in crate::review) enum PoolClick {
+  Select,
+  Source,
+}
+
 #[derive(serde::Deserialize)]
 #[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
 pub(in crate::review) enum PoolRequest {
@@ -33,6 +41,7 @@ pub(in crate::review) enum PoolRequest {
     anchor: Option<f32>,
     #[serde(default)]
     open: bool,
+    click: Option<PoolClick>,
   },
 }
 
@@ -118,12 +127,25 @@ impl Review {
         Ok(())
       }
       #[cfg(feature = "visual-tests")]
-      PoolRequest::TestPointer { row, anchor, open } => {
+      PoolRequest::TestPointer {
+        row,
+        anchor,
+        open,
+        click,
+      } => {
+        if open && click.is_some() {
+          return Err("Choose only one thumbnail action.".into());
+        }
+        let modifiers = (open || click.is_some()).then_some(gpui::Modifiers {
+          shift: open,
+          alt: matches!(click, Some(PoolClick::Source)),
+          ..Default::default()
+        });
         let index = row
           .checked_sub(1)
           .and_then(|n| self.pool_rows(cx).get(n))
           .ok_or("Choose a one-based Media Pool result.")?;
-        self.test_pool_pointer(index, anchor, open, window, cx)
+        self.test_pool_pointer(index, anchor, modifiers, window, cx)
       }
     }
   }
@@ -144,7 +166,8 @@ impl Review {
       "requested_ms":source_ms, "source_ms":frame.map(|f| f.source_ms),
       "tape_ms":tape_ms, "displayed_tape_ms":frame.and_then(|f| f.tape_ms),
       "pending":self.skim.busy(), "ready":frame.is_some(),
-      "in_viewer":self.viewer_skim().is_some(), "error":self.skim.failed(),
+      "in_viewer":self.viewer_skim().is_some() || self.source_viewer_skim().is_some(),
+      "in_source_viewer":self.source_viewer_skim().is_some(), "error":self.skim.failed(),
       "pinned":self.skim.pinned(),
     })
   }

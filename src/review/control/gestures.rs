@@ -121,7 +121,17 @@ fn modified_button(
   down: bool,
   shift: bool,
 ) {
-  dispatch_button(window, cx, position, down, shift, MouseButton::Left)
+  dispatch_button(
+    window,
+    cx,
+    position,
+    down,
+    gpui::Modifiers {
+      shift,
+      ..Default::default()
+    },
+    MouseButton::Left,
+  )
 }
 
 fn dispatch_button(
@@ -129,13 +139,9 @@ fn dispatch_button(
   cx: &mut App,
   position: Point<Pixels>,
   down: bool,
-  shift: bool,
+  modifiers: gpui::Modifiers,
   button: MouseButton,
 ) {
-  let modifiers = gpui::Modifiers {
-    shift,
-    ..Default::default()
-  };
   let click_count = 1;
   let event = if down {
     PlatformInput::MouseDown(MouseDownEvent {
@@ -184,10 +190,14 @@ impl Review {
     let cancel = control == "cancel-wipe-drag";
     let control = if cancel { "wipe-divider" } else { control };
     let along_y = control == "wipe-divider" && !self.vertical_wipe();
-    if (drag_px.is_some() && !matches!(control, "tape-navigator" | "wipe-divider"))
+    if (drag_px.is_some()
+      && !matches!(
+        control,
+        "tape-navigator" | "wipe-divider" | "source-ruler" | "record-ruler"
+      ))
       || (cancel && drag_px.is_none())
     {
-      return Err("Use a drag distance for the tape overview or wipe divider.".into());
+      return Err("Use a drag distance for a viewer ruler, tape overview or wipe divider.".into());
     }
     let entering = self.clock.editing(window);
     if let Some(text) = control.strip_prefix("clock:") {
@@ -286,6 +296,8 @@ impl Review {
       "key-compare-timeline" => (Some("shift-v"), None),
       "key-edit-active" => (Some("e"), None),
       "key-version-layout" => (Some("d"), None),
+      "key-dual-viewer" => (Some("d"), None),
+      "key-match-viewer" => (Some("shift-d"), None),
       "key-version-wipe" => (Some("shift-d"), None),
       "key-find-source" => (Some("alt-shift-f"), None),
       "key-up" => (Some("up"), None),
@@ -582,9 +594,9 @@ impl Review {
       if window.is_visible() || window.is_window_active() {
         return;
       }
-      dispatch_button(window, cx, position, true, false, button);
+      dispatch_button(window, cx, position, true, Default::default(), button);
       draw_offscreen(window, cx);
-      dispatch_button(window, cx, position, false, false, button);
+      dispatch_button(window, cx, position, false, Default::default(), button);
     });
     Ok(())
   }
@@ -608,7 +620,7 @@ impl Review {
     &self,
     row: usize,
     anchor: Option<f32>,
-    open: bool,
+    click: Option<gpui::Modifiers>,
     window: &mut Window,
     cx: &mut Context<Self>,
   ) -> Result<(), String> {
@@ -623,7 +635,7 @@ impl Review {
       Some(x) if (0.0..1.0).contains(&x) => {
         gpui::point(bounds.left() + bounds.size.width * x, bounds.center().y)
       }
-      None if !open => gpui::point(bounds.left() - px(2.), bounds.center().y),
+      None if click.is_none() => gpui::point(bounds.left() - px(2.), bounds.center().y),
       _ => return Err("Choose a fraction inside the thumbnail.".into()),
     };
     window.defer(cx, move |window, cx| {
@@ -638,10 +650,10 @@ impl Review {
         cx,
       );
       draw_offscreen(window, cx);
-      if open {
-        modified_button(window, cx, position, true, true);
+      if let Some(modifiers) = click {
+        dispatch_button(window, cx, position, true, modifiers, MouseButton::Left);
         draw_offscreen(window, cx);
-        modified_button(window, cx, position, false, true);
+        dispatch_button(window, cx, position, false, modifiers, MouseButton::Left);
       }
     });
     Ok(())

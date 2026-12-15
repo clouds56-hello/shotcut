@@ -1,0 +1,429 @@
+use super::*;
+use transport::Transport;
+
+pub(super) const SOURCE: u32 = 0x92caff;
+
+impl Review {
+  pub(in crate::review) fn source_viewer_toggle(&self, cx: &Context<Self>) -> Stateful<Div> {
+    let dual = self.source_viewer_visible();
+    let tip = if dual {
+      "Hide the source viewer and keep its marks    D"
+    } else {
+      "Show source and timeline viewers    D"
+    };
+    let button = icon_button("dual-viewer", Icon::DualViewer, dual, tip);
+    #[cfg(feature = "visual-tests")]
+    let button = button.child(self.measure_monitor("dual-viewer"));
+    button.on_click(cx.listener(|v, _, w, cx| v.toggle_source_viewer(false, w, cx)))
+  }
+
+  pub(in crate::review) fn dual_monitors(
+    &self,
+    video: Div,
+    width: Pixels,
+    controls: impl IntoIterator<Item = Stateful<Div>>,
+    cx: &Context<Self>,
+  ) -> Div {
+    let s = self.source_viewer.as_ref().expect("visible source viewer");
+    let skim = self.source_viewer_skim();
+    let half = width * 0.5;
+    let pane = || {
+      div()
+        .flex_1()
+        .min_w(px(0.))
+        .flex()
+        .flex_col()
+        .overflow_hidden()
+    };
+    let header = |label, name: &str, time: Option<u64>, color| {
+      div()
+        .flex_none()
+        .h(px(26.))
+        .px_1()
+        .flex()
+        .gap_1()
+        .items_center()
+        .text_size(px(11.))
+        .bg(rgb(PANEL))
+        .child(
+          div()
+            .flex_none()
+            .font_weight(gpui::FontWeight::SEMIBOLD)
+            .text_color(rgb(color))
+            .child(label),
+        )
+        .child(source_label(name).flex_1().min_w(px(0.)))
+        .when_some(time, |bar, t| {
+          bar.child(
+            timecode(format_time(t))
+              .text_size(px(11.))
+              .text_color(rgb(color)),
+          )
+        })
+    };
+    let skim_frame = skim.and_then(|f| match f.item {
+      skim::Item::Pool(item) => Some((item.recording_name(self)?, f.source_ms)),
+      _ => None,
+    });
+    let (label, name, at) = if let Some((file, at)) = skim_frame {
+      ("Skim", file, Some(at))
+    } else {
+      (
+        "Source",
+        s.file.as_str(),
+        s.snapshot.ready.then_some(s.snapshot.source_ms),
+      )
+    };
+    let range = s.range().filter(|_| skim.is_none());
+    let short_name = if range.is_some() && half < px(340.) {
+      ""
+    } else {
+      name
+    };
+    let left = header(label, short_name, at, SOURCE)
+      .when_some(range, |bar, range| {
+        let duration = format_time(range.end - range.start);
+        let tip = format!(
+          "Copy source selection for the editor    {}    {} – {}    Duration {duration}",
+          s.file,
+          format_time(range.start),
+          format_time(range.end)
+        );
+        let icon = if s.copied.visible() {
+          Icon::Check
+        } else {
+          Icon::Copy
+        };
+        bar.child(
+          icon_button("copy-source-range", icon, s.copied.visible(), tip)
+            .w_auto()
+            .h(px(22.))
+            .px_1()
+            .gap_1()
+            .child(
+              timecode(duration)
+                .text_size(px(10.))
+                .text_color(rgb(SOURCE)),
+            )
+            .on_click(cx.listener(|v, _, _, cx| {
+              if let Ok(reference) = v.source_viewer_reference()
+                && let Some(s) = &mut v.source_viewer
+              {
+                s.copied.copy(reference.to_string(), cx);
+              }
+            })),
+        )
+      })
+      .child(self.source_button(
+        "match-source-viewer",
+        Icon::Match,
+        "Match the timeline frame in Source    ⇧D",
+        Request::Match {},
+        cx,
+      ));
+    let shot = self.selected.map_or("", |key| self.shot_id(key));
+    let right = header("Timeline", shot, Some(self.tape_position()), ACCENT)
+      .child(self.source_viewer_toggle(cx).w(px(24.)).h(px(22.)));
+    let strip = || {
+      div()
+        .flex_none()
+        .h(px(40.))
+        .flex()
+        .items_center()
+        .justify_center()
+        .gap(px(2.))
+    };
+    // The timeline owns the usual keyboard transport. Its picture retains
+    // the normal playback, zoom, overlay and framing gestures.
+    let program_controls = strip()
+      .child(
+        div()
+          .min_w(px(0.))
+          .flex_1()
+          .flex()
+          .justify_end()
+          .when(half >= px(340.), |d| d.child(self.play_around_button(cx)))
+          .when(half >= px(410.), |d| {
+            d.child(self.viewer_tools_button(true, cx))
+          }),
+      )
+      .children(controls)
+      .child(
+        div()
+          .min_w(px(0.))
+          .flex_1()
+          .flex()
+          .when(half >= px(340.) && self.visible.len() > 1, |d| {
+            d.child(self.comparison_button(cx))
+          })
+          .child(self.mute_button(cx).w(px(26.))),
+      );
+    div()
+      .flex_1()
+      .min_h(px(0.))
+      .flex()
+      .gap(px(2.))
+      .bg(rgb(BASE))
+      .child(
+        pane()
+          .child(left)
+          .child(self.source_picture(s, skim, cx))
+          .when_else(
+            skim.is_some(),
+            |pane| {
+              let load = icon_button(
+                "load-source-skim",
+                Icon::DualViewer,
+                false,
+                "Load this preview in Source    Option-click a thumbnail",
+              );
+              let dismiss = icon_button(
+                "dismiss-source-skim",
+                Icon::Close,
+                false,
+                "Return to the loaded source    Esc",
+              );
+              #[cfg(feature = "visual-tests")]
+              let (load, dismiss) = (
+                load.child(self.measure_monitor("load-source-skim")),
+                dismiss.child(self.measure_monitor("dismiss-source-skim")),
+              );
+              pane.child(
+                strip()
+                  .h(px(55.))
+                  .bg(rgb(PANEL))
+                  .child(load.on_click(
+                    cx.listener(|v, _, w, cx| v.source_viewer_click(Request::LoadSkim {}, w, cx)),
+                  ))
+                  .child(dismiss.on_click(cx.listener(|v, _, _, cx| v.clear_skim(cx)))),
+              )
+            },
+            |pane| {
+              pane
+                .child(self.monitor_ruler(controls::Side::Source, cx))
+                .child(strip().children(self.source_transport_buttons(s, half, cx)))
+            },
+          ),
+      )
+      .child(
+        pane()
+          .child(right)
+          .child(video)
+          .child(self.monitor_ruler(controls::Side::Timeline, cx))
+          .child(program_controls),
+      )
+  }
+
+  fn source_picture(
+    &self,
+    s: &SourceViewer,
+    skim: Option<&skim::Preview>,
+    cx: &Context<Self>,
+  ) -> Div {
+    let stage = div()
+      .relative()
+      .flex_1()
+      .min_h(px(0.))
+      .overflow_hidden()
+      .bg(rgb(0x050607));
+    if let Some(frame) = skim {
+      return stage.child(frame.overlay()).child(
+        div()
+          .absolute()
+          .inset_0()
+          .id("keep-source-skim")
+          .cursor_pointer()
+          .role(gpui::Role::Button)
+          .aria_label("Load this preview in Source")
+          .tooltip(hint("Load this preview in Source"))
+          .on_click(cx.listener(|v, _, w, cx| v.source_viewer_click(Request::LoadSkim {}, w, cx))),
+      );
+    }
+    if let Some(e) = &s.snapshot.error {
+      return stage.child(player_message(e.clone()));
+    }
+    if !s.snapshot.ready {
+      return stage.child(player_message("Loading source…"));
+    }
+    let stage = stage.map(|d| {
+      #[cfg(feature = "visual-tests")]
+      if let Some(frame) = &self.control.source_still {
+        return d.child(still_image(frame.clone()));
+      }
+      d.child(div().absolute().inset_0().child(s.player.view()))
+    });
+    stage.child(
+      div()
+        .absolute()
+        .inset_0()
+        .id("source-picture")
+        .occlude()
+        .role(gpui::Role::Button)
+        .aria_label("Play or pause source")
+        .cursor_pointer()
+        .on_click(cx.listener(|v, _, w, cx| v.toggle_source_playback(w, cx))),
+    )
+  }
+
+  fn toggle_source_playback(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    let playing = self
+      .source_viewer
+      .as_ref()
+      .is_some_and(|s| s.snapshot.playing);
+    self.source_viewer_click(
+      if playing {
+        Request::Pause {}
+      } else {
+        Request::Play {}
+      },
+      window,
+      cx,
+    );
+  }
+
+  fn source_button(
+    &self,
+    id: &'static str,
+    icon: Icon,
+    tip: &'static str,
+    action: Request,
+    cx: &Context<Self>,
+  ) -> Stateful<Div> {
+    let s = self.source_viewer.as_ref().expect("visible source viewer");
+    let active = match action {
+      Request::In {} => s.marks.start.is_some(),
+      Request::Out {} => s.marks.end.is_some(),
+      Request::PlayRange {} => s.snapshot.audition.is_some(),
+      Request::Mute { .. } => s.muted,
+      _ => false,
+    };
+    let available = match action {
+      Request::Match {} => true,
+      Request::PlayRange {} | Request::Clear {} => s.range().is_some(),
+      _ => s.snapshot.ready && !s.snapshot.seeking,
+    };
+    let button = icon_button(id, icon, active, tip).w(px(24.)).h(px(23.));
+    #[cfg(feature = "visual-tests")]
+    let button = button.child(self.measure_monitor(id));
+    button.when_else(
+      available,
+      |b| b.on_click(cx.listener(move |v, _, w, cx| v.source_viewer_click(action.clone(), w, cx))),
+      |b| b.cursor_default().opacity(0.4),
+    )
+  }
+
+  fn source_transport_buttons(
+    &self,
+    s: &SourceViewer,
+    width: Pixels,
+    cx: &Context<Self>,
+  ) -> Vec<Stateful<Div>> {
+    let transport = |id: &'static str, cmd: Transport, tip: &'static str, request: Request| {
+      let play = matches!(cmd, Transport::Toggle);
+      let button = div()
+        .id(id)
+        .role(gpui::Role::Button)
+        .aria_label(tip)
+        .tooltip(hint(tip))
+        .w(px(if play { 36. } else { 26. }))
+        .h(px(30.))
+        .flex_none()
+        .flex()
+        .justify_center()
+        .items_center()
+        .rounded(px(3.))
+        .hover(|d| d.bg(rgb(BORDER)))
+        .child(transport::symbol(
+          cmd,
+          s.snapshot.playing,
+          if play { SOURCE } else { TEXT },
+        ));
+      #[cfg(feature = "visual-tests")]
+      let button = button.child(self.measure_monitor(id));
+      button.when_else(
+        s.snapshot.ready,
+        |b| {
+          b.cursor_pointer()
+            .on_click(cx.listener(move |v, _, w, cx| v.source_viewer_click(request.clone(), w, cx)))
+        },
+        |b| b.opacity(0.4),
+      )
+    };
+    let (volume, tip) = if s.muted {
+      (Icon::Muted, "Unmute source when timeline is paused")
+    } else if self.source_silent() {
+      (
+        Icon::Muted,
+        "Mute source independently    Timeline or master mute has priority",
+      )
+    } else {
+      (Icon::Volume, "Mute source independently")
+    };
+    vec![
+      self.source_button(
+        "source-in",
+        Icon::MarkIn,
+        "Mark source in",
+        Request::In {},
+        cx,
+      ),
+      self.source_button(
+        "source-out",
+        Icon::MarkOut,
+        "Mark source out",
+        Request::Out {},
+        cx,
+      ),
+      self.source_button(
+        "source-clear",
+        Icon::Reset,
+        "Clear source marks",
+        Request::Clear {},
+        cx,
+      ),
+      transport(
+        "source-step-back",
+        Transport::StepBack,
+        "Previous source frame",
+        Request::StepBack {},
+      )
+      .when(width >= px(280.), |d| d.ml_2()),
+      if s.snapshot.playing {
+        transport(
+          "source-play",
+          Transport::Toggle,
+          "Pause source",
+          Request::Pause {},
+        )
+      } else {
+        transport(
+          "source-play",
+          Transport::Toggle,
+          "Play source",
+          Request::Play {},
+        )
+      },
+      transport(
+        "source-step-forward",
+        Transport::StepForward,
+        "Next source frame",
+        Request::StepForward {},
+      )
+      .when(width >= px(280.), |d| d.mr_2()),
+      self.source_button(
+        "source-play-range",
+        Icon::PlayRange,
+        "Play marked source range",
+        Request::PlayRange {},
+        cx,
+      ),
+      self.source_button(
+        "source-mute",
+        volume,
+        tip,
+        Request::Mute { muted: !s.muted },
+        cx,
+      ),
+    ]
+  }
+}

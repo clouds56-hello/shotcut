@@ -46,6 +46,8 @@ pub(super) struct Connection {
   pub(super) file_ruler: std::rc::Rc<std::cell::Cell<Option<Bounds<Pixels>>>>,
   #[cfg(feature = "visual-tests")]
   pub(super) still: Option<std::sync::Arc<gpui::RenderImage>>,
+  #[cfg(feature = "visual-tests")]
+  pub(super) source_still: Option<std::sync::Arc<gpui::RenderImage>>,
   worker: Option<Task<()>>,
   watching: bool,
   agent_sequence: Option<String>,
@@ -101,6 +103,7 @@ const OPS: &[&str] = &[
   "clips",
   "files",
   "source_tape",
+  "source_viewer",
   "media_pool",
   "timeline",
   "edit_index",
@@ -147,6 +150,7 @@ fn read_only(command: &Value) -> bool {
         )
     }
     Some("source_tape") => action == Some("overview"),
+    Some("source_viewer") => action == Some("reference"),
     Some("timeline_marks") => action == Some("state"),
     Some("files") => matches!(action, Some("list" | "markers" | "waveform")),
     Some("history") => matches!(action, Some("get" | "list")),
@@ -191,6 +195,7 @@ enum Command {
     pool: Option<bool>,
   },
   SourceTape(tape::SourceRequest),
+  SourceViewer(source_viewer::Request),
   MediaPool(studio::PoolRequest),
   Timeline {},
   EditIndex {
@@ -325,6 +330,21 @@ impl Review {
               });
             }
           }
+          let source = view
+            .read_with(cx, |v, _| v.source_viewer_still())
+            .ok()
+            .flatten();
+          if let Some((asset, at)) = source {
+            let image = cx
+              .background_executor()
+              .spawn(async move { asset.skim_frame(at) })
+              .await;
+            if let Some(frame) = image {
+              let _ = view.update(cx, |v, _| {
+                v.control.source_still = Some(std::sync::Arc::new(gpui::RenderImage::new([frame])))
+              });
+            }
+          }
           let until = Instant::now() + Duration::from_secs(2);
           while Instant::now() < until
             && cx
@@ -401,6 +421,10 @@ impl Review {
             if let Some(frame) = view.control.still.take() {
               cx.drop_image(frame, Some(window));
             }
+            #[cfg(feature = "visual-tests")]
+            if let Some(frame) = view.control.source_still.take() {
+              cx.drop_image(frame, Some(window));
+            }
             view.drafts.book.agent = false;
             if update_uses {
               view.refresh_library_uses(cx);
@@ -432,6 +456,7 @@ impl Review {
 
   pub(super) fn agent_pending(&self) -> bool {
     self.loading
+      || self.source_viewer_pending()
       || self.tape.handoff_pending()
       || self.tape.wheel_seek.is_some()
       || self.drafts.busy()
@@ -596,6 +621,7 @@ impl Review {
     state["recording"] = self.recording_state();
     state["tape_skim"] = self.tape_skim_state();
     state["pool_skim"] = self.pool_skim_state();
+    state["source_viewer"] = self.source_viewer_state().unwrap_or(Value::Null);
     if self.files.active() {
       state["duration_ms"] = json!(self.snapshot.end_ms.saturating_sub(self.snapshot.start_ms));
       state["tape_ms"] = Value::Null;
@@ -689,6 +715,7 @@ impl Review {
         || self.tape.dragging()
         || self.panel_drag.is_some()
         || self.viewer.dragging()
+        || self.source_viewer_dragging()
         || self.dragging_wipe()
         || self.notes.composing()
         || self.notes.saving()
@@ -815,6 +842,25 @@ impl Review {
         capabilities["library_source_file"] = json!(true);
         capabilities["library_scopes"] = json!(["in_cut", "all", "files"]);
         capabilities["media_pool_actions"] = json!(["skim", "open_skim", "reveal", "back", "menu"]);
+        capabilities["source_viewer_actions"] = json!([
+          "load",
+          "match",
+          "load_skim",
+          "reference",
+          "hide",
+          "show",
+          "seek",
+          "play",
+          "pause",
+          "step_back",
+          "step_forward",
+          "in",
+          "out",
+          "clear",
+          "play_range",
+          "mute",
+          "close"
+        ]);
         capabilities["seek_key_base"] = json!(1);
         capabilities["source_tape_actions"] = json!(["overview", "frame_recording", "skim"]);
         capabilities["file_tape"] = json!(true);
@@ -901,6 +947,10 @@ impl Review {
         }
       }
       Command::SourceTape(request) => return self.agent_source_tape(request, window, cx),
+      Command::SourceViewer(source_viewer::Request::Reference {}) => {
+        return self.source_viewer_reference();
+      }
+      Command::SourceViewer(request) => self.source_viewer_action(request, window, cx)?,
       Command::MediaPool(request) => self.agent_media_pool(request, window, cx)?,
       Command::Timeline {} => return Ok(self.edit_view(parked).agent_timeline()),
       Command::EditIndex {

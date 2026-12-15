@@ -220,6 +220,10 @@ fn view_token(state: &Value) -> String {
 // Moving within a playing shot should not generate a reply per frame.
 // A paused seek or a handoff to a different shot is meaningful to a reviewer.
 fn playback_token(state: &Value) -> String {
+  let mut source = state["source_viewer"].clone();
+  if source["playing"] == true {
+    source["source_ms"] = Value::Null;
+  }
   let position = (state["playing"] != true).then_some((
     &state["source_ms"],
     &state["tape_ms"],
@@ -240,6 +244,7 @@ fn playback_token(state: &Value) -> String {
       &state["recording"],
       &state["tape_skim"],
       &state["pool_skim"],
+      source,
     ),
     &state["shot"],
     position,

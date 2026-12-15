@@ -98,7 +98,7 @@ impl Review {
     let _ = self.play_around(DEFAULT_ROLL_MS, DEFAULT_ROLL_MS, window, cx);
   }
 
-  pub(super) fn play_around_button(&self, cx: &Context<Self>) -> Stateful<Div> {
+  pub(in crate::review) fn play_around_button(&self, cx: &Context<Self>) -> Stateful<Div> {
     let active = self.active_play_around().is_some();
     let tip = if self.has_playable_marks() {
       "Play two seconds on either side and return to the playhead    ⌥/"

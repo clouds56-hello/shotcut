@@ -37,6 +37,8 @@ After a settled wait, `{"op":"session"}` returns the current session snapshot wi
 
 Check `capabilities.sequence_monitors`. Each working sequence in `project.list` has a `monitor` value, including tabs that have yet to load. In a session, `workspace.monitors` maps sequence IDs to non-default modes. Missing entries use `program`. `workspace.clip_monitor` belongs to Clips. A temporary hold and a history preview leave the working view intact. The [monitor API](effects.md#inspect-a-camera) also accepts a parked target.
 
+The optional `workspace.source_viewer` bookmark is shared across timeline tabs. On resume the app looks up the recording by name and the clip by ID when present. It restores the paused frame, visibility preference and mute setting. Marks return only when the media bounds still match. A missing recording or clip leaves the timeline usable.
+
 Saved A/B comparisons have `workspace.page` set to `comparison` and a [comparison bookmark](agent-edits.md#resume-a-comparison). While comparing, the live `state.view.page` remains `preview` and `state.edit.mode` is `compare`. Cut inspection, paired cut playback and pick previews keep the last usable workspace. Historical previews reopen at the working head. A missing tab falls back to Clips. Offscreen windows may read a session but never save it.
 
 ## Browse source files
@@ -259,9 +261,32 @@ Set `{"op":"view","timeline_markers":false}` to hide V1 bookmarks. `state.view.t
 
 Send `{"op":"view","viewer_markers":true}` to show marker text on the paused viewer. Files and Clips share a source viewer setting. The sequence viewer has its own setting. Both start off. This is separate from the V1 bookmarks. After `wait`, `state.view.viewer_marker` contains the displayed marker's full `description`, `clip_id`, `marker`, `source_ms` and, for a sequence, `shot_id`, `index_marker` and `tape_ms`. A point matches its native source frame in Clips or Files or its 30 fps output frame in a sequence. A range still ends at its exact exclusive boundary. The value is null during playback, skimming, comparison or when there is no marker on the current input. In Files, the overlay also supplies `file_marker`. It follows `state.files.active_clip_id` except at an explicitly selected marker from an overlapping clip.
 
+### Use the source viewer alongside the timeline
+
+Check `capabilities.source_viewer_actions`. Open a sequence outside cinema and comparison. `source_viewer` controls the original on the left independently of the timeline on the right. All source times are absolute recording milliseconds. Wait for the loaded item or a seek to settle before marking a frame.
+
+```jsonl
+{"op":"source_viewer","action":"load","source_file":"take.mov","source_ms":3400}
+{"op":"wait"}
+{"op":"source_viewer","action":"in"}
+{"op":"source_viewer","action":"seek","source_ms":5100}
+{"op":"wait"}
+{"op":"source_viewer","action":"out"}
+{"op":"source_viewer","action":"reference"}
+{"op":"source_viewer","action":"play_range"}
+```
+
+- Supply exactly one of `source_file` or `clip_id` for `load`. Omit `source_ms` to start at the beginning of the recording or clip. Use `match` for the source frame at the timeline playhead, or `load_skim` to keep a ready Media Pool preview. Loading a different item clears the marks.
+- Use `play`, `pause`, `step_back`, `step_forward` and `seek` for the left picture. Use `mute` with `muted:true` or `false` for its audio. The timeline has audio priority during playback. The master mute applies to both viewers.
+- `in` includes the displayed frame and `out` sets the exclusive end just past it. An unset edge uses the loaded item's boundary. `play_range` plays the selection once. `clear` removes both marks.
+- The read-only `reference` action returns `data.source_file`, optional `data.clip_id`, `data.start_ms` and `data.end_ms`. With no marks it returns the entire loaded item. Load or dismiss an on-screen skim first. The top-level `reference` operation still addresses the timeline.
+- `hide` pauses the source and keeps its marks for `show`. `close` unloads it. Switching to A/B temporarily hides the source.
+
+Read `state.source_viewer` for the loaded item or null. Inspect `visible` and the explicit `hidden` preference, `ready`, `pending`, `error`, `source_file`, `clip_id`, `start_ms`, `end_ms`, `source_ms`, `playing`, `playing_range`, `skimming`, `muted` and effective `silent` state. The raw `in_ms` and `out_ms` marks are optional. A non-null `range` contains the resolved `start_ms` and `end_ms`. The `playback` watch follows changes and paused seeks, skipping clock ticks during playback.
+
 ### Preview sources in a sequence
 
-Pause in a single sequence viewer with `{"op":"view","skim":true}`. Address the source directly even with the Media Pool hidden or filtered. A preview temporarily replaces the monitor image and leaves the timeline, Inspector, current shot and review marks in place.
+Pause on a timeline outside comparison with `{"op":"view","skim":true}`. Address the source directly even with the Media Pool hidden or filtered. With both viewers open, the preview temporarily replaces the left picture. Otherwise it replaces the timeline picture. The playhead, Inspector, loaded source and marks stay in place.
 
 | Request | Preview |
 | --- | --- |
@@ -271,13 +296,13 @@ Pause in a single sequence viewer with `{"op":"view","skim":true}`. Address the 
 | `{"op":"media_pool","action":"open_skim"}` | Open the displayed frame in Files or Clips, or seek to the previewed output instant for a shot. |
 | `{"op":"media_pool","action":"skim"}` | Dismiss the preview and restore the monitor. |
 
-Use `if_timeline` to guard against intervening edits. Range ends are exclusive. After `wait`, read `state.pool_skim` for the scope, source and any clip and shot IDs, requested source time `requested_ms`, displayed `source_ms`, and `pending`, `ready`, `in_viewer`, `error` and `pinned`. For shots, `tape_ms` and `displayed_tape_ms` distinguish output instants even inside a freeze. The playback cursor in `watch` tracks the preview. The main `state.source_ms`, `state.tape_ms` and `reference` still describe the edit.
+Use `if_timeline` to guard against intervening edits. Range ends are exclusive. After `wait`, read `state.pool_skim` for the scope, source and any clip and shot IDs, requested source time `requested_ms`, displayed `source_ms`, and `pending`, `ready`, `in_viewer`, `in_source_viewer`, `error` and `pinned`. For shots, `tape_ms` and `displayed_tape_ms` distinguish output instants even inside a freeze. The playback cursor in `watch` tracks the preview. The main `state.source_ms`, `state.tape_ms` and `reference` still describe the edit.
 
 Pointer previews leave the viewer when the pointer leaves a thumbnail. During playback they update only the thumbnail. Agent previews stay pinned until dismissed, replaced, or cleared by navigation or a pool change. Escape dismisses a preview before it clears the pool search. The `skim` toggle is shared with Files and Clips.
 
 ### Mark a range on the timeline
 
-Use `timeline_marks` for a sequence or the active A/B version. Its clock is the sequence output in milliseconds. Source marks belong to Files and Clips. The two selections are independent.
+Use `timeline_marks` for a sequence or the active A/B version. Its clock is the sequence output in milliseconds. Marks in Files, Clips and the side-by-side source viewer are independent of the timeline.
 
 ```jsonl
 {"op":"timeline_marks","action":"set","start_ms":1300,"end_ms":2900}
@@ -695,7 +720,9 @@ Use `studio-readout`, `shift-studio-readout`, `shift-studio-a`, `shift-studio-b`
 
 Use `{"op":"media_pool","action":"test_menu","shot_id":"turn"}` for a secondary click on a visible V1 cell. With the menu open, add `dismiss:true` for a primary click over a different cell. The `test_monitor` controls `find-pool-clip`, `find-pool-recording`, `key-up`, `key-down`, `key-enter` and `key-escape` exercise the menu actions and keyboard navigation.
 
-In the same test scene use `{"op":"media_pool","action":"test_pointer","row":1,"anchor":0.5}` to move across a rendered thumbnail. Rows count filtered results starting at one. Omit `anchor` to leave the picture or set `open:true` with an anchor to Shift-click. Use `test_monitor` with `pool-skim`, `key-s`, `key-escape`, `open-pool-skim` and `end-pool-skim` to exercise the toggle, keyboard and pinned preview buttons.
+In the same test scene use `{"op":"media_pool","action":"test_pointer","row":1,"anchor":0.5}` to move across a rendered thumbnail. Rows count filtered results starting at one. Omit `anchor` to leave the picture or set `open:true` with an anchor to Shift-click. For an ordinary or Option-click, pass `click:"select"` or `click:"source"` with an anchor and omit `open`. Use `test_monitor` with `pool-skim`, `key-s`, `key-escape`, `open-pool-skim` and `end-pool-skim` to exercise the toggle, keyboard and pinned preview buttons.
+
+With `test_monitor`, use `dual-viewer`, `match-source-viewer`, `key-dual-viewer` and `key-match-viewer` to toggle or match the source. Use `source-ruler` or `record-ruler` with `drag_px` for a scrub. Source controls include `source-play`, `source-step-back`, `source-step-forward`, `source-in`, `source-out`, `source-clear`, `source-play-range` and `source-mute`. A pinned preview exposes `load-source-skim` and `dismiss-source-skim`.
 
 In a settled offscreen thumbnail grid, send `{"op":"test_grid_slider","start":0.4,"end":1.0}` to drag the rendered slider to the largest thumbnail. Fractions run from 0 to 1. Omit `end` to click, or pass `reset:true` without `end` for a double-click. This requires `visual-tests`.
 

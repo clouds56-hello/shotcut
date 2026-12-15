@@ -1,4 +1,6 @@
 use super::*;
+#[path = "media_pool/source_viewer.rs"]
+mod source_viewer;
 
 fn setup() -> (tempfile::TempDir, Viewer) {
   let dir = tempfile::tempdir().unwrap();
