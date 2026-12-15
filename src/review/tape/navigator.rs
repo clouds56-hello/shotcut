@@ -18,15 +18,8 @@ fn divisions(times: impl ExactSizeIterator<Item = u64>, full: Viewport) -> Vec<f
 
 fn focus_window(view: Viewport, previous: Option<Viewport>, fraction: f64) -> Viewport {
   let mut next = view;
-  let span = if view.fitted() {
-    previous
-      .filter(|v| v.zoomed())
-      .map_or(Viewport::MIN_SPAN, Viewport::span)
-  } else {
-    view.span()
-  };
   let at = Viewport::fit(view.duration()).time(fraction);
-  next.frame_window(span, at);
+  next.inspect_at(at, None, previous);
   next
 }
 
@@ -284,7 +277,8 @@ mod tests {
   fn overview_focus_uses_the_last_scale_and_clamps_both_edges() {
     let full = Viewport::fit(60_000);
     let first = focus_window(full, None, 0.);
-    assert_eq!(first.start()..first.end(), 0..1000);
+    assert_eq!(first.start()..first.end(), 0..7746);
+    assert!((first.zoom_fraction() - 0.5).abs() < 0.001);
     let mut previous = full;
     previous.window_from(40_000, 7_200);
     let mid = focus_window(full, Some(previous), 0.25);

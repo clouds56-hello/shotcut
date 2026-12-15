@@ -51,6 +51,7 @@ pub(super) struct View {
   viewer_guides: Option<viewer::GuideChange>,
   zoom: Option<tape::Zoom>,
   viewport_start_ms: Option<u64>,
+  viewport_center_ms: Option<u64>,
   viewport_span_ms: Option<u64>,
   media_pool: Option<bool>,
   media_pool_width: Option<u16>,
@@ -305,23 +306,27 @@ impl Review {
       (_, Some(span)) => Some(tape::Zoom::Span(span)),
       (zoom, None) => zoom,
     };
-    let viewport = if let Some(start) = view.viewport_start_ms {
+    let anchor = viewport::Anchor::parse(view.viewport_start_ms, view.viewport_center_ms)?;
+    let viewport = if let Some(anchor) = anchor {
       if view.zoom.is_some() {
-        return Err("Choose a viewport start or a zoom action.".into());
+        return Err("Choose a viewport position or a zoom action.".into());
       }
       self.require_frame()?;
       if self.files.active() {
-        Some(self.file_window_from(start, view.viewport_span_ms)?)
+        Some(self.file_window_from(anchor, view.viewport_span_ms)?)
       } else {
-        if !view.source_tape.unwrap_or(self.tape.enabled) || start >= self.tape.duration() {
-          return Err("Choose a viewport start on the active timeline or Source Tape.".into());
+        if !view.source_tape.unwrap_or(self.tape.enabled) {
+          return Err("Enable Source Tape before panning.".into());
         }
         if view.fixed_playhead.unwrap_or(self.fixed_playhead()) {
           return Err("Release the fixed playhead to pan independently.".into());
         }
-        let mut viewport = self.projected_viewport();
-        viewport.window_from(start, view.viewport_span_ms.unwrap_or(viewport.span()));
-        Some(viewport)
+        Some(anchor.window(
+          self.projected_viewport(),
+          0,
+          view.viewport_span_ms,
+          self.tape_zoom_return(),
+        )?)
       }
     } else {
       None

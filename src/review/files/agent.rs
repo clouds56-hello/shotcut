@@ -39,6 +39,7 @@ enum Request {
     source_file: Option<String>,
     zoom: Option<tape::Zoom>,
     start_ms: Option<u64>,
+    center_ms: Option<u64>,
     span_ms: Option<u64>,
   },
   Waveform {
@@ -181,9 +182,11 @@ impl Review {
         source_file,
         zoom,
         start_ms,
+        center_ms,
         span_ms,
       } => {
-        self.set_file_tape_window(source_file.as_deref(), zoom, start_ms, span_ms, cx)?;
+        let anchor = viewport::Anchor::parse(start_ms, center_ms)?;
+        self.set_file_tape_window(source_file.as_deref(), zoom, anchor, span_ms, cx)?;
       }
       Request::Waveform { columns } => {
         let data = self.file_audio_columns(columns.unwrap_or(64))?;

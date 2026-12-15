@@ -5,7 +5,7 @@ impl Review {
     &mut self,
     name: Option<&str>,
     zoom: Option<Zoom>,
-    start_ms: Option<u64>,
+    anchor: Option<viewport::Anchor>,
     span_ms: Option<u64>,
     cx: &mut Context<Self>,
   ) -> Result<(), String> {
@@ -21,7 +21,7 @@ impl Review {
     }
     let mut view = self.projected_viewport();
     let position = self.file_tape_position();
-    match (name, zoom, start_ms, span_ms) {
+    match (name, zoom, anchor, span_ms) {
       (Some(_), None, None, None) | (None, Some(Zoom::Recording), None, None) => {
         let file = match name {
           Some(name) => self.files.find(name),
@@ -54,12 +54,13 @@ impl Review {
           anchor,
         );
       }
-      (None, None, Some(start), span) if start < index.duration && span != Some(0) => {
-        view.window_from(start, span.unwrap_or(view.span()));
+      (None, None, Some(anchor), span) => {
+        view = anchor.window(view, 0, span, self.tape_zoom_return())?;
       }
       _ => {
         return Err(
-          "Use a filename, a File Tape zoom action, or a valid start and optional span.".into(),
+          "Use a filename, a File Tape zoom action, or a start or center with an optional span."
+            .into(),
         );
       }
     }

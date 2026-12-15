@@ -129,15 +129,15 @@ impl Review {
 
   pub(in crate::review) fn file_window_from(
     &self,
-    start: u64,
+    anchor: viewport::Anchor,
     span: Option<u64>,
   ) -> Result<Viewport, String> {
-    if !self.files.active() || !self.file_range().contains(&start) {
-      return Err("Choose a viewport start inside the open recording.".into());
-    }
-    let mut view = self.recording_view();
-    view.window_from(start - self.snapshot.start_ms, span.unwrap_or(view.span()));
-    Ok(view)
+    anchor.window(
+      self.recording_view(),
+      self.snapshot.start_ms,
+      span,
+      self.recording_zoom_return(),
+    )
   }
 
   pub(in crate::review) fn file_zoom_controls(&self, width: Pixels, cx: &Context<Self>) -> Div {

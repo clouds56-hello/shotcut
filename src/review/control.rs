@@ -793,6 +793,8 @@ impl Review {
         capabilities["if_file_tape"] = json!(true);
         capabilities["file_viewport_start_ms"] = json!(true);
         capabilities["tape_viewport_start_ms"] = json!(true);
+        capabilities["viewport_center_ms"] = json!(true);
+        capabilities["file_tape_center_ms"] = json!(true);
         capabilities["file_scopes"] = json!(["all", "clipped", "unclipped", "marked"]);
         capabilities["file_review_scopes"] = json!(["visible", "current"]);
         capabilities["file_usage"] = json!(["all", "used", "unused"]);

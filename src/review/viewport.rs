@@ -24,6 +24,47 @@ pub(super) struct ZoomReturn {
   fixed_playhead: bool,
 }
 
+#[derive(Clone, Copy)]
+pub(super) enum Anchor {
+  Start(u64),
+  Center(u64),
+}
+
+impl Anchor {
+  pub(super) fn parse(start: Option<u64>, center: Option<u64>) -> Result<Option<Self>, String> {
+    match (start, center) {
+      (Some(_), Some(_)) => Err("Choose one viewport position, either start or center.".into()),
+      (Some(start), None) => Ok(Some(Self::Start(start))),
+      (None, Some(center)) => Ok(Some(Self::Center(center))),
+      (None, None) => Ok(None),
+    }
+  }
+
+  // Only a recording ruler may start after zero. All anchors are absolute
+  // on the requested clock and must refer to a playable millisecond.
+  pub(super) fn window(
+    self,
+    mut view: Viewport,
+    origin: u64,
+    span: Option<u64>,
+    previous: Option<Viewport>,
+  ) -> Result<Viewport, String> {
+    let (Self::Start(time) | Self::Center(time)) = self;
+    let at = time
+      .checked_sub(origin)
+      .filter(|&t| t < view.duration())
+      .ok_or("Choose a viewport position inside the playable interval.")?;
+    if span == Some(0) {
+      return Err("Choose a positive viewport span.".into());
+    }
+    match self {
+      Self::Start(_) => view.window_from(at, span.unwrap_or(view.span())),
+      Self::Center(_) => view.inspect_at(at, span, previous),
+    }
+    Ok(view)
+  }
+}
+
 impl ZoomMemory {
   pub(super) fn observe(&mut self, before: Viewport, after: Viewport, at: Option<u64>) {
     if before.duration == after.duration && !before.fitted() && after.fitted() {
@@ -187,6 +228,22 @@ impl Viewport {
     self.center(time);
   }
 
+  // First inspection uses the middle of the logarithmic zoom slider. That
+  // keeps neighboring edits visible when a single pixel spans many seconds.
+  pub(super) fn inspect_at(&mut self, time: u64, span: Option<u64>, previous: Option<Self>) {
+    self.pin = None;
+    let span = span.unwrap_or_else(|| {
+      if self.zoomed() {
+        self.span()
+      } else {
+        previous
+          .filter(|v| v.zoomed())
+          .map_or_else(|| self.span_at(0.5), Self::span)
+      }
+    });
+    self.frame_window(span, time);
+  }
+
   // Equal distances on the slider represent equal ratios, so half the rail
   // remains useful even on a multi-hour source tape.
   pub(super) fn zoom_fraction(self) -> f32 {
@@ -294,6 +351,30 @@ impl Viewport {
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  #[test]
+  fn inspection_keeps_context_on_long_tapes_and_honors_precise_requests() {
+    let tape = Viewport::fit(2_100_000);
+    let middle = Anchor::Center(1_050_000);
+    let detail = middle.window(tape, 0, None, None).unwrap();
+    assert_eq!(detail.span(), 45_826);
+    assert_eq!(detail.time(0.5), 1_050_000);
+    let frame = middle.window(detail, 0, Some(1000), None).unwrap();
+    assert_eq!(frame.span(), 1000);
+    assert_eq!(middle.window(tape, 0, None, Some(frame)).unwrap(), frame);
+    assert!(Anchor::parse(Some(0), Some(100)).is_err());
+  }
+
+  #[test]
+  fn recording_centers_are_relative_to_the_video_track_after_validation() {
+    let track = Viewport::fit(12_000);
+    let center = |t| Anchor::Center(t).window(track, 8000, Some(4000), None);
+    assert!(center(7999).is_err());
+    assert!(center(20_000).is_err());
+    assert_eq!(center(8000).unwrap().start(), 0);
+    assert_eq!(center(12_000).unwrap().start(), 2000);
+    assert_eq!(center(19_999).unwrap().end(), 12_000);
+  }
 
   #[test]
   fn fitted_zoom_preserves_a_detached_window_until_the_playhead_moves() {
