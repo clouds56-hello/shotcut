@@ -14,6 +14,9 @@ impl Review {
     let height = overview.height - 2.;
     let cells = bands.iter().map(|band| {
       let selected = band.rows.contains(&active) && band.number.is_some();
+      let still = (band.number.is_some() && !band.tiles.is_empty())
+        .then(|| self.clip_at(self.visible[band.rows.start]))
+        .filter(|clip| clip.image_sha256.is_some());
       let frames = Tile::progressive(&band.tiles).filter_map(|tile| {
         let (row, source_ms) = map.at(tile.source_ms)?;
         let clip = self.clip_at(self.visible[row]);
@@ -36,7 +39,16 @@ impl Review {
         .bg(rgb(if selected { 0x265954 } else { 0x344656 }))
         .border_t_2()
         .border_color(rgb(if selected { ACCENT } else { 0x607b91 }))
-        .children(frames)
+        .map(|cell| {
+          if let Some(clip) = still {
+            let poster = self
+              .thumbnails
+              .get(self.source_dir.as_deref(), clip, window, cx);
+            cell.child(timeline::still_strip(poster, band.width - 1., height, None))
+          } else {
+            cell.children(frames)
+          }
+        })
     });
     let pixel = |time| (overview.view.fraction(time) as f32 * overview.width).round();
     // Keep decisions on their exact clip intervals, including a one-pixel

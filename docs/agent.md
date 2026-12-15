@@ -92,7 +92,7 @@ Open an editable sequence first. The example assumes two IDs from the list. Repl
 ```
 
 - `insert_image` accepts 1–60000 ms. Supply one of `before_shot_id` and `after_shot_id`, or omit both to append. Omit `shot_id` to generate a unique name such as `cover-1` from the filename. The returned `clip_id` identifies the underlying photo. The reply gives the one-based shot, shot ID and clip ID. Each insertion is one undo step. Inserting across a transition removes that join. Undo restores it. The same photo can be placed again with a different duration. Timeline rows report `kind` as `image` or `video`.
-- In `clips`, the `kind` field identifies `image` and `video`. For images, `max_hold_ms` is a placement limit. Use the timeline row for the actual hold. An unrated image has `image_quality` set to null. This also applies to older imported stills with the automatic placeholder score. Explicit ratings remain available and the original metadata stays on disk.
+- In `clips`, the `kind` field identifies `image` and `video`. For images, `max_hold_ms` is a placement limit. The hold shown in V1 equals `timeline_end_ms - timeline_start_ms` on the shot, including overlapping transitions. An unrated image has `image_quality` set to null. This also applies to older imported stills with the automatic placeholder score. Explicit ratings remain available and the original metadata stays on disk.
 - `set_music` replaces the sequence's single music track, enables it and clears solo. A negative start skips the beginning of the song. The default is 0 ms at level 25. See [music controls](agent-music.md) for subsequent adjustments. The default placement ignores the audition position.
 - When `capabilities.assets_align_playheads` is true, send `{"op":"assets","action":"set_music","asset_id":"<score>","align_playheads":true}` to place the paused audio sample at the target sequence's playhead. Omit `start_ms` in this mode. Seek both players and wait for them to settle first. With a timeline at 500 ms and audio at 750 ms the resulting start is −250 ms. `state.assets.aligned_start_ms` previews the offset for the active edit when both positions are valid. A parked target uses its own saved playhead. The response contains the applied `start_ms`.
 - Both writes accept `target_sequence`, `if_timeline` and `if_revision`. For a background edit, open the target in the background and leave the photo browser closed. Prepare each input, wait, then specify the target on the write. Refresh timeline and revision guards after each edit.
@@ -100,7 +100,7 @@ Open an editable sequence first. The example assumes two IDs from the list. Repl
 
 ## Browse source files
 
-A file is a complete recording. A clip is a saved source range in that recording. A shot is one placement of a clip in a sequence. The `files` commands work in project and folder windows. The `clips` command continues to return only saved ranges. Both lists can be read while a sequence is playing.
+A file is a complete recording. A clip is a saved source range or a photo registered when it was first placed on a timeline. A shot is one placement of a clip in a sequence. The `files` commands work in project and folder windows. You can read both `files.list` and `clips` during playback. `assets.list` includes photos and audio even before their first use.
 
 | Request | Result |
 | --- | --- |

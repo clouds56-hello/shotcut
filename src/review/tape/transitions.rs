@@ -12,6 +12,18 @@ pub(super) struct Overlays {
 }
 
 impl Overlays {
+  // Leave the transition diagonals clear when an image fits beside them.
+  // A zoomed viewport can contain only overlap. Keep the image visible there
+  // while avoiding any opaque buttons.
+  pub(super) fn poster_span(&self, cell: Range<f32>, solo: Range<f32>) -> Range<f32> {
+    let free = self.label_span(cell.start.max(solo.start)..cell.end.min(solo.end));
+    if free.end - free.start >= crate::review::filmstrip::MIN_PAIR_WIDTH {
+      free
+    } else {
+      self.label_span(cell)
+    }
+  }
+
   // On the labels-only track, duration text shares a line with the buttons.
   // Prefer the widest available interval if the viewport clips a button.
   pub(super) fn label_span(&self, cell: Range<f32>) -> Range<f32> {
@@ -214,6 +226,18 @@ mod tests {
     assert_eq!(overlays.label_span(70.0..130.), 82.0..130.);
     assert_eq!(overlays.label_span(150.0..200.), 150.0..200.);
     assert!(overlays.label_span(5.0..18.).is_empty());
+  }
+
+  #[test]
+  fn edge_posters_avoid_the_entire_transition_where_space_permits() {
+    let overlays = Overlays {
+      slots: vec![260.0..340.],
+      ..Default::default()
+    };
+    assert_eq!(overlays.poster_span(0.0..300., 0.0..210.), 0.0..210.);
+    assert_eq!(overlays.poster_span(300.0..700., 390.0..700.), 390.0..700.);
+    assert_eq!(overlays.poster_span(300.0..410., 410.0..410.), 340.0..410.);
+    assert!(overlays.poster_span(280.0..300., 280.0..280.).is_empty());
   }
 
   #[test]

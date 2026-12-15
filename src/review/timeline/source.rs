@@ -184,8 +184,14 @@ impl Review {
             .when(
               width >= px(610.) || (clip.is_none() && width >= px(505.)),
               |bar| {
+                let separator = if clip.is_some_and(|clip| clip.image_sha256.is_some()) {
+                  "Max hold"
+                } else {
+                  "/"
+                };
                 bar.child(
-                  timecode(format!("/ {}", format_time(span.duration()))).text_color(rgb(MUTED)),
+                  timecode(format!("{separator} {}", format_time(span.duration())))
+                    .text_color(rgb(MUTED)),
                 )
               },
             )

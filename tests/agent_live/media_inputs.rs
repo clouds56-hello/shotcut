@@ -264,6 +264,26 @@ fn media_inputs_buttons_preview_and_insert_on_the_selected_sequence() {
   assert_eq!(photo["max_hold_ms"], 60000);
   assert_eq!(photo.get("image_quality"), Some(&Value::Null));
   v.change(json!({"op":"view","zoom":"fit"}));
+  // In the 62px video track, a 9:16 portrait fits in about 24px after
+  // allowing for the shot handle. A tiled image or a second tail would
+  // paint at least twice as much green. The rest of the shot stays clear.
+  for mode in ["filmstrip", "head_tail", "none"] {
+    v.change(json!({"op":"view","timeline_thumbnails":mode,"video_height":62,"curves":false}));
+    let frame = v.capture();
+    let green_width = (frame.height() - 175..frame.height())
+      .map(|y| {
+        (frame.width() / 6..frame.width() * 7 / 10)
+          .filter(|&x| {
+            let p = frame.get_pixel(x, y);
+            p[0] < 20 && p[1] > 190 && (40..85).contains(&p[2])
+          })
+          .count()
+      })
+      .max()
+      .unwrap();
+    let expected = if mode == "none" { 0..=0 } else { 18..=30 };
+    assert!(expected.contains(&green_width), "{mode}: {green_width}");
+  }
   v.change(json!({"op":"media_pool","action":"test_menu","shot_id":"cover-1"}));
   click(&mut v, "key-up");
   assert_eq!(v.state["view"]["source_menu"]["highlighted"], "clips");

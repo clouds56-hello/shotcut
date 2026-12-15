@@ -221,7 +221,8 @@ impl Review {
       });
       let show = thumbnails != TimelineThumbnails::None
         && (include_thumbnail(count, track_width, left, right) || selected && cell_width >= 6.);
-      let image = (show && thumbnails == TimelineThumbnails::Filmstrip)
+      let still = show && source.image_sha256.is_some();
+      let image = (show && (still || thumbnails == TimelineThumbnails::Filmstrip))
         .then(|| {
           let midpoint = entry.source_at(span.start + (span.end - span.start) / 2);
           self
@@ -258,8 +259,23 @@ impl Review {
           0x607b91
         }));
       let frame_height = film_height - 2.;
-      let tiles = if show && thumbnails == TimelineThumbnails::HeadTail {
-        Some(grid.head_tail(span, |t| entry.source_at(t), cell_width, frame_height))
+      let poster_area = || {
+        let start = i.checked_sub(1).map_or(0, |prev| timing.end_ms(prev));
+        let end = timing.end_ms(i) - timing.outgoing(i).duration_ms;
+        let pixel = |ms| (fraction(ms) * track_width).round();
+        overlays.poster_span(left..right, pixel(start)..pixel(end))
+      };
+      let tiles = if still {
+        None
+      } else if show && thumbnails == TimelineThumbnails::HeadTail {
+        let area = poster_area();
+        // Sample the same edit edges even when the thumbnails move inward.
+        let width = area.end - area.start;
+        let mut tiles = grid.head_tail(span, |t| entry.source_at(t), width, frame_height);
+        for tile in &mut tiles {
+          tile.left += area.start - left;
+        }
+        Some(tiles)
       } else if let Some(poster) = &image {
         let size = poster.size(0);
         let frame_width = frame_height * size.width.0 as f32 / size.height.0 as f32;
@@ -270,7 +286,22 @@ impl Review {
       // Keep the same label and cell geometry while the poster gives way to
       // individual frames. Source Tape uses the same grid in compact windows.
       let pictured = tiles.is_some() || image.is_some();
-      let cell = if let Some(tiles) = tiles {
+      let cell = if still {
+        // Neither overlapping transitions nor zoom should shorten the hold.
+        let hold = preview.then(|| timing.end_ms(i) - timing.start_ms(i));
+        let area = poster_area();
+        cell.child(
+          timeline::still_strip(
+            image,
+            (area.end - area.start - 1.).max(1.),
+            frame_height,
+            hold,
+          )
+          .absolute()
+          .top_0()
+          .left(px(area.start - left)),
+        )
+      } else if let Some(tiles) = tiles {
         let images = self.thumbnails.strip(
           self.source_dir.as_deref(),
           source,
@@ -322,7 +353,7 @@ impl Review {
               if span.end - span.start < 39. {
                 return cell;
               }
-              let duration = entry.end_ms - entry.start_ms;
+              let duration = timing.end_ms(i) - timing.start_ms(i);
               cell.child(
                 div()
                   .absolute()

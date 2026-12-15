@@ -2,6 +2,8 @@ use super::viewport::Viewport;
 use crate::review::timeline::Span;
 use std::ops::Range;
 
+pub(super) const MIN_PAIR_WIDTH: f32 = 38.;
+
 // Reserve one representative image per visible clip first. Additional samples
 // share the remaining slots across the whole strip, including partial clips.
 pub(super) struct FrameGrid {
@@ -105,7 +107,7 @@ impl FrameGrid {
     };
     let head = source_at(if first < span.end { first } else { span.start });
     let tail = source_at(frame_edge(span.end, true).max(span.start));
-    let pair = self.remaining > 0 && cell >= 38. && head != tail;
+    let pair = self.remaining > 0 && cell >= MIN_PAIR_WIDTH && head != tail;
     let width = (cell / if pair { 2. } else { 1. }).min(height * 16. / 9.);
     let mut tiles = vec![Tile {
       source_ms: head,

@@ -107,7 +107,10 @@ impl Review {
       let Some(offset) = pin.offset(&overlays.slots, height) else {
         continue;
       };
-      if offset < SIZE {
+      // A pin can sit on the image. Only reserve its width on the text
+      // track so a marker in the middle cannot displace both edge frames.
+      if offset < SIZE && self.studio.tracks.thumbnails == crate::session::TimelineThumbnails::None
+      {
         slots.push(pin.slot());
       }
       let hot = current.filter(|i| pin.indices.contains(i));

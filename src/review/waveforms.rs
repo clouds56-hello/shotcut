@@ -125,11 +125,21 @@ impl Waveforms {
     placements: &tape::Placements,
     current: usize,
     mut visible: Vec<usize>,
+    can_have_audio: impl Fn(usize) -> bool,
   ) -> Option<usize> {
     for key in &mut visible {
       *key = placements.source(*key);
     }
-    self.next(placements.source(current), &visible)
+    visible.retain(|&index| can_have_audio(index));
+    let current = placements.source(current);
+    if can_have_audio(current) {
+      self.next(current, &visible)
+    } else if let Some(&first) = visible.first() {
+      self.next(first, &visible)
+    } else {
+      self.cancel();
+      None
+    }
   }
 
   fn next(&mut self, current: usize, visible: &[usize]) -> Option<usize> {
@@ -237,9 +247,11 @@ impl Waveforms {
 
 impl Review {
   pub(super) fn waveform_lane(&self, key: usize, visible: Range<u64>, kind: Lane) -> Div {
-    self
-      .waveforms
-      .lane(self.tape.placements.source(key), visible, kind)
+    let index = self.tape.placements.source(key);
+    if self.library.clips[index].image_sha256.is_some() {
+      return div().bg(rgb(BASE));
+    }
+    self.waveforms.lane(index, visible, kind)
   }
 
   // Run one bounded reader at a time. Keep the old job until it acknowledges
@@ -264,9 +276,12 @@ impl Review {
     if let Some(outgoing) = self.comparison.outgoing_index(&self.visible) {
       visible.insert(0, outgoing);
     }
-    let Some(index) = self
-      .waveforms
-      .next_source(&self.tape.placements, current, visible)
+    let Some(index) =
+      self
+        .waveforms
+        .next_source(&self.tape.placements, current, visible, |index| {
+          self.library.clips[index].image_sha256.is_none()
+        })
     else {
       return;
     };
@@ -491,16 +506,49 @@ mod tests {
     let second = placements.push(0, Some("close".into()));
     assert_ne!(first, second);
     let mut cache = Waveforms::default();
-    assert_eq!(cache.next_source(&placements, second, vec![first]), Some(0));
-    cache.clips.insert(0, Audio::Absent);
-    assert_eq!(cache.next_source(&placements, first, vec![second]), None);
     assert_eq!(
-      cache.next_source(&placements, second, vec![first, 1]),
+      cache.next_source(&placements, second, vec![first], |_| true),
+      Some(0)
+    );
+    cache.clips.insert(0, Audio::Absent);
+    assert_eq!(
+      cache.next_source(&placements, first, vec![second], |_| true),
+      None
+    );
+    assert_eq!(
+      cache.next_source(&placements, second, vec![first, 1], |_| true),
       Some(1)
     );
     cache.clips.insert(1, Audio::Absent);
     cache.clips.remove(&0);
-    assert_eq!(cache.next_source(&placements, 1, vec![second]), Some(0));
+    assert_eq!(
+      cache.next_source(&placements, 1, vec![second], |_| true),
+      Some(0)
+    );
+  }
+
+  #[test]
+  fn selecting_a_still_reads_only_visible_video_and_cancels_on_a_photo_only_view() {
+    let mut placements = tape::Placements::default();
+    let photo = placements.push(0, Some("title".into()));
+    let other = placements.push(0, Some("end".into()));
+    let video = placements.push(1, Some("middle".into()));
+    let mut cache = Waveforms::default();
+    let is_video = |source| source == 1;
+    assert_eq!(
+      cache.next_source(&placements, photo, vec![other, video], is_video),
+      Some(1)
+    );
+    let cancelled = Arc::new(AtomicBool::new(false));
+    cache.job = Some(Job {
+      target: Target::Clip(1),
+      cancelled: cancelled.clone(),
+    });
+    assert_eq!(
+      cache.next_source(&placements, photo, vec![other], is_video),
+      None
+    );
+    assert!(cancelled.load(Ordering::Relaxed));
   }
 
   #[test]

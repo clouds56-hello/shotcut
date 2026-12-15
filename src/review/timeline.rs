@@ -5,6 +5,44 @@ use super::*;
 use crate::thumbnails::CLIP_THUMBNAILS;
 use std::{cell::Cell, rc::Rc};
 
+// A photograph has one frame, even when its placement has two edit edges.
+// The hold belongs to the placement. Never label the source with a duration.
+pub(super) fn still_strip(
+  poster: Option<std::sync::Arc<gpui::RenderImage>>,
+  width: f32,
+  height: f32,
+  hold_ms: Option<u64>,
+) -> Div {
+  let frame_width = (height * 16. / 9.).min(width);
+  let room = width - frame_width;
+  div()
+    .flex()
+    .items_center()
+    .gap(px(7.))
+    .w(px(width))
+    .h(px(height))
+    .overflow_hidden()
+    .child(
+      div()
+        .flex_none()
+        .h_full()
+        .w(px(frame_width))
+        .bg(rgb(BASE))
+        .when_some(poster, |tile, frame| tile.child(fitted_frame(frame))),
+    )
+    .when(room >= 27., |strip| {
+      strip.child(Icon::Image.glyph(0xb3cfe8).size(px(13.)).flex_none())
+    })
+    .when(room >= 92., |strip| {
+      strip.child(
+        div()
+          .text_size(px(11.))
+          .text_color(rgb(TEXT))
+          .child(hold_ms.map_or_else(|| "Still image".into(), format_time)),
+      )
+    })
+}
+
 #[derive(Clone, Copy)]
 pub(super) struct Span {
   pub(super) start: u64,
@@ -88,7 +126,12 @@ impl Review {
     let elapsed = self.source_position(clip) - span.start;
     let compact = height < px(650.);
     let strip_height = if compact { 38. } else { 60. };
-    let wave_height = self.source_wave_height(height);
+    let still = clip.image_sha256.is_some();
+    let wave_height = if still {
+      0.
+    } else {
+      self.source_wave_height(height)
+    };
     let track_width = f32::from(width) - 36.;
     let count = match self.media {
       MediaState::Loaded { aspect_ratio } => (track_width / (strip_height * aspect_ratio))
@@ -96,27 +139,33 @@ impl Review {
         .clamp(4., CLIP_THUMBNAILS as f32) as usize,
       _ => 0,
     };
-    let frames = self
-      .thumbnails
-      .strip(
-        self.source_dir.as_deref().filter(|_| self.snapshot.ready),
-        clip,
-        count,
-        |index| span.sample(index, count),
-        window,
-        cx,
-      )
-      .into_iter()
-      .map(|image| {
-        div()
-          .flex_1()
-          .h_full()
-          .min_w(px(0.))
-          .overflow_hidden()
-          .bg(rgb(RAISED))
-          .when_some(image, |cell, frame| cell.child(fitted_frame(frame)))
-      })
-      .collect::<Vec<_>>();
+    let source = self.source_dir.as_deref().filter(|_| self.snapshot.ready);
+    let frames = if still {
+      let poster = self.thumbnails.get(source, clip, window, cx);
+      vec![still_strip(poster, track_width, strip_height, None).bg(rgb(RAISED))]
+    } else {
+      self
+        .thumbnails
+        .strip(
+          source,
+          clip,
+          count,
+          |index| span.sample(index, count),
+          window,
+          cx,
+        )
+        .into_iter()
+        .map(|image| {
+          div()
+            .flex_1()
+            .h_full()
+            .min_w(px(0.))
+            .overflow_hidden()
+            .bg(rgb(RAISED))
+            .when_some(image, |cell, frame| cell.child(fitted_frame(frame)))
+        })
+        .collect::<Vec<_>>()
+    };
     let track = self
       .track(
         Some(clip),
