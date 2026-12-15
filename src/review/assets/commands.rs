@@ -80,8 +80,7 @@ impl Review {
     if audio >= track.duration_ms || target.position >= target.tape.duration() {
       return Err("Position both playheads inside the media.".into());
     }
-    i64::try_from(i128::from(target.position) - i128::from(audio))
-      .map_err(|_| "Music offset out of range.".into())
+    music::aligned_start(audio, target.position)
   }
 
   pub(in crate::review) fn agent_assets(
@@ -313,7 +312,9 @@ impl Review {
           self.pause_for_input(cx);
           self.drafts.clear_copy();
         }
+        let before = self.edit_view(parked).music.history_settings();
         *self.tab_music_mut(parked) = music;
+        self.remember_music(parked, before);
         self.edit_tape_mut(parked).1.enabled = true;
         if parked.is_none() {
           self.sync_music(cx);

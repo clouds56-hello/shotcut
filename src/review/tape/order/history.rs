@@ -1,3 +1,4 @@
+use crate::review::music::{MusicSettings, offset_label};
 use std::{collections::HashSet, ops::Range};
 
 pub(super) type Shot = (usize, Range<u64>);
@@ -16,15 +17,34 @@ struct Trim {
 
 enum Edit {
   Effects(Vec<String>),
+  Music,
   Move { from: usize, to: usize },
   Insert { shot: Shot, row: usize },
   Remove { shot: Shot, row: usize },
   Trim(Vec<Trim>),
 }
 
+struct MusicChange {
+  before: Option<MusicSettings>,
+  after: Option<MusicSettings>,
+}
+
+// Changing the picture timing can replace a finished mix with an independent
+// score. Keep that switch on the same step as the picture change.
+struct Step {
+  edit: Edit,
+  music: Option<Box<MusicChange>>,
+}
+
+pub(super) enum Replay {
+  Picture,
+  Music(Option<MusicSettings>),
+  Both(Option<MusicSettings>),
+}
+
 #[derive(Default)]
 pub(super) struct History {
-  edits: Vec<Edit>,
+  edits: Vec<Step>,
   // Unchanged decisions share storage across order and trim operations.
   effects: Vec<std::sync::Arc<crate::effects::Recipe>>,
   saved_effects: Option<std::sync::Arc<crate::effects::Recipe>>,
@@ -67,7 +87,7 @@ fn remove_shot(order: &mut Vec<Shot>, row: usize) -> usize {
 impl Edit {
   fn undo(&self, order: &mut Vec<Shot>) -> Focus {
     match self {
-      Self::Effects(_) => Focus::Playhead,
+      Self::Effects(_) | Self::Music => Focus::Playhead,
       Self::Move { from, to } => Focus::Row(move_shot(order, *to, *from)),
       Self::Insert { row, .. } => Focus::Row(remove_shot(order, *row)),
       Self::Remove { shot, row } => {
@@ -85,7 +105,7 @@ impl Edit {
 
   fn redo(&self, order: &mut Vec<Shot>) -> Focus {
     match self {
-      Self::Effects(_) => Focus::Playhead,
+      Self::Effects(_) | Self::Music => Focus::Playhead,
       Self::Move { from, to } => Focus::Row(move_shot(order, *from, *to)),
       Self::Insert { shot, row } => {
         order.insert(*row, shot.clone());
@@ -117,9 +137,46 @@ impl History {
     self.record(Edit::Effects(Vec::new()));
     true
   }
+
+  pub fn music(
+    &mut self,
+    shots: &[Shot],
+    before: Option<MusicSettings>,
+    after: Option<MusicSettings>,
+  ) {
+    if before != after && self.begin(shots) {
+      self.record(Edit::Music);
+      self.link_music(before, after);
+    }
+  }
+
+  pub fn link_music(&mut self, before: Option<MusicSettings>, after: Option<MusicSettings>) {
+    debug_assert_eq!(self.cursor, self.edits.len());
+    let step = self.edits.last_mut().expect("a newly recorded edit");
+    step.music = Some(Box::new(MusicChange { before, after }));
+  }
+
+  pub fn replay(&self, redo: bool) -> Option<Replay> {
+    let step = if redo {
+      self.cursor
+    } else {
+      self.cursor.checked_sub(1)?
+    };
+    let entry = self.edits.get(step)?;
+    let Some(change) = &entry.music else {
+      return Some(Replay::Picture);
+    };
+    let settings = if redo { &change.after } else { &change.before }.clone();
+    Some(if matches!(entry.edit, Edit::Music) {
+      Replay::Music(settings)
+    } else {
+      Replay::Both(settings)
+    })
+  }
+
   pub fn store_effects(&mut self, recipe: crate::effects::Recipe) {
     if self.cursor > 0
-      && let Edit::Effects(lines) = &mut self.edits[self.cursor - 1]
+      && let Edit::Effects(lines) = &mut self.edits[self.cursor - 1].edit
     {
       *lines = describe_effects(&self.effects[self.cursor - 1], &recipe);
     }
@@ -199,7 +256,7 @@ impl History {
     if *order != self.current {
       return None;
     }
-    let edit = &self.edits[index];
+    let edit = &self.edits[index].edit;
     let focus = edit.undo(order);
     edit.undo(&mut self.current);
     self.cursor = index;
@@ -208,7 +265,7 @@ impl History {
   }
 
   pub fn redo(&mut self, order: &mut Vec<Shot>) -> Option<Focus> {
-    let edit = self.edits.get(self.cursor)?;
+    let edit = &self.edits.get(self.cursor)?.edit;
     if *order != self.current {
       return None;
     }
@@ -220,9 +277,10 @@ impl History {
   }
 
   pub fn changes(&self) -> impl Iterator<Item = (bool, Vec<String>)> + '_ {
-    self.edits.iter().enumerate().rev().map(|(i, edit)| {
-      let lines = match edit {
+    self.edits.iter().enumerate().rev().map(|(i, step)| {
+      let mut lines = match &step.edit {
         Edit::Effects(lines) => lines.clone(),
+        Edit::Music => Vec::new(),
         Edit::Move { from, to } => vec![format!("Move shot   {:02} → {:02}", from + 1, to + 1)],
         Edit::Insert { row, shot } => vec![format!(
           "Inserted shot {:02}   ·   {:.2}s",
@@ -248,6 +306,9 @@ impl History {
           })
           .collect(),
       };
+      if let Some(music) = &step.music {
+        lines.extend(describe_music(music.before.as_ref(), music.after.as_ref()));
+      }
       (i < self.cursor, lines)
     })
   }
@@ -290,10 +351,53 @@ impl History {
       self.effects.push(prev)
     }
     edit.redo(&mut self.current);
-    self.edits.push(edit);
+    self.edits.push(Step { edit, music: None });
     self.cursor += 1;
     self.dirty = self.current != self.saved;
   }
+}
+
+fn describe_music(before: Option<&MusicSettings>, after: Option<&MusicSettings>) -> Vec<String> {
+  let (from, to) = match (before, after) {
+    (_, None) => return vec!["A2   Removed music".into()],
+    (None, Some(_)) => return vec!["A2   Added music".into()],
+    (Some(a), Some(b)) => (a, b),
+  };
+  let mut lines = Vec::new();
+  if from.path != to.path {
+    lines.push("A2   Replaced music".into());
+  }
+  if from.start_ms != to.start_ms {
+    lines.push(format!(
+      "A2   {} → {}",
+      offset_label(from.start_ms),
+      offset_label(to.start_ms)
+    ));
+  }
+  if from.level != to.level {
+    lines.push(format!("A2 level   {}% → {}%", from.level, to.level));
+  }
+  if from.enabled != to.enabled {
+    lines.push(
+      if to.enabled {
+        "A2   Enabled"
+      } else {
+        "A2   Muted"
+      }
+      .into(),
+    );
+  }
+  if from.solo != to.solo {
+    lines.push(
+      if to.solo {
+        "A2   Solo on"
+      } else {
+        "A2   Solo off"
+      }
+      .into(),
+    );
+  }
+  lines
 }
 
 // Build the text once per command. Keep all fields in a multi-shot patch
@@ -609,7 +713,9 @@ mod tests {
     let before = shots([4, 1, 9]);
     let after = vec![(4, 400..465), (1, 125..190), (9, 900..990)];
     assert!(history.trim(&before, &after));
-    assert!(matches!(history.edits.as_slice(), [Edit::Trim(changes)] if changes.len() == 2));
+    assert!(
+      matches!(history.edits.as_slice(), [Step {edit: Edit::Trim(changes), ..}] if changes.len() == 2)
+    );
     let mut order = after.clone();
     assert!(history.apply(&mut order, 0, 2));
     assert_eq!(history.remove(&mut order, 2), Some(1));

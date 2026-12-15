@@ -557,7 +557,7 @@ impl Review {
   ) -> Result<(), String> {
     if self.preview.is_some() {
       if !self.can_revisit_order(redo) {
-        return Err("No available shot history in this sequence.".into());
+        return Err("No available edit history in this sequence.".into());
       }
       if redo {
         self.redo_order(cx);

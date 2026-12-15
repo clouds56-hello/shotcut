@@ -1,36 +1,11 @@
 use super::*;
 use gpui::ClickEvent;
-use std::ops::Range;
 
-const LILAC: u32 = 0xd4baff;
 const PURPLE: u32 = 0x413357;
 
 impl Music {
   pub(in crate::review) fn attached(&self) -> bool {
     self.track.is_some()
-  }
-
-  pub(in crate::review) fn lane(&self, viewport: Range<u64>) -> Option<Div> {
-    let track = self.track.as_ref()?;
-    Some(
-      div()
-        .relative()
-        .overflow_hidden()
-        .bg(rgb(0x14101c))
-        .when(!track.mix.enabled, |lane| lane.opacity(0.4))
-        .when_some(track.placement.slice(viewport), |lane, part| {
-          lane.child(
-            waveforms::music_wave(track.peaks.clone(), part.source.clone())
-              .when(track.hits.visible, |wave| {
-                wave.child(track.hits.markers(part.source))
-              })
-              .absolute()
-              .left(relative(part.left))
-              .w(relative(part.width))
-              .h_full(),
-          )
-        }),
-    )
   }
 }
 
@@ -46,6 +21,10 @@ enum Change {
 
 impl Review {
   fn edit_music(&mut self, change: Change, window: &mut Window, cx: &mut Context<Self>) {
+    if self.comparing_versions() || self.tape.dragging() || self.music.loading() {
+      return;
+    }
+    let before = self.music.history_settings();
     let duration = self.tape_duration();
     let at = self
       .comparison_join()
@@ -72,6 +51,7 @@ impl Review {
         self.music.pause();
       }
     }
+    self.remember_music(None, before);
     self.focus_player(window, cx);
     self.sync_music(cx);
     cx.notify();
@@ -117,7 +97,11 @@ impl Review {
                 false,
                 "Remove this music reference from the current preview",
               )
-              .on_click(cx.listener(|view, _, _, cx| view.restore_music(None, cx))),
+              .on_click(cx.listener(|view, _, _, cx| {
+                let before = view.music.history_settings();
+                view.restore_music(None, cx);
+                view.remember_music(None, before);
+              })),
             )
         })
         .when(!unresolved, |row| {
@@ -172,7 +156,8 @@ impl Review {
       .into_owned();
     let comparing = self.comparison_join().is_some();
     let mix = track.mix;
-    let start = track.placement.start_ms;
+    let placement = self.displayed_music()?;
+    let start = placement.start_ms;
     let offset = offset_label(start);
     let edit = |id: &'static str, icon: Icon, tip: &'static str, change: Change| {
       let selected = matches!(change, Change::Solo) && mix.solo_active();
@@ -194,10 +179,9 @@ impl Review {
           },
         )
     };
-    let outside = self.preview.is_some()
-      && mix.enabled
-      && track.placement.slice(0..self.tape_duration()).is_none();
-    let clock = track.placement.source_at(position).map_or_else(
+    let outside =
+      self.preview.is_some() && mix.enabled && placement.slice(0..self.tape_duration()).is_none();
+    let clock = placement.source_at(position).map_or_else(
       || {
         if i128::from(position) < i128::from(start) {
           "Waiting".into()

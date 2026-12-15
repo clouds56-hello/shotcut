@@ -1,0 +1,232 @@
+//! A2 moves are previews until mouse-up. Neither the player nor the draft
+//! writer sees intermediate offsets, even if the pointer crosses many cuts.
+use super::{
+  placement::{Plan, Target},
+  *,
+};
+use crate::review::viewport::Viewport;
+use gpui::MouseDownEvent;
+
+const SNAP_PX: f64 = 7.;
+const MOVE_PX: f32 = 3.;
+
+pub(in crate::review) struct Drag {
+  origin_x: Pixels,
+  width: Pixels,
+  viewport: Viewport,
+  initial: Placement,
+  moved: bool,
+  pub(super) plan: Plan,
+}
+
+fn tolerance(view: Viewport, width: Pixels) -> u64 {
+  (SNAP_PX * view.span() as f64 / f64::from(f32::from(width).max(1.)))
+    .round()
+    .min(MAX_DISTANCE_MS as f64) as u64
+}
+
+impl Drag {
+  fn begin(
+    initial: Placement,
+    hits: Option<&hits::Hits>,
+    viewport: Viewport,
+    bounds: Bounds<Pixels>,
+    event: &MouseDownEvent,
+  ) -> Option<Self> {
+    let width = bounds.size.width.max(px(1.));
+    let time = viewport.time(f64::from((event.position.x - bounds.left()) / width));
+    let visible = initial.slice(viewport.start()..viewport.end())?.source;
+    let sample = (i128::from(time) - i128::from(initial.start_ms))
+      .clamp(i128::from(visible.start), i128::from(visible.end)) as u64;
+    let radius = tolerance(viewport, width);
+    let pixels = f32::from(width) * (visible.end - visible.start) as f32 / viewport.span() as f32;
+    let selected = hits
+      .and_then(|hits| hits.visible_hit(&visible, pixels, sample))
+      .map(|(number, ms)| (Some(number), ms));
+    let (hit, source_ms) = [
+      selected,
+      (visible.start == 0).then_some((None, 0)),
+      (visible.end == initial.duration_ms).then_some((None, initial.duration_ms)),
+    ]
+    .into_iter()
+    .flatten()
+    .filter(|(_, ms)| !event.modifiers.alt && ms.abs_diff(sample) <= radius)
+    .min_by_key(|(_, ms)| ms.abs_diff(sample))
+    .unwrap_or((None, sample));
+    let tape_ms = source_ms.checked_add_signed(initial.start_ms)?;
+    let plan = initial
+      .place(
+        viewport.duration(),
+        source_ms,
+        hit,
+        tape_ms,
+        Target::Position,
+      )
+      .ok()?;
+    Some(Self {
+      origin_x: event.position.x,
+      width,
+      viewport,
+      initial,
+      moved: false,
+      plan,
+    })
+  }
+
+  fn update(&mut self, x: Pixels, free: bool, tape: &tape::SourceTape, playhead: u64) {
+    let dx = x - self.origin_x;
+    self.moved |= dx.abs() >= px(MOVE_PX);
+    if !self.moved {
+      return;
+    }
+    let shift = (f64::from(dx / self.width) * self.viewport.span() as f64).round() as i128;
+    let source = self.plan.source_ms;
+    let origin = i128::from(source) + i128::from(self.initial.start_ms);
+    let duration = self.viewport.duration();
+    let min = u64::from(source == self.initial.duration_ms);
+    let max = duration - u64::from(source == 0);
+    let at = (origin + shift).clamp(i128::from(min), i128::from(max)) as u64;
+    let radius = tolerance(self.viewport, self.width);
+    let snap = [
+      Some((playhead, Target::Playhead)),
+      tape.nearest_join(at).map(|ms| (ms, Target::Cut)),
+      Some((0, Target::Start)),
+      Some((duration, Target::End)),
+    ]
+    .into_iter()
+    .flatten()
+    .filter(|&(ms, _)| {
+      !free
+        && shift != 0
+        && (min..=max).contains(&ms)
+        && self.viewport.contains(ms)
+        && ms.abs_diff(at) <= radius
+    })
+    .min_by_key(|(ms, _)| ms.abs_diff(at));
+    let (dest, target) = snap.unwrap_or((at, Target::Position));
+    if let Ok(plan) = self
+      .initial
+      .place(duration, source, self.plan.hit, dest, target)
+    {
+      self.plan = plan;
+    }
+  }
+}
+
+impl Review {
+  pub(super) fn can_move_music(&self) -> bool {
+    self.can_trim() && !self.comparison.active() && !self.music.loading() && !self.assets.pending()
+  }
+
+  pub(super) fn begin_music_drag(
+    &mut self,
+    bounds: Bounds<Pixels>,
+    event: &MouseDownEvent,
+    window: &mut Window,
+    cx: &mut Context<Self>,
+  ) {
+    if !self.can_move_music() {
+      return;
+    }
+    let Some(track) = self.music.track.as_ref() else {
+      return;
+    };
+    let Some(drag) = Drag::begin(
+      track.placement,
+      (!self.waveforms.hidden).then_some(&track.hits),
+      self.projected_viewport(),
+      bounds,
+      event,
+    ) else {
+      return;
+    };
+    self.clear_skim(cx);
+    self.assets.stop();
+    self.select_timeline(cx);
+    self.focus_player(window, cx);
+    self.pause_for_input(cx);
+    self.tape.music_drag = Some(drag);
+    cx.notify();
+  }
+
+  pub(in crate::review) fn cancel_music_drag(&mut self, cx: &mut Context<Self>) {
+    if self.tape.music_drag.take().is_some() {
+      cx.notify();
+    }
+  }
+
+  pub(in crate::review) fn move_music_drag(
+    &mut self,
+    x: Pixels,
+    free: bool,
+    finish: bool,
+    cx: &mut Context<Self>,
+  ) {
+    let Some(mut drag) = self.tape.music_drag.take() else {
+      return;
+    };
+    drag.update(x, free, &self.tape, self.tape_position());
+    if !finish {
+      self.tape.music_drag = Some(drag);
+    } else if drag.moved
+      && drag.plan.delta_ms != 0
+      && self.can_move_music()
+      && let Some(track) = &mut self.music.track
+    {
+      let before = track.settings();
+      track.set_start(drag.plan.start_ms);
+      self.music.error = None;
+      self.remember_music(None, Some(before));
+      self.sync_music(cx);
+    }
+    cx.notify();
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+  use gpui::{point, size};
+
+  #[test]
+  fn option_keeps_the_grabbed_sample_and_disables_snapping_on_a_zoomed_tape() {
+    let tape = tape::SourceTape::default();
+    let hits = hits::Hits::new(vec![1000, 5754]);
+    let mut viewport = Viewport::fit(10_000);
+    viewport.zoom(5., 0.5);
+    assert_eq!(viewport.span(), 2000);
+    let begin = |alt| {
+      let mut event = MouseDownEvent {
+        position: point(px(600.), px(3.)),
+        ..Default::default()
+      };
+      event.modifiers.alt = alt;
+      Drag::begin(
+        Placement {
+          start_ms: -750,
+          duration_ms: 14_000,
+        },
+        Some(&hits),
+        viewport,
+        Bounds::new(point(px(100.), px(0.)), size(px(1000.), px(42.))),
+        &event,
+      )
+      .unwrap()
+    };
+    let mut drag = begin(false);
+    assert_eq!(drag.plan.hit, Some(2));
+    drag.update(px(700.), false, &tape, 5200);
+    assert_eq!(drag.plan.target, Target::Playhead);
+    assert_eq!(drag.plan.start_ms, -554);
+    drag.update(px(700.), true, &tape, 5200);
+    assert_eq!(drag.plan.target, Target::Position);
+    assert_eq!(drag.plan.start_ms, -550);
+    let mut free = begin(true);
+    assert_eq!(free.plan.hit, None);
+    assert_eq!(free.plan.source_ms, 5750);
+    free.update(px(697.), true, &tape, 5200);
+    assert_eq!(free.plan.tape_ms, 5194);
+    assert_eq!(free.plan.start_ms, -556);
+    assert_eq!(tolerance(Viewport::fit(3_600_000), px(1000.)), 350);
+  }
+}

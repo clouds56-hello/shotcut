@@ -22,12 +22,29 @@ pub(super) fn shuttle_rate(rate: f32, reverse: bool) -> f32 {
 }
 
 impl Review {
+  pub(super) fn pause_for_input(&mut self, cx: &mut Context<Self>) {
+    self.tape.stop_autoplay();
+    self.pause_monitor(cx);
+    if let Ok(player) = &mut self.player {
+      player.pause();
+    }
+    self.refresh_player(cx);
+    self.music.pause();
+  }
+
   pub(super) fn review_key(
     &mut self,
     event: &KeyDownEvent,
     window: &mut Window,
     cx: &mut Context<Self>,
   ) {
+    if self.tape.music_drag.is_some() {
+      if event.keystroke.key == "escape" {
+        self.cancel_music_drag(cx);
+      }
+      cx.stop_propagation();
+      return;
+    }
     if self.dragging_wipe() {
       if event.keystroke.key == "escape" {
         self.cancel_wipe(cx);

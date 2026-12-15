@@ -1,0 +1,202 @@
+use super::*;
+
+fn cues() -> (tempfile::TempDir, Viewer, Value) {
+  let (folder, root) = project();
+  let status = Command::new(env::var_os("CLIP_REVIEW_FFMPEG").unwrap_or_else(|| "ffmpeg".into()))
+    .args([
+      "-nostdin",
+      "-v",
+      "error",
+      "-f",
+      "lavfi",
+      "-i",
+      r"aevalsrc=0.5*sin(2*PI*880*t)*(between(t\,0.75\,0.85)+between(t\,1.75\,1.85)):s=48000:d=4",
+    ])
+    .arg(root.join("media/cues.wav"))
+    .status()
+    .unwrap();
+  assert!(status.success());
+  let mut v = Viewer::launch_with(&root, &["--project", "workspace/project.cutproj"]);
+  v.change(json!({"op":"project","action":"open","sequence_id":"first"}));
+  let id = v.call(json!({"op":"assets","action":"list"}))["data"]["assets"][0]["asset_id"].take();
+  prepare(&mut v, &id);
+  v.change(json!({"op":"seek","tape_ms":120}));
+  (folder, v, id)
+}
+
+#[test]
+#[ignore = "uses a hidden native project viewer"]
+fn music_place_plans_are_read_only_and_follow_picture_edits_in_undo_order() {
+  let (_folder, mut v, id) = cues();
+  let original = v.state["music"].clone();
+  let video = v.timeline();
+  v.change(json!({"op":"music","action":"set","level":66}));
+  v.change(json!({"op":"trim","shots":[{"shot_id":"second-shot-id","start_ms":1520}]}));
+  let trimmed = v.timeline();
+  assert_eq!(trimmed["duration_ms"], 1280);
+  let score = v.state["music"].clone();
+  assert_eq!(score["file_name"], "score.wav");
+  v.change(json!({"op":"assets","action":"set_music","asset_id":id,"start_ms":-70,"level":42}));
+  let head = v.state["edit"]["history"]["head"].clone();
+  let cursor = v.watch_cursor();
+  let mut request = json!({"op":"music","action":"place","hit":2,"shot_id":"cutaway",
+    "if_revision":head,"if_timeline":trimmed["timeline_id"],"dry_run":true});
+  let plan = v.call(request.clone())["data"].take();
+  assert_eq!(
+    plan,
+    json!({"source_ms":1750,"hit":2,"target":"cut","tape_ms":320,"start_ms":-1430,"delta_ms":-1360})
+  );
+  assert_eq!(v.watch_cursor(), cursor);
+  for invalid in [
+    json!({"hit":0}),
+    json!({"hit":3}),
+    json!({"hit":1,"source_ms":750}),
+    json!({"source_ms":4001}),
+    json!({"tape_ms":100}),
+    json!({"source_ms":0,"tape_ms":1280}),
+    json!({"hit":1,"tape_ms":1281}),
+    json!({"hit":1,"shot_id":"absent"}),
+    json!({"hit":1,"tape_ms":120,"shot_id":"cutaway"}),
+    json!({"hit":1,"if_timeline":"stale","dry_run":true}),
+    json!({"hit":1,"level":5}),
+  ] {
+    let mut bad = invalid;
+    bad["op"] = json!("music");
+    bad["action"] = json!("place");
+    v.reject(bad);
+  }
+  assert_eq!(v.watch_cursor(), cursor);
+  request["dry_run"] = json!(false);
+  assert_eq!(v.change(request.clone()), plan);
+  v.reject(request);
+  assert_ne!(v.watch_cursor()["music"], cursor["music"]);
+  assert_eq!(v.timeline(), trimmed);
+  assert_eq!(v.state["music"]["level"], 42);
+  let after = v.state["edit"]["history"]["head"].clone();
+  let same = v.change(json!({"op":"music","action":"place","source_ms":1750,"tape_ms":320}));
+  assert_eq!(same["delta_ms"], 0);
+  v.change(json!({"op":"music","action":"set","show_hits":false}));
+  assert_eq!(v.state["edit"]["history"]["head"], after);
+  v.change(json!({"op":"music","action":"set","level":30,"solo":true}));
+  v.change(json!({"op":"music","action":"remove"}));
+  assert_eq!(v.state["music"]["attached"], false);
+  v.change(json!({"op":"undo"}));
+  assert_eq!(v.state["music"]["file_name"], "cues.wav");
+  assert_eq!(v.state["music"]["solo"], true);
+  assert_eq!(v.state["music"]["level"], 30);
+  v.change(json!({"op":"undo"}));
+  assert_eq!(v.state["music"]["solo"], false);
+  assert_eq!(v.state["music"]["level"], 42);
+  assert_eq!(v.state["music"]["start_ms"], -1430);
+  v.change(json!({"op":"undo"}));
+  assert_eq!(v.state["music"]["start_ms"], -70);
+  v.change(json!({"op":"undo"}));
+  assert_eq!(v.state["music"]["file_name"], score["file_name"]);
+  assert_eq!(v.state["music"]["level"], score["level"]);
+  assert_eq!(v.timeline(), trimmed);
+  v.change(json!({"op":"undo"}));
+  assert_eq!(v.timeline(), video);
+  assert_eq!(v.state["music"]["file_name"], original["file_name"]);
+  assert_eq!(v.state["music"]["level"], 66);
+  v.change(json!({"op":"undo"}));
+  assert_eq!(v.state["music"]["level"], original["level"]);
+  v.change(json!({"op":"redo"}));
+  v.change(json!({"op":"redo"}));
+  assert_eq!(v.timeline(), trimmed);
+  v.change(json!({"op":"redo"}));
+  assert_eq!(v.state["music"]["file_name"], "cues.wav");
+  v.change(json!({"op":"redo"}));
+  assert_eq!(v.state["music"]["start_ms"], -1430);
+  let position = v.state["tape_ms"].clone();
+  let at = v.change(json!({"op":"music","action":"place","source_ms":120}));
+  assert_eq!(at["target"], "playhead");
+  assert_eq!(at["tape_ms"], position);
+  assert_eq!(v.state["tape_ms"], position);
+  v.reject(json!({"op":"redo"}));
+}
+
+#[test]
+#[ignore = "uses a hidden native project viewer"]
+fn music_place_and_undo_on_another_tab_preserve_the_monitor() {
+  let (_folder, mut v, id) = cues();
+  let before = v.state["music"].clone();
+  let video = v.timeline();
+  v.change(json!({"op":"project","action":"open","sequence_id":"second","background":true}));
+  let other = |v: &Viewer| v.call(json!({"op":"music","target_sequence":"second"}))["data"].take();
+  v.change(
+    json!({"op":"assets","action":"set_music","asset_id":id,"target_sequence":"second","level":32}),
+  );
+  let mut request = json!({"op":"music","action":"place","target_sequence":"second","hit":1,
+    "shot_id":"first-shot-id","dry_run":true});
+  let plan = v.call(request.clone())["data"].take();
+  assert_eq!(plan["target"], "start");
+  assert_eq!(plan["start_ms"], -750);
+  assert_eq!(other(&v)["start_ms"], 0);
+  request["dry_run"] = json!(false);
+  assert_eq!(v.change(request), plan);
+  assert_eq!(other(&v)["start_ms"], -750);
+  v.change(json!({"op":"undo","target_sequence":"second"}));
+  assert_eq!(other(&v)["start_ms"], 0);
+  v.change(json!({"op":"undo","target_sequence":"second"}));
+  assert_eq!(other(&v)["attached"], false);
+  v.change(json!({"op":"redo","target_sequence":"second"}));
+  v.change(json!({"op":"redo","target_sequence":"second"}));
+  assert_eq!(other(&v)["start_ms"], -750);
+  assert_eq!(other(&v)["level"], 32);
+  assert_eq!(v.state["music"], before);
+  assert_eq!(v.state["tape_ms"], 120);
+  assert_eq!(v.state["sequence_id"], "first");
+  assert_eq!(v.timeline(), video);
+}
+
+#[cfg(feature = "visual-tests")]
+#[test]
+#[ignore = "uses a hidden native project viewer"]
+fn music_move_previews_and_snaps_one_hit_without_seeking_or_changing_the_mix() {
+  let (_folder, mut v, id) = cues();
+  let video = v.timeline();
+  v.change(json!({"op":"assets","action":"set_music","asset_id":id,"start_ms":-70,"level":42}));
+  let original = v.state["music"].clone();
+  let head = v.state["edit"]["history"]["head"].as_u64().unwrap();
+  let width = f64::from(v.capture().width() - 132);
+  // The first transient at 750 ms is visible at 680 ms, the center of the
+  // strip. Drop two pixels short of the cut to exercise the snap tolerance.
+  let dx = (-360. * width / 1360.).round() as i32 + 2;
+  let hold = json!({"op":"test_monitor","control":"music-move","drag_px":dx,"down":true});
+  let release = json!({"op":"test_monitor","control":"music-move","down":false});
+  let plan = v
+    .call(json!({"op":"music","action":"place","hit":1,"shot_id":"cutaway","dry_run":true}))["data"]
+    .take();
+  v.change(json!({"op":"test_monitor","control":"music-move","drag_px":2}));
+  assert_eq!(v.state["music"], original);
+  v.change(hold.clone());
+  assert_eq!(v.state["music"]["drag"], plan);
+  assert_eq!(v.state["music"]["start_ms"], -70);
+  assert_eq!(v.state["edit"]["history"]["head"], head);
+  v.reject(json!({"op":"music","action":"set","level":75}));
+  v.change(json!({"op":"test_monitor","control":"key-escape"}));
+  assert_eq!(v.state["music"], original);
+  v.change(json!({"op":"test_monitor","control":"music-move","drag_px":width as i32}));
+  assert_eq!(v.state["music"], original);
+  v.change(hold.clone());
+  v.change(release);
+  assert_eq!(v.state["music"]["start_ms"], -430);
+  assert_eq!(v.state["music"]["level"], 42);
+  assert_eq!(v.state["music"]["drag"], Value::Null);
+  assert_eq!(v.state["tape_ms"], 120);
+  assert_eq!(v.timeline(), video);
+  v.change(json!({"op":"undo"}));
+  assert_eq!(v.state["music"], original);
+  v.change(json!({"op":"redo"}));
+  assert_eq!(v.state["music"]["start_ms"], -430);
+  assert_eq!(v.state["tape_ms"], 120);
+  v.change(json!({"op":"undo"}));
+  v.change(json!({"op":"view","waveforms":false}));
+  v.change(hold);
+  assert_eq!(v.state["music"]["drag"]["hit"], Value::Null);
+  assert_eq!(v.state["music"]["drag"]["target"], "cut");
+  v.change(json!({"op":"test_monitor","control":"key-escape"}));
+  assert_eq!(v.state["music"], original);
+  assert_eq!(v.state["window_active"], false);
+  assert_eq!(v.state["window_visible"], false);
+}

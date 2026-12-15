@@ -52,6 +52,7 @@ pub(super) struct SourceTape {
   thumb_grab: Option<f32>,
   detached: bool,
   drag: Option<Drag>,
+  pub(super) music_drag: Option<music::Drag>,
   pub(super) wheel_seek: Option<(u64, std::time::Instant)>,
   order: order::Order,
   hover: Option<Hover>,
@@ -197,6 +198,10 @@ impl SourceTape {
   pub(super) fn timing(&self) -> &crate::timing::Timeline {
     self.map.timing()
   }
+
+  pub(super) fn nearest_join(&self, at: u64) -> Option<u64> {
+    self.map.nearest_cut(at).map(|cut| cut.join_ms)
+  }
   pub(super) fn note_position(
     &self,
     index: usize,
@@ -316,6 +321,7 @@ impl SourceTape {
   pub(super) fn cancel(&mut self) {
     self.stop_autoplay();
     self.cancel_move();
+    self.music_drag = None;
     self.drag = None;
     self.wheel_seek = None;
     self.thumb_grab = None;
@@ -352,6 +358,7 @@ impl SourceTape {
 
   pub(super) fn dragging(&self) -> bool {
     self.drag.is_some()
+      || self.music_drag.is_some()
       || self.thumb_grab.is_some()
       || self.moving_shot()
       || self.wheel_seek.is_some()

@@ -2,7 +2,7 @@ mod history;
 mod view;
 
 use super::*;
-use history::{Focus, History, Shot};
+use history::{Focus, History, Replay, Shot};
 pub(super) use view::{HANDLE_HEIGHT, INSERT};
 
 #[derive(Default)]
@@ -100,6 +100,30 @@ impl SourceTape {
 }
 
 impl Review {
+  // Store only committed mix changes. A pointer gesture contributes one
+  // undo step, and monitor-only changes like showing hits contribute none.
+  pub(in crate::review) fn remember_music(
+    &mut self,
+    parked: Option<&str>,
+    before: Option<music::MusicSettings>,
+  ) {
+    if parked.is_none() && (self.preview.is_none() || self.comparing_versions()) {
+      return;
+    }
+    let after = self.edit_view(parked).music.history_settings();
+    if before == after {
+      return;
+    }
+    let (_, tape) = self.edit_tape_mut(parked);
+    let shots = tape.shots().collect::<Vec<_>>();
+    tape.order.history.initialize(&tape.recipe);
+    tape.order.history.music(&shots, before, after);
+    tape.dismiss_exit();
+    if parked.is_none() {
+      self.drafts.clear_copy();
+    }
+  }
+
   pub(in crate::review) fn can_trim(&self) -> bool {
     self.can_change_shots()
       && !self.tape.order_exit_pending()
@@ -328,10 +352,15 @@ impl Review {
     cx: &mut Context<Self>,
   ) -> Result<(), String> {
     let (clips, tape) = self.edit_tape_mut(parked);
+    let replay = match action {
+      Action::Undo => tape.order.history.replay(false),
+      Action::Redo => tape.order.history.replay(true),
+      _ => None,
+    };
     let (shots, focus) = tape
       .revise_order(clips, action)
-      .ok_or("No available shot history in this sequence.")?;
-    self.install_target(parked, shots, focus, cx);
+      .ok_or("No available edit history in this sequence.")?;
+    self.install_target(parked, shots, focus, replay, cx);
     Ok(())
   }
 
@@ -346,7 +375,7 @@ impl Review {
     }
     let (clips, tape) = self.edit_tape_mut(parked);
     if let Some(shots) = tape.revise_effects(clips, next)? {
-      self.install_target(parked, shots, Focus::Playhead, cx);
+      self.install_target(parked, shots, Focus::Playhead, None, cx);
     }
     Ok(())
   }
@@ -369,7 +398,7 @@ impl Review {
     if !tape.revise_intervals(clips, &after)? {
       return Ok(false);
     }
-    self.install_target(parked, after, Focus::Playhead, cx);
+    self.install_target(parked, after, Focus::Playhead, None, cx);
     Ok(true)
   }
 
@@ -378,18 +407,49 @@ impl Review {
     parked: Option<&str>,
     shots: Vec<Shot>,
     focus: Focus,
+    replay: Option<Replay>,
     cx: &mut Context<Self>,
   ) {
-    let Some(id) = parked else {
-      return self.install_shots(shots, focus, cx);
+    if let Some(Replay::Music(settings)) = replay {
+      return self.revisit_music(parked, settings, cx);
+    }
+    let keep_clock = self
+      .edit_view(parked)
+      .tape
+      .same_timing(&self.library.clips, &shots);
+    if let Some(id) = parked {
+      self.install_parked(id, shots, keep_clock);
+    } else {
+      self.install_shots(shots, focus, keep_clock, cx);
+    }
+    if let Some(Replay::Both(settings)) = replay {
+      return self.revisit_music(parked, settings, cx);
+    }
+    if replay.is_some() || keep_clock {
+      return;
+    }
+
+    // Only a new timing edit chooses between the finished mix and the
+    // independent score. Undo and redo recover the exact previous settings.
+    let target = self.edit_view(parked);
+    let Ok(current) = target.music.settings() else {
+      return;
     };
+    let next = self.music_after_change(parked, current.clone(), target.tape.shots());
+    if next != current {
+      let (_, tape) = self.edit_tape_mut(parked);
+      tape.order.history.link_music(current, next.clone());
+      self.restore_tab_music(parked, next, cx);
+    }
+  }
+
+  fn install_parked(&mut self, id: &str, shots: Vec<Shot>, keep_clock: bool) {
     let tab = self.tabs.get_mut(id).unwrap();
     let anchor = tab
       .tape
       .map
       .at(tab.bookmark.position)
       .map(|(row, source)| (tab.tape.map.entry(row).unwrap().index, source));
-    let keep_clock = tab.tape.same_timing(&self.library.clips, &shots);
     tab.tape.commit_shots(&self.library.clips, shots);
     if !keep_clock {
       tab.bookmark.position = anchor
@@ -407,11 +467,16 @@ impl Review {
             .position
             .min(tab.tape.duration().saturating_sub(1))
         });
-      self.target_soundtrack_changed(parked, cx);
     }
   }
 
-  fn install_shots(&mut self, shots: Vec<Shot>, focus: Focus, cx: &mut Context<Self>) {
+  fn install_shots(
+    &mut self,
+    shots: Vec<Shot>,
+    focus: Focus,
+    keep_clock: bool,
+    cx: &mut Context<Self>,
+  ) {
     let (row, pair) = match focus {
       Focus::Row(row) => (row, None),
       Focus::Playhead => (
@@ -429,7 +494,6 @@ impl Review {
     };
     // A source instant can occupy a long hold. Keep the precise output
     // position when changing only the visual treatment of an edit.
-    let keep_clock = self.tape.same_timing(&self.library.clips, &shots);
     let clock =
       (focus == Focus::Playhead && pair.is_none() && keep_clock).then(|| self.tape_position());
 
@@ -439,7 +503,6 @@ impl Review {
     self.tape.commit_shots(&self.library.clips, shots);
     if !keep_clock {
       self.refresh_library_uses(cx);
-      self.target_soundtrack_changed(None, cx);
     }
     // Invalidate the old player's pending seeks and the old neighbor decoder.
     self.selected = None;
@@ -484,13 +547,7 @@ impl Review {
       cx.notify();
       return;
     }
-    self.pause_monitor(cx);
-    self.tape.stop_autoplay();
-    self.music.pause();
-    if let Ok(player) = &mut self.player {
-      player.pause();
-    }
-    self.refresh_player(cx);
+    self.pause_for_input(cx);
     cx.notify();
   }
 

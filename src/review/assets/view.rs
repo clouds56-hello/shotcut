@@ -188,6 +188,15 @@ impl Review {
     else {
       return row;
     };
+    if self.tape.music_drag.is_some() {
+      return row
+        .text_color(rgb(ACCENT))
+        .child(div().truncate().child(if compact {
+          "Move A2   ·   Esc to cancel"
+        } else {
+          "Move A2   ·   ⌥ Free move   ·   Esc to cancel"
+        }));
+    }
     if !self.can_trim() || self.source_dir.is_none() || self.comparison.active() {
       return row
         .text_color(rgb(MUTED))

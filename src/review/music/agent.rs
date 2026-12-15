@@ -12,6 +12,7 @@ enum Command {
     number: NonZeroUsize,
   },
   Set(Changes),
+  Place(placement::Request),
   Hits {
     #[serde(default)]
     offset: usize,
@@ -203,6 +204,7 @@ impl Review {
       "output_level": output_level,
       "duration_ms": track.map(|t| t.placement.duration_ms),
       "start_ms": referenced.then_some(start_ms),
+      "drag": target.tape.music_drag.as_ref().map(|drag| drag.plan),
       "level": referenced.then_some(mix.level),
       "enabled": referenced.then_some(mix.enabled),
       "solo": referenced.then_some(mix.solo),
@@ -250,6 +252,24 @@ impl Review {
     if parked.is_none() && self.comparing_versions() {
       return Err("Saved version comparison is read-only.".into());
     }
+    let plan = if let Command::Place(request) = &command {
+      if parked.is_none() && self.comparison.active() {
+        return Err("Finish comparing the cut before positioning the soundtrack.".into());
+      }
+      if parked.is_none()
+        && request.uses_playhead()
+        && (self.transport_rate() != 0. || self.snapshot.seeking || self.tape.handoff_pending())
+      {
+        return Err("Pause on the target frame or specify a timeline position.".into());
+      }
+      let plan = request.plan(&target)?;
+      if request.dry_run {
+        return Ok(json!(plan));
+      }
+      Some(plan)
+    } else {
+      None
+    };
     if parked.is_none()
       && (self.loading
         || self.drafts.busy()
@@ -280,6 +300,7 @@ impl Review {
       self.start_with_music(path, cx);
       return Ok(self.music_state_for(parked));
     }
+    let before = target.music.history_settings();
     if matches!(command, Command::Remove {}) {
       if !target.music.attached() && target.music.unresolved.is_none() {
         return Err("No music reference to remove.".into());
@@ -288,6 +309,7 @@ impl Review {
         self.drafts.clear_copy();
       }
       self.restore_tab_music(parked, None, cx);
+      self.remember_music(parked, before);
       return Ok(self.music_state_for(parked));
     }
     let join = parked.is_none().then(|| self.comparison_join()).flatten();
@@ -300,16 +322,17 @@ impl Review {
       Command::Set(changes) => {
         let (mix, placement) = changes.check(track.mix, track.placement, duration)?;
         track.mix = mix;
-        track.placement = placement;
-        if placement.start_ms != start {
-          track.hits.clear_undo();
-        }
+        track.set_start(placement.start_ms);
         if let Some(visible) = changes.show_hits {
           track.hits.visible = visible;
         }
         if changes.enabled == Some(true) || changes.solo == Some(true) {
           enable_tape = true;
         }
+      }
+      Command::Place(_) => {
+        let move_to = plan.expect("validated music placement");
+        track.set_start(move_to.start_ms);
       }
       Command::Align {} | Command::Undo {} => {
         let join = join.ok_or("Open a cut in Compare and wait for both frames.")?;
@@ -327,20 +350,21 @@ impl Review {
       music.pause();
     }
     music.error = None;
+    self.remember_music(parked, before);
     if let Some(id) = parked {
       if enable_tape {
         self.tabs.get_mut(id).unwrap().tape.enabled = true;
       }
-      return Ok(self.music_state_for(parked));
+    } else {
+      if enable_tape {
+        self.tape.enabled = true;
+      }
+      self.drafts.clear_copy();
+      self.focus_player(window, cx);
+      self.sync_music(cx);
+      cx.notify();
     }
-    if enable_tape {
-      self.tape.enabled = true;
-    }
-    self.drafts.clear_copy();
-    self.focus_player(window, cx);
-    self.sync_music(cx);
-    cx.notify();
-    Ok(self.music_state_for(parked))
+    Ok(plan.map_or_else(|| self.music_state_for(parked), |p| json!(p)))
   }
 }
 

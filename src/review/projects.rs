@@ -377,17 +377,6 @@ impl Review {
     current
   }
 
-  pub(super) fn target_soundtrack_changed(&mut self, parked: Option<&str>, cx: &mut Context<Self>) {
-    let target = self.edit_view(parked);
-    let Ok(current) = target.music.settings() else {
-      return;
-    };
-    let next = self.music_after_change(parked, current.clone(), target.tape.shots());
-    if next != current {
-      self.restore_tab_music(parked, next, cx);
-    }
-  }
-
   fn match_source(&mut self, shot_id: Option<&str>, cx: &mut Context<Self>) -> Result<(), String> {
     self.can_navigate_project()?;
     let frame = self.shot_source_frame(shot_id)?;

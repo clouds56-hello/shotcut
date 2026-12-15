@@ -1,12 +1,17 @@
 mod agent;
 mod attacks;
+mod drag;
 mod hits;
+mod lane;
+mod placement;
 mod prepare;
 mod timing;
 mod view;
 
 use super::*;
 use crate::media::MusicPlayer;
+pub(super) use drag::Drag;
+pub(super) use placement::aligned_start;
 pub(super) use prepare::{Analysis, PreparedPair};
 use std::sync::{
   Arc,
@@ -16,6 +21,9 @@ use timing::{Action, Placement};
 use waveforms::{Builder, Peaks};
 
 const MISSING_MUSIC: &str = "Saved music unavailable. Choose a replacement or remove the track.";
+const LILAC: u32 = 0xd4baff;
+const GOLD: u32 = 0xffcd78;
+const MAX_DISTANCE_MS: u64 = 350;
 
 pub(super) fn offset_label(start: i64) -> String {
   let sign = match start.cmp(&0) {
@@ -131,6 +139,10 @@ struct Track {
 }
 
 impl Track {
+  fn settings(&self) -> MusicSettings {
+    MusicSettings::snapshot(self.path.clone(), self.placement.start_ms, self.mix)
+  }
+
   fn update(&mut self, target: Option<u64>, volume: u8) -> bool {
     let Some(player) = &self.player else {
       return true;
@@ -225,9 +237,19 @@ impl Music {
     let Some(track) = &self.track else {
       return Ok(None);
     };
-    let settings = MusicSettings::snapshot(track.path.clone(), track.placement.start_ms, track.mix);
+    let settings = track.settings();
     settings.validate()?;
     Ok(Some(settings))
+  }
+
+  // A missing file is still a reference that the editor must be able to
+  // restore after a remove or a relink. Keep it out of public responses.
+  pub(super) fn history_settings(&self) -> Option<MusicSettings> {
+    self
+      .track
+      .as_ref()
+      .map(Track::settings)
+      .or_else(|| self.unresolved.clone())
   }
 
   pub(super) fn loading(&self) -> bool {
@@ -324,6 +346,37 @@ impl Review {
     }
   }
 
+  pub(super) fn revisit_music(
+    &mut self,
+    parked: Option<&str>,
+    saved: Option<MusicSettings>,
+    cx: &mut Context<Self>,
+  ) {
+    if parked.is_none() {
+      self.drafts.clear_copy();
+    }
+    // Reuse the analyzed audio for level and timing changes. A track
+    // replacement can decode in the background without reloading V1.
+    let music = self.tab_music_mut(parked);
+    if let (Some(settings), Some(track)) = (&saved, music.track.as_mut())
+      && settings.path == track.path
+    {
+      let moved = track.placement.start_ms != settings.start_ms;
+      track.set_start(settings.start_ms);
+      track.mix = settings.mix();
+      music.error = None;
+      if moved {
+        music.pause();
+      }
+      if parked.is_none() {
+        self.sync_music(cx);
+      }
+      cx.notify();
+    } else {
+      self.restore_tab_music(parked, saved, cx);
+    }
+  }
+
   pub(super) fn restore_tab_music(
     &mut self,
     parked: Option<&str>,
@@ -339,7 +392,7 @@ impl Review {
     }
     if let Some(saved) = settings {
       match saved.validate() {
-        Ok(()) => self.load_tab_music(parked, saved.path, cx),
+        Ok(()) => self.read_tab_music(parked, saved.path, false, cx),
         Err(error) => self.tab_music_mut(parked).error = Some(error),
       }
     }
@@ -367,6 +420,16 @@ impl Review {
     &mut self,
     parked: Option<&str>,
     path: PathBuf,
+    cx: &mut Context<Self>,
+  ) {
+    self.read_tab_music(parked, path, true, cx);
+  }
+
+  fn read_tab_music(
+    &mut self,
+    parked: Option<&str>,
+    path: PathBuf,
+    replacing: bool,
     cx: &mut Context<Self>,
   ) {
     if let Some(id) = parked {
@@ -401,8 +464,12 @@ impl Review {
         });
         match track {
           Ok(track) => {
+            let before = music.history_settings();
             music.track = Some(track);
             music.unresolved = None;
+            if replacing {
+              view.remember_music(owner.as_deref(), before);
+            }
           }
           Err(_) if music.unresolved.is_some() => {
             music.error = Some(MISSING_MUSIC.into());
@@ -517,10 +584,12 @@ impl Review {
       }
       return;
     }
+    let before = self.music.history_settings();
     if let Some(track) = self.music.track.as_mut() {
       track.mix.enabled = !self.tape.enabled || !track.mix.enabled;
       self.tape.enabled = true;
       self.music.error = None;
+      self.remember_music(None, before);
       self.focus_player(window, cx);
       self.sync_music(cx);
       cx.notify();

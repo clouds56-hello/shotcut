@@ -405,9 +405,10 @@ impl Review {
       .when(full, |d| {
         d.child(div().pb_1().text_color(rgb(MUTED)).child(label))
       })
-      .when(!expanded && self.sequence_music_changed(), |d| {
-        d.child(div().text_color(rgb(0xf2b76a)).child("Soundtrack changed"))
-      })
+      .when(
+        !expanded && !has_edits && self.sequence_music_changed(),
+        |d| d.child(div().text_color(rgb(0xf2b76a)).child("Soundtrack changed")),
+      )
       .children(rows)
   }
 

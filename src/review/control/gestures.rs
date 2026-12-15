@@ -191,6 +191,7 @@ impl Review {
       "cancel-wipe-drag" => ("wipe-divider", true),
       "cancel-source-pan" => ("source-picture", true),
       "cancel-primary-pan" => ("primary-picture", true),
+      "cancel-music-move" => ("music-move", true),
       other => (other, false),
     };
     let along_y = control == "wipe-divider" && !self.vertical_wipe();
@@ -201,6 +202,7 @@ impl Review {
           | "wipe-divider"
           | "source-ruler"
           | "asset-wave"
+          | "music-move"
           | "record-ruler"
           | "source-picture"
           | "primary-picture"
@@ -208,7 +210,7 @@ impl Review {
       || (cancel && drag_px.is_none())
     {
       return Err(
-        "Use a drag distance for a picture, viewer ruler, tape overview or wipe divider.".into(),
+        "Use a drag distance for a picture, waveform, A2 name, ruler, tape overview or wipe divider.".into(),
       );
     }
     let entering = self.clock.editing(window);
@@ -307,7 +309,16 @@ impl Review {
     {
       return Err("Pause the viewer and select a control on the current page.".into());
     }
-    if down.is_some() != matches!(control, "hold-source" | "key-b") {
+    let hold_drag = control == "music-move" && down == Some(true);
+    if control == "music-move" {
+      if down.is_some()
+        && (cancel
+          || hold_drag != drag_px.is_some()
+          || !hold_drag && self.tape.music_drag.is_none())
+      {
+        return Err("Start an A2 drag with a distance and release it without a distance.".into());
+      }
+    } else if down.is_some() != matches!(control, "hold-source" | "key-b") {
       return Err("Only hold-source and key-b require a down state.".into());
     }
     if let Some((gesture, id @ ("source-picture" | "primary-picture"))) = control.split_once('-')
@@ -346,6 +357,7 @@ impl Review {
       _ => (control, false),
     };
     let (key, position) = match control {
+      "music-move" if down == Some(false) => (None, Some(window.mouse_position())),
       "key-b" => (Some("b"), None),
       "key-g" => (Some("g"), None),
       "key-s" => (Some("s"), None),
@@ -434,7 +446,9 @@ impl Review {
         if cancel {
           cancel_drag(window, cx);
         }
-        mouse_button(window, cx, position, false);
+        if !hold_drag {
+          mouse_button(window, cx, position, false);
+        }
       } else if let Some(down) = down {
         dispatch(down, window, cx);
       } else {

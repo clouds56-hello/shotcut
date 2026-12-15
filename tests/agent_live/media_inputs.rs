@@ -1,5 +1,8 @@
 use super::*;
 
+#[path = "media_inputs/music.rs"]
+mod music;
+
 fn project() -> (tempfile::TempDir, PathBuf) {
   let folder = tempfile::tempdir().unwrap();
   let root = folder.path().canonicalize().unwrap();
@@ -153,6 +156,12 @@ fn media_inputs_project_import_timeline_export_and_portable_reopen() {
   v.reject(json!({"op":"assets","action":"set_music","asset_id":song,"start_ms":1440}));
   v.change(json!({"op":"assets","action":"set_music","asset_id":song,"start_ms":150,"level":60}));
   assert_eq!(v.state["music"]["attached"], true);
+  assert_eq!(v.state["music"]["start_ms"], 150);
+  assert_eq!(v.state["music"]["level"], 60);
+  v.change(json!({"op":"undo"}));
+  assert_eq!(v.state["music"]["attached"], false);
+  assert_eq!(v.timeline(), inserted);
+  v.change(json!({"op":"redo"}));
   assert_eq!(v.state["music"]["start_ms"], 150);
   assert_eq!(v.state["music"]["level"], 60);
   v.change(json!({"op":"edit","action":"save"}));

@@ -476,6 +476,9 @@ impl Render for Review {
       self.restore_source_viewer(source, window, cx);
     }
     self.viewer.clear_frame();
+    if !self.offscreen && !window.is_window_active() {
+      self.tape.music_drag = None;
+    }
     self.control.rendered(self.agent_pending());
     if self.assets.docked() && !self.can_dock_assets() {
       self.assets.close_dock();

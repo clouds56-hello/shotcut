@@ -190,7 +190,7 @@ impl Pool {
     }
   }
 
-  fn stop(&mut self) {
+  pub(super) fn stop(&mut self) {
     let duration = self.audio().map_or(0, |a| a.duration_ms);
     self.audition.pause(duration);
     self.audition.scrubbing = false;
@@ -306,16 +306,6 @@ impl Review {
     self.focus_player(window, cx);
     cx.notify();
     Ok(())
-  }
-
-  fn pause_for_input(&mut self, cx: &mut Context<Self>) {
-    self.tape.stop_autoplay();
-    self.pause_monitor(cx);
-    if let Ok(player) = &mut self.player {
-      player.pause();
-    }
-    self.refresh_player(cx);
-    self.music.pause();
   }
 
   fn audition_asset(&mut self, playing: bool, cx: &mut Context<Self>) -> Result<(), String> {

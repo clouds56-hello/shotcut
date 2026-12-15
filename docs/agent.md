@@ -95,6 +95,7 @@ Open an editable sequence first. The example assumes two IDs from the list. Repl
 - In `clips`, the `kind` field identifies `image` and `video`. For images, `max_hold_ms` is a placement limit. The hold shown in V1 equals `timeline_end_ms - timeline_start_ms` on the shot, including overlapping transitions. An unrated image has `image_quality` set to null. This also applies to older imported stills with the automatic placeholder score. Explicit ratings remain available and the original metadata stays on disk.
 - `set_music` replaces the sequence's single music track, enables it and clears solo. A negative start skips the beginning of the song. The default is 0 ms at level 25. See [music controls](agent-music.md) for subsequent adjustments. The default placement ignores the audition position.
 - When `capabilities.assets_align_playheads` is true, send `{"op":"assets","action":"set_music","asset_id":"<score>","align_playheads":true}` to place the paused audio sample at the target sequence's playhead. Omit `start_ms` in this mode. Seek both players and wait for them to settle first. With a timeline at 500 ms and audio at 750 ms the resulting start is −250 ms. `state.assets.aligned_start_ms` previews the offset for the active edit when both positions are valid. A parked target uses its own saved playhead. The response contains the applied `start_ms`.
+- To reposition the attached A2 track and keep its mix, use [music.place](agent-music.md#position-the-attached-track). Check `capabilities.music_place` and use `dry_run:true` to inspect a proposed offset before applying it.
 - Both writes accept `target_sequence`, `if_timeline` and `if_revision`. For a background edit, open the target in the background and leave the photo browser closed. Prepare each input, wait, then specify the target on the write. Refresh timeline and revision guards after each edit.
 - Check the [render job](render-engine.md#follow-a-job) until completion. Audio remains continuous over stills. The default export uses the program view.
 
@@ -539,7 +540,7 @@ For example, this trims the second shot in the [sample project](../README.md#ope
 ```
 
 - The response `state` describes the visible player. Read the requested sequence's result in `data`. Use `state.edit.draft_sequences` for unsaved tabs and `project.list` for each sequence's `open`, `draft` and `latest_version`. A background save returns a pending acknowledgement. Wait for completion and check `state.edit.error` and the saved version.
-- `target_sequence` supports `timeline`, `timeline_marks`, `edit_index`, `trim`, `move`, `remove`, `undo`, `redo`, `shot`, `speed`, `transition`, `camera`, effects list/sample/keys/view/patch/replace/bypass, assets insert_image/set_music, music state/hits/load/set/remove, edit export/save and render frame/range/export. Render status and cancellation use the job ID. Each job reports its sequence ID.
+- `target_sequence` supports `timeline`, `timeline_marks`, `edit_index`, `trim`, `move`, `remove`, `undo`, `redo`, `shot`, `speed`, `transition`, `camera`, effects list/sample/keys/view/patch/replace/bypass, assets insert_image/set_music, music state/hits/load/set/place/remove, edit export/save and render frame/range/export. Render status and cancellation use the job ID. Each job reports its sequence ID.
 - Playback, seeking, focus and cut comparison belong to the visible player. Leave them alone when editing in the background. A pending proposed cut must be resolved on its tab before further background writes.
 - A missing target or an unsupported targeted operation fails. The viewer checks `if_timeline` and `if_effects` against the addressed sequence. After the reviewer switches tabs, an unscoped edit can fail if the last agent target differs from the visible sequence. Keep using explicit IDs to prevent an edit from landing on another sequence with matching shot names.
 - The viewer records applied changes in each `.cut` document. Use Save to assign a version number. In a legacy project drafts live in memory until saved. Explicitly discarding the visible draft leaves other tabs intact.
@@ -592,7 +593,7 @@ Send dependent requests one at a time. These examples show individual payloads.
 {"op":"wait"}
 ```
 
-Shot and marker numbers start at one. A move targets the final slot. The sequence must keep at least one shot. Undo and redo cover moves, removals and trims in previews, and flags in source review.
+Shot and marker numbers start at one. A move targets the final slot. The sequence must keep at least one shot. Undo and redo follow the order of picture, effects and music edits in a sequence. One A2 drag or mix update makes one step. In source review, undo and redo apply to flags.
 
 During cut comparison, `timeline` shows the retained intervals and tape positions. The cut reference and edit export include the proposed adjustments. Send `{"op":"cut","action":"apply"}` to adopt both edges as one undoable change and stay in Compare. This leaves the draft unsaved. Saving directly with an adjusted cut also adds the adjustment to undo history and creates a new version. See [saved edits and A/B](agent-edits.md) and [music and hit alignment](agent-music.md).
 
@@ -663,7 +664,7 @@ The optional positive integer counts changed replies, including the initial snap
 | `decisions` | Review flags across all clips. |
 | `view` | Filters, panels and timeline view. |
 | `playback` | Current shot, transport transitions, marks, active range handle and paused playhead. Normal frame advance during playback is omitted. |
-| `music` | Track and mix settings. |
+| `music` | Track, mix settings and the live A2 drag preview. |
 
 The viewer compares snapshots roughly every 120 ms. Several changes can appear together, and a change reversed between samples can go unseen. There is no event replay. A reply can show work in progress. Use `wait` when you need a settled result, then read the relevant details again.
 
@@ -795,6 +796,8 @@ To test a rendered handle, set marks, wait for the scene and send `{"op":"marks"
 With `visual-tests` in a settled offscreen window, `{"op":"source_tape","action":"test_pointer","anchor":0.7}` moves over the upper filmstrip. The anchor is in the half-open interval from zero to one. Add `"click":true` to seek or omit the anchor to leave the strip. Use `files.test_click` with row one and `open_tape_skim` or `end_tape_skim` to exercise the pinned preview controls.
 
 In a paused offscreen sequence, use `{"op":"test_monitor","control":"studio-framing"}` to click a measured monitor tab. Other controls include `studio-program`, `studio-source`, `studio-a`, `studio-b`, `studio-transition`, `studio-camera`, `studio-speed` and `key-g`. Send `{"op":"test_monitor","control":"hold-source","down":true}` and then repeat with `false` to exercise the eye button. Use `key-b` with the same booleans for the keyboard. These events stay inside the hidden GPUI scene. Wait for a rendered frame between gestures.
+
+With an attached A2 track, send `{"op":"test_monitor","control":"music-move","drag_px":-40}` to drag from the center of the visible name strip. Add `"down":true` to hold the preview, read `state.music.drag`, then send `{"op":"test_monitor","control":"music-move","down":false}` to release or `key-escape` to cancel. The `cancel-music-move` control exercises a drag and Escape in one call.
 
 On an offscreen project timeline, use `test_monitor` with `compare-timeline` for the toolbar or `compare-revision` for the default reference row in Changes. Use `key-compare-timeline` for Shift-V, `key-edit-active` for E and `back-to-review` for the return button. In A/B, `inspect-changes` opens the comparison table and `inspect-overview` returns to the shot.
 

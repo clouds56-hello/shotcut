@@ -546,7 +546,9 @@ impl Review {
     let h = &self.drafts.book.files[id];
     if target.music.loading() {
       if let Some(op) = agent_op
-        && (target.tape.changed_cut || op.starts_with("music") || op == "project.replace")
+        && (target.tape.changed_cut
+          || op.starts_with("music")
+          || matches!(op, "project.replace" | "undo" | "redo"))
       {
         self.drafts.book.pending.insert(id.into(), op.into());
       }

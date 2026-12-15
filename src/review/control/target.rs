@@ -43,7 +43,10 @@ fn supports_target(command: &Value) -> bool {
       action,
       "list" | "sample" | "keys" | "patch" | "replace" | "bypass" | "view"
     ),
-    Some("music") => matches!(action, "" | "state" | "load" | "set" | "remove" | "hits"),
+    Some("music") => matches!(
+      action,
+      "" | "state" | "load" | "set" | "place" | "remove" | "hits"
+    ),
     Some("render") => matches!(action, "frame" | "range" | "export"),
     _ => false,
   }

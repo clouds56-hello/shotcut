@@ -107,11 +107,17 @@ impl Review {
     if self.comparing_versions() {
       available -= 64.;
     }
-    self.studio.tracks.fit(
+    let mut tracks = self.studio.tracks.fit(
       small,
       !self.waveforms.hidden && self.source_dir.is_some(),
       available,
-    )
+    );
+    // Keep the auto-sized waveform legible beneath the A2 name strip.
+    if self.music.attached() && !self.waveforms.hidden && self.studio.tracks.audio_height == 0 {
+      let spare = available - tracks.video - tracks.source_audio - tracks.music;
+      tracks.music += spare.floor().clamp(0., 14.);
+    }
+    tracks
   }
 
   pub(in crate::review) fn set_timeline_options(&mut self, open: bool) {

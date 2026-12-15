@@ -159,7 +159,10 @@ fn read_only(command: &Value) -> bool {
     Some("project") => action == Some("list"),
     Some("trim") => command["dry_run"] == true,
     Some("edit" | "notes") => matches!(action, Some("list" | "export")),
-    Some("music") => matches!(action, None | Some("state" | "hits" | "tracks")),
+    Some("music") => {
+      matches!(action, None | Some("state" | "hits" | "tracks"))
+        || (action == Some("place") && command["dry_run"] == true)
+    }
     _ => false,
   }
 }
@@ -721,17 +724,22 @@ impl Review {
       return Err("Wait for the new clip before reloading the library.".into());
     }
     if write && parked.is_none() {
-      let offscreen_clock =
+      let test_input =
         cfg!(feature = "visual-tests") && self.offscreen && command["op"] == "test_monitor";
+      let finish_test_drag = test_input
+        && self.tape.music_drag.is_some()
+        && command["drag_px"].is_null()
+        && (command["control"] == "key-escape"
+          || command["control"] == "music-move" && command["down"] == false);
       if self.clock.editing(window)
-        && !offscreen_clock
+        && !test_input
         && !(command["op"] == "project" && command["action"] == "focus")
       {
         return Err("Finish entering the viewer time with Enter or Esc.".into());
       }
       if self.loading
         || self.scrub.is_some()
-        || self.tape.dragging()
+        || self.tape.dragging() && !finish_test_drag
         || self.panel_drag.is_some()
         || self.viewer.dragging()
         || self.source_viewer_dragging()
@@ -831,11 +839,14 @@ impl Review {
           "project_actions":["list","library","open","source","match_frame","replace","focus","reload","snapshot","preview_snapshot","menu","previous","next"],
           "edit_actions":["list","picks","select","open","compare","compare_timeline","cancel_compare","switch","edit_active","save","export","keep_editing","return","discard"],
           "notes_actions":["list","add","update","resolve","jump","previous","next","panel","export"],
-          "music_actions":["state","tracks","load","set","hits","align","undo","remove"],
           "marks_actions":["in","out","go_in","go_out","adjust","clear","set","marker","next","previous","play","loop"],
           "transport_actions":playback::TRANSPORT, "cut_actions":playback::CUTS,
         });
         capabilities["comparison_layouts"] = json!(["split", "single", "wipe"]);
+        capabilities["music_actions"] = json!([
+          "state", "tracks", "load", "set", "hits", "place", "align", "undo", "remove"
+        ]);
+        capabilities["music_place"] = json!({"source":["source_ms","hit"],"target":["tape_ms","shot_id"],"default_target":"playhead","dry_run":true});
         capabilities["assets_actions"] = json!(assets::ACTIONS);
         capabilities["assets_layouts"] = json!(["dock", "browser"]);
         capabilities["assets_align_playheads"] = json!(true);

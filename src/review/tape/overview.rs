@@ -410,6 +410,7 @@ impl Review {
     } else {
       geometry
     };
+    let music_bounds = geometry.clone();
     let down = geometry.clone();
     let mark_bounds = geometry.clone();
     let marks = self
@@ -475,45 +476,35 @@ impl Review {
       )
       .children(audio)
       .when(lanes.height() > 0., |strip| strip.child(graph))
+      .when(preview, |strip| {
+        strip.child(
+          self
+            .music_clip(track_width, music_height - 1., music_bounds, cx)
+            .absolute()
+            .bottom_0()
+            .left_0()
+            .right_0()
+            .h(px(music_height - 1.)),
+        )
+      })
       .when(
-        preview && (!self.music.attached() || self.waveforms.hidden),
+        !preview && music_height > 0. && !self.waveforms.hidden,
         |strip| {
-          strip.child(
-            div()
-              .absolute()
-              .bottom_0()
-              .left_0()
-              .right_0()
-              .h(px(music_height - 1.))
-              .pl_2()
-              .flex()
-              .items_center()
-              .bg(rgb(0x191522))
-              .text_size(px(10.))
-              .text_color(rgb(MUTED))
-              .child(if self.waveforms.hidden {
-                "Waveforms hidden"
-              } else {
-                "No soundtrack"
+          strip.children(
+            self
+              .music
+              .lane(viewport.start()..viewport.end())
+              .map(|music| {
+                music
+                  .absolute()
+                  .bottom_0()
+                  .left(relative(fraction(viewport.start())))
+                  .right(relative(1. - fraction(viewport.end())))
+                  .h(px(music_height - 1.))
               }),
           )
         },
       )
-      .when(music_height > 0. && !self.waveforms.hidden, |strip| {
-        strip.children(
-          self
-            .music
-            .lane(viewport.start()..viewport.end())
-            .map(|music| {
-              music
-                .absolute()
-                .bottom_0()
-                .left(relative(fraction(viewport.start())))
-                .right(relative(1. - fraction(viewport.end())))
-                .h(px(music_height - 1.))
-            }),
-        )
-      })
       .when_some(self.tape.cut, |strip, cut| {
         strip
           .when(
@@ -626,7 +617,11 @@ impl Review {
         strip.child(self.key_hint(key, track_width, motion_top))
       })
       .children(self.insertion_line(music_height))
-      .when(self.tape.moving_shot(), |strip| strip.cursor_grabbing())
+      .children(self.music_guide(track_width, music_height))
+      .when(
+        self.tape.moving_shot() || self.tape.music_drag.is_some(),
+        |strip| strip.cursor_grabbing(),
+      )
       .map(|strip| Self::ruler_gestures(strip, wheel, timeline::Ruler::Tape, cx))
       .on_mouse_down(
         MouseButton::Left,
@@ -652,6 +647,14 @@ impl Review {
       )
       .on_mouse_move(cx.listener(move |view, event: &MouseMoveEvent, _, cx| {
         if let Some(bounds) = drag.get() {
+          if view.tape.music_drag.is_some() {
+            if event.pressed_button == Some(MouseButton::Left) {
+              view.move_music_drag(event.position.x, event.modifiers.alt, false, cx);
+            } else {
+              view.cancel_music_drag(cx);
+            }
+            return;
+          }
           if view.tape.dragging() {
             view.move_tape_drag(bounds, event.position, false, cx);
             return;
@@ -693,7 +696,9 @@ impl Review {
       .on_mouse_up(
         MouseButton::Left,
         cx.listener(move |view, event: &MouseUpEvent, _, cx| {
-          if let Some(bounds) = up.get() {
+          if view.tape.music_drag.is_some() {
+            view.move_music_drag(event.position.x, event.modifiers.alt, true, cx);
+          } else if let Some(bounds) = up.get() {
             view.move_tape_drag(bounds, event.position, true, cx);
           }
         }),
@@ -701,7 +706,9 @@ impl Review {
       .on_mouse_up_out(
         MouseButton::Left,
         cx.listener(move |view, event: &MouseUpEvent, _, cx| {
-          if view.tape.cancel_move() {
+          if view.tape.music_drag.is_some() {
+            view.cancel_music_drag(cx);
+          } else if view.tape.cancel_move() {
             cx.notify();
           } else if let Some(bounds) = outside.get() {
             view.move_tape_drag(bounds, event.position, true, cx);

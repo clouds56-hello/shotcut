@@ -2,8 +2,14 @@ use super::*;
 use gpui::{fill, point};
 use std::ops::Range;
 
-const GOLD: u32 = 0xffcd78;
-const MAX_DISTANCE_MS: u64 = 350;
+fn marker_range(times: &[u64], range: &Range<u64>, width: f32) -> Range<usize> {
+  let start = times.partition_point(|&ms| ms < range.start);
+  let end = times.partition_point(|&ms| ms < range.end);
+  if width < (end - start) as f32 * 6. {
+    return 0..0;
+  }
+  start..end
+}
 
 struct Undo {
   join_ms: u64,
@@ -67,20 +73,36 @@ impl Hits {
     }
   }
 
+  pub(super) fn visible_hit(
+    &self,
+    range: &Range<u64>,
+    width: f32,
+    at: u64,
+  ) -> Option<(usize, u64)> {
+    if !self.visible {
+      return None;
+    }
+    let visible = marker_range(&self.times, range, width);
+    let times = &self.times[visible.clone()];
+    let next = times.partition_point(|&ms| ms < at);
+    (next.saturating_sub(1)..(next + 1).min(times.len()))
+      .map(|i| (visible.start + i + 1, times[i]))
+      .min_by_key(|&(_, ms)| ms.abs_diff(at))
+  }
+
   pub fn markers(&self, range: Range<u64>) -> impl IntoElement {
     let times = self.times.clone();
     canvas(
       |_, _, _| (),
       move |bounds, _, window, _| {
         let width = f32::from(bounds.size.width);
-        let start = times.partition_point(|&ms| ms < range.start);
-        let end = times.partition_point(|&ms| ms < range.end);
+        let visible = marker_range(&times, &range, width);
         // Hide crowded markers on the overview until the user zooms in.
-        if end == start || width < (end - start) as f32 * 6. {
+        if visible.is_empty() {
           return;
         }
         let scale = width / (range.end - range.start) as f32;
-        for &time in &times[start..end] {
+        for &time in &times[visible] {
           let x = bounds.left() + px(((time - range.start) as f32 * scale).round());
           for (row, half) in [3., 2., 1., 0.].into_iter().enumerate() {
             let y = bounds.top() + px(row as f32);
@@ -113,6 +135,7 @@ impl Review {
   ) {
     let join = self.comparison_join();
     let duration = self.tape_duration();
+    let before = self.music.history_settings();
     let Some(track) = &mut self.music.track else {
       return;
     };
@@ -125,6 +148,9 @@ impl Review {
       track.hits.align(&mut track.placement, join, duration);
     } else {
       return;
+    }
+    if align {
+      self.remember_music(None, before);
     }
     self.focus_player(window, cx);
     cx.notify();
