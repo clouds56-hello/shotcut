@@ -10,6 +10,20 @@ use std::{
   rc::Rc,
 };
 
+pub(in crate::review) type MotionCenters =
+  Rc<RefCell<HashMap<(usize, studio::Section, usize), Point<Pixels>>>>;
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct MotionGesture {
+  shot_id: String,
+  inspector_section: studio::Section,
+  key_index: usize,
+  #[serde(default)]
+  hover_only: bool,
+  drag_px: Option<i16>,
+}
+
 pub(super) type Center = Rc<Cell<Option<Point<Pixels>>>>;
 pub(super) type ButtonCenters = Rc<RefCell<HashMap<(FileButton, usize), Point<Pixels>>>>;
 pub(super) type MonitorCenters = Rc<RefCell<HashMap<&'static str, Point<Pixels>>>>;
@@ -208,6 +222,64 @@ impl Review {
         draw_offscreen(window, cx);
         mouse_button(window, cx, position, false);
       }
+    });
+    Ok(())
+  }
+
+  pub(super) fn test_motion_key(
+    &self,
+    gesture: MotionGesture,
+    window: &mut Window,
+    cx: &mut Context<Self>,
+  ) -> Result<(), String> {
+    self.require_test_scene(window)?;
+    self.require_sequence_seek()?;
+    if self.transport_rate() != 0. || self.studio.hide_curves {
+      return Err("Pause the sequence with Camera and Speed visible.".into());
+    }
+    if gesture.hover_only && gesture.drag_px.is_some() {
+      return Err("Choose hover or drag.".into());
+    }
+    let row = self.agent_row(None, Some(&gesture.shot_id))?;
+    let mut position = *self
+      .control
+      .motion_keys
+      .borrow()
+      .get(&(row, gesture.inspector_section, gesture.key_index))
+      .ok_or("The key is outside the visible track or grouped with another key.")?;
+    // Round to physical pointer coordinates to exercise subpixel seeks.
+    position.x = position.x.round();
+    position.y = position.y.round();
+    window.defer(cx, move |window, cx| {
+      if window.is_visible() || window.is_window_active() {
+        return;
+      }
+      window.dispatch_event(
+        PlatformInput::MouseMove(MouseMoveEvent {
+          position,
+          ..Default::default()
+        }),
+        cx,
+      );
+      if gesture.hover_only {
+        return;
+      }
+      draw_offscreen(window, cx);
+      mouse_button(window, cx, position, true);
+      draw_offscreen(window, cx);
+      if let Some(delta) = gesture.drag_px {
+        position.x += px(f32::from(delta));
+        window.dispatch_event(
+          PlatformInput::MouseMove(MouseMoveEvent {
+            position,
+            pressed_button: Some(MouseButton::Left),
+            ..Default::default()
+          }),
+          cx,
+        );
+        draw_offscreen(window, cx);
+      }
+      mouse_button(window, cx, position, false);
     });
     Ok(())
   }

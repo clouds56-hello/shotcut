@@ -4,7 +4,7 @@ mod fingerprint;
 #[cfg(feature = "visual-tests")]
 mod gestures;
 #[cfg(feature = "visual-tests")]
-pub(super) use gestures::{FileButton, RulerGesture};
+pub(super) use gestures::{FileButton, MotionCenters, RulerGesture};
 mod playback;
 mod review;
 mod target;
@@ -32,6 +32,8 @@ pub(super) struct Connection {
   #[cfg(feature = "visual-tests")]
   monitor_buttons: gestures::MonitorCenters,
   #[cfg(feature = "visual-tests")]
+  pub(super) motion_keys: MotionCenters,
+  #[cfg(feature = "visual-tests")]
   pub(super) grid_slider: std::rc::Rc<std::cell::Cell<Option<Bounds<Pixels>>>>,
   #[cfg(feature = "visual-tests")]
   pub(super) tape_strip: std::rc::Rc<std::cell::Cell<Option<Bounds<Pixels>>>>,
@@ -56,6 +58,7 @@ impl Connection {
       self.tape_strip.set(None);
       self.file_buttons.borrow_mut().clear();
       self.monitor_buttons.borrow_mut().clear();
+      self.motion_keys.borrow_mut().clear();
       for center in &self.mark_centers {
         center.set(None);
       }
@@ -73,6 +76,8 @@ const OPS: &[&str] = &[
   "test_grid_slider",
   #[cfg(feature = "visual-tests")]
   "test_monitor",
+  #[cfg(feature = "visual-tests")]
+  "test_motion_key",
   "capabilities",
   "camera",
   "shot",
@@ -147,6 +152,8 @@ fn read_only(command: &Value) -> bool {
 enum Command {
   #[cfg(feature = "visual-tests")]
   WindowFrame {},
+  #[cfg(feature = "visual-tests")]
+  TestMotionKey(gestures::MotionGesture),
   #[cfg(feature = "visual-tests")]
   TestMonitor {
     control: String,
@@ -468,6 +475,7 @@ impl Review {
       "decision":self.flag_filter, "flag_counts":self.preview.is_none().then_some(self.flag_counts),
     });
     let sequence = self.preview.is_some();
+    view["hovered_key"] = json!(self.hovered_key_state());
     view["monitor_sections"] = json!(self.monitor_sections(layout.viewer, inspector));
     view["tape_overview"] = self.source_overview_state(window);
     view["file_mode"] = json!(self.files.mode);
@@ -778,6 +786,8 @@ impl Review {
         });
         return Ok(capabilities);
       }
+      #[cfg(feature = "visual-tests")]
+      Command::TestMotionKey(gesture) => self.test_motion_key(gesture, window, cx)?,
       #[cfg(feature = "visual-tests")]
       Command::TestMonitor { control, down } => self.test_monitor(&control, down, window, cx)?,
       #[cfg(feature = "visual-tests")]

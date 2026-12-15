@@ -47,7 +47,7 @@ pub(super) struct SourceTape {
   drag: Option<Drag>,
   pub(super) wheel_seek: Option<(u64, std::time::Instant)>,
   order: order::Order,
-  hover_ms: Option<u64>,
+  hover: Option<Hover>,
   neighbor: Option<Neighbor>,
   waiting_rate: Option<f32>,
   landing: Option<Landing>,
@@ -55,11 +55,33 @@ pub(super) struct SourceTape {
   pair_pass: Option<PairPass>,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Hover {
+  Time(u64),
+  Key(lanes::Key),
+}
+
+impl Hover {
+  fn time(self) -> u64 {
+    match self {
+      Self::Time(ms) => ms,
+      Self::Key(key) => key.ms,
+    }
+  }
+}
+
+#[derive(Clone, Copy)]
+enum DragTarget {
+  Tape,
+  Ruler,
+  Key(lanes::Key, gpui::Point<Pixels>),
+}
+
 struct Drag {
   // Moving a pinned playhead changes the window underneath the pointer.
   // Resolve the entire gesture on the clock captured at mouse down.
   origin: Viewport,
-  on_ruler: bool,
+  target: DragTarget,
   bounds: Bounds<Pixels>,
   time_ms: u64,
   resume_rate: f32,
@@ -189,7 +211,7 @@ impl SourceTape {
     // Keep the user's framing, including a viewport panned off the playhead.
     // Decoders and in-flight playback commands belong to the outgoing pass.
     self.neighbor = None;
-    self.hover_ms = None;
+    self.hover = None;
     self.landing = None;
     self.waiting_rate = None;
     self.clear_cut();
@@ -266,7 +288,7 @@ impl SourceTape {
     self.wheel_seek = None;
     self.thumb_grab = None;
     self.detached = false;
-    self.hover_ms = None;
+    self.hover = None;
   }
 
   fn clear_cut(&mut self) {
@@ -389,7 +411,7 @@ impl Review {
 
   pub(super) fn toggle_tape(&mut self, window: &mut Window, cx: &mut Context<Self>) {
     self.clear_skim(cx);
-    self.tape.hover_ms = None;
+    self.tape.hover = None;
     self.tape.enabled = !self.tape.enabled;
     self.tape.cancel();
     self.tape.neighbor = None;

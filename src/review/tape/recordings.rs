@@ -67,7 +67,7 @@ impl Review {
     self.clear_skim(cx);
     self.tape.viewport.focus(range.start, range.end);
     self.tape.detached = !self.tape.viewport.contains(self.tape_position());
-    self.tape.hover_ms = None;
+    self.tape.hover = None;
     self.focus_player(window, cx);
     cx.notify();
     Ok(())

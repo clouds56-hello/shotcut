@@ -38,7 +38,12 @@ impl Review {
   }
 
   pub(in crate::review) fn tape_skim_at_pointer(&self) -> bool {
-    self.tape.hover_ms.and_then(|t| self.tape_skim_point(t)) == self.skim.tape_target()
+    self
+      .tape
+      .hover
+      .map(Hover::time)
+      .and_then(|t| self.tape_skim_point(t))
+      == self.skim.tape_target()
   }
 
   pub(super) fn tape_skim_time(&self) -> Option<u64> {

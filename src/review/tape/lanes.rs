@@ -1,6 +1,10 @@
 //! Derived tracks share the video strip's viewport, playhead and hit tests.
+mod markers;
 use super::*;
+use crate::render::Side;
 use gpui::{PathBuilder, fill, point};
+pub(super) use markers::{Key, Markers};
+use studio::Section;
 
 pub(super) const GUTTER: f32 = 96.;
 pub(super) const RULER: f32 = 23.;
@@ -29,6 +33,20 @@ impl Lanes {
     }
   }
 
+  pub fn section(self, y: f32) -> Option<Section> {
+    (0.0..self.height())
+      .contains(&y)
+      .then_some(if y < self.camera {
+        Section::Camera
+      } else {
+        Section::Speed
+      })
+  }
+
+  fn speed_position(self, value: f32) -> f32 {
+    self.camera + 5. + value * (self.speed - 10.)
+  }
+
   pub fn height(self) -> f32 {
     self.camera + self.speed
   }
@@ -43,7 +61,6 @@ impl Review {
     music: f32,
     cx: &Context<Self>,
   ) -> Div {
-    use studio::Section;
     let (source_muted, music_level) = self.music.monitor_levels(self.tape.enabled, self.muted);
     let mute_icon = || Icon::Muted.glyph(0xff938b).size(px(13.));
     let track = |id: &'static str, label: &'static str, height: f32, color: u32| {
@@ -78,6 +95,9 @@ impl Review {
         !self.comparison.active() && !self.notes.composing(),
         |item| {
           item
+            .role(gpui::Role::Button)
+            .aria_label(format!("Inspect {label} at the playhead"))
+            .when(self.studio.section == section, |d| d.text_color(rgb(color)))
             .cursor_pointer()
             .hover(|s| s.bg(rgb(BORDER)))
             .tooltip(hint(format!("Inspect {label} at the playhead")))
@@ -200,14 +220,56 @@ struct Segment {
   end: f32,
   active: bool,
   camera: Option<u32>,
-  keys: Vec<f32>,
   curve: Vec<(f32, f32)>,
-  rate_keys: Vec<(f32, f32)>,
   speed: u32,
 }
 
 impl Review {
-  pub(super) fn motion_lanes(&self, lanes: Lanes, width: f32, top: f32, active: usize) -> Div {
+  // Camera and Speed inspect one input at a time. Their boundary follows
+  // an explicit source lock, while V1 keeps the edit's normal midpoint.
+  fn motion_range(&self, row: usize) -> std::ops::Range<u64> {
+    let timing = self.tape.timing();
+    match self.monitor_view().locked_side() {
+      None => timing.dominant_range(row),
+      Some(Side::Incoming) => {
+        let end = if row + 1 < self.visible.len() {
+          timing.start_ms(row + 1)
+        } else {
+          timing.end_ms(row)
+        };
+        timing.start_ms(row)..end
+      }
+      Some(Side::Outgoing) => {
+        let start = if row > 0 { timing.end_ms(row - 1) } else { 0 };
+        start..timing.end_ms(row)
+      }
+    }
+  }
+
+  pub(super) fn motion_lanes(
+    &self,
+    lanes: Lanes,
+    width: f32,
+    top: f32,
+    active: usize,
+  ) -> (Div, Markers) {
+    let mut markers = Markers::default();
+    if lanes.height() == 0. {
+      return (div(), markers);
+    }
+    #[cfg(feature = "visual-tests")]
+    if self.offscreen {
+      markers.centers = Some(self.control.motion_keys.clone());
+    }
+    let playhead = self.tape_position();
+    let active = if self.tape.drag.is_some() {
+      self
+        .monitor_view()
+        .point(self.tape.timing().sample(playhead as f64))
+        .row
+    } else {
+      active
+    };
     let viewport = self.tape.viewport;
     let timing = self.tape.timing();
     let x = |t| viewport.fraction(t) as f32 * width;
@@ -218,28 +280,21 @@ impl Review {
       .filter_map(|row| {
         let entry = &self.tape.map.entries()[row];
         let s = self.tape.recipe.shots.get(self.shot_id(entry.index));
-        let span = timing.dominant_range(row);
+        let span = self.motion_range(row);
         let begin = span.start.max(viewport.start());
         let end = span.end.min(viewport.end());
-        if begin >= end || x(end) - x(begin) < 0.5 {
+        if begin >= end || (active != row && x(end) - x(begin) < 0.5) {
           return None;
         }
         let chosen = active == row;
-        let mut keys = Vec::new();
-        let camera = s.and_then(|s| {
-          let path = s.camera.as_ref()?;
-          for t in path.output_keys(timing, row, &entry.source) {
-            if (begin..=end).contains(&t) && keys.last().is_none_or(|&last| x(t) - last >= 6.) {
-              keys.push(x(t));
-            }
-          }
-          Some(if s.bypass.camera {
+        let camera = s.filter(|s| s.camera.is_some()).map(|s| {
+          if s.bypass.camera {
             MUTED
           } else if chosen {
             ACCENT
           } else {
             0x57a7a4
-          })
+          }
         });
         let retimed = timing.retimed(row);
         let steps = if retimed {
@@ -262,36 +317,55 @@ impl Review {
             )
           })
           .collect();
-        let rate_keys = s
-          .into_iter()
-          .flat_map(|s| &s.speed.keyframes)
-          .filter(|key| entry.source.contains(&key.source_ms))
-          .filter_map(|key| {
-            let t = timing.position(row, key.source_ms)?;
-            (begin..end)
-              .contains(&t)
-              .then(|| (x(t), speed_y(timing.rate_at(row, t as f64))))
-          })
-          .collect();
+        let speed = if s.is_some_and(|s| s.bypass.speed) {
+          MUTED
+        } else if retimed || chosen {
+          SPEED
+        } else {
+          0x52688b
+        };
+        if s.is_some() {
+          let inset = 4_f32.min(width / 2.);
+          for section in [Section::Camera, Section::Speed] {
+            for (index, raw) in self.shot_key_times(row, section).into_iter().enumerate() {
+              let ms = section.key_time(raw, timing.end_ms(row), timing.duration_ms());
+              if !span.contains(&ms) || !viewport.contains(ms) {
+                continue;
+              }
+              let (y, color) = if section == Section::Camera {
+                (lanes.camera * 0.5 + 0.5, camera.unwrap_or(MUTED))
+              } else {
+                (
+                  lanes.speed_position(speed_y(timing.rate_at(row, ms as f64))),
+                  speed,
+                )
+              };
+              markers.add(
+                Key {
+                  row,
+                  section,
+                  index,
+                  ms,
+                },
+                (x(ms).clamp(inset, width - inset), y),
+                color,
+                chosen,
+                playhead,
+              );
+            }
+          }
+        }
         Some(Segment {
           start: x(begin),
           end: x(end),
           active: chosen,
           camera,
-          keys,
           curve,
-          rate_keys,
-          speed: if s.is_some_and(|s| s.bypass.speed) {
-            MUTED
-          } else if retimed || chosen {
-            SPEED
-          } else {
-            0x52688b
-          },
+          speed,
         })
       })
       .collect::<Vec<_>>();
-    div()
+    let graph = div()
       .absolute()
       .top(px(top))
       .left_0()
@@ -303,16 +377,9 @@ impl Review {
           |_, _, _| {},
           move |bounds, (), window, _| {
             let pos = |x: f32, y: f32| bounds.origin + point(px(x), px(y));
-            let diamond = |path: &mut PathBuilder, x: f32, y: f32, r: f32| {
-              path.move_to(pos(x - r, y));
-              path.line_to(pos(x, y - r));
-              path.line_to(pos(x + r, y));
-              path.line_to(pos(x, y + r));
-              path.close();
-            };
             for part in &segments {
               let c = lanes.camera;
-              let y = |v: f32| c + v * lanes.speed;
+              let y = |v: f32| lanes.speed_position(v);
               for (a, b, bg) in [
                 (0., c, if part.active { 0x183335 } else { 0x162225 }),
                 (
@@ -334,20 +401,6 @@ impl Review {
                   Bounds::from_corners(pos(part.start, c / 2.), pos(part.end, c / 2. + 1.)),
                   rgb(color),
                 ));
-                if !part.keys.is_empty() {
-                  let mut markers = PathBuilder::fill();
-                  for &x in &part.keys {
-                    diamond(
-                      &mut markers,
-                      x,
-                      c / 2. + 0.5,
-                      if part.active { 3.4 } else { 2.5 },
-                    );
-                  }
-                  if let Ok(shape) = markers.build() {
-                    window.paint_path(shape, rgb(color));
-                  }
-                }
               }
               let mut path = PathBuilder::stroke(px(1.6));
               for (i, &(x, v)) in part.curve.iter().enumerate() {
@@ -360,20 +413,12 @@ impl Review {
               if let Ok(shape) = path.build() {
                 window.paint_path(shape, rgb(part.speed));
               }
-              if !part.rate_keys.is_empty() {
-                let mut keys = PathBuilder::fill();
-                for &(x, v) in &part.rate_keys {
-                  diamond(&mut keys, x, y(v), 3.);
-                }
-                if let Ok(shape) = keys.build() {
-                  window.paint_path(shape, rgb(part.speed));
-                }
-              }
             }
           },
         )
         .size_full(),
-      )
+      );
+    (graph, markers)
   }
 }
 

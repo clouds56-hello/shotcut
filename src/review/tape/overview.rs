@@ -83,7 +83,7 @@ impl Review {
     let fraction = |time: u64| viewport.fraction(time) as f32;
     let skim_time = self.tape_skim_time();
     let hover_ms = skim_time
-      .or(self.tape.hover_ms)
+      .or(self.tape.hover.map(Hover::time))
       .filter(|ms| viewport.contains(*ms));
     let hover = hover_ms.and_then(|ms| tape.at(ms));
     let hover_sample = hover_ms
@@ -370,6 +370,20 @@ impl Review {
     let wheel = geometry.clone();
     let video_height = track_height + wave_height;
     let motion_top = lanes.ruler + video_height;
+    let (graph, markers) = self.motion_lanes(lanes, track_width, motion_top, active);
+    let markers = Rc::new(markers);
+    let hover_key = self.hovered_key();
+    let hit = {
+      let markers = markers.clone();
+      move |bounds: Bounds<Pixels>, pointer: gpui::Point<Pixels>| {
+        let x = f32::from(pointer.x - bounds.left());
+        let y = f32::from(pointer.y - bounds.top()) - motion_top;
+        lanes
+          .section(y)
+          .map(|section| (section, markers.hit(section, x, y)))
+      }
+    };
+    let press = hit.clone();
     let strip = div()
       .id("source-tape-overview")
       .relative()
@@ -401,9 +415,7 @@ impl Review {
           .children(selection),
       )
       .children(audio)
-      .when(lanes.height() > 0., |strip| {
-        strip.child(self.motion_lanes(lanes, track_width, motion_top, active))
-      })
+      .when(lanes.height() > 0., |strip| strip.child(graph))
       .when(
         preview && (!self.music.attached() || self.waveforms.hidden),
         |strip| {
@@ -539,12 +551,18 @@ impl Review {
           )
         },
       )
+      .when(lanes.height() > 0., |strip| {
+        strip.child(markers.overlay(motion_top, lanes.height(), hover_key))
+      })
       .children(overlaps.buttons)
       .children(self.note_markers(
         true,
         |time| viewport.contains(time).then(|| fraction(time)),
         cx,
       ))
+      .when_some(hover_key, |strip, key| {
+        strip.child(self.key_hint(key, track_width, motion_top))
+      })
       .children(self.insertion_line(music_height))
       .when(self.tape.moving_shot(), |strip| strip.cursor_grabbing())
       .map(|strip| Self::ruler_gestures(strip, wheel, timeline::Ruler::Tape, cx))
@@ -552,25 +570,50 @@ impl Review {
         MouseButton::Left,
         cx.listener(move |view, event: &MouseDownEvent, window, cx| {
           if let Some(bounds) = down.get() {
-            let y = f32::from(event.position.y - bounds.top()) - motion_top;
-            if preview && (0.0..lanes.height()).contains(&y) && !view.comparison.active() {
-              view.studio.section = if y < lanes.camera {
-                studio::Section::Camera
+            let target = if preview && event.position.y - bounds.top() < px(lanes::RULER) {
+              DragTarget::Ruler
+            } else if let Some((section, marker)) = press(bounds, event.position)
+              && view.require_sequence_seek().is_ok()
+            {
+              if let Some(key) = marker {
+                DragTarget::Key(key, event.position)
               } else {
-                studio::Section::Speed
-              };
-            }
-            let on_ruler = preview && event.position.y - bounds.top() < px(lanes::RULER);
-            view.begin_tape_drag(bounds, event.position, viewport, on_ruler, window, cx);
+                view.studio.section = section;
+                DragTarget::Tape
+              }
+            } else {
+              DragTarget::Tape
+            };
+            view.begin_tape_drag(bounds, event.position, viewport, target, window, cx);
           }
         }),
       )
       .on_mouse_move(cx.listener(move |view, event: &MouseMoveEvent, _, cx| {
         if let Some(bounds) = drag.get() {
-          view.move_tape_drag(bounds, event.position, false, cx);
-          if !preview && event.pressed_button.is_none() && !view.tape.dragging() {
+          if view.tape.dragging() {
+            view.move_tape_drag(bounds, event.position, false, cx);
+            return;
+          }
+          let marker = hit(bounds, event.position)
+            .and_then(|(_, key)| key)
+            .filter(|_| view.require_sequence_seek().is_ok());
+          let hover = marker.map(Hover::Key).or_else(|| {
+            let fraction = (event.position.x - bounds.left()) / bounds.size.width.max(px(1.));
+            let time = viewport.hit(f64::from(fraction))?;
+            let on_ruler = preview && event.position.y - bounds.top() < px(lanes::RULER);
+            Some(Hover::Time(if on_ruler {
+              viewport.ruler_time(time)
+            } else {
+              time
+            }))
+          });
+          if view.tape.hover != hover {
+            view.tape.hover = hover;
+            cx.notify();
+          }
+          if !preview && event.pressed_button.is_none() {
             let on_film = event.position.y - bounds.top() < px(track_height);
-            let time = view.tape.hover_ms.filter(|_| on_film);
+            let time = hover.map(Hover::time).filter(|_| on_film);
             let _ = view.skim_tape(time, false, cx);
           }
         }
@@ -580,7 +623,7 @@ impl Review {
           if !preview {
             let _ = view.skim_tape(None, false, cx);
           }
-          if view.tape.hover_ms.take().is_some() {
+          if view.tape.hover.take().is_some() {
             cx.notify();
           }
         }
@@ -610,6 +653,12 @@ impl Review {
     let title_flag = self.flags.get(title_index).filter(|_| !preview);
     let title = if let Some(label) = self.move_label() {
       label
+    } else if let Some(key) = hover_key {
+      format!(
+        "{:02}   {}",
+        key.row + 1,
+        self.shot_id(self.visible[key.row])
+      )
     } else if let Some(sample) = hover_sample
       && let Some(second) = sample.second
     {
@@ -804,7 +853,7 @@ impl Review {
     bounds: Bounds<Pixels>,
     pointer: gpui::Point<Pixels>,
     origin: Viewport,
-    on_ruler: bool,
+    target: DragTarget,
     window: &mut Window,
     cx: &mut Context<Self>,
   ) {
@@ -814,7 +863,7 @@ impl Review {
     if self.comparison.active() {
       let fraction = ((pointer.x - bounds.left()) / bounds.size.width.max(px(1.))).clamp(0., 1.);
       let time = origin.time(f64::from(fraction));
-      let time = if on_ruler {
+      let time = if matches!(target, DragTarget::Ruler) {
         origin.ruler_time(time)
       } else {
         time
@@ -835,11 +884,14 @@ impl Review {
     if let Ok(player) = &mut self.player {
       player.pause();
     }
+    if matches!(target, DragTarget::Key(..)) && resume_rate != 0. {
+      self.pause_monitor(cx);
+    }
     self.tape.drag = Some(Drag {
       origin,
-      on_ruler,
+      target,
       bounds,
-      time_ms: 0,
+      time_ms: self.tape_position(),
       resume_rate,
       last_seek: None,
     });
@@ -861,19 +913,24 @@ impl Review {
     let fraction =
       |rect: Bounds<Pixels>| f64::from((x - rect.left()) / rect.size.width.max(px(1.)));
     let Some(mut drag) = self.tape.drag.take() else {
-      let view = self.tape.viewport;
-      let on_ruler = self.preview.is_some() && pointer.y - bounds.top() < px(lanes::RULER);
-      let hover = view
-        .hit(fraction(bounds))
-        .map(|t| if on_ruler { view.ruler_time(t) } else { t });
-      if !finish && !self.tape.dragging() && self.tape.hover_ms != hover {
-        self.tape.hover_ms = hover;
-        cx.notify();
-      }
       return;
     };
+    if let DragTarget::Key(key, start) = drag.target {
+      // A click seeks once. Crossing the threshold turns the rest of the
+      // gesture into a normal scrub, even if it ends over another diamond.
+      if (pointer.x - start.x).abs() <= px(3.) && (pointer.y - start.y).abs() <= px(3.) {
+        if finish {
+          let _ = self.jump_to_key(key.row, key.section, key.ms, true, cx);
+        } else {
+          self.tape.drag = Some(drag);
+        }
+        return;
+      }
+      self.studio.section = key.section;
+      drag.target = DragTarget::Tape;
+    }
     let position = drag.origin.time(fraction(drag.bounds));
-    let position = if drag.on_ruler {
+    let position = if matches!(drag.target, DragTarget::Ruler) {
       drag.origin.ruler_time(position)
     } else {
       position

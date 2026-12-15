@@ -74,7 +74,7 @@ impl Review {
     }
     self.studio.fixed_playhead = enabled;
     self.tape.resume_follow();
-    self.tape.hover_ms = None;
+    self.tape.hover = None;
     self.follow_tape_view();
   }
 
@@ -126,7 +126,7 @@ impl Review {
     }
     if self.tape.viewport != view {
       self.tape.viewport = view;
-      self.tape.hover_ms = None;
+      self.tape.hover = None;
     }
   }
 
@@ -167,7 +167,7 @@ impl Review {
       self.studio.fixed_playhead = false;
     }
     zoom.apply(&mut self.tape.viewport, position, focus);
-    self.tape.hover_ms = None;
+    self.tape.hover = None;
     self.tape.resume_follow();
     self.follow_tape_view();
     self.focus_player(window, cx);
@@ -279,9 +279,9 @@ impl Review {
       self.tape.detached = self
         .overview_position()
         .is_none_or(|t| !self.tape.viewport.contains(t));
-      self.tape.hover_ms = self.tape.viewport.hit(anchor);
+      self.tape.hover = self.tape.viewport.hit(anchor).map(Hover::Time);
       if self.skim.on_file_tape()
-        && let Some(time) = self.tape.hover_ms
+        && let Some(Hover::Time(time)) = self.tape.hover
       {
         let _ = self.skim_file_tape(
           time.min(self.tape.viewport.duration().saturating_sub(1)),
@@ -321,7 +321,7 @@ impl Review {
     self.tape.detached = self
       .overview_position()
       .is_none_or(|t| !self.tape.viewport.contains(t));
-    self.tape.hover_ms = None;
+    self.tape.hover = None;
     cx.stop_propagation();
     cx.notify();
   }
@@ -394,7 +394,7 @@ impl Review {
           }
           if let Some(bounds) = down.get() {
             if viewport.pinned() {
-              view.begin_tape_drag(bounds, event.position, full, false, window, cx);
+              view.begin_tape_drag(bounds, event.position, full, DragTarget::Tape, window, cx);
               return;
             }
             view.focus_player(window, cx);

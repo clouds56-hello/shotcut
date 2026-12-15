@@ -436,7 +436,7 @@ impl Review {
       return;
     }
     self.focus_player(window, cx);
-    self.tape.hover_ms = None;
+    self.tape.hover = None;
     self.tape.order.drag = Some(ShotDrag {
       from: row,
       origin: x,

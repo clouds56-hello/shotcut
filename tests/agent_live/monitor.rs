@@ -94,6 +94,61 @@ fn motion_key_seeks_preserve_the_input_and_keep_browsing_independent() {
   assert_eq!(v.timeline(), initial);
 }
 
+#[cfg(feature = "visual-tests")]
+#[test]
+#[ignore = "clicks and drags rendered motion diamonds in a hidden sequence"]
+fn motion_key_hit_targets_pause_exactly_and_yield_to_scrubbing() {
+  let (_dir, mut v) = keyed_dissolve();
+  let initial = v.timeline();
+  v.change(json!({"op":"seek","tape_ms":100}));
+  v.change(json!({"op":"view","inspector":false,"curves":true,"inspector_section":"color"}));
+  let marker = json!({"op":"test_motion_key","shot_id":"intro",
+    "inspector_section":"camera","key_index":2});
+  let mut hover = marker.clone();
+  hover["hover_only"] = json!(true);
+  let before = v.watch_cursor();
+  v.change(hover);
+  assert_eq!(v.state["tape_ms"], 100);
+  assert_eq!(v.state["view"]["hovered_key"]["shot_id"], "intro");
+  assert_eq!(v.state["view"]["hovered_key"]["key_index"], 2);
+  assert_eq!(v.state["view"]["hovered_key"]["tape_ms"], 343);
+  assert_eq!(
+    v.state["view"]["hovered_key"]["inspector_section"],
+    "camera"
+  );
+  let after = v.watch_cursor();
+  assert_ne!(before["view"], after["view"]);
+  assert_eq!(before["playback"], after["playback"]);
+  assert_eq!(v.state["view"]["visible_panels"]["inspector"], false);
+  assert_eq!(v.state["view"]["inspector_section"], "color");
+  let mut drag = marker.clone();
+  drag["drag_px"] = json!(55);
+  v.change(drag);
+  assert!(v.state["tape_ms"].as_u64().unwrap() > 356);
+  assert_eq!(v.state["view"]["visible_panels"]["inspector"], false);
+  let mut tap = marker.clone();
+  tap["drag_px"] = json!(2);
+  v.change(tap);
+  assert!(v.state["view"]["hovered_key"].is_null());
+  assert_eq!(v.state["tape_ms"], 343);
+  assert_eq!(v.state["view"]["visible_panels"]["inspector"], true);
+  assert_eq!(v.state["view"]["inspector_section"], "camera");
+  v.change(json!({"op":"test_motion_key","shot_id":"middle",
+    "inspector_section":"speed","key_index":2}));
+  assert_eq!(v.state["tape_ms"], 1267);
+  assert_eq!(v.state["source_ms"], 1500);
+  assert_eq!(v.state["view"]["inspector_section"], "speed");
+  let outgoing = json!({"op":"test_motion_key","shot_id":"intro",
+    "inspector_section":"camera","key_index":4});
+  v.reject(outgoing.clone());
+  v.change(json!({"op":"effects","action":"view","view":"framing"}));
+  v.change(outgoing);
+  check_frame(&v, 999, "framing", "intro", 999, "outgoing");
+  v.change(json!({"op":"view","curves":false}));
+  v.reject(marker);
+  assert_eq!(v.timeline(), initial);
+}
+
 fn check_frame(v: &Viewer, time: u64, view: &str, shot: &str, source: u64, input: &str) {
   let state = &v.state;
   assert_eq!(state["tape_ms"], time);
