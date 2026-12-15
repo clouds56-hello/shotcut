@@ -63,6 +63,7 @@ struct Bookmark {
 #[derive(Default)]
 pub(super) struct Browser {
   pub(super) mode: Mode,
+  pub(super) grid_columns: grid::Columns,
   layout: Cell<Option<pool::Layout>>,
   scroll_request: Cell<Option<pool::ScrollRequest>>,
   rows_generation: u64,

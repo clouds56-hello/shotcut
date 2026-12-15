@@ -30,6 +30,8 @@ pub(super) struct Connection {
   #[cfg(feature = "visual-tests")]
   file_buttons: gestures::ButtonCenters,
   #[cfg(feature = "visual-tests")]
+  pub(super) grid_slider: std::rc::Rc<std::cell::Cell<Option<Bounds<Pixels>>>>,
+  #[cfg(feature = "visual-tests")]
   pub(super) tape_strip: std::rc::Rc<std::cell::Cell<Option<Bounds<Pixels>>>>,
   #[cfg(feature = "visual-tests")]
   pub(super) file_ruler: std::rc::Rc<std::cell::Cell<Option<Bounds<Pixels>>>>,
@@ -48,6 +50,7 @@ impl Connection {
     #[cfg(feature = "visual-tests")]
     {
       self.file_ruler.set(None);
+      self.grid_slider.set(None);
       self.tape_strip.set(None);
       self.file_buttons.borrow_mut().clear();
       for center in &self.mark_centers {
@@ -63,6 +66,8 @@ impl Connection {
 const OPS: &[&str] = &[
   #[cfg(feature = "visual-tests")]
   "window_frame",
+  #[cfg(feature = "visual-tests")]
+  "test_grid_slider",
   "capabilities",
   "camera",
   "shot",
@@ -137,6 +142,13 @@ fn read_only(command: &Value) -> bool {
 enum Command {
   #[cfg(feature = "visual-tests")]
   WindowFrame {},
+  #[cfg(feature = "visual-tests")]
+  TestGridSlider {
+    start: f32,
+    end: Option<f32>,
+    #[serde(default)]
+    reset: bool,
+  },
   Capabilities {},
   State {},
   Wait {
@@ -432,7 +444,7 @@ impl Review {
       "viewer_zoom":panels.viewer.zoom, "viewer_center":panels.viewer.center,
       "viewer_tools":panels.viewer.tools, "viewer_region":self.viewer.region(),
       "notes_width":panels.widths.notes, "panel_widths":layout,
-      "library_columns":self.preview.as_ref().filter(|_|layout.media_pool>0).map(|_|self.studio.pool_mode.columns(layout.media_pool)),
+      "library_columns":self.preview.as_ref().filter(|_|layout.media_pool>0).map(|_|self.studio.pool_mode.columns(layout.media_pool,self.studio.grid_columns)),
       "curves":self.preview.as_ref().map(|_| !self.studio.hide_curves),
       "timeline_options":self.preview.as_ref().map(|_| self.studio.timeline_options),
       "timeline_thumbnails":self.preview.as_ref().map(|_| self.studio.tracks.thumbnails),
@@ -448,23 +460,27 @@ impl Review {
     let sequence = self.preview.is_some();
     view["tape_overview"] = self.source_overview_state(window);
     view["file_mode"] = json!(self.files.mode);
+    view["file_grid_columns"] = json!(self.files.grid_columns);
+    view["library_grid_columns"] = json!(sequence.then_some(self.studio.grid_columns));
+    view["grid_max_columns"] = json!(
+      (layout.media_pool > 0 && (sequence || self.files.active()))
+        .then(|| grid::Columns::max_for(layout.media_pool))
+    );
     view["file_sort"] = json!(self.files.sort);
     view["file_sort_menu"] = json!(self.files.sort_open);
-    view["file_rows"] = json!(
-      self
-        .files
-        .drawn_rows(layout.media_pool)
-        .map(|rows| json!({"first":rows.start(),"last":rows.end()}))
-    );
+    view["file_rows"] = json!(self.files.drawn_rows(layout.media_pool));
+    view["library_rows"] = json!(self.drawn_library_rows(layout.media_pool));
     view["file_list_columns"] = json!(self.files.list_columns(layout.media_pool));
     view["file_sort_pending"] = json!(self.files.sorting_files());
     view["file_tape"] = json!(self.files.file_tape_enabled());
     view["file_tape_id"] = json!(self.files.file_tape_id());
     view["file_inspector"] = json!(self.files.inspector);
-    view["file_columns"] = json!(
-      (self.files.active() && layout.media_pool > 0)
-        .then(|| self.files.mode.columns(layout.media_pool))
-    );
+    view["file_columns"] = json!((self.files.active() && layout.media_pool > 0).then(|| {
+      self
+        .files
+        .mode
+        .columns(layout.media_pool, self.files.grid_columns)
+    }));
     view["file_count"] = json!(self.files.count());
     view["file_query"] = json!(self.file_search.read(cx).query());
     view["file_scope"] = json!(self.files.scope);
@@ -638,7 +654,17 @@ impl Review {
       && self.files.active()
       && !matches!(
         command["op"].as_str(),
-        Some("files" | "marks" | "view" | "transport" | "seek" | "project" | "history" | "reload")
+        Some(
+          "files"
+            | "marks"
+            | "view"
+            | "transport"
+            | "seek"
+            | "project"
+            | "history"
+            | "reload"
+            | "test_grid_slider"
+        )
       )
     {
       return Err("Return to Clips or open a sequence before changing clip decisions.".into());
@@ -699,6 +725,7 @@ impl Review {
         capabilities["file_review_scopes"] = json!(["visible", "current"]);
         capabilities["file_usage"] = json!(["all", "used", "unused"]);
         capabilities["file_modes"] = json!(["list", "grid"]);
+        capabilities["grid_column_range"] = json!([0, grid::MAX_COLUMNS]);
         capabilities["file_sort_by"] = json!(files::order::Field::ALL);
         capabilities["file_sort_directions"] = json!(["asc", "desc"]);
         capabilities["file_inspectors"] = json!(["clips", "shots"]);
@@ -738,6 +765,10 @@ impl Review {
           "enabled":true, "thirds":true, "center":true, "action_safe":true, "title_safe":true
         });
         return Ok(capabilities);
+      }
+      #[cfg(feature = "visual-tests")]
+      Command::TestGridSlider { start, end, reset } => {
+        self.test_grid_slider(start, end, reset, window, cx)?
       }
       #[cfg(feature = "visual-tests")]
       Command::WindowFrame {} => {

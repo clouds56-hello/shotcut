@@ -24,9 +24,9 @@ pub(in crate::review) enum PoolMode {
 }
 
 impl PoolMode {
-  pub(in crate::review) fn columns(self, width: u16) -> usize {
+  pub(in crate::review) fn columns(self, width: u16, preferred: grid::Columns) -> usize {
     match self {
-      Self::Grid => ((usize::from(width) + 50) / 110).max(2),
+      Self::Grid => preferred.resolved(grid::Pool::Library, width),
       Self::List | Self::Index => 1,
     }
   }
@@ -34,6 +34,7 @@ impl PoolMode {
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct PoolGrid {
+  is_grid: bool,
   width: u16,
   columns: usize,
 }
@@ -44,7 +45,7 @@ impl PoolGrid {
   }
 
   fn picture_width(self) -> f32 {
-    if self.columns == 1 {
+    if !self.is_grid {
       78.
     } else {
       self.tile_width() - 11.
@@ -56,7 +57,7 @@ impl PoolGrid {
   }
 
   fn row_height(self) -> f32 {
-    if self.columns == 1 {
+    if !self.is_grid {
       63.
     } else {
       self.picture_height() + 28.
@@ -67,6 +68,7 @@ impl PoolGrid {
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(in crate::review) struct PoolFocus {
   grid: PoolGrid,
+  count: usize,
   scope: Scope,
   row: Option<usize>,
 }
@@ -168,6 +170,28 @@ impl Review {
     PoolRows { count, hits }
   }
 
+  pub(in crate::review) fn drawn_library_rows(&self, width: u16) -> Option<grid::Visible> {
+    let pool = &self.studio;
+    let focus = pool.pool_focus.get()?;
+    let grid = focus.grid;
+    if self.preview.is_none()
+      || width == 0
+      || width != grid.width
+      || focus.scope != pool.scope
+      || pool.pool_mode == PoolMode::Index
+      || grid.is_grid != (pool.pool_mode == PoolMode::Grid)
+      || grid.columns != pool.pool_mode.columns(width, pool.grid_columns)
+    {
+      return None;
+    }
+    grid::Visible::read(
+      &pool.pool_scroll,
+      grid.columns,
+      grid.row_height(),
+      focus.count,
+    )
+  }
+
   pub(in crate::review) fn sequence_library(&self, width: u16, cx: &Context<Self>) -> Div {
     let mode = self.studio.pool_mode;
     if mode == PoolMode::Index {
@@ -177,14 +201,19 @@ impl Review {
     self.studio.index_focus.set(None);
     let scope = self.studio.scope;
     let rows = self.pool_rows(cx);
-    let columns = mode.columns(width);
-    let grid = PoolGrid { width, columns };
+    let columns = mode.columns(width, self.studio.grid_columns);
+    let grid = PoolGrid {
+      is_grid: mode == PoolMode::Grid,
+      width,
+      columns,
+    };
     let selected = match scope {
       Scope::InCut => self.current_row(),
       Scope::All => self.selected.map(|key| self.tape.placements.source(key)),
     };
     let focus = PoolFocus {
       grid,
+      count: rows.len(),
       scope,
       row: selected.and_then(|row| rows.position(row)),
     };
@@ -194,15 +223,16 @@ impl Review {
       && old.row == focus.row
       && old.scope == scope
     {
-      // Reflow around the clip at the top of a manually scrolled list.
-      // A paused selection may have been deliberately scrolled offscreen.
-      if old.grid.columns != columns || old.grid.row_height() != grid.row_height() {
-        let top = f32::from(-scroll.0.borrow().base_handle.offset().y).max(0.);
-        let first = (top / old.grid.row_height()) as usize * old.grid.columns;
-        scroll.scroll_to_item_strict(
-          first.min(rows.len().saturating_sub(1)) / columns,
-          ScrollStrategy::Top,
-        );
+      if (old.grid.columns != columns || old.grid.row_height() != grid.row_height())
+        && let Some(visible) =
+          grid::Visible::read(scroll, old.grid.columns, old.grid.row_height(), rows.len())
+      {
+        let anchor = if old.grid.is_grid && grid.is_grid {
+          focus.row
+        } else {
+          None
+        };
+        visible.restore(scroll, columns, anchor);
       }
     } else {
       scroll.scroll_to_item_strict(focus.row.unwrap_or(0) / columns, ScrollStrategy::Center);
@@ -318,6 +348,10 @@ impl Review {
           div()
             .flex()
             .gap_1()
+            .when(
+              mode == PoolMode::Grid && grid::Pool::Library.fits_header(width),
+              |d| d.child(self.grid_control(grid::Pool::Library, width, cx)),
+            )
             .child(switch("pool-grid", "Thumbnail view", PoolMode::Grid))
             .child(switch("pool-list", "List view", PoolMode::List))
             .child(switch("pool-index", "Edit Index", PoolMode::Index)),
@@ -344,6 +378,10 @@ impl Review {
               .on_click(cx.listener(|v, _, w, cx| v.clear_pool_search(w, cx))),
             )
           }),
+      )
+      .when(
+        mode == PoolMode::Grid && !grid::Pool::Library.fits_header(width),
+        |d| d.child(self.grid_control(grid::Pool::Library, width, cx)),
       )
   }
 
@@ -393,7 +431,7 @@ impl Review {
     } else {
       "Open in Clips"
     };
-    let grid = layout.columns > 1;
+    let grid = layout.is_grid;
     let weak = entity.downgrade();
     let thumbnail = div()
       .relative()
@@ -549,10 +587,14 @@ mod tests {
   #[test]
   fn thumbnails_reflow_with_the_available_width() {
     for (width, expected) in [(200, 2), (227, 2), (345, 3), (445, 4), (640, 6)] {
-      let columns = PoolMode::Grid.columns(width);
+      let columns = PoolMode::Grid.columns(width, grid::Columns::default());
       assert_eq!(columns, expected);
-      assert_eq!(PoolMode::List.columns(width), 1);
-      let grid = PoolGrid { width, columns };
+      assert_eq!(PoolMode::List.columns(width, grid::Columns::default()), 1);
+      let grid = PoolGrid {
+        is_grid: true,
+        width,
+        columns,
+      };
       assert!(grid.picture_width() >= 80.);
       assert_eq!(
         grid.picture_height(),
@@ -567,7 +609,12 @@ mod tests {
       count: 27,
       hits: Some(Rc::new(vec![2, 10, 26])),
     };
-    assert_eq!(rows.len().div_ceil(PoolMode::Grid.columns(227)), 2);
+    assert_eq!(
+      rows
+        .len()
+        .div_ceil(PoolMode::Grid.columns(227, grid::Columns::default())),
+      2
+    );
     assert_eq!(rows.position(26), Some(2));
     assert_eq!(rows.get(2), Some(26));
     assert_eq!(rows.get(3), None);

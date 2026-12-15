@@ -4,6 +4,7 @@ pub(crate) use drafts::cut;
 mod files;
 mod filmstrip;
 mod flags;
+mod grid;
 mod icons;
 use icons::{Icon, icon_button};
 mod marks;
@@ -15,6 +16,7 @@ mod preview;
 mod projects;
 mod reference;
 mod skim;
+mod slider;
 mod studio;
 mod tape;
 mod timeline;
@@ -160,6 +162,7 @@ pub struct Review {
   panels: workspace::Panels,
   viewer: viewer::Interaction,
   panel_drag: Option<workspace::PanelDrag>,
+  slider_drag: Option<slider::Slider>,
   visits: workspace::FolderViews,
   focus: FocusHandle,
   clock: playhead::Clock,
@@ -296,6 +299,7 @@ impl Review {
       panels: workspace::Panels::default(),
       viewer: viewer::Interaction::default(),
       panel_drag: None,
+      slider_drag: None,
       visits: workspace::FolderViews::default(),
       focus,
       clock: playhead::Clock::new(cx),
@@ -349,6 +353,7 @@ impl Review {
   pub(crate) fn restore_layout(&mut self, layout: crate::session::Layout) {
     self.tape.enabled = layout.source_tape;
     self.panel_drag = None;
+    self.slider_drag = None;
     self.viewer = viewer::Interaction::default();
     self.panels.viewer = viewer::Settings::default();
     self.studio.panels.viewer = viewer::Settings::default();

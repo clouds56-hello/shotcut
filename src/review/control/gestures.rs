@@ -137,6 +137,62 @@ impl Review {
     Ok(())
   }
 
+  pub(super) fn test_grid_slider(
+    &self,
+    start: f32,
+    end: Option<f32>,
+    reset: bool,
+    window: &mut Window,
+    cx: &mut Context<Self>,
+  ) -> Result<(), String> {
+    self.require_test_scene(window)?;
+    if !(0.0..=1.0).contains(&start) || end.is_some_and(|x| reset || !(0.0..=1.0).contains(&x)) {
+      return Err(
+        "Use slider fractions between zero and one. Reset does not take an end position.".into(),
+      );
+    }
+    let bounds = self
+      .control
+      .grid_slider
+      .get()
+      .ok_or("Show the thumbnail grid first.")?;
+    // Keep end points just inside the rail's hit target.
+    let point = move |x: f32| Point {
+      x: bounds.left() + px(1.) + (bounds.size.width - px(2.)) * x,
+      y: bounds.center().y,
+    };
+    window.defer(cx, move |window, cx| {
+      if window.is_visible() || window.is_window_active() {
+        return;
+      }
+      let mut position = point(start);
+      window.dispatch_event(
+        PlatformInput::MouseDown(MouseDownEvent {
+          position,
+          button: MouseButton::Left,
+          click_count: if reset { 2 } else { 1 },
+          ..Default::default()
+        }),
+        cx,
+      );
+      draw_offscreen(window, cx);
+      if let Some(end) = end {
+        position = point(end);
+        window.dispatch_event(
+          PlatformInput::MouseMove(MouseMoveEvent {
+            position,
+            pressed_button: Some(MouseButton::Left),
+            ..Default::default()
+          }),
+          cx,
+        );
+        draw_offscreen(window, cx);
+      }
+      mouse_button(window, cx, position, false);
+    });
+    Ok(())
+  }
+
   pub(in crate::review) fn test_tape_pointer(
     &self,
     anchor: Option<f32>,

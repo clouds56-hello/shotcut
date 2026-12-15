@@ -2,7 +2,7 @@ mod comparison;
 mod cuts;
 mod density;
 mod display;
-pub(super) use display::{Slider, Track};
+pub(super) use display::Track;
 mod index;
 pub(super) use index::EditEvent;
 mod lanes;

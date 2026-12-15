@@ -109,6 +109,12 @@ Use `{"op":"files","action":"sort","by":"filename_time"}` to compare the clock r
 
 `files.reveal` opens the file pane if hidden. It clears the search and filters only when they hide the requested file. Use a rendered wait to read `state.view.file_rows` with inclusive, one-based `first` and `last` positions in the filtered results, including partially visible tiles. This is null when no rows are on screen. `file_list_columns` lists the column headings in the current list layout. Use `{"op":"view","file_sort_menu":true}` to open the sort menu. The `view` watch cursor includes these fields, `file_sort` and `file_sort_pending`.
 
+### Size thumbnail grids
+
+Use `{"op":"view","file_mode":"grid","file_grid_columns":1}` in Files for a full-width thumbnail. Use `{"op":"view","library_mode":"grid","library_grid_columns":3}` in a sequence to compare three tiles across. Both fields accept the range in `capabilities.grid_column_range` (0 through 6). Zero returns to automatic sizing. Each grid keeps its preference when switching tabs or showing a list. Neither setting modifies the project or the timeline.
+
+After a rendered wait, read `state.view.file_grid_columns` or `library_grid_columns` for the preference. Use `file_columns` or `library_columns` for the actual layout. The panel can limit the displayed count to `grid_max_columns` without changing the preference. `file_rows` and `library_rows` report the first and last visible items in the filtered order, counting from one and including partially visible items. An empty or hidden pool returns null, as does the Edit Index. Zooming keeps the selected item visible when possible. After scrolling away it keeps the first visible item in view instead. Watch `view` for changes.
+
 ### Inspect the loaded recording
 
 Use `wait` after opening or seeking. Check `state.files.active`, `state.files.source_file`, `state.files.start_ms`, `state.files.end_ms`, `state.files.dimensions` and `state.source_ms`. While a file is open, `state.duration_ms` covers the video track. The clip, shot, sequence and tape position are null. Use `target_sequence` to keep editing a parked sequence. The `watch` playback cursor follows file selection and paused seeks. The view cursor follows the filename search, scope and number of marked recordings.
@@ -544,6 +550,8 @@ In offscreen mode a rendered wait draws a GPUI scene on demand without displayin
 To test a rendered handle, set marks, wait for the scene and send `{"op":"marks","action":"test_drag","edge":"in","delta_px":60,"cancel":true}`. This test action requires `visual-tests` and a hidden, inactive offscreen viewer. It dispatches a drag from the measured handle inside GPUI, optionally presses Esc before release and leaves system input alone. Wait again before checking the result.
 
 With `visual-tests` in a settled offscreen window, `{"op":"source_tape","action":"test_pointer","anchor":0.7}` moves over the upper filmstrip. The anchor is in the half-open interval from zero to one. Add `"click":true` to seek or omit the anchor to leave the strip. Use `files.test_click` with row one and `open_tape_skim` or `end_tape_skim` to exercise the pinned preview controls.
+
+In a settled offscreen thumbnail grid, send `{"op":"test_grid_slider","start":0.4,"end":1.0}` to drag the rendered slider to the largest thumbnail. Fractions run from 0 to 1. Omit `end` to click, or pass `reset:true` without `end` for a double-click. This requires `visual-tests`.
 
 Use `files.test_click` with `button:"sort_menu"` or `"reveal_file"` and row one to click the sort or locator icon. For `"sort_option"` and `"sort_column"`, use the one-based position in `capabilities.file_sort_by`. Only rendered targets accept clicks.
 

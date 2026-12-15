@@ -14,10 +14,10 @@ impl Mode {
       Self::Grid => Self::List,
     }
   }
-  pub(in crate::review) fn columns(self, width: u16) -> usize {
+  pub(in crate::review) fn columns(self, width: u16, preferred: grid::Columns) -> usize {
     match self {
       Self::List => 1,
-      Self::Grid => (usize::from(width) / 140).max(2),
+      Self::Grid => preferred.resolved(grid::Pool::Files, width),
     }
   }
 }
@@ -30,6 +30,7 @@ pub(super) enum ScrollRequest {
 
 #[derive(Clone, Copy, PartialEq)]
 pub(super) struct Layout {
+  grid: bool,
   width: u16,
   columns: usize,
   tile: f32,
@@ -38,12 +39,14 @@ pub(super) struct Layout {
 }
 
 impl Layout {
-  fn new(mode: Mode, width: u16) -> Self {
-    let columns = mode.columns(width);
+  fn new(mode: Mode, width: u16, preferred: grid::Columns) -> Self {
+    let columns = mode.columns(width, preferred);
+    let grid = mode == Mode::Grid;
     let tile = ((f32::from(width) - 1.) / columns as f32).floor();
-    let image_width = if columns > 1 { tile - 12. } else { 72. };
+    let image_width = if grid { tile - 12. } else { 72. };
     let image_height = (image_width * 9. / 16.).round();
     Self {
+      grid,
       width,
       columns,
       tile,
@@ -53,16 +56,11 @@ impl Layout {
   }
 
   fn row_height(self) -> f32 {
-    if self.columns == 1 {
+    if !self.grid {
       56.
     } else {
       self.image_height + 52.
     }
-  }
-
-  fn row_after_resize(self, top: Pixels, next: Self, count: usize) -> usize {
-    let first = (f32::from(top).max(0.) / self.row_height()) as usize * self.columns;
-    first.min(count.saturating_sub(1)) / next.columns
   }
 }
 
@@ -78,25 +76,17 @@ impl Browser {
     }
   }
 
-  pub(in crate::review) fn drawn_rows(
-    &self,
-    width: u16,
-  ) -> Option<std::ops::RangeInclusive<usize>> {
+  pub(in crate::review) fn drawn_rows(&self, width: u16) -> Option<grid::Visible> {
     let layout = self.layout.get()?;
-    if !self.active()
-      || layout.width != width
-      || self.visible.is_empty()
-      || layout.columns != self.mode.columns(width)
-    {
+    if !self.active() || width == 0 || layout != Layout::new(self.mode, width, self.grid_columns) {
       return None;
     }
-    let scroll = self.scroll.0.borrow();
-    let height = f32::from(scroll.base_handle.bounds().size.height);
-    let top = f32::from(-scroll.base_handle.offset().y).max(0.);
-    let first = (top / layout.row_height()).floor() as usize * layout.columns;
-    let end = ((top + height) / layout.row_height()).ceil() as usize * layout.columns;
-    let end = end.min(self.visible.len());
-    (height > 0. && first < end).then_some(first + 1..=end)
+    grid::Visible::read(
+      &self.scroll,
+      layout.columns,
+      layout.row_height(),
+      self.visible_count(),
+    )
   }
 
   fn reflow(&self, layout: Layout) {
@@ -123,10 +113,19 @@ impl Browser {
       Some(previous)
         if previous.columns != layout.columns || previous.row_height() != layout.row_height() =>
       {
-        // Keep the first visible recording in view after a panel resize, even
-        // when the user has scrolled away from the current selection.
-        let line = previous.row_after_resize(-self.scroll_offset(), layout, self.visible_count());
-        self.scroll.scroll_to_item_strict(line, ScrollStrategy::Top);
+        if let Some(visible) = grid::Visible::read(
+          &self.scroll,
+          previous.columns,
+          previous.row_height(),
+          self.visible_count(),
+        ) {
+          let anchor = if previous.grid && layout.grid {
+            self.row()
+          } else {
+            None
+          };
+          visible.restore(&self.scroll, layout.columns, anchor);
+        }
       }
       None => self.scroll.scroll_to_item_strict(
         self.row().unwrap_or(0) / layout.columns,
@@ -290,6 +289,10 @@ impl Review {
           .flex()
           .items_center()
           .gap(px(2.))
+          .when(
+            self.files.mode == Mode::Grid && grid::Pool::Files.fits_header(width),
+            |d| d.child(self.grid_control(grid::Pool::Files, width, cx)),
+          )
           .child(self.file_sort_button(width, cx))
           .when(
             self.files.scope != Scope::All
@@ -331,7 +334,7 @@ impl Review {
 
   pub(super) fn file_rows(&self, width: u16, cx: &Context<Self>) -> impl IntoElement + use<> {
     let entity = cx.entity();
-    let layout = Layout::new(self.files.mode, width);
+    let layout = Layout::new(self.files.mode, width, self.files.grid_columns);
     let columns = layout.columns;
     self.files.reflow(layout);
     uniform_list(
@@ -368,7 +371,8 @@ impl Review {
   ) -> Option<Stateful<Div>> {
     let file = self.files.sources.items.get(i)?;
     let selected = self.files.selected == Some(i);
-    let grid = layout.columns > 1;
+    let grid = layout.grid;
+    let dense = grid && layout.image_width < 122.;
     let info = file
       .path
       .as_deref()
@@ -402,6 +406,9 @@ impl Review {
       None => "Unused".to_owned(),
     };
     let cursor = self.skim.file_target().filter(|(index, _)| *index == i);
+    // On very small tiles, the two top badges would overlap. Use
+    // the duration corner for a marked length until the pointer scrubs.
+    let bottom_mark = dense && marker.is_some() && shots.is_some();
     let badge = if let Some((_, t)) = cursor {
       Some(if self.skim.failed() {
         "Unavailable".into()
@@ -409,7 +416,7 @@ impl Review {
         format_time(t)
       })
     } else {
-      info.filter(|_| grid).map(duration_label)
+      info.filter(|_| grid && !bottom_mark).map(duration_label)
     };
     let bounds = Rc::new(Cell::new(None::<Bounds<Pixels>>));
     let point = {
@@ -474,8 +481,11 @@ impl Review {
       })
       .when_some(marker, |d, m| {
         let (start, end) = span.map_or((0., 1.), |s| (s.fraction(m.start), s.fraction(m.end)));
-        d.when(grid, |d| {
+        d.when(grid && !bottom_mark, |d| {
           d.child(range_badge(m).absolute().top(px(6.)).left(px(2.)))
+        })
+        .when(bottom_mark && cursor.is_none(), |d| {
+          d.child(range_badge(m).absolute().bottom(px(4.)).left(px(2.)))
         })
         .child(
           div()
@@ -548,7 +558,19 @@ impl Review {
           }
         })
       });
-    let title = source_label(&file.name).text_color(rgb(if selected { ACCENT } else { TEXT }));
+    // Keep the take number at the end of long camera names legible.
+    // The full filename is always available in the tooltip and inspector.
+    let name = if dense && file.name.chars().count() > 12 {
+      file
+        .name
+        .rsplit_once('.')
+        .map_or(file.name.as_str(), |(stem, _)| stem)
+    } else {
+      &file.name
+    };
+    let title = source_label(name)
+      .text_color(rgb(if selected { ACCENT } else { TEXT }))
+      .when(dense, |d| d.text_size(px(11.)));
     let width = layout.width;
     let date = info.and_then(columns::created);
     let detail = if file.path.is_none() {
@@ -561,7 +583,21 @@ impl Review {
       } else {
         &date
       };
-      value.as_deref().unwrap_or("–").to_owned()
+      let stamp = value.as_deref().unwrap_or("–");
+      if dense {
+        stamp
+          .split_once('-')
+          .map_or(stamp, |(_, rest)| rest)
+          .to_owned()
+      } else {
+        stamp.to_owned()
+      }
+    } else if dense {
+      if self.files.sort.by == Field::Size {
+        size_label(file)
+      } else {
+        count_label(file.clips.len())
+      }
     } else if grid || !Field::Size.shown(width) {
       format!("{}  ·  {}", size_label(file), count_label(file.clips.len()))
     } else if !Field::Clips.shown(width) {
@@ -572,7 +608,7 @@ impl Review {
       })
     };
     let summary = div()
-      .text_size(px(11.))
+      .text_size(px(if dense { 10. } else { 11. }))
       .text_color(rgb(if file.path.is_none() {
         TRANSITION
       } else {
@@ -612,8 +648,10 @@ impl Review {
       .bg(rgb(if selected { SELECTED } else { PANEL }))
       .hover(|d| d.bg(rgb(if selected { 0x2b5151 } else { RAISED })))
       .tooltip(hint(format!(
-        "{}{info_label}{date_tip}{name_tip}\n{usage}{mark_label}",
-        file.name
+        "{}   ·   {}   ·   {}{info_label}{date_tip}{name_tip}\n{usage}{mark_label}",
+        file.name,
+        size_label(file),
+        count_label(file.clips.len())
       )))
       .when_else(
         grid,
@@ -759,27 +797,25 @@ mod tests {
   }
 
   #[test]
-  fn resizing_anchors_the_first_visible_recording() {
-    let old = Layout::new(Mode::Grid, 302);
-    let wide = Layout::new(Mode::Grid, 460);
-    let top = px(old.row_height() * 4. + 11.);
-    assert_eq!(old.row_after_resize(top, wide, 23), 2);
-    assert_eq!(
-      wide.row_after_resize(px(wide.row_height() * 2.), old, 23),
-      3
-    );
-    assert_eq!(old.row_after_resize(top, wide, 3), 0);
-    assert_eq!(old.row_after_resize(px(-1.), wide, 0), 0);
-  }
-
-  #[test]
   fn grid_rows_never_overflow_the_panel_or_change_list_density() {
     for width in 292..=640 {
-      let grid = Layout::new(Mode::Grid, width);
+      let grid = Layout::new(Mode::Grid, width, grid::Columns::default());
       assert!(grid.columns >= 2);
       assert!(grid.tile * grid.columns as f32 <= f32::from(width) - 1.);
       assert!(grid.image_width >= 125.);
-      assert_eq!(Layout::new(Mode::List, width).columns, 1);
+      for count in 0..=grid::MAX_COLUMNS {
+        let preference = grid::Columns::try_from(count).unwrap();
+        let tiles = Layout::new(Mode::Grid, width, preference);
+        let list = Layout::new(Mode::List, width, preference);
+        assert!(tiles.grid && tiles.image_width >= 79.);
+        assert!(!list.grid);
+        assert_eq!(list.columns, 1);
+        assert_eq!(list.row_height(), 56.);
+        if count == 1 {
+          assert_eq!(tiles.columns, 1);
+          assert!(tiles.row_height() > list.row_height());
+        }
+      }
     }
   }
 }

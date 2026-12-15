@@ -397,6 +397,10 @@ impl Review {
           )),
       )
       .child(self.file_usage_controls(cx))
+      .when(
+        self.files.mode == Mode::Grid && !grid::Pool::Files.fits_header(width),
+        |d| d.child(self.grid_control(grid::Pool::Files, width, cx)),
+      )
       .when(self.files.mode == Mode::List, |d| {
         d.child(self.file_columns(width, cx))
       })

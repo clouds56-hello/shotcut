@@ -13,12 +13,6 @@ pub(in crate::review) enum Track {
   Audio,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(in crate::review) enum Slider {
-  Height(Track),
-  Zoom,
-}
-
 impl Track {
   pub(in crate::review) fn bounds(self) -> [u8; 2] {
     match self {
@@ -27,7 +21,7 @@ impl Track {
     }
   }
 
-  fn at(self, fraction: f32) -> u8 {
+  pub(in crate::review) fn at(self, fraction: f32) -> u8 {
     let [min, max] = self.bounds();
     min + (fraction.clamp(0., 1.) * f32::from(max - min)).round() as u8
   }
@@ -124,7 +118,12 @@ impl Review {
 
   pub(in crate::review) fn set_timeline_options(&mut self, open: bool) {
     self.studio.timeline_options = open;
-    self.studio.resizing = None;
+    if matches!(
+      self.slider_drag,
+      Some(slider::Slider::Height(_) | slider::Slider::Zoom)
+    ) {
+      self.slider_drag = None;
+    }
   }
 }
 

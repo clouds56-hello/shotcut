@@ -27,6 +27,7 @@ pub(super) struct Studio {
   requested_key: std::cell::Cell<Option<usize>>,
   pub(super) scope: Scope,
   pub(super) pool_mode: PoolMode,
+  pub(super) grid_columns: grid::Columns,
   pub(super) index_filter: IndexFilter,
   index_scroll: UniformListScrollHandle,
   pub(super) index_focus: std::cell::Cell<Option<(IndexFilter, Option<usize>)>>,
@@ -37,7 +38,7 @@ pub(super) struct Studio {
   pub(super) tracks: crate::session::TrackLayout,
   pub(super) timeline_options: bool,
   pub(super) fixed_playhead: bool,
-  pub(super) resizing: Option<tape::Slider>,
+
   view: View,
   previous: Option<View>,
   details: bool,
