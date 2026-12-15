@@ -121,6 +121,8 @@ cargo run -- --clips-dir ./clips --source-dir ./media
 
 Both directory flags are optional. The clip directory defaults to `./clips`. Choose the source folder in the app if you omit `--source-dir`.
 
+Pass `--no-activate` to reopen a visible editor without requesting keyboard focus or activating the app. This is useful when refreshing the working build. Automated tests use `--offscreen` and a private agent socket to keep their windows hidden.
+
 Pass `--music ./music.wav` to open Source Tape with a local reference track. You can also select a track in the app.
 
 Pass `--resume` to remember the last clip, source position, window bounds, and the Source Tape, filmstrip, waveform and sequence track display settings between launches. Clip Review saves these in `.clip-review/session.json` in the clip folder specified at launch. Playback always starts paused. Search, filters, temporary marks, and zoom reset on launch.

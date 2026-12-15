@@ -25,6 +25,7 @@ struct Options {
   music: Option<PathBuf>,
   resume: bool,
   offscreen: bool,
+  no_activate: bool,
   agent_socket: Option<PathBuf>,
   agent_tracks: Vec<PathBuf>,
 }
@@ -39,6 +40,7 @@ fn options() -> Result<Option<Options>, String> {
     music: None,
     resume: false,
     offscreen: false,
+    no_activate: false,
     agent_socket: None,
     agent_tracks: Vec::new(),
   };
@@ -56,6 +58,7 @@ fn options() -> Result<Option<Options>, String> {
       }
       Some("--resume") => result.resume = true,
       Some("--offscreen") => result.offscreen = true,
+      Some("--no-activate") => result.no_activate = true,
       Some("--agent-socket") => {
         result.agent_socket = Some(args.next().ok_or("--agent-socket needs a path")?.into());
       }
@@ -135,7 +138,7 @@ fn main() -> ExitCode {
   if cmd.as_deref() == Some(std::ffi::OsStr::new("agent")) {
     return agent::client(args);
   }
-  const USAGE: &str = "Usage: clip-review [--project MANIFEST | [--clips-dir DIRECTORY] [--source-dir DIRECTORY] [--music FILE]] [--resume] [--agent-socket PATH [--offscreen]] [--agent-track FILE]...\n       clip-review agent --socket PATH [JSON]\n       clip-review migrate (--project MANIFEST [--earlier MANIFEST] | --clips-dir DIRECTORY --source-dir DIRECTORY) [--merge alternate=sequence] [--draft EXPORT] --output NEW_DIRECTORY [--full]\n       clip-review verify --project FILE [--source-dir DIRECTORY] [--full]\n       clip-review --sequence FILE.cut [--source-dir DIRECTORY]";
+  const USAGE: &str = "Usage: clip-review [--project MANIFEST | [--clips-dir DIRECTORY] [--source-dir DIRECTORY] [--music FILE]] [--resume] [--no-activate] [--agent-socket PATH [--offscreen]] [--agent-track FILE]...\n       clip-review agent --socket PATH [JSON]\n       clip-review migrate (--project MANIFEST [--earlier MANIFEST] | --clips-dir DIRECTORY --source-dir DIRECTORY) [--merge alternate=sequence] [--draft EXPORT] --output NEW_DIRECTORY [--full]\n       clip-review verify --project FILE [--source-dir DIRECTORY] [--full]\n       clip-review --sequence FILE.cut [--source-dir DIRECTORY]";
   let options = match options() {
     Ok(Some(options)) => options,
     Ok(None) => {
@@ -176,6 +179,9 @@ fn main() -> ExitCode {
   // Keep AppKit and Metal available without registering a Dock app or presenting
   // a window. The activation policy must be in place before the event loop starts.
   let offscreen = options.offscreen;
+  // A refreshed working window can stay visible behind the active app.
+  // An offscreen test must never show or activate a window.
+  let activate = !offscreen && !options.no_activate;
   let platform = gpui_platform::current_platform(false);
   if offscreen {
     platform.set_activation_policy(gpui::ActivationPolicy::Accessory);
@@ -187,7 +193,7 @@ fn main() -> ExitCode {
       review::install_key_bindings(cx);
       let bounds = Bounds::centered(None, size(px(1200.), px(815.)), cx);
       let mut window_options = WindowOptions {
-        focus: !offscreen,
+        focus: activate,
         show: !offscreen,
         titlebar: Some(TitlebarOptions {
           title: Some(
@@ -237,7 +243,7 @@ fn main() -> ExitCode {
       cx.spawn(async move |cx| {
         let result = window.await;
         cx.update(|cx| match result {
-          Ok(_) if !offscreen => cx.activate(true),
+          Ok(_) if activate => cx.activate(true),
           Ok(_) => (),
           Err(error) => {
             eprintln!("Could not open Clip Review: {error}");

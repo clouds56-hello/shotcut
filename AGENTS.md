@@ -8,3 +8,8 @@
 
 - Use offscreen viewers, private sockets and disposable fixtures or project copies for automated UI checks. Never bring a test window to the foreground or send input to the working editor as part of a test.
 - Use the agent API and GPUI scene readback for layout checks. Verify that test windows stay hidden and inactive, including across focus requests. See [the test workflow](docs/agent.md#test-the-native-workflow).
+
+# Local application updates
+
+- After editor changes pass validation, update the local Clip Review app bundle. If the working editor is open, relaunch it on the new build with `--no-activate`. Keep its project, agent connection and viewing position. Verify the running build as well as the installed executable.
+- A workspace draft does not block an update. Leave edits and checkpoints alone. Keep update and restore operations separate from automated testing.
