@@ -10,7 +10,7 @@ pub(crate) struct TapeMap {
   entries: Vec<Entry>,
   pub(super) events: Vec<super::EditEvent>,
   rows: HashMap<usize, usize>,
-  markers: Vec<Marker>,
+  pub(super) markers: Vec<ClipMarker>,
   recording_starts: Vec<usize>,
 }
 
@@ -23,12 +23,43 @@ pub(super) struct RecordingSection {
   pub next: Option<usize>,
 }
 
-#[derive(Clone, Copy, PartialOrd, Ord, PartialEq, Eq)]
-struct Marker {
-  tape_ms: u64,
-  row: usize,
-  source_ms: u64,
-  point: usize,
+/// One placement of a metadata time point. Both clocks use exclusive ends.
+/// The point number stays local to the clip, even if its start was trimmed.
+#[derive(Clone, Copy, Debug, PartialOrd, Ord, PartialEq, Eq)]
+pub(in crate::review) struct ClipMarker {
+  pub tape_ms: u64,
+  pub row: usize,
+  pub source_ms: u64,
+  pub point: usize,
+  pub tape_end_ms: Option<u64>,
+  pub source_end_ms: Option<u64>,
+}
+
+impl ClipMarker {
+  fn retained(
+    timing: &Timeline,
+    row: usize,
+    source: &Range<u64>,
+    point: usize,
+    item: &crate::library::TimePoint,
+  ) -> Option<Self> {
+    let source_ms = item.time_ms.max(source.start);
+    let source_end_ms = item.end_ms.map(|end| end.min(source.end));
+    if source_end_ms.map_or(!source.contains(&item.time_ms), |end| source_ms >= end) {
+      return None;
+    }
+    let tape_ms = timing.position(row, source_ms)?;
+    // A fast ramp can round both boundaries to the same millisecond.
+    let tape_end_ms = source_end_ms.map(|end| timing.position(row, end).unwrap().max(tape_ms + 1));
+    Some(Self {
+      tape_ms,
+      row,
+      source_ms,
+      point,
+      tape_end_ms,
+      source_end_ms,
+    })
+  }
 }
 
 pub(crate) struct Entry {
@@ -187,13 +218,7 @@ impl TapeMap {
           .time_points
           .iter()
           .enumerate()
-          .filter(|(_, item)| source.contains(&item.time_ms))
-          .map(|(point, item)| Marker {
-            tape_ms: timing.position(row, item.time_ms).unwrap(),
-            row,
-            source_ms: item.time_ms,
-            point,
-          }),
+          .filter_map(|(point, item)| ClipMarker::retained(&timing, row, &source, point, item)),
       );
       if row > 0 {
         let transition = timing.outgoing(row - 1);
@@ -258,18 +283,19 @@ impl TapeMap {
     selected: Option<usize>,
     forward: bool,
   ) -> Option<(usize, usize)> {
-    let anchor = Marker {
-      tape_ms: self.position(row, source_ms)?,
+    let anchor = (
+      self.position(row, source_ms)?,
       row,
       source_ms,
-      point: selected.unwrap_or(if forward { usize::MAX } else { 0 }),
-    };
+      selected.unwrap_or(if forward { usize::MAX } else { 0 }),
+    );
+    let key = |m: &ClipMarker| (m.tape_ms, m.row, m.source_ms, m.point);
     let index = if forward {
-      self.markers.partition_point(|marker| *marker <= anchor)
+      self.markers.partition_point(|marker| key(marker) <= anchor)
     } else {
       self
         .markers
-        .partition_point(|marker| *marker < anchor)
+        .partition_point(|marker| key(marker) < anchor)
         .checked_sub(1)?
     };
     self
@@ -708,6 +734,61 @@ mod tests {
     assert_eq!(tape.adjacent_marker(0, 200, None, true), Some((2, 0)));
     assert_eq!(tape.adjacent_marker(1, 550, None, false), Some((0, 2)));
     assert_eq!(tape.adjacent_marker(2, 600, None, true), None);
+  }
+
+  #[test]
+  fn marker_intersections_keep_source_point_identity_and_only_visible_ranges() {
+    let mut source = clip(100, 1000);
+    source.time_points = [
+      (200, Some(300)), // touches the in point
+      (300, None),
+      (250, Some(600)),
+      (780, Some(900)),
+      (800, None), // on the exclusive out point
+      (500, Some(700)),
+    ]
+    .map(|(time_ms, end_ms)| crate::library::TimePoint {
+      time_ms,
+      end_ms,
+      description: String::new(),
+    })
+    .to_vec();
+    let tape = super::super::SourceTape {
+      map: TapeMap::from_shots(
+        &[source],
+        &Placements::default(),
+        [(0, 300..800)].into_iter(),
+      ),
+      ..Default::default()
+    };
+    let spans = tape
+      .clip_markers()
+      .iter()
+      .map(|m| {
+        (
+          m.point,
+          m.source_ms,
+          m.source_end_ms,
+          m.tape_ms,
+          m.tape_end_ms,
+        )
+      })
+      .collect::<Vec<_>>();
+    assert_eq!(
+      spans,
+      [
+        (1, 300, None, 0, None),
+        (2, 300, Some(600), 0, Some(300)),
+        (5, 500, Some(700), 200, Some(400)),
+        (3, 780, Some(800), 480, Some(500)),
+      ]
+    );
+    assert_eq!(tape.marker_at(0, Some(0), None), Some(0));
+    assert_eq!(tape.marker_at(0, Some(0), Some(2)), Some(1));
+    assert_eq!(tape.marker_at(50, Some(0), None), Some(1));
+    assert_eq!(tape.marker_at(250, Some(0), None), Some(2));
+    assert_eq!(tape.marker_at(400, Some(0), None), None);
+    assert_eq!(tape.marker_at(500, Some(0), None), None);
   }
 
   #[test]

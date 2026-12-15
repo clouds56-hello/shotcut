@@ -1,6 +1,7 @@
 //! Event numbers are positions in the unfiltered cut. Search only changes
 //! which positions appear in the list, including for the agent's pool view.
 use super::*;
+mod markers;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -8,22 +9,27 @@ pub(in crate::review) enum IndexFilter {
   #[default]
   All,
   Transitions,
+  Markers,
 }
 
 impl Review {
   pub(in crate::review) fn index_rows(
     &self,
     tape: &tape::SourceTape,
+    filter: IndexFilter,
     pool: bool,
     cx: &App,
   ) -> PoolRows {
     let events = tape.events();
-    let transitions = pool && self.studio.index_filter == IndexFilter::Transitions;
+    let transitions = filter == IndexFilter::Transitions;
     let query = if pool {
       self.pool_search.read(cx).query().trim().to_lowercase()
     } else {
       String::new()
     };
+    if filter == IndexFilter::Markers {
+      return self.marker_rows(tape, &query);
+    }
     let hits = (transitions || !query.is_empty()).then(|| {
       let terms: Vec<_> = query.split_whitespace().collect();
       Rc::new(
@@ -71,6 +77,25 @@ impl Review {
   }
 }
 
+fn index_button(id: (&'static str, usize), active: bool, tip: String) -> Stateful<Div> {
+  div()
+    .id(id)
+    .w_full()
+    .role(gpui::Role::Button)
+    .aria_label(tip.clone())
+    .flex()
+    .flex_col()
+    .justify_center()
+    .cursor_pointer()
+    .text_size(px(11.))
+    .border_b_1()
+    .border_color(rgb(BASE))
+    .bg(rgb(if active { SELECTED } else { PANEL }))
+    .text_color(rgb(if active { ACCENT } else { MUTED }))
+    .hover(move |s| s.bg(rgb(if active { 0x2d5053 } else { RAISED })))
+    .tooltip(hint(tip))
+}
+
 #[derive(Clone, Copy)]
 struct Columns(u16);
 
@@ -106,7 +131,7 @@ impl Columns {
       )
   }
 
-  fn header(self) -> Div {
+  fn header(self, label: Div) -> Div {
     let labels = [
       "Record In",
       "Record Out",
@@ -115,7 +140,7 @@ impl Columns {
       "Source Out",
     ];
     self
-      .cells("#".into(), div().child("Event"), labels.map(str::to_owned))
+      .cells("#".into(), label, labels.map(str::to_owned))
       .h(px(24.))
       .flex_none()
       .bg(rgb(BASE))
@@ -126,55 +151,93 @@ impl Columns {
 
 impl Review {
   pub(super) fn index_panel(&self, width: u16, cx: &Context<Self>) -> Div {
-    let rows = self.index_rows(&self.tape, true, cx);
+    let filter = self.studio.index_filter;
+    let rows = self.index_rows(&self.tape, filter, true, cx);
     let total = self.tape.events().len();
     let overlaps = total - self.tape.keys().len();
     let count = rows.len();
-    let filter = self.studio.index_filter;
-    let tab = |id: &'static str, label: &str, value, full| {
-      let number = if filter == value && count != full {
-        format!("{count}/{full}")
+    let markers = filter == IndexFilter::Markers;
+    let tab = |id: &'static str, label: &str, value: IndexFilter, full| {
+      let matched = if value == filter { count } else { full };
+      let tip = format!("{label}    {matched} of {full}");
+      let compact = width < 288 && value == IndexFilter::Transitions;
+      let caption = if compact {
+        String::new()
+      } else if width < 240 && value != filter {
+        label.to_owned()
       } else {
-        format!("{full}")
+        format!("{label}  {matched}")
       };
-      tab_button(id, format!("{label}   {number}"), value == filter)
+      let button = tab_button(id, caption, value == filter)
         .h(px(29.))
         .text_size(px(11.))
         .px_1()
+        .role(gpui::Role::Button)
+        .aria_label(tip.clone())
+        .tooltip(hint(tip))
         .when_else(
-          value == IndexFilter::All,
-          |t| t.flex_none().min_w(px(66.)),
+          compact,
+          |t| {
+            t.gap_1()
+              .flex_none()
+              .min_w(px(43.))
+              .child(Icon::Transition.glyph(TRANSITION).size(px(14.)))
+              .child(matched.to_string())
+          },
           |t| t.flex_1(),
-        )
-        .on_click(cx.listener(move |v, _, w, cx| {
-          v.studio.index_filter = value;
-          v.focus_player(w, cx);
-          cx.notify();
-        }))
+        );
+      #[cfg(feature = "visual-tests")]
+      let button = button.child(self.measure_monitor(id));
+      button.on_click(cx.listener(move |v, _, w, cx| {
+        v.studio.index_filter = value;
+        v.focus_player(w, cx);
+        cx.notify();
+      }))
     };
     let tabs = div()
       .flex()
       .items_center()
       .flex_none()
       .px_1()
-      .child(tab("index-all", "All", IndexFilter::All, total))
+      .child(tab("index-all", "Edits", IndexFilter::All, total))
       .child(tab(
         "index-transitions",
         "Transitions",
         IndexFilter::Transitions,
         overlaps,
+      ))
+      .child(tab(
+        "index-markers",
+        "Markers",
+        IndexFilter::Markers,
+        self.tape.clip_markers().len(),
       ));
     let panel = self.pool_panel(width, tabs, cx);
-    let current = self.tape.event_at(self.tape_position());
+    let current = if markers {
+      self.current_index_marker()
+    } else {
+      self.tape.event_at(self.tape_position())
+    };
     let selected = current.and_then(|i| rows.position(i));
     let focus = (filter, selected);
     let scroll = &self.studio.index_scroll;
-    if self.studio.index_focus.replace(Some(focus)) != Some(focus) && count != 0 {
-      scroll.scroll_to_item_strict(selected.unwrap_or(0), ScrollStrategy::Center);
+    let previous = self.studio.index_focus.replace(Some(focus));
+    if count != 0 && previous != Some(focus) {
+      // Leaving a marker or dissolve is not a reason to lose the user's
+      // scroll position. Reset only on a fresh filter or search.
+      if let Some(line) = selected {
+        scroll.scroll_to_item_strict(line, ScrollStrategy::Center);
+      } else if previous.is_none_or(|(last, _)| last != filter) {
+        scroll.scroll_to_item_strict(0, ScrollStrategy::Top);
+      }
     }
     if count == 0 {
       return panel.child(div().px_3().py_2().text_color(rgb(MUTED)).child(
-        if filter == IndexFilter::Transitions && overlaps == 0 {
+        if markers && self.tape.clip_markers().is_empty() {
+          "No clip markers in the retained footage."
+        } else if markers {
+          "No matching markers"
+        } else if filter == IndexFilter::Transitions && overlaps == 0 {
           "This cut has no transitions."
         } else {
           "No matching events"
@@ -182,20 +245,29 @@ impl Review {
       ));
     }
     let columns = Columns(width);
+    let label = if markers {
+      self.marker_navigation(&rows, cx)
+    } else {
+      div().child("Event")
+    };
     let entity = cx.entity();
     let list = uniform_list("edit-index", count, move |range, _, cx| {
       let view = entity.read(cx);
       range
         .filter_map(|line| {
           let index = rows.get(line)?;
-          view.index_item(index, columns, Some(index) == current, &entity)
+          if markers {
+            view.marker_item(index, columns, Some(index) == current, &entity)
+          } else {
+            view.index_item(index, columns, Some(index) == current, &entity)
+          }
         })
         .collect()
     })
     .track_scroll(scroll)
     .flex_1()
     .min_h(px(0.));
-    panel.child(columns.header()).child(list)
+    panel.child(columns.header(label)).child(list)
   }
 
   fn index_item(
@@ -259,22 +331,8 @@ impl Review {
           .child(title),
       );
     let weak = entity.downgrade();
-    let item = div()
-      .id(("index-event", index))
-      .w_full()
+    let item = index_button(("index-event", index), active, tip)
       .h(px(40.))
-      .role(gpui::Role::Button)
-      .aria_label(tip.clone())
-      .flex()
-      .flex_col()
-      .justify_center()
-      .cursor_pointer()
-      .text_size(px(11.))
-      .border_b_1()
-      .border_color(rgb(BASE))
-      .bg(rgb(if active { SELECTED } else { PANEL }))
-      .text_color(rgb(if active { ACCENT } else { MUTED }))
-      .hover(move |s| s.bg(rgb(if active { 0x2d5053 } else { RAISED })))
       .child(columns.cells(
         format!("{:02}", index + 1),
         label,
@@ -297,7 +355,6 @@ impl Review {
             d.child(timecode(duration).ml_1().text_size(px(10.)))
           }),
       )
-      .tooltip(hint(tip))
       .on_click(move |_, w, cx| {
         let _ = weak.update(cx, |v, cx| {
           if v.tape.events().get(index) == Some(&event)

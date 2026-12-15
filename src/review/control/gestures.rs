@@ -154,6 +154,8 @@ impl Review {
       "key-find-source" => (Some("alt-shift-f"), None),
       "key-up" => (Some("up"), None),
       "key-down" => (Some("down"), None),
+      "key-marker-back" => (Some("shift-up"), None),
+      "key-marker-next" => (Some("shift-down"), None),
       "key-enter" => (Some("enter"), None),
       "key-escape" => (Some("escape"), None),
       id => {

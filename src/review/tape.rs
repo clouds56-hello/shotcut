@@ -23,8 +23,8 @@ use super::*;
 use crate::player::WarmClip;
 pub(super) use comparison::{Comparison, Side, Version as CutVersion};
 pub(super) use cuts::{CutCommand, PairPass};
-pub(super) use map::Cut;
 use map::TapeMap;
+pub(super) use map::{ClipMarker, Cut};
 pub(super) use navigation::Zoom;
 pub(super) const MIN_VIEWPORT_SPAN: u64 = Viewport::MIN_SPAN;
 
@@ -369,6 +369,12 @@ impl Review {
   }
 
   pub(super) fn jump_marker(&mut self, forward: bool, window: &mut Window, cx: &mut Context<Self>) {
+    if self.preview.is_some() {
+      if self.step_index_marker(forward, window, cx).is_ok() {
+        self.focus_player(window, cx);
+      }
+      return;
+    }
     let Some(row) = self.current_row() else {
       return;
     };

@@ -191,6 +191,7 @@ enum Command {
     offset: Option<usize>,
     limit: Option<usize>,
     pool: Option<bool>,
+    filter: Option<studio::IndexFilter>,
   },
   Reference {},
   Picks {},
@@ -521,6 +522,7 @@ impl Review {
     view["library_reveal"] = self.pool_lookup_state(cx);
     view["source_menu"] = self.source_menu_state();
     view["index_filter"] = json!(sequence.then_some(self.studio.index_filter));
+    view["index_marker"] = json!(sequence.then(|| self.current_index_marker().map(|i| i + 1)));
     view
   }
 
@@ -731,7 +733,6 @@ impl Review {
           "timecode":{"format":"HH:MM:SS:FF","fps":crate::render::FPS,"drop_frame":false},
           "zoom":["fit","clip","recording","center","frames","in","out"],"min_viewport_span_ms":tape::MIN_VIEWPORT_SPAN,
           "library_modes":["grid","list","index"],"pool_search":true,
-          "index_filters":["all","transitions"],"event_base":1,
           "timeline_options":true,"fixed_playhead":true,"timeline_thumbnails":["filmstrip","head_tail","none"],
           "track_heights":{"auto":0, "video":tape::Track::Video.bounds(),"audio":tape::Track::Audio.bounds()},
           "timeline_lanes":["video","source_audio","camera","speed","music"],"curves":true,
@@ -745,6 +746,9 @@ impl Review {
           "marks_actions":["in","out","go_in","go_out","adjust","clear","set","marker","next","previous","play","loop"],
           "transport_actions":playback::TRANSPORT, "cut_actions":playback::CUTS,
         });
+        capabilities["index_filters"] = json!(["all", "transitions", "markers"]);
+        capabilities["event_base"] = json!(1);
+        capabilities["index_marker_base"] = json!(1);
         capabilities["library_source_file"] = json!(true);
         capabilities["library_scopes"] = json!(["in_cut", "all", "files"]);
         capabilities["media_pool_actions"] = json!(["skim", "open_skim", "reveal", "back", "menu"]);
@@ -827,12 +831,14 @@ impl Review {
         offset,
         limit,
         pool,
+        filter,
       } => {
         return self.agent_index(
           parked,
           offset.unwrap_or(0),
           limit.unwrap_or(100),
           pool.unwrap_or(false),
+          filter,
           cx,
         );
       }

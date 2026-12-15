@@ -302,8 +302,17 @@ impl Review {
     )
   }
 
-  pub(in crate::review) fn sequence_library(&self, width: u16, cx: &Context<Self>) -> Div {
+  pub(in crate::review) fn sequence_library(&self, width: u16, cx: &mut Context<Self>) -> Div {
     let mode = self.studio.pool_mode;
+    let placeholder = match (mode, self.studio.index_filter) {
+      (PoolMode::Index, IndexFilter::Markers) => "Find markers    ⌘F",
+      (PoolMode::Index, IndexFilter::Transitions) => "Find transitions    ⌘F",
+      (PoolMode::Index, _) => "Find edits    ⌘F",
+      _ => "Search Media Pool    ⌘F",
+    };
+    self
+      .pool_search
+      .update(cx, |input, cx| input.set_placeholder(placeholder, cx));
     if mode == PoolMode::Index {
       self.studio.pool_focus.set(None);
       return self.index_panel(width, cx);
@@ -460,7 +469,7 @@ impl Review {
     };
     let switch = |id: &'static str, title: &'static str, value| {
       let active = mode == value;
-      icon_button(
+      let button = icon_button(
         id,
         match value {
           PoolMode::Grid => Icon::Grid,
@@ -469,8 +478,10 @@ impl Review {
         },
         active,
         title,
-      )
-      .on_click(cx.listener(move |v, _, w, cx| {
+      );
+      #[cfg(feature = "visual-tests")]
+      let button = button.child(self.measure_monitor(id));
+      button.on_click(cx.listener(move |v, _, w, cx| {
         v.clear_skim(cx);
         v.studio.set_pool_mode(value);
         v.focus_player(w, cx);

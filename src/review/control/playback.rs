@@ -26,6 +26,7 @@ pub(super) const CUTS: &[&str] = &[
 pub(super) struct Seek {
   tape_ms: Option<u64>,
   event: Option<usize>,
+  index_marker: Option<usize>,
   key_index: Option<usize>,
   inspector_section: Option<studio::Section>,
   #[serde(default)]
@@ -95,6 +96,24 @@ impl Review {
 
   pub(super) fn agent_seek(&mut self, target: Seek, cx: &mut Context<Self>) -> Result<(), String> {
     self.keep_cut()?;
+    if let Some(number) = target.index_marker {
+      if target.tape_ms.is_some()
+        || target.event.is_some()
+        || target.key_index.is_some()
+        || target.inspector_section.is_some()
+        || target.inspect
+        || target.timecode.is_some()
+        || target.segment_id.is_some()
+        || target.shot_id.is_some()
+        || target.source_ms.is_some()
+      {
+        return Err("Use index_marker alone on an open sequence.".into());
+      }
+      let index = number
+        .checked_sub(1)
+        .ok_or("Clip marker numbers start at one.")?;
+      return self.seek_index_marker(index, cx);
+    }
     if let Some(index) = target.key_index {
       if self.preview.is_none()
         || target.event.is_some()

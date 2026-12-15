@@ -227,7 +227,7 @@ impl Review {
 
   // A local key can lie on the lighter side of a dissolve. Only lock the
   // monitor when the current mode would show a different shot's parameters.
-  fn follow_shot_side(&mut self, row: usize, at: u64) {
+  pub(super) fn follow_shot_side(&mut self, row: usize, at: u64) {
     let sample = self.tape.timing().sample(at as f64);
     let Some(second) = sample.second else {
       return;

@@ -1,6 +1,6 @@
 //! One event per placement and one per overlap. Events are built alongside
 //! the tape map so a trim, a changed speed or a branch switch replaces both.
-use super::{Context, Review, SourceTape, studio};
+use super::{ClipMarker, Context, Review, SourceTape, studio};
 use crate::timing::{Timeline, TransitionKind};
 use std::ops::Range;
 
@@ -30,6 +30,36 @@ impl EditEvent {
 }
 
 impl SourceTape {
+  pub(in crate::review) fn clip_markers(&self) -> &[ClipMarker] {
+    &self.map.markers
+  }
+
+  /// Two inputs can share a record time. Prefer the viewed shot and the
+  /// selected source point among simultaneous markers on the same input.
+  pub(in crate::review) fn marker_at(
+    &self,
+    time: u64,
+    row: Option<usize>,
+    selected: Option<usize>,
+  ) -> Option<usize> {
+    let markers = self.clip_markers();
+    let end = markers.partition_point(|m| m.tape_ms <= time);
+    let start = markers[..end].partition_point(|m| m.tape_ms < time);
+    (start..end)
+      .min_by_key(|&i| {
+        let marker = &markers[i];
+        (Some(marker.row) != row, Some(marker.point) != selected)
+      })
+      .or_else(|| {
+        let row = row?;
+        let from = self.timing().start_ms(row);
+        (0..start)
+          .rev()
+          .take_while(|&i| markers[i].tape_ms >= from)
+          .find(|&i| markers[i].row == row && markers[i].tape_end_ms.is_some_and(|end| time < end))
+      })
+  }
+
   pub(in crate::review) fn events(&self) -> &[EditEvent] {
     &self.map.events
   }
@@ -47,6 +77,31 @@ impl SourceTape {
 }
 
 impl Review {
+  pub(in crate::review) fn current_index_marker(&self) -> Option<usize> {
+    self
+      .tape
+      .marker_at(self.tape_position(), self.current_row(), self.point_index)
+  }
+
+  pub(in crate::review) fn seek_index_marker(
+    &mut self,
+    index: usize,
+    cx: &mut Context<Self>,
+  ) -> Result<(), String> {
+    self.require_sequence_seek()?;
+    let marker = *self
+      .tape
+      .clip_markers()
+      .get(index)
+      .ok_or("Unknown clip marker.")?;
+    self.follow_shot_side(marker.row, marker.tape_ms);
+    self.clear_skim(cx);
+    self.seek_tape(marker.tape_ms, 0., cx);
+    self.point_index = Some(marker.point);
+    self.studio.index_focus.set(None);
+    Ok(())
+  }
+
   pub(in crate::review) fn require_sequence_seek(&self) -> Result<(), String> {
     if self.preview.is_none()
       || self.comparison.active()

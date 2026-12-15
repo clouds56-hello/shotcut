@@ -94,6 +94,7 @@ pub(super) enum Icon {
   MarkIn,
   MarkOut,
   MarkerBack,
+  Marker,
   MarkerNext,
   KeyBack,
   KeyNext,
@@ -254,6 +255,7 @@ impl Icon {
       Self::KeyBack => glyph!("M6 5l-4 5 4 5 M13 4l5 6-5 6-5-6z"),
       Self::KeyNext => glyph!("M14 5l4 5-4 5 M7 4l5 6-5 6-5-6z"),
       Self::MarkerBack => glyph!("M6 5l-4 5 4 5 M10 3h7v14l-3.5-3L10 17z"),
+      Self::Marker => glyph!("M4 2h12v16l-6-4-6 4z"),
       Self::MarkerNext => glyph!("M14 5l4 5-4 5 M3 3h7v14l-3.5-3L3 17z"),
     }
   }

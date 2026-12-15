@@ -101,6 +101,7 @@ impl Review {
     offset: usize,
     limit: usize,
     pool: bool,
+    filter: Option<studio::IndexFilter>,
     cx: &App,
   ) -> Result<Value, String> {
     if parked.is_none() && self.preview.is_none() {
@@ -112,7 +113,41 @@ impl Review {
     let view = self.edit_view(parked);
     let tape = view.tape;
     let timing = tape.timing();
-    let rows = self.index_rows(tape, pool, cx);
+    let filter = filter.unwrap_or(if pool {
+      self.studio.index_filter
+    } else {
+      studio::IndexFilter::All
+    });
+    let rows = self.index_rows(tape, filter, pool, cx);
+    if filter == studio::IndexFilter::Markers {
+      let markers = (offset..rows.len())
+        .take(limit)
+        .filter_map(|row| {
+          let index = rows.get(row)?;
+          let m = tape.clip_markers()[index];
+          let key = tape.shot_key(m.row);
+          let clip = view.clip_at(key);
+          let point = &clip.time_points[m.point];
+          Some(json!({
+            "index_marker":index+1, "marker":m.point+1, "description":point.description,
+            "shot":m.row+1, "shot_id":view.shot_id(key), "clip_id":clip.segment_id,
+            "source_file":clip.source_file, "start_ms":m.source_ms, "end_ms":m.source_end_ms,
+            "timeline_start_ms":m.tape_ms, "timeline_end_ms":m.tape_end_ms,
+            "duration_ms":m.tape_end_ms.map(|end| end-m.tape_ms), "seek_ms":m.tape_ms,
+          }))
+        })
+        .collect::<Vec<_>>();
+      let active = if parked.is_some() {
+        tape.marker_at(view.position, timing.at(view.position).map(|p| p.0), None)
+      } else {
+        self.current_index_marker()
+      };
+      return Ok(json!({
+        "timeline_id":view.timeline_id(), "sequence_id":tape.sequence_id,
+        "active_marker":active.map(|n| n+1),
+        "marker_count":tape.clip_markers().len(), "total":rows.len(), "offset":offset, "markers":markers,
+      }));
+    }
     let events = (offset..rows.len())
       .take(limit)
       .filter_map(|row| {
@@ -145,7 +180,8 @@ impl Review {
     Ok(json!({
       "timeline_id":view.timeline_id(), "sequence_id":tape.sequence_id,
       "active_event":tape.event_at(view.position).map(|n| n+1),
-      "event_count":tape.events().len(), "total":rows.len(), "offset":offset, "events":events,
+      "event_count":tape.events().len(), "marker_count":tape.clip_markers().len(),
+      "total":rows.len(), "offset":offset, "events":events,
     }))
   }
 

@@ -506,6 +506,9 @@ impl Review {
     window: &mut Window,
     cx: &mut Context<Self>,
   ) -> Result<(), String> {
+    if self.preview.is_some() && matches!(action, Marks::Next {} | Marks::Previous {}) {
+      return self.step_index_marker(matches!(action, Marks::Next {}), window, cx);
+    }
     if !self.files.active()
       || matches!(
         action,

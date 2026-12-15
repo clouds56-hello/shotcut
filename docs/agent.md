@@ -219,6 +219,16 @@ Send `{"op":"media_pool","action":"back"}` to return to the list, search, scroll
 
 The V1 context menu offers the same two destinations. Agents can call `reveal` directly. To display the menu, use `{"op":"media_pool","action":"menu","shot_id":"turn"}`. Omit `shot_id` to dismiss it. Read `state.view.source_menu` for the targeted shot and clip IDs and the highlighted choice. The menu closes when the shot changes under it.
 
+### Find clip markers in the edit
+
+Read `{"op":"edit_index","filter":"markers"}` for the open sequence, or include `target_sequence` for a parked sequence. Each row in `markers` represents one retained use of a clip time point. A repeated shot can have its own trim and speed. The response includes `marker_count` before filtering, matching `total`, `active_marker` and the usual zero-based `offset` and `limit` pagination. A plain `edit_index` still returns shot and transition events with their original numbers.
+
+Use `{"op":"view","media_pool":true,"library_mode":"index","index_filter":"markers","library_query":"turn"}` to search time point descriptions, shot IDs, clip IDs and recording names. Read `{"op":"edit_index","pool":true}` for the displayed results. An explicit `filter` overrides the tab while `pool:true` retains the search. The other filters are `all` and `transitions`.
+
+The one-based `index_marker` identifies the occurrence across pages and searches. The one-based `marker` identifies the original time point within the clip. Ranges use exclusive ends. The source interval (`start_ms`, `end_ms`) reflects the trim. Its output interval (`timeline_start_ms`, `timeline_end_ms`) and `duration_ms` include speed changes and holds. For a single time point the ends and duration are null.
+
+Send `{"op":"seek","index_marker":2}` with the observed `if_timeline` to pause at `seek_ms` on the owning shot. The monitor locks to that input when the other side would win a transition. Read `state.view.index_marker` for the current occurrence. Refresh the list after a metadata reload. `{"op":"marks","action":"previous"}` and `{"op":"marks","action":"next"}` follow the visible marker search, or the entire sequence with that list hidden. Review notes and clip markers are independent.
+
 ### Preview sources in a sequence
 
 Pause in a single sequence viewer with `{"op":"view","skim":true}`. Address the source directly even with the Media Pool hidden or filtered. A preview temporarily replaces the monitor image and leaves the timeline, Inspector, current shot and review marks in place.

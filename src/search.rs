@@ -206,6 +206,13 @@ impl SearchInput {
     &self.query
   }
 
+  pub fn set_placeholder(&mut self, placeholder: &'static str, cx: &mut Context<Self>) {
+    if self.placeholder != placeholder {
+      self.placeholder = placeholder;
+      cx.notify();
+    }
+  }
+
   /// Includes any in-progress input method composition.
   pub fn text(&self) -> &str {
     &self.text
