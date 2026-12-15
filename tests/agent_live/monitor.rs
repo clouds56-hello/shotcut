@@ -17,11 +17,7 @@ fn compact_inspector_keeps_transition_and_session_changes_available_after_edits(
     assert_eq!(v.state["view"]["inspector_section"], expected, "{control}");
   };
   let check_unsaved = |v: &Viewer, label: &str| {
-    let shot = v.call(json!({"op":"window_frame"}));
-    let file = session
-      .join("ui-checks")
-      .join(shot["data"]["file"].as_str().unwrap());
-    let image = image::open(file).unwrap().into_rgb8();
+    let image = v.capture();
     // The amber status extends beyond the history glyph, including after
     // rendering. A saved image does not save an edit.
     let x = image.width() - 250;

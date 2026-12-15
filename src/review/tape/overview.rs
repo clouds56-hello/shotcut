@@ -103,19 +103,9 @@ impl Review {
     } else {
       19.
     };
-    let wave_height = if lane == Lane::Recordings {
-      if compact { 17. } else { 20. }
-    } else if lane == Lane::Ruler {
-      lanes::RULER
-    } else if !audio_enabled {
-      0.
-    } else if preview {
-      heights.source_audio
-    } else if compact {
-      12.
-    } else {
-      18.
-    };
+    let wave_height = source
+      .as_ref()
+      .map_or(heights.source_audio, |t| t.lane_height);
     let audio = (wave_height > 0.).then(|| {
       let row = div()
         .absolute()

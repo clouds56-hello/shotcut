@@ -137,6 +137,18 @@ impl Viewer {
     self.call(json!({"op":"timeline"}))["data"].take()
   }
 
+  #[cfg(feature = "visual-tests")]
+  fn capture(&self) -> image::RgbImage {
+    let reply = self.call(json!({"op":"window_frame"}));
+    let path = self
+      .socket
+      .parent()
+      .unwrap()
+      .join("clips/.clip-review/ui-checks")
+      .join(reply["data"]["file"].as_str().unwrap());
+    image::open(path).unwrap().into_rgb8()
+  }
+
   fn watch_cursor(&self) -> Value {
     let reply = self.call(json!({"op":"watch"}));
     assert_eq!(reply["state"]["revision"], self.state["revision"]);

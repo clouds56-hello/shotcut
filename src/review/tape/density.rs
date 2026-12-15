@@ -21,6 +21,7 @@ pub(super) struct Overview {
   pub sections: Range<usize>,
   pub width: f32,
   pub height: f32,
+  pub lane_height: f32,
   pub view: Viewport,
   pub lane: Lane,
 }
@@ -58,20 +59,13 @@ impl Overview {
       (Some(first), Some(last)) => first.number..last.number + 1,
       _ => 0..0,
     };
-    let detail = if sections.is_empty()
-      || (rows.len() <= TAPE_THUMBNAILS && rows.len() as f32 * 14. <= width)
-    {
+    let clips_fit = |count: usize| count <= TAPE_THUMBNAILS && count as f32 * 14. <= width;
+    let detail = if sections.is_empty() || clips_fit(rows.len()) {
       Detail::Clips
     } else if sections.len() <= TAPE_THUMBNAILS && sections.len() as f32 * 9. <= width {
       Detail::Recordings
     } else {
       Detail::Samples
-    };
-    let height = match (compact, detail) {
-      (true, Detail::Clips) => 21.,
-      (false, Detail::Clips) => 37.,
-      (true, _) => 28.,
-      (false, _) => 40.,
     };
     let lane = if audio && rows.len() <= waveforms::MAX_VISIBLE {
       Lane::Waveforms
@@ -82,12 +76,30 @@ impl Overview {
     } else {
       Lane::None
     };
+    let lane_height = match (lane, compact) {
+      (Lane::None, _) => 0.,
+      (Lane::Ruler, _) => lanes::RULER,
+      (Lane::Waveforms, true) => 12.,
+      (Lane::Waveforms, false) => 18.,
+      (Lane::Recordings, true) => 17.,
+      (Lane::Recordings, false) => 20.,
+    };
+    // Size the panel from the complete filtered tape. As the user zooms,
+    // the filmstrip takes any space freed by shorter labels or waveforms.
+    // Short tapes always have a single lane type and can stay compact.
+    let height = if clips_fit(map.entries().len()) {
+      if compact { 21. } else { 37. }
+    } else {
+      let total = if compact { 45. } else { 60. };
+      total - lane_height
+    };
     Self {
       detail,
       rows,
       sections,
       width,
       height,
+      lane_height,
       view,
       lane,
     }

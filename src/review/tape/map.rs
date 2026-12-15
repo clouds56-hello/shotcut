@@ -467,10 +467,27 @@ mod tests {
     assert_eq!(zoom.lane, Lane::None);
     assert!(zoom.bands(&map).is_empty());
 
+    let assert_stable_height = |map: &TapeMap| {
+      for (width, compact) in [(440., true), (1200., false)] {
+        for audio in [false, true] {
+          let mut view = Viewport::fit(map.duration_ms());
+          let overview = Overview::new(map, view, width, compact, audio);
+          let total = overview.height + overview.lane_height;
+          for span in [30_000, 18_000, 9_000, 1_000] {
+            view.window_from(4010, span);
+            let detail = Overview::new(map, view, width, compact, audio);
+            assert_eq!(detail.height + detail.lane_height, total);
+            assert!(detail.height >= 21.);
+          }
+        }
+      }
+    };
+    assert_stable_height(&map);
     for (i, clip) in clips.iter_mut().enumerate() {
       clip.source_file = format!("take-{i}.mp4");
     }
     let map = TapeMap::new(&clips, &rows);
+    assert_stable_height(&map);
     let full = Overview::new(&map, Viewport::fit(map.duration_ms()), 1200., false, true);
     assert_eq!(full.detail, Detail::Samples);
     assert_eq!(full.lane, Lane::Ruler);

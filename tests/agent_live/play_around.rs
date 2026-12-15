@@ -175,7 +175,7 @@ fn play_around_remains_reachable_in_compact_and_expanded_viewers() {
     let path = root.path().canonicalize().unwrap();
     fs::set_permissions(&path, fs::Permissions::from_mode(0o700)).unwrap();
     project_fixtures(&path);
-    let session = narrow_session(&path);
+    narrow_session(&path);
     let mut v = Viewer::launch_with(&path, args);
     for page in ["files", "clips", "sequence"] {
       match page {
@@ -197,12 +197,7 @@ fn play_around_remains_reachable_in_compact_and_expanded_viewers() {
         view["inspector_width"] = json!(344);
       }
       v.change(view);
-      let reply = v.call(json!({"op":"window_frame"}));
-      let image = session
-        .join("ui-checks")
-        .join(reply["data"]["file"].as_str().unwrap());
-      let picture = image::open(image).unwrap().into_rgb8();
-      play_button_y(&v, &picture);
+      play_button_y(&v, &v.capture());
       let at = if page == "sequence" {
         "tape_ms"
       } else {

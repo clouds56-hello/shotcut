@@ -230,22 +230,14 @@ fn center_requests_use_the_current_clock_and_preserve_the_last_detail_scale() {
 #[test]
 #[ignore = "clicks the overview and compares rendered views across zoom changes"]
 fn overview_magnifies_without_changing_the_picture_or_shifting_transport() {
-  let (dir, mut v) = setup();
+  let (_dir, mut v) = setup();
   let press = |control: &str| json!({"op":"test_monitor","control":control});
-  let capture = |v: &Viewer| {
-    let reply = v.call(json!({"op":"window_frame"}));
-    let path = dir
-      .path()
-      .join("clips/.clip-review/ui-checks")
-      .join(reply["data"]["file"].as_str().unwrap());
-    image::open(path).unwrap().into_rgb8()
-  };
   v.change(json!({"op":"project","action":"open","sequence_id":"first"}));
   v.change(json!({"op":"view","inspector":true,"media_pool":false,"inspector_width":250}));
-  let before = capture(&v);
+  let before = v.capture();
   let pos = v.state["source_ms"].clone();
   v.change(press("tape-navigator"));
-  let detail = capture(&v);
+  let detail = v.capture();
   let y = play_button_y(&v, &before);
   assert_eq!(play_button_y(&v, &detail), y);
   // The first shot and the rest of the tape should both be visible at fit.
@@ -294,7 +286,7 @@ fn overview_magnifies_without_changing_the_picture_or_shifting_transport() {
   assert_eq!(v.state["view"]["viewport"], json!(0..1166));
   v.change(press("key-toggle-fit"));
   v.change(json!({"op":"view","fixed_playhead":true,"zoom":"frames"}));
-  let fixed = capture(&v);
+  let fixed = v.capture();
   assert_eq!(play_button_y(&v, &fixed), y);
   v.change(press("tape-navigator"));
   assert_eq!(v.state["tape_ms"], 680);
@@ -307,9 +299,9 @@ fn overview_magnifies_without_changing_the_picture_or_shifting_transport() {
   assert_eq!(v.state["source_ms"], original);
   v.change(json!({"op":"files","action":"open","source_file":"sample.mp4","source_ms":740}));
   v.change(json!({"op":"view","file_tape":true}));
-  let files = capture(&v);
+  let files = v.capture();
   v.change(press("tape-navigator"));
-  let focused = capture(&v);
+  let focused = v.capture();
   assert_eq!(v.state["files"]["tape"]["viewport"], json!(1775..4224));
   assert_eq!(v.state["source_ms"], 740);
   assert_eq!(v.state["view"]["viewport"], json!(0..3000));

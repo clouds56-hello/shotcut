@@ -304,6 +304,8 @@ fn dense_tape_frames_a_recording_without_moving_the_playhead() {
   v.reject(json!({"op":"source_tape","action":"overview","limit":501}));
   v.reject(json!({"op":"source_tape","action":"frame_recording","section":2,"extra":true}));
   let before = v.watch_cursor();
+  #[cfg(feature = "visual-tests")]
+  let transport_y = play_button_y(&v, &v.capture());
   let result = v.change(frame(4));
   assert_eq!(result, v.state["view"]["tape_overview"]);
   assert_eq!(result["detail"], "clips");
@@ -314,6 +316,7 @@ fn dense_tape_frames_a_recording_without_moving_the_playhead() {
   assert_eq!(v.watch_cursor()["timeline"], before["timeline"]);
   #[cfg(feature = "visual-tests")]
   {
+    assert_eq!(play_button_y(&v, &v.capture()), transport_y);
     v.change(json!({"op":"view","zoom":"fit"}));
     v.change(json!({"op":"files","action":"test_click","button":"frame_recording","row":4}));
     assert_eq!(v.state["view"]["viewport"], viewport);
