@@ -231,6 +231,8 @@ Send `{"op":"seek","index_marker":2}` with the observed `if_timeline` to pause a
 
 Set `{"op":"view","timeline_markers":false}` to hide V1 bookmarks. `state.view.timeline_markers` follows the preference and is null outside sequences. The list and navigation remain available while bookmarks are hidden. To reveal a marker in the index as well as seek it, send `{"op":"seek","index_marker":2,"inspect":true}`. This opens the Markers tab and clears the search only if it would hide the result.
 
+Send `{"op":"view","viewer_markers":true}` to show marker text on the paused viewer. Files and Clips share a source viewer setting. The sequence viewer has its own setting. Both start off. This is separate from the V1 bookmarks. After `wait`, `state.view.viewer_marker` contains the displayed marker's full `description`, `clip_id`, `marker`, `source_ms` and, for a sequence, `shot_id`, `index_marker` and `tape_ms`. A point matches its native source frame in Clips or Files or its 30 fps output frame in a sequence. A range still ends at its exact exclusive boundary. The value is null during playback, skimming, comparison or when there is no marker on the current input. In Files, the overlay follows `state.files.active_clip_id` even when ranges overlap.
+
 ### Preview sources in a sequence
 
 Pause in a single sequence viewer with `{"op":"view","skim":true}`. Address the source directly even with the Media Pool hidden or filtered. A preview temporarily replaces the monitor image and leaves the timeline, Inspector, current shot and review marks in place.

@@ -51,7 +51,7 @@ impl Review {
     (c.start_ms == range.start && c.end_ms == range.end).then_some(i)
   }
 
-  pub(super) fn active_file_clip(&self) -> Option<usize> {
+  pub(in crate::review) fn active_file_clip(&self) -> Option<usize> {
     if !self.snapshot.ready {
       return None;
     }

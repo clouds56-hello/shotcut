@@ -22,6 +22,7 @@ impl Review {
     let action = match (key.key.as_str(), m.shift, m.alt, m.platform) {
       ("g", true, false, false) => Self::toggle_viewer_tools,
       ("g", false, true, false) if !self.monitor_view().is_framing() => Self::toggle_guides,
+      ("m", false, true, false) => Self::toggle_viewer_markers,
       ("0", false, false, true) => Self::fit_viewer,
       _ => return false,
     };
@@ -65,7 +66,7 @@ impl Review {
   ) -> Stateful<Div> {
     let settings = self.active_panels().viewer;
     let label = magnification(settings.zoom);
-    let action = format!("Viewer zoom ({label}) and guides");
+    let action = format!("Viewer zoom ({label}), guides and clip markers");
     let tip = format!("{action}    ⇧G · Scroll or pinch to zoom, drag to pan, ⌘0 to fit");
     let show_zoom = settings.zoom > 1. && !settings.tools;
     let control = if show_zoom && width < px(530.) {
@@ -82,7 +83,7 @@ impl Review {
       icon_button(
         "viewer-tools",
         Icon::ViewerTools,
-        settings.tools || show_zoom || self.composition_guides().is_some(),
+        settings.tools || show_zoom || self.composition_guides().is_some() || settings.markers,
         tip,
       )
       .when(show_zoom, |b| {
@@ -92,11 +93,12 @@ impl Review {
     control.on_click(cx.listener(|v, _, _, cx| v.toggle_viewer_tools(cx)))
   }
 
-  pub(in crate::review) fn viewer_tools(&self, cx: &Context<Self>) -> Div {
+  pub(in crate::review) fn viewer_tools(&self, width: Pixels, cx: &Context<Self>) -> Div {
     let settings = self.active_panels().viewer;
     let zoom = settings.zoom;
+    let size = if width < px(530.) { px(25.) } else { px(30.) };
     let button = |id: &'static str, icon, label: &'static str, factor, enabled| {
-      icon_button(id, icon, false, label).when_else(
+      icon_button(id, icon, false, label).w(size).when_else(
         enabled,
         |b| b.on_click(cx.listener(move |v, _, _, cx| v.zoom_viewer(factor, None, cx))),
         |b| b.opacity(0.4).cursor_default(),
@@ -142,8 +144,9 @@ impl Review {
         zoom > 1.,
       ))
       .child(div().flex_1())
-      .child(self.guide_controls(cx))
+      .child(self.guide_controls(size, cx))
       .child(div().flex_1())
+      .child(self.viewer_marker_button(cx).w(size))
       .child(
         icon_button(
           "close-viewer-tools",
@@ -151,10 +154,11 @@ impl Review {
           false,
           "Close viewer tools    ⇧G",
         )
+        .w(size)
         .on_click(cx.listener(|v, _, _, cx| v.toggle_viewer_tools(cx))),
       )
   }
-  fn guide_controls(&self, cx: &Context<Self>) -> Div {
+  fn guide_controls(&self, size: Pixels, cx: &Context<Self>) -> Div {
     let guides = self.active_panels().viewer.guides;
     let available = !self.monitor_view().is_framing();
     let tip = |action: &str| {
@@ -186,6 +190,7 @@ impl Review {
             tip(visibility)
           },
         )
+        .w(size)
         .when_else(
           available,
           |b| b.on_click(cx.listener(|v, _, _, cx| v.toggle_guides(cx))),
@@ -235,6 +240,7 @@ impl Review {
     {
       controls = controls.child(
         icon_button(("guide", index), icon, selected, tip(name))
+          .w(size)
           .when(selected && !guides.enabled, |b| b.opacity(0.55))
           .when_else(
             available,

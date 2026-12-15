@@ -1,6 +1,7 @@
 //! Magnification lives in the monitor, downstream of playback and effects.
 mod geometry;
 mod guides;
+mod markers;
 use guides::Guides;
 pub(super) use guides::{Aspect, GuideChange};
 mod tools;
@@ -21,6 +22,7 @@ pub(super) struct Settings {
   pub center: [f32; 2],
   pub tools: bool,
   pub guides: Guides,
+  pub markers: bool,
 }
 
 impl Default for Settings {
@@ -30,6 +32,7 @@ impl Default for Settings {
       center: [0.5; 2],
       tools: false,
       guides: Guides::default(),
+      markers: false,
     }
   }
 }
@@ -166,6 +169,7 @@ impl Review {
         )
         .size_full(),
       )
+      .children(self.viewer_marker().map(|m| m.overlay()))
       .child(input)
   }
 

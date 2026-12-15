@@ -156,6 +156,7 @@ impl Review {
       "key-down" => (Some("down"), None),
       "key-marker-back" => (Some("shift-up"), None),
       "key-marker-next" => (Some("shift-down"), None),
+      "key-viewer-markers" => (Some("alt-m"), None),
       "key-enter" => (Some("enter"), None),
       "key-escape" => (Some("escape"), None),
       id => {

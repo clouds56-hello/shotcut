@@ -575,7 +575,7 @@ impl Review {
         None => self.file_header(inspector, cx),
       })
       .when(self.active_panels().viewer.tools && skim.is_none(), |bar| {
-        bar.child(self.viewer_tools(cx))
+        bar.child(self.viewer_tools(width, cx))
       })
       .child(video)
       .child(if let Some(frame) = skim {

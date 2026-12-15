@@ -58,6 +58,27 @@ impl SourceTape {
           .take_while(|&i| markers[i].tape_ms >= from)
           .find(|&i| markers[i].row == row && markers[i].tape_end_ms.is_some_and(|end| time < end))
       })
+      .or_else(|| {
+        // A timecode seek lands at the start of the output frame, while a
+        // metadata point can be between frame boundaries. Keep the two in
+        // sync without extending a ranged marker beyond its exclusive end.
+        let row = row?;
+        if time >= self.duration() {
+          return None;
+        }
+        use crate::render::clock::{frame_at, frame_start};
+        let frame = frame_at(time);
+        let from = markers.partition_point(|m| m.tape_ms < frame_start(frame));
+        let until = markers.partition_point(|m| m.tape_ms < frame_start(frame + 1));
+        (from..until)
+          .filter(|&i| markers[i].row == row && markers[i].tape_end_ms.is_none())
+          .min_by_key(|&i| {
+            (
+              markers[i].tape_ms.abs_diff(time),
+              Some(markers[i].point) != selected,
+            )
+          })
+      })
   }
 
   pub(in crate::review) fn events(&self) -> &[EditEvent] {

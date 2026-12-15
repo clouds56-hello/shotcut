@@ -523,6 +523,8 @@ impl Review {
     view["source_menu"] = self.source_menu_state();
     view["index_filter"] = json!(sequence.then_some(self.studio.index_filter));
     view["timeline_markers"] = json!(sequence.then_some(!self.studio.tracks.hide_clip_markers));
+    view["viewer_markers"] = json!(panels.viewer.markers);
+    view["viewer_marker"] = json!(self.viewer_marker());
     view["index_marker"] = json!(sequence.then(|| self.current_index_marker().map(|i| i + 1)));
     view
   }
@@ -751,6 +753,7 @@ impl Review {
         capabilities["event_base"] = json!(1);
         capabilities["index_marker_base"] = json!(1);
         capabilities["timeline_markers"] = json!(true);
+        capabilities["viewer_markers"] = json!(true);
         capabilities["library_source_file"] = json!(true);
         capabilities["library_scopes"] = json!(["in_cut", "all", "files"]);
         capabilities["media_pool_actions"] = json!(["skim", "open_skim", "reveal", "back", "menu"]);

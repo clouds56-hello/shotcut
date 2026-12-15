@@ -47,6 +47,7 @@ pub(super) struct View {
   viewer_zoom: Option<f32>,
   viewer_center: Option<[f32; 2]>,
   viewer_tools: Option<bool>,
+  viewer_markers: Option<bool>,
   viewer_guides: Option<viewer::GuideChange>,
   zoom: Option<tape::Zoom>,
   viewport_start_ms: Option<u64>,
@@ -238,6 +239,9 @@ impl Review {
       view.viewer_center,
       view.viewer_tools,
     )?;
+    if let Some(enabled) = view.viewer_markers {
+      viewer.markers = enabled;
+    }
     if let Some(change) = view.viewer_guides {
       viewer.guides = viewer.guides.updated(change);
     }

@@ -115,6 +115,71 @@ fn retained_marker_times_search_navigation_and_background_index_agree() {
 
 #[cfg(feature = "visual-tests")]
 #[test]
+#[ignore = "checks marker text on output and native frames in an offscreen viewer"]
+fn marker_overlay_follows_the_monitored_frame_and_stays_out_of_other_views() {
+  let (_dir, mut v) = setup();
+  let before = v.timeline();
+  let click = |id: &str| json!({"op":"test_monitor","control":id});
+  v.change(json!({"op":"view","viewer_tools":true,"timeline_markers":false}));
+  v.change(json!({"op":"seek","index_marker":2}));
+  assert!(v.state["view"]["viewer_marker"].is_null());
+  v.change(click("viewer-markers"));
+  assert_eq!(v.state["view"]["viewer_markers"], true);
+  let badge = v.state["view"]["viewer_marker"].clone();
+  assert_eq!(badge["description"], "Simultaneous lift");
+  assert_eq!(badge["tape_ms"], 80);
+  assert_eq!(badge["source_ms"], 1160);
+  assert_eq!(badge["index_marker"], 2);
+  v.change(json!({"op":"seek","timecode":"00:00:00:02"}));
+  assert_eq!(v.state["view"]["viewer_marker"], badge);
+  v.change(json!({"op":"media_pool","action":"skim","clip_id":"intro","source_ms":400}));
+  assert!(v.state["view"]["viewer_marker"].is_null());
+  v.change(json!({"op":"media_pool","action":"skim"}));
+  assert_eq!(v.state["view"]["viewer_marker"], badge);
+  v.change(click("key-viewer-markers"));
+  assert_eq!(v.state["view"]["viewer_markers"], false);
+  assert!(v.state["view"]["viewer_marker"].is_null());
+  v.change(json!({"op":"view","viewer_markers":true,"viewer_tools":false}));
+  v.change(json!({"op":"seek","index_marker":4}));
+  assert_eq!(
+    v.state["view"]["viewer_marker"]["description"],
+    "Early arrival"
+  );
+  v.change(json!({"op":"seek","tape_ms":920}));
+  assert_eq!(v.state["view"]["viewer_marker"]["description"], "Long turn");
+  v.change(json!({"op":"seek","tape_ms":1080}));
+  assert!(v.state["view"]["viewer_marker"].is_null());
+  assert_eq!(v.timeline(), before);
+  v.change(json!({"op":"project","action":"library"}));
+  assert_eq!(v.state["view"]["viewer_markers"], false);
+  v.change(json!({"op":"view","viewer_markers":true}));
+  v.change(json!({"op":"seek","clip_id":"intro","source_ms":200}));
+  let source = &v.state["view"]["viewer_marker"];
+  assert_eq!(source["description"], "Early arrival");
+  assert_eq!(source["source_ms"], 220);
+  assert!(source["index_marker"].is_null());
+  v.change(json!({"op":"seek","source_ms":240}));
+  assert!(v.state["view"]["viewer_marker"].is_null());
+  v.change(json!({"op":"files","action":"open","source_file":"sample.mp4","source_ms":200}));
+  assert_eq!(
+    v.state["view"]["viewer_marker"]["clip_id"],
+    v.state["files"]["active_clip_id"]
+  );
+  assert_eq!(
+    v.state["view"]["viewer_marker"]["description"],
+    "Early arrival"
+  );
+  v.change(json!({"op":"seek","source_ms":1600}));
+  assert_eq!(v.state["view"]["viewer_marker"]["description"], "Long turn");
+  assert_eq!(v.state["view"]["viewer_marker"]["clip_id"], "middle");
+  v.change(json!({"op":"seek","source_ms":2120}));
+  assert!(v.state["view"]["viewer_marker"].is_null());
+  v.change(json!({"op":"view","viewer_markers":false}));
+  assert_eq!(v.state["view"]["viewer_markers"], false);
+}
+
+#[cfg(feature = "visual-tests")]
+#[test]
 #[ignore = "exercises V1 markers in a hidden window without altering the sequence"]
 fn v1_markers_cycle_and_reveal_with_and_without_the_index() {
   let (_dir, mut v) = setup();

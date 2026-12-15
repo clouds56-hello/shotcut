@@ -792,6 +792,29 @@ mod tests {
   }
 
   #[test]
+  fn a_point_marker_stays_selected_on_its_output_frame_without_extending_a_range() {
+    let mut source = clip(100, 1000);
+    source.time_points = [(167, None), (180, None), (265, Some(270))]
+      .map(|(time_ms, end_ms)| crate::library::TimePoint {
+        time_ms,
+        end_ms,
+        description: String::new(),
+      })
+      .to_vec();
+    let tape = super::super::SourceTape {
+      map: TapeMap::new(&[source], &[0]),
+      ..Default::default()
+    };
+    assert_eq!(tape.marker_at(65, Some(0), None), None);
+    assert_eq!(tape.marker_at(66, Some(0), None), Some(0));
+    assert_eq!(tape.marker_at(99, Some(0), None), Some(1));
+    assert_eq!(tape.marker_at(100, Some(0), None), None);
+    assert_eq!(tape.marker_at(164, Some(0), None), None);
+    assert_eq!(tape.marker_at(169, Some(0), None), Some(2));
+    assert_eq!(tape.marker_at(170, Some(0), None), None);
+  }
+
+  #[test]
   fn empty_filter_has_no_seek_target() {
     let tape = TapeMap::new(&[clip(10, 20)], &[]);
     assert_eq!(tape.duration_ms(), 0);
