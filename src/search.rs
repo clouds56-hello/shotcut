@@ -186,6 +186,14 @@ impl SearchInput {
     }
   }
 
+  pub fn for_file_markers(cx: &mut Context<Self>) -> Self {
+    Self {
+      element_id: "file-marker-search-input",
+      placeholder: "Find markers",
+      ..Self::new(cx)
+    }
+  }
+
   pub fn for_pool(cx: &mut Context<Self>) -> Self {
     Self {
       element_id: "pool-search-input",

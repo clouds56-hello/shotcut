@@ -172,6 +172,62 @@ impl Review {
     Ok(())
   }
 
+  fn file_details(&self, file: &SourceFile, height: Pixels) -> Stateful<Div> {
+    let filename_time = file
+      .filename_time
+      .as_ref()
+      .map(|date| format!("Filename time   {date}"));
+    let created = file
+      .path
+      .as_deref()
+      .and_then(|p| self.thumbnails.file_info(p))
+      .and_then(columns::created)
+      .map(|date| format!("Created   {date} UTC"));
+    let dates = [filename_time, created].into_iter().flatten();
+    let mut info = vec![size_label(file)];
+    if let Some([w, h]) = self.files.dimensions {
+      info.push(format!("{w} × {h}"));
+    }
+    if self.snapshot.ready {
+      info.push(format_time(self.snapshot.end_ms - self.snapshot.start_ms));
+    }
+    let info = info.join("   ");
+    let details = div().id("file-details").flex().flex_col().flex_none();
+    // On a short screen the filename is already visible above the viewer.
+    // Keep the list usable with File Tape and the waveform both open.
+    let compact = height
+      < px(if self.files.file_tape_enabled() {
+        775.
+      } else {
+        665.
+      });
+    let details = if compact {
+      let text = std::iter::once(file.name.clone())
+        .chain(dates)
+        .chain(std::iter::once(info.clone()))
+        .collect::<Vec<_>>()
+        .join("\n");
+      details
+        .aria_label(text.clone())
+        .tooltip(hint(text))
+        .px_3()
+        .py_1()
+    } else {
+      details
+        .p_3()
+        .gap_1()
+        .child(source_label(&file.name))
+        .children(dates.map(|line| {
+          div()
+            .truncate()
+            .text_color(rgb(MUTED))
+            .text_size(px(11.))
+            .child(line)
+        }))
+    };
+    details.child(div().truncate().text_color(rgb(MUTED)).child(info))
+  }
+
   pub(in crate::review) fn file_inspector(
     &self,
     width: u16,
@@ -198,51 +254,7 @@ impl Review {
     };
     let n = file.clips.len();
     let panel = panel
-      .child(
-        div()
-          .flex()
-          .flex_col()
-          .flex_none()
-          .p_3()
-          .gap_1()
-          .child(source_label(&file.name))
-          .when_some(file.filename_time.as_ref(), |d, date| {
-            d.child(
-              div()
-                .text_color(rgb(MUTED))
-                .text_size(px(11.))
-                .child(format!("Filename time   {date}")),
-            )
-          })
-          .when_some(
-            file
-              .path
-              .as_deref()
-              .and_then(|p| self.thumbnails.file_info(p))
-              .and_then(columns::created),
-            |d, date| {
-              d.child(
-                div()
-                  .text_color(rgb(MUTED))
-                  .text_size(px(11.))
-                  .child(format!("Created   {date} UTC")),
-              )
-            },
-          )
-          .child(
-            div()
-              .flex()
-              .gap_2()
-              .text_color(rgb(MUTED))
-              .child(size_label(file))
-              .when_some(self.files.dimensions, |d, [w, h]| {
-                d.child(format!("{w} × {h}"))
-              })
-              .when(self.snapshot.ready, |d| {
-                d.child(format_time(self.snapshot.end_ms - self.snapshot.start_ms))
-              }),
-          ),
-      )
+      .child(self.file_details(file, window.viewport_size().height))
       .children(self.clip_creation_notice(file, cx))
       .child(self.file_inspector_tabs(file, cx));
     if self.files.inspector == Inspector::Markers {

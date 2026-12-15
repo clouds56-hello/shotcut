@@ -16,6 +16,8 @@ mod pool;
 mod preview;
 mod projects;
 mod reference;
+mod rows;
+use rows::PoolRows;
 mod skim;
 mod slider;
 mod studio;
@@ -135,6 +137,7 @@ pub struct Review {
   library: Library,
   files: files::Browser,
   file_search: Entity<SearchInput>,
+  file_marker_search: Entity<SearchInput>,
   search_index: Vec<String>,
   visible: Vec<usize>,
   selected: Option<usize>,
@@ -184,7 +187,7 @@ pub struct Review {
   studio: studio::Studio,
   agent_tracks: Vec<PathBuf>,
   _poll_player: Task<()>,
-  _search_subscriptions: [Subscription; 3],
+  _search_subscriptions: [Subscription; 4],
 }
 
 impl Review {
@@ -204,6 +207,12 @@ impl Review {
     let file_subscription = cx.subscribe(&file_search, |view, _, _: &SearchChanged, cx| {
       view.filter_files(cx);
     });
+    let file_marker_search = cx.new(SearchInput::for_file_markers);
+    let marker_subscription =
+      cx.subscribe(&file_marker_search, |view, _, _: &SearchChanged, cx| {
+        view.files.reset_marker_search();
+        cx.notify();
+      });
     let pool_search = cx.new(SearchInput::for_pool);
     let pool_subscription = cx.subscribe(&pool_search, |view, _, _: &SearchChanged, cx| {
       if view.skim.pool_target().is_some() {
@@ -275,6 +284,7 @@ impl Review {
       },
       files: files::Browser::default(),
       file_search,
+      file_marker_search,
       search_index: Vec::new(),
       visible: Vec::new(),
       selected: None,
@@ -324,7 +334,12 @@ impl Review {
       studio: Default::default(),
       agent_tracks: Vec::new(),
       _poll_player: poll_player,
-      _search_subscriptions: [subscription, pool_subscription, file_subscription],
+      _search_subscriptions: [
+        subscription,
+        pool_subscription,
+        file_subscription,
+        marker_subscription,
+      ],
     };
     view.reload(cx);
     view

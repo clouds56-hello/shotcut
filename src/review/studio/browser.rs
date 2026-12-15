@@ -128,36 +128,6 @@ pub(super) struct SourceMatches {
   rows: Rc<Vec<usize>>,
 }
 
-// Keep placement indices intact when searching. Unless a query is active,
-// even a large library can be addressed directly by the virtual list.
-pub(in crate::review) struct PoolRows {
-  count: usize,
-  // A recording's clips are in source order, independent of library IDs.
-  source_order: bool,
-  hits: Option<Rc<Vec<usize>>>,
-}
-
-impl PoolRows {
-  pub(in crate::review) fn len(&self) -> usize {
-    self.hits.as_deref().map_or(self.count, Vec::len)
-  }
-
-  pub(in crate::review) fn get(&self, index: usize) -> Option<usize> {
-    match &self.hits {
-      Some(rows) => rows.get(index).copied(),
-      None => (index < self.count).then_some(index),
-    }
-  }
-
-  pub(in crate::review) fn position(&self, row: usize) -> Option<usize> {
-    match &self.hits {
-      Some(rows) if self.source_order => rows.iter().position(|&r| r == row),
-      Some(rows) => rows.binary_search(&row).ok(),
-      None => self.get(row),
-    }
-  }
-}
-
 impl Studio {
   pub(in crate::review) fn pool_offset(&self) -> Pixels {
     self.pool_scroll.0.borrow().base_handle.offset().y

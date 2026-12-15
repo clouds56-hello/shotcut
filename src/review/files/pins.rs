@@ -97,6 +97,9 @@ impl Review {
             }
             let result = v.seek_file_marker(i, false, cx);
             if result.is_ok() && event.modifiers.shift && !v.files.has_form() {
+              if v.file_marker_rows(cx).position(i).is_none() {
+                v.set_file_marker_query(String::new(), cx);
+              }
               v.set_panels(None, Some(true));
               v.select_file_inspector(Inspector::Markers, cx);
             }

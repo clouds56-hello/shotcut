@@ -2,7 +2,44 @@
 //! placement, trim, speed, and the filters in the Clips browser.
 use super::*;
 
+impl Browser {
+  pub(in crate::review) fn reset_marker_search(&mut self) {
+    self.marker_rows.take();
+    self.marker_focus.set(None);
+  }
+}
+
 impl Review {
+  pub(super) fn matching_file_markers(&self, file: &SourceFile, query: &str) -> PoolRows {
+    PoolRows::search(file.markers.len(), query, |i| {
+      let marker = file.markers[i];
+      let clip = &self.library.clips[marker.clip];
+      [
+        &clip.segment_id,
+        &clip.time_points[marker.point].description,
+      ]
+    })
+  }
+
+  pub(super) fn file_marker_rows(&self, cx: &App) -> &PoolRows {
+    self.files.marker_rows.get_or_init(|| {
+      self
+        .files
+        .selected()
+        .map_or_else(PoolRows::default, |file| {
+          self.matching_file_markers(file, self.file_marker_search.read(cx).query())
+        })
+    })
+  }
+
+  pub(in crate::review) fn set_file_marker_query(&mut self, query: String, cx: &mut Context<Self>) {
+    self
+      .file_marker_search
+      .update(cx, |input, cx| input.set_text(query, cx));
+    self.files.reset_marker_search();
+    cx.notify();
+  }
+
   pub(in crate::review) fn current_file_marker(&self) -> Option<usize> {
     let file = self.files.selected()?;
     if !self.files.active() || !self.snapshot.ready || file.markers.is_empty() {
@@ -36,21 +73,19 @@ impl Review {
       .find(|&i| file.markers[i] == target)
   }
 
-  fn adjacent_file_marker(&self, forward: bool) -> Option<usize> {
+  fn adjacent_file_marker(
+    &self,
+    active: Option<usize>,
+    forward: bool,
+    rows: &PoolRows,
+  ) -> Option<usize> {
     let markers = &self.files.selected()?.markers;
     let time = self.file_time();
-    let split = match self
-      .current_file_marker()
-      .filter(|&i| markers[i].source_ms == time)
-    {
+    let split = match active.filter(|&i| markers[i].source_ms == time) {
       Some(index) => index + usize::from(forward),
       None => markers.partition_point(|m| m.source_ms < time),
     };
-    let index = if forward {
-      split
-    } else {
-      split.checked_sub(1)?
-    };
+    let index = rows.neighbor(split, forward)?;
     self
       .file_range()
       .contains(&markers.get(index)?.source_ms)
@@ -60,11 +95,24 @@ impl Review {
   pub(in crate::review) fn step_file_marker(
     &mut self,
     forward: bool,
+    window: &Window,
     cx: &mut Context<Self>,
   ) -> Result<(), String> {
+    let filtered = self.files.inspector == Inspector::Markers
+      && !self.files.has_form()
+      && self.panel_layout(window.viewport_size().width).inspector > 0;
+    let all = PoolRows {
+      count: self.files.selected().map_or(0, |file| file.markers.len()),
+      ..Default::default()
+    };
+    let rows = if filtered {
+      self.file_marker_rows(cx)
+    } else {
+      &all
+    };
     let index = self
-      .adjacent_file_marker(forward)
-      .ok_or("No recording marker in that direction.")?;
+      .adjacent_file_marker(self.current_file_marker(), forward, rows)
+      .ok_or("No matching recording marker in that direction.")?;
     self.seek_file_marker(index, false, cx)
   }
 
@@ -113,33 +161,18 @@ impl Review {
 
   pub(super) fn file_marker_list(&self, file: &SourceFile, panel: Div, cx: &Context<Self>) -> Div {
     let markers = &file.markers;
-    if markers.is_empty() {
-      return panel.child(
-        div()
-          .p_3()
-          .text_color(rgb(MUTED))
-          .child("No clip markers in this recording."),
-      );
-    }
+    let results = self.file_marker_rows(cx);
     let active = self.current_file_marker();
-    let nearest = active.unwrap_or_else(|| {
-      markers
-        .partition_point(|m| m.source_ms < self.file_time())
-        .min(markers.len() - 1)
-    });
-    if self.files.marker_focus.replace(Some(nearest)) != Some(nearest) {
-      self
-        .files
-        .marker_scroll
-        .scroll_to_item(nearest, ScrollStrategy::Nearest);
-    }
     let step = |id: &'static str, icon, tip: &'static str, forward| {
-      let enabled = self.snapshot.ready && self.adjacent_file_marker(forward).is_some();
+      let enabled = self.snapshot.ready
+        && self
+          .adjacent_file_marker(active, forward, results)
+          .is_some();
       let button = icon_button(id, icon, false, tip).size(px(23.)).when_else(
         enabled,
         |d| {
           d.on_click(cx.listener(move |v, _, w, cx| {
-            let result = v.step_file_marker(forward, cx);
+            let result = v.step_file_marker(forward, w, cx);
             v.finish_navigation(result, w, cx);
           }))
         },
@@ -156,39 +189,87 @@ impl Review {
       });
       button
     };
+    let search = div()
+      .flex_1()
+      .min_w(px(0.))
+      .mr_1()
+      .child(self.file_marker_search.clone());
+    #[cfg(feature = "visual-tests")]
+    let search = search.when(self.offscreen, |d| {
+      d.child(self.measure_monitor("file-marker-search"))
+    });
     let header = div()
       .flex()
       .flex_none()
-      .h(px(29.))
+      .h(px(37.))
       .px_2()
       .items_center()
       .bg(rgb(RAISED))
       .text_color(rgb(MUTED))
       .text_size(px(11.))
-      .child(div().flex_1().truncate().child("Source time"))
+      .child(search)
+      .when(
+        !self.file_marker_search.read(cx).query().is_empty(),
+        |bar| {
+          bar.child(results.len().to_string()).child(
+            icon_button(
+              "clear-file-marker-query",
+              Icon::Close,
+              false,
+              "Clear marker search",
+            )
+            .size(px(22.))
+            .on_click(cx.listener(|v, _, w, cx| {
+              v.set_file_marker_query(String::new(), cx);
+              v.focus_player(w, cx);
+            })),
+          )
+        },
+      )
       .child(step(
         "file-marker-back",
         Icon::MarkerBack,
-        "Previous recording marker    ⇧↑",
+        "Previous matching marker    ⇧↑",
         false,
       ))
       .child(step(
         "file-marker-next",
         Icon::MarkerNext,
-        "Next recording marker    ⇧↓",
+        "Next matching marker    ⇧↓",
         true,
       ));
+    let panel = panel.child(header);
+    if results.len() == 0 {
+      let message = if markers.is_empty() {
+        "No clip markers in this recording."
+      } else {
+        "No matching markers."
+      };
+      return panel.child(div().p_3().text_color(rgb(MUTED)).child(message));
+    }
+    let nearest = active.and_then(|i| results.position(i)).unwrap_or_else(|| {
+      let next = markers.partition_point(|m| m.source_ms < self.file_time());
+      results.split(next).min(results.len() - 1)
+    });
+    if self.files.marker_focus.replace(Some(nearest)) != Some(nearest) {
+      self
+        .files
+        .marker_scroll
+        .scroll_to_item(nearest, ScrollStrategy::Nearest);
+    }
     let entity = cx.entity();
-    let rows = uniform_list("file-markers", markers.len(), move |range, _, cx| {
+    let hits = results.clone();
+    let rows = uniform_list("file-markers", hits.len(), move |range, _, cx| {
       let view = entity.read(cx);
       range
+        .filter_map(|row| hits.get(row))
         .filter_map(|i| view.file_marker_row(i, active == Some(i), &entity))
         .collect()
     })
     .track_scroll(&self.files.marker_scroll)
     .flex_1()
     .min_h(px(0.));
-    panel.child(header).child(rows)
+    panel.child(rows)
   }
 
   fn file_marker_row(&self, i: usize, active: bool, entity: &Entity<Self>) -> Option<Div> {

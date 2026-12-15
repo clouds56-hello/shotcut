@@ -5,30 +5,17 @@ use super::*;
 impl Review {
   pub(super) fn marker_rows(&self, tape: &tape::SourceTape, query: &str) -> PoolRows {
     let markers = tape.clip_markers();
-    let hits = (!query.is_empty()).then(|| {
-      let terms: Vec<_> = query.split_whitespace().collect();
-      let indices = markers.iter().enumerate().filter_map(|(index, m)| {
-        let key = tape.shot_key(m.row);
-        let clip = &self.library.clips[tape.placements.source(key)];
-        let fields = [
-          tape.shot_name(&self.library.clips, key),
-          &clip.segment_id,
-          &clip.source_file,
-          &clip.time_points[m.point].description,
-        ]
-        .map(str::to_lowercase);
-        terms
-          .iter()
-          .all(|term| fields.iter().any(|s| s.contains(term)))
-          .then_some(index)
-      });
-      Rc::new(indices.collect())
-    });
-    PoolRows {
-      count: markers.len(),
-      source_order: false,
-      hits,
-    }
+    PoolRows::search(markers.len(), query, |i| {
+      let m = markers[i];
+      let key = tape.shot_key(m.row);
+      let clip = &self.library.clips[tape.placements.source(key)];
+      [
+        tape.shot_name(&self.library.clips, key),
+        &clip.segment_id,
+        &clip.source_file,
+        &clip.time_points[m.point].description,
+      ]
+    })
   }
 
   pub(in crate::review) fn step_index_marker(
@@ -61,15 +48,7 @@ impl Review {
     } else {
       markers.partition_point(|m| m.tape_ms < time)
     };
-    let split = rows
-      .hits
-      .as_ref()
-      .map_or(split, |hits| hits.partition_point(|&i| i < split));
-    rows.get(if forward {
-      split
-    } else {
-      split.checked_sub(1)?
-    })
+    rows.neighbor(split, forward)
   }
 
   pub(super) fn marker_navigation(&self, rows: &PoolRows, cx: &Context<Self>) -> Div {

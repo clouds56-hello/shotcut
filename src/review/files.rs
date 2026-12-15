@@ -101,6 +101,7 @@ pub(super) struct Browser {
   shot_focus: Cell<Option<usize>>,
   marker_scroll: UniformListScrollHandle,
   marker_focus: Cell<Option<usize>>,
+  marker_rows: std::cell::OnceCell<PoolRows>,
   focus: Cell<Option<usize>>,
   dimensions: Option<[u32; 2]>,
   view: SourceView,
@@ -218,6 +219,7 @@ impl Review {
     self.files.clear_index();
     self.files.visible.clear();
     self.files.sources = sources;
+    self.files.reset_marker_search();
     self.studio.invalidate_pool_sources();
     self
       .files
@@ -416,7 +418,7 @@ impl Review {
     self.files.selected = index;
     self.files.shot_scroll = UniformListScrollHandle::new();
     self.files.shot_focus.set(None);
-    self.files.marker_focus.set(None);
+    self.files.reset_marker_search();
     self.files.marker_scroll = UniformListScrollHandle::new();
     self.files.view = view;
     self.files.sync_selected_shots();

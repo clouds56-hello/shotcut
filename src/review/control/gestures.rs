@@ -144,8 +144,16 @@ impl Review {
     cx: &mut Context<Self>,
   ) -> Result<(), String> {
     self.require_test_scene(window)?;
-    if self.preview.is_none() || self.comparison.active() || self.transport_rate() != 0. {
-      return Err("Pause in the single sequence viewer first.".into());
+    let source = self.files.active()
+      && matches!(
+        control,
+        "key-marker-back" | "key-marker-next" | "file-marker-search" | "key-enter" | "key-escape"
+      );
+    if (self.preview.is_none() && !source)
+      || self.comparison.active()
+      || self.transport_rate() != 0.
+    {
+      return Err("Pause the viewer and select a control on the current page.".into());
     }
     if down.is_some() != matches!(control, "hold-source" | "key-b") {
       return Err("Only hold-source and key-b require a down state.".into());

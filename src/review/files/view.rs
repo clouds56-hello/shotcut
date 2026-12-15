@@ -178,6 +178,30 @@ impl Review {
     }
     let key = &event.keystroke;
     if self
+      .file_marker_search
+      .read(cx)
+      .focus_handle(cx)
+      .is_focused(window)
+    {
+      if self.file_marker_search.read(cx).is_composing() || event.is_held {
+        return;
+      }
+      match key.key.as_str() {
+        "escape" => self.set_file_marker_query(String::new(), cx),
+        "enter" => {
+          if !self.file_marker_search.read(cx).query().trim().is_empty()
+            && let Some(index) = self.file_marker_rows(cx).get(0)
+          {
+            let _ = self.seek_file_marker(index, false, cx);
+          }
+        }
+        _ => return,
+      }
+      self.focus_player(window, cx);
+      cx.stop_propagation();
+      return;
+    }
+    if self
       .file_search
       .read(cx)
       .focus_handle(cx)
@@ -210,7 +234,7 @@ impl Review {
         return;
       }
       if m.shift && !m.alt && matches!(key.key.as_str(), "up" | "down") {
-        if self.step_file_marker(key.key == "down", cx).is_ok() {
+        if self.step_file_marker(key.key == "down", window, cx).is_ok() {
           self.focus_player(window, cx);
         }
         cx.stop_propagation();

@@ -190,6 +190,7 @@ impl Review {
     }
     if self.files.selected == Some(file) {
       self.files.focus.set(None);
+      self.files.reset_marker_search();
     }
     let clips = &self.library.clips;
     let query = self.search.read(cx).query().trim().to_lowercase();

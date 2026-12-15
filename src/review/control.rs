@@ -510,6 +510,7 @@ impl Review {
     }));
     view["file_count"] = json!(self.files.count());
     view["file_query"] = json!(self.file_search.read(cx).query());
+    view["file_marker_query"] = json!(self.file_marker_search.read(cx).query());
     view["file_scope"] = json!(self.files.scope);
     view["file_review"] = self.file_review_state();
     view["file_usage"] = json!(self.files.usage);
@@ -662,6 +663,7 @@ impl Review {
         || self.search.read(cx).is_composing()
         || self.pool_search.read(cx).is_composing()
         || self.file_search.read(cx).is_composing()
+        || self.file_marker_search.read(cx).is_composing()
         || self.files.composing(cx)
       {
         return Err("Finish loading, dragging or writing before changing the viewer.".into());
@@ -699,6 +701,7 @@ impl Review {
             | "history"
             | "reload"
             | "test_grid_slider"
+            | "test_monitor"
         )
       )
     {
@@ -774,6 +777,7 @@ impl Review {
         capabilities["file_inspectors"] = json!(["clips", "shots", "markers"]);
         capabilities["file_marker_base"] = json!(1);
         capabilities["file_markers"] = json!(true);
+        capabilities["file_marker_query"] = json!(true);
         capabilities["files_actions"] = json!([
           "sort",
           "reveal",

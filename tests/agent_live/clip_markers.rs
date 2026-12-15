@@ -233,6 +233,56 @@ fn file_markers_resolve_overlapping_clips_without_changing_range_ownership() {
 
 #[cfg(feature = "visual-tests")]
 #[test]
+#[ignore = "checks recording marker search, focus and keyboard navigation offscreen"]
+fn file_marker_search_filters_navigation_only_while_the_results_are_visible() {
+  let (_dir, mut v) = setup();
+  v.reject(json!({"op":"view","file_marker_query":"wave"}));
+  v.change(json!({"op":"files","action":"open","source_file":"sample.mp4","source_ms":40}));
+  v.change(json!({"op":"files","action":"filter","query":"sample"}));
+  let query = |text: &str| json!({"op":"view","file_inspector":"markers","inspector":true,"file_marker_query":text});
+  let key = |control: &str| json!({"op":"test_monitor","control":control});
+  v.reject(query("multi\nline"));
+  v.change(query(" MiDdLe   turn "));
+  assert_eq!(v.state["files"]["marker_match_count"], 2);
+  let data =
+    v.call(json!({"op":"files","action":"markers","query":"turn middle","offset":1,"limit":1}));
+  assert_eq!(data["data"]["total"], 2);
+  assert_eq!(data["data"]["markers"][0]["file_marker"], 5);
+  assert_eq!(
+    v.call(json!({"op":"files","action":"markers"}))["data"]["total"],
+    8
+  );
+  v.change(key("file-marker-search"));
+  v.change(key("key-enter"));
+  assert_eq!(v.state["files"]["marker"], 3);
+  v.change(key("key-marker-next"));
+  assert_eq!(v.state["files"]["marker"], 5);
+  v.reject(json!({"op":"marks","action":"next"}));
+  v.change(key("key-marker-back"));
+  assert_eq!(v.state["files"]["marker"], 3);
+  v.change(json!({"op":"view","inspector":false}));
+  v.change(json!({"op":"marks","action":"next"}));
+  assert_eq!(v.state["files"]["marker"], 4);
+  v.change(query("absent"));
+  assert_eq!(v.state["files"]["marker_match_count"], 0);
+  v.reject(json!({"op":"marks","action":"previous"}));
+  v.change(json!({"op":"files","action":"test_click","button":"marker_pin","row":1,"shift":true}));
+  assert_eq!(v.state["files"]["marker"], 1);
+  assert_eq!(v.state["view"]["file_marker_query"], "");
+  assert_eq!(v.state["files"]["query"], "sample");
+  v.change(query("turn"));
+  v.change(json!({"op":"files","action":"test_click","button":"file_marker","row":5}));
+  assert_eq!(v.state["files"]["marker"], 5);
+  v.change(key("file-marker-search"));
+  v.change(key("key-escape"));
+  assert_eq!(v.state["view"]["file_marker_query"], "");
+  assert_eq!(v.state["files"]["marker_match_count"], 8);
+  assert_eq!(v.state["files"]["query"], "sample");
+  assert_eq!(v.state["files"]["marker"], 5);
+}
+
+#[cfg(feature = "visual-tests")]
+#[test]
 #[ignore = "clicks grouped and zoomed recording bookmarks in a hidden viewer"]
 fn file_marker_pins_cycle_at_exact_times_and_reveal_the_inspector() {
   let (_dir, mut v) = setup();

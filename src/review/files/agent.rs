@@ -14,6 +14,7 @@ enum Request {
   },
   Markers {
     source_file: Option<String>,
+    query: Option<String>,
     offset: Option<usize>,
     limit: Option<usize>,
   },
@@ -136,6 +137,7 @@ impl Review {
       "usage_id":self.files.usage_id,
       "matches":self.file_matches().collect::<Vec<_>>(),"shot_count":self.files.shots().len(),
       "marker_count":file.map(|f|f.markers.len()),
+      "marker_match_count":file.map(|_| self.file_marker_rows(cx).len()),
       "marker":self.current_file_marker().map(|i| i + 1),
       "marked_clip_id":self.clip_at_marks().map(|i|&self.library.clips[i].segment_id),
       "active_clip_id":self.active_file_clip().map(|i|&self.library.clips[i].segment_id),
@@ -219,6 +221,7 @@ impl Review {
       Request::CancelClip {} => self.cancel_clip_form(window, cx)?,
       Request::Markers {
         source_file,
+        query,
         offset,
         limit,
       } => {
@@ -238,13 +241,16 @@ impl Review {
         if !(1..=500).contains(&limit) {
           return Err("Use a page size of 1 to 500 markers.".into());
         }
-        let markers = file
-          .markers
-          .iter()
-          .enumerate()
-          .skip(offset)
+        let query = query.unwrap_or_default();
+        if query.contains(['\r', '\n', '\0']) {
+          return Err("Use a single-line marker search.".into());
+        }
+        let rows = self.matching_file_markers(file, &query);
+        let markers = (offset..rows.len())
           .take(limit)
-          .map(|(i, m)| {
+          .filter_map(|row| rows.get(row))
+          .map(|i| {
+            let m = file.markers[i];
             let clip = &self.library.clips[m.clip];
             let point = &clip.time_points[m.point];
             json!({"file_marker":i+1,"marker":m.point+1,"clip_id":clip.segment_id,
@@ -252,7 +258,7 @@ impl Review {
           })
           .collect::<Vec<_>>();
         return Ok(
-          json!({"source_file":file.name,"total":file.markers.len(),"offset":offset,"markers":markers}),
+          json!({"source_file":file.name,"total":rows.len(),"offset":offset,"markers":markers}),
         );
       }
       Request::List {

@@ -66,6 +66,7 @@ pub(super) struct View {
   file_tape: Option<bool>,
   file_inspector: Option<files::Inspector>,
   file_markers: Option<bool>,
+  file_marker_query: Option<String>,
   index_filter: Option<studio::IndexFilter>,
   library_query: Option<String>,
   library_source_file: Option<String>,
@@ -204,6 +205,7 @@ impl Review {
       || view.file_grid_columns.is_some()
       || view.file_inspector.is_some()
       || view.file_markers.is_some()
+      || view.file_marker_query.is_some()
       || view.file_tape.is_some()
       || view.file_sort_menu.is_some())
       && !self.files.active()
@@ -217,6 +219,13 @@ impl Review {
     }
     if view.file_inspector == Some(files::Inspector::Shots) && self.project.is_none() {
       return Err("Open a project to inspect timeline uses.".into());
+    }
+    if view
+      .file_marker_query
+      .as_ref()
+      .is_some_and(|q| q.contains(['\r', '\n', '\0']))
+    {
+      return Err("Use a single-line marker search.".into());
     }
     if self.preview.is_none()
       && (view.library_scope.is_some()
@@ -338,6 +347,9 @@ impl Review {
     }
     if let Some(show) = view.file_markers {
       self.files.hide_markers = !show;
+    }
+    if let Some(query) = view.file_marker_query {
+      self.set_file_marker_query(query, cx);
     }
     if let Some(enabled) = view.file_tape {
       self.set_file_tape(enabled, cx);
@@ -575,7 +587,7 @@ impl Review {
       }
       Marks::Next {} | Marks::Previous {} => {
         if self.files.active() {
-          return self.step_file_marker(matches!(action, Marks::Next {}), cx);
+          return self.step_file_marker(matches!(action, Marks::Next {}), window, cx);
         }
         self.jump_marker(matches!(action, Marks::Next {}), window, cx)
       }
