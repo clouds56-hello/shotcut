@@ -149,7 +149,7 @@ impl PoolRows {
     }
   }
 
-  fn position(&self, row: usize) -> Option<usize> {
+  pub(in crate::review) fn position(&self, row: usize) -> Option<usize> {
     match &self.hits {
       Some(rows) if self.source_order => rows.iter().position(|&r| r == row),
       Some(rows) => rows.binary_search(&row).ok(),

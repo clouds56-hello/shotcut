@@ -86,6 +86,7 @@ impl Review {
   pub(in crate::review) fn seek_index_marker(
     &mut self,
     index: usize,
+    inspect: bool,
     cx: &mut Context<Self>,
   ) -> Result<(), String> {
     self.require_sequence_seek()?;
@@ -96,6 +97,18 @@ impl Review {
       .ok_or("Unknown clip marker.")?;
     self.follow_shot_side(marker.row, marker.tape_ms);
     self.clear_skim(cx);
+    if inspect {
+      self.set_panels(Some(true), None);
+      self.studio.set_pool_mode(studio::PoolMode::Index);
+      self.studio.index_filter = studio::IndexFilter::Markers;
+      if self
+        .index_rows(&self.tape, studio::IndexFilter::Markers, true, cx)
+        .position(index)
+        .is_none()
+      {
+        self.pool_search.update(cx, |search, cx| search.clear(cx));
+      }
+    }
     self.seek_tape(marker.tape_ms, 0., cx);
     self.point_index = Some(marker.point);
     self.studio.index_focus.set(None);

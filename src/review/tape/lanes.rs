@@ -105,13 +105,25 @@ impl Review {
           .child(format!("{} fps", crate::render::FPS))
           .child(self.pin_button("ruler-pin", cx).h(px(21.)).w(px(26.))),
       )
-      .child(self.inspect_button(
-        "V1",
-        Section::Overview,
-        "Inspect Video at the playhead".into(),
-        track("V1", "Video", video, VIDEO),
-        cx,
-      ))
+      .child(
+        div()
+          .flex()
+          .items_center()
+          .bg(rgb(RAISED))
+          .border_b_1()
+          .border_color(rgb(BASE))
+          .h(px(video))
+          .child(self.inspect_button(
+            "V1",
+            Section::Overview,
+            "Inspect Video at the playhead".into(),
+            track("V1", "Video", video, VIDEO).flex_1(),
+            cx,
+          ))
+          .when(!self.tape.clip_markers().is_empty(), |d| {
+            d.child(self.clip_marker_button(cx))
+          }),
+      )
       .when(audio > 0., |d| {
         d.child(
           track("A1", "Source", audio, AUDIO)

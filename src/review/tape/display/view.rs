@@ -104,7 +104,7 @@ impl Review {
           "reset-track-layout",
           Icon::Reset,
           false,
-          "Restore automatic track heights and filmstrip",
+          "Restore automatic track heights, filmstrip and clip markers",
         )
         .on_click(cx.listener(|v, _, w, cx| {
           v.studio.tracks = TrackLayout::default();

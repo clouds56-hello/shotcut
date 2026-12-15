@@ -8,7 +8,7 @@ use std::ops::Range;
 pub(super) struct Overlays {
   pub(super) bands: Vec<Div>,
   pub(super) buttons: Vec<Stateful<Div>>,
-  slots: Vec<Range<f32>>,
+  pub(super) slots: Vec<Range<f32>>,
 }
 
 impl Overlays {

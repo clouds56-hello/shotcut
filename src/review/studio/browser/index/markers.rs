@@ -45,7 +45,7 @@ impl Review {
     let index = self
       .neighbor_marker(&rows, forward)
       .ok_or("No matching clip marker in that direction.")?;
-    self.seek_index_marker(index, cx)
+    self.seek_index_marker(index, false, cx)
   }
 
   fn neighbor_marker(&self, rows: &PoolRows, forward: bool) -> Option<usize> {
@@ -178,7 +178,7 @@ impl Review {
         let _ = weak.update(cx, |v, cx| {
           if v.tape.clip_markers().get(index) == Some(&marker)
             && v.tape.shot_key(marker.row) == key
-            && v.seek_index_marker(index, cx).is_ok()
+            && v.seek_index_marker(index, false, cx).is_ok()
           {
             v.focus_player(w, cx);
           }

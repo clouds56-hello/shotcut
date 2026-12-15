@@ -101,7 +101,6 @@ impl Review {
         || target.event.is_some()
         || target.key_index.is_some()
         || target.inspector_section.is_some()
-        || target.inspect
         || target.timecode.is_some()
         || target.segment_id.is_some()
         || target.shot_id.is_some()
@@ -112,7 +111,7 @@ impl Review {
       let index = number
         .checked_sub(1)
         .ok_or("Clip marker numbers start at one.")?;
-      return self.seek_index_marker(index, cx);
+      return self.seek_index_marker(index, target.inspect, cx);
     }
     if let Some(index) = target.key_index {
       if self.preview.is_none()

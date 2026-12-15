@@ -92,6 +92,7 @@ pub(crate) enum TimelineThumbnails {
 #[serde(default)]
 pub(crate) struct TrackLayout {
   pub(crate) thumbnails: TimelineThumbnails,
+  pub(crate) hide_clip_markers: bool,
   // Zero follows the window's automatic track size.
   pub(crate) video_height: u8,
   pub(crate) audio_height: u8,
@@ -325,6 +326,7 @@ mod tests {
         waveform_scale: WaveformScale::Double,
         tracks: TrackLayout {
           thumbnails: TimelineThumbnails::HeadTail,
+          hide_clip_markers: true,
           video_height: 82,
           audio_height: 36,
         },

@@ -115,6 +115,39 @@ fn retained_marker_times_search_navigation_and_background_index_agree() {
 
 #[cfg(feature = "visual-tests")]
 #[test]
+#[ignore = "exercises V1 markers in a hidden window without altering the sequence"]
+fn v1_markers_cycle_and_reveal_with_and_without_the_index() {
+  let (_dir, mut v) = setup();
+  let before = v.timeline();
+  let click = |id: &str| json!({"op":"test_monitor","control":id});
+  v.change(json!({"op":"view","media_pool":false,"library_query":"No matches","zoom":"fit"}));
+  assert_eq!(v.state["view"]["timeline_markers"], true);
+  v.change(click("timeline-markers"));
+  assert_eq!(v.state["view"]["timeline_markers"], false);
+  v.reject(click("v1-marker-first"));
+  v.change(json!({"op":"view","timeline_markers":true}));
+  for (i, mode) in ["none", "head_tail", "filmstrip"].into_iter().enumerate() {
+    v.change(json!({"op":"view","timeline_thumbnails":mode,"video_height":32}));
+    v.change(click("v1-marker-first"));
+    assert_eq!(v.state["view"]["index_marker"], i % 2 + 1);
+    assert_eq!(v.state["tape_ms"], 80);
+    assert_eq!(v.state["view"]["visible_panels"]["media_pool"], false);
+  }
+  v.change(click("shift-v1-marker-first"));
+  assert_eq!(v.state["view"]["visible_panels"]["media_pool"], true);
+  assert_eq!(v.state["view"]["index_filter"], "markers");
+  assert_eq!(v.state["view"]["library_mode"], "index");
+  assert_eq!(v.state["view"]["library_query"], "");
+  v.change(json!({"op":"view","library_query":"turn","timeline_markers":false}));
+  v.change(json!({"op":"seek","index_marker":6,"inspect":true}));
+  assert_eq!(v.state["view"]["library_query"], "turn");
+  assert_eq!(v.state["view"]["index_marker"], 6);
+  assert_eq!(v.state["view"]["timeline_markers"], false);
+  assert_eq!(v.timeline(), before);
+}
+
+#[cfg(feature = "visual-tests")]
+#[test]
 #[ignore = "exercises native pointer and keyboard events on the offscreen marker index"]
 fn native_index_tabs_and_same_frame_selection() {
   let (_dir, mut v) = setup();

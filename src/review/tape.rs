@@ -1,3 +1,4 @@
+mod clip_markers;
 mod comparison;
 mod cuts;
 mod density;

@@ -229,6 +229,8 @@ The one-based `index_marker` identifies the occurrence across pages and searches
 
 Send `{"op":"seek","index_marker":2}` with the observed `if_timeline` to pause at `seek_ms` on the owning shot. The monitor locks to that input when the other side would win a transition. Read `state.view.index_marker` for the current occurrence. Refresh the list after a metadata reload. `{"op":"marks","action":"previous"}` and `{"op":"marks","action":"next"}` follow the visible marker search, or the entire sequence with that list hidden. Review notes and clip markers are independent.
 
+Set `{"op":"view","timeline_markers":false}` to hide V1 bookmarks. `state.view.timeline_markers` follows the preference and is null outside sequences. The list and navigation remain available while bookmarks are hidden. To reveal a marker in the index as well as seek it, send `{"op":"seek","index_marker":2,"inspect":true}`. This opens the Markers tab and clears the search only if it would hide the result.
+
 ### Preview sources in a sequence
 
 Pause in a single sequence viewer with `{"op":"view","skim":true}`. Address the source directly even with the Media Pool hidden or filtered. A preview temporarily replaces the monitor image and leaves the timeline, Inspector, current shot and review marks in place.

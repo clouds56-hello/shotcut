@@ -188,7 +188,14 @@ impl Review {
         .border_2()
         .border_color(rgb(0xff6859))
     });
-    let overlaps = self.transition_overlays(track_width, film_height, lanes.ruler, cx);
+    let mut overlays = self.transition_overlays(track_width, film_height, lanes.ruler, cx);
+    if preview
+      && !self.studio.tracks.hide_clip_markers
+      && !self.comparison.active()
+      && !self.tape.moving_shot()
+    {
+      self.add_clip_markers(&mut overlays, track_width, film_height, cx);
+    }
     let dense = source.as_ref().filter(|t| t.detail != Detail::Clips);
     let filmstrip =
       dense.map(|overview| self.recording_filmstrip(overview, &bands, active, window, cx));
@@ -315,7 +322,7 @@ impl Review {
           .when(
             handles && thumbnails == TimelineThumbnails::None && cell_width >= 39.,
             |cell| {
-              let span = overlaps.label_span(left..right);
+              let span = overlays.label_span(left..right);
               if span.end - span.start < 39. {
                 return cell;
               }
@@ -424,7 +431,7 @@ impl Review {
           .h(px(track_height))
           .children(filmstrip)
           .children(cells)
-          .children(overlaps.bands)
+          .children(overlays.bands)
           .children(selection),
       )
       .children(audio)
@@ -567,7 +574,7 @@ impl Review {
       .when(lanes.height() > 0., |strip| {
         strip.child(markers.overlay(motion_top, lanes.height(), hover_key))
       })
-      .children(overlaps.buttons)
+      .children(overlays.buttons)
       .children(self.note_markers(
         true,
         |time| viewport.contains(time).then(|| fraction(time)),

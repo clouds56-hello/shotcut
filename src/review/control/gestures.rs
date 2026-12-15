@@ -144,7 +144,7 @@ impl Review {
       return Err("Only hold-source and key-b require a down state.".into());
     }
     let (control, shift_click) = match control.strip_prefix("shift-") {
-      Some(id @ ("studio-a" | "studio-b" | "studio-readout")) => (id, true),
+      Some(id @ ("studio-a" | "studio-b" | "studio-readout" | "v1-marker-first")) => (id, true),
       _ => (control, false),
     };
     let (key, position) = match control {
