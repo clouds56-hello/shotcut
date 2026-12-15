@@ -71,6 +71,8 @@ enum Request {
   TestClick {
     button: control::FileButton,
     row: usize,
+    #[serde(default)]
+    shift: bool,
   },
   #[cfg(feature = "visual-tests")]
   TestTapePointer {
@@ -366,7 +368,7 @@ impl Review {
         self.refresh_files(cx);
       }
       #[cfg(feature = "visual-tests")]
-      Request::TestClick { button, row } => {
+      Request::TestClick { button, row, shift } => {
         let row = row
           .checked_sub(1)
           .ok_or("Number source rows starting at one.")?;
@@ -393,6 +395,8 @@ impl Review {
           | control::FileButton::MarkerRange
           | control::FileButton::PreviousMarker
           | control::FileButton::NextMarker
+          | control::FileButton::MarkerPin
+          | control::FileButton::ToggleMarkers
           | control::FileButton::ReviewVisible
           | control::FileButton::ReviewCurrent
           | control::FileButton::PreviousRecording
@@ -405,7 +409,7 @@ impl Review {
           | control::FileButton::FitTape
           | control::FileButton::EndReview => row,
         };
-        self.test_file_click(button, index, window, cx)?;
+        self.test_file_click(button, index, shift, window, cx)?;
       }
       #[cfg(feature = "visual-tests")]
       Request::TestTapePointer { anchor, click } => {

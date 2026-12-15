@@ -8,6 +8,7 @@ mod inspector;
 mod markers;
 mod navigation;
 mod origin;
+mod pins;
 use origin::Origin;
 mod pool;
 pub(super) use pool::duration_label;
@@ -94,6 +95,7 @@ pub(super) struct Browser {
   scroll: UniformListScrollHandle,
   segments: UniformListScrollHandle,
   pub(super) inspector: Inspector,
+  pub(super) hide_markers: bool,
   usage_id: Option<String>,
   shot_scroll: UniformListScrollHandle,
   shot_focus: Cell<Option<usize>>,

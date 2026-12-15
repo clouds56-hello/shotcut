@@ -1,47 +1,23 @@
 //! Clip annotations on V1 use the same placement numbers as the Edit Index.
 //! Only their hit targets cluster. Never turn a pixel coordinate back into a seek.
 use super::*;
-use gpui::{MouseDownEvent, MouseMoveEvent, PathBuilder, point};
+use crate::review::marker_pins::{Pin, SIZE};
+use gpui::{MouseDownEvent, MouseMoveEvent};
 use std::ops::Range;
 use transitions::Overlays;
 
-const SIZE: f32 = 14.;
 const BLUE: u32 = 0x76b5ff;
-
-#[derive(Debug)]
-struct Pin {
-  left: f32,
-  indices: Range<usize>,
-}
 
 impl Pin {
   fn visible(markers: &[ClipMarker], view: Viewport, width: f32) -> Vec<Self> {
     let first = markers.partition_point(|m| m.tape_ms < view.start());
-    let mut pins: Vec<Self> = Vec::new();
-    for (index, m) in markers
+    let positions = markers
       .iter()
       .enumerate()
       .skip(first)
       .take_while(|(_, m)| m.tape_ms <= view.end())
-    {
-      let x = (view.fraction(m.tape_ms) as f32 * width).round();
-      let left = (x - SIZE / 2.).clamp(0., (width - SIZE).max(0.));
-      if let Some(pin) = pins.last_mut()
-        && left < pin.left + SIZE + 1.
-      {
-        pin.indices.end = index + 1;
-      } else {
-        pins.push(Self {
-          left,
-          indices: index..index + 1,
-        });
-      }
-    }
-    pins
-  }
-
-  fn slot(&self) -> Range<f32> {
-    self.left..self.left + SIZE
+      .map(|(index, m)| (index, (view.fraction(m.tape_ms) as f32 * width).round()));
+    Self::group(width, positions)
   }
 
   // Stack below the transition button when there is room. Leave both the
@@ -54,48 +30,6 @@ impl Pin {
     let y = if below { 20. } else { 1. };
     (height >= y + SIZE).then_some(y)
   }
-
-  fn target(&self, current: Option<usize>) -> usize {
-    match current {
-      Some(i) if self.indices.contains(&i) && i + 1 < self.indices.end => i + 1,
-      _ => self.indices.start,
-    }
-  }
-}
-
-fn bookmark(color: u32, grouped: bool) -> impl IntoElement {
-  canvas(
-    |_, _, _| {},
-    move |bounds, (), window, _| {
-      for (inset, fill) in [(0., BASE), (1.4, color)] {
-        let mut path = PathBuilder::fill();
-        let p = |x, y| bounds.origin + point(px(x), px(y));
-        path.move_to(p(1. + inset, inset));
-        path.line_to(p(13. - inset, inset));
-        path.line_to(p(13. - inset, 14. - inset * 1.4));
-        path.line_to(p(7., 11. - inset));
-        path.line_to(p(1. + inset, 14. - inset * 1.4));
-        path.close();
-        if let Ok(path) = path.build() {
-          window.paint_path(path, rgb(fill));
-        }
-      }
-      if grouped {
-        let mut plus = PathBuilder::stroke(px(1.4));
-        let p = |x, y| bounds.origin + point(px(x), px(y));
-        plus.move_to(p(4.5, 5.5));
-        plus.line_to(p(9.5, 5.5));
-        plus.move_to(p(7., 3.));
-        plus.line_to(p(7., 8.));
-        if let Ok(path) = plus.build() {
-          window.paint_path(path, rgb(BASE));
-        }
-      }
-    },
-  )
-  .absolute()
-  .inset_0()
-  .size_full()
 }
 
 impl Review {
@@ -194,22 +128,9 @@ impl Review {
         tip.push_str(&format!("\nCycle {count} markers"));
       }
       tip.push_str("\nShift-click to show in Edit Index");
-      let button = div()
-        .id(("v1-marker", pin.indices.start))
-        .role(gpui::Role::Button)
-        .aria_label(tip.clone())
-        .absolute()
-        .top(px(lanes::RULER + offset))
-        .left(px(pin.left))
-        .size(px(SIZE))
-        .cursor_pointer()
-        .rounded(px(2.))
-        .hover(|s| s.bg(rgb(TEXT)))
-        .child(bookmark(
-          if hot.is_some() { ACCENT } else { BLUE },
-          count > 1,
-        ))
-        .tooltip(hint(tip))
+      let color = if hot.is_some() { ACCENT } else { BLUE };
+      let button = pin
+        .button("v1-marker", lanes::RULER + offset, color, tip)
         .on_mouse_move(cx.listener(move |v, _: &MouseMoveEvent, _, cx| {
           if !v.tape.dragging() {
             cx.stop_propagation();

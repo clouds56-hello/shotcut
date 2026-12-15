@@ -42,6 +42,8 @@ pub(in crate::review) enum FileButton {
   MarkerRange,
   PreviousMarker,
   NextMarker,
+  MarkerPin,
+  ToggleMarkers,
   ReviewVisible,
   ReviewCurrent,
   EndReview,
@@ -253,6 +255,7 @@ impl Review {
     &self,
     button: FileButton,
     index: usize,
+    shift: bool,
     window: &mut Window,
     cx: &mut Context<Self>,
   ) -> Result<(), String> {
@@ -265,9 +268,9 @@ impl Review {
       .ok_or("This source button is outside the view.")?;
     window.defer(cx, move |window, cx| {
       if !window.is_visible() && !window.is_window_active() {
-        mouse_button(window, cx, position, true);
+        modified_button(window, cx, position, true, shift);
         draw_offscreen(window, cx);
-        mouse_button(window, cx, position, false);
+        modified_button(window, cx, position, false, shift);
       }
     });
     Ok(())

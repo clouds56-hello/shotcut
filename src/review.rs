@@ -7,6 +7,7 @@ mod flags;
 mod grid;
 mod icons;
 use icons::{Icon, icon_button};
+mod marker_pins;
 mod marks;
 mod music;
 mod notes;

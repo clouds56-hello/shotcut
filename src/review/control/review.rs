@@ -65,6 +65,7 @@ pub(super) struct View {
   file_sort_menu: Option<bool>,
   file_tape: Option<bool>,
   file_inspector: Option<files::Inspector>,
+  file_markers: Option<bool>,
   index_filter: Option<studio::IndexFilter>,
   library_query: Option<String>,
   library_source_file: Option<String>,
@@ -202,6 +203,7 @@ impl Review {
     if (view.file_mode.is_some()
       || view.file_grid_columns.is_some()
       || view.file_inspector.is_some()
+      || view.file_markers.is_some()
       || view.file_tape.is_some()
       || view.file_sort_menu.is_some())
       && !self.files.active()
@@ -333,6 +335,9 @@ impl Review {
     }
     if let Some(panel) = view.file_inspector {
       self.select_file_inspector(panel, cx);
+    }
+    if let Some(show) = view.file_markers {
+      self.files.hide_markers = !show;
     }
     if let Some(enabled) = view.file_tape {
       self.set_file_tape(enabled, cx);

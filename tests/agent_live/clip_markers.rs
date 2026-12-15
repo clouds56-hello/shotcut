@@ -233,6 +233,49 @@ fn file_markers_resolve_overlapping_clips_without_changing_range_ownership() {
 
 #[cfg(feature = "visual-tests")]
 #[test]
+#[ignore = "clicks grouped and zoomed recording bookmarks in a hidden viewer"]
+fn file_marker_pins_cycle_at_exact_times_and_reveal_the_inspector() {
+  let (_dir, mut v) = setup();
+  v.reject(json!({"op":"view","file_markers":false}));
+  v.change(json!({"op":"files","action":"open","source_file":"sample.mp4","source_ms":40}));
+  v.change(json!({"op":"view","inspector":false,"viewer_markers":true}));
+  assert_eq!(v.state["view"]["file_markers"], true);
+  let pin = |row, shift| json!({"op":"files","action":"test_click","button":"marker_pin","row":row,"shift":shift});
+  v.change(pin(1, false));
+  assert_eq!(v.state["source_ms"], 120);
+  assert_eq!(v.state["view"]["inspector"], false);
+  assert!(v.state["range"].is_null());
+  v.change(json!({"op":"marks","action":"set","start_ms":1160,"end_ms":1240}));
+  let range = v.state["range"].clone();
+  v.change(json!({"op":"view","viewport_start_ms":1000,"viewport_span_ms":1000}));
+  v.reject(pin(1, false));
+  for i in [3, 4, 3] {
+    v.change(pin(3, false));
+    assert_eq!(v.state["source_ms"], 1160);
+    assert_eq!(v.state["files"]["marker"], i);
+    assert_eq!(v.state["range"], range);
+  }
+  v.change(pin(5, true));
+  assert_eq!(v.state["source_ms"], 1200);
+  assert_eq!(v.state["view"]["inspector"], true);
+  assert_eq!(v.state["view"]["file_inspector"], "markers");
+  assert_eq!(v.state["view"]["viewer_marker"]["description"], "Long turn");
+  v.change(json!({"op":"files","action":"test_click","button":"toggle_markers","row":1}));
+  assert_eq!(v.state["view"]["file_markers"], false);
+  v.reject(pin(5, false));
+  v.change(json!({"op":"marks","action":"next"}));
+  assert_eq!(v.state["source_ms"], 1280);
+  assert_eq!(v.state["range"], range);
+  v.change(
+    json!({"op":"view","file_markers":true,"viewport_start_ms":1340,"viewport_span_ms":1000}),
+  );
+  v.reject(pin(5, false));
+  v.change(pin(8, false));
+  assert_eq!(v.state["source_ms"], 1880);
+}
+
+#[cfg(feature = "visual-tests")]
+#[test]
 #[ignore = "clicks the recording inspector in an offscreen viewer"]
 fn file_marker_tab_and_buttons_share_the_agent_selection() {
   let (_dir, mut v) = setup();

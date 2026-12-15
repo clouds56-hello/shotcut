@@ -88,6 +88,8 @@ Each clip time point appears once, even if a sequence omits it or uses it severa
 
 Open the recording and wait for a playable frame. Use `{"op":"view","inspector":true,"file_inspector":"markers"}` to see the list. Send `{"op":"marks","action":"marker","number":3}` with the recording's `file_marker` number to pause at its source time. Add `"range":true` to set both In and Out from a ranged marker. A point without a range rejects that option. The actions `previous` and `next` stay in the loaded recording, including in File Tape. A jump preserves existing marks unless you request the range. Read `state.files.marker` for the highlighted recording number. Moving between simultaneous markers wakes playback watchers.
 
+Set `{"op":"view","file_markers":false}` to hide bookmarks on the recording ruler. Read `state.view.file_markers` for their visibility preference in Files. It is null elsewhere. The Inspector, marker navigation and paused viewer overlay remain independent.
+
 ### Match a recording to a timeline shot
 
 To inspect several placements without switching timelines, send `files.show_shots`, wait for the recording to load and send `files.locate_shot` for each placement. The Inspector needs a working shot and no open clip form on that recording. A lookup uses the current trim after a background edit. It rejects an obsolete link, even if another clip now occupies the same row. To open the timeline itself, use `project.match_frame`.
@@ -627,6 +629,8 @@ Use `files.test_click` with `button:"sort_menu"` or `"reveal_file"` and row one 
 For File Tape, click its toolbar icon with `{"op":"files","action":"test_click","button":"file_tape","row":1}`. Use `{"op":"files","action":"test_tape_pointer","anchor":0.75}` for a hover, include `"click":true` to seek or omit the anchor to leave the strip. Use `{"op":"files","action":"test_click","button":"frame_file","row":3}` for the third filtered row in either layout.
 
 Test the recording ruler with `{"op":"files","action":"test_ruler","anchor":0.25,"pinch":0.5}` or `{"op":"files","action":"test_ruler","anchor":0.25,"pixels":120,"alt":true}`. Add `"file_tape":true` to target the upper ruler. The anchor is a fraction of the measured strip width. Omit `alt` to pan. These events are likewise restricted to a settled offscreen test scene.
+
+Use `files.test_click` with `button:"marker_pin"` and the one-based recording marker number at the start of a visible group. Add `"shift":true` to reveal the target. Use `"file_marker"` or `"marker_range"` with a visible marker number for the row and its range action. Use row one for `"toggle_markers"`, `"marker_tab"`, `"previous_marker"` and `"next_marker"`.
 
 Use `{"op":"files","action":"test_click","button":"usage","row":1}` to click a visible recording's shot count in the filtered list or grid. Use `button:"locate_shot"` for the source button in the Shots list. Use `button:"frame_recording"` with a one-based section number to click its visible band below the Source Tape. Other rows start at one in display order. These test actions use measured button positions in a settled hidden viewer with `visual-tests` enabled.
 

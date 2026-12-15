@@ -501,6 +501,7 @@ impl Review {
     view["file_tape"] = json!(self.files.file_tape_enabled());
     view["file_tape_id"] = json!(self.files.file_tape_id());
     view["file_inspector"] = json!(self.files.inspector);
+    view["file_markers"] = json!(self.files.active().then_some(!self.files.hide_markers));
     view["file_columns"] = json!((self.files.active() && layout.media_pool > 0).then(|| {
       self
         .files
@@ -772,6 +773,7 @@ impl Review {
         capabilities["file_sort_directions"] = json!(["asc", "desc"]);
         capabilities["file_inspectors"] = json!(["clips", "shots", "markers"]);
         capabilities["file_marker_base"] = json!(1);
+        capabilities["file_markers"] = json!(true);
         capabilities["files_actions"] = json!([
           "sort",
           "reveal",

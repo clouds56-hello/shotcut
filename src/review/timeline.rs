@@ -197,6 +197,12 @@ impl Review {
     cx: &mut Context<Self>,
   ) -> Stateful<Div> {
     let step = tick_interval(span.duration(), width);
+    let recording_markers = clip.is_none()
+      && !self.files.hide_markers
+      && self
+        .files
+        .selected()
+        .is_some_and(|file| !file.markers.is_empty());
     // Clips show elapsed time. A zoomed recording keeps the absolute time
     // on its ruler so adjacent pages retain the same tick positions.
     let origin = if clip.is_none() { span.start } else { 0 };
@@ -218,7 +224,7 @@ impl Review {
             tick.child(
               timecode(format_time(origin + offset))
                 .ml(px(3.))
-                .mb(px(8.))
+                .mb(px(if recording_markers { 12. } else { 8. }))
                 .text_size(px(10.))
                 .text_color(rgb(MUTED)),
             )

@@ -244,6 +244,9 @@ impl Review {
         clip.is_none() && selection.is_none() && width >= px(if matched { 1020. } else { 635. }),
         |bar| bar.children(self.file_range_legend(width, cx)),
       )
+      .when(clip.is_none(), |bar| {
+        bar.children(self.file_marker_toggle(cx))
+      })
       .when(
         clip.is_none() && span.duration() > tape::MIN_VIEWPORT_SPAN,
         |d| d.child(self.file_zoom_controls(width, cx)),

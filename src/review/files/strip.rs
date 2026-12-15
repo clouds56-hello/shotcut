@@ -116,7 +116,11 @@ impl Review {
       .children(self.origin_strip(span, h))
       .when((span.start..=span.end).contains(&at), |t| {
         t.child(Self::source_playhead(span, at))
-      });
+      })
+      .when(
+        !self.files.hide_markers && !file.markers.is_empty(),
+        |track| self.add_file_pins(track, file, span, w, cx),
+      );
     // The overview always uses the full recording, even while its detail
     // strip is magnified. Its red line and clip indicators stay in context.
     let rail = self

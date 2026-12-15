@@ -23,6 +23,7 @@ pub(crate) struct SourceFile {
   modified: Option<std::time::SystemTime>,
   pub clips: Vec<usize>,
   pub markers: Vec<FileMarker>,
+  pub marker_ranges: Vec<std::ops::Range<u64>>,
 }
 
 impl SourceFile {
@@ -44,6 +45,21 @@ impl SourceFile {
       .collect();
     // A stable sort breaks ties by the inspector's clip and point order.
     self.markers.sort_by_key(|m| m.source_ms);
+    // The ruler draws the union. Keep a range visible even when its
+    // bookmark is offscreen, without scanning earlier points on each tick.
+    self.marker_ranges.clear();
+    for m in &self.markers {
+      let Some(end) = clips[m.clip].time_points[m.point].end_ms else {
+        continue;
+      };
+      if let Some(last) = self.marker_ranges.last_mut()
+        && last.end >= m.source_ms
+      {
+        last.end = last.end.max(end);
+      } else {
+        self.marker_ranges.push(m.source_ms..end);
+      }
+    }
   }
 
   pub fn is_current(&self) -> bool {
@@ -110,6 +126,7 @@ impl SourceFiles {
         modified: None,
         clips: Vec::new(),
         markers: Vec::new(),
+        marker_ranges: Vec::new(),
       });
       file.clips.push(i);
     }
@@ -160,6 +177,7 @@ impl SourceFiles {
               modified: None,
               clips: Vec::new(),
               markers: Vec::new(),
+              marker_ranges: Vec::new(),
             });
             file.path.get_or_insert_with(|| entry.path());
           }
@@ -227,6 +245,44 @@ mod tests {
       "image_quality":{"score":3,"reason":"Clear"}
     }))
     .unwrap()
+  }
+
+  #[test]
+  fn file_marker_ranges_are_merged_without_losing_individual_points() {
+    let mut a = clip("a", "video.mov", 100);
+    let mut b = clip("b", "video.mov", 180);
+    let point = |time_ms, end_ms| crate::library::TimePoint {
+      time_ms,
+      end_ms,
+      description: "Action".into(),
+    };
+    a.time_points = vec![
+      point(190, None),
+      point(150, Some(200)),
+      point(270, Some(295)),
+    ];
+    b.time_points = vec![
+      point(190, Some(230)),
+      point(230, Some(260)),
+      point(191, Some(195)),
+    ];
+    let clips = [a, b];
+    let mut files = SourceFiles::scan(None, &clips[..1]);
+    assert_eq!(files.items[0].marker_ranges, [150..200, 270..295]);
+    files.link_clip(0, &clips, 1);
+    let file = &files.items[0];
+    assert_eq!(file.marker_ranges, [150..260, 270..295]);
+    assert_eq!(
+      file
+        .markers
+        .iter()
+        .map(|m| (m.clip, m.point))
+        .collect::<Vec<_>>(),
+      [(0, 1), (0, 0), (1, 0), (1, 2), (1, 1), (0, 2)]
+    );
+    let reload = files.rescan(None)();
+    assert_eq!(reload.items[0].markers, file.markers);
+    assert_eq!(reload.items[0].marker_ranges, file.marker_ranges);
   }
 
   #[test]
