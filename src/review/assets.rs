@@ -230,6 +230,14 @@ impl Pool {
 }
 
 impl Review {
+  fn selected_music_use(&self) -> Option<music::SourceUse> {
+    let prepared = self.assets.prepared.as_ref()?;
+    if self.assets.pending || !matches!(prepared.preview, Preview::Audio(_)) {
+      return None;
+    }
+    self.music_source_use(&prepared.input.path)
+  }
+
   pub(super) fn asset_state(&self) -> Value {
     let mut state = self.assets.state();
     let alignment = if self.assets.audio().is_some() && self.can_trim() && !self.comparison.active()
@@ -239,6 +247,7 @@ impl Review {
       None
     };
     state["aligned_start_ms"] = json!(alignment);
+    state["a2"] = json!(self.selected_music_use());
     state
   }
 

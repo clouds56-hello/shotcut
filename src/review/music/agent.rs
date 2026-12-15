@@ -109,10 +109,7 @@ impl Changes {
       mix.enabled = enabled;
     }
     if let Some(ms) = self.start_ms {
-      placement.move_to(ms, duration);
-      if duration == 0 || placement.start_ms != ms {
-        return Err("The requested start leaves no music on the timeline.".into());
-      }
+      placement = placement.at_start(ms, duration)?;
     }
     Ok((mix, placement))
   }

@@ -172,10 +172,18 @@ fn music_move_previews_and_snaps_one_hit_without_seeking_or_changing_the_mix() {
   v.change(hold.clone());
   assert_eq!(v.state["music"]["drag"], plan);
   assert_eq!(v.state["music"]["start_ms"], -70);
+  assert_eq!(
+    v.state["assets"]["a2"],
+    json!({
+      "start_ms":-430,"source_range_ms":{"start":430,"end":1790},"level":42,"preview":true
+    })
+  );
   assert_eq!(v.state["edit"]["history"]["head"], head);
   v.reject(json!({"op":"music","action":"set","level":75}));
   v.change(json!({"op":"test_monitor","control":"key-escape"}));
   assert_eq!(v.state["music"], original);
+  assert_eq!(v.state["assets"]["a2"]["source_range_ms"]["start"], 70);
+  assert_eq!(v.state["assets"]["a2"]["preview"], false);
   v.change(json!({"op":"test_monitor","control":"music-move","drag_px":width as i32}));
   assert_eq!(v.state["music"], original);
   v.change(hold.clone());
@@ -199,4 +207,54 @@ fn music_move_previews_and_snaps_one_hit_without_seeking_or_changing_the_mix() {
   assert_eq!(v.state["music"], original);
   assert_eq!(v.state["window_active"], false);
   assert_eq!(v.state["window_visible"], false);
+}
+
+#[cfg(feature = "visual-tests")]
+#[test]
+#[ignore = "uses a hidden native project viewer"]
+fn music_source_shows_the_used_range_and_realignment_keeps_the_existing_mix() {
+  let (_folder, mut v, id) = cues();
+  let video = v.timeline();
+  let align = json!({"op":"assets","action":"set_music","asset_id":id,"reposition":true,"align_playheads":true});
+  v.change(json!({"op":"assets","action":"open","layout":"dock"}));
+  assert!(v.state["assets"]["a2"].is_null());
+  v.reject(align.clone());
+  v.change(json!({"op":"assets","action":"set_music","asset_id":id,"level":42,"start_ms":340}));
+  v.change(json!({"op":"music","action":"set","solo":true,"show_hits":false}));
+  let original = v.state["music"].clone();
+  assert_eq!(
+    v.state["assets"]["a2"],
+    json!({
+      "start_ms":340,"source_range_ms":{"start":0,"end":1020},"level":42,"preview":false
+    })
+  );
+  v.change(json!({"op":"assets","action":"seek","position_ms":750}));
+  let mut invalid = align.clone();
+  invalid["level"] = json!(25);
+  v.reject(invalid);
+  v.reject(
+    json!({"op":"assets","action":"set_music","asset_id":id,"reposition":true,"start_ms":1360}),
+  );
+  v.change(json!({"op":"test_monitor","control":"asset-align"}));
+  assert_eq!(
+    v.state["assets"]["a2"]["source_range_ms"],
+    json!({"start":630,"end":1990})
+  );
+  assert_eq!(v.state["music"]["start_ms"], -630);
+  assert_eq!(v.state["music"]["level"], 42);
+  assert_eq!(v.state["music"]["solo"], true);
+  assert_eq!(v.state["music"]["show_hits"], false);
+  assert_eq!(v.state["tape_ms"], 120);
+  assert_eq!(v.state["assets"]["position_ms"], 750);
+  v.change(json!({"op":"undo"}));
+  assert_eq!(v.state["music"], original);
+  let result = v.change(align);
+  assert_eq!(result["start_ms"], -630);
+  assert_eq!(result["level"], 42);
+  v.change(json!({"op":"test_monitor","control":"asset-music"}));
+  assert_eq!(v.state["music"]["start_ms"], 0);
+  assert_eq!(v.state["music"]["level"], 42);
+  assert_eq!(v.state["music"]["solo"], true);
+  assert_eq!(v.state["music"]["show_hits"], false);
+  assert_eq!(v.timeline(), video);
 }

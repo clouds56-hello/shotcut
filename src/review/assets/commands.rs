@@ -62,6 +62,8 @@ pub(super) enum Request {
     start_ms: Option<i64>,
     #[serde(default)]
     align_playheads: bool,
+    #[serde(default)]
+    reposition: bool,
     level: Option<u8>,
   },
 }
@@ -280,6 +282,7 @@ impl Review {
         asset_id,
         start_ms,
         align_playheads,
+        reposition,
         level,
       } => {
         let prepared = self.prepared_input(parked, &asset_id)?;
@@ -296,31 +299,43 @@ impl Review {
           start_ms.unwrap_or(0)
         };
         let path = prepared.input.path.clone();
-        let music = music::Music::from_asset(
-          analysis.clone(),
-          path.clone(),
-          start_ms,
-          level.unwrap_or(25),
-          target.tape.duration(),
-          self.offscreen,
-        )?;
-        if !self.agent_tracks.contains(&path) {
-          self.agent_tracks.push(path);
-        }
+        let duration = target.tape.duration();
+        let before = target.music.history_settings();
+        let level = if reposition {
+          if level.is_some() {
+            return Err("Omit level when repositioning the current soundtrack.".into());
+          }
+          self
+            .tab_music_mut(parked)
+            .reposition_asset(&path, start_ms, duration)?
+        } else {
+          let level = level.unwrap_or(music::DEFAULT_LEVEL);
+          let music = music::Music::from_asset(
+            analysis.clone(),
+            path.clone(),
+            start_ms,
+            level,
+            duration,
+            self.offscreen,
+          )?;
+          if !self.agent_tracks.contains(&path) {
+            self.agent_tracks.push(path);
+          }
+          *self.tab_music_mut(parked) = music;
+          self.edit_tape_mut(parked).1.enabled = true;
+          level
+        };
         if parked.is_none() {
           self.assets.stop();
           self.pause_for_input(cx);
           self.drafts.clear_copy();
         }
-        let before = self.edit_view(parked).music.history_settings();
-        *self.tab_music_mut(parked) = music;
         self.remember_music(parked, before);
-        self.edit_tape_mut(parked).1.enabled = true;
         if parked.is_none() {
           self.sync_music(cx);
         }
         cx.notify();
-        return Ok(json!({"asset_id":asset_id,"start_ms":start_ms,"level":level.unwrap_or(25)}));
+        return Ok(json!({"asset_id":asset_id,"start_ms":start_ms,"level":level}));
       }
     }
     cx.notify();

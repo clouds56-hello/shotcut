@@ -850,6 +850,7 @@ impl Review {
         capabilities["assets_actions"] = json!(assets::ACTIONS);
         capabilities["assets_layouts"] = json!(["dock", "browser"]);
         capabilities["assets_align_playheads"] = json!(true);
+        capabilities["assets_reposition"] = json!(true);
         capabilities["image_max_ms"] = json!(library::inputs::HOLD_MS);
         capabilities["comparison_wipe_axes"] = json!(["vertical", "horizontal"]);
         capabilities["resume_comparison"] = json!(true);

@@ -1,6 +1,55 @@
 use super::*;
 use std::{cell::Cell, rc::Rc};
 
+// The red line is the source audition cursor. A thin bar across the top
+// marks the part used on A2, independently of the current timeline zoom.
+fn used_range(usage: &music::SourceUse, duration: u64, tape_ms: u64) -> impl IntoElement {
+  let range = usage.source_range_ms.clone();
+  let at = usage
+    .start_ms
+    .checked_neg()
+    .and_then(|offset| tape_ms.checked_add_signed(offset));
+  canvas(
+    |_, _, _| (),
+    move |bounds, _, window, _| {
+      let Some(range) = range.as_ref() else {
+        window.paint_quad(gpui::fill(bounds, gpui::rgba(0x09081199)));
+        return;
+      };
+      let x =
+        |ms: u64| bounds.left() + bounds.size.width * (ms.min(duration) as f32 / duration as f32);
+      let left = x(range.start);
+      let right = x(range.end);
+      let top = bounds.top();
+      let shade = |a, b| {
+        gpui::fill(
+          Bounds::from_corners(gpui::point(a, top), gpui::point(b, bounds.bottom())),
+          gpui::rgba(0x09081199),
+        )
+      };
+      window.paint_quad(shade(bounds.left(), left));
+      window.paint_quad(shade(right, bounds.right()));
+      let bar = |a, b, height| {
+        gpui::fill(
+          Bounds::from_corners(gpui::point(a, top), gpui::point(b, top + px(height))),
+          rgb(ACCENT),
+        )
+      };
+      window.paint_quad(bar(left, right, 2.));
+      window.paint_quad(bar(left, left + px(2.), 9.));
+      window.paint_quad(bar(right - px(2.), right, 9.));
+      if let Some(ms) = at.filter(|t| range.contains(t)) {
+        for row in 0..5 {
+          let half = px(5. - row as f32);
+          window.paint_quad(bar(x(ms) - half, x(ms) + half, 3. + row as f32));
+        }
+      }
+    },
+  )
+  .absolute()
+  .size_full()
+}
+
 impl Review {
   pub(super) fn sound_preview(
     &self,
@@ -9,6 +58,7 @@ impl Review {
     cx: &Context<Self>,
   ) -> Div {
     let duration = track.duration_ms;
+    let usage = self.selected_music_use();
     let playing = self.assets.audition.started.is_some();
     let time = self.assets.audition.time(duration);
     let fraction = time as f32 / duration as f32;
@@ -42,6 +92,9 @@ impl Review {
           .absolute()
           .size_full(),
       )
+      .when_some(usage.as_ref(), |wave, usage| {
+        wave.child(used_range(usage, duration, self.tape_position()))
+      })
       .child(
         div()
           .absolute()
@@ -78,6 +131,23 @@ impl Review {
       .px(px(if compact { 8. } else { 16. }))
       .py_1()
       .gap_1()
+      .when_some(usage, |viewer, usage| {
+        let text = usage.source_range_ms.map_or_else(
+          || "Outside edit".to_string(),
+          |r| format!("{} – {}", format_time(r.start), format_time(r.end)),
+        );
+        viewer.child(
+          div()
+            .flex()
+            .items_center()
+            .gap_2()
+            .flex_none()
+            .text_size(px(11.))
+            .text_color(rgb(ACCENT))
+            .child("A2")
+            .child(timecode(text).truncate().text_size(px(10.))),
+        )
+      })
       .child(wave)
       .child(
         div()
@@ -141,8 +211,16 @@ impl Review {
     width: Pixels,
     cx: &Context<Self>,
   ) -> Div {
-    let replace = self.music.attached();
-    let label = if replace { "Replace A2" } else { "Add to A2" };
+    let usage = self.selected_music_use();
+    let reposition = usage.is_some();
+    let level = usage.as_ref().map_or(music::DEFAULT_LEVEL, |u| u.level);
+    let label = if reposition {
+      "Move A2"
+    } else if self.music.attached() {
+      "Replace A2"
+    } else {
+      "Add to A2"
+    };
     let offset = self.aligned_music_start(None);
     let apply = |align_playheads: bool| {
       let id = asset_id.clone();
@@ -152,6 +230,7 @@ impl Review {
             asset_id: id.clone(),
             start_ms: None,
             align_playheads,
+            reposition,
             level: None,
           },
           w,
@@ -165,7 +244,7 @@ impl Review {
       Icon::SyncHit,
       match offset {
         Ok(start) => format!(
-          "{label} at matching playheads    Start {} · 25%",
+          "{label} at matching playheads    Start {} · {level}%",
           music::offset_label(start)
         ),
         Err(ref error) => format!("Align playheads    {error}"),
@@ -192,7 +271,7 @@ impl Review {
       .child(div().flex_1())
       .when(width >= px(320.), |row| {
         row.child(
-          timecode("25%".into())
+          timecode(format!("{level}%"))
             .text_size(px(11.))
             .text_color(rgb(MUTED)),
         )
@@ -202,11 +281,23 @@ impl Review {
         action(
           self,
           "asset-music",
-          Icon::AddMusic,
-          format!("{label} from the beginning    Start 0 ms · 25%"),
-          true,
+          if reposition {
+            Icon::Reset
+          } else {
+            Icon::AddMusic
+          },
+          if reposition {
+            "Reset the A2 start to zero and keep the mix".into()
+          } else {
+            format!("{label} from the beginning    Start 0 ms · {level}%")
+          },
+          !reposition,
         )
-        .on_click(apply(false)),
+        .when_else(
+          usage.is_some_and(|u| u.start_ms == 0),
+          |button| button.opacity(0.4).cursor_default(),
+          |button| button.on_click(apply(false)),
+        ),
       )
   }
 }

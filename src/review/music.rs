@@ -11,7 +11,7 @@ mod view;
 use super::*;
 use crate::media::MusicPlayer;
 pub(super) use drag::Drag;
-pub(super) use placement::aligned_start;
+pub(super) use placement::{SourceUse, aligned_start};
 pub(super) use prepare::{Analysis, PreparedPair};
 use std::sync::{
   Arc,
@@ -24,6 +24,7 @@ const MISSING_MUSIC: &str = "Saved music unavailable. Choose a replacement or re
 const LILAC: u32 = 0xd4baff;
 const GOLD: u32 = 0xffcd78;
 const MAX_DISTANCE_MS: u64 = 350;
+pub(super) const DEFAULT_LEVEL: u8 = 25;
 
 pub(super) fn offset_label(start: i64) -> String {
   let sign = match start.cmp(&0) {
@@ -101,7 +102,7 @@ impl Default for Mix {
     Self {
       enabled: true,
       solo: false,
-      level: 25,
+      level: DEFAULT_LEVEL,
     }
   }
 }
@@ -218,9 +219,7 @@ impl Music {
     );
     settings.validate()?;
     let track = analysis.open(settings, offscreen)?;
-    if track.placement.slice(0..tape_duration).is_none() {
-      return Err("The requested start leaves no music on the timeline.".into());
-    }
+    track.placement.at_start(start_ms, tape_duration)?;
     Ok(Self {
       track: Some(track),
       ..Self::default()

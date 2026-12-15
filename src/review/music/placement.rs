@@ -2,7 +2,57 @@
 //! final subtraction. Moving A2 never changes source trims or mix settings.
 use super::*;
 use serde::{Deserialize, Serialize};
-use std::num::NonZeroUsize;
+use std::{num::NonZeroUsize, ops::Range, path::Path};
+
+/// Project A2 onto the full source waveform. Keep the path and player private.
+#[derive(Serialize)]
+pub(in crate::review) struct SourceUse {
+  pub start_ms: i64,
+  pub source_range_ms: Option<Range<u64>>,
+  pub level: u8,
+  pub preview: bool,
+}
+
+impl Review {
+  pub(in crate::review) fn music_source_use(&self, path: &Path) -> Option<SourceUse> {
+    let track = self.music.track.as_ref()?;
+    if self.preview.is_none() || track.path != path || self.comparing_versions() {
+      return None;
+    }
+    let placement = self.displayed_music()?;
+    Some(SourceUse {
+      start_ms: placement.start_ms,
+      source_range_ms: placement
+        .slice(0..self.tape_duration())
+        .map(|part| part.source),
+      level: track.mix.level,
+      preview: self.tape.music_drag.is_some(),
+    })
+  }
+}
+
+impl Music {
+  pub(in crate::review) fn reposition_asset(
+    &mut self,
+    path: &Path,
+    start_ms: i64,
+    duration: u64,
+  ) -> Result<u8, String> {
+    let track = self
+      .track
+      .as_mut()
+      .filter(|track| track.path == path)
+      .ok_or("The selected file does not match the current A2 track.")?;
+    track.placement.at_start(start_ms, duration)?;
+    let level = track.mix.level;
+    if start_ms != track.placement.start_ms {
+      track.set_start(start_ms);
+      self.pause();
+    }
+    self.error = None;
+    Ok(level)
+  }
+}
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -43,6 +93,14 @@ pub(in crate::review) fn aligned_start(source: u64, tape: u64) -> Result<i64, St
 }
 
 impl Placement {
+  pub(super) fn at_start(self, start_ms: i64, duration: u64) -> Result<Self, String> {
+    let placed = Self { start_ms, ..self };
+    if start_ms == i64::MIN || placed.slice(0..duration).is_none() {
+      return Err("The requested start leaves no music on the timeline.".into());
+    }
+    Ok(placed)
+  }
+
   pub(super) fn place(
     self,
     duration: u64,
@@ -59,10 +117,7 @@ impl Placement {
       return Err("Choose a position on the timeline.".into());
     }
     let start_ms = aligned_start(source_ms, tape_ms)?;
-    let placed = Self { start_ms, ..self };
-    if placed.slice(0..duration).is_none() {
-      return Err("The requested start leaves no music on the timeline.".into());
-    }
+    self.at_start(start_ms, duration)?;
     Ok(Plan {
       source_ms,
       hit,
