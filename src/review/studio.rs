@@ -234,6 +234,10 @@ impl Review {
     self.studio.view
   }
 
+  pub(super) fn resume_monitor_view(&self) -> View {
+    self.studio.previous.unwrap_or(self.studio.view)
+  }
+
   pub(super) fn inspection_view(&self, framing: bool) -> View {
     if self.preview.is_none() {
       return if framing { View::Framing } else { View::Source };

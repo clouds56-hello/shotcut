@@ -146,7 +146,7 @@ Pass `--no-activate` to reopen a visible editor without requesting keyboard focu
 
 Pass `--music ./music.wav` to open Source Tape with a local reference track. You can also select a track in the app.
 
-Pass `--resume` to reopen the last active tab, paused. Files remembers its recording, Clips remembers its selected range, and each sequence remembers its own output time. The last tab takes precedence over `default_sequence_id` for the same project. Changing the manifest path or opening a legacy session uses the project default. If a saved recording or sequence disappears, the viewer falls back to Clips.
+Pass `--resume` to reopen the last active tab or saved A/B comparison, paused. Files remembers its recording, Clips remembers its selected clip and position, and each sequence remembers its own output time. The last view takes precedence over `default_sequence_id` for the same project. Changing the manifest path or opening a legacy session uses the project default. If a saved recording or sequence disappears, the viewer falls back to Clips.
 
 Clip Review stores this context in `.clip-review/session.json` in the launch clip folder. It also remembers window bounds, panel visibility and widths, the Files and timeline Inspector tabs, grid preferences, selected and reference versions, and the tape, filmstrip, waveform and track display settings. Reopening a timeline always uses its current working head. A history preview keeps the working edit's playhead, and Play Around keeps its return frame. Search, filters, temporary marks and zoom reset on launch.
 
@@ -390,6 +390,7 @@ The two rows share one time scale. Each shows the playhead position and total du
 - Press S to switch matching modes. A, B and Tab switch versions while paused or playing. Shift-A and Shift-B play a version from the beginning, even when there is no matching frame.
 - Choose **Cuts A → B** or press Shift-C to play the nearest cut in A followed by the corresponding cut in B. The incoming shot identifies the pair even if its trim or the preceding shot changed. This works in either matching mode. Each pass uses up to one second on either side with that version's mix. The control is unavailable if the incoming shot is absent or opens the other version. Space or Shift-C stops the sequence. C still plays the active cut alone.
 - Comparison is read-only. Use **Copy edit** to share the active sequence. Choose the pencil icon or press E to continue editing that version at the current position. Escape returns to the original review.
+- With `--resume`, reopening Clip Review brings back the same pair, active side, frame, matching mode, layout and monitor view. The working timelines keep their own positions. If a version is missing or its contents changed, Clip Review returns to the parked clip and explains why.
 
 ### Review a sequence
 

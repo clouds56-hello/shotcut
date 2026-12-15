@@ -178,7 +178,9 @@ impl Review {
   }
 
   fn detach_review(&mut self) -> Option<ReturnPoint> {
-    if let Some(id) = self.tape.sequence_id.clone() {
+    if !self.comparing_versions()
+      && let Some(id) = self.tape.sequence_id.clone()
+    {
       self.sequence_positions.insert(id, self.tape_position());
     }
     let saved = self.preview.take()?;

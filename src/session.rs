@@ -21,9 +21,11 @@ struct Placement {
 
 impl Placement {
   fn capture(window: &Window, cx: &App) -> Self {
+    let displays = cx.displays();
     let display_index = window
       .display(cx)
-      .and_then(|display| cx.displays().iter().position(|d| d.id() == display.id()));
+      .and_then(|display| displays.iter().position(|d| d.id() == display.id()))
+      .or_else(|| (displays.len() == 1).then_some(0));
     let frame = window.window_bounds().get_bounds();
     Self {
       display_index,
@@ -162,6 +164,10 @@ impl Checkpoint {
   // Keep even an unsaved playhead update from the same debounce interval.
   fn continuing(mut self, previous: Option<Self>) -> Self {
     if let Some(previous) = previous {
+      // AppKit may not report a screen while a window is fully covered.
+      if self.window.display_index.is_none() && self.window.frame == previous.window.frame {
+        self.window.display_index = previous.window.display_index;
+      }
       if self.position.is_none() {
         self.position = previous.position;
       }
@@ -181,7 +187,7 @@ pub(crate) fn snapshot(
 ) -> Result<serde_json::Value, String> {
   let state = Checkpoint::capture(view, Placement::capture(window, cx));
   if state.workspace.is_none() {
-    return Err("Wait for a playable file, clip or sequence in single view.".into());
+    return Err("Wait for a playable file, clip, sequence or saved A/B comparison.".into());
   }
   serde_json::to_value(&state).map_err(|_| "Cannot encode the viewer session.".into())
 }
@@ -322,6 +328,29 @@ mod tests {
       frame: Bounds::new(point(px(50.), px(48.)), size(px(1200.), px(831.))),
       titlebar_height: px(28.),
     }
+  }
+
+  #[test]
+  fn a_covered_window_keeps_its_display_until_a_new_one_is_known() {
+    let state = Checkpoint {
+      position: None,
+      window: placement(),
+      layout: Layout::default(),
+      workspace: None,
+    };
+    let mut saved = state.clone();
+    saved.window.display_index = Some(2);
+    let covered = state.clone().continuing(Some(saved));
+    assert_eq!(covered.window.display_index, Some(2));
+    let mut moved = state.clone();
+    moved.window.display_index = Some(1);
+    assert_eq!(
+      moved.continuing(Some(covered.clone())).window.display_index,
+      Some(1)
+    );
+    let mut moved = state;
+    moved.window.frame.origin.x += px(10.);
+    assert_eq!(moved.continuing(Some(covered)).window.display_index, None);
   }
 
   #[test]

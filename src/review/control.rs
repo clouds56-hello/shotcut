@@ -785,6 +785,7 @@ impl Review {
           "transport_actions":playback::TRANSPORT, "cut_actions":playback::CUTS,
         });
         capabilities["comparison_layouts"] = json!(["split", "single"]);
+        capabilities["resume_comparison"] = json!(true);
         capabilities["timeline_marks_actions"] = json!([
           "state",
           "in",

@@ -3,13 +3,6 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 #[derive(Deserialize)]
-#[serde(rename_all = "lowercase")]
-enum Layout {
-  Split,
-  Single,
-}
-
-#[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(in crate::review::drafts) struct Switch {
   side: Option<Side>,
@@ -19,14 +12,10 @@ pub(in crate::review::drafts) struct Switch {
 
 impl Review {
   pub(in crate::review::drafts) fn agent_version_state(&self) -> Option<Value> {
-    let session = self.versions.as_ref()?;
-    Some(json!({
-      "a": session.version(Side::A).number,
-      "b": session.version(Side::B).number,
-      "side": session.active,
-      "matching": session.mode,
-      "layout": if session.split { "split" } else { "single" },
-    }))
+    self
+      .versions
+      .as_ref()
+      .map(|session| json!(session.settings()))
   }
 
   // Keep the moving clocks out of the edit fingerprint used by watch.

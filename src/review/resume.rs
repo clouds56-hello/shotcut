@@ -11,6 +11,7 @@ enum Page {
   Clips,
   Files,
   Sequence { sequence_id: String },
+  Comparison { comparison: drafts::SavedComparison },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -137,11 +138,14 @@ impl Review {
       || self.snapshot.seeking
       || !self.snapshot.ready
       || self.comparison.active()
-      || self.comparing_versions()
+      || self.tape.pair_pass().is_some()
+      || self.drafts.blocks_navigation()
     {
       return None;
     }
-    let page = if self.files.active() {
+    let page = if let Some(comparison) = self.saved_comparison() {
+      Page::Comparison { comparison }
+    } else if self.files.active() {
       Page::Files
     } else if self.preview.is_some() {
       Page::Sequence {
@@ -201,6 +205,7 @@ impl Review {
       }
     }
     let result = match saved.page {
+      Page::Comparison { comparison } => self.resume_comparison(comparison, cx),
       Page::Files if recording => self.open_files(None, cx),
       Page::Sequence { sequence_id }
         if self

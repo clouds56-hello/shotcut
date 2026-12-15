@@ -72,6 +72,13 @@ impl Viewer {
   }
 
   fn launch_with(root: &Path, args: &[&str]) -> Self {
+    let mut viewer = Self::connect(root, args);
+    viewer.wait_for(0);
+    viewer
+  }
+
+  // Some startup checks expect a recovery notice instead of a clean load.
+  fn connect(root: &Path, args: &[&str]) -> Self {
     let socket = root.join("s");
     let child = Command::new(APP)
       .current_dir(root)
@@ -101,7 +108,6 @@ impl Viewer {
     }
     let initial = viewer.call(json!({"op":"state"}));
     assert_eq!(initial["state"]["revision"], 0);
-    viewer.wait_for(0);
     viewer
   }
 

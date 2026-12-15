@@ -63,6 +63,12 @@ During comparison, `state.version_view.a` and `state.version_view.b` report `tap
 
 Comparison is read-only. Send `{"op":"edit","action":"edit_active"}` to continue editing the active side at its current position.
 
+### Resume a comparison
+
+Check `capabilities.resume_comparison`. After a settled wait, `{"op":"session"}` returns `workspace.page` set to `comparison`. The `workspace.comparison` object carries the same five settings as `state.edit.comparison`, the active side's output `tape_ms`, the `monitor` mode and an opaque `edits_key` for the pair. The parked clip and `workspace.positions_ms` retain their own playheads. Temporary marks and playback loops end with the session.
+
+When launched with `--resume`, the viewer opens the saved side paused at that time, even if the other side trimmed away the matching frame. Check `state.edit.mode` and `state.version_view` after loading. If either version is missing or the pair no longer matches its key, the viewer stays in Clips and reports the reason in `state.edit.error`.
+
 ## Change a draft
 
 Read `state.edit` after `wait` to see which actions are available.

@@ -141,6 +141,116 @@ fn files_clips_and_timeline_cursors_survive_reopening_without_changing_the_edit(
 }
 
 #[test]
+#[ignore = "reopens both sides of saved versions and checks the underlying working edit"]
+fn comparison_restores_the_active_picture_even_if_the_other_version_trimmed_it() {
+  let (_dir, root) = fixture();
+  let mut v = Viewer::launch_with(&root, ARGS);
+  assert_eq!(
+    v.call(json!({"op":"capabilities"}))["data"]["resume_comparison"],
+    true
+  );
+  v.change(json!({"op":"edit","action":"save"}));
+  v.change(json!({"op":"trim","shots":[{"shot_id":"cutaway","start_ms":400}]}));
+  v.change(json!({"op":"edit","action":"save"}));
+  v.change(json!({"op":"trim","shots":[{"shot_id":"second-shot-id","start_ms":1520}]}));
+  v.change(json!({"op":"seek","tape_ms":896}));
+  v.change(json!({"op":"project","action":"library"}));
+  v.change(json!({"op":"seek","clip_id":"middle","source_ms":1523}));
+  let before = documents(&root);
+  v.change(json!({"op":"edit","action":"compare","a":1,"b":2}));
+  v.change(json!({"op":"seek","tape_ms":360}));
+  v.change(json!({"op":"edit","action":"switch","side":"a"}));
+  v.change(json!({"op":"edit","action":"switch","matching":"source"}));
+  v.change(json!({"op":"effects","action":"view","view":"framing"}));
+  v.change(json!({"op":"timeline_marks","action":"shot"}));
+  assert_eq!(v.state["version_view"]["b"]["status"], "trimmed");
+  let saved = snapshot(&v);
+  let panes = v.state["version_view"].clone();
+  let monitor = v.state["effects"]["view"].clone();
+  let w = &saved["workspace"];
+  assert_eq!(w["page"], "comparison");
+  assert_eq!(w["comparison"]["a"], 1);
+  assert_eq!(w["comparison"]["b"], 2);
+  assert_eq!(w["comparison"]["side"], "a");
+  assert_eq!(w["comparison"]["tape_ms"], 360);
+  assert_eq!(w["positions_ms"]["first"], 896);
+  assert_eq!(saved["source_ms"], 1523);
+  assert!(!saved.to_string().contains(root.to_str().unwrap()));
+  let mut v = reopen(v, &root, &saved, ARGS);
+  assert_eq!(v.state["version_view"], panes);
+  assert_eq!(v.state["tape_ms"], 360);
+  assert_eq!(v.state["source_ms"], 240);
+  assert_eq!(v.state["effects"]["view"], monitor);
+  assert_eq!(v.state["edit"]["current_version"], 1);
+  assert_eq!(v.state["edit"]["draft_sequences"], json!(["first"]));
+  assert!(v.state["timeline_marks"].is_null());
+  assert_eq!(snapshot(&v)["workspace"], saved["workspace"]);
+
+  v.change(json!({"op":"seek","tape_ms":600}));
+  v.change(json!({"op":"edit","action":"switch","side":"b","layout":"single"}));
+  let saved = snapshot(&v);
+  let mut v = reopen(v, &root, &saved, ARGS);
+  assert_eq!(v.state["tape_ms"], 400);
+  assert_eq!(v.state["edit"]["comparison"]["side"], "b");
+  assert_eq!(v.state["edit"]["comparison"]["layout"], "single");
+  assert_eq!(v.state["version_view"]["a"]["visible"], false);
+  v.change(json!({"op":"edit","action":"switch","layout":"split"}));
+  assert_eq!(v.state["version_view"]["a"]["tape_ms"], 600);
+  v.change(json!({"op":"edit","action":"return"}));
+  assert_eq!(v.state["source_ms"], 1523);
+  assert_eq!(snapshot(&v)["workspace"]["page"], "clips");
+  v.change(sequence("first"));
+  assert_eq!(v.state["tape_ms"], 896);
+  assert!(documents(&root) == before);
+}
+
+#[test]
+#[ignore = "checks missing and changed edits in a private comparison bookmark"]
+fn comparison_does_not_follow_reused_version_numbers() {
+  let (_dir, root) = fixture();
+  let mut v = Viewer::launch_with(&root, ARGS);
+  v.change(json!({"op":"edit","action":"save"}));
+  v.change(sequence("second"));
+  v.change(json!({"op":"edit","action":"save"}));
+  v.change(json!({"op":"project","action":"library"}));
+  v.change(json!({"op":"seek","clip_id":"middle","source_ms":1540}));
+  v.change(json!({"op":"edit","action":"compare","a":1,"b":2}));
+  v.change(json!({"op":"seek","tape_ms":320}));
+  let saved = snapshot(&v);
+  let before = documents(&root);
+  let v = reopen(v, &root, &saved, ARGS);
+  assert_eq!(v.state["version_view"]["a"]["ready"], true);
+  assert_eq!(v.state["version_view"]["b"]["ready"], true);
+  assert_eq!(v.state["tape_ms"], 320);
+  assert_eq!(v.state["sequence_id"], "second");
+  close(v, &root);
+  for (a, b, reason) in [
+    (1, 99, "unavailable"),
+    (2, 1, "changed"),
+    (1, 1, "unavailable"),
+  ] {
+    let mut stale = saved.clone();
+    stale["workspace"]["comparison"]["a"] = json!(a);
+    stale["workspace"]["comparison"]["b"] = json!(b);
+    fs::write(
+      root.join("clips/.clip-review/session.json"),
+      stale.to_string(),
+    )
+    .unwrap();
+    let v = Viewer::connect(&root, ARGS);
+    let state = &v.call(json!({"op":"wait"}))["state"];
+    let error = state["edit"]["error"].as_str().unwrap();
+    assert!(error.contains(reason), "Expected {reason}, got {error}");
+    assert_eq!(state["view"]["page"], "clips");
+    assert_eq!(state["source_ms"], 1540);
+    assert_eq!(state["playing"], false);
+    assert!(state["edit"]["comparison"].is_null());
+    close(v, &root);
+  }
+  assert!(documents(&root) == before);
+}
+
+#[test]
 #[ignore = "reopens the working playhead while a historical revision is on screen"]
 fn history_and_play_around_do_not_steal_the_resume_position() {
   let (_dir, root) = fixture();

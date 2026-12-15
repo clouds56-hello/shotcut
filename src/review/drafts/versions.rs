@@ -14,11 +14,36 @@ use std::{
   },
 };
 
-#[derive(Clone, Copy, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
 #[serde(rename_all = "lowercase")]
 enum Side {
   A,
   B,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
+#[serde(rename_all = "lowercase")]
+enum Layout {
+  Split,
+  Single,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
+struct Settings {
+  a: u64,
+  b: u64,
+  side: Side,
+  matching: Mode,
+  layout: Layout,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
+pub(in crate::review) struct SavedComparison {
+  #[serde(flatten)]
+  settings: Settings,
+  tape_ms: u64,
+  monitor: render::View,
+  edits_key: String,
 }
 
 impl Side {
@@ -48,6 +73,7 @@ impl Drop for Request {
 struct Prepared {
   versions: [u64; 2],
   edits: [Edit; 2],
+  edits_key: String,
   music: music::PreparedPair,
 }
 
@@ -56,6 +82,7 @@ impl Prepared {
     directory: &Path,
     versions: [u64; 2],
     saved: [Option<Edit>; 2],
+    expected: Option<&str>,
     cancelled: &AtomicBool,
   ) -> Result<Self, String> {
     let read = |version, stored: Option<Edit>| -> Result<Edit, String> {
@@ -69,11 +96,18 @@ impl Prepared {
     };
     let [a, b] = saved;
     let edits = [read(versions[0], a)?, read(versions[1], b)?];
+    // Display numbers can be reassigned when documents are added or removed.
+    // Check both immutable edits once, before opening either soundtrack.
+    let edits_key = control::fingerprint(&edits);
+    if expected.is_some_and(|key| key != edits_key) {
+      return Err("The saved versions changed. Choose two versions to compare again.".into());
+    }
     let music =
       music::PreparedPair::prepare(edits.each_ref().map(|edit| edit.music.clone()), cancelled)?;
     Ok(Self {
       versions,
       edits,
+      edits_key,
       music,
     })
   }
@@ -132,6 +166,7 @@ impl Version {
 // shuttle playback, cut previews and waveform caching use the same pipeline.
 pub(in crate::review) struct Session {
   versions: [Version; 2],
+  edits_key: String,
   active: Side,
   mode: Mode,
   split: bool,
@@ -166,6 +201,20 @@ impl Reference {
 }
 
 impl Session {
+  fn settings(&self) -> Settings {
+    Settings {
+      a: self.version(Side::A).number,
+      b: self.version(Side::B).number,
+      side: self.active,
+      matching: self.mode,
+      layout: if self.split {
+        Layout::Split
+      } else {
+        Layout::Single
+      },
+    }
+  }
+
   pub(in crate::review) fn frames(&self, at: u64, view: render::View) -> [Option<VersionFrame>; 2] {
     let frame = |side, time| VersionFrame {
       number: self.version(side).number,
@@ -232,6 +281,34 @@ impl Review {
     self.versions.is_some()
   }
 
+  pub(in crate::review) fn saved_comparison(&self) -> Option<SavedComparison> {
+    let session = self.versions.as_ref()?;
+    Some(SavedComparison {
+      settings: session.settings(),
+      tape_ms: self.resume_timeline_ms(),
+      monitor: self.resume_monitor_view(),
+      edits_key: session.edits_key.clone(),
+    })
+  }
+
+  pub(in crate::review) fn resume_comparison(
+    &mut self,
+    saved: SavedComparison,
+    cx: &mut Context<Self>,
+  ) -> Result<(), String> {
+    let Settings { a, b, .. } = saved.settings;
+    if !self.can_open_edit()
+      || a == b
+      || [a, b]
+        .iter()
+        .any(|v| self.drafts.versions.binary_search(v).is_err())
+    {
+      return Err("The saved comparison is unavailable. Choose two versions to compare.".into());
+    }
+    self.prepare_versions([a, b], Some(saved), cx);
+    Ok(())
+  }
+
   pub(in crate::review) fn split_versions(&self) -> bool {
     self.versions.as_ref().is_some_and(|s| s.split)
   }
@@ -278,14 +355,25 @@ impl Review {
       self.drafts.versions[self.drafts.selected],
     ];
     self.focus_player(window, cx);
+    self.prepare_versions(versions, None, cx);
+  }
+
+  fn prepare_versions(
+    &mut self,
+    versions: [u64; 2],
+    resume: Option<SavedComparison>,
+    cx: &mut Context<Self>,
+  ) {
     self.drafts.error = None;
     let directory = self.clips_dir.clone();
     let token = Arc::new(AtomicBool::new(false));
     self.drafts.preparing = Some(Request(token.clone()));
     let cancelled = token.clone();
     let saved = versions.map(|v| self.drafts.book.saved.get(&v).cloned());
-    let work =
-      cx.background_spawn(async move { Prepared::read(&directory, versions, saved, &cancelled) });
+    let work = cx.background_spawn(async move {
+      let key = resume.as_ref().map(|saved| saved.edits_key.as_str());
+      Prepared::read(&directory, versions, saved, key, &cancelled).map(|pair| (pair, resume))
+    });
     cx.spawn(async move |view, cx| {
       let result = work.await;
       let _ = view.update(cx, |view, cx| {
@@ -296,7 +384,9 @@ impl Review {
         else {
           return;
         };
-        view.drafts.error = result.and_then(|pair| view.enter_versions(pair, cx)).err();
+        view.drafts.error = result
+          .and_then(|(pair, resume)| view.enter_versions(pair, resume, cx))
+          .err();
         cx.notify();
       });
     })
@@ -304,9 +394,14 @@ impl Review {
     cx.notify();
   }
 
-  fn enter_versions(&mut self, pair: Prepared, cx: &mut Context<Self>) -> Result<(), String> {
+  fn enter_versions(
+    &mut self,
+    pair: Prepared,
+    resume: Option<SavedComparison>,
+    cx: &mut Context<Self>,
+  ) -> Result<(), String> {
     if !self.can_open_edit() {
-      return Err("The viewer changed while loading. Select A/B again.".into());
+      return Err("The viewer changed while loading. Start the comparison again.".into());
     }
     let clips = &self.library.clips;
     let resolve = |side: usize| {
@@ -315,35 +410,59 @@ impl Review {
       let sequence = edit
         .resolve(clips)
         .map_err(|error| format!("Edit v{number}. {error}"))?;
-      Ok::<_, String>((Version::new(number, &sequence, clips, edit)?, sequence))
+      let version = Version::new(number, &sequence, clips, edit)?;
+      let mut tape = tape::SourceTape::for_edit(
+        clips,
+        &sequence.indices,
+        &sequence.trims,
+        sequence.placements,
+        sequence.effects,
+      );
+      tape.sequence_id = edit.sequence_id.clone();
+      tape.baseline_music = edit.music.clone();
+      Ok::<_, String>((version, tape, sequence.indices))
     };
-    let (a, reference) = resolve(0)?;
-    let (b, selected) = resolve(1)?;
-    let [other_music, active_music] = pair.music.open()?;
-    let mut other_tape = tape::SourceTape::for_edit(
-      clips,
-      &reference.indices,
-      &reference.trims,
-      reference.placements,
-      reference.effects,
-    );
-    other_tape.sequence_id = pair.edits[0].sequence_id.clone();
-    other_tape.baseline_music = pair.edits[0].music.clone();
-    self.park_review(selected.indices, Some(b.number), cx);
-    self.set_edit_tape(&selected.trims, selected.placements, selected.effects);
-    self.tape.sequence_id = pair.edits[1].sequence_id.clone();
-    self.tape.baseline_music = pair.edits[1].music.clone();
-    self.music = active_music;
+    let (a, tape_a, indices_a) = resolve(0)?;
+    let (b, tape_b, indices_b) = resolve(1)?;
+    let [music_a, music_b] = pair.music.open()?;
+    // Start directly on the saved side. Its frame may have no source match
+    // in the other edit, so switching from B after a seek would lose it.
+    let active = resume.as_ref().map_or(Side::B, |s| s.settings.side);
+    let versions = [a, b];
+    let selected = versions[active as usize].number;
+    let mut sides = [(tape_a, indices_a, music_a), (tape_b, indices_b, music_b)];
+    if active == Side::B {
+      sides.swap(0, 1);
+    }
+    let [
+      (tape, indices, music),
+      (other_tape, other_indices, other_music),
+    ] = sides;
+    let mut position = 0;
+    let mut mode = Mode::Time;
+    let mut split = true;
+    if let Some(saved) = resume {
+      position = saved
+        .tape_ms
+        .min(versions[active as usize].timeline.duration());
+      mode = saved.settings.matching;
+      split = saved.settings.layout == Layout::Split;
+      self.prepare_monitor_view(saved.monitor);
+    }
+    self.park_review(indices, Some(selected), cx);
+    self.tape = tape;
+    self.music = music;
     self.versions = Some(Session {
-      versions: [a, b],
-      active: Side::B,
-      mode: Mode::Time,
-      split: true,
+      versions,
+      edits_key: pair.edits_key,
+      active,
+      mode,
+      split,
       other_tape,
-      other_indices: reference.indices,
+      other_indices,
       other_music,
     });
-    self.seek_tape(0, 0., cx);
+    self.seek_tape(position, 0., cx);
     self.sync_music(cx);
     Ok(())
   }
