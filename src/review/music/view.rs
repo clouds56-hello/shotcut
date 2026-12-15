@@ -173,17 +173,7 @@ impl Review {
     let comparing = self.comparison_join().is_some();
     let mix = track.mix;
     let start = track.placement.start_ms;
-    let offset = format!(
-      "{}{}",
-      if start < 0 {
-        "−"
-      } else if start > 0 {
-        "+"
-      } else {
-        ""
-      },
-      format_time(start.unsigned_abs())
-    );
+    let offset = offset_label(start);
     let edit = |id: &'static str, icon: Icon, tip: &'static str, change: Change| {
       let selected = matches!(change, Change::Solo) && mix.solo_active();
       let at_limit = matches!(change, Change::Volume(d) if (d > 0 && mix.level == 100) || (d < 0 && mix.level == 0));

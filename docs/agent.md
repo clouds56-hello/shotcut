@@ -47,12 +47,16 @@ Read `capabilities.assets_actions` and `state.assets`. The viewer scans the top 
 
 | Request | Result |
 | --- | --- |
-| `{"op":"assets","action":"list","offset":0,"limit":100}` | Return `total` and rows with `asset_id`, `kind` (image or audio), `file_name`, `bytes` and `imported`. Use a zero-based offset and a limit of 1–500. |
+| `{"op":"assets","action":"list","offset":0,"limit":100}` | Return `total` and rows with `asset_id`, `kind` (image or audio), `file_name`, `bytes` and `imported`. Use a zero-based offset and a limit of 1–500. Set `filtered` to true to page through the current search results. |
 | `{"op":"assets","action":"refresh"}` | Rescan in the background without reloading sequences. |
-| `{"op":"assets","action":"open"}` | Pause the viewer and show Images & Audio. Use `close` to stop auditioning and return. |
+| `{"op":"assets","action":"open"}` | Pause playback and show Images & Audio. An open timeline uses the dock when available. Request `layout` explicitly to choose `dock` or `browser`. Use `close` to end auditioning and restore the workspace. |
+| `{"op":"assets","action":"focus","viewer":"timeline"}` | Set the dock's keyboard target to `source` or `timeline`. Transport requests always use their explicit player. |
+| `{"op":"assets","action":"search","query":"audio wav"}` | Filter by filename, type (`image`, `audio`) and origin (`imported`, `source`). All words must match. Send an empty string to clear. Read `query` and `matches` in `state.assets`. |
 | `{"op":"assets","action":"prepare","asset_id":"<id>"}` | Prepare a photo or analyze audio. This can run with the browser closed. |
 | `{"op":"assets","action":"seek","position_ms":1200}` | Seek the prepared audio in its own clock. With the browser open, use `play` and `pause` to audition it. Offscreen playback uses a silent clock. |
 | `{"op":"assets","action":"state"}` | Read the selection and job state. The `view` watch topic includes the media list identity, selection and transport state. |
+
+Read `capabilities.assets_layouts` before choosing a presentation. A dock requires an open timeline outside cinema and comparison. It temporarily uses the left panel and source viewer. The right viewer, Inspector, timeline and active tab remain available. Inspect `state.assets.layout` and `focus` for the current presentation and key target. Both are null when closed. The video source retains its position and marks. A search in Images & Audio leaves the video pool query alone. Changing the video library scope or leaving the timeline dismisses the dock. Preparing a file alone never opens the browser or changes the active tab.
 
 To import external files, pass 1–100 absolute paths to the local socket. Use paths only in the import request. This example constructs the request in TypeScript.
 
@@ -87,8 +91,9 @@ Open an editable sequence first. The example assumes two IDs from the list. Repl
 {"op":"render","action":"status"}
 ```
 
-- `insert_image` accepts 1–60000 ms. Supply one of `before_shot_id` and `after_shot_id`, or omit both to append. Omit `shot_id` to generate one. The reply gives the one-based shot, shot ID and clip ID. Each insertion is one undo step. Inserting across a transition removes that join. Undo restores it. The same photo can be placed again with a different duration. Timeline rows report `kind` as `image` or `video`.
-- `set_music` replaces the sequence's single music track, enables it and clears solo. A negative start skips the beginning of the song. The default is 0 ms at level 25. See [music controls](agent-music.md) for subsequent adjustments. The audition position has no effect on placement.
+- `insert_image` accepts 1–60000 ms. Supply one of `before_shot_id` and `after_shot_id`, or omit both to append. Omit `shot_id` to generate a unique name such as `cover-1` from the filename. The returned `clip_id` identifies the underlying photo. The reply gives the one-based shot, shot ID and clip ID. Each insertion is one undo step. Inserting across a transition removes that join. Undo restores it. The same photo can be placed again with a different duration. Timeline rows report `kind` as `image` or `video`.
+- `set_music` replaces the sequence's single music track, enables it and clears solo. A negative start skips the beginning of the song. The default is 0 ms at level 25. See [music controls](agent-music.md) for subsequent adjustments. The default placement ignores the audition position.
+- When `capabilities.assets_align_playheads` is true, send `{"op":"assets","action":"set_music","asset_id":"<score>","align_playheads":true}` to place the paused audio sample at the target sequence's playhead. Omit `start_ms` in this mode. Seek both players and wait for them to settle first. With a timeline at 500 ms and audio at 750 ms the resulting start is −250 ms. `state.assets.aligned_start_ms` previews the offset for the active edit when both positions are valid. A parked target uses its own saved playhead. The response contains the applied `start_ms`.
 - Both writes accept `target_sequence`, `if_timeline` and `if_revision`. For a background edit, open the target in the background and leave the photo browser closed. Prepare each input, wait, then specify the target on the write. Refresh timeline and revision guards after each edit.
 - Check the [render job](render-engine.md#follow-a-job) until completion. Audio remains continuous over stills. The default export uses the program view.
 
@@ -290,7 +295,7 @@ Send `{"op":"source_tape","action":"skim"}` to dismiss the preview. A pointer pr
 
 ### Find the source of a shot
 
-Use `{"op":"media_pool","action":"reveal"}` to show the current clip among its recording's saved ranges. The viewer keeps its shot, playhead and monitor mode. During a dissolve this follows the active input, including a locked side.
+Use `{"op":"media_pool","action":"reveal"}` to show the current clip among its recording's saved ranges. The viewer keeps its shot, playhead and monitor mode. During a dissolve this follows the active input, including a locked side. For a still image, the default `clips` destination reveals the exact clip. Images have no recording in `files`.
 
 Use `{"op":"media_pool","action":"reveal","shot_id":"turn","destination":"files"}` to find a specific shot's recording without seeking. Both fields are optional. The default destination is `clips`. The command works with the Media Pool hidden and from the Edit Index. Pass `if_timeline` to guard the request. After a rendered wait, `state.view.library_reveal` contains `source_file`, `clip_id` and one-based `row` in the filtered results. A later search can hide this result, in which case `row` is null.
 
@@ -533,7 +538,7 @@ For example, this trims the second shot in the [sample project](../README.md#ope
 ```
 
 - The response `state` describes the visible player. Read the requested sequence's result in `data`. Use `state.edit.draft_sequences` for unsaved tabs and `project.list` for each sequence's `open`, `draft` and `latest_version`. A background save returns a pending acknowledgement. Wait for completion and check `state.edit.error` and the saved version.
-- `target_sequence` supports `timeline`, `timeline_marks`, `edit_index`, `trim`, `move`, `remove`, `undo`, `redo`, `shot`, `speed`, `transition`, `camera`, effects list/sample/keys/view/patch/replace/bypass, music state/hits/load/set/remove, edit export/save and render frame/range/export. Render status and cancellation use the job ID. Each job reports its sequence ID.
+- `target_sequence` supports `timeline`, `timeline_marks`, `edit_index`, `trim`, `move`, `remove`, `undo`, `redo`, `shot`, `speed`, `transition`, `camera`, effects list/sample/keys/view/patch/replace/bypass, assets insert_image/set_music, music state/hits/load/set/remove, edit export/save and render frame/range/export. Render status and cancellation use the job ID. Each job reports its sequence ID.
 - Playback, seeking, focus and cut comparison belong to the visible player. Leave them alone when editing in the background. A pending proposed cut must be resolved on its tab before further background writes.
 - A missing target or an unsupported targeted operation fails. The viewer checks `if_timeline` and `if_effects` against the addressed sequence. After the reviewer switches tabs, an unscoped edit can fail if the last agent target differs from the visible sequence. Keep using explicit IDs to prevent an edit from landing on another sequence with matching shot names.
 - The viewer records applied changes in each `.cut` document. Use Save to assign a version number. In a legacy project drafts live in memory until saved. Explicitly discarding the visible draft leaves other tabs intact.

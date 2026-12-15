@@ -13,6 +13,10 @@ pub(in crate::review) enum Pane {
 
 impl Review {
   pub(in crate::review) fn select_pane(&mut self, pane: Pane, cx: &mut Context<Self>) {
+    if self.assets.docked() && self.assets.focus != pane {
+      self.assets.focus = pane;
+      cx.notify();
+    }
     if self.source_viewer_visible()
       && let Some(s) = &mut self.source_viewer
       && s.focus != pane
@@ -41,7 +45,7 @@ impl Review {
     element: T,
     cx: &Context<Self>,
   ) -> T {
-    if self.source_viewer_visible() {
+    if self.dual_view() {
       element.capture_any_mouse_down(cx.listener(|v, _, _, cx| v.select_timeline(cx)))
     } else {
       element
@@ -59,7 +63,9 @@ impl Review {
   // Bindings for Space and Command-L are GPUI actions. Don't change the
   // lower-level timeline methods also used by mouse and socket commands.
   pub(in crate::review) fn play_key(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-    if self.source_has_keys() {
+    if self.assets.source_focused() {
+      self.toggle_input_audio(window, cx);
+    } else if self.source_has_keys() {
       self.clear_skim(cx);
       self.toggle_source_playback(window, cx);
     } else {
@@ -68,6 +74,9 @@ impl Review {
   }
 
   pub(in crate::review) fn loop_key(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    if self.assets.source_focused() {
+      return;
+    }
     if self.source_has_keys() {
       self.clear_skim(cx);
       let _ = self.source_viewer_action(Request::Loop {}, window, cx);

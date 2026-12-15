@@ -214,6 +214,16 @@ impl Review {
       };
       return empty.arrange(width, self.preview.is_some(), false, false);
     }
+    // Borrow the pool's space while browsing. Keep the user's saved panel
+    // preferences intact, including a previously hidden Media Pool.
+    if self.assets.docked() && self.can_dock_assets() {
+      let dock = Panels {
+        pool: true,
+        prefer_inspector: false,
+        ..*panels
+      };
+      return dock.arrange(width, true, false, self.notes.open);
+    }
     panels.arrange(
       width,
       self.preview.is_some(),

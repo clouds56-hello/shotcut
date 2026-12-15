@@ -8,6 +8,8 @@ pub(in crate::review) const ACTIONS: &[&str] = &[
   "import",
   "open",
   "close",
+  "focus",
+  "search",
   "prepare",
   "play",
   "pause",
@@ -22,14 +24,24 @@ pub(super) enum Request {
   List {
     offset: Option<usize>,
     limit: Option<usize>,
+    #[serde(default)]
+    filtered: bool,
   },
   State {},
   Refresh {},
   Import {
     paths: Vec<PathBuf>,
   },
-  Open {},
+  Open {
+    layout: Option<Layout>,
+  },
   Close {},
+  Focus {
+    viewer: Pane,
+  },
+  Search {
+    query: String,
+  },
   Prepare {
     asset_id: String,
   },
@@ -48,11 +60,30 @@ pub(super) enum Request {
   SetMusic {
     asset_id: String,
     start_ms: Option<i64>,
+    #[serde(default)]
+    align_playheads: bool,
     level: Option<u8>,
   },
 }
 
 impl Review {
+  pub(super) fn aligned_music_start(&self, parked: Option<&str>) -> Result<i64, String> {
+    let track = self.assets.audio().ok_or("Prepare an audio file first.")?;
+    if self.assets.audition.started.is_some()
+      || (parked.is_none()
+        && (self.transport_rate() != 0. || self.snapshot.seeking || self.tape.handoff_pending()))
+    {
+      return Err("Pause both viewers to align the playheads.".into());
+    }
+    let target = self.edit_view(parked);
+    let audio = self.assets.audition.position;
+    if audio >= track.duration_ms || target.position >= target.tape.duration() {
+      return Err("Position both playheads inside the media.".into());
+    }
+    i64::try_from(i128::from(target.position) - i128::from(audio))
+      .map_err(|_| "Music offset out of range.".into())
+  }
+
   pub(in crate::review) fn agent_assets(
     &mut self,
     parked: Option<&str>,
@@ -104,23 +135,44 @@ impl Review {
     if self.assets.pending
       && !matches!(
         request,
-        Request::List { .. } | Request::State {} | Request::Open {} | Request::Close {}
+        Request::List { .. }
+          | Request::State {}
+          | Request::Open { .. }
+          | Request::Close {}
+          | Request::Focus { .. }
+          | Request::Search { .. }
       )
     {
       return Err("Wait for the media operation to finish.".into());
     }
     match request {
-      Request::State {} => return Ok(self.assets.state()),
-      Request::List { offset, limit } => {
+      Request::State {} => return Ok(self.asset_state()),
+      Request::List {
+        offset,
+        limit,
+        filtered,
+      } => {
         let offset = offset.unwrap_or(0);
         let limit = limit.unwrap_or(100);
-        let total = self.assets.items.len();
+        let pool = &self.assets;
+        let total = if filtered {
+          pool.rows.len()
+        } else {
+          pool.items.len()
+        };
         if offset > total || !(1..=500).contains(&limit) {
           return Err("Use a valid offset and a limit between 1 and 500.".into());
         }
-        return Ok(
-          json!({"offset":offset,"total":total,"assets":&self.assets.items[offset..(offset+limit).min(total)]}),
-        );
+        let assets = (offset..(offset + limit).min(total))
+          .map(|row| {
+            &pool.items[if filtered {
+              pool.rows.get(row).unwrap()
+            } else {
+              row
+            }]
+          })
+          .collect::<Vec<_>>();
+        return Ok(json!({"offset":offset,"total":total,"assets":assets}));
       }
       Request::Refresh {} => self.refresh_assets(cx),
       Request::Import { paths } => {
@@ -129,8 +181,33 @@ impl Review {
         }
         self.scan_inputs(paths, cx);
       }
-      Request::Open {} => self.show_assets(true, window, cx)?,
-      Request::Close {} => self.show_assets(false, window, cx)?,
+      Request::Open { layout } => {
+        let layout = layout.unwrap_or_else(|| {
+          if self.can_dock_assets() {
+            Layout::Dock
+          } else {
+            Layout::Browser
+          }
+        });
+        self.show_assets(Some(layout), window, cx)?;
+      }
+      Request::Close {} => self.show_assets(None, window, cx)?,
+      Request::Focus { viewer } => {
+        if !self.assets.docked() {
+          return Err("Dock images and audio before choosing a viewer.".into());
+        }
+        self.select_pane(viewer, cx);
+        self.focus_player(window, cx);
+      }
+      Request::Search { query } => {
+        if query.contains(['\r', '\n', '\0']) {
+          return Err("Use a single-line media search.".into());
+        }
+        self.assets.filter(&query);
+        self
+          .asset_search
+          .update(cx, |input, cx| input.set_text(query, cx));
+      }
       Request::Prepare { asset_id } => self.prepare_input(&asset_id, cx)?,
       Request::Play {} => self.audition_asset(true, cx)?,
       Request::Pause {} => self.audition_asset(false, cx)?,
@@ -165,8 +242,12 @@ impl Review {
         let used = |id: &str| target.tape.keys().any(|key| target.shot_id(key) == id);
         let clip_id = clip.segment_id.clone();
         let shot_id = shot_id.unwrap_or_else(|| {
+          // Placements are visible on V1. Keep content identity on the clip
+          // and use the original photo name to identify each placement.
+          let stem = recording_stem(&clip.source_file).trim();
+          let stem = if stem.is_empty() { "Image" } else { stem };
           (1..)
-            .map(|n| format!("{clip_id}-{n}"))
+            .map(|n| format!("{stem}-{n}"))
             .find(|s| !used(s))
             .unwrap()
         });
@@ -199,32 +280,37 @@ impl Review {
       Request::SetMusic {
         asset_id,
         start_ms,
+        align_playheads,
         level,
       } => {
         let prepared = self.prepared_input(parked, &asset_id)?;
         let Preview::Audio(analysis) = &prepared.preview else {
           return Err("Select a sound file.".into());
         };
+        let target = self.edit_view(parked);
+        let start_ms = if align_playheads {
+          if start_ms.is_some() {
+            return Err("Choose an explicit start or align the playheads.".into());
+          }
+          self.aligned_music_start(parked)?
+        } else {
+          start_ms.unwrap_or(0)
+        };
         let path = prepared.input.path.clone();
         let music = music::Music::from_asset(
           analysis.clone(),
           path.clone(),
-          start_ms.unwrap_or(0),
+          start_ms,
           level.unwrap_or(25),
-          self.edit_view(parked).tape.duration(),
+          target.tape.duration(),
           self.offscreen,
         )?;
         if !self.agent_tracks.contains(&path) {
           self.agent_tracks.push(path);
         }
-        self.assets.stop();
         if parked.is_none() {
-          self.tape.stop_autoplay();
-          self.pause_monitor(cx);
-          if let Ok(p) = &mut self.player {
-            p.pause();
-          }
-          self.refresh_player(cx);
+          self.assets.stop();
+          self.pause_for_input(cx);
           self.drafts.clear_copy();
         }
         *self.tab_music_mut(parked) = music;
@@ -233,12 +319,10 @@ impl Review {
           self.sync_music(cx);
         }
         cx.notify();
-        return Ok(
-          json!({"asset_id":asset_id,"start_ms":start_ms.unwrap_or(0),"level":level.unwrap_or(25)}),
-        );
+        return Ok(json!({"asset_id":asset_id,"start_ms":start_ms,"level":level.unwrap_or(25)}));
       }
     }
     cx.notify();
-    Ok(self.assets.state())
+    Ok(self.asset_state())
   }
 }

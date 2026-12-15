@@ -29,6 +29,7 @@ pub(super) struct Readout {
   shot_ms: u64,
   source_ms: u64,
   source_file: String,
+  image: bool,
   speed: String,
   pub(super) keys: Vec<f32>,
   playhead: f32,
@@ -152,6 +153,7 @@ impl Review {
       shot_ms,
       source_ms: timing.source_ms(point.row, time),
       source_file: self.clip_at(index).recording_name().to_owned(),
+      image: self.clip_at(index).image_sha256.is_some(),
       speed,
       keys,
       playhead: fraction(shot_ms),
@@ -177,11 +179,7 @@ impl Review {
       (311., 32.)
     };
     let buttons = 1 + u8::from(!inspector) + u8::from(self.visible.len() > 1);
-    let extra = if self.source_viewer_visible() {
-      108. - 56.
-    } else {
-      0.
-    };
+    let extra = if self.dual_view() { 108. - 56. } else { 0. };
     f32::from(width) - fixed - button * f32::from(buttons) + extra
   }
 
@@ -278,8 +276,13 @@ impl Readout {
       .overflow_hidden()
       .flex()
       .tooltip(hint(format!(
-        "{file}    SRC {clock}\n{}\nFind related clips    ⌥⇧F\nShift-click to find the recording",
-        self.description()
+        "{file}    SRC {clock}\n{}\n{}",
+        self.description(),
+        if self.image {
+          "Find image in Media Pool    ⌥⇧F"
+        } else {
+          "Find related clips    ⌥⇧F\nShift-click to find the recording"
+        }
       )))
       .when_else(
         layout.stacked,
@@ -300,16 +303,21 @@ impl Readout {
     let view = viewer.studio.view;
     let clock = format_time(self.source_ms);
     let layout = Layout::for_space(space, &clock, view, details);
+    let image = self.image;
     let source = self
-      .recording(clock, &layout, viewer.source_viewer_visible())
+      .recording(clock, &layout, viewer.dual_view())
       .role(gpui::Role::Button)
       .aria_label("Find source in the Media Pool")
-      .aria_description("Show clips from this recording. Shift-click for the whole recording.")
+      .aria_description(if image {
+        "Show the still image in Clips."
+      } else {
+        "Show clips from this recording. Shift-click for the whole recording."
+      })
       .cursor_pointer()
       .rounded(px(3.))
       .hover(|s| s.bg(rgb(BORDER)))
-      .on_click(cx.listener(|v, e: &gpui::ClickEvent, w, cx| {
-        let to = if e.modifiers().shift {
+      .on_click(cx.listener(move |v, e: &gpui::ClickEvent, w, cx| {
+        let to = if e.modifiers().shift && !image {
           Destination::Files
         } else {
           Destination::Clips

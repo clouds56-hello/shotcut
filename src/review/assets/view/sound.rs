@@ -1,0 +1,212 @@
+use super::*;
+use std::{cell::Cell, rc::Rc};
+
+impl Review {
+  pub(super) fn sound_preview(
+    &self,
+    track: &music::Analysis,
+    width: Pixels,
+    cx: &Context<Self>,
+  ) -> Div {
+    let duration = track.duration_ms;
+    let playing = self.assets.audition.started.is_some();
+    let time = self.assets.audition.time(duration);
+    let fraction = time as f32 / duration as f32;
+    let compact = width < px(330.);
+    let bounds = Rc::new(Cell::new(None::<Bounds<Pixels>>));
+    let paint = bounds.clone();
+    let seek = move |v: &mut Review, x: Pixels, w: &mut Window, cx: &mut Context<Review>| {
+      if let Some(b) = bounds.get() {
+        let fraction = ((x - b.left()) / b.size.width).clamp(0., 1.);
+        let position_ms = ((duration as f64 * f64::from(fraction)) as u64).min(duration - 1);
+        v.run_input(Request::Seek { position_ms }, w, cx);
+      }
+    };
+    let down = seek.clone();
+    let release =
+      |v: &mut Review, _: &gpui::MouseUpEvent, _: &mut Window, _: &mut Context<Review>| {
+        v.assets.audition.scrubbing = false;
+      };
+    let wave = waveforms::music_wave(track.peaks.clone(), 0..duration)
+      .id("asset-wave")
+      .role(gpui::Role::Slider)
+      .aria_label("Seek within audio")
+      .tooltip(hint("Drag to seek    ←/→ 100 ms · Shift for 10 ms"))
+      .cursor_pointer()
+      .w_full()
+      .h(px(116.))
+      .min_h(px(16.))
+      .rounded_sm()
+      .child(
+        canvas(move |b, _, _| paint.set(Some(b)), |_, (), _, _| {})
+          .absolute()
+          .size_full(),
+      )
+      .child(
+        div()
+          .absolute()
+          .left(relative(fraction))
+          .ml(px(-1.))
+          .w(px(2.))
+          .h_full()
+          .bg(rgb(PLAYHEAD)),
+      )
+      .on_mouse_down(
+        MouseButton::Left,
+        cx.listener(move |v, e: &gpui::MouseDownEvent, w, cx| {
+          v.assets.stop();
+          v.assets.audition.scrubbing = true;
+          down(v, e.position.x, w, cx);
+          cx.stop_propagation();
+        }),
+      )
+      .on_mouse_move(cx.listener(move |v, e: &gpui::MouseMoveEvent, w, cx| {
+        if v.assets.audition.scrubbing && e.pressed_button == Some(MouseButton::Left) {
+          seek(v, e.position.x, w, cx);
+        }
+      }))
+      .on_mouse_up(MouseButton::Left, cx.listener(release))
+      .on_mouse_up_out(MouseButton::Left, cx.listener(release));
+    #[cfg(feature = "visual-tests")]
+    let wave = wave.child(self.measure_monitor("asset-wave"));
+    let stamp = |ms| timecode(format_time(ms)).text_size(px(if compact { 10. } else { 12. }));
+    div()
+      .size_full()
+      .flex()
+      .flex_col()
+      .justify_center()
+      .px(px(if compact { 8. } else { 16. }))
+      .py_1()
+      .gap_1()
+      .child(wave)
+      .child(
+        div()
+          .flex()
+          .flex_none()
+          .gap_1()
+          .items_center()
+          .child(
+            action(
+              self,
+              "asset-play",
+              if playing { Icon::Pause } else { Icon::Play },
+              if playing {
+                "Pause audio    Space"
+              } else {
+                "Play audio    Space"
+              },
+              playing,
+            )
+            .on_click(cx.listener(|v, _, w, cx| v.toggle_input_audio(w, cx))),
+          )
+          .child(stamp(time).text_color(rgb(PURPLE)))
+          .child(div().text_color(rgb(MUTED)).child("/"))
+          .child(stamp(duration).text_color(rgb(MUTED)))
+          .child(div().flex_1())
+          .child(
+            action(
+              self,
+              "asset-mute",
+              if self.muted {
+                Icon::Muted
+              } else {
+                Icon::Volume
+              },
+              "Toggle master mute",
+              self.muted,
+            )
+            .on_click(cx.listener(|v, _, w, cx| v.toggle_mute(w, cx))),
+          ),
+      )
+  }
+
+  pub(in crate::review) fn toggle_input_audio(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+    if self.assets.audio().is_some() {
+      self.run_input(
+        if self.assets.audition.started.is_some() {
+          Request::Pause {}
+        } else {
+          Request::Play {}
+        },
+        w,
+        cx,
+      );
+    }
+  }
+
+  pub(super) fn music_placement(
+    &self,
+    row: Div,
+    asset_id: String,
+    width: Pixels,
+    cx: &Context<Self>,
+  ) -> Div {
+    let replace = self.music.attached();
+    let label = if replace { "Replace A2" } else { "Add to A2" };
+    let offset = self.aligned_music_start(None);
+    let apply = |align_playheads: bool| {
+      let id = asset_id.clone();
+      cx.listener(move |v, _, w, cx| {
+        v.run_input(
+          Request::SetMusic {
+            asset_id: id.clone(),
+            start_ms: None,
+            align_playheads,
+            level: None,
+          },
+          w,
+          cx,
+        );
+      })
+    };
+    let align = action(
+      self,
+      "asset-align",
+      Icon::SyncHit,
+      match offset {
+        Ok(start) => format!(
+          "{label} at matching playheads    Start {} · 25%",
+          music::offset_label(start)
+        ),
+        Err(ref error) => format!("Align playheads    {error}"),
+      },
+      false,
+    )
+    .when_some(
+      offset.as_ref().ok().filter(|_| width >= px(235.)),
+      |b, start| {
+        b.w_auto().px_1().gap_1().child(
+          timecode(music::offset_label(*start))
+            .text_size(px(10.))
+            .text_color(rgb(PURPLE)),
+        )
+      },
+    )
+    .when_else(
+      offset.is_ok(),
+      |b| b.on_click(apply(true)),
+      |b| b.opacity(0.4).cursor_default(),
+    );
+    row
+      .child(div().flex_none().text_color(rgb(PURPLE)).child(label))
+      .child(div().flex_1())
+      .when(width >= px(320.), |row| {
+        row.child(
+          timecode("25%".into())
+            .text_size(px(11.))
+            .text_color(rgb(MUTED)),
+        )
+      })
+      .child(align)
+      .child(
+        action(
+          self,
+          "asset-music",
+          Icon::AddMusic,
+          format!("{label} from the beginning    Start 0 ms · 25%"),
+          true,
+        )
+        .on_click(apply(false)),
+      )
+  }
+}

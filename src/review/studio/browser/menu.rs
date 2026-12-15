@@ -117,6 +117,7 @@ impl Review {
     match event.keystroke.key.as_str() {
       "up" | "down" => {
         menu.highlighted = Some(match menu.highlighted {
+          _ if self.library.clips[menu.clip].image_sha256.is_some() => Clips,
           Some(Clips) => Files,
           Some(Files) => Clips,
           None if event.keystroke.key == "up" => Files,
@@ -139,6 +140,7 @@ impl Review {
     cx: &Context<Self>,
   ) -> Option<Div> {
     let menu = self.studio.source_menu.as_ref()?;
+    let image = self.library.clips[menu.clip].image_sha256.is_some();
     let at = placement(menu.point, window.viewport_size());
     let choice = |id: &'static str, icon: Icon, title: &'static str, to: Destination| {
       let selected = menu.highlighted == Some(to);
@@ -181,7 +183,7 @@ impl Review {
       .left(at.x)
       .top(at.y)
       .w(px(228.))
-      .h(px(96.))
+      .h(px(if image { 67. } else { 96. }))
       .bg(rgb(RAISED))
       .border_1()
       .border_color(rgb(BORDER))
@@ -214,16 +216,22 @@ impl Review {
       )
       .child(choice(
         "find-pool-clip",
-        Icon::Filmstrip,
-        "Find clip in Media Pool",
+        if image { Icon::Image } else { Icon::Filmstrip },
+        if image {
+          "Find image in Media Pool"
+        } else {
+          "Find clip in Media Pool"
+        },
         Destination::Clips,
       ))
-      .child(choice(
-        "find-pool-recording",
-        Icon::MatchFile,
-        "Find recording in Media Pool",
-        Destination::Files,
-      ));
+      .when(!image, |card| {
+        card.child(choice(
+          "find-pool-recording",
+          Icon::MatchFile,
+          "Find recording in Media Pool",
+          Destination::Files,
+        ))
+      });
     let dismiss = div()
       .id("dismiss-source-menu")
       .absolute()

@@ -518,7 +518,7 @@ impl Review {
       "viewer_zoom":panels.viewer.zoom, "viewer_center":panels.viewer.center,
       "viewer_tools":panels.viewer_tools, "viewer_region":self.viewer.region(),
       "notes_width":panels.widths.notes, "panel_widths":layout,
-      "library_columns":self.preview.as_ref().filter(|_|layout.media_pool>0).map(|_|self.studio.pool_mode.columns(layout.media_pool,self.studio.grid_columns)),
+      "library_columns":self.preview.as_ref().filter(|_|layout.media_pool>0 && !self.assets.open()).map(|_|self.studio.pool_mode.columns(layout.media_pool,self.studio.grid_columns)),
       "curves":self.preview.as_ref().map(|_| !self.studio.hide_curves),
       "timeline_options":self.preview.as_ref().map(|_| self.studio.timeline_options),
       "timeline_thumbnails":self.preview.as_ref().map(|_| self.studio.tracks.thumbnails),
@@ -547,7 +547,11 @@ impl Review {
     view["file_sort"] = json!(self.files.sort);
     view["file_sort_menu"] = json!(self.files.sort_open);
     view["file_rows"] = json!(self.files.drawn_rows(layout.media_pool));
-    view["library_rows"] = json!(self.drawn_library_rows(layout.media_pool));
+    view["library_rows"] = if self.assets.open() {
+      Value::Null
+    } else {
+      json!(self.drawn_library_rows(layout.media_pool))
+    };
     view["file_list_columns"] = json!(self.files.list_columns(layout.media_pool));
     view["file_sort_pending"] = json!(self.files.sorting_files());
     view["file_tape"] = json!(self.files.file_tape_enabled());
@@ -636,7 +640,7 @@ impl Review {
     state["pool_skim"] = self.pool_skim_state();
     state["source_viewer"] = self.source_viewer_state().unwrap_or(Value::Null);
     state["source_matches"] = self.source_match_state();
-    state["assets"] = self.assets.state();
+    state["assets"] = self.asset_state();
     if self.files.active() {
       state["duration_ms"] = json!(self.snapshot.end_ms.saturating_sub(self.snapshot.start_ms));
       state["tape_ms"] = Value::Null;
@@ -833,6 +837,8 @@ impl Review {
         });
         capabilities["comparison_layouts"] = json!(["split", "single", "wipe"]);
         capabilities["assets_actions"] = json!(assets::ACTIONS);
+        capabilities["assets_layouts"] = json!(["dock", "browser"]);
+        capabilities["assets_align_playheads"] = json!(true);
         capabilities["image_max_ms"] = json!(library::inputs::HOLD_MS);
         capabilities["comparison_wipe_axes"] = json!(["vertical", "horizontal"]);
         capabilities["resume_comparison"] = json!(true);

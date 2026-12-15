@@ -202,6 +202,14 @@ impl SearchInput {
     }
   }
 
+  pub fn for_assets(cx: &mut Context<Self>) -> Self {
+    Self {
+      element_id: "asset-search-input",
+      placeholder: "Search media    ⌘F",
+      ..Self::new(cx)
+    }
+  }
+
   pub fn for_note(cx: &mut Context<Self>) -> Self {
     Self {
       element_id: "frame-note-input",

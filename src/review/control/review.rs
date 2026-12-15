@@ -368,6 +368,14 @@ impl Review {
       self.viewer.source = source;
     }
     self.active_panels_mut().widths = widths;
+    if view.library_mode.is_some()
+      || view.library_scope.is_some()
+      || view.library_query.is_some()
+      || view.library_source_file.is_some()
+      || view.index_filter.is_some()
+    {
+      self.assets.close_dock();
+    }
     self.set_panels(view.media_pool, view.inspector);
     if let Some(section) = view.inspector_section {
       self.studio.section = section;

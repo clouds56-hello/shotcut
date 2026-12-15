@@ -1,6 +1,6 @@
 # Music commands
 
-Use [Images & Audio](agent.md#photos-and-audio) to discover, import and audition new media at runtime. `assets.set_music` registers the selected track and applies the requested start and level. The `music` response includes its `file_name`. Use `music.set` to adjust the current mix.
+Use [Images & Audio](agent.md#photos-and-audio) to discover, import and audition new media at runtime. `assets.set_music` registers the selected track and applies the requested start and level. Use `align_playheads` to line up a paused audio cue with the current timeline frame. The `music` response includes its `file_name`. Use `music.set` to adjust the current mix.
 
 Register local tracks at launch with `--music FILE` and repeatable `--agent-track FILE` options. The music API accepts no file paths. It changes the current preview and leaves the saved version intact. Each line below is a separate JSON request.
 

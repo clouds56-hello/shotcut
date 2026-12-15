@@ -77,6 +77,10 @@ impl Review {
       }
       return;
     }
+    if self.assets.docked() && !self.notes.composing() && self.asset_key(event, window, cx) {
+      cx.stop_propagation();
+      return;
+    }
     if self.note_key(event, window, cx) {
       return;
     }
@@ -525,7 +529,7 @@ impl Review {
     let playing = rate != 0.;
     let preview = self.preview.is_some();
     let single = preview && !self.comparing_versions();
-    let dual = self.source_viewer_visible();
+    let dual = self.dual_view();
     let compact = width < px(610.);
     // Leave equal space on both sides of Play. At the minimum 476 px
     // viewer width each side has 153 px after padding and transport.

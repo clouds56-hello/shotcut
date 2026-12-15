@@ -6,6 +6,7 @@ use super::*;
 use crate::library::inputs::{self, Asset, Kind};
 pub(super) use commands::ACTIONS;
 use serde_json::{Value, json};
+use source_viewer::Pane;
 use std::{
   path::Path,
   sync::{Arc, atomic::AtomicBool},
@@ -44,6 +45,7 @@ struct Audition {
   player: Option<media::MusicPlayer>,
   started: Option<Instant>,
   position: u64,
+  scrubbing: bool,
 }
 
 impl Audition {
@@ -92,10 +94,20 @@ enum ResultData {
   Selection(Prepared),
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum Layout {
+  Dock,
+  Browser,
+}
+
 #[derive(Default)]
 pub(super) struct Pool {
-  pub(super) open: bool,
+  layout: Option<Layout>,
+  pub(super) focus: Pane,
   items: Vec<Asset>,
+  rows: PoolRows,
+  query: String,
   index_id: String,
   imported: Vec<String>,
   selected: Option<usize>,
@@ -111,6 +123,10 @@ impl Pool {
   pub(super) fn new(items: Vec<Asset>) -> Self {
     Self {
       index_id: control::fingerprint(&items),
+      rows: PoolRows {
+        count: items.len(),
+        ..Default::default()
+      },
       items,
       duration_ms: 3000,
       ..Self::default()
@@ -119,6 +135,48 @@ impl Pool {
 
   pub(super) fn pending(&self) -> bool {
     self.pending
+  }
+
+  pub(super) fn open(&self) -> bool {
+    self.layout.is_some()
+  }
+
+  pub(super) fn docked(&self) -> bool {
+    self.layout == Some(Layout::Dock)
+  }
+
+  pub(super) fn close_dock(&mut self) {
+    if self.docked() {
+      self.stop();
+      self.layout = None;
+    }
+  }
+
+  pub(super) fn source_focused(&self) -> bool {
+    self.open() && self.focus == Pane::Source
+  }
+
+  pub(super) fn filter(&mut self, query: &str) {
+    self.query = query.to_owned();
+    self.rows = PoolRows::search(self.items.len(), query, |i| {
+      let item = &self.items[i];
+      [
+        item.file_name.as_str(),
+        match item.kind {
+          Kind::Image => "image",
+          Kind::Audio => "audio",
+        },
+        if item.imported { "imported" } else { "source" },
+      ]
+    });
+    self.scroll = UniformListScrollHandle::new();
+    self.reveal_selection();
+  }
+
+  fn reveal_selection(&self) {
+    if let Some(row) = self.selected.and_then(|i| self.rows.position(i)) {
+      self.scroll.scroll_to_item(row, ScrollStrategy::Nearest);
+    }
   }
 
   fn selected(&self) -> Option<&Asset> {
@@ -135,6 +193,13 @@ impl Pool {
   fn stop(&mut self) {
     let duration = self.audio().map_or(0, |a| a.duration_ms);
     self.audition.pause(duration);
+    self.audition.scrubbing = false;
+  }
+
+  pub(super) fn set_muted(&self, muted: bool) {
+    if let Some(player) = &self.audition.player {
+      player.set_volume(if muted { 0. } else { 0.5 });
+    }
   }
 
   pub(super) fn clear_preview(&mut self, cx: &mut App) {
@@ -149,10 +214,12 @@ impl Pool {
     self.selected = None;
   }
 
-  pub(super) fn state(&self) -> Value {
+  fn state(&self) -> Value {
     let duration = self.audio().map(|a| a.duration_ms);
     json!({
-      "open": self.open, "total": self.items.len(), "index_id": self.index_id,
+      "open": self.open(), "layout": self.layout, "focus": self.open().then_some(self.focus),
+      "total": self.items.len(), "index_id": self.index_id,
+      "query": self.query, "matches": self.rows.len(),
       "pending": self.pending, "error": self.error, "ready": self.prepared.is_some(),
       "selected": self.selected(), "imported_ids": self.imported,
       "playing": self.audition.started.is_some(),
@@ -163,12 +230,37 @@ impl Pool {
 }
 
 impl Review {
+  pub(super) fn asset_state(&self) -> Value {
+    let mut state = self.assets.state();
+    let alignment = if self.assets.audio().is_some() && self.can_trim() && !self.comparison.active()
+    {
+      self.aligned_music_start(None).ok()
+    } else {
+      None
+    };
+    state["aligned_start_ms"] = json!(alignment);
+    state
+  }
+
+  pub(super) fn can_dock_assets(&self) -> bool {
+    self.preview.is_some()
+      && self.current().is_some()
+      && !self.files.active()
+      && !self.comparison.active()
+      && !self.comparing_versions()
+      && !self.active_panels().cinema
+  }
+
   pub(super) fn poll_assets(&mut self, cx: &mut Context<Self>) {
+    if self.assets.docked() && !self.can_dock_assets() {
+      self.assets.close_dock();
+      cx.notify();
+    }
     if self.assets.audition.started.is_none() {
       return;
     }
     let duration = self.assets.audio().map_or(0, |a| a.duration_ms);
-    if !self.assets.open
+    if !self.assets.open()
       || self.assets.audition.time(duration) >= duration
       || self.transport_rate() != 0.
     {
@@ -179,13 +271,21 @@ impl Review {
 
   fn show_assets(
     &mut self,
-    open: bool,
+    layout: Option<Layout>,
     window: &mut Window,
     cx: &mut Context<Self>,
   ) -> Result<(), String> {
-    if open {
+    if let Some(layout) = layout {
+      if layout == Layout::Dock && !self.can_dock_assets() {
+        return Err(
+          "Open a timeline outside cinema or comparison to dock images and audio.".into(),
+        );
+      }
       if self.notes.composing()
         || self.scrub.is_some()
+        || self.source_viewer_dragging()
+        || self.viewer.dragging()
+        || self.panel_drag.is_some()
         || self.comparison.active()
         || self.tape.dragging()
         || self.clock.editing(window)
@@ -193,22 +293,29 @@ impl Review {
         return Err("Finish the current review action before browsing media.".into());
       }
       self.clear_skim(cx);
+      self.close_source_menu(cx);
       self.project_tabs.close();
-      self.tape.stop_autoplay();
-      self.pause_monitor(cx);
-      if let Ok(player) = &mut self.player {
-        player.pause();
-      }
-      self.refresh_player(cx);
-      self.music.pause();
+      self.pause_for_input(cx);
+      self.assets.focus = Pane::Source;
+      self.assets.reveal_selection();
     } else {
       self.assets.stop();
     }
-    self.assets.open = open;
+    self.assets.layout = layout;
     self.poll_source_viewer(cx);
     self.focus_player(window, cx);
     cx.notify();
     Ok(())
+  }
+
+  fn pause_for_input(&mut self, cx: &mut Context<Self>) {
+    self.tape.stop_autoplay();
+    self.pause_monitor(cx);
+    if let Ok(player) = &mut self.player {
+      player.pause();
+    }
+    self.refresh_player(cx);
+    self.music.pause();
   }
 
   fn audition_asset(&mut self, playing: bool, cx: &mut Context<Self>) -> Result<(), String> {
@@ -218,8 +325,11 @@ impl Review {
       .ok_or("Prepare an audio file first.")?
       .duration_ms;
     if playing {
-      if !self.assets.open || self.transport_rate() != 0. {
-        return Err("Open Images & Audio and pause the main viewer first.".into());
+      if !self.assets.open() {
+        return Err("Open Images & Audio first.".into());
+      }
+      if self.transport_rate() != 0. {
+        self.pause_for_input(cx);
       }
       let input = &self.assets.prepared.as_ref().unwrap().input;
       let audio = &mut self.assets.audition;
@@ -272,13 +382,14 @@ impl Review {
             pool.index_id = control::fingerprint(&items);
             pool.items = items;
             pool.imported = ids;
-            pool.scroll = UniformListScrollHandle::new();
+            pool.filter(view.asset_search.read(cx).query());
             if let Some(id) = pool.imported.first()
               && let Some(index) = pool.items.iter().position(|i| i.asset_id == *id)
+              && let Some(row) = pool.rows.position(index)
             {
               pool
                 .scroll
-                .scroll_to_item_strict(index, ScrollStrategy::Center);
+                .scroll_to_item_strict(row, ScrollStrategy::Center);
             }
           }
           Ok(ResultData::Selection(prepared)) => pool.prepared = Some(prepared),
@@ -348,6 +459,7 @@ impl Review {
     }
     self.assets.clear_preview(cx);
     self.assets.selected = Some(index);
+    self.assets.reveal_selection();
     let item = self.assets.items[index].clone();
     self.asset_work(
       move |root| Prepared::read(&item, root).map(ResultData::Selection),

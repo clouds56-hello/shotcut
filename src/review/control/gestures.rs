@@ -200,6 +200,7 @@ impl Review {
         "tape-navigator"
           | "wipe-divider"
           | "source-ruler"
+          | "asset-wave"
           | "record-ruler"
           | "source-picture"
           | "primary-picture"

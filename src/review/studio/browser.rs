@@ -551,7 +551,7 @@ impl Review {
         format!("#{:03}", index + 1),
         clip.start_ms..clip.end_ms,
         clip.end_ms - clip.start_ms,
-        if self.source_viewer_visible() {
+        if self.source_viewer_visible() && self.studio.lookup.is_none() {
           self.source_viewer_selected(PoolItem::Clip(index))
         } else {
           self.pool_selection(Scope::All) == Some(index)

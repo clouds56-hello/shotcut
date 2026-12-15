@@ -410,7 +410,7 @@ impl Review {
         .id("source-clock-offline")
         .text_color(rgb(MUTED));
     };
-    let dual = self.source_viewer_visible();
+    let dual = self.dual_view();
     let editing = self.clock.focused(window) == Some(owner);
     let color = if owner == Target::SourceViewer {
       source_viewer::SOURCE

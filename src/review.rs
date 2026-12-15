@@ -76,6 +76,7 @@ actions!(
 pub fn install_key_bindings(cx: &mut App) {
   cx.bind_keys([
     KeyBinding::new("cmd-f", FocusSearch, Some("ClipReview")),
+    KeyBinding::new("cmd-f", FocusSearch, Some("MediaInputs")),
     KeyBinding::new("cmd-r", ReloadClips, Some("ClipReview")),
     KeyBinding::new("cmd-s", SaveEdit, Some("ClipReview && !ClipSearch")),
     KeyBinding::new("space", TogglePlayback, Some("ClipReview && !ClipSearch")),
@@ -164,6 +165,7 @@ pub struct Review {
   score: Option<u8>,
   search: Entity<SearchInput>,
   pool_search: Entity<SearchInput>,
+  asset_search: Entity<SearchInput>,
   notes: notes::Notes,
   note_input: Entity<SearchInput>,
   note_scroll: gpui::ScrollHandle,
@@ -196,7 +198,7 @@ pub struct Review {
   studio: studio::Studio,
   agent_tracks: Vec<PathBuf>,
   _poll_player: Task<()>,
-  _search_subscriptions: [Subscription; 4],
+  _search_subscriptions: [Subscription; 5],
 }
 
 impl Review {
@@ -222,6 +224,11 @@ impl Review {
         view.files.reset_marker_search();
         cx.notify();
       });
+    let asset_search = cx.new(SearchInput::for_assets);
+    let asset_subscription = cx.subscribe(&asset_search, |view, input, _: &SearchChanged, cx| {
+      view.assets.filter(input.read(cx).query());
+      cx.notify();
+    });
     let pool_search = cx.new(SearchInput::for_pool);
     let pool_subscription = cx.subscribe(&pool_search, |view, _, _: &SearchChanged, cx| {
       if view.skim.pool_target().is_some() {
@@ -306,6 +313,7 @@ impl Review {
       score: None,
       search,
       pool_search,
+      asset_search,
       notes: Default::default(),
       note_input: cx.new(SearchInput::for_note),
       note_scroll: gpui::ScrollHandle::new(),
@@ -341,6 +349,7 @@ impl Review {
       _search_subscriptions: [
         subscription,
         pool_subscription,
+        asset_subscription,
         file_subscription,
         marker_subscription,
       ],
@@ -438,6 +447,12 @@ impl Review {
   }
 
   fn focus_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    if self.assets.open() {
+      self.assets.focus = source_viewer::Pane::Source;
+      cx.focus_view(&self.asset_search, window);
+      cx.notify();
+      return;
+    }
     self.notes.open = false;
     if self.files.active() {
       self.panels.show_pool();
@@ -520,6 +535,7 @@ impl Review {
         view.loading = false;
         view.assets.clear_preview(cx);
         view.assets = assets::Pool::new(assets);
+        view.asset_search.update(cx, |input, cx| input.clear(cx));
         view.thumbnails.clear(cx);
         view.waveforms.clear();
         match result {
@@ -949,9 +965,10 @@ impl Review {
   }
 
   fn toggle_mute(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-    if self.snapshot.ready {
+    if self.snapshot.ready || self.assets.open() {
       self.focus.focus(window, cx);
       self.muted = !self.muted;
+      self.assets.set_muted(self.muted);
       self.sync_music(cx);
       cx.notify();
     }

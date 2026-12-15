@@ -289,6 +289,7 @@ impl Review {
 
   fn can_show_source_viewer(&self) -> bool {
     self.preview.is_some()
+      && !self.assets.open()
       && !self.loading
       && !self.files.active()
       && !self.comparison.active()
@@ -298,6 +299,10 @@ impl Review {
 
   pub(super) fn source_viewer_visible(&self) -> bool {
     self.source_viewer.as_ref().is_some_and(|s| !s.hidden) && self.can_show_source_viewer()
+  }
+
+  pub(super) fn dual_view(&self) -> bool {
+    self.assets.docked() || self.source_viewer_visible()
   }
 
   pub(super) fn source_viewer_pending(&self) -> bool {
@@ -356,7 +361,7 @@ impl Review {
     if self.source_viewer.is_none() {
       return false;
     }
-    let visible = self.source_viewer_visible() && !self.assets.open;
+    let visible = self.source_viewer_visible();
     let silent = self.source_silent();
     let Some(s) = self.source_viewer.as_mut() else {
       return false;
@@ -452,6 +457,9 @@ impl Review {
     cx: &mut Context<Self>,
   ) -> Result<(), String> {
     self.require_sequence_seek()?;
+    if self.assets.open() {
+      return Err("Close Images & Audio to use the video source viewer.".into());
+    }
     if !self.can_show_source_viewer() {
       return Err("Open a timeline outside cinema or comparison to use the source viewer.".into());
     }

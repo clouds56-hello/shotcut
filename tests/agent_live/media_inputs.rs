@@ -203,31 +203,55 @@ fn media_inputs_buttons_preview_and_insert_on_the_selected_sequence() {
   };
   click(&mut v, "assets-open");
   assert_eq!(v.state["assets"]["open"], true);
+  assert_eq!(v.state["assets"]["layout"], "dock");
+  assert_eq!(v.state["assets"]["focus"], "source");
   click(&mut v, "asset-first");
   assert_eq!(v.state["assets"]["ready"], true, "{}", v.state["assets"]);
+  // The timeline must still display a picture while the source pane
+  // contains the selected portrait.
+  let frame = v.capture();
+  let layout = &v.state["view"]["panel_widths"];
+  let pool = layout["media_pool"].as_u64().unwrap() as u32;
+  let viewer = layout["viewer"].as_u64().unwrap() as u32;
+  let x = pool + viewer / 4;
+  let image_rows = (0..frame.height())
+    .filter(|&y| {
+      let p = frame.get_pixel(x, y);
+      p[1] > 190 && p[0] < 30 && p[2] < 100
+    })
+    .count();
+  assert!(image_rows > 80, "{image_rows} at {x}");
+  assert!(v.state["view"]["viewer_region"].is_array());
+  click(&mut v, "assets-layout");
+  assert_eq!(v.state["assets"]["layout"], "browser");
   let frame = v.capture();
   let center = frame.get_pixel(frame.width() * 2 / 3, frame.height() / 2);
   assert!(center[1] > 190 && center[0] < 30, "{center:?}");
+  click(&mut v, "assets-layout");
+  assert_eq!(v.state["assets"]["layout"], "dock");
   click(&mut v, "asset-shorter");
   assert_eq!(v.state["assets"]["image_duration_ms"], 2500);
   click(&mut v, "asset-after");
-  assert_eq!(v.state["assets"]["open"], false);
+  assert_eq!(v.state["assets"]["focus"], "timeline");
   assert_eq!(v.timeline()["shots"][1]["end_ms"], 2500);
   assert_eq!(v.timeline()["shots"][1]["kind"], "image");
+  assert_eq!(v.timeline()["shots"][1]["shot_id"], "cover-1");
   assert_eq!(v.timeline()["shots"][2]["shot_id"], "cutaway");
   fs::copy(root.join("score.wav"), root.join("media/beat.wav")).unwrap();
-  click(&mut v, "assets-open");
   click(&mut v, "assets-refresh");
   click(&mut v, "asset-first");
   assert_eq!(v.state["assets"]["selected"]["kind"], "audio");
+  assert_eq!(v.state["assets"]["focus"], "source");
   click(&mut v, "asset-play");
   assert_eq!(v.state["assets"]["playing"], true);
   click(&mut v, "asset-music");
-  assert_eq!(v.state["assets"]["open"], false);
+  assert_eq!(v.state["assets"]["layout"], "dock");
   assert_eq!(v.state["assets"]["playing"], false);
   assert_eq!(v.state["music"]["file_name"], "beat.wav");
   assert_eq!(v.state["music"]["solo"], false);
   assert_eq!(v.state["music"]["level"], 25);
+  click(&mut v, "assets-close");
+  assert_eq!(v.state["assets"]["open"], false);
 }
 
 #[test]
@@ -271,6 +295,8 @@ fn media_inputs_background_target_and_same_name_imports_stay_distinct() {
   assert_ne!(target["timeline_id"], after["timeline_id"]);
   assert_eq!(after["duration_ms"], 2140);
   assert_ne!(after["shots"][1]["clip_id"], after["shots"][2]["clip_id"]);
+  assert_eq!(after["shots"][1]["shot_id"], "cover-1");
+  assert_eq!(after["shots"][2]["shot_id"], "cover-2");
   prepare(&mut v, &items[2]["asset_id"]);
   v.change(json!({"op":"assets","action":"set_music","target_sequence":"second","asset_id":items[2]["asset_id"],"start_ms":-100}));
   assert_eq!(v.state["sequence_id"], "first");
@@ -284,10 +310,154 @@ fn media_inputs_background_target_and_same_name_imports_stay_distinct() {
   v.change(json!({"op":"project","action":"open","sequence_id":"second"}));
   assert_eq!(v.timeline(), after);
   assert_eq!(v.state["music"]["file_name"], "sound.wav");
+  for index in [1, 2] {
+    let shot = &after["shots"][index];
+    v.reject(
+      json!({"op":"media_pool","action":"reveal","shot_id":shot["shot_id"],"destination":"files"}),
+    );
+    v.change(json!({"op":"media_pool","action":"reveal","shot_id":shot["shot_id"]}));
+    assert_eq!(
+      v.state["view"]["library_reveal"]["clip_id"],
+      shot["clip_id"]
+    );
+    assert!(v.state["view"]["library_reveal"]["row"].is_number());
+    v.change(json!({"op":"media_pool","action":"back"}));
+  }
   v.change(json!({"op":"seek","tape_ms":0}));
   v.call(json!({"op":"transport","action":"play"}));
   let end = until(&v, |s| {
     s["playing"] == false && s["tape_ms"].as_u64().unwrap_or(0) > 2080
   });
   assert_eq!(end["shot_id"], after["shots"][2]["shot_id"]);
+}
+
+#[test]
+#[ignore = "checks input selection, layout and audio placement through the local socket"]
+fn media_inputs_dock_is_transient_and_filters_do_not_change_the_video_pool() {
+  let (_folder, root) = project();
+  photo(&root.join("media/cover.png"), [0, 230, 60]);
+  fs::copy(root.join("score.wav"), root.join("media/winter.wav")).unwrap();
+  let mut v = Viewer::launch_with(&root, &["--project", "workspace/project.cutproj"]);
+  let open = json!({"op":"assets","action":"open"});
+  let close = json!({"op":"assets","action":"close"});
+  let focus = json!({"op":"assets","action":"focus","viewer":"timeline"});
+  let caps = v.call(json!({"op":"capabilities"}))["data"].take();
+  assert_eq!(caps["assets_layouts"], json!(["dock", "browser"]));
+  assert_eq!(caps["assets_align_playheads"], true);
+  v.reject(json!({"op":"assets","action":"open","layout":"dock"}));
+  v.change(open.clone());
+  assert_eq!(v.state["assets"]["layout"], "browser");
+  v.reject(focus.clone());
+  v.change(close.clone());
+  v.change(json!({"op":"project","action":"open","sequence_id":"first"}));
+  v.change(json!({"op":"view","library_query":"intro","library_scope":"all","media_pool":false}));
+  v.change(json!({"op":"seek","tape_ms":500}));
+  v.change(json!({"op":"source_viewer","action":"match"}));
+  v.change(json!({"op":"source_viewer","action":"mark_all"}));
+  v.change(json!({"op":"source_viewer","action":"focus","viewer":"source"}));
+  let original = v.state.clone();
+  let before = v.timeline();
+  v.change(open.clone());
+  assert_eq!(v.state["assets"]["layout"], "dock");
+  assert_eq!(v.state["view"]["visible_panels"]["media_pool"], true);
+  assert!(v.state["view"]["library_rows"].is_null());
+  assert_eq!(v.state["source_viewer"]["visible"], false);
+  v.reject(json!({"op":"source_viewer","action":"play"}));
+  v.change(focus);
+  assert_eq!(v.state["assets"]["focus"], "timeline");
+  v.reject(json!({"op":"assets","action":"search","query":"bad\nquery"}));
+  v.change(json!({"op":"assets","action":"search","query":"wiNT audio"}));
+  assert_eq!(v.state["assets"]["matches"], 1);
+  assert_eq!(
+    v.call(json!({"op":"assets","action":"list"}))["data"]["total"],
+    2
+  );
+  let found = v.call(json!({"op":"assets","action":"list","filtered":true}))["data"].take();
+  assert_eq!(found["total"], 1);
+  assert_eq!(found["assets"][0]["file_name"], "winter.wav");
+  let id = found["assets"][0]["asset_id"].clone();
+  prepare(&mut v, &id);
+  v.change(json!({"op":"assets","action":"seek","position_ms":750}));
+  v.change(json!({"op":"assets","action":"play"}));
+  let align = json!({"op":"assets","action":"set_music","asset_id":id,"align_playheads":true});
+  v.reject(align.clone());
+  v.change(close.clone());
+  assert_eq!(v.state["assets"]["playing"], false);
+  assert_eq!(
+    v.state["view"]["visible_panels"],
+    original["view"]["visible_panels"]
+  );
+  assert_eq!(v.state["view"]["library_query"], "intro");
+  assert_eq!(v.state["source_viewer"], original["source_viewer"]);
+  assert_eq!(v.state["tape_ms"], original["tape_ms"]);
+  assert_eq!(v.state["music"], original["music"]);
+  assert_eq!(v.timeline(), before);
+  v.change(json!({"op":"assets","action":"seek","position_ms":750}));
+  let mut invalid = align.clone();
+  invalid["start_ms"] = json!(0);
+  v.reject(invalid);
+  v.change(json!({"op":"project","action":"open","sequence_id":"second","background":true}));
+  let mut other = align.clone();
+  other["target_sequence"] = json!("second");
+  assert_eq!(v.change(other)["start_ms"], -750);
+  assert_eq!(v.state["music"], original["music"]);
+  v.reject(align.clone());
+  let mut align = align;
+  align["target_sequence"] = json!("first");
+  assert_eq!(v.change(align)["start_ms"], -250);
+  assert_eq!(v.state["music"]["start_ms"], -250);
+  v.change(open.clone());
+  v.change(json!({"op":"view","library_scope":"in_cut"}));
+  assert_eq!(v.state["assets"]["open"], false);
+  v.change(open);
+  v.change(json!({"op":"project","action":"library"}));
+  assert_eq!(v.state["assets"]["open"], false);
+}
+
+#[cfg(feature = "visual-tests")]
+#[test]
+#[ignore = "checks the focus and waveform in an offscreen media dock"]
+fn media_inputs_dock_routes_keys_and_aligns_scrubbed_audio() {
+  let (_folder, root) = project();
+  photo(&root.join("media/cover.png"), [0, 230, 60]);
+  fs::copy(root.join("score.wav"), root.join("media/winter.wav")).unwrap();
+  let mut v = Viewer::launch_with(&root, &["--project", "workspace/project.cutproj"]);
+  let click = |id: &str| json!({"op":"test_monitor","control":id});
+  v.change(json!({"op":"project","action":"open","sequence_id":"first"}));
+  v.change(json!({"op":"seek","tape_ms":440}));
+  let before = v.timeline();
+  let music = v.state["music"].clone();
+  v.change(click("assets-open"));
+  v.change(click("key-down"));
+  assert_eq!(v.state["assets"]["selected"]["kind"], "image");
+  v.change(click("key-delete"));
+  v.change(click("key-mark-in"));
+  assert!(v.state["timeline_marks"].is_null());
+  v.change(click("key-down"));
+  assert_eq!(v.state["assets"]["selected"]["kind"], "audio");
+  v.change(click("key-space"));
+  assert_eq!(v.state["assets"]["playing"], true);
+  v.change(json!({"op":"test_monitor","control":"asset-wave","drag_px":-42}));
+  let at = v.state["assets"]["position_ms"].as_i64().unwrap();
+  assert!((500..1450).contains(&at), "{at}");
+  assert_eq!(v.state["assets"]["playing"], false);
+  v.change(click("key-right"));
+  assert_eq!(v.state["assets"]["position_ms"], at + 100);
+  assert_eq!(v.state["tape_ms"], 440);
+  v.change(click("key-switch-viewer"));
+  assert_eq!(v.state["assets"]["focus"], "timeline");
+  v.change(click("key-right"));
+  let tape = v.state["tape_ms"].as_i64().unwrap();
+  assert!(tape > 440);
+  assert_eq!(v.state["assets"]["position_ms"], at + 100);
+  assert_eq!(v.timeline(), before);
+  assert_eq!(v.state["music"], music);
+  assert_eq!(v.state["assets"]["aligned_start_ms"], tape - at - 100);
+  v.change(click("asset-align"));
+  assert_eq!(v.state["music"]["start_ms"], tape - at - 100);
+  assert_eq!(v.state["music"]["file_name"], "winter.wav");
+  assert_eq!(v.state["assets"]["focus"], "timeline");
+  v.change(click("key-escape"));
+  assert_eq!(v.state["assets"]["open"], false);
+  assert_eq!(v.state["sequence_id"], "first");
 }

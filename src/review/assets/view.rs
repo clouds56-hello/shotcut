@@ -1,5 +1,8 @@
 use super::{commands::Request, *};
-use std::{cell::Cell, rc::Rc};
+use gpui::Focusable;
+
+mod browser;
+mod sound;
 
 const PURPLE: u32 = 0xd4baff;
 
@@ -7,7 +10,7 @@ fn action(
   _view: &Review,
   id: &'static str,
   icon: Icon,
-  tip: &'static str,
+  tip: impl Into<SharedString>,
   active: bool,
 ) -> Stateful<Div> {
   let button = icon_button(id, icon, active, tip).relative();
@@ -22,8 +25,12 @@ impl Review {
       self,
       "assets-open",
       Icon::Assets,
-      "Browse images and audio",
-      self.assets.open,
+      if self.assets.docked() {
+        "Return to the Media Pool    Esc"
+      } else {
+        "Browse images and audio"
+      },
+      self.assets.open(),
     )
     .when(self.assets.pending, |b| {
       b.child(
@@ -36,7 +43,14 @@ impl Review {
           .bg(rgb(ACCENT)),
       )
     })
-    .on_click(cx.listener(|v, _, w, cx| v.run_input(Request::Open {}, w, cx)))
+    .on_click(cx.listener(|v, _, w, cx| {
+      let request = if v.assets.open() {
+        Request::Close {}
+      } else {
+        Request::Open { layout: None }
+      };
+      v.run_input(request, w, cx)
+    }))
   }
 
   fn run_input(&mut self, request: Request, window: &mut Window, cx: &mut Context<Self>) {
@@ -48,284 +62,123 @@ impl Review {
       return;
     }
     match self.asset_request(None, request, window, cx) {
-      Err(error) if self.assets.open => self.assets.error = Some(error),
+      Err(error) if self.assets.open() => self.assets.error = Some(error),
       Err(error) => self.status = Some(error),
       Ok(_) if commit => {
         self.assets.error = None;
         self.flush_history(cx);
-        let _ = self.show_assets(false, window, cx);
+        if self.assets.docked() {
+          self.select_timeline(cx);
+          self.focus_player(window, cx);
+        } else {
+          let _ = self.show_assets(None, window, cx);
+        }
       }
       Ok(_) => {}
     }
     cx.notify();
   }
 
-  fn pick_inputs(&mut self, cx: &mut Context<Self>) {
-    if self.offscreen || self.assets.pending {
-      return;
-    }
-    let generation = self.load_generation;
-    let pick = cx.prompt_for_paths(PathPromptOptions {
-      files: true,
-      directories: false,
-      multiple: true,
-      prompt: Some("Import".into()),
-    });
-    cx.spawn(async move |view, cx| {
-      let result = pick.await;
-      let _ = view.update(cx, |v, cx| {
-        if generation != v.load_generation {
-          return;
-        }
-        match result {
-          Ok(Ok(Some(paths))) if paths.len() > 100 => {
-            v.assets.error = Some("Choose up to 100 files.".into())
-          }
-          Ok(Ok(Some(paths))) if !paths.is_empty() && !v.assets.pending => v.scan_inputs(paths, cx),
-          Ok(Err(_)) => v.assets.error = Some("Could not open the file picker.".into()),
+  pub(in crate::review) fn asset_key(
+    &mut self,
+    event: &gpui::KeyDownEvent,
+    w: &mut Window,
+    cx: &mut Context<Self>,
+  ) -> bool {
+    let key = &event.keystroke;
+    let search = self.asset_search.read(cx);
+    if search.focus_handle(cx).is_focused(w) {
+      if !search.is_composing() && !event.is_held {
+        match key.key.as_str() {
+          "escape" => self.clear_asset_search(w, cx),
+          "enter" => self.focus_player(w, cx),
           _ => {}
         }
-        cx.notify();
-      });
-    })
-    .detach();
-  }
-
-  fn input_rows(&self, cx: &Context<Self>) -> Div {
-    let view = cx.entity();
-    let rows = uniform_list(
-      "media-inputs",
-      self.assets.items.len(),
-      move |range, window, cx| {
-        let review = view.read(cx);
-        let pool = &review.assets;
-        range
-          .map(|index| {
-            let asset = &pool.items[index];
-            let selected = pool.selected == Some(index);
-            let (icon, tint) = match asset.kind {
-              Kind::Image => (Icon::Image, ACCENT),
-              Kind::Audio => (Icon::Music, PURPLE),
-            };
-            let label = asset.file_name.clone();
-            let thumbnail = if asset.kind == Kind::Image {
-              review.thumbnails.image_poster(asset, window, cx)
-            } else {
-              None
-            };
-            let id = asset.asset_id.clone();
-            let state = view.clone();
-            let row = div()
-              .id(("input", index))
-              .relative()
-              .w_full()
-              .h(px(52.))
-              .flex()
-              .gap_2()
-              .px_3()
-              .items_center()
-              .border_l_2()
-              .border_color(rgb(if selected { tint } else { PANEL }))
-              .bg(rgb(if selected { SELECTED } else { PANEL }))
-              .when(!selected, |r| r.hover(|s| s.bg(rgb(RAISED))))
-              .child(
-                div()
-                  .flex_none()
-                  .flex()
-                  .items_center()
-                  .justify_center()
-                  .w(px(58.))
-                  .h(px(33.))
-                  .rounded_sm()
-                  .overflow_hidden()
-                  .bg(rgb(if asset.kind == Kind::Image {
-                    BASE
-                  } else {
-                    0x292238
-                  }))
-                  .when_some(thumbnail.clone(), |tile, image| {
-                    tile.child(fitted_frame(image))
-                  })
-                  .when(thumbnail.is_none(), |tile| tile.child(icon.glyph(tint))),
-              )
-              .child(
-                div()
-                  .flex_1()
-                  .min_w(px(0.))
-                  .flex()
-                  .flex_col()
-                  .gap_1()
-                  .child(div().truncate().child(label.clone()))
-                  .child(
-                    div()
-                      .text_color(rgb(MUTED))
-                      .text_size(px(10.))
-                      .child(format!(
-                        "{}   ·   {}",
-                        if asset.imported { "Imported" } else { "Source" },
-                        files::byte_label(asset.bytes)
-                      )),
-                  ),
-              )
-              .when(pool.imported.contains(&id), |r| {
-                r.child(Icon::Check.glyph(tint))
-              })
-              .role(gpui::Role::Button)
-              .aria_label(label.clone())
-              .tooltip(hint(label))
-              .cursor_pointer()
-              .on_click(move |_, w, cx| {
-                state.update(cx, |v, cx| {
-                  v.run_input(
-                    Request::Prepare {
-                      asset_id: id.clone(),
-                    },
-                    w,
-                    cx,
-                  )
-                })
-              });
-            #[cfg(feature = "visual-tests")]
-            let row = row.when(index == 0, |r| {
-              r.child(view.read(cx).measure_monitor("asset-first"))
-            });
-            row
-          })
-          .collect::<Vec<_>>()
-      },
-    )
-    .track_scroll(&self.assets.scroll);
-    div()
-      .relative()
-      .flex_1()
-      .min_h(px(0.))
-      .overflow_hidden()
-      .child(rows.size_full())
-      .child(workspace::scroll_indicator(
-        &self.assets.scroll.0.borrow().base_handle,
-      ))
-  }
-
-  fn sound_preview(&self, track: &music::Analysis, cx: &Context<Self>) -> Div {
-    let duration = track.duration_ms;
-    let playing = self.assets.audition.started.is_some();
-    let time = self.assets.audition.time(duration);
-    let fraction = time as f32 / duration as f32;
-    let bounds = Rc::new(Cell::new(None));
-    let paint = bounds.clone();
-    div()
-      .size_full()
-      .flex()
-      .flex_col()
-      .justify_center()
-      .px_5()
-      .gap_3()
-      .child(
-        waveforms::music_wave(track.peaks.clone(), 0..duration)
-          .id("asset-wave")
-          .cursor_pointer()
-          .w_full()
-          .h(px(116.))
-          .rounded_md()
-          .child(
-            canvas(move |b, _, _| paint.set(Some(b)), |_, (), _, _| {})
-              .absolute()
-              .size_full(),
-          )
-          .child(
-            div()
-              .absolute()
-              .left(relative(fraction))
-              .w(px(2.))
-              .h_full()
-              .bg(rgb(PLAYHEAD)),
-          )
-          .on_mouse_down(
-            MouseButton::Left,
-            cx.listener(move |v, e: &gpui::MouseDownEvent, w, cx| {
-              if let Some(b) = bounds.get() {
-                let x = ((e.position.x - b.left()) / b.size.width).clamp(0., 1.);
-                v.run_input(
-                  Request::Seek {
-                    position_ms: ((duration as f32 * x) as u64).min(duration - 1),
-                  },
-                  w,
-                  cx,
-                );
-              }
-            }),
-          ),
-      )
-      .child(
-        div()
-          .flex()
-          .gap_2()
-          .items_center()
-          .child(
-            action(
-              self,
-              "asset-play",
-              if playing { Icon::Pause } else { Icon::Play },
-              if playing {
-                "Pause audio    Space"
-              } else {
-                "Play audio    Space"
-              },
-              playing,
-            )
-            .on_click(cx.listener(|v, _, w, cx| v.toggle_input_audio(w, cx))),
-          )
-          .child(timecode(format!(
-            "{}  /  {}",
-            format_time(time),
-            format_time(duration)
-          )))
-          .child(div().flex_1())
-          .child(
-            action(
-              self,
-              "asset-mute",
-              if self.muted {
-                Icon::Muted
-              } else {
-                Icon::Volume
-              },
-              "Toggle master mute",
-              self.muted,
-            )
-            .on_click(cx.listener(|v, _, _, cx| {
-              v.muted = !v.muted;
-              if let Some(p) = &v.assets.audition.player {
-                p.set_volume(if v.muted { 0. } else { 0.5 });
-              }
-              v.sync_music(cx);
-              cx.notify();
-            })),
-          ),
-      )
-  }
-
-  fn toggle_input_audio(&mut self, w: &mut Window, cx: &mut Context<Self>) {
-    if self.assets.audio().is_some() {
-      self.run_input(
-        if self.assets.audition.started.is_some() {
-          Request::Pause {}
-        } else {
-          Request::Play {}
-        },
-        w,
-        cx,
-      );
+      }
+      return true;
     }
+    let m = key.modifiers;
+    if m.platform || m.control {
+      return false;
+    }
+    if key.key == "escape" {
+      if !event.is_held {
+        self.run_input(Request::Close {}, w, cx);
+      }
+      return true;
+    }
+    if key.key == "q" && !m.alt && !m.shift && self.assets.docked() {
+      if !event.is_held {
+        self.select_pane(
+          if self.assets.source_focused() {
+            Pane::Timeline
+          } else {
+            Pane::Source
+          },
+          cx,
+        );
+      }
+      return true;
+    }
+    if !self.assets.source_focused() {
+      return false;
+    }
+    // Keep source actions on the left. A missing selection must never let
+    // a delete, mark or seek fall through to the working cut.
+    match key.key.as_str() {
+      "up" | "down" if !self.assets.pending && self.assets.rows.len() > 0 => {
+        let pool = &self.assets;
+        let step = if key.key == "up" { -1 } else { 1 };
+        let row = pool
+          .selected
+          .and_then(|i| pool.rows.position(i))
+          .map_or(0, |row| {
+            row.saturating_add_signed(step).min(pool.rows.len() - 1)
+          });
+        let asset_id = pool.items[pool.rows.get(row).unwrap()].asset_id.clone();
+        self.run_input(Request::Prepare { asset_id }, w, cx);
+      }
+      "left" | "right" | "home" | "end" if !m.alt => {
+        if let Some(track) = self.assets.audio() {
+          let last = track.duration_ms - 1;
+          let now = self.assets.audition.time(track.duration_ms);
+          let step = if m.shift { 10 } else { 100 };
+          let position_ms = match key.key.as_str() {
+            "home" => 0,
+            "end" => last,
+            "left" => now.saturating_sub(step),
+            _ => (now + step).min(last),
+          };
+          self.run_input(Request::Seek { position_ms }, w, cx);
+        }
+      }
+      "space" if !event.is_held => self.toggle_input_audio(w, cx),
+      "k" if self.assets.audition.started.is_some() => self.run_input(Request::Pause {}, w, cx),
+      "l" if self.assets.audio().is_some() => self.run_input(Request::Play {}, w, cx),
+      _ => {}
+    }
+    true
   }
 
-  fn input_footer(&self, cx: &Context<Self>) -> Div {
+  fn clear_asset_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    self.run_input(
+      Request::Search {
+        query: String::new(),
+      },
+      window,
+      cx,
+    );
+    self.focus_player(window, cx);
+  }
+
+  fn input_footer(&self, width: Pixels, cx: &Context<Self>) -> Div {
+    let compact = width < px(320.);
     let row = div()
       .flex()
       .items_center()
-      .px_3()
-      .gap_2()
-      .h(px(48.))
+      .px(px(if compact { 4. } else { 8. }))
+      .gap(px(if compact { 2. } else { 6. }))
+      .h(px(if self.assets.docked() { 40. } else { 48. }))
       .flex_none()
       .bg(rgb(PANEL));
     let Some(asset) = self
@@ -338,10 +191,14 @@ impl Review {
     if !self.can_trim() || self.source_dir.is_none() || self.comparison.active() {
       return row
         .text_color(rgb(MUTED))
-        .child("Open an editable sequence to use this file.");
+        .child(div().truncate().child(if self.preview.is_some() {
+          "Finish the current action first."
+        } else {
+          "Open an editable sequence to use this file."
+        }));
     }
     let asset_id = asset.asset_id.clone();
-    let seq = self.tape.sequence_id.as_deref().unwrap_or("Preview");
+
     match asset.kind {
       Kind::Image => {
         let duration_ms = self.assets.duration_ms;
@@ -408,69 +265,28 @@ impl Review {
           .child(
             div()
               .flex_1()
-              .truncate()
+              .min_w(px(0.))
               .text_color(rgb(MUTED))
-              .child(format!(
-                "{seq}   ·   Shot {:02}",
-                self.current_row().unwrap_or(0) + 1
-              )),
+              .truncate()
+              .child(format!("Shot {:02}", self.current_row().unwrap_or(0) + 1)),
           )
           .child(insert(true))
           .child(insert(false))
       }
-      Kind::Audio => {
-        let replace = self.music.settings().is_ok_and(|m| m.is_some());
-        row
-          .child(
-            div()
-              .text_color(rgb(PURPLE))
-              .child(format!("{seq}   ·   A2")),
-          )
-          .child(div().flex_1().truncate().child(if replace {
-            "Replace music"
-          } else {
-            "Add music"
-          }))
-          .child(timecode("0:00   ·   25%".into()))
-          .child(
-            action(
-              self,
-              "asset-music",
-              Icon::AddMusic,
-              "Use as timeline music",
-              true,
-            )
-            .on_click(cx.listener(move |v, _, w, cx| {
-              v.run_input(
-                Request::SetMusic {
-                  asset_id: asset_id.clone(),
-                  start_ms: None,
-                  level: None,
-                },
-                w,
-                cx,
-              )
-            })),
-          )
-      }
+      Kind::Audio => self.music_placement(row, asset_id, width, cx),
     }
   }
 
-  pub(in crate::review) fn asset_browser(&self, cx: &Context<Self>) -> Stateful<Div> {
+  fn input_preview(&self, width: Pixels, cx: &Context<Self>) -> Div {
     let pool = &self.assets;
-    let pending = pool.pending;
-    let name = pool
-      .selected()
-      .map_or("Preview", |a| a.file_name.as_str())
-      .to_owned();
-    let content = if pending {
+    let content = if pool.pending {
       player_message("Preparing media…")
     } else if let Some(error) = &pool.error {
       player_message(error.clone()).text_color(rgb(TRANSITION))
     } else {
       match pool.prepared.as_ref().map(|p| &p.preview) {
         Some(Preview::Image(_, image)) => still_image(image.clone()),
-        Some(Preview::Audio(track)) => self.sound_preview(track, cx),
+        Some(Preview::Audio(track)) => self.sound_preview(track, width, cx),
         None if pool.items.is_empty() => {
           player_message("Import a picture or audio file to get started.")
         }
@@ -478,129 +294,39 @@ impl Review {
       }
     };
     div()
-      .id("asset-browser")
-      .track_focus(&self.focus)
-      .key_context("MediaInputs")
-      .on_key_down(cx.listener(
-        |v, e: &gpui::KeyDownEvent, w, cx| match e.keystroke.key.as_str() {
-          "escape" => v.run_input(Request::Close {}, w, cx),
-          "space" => v.toggle_input_audio(w, cx),
-          "up" | "down" if !v.assets.items.is_empty() && !v.assets.pending => {
-            let step = if e.keystroke.key == "up" { -1 } else { 1 };
-            let index = v.assets.selected.map_or(0, |i| {
-              i.saturating_add_signed(step).min(v.assets.items.len() - 1)
-            });
-            let id = v.assets.items[index].asset_id.clone();
-            v.assets
-              .scroll
-              .scroll_to_item(index, ScrollStrategy::Nearest);
-            v.run_input(Request::Prepare { asset_id: id }, w, cx);
-          }
-          _ => {}
-        },
-      ))
-      .size_full()
+      .flex_1()
+      .min_h(px(0.))
+      .relative()
+      .overflow_hidden()
+      .bg(rgb(0x08090a))
+      .child(content)
+  }
+
+  pub(in crate::review) fn asset_source_pane(&self, width: Pixels, cx: &Context<Self>) -> Div {
+    let item = self.assets.selected();
+    let label = match item.map(|a| a.kind) {
+      Some(Kind::Image) => "Image",
+      Some(Kind::Audio) => "Audio",
+      None => "Source",
+    };
+    let name = item.map_or("", |a| a.file_name.as_str());
+    let header = self
+      .monitor_header(Pane::Source, label, name, 0., width, cx)
+      .child(self.input_layout_button(Layout::Browser, cx))
+      .child(self.close_assets_button(true, cx));
+    div()
+      .flex_1()
+      .min_w(px(0.))
       .flex()
       .flex_col()
-      .bg(rgb(BASE))
-      .text_color(rgb(TEXT))
-      .text_size(px(12.))
-      .child(
-        div()
-          .h(px(44.))
-          .flex_none()
-          .px_3()
-          .flex()
-          .items_center()
-          .gap_2()
-          .border_b_1()
-          .border_color(rgb(BORDER))
-          .child(
-            action(
-              self,
-              "assets-close",
-              Icon::Back,
-              "Back to the viewer    Esc",
-              false,
-            )
-            .on_click(cx.listener(|v, _, w, cx| v.run_input(Request::Close {}, w, cx))),
-          )
-          .child("Images & Audio")
-          .child(
-            div()
-              .text_color(rgb(MUTED))
-              .child(pool.items.len().to_string()),
-          )
-          .child(div().flex_1())
-          .child(
-            action(
-              self,
-              "assets-refresh",
-              Icon::Refresh,
-              "Rescan images and audio",
-              false,
-            )
-            .when(!pending, |b| {
-              b.on_click(cx.listener(|v, _, w, cx| v.run_input(Request::Refresh {}, w, cx)))
-            })
-            .when(pending, |b| b.opacity(0.4)),
-          )
-          .child(
-            action(
-              self,
-              "assets-import",
-              Icon::Import,
-              "Import images and audio from disk",
-              true,
-            )
-            .on_click(cx.listener(|v, _, _, cx| v.pick_inputs(cx)))
-            .when(pending, |b| b.opacity(0.4)),
-          ),
-      )
-      .child(
-        div()
-          .flex()
-          .flex_1()
-          .min_h(px(0.))
-          .gap(px(1.))
-          .bg(rgb(BORDER))
-          .child(
-            div()
-              .w(relative(0.29))
-              .min_w(px(194.))
-              .max_w(px(368.))
-              .bg(rgb(PANEL))
-              .flex()
-              .flex_col()
-              .child(self.input_rows(cx)),
-          )
-          .child(
-            div()
-              .flex_1()
-              .min_w(px(0.))
-              .flex()
-              .flex_col()
-              .bg(rgb(BASE))
-              .child(
-                div()
-                  .h(px(36.))
-                  .flex_none()
-                  .flex()
-                  .items_center()
-                  .px_3()
-                  .bg(rgb(PANEL))
-                  .child(div().truncate().child(name)),
-              )
-              .child(
-                div()
-                  .flex_1()
-                  .min_h(px(0.))
-                  .relative()
-                  .bg(rgb(0x08090a))
-                  .child(content),
-              )
-              .child(self.input_footer(cx)),
-          ),
-      )
+      .overflow_hidden()
+      .bg(rgb(PANEL))
+      .capture_any_mouse_down(cx.listener(|v, _, w, cx| {
+        v.select_pane(Pane::Source, cx);
+        v.focus_player(w, cx);
+      }))
+      .child(header)
+      .child(self.input_preview(width, cx))
+      .child(self.input_footer(width, cx))
   }
 }

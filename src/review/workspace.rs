@@ -150,6 +150,9 @@ impl Review {
   }
 
   pub(super) fn set_panels(&mut self, pool: Option<bool>, inspector: Option<bool>) {
+    if pool == Some(false) {
+      self.assets.close_dock();
+    }
     let panels = self.active_panels_mut();
     if let Some(pool) = pool {
       panels.pool = pool;
@@ -463,7 +466,10 @@ impl Render for Review {
     }
     self.viewer.clear_frame();
     self.control.rendered(self.agent_pending());
-    if self.assets.open {
+    if self.assets.docked() && !self.can_dock_assets() {
+      self.assets.close_dock();
+    }
+    if self.assets.open() && !self.assets.docked() {
       return self.asset_browser(cx);
     }
     let trial = self.comparison.playing();
@@ -621,7 +627,11 @@ impl Render for Review {
                           .min_h(px(0.))
                           .relative()
                           .when(pool && preview, |this| {
-                            this.child(self.sequence_library(layout.media_pool, cx))
+                            this.child(if self.assets.docked() {
+                              self.asset_pool(layout.media_pool, cx)
+                            } else {
+                              self.sequence_library(layout.media_pool, cx)
+                            })
                           })
                           .child(self.viewer(clip, inspector, viewer_width, window, cx))
                           .when(inspector && !preview, |this| match clip {

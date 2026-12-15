@@ -3,6 +3,25 @@ use transport::Transport;
 
 pub(in crate::review) const SOURCE: u32 = 0x92caff;
 
+fn pane() -> Div {
+  div()
+    .flex_1()
+    .min_w(px(0.))
+    .flex()
+    .flex_col()
+    .overflow_hidden()
+}
+
+fn strip() -> Div {
+  div()
+    .flex_none()
+    .h(px(40.))
+    .flex()
+    .items_center()
+    .justify_center()
+    .gap(px(2.))
+}
+
 impl Review {
   pub(in crate::review) fn source_viewer_toggle(&self, cx: &Context<Self>) -> Stateful<Div> {
     let dual = self.source_viewer_visible();
@@ -25,109 +44,190 @@ impl Review {
     window: &Window,
     cx: &Context<Self>,
   ) -> Div {
-    let s = self.source_viewer.as_ref().expect("visible source viewer");
-    let skim = self.source_viewer_skim();
+    let docked = self.assets.docked();
     let half = (width - px(2.)) * 0.5;
     let hits = self.viewer_hits();
-    let pane = || {
-      div()
-        .flex_1()
-        .min_w(px(0.))
-        .flex()
-        .flex_col()
-        .overflow_hidden()
+    let source = if docked {
+      self.asset_source_pane(half, cx)
+    } else {
+      self.video_source_pane(half, &hits, window, cx)
     };
-    let header = |side: Pane, label: &'static str, name: &str, rate: f32| {
-      let (id, color, bg, target) = match side {
-        Pane::Source => ("focus-source", SOURCE, 0x203349, "Source"),
-        Pane::Timeline => ("focus-timeline", ACCENT, SELECTED, "Timeline"),
-      };
-      let active = s.focus == side;
-      let stacked = half < px(370.);
-      let tip = if active {
-        format!("{target} has keyboard focus    Q to switch viewers")
-      } else {
-        format!("Focus {target}    Q")
-      };
-      let tip = if name.is_empty() {
-        tip
-      } else {
-        format!("{tip}\n{name}")
-      };
-      let display = if side == Pane::Source && half < px(420.) {
-        recording_stem(name)
-      } else {
-        name
-      };
-      let title = div()
-        .id(id)
-        .relative()
-        .role(gpui::Role::Button)
-        .aria_label(tip.clone())
-        .tooltip(hint(tip))
-        .cursor_pointer()
-        .flex_1()
-        .min_w(px(0.))
-        .h_full()
-        .flex()
-        .when_else(
-          stacked,
-          |d| {
-            d.flex_col()
-              .justify_center()
-              .line_height(px(12.))
-              .text_size(px(10.))
-          },
-          |d| d.gap_1().items_center(),
-        )
-        .hover(|d| d.bg(rgb(bg)))
-        .when(active && !stacked, |title| {
-          title.child(Icon::Keyboard.glyph(color).size(px(15.)))
-        })
-        .child(
-          div()
-            .flex_none()
-            .font_weight(gpui::FontWeight::SEMIBOLD)
-            .text_color(rgb(if active { color } else { MUTED }))
-            .child(label),
-        )
-        .child(source_label(display).when_else(stacked, |d| d.w_full(), |d| d.flex_1()))
-        .when(rate != 0. && rate != 1. && !stacked, |d| {
-          d.child(
-            timecode(format!("{rate}×"))
-              .text_size(px(10.))
-              .text_color(rgb(color)),
-          )
-        })
-        .on_click(cx.listener(move |v, _, w, cx| {
-          v.select_pane(side, cx);
-          v.focus_player(w, cx);
-        }));
-      #[cfg(feature = "visual-tests")]
-      let title = title.child(self.measure_monitor(id));
-      div()
-        .flex_none()
-        .h(px(28.))
-        .px_1()
-        .flex()
-        .gap(px(if stacked { 2. } else { 4. }))
-        .items_center()
-        .text_size(px(11.))
-        .bg(rgb(if active { bg } else { PANEL }))
-        .border_b_2()
-        .border_color(rgb(if active { color } else { BASE }))
-        .when(side == Pane::Timeline || skim.is_none(), |bar| {
-          bar.child(self.pane_zoom_button(side, half, cx))
-        })
-        .child(title)
+    let shot = self.selected.map_or("", |key| self.shot_id(key));
+    let right = self
+      .monitor_header(
+        Pane::Timeline,
+        "Timeline",
+        shot,
+        self.transport_rate(),
+        half,
+        cx,
+      )
+      .when(!docked, |bar| {
+        bar.child(self.source_button(
+          "match-source-viewer",
+          Icon::Match,
+          "Match the timeline frame in Source    ⇧D",
+          Request::Match {},
+          cx,
+        ))
+      })
+      .child(self.viewer_clock(playhead::Target::Primary, window, cx))
+      .when(!docked, |bar| {
+        bar.child(self.source_viewer_toggle(cx).w(px(24.)).h(px(22.)))
+      });
+    let program_controls = strip()
+      .child(
+        div()
+          .min_w(px(0.))
+          .flex_1()
+          .flex()
+          .justify_end()
+          .when(half >= px(340.), |d| d.child(self.play_around_button(cx))),
+      )
+      .children(controls)
+      .child(
+        div()
+          .min_w(px(0.))
+          .flex_1()
+          .flex()
+          .when(half >= px(340.) && self.visible.len() > 1, |d| {
+            d.child(self.comparison_button(cx))
+          })
+          .child(self.mute_button(cx).w(px(26.))),
+      );
+    div()
+      .flex_1()
+      .min_h(px(0.))
+      .flex()
+      .gap(px(2.))
+      .bg(rgb(BASE))
+      .child(source)
+      .child(
+        pane()
+          .child(self.timeline_input(right, cx))
+          .child(self.timeline_input(video, cx))
+          .when(!docked, |pane| {
+            pane.child(self.monitor_ruler(Pane::Timeline, half, &hits, cx))
+          })
+          .child(self.timeline_input(program_controls, cx)),
+      )
+  }
+
+  pub(in crate::review) fn monitor_header(
+    &self,
+    side: Pane,
+    label: &'static str,
+    name: &str,
+    rate: f32,
+    half: Pixels,
+    cx: &Context<Self>,
+  ) -> Div {
+    let (id, color, bg, target) = match side {
+      Pane::Source => ("focus-source", SOURCE, 0x203349, "Source"),
+      Pane::Timeline => ("focus-timeline", ACCENT, SELECTED, "Timeline"),
     };
+    let active = if self.assets.docked() {
+      self.assets.focus == side
+    } else {
+      self.source_viewer.as_ref().is_some_and(|s| s.focus == side)
+    };
+    let stacked = half < px(370.);
+    let tip = if active {
+      format!("{target} has keyboard focus    Q to switch viewers")
+    } else {
+      format!("Focus {target}    Q")
+    };
+    let tip = if name.is_empty() {
+      tip
+    } else {
+      format!("{tip}\n{name}")
+    };
+    let display = if side == Pane::Source && half < px(420.) {
+      recording_stem(name)
+    } else {
+      name
+    };
+    let title = div()
+      .id(id)
+      .relative()
+      .role(gpui::Role::Button)
+      .aria_label(tip.clone())
+      .tooltip(hint(tip))
+      .cursor_pointer()
+      .flex_1()
+      .min_w(px(0.))
+      .h_full()
+      .flex()
+      .when_else(
+        stacked,
+        |d| {
+          d.flex_col()
+            .justify_center()
+            .line_height(px(12.))
+            .text_size(px(10.))
+        },
+        |d| d.gap_1().items_center(),
+      )
+      .hover(|d| d.bg(rgb(bg)))
+      .when(active && !stacked, |title| {
+        title.child(Icon::Keyboard.glyph(color).size(px(15.)))
+      })
+      .child(
+        div()
+          .flex_none()
+          .font_weight(gpui::FontWeight::SEMIBOLD)
+          .text_color(rgb(if active { color } else { MUTED }))
+          .child(label),
+      )
+      .child(source_label(display).when_else(stacked, |d| d.w_full(), |d| d.flex_1()))
+      .when(rate != 0. && rate != 1. && !stacked, |d| {
+        d.child(
+          timecode(format!("{rate}×"))
+            .text_size(px(10.))
+            .text_color(rgb(color)),
+        )
+      })
+      .on_click(cx.listener(move |v, _, w, cx| {
+        v.select_pane(side, cx);
+        v.focus_player(w, cx);
+      }));
+    #[cfg(feature = "visual-tests")]
+    let title = title.child(self.measure_monitor(id));
+    div()
+      .flex_none()
+      .h(px(28.))
+      .px_1()
+      .flex()
+      .gap(px(if stacked { 2. } else { 4. }))
+      .items_center()
+      .text_size(px(11.))
+      .bg(rgb(if active { bg } else { PANEL }))
+      .border_b_2()
+      .border_color(rgb(if active { color } else { BASE }))
+      .when(
+        side == Pane::Timeline
+          || (self.source_viewer_visible() && self.source_viewer_skim().is_none()),
+        |bar| bar.child(self.pane_zoom_button(side, half, cx)),
+      )
+      .child(title)
+  }
+
+  fn video_source_pane(
+    &self,
+    half: Pixels,
+    hits: &[matching::Hit],
+    window: &Window,
+    cx: &Context<Self>,
+  ) -> Div {
+    let s = self.source_viewer.as_ref().expect("visible source viewer");
+    let skim = self.source_viewer_skim();
     let skim_frame = skim.and_then(|f| match f.item {
       skim::Item::Pool(item) => Some((item.recording_name(self)?, f.source_ms)),
       _ => None,
     });
     let (label, name) = skim_frame.map_or(("Source", s.file.as_str()), |(file, _)| ("Skim", file));
     let range = s.range().filter(|_| skim.is_none());
-    let left = header(Pane::Source, label, name, s.snapshot.rate)
+    let left = self.monitor_header(Pane::Source, label, name, s.snapshot.rate, half, cx)
       .when_some(range, |bar, range| {
         let duration = format_time(range.end - range.start);
         let tip = format!(
@@ -156,7 +256,7 @@ impl Review {
             })),
         )
       })
-      .when(skim.is_none(), |bar| bar.child(self.match_button(MatchAction::Reverse, &hits, cx)))
+      .when(skim.is_none(), |bar| bar.child(self.match_button(MatchAction::Reverse, hits, cx)))
       .map(|bar| {
         if let Some((_, at)) = skim_frame {
           bar.child(timecode(format_time(at)).px_1().text_color(rgb(SOURCE)))
@@ -164,107 +264,52 @@ impl Review {
           bar.child(self.viewer_clock(playhead::Target::SourceViewer, window, cx))
         }
       });
-    let shot = self.selected.map_or("", |key| self.shot_id(key));
-    let right = header(Pane::Timeline, "Timeline", shot, self.transport_rate())
-      .child(self.source_button(
-        "match-source-viewer",
-        Icon::Match,
-        "Match the timeline frame in Source    ⇧D",
-        Request::Match {},
-        cx,
-      ))
-      .child(self.viewer_clock(playhead::Target::Primary, window, cx))
-      .child(self.source_viewer_toggle(cx).w(px(24.)).h(px(22.)));
-    let strip = || {
-      div()
-        .flex_none()
-        .h(px(40.))
-        .flex()
-        .items_center()
-        .justify_center()
-        .gap(px(2.))
-    };
-    let program_controls = strip()
+    pane()
+      .child(left)
       .child(
-        div()
-          .min_w(px(0.))
-          .flex_1()
-          .flex()
-          .justify_end()
-          .when(half >= px(340.), |d| d.child(self.play_around_button(cx))),
+        self
+          .source_picture(s, skim, cx)
+          .children(self.clock_hint(playhead::Target::SourceViewer, window)),
       )
-      .children(controls)
-      .child(
-        div()
-          .min_w(px(0.))
-          .flex_1()
-          .flex()
-          .when(half >= px(340.) && self.visible.len() > 1, |d| {
-            d.child(self.comparison_button(cx))
-          })
-          .child(self.mute_button(cx).w(px(26.))),
-      );
-    div()
-      .flex_1()
-      .min_h(px(0.))
-      .flex()
-      .gap(px(2.))
-      .bg(rgb(BASE))
-      .child(
-        pane()
-          .child(left)
-          .child(
-            self
-              .source_picture(s, skim, cx)
-              .children(self.clock_hint(playhead::Target::SourceViewer, window)),
+      .when_else(
+        skim.is_some(),
+        |pane| {
+          let load = icon_button(
+            "load-source-skim",
+            Icon::DualViewer,
+            false,
+            "Load this preview in Source    Option-click a thumbnail",
+          );
+          let dismiss = icon_button(
+            "dismiss-source-skim",
+            Icon::Close,
+            false,
+            "Return to the loaded source    Esc",
+          );
+          #[cfg(feature = "visual-tests")]
+          let (load, dismiss) = (
+            load.child(self.measure_monitor("load-source-skim")),
+            dismiss.child(self.measure_monitor("dismiss-source-skim")),
+          );
+          pane.child(
+            strip()
+              .h(px(55.))
+              .bg(rgb(PANEL))
+              .child(load.on_click(
+                cx.listener(|v, _, w, cx| v.source_viewer_click(Request::LoadSkim {}, w, cx)),
+              ))
+              .child(dismiss.on_click(cx.listener(|v, _, _, cx| v.clear_skim(cx)))),
           )
-          .when_else(
-            skim.is_some(),
-            |pane| {
-              let load = icon_button(
-                "load-source-skim",
-                Icon::DualViewer,
-                false,
-                "Load this preview in Source    Option-click a thumbnail",
-              );
-              let dismiss = icon_button(
-                "dismiss-source-skim",
-                Icon::Close,
-                false,
-                "Return to the loaded source    Esc",
-              );
-              #[cfg(feature = "visual-tests")]
-              let (load, dismiss) = (
-                load.child(self.measure_monitor("load-source-skim")),
-                dismiss.child(self.measure_monitor("dismiss-source-skim")),
-              );
-              pane.child(
-                strip()
-                  .h(px(55.))
-                  .bg(rgb(PANEL))
-                  .child(load.on_click(
-                    cx.listener(|v, _, w, cx| v.source_viewer_click(Request::LoadSkim {}, w, cx)),
-                  ))
-                  .child(dismiss.on_click(cx.listener(|v, _, _, cx| v.clear_skim(cx)))),
-              )
-            },
-            |pane| {
-              pane
-                .child(self.monitor_ruler(Pane::Source, half, &hits, cx))
-                .child(
-                  strip()
-                    .when(half < px(280.), |bar| bar.gap(px(1.)))
-                    .children(self.source_transport_buttons(s, half, &hits, cx)),
-                )
-            },
-          ),
-      )
-      .child(
-        pane()
-          .child(right)
-          .child(self.timeline_input(video, cx))
-          .child(self.monitor_ruler(Pane::Timeline, half, &hits, cx))
-          .child(self.timeline_input(program_controls, cx)),
+        },
+        |pane| {
+          pane
+            .child(self.monitor_ruler(Pane::Source, half, hits, cx))
+            .child(
+              strip()
+                .when(half < px(280.), |bar| bar.gap(px(1.)))
+                .children(self.source_transport_buttons(s, half, hits, cx)),
+            )
+        },
       )
   }
 

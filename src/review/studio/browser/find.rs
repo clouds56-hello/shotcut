@@ -13,7 +13,7 @@ pub(in crate::review) enum Destination {
 
 pub(in crate::review::studio) struct Lookup {
   clip: usize,
-  file: usize,
+  file: Option<usize>,
   previous: PoolPage,
 }
 
@@ -37,7 +37,7 @@ impl Review {
       .studio
       .lookup
       .as_ref()
-      .filter(|s| s.file == file)
+      .filter(|s| s.file == Some(file))
       .map(|s| s.clip)
   }
 
@@ -49,7 +49,7 @@ impl Review {
         .map(|s| s.clip)
         .or_else(|| self.selected.map(|k| self.tape.placements.source(k))),
       Scope::Files => found
-        .map(|s| s.file)
+        .and_then(|s| s.file)
         .or_else(|| self.files.find(self.current()?.recording_name())),
     }
   }
@@ -113,7 +113,17 @@ impl Review {
       .get(index)
       .ok_or("Unknown source clip.")?;
     let name = clip.recording_name().to_owned();
-    let file = self.files.find(&name).ok_or("Recording unavailable.")?;
+    // Photos have no entry in Files. Reveal their exact clip index even
+    // when different imported originals share a filename.
+    let file = if clip.image_sha256.is_some() {
+      if destination == Destination::Files {
+        return Err("Choose Clips to locate a still image.".into());
+      }
+      None
+    } else {
+      Some(self.files.find(&name).ok_or("Recording unavailable.")?)
+    };
+    self.assets.close_dock();
     self.clear_skim(cx);
     let pool = &mut self.studio;
     pool.source_menu = None;
@@ -142,7 +152,7 @@ impl Review {
       previous,
     });
     (pool.scope, pool.pool_recording) = match destination {
-      Destination::Clips => (Scope::All, Some(name)),
+      Destination::Clips => (Scope::All, file.map(|_| name)),
       Destination::Files => (Scope::Files, None),
     };
     if pool.pool_mode == PoolMode::Index {
@@ -243,7 +253,7 @@ impl Review {
             .id("found-recording")
             .tooltip(hint(format!("#{:03}    {name}", index + 1))),
         )
-        .child(change),
+        .when(found.file.is_some(), |d| d.child(change)),
     )
   }
 }

@@ -17,6 +17,15 @@ use waveforms::{Builder, Peaks};
 
 const MISSING_MUSIC: &str = "Saved music unavailable. Choose a replacement or remove the track.";
 
+pub(super) fn offset_label(start: i64) -> String {
+  let sign = match start.cmp(&0) {
+    std::cmp::Ordering::Less => "−",
+    std::cmp::Ordering::Greater => "+",
+    std::cmp::Ordering::Equal => "",
+  };
+  format!("{sign}{}", format_time(start.unsigned_abs()))
+}
+
 // Only explicit local edits store a file path. The master mute and playback
 // position belong to the viewer and stay out of the saved mix.
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]

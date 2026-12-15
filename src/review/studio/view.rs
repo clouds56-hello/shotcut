@@ -229,7 +229,7 @@ impl Review {
           })),
         )
       })
-      .when(!self.source_viewer_visible(), |bar| {
+      .when(!self.dual_view(), |bar| {
         bar.child(
           self
             .viewer_clock(playhead::Target::Primary, window, cx)
