@@ -425,6 +425,9 @@ impl Render for Review {
     let trial = self.comparison.playing();
     if self.files.active() {
       self.follow_file_view();
+      if self.files.file_tape_enabled() {
+        self.follow_tape_view();
+      }
     } else if !trial || self.fixed_playhead() {
       self.follow_tape_view();
     }

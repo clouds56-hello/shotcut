@@ -551,7 +551,7 @@ impl Review {
       ))
       .children(self.insertion_line(music_height))
       .when(self.tape.moving_shot(), |strip| strip.cursor_grabbing())
-      .map(|strip| Self::ruler_gestures(strip, wheel, cx))
+      .map(|strip| Self::ruler_gestures(strip, wheel, timeline::Ruler::Tape, cx))
       .on_mouse_down(
         MouseButton::Left,
         cx.listener(move |view, event: &MouseDownEvent, window, cx| {
@@ -784,7 +784,7 @@ impl Review {
           .child(self.zoom_controls(position, width, cx)),
       )
       .when(viewport.zoomed() || viewport.pinned(), |panel| {
-        panel.child(self.tape_navigator(position, cx))
+        panel.child(self.tape_navigator(cx))
       })
       .child(
         div()

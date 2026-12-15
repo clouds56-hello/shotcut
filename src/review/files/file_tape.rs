@@ -1,10 +1,14 @@
 //! One clock for whole recordings in Files. Never create a Clip or reuse
 //! the saved clips' timeline to represent a camera file.
+mod navigation;
 mod playback;
 mod view;
 
 use super::*;
-use crate::thumbnails::FileInfo;
+use crate::{
+  review::{tape::Zoom, viewport::Viewport},
+  thumbnails::FileInfo,
+};
 use serde_json::{Value, json};
 
 #[derive(Default)]
@@ -82,6 +86,12 @@ impl Index {
     self.entries.binary_search_by_key(&file, |e| e.file).ok()
   }
 
+  fn visible(&self, view: Viewport) -> Range<usize> {
+    let start = self.entries.partition_point(|e| e.span.end <= view.start());
+    let end = self.entries.partition_point(|e| e.span.start < view.end());
+    start..end
+  }
+
   fn entry(&self, file: usize) -> Option<&Entry> {
     self.entries.get(self.row(file)?)
   }
@@ -112,6 +122,16 @@ impl Browser {
     Some(&self.tape.index.as_ref()?.id)
   }
 
+  pub(in crate::review) fn playback_row(&self) -> (Option<usize>, usize) {
+    match &self.tape.index {
+      Some(index) => (
+        self.selected.and_then(|i| index.row(i)),
+        index.entries.len(),
+      ),
+      None => (self.row(), self.visible_count()),
+    }
+  }
+
   pub(super) fn file_tape_range(&self, file: usize) -> Option<Range<u64>> {
     Some(self.tape.index.as_ref()?.entry(file)?.span.clone())
   }
@@ -134,12 +154,14 @@ impl Review {
 
   fn finish_file_tape(&mut self, cx: &mut Context<Self>) {
     let files = &self.files;
-    self.files.tape.index = Some(Index::new(files.visible.iter().filter_map(|&i| {
+    let index = Index::new(files.visible.iter().filter_map(|&i| {
       let file = &files.sources.items[i];
       let info = self.thumbnails.file_info(file.path.as_deref()?)?;
       Some((i, file.name.as_str(), info))
-    })));
-    cx.notify();
+    }));
+    let viewport = Viewport::fit(index.duration);
+    self.files.tape.index = Some(index);
+    self.set_file_tape_viewport(viewport, cx);
   }
 
   pub(super) fn rebuild_file_tape(&mut self, cx: &mut Context<Self>) {
@@ -206,7 +228,7 @@ impl Review {
     }));
   }
 
-  fn file_tape_position(&self) -> Option<u64> {
+  pub(in crate::review) fn file_tape_position(&self) -> Option<u64> {
     let entry = self
       .files
       .tape
@@ -219,7 +241,7 @@ impl Review {
       .then(|| entry.position(self.file_time()))
   }
 
-  pub(super) fn skim_file_tape(
+  pub(in crate::review) fn skim_file_tape(
     &mut self,
     tape_ms: u64,
     agent: bool,
@@ -261,16 +283,15 @@ impl Review {
     let Some(index) = &self.files.tape.index else {
       return json!({"status":"reading","remaining":self.files.tape.remaining});
     };
-    let section = self
-      .files
-      .selected
-      .and_then(|file| index.row(file))
-      .map(|row| row + 1);
+    let view = self.projected_viewport();
+    let section = |file| index.row(file).map(|row| row + 1);
     json!({
       "status":if index.entries.is_empty() { "empty" } else { "ready" },
       "id":index.id, "file_count":index.entries.len(),
       "skipped_count":self.files.visible.len() - index.entries.len(),
-      "duration_ms":index.duration, "section":section,
+      "duration_ms":index.duration, "section":self.files.selected.and_then(section),
+      "skim_section":self.skim.file_target().and_then(|(file, _)| section(file)),
+      "viewport":view.start()..view.end(), "visible_files":index.visible(view).len(),
       "tape_ms":self.file_tape_position(), "skim_ms":self.file_tape_preview(),
     })
   }
@@ -286,6 +307,24 @@ mod tests {
       end_ms,
       dimensions: [160, 90],
     }
+  }
+
+  #[test]
+  fn visible_recordings_exclude_both_neighbors_at_exact_cuts() {
+    let index = Index::new(
+      [
+        (0, "a", info(0, 2000)),
+        (2, "b", info(14, 3014)),
+        (4, "c", info(0, 1900)),
+      ]
+      .into_iter(),
+    );
+    let mut view = Viewport::fit(index.duration);
+    assert_eq!(index.visible(view), 0..3);
+    view.window_from(2000, 3000);
+    assert_eq!(index.visible(view), 1..2);
+    view.window_from(1999, 3002);
+    assert_eq!(index.visible(view), 0..3);
   }
 
   #[test]

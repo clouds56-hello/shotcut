@@ -4,7 +4,7 @@ mod fingerprint;
 #[cfg(feature = "visual-tests")]
 mod gestures;
 #[cfg(feature = "visual-tests")]
-pub(super) use gestures::FileButton;
+pub(super) use gestures::{FileButton, RulerGesture};
 mod playback;
 mod review;
 mod target;
@@ -682,6 +682,7 @@ impl Review {
         });
         capabilities["source_tape_actions"] = json!(["overview", "frame_recording", "skim"]);
         capabilities["file_tape"] = json!(true);
+        capabilities["file_tape_zoom"] = json!(["fit", "recording", "center", "in", "out"]);
         capabilities["if_file_tape"] = json!(true);
         capabilities["file_viewport_start_ms"] = json!(true);
         capabilities["file_scopes"] = json!(["all", "clipped", "unclipped", "marked"]);
@@ -690,6 +691,7 @@ impl Review {
         capabilities["file_modes"] = json!(["list", "grid"]);
         capabilities["file_inspectors"] = json!(["clips", "shots"]);
         capabilities["files_actions"] = json!([
+          "tape_view",
           "list",
           "open",
           "match",

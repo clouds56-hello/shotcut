@@ -473,7 +473,7 @@ impl Review {
       return self.trial_view(video, cx);
     }
     let (current, total) = if files {
-      (self.files.row(), self.files.visible_count())
+      self.files.playback_row()
     } else {
       (self.current_row(), self.visible.len())
     };

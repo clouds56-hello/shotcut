@@ -18,18 +18,15 @@ impl Review {
       .border_t_1()
       .border_color(rgb(BASE))
       .px(px(18.))
-      .pb_3()
-      .children(self.file_tape_strip(width, height, window, cx));
+      .pb_3();
     let range = self.file_range();
-    let Some(file) = self
+    let Some((file, path)) = self
       .files
       .selected()
       .filter(|_| self.snapshot.ready && !range.is_empty())
+      .and_then(|file| Some((file, file.path.as_deref()?)))
     else {
-      return panel;
-    };
-    let Some(path) = file.path.as_deref() else {
-      return panel;
+      return panel.children(self.file_tape_strip(width, height, window, cx));
     };
     let whole = Span {
       start: range.start,
@@ -156,7 +153,10 @@ impl Review {
           .w(px(2.))
           .bg(rgb(PLAYHEAD)),
       );
+    // Both strips share a decoder. Request the loaded recording's detail
+    // frames before the overview so browsing cannot starve the trim ruler.
     panel
+      .children(self.file_tape_strip(width, height, window, cx))
       .child(self.source_controls(None, whole, at, width, cx))
       .child(track)
       .child(rail)

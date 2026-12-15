@@ -3,7 +3,6 @@ use crate::{
   review::{
     filmstrip::{FrameGrid, Tile},
     timeline::Span,
-    viewport::Viewport,
   },
   thumbnails::TAPE_THUMBNAILS,
 };
@@ -29,6 +28,34 @@ fn needle(fraction: f32, color: u32) -> Div {
         .rounded(px(1.))
         .bg(rgb(color)),
     )
+}
+
+impl Browser {
+  // A skim replaces the viewer, but the source ruler always edits the loaded file.
+  // Use the playable order on both surfaces, even if some rows were skipped.
+  pub(in crate::review) fn file_tape_label(
+    &self,
+    file: usize,
+    color: u32,
+    compact: bool,
+  ) -> Option<Div> {
+    let index = self.tape.index.as_ref()?;
+    let number = index.row(file)? + 1;
+    Some(
+      div()
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap_1()
+        .text_color(rgb(color))
+        .child(Icon::MatchFile.glyph(color).size(px(15.)))
+        .child(if compact {
+          format!("{number:02}")
+        } else {
+          format!("{number} / {}", index.entries.len())
+        }),
+    )
+  }
 }
 
 impl Review {
@@ -70,9 +97,10 @@ impl Review {
         "No playable recordings"
       }));
     }
+    let viewport = self.projected_viewport();
     let span = Span {
-      start: 0,
-      end: index.duration,
+      start: viewport.start(),
+      end: viewport.end(),
     };
     let position = self.file_tape_position();
     let skim = self.file_tape_preview();
@@ -81,7 +109,9 @@ impl Review {
     let skipped = self.files.visible.len() - count;
     let header = header
       .child(timecode(position.map_or_else(|| "–".into(), format_time)).text_color(rgb(ACCENT)))
-      .child(timecode(format!("/ {}", format_time(index.duration))).text_color(rgb(MUTED)))
+      .when(w >= 560. || skim.is_none(), |bar| {
+        bar.child(timecode(format!("/ {}", format_time(index.duration))).text_color(rgb(MUTED)))
+      })
       .when_some(skim, |bar, t| {
         bar
           .child(Icon::Skim.glyph(ACCENT).size(px(16.)).flex_none())
@@ -104,16 +134,19 @@ impl Review {
             .child(format!("{skipped} skipped")),
         )
       })
-      .child(
-        div()
-          .flex_none()
-          .text_color(rgb(MUTED))
-          .child(if count == 1 {
-            "1 file".into()
-          } else {
-            format!("{count} files")
-          }),
-      );
+      .when(w >= 540. || skipped == 0, |d| {
+        d.child(
+          div()
+            .flex_none()
+            .text_color(rgb(MUTED))
+            .child(if count == 1 {
+              "1 file".into()
+            } else {
+              format!("{count} files")
+            }),
+        )
+      })
+      .child(self.file_tape_zoom_bar(w, current, cx));
     let geometry = Rc::new(Cell::new(None::<Bounds<Pixels>>));
     #[cfg(feature = "visual-tests")]
     let geometry = if self.offscreen {
@@ -121,6 +154,7 @@ impl Review {
     } else {
       geometry
     };
+    let wheel = geometry.clone();
     let hover = geometry.clone();
     let click = geometry.clone();
     let id = index.id.clone();
@@ -141,8 +175,13 @@ impl Review {
         .size_full(),
       )
       .child(self.file_tape_frames(index, w, h, window, cx))
-      .when_some(position, |d, t| d.child(needle(span.fraction(t), PLAYHEAD)))
-      .when_some(skim, |d, t| d.child(needle(span.fraction(t), ACCENT)))
+      .when_some(position.filter(|t| viewport.contains(*t)), |d, t| {
+        d.child(needle(span.fraction(t), PLAYHEAD))
+      })
+      .when_some(skim.filter(|t| viewport.contains(*t)), |d, t| {
+        d.child(needle(span.fraction(t), ACCENT))
+      })
+      .map(|strip| Self::ruler_gestures(strip, wheel, timeline::Ruler::Tape, cx))
       .on_mouse_move(cx.listener(move |v, event: &gpui::MouseMoveEvent, _, cx| {
         if v.files.file_tape_id() == Some(id.as_str())
           && let Some(time) = hover
@@ -173,13 +212,15 @@ impl Review {
         .flex()
         .flex_col()
         .child(header)
+        .when(viewport.zoomed(), |d| d.child(self.tape_navigator(cx)))
         .child(band),
     )
   }
 
   fn file_tape_frames(&self, index: &Index, w: f32, h: f32, window: &Window, cx: &App) -> Div {
-    let count = index.entries.len();
-    let view = Viewport::fit(index.duration);
+    let view = self.projected_viewport();
+    let visible = index.visible(view);
+    let count = visible.len();
     let cell = (h - 2.) * 16. / 9.;
     let frame = |tile: Tile| {
       let (file, at) = index.at(tile.source_ms)?;
@@ -203,7 +244,8 @@ impl Review {
     let mut grid = FrameGrid::new(view, w, TAPE_THUMBNAILS - count);
     grid.fill_shots(h);
     let x = |t| (view.fraction(t) as f32 * w).round();
-    strip.children(index.entries.iter().enumerate().filter_map(|(row, entry)| {
+    strip.children(visible.filter_map(|row| {
+      let entry = &index.entries[row];
       let left = x(entry.span.start);
       let width = x(entry.span.end) - left;
       if width < 1. {
@@ -242,19 +284,24 @@ impl Review {
                 .when(width >= 135., |d| d.child(source_label(&file.name))),
             )
           })
-          .when_some(marks, |d, range| {
-            let start = x(entry.position(range.start)) - left;
-            let end = x(entry.position(range.end)) - left;
-            d.child(
-              div()
-                .absolute()
-                .left(px(start))
-                .bottom_0()
-                .w(px((end - start).max(1.)))
-                .h(px(3.))
-                .bg(rgb(ACCENT)),
-            )
-          }),
+          .when_some(
+            marks.filter(|range| {
+              entry.position(range.end) > view.start() && entry.position(range.start) < view.end()
+            }),
+            |d, range| {
+              let start = x(entry.position(range.start)) - left;
+              let end = x(entry.position(range.end)) - left;
+              d.child(
+                div()
+                  .absolute()
+                  .left(px(start))
+                  .bottom_0()
+                  .w(px((end - start).max(1.)))
+                  .h(px(3.))
+                  .bg(rgb(ACCENT)),
+              )
+            },
+          ),
       )
     }))
   }

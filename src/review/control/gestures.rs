@@ -26,9 +26,22 @@ pub(in crate::review) enum FileButton {
   ZoomRecording,
   FrameRecording,
   FileTape,
+  FrameFile,
   OpenTapeSkim,
   EndTapeSkim,
   FitTape,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(in crate::review) struct RulerGesture {
+  anchor: f32,
+  pixels: Option<i16>,
+  #[serde(default)]
+  alt: bool,
+  pinch: Option<f32>,
+  #[serde(default)]
+  file_tape: bool,
 }
 
 fn mouse_button(window: &mut Window, cx: &mut App, position: Point<Pixels>, down: bool) {
@@ -164,23 +177,30 @@ impl Review {
 
   pub(in crate::review) fn test_file_ruler(
     &self,
-    anchor: f32,
-    pixels: Option<i16>,
-    alt: bool,
-    pinch: Option<f32>,
+    gesture: RulerGesture,
     window: &mut Window,
     cx: &mut Context<Self>,
   ) -> Result<(), String> {
     use gpui::{Modifiers, PinchEvent, ScrollDelta, ScrollEvent, point};
     self.require_test_scene(window)?;
+    let RulerGesture {
+      anchor,
+      pixels,
+      alt,
+      pinch,
+      file_tape,
+    } = gesture;
     if !(0.0..=1.).contains(&anchor) {
       return Err("Use a ruler fraction between zero and one.".into());
     }
-    let bounds = self
-      .control
-      .file_ruler
-      .get()
-      .ok_or("Wait for the recording ruler.")?;
+    let bounds = if file_tape && self.files.file_tape_enabled() {
+      self.control.tape_strip.get()
+    } else if file_tape {
+      None
+    } else {
+      self.control.file_ruler.get()
+    }
+    .ok_or("Wait for the requested ruler.")?;
     let position = point(
       bounds.left() + bounds.size.width * anchor,
       bounds.center().y,

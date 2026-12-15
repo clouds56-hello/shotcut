@@ -501,7 +501,41 @@ impl Review {
           .gap(px(if grid { 0. } else { 4. }))
           .min_w(px(0.))
           .flex_1()
-          .child(title)
+          .child(
+            div()
+              .flex()
+              .items_center()
+              .min_w(px(0.))
+              .gap_1()
+              .child(title.flex_1())
+              .when(self.files.file_tape_range(i).is_some(), |d| {
+                let frame = entity.downgrade();
+                let button = icon_button(
+                  ("frame-file", i),
+                  Icon::ZoomFrames,
+                  false,
+                  format!("Frame on File Tape    {}", file.name),
+                )
+                .w(px(20.))
+                .h(px(17.))
+                .occlude()
+                .on_click(move |_, w, cx| {
+                  cx.stop_propagation();
+                  let _ = frame.update(cx, |v, cx| {
+                    if current(v) {
+                      let name = v.files.sources.items[i].name.clone();
+                      let _ = v.set_file_tape_window(Some(&name), None, None, None, cx);
+                      v.focus_player(w, cx);
+                    }
+                  });
+                });
+                #[cfg(feature = "visual-tests")]
+                let button = button.when(self.offscreen, |b| {
+                  b.child(self.measure_file_button(control::FileButton::FrameFile, i))
+                });
+                d.child(button)
+              }),
+          )
           .child(
             div()
               .flex()
@@ -545,7 +579,9 @@ impl Review {
           || count_label(file.clips.len()),
           |clip| clip.description.clone(),
         );
-      bar = bar.child(div().flex_1().min_w(px(0.)).truncate().child(message));
+      bar = bar
+        .children(self.files.file_tape_label(index, ACCENT, false))
+        .child(div().flex_1().min_w(px(0.)).truncate().child(message));
       // A pointer preview disappears as soon as it leaves the thumbnail.
       if !self.skim.pinned() {
         return bar;

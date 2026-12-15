@@ -80,12 +80,25 @@ impl Review {
 
   // Both the renderer and synchronous agent replies project the current clock.
   // A drag of a shot or the free navigator owns its viewport until release.
-  pub(super) fn projected_viewport(&self) -> Viewport {
+  fn overview_position(&self) -> Option<u64> {
+    if self.files.active() {
+      self.file_tape_position()
+    } else {
+      Some(self.tape_position())
+    }
+  }
+
+  pub(in crate::review) fn projected_viewport(&self) -> Viewport {
     let mut view = self.tape.viewport;
-    if !self.tape.enabled || self.tape.moving_shot() || self.tape.thumb_grab.is_some() {
+    if !(self.tape.enabled || self.files.file_tape_enabled())
+      || self.tape.moving_shot()
+      || self.tape.thumb_grab.is_some()
+    {
       return view;
     }
-    let position = self.tape_position();
+    let Some(position) = self.overview_position() else {
+      return view;
+    };
     view.set_pin(self.fixed_playhead().then_some(position));
     if !view.pinned()
       && view.zoomed()
@@ -105,7 +118,10 @@ impl Review {
 
   pub(in crate::review) fn follow_tape_view(&mut self) {
     let view = self.projected_viewport();
-    if self.tape.detached && self.tape.thumb_grab.is_none() && view.contains(self.tape_position()) {
+    if self.tape.detached
+      && self.tape.thumb_grab.is_none()
+      && self.overview_position().is_some_and(|t| view.contains(t))
+    {
       self.tape.resume_follow();
     }
     if self.tape.viewport != view {
@@ -260,10 +276,38 @@ impl Review {
       }
     }
     if self.tape.viewport != previous {
-      self.tape.detached = !self.tape.viewport.contains(self.tape_position());
+      self.tape.detached = self
+        .overview_position()
+        .is_none_or(|t| !self.tape.viewport.contains(t));
       self.tape.hover_ms = self.tape.viewport.hit(anchor);
+      if self.skim.on_file_tape()
+        && let Some(time) = self.tape.hover_ms
+      {
+        let _ = self.skim_file_tape(
+          time.min(self.tape.viewport.duration().saturating_sub(1)),
+          false,
+          cx,
+        );
+      }
       cx.notify();
     }
+  }
+
+  // File Tape and Clips share the upper navigator. The lower recording
+  // ruler keeps its own viewport and always uses source milliseconds.
+  pub(in crate::review) fn set_file_tape_viewport(
+    &mut self,
+    viewport: Viewport,
+    cx: &mut Context<Self>,
+  ) {
+    self.tape.viewport = viewport;
+    self.tape.detached = self
+      .file_tape_position()
+      .is_none_or(|at| !viewport.contains(at));
+    if self.skim.on_file_tape() && !self.skim.pinned() {
+      self.clear_skim(cx);
+    }
+    cx.notify();
   }
 
   fn move_navigator(&mut self, bounds: Bounds<Pixels>, x: Pixels, cx: &mut Context<Self>) {
@@ -274,15 +318,18 @@ impl Review {
       f32::from(x - bounds.left()) - grab,
       f32::from(bounds.size.width),
     );
-    self.tape.detached = !self.tape.viewport.contains(self.tape_position());
+    self.tape.detached = self
+      .overview_position()
+      .is_none_or(|t| !self.tape.viewport.contains(t));
     self.tape.hover_ms = None;
     cx.stop_propagation();
     cx.notify();
   }
 
-  pub(super) fn tape_navigator(&self, position: u64, cx: &mut Context<Self>) -> Div {
+  pub(in crate::review) fn tape_navigator(&self, cx: &Context<Self>) -> Div {
+    let position = self.overview_position();
     let viewport = self.tape.viewport;
-    let full = Viewport::fit(self.tape.map.duration_ms());
+    let full = Viewport::fit(viewport.duration());
     let geometry = Rc::new(Cell::new(None));
     let down = geometry.clone();
     let drag = geometry.clone();
@@ -295,7 +342,9 @@ impl Review {
           view.move_tape_drag(bounds, event.position, true, cx);
         }
         if view.tape.thumb_grab.take().is_some() {
-          view.tape.detached = !view.tape.viewport.contains(view.tape_position());
+          view.tape.detached = view
+            .overview_position()
+            .is_none_or(|t| !view.tape.viewport.contains(t));
           cx.notify();
         }
       };
@@ -325,12 +374,14 @@ impl Review {
             let edge = size.min(2.);
             bar(left, edge, 4., ACCENT);
             bar(left + size - edge, edge, 4., ACCENT);
-            bar(
-              (width - 2.) * full.fraction(position) as f32,
-              2.,
-              2.,
-              PLAYHEAD,
-            );
+            if let Some(position) = position {
+              bar(
+                (width - 2.) * full.fraction(position) as f32,
+                2.,
+                2.,
+                PLAYHEAD,
+              );
+            }
           },
         )
         .size_full(),

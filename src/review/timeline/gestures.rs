@@ -3,12 +3,19 @@
 use super::*;
 use gpui::{PinchEvent, ScrollEvent};
 
+#[derive(Clone, Copy)]
+pub(in crate::review) enum Ruler {
+  Tape,
+  Recording,
+}
+
 type Geometry = Rc<Cell<Option<Bounds<Pixels>>>>;
 
 impl Review {
   pub(in crate::review) fn ruler_gestures(
     strip: Stateful<Div>,
     bounds: Geometry,
+    ruler: Ruler,
     cx: &Context<Self>,
   ) -> Stateful<Div> {
     let wheel = bounds.clone();
@@ -25,12 +32,13 @@ impl Review {
             .modifiers
             .alt
             .then(|| 2.0f64.powf(f64::from(f32::from(distance)) / 120.));
-          v.browse_ruler(bounds, event.position.x, factor, distance, cx);
+          v.browse_ruler(ruler, bounds, event.position.x, factor, distance, cx);
         }
       }))
       .on_pinch(cx.listener(move |v, event: &PinchEvent, _, cx| {
         if let Some(bounds) = bounds.get() {
           v.browse_ruler(
+            ruler,
             bounds,
             event.position.x,
             Some(1. + f64::from(event.delta)),
@@ -43,6 +51,7 @@ impl Review {
 
   fn browse_ruler(
     &mut self,
+    ruler: Ruler,
     bounds: Bounds<Pixels>,
     x: Pixels,
     factor: Option<f64>,
@@ -55,10 +64,12 @@ impl Review {
     let width = bounds.size.width.max(px(1.));
     let anchor = f64::from(((x - bounds.left()) / width).clamp(0., 1.));
     let pan = -f64::from(distance / width);
-    if self.files.active() {
-      self.browse_file(anchor, factor, pan, cx);
-    } else if self.tape.enabled {
-      self.browse_tape(anchor, factor, pan, cx);
+    match ruler {
+      Ruler::Recording if self.files.active() => self.browse_file(anchor, factor, pan, cx),
+      Ruler::Tape if self.tape.enabled || self.files.file_tape_enabled() => {
+        self.browse_tape(anchor, factor, pan, cx)
+      }
+      _ => return,
     }
     cx.stop_propagation();
   }

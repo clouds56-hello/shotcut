@@ -381,7 +381,7 @@ impl Review {
       return Err("Load media and enable skimming first.".into());
     }
     if !self.can_show_skim() {
-      return Err("Pause playback before previewing the Source Tape.".into());
+      return Err("Pause playback before skimming the tape.".into());
     }
     self.start_skim(
       Target {

@@ -19,6 +19,12 @@ enum Request {
     source_ms: Option<u64>,
     tape_ms: Option<u64>,
   },
+  TapeView {
+    source_file: Option<String>,
+    zoom: Option<tape::Zoom>,
+    start_ms: Option<u64>,
+    span_ms: Option<u64>,
+  },
   Waveform {
     columns: Option<usize>,
   },
@@ -57,15 +63,7 @@ enum Request {
     click: Option<bool>,
   },
   #[cfg(feature = "visual-tests")]
-  TestRuler {
-    anchor: f32,
-    #[serde(default)]
-    pixels: Option<i16>,
-    #[serde(default)]
-    alt: bool,
-    #[serde(default)]
-    pinch: Option<f32>,
-  },
+  TestRuler(control::RulerGesture),
   Match {},
   FocusMatch {},
   MarkMatch {},
@@ -150,6 +148,14 @@ impl Review {
     let action: Request =
       serde_json::from_value(command).map_err(|_| "Invalid files action or fields.")?;
     match action {
+      Request::TapeView {
+        source_file,
+        zoom,
+        start_ms,
+        span_ms,
+      } => {
+        self.set_file_tape_window(source_file.as_deref(), zoom, start_ms, span_ms, cx)?;
+      }
       Request::Waveform { columns } => {
         let data = self.file_audio_columns(columns.unwrap_or(64))?;
         if self.offscreen {
@@ -290,7 +296,9 @@ impl Review {
           .checked_sub(1)
           .ok_or("Number source rows starting at one.")?;
         let index = match button {
-          control::FileButton::Usage => *self.files.visible.get(row).ok_or("No such file row.")?,
+          control::FileButton::Usage | control::FileButton::FrameFile => {
+            *self.files.visible.get(row).ok_or("No such file row.")?
+          }
           control::FileButton::LocateShot
           | control::FileButton::ReviewVisible
           | control::FileButton::ReviewCurrent
@@ -314,14 +322,7 @@ impl Review {
         self.test_tape_pointer(anchor, click.unwrap_or(false), window, cx)?;
       }
       #[cfg(feature = "visual-tests")]
-      Request::TestRuler {
-        anchor,
-        pixels,
-        alt,
-        pinch,
-      } => {
-        self.test_file_ruler(anchor, pixels, alt, pinch, window, cx)?;
-      }
+      Request::TestRuler(gesture) => self.test_file_ruler(gesture, window, cx)?,
       Request::Match {} => self.match_file(cx)?,
       Request::FocusMatch {} => self.focus_match(cx)?,
       Request::MarkMatch {} => self.mark_match(cx)?,

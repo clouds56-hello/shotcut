@@ -117,9 +117,9 @@ The scan uses directory entries and sizes in the configured media folder. It doe
 
 ### Review full recordings without creating clips
 
-Open Files, choose a filter and enable File Tape. The option is local to the Files tab and resumes when returning to it in the same window. It starts off. While enabled, the viewer obtains the playable video track bounds of the filtered files in the background. Cached track information is reused. No metadata files or timeline changes are needed.
+File Tape is off by default. Open Files, choose a filter and enable File Tape. The option is local to Files and stays enabled when you return to that tab in the same window. While enabled, the viewer obtains the playable video track bounds of the filtered files in the background. Cached track information is reused. No metadata files or timeline changes are needed.
 
-```json
+```jsonl
 {"op":"files","action":"open"}
 {"op":"files","action":"filter","scope":"unclipped","usage":"all","query":""}
 {"op":"view","file_tape":true,"skim":true}
@@ -134,9 +134,26 @@ Open Files, choose a filter and enable File Tape. The option is local to the Fil
 
 Check `capabilities.file_tape`, `state.view.file_tape` and `state.files.tape`. The last field is null outside File Tape. While reading, `status` is `reading` and `remaining` counts unprocessed paths. After `wait`, check for `ready` or `empty`. Use `file_count`, `skipped_count`, `duration_ms` and `id` to identify the playable set. Each `files.list` row has a half-open `tape_range` or null if excluded. Marked filters membership only. File Tape includes the complete recordings.
 
-`state.files.tape.section` is the one-based position in the playable list. Its `tape_ms` is the loaded position on the combined clock. Both are null for a file outside the results. `skim_ms` follows the preview. The top-level `state.source_ms`, `duration_ms`, `range` and `view.viewport` keep their single-file meanings. The top-level `tape_ms` stays null in Files. Seeking to a boundary opens the incoming file at its first video sample. The final endpoint is accepted for seek only. Use `files.skim` without a position to dismiss the preview.
+`state.files.tape.section` is the one-based position in the playable list. Its `tape_ms` is the loaded position on the combined clock. Both are null for a file outside the results. `skim_section` and `skim_ms` follow the preview, so a skim over a different recording leaves `section` and `tape_ms` intact. The top-level `state.source_ms`, `duration_ms`, `range` and `view.viewport` keep their single-file meanings. The top-level `tape_ms` stays null in Files. Seeking to a boundary opens the incoming file at its first video sample. The final endpoint is accepted for seek only. Use `files.skim` without a position to dismiss the preview.
 
 Send the observed `id` as `if_file_tape` to guard a position against a change of file order or track bounds. The `view` watch cursor follows the tape ID, and `playback` tracks the loaded recording and preview. A change of filters keeps the loaded frame. If the file falls outside a nonempty tape, explicit forward playback starts at the beginning and reverse starts at the end. Playback stops naturally at either end. Clip creation and marks still use source times in the loaded recording.
+
+#### Frame a recording on File Tape
+
+```jsonl
+{"op":"files","action":"tape_view","source_file":"take.mp4"}
+{"op":"files","action":"tape_view","start_ms":3500,"span_ms":2000}
+{"op":"files","action":"tape_view","zoom":"center"}
+{"op":"files","action":"tape_view","zoom":"fit"}
+```
+
+Choose one of the following options per request. Only the upper strip changes. The current file, source time, lower ruler, marks and tape ID stay in place.
+
+- Pass `source_file` from a playable `files.list` row to frame the whole recording with a little context on either side. The filmstrip button beside each filename does the same.
+- Pass `start_ms` on the tape clock to pan. Supply a positive `span_ms` to change scale at the same time. The window stays within the tape and has a one-second minimum unless the tape is shorter.
+- Use a value from `capabilities.file_tape_zoom`. The `recording` and `center` actions frame the loaded file and center the playhead respectively. Both require a loaded file on the tape. Use `in` or `out` for a factor of two, anchored at the playhead when visible and the middle otherwise. Use `fit` for the full tape.
+
+Read `state.files.tape.viewport` for the visible `start` and `end` in tape milliseconds and `visible_files` for the number of recordings intersecting that window. The `view` watch cursor tracks this window while paused. A change to the filtered set fits the new tape. The lower ruler still uses `view.zoom` and `state.view.viewport` in source time.
 
 ### Review saved clips from matching recordings
 
@@ -514,9 +531,9 @@ To test a rendered handle, set marks, wait for the scene and send `{"op":"marks"
 
 With `visual-tests` in a settled offscreen window, `{"op":"source_tape","action":"test_pointer","anchor":0.7}` moves over the upper filmstrip. The anchor is in the half-open interval from zero to one. Add `"click":true` to seek or omit the anchor to leave the strip. Use `files.test_click` with row one and `open_tape_skim` or `end_tape_skim` to exercise the pinned preview controls.
 
-For File Tape, click its toolbar icon with `{"op":"files","action":"test_click","button":"file_tape","row":1}`. Use `{"op":"files","action":"test_tape_pointer","anchor":0.75}` for a hover, include `"click":true` to seek or omit the anchor to leave the strip.
+For File Tape, click its toolbar icon with `{"op":"files","action":"test_click","button":"file_tape","row":1}`. Use `{"op":"files","action":"test_tape_pointer","anchor":0.75}` for a hover, include `"click":true` to seek or omit the anchor to leave the strip. Use `{"op":"files","action":"test_click","button":"frame_file","row":3}` for the third filtered row in either layout.
 
-Test the recording ruler with `{"op":"files","action":"test_ruler","anchor":0.25,"pinch":0.5}` or `{"op":"files","action":"test_ruler","anchor":0.25,"pixels":120,"alt":true}`. The anchor is a fraction of the measured strip width. Omit `alt` to pan. These events are likewise restricted to a settled offscreen test scene.
+Test the recording ruler with `{"op":"files","action":"test_ruler","anchor":0.25,"pinch":0.5}` or `{"op":"files","action":"test_ruler","anchor":0.25,"pixels":120,"alt":true}`. Add `"file_tape":true` to target the upper ruler. The anchor is a fraction of the measured strip width. Omit `alt` to pan. These events are likewise restricted to a settled offscreen test scene.
 
 Use `{"op":"files","action":"test_click","button":"usage","row":1}` to click a visible recording's shot count in the filtered list or grid. Use `button:"locate_shot"` for the source button in the Shots list. Use `button:"frame_recording"` with a one-based section number to click its visible band below the Source Tape. Other rows start at one in display order. These test actions use measured button positions in a settled hidden viewer with `visual-tests` enabled.
 

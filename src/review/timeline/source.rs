@@ -103,6 +103,8 @@ impl Review {
     let selection = self.selection();
     let origin = self.origin_controls(width, cx);
     let matched = origin.is_some();
+    let file_tape = self.files.file_tape_enabled();
+    let compact_tape = file_tape && width < px(820.);
     let marks = self.source_marks();
     let edge_time = |id: &'static str, ms, edge, label: &'static str| {
       timecode(format_time(ms))
@@ -125,8 +127,14 @@ impl Review {
       .flex()
       .items_center()
       .gap_2()
+      .when(compact_tape, |d| d.gap_1())
       .h(px(if clip.is_some() { 40. } else { 34. }))
       .children(origin)
+      .when(file_tape && !matched, |bar| {
+        bar.when_some(self.files.selected_index(), |bar, file| {
+          bar.children(self.files.file_tape_label(file, MUTED, compact_tape))
+        })
+      })
       .map(|bar| {
         if let Some(range) = &selection {
           let duration = format_time(range.end - range.start);
@@ -141,14 +149,16 @@ impl Review {
             })
           {
             return bar.child(
-              div().id("marked-duration").tooltip(hint(bounds)).child(
-                timecode(if width < px(515.) || (matched && width < px(660.)) {
-                  duration
-                } else {
-                  format!("Marked  {duration}")
+              div()
+                .id("marked-duration")
+                .flex()
+                .items_center()
+                .gap_1()
+                .tooltip(hint(format!("Marked range    {bounds}")))
+                .when(!matched || width >= px(660.), |d| {
+                  d.child(Icon::MarkRange.glyph(ACCENT).size(px(16.)).flex_none())
                 })
-                .text_color(rgb(ACCENT)),
-              ),
+                .child(timecode(duration).text_color(rgb(ACCENT))),
             );
           }
           bar
@@ -190,6 +200,12 @@ impl Review {
           .when_some(self.status.as_ref(), |message, text| {
             message.child(text.clone())
           })
+          .when(
+            self.status.is_none() && file_tape && width >= px(880.),
+            |message| {
+              message.when_some(self.files.selected(), |d, f| d.child(source_label(&f.name)))
+            },
+          )
           .when(self.status.is_none() && self.tape.enabled, |message| {
             message.when_some(clip, |d, clip| {
               d.flex()

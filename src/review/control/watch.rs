@@ -184,6 +184,9 @@ fn view_token(state: &Value) -> String {
       &state["files"]["pool_usage_id"],
       &state["files"]["visible_clip_count"],
       &state["files"]["waveform"]["status"],
+      state["files"]["tape"]["viewport"]
+        .as_object()
+        .filter(|_| state["playing"] != true),
     ))
   };
   if state["playing"] == true && view["fixed_playhead"] == true {

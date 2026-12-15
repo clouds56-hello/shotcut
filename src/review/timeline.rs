@@ -1,4 +1,5 @@
 mod gestures;
+pub(super) use gestures::Ruler;
 mod source;
 use super::*;
 use crate::thumbnails::CLIP_THUMBNAILS;
@@ -308,7 +309,9 @@ impl Review {
       } else {
         "player-scrubber"
       })
-      .when(detail, |d| Self::ruler_gestures(d, wheel, cx))
+      .when(detail, |d| {
+        Self::ruler_gestures(d, wheel, Ruler::Recording, cx)
+      })
       .relative()
       .w_full()
       .h(px(height))

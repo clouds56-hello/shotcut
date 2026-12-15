@@ -63,10 +63,13 @@ fn file_tape_indexes_whole_files_without_creating_clips_or_moving_marks() {
   assert_eq!(v.state["files"]["skim"]["source_file"], "z.mp4");
   assert_eq!(v.state["files"]["skim"]["source_ms"], 0);
   assert_eq!(v.state["files"]["tape"]["skim_ms"], 3000);
+  assert_eq!(v.state["files"]["tape"]["skim_section"], 2);
+  assert_eq!(v.state["files"]["tape"]["section"], 1);
   assert_eq!(v.state["files"]["tape"]["tape_ms"], 600);
   assert_eq!(v.state["range"], saved["range"]);
   assert_eq!(v.call(json!({"op":"reference"}))["data"], reference);
   v.change(json!({"op":"files","action":"skim"}));
+  assert!(v.state["files"]["tape"]["skim_section"].is_null());
   v.change(seek(3000));
   assert_eq!(v.state["files"]["tape"]["section"], 2);
   assert_eq!(v.state["source_ms"], 0);
@@ -146,6 +149,9 @@ fn cross(v: &mut Viewer, reverse: bool) {
   let action = if reverse { "reverse" } else { "play" };
   let target = if reverse { "a.mp4" } else { "z.mp4" };
   v.change(json!({"op":"seek","tape_ms":start}));
+  // Put the next cut exactly at the visible edge before crossing it.
+  let left = if reverse { 3000 } else { 2000 };
+  v.change(json!({"op":"files","action":"tape_view","start_ms":left,"span_ms":1000}));
   let playing = v.call(json!({"op":"transport","action":action}));
   let deadline = Instant::now() + Duration::from_secs(7);
   loop {
@@ -171,6 +177,11 @@ fn cross(v: &mut Viewer, reverse: bool) {
   assert_eq!(v.state["files"]["source_file"], target);
   assert_eq!(v.state["files"]["dimensions"], json!([160, 90]));
   assert_eq!(v.state["view"]["viewport"], json!(0..3000));
+  let tape = &v.state["files"]["tape"];
+  let left = tape["viewport"]["start"].as_u64().unwrap();
+  let right = tape["viewport"]["end"].as_u64().unwrap();
+  assert_eq!(right - left, 1000);
+  assert!((left..=right).contains(&tape["tape_ms"].as_u64().unwrap()));
   assert_eq!(v.state["range"].is_null(), !reverse);
 }
 
@@ -198,4 +209,81 @@ fn file_tape_handoffs_follow_filtered_recordings_in_both_directions() {
   v.wait_for(pause["state"]["revision"].as_u64().unwrap());
   assert_eq!(v.state["files"]["tape"]["section"], 1);
   assert_eq!(v.state["range"], json!(200..1240));
+}
+
+#[test]
+#[ignore = "checks the two independent time rulers in a hidden viewer"]
+fn file_tape_view_frames_other_recordings_without_seeking_or_changing_the_source_ruler() {
+  let (_dir, root) = folder();
+  fixtures(&root);
+  for name in ["a.mp4", "b.mp4", "z.mp4"] {
+    add_file(&root, name);
+  }
+  let mut v = Viewer::launch(&root);
+  v.change(json!({"op":"files","action":"open","source_file":"a.mp4","source_ms":440}));
+  let focus = json!({"op":"files","action":"tape_view","source_file":"sample.mp4"});
+  let zoom = |action: &str| json!({"op":"files","action":"tape_view","zoom":action});
+  v.reject(focus.clone());
+  v.change(tape(true));
+  v.change(json!({"op":"marks","action":"set","start_ms":120,"end_ms":880}));
+  let original = v.state.clone();
+  let stable = |s: &Value| {
+    assert_eq!(s["files"]["source_file"], original["files"]["source_file"]);
+    assert_eq!(s["source_ms"], original["source_ms"]);
+    assert_eq!(s["range"], original["range"]);
+    assert_eq!(s["view"]["viewport"], original["view"]["viewport"]);
+    assert_eq!(s["view"]["file_tape_id"], original["view"]["file_tape_id"]);
+  };
+  let before = v.watch_cursor();
+  v.change(focus.clone());
+  let after = v.watch_cursor();
+  assert_ne!(before["view"], after["view"]);
+  assert_eq!(before["playback"], after["playback"]);
+  let framed = json!(5625..9375);
+  assert_eq!(v.state["files"]["tape"]["viewport"], framed);
+  assert_eq!(v.state["files"]["tape"]["visible_files"], 3);
+  stable(&v.state);
+  v.reject(zoom("clip"));
+  v.reject(json!({"op":"files","action":"tape_view","source_file":"missing.mp4"}));
+  v.reject(json!({"op":"files","action":"tape_view","source_file":"b.mp4","zoom":"in"}));
+  v.reject(json!({"op":"files","action":"tape_view","start_ms":12000}));
+  v.reject(json!({"op":"files","action":"tape_view","start_ms":1,"span_ms":0}));
+  v.change(json!({"op":"files","action":"tape_view","start_ms":4200,"span_ms":2000}));
+  assert_eq!(v.state["files"]["tape"]["viewport"], json!(4200..6200));
+  v.change(zoom("center"));
+  assert_eq!(v.state["files"]["tape"]["viewport"], json!(0..2000));
+  v.change(zoom("recording"));
+  assert_eq!(v.state["files"]["tape"]["viewport"], json!(0..3750));
+  v.change(zoom("in"));
+  assert_eq!(v.state["files"]["tape"]["viewport"], json!(220..2095));
+  v.change(zoom("out"));
+  assert_eq!(v.state["files"]["tape"]["viewport"], json!(0..3750));
+  v.change(zoom("fit"));
+  assert_eq!(v.state["files"]["tape"]["viewport"], json!(0..12000));
+  stable(&v.state);
+  #[cfg(feature = "visual-tests")]
+  {
+    for mode in ["list", "grid"] {
+      v.change(json!({"op":"view","file_mode":mode}));
+      v.change(json!({"op":"files","action":"test_click","button":"frame_file","row":3}));
+      assert_eq!(v.state["files"]["tape"]["viewport"], framed);
+      stable(&v.state);
+      v.change(
+        json!({"op":"files","action":"test_ruler","file_tape":true,"anchor":0.5,"pinch":1.0}),
+      );
+      let viewport = &v.state["files"]["tape"]["viewport"];
+      assert_eq!(
+        viewport["end"].as_u64().unwrap() - viewport["start"].as_u64().unwrap(),
+        1875
+      );
+      stable(&v.state);
+      v.change(zoom("fit"));
+    }
+  }
+  v.change(focus.clone());
+  v.change(json!({"op":"files","action":"filter","scope":"unclipped"}));
+  assert_eq!(v.state["files"]["tape"]["viewport"], json!(0..9000));
+  v.reject(focus);
+  v.change(tape(false));
+  v.reject(zoom("center"));
 }
