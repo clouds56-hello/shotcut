@@ -5,6 +5,38 @@ use std::collections::HashMap;
 mod panels;
 pub(super) use panels::{Panel, PanelDrag};
 
+/// Paint above a list without adding a scrollable item or intercepting input.
+/// The handle owns the viewport, including any header or footer exclusions.
+pub(super) fn scroll_indicator(scroll: &gpui::ScrollHandle) -> impl IntoElement + use<> {
+  let handle = scroll.clone();
+  canvas(
+    |_, _, _| {},
+    move |_, (), window, _| {
+      let bounds = handle.bounds();
+      let travel = handle.max_offset().y;
+      let height = bounds.size.height;
+      if travel <= px(0.5) || height < px(16.) {
+        return;
+      }
+      let thumb = (height * (height / (height + travel))).max(px(14.));
+      let position = (-handle.offset().y / travel).clamp(0., 1.);
+      window.paint_quad(gpui::fill(
+        Bounds::new(
+          gpui::point(
+            bounds.right() - px(3.),
+            bounds.top() + (height - thumb) * position,
+          ),
+          gpui::size(px(2.), thumb),
+        ),
+        rgb(0x71818c),
+      ));
+    },
+  )
+  .absolute()
+  .inset_0()
+  .size_full()
+}
+
 #[derive(Default)]
 struct Visit {
   layout: Layout,

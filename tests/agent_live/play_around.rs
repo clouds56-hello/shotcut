@@ -175,13 +175,7 @@ fn play_around_remains_reachable_in_compact_and_expanded_viewers() {
     let path = root.path().canonicalize().unwrap();
     fs::set_permissions(&path, fs::Permissions::from_mode(0o700)).unwrap();
     project_fixtures(&path);
-    let session = path.join("clips/.clip-review");
-    fs::create_dir_all(&session).unwrap();
-    let placement = json!({"window":{
-      "display_index":0, "titlebar_height":28,
-      "frame":{"origin":{"x":40,"y":30},"size":{"width":820,"height":568}}
-    }});
-    fs::write(session.join("session.json"), placement.to_string()).unwrap();
+    let session = narrow_session(&path);
     let mut v = Viewer::launch_with(&path, args);
     for page in ["files", "clips", "sequence"] {
       match page {

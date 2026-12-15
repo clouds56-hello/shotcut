@@ -1,5 +1,82 @@
 use super::*;
 
+#[cfg(feature = "visual-tests")]
+#[test]
+#[ignore = "clicks the shot sections and history in the smallest hidden viewer"]
+fn compact_inspector_keeps_transition_and_session_changes_available_after_edits() {
+  let dir = tempfile::tempdir().unwrap();
+  let root = dir.path().canonicalize().unwrap();
+  fs::set_permissions(&root, fs::Permissions::from_mode(0o700)).unwrap();
+  project_fixtures(&root);
+  let session = narrow_session(&root);
+  let mut v = Viewer::launch_with(&root, &["--project", "project.json", "--resume"]);
+  v.change(json!({"op":"project","action":"open","sequence_id":"first"}));
+  v.change(json!({"op":"view","media_pool":false,"inspector":true,"inspector_width":250}));
+  let click = |v: &mut Viewer, control: &str, expected: &str| {
+    v.change(json!({"op":"test_monitor","control":control}));
+    assert_eq!(v.state["view"]["inspector_section"], expected, "{control}");
+  };
+  let check_unsaved = |v: &Viewer, label: &str| {
+    let shot = v.call(json!({"op":"window_frame"}));
+    let file = session
+      .join("ui-checks")
+      .join(shot["data"]["file"].as_str().unwrap());
+    let image = image::open(file).unwrap().into_rgb8();
+    // The amber status extends beyond the history glyph, including after
+    // rendering. A saved image does not save an edit.
+    let x = image.width() - 250;
+    let highlighted = (x + 32..x + 82)
+      .filter(|&x| {
+        (287..305).any(|y| {
+          let [r, g, b] = image.get_pixel(x, y).0;
+          r > 145 && r > g && g.saturating_sub(b) > 12
+        })
+      })
+      .count();
+    assert!(
+      highlighted > 20,
+      "{label}: {highlighted} highlighted columns"
+    );
+  };
+  click(&mut v, "inspect-transition", "transition");
+  click(&mut v, "inspect-transition", "overview");
+  v.change(json!({"op":"trim","shots":[
+    {"shot_id":"cutaway","start_ms":320},
+    {"shot_id":"second-shot-id","end_ms":1780}
+  ]}));
+  let before = v.timeline();
+  let playhead = v.state["tape_ms"].clone();
+  check_unsaved(&v, "after trim");
+  click(&mut v, "inspect-changes", "history");
+  click(&mut v, "inspect-overview", "overview");
+  for section in ["transition", "look", "filters", "color", "speed", "camera"] {
+    let control = format!("inspect-{section}");
+    click(&mut v, &control, section);
+    click(&mut v, &control, "overview");
+  }
+  click(&mut v, "render-still", "overview");
+  let deadline = Instant::now() + Duration::from_secs(20);
+  loop {
+    let status = v.call(json!({"op":"render","action":"status"}));
+    let job = &status["data"];
+    if job["status"] == "completed" {
+      let file = job["output"].as_str().unwrap();
+      assert!(file.ends_with(".png") && session.join("renders").join(file).is_file());
+      break;
+    }
+    assert_eq!(job["status"], "running", "{job}");
+    assert!(Instant::now() < deadline);
+    thread::sleep(Duration::from_millis(50));
+  }
+  v.wait_for(v.state["revision"].as_u64().unwrap());
+  check_unsaved(&v, "after render");
+  click(&mut v, "inspect-changes", "history");
+  click(&mut v, "inspect-overview", "overview");
+  click(&mut v, "inspect-transition", "transition");
+  assert_eq!(v.state["tape_ms"], playhead);
+  assert_eq!(v.timeline(), before);
+}
+
 fn dissolve() -> (tempfile::TempDir, Viewer) {
   let dir = tempfile::tempdir().unwrap();
   let root = dir.path().canonicalize().unwrap();

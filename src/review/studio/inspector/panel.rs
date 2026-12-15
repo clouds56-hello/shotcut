@@ -8,6 +8,7 @@ impl Review {
     cx: &Context<Self>,
   ) -> Div {
     let panel = div()
+      .relative()
       .flex_none()
       .w(px(f32::from(width)))
       .flex()
@@ -22,7 +23,9 @@ impl Review {
     let full = section == Section::History;
     // In short windows, fixed Changes and Render rows consume up to half
     // the Inspector. Allow them to scroll with the expanded parameters.
-    let compact = !full && section != Section::Overview && height < px(760.);
+    let short = height < px(760.);
+    let compact_overview = short && section == Section::Overview;
+    let compact = short && !full && !compact_overview;
     let focus = (section, compact);
     let scroll = &self.studio.parameters;
     if self.studio.parameter_focus.replace(Some(focus)) != Some(focus)
@@ -52,7 +55,7 @@ impl Review {
     }
     // Keep at least a couple of revisions readable when the branch strip is
     // open. Back to shot restores the shot heading and render actions.
-    let short_history = revisions.is_some() && height < px(760.);
+    let short_history = revisions.is_some() && short;
     let header = section_header("Inspector")
       .child(
         div()
@@ -94,21 +97,57 @@ impl Review {
             )
           })
           .when(self.studio.section == Section::Overview, |d| {
-            d.child(shot_ranges(&info))
+            d.child(shot_ranges(&info, compact_overview))
           })
           .when(compact, |d| {
             d.child(self.changes_panel(false, cx))
-              .child(self.output_panel(cx))
+              .child(self.output_panel(false, cx))
           })
           .when(full, |d| d.child(self.changes_panel(true, cx))),
       )
       .children(revisions)
-      .when(!compact && !full, |d| {
-        d.child(self.changes_panel(false, cx))
-      })
+      .when(!short && !full, |d| d.child(self.changes_panel(false, cx)))
       .when(!compact && !short_history, |d| {
-        d.child(self.output_panel(cx))
+        d.child(self.output_panel(compact_overview, cx))
       })
+      .child(workspace::scroll_indicator(scroll))
+  }
+
+  fn section_link(
+    &self,
+    section: Section,
+    title: String,
+    contents: Div,
+    cx: &Context<Self>,
+  ) -> Stateful<Div> {
+    let id = match section {
+      Section::Camera => "inspect-camera",
+      Section::Speed => "inspect-speed",
+      Section::Color => "inspect-color",
+      Section::Filters => "inspect-filters",
+      Section::Look => "inspect-look",
+      Section::Transition => "inspect-transition",
+      Section::History => "inspect-changes",
+      Section::Overview => "inspect-overview",
+    };
+    let button = contents
+      .id(id)
+      .role(gpui::Role::Button)
+      .aria_label(title.clone())
+      .cursor_pointer()
+      .tooltip(hint(title))
+      .on_click(cx.listener(move |v, _, w, cx| {
+        v.studio.section = if v.studio.section == section {
+          Section::Overview
+        } else {
+          section
+        };
+        v.focus_player(w, cx);
+        cx.notify();
+      }));
+    #[cfg(feature = "visual-tests")]
+    let button = button.when(self.offscreen, |b| b.child(self.measure_monitor(id)));
+    button
   }
 
   fn module_row(&self, i: usize, m: &Module, t: u64, compact: bool, cx: &Context<Self>) -> Div {
@@ -157,6 +196,12 @@ impl Review {
       )
       .when_some(field, |d, field| {
         d.cursor_pointer()
+          .role(gpui::Role::Button)
+          .aria_label(format!(
+            "{} {}",
+            if off { "Restore" } else { "Bypass" },
+            m.label
+          ))
           .hover(|s| s.bg(rgb(BORDER)))
           .on_click(cx.listener(move |v, _, w, cx| {
             v.toggle_bypass(field, cx);
@@ -174,45 +219,46 @@ impl Review {
           .pr_1()
           .when(open, |d| d.bg(rgb(RAISED)))
           .child(
-            div()
-              .id(("open-module", i))
-              .h_full()
-              .pl_2()
-              .flex_1()
-              .min_w(px(0.))
-              .flex()
-              .items_center()
-              .gap_1()
-              .cursor_pointer()
-              .hover(|s| s.bg(rgb(RAISED)))
-              .tooltip(hint(format!("{}   ·   {tip}   ·   {}", m.label, m.summary)))
-              .child(
-                div()
-                  .text_color(rgb(MUTED))
-                  .w(px(9.))
-                  .child(if open { "⌄" } else { "›" }),
-              )
-              .child(
-                div()
-                  .flex_none()
-                  .text_color(rgb(if open { ACCENT } else { TEXT }))
-                  .child(m.label),
-              )
-              .child(
-                div()
-                  .flex_1()
-                  .min_w(px(0.))
-                  .truncate()
-                  .text_right()
-                  .text_color(rgb(if off { color } else { MUTED }))
-                  .text_size(px(11.))
-                  .child(label),
-              )
-              .on_click(cx.listener(move |v, _, w, cx| {
-                v.studio.section = if open { Section::Overview } else { section };
-                v.focus_player(w, cx);
-                cx.notify();
-              })),
+            self.section_link(
+              section,
+              format!(
+                "{} {}   ·   {tip}   ·   {}",
+                if open { "Collapse" } else { "Expand" },
+                m.label,
+                m.summary
+              ),
+              div()
+                .h_full()
+                .pl_2()
+                .flex_1()
+                .min_w(px(0.))
+                .flex()
+                .items_center()
+                .gap_1()
+                .hover(|s| s.bg(rgb(RAISED)))
+                .child(div().text_color(rgb(MUTED)).w(px(9.)).child(if open {
+                  "⌄"
+                } else {
+                  "›"
+                }))
+                .child(
+                  div()
+                    .flex_none()
+                    .text_color(rgb(if open { ACCENT } else { TEXT }))
+                    .child(m.label),
+                )
+                .child(
+                  div()
+                    .flex_1()
+                    .min_w(px(0.))
+                    .truncate()
+                    .text_right()
+                    .text_color(rgb(if off { color } else { MUTED }))
+                    .text_size(px(11.))
+                    .child(label),
+                ),
+              cx,
+            ),
           )
           .child(indicator),
       )
@@ -242,23 +288,28 @@ impl Review {
       })
   }
 
-  fn changes_panel(&self, full: bool, cx: &Context<Self>) -> Div {
-    let mut history = self.tape.changes().peekable();
-    let has_edits = history.peek().is_some();
+  fn changes_labels(&self, has_edits: bool) -> (String, &'static str) {
     let baseline = self
       .preview
       .as_ref()
       .and_then(|p| p.version)
       .map_or_else(|| "Base cut".into(), |v| format!("v{v}"));
-    let status = if self.tape.historical.is_some() {
-      "Revision preview"
+    let (status, short) = if self.tape.historical.is_some() {
+      ("Revision preview", "Revision preview")
     } else if self.sequence_changed() {
-      "Unsaved changes"
+      ("Unsaved changes", "Unsaved")
     } else if has_edits {
-      "Saved state"
+      ("Saved state", "Saved")
     } else {
-      "No edits this session"
+      ("No edits this session", "No edits")
     };
+    (format!("{baseline}   ·   {status}"), short)
+  }
+
+  fn changes_panel(&self, full: bool, cx: &Context<Self>) -> Div {
+    let mut history = self.tape.changes().peekable();
+    let has_edits = history.peek().is_some();
+    let (label, _) = self.changes_labels(has_edits);
     let expanded = self.studio.section != Section::Overview && !full;
     let rows = history
       .take(if full {
@@ -306,27 +357,30 @@ impl Review {
           .gap_1()
           .h(px(30.))
           .child(
-            div()
-              .id("inspect-changes")
-              .cursor_pointer()
-              .flex_1()
-              .text_size(px(12.))
-              .font_weight(gpui::FontWeight::SEMIBOLD)
-              .hover(|s| s.text_color(rgb(ACCENT)))
-              .child(if full {
-                "‹   Back to shot"
+            self.section_link(
+              if full {
+                Section::Overview
               } else {
-                "Changes   ›"
-              })
-              .on_click(cx.listener(move |v, _, w, cx| {
-                v.studio.section = if full {
-                  Section::Overview
+                Section::History
+              },
+              if full {
+                "Back to shot"
+              } else {
+                "Show session changes"
+              }
+              .into(),
+              div()
+                .flex_1()
+                .text_size(px(12.))
+                .font_weight(gpui::FontWeight::SEMIBOLD)
+                .hover(|s| s.text_color(rgb(ACCENT)))
+                .child(if full {
+                  "‹   Back to shot"
                 } else {
-                  Section::History
-                };
-                v.focus_player(w, cx);
-                cx.notify();
-              })),
+                  "Changes   ›"
+                }),
+              cx,
+            ),
           )
           .when(full, |row| row.child(self.order_controls(cx)))
           .when(!full, |row| {
@@ -335,7 +389,7 @@ impl Review {
                 .min_w(px(0.))
                 .truncate()
                 .text_color(rgb(MUTED))
-                .child(format!("{baseline}   ·   {status}")),
+                .child(label.clone()),
             )
           }),
       )
@@ -343,12 +397,7 @@ impl Review {
         d.child(div().py_1().text_color(rgb(MUTED)).child("Session edits"))
       })
       .when(full, |d| {
-        d.child(
-          div()
-            .pb_1()
-            .text_color(rgb(MUTED))
-            .child(format!("{baseline}   ·   {status}")),
-        )
+        d.child(div().pb_1().text_color(rgb(MUTED)).child(label))
       })
       .when(!expanded && self.sequence_music_changed(), |d| {
         d.child(div().text_color(rgb(0xf2b76a)).child("Soundtrack changed"))
@@ -356,14 +405,59 @@ impl Review {
       .children(rows)
   }
 
-  fn output_panel(&self, cx: &Context<Self>) -> Div {
+  fn changes_shortcut(&self, icon_only: bool, cx: &Context<Self>) -> Stateful<Div> {
+    let (detail, label) = self.changes_labels(self.tape.changes().next().is_some());
+    let color = if self.sequence_changed() {
+      0xf2b76a
+    } else {
+      MUTED
+    };
+    let mut tip = format!("Show session changes    {detail}");
+    if self.sequence_music_changed() {
+      tip.push_str("   ·   Soundtrack changed");
+    }
+    self.section_link(
+      Section::History,
+      tip,
+      div()
+        .rounded(px(3.))
+        .hover(|s| s.bg(rgb(BORDER)))
+        .flex()
+        .items_center()
+        .gap_1()
+        .px_1()
+        .h(px(26.))
+        .child(Icon::History.glyph(color))
+        .when_else(
+          icon_only,
+          |d| d.flex_none(),
+          |d| {
+            d.flex_1().min_w(px(0.)).child(
+              div()
+                .truncate()
+                .text_color(rgb(color))
+                .text_size(px(11.))
+                .child(label),
+            )
+          },
+        ),
+      cx,
+    )
+  }
+
+  fn output_panel(&self, compact: bool, cx: &Context<Self>) -> Div {
     let job = self.render_state();
     let status = job["status"].as_str().unwrap_or("idle");
     let busy = matches!(status, "running" | "cancelling");
     let current = job["sequence_id"].as_str() == self.tape.sequence_id.as_deref();
     let view = self.studio.view;
     let render = |id: &'static str, icon, tip: &'static str, command: Value| {
-      icon_button(id, icon, false, tip).when_else(
+      let button = icon_button(id, icon, false, tip);
+      #[cfg(feature = "visual-tests")]
+      let button = button.when(self.offscreen && !busy, |b| {
+        b.child(self.measure_monitor(id))
+      });
+      button.when_else(
         busy,
         |b| b.opacity(0.4).cursor_default(),
         |b| {
@@ -387,38 +481,50 @@ impl Review {
       "end_ms": timing.end_ms(row),
     });
     let export = json!({"op": "render", "action": "export"});
+    let cancelled = current && status == "cancelled";
     div()
       .flex_none()
       .border_t_1()
       .border_color(rgb(BASE))
-      .p_2()
+      .px_2()
+      .when_else(
+        compact,
+        |d| d.flex().items_center().gap_1().py_1(),
+        |d| d.py_2(),
+      )
+      .when(compact, |d| d.child(self.changes_shortcut(cancelled, cx)))
       .when(current && status == "completed", |d| {
         let file = job["output"].as_str().unwrap_or_default().to_owned();
-        d.child(
+        let tip = format!("Show rendered file in Finder   ·   {file}");
+        let reveal = if compact {
+          icon_button("last-render", Icon::Folder, true, tip).w(px(24.))
+        } else {
           div()
             .id("last-render")
             .text_size(px(11.))
             .text_color(rgb(ACCENT))
             .pb_1()
+            .role(gpui::Role::Button)
+            .aria_label(tip.clone())
             .cursor_pointer()
-            .tooltip(hint("Show rendered file in Finder"))
+            .tooltip(hint(tip))
             .child(
               div()
                 .truncate()
                 .text_ellipsis_middle()
-                .child(format!("Saved   ·   {file}")),
+                .child(format!("Rendered   ·   {file}")),
             )
-            .on_click(cx.listener(move |v, _, _, cx| {
-              if let Ok(dir) = v.studio_dir("renders") {
-                cx.reveal_path(&dir.join(&file));
-              }
-            })),
-        )
+        };
+        d.child(reveal.on_click(cx.listener(move |v, _, _, cx| {
+          if let Ok(dir) = v.studio_dir("renders") {
+            cx.reveal_path(&dir.join(&file));
+          }
+        })))
       })
-      .when(current && status == "cancelled", |d| {
+      .when(cancelled, |d| {
         d.child(
           div()
-            .pb_1()
+            .when_else(compact, |d| d.flex_1().truncate(), |d| d.pb_1())
             .text_size(px(11.))
             .text_color(rgb(MUTED))
             .child("Render cancelled"),
@@ -426,10 +532,13 @@ impl Review {
       })
       .child(
         div()
+          .flex_none()
           .flex()
-          .gap_2()
+          .when_else(compact, |d| d.gap_1(), |d| d.gap_2())
           .items_center()
-          .child(div().flex_1().text_color(rgb(MUTED)).child("Render"))
+          .when(!compact, |d| {
+            d.child(div().flex_1().text_color(rgb(MUTED)).child("Render"))
+          })
           .child(render(
             "render-still",
             Icon::Camera,
@@ -452,7 +561,7 @@ impl Review {
   }
 }
 
-fn shot_ranges(info: &Inspector<'_>) -> Div {
+fn shot_ranges(info: &Inspector<'_>, compact: bool) -> Div {
   let line = |label: &'static str, range: &Range<u64>| {
     div()
       .flex()
@@ -465,9 +574,9 @@ fn shot_ranges(info: &Inspector<'_>) -> Div {
       .child(timecode(format_time(range.end)).text_size(px(10.)))
   };
   div()
-    .mt_2()
+    .when(!compact, |d| d.mt_2())
     .px_3()
-    .py_2()
+    .when_else(compact, |d| d.py_1(), |d| d.py_2())
     .text_size(px(11.))
     .border_t_1()
     .border_color(rgb(BORDER))

@@ -633,6 +633,8 @@ In a paused offscreen sequence, use `{"op":"test_monitor","control":"studio-fram
 
 In a hidden project with multiple timelines, use `test_monitor` controls `sequence-menu` and `sequence-choice` to click the picker and its highlighted row. Use `key-up`, `key-down`, `key-home`, `key-end`, `key-enter` or `key-escape` inside the menu. With the menu closed, `key-next-sequence` and `key-previous-sequence` simulate the reviewer's Control-Tab shortcuts and preserve the agent's edit target.
 
+With a shot Inspector visible, the `test_monitor` controls `inspect-camera`, `inspect-speed`, `inspect-color`, `inspect-filters`, `inspect-look` and `inspect-transition` toggle their sections. Use `inspect-changes` to open the session history and `inspect-overview` to go back. Check `state.view.inspector_section` after the click. The controls `render-still`, `render-shot` and `render-all` start real jobs in the disposable project. Wait for `render` with `"action":"status"` to report completion.
+
 With `visual-tests` and a paused, settled offscreen sequence, use `{"op":"test_motion_key","shot_id":"turn","inspector_section":"camera","key_index":3}` to click a visible Camera or Speed diamond. Use `hover_only:true` to move the pointer or `drag_px:48` for a horizontal drag. Hidden and grouped keys without their own marker are rejected.
 
 The `test_monitor` controls `camera-key-back`, `camera-key-next`, `speed-key-back` and `speed-key-next` exercise enabled track buttons. Use `camera-track` or `speed-track` to open the corresponding Inspector section.

@@ -516,36 +516,9 @@ impl Review {
       )
       .child(list)
       .when(count > MAX_ROWS, |panel| {
-        let scroll = menu.scroll.clone();
-        panel.child(
-          canvas(
-            |_, _, _| {},
-            move |_, (), window, _| {
-              let handle = &scroll.0.borrow().base_handle;
-              let bounds = handle.bounds();
-              let travel = handle.max_offset().y;
-              if travel <= px(0.) {
-                return;
-              }
-              let height = bounds.size.height;
-              let thumb = (height * (height / (height + travel))).max(px(14.));
-              let position = (-handle.offset().y / travel).clamp(0., 1.);
-              window.paint_quad(fill(
-                Bounds::new(
-                  point(
-                    bounds.right() + px(1.),
-                    bounds.top() + (height - thumb) * position,
-                  ),
-                  size(px(2.), thumb),
-                ),
-                rgb(0x71818c),
-              ));
-            },
-          )
-          .absolute()
-          .inset_0()
-          .size_full(),
-        )
+        panel.child(workspace::scroll_indicator(
+          &menu.scroll.0.borrow().base_handle,
+        ))
       });
     let dismiss = div()
       .id("dismiss-sequence-menu")

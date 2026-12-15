@@ -367,8 +367,14 @@ impl Review {
       )
       .child(
         div()
+          .relative()
           .when(count > 5, |d| d.on_scroll(|_, _, cx| cx.stop_propagation()))
-          .child(list),
+          .child(list)
+          .when(count > 5, |d| {
+            d.child(workspace::scroll_indicator(
+              &self.studio.key_list.0.borrow().base_handle,
+            ))
+          }),
       )
   }
 }

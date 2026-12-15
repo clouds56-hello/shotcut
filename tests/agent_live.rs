@@ -1402,6 +1402,17 @@ fn frame_retime_and_render_an_edit_through_the_live_agent() {
   }
 }
 
+fn narrow_session(root: &Path) -> PathBuf {
+  let session = root.join("clips/.clip-review");
+  fs::create_dir_all(&session).unwrap();
+  let placement = json!({"window":{
+    "display_index":0,"titlebar_height":28,
+    "frame":{"origin":{"x":40,"y":30},"size":{"width":820,"height":568}}
+  }});
+  fs::write(session.join("session.json"), placement.to_string()).unwrap();
+  session
+}
+
 fn project_fixtures(root: &Path) -> Vec<(PathBuf, Vec<u8>)> {
   let mut originals = fixtures(root);
   let media = root.join("media/sample.mp4");

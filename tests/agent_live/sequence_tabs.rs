@@ -20,17 +20,7 @@ fn setup(narrow: bool) -> (tempfile::TempDir, Viewer) {
   doc["default_sequence_id"] = json!("cut-18");
   fs::write(manifest, doc.to_string()).unwrap();
   if narrow {
-    let session = root.join("clips/.clip-review");
-    fs::create_dir_all(&session).unwrap();
-    fs::write(
-      session.join("session.json"),
-      json!({"window":{
-        "display_index":0,"titlebar_height":28,
-        "frame":{"origin":{"x":40,"y":30},"size":{"width":820,"height":568}}
-      }})
-      .to_string(),
-    )
-    .unwrap();
+    narrow_session(&root);
   }
   let v = Viewer::launch_with(&root, &["--project", "project.json", "--resume"]);
   (dir, v)

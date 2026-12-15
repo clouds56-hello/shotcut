@@ -4,6 +4,7 @@ use super::{
 };
 use crate::review::{
   ACCENT, BASE, BORDER, Icon, MUTED, PANEL, RAISED, SELECTED, TEXT, button, hint, icon_button,
+  workspace,
 };
 use gpui::{Context, Div, Stateful, div, prelude::*, px, rgb, uniform_list};
 
@@ -224,6 +225,7 @@ impl Review {
     let id = id.clone();
     Some(
       div()
+        .relative()
         .flex_1()
         .min_h(px(0.))
         .flex()
@@ -286,7 +288,10 @@ impl Review {
               .child("Editing this preview starts a new branch."),
           )
         })
-        .child(list),
+        .child(list)
+        .child(workspace::scroll_indicator(
+          &self.studio.revision_list.0.borrow().base_handle,
+        )),
     )
   }
 
