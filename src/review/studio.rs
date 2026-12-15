@@ -10,7 +10,7 @@ mod monitor;
 mod view;
 
 use super::*;
-use crate::render::{self, View};
+use crate::render::{self, Side, View};
 use monitor::Monitor;
 use std::{ops::Range, os::unix::fs::DirBuilderExt};
 
@@ -197,6 +197,13 @@ impl Review {
   pub(super) fn monitor_view(&self) -> View {
     self.studio.view
   }
+
+  pub(super) fn inspection_view(&self, framing: bool) -> View {
+    if self.preview.is_none() {
+      return if framing { View::Framing } else { View::Source };
+    }
+    View::single(framing, self.studio.view.locked_side())
+  }
   // The next seek opens a new monitor. Avoid opening one on the outgoing tape.
   pub(super) fn prepare_monitor_view(&mut self, view: View) {
     self.studio.previous = None;
@@ -209,15 +216,18 @@ impl Review {
     if self.studio.previous.is_some() || self.studio.view == View::Program {
       return;
     }
-    let Some(second) = self.tape.timing().sample(at as f64).second else {
+    let sample = self.tape.timing().sample(at as f64);
+    let Some(second) = sample.second else {
       return;
     };
-    self.studio.view = match (self.studio.view, second.row == row) {
-      (View::Framing | View::FramingIncoming, true) => View::FramingIncoming,
-      (View::Framing | View::FramingIncoming, false) => View::Framing,
-      (_, true) => View::SourceIncoming,
-      (_, false) => View::Source,
-    };
+    if self.studio.view.point(sample).row != row {
+      let side = if second.row == row {
+        Side::Incoming
+      } else {
+        Side::Outgoing
+      };
+      self.studio.view = View::single(self.studio.view.is_framing(), Some(side));
+    }
   }
 
   pub(super) fn set_monitor_view(&mut self, view: View, cx: &mut Context<Self>) {
@@ -226,7 +236,7 @@ impl Review {
     }
     let time = self.tape_position();
     let rate = self.transport_rate();
-    self.studio.view = view;
+    self.prepare_monitor_view(view);
     if self.use_monitor() {
       self.open_monitor(time, rate, cx);
     } else if self.studio.monitor.is_some() {
@@ -237,19 +247,10 @@ impl Review {
     cx.notify()
   }
   pub(super) fn hold_original(&mut self, down: bool, cx: &mut Context<Self>) {
-    if down && self.studio.previous.is_none() {
-      self.studio.previous = Some(self.studio.view);
-      self.set_monitor_view(
-        if matches!(
-          self.studio.view,
-          View::FramingIncoming | View::SourceIncoming
-        ) {
-          View::SourceIncoming
-        } else {
-          View::Source
-        },
-        cx,
-      )
+    if down && self.studio.previous.is_none() && !self.comparison.active() {
+      let previous = self.studio.view;
+      self.set_monitor_view(self.inspection_view(false), cx);
+      self.studio.previous = Some(previous);
     } else if !down && let Some(view) = self.studio.previous.take() {
       self.set_monitor_view(view, cx)
     }
@@ -303,16 +304,7 @@ impl Review {
       return None;
     }
     let t = self.tape_position().min(timing.duration_ms() - 1);
-    Some((t, self.view_point(timing.sample(t as f64))))
-  }
-
-  fn view_point(&self, sample: crate::timing::Sample) -> crate::timing::Point {
-    let incoming = match self.studio.view {
-      View::Program => sample.progress >= 0.5,
-      View::SourceIncoming | View::FramingIncoming => true,
-      _ => false,
-    };
-    sample.second.filter(|_| incoming).unwrap_or(sample.first)
+    Some((t, self.studio.view.point(timing.sample(t as f64))))
   }
 
   fn update_monitor_position(&mut self) {
@@ -321,7 +313,7 @@ impl Review {
     };
     let timing = self.tape.timing();
     let s = timing.sample(m.time.min(timing.duration_ms() - 1) as f64);
-    let point = self.view_point(s);
+    let point = self.studio.view.point(s);
     let key = self.visible[point.row];
     if self.selected != Some(key) {
       self.selected = Some(key);
@@ -609,7 +601,7 @@ impl Review {
       .min(self.tape_duration());
     self.studio.once = None;
     self.studio.repeat = Some(start..end);
-    self.studio.view = View::Program;
+    self.prepare_monitor_view(View::Program);
     self.open_monitor(start, 1., cx);
     Ok(())
   }

@@ -1,0 +1,121 @@
+use super::*;
+
+fn dissolve() -> (tempfile::TempDir, Viewer) {
+  let dir = tempfile::tempdir().unwrap();
+  let root = dir.path().canonicalize().unwrap();
+  fs::set_permissions(&root, fs::Permissions::from_mode(0o700)).unwrap();
+  fixtures(&root);
+  let mut viewer = Viewer::launch(&root);
+  viewer.change(json!({"op":"sequence","shots":[{"segment_id":"intro"},{"segment_id":"middle"}]}));
+  viewer.change(json!({
+    "op":"transition","action":"set","from":"intro","to":"middle",
+    "kind":"dissolve","duration_ms":233
+  }));
+  (dir, viewer)
+}
+
+fn check_frame(v: &Viewer, time: u64, view: &str, shot: &str, source: u64, input: &str) {
+  let state = &v.state;
+  assert_eq!(state["tape_ms"], time);
+  assert_eq!(state["effects"]["view"], view);
+  assert_eq!(state["effects"]["input"], input);
+  assert_eq!(state["shot_id"], shot);
+  assert_eq!(state["source_ms"], source);
+  let result = v.call(json!({"op":"effects","action":"inspect"}));
+  let inspector = &result["data"]["inspector"];
+  assert_eq!(inspector["shot_id"], shot);
+  assert_eq!(inspector["time_ms"], time);
+  assert_eq!(inspector["source_ms"], source);
+}
+
+#[test]
+#[ignore = "follows each side of a dissolve in the offscreen effects monitor"]
+fn temporary_original_follows_the_playhead_until_a_side_is_locked() {
+  let (_dir, mut v) = dissolve();
+  let initial = v.timeline();
+  let caps = v.call(json!({"op":"capabilities"}));
+  for view in ["source_follow", "framing_follow"] {
+    assert!(
+      caps["data"]["monitor_views"]
+        .as_array()
+        .unwrap()
+        .contains(&json!(view))
+    );
+  }
+  let hold = |down| json!({"op":"effects","action":"hold","down":down});
+  v.change(json!({"op":"seek","tape_ms":883}));
+  check_frame(&v, 883, "program", "intro", 883, "outgoing");
+  v.change(hold(true));
+  check_frame(&v, 883, "source_follow", "intro", 883, "outgoing");
+  let cursor = v.watch_cursor();
+  v.change(json!({"op":"seek","tape_ms":884}));
+  check_frame(&v, 884, "source_follow", "middle", 1117, "incoming");
+  assert_ne!(v.watch_cursor()["effects"], cursor["effects"]);
+  v.change(hold(false));
+  check_frame(&v, 884, "program", "middle", 1117, "incoming");
+  for (view, held, shot, at, input) in [
+    ("program", "source_follow", "middle", 1117, "incoming"),
+    (
+      "framing_follow",
+      "source_follow",
+      "middle",
+      1117,
+      "incoming",
+    ),
+    ("framing", "source", "intro", 884, "outgoing"),
+    (
+      "framing_incoming",
+      "source_incoming",
+      "middle",
+      1117,
+      "incoming",
+    ),
+  ] {
+    v.change(json!({"op":"effects","action":"view","view":view}));
+    v.change(hold(true));
+    assert_eq!(v.state["effects"]["holding"], true);
+    check_frame(&v, 884, held, shot, at, input);
+    v.change(hold(false));
+    assert_eq!(v.state["effects"]["holding"], false);
+    check_frame(&v, 884, view, shot, at, input);
+  }
+  v.change(json!({"op":"seek","tape_ms":1000}));
+  assert!(v.state["effects"]["input"].is_null());
+  assert_eq!(v.timeline(), initial);
+}
+
+#[cfg(feature = "visual-tests")]
+#[test]
+#[ignore = "exercises rendered tabs, key events and mouse holds without activating a window"]
+fn monitor_buttons_and_keys_agree_on_the_current_original() {
+  let (_dir, mut v) = dissolve();
+  let click = |control| json!({"op":"test_monitor","control":control});
+  v.change(json!({"op":"seek","tape_ms":1100}));
+  v.reject(click("studio-a"));
+  v.reject(click("key-b"));
+  v.reject(click("key-x"));
+  v.change(json!({"op":"seek","tape_ms":900}));
+  for control in ["key-b", "hold-source"] {
+    v.change(json!({"op":"test_monitor","control":control,"down":true}));
+    check_frame(&v, 900, "source_follow", "middle", 1133, "incoming");
+    v.change(json!({"op":"test_monitor","control":control,"down":false}));
+    check_frame(&v, 900, "program", "middle", 1133, "incoming");
+  }
+  for (button, view) in [
+    ("key-g", "framing_follow"),
+    ("studio-a", "framing"),
+    ("studio-source", "source"),
+    ("studio-a", "source_follow"),
+    ("studio-b", "source_incoming"),
+    ("studio-framing", "framing_incoming"),
+    ("studio-b", "framing_follow"),
+    ("studio-program", "program"),
+  ] {
+    v.change(click(button));
+    if matches!(view, "source" | "framing") {
+      check_frame(&v, 900, view, "intro", 900, "outgoing");
+    } else {
+      check_frame(&v, 900, view, "middle", 1133, "incoming");
+    }
+  }
+}

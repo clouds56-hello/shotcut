@@ -30,6 +30,8 @@ pub(super) struct Connection {
   #[cfg(feature = "visual-tests")]
   file_buttons: gestures::ButtonCenters,
   #[cfg(feature = "visual-tests")]
+  monitor_buttons: gestures::MonitorCenters,
+  #[cfg(feature = "visual-tests")]
   pub(super) grid_slider: std::rc::Rc<std::cell::Cell<Option<Bounds<Pixels>>>>,
   #[cfg(feature = "visual-tests")]
   pub(super) tape_strip: std::rc::Rc<std::cell::Cell<Option<Bounds<Pixels>>>>,
@@ -53,6 +55,7 @@ impl Connection {
       self.grid_slider.set(None);
       self.tape_strip.set(None);
       self.file_buttons.borrow_mut().clear();
+      self.monitor_buttons.borrow_mut().clear();
       for center in &self.mark_centers {
         center.set(None);
       }
@@ -68,6 +71,8 @@ const OPS: &[&str] = &[
   "window_frame",
   #[cfg(feature = "visual-tests")]
   "test_grid_slider",
+  #[cfg(feature = "visual-tests")]
+  "test_monitor",
   "capabilities",
   "camera",
   "shot",
@@ -142,6 +147,11 @@ fn read_only(command: &Value) -> bool {
 enum Command {
   #[cfg(feature = "visual-tests")]
   WindowFrame {},
+  #[cfg(feature = "visual-tests")]
+  TestMonitor {
+    control: String,
+    down: Option<bool>,
+  },
   #[cfg(feature = "visual-tests")]
   TestGridSlider {
     start: f32,
@@ -706,7 +716,7 @@ impl Review {
           "timeline_options":true,"fixed_playhead":true,"timeline_thumbnails":["filmstrip","head_tail","none"],
           "track_heights":{"auto":0, "video":tape::Track::Video.bounds(),"audio":tape::Track::Audio.bounds()},
           "timeline_lanes":["video","source_audio","camera","speed","music"],"curves":true,
-          "monitor_views":["program","source","framing","source_incoming","framing_incoming"],
+          "monitor_views":["program","source","framing","source_incoming","framing_incoming","source_follow","framing_follow"],
           "target_sequence":true,"background_sequences":true,
           "history_actions":["list","get","verify","preview","resume","branch","checkout","restore","discard","panel"],"if_revision":true,
           "project_actions":["list","library","open","source","match_frame","replace","focus","reload","snapshot","preview_snapshot"],
@@ -766,6 +776,8 @@ impl Review {
         });
         return Ok(capabilities);
       }
+      #[cfg(feature = "visual-tests")]
+      Command::TestMonitor { control, down } => self.test_monitor(&control, down, window, cx)?,
       #[cfg(feature = "visual-tests")]
       Command::TestGridSlider { start, end, reset } => {
         self.test_grid_slider(start, end, reset, window, cx)?

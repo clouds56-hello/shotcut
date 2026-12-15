@@ -18,6 +18,8 @@ Render a PNG at the playhead, or choose a specific timeline millisecond. These t
 | `framing` | Full source with the animated camera boundary and available subject guide. |
 | `source_incoming` | Incoming source during a transition. |
 | `framing_incoming` | Incoming framing during a transition. |
+| `source_follow` | Original picture of the shot selected by the timeline, switching at the midpoint of an overlap. |
+| `framing_follow` | Camera guide for the same shot as `source_follow`. |
 
 During a transition, `source` and `framing` show the outgoing shot. Both incoming modes show the current shot when there is no overlap. A subject guide comes from the clip metadata. A gap marked invisible interrupts interpolation between measurements. Selecting a view for a render leaves the live monitor unchanged.
 
@@ -28,7 +30,7 @@ During a transition, `source` and `framing` show the outgoing shot. Both incomin
 {"op":"render","action":"export","width":1920,"hardware":true,"output":"cut.mp4"}
 ```
 
-Times are integer milliseconds measured from the start of the edited timeline. The start is inclusive and the end exclusive. A frame defaults to the playhead. Range requires both endpoints. Export uses the full sequence. All actions support the five views. Leave the view at `program` for a clean delivery without guides.
+Times are integer milliseconds measured from the start of the edited timeline. The start is inclusive and the end exclusive. A frame defaults to the playhead. Range requires both endpoints. Export uses the full sequence. All actions support the views above. Leave the view at `program` for a clean delivery without guides.
 
 Output is 16:9. Width defaults to 960 for frames and ranges, 1920 for exports. Use a multiple of 32 between 32 and 4096. Video uses 30 fps, SDR H.264 and stereo AAC in MP4. The final video frame can extend less than one frame beyond the selected interval. On macOS, video requests try VideoToolbox by default and can fall back to software codecs. Set `hardware` to false to request software codecs. The compositor still requires Metal.
 

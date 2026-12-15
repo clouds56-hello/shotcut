@@ -109,7 +109,7 @@ impl Review {
       .tape_position()
       .min(timing.duration_ms().saturating_sub(1));
     let sample = timing.sample(time as f64);
-    let point = self.view_point(sample);
+    let point = self.studio.view.point(sample);
     let (index, source) = self.tape_shots().nth(point.row)?;
     let id = self.shot_id(index);
     let shot_ms = time.saturating_sub(timing.start_ms(point.row));
@@ -198,7 +198,7 @@ impl Review {
     let view = self.studio.view;
     let program = sequence && view == View::Program;
     let framing = view.is_framing();
-    let incoming = matches!(view, View::SourceIncoming | View::FramingIncoming);
+    let locked = view.locked_side();
     let details = self.studio.details && !(sequence && inspector);
     let info = (sequence || framing || details)
       .then(|| self.monitor_readout())
@@ -209,19 +209,24 @@ impl Review {
       || description.clone(),
       |join| format!("{join}   ·   {description}"),
     );
-    let source_view = |b| match (framing, b) {
-      (false, false) => View::Source,
-      (false, true) => View::SourceIncoming,
-      (true, false) => View::Framing,
-      (true, true) => View::FramingIncoming,
-    };
+    let source_view = |side| View::single(framing, (locked != Some(side)).then_some(side));
     let tab =
       |id: &'static str, label: &'static str, active: bool, next: View, tip: &'static str| {
-        tab_button(id, label, active)
+        let button = tab_button(id, label, active)
+          .role(gpui::Role::Button)
+          .aria_label(match id {
+            "studio-a" => "Outgoing shot",
+            "studio-b" => "Incoming shot",
+            _ => label,
+          })
+          .aria_description(tip)
           .flex_none()
           .h(px(35.))
           .px(px(if compact { 4. } else { 8. }))
-          .text_size(px(11.))
+          .text_size(px(11.));
+        #[cfg(feature = "visual-tests")]
+        let button = button.child(self.measure_monitor(id));
+        button
           .tooltip(hint(tip))
           .on_click(cx.listener(move |view, _, window, cx| {
             view.set_monitor_view(next, cx);
@@ -247,51 +252,47 @@ impl Review {
         "studio-source",
         "Source",
         !program && !framing,
-        if incoming && overlap.is_some() {
-          View::SourceIncoming
-        } else {
-          View::Source
-        },
+        self.inspection_view(false),
         "Show the original picture at the playhead    Hold B",
       ))
       .child(tab(
         "studio-framing",
         "Framing",
         framing,
-        if incoming && overlap.is_some() {
-          View::FramingIncoming
-        } else {
-          View::Framing
-        },
+        self.inspection_view(true),
         "Teal marks the crop. Amber marks the subject when available.    G",
       ))
-      .when(sequence && (!compact || overlap.is_none()), |bar| {
+      .when(sequence, |bar| {
+        let eye = icon_button(
+          "hold-source",
+          Icon::Original,
+          self.studio.previous.is_some(),
+          if self.comparing_versions() {
+            "Hold to see the original picture"
+          } else {
+            "Hold to see the original picture    B"
+          },
+        )
+        .when(compact, |b| b.w(px(23.)));
+        #[cfg(feature = "visual-tests")]
+        let eye = eye.child(self.measure_monitor("hold-source"));
         bar.child(
-          icon_button(
-            "hold-source",
-            Icon::Original,
-            self.studio.previous.is_some(),
-            if self.comparing_versions() {
-              "Hold to see the original picture"
-            } else {
-              "Hold to see the original picture    B"
-            },
-          )
-          .on_mouse_down(
-            MouseButton::Left,
-            cx.listener(|v, _, w, cx| {
-              v.focus_player(w, cx);
-              v.hold_original(true, cx);
-            }),
-          )
-          .on_mouse_up(
-            MouseButton::Left,
-            cx.listener(|v, _, _, cx| v.hold_original(false, cx)),
-          )
-          .on_mouse_up_out(
-            MouseButton::Left,
-            cx.listener(|v, _, _, cx| v.hold_original(false, cx)),
-          ),
+          eye
+            .on_mouse_down(
+              MouseButton::Left,
+              cx.listener(|v, _, w, cx| {
+                v.focus_player(w, cx);
+                v.hold_original(true, cx);
+              }),
+            )
+            .on_mouse_up(
+              MouseButton::Left,
+              cx.listener(|v, _, _, cx| v.hold_original(false, cx)),
+            )
+            .on_mouse_up_out(
+              MouseButton::Left,
+              cx.listener(|v, _, _, cx| v.hold_original(false, cx)),
+            ),
         )
       })
       .when(overlap.is_some(), |bar| {
@@ -299,16 +300,24 @@ impl Review {
           .child(tab(
             "studio-a",
             "A",
-            !program && !incoming,
-            source_view(false),
-            "Inspect the outgoing shot",
+            locked == Some(Side::Outgoing),
+            source_view(Side::Outgoing),
+            if locked == Some(Side::Outgoing) {
+              "Follow the timeline through transitions"
+            } else {
+              "Inspect the outgoing shot"
+            },
           ))
           .child(tab(
             "studio-b",
             "B",
-            incoming,
-            source_view(true),
-            "Inspect the incoming shot",
+            locked == Some(Side::Incoming),
+            source_view(Side::Incoming),
+            if locked == Some(Side::Incoming) {
+              "Follow the timeline through transitions"
+            } else {
+              "Inspect the incoming shot"
+            },
           ))
       })
       .child(
@@ -385,6 +394,7 @@ impl Review {
             self.studio.repeat.is_some(),
             "Loop the cut and surrounding frames",
           )
+          .when(compact, |b| b.w(px(23.)))
           .on_click(cx.listener(|view, _, window, cx| {
             view.loop_join(cx);
             view.focus_player(window, cx);
@@ -399,6 +409,7 @@ impl Review {
             details,
             "Inspect camera keys and effect settings",
           )
+          .when(compact, |b| b.w(px(23.)))
           .on_click(cx.listener(|view, _, window, cx| {
             view.studio.details = !view.studio.details;
             view.focus_player(window, cx);

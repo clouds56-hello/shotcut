@@ -159,7 +159,7 @@ In **Source** or **Program**, open viewer tools to check the rule of thirds, cen
 
 **Framing** has its own rotating grid, so it suspends the fixed guides until you switch back.
 
-Press **G** or choose **Framing** above the video. The teal rectangle moves with the camera and the darkened area falls outside the shot. Amber marks the approximate subject position when a source guide is available. In the library this shows the clip’s suggestion. In a sequence it shows the actual shot camera. Scrub, play or step through a turn, then switch to **Program** to judge the result. Hold **B** to see the source. Use **A** and **B** in the toolbar to inspect either input during an overlap.
+Press **G** or choose **Framing** above the video. The teal rectangle moves with the camera and the darkened area falls outside the shot. Amber marks the approximate subject position when a source guide is available. In the library this shows the clip’s suggestion. In a sequence it shows the actual shot camera. Scrub, play or step through a turn, then switch to **Program** to judge the result. Hold **B** or the eye icon to see the original. From Program the viewer follows the timeline through each transition, switching inputs at the midpoint. Click **A** or **B** in the toolbar to lock one input while inspecting an overlap. Click the same letter again to resume following.
 
 An agent can [inspect and apply a camera path](docs/effects.md), [set a speed ramp or transition](docs/timing.md), adjust the [image treatment](docs/compositor.md) and [render frames or video](docs/render-engine.md). These commands operate on the same window and participate in versioning and review.
 

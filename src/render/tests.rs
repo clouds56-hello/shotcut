@@ -72,6 +72,37 @@ fn overlap_keeps_source_and_framing_on_the_requested_layer() {
 }
 
 #[test]
+fn following_original_and_framing_switch_inputs_on_the_timeline_join() {
+  let plan = plan(Path::new("video.mp4"));
+  for t in [2099, 2100, 2349, 2350, 2599, 2600] {
+    let sample = plan.timeline.sample(t as f64);
+    let (row, source) = plan.timeline.at(t).unwrap();
+    assert_eq!(View::Program.point(sample).row, row);
+    for framing in [false, true] {
+      let view = View::single(framing, None);
+      let picture = plan.picture(t, view).unwrap();
+      assert_eq!(picture.first.row, row);
+      assert_eq!(picture.first.source_ms, source as f64);
+      assert_eq!(picture.framing, framing);
+      assert!(picture.second.is_none());
+      assert_eq!(view.side(sample), View::Program.side(sample));
+      for side in [Side::Outgoing, Side::Incoming] {
+        let locked = View::single(framing, Some(side));
+        let picture = plan.picture(t, locked).unwrap();
+        let expected = if sample.second.is_some() {
+          usize::from(side == Side::Incoming)
+        } else {
+          row
+        };
+        assert_eq!(picture.first.row, expected);
+        assert_eq!(locked.locked_side(), Some(side));
+        assert_eq!(locked.is_framing(), framing);
+      }
+    }
+  }
+}
+
+#[test]
 fn audio_cache_is_immutable_and_rejects_links() {
   let work = tempfile::tempdir().unwrap();
   let plan = plan(Path::new("muted.mp4"));

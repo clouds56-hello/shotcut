@@ -320,7 +320,7 @@ impl Review {
           let view = if self.monitor_view().is_framing() {
             crate::render::View::Program
           } else {
-            crate::render::View::Framing
+            self.inspection_view(true)
           };
           self.set_monitor_view(view, cx)
         }

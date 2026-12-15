@@ -160,7 +160,17 @@ impl Review {
   }
 
   pub(in crate::review) fn effects_state(&self) -> Value {
+    let timing = self.tape.timing();
+    let input = self
+      .preview
+      .as_ref()
+      .filter(|_| !timing.is_empty())
+      .and_then(|_| {
+        let t = self.tape_position().min(timing.duration_ms() - 1);
+        self.studio.view.side(timing.sample(t as f64))
+      });
     json!({"effects_id":control::fingerprint(&self.tape.recipe),"view":self.studio.view,"holding":self.studio.previous.is_some(),"details":self.studio.details,
+      "input":input,
       "applied":!self.tape.recipe.is_empty(),"monitor":self.studio.monitor.is_some(),
       "error":self.studio.error,"loop":self.studio.repeat,
       "advisory":self.preview.is_none() && self.current().is_some_and(|clip|clip.recommended_camera_path.is_some())})
@@ -252,7 +262,6 @@ impl Review {
             }
           }
         }
-        self.studio.previous = None;
         self.set_monitor_view(view, cx);
         return Ok(self.effects_state());
       }

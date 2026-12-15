@@ -12,9 +12,12 @@ detection.
 - In a sequence, **Applied** identifies a camera path saved on that shot.
   **Bypassed** shows the neutral camera while retaining the saved keys.
 - **Source** shows the original picture at the same playhead time. **Program**
-  shows the composed picture. During an overlap, **A** selects the outgoing
-  shot and **B** selects the incoming shot for inspection. Press `G` to toggle
-  framing. Hold the `B` key or the **Hold B** button for a temporary view of the original.
+  shows the composed picture. From Program, Source and Framing follow the
+  shot selected by the timeline. During an overlap, click **A** to lock the
+  outgoing input or **B** to lock the incoming input. Click the same letter
+  again to follow the timeline. Press `G` to toggle framing. Hold the `B` key
+  or the eye button to see the original of the current shot. Releasing it
+  returns to the previous view.
 - Open **Camera** in the sequence Inspector to browse the keys at their timeline
   times. The library’s **Details** and the compact **Effects** strip use shot
   output time. The timeline converts both source and shot keys through the

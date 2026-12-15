@@ -551,6 +551,8 @@ To test a rendered handle, set marks, wait for the scene and send `{"op":"marks"
 
 With `visual-tests` in a settled offscreen window, `{"op":"source_tape","action":"test_pointer","anchor":0.7}` moves over the upper filmstrip. The anchor is in the half-open interval from zero to one. Add `"click":true` to seek or omit the anchor to leave the strip. Use `files.test_click` with row one and `open_tape_skim` or `end_tape_skim` to exercise the pinned preview controls.
 
+In a paused offscreen sequence, use `{"op":"test_monitor","control":"studio-framing"}` to click a measured monitor tab. Other controls include `studio-program`, `studio-source`, `studio-a`, `studio-b` and `key-g`. Send `{"op":"test_monitor","control":"hold-source","down":true}` and then repeat with `false` to exercise the eye button. Use `key-b` with the same booleans for the keyboard. These events stay inside the hidden GPUI scene. Wait for a rendered frame between gestures.
+
 In a settled offscreen thumbnail grid, send `{"op":"test_grid_slider","start":0.4,"end":1.0}` to drag the rendered slider to the largest thumbnail. Fractions run from 0 to 1. Omit `end` to click, or pass `reset:true` without `end` for a double-click. This requires `visual-tests`.
 
 Use `files.test_click` with `button:"sort_menu"` or `"reveal_file"` and row one to click the sort or locator icon. For `"sort_option"` and `"sort_column"`, use the one-based position in `capabilities.file_sort_by`. Only rendered targets accept clicks.

@@ -8,7 +8,7 @@ mod process;
 
 use crate::compositor::{Compositor, Grade, Guide, Input, Layer, Scene};
 use crate::effects::Recipe;
-use crate::timing::{Point, Timeline, TransitionKind};
+use crate::timing::{Point, Sample, Timeline, TransitionKind};
 use serde::{Deserialize, Serialize};
 use std::ops::Range;
 use std::path::{Path, PathBuf};
@@ -55,11 +55,60 @@ pub enum View {
   Framing,
   SourceIncoming,
   FramingIncoming,
+  SourceFollow,
+  FramingFollow,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum Side {
+  Outgoing,
+  Incoming,
 }
 
 impl View {
   pub fn is_framing(self) -> bool {
-    matches!(self, Self::Framing | Self::FramingIncoming)
+    matches!(
+      self,
+      Self::Framing | Self::FramingIncoming | Self::FramingFollow
+    )
+  }
+
+  pub(crate) fn single(framing: bool, side: Option<Side>) -> Self {
+    match (framing, side) {
+      (false, None) => Self::SourceFollow,
+      (true, None) => Self::FramingFollow,
+      (false, Some(Side::Outgoing)) => Self::Source,
+      (true, Some(Side::Outgoing)) => Self::Framing,
+      (false, Some(Side::Incoming)) => Self::SourceIncoming,
+      (true, Some(Side::Incoming)) => Self::FramingIncoming,
+    }
+  }
+
+  pub(crate) fn locked_side(self) -> Option<Side> {
+    match self {
+      Self::Source | Self::Framing => Some(Side::Outgoing),
+      Self::SourceIncoming | Self::FramingIncoming => Some(Side::Incoming),
+      Self::Program | Self::SourceFollow | Self::FramingFollow => None,
+    }
+  }
+
+  // Program composites both inputs. Its Inspector, temporary original and
+  // framing guide follow the same shot as the timeline at every sample.
+  pub(crate) fn side(self, sample: Sample) -> Option<Side> {
+    sample.second?;
+    Some(self.locked_side().unwrap_or(if sample.progress >= 0.5 {
+      Side::Incoming
+    } else {
+      Side::Outgoing
+    }))
+  }
+
+  pub(crate) fn point(self, sample: Sample) -> Point {
+    match (self.side(sample), sample.second) {
+      (Some(Side::Incoming), Some(second)) => second,
+      _ => sample.first,
+    }
   }
 }
 
@@ -182,11 +231,11 @@ impl Plan {
         layer,
       })
     };
-    let point = match view {
-      View::SourceIncoming | View::FramingIncoming => sample.second.unwrap_or(sample.first),
-      _ => sample.first,
-    };
-    let first = image(point)?;
+    let first = image(if program {
+      sample.first
+    } else {
+      view.point(sample)
+    })?;
     let guide = if framing {
       self.shot(first.row)?.guide(first.source_ms)
     } else {

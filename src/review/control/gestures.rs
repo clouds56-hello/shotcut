@@ -12,6 +12,7 @@ use std::{
 
 pub(super) type Center = Rc<Cell<Option<Point<Pixels>>>>;
 pub(super) type ButtonCenters = Rc<RefCell<HashMap<(FileButton, usize), Point<Pixels>>>>;
+pub(super) type MonitorCenters = Rc<RefCell<HashMap<&'static str, Point<Pixels>>>>;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -70,6 +71,80 @@ fn mouse_button(window: &mut Window, cx: &mut App, position: Point<Pixels>, down
 }
 
 impl Review {
+  pub(in crate::review) fn measure_monitor(&self, id: &'static str) -> impl IntoElement + use<> {
+    let buttons = self.control.monitor_buttons.clone();
+    canvas(
+      |_, _, _| (),
+      move |bounds, _, window, _| {
+        if window.content_mask().bounds.contains(&bounds.center()) {
+          buttons.borrow_mut().insert(id, bounds.center());
+        }
+      },
+    )
+    .absolute()
+    .inset_0()
+    .size_full()
+  }
+
+  pub(super) fn test_monitor(
+    &self,
+    control: &str,
+    down: Option<bool>,
+    window: &mut Window,
+    cx: &mut Context<Self>,
+  ) -> Result<(), String> {
+    self.require_test_scene(window)?;
+    if self.preview.is_none() || self.comparison.active() || self.transport_rate() != 0. {
+      return Err("Pause in the single sequence viewer first.".into());
+    }
+    if down.is_some() != matches!(control, "hold-source" | "key-b") {
+      return Err("Only hold-source and key-b require a down state.".into());
+    }
+    let (key, position) = match control {
+      "key-b" => (Some("b"), None),
+      "key-g" => (Some("g"), None),
+      id => {
+        let point = *self
+          .control
+          .monitor_buttons
+          .borrow()
+          .get(id)
+          .ok_or("This monitor button is outside the view.")?;
+        (None, Some(point))
+      }
+    };
+    window.defer(cx, move |window, cx| {
+      if window.is_visible() || window.is_window_active() {
+        return;
+      }
+      let dispatch = |pressed, window: &mut Window, cx: &mut App| {
+        if let Some(key) = key {
+          let keystroke = Keystroke::parse(key).unwrap();
+          let event = if pressed {
+            PlatformInput::KeyDown(KeyDownEvent {
+              keystroke,
+              is_held: false,
+              prefer_character_input: false,
+            })
+          } else {
+            PlatformInput::KeyUp(gpui::KeyUpEvent { keystroke })
+          };
+          window.dispatch_event(event, cx);
+        } else if let Some(position) = position {
+          mouse_button(window, cx, position, pressed);
+        }
+      };
+      if let Some(down) = down {
+        dispatch(down, window, cx);
+      } else {
+        dispatch(true, window, cx);
+        draw_offscreen(window, cx);
+        dispatch(false, window, cx);
+      }
+    });
+    Ok(())
+  }
+
   pub(in crate::review) fn measure_mark(&self, edge: marks::Mark) -> impl IntoElement + use<> {
     let center = self.control.mark_centers[edge as usize].clone();
     canvas(
