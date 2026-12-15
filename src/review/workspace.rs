@@ -443,7 +443,7 @@ impl Render for Review {
       self.files.sort_open = false;
     }
     let inspector = layout.inspector > 0;
-    self.check_skim(!preview && pool, window, cx);
+    self.check_skim(pool, window, cx);
     let width = if preview {
       viewport.width
     } else {
@@ -462,9 +462,7 @@ impl Render for Review {
       .on_mouse_up_out(MouseButton::Left, cx.listener(Self::finish_resize))
       .key_context("ClipReview")
       .capture_key_down(cx.listener(|view, event: &gpui::KeyDownEvent, _, cx| {
-        if (view.skim.file_target().is_some() || view.skim.tape_target().is_some())
-          && event.keystroke.key == "escape"
-        {
+        if view.skim.active() && event.keystroke.key == "escape" {
           cx.stop_propagation()
         }
         view.clear_skim(cx)

@@ -18,7 +18,7 @@ impl Review {
 
   // An exact mark wins. Otherwise prefer the most specific action over a
   // longer take containing it. A newly saved alternative wins equal spans.
-  pub(super) fn file_clip_at(&self, file: &SourceFile, at: u64) -> Option<usize> {
+  pub(in crate::review) fn file_clip_at(&self, file: &SourceFile, at: u64) -> Option<usize> {
     let marked = self.files.marked_range(file);
     let saved = self
       .files

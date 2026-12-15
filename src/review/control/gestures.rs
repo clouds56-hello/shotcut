@@ -27,6 +27,7 @@ pub(super) struct MotionGesture {
 pub(super) type Center = Rc<Cell<Option<Point<Pixels>>>>;
 pub(super) type ButtonCenters = Rc<RefCell<HashMap<(FileButton, usize), Point<Pixels>>>>;
 pub(super) type MonitorCenters = Rc<RefCell<HashMap<&'static str, Point<Pixels>>>>;
+pub(super) type PoolThumbnails = Rc<RefCell<HashMap<usize, Bounds<Pixels>>>>;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -66,10 +67,25 @@ pub(in crate::review) struct RulerGesture {
 }
 
 fn mouse_button(window: &mut Window, cx: &mut App, position: Point<Pixels>, down: bool) {
+  modified_button(window, cx, position, down, false);
+}
+
+fn modified_button(
+  window: &mut Window,
+  cx: &mut App,
+  position: Point<Pixels>,
+  down: bool,
+  shift: bool,
+) {
+  let modifiers = gpui::Modifiers {
+    shift,
+    ..Default::default()
+  };
   let button = MouseButton::Left;
   let click_count = 1;
   let event = if down {
     PlatformInput::MouseDown(MouseDownEvent {
+      modifiers,
       position,
       button,
       click_count,
@@ -77,10 +93,10 @@ fn mouse_button(window: &mut Window, cx: &mut App, position: Point<Pixels>, down
     })
   } else {
     PlatformInput::MouseUp(MouseUpEvent {
+      modifiers,
       position,
       button,
       click_count,
-      ..Default::default()
     })
   };
   window.dispatch_event(event, cx);
@@ -119,6 +135,8 @@ impl Review {
     let (key, position) = match control {
       "key-b" => (Some("b"), None),
       "key-g" => (Some("g"), None),
+      "key-s" => (Some("s"), None),
+      "key-escape" => (Some("escape"), None),
       id => {
         let point = *self
           .control
@@ -338,6 +356,64 @@ impl Review {
         draw_offscreen(window, cx);
       }
       mouse_button(window, cx, position, false);
+    });
+    Ok(())
+  }
+
+  pub(in crate::review) fn measure_pool_thumbnail(&self, row: usize) -> impl IntoElement + use<> {
+    let thumbnails = self.control.pool_thumbnails.clone();
+    canvas(
+      |_, _, _| (),
+      move |bounds, _, window, _| {
+        if window.content_mask().bounds.contains(&bounds.center()) {
+          thumbnails.borrow_mut().insert(row, bounds);
+        }
+      },
+    )
+    .absolute()
+    .inset_0()
+    .size_full()
+  }
+
+  pub(in crate::review) fn test_pool_pointer(
+    &self,
+    row: usize,
+    anchor: Option<f32>,
+    open: bool,
+    window: &mut Window,
+    cx: &mut Context<Self>,
+  ) -> Result<(), String> {
+    self.require_test_scene(window)?;
+    let bounds = *self
+      .control
+      .pool_thumbnails
+      .borrow()
+      .get(&row)
+      .ok_or("Show this thumbnail in the Media Pool first.")?;
+    let position = match anchor {
+      Some(x) if (0.0..1.0).contains(&x) => {
+        gpui::point(bounds.left() + bounds.size.width * x, bounds.center().y)
+      }
+      None if !open => gpui::point(bounds.left() - px(2.), bounds.center().y),
+      _ => return Err("Choose a fraction inside the thumbnail.".into()),
+    };
+    window.defer(cx, move |window, cx| {
+      if window.is_visible() || window.is_window_active() {
+        return;
+      }
+      window.dispatch_event(
+        PlatformInput::MouseMove(MouseMoveEvent {
+          position,
+          ..Default::default()
+        }),
+        cx,
+      );
+      draw_offscreen(window, cx);
+      if open {
+        modified_button(window, cx, position, true, true);
+        draw_offscreen(window, cx);
+        modified_button(window, cx, position, false, true);
+      }
     });
     Ok(())
   }

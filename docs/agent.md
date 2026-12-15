@@ -209,6 +209,22 @@ After `wait`, check `state.tape_skim` for `clip_id`, `source_file`, `section`, t
 
 Send `{"op":"source_tape","action":"skim"}` to dismiss the preview. A pointer preview ends on leaving the filmstrip. An agent preview stays pinned across pointer movements. Escape, a seek, a filter change or turning skimming off clears it.
 
+### Preview sources in a sequence
+
+Pause in a single sequence viewer with `{"op":"view","skim":true}`. Address the source directly even with the Media Pool hidden or filtered. A preview temporarily replaces the monitor image and leaves the timeline, Inspector, current shot and review marks in place.
+
+| Request | Preview |
+| --- | --- |
+| `{"op":"media_pool","action":"skim","source_file":"take.mov","source_ms":3450}` | A whole recording. The decoder clamps to the playable track. |
+| `{"op":"media_pool","action":"skim","clip_id":"ridge","source_ms":3700}` | A saved clip at an absolute source time inside its range. |
+| `{"op":"media_pool","action":"skim","shot_id":"turn","tape_ms":2100}` | One placement at an absolute sequence time inside its output range. This follows speed changes, holds and the specified input during a dissolve. |
+| `{"op":"media_pool","action":"open_skim"}` | Open the displayed frame in Files or Clips, or seek to the previewed output instant for a shot. |
+| `{"op":"media_pool","action":"skim"}` | Dismiss the preview and restore the monitor. |
+
+Use `if_timeline` to guard against intervening edits. Range ends are exclusive. After `wait`, read `state.pool_skim` for the scope, source and any clip and shot IDs, requested source time `requested_ms`, displayed `source_ms`, and `pending`, `ready`, `in_viewer`, `error` and `pinned`. For shots, `tape_ms` and `displayed_tape_ms` distinguish output instants even inside a freeze. The playback cursor in `watch` tracks the preview. The main `state.source_ms`, `state.tape_ms` and `reference` still describe the edit.
+
+Pointer previews leave the viewer when the pointer leaves a thumbnail. During playback they update only the thumbnail. Agent previews stay pinned until dismissed, replaced, or cleared by navigation or a pool change. Escape dismisses a preview before it clears the pool search. The `skim` toggle is shared with Files and Clips.
+
 ### Mark a range in a recording
 
 Use the same `marks` operations in Files and Clips. The current range is available in `state.range`. A single In or Out extends to the opposite source edge. In Files each recording retains its own range in memory, independently of clip marks. A rescan drops ranges for removed or changed files. `files.list` includes the optional `range` on each row and `state.files.marked_count` counts marked files. No clip metadata is written.
@@ -471,7 +487,7 @@ Each line is one command. The viewer accepts the same operations from the CLI an
 - **Recording navigation** works in Clips with either tape mode. Send `{"op":"transport","action":"next_recording"}` or `previous_recording` to pause at the first visible clip in the adjacent section. Each section contains consecutive clips linked to the same file. The operation skips filtered clips and rejects a missing neighbor without wrapping. It also works from an offline clip. Read `state.recording` for the resolved `source_file`, one-based `section`, `section_count`, `tape_range` in milliseconds, `first_clip_id` and the neighboring sections' `previous_clip_id` and `next_clip_id`. Missing neighbors are null. The playback cursor in `watch` includes these fields.
 - **Marks** supports `in`, `out`, `go_in`, `go_out`, `set`, `clear`, `marker`, `previous`, `next`, `play` and `loop`. The out mark includes the displayed frame. Use **reference** for the resulting interval and selected marker.
 - **Frame a recording** with `{"op":"view","source_tape":true,"zoom":"recording"}` in Clips. This frames the current section's saved ranges with a little room on either side. It leaves the playhead and clip filters unchanged. Use `zoom:"fit"` to see the whole tape again.
-- **View** accepts `media_pool`, `inspector`, `cinema`, `waveforms`, `waveform_scale` (`normal`, `double`, `quadruple`) and `zoom` (`in`, `out`, `clip`, `fit`, `center`, `frames`) in both modes. Clips also accepts `source_tape` and `filmstrips`. Files accepts `file_mode` and `file_inspector` (`clips` or `shots`). Both accept `skim`. The actual panels in `state.view.visible_panels` depend on available width, cut comparison, notes and cinema mode. The two modes keep independent preferences.
+- **View** accepts `media_pool`, `inspector`, `cinema`, `skim`, `waveforms`, `waveform_scale` (`normal`, `double`, `quadruple`) and `zoom` (`in`, `out`, `clip`, `fit`, `center`, `frames`). Clips also accepts `source_tape` and `filmstrips`. Files accepts `file_mode` and `file_inspector` (`clips` or `shots`). The actual panels in `state.view.visible_panels` depend on available width, cut comparison, notes and cinema mode. The library and sequence keep independent panel preferences.
 - Magnify the monitor with `{"op":"view","viewer_zoom":2.5,"viewer_center":[0.7,0.4],"viewer_tools":true}`. All three fields are optional. The scale ranges from 1 (fit) to 8. The center is a normalized point in the whole picture, measured from the upper left. Fit resets it to the middle. The source and sequence views keep separate settings for this session. Playback, effects, rendered media and the tape viewport stay unchanged.
 - Read those settings in `state.view`. After a rendered wait, `viewer_region` gives the visible rectangle as normalized `[left,top,right,bottom]`, excluding black bars. The requested center is constrained at picture edges for display. The rectangle is null without a single active picture, including during skimming or two-up comparison.
 - Set individual monitor guides with `{"op":"view","viewer_guides":{"aspect":"9:16","thirds":true,"center":true,"action_safe":true,"title_safe":false}}`. Supported aspects are `original`, `9:16`, `4:5` and `1:1`. Safety margins are 5% for action and 10% for titles, measured inside the chosen aspect. Changing the selection shows the guides until the last guide is removed. Use `{"op":"view","viewer_guides":{"enabled":false}}` to hide them while keeping the selection. Enabling an empty selection starts with thirds.
@@ -563,6 +579,8 @@ With `visual-tests` and a paused, settled offscreen sequence, use `{"op":"test_m
 The `test_monitor` controls `camera-key-back`, `camera-key-next`, `speed-key-back` and `speed-key-next` exercise enabled track buttons. Use `camera-track` or `speed-track` to open the corresponding Inspector section.
 
 On a paused offscreen sequence, use `test_monitor` with `in-cut`, `all-sources` or `pool-files` to exercise Media Pool tabs. In the Files scope, `{"op":"files","action":"test_click","button":"pool_clips","row":1}` clicks the first result's clip count. Use `pool_recording` for its thumbnail. The `clear-pool-recording` monitor control removes the recording filter.
+
+In the same test scene use `{"op":"media_pool","action":"test_pointer","row":1,"anchor":0.5}` to move across a rendered thumbnail. Rows count filtered results starting at one. Omit `anchor` to leave the picture or set `open:true` with an anchor to Shift-click. Use `test_monitor` with `pool-skim`, `key-s`, `key-escape`, `open-pool-skim` and `end-pool-skim` to exercise the toggle, keyboard and pinned preview buttons.
 
 In a settled offscreen thumbnail grid, send `{"op":"test_grid_slider","start":0.4,"end":1.0}` to drag the rendered slider to the largest thumbnail. Fractions run from 0 to 1. Omit `end` to click, or pass `reset:true` without `end` for a double-click. This requires `visual-tests`.
 

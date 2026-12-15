@@ -3,7 +3,7 @@
 mod browser;
 mod commands;
 mod inspector;
-pub(super) use browser::{IndexFilter, PoolMode, Scope};
+pub(super) use browser::{IndexFilter, PoolItem, PoolMode, PoolRequest, Scope};
 pub(super) use inspector::Section;
 mod jobs;
 mod monitor;

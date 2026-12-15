@@ -2,8 +2,10 @@
 //! A repeated shot never duplicates a clip or a file in its own tab.
 mod index;
 mod recordings;
+mod skimming;
 use super::*;
 pub(in crate::review) use index::IndexFilter;
+pub(in crate::review) use skimming::{PoolItem, PoolRequest};
 use std::rc::Rc;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -150,6 +152,10 @@ impl PoolRows {
 }
 
 impl Studio {
+  pub(in crate::review) fn pool_offset(&self) -> Pixels {
+    self.pool_scroll.0.borrow().base_handle.offset().y
+  }
+
   pub(in crate::review) fn invalidate_pool_sources(&mut self) {
     self.source_matches.take();
     self.pool_recording = None;
@@ -170,6 +176,7 @@ impl Review {
     window: &mut Window,
     cx: &mut Context<Self>,
   ) {
+    self.clear_skim(cx);
     self.pool_search.update(cx, |input, cx| input.clear(cx));
     self.studio.pool_focus.set(None);
     self.focus_player(window, cx);
@@ -381,6 +388,7 @@ impl Review {
         .h(px(29.))
         .text_size(px(11.))
         .on_click(cx.listener(move |v, _, w, cx| {
+          v.clear_skim(cx);
           v.studio.set_pool_scope(value);
           v.focus_player(w, cx);
           cx.notify();
@@ -445,6 +453,7 @@ impl Review {
         title,
       )
       .on_click(cx.listener(move |v, _, w, cx| {
+        v.clear_skim(cx);
         v.studio.pool_mode = value;
         v.focus_player(w, cx);
         cx.notify();
@@ -482,6 +491,18 @@ impl Review {
           .gap_1()
           .items_center()
           .child(div().flex_1().min_w(px(0.)).child(self.pool_search.clone()))
+          .when(mode != PoolMode::Index, |bar| {
+            let skim = icon_button(
+              "pool-skim",
+              Icon::Skim,
+              !self.skim.disabled,
+              "Preview sources across thumbnails    S",
+            )
+            .on_click(cx.listener(|v, _, w, cx| v.toggle_skim(w, cx)));
+            #[cfg(feature = "visual-tests")]
+            let skim = skim.child(self.measure_monitor("pool-skim"));
+            bar.child(skim)
+          })
           .when(searching, |bar| {
             bar.child(
               icon_button(
@@ -538,14 +559,25 @@ impl Review {
     };
     let usage = (scope == Scope::All).then(|| self.library_uses.label(clip));
     let source_time = format_time(range.start);
-    let picture = self.thumbnails.grid_poster(
-      self.source_dir.as_deref(),
-      clip,
-      range,
-      layout.picture_width(),
-      window,
-      cx,
-    );
+    let item = if key.is_some() {
+      PoolItem::Shot { row, index }
+    } else {
+      PoolItem::Clip(index)
+    };
+    let picture = self
+      .skim
+      .pool_preview(item)
+      .map(|p| p.image.clone())
+      .or_else(|| {
+        self.thumbnails.grid_poster(
+          self.source_dir.as_deref(),
+          clip,
+          range,
+          layout.picture_width(),
+          window,
+          cx,
+        )
+      });
     let duration = format!("{:.1}s", duration as f64 / 1000.);
     let action = if key.is_some() {
       "Seek to shot"
@@ -563,7 +595,11 @@ impl Review {
             .thumbnail(clip, layout.picture_width(), true),
         )
       });
-    let thumbnail = layout.thumbnail(content, Some(&duration), selected);
+    let thumbnail = self.pool_thumbnail(
+      item,
+      layout.thumbnail(content, Some(&duration), selected),
+      entity,
+    );
     let name = div()
       .flex_1()
       .min_w(px(0.))
@@ -573,6 +609,8 @@ impl Review {
       .child(title.clone());
     let mut item = div()
       .id(("sequence-clip", row))
+      .role(gpui::Role::Button)
+      .aria_label(format!("{action}  ·  {title}"))
       .flex_none()
       .overflow_hidden()
       .flex()
@@ -581,13 +619,15 @@ impl Review {
       .text_size(px(11.))
       .bg(rgb(if selected && !grid { SELECTED } else { PANEL }))
       .hover(|s| s.bg(rgb(RAISED)))
-      .tooltip(hint(format!(
-        "{action}  ·  {title}  ·  {source_time}\n{}{}",
-        clip.source_file,
-        usage
-          .map(|label| format!("  ·  {label}"))
-          .unwrap_or_default()
-      )));
+      .when(!self.skim_on(item), |d| {
+        d.tooltip(hint(format!(
+          "{action}  ·  {title}  ·  {source_time}\n{}{}",
+          clip.source_file,
+          usage
+            .map(|label| format!("  ·  {label}"))
+            .unwrap_or_default()
+        )))
+      });
     item = if grid {
       item
         .w(px(layout.tile_width()))
@@ -662,7 +702,9 @@ impl Review {
           if v.visible.get(row).copied() != key {
             return;
           }
-          v.seek_tape(v.tape.timing().join_ms(row), 0., cx);
+          let time = v.tape.timing().join_ms(row);
+          v.follow_shot_side(row, time);
+          v.seek_tape(time, 0., cx);
         } else if let Err(e) = v.open_library_clip(index, v.library.clips[index].start_ms, cx) {
           v.studio.error = Some(e);
           cx.notify();

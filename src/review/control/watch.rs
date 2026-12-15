@@ -216,6 +216,7 @@ fn playback_token(state: &Value) -> String {
       &state["segment_id"],
       &state["recording"],
       &state["tape_skim"],
+      &state["pool_skim"],
     ),
     &state["shot"],
     position,

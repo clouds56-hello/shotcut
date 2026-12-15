@@ -8,16 +8,21 @@ pub(super) enum Item {
   Tape(usize),
   File(usize),
   FileTape(usize),
+  Pool(studio::PoolItem),
 }
 
 impl Item {
   fn source(self, view: &Review) -> Option<(std::path::PathBuf, Option<Clip>)> {
     match self {
-      Self::Clip(i) | Self::Tape(i) => Some((
+      Self::Clip(i)
+      | Self::Tape(i)
+      | Self::Pool(studio::PoolItem::Clip(i) | studio::PoolItem::Shot { index: i, .. }) => Some((
         view.source_dir.clone()?,
         Some(view.library.clips.get(i)?.clone()),
       )),
-      Self::File(i) | Self::FileTape(i) => Some((view.files.path(i)?.to_owned(), None)),
+      Self::File(i) | Self::FileTape(i) | Self::Pool(studio::PoolItem::File(i)) => {
+        Some((view.files.path(i)?.to_owned(), None))
+      }
     }
   }
 }
@@ -27,6 +32,8 @@ struct Target {
   item: Item,
   source_ms: u64,
   point: Option<usize>,
+  // Different instants in a freeze can share the same source sample.
+  tape_ms: Option<u64>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -53,6 +60,7 @@ impl PoolPosition {
 pub(super) struct Preview {
   pub(super) item: Item,
   pub(super) source_ms: u64,
+  pub(super) tape_ms: Option<u64>,
   pub(super) image: Arc<RenderImage>,
   point: Option<usize>,
 }
@@ -120,6 +128,22 @@ impl Skimmer {
       Item::Tape(index) => Some((index, target.source_ms)),
       _ => None,
     }
+  }
+
+  pub(super) fn pool_target(&self) -> Option<(studio::PoolItem, u64, Option<u64>)> {
+    let target = self.target?;
+    let Item::Pool(item) = target.item else {
+      return None;
+    };
+    Some((item, target.source_ms, target.tape_ms))
+  }
+
+  pub(super) fn pool_preview(&self, item: studio::PoolItem) -> Option<&Preview> {
+    self.preview.as_ref().filter(|f| f.item == Item::Pool(item))
+  }
+
+  pub(super) fn active(&self) -> bool {
+    self.target.is_some()
   }
 
   pub(super) fn on_file_tape(&self) -> bool {
@@ -210,6 +234,7 @@ impl Skimmer {
 impl Preview {
   pub(super) fn caption(&self, review: &Review, cx: &Context<Review>) -> Div {
     let index = match self.item {
+      Item::Pool(item) => return review.pool_skim_caption(item, self, cx),
       Item::File(i) | Item::FileTape(i) => return review.file_skim_caption(i, self.source_ms, cx),
       Item::Tape(i) => return review.tape_skim_caption(i, self.source_ms, cx),
       Item::Clip(i) => i,
@@ -269,11 +294,28 @@ impl Review {
   fn skim_offset(&self) -> Pixels {
     if self.files.active() {
       self.files.scroll_offset()
+    } else if self.preview.is_some() {
+      self.studio.pool_offset()
     } else {
       self.scroll.0.borrow().base_handle.offset().y
     }
   }
   pub(super) fn check_skim(&mut self, pool_visible: bool, window: &Window, cx: &mut App) {
+    if let Some((item, _, _)) = self.skim.pool_target() {
+      if self.preview.is_none()
+        || self.comparison.active()
+        || !self.skim.pinned()
+          && (!pool_visible
+            || self.studio.pool_mode == studio::PoolMode::Index
+            || self.studio.scope != item.scope()
+            || (!self.offscreen && !window.is_window_hovered())
+            || self.skim.pool_offset != self.skim_offset())
+        || self.skim.pinned() && !self.can_show_skim()
+      {
+        self.skim.clear(cx);
+      }
+      return;
+    }
     if self.skim.tape_target().is_some() || self.skim.on_file_tape() {
       let file_tape = self.skim.on_file_tape();
       let valid = if file_tape {
@@ -294,7 +336,8 @@ impl Review {
     }
     if self.skim.target.is_some()
       && !self.skim.pinned()
-      && (!pool_visible
+      && (self.preview.is_some()
+        || !pool_visible
         || !window.is_window_hovered()
         || self.skim.pool_offset != self.skim_offset())
     {
@@ -364,6 +407,7 @@ impl Review {
         item: Item::Clip(index),
         source_ms,
         point,
+        tape_ms: None,
       },
       false,
       cx,
@@ -388,6 +432,7 @@ impl Review {
         item,
         source_ms,
         point: None,
+        tape_ms: None,
       },
       agent,
       cx,
@@ -417,10 +462,41 @@ impl Review {
         item: Item::File(index),
         source_ms,
         point: None,
+        tape_ms: None,
       },
       agent,
       cx,
     );
+    Ok(())
+  }
+
+  pub(super) fn start_pool_skim(
+    &mut self,
+    item: studio::PoolItem,
+    source_ms: u64,
+    tape_ms: Option<u64>,
+    agent: bool,
+    cx: &mut Context<Self>,
+  ) -> Result<(), String> {
+    self.require_sequence_seek()?;
+    if self.skim.disabled || self.loading || self.source_dir.is_none() {
+      return Err("Load media and enable skimming first.".into());
+    }
+    if agent && !self.can_show_skim() {
+      return Err("Pause playback before previewing another source.".into());
+    }
+    if agent || !self.skim.pinned() {
+      self.start_skim(
+        Target {
+          item: Item::Pool(item),
+          source_ms,
+          tape_ms,
+          point: None,
+        },
+        agent,
+        cx,
+      );
+    }
     Ok(())
   }
 
@@ -493,7 +569,9 @@ impl Review {
           let skim = &mut view.skim;
           if skim.accepts(request) {
             let frame = result.and_then(|(asset, actual, frame)| {
-              if let Item::File(index) | Item::FileTape(index) = request.target.item
+              if let Item::File(index)
+              | Item::FileTape(index)
+              | Item::Pool(studio::PoolItem::File(index)) = request.target.item
                 && let Some(path) = view.files.path(index)
               {
                 view.thumbnails.remember_file(path, &asset);
@@ -502,6 +580,7 @@ impl Review {
               frame.map(|image| Preview {
                 item: request.target.item,
                 source_ms: actual,
+                tape_ms: request.target.tape_ms,
                 point: request.target.point,
                 image,
               })
@@ -542,6 +621,7 @@ mod tests {
         item: Item::Clip(2),
         source_ms: 4100,
         point: None,
+        tape_ms: None,
       }),
       ..Default::default()
     };
@@ -550,6 +630,7 @@ mod tests {
       item: Item::Clip(2),
       source_ms: 4600,
       point: None,
+      tape_ms: None,
     });
     assert!(skim.accepts(first));
     assert_ne!(skim.request(), Some(first));
@@ -564,6 +645,7 @@ mod tests {
       item: Item::Clip(5),
       source_ms: 4600,
       point: None,
+      tape_ms: None,
     });
     assert!(!skim.accepts(first));
     skim.generation += 1;

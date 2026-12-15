@@ -139,6 +139,10 @@ Open a sequence to see the Media Pool, one viewer, the Inspector and the timelin
 
 Click a recording's **clip count** in the grid or list to see just those clips in source order. The sequence stays open. Search within that recording or click the × beside its name to remove the filter. **Match source** takes the current frame back to **Clips**.
 
+Move across a Media Pool thumbnail to preview the original picture. **Files** spans the recording, **Clips** spans the saved range and **In cut** follows the shot's speed curve and holds. During a dissolve you see the chosen input. The top clock shows source time. **In cut** also shows sequence time below the picture.
+
+Move away or press **Escape** to see the edit again. The playhead, Inspector and marks stay in place. During playback only the thumbnail changes. **Shift-click** the picture to open that position in Files or Clips, or seek to that instant in the shot. A regular click keeps the actions in the table. Press **S** or use the skim button beside search to turn previews on or off.
+
 - Switch between thumbnails and list view in **Media Pool**. Press ⌘F to search for a shot ID, filename or clip metadata. Escape clears the pool search. Filtering leaves the edit, playhead and clip filters intact.
 - The third Media Pool icon opens the **Edit Index**. Each placement and each transition has a numbered row. The curve symbol marks a speed change or hold. Search by shot, file or transition name, or choose **Transitions** to isolate overlaps. Click a row to see the shot on its own or pause midway through the transition. Widen the panel for record out, duration and source times. Hover for the full timing.
 - The viewer clock displays the output frame in HH:MM:SS:FF at 30 fps. Click it and type 123 to jump to 00:00:01:23 with Enter. Escape cancels entry. **SRC** shows the original frame's timestamp in milliseconds. Hover over it for the full recording name and shot settings. The teal crop icon shows camera zoom, and the blue speedometer shows the retimed rate or **Freeze**. Click a value to inspect Camera or Speed without moving the playhead. Source hides camera zoom. Narrow viewers keep the clock visible and prioritize zoom in Framing and speed in Program.
@@ -225,7 +229,7 @@ In Files, the viewer reads the visible part of the recording in sections, starti
 | Enter | In Compare, apply the adjusted cut to the draft without saving a version |
 | R | Reset both comparison frames to the cut |
 | Shift-Left / Shift-Right | Preview the previous or next cut in the picks preview |
-| S | Toggle thumbnail skimming in Files and Clips |
+| S | Toggle thumbnail skimming in Files, Clips and sequence Media Pools |
 | V | Switch between list and grid in Files, or list and filmstrip in Clips |
 | 1 / 2 / 3 | Flag the selected clip as Pick, Maybe, or Reject |
 | 0 | Clear the selected clip's flag |

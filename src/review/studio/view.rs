@@ -54,6 +54,15 @@ impl Review {
       return div();
     }
     if let Some(frame) = self.viewer_skim()
+      && let skim::Item::Pool(item) = frame.item
+    {
+      return section_header("Skim")
+        .bg(rgb(SELECTED))
+        .text_color(rgb(ACCENT))
+        .child(source_label(item.recording_name(self).unwrap_or_default()).flex_1())
+        .child(source_clock(frame.source_ms));
+    }
+    if let Some(frame) = self.viewer_skim()
       && let skim::Item::Clip(index) | skim::Item::Tape(index) = frame.item
     {
       return section_header("Skim")

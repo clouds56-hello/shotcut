@@ -194,10 +194,7 @@ impl Review {
     window: &mut Window,
     cx: &mut Context<Self>,
   ) -> Result<(), String> {
-    if view.source_tape.is_some()
-      || view.filmstrips.is_some()
-      || (view.skim.is_some() && !self.files.active())
-    {
+    if view.source_tape.is_some() || view.filmstrips.is_some() {
       self.require_review()?;
     }
     if (view.file_mode.is_some()
@@ -346,6 +343,14 @@ impl Review {
         self.panels.show_pool();
         self.focus_player(window, cx);
       }
+    }
+    if self.skim.pool_target().is_some()
+      && (view.library_mode.is_some()
+        || view.library_scope.is_some()
+        || view.library_query.is_some()
+        || view.library_source_file.is_some())
+    {
+      self.clear_skim(cx);
     }
     if let Some(mode) = view.library_mode {
       self.studio.pool_mode = mode;

@@ -241,6 +241,7 @@ impl Review {
         "p"
           | "q"
           | "g"
+          | "s"
           | "b"
           | "f"
           | "c"

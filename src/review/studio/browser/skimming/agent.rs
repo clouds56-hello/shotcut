@@ -1,0 +1,107 @@
+use super::*;
+use serde_json::{Value, json};
+
+#[derive(serde::Deserialize)]
+#[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
+pub(in crate::review) enum PoolRequest {
+  Skim {
+    source_file: Option<String>,
+    clip_id: Option<String>,
+    shot_id: Option<String>,
+    source_ms: Option<u64>,
+    tape_ms: Option<u64>,
+  },
+  OpenSkim {},
+  #[cfg(feature = "visual-tests")]
+  TestPointer {
+    row: usize,
+    anchor: Option<f32>,
+    #[serde(default)]
+    open: bool,
+  },
+}
+
+impl Review {
+  pub(in crate::review) fn agent_media_pool(
+    &mut self,
+    request: PoolRequest,
+    window: &mut Window,
+    cx: &mut Context<Self>,
+  ) -> Result<(), String> {
+    self.require_sequence_seek()?;
+    match request {
+      PoolRequest::Skim {
+        source_file,
+        clip_id,
+        shot_id,
+        source_ms,
+        tape_ms,
+      } => {
+        let (item, time) = match (source_file, clip_id, shot_id, source_ms, tape_ms) {
+          (None, None, None, None, None) => {
+            self.clear_skim(cx);
+            return Ok(());
+          }
+          (Some(name), None, None, Some(time), None) => {
+            let i = self.files.find(&name).ok_or("Unknown recording.")?;
+            (PoolItem::File(i), time)
+          }
+          (None, Some(id), None, Some(time), None) => {
+            let i = self
+              .library
+              .clips
+              .iter()
+              .position(|c| c.segment_id == id)
+              .ok_or("Unknown source clip.")?;
+            (PoolItem::Clip(i), time)
+          }
+          (None, None, Some(id), None, Some(time)) => {
+            let row = self.agent_row(None, Some(&id))?;
+            let index = self.tape.placements.source(self.visible[row]);
+            (PoolItem::Shot { row, index }, time)
+          }
+          _ => {
+            return Err(
+              "Use source_file or clip_id with source_ms, or shot_id with tape_ms.".into(),
+            );
+          }
+        };
+        self.skim_pool_item(item, time, true, cx)
+      }
+      PoolRequest::OpenSkim {} => {
+        self.open_pool_skim(cx)?;
+        self.focus_player(window, cx);
+        Ok(())
+      }
+      #[cfg(feature = "visual-tests")]
+      PoolRequest::TestPointer { row, anchor, open } => {
+        let index = row
+          .checked_sub(1)
+          .and_then(|n| self.pool_rows(cx).get(n))
+          .ok_or("Choose a one-based Media Pool result.")?;
+        self.test_pool_pointer(index, anchor, open, window, cx)
+      }
+    }
+  }
+
+  pub(in crate::review) fn pool_skim_state(&self) -> Value {
+    let Some((item, source_ms, tape_ms)) = self.skim.pool_target() else {
+      return Value::Null;
+    };
+    let frame = self.skim.pool_preview(item);
+    let clip = item.clip_index().and_then(|i| self.library.clips.get(i));
+    let shot = match item {
+      PoolItem::Shot { row, .. } => self.visible.get(row).map(|&k| self.shot_id(k)),
+      _ => None,
+    };
+    json!({
+      "scope":item.scope(), "clip_id":clip.map(|c| &c.segment_id),
+      "source_file":item.recording_name(self), "shot_id":shot,
+      "requested_ms":source_ms, "source_ms":frame.map(|f| f.source_ms),
+      "tape_ms":tape_ms, "displayed_tape_ms":frame.and_then(|f| f.tape_ms),
+      "pending":self.skim.busy(), "ready":frame.is_some(),
+      "in_viewer":self.viewer_skim().is_some(), "error":self.skim.failed(),
+      "pinned":self.skim.pinned(),
+    })
+  }
+}

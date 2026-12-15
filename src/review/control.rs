@@ -30,6 +30,8 @@ pub(super) struct Connection {
   #[cfg(feature = "visual-tests")]
   file_buttons: gestures::ButtonCenters,
   #[cfg(feature = "visual-tests")]
+  pool_thumbnails: gestures::PoolThumbnails,
+  #[cfg(feature = "visual-tests")]
   monitor_buttons: gestures::MonitorCenters,
   #[cfg(feature = "visual-tests")]
   pub(super) motion_keys: MotionCenters,
@@ -57,6 +59,7 @@ impl Connection {
       self.grid_slider.set(None);
       self.tape_strip.set(None);
       self.file_buttons.borrow_mut().clear();
+      self.pool_thumbnails.borrow_mut().clear();
       self.monitor_buttons.borrow_mut().clear();
       self.motion_keys.borrow_mut().clear();
       for center in &self.mark_centers {
@@ -93,6 +96,7 @@ const OPS: &[&str] = &[
   "clips",
   "files",
   "source_tape",
+  "media_pool",
   "timeline",
   "edit_index",
   "reference",
@@ -178,6 +182,7 @@ enum Command {
     pool: Option<bool>,
   },
   SourceTape(tape::SourceRequest),
+  MediaPool(studio::PoolRequest),
   Timeline {},
   EditIndex {
     offset: Option<usize>,
@@ -423,9 +428,7 @@ impl Review {
       || self.music.loading()
       || self.tabs.values().any(|tab| tab.music.loading())
       || self.skim.pending()
-      || self.offscreen
-        && (self.skim.tape_target().is_some() || self.skim.on_file_tape())
-        && self.skim.busy()
+      || self.offscreen && self.skim.active() && self.skim.busy()
       || self.comparison.decoding()
       || self.snapshot.seeking
       || matches!(self.media, MediaState::Loading)
@@ -553,6 +556,7 @@ impl Review {
     state["files"] = self.file_state(cx);
     state["recording"] = self.recording_state();
     state["tape_skim"] = self.tape_skim_state();
+    state["pool_skim"] = self.pool_skim_state();
     if self.files.active() {
       state["duration_ms"] = json!(self.snapshot.end_ms.saturating_sub(self.snapshot.start_ms));
       state["tape_ms"] = Value::Null;
@@ -738,6 +742,7 @@ impl Review {
         });
         capabilities["library_source_file"] = json!(true);
         capabilities["library_scopes"] = json!(["in_cut", "all", "files"]);
+        capabilities["media_pool_actions"] = json!(["skim", "open_skim"]);
         capabilities["seek_key_base"] = json!(1);
         capabilities["source_tape_actions"] = json!(["overview", "frame_recording", "skim"]);
         capabilities["file_tape"] = json!(true);
@@ -811,6 +816,7 @@ impl Review {
         }
       }
       Command::SourceTape(request) => return self.agent_source_tape(request, window, cx),
+      Command::MediaPool(request) => self.agent_media_pool(request, window, cx)?,
       Command::Timeline {} => return Ok(self.edit_view(parked).agent_timeline()),
       Command::EditIndex {
         offset,

@@ -8,6 +8,7 @@ impl Review {
     recording: Option<String>,
     cx: &mut Context<Self>,
   ) {
+    self.clear_skim(cx);
     if recording.is_some() {
       self.studio.set_pool_scope(Scope::All);
       if self.studio.pool_mode == PoolMode::Index {
@@ -101,11 +102,18 @@ impl Review {
       "Open recording in Files"
     };
     let tip = format!("{action}    {}\n{count}   ·   {size}", file.name);
-    let image = path.and_then(|p| {
-      self
-        .thumbnails
-        .file_poster(p, None, layout.picture_width(), window, cx)
-    });
+    let item = PoolItem::File(row);
+    let image = self
+      .skim
+      .pool_preview(item)
+      .map(|f| f.image.clone())
+      .or_else(|| {
+        path.and_then(|p| {
+          self
+            .thumbnails
+            .file_poster(p, None, layout.picture_width(), window, cx)
+        })
+      });
     let weak = entity.downgrade();
     let source = file.name.clone();
     let clip_count = |grid: bool| {
@@ -131,12 +139,21 @@ impl Review {
       let badge = badge.child(self.measure_file_button(control::FileButton::PoolClips, row));
       let weak = weak.clone();
       let source = source.clone();
+      let hover = weak.clone();
       badge
         .role(gpui::Role::Button)
         .aria_label(action.clone())
         .tooltip(hint(action))
         .cursor_pointer()
         .hover(|s| s.bg(rgb(SELECTED)).text_color(rgb(TEXT)))
+        .on_mouse_move(move |_, _, cx| {
+          cx.stop_propagation();
+          let _ = hover.update(cx, |v, cx| {
+            if v.skim_on(item) && !v.skim.pinned() {
+              v.clear_skim(cx);
+            }
+          });
+        })
         .on_click(move |_, w, cx| {
           cx.stop_propagation();
           let _ = weak.update(cx, |v, cx| {
@@ -160,7 +177,11 @@ impl Review {
           .child("Offline")
       })
       .when(layout.is_grid, |d| d.child(clip_count(true)));
-    let picture = layout.thumbnail(content, duration.as_deref(), selected);
+    let picture = self.pool_thumbnail(
+      item,
+      layout.thumbnail(content, duration.as_deref(), selected),
+      entity,
+    );
     // In list view the row center can fall on the clip count. Exercise
     // the picture and count independently at every panel width.
     #[cfg(feature = "visual-tests")]
@@ -170,7 +191,7 @@ impl Review {
       .id(("pool-recording", row))
       .role(gpui::Role::Button)
       .aria_label(tip.clone())
-      .tooltip(hint(tip))
+      .when(!self.skim_on(item), |d| d.tooltip(hint(tip)))
       .flex_none()
       .flex()
       .overflow_hidden()
