@@ -94,6 +94,27 @@ enum Transition {
   },
 }
 
+// Removing an edge also removes its curve. Leave an explicit midpoint
+// intact for validation, including in a multi-shot recipe patch.
+fn clear_removed_curves(shot: &mut Value) {
+  let Some(fields) = shot.get_mut("audio").and_then(Value::as_object_mut) else {
+    return;
+  };
+  for (duration, shape) in [
+    ("fade_in_ms", "fade_in_midpoint_pct"),
+    ("fade_out_ms", "fade_out_midpoint_pct"),
+  ] {
+    if fields
+      .get(duration)
+      .is_some_and(|ms| ms.is_null() || ms.as_u64() == Some(0))
+    {
+      fields
+        .entry(shape)
+        .or_insert_with(|| json!(crate::soundtrack::FadeCurve::default()));
+    }
+  }
+}
+
 // Merge objects recursively. Arrays are atomic. A null resets a field to
 // its schema default, so deleting one control never resets its siblings.
 fn merge(target: &mut Value, patch: Value) -> Result<(), String> {
@@ -208,6 +229,7 @@ impl Review {
         };
         json!({"gain_db":a.gain_db,"muted":a.muted,"balance":a.balance,
           "fade_in_ms":fades.fade_in_ms,"fade_out_ms":fades.fade_out_ms,"fade_gain":fade_gain,
+          "fade_in_midpoint_pct":fades.fade_in_midpoint_pct,"fade_out_midpoint_pct":fades.fade_out_midpoint_pct,
           "mix_gain":factor*a.amplitude(),"stereo_mix_gain":a.stereo().map(|g|factor*g)})
       });
       json!({"shot_id":id,"shot_ms":local,"source_ms":p.source_ms,"frozen":p.frozen,
@@ -346,13 +368,17 @@ impl Review {
           .ok_or("Place the playhead inside this shot without crossing the opposite fade.")?;
         shot.audio = shot.audio.with_fade(span, edge, ms);
       }
-      Command::Shot(Shot::Patch { shot_id, patch }) => {
+      Command::Shot(Shot::Patch { shot_id, mut patch }) => {
+        clear_removed_curves(&mut patch);
         let s = recipe.to_mut().shots.entry(shot_id).or_default();
         let mut value = json!(s);
         merge(&mut value, patch)?;
         *s = serde_json::from_value(value).map_err(|e| format!("Invalid shot patch. {e}"))?;
       }
-      Command::Effects(Effects::Patch { patch }) => {
+      Command::Effects(Effects::Patch { mut patch }) => {
+        if let Some(shots) = patch.get_mut("shots").and_then(Value::as_object_mut) {
+          shots.values_mut().for_each(clear_removed_curves);
+        }
         let mut value = json!(recipe);
         merge(&mut value, patch)?;
         recipe = Cow::Owned(

@@ -3,6 +3,27 @@ use gpui::{ClickEvent, MouseMoveEvent, MouseUpEvent};
 use std::{cell::Cell, rc::Rc};
 use studio::Section;
 
+// The timeline, Mixer and open panels can change the space available to
+// the Inspector independently of the size of the window.
+#[derive(Clone, Copy, PartialEq)]
+enum Density {
+  Full,
+  Compact,
+  Inline,
+}
+
+impl Density {
+  fn for_height(height: Pixels) -> Self {
+    if height < px(235.) {
+      Self::Inline
+    } else if height < px(335.) {
+      Self::Compact
+    } else {
+      Self::Full
+    }
+  }
+}
+
 #[derive(Clone, Copy)]
 enum Action {
   Mute,
@@ -17,7 +38,14 @@ impl Action {
         if let Some(edge) = field.edge() {
           return audio.with_fade(span, edge, 0);
         }
-        field.set(&mut audio, 0.);
+        field.set(
+          &mut audio,
+          if field.curve_edge().is_some() {
+            50.
+          } else {
+            0.
+          },
+        );
       }
       Self::Reset(None) => return ClipAudio::default(),
     }
@@ -34,6 +62,16 @@ impl Action {
       Self::Reset(Some(Field::FadeOutMs)) => {
         ("reset-audio-fade-out", Icon::Reset, "Clear fade out")
       }
+      Self::Reset(Some(Field::FadeInMidpointPct)) => (
+        "reset-audio-curve-in",
+        Icon::Reset,
+        "Restore linear fade in",
+      ),
+      Self::Reset(Some(Field::FadeOutMidpointPct)) => (
+        "reset-audio-curve-out",
+        Icon::Reset,
+        "Restore linear fade out",
+      ),
       Self::Reset(Some(Field::Balance)) => {
         ("reset-audio-balance", Icon::Reset, "Center stereo balance")
       }
@@ -48,6 +86,8 @@ impl Field {
       Self::Balance => "Balance",
       Self::FadeInMs => "Fade in",
       Self::FadeOutMs => "Fade out",
+      Self::FadeInMidpointPct => "Fade in midpoint",
+      Self::FadeOutMidpointPct => "Fade out midpoint",
     }
   }
 }
@@ -111,6 +151,7 @@ impl Review {
     json!({
       "shot_id":self.shot_id(key),"gain_db":a.gain_db,"muted":a.muted,
       "balance":a.balance,"stereo_gain":a.stereo(),"status":self.audio_status(key, a),
+      "fade_in_midpoint_pct":a.fade_in_midpoint_pct,"fade_out_midpoint_pct":a.fade_out_midpoint_pct,
       "fade_in_ms":a.fade_in_ms,"fade_out_ms":a.fade_out_ms,"effective_fades":self.fade_span(key,a),
       "preview":self.preview_audio().is_some_and(|(k, _)| k == key),
       "read_only":!self.can_adjust_audio(key) && !self.tape.gain_drag.is_some_and(|d| d.key == key)
@@ -121,7 +162,11 @@ impl Review {
     self.can_edit_clip_gain() && !self.clip_without_audio(key)
   }
 
-  pub(in crate::review) fn clip_audio_inspector(&self, compact: bool, cx: &Context<Self>) -> Div {
+  pub(in crate::review) fn clip_audio_inspector(
+    &self,
+    scroll: gpui::ScrollHandle,
+    cx: &Context<Self>,
+  ) -> Div {
     let panel = div().flex().flex_col().flex_none().text_size(px(12.));
     let Some(key) = self.current_audio_key() else {
       return panel.child(
@@ -131,6 +176,22 @@ impl Review {
           .child("Still image · no source audio"),
       );
     };
+    let density = Density::for_height(scroll.bounds().size.height);
+    let compact = density != Density::Full;
+    // A resize or a taller track first changes the viewport during layout.
+    // Request another draw only when that crosses a density boundary.
+    let panel = panel.relative().child(
+      canvas(
+        |_, _, _| (),
+        move |_, (), window, _| {
+          if Density::for_height(scroll.bounds().size.height) != density {
+            window.on_next_frame(|window, _| window.refresh());
+          }
+        },
+      )
+      .absolute()
+      .inset_0(),
+    );
     let requested = self.displayed_audio(key);
     let a = self.fitted_audio(key, requested);
     let mixer = self.tape.recipe.mixer;
@@ -197,7 +258,7 @@ impl Review {
           Field::FadeInMs,
           Field::FadeOutMs,
         ]
-        .map(|field| self.audio_field(key, field, a, compact, cx)),
+        .map(|field| self.audio_field(key, field, a, density, cx)),
       )
       .when(!compact, |d| d.child(status().px_3().py_2()))
   }
@@ -268,10 +329,18 @@ impl Review {
     key: usize,
     field: Field,
     a: ClipAudio,
-    compact: bool,
+    density: Density,
     cx: &Context<Self>,
   ) -> Div {
     let edge = field.edge();
+    let compact = density != Density::Full;
+    let inline = density == Density::Inline;
+    let row_height = if inline { 23. } else { 26. };
+    let rail = match field {
+      Field::GainDb => Some(Rail::Volume),
+      Field::Balance => Some(Rail::Balance),
+      _ => None,
+    };
     let item = div()
       .flex()
       .flex_col()
@@ -283,9 +352,22 @@ impl Review {
         div()
           .flex()
           .items_center()
-          .h(px(26.))
+          .h(px(row_height))
           .gap_1()
-          .child(div().pl_1().flex_1().child(field.title()))
+          .child(
+            div()
+              .pl_1()
+              .when_else(inline && rail.is_some(), |d| d.w(px(57.)), |d| d.flex_1())
+              .child(field.title()),
+          )
+          .when_some(rail.filter(|_| inline), |d, rail| {
+            d.child(
+              div()
+                .flex_1()
+                .px_1()
+                .child(self.audio_slider(key, rail, a, cx)),
+            )
+          })
           .when_some(edge, |d, e| d.child(self.fade_to_playhead(key, e, cx)))
           .when(field != Field::Balance, |d| {
             d.child(
@@ -298,10 +380,54 @@ impl Review {
           .child(self.audio_number(key, field, a, cx))
           .child(self.audio_button(key, Action::Reset(Some(field)), cx)),
       );
-    let (rail, left, center, right) = match field {
-      Field::GainDb => (Rail::Volume, "−60", "0", "+12"),
-      Field::Balance => (Rail::Balance, "L 100", "C", "100 R"),
-      Field::FadeInMs | Field::FadeOutMs => return item,
+    if let Some(edge) = edge {
+      let shape = Field::midpoint(edge);
+      let span = self.fade_span(key, a);
+      if span.duration(edge) == 0 {
+        return item;
+      }
+      return item.child(
+        div()
+          .flex()
+          .items_center()
+          .h(px(row_height))
+          .gap_1()
+          .child(
+            div()
+              .ml_1()
+              .w(px(34.))
+              .h(px(19.))
+              .rounded(px(2.))
+              .bg(rgb(BASE))
+              .relative()
+              .child(waveforms::fade_layer(
+                span,
+                match edge {
+                  FadeEdge::In => span.start_ms..span.time(edge),
+                  FadeEdge::Out => span.time(edge)..span.end_ms,
+                },
+                0.,
+                true,
+              )),
+          )
+          .child(
+            div()
+              .flex_1()
+              .text_size(px(11.))
+              .text_color(rgb(MUTED))
+              .child("Midpoint"),
+          )
+          .child(div().text_size(px(11.)).text_color(rgb(MUTED)).child("%"))
+          .child(self.audio_number(key, shape, a, cx))
+          .child(self.audio_button(key, Action::Reset(Some(shape)), cx)),
+      );
+    }
+    let Some(rail) = rail.filter(|_| !inline) else {
+      return item;
+    };
+    let (left, center, right) = match rail {
+      Rail::Volume => ("−60", "0", "+12"),
+      Rail::Balance => ("L 100", "C", "100 R"),
     };
     let neutral = rail.position(ClipAudio::default());
     item.child(

@@ -31,6 +31,7 @@ pub(super) type Center = Rc<Cell<Option<Point<Pixels>>>>;
 #[serde(deny_unknown_fields)]
 pub(super) struct VolumeGesture {
   fade: Option<FadeEdge>,
+  curve: Option<FadeEdge>,
   tape_ms: Option<u64>,
   shot_id: Option<String>,
   #[serde(default)]
@@ -217,22 +218,25 @@ impl Review {
     };
     let (control, double) = match control.strip_prefix("reset-") {
       Some(id @ ("mixer-a1" | "mixer-a2" | "mixer-main")) => (id, true),
-      Some(id @ ("music-trim-in" | "music-trim-out" | "music-fade-in" | "music-fade-out")) => {
-        (id, true)
-      }
+      Some(
+        id @ ("music-trim-in" | "music-trim-out" | "music-fade-in" | "music-fade-out"
+        | "music-curve-in" | "music-curve-out"),
+      ) => (id, true),
       _ => (control, false),
     };
     let mixer_drag = matches!(control, "mixer-a1" | "mixer-a2" | "mixer-main");
-    let along_y = mixer_drag || control == "wipe-divider" && !self.vertical_wipe();
-    let music_drag = matches!(
-      control,
-      "music-move"
-        | "music-trim-in"
-        | "music-trim-out"
-        | "music-fade-in"
-        | "music-fade-out"
-        | "music-volume"
-    );
+    let fade_curve = matches!(control, "music-curve-in" | "music-curve-out");
+    let along_y = fade_curve || mixer_drag || control == "wipe-divider" && !self.vertical_wipe();
+    let music_drag = fade_curve
+      || matches!(
+        control,
+        "music-move"
+          | "music-trim-in"
+          | "music-trim-out"
+          | "music-fade-in"
+          | "music-fade-out"
+          | "music-volume"
+      );
     let audio_drag = music_drag || mixer_drag || matches!(control, "audio-gain" | "audio-balance");
     if (drag_px.is_some()
       && !audio_drag
@@ -355,8 +359,10 @@ impl Review {
       return Err("Pause the viewer and select a control on the current page.".into());
     }
     let hold_drag = audio_drag && down == Some(true);
-    let gain_release = matches!(control, "clip-gain-line" | "clip-fade-in" | "clip-fade-out")
-      && down == Some(false)
+    let gain_release = matches!(
+      control,
+      "clip-gain-line" | "clip-fade-in" | "clip-fade-out" | "clip-curve-in" | "clip-curve-out"
+    ) && down == Some(false)
       && self.tape.gain_drag.is_some();
     if audio_drag {
       if down.is_some()
@@ -547,6 +553,11 @@ impl Review {
     self.require_test_scene(window)?;
     if self.transport_rate() != 0.
       || gesture.double && (gesture.hold || gesture.dx != 0 || gesture.dy != 0)
+      || gesture.curve.is_some()
+        && (gesture.dx != 0
+          || gesture.fade.is_some()
+          || gesture.shot_id.is_none()
+          || gesture.toggle_mute)
       || gesture.fade.is_some()
         && (gesture.dy != 0 || gesture.toggle_mute || gesture.shot_id.is_none())
       || gesture.toggle_mute
@@ -566,7 +577,9 @@ impl Review {
         if self.can_edit_clip_gain() && (gesture.dx == 0 || gesture.fade.is_some()) =>
       {
         let row = self.agent_row(None, Some(id))?;
-        let targets = if let Some(edge) = gesture.fade {
+        let targets = if let Some(edge) = gesture.curve {
+          &self.control.clip_curves[edge as usize]
+        } else if let Some(edge) = gesture.fade {
           &self.control.clip_fades[edge as usize]
         } else if gesture.toggle_mute {
           &self.control.gain_badges
@@ -791,6 +804,14 @@ impl Review {
 
   pub(in crate::review) fn measure_shot_cell(&self, row: usize) -> impl IntoElement + use<> {
     Self::measure_cell(self.control.shot_cells.clone(), row)
+  }
+
+  pub(in crate::review) fn measure_curve(
+    &self,
+    key: usize,
+    edge: FadeEdge,
+  ) -> impl IntoElement + use<> {
+    Self::measure_cell(self.control.clip_curves[edge as usize].clone(), key)
   }
 
   pub(in crate::review) fn measure_fade(

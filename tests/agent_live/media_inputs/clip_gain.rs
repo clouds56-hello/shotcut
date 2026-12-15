@@ -97,7 +97,7 @@ fn clip_gain_is_independent_per_placement_and_survives_reopen() {
   v.change(patch("first-shot-id", json!({"muted":true})));
   assert_eq!(
     sample(&v, 120)["first"]["audio"],
-    json!({"gain_db":-8.5,"muted":true,"balance":0,"fade_in_ms":0,"fade_out_ms":0,"fade_gain":1.,"mix_gain":0.,"stereo_mix_gain":[0.,0.]})
+    json!({"gain_db":-8.5,"muted":true,"balance":0,"fade_in_ms":0,"fade_out_ms":0,"fade_in_midpoint_pct":50,"fade_out_midpoint_pct":50,"fade_gain":1.,"mix_gain":0.,"stereo_mix_gain":[0.,0.]})
   );
   v.change(json!({"op":"undo"}));
   assert_eq!(v.timeline(), timeline);

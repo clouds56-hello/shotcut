@@ -12,11 +12,22 @@ pub(super) struct Envelope {
   pub top: f32,
 }
 
+impl FadeEdge {
+  pub(in crate::review::music) fn music_curve_id(self) -> &'static str {
+    match self {
+      Self::In => "music-curve-in",
+      Self::Out => "music-curve-out",
+    }
+  }
+}
+
 impl Envelope {
   pub fn controls(
     &self,
     view: &Review,
     bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
+    graph: &volume::Graph,
+    wave_visible: bool,
     cx: &Context<Review>,
   ) -> Vec<Stateful<Div>> {
     let r = self.region;
@@ -113,6 +124,48 @@ impl Envelope {
         i.child(view.measure_monitor(handle.id()))
       });
       items.push(item);
+    }
+    if wave_visible {
+      for edge in [FadeEdge::In, FadeEdge::Out] {
+        let Some(grip) = waveforms::CurveGrip::new(
+          r.envelope(),
+          edge,
+          &self.visible,
+          self.width,
+          self.height,
+          self.top,
+        ) else {
+          continue;
+        };
+        let selected = view
+          .tape
+          .music_drag
+          .as_ref()
+          .is_some_and(|d| matches!(d.kind,drag::Kind::Curve(edit,_) if edit.edge==edge));
+        if !selected && graph.key_near_grip(&grip, self.width, self.height, self.top) {
+          continue;
+        }
+        let rect = bounds.clone();
+        let id = edge.music_curve_id();
+        let item = grip
+          .element(id, "A2", selected, enabled)
+          .when(enabled, |item| {
+            item.on_mouse_down(
+              MouseButton::Left,
+              cx.listener(move |v, e: &MouseDownEvent, w, cx| {
+                cx.stop_propagation();
+                if let Some(bounds) = rect.get() {
+                  v.begin_music_drag(drag::Kind::Curve(grip.drag, e.position.y), bounds, e, w, cx);
+                }
+              }),
+            )
+          });
+        #[cfg(feature = "visual-tests")]
+        let item = item.when(view.offscreen && enabled, |d| {
+          d.child(view.measure_monitor(id))
+        });
+        items.push(item);
+      }
     }
     items
   }

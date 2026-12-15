@@ -96,7 +96,7 @@ Place a local LUT under `.clip-review/luts/` in the clip folder before referenci
 
 ## Adjust A1 clip gain
 
-Read `timeline` to choose a placement. A video shot has an `audio` object with `gain_db`, `muted` and optional `balance`, `fade_in_ms` and `fade_out_ms` integers. Missing balance means center (0). Omitted fades are zero. A video without a recorded soundtrack stays silent. A still image has `audio:null`. An audio override on a still rejects the entire edit. Check `capabilities.clip_audio` for the supported range.
+Read `timeline` to choose a placement. A video shot has an `audio` object with `gain_db`, `muted` and optional `balance`, `fade_in_ms`, `fade_out_ms`, `fade_in_midpoint_pct` and `fade_out_midpoint_pct` integers. Missing balance means center (0). Omitted fades are zero. A video without a recorded soundtrack stays silent. A still image has `audio:null`. An audio override on a still rejects the entire edit. Check `capabilities.clip_audio` for the supported range.
 
 For example, lower one windy shot by 8.5 dB and then audition the edit with that shot muted.
 
@@ -129,11 +129,11 @@ To adjust multiple shots in one undo step, use a single recipe patch. Supply `ta
 
 Each video input of `effects.sample` reports its A1 settings and `audio.mix_gain`. This shared linear multiplier includes shot, A1 track and Main gains, the clip's fade multiplier, transition weight, mute, freeze and A2 Solo. The two `audio.stereo_mix_gain` values include the additional balance adjustment in left/right order. Both calculations exclude viewer mute, the final limiter and the amplitude of the recorded sound. With all gains at unity, each shot contributes half of its original amplitude at the midpoint of a dissolve.
 
-Use `{"op":"view","waveforms":true,"clip_gain":true}` to open the controls on the visible timeline. Watch the `effects` topic for the active shot's committed `state.effects.clip_audio` and a temporary `state.effects.gain_drag`. A drag may refer to another shot. Its `field` is `gain_db`, `balance`, `fade_in_ms` or `fade_out_ms`, and `inspector` identifies the drag surface. A drag updates the stored timeline and history once, on release. Valid typed values affect the meters immediately and commit with Enter.
+Use `{"op":"view","waveforms":true,"clip_gain":true}` to open the controls on the visible timeline. Watch the `effects` topic for the active shot's committed `state.effects.clip_audio` and a temporary `state.effects.gain_drag`. A drag may refer to another shot. Its `field` is `gain_db`, `balance`, `fade_in_ms`, `fade_out_ms`, `fade_in_midpoint_pct` or `fade_out_midpoint_pct`, and `inspector` identifies the drag surface. A drag updates the stored timeline and history once, on release. Valid typed values affect the meters immediately and commit with Enter.
 
 ## Fade an A1 clip
 
-Use `shot.patch` for explicit durations or `shot.fade_to_playhead` for a boundary at the target sequence’s playhead. Both support `dry_run`, revision guards and `target_sequence`. Each edge uses linear amplitude over whole milliseconds of shot output time. Set either duration to 0 to remove that fade. Check `capabilities.clip_audio.fades` for support.
+Use `shot.patch` for explicit durations or `shot.fade_to_playhead` for a boundary at the target sequence’s playhead. Both support `dry_run`, revision guards and `target_sequence`. Each edge defaults to a linear change in amplitude over whole milliseconds of shot output time. Set either duration to 0 to remove that fade and its curve. Check `capabilities.clip_audio.fades` for support.
 
 ```jsonl
 {"op":"shot","action":"patch","shot_id":"turn","patch":{"audio":{"fade_in_ms":700,"fade_out_ms":1150}},"dry_run":true}
@@ -147,6 +147,18 @@ For `edge:"in"` the fade ends at the playhead. For `edge:"out"` it starts there.
 - `timeline.shots[].audio` holds requested durations. A new pair must fit the shot after any simultaneous speed edit. A later trim or retime can shorten both proportionally. Extending the shot restores the requests. The first handle or numeric edit to a fitted fade starts from the displayed pair. To do the same in code, patch both durations together.
 - `timeline.shots[].audio_fades` gives the effective pair and the shot’s inclusive `start_ms` and exclusive `end_ms` on the sequence clock. A still has null audio and null fades. `effects.inspect` includes `data.inspector.audio.effective_fades` for the monitored input, including any valid preview.
 - `effects.sample` includes effective durations and `fade_gain` on each video's `audio`. The scalar and stereo mix multipliers include this gain. Read `state.effects.gain_drag.fade` for the handle’s `edge`, `tape_ms`, `duration_ms` and `snapped_to_playhead` during a drag.
+
+## Shape a fade
+
+Both A1 and A2 accept `fade_in_midpoint_pct` and `fade_out_midpoint_pct`. Each is an integer from 10 through 90 giving the amplitude at halfway as a percentage of the signal without that fade. Use 50 to restore a straight line. A larger value brings a fade in up faster and holds a fade out higher for longer. The two edges are independent. Set a duration first or in the same request. A non-linear midpoint with zero duration fails validation.
+
+```jsonl
+{"op":"shot","action":"patch","shot_id":"turn","patch":{"audio":{"fade_in_ms":800,"fade_in_midpoint_pct":78,"fade_out_ms":1300,"fade_out_midpoint_pct":23}}}
+{"op":"shot","action":"patch","shot_id":"turn","patch":{"audio":{"fade_in_midpoint_pct":50}}}
+{"op":"music","action":"clip","fade_out_ms":2100,"fade_out_midpoint_pct":76}
+```
+
+Read `capabilities.clip_audio.fades.curves` and `capabilities.music_clip.curves` for field names and limits. A missing midpoint in a stored clip, region or effective fade means 50. The A1 Inspector, `state.effects.clip_audio` and `effects.sample` report both values explicitly. A shape drag reports the middle of that fade in `state.effects.gain_drag.fade.tape_ms` and the current percentage in `midpoint_pct`. The committed recipe and sample queries stay unchanged until release. Escape cancels the preview.
 
 ## Balance tracks and read stereo peaks
 

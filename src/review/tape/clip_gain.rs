@@ -9,7 +9,7 @@ pub(in crate::review) use entry::Entry;
 
 use super::*;
 use crate::effects::{AudioGain, ClipAudio};
-use crate::soundtrack::{FadeEdge, FadeEnvelope};
+use crate::soundtrack::{FadeCurve, FadeEdge, FadeEnvelope};
 use gpui::MouseDownEvent;
 use serde_json::{Value, json};
 
@@ -58,6 +58,8 @@ enum Field {
   Balance,
   FadeInMs,
   FadeOutMs,
+  FadeInMidpointPct,
+  FadeOutMidpointPct,
 }
 
 impl Field {
@@ -65,6 +67,21 @@ impl Field {
     match edge {
       FadeEdge::In => Self::FadeInMs,
       FadeEdge::Out => Self::FadeOutMs,
+    }
+  }
+
+  fn midpoint(edge: FadeEdge) -> Self {
+    match edge {
+      FadeEdge::In => Self::FadeInMidpointPct,
+      FadeEdge::Out => Self::FadeOutMidpointPct,
+    }
+  }
+
+  fn curve_edge(self) -> Option<FadeEdge> {
+    match self {
+      Self::FadeInMidpointPct => Some(FadeEdge::In),
+      Self::FadeOutMidpointPct => Some(FadeEdge::Out),
+      _ => None,
     }
   }
 
@@ -82,6 +99,8 @@ impl Field {
       Self::Balance => "audio-balance",
       Self::FadeInMs => "clip-fade-in",
       Self::FadeOutMs => "clip-fade-out",
+      Self::FadeInMidpointPct => "clip-curve-in",
+      Self::FadeOutMidpointPct => "clip-curve-out",
     }
   }
 
@@ -91,6 +110,14 @@ impl Field {
       Self::Balance => settings.balance = value as i16,
       Self::FadeInMs => settings.fade_in_ms = value as u64,
       Self::FadeOutMs => settings.fade_out_ms = value as u64,
+      Self::FadeInMidpointPct | Self::FadeOutMidpointPct => {
+        let curve = FadeCurve::try_from(value as u8).expect("Validated midpoint");
+        if self == Self::FadeInMidpointPct {
+          settings.fade_in_midpoint_pct = curve;
+        } else {
+          settings.fade_out_midpoint_pct = curve;
+        }
+      }
     }
   }
 }
@@ -120,20 +147,25 @@ impl Drag {
     match self.control {
       Control::GainLine(_) => Field::GainDb,
       Control::Slider(rail, _) => rail.field(),
+      Control::Fade(movement) if movement.curve.is_some() => Field::midpoint(movement.edge),
       Control::Fade(movement) => Field::fade(movement.edge),
     }
   }
 
   fn horizontal(self) -> bool {
-    !matches!(self.control, Control::GainLine(_))
+    match self.control {
+      Control::GainLine(_) => false,
+      Control::Fade(m) => m.curve.is_none(),
+      Control::Slider(..) => true,
+    }
   }
 
   #[cfg(feature = "visual-tests")]
   pub(in crate::review) fn control(self) -> &'static str {
-    if self.horizontal() {
-      self.field().slider()
-    } else {
+    if matches!(self.control, Control::GainLine(_)) {
       "clip-gain-line"
+    } else {
+      self.field().slider()
     }
   }
 
@@ -203,7 +235,8 @@ impl Review {
     let audio = self.tape.recipe.audio(id);
     let span = self.fade_span(key, audio);
     json!({"shot_id":id,"gain_db":audio.gain_db,"muted":audio.muted,"balance":audio.balance,
-      "fade_in_ms":span.fade_in_ms,"fade_out_ms":span.fade_out_ms})
+      "fade_in_ms":span.fade_in_ms,"fade_out_ms":span.fade_out_ms,
+      "fade_in_midpoint_pct":span.fade_in_midpoint_pct,"fade_out_midpoint_pct":span.fade_out_midpoint_pct})
   }
 
   pub(in crate::review) fn clip_gain_drag_state(&self) -> Value {
@@ -213,6 +246,7 @@ impl Review {
     json!({"shot_id":self.shot_id(drag.key),"gain_db":drag.preview.gain_db,"muted":drag.preview.muted,
       "balance":drag.preview.balance,"field":drag.field(),
       "fade_in_ms":drag.preview.fade_in_ms,"fade_out_ms":drag.preview.fade_out_ms,
+      "fade_in_midpoint_pct":drag.preview.fade_in_midpoint_pct,"fade_out_midpoint_pct":drag.preview.fade_out_midpoint_pct,
       "fade":drag.fade_state(),"inspector":matches!(drag.control,Control::Slider(..))})
   }
 
@@ -249,11 +283,12 @@ impl Review {
       return;
     }
     // Route human and agent edits through the same validation and history.
-    // The file format omits centered balance and zero fades. Explicitly
+    // The file format omits centered balance, zero fades and linear curves. Explicitly
     // include them when resetting an existing override.
     let request = json!({"op":"shot","action":"patch","shot_id":id,"patch":{
       "audio":{"muted":settings.muted,"gain_db":settings.gain_db,"balance":settings.balance,
-        "fade_in_ms":settings.fade_in_ms,"fade_out_ms":settings.fade_out_ms}
+        "fade_in_ms":settings.fade_in_ms,"fade_out_ms":settings.fade_out_ms,
+        "fade_in_midpoint_pct":settings.fade_in_midpoint_pct,"fade_out_midpoint_pct":settings.fade_out_midpoint_pct}
     }});
     self.apply_audio_request(request, cx);
   }

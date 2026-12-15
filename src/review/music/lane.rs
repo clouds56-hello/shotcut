@@ -156,6 +156,7 @@ impl Review {
       curve: self.displayed_volume().unwrap_or(&track.curve).clone(),
       expanded,
     };
+    let controls = envelope.controls(self, bounds.clone(), &graph, !header_only, cx);
     let move_bounds = bounds.clone();
     let header = div()
       .id("music-move")
@@ -273,7 +274,7 @@ impl Review {
       .when(!header_only && height - grip_height >= 9., |clip| {
         clip.child(graph.layer(self, grip_height, bounds.clone(), cx))
       })
-      .children(envelope.controls(self, bounds, cx));
+      .children(controls);
     let edge = |x| {
       div()
         .absolute()
@@ -305,6 +306,12 @@ impl Review {
     };
     let cue = match &drag.kind {
       drag::Kind::Edge(handle) => handle.display(drag.preview.region(view.duration())?),
+      drag::Kind::Curve(edit, _) => {
+        let label = edit
+          .edge
+          .describe(drag.fade_preview()?.envelope().curve(edit.edge));
+        return Some(waveforms::audio_guide(label, x, width, height, GOLD));
+      }
       drag::Kind::Volume(g) => {
         let level = g.preview.percent(plan.source_ms);
         format!("{}  ·  {level}%", volume::db(level))

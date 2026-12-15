@@ -34,6 +34,11 @@ impl Field {
           .then_some(value)
       }
       Self::FadeInMs | Self::FadeOutMs => text.parse::<u32>().ok().map(f64::from),
+      Self::FadeInMidpointPct | Self::FadeOutMidpointPct => {
+        FadeCurve::try_from(text.parse::<u8>().ok()?)
+          .ok()
+          .map(|c| f64::from(c.percent()))
+      }
       Self::Balance => {
         let value: i16 = text.parse().ok()?;
         (-ClipAudio::MAX_BALANCE..=ClipAudio::MAX_BALANCE)
@@ -49,6 +54,8 @@ impl Field {
       Self::Balance => f64::from(audio.balance),
       Self::FadeInMs => audio.fade_in_ms as f64,
       Self::FadeOutMs => audio.fade_out_ms as f64,
+      Self::FadeInMidpointPct => f64::from(audio.fade_in_midpoint_pct.percent()),
+      Self::FadeOutMidpointPct => f64::from(audio.fade_out_midpoint_pct.percent()),
     }
   }
 
@@ -56,7 +63,7 @@ impl Field {
     match self {
       Self::GainDb if (value * 10. - (value * 10.).round()).abs() > 0.0001 => format!("{value:.2}"),
       Self::GainDb => format!("{value:.1}"),
-      Self::Balance | Self::FadeInMs | Self::FadeOutMs => format!("{value:.0}"),
+      _ => format!("{value:.0}"),
     }
   }
 
@@ -70,12 +77,15 @@ impl Field {
       Self::Balance => "audio-balance-value",
       Self::FadeInMs => "audio-fade-in-value",
       Self::FadeOutMs => "audio-fade-out-value",
+      Self::FadeInMidpointPct => "audio-curve-in-value",
+      Self::FadeOutMidpointPct => "audio-curve-out-value",
     }
   }
 
   pub(super) fn range(self, span: FadeEnvelope) -> String {
     match self.edge() {
       Some(edge) => format!("0 to {} ms", span.max_duration(edge)),
+      None if self.curve_edge().is_some() => "10 to 90% at halfway · 50% is linear".into(),
       None if self == Field::GainDb => "−60 to +12 dB".into(),
       None => "−100 left to +100 right".into(),
     }
@@ -87,6 +97,9 @@ impl Field {
     self.format(match self {
       Self::GainDb => (value + delta * 0.1).clamp(AudioGain::MIN_DB, AudioGain::MAX_DB),
       Self::Balance => (value + delta).clamp(-100., 100.),
+      Self::FadeInMidpointPct | Self::FadeOutMidpointPct => {
+        (value + delta).clamp(f64::from(FadeCurve::MIN), f64::from(FadeCurve::MAX))
+      }
       Self::FadeInMs | Self::FadeOutMs => (value + delta).max(0.),
     })
   }

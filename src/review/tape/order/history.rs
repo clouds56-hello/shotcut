@@ -1,4 +1,5 @@
 use crate::review::music::{MusicSettings, offset_label};
+use crate::soundtrack::FadeCurve;
 use std::{collections::HashSet, ops::Range};
 
 pub(super) type Shot = (usize, Range<u64>);
@@ -13,6 +14,23 @@ struct Trim {
   row: usize,
   before: Range<u64>,
   after: Range<u64>,
+}
+
+fn describe_fade_curves(
+  lines: &mut Vec<String>,
+  label: &str,
+  before: [FadeCurve; 2],
+  after: [FadeCurve; 2],
+) {
+  for (i, edge) in ["in", "out"].into_iter().enumerate() {
+    if before[i] != after[i] {
+      lines.push(format!(
+        "{label} fade {edge} midpoint   {}% → {}%",
+        before[i].percent(),
+        after[i].percent()
+      ));
+    }
+  }
 }
 
 enum Edit {
@@ -411,6 +429,15 @@ fn describe_music(before: Option<&MusicSettings>, after: Option<&MusicSettings>)
       lines.push(format!("A2 {name}   {before} → {after} ms"));
     }
   }
+  describe_fade_curves(
+    &mut lines,
+    "A2",
+    [
+      from.clip.fade_in_midpoint_pct,
+      from.clip.fade_out_midpoint_pct,
+    ],
+    [to.clip.fade_in_midpoint_pct, to.clip.fade_out_midpoint_pct],
+  );
   if from.enabled != to.enabled {
     lines.push(
       if to.enabled {
@@ -474,6 +501,12 @@ fn describe_effects(
         lines.push(format!("{id} A1 fade {edge}   {from} ms → {to} ms"));
       }
     }
+    describe_fade_curves(
+      &mut lines,
+      &format!("{id} A1"),
+      [a.audio.fade_in_midpoint_pct, a.audio.fade_out_midpoint_pct],
+      [b.audio.fade_in_midpoint_pct, b.audio.fade_out_midpoint_pct],
+    );
     if a.audio.muted != b.audio.muted {
       let change = if b.audio.muted { "Muted" } else { "Unmuted" };
       lines.push(format!("{id} A1   {change}"));

@@ -6,7 +6,7 @@ mod view;
 use super::*;
 use crate::{
   effects::TrackMix,
-  render::{MeterWindow, Peaks},
+  render::{MeterPreview, MeterWindow, Peaks},
 };
 use gpui::{MouseDownEvent, MouseMoveEvent, MouseUpEvent};
 pub(super) use meters::Panel;
@@ -71,7 +71,7 @@ pub(super) struct MusicFader {
 struct Faders {
   tracks: TrackMix,
   music: Option<MusicFader>,
-  clip: Option<(usize, crate::effects::ClipAudio)>,
+  preview: Option<MeterPreview>,
 }
 
 impl Faders {
@@ -169,7 +169,17 @@ impl Review {
       || Faders {
         tracks: self.tape.recipe.mixer,
         music: self.music.fader(),
-        clip: self.preview_clip_audio(),
+        preview: self
+          .preview_clip_audio()
+          .map(|(row, a)| MeterPreview::Clip(row, a))
+          .or_else(|| {
+            self
+              .tape
+              .music_drag
+              .as_ref()?
+              .fade_preview()
+              .map(MeterPreview::MusicFades)
+          }),
       },
       |drag| drag.preview,
     )

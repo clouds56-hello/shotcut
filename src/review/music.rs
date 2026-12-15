@@ -15,7 +15,7 @@ mod volume;
 use super::*;
 use crate::library::inputs::same_music_source;
 use crate::media::MusicPlayer;
-use crate::soundtrack::{AudioClip, Region, VolumeCurve, VolumeKey};
+use crate::soundtrack::{AudioClip, FadeCurve, FadeEdge, Region, VolumeCurve, VolumeKey};
 pub(super) use drag::Drag;
 use handles::Handle;
 pub(super) use placement::{SourceUse, aligned_start};

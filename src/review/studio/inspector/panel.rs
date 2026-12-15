@@ -92,7 +92,7 @@ impl Review {
           .overflow_y_scroll()
           .track_scroll(scroll)
           .when(audio, |d| {
-            d.child(self.clip_audio_inspector(height < px(630.), cx))
+            d.child(self.clip_audio_inspector(scroll.clone(), cx))
           })
           .when(!full && !audio, |d| {
             d.children(

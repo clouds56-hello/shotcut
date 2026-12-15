@@ -47,10 +47,17 @@ Both clip requests return the same plan if the sequence stays unchanged. Only th
 The response has three parts.
 
 - `start_ms` is the signed timeline position of source zero. In this example it is −300 ms. The **Start** control shows the position of the retained beginning, +500 ms.
-- `clip` holds the source selection and the two requested fade lengths. Intervals include their first millisecond and exclude their last. An `out_ms` of null in the response means the end of the file.
-- `region` describes what fits on the full timeline. It contains `source_in_ms`, `source_out_ms`, `tape_in_ms`, `tape_out_ms`, `fade_in_ms` and `fade_out_ms`. A song that extends past the picture fades out at the end of the picture. A null region means no overlap. These fields describe timing even when the track is muted.
+- `clip` holds the source selection, requested fade lengths and optional midpoints. Intervals include their first millisecond and exclude their last. An `out_ms` of null in the response means the end of the file.
+- `region` describes what fits on the full timeline. It contains `source_in_ms`, `source_out_ms`, `tape_in_ms`, `tape_out_ms`, `fade_in_ms`, `fade_out_ms` and any non-linear midpoints. A song that extends past the picture fades out at the end of the picture. A null region means no overlap. These fields describe timing even when the track is muted.
 
 Supply only the fields to change. Omit `tape_ms` to keep existing beats in sync as you trim. Set `out_ms` to the file's `duration_ms` to restore the tail. Set either fade to zero to remove it. Use `{"op":"music","action":"clip","reset":true}` to restore the entire source and clear both fades while keeping the sync offset and all volume keys. Send reset separately from clip settings.
+
+To [shape either fade](effects.md#shape-a-fade) without changing its length, supply `fade_in_midpoint_pct` or `fade_out_midpoint_pct`. The value is the amplitude percentage halfway through the fade. Integers from 10 to 90 are valid. Omitted patch fields preserve the current curve. Set 50 to straighten it. Removing a fade clears its shape. A key and a fade can overlap. The volume curve and fader are applied first.
+
+```jsonl
+{"op":"music","action":"clip","fade_in_ms":1050,"fade_in_midpoint_pct":28,"fade_out_ms":2100,"fade_out_midpoint_pct":76}
+{"op":"music","action":"clip","fade_out_midpoint_pct":50}
+```
 
 Source times must stay within the file. Keep at least one millisecond on the timeline. Explicit fade lengths must fit together inside the audible interval. A shorter source selection scales existing fades down proportionally when necessary. Moving A2 or shortening V1 can also shorten the effective fades. Extending the visible duration of the music restores the stored lengths. Zooming or exporting a subrange leaves the ramps anchored to the full timeline.
 
@@ -60,7 +67,7 @@ Source times must stay within the file. Keep at least one millisecond on the tim
 {"tape_ms":775,"source_ms":1075,"gain":0.5,"level_percent":21.0}
 ```
 
-Times inside the timeline but outside A2 return a null `source_ms` and zero gain. A sample outside the timeline fails. When a reviewer drags an edge, `music.drag.handle` identifies `trim_in`, `trim_out`, `fade_in` or `fade_out`. Check `music.drag.clip` and `music.drag.region` for the proposed edit. The sample action continues to read the committed mix until release.
+Times inside the timeline but outside A2 return a null `source_ms` and zero gain. A sample outside the timeline fails. When a reviewer drags an edge, `music.drag.handle` identifies `trim_in`, `trim_out`, `fade_in`, `fade_out`, `curve_in` or `curve_out`. During a curve drag, `music.drag.midpoint_pct` gives the proposed percentage and `music.drag.tape_ms` points to the middle of the fade. Check `music.drag.clip` and `music.drag.region` for the proposed edit. The sample action continues to read the committed mix until release.
 
 ## Automate music volume
 

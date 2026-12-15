@@ -2,7 +2,7 @@ use super::cache::{Key, cached};
 use super::process::{Pending, Process, directory, ffmpeg, local};
 use super::{Music, Plan, Point, check, validate};
 use crate::effects::{ClipAudio, TrackMix};
-use crate::soundtrack::FadeEnvelope;
+use crate::soundtrack::{FadeEnvelope, Region, VolumeCurve};
 use std::collections::HashMap;
 use std::fs::File;
 use std::io::{BufWriter, Read, Write};
@@ -19,7 +19,7 @@ type Stereo = [f32; 2];
 type Block = [Stereo; SAMPLES];
 
 mod meters;
-pub(crate) use meters::{MeterWindow, Peaks};
+pub(crate) use meters::{MeterPreview, MeterWindow, Peaks};
 
 struct Voice {
   row: usize,
@@ -60,7 +60,7 @@ struct Inputs {
 struct Bus<'a> {
   a1: f32,
   main: f32,
-  music: Option<&'a Music>,
+  music: Option<(Region, &'a VolumeCurve)>,
   level: u8,
   preview: Option<(usize, ClipAudio)>,
 }
@@ -74,14 +74,13 @@ impl<'a> Bus<'a> {
         settings.a1.amplitude() as f32
       },
       main: settings.main.amplitude() as f32,
-      music,
+      music: music.and_then(|m| Some((m.region?, &m.curve))),
       level,
       preview: None,
     }
   }
 
   fn samples(&self, input: &Inputs, time: u64, mut sample: impl FnMut(usize, f32, f32, f32, i16)) {
-    let music = self.music.and_then(|m| Some((m.region?, &m.curve)));
     let levels = input.a1.each_ref().map(|voice| voice.levels(self.preview));
     for i in 0..SAMPLES {
       let t = time as f64 + i as f64 / SAMPLES as f64;
@@ -93,7 +92,7 @@ impl<'a> Bus<'a> {
           gain
         }
       });
-      let gain = music.map_or(0., |(region, curve)| {
+      let gain = self.music.map_or(0., |(region, curve)| {
         region.levels(curve, self.level, t).1 as f32
       });
       for ch in 0..2 {

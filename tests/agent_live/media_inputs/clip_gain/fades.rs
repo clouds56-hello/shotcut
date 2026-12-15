@@ -177,3 +177,161 @@ fn clip_fades_native_handles_do_not_scrub_change_neighbors_or_leak_previews() {
   assert_eq!(v.state["window_visible"], false);
   assert_eq!(v.state["window_active"], false);
 }
+
+#[test]
+#[ignore = "uses a hidden native project viewer"]
+fn fade_curves_follow_a1_retimes_and_revision_history_without_altering_neighbors() {
+  let (_folder, root, mut v) = setup();
+  let id = "first-shot-id";
+  let before = v.timeline();
+  for value in [json!(9), json!(91), json!(50.5), json!("60")] {
+    v.reject(patch(
+      id,
+      json!({"fade_in_ms":100,"fade_in_midpoint_pct":value}),
+    ));
+  }
+  v.reject(patch(id, json!({"fade_in_midpoint_pct":80})));
+  let mut req = patch(
+    id,
+    json!({"fade_in_ms":160,"fade_out_ms":120,
+    "fade_in_midpoint_pct":75,"fade_out_midpoint_pct":20}),
+  );
+  req["dry_run"] = json!(true);
+  let plan = v.call(req.clone());
+  assert_eq!(v.timeline(), before);
+  assert_eq!(plan["state"]["revision"], v.state["revision"]);
+  req["dry_run"] = json!(false);
+  assert_eq!(v.change(req)["effects_id"], plan["data"]["effects_id"]);
+  let shaped = v.timeline();
+  assert_eq!(shaped["shots"][2], before["shots"][2]);
+  assert_eq!(sample(&v, 80)["first"]["audio"]["fade_gain"], 0.75);
+  assert_eq!(sample(&v, 260)["first"]["audio"]["fade_gain"], 0.2);
+  v.change(json!({"op":"speed","action":"set_curve","shot_id":id,"speed":{"rate":2}}));
+  let shorter = v.timeline();
+  assert_eq!(
+    shorter["shots"][0]["audio_fades"]["fade_in_midpoint_pct"],
+    75
+  );
+  assert_eq!(shorter["shots"][0]["audio"], shaped["shots"][0]["audio"]);
+  v.change(json!({"op":"undo"}));
+  assert_eq!(v.timeline(), shaped);
+  v.change(
+    json!({"op":"effects","action":"patch","patch":{"shots":{(id):{"audio":{"fade_in_ms":0}}}}}),
+  );
+  let trimmed = v.timeline();
+  assert!(trimmed["shots"][0]["audio"]["fade_in_midpoint_pct"].is_null());
+  assert_eq!(trimmed["shots"][0]["audio"]["fade_out_midpoint_pct"], 20);
+  v.change(patch(id, json!({"fade_out_ms":null})));
+  assert_eq!(v.timeline(), before);
+  for _ in 0..2 {
+    v.change(json!({"op":"undo"}));
+  }
+  v.change(json!({"op":"edit","action":"save"}));
+  drop(v);
+  fs::remove_file(root.join("s")).unwrap();
+  assert_eq!(open(&root).timeline(), shaped);
+}
+
+#[cfg(feature = "visual-tests")]
+#[test]
+#[ignore = "drags and types in a hidden native project viewer"]
+fn fade_curves_native_a1_grips_and_inspector_preserve_duration_and_gain() {
+  let (_folder, _root, mut v) = setup();
+  let id = "first-shot-id";
+  let click = |control: &str| json!({"op":"test_monitor","control":control});
+  v.change(json!({"op":"music","action":"set","solo":false,"enabled":false}));
+  v.change(
+    json!({"op":"view","clip_gain":true,"waveforms":true,"mixer":true,
+    "inspector":true,"inspector_section":"audio"}),
+  );
+  v.change(patch(
+    id,
+    json!({"fade_in_ms":200,"fade_out_ms":120,"gain_db":-3.5}),
+  ));
+  let linear = v.timeline();
+  let original = v.state["mixer"]["peak_dbfs"].clone();
+  let head = v.state["edit"]["history"]["head"].as_u64().unwrap();
+  let lift = json!({"op":"test_volume","shot_id":id,"curve":"in","dy":-13,"hold":true});
+  v.change(lift.clone());
+  let preview = v.state["mixer"]["peak_dbfs"].clone();
+  assert!(preview["a1"][0].as_f64().unwrap() > original["a1"][0].as_f64().unwrap());
+  let drag = &v.state["effects"]["gain_drag"];
+  assert_eq!(drag["field"], "fade_in_midpoint_pct");
+  assert_eq!(drag["fade"]["tape_ms"], 100);
+  let pct = drag["fade"]["midpoint_pct"].as_u64().unwrap();
+  assert!(pct > 50);
+  assert_eq!(v.timeline(), linear);
+  v.change(click("key-escape"));
+  assert_eq!(v.state["mixer"]["peak_dbfs"], original);
+  v.change(lift);
+  v.change(json!({"op":"test_monitor","control":"clip-curve-in","down":false}));
+  assert_eq!(v.state["mixer"]["peak_dbfs"], preview);
+  assert_eq!(v.state["edit"]["history"]["head"], head + 1);
+  assert_eq!(
+    v.state["effects"]["clip_audio"]["fade_in_midpoint_pct"],
+    pct
+  );
+  v.change(click("audio-curve-out-value"));
+  v.change(click("audio:9"));
+  v.change(click("key-enter"));
+  assert_eq!(v.state["view"]["audio_input"]["valid"], false);
+  v.change(click("key-backspace"));
+  v.change(click("audio:22"));
+  v.change(click("key-up"));
+  v.change(click("key-enter"));
+  let a = &v.state["effects"]["clip_audio"];
+  assert_eq!(a["fade_out_midpoint_pct"], 23);
+  assert_eq!(a["fade_in_midpoint_pct"], pct);
+  assert_eq!(a["gain_db"], -3.5);
+  assert_eq!(a["fade_out_ms"], 120);
+  v.change(json!({"op":"test_volume","shot_id":id,"curve":"in","double":true}));
+  assert_eq!(
+    v.state["effects"]["clip_audio"]["fade_out_midpoint_pct"],
+    23
+  );
+  v.change(click("reset-audio-curve-out"));
+  assert_eq!(v.timeline(), linear);
+  assert_eq!(v.state["tape_ms"], 120);
+  assert_eq!(v.state["window_visible"], false);
+  assert_eq!(v.state["window_active"], false);
+}
+
+#[cfg(feature = "visual-tests")]
+#[test]
+#[ignore = "uses a small hidden project viewer"]
+fn fade_curves_both_inspector_midpoints_and_balance_work_at_minimum_window_height() {
+  let (_folder, root, v) = setup();
+  drop(v);
+  fs::remove_file(root.join("s")).unwrap();
+  narrow_session(&root);
+  let mut v = Viewer::launch_with(
+    &root,
+    &["--project", "workspace/project.cutproj", "--resume"],
+  );
+  v.change(json!({"op":"project","action":"open","sequence_id":"first"}));
+  v.change(json!({"op":"seek","tape_ms":120}));
+  v.change(
+    json!({"op":"view","waveforms":true,"clip_gain":true,"mixer":true,
+    "media_pool":false,"inspector":true,"inspector_width":250,"inspector_section":"audio"}),
+  );
+  v.change(patch(
+    "first-shot-id",
+    json!({"fade_in_ms":180,"fade_out_ms":140}),
+  ));
+  let image = v.capture();
+  assert_eq!((image.width(), image.height()), (820, 540));
+  for (edge, value) in [("in", 73), ("out", 24)] {
+    for control in [
+      format!("audio-curve-{edge}-value"),
+      format!("audio:{value}"),
+      "key-enter".into(),
+    ] {
+      v.change(json!({"op":"test_monitor","control":control}));
+    }
+  }
+  v.change(json!({"op":"test_monitor","control":"audio-balance","drag_px":12}));
+  let a = &v.state["effects"]["clip_audio"];
+  assert_eq!(a["fade_in_midpoint_pct"], 73);
+  assert_eq!(a["fade_out_midpoint_pct"], 24);
+  assert!(a["balance"].as_i64().is_some_and(|n| n > 0));
+}

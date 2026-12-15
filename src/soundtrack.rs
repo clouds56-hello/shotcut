@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 use std::ops::Range;
 
 mod fades;
-pub(crate) use fades::{FadeEdge, FadeEnvelope};
+pub(crate) use fades::{FadeCurve, FadeEdge, FadeEnvelope};
 mod volume;
 pub(crate) use volume::{VolumeCurve, VolumeKey};
 
@@ -15,6 +15,10 @@ pub(crate) struct AudioClip {
   pub out_ms: Option<u64>,
   pub fade_in_ms: u64,
   pub fade_out_ms: u64,
+  #[serde(skip_serializing_if = "FadeCurve::linear")]
+  pub fade_in_midpoint_pct: FadeCurve,
+  #[serde(skip_serializing_if = "FadeCurve::linear")]
+  pub fade_out_midpoint_pct: FadeCurve,
 }
 
 impl AudioClip {
@@ -39,7 +43,8 @@ impl AudioClip {
     {
       return Err("The two fades exceed the length of the music selection.".into());
     }
-    Ok(())
+    self.fade_in_midpoint_pct.validate(self.fade_in_ms)?;
+    self.fade_out_midpoint_pct.validate(self.fade_out_ms)
   }
 
   /// Shorten both ramps in proportion when the retained or audible
@@ -48,6 +53,8 @@ impl AudioClip {
     let fades = FadeEnvelope::new(0, len, self.fade_in_ms, self.fade_out_ms);
     self.fade_in_ms = fades.fade_in_ms;
     self.fade_out_ms = fades.fade_out_ms;
+    self.fade_in_midpoint_pct = self.fade_in_midpoint_pct.for_duration(self.fade_in_ms);
+    self.fade_out_midpoint_pct = self.fade_out_midpoint_pct.for_duration(self.fade_out_ms);
     self
   }
 }
@@ -62,6 +69,10 @@ pub(crate) struct Region {
   pub tape_out_ms: u64,
   pub fade_in_ms: u64,
   pub fade_out_ms: u64,
+  #[serde(skip_serializing_if = "FadeCurve::linear")]
+  pub fade_in_midpoint_pct: FadeCurve,
+  #[serde(skip_serializing_if = "FadeCurve::linear")]
+  pub fade_out_midpoint_pct: FadeCurve,
 }
 
 impl Region {
@@ -77,6 +88,8 @@ impl Region {
       tape_out_ms: tape_in_ms + len,
       fade_in_ms: effective.fade_in_ms,
       fade_out_ms: effective.fade_out_ms,
+      fade_in_midpoint_pct: effective.fade_in_midpoint_pct,
+      fade_out_midpoint_pct: effective.fade_out_midpoint_pct,
     }
   }
 
@@ -92,6 +105,8 @@ impl Region {
       end_ms: self.tape_out_ms,
       fade_in_ms: self.fade_in_ms,
       fade_out_ms: self.fade_out_ms,
+      fade_in_midpoint_pct: self.fade_in_midpoint_pct,
+      fade_out_midpoint_pct: self.fade_out_midpoint_pct,
     }
   }
 
@@ -125,6 +140,7 @@ mod tests {
       out_ms: Some(3400),
       fade_in_ms: 400,
       fade_out_ms: 600,
+      ..Default::default()
     };
     let full = Region::new(1600..3400, 200, clip);
     assert_eq!(full.source_at(199), None);

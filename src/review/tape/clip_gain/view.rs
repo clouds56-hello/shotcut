@@ -28,7 +28,7 @@ fn badge_left(
   let top = if tall { 11. } else { 1. };
   let level = |y: f32| ((height - 1. - y) / (height - 5.).max(1.)).clamp(0., 1.) as f64;
   let x = |edge: FadeEdge, y| {
-    let delta = fades.duration(edge) as f64 * level(y);
+    let delta = fades.duration(edge) as f64 * fades.curve(edge).fraction(level(y));
     let ms = match edge {
       FadeEdge::In => fades.start_ms as f64 + delta,
       FadeEdge::Out => fades.end_ms as f64 - delta,
@@ -41,8 +41,15 @@ fn badge_left(
       continue;
     }
     let (a, b) = (x(edge, top), x(edge, top + 16.));
-    if a.min(b) < left + badge + 3. && a.max(b) > left - 3. {
-      left = a.max(b) + 3.;
+    let mid_y = height - 1. - (height - 5.) * f32::from(fades.curve(edge).percent()) / 100.;
+    let (mut start, mut end) = (a.min(b) - 3., a.max(b) + 3.);
+    if (top - 7. ..=top + 23.).contains(&mid_y) {
+      let center = x(edge, mid_y);
+      start = start.min(center - 7.);
+      end = end.max(center + 7.);
+    }
+    if start < left + badge && end > left {
+      left = end;
     }
   }
   (left + badge <= width - margin).then_some(left)

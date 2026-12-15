@@ -201,6 +201,7 @@ fn music_region_respects_trim_and_sample_gains_in_full_and_partial_mixes() {
     out_ms: Some(2700),
     fade_in_ms: 550,
     fade_out_ms: 750,
+    ..Default::default()
   };
   plan.music = Some(Music {
     path,
@@ -592,13 +593,17 @@ fn audio_inspector_preview_and_cached_output_isolate_each_side_of_a_dissolve() {
     ..Default::default()
   };
   let mix = plan.recipe.mixer;
-  let first = window.read(2350, mix, 0, Some((0, left))).unwrap();
+  let first = window
+    .read(2350, mix, 0, Some(MeterPreview::Clip(0, left)))
+    .unwrap();
   plan.recipe.shots.entry("a".into()).or_default().audio = left;
   let first_render = render(&plan);
   assert_ne!(first_render, raw);
   let adjusted = decode(&plan);
   assert_eq!(first, adjusted.read(2350, mix, 0, None).unwrap());
-  let both = adjusted.read(2350, mix, 0, Some((1, right))).unwrap();
+  let both = adjusted
+    .read(2350, mix, 0, Some(MeterPreview::Clip(1, right)))
+    .unwrap();
   assert!(both.a1[0] > first.a1[0]);
   assert_eq!(both.a1[1], first.a1[1]);
   plan.recipe.shots.entry("b".into()).or_default().audio = right;
@@ -629,7 +634,12 @@ fn clip_fades_use_submillisecond_output_time_for_both_dissolve_inputs_and_ranges
     ..Default::default()
   };
   let preview = window
-    .read(2350, plan.recipe.mixer, 0, Some((0, head)))
+    .read(
+      2350,
+      plan.recipe.mixer,
+      0,
+      Some(MeterPreview::Clip(0, head)),
+    )
     .unwrap();
   plan.recipe.shots.entry("a".into()).or_default().audio = head;
   let adjusted = MeterWindow::decode(plan.clone(), 2000..2700, &cancel).unwrap();
@@ -673,4 +683,84 @@ fn clip_fades_use_submillisecond_output_time_for_both_dissolve_inputs_and_ranges
       &bytes[44 + start as usize * 192..44 + end as usize * 192]
     );
   }
+}
+
+#[test]
+fn fade_curves_match_live_meter_previews_stereo_dissolves_and_partial_renders() {
+  use crate::soundtrack::FadeCurve;
+  let work = tempfile::tempdir().unwrap();
+  let mut plan = stereo_plan(work.path());
+  let cancel = AtomicBool::new(false);
+  let cached = |p: &Plan, range| cached_audio(p, range, work.path(), &cancel).unwrap();
+  let window = |p: &Plan| MeterWindow::decode(p.clone(), 2000..2700, &cancel).unwrap();
+  let mix = plan.recipe.mixer;
+  let music = AudioClip {
+    fade_in_ms: 500,
+    fade_out_ms: 500,
+    ..Default::default()
+  };
+  plan.music = Some(Music {
+    path: plan.shots[0].path.clone(),
+    level: 50,
+    solo: false,
+    curve: Default::default(),
+    region: Some(Region::new(0..1000, 2100, music)),
+  });
+  let a = crate::effects::ClipAudio {
+    fade_out_ms: 500,
+    ..Default::default()
+  };
+  let b = crate::effects::ClipAudio {
+    fade_in_ms: 500,
+    ..Default::default()
+  };
+  plan.recipe.shots.entry("a".into()).or_default().audio = a;
+  plan.recipe.shots.entry("b".into()).or_default().audio = b;
+  let linear = cached(&plan, 0..4500);
+  let louder = FadeCurve::try_from(80).unwrap();
+  let quieter = FadeCurve::try_from(20).unwrap();
+  let a = crate::effects::ClipAudio {
+    fade_out_midpoint_pct: louder,
+    ..a
+  };
+  let preview = window(&plan)
+    .read(2350, mix, 50, Some(MeterPreview::Clip(0, a)))
+    .unwrap();
+  plan.recipe.shots.get_mut("a").unwrap().audio = a;
+  assert_eq!(preview, window(&plan).read(2350, mix, 50, None).unwrap());
+  plan
+    .recipe
+    .shots
+    .get_mut("b")
+    .unwrap()
+    .audio
+    .fade_in_midpoint_pct = quieter;
+  let a1 = cached(&plan, 0..4500);
+  assert_ne!(a1, linear);
+  let region = Region::new(
+    0..1000,
+    2100,
+    AudioClip {
+      fade_in_midpoint_pct: quieter,
+      fade_out_midpoint_pct: louder,
+      ..music
+    },
+  );
+  let preview = window(&plan)
+    .read(2350, mix, 50, Some(MeterPreview::MusicFades(region)))
+    .unwrap();
+  plan.music.as_mut().unwrap().region = Some(region);
+  assert_eq!(preview, window(&plan).read(2350, mix, 50, None).unwrap());
+  let full = cached(&plan, 0..4500);
+  assert_ne!(full, a1);
+  let wav = fs::read(full).unwrap();
+  // At 2350 ms the two placements each have half transition weight.
+  // A1 is 80% outgoing and 20% incoming. A2 adds 20% at half level.
+  for (ch, expected) in [3686, 4915].into_iter().enumerate() {
+    let i = 44 + 2350 * 192 + ch * 2;
+    let actual = i16::from_le_bytes([wav[i], wav[i + 1]]);
+    assert!(actual.abs_diff(expected) <= 1, "{actual}");
+  }
+  let sub = fs::read(cached(&plan, 2213..2978)).unwrap();
+  assert_eq!(&sub[44..], &wav[44 + 2213 * 192..44 + 2978 * 192]);
 }

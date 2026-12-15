@@ -7,6 +7,7 @@ use std::ops::Range;
 #[derive(Clone, Copy)]
 pub(super) struct Movement {
   pub edge: FadeEdge,
+  pub curve: Option<waveforms::CurveDrag>,
   span: FadeEnvelope,
   playhead: u64,
   ms_per_pixel: f64,
@@ -14,7 +15,13 @@ pub(super) struct Movement {
 }
 
 impl Movement {
-  pub(super) fn update(&mut self, original: ClipAudio, dx: f32, free: bool) -> ClipAudio {
+  pub(super) fn update(&mut self, original: ClipAudio, delta: f32, free: bool) -> ClipAudio {
+    if let Some(curve) = self.curve {
+      let mut preview = original;
+      Field::midpoint(self.edge).set(&mut preview, f64::from(curve.update(delta, free).percent()));
+      return preview;
+    }
+    let dx = delta;
     self.snapped = false;
     if dx.abs() < 1. {
       return original;
@@ -54,8 +61,14 @@ impl Drag {
 
   pub(super) fn fade_state(self) -> Option<Value> {
     let (m, span) = self.fade()?;
+    let time = if m.curve.is_some() {
+      span.midpoint(m.edge).round() as u64
+    } else {
+      span.time(m.edge)
+    };
     Some(
-      json!({"edge":m.edge,"tape_ms":span.time(m.edge),"duration_ms":span.duration(m.edge),"snapped_to_playhead":m.snapped}),
+      json!({"edge":m.edge,"tape_ms":time,"duration_ms":span.duration(m.edge),
+      "midpoint_pct":span.curve(m.edge),"snapped_to_playhead":m.snapped}),
     )
   }
 }
@@ -63,6 +76,17 @@ impl Drag {
 impl Review {
   pub(in crate::review::tape) fn fade_guide(&self, width: f32, bottom: f32) -> Option<Div> {
     let (m, span) = self.tape.gain_drag?.fade()?;
+    if m.curve.is_some() {
+      let time = span.midpoint(m.edge).round() as u64;
+      let x = self.projected_viewport().fraction(time) as f32 * width;
+      return Some(waveforms::audio_guide(
+        m.edge.describe(span.curve(m.edge)),
+        x,
+        width,
+        bottom,
+        GOLD,
+      ));
+    }
     let time = span.time(m.edge);
     let x = self.projected_viewport().fraction(time) as f32 * width;
     let prefix = if m.snapped { "Playhead " } else { "" };
@@ -99,12 +123,22 @@ impl Review {
     self.tape.hover = None;
     let original = self.tape.recipe.audio(self.shot_id(key));
     if event.click_count == 2 {
-      self.commit_audio(key, original.with_fade(movement.span, movement.edge, 0), cx);
+      let mut next = original;
+      if movement.curve.is_some() {
+        Field::midpoint(movement.edge).set(&mut next, 50.);
+      } else {
+        next = original.with_fade(movement.span, movement.edge, 0);
+      }
+      self.commit_audio(key, next, cx);
     } else {
       self.tape.gain_drag = Some(Drag {
         key,
         control: Control::Fade(movement),
-        origin: event.position.x,
+        origin: if movement.curve.is_some() {
+          event.position.y
+        } else {
+          event.position.x
+        },
         original,
         preview: original,
       });
@@ -145,10 +179,38 @@ impl Review {
     // Reserve distinct hit areas even if both fades meet at one sample.
     let split = ((x(FadeEdge::In) + x(FadeEdge::Out)) / 2.).clamp(grip, width - grip);
     for edge in [FadeEdge::In, FadeEdge::Out] {
+      if let Some(grip) = waveforms::CurveGrip::new(span, edge, &visible, width, height, 0.) {
+        let selected = active.is_some_and(|(m, _)| m.edge == edge && m.curve.is_some());
+        let id = Field::midpoint(edge).slider();
+        let item = grip
+          .element((id, key), self.shot_id(key), selected, enabled)
+          .when(enabled, |d| {
+            d.on_mouse_down(
+              MouseButton::Left,
+              cx.listener(move |v, e: &MouseDownEvent, w, cx| {
+                cx.stop_propagation();
+                let movement = Movement {
+                  edge,
+                  curve: Some(grip.drag),
+                  span,
+                  playhead: v.tape_position(),
+                  ms_per_pixel,
+                  snapped: false,
+                };
+                v.start_fade(key, movement, e, w, cx);
+              }),
+            )
+          });
+        #[cfg(feature = "visual-tests")]
+        let item = item.when(self.offscreen && enabled, |d| {
+          d.child(self.measure_curve(key, edge))
+        });
+        grips.push(item);
+      }
       if !(visible.start..=visible.end).contains(&grip_time(edge)) {
         continue;
       }
-      let selected = active.is_some_and(|(m, _)| m.edge == edge);
+      let selected = active.is_some_and(|(m, _)| m.edge == edge && m.curve.is_none());
       let left = x(edge) - grip / 2.;
       let left = match edge {
         FadeEdge::In => left.clamp(0., split - grip),
@@ -200,6 +262,7 @@ impl Review {
                 let a = v.tape.recipe.audio(v.shot_id(key));
                 let movement = Movement {
                   edge,
+                  curve: None,
                   span: v.fade_span(key, a),
                   playhead: v.tape_position(),
                   ms_per_pixel,
@@ -234,6 +297,7 @@ mod tests {
     };
     let mut drag = Movement {
       edge: FadeEdge::In,
+      curve: None,
       span: audio.envelope(2000, 3000),
       playhead: 2450,
       ms_per_pixel: 5.,

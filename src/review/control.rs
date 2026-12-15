@@ -41,6 +41,8 @@ pub(super) struct Connection {
   #[cfg(feature = "visual-tests")]
   clip_fades: [gestures::ShotCells; 2],
   #[cfg(feature = "visual-tests")]
+  clip_curves: [gestures::ShotCells; 2],
+  #[cfg(feature = "visual-tests")]
   monitor_buttons: gestures::MonitorCenters,
   #[cfg(feature = "visual-tests")]
   pub(super) motion_keys: MotionCenters,
@@ -77,7 +79,7 @@ impl Connection {
       self.shot_cells.borrow_mut().clear();
       self.gain_lines.borrow_mut().clear();
       self.gain_badges.borrow_mut().clear();
-      for centers in &self.clip_fades {
+      for centers in self.clip_fades.iter().chain(&self.clip_curves) {
         centers.borrow_mut().clear();
       }
       self.monitor_buttons.borrow_mut().clear();
@@ -892,7 +894,13 @@ impl Review {
           "align", "undo", "remove"
         ]);
         capabilities["music_place"] = json!({"source":["source_ms","hit"],"target":["tape_ms","shot_id"],"default_target":"playhead","dry_run":true});
+        let fade_curves = json!({
+          "fields":["fade_in_midpoint_pct","fade_out_midpoint_pct"],
+          "range":[crate::soundtrack::FadeCurve::MIN, crate::soundtrack::FadeCurve::MAX],
+          "linear":crate::soundtrack::FadeCurve::default(),"interpolation":"rational_amplitude"
+        });
         capabilities["music_clip"] = json!({
+          "curves":fade_curves,
           "source":["in_ms","out_ms"],"placement":"tape_ms",
           "linear_fades":["fade_in_ms","fade_out_ms"],"reset":true,"dry_run":true
         });
@@ -907,7 +915,7 @@ impl Review {
           "balance":[-crate::effects::ClipAudio::MAX_BALANCE,crate::effects::ClipAudio::MAX_BALANCE],
           "inspector_section":"audio", "channels":["left","right"],
           "fades":{"fields":["fade_in_ms","fade_out_ms"],"timebase":"shot_output_ms",
-            "interpolation":"linear_amplitude","to_playhead":["in","out"]},
+            "interpolation":"linear_amplitude","curves":fade_curves,"to_playhead":["in","out"]},
           "gain_db":[crate::effects::AudioGain::MIN_DB,crate::effects::AudioGain::MAX_DB]
         });
         capabilities["mixer"] = Self::mixer_capabilities();

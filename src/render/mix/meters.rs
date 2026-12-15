@@ -25,6 +25,12 @@ impl Peaks {
   }
 }
 
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) enum MeterPreview {
+  Clip(usize, ClipAudio),
+  MusicFades(Region),
+}
+
 /// Raw audio near the playhead, after transition weighting and before shot gain.
 /// A fader drag can be auditioned visually without restarting the decoders.
 pub(crate) struct MeterWindow {
@@ -67,14 +73,30 @@ impl MeterWindow {
     at: u64,
     settings: TrackMix,
     level: u8,
-    preview: Option<(usize, crate::effects::ClipAudio)>,
+    preview: Option<MeterPreview>,
   ) -> Option<Peaks> {
     let start = (at + 1).saturating_sub(Self::PEAK_MS);
     if start < self.range.start || at >= self.range.end {
       return None;
     }
     let mut bus = Bus::new(settings, self.music.as_ref(), level);
-    bus.preview = preview;
+    match preview {
+      Some(MeterPreview::Clip(row, audio)) => bus.preview = Some((row, audio)),
+      Some(MeterPreview::MusicFades(fades)) => {
+        if let Some((region, _)) = &mut bus.music {
+          // Only the multipliers can change over a decoded A2 window.
+          if region.source_in_ms != fades.source_in_ms
+            || region.source_out_ms != fades.source_out_ms
+            || region.tape_in_ms != fades.tape_in_ms
+            || region.tape_out_ms != fades.tape_out_ms
+          {
+            return None;
+          }
+          *region = fades;
+        }
+      }
+      None => (),
+    }
     let mut peaks = Peaks::default();
     for t in start..=at {
       let block = &self.blocks[(t - self.range.start) as usize];

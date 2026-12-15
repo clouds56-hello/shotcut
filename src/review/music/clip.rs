@@ -1,4 +1,4 @@
-//! One source selection and two linear level ramps on A2. Editing a
+//! One source selection and two independent fades on A2. Editing a
 //! boundary leaves the source-to-timeline mapping of all retained hits alone.
 use super::*;
 use serde::{Deserialize, Serialize};
@@ -11,6 +11,8 @@ pub(super) struct Patch {
   pub tape_ms: Option<u64>,
   pub fade_in_ms: Option<u64>,
   pub fade_out_ms: Option<u64>,
+  pub fade_in_midpoint_pct: Option<FadeCurve>,
+  pub fade_out_midpoint_pct: Option<FadeCurve>,
   #[serde(default)]
   pub reset: bool,
   #[serde(default)]
@@ -37,7 +39,9 @@ impl Patch {
       || self.out_ms.is_some()
       || self.tape_ms.is_some()
       || self.fade_in_ms.is_some()
-      || self.fade_out_ms.is_some();
+      || self.fade_out_ms.is_some()
+      || self.fade_in_midpoint_pct.is_some()
+      || self.fade_out_midpoint_pct.is_some();
     if self.reset == changes {
       return Err("Supply clip settings or reset the selection and fades.".into());
     }
@@ -79,6 +83,13 @@ impl Patch {
         return Err("Keep both fades inside the audible part of the clip.".into());
       }
     }
+    clip.fade_in_midpoint_pct = self
+      .fade_in_midpoint_pct
+      .unwrap_or(clip.fade_in_midpoint_pct.for_duration(clip.fade_in_ms));
+    clip.fade_out_midpoint_pct = self
+      .fade_out_midpoint_pct
+      .unwrap_or(clip.fade_out_midpoint_pct.for_duration(clip.fade_out_ms));
+    clip.validate(Some(current.duration_ms))?;
     let region = Region::new(span.source, span.tape.start, clip);
     Ok(Plan {
       start_ms: next.start_ms,

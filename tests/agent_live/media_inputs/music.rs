@@ -1,5 +1,7 @@
 use super::*;
 
+#[path = "music/fades.rs"]
+mod fades;
 #[path = "music/volume.rs"]
 mod volume;
 

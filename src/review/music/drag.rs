@@ -13,6 +13,7 @@ const MOVE_PX: f32 = 3.;
 pub(super) enum Kind {
   Move,
   Edge(Handle),
+  Curve(waveforms::CurveDrag, Pixels),
   Volume(volume::Gesture),
 }
 
@@ -34,13 +35,26 @@ fn tolerance(view: Viewport, width: Pixels) -> u64 {
 }
 
 impl Drag {
+  // Dragging a fade leaves the mapping of A2 source samples unchanged.
+  pub(in crate::review) fn fade_preview(&self) -> Option<Region> {
+    if matches!(
+      self.kind,
+      Kind::Edge(Handle::FadeIn | Handle::FadeOut) | Kind::Curve(..)
+    ) {
+      self.preview.region(self.viewport.duration())
+    } else {
+      None
+    }
+  }
+
   pub(in crate::review) fn adjusting_volume(&self) -> bool {
-    matches!(self.kind, Kind::Volume(_))
+    matches!(self.kind, Kind::Volume(_) | Kind::Curve(..))
   }
 
   pub(in crate::review) fn hint(&self, compact: bool) -> String {
     let operation = match self.kind {
       Kind::Edge(handle) => handle.label(),
+      Kind::Curve(..) => "Fade curve",
       Kind::Move => "Move A2",
       Kind::Volume(_) => "Volume",
     };
@@ -55,6 +69,7 @@ impl Drag {
   pub(in crate::review) fn control(&self) -> &'static str {
     match self.kind {
       Kind::Edge(handle) => handle.id(),
+      Kind::Curve(curve, _) => curve.edge.music_curve_id(),
       Kind::Move => "music-move",
       Kind::Volume(_) => "music-volume",
     }
@@ -115,6 +130,15 @@ impl Drag {
       value["handle"] = serde_json::json!(handle);
       value["clip"] = serde_json::json!(self.preview.clip);
       value["region"] = serde_json::json!(self.preview.region(self.viewport.duration()));
+    } else if let Kind::Curve(edit, _) = self.kind {
+      value["handle"] = serde_json::json!(match edit.edge {
+        FadeEdge::In => "curve_in",
+        FadeEdge::Out => "curve_out",
+      });
+      value["clip"] = serde_json::json!(self.preview.clip);
+      value["region"] = serde_json::json!(self.fade_preview());
+      value["midpoint_pct"] =
+        serde_json::json!(self.fade_preview().map(|r| r.envelope().curve(edit.edge)));
     } else if let Kind::Volume(edit) = &self.kind {
       value["handle"] = serde_json::json!(edit.handle());
       value["gain_percent"] = serde_json::json!(edit.preview.percent(self.plan.source_ms));
@@ -149,6 +173,27 @@ impl Drag {
     };
   }
 
+  fn curve(&mut self, edit: waveforms::CurveDrag, value: FadeCurve) {
+    let mut next = self.initial;
+    match edit.edge {
+      FadeEdge::In => next.clip.fade_in_midpoint_pct = value,
+      FadeEdge::Out => next.clip.fade_out_midpoint_pct = value,
+    }
+    let Some(r) = next.region(self.viewport.duration()) else {
+      return;
+    };
+    let at = r.envelope().midpoint(edit.edge).round() as u64;
+    self.preview = next;
+    self.plan = Plan {
+      tape_ms: at,
+      source_ms: at.saturating_add_signed(-next.start_ms),
+      hit: None,
+      target: Target::Position,
+      start_ms: next.start_ms,
+      delta_ms: 0,
+    };
+  }
+
   fn update(
     &mut self,
     position: Point<Pixels>,
@@ -156,6 +201,12 @@ impl Drag {
     tape: &tape::SourceTape,
     playhead: u64,
   ) {
+    if let Kind::Curve(edit, y) = self.kind {
+      let delta = f32::from(position.y - y);
+      self.curve(edit, edit.update(delta, free));
+      self.moved = self.initial != self.preview;
+      return;
+    }
     let dx = position.x - self.origin_x;
     self.moved |=
       dx.abs() >= px(MOVE_PX) || matches!(&self.kind,Kind::Volume(g) if g.moved(position.y));
@@ -170,6 +221,7 @@ impl Drag {
     let source = self.plan.source_ms;
     let duration = self.viewport.duration();
     let (origin, (min, max)) = match &self.kind {
+      Kind::Curve(..) => return,
       Kind::Edge(handle) => {
         let Some(r) = self.initial.region(duration) else {
           return;
@@ -216,6 +268,7 @@ impl Drag {
     .min_by_key(|(ms, _)| ms.abs_diff(at));
     let (dest, target) = snap.unwrap_or((at, Target::Position));
     match &mut self.kind {
+      Kind::Curve(..) => (),
       Kind::Edge(handle) => {
         let edge = *handle;
         self.edge(edge, dest, target, false);
@@ -268,9 +321,20 @@ impl Review {
     let Some(region) = drag.initial.region(drag.viewport.duration()) else {
       return;
     };
-    let reset = matches!(kind, Kind::Edge(_)) && event.click_count == 2;
+    let reset = matches!(kind, Kind::Edge(_) | Kind::Curve(..)) && event.click_count == 2;
     match kind {
       Kind::Move => {}
+      Kind::Curve(edit, y) => {
+        drag.kind = Kind::Curve(edit, y);
+        drag.curve(
+          edit,
+          if reset {
+            FadeCurve::default()
+          } else {
+            region.envelope().curve(edit.edge)
+          },
+        );
+      }
       Kind::Edge(handle) => drag.edge(handle, handle.time(region), Target::Position, reset),
       Kind::Volume(g) => {
         drag.plan = g.plan(drag.initial, g.anchor(region).0 as u64, Target::Position);
@@ -326,7 +390,7 @@ impl Review {
         Kind::Volume(g) if track.curve == g.initial && g.preview != g.initial => {
           track.curve = g.preview
         }
-        Kind::Move | Kind::Edge(_) if drag.preview != drag.initial => {
+        Kind::Move | Kind::Edge(_) | Kind::Curve(..) if drag.preview != drag.initial => {
           track.set_placement(drag.preview)
         }
         _ => return,

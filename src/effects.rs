@@ -4,6 +4,7 @@ mod camera;
 mod tests;
 use crate::{
   compositor::{Color, Filters, Grade, Layer},
+  soundtrack::{FadeCurve, FadeEdge, FadeEnvelope},
   timing::{Speed, Timeline, Transition, TransitionKind},
 };
 pub use camera::{CameraPath, Intent, guides, recommend};
@@ -101,6 +102,10 @@ pub struct ClipAudio {
   pub fade_in_ms: u64,
   #[serde(skip_serializing_if = "no_fade")]
   pub fade_out_ms: u64,
+  #[serde(skip_serializing_if = "FadeCurve::linear")]
+  pub fade_in_midpoint_pct: FadeCurve,
+  #[serde(skip_serializing_if = "FadeCurve::linear")]
+  pub fade_out_midpoint_pct: FadeCurve,
 }
 
 fn no_fade(ms: &u64) -> bool {
@@ -118,21 +123,16 @@ impl ClipAudio {
     *self == Self::default()
   }
 
-  pub(crate) fn envelope(self, start: u64, end: u64) -> crate::soundtrack::FadeEnvelope {
-    crate::soundtrack::FadeEnvelope::new(start, end, self.fade_in_ms, self.fade_out_ms)
+  pub(crate) fn envelope(self, start: u64, end: u64) -> FadeEnvelope {
+    FadeEnvelope::new(start, end, self.fade_in_ms, self.fade_out_ms)
+      .with_curves(self.fade_in_midpoint_pct, self.fade_out_midpoint_pct)
   }
 
-  pub(crate) fn fades(self, timing: &Timeline, row: usize) -> crate::soundtrack::FadeEnvelope {
+  pub(crate) fn fades(self, timing: &Timeline, row: usize) -> FadeEnvelope {
     self.envelope(timing.start_ms(row), timing.end_ms(row))
   }
 
-  pub(crate) fn with_fade(
-    mut self,
-    span: crate::soundtrack::FadeEnvelope,
-    edge: crate::soundtrack::FadeEdge,
-    ms: u64,
-  ) -> Self {
-    use crate::soundtrack::FadeEdge;
+  pub(crate) fn with_fade(mut self, span: FadeEnvelope, edge: FadeEdge, ms: u64) -> Self {
     // The first edit after a trim starts from the visible fitted pair.
     if span.duration(edge) != ms {
       self.fade_in_ms = span.fade_in_ms;
@@ -141,6 +141,8 @@ impl ClipAudio {
         FadeEdge::In => self.fade_in_ms = ms,
         FadeEdge::Out => self.fade_out_ms = ms,
       }
+      self.fade_in_midpoint_pct = self.fade_in_midpoint_pct.for_duration(self.fade_in_ms);
+      self.fade_out_midpoint_pct = self.fade_out_midpoint_pct.for_duration(self.fade_out_ms);
     }
     self
   }
@@ -154,6 +156,8 @@ impl ClipAudio {
 
   fn validate(self) -> Result<(), String> {
     self.level().validate("A1 clip")?;
+    self.fade_in_midpoint_pct.validate(self.fade_in_ms)?;
+    self.fade_out_midpoint_pct.validate(self.fade_out_ms)?;
     if self.fade_in_ms.checked_add(self.fade_out_ms).is_none() {
       return Err("The clip fade durations are too large.".into());
     }

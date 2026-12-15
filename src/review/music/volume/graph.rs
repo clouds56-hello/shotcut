@@ -119,6 +119,29 @@ impl Graph {
       ..keys.partition_point(|k| k.source_ms < self.visible.end)
   }
 
+  // If a diamond and a fade midpoint coincide, expansion gives priority
+  // to the key. Collapsing the volume curve exposes the midpoint instead.
+  pub fn key_near_grip(
+    &self,
+    grip: &waveforms::CurveGrip,
+    width: f32,
+    height: f32,
+    top: f32,
+  ) -> bool {
+    if !self.expanded || self.curve.is_empty() {
+      return false;
+    }
+    let chart = Chart::new(Bounds::from_corners(
+      point(px(0.), px(top)),
+      point(px(width), px(height)),
+    ));
+    let center = point(px(grip.x), px(grip.y));
+    self.indices().any(|index| {
+      let k = self.curve.keys()[index];
+      distance_squared(center, self.point(&chart, k.source_ms, k.gain_percent)) < 13. * 13.
+    })
+  }
+
   fn hit(&self, c: &Chart, p: Point<Pixels>, active: &[usize]) -> Option<usize> {
     markers(&self.points(c), active)
       .into_iter()
