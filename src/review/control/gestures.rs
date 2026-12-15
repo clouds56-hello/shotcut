@@ -188,7 +188,13 @@ impl Review {
         control,
         "key-marker-back" | "key-marker-next" | "file-marker-search" | "key-enter" | "key-escape"
       );
-    if (self.preview.is_none() && !source && !entering && control != "source-clock")
+    if (self.preview.is_none()
+      && !source
+      && !entering
+      && !matches!(
+        control,
+        "source-clock" | "play-around" | "key-around" | "key-alt-around"
+      ))
       || self.comparison.active()
       || self.transport_rate() != 0.
     {
@@ -212,6 +218,8 @@ impl Review {
       "key-marker-next" => (Some("shift-down"), None),
       "key-viewer-markers" => (Some("alt-m"), None),
       "key-enter" => (Some("enter"), None),
+      "key-around" => (Some("/"), None),
+      "key-alt-around" => (Some("alt-/"), None),
       "key-backspace" if entering => (Some("backspace"), None),
       "key-escape" => (Some("escape"), None),
       id => {

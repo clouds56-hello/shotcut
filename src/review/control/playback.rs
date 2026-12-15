@@ -3,6 +3,7 @@ use transport::Transport as Playback;
 
 pub(super) const TRANSPORT: &[&str] = &[
   "play",
+  "play_around",
   "pause",
   "mute",
   "step_forward",
@@ -43,6 +44,10 @@ pub(super) struct Seek {
 #[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
 pub(super) enum Transport {
   Play {},
+  PlayAround {
+    before_ms: Option<u64>,
+    after_ms: Option<u64>,
+  },
   Pause {},
   Mute {
     muted: bool,
@@ -279,6 +284,17 @@ impl Review {
       return Err("Use cut controls or switch to single view.".into());
     }
     let command = match action {
+      Transport::PlayAround {
+        before_ms,
+        after_ms,
+      } => {
+        return self.play_around(
+          before_ms.unwrap_or(transport::DEFAULT_ROLL_MS),
+          after_ms.unwrap_or(transport::DEFAULT_ROLL_MS),
+          window,
+          cx,
+        );
+      }
       Transport::Play {} => {
         self.toggle_playback(window, cx);
         return Ok(());

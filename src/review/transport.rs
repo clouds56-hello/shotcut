@@ -1,3 +1,6 @@
+mod around;
+pub(super) use around::DEFAULT_ROLL_MS;
+
 use super::*;
 use gpui::{Focusable, KeyDownEvent, PathBuilder, point};
 
@@ -67,7 +70,7 @@ impl Review {
     }
     let key = &event.keystroke;
     let searching = self.search.read(cx).focus_handle(cx).is_focused(window);
-    if !searching && self.viewer_shortcut(event, cx) {
+    if !searching && self.viewer_shortcut(event, window, cx) {
       cx.stop_propagation();
       return;
     }
@@ -549,7 +552,13 @@ impl Review {
         .id(("transport", index))
         .role(gpui::Role::Button)
         .aria_label(label)
-        .w(px(if central { 42. } else { 32. }))
+        .w(px(if central {
+          42.
+        } else if width < px(500.) {
+          28.
+        } else {
+          32.
+        }))
         .h(px(30.))
         .flex()
         .justify_center()
@@ -622,8 +631,10 @@ impl Review {
               .flex_1()
               .flex()
               .gap_1()
+              .when(width < px(520.), |bar| bar.gap_0())
               .items_center()
               .justify_end()
+              .child(self.play_around_button(cx))
               .child(self.viewer_tools_button(width, cx))
               .when(!preview, |bar| {
                 bar

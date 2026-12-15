@@ -567,6 +567,12 @@ impl Review {
       "view":self.agent_view_state(window, cx),
       "effects":self.effects_state(),"render":self.render_state(),
     });
+    state["play_around"] = self.active_play_around().map_or(Value::Null, |p| {
+      json!({
+        "clock":if self.preview.is_some() { "timeline" } else { "source" },
+        "anchor_ms":p.anchor_ms,"start_ms":p.start_ms,"end_ms":p.end_ms
+      })
+    });
     state["files"] = self.file_state(cx);
     state["recording"] = self.recording_state();
     state["tape_skim"] = self.tape_skim_state();
@@ -745,6 +751,7 @@ impl Review {
           "transition_actions":["set"],"render_actions":["frame","range","export","status","cancel"],
           "timecode":{"format":"HH:MM:SS:FF","fps":crate::render::FPS,"drop_frame":false,"relative":true},
           "source_time":{"format":"[H:]MM:SS.mmm","relative":true},
+          "play_around":{"before_ms":transport::DEFAULT_ROLL_MS,"after_ms":transport::DEFAULT_ROLL_MS},
           "zoom":["fit","clip","recording","center","frames","in","out"],"min_viewport_span_ms":tape::MIN_VIEWPORT_SPAN,
           "library_modes":["grid","list","index"],"pool_search":true,
           "timeline_options":true,"fixed_playhead":true,"timeline_thumbnails":["filmstrip","head_tail","none"],

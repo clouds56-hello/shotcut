@@ -200,7 +200,7 @@ impl Review {
           icon_button(
             "studio-loop",
             Icon::Loop,
-            self.studio.repeat.is_some(),
+            self.studio.loop_range().is_some(),
             "Loop the cut and surrounding frames",
           )
           .when(compact, |b| b.w(px(23.)))

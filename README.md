@@ -267,7 +267,8 @@ In Files, the viewer reads the visible part of the recording in sections, starti
 | Option-Shift-F | Find the current source in the sequence Media Pool |
 | I / O | Mark the start or include the current frame as the last frame |
 | Shift-I / Shift-O | Jump to the first or last marked frame in Files or Clips |
-| / | Play the marked range once |
+| / | Play two seconds on each side of the playhead, then return. With source marks, play the marked range once. |
+| Option-/ | Play around the playhead even with source marks. Pause or seek to stay elsewhere. |
 | Command-L | Start or stop looping the marked range |
 | Option-X | Clear both marks |
 | Home | Go to the start of the clip or tape |

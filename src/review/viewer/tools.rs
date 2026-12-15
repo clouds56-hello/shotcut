@@ -9,6 +9,7 @@ impl Review {
   pub(in crate::review) fn viewer_shortcut(
     &mut self,
     event: &gpui::KeyDownEvent,
+    window: &mut Window,
     cx: &mut Context<Self>,
   ) -> bool {
     let key = &event.keystroke;
@@ -18,6 +19,16 @@ impl Review {
       || (self.current().is_none() && self.files.selected().is_none())
     {
       return false;
+    }
+    if key.key == "/" && !m.shift && !m.platform {
+      if !event.is_held {
+        if !m.alt && self.preview.is_none() && self.selection().is_some() {
+          self.preview_range(Audition::Once, window, cx);
+        } else {
+          self.preview_playhead(window, cx);
+        }
+      }
+      return true;
     }
     let action = match (key.key.as_str(), m.shift, m.alt, m.platform) {
       ("g", true, false, false) => Self::toggle_viewer_tools,

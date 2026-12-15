@@ -12,6 +12,7 @@ mod readout;
 mod view;
 
 use super::*;
+use crate::player::Preview;
 use crate::render::{self, Side, View};
 use monitor::Monitor;
 use readout::speed_label;
@@ -50,10 +51,16 @@ pub(super) struct Studio {
   details: bool,
   jobs: jobs::Jobs,
   monitor: Option<Monitor>,
-  repeat: Option<Range<u64>>,
-  once: Option<Range<u64>>,
+  audition: Option<Preview>,
   deferred_play: bool,
   error: Option<String>,
+}
+
+impl Studio {
+  fn loop_range(&self) -> Option<&Range<u64>> {
+    let preview = self.audition.as_ref()?;
+    (preview.mode == Audition::Loop).then_some(&preview.range)
+  }
 }
 
 pub(super) use playhead::frame_edge;
@@ -181,13 +188,12 @@ impl Review {
     self.source_dir.is_some()
       && self.tape_duration() > 0
       && (!self.tape.recipe.is_empty()
-        || self.studio.repeat.is_some()
+        || self.studio.audition.is_some()
         || self.studio.view.is_framing()
         || (self.preview.is_some() && self.studio.view != View::Program))
   }
-  pub(super) fn studio_clear_repeat(&mut self) {
-    self.studio.repeat = None;
-    self.studio.once = None;
+  pub(super) fn clear_monitor_audition(&mut self) {
+    self.studio.audition = None;
   }
   pub(super) fn reset_monitor(&mut self, cx: &mut App) {
     if let Some(mut m) = self.studio.monitor.take()
@@ -195,7 +201,7 @@ impl Review {
     {
       cx.drop_image(image, None)
     }
-    self.studio_clear_repeat();
+    self.clear_monitor_audition();
     self.studio.deferred_play = false;
     self.studio.error = None;
   }
@@ -354,11 +360,7 @@ impl Review {
       rate: m.rate,
       seeking: m.pending,
       error: m.failed.clone(),
-      audition: if self.studio.repeat.is_some() {
-        Some(Audition::Loop)
-      } else {
-        self.studio.once.as_ref().map(|_| Audition::Once)
-      },
+      audition: self.studio.audition.as_ref().map(|preview| preview.mode),
     };
   }
 
@@ -386,9 +388,9 @@ impl Review {
       .unwrap_or_default();
     let bounds = self
       .studio
-      .repeat
-      .clone()
-      .or_else(|| self.studio.once.clone())
+      .audition
+      .as_ref()
+      .map(|preview| preview.range.clone())
       .unwrap_or_else(|| {
         if self.preview.is_none() && !self.tape.enabled {
           self.tape.timing().start_ms(row)..self.tape.timing().end_ms(row)
@@ -439,7 +441,7 @@ impl Review {
   }
 
   pub(super) fn pause_monitor(&mut self, cx: &mut Context<Self>) {
-    self.studio_clear_repeat();
+    self.clear_monitor_audition();
     self.studio.deferred_play = false;
     if let Some(m) = &mut self.studio.monitor {
       if m.pending && m.rate != 0. {
@@ -473,11 +475,26 @@ impl Review {
     match m.poll(self.offscreen || self.muted, cx) {
       Ok(false) => return true,
       Ok(true) if m.end && m.rate != 0. => {
-        if let Some(r) = &self.studio.repeat {
-          self.open_monitor(r.start, 1., cx);
-          return true;
+        if let Some(preview) = &self.studio.audition {
+          match preview.mode {
+            Audition::Loop => {
+              self.open_monitor(preview.range.start, 1., cx);
+              return true;
+            }
+            Audition::Around(around) => {
+              // At an exclusive end the next clip may own the timestamp.
+              // Resolve the original clip from the start of the audition.
+              if self.preview.is_some() {
+                self.seek_tape(around.anchor_ms, 0., cx);
+              } else if let Some((row, _)) = self.tape.timing().at(preview.range.start) {
+                self.seek_row(row, around.anchor_ms, 0., cx);
+              }
+              return true;
+            }
+            Audition::Once => {}
+          }
         }
-        self.studio.once = None;
+        self.studio.audition = None;
         m.time = m.boundary();
         m.pause();
       }
@@ -494,6 +511,7 @@ impl Review {
         m.failed = Some(e.clone());
         m.pending = false;
         m.pause();
+        self.studio.audition = None;
         self.studio.error = Some(e);
       }
     }
@@ -526,11 +544,14 @@ impl Review {
       Stop => self.pause_monitor(cx),
       Toggle if rate != 0. => self.pause_monitor(cx),
       StepBack | StepForward => {
-        self.studio_clear_repeat();
+        self.clear_monitor_audition();
         let target = frame_edge(t, matches!(cmd, StepBack)).min(duration);
         self.open_monitor(target, 0., cx);
       }
       Toggle | Forward | Reverse => {
+        if matches!(self.snapshot.audition, Some(Audition::Around(_))) {
+          self.clear_monitor_audition();
+        }
         let d = if matches!(cmd, Reverse) { -1. } else { 1. };
         let speed = if matches!(cmd, Toggle) {
           1.
@@ -573,16 +594,22 @@ impl Review {
     if start >= end {
       return;
     }
-    self.studio_clear_repeat();
-    match mode {
-      Audition::Loop => self.studio.repeat = Some(start..end),
-      Audition::Once => self.studio.once = Some(start..end),
-    }
+    self.audition_monitor(start..end, mode, cx)
+  }
+
+  pub(super) fn audition_monitor(
+    &mut self,
+    range: Range<u64>,
+    mode: Audition,
+    cx: &mut Context<Self>,
+  ) {
+    let start = range.start;
+    self.studio.audition = Some(Preview { range, mode });
     self.open_monitor(start, 1., cx)
   }
 
   pub(super) fn loop_join(&mut self, cx: &mut Context<Self>) {
-    if self.studio.repeat.is_some() {
+    if self.studio.loop_range().is_some() {
       self.pause_monitor(cx);
       return;
     }
@@ -616,10 +643,8 @@ impl Review {
       .end_ms(row - 1)
       .saturating_add(pad)
       .min(self.tape_duration());
-    self.studio.once = None;
-    self.studio.repeat = Some(start..end);
     self.prepare_monitor_view(View::Program);
-    self.open_monitor(start, 1., cx);
+    self.audition_monitor(start..end, Audition::Loop, cx);
     Ok(())
   }
 }

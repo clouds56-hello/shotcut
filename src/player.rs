@@ -39,11 +39,21 @@ pub struct Snapshot {
 pub enum Audition {
   Once,
   Loop,
+  Around(PlayAround),
 }
 
-struct Preview {
-  range: Range<u64>,
-  mode: Audition,
+/// The viewer clock stays in source time for clips, including in framing view.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PlayAround {
+  pub anchor_ms: u64,
+  pub start_ms: u64,
+  pub end_ms: u64,
+}
+
+/// Playback bounds in the player's own clock, which may differ from the viewer.
+pub(crate) struct Preview {
+  pub range: Range<u64>,
+  pub mode: Audition,
 }
 
 pub struct Player {
@@ -297,6 +307,7 @@ impl Player {
     let error = clip.error();
     let mut rate = if error.is_some() {
       clip.boundary = None;
+      clip.clear_preview();
       0.
     } else {
       clip.finish_preview();
@@ -487,6 +498,10 @@ impl Playback {
     match preview.mode {
       Audition::Loop => self.request_seek(preview.range.start, 1.),
       Audition::Once => self.clear_preview(),
+      Audition::Around(around) => {
+        self.clear_preview();
+        self.request_seek(around.anchor_ms, 0.);
+      }
     }
   }
 

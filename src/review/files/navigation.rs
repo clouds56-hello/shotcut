@@ -31,6 +31,7 @@ impl Review {
       .view
       .selected_marker
       .is_some_and(|m| m.source_ms != self.file_time())
+      && !matches!(self.snapshot.audition, Some(Audition::Around(_)))
     {
       self.files.view.selected_marker = None;
     }

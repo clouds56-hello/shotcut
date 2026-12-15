@@ -1950,5 +1950,7 @@ mod documents;
 mod media_pool;
 #[path = "agent_live/monitor.rs"]
 mod monitor;
+#[path = "agent_live/play_around.rs"]
+mod play_around;
 #[path = "agent_live/recordings.rs"]
 mod recordings;

@@ -787,7 +787,7 @@ impl Review {
       } else {
         rate
       };
-    self.studio_clear_repeat();
+    self.clear_monitor_audition();
     if self.use_monitor() {
       self.open_monitor(time_ms, rate, cx);
     } else {
@@ -796,7 +796,7 @@ impl Review {
   }
 
   pub(super) fn seek_row(&mut self, row: usize, source_ms: u64, rate: f32, cx: &mut Context<Self>) {
-    self.studio_clear_repeat();
+    self.clear_monitor_audition();
     if self.use_monitor() {
       if let Some(t) = self.tape.map.position(row, source_ms) {
         self.open_monitor(t, rate, cx)

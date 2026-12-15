@@ -70,9 +70,6 @@ impl Review {
       }
       ("c", false, false, true) if !event.is_held => self.copy_reference(cx),
       ("x", false, true, false) => self.clear_marks(cx),
-      ("/", false, false, false) if !event.is_held => {
-        self.preview_range(Audition::Once, window, cx)
-      }
       _ => return false,
     }
     true

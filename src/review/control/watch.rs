@@ -226,7 +226,7 @@ fn playback_token(state: &Value) -> String {
     &state["shot"],
     position,
     &state["playing"],
-    &state["rate"],
+    (&state["rate"], &state["play_around"]),
     &state["muted"],
     &state["media"],
     &state["seeking"],

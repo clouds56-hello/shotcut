@@ -171,7 +171,7 @@ impl Review {
     json!({"effects_id":control::fingerprint(&self.tape.recipe),"view":self.studio.view,"holding":self.studio.previous.is_some(),"details":self.studio.details,
       "input":input,
       "applied":!self.tape.recipe.is_empty(),"monitor":self.studio.monitor.is_some(),
-      "error":self.studio.error,"loop":self.studio.repeat,
+      "error":self.studio.error,"loop":self.studio.loop_range(),
       "advisory":self.preview.is_none() && self.current().is_some_and(|clip|clip.recommended_camera_path.is_some())})
   }
 

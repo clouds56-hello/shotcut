@@ -216,7 +216,7 @@ impl Review {
         _ => return,
       }
       self.focus_player(window, cx);
-    } else if !self.viewer_shortcut(event, cx) && !self.source_shortcut(event, window, cx) {
+    } else if !self.viewer_shortcut(event, window, cx) && !self.source_shortcut(event, window, cx) {
       let m = &key.modifiers;
       if m.control || m.platform {
         return;
