@@ -1,6 +1,7 @@
 //! Exercise the actual hit targets and dispatch path in a hidden GPUI
 //! scene. These events stay in this window and never enter the OS queue.
 use super::*;
+use crate::soundtrack::FadeEdge;
 use gpui::{
   KeyDownEvent, Keystroke, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PlatformInput, Point,
 };
@@ -29,6 +30,7 @@ pub(super) type Center = Rc<Cell<Option<Point<Pixels>>>>;
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct VolumeGesture {
+  fade: Option<FadeEdge>,
   tape_ms: Option<u64>,
   shot_id: Option<String>,
   #[serde(default)]
@@ -353,8 +355,9 @@ impl Review {
       return Err("Pause the viewer and select a control on the current page.".into());
     }
     let hold_drag = audio_drag && down == Some(true);
-    let gain_release =
-      control == "clip-gain-line" && down == Some(false) && self.tape.gain_drag.is_some();
+    let gain_release = matches!(control, "clip-gain-line" | "clip-fade-in" | "clip-fade-out")
+      && down == Some(false)
+      && self.tape.gain_drag.is_some();
     if audio_drag {
       if down.is_some()
         && (cancel
@@ -544,6 +547,8 @@ impl Review {
     self.require_test_scene(window)?;
     if self.transport_rate() != 0.
       || gesture.double && (gesture.hold || gesture.dx != 0 || gesture.dy != 0)
+      || gesture.fade.is_some()
+        && (gesture.dy != 0 || gesture.toggle_mute || gesture.shot_id.is_none())
       || gesture.toggle_mute
         && (gesture.shot_id.is_none()
           || gesture.hold
@@ -557,9 +562,13 @@ impl Review {
       (Some(ms), None) if self.can_move_music() => self
         .volume_test_point(ms)
         .ok_or("Show the requested part of A2.")?,
-      (None, Some(id)) if self.can_edit_clip_gain() && gesture.dx == 0 => {
+      (None, Some(id))
+        if self.can_edit_clip_gain() && (gesture.dx == 0 || gesture.fade.is_some()) =>
+      {
         let row = self.agent_row(None, Some(id))?;
-        let targets = if gesture.toggle_mute {
+        let targets = if let Some(edge) = gesture.fade {
+          &self.control.clip_fades[edge as usize]
+        } else if gesture.toggle_mute {
           &self.control.gain_badges
         } else {
           &self.control.gain_lines
@@ -782,6 +791,14 @@ impl Review {
 
   pub(in crate::review) fn measure_shot_cell(&self, row: usize) -> impl IntoElement + use<> {
     Self::measure_cell(self.control.shot_cells.clone(), row)
+  }
+
+  pub(in crate::review) fn measure_fade(
+    &self,
+    key: usize,
+    edge: FadeEdge,
+  ) -> impl IntoElement + use<> {
+    Self::measure_cell(self.control.clip_fades[edge as usize].clone(), key)
   }
 
   pub(in crate::review) fn measure_gain_line(&self, key: usize) -> impl IntoElement + use<> {

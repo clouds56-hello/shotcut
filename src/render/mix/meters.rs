@@ -74,7 +74,7 @@ impl MeterWindow {
       return None;
     }
     let mut bus = Bus::new(settings, self.music.as_ref(), level);
-    bus.preview = preview.map(|(row, audio)| (row, audio.stereo().map(|g| g as f32)));
+    bus.preview = preview;
     let mut peaks = Peaks::default();
     for t in start..=at {
       let block = &self.blocks[(t - self.range.start) as usize];

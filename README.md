@@ -467,23 +467,26 @@ Use Shift-Up and Shift-Down or the marker buttons to visit clip markers across t
 Click **A1 Source** to open the Audio Inspector for the shot at the playhead. The waveform icon in the Inspector heading also opens it when the timeline waveforms are hidden. Click that icon again to return to video settings. In a dissolve, select the outgoing or incoming picture to adjust just that side.
 
 - Drag **Volume** or **Balance**, or click a number to type. Volume runs from −60 to +12 dB and accepts two decimal places. Balance runs from −100 (left) to +100 (right). Center keeps both channels at their original levels. Moving toward one side reduces the opposite channel.
-- Use ↑ or ↓ for a step of 0.1 dB or one balance point. Hold Shift for ten steps. Press Enter to apply. Escape or clicking elsewhere cancels a typed change. The timeline level and open Mixer meters follow valid input. Playback and export use committed values.
-- The reset arrow on each row clears just that setting. The arrow beside **Clip audio** resets both controls and unmutes the shot.
+- Set **Fade in** and **Fade out** in milliseconds, or use the arrow beside either value to place that end of the fade at the playhead. A fade cannot cross the opposite fade. Each end is measured from the shot’s actual output boundary, including the part of a dissolve under its neighbor.
+- Use ↑ or ↓ for a step of 0.1 dB, one balance point or one millisecond. Hold Shift for ten steps. Press Enter to apply. Escape or clicking elsewhere cancels a typed change. The timeline level and open Mixer meters follow valid input. Playback and export use committed values.
+- The reset arrow on each row clears just that setting. The arrow beside **Clip audio** resets volume, balance and both fades and unmutes the shot.
+
+Hover over an A1 waveform to reveal its upper corner handles. Drag the left one inward to fade in or the right one inward to fade out. The guide shows the duration and timeline position. Hold Option to ignore playhead snapping. Release for one edit, press Escape to cancel or double-click a handle to remove its fade. The waveform and Mixer meters follow the preview. Zoom in or use the Inspector when the clip is too narrow for both handles.
 
 Click the faders beside **A1 Source** to expand clip gain. Each shot with audio has a horizontal line. Drag it up or down to change the level. Hold Option to pass through 0 dB without snapping. Double-click the line to return to 0 dB. The waveform and dB reading follow a drag. Playback pauses until you play again. Release to record one edit or press Escape to cancel.
 
 - Click the speaker and dB badge on a shot to mute or unmute it without moving the playhead. Muting keeps its gain setting. Very narrow shots have less room for labels. Zoom in or use the speaker beside A1 at the playhead.
-- The reset arrow on the A1 track header restores the current shot to 0 dB and unmutes it while keeping its balance. Command-Z undoes one edit.
-- If you use one recording twice, the two placements can have different levels and balances. The original recording and its source waveform stay intact. Press Shift-W to cycle the waveform height.
+- The reset arrow on the A1 track header restores the current shot to 0 dB and unmutes it while keeping its balance and fades. Command-Z undoes one edit.
+- If you use one recording twice, the two placements can have different levels, balances and fades. The original recording and its source waveform stay intact. Press Shift-W to cycle the waveform height.
 - Enable waveforms with W if A1 is hidden. If A2 is soloed, turn off its headphones to hear A1. The viewer mute button silences the viewer and leaves export levels unchanged.
 
-Agents can [adjust the same volume, balance and mute settings](docs/effects.md#adjust-a1-clip-gain) on the active sequence or a background tab.
+Agents can [adjust the same volume, balance and mute settings](docs/effects.md#adjust-a1-clip-gain) and [set fades](docs/effects.md#fade-an-a1-clip) on the active sequence or a background tab.
 
 ### Balance the sequence
 
 Click the three faders in the timeline toolbar to show **Mixer**. The meters follow the playhead. Pause to inspect a cut, then drag a fader to see how the levels would change. Release to commit one edit. Escape cancels. Double-click a fader to restore unity.
 
-- **A1 Source** adjusts the entire camera track after individual shot gains and crossfades.
+- **A1 Source** adjusts the entire camera track after individual shot gains, fades and crossfades.
 - **A2 Music** adjusts the same 0–100% level as the music toolbar. The headphones solo the song. The strip becomes available when a song is attached.
 - **Main** adjusts both tracks together before the limiter. Its speaker button silences the exported soundtrack. Use the speaker under the viewer to mute only your monitor.
 

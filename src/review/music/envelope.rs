@@ -1,7 +1,7 @@
 //! The drawn ramps, hit targets and mouse gestures all use the audible
 //! region, independently of the current zoom or the length of the file.
 use super::*;
-use gpui::{MouseDownEvent, PathBuilder, point, rgba};
+use gpui::{MouseDownEvent, rgba};
 use std::{cell::Cell, ops::Range, rc::Rc};
 
 pub(super) struct Envelope {
@@ -10,64 +10,6 @@ pub(super) struct Envelope {
   pub width: f32,
   pub height: f32,
   pub top: f32,
-}
-
-pub(super) fn draw(r: Region, visible: Range<u64>, top: f32, shade: bool) -> impl IntoElement {
-  canvas(
-    |_, _, _| (),
-    move |bounds, _, window, _| {
-      let x = |ms| {
-        bounds.left()
-          + bounds.size.width * ((ms - visible.start) as f32 / (visible.end - visible.start) as f32)
-      };
-      // With waveforms hidden the title occupies the entire lane. Keep
-      // the line under the text and leave the title background intact.
-      let rise = if shade {
-        (bounds.size.height - px(5.)).max(px(1.))
-      } else {
-        px(3.)
-      };
-      let y = |gain| bounds.bottom() - px(1.) - rise * gain;
-      for (a, b, head) in [
-        (r.tape_in_ms, Handle::FadeIn.time(r), true),
-        (Handle::FadeOut.time(r), r.tape_out_ms, false),
-      ] {
-        let start = visible.start.max(a);
-        let end = visible.end.min(b);
-        if end <= start {
-          continue;
-        }
-        let level = |ms| {
-          let fraction = (ms - a) as f32 / (b - a) as f32;
-          if head { fraction } else { 1. - fraction }
-        };
-        let from = point(x(start), y(level(start)));
-        let to = point(x(end), y(level(end)));
-        if shade {
-          let mut mask = PathBuilder::fill();
-          mask.move_to(point(from.x, bounds.top()));
-          mask.line_to(from);
-          mask.line_to(to);
-          mask.line_to(point(to.x, bounds.top()));
-          mask.close();
-          if let Ok(path) = mask.build() {
-            window.paint_path(path, rgba(0x0a0814b0));
-          }
-        }
-        let mut ramp = PathBuilder::stroke(px(1.5));
-        ramp.move_to(from);
-        ramp.line_to(to);
-        if let Ok(path) = ramp.build() {
-          window.paint_path(path, rgb(ACCENT));
-        }
-      }
-    },
-  )
-  .absolute()
-  .top(px(top))
-  .left_0()
-  .w_full()
-  .bottom_0()
 }
 
 impl Envelope {

@@ -51,7 +51,7 @@ impl Music {
               .w(relative(part.width))
               .h_full()
               .when_some(ramps, |wave, r| {
-                wave.child(envelope::draw(r, part.tape, 0., true))
+                wave.child(waveforms::fade_layer(r.envelope(), part.tape, 0., true))
               })
               .when(!graph.curve.is_empty(), |wave| {
                 wave.child(graph.draw(0., Vec::new()))
@@ -262,8 +262,8 @@ impl Review {
       .when(
         envelope.region.fade_in_ms > 0 || envelope.region.fade_out_ms > 0,
         |clip| {
-          clip.child(envelope::draw(
-            envelope.region,
+          clip.child(waveforms::fade_layer(
+            envelope.region.envelope(),
             part.tape,
             envelope.top,
             !header_only,
@@ -321,41 +321,6 @@ impl Review {
       Target::End => "End ",
     };
     let text = format!("{cue}  →  {label}{}", format_time(plan.tape_ms));
-    let size = (text.len() as f32 * 6.5 + 16.).min(width);
-    let left = if x + 5. + size <= width {
-      x + 5.
-    } else {
-      (x - size - 5.).max(0.)
-    };
-    Some(
-      div()
-        .absolute()
-        .inset_0()
-        .child(
-          div()
-            .absolute()
-            .left(px(x.clamp(0., width - 1.)))
-            .w(px(1.))
-            .top_0()
-            .bottom_0()
-            .bg(rgb(color)),
-        )
-        .child(
-          div()
-            .absolute()
-            .bottom(px(height + 3.))
-            .left(px(left))
-            .h(px(19.))
-            .max_w(px(size))
-            .px_2()
-            .rounded(px(3.))
-            .bg(rgb(BASE))
-            .flex()
-            .items_center()
-            .text_color(rgb(color))
-            .text_size(px(11.))
-            .child(text),
-        ),
-    )
+    Some(waveforms::audio_guide(text, x, width, height, color))
   }
 }

@@ -614,3 +614,63 @@ fn audio_inspector_preview_and_cached_output_isolate_each_side_of_a_dissolve() {
     }
   }
 }
+
+#[test]
+fn clip_fades_use_submillisecond_output_time_for_both_dissolve_inputs_and_ranges() {
+  let work = tempfile::tempdir().unwrap();
+  let mut plan = stereo_plan(work.path());
+  let cancel = AtomicBool::new(false);
+  let cached = |p: &Plan, range| cached_audio(p, range, work.path(), &cancel).unwrap();
+  let plain = cached(&plan, 0..4500);
+  let window = MeterWindow::decode(plan.clone(), 2000..2700, &cancel).unwrap();
+  let head = crate::effects::ClipAudio {
+    fade_in_ms: 400,
+    fade_out_ms: 500,
+    ..Default::default()
+  };
+  let preview = window
+    .read(2350, plan.recipe.mixer, 0, Some((0, head)))
+    .unwrap();
+  plan.recipe.shots.entry("a".into()).or_default().audio = head;
+  let adjusted = MeterWindow::decode(plan.clone(), 2000..2700, &cancel).unwrap();
+  assert_eq!(
+    preview,
+    adjusted.read(2350, plan.recipe.mixer, 0, None).unwrap()
+  );
+  let first = cached(&plan, 0..4500);
+  assert_ne!(first, plain);
+  plan.recipe.shots.entry("b".into()).or_default().audio = crate::effects::ClipAudio {
+    fade_in_ms: 500,
+    fade_out_ms: 400,
+    ..Default::default()
+  };
+  let both = cached(&plan, 0..4500);
+  assert_ne!(both, first);
+  let bytes = fs::read(both).unwrap();
+  let sample = |n: usize, c: usize| {
+    let i = 44 + n * 4 + c * 2;
+    i16::from_le_bytes([bytes[i], bytes[i + 1]])
+  };
+  // At 2350 ms each contribution is weighted once by the dissolve
+  // and once by its own half-finished ramp.
+  for (ms, left, right) in [
+    (0, 0, 0),
+    (200, 4096, 4096),
+    (500, 8192, 8192),
+    (2350, 1024, 4096),
+    (3000, -4096, 8192),
+    (4300, -2048, 4096),
+  ] {
+    assert!(sample(ms * 48, 0).abs_diff(left) <= 1, "left at {ms}");
+    assert!(sample(ms * 48, 1).abs_diff(right) <= 1, "right at {ms}");
+  }
+  assert!(sample(47, 0).abs_diff(20) <= 1);
+  assert!(sample(4500 * 48 - 1, 1).abs() <= 1);
+  for (start, end) in [(153, 283), (2270, 2460), (4190, 4334)] {
+    let sub = fs::read(cached(&plan, start..end)).unwrap();
+    assert_eq!(
+      &sub[44..],
+      &bytes[44 + start as usize * 192..44 + end as usize * 192]
+    );
+  }
+}

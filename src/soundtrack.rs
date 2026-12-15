@@ -3,6 +3,8 @@
 use serde::{Deserialize, Serialize};
 use std::ops::Range;
 
+mod fades;
+pub(crate) use fades::{FadeEdge, FadeEnvelope};
 mod volume;
 pub(crate) use volume::{VolumeCurve, VolumeKey};
 
@@ -43,12 +45,9 @@ impl AudioClip {
   /// Shorten both ramps in proportion when the retained or audible
   /// interval becomes shorter than the requested fade times.
   pub fn fit_fades(mut self, len: u64) -> Self {
-    let head = u128::from(self.fade_in_ms);
-    let total = head + u128::from(self.fade_out_ms);
-    if total > u128::from(len) {
-      self.fade_in_ms = ((u128::from(len) * head + total / 2) / total) as u64;
-      self.fade_out_ms = len - self.fade_in_ms;
-    }
+    let fades = FadeEnvelope::new(0, len, self.fade_in_ms, self.fade_out_ms);
+    self.fade_in_ms = fades.fade_in_ms;
+    self.fade_out_ms = fades.fade_out_ms;
     self
   }
 }
@@ -87,18 +86,17 @@ impl Region {
       .then(|| self.source_in_ms + (tape_ms - self.tape_in_ms))
   }
 
-  pub fn gain(self, tape_ms: f64) -> f64 {
-    let elapsed = tape_ms - self.tape_in_ms as f64;
-    let remaining = self.tape_out_ms as f64 - tape_ms;
-    if elapsed < 0. || remaining <= 0. {
-      0.
-    } else if elapsed < self.fade_in_ms as f64 {
-      elapsed / self.fade_in_ms as f64
-    } else if remaining < self.fade_out_ms as f64 {
-      remaining / self.fade_out_ms as f64
-    } else {
-      1.
+  pub fn envelope(self) -> FadeEnvelope {
+    FadeEnvelope {
+      start_ms: self.tape_in_ms,
+      end_ms: self.tape_out_ms,
+      fade_in_ms: self.fade_in_ms,
+      fade_out_ms: self.fade_out_ms,
     }
+  }
+
+  pub fn gain(self, tape_ms: f64) -> f64 {
+    self.envelope().gain(tape_ms)
   }
 
   /// Evaluate the same source-relative volume and sequence-relative fades

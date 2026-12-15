@@ -97,6 +97,14 @@ pub struct ClipAudio {
   pub muted: bool,
   #[serde(skip_serializing_if = "centered")]
   pub balance: i16,
+  #[serde(skip_serializing_if = "no_fade")]
+  pub fade_in_ms: u64,
+  #[serde(skip_serializing_if = "no_fade")]
+  pub fade_out_ms: u64,
+}
+
+fn no_fade(ms: &u64) -> bool {
+  *ms == 0
 }
 
 fn centered(balance: &i16) -> bool {
@@ -110,6 +118,33 @@ impl ClipAudio {
     *self == Self::default()
   }
 
+  pub(crate) fn envelope(self, start: u64, end: u64) -> crate::soundtrack::FadeEnvelope {
+    crate::soundtrack::FadeEnvelope::new(start, end, self.fade_in_ms, self.fade_out_ms)
+  }
+
+  pub(crate) fn fades(self, timing: &Timeline, row: usize) -> crate::soundtrack::FadeEnvelope {
+    self.envelope(timing.start_ms(row), timing.end_ms(row))
+  }
+
+  pub(crate) fn with_fade(
+    mut self,
+    span: crate::soundtrack::FadeEnvelope,
+    edge: crate::soundtrack::FadeEdge,
+    ms: u64,
+  ) -> Self {
+    use crate::soundtrack::FadeEdge;
+    // The first edit after a trim starts from the visible fitted pair.
+    if span.duration(edge) != ms {
+      self.fade_in_ms = span.fade_in_ms;
+      self.fade_out_ms = span.fade_out_ms;
+      match edge {
+        FadeEdge::In => self.fade_in_ms = ms,
+        FadeEdge::Out => self.fade_out_ms = ms,
+      }
+    }
+    self
+  }
+
   fn level(self) -> AudioGain {
     AudioGain {
       gain_db: self.gain_db,
@@ -119,6 +154,9 @@ impl ClipAudio {
 
   fn validate(self) -> Result<(), String> {
     self.level().validate("A1 clip")?;
+    if self.fade_in_ms.checked_add(self.fade_out_ms).is_none() {
+      return Err("The clip fade durations are too large.".into());
+    }
     if !(-Self::MAX_BALANCE..=Self::MAX_BALANCE).contains(&self.balance) {
       return Err("Set clip balance between -100 (left) and +100 (right).".into());
     }

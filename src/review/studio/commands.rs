@@ -33,7 +33,14 @@ enum Camera {
 #[derive(Deserialize)]
 #[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
 enum Shot {
-  Patch { shot_id: String, patch: Value },
+  Patch {
+    shot_id: String,
+    patch: Value,
+  },
+  FadeToPlayhead {
+    shot_id: String,
+    edge: crate::soundtrack::FadeEdge,
+  },
 }
 #[derive(Deserialize)]
 #[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
@@ -192,12 +199,15 @@ impl Review {
       layer.camera = layer.camera.constrained(aspect);
       let audio = clip.image_sha256.is_none().then(|| {
         let a = plan.recipe.audio(id);
+        let fades = a.fades(&plan.timeline, p.row);
+        let fade_gain = fades.gain(t as f64);
         let factor = if p.frozen || solo {
           0.
         } else {
-          weight * plan.recipe.mixer.a1.amplitude() * plan.recipe.mixer.main.amplitude()
+          weight * fade_gain * plan.recipe.mixer.a1.amplitude() * plan.recipe.mixer.main.amplitude()
         };
         json!({"gain_db":a.gain_db,"muted":a.muted,"balance":a.balance,
+          "fade_in_ms":fades.fade_in_ms,"fade_out_ms":fades.fade_out_ms,"fade_gain":fade_gain,
           "mix_gain":factor*a.amplitude(),"stereo_mix_gain":a.stereo().map(|g|factor*g)})
       });
       json!({"shot_id":id,"shot_ms":local,"source_ms":p.source_ms,"frozen":p.frozen,
@@ -320,6 +330,22 @@ impl Review {
         s.camera = Some(effects::recommend(c, intent)?);
         s.bypass.camera = false;
       }
+      Command::Shot(Shot::FadeToPlayhead { shot_id, edge }) => {
+        let row = target.locate(None, Some(&shot_id))?;
+        let shot = recipe.to_mut().shots.entry(shot_id).or_default();
+        if target
+          .clip_at(target.tape.keys().nth(row).ok_or("Unknown shot.")?)
+          .image_sha256
+          .is_some()
+        {
+          return Err("Still images have no A1 clip audio.".into());
+        }
+        let span = shot.audio.fades(target.tape.timing(), row);
+        let ms = span
+          .duration_at(edge, target.position)
+          .ok_or("Place the playhead inside this shot without crossing the opposite fade.")?;
+        shot.audio = shot.audio.with_fade(span, edge, ms);
+      }
       Command::Shot(Shot::Patch { shot_id, patch }) => {
         let s = recipe.to_mut().shots.entry(shot_id).or_default();
         let mut value = json!(s);
@@ -370,10 +396,18 @@ impl Review {
     }
     let mut recipe = recipe.into_owned();
     let timeline = recipe.timeline(target.tape.shots().map(|(i, r)| (target.shot_id(i), r)))?;
-    for key in target.tape.keys() {
-      if target.clip_at(key).image_sha256.is_some()
-        && !recipe.audio(target.shot_id(key)).is_default()
+    for (row, key) in target.tape.keys().enumerate() {
+      let id = target.shot_id(key);
+      let a = recipe.audio(id);
+      let previous = target.tape.recipe.audio(id);
+      // Existing requests survive shorter trims and retimes. A new pair
+      // must fit the resulting shot, including a speed edit in this patch.
+      if (a.fade_in_ms, a.fade_out_ms) != (previous.fade_in_ms, previous.fade_out_ms)
+        && a.fade_in_ms + a.fade_out_ms > timeline.end_ms(row) - timeline.start_ms(row)
       {
+        return Err(format!("The A1 fades exceed the output duration of {id}."));
+      }
+      if target.clip_at(key).image_sha256.is_some() && !a.is_default() {
         return Err("Still images have no A1 clip audio.".into());
       }
     }

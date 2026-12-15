@@ -39,6 +39,8 @@ pub(super) struct Connection {
   #[cfg(feature = "visual-tests")]
   pub(super) gain_badges: gestures::ShotCells,
   #[cfg(feature = "visual-tests")]
+  clip_fades: [gestures::ShotCells; 2],
+  #[cfg(feature = "visual-tests")]
   monitor_buttons: gestures::MonitorCenters,
   #[cfg(feature = "visual-tests")]
   pub(super) motion_keys: MotionCenters,
@@ -75,6 +77,9 @@ impl Connection {
       self.shot_cells.borrow_mut().clear();
       self.gain_lines.borrow_mut().clear();
       self.gain_badges.borrow_mut().clear();
+      for centers in &self.clip_fades {
+        centers.borrow_mut().clear();
+      }
       self.monitor_buttons.borrow_mut().clear();
       self.motion_keys.borrow_mut().clear();
       for center in &self.mark_centers {
@@ -158,7 +163,7 @@ fn read_only(command: &Value) -> bool {
       command["dry_run"] == true
         && matches!(
           action,
-          Some("patch" | "set_curve" | "set" | "apply" | "bypass" | "replace")
+          Some("patch" | "fade_to_playhead" | "set_curve" | "set" | "apply" | "bypass" | "replace")
         )
     }
     Some("source_tape") => action == Some("overview"),
@@ -862,7 +867,7 @@ impl Review {
           "watch_topics":watch::TOPICS, "max_watch_ms":watch::MAX_WAIT_MS,
           "schema_version":1,"operations":OPS, "time_unit":"ms", "shot_base":1,
           "effects_actions":["list","sample","keys","inspect","hold","patch","replace","bypass","view","loop_join"],
-          "camera_actions":["recommend","apply"],"shot_actions":["patch"],"speed_actions":["set_curve"],
+          "camera_actions":["recommend","apply"],"shot_actions":["patch","fade_to_playhead"],"speed_actions":["set_curve"],
           "transition_actions":["set"],"render_actions":["frame","range","export","status","cancel"],
           "timecode":{"format":"HH:MM:SS:FF","fps":crate::render::FPS,"drop_frame":false,"relative":true},
           "source_time":{"format":"[H:]MM:SS.mmm","relative":true},
@@ -901,6 +906,8 @@ impl Review {
           "op":"shot","action":"patch","field":"audio","muted":true,
           "balance":[-crate::effects::ClipAudio::MAX_BALANCE,crate::effects::ClipAudio::MAX_BALANCE],
           "inspector_section":"audio", "channels":["left","right"],
+          "fades":{"fields":["fade_in_ms","fade_out_ms"],"timebase":"shot_output_ms",
+            "interpolation":"linear_amplitude","to_playhead":["in","out"]},
           "gain_db":[crate::effects::AudioGain::MIN_DB,crate::effects::AudioGain::MAX_DB]
         });
         capabilities["mixer"] = Self::mixer_capabilities();

@@ -10,10 +10,15 @@ enum Action {
 }
 
 impl Action {
-  fn apply(self, mut audio: ClipAudio) -> ClipAudio {
+  fn apply(self, mut audio: ClipAudio, span: FadeEnvelope) -> ClipAudio {
     match self {
       Self::Mute => audio.muted = !audio.muted,
-      Self::Reset(Some(field)) => field.set(&mut audio, 0.),
+      Self::Reset(Some(field)) => {
+        if let Some(edge) = field.edge() {
+          return audio.with_fade(span, edge, 0);
+        }
+        field.set(&mut audio, 0.);
+      }
       Self::Reset(None) => return ClipAudio::default(),
     }
     audio
@@ -25,6 +30,10 @@ impl Action {
       Self::Mute => ("audio-mute", Icon::Volume, "Mute this clip"),
       Self::Reset(None) => ("audio-reset", Icon::Reset, "Reset all clip audio settings"),
       Self::Reset(Some(Field::GainDb)) => ("reset-audio-gain", Icon::Reset, "Reset volume to 0 dB"),
+      Self::Reset(Some(Field::FadeInMs)) => ("reset-audio-fade-in", Icon::Reset, "Clear fade in"),
+      Self::Reset(Some(Field::FadeOutMs)) => {
+        ("reset-audio-fade-out", Icon::Reset, "Clear fade out")
+      }
       Self::Reset(Some(Field::Balance)) => {
         ("reset-audio-balance", Icon::Reset, "Center stereo balance")
       }
@@ -33,10 +42,12 @@ impl Action {
 }
 
 impl Field {
-  fn title(self) -> &'static str {
+  pub(super) fn title(self) -> &'static str {
     match self {
       Self::GainDb => "Volume",
       Self::Balance => "Balance",
+      Self::FadeInMs => "Fade in",
+      Self::FadeOutMs => "Fade out",
     }
   }
 }
@@ -100,6 +111,7 @@ impl Review {
     json!({
       "shot_id":self.shot_id(key),"gain_db":a.gain_db,"muted":a.muted,
       "balance":a.balance,"stereo_gain":a.stereo(),"status":self.audio_status(key, a),
+      "fade_in_ms":a.fade_in_ms,"fade_out_ms":a.fade_out_ms,"effective_fades":self.fade_span(key,a),
       "preview":self.preview_audio().is_some_and(|(k, _)| k == key),
       "read_only":!self.can_adjust_audio(key) && !self.tape.gain_drag.is_some_and(|d| d.key == key)
     })
@@ -119,20 +131,24 @@ impl Review {
           .child("Still image · no source audio"),
       );
     };
-    let a = self.displayed_audio(key);
+    let requested = self.displayed_audio(key);
+    let a = self.fitted_audio(key, requested);
     let mixer = self.tape.recipe.mixer;
     let (message, color) = if let Some(input) = &self.audio_entry {
       if input.preview().is_some() {
         ("Enter to apply · Esc to cancel".into(), ACCENT)
       } else {
-        (input.field.range().to_owned(), PLAYHEAD)
+        (input.range(), PLAYHEAD)
       }
     } else if let Some(status) = self.audio_status(key, a) {
       (status.to_owned(), GOLD)
+    } else if requested != a {
+      ("Fades fit the shorter clip".into(), GOLD)
     } else {
       (
         format!(
-          "A1   {}    →    Main   {}",
+          "{}{}    →    Main   {}",
+          if compact { "" } else { "A1   " },
           db(mixer.a1.gain_db),
           db(mixer.main.gain_db)
         ),
@@ -174,7 +190,15 @@ impl Review {
           .child(self.audio_button(key, Action::Mute, cx))
           .child(self.audio_button(key, Action::Reset(None), cx)),
       )
-      .children([Field::GainDb, Field::Balance].map(|field| self.audio_field(key, field, a, cx)))
+      .children(
+        [
+          Field::GainDb,
+          Field::Balance,
+          Field::FadeInMs,
+          Field::FadeOutMs,
+        ]
+        .map(|field| self.audio_field(key, field, a, compact, cx)),
+      )
       .when(!compact, |d| d.child(status().px_3().py_2()))
   }
 
@@ -182,11 +206,12 @@ impl Review {
     // Base one-click actions on the committed values, even if clicking
     // outside a number field also dismisses a pending entry.
     let a = self.tape.recipe.audio(self.shot_id(key));
+    let span = self.fade_span(key, a);
     let (id, icon, label) = action.button(a.muted);
     let button = icon_button(id, icon, a.muted && matches!(action, Action::Mute), label)
       .relative()
       .size(px(22.));
-    if !self.can_adjust_audio(key) || action.apply(a) == a {
+    if !self.can_adjust_audio(key) || action.apply(a, span) == a {
       return button.opacity(0.35).cursor_default();
     }
     #[cfg(feature = "visual-tests")]
@@ -194,22 +219,64 @@ impl Review {
     button.on_click(cx.listener(move |v, _: &ClickEvent, w, cx| {
       v.focus_player(w, cx);
       if v.current_audio_key() == Some(key) && v.tape.recipe.audio(v.shot_id(key)) == a {
-        v.commit_audio(key, action.apply(a), cx);
+        v.commit_audio(key, action.apply(a, span), cx);
       }
     }))
   }
 
-  fn audio_field(&self, key: usize, field: Field, a: ClipAudio, cx: &Context<Self>) -> Div {
-    let (left, center, right) = match field {
-      Field::GainDb => ("−60", "0", "+12"),
-      Field::Balance => ("L 100", "C", "100 R"),
+  fn fade_to_playhead(&self, key: usize, edge: FadeEdge, cx: &Context<Self>) -> Stateful<Div> {
+    let (id, icon, label) = match edge {
+      FadeEdge::In => (
+        "audio-fade-in-here",
+        Icon::PlayheadRight,
+        "Fade in to the playhead",
+      ),
+      FadeEdge::Out => (
+        "audio-fade-out-here",
+        Icon::PlayheadLeft,
+        "Fade out from the playhead",
+      ),
     };
-    let neutral = field.position(ClipAudio::default());
-    div()
+    let audio = self.tape.recipe.audio(self.shot_id(key));
+    let span = self.fade_span(key, audio);
+    let ms = span.duration_at(edge, self.tape_position());
+    let tip = ms.map_or_else(
+      || format!("{label}    Move the playhead outside the opposite fade"),
+      |n| format!("{label}    {n} ms"),
+    );
+    let button = icon_button(id, icon, false, tip).relative().size(px(22.));
+    if !self.can_adjust_audio(key) || ms.is_none_or(|n| n == span.duration(edge)) {
+      return button.opacity(0.35).cursor_default();
+    }
+    #[cfg(feature = "visual-tests")]
+    let button = button.when(self.offscreen, |b| b.child(self.measure_monitor(id)));
+    button.on_click(cx.listener(move |v, _: &ClickEvent, w, cx| {
+      if !v.can_adjust_audio(key) || v.current_audio_key() != Some(key) {
+        return;
+      }
+      v.pause_for_input(cx);
+      v.clear_skim(cx);
+      v.focus_player(w, cx);
+      let request =
+        json!({"op":"shot","action":"fade_to_playhead","shot_id":v.shot_id(key),"edge":edge});
+      v.apply_audio_request(request, cx);
+    }))
+  }
+
+  fn audio_field(
+    &self,
+    key: usize,
+    field: Field,
+    a: ClipAudio,
+    compact: bool,
+    cx: &Context<Self>,
+  ) -> Div {
+    let edge = field.edge();
+    let item = div()
       .flex()
       .flex_col()
       .px_2()
-      .py_1()
+      .py(px(if compact { 0. } else { 4. }))
       .border_b_1()
       .border_color(rgb(BASE))
       .child(
@@ -219,17 +286,30 @@ impl Review {
           .h(px(26.))
           .gap_1()
           .child(div().pl_1().flex_1().child(field.title()))
-          .when(field == Field::GainDb, |d| {
-            d.child(div().text_size(px(11.)).text_color(rgb(MUTED)).child("dB"))
+          .when_some(edge, |d, e| d.child(self.fade_to_playhead(key, e, cx)))
+          .when(field != Field::Balance, |d| {
+            d.child(
+              div()
+                .text_size(px(11.))
+                .text_color(rgb(MUTED))
+                .child(if edge.is_some() { "ms" } else { "dB" }),
+            )
           })
           .child(self.audio_number(key, field, a, cx))
           .child(self.audio_button(key, Action::Reset(Some(field)), cx)),
-      )
-      .child(
-        div()
-          .px_1()
-          .child(self.audio_slider(key, field, a, cx))
-          .child(
+      );
+    let (rail, left, center, right) = match field {
+      Field::GainDb => (Rail::Volume, "−60", "0", "+12"),
+      Field::Balance => (Rail::Balance, "L 100", "C", "100 R"),
+      Field::FadeInMs | Field::FadeOutMs => return item,
+    };
+    let neutral = rail.position(ClipAudio::default());
+    item.child(
+      div()
+        .px_1()
+        .child(self.audio_slider(key, rail, a, cx))
+        .when(!compact, |d| {
+          d.child(
             div()
               .relative()
               .flex()
@@ -246,8 +326,9 @@ impl Review {
                   .child(center),
               )
               .child(right),
-          ),
-      )
+          )
+        }),
+    )
   }
 
   fn audio_number(
@@ -270,7 +351,7 @@ impl Review {
     let tip = format!(
       "{}    {}\n↑ ↓ to adjust · Shift for larger steps",
       field.title(),
-      field.range()
+      field.range(self.fade_span(key, a))
     );
     let number = div()
       .id(field.entry())
@@ -329,15 +410,19 @@ impl Review {
   fn audio_slider(
     &self,
     key: usize,
-    field: Field,
+    rail: Rail,
     a: ClipAudio,
     cx: &Context<Self>,
   ) -> Stateful<Div> {
     let bounds = Rc::new(Cell::new(None::<Bounds<Pixels>>));
     let down = bounds.clone();
-    let at = field.position(a);
-    let neutral = field.position(ClipAudio::default());
-    let dragging = self.tape.gain_drag.is_some_and(|d| d.field == Some(field));
+    let field = rail.field();
+    let at = rail.position(a);
+    let neutral = rail.position(ClipAudio::default());
+    let dragging = self
+      .tape
+      .gain_drag
+      .is_some_and(|d| matches!(d.control, Control::Slider(f,_) if f == rail));
     let thumb = div()
       .absolute()
       .left(relative(at))
@@ -350,7 +435,7 @@ impl Review {
     let thumb = thumb.when(self.offscreen, |d| {
       d.child(self.measure_monitor(field.slider()))
     });
-    let rail = div()
+    let track = div()
       .id(field.slider())
       .relative()
       .h(px(20.))
@@ -388,14 +473,14 @@ impl Review {
       )
       .child(thumb);
     if !self.can_adjust_audio(key) {
-      return rail.when(self.tape.gain_drag.is_none(), |d| d.opacity(0.55));
+      return track.when(self.tape.gain_drag.is_none(), |d| d.opacity(0.55));
     }
-    rail
+    track
       .cursor_col_resize()
       .tooltip(hint(format!(
         "{}    {}\nHold ⌥ to bypass snapping",
         field.title(),
-        field.range()
+        field.range(self.fade_span(key, a))
       )))
       .on_mouse_down(
         MouseButton::Left,
@@ -412,9 +497,8 @@ impl Review {
           let original = v.tape.recipe.audio(v.shot_id(key));
           let mut drag = Drag {
             key,
-            field: Some(field),
+            control: Control::Slider(rail, f32::from(b.size.width).max(1.)),
             origin: b.left(),
-            span: f32::from(b.size.width).max(1.),
             original,
             preview: original,
           };
@@ -426,8 +510,8 @@ impl Review {
       )
   }
 
-  pub(in crate::review) fn inspector_audio_drag(&self) -> bool {
-    self.tape.gain_drag.is_some_and(Drag::inspector)
+  pub(in crate::review) fn horizontal_audio_drag(&self) -> bool {
+    self.tape.gain_drag.is_some_and(Drag::horizontal)
   }
 
   pub(in crate::review) fn audio_drag_layer(&self, cx: &Context<Self>) -> Stateful<Div> {
@@ -453,7 +537,7 @@ impl Review {
     _: &mut Window,
     cx: &mut Context<Self>,
   ) {
-    if e.button == MouseButton::Left && self.inspector_audio_drag() {
+    if e.button == MouseButton::Left && self.horizontal_audio_drag() {
       self.adjust_clip_gain(e.position.x, e.modifiers.alt, true, cx);
       cx.stop_propagation();
     }

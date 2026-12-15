@@ -54,6 +54,7 @@ fn timeline(clips: &[Clip], tape: &tape::SourceTape, shots: &[Shot]) -> Result<V
       json!({
         "shot":row+1, "shot_id":id, "clip_id":clip.segment_id, "segment_id":clip.segment_id, "source_file":clip.source_file,
         "audio":clip.image_sha256.is_none().then(||tape.recipe.audio(id)),
+        "audio_fades":clip.image_sha256.is_none().then(||tape.recipe.audio(id).envelope(start,end)),
         "start_ms":range.start, "end_ms":range.end, "timeline_start_ms":start, "timeline_end_ms":end,
         "kind":if clip.image_sha256.is_some() {"image"}else{"video"}
       })

@@ -1,7 +1,8 @@
 use super::cache::{Key, cached};
 use super::process::{Pending, Process, directory, ffmpeg, local};
 use super::{Music, Plan, Point, check, validate};
-use crate::effects::TrackMix;
+use crate::effects::{ClipAudio, TrackMix};
+use crate::soundtrack::FadeEnvelope;
 use std::collections::HashMap;
 use std::fs::File;
 use std::io::{BufWriter, Read, Write};
@@ -23,15 +24,29 @@ pub(crate) use meters::{MeterWindow, Peaks};
 struct Voice {
   row: usize,
   gain: Stereo,
+  fades: FadeEnvelope,
   samples: Block,
 }
 
 impl Voice {
-  const SILENT: Self = Self {
-    row: usize::MAX,
-    gain: [0.; 2],
-    samples: [[0.; 2]; SAMPLES],
-  };
+  fn silent() -> Self {
+    Self {
+      row: usize::MAX,
+      gain: [0.; 2],
+      fades: FadeEnvelope::default(),
+      samples: [[0.; 2]; SAMPLES],
+    }
+  }
+
+  fn levels(&self, preview: Option<(usize, ClipAudio)>) -> (Stereo, FadeEnvelope) {
+    match preview {
+      Some((row, audio)) if row == self.row => (
+        audio.stereo().map(|g| g as f32),
+        audio.envelope(self.fades.start_ms, self.fades.end_ms),
+      ),
+      _ => (self.gain, self.fades),
+    }
+  }
 }
 
 struct Inputs {
@@ -47,7 +62,7 @@ struct Bus<'a> {
   main: f32,
   music: Option<&'a Music>,
   level: u8,
-  preview: Option<(usize, Stereo)>,
+  preview: Option<(usize, ClipAudio)>,
 }
 
 impl<'a> Bus<'a> {
@@ -67,15 +82,18 @@ impl<'a> Bus<'a> {
 
   fn samples(&self, input: &Inputs, time: u64, mut sample: impl FnMut(usize, f32, f32, f32, i16)) {
     let music = self.music.and_then(|m| Some((m.region?, &m.curve)));
-    let gains = input.a1.each_ref().map(|voice| {
-      self
-        .preview
-        .filter(|(row, _)| *row == voice.row)
-        .map_or(voice.gain, |(_, gain)| gain)
-    });
+    let levels = input.a1.each_ref().map(|voice| voice.levels(self.preview));
     for i in 0..SAMPLES {
+      let t = time as f64 + i as f64 / SAMPLES as f64;
+      let gains = levels.map(|(gain, fades)| {
+        if fades.active() {
+          let multiplier = fades.gain(t) as f32;
+          gain.map(|v| v * multiplier)
+        } else {
+          gain
+        }
+      });
       let gain = music.map_or(0., |(region, curve)| {
-        let t = time as f64 + i as f64 / SAMPLES as f64;
         region.levels(curve, self.level, t).1 as f32
       });
       for ch in 0..2 {
@@ -131,7 +149,7 @@ pub fn cached_audio(
 ) -> Result<PathBuf, String> {
   validate(plan, &range)?;
   check(cancel)?;
-  let mut key = Key::new("audio-6");
+  let mut key = Key::new("audio-7");
   key.add(&(&range, &plan.timeline, plan.recipe.mixer))?;
   if let Some(track) = &plan.music {
     key.add(&(track.level, track.region, track.solo, &track.curve))?;
@@ -147,7 +165,8 @@ pub fn cached_audio(
     for row in first..=end.second.unwrap_or(end.first).row {
       let shot = plan.shot(row)?;
       let gain = clip_gain(plan, shot);
-      key.add(&(&shot.source, gain))?;
+      let fades = plan.recipe.audio(&shot.id).fades(&plan.timeline, row);
+      key.add(&(&shot.source, gain, fades))?;
       if gain != [0.; 2] {
         key.media(&shot.path)?;
       }
@@ -203,7 +222,7 @@ fn clip_gain(plan: &Plan, shot: &super::Shot) -> Stereo {
 
 struct Mixer<'a> {
   plan: &'a Plan,
-  gains: Vec<Stereo>,
+  gains: Vec<(Stereo, FadeEnvelope)>,
   music: Option<Track>,
   rows: HashMap<usize, Option<Track>>,
   available: HashMap<&'a Path, bool>,
@@ -235,7 +254,13 @@ impl<'a> Mixer<'a> {
       gains: plan
         .shots
         .iter()
-        .map(|shot| clip_gain(plan, shot))
+        .zip(plan.timeline.output_ranges())
+        .map(|(shot, span)| {
+          (
+            clip_gain(plan, shot),
+            plan.recipe.audio(&shot.id).envelope(span.start, span.end),
+          )
+        })
         .collect(),
       music,
       rows: HashMap::new(),
@@ -245,7 +270,7 @@ impl<'a> Mixer<'a> {
 
   fn block(&mut self, t: u64, cancel: &AtomicBool) -> Result<Inputs, String> {
     let mut block = Inputs {
-      a1: [Voice::SILENT, Voice::SILENT],
+      a1: [Voice::silent(), Voice::silent()],
       a2: [[0.; 2]; SAMPLES],
     };
     if source_active(self.plan) {
@@ -303,7 +328,7 @@ impl<'a> Mixer<'a> {
     }
     let shot = self.plan.shot(first.row)?;
     voice.row = first.row;
-    voice.gain = self.gains[first.row];
+    (voice.gain, voice.fades) = self.gains[first.row];
     if voice.gain == [0.; 2] {
       return Ok(());
     }

@@ -2,8 +2,9 @@ mod peaks;
 mod recording;
 
 use super::*;
+use crate::soundtrack::{FadeEdge, FadeEnvelope};
 use crate::{session::WaveformScale, timing::Timeline};
-use gpui::{fill, point};
+use gpui::{PathBuilder, fill, point, rgba};
 pub(super) use peaks::{Builder, Peaks};
 use std::{
   collections::HashMap,
@@ -23,6 +24,7 @@ pub(super) enum Lane {
     selected: bool,
     width: f32,
     gain: f64,
+    fades: Option<(FadeEnvelope, Range<u64>)>,
     timing: Option<(Timeline, usize)>,
   },
   Handle,
@@ -178,19 +180,21 @@ impl Waveforms {
       Some(Audio::Failed) => "Audio unavailable",
       None => "Reading audio…",
     };
-    let (active, show_label, timing, gain) = match kind {
-      Lane::Clip => (true, true, None, 1.),
-      Lane::Handle => (true, false, None, 1.),
+    let (active, show_label, timing, gain, fades) = match kind {
+      Lane::Clip => (true, true, None, 1., None),
+      Lane::Handle => (true, false, None, 1., None),
       Lane::Tape {
         selected,
         width,
         timing,
         gain,
+        fades,
       } => (
         selected,
         result.is_some() && width > 16. + 6. * label.len() as f32,
         timing,
         gain,
+        fades,
       ),
     };
     let background = if result.is_none() || matches!(result, Some(Audio::Absent | Audio::Failed)) {
@@ -224,7 +228,13 @@ impl Waveforms {
               .columns(visible.clone(), width, timing.as_ref())
               .enumerate()
               .take(if peaks.silent || gain == 0. { 0 } else { width })
-              .map(|(i, level)| (i, level.scaled(gain)));
+              .map(|(i, level)| {
+                let envelope = fades.as_ref().map_or(1., |(f, output)| {
+                  let step = (output.end - output.start) as f64 / width.max(1) as f64;
+                  f.gain(output.start as f64 + (i as f64 + 0.5) * step)
+                });
+                (i, level.scaled(gain * envelope))
+              });
             paint_columns(columns, palette, scale, bounds, window)
           },
         )
@@ -402,6 +412,106 @@ impl Review {
       view.toggle_waveforms(event.modifiers().shift, window, cx)
     }))
   }
+}
+
+pub(super) fn fade_layer(
+  r: FadeEnvelope,
+  visible: Range<u64>,
+  top: f32,
+  shade: bool,
+) -> impl IntoElement {
+  canvas(
+    |_, _, _| (),
+    move |bounds, _, window, _| {
+      let x = |ms| {
+        bounds.left()
+          + bounds.size.width * ((ms - visible.start) as f32 / (visible.end - visible.start) as f32)
+      };
+      // With waveforms hidden the title occupies the entire lane. Keep
+      // the line under the text and leave the title background intact.
+      let rise = if shade {
+        (bounds.size.height - px(5.)).max(px(1.))
+      } else {
+        px(3.)
+      };
+      let y = |gain| bounds.bottom() - px(1.) - rise * gain;
+      for (a, b, head) in [
+        (r.start_ms, r.time(FadeEdge::In), true),
+        (r.time(FadeEdge::Out), r.end_ms, false),
+      ] {
+        let start = visible.start.max(a);
+        let end = visible.end.min(b);
+        if end <= start {
+          continue;
+        }
+        let level = |ms| {
+          let fraction = (ms - a) as f32 / (b - a) as f32;
+          if head { fraction } else { 1. - fraction }
+        };
+        let from = point(x(start), y(level(start)));
+        let to = point(x(end), y(level(end)));
+        if shade {
+          let mut mask = PathBuilder::fill();
+          mask.move_to(point(from.x, bounds.top()));
+          mask.line_to(from);
+          mask.line_to(to);
+          mask.line_to(point(to.x, bounds.top()));
+          mask.close();
+          if let Ok(path) = mask.build() {
+            window.paint_path(path, rgba(0x0a0814b0));
+          }
+        }
+        let mut ramp = PathBuilder::stroke(px(1.5));
+        ramp.move_to(from);
+        ramp.line_to(to);
+        if let Ok(path) = ramp.build() {
+          window.paint_path(path, rgb(ACCENT));
+        }
+      }
+    },
+  )
+  .absolute()
+  .top(px(top))
+  .left_0()
+  .w_full()
+  .bottom_0()
+}
+
+pub(super) fn audio_guide(text: String, x: f32, width: f32, height: f32, color: u32) -> Div {
+  let size = (text.len() as f32 * 6.5 + 16.).min(width);
+  let left = if x + 5. + size <= width {
+    x + 5.
+  } else {
+    (x - size - 5.).max(0.)
+  };
+  div()
+    .absolute()
+    .inset_0()
+    .child(
+      div()
+        .absolute()
+        .left(px(x.clamp(0., width - 1.)))
+        .w(px(1.))
+        .top_0()
+        .bottom_0()
+        .bg(rgb(color)),
+    )
+    .child(
+      div()
+        .absolute()
+        .bottom(px(height + 3.))
+        .left(px(left))
+        .h(px(19.))
+        .max_w(px(size))
+        .px_2()
+        .rounded(px(3.))
+        .bg(rgb(BASE))
+        .flex()
+        .items_center()
+        .text_color(rgb(color))
+        .text_size(px(11.))
+        .child(text),
+    )
 }
 
 pub(super) fn music_wave(peaks: Arc<Peaks>, source: Range<u64>) -> Div {

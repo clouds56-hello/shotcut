@@ -13,6 +13,41 @@ pub(in crate::review::tape) fn db(value: f64) -> String {
   }
 }
 
+// Reserve the parts of the badge row crossed by the two ramps. A partial
+// viewport can show either end of a fade or just the middle of its slope.
+fn badge_left(
+  fades: FadeEnvelope,
+  visible: &std::ops::Range<u64>,
+  width: f32,
+  height: f32,
+  badge: f32,
+) -> Option<f32> {
+  let tall = height >= 42.;
+  let margin = if tall { 3. } else { 13. };
+  let mut left = margin;
+  let top = if tall { 11. } else { 1. };
+  let level = |y: f32| ((height - 1. - y) / (height - 5.).max(1.)).clamp(0., 1.) as f64;
+  let x = |edge: FadeEdge, y| {
+    let delta = fades.duration(edge) as f64 * level(y);
+    let ms = match edge {
+      FadeEdge::In => fades.start_ms as f64 + delta,
+      FadeEdge::Out => fades.end_ms as f64 - delta,
+    };
+    (f64::from(width) * (ms - visible.start as f64) / (visible.end - visible.start).max(1) as f64)
+      as f32
+  };
+  for edge in [FadeEdge::In, FadeEdge::Out] {
+    if fades.duration(edge) == 0 {
+      continue;
+    }
+    let (a, b) = (x(edge, top), x(edge, top + 16.));
+    if a.min(b) < left + badge + 3. && a.max(b) > left - 3. {
+      left = a.max(b) + 3.;
+    }
+  }
+  (left + badge <= width - margin).then_some(left)
+}
+
 impl Review {
   pub(in crate::review::tape) fn clip_gain_button(
     &self,
@@ -91,8 +126,9 @@ impl Review {
           key,
           if reset {
             ClipAudio {
-              balance: settings.balance,
-              ..ClipAudio::default()
+              gain_db: 0.,
+              muted: false,
+              ..settings
             }
           } else {
             ClipAudio {
@@ -140,6 +176,7 @@ impl Review {
   pub(in crate::review::tape) fn clip_gain_layer(
     &self,
     key: usize,
+    visible: std::ops::Range<u64>,
     width: f32,
     height: f32,
     cx: &Context<Self>,
@@ -149,9 +186,7 @@ impl Review {
     }
     let settings = self.displayed_audio(key);
     let open = self.studio.clip_gain;
-    if !open && !settings.muted && settings.gain_db == 0. {
-      return None;
-    }
+    let span = self.fade_span(key, settings);
     let held = self.tape.gain_drag.is_some_and(|d| d.key == key);
     let color = if held {
       GOLD
@@ -160,19 +195,28 @@ impl Review {
     } else {
       LEVEL
     };
-    let mut overlay = div().absolute().inset_0();
+    let grips = self.clip_fade_handles(key, visible.clone(), width, height, cx);
+    let mut overlay = div().absolute().inset_0().when(span.active(), |d| {
+      d.child(waveforms::fade_layer(span, visible.clone(), 0., true))
+    });
     let tall = height >= 42.;
-    let show_value = width >= if open { 83. } else { 66. };
-    if show_value && (tall || !open) {
-      let label = if settings.muted && !held {
-        "Muted".into()
-      } else {
-        db(settings.gain_db)
-      };
+    let label = if settings.muted && !held {
+      "Muted".into()
+    } else {
+      db(settings.gain_db)
+    };
+    let place = |size| badge_left(span, &visible, width, height, size);
+    let text_width = label.len() as f32 * 6.5 + if open { 22. } else { 6. };
+    let full = place(text_width);
+    let left = full.or_else(|| open.then(|| place(19.)).flatten());
+    if (open || settings.muted || settings.gain_db != 0.)
+      && (tall || !open)
+      && let Some(left) = left
+    {
       let badge = div()
         .absolute()
-        .left(px(3.))
-        .top(px(1.))
+        .left(px(left))
+        .top(px(if tall { 11. } else { 1. }))
         .flex()
         .gap(px(3.))
         .h(px(16.))
@@ -192,7 +236,9 @@ impl Review {
             .size(px(13.)),
           )
         })
-        .child(timecode(label).text_size(px(10.5)));
+        .when(full.is_some(), |d| {
+          d.child(timecode(label).text_size(px(10.5)))
+        });
       overlay = if open && self.can_edit_clip_gain() {
         let action = if settings.muted { "Unmute" } else { "Mute" };
         let tip = format!(
@@ -226,19 +272,19 @@ impl Review {
       } else {
         overlay.child(badge)
       };
-    } else if settings.muted && width >= 18. {
+    } else if settings.muted && width >= if tall { 18. } else { 37. } {
       overlay = overlay.child(
         div()
           .absolute()
-          .top_0()
-          .left_0()
+          .top(px(if tall { 11. } else { 0. }))
+          .left(px(if tall { 1. } else { 12. }))
           .child(Icon::Muted.glyph(color).size(px(13.))),
       );
     }
     if !open {
-      return Some(overlay);
+      return Some(overlay.children(grips));
     }
-    let top = if tall { 21. } else { 4. };
+    let top = if tall { 28. } else { 12. };
     let span = (height - top - 4.).max(1.);
     let at = |db| (top + (1. - position(db)) * span).round();
     if settings.gain_db != 0. {
@@ -296,6 +342,20 @@ impl Review {
     } else {
       line
     };
-    Some(overlay.child(line))
+    Some(overlay.child(line).children(grips))
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+  #[test]
+  fn clip_fades_keep_badges_clear_of_slopes_in_narrow_and_zoomed_views() {
+    let span = FadeEnvelope::new(2400, 4800, 700, 1400);
+    assert!(badge_left(span, &(2400..4800), 212., 76., 61.).unwrap() > 110.);
+    assert_eq!(badge_left(span, &(3100..3400), 125., 76., 61.), Some(3.));
+    assert!(badge_left(span, &(2400..4800), 90., 76., 61.).is_none());
+    assert!(badge_left(span, &(2400..4800), 90., 76., 19.).is_some());
+    assert!(badge_left(span, &(2400..4800), 16., 76., 19.).is_none());
   }
 }

@@ -7,6 +7,7 @@ pub(in crate::review) struct Entry {
   pub(super) field: Field,
   pub(super) focus: FocusHandle,
   original: ClipAudio,
+  span: FadeEnvelope,
   text: String,
   bad_paste: bool,
 }
@@ -32,6 +33,7 @@ impl Field {
           .contains(&value)
           .then_some(value)
       }
+      Self::FadeInMs | Self::FadeOutMs => text.parse::<u32>().ok().map(f64::from),
       Self::Balance => {
         let value: i16 = text.parse().ok()?;
         (-ClipAudio::MAX_BALANCE..=ClipAudio::MAX_BALANCE)
@@ -45,6 +47,8 @@ impl Field {
     match self {
       Self::GainDb => audio.gain_db,
       Self::Balance => f64::from(audio.balance),
+      Self::FadeInMs => audio.fade_in_ms as f64,
+      Self::FadeOutMs => audio.fade_out_ms as f64,
     }
   }
 
@@ -52,7 +56,7 @@ impl Field {
     match self {
       Self::GainDb if (value * 10. - (value * 10.).round()).abs() > 0.0001 => format!("{value:.2}"),
       Self::GainDb => format!("{value:.1}"),
-      Self::Balance => format!("{value:.0}"),
+      Self::Balance | Self::FadeInMs | Self::FadeOutMs => format!("{value:.0}"),
     }
   }
 
@@ -64,13 +68,16 @@ impl Field {
     match self {
       Self::GainDb => "audio-gain-value",
       Self::Balance => "audio-balance-value",
+      Self::FadeInMs => "audio-fade-in-value",
+      Self::FadeOutMs => "audio-fade-out-value",
     }
   }
 
-  pub(super) fn range(self) -> &'static str {
-    match self {
-      Self::GainDb => "−60 to +12 dB",
-      Self::Balance => "−100 left to +100 right",
+  pub(super) fn range(self, span: FadeEnvelope) -> String {
+    match self.edge() {
+      Some(edge) => format!("0 to {} ms", span.max_duration(edge)),
+      None if self == Field::GainDb => "−60 to +12 dB".into(),
+      None => "−100 left to +100 right".into(),
     }
   }
 
@@ -80,6 +87,7 @@ impl Field {
     self.format(match self {
       Self::GainDb => (value + delta * 0.1).clamp(AudioGain::MIN_DB, AudioGain::MAX_DB),
       Self::Balance => (value + delta).clamp(-100., 100.),
+      Self::FadeInMs | Self::FadeOutMs => (value + delta).max(0.),
     })
   }
 }
@@ -91,16 +99,36 @@ impl Entry {
     }
     let mut proposal = self.original;
     if !self.text.is_empty() {
-      self.field.set(&mut proposal, self.field.parse(&self.text)?);
+      let value = self.field.parse(&self.text)?;
+      if let Some(edge) = self.field.edge() {
+        let ms = value as u64;
+        if ms > self.span.max_duration(edge) {
+          return None;
+        }
+        proposal = proposal.with_fade(self.span, edge, ms);
+      } else {
+        self.field.set(&mut proposal, value);
+      }
     }
     Some((self.key, proposal))
+  }
+
+  fn initial(&self) -> f64 {
+    self.field.edge().map_or_else(
+      || self.field.get(self.original),
+      |e| self.span.duration(e) as f64,
+    )
+  }
+
+  pub(super) fn range(&self) -> String {
+    self.field.range(self.span)
   }
 
   pub(super) fn shown(&self) -> String {
     if self.bad_paste {
       "—".into()
     } else if self.text.is_empty() {
-      self.field.label(self.original)
+      self.field.format(self.initial())
     } else {
       self.text.clone()
     }
@@ -130,8 +158,14 @@ impl Entry {
         let current = self
           .field
           .parse(&self.text)
-          .unwrap_or_else(|| self.field.get(self.original));
+          .unwrap_or_else(|| self.initial());
         self.text = self.field.step(current, key == "up", shift);
+        if let Some(edge) = self.field.edge() {
+          let limit = self.span.max_duration(edge);
+          if self.text.parse::<u64>().is_ok_and(|n| n > limit) {
+            self.text = limit.to_string();
+          }
+        }
       }
       "-" | "+" | "=" => {
         if self.text.starts_with(['+', '-']) {
@@ -185,11 +219,13 @@ impl Review {
     self.clear_skim(cx);
     let focus = cx.focus_handle();
     focus.focus(w, cx);
+    let original = self.tape.recipe.audio(self.shot_id(key));
     self.audio_entry = Some(Entry {
       focus,
       key,
       field,
-      original: self.tape.recipe.audio(self.shot_id(key)),
+      original,
+      span: self.fade_span(key, original),
       text: String::new(),
       bad_paste: false,
     });

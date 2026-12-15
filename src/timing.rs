@@ -243,6 +243,10 @@ impl Timeline {
     self.rows.last().map_or(0, |row| row.end_ms)
   }
 
+  pub(crate) fn output_ranges(&self) -> impl Iterator<Item = Range<u64>> + '_ {
+    self.rows.iter().map(|r| r.start_ms..r.end_ms)
+  }
+
   pub fn start_ms(&self, row: usize) -> u64 {
     self.rows[row].start_ms
   }

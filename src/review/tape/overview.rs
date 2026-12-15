@@ -150,10 +150,12 @@ impl Review {
           return None;
         }
         let output = span.start.max(viewport.start())..span.end.min(viewport.end());
+        let audio = preview.then(|| self.displayed_audio(entry.index));
+        let fades = audio.map(|a| a.fades(timing, i)).filter(|f| f.active());
         let (interval, clock) = if timing.retimed(i) {
-          (output, Some((timing.clone(), i)))
+          (output.clone(), Some((timing.clone(), i)))
         } else {
-          (entry.visible_source(output)?, None)
+          (entry.visible_source(output.clone())?, None)
         };
         Some(
           self
@@ -163,15 +165,19 @@ impl Review {
               waveforms::Lane::Tape {
                 selected: active == i,
                 width: right - left,
-                gain: if preview {
-                  self.displayed_audio(entry.index).amplitude()
-                } else {
-                  1.
-                },
+                gain: audio.map_or(1., |a| a.amplitude()),
+                fades: fades.map(|f| (f, output.clone())),
                 timing: clock,
               },
             )
-            .children(self.clip_gain_layer(entry.index, right - left, wave_height, cx))
+            .group("a1-clip")
+            .children(self.clip_gain_layer(
+              entry.index,
+              output,
+              (right - left - 1.).max(1.),
+              wave_height,
+              cx,
+            ))
             .absolute()
             .left(px(left))
             .w(px((right - left - 1.).max(1.)))
@@ -627,6 +633,7 @@ impl Review {
       })
       .children(self.insertion_line(music_height))
       .children(self.music_guide(track_width, music_height))
+      .children(self.fade_guide(track_width, music_height + lanes.height() + wave_height))
       .when(
         self.tape.moving_shot() || self.tape.music_drag.is_some() || self.tape.gain_drag.is_some(),
         |strip| strip.cursor_grabbing(),
@@ -656,7 +663,7 @@ impl Review {
       )
       .on_mouse_move(cx.listener(move |view, event: &MouseMoveEvent, _, cx| {
         if let Some(bounds) = drag.get() {
-          if view.tape.gain_drag.is_some() && !view.inspector_audio_drag() {
+          if view.tape.gain_drag.is_some() && !view.horizontal_audio_drag() {
             if event.pressed_button == Some(MouseButton::Left) {
               view.adjust_clip_gain(event.position.y, event.modifiers.alt, false, cx);
             } else {
@@ -713,7 +720,7 @@ impl Review {
       .on_mouse_up(
         MouseButton::Left,
         cx.listener(move |view, event: &MouseUpEvent, _, cx| {
-          if view.tape.gain_drag.is_some() && !view.inspector_audio_drag() {
+          if view.tape.gain_drag.is_some() && !view.horizontal_audio_drag() {
             view.adjust_clip_gain(event.position.y, event.modifiers.alt, true, cx);
           } else if view.tape.music_drag.is_some() {
             view.move_music_drag(event.position, event.modifiers.alt, true, cx);
@@ -725,7 +732,7 @@ impl Review {
       .on_mouse_up_out(
         MouseButton::Left,
         cx.listener(move |view, event: &MouseUpEvent, _, cx| {
-          if view.tape.gain_drag.is_some() && !view.inspector_audio_drag() {
+          if view.tape.gain_drag.is_some() && !view.horizontal_audio_drag() {
             view.cancel_clip_gain(cx);
           } else if let Some(drag) = &view.tape.music_drag {
             // The bottom of the volume graph is silence. A downward drag

@@ -3,22 +3,52 @@
 mod view;
 pub(super) use view::db;
 mod entry;
+mod fades;
 mod inspector;
 pub(in crate::review) use entry::Entry;
 
 use super::*;
 use crate::effects::{AudioGain, ClipAudio};
+use crate::soundtrack::{FadeEdge, FadeEnvelope};
 use gpui::MouseDownEvent;
 use serde_json::{Value, json};
 
 #[derive(Clone, Copy)]
 pub(in crate::review) struct Drag {
   key: usize,
-  field: Option<Field>,
+  control: Control,
   origin: Pixels,
-  span: f32,
   original: ClipAudio,
   preview: ClipAudio,
+}
+
+#[derive(Clone, Copy)]
+enum Control {
+  GainLine(f32),
+  Slider(Rail, f32),
+  Fade(fades::Movement),
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Rail {
+  Volume,
+  Balance,
+}
+
+impl Rail {
+  fn field(self) -> Field {
+    match self {
+      Self::Volume => Field::GainDb,
+      Self::Balance => Field::Balance,
+    }
+  }
+
+  fn position(self, audio: ClipAudio) -> f32 {
+    match self {
+      Self::Volume => position(audio.gain_db),
+      Self::Balance => 0.5 + f32::from(audio.balance) / 200.,
+    }
+  }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
@@ -26,20 +56,32 @@ pub(in crate::review) struct Drag {
 enum Field {
   GainDb,
   Balance,
+  FadeInMs,
+  FadeOutMs,
 }
 
 impl Field {
+  fn fade(edge: FadeEdge) -> Self {
+    match edge {
+      FadeEdge::In => Self::FadeInMs,
+      FadeEdge::Out => Self::FadeOutMs,
+    }
+  }
+
+  fn edge(self) -> Option<FadeEdge> {
+    match self {
+      Self::FadeInMs => Some(FadeEdge::In),
+      Self::FadeOutMs => Some(FadeEdge::Out),
+      _ => None,
+    }
+  }
+
   fn slider(self) -> &'static str {
     match self {
       Self::GainDb => "audio-gain",
       Self::Balance => "audio-balance",
-    }
-  }
-
-  fn position(self, audio: ClipAudio) -> f32 {
-    match self {
-      Self::GainDb => position(audio.gain_db),
-      Self::Balance => 0.5 + f32::from(audio.balance) / 200.,
+      Self::FadeInMs => "clip-fade-in",
+      Self::FadeOutMs => "clip-fade-out",
     }
   }
 
@@ -47,6 +89,8 @@ impl Field {
     match self {
       Self::GainDb => settings.gain_db = value,
       Self::Balance => settings.balance = value as i16,
+      Self::FadeInMs => settings.fade_in_ms = value as u64,
+      Self::FadeOutMs => settings.fade_out_ms = value as u64,
     }
   }
 }
@@ -72,46 +116,57 @@ pub(in crate::review) fn gain_at(fraction: f32) -> f64 {
 }
 
 impl Drag {
-  pub(in crate::review) fn inspector(self) -> bool {
-    self.field.is_some()
+  fn field(self) -> Field {
+    match self.control {
+      Control::GainLine(_) => Field::GainDb,
+      Control::Slider(rail, _) => rail.field(),
+      Control::Fade(movement) => Field::fade(movement.edge),
+    }
+  }
+
+  fn horizontal(self) -> bool {
+    !matches!(self.control, Control::GainLine(_))
   }
 
   #[cfg(feature = "visual-tests")]
   pub(in crate::review) fn control(self) -> &'static str {
-    self.field.map_or("clip-gain-line", Field::slider)
+    if self.horizontal() {
+      self.field().slider()
+    } else {
+      "clip-gain-line"
+    }
   }
 
   fn update(&mut self, coordinate: Pixels, free: bool) {
-    if let Some(field) = self.field {
-      let fraction = (f32::from(coordinate - self.origin) / self.span).clamp(0., 1.);
-      if (fraction - field.position(self.original)).abs() * self.span < 0.5 {
-        self.preview = self.original;
-        return;
+    let delta = f32::from(coordinate - self.origin);
+    self.preview = self.original;
+    match &mut self.control {
+      Control::Fade(movement) => self.preview = movement.update(self.original, delta, free),
+      Control::GainLine(height) => {
+        if delta.abs() >= 1. {
+          let db = gain_at(position(self.original.gain_db) - delta / *height);
+          self.preview.gain_db = if !free && db.abs() <= 1. { 0. } else { db };
+        }
       }
-      let value = match field {
-        Field::GainDb => gain_at(fraction),
-        Field::Balance => f64::from((fraction * 200. - 100.).round()),
-      };
-      let snap = if field == Field::GainDb { 0.5 } else { 3. };
-      field.set(
-        &mut self.preview,
-        if !free && value.abs() <= snap {
-          0.
-        } else {
-          value
-        },
-      );
-      return;
+      Control::Slider(rail, width) => {
+        let fraction = (delta / *width).clamp(0., 1.);
+        if (fraction - rail.position(self.original)).abs() * *width < 0.5 {
+          return;
+        }
+        let (value, snap) = match rail {
+          Rail::Volume => (gain_at(fraction), 0.5),
+          Rail::Balance => (f64::from((fraction * 200. - 100.).round()), 3.),
+        };
+        rail.field().set(
+          &mut self.preview,
+          if !free && value.abs() <= snap {
+            0.
+          } else {
+            value
+          },
+        );
+      }
     }
-    let delta = f32::from(self.origin - coordinate);
-    let db = gain_at(position(self.original.gain_db) + delta / self.span);
-    self.preview.gain_db = if delta.abs() < 1. {
-      self.original.gain_db
-    } else if !free && db.abs() <= 1. {
-      0.
-    } else {
-      db
-    };
   }
 }
 
@@ -122,13 +177,33 @@ impl Review {
     self.clip_at(key).image_sha256.is_none().then_some(key)
   }
 
+  fn fade_span(&self, key: usize, audio: ClipAudio) -> FadeEnvelope {
+    let row = self
+      .tape
+      .map
+      .row(key)
+      .expect("A1 placement on the timeline");
+    audio.fades(self.tape.timing(), row)
+  }
+
+  fn fitted_audio(&self, key: usize, audio: ClipAudio) -> ClipAudio {
+    let fades = self.fade_span(key, audio);
+    ClipAudio {
+      fade_in_ms: fades.fade_in_ms,
+      fade_out_ms: fades.fade_out_ms,
+      ..audio
+    }
+  }
+
   pub(in crate::review) fn clip_audio_state(&self) -> Value {
     let Some(key) = self.current_audio_key() else {
       return Value::Null;
     };
     let id = self.shot_id(key);
     let audio = self.tape.recipe.audio(id);
-    json!({"shot_id":id,"gain_db":audio.gain_db,"muted":audio.muted,"balance":audio.balance})
+    let span = self.fade_span(key, audio);
+    json!({"shot_id":id,"gain_db":audio.gain_db,"muted":audio.muted,"balance":audio.balance,
+      "fade_in_ms":span.fade_in_ms,"fade_out_ms":span.fade_out_ms})
   }
 
   pub(in crate::review) fn clip_gain_drag_state(&self) -> Value {
@@ -136,8 +211,9 @@ impl Review {
       return Value::Null;
     };
     json!({"shot_id":self.shot_id(drag.key),"gain_db":drag.preview.gain_db,"muted":drag.preview.muted,
-      "balance":drag.preview.balance,"field":drag.field.unwrap_or(Field::GainDb),
-      "inspector":drag.inspector()})
+      "balance":drag.preview.balance,"field":drag.field(),
+      "fade_in_ms":drag.preview.fade_in_ms,"fade_out_ms":drag.preview.fade_out_ms,
+      "fade":drag.fade_state(),"inspector":matches!(drag.control,Control::Slider(..))})
   }
 
   fn preview_audio(&self) -> Option<(usize, ClipAudio)> {
@@ -173,10 +249,16 @@ impl Review {
       return;
     }
     // Route human and agent edits through the same validation and history.
-    // The file format omits centered balance. A patch must explicitly reset it.
+    // The file format omits centered balance and zero fades. Explicitly
+    // include them when resetting an existing override.
     let request = json!({"op":"shot","action":"patch","shot_id":id,"patch":{
-      "audio":{"muted":settings.muted,"gain_db":settings.gain_db,"balance":settings.balance}
+      "audio":{"muted":settings.muted,"gain_db":settings.gain_db,"balance":settings.balance,
+        "fade_in_ms":settings.fade_in_ms,"fade_out_ms":settings.fade_out_ms}
     }});
+    self.apply_audio_request(request, cx);
+  }
+
+  fn apply_audio_request(&mut self, request: Value, cx: &mut Context<Self>) {
     match self.agent_effects(None, request, cx) {
       Ok(_) => self.flush_history(cx),
       Err(err) => self.status = Some(err),
@@ -214,9 +296,8 @@ impl Review {
     self.tape.hover = None;
     self.tape.gain_drag = Some(Drag {
       key,
-      field: None,
+      control: Control::GainLine(span),
       origin: e.position.y,
-      span,
       original,
       preview: original,
     });
@@ -261,12 +342,12 @@ mod tests {
       gain_db: -2.01,
       muted: true,
       balance: -64,
+      ..ClipAudio::default()
     };
     let mut drag = Drag {
       key: 12,
-      field: None,
+      control: Control::GainLine(52.),
       origin: px(90.),
-      span: 52.,
       original,
       preview: original,
     };

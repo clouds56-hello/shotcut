@@ -715,7 +715,7 @@ impl Render for Review {
           .when(self.tape.mixer_drag.is_some(), |body| {
             body.child(self.fader_layer(cx))
           })
-          .when(self.inspector_audio_drag(), |body| {
+          .when(self.horizontal_audio_drag(), |body| {
             body.child(self.audio_drag_layer(cx))
           })
           .when(self.dragging_wipe(), |body| body.child(self.wipe_layer(cx)))

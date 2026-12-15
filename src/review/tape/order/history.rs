@@ -466,6 +466,14 @@ fn describe_effects(
         a.audio.balance, b.audio.balance
       ));
     }
+    for (edge, from, to) in [
+      ("in", a.audio.fade_in_ms, b.audio.fade_in_ms),
+      ("out", a.audio.fade_out_ms, b.audio.fade_out_ms),
+    ] {
+      if from != to {
+        lines.push(format!("{id} A1 fade {edge}   {from} ms → {to} ms"));
+      }
+    }
     if a.audio.muted != b.audio.muted {
       let change = if b.audio.muted { "Muted" } else { "Unmuted" };
       lines.push(format!("{id} A1   {change}"));
