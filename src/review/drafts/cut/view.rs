@@ -74,6 +74,9 @@ impl Review {
     compact: bool,
     cx: &Context<Self>,
   ) -> Option<Stateful<Div>> {
+    if self.comparing_versions() {
+      return None;
+    }
     let id = self.tape.sequence_id.as_ref()?;
     let h = self.drafts.book.files.get(id)?;
     let preview = self.tape.historical;
@@ -152,6 +155,28 @@ impl Review {
             let meta = format!("{}   ·   {}", r.byline(), r.branch);
             let action = revision_action(head, preview, revision);
             let tip = r.tip(head, preview);
+            let compare = r
+              .version
+              .filter(|&number| view.can_compare_revision(number))
+              .map(|number| {
+                let weak = entity.downgrade();
+                let button = icon_button(
+                  ("compare-revision", index),
+                  Icon::Compare,
+                  false,
+                  format!("Compare the timeline with v{number} at this frame"),
+                )
+                .w(px(24.))
+                .h(px(24.));
+                #[cfg(feature = "visual-tests")]
+                let button = button.when(view.timeline_reference() == Some(number), |b| {
+                  b.child(view.measure_monitor("compare-revision"))
+                });
+                button.on_click(move |_, w, cx| {
+                  cx.stop_propagation();
+                  let _ = weak.update(cx, |v, cx| v.timeline_compare_click(Some(number), w, cx));
+                })
+              });
             let id = sequence.clone();
             let weak = entity.downgrade();
             Some(
@@ -189,6 +214,7 @@ impl Review {
                         .child(meta),
                     ),
                 )
+                .children(compare)
                 .child(
                   div()
                     .flex_none()

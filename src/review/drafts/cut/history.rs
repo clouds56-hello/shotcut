@@ -531,12 +531,12 @@ impl Review {
   // Record only applied decisions. For a pending soundtrack replacement the
   // request follows its tab until the audio decoder has accepted the file.
   pub(in crate::review) fn record_cut(&mut self, id: &str, agent_op: Option<&str>) -> Result<bool> {
-    if !self.drafts.book.contains(id) || self.drafts.saving_tab(id) || self.versions.is_some() {
+    if !self.drafts.book.contains(id) || self.drafts.saving_tab(id) {
       return Ok(false);
     }
     let parked = if self.tabs.contains_key(id) {
       Some(id)
-    } else if self.tape.sequence_id.as_deref() == Some(id) {
+    } else if !self.comparing_versions() && self.tape.sequence_id.as_deref() == Some(id) {
       None
     } else {
       return Ok(false);
@@ -610,19 +610,17 @@ impl Review {
   }
 
   pub(in crate::review) fn flush_history(&mut self, cx: &mut Context<Self>) {
-    if self.drafts.book.files.is_empty()
-      || self.drafts.busy()
-      || self.loading
-      || self.comparing_versions()
-    {
+    if self.drafts.book.files.is_empty() || self.drafts.busy() || self.loading {
       return;
     }
-    let ids: Vec<_> = self
-      .tabs
-      .keys()
-      .chain(self.tape.sequence_id.iter())
-      .cloned()
-      .collect();
+    // Paired pictures are immutable. A parked working tab with the same ID
+    // can still receive agent edits or finish loading a replacement track.
+    let active = self
+      .tape
+      .sequence_id
+      .as_ref()
+      .filter(|_| !self.comparing_versions());
+    let ids: Vec<_> = self.tabs.keys().chain(active).cloned().collect();
     for id in ids {
       match self.record_cut(&id, None) {
         Ok(true) => cx.notify(),

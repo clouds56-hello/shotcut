@@ -14,7 +14,7 @@ mod view;
 use super::*;
 use crate::render::{self, Side, View};
 use monitor::Monitor;
-use readout::speed_label;
+pub(super) use readout::speed_label;
 use std::{ops::Range, os::unix::fs::DirBuilderExt};
 
 #[derive(Default)]
@@ -71,7 +71,7 @@ impl Studio {
 
 pub(super) use playhead::frame_edge;
 
-fn source_aspect(clip: &Clip) -> f64 {
+pub(super) fn source_aspect(clip: &Clip) -> f64 {
   clip
     .recommended_camera_path
     .as_ref()

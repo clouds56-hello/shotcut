@@ -147,7 +147,7 @@ impl Review {
         .is_ok_and(|frame| frame.time == version.timeline.duration());
       let tip = format!(
         "{}    Activate {label}",
-        self.drafts.version_label(version.number)
+        session.pair.label(&self.drafts, side, false)
       );
       let tag = div()
         .id(("wipe-side", side as usize))

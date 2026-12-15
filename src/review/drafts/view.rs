@@ -55,13 +55,13 @@ impl Review {
         bar.child(
           icon_button(
             "save-edit",
-            if self.drafts.busy() {
+            if self.drafts.pending.is_some() {
               Icon::Pending
             } else {
               Icon::Save
             },
-            self.drafts.busy(),
-            if self.drafts.busy() {
+            self.drafts.pending.is_some(),
+            if self.drafts.pending.is_some() {
               "Saving version…"
             } else {
               "Save as a new version    ⌘S"

@@ -15,6 +15,44 @@ impl Side {
 }
 
 impl Review {
+  pub(in crate::review) fn timeline_compare_button(
+    &self,
+    cx: &Context<Self>,
+  ) -> Option<Stateful<Div>> {
+    if !self.can_park_tab() {
+      return None;
+    }
+    let preparing = self.drafts.preparing.is_some();
+    let pair = self.timeline_pair(None);
+    let enabled = preparing || pair.is_ok();
+    let (icon, tip) = if preparing {
+      (Icon::Close, "Cancel loading comparison    Esc".to_owned())
+    } else {
+      let tip = match pair {
+        Ok(pair) => format!(
+          "Compare this timeline with v{} at the playhead    ⇧V",
+          pair.a
+        ),
+        Err(reason) => format!("Compare at the playhead    {reason}"),
+      };
+      (Icon::Compare, tip)
+    };
+    let button = icon_button("compare-timeline", icon, preparing, tip).w(px(26.));
+    #[cfg(feature = "visual-tests")]
+    let button = button.child(self.measure_monitor("compare-timeline"));
+    Some(button.when_else(
+      enabled,
+      |b| {
+        b.on_click(cx.listener(|v, _, w, cx| {
+          if !v.cancel_version_load(cx) {
+            v.timeline_compare_click(None, w, cx);
+          }
+        }))
+      },
+      |b| b.opacity(0.4).cursor_default(),
+    ))
+  }
+
   pub(in crate::review) fn saved_edit_picker(&self, cx: &Context<Self>) -> Option<Div> {
     let selected = self.drafts.selected()?;
     let reference = self
@@ -261,7 +299,7 @@ impl Review {
             .min_w(px(0.))
             .truncate()
             .text_color(rgb(TEXT))
-            .child(self.drafts.version_label(version.number)),
+            .child(session.pair.label(&self.drafts, side, false)),
         )
         .when(active, |bar| {
           let audio = if self.muted {
@@ -335,7 +373,9 @@ impl Review {
     let target = session.target(frame);
     let other = active.other().label();
     let can_switch = target.is_ok() && !self.tape.dragging();
+    let outdated = self.comparison_outdated();
     let message = match target {
+      _ if outdated => Some("Timeline updated · Esc to return".to_owned()),
       Err(Miss::Missing) => Some(format!("Shot absent in {other}")),
       Err(Miss::Trimmed) => Some(format!("Trimmed out of {other}")),
       Err(Miss::Ambiguous) => Some(format!("Several matches in {other}. Choose Time.")),
@@ -352,12 +392,10 @@ impl Review {
       } else {
         format!("Switch to {label}    {label}     Play from beginning    Shift-{label}")
       };
-      let version = session.version(side).number;
-      let name = if compact {
-        format!("{label}  v{version}")
-      } else {
-        format!("{label}   {}", self.drafts.version_label(version))
-      };
+      let name = format!(
+        "{label}  {}",
+        session.pair.label(&self.drafts, side, compact)
+      );
       button(("select-version", side as usize), name, selected)
         .h(px(24.))
         .min_w(px(if compact { 46. } else { 60. }))
@@ -365,7 +403,7 @@ impl Review {
         .text_color(rgb(side.color()))
         .tooltip(hint(format!(
           "{}    {tip}",
-          self.drafts.version_label(version)
+          session.pair.label(&self.drafts, side, false)
         )))
         .when(selected, |item| {
           item.border_1().border_color(rgb(side.color()))
@@ -398,13 +436,25 @@ impl Review {
         .when(selected, |item| item.text_color(rgb(ACCENT)))
         .on_click(cx.listener(move |view, _, _, cx| view.set_version_mode(mode, cx)))
     };
-    let selected_edit = self.drafts.version_label(session.version(active).number);
+    let selected_edit = session.pair.label(&self.drafts, active, false);
+    let working = session.pair.timeline.is_some();
+    let can_open = !working || (!outdated && (active == Side::B || can_switch));
+    let edit_tip = if !working {
+      format!("Edit {selected_edit} at the current frame    E")
+    } else if outdated {
+      "The timeline changed. Return to the latest edit    Esc".into()
+    } else if can_open {
+      "Open the B frame on the working timeline    E".into()
+    } else {
+      "No matching frame on the working timeline".into()
+    };
     let warning = message.is_some();
     let status = message.unwrap_or_else(|| {
       let a = session.version(Side::A).timeline.duration();
       let b = session.version(Side::B).timeline.duration();
       let delta = a.abs_diff(b) as f64 / 1000.;
       match a.cmp(&b) {
+        std::cmp::Ordering::Equal if compact => "Equal".to_owned(),
         std::cmp::Ordering::Equal => "Equal duration".to_owned(),
         std::cmp::Ordering::Greater if compact => format!("B −{delta:.3} s"),
         std::cmp::Ordering::Less if compact => format!("B +{delta:.3} s"),
@@ -435,13 +485,11 @@ impl Review {
             .child(status),
         )
         .child(
-          icon_button(
-            "edit-current-version",
-            Icon::Edit,
-            false,
-            format!("Edit {selected_edit} at the current frame    E"),
-          )
-          .on_click(cx.listener(|view, _, _, cx| view.edit_active_version(cx))),
+          icon_button("edit-current-version", Icon::Edit, false, edit_tip).when_else(
+            can_open,
+            |b| b.on_click(cx.listener(|view, _, _, cx| view.edit_active_version(cx))),
+            |b| b.opacity(0.4).cursor_default(),
+          ),
         )
         .child(self.back_to_review_button(cx)),
     )

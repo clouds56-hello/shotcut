@@ -158,9 +158,15 @@ impl Review {
       cx.stop_propagation();
       return;
     }
-    if key.key == "v" && key.modifiers.shift && !key.modifiers.alt && self.preview.is_none() {
+    if key.key == "v" && key.modifiers.shift && !key.modifiers.alt && !searching {
       if !event.is_held {
-        self.compare_versions(window, cx);
+        if self.comparison_origin().is_some() {
+          self.end_pick_preview(cx);
+        } else if self.preview.is_none() {
+          self.compare_versions(window, cx);
+        } else if self.can_park_tab() && !self.cancel_version_load(cx) {
+          self.timeline_compare_click(None, window, cx);
+        }
       }
       cx.stop_propagation();
       return;

@@ -159,7 +159,7 @@ impl Review {
   }
 }
 
-pub(super) fn speed_label(rate: f64) -> String {
+pub(in crate::review) fn speed_label(rate: f64) -> String {
   if rate == 0. {
     "Freeze".into()
   } else {

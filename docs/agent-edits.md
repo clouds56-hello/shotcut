@@ -10,7 +10,7 @@ An optional `mix` is a rendered soundtrack timed to the original shot list. The 
 
 ## Start a sequence
 
-Start in review. Choose one of these requests.
+Start in Clips to open saved edits or picks. Use `compare_timeline` directly from an open project sequence.
 
 | Request | Result |
 | --- | --- |
@@ -18,8 +18,9 @@ Start in review. Choose one of these requests.
 | `{"op":"edit","action":"picks"}` | Open all picks from this folder in source order, paused on the first shot. Filters do not limit the picks. |
 | `{"op":"edit","action":"open","version":4}` | Open version 4 paused. Legacy versions may supply a saved position. |
 | `{"op":"edit","action":"compare","a":1,"b":4}` | Open two distinct saved versions side by side. Start paused at zero in time matching mode with B active. |
+| `{"op":"edit","action":"compare_timeline","reference":1}` | Compare a save of this sequence (A) with the current timeline (B) at its playhead. Omit `reference` for automatic selection. |
 
-`open` and `compare` run asynchronously. A document save completes in its SQLite transaction. Legacy saves run in the background. Poll `list` until `pending` is false, then check `error`, `mode` and `current_version`. A pending save is already in progress. Sending another save after it completes creates another version. To cancel a comparison while it loads, send `{"op":"edit","action":"cancel_compare"}`.
+`open`, `compare` and `compare_timeline` run asynchronously. A document save completes in its SQLite transaction. Legacy saves run in the background. Poll `list` until `pending` is false, then check `error`, `mode` and `current_version`. A pending save is already in progress. Sending another save after it completes creates another version. To cancel a comparison while it loads, send `{"op":"edit","action":"cancel_compare"}`.
 
 An example response after comparison finishes follows.
 
@@ -45,7 +46,22 @@ An example response after comparison finishes follows.
 }
 ```
 
-`mode` is `review`, `sequence` or `compare`. The selected version is the saved edit picker value. The current version follows the active side and is null in review or when starting from the original shot list. A replacement draft can have a base version before you save it. Check `order_changed` and `cut_adjusted` for pending shot changes. In a named sequence, `music_changed` also tracks unsaved soundtrack changes. Switching tabs retains these changes in memory. `draft_sequences` lists the IDs of all unsaved project tabs. The comparison object is null outside A/B. Media, cut frames and music may still be loading after the edit operation finishes. Check `can_save` or `can_export` before those actions.
+`mode` is `review`, `sequence` or `compare`. The selected version is the saved edit picker value. The current version follows the active side and is null in review, on an unsaved snapshot or when starting from the original shot list. A replacement draft can have a base version before you save it. Check `order_changed` and `cut_adjusted` for pending shot changes. In a named sequence, `music_changed` also tracks unsaved soundtrack changes. Switching tabs retains these changes in memory. `draft_sequences` lists the IDs of all unsaved project tabs. The comparison object is null outside A/B. Media, cut frames and music may still be loading after the edit operation finishes. Check `can_save` or `can_export` before those actions.
+
+## Compare at the playhead
+
+Read `state.edit.timeline_reference` for the default reference number. A null value means the current view cannot start this comparison. An unsaved change uses its base save if available. A saved version uses the preceding saved ancestor, falling back to an earlier or later save in the same sequence. An explicit reference must belong to the open sequence and differ from the current save. To compare across sequences, use `compare` in Clips.
+
+```jsonl
+{"op":"edit","action":"compare_timeline"}
+{"op":"wait","rendered":true}
+{"op":"effects","action":"inspect"}
+{"op":"edit","action":"return"}
+```
+
+B opens paused in Program. The viewer tries `source` matching first and starts in `time` when no unique source frame matches. Both pictures are snapshots. The operation creates no new save. In `state.edit.comparison`, `timeline` identifies the working tab by `sequence_id`, `base_version` and `revision`. The latter two may be null. The `b` field is null when the snapshot has no save number. Read the two sets of [frame values](effects.md#inspect-a-camera) in `effects.inspect`.
+
+To change the underlying cut while the reviewer compares, send a supported edit with `target_sequence`. Notes on B still belong to the displayed revision. When `state.edit.comparison_outdated` is true, the working timeline has advanced. Use `return` to see it at its own playhead. Until then `edit_active` can transfer B's matched position back to the working timeline, including when A is active. It fails if the frame has no match or the working edit changed.
 
 ## Switch versions
 
@@ -63,7 +79,7 @@ During comparison, `state.version_view.a` and `state.version_view.b` report `tap
 
 The pane clocks show output time in Time mode and recording time in Source mode. The timeline rows always show output time. When using source matching, Source and Framing follow the input on screen. For example, an incoming shot locked before the midpoint of a dissolve matches that same shot in a version with a hard cut. If the other picture needs a different input lock to display it, that pane reports its own `view`. Activating the pane retains that view. Program composites both versions normally and reports the dominant shot on each side.
 
-Comparison is read-only. Send `{"op":"edit","action":"edit_active"}` to continue editing the active side at its current position.
+Comparison is read-only. For two saved versions opened from Clips, send `{"op":"edit","action":"edit_active"}` to continue editing the active side at its current position.
 
 ### Compare across a divider
 
@@ -85,7 +101,7 @@ Supplying any wipe field activates the wipe and preserves the other divider sett
 
 Check `capabilities.resume_comparison`. After a settled wait, `{"op":"session"}` returns `workspace.page` set to `comparison`. The `workspace.comparison` object carries the settings from `state.edit.comparison`, including an active wipe, the active side's output `tape_ms`, the `monitor` mode and an opaque `edits_key` for the pair. The parked clip and working sequences retain [independent playheads and monitor modes](agent.md#resume-a-workspace). Temporary marks and playback loops end with the session.
 
-When launched with `--resume`, the viewer opens the saved side paused at that time, even if the other side trimmed away the matching frame. Check `state.edit.mode` and `state.version_view` after loading. If either version is missing or the pair no longer matches its key, the viewer stays in Clips and reports the reason in `state.edit.error`.
+When launched with `--resume`, the viewer opens the saved side paused at that time, even if the other side trimmed away the matching frame. Check `state.edit.mode` and `state.version_view` after loading. If either version is missing or the pair no longer matches its key, check `state.edit.error` on the originating page. A timeline updated during comparison resumes on its latest working edit.
 
 ## Change a draft
 
@@ -106,7 +122,7 @@ Each trim batch or applied cut takes one history step. Applying a cut keeps Comp
 | `{"op":"edit","action":"save"}` | Save a new local version, including proposed cut frames and music settings. Existing versions stay intact. |
 | `{"op":"edit","action":"export"}` | Return the active sequence as a JSON object without writing to the clipboard or saving a version. Works in A/B. |
 | `{"op":"edit","action":"keep_editing"}` | Dismiss the reviewer's exit prompt when `exit_pending` is true. Shots, history and versions stay unchanged. |
-| `{"op":"edit","action":"return"}` | Restore the previous review paused. Unsaved shot changes, adjusted cuts and edits to a named sequence’s music block this request. |
-| `{"op":"edit","action":"discard"}` | Explicitly abandon the active preview and its unsaved changes. Saved versions and source files remain intact. |
+| `{"op":"edit","action":"return"}` | Leave A/B for the originating timeline or Clips. Outside A/B, restore the previous review paused. Unsaved shot changes, adjusted cuts and edits to a named sequence’s music block this request. |
+| `{"op":"edit","action":"discard"}` | Outside A/B, explicitly abandon the active preview and its unsaved changes. Saved versions and source files remain intact. |
 
 The JSON export has the same public fields as **Copy edit**. It includes `schema_version`, `base_version`, `total_duration_ms`, ordered `shots`, an optional `music` cue and the [effects recipe](effects.md) when present. The timeline spans include holds, speed changes and overlaps. Named sequences include `sequence_id`. Each shot includes the clip's `segment_id`, the source filename and both source and timeline ranges in milliseconds. Explicit `shot_id` values are preserved. Ranges include their start and exclude their end. Proposed cut adjustments are included. Folder paths, private metadata and the playback cursor stay local.

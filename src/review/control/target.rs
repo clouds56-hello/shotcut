@@ -65,6 +65,7 @@ impl Review {
         && (supports_target(command)
           || matches!(command["op"].as_str(), Some("cut" | "music"))
           || command["op"] == "edit"
+            && !self.comparing_versions()
             && matches!(command["action"].as_str(), Some("return" | "discard")))
       {
         return Err(
@@ -112,7 +113,7 @@ impl Review {
     if command["op"] == "edit"
       && matches!(
         command["action"].as_str(),
-        Some("discard" | "return" | "open" | "compare" | "edit_active")
+        Some("discard" | "return" | "open" | "compare" | "compare_timeline" | "edit_active")
       )
     {
       return Some(None);

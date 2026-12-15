@@ -385,6 +385,13 @@ impl Book {
   pub(in crate::review) fn dirty(&self, id: &str) -> bool {
     self.files.get(id).is_some_and(History::dirty)
   }
+  pub(in crate::review) fn head_revision(&self, id: &str) -> Option<u64> {
+    Some(self.files.get(id)?.active().head)
+  }
+  pub(super) fn preceding_save(&self, id: &str, revision: u64) -> Option<u64> {
+    let history = self.files.get(id)?;
+    history.version(history.info(revision).ok()?.parent?)
+  }
   pub(in crate::review) fn head(&self, id: &str) -> Option<(&Edit, Option<u64>)> {
     let h = self.files.get(id)?;
     Some((&h.current, h.version(h.active().checkpoint)))

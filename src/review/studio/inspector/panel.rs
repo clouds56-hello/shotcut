@@ -53,9 +53,9 @@ impl Review {
     if revisions.is_none() {
       self.studio.revision_focus.take();
     }
-    // Keep at least a couple of revisions readable when the branch strip is
-    // open. Back to shot restores the shot heading and render actions.
-    let short_history = revisions.is_some() && short;
+    // In a short window reserve the full height for the revision list or
+    // the A/B values. Back to shot restores the heading and render actions.
+    let short_history = short && full && (revisions.is_some() || self.comparing_versions());
     let header = section_header("Inspector")
       .child(
         div()
@@ -312,6 +312,43 @@ impl Review {
   }
 
   fn changes_panel(&self, full: bool, cx: &Context<Self>) -> Div {
+    let comparing = self.comparing_versions();
+    let (section, tip, text) = if full {
+      (Section::Overview, "Back to shot", "‹   Back to shot")
+    } else if comparing {
+      (
+        Section::History,
+        "Compare frame values",
+        "Compare frames   ›",
+      )
+    } else {
+      (Section::History, "Show session changes", "Changes   ›")
+    };
+    let heading = div().flex().items_center().gap_1().h(px(30.)).child(
+      self.section_link(
+        section,
+        tip.into(),
+        div()
+          .flex_1()
+          .text_size(px(12.))
+          .font_weight(gpui::FontWeight::SEMIBOLD)
+          .hover(|s| s.text_color(rgb(ACCENT)))
+          .child(text),
+        cx,
+      ),
+    );
+    let panel = div()
+      .px_2()
+      .flex_none()
+      .border_t_1()
+      .border_color(rgb(BORDER))
+      .py_1()
+      .text_size(px(11.));
+    if comparing {
+      return panel
+        .child(heading)
+        .when(full, |d| d.children(self.comparison_table()));
+    }
     let mut history = self.tape.changes().peekable();
     let has_edits = history.peek().is_some();
     let (label, _) = self.changes_labels(has_edits);
@@ -348,45 +385,9 @@ impl Review {
             )
           })
       });
-    div()
-      .px_2()
-      .flex_none()
-      .border_t_1()
-      .border_color(rgb(BORDER))
-      .py_1()
-      .text_size(px(11.))
+    panel
       .child(
-        div()
-          .flex()
-          .items_center()
-          .gap_1()
-          .h(px(30.))
-          .child(
-            self.section_link(
-              if full {
-                Section::Overview
-              } else {
-                Section::History
-              },
-              if full {
-                "Back to shot"
-              } else {
-                "Show session changes"
-              }
-              .into(),
-              div()
-                .flex_1()
-                .text_size(px(12.))
-                .font_weight(gpui::FontWeight::SEMIBOLD)
-                .hover(|s| s.text_color(rgb(ACCENT)))
-                .child(if full {
-                  "‹   Back to shot"
-                } else {
-                  "Changes   ›"
-                }),
-              cx,
-            ),
-          )
+        heading
           .when(full, |row| row.child(self.order_controls(cx)))
           .when(!full, |row| {
             row.child(
@@ -411,16 +412,26 @@ impl Review {
   }
 
   fn changes_shortcut(&self, icon_only: bool, cx: &Context<Self>) -> Stateful<Div> {
-    let (detail, label) = self.changes_labels(self.tape.changes().next().is_some());
-    let color = if self.sequence_changed() {
-      0xf2b76a
+    let (icon, label, color, tip) = if self.comparing_versions() {
+      (
+        Icon::Compare,
+        "Compare frames",
+        ACCENT,
+        "Compare frame values".into(),
+      )
     } else {
-      MUTED
+      let (detail, label) = self.changes_labels(self.tape.changes().next().is_some());
+      let color = if self.sequence_changed() {
+        0xf2b76a
+      } else {
+        MUTED
+      };
+      let mut tip = format!("Show session changes    {detail}");
+      if self.sequence_music_changed() {
+        tip.push_str("   ·   Soundtrack changed");
+      }
+      (Icon::History, label, color, tip)
     };
-    let mut tip = format!("Show session changes    {detail}");
-    if self.sequence_music_changed() {
-      tip.push_str("   ·   Soundtrack changed");
-    }
     self.section_link(
       Section::History,
       tip,
@@ -432,7 +443,7 @@ impl Review {
         .gap_1()
         .px_1()
         .h(px(26.))
-        .child(Icon::History.glyph(color))
+        .child(icon.glyph(color))
         .when_else(
           icon_only,
           |d| d.flex_none(),

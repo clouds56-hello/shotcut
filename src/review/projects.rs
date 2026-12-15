@@ -700,6 +700,7 @@ impl Review {
         .when(self.preview.is_some(), |bar| {
           bar
             .children(self.history_button(compact, cx))
+            .children(self.timeline_compare_button(cx))
             .when_some(self.preview.as_ref().and_then(|p| p.version), |bar, v| {
               bar.child(
                 div()

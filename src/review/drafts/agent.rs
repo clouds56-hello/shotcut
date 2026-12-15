@@ -24,6 +24,9 @@ enum Action {
     a: u64,
     b: u64,
   },
+  CompareTimeline {
+    reference: Option<u64>,
+  },
   CancelCompare {},
   Switch(versions::agent::Switch),
   EditActive {},
@@ -78,6 +81,8 @@ impl Review {
       "reference_version": reference,
       "reference_sequence": reference.and_then(|v| self.drafts.owner(v)),
       "current_version": self.preview.as_ref().and_then(|p| p.version),
+      "timeline_reference": self.timeline_reference(),
+      "comparison_outdated": self.comparison_outdated(),
       "comparison": self.agent_version_state(),
       "draft_sequences":self.draft_ids(),
       "pending": self.drafts.busy(),
@@ -209,12 +214,17 @@ impl Review {
         self.drafts.reference = Some(reference);
         self.compare_versions(window, cx);
       }
+      Action::CompareTimeline { reference } => self.compare_timeline(reference, window, cx)?,
       Action::Switch(request) => self.agent_switch_version(request, cx)?,
       Action::EditActive {} => {
         if !self.comparing_versions() {
-          return Err("Compare two saved versions first.".into());
+          return Err("Open an A/B comparison first.".into());
         }
-        self.edit_active_version(cx);
+        if self.comparison_origin().is_some() {
+          self.return_to_timeline(true, cx)?;
+        } else {
+          self.edit_active_version(cx);
+        }
       }
       Action::Save {} => {
         if self.comparing_versions() {
@@ -230,6 +240,13 @@ impl Review {
       }
       Action::KeepEditing {} => self.keep_editing(cx)?,
       Action::Return {} | Action::Discard {} => {
+        if self.comparing_versions() && matches!(action, Action::Discard {}) {
+          return Err("A comparison is read-only. Use return to leave it.".into());
+        }
+        if self.comparison_origin().is_some() {
+          self.return_to_timeline(false, cx)?;
+          return Ok(self.agent_edit_state());
+        }
         if self.preview.is_none() {
           return Err("The viewer is already in review.".into());
         }
@@ -269,6 +286,8 @@ mod tests {
     for request in [
       json!({"op":"edit","action":"list"}),
       json!({"op":"edit","action":"compare","a":1,"b":7}),
+      json!({"op":"edit","action":"compare_timeline","reference":1}),
+      json!({"op":"edit","action":"compare_timeline"}),
       json!({"op":"edit","action":"switch","side":"a","matching":"source"}),
       json!({"op":"edit","action":"switch","side":"b"}),
       json!({"op":"edit","action":"edit_active"}),
@@ -282,6 +301,7 @@ mod tests {
       json!({"op":"edit","action":"return","discard":true}),
       json!({"op":"edit","action":"open","version":-1}),
       json!({"op":"edit","action":"compare","a":1}),
+      json!({"op":"edit","action":"compare_timeline","b":1}),
       json!({"op":"edit","action":"switch","side":"c"}),
       json!({"op":"edit","action":"switch","side":"a","matching":"nearest"}),
       json!({"op":"edit","action":"switch","side":"b","play":true}),

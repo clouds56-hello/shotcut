@@ -173,7 +173,11 @@ impl Review {
     {
       return None;
     }
-    let page = if let Some(comparison) = self.saved_comparison() {
+    let page = if self.comparison_outdated() {
+      Page::Sequence {
+        sequence_id: self.comparison_origin()?.into(),
+      }
+    } else if let Some(comparison) = self.saved_comparison() {
       Page::Comparison { comparison }
     } else if self.files.active() {
       Page::Files

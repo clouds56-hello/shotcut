@@ -253,13 +253,13 @@ In Files, the viewer reads the visible part of the recording in sections, starti
 | Shift-H | In Compare, align the nearest hit with the cut or undo that alignment |
 | P | Play all picks or return to review |
 | Shift-P | Open the selected saved edit or play the active sequence from the beginning |
-| Shift-V | Compare two saved edits from the Media Pool |
-| D | Show both saved versions side by side. From side by side, show the active picture alone |
+| Shift-V | Enter or leave A/B at the timeline playhead. In Clips, compare two saved edits |
+| D | Show both pictures side by side. From side by side, show the active picture alone |
 | Shift-D | Switch between an image wipe and side-by-side comparison |
 | A / B / Tab | In version comparison, switch to A, switch to B or alternate between versions |
 | Shift-A / Shift-B | In version comparison, play A or B from the start |
 | Shift-C | Play the cut into the same shot in A and B, or stop both previews |
-| S / E | In version comparison, switch matching mode or edit the current version |
+| S / E | Switch A/B matching mode or continue editing at this frame. Timeline comparisons always return to B |
 | Command-S | Save a new version of the preview, including the proposed cut |
 | Command-C | Copy the source reference or marked range in the library, or the proposed cut in Compare |
 | Shift-Command-C | Copy the whole preview with source, timeline and music timing |
@@ -380,6 +380,14 @@ Legacy version files are local and can include the full path to the music file, 
 
 Use **Copy edit** to send a sequence to the editing agent. The clipboard JSON includes the current proposal even before saving. It gives the base version, total duration and ordered shots, each with its segment ID, source filename, source bounds and matching timeline bounds in milliseconds. Ends are exclusive. The music cue includes only the filename, signed start offset, volume percentage, enabled state and Solo setting. Folder paths, notes, flags, ratings and playback position stay in the viewer. Copying leaves every version unchanged.
 
+### Compare the current timeline
+
+Park on a shot and press **Shift-V** or click the split-screen button in the timeline toolbar. **A** on the left is a saved reference from this sequence. **B** on the right is the edit at the playhead, including unsaved changes. Both open in Program. Source matching finds the same recording frame even when a trim moved the shot. If it cannot find a unique match, playback starts in Time mode.
+
+With unsaved changes, A defaults to the save you started from. On a saved version, A prefers the previous save on the branch. To choose another reference, open **Inspector → Changes** and click the split-screen button on a saved revision. You need at least one other saved state in this sequence.
+
+**Escape** or **Shift-V** brings back your original playhead, marks and monitor view. To move the working playhead to the frame you just found, press **E**. This uses B's time even when A has the sound. Both pictures stay fixed to the edits you opened. If the agent edits your timeline in the background, use Escape to see the updated cut. Opening a comparison creates no save.
+
 ### Compare two saved versions
 
 With two or more saved edits, choose the current edit (B) in **Saved edits** and a reference (A) in **Compare with**. Each row identifies its sequence and version. By default, A is the preceding saved version of the same sequence, or the next one for the first version. A dash means there is no other save for this sequence. Use the reference arrows to choose another sequence explicitly. Choose **A/B** or press Shift-V. Both versions and their soundtracks load before the viewer leaves review. Escape cancels loading. The comparison opens paused at the beginning of B.
@@ -392,12 +400,13 @@ Double-click the divider or click its percentage to return to the center. Escape
 
 The two rows share one time scale. Each shows the playhead position and total duration. Click a shot in either row to pause there. The larger filmstrip, source audio and music waveforms follow the active version. Each version retains its own music offset, level and Solo setting. Master mute applies to both.
 
-- **Time** starts both edits together by default. Use it to compare pacing across different shots. The shorter edit holds its last frame with an **End** label. Switching to it then pauses at its end.
+- **Time** lines up elapsed time in both edits. Use it to compare pacing across different shots. The shorter edit holds its last frame with an **End** label. Switching to it then pauses at its end.
 - **Source** follows the same shot and source time through a reorder, trim or speed change. Use it to compare two treatments of the same image. If the shot is absent, the frame was trimmed out or more than one placement matches, the other pane explains why. Click **Match by time** to see both pictures again. In split view, the two **SRC** clocks show the recording time under each picture's playhead. The two timeline rows still show edit time. When inspecting a dissolve in Source or Framing, lock the incoming or outgoing shot to compare that input against its counterpart. Program keeps each edit's blend.
 - Press S to switch matching modes. A, B and Tab switch versions while paused or playing. Shift-A and Shift-B play a version from the beginning, even when there is no matching frame.
 - Choose **Cuts A → B** or press Shift-C to play the nearest cut in A followed by the corresponding cut in B. The incoming shot identifies the pair even if its trim or the preceding shot changed. This works in either matching mode. Each pass uses up to one second on either side with that version's mix. The control is unavailable if the incoming shot is absent or opens the other version. Space or Shift-C stops the sequence. C still plays the active cut alone.
-- Comparison is read-only. Use **Copy edit** to share the active sequence. Choose the pencil icon or press E to continue editing that version at the current position. Escape returns to the original review.
-- With `--resume`, reopening Clip Review brings back the same pair, active side, frame, matching mode, layout and monitor view. The working timelines keep their own positions. If a version is missing or its contents changed, Clip Review returns to the parked clip and explains why.
+- Open **Inspector → Compare frames** to see the two shot IDs, timecodes, shot lengths, speeds, camera settings and exposure. Differences appear in the pane colors. A dash means the frame has no match.
+- Comparison is read-only. Use **Copy edit** to share the active sequence. For a pair opened from Clips, the pencil icon or **E** opens the active version for editing at its current position. Escape returns to Clips.
+- With `--resume`, reopening Clip Review brings back the same pair, active side, frame, matching mode, layout and monitor view. The working timelines keep their own positions. If a version is missing or its contents changed, Clip Review stays on the originating page and explains why.
 
 ### Review a sequence
 

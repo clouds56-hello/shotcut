@@ -35,9 +35,14 @@ fn finished(boundary: Option<f32>, row: Option<usize>, count: usize) -> bool {
 
 impl Review {
   pub(super) fn back_to_review_button(&self, cx: &Context<Self>) -> Stateful<Div> {
-    icon_button("back-to-review", Icon::Back, false, "Back to review    Esc")
-      .h(px(24.))
-      .on_click(cx.listener(|view, _, _, cx| view.end_pick_preview(cx)))
+    let tip = self.comparison_origin().map_or_else(
+      || "Back to review    Esc".to_owned(),
+      |id| format!("Return to timeline {id}    Esc or ⇧V"),
+    );
+    let button = icon_button("back-to-review", Icon::Back, false, tip).h(px(24.));
+    #[cfg(feature = "visual-tests")]
+    let button = button.child(self.measure_monitor("back-to-review"));
+    button.on_click(cx.listener(|view, _, _, cx| view.end_pick_preview(cx)))
   }
 
   pub(super) fn parked_clips(&self) -> Option<&ReturnPoint> {
@@ -173,7 +178,10 @@ impl Review {
   }
 
   pub(super) fn end_pick_preview(&mut self, cx: &mut Context<Self>) {
-    if !self.intercept_preview_exit(cx) {
+    if self.comparison_origin().is_some() {
+      self.drafts.error = self.return_to_timeline(false, cx).err();
+      cx.notify();
+    } else if !self.intercept_preview_exit(cx) {
       self.return_to_review(cx);
     }
   }

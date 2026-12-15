@@ -1,8 +1,10 @@
 pub(super) mod agent;
+mod inspector;
 mod mapping;
 mod replay;
 mod view;
 mod wipe;
+mod working;
 
 use super::*;
 use crate::render;
@@ -37,10 +39,35 @@ impl Layout {
   }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
-struct Settings {
+#[derive(Clone, Debug, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
+struct Pair {
   a: u64,
-  b: u64,
+  b: Option<u64>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  timeline: Option<working::Origin>,
+}
+
+impl Pair {
+  fn saved(a: u64, b: u64) -> Self {
+    Self {
+      a,
+      b: Some(b),
+      timeline: None,
+    }
+  }
+
+  fn number(&self, side: Side) -> Option<u64> {
+    match side {
+      Side::A => Some(self.a),
+      Side::B => self.b,
+    }
+  }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
+struct Settings {
+  #[serde(flatten)]
+  pair: Pair,
   side: Side,
   matching: Mode,
   layout: Layout,
@@ -82,7 +109,7 @@ impl Drop for Request {
 }
 
 struct Prepared {
-  versions: [u64; 2],
+  selection: Pair,
   edits: [Edit; 2],
   edits_key: String,
   music: music::PreparedPair,
@@ -91,12 +118,12 @@ struct Prepared {
 impl Prepared {
   fn read(
     directory: &Path,
-    versions: [u64; 2],
+    pair: Pair,
     saved: [Option<Edit>; 2],
     expected: Option<&str>,
     cancelled: &AtomicBool,
   ) -> Result<Self, String> {
-    let read = |version, stored: Option<Edit>| -> Result<Edit, String> {
+    let read = |version: u64, stored: Option<Edit>| -> Result<Edit, String> {
       let edit: Edit = stored
         .map_or_else(|| store::read(directory, version), Ok)
         .map_err(|_| format!("Could not read edit v{version}. Refresh the clip folder."))?;
@@ -106,7 +133,12 @@ impl Prepared {
       Ok(edit)
     };
     let [a, b] = saved;
-    let edits = [read(versions[0], a)?, read(versions[1], b)?];
+    let current = if pair.timeline.is_some() {
+      b.ok_or("Missing timeline snapshot.")?
+    } else {
+      read(pair.b.ok_or("Missing saved version B.")?, b)?
+    };
+    let edits = [read(pair.a, a)?, current];
     // Display numbers can be reassigned when documents are added or removed.
     // Check both immutable edits once, before opening either soundtrack.
     let edits_key = control::fingerprint(&edits);
@@ -116,7 +148,7 @@ impl Prepared {
     let music =
       music::PreparedPair::prepare(edits.each_ref().map(|edit| edit.music.clone()), cancelled)?;
     Ok(Self {
-      versions,
+      selection: pair,
       edits,
       edits_key,
       music,
@@ -125,18 +157,12 @@ impl Prepared {
 }
 
 struct Version {
-  number: u64,
   timeline: Arc<Timeline>,
   mix: String,
 }
 
 impl Version {
-  fn new(
-    number: u64,
-    sequence: &model::Sequence,
-    clips: &[Clip],
-    edit: &Edit,
-  ) -> Result<Self, String> {
+  fn new(sequence: &model::Sequence, clips: &[Clip], edit: &Edit) -> Result<Self, String> {
     let shots = sequence.indices.iter().map(|&key| {
       let clip_index = sequence.placements.source(key);
       let clip = &clips[clip_index];
@@ -166,7 +192,6 @@ impl Version {
       },
     );
     Ok(Self {
-      number,
       timeline: Arc::new(timeline),
       mix,
     })
@@ -176,6 +201,7 @@ impl Version {
 // The active tape, music and visible rows stay in Review, so normal scrubbing,
 // shuttle playback, cut previews and waveform caching use the same pipeline.
 pub(in crate::review) struct Session {
+  pair: Pair,
   versions: [Version; 2],
   edits_key: String,
   active: Side,
@@ -201,7 +227,7 @@ pub(in crate::review) struct Reference {
 // identify reusable pixels, including when the user changes which mix to hear.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(in crate::review) struct VersionFrame {
-  number: u64,
+  number: Option<u64>,
   frame: Frame,
 }
 
@@ -225,8 +251,7 @@ impl Reference {
 impl Session {
   fn settings(&self) -> Settings {
     Settings {
-      a: self.version(Side::A).number,
-      b: self.version(Side::B).number,
+      pair: self.pair.clone(),
       side: self.active,
       matching: self.mode,
       layout: self.layout,
@@ -246,7 +271,7 @@ impl Session {
 
   pub(in crate::review) fn frames(&self, at: u64, view: render::View) -> [Option<VersionFrame>; 2] {
     let frame = |side, frame| VersionFrame {
-      number: self.version(side).number,
+      number: self.pair.number(side),
       frame,
     };
     let active = Frame { time: at, view };
@@ -263,6 +288,14 @@ impl Session {
 
   fn version(&self, side: Side) -> &Version {
     &self.versions[side as usize]
+  }
+
+  fn tape<'a>(&'a self, active: &'a tape::SourceTape, side: Side) -> &'a tape::SourceTape {
+    if self.active == side {
+      active
+    } else {
+      &self.other_tape
+    }
   }
 
   fn picture(&self, active: Frame, side: Side) -> Result<Frame, Miss> {
@@ -337,7 +370,16 @@ impl Review {
     saved: SavedComparison,
     cx: &mut Context<Self>,
   ) -> Result<(), String> {
-    let Settings { a, b, .. } = saved.settings;
+    let pair = saved.settings.pair.clone();
+    if let Some(origin) = &pair.timeline {
+      self.open_sequence(&origin.sequence_id, false, cx)?;
+      if self.timeline_pair(Some(pair.a))? != pair {
+        return Err("The timeline changed. Start a new comparison from this edit.".into());
+      }
+      return self.prepare_versions(pair, Some(saved), cx);
+    }
+    let a = pair.a;
+    let b = pair.b.ok_or("Missing saved version B.")?;
     if !self.can_open_edit()
       || a == b
       || [a, b]
@@ -346,8 +388,7 @@ impl Review {
     {
       return Err("The saved comparison is unavailable. Choose two versions to compare.".into());
     }
-    self.prepare_versions([a, b], Some(saved), cx);
-    Ok(())
+    self.prepare_versions(pair, Some(saved), cx)
   }
 
   pub(in crate::review) fn paired_versions(&self) -> bool {
@@ -391,29 +432,37 @@ impl Review {
     let Some(reference) = self.drafts.reference_index() else {
       return;
     };
-    let versions = [
+    let pair = Pair::saved(
       self.drafts.versions[reference],
       self.drafts.versions[self.drafts.selected],
-    ];
+    );
     self.focus_player(window, cx);
-    self.prepare_versions(versions, None, cx);
+    if let Err(message) = self.prepare_versions(pair, None, cx) {
+      self.drafts.error = Some(message);
+      cx.notify();
+    }
   }
 
   fn prepare_versions(
     &mut self,
-    versions: [u64; 2],
+    pair: Pair,
     resume: Option<SavedComparison>,
     cx: &mut Context<Self>,
-  ) {
+  ) -> Result<(), String> {
+    let b = if pair.timeline.is_some() {
+      Some(self.comparison_snapshot()?)
+    } else {
+      pair.b.and_then(|v| self.drafts.book.saved.get(&v).cloned())
+    };
+    let saved = [self.drafts.book.saved.get(&pair.a).cloned(), b];
     self.drafts.error = None;
     let directory = self.clips_dir.clone();
     let token = Arc::new(AtomicBool::new(false));
     self.drafts.preparing = Some(Request(token.clone()));
     let cancelled = token.clone();
-    let saved = versions.map(|v| self.drafts.book.saved.get(&v).cloned());
     let work = cx.background_spawn(async move {
       let key = resume.as_ref().map(|saved| saved.edits_key.as_str());
-      Prepared::read(&directory, versions, saved, key, &cancelled).map(|pair| (pair, resume))
+      Prepared::read(&directory, pair, saved, key, &cancelled).map(|pair| (pair, resume))
     });
     cx.spawn(async move |view, cx| {
       let result = work.await;
@@ -433,6 +482,7 @@ impl Review {
     })
     .detach();
     cx.notify();
+    Ok(())
   }
 
   fn enter_versions(
@@ -441,17 +491,23 @@ impl Review {
     resume: Option<SavedComparison>,
     cx: &mut Context<Self>,
   ) -> Result<(), String> {
-    if !self.can_open_edit() {
+    let working = pair.selection.timeline.is_some();
+    if working {
+      if self.timeline_pair(Some(pair.selection.a))? != pair.selection
+        || !self.comparison_snapshot()?.same_cut(&pair.edits[1])
+      {
+        return Err("The timeline changed while loading. Start the comparison again.".into());
+      }
+    } else if !self.can_open_edit() {
       return Err("The viewer changed while loading. Start the comparison again.".into());
     }
     let clips = &self.library.clips;
-    let resolve = |side: usize| {
-      let number = pair.versions[side];
-      let edit = &pair.edits[side];
+    let resolve = |side: Side| {
+      let edit = &pair.edits[side as usize];
       let sequence = edit
         .resolve(clips)
-        .map_err(|error| format!("Edit v{number}. {error}"))?;
-      let version = Version::new(number, &sequence, clips, edit)?;
+        .map_err(|error| format!("Version {}. {error}", side.label()))?;
+      let version = Version::new(&sequence, clips, edit)?;
       let mut tape = tape::SourceTape::for_edit(
         clips,
         &sequence.indices,
@@ -463,14 +519,14 @@ impl Review {
       tape.baseline_music = edit.music.clone();
       Ok::<_, String>((version, tape, sequence.indices))
     };
-    let (a, tape_a, indices_a) = resolve(0)?;
-    let (b, tape_b, indices_b) = resolve(1)?;
+    let (a, tape_a, indices_a) = resolve(Side::A)?;
+    let (b, tape_b, indices_b) = resolve(Side::B)?;
     let [music_a, music_b] = pair.music.open()?;
     // Start directly on the saved side. Its frame may have no source match
     // in the other edit, so switching from B after a seek would lose it.
     let active = resume.as_ref().map_or(Side::B, |s| s.settings.side);
     let versions = [a, b];
-    let selected = versions[active as usize].number;
+    let selected = pair.selection.number(active);
     let mut sides = [(tape_a, indices_a, music_a), (tape_b, indices_b, music_b)];
     if active == Side::B {
       sides.swap(0, 1);
@@ -483,7 +539,30 @@ impl Review {
     let mut mode = Mode::Time;
     let mut layout = Layout::Split;
     let mut wipe = Wipe::default();
-    self.park_review(indices, Some(selected), cx);
+    if working {
+      position = self
+        .resume_timeline_ms()
+        .min(versions[1].timeline.duration());
+      let frame = Frame {
+        time: position,
+        view: render::View::Program,
+      };
+      if versions[1]
+        .timeline
+        .match_frame(frame, &versions[0].timeline, Mode::Source)
+        .is_ok()
+      {
+        mode = Mode::Source;
+      }
+      self.park_tab();
+      self.preview.as_mut().expect("parked timeline").version = selected;
+      self.visible = indices;
+      self.selected = None;
+      self.drafts.clear_copy();
+      self.prepare_monitor_view(render::View::Program);
+    } else {
+      self.park_review(indices, selected, cx);
+    }
     if let Some(saved) = resume {
       position = saved
         .tape_ms
@@ -496,6 +575,7 @@ impl Review {
     self.tape = tape;
     self.music = music;
     self.versions = Some(Session {
+      pair: pair.selection,
       versions,
       edits_key: pair.edits_key,
       active,
@@ -551,7 +631,7 @@ impl Review {
     let session = self
       .versions
       .as_mut()
-      .ok_or("Compare two saved versions first.")?;
+      .ok_or("Open an A/B comparison first.")?;
     let switching = side != session.active;
     let target = if switching {
       let from = &session.version(session.active).timeline;
@@ -630,7 +710,7 @@ impl Review {
     let Some(preview) = &mut self.preview else {
       return;
     };
-    preview.version = Some(session.version(side).number);
+    preview.version = session.pair.number(side);
     self.music.pause();
     // A placement key can refer to different footage on the other tape.
     self.media_generation += 1;
@@ -653,6 +733,11 @@ impl Review {
     if self.tape.dragging() || self.scrub.is_some() {
       return;
     }
+    if self.comparison_origin().is_some() {
+      self.drafts.error = self.return_to_timeline(true, cx).err();
+      cx.notify();
+      return;
+    }
     if let Some(id) = self.tape.sequence_id.clone()
       && let Err(message) = self.release_tab(&id)
     {
@@ -664,7 +749,10 @@ impl Review {
     let Some(session) = self.versions.take() else {
       return;
     };
-    let number = session.version(session.active).number;
+    let number = session
+      .pair
+      .number(session.active)
+      .expect("saved comparison");
     self.tape.historical = self.drafts.book.by_version(number);
     if let Some(selected) = self.drafts.versions.iter().position(|&v| v == number) {
       self.drafts.select_version(selected);

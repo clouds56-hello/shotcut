@@ -283,6 +283,8 @@ impl Review {
       "key-b" => (Some("b"), None),
       "key-g" => (Some("g"), None),
       "key-s" => (Some("s"), None),
+      "key-compare-timeline" => (Some("shift-v"), None),
+      "key-edit-active" => (Some("e"), None),
       "key-version-layout" => (Some("d"), None),
       "key-version-wipe" => (Some("shift-d"), None),
       "key-find-source" => (Some("alt-shift-f"), None),

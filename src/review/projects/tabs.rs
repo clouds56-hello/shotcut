@@ -83,7 +83,7 @@ impl Review {
     }
   }
 
-  pub(super) fn can_park_tab(&self) -> bool {
+  pub(in crate::review) fn can_park_tab(&self) -> bool {
     !self.comparing_versions()
       && self
         .tape

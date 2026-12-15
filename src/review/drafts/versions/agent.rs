@@ -74,7 +74,7 @@ impl Review {
     let session = self
       .versions
       .as_ref()
-      .ok_or("Compare two saved versions first.")?;
+      .ok_or("Open an A/B comparison first.")?;
     if request.side.is_none()
       && request.matching.is_none()
       && request.layout.is_none()

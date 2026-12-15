@@ -74,13 +74,7 @@ impl Review {
     let anchor = &change.record.note.anchor;
     let location = anchor.sequence_id.as_deref().and_then(|id| {
       let preview = if self.tape.sequence_id.as_deref() == Some(id) {
-        self.tape.historical.or_else(|| {
-          self
-            .preview
-            .as_ref()
-            .filter(|_| self.comparing_versions())
-            .and_then(|p| self.drafts.book.by_version(p.version?))
-        })
+        self.tape.historical.or_else(|| self.comparison_revision())
       } else {
         None
       };

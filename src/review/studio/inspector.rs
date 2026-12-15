@@ -381,6 +381,7 @@ impl Review {
       .map(|(applied, lines)| json!({"applied":applied,"changes":lines}))
       .collect::<Vec<_>>();
     Ok(json!({"inspector":info,
+      "comparison":self.comparison_readout(),
       "overlap":self.monitor_overlap(info.time_ms, self.tape.timing().sample(info.time_ms as f64)),
       "section":self.studio.section,"history":changes,
       "key_navigation":info.key_navigation(self.studio.section, self.tape_duration()),
