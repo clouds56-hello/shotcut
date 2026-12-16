@@ -106,6 +106,26 @@ fn clip_fades_parked_at_a_dissolve_move_relative_to_the_actual_fade() {
 
 #[cfg(feature = "visual-tests")]
 #[test]
+#[ignore = "checks the timeline magnet on A1 in a hidden viewer"]
+fn snapping_controls_a1_duration_without_changing_the_audio() {
+  let (_folder, _root, mut v) = setup();
+  v.change(json!({"op":"view","waveforms":true,"clip_gain":true,"mixer":false}));
+  v.change(json!({"op":"seek","tape_ms":120}));
+  let before = v.timeline();
+  let dx = (v.capture().width() - 132) * 120 / 1360 - 2;
+  for enabled in [false, true] {
+    v.change(json!({"op":"view","snapping":enabled}));
+    v.change(json!({"op":"test_volume","shot_id":"first-shot-id","fade":"in","dx":dx,"hold":true}));
+    let fade = &v.state["effects"]["gain_drag"]["fade"];
+    assert_eq!(fade["snapped_to_playhead"], enabled);
+    assert_eq!(fade["duration_ms"] == 120, enabled);
+    v.change(json!({"op":"test_monitor","control":"key-escape"}));
+    assert_eq!(v.timeline(), before);
+  }
+}
+
+#[cfg(feature = "visual-tests")]
+#[test]
 #[ignore = "dispatches pointer and keyboard edits in a hidden viewer"]
 fn clip_fades_native_handles_do_not_scrub_change_neighbors_or_leak_previews() {
   let (_folder, _root, mut v) = setup();

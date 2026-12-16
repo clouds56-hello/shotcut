@@ -80,15 +80,7 @@ pub(super) struct Request {
   pub(super) dry_run: bool,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub(super) enum Target {
-  Position,
-  Playhead,
-  Cut,
-  Start,
-  End,
-}
+pub(super) use tape::snap::Target;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 pub(super) struct Plan {

@@ -222,6 +222,9 @@ impl Review {
     } else {
       self.require_test_scene(window)?;
     }
+    if matches!(control, "timeline-ruler" | "free-timeline-ruler") {
+      return self.test_ruler_scrub(control == "free-timeline-ruler", down, drag_px, window, cx);
+    }
     let (control, cancel) = match control {
       "cancel-wipe-drag" => ("wipe-divider", true),
       "cancel-source-pan" => ("source-picture", true),
@@ -477,6 +480,7 @@ impl Review {
       "key-b" => (Some("b"), None),
       "key-g" => (Some("g"), None),
       "key-s" => (Some("s"), None),
+      "key-snapping" => (Some("alt-n"), None),
       "key-compare-timeline" => (Some("shift-v"), None),
       "key-edit-active" => (Some("e"), None),
       "key-version-layout" => (Some("d"), None),
@@ -1119,6 +1123,64 @@ impl Review {
     window.defer(cx, move |window, cx| {
       if !window.is_visible() && !window.is_window_active() {
         window.dispatch_event(event, cx);
+      }
+    });
+    Ok(())
+  }
+
+  fn test_ruler_scrub(
+    &self,
+    alt: bool,
+    down: Option<bool>,
+    delta: Option<i16>,
+    window: &mut Window,
+    cx: &mut Context<Self>,
+  ) -> Result<(), String> {
+    if self.preview.is_none() || self.comparison.active() || self.transport_rate() != 0. {
+      return Err("Pause a sequence in single view first.".into());
+    }
+    let mut p = *self
+      .control
+      .monitor_buttons
+      .borrow()
+      .get("timeline-ruler")
+      .ok_or("Wait for the timeline ruler.")?;
+    if down == Some(false) {
+      if delta.is_some() || alt {
+        return Err("Release the ruler without moving it.".into());
+      }
+      p.x = self
+        .tape
+        .ruler_drag_x()
+        .ok_or("Start a ruler drag first.")?;
+    } else if down.is_some() && delta.is_none() {
+      return Err("Use a distance to drag the ruler.".into());
+    }
+    window.defer(cx, move |w, cx| {
+      if w.is_visible() || w.is_window_active() {
+        return;
+      }
+      if down != Some(false) {
+        mouse_button(w, cx, p, true);
+        draw_offscreen(w, cx);
+        if let Some(dx) = delta {
+          p.x += px(f32::from(dx));
+          w.dispatch_event(
+            PlatformInput::MouseMove(MouseMoveEvent {
+              position: p,
+              pressed_button: Some(MouseButton::Left),
+              modifiers: gpui::Modifiers {
+                alt,
+                ..Default::default()
+              },
+            }),
+            cx,
+          );
+          draw_offscreen(w, cx);
+        }
+      }
+      if down != Some(true) {
+        mouse_button(w, cx, p, false);
       }
     });
     Ok(())

@@ -27,6 +27,7 @@ mod ruler;
 mod selection;
 pub(super) use selection::TimelineMarks;
 mod skimming;
+pub(super) mod snap;
 mod transitions;
 pub(super) use placements::Placements;
 pub(super) use transitions::{Entry as TransitionEntry, TransitionTrim, duration_from_frames};
@@ -108,6 +109,10 @@ struct Drag {
   bounds: Bounds<Pixels>,
   time_ms: u64,
   resume_rate: f32,
+  down_x: Pixels,
+  last_x: Option<Pixels>,
+  grid: snap::Grid,
+  snapped: Option<snap::Point>,
   last_seek: Option<std::time::Instant>,
 }
 
@@ -215,9 +220,6 @@ impl SourceTape {
     self.map.timing()
   }
 
-  pub(super) fn nearest_join(&self, at: u64) -> Option<u64> {
-    self.map.nearest_cut(at).map(|cut| cut.join_ms)
-  }
   pub(super) fn note_position(
     &self,
     index: usize,
@@ -406,6 +408,16 @@ impl SourceTape {
         .map(|target| target.rate)
         .filter(|rate| *rate != 0.)
     })
+  }
+
+  #[cfg(feature = "visual-tests")]
+  pub(super) fn ruler_drag_x(&self) -> Option<Pixels> {
+    let drag = self.drag.as_ref()?;
+    if matches!(drag.target, DragTarget::Ruler) {
+      drag.last_x
+    } else {
+      None
+    }
   }
 
   pub(super) fn dragging(&self) -> bool {

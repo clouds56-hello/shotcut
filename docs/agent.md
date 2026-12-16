@@ -309,6 +309,26 @@ Send `{"op":"media_pool","action":"back"}` to return to the list, search, scroll
 
 The V1 context menu offers the same two destinations. Agents can call `reveal` directly. To display the menu, use `{"op":"media_pool","action":"menu","shot_id":"turn"}`. Omit `shot_id` to dismiss it. Read `state.view.source_menu` for the targeted shot and clip IDs and the highlighted choice. The menu closes when the shot changes under it.
 
+### Snap the playhead to a timeline target
+
+Check `capabilities.snapping` and `state.view.snapping` in a sequence. The magnet starts enabled. Set `{"op":"view","snapping":false}` to turn it off across sequence tabs. This is a viewing preference saved with the session. It leaves the edit and export unchanged.
+
+```jsonl
+{"op":"timeline_snap","tape_ms":314}
+{"op":"timeline_snap","tape_ms":314,"tolerance_ms":12,"seek":true,"if_timeline":"<timeline_id>"}
+```
+
+The first request reads the nearest playhead target without moving the viewer or advancing the revision. The second resolves again and pauses at the resulting time. For a cut into shot 2 at 320 ms, the second request returns these fields in `data`.
+
+```json
+{"timeline_id":"<timeline_id>","requested_ms":314,"tape_ms":320,"snapping":true,"tolerance_ms":12,"snap_target":{"target":"cut","tape_ms":320,"number":2}}
+```
+
+- Use a time inside the visible viewport of a single active sequence. The default radius is seven track pixels at the current zoom, capped at 350 ms. Set `tolerance_ms` to any integer from 0 through 350. A disabled magnet or a miss returns the requested time and a null `snap_target`. Ordinary `seek` and explicit edit times stay exact.
+- Targets include `start`, `end`, `cut`, `in`, `out`, `marker`, `marker_end`, `hit`, `music_start` and `music_end`. The optional one-based `number` identifies the incoming shot, Edit Index marker or music hit. A plain overlap uses its midpoint. An aligned transition uses the V1 edit boundary. Hiding clip markers or music hits removes those targets. Zoom in to resolve crowded beats.
+- During a native scrub or In/Out drag, watch `view` for `state.view.snap_target`. An edge can also land on the parked `playhead`. The field clears on release. Watch `music` for A2 gestures. See [music placement](agent-music.md) for explicit song alignment.
+- A click keeps normal precision. Hold Option while dragging to bypass the magnet. Option-N toggles it between gestures. The magnet affects horizontal timing and leaves vertical gain and fade shape controls independent.
+
 ### Find reused footage
 
 Send `{"op":"edit_index","filter":"reused","offset":0,"limit":100}` to read the current sequence or add `target_sequence` for a parked tab. Each item in `reused` is one occurrence in timeline order. The response includes `timeline_id`, `group_count`, unfiltered `reuse_count`, matching `total` and the one-based `active_reuse` under the playhead, or null. Pages contain up to 500 rows.
@@ -903,6 +923,8 @@ Click `transition-trim` for the scissors. Use `trim-align-start`, `trim-align-ce
 For a drag, send `{"op":"test_monitor","control":"transition-start","drag_px":16,"down":true}`. Read the proposed timing, then release the same control with `down:false` or cancel with `key-escape`. The right handle is `transition-end` and the Inspector slider is `transition-duration`. Only the moving edge is available for one-sided alignments. Select `transition-go-start` or `transition-go-end` first to follow that edge during a resize. Check `state.effects.transition_drag.preview_ms` against the new edge time. For number entry click `transition-frames` or `transition-ms`, type with `transition:12` and accept with `key-enter`.
 
 Use `A1` to open clip audio or `inspect-audio` to toggle the section. Drag `audio-gain` or `audio-balance` horizontally with `drag_px`. Set `down:true` to hold, then send the same control with `down:false` and no distance to release it. Click `audio-gain-value` or `audio-balance-value`, send `audio:-6.25` or `audio:50`, and finish with `key-enter` or `key-escape`. Use `audio-fade-in-here` and `audio-fade-out-here` to place fades at the playhead. Enter integer milliseconds in `audio-fade-in-value` or `audio-fade-out-value`. Clear a fade with `reset-audio-fade-in` or `reset-audio-fade-out`. The remaining controls are `audio-mute`, `reset-audio-gain`, `reset-audio-balance` and `audio-reset`.
+
+In a paused hidden sequence, click `timeline-snapping` or use `key-snapping` to exercise Option-N. Send `{"op":"test_monitor","control":"timeline-ruler","drag_px":-80,"down":true}` to drag from the ruler center and inspect `state.view.snap_target`. Release with `{"op":"test_monitor","control":"timeline-ruler","down":false}`. For an Option drag, start with `free-timeline-ruler` and use the same release.
 
 In the hidden viewer, use `test_monitor` with `key-toggle-fit` for Shift-Z or click `fit-tape`, `fit-file` or `file-tape-fit` for the timeline, recording or separate File Tape. Click `tape-navigator` to inspect the midpoint of the overview or include `drag_px` for a horizontal drag starting there. A fixed playhead turns the same gesture into a scrub. Click `playhead`, `show-file-time` or `file-tape-center` to recenter the corresponding ruler when zoomed.
 

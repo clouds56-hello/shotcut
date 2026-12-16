@@ -208,6 +208,14 @@ impl Review {
     if searching || key.modifiers.platform || key.modifiers.control {
       return;
     }
+    if key.key == "n" && key.modifiers.alt && !key.modifiers.shift && self.preview.is_some() {
+      if !event.is_held && !self.tape.dragging() && !self.comparison.active() {
+        self.studio.disable_snapping = !self.studio.disable_snapping;
+        cx.notify();
+      }
+      cx.stop_propagation();
+      return;
+    }
     if key.key == "y" && !key.modifiers.shift && !key.modifiers.alt && self.preview.is_some() {
       if !event.is_held {
         self.set_fixed_playhead(!self.studio.fixed_playhead);

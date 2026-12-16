@@ -90,6 +90,15 @@ impl Review {
       })
   }
 
+  pub(super) fn timeline_track_width(&self, width: Pixels) -> f32 {
+    let gutter = if self.preview.is_some() {
+      lanes::GUTTER
+    } else {
+      0.
+    };
+    (f32::from(width - self.mixer_width(width)) - 36. - gutter).max(1.)
+  }
+
   pub(in crate::review) fn tape_overview(
     &self,
     width: Pixels,
@@ -116,13 +125,32 @@ impl Review {
     let compact = height < px(650.) && !preview;
     let audio_enabled = !self.waveforms.hidden && self.source_dir.is_some();
     let narrow = !preview && width <= px(620.);
-    let packed = preview && width < px(960.) && self.tape.marked_range().is_some();
+    let add_music = (!self.comparing_versions())
+      .then(|| self.add_music_button(cx))
+      .flatten();
+    // The range adds a duration, three actions and four gaps. Use the
+    // same remaining width for the title, clocks, marks and zoom controls
+    // so a wide window with extra actions can use a compact toolbar.
+    let mut toolbar_width = width;
+    if preview {
+      if add_music.is_some() {
+        toolbar_width -= px(38.);
+      }
+      if !self.comparison.active()
+        && let Some(range) = self.tape.marked_range()
+      {
+        let digits = format_time(range.end - range.start).len() as f32;
+        toolbar_width -= px(3. * 28. + 4. * 2. + 8. + digits * 7.);
+      }
+    }
+    let packed = preview && toolbar_width < px(825.);
+    let tight = preview && toolbar_width < px(980.);
+    let tool = |button: Stateful<Div>| button.when(packed, |b| b.w(px(24.)));
     let small = height < px(715.);
     let lanes = lanes::Lanes::new(preview, small, !self.studio.hide_curves);
-    let gutter = if preview { lanes::GUTTER } else { 0. };
     let mixer_width = self.mixer_width(width);
     let tape_width = width - mixer_width;
-    let track_width = (f32::from(tape_width) - 36. - gutter).max(1.);
+    let track_width = self.timeline_track_width(width);
     let handles = preview && self.visible.len() > 1 && !self.comparing_versions();
     let heights = self.track_heights(window.viewport_size());
     let thumbnails = if preview {
@@ -542,13 +570,10 @@ impl Review {
         .size_full(),
       )
       .when(preview, |strip| {
-        strip.child(ruler::ruler(
-          viewport,
-          track_width,
-          position,
-          hover_ms,
-          marks.as_ref(),
-        ))
+        let ruler = ruler::ruler(viewport, track_width, position, hover_ms, marks.as_ref());
+        #[cfg(feature = "visual-tests")]
+        let ruler = ruler.child(self.measure_monitor("timeline-ruler"));
+        strip.child(ruler)
       })
       .child(
         div()
@@ -712,6 +737,10 @@ impl Review {
       .when_some(hover_key, |strip, key| {
         strip.child(self.key_hint(key, track_width, motion_top))
       })
+      .children(self.snap_guide(
+        track_width,
+        music_height + lanes.height() + wave_height + track_height,
+      ))
       .children(self.insertion_line(music_height))
       .children(self.music_guide(track_width, music_height))
       .children(self.transition_guide(
@@ -771,7 +800,7 @@ impl Review {
             return;
           }
           if view.tape.dragging() {
-            view.move_tape_drag(bounds, event.position, false, cx);
+            view.move_tape_drag(bounds, event.position, event.modifiers.alt, false, cx);
             return;
           }
           let marker = hit(bounds, event.position)
@@ -816,7 +845,7 @@ impl Review {
           } else if view.tape.music_drag.is_some() {
             view.move_music_drag(event.position, event.modifiers.alt, true, cx);
           } else if let Some(bounds) = up.get() {
-            view.move_tape_drag(bounds, event.position, true, cx);
+            view.move_tape_drag(bounds, event.position, event.modifiers.alt, true, cx);
           }
         }),
       )
@@ -842,7 +871,7 @@ impl Review {
           } else if view.tape.cancel_move() {
             cx.notify();
           } else if let Some(bounds) = outside.get() {
-            view.move_tape_drag(bounds, event.position, true, cx);
+            view.move_tape_drag(bounds, event.position, event.modifiers.alt, true, cx);
           }
         }),
       );
@@ -890,8 +919,17 @@ impl Review {
         target.description
       )
     } else if preview {
-      detail = Some(studio::speed_label(timing.rate_at(active, position as f64)));
-      format!("{:02}  {}", active + 1, self.shot_id(title_key))
+      let speed = studio::speed_label(timing.rate_at(active, position as f64));
+      let name = self.shot_id(title_key);
+      // Keep a readable number when only a few glyphs fit. The full
+      // name stays in the caption tooltip with the playback rate.
+      if toolbar_width < px(680.) {
+        detail = Some(format!("{name}  ·  {speed}"));
+        format!("{:02}", active + 1)
+      } else {
+        detail = Some(speed);
+        format!("{:02}  {name}", active + 1)
+      }
     } else {
       target.description.clone()
     };
@@ -944,14 +982,18 @@ impl Review {
               .items_center()
               .gap(px(if packed {
                 1.
-              } else if narrow || (preview && width < px(1120.)) {
+              } else if narrow || (preview && toolbar_width < px(1160.)) {
                 4.
               } else {
                 8.
               }))
-              .when(preview, |bar| bar.child(self.timeline_options_button(cx)))
+              .when(preview, |bar| {
+                bar.child(tool(self.timeline_options_button(cx)))
+              })
               .when(preview && !self.comparison.active(), |bar| {
-                bar.child(self.mixer_button(cx))
+                bar
+                  .child(tool(self.mixer_button(cx)))
+                  .child(tool(self.snap_button(cx)))
               })
               .when(narrow, |bar| {
                 bar.child(
@@ -963,15 +1005,19 @@ impl Review {
                     .child(Icon::SourceTape.glyph(TEXT).size(px(17.))),
                 )
               })
-              .when(!narrow && (!preview || width >= px(980.)), |bar| {
-                bar.child(self.edit_title())
+              .when(!narrow && !tight, |bar| {
+                bar.child(
+                  self
+                    .edit_title()
+                    .when(preview && toolbar_width < px(1140.), |d| d.max_w(px(96.))),
+                )
               })
-              .when(!preview || !packed && width >= px(930.), |bar| {
+              .when(!preview || toolbar_width >= px(930.), |bar| {
                 bar.child(timecode(format_time(position)).text_color(rgb(ACCENT)))
               })
               .when(
                 if preview {
-                  width > px(1180.)
+                  toolbar_width > px(1180.)
                 } else {
                   !narrow || (hover.is_none() && skim_time.is_none() && viewport.contains(position))
                 },
@@ -995,7 +1041,7 @@ impl Review {
                 |bar, flag| bar.child(flag.badge()),
               )
               .when(preview && !self.comparison.active(), |bar| {
-                bar.child(self.timeline_marks_bar(width, cx))
+                bar.child(self.timeline_marks_bar(toolbar_width, cx))
               })
               .child(
                 div()
@@ -1015,7 +1061,7 @@ impl Review {
                   ),
               )
               .when(
-                width >= px(if preview { 1380. } else { 700. })
+                toolbar_width >= px(if preview { 1380. } else { 700. })
                   && viewport.contains(position)
                   && hover.is_none()
                   && skim_time.is_none(),
@@ -1029,21 +1075,19 @@ impl Review {
                   )
                 },
               )
-              .when(!self.comparing_versions(), |row| {
-                row.children(self.add_music_button(cx))
-              })
+              .children(add_music.map(tool))
               .when(preview, |bar| {
                 bar
-                  .child(self.notes_button(false, cx))
-                  .child(self.edit_controls(cx))
+                  .child(self.notes_button(tight, cx))
+                  .child(self.edit_controls(cx).when(packed, |d| d.gap(px(1.))))
               })
               .when(preview, |bar| {
                 bar
                   .child(div().h(px(17.)).w(px(1.)).bg(rgb(BORDER)))
-                  .child(self.curves_button(cx))
-                  .child(self.waveform_button(false, cx))
+                  .child(tool(self.curves_button(cx)))
+                  .child(self.waveform_button(tight, cx))
               })
-              .child(self.zoom_controls(position, width, cx)),
+              .child(self.zoom_controls(position, toolbar_width, cx)),
           )
           .when(preview && self.studio.playback_options, |bar| {
             bar.child(self.playback_options_bar(width, cx))
@@ -1105,21 +1149,34 @@ impl Review {
       bounds,
       time_ms: self.tape_position(),
       resume_rate,
+      down_x: pointer.x,
+      last_x: None,
+      grid: self.snap_grid(
+        origin,
+        f32::from(bounds.size.width),
+        if matches!(target, DragTarget::Mark(_)) {
+          snap::Operation::Mark
+        } else {
+          snap::Operation::Scrub
+        },
+      ),
+      snapped: None,
       last_seek: None,
     });
-    self.move_tape_drag(bounds, pointer, false, cx);
+    self.move_tape_drag(bounds, pointer, false, false, cx);
   }
 
   pub(super) fn move_tape_drag(
     &mut self,
     bounds: Bounds<Pixels>,
     pointer: gpui::Point<Pixels>,
+    free: bool,
     finish: bool,
     cx: &mut Context<Self>,
   ) {
     let x = pointer.x;
     if self.timeline_drag_edge().is_some() {
-      self.move_timeline_mark(x, cx);
+      self.move_timeline_mark(x, free, finish, cx);
       if finish {
         self.end_timeline_mark(false, cx);
       }
@@ -1148,13 +1205,25 @@ impl Review {
       self.studio.section = key.section;
       drag.target = DragTarget::Tape;
     }
-    let position = drag.origin.time(fraction(drag.bounds));
-    let position = if matches!(drag.target, DragTarget::Ruler) {
-      drag.origin.ruler_time(position)
-    } else {
-      position
-    };
-    drag.time_ms = position;
+    // Keep single clicks precise and never change a stationary preview
+    // if the reviewer releases Option just before the mouse button.
+    if !finish || drag.last_x != Some(x) {
+      let raw = drag.origin.time(fraction(drag.bounds));
+      drag.snapped = if free || (x - drag.down_x).abs() < px(3.) {
+        None
+      } else {
+        drag.grid.nearest(raw, 0..=drag.origin.duration())
+      };
+      drag.time_ms = if let Some(hit) = drag.snapped {
+        hit.tape_ms
+      } else if matches!(drag.target, DragTarget::Ruler) {
+        drag.origin.ruler_time(raw)
+      } else {
+        raw
+      };
+      drag.last_x = Some(x);
+    }
+    let position = drag.time_ms;
     if finish {
       self.seek_tape(position, drag.resume_rate, cx);
     } else {

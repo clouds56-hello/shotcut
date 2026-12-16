@@ -163,9 +163,9 @@ impl Review {
     );
   }
 
-  fn move_mark(&mut self, x: Pixels, cx: &mut Context<Self>) {
+  fn move_mark(&mut self, x: Pixels, free: bool, finish: bool, cx: &mut Context<Self>) {
     if self.timeline_drag_edge().is_some() {
-      self.move_timeline_mark(x, cx);
+      self.move_timeline_mark(x, free, finish, cx);
       return;
     }
     let Some(scrub) = &self.scrub else { return };
@@ -217,7 +217,7 @@ impl Review {
     if event.button != MouseButton::Left || self.dragged_mark().is_none() {
       return;
     }
-    self.move_mark(event.position.x, cx);
+    self.move_mark(event.position.x, event.modifiers.alt, true, cx);
     self.release_mark(false, cx);
     cx.stop_propagation();
   }
@@ -231,7 +231,7 @@ impl Review {
       .cursor_col_resize()
       .on_mouse_move(cx.listener(|v, e: &MouseMoveEvent, _, cx| {
         if e.pressed_button == Some(MouseButton::Left) {
-          v.move_mark(e.position.x, cx);
+          v.move_mark(e.position.x, e.modifiers.alt, false, cx);
         } else {
           v.release_mark(false, cx);
         }

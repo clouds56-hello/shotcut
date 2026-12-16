@@ -2042,6 +2042,8 @@ mod resume;
 mod reuse;
 #[path = "agent_live/sequence_tabs.rs"]
 mod sequence_tabs;
+#[path = "agent_live/snapping.rs"]
+mod snapping;
 #[path = "agent_live/timeline_marks.rs"]
 mod timeline_marks;
 #[path = "agent_live/transitions.rs"]

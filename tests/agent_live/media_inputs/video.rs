@@ -115,6 +115,14 @@ fn video_fades_handles_snap_cancel_and_commit_once_in_a_narrow_window() {
   v.reject(patch("first-shot-id", json!({"opacity_pct":50})));
   v.change(click("key-escape"));
   assert_eq!(v.timeline(), before);
+  v.change(json!({"op":"view","snapping":false}));
+  v.change(grip(dx, false));
+  assert_eq!(
+    v.state["effects"]["video_drag"]["fade"]["snapped_to_playhead"],
+    false
+  );
+  v.change(click("key-escape"));
+  v.change(json!({"op":"view","snapping":true}));
   v.change(grip(dx, true));
   assert_eq!(
     v.state["effects"]["video_drag"]["fade"]["snapped_to_playhead"],

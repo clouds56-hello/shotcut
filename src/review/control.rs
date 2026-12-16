@@ -133,6 +133,7 @@ const OPS: &[&str] = &[
   "media_pool",
   "timeline",
   "edit_index",
+  "timeline_snap",
   "reference",
   "picks",
   "cut_reference",
@@ -189,6 +190,7 @@ fn read_only(command: &Value) -> bool {
     Some("source_tape") => action == Some("overview"),
     Some("source_viewer") => matches!(action, Some("reference" | "matches")),
     Some("assets") => matches!(action, Some("list" | "state")),
+    Some("timeline_snap") => command["seek"] != true,
     Some("timeline_marks") => action == Some("state"),
     Some("files") => matches!(action, Some("list" | "markers" | "waveform")),
     Some("history") => matches!(action, Some("get" | "list")),
@@ -243,6 +245,12 @@ enum Command {
   SourceViewer(source_viewer::Request),
   MediaPool(studio::PoolRequest),
   Timeline {},
+  TimelineSnap {
+    tape_ms: u64,
+    tolerance_ms: Option<u64>,
+    #[serde(default)]
+    seek: bool,
+  },
   EditIndex {
     offset: Option<usize>,
     limit: Option<usize>,
@@ -652,6 +660,8 @@ impl Review {
     view["source_match_menu"] = self.match_menu_state();
     view["index_filter"] = json!(sequence.then_some(self.studio.index_filter));
     view["timeline_markers"] = json!(sequence.then_some(!self.studio.tracks.hide_clip_markers));
+    view["snapping"] = json!(sequence.then(|| self.snapping()));
+    view["snap_target"] = json!(self.snap_target());
     view["timeline_reuse"] = json!(sequence.then_some(!self.studio.tracks.hide_reuse));
     view["reuse_count"] = json!(sequence.then(|| self.reuses().items.len()));
     view["index_reuse"] = json!(sequence.then(|| self.current_reuse().map(|i| i + 1)));
@@ -803,22 +813,29 @@ impl Review {
       #[cfg(feature = "visual-tests")]
       let finish_test_drag = test_input
         && command["drag_px"].is_null()
-        && (self.tape.music_drag.as_ref().is_some_and(|drag| {
-          command["control"] == "key-escape"
-            || command["control"] == drag.control() && command["down"] == false
-        }) || self.tape.mixer_drag.is_some_and(|drag| {
-          command["control"] == "key-escape"
-            || command["control"] == drag.control() && command["down"] == false
-        }) || self.tape.transition_drag.is_some_and(|drag| {
-          command["control"] == "key-escape"
-            || command["control"] == drag.control() && command["down"] == false
-        }) || self.tape.video_drag.is_some_and(|drag| {
-          command["control"] == "key-escape"
-            || command["control"] == drag.control() && command["down"] == false
-        }) || self.tape.gain_drag.is_some_and(|drag| {
-          command["control"] == "key-escape"
-            || command["control"] == drag.control() && command["down"] == false
-        }));
+        && (self.tape.ruler_drag_x().is_some()
+          && command["control"] == "timeline-ruler"
+          && command["down"] == false
+          || self.tape.music_drag.as_ref().is_some_and(|drag| {
+            command["control"] == "key-escape"
+              || command["control"] == drag.control() && command["down"] == false
+          })
+          || self.tape.mixer_drag.is_some_and(|drag| {
+            command["control"] == "key-escape"
+              || command["control"] == drag.control() && command["down"] == false
+          })
+          || self.tape.transition_drag.is_some_and(|drag| {
+            command["control"] == "key-escape"
+              || command["control"] == drag.control() && command["down"] == false
+          })
+          || self.tape.video_drag.is_some_and(|drag| {
+            command["control"] == "key-escape"
+              || command["control"] == drag.control() && command["down"] == false
+          })
+          || self.tape.gain_drag.is_some_and(|drag| {
+            command["control"] == "key-escape"
+              || command["control"] == drag.control() && command["down"] == false
+          }));
       #[cfg(not(feature = "visual-tests"))]
       let finish_test_drag = false;
       if self.transition_trim.is_some()
@@ -1031,6 +1048,7 @@ impl Review {
         capabilities["event_base"] = json!(1);
         capabilities["index_marker_base"] = json!(1);
         capabilities["index_reuse_base"] = json!(1);
+        capabilities["snapping"] = json!(true);
         capabilities["timeline_reuse"] = json!(true);
         capabilities["timeline_markers"] = json!(true);
         capabilities["viewer_markers"] = json!(true);
@@ -1277,6 +1295,13 @@ impl Review {
       Command::TimelineMarks(action) => {
         self.apply_timeline_marks(parked, action, cx)?;
         return Ok(self.timeline_marks_state(parked));
+      }
+      Command::TimelineSnap {
+        tape_ms,
+        tolerance_ms,
+        seek,
+      } => {
+        return self.agent_timeline_snap(tape_ms, tolerance_ms, seek, window, cx);
       }
       Command::Seek(target) => self.agent_seek(target, cx)?,
       Command::Cut(action) => self.agent_cut(action, window, cx)?,

@@ -57,18 +57,28 @@ fn documents(root: &Path) -> Vec<Vec<u8>> {
 }
 
 #[test]
-#[ignore = "restores the reuse indicator preference without altering a sequence"]
-fn reuse_visibility_survives_a_reopen_and_defaults_on_in_older_sessions() {
+#[ignore = "restores timeline preferences without altering a sequence"]
+fn timeline_preferences_survive_a_reopen_and_default_on_in_older_sessions() {
   let (_dir, root) = fixture();
   let mut v = Viewer::launch_with(&root, ARGS);
   let before = documents(&root);
   assert_eq!(v.state["view"]["timeline_reuse"], true);
-  v.change(json!({"op":"view","timeline_reuse":false}));
+  assert_eq!(v.state["view"]["snapping"], true);
+  v.change(json!({"op":"view","timeline_reuse":false,"snapping":false}));
   v.change(sequence("second"));
+  assert_eq!(v.state["view"]["snapping"], false);
   assert_eq!(v.state["view"]["timeline_reuse"], false);
   let mut saved = snapshot(&v);
   let v = reopen(v, &root, &saved, ARGS);
   assert_eq!(v.state["view"]["timeline_reuse"], false);
+  assert_eq!(v.state["view"]["snapping"], false);
+  assert_eq!(
+    saved["layout"]
+      .as_object_mut()
+      .unwrap()
+      .remove("disable_snapping"),
+    Some(json!(true))
+  );
   assert_eq!(
     saved["layout"]["tracks"]
       .as_object_mut()
@@ -78,6 +88,7 @@ fn reuse_visibility_survives_a_reopen_and_defaults_on_in_older_sessions() {
   );
   let v = reopen(v, &root, &saved, ARGS);
   assert_eq!(v.state["view"]["timeline_reuse"], true);
+  assert_eq!(v.state["view"]["snapping"], true);
   assert_eq!(documents(&root), before);
 }
 

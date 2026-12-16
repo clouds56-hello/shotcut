@@ -410,6 +410,7 @@ impl Review {
       library_widths: self.panels.widths,
       sequence_widths: self.studio.panels.widths,
       fixed_playhead: self.studio.fixed_playhead,
+      disable_snapping: self.studio.disable_snapping,
       playback_resolution: self.studio.playback_resolution,
     }
   }
@@ -429,6 +430,7 @@ impl Review {
     self.waveforms.scale = layout.waveform_scale;
     self.studio.tracks = layout.tracks.validated().unwrap_or_default();
     self.studio.fixed_playhead = layout.fixed_playhead;
+    self.studio.disable_snapping = layout.disable_snapping;
     self.studio.playback_resolution = layout.playback_resolution;
     self.studio.playback_options = false;
     self.set_timeline_options(false);

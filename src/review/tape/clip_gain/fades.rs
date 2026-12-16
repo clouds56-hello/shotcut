@@ -9,7 +9,7 @@ pub(super) struct Movement {
   pub edge: FadeEdge,
   pub curve: Option<waveforms::CurveDrag>,
   span: FadeEnvelope,
-  playhead: u64,
+  playhead: Option<u64>,
   ms_per_pixel: f64,
   snapped: bool,
 }
@@ -171,7 +171,7 @@ impl Review {
                   edge,
                   curve: Some(grip.drag),
                   span,
-                  playhead: v.tape_position(),
+                  playhead: v.snapping().then(|| v.tape_position()),
                   ms_per_pixel,
                   snapped: false,
                 };
@@ -237,7 +237,7 @@ impl Review {
                   edge,
                   curve: None,
                   span: v.fade_span(key, a),
-                  playhead: v.tape_position(),
+                  playhead: v.snapping().then(|| v.tape_position()),
                   ms_per_pixel,
                   snapped: false,
                 };
@@ -272,7 +272,7 @@ mod tests {
       edge: FadeEdge::In,
       curve: None,
       span: audio.envelope(2000, 3000),
-      playhead: 2450,
+      playhead: Some(2450),
       ms_per_pixel: 5.,
       snapped: false,
     };

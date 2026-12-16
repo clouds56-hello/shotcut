@@ -45,6 +45,7 @@ pub(super) struct View {
   playback_options: Option<bool>,
   playback_resolution: Option<crate::session::PlaybackResolution>,
   fixed_playhead: Option<bool>,
+  snapping: Option<bool>,
   timeline_thumbnails: Option<crate::session::TimelineThumbnails>,
   timeline_markers: Option<bool>,
   timeline_reuse: Option<bool>,
@@ -260,6 +261,7 @@ impl Review {
         || view.playback_options.is_some()
         || view.timeline_options.is_some()
         || view.fixed_playhead.is_some()
+        || view.snapping.is_some()
         || view.timeline_thumbnails.is_some()
         || view.timeline_markers.is_some()
         || view.timeline_reuse.is_some()
@@ -478,6 +480,9 @@ impl Review {
       }
     }
     self.studio.tracks = tracks;
+    if let Some(enabled) = view.snapping {
+      self.studio.disable_snapping = !enabled;
+    }
     if let Some(open) = view.timeline_options {
       self.set_timeline_options(open);
     }

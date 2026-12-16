@@ -320,12 +320,10 @@ impl Review {
         .hit
         .map_or_else(|| format_time(plan.source_ms), |n| format!("Hit {n}")),
     };
-    let label = match plan.target {
-      Target::Position => "",
-      Target::Playhead => "Playhead ",
-      Target::Cut => "Cut ",
-      Target::Start => "Start ",
-      Target::End => "End ",
+    let label = if plan.target == Target::Position {
+      String::new()
+    } else {
+      format!("{} ", plan.target.label())
     };
     let text = format!("{cue}  →  {label}{}", format_time(plan.tape_ms));
     Some(waveforms::drag_guide(text, x, width, height, color))

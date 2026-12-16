@@ -311,6 +311,11 @@ fn transition_edits_alignment_keeps_trims_and_beat_and_reopens_with_history() {
     assert_eq!(point["center_ms"], middle);
     assert_eq!(point["end_ms"], end);
     assert_eq!(point["cut_ms"], 320);
+    let snap = v.call(json!({"op":"timeline_snap","tape_ms":315}));
+    assert_eq!(
+      snap["data"]["snap_target"],
+      json!({"target":"cut","tape_ms":320,"number":2})
+    );
     assert_eq!(v.state["tape_ms"], middle);
     let t = v.timeline();
     assert_eq!(t["duration_ms"], 1360);

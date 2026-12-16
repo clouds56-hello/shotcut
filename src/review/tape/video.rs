@@ -85,7 +85,7 @@ pub(in crate::review) struct Drag {
   origin: Pixels,
   last_x: Pixels,
   units_per_pixel: f64,
-  playhead: u64,
+  playhead: Option<u64>,
   snapped: bool,
 }
 
@@ -237,7 +237,7 @@ impl Review {
         origin: scale.0,
         last_x: e.position.x,
         units_per_pixel: scale.1,
-        playhead: self.tape_position(),
+        playhead: self.snapping().then(|| self.tape_position()),
         snapped: false,
       };
       drag.update(e.position.x, e.modifiers.alt);

@@ -141,7 +141,7 @@ For a song starting at −300 ms with its second attack at 1750 ms, placing that
 {"source_ms":1750,"hit":2,"tape_ms":1050,"target":"cut","start_ms":-700,"delta_ms":-400}
 ```
 
-The `target` field identifies a `position`, `cut`, `playhead` or `start`. A drag can also snap to `end`. During a drag, listen for `music` changes through `watch` and wait for `drag` to clear before writing to the same sequence.
+The `target` field identifies a `position`, `cut`, `playhead` or `start`. With [timeline snapping](agent.md#snap-the-playhead-to-a-timeline-target) enabled, a drag can also snap to `end`, `in`, `out`, `marker` or `marker_end`. Hold Option to bypass snapping during a drag. Explicit placement requests use the supplied destination regardless of the magnet. During a drag, listen for `music` changes through `watch` and wait for `drag` to clear before writing to the same sequence.
 
 ## Undo in a sequence
 

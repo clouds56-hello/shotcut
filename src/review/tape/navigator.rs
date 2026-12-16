@@ -118,7 +118,7 @@ impl Review {
         if view.tape.drag.is_some()
           && let Some(bounds) = finish.get()
         {
-          view.move_tape_drag(bounds, event.position, true, cx);
+          view.move_tape_drag(bounds, event.position, event.modifiers.alt, true, cx);
         }
         if view.tape.thumb_grab.is_some() {
           // The last pointer event may be a release outside the rail.
@@ -238,7 +238,7 @@ impl Review {
       .on_mouse_move(cx.listener(move |view, event: &MouseMoveEvent, _, cx| {
         if let Some(bounds) = drag.get() {
           if view.tape.drag.is_some() {
-            view.move_tape_drag(bounds, event.position, false, cx);
+            view.move_tape_drag(bounds, event.position, event.modifiers.alt, false, cx);
           } else {
             view.move_navigator(bounds, event.position.x, cx);
           }

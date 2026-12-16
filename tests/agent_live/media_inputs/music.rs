@@ -374,6 +374,29 @@ fn music_move_previews_and_snaps_one_hit_without_seeking_or_changing_the_mix() {
   let plan = v
     .call(json!({"op":"music","action":"place","hit":1,"shot_id":"cutaway","dry_run":true}))["data"]
     .take();
+  let target =
+    |v: &Viewer| v.call(json!({"op":"timeline_snap","tape_ms":682}))["data"]["snap_target"].clone();
+  assert_eq!(target(&v), json!({"target":"hit","number":1,"tape_ms":680}));
+  v.change(json!({"op":"music","action":"set","show_hits":false}));
+  assert!(target(&v).is_null());
+  v.change(json!({"op":"music","action":"set","show_hits":true}));
+  v.change(json!({"op":"view","waveforms":false}));
+  assert!(target(&v).is_null());
+  v.change(json!({"op":"view","waveforms":true}));
+  assert_eq!(target(&v)["target"], "hit");
+  v.change(json!({"op":"view","snapping":false}));
+  v.change(hold.clone());
+  assert_eq!(v.state["music"]["drag"]["target"], "position");
+  assert!(v.state["music"]["drag"]["hit"].is_null());
+  assert_ne!(v.state["music"]["drag"]["tape_ms"], 320);
+  v.change(json!({"op":"test_monitor","control":"key-escape"}));
+  v.change(json!({"op":"view","snapping":true}));
+  v.change(json!({"op":"timeline_marks","action":"set","start_ms":407,"end_ms":1234}));
+  v.change(json!({"op":"test_monitor","control":"music-move","down":true,"drag_px":(-273. * width / 1360.).round() as i32 + 2}));
+  assert_eq!(v.state["music"]["drag"]["target"], "in");
+  assert_eq!(v.state["music"]["drag"]["tape_ms"], 407);
+  v.change(json!({"op":"test_monitor","control":"key-escape"}));
+  v.change(json!({"op":"timeline_marks","action":"clear"}));
   v.change(json!({"op":"test_monitor","control":"music-move","drag_px":2}));
   assert_eq!(v.state["music"], original);
   v.change(hold.clone());

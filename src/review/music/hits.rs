@@ -127,6 +127,37 @@ impl Hits {
 }
 
 impl Review {
+  pub(in crate::review) fn add_music_snap_points(
+    &self,
+    grid: &mut tape::snap::Grid,
+    view: crate::review::viewport::Viewport,
+    width: f32,
+  ) {
+    use tape::snap::Target;
+    let Some(track) = self.music.track.as_ref() else {
+      return;
+    };
+    let placement = track.placement;
+    if self.waveforms.hidden {
+      return;
+    }
+    if let Some(region) = placement.region(view.duration()) {
+      grid.add(region.tape_in_ms, Target::MusicStart, None);
+      grid.add(region.tape_out_ms, Target::MusicEnd, None);
+    }
+    if !track.hits.visible {
+      return;
+    }
+    let Some(part) = placement.slice(view.start()..view.end()) else {
+      return;
+    };
+    let pixels = width * (part.source.end - part.source.start) as f32 / view.span() as f32;
+    for i in marker_range(&track.hits.times, &part.source, pixels) {
+      let ms = part.tape.start + (track.hits.times[i] - part.source.start);
+      grid.add(ms, Target::Hit, Some(i + 1));
+    }
+  }
+
   pub(in crate::review) fn hits_key(
     &mut self,
     align: bool,

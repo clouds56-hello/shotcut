@@ -7,7 +7,7 @@ use std::ops::Range;
 pub(super) fn slide(
   span: FadeEnvelope,
   edge: FadeEdge,
-  playhead: u64,
+  playhead: Option<u64>,
   ms_per_pixel: f64,
   dx: f32,
   free: bool,
@@ -17,21 +17,18 @@ pub(super) fn slide(
   }
   let (lo, hi) = span.limits(edge);
   let anchor = span.time(edge);
-  let mut time = (anchor as f64 + f64::from(dx) * ms_per_pixel)
+  let time = (anchor as f64 + f64::from(dx) * ms_per_pixel)
     .round()
     .clamp(lo as f64, hi as f64) as u64;
   let near = (ms_per_pixel * 6.).min(350.);
-  let snap = !free
-    && (lo..=hi).contains(&playhead)
-    && time.abs_diff(playhead) as f64 <= near
-    && time > lo
-    && time < hi;
-  if snap {
-    time = playhead;
-  }
+  let snap = playhead.filter(|&at| {
+    !free && (lo..=hi).contains(&at) && time.abs_diff(at) as f64 <= near && time > lo && time < hi
+  });
   (
-    span.duration_at(edge, time).expect("Clamped fade position"),
-    snap,
+    span
+      .duration_at(edge, snap.unwrap_or(time))
+      .expect("Clamped fade position"),
+    snap.is_some(),
   )
 }
 
@@ -88,11 +85,11 @@ mod tests {
       [None, Some(54.0..66.)]
     );
     assert_eq!(
-      slide(clipped, FadeEdge::In, 210, 10., 15., false),
+      slide(clipped, FadeEdge::In, Some(210), 10., 15., false),
       (210, true)
     );
     assert_eq!(
-      slide(clipped, FadeEdge::In, 210, 10., 15., true),
+      slide(clipped, FadeEdge::In, Some(210), 10., 15., true),
       (200, false)
     );
   }

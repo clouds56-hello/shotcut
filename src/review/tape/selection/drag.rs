@@ -11,7 +11,13 @@ pub(in crate::review::tape) struct Handle {
 }
 
 impl Handle {
-  fn moved(self, dx: f32, width: f32, view: Viewport) -> (Marks, u64) {
+  fn moved(
+    self,
+    dx: f32,
+    width: f32,
+    view: Viewport,
+    grid: Option<&snap::Grid>,
+  ) -> (Marks, u64, Option<snap::Point>) {
     let duration = view.duration();
     let range = self.original.range(0..duration).expect("visible range");
     let (boundary, at) = match self.edge {
@@ -21,16 +27,39 @@ impl Handle {
     let delta = (f64::from(dx / width.max(1.)) * view.span() as f64).round() as i64;
     let moved = boundary.saturating_add_signed(delta).min(duration);
     if dx.abs() < 1. || moved == boundary {
-      return (self.original, at);
+      return (self.original, at, None);
+    }
+    // A cut or a music hit can be between output frame boundaries.
+    // Retain its exact time and preview the last included picture for Out.
+    let limits = match self.edge {
+      Mark::In => 0..=range.end - 1,
+      Mark::Out => range.start + 1..=duration,
+    };
+    if limits.contains(&moved)
+      && let Some(point) = grid.and_then(|g| g.nearest(moved, limits))
+    {
+      let mut marks = self.original;
+      let at = match self.edge {
+        Mark::In => {
+          marks.start = Some(point.tape_ms);
+          point.tape_ms
+        }
+        Mark::Out => {
+          marks.end = Some(point.tape_ms);
+          last_picture(&(range.start..point.tape_ms))
+        }
+      };
+      return (marks, at, Some(point));
     }
     let inside = match self.edge {
       Mark::In => moved.min(duration - 1),
       Mark::Out => moved.saturating_sub(1),
     };
-    self
+    let (marks, time) = self
       .original
       .adjust_output(self.edge, inside, duration)
-      .unwrap_or((self.original, at))
+      .unwrap_or((self.original, at));
+    (marks, time, None)
   }
 }
 
@@ -69,21 +98,37 @@ impl Review {
     }
   }
 
-  pub(in crate::review) fn move_timeline_mark(&mut self, x: Pixels, cx: &mut Context<Self>) {
+  pub(in crate::review) fn move_timeline_mark(
+    &mut self,
+    x: Pixels,
+    free: bool,
+    finish: bool,
+    cx: &mut Context<Self>,
+  ) {
     let Some(drag) = &mut self.tape.drag else {
       return;
     };
     let DragTarget::Mark(handle) = drag.target else {
       return;
     };
-    let (marks, at) = handle.moved(
+    if finish && drag.last_x == Some(x) {
+      return;
+    }
+    drag.last_x = Some(x);
+    let (marks, at, snapped) = handle.moved(
       f32::from(x - handle.x),
       f32::from(drag.bounds.size.width),
       drag.origin,
+      (!free).then_some(&drag.grid),
     );
     if drag.last_seek.is_some() && self.tape.timeline_marks == marks && at == drag.time_ms {
+      if drag.snapped != snapped {
+        drag.snapped = snapped;
+        cx.notify();
+      }
       return;
     }
+    drag.snapped = snapped;
     self.tape.timeline_marks = marks;
     drag.time_ms = at;
     if drag
@@ -135,21 +180,24 @@ mod tests {
       x: px(20.),
     };
     let mut view = Viewport::fit(3000);
-    assert_eq!(handle.moved(0., 300., view), (handle.original, 210));
-    assert_eq!(handle.moved(10., 300., view).1, 300);
     assert_eq!(
-      handle.moved(200., 300., view).0.range(0..3000),
+      handle.moved(0., 300., view, None),
+      (handle.original, 210, None)
+    );
+    assert_eq!(handle.moved(10., 300., view, None).1, 300);
+    assert_eq!(
+      handle.moved(200., 300., view, None).0.range(0..3000),
       Some(566..600)
     );
     view.zoom(3., 0.);
     view.set_pin(Some(50));
-    assert_eq!(handle.moved(10., 300., view).1, 233);
+    assert_eq!(handle.moved(10., 300., view, None).1, 233);
     let out = Handle {
       edge: Mark::Out,
       ..handle
     };
     assert_eq!(
-      out.moved(-160., 300., view).0.range(0..3000),
+      out.moved(-160., 300., view, None).0.range(0..3000),
       Some(210..233)
     );
   }

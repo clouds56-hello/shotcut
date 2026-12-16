@@ -66,6 +66,7 @@ pub(super) struct Studio {
   pub(super) playback_options: bool,
   pub(super) playback_resolution: PlaybackResolution,
   pub(super) fixed_playhead: bool,
+  pub(super) disable_snapping: bool,
 
   view: View,
   previous: Option<View>,

@@ -7,7 +7,7 @@ use super::{
 use crate::review::viewport::Viewport;
 use gpui::{MouseDownEvent, Point};
 
-const SNAP_PX: f64 = 7.;
+use tape::snap::{Grid, Operation};
 const MOVE_PX: f32 = 3.;
 
 pub(super) enum Kind {
@@ -18,6 +18,7 @@ pub(super) enum Kind {
 }
 
 pub(in crate::review) struct Drag {
+  grid: Grid,
   origin_x: Pixels,
   last_position: Point<Pixels>,
   width: Pixels,
@@ -27,12 +28,6 @@ pub(in crate::review) struct Drag {
   pub(super) kind: Kind,
   moved: bool,
   pub(super) plan: Plan,
-}
-
-fn tolerance(view: Viewport, width: Pixels) -> u64 {
-  (SNAP_PX * view.span() as f64 / f64::from(f32::from(width).max(1.)))
-    .round()
-    .min(MAX_DISTANCE_MS as f64) as u64
 }
 
 impl Drag {
@@ -82,13 +77,14 @@ impl Drag {
     viewport: Viewport,
     bounds: Bounds<Pixels>,
     event: &MouseDownEvent,
+    grid: Grid,
   ) -> Option<Self> {
     let width = bounds.size.width.max(px(1.));
     let time = viewport.time(f64::from((event.position.x - bounds.left()) / width));
     let visible = initial.slice(viewport.start()..viewport.end())?.source;
     let sample = (i128::from(time) - i128::from(initial.start_ms))
       .clamp(i128::from(visible.start), i128::from(visible.end)) as u64;
-    let radius = tolerance(viewport, width);
+    let radius = grid.radius_ms;
     let pixels = f32::from(width) * (visible.end - visible.start) as f32 / viewport.span() as f32;
     let selected = hits
       .and_then(|hits| hits.visible_hit(&visible, pixels, sample))
@@ -100,7 +96,7 @@ impl Drag {
     ]
     .into_iter()
     .flatten()
-    .filter(|(_, ms)| !event.modifiers.alt && ms.abs_diff(sample) <= radius)
+    .filter(|(_, ms)| radius > 0 && !event.modifiers.alt && ms.abs_diff(sample) <= radius)
     .min_by_key(|(_, ms)| ms.abs_diff(sample))
     .unwrap_or((None, sample));
     let tape_ms = source_ms.checked_add_signed(initial.start_ms)?;
@@ -114,6 +110,7 @@ impl Drag {
       )
       .ok()?;
     Some(Self {
+      grid,
       origin_x: event.position.x,
       last_position: event.position,
       width,
@@ -196,13 +193,7 @@ impl Drag {
     };
   }
 
-  fn update(
-    &mut self,
-    position: Point<Pixels>,
-    free: bool,
-    tape: &tape::SourceTape,
-    playhead: u64,
-  ) {
+  fn update(&mut self, position: Point<Pixels>, free: bool) {
     self.last_position = position;
     if let Kind::Curve(edit, y) = self.kind {
       let delta = f32::from(position.y - y);
@@ -252,24 +243,14 @@ impl Drag {
       }
     };
     let at = (origin + shift).clamp(i128::from(min), i128::from(max)) as u64;
-    let radius = tolerance(self.viewport, self.width);
-    let snap = [
-      Some((playhead, Target::Playhead)),
-      tape.nearest_join(at).map(|ms| (ms, Target::Cut)),
-      Some((0, Target::Start)),
-      Some((duration, Target::End)),
-    ]
-    .into_iter()
-    .flatten()
-    .filter(|&(ms, _)| {
-      !free
-        && shift != 0
-        && (min..=max).contains(&ms)
-        && self.viewport.contains(ms)
-        && ms.abs_diff(at) <= radius
-    })
-    .min_by_key(|(ms, _)| ms.abs_diff(at));
-    let (dest, target) = snap.unwrap_or((at, Target::Position));
+    let (dest, target) = if free || shift == 0 {
+      (at, Target::Position)
+    } else {
+      self
+        .grid
+        .nearest(at, min..=max)
+        .map_or((at, Target::Position), |p| (p.tape_ms, p.target))
+    };
     match &mut self.kind {
       Kind::Curve(..) => (),
       Kind::Edge(handle) => {
@@ -318,6 +299,11 @@ impl Review {
       self.projected_viewport(),
       bounds,
       event,
+      self.snap_grid(
+        self.projected_viewport(),
+        f32::from(bounds.size.width),
+        Operation::Music,
+      ),
     ) else {
       return;
     };
@@ -376,7 +362,7 @@ impl Review {
     };
     // Keep the preview if only the modifier changed before mouse-up.
     if !finish || drag.last_position != position {
-      drag.update(position, free, &self.tape, self.tape_position());
+      drag.update(position, free);
     }
     if !finish {
       self.tape.music_drag = Some(drag);
@@ -415,7 +401,6 @@ mod tests {
 
   #[test]
   fn option_keeps_the_grabbed_sample_and_disables_snapping_on_a_zoomed_tape() {
-    let tape = tape::SourceTape::default();
     let hits = hits::Hits::new(vec![1000, 5754]);
     let mut viewport = Viewport::fit(10_000);
     viewport.zoom(5., 0.5);
@@ -426,6 +411,8 @@ mod tests {
         ..Default::default()
       };
       event.modifiers.alt = alt;
+      let mut grid = Grid::new(viewport, 1000.);
+      grid.add(5200, Target::Playhead, None);
       Drag::begin(
         Placement {
           start_ms: -750,
@@ -436,23 +423,24 @@ mod tests {
         viewport,
         Bounds::new(point(px(100.), px(0.)), size(px(1000.), px(42.))),
         &event,
+        grid,
       )
       .unwrap()
     };
     let mut drag = begin(false);
     assert_eq!(drag.plan.hit, Some(2));
-    drag.update(point(px(700.), px(3.)), false, &tape, 5200);
+    drag.update(point(px(700.), px(3.)), false);
     assert_eq!(drag.plan.target, Target::Playhead);
     assert_eq!(drag.plan.start_ms, -554);
-    drag.update(point(px(700.), px(3.)), true, &tape, 5200);
+    drag.update(point(px(700.), px(3.)), true);
     assert_eq!(drag.plan.target, Target::Position);
     assert_eq!(drag.plan.start_ms, -550);
     let mut free = begin(true);
     assert_eq!(free.plan.hit, None);
     assert_eq!(free.plan.source_ms, 5750);
-    free.update(point(px(697.), px(3.)), true, &tape, 5200);
+    free.update(point(px(697.), px(3.)), true);
     assert_eq!(free.plan.tape_ms, 5194);
     assert_eq!(free.plan.start_ms, -556);
-    assert_eq!(tolerance(Viewport::fit(3_600_000), px(1000.)), 350);
+    assert_eq!(Grid::new(Viewport::fit(3_600_000), 1000.).radius_ms, 350);
   }
 }
