@@ -1,5 +1,5 @@
-//! A picture edit previews its value at the playhead. A transition previews
-//! its new midpoint without changing the saved timeline or the playhead.
+//! A picture edit previews its value at the playhead. A transition follows
+//! the selected boundary or midpoint without moving the playhead.
 //! One worker owns both source decoders for the gesture. Keep at most one
 //! request in flight and send the most recent value after it returns.
 use super::*;
@@ -13,8 +13,15 @@ type Image = Arc<gpui::RenderImage>;
 
 #[derive(Clone, Copy, PartialEq)]
 enum Target {
-  Opacity { time: u64, row: usize, opacity: f64 },
-  Transition(crate::timing::EditPoint),
+  Opacity {
+    time: u64,
+    row: usize,
+    opacity: f64,
+  },
+  Transition {
+    edit: crate::timing::EditPoint,
+    time: u64,
+  },
 }
 
 impl Target {
@@ -28,7 +35,7 @@ impl Target {
           time: b, row: s, ..
         },
       ) => a == b && r == s,
-      (Self::Transition(a), Self::Transition(b)) => a.row == b.row,
+      (Self::Transition { edit: a, .. }, Self::Transition { edit: b, .. }) => a.row == b.row,
       _ => false,
     }
   }
@@ -65,7 +72,9 @@ impl Preview {
             Target::Opacity { time, row, opacity } => {
               renderer.preview_opacity(time, row, opacity, &cancel)?
             }
-            Target::Transition(edit) => renderer.preview_transition(edit, &cancel)?,
+            Target::Transition { edit, time } => {
+              renderer.preview_transition(edit, time, &cancel)?
+            }
           };
           if output.send(monitor::display_image(frame)).is_err() {
             break;
@@ -114,7 +123,10 @@ impl Review {
       return None;
     }
     if let Some(point) = self.proposed_transition() {
-      return Some(Target::Transition(point));
+      return Some(Target::Transition {
+        edit: point,
+        time: self.transition_preview_time(point),
+      });
     }
     let (key, video) = self.proposed_video()?;
     let (time, sample) = self.playhead_sample()?;

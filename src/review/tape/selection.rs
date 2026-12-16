@@ -74,9 +74,11 @@ impl SourceTape {
   }
 
   fn mark_shot(&self, at: u64) -> Result<Marks, String> {
-    let timing = self.timing();
-    let (row, _) = timing.at(at).ok_or("Select a shot on the timeline.")?;
-    let span = timing.dominant_range(row);
+    let row = self
+      .map
+      .placement_at(at)
+      .ok_or("Select a shot on the timeline.")?;
+    let span = self.timing().placement_range(row);
     Ok(Marks {
       start: Some(span.start),
       end: Some(span.end),

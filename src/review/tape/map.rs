@@ -78,7 +78,7 @@ impl Entry {
   }
 
   fn join_ms(&self) -> u64 {
-    self.timing.join_ms(self.row)
+    self.timing.cut_ms(self.row)
   }
 
   pub(super) fn visible_source(&self, viewport: Range<u64>) -> Option<Range<u64>> {
@@ -194,11 +194,10 @@ impl TapeMap {
     recipe: &Recipe,
   ) -> Result<Self, String> {
     let shots = shots.collect::<Vec<_>>();
-    let timing = recipe.timeline(shots.iter().map(|(index, source)| {
-      let id = placements
-        .shot_id(*index)
-        .unwrap_or(&clips[placements.source(*index)].segment_id);
-      (id, source.clone())
+    let timing = recipe.timeline_with_media(shots.iter().map(|(index, source)| {
+      let clip = &clips[placements.source(*index)];
+      let id = placements.shot_id(*index).unwrap_or(&clip.segment_id);
+      (id, source.clone(), clip.into())
     }))?;
     Ok(Self::build(clips, placements, shots, timing))
   }
@@ -378,7 +377,16 @@ impl TapeMap {
     self.entries.get(row)
   }
 
-  // At the midpoint of a transition, selection passes to the incoming shot.
+  // The V1 block under the playhead can differ from the dominant picture
+  // when the transition starts or ends on the cut.
+  pub(super) fn placement_at(&self, ms: u64) -> Option<usize> {
+    self
+      .entries
+      .partition_point(|e| e.join_ms() <= ms)
+      .checked_sub(1)
+  }
+
+  // At the midpoint of a transition, the incoming picture becomes dominant.
   pub(crate) fn at(&self, ms: u64) -> Option<(usize, u64)> {
     self.timing.at(ms)
   }
@@ -396,7 +404,7 @@ impl TapeMap {
   pub(super) fn proposed_join(&self, incoming: usize, source_end: u64) -> Option<u64> {
     let outgoing = incoming.checked_sub(1)?;
     let left = self.entry(outgoing)?;
-    let tail = left.end_ms - self.entry(incoming)?.join_ms();
+    let tail = self.timing.body(outgoing).end - self.entry(incoming)?.join_ms();
     let end = self.outgoing_position(outgoing, source_end)?;
     Some(end.saturating_sub(tail).max(left.start_ms))
   }
@@ -405,7 +413,7 @@ impl TapeMap {
   // clip's first instant would wrap a negative shuttle to that clip's end.
   pub(super) fn playback_at(&self, ms: u64, rate: f32) -> Option<(usize, u64)> {
     let (row, source) = self.at(ms)?;
-    if rate < 0. && row > 0 && ms == self.entries[row].join_ms() {
+    if rate < 0. && row > 0 && ms == self.timing.join_ms(row) {
       return Some((row - 1, self.entries[row - 1].source_at(ms)));
     }
     Some((row, source))

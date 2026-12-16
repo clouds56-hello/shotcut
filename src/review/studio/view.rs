@@ -77,7 +77,7 @@ impl Review {
         .when(width > px(335.), |d| {
           d.child(div().flex_none().child(label))
         })
-        .child(timecode(format_time(point.center())).text_size(px(14.)));
+        .child(timecode(format_time(self.transition_preview_time(point))).text_size(px(14.)));
     }
     if let Some(frame) = self.viewer_skim()
       && let skim::Item::Pool(item) = frame.item

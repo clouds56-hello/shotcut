@@ -250,7 +250,7 @@ impl Plan {
           .recipe
           .program_layer(&shot.id, timeline, point, time_ms)
       } else if framing {
-        let local = time_ms.saturating_sub(timeline.start_ms(point.row));
+        let local = timeline.shot_ms(point.row, time_ms);
         self.recipe.layer(&shot.id, point.source_ms, local as f64)
       } else {
         Layer::default()
@@ -344,12 +344,11 @@ impl<'a> Renderer<'a> {
   pub(crate) fn preview_transition(
     &mut self,
     edit: crate::timing::EditPoint,
+    time: u64,
     cancel: &AtomicBool,
   ) -> Result<Frame, String> {
     let timing = self.plan.timeline.preview_edit(edit.row, edit.transition)?;
-    let image = self
-      .plan
-      .picture_on(&timing, edit.center(), View::Program)?;
+    let image = self.plan.picture_on(&timing, time, View::Program)?;
     self.draw(&image, cancel)
   }
 

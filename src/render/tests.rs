@@ -22,6 +22,7 @@ fn plan(path: &Path) -> Plan {
       Transition {
         kind: TransitionKind::Dissolve,
         duration_ms: 500,
+        ..Default::default()
       },
     ),
     (
@@ -814,4 +815,58 @@ fn video_fades_are_per_placement_and_never_dim_source_or_framing() {
     plan.picture(0, View::Program).unwrap().first.layer.opacity,
     1.
   );
+}
+
+#[test]
+fn fixed_alignment_keeps_a1_on_the_source_clock_in_full_and_partial_mixes() {
+  use crate::timing::{Alignment, Media};
+  let work = tempfile::tempdir().unwrap();
+  let mut p = stereo_plan(work.path());
+  let cancel = AtomicBool::new(false);
+  let media = Media::Video {
+    start: 0,
+    end: 6000,
+  };
+  let mut paths = std::collections::HashSet::new();
+  for (alignment, at, expected) in [
+    (Alignment::Start, 2700, 5120_i16),
+    (Alignment::Center, 2600, 2048),
+    (Alignment::End, 2300, 8192),
+  ] {
+    p.timeline = Timeline::with_media([
+      (
+        p.shots[0].source.clone(),
+        Speed::default(),
+        Transition {
+          alignment,
+          kind: TransitionKind::Dissolve,
+          duration_ms: 400,
+        },
+        media,
+      ),
+      (
+        p.shots[1].source.clone(),
+        Speed::default(),
+        Transition::default(),
+        media,
+      ),
+    ])
+    .unwrap();
+    assert_eq!(p.timeline.duration_ms(), 5000);
+    let path = cached_audio(&p, 2000..3200, work.path(), &cancel).unwrap();
+    let full = fs::read(&path).unwrap();
+    assert!(paths.insert(path));
+    let sample = |ms: usize, ch: usize| {
+      let i = 44 + (ms - 2000) * 192 + ch * 2;
+      i16::from_le_bytes([full[i], full[i + 1]])
+    };
+    assert!(
+      sample(at, 0).abs_diff(expected) <= 1,
+      "{alignment:?} {}",
+      sample(at, 0)
+    );
+    assert!(sample(at, 1).abs_diff(8192) <= 1);
+    let part = fs::read(cached_audio(&p, 2350..2760, work.path(), &cancel).unwrap()).unwrap();
+    assert_eq!(&part[44..], &full[44 + 350 * 192..44 + 760 * 192]);
+  }
 }

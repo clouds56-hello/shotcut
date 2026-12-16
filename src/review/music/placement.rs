@@ -170,7 +170,7 @@ impl Request {
       (None, Some(shot)) => {
         let row = view.locate(None, Some(shot))?;
         (
-          view.tape.timing().join_ms(row),
+          view.tape.timing().cut_ms(row),
           if row == 0 { Target::Start } else { Target::Cut },
         )
       }

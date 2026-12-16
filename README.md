@@ -96,7 +96,7 @@ Each named sequence has its own ordered shots, playhead and saved versions. Pres
 
 Press **I** where the action starts and **O** on the last frame you want to see. The amber range can span several shots. The ruler dims the footage outside it and the overview keeps the whole range visible when you zoom in.
 
-- Press **X** to mark the current shot. During a dissolve, the selection changes shots at the midpoint.
+- Press **X** to mark the V1 block under the playhead. A fixed transition uses the cyan cut line as the boundary. A plain overlap uses its midpoint.
 - Drag either amber handle to adjust the range. Escape cancels the drag. Shift-click an In or Out button to jump there, or Option-click it to clear that edge.
 - Click the amber duration or press **Z** to zoom to the range. **Shift-Z** returns to the full timeline.
 - Press **/** to watch once and stop on the last included picture. **⌘L** starts or stops a loop. **Option-/** previews the area around the playhead without changing the marks.
@@ -468,11 +468,14 @@ Use Shift-Up and Shift-Down or the marker buttons to visit clip markers across t
 Hover near the bottom of a V1 picture where it meets the next shot. Click the transition icon to inspect the cut, or double-click to add a dissolve. With the timeline focused, **Command-T** applies a one-second dissolve at the nearest edit, shortened to fit the two shots. On a dense or shallow track, open **Transition** in the Inspector and use the arrows beside the shot names to choose the pair.
 
 - Choose a hard cut, cross dissolve, fade through black, whip pan or blur dissolve. Switching between effects keeps the duration. A hard cut removes the overlap.
-- Drag either amber handle at the bottom of the overlap, or use the duration slider. Hold Option for millisecond precision. Click a number to enter frames or milliseconds. Use ↑ and ↓ to step by one, or hold Shift to step by ten. **≈fr** means the frame count is rounded.
-- Program previews the proposed midpoint. The Inspector shows the change in sequence length and the new total. Release the handle or press Enter to commit one change. Escape cancels. A duration of zero restores a cut.
-- Use **Start**, **Middle** and **End** to check the first blended frame, the midpoint and the first frame after the effect. Click the loop icon to hear the surrounding cut. Click again to return to the midpoint.
+- To keep a cut on a beat, choose **Start on cut**, **Center on cut** or **End on cut** in the alignment row. The cyan line marks the cut and the amber band shows the blend. Clicking an alignment on a hard cut adds a dissolve.
+- Drag an amber handle at the bottom of the band or use the duration slider. The fixed edge stays put. For a centered blend both edges move together. Hold Option for millisecond precision. Click a number to enter frames or milliseconds. Use ↑ and ↓ to step by one, or hold Shift to step by ten. **≈fr** means the frame count is rounded.
+- Program previews the midpoint by default. Click **Start** or **End** before resizing to follow that edge in the viewer. **End** shows the first frame after the transition. Click **Middle** to check the blend or the loop icon to play the surrounding cut.
+- The Inspector shows the change in sequence length and the new total. Release the handle or press Enter to commit one change. Escape cancels. A duration of zero restores a cut.
 
-Both source trims stay intact. A longer overlap brings the incoming shot and later shots forward. For example, adding 12 frames at 30 fps shortens the sequence by 400 ms. Music stays on its own A2 clock, so check the next downbeat after a change. Agents can [inspect limits and try a duration before applying it](docs/timing.md#overlap-two-shots).
+Fixed cuts use extra media inside the original clips. For **Start** leave room after the first shot's out point. For **End** leave room before the next shot's in point. **Center** needs both. A photo can hold its edge frame. Hover over a button to see how much fits. Switching alignment can shorten the effect to fit. Unavailable choices explain which side needs room.
+
+The first icon, **Overlap**, keeps the original timing behavior and works with untrimmed clips. It is the default for a new Command-T dissolve. A 12-frame overlap at 30 fps brings the next shot and all later shots forward by 400 ms. Switching it to a fixed cut restores those 400 ms. A2 stays on its own clock. Agents can [inspect all four limits and try an alignment](docs/timing.md#align-a-transition-to-a-fixed-cut).
 
 ### Fade a shot or a photo
 

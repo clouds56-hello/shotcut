@@ -40,8 +40,14 @@ impl Drag {
   fn update(&mut self, x: Pixels, free: bool) {
     self.last = x;
     let dx = f64::from(f32::from(x - self.origin));
+    let dx =
+      if self.original.transition.alignment == Alignment::Center && self.handle != Handle::Slider {
+        2. * dx
+      } else {
+        dx
+      };
     let ms = self.original.transition.duration_ms;
-    let limit = self.original.max_duration_ms;
+    let limit = self.original.max_duration_ms();
     let raw = match self.handle {
       Handle::Slider => dx * self.ms_per_px,
       _ if dx.abs() < 1. => {
@@ -58,6 +64,11 @@ impl Drag {
     } else {
       frame_start(frames(raw).max(1)).min(limit)
     };
+    let duration = if self.original.transition.alignment == Alignment::Center && duration == 1 {
+      2
+    } else {
+      duration
+    };
     self.preview = self.original.resized(duration);
   }
 }
@@ -68,6 +79,7 @@ impl Review {
       return Value::Null;
     };
     let mut info = self.edit_view(None).transition_info(drag.preview);
+    info["preview_ms"] = json!(self.transition_preview_time(drag.preview));
     info["handle"] = json!(drag.handle);
     info
   }
@@ -157,8 +169,10 @@ impl Review {
     let next = self.proposed_transition()?;
     let old = self.tape.timing().edit_point(next.row)?;
     let ms = next.transition.duration_ms;
-    let delta = i128::from(old.transition.duration_ms) - i128::from(ms);
-    let label = if ms == 0 {
+    let delta = i128::from(old.transition.ripple_ms()) - i128::from(next.transition.ripple_ms());
+    let label = if !old.transition.alignment.is_overlap() {
+      format!("{ms} ms   ·   Cut {}", format_time(next.anchor()))
+    } else if ms == 0 {
       format!("Cut   ·   Timeline {delta:+} ms")
     } else {
       format!("{ms} ms   ·   Timeline {delta:+} ms")
@@ -169,7 +183,7 @@ impl Review {
       .tape
       .transition_drag
       .is_some_and(|d| d.handle == Handle::End);
-    let range = if right {
+    let range = if right && old.transition.alignment.is_overlap() {
       old.start()..old.start().saturating_add(ms)
     } else {
       next.start()..next.end_ms
@@ -189,6 +203,10 @@ impl Review {
               .border_color(rgb(TRANSITION)),
           )
         })
+        .when_some(
+          super::alignment::cut_line(view, next, width, height),
+          |d, pin| d.child(pin.top(px(top))),
+        )
         .child(waveforms::drag_guide(label, x, width, bottom, TRANSITION)),
     )
   }
@@ -228,14 +246,19 @@ impl Review {
       let active = current && self.studio.section == studio::Section::Transition;
       let cut = point.transition.kind == TransitionKind::Cut;
       if cut {
-        let before = pixel(point.end_ms) - pixel(timing.join_ms(row));
-        let after = pixel(timing.dominant_range(row + 1).end) - pixel(point.end_ms);
+        let before = pixel(point.end_ms) - pixel(timing.cut_ms(row));
+        let after = pixel(timing.placement_range(row + 1).end) - pixel(point.end_ms);
         if before.min(after) < 16. {
           continue;
         }
       }
       for edge in [Handle::Start, Handle::End] {
-        if cut && edge == Handle::End {
+        if cut && edge == Handle::End
+          || matches!(
+            (point.transition.alignment, edge),
+            (Alignment::Start, Handle::Start) | (Alignment::End, Handle::End)
+          )
+        {
           continue;
         }
         let time = if edge == Handle::Start {
@@ -312,7 +335,7 @@ impl Review {
                 cx.stop_propagation();
                 if v.can_edit_transition() && v.tape.timing().edit_point(row) == Some(point) {
                   v.focus_player(w, cx);
-                  if e.click_count == 2 && point.max_duration_ms > 0 {
+                  if e.click_count == 2 && point.max_duration_ms() > 0 {
                     v.commit_transition(point, point.standard(), cx);
                   } else {
                     v.focus_transition(point, cx);
@@ -355,9 +378,15 @@ mod tests {
       transition: Transition {
         kind: TransitionKind::Blur,
         duration_ms: 425,
+        ..Default::default()
       },
       end_ms: 1700,
-      max_duration_ms: 610,
+      limits: crate::timing::Limits {
+        overlap: 610,
+        start: 410,
+        end: 300,
+        center: 600,
+      },
     };
     for (handle, dir) in [(Handle::Start, -1.), (Handle::End, 1.)] {
       let mut d = Drag {

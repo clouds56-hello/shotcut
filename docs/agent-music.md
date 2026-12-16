@@ -131,7 +131,7 @@ Send one operation per `music.volume` request. The examples below replace the cu
 ```
 
 - Choose exactly one source point. `source_ms` counts from the beginning of the song. `hit` is the one-based index in the complete list of detected attacks, even when hit markers are hidden. The first result on a page has index `offset + 1`.
-- Use `tape_ms` for an exact output time or `shot_id` for the cut into a shot. The first shot starts at zero. An overlap uses its midpoint. With neither field, the target is the paused playhead or the parked sequence's saved position.
+- Use `tape_ms` for an exact output time or `shot_id` for the cut into a shot. The first shot starts at zero. A [fixed cut](timing.md#align-a-transition-to-a-fixed-cut) uses `cut_ms` even when the blend starts or ends on that cut. An `overlap` uses its midpoint. With neither field, the target is the paused playhead or the parked sequence's saved position.
 - `start_ms = tape_ms - source_ms`. Use a retained hit or source point. An explicit `source_ms` can also refer to the exclusive end of the retained source if at least one millisecond of music remains on the timeline. `delta_ms` is the change from the committed offset.
 - `dry_run:true` returns the same plan without moving A2 or advancing the revision. Both requests support `target_sequence`, `if_timeline` and `if_revision`. Guard the sequence revision when a collaborator might change the audio while the picture stays the same.
 

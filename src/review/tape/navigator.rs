@@ -56,7 +56,7 @@ impl Review {
     } else {
       let map = &self.tape.map;
       divisions(
-        (1..map.entries().len()).map(|row| map.timing().join_ms(row)),
+        (1..map.entries().len()).map(|row| map.timing().cut_ms(row)),
         full,
       )
     }
@@ -70,7 +70,7 @@ impl Review {
     } else {
       let timing = self.tape.map.timing();
       let (row, _) = timing.at(at)?;
-      Some(timing.dominant_range(row))
+      Some(timing.placement_range(row))
     }
   }
 

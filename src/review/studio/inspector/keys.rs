@@ -197,7 +197,7 @@ impl Review {
   pub(in crate::review) fn key_value(&self, row: usize, section: Section, t: u64) -> String {
     let timing = self.tape.timing();
     let source = timing.source_at(row, t as f64).unwrap_or_default();
-    let local = t.saturating_sub(timing.start_ms(row));
+    let local = timing.shot_ms(row, t);
     let id = self.shot_id(self.visible[row]);
     let recipe = &self.tape.recipe;
     let shot = recipe.shots.get(id);

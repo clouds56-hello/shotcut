@@ -72,6 +72,7 @@ impl Sequence {
     let mut resolved =
       drafts::Sequence::assemble(clips, self.shots.iter().map(Into::into).collect())?;
     resolved.effects = self.effects.clone();
+    resolved.validate_handles(clips)?;
     Ok(resolved)
   }
 
@@ -339,7 +340,7 @@ impl Review {
     let timing_matches = imported.map_or_else(
       || !target.tape.recipe.changes_time(),
       |e| {
-        e.effects.transitions == target.tape.recipe.transitions
+        e.effects.same_overlaps(&target.tape.recipe)
           && original
             .iter()
             .all(|s| e.effects.speed(&s.shot_id) == target.tape.recipe.speed(&s.shot_id))

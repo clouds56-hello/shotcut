@@ -19,6 +19,7 @@ fn dissolve(duration_ms: u64) -> Transition {
   Transition {
     kind: TransitionKind::Dissolve,
     duration_ms,
+    ..Default::default()
   }
 }
 
@@ -215,4 +216,177 @@ fn invalid_rates_keys_and_overlaps_are_rejected_before_sampling() {
     .is_err()
   );
   assert!(Timeline::new([shot(0..u64::MAX, cut), shot(0..50, cut)]).is_err());
+}
+
+fn aligned(alignment: Alignment, duration_ms: u64) -> Transition {
+  Transition {
+    alignment,
+    ..dissolve(duration_ms)
+  }
+}
+
+#[test]
+fn alignment_moves_the_blend_while_the_cut_and_source_clocks_stay_put() {
+  let media = Media::Video {
+    start: 100,
+    end: 3500,
+  };
+  let make = |transition| {
+    Timeline::with_media([
+      (1000..2000, speed(1.), transition, media),
+      (1600..2600, speed(1.), Transition::default(), media),
+    ])
+  };
+  let base = make(Transition::default()).unwrap();
+  for (alignment, start, end) in [
+    (Alignment::Start, 1000, 1400),
+    (Alignment::Center, 800, 1200),
+    (Alignment::End, 600, 1000),
+  ] {
+    let join = aligned(alignment, 400);
+    let proposed = base.edit_point(0).unwrap().with(join).unwrap();
+    let timeline = make(join).unwrap();
+    assert_eq!(timeline.edit_point(0), Some(proposed));
+    assert_eq!(timeline.duration_ms(), 2000);
+    assert_eq!(timeline.placement_range(0), 0..1000);
+    assert_eq!(timeline.placement_range(1), 1000..2000);
+    assert_eq!(timeline.position(0, 2000), Some(1000));
+    assert_eq!(timeline.position(1, 1600), Some(1000));
+    assert_eq!(timeline.start_ms(1), start);
+    assert_eq!(timeline.end_ms(0), end);
+    assert_eq!(timeline.transition_midpoint(0), start + 200);
+    let preview = base.preview_edit(0, join).unwrap();
+    for t in 0..2000 {
+      let sample = timeline.sample(t as f64);
+      assert_eq!(sample, preview.sample(t as f64));
+      assert_eq!(sample.second.is_some(), (start..end).contains(&t));
+      for p in std::iter::once(sample.first).chain(sample.second) {
+        let source = t + if p.row == 0 { 1000 } else { 600 };
+        assert_eq!(p.source_ms, source as f64);
+        assert_eq!(timeline.position(p.row, source), Some(t));
+        assert_eq!(
+          timeline.shot_ms(p.row, t),
+          if p.row == 0 {
+            t.min(1000)
+          } else {
+            t.saturating_sub(1000)
+          }
+        );
+      }
+    }
+    let resized = timeline.preview_edit(0, aligned(alignment, 201)).unwrap();
+    assert_eq!(resized.duration_ms(), 2000);
+    assert_eq!(resized.cut_ms(1), 1000);
+    assert_eq!(resized.edit_point(0).unwrap().anchor(), 1000);
+    assert_eq!(
+      resized
+        .preview_edit(0, Transition::default())
+        .unwrap()
+        .duration_ms(),
+      2000
+    );
+    assert_eq!(
+      resized
+        .preview_edit(0, dissolve(201))
+        .unwrap()
+        .duration_ms(),
+      1799
+    );
+  }
+}
+
+#[test]
+fn alignment_limits_include_real_media_edge_rates_stills_and_neighboring_edits() {
+  use Alignment::*;
+  let media = Media::Video {
+    start: 100,
+    end: 2000,
+  };
+  let make = |join| {
+    Timeline::with_media([
+      (600..1800, speed(2.), join, media),
+      (200..400, speed(0.5), aligned(End, 50), media),
+      (0..1000, speed(1.), Transition::default(), Media::Still),
+    ])
+  };
+  let base = make(Transition::default()).unwrap();
+  let point = base.edit_point(0).unwrap();
+  assert_eq!(
+    point.limits,
+    Limits {
+      overlap: 349,
+      start: 100,
+      center: 201,
+      end: 200
+    }
+  );
+  for mode in [Overlap, Start, Center, End] {
+    let limit = point.limits.get(mode);
+    let joined = make(aligned(mode, limit)).unwrap();
+    assert_eq!(joined.edit_point(0).unwrap().limits, point.limits);
+    assert!(make(aligned(mode, limit + 1)).is_err());
+    assert!(point.with(aligned(mode, limit + 1)).is_err());
+    assert_eq!(
+      joined
+        .sample((joined.duration_ms() - 1020) as f64)
+        .second
+        .unwrap()
+        .source_ms,
+      0.
+    );
+  }
+  let center = make(aligned(Center, 201)).unwrap();
+  assert_eq!(center.sample(499.).second.unwrap().source_ms, 149.5);
+  assert_eq!(center.sample(699.75).first.source_ms, 1999.5);
+  assert_eq!(center.placement_range(1), 600..1000);
+  assert_eq!(center.used_source(1), 150..400);
+  let fixed = point.with(aligned(End, 200)).unwrap();
+  assert!(fixed.aligned(Start, false).is_err());
+  assert_eq!(fixed.aligned(Start, true).unwrap(), aligned(Start, 100));
+  assert!(base.preview_edit(1, aligned(End, 400)).is_err());
+}
+
+#[test]
+fn alignment_cannot_borrow_unavailable_frames_or_import_trimmed_freezes() {
+  use Alignment::*;
+  let media = Media::Video {
+    start: 0,
+    end: 1500,
+  };
+  let keys = Speed {
+    rate: 1.,
+    keyframes: vec![key(250, 1., 900), key(750, 1., 600), key(1100, 1., 2000)],
+  };
+  let make = |left: Range<u64>, right: Range<u64>, t| {
+    Timeline::with_media([
+      (left, keys.clone(), t, media),
+      (right, speed(1.), Transition::default(), media),
+    ])
+  };
+  let cut = make(500..1000, 0..500, Transition::default()).unwrap();
+  assert!(cut.edit_point(0).unwrap().aligned(End, true).is_err());
+  let no_tail = make(500..1500, 300..800, Transition::default())
+    .unwrap()
+    .edit_point(0)
+    .unwrap();
+  assert_eq!(no_tail.limits.center, 0);
+  assert_eq!(no_tail.limits.start, 0);
+  assert!(no_tail.aligned(Center, true).is_err());
+  assert!(no_tail.aligned(End, true).is_ok());
+  assert!(make(500..1500, 300..800, aligned(Start, 1)).is_err());
+  assert!(make(500..1000, 0..500, aligned(Center, 400)).is_err());
+  let timeline = make(500..1000, 0..500, aligned(Start, 320)).unwrap();
+  assert_eq!(timeline.cut_ms(1), 1100);
+  assert_eq!(timeline.duration_ms(), 1600);
+  assert!(timeline.sample(280.).first.frozen);
+  let sample = timeline.sample(1210.);
+  assert!(!sample.first.frozen);
+  assert_eq!(sample.first.source_ms, 1110.);
+  assert_eq!(sample.second.unwrap().source_ms, 110.);
+  let unchanged: Transition = serde_json::from_str(r#"{"kind":"whip","duration_ms":500}"#).unwrap();
+  assert_eq!(unchanged.alignment, Overlap);
+  assert_eq!(
+    serde_json::to_string(&unchanged).unwrap(),
+    r#"{"kind":"whip","duration_ms":500}"#
+  );
 }

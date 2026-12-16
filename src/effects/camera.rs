@@ -71,8 +71,7 @@ impl CameraPath {
     row: usize,
     source: &std::ops::Range<u64>,
   ) -> Vec<u64> {
-    let start = timeline.start_ms(row);
-    let end = timeline.end_ms(row);
+    let std::ops::Range { start, end } = timeline.body(row);
     self
       .keyframes
       .iter()

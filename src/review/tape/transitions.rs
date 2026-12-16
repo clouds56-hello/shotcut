@@ -1,5 +1,6 @@
 //! Transition bounds stay on the output clock. Only the button has a minimum
 //! width, so a short dissolve remains findable at fit zoom.
+mod alignment;
 mod editor;
 mod inspector;
 mod resize;
@@ -8,7 +9,7 @@ pub(in crate::review) use inspector::Entry;
 pub(in crate::review) use resize::Drag;
 
 use super::*;
-use crate::timing::{EditPoint, Transition, TransitionKind};
+use crate::timing::{Alignment, EditPoint, Transition, TransitionKind, TransitionPosition};
 use gpui::{MouseDownEvent, PathBuilder, point, rgba};
 use serde_json::{Value, json};
 use std::ops::Range;
@@ -16,6 +17,7 @@ use std::ops::Range;
 #[derive(Default)]
 pub(super) struct Overlays {
   pub(super) bands: Vec<Div>,
+  pub(super) anchors: Vec<Div>,
   pub(super) buttons: Vec<Stateful<Div>>,
   pub(super) slots: Vec<Range<f32>>,
   pub(super) pins: Vec<(Range<f32>, f32)>,
@@ -176,6 +178,11 @@ impl Review {
       }
       let duration = record.end - record.start;
       result.bands.push(band(view, record, width, height));
+      if let Some(point) = timing.edit_point(event.row)
+        && let Some(pin) = alignment::cut_line(view, point, width, height)
+      {
+        result.anchors.push(pin);
+      }
       if self.comparison.active() || self.tape.moving_shot() {
         continue;
       }

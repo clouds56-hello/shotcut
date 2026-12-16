@@ -173,11 +173,16 @@ impl Version {
         .unwrap_or(clip.start_ms..clip.end_ms);
       (key, clip_index, sequence.placements.shot_id(key), source)
     });
-    let timing = sequence.effects.timeline(
-      shots
-        .clone()
-        .map(|(_, index, id, source)| (id.unwrap_or(&clips[index].segment_id), source)),
-    )?;
+    let timing =
+      sequence
+        .effects
+        .timeline_with_media(shots.clone().map(|(_, index, id, source)| {
+          (
+            id.unwrap_or(&clips[index].segment_id),
+            source,
+            (&clips[index]).into(),
+          )
+        }))?;
     let timeline = Timeline::timed(edit.sequence_id.as_deref(), shots, timing);
     let mix = edit.music.as_ref().map_or_else(
       || "No music".into(),

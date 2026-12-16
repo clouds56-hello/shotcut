@@ -266,3 +266,211 @@ fn transition_edits_native_handles_share_the_program_frame_without_changing_hist
     }
   }
 }
+
+#[test]
+#[ignore = "checks fixed edits on an isolated project with original media"]
+fn transition_edits_alignment_keeps_trims_and_beat_and_reopens_with_history() {
+  let (_folder, root, mut v) = setup();
+  let original = v.timeline();
+  let music = v.state["music"].clone();
+  let limits = json!({"overlap":319, "start":599, "center":400, "end":200});
+  assert_eq!(edit(&v)["limits_ms"], limits);
+  let mut set_fixed = set("dissolve", 200);
+  set_fixed["alignment"] = json!("center");
+  set_fixed["inspect"] = json!(true);
+  let mut plan = set_fixed.clone();
+  plan["dry_run"] = json!(true);
+  let estimate = v.call(plan)["data"].take();
+  assert_eq!(estimate["duration_ms"], 1360);
+  assert_eq!(estimate["transition"]["timeline_delta_ms"], 0);
+  assert_eq!(v.timeline(), original);
+  let applied = v.change(set_fixed);
+  assert_eq!(applied["transition"], estimate["transition"]);
+  let centered = v.timeline();
+  assert_eq!(centered["shots"][0]["retained_output"], json!(0..320));
+  assert_eq!(centered["shots"][1]["retained_output"], json!(320..920));
+  assert_eq!(v.state["music"], music);
+  let at = |v: &Viewer, time| {
+    v.call(json!({"op":"effects","action":"sample","time_ms":time}))["data"].take()
+  };
+  for (mode, start, middle, end) in [
+    ("center", 220, 320, 420),
+    ("start", 320, 420, 520),
+    ("end", 120, 220, 320),
+  ] {
+    let mut request =
+      json!({"op":"transition","action":"align","alignment":mode,"inspect":true,"dry_run":true});
+    let predicted = v.call(request.clone())["data"].take();
+    request["dry_run"] = json!(false);
+    let write = v.change(request);
+    assert_eq!(write["transition"], predicted["transition"]);
+    let point = edit(&v);
+    assert_eq!(point["limits_ms"], limits);
+    assert_eq!(point["alignment"], mode);
+    assert_eq!(point["start_ms"], start);
+    assert_eq!(point["center_ms"], middle);
+    assert_eq!(point["end_ms"], end);
+    assert_eq!(point["cut_ms"], 320);
+    assert_eq!(v.state["tape_ms"], middle);
+    let t = v.timeline();
+    assert_eq!(t["duration_ms"], 1360);
+    for row in 0..3 {
+      for field in ["start_ms", "end_ms", "shot_id"] {
+        assert_eq!(t["shots"][row][field], original["shots"][row][field]);
+      }
+    }
+    assert_eq!(t["shots"][2], original["shots"][2]);
+    let a = at(&v, middle);
+    assert_eq!(a["progress"], 0.5);
+    assert_eq!(a["first"]["source_ms"], (1000 + middle) as f64);
+    assert_eq!(a["second"]["source_ms"], (middle - 120) as f64);
+    assert_eq!(a["second"]["shot_ms"], (middle - 320).max(0));
+    assert_eq!(at(&v, end)["transition"], "cut");
+    assert_eq!(v.state["music"], music);
+    let place = v.call(
+      json!({"op":"music","action":"place","shot_id":"cutaway","source_ms":100,"dry_run":true}),
+    );
+    assert_eq!(place["data"]["tape_ms"], 320);
+    for (time, expected) in [(319, 0..320), (320, 320..920)] {
+      v.change(json!({"op":"seek","tape_ms":time}));
+      v.change(json!({"op":"timeline_marks","action":"shot"}));
+      assert_eq!(
+        v.state["timeline_marks"]["range"],
+        json!(expected),
+        "{mode} at {time}"
+      );
+    }
+    v.change(json!({"op":"timeline_marks","action":"clear"}));
+  }
+  let saved = v.timeline();
+  // This frame is inside the incoming handle. A change of alignment must
+  // keep output time even though that handle will no longer be in use.
+  v.change(json!({"op":"seek","tape_ms":232}));
+  v.change(json!({"op":"transition","action":"align","alignment":"start"}));
+  assert_eq!(v.state["tape_ms"], 232);
+  assert_eq!(v.state["music"], music);
+  v.change(json!({"op":"undo"}));
+  assert_eq!(v.timeline(), saved);
+  v.reject(json!({"op":"trim","shots":[{"shot_id":"cutaway","start_ms":100}]}));
+  v.reject(json!({"op":"speed","action":"set_curve","shot_id":"cutaway","speed":{"rate":2}}));
+  v.reject(
+    json!({"op":"effects","action":"replace","recipe":{"transitions":[
+      {"from":"first-shot-id","to":"cutaway","kind":"dissolve","duration_ms":201,"alignment":"end"}
+    ]}}),
+  );
+  assert_eq!(v.timeline(), saved);
+  v.change(json!({"op":"transition","action":"standard","alignment":"start","inspect":true}));
+  assert_eq!(edit(&v)["duration_ms"], 599);
+  v.reject(json!({"op":"transition","action":"align","alignment":"end"}));
+  let fit = v.change(
+    json!({"op":"transition","action":"align","alignment":"end","fit":true,"inspect":true}),
+  );
+  assert_eq!(fit["transition"]["duration_ms"], 200);
+  assert_eq!(v.timeline(), saved);
+  v.change(json!({"op":"transition","action":"align","alignment":"overlap","inspect":true}));
+  assert_eq!(v.timeline()["duration_ms"], 1160);
+  v.change(json!({"op":"undo"}));
+  assert_eq!(v.timeline(), saved);
+  v.change(json!({"op":"edit","action":"save"}));
+  drop(v);
+  fs::remove_file(root.join("s")).unwrap();
+  let v = open(&root);
+  assert_eq!(v.timeline(), saved);
+  assert_eq!(edit(&v)["alignment"], "end");
+}
+
+#[cfg(feature = "visual-tests")]
+#[test]
+#[ignore = "checks fixed cut buttons and handles on a narrow hidden timeline"]
+fn transition_edits_alignment_buttons_resize_and_preview_only_the_moving_edges() {
+  let (_folder, _root, mut v) = setup();
+  prepare(&mut v);
+  v.change(click("transition-select"));
+  v.change(click("align-center"));
+  assert_eq!(edit(&v)["duration_ms"], 400);
+  v.change(click("align-end"));
+  assert_eq!(edit(&v)["duration_ms"], 200);
+  let center = |v: &Viewer| image::imageops::crop_imm(&v.capture(), 194, 102, 160, 78).to_image();
+  for (mode, grip, dx) in [
+    ("start", "transition-end", -19),
+    ("end", "transition-start", 19),
+    ("center", "transition-start", 19),
+  ] {
+    v.change(click(&format!("align-{mode}")));
+    let point = edit(&v);
+    assert_eq!(point["alignment"], mode);
+    let original = v.timeline();
+    v.change(json!({"op":"test_monitor","control":grip,"drag_px":dx,"down":true}));
+    let pending = v.state["effects"]["transition_drag"].clone();
+    assert_eq!(pending["timeline_delta_ms"], 0);
+    assert_eq!(pending["cut_ms"], 320);
+    assert_eq!(pending["alignment"], mode);
+    assert_eq!(v.timeline(), original);
+    let frame = center(&v);
+    v.change(json!({"op":"test_monitor","control":grip,"down":false}));
+    assert_eq!(v.timeline()["duration_ms"], 1360);
+    assert_eq!(edit(&v)["duration_ms"], pending["duration_ms"]);
+    assert_eq!(v.state["tape_ms"], pending["center_ms"]);
+    assert!(center(&v) == frame, "{mode} frame changed on release");
+    v.change(json!({"op":"undo"}));
+    assert_eq!(v.timeline(), original);
+    v.change(json!({"op":"transition","action":"select","from":"first-shot-id","to":"cutaway"}));
+  }
+  v.change(click("align-overlap"));
+  assert_eq!(v.timeline()["duration_ms"], 1160);
+  v.change(click("transition-cut"));
+  assert_eq!(v.timeline()["duration_ms"], 1360);
+}
+
+#[cfg(feature = "visual-tests")]
+#[test]
+#[ignore = "checks the selected transition boundary against the hidden Program viewer"]
+fn transition_edits_follow_the_selected_edge_during_drag_and_entry() {
+  let (_folder, _root, mut v) = setup();
+  prepare(&mut v);
+  v.reject(json!({"op":"transition","action":"standard","at":"end"}));
+  v.reject(json!({"op":"transition","action":"select","at":"unknown"}));
+  v.change(
+    json!({"op":"transition","action":"standard","alignment":"center","inspect":true,"at":"end"}),
+  );
+  assert_eq!(v.state["tape_ms"], 520);
+  let original = v.timeline();
+  let picture = |v: &Viewer| image::imageops::crop_imm(&v.capture(), 194, 102, 160, 78).to_image();
+  let first = picture(&v);
+  for cancel in [true, false] {
+    v.change(json!({"op":"test_monitor","control":"transition-end","drag_px":-25,"down":true}));
+    let proposed = v.state["effects"]["transition_drag"].clone();
+    assert_eq!(proposed["preview_ms"], proposed["end_ms"]);
+    let end = proposed["end_ms"].as_u64().unwrap();
+    assert!((321..520).contains(&end));
+    assert_eq!(v.state["tape_ms"], 520);
+    assert_eq!(v.timeline(), original);
+    let shown = picture(&v);
+    if cancel {
+      v.change(click("key-escape"));
+      assert_eq!(v.state["tape_ms"], 520);
+      assert!(picture(&v) == first);
+      assert_eq!(v.timeline(), original);
+    } else {
+      v.change(json!({"op":"test_monitor","control":"transition-end","down":false}));
+      assert_eq!(v.state["tape_ms"], end);
+      assert!(picture(&v) == shown);
+    }
+  }
+  v.change(json!({"op":"transition","action":"select","at":"start"}));
+  assert_eq!(v.state["tape_ms"], edit(&v)["start_ms"]);
+  v.change(click("transition-ms"));
+  v.change(click("transition:124"));
+  let input = v.call(json!({"op":"effects","action":"inspect"}));
+  assert_eq!(input["data"]["inspector"]["transition"]["preview_ms"], 258);
+  let shown = picture(&v);
+  v.change(click("key-enter"));
+  assert_eq!(v.state["tape_ms"], 258);
+  assert!(picture(&v) == shown);
+  v.change(click("transition-go-end"));
+  assert_eq!(v.state["tape_ms"], 382);
+  v.change(click("transition-frames"));
+  v.change(click("transition:6"));
+  v.change(click("key-enter"));
+  assert_eq!(v.state["tape_ms"], 420);
+}

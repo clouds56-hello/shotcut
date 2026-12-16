@@ -179,6 +179,7 @@ fn read_only(command: &Value) -> bool {
               | "set_curve"
               | "set"
               | "standard"
+              | "align"
               | "apply"
               | "bypass"
               | "replace"
@@ -904,7 +905,7 @@ impl Review {
           "schema_version":1,"operations":OPS, "time_unit":"ms", "shot_base":1,
           "effects_actions":["list","sample","keys","inspect","hold","patch","replace","bypass","view","loop_join"],
           "camera_actions":["recommend","apply"],"shot_actions":["patch","fade_to_playhead"],"speed_actions":["set_curve"],
-          "transition_actions":["inspect","select","standard","set"],"render_actions":["frame","range","export","status","cancel"],
+          "transition_actions":["inspect","select","standard","set","align"],"render_actions":["frame","range","export","status","cancel"],
           "render_status":{"is_current":true,"changed_inputs":["timeline","music"],"kind":["frame","range","export"],"range_unit":"ms","dimensions":true,"view":true},
           "timecode":{"format":"HH:MM:SS:FF","fps":crate::render::FPS,"drop_frame":false,"relative":true},
           "source_time":{"format":"[H:]MM:SS.mmm","relative":true},
@@ -947,7 +948,9 @@ impl Review {
         });
         capabilities["transition"] = json!({
           "kinds":["cut","dissolve","fade","whip","blur"],"duration_units":["duration_ms","duration_frames"],
-          "fps":crate::render::FPS,"standard_ms":1000,"timing":"overlap","inspect_after_edit":true
+          "fps":crate::render::FPS,"standard_ms":1000,"timing":"overlap","inspect_after_edit":true,
+          "alignments":["overlap","start","center","end"],"handles":"clip_bounds",
+          "positions":["start","middle","end"]
         });
         capabilities["clip_video"] = json!({
           "op":"shot","action":"patch","field":"video","inspector_section":"video",

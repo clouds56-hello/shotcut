@@ -83,7 +83,7 @@ The solver limits the crop to the available source pixels. A tight zoom, an edge
 }
 ```
 
-Camera time defaults to absolute source milliseconds. `shot_ms` starts at the beginning of the retimed placement, so the move can continue through a hold. Keys are strictly increasing. Use `linear`, `ease_in_out` or `monotone` interpolation. The last option uses cubic Hermite interpolation with zero tangents at extrema and endpoints. Outside the keyed interval the camera holds the nearest endpoint. See [camera coordinates and filter parameters](compositor.md).
+Camera time defaults to absolute source milliseconds. `shot_ms` starts at the beginning of the retimed placement, so the move can continue through a hold. When a [fixed transition](timing.md#align-a-transition-to-a-fixed-cut) extends the shot, `shot_ms` holds at the nearest edge during the extra frames. Source time follows the extra media. Keys are strictly increasing. Use `linear`, `ease_in_out` or `monotone` interpolation. The last option uses cubic Hermite interpolation with zero tangents at extrema and endpoints. Outside the keyed interval the camera holds the nearest endpoint. See [camera coordinates and filter parameters](compositor.md).
 
 ```jsonl
 {"op":"effects","action":"patch","patch":{"look":{"color":{"contrast":0.1},"filters":{"lut":"daylight.cube","lut_strength":0.4}}}}

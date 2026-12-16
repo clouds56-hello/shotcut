@@ -31,10 +31,8 @@ impl tape::SourceTape {
         .grade_keys
         .iter()
         .filter_map(|k| {
-          timing
-            .start_ms(row)
-            .checked_add(k.time_ms)
-            .filter(|t| *t <= timing.end_ms(row))
+          let body = timing.body(row);
+          body.start.checked_add(k.time_ms).filter(|t| *t <= body.end)
         })
         .collect(),
       _ => Vec::new(),

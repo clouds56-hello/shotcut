@@ -31,9 +31,9 @@ impl Unit {
   }
   fn limit(self, point: EditPoint) -> u64 {
     if self == Self::Ms {
-      point.max_duration_ms
+      point.max_duration_ms()
     } else {
-      frame_at(point.max_duration_ms)
+      frame_at(point.max_duration_ms())
     }
   }
 }
@@ -68,22 +68,29 @@ impl Entry {
     } else {
       frame_start(n)
     };
-    Some(self.point.resized(ms))
+    let next = self.point.resized(ms);
+    (next.transition.duration_ms == ms).then_some(next)
   }
 }
 
 impl EditPoint {
   pub(super) fn resized(self, ms: u64) -> Self {
-    let duration_ms = ms.min(self.max_duration_ms);
+    let duration_ms = ms.min(self.max_duration_ms());
     let kind = match (duration_ms, self.transition.kind) {
       (0, _) => TransitionKind::Cut,
       (_, TransitionKind::Cut) => TransitionKind::Dissolve,
       (_, kind) => kind,
     };
-    Self {
-      transition: Transition { kind, duration_ms },
-      ..self
-    }
+    let next = if kind == TransitionKind::Cut {
+      Transition::default()
+    } else {
+      Transition {
+        kind,
+        duration_ms,
+        ..self.transition
+      }
+    };
+    self.with(next).unwrap_or(self)
   }
 }
 
@@ -236,7 +243,7 @@ impl Review {
       .flex()
       .gap_1()
       .items_center()
-      .h(px(30.))
+      .h(px(26.))
       .children(choices.map(|(kind, icon, id, label)| {
         let selected = shown.transition.kind == kind;
         let duration_ms = if kind == Cut {
@@ -260,7 +267,7 @@ impl Review {
             }
           )
         };
-        let button = icon_button(id, icon, selected, tip).h(px(25.)).flex_1();
+        let button = icon_button(id, icon, selected, tip).h(px(23.)).flex_1();
         if !self.can_edit_transition() || (kind != Cut && duration_ms == 0) {
           return button
             .cursor_default()
@@ -270,7 +277,16 @@ impl Review {
         let button = button.when(self.offscreen, |d| d.child(self.measure_monitor(id)));
         button.on_click(cx.listener(move |v, _, w, cx| {
           v.focus_player(w, cx);
-          v.commit_transition(point, Transition { kind, duration_ms }, cx);
+          let next = if kind == Cut {
+            Transition::default()
+          } else {
+            Transition {
+              kind,
+              duration_ms,
+              ..point.transition
+            }
+          };
+          v.commit_transition(point, next, cx);
         }))
       }))
   }
@@ -281,7 +297,7 @@ impl Review {
     shown: EditPoint,
     cx: &Context<Self>,
   ) -> Stateful<Div> {
-    let limit = point.max_duration_ms;
+    let limit = point.max_duration_ms();
     let held = self.tape.transition_drag.is_some();
     let (track, bounds) = self.clip_slider(
       "transition-duration",
@@ -354,7 +370,7 @@ impl Review {
     div()
       .flex()
       .gap_1()
-      .h(px(25.))
+      .h(px(22.))
       .items_center()
       .child(arrow(false))
       .child(name(row).text_right())
@@ -374,68 +390,64 @@ impl Review {
       ("transition-go-middle", "Middle", point.center()),
       ("transition-go-end", "End", point.end_ms),
     ];
-    div()
-      .flex()
-      .gap_1()
-      .pt_1()
-      .children(
-        locations
-          .into_iter()
-          .take(if cut { 1 } else { 3 })
-          .map(|(id, label, ms)| {
-            let at = if preview {
-              point.center()
-            } else {
-              self.tape_position()
-            };
-            let selected = at == ms;
-            let tip = format!("Go to {}    {}", label.to_lowercase(), format_time(ms));
-            let item = div()
-              .id(id)
-              .relative()
-              .role(gpui::Role::Button)
-              .aria_label(tip.clone())
-              .tooltip(hint(tip))
-              .h(px(36.))
-              .flex_1()
-              .min_w(px(0.))
-              .flex()
-              .flex_col()
-              .items_center()
-              .justify_center()
-              .rounded(px(3.))
-              .bg(rgb(if selected { 0x45351f } else { BASE }))
-              .text_color(rgb(if selected { TRANSITION } else { MUTED }))
-              .text_size(px(10.))
-              .child(label)
-              .child(
-                timecode(format_time(ms))
-                  .text_size(px(10.))
-                  .text_color(rgb(if selected { TRANSITION } else { TEXT })),
-              );
-            if preview || self.require_sequence_seek().is_err() {
-              return item;
-            }
-            #[cfg(feature = "visual-tests")]
-            let item = item.when(self.offscreen, |b| b.child(self.measure_monitor(id)));
-            item
-              .cursor_pointer()
-              .hover(|s| s.bg(rgb(RAISED)))
-              .on_click(cx.listener(move |v, _, w, cx| {
-                if v.tape.timing().edit_point(point.row) == Some(point)
-                  && v
-                    .jump_to_key(point.row, studio::Section::Transition, ms, false, cx)
-                    .is_ok()
-                {
-                  v.focus_player(w, cx);
-                }
-              }))
-          }),
-      )
+    div().flex().gap_1().pt(px(2.)).children(
+      locations
+        .into_iter()
+        .take(if cut { 1 } else { 3 })
+        .map(|(id, label, ms)| {
+          let at = if preview {
+            self.transition_preview_time(point)
+          } else {
+            self.tape_position()
+          };
+          let selected = at == ms;
+          let tip = format!("Go to {}    {}", label.to_lowercase(), format_time(ms));
+          let item = div()
+            .id(id)
+            .relative()
+            .role(gpui::Role::Button)
+            .aria_label(tip.clone())
+            .tooltip(hint(tip))
+            .h(px(32.))
+            .flex_1()
+            .min_w(px(0.))
+            .flex()
+            .flex_col()
+            .items_center()
+            .justify_center()
+            .rounded(px(3.))
+            .bg(rgb(if selected { 0x45351f } else { BASE }))
+            .text_color(rgb(if selected { TRANSITION } else { MUTED }))
+            .text_size(px(10.))
+            .child(label)
+            .child(
+              timecode(format_time(ms))
+                .text_size(px(10.))
+                .text_color(rgb(if selected { TRANSITION } else { TEXT })),
+            );
+          if preview || self.require_sequence_seek().is_err() {
+            return item;
+          }
+          #[cfg(feature = "visual-tests")]
+          let item = item.when(self.offscreen, |b| b.child(self.measure_monitor(id)));
+          item
+            .cursor_pointer()
+            .hover(|s| s.bg(rgb(RAISED)))
+            .on_click(cx.listener(move |v, _, w, cx| {
+              if v.tape.timing().edit_point(point.row) == Some(point)
+                && v
+                  .jump_to_key(point.row, studio::Section::Transition, ms, false, cx)
+                  .is_ok()
+              {
+                v.focus_player(w, cx);
+              }
+            }))
+        }),
+    )
   }
 
   pub(in crate::review) fn transition_editor(&self, cx: &Context<Self>) -> Div {
-    let panel = div().px_2().py_1().text_size(px(11.)).bg(rgb(0x16191d));
+    let panel = div().px_2().py(px(2.)).text_size(px(11.)).bg(rgb(0x16191d));
     let preview = self.proposed_transition();
     let Some(point) = preview
       .and_then(|p| self.tape.timing().edit_point(p.row))
@@ -449,12 +461,14 @@ impl Review {
     };
     let shown = preview.unwrap_or(point);
     let ms = shown.transition.duration_ms;
-    let delta = i128::from(point.transition.duration_ms) - i128::from(ms);
-    let unavailable = point.max_duration_ms == 0;
-    let summary = if unavailable {
+    let delta = i128::from(point.transition.ripple_ms()) - i128::from(shown.transition.ripple_ms());
+    let unavailable = point.max_duration_ms() == 0;
+    let summary = if !shown.transition.alignment.is_overlap() && delta == 0 {
+      format!("Cut {}", format_time(shown.anchor()))
+    } else if unavailable {
       "No room for overlap".into()
     } else if delta == 0 {
-      format!("Max {} ms", point.max_duration_ms)
+      format!("Max {} ms", point.max_duration_ms())
     } else {
       format!("Timeline {delta:+} ms")
     };
@@ -484,16 +498,17 @@ impl Review {
     let approximate = frame_start(frames(ms)) != ms;
     let total = self
       .tape_duration()
-      .saturating_add(point.transition.duration_ms)
-      .saturating_sub(ms);
+      .saturating_add(point.transition.ripple_ms())
+      .saturating_sub(shown.transition.ripple_ms());
     panel
       .child(self.transition_pair(point, cx))
       .child(self.transition_types(point, shown, cx))
+      .child(self.alignment_controls(point, shown, cx))
       .child(
         div()
           .flex()
           .items_center()
-          .h(px(29.))
+          .h(px(25.))
           .gap_1()
           .child(div().flex_1().text_color(rgb(MUTED)).child("Duration"))
           .child(self.transition_number(point, shown, Unit::Frames, cx))

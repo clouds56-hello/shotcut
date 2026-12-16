@@ -143,7 +143,7 @@ impl Review {
       }
       row.children(visible.clone().filter_map(|i| {
         let entry = &tape.entries()[i];
-        let span = timing.dominant_range(i);
+        let span = timing.placement_range(i);
         let left = (fraction(span.start) * track_width).round();
         let right = (fraction(span.end) * track_width).round();
         if right - left < 1. {
@@ -188,7 +188,7 @@ impl Review {
     let mut grid = FrameGrid::new(viewport, track_width, TAPE_THUMBNAILS.saturating_sub(count));
     grid.fill_shots(film_height);
     let selection = (preview && visible.contains(&active)).then(|| {
-      let span = timing.dominant_range(active);
+      let span = timing.placement_range(active);
       let left = (fraction(span.start) * track_width).round();
       let right = (fraction(span.end) * track_width).round();
       div()
@@ -224,7 +224,7 @@ impl Review {
       let entry = &tape.entries()[i];
       let selected = active == i;
       let highlighted = hover.is_some_and(|(row, _)| row == i);
-      let span = timing.dominant_range(i);
+      let span = timing.placement_range(i);
       let left = (fraction(span.start) * track_width).round();
       let right = (fraction(span.end) * track_width).round();
       let cell_width = right - left;
@@ -266,8 +266,7 @@ impl Review {
         0x2b3b4a
       };
       // Neither transitions nor zoom should shorten a photo's displayed hold.
-      let hold =
-        (preview && source.image_sha256.is_some()).then(|| timing.end_ms(i) - timing.start_ms(i));
+      let hold = (preview && source.image_sha256.is_some()).then(|| timing.body_duration(i));
       let handle = handles.then(|| self.shot_handle(i, cell_width, selected, hold, cx));
       let cell = div()
         .absolute()
@@ -382,7 +381,7 @@ impl Review {
               if span.end - span.start < 39. {
                 return cell;
               }
-              let duration = timing.end_ms(i) - timing.start_ms(i);
+              let duration = timing.body_duration(i);
               cell.child(
                 div()
                   .absolute()
@@ -508,7 +507,8 @@ impl Review {
           .children(filmstrip)
           .children(cells)
           .children(overlays.bands)
-          .children(selection),
+          .children(selection)
+          .children(overlays.anchors),
       )
       .children(audio)
       .when(lanes.height() > 0., |strip| strip.child(graph))

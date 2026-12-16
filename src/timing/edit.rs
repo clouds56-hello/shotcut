@@ -1,16 +1,51 @@
-//! Transitions overlap two retained shots. The end of the outgoing shot
-//! stays put and the incoming shot and everything after it move together.
+//! Edit timing and limits shared by interactive previews and saved decisions.
 use super::*;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub(crate) struct Limits {
+  pub overlap: u64,
+  pub start: u64,
+  pub center: u64,
+  pub end: u64,
+}
+
+impl Limits {
+  pub fn get(self, alignment: Alignment) -> u64 {
+    match alignment {
+      Alignment::Overlap => self.overlap,
+      Alignment::Start => self.start,
+      Alignment::Center => self.center,
+      Alignment::End => self.end,
+    }
+  }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum TransitionPosition {
+  Start,
+  #[default]
+  Middle,
+  End,
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct EditPoint {
   pub row: usize,
   pub transition: Transition,
   pub end_ms: u64,
-  pub max_duration_ms: u64,
+  pub limits: Limits,
 }
 
 impl EditPoint {
+  pub fn max_duration_ms(self) -> u64 {
+    self.limits.get(self.transition.alignment)
+  }
+
+  pub fn anchor(self) -> u64 {
+    self.end_ms - self.transition.tail_ms()
+  }
+
   pub fn start(self) -> u64 {
     self.end_ms - self.transition.duration_ms
   }
@@ -23,22 +58,79 @@ impl EditPoint {
       }
   }
 
+  pub fn time_at(self, position: TransitionPosition) -> u64 {
+    match position {
+      TransitionPosition::Start => self.start(),
+      TransitionPosition::Middle => self.center(),
+      TransitionPosition::End => self.end_ms,
+    }
+  }
+
+  /// Keep a selected boundary in view during a resize. A cut and a
+  /// one-millisecond blend have coincident targets, so prefer the middle.
+  pub fn resize_position(self, playhead: u64) -> TransitionPosition {
+    if playhead == self.center() {
+      TransitionPosition::Middle
+    } else if playhead == self.start() {
+      TransitionPosition::Start
+    } else if playhead == self.end_ms {
+      TransitionPosition::End
+    } else {
+      TransitionPosition::Middle
+    }
+  }
+
   pub fn standard(self) -> Transition {
+    self.standard_at(self.transition.alignment)
+  }
+
+  pub fn standard_at(self, alignment: Alignment) -> Transition {
     Transition {
       kind: TransitionKind::Dissolve,
-      duration_ms: 1000.min(self.max_duration_ms),
+      alignment,
+      duration_ms: 1000.min(self.limits.get(alignment)),
     }
+  }
+
+  pub fn aligned(self, alignment: Alignment, fit: bool) -> Result<Transition, String> {
+    let max = self.limits.get(alignment);
+    if max == 0 {
+      return Err(format!(
+        "No room for this alignment. {}",
+        alignment.requirement()
+      ));
+    }
+    if self.transition.kind == TransitionKind::Cut {
+      return Ok(self.standard_at(alignment));
+    }
+    let mut next = Transition {
+      alignment,
+      ..self.transition
+    };
+    if fit {
+      next.duration_ms = next.duration_ms.min(max);
+    }
+    self.with(next).map(|p| p.transition)
   }
 
   pub fn with(self, transition: Transition) -> Result<Self, String> {
     transition.validate()?;
-    if transition.duration_ms > self.max_duration_ms {
+    let max = self.limits.get(transition.alignment);
+    if transition.duration_ms > max {
+      let needs = transition.alignment.requirement();
       return Err(format!(
-        "These shots allow up to {} ms after speed changes and neighboring transitions.",
-        self.max_duration_ms
+        "{needs} Up to {max} ms fit after retiming and neighboring transitions."
       ));
     }
-    Ok(Self { transition, ..self })
+    let end_ms = self
+      .anchor()
+      .checked_add(transition.tail_ms())
+      .ok_or("The transition is too long.")?;
+    Ok(Self {
+      transition,
+      end_ms,
+      ..self
+    })
   }
 }
 
@@ -46,15 +138,33 @@ impl Timeline {
   pub(crate) fn edit_point(&self, row: usize) -> Option<EditPoint> {
     let left = self.rows.get(row)?;
     let right = self.rows.get(row + 1)?;
-    let head = row.checked_sub(1).map_or(left.start_ms, |i| self.end_ms(i));
+    let head = row
+      .checked_sub(1)
+      .map_or(left.body.start, |i| self.end_ms(i));
     let tail = right.end_ms - right.outgoing.duration_ms;
-    // Leave one millisecond on each shot outside both adjacent overlaps.
-    let limit = (left.end_ms - head).min(tail - right.start_ms) - 1;
+    // Keep one millisecond of each trim clear of its neighbors. The
+    // incoming head is the longer half for odd centered durations.
+    let left_room = left.body.end - head - 1;
+    let right_room = tail - right.body.start - 1;
+    let start = right_room.min(left.media.tail(&left.source, &left.speed));
+    let end = left_room.min(right.media.head(&right.source, &right.speed));
+    let center = if start == 0 {
+      0
+    } else {
+      end
+        .saturating_mul(2)
+        .min(start.saturating_mul(2).saturating_add(1))
+    };
     Some(EditPoint {
       row,
       end_ms: left.end_ms,
       transition: left.outgoing,
-      max_duration_ms: limit,
+      limits: Limits {
+        overlap: left_room.min(right_room),
+        start,
+        center,
+        end,
+      },
     })
   }
 
@@ -83,11 +193,12 @@ impl Timeline {
       .edit_point(row)
       .ok_or("Choose an interior edit.")?
       .with(next)?;
-    Self::new(self.rows.iter().enumerate().map(|(i, shot)| {
+    Self::with_media(self.rows.iter().enumerate().map(|(i, shot)| {
       (
         shot.source.clone(),
         shot.speed.clone(),
         if i == row { next } else { shot.outgoing },
+        shot.media,
       )
     }))
   }
@@ -100,6 +211,7 @@ mod tests {
     Transition {
       kind: TransitionKind::Dissolve,
       duration_ms,
+      ..Default::default()
     }
   }
 
@@ -127,7 +239,7 @@ mod tests {
     .unwrap();
     let edit = tape.edit_point(1).unwrap();
     assert_eq!(
-      (edit.start(), edit.end_ms, edit.max_duration_ms),
+      (edit.start(), edit.end_ms, edit.max_duration_ms()),
       (1350, 1450, 429)
     );
     assert_eq!(edit.standard(), blend(429));
@@ -161,7 +273,7 @@ mod tests {
     assert!(single.nearest_edit(0).is_none());
     let short = Timeline::identity([0..1, 10..110].into_iter());
     let cut = short.nearest_edit(100).unwrap();
-    assert_eq!(cut.max_duration_ms, 0);
+    assert_eq!(cut.max_duration_ms(), 0);
     assert!(cut.with(blend(1)).is_err());
     assert!(cut.with(Transition::default()).is_ok());
   }

@@ -138,6 +138,31 @@ impl Sequence {
   }
 }
 
+impl Sequence {
+  pub(in crate::review) fn validate_handles(&self, clips: &[Clip]) -> Result<(), String> {
+    if self
+      .effects
+      .transitions
+      .iter()
+      .any(|j| !j.alignment.is_overlap())
+    {
+      self
+        .effects
+        .timeline_with_media(self.indices.iter().map(|&key| {
+          let clip = &clips[self.placements.source(key)];
+          let id = self.placements.shot_id(key).unwrap_or(&clip.segment_id);
+          let source = self
+            .trims
+            .get(&key)
+            .cloned()
+            .unwrap_or(clip.start_ms..clip.end_ms);
+          (id, source, clip.into())
+        }))?;
+    }
+    Ok(())
+  }
+}
+
 impl Edit {
   pub(super) fn inputs(&self) -> impl Iterator<Item = &str> {
     self.shots.iter().map(|s| s.segment_id.as_str())
@@ -228,6 +253,15 @@ impl Edit {
       parent_version,
     };
     edit.validate()?;
+    if matches!(resume, Cursor::Compare { .. })
+      && edit
+        .effects
+        .transitions
+        .iter()
+        .any(|j| !j.alignment.is_overlap())
+    {
+      edit.resolve(originals)?;
+    }
     Ok(edit)
   }
 
@@ -317,12 +351,14 @@ impl Edit {
         trims.insert(index, shot.start_ms..shot.end_ms);
       }
     }
-    Ok(Sequence {
+    let resolved = Sequence {
       effects: self.effects.clone(),
       placements,
       indices,
       trims,
-    })
+    };
+    resolved.validate_handles(clips)?;
+    Ok(resolved)
   }
 }
 

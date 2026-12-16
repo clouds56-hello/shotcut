@@ -2,7 +2,11 @@
 //! Times are in milliseconds, measured from the start of the file or timeline.
 
 mod edit;
-pub(crate) use edit::EditPoint;
+mod handles;
+#[cfg(test)]
+pub(crate) use edit::Limits;
+pub(crate) use edit::{EditPoint, TransitionPosition};
+pub(crate) use handles::{Alignment, Media};
 mod speed;
 #[cfg(test)]
 mod tests;
@@ -58,6 +62,8 @@ pub enum TransitionKind {
 #[serde(deny_unknown_fields)]
 pub struct Transition {
   pub kind: TransitionKind,
+  #[serde(default, skip_serializing_if = "Alignment::is_overlap")]
+  pub alignment: Alignment,
   #[serde(default)]
   pub duration_ms: u64,
 }
@@ -65,9 +71,15 @@ pub struct Transition {
 impl Transition {
   pub fn validate(&self) -> Result<(), String> {
     match (self.kind, self.duration_ms) {
+      (TransitionKind::Cut, 0) if !self.alignment.is_overlap() => {
+        Err("Choose a transition type before setting alignment.".into())
+      }
       (TransitionKind::Cut, 0) => Ok(()),
       (TransitionKind::Cut, _) => Err("A cut must have zero duration.".into()),
       (_, 0) => Err("A transition needs a positive duration_ms.".into()),
+      (_, 1) if self.alignment == Alignment::Center => {
+        Err("A centered transition needs at least 1 ms on each side of the cut.".into())
+      }
       _ => Ok(()),
     }
   }
@@ -108,6 +120,8 @@ impl Serialize for Timeline {
 
 #[derive(Clone, Debug)]
 struct ShotTime {
+  body: Range<u64>,
+  media: Media,
   start_ms: u64,
   end_ms: u64,
   join_ms: u64,
@@ -119,10 +133,12 @@ struct ShotTime {
 
 impl ShotTime {
   fn point(&self, row: usize, t: f64) -> Point {
-    let (source_ms, frozen) = if t >= self.end_ms as f64 {
+    let (source_ms, frozen) = if let Some(source) = self.handle_source(t) {
+      (source, false)
+    } else if t >= self.body.end as f64 {
       (self.source.end as f64, false)
     } else {
-      let elapsed = (t - self.start_ms as f64).max(0.);
+      let elapsed = (t - self.body.start as f64).max(0.);
       let (offset, frozen) = self.curve.sample(elapsed);
       // Output duration is rounded only once per shot. Never deliver a frame
       // from beyond the trim during the remaining fraction of a millisecond.
@@ -137,10 +153,19 @@ impl ShotTime {
   }
 
   fn source_ms(&self, t: u64) -> u64 {
-    if t >= self.end_ms {
+    if let Some(source) = self.handle_source(t as f64) {
+      let ms = source.round() as u64;
+      if let Media::Video { end, .. } = self.media
+        && t < self.end_ms
+      {
+        return ms.min(end - 1);
+      }
+      return ms;
+    }
+    if t >= self.body.end {
       return self.source.end;
     }
-    let elapsed = t.saturating_sub(self.start_ms);
+    let elapsed = t.saturating_sub(self.body.start);
     // The integer path also keeps source offsets exact for very large files.
     let offset = self.curve.source_ms(elapsed);
     self
@@ -151,16 +176,19 @@ impl ShotTime {
   }
 
   fn position(&self, source_ms: u64) -> u64 {
+    if let Some(time) = self.handle_position(source_ms) {
+      return time;
+    }
     if source_ms >= self.source.end {
-      return self.end_ms;
+      return self.body.end;
     }
     let offset = source_ms.saturating_sub(self.source.start);
     let elapsed = self.curve.position(offset);
-    let t = self.start_ms.saturating_add(elapsed);
+    let t = self.body.start.saturating_add(elapsed);
     if self.curve.is_identity() {
       t
     } else {
-      t.min(self.end_ms.saturating_sub(1))
+      t.min(self.body.end.saturating_sub(1))
     }
   }
 }
@@ -172,44 +200,86 @@ impl Timeline {
     Arc::ptr_eq(&self.rows, &other.rows)
   }
 
-  /// The transition on a shot connects it to the following shot. Overlaps are
-  /// measured on the output clock, after both shots have been retimed.
+  #[cfg(test)]
   pub fn new(
     shots: impl IntoIterator<Item = (Range<u64>, Speed, Transition)>,
   ) -> Result<Self, String> {
+    Self::with_media(
+      shots
+        .into_iter()
+        .map(|(source, speed, transition)| (source, speed, transition, Media::Unlinked)),
+    )
+  }
+
+  pub(crate) fn with_media(
+    shots: impl IntoIterator<Item = (Range<u64>, Speed, Transition, Media)>,
+  ) -> Result<Self, String> {
     let mut rows = Vec::new();
-    let mut start_ms = 0_u64;
-    let mut incoming_ms = 0_u64;
-    for (row, (source, speed, outgoing)) in shots.into_iter().enumerate() {
+    let mut cut = 0_u64;
+    let mut incoming = Transition::default();
+    for (row, (source, speed, outgoing, media)) in shots.into_iter().enumerate() {
       let error = |reason: String| format!("Shot {}. {reason}", row + 1);
       if source.is_empty() {
         return Err(error("The source range is empty.".into()));
       }
+      if let Media::Video { start, end } = media
+        && (source.start < start || source.end > end)
+      {
+        return Err(error("The trim lies outside the clip.".into()));
+      }
       outgoing.validate().map_err(error)?;
       let (curve, duration_ms) = Curve::compile(&source, &speed).map_err(error)?;
-      // A shot must have at least one instant of its own, and no instant can
-      // belong to three shots. Reject stale transitions after a re-trim.
-      if incoming_ms.saturating_add(outgoing.duration_ms) >= duration_ms {
+      // Only the parts of the transitions inside this trim use up its body.
+      // No instant may belong to three shots.
+      let used = (incoming.duration_ms - incoming.head_ms())
+        .saturating_add(outgoing.duration_ms - outgoing.tail_ms());
+      if used >= duration_ms {
         return Err(error(format!(
-          "Incoming and outgoing transitions must total less than {duration_ms} ms."
+          "Incoming and outgoing transitions must total less than {duration_ms} ms inside the trim."
         )));
       }
-      let end_ms = start_ms
+      for (edge, required, available) in [
+        (
+          "before the in point",
+          incoming.head_ms(),
+          media.head(&source, &speed),
+        ),
+        (
+          "after the out point",
+          outgoing.tail_ms(),
+          media.tail(&source, &speed),
+        ),
+      ] {
+        if required > available {
+          return Err(error(format!(
+            "Need {required} ms {edge}, only {available} ms available."
+          )));
+        }
+      }
+      let body_end = cut
         .checked_add(duration_ms)
         .ok_or("The timeline is too long.")?;
+      let start_ms = cut
+        .checked_sub(incoming.head_ms())
+        .ok_or("Transition starts before the timeline.")?;
+      let end_ms = body_end
+        .checked_add(outgoing.tail_ms())
+        .ok_or("The transition ends beyond the timeline.")?;
       rows.push(ShotTime {
         start_ms,
         end_ms,
-        join_ms: start_ms + incoming_ms.div_ceil(2),
+        body: cut..body_end,
+        media,
+        join_ms: start_ms + incoming.duration_ms.div_ceil(2),
         source,
         speed,
         curve,
         outgoing,
       });
-      incoming_ms = outgoing.duration_ms;
-      start_ms = end_ms - incoming_ms;
+      incoming = outgoing;
+      cut = body_end - outgoing.ripple_ms();
     }
-    if incoming_ms != 0 {
+    if incoming.duration_ms != 0 {
       return Err("The final shot cannot have an outgoing transition.".into());
     }
     Ok(Self { rows: rows.into() })
@@ -224,6 +294,11 @@ impl Timeline {
         let start_ms = end_ms;
         end_ms = start_ms.saturating_add(source.end.saturating_sub(source.start));
         ShotTime {
+          body: start_ms..end_ms,
+          media: Media::Video {
+            start: source.start,
+            end: source.end,
+          },
           start_ms,
           end_ms,
           join_ms: start_ms,
@@ -289,7 +364,9 @@ impl Timeline {
     if p.frozen {
       0.
     } else {
-      shot.speed.rate_at(p.source_ms.round() as u64)
+      shot
+        .speed
+        .rate_at((p.source_ms.round() as u64).clamp(shot.source.start, shot.source.end))
     }
   }
 
@@ -310,7 +387,7 @@ impl Timeline {
   /// already shows this source time. Otherwise invert this shot's curve.
   pub(crate) fn match_time(&self, row: usize, source_ms: u64, parked: u64) -> Option<u64> {
     let shot = self.rows.get(row)?;
-    if !shot.source.contains(&source_ms) {
+    if !self.used_source(row).contains(&source_ms) {
       return None;
     }
     if (shot.start_ms..shot.end_ms).contains(&parked) && shot.source_ms(parked) == source_ms {
@@ -328,7 +405,7 @@ impl Timeline {
       return Some(shot.position(source_ms));
     }
     let (_, duration) = Curve::compile(&(shot.source.start..source_ms), &shot.speed).ok()?;
-    Some(shot.start_ms.saturating_add(duration))
+    Some(shot.body.start.saturating_add(duration))
   }
 
   pub fn source_at(&self, row: usize, t: f64) -> Option<f64> {

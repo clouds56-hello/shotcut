@@ -183,7 +183,7 @@ impl Review {
     let id = self.shot_id(key);
     let start = timing.start_ms(p.row);
     let end = timing.end_ms(p.row);
-    let local = time - start;
+    let local = timing.shot_ms(p.row, time);
     let recipe = &self.tape.recipe;
     let empty = Default::default();
     let shot = recipe.shots.get(id).unwrap_or(&empty);

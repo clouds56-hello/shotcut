@@ -108,7 +108,7 @@ impl Review {
     let point = self.studio.view.point(sample);
     let (index, source) = self.tape_shots().nth(point.row)?;
     let id = self.shot_id(index);
-    let shot_ms = time.saturating_sub(timing.start_ms(point.row));
+    let shot_ms = timing.shot_ms(point.row, time);
     let recipe = &self.tape.recipe;
     let shot = recipe.shots.get(id);
     let suggested = (!sequence)
@@ -134,7 +134,7 @@ impl Review {
     let speed = speed_label(timing.rate_at(point.row, time as f64));
     // The small rail is always in output time. Convert absolute source keys
     // through the same retime curve as the viewer, including held frames.
-    let span = timing.end_ms(point.row) - timing.start_ms(point.row);
+    let span = timing.body_duration(point.row);
     let fraction = |ms: u64| (ms as f32 / span.max(1) as f32).clamp(0., 1.);
     let keys = path
       .filter(|_| self.studio.details)
@@ -142,7 +142,7 @@ impl Review {
         path
           .output_keys(timing, point.row, &source)
           .into_iter()
-          .map(|t| fraction(t.saturating_sub(timing.start_ms(point.row))))
+          .map(|t| fraction(timing.shot_ms(point.row, t)))
           .collect()
       })
       .unwrap_or_default();

@@ -546,7 +546,7 @@ impl Review {
       (
         self.shot_id(key).to_owned(),
         self.tape.shot_range(row)?,
-        timing.end_ms(row) - timing.start_ms(row),
+        timing.body_duration(row),
         self.selected == Some(key),
       )
     } else {

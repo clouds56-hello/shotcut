@@ -1,7 +1,7 @@
 use super::*;
 use crate::{
   effects::{self, Intent, Join, Recipe},
-  timing::{Speed, TransitionKind},
+  timing::{Alignment, Speed, TransitionKind, TransitionPosition},
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -102,17 +102,33 @@ enum Transition {
   Select {
     from: Option<String>,
     to: Option<String>,
+    #[serde(default)]
+    at: TransitionPosition,
+  },
+  Align {
+    from: Option<String>,
+    to: Option<String>,
+    at: Option<TransitionPosition>,
+    alignment: Alignment,
+    #[serde(default)]
+    fit: bool,
+    #[serde(default)]
+    inspect: bool,
   },
   Standard {
     from: Option<String>,
     to: Option<String>,
+    at: Option<TransitionPosition>,
+    alignment: Option<Alignment>,
     #[serde(default)]
     inspect: bool,
   },
   Set {
     from: String,
     to: String,
+    at: Option<TransitionPosition>,
     kind: TransitionKind,
+    alignment: Option<Alignment>,
     duration_ms: Option<u64>,
     duration_frames: Option<u64>,
     #[serde(default)]
@@ -241,7 +257,7 @@ impl Review {
     let solo = target.music.monitor_levels(target.tape.enabled, false).0;
     let layer = |p: crate::timing::Point, weight: f64| {
       let id = &plan.shots[p.row].id;
-      let local = t - plan.timeline.start_ms(p.row);
+      let local = plan.timeline.shot_ms(p.row, t);
       let mut layer = plan.recipe.program_layer(id, &plan.timeline, p, t);
       let video = plan.recipe.video(id);
       let fades = video.fades(&plan.timeline, p.row);
@@ -443,32 +459,63 @@ impl Review {
         if parked.is_none() && self.preview.is_none() {
           return Err("Open a sequence before inspecting transitions.".into());
         }
-        let (point, next, inspect) = match action {
-          Transition::Inspect { ref from, ref to } | Transition::Select { ref from, ref to } => {
+        let (point, next, inspect, at) = match action {
+          Transition::Inspect { ref from, ref to }
+          | Transition::Select {
+            ref from, ref to, ..
+          } => {
             let point = self.resolve_transition(parked, from.as_deref(), to.as_deref())?;
             let info = target.transition_info(point);
-            if matches!(action, Transition::Select { .. }) {
+            if let Transition::Select { at, .. } = action {
               if parked.is_some() || dry_run {
                 return Err("Select an edit on the active timeline without dry_run.".into());
               }
               self.require_sequence_seek()?;
-              self.focus_transition(point, cx);
+              self.focus_transition_at(point, at, cx);
             }
             return Ok(info);
           }
-          Transition::Standard { from, to, inspect } => {
+          Transition::Align {
+            from,
+            to,
+            at,
+            alignment,
+            fit,
+            inspect,
+          } => {
             let point = self.resolve_transition(parked, from.as_deref(), to.as_deref())?;
-            (point, point.standard(), inspect)
+            (point, point.aligned(alignment, fit)?, inspect, at)
+          }
+          Transition::Standard {
+            from,
+            to,
+            at,
+            alignment,
+            inspect,
+          } => {
+            let point = self.resolve_transition(parked, from.as_deref(), to.as_deref())?;
+            let alignment = alignment.unwrap_or(point.transition.alignment);
+            if point.limits.get(alignment) == 0 {
+              return Err(alignment.requirement().into());
+            }
+            (point, point.standard_at(alignment), inspect, at)
           }
           Transition::Set {
             from,
             to,
+            at,
             kind,
+            alignment,
             duration_ms,
             duration_frames,
             inspect,
           } => {
             let point = self.resolve_transition(parked, Some(&from), Some(&to))?;
+            let alignment = alignment.unwrap_or(if kind == TransitionKind::Cut {
+              Alignment::Overlap
+            } else {
+              point.transition.alignment
+            });
             let duration_ms = match (duration_ms, duration_frames) {
               (Some(_), Some(_)) => return Err("Choose duration_ms or duration_frames.".into()),
               (None, Some(n)) => tape::duration_from_frames(n)?,
@@ -476,11 +523,19 @@ impl Review {
             };
             (
               point,
-              crate::timing::Transition { kind, duration_ms },
+              crate::timing::Transition {
+                kind,
+                duration_ms,
+                alignment,
+              },
               inspect,
+              at,
             )
           }
         };
+        if at.is_some() && !inspect {
+          return Err("Use at with inspect enabled to reveal the transition.".into());
+        }
         if inspect && parked.is_some() {
           return Err("Only the active timeline can reveal an edit.".into());
         }
@@ -488,7 +543,8 @@ impl Review {
           self.require_sequence_seek()?;
         }
         let proposed = point.with(next)?;
-        transition = Some((proposed, inspect, target.transition_info(proposed)));
+        let reveal = inspect.then(|| at.unwrap_or_default());
+        transition = Some((proposed, reveal, target.transition_info(proposed)));
         if point.transition != next {
           let from = target.shot_id(target.tape.shot_key(point.row));
           let to = target.shot_id(target.tape.shot_key(point.row + 1));
@@ -497,12 +553,14 @@ impl Review {
             joins.retain(|j| j.from != from);
           } else if let Some(join) = joins.iter_mut().find(|j| j.from == from) {
             join.kind = next.kind;
+            join.alignment = next.alignment;
             join.duration_ms = next.duration_ms;
           } else {
             joins.push(Join {
               from: from.into(),
               to: to.into(),
               kind: next.kind,
+              alignment: next.alignment,
               duration_ms: next.duration_ms,
             });
           }
@@ -513,7 +571,12 @@ impl Review {
       return Err("Open a sequence before editing effects.".into());
     }
     let mut recipe = recipe.into_owned();
-    let timeline = recipe.timeline(target.tape.shots().map(|(i, r)| (target.shot_id(i), r)))?;
+    let timeline = recipe.timeline_with_media(
+      target
+        .tape
+        .shots()
+        .map(|(i, r)| (target.shot_id(i), r, target.clip_at(i).into())),
+    )?;
     for (row, key) in target.tape.keys().enumerate() {
       let id = target.shot_id(key);
       let a = recipe.audio(id);
@@ -553,10 +616,10 @@ impl Review {
     }
     let mut result = json!({"applied":!dry_run && changed,"changed":changed,"duration_ms":timeline.duration_ms(),
       "effects_id":effects_id,"timeline_id":self.edit_view(parked).timeline_id()});
-    if let Some((point, inspect, info)) = transition {
+    if let Some((point, reveal, info)) = transition {
       result["transition"] = info;
-      if inspect && !dry_run {
-        self.focus_transition(point, cx);
+      if let Some(at) = reveal.filter(|_| !dry_run) {
+        self.focus_transition_at(point, at, cx);
       }
     }
     Ok(result)

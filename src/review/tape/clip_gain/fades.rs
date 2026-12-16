@@ -152,7 +152,7 @@ impl Review {
     let Some(row) = self.tape.map.row(key) else {
       return grips;
     };
-    let dominant = self.tape.timing().dominant_range(row);
+    let dominant = self.tape.timing().placement_range(row);
     let span = self.fade_span(key, self.displayed_audio(key));
     let ms_per_pixel = (visible.end - visible.start) as f64 / f64::from(width);
     let slots = super::super::fades::grips(span, dominant, visible.clone(), width);

@@ -7,7 +7,7 @@ mod tests;
 use crate::{
   compositor::{Color, Filters, Grade, Layer},
   fades::{FadeCurve, FadeEdge, FadeEnvelope},
-  timing::{Speed, Timeline, Transition, TransitionKind},
+  timing::{Alignment, Media, Speed, Timeline, Transition, TransitionKind},
 };
 pub use camera::{CameraPath, Intent, guides, recommend};
 use serde::{Deserialize, Serialize};
@@ -46,6 +46,8 @@ pub struct Join {
   pub from: String,
   pub to: String,
   pub kind: TransitionKind,
+  #[serde(default, skip_serializing_if = "Alignment::is_overlap")]
+  pub alignment: Alignment,
   #[serde(default)]
   pub duration_ms: u64,
 }
@@ -261,8 +263,21 @@ impl Recipe {
       && self.look == Look::default()
       && self.mixer.is_default()
   }
+  // A fixed edit can change the blend and A1 handles, but the retained
+  // pictures still line up with an existing score or finished mix.
+  fn overlaps(&self) -> impl Iterator<Item = &Join> {
+    self
+      .transitions
+      .iter()
+      .filter(|j| j.alignment.is_overlap() && j.duration_ms != 0)
+  }
+
+  pub(crate) fn same_overlaps(&self, other: &Self) -> bool {
+    self.overlaps().eq(other.overlaps())
+  }
+
   pub fn changes_time(&self) -> bool {
-    !self.transitions.is_empty()
+    self.overlaps().next().is_some()
       || self
         .shots
         .keys()
@@ -288,6 +303,7 @@ impl Recipe {
       .find(|j| j.from == from && j.to == to)
       .map(|j| Transition {
         kind: j.kind,
+        alignment: j.alignment,
         duration_ms: j.duration_ms,
       })
       .unwrap_or_default()
@@ -335,11 +351,22 @@ impl Recipe {
     &self,
     rows: impl IntoIterator<Item = (&'a str, Range<u64>)>,
   ) -> Result<Timeline, String> {
+    self.timeline_with_media(
+      rows
+        .into_iter()
+        .map(|(id, range)| (id, range, Media::Unlinked)),
+    )
+  }
+
+  pub(crate) fn timeline_with_media<'a>(
+    &self,
+    rows: impl IntoIterator<Item = (&'a str, Range<u64>, Media)>,
+  ) -> Result<Timeline, String> {
     let rows: Vec<_> = rows.into_iter().collect();
     validate_grade(self.look.color, &self.look.filters, &self.look.grade_keys)?;
     self.mixer.a1.validate("A1 track")?;
     self.mixer.main.validate("Main")?;
-    let ids: HashSet<_> = rows.iter().map(|(id, _)| *id).collect();
+    let ids: HashSet<_> = rows.iter().map(|(id, ..)| *id).collect();
     if !self.is_empty() && rows.len() != ids.len() {
       return Err("Use unique shot IDs for effects.".into());
     }
@@ -362,15 +389,29 @@ impl Recipe {
       }
       self.transition(&j.from, &j.to).validate()?;
     }
-    Timeline::new(rows.iter().enumerate().map(|(i, (id, range))| {
+    Timeline::with_media(rows.iter().enumerate().map(|(i, (id, range, media))| {
       (
         range.clone(),
         self.speed(id),
         rows
           .get(i + 1)
-          .map(|(next, _)| self.transition(id, next))
+          .map(|(next, ..)| self.transition(id, next))
           .unwrap_or_default(),
+        *media,
       )
     }))
+  }
+}
+
+impl From<&crate::library::Clip> for Media {
+  fn from(clip: &crate::library::Clip) -> Self {
+    if clip.image_sha256.is_some() {
+      Self::Still
+    } else {
+      Self::Video {
+        start: clip.start_ms,
+        end: clip.end_ms,
+      }
+    }
   }
 }

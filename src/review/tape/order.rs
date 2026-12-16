@@ -261,11 +261,13 @@ impl SourceTape {
       return Ok(None);
     }
     let shots: Vec<_> = self.shots().collect();
-    next.timeline(
-      shots
-        .iter()
-        .map(|(key, range)| (self.shot_name(clips, *key), range.clone())),
-    )?;
+    next.timeline_with_media(shots.iter().map(|(key, range)| {
+      (
+        self.shot_name(clips, *key),
+        range.clone(),
+        (&clips[self.placements.source(*key)]).into(),
+      )
+    }))?;
     let history = &mut self.order.history;
     history.initialize(&self.recipe);
     if !history.patch(&shots) {
@@ -279,7 +281,7 @@ impl SourceTape {
   fn same_timing(&self, clips: &[Clip], shots: &[Shot]) -> bool {
     let next = self.order.history.effects();
     self.shots().eq(shots.iter().cloned())
-      && self.recipe.transitions == next.transitions
+      && self.recipe.same_overlaps(next)
       && shots.iter().all(|(key, _)| {
         let name = self.shot_name(clips, *key);
         self.recipe.speed(name) == next.speed(name)
@@ -291,11 +293,15 @@ impl SourceTape {
     if before == after {
       return Ok(false);
     }
-    self.recipe.timeline(
-      after
-        .iter()
-        .map(|(key, r)| (self.shot_name(clips, *key), r.clone())),
-    )?;
+    self
+      .recipe
+      .timeline_with_media(after.iter().map(|(key, r)| {
+        (
+          self.shot_name(clips, *key),
+          r.clone(),
+          (&clips[self.placements.source(*key)]).into(),
+        )
+      }))?;
     self.order.history.initialize(&self.recipe);
     if !self.order.history.trim(&before, after) {
       return Err("The edited shots no longer match the active timeline.".into());

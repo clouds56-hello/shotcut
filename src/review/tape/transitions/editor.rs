@@ -43,17 +43,20 @@ impl Review {
 
 impl control::EditView<'_> {
   pub(in crate::review) fn transition_info(&self, point: EditPoint) -> Value {
-    let before = self.tape.timing().outgoing(point.row).duration_ms;
+    let before = self.tape.timing().outgoing(point.row).ripple_ms();
     let duration = point.transition.duration_ms;
-    let change = i128::from(before) - i128::from(duration);
+    let change = i128::from(before) - i128::from(point.transition.ripple_ms());
     json!({
       "from":self.shot_id(self.tape.shot_key(point.row)),
       "to":self.shot_id(self.tape.shot_key(point.row+1)),
       "incoming_shot":point.row+2,
       "kind":point.transition.kind,"duration_ms":duration,
+      "alignment":point.transition.alignment, "limits_ms":point.limits,
+      "cut_ms":point.anchor() - point.transition.ripple_ms()/2,
+      "incoming_head_ms":point.transition.head_ms(),"outgoing_tail_ms":point.transition.tail_ms(),
       "duration_frames":frames(duration),"frame_aligned":frame_start(frames(duration))==duration,
       "start_ms":point.start(),"center_ms":point.center(),"end_ms":point.end_ms,
-      "max_duration_ms":point.max_duration_ms,"max_duration_frames":frame_at(point.max_duration_ms),
+      "max_duration_ms":point.max_duration_ms(),"max_duration_frames":frame_at(point.max_duration_ms()),
       "standard_ms":point.standard().duration_ms,"timeline_delta_ms":change,
     })
   }
@@ -61,12 +64,31 @@ impl control::EditView<'_> {
 
 impl Review {
   pub(in crate::review) fn focus_transition(&mut self, point: EditPoint, cx: &mut Context<Self>) {
+    self.focus_transition_at(point, TransitionPosition::Middle, cx);
+  }
+
+  pub(in crate::review) fn focus_transition_at(
+    &mut self,
+    point: EditPoint,
+    at: TransitionPosition,
+    cx: &mut Context<Self>,
+  ) {
     self.clear_skim(cx);
     self.set_panels(None, Some(true));
     self.studio.section = studio::Section::Transition;
-    self.seek_tape(point.center(), 0., cx);
+    self.seek_tape(point.time_at(at), 0., cx);
     self.follow_tape_view();
     cx.notify();
+  }
+
+  pub(in crate::review) fn transition_preview_time(&self, point: EditPoint) -> u64 {
+    let at = self
+      .tape
+      .timing()
+      .edit_point(point.row)
+      .map(|old| old.resize_position(self.tape_position()))
+      .unwrap_or_default();
+    point.time_at(at)
   }
 
   pub(in crate::review) fn inspected_transition(&self) -> Value {
@@ -76,6 +98,9 @@ impl Review {
     };
     let mut data = self.edit_view(None).transition_info(edit);
     data["preview"] = json!(preview.is_some());
+    if let Some(point) = preview {
+      data["preview_ms"] = json!(self.transition_preview_time(point));
+    }
     data["read_only"] = json!(!self.can_edit_transition() && self.tape.transition_drag.is_none());
     data
   }
@@ -120,8 +145,14 @@ impl Review {
     }
     let from = self.shot_id(self.tape.shot_key(original.row));
     let to = self.shot_id(self.tape.shot_key(original.row + 1));
+    let at =
+      if original.transition.kind == next.kind && original.transition.alignment == next.alignment {
+        original.resize_position(self.tape_position())
+      } else {
+        TransitionPosition::Middle
+      };
     let request = json!({"op":"transition","action":"set","from":from,"to":to,
-      "kind":next.kind,"duration_ms":next.duration_ms,"inspect":true});
+      "kind":next.kind,"alignment":next.alignment,"duration_ms":next.duration_ms,"inspect":true,"at":at});
     match self.agent_effects(None, request, cx) {
       Ok(_) => self.flush_history(cx),
       Err(error) => self.status = Some(error),

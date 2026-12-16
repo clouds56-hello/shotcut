@@ -134,7 +134,7 @@ impl Timeline {
   fn matching_row(&self, row: usize, other: &Self, frame: Option<u64>) -> Result<usize, Miss> {
     let from = self.spans.get(row).ok_or(Miss::Missing)?;
     let rows = other.by_clip.get(&from.clip_index).ok_or(Miss::Missing)?;
-    let retained = |i: usize| frame.is_none_or(|ms| other.spans[i].source.contains(&ms));
+    let retained = |i: usize| frame.is_none_or(|ms| other.timing.used_source(i).contains(&ms));
     if self.sequence_id == other.sequence_id
       && from.shot_id.is_some()
       && let Some(&i) = rows
@@ -228,6 +228,7 @@ mod tests {
         Transition {
           kind: TransitionKind::Dissolve,
           duration_ms: 200,
+          ..Default::default()
         },
       ),
       (

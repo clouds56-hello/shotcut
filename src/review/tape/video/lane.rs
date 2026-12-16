@@ -12,7 +12,7 @@ impl Review {
   ) -> Range<f32> {
     let key = self.tape.shot_key(row);
     let view = self.tape.viewport;
-    let range = self.tape.timing().dominant_range(row);
+    let range = self.tape.timing().placement_range(row);
     let visible = range.start.max(view.start())..range.end.min(view.end());
     let span = self.video_span(key, self.displayed_video(key));
     if visible.is_empty()
@@ -35,7 +35,7 @@ impl Review {
   ) -> Div {
     let key = self.tape.shot_key(row);
     let view = self.tape.viewport;
-    let range = self.tape.timing().dominant_range(row);
+    let range = self.tape.timing().placement_range(row);
     let visible = range.start.max(view.start())..range.end.min(view.end());
     let width = (bounds.end - bounds.start - 1.).max(1.);
     let video = self.displayed_video(key);

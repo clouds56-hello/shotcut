@@ -105,7 +105,7 @@ impl Recipe {
     point: crate::timing::Point,
     time: u64,
   ) -> Layer {
-    let local = time.saturating_sub(timing.start_ms(point.row));
+    let local = timing.shot_ms(point.row, time);
     let mut layer = self.layer(id, point.source_ms, local as f64);
     let video = self.video(id);
     layer.opacity = video.opacity(video.fades(timing, point.row), time);

@@ -43,15 +43,18 @@ fn timeline_with_recipe(
 }
 
 fn timeline(clips: &[Clip], tape: &tape::SourceTape, shots: &[Shot]) -> Result<Value, String> {
-  let timing = tape.recipe.timeline(shots.iter().map(|(index, range)| {
-    (
-      tape
-        .placements
-        .shot_id(*index)
-        .unwrap_or(&clips[tape.placements.source(*index)].segment_id),
-      range.clone(),
-    )
-  }))?;
+  let timing = tape
+    .recipe
+    .timeline_with_media(shots.iter().map(|(index, range)| {
+      (
+        tape
+          .placements
+          .shot_id(*index)
+          .unwrap_or(&clips[tape.placements.source(*index)].segment_id),
+        range.clone(),
+        (&clips[tape.placements.source(*index)]).into(),
+      )
+    }))?;
   let rows: Vec<_> = shots
     .iter()
     .enumerate()
@@ -60,7 +63,7 @@ fn timeline(clips: &[Clip], tape: &tape::SourceTape, shots: &[Shot]) -> Result<V
       let id=tape.shot_name(clips,*index);
       let start=timing.start_ms(row);
       let end=timing.end_ms(row);
-      json!({
+      let mut item = json!({
         "shot":row+1, "shot_id":id, "clip_id":clip.segment_id, "segment_id":clip.segment_id, "source_file":clip.source_file,
         "video":tape.recipe.video(id),
         "video_fades":tape.recipe.video(id).fades(&timing,row),
@@ -68,7 +71,12 @@ fn timeline(clips: &[Clip], tape: &tape::SourceTape, shots: &[Shot]) -> Result<V
         "audio_fades":clip.image_sha256.is_none().then(||tape.recipe.audio(id).envelope(start,end)),
         "start_ms":range.start, "end_ms":range.end, "timeline_start_ms":start, "timeline_end_ms":end,
         "kind":if clip.image_sha256.is_some() {"image"}else{"video"}
-      })
+      });
+      let body = timing.body(row);
+      if body != (start..end) {
+        item["retained_output"] = json!(body);
+      }
+      item
     })
     .collect();
   Ok(
@@ -190,6 +198,8 @@ impl Review {
         let mut item = if let Some(kind) = event.transition {
           json!({
             "type":"transition", "kind":kind,
+            "alignment":timing.outgoing(event.row).alignment,
+            "cut_ms":timing.cut_ms(event.row+1),
             "from_shot_id":view.shot_id(key), "to_shot_id":view.shot_id(tape.shot_key(event.row+1))
           })
         } else {

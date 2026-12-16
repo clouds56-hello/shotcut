@@ -430,15 +430,11 @@ impl Review {
         .scroll
         .scroll_to_item(point.row, ScrollStrategy::Nearest);
     }
-    let clip = self.playback_clip(key);
+    let used = timing.used_source(point.row);
     self.snapshot = Snapshot {
-      start_ms: clip.start_ms,
-      end_ms: clip.end_ms,
-      source_ms: if m.time >= timing.end_ms(point.row) {
-        clip.end_ms
-      } else {
-        (point.source_ms.round() as u64).clamp(clip.start_ms, clip.end_ms - 1)
-      },
+      start_ms: used.start,
+      end_ms: used.end,
+      source_ms: timing.source_ms(point.row, m.time),
       ready: m.image.is_some() && m.failed.is_none(),
       playing: m.rate != 0.,
       rate: m.rate,

@@ -1107,6 +1107,7 @@ fn inspect_edit_index(viewer: &mut Viewer, timeline: &Value) {
     rows[1],
     json!({
       "event":2,"type":"transition","kind":"dissolve",
+      "alignment":"overlap","cut_ms":700,
       "from_shot_id":"intro","to_shot_id":"middle",
       "timeline_start_ms":600,"timeline_end_ms":800,"duration_ms":200,"seek_ms":700
     })
