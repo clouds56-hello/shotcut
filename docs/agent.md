@@ -652,6 +652,15 @@ Read `state.preload` with `{"op":"state"}`. Preloading is automatic. It does not
 
 During forward playback each stream prepares at most one additional input up to 2.5 seconds before it will appear. Program starts using an incoming shot at the start of a dissolve. Follow switches at the midpoint. An outgoing lock keeps the first shot through the end of the overlap. The viewer evaluates speed changes on the sequence frame grid. A paused jump instead uses the exact navigation time. Export and still-frame requests do no speculative decoding.
 
+### Measure playback in the viewer
+
+`state.playback_stats` covers the current or most recent 1× monitor run. Pause retains the counters. A new seek or a different monitor starts over. Native playback, shuttling and a single still return `null`. Read `capabilities.playback_stats` for the target rate, stall threshold and supported states.
+
+- `fps` is the effective rate of pictures handed to the viewer, up to `target_fps`. It uses a rolling second of wall time, updates about four times per second and stays null until half a second of playback. Each A/B pair counts once. An offscreen window uses the same monitor clock. Physical screen refresh and GPU usage are outside this measurement.
+- `status` starts at `measuring`. It reads `on_time` for steady playback and `slow` after a skipped frame, a long gap or a rate more than one frame per second below target. It reads `stalled` when more than 140 ms have elapsed since the last picture.
+- `presented` counts pictures passed to the viewer. `skipped` counts queued pictures replaced by a newer one during a single update. `stalls` counts completed gaps longer than 140 ms. `longest_gap_ms` is the longest completed gap. `gap_after_ms` is the timeline position of the frame immediately preceding it.
+- Poll `state` to measure a pass. The counters alone do not change a watch cursor. Capture test screenshots in a separate pass because scene readback can block presentation.
+
 ## Watch the open viewer
 
 Use `wait` to check when work finishes. Use the read-only `watch` operation to learn what changed, including changes made in the GPUI window. One watch can wait per viewer. Other clients and the reviewer can continue editing while it waits.

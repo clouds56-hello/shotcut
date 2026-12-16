@@ -170,7 +170,7 @@ pub(in crate::review) fn speed_label(rate: f64) -> String {
 }
 
 impl Review {
-  pub(super) fn readout_space(&self, width: Pixels, inspector: bool) -> f32 {
+  pub(super) fn readout_space(&self, width: Pixels, inspector: bool) -> (f32, f32) {
     // In dual mode the clock moves to the timeline header. Spend some
     // of its width on distinguishing this readout from the left viewer.
     let (fixed, button) = if width < px(610.) {
@@ -180,7 +180,15 @@ impl Review {
     };
     let buttons = 1 + u8::from(!inspector) + u8::from(self.visible.len() > 1);
     let extra = if self.dual_view() { 108. - 56. } else { 0. };
-    f32::from(width) - fixed - button * f32::from(buttons) + extra
+    let available = f32::from(width) - fixed - button * f32::from(buttons) + extra;
+    let meter = if self.active_cadence().is_none() || available < 176. {
+      0.
+    } else if available < 268. {
+      38.
+    } else {
+      62.
+    };
+    (available - meter, meter)
   }
 
   pub(in crate::review) fn monitor_sections(&self, width: u16, inspector: bool) -> Vec<Section> {
@@ -195,7 +203,7 @@ impl Review {
     }
     let clock = format_time(self.tape.timing().source_ms(sample.first.row, time));
     let layout = Layout::for_space(
-      self.readout_space(px(f32::from(width)), inspector),
+      self.readout_space(px(f32::from(width)), inspector).0,
       &clock,
       self.studio.view,
       self.studio.details && !inspector,

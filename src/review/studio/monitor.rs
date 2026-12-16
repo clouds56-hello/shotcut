@@ -58,6 +58,7 @@ pub(super) struct Monitor {
   drained: bool,
   repeat: Repeat,
   preload: Arc<Preload>,
+  pub cadence: Option<cadence::Cadence>,
   pub failed: Option<String>,
   pub settings: Option<music::MusicSettings>,
   bounds: Range<u64>,
@@ -262,6 +263,7 @@ impl Monitor {
       drained: false,
       repeat,
       preload,
+      cadence: (rate == 1.).then(cadence::Cadence::default),
       failed: None,
       settings,
       bounds,
@@ -351,6 +353,7 @@ impl Monitor {
       }
     }
     let mut latest = None;
+    let mut skipped = 0;
     loop {
       if let Some(Picture { at, .. }) = &self.next {
         if self.clock.is_some()
@@ -362,6 +365,7 @@ impl Monitor {
         {
           break;
         }
+        skipped += u64::from(latest.is_some());
         latest = self.next.take();
         if self.clock.is_none() {
           break;
@@ -386,6 +390,9 @@ impl Monitor {
       self.drop_images(cx);
       self.image = Some(active);
       self.other_image = other;
+      if let Some(meter) = &mut self.cadence {
+        meter.present(now, at, skipped);
+      }
       if self.rate != 0. {
         self.time = at;
         // A slow decoder must not let the soundtrack run away from the image.
@@ -397,7 +404,7 @@ impl Monitor {
           self.audio = self.queued_audio.take();
           self.mute(muted);
         }
-        if changed || self.clock.is_none() || target.abs_diff(at) > 140 {
+        if changed || self.clock.is_none() || target.abs_diff(at) > cadence::LATE_MS {
           self.clock = Some((now, at));
           if let Some((a, offset)) = &self.audio {
             a.seek(at.saturating_sub(*offset));
@@ -413,7 +420,7 @@ impl Monitor {
       }
       return Ok(true);
     }
-    Ok(false)
+    Ok(self.cadence.as_mut().is_some_and(|m| m.refresh(now)))
   }
   pub fn boundary(&self) -> u64 {
     if self.rate < 0. {

@@ -695,6 +695,7 @@ impl Review {
       "effects":self.effects_state(),"render":self.render_state(),
     });
     state["preload"] = self.preload_state();
+    state["playback_stats"] = self.playback_stats().into();
     state["play_around"] = self.active_play_around().map_or(Value::Null, |p| {
       json!({
         "clock":if self.preview.is_some() { "timeline" } else { "source" },
@@ -968,6 +969,7 @@ impl Review {
           "gain_percent":[0,crate::soundtrack::VolumeCurve::MAX_GAIN],
           "interpolation":"linear_amplitude"
         });
+        capabilities["playback_stats"] = Self::playback_capabilities();
         capabilities["transition"] = json!({
           "kinds":["cut","dissolve","fade","whip","blur"],"duration_units":["duration_ms","duration_frames"],
           "fps":crate::render::FPS,"standard_ms":1000,"timing":"overlap","inspect_after_edit":true,

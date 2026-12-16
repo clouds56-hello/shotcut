@@ -108,7 +108,12 @@ impl Review {
           .pl_2()
           .text_color(rgb(MUTED))
           .justify_between()
-          .child(format!("{} fps", crate::render::FPS))
+          .child(
+            div()
+              .id("sequence-frame-rate")
+              .tooltip(hint(self.timebase_hint()))
+              .child(format!("{} fps", crate::render::FPS)),
+          )
           .child(self.pin_button("ruler-pin", cx).h(px(21.)).w(px(26.))),
       )
       .child(

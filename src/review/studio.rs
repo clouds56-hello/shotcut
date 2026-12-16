@@ -1,6 +1,7 @@
 //! The monitor is a presentation choice on one edit. It never modifies a
 //! clip, and advisory paths are previewed only in library framing mode.
 mod browser;
+mod cadence;
 mod commands;
 mod inspector;
 pub(super) use browser::{Destination, IndexFilter, PoolItem, PoolMode, PoolRequest, Scope};
@@ -116,6 +117,24 @@ pub(super) fn source_aspect(clip: &Clip) -> f64 {
 }
 
 impl Review {
+  pub(super) fn playback_stats(&self) -> Option<serde_json::Value> {
+    self
+      .studio
+      .monitor
+      .as_ref()?
+      .cadence
+      .as_ref()
+      .map(cadence::Cadence::state)
+  }
+
+  pub(super) fn playback_capabilities() -> serde_json::Value {
+    serde_json::json!({
+      "kind":"monitor","rate":1,"target_fps":render::FPS,
+      "stall_threshold_ms":cadence::LATE_MS,
+      "status":["measuring","on_time","slow","stalled"]
+    })
+  }
+
   #[cfg(feature = "visual-tests")]
   pub(super) fn previews_pending(&self) -> bool {
     self.thumbnails.pending()

@@ -958,10 +958,22 @@ fn preload_paused_jump_reuses_the_composited_entry_and_rejects_other_times() {
   v.change(json!({"op":"seek","tape_ms":0}));
   v.call(json!({"op":"transport","action":"play"}));
   let end = until(&v, |s| s["tape_ms"] == 1200 && s["playing"] == false);
+  let meter = &end["playback_stats"];
+  assert_eq!(meter["target_fps"], 30);
+  assert_eq!(
+    meter["presented"].as_u64().unwrap() + meter["skipped"].as_u64().unwrap(),
+    36
+  );
+  assert!(meter["presented"].as_u64().unwrap() > 0);
   let stats = &end["preload"];
   assert_eq!(stats["started"], 2);
   assert_eq!(
     stats["hits"].as_u64().unwrap() + stats["late"].as_u64().unwrap(),
     2
   );
+  let paused = v.call(json!({"op":"state"}));
+  assert_eq!(paused["state"]["playback_stats"], *meter);
+  v.wait_for(paused["state"]["revision"].as_u64().unwrap());
+  v.change(json!({"op":"seek","tape_ms":240}));
+  assert!(v.state["playback_stats"].is_null());
 }

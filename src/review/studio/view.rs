@@ -7,7 +7,76 @@ fn source_clock(source_ms: u64) -> Div {
     .text_size(px(14.))
 }
 
+fn playback_summary(stats: &cadence::Cadence) -> String {
+  let mut text = format!(
+    "{} frames shown    {} skipped    {} stalls",
+    stats.presented, stats.skipped, stats.stalls
+  );
+  if let Some(at) = stats.gap_after_ms {
+    text.push_str(&format!(
+      "\nLongest gap  {} ms after {}",
+      stats.longest_gap_ms,
+      playhead::format(at)
+    ));
+  }
+  text
+}
+
+fn rate_meter(stats: &cadence::Cadence, width: f32) -> Stateful<Div> {
+  use cadence::Status;
+  let (color, description) = match stats.status {
+    Status::Measuring => (MUTED, "Measuring preview speed"),
+    Status::OnTime => (0x73dba0, "Playing in real time"),
+    Status::Slow => (GOLD, "Preview fell behind"),
+    Status::Stalled => (PLAYHEAD, "Waiting for the next picture"),
+  };
+  let value = stats.fps.map_or_else(|| "–".to_owned(), |n| n.to_string());
+  let label = format!("{description}   ·   {value} / {} fps", render::FPS);
+  let tip = format!("{label}\n{}", playback_summary(stats));
+  div()
+    .id("preview-rate")
+    .role(gpui::Role::Meter)
+    .aria_label(label)
+    .tooltip(hint(tip))
+    .flex_none()
+    .w(px(width - 2.))
+    .h(px(23.))
+    .flex()
+    .items_center()
+    .justify_center()
+    .gap(px(4.))
+    .bg(rgb(BASE))
+    .rounded(px(3.))
+    .text_color(rgb(color))
+    .child(div().size(px(6.)).rounded_full().bg(rgb(color)))
+    .child(timecode(value).text_size(px(11.)))
+    .when(width > 38., |d| {
+      d.child(div().text_color(rgb(MUTED)).child("fps"))
+    })
+}
+
 impl Review {
+  pub(in crate::review) fn timebase_hint(&self) -> String {
+    let mut tip = format!("Timeline and export   ·   {} fps", render::FPS);
+    if let Some(monitor) = &self.studio.monitor
+      && let Some(stats) = &monitor.cadence
+      && stats.presented > 0
+    {
+      let label = if monitor.rate == 0. {
+        "Last preview"
+      } else {
+        "Preview"
+      };
+      tip.push_str(&format!("\n{label}    {}", playback_summary(stats)));
+    }
+    tip
+  }
+
+  pub(super) fn active_cadence(&self) -> Option<&cadence::Cadence> {
+    let monitor = self.studio.monitor.as_ref()?;
+    monitor.cadence.as_ref().filter(|_| monitor.rate == 1.)
+  }
+
   pub(in crate::review) fn inspect_button(
     &self,
     id: &'static str,
@@ -109,7 +178,7 @@ impl Review {
     let program = sequence && view == View::Program;
     let framing = view.is_framing();
     let compact = width < px(610.);
-    let space = self.readout_space(width, inspector);
+    let (space, meter) = self.readout_space(width, inspector);
     let overlap = self
       .playhead_sample()
       .and_then(|(time, s)| self.monitor_overlap(time, s));
@@ -202,6 +271,10 @@ impl Review {
             ),
         )
       })
+      .when_some(
+        self.active_cadence().filter(|_| meter > 0.),
+        |bar, stats| bar.child(rate_meter(stats, meter)),
+      )
       .child(if let Some(join) = overlap {
         self.overlap_controls(join, space, cx).into_any_element()
       } else if let Some(i) = info.as_ref().filter(|_| sequence) {
