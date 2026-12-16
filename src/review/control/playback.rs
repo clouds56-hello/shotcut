@@ -4,6 +4,7 @@ use transport::Transport as Playback;
 pub(super) const TRANSPORT: &[&str] = &[
   "play",
   "play_around",
+  "seek_gap",
   "pause",
   "mute",
   "step_forward",
@@ -51,6 +52,7 @@ pub(super) enum Transport {
     after_ms: Option<u64>,
   },
   Pause {},
+  SeekGap {},
   Mute {
     muted: bool,
   },
@@ -288,6 +290,7 @@ impl Review {
       return Err("Use cut controls or switch to single view.".into());
     }
     let command = match action {
+      Transport::SeekGap {} => return self.seek_playback_gap(cx),
       Transport::PlayAround {
         before_ms,
         after_ms,

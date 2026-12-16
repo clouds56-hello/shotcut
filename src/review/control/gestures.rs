@@ -368,6 +368,19 @@ impl Review {
             | "key-enter"
             | "key-escape"
         ));
+    // The live FPS button exists only during playback. Settings are
+    // click-only and still require a settled, hidden and inactive window.
+    let playback_settings = matches!(
+      control,
+      "preview-rate"
+        | "sequence-frame-rate"
+        | "playback-auto"
+        | "playback-full"
+        | "playback-half"
+        | "playback-quarter"
+        | "close-playback-options"
+    ) && down.is_none()
+      && drag_px.is_none();
     if (self.preview.is_none()
       && !source
       && !control.starts_with("asset")
@@ -390,7 +403,7 @@ impl Review {
           | "file-tape-center"
       ))
       || (self.comparison.active() && !matches!(control, "key-switch-viewer" | "key-compare-cut"))
-      || (self.transport_rate() != 0. && !stop_loop)
+      || (self.transport_rate() != 0. && !stop_loop && !playback_settings)
     {
       return Err("Pause the viewer and select a control on the current page.".into());
     }

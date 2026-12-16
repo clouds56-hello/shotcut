@@ -76,6 +76,7 @@ fn playback_resolution_switches_in_motion_and_pauses_both_pictures_at_full_size(
   v.change(json!({"op":"seek","tape_ms":180}));
   let edit = v.timeline();
   v.change(resolution("quarter"));
+  v.change(json!({"op":"view","inspector":false,"media_pool":false}));
   let looping = v.call(json!({"op":"effects","action":"loop_join","padding_ms":200}));
   let span = &looping["state"]["effects"]["loop"];
   assert!(span.is_object());
@@ -83,8 +84,24 @@ fn playback_resolution_switches_in_motion_and_pauses_both_pictures_at_full_size(
     s["playback_stats"]["presented"].as_u64().unwrap_or(0) >= 4
   });
   assert_eq!(low["playback_preview"]["image"], json!([480, 270]));
-  let changed = v.call(resolution("half"));
-  assert_eq!(changed["state"]["effects"]["loop"], *span);
+  #[cfg(feature = "visual-tests")]
+  {
+    let wait = || v.call(json!({"op":"wait","rendered":true}))["state"].clone();
+    assert_eq!(wait()["playing"], true);
+    v.call(json!({"op":"test_monitor","control":"preview-rate"}));
+    let opened = wait();
+    assert_eq!(opened["view"]["playback_options"], true);
+    assert_eq!(opened["playing"], true);
+    assert_eq!(opened["effects"]["loop"], *span);
+    let reject = Viewer::request(
+      &v.socket,
+      &json!({"op":"test_monitor","control":"seek-playback-gap"}),
+    );
+    assert_eq!(reject["ok"], false);
+    v.call(json!({"op":"test_monitor","control":"playback-half"}));
+  }
+  #[cfg(not(feature = "visual-tests"))]
+  v.call(resolution("half"));
   let half = until(&v, |s| {
     s["playback_stats"]["presented"].as_u64().unwrap_or(0) >= 4
   });
@@ -110,6 +127,14 @@ fn playback_resolution_switches_in_motion_and_pauses_both_pictures_at_full_size(
     json!([1920, 1080])
   );
   assert_eq!(v.state["playback_stats"]["width"], 480);
+  let stats = v.state["playback_stats"].clone();
+  v.change(json!({"op":"transport","action":"seek_gap"}));
+  assert_eq!(v.state["tape_ms"], stats["gap_after_ms"]);
+  assert_eq!(v.state["playback_stats"], stats);
+  assert_eq!(
+    v.state["playback_preview"]["reference_image"],
+    json!([1920, 1080])
+  );
   v.change(resolution("auto"));
   assert_eq!(v.state["playback_preview"]["forward_width"], 640);
   assert_eq!(
@@ -147,4 +172,41 @@ fn playback_resolution_buttons_and_close_controls_are_reachable() {
   v.change(click("close-playback-options"));
   assert_eq!(v.state["view"]["playback_options"], false);
   assert_eq!(v.state["view"]["mixer"], true);
+}
+
+#[test]
+#[ignore = "reviews the longest gap of a local run in a hidden compact timeline"]
+fn playback_gap_jumps_to_the_measured_frame_and_keeps_the_report() {
+  let (_dir, root) = fixture();
+  narrow_session(&root);
+  let mut v = Viewer::launch_with(&root, ARGS);
+  let cmd = json!({"op":"transport","action":"seek_gap"});
+  let caps = v.call(json!({"op":"capabilities"}));
+  assert!(
+    caps["data"]["transport_actions"]
+      .as_array()
+      .unwrap()
+      .contains(&json!("seek_gap"))
+  );
+  v.change(json!({"op":"view","playback_options":true,"playback_resolution":"quarter"}));
+  v.change(json!({"op":"seek","tape_ms":133}));
+  let original = v.timeline();
+  v.reject(cmd.clone());
+  v.call(json!({"op":"transport","action":"play"}));
+  finished(&mut v);
+  let stats = v.state["playback_stats"].clone();
+  let target = stats["gap_after_ms"].as_u64().unwrap();
+  assert!(target >= 133 && target < v.state["tape_ms"].as_u64().unwrap());
+  assert_eq!(v.state["playback_preview"]["gap_target_ms"], target);
+  #[cfg(feature = "visual-tests")]
+  v.change(json!({"op":"test_monitor","control":"seek-playback-gap"}));
+  #[cfg(not(feature = "visual-tests"))]
+  v.change(cmd.clone());
+  assert_eq!(v.state["tape_ms"], target);
+  assert_eq!(v.state["playback_stats"], stats);
+  assert_eq!(v.state["playback_preview"]["image"], json!([1920, 1080]));
+  assert_eq!(v.timeline(), original);
+  v.change(json!({"op":"seek","tape_ms":0}));
+  assert!(v.state["playback_preview"]["gap_target_ms"].is_null());
+  v.reject(cmd);
 }

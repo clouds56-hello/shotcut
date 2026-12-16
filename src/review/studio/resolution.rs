@@ -122,6 +122,42 @@ impl Review {
     cx.notify();
   }
 
+  // Only a paused pass has a stable target. A normal seek clears the
+  // statistics, so this location cannot outlive the edit it describes.
+  fn preview_gap_target(&self) -> Option<u64> {
+    let m = self.studio.monitor.as_ref()?;
+    if self.preview.is_none()
+      || m.rate != 0.
+      || m.pending
+      || m.failed.is_some()
+      || self.studio.deferred_play
+      || self.comparison.active()
+      || self.tape.dragging()
+      || self.scrub.is_some()
+      || self.dragged_mark().is_some()
+      || self.notes.composing()
+    {
+      return None;
+    }
+    m.report
+      .cadence
+      .as_ref()?
+      .gap_after_ms
+      .filter(|&t| t < self.tape_duration())
+  }
+
+  pub(in crate::review) fn seek_playback_gap(
+    &mut self,
+    cx: &mut Context<Self>,
+  ) -> Result<(), String> {
+    let at = self
+      .preview_gap_target()
+      .ok_or("Pause an effects preview after at least two pictures to inspect its longest gap.")?;
+    self.clear_monitor_audition();
+    self.refresh_paused_frame(at, cx);
+    Ok(())
+  }
+
   pub(in crate::review) fn playback_preview(&self) -> Option<serde_json::Value> {
     self.preview.as_ref()?;
     let monitor = self.studio.monitor.as_ref();
@@ -133,6 +169,7 @@ impl Review {
     Some(serde_json::json!({
       "kind":if self.comparison.active() { "cut" } else if monitor.is_some() { "monitor" } else { "native" },
       "resolution":resolution,
+      "gap_target_ms":self.preview_gap_target(),
       "forward_width":resolution.width(1., self.comparing_versions()),
       "reverse_width":resolution.width(-1., self.comparing_versions()),
       "still_width":resolution.still_width(),

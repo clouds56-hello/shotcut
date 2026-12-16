@@ -684,6 +684,7 @@ Manual modes use the effects monitor. Changing the working size during playback 
 - `fps` is the effective rate of pictures handed to the viewer, up to `target_fps`. It uses a rolling second of wall time, updates about four times per second and stays null until half a second of playback. Each A/B pair counts once. An offscreen window uses the same monitor clock. Physical screen refresh and GPU usage are outside this measurement.
 - `status` starts at `measuring`. It reads `on_time` for steady playback and `slow` after a skipped frame, a long gap or a rate more than one frame per second below target. It reads `stalled` when more than 140 ms have elapsed since the last picture.
 - `presented` counts pictures passed to the viewer. `skipped` counts queued pictures replaced by a newer one during a single update. `stalls` counts completed gaps longer than 140 ms. `longest_gap_ms` is the longest completed gap. `gap_after_ms` is the timeline position of the frame immediately preceding it.
+- After pausing, send `{"op":"transport","action":"seek_gap"}` to inspect the frame before the longest measured interval. This uses the exact time in `state.playback_preview.gap_target_ms`, including at a transition or hold. The target is null during playback and until at least two pictures have been measured. This action keeps the report available. A normal seek or the next play starts a fresh pass.
 - Poll `state` to measure a pass. The counters alone do not change a watch cursor. Capture test screenshots in a separate pass because scene readback can block presentation.
 
 ## Watch the open viewer
@@ -898,7 +899,7 @@ The `test_monitor` controls `camera-key-back`, `camera-key-next`, `speed-key-bac
 
 With `test_monitor`, click `source-clock` in Files, Clips or the left source viewer. Use `program-clock` for a sequence. `key-enter` starts time entry in the active viewer. Clicking the other clock discards the pending value and switches targets. Send `clock:+500` to type a signed value into the focused field. Test input is limited to digits, separators and signs. Use `key-enter`, `key-backspace` and `key-escape` for editing. These actions never access the system clipboard.
 
-With `test_monitor`, click `sequence-frame-rate` on the timeline or `preview-rate` during effects playback. Use `playback-auto`, `playback-full`, `playback-half`, `playback-quarter` and `close-playback-options` in the settings bar.
+With `test_monitor`, click `sequence-frame-rate` on the timeline or `preview-rate` during effects playback. In a hidden viewer send `{"op":"wait","rendered":true}` first to measure live controls, then use a regular click. Use `playback-auto`, `playback-full`, `playback-half`, `playback-quarter` and `close-playback-options` in the settings bar. After pausing a measured run, click `seek-playback-gap` to inspect the largest interval.
 
 Use `play-around` with `test_monitor` for the transport button. Use `key-around` and `key-alt-around` for `/` and `Option-/` in a paused viewer. A marked source uses `/` to play its selection once. `Option-/` always previews around the playhead.
 

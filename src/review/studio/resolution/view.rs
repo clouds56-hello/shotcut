@@ -130,6 +130,68 @@ impl Review {
     }))
   }
 
+  fn preview_gap_button(
+    &self,
+    stats: &cadence::Cadence,
+    wide: bool,
+    cx: &Context<Self>,
+  ) -> Stateful<Div> {
+    let target = self.preview_gap_target();
+    let tip = match (target, stats.gap_after_ms) {
+      (Some(t), _) => format!(
+        "Go to {} before the longest gap ({} ms)",
+        playhead::format(t),
+        stats.longest_gap_ms
+      ),
+      (_, Some(_)) => "Pause to inspect the longest gap".to_owned(),
+      _ => "Waiting for two pictures to measure a gap".to_owned(),
+    };
+    let item = div()
+      .id("seek-playback-gap")
+      .role(gpui::Role::Button)
+      .aria_label(tip.clone())
+      .tooltip(hint(tip))
+      .rounded(px(3.))
+      .h(px(23.))
+      .px_1()
+      .flex_none()
+      .flex()
+      .items_center()
+      .gap_1()
+      .text_color(rgb(if stats.longest_gap_ms > cadence::LATE_MS {
+        GOLD
+      } else {
+        MUTED
+      }))
+      .child(format!("Max  {} ms", stats.longest_gap_ms))
+      .when_some(target.filter(|_| wide), |d, t| {
+        d.child(
+          timecode(playhead::format(t))
+            .text_color(rgb(ACCENT))
+            .text_size(px(11.)),
+        )
+      })
+      .child(
+        Icon::Locate
+          .glyph(if target.is_some() { ACCENT } else { BORDER })
+          .size(px(14.)),
+      );
+    if target.is_none() {
+      return item;
+    }
+    #[cfg(feature = "visual-tests")]
+    let item = item.child(self.measure_monitor("seek-playback-gap"));
+    item
+      .bg(rgb(RAISED))
+      .cursor_pointer()
+      .hover(|s| s.bg(rgb(BORDER)))
+      .on_click(cx.listener(|v, _, w, cx| {
+        if v.seek_playback_gap(cx).is_ok() {
+          v.focus_player(w, cx);
+        }
+      }))
+  }
+
   pub(in crate::review) fn playback_options_bar(&self, width: Pixels, cx: &Context<Self>) -> Div {
     let compact = width < px(980.);
     let monitor = self.studio.monitor.as_ref();
@@ -194,22 +256,23 @@ impl Review {
               .text_color(rgb(if n == 0 { MUTED } else { GOLD }))
               .child(format!("{n} {label}"))
           };
-          bar.child(
-            div()
-              .id("preview-performance")
-              .tooltip(hint(playback_summary(stats)))
-              .flex()
-              .items_center()
-              .gap_3()
-              .child(format!("{last}  {}p", m.report.width * 9 / 16))
-              .when(!compact, |d| d.child(format!("{} frames", stats.presented)))
-              .child(count(stats.skipped, "skipped"))
-              .child(count(
-                stats.stalls,
-                if stats.stalls == 1 { "stall" } else { "stalls" },
-              ))
-              .child(format!("Max  {} ms", stats.longest_gap_ms)),
-          )
+          bar
+            .child(
+              div()
+                .id("preview-performance")
+                .tooltip(hint(playback_summary(stats)))
+                .flex()
+                .items_center()
+                .gap_3()
+                .child(format!("{last}  {}p", m.report.width * 9 / 16))
+                .when(!compact, |d| d.child(format!("{} frames", stats.presented)))
+                .child(count(stats.skipped, "skipped"))
+                .child(count(
+                  stats.stalls,
+                  if stats.stalls == 1 { "stall" } else { "stalls" },
+                )),
+            )
+            .child(self.preview_gap_button(stats, width >= px(1130.), cx))
         })
       })
       .child(close.on_click(cx.listener(|v, _, w, cx| {

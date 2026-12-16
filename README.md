@@ -564,6 +564,8 @@ The manual settings use the effects monitor even on a plain timeline. Press Paus
 
 During normal-speed effects playback, the viewer title bar shows the measured preview rate. Green means the monitor is keeping pace, amber means it fell behind or skipped frames, and red means it is waiting for the next frame. The timeline ruler always shows the output rate. Hover over it after pausing to see the skipped frame count and longest gap in the last pass. The [agent playback statistics](docs/agent.md#check-preview-preloading) report the same measurements.
 
+To revisit a hitch, pause and click **Max** in playback settings. The timeline shows the frame immediately before the longest measured gap. The counters stay visible. Press **/** to replay the surrounding edit. A long gap can also come from a busy system during playback.
+
 Thumbnails are generated locally on demand and cached in memory. Single-clip playback stops at the clip boundaries. Files and Clips prepare the next visible item for manual navigation. Source Tape follows the current playback direction. The effects monitor prepares the next input before cuts and dissolves, and can reuse one full preview image for a paused jump to the next shot. If the decoder lacks native support for a shuttle speed, the viewer samples frames at that speed. Frame stepping uses the track's sample timestamps when available and otherwise estimates the interval from the frame rate.
 
 The reviewer makes the editorial choices and sends precise feedback. The editing agent uses those references to assemble or revise the cut.
