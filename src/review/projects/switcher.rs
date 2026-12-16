@@ -134,9 +134,7 @@ impl Review {
           } else {
             176.
           }))
-          .when(dirty, |tab| {
-            tab.child(div().ml_1().size(px(5.)).rounded_full().bg(rgb(0xf2b76a)))
-          })
+          .when(dirty, |tab| tab.child(unsaved_dot().ml_1()))
           .role(gpui::Role::Button)
           .aria_label(sequence.name.clone())
           .aria_description(tip.clone())
@@ -427,19 +425,13 @@ impl Review {
               .gap_1()
               .child(
                 div()
+                  .min_w(px(0.))
                   .truncate()
+                  .text_ellipsis_middle()
                   .text_color(rgb(if active { ACCENT } else { TEXT }))
                   .child(s.name.clone()),
               )
-              .when(dirty, |d| {
-                d.child(
-                  div()
-                    .flex_none()
-                    .size(px(5.))
-                    .rounded_full()
-                    .bg(rgb(0xf2b76a)),
-                )
-              }),
+              .when(dirty, |d| d.child(unsaved_dot())),
           )
           .child(
             div()

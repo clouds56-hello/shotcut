@@ -9,6 +9,37 @@ use crate::{session::TimelineThumbnails, thumbnails::TAPE_THUMBNAILS};
 use gpui::{MouseDownEvent, MouseMoveEvent, MouseUpEvent, ObjectFit, RenderImage, img};
 use std::{cell::Cell, rc::Rc, sync::Arc};
 
+// Let GPUI fit the optional metadata as a whole. Width varies with the
+// zoom controls, marked range, version and clock length as well as the window.
+fn timeline_caption(title: String, detail: Option<String>) -> Stateful<Div> {
+  let tip = detail
+    .as_ref()
+    .map_or_else(|| title.clone(), |extra| format!("{title}  ·  {extra}"));
+  let line = || div().h(px(20.)).flex().items_center();
+  div()
+    .id("timeline-caption")
+    .aria_label(tip.clone())
+    .tooltip(hint(tip))
+    .flex()
+    .flex_wrap()
+    .content_start()
+    .gap(px(6.))
+    .h(px(20.))
+    .overflow_hidden()
+    .child(
+      line().min_w(px(0.)).max_w_full().child(
+        div()
+          .min_w(px(0.))
+          .truncate()
+          .text_ellipsis_middle()
+          .child(title),
+      ),
+    )
+    .when_some(detail, |d, extra| {
+      d.child(line().flex_none().child(format!("·  {extra}")))
+    })
+}
+
 fn tape_image(frame: Arc<RenderImage>, width: f32, height: f32) -> Div {
   div()
     .flex_none()
@@ -791,6 +822,7 @@ impl Review {
     let title_index = self.tape.placements.source(title_key);
     let target = &self.library.clips[title_index];
     let title_flag = self.flags.get(title_index).filter(|_| !preview);
+    let mut detail = None;
     let title = if let Some(label) = self.move_label() {
       label
     } else if let Some(key) = hover_key {
@@ -810,25 +842,15 @@ impl Review {
           format_time(point.source_ms.round() as u64)
         )
       };
-      format!(
-        "{:?}  {:.0}%    {}  →  {}",
-        sample.kind,
-        sample.video_progress() * 100.,
-        label(sample.first),
-        label(second)
-      )
+      detail = Some(format!("{}  →  {}", label(sample.first), label(second)));
+      format!("{:?}  {:.0}%", sample.kind, sample.video_progress() * 100.)
     } else if preview && let (Some(t), Some((row, source_ms))) = (hover_ms, hover) {
-      let rate = timing.rate_at(row, t as f64);
-      let speed = if rate == 0. {
-        "Freeze".into()
-      } else {
-        format!("{rate:.2}×")
-      };
+      let speed = studio::speed_label(timing.rate_at(row, t as f64));
+      detail = Some(format!("{speed}    Source {}", format_time(source_ms)));
       format!(
-        "{}    {}    {speed}    Source {}",
+        "{}    {}",
         playhead::format(t),
-        self.shot_id(self.visible[row]),
-        format_time(source_ms)
+        self.shot_id(self.visible[row])
       )
     } else if let Some((row, source_ms)) = hover {
       format!(
@@ -839,12 +861,8 @@ impl Review {
         target.description
       )
     } else if preview {
-      format!(
-        "{:02}   {}    ·    {:.2}×",
-        active + 1,
-        self.shot_id(title_key),
-        timing.rate_at(active, position as f64)
-      )
+      detail = Some(studio::speed_label(timing.rate_at(active, position as f64)));
+      format!("{:02}  {}", active + 1, self.shot_id(title_key))
     } else {
       target.description.clone()
     };
@@ -917,16 +935,7 @@ impl Review {
                 )
               })
               .when(!narrow && (!preview || width >= px(980.)), |bar| {
-                bar.child(
-                  div()
-                    .when_else(
-                      preview,
-                      |label| label.min_w(px(0.)).max_w(px(145.)).truncate(),
-                      |label| label.flex_none(),
-                    )
-                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                    .child(self.edit_title()),
-                )
+                bar.child(self.edit_title())
               })
               .when(!preview || !packed && width >= px(930.), |bar| {
                 bar.child(timecode(format_time(position)).text_color(rgb(ACCENT)))
@@ -963,7 +972,7 @@ impl Review {
                 div()
                   .flex_1()
                   .min_w(px(0.))
-                  .truncate()
+                  .overflow_hidden()
                   .text_color(rgb(if self.tape.moving_shot() {
                     order::INSERT
                   } else if hover.is_some() {
@@ -972,11 +981,8 @@ impl Review {
                     MUTED
                   }))
                   .when(
-                    skim_time.is_none()
-                      && ((!narrow && (!preview || width > px(940.)))
-                        || hover.is_some()
-                        || self.tape.moving_shot()),
-                    |d| d.child(title),
+                    skim_time.is_none() && (!narrow || hover.is_some() || self.tape.moving_shot()),
+                    |d| d.child(timeline_caption(title, detail)),
                   ),
               )
               .when(

@@ -1358,7 +1358,7 @@ fn button_base(id: impl Into<gpui::ElementId>, label: impl Into<SharedString>) -
     .rounded(px(3.))
     .min_w(px(0.))
     .text_size(px(12.))
-    .child(div().truncate().child(label.into()))
+    .child(div().min_w(px(0.)).truncate().child(label.into()))
 }
 
 fn hint(

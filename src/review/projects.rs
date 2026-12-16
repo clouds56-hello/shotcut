@@ -22,6 +22,14 @@ pub(super) struct ShotFrame {
 
 pub(super) const USED: u32 = 0x88bfff;
 
+pub(super) fn unsaved_dot() -> Div {
+  div()
+    .flex_none()
+    .size(px(5.))
+    .rounded_full()
+    .bg(rgb(TRANSITION))
+}
+
 #[derive(Clone, Copy, serde::Serialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub(super) enum SoundtrackChange {
@@ -122,7 +130,7 @@ impl Review {
     })
   }
 
-  fn sequence(&self, id: &str) -> Result<&Sequence, String> {
+  pub(super) fn sequence(&self, id: &str) -> Result<&Sequence, String> {
     self
       .project
       .as_ref()

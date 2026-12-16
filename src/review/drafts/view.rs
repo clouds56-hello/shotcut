@@ -1,23 +1,53 @@
 use super::*;
 
 impl Review {
-  pub(in crate::review) fn edit_title(&self) -> String {
-    let mut title = match &self.preview {
-      None => "Source Tape".into(),
-      Some(saved) => saved
-        .version
-        .map_or_else(|| "Picks".into(), |v| format!("Edit v{v}")),
+  pub(in crate::review) fn edit_title(&self) -> Stateful<Div> {
+    let id = self.tape.sequence_id.as_deref();
+    let version = self.preview.as_ref().and_then(|p| p.version);
+    let name = match id {
+      Some(id) => self.sequence(id).map_or(id, |s| &s.name),
+      None if self.preview.is_none() => "Source Tape",
+      None if version.is_some() => "Edit",
+      None => "Picks",
     };
-    if let Some(id) = &self.tape.sequence_id {
-      title = format!("Sequence {id}");
-      if let Some(v) = self.preview.as_ref().and_then(|p| p.version) {
-        title.push_str(&format!(" · v{v}"));
-      }
+    let dirty = self.sequence_changed();
+    let mut tip = name.to_owned();
+    if let Some(id) = id.filter(|id| *id != name) {
+      tip.push_str(&format!("  ·  {id}"));
     }
-    if self.sequence_changed() {
-      title.push_str(" *");
+    if let Some(v) = version {
+      tip.push_str(&format!("  ·  v{v}"));
     }
-    title
+    if dirty {
+      tip.push_str("  ·  Unsaved changes");
+    }
+    // Keep the version and working state legible when a long name shrinks.
+    div()
+      .id("timeline-title")
+      .aria_label(tip.clone())
+      .tooltip(hint(tip))
+      .flex()
+      .items_center()
+      .min_w(px(0.))
+      .max_w(px(145.))
+      .gap_1()
+      .font_weight(gpui::FontWeight::SEMIBOLD)
+      .child(
+        div()
+          .min_w(px(0.))
+          .truncate()
+          .text_ellipsis_middle()
+          .child(name.to_owned()),
+      )
+      .when_some(version, |d, v| {
+        d.child(
+          div()
+            .flex_none()
+            .text_color(rgb(MUTED))
+            .child(format!("v{v}")),
+        )
+      })
+      .when(dirty, |d| d.child(projects::unsaved_dot()))
   }
 
   pub(in crate::review) fn edit_controls(&self, cx: &Context<Self>) -> Div {

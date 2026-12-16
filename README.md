@@ -398,7 +398,7 @@ Click a name strip to select a shot, then use Option-Left or Option-Right to mov
 
 Choose **Remove** or press Delete to take the selected shot out of the sequence. Later shots slide left to close the gap. The highlighted shot becomes the next shot, or the previous one if you removed the last shot. At least one shot must stay on the tape. The original file, clip record and Pick flag stay intact. If the shortened edit no longer overlaps the music, **Outside edit** appears next to the music controls. Reset its start or undo the removal to hear it again.
 
-An asterisk beside the sequence title marks unsaved changes. Command-Z and Shift-Command-Z undo and redo moves, inserts, removals, trims, effects and soundtrack changes, including across saves and project tab switches. Undo changes the open draft and keeps saved versions intact. Press Command-S to keep the sequence in a new version. If you explicitly exit a preview with unsaved changes, choose **Keep editing**, **Discard & return** or **Save & return**.
+The timeline toolbar repeats the tab name and keeps the version visible. An amber dot marks unsaved changes. Hover over the title for the sequence ID or the shot name for details that do not fit. Command-Z and Shift-Command-Z undo and redo moves, inserts, removals, trims, effects and soundtrack changes, including across saves and project tab switches. Undo changes the open draft and keeps saved versions intact. Press Command-S to keep the sequence in a new version. If you explicitly exit a preview with unsaved changes, choose **Keep editing**, **Discard & return** or **Save & return**.
 
 ### Save and reopen a rough cut
 
