@@ -265,7 +265,6 @@ impl Review {
         || view.fixed_playhead.is_some()
         || view.snapping.is_some()
         || view.preview_marks.is_some()
-        || view.preload_indicators.is_some()
         || view.timeline_thumbnails.is_some()
         || view.timeline_markers.is_some()
         || view.timeline_reuse.is_some()

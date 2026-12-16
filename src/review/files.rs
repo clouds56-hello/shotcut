@@ -159,8 +159,11 @@ impl Browser {
   pub(super) fn row(&self) -> Option<usize> {
     self.row_by_file.get(&self.selected?).copied()
   }
-  pub(super) fn next_visible_file(&self) -> Option<usize> {
-    self.visible.get(self.row()? + 1).copied()
+  pub(super) fn adjacent_visible_file(&self, previous: bool) -> Option<usize> {
+    let row = self
+      .row()?
+      .checked_add_signed(if previous { -1 } else { 1 })?;
+    self.visible.get(row).copied()
   }
   pub(super) fn recording(&self, index: usize) -> Option<&SourceFile> {
     self.sources.items.get(index)
@@ -446,6 +449,7 @@ impl Review {
     view: SourceView,
     cx: &mut Context<Self>,
   ) {
+    let origin = self.files.selected;
     let prepared = target.and_then(|(index, _)| {
       self
         .tape
@@ -480,7 +484,6 @@ impl Review {
         .clamp(asset.start_ms, asset.end_ms);
       player.set_muted(self.offscreen || self.muted);
       if player.swap(&mut warm, 0., None) {
-        drop(warm);
         self.tape.used_neighbor = true;
         self.files.dimensions = Some(asset.dimensions);
         self.thumbnails.remember_file(&path, &asset);
@@ -491,6 +494,7 @@ impl Review {
         if at != asset.start_ms {
           player.seek(at);
         }
+        self.keep_return_player(origin, warm);
         self.refresh_player(cx);
         cx.notify();
         return;

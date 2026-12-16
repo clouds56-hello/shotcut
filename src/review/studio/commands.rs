@@ -271,7 +271,10 @@ impl Review {
     if let Some(monitor) = &self.studio.monitor {
       return monitor.preload_state();
     }
-    json!({"kind":"native", "ready":self.tape.neighbor_ready(), "used":self.tape.used_neighbor})
+    json!({
+      "kind":"native", "ready":self.tape.neighbor_ready(), "used":self.tape.used_neighbor,
+      "previous":self.manual_preload(true), "next":self.manual_preload(false),
+    })
   }
 
   pub(in crate::review) fn effects_state(&self) -> Value {

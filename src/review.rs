@@ -61,6 +61,8 @@ const SELECTED: u32 = 0x233f41;
 const TRANSITION: u32 = 0xf2b76a;
 const GOLD: u32 = 0xffcd78;
 const PLAYHEAD: u32 = 0xff564c;
+const PRELOAD_READY: u32 = 0x469fff;
+const PRELOAD_PREPARING: u32 = 0xff776c;
 
 actions!(
   clip_review,
@@ -791,10 +793,10 @@ impl Review {
         self.seek_tape(self.tape.timing().join_ms(row), 0., cx);
         return;
       }
-      self.selected = Some(index);
+      let origin = self.selected.replace(index);
       self.point_index = None;
       self.status = None;
-      self.load_media(cx);
+      self.load_media_from(origin, cx);
     } else if self.tape.enabled {
       self.tape.resume_follow();
       cx.notify();
@@ -874,6 +876,10 @@ impl Review {
   }
 
   fn load_media(&mut self, cx: &mut Context<Self>) {
+    self.load_media_from(None, cx);
+  }
+
+  fn load_media_from(&mut self, origin: Option<usize>, cx: &mut Context<Self>) {
     let prepared = self.selected.and_then(|index| {
       if !self.tape.neighbor_ready()
         || self.restore.is_some()
@@ -908,7 +914,7 @@ impl Review {
     if let Some(mut warm) = prepared {
       let aspect_ratio = warm.asset().aspect_ratio;
       if player.swap(&mut warm, 0., None) {
-        drop(warm);
+        self.keep_return_player(origin, warm);
         self.tape.used_neighbor = true;
         self.media = MediaState::Loaded { aspect_ratio };
         self.refresh_player(cx);

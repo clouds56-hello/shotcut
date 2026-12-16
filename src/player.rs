@@ -76,6 +76,19 @@ impl WarmClip {
     self.0.seek.is_none() && !self.0.seek_failed
   }
 
+  /// A displaced player can serve the return jump only at its entry frame.
+  /// Never carry an audition, pending seek or playback boundary across it.
+  pub fn parked_at_start(&self) -> bool {
+    let p = &self.0;
+    self.ready()
+      && p.preview.is_none()
+      && p.boundary.is_none()
+      && p.scan.is_none()
+      && p.rate() == 0.
+      && p.source_ms() == p.start_ms
+      && p.error().is_none()
+  }
+
   /// Limit the initial playback pass without seeking the prepared frame again.
   pub fn preview_intro(&mut self, duration_ms: u64) {
     let clip = &mut self.0;

@@ -665,7 +665,7 @@ impl Review {
     view["source_match_menu"] = self.match_menu_state();
     view["index_filter"] = json!(sequence.then_some(self.studio.index_filter));
     view["timeline_markers"] = json!(sequence.then_some(!self.studio.tracks.hide_clip_markers));
-    view["preload_indicators"] = json!(sequence.then_some(!self.studio.hide_preload_indicators));
+    view["preload_indicators"] = json!(!self.studio.hide_preload_indicators);
     view["preview_marks"] = json!(sequence.then_some(!self.studio.hide_preview_marks));
     view["snapping"] = json!(sequence.then(|| self.snapping()));
     view["snap_target"] = json!(self.snap_target());

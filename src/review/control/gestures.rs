@@ -416,6 +416,8 @@ impl Review {
       && !matches!(
         control,
         "source-clock"
+          | "previous-clip"
+          | "next-clip"
           | "key-enter"
           | "play-around"
           | "key-around"

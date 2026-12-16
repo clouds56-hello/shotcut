@@ -44,7 +44,7 @@ impl TransportBar {
     command: Transport,
     tip: &'static str,
     enabled: bool,
-    _review: &Review,
+    review: &Review,
   ) -> Stateful<Div> {
     let active = matches!(command, Transport::Reverse) && self.rate < 0.
       || matches!(command, Transport::Forward) && self.rate > 0.;
@@ -63,12 +63,37 @@ impl TransportBar {
     } else {
       self.width
     };
+    let preload = if enabled && !review.studio.hide_preload_indicators {
+      match command {
+        Transport::PreviousClip => review.manual_preload(true),
+        Transport::NextClip => review.manual_preload(false),
+        _ => None,
+      }
+    } else {
+      None
+    };
+    let (help, underline): (SharedString, _) = match preload {
+      Some(tape::PreloadStatus::Ready) => (
+        format!("{tip}\nFirst frame ready").into(),
+        Some(PRELOAD_READY),
+      ),
+      Some(tape::PreloadStatus::Preparing) => (
+        format!("{tip}\nPreparing first frame").into(),
+        Some(PRELOAD_PREPARING),
+      ),
+      Some(tape::PreloadStatus::Failed) => (
+        format!("{tip}\nPreload failed. Select to retry.").into(),
+        None,
+      ),
+      None => (tip.into(), None),
+    };
     let button = div()
       .id(id)
       .role(gpui::Role::Button)
       .aria_label(tip.split("    ").next().unwrap_or(tip))
-      .aria_description(tip)
-      .tooltip(hint(tip))
+      .aria_description(help.clone())
+      .tooltip(hint(help))
+      .relative()
       .w(px(width))
       .h(px(30.))
       .flex_none()
@@ -78,13 +103,25 @@ impl TransportBar {
       .rounded(px(3.))
       .when(active, |b| b.bg(rgb(SELECTED)))
       .child(symbol(command, self.rate != 0., color))
+      .when_some(underline, |button, tint| {
+        button.child(
+          div()
+            .absolute()
+            .bottom(px(1.))
+            .left(px((width - 12.) * 0.5))
+            .w(px(12.))
+            .h(px(3.))
+            .rounded(px(1.))
+            .bg(rgb(tint)),
+        )
+      })
       .when(enabled, |button| {
         button
           .cursor_pointer()
           .hover(|style| style.bg(rgb(0x353a40)))
       });
     #[cfg(feature = "visual-tests")]
-    let button = button.child(_review.measure_monitor(id));
+    let button = button.child(review.measure_monitor(id));
     button
   }
 }

@@ -2,9 +2,6 @@ use super::super::view::playback_summary;
 use super::*;
 use PlaybackResolution::*;
 
-const READY: u32 = 0x469fff;
-const PREPARING: u32 = 0xff776c;
-
 impl PlaybackResolution {
   pub(in crate::review::studio) fn name(self) -> &'static str {
     match self {
@@ -219,8 +216,8 @@ impl Review {
     let ticks = marks
       .ready_ms
       .iter()
-      .map(|&at| (at, READY))
-      .chain(marks.preparing_ms.map(|at| (at, PREPARING)))
+      .map(|&at| (at, PRELOAD_READY))
+      .chain(marks.preparing_ms.map(|at| (at, PRELOAD_PREPARING)))
       .filter(|(at, _)| view.contains(*at))
       .map(|(at, color)| {
         let x = (view.fraction(at) as f32 * width).round();
@@ -272,9 +269,9 @@ impl Review {
           .px_1()
           .gap_1()
           .child(div().w(px(7.)).h(px(3.)).bg(rgb(if preparing {
-            PREPARING
+            PRELOAD_PREPARING
           } else if n > 0 {
-            READY
+            PRELOAD_READY
           } else {
             MUTED
           })))

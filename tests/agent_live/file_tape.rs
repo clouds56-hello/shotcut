@@ -320,3 +320,178 @@ fn preload_manual_clip_and_file_selection_works_without_autoplay() {
   assert_eq!(v.state["preload"]["used"], true);
   assert_eq!(v.state["playing"], false);
 }
+
+fn wait_for_both(v: &Viewer) {
+  let state = until(v, |s| {
+    s["preload"]["previous"] == "ready" && s["preload"]["next"] == "ready"
+  });
+  assert_eq!(state["preload"]["ready"], true);
+  assert_eq!(state["handoff_pending"], false);
+  assert_eq!(state["playing"], false);
+  assert_eq!(state["revision"], v.state["revision"]);
+}
+
+#[test]
+#[ignore = "prepares both manual directions in a hidden native viewer"]
+fn preload_manual_previous_uses_the_first_frame_and_follows_file_order() {
+  let (_dir, root) = folder();
+  fixtures(&root);
+  add_file(&root, "a.mp4");
+  add_file(&root, "z.mp4");
+  let mut v = Viewer::launch(&root);
+  let previous = json!({"op":"transport","action":"previous"});
+  let next = json!({"op":"transport","action":"next"});
+  for continuous in [false, true] {
+    v.change(json!({"op":"view","source_tape":continuous}));
+    v.change(json!({"op":"seek","clip_id":"middle","source_ms":1560}));
+    let before = v.watch_cursor();
+    wait_for_both(&v);
+    assert_eq!(before, v.watch_cursor());
+    v.change(previous.clone());
+    assert_eq!(v.state["preload"]["used"], true);
+    assert_eq!(v.state["source_ms"], 0);
+    assert_eq!(v.state["clip_id"], "intro");
+    assert_eq!(v.state["playing"], false);
+    assert!(v.state["preload"]["previous"].is_null());
+    until(&v, |s| s["preload"]["next"] == "ready");
+    v.change(next.clone());
+    assert_eq!(v.state["preload"]["used"], true);
+    assert_eq!(v.state["clip_id"], "middle");
+    assert_eq!(v.state["source_ms"], 1000);
+    assert_eq!(v.state["playing"], false);
+    // The outgoing player was parked on the entry frame. Return before
+    // another seek or a background file open could have finished.
+    for (action, back, ms) in [("previous", "next", 0), ("next", "previous", 1000)] {
+      let reply = v.call(json!({"op":"transport","action":action}));
+      assert_eq!(reply["state"]["preload"]["used"], true);
+      assert_eq!(reply["state"]["preload"][back], "ready");
+      assert_eq!(reply["state"]["source_ms"], ms);
+      v.wait_for(reply["state"]["revision"].as_u64().unwrap());
+    }
+  }
+  v.change(json!({"op":"files","action":"open","source_file":"sample.mp4"}));
+  wait_for_both(&v);
+  v.change(json!({"op":"files","action":"sort","by":"name","direction":"desc"}));
+  wait_for_both(&v);
+  v.change(previous.clone());
+  assert_eq!(v.state["files"]["source_file"], "z.mp4");
+  assert_eq!(v.state["source_ms"], 0);
+  assert_eq!(v.state["preload"]["used"], true);
+  assert!(v.state["preload"]["previous"].is_null());
+
+  v.change(json!({"op":"files","action":"filter","scope":"unclipped"}));
+  until(&v, |s| s["preload"]["next"] == "ready");
+  v.change(next);
+  assert_eq!(v.state["files"]["source_file"], "a.mp4");
+  assert_eq!(v.state["preload"]["used"], true);
+  assert!(v.state["preload"]["next"].is_null());
+  assert_eq!(v.state["preload"]["previous"], "ready");
+  v.change(previous);
+  assert_eq!(v.state["files"]["source_file"], "z.mp4");
+  assert_eq!(v.state["preload"]["used"], true);
+  assert_eq!(v.state["playing"], false);
+}
+
+#[test]
+#[ignore = "a failed speculative open must leave the current and opposite recordings usable"]
+fn preload_skips_a_broken_neighbor_without_blocking_the_other_direction() {
+  let (_dir, root) = folder();
+  fixtures(&root);
+  add_file(&root, "a.mp4");
+  fs::write(root.join("media/z.mp4"), b"broken").unwrap();
+  let mut v = Viewer::launch(&root);
+  v.change(json!({"op":"files","action":"open","source_file":"sample.mp4"}));
+  let s = until(&v, |s| {
+    s["preload"]["next"] == "failed" && s["preload"]["previous"] == "ready"
+  });
+  assert_eq!(s["files"]["source_file"], "sample.mp4");
+  assert_eq!(s["revision"], v.state["revision"]);
+  v.change(json!({"op":"transport","action":"previous"}));
+  assert_eq!(v.state["files"]["source_file"], "a.mp4");
+  assert_eq!(v.state["preload"]["used"], true);
+  assert_eq!(v.state["playing"], false);
+}
+
+#[cfg(feature = "visual-tests")]
+#[test]
+#[ignore = "checks both native transport buttons in the hidden GPUI scene"]
+fn preload_indicators_distinguish_native_buttons_without_changing_navigation() {
+  let (_dir, root) = folder();
+  fixtures(&root);
+  let mut v = Viewer::launch(&root);
+  v.change(json!({"op":"seek","clip_id":"middle","source_ms":1200}));
+  wait_for_both(&v);
+  assert_eq!(v.state["view"]["preload_indicators"], true);
+  let visible = v.capture();
+  v.change(json!({"op":"view","preload_indicators":false}));
+  assert_eq!(v.state["view"]["preload_indicators"], false);
+  let hidden = v.capture();
+  // Find the two blue underlines removed by the toggle, on the same row.
+  let count = (0..visible.height())
+    .map(|y| {
+      (0..visible.width())
+        .filter(|&x| {
+          let [r, g, b] = visible.get_pixel(x, y).0;
+          r.abs_diff(70) < 18
+            && g.abs_diff(159) < 20
+            && b > 229
+            && visible.get_pixel(x, y) != hidden.get_pixel(x, y)
+        })
+        .count()
+    })
+    .max()
+    .unwrap();
+  assert!(count >= 20, "Only {count} blue pixels on a single row");
+  let click = |control: &str| json!({"op":"test_monitor","control":control});
+  v.change(click("previous-clip"));
+  assert_eq!(v.state["preload"]["used"], true);
+  assert_eq!(v.state["clip_id"], "intro");
+  until(&v, |s| s["preload"]["next"] == "ready");
+  v.change(click("next-clip"));
+  assert_eq!(v.state["preload"]["used"], true);
+  assert_eq!(v.state["clip_id"], "middle");
+  assert_eq!(v.state["playing"], false);
+}
+
+#[test]
+#[ignore = "steps between prepared recordings and clips in an inactive offscreen viewer"]
+fn preload_frame_steps_and_restart_resolve_the_requested_edge_after_a_swap() {
+  let (_dir, root) = folder();
+  fixtures(&root);
+  add_file(&root, "a.mp4");
+  let mut v = Viewer::launch(&root);
+  let back = json!({"op":"transport","action":"step_back"});
+  let forward = json!({"op":"transport","action":"step_forward"});
+  v.change(json!({"op":"view","source_tape":true}));
+  v.change(json!({"op":"seek","clip_id":"outro","source_ms":2000}));
+  until(&v, |s| s["preload"]["previous"] == "ready");
+  v.change(back.clone());
+  assert_eq!(v.state["clip_id"], "middle");
+  assert_eq!(v.state["preload"]["used"], true);
+  assert_eq!(v.state["source_ms"], 1960);
+  v.change(forward.clone());
+  assert_eq!(v.state["clip_id"], "outro");
+  assert_eq!(v.state["source_ms"], 2000);
+
+  v.change(json!({"op":"files","action":"open","source_file":"sample.mp4","source_ms":0}));
+  v.change(tape(true));
+  until(&v, |s| s["preload"]["previous"] == "ready");
+  v.change(back);
+  assert_eq!(v.state["files"]["source_file"], "a.mp4");
+  assert_eq!(v.state["preload"]["used"], true);
+  assert_eq!(v.state["source_ms"], 2960);
+  v.change(forward);
+  assert_eq!(v.state["files"]["source_file"], "sample.mp4");
+  assert_eq!(v.state["source_ms"], 0);
+  v.change(json!({"op":"seek","tape_ms":6000}));
+  until(&v, |s| s["preload"]["previous"] == "ready");
+  v.call(json!({"op":"transport","action":"play"}));
+  let playing = until(&v, |s| {
+    s["files"]["source_file"] == "a.mp4"
+      && s["playing"] == true
+      && s["source_ms"].as_u64().is_some_and(|t| t > 0)
+  });
+  assert_eq!(playing["preload"]["used"], true);
+  let pause = v.call(json!({"op":"transport","action":"pause"}));
+  v.wait_for(pause["state"]["revision"].as_u64().unwrap());
+}

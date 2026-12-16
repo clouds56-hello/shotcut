@@ -94,7 +94,7 @@ impl Review {
       edge.source.start
     };
     self.load_file(Some((edge.file, Some(at))), SourceView::default(), cx);
-    self.tape.land_at(at, rate, false);
+    self.finish_native_switch(at, rate, false, cx);
     true
   }
 
@@ -126,7 +126,7 @@ impl Review {
     };
     self.load_file(Some((file, Some(at))), SourceView::default(), cx);
     if back {
-      self.tape.land_at(at, 0., true);
+      self.finish_native_switch(at, 0., true, cx);
     }
     true
   }

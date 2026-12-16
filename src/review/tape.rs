@@ -20,6 +20,9 @@ mod number;
 mod order;
 mod overview;
 mod placements;
+mod preload;
+pub(super) use preload::PreloadStatus;
+use preload::{Neighbors, Preparation};
 mod recordings;
 mod reuse;
 pub(super) use recordings::SourceRequest;
@@ -70,7 +73,7 @@ pub(super) struct SourceTape {
   pub(super) wheel_seek: Option<(u64, std::time::Instant)>,
   order: order::Order,
   hover: Option<Hover>,
-  neighbor: Option<Neighbor>,
+  neighbors: Neighbors,
   pub(super) used_neighbor: bool,
   waiting_rate: Option<f32>,
   landing: Option<Landing>,
@@ -116,37 +119,6 @@ struct Drag {
   last_seek: Option<std::time::Instant>,
 }
 
-struct Neighbor {
-  request: std::rc::Rc<()>,
-  path: PathBuf,
-  range: Option<std::ops::Range<u64>>,
-  index: usize,
-  reverse: bool,
-  state: Preparation,
-}
-
-enum Preparation {
-  Opening,
-  Loaded(WarmClip, f32),
-  Failed(String),
-}
-
-impl Preparation {
-  fn ready(&mut self) -> bool {
-    match self {
-      Self::Opening => false,
-      Self::Failed(_) => true,
-      Self::Loaded(warm, _) => match warm.prepare() {
-        Ok(ready) => ready,
-        Err(error) => {
-          *self = Self::Failed(error);
-          true
-        }
-      },
-    }
-  }
-}
-
 pub(super) struct Landing {
   pub(super) source_ms: u64,
   rate: f32,
@@ -156,7 +128,12 @@ pub(super) struct Landing {
 impl Landing {
   pub(super) fn apply(self, player: &mut Player) {
     if self.last_frame {
-      player.step_frame(-1);
+      // A new player seeks to the exclusive end. A preloaded player can
+      // still be at the start. Resolve the sample from the requested end.
+      if let Some(frame) = player.frame_at_ms(self.source_ms.saturating_sub(1)) {
+        player.pause();
+        player.seek(frame.start);
+      }
     } else if self.rate != 0. {
       player.shuttle(self.rate);
     }
@@ -263,7 +240,7 @@ impl SourceTape {
   pub(super) fn park(&mut self) {
     // Keep the user's framing, including a viewport panned off the playhead.
     // Decoders and in-flight playback commands belong to the outgoing pass.
-    self.neighbor = None;
+    self.neighbors = Neighbors::default();
     self.hover = None;
     self.landing = None;
     self.waiting_rate = None;
@@ -326,45 +303,14 @@ impl SourceTape {
     self.viewport = Viewport::fit(self.map.duration_ms());
     self.zoom_memory = Default::default();
     self.cancel();
-    self.neighbor = None;
+    self.neighbors = Neighbors::default();
   }
 
   pub(super) fn reset_clip(&mut self) {
     self.cancel();
-    self.neighbor = None;
+    self.neighbors = Neighbors::default();
     self.used_neighbor = false;
     self.landing = None;
-  }
-
-  pub(super) fn neighbor_ready(&self) -> bool {
-    self
-      .neighbor
-      .as_ref()
-      .is_some_and(|n| matches!(&n.state, Preparation::Loaded(warm, _) if warm.ready()))
-  }
-
-  // A manual selection must not inherit autoplay, an old trim or a file
-  // with the same list index after a rescan. Never wait for speculative work.
-  pub(super) fn take_prepared(
-    &mut self,
-    index: usize,
-    path: &std::path::Path,
-    range: Option<std::ops::Range<u64>>,
-  ) -> Option<WarmClip> {
-    let next = self.neighbor.as_mut()?;
-    if next.index != index
-      || next.reverse
-      || next.path != path
-      || next.range != range
-      || self.landing.is_some()
-      || !next.state.ready()
-    {
-      return None;
-    }
-    match self.neighbor.take()?.state {
-      Preparation::Loaded(warm, _) => Some(warm),
-      _ => None,
-    }
   }
 
   // An explicit transport action wins over an in-progress handoff.
@@ -528,7 +474,7 @@ impl Review {
     self.tape.hover = None;
     self.tape.enabled = !self.tape.enabled;
     self.tape.cancel();
-    self.tape.neighbor = None;
+    self.tape.neighbors = Neighbors::default();
     if let Some(t) = self.monitor_position() {
       self.open_monitor(t, self.snapshot.rate, cx)
     }
@@ -661,95 +607,6 @@ impl Review {
     true
   }
 
-  fn tape_neighbor(&self, reverse: bool) -> Option<usize> {
-    if self.files.active() {
-      return if self.files.file_tape_enabled() {
-        self.files.adjacent_file(reverse, false)
-      } else {
-        self.files.next_visible_file()
-      };
-    }
-    let row = self
-      .current_row()?
-      .checked_add_signed(if reverse { -1 } else { 1 })?;
-    self.tape.map.entry(row).map(|item| item.index)
-  }
-
-  // Only the next visible item is decoded offscreen. Filters and directory
-  // changes discard it, and a late result cannot start a different clip.
-  fn prepare_neighbor(&mut self, index: usize, reverse: bool, cx: &mut Context<Self>) {
-    if self
-      .tape
-      .neighbor
-      .as_ref()
-      .is_some_and(|n| n.index == index && n.reverse == reverse)
-    {
-      return;
-    }
-    let (path, clip) = if self.files.active() {
-      let Some(path) = self.files.path(index) else {
-        return;
-      };
-      (path.to_owned(), None)
-    } else {
-      let Some(path) = self.source_dir.clone() else {
-        return;
-      };
-      (path, Some(self.playback_clip(index)))
-    };
-    // A rescan can reuse the same row for another recording while the
-    // original asset is still opening on the background executor.
-    let request = std::rc::Rc::new(());
-    let generation = self.media_generation;
-    let (media_path, range) = if let Some(clip) = &clip {
-      let Ok(media_path) = clip.media_path(&path) else {
-        return;
-      };
-      (media_path, Some(clip.start_ms..clip.end_ms))
-    } else {
-      (path.clone(), None)
-    };
-    self.tape.neighbor = Some(Neighbor {
-      request: request.clone(),
-      path: media_path,
-      range,
-      index,
-      reverse,
-      state: Preparation::Opening,
-    });
-    let work = cx.background_spawn(async move {
-      match clip {
-        Some(clip) => media::prepare_media(&path, &clip),
-        None => media::prepare_file(&path),
-      }
-    });
-    cx.spawn(async move |view, cx| {
-      let result = work.await;
-      let _ = view.update(cx, |view, cx| {
-        let Some(next) = &mut view.tape.neighbor else {
-          return;
-        };
-        if view.media_generation != generation
-          || !std::rc::Rc::ptr_eq(&next.request, &request)
-          || !matches!(next.state, Preparation::Opening)
-        {
-          return;
-        }
-        let Ok(player) = &view.player else { return };
-        next.state = result
-          .and_then(|asset| {
-            let aspect_ratio = asset.aspect_ratio;
-            player
-              .warm(asset, reverse)
-              .map(|warm| Preparation::Loaded(warm, aspect_ratio))
-          })
-          .unwrap_or_else(Preparation::Failed);
-        view.refresh_player(cx);
-      });
-    })
-    .detach();
-  }
-
   pub(super) fn follow_tape(&mut self, boundary: Option<f32>, cx: &mut Context<Self>) {
     if self.comparison.active()
       || !self.snapshot.ready
@@ -772,29 +629,7 @@ impl Review {
     } else if let Some(rate) = boundary {
       self.tape.waiting_rate = Some(rate);
     }
-    let rate = self.transport_rate();
-    let reverse = continuous
-      && if rate == 0. {
-        self.tape.neighbor.as_ref().is_some_and(|n| n.reverse)
-      } else {
-        rate < 0.
-      };
-    let Some(index) = self.tape_neighbor(reverse) else {
-      self.tape.neighbor = None;
-      self.tape.waiting_rate = None;
-      return;
-    };
-    self.prepare_neighbor(index, reverse, cx);
-    let Some(next) = &mut self.tape.neighbor else {
-      return;
-    };
-    if !next.state.ready() {
-      return;
-    }
-    let Some(rate) = self.tape.waiting_rate.take() else {
-      return;
-    };
-    let Some(next) = self.tape.neighbor.take() else {
+    let Some((index, prepared, rate)) = self.poll_neighbors(continuous, cx) else {
       return;
     };
     self.media_generation += 1;
@@ -815,7 +650,7 @@ impl Review {
     };
     let Ok(player) = &mut self.player else { return };
     self.tape.used_neighbor = false;
-    self.media = match next.state {
+    self.media = match prepared {
       Preparation::Loaded(mut warm, aspect_ratio) => {
         if let Some(cut) = self.tape.cut
           && self.visible.get(cut.incoming) == Some(&index)
@@ -878,6 +713,29 @@ impl Review {
     self.seek_tape(if last { self.tape.map.duration_ms() } else { 0 }, 0., cx);
   }
 
+  // A successful swap has no pending file-open callback to consume a landing.
+  pub(in crate::review) fn finish_native_switch(
+    &mut self,
+    source_ms: u64,
+    rate: f32,
+    last_frame: bool,
+    cx: &mut Context<Self>,
+  ) {
+    if matches!(self.media, MediaState::Loading) {
+      self.tape.land_at(source_ms, rate, last_frame);
+    } else if matches!(self.media, MediaState::Loaded { .. })
+      && let Ok(player) = &mut self.player
+    {
+      Landing {
+        source_ms,
+        rate,
+        last_frame,
+      }
+      .apply(player);
+      self.refresh_player(cx);
+    }
+  }
+
   pub(super) fn step_across_cut(&mut self, back: bool, cx: &mut Context<Self>) -> bool {
     let Some(entry) = self.current_row().and_then(|row| self.tape.map.entry(row)) else {
       return false;
@@ -887,10 +745,8 @@ impl Review {
         return false;
       }
       self.move_selection(-1, cx);
-      if matches!(self.media, MediaState::Loading)
-        && let Some(target) = self.current_row().and_then(|row| self.tape.map.entry(row))
-      {
-        self.tape.land_at(target.source.end, 0., true);
+      if let Some(target) = self.current_row().and_then(|row| self.tape.map.entry(row)) {
+        self.finish_native_switch(target.source.end, 0., true, cx);
       }
     } else {
       if entry.end_ms == self.tape.map.duration_ms()
