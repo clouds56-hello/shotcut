@@ -462,9 +462,19 @@ Space starts and pauses playback. J and L shuttle across cuts in either directio
 
 Use Shift-Up and Shift-Down or the marker buttons to visit clip markers across the filtered tape. These controls skip clips without markers and reveal the selected marker in the inspector. With Source Tape off, marker navigation stays in the current clip.
 
+### Fade a shot or a photo
+
+Hover over a V1 clip. Drag its upper-left square inward to fade up from black, or its upper-right square inward to fade down to black. A blue slope shows each fade. Hold Option to ignore playhead snapping. Release to record one change, press Escape to cancel or double-click a square to clear that fade. For a short shot or a handle hidden by a transition, zoom in or use the Inspector.
+
+Click the diagonal icon beside the waveform in the Inspector header to open **Video**. The graph follows the shot at the playhead. **Opacity** sets the maximum level and **At playhead** shows the level at that moment in the fade. In Program, the paused picture follows a drag or valid typed value. Source and Framing still show the original. Enter accepts a number and Escape cancels it. Use ↑ or ↓ for one step and hold Shift for ten.
+
+The buttons beside **Fade in** and **Fade out** align the inner ends to the playhead. The reset arrows clear one field or all three. The time beside a photo name on a wide V1 clip is its full hold, including any overlap. Two placements of the same photo can have different holds and fades.
+
+Picture fades leave the recorded sound and music unchanged. To cross between two pictures, use a dissolve at the cut. Agents can [edit the same V1 settings](docs/effects.md#fade-a-v1-shot).
+
 ### Adjust the sound of one shot
 
-Click **A1 Source** to open the Audio Inspector for the shot at the playhead. The waveform icon in the Inspector heading also opens it when the timeline waveforms are hidden. Click that icon again to return to video settings. In a dissolve, select the outgoing or incoming picture to adjust just that side.
+Click **A1 Source** to open the Audio Inspector for the shot at the playhead. The waveform icon in the Inspector heading also opens it when the timeline waveforms are hidden. Click that icon again to return to the overview. In a dissolve, select the outgoing or incoming picture to adjust just that side.
 
 - Drag **Volume** or **Balance**, or click a number to type. Volume runs from −60 to +12 dB and accepts two decimal places. Balance runs from −100 (left) to +100 (right). Center keeps both channels at their original levels. Moving toward one side reduces the opposite channel.
 - Set **Fade in** and **Fade out** in milliseconds, or use the arrow beside either value to place that end of the fade at the playhead. A fade cannot cross the opposite fade. Each end is measured from the shot’s actual output boundary, including the part of a dissolve under its neighbor.

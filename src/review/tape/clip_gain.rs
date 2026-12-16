@@ -9,7 +9,7 @@ pub(in crate::review) use entry::Entry;
 
 use super::*;
 use crate::effects::{AudioGain, ClipAudio};
-use crate::soundtrack::{FadeCurve, FadeEdge, FadeEnvelope};
+use crate::fades::{FadeCurve, FadeEdge, FadeEnvelope};
 use gpui::MouseDownEvent;
 use serde_json::{Value, json};
 
@@ -18,6 +18,7 @@ pub(in crate::review) struct Drag {
   key: usize,
   control: Control,
   origin: Pixels,
+  last_position: Pixels,
   original: ClipAudio,
   preview: ClipAudio,
 }
@@ -170,6 +171,7 @@ impl Drag {
   }
 
   fn update(&mut self, coordinate: Pixels, free: bool) {
+    self.last_position = coordinate;
     let delta = f32::from(coordinate - self.origin);
     self.preview = self.original;
     match &mut self.control {
@@ -333,6 +335,7 @@ impl Review {
       key,
       control: Control::GainLine(span),
       origin: e.position.y,
+      last_position: e.position.y,
       original,
       preview: original,
     });
@@ -349,7 +352,10 @@ impl Review {
     let Some(mut drag) = self.tape.gain_drag.take() else {
       return;
     };
-    drag.update(coordinate, free);
+    // Keep the preview if only the modifier changed before mouse-up.
+    if !release || drag.last_position != coordinate {
+      drag.update(coordinate, free);
+    }
     if !release {
       self.tape.gain_drag = Some(drag);
     } else if self.tape.recipe.audio(self.shot_id(drag.key)) == drag.original {
@@ -383,6 +389,7 @@ mod tests {
       key: 12,
       control: Control::GainLine(52.),
       origin: px(90.),
+      last_position: px(90.),
       original,
       preview: original,
     };

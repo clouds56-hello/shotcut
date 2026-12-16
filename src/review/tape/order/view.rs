@@ -4,12 +4,23 @@ use gpui::MouseDownEvent;
 pub(in crate::review::tape) const HANDLE_HEIGHT: f32 = 17.;
 pub(in crate::review::tape) const INSERT: u32 = 0xffc660;
 
+pub(in crate::review::tape) fn photo_hold(duration: u64, width: f32) -> Div {
+  div()
+    .flex_none()
+    .flex()
+    .gap_1()
+    .items_center()
+    .child(Icon::Image.glyph(0xb3cfe8).size(px(12.)))
+    .when(width >= 136., |d| d.child(format_time(duration)))
+}
+
 impl Review {
   pub(in crate::review::tape) fn shot_handle(
     &self,
     row: usize,
     width: f32,
     active: bool,
+    hold: Option<u64>,
     cx: &Context<Self>,
   ) -> Stateful<Div> {
     let dragging = self
@@ -70,7 +81,10 @@ impl Review {
             })),
         )
       })
-      .child(div().truncate().child(label))
+      .child(div().flex_1().truncate().child(label))
+      .when_some(hold.filter(|_| width >= 74.), |d, duration| {
+        d.child(photo_hold(duration, width))
+      })
       .when(available, |bar| {
         bar
           .cursor_grab()

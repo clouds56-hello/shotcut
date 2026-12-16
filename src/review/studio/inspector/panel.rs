@@ -57,24 +57,30 @@ impl Review {
     // the A/B values. Back to shot restores the heading and render actions.
     let short_history = short && full && (revisions.is_some() || self.comparing_versions());
     let audio = section == Section::Audio;
-    let header = section_header(if audio { "Audio" } else { "Inspector" })
-      .px_2()
-      .gap(px(7.))
-      .child(
-        div()
-          .flex_1()
-          .min_w(px(0.))
-          .truncate()
-          .text_ellipsis_middle()
-          .text_color(rgb(ACCENT))
-          .child(info.shot_id.to_owned()),
-      )
-      .child(
-        timecode(format!("+{}", format_time(info.shot_ms)))
-          .text_size(px(11.))
-          .text_color(rgb(MUTED)),
-      )
-      .child(self.audio_tab(cx));
+    let video = section == Section::Video;
+    let header = section_header(match section {
+      Section::Audio => "Audio",
+      Section::Video => "Video",
+      _ => "Inspector",
+    })
+    .px_2()
+    .gap(px(7.))
+    .child(
+      div()
+        .flex_1()
+        .min_w(px(0.))
+        .truncate()
+        .text_ellipsis_middle()
+        .text_color(rgb(ACCENT))
+        .child(info.shot_id.to_owned()),
+    )
+    .child(
+      timecode(format!("+{}", format_time(info.shot_ms)))
+        .text_size(px(11.))
+        .text_color(rgb(MUTED)),
+    )
+    .child(self.clip_tab(Section::Video, cx))
+    .child(self.clip_tab(Section::Audio, cx));
     panel
       .when(!short_history, |p| p.child(header))
       .child(
@@ -94,7 +100,10 @@ impl Review {
           .when(audio, |d| {
             d.child(self.clip_audio_inspector(scroll.clone(), cx))
           })
-          .when(!full && !audio, |d| {
+          .when(video, |d| {
+            d.child(self.clip_video_inspector(scroll.clone(), cx))
+          })
+          .when(!full && !audio && !video, |d| {
             d.children(
               info
                 .modules
@@ -120,6 +129,38 @@ impl Review {
       .child(workspace::scroll_indicator(scroll))
   }
 
+  fn clip_tab(&self, section: Section, cx: &Context<Self>) -> Stateful<Div> {
+    let (id, icon, label) = match section {
+      Section::Video => (
+        "inspect-video",
+        Icon::VideoFade,
+        "Inspect opacity and video fades",
+      ),
+      Section::Audio => ("inspect-audio", Icon::Waveform, "Inspect clip audio"),
+      _ => unreachable!(),
+    };
+    let active = self.studio.section == section;
+    let tip = if active {
+      "Return to shot overview"
+    } else {
+      label
+    };
+    let button = icon_button(id, icon, active, tip)
+      .relative()
+      .w(px(25.))
+      .h(px(24.));
+    if self.tape.dragging() {
+      return button.opacity(0.45).cursor_default();
+    }
+    #[cfg(feature = "visual-tests")]
+    let button = button.when(self.offscreen, |d| d.child(self.measure_monitor(id)));
+    button.on_click(cx.listener(move |v, _, w, cx| {
+      v.studio.section = if active { Section::Overview } else { section };
+      v.focus_player(w, cx);
+      cx.notify();
+    }))
+  }
+
   fn section_link(
     &self,
     section: Section,
@@ -136,6 +177,7 @@ impl Review {
       Section::Transition => "inspect-transition",
       Section::History => "inspect-changes",
       Section::Audio => "inspect-audio",
+      Section::Video => "inspect-video",
       Section::Overview => "inspect-overview",
     };
     let button = contents

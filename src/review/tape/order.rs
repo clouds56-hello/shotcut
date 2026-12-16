@@ -3,7 +3,7 @@ mod view;
 
 use super::*;
 use history::{Focus, History, Replay, Shot};
-pub(super) use view::{HANDLE_HEIGHT, INSERT};
+pub(super) use view::{HANDLE_HEIGHT, INSERT, photo_hold};
 
 #[derive(Default)]
 pub(super) struct Order {

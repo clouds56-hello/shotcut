@@ -1,10 +1,12 @@
 //! Non-destructive editing decisions, independent of files, the GPU and the UI.
 mod camera;
+mod video;
+pub(crate) use video::ClipVideo;
 #[cfg(test)]
 mod tests;
 use crate::{
   compositor::{Color, Filters, Grade, Layer},
-  soundtrack::{FadeCurve, FadeEdge, FadeEnvelope},
+  fades::{FadeCurve, FadeEdge, FadeEnvelope},
   timing::{Speed, Timeline, Transition, TransitionKind},
 };
 pub use camera::{CameraPath, Intent, guides, recommend};
@@ -51,6 +53,8 @@ pub struct Join {
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
 #[serde(default, deny_unknown_fields)]
 pub struct ShotEffects {
+  #[serde(skip_serializing_if = "ClipVideo::is_default")]
+  pub video: ClipVideo,
   #[serde(skip_serializing_if = "ClipAudio::is_default")]
   pub audio: ClipAudio,
   pub camera: Option<CameraPath>,
@@ -135,12 +139,7 @@ impl ClipAudio {
   pub(crate) fn with_fade(mut self, span: FadeEnvelope, edge: FadeEdge, ms: u64) -> Self {
     // The first edit after a trim starts from the visible fitted pair.
     if span.duration(edge) != ms {
-      self.fade_in_ms = span.fade_in_ms;
-      self.fade_out_ms = span.fade_out_ms;
-      match edge {
-        FadeEdge::In => self.fade_in_ms = ms,
-        FadeEdge::Out => self.fade_out_ms = ms,
-      }
+      (self.fade_in_ms, self.fade_out_ms) = span.with_duration(edge, ms);
       self.fade_in_midpoint_pct = self.fade_in_midpoint_pct.for_duration(self.fade_in_ms);
       self.fade_out_midpoint_pct = self.fade_out_midpoint_pct.for_duration(self.fade_out_ms);
     }
@@ -310,7 +309,11 @@ impl Recipe {
     if s.bypass.filters {
       grade.filters = Filters::default()
     }
-    Layer { camera, grade }
+    Layer {
+      camera,
+      grade,
+      ..Layer::default()
+    }
   }
   pub fn grade(&self, timeline_ms: f64) -> Grade {
     let g = &self.look;
@@ -347,6 +350,7 @@ impl Recipe {
       if let Some(p) = &s.camera {
         p.validate()?
       }
+      s.video.validate()?;
       s.audio.validate()?;
       validate_grade(s.color, &s.filters, &s.grade_keys)?;
       s.speed.validate()?;

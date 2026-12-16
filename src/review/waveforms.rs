@@ -1,10 +1,10 @@
 mod curves;
-pub(super) use curves::{CurveDrag, CurveGrip, fade_layer};
+pub(super) use curves::{CurveDrag, CurveGrip, fade_layer, fade_overlay};
 mod peaks;
 mod recording;
 
 use super::*;
-use crate::soundtrack::FadeEnvelope;
+use crate::fades::FadeEnvelope;
 use crate::{session::WaveformScale, timing::Timeline};
 use gpui::{PathBuilder, fill, point, rgba};
 pub(super) use peaks::{Builder, Peaks};
@@ -416,7 +416,7 @@ impl Review {
   }
 }
 
-pub(super) fn audio_guide(text: String, x: f32, width: f32, height: f32, color: u32) -> Div {
+pub(super) fn drag_guide(text: String, x: f32, width: f32, height: f32, color: u32) -> Div {
   let size = (text.len() as f32 * 6.5 + 16.).min(width);
   let left = if x + 5. + size <= width {
     x + 5.

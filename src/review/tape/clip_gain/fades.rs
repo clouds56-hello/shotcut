@@ -21,32 +21,15 @@ impl Movement {
       Field::midpoint(self.edge).set(&mut preview, f64::from(curve.update(delta, free).percent()));
       return preview;
     }
-    let dx = delta;
-    self.snapped = false;
-    if dx.abs() < 1. {
-      return original;
-    }
-    let (lo, hi) = self.span.limits(self.edge);
-    // A grip parked at the dissolve midpoint is displaced visually.
-    // Apply the pointer delta to the actual fade, even inside the overlap.
-    let anchor = self.span.time(self.edge);
-    let mut time = (anchor as f64 + f64::from(dx) * self.ms_per_pixel)
-      .round()
-      .clamp(lo as f64, hi as f64) as u64;
-    let near = (self.ms_per_pixel * 6.).min(350.);
-    if !free
-      && (lo..=hi).contains(&self.playhead)
-      && time.abs_diff(self.playhead) as f64 <= near
-      && time > lo
-      && time < hi
-    {
-      time = self.playhead;
-      self.snapped = true;
-    }
-    let ms = self
-      .span
-      .duration_at(self.edge, time)
-      .expect("Clamped fade position");
+    let (ms, snapped) = super::super::fades::slide(
+      self.span,
+      self.edge,
+      self.playhead,
+      self.ms_per_pixel,
+      delta,
+      free,
+    );
+    self.snapped = snapped;
     original.with_fade(self.span, self.edge, ms)
   }
 }
@@ -79,7 +62,7 @@ impl Review {
     if m.curve.is_some() {
       let time = span.midpoint(m.edge).round() as u64;
       let x = self.projected_viewport().fraction(time) as f32 * width;
-      return Some(waveforms::audio_guide(
+      return Some(waveforms::drag_guide(
         m.edge.describe(span.curve(m.edge)),
         x,
         width,
@@ -96,7 +79,7 @@ impl Review {
       span.duration(m.edge),
       format_time(time)
     );
-    Some(waveforms::audio_guide(
+    Some(waveforms::drag_guide(
       label,
       x,
       width,
@@ -131,14 +114,16 @@ impl Review {
       }
       self.commit_audio(key, next, cx);
     } else {
+      let origin = if movement.curve.is_some() {
+        event.position.y
+      } else {
+        event.position.x
+      };
       self.tape.gain_drag = Some(Drag {
         key,
         control: Control::Fade(movement),
-        origin: if movement.curve.is_some() {
-          event.position.y
-        } else {
-          event.position.x
-        },
+        origin,
+        last_position: origin,
         original,
         preview: original,
       });
@@ -169,16 +154,9 @@ impl Review {
     };
     let dominant = self.tape.timing().dominant_range(row);
     let span = self.fade_span(key, self.displayed_audio(key));
-    let grip = (width / 2.).min(12.);
     let ms_per_pixel = (visible.end - visible.start) as f64 / f64::from(width);
-    let grip_time = |edge| span.time(edge).clamp(dominant.start, dominant.end);
-    let x = |edge| {
-      ((grip_time(edge).clamp(visible.start, visible.end) - visible.start) as f64 / ms_per_pixel)
-        as f32
-    };
-    // Reserve distinct hit areas even if both fades meet at one sample.
-    let split = ((x(FadeEdge::In) + x(FadeEdge::Out)) / 2.).clamp(grip, width - grip);
-    for edge in [FadeEdge::In, FadeEdge::Out] {
+    let slots = super::super::fades::grips(span, dominant, visible.clone(), width);
+    for (edge, slot) in [FadeEdge::In, FadeEdge::Out].into_iter().zip(slots) {
       if let Some(grip) = waveforms::CurveGrip::new(span, edge, &visible, width, height, 0.) {
         let selected = active.is_some_and(|(m, _)| m.edge == edge && m.curve.is_some());
         let id = Field::midpoint(edge).slider();
@@ -207,15 +185,10 @@ impl Review {
         });
         grips.push(item);
       }
-      if !(visible.start..=visible.end).contains(&grip_time(edge)) {
-        continue;
-      }
+      let Some(slot) = slot else { continue };
       let selected = active.is_some_and(|(m, _)| m.edge == edge && m.curve.is_none());
-      let left = x(edge) - grip / 2.;
-      let left = match edge {
-        FadeEdge::In => left.clamp(0., split - grip),
-        FadeEdge::Out => left.clamp(split, width - grip),
-      };
+      let left = slot.start;
+      let grip = slot.end - left;
       let field = Field::fade(edge);
       let title = format!(
         "{}  {} ms  ·  {}",

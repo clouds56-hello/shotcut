@@ -9,6 +9,7 @@ mod jobs;
 mod monitor;
 mod overlap;
 mod readout;
+mod video_preview;
 mod view;
 
 use super::*;
@@ -65,6 +66,7 @@ pub(super) struct Studio {
   details: bool,
   jobs: jobs::Jobs,
   monitor: Option<Monitor>,
+  video_preview: Option<video_preview::Preview>,
   audition: Option<MonitorPass>,
   deferred_play: bool,
   error: Option<String>,
@@ -101,7 +103,10 @@ pub(super) fn source_aspect(clip: &Clip) -> f64 {
 impl Review {
   #[cfg(feature = "visual-tests")]
   pub(super) fn previews_pending(&self) -> bool {
-    self.thumbnails.pending() || self.waveforms.pending() || self.studio.mixer.pending()
+    self.thumbnails.pending()
+      || self.waveforms.pending()
+      || self.studio.mixer.pending()
+      || self.video_preview_pending()
   }
 
   // Exercise the GPUI scene, including processed monitor frames.
@@ -320,6 +325,18 @@ impl Review {
   }
 
   pub(super) fn monitor_surface(&self, cx: &Context<Self>) -> Option<gpui::AnyElement> {
+    if let Some(image) = self
+      .studio
+      .video_preview
+      .as_ref()
+      .and_then(|p| p.image.as_ref())
+    {
+      return Some(
+        self
+          .viewer_picture(still_image(image.clone()), 16. / 9., cx)
+          .into_any_element(),
+      );
+    }
     let m = self.studio.monitor.as_ref()?;
     if self.paired_versions() {
       return self.version_surface(

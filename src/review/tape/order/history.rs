@@ -1,5 +1,5 @@
+use crate::fades::FadeCurve;
 use crate::review::music::{MusicSettings, offset_label};
-use crate::soundtrack::FadeCurve;
 use std::{collections::HashSet, ops::Range};
 
 pub(super) type Shot = (usize, Range<u64>);
@@ -493,12 +493,20 @@ fn describe_effects(
         a.audio.balance, b.audio.balance
       ));
     }
-    for (edge, from, to) in [
-      ("in", a.audio.fade_in_ms, b.audio.fade_in_ms),
-      ("out", a.audio.fade_out_ms, b.audio.fade_out_ms),
+    if a.video.opacity_pct != b.video.opacity_pct {
+      lines.push(format!(
+        "{id} V1 opacity   {}% → {}%",
+        a.video.opacity_pct, b.video.opacity_pct
+      ));
+    }
+    for (track, edge, from, to) in [
+      ("V1", "in", a.video.fade_in_ms, b.video.fade_in_ms),
+      ("V1", "out", a.video.fade_out_ms, b.video.fade_out_ms),
+      ("A1", "in", a.audio.fade_in_ms, b.audio.fade_in_ms),
+      ("A1", "out", a.audio.fade_out_ms, b.audio.fade_out_ms),
     ] {
       if from != to {
-        lines.push(format!("{id} A1 fade {edge}   {from} ms → {to} ms"));
+        lines.push(format!("{id} {track} fade {edge}   {from} ms → {to} ms"));
       }
     }
     describe_fade_curves(

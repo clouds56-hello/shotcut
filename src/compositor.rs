@@ -177,11 +177,27 @@ impl Grade {
   }
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Layer {
   pub camera: Camera,
   pub grade: Grade,
+  #[serde(skip_serializing_if = "fully_opaque")]
+  pub opacity: f64,
+}
+
+fn fully_opaque(value: &f64) -> bool {
+  *value == 1.
+}
+
+impl Default for Layer {
+  fn default() -> Self {
+    Self {
+      camera: Camera::default(),
+      grade: Grade::default(),
+      opacity: 1.,
+    }
+  }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -273,6 +289,9 @@ impl Scene<'_> {
     for input in std::iter::once(&self.first).chain(&self.second) {
       if size(input.width, input.height)? != input.bgra.len() {
         return Err("Unexpected BGRA frame length.".into());
+      }
+      if !(0.0..=1.0).contains(&input.layer.opacity) {
+        return Err("Layer opacity must be between 0 and 1.".into());
       }
       input.layer.grade.validate()?;
       input.layer.camera.validate()?;

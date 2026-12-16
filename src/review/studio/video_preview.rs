@@ -1,0 +1,159 @@
+//! Only a proposed opacity at the paused Program frame needs a new picture.
+//! One worker owns both source decoders for the gesture. Keep at most one
+//! request in flight and send the most recent value after it returns.
+use super::*;
+use std::sync::{
+  Arc,
+  atomic::{AtomicBool, Ordering},
+  mpsc::{self, Receiver, SyncSender, TryRecvError},
+};
+
+type Image = Arc<gpui::RenderImage>;
+
+#[derive(Clone, Copy, PartialEq)]
+struct Target {
+  time: u64,
+  row: usize,
+  opacity: f64,
+}
+
+pub(super) struct Preview {
+  sent: Target,
+  requests: SyncSender<f64>,
+  frames: Receiver<Result<Image, String>>,
+  cancelled: Arc<AtomicBool>,
+  pub(super) image: Option<Image>,
+  pending: bool,
+  error: Option<String>,
+}
+
+impl Drop for Preview {
+  fn drop(&mut self) {
+    self.cancelled.store(true, Ordering::Release);
+  }
+}
+
+impl Preview {
+  fn start(plan: Result<render::Plan, String>, target: Target) -> Self {
+    let cancelled = Arc::new(AtomicBool::new(false));
+    let cancel = cancelled.clone();
+    let (requests, values) = mpsc::sync_channel(1);
+    let (output, frames) = mpsc::sync_channel(1);
+    std::thread::spawn(move || {
+      let run = || -> Result<(), String> {
+        let plan = plan?;
+        let mut renderer = render::Renderer::preview(&plan, 1280)?;
+        while let Ok(value) = values.recv() {
+          let frame = renderer.preview_opacity(target.time, target.row, value, &cancel)?;
+          if output.send(monitor::display_image(frame)).is_err() {
+            break;
+          }
+        }
+        Ok(())
+      };
+      if let Err(error) = run() {
+        let _ = output.send(Err(error));
+      }
+    });
+    let mut preview = Self {
+      sent: target,
+      requests,
+      frames,
+      cancelled,
+      image: None,
+      pending: false,
+      error: None,
+    };
+    preview.submit(target);
+    preview
+  }
+
+  fn submit(&mut self, target: Target) {
+    if self.pending || self.error.is_some() {
+      return;
+    }
+    self.sent = target;
+    self.pending = self.requests.try_send(target.opacity).is_ok();
+    if !self.pending {
+      self.error = Some("The picture preview stopped.".into());
+    }
+  }
+
+  fn clear(&mut self, cx: &mut App) {
+    if let Some(image) = self.image.take() {
+      cx.drop_image(image, None);
+    }
+  }
+}
+
+impl Review {
+  fn video_preview_target(&self) -> Option<Target> {
+    let (key, video) = self.proposed_video()?;
+    if self.studio.view != View::Program || self.comparing_versions() {
+      return None;
+    }
+    let (time, sample) = self.playhead_sample()?;
+    let row = std::iter::once(sample.first)
+      .chain(sample.second)
+      .find(|p| self.tape.shot_key(p.row) == key)?
+      .row;
+    let span = video.fades(self.tape.timing(), row);
+    let opacity = video.opacity(span, time);
+    let original = self.tape.recipe.video(self.shot_id(key));
+    let current = original.opacity(original.fades(self.tape.timing(), row), time);
+    (opacity != current).then_some(Target { time, row, opacity })
+  }
+
+  pub(in crate::review) fn video_preview_pending(&self) -> bool {
+    self.video_preview_target().is_some_and(|target| {
+      self
+        .studio
+        .video_preview
+        .as_ref()
+        .is_none_or(|p| p.error.is_none() && (p.pending || p.sent != target))
+    })
+  }
+
+  pub(in crate::review) fn update_video_preview(&mut self, cx: &mut App) {
+    let target = self.video_preview_target();
+    if let Some(preview) = &mut self.studio.video_preview {
+      if let Some(t) = target
+        && t.time == preview.sent.time
+        && t.row == preview.sent.row
+      {
+        if t != preview.sent {
+          preview.submit(t);
+        }
+        return;
+      }
+      preview.clear(cx);
+      self.studio.video_preview = None;
+    }
+    if let Some(t) = target {
+      self.studio.video_preview = Some(Preview::start(self.render_plan(None, false), t));
+    }
+  }
+
+  pub(in crate::review) fn poll_video_preview(&mut self, cx: &mut Context<Self>) {
+    self.update_video_preview(cx);
+    let Some(preview) = self.studio.video_preview.as_mut().filter(|p| p.pending) else {
+      return;
+    };
+    let result = match preview.frames.try_recv() {
+      Ok(result) => result,
+      Err(TryRecvError::Empty) => return,
+      Err(TryRecvError::Disconnected) => Err("The picture preview stopped.".into()),
+    };
+    preview.pending = false;
+    preview.clear(cx);
+    match result {
+      Ok(image) => preview.image = Some(image),
+      Err(error) => {
+        preview.error = Some(error.clone());
+        self.status = Some(error);
+      }
+    }
+    self.update_video_preview(cx);
+    cx.notify();
+  }
+}

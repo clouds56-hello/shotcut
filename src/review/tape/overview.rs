@@ -255,7 +255,10 @@ impl Review {
       } else {
         0x2b3b4a
       };
-      let handle = handles.then(|| self.shot_handle(i, cell_width, selected, cx));
+      // Neither transitions nor zoom should shorten a photo's displayed hold.
+      let hold =
+        (preview && source.image_sha256.is_some()).then(|| timing.end_ms(i) - timing.start_ms(i));
+      let handle = handles.then(|| self.shot_handle(i, cell_width, selected, hold, cx));
       let cell = div()
         .absolute()
         .left(px(left))
@@ -302,15 +305,13 @@ impl Review {
       // individual frames. Source Tape uses the same grid in compact windows.
       let pictured = tiles.is_some() || image.is_some();
       let cell = if still {
-        // Neither overlapping transitions nor zoom should shorten the hold.
-        let hold = preview.then(|| timing.end_ms(i) - timing.start_ms(i));
         let area = poster_area();
         cell.child(
           timeline::still_strip(
             image,
             (area.end - area.start - 1.).max(1.),
             frame_height,
-            hold,
+            !preview,
           )
           .absolute()
           .top_0()
@@ -362,9 +363,12 @@ impl Review {
             )
           })
           .when(
-            handles && thumbnails == TimelineThumbnails::None && cell_width >= 39.,
+            handles
+              && thumbnails == TimelineThumbnails::None
+              && cell_width >= 39.
+              && (hold.is_none() || cell_width < 136.),
             |cell| {
-              let span = overlays.label_span(left..right);
+              let span = overlays.label_span(self.video_label_span(i, left..right));
               if span.end - span.start < 39. {
                 return cell;
               }
@@ -382,6 +386,10 @@ impl Review {
               )
             },
           )
+          .when(
+            preview && !self.comparison.active() && cell_width >= 2.,
+            |cell| cell.child(self.video_fade_layer(i, left..right, film_height, &overlays, cx)),
+          )
           .when(!handles && cell_width >= label_width, |cell| {
             let label = div()
               .absolute()
@@ -398,6 +406,9 @@ impl Review {
               .child(div().flex_none().child(format!("{:02}", i + 1)))
               .when(cell_width > 178. && !compact, |d| {
                 d.gap_1().child(source_label(source.recording_name()))
+              })
+              .when_some(hold.filter(|_| cell_width >= 74.), |d, duration| {
+                d.gap_1().child(order::photo_hold(duration, cell_width))
               });
             cell.child(label)
           })
@@ -633,6 +644,10 @@ impl Review {
       })
       .children(self.insertion_line(music_height))
       .children(self.music_guide(track_width, music_height))
+      .children(self.video_fade_guide(
+        track_width,
+        music_height + lanes.height() + wave_height + track_height,
+      ))
       .children(self.fade_guide(track_width, music_height + lanes.height() + wave_height))
       .when(
         self.tape.moving_shot() || self.tape.music_drag.is_some() || self.tape.gain_drag.is_some(),

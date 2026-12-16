@@ -8,8 +8,7 @@ pub(in crate::review) struct Entry {
   pub(super) focus: FocusHandle,
   original: ClipAudio,
   span: FadeEnvelope,
-  text: String,
-  bad_paste: bool,
+  number: number::Number,
 }
 
 impl Field {
@@ -107,12 +106,12 @@ impl Field {
 
 impl Entry {
   pub(super) fn preview(&self) -> Option<(usize, ClipAudio)> {
-    if self.bad_paste {
+    if self.number.bad_paste {
       return None;
     }
     let mut proposal = self.original;
-    if !self.text.is_empty() {
-      let value = self.field.parse(&self.text)?;
+    if !self.number.text.is_empty() {
+      let value = self.field.parse(&self.number.text)?;
       if let Some(edge) = self.field.edge() {
         let ms = value as u64;
         if ms > self.span.max_duration(edge) {
@@ -138,59 +137,12 @@ impl Entry {
   }
 
   pub(super) fn shown(&self) -> String {
-    if self.bad_paste {
+    if self.number.bad_paste {
       "—".into()
-    } else if self.text.is_empty() {
+    } else if self.number.text.is_empty() {
       self.field.format(self.initial())
     } else {
-      self.text.clone()
-    }
-  }
-
-  fn paste(&mut self, text: &str) {
-    let text = text.trim();
-    // Keep arbitrary clipboard contents out of both the viewer and the API.
-    self.text.clear();
-    self.bad_paste = text.is_empty()
-      || text.len() > 10
-      || !text
-        .chars()
-        .all(|c| c.is_ascii_digit() || "+-−.,".contains(c));
-    if !self.bad_paste {
-      self.text = text.replace('−', "-").replace(',', ".");
-    }
-  }
-
-  fn key(&mut self, key: &str, shift: bool) {
-    self.bad_paste = false;
-    match key {
-      "backspace" | "delete" => {
-        self.text.pop();
-      }
-      "up" | "down" => {
-        let current = self
-          .field
-          .parse(&self.text)
-          .unwrap_or_else(|| self.initial());
-        self.text = self.field.step(current, key == "up", shift);
-        if let Some(edge) = self.field.edge() {
-          let limit = self.span.max_duration(edge);
-          if self.text.parse::<u64>().is_ok_and(|n| n > limit) {
-            self.text = limit.to_string();
-          }
-        }
-      }
-      "-" | "+" | "=" => {
-        if self.text.starts_with(['+', '-']) {
-          self.text.remove(0);
-        }
-        self.text.insert(0, if key == "-" { '-' } else { '+' });
-      }
-      "." | "," if !self.text.contains('.') => self.text.push('.'),
-      digit if digit.len() == 1 && digit.as_bytes()[0].is_ascii_digit() && self.text.len() < 9 => {
-        self.text.push_str(digit)
-      }
-      _ => {}
+      self.number.text.clone()
     }
   }
 }
@@ -239,8 +191,7 @@ impl Review {
       field,
       original,
       span: self.fade_span(key, original),
-      text: String::new(),
-      bad_paste: false,
+      number: Default::default(),
     });
     cx.notify();
   }
@@ -254,39 +205,38 @@ impl Review {
     let Some(input) = self.audio_entry.as_mut() else {
       return;
     };
-    cx.stop_propagation();
-    let stroke = &event.keystroke;
-    let key = stroke.key.as_str();
-    if stroke.modifiers.platform {
-      match key {
-        "v" if !event.is_held => {
-          if let Some(text) = cx.read_from_clipboard().and_then(|v| v.text()) {
-            input.paste(&text);
-          }
+    let field = input.field;
+    let initial = input.initial();
+    let span = input.span;
+    let step = |text: &str, up, large| {
+      let mut next = field.step(field.parse(text).unwrap_or(initial), up, large);
+      if let Some(edge) = field.edge() {
+        let limit = span.max_duration(edge);
+        if next.parse::<u64>().is_ok_and(|n| n > limit) {
+          next = limit.to_string();
         }
-        "c" if !input.bad_paste => cx.write_to_clipboard(ClipboardItem::new_string(input.shown())),
-        "a" => {
-          input.text.clear();
-          input.bad_paste = false;
-        }
-        _ => return,
       }
-    } else if key == "escape" {
-      self.audio_entry = None;
-      self.focus_player(w, cx);
-    } else if key == "enter" && !event.is_held {
-      if let Some((key, proposal)) = input.preview() {
-        let original = input.original;
+      next
+    };
+    let action = input.number.edit(event, input.shown(), step, cx);
+    match action {
+      number::Action::Edit => {}
+      number::Action::Cancel => {
         self.audio_entry = None;
         self.focus_player(w, cx);
-        if self.current_audio_key() == Some(key)
-          && self.tape.recipe.audio(self.shot_id(key)) == original
-        {
-          self.commit_audio(key, proposal, cx);
+      }
+      number::Action::Commit => {
+        if let Some((key, proposal)) = input.preview() {
+          let original = input.original;
+          self.audio_entry = None;
+          self.focus_player(w, cx);
+          if self.current_audio_key() == Some(key)
+            && self.tape.recipe.audio(self.shot_id(key)) == original
+          {
+            self.commit_audio(key, proposal, cx);
+          }
         }
       }
-    } else if !stroke.modifiers.alt && !stroke.modifiers.control {
-      input.key(key, stroke.modifiers.shift);
     }
     cx.notify();
   }

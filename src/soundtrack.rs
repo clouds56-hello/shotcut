@@ -3,8 +3,7 @@
 use serde::{Deserialize, Serialize};
 use std::ops::Range;
 
-mod fades;
-pub(crate) use fades::{FadeCurve, FadeEdge, FadeEnvelope};
+use crate::fades::{FadeCurve, FadeEnvelope};
 mod volume;
 pub(crate) use volume::{VolumeCurve, VolumeKey};
 

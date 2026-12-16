@@ -4,6 +4,8 @@ use super::*;
 mod clip_gain;
 #[path = "media_inputs/music.rs"]
 mod music;
+#[path = "media_inputs/video.rs"]
+mod video;
 
 fn project() -> (tempfile::TempDir, PathBuf) {
   let folder = tempfile::tempdir().unwrap();

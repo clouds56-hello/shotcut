@@ -310,7 +310,7 @@ impl Review {
         let label = edit
           .edge
           .describe(drag.fade_preview()?.envelope().curve(edit.edge));
-        return Some(waveforms::audio_guide(label, x, width, height, GOLD));
+        return Some(waveforms::drag_guide(label, x, width, height, GOLD));
       }
       drag::Kind::Volume(g) => {
         let level = g.preview.percent(plan.source_ms);
@@ -328,6 +328,6 @@ impl Review {
       Target::End => "End ",
     };
     let text = format!("{cue}  →  {label}{}", format_time(plan.tape_ms));
-    Some(waveforms::audio_guide(text, x, width, height, color))
+    Some(waveforms::drag_guide(text, x, width, height, color))
   }
 }

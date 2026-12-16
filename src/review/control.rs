@@ -41,6 +41,8 @@ pub(super) struct Connection {
   #[cfg(feature = "visual-tests")]
   clip_fades: [gestures::ShotCells; 2],
   #[cfg(feature = "visual-tests")]
+  video_fades: [gestures::ShotCells; 2],
+  #[cfg(feature = "visual-tests")]
   clip_curves: [gestures::ShotCells; 2],
   #[cfg(feature = "visual-tests")]
   monitor_buttons: gestures::MonitorCenters,
@@ -79,7 +81,12 @@ impl Connection {
       self.shot_cells.borrow_mut().clear();
       self.gain_lines.borrow_mut().clear();
       self.gain_badges.borrow_mut().clear();
-      for centers in self.clip_fades.iter().chain(&self.clip_curves) {
+      for centers in self
+        .clip_fades
+        .iter()
+        .chain(&self.clip_curves)
+        .chain(&self.video_fades)
+      {
         centers.borrow_mut().clear();
       }
       self.monitor_buttons.borrow_mut().clear();
@@ -495,6 +502,7 @@ impl Review {
   pub(super) fn agent_pending(&self) -> bool {
     self.loading
       || self.assets.pending()
+      || self.video_preview_pending()
       || self.source_viewer_pending()
       || self.tape.handoff_pending()
       || self.tape.wheel_seek.is_some()
@@ -566,6 +574,7 @@ impl Review {
     let sequence = self.preview.is_some();
     view["volume_curve"] = json!(sequence.then_some(self.studio.volume_curve));
     view["audio_input"] = self.audio_input_state();
+    view["video_input"] = self.video_input_state();
     view["clip_gain"] = json!(sequence.then_some(self.studio.clip_gain));
     view["mixer"] = json!(sequence.then_some(self.studio.mixer.open));
     view["hovered_key"] = json!(self.hovered_key_state());
@@ -768,12 +777,18 @@ impl Review {
         }) || self.tape.mixer_drag.is_some_and(|drag| {
           command["control"] == "key-escape"
             || command["control"] == drag.control() && command["down"] == false
+        }) || self.tape.video_drag.is_some_and(|drag| {
+          command["control"] == "key-escape"
+            || command["control"] == drag.control() && command["down"] == false
         }) || self.tape.gain_drag.is_some_and(|drag| {
           command["control"] == "key-escape"
             || command["control"] == drag.control() && command["down"] == false
         }));
       #[cfg(not(feature = "visual-tests"))]
       let finish_test_drag = false;
+      if self.video_entry.is_some() && !test_input {
+        return Err("Finish entering clip video settings with Enter or Esc.".into());
+      }
       if self.audio_entry.is_some() && !test_input {
         return Err("Finish entering clip audio with Enter or Esc.".into());
       }
@@ -897,8 +912,8 @@ impl Review {
         capabilities["music_place"] = json!({"source":["source_ms","hit"],"target":["tape_ms","shot_id"],"default_target":"playhead","dry_run":true});
         let fade_curves = json!({
           "fields":["fade_in_midpoint_pct","fade_out_midpoint_pct"],
-          "range":[crate::soundtrack::FadeCurve::MIN, crate::soundtrack::FadeCurve::MAX],
-          "linear":crate::soundtrack::FadeCurve::default(),"interpolation":"rational_amplitude"
+          "range":[crate::fades::FadeCurve::MIN, crate::fades::FadeCurve::MAX],
+          "linear":crate::fades::FadeCurve::default(),"interpolation":"rational_amplitude"
         });
         capabilities["music_clip"] = json!({
           "curves":fade_curves,
@@ -910,6 +925,12 @@ impl Review {
           "max_keys":crate::soundtrack::VolumeCurve::MAX_KEYS,
           "gain_percent":[0,crate::soundtrack::VolumeCurve::MAX_GAIN],
           "interpolation":"linear_amplitude"
+        });
+        capabilities["clip_video"] = json!({
+          "op":"shot","action":"patch","field":"video","inspector_section":"video",
+          "opacity_pct":[0,100],"stills":true,
+          "fades":{"fields":["fade_in_ms","fade_out_ms"],"timebase":"shot_output_ms",
+            "interpolation":"linear_opacity","track":"v1","to_playhead":["in","out"]}
         });
         capabilities["clip_audio"] = json!({
           "op":"shot","action":"patch","field":"audio","muted":true,

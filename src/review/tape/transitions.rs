@@ -9,9 +9,27 @@ pub(super) struct Overlays {
   pub(super) bands: Vec<Div>,
   pub(super) buttons: Vec<Stateful<Div>>,
   pub(super) slots: Vec<Range<f32>>,
+  pub(super) pins: Vec<(Range<f32>, f32)>,
 }
 
 impl Overlays {
+  // A handle may share a column with a marker or transition, but not its hit target.
+  pub(super) fn grip_top(&self, area: Range<f32>, height: f32) -> Option<f32> {
+    let mut top: f32 = 0.;
+    let i = self.slots.partition_point(|s| s.end <= area.start);
+    if self.slots.get(i).is_some_and(|s| s.start < area.end) {
+      top = 19.;
+    }
+    let first = self.pins.partition_point(|(s, _)| s.end <= area.start);
+    for (_, bottom) in self.pins[first..]
+      .iter()
+      .take_while(|(s, _)| s.start < area.end)
+    {
+      top = top.max(*bottom);
+    }
+    (top + 12. <= height).then_some(top)
+  }
+
   // Leave the transition diagonals clear when an image fits beside them.
   // A zoomed viewport can contain only overlap. Keep the image visible there
   // while avoiding any opaque buttons.
@@ -215,6 +233,19 @@ impl Review {
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  #[test]
+  fn video_fades_reserve_hit_targets_for_markers_and_joins() {
+    let overlays = Overlays {
+      slots: vec![0.0..22., 80.0..102.],
+      pins: vec![(18.0..30., 25.)],
+      ..Default::default()
+    };
+    assert_eq!(overlays.grip_top(20.0..32., 32.), None);
+    assert_eq!(overlays.grip_top(20.0..32., 40.), Some(25.));
+    assert_eq!(overlays.grip_top(77.0..89., 32.), Some(19.));
+    assert_eq!(overlays.grip_top(30.0..42., 16.), Some(0.));
+  }
 
   #[test]
   fn duration_labels_avoid_clipped_and_adjacent_buttons() {

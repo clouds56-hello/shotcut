@@ -1,7 +1,7 @@
 //! A1 and A2 use the same curve for the shaded area, the line, the
 //! midpoint control and the audio samples. Only the visible part is drawn.
 use super::*;
-use crate::soundtrack::{FadeCurve, FadeEdge};
+use crate::fades::{FadeCurve, FadeEdge};
 
 fn travel(height: f32) -> f32 {
   (height - 5.).max(1.)
@@ -143,6 +143,16 @@ pub(in crate::review) fn fade_layer(
   top: f32,
   shade: bool,
 ) -> impl IntoElement {
+  fade_overlay(r, visible, top, shade, ACCENT)
+}
+
+pub(in crate::review) fn fade_overlay(
+  r: FadeEnvelope,
+  visible: Range<u64>,
+  top: f32,
+  shade: bool,
+  color: u32,
+) -> impl IntoElement {
   canvas(
     |_, _, _| (),
     move |bounds, _, window, _| {
@@ -204,7 +214,7 @@ pub(in crate::review) fn fade_layer(
           }
         }
         if let Ok(path) = ramp.build() {
-          window.paint_path(path, rgb(ACCENT));
+          window.paint_path(path, rgb(color));
         }
       }
     },

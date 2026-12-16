@@ -102,6 +102,15 @@ impl FadeEnvelope {
     }
   }
 
+  /// A playhead or handle edit starts from the fitted pair and leaves the
+  /// other boundary where the editor saw it.
+  pub fn with_duration(self, edge: FadeEdge, ms: u64) -> (u64, u64) {
+    match edge {
+      FadeEdge::In => (ms, self.fade_out_ms),
+      FadeEdge::Out => (self.fade_in_ms, ms),
+    }
+  }
+
   pub fn with_curves(mut self, head: FadeCurve, tail: FadeCurve) -> Self {
     self.fade_in_midpoint_pct = head.for_duration(self.fade_in_ms);
     self.fade_out_midpoint_pct = tail.for_duration(self.fade_out_ms);

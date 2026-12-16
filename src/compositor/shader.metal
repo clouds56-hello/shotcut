@@ -9,7 +9,7 @@ struct LayerParams {
   float4 filters;   // Grain, glow, vignette, sharpen
   float4 domain;    // LUT domain minimum and time seed
   float4 invRange;  // LUT reciprocal range, pass (0 final, 1 framing, 2 pre-look, 3 look)
-  float4 guide;     // Source x, top, bottom, enabled
+  float4 guide;     // Framing: source x, top, bottom, enabled. Program: opacity in x.
 };
 
 constexpr sampler linearClamp(coord::normalized, address::clamp_to_edge, filter::linear);
@@ -154,7 +154,12 @@ kernel void renderLayer(texture2d<float> image [[texture(0)]],
       float bloom = smoothstep(0.37f, 0.95f, dot(halo, lumaWeights)) * p.filters.y;
       rgb += (1.0f - rgb) * halo * bloom * 0.70f;
     }
-    rgb = grade(rgb, p, lut, local + 0.5f, pixel);
+    rgb = grade(rgb, p, lut, local + 0.5f, pixel) * p.guide.x;
+    // A fully faded input is matte during a subsequent look pass.
+    if (p.invRange.w == 2.0f && p.guide.x == 0.0f) {
+      dest.write(float4(0.0f), pixel);
+      return;
+    }
   }
   dest.write(float4(rgb, 1.0f), pixel);
 }

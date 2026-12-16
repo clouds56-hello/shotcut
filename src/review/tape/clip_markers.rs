@@ -113,6 +113,7 @@ impl Review {
       {
         slots.push(pin.slot());
       }
+      overlays.pins.push((pin.slot(), offset + SIZE));
       let hot = current.filter(|i| pin.indices.contains(i));
       let index = pin.target(hot.filter(|&i| {
         self.point_index == Some(markers[i].point) && self.tape_position() == markers[i].tape_ms

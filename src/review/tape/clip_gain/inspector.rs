@@ -1,7 +1,5 @@
 use super::*;
 use gpui::{ClickEvent, MouseMoveEvent, MouseUpEvent};
-use std::{cell::Cell, rc::Rc};
-use studio::Section;
 
 // The timeline, Mixer and open panels can change the space available to
 // the Inspector independently of the size of the window.
@@ -93,35 +91,6 @@ impl Field {
 }
 
 impl Review {
-  pub(in crate::review) fn audio_tab(&self, cx: &Context<Self>) -> Stateful<Div> {
-    let active = self.studio.section == Section::Audio;
-    let tip = if active {
-      "Return to video settings"
-    } else {
-      "Inspect clip audio"
-    };
-    let button = icon_button("inspect-audio", Icon::Waveform, active, tip)
-      .relative()
-      .w(px(25.))
-      .h(px(24.));
-    if self.tape.dragging() {
-      return button.opacity(0.45).cursor_default();
-    }
-    #[cfg(feature = "visual-tests")]
-    let button = button.when(self.offscreen, |d| {
-      d.child(self.measure_monitor("inspect-audio"))
-    });
-    button.on_click(cx.listener(move |v, _: &ClickEvent, w, cx| {
-      v.studio.section = if active {
-        Section::Overview
-      } else {
-        Section::Audio
-      };
-      v.focus_player(w, cx);
-      cx.notify();
-    }))
-  }
-
   fn audio_status(&self, key: usize, audio: ClipAudio) -> Option<&'static str> {
     let mixer = self.tape.recipe.mixer;
     if self.clip_without_audio(key) {
@@ -469,50 +438,19 @@ impl Review {
       .as_ref()
       .filter(|e| e.key == key && e.field == field);
     let text = input.map_or_else(|| field.label(a), Entry::shown);
-    let color = if input.is_some_and(|e| e.preview().is_none()) {
-      PLAYHEAD
-    } else {
-      ACCENT
-    };
-    let tip = format!(
-      "{}    {}\n↑ ↓ to adjust · Shift for larger steps",
+    let enabled = self.can_adjust_audio(key);
+    let number = self.clip_number(
+      field.entry(),
       field.title(),
-      field.range(self.fade_span(key, a))
+      field.range(self.fade_span(key, a)),
+      text,
+      input.map(|e| e.preview().is_some()),
+      enabled || self.tape.gain_drag.is_some(),
     );
-    let number = div()
-      .id(field.entry())
-      .relative()
-      .role(gpui::Role::TextInput)
-      .aria_label(format!("{}  {text}", field.title()))
-      .aria_description(tip.clone())
-      .rounded(px(3.))
-      .w(px(68.))
-      .h(px(22.))
-      .border_1()
-      .px_1()
-      .bg(rgb(if input.is_some() { SELECTED } else { BASE }))
-      .border_color(rgb(if input.is_some() { color } else { BASE }))
-      .text_color(rgb(color))
-      .flex()
-      .items_center()
-      .justify_end()
-      .child(
-        timecode(text)
-          .text_size(px(12.))
-          .truncate()
-          .text_ellipsis_start(),
-      );
-    if !self.can_adjust_audio(key) && self.tape.gain_drag.is_none() {
-      return number.opacity(0.55);
+    if !enabled {
+      return number;
     }
-    #[cfg(feature = "visual-tests")]
-    let number = number.when(self.offscreen, |b| {
-      b.child(self.measure_monitor(field.entry()))
-    });
     number
-      .cursor_text()
-      .hover(|s| s.border_color(rgb(color)))
-      .tooltip(hint(tip))
       .when_some(input, |b, entry| {
         b.track_focus(&entry.focus)
           .on_key_down(cx.listener(Self::audio_entry_key))
@@ -540,8 +478,6 @@ impl Review {
     a: ClipAudio,
     cx: &Context<Self>,
   ) -> Stateful<Div> {
-    let bounds = Rc::new(Cell::new(None::<Bounds<Pixels>>));
-    let down = bounds.clone();
     let field = rail.field();
     let at = rail.position(a);
     let neutral = rail.position(ClipAudio::default());
@@ -549,55 +485,13 @@ impl Review {
       .tape
       .gain_drag
       .is_some_and(|d| matches!(d.control, Control::Slider(f,_) if f == rail));
-    let thumb = div()
-      .absolute()
-      .left(relative(at))
-      .top(px(5.))
-      .ml(px(-5.))
-      .size(px(10.))
-      .rounded_full()
-      .bg(rgb(if dragging { GOLD } else { TEXT }));
-    #[cfg(feature = "visual-tests")]
-    let thumb = thumb.when(self.offscreen, |d| {
-      d.child(self.measure_monitor(field.slider()))
-    });
-    let track = div()
-      .id(field.slider())
-      .relative()
-      .h(px(20.))
-      .role(gpui::Role::Slider)
-      .aria_label(format!("{}  {}", field.title(), field.label(a)))
-      .child(
-        canvas(move |b, _, _| bounds.set(Some(b)), |_, (), _, _| {})
-          .absolute()
-          .size_full(),
-      )
-      .child(
-        div()
-          .absolute()
-          .w_full()
-          .top(px(9.))
-          .h(px(3.))
-          .bg(rgb(BORDER))
-          .child(
-            div()
-              .absolute()
-              .left(relative(at.min(neutral)))
-              .w(relative((at - neutral).abs()))
-              .h_full()
-              .bg(rgb(ACCENT)),
-          ),
-      )
-      .child(
-        div()
-          .absolute()
-          .left(relative(neutral))
-          .top(px(5.))
-          .h(px(11.))
-          .w(px(1.))
-          .bg(rgb(MUTED)),
-      )
-      .child(thumb);
+    let (track, down) = self.clip_slider(
+      field.slider(),
+      format!("{}  {}", field.title(), field.label(a)),
+      at,
+      neutral,
+      dragging,
+    );
     if !self.can_adjust_audio(key) {
       return track.when(self.tape.gain_drag.is_none(), |d| d.opacity(0.55));
     }
@@ -625,6 +519,7 @@ impl Review {
             key,
             control: Control::Slider(rail, f32::from(b.size.width).max(1.)),
             origin: b.left(),
+            last_position: e.position.x,
             original,
             preview: original,
           };

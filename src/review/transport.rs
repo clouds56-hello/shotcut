@@ -46,6 +46,14 @@ impl Review {
       cx.stop_propagation();
       return;
     }
+    if self.tape.video_drag.is_some() {
+      if event.keystroke.key == "escape" {
+        self.tape.video_drag = None;
+        cx.notify();
+      }
+      cx.stop_propagation();
+      return;
+    }
     if self.tape.gain_drag.is_some() {
       if event.keystroke.key == "escape" {
         self.cancel_clip_gain(cx);

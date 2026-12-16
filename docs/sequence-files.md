@@ -10,6 +10,10 @@ The first placement writes one clip JSON with the original filename and `image_s
 
 Managed inputs live under `.clip-review/inputs/` in the clip folder. ImageIO decodes the oriented picture. FFmpeg makes a reusable 16:9 H.264 hold under `.clip-review/stills-v1/`, fitting the complete image on black up to 3840 × 2160. The renderer samples one frame while continuing to evaluate motion, color and transitions in timeline time. Stills contribute silence to A1. Opening a portable document in a fresh workspace extracts the originals and builds any missing playback copies. Camera originals still need to be linked.
 
+### V1 picture settings
+
+Each shot can store [picture opacity and fades](effects.md#fade-a-v1-shot) in `effects.shots.<shot_id>.video`. A missing field means full opacity with no fades. The writer omits default picture settings, preserving existing history and edit guards. A photo uses the same fields as a video placement.
+
 ### Music in a sequence
 
 The effects recipe stores [A1 volume, mute, balance and fades](effects.md#adjust-a1-clip-gain) under each shot ID. A missing `audio` field means 0 dB, unmuted and centered with no fades. Optional `fade_in_ms` and `fade_out_ms` are output durations measured from each end of the shot. Revisions retain those requests across trims and speed changes. The writer omits zero-length fades. Optional `fade_in_midpoint_pct` and `fade_out_midpoint_pct` give the percentage of unfaded amplitude at half duration. The linear default of 50 is omitted on both A1 and A2. The writer omits a centered `balance` even when the shot has a gain or mute override. It omits the entire object at defaults. Existing revisions keep their recipe representation.

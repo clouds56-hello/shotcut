@@ -16,7 +16,7 @@ Start with the [local socket](agent.md). The following examples use a placement 
 
 Use `{"op":"effects","action":"inspect"}` to read the sequence Inspector at the current playhead. Each module reports `active`, `ready`, `off` or `bypassed`. A ready adjustment is configured and currently neutral. The Inspector follows the same input as the monitor. Use `{"op":"effects","action":"hold","down":true}` to inspect the original temporarily and repeat with `false` to return. The saved recipe remains unchanged.
 
-During [A/B comparison](agent-edits.md#compare-at-the-playhead), `inspect` also returns `data.comparison.a` and `data.comparison.b`. Each side reports `shot_id`, output `tape_ms`, original `source_ms`, shot output `duration_ms`, instantaneous `rate` (zero during a hold), effective `camera` and shot `exposure`. The camera reports a zoom factor, normalized `center_x` and `center_y`, and `roll_deg`. Each side follows its own transition input. An unmatched side is null. Outside A/B the entire comparison is null. Open the same table with `{"op":"view","inspector":true,"inspector_section":"history"}`.
+During [A/B comparison](agent-edits.md#compare-at-the-playhead), `inspect` also returns `data.comparison.a` and `data.comparison.b`. Each side reports `shot_id`, output `tape_ms`, original `source_ms`, shot output `duration_ms`, instantaneous `rate` (zero during a hold), effective `camera`, shot `exposure` and the V1 `opacity` at that frame. The camera reports a zoom factor, normalized `center_x` and `center_y`, and `roll_deg`. Each side follows its own transition input. An unmatched side is null. Outside A/B the entire comparison is null. Open the same table with `{"op":"view","inspector":true,"inspector_section":"history"}`.
 
 `list` returns the complete recipe, its `effects_id`, the monitor `view` and the current `timeline_id`. Use `program` for the mix. Switch to `source_follow` or `framing_follow` to inspect the shot selected by the timeline, including while crossing a transition. The incoming shot takes over at the midpoint. The [monitor controls](compositor.md) and the API act on the same viewer. Changing the monitor leaves the saved edit and export view alone. During a transition, `source` and `framing` lock the outgoing shot. Use `source_incoming` or `framing_incoming` to lock the incoming shot. `state.effects.input` reports `outgoing` or `incoming` during the overlap and null elsewhere. A temporary hold from Program follows the timeline. A hold from a locked view keeps that input.
 
@@ -93,6 +93,24 @@ Camera time defaults to absolute source milliseconds. `shot_ms` starts at the be
 ```
 
 Place a local LUT under `.clip-review/luts/` in the clip folder before referencing it. Each grade key supplies a full grade, with neutral defaults for omitted controls. Numeric values interpolate linearly between keys. The LUT name changes on the key. The base grade applies until the first key, and the last key holds. Shot grade keys use shot output time. Sequence `look.grade_keys` use timeline time. A shot can bypass `camera`, `color`, `filters` or `speed`. The global `look` bypass takes no shot ID.
+
+## Fade a V1 shot
+
+Use `timeline` to select a video or photo placement. Check `capabilities.clip_video` for controls and limits. The following requests set a maximum opacity of 85% with a 450 ms fade in, inspect the result and place the start of a fade out at the playhead. For the last edit, position the playhead inside the shot after the fade in.
+
+```jsonl
+{"op":"view","inspector":true,"inspector_section":"video"}
+{"op":"shot","action":"patch","shot_id":"turn","patch":{"video":{"opacity_pct":85,"fade_in_ms":450}},"dry_run":true}
+{"op":"shot","action":"patch","shot_id":"turn","patch":{"video":{"opacity_pct":85,"fade_in_ms":450}}}
+{"op":"effects","action":"sample"}
+{"op":"shot","action":"fade_to_playhead","track":"v1","shot_id":"turn","edge":"out"}
+```
+
+- `opacity_pct` accepts integers from 0 to 100. The default is 100. `fade_in_ms` and `fade_out_ms` are nonnegative integers in shot output time. Zero clears one fade. Use `"video":null` to clear an existing picture override. The recorded audio and A2 music keep their levels.
+- `shot.fade_to_playhead` accepts `in` or `out`. Specify `track:"v1"` for picture. An omitted track still selects A1. Both edits support `target_sequence`, revision guards and `dry_run`. A background edit reads that sequence’s own playhead.
+- The two durations must fit the shot after any speed change in the same patch. Trimming or retiming later preserves the original request in `timeline.shots[].video`. The effective pair in `video_fades` shrinks proportionally if needed. Dragging or aligning a handle uses that visible pair.
+- `effects.sample` returns a `video` object for each active input. Its `opacity` is the effective multiplier from 0 to 1 before the transition weight. Both inputs keep independent fades. See [frame boundaries](compositor.md#picture-opacity).
+- Watch `effects` for committed `state.effects.clip_video` and transient `state.effects.video_drag`. The latter includes the proposed field, values and, for a handle, `fade.tape_ms` and `fade.snapped_to_playhead`. Watch `view` for `state.view.video_input` while someone types. Read `effects.inspect` for `data.inspector.video` with `preview` and `read_only`. A preview does not change the recipe, history, render jobs or export.
 
 ## Adjust A1 clip gain
 

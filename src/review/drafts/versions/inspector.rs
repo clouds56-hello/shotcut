@@ -13,6 +13,7 @@ struct Values<'a> {
   rate: f64,
   camera: Camera,
   exposure: f64,
+  opacity: f64,
 }
 
 #[derive(Serialize)]
@@ -36,9 +37,7 @@ impl Review {
       let key = tape.shot_key(row);
       let clip = &self.library.clips[tape.placements.source(key)];
       let shot_id = tape.shot_name(&self.library.clips, key);
-      let layer = tape
-        .recipe
-        .layer(shot_id, point.source_ms, (time - start) as f64);
+      let layer = tape.recipe.program_layer(shot_id, timing, point, time);
       Some(Values {
         shot_id,
         tape_ms: frame.time,
@@ -47,6 +46,7 @@ impl Review {
         rate: timing.rate_at(row, time as f64),
         camera: layer.camera.constrained(studio::source_aspect(clip)),
         exposure: layer.grade.color.exposure,
+        opacity: layer.opacity,
       })
     };
     Some(Comparison {
@@ -81,6 +81,7 @@ impl Review {
       row("Center Y", |v| format!("{:.1}%", v.camera.center_y * 100.)),
       row("Roll", |v| format!("{:+.2}°", v.camera.roll_deg)),
       row("Exposure", |v| format!("{:+.3}", v.exposure)),
+      row("Opacity", |v| format!("{:.1}%", v.opacity * 100.)),
     ]))
   }
 }

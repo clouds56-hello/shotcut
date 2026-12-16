@@ -2,6 +2,7 @@ mod agent;
 mod compositor;
 mod decisions;
 mod effects;
+mod fades;
 mod library;
 mod media;
 mod player;

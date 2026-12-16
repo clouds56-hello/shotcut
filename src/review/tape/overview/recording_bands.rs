@@ -44,7 +44,7 @@ impl Review {
             let poster = self
               .thumbnails
               .get(self.source_dir.as_deref(), clip, window, cx);
-            cell.child(timeline::still_strip(poster, band.width - 1., height, None))
+            cell.child(timeline::still_strip(poster, band.width - 1., height, true))
           } else {
             cell.children(frames)
           }

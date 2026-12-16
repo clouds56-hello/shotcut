@@ -687,7 +687,7 @@ fn clip_fades_use_submillisecond_output_time_for_both_dissolve_inputs_and_ranges
 
 #[test]
 fn fade_curves_match_live_meter_previews_stereo_dissolves_and_partial_renders() {
-  use crate::soundtrack::FadeCurve;
+  use crate::fades::FadeCurve;
   let work = tempfile::tempdir().unwrap();
   let mut plan = stereo_plan(work.path());
   let cancel = AtomicBool::new(false);
@@ -763,4 +763,55 @@ fn fade_curves_match_live_meter_previews_stereo_dissolves_and_partial_renders() 
   }
   let sub = fs::read(cached(&plan, 2213..2978)).unwrap();
   assert_eq!(&sub[44..], &wav[44 + 2213 * 192..44 + 2978 * 192]);
+}
+
+#[test]
+fn video_fades_are_per_placement_and_never_dim_source_or_framing() {
+  let mut plan = plan(Path::new("video.mp4"));
+  let original = plan.picture(2350, View::Program).unwrap();
+  plan
+    .recipe
+    .shots
+    .entry("a".into())
+    .or_default()
+    .video
+    .fade_out_ms = 500;
+  plan
+    .recipe
+    .shots
+    .entry("b".into())
+    .or_default()
+    .video
+    .fade_in_ms = 500;
+  let picture = plan.picture(2350, View::Program).unwrap();
+  assert_ne!(
+    serde_json::to_value(&original).unwrap(),
+    serde_json::to_value(&picture).unwrap()
+  );
+  assert_eq!(picture.progress, 0.5);
+  assert!((picture.first.layer.opacity - 216. / 466.).abs() < 1e-9);
+  assert_eq!(picture.second.unwrap().layer.opacity, 0.5);
+  for view in [
+    View::Source,
+    View::SourceIncoming,
+    View::Framing,
+    View::FramingIncoming,
+  ] {
+    let image = plan.picture(2350, view).unwrap();
+    assert_eq!(image.first.layer.opacity, 1.);
+    assert!(image.second.is_none());
+  }
+  assert_eq!(
+    plan
+      .picture(2566, View::Program)
+      .unwrap()
+      .first
+      .layer
+      .opacity,
+    0.
+  );
+  assert_eq!(
+    plan.picture(0, View::Program).unwrap().first.layer.opacity,
+    1.
+  );
 }

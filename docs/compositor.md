@@ -80,6 +80,22 @@ use `DOMAIN_MIN` and `DOMAIN_MAX` or `LUT_3D_INPUT_RANGE`. The default domain
 is 0–1. Sampling uses trilinear interpolation. Symlinks, invalid ranges,
 nonfinite values, 1D tables and extra rows are rejected.
 
+## Picture opacity
+
+A [V1 placement](effects.md#fade-a-v1-shot) can fade to or from black. Its
+opacity changes linearly in sequence time. The first frame at or after the
+shot start is black for a fade in. The last frame before its exclusive end
+is black for a fade out. This also applies when an edit falls between frames
+or a fade is shorter than a frame. The inner endpoints stay at the requested
+time. A range export samples the original envelope without restarting it.
+
+For a single image, Metal scales the graded result after the sequence look,
+so raised shadows and grain cannot lift the black endpoint. During a transition
+each shot scales its own graded picture before the blend. The sequence look
+runs once over the blend, with fully faded inputs treated as matte. Source
+and Framing bypass picture opacity. The output file has an opaque black
+background.
+
 ## Rendering and checks
 
 Preview and export call the same macOS Metal kernels. Each input is a packed

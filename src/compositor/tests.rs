@@ -324,3 +324,59 @@ fn metal_all_transitions_and_global_look() {
     .unwrap();
   near(pixel(&out, 100, 100), [36, 36, 36, 255]);
 }
+
+#[test]
+#[ignore = "requires a Metal device"]
+fn video_fades_keep_black_opaque_and_respect_the_look_and_transition_order() {
+  let mut gpu = Compositor::new(Path::new(".")).unwrap();
+  let a = solid([200, 0, 0, 255]);
+  let b = solid([0, 0, 200, 255]);
+  let layer = |opacity| Layer {
+    opacity,
+    ..Default::default()
+  };
+  for invalid in [f64::NAN, -1., 1.1] {
+    assert!(gpu.render(single(&layer(invalid), &a)).is_err());
+  }
+  let plain = layer(1.);
+  let dim = layer(0.25);
+  let black = layer(0.);
+  let mut look = Grade::default();
+  look.color.shadows = 1.;
+  look.filters.grain = 0.5;
+  let cross = gpu
+    .render(Scene {
+      second: Some(input(&plain, &b)),
+      transition: TransitionKind::Dissolve,
+      progress: 0.5,
+      ..single(&dim, &a)
+    })
+    .unwrap();
+  near(pixel(&cross, 100, 100), [25, 0, 100, 255]);
+  let mid = gpu
+    .render(Scene {
+      global: &look,
+      ..single(&dim, &a)
+    })
+    .unwrap();
+  let full = gpu
+    .render(Scene {
+      global: &look,
+      ..single(&plain, &a)
+    })
+    .unwrap();
+  let [blue, green, red, _] = pixel(&full, 90, 85);
+  near(pixel(&mid, 90, 85), [blue / 4, green / 4, red / 4, 255]);
+  for second in [None, Some(input(&black, &b))] {
+    let result = gpu
+      .render(Scene {
+        second,
+        global: &look,
+        transition: TransitionKind::Dissolve,
+        progress: 0.5,
+        ..single(&black, &a)
+      })
+      .unwrap();
+    assert_eq!(result, solid([0, 0, 0, 255]));
+  }
+}

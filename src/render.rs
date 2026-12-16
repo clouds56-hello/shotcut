@@ -241,7 +241,11 @@ impl Plan {
     let framing = view.is_framing();
     let image = |point: Point| -> Result<Image, String> {
       let shot = self.shot(point.row)?;
-      let layer = if program || framing {
+      let layer = if program {
+        self
+          .recipe
+          .program_layer(&shot.id, &self.timeline, point, time_ms)
+      } else if framing {
         let local = time_ms.saturating_sub(self.timeline.start_ms(point.row));
         self.recipe.layer(&shot.id, point.source_ms, local as f64)
       } else {
@@ -311,6 +315,24 @@ impl<'a> Renderer<'a> {
     cancel: &AtomicBool,
   ) -> Result<Frame, String> {
     self.draw(&self.plan.picture(time_ms, view)?, cancel)
+  }
+
+  /// Small edits to a single paused picture reuse both decoded inputs
+  /// and the same Metal pipeline, including the entire transition.
+  pub(crate) fn preview_opacity(
+    &mut self,
+    time_ms: u64,
+    row: usize,
+    opacity: f64,
+    cancel: &AtomicBool,
+  ) -> Result<Frame, String> {
+    let mut picture = self.plan.picture(time_ms, View::Program)?;
+    let image = std::iter::once(&mut picture.first)
+      .chain(picture.second.iter_mut())
+      .find(|image| image.row == row)
+      .ok_or("Preview input is no longer visible.")?;
+    image.layer.opacity = opacity;
+    self.draw(&picture, cancel)
   }
 
   fn new(plan: &'a Plan, width: u32, hardware: bool) -> Result<Self, String> {

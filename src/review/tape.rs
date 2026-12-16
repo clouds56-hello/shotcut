@@ -7,12 +7,16 @@ mod cuts;
 mod density;
 mod display;
 pub(super) use display::Track;
+mod fades;
+mod video;
+pub(super) use video::Entry as VideoEntry;
 mod index;
 pub(super) use index::EditEvent;
 mod lanes;
 mod map;
 mod navigation;
 mod navigator;
+mod number;
 mod order;
 mod overview;
 mod placements;
@@ -56,6 +60,7 @@ pub(super) struct SourceTape {
   detached: bool,
   drag: Option<Drag>,
   pub(super) music_drag: Option<music::Drag>,
+  pub(super) video_drag: Option<video::Drag>,
   pub(super) gain_drag: Option<clip_gain::Drag>,
   pub(super) mixer_drag: Option<mixer::Drag>,
   pub(super) wheel_seek: Option<(u64, std::time::Instant)>,
@@ -327,6 +332,7 @@ impl SourceTape {
     self.stop_autoplay();
     self.cancel_move();
     self.music_drag = None;
+    self.video_drag = None;
     self.gain_drag = None;
     self.mixer_drag = None;
     self.drag = None;
@@ -366,6 +372,7 @@ impl SourceTape {
   pub(super) fn dragging(&self) -> bool {
     self.drag.is_some()
       || self.music_drag.is_some()
+      || self.video_drag.is_some()
       || self.gain_drag.is_some()
       || self.mixer_drag.is_some()
       || self.thumb_grab.is_some()

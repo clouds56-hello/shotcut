@@ -1,7 +1,7 @@
 //! Exercise the actual hit targets and dispatch path in a hidden GPUI
 //! scene. These events stay in this window and never enter the OS queue.
 use super::*;
-use crate::soundtrack::FadeEdge;
+use crate::fades::FadeEdge;
 use gpui::{
   KeyDownEvent, Keystroke, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PlatformInput, Point,
 };
@@ -31,6 +31,7 @@ pub(super) type Center = Rc<Cell<Option<Point<Pixels>>>>;
 #[serde(deny_unknown_fields)]
 pub(super) struct VolumeGesture {
   fade: Option<FadeEdge>,
+  video_fade: Option<FadeEdge>,
   curve: Option<FadeEdge>,
   tape_ms: Option<u64>,
   shot_id: Option<String>,
@@ -237,9 +238,11 @@ impl Review {
           | "music-fade-out"
           | "music-volume"
       );
-    let audio_drag = music_drag || mixer_drag || matches!(control, "audio-gain" | "audio-balance");
+    let slider_drag = music_drag
+      || mixer_drag
+      || matches!(control, "audio-gain" | "audio-balance" | "video-opacity");
     if (drag_px.is_some()
-      && !audio_drag
+      && !slider_drag
       && !matches!(
         control,
         "tape-navigator"
@@ -259,12 +262,15 @@ impl Review {
     }
     let entering = self.clock.editing(window);
     let editing_audio = self.audio_entry.is_some();
+    let editing_video = self.video_entry.is_some();
     if let Some(text) = control
       .strip_prefix("clock:")
       .or_else(|| control.strip_prefix("audio:"))
+      .or_else(|| control.strip_prefix("video:"))
     {
       if !(entering && control.starts_with("clock:")
-        || editing_audio && control.starts_with("audio:"))
+        || editing_audio && control.starts_with("audio:")
+        || editing_video && control.starts_with("video:"))
         || down.is_some()
         || text.is_empty()
         || text.len() > 32
@@ -272,7 +278,7 @@ impl Review {
           .bytes()
           .all(|b| b.is_ascii_digit() || b"+-:.".contains(&b))
       {
-        return Err("Focus a clock or audio field and supply digits and separators.".into());
+        return Err("Focus a clock or clip field and supply digits and separators.".into());
       }
       let text = text.to_owned();
       window.defer(cx, move |w, cx| {
@@ -358,23 +364,27 @@ impl Review {
     {
       return Err("Pause the viewer and select a control on the current page.".into());
     }
-    let hold_drag = audio_drag && down == Some(true);
+    let hold_drag = slider_drag && down == Some(true);
     let gain_release = matches!(
       control,
       "clip-gain-line" | "clip-fade-in" | "clip-fade-out" | "clip-curve-in" | "clip-curve-out"
     ) && down == Some(false)
-      && self.tape.gain_drag.is_some();
-    if audio_drag {
+      && self.tape.gain_drag.is_some()
+      || matches!(control, "video-fade-in" | "video-fade-out")
+        && down == Some(false)
+        && self.tape.video_drag.is_some();
+    if slider_drag {
       if down.is_some()
         && (cancel
           || hold_drag != drag_px.is_some()
           || !hold_drag
             && self.tape.music_drag.is_none()
             && self.tape.mixer_drag.is_none()
-            && self.tape.gain_drag.is_none())
+            && self.tape.gain_drag.is_none()
+            && self.tape.video_drag.is_none())
       {
         return Err(
-          "Start an audio drag with a distance and release it without a distance.".into(),
+          "Start a control drag with a distance and release it without a distance.".into(),
         );
       }
     } else if !gain_release && down.is_some() != matches!(control, "hold-source" | "key-b") {
@@ -416,7 +426,7 @@ impl Review {
       _ => (control, false),
     };
     let (key, position) = match control {
-      _ if gain_release || audio_drag && down == Some(false) => {
+      _ if gain_release || slider_drag && down == Some(false) => {
         (None, Some(window.mouse_position()))
       }
       "key-b" => (Some("b"), None),
@@ -467,7 +477,7 @@ impl Review {
       "key-enter" => (Some("enter"), None),
       "key-around" => (Some("/"), None),
       "key-alt-around" => (Some("alt-/"), None),
-      "key-backspace" if entering || editing_audio => (Some("backspace"), None),
+      "key-backspace" if entering || editing_audio || editing_video => (Some("backspace"), None),
       "key-escape" => (Some("escape"), None),
       id => {
         let point = *self
@@ -552,6 +562,12 @@ impl Review {
   ) -> Result<(), String> {
     self.require_test_scene(window)?;
     if self.transport_rate() != 0.
+      || gesture.video_fade.is_some()
+        && (gesture.shot_id.is_none()
+          || gesture.fade.is_some()
+          || gesture.curve.is_some()
+          || gesture.dy != 0
+          || gesture.toggle_mute)
       || gesture.double && (gesture.hold || gesture.dx != 0 || gesture.dy != 0)
       || gesture.curve.is_some()
         && (gesture.dx != 0
@@ -567,9 +583,17 @@ impl Review {
           || gesture.dy != 0
           || gesture.alt)
     {
-      return Err("Pause the editable sequence and use a single volume gesture.".into());
+      return Err("Pause the editable sequence and use a single clip or volume gesture.".into());
     }
     let mut position = match (gesture.tape_ms, gesture.shot_id.as_deref()) {
+      (None, Some(id)) if gesture.video_fade.is_some() && self.can_trim() => {
+        let row = self.agent_row(None, Some(id))?;
+        let edge = gesture.video_fade.unwrap();
+        *self.control.video_fades[edge as usize]
+          .borrow()
+          .get(&self.visible[row])
+          .ok_or("Show a V1 handle at the requested edge.")?
+      }
       (Some(ms), None) if self.can_move_music() => self
         .volume_test_point(ms)
         .ok_or("Show the requested part of A2.")?,
@@ -812,6 +836,14 @@ impl Review {
     edge: FadeEdge,
   ) -> impl IntoElement + use<> {
     Self::measure_cell(self.control.clip_curves[edge as usize].clone(), key)
+  }
+
+  pub(in crate::review) fn measure_video_fade(
+    &self,
+    key: usize,
+    edge: FadeEdge,
+  ) -> impl IntoElement + use<> {
+    Self::measure_cell(self.control.video_fades[edge as usize].clone(), key)
   }
 
   pub(in crate::review) fn measure_fade(

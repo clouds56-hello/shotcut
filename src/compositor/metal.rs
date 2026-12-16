@@ -121,6 +121,10 @@ impl Device {
       TransitionKind::Blur => 4.,
     };
     draw.transition = [mode, scene.progress as f32, 0., 0.];
+    // Reuse the guide vector in Program. Apply a single input's fade
+    // after the sequence look, keeping lifted shadows and grain out of
+    // black. At a transition each shot must fade before blending.
+    let fade_after_look = draw.has_global != 0 && draw.has_second == 0;
     let output_aspect = f64::from(scene.width) / f64::from(scene.height);
     for (i, frame) in std::iter::once(&scene.first)
       .chain(&scene.second)
@@ -145,6 +149,9 @@ impl Device {
       camera.validate_for_aspect(aspect)?;
       draw.layers[i] = params(&layer.grade, luts[i].as_ref(), scene.time_ms);
       set_camera(&mut draw.layers[i], camera, aspect, output_aspect);
+      if !scene.framing && !fade_after_look {
+        draw.layers[i][7][0] = layer.opacity as f32;
+      }
       // Keep the matte in alpha until the sequence look has been applied.
       if draw.has_global != 0 {
         draw.layers[i][6][3] = 2.;
@@ -159,6 +166,9 @@ impl Device {
     if draw.has_global != 0 {
       draw.layers[2] = params(scene.global, luts[2].as_ref(), scene.time_ms);
       draw.layers[2][6][3] = 3.;
+      if fade_after_look {
+        draw.layers[2][7][0] = scene.first.layer.opacity as f32;
+      }
       set_camera(
         &mut draw.layers[2],
         Camera::default(),
@@ -209,6 +219,7 @@ fn params(grade: &Grade, cube: Option<&Cube>, time_ms: u64) -> Params {
   let c = grade.color;
   let f = &grade.filters;
   let mut params = [[0.; 4]; 8];
+  params[7][0] = 1.;
   params[2] = [c.exposure, c.temperature, c.tint, c.contrast].map(|v| v as f32);
   params[3] = [
     c.highlights as f32,

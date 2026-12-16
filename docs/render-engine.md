@@ -13,7 +13,7 @@ Render a PNG at the playhead, or choose a specific timeline millisecond. These t
 
 | View | Contents |
 | --- | --- |
-| `program` | The camera move, shot look, transition and global look. This is the default. |
+| `program` | The camera move, shot look, [V1 opacity and fades](compositor.md#picture-opacity), transition and global look. This is the default. |
 | `source` | Full source picture, following the speed curve. |
 | `framing` | Full source with the animated camera boundary and available subject guide. |
 | `source_incoming` | Incoming source during a transition. |
@@ -71,6 +71,8 @@ The check follows the target sequence even when another tab is in front. It comp
 ## Shared rendering and cache
 
 Preview, frame extraction and export sample the same timeline and feed the same Metal compositor. FFmpeg decodes presentation timestamps and BGRA pixels. At most two video sources are active during an overlap. The preview uses reduced decode resolution to limit work. The delivery worker allows higher source resolution for reframing. Fine detail can therefore differ between a small preview and a large export.
+
+During a V1 drag or valid number entry, the paused Program preview reuses the decoded inputs for that frame. Release or confirm the edit before rendering. The cache key includes each sampled input’s effective opacity. A picture-only fade leaves the audio mix unchanged.
 
 The mixer follows the speed curve by resampling camera audio, which also changes pitch. It applies [A1 clip gain and balance](effects.md#adjust-a1-clip-gain) to each placement and evaluates [fades](effects.md#fade-an-a1-clip) at every audio sample in output time. A subrange keeps the shot’s original output boundaries. A dissolve and a clip fade multiply on the same input. Left and right have separate multipliers. A linear crossfade weights the two placements independently. Their sum feeds the A1 track fader. The amplitude multiplier is 10 raised to the power of `gain_db / 20`. Holds, muted clips and stills contribute silence. Muted clips skip source audio decoding. A2 uses the [retained music selection](agent-music.md#trim-and-fade-a2), signed offset and level. For each sample the mixer reads the [volume curve](agent-music.md#automate-music-volume) in source time, multiplies it by the fader, caps the result at unity and then applies the A2 fades. Both range and full renders use the same source keys and full sequence boundaries. Solo uses only that track, including when it is a finished mix. The mixer adds the two tracks per channel, applies Main gain, passes peaks through a soft limiter and quantizes the output to 16-bit PCM. The same stereo 48 kHz WAV feeds processed normal-speed preview and video encoding.
 

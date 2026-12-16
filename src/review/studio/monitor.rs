@@ -37,7 +37,7 @@ pub(super) struct Playback {
   pub looping: bool,
 }
 
-fn display_image(frame: render::Frame) -> Result<Arc<gpui::RenderImage>, String> {
+pub(super) fn display_image(frame: render::Frame) -> Result<Arc<gpui::RenderImage>, String> {
   let pixels = image::RgbaImage::from_raw(frame.width, frame.height, frame.bgra)
     .ok_or("Invalid preview pixels.")?;
   Ok(Arc::new(gpui::RenderImage::new([image::Frame::new(

@@ -478,10 +478,13 @@ impl Render for Review {
     self.viewer.clear_frame();
     if !self.offscreen && !window.is_window_active() {
       self.tape.music_drag = None;
+      self.tape.video_drag = None;
       self.tape.gain_drag = None;
       self.tape.mixer_drag = None;
     }
     self.check_audio_entry(window);
+    self.check_video_entry(window);
+    self.update_video_preview(cx);
     self.request_meters(cx);
     self.control.rendered(self.agent_pending());
     if self.assets.docked() && !self.can_dock_assets() {
@@ -503,8 +506,10 @@ impl Render for Review {
     self.request_audio(cx);
     let viewport = window.viewport_size();
     let preview = self.preview.is_some();
-    let composing =
-      self.notes.composing() || self.clock.editing(window) || self.audio_entry.is_some();
+    let composing = self.notes.composing()
+      || self.clock.editing(window)
+      || self.audio_entry.is_some()
+      || self.video_entry.is_some();
     let notes_open = self.notes.open && !trial;
     let layout = self.panel_layout(viewport.width);
     let pool = layout.media_pool > 0;
@@ -534,6 +539,8 @@ impl Render for Review {
       .on_mouse_up_out(MouseButton::Left, cx.listener(Self::finish_mark_drag))
       .capture_any_mouse_up(cx.listener(Self::finish_fader))
       .on_mouse_up_out(MouseButton::Left, cx.listener(Self::finish_fader))
+      .capture_any_mouse_up(cx.listener(Self::finish_video_drag))
+      .on_mouse_up_out(MouseButton::Left, cx.listener(Self::finish_video_drag))
       .capture_any_mouse_up(cx.listener(Self::finish_audio_drag))
       .on_mouse_up_out(MouseButton::Left, cx.listener(Self::finish_audio_drag))
       .capture_any_mouse_up(cx.listener(Self::finish_resize))
@@ -714,6 +721,9 @@ impl Render for Review {
           })
           .when(self.tape.mixer_drag.is_some(), |body| {
             body.child(self.fader_layer(cx))
+          })
+          .when(self.tape.video_drag.is_some(), |body| {
+            body.child(self.video_drag_layer(cx))
           })
           .when(self.horizontal_audio_drag(), |body| {
             body.child(self.audio_drag_layer(cx))

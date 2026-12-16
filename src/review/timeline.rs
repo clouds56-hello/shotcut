@@ -6,12 +6,12 @@ use crate::thumbnails::CLIP_THUMBNAILS;
 use std::{cell::Cell, rc::Rc};
 
 // A photograph has one frame, even when its placement has two edit edges.
-// The hold belongs to the placement. Never label the source with a duration.
+// V1 puts the hold and type in its name bar, clear of the fade envelope.
 pub(super) fn still_strip(
   poster: Option<std::sync::Arc<gpui::RenderImage>>,
   width: f32,
   height: f32,
-  hold_ms: Option<u64>,
+  on_source_tape: bool,
 ) -> Div {
   let frame_width = (height * 16. / 9.).min(width);
   let room = width - frame_width;
@@ -19,6 +19,7 @@ pub(super) fn still_strip(
     .flex()
     .items_center()
     .gap(px(7.))
+    .when(!on_source_tape, |strip| strip.justify_center())
     .w(px(width))
     .h(px(height))
     .overflow_hidden()
@@ -30,15 +31,15 @@ pub(super) fn still_strip(
         .bg(rgb(BASE))
         .when_some(poster, |tile, frame| tile.child(fitted_frame(frame))),
     )
-    .when(room >= 27., |strip| {
+    .when(on_source_tape && room >= 27., |strip| {
       strip.child(Icon::Image.glyph(0xb3cfe8).size(px(13.)).flex_none())
     })
-    .when(room >= 92., |strip| {
+    .when(on_source_tape && room >= 92., |strip| {
       strip.child(
         div()
           .text_size(px(11.))
           .text_color(rgb(TEXT))
-          .child(hold_ms.map_or_else(|| "Still image".into(), format_time)),
+          .child("Still image"),
       )
     })
 }
@@ -142,7 +143,7 @@ impl Review {
     let source = self.source_dir.as_deref().filter(|_| self.snapshot.ready);
     let frames = if still {
       let poster = self.thumbnails.get(source, clip, window, cx);
-      vec![still_strip(poster, track_width, strip_height, None).bg(rgb(RAISED))]
+      vec![still_strip(poster, track_width, strip_height, true).bg(rgb(RAISED))]
     } else {
       self
         .thumbnails

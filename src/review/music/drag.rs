@@ -19,6 +19,7 @@ pub(super) enum Kind {
 
 pub(in crate::review) struct Drag {
   origin_x: Pixels,
+  last_position: Point<Pixels>,
   width: Pixels,
   viewport: Viewport,
   initial: Placement,
@@ -114,6 +115,7 @@ impl Drag {
       .ok()?;
     Some(Self {
       origin_x: event.position.x,
+      last_position: event.position,
       width,
       viewport,
       initial,
@@ -201,6 +203,7 @@ impl Drag {
     tape: &tape::SourceTape,
     playhead: u64,
   ) {
+    self.last_position = position;
     if let Kind::Curve(edit, y) = self.kind {
       let delta = f32::from(position.y - y);
       self.curve(edit, edit.update(delta, free));
@@ -371,7 +374,10 @@ impl Review {
     let Some(mut drag) = self.tape.music_drag.take() else {
       return;
     };
-    drag.update(position, free, &self.tape, self.tape_position());
+    // Keep the preview if only the modifier changed before mouse-up.
+    if !finish || drag.last_position != position {
+      drag.update(position, free, &self.tape, self.tape_position());
+    }
     if !finish {
       self.tape.music_drag = Some(drag);
     } else if drag.moved {

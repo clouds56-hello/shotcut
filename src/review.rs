@@ -184,6 +184,7 @@ pub struct Review {
   visits: workspace::FolderViews,
   focus: FocusHandle,
   clock: playhead::Clock,
+  video_entry: Option<tape::VideoEntry>,
   audio_entry: Option<tape::AudioEntry>,
   scroll: UniformListScrollHandle,
   inspector_scroll: gpui::ScrollHandle,
@@ -252,6 +253,7 @@ impl Review {
         let Ok(active) = view.update(cx, |view, cx| {
           view.poll_flags(cx);
           view.poll_render(cx);
+          view.poll_video_preview(cx);
           view.poll_assets(cx);
           view.poll_edit(cx);
           view.flush_history(cx);
@@ -275,6 +277,7 @@ impl Review {
             || view.snapshot.seeking
             || view.comparison.playing()
             || view.scrub.is_some()
+            || view.video_preview_pending()
             || view.tape.moving_shot()
             || view.tape.wheel_seek.is_some()
             || view.tape.active_rate().is_some()
@@ -338,6 +341,7 @@ impl Review {
       visits: workspace::FolderViews::default(),
       focus,
       clock: playhead::Clock::new(cx),
+      video_entry: None,
       audio_entry: None,
       scroll: UniformListScrollHandle::new(),
       inspector_scroll: gpui::ScrollHandle::new(),
