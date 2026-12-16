@@ -704,6 +704,8 @@ Read `state.preload` with `{"op":"state"}`. Preloading is automatic. It does not
 | `kind: "monitor"` | `started` counts decoder preparations for this playback pass. `hits` counts decoders ready at first use. `late` counts requests still in progress at first use. Time-matched comparisons include both pictures. The counts reset when the monitor restarts. |
 | Paused monitor | `next_ready_ms` is the prepared next shot position. `previous_edit_ready_ms` and `next_edit_ready_ms` give prepared V1 boundary times in a sequence. A field stays null until ready or if there is no image, such as at the exclusive end. `used_picture` reports a match after rechecking the scene and input files. |
 
+When you jump between adjacent edits in a paused sequence, the monitor can reuse the picture you just left for the return trip. It shares the displayed frame with one neighboring slot and checks the view, resolution, rendered scene and input files again on return. It keeps no list of past jumps.
+
 During forward playback each stream prepares at most one additional input up to 2.5 seconds before it will appear. Program starts using an incoming shot at the start of a dissolve. Follow switches at the midpoint. An outgoing lock keeps the first shot through the end of the overlap. The viewer evaluates speed changes on the sequence frame grid. A paused jump instead uses the exact navigation time. Export and still-frame requests do no speculative decoding.
 
 ### Adjust timeline playback resolution

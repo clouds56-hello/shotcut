@@ -130,14 +130,17 @@ impl Monitor {
     let ahead = preload.clone();
     let single = plans.1.is_none() && span == (0..plans.0.timeline.duration_ms());
     let idle = rate == 0. && single;
-    let prepared = previous
-      .filter(|_| idle)
-      .and_then(|m| m.preload.candidate(t, view));
+    let previous = previous.filter(|_| idle);
+    let prepared = previous.and_then(|m| m.preload.candidate(t, view));
+    let origin = previous.and_then(|m| m.preload.parked(view));
     std::thread::spawn(move || {
       let (plan, reference) = plans;
       let send = |event| tx.send(event).map_err(|_| "Viewer closed.".to_owned());
       let run = || -> Result<(), String> {
         let stats = &streams;
+        if let Some(p) = origin {
+          ahead.carry(&plan, time, view, p);
+        }
         if let Some(frame) = prepared.and_then(|p| ahead.reuse(&plan, p)) {
           send(Event::Picture(frame))?;
           ahead.prepare(&plan, time, view);
@@ -176,8 +179,19 @@ impl Monitor {
           })
         };
         if rate == 0. {
+          // Fingerprint before decoding. A relink while the decoder is
+          // open must never label its old frame with the new file's key.
+          let mut key = if idle && ahead.is_edit(&plan, time) {
+            plan.preview_key(t, width, view).ok()
+          } else {
+            None
+          };
           render::stream(&plan, t..t + 1, width, view, &cancel, stats, |at, f| {
-            send(Event::Picture(picture(at, f)?))
+            let frame = picture(at, f)?;
+            if let Some(key) = key.take() {
+              ahead.remember(&frame, view, key);
+            }
+            send(Event::Picture(frame))
           })?;
           if idle {
             ahead.prepare(&plan, time, view);

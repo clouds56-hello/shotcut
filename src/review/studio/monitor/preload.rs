@@ -11,12 +11,23 @@ pub(super) struct Prepared {
   image: Arc<gpui::RenderImage>,
 }
 
+impl Prepared {
+  fn matches(&self, plan: &render::Plan, width: u32) -> bool {
+    plan
+      .preview_key(self.at, width, self.view)
+      .is_ok_and(|key| key == self.key)
+  }
+}
+
 pub(super) struct Preload {
   width: u32,
   pub stop: AtomicBool,
   pub paused_at: OnceLock<u64>,
   hit: AtomicBool,
   sequence: bool,
+  // Share the displayed still with the next worker for an immediate
+  // return jump. This never holds a monitor, a decoder or an older job.
+  parked: OnceLock<Prepared>,
   next: OnceLock<Prepared>,
   next_edit: OnceLock<Prepared>,
   previous_edit: OnceLock<Prepared>,
@@ -30,6 +41,7 @@ impl Preload {
       paused_at: OnceLock::new(),
       hit: AtomicBool::new(false),
       sequence,
+      parked: OnceLock::new(),
       next: OnceLock::new(),
       next_edit: OnceLock::new(),
       previous_edit: OnceLock::new(),
@@ -57,27 +69,49 @@ impl Preload {
       .cloned()
   }
 
+  pub fn parked(&self, view: View) -> Option<Prepared> {
+    self.parked.get().filter(|p| p.view == view).cloned()
+  }
+
+  pub fn is_edit(&self, plan: &render::Plan, at: u64) -> bool {
+    self.sequence
+      && at < plan.timeline.duration_ms()
+      && plan.timeline.boundaries(at).current.is_some()
+  }
+
+  pub fn remember(&self, picture: &Picture, view: View, key: String) {
+    let _ = self.parked.set(Prepared {
+      at: picture.at,
+      view,
+      key,
+      image: picture.active.clone(),
+    });
+  }
+
   // Recheck both the scene and the file identities on the worker. An edit
   // or relink can change the pixels without changing the requested time.
   pub fn reuse(&self, plan: &render::Plan, prepared: Prepared) -> Option<Picture> {
-    let Prepared {
-      at,
-      view,
-      key,
-      image,
-    } = prepared;
-    if key != plan.preview_key(at, self.width, view).ok()? {
+    if !prepared.matches(plan, self.width) {
       return None;
     }
     self.hit.store(true, Ordering::Release);
-    Some(Picture {
-      at,
-      active: image,
+    let picture = Picture {
+      at: prepared.at,
+      active: prepared.image,
       other: None,
-    })
+    };
+    if self.is_edit(plan, picture.at) {
+      self.remember(&picture, prepared.view, prepared.key);
+    }
+    Some(picture)
   }
 
-  pub fn prepare(&self, plan: &render::Plan, at: u64, view: View) {
+  fn targets(
+    &self,
+    plan: &render::Plan,
+    at: u64,
+    view: View,
+  ) -> [(Option<u64>, &OnceLock<Prepared>); 3] {
     let duration = plan.timeline.duration_ms();
     let row = view.point(plan.timeline.sample(at as f64)).row + 1;
     let next = (row < plan.shots.len())
@@ -89,15 +123,35 @@ impl Preload {
       Default::default()
     };
     // The end itself has no incoming picture. Only warm real images.
-    let targets = [
+    [
       (
         edits.next.map(|p| p.tape_ms).filter(|&t| t < duration),
         &self.next_edit,
       ),
       (next, &self.next),
       (edits.previous.map(|p| p.tape_ms), &self.previous_edit),
-    ];
-    if targets.iter().all(|(t, _)| t.is_none()) {
+    ]
+  }
+
+  // Publish the return path before the new frame reaches the viewer.
+  // A second jump can arrive as soon as that frame is visible.
+  pub fn carry(&self, plan: &render::Plan, at: u64, view: View, origin: Prepared) {
+    let targets = self.targets(plan, at, view);
+    if targets.iter().any(|(t, _)| *t == Some(origin.at)) && origin.matches(plan, self.width) {
+      for (time, slot) in targets {
+        if time == Some(origin.at) {
+          let _ = slot.set(origin.clone());
+        }
+      }
+    }
+  }
+
+  pub fn prepare(&self, plan: &render::Plan, at: u64, view: View) {
+    let targets = self.targets(plan, at, view);
+    if targets
+      .iter()
+      .all(|(t, slot)| t.is_none() || slot.get().is_some())
+    {
       return;
     }
     // Keep scrubbing cheap. No decoder or Metal context is held during
@@ -128,6 +182,7 @@ impl Preload {
         return;
       }
       if let Some(time) = time
+        && slot.get().is_none()
         && let Ok(prepared) = render(time)
         && !self.stop.load(Ordering::Acquire)
       {

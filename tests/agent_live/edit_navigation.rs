@@ -115,9 +115,70 @@ fn edit_points_have_their_own_preloaded_picture_when_the_incoming_shot_is_late()
   assert_eq!(v.state["edit_points"]["current"]["tape_ms"], 920);
 }
 
+#[test]
+#[ignore = "reviews two edits repeatedly and replaces the source in a disposable project"]
+fn returning_to_an_edit_reuses_the_paused_picture_until_the_source_changes() {
+  let (folder, mut v) = setup(false);
+  v.change(aligned());
+  v.change(seek(320));
+  let timeline = v.timeline();
+  v.change(step(true));
+  assert_eq!(v.state["tape_ms"], 920);
+  // No wait for a background decode between jumps. A hit must itself
+  // become available on the next jump back across the transition.
+  for (forward, at) in [(false, 320), (true, 920), (false, 320), (true, 920)] {
+    let ready = if forward {
+      "next_edit_ready_ms"
+    } else {
+      "previous_edit_ready_ms"
+    };
+    assert_eq!(v.state["preload"][ready], at);
+    v.change(step(forward));
+    assert_eq!(v.state["preload"]["used_picture"], true, "jump to {at}");
+    assert_eq!(v.state["tape_ms"], at);
+    assert_eq!(v.state["playing"], false);
+  }
+  assert_eq!(v.timeline(), timeline);
+  assert_eq!(v.state["preload"]["previous_edit_ready_ms"], 320);
+  // Same bytes and path, different file identity. Recheck at use time.
+  let media = folder.path().join("media/sample.mp4");
+  let replacement = folder.path().join("replacement.mp4");
+  fs::copy(&media, &replacement).unwrap();
+  fs::rename(replacement, media).unwrap();
+  v.change(step(false));
+  assert_eq!(v.state["tape_ms"], 320);
+  assert_eq!(v.state["preload"]["used_picture"], false);
+  assert_eq!(v.state["media"], "ready");
+}
+
 #[cfg(feature = "visual-tests")]
 fn press(control: &str) -> Value {
   json!({"op":"test_monitor","control":control})
+}
+
+#[cfg(feature = "visual-tests")]
+#[test]
+#[ignore = "reads back the displayed picture after the previous viewer texture was released"]
+fn adjacent_edit_returns_restore_distinct_monitor_pixels() {
+  let (_dir, mut v) = setup(false);
+  v.change(aligned());
+  v.change(json!({"op":"view","media_pool":false,"inspector":false}));
+  let sample = |v: &Viewer| {
+    let frame = v.capture();
+    let bottom = play_button_y(v, &frame) - 35;
+    let mid = (85 + bottom) / 2;
+    image::imageops::crop_imm(&frame, frame.width() / 2 - 160, mid - 72, 320, 144).to_image()
+  };
+  v.change(seek(320));
+  let first = sample(&v);
+  v.change(step(true));
+  let second = sample(&v);
+  assert!(first != second);
+  for (forward, picture) in [(false, first), (true, second)] {
+    v.change(step(forward));
+    assert_eq!(v.state["preload"]["used_picture"], true);
+    assert!(sample(&v) == picture, "Monitor pixels changed on return");
+  }
 }
 
 #[cfg(feature = "visual-tests")]
