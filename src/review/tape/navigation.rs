@@ -98,6 +98,7 @@ impl Review {
     if !(self.tape.enabled || self.files.file_tape_enabled())
       || self.tape.moving_shot()
       || self.tape.music_drag.is_some()
+      || self.tape.transition_drag.is_some()
       || self.tape.video_drag.is_some()
       || self.tape.gain_drag.is_some()
       || self.tape.mixer_drag.is_some()

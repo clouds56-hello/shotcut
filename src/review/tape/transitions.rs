@@ -1,7 +1,16 @@
 //! Transition bounds stay on the output clock. Only the button has a minimum
 //! width, so a short dissolve remains findable at fit zoom.
+mod editor;
+mod inspector;
+mod resize;
+pub(in crate::review) use editor::duration_from_frames;
+pub(in crate::review) use inspector::Entry;
+pub(in crate::review) use resize::Drag;
+
 use super::*;
+use crate::timing::{EditPoint, Transition, TransitionKind};
 use gpui::{MouseDownEvent, PathBuilder, point, rgba};
+use serde_json::{Value, json};
 use std::ops::Range;
 
 #[derive(Default)]
@@ -133,6 +142,7 @@ impl Review {
     }
     let view = self.tape.viewport;
     let timing = self.tape.timing();
+    let preview = self.proposed_transition();
     let first = self.tape.event_at(view.start()).unwrap_or(0);
     let last = self.tape.event_at(view.end()).unwrap_or(first);
     let active = self.tape.event_at(self.tape_position());
@@ -156,6 +166,10 @@ impl Review {
       let Some(kind) = event.transition else {
         continue;
       };
+      if preview.is_some_and(|p| p.row == event.row) {
+        // Only the proposed interval should occupy this edit during a gesture.
+        continue;
+      }
       let record = event.record(timing);
       if record.end <= view.start() || record.start >= view.end() {
         continue;

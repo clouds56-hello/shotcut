@@ -69,6 +69,10 @@ pub(super) enum Icon {
   List,
   EditIndex,
   Transition,
+  Cut,
+  FadeBlack,
+  Whip,
+  Defocus,
   ViewerTools,
   GuideVisibility,
   Thirds,
@@ -230,6 +234,12 @@ impl Icon {
         glyph!("M2 3h16v14H2z M2 6h16 M2 14h16 M6 3v3m4-3v3m4-3v3 M6 14v3m4-3v3m4-3v3")
       }
       Self::Grid => glyph!("M3 3h5v5H3z M12 3h5v5h-5z M3 12h5v5H3z M12 12h5v5h-5z"),
+      Self::Cut => glyph!("M2 5h5v10H2z M13 5h5v10h-5z M10 2v16"),
+      Self::FadeBlack => glyph!("M2 5h16v10H2z M2 5l8 10 8-10 M10 6v6 M7 6v3 M13 6v3"),
+      Self::Whip => glyph!("M2 5h8 M4 10h14 M2 15h8 M13 5l5 5-5 5"),
+      Self::Defocus => glyph!(
+        "M10 5a5 5 0 1 0 0 10 5 5 0 0 0 0-10z M10 2a8 8 0 0 1 8 8 M10 18a8 8 0 0 1-8-8 M10 9v2"
+      ),
       Self::Transition => glyph!("M2 4h16v12H2z M2 4l16 12 M18 4L2 16"),
       Self::EditIndex => {
         glyph!("M4 2v16 M2 5h4 M2 10h4 M2 15h4 M9 4h9v2H9z M9 9h6v2H9z M9 14h8v2H9z")

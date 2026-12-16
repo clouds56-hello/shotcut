@@ -478,11 +478,13 @@ impl Render for Review {
     self.viewer.clear_frame();
     if !self.offscreen && !window.is_window_active() {
       self.tape.music_drag = None;
+      self.tape.transition_drag = None;
       self.tape.video_drag = None;
       self.tape.gain_drag = None;
       self.tape.mixer_drag = None;
     }
     self.check_audio_entry(window);
+    self.check_transition_entry(window);
     self.check_video_entry(window);
     self.update_video_preview(cx);
     self.request_meters(cx);
@@ -509,6 +511,7 @@ impl Render for Review {
     let composing = self.notes.composing()
       || self.clock.editing(window)
       || self.audio_entry.is_some()
+      || self.transition_entry.is_some()
       || self.video_entry.is_some();
     let notes_open = self.notes.open && !trial;
     let layout = self.panel_layout(viewport.width);
@@ -539,6 +542,8 @@ impl Render for Review {
       .on_mouse_up_out(MouseButton::Left, cx.listener(Self::finish_mark_drag))
       .capture_any_mouse_up(cx.listener(Self::finish_fader))
       .on_mouse_up_out(MouseButton::Left, cx.listener(Self::finish_fader))
+      .capture_any_mouse_up(cx.listener(Self::finish_transition_drag))
+      .on_mouse_up_out(MouseButton::Left, cx.listener(Self::finish_transition_drag))
       .capture_any_mouse_up(cx.listener(Self::finish_video_drag))
       .on_mouse_up_out(MouseButton::Left, cx.listener(Self::finish_video_drag))
       .capture_any_mouse_up(cx.listener(Self::finish_audio_drag))
@@ -721,6 +726,9 @@ impl Render for Review {
           })
           .when(self.tape.mixer_drag.is_some(), |body| {
             body.child(self.fader_layer(cx))
+          })
+          .when(self.tape.transition_drag.is_some(), |body| {
+            body.child(self.transition_drag_layer(cx))
           })
           .when(self.tape.video_drag.is_some(), |body| {
             body.child(self.video_drag_layer(cx))

@@ -95,12 +95,28 @@ enum Retime {
 #[derive(Deserialize)]
 #[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
 enum Transition {
+  Inspect {
+    from: Option<String>,
+    to: Option<String>,
+  },
+  Select {
+    from: Option<String>,
+    to: Option<String>,
+  },
+  Standard {
+    from: Option<String>,
+    to: Option<String>,
+    #[serde(default)]
+    inspect: bool,
+  },
   Set {
     from: String,
     to: String,
     kind: TransitionKind,
+    duration_ms: Option<u64>,
+    duration_frames: Option<u64>,
     #[serde(default)]
-    duration_ms: u64,
+    inspect: bool,
   },
 }
 
@@ -208,6 +224,7 @@ impl Review {
       .and_then(|(_, sample)| self.studio.view.side(sample));
     json!({"effects_id":control::fingerprint(&self.tape.recipe),"view":self.studio.view,"holding":self.studio.previous.is_some(),"details":self.studio.details,
       "clip_video":self.clip_video_state(),"video_drag":self.video_drag_state(),
+      "transition_drag":self.transition_drag_state(),
       "input":input,"clip_audio":self.clip_audio_state(),"gain_drag":self.clip_gain_drag_state(),
       "applied":!self.tape.recipe.is_empty(),"monitor":self.studio.monitor.is_some(),
       "error":self.studio.error,"loop":self.studio.loop_range(),
@@ -279,6 +296,7 @@ impl Review {
     // Listing a shot's keys or sampling a frame never needs a private copy
     // of every other shot's camera path and grade.
     let mut recipe = Cow::Borrowed(&target.tape.recipe);
+    let mut transition = None;
     match request {
       Command::Effects(Effects::Keys {
         shot_id,
@@ -421,26 +439,73 @@ impl Review {
       Command::Speed(Retime::SetCurve { shot_id, speed }) => {
         recipe.to_mut().shots.entry(shot_id).or_default().speed = speed
       }
-      Command::Transition(Transition::Set {
-        from,
-        to,
-        kind,
-        duration_ms,
-      }) => {
-        let a = target.locate(None, Some(&from))?;
-        if target.locate(None, Some(&to))? != a + 1 {
-          return Err("Use adjacent shots in order.".into());
+      Command::Transition(action) => {
+        if parked.is_none() && self.preview.is_none() {
+          return Err("Open a sequence before inspecting transitions.".into());
         }
-        crate::timing::Transition { kind, duration_ms }.validate()?;
-        let recipe = recipe.to_mut();
-        recipe.transitions.retain(|j| j.from != from);
-        if kind != TransitionKind::Cut {
-          recipe.transitions.push(Join {
+        let (point, next, inspect) = match action {
+          Transition::Inspect { ref from, ref to } | Transition::Select { ref from, ref to } => {
+            let point = self.resolve_transition(parked, from.as_deref(), to.as_deref())?;
+            let info = target.transition_info(point);
+            if matches!(action, Transition::Select { .. }) {
+              if parked.is_some() || dry_run {
+                return Err("Select an edit on the active timeline without dry_run.".into());
+              }
+              self.require_sequence_seek()?;
+              self.focus_transition(point, cx);
+            }
+            return Ok(info);
+          }
+          Transition::Standard { from, to, inspect } => {
+            let point = self.resolve_transition(parked, from.as_deref(), to.as_deref())?;
+            (point, point.standard(), inspect)
+          }
+          Transition::Set {
             from,
             to,
             kind,
             duration_ms,
-          })
+            duration_frames,
+            inspect,
+          } => {
+            let point = self.resolve_transition(parked, Some(&from), Some(&to))?;
+            let duration_ms = match (duration_ms, duration_frames) {
+              (Some(_), Some(_)) => return Err("Choose duration_ms or duration_frames.".into()),
+              (None, Some(n)) => tape::duration_from_frames(n)?,
+              (ms, None) => ms.unwrap_or_default(),
+            };
+            (
+              point,
+              crate::timing::Transition { kind, duration_ms },
+              inspect,
+            )
+          }
+        };
+        if inspect && parked.is_some() {
+          return Err("Only the active timeline can reveal an edit.".into());
+        }
+        if inspect && !dry_run {
+          self.require_sequence_seek()?;
+        }
+        let proposed = point.with(next)?;
+        transition = Some((proposed, inspect, target.transition_info(proposed)));
+        if point.transition != next {
+          let from = target.shot_id(target.tape.shot_key(point.row));
+          let to = target.shot_id(target.tape.shot_key(point.row + 1));
+          let joins = &mut recipe.to_mut().transitions;
+          if next.kind == TransitionKind::Cut {
+            joins.retain(|j| j.from != from);
+          } else if let Some(join) = joins.iter_mut().find(|j| j.from == from) {
+            join.kind = next.kind;
+            join.duration_ms = next.duration_ms;
+          } else {
+            joins.push(Join {
+              from: from.into(),
+              to: to.into(),
+              kind: next.kind,
+              duration_ms: next.duration_ms,
+            });
+          }
         }
       }
     }
@@ -486,10 +551,15 @@ impl Review {
     if !dry_run && changed {
       self.apply_recipe(parked, recipe, cx)?
     }
-    Ok(
-      json!({"applied":!dry_run && changed,"changed":changed,"duration_ms":timeline.duration_ms(),
-      "effects_id":effects_id,"timeline_id":self.edit_view(parked).timeline_id()}),
-    )
+    let mut result = json!({"applied":!dry_run && changed,"changed":changed,"duration_ms":timeline.duration_ms(),
+      "effects_id":effects_id,"timeline_id":self.edit_view(parked).timeline_id()});
+    if let Some((point, inspect, info)) = transition {
+      result["transition"] = info;
+      if inspect && !dry_run {
+        self.focus_transition(point, cx);
+      }
+    }
+    Ok(result)
   }
 
   fn validate_luts(&self, r: &Recipe) -> Result<(), String> {

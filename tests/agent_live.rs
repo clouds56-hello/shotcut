@@ -2041,6 +2041,8 @@ mod resume;
 mod sequence_tabs;
 #[path = "agent_live/timeline_marks.rs"]
 mod timeline_marks;
+#[path = "agent_live/transitions.rs"]
+mod transitions;
 #[path = "agent_live/versions.rs"]
 mod versions;
 #[path = "agent_live/zoom.rs"]

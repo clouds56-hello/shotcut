@@ -1,6 +1,8 @@
 //! Shared output clock for editing, playback and rendering. Ranges are half-open.
 //! Times are in milliseconds, measured from the start of the file or timeline.
 
+mod edit;
+pub(crate) use edit::EditPoint;
 mod speed;
 #[cfg(test)]
 mod tests;

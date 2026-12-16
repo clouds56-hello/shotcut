@@ -324,8 +324,8 @@ impl Review {
         .collect(),
     });
     let sample = timing.sample(time as f64);
-    let overlap = sample.second.is_some();
-    let row = if overlap { sample.first.row } else { p.row };
+    let row = self.current_edit().map_or(p.row, |edit| edit.row);
+    let overlap = sample.first.row == row && sample.second.is_some();
     let from = self.shot_id(self.visible[row]);
     let next = self.visible.get(row + 1).map(|&i| self.shot_id(i));
     let join = next
@@ -385,6 +385,7 @@ impl Review {
     let mut inspector = json!(info);
     inspector["audio"] = self.inspected_audio();
     inspector["video"] = self.inspected_video();
+    inspector["transition"] = self.inspected_transition();
     Ok(json!({"inspector":inspector,
       "comparison":self.comparison_readout(),
       "overlap":self.monitor_overlap(info.time_ms, self.tape.timing().sample(info.time_ms as f64)),

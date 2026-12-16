@@ -209,7 +209,13 @@ impl Review {
     window: &mut Window,
     cx: &mut Context<Self>,
   ) -> Result<(), String> {
-    self.require_test_scene(window)?;
+    let stop_loop = control == "transition-loop" && self.studio.looped_join().is_some();
+    if stop_loop {
+      // The stop button remains available while the decoder seeks back to pre-roll.
+      self.require_drawn_test_scene(window)?;
+    } else {
+      self.require_test_scene(window)?;
+    }
     let (control, cancel) = match control {
       "cancel-wipe-drag" => ("wipe-divider", true),
       "cancel-source-pan" => ("source-picture", true),
@@ -218,6 +224,7 @@ impl Review {
       other => (other, false),
     };
     let (control, double) = match control.strip_prefix("reset-") {
+      None if control == "double-transition-select" => ("transition-select", true),
       Some(id @ ("mixer-a1" | "mixer-a2" | "mixer-main")) => (id, true),
       Some(
         id @ ("music-trim-in" | "music-trim-out" | "music-fade-in" | "music-fade-out"
@@ -240,7 +247,15 @@ impl Review {
       );
     let slider_drag = music_drag
       || mixer_drag
-      || matches!(control, "audio-gain" | "audio-balance" | "video-opacity");
+      || matches!(
+        control,
+        "audio-gain"
+          | "audio-balance"
+          | "video-opacity"
+          | "transition-duration"
+          | "transition-start"
+          | "transition-end"
+      );
     if (drag_px.is_some()
       && !slider_drag
       && !matches!(
@@ -263,14 +278,17 @@ impl Review {
     let entering = self.clock.editing(window);
     let editing_audio = self.audio_entry.is_some();
     let editing_video = self.video_entry.is_some();
+    let editing_transition = self.transition_entry.is_some();
     if let Some(text) = control
       .strip_prefix("clock:")
       .or_else(|| control.strip_prefix("audio:"))
       .or_else(|| control.strip_prefix("video:"))
+      .or_else(|| control.strip_prefix("transition:"))
     {
       if !(entering && control.starts_with("clock:")
         || editing_audio && control.starts_with("audio:")
-        || editing_video && control.starts_with("video:"))
+        || editing_video && control.starts_with("video:")
+        || editing_transition && control.starts_with("transition:"))
         || down.is_some()
         || text.is_empty()
         || text.len() > 32
@@ -360,7 +378,7 @@ impl Review {
           | "file-tape-center"
       ))
       || (self.comparison.active() && !matches!(control, "key-switch-viewer" | "key-compare-cut"))
-      || self.transport_rate() != 0.
+      || (self.transport_rate() != 0. && !stop_loop)
     {
       return Err("Pause the viewer and select a control on the current page.".into());
     }
@@ -381,6 +399,7 @@ impl Review {
             && self.tape.music_drag.is_none()
             && self.tape.mixer_drag.is_none()
             && self.tape.gain_drag.is_none()
+            && self.tape.transition_drag.is_none()
             && self.tape.video_drag.is_none())
       {
         return Err(
@@ -429,6 +448,7 @@ impl Review {
       _ if gain_release || slider_drag && down == Some(false) => {
         (None, Some(window.mouse_position()))
       }
+      "key-transition" => (Some("cmd-t"), None),
       "key-b" => (Some("b"), None),
       "key-g" => (Some("g"), None),
       "key-s" => (Some("s"), None),
@@ -477,7 +497,9 @@ impl Review {
       "key-enter" => (Some("enter"), None),
       "key-around" => (Some("/"), None),
       "key-alt-around" => (Some("alt-/"), None),
-      "key-backspace" if entering || editing_audio || editing_video => (Some("backspace"), None),
+      "key-backspace" if entering || editing_audio || editing_video || editing_transition => {
+        (Some("backspace"), None)
+      }
       "key-escape" => (Some("escape"), None),
       id => {
         let point = *self
@@ -664,12 +686,20 @@ impl Review {
     Ok(())
   }
 
-  fn require_test_scene(&self, window: &Window) -> Result<(), String> {
+  fn require_drawn_test_scene(&self, window: &Window) -> Result<(), String> {
     if !self.offscreen
       || window.is_visible()
       || window.is_window_active()
-      || !self.agent_settled(true)
+      || self.control.rendered != self.control.revision
     {
+      return Err("Wait for a rendered offscreen viewer.".into());
+    }
+    Ok(())
+  }
+
+  fn require_test_scene(&self, window: &Window) -> Result<(), String> {
+    self.require_drawn_test_scene(window)?;
+    if self.agent_pending() {
       return Err("Wait for a settled offscreen viewer.".into());
     }
     Ok(())

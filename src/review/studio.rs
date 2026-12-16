@@ -72,15 +72,29 @@ pub(super) struct Studio {
   error: Option<String>,
 }
 
+// Different kinds of playback can cover identical time ranges. Keep the
+// selected edit stable even during pre-roll across an adjacent cut.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum MonitorTarget {
+  Clip,
+  Marks,
+  Join(usize),
+}
+
 struct MonitorPass {
   range: Range<u64>,
   mode: Audition,
-  // A timeline range and a join loop can have identical bounds.
-  marked: bool,
+  target: MonitorTarget,
 }
 
 impl Studio {
-  fn loop_range(&self) -> Option<&Range<u64>> {
+  pub(super) fn looped_join(&self) -> Option<usize> {
+    match self.audition.as_ref()?.target {
+      MonitorTarget::Join(row) => Some(row),
+      _ => None,
+    }
+  }
+  pub(super) fn loop_range(&self) -> Option<&Range<u64>> {
     let preview = self.audition.as_ref()?;
     (preview.mode == Audition::Loop).then_some(&preview.range)
   }
@@ -244,7 +258,7 @@ impl Review {
       .studio
       .audition
       .as_ref()
-      .filter(|pass| pass.marked)
+      .filter(|pass| pass.target == MonitorTarget::Marks)
       .map(|pass| pass.mode)
   }
   pub(super) fn reset_monitor(&mut self, cx: &mut App) {
@@ -568,7 +582,7 @@ impl Review {
               }
               return true;
             }
-            Audition::Once if preview.marked => {
+            Audition::Once if preview.target == MonitorTarget::Marks => {
               // The monitor already holds the last included picture. Moving
               // to the exclusive edge could select the next shot.
               self.studio.audition = None;
@@ -685,21 +699,21 @@ impl Review {
     if start >= end {
       return;
     }
-    self.audition_monitor(start..end, mode, false, cx)
+    self.audition_monitor(start..end, mode, MonitorTarget::Clip, cx)
   }
 
   pub(super) fn audition_monitor(
     &mut self,
     range: Range<u64>,
     mode: Audition,
-    marked: bool,
+    target: MonitorTarget,
     cx: &mut Context<Self>,
   ) {
     let start = range.start;
     self.studio.audition = Some(MonitorPass {
       range,
       mode,
-      marked,
+      target,
     });
     self.open_monitor(start, 1., cx)
   }
@@ -714,6 +728,21 @@ impl Review {
       cx.notify()
     }
   }
+  pub(super) fn loop_transition(
+    &mut self,
+    point: crate::timing::EditPoint,
+    cx: &mut Context<Self>,
+  ) {
+    if self.studio.looped_join() == Some(point.row) {
+      self.focus_transition(point, cx);
+    } else if self.tape.timing().edit_point(point.row) == Some(point)
+      && let Err(error) = self.start_join_loop(Some(point.row + 2), 950, cx)
+    {
+      self.studio.error = Some(error);
+      cx.notify();
+    }
+  }
+
   fn start_join_loop(
     &mut self,
     incoming: Option<usize>,
@@ -727,9 +756,7 @@ impl Review {
     let row = if let Some(n) = incoming {
       n.saturating_sub(1)
     } else {
-      (1..self.visible.len())
-        .min_by_key(|&i| timing.join_ms(i).abs_diff(self.tape_position()))
-        .unwrap()
+      self.current_edit().ok_or("Choose an edit to loop.")?.row + 1
     };
     if row == 0 || row >= self.visible.len() || pad == 0 {
       return Err("Choose an incoming shot from 2 onward and positive padding.".into());
@@ -740,7 +767,7 @@ impl Review {
       .saturating_add(pad)
       .min(self.tape_duration());
     self.prepare_monitor_view(View::Program);
-    self.audition_monitor(start..end, Audition::Loop, false, cx);
+    self.audition_monitor(start..end, Audition::Loop, MonitorTarget::Join(row - 1), cx);
     Ok(())
   }
 }

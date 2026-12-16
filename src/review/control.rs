@@ -165,6 +165,7 @@ fn read_only(command: &Value) -> bool {
     ) => true,
     #[cfg(feature = "visual-tests")]
     Some("window_frame") => true,
+    Some("transition") if action == Some("inspect") => true,
     Some("camera") if action == Some("recommend") => true,
     Some("effects") if matches!(action, Some("list" | "sample" | "keys" | "inspect")) => true,
     Some("render") => action == Some("status"),
@@ -172,7 +173,16 @@ fn read_only(command: &Value) -> bool {
       command["dry_run"] == true
         && matches!(
           action,
-          Some("patch" | "fade_to_playhead" | "set_curve" | "set" | "apply" | "bypass" | "replace")
+          Some(
+            "patch"
+              | "fade_to_playhead"
+              | "set_curve"
+              | "set"
+              | "standard"
+              | "apply"
+              | "bypass"
+              | "replace"
+          )
         )
     }
     Some("source_tape") => action == Some("overview"),
@@ -428,6 +438,7 @@ impl Review {
               .as_str()
               .map_or_else(|| op.into(), |action| format!("{op}.{action}"));
             let record = write
+              && operation != "transition.select"
               && (matches!(
                 op,
                 "trim"
@@ -450,7 +461,8 @@ impl Review {
                   | "assets.insert_image"
                   | "assets.set_music"
               ));
-            let local_view = op == "timeline_marks" || operation == "effects.view";
+            let local_view = op == "timeline_marks"
+              || matches!(operation.as_str(), "effects.view" | "transition.select");
             let update_uses = write && !local_view && (background || target.is_some());
             view.drafts.book.agent = true;
             let response = view.execute(command, write, window, cx).and_then(|data| {
@@ -575,6 +587,7 @@ impl Review {
     view["volume_curve"] = json!(sequence.then_some(self.studio.volume_curve));
     view["audio_input"] = self.audio_input_state();
     view["video_input"] = self.video_input_state();
+    view["transition_input"] = self.transition_input_state();
     view["clip_gain"] = json!(sequence.then_some(self.studio.clip_gain));
     view["mixer"] = json!(sequence.then_some(self.studio.mixer.open));
     view["hovered_key"] = json!(self.hovered_key_state());
@@ -777,6 +790,9 @@ impl Review {
         }) || self.tape.mixer_drag.is_some_and(|drag| {
           command["control"] == "key-escape"
             || command["control"] == drag.control() && command["down"] == false
+        }) || self.tape.transition_drag.is_some_and(|drag| {
+          command["control"] == "key-escape"
+            || command["control"] == drag.control() && command["down"] == false
         }) || self.tape.video_drag.is_some_and(|drag| {
           command["control"] == "key-escape"
             || command["control"] == drag.control() && command["down"] == false
@@ -786,6 +802,9 @@ impl Review {
         }));
       #[cfg(not(feature = "visual-tests"))]
       let finish_test_drag = false;
+      if self.transition_entry.is_some() && !test_input {
+        return Err("Finish entering the transition duration with Enter or Esc.".into());
+      }
       if self.video_entry.is_some() && !test_input {
         return Err("Finish entering clip video settings with Enter or Esc.".into());
       }
@@ -885,7 +904,7 @@ impl Review {
           "schema_version":1,"operations":OPS, "time_unit":"ms", "shot_base":1,
           "effects_actions":["list","sample","keys","inspect","hold","patch","replace","bypass","view","loop_join"],
           "camera_actions":["recommend","apply"],"shot_actions":["patch","fade_to_playhead"],"speed_actions":["set_curve"],
-          "transition_actions":["set"],"render_actions":["frame","range","export","status","cancel"],
+          "transition_actions":["inspect","select","standard","set"],"render_actions":["frame","range","export","status","cancel"],
           "render_status":{"is_current":true,"changed_inputs":["timeline","music"],"kind":["frame","range","export"],"range_unit":"ms","dimensions":true,"view":true},
           "timecode":{"format":"HH:MM:SS:FF","fps":crate::render::FPS,"drop_frame":false,"relative":true},
           "source_time":{"format":"[H:]MM:SS.mmm","relative":true},
@@ -925,6 +944,10 @@ impl Review {
           "max_keys":crate::soundtrack::VolumeCurve::MAX_KEYS,
           "gain_percent":[0,crate::soundtrack::VolumeCurve::MAX_GAIN],
           "interpolation":"linear_amplitude"
+        });
+        capabilities["transition"] = json!({
+          "kinds":["cut","dissolve","fade","whip","blur"],"duration_units":["duration_ms","duration_frames"],
+          "fps":crate::render::FPS,"standard_ms":1000,"timing":"overlap","inspect_after_edit":true
         });
         capabilities["clip_video"] = json!({
           "op":"shot","action":"patch","field":"video","inspector_section":"video",

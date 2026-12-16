@@ -18,11 +18,7 @@ impl Review {
       (Some(_), Section::Speed, true) => ("speed-key-next", "speed keyframe"),
       _ => (
         if forward { "next-key" } else { "previous-key" },
-        if section == Section::Transition {
-          "transition edge"
-        } else {
-          "keyframe"
-        },
+        "keyframe",
       ),
     };
     let (icon, action, shortcut) = if forward {

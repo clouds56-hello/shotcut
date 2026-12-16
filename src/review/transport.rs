@@ -46,6 +46,14 @@ impl Review {
       cx.stop_propagation();
       return;
     }
+    if self.tape.transition_drag.is_some() {
+      if event.keystroke.key == "escape" {
+        self.tape.transition_drag = None;
+        cx.notify();
+      }
+      cx.stop_propagation();
+      return;
+    }
     if self.tape.video_drag.is_some() {
       if event.keystroke.key == "escape" {
         self.tape.video_drag = None;
@@ -175,6 +183,20 @@ impl Review {
         } else {
           self.copy_cut(cx);
         }
+      }
+      cx.stop_propagation();
+      return;
+    }
+    if !searching
+      && self.preview.is_some()
+      && key.modifiers.platform
+      && !key.modifiers.shift
+      && !key.modifiers.control
+      && !key.modifiers.alt
+      && key.key == "t"
+    {
+      if !event.is_held && !self.source_has_keys() && !self.assets.source_focused() {
+        self.standard_transition(cx);
       }
       cx.stop_propagation();
       return;

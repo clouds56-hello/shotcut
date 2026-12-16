@@ -44,13 +44,23 @@ Moving time is the integral of reciprocal speed over the source interval. For ex
 
 ## Overlap two shots
 
-Send one request per line. Replace the example IDs with consecutive shots in timeline order.
+Use `transition.inspect` to read the edit at the playhead. Inside an overlap the pair is unambiguous. Between overlaps the nearest edge wins, with ties going to the next edit. During a join loop the pair stays fixed through pre-roll and post-roll. To name an edit, supply both consecutive shot IDs in timeline order. Send one request per line.
 
-```json
-{"op":"transition","action":"set","from":"turn","to":"runout","kind":"dissolve","duration_ms":400}
+```jsonl
+{"op":"transition","action":"inspect"}
+{"op":"transition","action":"select","from":"turn","to":"runout"}
+{"op":"transition","action":"standard","dry_run":true}
+{"op":"transition","action":"set","from":"turn","to":"runout","kind":"dissolve","duration_frames":12,"dry_run":true}
+{"op":"transition","action":"set","from":"turn","to":"runout","kind":"dissolve","duration_ms":400,"inspect":true}
 ```
 
-`dissolve`, `fade`, `whip` and `blur` require a positive duration in output milliseconds. Each transition overlaps the end of the outgoing shot with the start of the incoming shot. A 400 ms transition between shots lasting 2,000 ms and 3,000 ms produces a 4,600 ms sequence. The incoming and outgoing overlaps on any shot must add up to less than its retimed length.
+- `inspect` is read-only. `select` returns the same information and pauses the active viewer at the midpoint with the Transition Inspector open. It requires an active sequence and rejects `dry_run`.
+- `standard` uses a dissolve of up to 1,000 ms. Like `inspect` and `select`, it accepts an optional pair. `set` requires both IDs. The kinds `dissolve`, `fade`, `whip` and `blur` take exactly one positive duration. Choose `duration_ms` or `duration_frames`. Frames use the 30 fps output clock, rounding down to whole milliseconds.
+- For writes, use `dry_run` to check the resulting `duration_ms`, `effects_id` and `transition` in `data`. Guard an edit with the current `if_effects`. Add `inspect:true` to reveal the edited pair on commit. Use `target_sequence` with `inspect`, `standard` or `set` to work in the background. A parked sequence cannot reveal an edit.
+
+`inspect` and `select` return the pair in `data`. Writes report the proposed pair in `data.transition`. The pair includes `from`, `to`, one-based `incoming_shot`, `kind`, `start_ms`, `center_ms`, exclusive `end_ms`, `duration_ms`, nearest `duration_frames`, `frame_aligned`, `max_duration_ms`, `max_duration_frames`, `standard_ms` and signed `timeline_delta_ms`. A negative delta shortens the sequence. The exact millisecond duration takes precedence when `frame_aligned` is false.
+
+Each transition overlaps the end of the outgoing shot with the start of the incoming shot. A 400 ms transition between shots lasting 2,000 ms and 3,000 ms produces a 4,600 ms sequence. The incoming and outgoing overlaps on any shot must add up to less than its retimed length. This limit accounts for speed changes, holds and neighboring overlaps. A zero limit permits only a cut.
 
 Restore a hard cut by setting `kind` to `cut` and omitting the duration or setting it to zero.
 

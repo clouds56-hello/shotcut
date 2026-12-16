@@ -216,7 +216,7 @@ Press **D** on a timeline to see the original on the left and your cut on the ri
 - In a short window, click the history icon at the bottom of the Inspector to open **Changes**. Hover for the version and any soundtrack change. The three buttons on the right save a frame, render the shot and export the sequence. When a render finishes, the folder icon reveals its file. The edit status stays visible.
 - **V1 Video**, linked **A1 Source** audio, **Camera**, **Speed** and **A2 Music** share one output clock. Use **Curves** to fold both motion lanes. Click a track label to inspect the shot, clip audio, camera or speed, or to toggle music hits. The speed curve shows playback rate with a lower plateau for a freeze. Use the faders beside A1 to [adjust one shot's sound](#adjust-the-sound-of-one-shot). Open the [Mixer](#balance-the-sequence) from the three faders beside Timeline Options to hear how the tracks fit together.
 - Hover over a **Camera** or **Speed** diamond to see its key number, time and values. Click it to pause on the key and open its Inspector. Drag across either lane to scrub freely, including when starting on a diamond. Crowded keys share a marker. Use the arrow buttons beside the track name to step through every distinct key time in the shot without opening the Inspector. **⌥↑** and **⌥↓** follow the most recently selected section. The motion tracks follow the incoming shot from the midpoint of a transition unless you lock a source. V1 keeps the original edit boundary.
-- An amber button on **V1** marks a transition. Click it to pause at its midpoint and open **Transition** in the Inspector. Zoom in to see the exact overlap, name and duration. When several buttons would collide, the current transition takes priority. Every transition stays available in the **Edit Index**.
+- An amber button on **V1** marks a transition. Click it to pause at its midpoint and [edit the transition](#edit-a-transition) in the Inspector. Zoom in to see the exact overlap, name and duration. When several buttons would collide, the current transition takes priority. Every transition stays available in the **Edit Index**.
 - Blue bookmarks on **V1** show clip markers. A blue line shows a range. Click to pause on the marker, or Shift-click to also reveal it in the **Edit Index**. A plus means several markers share a button at this zoom. Click repeatedly to cycle through them. On short tracks a transition button can hide the marker beneath it. Use the bookmark beside **Video** to hide or restore markers across sequence tabs. The setting persists with `--resume`.
 - Drag the timeline zoom slider to change how much time you see. Double-click to fit. On small windows use the magnifying glasses or **+** and **−**. The frame detail icon or **Option-Z** shows one second around the playhead. At high zoom the ruler shows frame numbers. Click or drag the ruler to land on the nearest output frame. Dragging below it retains millisecond precision.
 - The slim overview above the tracks shows the full timeline. At full scale it highlights the current shot. Click anywhere to inspect that part of the tape. The first click uses the middle of the zoom slider. Subsequent clicks reuse your last detail scale. Press **⌥Z** to see one second around the playhead. Drag the highlight to pan without moving the playhead. Click the crosshair to center the playhead. It becomes an arrow if the playhead is off screen. The same controls work on Source Tape in Clips and the upper File Tape in Files.
@@ -294,6 +294,7 @@ In Files, the viewer reads the visible part of the recording in sections, starti
 | Shift-C | Play the cut into the same shot in A and B, or stop both previews |
 | S / E | Switch A/B matching mode or continue editing at this frame. Timeline comparisons always return to B |
 | Command-S | Save a new version of the preview, including the proposed cut |
+| Command-T | Apply the standard dissolve at the nearest edit on V1 |
 | Command-C | Copy the source reference or marked range in the library or the active Source viewer, or the proposed cut in Compare |
 | Shift-Command-C | Copy the whole preview with source, timeline and music timing |
 | C | Play or replay the nearest cut in the picks preview |
@@ -461,6 +462,17 @@ Wider clips show a sequence of frames even in compact windows. The viewer loads 
 Space starts and pauses playback. J and L shuttle across cuts in either direction. Left and Right step across cuts one frame at a time. Playback stops at either end or at an unreadable file. Press Space at the end to replay from the beginning. Marks and range previews stay within a single clip. Switching clips clears the marks.
 
 Use Shift-Up and Shift-Down or the marker buttons to visit clip markers across the filtered tape. These controls skip clips without markers and reveal the selected marker in the inspector. With Source Tape off, marker navigation stays in the current clip.
+
+### Edit a transition
+
+Hover near the bottom of a V1 picture where it meets the next shot. Click the transition icon to inspect the cut, or double-click to add a dissolve. With the timeline focused, **Command-T** applies a one-second dissolve at the nearest edit, shortened to fit the two shots. On a dense or shallow track, open **Transition** in the Inspector and use the arrows beside the shot names to choose the pair.
+
+- Choose a hard cut, cross dissolve, fade through black, whip pan or blur dissolve. Switching between effects keeps the duration. A hard cut removes the overlap.
+- Drag either amber handle at the bottom of the overlap, or use the duration slider. Hold Option for millisecond precision. Click a number to enter frames or milliseconds. Use ↑ and ↓ to step by one, or hold Shift to step by ten. **≈fr** means the frame count is rounded.
+- Program previews the proposed midpoint. The Inspector shows the change in sequence length and the new total. Release the handle or press Enter to commit one change. Escape cancels. A duration of zero restores a cut.
+- Use **Start**, **Middle** and **End** to check the first blended frame, the midpoint and the first frame after the effect. Click the loop icon to hear the surrounding cut. Click again to return to the midpoint.
+
+Both source trims stay intact. A longer overlap brings the incoming shot and later shots forward. For example, adding 12 frames at 30 fps shortens the sequence by 400 ms. Music stays on its own A2 clock, so check the next downbeat after a change. Agents can [inspect limits and try a duration before applying it](docs/timing.md#overlap-two-shots).
 
 ### Fade a shot or a photo
 

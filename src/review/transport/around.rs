@@ -70,7 +70,7 @@ impl Review {
     if self.preview.is_some() {
       // Render across edits in output time. One source timestamp can occupy
       // many output frames in a hold, so never invert it for the return.
-      self.audition_monitor(range, mode, false, cx);
+      self.audition_monitor(range, mode, studio::MonitorTarget::Clip, cx);
     } else if self.monitor_position().is_some() {
       self.monitor_range(range, mode, cx);
     } else {

@@ -31,7 +31,7 @@ impl Review {
       "inspector_section":key.section,
       "key_index":key.index + 1,
       "tape_ms":key.ms,
-      "value":self.key_value(key.row, key.section, key.ms, key.index)
+      "value":self.key_value(key.row, key.section, key.ms)
     }))
   }
 
@@ -44,7 +44,7 @@ impl Review {
     };
     let size = size.min(width);
     let left = (x - size / 2.).clamp(0., width - size);
-    let value = self.key_value(key.row, key.section, key.ms, key.index);
+    let value = self.key_value(key.row, key.section, key.ms);
     div()
       .absolute()
       .left(px(left))

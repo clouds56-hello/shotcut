@@ -497,6 +497,7 @@ fn media_inputs_dock_routes_keys_and_aligns_scrubbed_audio() {
   v.change(click("key-down"));
   assert_eq!(v.state["assets"]["selected"]["kind"], "image");
   v.change(click("key-delete"));
+  v.change(click("key-transition"));
   v.change(click("key-mark-in"));
   assert!(v.state["timeline_marks"].is_null());
   v.change(click("key-down"));

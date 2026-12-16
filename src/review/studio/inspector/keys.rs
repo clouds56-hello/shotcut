@@ -194,13 +194,7 @@ impl Review {
     Some((f32::from(offset).max(0.) / ROW_HEIGHT) as usize + 1)
   }
 
-  pub(in crate::review) fn key_value(
-    &self,
-    row: usize,
-    section: Section,
-    t: u64,
-    index: usize,
-  ) -> String {
+  pub(in crate::review) fn key_value(&self, row: usize, section: Section, t: u64) -> String {
     let timing = self.tape.timing();
     let source = timing.source_at(row, t as f64).unwrap_or_default();
     let local = t.saturating_sub(timing.start_ms(row));
@@ -229,7 +223,6 @@ impl Review {
       Section::Color => color_summary(recipe.layer(id, source, local as f64).grade.color),
       Section::Filters => filter_summary(&recipe.layer(id, source, local as f64).grade.filters),
       Section::Look => color_summary(recipe.grade(t as f64).color),
-      Section::Transition => ["Join", "Middle", "End"][index].to_owned(),
       _ => String::new(),
     }
   }
@@ -262,11 +255,7 @@ impl Review {
         .scroll_to_item_strict(focus.2, ScrollStrategy::Center);
     }
     let entity = cx.entity();
-    let label = if section == Section::Transition {
-      "Edges"
-    } else {
-      "Keys"
-    };
+    let label = "Keys";
     let list = uniform_list(
       ("parameter-keys", section as usize),
       count,
@@ -277,7 +266,7 @@ impl Review {
             let ms = keys[i];
             let active = Some(i) == current;
             let exact = Some(i + 1) == navigation.exact_index;
-            let value = view.key_value(row, section, ms, i);
+            let value = view.key_value(row, section, ms);
             let weak = entity.downgrade();
             div()
               .id(("parameter-key", i))

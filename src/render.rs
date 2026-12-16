@@ -236,7 +236,11 @@ impl Plan {
   }
 
   fn picture(&self, time_ms: u64, view: View) -> Result<Picture, String> {
-    let sample = self.timeline.sample(time_ms as f64);
+    self.picture_on(&self.timeline, time_ms, view)
+  }
+
+  fn picture_on(&self, timeline: &Timeline, time_ms: u64, view: View) -> Result<Picture, String> {
+    let sample = timeline.sample(time_ms as f64);
     let program = view == View::Program;
     let framing = view.is_framing();
     let image = |point: Point| -> Result<Image, String> {
@@ -244,9 +248,9 @@ impl Plan {
       let layer = if program {
         self
           .recipe
-          .program_layer(&shot.id, &self.timeline, point, time_ms)
+          .program_layer(&shot.id, timeline, point, time_ms)
       } else if framing {
-        let local = time_ms.saturating_sub(self.timeline.start_ms(point.row));
+        let local = time_ms.saturating_sub(timeline.start_ms(point.row));
         self.recipe.layer(&shot.id, point.source_ms, local as f64)
       } else {
         Layer::default()
@@ -333,6 +337,20 @@ impl<'a> Renderer<'a> {
       .ok_or("Preview input is no longer visible.")?;
     image.layer.opacity = opacity;
     self.draw(&picture, cancel)
+  }
+
+  /// The candidate overlap changes both source times and the global grade
+  /// clock. Sample its own timeline without replacing the committed plan.
+  pub(crate) fn preview_transition(
+    &mut self,
+    edit: crate::timing::EditPoint,
+    cancel: &AtomicBool,
+  ) -> Result<Frame, String> {
+    let timing = self.plan.timeline.preview_edit(edit.row, edit.transition)?;
+    let image = self
+      .plan
+      .picture_on(&timing, edit.center(), View::Program)?;
+    self.draw(&image, cancel)
   }
 
   fn new(plan: &'a Plan, width: u32, hardware: bool) -> Result<Self, String> {

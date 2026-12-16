@@ -217,7 +217,12 @@ impl Review {
       Status::Bypassed => "Bypassed",
       Status::Off => "No adjustment",
     };
-    let label = if off {
+    let candidate = self
+      .proposed_transition()
+      .filter(|_| section == Section::Transition);
+    let label = if let Some(point) = candidate {
+      format!("{:?}  ·  Preview", point.transition.kind)
+    } else if off {
       "Bypassed".into()
     } else {
       m.summary.clone()
@@ -319,6 +324,12 @@ impl Review {
       )
       .when(open, |d| {
         let has_keys = !m.keys_ms.is_empty();
+        if section == Section::Transition {
+          // Every transition anchor fits on one row, even in the narrow Inspector.
+          self.studio.requested_key.take();
+          self.studio.key_focus.set(None);
+          return d.child(self.transition_editor(cx));
+        }
         let keys_first = compact || m.values.len() > 5;
         d.child(
           div()

@@ -1,4 +1,5 @@
-//! Only a proposed opacity at the paused Program frame needs a new picture.
+//! A picture edit previews its value at the playhead. A transition previews
+//! its new midpoint without changing the saved timeline or the playhead.
 //! One worker owns both source decoders for the gesture. Keep at most one
 //! request in flight and send the most recent value after it returns.
 use super::*;
@@ -11,15 +12,31 @@ use std::sync::{
 type Image = Arc<gpui::RenderImage>;
 
 #[derive(Clone, Copy, PartialEq)]
-struct Target {
-  time: u64,
-  row: usize,
-  opacity: f64,
+enum Target {
+  Opacity { time: u64, row: usize, opacity: f64 },
+  Transition(crate::timing::EditPoint),
+}
+
+impl Target {
+  fn same_gesture(self, other: Self) -> bool {
+    match (self, other) {
+      (
+        Self::Opacity {
+          time: a, row: r, ..
+        },
+        Self::Opacity {
+          time: b, row: s, ..
+        },
+      ) => a == b && r == s,
+      (Self::Transition(a), Self::Transition(b)) => a.row == b.row,
+      _ => false,
+    }
+  }
 }
 
 pub(super) struct Preview {
   sent: Target,
-  requests: SyncSender<f64>,
+  requests: SyncSender<Target>,
   frames: Receiver<Result<Image, String>>,
   cancelled: Arc<AtomicBool>,
   pub(super) image: Option<Image>,
@@ -44,7 +61,12 @@ impl Preview {
         let plan = plan?;
         let mut renderer = render::Renderer::preview(&plan, 1280)?;
         while let Ok(value) = values.recv() {
-          let frame = renderer.preview_opacity(target.time, target.row, value, &cancel)?;
+          let frame = match value {
+            Target::Opacity { time, row, opacity } => {
+              renderer.preview_opacity(time, row, opacity, &cancel)?
+            }
+            Target::Transition(edit) => renderer.preview_transition(edit, &cancel)?,
+          };
           if output.send(monitor::display_image(frame)).is_err() {
             break;
           }
@@ -73,7 +95,7 @@ impl Preview {
       return;
     }
     self.sent = target;
-    self.pending = self.requests.try_send(target.opacity).is_ok();
+    self.pending = self.requests.try_send(target).is_ok();
     if !self.pending {
       self.error = Some("The picture preview stopped.".into());
     }
@@ -88,10 +110,13 @@ impl Preview {
 
 impl Review {
   fn video_preview_target(&self) -> Option<Target> {
-    let (key, video) = self.proposed_video()?;
     if self.studio.view != View::Program || self.comparing_versions() {
       return None;
     }
+    if let Some(point) = self.proposed_transition() {
+      return Some(Target::Transition(point));
+    }
+    let (key, video) = self.proposed_video()?;
     let (time, sample) = self.playhead_sample()?;
     let row = std::iter::once(sample.first)
       .chain(sample.second)
@@ -101,7 +126,7 @@ impl Review {
     let opacity = video.opacity(span, time);
     let original = self.tape.recipe.video(self.shot_id(key));
     let current = original.opacity(original.fades(self.tape.timing(), row), time);
-    (opacity != current).then_some(Target { time, row, opacity })
+    (opacity != current).then_some(Target::Opacity { time, row, opacity })
   }
 
   pub(in crate::review) fn video_preview_pending(&self) -> bool {
@@ -118,8 +143,7 @@ impl Review {
     let target = self.video_preview_target();
     if let Some(preview) = &mut self.studio.video_preview {
       if let Some(t) = target
-        && t.time == preview.sent.time
-        && t.row == preview.sent.row
+        && t.same_gesture(preview.sent)
       {
         if t != preview.sent {
           preview.submit(t);

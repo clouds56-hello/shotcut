@@ -53,6 +53,32 @@ impl Review {
     if self.comparison.active() || self.visible.is_empty() {
       return div();
     }
+    if self.studio.view == View::Program
+      && let Some(point) = self.proposed_transition()
+    {
+      let from = self.shot_id(self.tape.shot_key(point.row));
+      let to = self.shot_id(self.tape.shot_key(point.row + 1));
+      let label = format!(
+        "{:?}  ·  {} ms",
+        point.transition.kind, point.transition.duration_ms
+      );
+      return section_header("Preview")
+        .gap_2()
+        .text_color(rgb(TRANSITION))
+        .child(
+          div()
+            .flex_1()
+            .min_w(px(0.))
+            .truncate()
+            .text_ellipsis_middle()
+            .text_color(rgb(TEXT))
+            .child(format!("{from}  →  {to}")),
+        )
+        .when(width > px(335.), |d| {
+          d.child(div().flex_none().child(label))
+        })
+        .child(timecode(format_time(point.center())).text_size(px(14.)));
+    }
     if let Some(frame) = self.viewer_skim()
       && let skim::Item::Pool(item) = frame.item
     {

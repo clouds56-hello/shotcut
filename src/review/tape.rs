@@ -28,6 +28,7 @@ pub(super) use selection::TimelineMarks;
 mod skimming;
 mod transitions;
 pub(super) use placements::Placements;
+pub(super) use transitions::{Entry as TransitionEntry, duration_from_frames};
 
 use super::viewport::Viewport;
 use super::*;
@@ -60,6 +61,7 @@ pub(super) struct SourceTape {
   detached: bool,
   drag: Option<Drag>,
   pub(super) music_drag: Option<music::Drag>,
+  pub(super) transition_drag: Option<transitions::Drag>,
   pub(super) video_drag: Option<video::Drag>,
   pub(super) gain_drag: Option<clip_gain::Drag>,
   pub(super) mixer_drag: Option<mixer::Drag>,
@@ -332,6 +334,7 @@ impl SourceTape {
     self.stop_autoplay();
     self.cancel_move();
     self.music_drag = None;
+    self.transition_drag = None;
     self.video_drag = None;
     self.gain_drag = None;
     self.mixer_drag = None;
@@ -372,6 +375,7 @@ impl SourceTape {
   pub(super) fn dragging(&self) -> bool {
     self.drag.is_some()
       || self.music_drag.is_some()
+      || self.transition_drag.is_some()
       || self.video_drag.is_some()
       || self.gain_drag.is_some()
       || self.mixer_drag.is_some()

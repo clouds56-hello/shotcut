@@ -210,7 +210,7 @@ impl Review {
             }
             self.clear_skim(cx);
             self.tape.cancel();
-            self.audition_monitor(range, mode, true, cx);
+            self.audition_monitor(range, mode, studio::MonitorTarget::Marks, cx);
             if self.marked_playback().is_none() {
               return Err(
                 self

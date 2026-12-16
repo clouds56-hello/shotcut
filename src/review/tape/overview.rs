@@ -207,6 +207,16 @@ impl Review {
     {
       self.add_clip_markers(&mut overlays, track_width, film_height, cx);
     }
+    if preview {
+      self.add_edit_handles(
+        &mut overlays,
+        visible.clone(),
+        track_width,
+        film_height,
+        lanes.ruler,
+        cx,
+      );
+    }
     let dense = source.as_ref().filter(|t| t.detail != Detail::Clips);
     let filmstrip =
       dense.map(|overview| self.recording_filmstrip(overview, &bands, active, window, cx));
@@ -644,6 +654,12 @@ impl Review {
       })
       .children(self.insertion_line(music_height))
       .children(self.music_guide(track_width, music_height))
+      .children(self.transition_guide(
+        track_width,
+        lanes.ruler,
+        film_height,
+        music_height + lanes.height() + wave_height + track_height,
+      ))
       .children(self.video_fade_guide(
         track_width,
         music_height + lanes.height() + wave_height + track_height,
