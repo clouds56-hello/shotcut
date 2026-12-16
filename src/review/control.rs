@@ -710,6 +710,7 @@ impl Review {
       "effects":self.effects_state(),"render":self.render_state(),
     });
     state["edit_points"] = self.edit_points_state();
+    state["jog"] = self.jog.map(playhead::Jog::state).unwrap_or(Value::Null);
     state["preload"] = self.preload_state();
     state["playback_stats"] = self.playback_stats().into();
     state["playback_preview"] = self.playback_preview().into();
@@ -839,6 +840,14 @@ impl Review {
           }));
       #[cfg(not(feature = "visual-tests"))]
       let finish_test_drag = false;
+      #[cfg(feature = "visual-tests")]
+      let test_jog = test_input
+        && self.jog.is_some_and(|j| {
+          command["control"] == "key-escape" && command["drag_px"].is_null()
+            || command["control"] == j.control() && command["down"].is_boolean()
+        });
+      #[cfg(not(feature = "visual-tests"))]
+      let test_jog = false;
       if self.transition_trim.is_some()
         && !test_input
         && !(command["op"] == "transition"
@@ -869,6 +878,7 @@ impl Review {
         || self.scrub.is_some()
         || self.tape.dragging() && !finish_test_drag
         || self.panel_drag.is_some()
+        || self.jog.is_some() && !test_jog
         || self.viewer.dragging()
         || self.source_viewer_dragging()
         || self.dragging_wipe()
@@ -1071,6 +1081,7 @@ impl Review {
           "seek",
           "go_start",
           "go_end",
+          "jog",
           "play",
           "pause",
           "reverse",
@@ -1093,6 +1104,8 @@ impl Review {
         ]);
         capabilities["source_viewer_focus"] = json!(["source", "timeline"]);
         capabilities["source_viewer_seek"] = json!(["source_ms", "source_time"]);
+        capabilities["jog"] =
+          json!({"min_frames":i16::MIN,"max_frames":i16::MAX,"allow_zero":false});
         capabilities["timecode"]["compact"] = json!(true);
         capabilities["source_time"]["compact"] = json!(true);
         capabilities["seek_key_base"] = json!(1);

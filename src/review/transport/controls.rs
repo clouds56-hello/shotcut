@@ -10,17 +10,26 @@ pub(in crate::review) struct TransportBar {
 }
 
 impl TransportBar {
+  pub fn marks_on_ruler(pane: Pixels) -> bool {
+    pane < px(370.)
+  }
+
+  pub fn side_width(pane: Pixels) -> Pixels {
+    px(if pane < px(320.) { 20. } else { 24. })
+  }
+
+  pub fn gap(pane: Pixels) -> Pixels {
+    px(if pane < px(320.) { 1. } else { 2. })
+  }
+
   pub fn dual(pane: Pixels, rate: f32, accent: u32) -> Self {
-    // Source has three mark controls on each side of the transport.
-    // Match both rows to the same remaining space, even on Timeline.
+    // Move In and Out to the ends of the Source ruler in compact
+    // panes. Both rows keep Stop at their own horizontal midpoint.
     let steps = pane >= px(280.);
     let count = if steps { 7. } else { 5. };
-    let (side, gap) = if pane < px(320.) {
-      (20., 1.)
-    } else {
-      (24., 2.)
-    };
-    let free = f32::from(pane) - side * 6. - gap * (count + 5.);
+    let extras = if Self::marks_on_ruler(pane) { 6. } else { 8. };
+    let free =
+      f32::from(pane - Self::side_width(pane) * extras - Self::gap(pane) * (count + extras - 1.));
     Self {
       rate,
       accent,

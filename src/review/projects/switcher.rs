@@ -300,6 +300,7 @@ impl Review {
         || self.clock.editing(window)
         || self.files.composing(cx)
         || self.viewer.dragging()
+        || self.jog.is_some()
         || self.panel_drag.is_some()
         || self.dragged_mark().is_some()
         || !self.source_menu_state().is_null()

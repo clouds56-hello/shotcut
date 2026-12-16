@@ -670,7 +670,7 @@ impl Review {
             .min_w(px(0.))
             .flex()
             .items_center()
-            .gap_2()
+            .gap(px(if tight { 2. } else { 6. }))
             .text_color(rgb(MUTED))
             .children(self.recording_controls(width, cx))
             .when_else(
@@ -690,7 +690,9 @@ impl Review {
                 })
               },
             )
-            .children(self.cut_control(cx)),
+            .children(self.cut_control(cx))
+            .child(div().flex_1())
+            .child(self.jog_wheel(playhead::Target::Primary, cx)),
         )
         .children(controls)
         .child(

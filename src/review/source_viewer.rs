@@ -51,6 +51,9 @@ pub(super) enum Request {
   Forward {},
   StepBack {},
   StepForward {},
+  Jog {
+    frames: i16,
+  },
   In {},
   Out {},
   MarkAll {},
@@ -102,6 +105,10 @@ pub(super) struct SourceViewer {
 }
 
 impl SourceViewer {
+  pub(super) fn jog_target(&self, at: u64, frames: i16) -> Option<u64> {
+    self.player.jog_target(at, frames)
+  }
+
   pub(super) fn clock_position(&self) -> Option<playhead::Position> {
     let frame = &self.snapshot;
     (frame.ready && frame.error.is_none())
@@ -474,6 +481,13 @@ impl Review {
       return Err("Open a timeline outside cinema or comparison to use the source viewer.".into());
     }
     let (item, at) = match action {
+      Request::Jog { frames } => {
+        let source = self.source_viewer.as_ref().ok_or("Load a source first.")?;
+        if source.pending() {
+          return Err("Wait for the source frame before jogging.".into());
+        }
+        return self.jog_by(playhead::Target::SourceViewer, frames, window, cx);
+      }
       Request::Focus { viewer } => {
         if !self.source_viewer_visible() {
           return Err("Show both viewers before choosing a keyboard target.".into());

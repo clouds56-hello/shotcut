@@ -1,6 +1,7 @@
 use super::{Playback, media_time};
 use crate::media::PreparedMedia;
-use objc2_av_foundation::AVAssetTrack;
+use objc2::rc::Retained;
+use objc2_av_foundation::{AVAssetTrack, AVSampleCursor};
 use objc2_core_media::{CMTime, CMTimeMapping, CMTimeRoundingMethod};
 use std::ops::Range;
 
@@ -18,6 +19,42 @@ impl Playback {
       frames.at(at)
     })
   }
+
+  pub(super) fn jog_target(&self, at: u64, steps: i16) -> u64 {
+    let clip = self.start_ms..self.end_ms;
+    let frames = TrackFrames {
+      track: &self.track,
+      mappings: &self.asset.time_mappings,
+    };
+    if steps == 0 || (steps > 0 && at == clip.end) || (steps < 0 && at == clip.start) {
+      return at;
+    }
+    // The end timestamp sits one step beyond the last sample.
+    let offset = i64::from(steps) + i64::from(at == clip.end && steps < 0);
+    let time = media_time(at.min(clip.end - 1));
+    if let Some(target) = frames.offset(time, offset) {
+      return target.clamp(clip.start, clip.end);
+    }
+    // A single cursor cannot follow a movie edit into a different
+    // time mapping. In that case use the same boundaries as arrow keys.
+    walk_frames(at, steps, clip, |time| frames.at(time))
+  }
+}
+
+fn walk_frames(
+  mut at: u64,
+  steps: i16,
+  clip: Range<u64>,
+  lookup: impl Fn(CMTime) -> Range<u64>,
+) -> u64 {
+  for _ in 0..steps.unsigned_abs() {
+    if (steps < 0 && at <= clip.start) || (steps > 0 && at >= clip.end) {
+      break;
+    }
+    let frame = resolve_frame(media_time(at), steps < 0, clip.clone(), &lookup);
+    at = if steps < 0 { frame.start } else { frame.end };
+  }
+  at
 }
 
 impl PreparedMedia {
@@ -43,6 +80,40 @@ struct TrackFrames<'a> {
 }
 
 impl TrackFrames<'_> {
+  // AVPlayer uses track time. The sample cursor uses media time, which may
+  // include a decoding offset or a different playback rate for each edit.
+  fn cursor(&self, at: CMTime) -> Option<(&CMTimeMapping, Retained<AVSampleCursor>)> {
+    // SAFETY: The track is retained and the cursor stays on this thread.
+    unsafe {
+      let mapping = self.mappings.iter().find(|m| m.target.contains_time(at))?;
+      if !self.track.canProvideSampleCursors() {
+        return None;
+      }
+      let time = at.map_time_from_range_to_range(mapping.target, mapping.source);
+      if !time.seconds().is_finite() {
+        return None;
+      }
+      let cursor = self.track.makeSampleCursorWithPresentationTimeStamp(time)?;
+      Some((mapping, cursor))
+    }
+  }
+
+  fn offset(&self, at: CMTime, steps: i64) -> Option<u64> {
+    let (mapping, cursor) = self.cursor(at)?;
+    // SAFETY: Only use a direct jump on the retained cursor if both
+    // samples share a track mapping.
+    unsafe {
+      if steps != 0 && cursor.stepInPresentationOrderByCount(steps) != steps {
+        return (self.mappings.len() == 1).then_some(if steps < 0 { 0 } else { u64::MAX });
+      }
+      let target = cursor.presentationTimeStamp();
+      if !mapping.source.contains_time(target) {
+        return None;
+      }
+      track_ms(mapping, target)
+    }
+  }
+
   fn at(&self, time: CMTime) -> Range<u64> {
     self.sample_frame(time).unwrap_or_else(|| {
       // SAFETY: The loaded video track is retained on this thread.
@@ -51,22 +122,9 @@ impl TrackFrames<'_> {
   }
 
   fn sample_frame(&self, at: CMTime) -> Option<Range<u64>> {
-    // AVPlayer uses track time. The sample cursor uses media time, which may
-    // include a decoding offset or a different playback rate for each edit.
-    // SAFETY: The track is retained and the cursor stays on the calling thread.
+    let (mapping, cursor) = self.cursor(at)?;
+    // SAFETY: The retained cursor stays on the calling thread.
     unsafe {
-      if !self.track.canProvideSampleCursors() {
-        return None;
-      }
-      let mapping = self
-        .mappings
-        .iter()
-        .find(|map| map.target.contains_time(at))?;
-      let time = at.map_time_from_range_to_range(mapping.target, mapping.source);
-      if !time.seconds().is_finite() {
-        return None;
-      }
-      let cursor = self.track.makeSampleCursorWithPresentationTimeStamp(time)?;
       let start =
         track_ms(mapping, cursor.presentationTimeStamp())?.max(sample_ms(mapping.target.start)?);
       let limit = sample_ms(mapping.target.end())?;
@@ -178,6 +236,24 @@ mod tests {
       };
       assert_eq!(track_ms(&stretched, media_time(620)), Some(1500));
     }
+  }
+
+  #[test]
+  fn jog_uses_sample_edges_through_nonuniform_frames_and_partial_trims() {
+    let samples = [0, 41, 69, 98, 153, 250];
+    let lookup = |time| {
+      let at = sample_ms(time).unwrap();
+      let i = samples.partition_point(|start| *start <= at) - 1;
+      samples[i]..samples[i + 1]
+    };
+    let jog = |at, n| walk_frames(at, n, 12..166, lookup);
+    assert_eq!(jog(42, 0), 42);
+    assert_eq!(jog(42, 2), 98);
+    assert_eq!(jog(112, -2), 41);
+    assert_eq!(jog(166, -1), 153);
+    assert_eq!(jog(166, -2), 98);
+    assert_eq!(jog(12, i16::MAX), 166);
+    assert_eq!(jog(166, i16::MIN), 12);
   }
 
   #[test]

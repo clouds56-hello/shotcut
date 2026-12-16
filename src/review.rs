@@ -184,6 +184,7 @@ pub struct Review {
   visits: workspace::FolderViews,
   focus: FocusHandle,
   clock: playhead::Clock,
+  jog: Option<playhead::Jog>,
   transition_entry: Option<tape::TransitionEntry>,
   transition_trim: Option<tape::TransitionTrim>,
   video_entry: Option<tape::VideoEntry>,
@@ -343,6 +344,7 @@ impl Review {
       visits: workspace::FolderViews::default(),
       focus,
       clock: playhead::Clock::new(cx),
+      jog: None,
       transition_entry: None,
       transition_trim: None,
       video_entry: None,
@@ -419,6 +421,7 @@ impl Review {
     self.tape.enabled = layout.source_tape;
     self.panel_drag = None;
     self.slider_drag = None;
+    self.jog = None;
     self.viewer = viewer::Interaction::default();
     self.panels.viewer = viewer::Settings::default();
     self.studio.panels.viewer = viewer::Settings::default();

@@ -232,6 +232,13 @@ impl Player {
     )
   }
 
+  pub fn jog_target(&self, at: u64, steps: i16) -> Option<u64> {
+    let clip = self.clip.as_ref()?;
+    (clip.start_ms..=clip.end_ms)
+      .contains(&at)
+      .then(|| clip.jog_target(at, steps))
+  }
+
   // Out is exclusive in the data model. Navigate to the first instant
   // of its last sample so stepping forward leaves the selection.
   pub fn last_frame_start(&self, range: &Range<u64>) -> Option<u64> {

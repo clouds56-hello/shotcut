@@ -229,6 +229,8 @@ impl Review {
       "cancel-wipe-drag" => ("wipe-divider", true),
       "cancel-source-pan" => ("source-picture", true),
       "cancel-primary-pan" => ("primary-picture", true),
+      "cancel-jog" => ("jog", true),
+      "cancel-source-jog" => ("source-jog", true),
       "cancel-music-move" => ("music-move", true),
       other => (other, false),
     };
@@ -258,7 +260,11 @@ impl Review {
           | "music-fade-out"
           | "music-volume"
       );
-    let slider_drag = music_drag
+    let jog = matches!(control, "jog" | "source-jog");
+    let moving_jog = self.jog.is_some_and(|j| j.control() == control);
+    let jog_input = jog || control == "key-escape" && self.jog.is_some();
+    let slider_drag = jog
+      || music_drag
       || transition_curve
       || mixer_drag
       || matches!(
@@ -393,6 +399,7 @@ impl Review {
       && !source
       && !control.starts_with("asset")
       && !tabs
+      && !jog_input
       && !entering
       && !matches!(
         control,
@@ -411,7 +418,7 @@ impl Review {
           | "file-tape-center"
       ))
       || (self.comparison.active() && !matches!(control, "key-switch-viewer" | "key-compare-cut"))
-      || (self.transport_rate() != 0. && !stop_loop && !playback_control)
+      || (self.transport_rate() != 0. && !stop_loop && !playback_control && !jog_input)
     {
       return Err("Pause the viewer and select a control on the current page.".into());
     }
@@ -429,6 +436,7 @@ impl Review {
         && (cancel
           || hold_drag != drag_px.is_some()
           || !hold_drag
+            && !moving_jog
             && self.tape.music_drag.is_none()
             && self.tape.mixer_drag.is_none()
             && self.tape.gain_drag.is_none()
@@ -478,7 +486,7 @@ impl Review {
       _ => (control, false),
     };
     let (key, position) = match control {
-      _ if gain_release || slider_drag && down == Some(false) => {
+      _ if moving_jog || gain_release || slider_drag && down == Some(false) => {
         (None, Some(window.mouse_position()))
       }
       "key-transition" => (Some("cmd-t"), None),
@@ -579,8 +587,10 @@ impl Review {
         draw_offscreen(window, cx);
         mouse_button(window, cx, position, false);
       } else if let (Some(mut position), Some(delta)) = (position, drag_px) {
-        mouse_button(window, cx, position, true);
-        draw_offscreen(window, cx);
+        if !moving_jog {
+          mouse_button(window, cx, position, true);
+          draw_offscreen(window, cx);
+        }
         drag_pointer(window, cx, &mut position, delta, along_y);
         if cancel {
           cancel_drag(window, cx);

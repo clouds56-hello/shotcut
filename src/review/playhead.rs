@@ -8,7 +8,9 @@ use crate::render::{
 use gpui::KeyDownEvent;
 use source_viewer::{Pane, Request};
 mod input;
+mod jog;
 use input::Scale;
+pub(super) use jog::Jog;
 
 pub(super) fn frame_edge(ms: u64, back: bool) -> u64 {
   if back {
@@ -266,21 +268,29 @@ impl Review {
     let (_, Some(ms)) = position.input(&self.clock) else {
       return;
     };
-    if !self.clock.text.is_empty() {
-      let result = match (id, position.scale) {
-        (Target::SourceViewer, _) => self.source_viewer_action(Request::seek(ms), window, cx),
-        (Target::Primary, Scale::Source) => self.seek_primary_source(ms, cx),
-        (Target::Primary, Scale::Output) => {
-          self.seek_tape(ms, 0., cx);
-          Ok(())
-        }
-      };
-      if result.is_err() {
-        return;
-      }
+    if !self.clock.text.is_empty() && self.seek_clock(id, position.scale, ms, window, cx).is_err() {
+      return;
     }
     self.clock.clear();
     self.focus_player(window, cx);
+  }
+
+  fn seek_clock(
+    &mut self,
+    id: Target,
+    scale: Scale,
+    ms: u64,
+    window: &mut Window,
+    cx: &mut Context<Self>,
+  ) -> Result<(), String> {
+    match (id, scale) {
+      (Target::SourceViewer, _) => self.source_viewer_action(Request::seek(ms), window, cx),
+      (Target::Primary, Scale::Source) => self.seek_primary_source(ms, cx),
+      (Target::Primary, Scale::Output) => {
+        self.seek_tape(ms, 0., cx);
+        Ok(())
+      }
+    }
   }
 
   fn clock_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
@@ -321,6 +331,9 @@ impl Review {
   }
 
   pub(super) fn clock_hint(&self, id: Target, window: &Window) -> Option<Div> {
+    if let Some(jog) = self.jog.filter(|jog| jog.target == id) {
+      return Some(jog.hint());
+    }
     if self.clock.focused(window) != Some(id) {
       return None;
     }
@@ -360,13 +373,23 @@ impl Review {
   }
 
   fn start_clock(&mut self, id: Target, window: &mut Window, cx: &mut Context<Self>) {
+    if !self.pause_clock(id, window, cx) {
+      return;
+    }
+    self.clock.clear();
+    self.clock.handle(id).focus(window, cx);
+    cx.notify();
+  }
+
+  fn pause_clock(&mut self, id: Target, window: &mut Window, cx: &mut Context<Self>) -> bool {
     if self.notes.composing()
+      || self.jog.is_some()
       || self.tape.dragging()
       || self.scrub.is_some()
       || self.source_viewer_dragging()
       || self.clock_position(id).is_none()
     {
-      return;
+      return false;
     }
     match id {
       Target::SourceViewer => {
@@ -374,7 +397,7 @@ impl Review {
           .source_viewer_action(Request::Pause {}, window, cx)
           .is_err()
         {
-          return;
+          return false;
         }
         self.select_pane(Pane::Source, cx);
       }
@@ -385,9 +408,7 @@ impl Review {
         }
       }
     }
-    self.clock.clear();
-    self.clock.handle(id).focus(window, cx);
-    cx.notify();
+    true
   }
 
   pub(super) fn viewer_clock(

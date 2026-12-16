@@ -295,6 +295,7 @@ impl Review {
         || self.scrub.is_some()
         || self.source_viewer_dragging()
         || self.viewer.dragging()
+        || self.jog.is_some()
         || self.panel_drag.is_some()
         || self.comparison.active()
         || self.tape.dragging()

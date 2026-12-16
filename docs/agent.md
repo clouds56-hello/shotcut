@@ -328,6 +328,21 @@ At the cut between two shots the `current` entry can look like this.
 
 A `start` has no outgoing shot and an `end` has no incoming shot. The corresponding ID is null. An aligned dissolve can begin at 320 ms and change the dominant shot at 420 ms. In that case `next_edit` from 80 ms goes to 320 ms, while `next` in Program jumps to the incoming shot at 420 ms. Use `previous` and `next` for existing shot navigation. The `cut` commands play a preview around an edit.
 
+### Jog by frames
+
+Check `capabilities.jog` for the accepted signed frame count. Positive values move forward and negative values move backward. Use a nonzero integer and wait for each seek to settle.
+
+```jsonl
+{"op":"transport","action":"jog","frames":3,"if_timeline":"<timeline_id>"}
+{"op":"wait","rendered":true}
+{"op":"source_viewer","action":"jog","frames":-2}
+{"op":"wait","rendered":true}
+```
+
+The primary transport uses the output frame grid on a sequence or rendered tape. For example, a jog of two frames from 313 ms on a 30 fps sequence goes to 366 ms. In a native Files or Clips viewer it stays inside the current recording or clip and uses its sample boundaries. The independent Source viewer uses recording samples even when the sequence is retimed. A jump clamps at the relevant boundary, pauses the requested viewer and preserves marks, keyboard focus and the other playhead. Timeline snapping does not affect it.
+
+During a manual drag, `state.jog` reports `viewer` (`primary` or `source`), `clock` (`timeline` or `source`), `origin_ms`, `requested_frames` and the clamped `target_ms`. The offset is relative to the original pointer position. Moving back to zero restores the exact original timestamp, including between output frame boundaries. Watch the `playback` domain. Wait for `state.jog` to return to null before changing the active view.
+
 ### Snap the playhead to a timeline target
 
 Check `capabilities.snapping` and `state.view.snapping` in a sequence. The magnet starts enabled. Set `{"op":"view","snapping":false}` to turn it off across sequence tabs. This is a viewing preference saved with the session. It leaves the edit and export unchanged.
@@ -971,7 +986,9 @@ Use `{"op":"media_pool","action":"test_menu","shot_id":"turn"}` for a secondary 
 
 In the same test scene use `{"op":"media_pool","action":"test_pointer","row":1,"anchor":0.5}` to move across a rendered thumbnail. Rows count filtered results starting at one. Omit `anchor` to leave the picture or set `open:true` with an anchor to Shift-click. For an ordinary or Option-click, pass `click:"select"` or `click:"source"` with an anchor and omit `open`. Use `test_monitor` with `pool-skim`, `key-s`, `key-escape`, `open-pool-skim` and `end-pool-skim` to exercise the toggle, keyboard and pinned preview buttons.
 
-With `test_monitor`, use `dual-viewer`, `match-source-viewer`, `key-dual-viewer` and `key-match-viewer` to toggle or match the source. Use `source-ruler` or `record-ruler` with `drag_px` for a scrub. Source controls include `source-play`, `source-step-back`, `source-step-forward`, `source-in`, `source-out`, `source-clear`, `source-play-range` and `source-mute`. A pinned preview exposes `load-source-skim` and `dismiss-source-skim`.
+With `test_monitor`, use `dual-viewer`, `match-source-viewer`, `key-dual-viewer` and `key-match-viewer` to toggle or match the source. Use `source-ruler` or `record-ruler` with `drag_px` for a scrub. Source controls include `source-play`, `source-step-back`, `source-step-forward`, `source-in`, `source-out`, `source-clear`, `source-play-range`, `source-loop` and `source-mute`. A pinned preview exposes `load-source-skim` and `dismiss-source-skim`.
+
+Drag `jog` or `source-jog` with `drag_px` in a hidden viewer. Four logical pixels move one frame. Use `down:true` to hold, repeat with another signed displacement from the last pointer location, then send `down:false` without a distance to release. Use `key-escape` to restore the original time during a hold. The single-call variants `cancel-jog` and `cancel-source-jog` drag and then cancel.
 
 Use `reverse-match` or `key-reverse-match` for Option-D. Use `mark-source-match` or, with Source focused, `key-mark-match` for Shift-X. With multiple matches, move the highlight using `key-up`, `key-down`, `key-home` or `key-end`. Click `source-match-choice` or press `key-enter` to choose. Use `key-escape` to dismiss.
 

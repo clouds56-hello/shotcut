@@ -166,6 +166,7 @@ impl Review {
       || self.scrub.is_some()
       || self.dragging_wipe()
       || self.source_viewer_dragging()
+      || self.jog.is_some()
       || self.source_viewer_pending()
       || self.tape.dragging()
       || self.tape.handoff_pending()

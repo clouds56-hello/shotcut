@@ -33,6 +33,31 @@ impl Review {
     hits: &[matching::Hit],
     cx: &Context<Self>,
   ) -> Div {
+    let marks = side == Pane::Source && transport::TransportBar::marks_on_ruler(width);
+    let edge = transport::TransportBar::side_width(width);
+    let span = if marks { width - edge * 2. } else { width };
+    div()
+      .h(px(20.))
+      .flex_none()
+      .flex()
+      .items_center()
+      .bg(rgb(PANEL))
+      .when(marks, |ruler| {
+        ruler.child(self.source_mark_button(false, cx).w(edge).h(px(20.)))
+      })
+      .child(self.scrub_ruler(side, span, hits, cx).flex_1())
+      .when(marks, |ruler| {
+        ruler.child(self.source_mark_button(true, cx).w(edge).h(px(20.)))
+      })
+  }
+
+  fn scrub_ruler(
+    &self,
+    side: Pane,
+    width: Pixels,
+    hits: &[matching::Hit],
+    cx: &Context<Self>,
+  ) -> Div {
     let s = self.source_viewer.as_ref().expect("visible source viewer");
     let frame = &s.snapshot;
     let (id, name, span, position, range, color) = match side {

@@ -270,6 +270,7 @@ fn playback_token(state: &Value) -> String {
     (
       &state["rate"],
       &state["edit_points"],
+      &state["jog"],
       &state["play_around"],
       &state["playback_preview"],
     ),

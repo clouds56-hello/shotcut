@@ -2039,6 +2039,8 @@ mod clock;
 mod documents;
 #[path = "agent_live/edit_navigation.rs"]
 mod edit_navigation;
+#[path = "agent_live/jog.rs"]
+mod jog;
 #[path = "agent_live/media_inputs.rs"]
 mod media_inputs;
 #[path = "agent_live/media_pool.rs"]

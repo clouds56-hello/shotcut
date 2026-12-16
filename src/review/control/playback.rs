@@ -10,6 +10,7 @@ pub(super) const TRANSPORT: &[&str] = &[
   "mute",
   "step_forward",
   "step_back",
+  "jog",
   "previous",
   "next",
   "previous_edit",
@@ -63,6 +64,9 @@ pub(super) enum Transport {
   },
   StepForward {},
   StepBack {},
+  Jog {
+    frames: i16,
+  },
   Previous {},
   Next {},
   PreviousEdit {},
@@ -307,6 +311,9 @@ impl Review {
       return Err("Use cut controls or switch to single view.".into());
     }
     let command = match action {
+      Transport::Jog { frames } => {
+        return self.jog_by(playhead::Target::Primary, frames, window, cx);
+      }
       Transport::SeekGap {} => return self.seek_playback_gap(cx),
       Transport::MatchReuse {} => return self.match_reuse(false, cx),
       Transport::PlayAround {
