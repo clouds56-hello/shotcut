@@ -597,14 +597,16 @@ fn describe_effects(
       r.transitions
         .iter()
         .map(|j| {
-          (
-            (j.from.clone(), j.to.clone()),
-            if j.alignment.is_overlap() {
-              format!("{:?} {}ms", j.kind, j.duration_ms)
-            } else {
-              format!("{:?} {}ms · {}", j.kind, j.duration_ms, j.alignment.label())
-            },
-          )
+          ((j.from.clone(), j.to.clone()), {
+            let mut label = format!("{:?} {}ms", j.kind, j.duration_ms);
+            if !j.alignment.is_overlap() {
+              label.push_str(&format!(" · {}", j.alignment.label()));
+            }
+            if !j.curve.is_linear() {
+              label.push_str(&format!(" · {}", j.curve.description()));
+            }
+            label
+          })
         })
         .collect::<std::collections::BTreeMap<_, _>>()
     };

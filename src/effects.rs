@@ -7,7 +7,7 @@ mod tests;
 use crate::{
   compositor::{Color, Filters, Grade, Layer},
   fades::{FadeCurve, FadeEdge, FadeEnvelope},
-  timing::{Alignment, Media, Speed, Timeline, Transition, TransitionKind},
+  timing::{Alignment, Media, Speed, Timeline, Transition, TransitionCurve, TransitionKind},
 };
 pub use camera::{CameraPath, Intent, guides, recommend};
 use serde::{Deserialize, Serialize};
@@ -48,6 +48,8 @@ pub struct Join {
   pub kind: TransitionKind,
   #[serde(default, skip_serializing_if = "Alignment::is_overlap")]
   pub alignment: Alignment,
+  #[serde(default, skip_serializing_if = "TransitionCurve::is_linear")]
+  pub curve: TransitionCurve,
   #[serde(default)]
   pub duration_ms: u64,
 }
@@ -265,11 +267,12 @@ impl Recipe {
   }
   // A fixed edit can change the blend and A1 handles, but the retained
   // pictures still line up with an existing score or finished mix.
-  fn overlaps(&self) -> impl Iterator<Item = &Join> {
+  fn overlaps(&self) -> impl Iterator<Item = (&str, &str, u64)> {
     self
       .transitions
       .iter()
       .filter(|j| j.alignment.is_overlap() && j.duration_ms != 0)
+      .map(|j| (j.from.as_str(), j.to.as_str(), j.duration_ms))
   }
 
   pub(crate) fn same_overlaps(&self, other: &Self) -> bool {
@@ -304,6 +307,7 @@ impl Recipe {
       .map(|j| Transition {
         kind: j.kind,
         alignment: j.alignment,
+        curve: j.curve,
         duration_ms: j.duration_ms,
       })
       .unwrap_or_default()

@@ -1,7 +1,7 @@
 use super::*;
 use crate::{
   effects::{self, Intent, Join, Recipe},
-  timing::{Alignment, Speed, TransitionKind, TransitionPosition},
+  timing::{Alignment, Speed, TransitionCurve, TransitionKind, TransitionPosition},
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -104,6 +104,16 @@ enum Transition {
     to: Option<String>,
     #[serde(default)]
     at: TransitionPosition,
+    #[serde(default)]
+    show_curve: bool,
+  },
+  SetCurve {
+    from: Option<String>,
+    to: Option<String>,
+    curve: TransitionCurve,
+    at: Option<TransitionPosition>,
+    #[serde(default)]
+    inspect: bool,
   },
   PreviewTrim {
     from: Option<String>,
@@ -142,6 +152,7 @@ enum Transition {
     kind: TransitionKind,
     #[serde(default)]
     trim: bool,
+    curve: Option<TransitionCurve>,
     alignment: Option<Alignment>,
     duration_ms: Option<u64>,
     duration_frames: Option<u64>,
@@ -308,7 +319,7 @@ impl Review {
     };
     Ok(
       json!({"time_ms":t,"first":layer(s.first,1.-s.progress),"second":s.second.map(|p| layer(p,s.progress)),
-      "transition":s.kind,"progress":s.progress,"look":plan.recipe.grade(t as f64)}),
+      "transition":s.kind,"progress":s.progress,"video_progress":s.video_progress(),"curve":s.curve,"look":plan.recipe.grade(t as f64)}),
     )
   }
 
@@ -490,6 +501,7 @@ impl Review {
         {
           return Err("Use the active timeline for a trim preview. Use set with trim and dry_run for a background plan.".into());
         }
+        let show_curve = matches!(action, Transition::SetCurve { .. });
         let (point, next, inspect, at) = match action {
           Transition::PreviewTrim {
             from,
@@ -517,14 +529,39 @@ impl Review {
             let point = self.resolve_transition(parked, from.as_deref(), to.as_deref())?;
             let mut info = target.transition_info(point);
             info["trim_limits_ms"] = json!(target.tape.timing().trim_limits(point.row));
-            if let Transition::Select { at, .. } = action {
+            if let Transition::Select { at, show_curve, .. } = action {
               if parked.is_some() || dry_run {
                 return Err("Select an edit on the active timeline without dry_run.".into());
               }
+              if show_curve && point.transition.kind == TransitionKind::Cut {
+                return Err("Add a transition before opening its curve.".into());
+              }
               self.require_sequence_seek()?;
+              self.studio.transition_curve = show_curve;
               self.focus_transition_at(point, at, cx);
             }
             return Ok(info);
+          }
+          Transition::SetCurve {
+            from,
+            to,
+            curve,
+            inspect,
+            at,
+          } => {
+            let point = self.resolve_transition(parked, from.as_deref(), to.as_deref())?;
+            if point.transition.kind == TransitionKind::Cut {
+              return Err("Add a transition before changing its curve.".into());
+            }
+            (
+              point,
+              crate::timing::Transition {
+                curve,
+                ..point.transition
+              },
+              inspect,
+              at,
+            )
           }
           Transition::Align {
             from,
@@ -557,6 +594,7 @@ impl Review {
             at,
             kind,
             trim,
+            curve,
             alignment,
             duration_ms,
             duration_frames,
@@ -574,6 +612,11 @@ impl Review {
               kind,
               duration_ms,
               alignment,
+              curve: curve.unwrap_or(if kind == TransitionKind::Cut {
+                TransitionCurve::LINEAR
+              } else {
+                point.transition.curve
+              }),
             };
             if trim {
               trim_plan = Some(target.tape.timing().trim_plan(point.row, next)?);
@@ -599,7 +642,7 @@ impl Review {
           let proposed = point.with(next)?;
           (proposed, target.transition_info(proposed))
         };
-        let reveal = inspect.then(|| at.unwrap_or_default());
+        let reveal = inspect.then(|| (at.unwrap_or_default(), show_curve));
         transition = Some((proposed, reveal, info));
         if point.transition != next {
           let from = target.shot_id(target.tape.shot_key(point.row));
@@ -609,6 +652,7 @@ impl Review {
             joins.retain(|j| j.from != from);
           } else if let Some(join) = joins.iter_mut().find(|j| j.from == from) {
             join.kind = next.kind;
+            join.curve = next.curve;
             join.alignment = next.alignment;
             join.duration_ms = next.duration_ms;
           } else {
@@ -616,6 +660,7 @@ impl Review {
               from: from.into(),
               to: to.into(),
               kind: next.kind,
+              curve: next.curve,
               alignment: next.alignment,
               duration_ms: next.duration_ms,
             });
@@ -680,7 +725,8 @@ impl Review {
       "effects_id":effects_id,"timeline_id":self.edit_view(parked).timeline_id()});
     if let Some((point, reveal, info)) = transition {
       result["transition"] = info;
-      if let Some(at) = reveal.filter(|_| !dry_run) {
+      if let Some((at, show_curve)) = reveal.filter(|_| !dry_run) {
+        self.studio.transition_curve = show_curve;
         self.focus_transition_at(point, at, cx);
       }
     }

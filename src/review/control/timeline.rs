@@ -211,6 +211,12 @@ impl Review {
             "start_ms":source.start, "end_ms":source.end, "retimed":timing.retimed(event.row)
           })
         };
+        if event.transition.is_some() {
+          let curve = timing.outgoing(event.row).curve;
+          if !curve.is_linear() {
+            item["curve"] = json!(curve);
+          }
+        }
         item["event"] = json!(index + 1);
         item["timeline_start_ms"] = json!(range.start);
         item["timeline_end_ms"] = json!(range.end);

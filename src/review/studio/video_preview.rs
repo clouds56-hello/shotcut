@@ -1,5 +1,5 @@
 //! A picture edit previews its value at the playhead. A transition follows
-//! the selected boundary or midpoint without moving the playhead.
+//! the selected boundary, midpoint or curve handle without moving the playhead.
 //! One worker owns both source decoders for the gesture. Keep at most one
 //! request in flight and send the most recent value after it returns.
 use super::*;
@@ -119,18 +119,32 @@ impl Preview {
 }
 
 impl Review {
-  fn video_preview_target(&self) -> Option<Target> {
-    if (self.studio.view != View::Program && self.transition_trim.is_none())
-      || self.comparing_versions()
+  // Borrow Program for a curve gesture or trim trial, then restore the
+  // reviewer's original input and framing view without changing its lock.
+  pub(super) fn program_transition_preview(&self) -> Option<crate::timing::EditPoint> {
+    if self.studio.view == View::Program
+      || self.transition_trim.is_some()
+      || self.preview_curve_position().is_some()
     {
+      self.proposed_transition()
+    } else {
+      None
+    }
+  }
+
+  fn video_preview_target(&self) -> Option<Target> {
+    if self.comparing_versions() {
       return None;
     }
-    if let Some(point) = self.proposed_transition() {
+    if let Some(point) = self.program_transition_preview() {
       return Some(Target::Transition {
         edit: point,
         trim: self.transition_trim_plan().is_some(),
         time: self.transition_preview_time(point),
       });
+    }
+    if self.studio.view != View::Program {
+      return None;
     }
     let (key, video) = self.proposed_video()?;
     let (time, sample) = self.playhead_sample()?;

@@ -2,6 +2,7 @@
 //! The background working tab may already contain a newer edit.
 use super::*;
 use crate::compositor::Camera;
+use crate::timing::{TransitionCurve, TransitionKind};
 use serde::Serialize;
 
 #[derive(Serialize)]
@@ -14,6 +15,16 @@ struct Values<'a> {
   camera: Camera,
   exposure: f64,
   opacity: f64,
+  transition: Option<Blend>,
+}
+
+#[derive(Serialize)]
+struct Blend {
+  kind: TransitionKind,
+  duration_ms: u64,
+  curve: TransitionCurve,
+  progress: f64,
+  video_progress: f64,
 }
 
 #[derive(Serialize)]
@@ -31,7 +42,8 @@ impl Review {
       let tape = session.tape(&self.tape, side);
       let timing = tape.timing();
       let time = frame.time.min(timing.duration_ms().checked_sub(1)?);
-      let point = frame.view.point(timing.sample(time as f64));
+      let sample = timing.sample(time as f64);
+      let point = frame.view.point(sample);
       let row = point.row;
       let start = timing.start_ms(row);
       let key = tape.shot_key(row);
@@ -47,6 +59,13 @@ impl Review {
         camera: layer.camera.constrained(studio::source_aspect(clip)),
         exposure: layer.grade.color.exposure,
         opacity: layer.opacity,
+        transition: sample.second.map(|_| Blend {
+          kind: sample.kind,
+          duration_ms: timing.outgoing(sample.first.row).duration_ms,
+          curve: sample.curve,
+          progress: sample.progress,
+          video_progress: sample.video_progress(),
+        }),
       })
     };
     Some(Comparison {
@@ -62,27 +81,51 @@ impl Review {
       let name = session.pair.label(&self.drafts, side, true);
       format!("{}  {name}", side.label())
     };
-    let row = |label, display: fn(&Values) -> String| {
+    let row = |label, display: &dyn Fn(&Values) -> String| {
       let cell = |v: &Option<Values>| v.as_ref().map_or_else(|| "—".into(), display);
       let a = cell(&values.a);
       let b = cell(&values.b);
       let changed = a != b && values.a.is_some() && values.b.is_some();
       columns(label, a, b, changed)
     };
-    Some(div().pb_1().children([
-      columns("Frame", heading(Side::A), heading(Side::B), true),
-      row("Shot", |v| v.shot_id.into()),
-      row("Timeline", |v| format_time(v.tape_ms)),
-      row("Source", |v| format_time(v.source_ms)),
-      row("Length", |v| format_time(v.duration_ms)),
-      row("Speed", |v| studio::speed_label(v.rate)),
-      row("Zoom", |v| format!("{:.3}×", v.camera.zoom)),
-      row("Center X", |v| format!("{:.1}%", v.camera.center_x * 100.)),
-      row("Center Y", |v| format!("{:.1}%", v.camera.center_y * 100.)),
-      row("Roll", |v| format!("{:+.2}°", v.camera.roll_deg)),
-      row("Exposure", |v| format!("{:+.3}", v.exposure)),
-      row("Opacity", |v| format!("{:.1}%", v.opacity * 100.)),
-    ]))
+    let blend = |label, display: fn(&Blend) -> String| {
+      row(label, &|v| {
+        v.transition.as_ref().map_or_else(|| "—".into(), display)
+      })
+    };
+    let in_transition = [&values.a, &values.b]
+      .into_iter()
+      .flatten()
+      .any(|v| v.transition.is_some());
+    Some(
+      div()
+        .pb_1()
+        .children([
+          columns("Frame", heading(Side::A), heading(Side::B), true),
+          row("Shot", &|v| v.shot_id.into()),
+          row("Timeline", &|v| format_time(v.tape_ms)),
+          row("Source", &|v| format_time(v.source_ms)),
+        ])
+        .when(in_transition, |d| {
+          d.children([
+            blend("Transition", |b| format!("{:?}", b.kind)),
+            blend("Curve", |b| b.curve.description()),
+            blend("Elapsed", |b| format!("{:.1}%", b.progress * 100.)),
+            blend("Video", |b| format!("{:.1}%", b.video_progress * 100.)),
+            blend("Duration", |b| format!("{} ms", b.duration_ms)),
+          ])
+        })
+        .children([
+          row("Length", &|v| format_time(v.duration_ms)),
+          row("Speed", &|v| studio::speed_label(v.rate)),
+          row("Zoom", &|v| format!("{:.3}×", v.camera.zoom)),
+          row("Center X", &|v| format!("{:.1}%", v.camera.center_x * 100.)),
+          row("Center Y", &|v| format!("{:.1}%", v.camera.center_y * 100.)),
+          row("Roll", &|v| format!("{:+.2}°", v.camera.roll_deg)),
+          row("Exposure", &|v| format!("{:+.3}", v.exposure)),
+          row("Opacity", &|v| format!("{:.1}%", v.opacity * 100.)),
+        ]),
+    )
   }
 }
 

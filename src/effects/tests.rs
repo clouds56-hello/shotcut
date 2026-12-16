@@ -157,3 +157,39 @@ fn audio_inspector_balance_keeps_existing_json_and_attenuates_the_opposite_chann
     assert!(recipe.timeline([("take", 100..600)]).is_err());
   }
 }
+
+#[test]
+fn transition_curve_preserves_legacy_edits_and_music_timing() {
+  let old = json!({"from":"a","to":"b","kind":"dissolve","duration_ms":400});
+  let linear: Recipe = serde_json::from_value(json!({"transitions":[old]})).unwrap();
+  assert_eq!(json!(&linear)["transitions"][0], old);
+  let mut shaped = linear.clone();
+  shaped.transitions[0].curve = TransitionCurve::IN;
+  assert!(linear.same_overlaps(&shaped));
+  let sequence = |r: &Recipe| r.timeline([("a", 0..1800), ("b", 2500..3900)]).unwrap();
+  let (a, b) = (sequence(&linear), sequence(&shaped));
+  assert_ne!(json!(&a), json!(&b));
+  assert!(json!(&a)[0][2].get("curve").is_none());
+  assert_eq!(json!(&b)[0][2]["curve"], "ease_in");
+  let point = b.edit_point(0).unwrap();
+  assert_eq!(point.standard().curve, TransitionCurve::IN);
+  assert_eq!(
+    point.aligned(Alignment::Center, false).unwrap().curve,
+    TransitionCurve::IN
+  );
+  for t in [1399., 1400., 1500., 1600., 1733., 1800.] {
+    let (before, after) = (a.sample(t), b.sample(t));
+    assert_eq!(before.first, after.first);
+    assert_eq!(before.second, after.second);
+    assert_eq!(before.progress, after.progress);
+    assert_eq!(before.video_progress(), after.progress);
+    assert!((after.video_progress() - after.progress.powi(2)).abs() < 1e-12);
+  }
+  shaped.transitions[0].duration_ms += 1;
+  assert!(!linear.same_overlaps(&shaped));
+  let cut = Transition {
+    curve: TransitionCurve::OUT,
+    ..Default::default()
+  };
+  assert!(cut.validate().is_err());
+}

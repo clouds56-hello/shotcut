@@ -841,6 +841,7 @@ fn fixed_alignment_keeps_a1_on_the_source_clock_in_full_and_partial_mixes() {
           alignment,
           kind: TransitionKind::Dissolve,
           duration_ms: 400,
+          ..Default::default()
         },
         media,
       ),
@@ -868,5 +869,38 @@ fn fixed_alignment_keeps_a1_on_the_source_clock_in_full_and_partial_mixes() {
     assert!(sample(at, 1).abs_diff(8192) <= 1);
     let part = fs::read(cached_audio(&p, 2350..2760, work.path(), &cancel).unwrap()).unwrap();
     assert_eq!(&part[44..], &full[44 + 350 * 192..44 + 760 * 192]);
+  }
+}
+
+#[test]
+fn transition_curve_changes_only_program_on_every_effect() {
+  let mut plan = plan(Path::new("video.mp4"));
+  let time = 2350;
+  let original = plan.picture(time, View::Program).unwrap();
+  let source = plan.picture(time, View::FramingFollow).unwrap();
+  for kind in [
+    TransitionKind::Dissolve,
+    TransitionKind::Fade,
+    TransitionKind::Whip,
+    TransitionKind::Blur,
+  ] {
+    let next = Transition {
+      kind,
+      curve: crate::timing::TransitionCurve::IN,
+      ..plan.timeline.outgoing(0)
+    };
+    plan.timeline = plan.timeline.preview_edit(0, next).unwrap();
+    let after = plan.picture(time, View::Program).unwrap();
+    assert_eq!(after.transition, kind);
+    assert_eq!(after.progress, 0.25);
+    assert_eq!(after.first.source_ms, original.first.source_ms);
+    assert_eq!(
+      after.second.unwrap().source_ms,
+      original.second.as_ref().unwrap().source_ms
+    );
+    let follow = plan.picture(time, View::FramingFollow).unwrap();
+    assert_eq!(follow.first.row, source.first.row);
+    assert_eq!(follow.first.source_ms, source.first.source_ms);
+    assert!(follow.second.is_none());
   }
 }

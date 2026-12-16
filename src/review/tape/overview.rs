@@ -813,7 +813,7 @@ impl Review {
       format!(
         "{:?}  {:.0}%    {}  →  {}",
         sample.kind,
-        sample.progress * 100.,
+        sample.video_progress() * 100.,
         label(sample.first),
         label(second)
       )

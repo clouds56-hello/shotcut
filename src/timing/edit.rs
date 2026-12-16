@@ -42,8 +42,10 @@ impl Limits {
 #[serde(rename_all = "snake_case")]
 pub(crate) enum TransitionPosition {
   Start,
+  FirstThird,
   #[default]
   Middle,
+  LastThird,
   End,
 }
 
@@ -77,10 +79,23 @@ impl EditPoint {
       }
   }
 
+  pub fn fraction(self, time: u64) -> f64 {
+    let delta = time.clamp(self.start(), self.end_ms) - self.start();
+    delta as f64 / self.transition.duration_ms.max(1) as f64
+  }
+
+  pub fn video_progress(self, time: u64) -> f64 {
+    self.transition.curve.at(self.fraction(time))
+  }
+
   pub fn time_at(self, position: TransitionPosition) -> u64 {
+    let duration = self.transition.duration_ms;
+    let third = duration / 3 + u64::from(duration % 3 == 2);
     match position {
       TransitionPosition::Start => self.start(),
+      TransitionPosition::FirstThird => self.start() + third,
       TransitionPosition::Middle => self.center(),
+      TransitionPosition::LastThird => self.end_ms - third.max(1).min(duration),
       TransitionPosition::End => self.end_ms,
     }
   }
@@ -107,6 +122,7 @@ impl EditPoint {
     Transition {
       kind: TransitionKind::Dissolve,
       alignment,
+      curve: self.transition.curve,
       duration_ms: 1000.min(self.limits.get(alignment)),
     }
   }

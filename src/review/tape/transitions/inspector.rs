@@ -289,6 +289,8 @@ impl Review {
           v.commit_transition(point, next, cx);
         }))
       }))
+      .child(div().w(px(1.)).h(px(17.)).bg(rgb(BORDER)))
+      .child(self.curve_toggle(point, cx))
   }
 
   fn transition_slider(
@@ -472,7 +474,7 @@ impl Review {
     )
   }
 
-  pub(in crate::review) fn transition_editor(&self, cx: &Context<Self>) -> Div {
+  pub(in crate::review) fn transition_editor(&self, available: Pixels, cx: &Context<Self>) -> Div {
     let panel = div().px_2().py(px(2.)).text_size(px(11.)).bg(rgb(0x16191d));
     if let Some(trim) = &self.transition_trim {
       return panel.child(self.trim_panel(trim, cx));
@@ -524,13 +526,18 @@ impl Review {
     } else {
       play.cursor_default().opacity(0.35)
     };
+    let panel = panel.child(self.transition_pair(point, cx));
+    if self.show_transition_curve(point) {
+      return panel
+        .child(self.transition_curve_panel(point, shown, available, play, cx))
+        .child(self.transition_positions(shown, preview.is_some(), cx));
+    }
     let approximate = frame_start(frames(ms)) != ms;
     let total = self
       .tape_duration()
       .saturating_add(point.transition.ripple_ms())
       .saturating_sub(shown.transition.ripple_ms());
     panel
-      .child(self.transition_pair(point, cx))
       .child(self.transition_types(point, shown, cx))
       .child(self.alignment_controls(point, shown, cx))
       .child(self.transition_handles(point, cx))

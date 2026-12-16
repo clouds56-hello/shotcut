@@ -15,6 +15,7 @@ struct Input<'a> {
 pub(super) struct Overlap<'a> {
   kind: TransitionKind,
   progress: f64,
+  video_progress: f64,
   input: Side,
   locked: bool,
   outgoing: Input<'a>,
@@ -34,6 +35,7 @@ impl Review {
     Some(Overlap {
       kind: sample.kind,
       progress: sample.progress,
+      video_progress: sample.video_progress(),
       input: self.studio.view.side(sample)?,
       locked: self.studio.view.locked_side().is_some(),
       outgoing: input(sample.first),
@@ -117,7 +119,7 @@ impl Review {
       }))
     };
 
-    let percent = format!("{:.0}%", join.progress * 100.);
+    let percent = format!("{:.0}%", join.video_progress * 100.);
     let label = format!("{:?} {percent}", join.kind);
     let progress = self.inspect_button(
       "studio-transition",
@@ -138,7 +140,7 @@ impl Review {
           div().w_full().h(px(2.)).bg(rgb(BORDER)).child(
             div()
               .h_full()
-              .w(relative(join.progress as f32))
+              .w(relative(join.video_progress as f32))
               .bg(rgb(TRANSITION)),
           ),
         ),

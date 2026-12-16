@@ -54,11 +54,11 @@ Use `transition.inspect` to read the edit at the playhead. Inside an overlap the
 {"op":"transition","action":"set","from":"turn","to":"runout","kind":"dissolve","duration_ms":400,"inspect":true}
 ```
 
-- `inspect` is read-only. `select` returns the same information and pauses the active viewer with the Transition Inspector open. Use `at` to select `start`, `middle` (default) or `end`. The end is the first frame after the blend. It requires an active sequence and rejects `dry_run`.
+- `inspect` is read-only. `select` returns the same information and pauses the active viewer with the Transition Inspector open. Use `at` to select `start`, `first_third`, `middle` (default), `last_third` or `end`. The end is the first frame after the blend. It requires an active sequence and rejects `dry_run`.
 - `standard` uses a dissolve of up to 1,000 ms. Like `inspect` and `select`, it accepts an optional pair. `set` requires both IDs. The kinds `dissolve`, `fade`, `whip` and `blur` take exactly one positive duration. Choose `duration_ms` or `duration_frames`. Frames use the 30 fps output clock, rounding down to whole milliseconds.
-- For writes, use `dry_run` to check the resulting `duration_ms`, `effects_id` and `transition` in `data`. Guard an edit with the current `if_effects`. Add `inspect:true` to reveal the edited pair on commit and optionally supply `at` to choose the viewing position. Use `target_sequence` with `inspect`, `standard`, `align` or `set` to work in the background. A parked sequence cannot reveal an edit.
+- For writes, use `dry_run` to check the resulting `duration_ms`, `effects_id` and `transition` in `data`. Guard an edit with the current `if_effects`. Add `inspect:true` to reveal the edited pair on commit and optionally supply `at` to choose the viewing position. Use `target_sequence` with `inspect`, `standard`, `align`, `set_curve` or `set` to work in the background. A parked sequence cannot reveal an edit.
 
-`inspect` and `select` return the pair in `data`. Writes report the proposed pair in `data.transition`. The pair includes `from`, `to`, one-based `incoming_shot`, `kind`, `start_ms`, `center_ms`, exclusive `end_ms`, `duration_ms`, nearest `duration_frames`, `frame_aligned`, `max_duration_ms`, `max_duration_frames`, `standard_ms` and signed `timeline_delta_ms`. A negative delta shortens the sequence. The exact millisecond duration takes precedence when `frame_aligned` is false.
+`inspect` and `select` return the pair in `data`. Writes report the proposed pair in `data.transition`. The pair includes `from`, `to`, one-based `incoming_shot`, `kind`, `curve`, `start_ms`, `center_ms`, exclusive `end_ms`, `duration_ms`, nearest `duration_frames`, `frame_aligned`, `max_duration_ms`, `max_duration_frames`, `standard_ms` and signed `timeline_delta_ms`. A negative delta shortens the sequence. The exact millisecond duration takes precedence when `frame_aligned` is false.
 
 The default `overlap` mode brings the incoming shot forward. A 400 ms overlap between shots lasting 2,000 ms and 3,000 ms produces a 4,600 ms sequence. The duration limit leaves at least one millisecond of each retained shot clear of adjacent blends. A zero limit permits only a cut in that mode.
 
@@ -67,6 +67,28 @@ Restore a hard cut by setting `kind` to `cut` and omitting the duration or setti
 ```json
 {"op":"transition","action":"set","from":"turn","to":"runout","kind":"cut"}
 ```
+
+### Shape the video transition
+
+Use `transition.set_curve` on an existing blend to change only how the effect progresses. Pass both shot IDs or use the edit at the playhead. Use `transition.set` with `curve` to choose the type, duration and shape in one undo step. Resizing, realigning, trimming and changing the type preserve the curve by default. A hard cut discards it.
+
+```jsonl
+{"op":"transition","action":"set","from":"turn","to":"runout","kind":"dissolve","duration_frames":12,"curve":"ease_in"}
+{"op":"transition","action":"select","from":"turn","to":"runout","show_curve":true,"at":"first_third"}
+{"op":"transition","action":"set_curve","curve":"ease_out","dry_run":true}
+{"op":"transition","action":"set_curve","curve":{"start_slope_pct":0,"end_slope_pct":85},"inspect":true,"at":"last_third"}
+```
+
+| `curve` | Start slope | End slope | Video progress halfway through |
+| --- | ---: | ---: | ---: |
+| `linear` | 100% | 100% | 50% |
+| `ease_in` | 0% | 200% | 25% |
+| `ease_out` | 200% | 0% | 75% |
+| `ease_in_out` | 0% | 0% | 50% |
+
+For a custom cubic Bézier, supply both integer slopes in the range 0–300. The control points are at one third and two thirds of the duration. Their vertical positions are `start_slope_pct / 300` and `1 - end_slope_pct / 300`. This keeps progress between 0 and 1 and prevents reversals. Values matching a preset read back as its name. Recipes and Edit Index events omit the default linear curve. Older edits retain their original playback and cache keys.
+
+`select` with `show_curve:true` opens the graph without writing an edit. `set_curve` with `inspect:true` opens it after applying a change. Otherwise the viewer stays on the current page. Both actions require a blend. Use `effects.inspect` to read `data.inspector.transition.show_curve` and the proposed curve during a gesture. `transition.inspect` reads the committed curve.
 
 ### Align a transition to a fixed cut
 
@@ -132,7 +154,7 @@ In the 4,600 ms example, the overlap starts at 1,600 ms. Sample its midpoint wit
 {"op":"effects","action":"sample","time_ms":1800}
 ```
 
-The response includes `first` and `second`, the two contributing shots, along with `transition` and linear `progress`. At the midpoint, progress is 0.5 and the incoming shot becomes the seek target. Outside an overlap, `second` is null and progress is zero. Sampling requires `0 <= time_ms < duration_ms`.
+The response includes `first` and `second`, the two contributing shots, along with `transition`, `curve`, linear `progress` and eased `video_progress`. The incoming shot becomes the seek target at 0.5 linear progress. A1 uses linear progress for its crossfade. Outside an overlap, `second` is null and both progress values are zero. Sampling requires `0 <= time_ms < duration_ms`.
 
 | Clock | Origin |
 | --- | --- |

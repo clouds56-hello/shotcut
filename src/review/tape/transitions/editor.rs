@@ -63,7 +63,7 @@ impl control::EditView<'_> {
       "to":self.shot_id(self.tape.shot_key(point.row+1)),
       "incoming_shot":point.row+2,
       "kind":point.transition.kind,"duration_ms":duration,
-      "alignment":point.transition.alignment, "limits_ms":point.limits,"handles_ms":point.handles,
+      "alignment":point.transition.alignment, "curve":point.transition.curve, "limits_ms":point.limits,"handles_ms":point.handles,
       "cut_ms":point.anchor() - point.transition.ripple_ms()/2,
       "incoming_head_ms":point.transition.head_ms(),"outgoing_tail_ms":point.transition.tail_ms(),
       "duration_frames":frames(duration),"frame_aligned":frame_start(frames(duration))==duration,
@@ -93,9 +93,16 @@ impl Review {
     cx.notify();
   }
 
+  pub(in crate::review) fn preview_curve_position(&self) -> Option<TransitionPosition> {
+    self.tape.transition_drag.and_then(|d| d.curve_position())
+  }
+
   pub(in crate::review) fn transition_preview_time(&self, point: EditPoint) -> u64 {
     if let Some(trim) = &self.transition_trim {
       return point.time_at(trim.at);
+    }
+    if let Some(at) = self.preview_curve_position() {
+      return point.time_at(at);
     }
     let at = self
       .tape
@@ -119,6 +126,7 @@ impl Review {
     } else {
       self.edit_view(None).transition_info(edit)
     };
+    data["show_curve"] = json!(self.show_transition_curve(edit));
     data["preview"] = json!(preview.is_some());
     if let Some(point) = preview {
       data["preview_ms"] = json!(self.transition_preview_time(point));
@@ -132,7 +140,8 @@ impl Review {
       return Some(plan.edit);
     }
     if let Some(drag) = self.tape.transition_drag {
-      return (drag.preview != drag.original).then_some(drag.preview);
+      return (drag.preview != drag.original || drag.curve_position().is_some())
+        .then_some(drag.preview);
     }
     let input = self.transition_entry.as_ref()?;
     input.preview().filter(|p| self.current_edit() != Some(*p))
@@ -178,6 +187,30 @@ impl Review {
       };
     let request = json!({"op":"transition","action":"set","from":from,"to":to,
       "kind":next.kind,"alignment":next.alignment,"duration_ms":next.duration_ms,"inspect":true,"at":at});
+    self.write_transition(request, cx);
+  }
+
+  pub(super) fn commit_transition_curve(
+    &mut self,
+    original: EditPoint,
+    curve: TransitionCurve,
+    at: Option<TransitionPosition>,
+    cx: &mut Context<Self>,
+  ) {
+    if !self.can_edit_transition() || self.tape.timing().edit_point(original.row) != Some(original)
+    {
+      return;
+    }
+    self.write_transition(
+      json!({"op":"transition","action":"set_curve",
+      "from": self.shot_id(self.tape.shot_key(original.row)),
+      "to": self.shot_id(self.tape.shot_key(original.row + 1)),
+      "curve":curve,"inspect":at.is_some(),"at":at}),
+      cx,
+    );
+  }
+
+  fn write_transition(&mut self, request: Value, cx: &mut Context<Self>) {
     match self.agent_effects(None, request, cx) {
       Ok(_) => self.flush_history(cx),
       Err(error) => self.status = Some(error),

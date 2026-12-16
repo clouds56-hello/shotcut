@@ -9,14 +9,30 @@ pub(super) enum Handle {
   Start,
   End,
   Slider,
+  CurveStart,
+  CurveEnd,
 }
 
 impl Handle {
-  fn control(self) -> &'static str {
+  fn position(self) -> Option<TransitionPosition> {
+    match self {
+      Self::CurveStart => Some(TransitionPosition::FirstThird),
+      Self::CurveEnd => Some(TransitionPosition::LastThird),
+      _ => None,
+    }
+  }
+
+  fn coordinate(self, p: gpui::Point<Pixels>) -> Pixels {
+    if self.position().is_some() { p.y } else { p.x }
+  }
+
+  pub(super) fn control(self) -> &'static str {
     match self {
       Self::Start => "transition-start",
       Self::End => "transition-end",
       Self::Slider => "transition-duration",
+      Self::CurveStart => "transition-curve-start",
+      Self::CurveEnd => "transition-curve-end",
     }
   }
 }
@@ -25,10 +41,10 @@ impl Handle {
 pub(in crate::review) struct Drag {
   pub(super) original: EditPoint,
   pub(super) preview: EditPoint,
-  handle: Handle,
+  pub(super) handle: Handle,
   origin: Pixels,
   last: Pixels,
-  ms_per_px: f64,
+  units_per_px: f64,
 }
 
 impl Drag {
@@ -37,25 +53,38 @@ impl Drag {
     self.handle.control()
   }
 
-  fn update(&mut self, x: Pixels, free: bool) {
-    self.last = x;
-    let dx = f64::from(f32::from(x - self.origin));
-    let dx =
-      if self.original.transition.alignment == Alignment::Center && self.handle != Handle::Slider {
-        2. * dx
-      } else {
-        dx
-      };
+  pub(super) fn curve_position(self) -> Option<TransitionPosition> {
+    self.handle.position()
+  }
+
+  fn update(&mut self, coordinate: Pixels, free: bool) {
+    self.last = coordinate;
+    let distance = f64::from(f32::from(coordinate - self.origin));
+    let distance = if self.original.transition.alignment == Alignment::Center
+      && matches!(self.handle, Handle::Start | Handle::End)
+    {
+      2. * distance
+    } else {
+      distance
+    };
     let ms = self.original.transition.duration_ms;
     let limit = self.original.max_duration_ms();
     let raw = match self.handle {
-      Handle::Slider => dx * self.ms_per_px,
-      _ if dx.abs() < 1. => {
+      Handle::CurveStart | Handle::CurveEnd => {
+        let start = self.handle == Handle::CurveStart;
+        let curve = self.original.transition.curve;
+        let change = if start { -distance } else { distance };
+        let slope = (f64::from(curve.slope(start)) + change * self.units_per_px).round();
+        self.preview.transition.curve = curve.with_slope(start, slope as u16);
+        return;
+      }
+      Handle::Slider => distance * self.units_per_px,
+      _ if distance.abs() < 1. => {
         self.preview = self.original;
         return;
       }
-      Handle::Start => ms as f64 - dx * self.ms_per_px,
-      Handle::End => ms as f64 + dx * self.ms_per_px,
+      Handle::Start => ms as f64 - distance * self.units_per_px,
+      Handle::End => ms as f64 + distance * self.units_per_px,
     }
     .round()
     .clamp(0., limit as f64) as u64;
@@ -105,11 +134,11 @@ impl Review {
       original: point,
       preview: point,
       origin: scale.0,
-      ms_per_px: scale.1,
-      last: e.position.x,
+      units_per_px: scale.1,
+      last: handle.coordinate(e.position),
       handle,
     };
-    drag.update(e.position.x, e.modifiers.alt);
+    drag.update(drag.handle.coordinate(e.position), e.modifiers.alt);
     self.tape.transition_drag = Some(drag);
     cx.notify();
   }
@@ -120,11 +149,15 @@ impl Review {
       .absolute()
       .inset_0()
       .occlude()
-      .cursor_col_resize()
+      .when_else(
+        self.preview_curve_position().is_some(),
+        |d| d.cursor_row_resize(),
+        |d| d.cursor_col_resize(),
+      )
       .on_mouse_move(cx.listener(|v, e: &MouseMoveEvent, _, cx| {
         if e.pressed_button == Some(MouseButton::Left) {
           if let Some(drag) = v.tape.transition_drag.as_mut() {
-            drag.update(e.position.x, e.modifiers.alt);
+            drag.update(drag.handle.coordinate(e.position), e.modifiers.alt);
           }
         } else {
           v.tape.transition_drag = None;
@@ -146,10 +179,12 @@ impl Review {
     let Some(mut drag) = self.tape.transition_drag.take() else {
       return;
     };
-    if drag.last != e.position.x {
-      drag.update(e.position.x, e.modifiers.alt);
+    if drag.last != drag.handle.coordinate(e.position) {
+      drag.update(drag.handle.coordinate(e.position), e.modifiers.alt);
     }
-    if drag.original != drag.preview {
+    if let Some(at) = drag.curve_position() {
+      self.commit_transition_curve(drag.original, drag.preview.transition.curve, Some(at), cx);
+    } else if drag.original != drag.preview {
       self.commit_transition(drag.original, drag.preview.transition, cx);
     } else if drag.handle != Handle::Slider {
       self.focus_player(w, cx);
@@ -170,7 +205,15 @@ impl Review {
     let old = self.tape.timing().edit_point(next.row)?;
     let ms = next.transition.duration_ms;
     let delta = i128::from(old.transition.ripple_ms()) - i128::from(next.transition.ripple_ms());
-    let label = if let Some(plan) = self.transition_trim_plan() {
+    let curve_at = self.preview_curve_position();
+    let label = if let Some(at) = curve_at {
+      let progress = next.video_progress(next.time_at(at));
+      format!(
+        "{}   ·   Video {:.0}%",
+        next.transition.curve.label(),
+        progress * 100.
+      )
+    } else if let Some(plan) = self.transition_trim_plan() {
       format!("{ms} ms   ·   Timeline {:+} ms", plan.timeline_delta_ms)
     } else if !old.transition.alignment.is_overlap() {
       format!("{ms} ms   ·   Cut {}", format_time(next.anchor()))
@@ -190,7 +233,13 @@ impl Review {
     } else {
       next.start()..next.end_ms
     };
-    let anchor = if right { range.end } else { range.start };
+    let anchor = if let Some(at) = curve_at {
+      next.time_at(at)
+    } else if right {
+      range.end
+    } else {
+      range.start
+    };
     let view = self.tape.viewport;
     let x = view.fraction(anchor) as f32 * width;
     Some(
@@ -199,7 +248,7 @@ impl Review {
         .inset_0()
         .when(ms > 0, |d| {
           d.child(
-            band(view, range, width, height)
+            band(view, range, next.transition.curve, width, height)
               .top(px(top))
               .border_2()
               .border_color(rgb(TRANSITION)),
@@ -396,7 +445,7 @@ mod tests {
         original,
         preview: original,
         origin: px(60.),
-        ms_per_px: 5.,
+        units_per_px: 5.,
         last: px(60.),
         handle,
       };

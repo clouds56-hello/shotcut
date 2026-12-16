@@ -341,6 +341,7 @@ impl Review {
       let begin = timing.start_ms(row + 1);
       times.push(begin);
       if join.duration_ms > 0 {
+        values.push(("Curve", join.curve.description()));
         times.push(timing.transition_midpoint(row));
         times.push(timing.end_ms(row));
       }
@@ -352,7 +353,7 @@ impl Review {
       field: None,
       status: Status::new(join.kind != TransitionKind::Cut, false, overlap),
       summary: if overlap {
-        format!("{:?}  {:.0}%", sample.kind, sample.progress * 100.)
+        format!("{:?}  {:.0}%", sample.kind, sample.video_progress() * 100.)
       } else if next.is_none() {
         "End".into()
       } else {

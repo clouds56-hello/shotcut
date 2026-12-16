@@ -240,7 +240,11 @@ impl Review {
     };
     let mixer_drag = matches!(control, "mixer-a1" | "mixer-a2" | "mixer-main");
     let fade_curve = matches!(control, "music-curve-in" | "music-curve-out");
-    let along_y = fade_curve || mixer_drag || control == "wipe-divider" && !self.vertical_wipe();
+    let transition_curve = matches!(control, "transition-curve-start" | "transition-curve-end");
+    let along_y = transition_curve
+      || fade_curve
+      || mixer_drag
+      || control == "wipe-divider" && !self.vertical_wipe();
     let music_drag = fade_curve
       || matches!(
         control,
@@ -252,6 +256,7 @@ impl Review {
           | "music-volume"
       );
     let slider_drag = music_drag
+      || transition_curve
       || mixer_drag
       || matches!(
         control,

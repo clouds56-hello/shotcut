@@ -184,6 +184,7 @@ impl Timeline {
             point.row,
             Transition {
               kind: TransitionKind::Dissolve,
+              curve: TransitionCurve::default(),
               alignment,
               duration_ms: if alignment == Alignment::Center { 2 } else { 1 },
             },
@@ -218,6 +219,7 @@ impl Timeline {
         alignment,
         duration_ms: n,
         kind: TransitionKind::Dissolve,
+        curve: TransitionCurve::default(),
       };
       if self.trim_plan(row, next).is_ok() {
         lo = n;

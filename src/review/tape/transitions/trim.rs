@@ -52,6 +52,7 @@ impl TransitionTrim {
       original.row,
       Transition {
         alignment,
+        curve: original.transition.curve,
         kind,
         duration_ms,
       },

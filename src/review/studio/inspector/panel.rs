@@ -26,17 +26,21 @@ impl Review {
     let short = height < px(760.);
     let compact_overview = short && section == Section::Overview;
     let compact = short && !full && !compact_overview;
-    let focus = (section, compact);
+    let curve = section == Section::Transition
+      && self
+        .current_edit()
+        .is_some_and(|e| self.show_transition_curve(e));
+    let focus = (section, compact, curve);
     let scroll = &self.studio.parameters;
+    let index = info
+      .modules
+      .iter()
+      .position(|m| m.section == section)
+      .unwrap_or_default();
     if self.studio.parameter_focus.replace(Some(focus)) != Some(focus)
       || self.studio.requested_key.get().is_some()
     {
-      let index = info
-        .modules
-        .iter()
-        .position(|m| m.section == section)
-        .unwrap_or_default();
-      if compact {
+      if compact || curve {
         scroll.scroll_to_top_of_item(index);
       } else {
         scroll.scroll_to_item(index);
@@ -128,6 +132,25 @@ impl Review {
       .when(!short && !full, |d| d.child(self.changes_panel(false, cx)))
       .when(!compact && !short_history, |d| {
         d.child(self.output_panel(compact_overview, cx))
+      })
+      .when(section == Section::Transition, |d| {
+        // Render results and track heights can resize this scroll area without
+        // a window resize. Refit once after layout, leaving manual scroll alone.
+        let previous = scroll.bounds().size.height;
+        let handle = scroll.clone();
+        d.child(
+          canvas(
+            |_, _, _| (),
+            move |_, (), window, _| {
+              if handle.bounds().size.height != previous {
+                handle.scroll_to_item(index);
+                window.on_next_frame(|window, _| window.refresh());
+              }
+            },
+          )
+          .absolute()
+          .inset_0(),
+        )
       })
       .child(workspace::scroll_indicator(scroll))
   }
@@ -339,7 +362,7 @@ impl Review {
           // Every transition anchor fits on one row, even in the narrow Inspector.
           self.studio.requested_key.take();
           self.studio.key_focus.set(None);
-          return d.child(self.transition_editor(cx));
+          return d.child(self.transition_editor(self.studio.parameters.bounds().size.height, cx));
         }
         let keys_first = compact || m.values.len() > 5;
         d.child(
@@ -578,6 +601,33 @@ impl Review {
               .bg(rgb(color)),
           )
         })
+    } else if self.studio.section != Section::Overview {
+      // Keep the active controls stationary while a render finishes.
+      div()
+        .id("last-render")
+        .flex_1()
+        .min_w(px(0.))
+        .flex()
+        .items_center()
+        .gap_1()
+        .h(px(26.))
+        .rounded(px(3.))
+        .role(gpui::Role::Button)
+        .aria_label(tip.clone())
+        .tooltip(hint(tip))
+        .cursor_pointer()
+        .hover(|s| s.bg(rgb(BORDER)))
+        .text_size(px(11.))
+        .text_color(rgb(color))
+        .child(Icon::Folder.glyph(color))
+        .child(
+          div()
+            .flex_1()
+            .min_w(px(0.))
+            .truncate()
+            .text_ellipsis_middle()
+            .child(if current { file.clone() } else { label }),
+        )
     } else {
       div()
         .id("last-render")
@@ -644,6 +694,30 @@ impl Review {
     });
     let export = json!({"op": "render", "action": "export"});
     let cancelled = current.is_some_and(|job| job.status == "cancelled");
+    let inline = !compact && self.studio.section != Section::Overview;
+    let status = match current {
+      Some(job) if job.status == "completed" => {
+        Some(self.render_link(job, compact, cx).into_any_element())
+      }
+      _ if cancelled => Some(
+        div()
+          .when_else(
+            compact || inline,
+            |d| d.flex_1().min_w(px(0.)).truncate(),
+            |d| d.pb_1(),
+          )
+          .text_size(px(11.))
+          .text_color(rgb(MUTED))
+          .child("Render cancelled")
+          .into_any_element(),
+      ),
+      _ => None,
+    };
+    let (separate, leading) = if inline {
+      (None, status)
+    } else {
+      (status, None)
+    };
     div()
       .flex_none()
       .border_t_1()
@@ -655,26 +729,16 @@ impl Review {
         |d| d.py_2(),
       )
       .when(compact, |d| d.child(self.changes_shortcut(cancelled, cx)))
-      .when_some(current.filter(|job| job.status == "completed"), |d, job| {
-        d.child(self.render_link(job, compact, cx))
-      })
-      .when(cancelled, |d| {
-        d.child(
-          div()
-            .when_else(compact, |d| d.flex_1().truncate(), |d| d.pb_1())
-            .text_size(px(11.))
-            .text_color(rgb(MUTED))
-            .child("Render cancelled"),
-        )
-      })
+      .children(separate)
       .child(
         div()
           .flex_none()
           .flex()
           .when_else(compact, |d| d.gap_1(), |d| d.gap_2())
           .items_center()
-          .when(!compact, |d| {
-            d.child(div().flex_1().text_color(rgb(MUTED)).child("Render"))
+          .when(!compact, |d| match leading {
+            Some(status) => d.child(status),
+            None => d.child(div().flex_1().text_color(rgb(MUTED)).child("Render")),
           })
           .child(render(
             "render-still",

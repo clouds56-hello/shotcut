@@ -284,7 +284,11 @@ impl Plan {
       } else {
         TransitionKind::Cut
       },
-      progress: if program { sample.progress } else { 0.0 },
+      progress: if program {
+        sample.video_progress()
+      } else {
+        0.0
+      },
       global: if program {
         self.recipe.grade(time_ms as f64)
       } else {

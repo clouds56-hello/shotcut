@@ -1,6 +1,8 @@
 //! Shared output clock for editing, playback and rendering. Ranges are half-open.
 //! Times are in milliseconds, measured from the start of the file or timeline.
 
+mod transition_curve;
+pub(crate) use transition_curve::TransitionCurve;
 mod edit;
 mod handles;
 pub(crate) use edit::Limits;
@@ -65,6 +67,8 @@ pub struct Transition {
   pub kind: TransitionKind,
   #[serde(default, skip_serializing_if = "Alignment::is_overlap")]
   pub alignment: Alignment,
+  #[serde(default, skip_serializing_if = "TransitionCurve::is_linear")]
+  pub curve: TransitionCurve,
   #[serde(default)]
   pub duration_ms: u64,
 }
@@ -74,6 +78,9 @@ impl Transition {
     match (self.kind, self.duration_ms) {
       (TransitionKind::Cut, 0) if !self.alignment.is_overlap() => {
         Err("Choose a transition type before setting alignment.".into())
+      }
+      (TransitionKind::Cut, 0) if !self.curve.is_linear() => {
+        Err("Choose a transition type before setting a video curve.".into())
       }
       (TransitionKind::Cut, 0) => Ok(()),
       (TransitionKind::Cut, _) => Err("A cut must have zero duration.".into()),
@@ -98,8 +105,15 @@ pub struct Sample {
   pub first: Point,
   pub second: Option<Point>,
   pub kind: TransitionKind,
-  /// Linear fraction of the overlap. Each compositor chooses its own easing.
+  pub curve: TransitionCurve,
+  /// Linear fraction for input selection and A1. Only video is eased.
   pub progress: f64,
+}
+
+impl Sample {
+  pub fn video_progress(self) -> f64 {
+    self.curve.at(self.progress)
+  }
 }
 
 #[derive(Clone, Debug, Default)]
@@ -440,6 +454,7 @@ impl Timeline {
         first,
         second: Some(next.point(row + 1, t)),
         kind: current.outgoing.kind,
+        curve: current.outgoing.curve,
         progress: (t - next.start_ms as f64) / current.outgoing.duration_ms as f64,
       };
     }
@@ -447,6 +462,7 @@ impl Timeline {
       first,
       second: None,
       kind: TransitionKind::Cut,
+      curve: TransitionCurve::default(),
       progress: 0.,
     }
   }

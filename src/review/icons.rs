@@ -93,6 +93,10 @@ pub(super) enum Icon {
   Fit,
   RestoreZoom,
   Curves,
+  Linear,
+  EaseIn,
+  EaseOut,
+  EaseInOut,
   Crop,
   Speed,
   Notes,
@@ -281,6 +285,10 @@ impl Icon {
       Self::FixedPlayhead => glyph!(
         "M7.5 2.5h5V5L10 7.5 7.5 5Z M10 7.5v10 M1 12h6l-3-3 M7 12l-3 3 M19 12h-6l3-3 M13 12l3 3"
       ),
+      Self::Linear => glyph!("M3 17L17 3"),
+      Self::EaseIn => glyph!("M3 17Q14 17 17 3"),
+      Self::EaseOut => glyph!("M3 17Q6 3 17 3"),
+      Self::EaseInOut => glyph!("M3 17C13 17 7 3 17 3"),
       Self::Curves => glyph!("M2 3v14h16 M5 13c8 0 2-9 12-9 M6 11l-2 2 2 2 M15 2l2 2-2 2"),
       Self::Crop => glyph!("M5 2v13h13 M2 5h13v13 M8 12l4-4 M9 8h3v3"),
       Self::Speed => glyph!("M3 16a8 8 0 1 1 14 0H3z M10 13l4-5 M5 10l1 .5 M10 5v1 M15 11l1-.5"),

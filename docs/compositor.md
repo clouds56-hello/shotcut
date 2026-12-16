@@ -107,7 +107,11 @@ change fine detail between a preview and an export.
 
 The supported joins are a hard cut, dissolve, fade through black, horizontal
 whip with motion blur and a blurred dissolve. Each transition receives its
-progress from the timeline. Framing skips image processing and blending so the
+progress from the [video curve](timing.md#shape-the-video-transition). For a
+dissolve this is the incoming weight. Fade through black reaches black at
+50% video progress. Whip uses the shaped progress as the input to its own
+travel and shutter functions. A linear curve preserves the original motion.
+Framing skips image processing and blending so the
 overlay remains legible on the original shot.
 
 The build uses the Xcode command line tools for the native bridge. Metal

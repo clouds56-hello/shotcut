@@ -1,6 +1,7 @@
 //! Transition bounds stay on the output clock. Only the button has a minimum
 //! width, so a short dissolve remains findable at fit zoom.
 mod alignment;
+mod curve;
 mod editor;
 mod inspector;
 mod resize;
@@ -11,7 +12,9 @@ pub(in crate::review) use resize::Drag;
 pub(in crate::review) use trim::TransitionTrim;
 
 use super::*;
-use crate::timing::{Alignment, EditPoint, Transition, TransitionKind, TransitionPosition};
+use crate::timing::{
+  Alignment, EditPoint, Transition, TransitionCurve, TransitionKind, TransitionPosition,
+};
 use gpui::{MouseDownEvent, PathBuilder, point, rgba};
 use serde_json::{Value, json};
 use std::ops::Range;
@@ -78,7 +81,7 @@ impl Overlays {
   }
 }
 
-fn band(view: Viewport, range: Range<u64>, width: f32, height: f32) -> Div {
+fn band(view: Viewport, range: Range<u64>, curve: TransitionCurve, width: f32, height: f32) -> Div {
   let left = view.fraction(range.start) as f32;
   let right = view.fraction(range.end) as f32;
   div()
@@ -104,9 +107,19 @@ fn band(view: Viewport, range: Range<u64>, width: f32, height: f32) -> Div {
           move |bounds, (), window, _| {
             let y = |f| bounds.top() + bounds.size.height * f;
             let mut path = PathBuilder::stroke(px(1.4));
-            for (from, to) in [(a, b), (1. - a, 1. - b)] {
-              path.move_to(point(bounds.left(), y(from)));
-              path.line_to(point(bounds.right(), y(to)));
+            let steps = if curve.is_linear() { 1 } else { 32 };
+            for incoming in [true, false] {
+              let p = |x| {
+                let mix = curve.at(f64::from(a + (b - a) * x)) as f32;
+                point(
+                  bounds.left() + bounds.size.width * x,
+                  y(if incoming { 1. - mix } else { mix }),
+                )
+              };
+              path.move_to(p(0.));
+              for i in 1..=steps {
+                path.line_to(p(i as f32 / steps as f32));
+              }
             }
             if let Ok(lines) = path.build() {
               window.paint_path(lines, rgb(TRANSITION));
@@ -179,7 +192,8 @@ impl Review {
         continue;
       }
       let duration = record.end - record.start;
-      result.bands.push(band(view, record, width, height));
+      let curve = timing.outgoing(event.row).curve;
+      result.bands.push(band(view, record, curve, width, height));
       if let Some(point) = timing.edit_point(event.row)
         && let Some(pin) = alignment::cut_line(view, point, width, height)
       {
@@ -201,9 +215,10 @@ impl Review {
       prior = slot.end;
       let size = slot.end - slot.start;
       let tip = format!(
-        "Inspect {kind:?}    {} → {} · {duration} ms",
+        "Inspect {kind:?}    {} → {} · {duration} ms · {}",
         self.shot_id(self.tape.shot_key(event.row)),
-        self.shot_id(self.tape.shot_key(event.row + 1))
+        self.shot_id(self.tape.shot_key(event.row + 1)),
+        curve.description()
       );
       let shade = if selected { BASE } else { TRANSITION };
       let item = div()

@@ -661,3 +661,275 @@ fn transition_trim_hidden_inspector_requires_confirmation_and_matches_program() 
   assert!(v.state["effects"]["transition_trim"].is_null());
   assert_eq!(v.timeline(), before);
 }
+
+#[test]
+#[ignore = "uses an isolated project with a saved soundtrack"]
+fn transition_curve_preserves_source_clocks_mix_and_background_focus() {
+  let (_dir, root, mut v) = setup();
+  let shape = |curve: Value| json!({"op":"transition","action":"set_curve","curve":curve});
+  v.reject(shape(json!("ease_in")));
+  v.reject(json!({"op":"transition","action":"select","show_curve":true}));
+  let mut base = set("dissolve", 240);
+  base["alignment"] = json!("center");
+  v.change(base.clone());
+  assert_eq!(edit(&v)["curve"], "linear");
+  let music = v.state["music"].clone();
+  let before = v.timeline();
+  let sample =
+    |v: &Viewer| v.call(json!({"op":"effects","action":"sample","time_ms":320}))["data"].take();
+  let plain = sample(&v);
+  assert_eq!(plain["video_progress"], 0.5);
+  for invalid in [
+    json!("soft"),
+    json!({"start_slope_pct":100}),
+    json!({"start_slope_pct":301,"end_slope_pct":0}),
+  ] {
+    v.reject(shape(invalid));
+  }
+  let mut request = shape(json!("ease_in"));
+  request["if_effects"] = before["effects_id"].clone();
+  request["if_timeline"] = before["timeline_id"].clone();
+  request["dry_run"] = json!(true);
+  request["inspect"] = json!(true);
+  let prediction = v.call(request.clone())["data"].take();
+  assert_eq!(prediction["transition"]["timeline_delta_ms"], 0);
+  assert_eq!(prediction["transition"]["curve"], "ease_in");
+  assert_eq!(v.timeline(), before);
+  request["dry_run"] = json!(false);
+  let result = v.change(request.clone());
+  assert_eq!(result["effects_id"], prediction["effects_id"]);
+  assert_eq!(result["transition"], prediction["transition"]);
+  v.reject(request);
+  let after = sample(&v);
+  assert_eq!(after["curve"], "ease_in");
+  assert_eq!(after["progress"], 0.5);
+  assert_eq!(after["video_progress"], 0.25);
+  for side in ["first", "second"] {
+    assert_eq!(plain[side], after[side]);
+  }
+  let overlap = v.call(json!({"op":"effects","action":"inspect"}))["data"]["overlap"].take();
+  assert_eq!(overlap["progress"], 0.5);
+  assert_eq!(overlap["video_progress"], 0.25);
+  assert_eq!(v.state["music"], music);
+  assert_eq!(v.state["tape_ms"], 320);
+  assert_eq!(v.timeline()["duration_ms"], before["duration_ms"]);
+  let idx = v.call(json!({"op":"edit_index","filter":"transitions"}));
+  assert_eq!(idx["data"]["events"][0]["curve"], "ease_in");
+  v.change(json!({"op":"transition","action":"align","alignment":"end","fit":true,"inspect":true}));
+  assert_eq!(edit(&v)["curve"], "ease_in");
+  base["kind"] = json!("blur");
+  v.change(base.clone());
+  assert_eq!(edit(&v)["curve"], "ease_in");
+  let mut cut = set("cut", 0);
+  cut["curve"] = json!("ease_in_out");
+  v.reject(cut);
+  v.change(set("cut", 0));
+  assert_eq!(edit(&v)["curve"], "linear");
+  v.change(json!({"op":"undo"}));
+  assert_eq!(edit(&v)["curve"], "ease_in");
+  v.change(json!({"op":"project","action":"open","sequence_id":"second"}));
+  let visible = v.timeline();
+  let time = v.state["tape_ms"].clone();
+  let custom = json!({"start_slope_pct":75,"end_slope_pct":241});
+  let mut change = shape(custom.clone());
+  change["target_sequence"] = json!("first");
+  change["from"] = json!("first-shot-id");
+  change["to"] = json!("cutaway");
+  change["inspect"] = json!(true);
+  v.reject(change.clone());
+  change["inspect"] = json!(false);
+  v.change(change);
+  assert_eq!(v.timeline(), visible);
+  assert_eq!(v.state["tape_ms"], time);
+  v.change(json!({"op":"edit","action":"save","target_sequence":"first"}));
+  drop(v);
+  fs::remove_file(root.join("s")).unwrap();
+  let mut reopened = open(&root);
+  assert_eq!(edit(&reopened)["curve"], custom);
+  base["curve"] = json!("linear");
+  reopened.change(base);
+  assert_eq!(edit(&reopened)["curve"], "linear");
+}
+
+#[test]
+#[cfg(feature = "visual-tests")]
+#[ignore = "checks real curve handles and preview frames in a hidden window"]
+fn transition_curve_inspector_fits_above_music_and_commits_the_visible_program_frame() {
+  let (_dir, _root, mut v) = setup();
+  prepare(&mut v);
+  v.change(json!({"op":"transition","action":"select"}));
+  v.change(click("transition-dissolve"));
+  v.change(click("transition-curve"));
+  assert_eq!(v.state["view"]["transition_curve"], true);
+  for (control, curve) in [
+    ("transition-ease-in", "ease_in"),
+    ("transition-ease-out", "ease_out"),
+    ("transition-linear", "linear"),
+    ("transition-ease-in-out", "ease_in_out"),
+  ] {
+    v.change(click(control));
+    assert_eq!(edit(&v)["curve"], curve);
+  }
+  for (control, field) in [
+    ("transition-go-start", "start_ms"),
+    ("transition-go-middle", "center_ms"),
+    ("transition-go-end", "end_ms"),
+    ("transition-graph", "center_ms"),
+  ] {
+    v.change(click(control));
+    assert_eq!(v.state["tape_ms"], edit(&v)[field]);
+  }
+  let picture = |v: &Viewer| image::imageops::crop_imm(&v.capture(), 194, 102, 160, 78).to_image();
+  v.change(json!({"op":"seek","tape_ms":129}));
+  v.change(click("transition-ease-in"));
+  assert_eq!(v.state["tape_ms"], 129);
+  v.change(click("transition-ease-in-out"));
+  assert_eq!(v.state["tape_ms"], 129);
+  // Borrow the processed picture only while the handle is down.
+  let control = "transition-curve-start";
+  let gesture = json!({"op":"test_monitor","control":control,"drag_px":-20,"down":true});
+  v.change(gesture.clone());
+  let program = picture(&v);
+  v.change(click("key-escape"));
+  v.change(json!({"op":"effects","action":"view","view":"source"}));
+  let raw = picture(&v);
+  assert!(raw != program);
+  v.change(gesture);
+  assert!(picture(&v) == program);
+  v.change(click("key-escape"));
+  assert!(picture(&v) == raw);
+  assert_eq!(v.state["effects"]["view"], "source");
+  v.change(json!({"op":"effects","action":"view","view":"program"}));
+  for (control, dy, at, slope) in [
+    (
+      "transition-curve-start",
+      -21,
+      "first_third",
+      "start_slope_pct",
+    ),
+    ("transition-curve-end", 26, "last_third", "end_slope_pct"),
+  ] {
+    v.change(json!({"op":"transition","action":"select","show_curve":true,"at":at}));
+    let before = v.timeline();
+    let time = v.state["tape_ms"].clone();
+    let prior = picture(&v);
+    let head = v.state["edit"]["history"]["head"].as_u64().unwrap();
+    for commit in [false, true] {
+      v.change(json!({"op":"test_monitor","control":control,"drag_px":dy,"down":true}));
+      let pending = v.state["effects"]["transition_drag"].clone();
+      assert_eq!(pending["preview_ms"], time);
+      assert_eq!(pending["timeline_delta_ms"], 0);
+      assert!(pending["curve"][slope].as_u64().unwrap() > 0);
+      assert_eq!(v.timeline(), before);
+      assert_eq!(v.state["edit"]["history"]["head"], head);
+      v.reject(set("cut", 0));
+      let preview = picture(&v);
+      assert!(preview != prior, "Video must change at the same time");
+      if commit {
+        v.change(json!({"op":"test_monitor","control":control,"down":false}));
+        assert_eq!(v.state["tape_ms"], time);
+        assert_eq!(edit(&v)["curve"], pending["curve"]);
+        assert_eq!(v.state["edit"]["history"]["head"], head + 1);
+        assert!(
+          preview == picture(&v),
+          "Program differs from the approved gesture"
+        );
+        v.change(json!({"op":"undo"}));
+        assert_eq!(v.timeline(), before);
+        v.change(json!({"op":"redo"}));
+        assert_eq!(edit(&v)["curve"], pending["curve"]);
+      } else {
+        v.change(click("key-escape"));
+        assert!(prior == picture(&v));
+        assert_eq!(v.timeline(), before);
+      }
+    }
+  }
+  v.change(click("transition-curve"));
+  assert_eq!(v.state["view"]["transition_curve"], false);
+  v.change(click("transition-go-middle"));
+  assert_eq!(v.state["window_active"], false);
+  assert_eq!(v.state["window_visible"], false);
+}
+
+#[test]
+#[cfg(feature = "visual-tests")]
+#[ignore = "checks that a finished render leaves all three transition targets visible"]
+fn transition_curve_keeps_its_controls_in_view_after_rendering() {
+  let folder = tempfile::tempdir().unwrap();
+  let root = folder.path().canonicalize().unwrap();
+  fs::set_permissions(&root, fs::Permissions::from_mode(0o700)).unwrap();
+  project_fixtures(&root);
+  documents::migrate(&root);
+  let mut v = open(&root);
+  v.change(
+    json!({"op":"view","media_pool":false,"inspector":true,"inspector_width":300,
+    "curves":false,"video_height":90,"audio_height":36}),
+  );
+  v.change(json!({"op":"transition","action":"standard","alignment":"center","inspect":true}));
+  v.change(click("transition-curve"));
+  v.change(click("transition-go-start"));
+  let controls = |v: &Viewer| {
+    let frame = v.capture();
+    image::imageops::crop_imm(&frame, frame.width() - 282, 165, 240, 155).to_image()
+  };
+  let before = controls(&v);
+  v.change(json!({"op":"render","action":"frame","width":160,"output":"before.png"}));
+  let deadline = Instant::now() + Duration::from_secs(20);
+  loop {
+    let info = v.call(json!({"op":"render","action":"status"}));
+    if info["data"]["status"] == "completed" {
+      break;
+    }
+    assert!(Instant::now() < deadline, "{info}");
+    thread::sleep(Duration::from_millis(40));
+  }
+  assert!(
+    before == controls(&v),
+    "A render result moved the active controls"
+  );
+  v.change(click("transition-ease-in"));
+  assert_eq!(edit(&v)["curve"], "ease_in");
+  v.change(click("transition-go-end"));
+  assert_eq!(v.state["tape_ms"], edit(&v)["end_ms"]);
+  assert_eq!(v.state["window_visible"], false);
+}
+
+#[test]
+#[ignore = "compares a saved blend and the working picture in a hidden project"]
+fn transition_curve_comparison_reads_both_frozen_versions() {
+  let (_dir, _root, mut v) = setup();
+  let mut request = set("dissolve", 240);
+  request["alignment"] = json!("center");
+  v.change(request);
+  v.change(json!({"op":"edit","action":"save"}));
+  v.change(json!({"op":"transition","action":"set_curve","curve":"ease_in","inspect":true}));
+  v.change(json!({"op":"edit","action":"compare_timeline"}));
+  v.change(json!({"op":"view","media_pool":false,"inspector":true,"inspector_section":"history"}));
+  let frames =
+    |v: &Viewer| v.call(json!({"op":"effects","action":"inspect"}))["data"]["comparison"].take();
+  let pair = frames(&v);
+  for side in ["a", "b"] {
+    assert_eq!(pair[side]["tape_ms"], 320);
+    assert_eq!(pair[side]["transition"]["kind"], "dissolve");
+    assert_eq!(pair[side]["transition"]["duration_ms"], 240);
+    assert_eq!(pair[side]["transition"]["progress"], 0.5);
+  }
+  assert_eq!(pair["a"]["transition"]["curve"], "linear");
+  assert_eq!(pair["a"]["transition"]["video_progress"], 0.5);
+  assert_eq!(pair["b"]["transition"]["curve"], "ease_in");
+  assert_eq!(pair["b"]["transition"]["video_progress"], 0.25);
+  v.change(
+    json!({"op":"transition","action":"set_curve","target_sequence":"first",
+    "from":"first-shot-id","to":"cutaway","curve":"ease_out"}),
+  );
+  assert_eq!(v.state["edit"]["comparison_outdated"], true);
+  assert_eq!(frames(&v), pair);
+  v.change(json!({"op":"seek","tape_ms":520}));
+  let clear = frames(&v);
+  for side in ["a", "b"] {
+    assert_eq!(clear[side]["transition"], Value::Null);
+  }
+  v.change(json!({"op":"edit","action":"return"}));
+  assert_eq!(edit(&v)["curve"], "ease_out");
+}
