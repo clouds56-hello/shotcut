@@ -209,6 +209,11 @@ impl Player {
     clip.set_preview(range, mode);
   }
 
+  pub fn marked_preview(&self) -> Option<&Range<u64>> {
+    let preview = self.clip.as_ref()?.preview.as_ref()?;
+    matches!(preview.mode, Audition::Once | Audition::Loop).then_some(&preview.range)
+  }
+
   pub fn cancel_preview(&mut self) {
     if self
       .clip

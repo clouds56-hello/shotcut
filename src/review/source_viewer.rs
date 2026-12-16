@@ -5,6 +5,8 @@ mod focus;
 pub(super) use focus::Pane;
 mod matching;
 use matching::{MatchAction, MatchMenu};
+mod preview_marks;
+pub(super) use preview_marks::{PreviewAction, PreviewDrag};
 mod resume;
 pub(super) use resume::SavedSource;
 mod view;
@@ -138,11 +140,15 @@ impl SourceViewer {
       .map_or(self.snapshot.source_ms, |a| a.anchor_ms)
   }
 
-  fn run(&mut self, action: Request) -> Result<(), String> {
+  fn run(&mut self, action: Request, preview: Option<Range<u64>>) -> Result<(), String> {
     let position = self.clock_position().ok_or("Wait for a playable source.")?;
     let bounds = self.snapshot.start_ms..self.snapshot.end_ms;
     let range = self.range();
-    let marked = || range.clone().ok_or("Mark a source range first.");
+    let marked = || {
+      preview
+        .or_else(|| range.clone())
+        .ok_or("Mark a source range first.")
+    };
     let anchor = self.bookmark_ms();
     let p = &mut self.player;
     match action {
@@ -446,7 +452,9 @@ impl Review {
     if self.source_viewer_skim().is_some() {
       return Err("Load or dismiss the skim before copying a range.".into());
     }
-    let range = s.range().unwrap_or(s.snapshot.start_ms..s.snapshot.end_ms);
+    let range = self
+      .source_play_range()
+      .unwrap_or(s.snapshot.start_ms..s.snapshot.end_ms);
     let mut value = json!({"source_file":s.file, "start_ms":range.start, "end_ms":range.end});
     if let Some(index) = s.clip {
       value["clip_id"] = json!(self.library.clips[index].segment_id);
@@ -572,12 +580,16 @@ impl Review {
         if self.source_viewer_skim().is_some() {
           return Err("Load or dismiss the skim before using source controls.".into());
         }
+        let preview = self.implied_range(
+          Pane::Source,
+          matches!(action, Request::GoIn {} | Request::GoOut {}),
+        );
         let s = self
           .source_viewer
           .as_mut()
           .filter(|s| !s.hidden)
           .ok_or("Load a clip in the source viewer first.")?;
-        s.run(action)?;
+        s.run(action, preview)?;
         self.clear_skim(cx);
         self.poll_source_viewer(cx);
         cx.notify();
@@ -649,7 +661,7 @@ impl Review {
         .unwrap_or(frame.start_ms)
         .clamp(frame.start_ms, frame.end_ms);
       s.hidden = false;
-      s.run(Request::seek(source_ms))?;
+      s.run(Request::seek(source_ms), None)?;
       self.poll_source_viewer(cx);
       cx.notify();
       return Ok(());

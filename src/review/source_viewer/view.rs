@@ -99,6 +99,7 @@ impl Review {
           .when(half >= px(340.) && self.visible.len() > 1, |d| {
             d.child(self.comparison_button(cx))
           })
+          .when(!docked, |d| d.child(self.preview_toggle(cx)))
           .child(self.mute_button(cx).w(px(26.))),
       );
     div()
@@ -113,7 +114,10 @@ impl Review {
           // Each header control selects its own pane. Changing focus on
           // mouse-down would toggle the newly selected zoom tools off on click.
           .child(right)
-          .child(self.timeline_input(video, cx))
+          .child(self.timeline_input(
+            video.children(self.preview_badge(Pane::Timeline, window, cx)),
+            cx,
+          ))
           .when(!docked, |pane| {
             pane.child(self.monitor_ruler(Pane::Timeline, half, &hits, cx))
           })
@@ -234,7 +238,7 @@ impl Review {
       _ => None,
     });
     let (label, name) = skim_frame.map_or(("Source", s.file.as_str()), |(file, _)| ("Skim", file));
-    let range = s.range().filter(|_| skim.is_none());
+    let range = self.source_play_range().filter(|_| skim.is_none());
     let left = self.monitor_header(Pane::Source, label, name, s.snapshot.rate, half, cx)
       .when_some(range, |bar, range| {
         let duration = format_time(range.end - range.start);
@@ -277,6 +281,7 @@ impl Review {
       .child(
         self
           .source_picture(s, skim, cx)
+          .children(self.preview_badge(Pane::Source, window, cx))
           .children(self.clock_hint(playhead::Target::SourceViewer, window)),
       )
       .when_else(

@@ -414,7 +414,7 @@ Read `state.source_viewer.focus` for `source` or `timeline` while both pictures 
 - Supply exactly one of `source_file` or `clip_id` for `load`. Omit `source_ms` to start at the beginning of the recording or clip. Use `match` for the source frame at the timeline playhead, or `load_skim` to keep a ready Media Pool preview. Loading a different item clears the marks.
 - Use `play`, `pause`, `step_back`, `step_forward` and `seek` for the left picture. Use `forward` and `reverse` to shuttle at 1×, 2× and 4× with repeated calls. Use `mute` with `muted:true` or `false` for its audio. The timeline has audio priority during playback. The master mute applies to both viewers.
 - `capabilities.source_viewer_seek` lists the accepted fields. Send exactly one of `source_ms` or `source_time`. For example, `{"op":"source_viewer","action":"seek","source_time":"-500"}` moves the left picture back half a second. `"+0.500"` moves it forward half a second. An unsigned timestamp is absolute. The player accepts both endpoints of the loaded range and rejects seeks outside it. The top-level `seek` still controls the timeline.
-- `in` includes the displayed frame and `out` sets the exclusive end just past it. An unset edge uses the loaded item's boundary. `go_in` and `go_out` pause on the first and last included frames. `mark_all` selects the full item. `clear_in`, `clear_out` and `clear` remove one mark or both.
+- `in` includes the displayed frame and `out` sets the exclusive end just past it. An unset edge uses the loaded item's boundary unless a [preview mark](#preview-a-three-point-edit) is shown. `go_in` and `go_out` pause on the first and last included frames. `mark_all` selects the full item. `clear_in`, `clear_out` and `clear` remove one mark or both.
 - `play_range` plays the selection once. `loop` starts or stops repeating it. `play_around` plays through the source playhead and returns to it. Optional `before_ms` and `after_ms` each default to 2000 and the preview stays inside the loaded item. Read `rate`, `looping` and `play_around` for the playback speed, repetition and any temporary preview bounds and anchor.
 - The read-only `reference` action returns `data.source_file`, optional `data.clip_id`, `data.start_ms` and `data.end_ms`. With no marks it returns the entire loaded item. Load or dismiss an on-screen skim first. The top-level `reference` operation still addresses the timeline.
 - `hide` pauses the source and keeps its marks for `show`. `close` unloads it. Switching to A/B temporarily hides the source.
@@ -500,9 +500,31 @@ Use `timeline_marks` for a sequence or the active A/B version. Its clock is the 
 | `play`, `loop` | Play once through the last included picture or repeat the selection. Stop with `transport.pause`. |
 | `clear_in`, `clear_out`, `clear` | Remove one edge or both. A missing edge defaults to the corresponding timeline boundary. |
 
-Check `capabilities.timeline_marks_actions` for support. The command result and `state.timeline_marks` include the explicit `in_ms` and `out_ms` (nullable), the effective `range` with `start` and exclusive `end`, `duration_ms`, `frames`, `last_frame_ms`, `sequence_id` and `playback` (`once`, `loop` or null). The frame count includes an exact initial seek followed by output frame starts inside the interval. For a single pass, wait for `playing` to become false. A ready picture can appear before playback ends.
+Check `capabilities.timeline_marks_actions` for support. The command result and `state.timeline_marks` include the explicit `in_ms` and `out_ms` (nullable), the single-viewer `range` with `start` and exclusive `end`, `duration_ms`, `frames`, `last_frame_ms`, `sequence_id` and `playback` (`once`, `loop` or null). The frame count includes an exact initial seek followed by output frame starts inside the interval. For a single pass, wait for `playing` to become false. A ready picture can appear before playback ends.
 
 The `playback` watch cursor covers mark changes in active and parked tabs. Specify `target_sequence` to read or change a parked tab's marks without moving either playhead. Seek, zoom and playback require the active tab. Use `if_timeline` on writes to guard against a different edit. Changes to the edit keep marks at their timeline times, clipping or clearing them if the sequence gets shorter. Marks last for the open view and stay out of undo history, drafts and exports.
+
+### Preview a three-point edit
+
+With Source and Timeline open, set both marks on one side and one on the other. The missing edge follows the duration of the complete pair in milliseconds. Use the active sequence and guard writes with `if_timeline`. These operations never insert or overwrite footage.
+
+```jsonl
+{"op":"timeline_marks","action":"set","start_ms":1200,"end_ms":3200}
+{"op":"source_viewer","action":"load","source_file":"take.mov","source_ms":1800}
+{"op":"wait"}
+{"op":"source_viewer","action":"clear"}
+{"op":"source_viewer","action":"in"}
+{"op":"preview_marks","action":"state"}
+{"op":"preview_marks","action":"go"}
+```
+
+Check `capabilities.preview_marks_actions`. The read-only `state` action and `state.preview_marks` return null without three points or when the source is unavailable. The `playback` watch cursor tracks changes.
+
+- `viewer` is `source` or `timeline`. `edge` is the implied `in` or `out`. `at_ms` is that boundary, with Out exclusive. `go` pauses at the first or last included picture in that viewer.
+- `start_ms`, `end_ms` and `duration_ms` describe the available interval on that viewer's clock. `required_ms` describes the requested length. A positive `shortfall_ms` reports how much is missing. `fit` shortens the other viewer's selection to match, leaving three points.
+- `{"op":"preview_marks","action":"adjust","duration_ms":1500}` moves the corresponding explicit edge on the other side. Use 1 through `max_duration_ms`. Both In points stay fixed when adjusting Out, and both Out points stay fixed when adjusting In. During a pointer drag `dragging` is true and the reported interval is tentative.
+- `adopt` sets the fourth mark exactly and clears the preview. It fails while there is a shortfall. The original `state.source_viewer.range` and `state.timeline_marks.range` always describe each viewer's own explicit marks with open ends extended to the media bounds.
+- When `visible` is true, marked playback, looping, timeline zoom, snapping and the Source `reference` action follow the previewed interval on the affected side. A change to the interval stops an outdated loop. Use `{"op":"view","preview_marks":false}` to hide preview marks and use the single-viewer ranges again. The preference persists. `go_in` and `go_out` can still navigate to an implied edge while hidden.
 
 ### Mark a range in a recording
 
@@ -963,6 +985,8 @@ For a drag, send `{"op":"test_monitor","control":"transition-start","drag_px":16
 Use `A1` to open clip audio or `inspect-audio` to toggle the section. Drag `audio-gain` or `audio-balance` horizontally with `drag_px`. Set `down:true` to hold, then send the same control with `down:false` and no distance to release it. Click `audio-gain-value` or `audio-balance-value`, send `audio:-6.25` or `audio:50`, and finish with `key-enter` or `key-escape`. Use `audio-fade-in-here` and `audio-fade-out-here` to place fades at the playhead. Enter integer milliseconds in `audio-fade-in-value` or `audio-fade-out-value`. Clear a fade with `reset-audio-fade-in` or `reset-audio-fade-out`. The remaining controls are `audio-mute`, `reset-audio-gain`, `reset-audio-balance` and `audio-reset`.
 
 In a hidden sequence, use `test_monitor` with `previous-edit`, `next-edit`, `key-up` and `key-down` for V1 navigation. Use `play-reverse`, `stop-playback`, `play-forward` and `play-cut` to test playback. In a dual viewer, the left controls are `source-start`, `source-reverse`, `source-stop`, `source-play` and `source-end`. Wider viewers also show `step-back`, `step-forward`, `source-step-back` and `source-step-forward`. After starting playback, send `{"op":"wait","rendered":true}` to draw the active controls before pressing Stop in a hidden window.
+
+With three points in a hidden dual viewer, click `toggle-preview-marks` for visibility or `preview-mark-action` for fit or adoption. Click `preview-source`, `preview-timeline` or `preview-ruler` to jump to the implied edge. Use `drag_px` and `down:true` to inspect a pending adjustment. Release with `down:false` and no distance or cancel with `key-escape`.
 
 In a paused hidden sequence, click `timeline-snapping` or use `key-snapping` to exercise Option-N. Send `{"op":"test_monitor","control":"timeline-ruler","drag_px":-80,"down":true}` to drag from the ruler center and inspect `state.view.snap_target`. Release with `{"op":"test_monitor","control":"timeline-ruler","down":false}`. For an Option drag, start with `free-timeline-ruler` and use the same release.
 

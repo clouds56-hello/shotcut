@@ -67,6 +67,7 @@ pub(super) struct Studio {
   pub(super) playback_resolution: PlaybackResolution,
   pub(super) fixed_playhead: bool,
   pub(super) disable_snapping: bool,
+  pub(super) hide_preview_marks: bool,
 
   view: View,
   previous: Option<View>,
@@ -276,6 +277,10 @@ impl Review {
   }
   pub(super) fn clear_monitor_audition(&mut self) {
     self.studio.audition = None;
+  }
+  pub(super) fn marked_playback_range(&self) -> Option<&Range<u64>> {
+    let pass = self.studio.audition.as_ref()?;
+    (pass.target == MonitorTarget::Marks).then_some(&pass.range)
   }
   pub(super) fn marked_playback(&self) -> Option<Audition> {
     self

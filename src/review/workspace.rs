@@ -478,12 +478,14 @@ impl Render for Review {
     self.viewer.clear_frame();
     if !self.offscreen && !window.is_window_active() {
       self.jog = None;
+      self.preview_drag = None;
       self.tape.music_drag = None;
       self.tape.transition_drag = None;
       self.tape.video_drag = None;
       self.tape.gain_drag = None;
       self.tape.mixer_drag = None;
     }
+    self.check_marked_playback(cx);
     self.check_audio_entry(window);
     self.check_transition_entry(window);
     self.check_transition_trim(window);
@@ -536,6 +538,8 @@ impl Render for Review {
     div()
       .id("clip-review")
       .track_focus(&self.focus)
+      .capture_any_mouse_up(cx.listener(Self::finish_preview_drag))
+      .on_mouse_up_out(MouseButton::Left, cx.listener(Self::finish_preview_drag))
       .capture_any_mouse_up(cx.listener(Self::finish_jog))
       .on_mouse_up_out(MouseButton::Left, cx.listener(Self::finish_jog))
       .capture_any_mouse_up(cx.listener(Self::finish_wipe))
@@ -557,6 +561,14 @@ impl Render for Review {
       .on_mouse_up_out(MouseButton::Left, cx.listener(Self::finish_resize))
       .key_context("ClipReview")
       .capture_key_down(cx.listener(|view, event: &gpui::KeyDownEvent, w, cx| {
+        if view.preview_drag.is_some() {
+          if event.keystroke.key == "escape" {
+            view.preview_drag = None;
+            cx.notify();
+          }
+          cx.stop_propagation();
+          return;
+        }
         if view.jog.is_some() {
           if event.keystroke.key == "escape" {
             view.cancel_jog(w, cx);
@@ -754,6 +766,9 @@ impl Render for Review {
             body.child(self.audio_drag_layer(cx))
           })
           .when(self.dragging_wipe(), |body| body.child(self.wipe_layer(cx)))
+          .when(self.preview_drag.is_some(), |body| {
+            body.child(self.preview_drag_layer(cx))
+          })
           .when(self.jog.is_some(), |body| body.child(self.jog_layer(cx)))
           .when(self.dragged_mark().is_some(), |body| {
             body.child(self.mark_drag_layer(cx))

@@ -69,7 +69,7 @@ impl Review {
           end: frame.end_ms,
         },
         frame.source_ms,
-        s.range(),
+        self.source_play_range(),
         SOURCE,
       ),
       Pane::Timeline => (
@@ -80,11 +80,12 @@ impl Review {
           end: self.tape_duration(),
         },
         self.tape_position(),
-        self.tape.marked_range(),
+        self.timeline_play_range(),
         ACCENT,
       ),
     };
-    let base = div().flex_none().h(px(15.)).bg(rgb(PANEL)).px_2();
+    const INSET: f32 = 8.;
+    let base = div().flex_none().h(px(15.)).bg(rgb(PANEL)).px(px(INSET));
     if span.start >= span.end {
       return base;
     }
@@ -175,6 +176,25 @@ impl Review {
             PLAYHEAD
           })),
       )
+      .when_some(self.visible_mark(side), |d, mark| {
+        let id = match side {
+          Pane::Source => "preview-source",
+          Pane::Timeline => "preview-timeline",
+        };
+        let track = (f32::from(width) - 2. * INSET).max(12.);
+        let at = (span.fraction(mark.at()) * track - 6.).clamp(0., track - 12.);
+        d.child(
+          self
+            .preview_grip(
+              mark,
+              id,
+              viewport::Viewport::fit(span.end - span.start),
+              track,
+              cx,
+            )
+            .left(px(at)),
+        )
+      })
       .on_mouse_down(
         MouseButton::Left,
         cx.listener(move |v, e: &MouseDownEvent, w, cx| {

@@ -2049,6 +2049,8 @@ mod media_pool;
 mod monitor;
 #[path = "agent_live/play_around.rs"]
 mod play_around;
+#[path = "agent_live/preview_marks.rs"]
+mod preview_marks;
 #[path = "agent_live/recordings.rs"]
 mod recordings;
 #[path = "agent_live/resume.rs"]

@@ -384,6 +384,7 @@ impl Review {
   fn pause_clock(&mut self, id: Target, window: &mut Window, cx: &mut Context<Self>) -> bool {
     if self.notes.composing()
       || self.jog.is_some()
+      || self.preview_drag.is_some()
       || self.tape.dragging()
       || self.scrub.is_some()
       || self.source_viewer_dragging()

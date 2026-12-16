@@ -174,7 +174,7 @@ impl Review {
     }
     if matches!(zoom, Zoom::Clip)
       && !self.comparison.active()
-      && let Some(range) = self.tape.marked_range()
+      && let Some(range) = self.timeline_play_range()
     {
       self.zoom_to_marks(range, cx);
       self.focus_player(window, cx);

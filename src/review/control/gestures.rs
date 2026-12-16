@@ -264,6 +264,10 @@ impl Review {
     let moving_jog = self.jog.is_some_and(|j| j.control() == control);
     let jog_input = jog || control == "key-escape" && self.jog.is_some();
     let slider_drag = jog
+      || matches!(
+        control,
+        "preview-source" | "preview-timeline" | "preview-ruler"
+      )
       || music_drag
       || transition_curve
       || mixer_drag
@@ -437,6 +441,10 @@ impl Review {
           || hold_drag != drag_px.is_some()
           || !hold_drag
             && !moving_jog
+            && !self
+              .preview_drag
+              .as_ref()
+              .is_some_and(|drag| drag.control == control)
             && self.tape.music_drag.is_none()
             && self.tape.mixer_drag.is_none()
             && self.tape.gain_drag.is_none()

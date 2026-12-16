@@ -185,6 +185,7 @@ pub struct Review {
   focus: FocusHandle,
   clock: playhead::Clock,
   jog: Option<playhead::Jog>,
+  preview_drag: Option<source_viewer::PreviewDrag>,
   transition_entry: Option<tape::TransitionEntry>,
   transition_trim: Option<tape::TransitionTrim>,
   video_entry: Option<tape::VideoEntry>,
@@ -345,6 +346,7 @@ impl Review {
       focus,
       clock: playhead::Clock::new(cx),
       jog: None,
+      preview_drag: None,
       transition_entry: None,
       transition_trim: None,
       video_entry: None,
@@ -413,6 +415,7 @@ impl Review {
       sequence_widths: self.studio.panels.widths,
       fixed_playhead: self.studio.fixed_playhead,
       disable_snapping: self.studio.disable_snapping,
+      hide_preview_marks: self.studio.hide_preview_marks,
       playback_resolution: self.studio.playback_resolution,
     }
   }
@@ -422,6 +425,7 @@ impl Review {
     self.panel_drag = None;
     self.slider_drag = None;
     self.jog = None;
+    self.preview_drag = None;
     self.viewer = viewer::Interaction::default();
     self.panels.viewer = viewer::Settings::default();
     self.studio.panels.viewer = viewer::Settings::default();
@@ -434,6 +438,7 @@ impl Review {
     self.studio.tracks = layout.tracks.validated().unwrap_or_default();
     self.studio.fixed_playhead = layout.fixed_playhead;
     self.studio.disable_snapping = layout.disable_snapping;
+    self.studio.hide_preview_marks = layout.hide_preview_marks;
     self.studio.playback_resolution = layout.playback_resolution;
     self.studio.playback_options = false;
     self.set_timeline_options(false);

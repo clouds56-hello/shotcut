@@ -100,7 +100,7 @@ Press **I** where the action starts and **O** on the last frame you want to see.
 - Drag either amber handle to adjust the range. Escape cancels the drag. Shift-click an In or Out button to jump there, or Option-click it to clear that edge.
 - Click the amber duration or press **Z** to zoom to the range. **Shift-Z** returns to the full timeline.
 - Press **/** to watch once and stop on the last included picture. **⌘L** starts or stops a loop. **Option-/** previews the area around the playhead without changing the marks.
-- Press **Option-X** to clear both marks. A single mark extends to the opposite end of the timeline.
+- Press **Option-X** to clear both marks. A single mark extends to the opposite end of the timeline unless a [preview mark](#preview-a-three-point-edit) supplies the other edge.
 
 Every open timeline has its own temporary marks. The two A/B versions keep independent ranges. Source marks stay separate. Setting a range leaves edits, saved versions and exports unchanged.
 
@@ -206,6 +206,17 @@ Press **D** on a timeline to see the original on the left and your cut on the ri
 - **Space**, **J/K/L**, **Left/Right**, **Home/End** and the mark shortcuts follow the active viewer. Use **I** and **O** to select the action, **/** to play it once and **Command-L** to loop. The other playhead and marks stay in place. When both pictures play, you hear the timeline. Source respects master mute and has its own mute button.
 - In Source, **X** selects the whole loaded clip or recording. **Shift-I** and **Shift-O** jump to the first and last selected frames. Use **Option-I**, **Option-O** or **Option-X** to clear either or both marks. Click the copy icon beside the selection duration or press **Command-C** to copy the [source times for the agent](docs/agent.md#use-the-source-viewer-alongside-the-timeline). Loading a different source clears the range.
 - Press **D** to hide Source and keep the frame, marks and keyboard target for next time. **Shift-Q** compares both frames at the nearest cut. **Shift-V** compares versions. Returning from either comparison restores Source paused.
+
+### Preview a three-point edit
+
+Mark a two-second section on the timeline. Press **Q** to switch to Source and set **I** on the first frame you want. A hollow Out handle shows where the two seconds would end. You can also start with an Out point, or mark both ends in Source and just one on the timeline.
+
+- Click the hollow handle or press **Shift-I** or **Shift-O** to inspect the first or last included frame. **/** plays the preview. Loop, timeline zoom and copying the source range also use the highlighted interval.
+- Drag the hollow handle to move the matching edge in the other viewer. Both durations update as you drag. Release to apply or press **Esc** to cancel. Hold **Option** to bypass timeline snapping.
+- While paused, click the checkmark to set the missing point. If the interval runs past the media boundary, the viewer shows the missing time. Click the fit icon to shorten the other selection, then check the result before setting the fourth point.
+- The four-corner icon beside the Timeline speaker toggles preview marks. When hidden, a single mark extends to the media boundary for playback and copying. The jump shortcuts can still find the implied point.
+
+These controls change the selection only. They leave the edit and its history intact.
 
 ### Inspect the timeline
 

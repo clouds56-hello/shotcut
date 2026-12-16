@@ -88,6 +88,20 @@ impl Review {
       let Some(handle_x) = marks.handles[edge as usize] else {
         continue;
       };
+      if let Some(mark) = self
+        .visible_mark(source_viewer::Pane::Timeline)
+        .filter(|m| m.edge == edge)
+      {
+        layer = layer.child(
+          self
+            .preview_grip(mark, "preview-ruler", self.tape.viewport, width, cx)
+            .left(px(handle_x))
+            .top(px(2.))
+            .bottom_auto()
+            .h(px(lanes::RULER - 4.)),
+        );
+        continue;
+      }
       let bounds = bounds.clone();
       let title = format!("Adjust timeline {label}   {}", format_time(at));
       let line = || div().w(px(1.)).h(px(8.)).bg(rgb(BASE));
@@ -149,7 +163,7 @@ impl Review {
     cx: &Context<Self>,
   ) -> Div {
     use TimelineMarks::*;
-    let range = self.tape.marked_range();
+    let range = self.timeline_play_range();
     let (start, end) = self.tape.mark_edges();
     let compact = width < px(1000.);
     let control = |id: &'static str, icon, selected, title: &'static str, action| {

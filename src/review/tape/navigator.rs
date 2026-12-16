@@ -95,7 +95,7 @@ impl Review {
     let viewport = self.tape.viewport;
     let full = Viewport::fit(viewport.duration());
     let cuts = self.navigator_divisions(full);
-    let selection = self.tape.marked_range();
+    let selection = self.timeline_play_range();
     let selected = position
       .filter(|_| viewport.fitted())
       .and_then(|at| self.navigator_selection(at));

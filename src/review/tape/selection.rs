@@ -183,9 +183,12 @@ impl Review {
         if parked.is_some() {
           return Err("Open the target tab to seek, play or zoom.".into());
         }
-        let range = target
-          .tape
-          .marked_range()
+        let range = self
+          .implied_range(
+            source_viewer::Pane::Timeline,
+            matches!(action, GoIn {} | GoOut {}),
+          )
+          .or_else(|| target.tape.marked_range())
           .ok_or("Mark a timeline range first.")?;
         match action {
           GoIn {} | GoOut {} => {

@@ -140,6 +140,13 @@ impl Review {
       }
     }
     if op != Operation::Mark {
+      if let Some(mark) = self.visible_mark(source_viewer::Pane::Timeline) {
+        let target = match mark.edge {
+          marks::Mark::In => Target::In,
+          marks::Mark::Out => Target::Out,
+        };
+        grid.add(mark.at(), target, None);
+      }
       if let Some(at) = self.tape.timeline_marks.start {
         grid.add(at, Target::In, None);
       }
@@ -173,7 +180,11 @@ impl Review {
   }
 
   pub(in crate::review) fn snap_target(&self) -> Option<Point> {
-    self.tape.drag.as_ref()?.snapped
+    self
+      .preview_drag
+      .as_ref()
+      .and_then(|d| d.snapped)
+      .or_else(|| self.tape.drag.as_ref()?.snapped)
   }
 
   pub(super) fn snap_guide(&self, width: f32, height: f32) -> Option<Div> {

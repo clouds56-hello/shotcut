@@ -154,7 +154,7 @@ impl Review {
         toolbar_width -= px(38.);
       }
       if !self.comparison.active()
-        && let Some(range) = self.tape.marked_range()
+        && let Some(range) = self.timeline_play_range()
       {
         let digits = format_time(range.end - range.start).len() as f32;
         toolbar_width -= px(3. * 28. + 4. * 2. + 8. + digits * 7.);
@@ -547,8 +547,7 @@ impl Review {
     let down = geometry.clone();
     let mark_bounds = geometry.clone();
     let marks = self
-      .tape
-      .marked_range()
+      .timeline_play_range()
       .filter(|_| preview && !self.comparison.active())
       .map(|range| selection::RulerMarks::new(viewport, track_width, range));
     let drag = geometry.clone();
