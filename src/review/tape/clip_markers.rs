@@ -91,12 +91,19 @@ impl Review {
         ranges.push(x..right);
       }
     }
+    let offset = if self.studio.tracks.hide_reuse || self.reuses().items.is_empty() {
+      2.
+    } else if self.reuses().stacked {
+      10.
+    } else {
+      6.
+    };
     overlays.bands.extend(ranges.into_iter().map(|span| {
       div()
         .absolute()
         .left(px(span.start))
         .w(px(span.end - span.start))
-        .top(px(2.))
+        .top(px(offset))
         .h(px(4.))
         .bg(rgb(BLUE))
         .border_y_1()

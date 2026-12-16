@@ -119,21 +119,31 @@ impl Review {
     self.follow_shot_side(marker.row, marker.tape_ms);
     self.clear_skim(cx);
     if inspect {
-      self.set_panels(Some(true), None);
-      self.studio.set_pool_mode(studio::PoolMode::Index);
-      self.studio.index_filter = studio::IndexFilter::Markers;
-      if self
-        .index_rows(&self.tape, studio::IndexFilter::Markers, true, cx)
-        .position(index)
-        .is_none()
-      {
-        self.pool_search.update(cx, |search, cx| search.clear(cx));
-      }
+      self.reveal_index(studio::IndexFilter::Markers, index, cx);
     }
     self.seek_tape(marker.tape_ms, 0., cx);
     self.point_index = Some(marker.point);
     self.studio.index_focus.set(None);
     Ok(())
+  }
+
+  pub(super) fn reveal_index(
+    &mut self,
+    filter: studio::IndexFilter,
+    index: usize,
+    cx: &mut Context<Self>,
+  ) {
+    self.assets.close_dock();
+    self.set_panels(Some(true), None);
+    self.studio.set_pool_mode(studio::PoolMode::Index);
+    self.studio.index_filter = filter;
+    if self
+      .index_rows(&self.tape, filter, true, cx)
+      .position(index)
+      .is_none()
+    {
+      self.pool_search.update(cx, |search, cx| search.clear(cx));
+    }
   }
 
   pub(in crate::review) fn require_sequence_seek(&self) -> Result<(), String> {

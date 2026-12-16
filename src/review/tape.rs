@@ -21,6 +21,7 @@ mod order;
 mod overview;
 mod placements;
 mod recordings;
+mod reuse;
 pub(super) use recordings::SourceRequest;
 mod ruler;
 mod selection;

@@ -159,6 +159,35 @@ impl Review {
       studio::IndexFilter::All
     });
     let rows = self.index_rows(tape, filter, pool, cx);
+    if filter == studio::IndexFilter::Reused {
+      let reuse = tape.reuses(view.clips);
+      let items = (offset..rows.len())
+        .take(limit)
+        .filter_map(|row| {
+          let index = rows.get(row)?;
+          let item = reuse.items[index];
+          let key = tape.shot_key(item.row);
+          let clip = view.clip_at(key);
+          Some(json!({
+            "index_reuse":index+1, "group":item.group+1,
+            "shot":item.row+1, "shot_id":view.shot_id(key), "clip_id":clip.segment_id,
+            "source_file":clip.source_file, "start_ms":item.source_ms, "end_ms":item.source_end_ms,
+            "timeline_start_ms":item.tape_ms, "timeline_end_ms":item.tape_end_ms,
+            "duration_ms":item.tape_end_ms-item.tape_ms, "seek_ms":item.tape_ms,
+          }))
+        })
+        .collect::<Vec<_>>();
+      let active = if parked.is_some() {
+        reuse.at(view.position, timing.at(view.position).map(|p| p.0))
+      } else {
+        self.current_reuse()
+      };
+      return Ok(json!({
+        "timeline_id":view.timeline_id(), "sequence_id":tape.sequence_id,
+        "active_reuse":active.map(|n| n+1), "group_count":reuse.groups,
+        "reuse_count":reuse.items.len(), "total":rows.len(), "offset":offset, "reused":items,
+      }));
+    }
     if filter == studio::IndexFilter::Markers {
       let markers = (offset..rows.len())
         .take(limit)

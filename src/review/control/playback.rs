@@ -31,6 +31,7 @@ pub(super) struct Seek {
   tape_ms: Option<u64>,
   event: Option<usize>,
   index_marker: Option<usize>,
+  index_reuse: Option<usize>,
   key_index: Option<usize>,
   inspector_section: Option<studio::Section>,
   #[serde(default)]
@@ -112,6 +113,7 @@ impl Review {
       if target.tape_ms.is_some()
         || target.event.is_some()
         || target.index_marker.is_some()
+        || target.index_reuse.is_some()
         || target.key_index.is_some()
         || target.inspector_section.is_some()
         || target.inspect
@@ -125,8 +127,9 @@ impl Review {
       self.require_frame()?;
       return self.seek_source_time(&value, cx);
     }
-    if let Some(number) = target.index_marker {
-      if target.tape_ms.is_some()
+    if let Some(number) = target.index_marker.or(target.index_reuse) {
+      if (target.index_marker.is_some() && target.index_reuse.is_some())
+        || target.tape_ms.is_some()
         || target.event.is_some()
         || target.key_index.is_some()
         || target.inspector_section.is_some()
@@ -135,7 +138,11 @@ impl Review {
         || target.shot_id.is_some()
         || target.source_ms.is_some()
       {
-        return Err("Use index_marker alone on an open sequence.".into());
+        return Err("Use index_marker or index_reuse alone on an open sequence.".into());
+      }
+      if target.index_reuse.is_some() {
+        let index = number.checked_sub(1).ok_or("Reuse numbers start at one.")?;
+        return self.seek_reuse(index, target.inspect, cx);
       }
       let index = number
         .checked_sub(1)

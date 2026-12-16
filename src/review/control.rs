@@ -652,6 +652,9 @@ impl Review {
     view["source_match_menu"] = self.match_menu_state();
     view["index_filter"] = json!(sequence.then_some(self.studio.index_filter));
     view["timeline_markers"] = json!(sequence.then_some(!self.studio.tracks.hide_clip_markers));
+    view["timeline_reuse"] = json!(sequence.then_some(!self.studio.tracks.hide_reuse));
+    view["reuse_count"] = json!(sequence.then(|| self.reuses().items.len()));
+    view["index_reuse"] = json!(sequence.then(|| self.current_reuse().map(|i| i + 1)));
     view["viewer_markers"] = json!(panels.viewer.markers);
     view["source_monitor"] = self.source_monitor_state();
     view["viewer_tools_target"] =
@@ -1024,9 +1027,11 @@ impl Review {
           "loop",
           "zoom"
         ]);
-        capabilities["index_filters"] = json!(["all", "transitions", "markers"]);
+        capabilities["index_filters"] = json!(["all", "transitions", "markers", "reused"]);
         capabilities["event_base"] = json!(1);
         capabilities["index_marker_base"] = json!(1);
+        capabilities["index_reuse_base"] = json!(1);
+        capabilities["timeline_reuse"] = json!(true);
         capabilities["timeline_markers"] = json!(true);
         capabilities["viewer_markers"] = json!(true);
         capabilities["library_source_file"] = json!(true);

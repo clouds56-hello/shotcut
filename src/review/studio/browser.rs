@@ -275,6 +275,7 @@ impl Review {
   pub(in crate::review) fn sequence_library(&self, width: u16, cx: &mut Context<Self>) -> Div {
     let mode = self.studio.pool_mode;
     let placeholder = match (mode, self.studio.index_filter) {
+      (PoolMode::Index, IndexFilter::Reused) => "Find reused footage    ⌘F",
       (PoolMode::Index, IndexFilter::Markers) => "Find markers    ⌘F",
       (PoolMode::Index, IndexFilter::Transitions) => "Find transitions    ⌘F",
       (PoolMode::Index, _) => "Find edits    ⌘F",

@@ -68,6 +68,28 @@ fn include_thumbnail(count: usize, track_width: f32, left: f32, right: f32) -> b
 }
 
 impl Review {
+  // Paint behind trim and marker controls. Even a bar spanning the entire
+  // track is decoration and must never intercept scrubbing or drag handles.
+  fn reuse_bars(&self, width: f32) -> impl Iterator<Item = Div> + '_ {
+    let viewport = self.tape.viewport;
+    self
+      .reuses()
+      .visible(viewport.start()..viewport.end())
+      .map(move |(_, item)| {
+        let left = (viewport.fraction(item.tape_ms) as f32 * width).min(width - 1.);
+        let right = viewport.fraction(item.tape_end_ms) as f32 * width;
+        div()
+          .absolute()
+          .top(px(if item.second_lane { 6. } else { 2. }))
+          .left(px(left))
+          .w(px((right - left).max(1.)))
+          .h(px(4.))
+          .bg(rgb(item.color()))
+          .border_b_1()
+          .border_color(rgb(BASE))
+      })
+  }
+
   pub(in crate::review) fn tape_overview(
     &self,
     width: Pixels,
@@ -538,6 +560,13 @@ impl Review {
           .children(filmstrip)
           .children(cells)
           .children(overlays.bands)
+          .when(
+            preview
+              && !self.studio.tracks.hide_reuse
+              && !self.tape.moving_shot()
+              && !self.comparison.active(),
+            |track| track.children(self.reuse_bars(track_width)),
+          )
           .children(selection)
           .children(overlays.anchors),
       )

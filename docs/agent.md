@@ -309,6 +309,18 @@ Send `{"op":"media_pool","action":"back"}` to return to the list, search, scroll
 
 The V1 context menu offers the same two destinations. Agents can call `reveal` directly. To display the menu, use `{"op":"media_pool","action":"menu","shot_id":"turn"}`. Omit `shot_id` to dismiss it. Read `state.view.source_menu` for the targeted shot and clip IDs and the highlighted choice. The menu closes when the shot changes under it.
 
+### Find reused footage
+
+Send `{"op":"edit_index","filter":"reused","offset":0,"limit":100}` to read the current sequence or add `target_sequence` for a parked tab. Each item in `reused` is one occurrence in timeline order. The response includes `timeline_id`, `group_count`, unfiltered `reuse_count`, matching `total` and the one-based `active_reuse` under the playhead, or null. Pages contain up to 500 rows.
+
+The index finds source intervals used by at least two placements of the same recording. Linked clips use the linked file path. Other clips use the source collection and filename. Separate recordings, still images, clips that only touch at a cut and a single shot holding one frame do not count. This check uses source timestamps and never decodes media or compares pixels.
+
+- Each result includes one-based `index_reuse`, `group` and `shot`, plus `shot_id`, `clip_id` and `source_file`. Groups are numbered by first appearance. A connected range of overlapping uses can contain different trims. Check the per-shot `start_ms` and `end_ms` before comparing the shots.
+- `timeline_start_ms`, `timeline_end_ms` and `duration_ms` include speed changes, holds and transition handles. Both clocks use exclusive ends. The two sides of a dissolve can have overlapping record times.
+- Send `{"op":"seek","index_reuse":2,"if_timeline":"CURRENT_ID"}` with the returned ID to pause at `seek_ms` on the requested input. Add `inspect:true` to reveal the row. The viewer clears a search that would hide the target. Read the index again after an edit because the occurrence and group numbers can change.
+- Use `{"op":"view","media_pool":true,"library_mode":"index","index_filter":"reused","library_query":"turn"}` to search shot IDs, clip IDs and filenames. Read `{"op":"edit_index","pool":true}` for the filtered list. Paging and searches preserve the original occurrence numbers.
+- Set `{"op":"view","timeline_reuse":false}` to hide the bars on V1. The default is on and the preference persists with `--resume`. The index remains available. Watch `view` for `timeline_reuse`, `reuse_count` and `index_reuse`. These are null outside sequences.
+
 ### Find clip markers in the edit
 
 Read `{"op":"edit_index","filter":"markers"}` for the open sequence, or include `target_sequence` for a parked sequence. Each row in `markers` represents one retained use of a clip time point. A repeated shot can have its own trim and speed. The response includes `marker_count` before filtering, matching `total`, `active_marker` and the usual zero-based `offset` and `limit` pagination. A plain `edit_index` still returns shot and transition events with their original numbers.

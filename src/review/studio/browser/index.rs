@@ -2,6 +2,7 @@
 //! which positions appear in the list, including for the agent's pool view.
 use super::*;
 mod markers;
+mod reuse;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -10,6 +11,7 @@ pub(in crate::review) enum IndexFilter {
   All,
   Transitions,
   Markers,
+  Reused,
 }
 
 impl Review {
@@ -29,6 +31,19 @@ impl Review {
     };
     if filter == IndexFilter::Markers {
       return self.marker_rows(tape, &query);
+    }
+    if filter == IndexFilter::Reused {
+      let reuse = tape.reuses(&self.library.clips);
+      return PoolRows::search(reuse.items.len(), &query, |i| {
+        let key = tape.shot_key(reuse.items[i].row);
+        let clip = &self.library.clips[tape.placements.source(key)];
+        [
+          tape.shot_name(&self.library.clips, key),
+          &clip.segment_id,
+          &clip.source_file,
+          clip.recording_name(),
+        ]
+      });
     }
     let hits = (transitions || !query.is_empty()).then(|| {
       let terms: Vec<_> = query.split_whitespace().collect();
@@ -157,14 +172,20 @@ impl Review {
     let overlaps = total - self.tape.keys().len();
     let count = rows.len();
     let markers = filter == IndexFilter::Markers;
+    let reused = filter == IndexFilter::Reused;
+    let reuse_count = self.reuses().items.len();
     let tab = |id: &'static str, label: &str, value: IndexFilter, full| {
       let matched = if value == filter { count } else { full };
       let tip = format!("{label}    {matched} of {full}");
-      let compact = width < 288 && value == IndexFilter::Transitions;
+      let (icon, color) = match value {
+        IndexFilter::All => (Icon::EditIndex, TEXT),
+        IndexFilter::Transitions => (Icon::Transition, TRANSITION),
+        IndexFilter::Markers => (Icon::Marker, SPEED),
+        IndexFilter::Reused => (Icon::Reuse, 0xffac45),
+      };
+      let compact = width < 304 || (width < 394 && value != filter);
       let caption = if compact {
         String::new()
-      } else if width < 240 && value != filter {
-        label.to_owned()
       } else {
         format!("{label}  {matched}")
       };
@@ -179,10 +200,9 @@ impl Review {
           compact,
           |t| {
             t.gap_1()
-              .flex_none()
-              .min_w(px(43.))
-              .child(Icon::Transition.glyph(TRANSITION).size(px(14.)))
-              .child(matched.to_string())
+              .when_else(width < 304, |t| t.flex_1(), |t| t.w(px(54.)).flex_none())
+              .child(icon.glyph(color).size(px(14.)).flex_none())
+              .child(div().truncate().min_w(px(0.)).child(matched.to_string()))
           },
           |t| t.flex_1(),
         );
@@ -211,9 +231,17 @@ impl Review {
         "Markers",
         IndexFilter::Markers,
         self.tape.clip_markers().len(),
+      ))
+      .child(tab(
+        "index-reused",
+        "Reused",
+        IndexFilter::Reused,
+        reuse_count,
       ));
     let panel = self.pool_panel(width, tabs, cx);
-    let current = if markers {
+    let current = if reused {
+      self.current_reuse()
+    } else if markers {
       self.current_index_marker()
     } else {
       self.tape.event_at(self.tape_position())
@@ -233,7 +261,11 @@ impl Review {
     }
     if count == 0 {
       return panel.child(div().px_3().py_2().text_color(rgb(MUTED)).child(
-        if markers && self.tape.clip_markers().is_empty() {
+        if reused && reuse_count == 0 {
+          "No repeated source ranges in this cut."
+        } else if reused {
+          "No matching reused footage"
+        } else if markers && self.tape.clip_markers().is_empty() {
           "No clip markers in the retained footage."
         } else if markers {
           "No matching markers"
@@ -245,7 +277,9 @@ impl Review {
       ));
     }
     let columns = Columns(width);
-    let label = if markers {
+    let label = if reused {
+      div().child("Reused")
+    } else if markers {
       self.marker_navigation(&rows, cx)
     } else {
       div().child("Event")
@@ -256,7 +290,9 @@ impl Review {
       range
         .filter_map(|line| {
           let index = rows.get(line)?;
-          if markers {
+          if reused {
+            view.reuse_item(index, columns, Some(index) == current, &entity)
+          } else if markers {
             view.marker_item(index, columns, Some(index) == current, &entity)
           } else {
             view.index_item(index, columns, Some(index) == current, &entity)

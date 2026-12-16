@@ -11,6 +11,7 @@ pub(crate) struct TapeMap {
   pub(super) events: Vec<super::EditEvent>,
   rows: HashMap<usize, usize>,
   pub(super) markers: Vec<ClipMarker>,
+  pub(super) reuse: OnceLock<super::reuse::Reuses>,
   recording_starts: Vec<usize>,
   pub(super) by_recording: OnceLock<HashMap<String, Vec<usize>>>,
 }
@@ -262,6 +263,7 @@ impl TapeMap {
       rows,
       recording_starts: Vec::new(),
       by_recording: OnceLock::new(),
+      reuse: OnceLock::new(),
     }
   }
 
@@ -588,6 +590,47 @@ mod tests {
       framing: None,
       recommended_camera_path: None,
     }
+  }
+
+  #[test]
+  fn only_matching_recordings_contribute_to_reused_video_ranges() {
+    let mut clips = [
+      clip(10, 610),
+      clip(50, 600),
+      clip(100, 500),
+      clip(120, 540),
+      clip(200, 400),
+      clip(280, 350),
+      clip(300, 450),
+      clip(360, 430),
+    ];
+    clips[1].source_collection = "another camera".into();
+    clips[2].linked_source = Some("one/source.mp4".into());
+    clips[3].linked_source = Some("two/source.mp4".into());
+    clips[4].image_sha256 = Some("a".repeat(64));
+    clips[5].image_sha256 = clips[4].image_sha256.clone();
+    clips[6].linked_source = clips[2].linked_source.clone();
+    clips[6].source_file = "previous-name.mp4".into();
+    let tape = super::super::SourceTape {
+      map: TapeMap::new(&clips, &[0, 1, 2, 3, 4, 5, 6, 7]),
+      ..Default::default()
+    };
+    let reuse = tape.reuses(&clips);
+    assert_eq!(reuse.groups, 2);
+    let uses: Vec<_> = reuse
+      .items
+      .iter()
+      .map(|r| (r.row, r.group, r.source_ms, r.source_end_ms))
+      .collect();
+    assert_eq!(
+      uses,
+      [
+        (0, 0, 360, 430),
+        (2, 1, 300, 450),
+        (6, 1, 300, 450),
+        (7, 0, 360, 430)
+      ]
+    );
   }
 
   #[test]

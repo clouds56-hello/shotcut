@@ -68,6 +68,7 @@ pub(super) enum Icon {
   Grid,
   List,
   EditIndex,
+  Reuse,
   Transition,
   Overlap,
   StartOnCut,
@@ -257,6 +258,7 @@ impl Icon {
       Self::StartOnCut => glyph!("M4 2v16 M4 6h14v8H4 M4 6l14 8"),
       Self::CenterOnCut => glyph!("M10 2v16 M2 6h16v8H2z M2 6l16 8"),
       Self::EndOnCut => glyph!("M16 2v16 M16 6H2v8h14 M2 6l14 8"),
+      Self::Reuse => glyph!("M2 3h12v3H6v7H2z M6 7h12v10H6z M9 10h6 M9 14h6"),
       Self::EditIndex => {
         glyph!("M4 2v16 M2 5h4 M2 10h4 M2 15h4 M9 4h9v2H9z M9 9h6v2H9z M9 14h8v2H9z")
       }

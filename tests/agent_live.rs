@@ -2038,6 +2038,8 @@ mod play_around;
 mod recordings;
 #[path = "agent_live/resume.rs"]
 mod resume;
+#[path = "agent_live/reuse.rs"]
+mod reuse;
 #[path = "agent_live/sequence_tabs.rs"]
 mod sequence_tabs;
 #[path = "agent_live/timeline_marks.rs"]

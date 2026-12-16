@@ -72,6 +72,7 @@ impl Review {
       .border_t_1()
       .border_color(rgb(BORDER))
       .child(self.pin_button("options-pin", cx))
+      .child(self.reuse_button(cx))
       .child(div().h(px(17.)).w(px(1.)).bg(rgb(BORDER)))
       .child(div().text_color(rgb(MUTED)).child("Thumbnails"))
       .child(
@@ -104,7 +105,7 @@ impl Review {
           "reset-track-layout",
           Icon::Reset,
           false,
-          "Restore automatic track heights, filmstrip and clip markers",
+          "Restore automatic track heights, filmstrip, clip markers and reuse indicators",
         )
         .on_click(cx.listener(|v, _, w, cx| {
           v.studio.tracks = TrackLayout::default();
@@ -125,6 +126,25 @@ impl Review {
           cx.notify();
         })),
       )
+  }
+
+  fn reuse_button(&self, cx: &Context<Self>) -> Stateful<Div> {
+    let shown = !self.studio.tracks.hide_reuse;
+    let action = if shown { "Hide" } else { "Show" };
+    let tip = format!(
+      "{action} reused footage on V1    {} occurrences in Edit Index",
+      self.reuses().items.len()
+    );
+    let button = icon_button("timeline-reuse", Icon::Reuse, shown, tip).on_click(cx.listener(
+      move |v, _, w, cx| {
+        v.studio.tracks.hide_reuse = shown;
+        v.focus_player(w, cx);
+        cx.notify();
+      },
+    ));
+    #[cfg(feature = "visual-tests")]
+    let button = button.child(self.measure_monitor("timeline-reuse"));
+    button
   }
 
   fn height_slider(&self, track: Track, actual: f32, cx: &Context<Self>) -> Div {

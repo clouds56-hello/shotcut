@@ -53,6 +53,30 @@ impl Lanes {
 }
 
 impl Review {
+  fn reuse_index_button(&self, cx: &Context<Self>) -> Stateful<Div> {
+    let tip = format!(
+      "Find reused footage in the Edit Index    {} occurrences",
+      self.reuses().items.len()
+    );
+    let button = icon_button("v1-reuse-index", Icon::Reuse, false, tip)
+      .size(px(21.))
+      .mr(px(2.))
+      .on_click(cx.listener(|v, _, w, cx| {
+        v.clear_skim(cx);
+        v.reveal_index(
+          studio::IndexFilter::Reused,
+          v.current_reuse().unwrap_or(0),
+          cx,
+        );
+        v.studio.index_focus.set(None);
+        v.focus_player(w, cx);
+        cx.notify();
+      }));
+    #[cfg(feature = "visual-tests")]
+    let button = button.child(self.measure_monitor("v1-reuse-index"));
+    button
+  }
+
   pub(super) fn track_headers(
     &self,
     lanes: Lanes,
@@ -93,6 +117,9 @@ impl Review {
         )
         .child(label)
     };
+    let markers = !self.tape.clip_markers().is_empty();
+    let reused = !self.studio.tracks.hide_reuse && !self.reuses().items.is_empty();
+    let video_label = if markers && reused { "" } else { "Video" };
     let volume = self.volume_tools(music, cx);
     let header_height = if volume.is_some() { 22. } else { music };
     div()
@@ -122,12 +149,11 @@ impl Review {
             "V1",
             Section::Overview,
             "Inspect Video at the playhead".into(),
-            track("V1", "Video", video, VIDEO).flex_1(),
+            track("V1", video_label, video, VIDEO).flex_1(),
             cx,
           ))
-          .when(!self.tape.clip_markers().is_empty(), |d| {
-            d.child(self.clip_marker_button(cx))
-          }),
+          .when(reused, |d| d.child(self.reuse_index_button(cx)))
+          .when(markers, |d| d.child(self.clip_marker_button(cx))),
       )
       .when(audio > 0., |d| {
         let tools = self.clip_gain_tools(audio, cx);

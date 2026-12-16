@@ -95,6 +95,7 @@ pub(crate) enum TimelineThumbnails {
 pub(crate) struct TrackLayout {
   pub(crate) thumbnails: TimelineThumbnails,
   pub(crate) hide_clip_markers: bool,
+  pub(crate) hide_reuse: bool,
   // Zero follows the window's automatic track size.
   pub(crate) video_height: u8,
   pub(crate) audio_height: u8,
@@ -405,6 +406,7 @@ mod tests {
         tracks: TrackLayout {
           thumbnails: TimelineThumbnails::HeadTail,
           hide_clip_markers: true,
+          hide_reuse: true,
           video_height: 82,
           audio_height: 36,
         },

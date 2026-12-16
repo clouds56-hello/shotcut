@@ -47,6 +47,7 @@ pub(super) struct View {
   fixed_playhead: Option<bool>,
   timeline_thumbnails: Option<crate::session::TimelineThumbnails>,
   timeline_markers: Option<bool>,
+  timeline_reuse: Option<bool>,
   video_height: Option<u8>,
   audio_height: Option<u8>,
   waveform_scale: Option<WaveformScale>,
@@ -261,6 +262,7 @@ impl Review {
         || view.fixed_playhead.is_some()
         || view.timeline_thumbnails.is_some()
         || view.timeline_markers.is_some()
+        || view.timeline_reuse.is_some()
         || view.video_height.is_some()
         || view.audio_height.is_some())
     {
@@ -300,6 +302,7 @@ impl Review {
     let current = self.studio.tracks;
     let tracks = crate::session::TrackLayout {
       thumbnails: view.timeline_thumbnails.unwrap_or(current.thumbnails),
+      hide_reuse: view.timeline_reuse.map_or(current.hide_reuse, |show| !show),
       hide_clip_markers: view
         .timeline_markers
         .map_or(current.hide_clip_markers, |show| !show),
