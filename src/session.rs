@@ -112,8 +112,19 @@ pub(crate) struct PanelWidths {
 }
 
 #[derive(Clone, Copy, Default, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum PlaybackResolution {
+  #[default]
+  Auto,
+  Full,
+  Half,
+  Quarter,
+}
+
+#[derive(Clone, Copy, Default, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub(crate) struct Layout {
+  pub(crate) playback_resolution: PlaybackResolution,
   pub(crate) tracks: TrackLayout,
   pub(crate) library_widths: PanelWidths,
   pub(crate) sequence_widths: PanelWidths,
@@ -385,6 +396,7 @@ mod tests {
           notes: 300,
           ..Default::default()
         },
+        playback_resolution: PlaybackResolution::Quarter,
         fixed_playhead: true,
         source_tape: true,
         filmstrips: false,

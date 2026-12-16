@@ -105,15 +105,9 @@ impl Review {
           .h(px(lanes.ruler))
           .flex()
           .items_center()
-          .pl_2()
           .text_color(rgb(MUTED))
           .justify_between()
-          .child(
-            div()
-              .id("sequence-frame-rate")
-              .tooltip(hint(self.timebase_hint()))
-              .child(format!("{} fps", crate::render::FPS)),
-          )
+          .child(self.playback_ruler_button(cx))
           .child(self.pin_button("ruler-pin", cx).h(px(21.)).w(px(26.))),
       )
       .child(

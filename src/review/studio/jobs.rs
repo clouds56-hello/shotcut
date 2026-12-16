@@ -333,7 +333,13 @@ impl Review {
         view,
         output,
         hardware,
-      } => (0..duration, width.unwrap_or(1920), view, output, hardware),
+      } => (
+        0..duration,
+        width.unwrap_or(render::DEFAULT_EXPORT_WIDTH),
+        view,
+        output,
+        hardware,
+      ),
       _ => unreachable!(),
     };
     let (width, height) = render::dimensions(width)?;

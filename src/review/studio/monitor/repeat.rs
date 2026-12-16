@@ -1,8 +1,7 @@
 use super::*;
 
-// Store only short, complete passes. At 30 fps this is at most 46 pictures,
-// under 96 MiB at 960 x 540 or two 640 x 360 images per picture. A longer
-// pass streams again through the bounded queue while the previous one ends.
+// Store only short, complete passes. Larger images reach the byte limit
+// sooner, so long or expensive loops stream through the bounded queue.
 const REPLAY_MS: u64 = 1500;
 
 pub(super) enum Repeat {
@@ -15,12 +14,13 @@ pub(super) enum Repeat {
 }
 
 impl Repeat {
-  pub(super) fn new(playback: &Playback) -> Self {
+  pub(super) fn new(playback: &Playback, budget: FrameBudget) -> Self {
     let span = &playback.bounds;
     if !playback.looping || playback.rate != 1. {
       return Self::Once;
     }
-    if playback.time != span.start || span.end - span.start > REPLAY_MS {
+    if playback.time != span.start || span.end - span.start > REPLAY_MS || !budget.fits_replay(span)
+    {
       return Self::Stream;
     }
     Self::Buffered {
@@ -67,34 +67,40 @@ mod tests {
 
   #[test]
   fn only_complete_short_forward_loops_can_reuse_all_frames() {
+    let budget = FrameBudget::new(960, false);
     let mut p = Playback {
+      resolution: PlaybackResolution::Auto,
       time: 313,
       rate: 1.,
       bounds: 313..1813,
       looping: true,
     };
-    assert!(matches!(Repeat::new(&p), Repeat::Buffered { .. }));
+    assert!(matches!(Repeat::new(&p, budget), Repeat::Buffered { .. }));
     p.time += 1;
-    assert!(matches!(Repeat::new(&p), Repeat::Stream));
+    assert!(matches!(Repeat::new(&p, budget), Repeat::Stream));
     p.time = 313;
     p.bounds.end += 1;
-    assert!(matches!(Repeat::new(&p), Repeat::Stream));
+    assert!(matches!(Repeat::new(&p, budget), Repeat::Stream));
     p.looping = false;
-    assert!(matches!(Repeat::new(&p), Repeat::Once));
+    assert!(matches!(Repeat::new(&p, budget), Repeat::Once));
     p.looping = true;
     p.rate = -1.;
-    assert!(matches!(Repeat::new(&p), Repeat::Once));
+    assert!(matches!(Repeat::new(&p, budget), Repeat::Once));
   }
 
   #[test]
   fn a_short_loop_replays_all_frames_after_the_decoder_has_gone() {
     let (tx, rx) = mpsc::channel();
-    let mut repeat = Repeat::new(&Playback {
-      time: 24,
-      rate: 1.,
-      bounds: 24..66,
-      looping: true,
-    });
+    let mut repeat = Repeat::new(
+      &Playback {
+        resolution: PlaybackResolution::Auto,
+        time: 24,
+        rate: 1.,
+        bounds: 24..66,
+        looping: true,
+      },
+      FrameBudget::new(640, true),
+    );
     let image = display_image(render::Frame {
       width: 1,
       height: 1,

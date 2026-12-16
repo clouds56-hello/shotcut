@@ -7,7 +7,7 @@ fn source_clock(source_ms: u64) -> Div {
     .text_size(px(14.))
 }
 
-fn playback_summary(stats: &cadence::Cadence) -> String {
+pub(super) fn playback_summary(stats: &cadence::Cadence) -> String {
   let mut text = format!(
     "{} frames shown    {} skipped    {} stalls",
     stats.presented, stats.skipped, stats.stalls
@@ -22,7 +22,7 @@ fn playback_summary(stats: &cadence::Cadence) -> String {
   text
 }
 
-fn rate_meter(stats: &cadence::Cadence, width: f32) -> Stateful<Div> {
+fn rate_meter(stats: &cadence::Cadence, width: f32, interactive: bool) -> Stateful<Div> {
   use cadence::Status;
   let (color, description) = match stats.status {
     Status::Measuring => (MUTED, "Measuring preview speed"),
@@ -32,11 +32,22 @@ fn rate_meter(stats: &cadence::Cadence, width: f32) -> Stateful<Div> {
   };
   let value = stats.fps.map_or_else(|| "–".to_owned(), |n| n.to_string());
   let label = format!("{description}   ·   {value} / {} fps", render::FPS);
-  let tip = format!("{label}\n{}", playback_summary(stats));
+  let mut tip = format!("{label}\n{}", playback_summary(stats));
+  if interactive {
+    tip.push_str("\nClick for playback resolution and performance");
+  }
   div()
     .id("preview-rate")
-    .role(gpui::Role::Meter)
-    .aria_label(label)
+    .role(if interactive {
+      gpui::Role::Button
+    } else {
+      gpui::Role::Meter
+    })
+    .aria_label(if interactive {
+      format!("Playback settings. {label}")
+    } else {
+      label
+    })
     .tooltip(hint(tip))
     .flex_none()
     .w(px(width - 2.))
@@ -57,9 +68,13 @@ fn rate_meter(stats: &cadence::Cadence, width: f32) -> Stateful<Div> {
 
 impl Review {
   pub(in crate::review) fn timebase_hint(&self) -> String {
-    let mut tip = format!("Timeline and export   ·   {} fps", render::FPS);
+    let mut tip = format!(
+      "Playback resolution   ·   {}\nTimeline and export   ·   {} fps",
+      self.studio.playback_resolution.name(),
+      render::FPS
+    );
     if let Some(monitor) = &self.studio.monitor
-      && let Some(stats) = &monitor.cadence
+      && let Some(stats) = &monitor.report.cadence
       && stats.presented > 0
     {
       let label = if monitor.rate == 0. {
@@ -74,7 +89,11 @@ impl Review {
 
   pub(super) fn active_cadence(&self) -> Option<&cadence::Cadence> {
     let monitor = self.studio.monitor.as_ref()?;
-    monitor.cadence.as_ref().filter(|_| monitor.rate == 1.)
+    monitor
+      .report
+      .cadence
+      .as_ref()
+      .filter(|_| monitor.rate == 1.)
   }
 
   pub(in crate::review) fn inspect_button(
@@ -273,7 +292,15 @@ impl Review {
       })
       .when_some(
         self.active_cadence().filter(|_| meter > 0.),
-        |bar, stats| bar.child(rate_meter(stats, meter)),
+        |bar, stats| {
+          let interactive = sequence && !self.active_panels().cinema;
+          let meter = rate_meter(stats, meter, interactive);
+          bar.child(if interactive {
+            self.playback_toggle(meter, "preview-rate", cx)
+          } else {
+            meter
+          })
+        },
       )
       .child(if let Some(join) = overlap {
         self.overlap_controls(join, space, cx).into_any_element()

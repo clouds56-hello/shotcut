@@ -24,9 +24,9 @@ pub(super) fn preview_times(range: &Range<u64>) -> impl Iterator<Item = u64> {
 
 // Reverse playback decodes small groups forward. Only the lower limit of
 // the entire range can be off-grid, never the seam between groups.
-pub(crate) fn reverse_block_start(lower: u64, end: u64) -> u64 {
+pub(crate) fn reverse_block_start(lower: u64, end: u64, max_frames: u64) -> u64 {
   let past = frame_at(end.saturating_sub(1)) + 1;
-  frame_start(past.saturating_sub(FPS / 2)).max(lower)
+  frame_start(past.saturating_sub(max_frames.max(1))).max(lower)
 }
 
 #[cfg(test)]
@@ -61,17 +61,19 @@ mod tests {
       518..16_334,
       58_017..61_255,
     ] {
-      let mut end = range.end;
-      let mut reversed = vec![];
-      while end > range.start {
-        let start = reverse_block_start(range.start, end);
-        assert!(start < end);
-        let block: Vec<_> = preview_times(&(start..end)).collect();
-        assert!(block.len() <= (FPS / 2) as usize);
-        reversed.extend(block.into_iter().rev());
-        end = start;
+      for limit in [1, 4, FPS / 2] {
+        let mut end = range.end;
+        let mut reversed = vec![];
+        while end > range.start {
+          let start = reverse_block_start(range.start, end, limit);
+          assert!(start < end);
+          let block: Vec<_> = preview_times(&(start..end)).collect();
+          assert!(block.len() <= limit as usize);
+          reversed.extend(block.into_iter().rev());
+          end = start;
+        }
+        assert!(preview_times(&range).eq(reversed.into_iter().rev()));
       }
-      assert!(preview_times(&range).eq(reversed.into_iter().rev()));
     }
   }
 }

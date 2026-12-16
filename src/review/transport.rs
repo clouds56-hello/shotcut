@@ -141,8 +141,12 @@ impl Review {
       return;
     }
     if key.key == "escape" {
-      if self.preview.is_some() && self.studio.timeline_options && !self.active_panels().cinema {
+      if self.preview.is_some()
+        && (self.studio.timeline_options || self.studio.playback_options)
+        && !self.active_panels().cinema
+      {
         self.set_timeline_options(false);
+        self.set_playback_options(false);
         cx.notify();
         cx.stop_propagation();
       } else if !searching && !self.comparison.active() && self.active_panels().viewer_tools {

@@ -592,6 +592,8 @@ impl Review {
     view["volume_curve"] = json!(sequence.then_some(self.studio.volume_curve));
     view["audio_input"] = self.audio_input_state();
     view["video_input"] = self.video_input_state();
+    view["playback_options"] = json!(sequence.then_some(self.studio.playback_options));
+    view["playback_resolution"] = json!(sequence.then_some(self.studio.playback_resolution));
     view["transition_input"] = self.transition_input_state();
     view["transition_curve"] = json!(sequence.then(|| {
       inspector
@@ -696,6 +698,7 @@ impl Review {
     });
     state["preload"] = self.preload_state();
     state["playback_stats"] = self.playback_stats().into();
+    state["playback_preview"] = self.playback_preview().into();
     state["play_around"] = self.active_play_around().map_or(Value::Null, |p| {
       json!({
         "clock":if self.preview.is_some() { "timeline" } else { "source" },
@@ -970,6 +973,8 @@ impl Review {
           "interpolation":"linear_amplitude"
         });
         capabilities["playback_stats"] = Self::playback_capabilities();
+        capabilities["playback_resolution"] = json!(["auto", "full", "half", "quarter"]);
+        capabilities["playback_options"] = true.into();
         capabilities["transition"] = json!({
           "kinds":["cut","dissolve","fade","whip","blur"],"duration_units":["duration_ms","duration_frames"],
           "fps":crate::render::FPS,"standard_ms":1000,"timing":"overlap","inspect_after_edit":true,

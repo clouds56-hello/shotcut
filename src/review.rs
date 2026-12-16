@@ -410,6 +410,7 @@ impl Review {
       library_widths: self.panels.widths,
       sequence_widths: self.studio.panels.widths,
       fixed_playhead: self.studio.fixed_playhead,
+      playback_resolution: self.studio.playback_resolution,
     }
   }
 
@@ -428,6 +429,8 @@ impl Review {
     self.waveforms.scale = layout.waveform_scale;
     self.studio.tracks = layout.tracks.validated().unwrap_or_default();
     self.studio.fixed_playhead = layout.fixed_playhead;
+    self.studio.playback_resolution = layout.playback_resolution;
+    self.studio.playback_options = false;
     self.set_timeline_options(false);
     if self.panels.filmstrips != layout.filmstrips {
       self.panels.filmstrips = layout.filmstrips;

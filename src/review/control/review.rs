@@ -42,6 +42,8 @@ pub(super) struct View {
   mixer: Option<bool>,
   reset_mixer_peaks: Option<bool>,
   timeline_options: Option<bool>,
+  playback_options: Option<bool>,
+  playback_resolution: Option<crate::session::PlaybackResolution>,
   fixed_playhead: Option<bool>,
   timeline_thumbnails: Option<crate::session::TimelineThumbnails>,
   timeline_markers: Option<bool>,
@@ -253,6 +255,8 @@ impl Review {
         || view.clip_gain.is_some()
         || view.mixer.is_some()
         || view.reset_mixer_peaks.is_some()
+        || view.playback_resolution.is_some()
+        || view.playback_options.is_some()
         || view.timeline_options.is_some()
         || view.fixed_playhead.is_some()
         || view.timeline_thumbnails.is_some()
@@ -261,6 +265,9 @@ impl Review {
         || view.audio_height.is_some())
     {
       return Err("Open a sequence to inspect shots.".into());
+    }
+    if view.playback_options == Some(true) && view.timeline_options == Some(true) {
+      return Err("Open either playback or timeline options.".into());
     }
     let viewer = self.active_panels().viewer.updated(viewer::Change {
       zoom: view.viewer_zoom,
@@ -470,6 +477,12 @@ impl Review {
     self.studio.tracks = tracks;
     if let Some(open) = view.timeline_options {
       self.set_timeline_options(open);
+    }
+    if let Some(open) = view.playback_options {
+      self.set_playback_options(open);
+    }
+    if let Some(resolution) = view.playback_resolution {
+      self.set_playback_resolution(resolution, cx);
     }
     if let Some(visible) = view.curves {
       self.studio.hide_curves = !visible;

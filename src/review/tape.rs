@@ -6,7 +6,7 @@ mod comparison;
 mod cuts;
 mod density;
 mod display;
-pub(super) use display::Track;
+pub(super) use display::{OPTIONS_HEIGHT, Track};
 mod fades;
 mod video;
 pub(super) use video::Entry as VideoEntry;

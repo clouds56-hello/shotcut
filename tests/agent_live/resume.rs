@@ -1,5 +1,8 @@
 use super::*;
 
+#[path = "resume/playback.rs"]
+mod playback;
+
 const ARGS: &[&str] = &["--project", "workspace/project.cutproj", "--resume"];
 
 fn fixture() -> (tempfile::TempDir, PathBuf) {

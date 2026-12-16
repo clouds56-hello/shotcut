@@ -23,6 +23,7 @@ pub(crate) use mix::{MeterPreview, MeterWindow, Peaks};
 pub use mix::{audio, cached_audio};
 
 pub(crate) const FPS: u64 = 30;
+pub(crate) const DEFAULT_EXPORT_WIDTH: u32 = 1920;
 
 #[derive(Clone, Debug)]
 pub struct Plan {

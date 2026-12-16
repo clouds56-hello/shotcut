@@ -1015,7 +1015,10 @@ impl Review {
                   .child(self.waveform_button(false, cx))
               })
               .child(self.zoom_controls(position, width, cx)),
-          ),
+          )
+          .when(preview && self.studio.playback_options, |bar| {
+            bar.child(self.playback_options_bar(width, cx))
+          }),
       )
       .child(
         div()

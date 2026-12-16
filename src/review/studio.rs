@@ -10,11 +10,13 @@ mod jobs;
 mod monitor;
 mod overlap;
 mod readout;
+mod resolution;
 mod video_preview;
 mod view;
 
 use super::*;
 use crate::render::{self, Side, View};
+use crate::session::PlaybackResolution;
 use monitor::Monitor;
 pub(super) use readout::speed_label;
 use std::{ops::Range, os::unix::fs::DirBuilderExt};
@@ -61,6 +63,8 @@ pub(super) struct Studio {
   pub(super) mixer: mixer::Panel,
   pub(super) tracks: crate::session::TrackLayout,
   pub(super) timeline_options: bool,
+  pub(super) playback_options: bool,
+  pub(super) playback_resolution: PlaybackResolution,
   pub(super) fixed_playhead: bool,
 
   view: View,
@@ -118,13 +122,11 @@ pub(super) fn source_aspect(clip: &Clip) -> f64 {
 
 impl Review {
   pub(super) fn playback_stats(&self) -> Option<serde_json::Value> {
-    self
-      .studio
-      .monitor
-      .as_ref()?
-      .cadence
-      .as_ref()
-      .map(cadence::Cadence::state)
+    let report = &self.studio.monitor.as_ref()?.report;
+    let mut state = report.cadence.as_ref()?.state();
+    state["width"] = report.width.into();
+    state["height"] = (report.width * 9 / 16).into();
+    Some(state)
   }
 
   pub(super) fn playback_capabilities() -> serde_json::Value {
@@ -265,6 +267,7 @@ impl Review {
     self.source_dir.is_some()
       && self.tape_duration() > 0
       && (self.comparing_versions()
+        || self.timeline_resolution() != PlaybackResolution::Auto
         || !self.tape.recipe.is_empty()
         || self.studio.audition.is_some()
         || self.studio.view.is_framing()
@@ -514,6 +517,7 @@ impl Review {
           rate,
           bounds,
           looping: self.studio.loop_range().is_some(),
+          resolution: self.timeline_resolution(),
         },
         cache,
         self.music.settings().ok().flatten(),
@@ -551,10 +555,19 @@ impl Review {
   pub(super) fn pause_monitor(&mut self, cx: &mut Context<Self>) {
     self.clear_monitor_audition();
     self.studio.deferred_play = false;
+    let sharpen = matches!(
+      self.timeline_resolution(),
+      PlaybackResolution::Half | PlaybackResolution::Quarter
+    );
     if let Some(m) = &mut self.studio.monitor {
       if m.pending && m.rate != 0. {
         let t = m.time;
         self.open_monitor(t, 0., cx);
+        return;
+      }
+      if sharpen && m.rate != 0. && m.failed.is_none() {
+        let time = m.time;
+        self.refresh_paused_frame(time, cx);
         return;
       }
       m.pause();

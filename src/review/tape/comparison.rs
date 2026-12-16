@@ -304,6 +304,9 @@ impl Review {
     if self.comparison.active() {
       self.comparison.clear(cx);
       self.tape.clear_cut();
+      if self.use_monitor() {
+        self.open_monitor(self.tape_position(), 0., cx);
+      }
       self.focus_player(window, cx);
       cx.notify();
     } else if let Some(cut) = self.cut_target(CutCommand::Current) {

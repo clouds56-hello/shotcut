@@ -5,7 +5,7 @@ use gpui::Size;
 use serde::Serialize;
 mod view;
 
-const OPTIONS_HEIGHT: f32 = 34.;
+pub(in crate::review) const OPTIONS_HEIGHT: f32 = 34.;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(in crate::review) enum Track {
@@ -97,7 +97,7 @@ impl Review {
     if self.active_panels().viewer_tools && !self.comparison.active() {
       available -= crate::review::viewer::TOOLS_HEIGHT;
     }
-    if self.studio.timeline_options {
+    if self.studio.timeline_options || self.studio.playback_options {
       available -= OPTIONS_HEIGHT;
     }
     available -= navigator::HEIGHT;
@@ -136,8 +136,18 @@ impl Review {
     tracks
   }
 
+  pub(in crate::review) fn set_playback_options(&mut self, open: bool) {
+    if open {
+      self.set_timeline_options(false);
+    }
+    self.studio.playback_options = open;
+  }
+
   pub(in crate::review) fn set_timeline_options(&mut self, open: bool) {
     self.studio.timeline_options = open;
+    if open {
+      self.studio.playback_options = false;
+    }
     if matches!(
       self.slider_drag,
       Some(slider::Slider::Height(_) | slider::Slider::Zoom)

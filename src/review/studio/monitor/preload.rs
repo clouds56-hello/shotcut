@@ -3,8 +3,6 @@
 use super::*;
 use std::sync::OnceLock;
 
-pub(super) const STILL_WIDTH: u32 = 1280;
-
 #[derive(Clone)]
 pub(super) struct Prepared {
   at: u64,
@@ -13,9 +11,8 @@ pub(super) struct Prepared {
   image: Arc<gpui::RenderImage>,
 }
 
-#[derive(Default)]
 pub(super) struct Preload {
-  pub streams: Arc<render::Preloads>,
+  width: u32,
   pub stop: AtomicBool,
   pub paused_at: OnceLock<u64>,
   hit: AtomicBool,
@@ -23,12 +20,22 @@ pub(super) struct Preload {
 }
 
 impl Preload {
-  pub fn state(&self) -> serde_json::Value {
+  pub fn new(width: u32) -> Self {
+    Self {
+      width,
+      stop: AtomicBool::new(false),
+      paused_at: OnceLock::new(),
+      hit: AtomicBool::new(false),
+      next: OnceLock::new(),
+    }
+  }
+
+  pub fn state(&self, streams: &render::Preloads) -> serde_json::Value {
     serde_json::json!({
       "kind":"monitor",
-      "started": self.streams.started.load(Ordering::Relaxed),
-      "hits": self.streams.hits.load(Ordering::Relaxed),
-      "late": self.streams.late.load(Ordering::Relaxed),
+      "started": streams.started.load(Ordering::Relaxed),
+      "hits": streams.hits.load(Ordering::Relaxed),
+      "late": streams.late.load(Ordering::Relaxed),
       "next_ready_ms": self.next.get().map(|p| p.at),
       "used_picture": self.hit.load(Ordering::Acquire),
     })
@@ -51,7 +58,7 @@ impl Preload {
       key,
       image,
     } = prepared;
-    if key != plan.preview_key(at, STILL_WIDTH, view).ok()? {
+    if key != plan.preview_key(at, self.width, view).ok()? {
       return None;
     }
     self.hit.store(true, Ordering::Release);
@@ -80,8 +87,8 @@ impl Preload {
       }
     }
     let render = || -> Result<Prepared, String> {
-      let key = plan.preview_key(next, STILL_WIDTH, view)?;
-      let image = render::Renderer::preview(plan, STILL_WIDTH)?.sample(next, view, &self.stop)?;
+      let key = plan.preview_key(next, self.width, view)?;
+      let image = render::Renderer::preview(plan, self.width)?.sample(next, view, &self.stop)?;
       Ok(Prepared {
         at: next,
         view,

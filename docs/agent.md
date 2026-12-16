@@ -652,10 +652,35 @@ Read `state.preload` with `{"op":"state"}`. Preloading is automatic. It does not
 
 During forward playback each stream prepares at most one additional input up to 2.5 seconds before it will appear. Program starts using an incoming shot at the start of a dissolve. Follow switches at the midpoint. An outgoing lock keeps the first shot through the end of the overlap. The viewer evaluates speed changes on the sequence frame grid. A paused jump instead uses the exact navigation time. Export and still-frame requests do no speculative decoding.
 
+### Adjust timeline playback resolution
+
+```jsonl
+{"op":"view","playback_options":true,"playback_resolution":"quarter"}
+{"op":"transport","action":"play"}
+{"op":"state"}
+{"op":"transport","action":"pause"}
+{"op":"wait"}
+{"op":"view","playback_resolution":"auto","playback_options":false}
+```
+
+Set either field independently while a sequence is open. Read `state.view.playback_options` and `state.view.playback_resolution`. Opening the settings closes timeline view options and vice versa. A request to open both at once fails before applying changes. The resolution travels in the window's session layout. Only the resolution is restored. The settings bar starts closed.
+
+| Mode | Forward | Reverse or A/B | Explicit seek |
+| --- | --- | --- | --- |
+| `auto` | Native when available, otherwise 960 × 540 | 640 × 360 on the effects monitor | Native or 1280 × 720 |
+| `full` | 1920 × 1080 | 1920 × 1080 | 1920 × 1080 |
+| `half` | 960 × 540 | 960 × 540 | 1920 × 1080 |
+| `quarter` | 480 × 270 | 480 × 270 | 1920 × 1080 |
+
+Manual modes use the effects monitor. Changing the working size during playback restarts decoding at the current position with the same rate and loop. Pausing a proxy requests a sharp image at the held time. Wait for `settled` before reading that image. The last included picture remains visible at a range's exclusive end. Export jobs and the adjacent source viewer have independent resolutions. While comparing individual cut frames, a resolution change takes effect on return to the timeline and keeps both proposed edges intact.
+
+`state.playback_preview` is null outside a sequence. It reports `kind` (`native`, `monitor` or `cut`), `resolution`, the monitor's planned `forward_width`, `reverse_width` and `still_width`, and the actual `image` and `reference_image` as `[width, height]` or null. During a seek the displayed picture may still belong to the preceding request. A change to the preference wakes `view` and `playback` watchers without changing the edit, history or render status.
+
 ### Measure playback in the viewer
 
 `state.playback_stats` covers the current or most recent 1× monitor run. Pause retains the counters. A new seek or a different monitor starts over. Native playback, shuttling and a single still return `null`. Read `capabilities.playback_stats` for the target rate, stall threshold and supported states.
 
+- `width` and `height` describe one picture of the measured pass, including when a sharper still is on screen after Pause.
 - `fps` is the effective rate of pictures handed to the viewer, up to `target_fps`. It uses a rolling second of wall time, updates about four times per second and stays null until half a second of playback. Each A/B pair counts once. An offscreen window uses the same monitor clock. Physical screen refresh and GPU usage are outside this measurement.
 - `status` starts at `measuring`. It reads `on_time` for steady playback and `slow` after a skipped frame, a long gap or a rate more than one frame per second below target. It reads `stalled` when more than 140 ms have elapsed since the last picture.
 - `presented` counts pictures passed to the viewer. `skipped` counts queued pictures replaced by a newer one during a single update. `stalls` counts completed gaps longer than 140 ms. `longest_gap_ms` is the longest completed gap. `gap_after_ms` is the timeline position of the frame immediately preceding it.
@@ -872,6 +897,8 @@ With `visual-tests` and a paused, settled offscreen sequence, use `{"op":"test_m
 The `test_monitor` controls `camera-key-back`, `camera-key-next`, `speed-key-back` and `speed-key-next` exercise enabled track buttons. Use `camera-track` or `speed-track` to open the corresponding Inspector section.
 
 With `test_monitor`, click `source-clock` in Files, Clips or the left source viewer. Use `program-clock` for a sequence. `key-enter` starts time entry in the active viewer. Clicking the other clock discards the pending value and switches targets. Send `clock:+500` to type a signed value into the focused field. Test input is limited to digits, separators and signs. Use `key-enter`, `key-backspace` and `key-escape` for editing. These actions never access the system clipboard.
+
+With `test_monitor`, click `sequence-frame-rate` on the timeline or `preview-rate` during effects playback. Use `playback-auto`, `playback-full`, `playback-half`, `playback-quarter` and `close-playback-options` in the settings bar.
 
 Use `play-around` with `test_monitor` for the transport button. Use `key-around` and `key-alt-around` for `/` and `Option-/` in a paused viewer. A marked source uses `/` to play its selection once. `Option-/` always previews around the playhead.
 

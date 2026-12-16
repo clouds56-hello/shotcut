@@ -4,8 +4,9 @@ use super::*;
 mod preload;
 mod repeat;
 use crate::media::MusicPlayer;
-use preload::{Preload, STILL_WIDTH};
+use preload::Preload;
 use repeat::Repeat;
+use resolution::FrameBudget;
 use std::{
   ops::Range,
   sync::{
@@ -37,6 +38,16 @@ pub(super) struct Playback {
   pub rate: f32,
   pub bounds: Range<u64>,
   pub looping: bool,
+  pub resolution: PlaybackResolution,
+}
+
+// A sharper still may replace a proxy when the reviewer pauses. Preserve
+// measurements of the pass that produced the proxy until the next seek.
+#[derive(Default)]
+pub(super) struct Report {
+  pub cadence: Option<cadence::Cadence>,
+  pub width: u32,
+  streams: Arc<render::Preloads>,
 }
 
 pub(super) fn display_image(frame: render::Frame) -> Result<Arc<gpui::RenderImage>, String> {
@@ -58,7 +69,7 @@ pub(super) struct Monitor {
   drained: bool,
   repeat: Repeat,
   preload: Arc<Preload>,
-  pub cadence: Option<cadence::Cadence>,
+  pub report: Report,
   pub failed: Option<String>,
   pub settings: Option<music::MusicSettings>,
   bounds: Range<u64>,
@@ -79,7 +90,7 @@ impl Drop for Monitor {
 
 impl Monitor {
   pub fn preload_state(&self) -> serde_json::Value {
-    self.preload.state()
+    self.preload.state(&self.report.streams)
   }
 
   pub fn start(
@@ -90,19 +101,28 @@ impl Monitor {
     cache: PathBuf,
     settings: Option<music::MusicSettings>,
   ) -> Self {
-    let repeat = Repeat::new(&playback);
+    let paired = plans.1.is_some();
+    let width = playback.resolution.width(playback.rate, paired);
+    let budget = FrameBudget::new(width, paired);
+    let repeat = Repeat::new(&playback, budget);
     let streaming = matches!(repeat, Repeat::Stream);
     let Playback {
       time, rate, bounds, ..
     } = playback;
     // Give a long loop up to a second to seek and warm its next pass.
-    let (tx, rx) = mpsc::sync_channel(if streaming { 30 } else { 6 });
+    let (tx, rx) = mpsc::sync_channel(budget.queue_len(streaming));
     let stop = Arc::new(AtomicBool::new(false));
     let cancel = stop.clone();
     let reverse = rate < 0.;
     let span = bounds.clone();
     let t = time.clamp(span.start, span.end - 1);
-    let preload = Arc::new(Preload::default());
+    let report = Report {
+      width,
+      cadence: (rate == 1.).then(cadence::Cadence::default),
+      ..Report::default()
+    };
+    let streams = report.streams.clone();
+    let preload = Arc::new(Preload::new(playback.resolution.still_width()));
     let ahead = preload.clone();
     let single = plans.1.is_none() && span == (0..plans.0.timeline.duration_ms());
     let idle = rate == 0. && single;
@@ -113,7 +133,7 @@ impl Monitor {
       let (plan, reference) = plans;
       let send = |event| tx.send(event).map_err(|_| "Viewer closed.".to_owned());
       let run = || -> Result<(), String> {
-        let stats = &ahead.streams;
+        let stats = &streams;
         if let Some(frame) = prepared.and_then(|p| ahead.reuse(&plan, p)) {
           send(Event::Picture(frame))?;
           ahead.prepare(&plan, t, view);
@@ -126,13 +146,6 @@ impl Monitor {
             return Ok(());
           }
         }
-        let width = if rate == 0. {
-          STILL_WIDTH
-        } else if reverse || reference.is_some() {
-          640
-        } else {
-          960
-        };
         let mut other = reference
           .as_ref()
           .map(|r| render::Renderer::preview(&r.plan, width).map(|renderer| (r, renderer)))
@@ -220,7 +233,8 @@ impl Monitor {
         if reverse {
           let mut end = t + 1;
           while end > span.start && !cancel.load(Ordering::Acquire) {
-            let start = render::clock::reverse_block_start(span.start, end);
+            let start =
+              render::clock::reverse_block_start(span.start, end, budget.reverse_frames());
             let mut block = Vec::new();
             render::stream(&plan, start..end, width, view, &cancel, stats, |at, f| {
               block.push(picture(at, f)?);
@@ -263,7 +277,7 @@ impl Monitor {
       drained: false,
       repeat,
       preload,
-      cadence: (rate == 1.).then(cadence::Cadence::default),
+      report,
       failed: None,
       settings,
       bounds,
@@ -390,7 +404,11 @@ impl Monitor {
       self.drop_images(cx);
       self.image = Some(active);
       self.other_image = other;
-      if let Some(meter) = &mut self.cadence {
+      // A sharper paused frame has its own decode latency. The previous
+      // playback report is read-only while this monitor is stopped.
+      if self.rate == 1.
+        && let Some(meter) = &mut self.report.cadence
+      {
         meter.present(now, at, skipped);
       }
       if self.rate != 0. {
@@ -420,7 +438,7 @@ impl Monitor {
       }
       return Ok(true);
     }
-    Ok(self.cadence.as_mut().is_some_and(|m| m.refresh(now)))
+    Ok(self.rate == 1. && self.report.cadence.as_mut().is_some_and(|m| m.refresh(now)))
   }
   pub fn boundary(&self) -> u64 {
     if self.rate < 0. {
