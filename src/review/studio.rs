@@ -520,6 +520,11 @@ impl Review {
         self.studio.view,
         monitor::Playback {
           sequence: self.preview.is_some(),
+          paired_mark: if rate == 0. && self.preview.is_some() {
+            self.opposite_mark(time)
+          } else {
+            None
+          },
           time,
           rate,
           bounds,

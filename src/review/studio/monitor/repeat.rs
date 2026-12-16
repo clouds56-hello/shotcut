@@ -71,6 +71,7 @@ mod tests {
     let mut p = Playback {
       resolution: PlaybackResolution::Auto,
       sequence: true,
+      paired_mark: None,
       time: 313,
       rate: 1.,
       bounds: 313..1813,
@@ -96,6 +97,7 @@ mod tests {
       &Playback {
         resolution: PlaybackResolution::Auto,
         sequence: true,
+        paired_mark: None,
         time: 24,
         rate: 1.,
         bounds: 24..66,

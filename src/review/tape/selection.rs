@@ -60,6 +60,22 @@ fn last_picture(range: &Range<u64>) -> u64 {
   playhead::frame_edge(range.end, true).max(range.start)
 }
 
+// Match Go to In / Out exactly. A range can start between grid ticks
+// and its exclusive end can fall on the next shot.
+fn opposite_picture(range: &Range<u64>, at: u64) -> Option<u64> {
+  let first = range.start;
+  let last = last_picture(range);
+  if first == last {
+    None
+  } else if at == first {
+    Some(last)
+  } else if at == last {
+    Some(first)
+  } else {
+    None
+  }
+}
+
 fn frame_count(range: &Range<u64>) -> u64 {
   frame_at(range.end - 1) - frame_at(range.start) + 1
 }
@@ -87,6 +103,16 @@ impl SourceTape {
 }
 
 impl Review {
+  fn timeline_jump_range(&self) -> Option<Range<u64>> {
+    self
+      .implied_range(source_viewer::Pane::Timeline, true)
+      .or_else(|| self.tape.marked_range())
+  }
+
+  pub(in crate::review) fn opposite_mark(&self, at: u64) -> Option<u64> {
+    opposite_picture(&self.timeline_jump_range()?, at)
+  }
+
   pub(in crate::review::tape) fn zoom_to_marks(
     &mut self,
     range: Range<u64>,
@@ -183,13 +209,12 @@ impl Review {
         if parked.is_some() {
           return Err("Open the target tab to seek, play or zoom.".into());
         }
-        let range = self
-          .implied_range(
-            source_viewer::Pane::Timeline,
-            matches!(action, GoIn {} | GoOut {}),
-          )
-          .or_else(|| target.tape.marked_range())
-          .ok_or("Mark a timeline range first.")?;
+        let range = if matches!(action, GoIn {} | GoOut {}) {
+          self.timeline_jump_range()
+        } else {
+          self.timeline_play_range()
+        }
+        .ok_or("Mark a timeline range first.")?;
         match action {
           GoIn {} | GoOut {} => {
             let at = if matches!(action, GoIn {}) {
@@ -276,6 +301,16 @@ mod tests {
     assert_eq!(frame_count(&(32..100)), 3);
     assert_eq!(last_picture(&(44..66)), 44);
     assert_eq!(last_picture(&(0..101)), 100);
+  }
+
+  #[test]
+  fn paired_preloads_only_link_the_two_distinct_included_pictures() {
+    assert_eq!(opposite_picture(&(197..900), 197), Some(866));
+    assert_eq!(opposite_picture(&(197..900), 866), Some(197));
+    assert_eq!(opposite_picture(&(197..900), 200), None);
+    assert_eq!(opposite_picture(&(197..900), 900), None);
+    assert_eq!(opposite_picture(&(311..333), 311), None);
+    assert_eq!(opposite_picture(&(311..334), 311), Some(333));
   }
 
   #[test]

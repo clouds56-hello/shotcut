@@ -35,6 +35,7 @@ struct Picture {
 
 pub(super) struct Playback {
   pub sequence: bool,
+  pub paired_mark: Option<u64>,
   pub time: u64,
   pub rate: f32,
   pub bounds: Range<u64>,
@@ -126,6 +127,7 @@ impl Monitor {
     let preload = Arc::new(Preload::new(
       playback.resolution.still_width(),
       playback.sequence,
+      playback.paired_mark,
     ));
     let ahead = preload.clone();
     let single = plans.1.is_none() && span == (0..plans.0.timeline.duration_ms());
@@ -181,7 +183,7 @@ impl Monitor {
         if rate == 0. {
           // Fingerprint before decoding. A relink while the decoder is
           // open must never label its old frame with the new file's key.
-          let mut key = if idle && ahead.is_edit(&plan, time) {
+          let mut key = if idle && ahead.is_anchor(&plan, time) {
             plan.preview_key(t, width, view).ok()
           } else {
             None

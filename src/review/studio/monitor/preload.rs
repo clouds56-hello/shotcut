@@ -31,10 +31,13 @@ pub(super) struct Preload {
   next: OnceLock<Prepared>,
   next_edit: OnceLock<Prepared>,
   previous_edit: OnceLock<Prepared>,
+  // At either marked picture only, prepare the other end of the range.
+  paired_mark: Option<u64>,
+  paired_picture: OnceLock<Prepared>,
 }
 
 impl Preload {
-  pub fn new(width: u32, sequence: bool) -> Self {
+  pub fn new(width: u32, sequence: bool, paired_mark: Option<u64>) -> Self {
     Self {
       width,
       stop: AtomicBool::new(false),
@@ -45,6 +48,8 @@ impl Preload {
       next: OnceLock::new(),
       next_edit: OnceLock::new(),
       previous_edit: OnceLock::new(),
+      paired_mark,
+      paired_picture: OnceLock::new(),
     }
   }
 
@@ -57,26 +62,32 @@ impl Preload {
       "next_ready_ms": self.next.get().map(|p| p.at),
       "next_edit_ready_ms": self.next_edit.get().map(|p| p.at),
       "previous_edit_ready_ms": self.previous_edit.get().map(|p| p.at),
+      "paired_mark_ready_ms": self.paired_picture.get().map(|p| p.at),
       "used_picture": self.hit.load(Ordering::Acquire),
     })
   }
 
   pub fn candidate(&self, at: u64, view: View) -> Option<Prepared> {
-    [&self.next_edit, &self.next, &self.previous_edit]
-      .into_iter()
-      .filter_map(OnceLock::get)
-      .find(|p| p.at == at && p.view == view)
-      .cloned()
+    [
+      &self.paired_picture,
+      &self.next_edit,
+      &self.next,
+      &self.previous_edit,
+    ]
+    .into_iter()
+    .filter_map(OnceLock::get)
+    .find(|p| p.at == at && p.view == view)
+    .cloned()
   }
 
   pub fn parked(&self, view: View) -> Option<Prepared> {
     self.parked.get().filter(|p| p.view == view).cloned()
   }
 
-  pub fn is_edit(&self, plan: &render::Plan, at: u64) -> bool {
+  pub fn is_anchor(&self, plan: &render::Plan, at: u64) -> bool {
     self.sequence
       && at < plan.timeline.duration_ms()
-      && plan.timeline.boundaries(at).current.is_some()
+      && (self.paired_mark.is_some() || plan.timeline.boundaries(at).current.is_some())
   }
 
   pub fn remember(&self, picture: &Picture, view: View, key: String) {
@@ -100,7 +111,7 @@ impl Preload {
       active: prepared.image,
       other: None,
     };
-    if self.is_edit(plan, picture.at) {
+    if self.is_anchor(plan, picture.at) {
       self.remember(&picture, prepared.view, prepared.key);
     }
     Some(picture)
@@ -111,7 +122,7 @@ impl Preload {
     plan: &render::Plan,
     at: u64,
     view: View,
-  ) -> [(Option<u64>, &OnceLock<Prepared>); 3] {
+  ) -> [(Option<u64>, &OnceLock<Prepared>); 4] {
     let duration = plan.timeline.duration_ms();
     let row = view.point(plan.timeline.sample(at as f64)).row + 1;
     let next = (row < plan.shots.len())
@@ -122,8 +133,13 @@ impl Preload {
     } else {
       Default::default()
     };
-    // The end itself has no incoming picture. Only warm real images.
+    // Prefer the other mark while reviewing a range. Duplicate targets
+    // share an image. The exclusive timeline end has no incoming picture.
     [
+      (
+        self.paired_mark.filter(|&t| t < duration && t != at),
+        &self.paired_picture,
+      ),
       (
         edits.next.map(|p| p.tape_ms).filter(|&t| t < duration),
         &self.next_edit,

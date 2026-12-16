@@ -151,9 +151,107 @@ fn returning_to_an_edit_reuses_the_paused_picture_until_the_source_changes() {
   assert_eq!(v.state["media"], "ready");
 }
 
+#[test]
+#[ignore = "prepares off-grid marked pictures and checks source replacement in a hidden project"]
+fn paired_marks_use_the_last_included_picture_and_recheck_the_recording() {
+  let (folder, mut v) = setup(false);
+  v.change(aligned());
+  let timeline = v.timeline();
+  let marks = |action: &str| json!({"op":"timeline_marks","action":action});
+  v.change(json!({"op":"timeline_marks","action":"set","start_ms":197,"end_ms":982}));
+  v.change(marks("go_in"));
+  assert_eq!(v.state["tape_ms"], 197);
+  let warmed = until(&v, |s| s["preload"]["paired_mark_ready_ms"] == 966);
+  assert_eq!(warmed["revision"], v.state["revision"]);
+  assert_eq!(warmed["tape_ms"], 197);
+  for (action, at, other) in [
+    ("go_out", 966, 197),
+    ("go_in", 197, 966),
+    ("go_out", 966, 197),
+  ] {
+    v.change(marks(action));
+    assert_eq!(v.state["tape_ms"], at);
+    assert_eq!(v.state["preload"]["used_picture"], true);
+    assert_eq!(v.state["preload"]["paired_mark_ready_ms"], other);
+  }
+  // Relinking the path invalidates only the predicted image. An ordinary
+  // decode must still produce the exact requested picture.
+  let media = folder.path().join("media/sample.mp4");
+  let replacement = folder.path().join("relinked.mp4");
+  fs::copy(&media, &replacement).unwrap();
+  fs::rename(replacement, media).unwrap();
+  v.change(marks("go_in"));
+  assert_eq!(v.state["preload"]["used_picture"], false);
+  assert_eq!(v.state["tape_ms"], 197);
+  assert_eq!(v.timeline(), timeline);
+}
+
+#[test]
+#[ignore = "alternates between real and implied mark pictures across a dissolve"]
+fn paired_marks_follow_three_point_edits_and_do_not_extend_short_selections() {
+  let (_folder, mut v) = setup(false);
+  v.change(aligned());
+  v.change(json!({"op":"source_viewer","action":"load","clip_id":"middle","source_ms":1120}));
+  v.change(json!({"op":"source_viewer","action":"mark_all"}));
+  v.change(json!({"op":"timeline_marks","action":"set","start_ms":197,"end_ms":611}));
+  v.change(json!({"op":"timeline_marks","action":"clear_out"}));
+  assert_eq!(v.state["preview_marks"]["at_ms"], 1197);
+  v.change(json!({"op":"timeline_marks","action":"go_in"}));
+  v.change(json!({"op":"preview_marks","action":"go"}));
+  assert_eq!(v.state["tape_ms"], 1166);
+  assert_eq!(v.state["preload"]["paired_mark_ready_ms"], 197);
+  v.change(json!({"op":"timeline_marks","action":"go_in"}));
+  assert_eq!(v.state["preload"]["used_picture"], true);
+  assert_eq!(v.state["preload"]["paired_mark_ready_ms"], 1166);
+  v.change(json!({"op":"view","preview_marks":false}));
+  v.change(json!({"op":"timeline_marks","action":"go_out"}));
+  assert_eq!(v.state["preload"]["used_picture"], true);
+  assert_eq!(v.state["tape_ms"], 1166);
+  assert!(v.state["timeline_marks"]["out_ms"].is_null());
+  assert_eq!(v.state["source_viewer"]["source_ms"], 1120);
+  v.change(json!({"op":"timeline_marks","action":"set","start_ms":311,"end_ms":333}));
+  v.change(json!({"op":"timeline_marks","action":"go_out"}));
+  assert_eq!(v.state["tape_ms"], 311);
+  let ready = until(&v, |s| s["preload"]["next_edit_ready_ms"] == 320);
+  assert!(ready["preload"]["paired_mark_ready_ms"].is_null());
+}
+
 #[cfg(feature = "visual-tests")]
 fn press(control: &str) -> Value {
   json!({"op":"test_monitor","control":control})
+}
+
+#[cfg(feature = "visual-tests")]
+fn sample(v: &Viewer) -> image::RgbImage {
+  let frame = v.capture();
+  let bottom = play_button_y(v, &frame) - 35;
+  let mid = (85 + bottom) / 2;
+  image::imageops::crop_imm(&frame, frame.width() / 2 - 160, mid - 72, 320, 144).to_image()
+}
+
+#[cfg(feature = "visual-tests")]
+#[test]
+#[ignore = "compares hidden monitor pixels for prepared pictures and direct off-grid seeks"]
+fn paired_mark_pictures_match_direct_seeks_inside_and_after_the_dissolve() {
+  let (_dir, mut v) = setup(false);
+  v.change(aligned());
+  v.change(json!({"op":"view","media_pool":false,"inspector":false}));
+  v.change(seek(356));
+  let first = sample(&v);
+  v.change(seek(966));
+  let last = sample(&v);
+  assert!(first != last);
+  v.change(json!({"op":"timeline_marks","action":"set","start_ms":356,"end_ms":982}));
+  v.change(json!({"op":"timeline_marks","action":"go_out"}));
+  until(&v, |s| s["preload"]["paired_mark_ready_ms"] == 356);
+  for (action, picture) in [("go_in", first), ("go_out", last)] {
+    v.change(json!({"op":"timeline_marks","action":action}));
+    assert_eq!(v.state["preload"]["used_picture"], true);
+    assert!(
+      sample(&v) == picture,
+      "Prepared image differed for {action}"
+    );
+  }
 }
 
 #[cfg(feature = "visual-tests")]
@@ -163,12 +261,6 @@ fn adjacent_edit_returns_restore_distinct_monitor_pixels() {
   let (_dir, mut v) = setup(false);
   v.change(aligned());
   v.change(json!({"op":"view","media_pool":false,"inspector":false}));
-  let sample = |v: &Viewer| {
-    let frame = v.capture();
-    let bottom = play_button_y(v, &frame) - 35;
-    let mid = (85 + bottom) / 2;
-    image::imageops::crop_imm(&frame, frame.width() / 2 - 160, mid - 72, 320, 144).to_image()
-  };
   v.change(seek(320));
   let first = sample(&v);
   v.change(step(true));
