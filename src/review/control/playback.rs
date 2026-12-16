@@ -12,6 +12,8 @@ pub(super) const TRANSPORT: &[&str] = &[
   "step_back",
   "previous",
   "next",
+  "previous_edit",
+  "next_edit",
   "previous_recording",
   "next_recording",
   "previous_key",
@@ -63,6 +65,8 @@ pub(super) enum Transport {
   StepBack {},
   Previous {},
   Next {},
+  PreviousEdit {},
+  NextEdit {},
   PreviousRecording {},
   NextRecording {},
   PreviousKey {
@@ -254,6 +258,10 @@ impl Review {
     window: &mut Window,
     cx: &mut Context<Self>,
   ) -> Result<(), String> {
+    // A boundary is known even when the current clip cannot decode.
+    if matches!(action, Transport::PreviousEdit {} | Transport::NextEdit {}) {
+      return self.jump_edit(matches!(action, Transport::NextEdit {}), cx);
+    }
     // Allow skipping away from an offline recording without decoding it.
     if matches!(
       action,
@@ -335,6 +343,8 @@ impl Review {
       Transport::Reverse {} => Playback::Reverse,
       Transport::Mute { .. }
       | Transport::Pause {}
+      | Transport::PreviousEdit {}
+      | Transport::NextEdit {}
       | Transport::PreviousRecording {}
       | Transport::NextRecording {} => unreachable!(),
     };

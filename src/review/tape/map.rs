@@ -335,15 +335,8 @@ impl TapeMap {
   }
 
   pub(super) fn adjacent_cut(&self, position: u64, forward: bool) -> Option<Cut> {
-    let incoming = if forward {
-      self.entries.partition_point(|e| e.join_ms() <= position)
-    } else {
-      self
-        .entries
-        .partition_point(|e| e.join_ms() < position)
-        .checked_sub(1)?
-    };
-    self.cut_at(incoming)
+    let at = self.timing.boundaries(position).adjacent(forward)?;
+    self.cut_at(at.incoming)
   }
 
   pub(super) fn cut_at(&self, incoming: usize) -> Option<Cut> {

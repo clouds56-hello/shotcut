@@ -1424,22 +1424,33 @@ fn frame_retime_and_render_an_edit_through_the_live_agent() {
 #[cfg(feature = "visual-tests")]
 fn play_button_y(v: &Viewer, picture: &image::RgbImage) -> u32 {
   let widths = &v.state["view"]["panel_widths"];
-  let center =
-    (widths["media_pool"].as_u64().unwrap() + widths["viewer"].as_u64().unwrap() / 2) as u32;
-  // The solid play triangle spans the viewer midpoint for several
-  // consecutive rows. A timecode or a playhead line cannot satisfy this.
-  let accent = |x, y| {
-    let [r, g, b] = picture.get_pixel(x, y).0;
-    r.abs_diff(0x73) < 8 && g.abs_diff(0xd6) < 8 && b.abs_diff(0xce) < 8
+  let width = widths["viewer"].as_u64().unwrap() as u32;
+  let center = widths["media_pool"].as_u64().unwrap() as u32 + width / 2;
+  let page = v.state["view"]["page"].as_str().unwrap();
+  let timeline = matches!(page, "sequence" | "preview");
+  let play = match (timeline, width) {
+    (false, _) => center,
+    (true, ..500) => center + 28,
+    _ => center + 32,
+  };
+  // Check the solid part of the play triangle over four scanlines.
+  // In a paused timeline the disabled Stop square shares those rows.
+  let matches = |x, y, rgb: [u8; 3]| {
+    picture
+      .get_pixel(x, y)
+      .0
+      .into_iter()
+      .zip(rgb)
+      .all(|(a, b)| a.abs_diff(b) < 8)
   };
   (0..picture.height() - 4)
-    .find(|&y| (y..y + 4).all(|row| (center - 4..=center + 2).all(|x| accent(x, row))))
-    .unwrap_or_else(|| {
-      panic!(
-        "Play moved off center on {} at x={center}",
-        v.state["view"]["page"]
-      )
+    .find(|&y| {
+      (y..y + 4).all(|row| {
+        (play - 4..=play + 2).all(|x| matches(x, row, [0x73, 0xd6, 0xce]))
+          && (!timeline || (center - 4..=center + 3).all(|x| matches(x, row, [0x67, 0x6d, 0x74])))
+      })
     })
+    .unwrap_or_else(|| panic!("Transport moved on {page} at center={center}, play={play}"))
 }
 
 fn narrow_session(root: &Path) -> PathBuf {
@@ -2026,6 +2037,8 @@ mod clip_markers;
 mod clock;
 #[path = "agent_live/documents.rs"]
 mod documents;
+#[path = "agent_live/edit_navigation.rs"]
+mod edit_navigation;
 #[path = "agent_live/media_inputs.rs"]
 mod media_inputs;
 #[path = "agent_live/media_pool.rs"]

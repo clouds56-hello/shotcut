@@ -43,6 +43,8 @@ pub(super) enum Request {
   Show {},
   Hide {},
   Seek(Seek),
+  GoStart {},
+  GoEnd {},
   Play {},
   Pause {},
   Reverse {},
@@ -145,6 +147,14 @@ impl SourceViewer {
         .ok_or("Seek inside the loaded source.")?;
         p.pause();
         p.seek(source_ms);
+      }
+      Request::GoStart {} | Request::GoEnd {} => {
+        p.pause();
+        p.seek(if matches!(action, Request::GoStart {}) {
+          bounds.start
+        } else {
+          bounds.end
+        });
       }
       Request::Play {} => p.play(),
       Request::Pause {} => p.pause(),

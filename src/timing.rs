@@ -1,6 +1,8 @@
 //! Shared output clock for editing, playback and rendering. Ranges are half-open.
 //! Times are in milliseconds, measured from the start of the file or timeline.
 
+mod boundaries;
+pub(crate) use boundaries::{Boundaries, Boundary};
 mod transition_curve;
 pub(crate) use transition_curve::TransitionCurve;
 mod edit;

@@ -34,6 +34,7 @@ struct Picture {
 }
 
 pub(super) struct Playback {
+  pub sequence: bool,
   pub time: u64,
   pub rate: f32,
   pub bounds: Range<u64>,
@@ -122,7 +123,10 @@ impl Monitor {
       ..Report::default()
     };
     let streams = report.streams.clone();
-    let preload = Arc::new(Preload::new(playback.resolution.still_width()));
+    let preload = Arc::new(Preload::new(
+      playback.resolution.still_width(),
+      playback.sequence,
+    ));
     let ahead = preload.clone();
     let single = plans.1.is_none() && span == (0..plans.0.timeline.duration_ms());
     let idle = rate == 0. && single;
@@ -136,7 +140,7 @@ impl Monitor {
         let stats = &streams;
         if let Some(frame) = prepared.and_then(|p| ahead.reuse(&plan, p)) {
           send(Event::Picture(frame))?;
-          ahead.prepare(&plan, t, view);
+          ahead.prepare(&plan, time, view);
           return Ok(());
         }
         if rate == 0. {
@@ -176,7 +180,7 @@ impl Monitor {
             send(Event::Picture(picture(at, f)?))
           })?;
           if idle {
-            ahead.prepare(&plan, t, view);
+            ahead.prepare(&plan, time, view);
           }
           return Ok(());
         }
@@ -258,7 +262,7 @@ impl Monitor {
         Err(e) => Event::Failed(e),
       });
       // A manual pause releases the stream queue and its decoders. Reuse
-      // this worker and its immutable plan to prepare a paused Next jump.
+      // this worker and its immutable plan to prepare nearby stills.
       if rate != 0.
         && single
         && let Some(&at) = ahead.paused_at.get()

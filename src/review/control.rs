@@ -709,6 +709,7 @@ impl Review {
       "view":self.agent_view_state(window, cx),
       "effects":self.effects_state(),"render":self.render_state(),
     });
+    state["edit_points"] = self.edit_points_state();
     state["preload"] = self.preload_state();
     state["playback_stats"] = self.playback_stats().into();
     state["playback_preview"] = self.playback_preview().into();
@@ -1068,6 +1069,8 @@ impl Review {
           "hide",
           "show",
           "seek",
+          "go_start",
+          "go_end",
           "play",
           "pause",
           "reverse",

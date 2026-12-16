@@ -11,15 +11,20 @@ use std::{cell::Cell, rc::Rc, sync::Arc};
 
 // Let GPUI fit the optional metadata as a whole. Width varies with the
 // zoom controls, marked range, version and clock length as well as the window.
-fn timeline_caption(title: String, detail: Option<String>) -> Stateful<Div> {
-  let tip = detail
+fn timeline_caption(number: Option<usize>, title: String, detail: Option<String>) -> Stateful<Div> {
+  let prefix = number.map(|n| format!("{n:02}"));
+  let mut tip = prefix
     .as_ref()
-    .map_or_else(|| title.clone(), |extra| format!("{title}  ·  {extra}"));
+    .map_or_else(|| title.clone(), |n| format!("{n}  {title}"));
+  if let Some(extra) = &detail {
+    tip.push_str(&format!("  ·  {extra}"));
+  }
+  // Give the shot number its own column. If there is too little room
+  // even for an abbreviated name, wrap all metadata below the visible row.
   let line = || div().h(px(20.)).flex().items_center();
-  div()
-    .id("timeline-caption")
-    .aria_label(tip.clone())
-    .tooltip(hint(tip))
+  let metadata = div()
+    .flex_1()
+    .min_w(px(0.))
     .flex()
     .flex_wrap()
     .content_start()
@@ -37,7 +42,19 @@ fn timeline_caption(title: String, detail: Option<String>) -> Stateful<Div> {
     )
     .when_some(detail, |d, extra| {
       d.child(line().flex_none().child(format!("·  {extra}")))
-    })
+    });
+  div()
+    .id("timeline-caption")
+    .aria_label(tip.clone())
+    .tooltip(hint(tip))
+    .flex()
+    .flex_wrap()
+    .content_start()
+    .gap(px(6.))
+    .h(px(20.))
+    .overflow_hidden()
+    .when_some(prefix, |d, n| d.child(line().flex_none().child(n)))
+    .child(metadata.when(number.is_some(), |d| d.min_w(px(32.))))
 }
 
 fn tape_image(frame: Arc<RenderImage>, width: f32, height: f32) -> Div {
@@ -593,6 +610,7 @@ impl Review {
             |track| track.children(self.reuse_bars(track_width)),
           )
           .children(selection)
+          .children(self.edit_brackets(track_width, film_height))
           .children(overlays.anchors),
       )
       .children(audio)
@@ -880,15 +898,13 @@ impl Review {
     let title_index = self.tape.placements.source(title_key);
     let target = &self.library.clips[title_index];
     let title_flag = self.flags.get(title_index).filter(|_| !preview);
+    let mut number = None;
     let mut detail = None;
     let title = if let Some(label) = self.move_label() {
       label
     } else if let Some(key) = hover_key {
-      format!(
-        "{:02}   {}",
-        key.row + 1,
-        self.shot_id(self.visible[key.row])
-      )
+      number = Some(key.row + 1);
+      self.shot_id(self.visible[key.row]).to_owned()
     } else if let Some(sample) = hover_sample
       && let Some(second) = sample.second
     {
@@ -919,17 +935,9 @@ impl Review {
         target.description
       )
     } else if preview {
-      let speed = studio::speed_label(timing.rate_at(active, position as f64));
-      let name = self.shot_id(title_key);
-      // Keep a readable number when only a few glyphs fit. The full
-      // name stays in the caption tooltip with the playback rate.
-      if toolbar_width < px(680.) {
-        detail = Some(format!("{name}  ·  {speed}"));
-        format!("{:02}", active + 1)
-      } else {
-        detail = Some(speed);
-        format!("{:02}  {name}", active + 1)
-      }
+      number = Some(active + 1);
+      detail = Some(studio::speed_label(timing.rate_at(active, position as f64)));
+      self.shot_id(title_key).to_owned()
     } else {
       target.description.clone()
     };
@@ -982,7 +990,7 @@ impl Review {
               .items_center()
               .gap(px(if packed {
                 1.
-              } else if narrow || (preview && toolbar_width < px(1160.)) {
+              } else if narrow || (preview && toolbar_width < px(1280.)) {
                 4.
               } else {
                 8.
@@ -1009,7 +1017,7 @@ impl Review {
                 bar.child(
                   self
                     .edit_title()
-                    .when(preview && toolbar_width < px(1140.), |d| d.max_w(px(96.))),
+                    .when(preview && toolbar_width < px(1240.), |d| d.max_w(px(96.))),
                 )
               })
               .when(!preview || toolbar_width >= px(930.), |bar| {
@@ -1046,7 +1054,11 @@ impl Review {
               .child(
                 div()
                   .flex_1()
-                  .min_w(px(0.))
+                  .min_w(px(if number.is_some() && skim_time.is_none() {
+                    24.
+                  } else {
+                    0.
+                  }))
                   .overflow_hidden()
                   .text_color(rgb(if self.tape.moving_shot() {
                     order::INSERT
@@ -1057,7 +1069,7 @@ impl Review {
                   }))
                   .when(
                     skim_time.is_none() && (!narrow || hover.is_some() || self.tape.moving_shot()),
-                    |d| d.child(timeline_caption(title, detail)),
+                    |d| d.child(timeline_caption(number, title, detail)),
                   ),
               )
               .when(

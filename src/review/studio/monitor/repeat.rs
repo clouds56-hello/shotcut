@@ -70,6 +70,7 @@ mod tests {
     let budget = FrameBudget::new(960, false);
     let mut p = Playback {
       resolution: PlaybackResolution::Auto,
+      sequence: true,
       time: 313,
       rate: 1.,
       bounds: 313..1813,
@@ -94,6 +95,7 @@ mod tests {
     let mut repeat = Repeat::new(
       &Playback {
         resolution: PlaybackResolution::Auto,
+        sequence: true,
         time: 24,
         rate: 1.,
         bounds: 24..66,

@@ -309,6 +309,25 @@ Send `{"op":"media_pool","action":"back"}` to return to the list, search, scroll
 
 The V1 context menu offers the same two destinations. Agents can call `reveal` directly. To display the menu, use `{"op":"media_pool","action":"menu","shot_id":"turn"}`. Omit `shot_id` to dismiss it. Read `state.view.source_menu` for the targeted shot and clip IDs and the highlighted choice. The menu closes when the shot changes under it.
 
+### Step between edit points
+
+Read `state.edit_points` in an active sequence. The object contains `previous`, `current` and `next`. The field is null in the library and in cut comparison. A missing neighbor and an in-between position have null entries.
+
+```jsonl
+{"op":"transport","action":"previous_edit","if_timeline":"<timeline_id>"}
+{"op":"transport","action":"next_edit"}
+```
+
+Both commands pause on a strictly earlier or later V1 boundary, including the start and exclusive end of the timeline. The first Up from inside a shot returns to its head. A second Up goes to the previous boundary. Requests past either end fail without wrapping. Marks, zoom level, source position in the separate viewer, snapping and the edit history stay unchanged. Use the `playback` watch topic for changes and `wait` for the paused frame.
+
+At the cut between two shots the `current` entry can look like this.
+
+```json
+{"target":"cut","tape_ms":320,"from_shot_id":"intro","to_shot_id":"turn"}
+```
+
+A `start` has no outgoing shot and an `end` has no incoming shot. The corresponding ID is null. An aligned dissolve can begin at 320 ms and change the dominant shot at 420 ms. In that case `next_edit` from 80 ms goes to 320 ms, while `next` in Program jumps to the incoming shot at 420 ms. Use `previous` and `next` for existing shot navigation. The `cut` commands play a preview around an edit.
+
 ### Snap the playhead to a timeline target
 
 Check `capabilities.snapping` and `state.view.snapping` in a sequence. The magnet starts enabled. Set `{"op":"view","snapping":false}` to turn it off across sequence tabs. This is a viewing preference saved with the session. It leaves the edit and export unchanged.
@@ -359,6 +378,8 @@ Send `{"op":"view","viewer_markers":true}` to show marker text on the paused vie
 ### Use the source viewer alongside the timeline
 
 Check `capabilities.source_viewer_actions`. Open a sequence outside cinema and comparison. `source_viewer` controls the original on the left independently of the timeline on the right. `source_ms` is an absolute recording timestamp in milliseconds. Wait for the loaded item or a seek to settle before marking a frame.
+
+Send `{"op":"source_viewer","action":"go_start"}` or `go_end` to pause at the loaded clip or recording boundary. These use the same source clock as Home and End. They leave both the source marks and the timeline playhead in place. The Source row uses `reverse`, `pause` and `forward` for its three shuttle controls.
 
 The keyboard target is independent of agent commands. Use `transport`, `seek` and `timeline_marks` for the timeline, and `source_viewer` actions for the source. Loading or seeking from code preserves the current target. The first agent load leaves keyboard control on the timeline. Selecting a clip in the side-by-side viewer by hand activates Source.
 
@@ -681,7 +702,7 @@ Read `state.preload` with `{"op":"state"}`. Preloading is automatic. It does not
 | --- | --- |
 | `kind: "native"` | `ready` indicates a prepared adjacent clip or recording. `used` tells whether the current selection adopted a prepared player. A seek inside that selection can still need a new frame. |
 | `kind: "monitor"` | `started` counts decoder preparations for this playback pass. `hits` counts decoders ready at first use. `late` counts requests still in progress at first use. Time-matched comparisons include both pictures. The counts reset when the monitor restarts. |
-| Paused monitor | `next_ready_ms` is the timeline position of the prepared Next picture, or `null`. `used_picture` reports a match after rechecking the scene and input files. |
+| Paused monitor | `next_ready_ms` is the prepared next shot position. `previous_edit_ready_ms` and `next_edit_ready_ms` give prepared V1 boundary times in a sequence. A field stays null until ready or if there is no image, such as at the exclusive end. `used_picture` reports a match after rechecking the scene and input files. |
 
 During forward playback each stream prepares at most one additional input up to 2.5 seconds before it will appear. Program starts using an incoming shot at the start of a dissolve. Follow switches at the midpoint. An outgoing lock keeps the first shot through the end of the overlap. The viewer evaluates speed changes on the sequence frame grid. A paused jump instead uses the exact navigation time. Export and still-frame requests do no speculative decoding.
 
@@ -784,7 +805,7 @@ Each line is one command. The viewer accepts the same operations from the CLI an
 - **Source time** in Files and Clips accepts `{"op":"seek","source_time":"02:02.307"}` or `{"op":"seek","source_time":"-00:00.500"}` for half a second earlier. Hours are optional. With `capabilities.source_time.compact`, unpunctuated digits fill from the right in milliseconds. The clock uses the original recording timestamp, including in Source Tape. Supply the field alone, within the loaded recording or clip. A clip's end is exclusive. Read `state.source_time` for the display string and `state.source_ms` for the corresponding integer.
 - **Viewer time entry** exposes `state.view.clock_input` while focused. The fields are `clock` (`source` or `timeline`), `text`, `valid` and `target_ms` on that clock. On a sequence with both viewers open, `source` addresses `state.source_viewer.source_ms` and `timeline` addresses `state.tape_ms`. A/B comparison retains one linked timeline clock. An invalid destination is null. Reading this state does not move the playhead. Commands that would interrupt typing are rejected.
 - **Seek** pauses on a tape time or a source time. An ID alone selects the retained start. A source time alone uses the active shot. For example, `{"op":"seek","shot_id":"return","source_ms":3700}` selects one placement of a repeated clip.
-- **Transport** supports `play`, `play_around`, `pause`, `mute`, `step_back`, `step_forward`, `previous`, `next`, `previous_recording`, `next_recording`, `previous_key`, `next_key`, `previous_volume_key`, `next_volume_key`, `forward` and `reverse`. Repeating a shuttle direction increases speed. Master mute applies to source and music. During a handoff the outgoing player can be paused while `state.handoff_pending` is true. The signed `state.rate` includes queued playback. Repeating `play` preserves its speed and direction. Use `pause` to cancel it.
+- **Transport** supports `play`, `play_around`, `pause`, `mute`, `step_back`, `step_forward`, `previous`, `next`, [`previous_edit`, `next_edit`](#step-between-edit-points), `previous_recording`, `next_recording`, `previous_key`, `next_key`, `previous_volume_key`, `next_volume_key`, `forward` and `reverse`. Repeating a shuttle direction increases speed. Master mute applies to source and music. During a handoff the outgoing player can be paused while `state.handoff_pending` is true. The signed `state.rate` includes queued playback. Repeating `play` preserves its speed and direction. Use `pause` to cancel it.
 - **Play around** with `{"op":"transport","action":"play_around","before_ms":800,"after_ms":1200}`. Each side defaults to 2000 ms. A side may be zero. The preview must contain some playable time after clipping to the file, clip or sequence. It ignores In/Out and stays within a single recording or clip even in tape mode. In a sequence it follows output time across cuts, speed changes and holds.
 - **Return position** appears in `state.play_around` as `anchor_ms` with `clock` (`source` or `timeline`) and the bounded interval `start_ms` to `end_ms` (exclusive). The playback watch reports changes. On natural completion the viewer pauses at the anchor. Pause, shuttle, step or seek to cancel the return. A repeat uses the original anchor. When inactive the field is null.
 - **Recording navigation** works in Clips with either tape mode. Send `{"op":"transport","action":"next_recording"}` or `previous_recording` to pause at the first visible clip in the adjacent section. Each section contains consecutive clips linked to the same file. The operation skips filtered clips and rejects a missing neighbor without wrapping. It also works from an offline clip. Read `state.recording` for the resolved `source_file`, one-based `section`, `section_count`, `tape_range` in milliseconds, `first_clip_id` and the neighboring sections' `previous_clip_id` and `next_clip_id`. Missing neighbors are null. The playback cursor in `watch` includes these fields.
@@ -923,6 +944,8 @@ Click `transition-trim` for the scissors. Use `trim-align-start`, `trim-align-ce
 For a drag, send `{"op":"test_monitor","control":"transition-start","drag_px":16,"down":true}`. Read the proposed timing, then release the same control with `down:false` or cancel with `key-escape`. The right handle is `transition-end` and the Inspector slider is `transition-duration`. Only the moving edge is available for one-sided alignments. Select `transition-go-start` or `transition-go-end` first to follow that edge during a resize. Check `state.effects.transition_drag.preview_ms` against the new edge time. For number entry click `transition-frames` or `transition-ms`, type with `transition:12` and accept with `key-enter`.
 
 Use `A1` to open clip audio or `inspect-audio` to toggle the section. Drag `audio-gain` or `audio-balance` horizontally with `drag_px`. Set `down:true` to hold, then send the same control with `down:false` and no distance to release it. Click `audio-gain-value` or `audio-balance-value`, send `audio:-6.25` or `audio:50`, and finish with `key-enter` or `key-escape`. Use `audio-fade-in-here` and `audio-fade-out-here` to place fades at the playhead. Enter integer milliseconds in `audio-fade-in-value` or `audio-fade-out-value`. Clear a fade with `reset-audio-fade-in` or `reset-audio-fade-out`. The remaining controls are `audio-mute`, `reset-audio-gain`, `reset-audio-balance` and `audio-reset`.
+
+In a hidden sequence, use `test_monitor` with `previous-edit`, `next-edit`, `key-up` and `key-down` for V1 navigation. Use `play-reverse`, `stop-playback`, `play-forward` and `play-cut` to test playback. In a dual viewer, the left controls are `source-start`, `source-reverse`, `source-stop`, `source-play` and `source-end`. Wider viewers also show `step-back`, `step-forward`, `source-step-back` and `source-step-forward`. After starting playback, send `{"op":"wait","rendered":true}` to draw the active controls before pressing Stop in a hidden window.
 
 In a paused hidden sequence, click `timeline-snapping` or use `key-snapping` to exercise Option-N. Send `{"op":"test_monitor","control":"timeline-ruler","drag_px":-80,"down":true}` to drag from the ruler center and inspect `state.view.snap_target`. Release with `{"op":"test_monitor","control":"timeline-ruler","down":false}`. For an Option drag, start with `free-timeline-ruler` and use the same release.
 

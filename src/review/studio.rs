@@ -514,6 +514,7 @@ impl Review {
         (plan, self.version_reference()?),
         self.studio.view,
         monitor::Playback {
+          sequence: self.preview.is_some(),
           time,
           rate,
           bounds,

@@ -373,9 +373,14 @@ impl Review {
         ));
     // The live FPS button exists only during playback. Settings are
     // click-only and still require a settled, hidden and inactive window.
-    let playback_settings = matches!(
+    let playback_control = matches!(
       control,
-      "preview-rate"
+      "previous-edit"
+        | "next-edit"
+        | "play-reverse"
+        | "stop-playback"
+        | "play-forward"
+        | "preview-rate"
         | "sequence-frame-rate"
         | "playback-auto"
         | "playback-full"
@@ -406,7 +411,7 @@ impl Review {
           | "file-tape-center"
       ))
       || (self.comparison.active() && !matches!(control, "key-switch-viewer" | "key-compare-cut"))
-      || (self.transport_rate() != 0. && !stop_loop && !playback_settings)
+      || (self.transport_rate() != 0. && !stop_loop && !playback_control)
     {
       return Err("Pause the viewer and select a control on the current page.".into());
     }

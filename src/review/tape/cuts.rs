@@ -137,6 +137,54 @@ impl Review {
     cx.notify();
   }
 
+  pub(super) fn parked_cut(&self) -> Option<Cut> {
+    if self.transport_rate() != 0. || self.tape.dragging() || self.scrub.is_some() {
+      return None;
+    }
+    self.tape.map.cut_at(self.edit_points()?.current?.incoming)
+  }
+
+  // Small brackets sit inside the two adjoining blocks. Keep the red
+  // playhead and the controls along the upper and lower edges clear.
+  pub(super) fn edit_brackets(&self, width: f32, height: f32) -> Option<Div> {
+    let cut = self.parked_cut()?;
+    let view = self.tape.viewport;
+    if !view.contains(cut.join_ms) || height < 22. {
+      return None;
+    }
+    let x = (view.fraction(cut.join_ms) as f32 * width).round();
+    let bracket = |left: bool| {
+      let row = cut.incoming - usize::from(left);
+      let block = self.tape.timing().placement_range(row);
+      let span = if left {
+        x - view.fraction(block.start) as f32 * width
+      } else {
+        view.fraction(block.end) as f32 * width - x
+      };
+      let extent = if left { x } else { width - x };
+      (span.min(extent) >= 11.).then(|| {
+        div()
+          .absolute()
+          .left(px(x + if left { -10. } else { 3. }))
+          .w(px(7.))
+          .h(px(18.))
+          .bg(gpui::rgba(0x10242799))
+          .border_color(rgb(ACCENT))
+          .border_t_2()
+          .border_b_2()
+          .when_else(left, |d| d.border_r_2(), |d| d.border_l_2())
+      })
+    };
+    Some(
+      div()
+        .absolute()
+        .top(px((height - 18.) * 0.5))
+        .left_0()
+        .children(bracket(true))
+        .children(bracket(false)),
+    )
+  }
+
   pub(in crate::review) fn cut_control(&self, cx: &Context<Self>) -> Option<Div> {
     if self.preview.is_none() || self.visible.len() < 2 {
       return None;
@@ -147,17 +195,29 @@ impl Review {
     } else {
       "Play one second on each side of the nearest cut    C"
     };
-    let play = if let Some(cut) = self.tape.cut.filter(|_| !comparing) {
-      button(
+    let selected = self
+      .tape
+      .cut
+      .filter(|cut| !comparing && (1..self.visible.len()).contains(&cut.incoming))
+      .or_else(|| self.parked_cut());
+    let play = if let Some(cut) = selected {
+      let before = self.shot_id(self.visible[cut.incoming - 1]);
+      let after = self.shot_id(self.visible[cut.incoming]);
+      let time = format_time(cut.join_ms);
+      icon_button(
         "play-cut",
-        format!("{:02} → {:02}", cut.incoming, cut.incoming + 1),
+        Icon::PlayCut,
         true,
+        format!("Play cut from {before} to {after}    C\n{time}"),
       )
-      .flex_none()
-      .tooltip(hint(tip))
+      .gap(px(3.))
+      .text_size(px(11.))
+      .child(format!("{:02} → {:02}", cut.incoming, cut.incoming + 1))
     } else {
       icon_button("play-cut", Icon::PlayCut, false, tip)
     };
+    #[cfg(feature = "visual-tests")]
+    let play = play.child(self.measure_monitor("play-cut"));
     let step = |id: &'static str, icon: Icon, command: CutCommand, tip: &'static str| {
       icon_button(id, icon, false, tip)
         .w(px(25.))
@@ -182,7 +242,11 @@ impl Review {
             "prev-cut",
             Icon::Previous,
             CutCommand::Previous,
-            "Previous cut    Shift ←",
+            if comparing {
+              "Compare previous cut    Shift ←"
+            } else {
+              "Play previous cut    Shift ←"
+            },
           ))
         })
         .when_else(
@@ -210,7 +274,11 @@ impl Review {
             "next-cut",
             Icon::Next,
             CutCommand::Next,
-            "Next cut    Shift →",
+            if comparing {
+              "Compare next cut    Shift →"
+            } else {
+              "Play next cut    Shift →"
+            },
           ))
         }),
     )

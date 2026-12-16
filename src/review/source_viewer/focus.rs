@@ -137,8 +137,8 @@ impl Review {
     let action = match (key.key.as_str(), m.shift, m.alt) {
       ("left", false, false) => StepBack {},
       ("right", false, false) => StepForward {},
-      ("home", false, false) => Request::seek(s.snapshot.start_ms),
-      ("end", false, false) => Request::seek(s.snapshot.end_ms),
+      ("home", false, false) => GoStart {},
+      ("end", false, false) => GoEnd {},
       ("j", false, false) => Reverse {},
       ("k", false, false) => Pause {},
       ("l", false, false) => Forward {},

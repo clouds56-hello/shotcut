@@ -76,6 +76,7 @@ impl Review {
         bar.child(self.source_viewer_toggle(cx).w(px(24.)).h(px(22.)))
       });
     let program_controls = strip()
+      .when(half < px(320.), |bar| bar.gap(px(1.)))
       .child(
         div()
           .min_w(px(0.))
@@ -308,7 +309,7 @@ impl Review {
             .child(self.monitor_ruler(Pane::Source, half, hits, cx))
             .child(
               strip()
-                .when(half < px(280.), |bar| bar.gap(px(1.)))
+                .when(half < px(320.), |bar| bar.gap(px(1.)))
                 .children(self.source_transport_buttons(s, half, hits, cx)),
             )
         },
@@ -411,38 +412,20 @@ impl Review {
     hits: &[matching::Hit],
     cx: &Context<Self>,
   ) -> Vec<Stateful<Div>> {
-    let transport = |id: &'static str, cmd: Transport, tip: &'static str, request: Request| {
-      let play = matches!(cmd, Transport::Toggle);
-      let size = if play { 36. } else { 26. };
-      let button = div()
-        .id(id)
-        .role(gpui::Role::Button)
-        .aria_label(tip)
-        .tooltip(hint(tip))
-        .w(px(if width < px(280.) { size - 4. } else { size }))
-        .h(px(30.))
-        .flex_none()
-        .flex()
-        .justify_center()
-        .items_center()
-        .rounded(px(3.))
-        .hover(|d| d.bg(rgb(BORDER)))
-        .child(transport::symbol(
-          cmd,
-          s.snapshot.playing,
-          if play { SOURCE } else { TEXT },
-        ));
-      #[cfg(feature = "visual-tests")]
-      let button = button.child(self.measure_monitor(id));
-      button.when_else(
-        s.snapshot.ready,
-        |b| {
-          b.cursor_pointer()
-            .on_click(cx.listener(move |v, _, w, cx| v.source_viewer_click(request.clone(), w, cx)))
-        },
-        |b| b.opacity(0.4),
-      )
+    let bar = transport::TransportBar::dual(width, s.snapshot.rate, SOURCE);
+    let control = |id, command, tip, request: Request| {
+      let enabled = if matches!(command, Transport::Stop) {
+        s.snapshot.playing
+      } else {
+        s.snapshot.ready
+      };
+      bar
+        .button(id, command, tip, enabled, self)
+        .when(enabled, |b| {
+          b.on_click(cx.listener(move |v, _, w, cx| v.source_viewer_click(request.clone(), w, cx)))
+        })
     };
+    let side = if width < px(320.) { 20. } else { 24. };
     let (volume, tip) = if s.muted {
       (Icon::Muted, "Unmute source when timeline is paused")
     } else if self.source_silent() {
@@ -453,76 +436,107 @@ impl Review {
     } else {
       (Icon::Volume, "Mute source independently")
     };
-    vec![
-      self.source_button(
-        "source-in",
-        Icon::MarkIn,
-        "Mark source in    I in Source · ⇧I to go to In",
-        Request::In {},
-        cx,
-      ),
-      self.source_button(
-        "source-out",
-        Icon::MarkOut,
-        "Mark source out    O in Source · ⇧O to go to Out",
-        Request::Out {},
-        cx,
-      ),
-      self.source_button(
-        "source-clear",
-        Icon::Reset,
-        "Clear source marks    ⌥X in Source",
-        Request::Clear {},
-        cx,
-      ),
-      transport(
+    let mut buttons = Vec::with_capacity(13);
+    buttons.extend(
+      [
+        self.source_button(
+          "source-in",
+          Icon::MarkIn,
+          "Mark source in    I in Source · ⇧I to go to In",
+          Request::In {},
+          cx,
+        ),
+        self.source_button(
+          "source-out",
+          Icon::MarkOut,
+          "Mark source out    O in Source · ⇧O to go to Out",
+          Request::Out {},
+          cx,
+        ),
+        self.source_button(
+          "source-clear",
+          Icon::Reset,
+          "Clear source marks    ⌥X in Source",
+          Request::Clear {},
+          cx,
+        ),
+      ]
+      .into_iter()
+      .map(|b| b.w(px(side))),
+    );
+    buttons.push(control(
+      "source-start",
+      Transport::PreviousClip,
+      "Go to source start    Home in Source",
+      Request::GoStart {},
+    ));
+    if bar.steps {
+      buttons.push(control(
         "source-step-back",
         Transport::StepBack,
         "Previous source frame    ← in Source",
         Request::StepBack {},
-      )
-      .when(width >= px(280.), |d| d.ml_2()),
-      if s.snapshot.playing {
-        transport(
-          "source-play",
-          Transport::Toggle,
-          "Pause source    Space in Source",
-          Request::Pause {},
-        )
-      } else {
-        transport(
-          "source-play",
-          Transport::Toggle,
-          "Play source    Space in Source",
-          Request::Play {},
-        )
-      },
-      transport(
+      ));
+    }
+    buttons.extend([
+      control(
+        "source-reverse",
+        Transport::Reverse,
+        "Play source in reverse    J in Source · Repeat for 2× or 4×",
+        Request::Reverse {},
+      ),
+      control(
+        "source-stop",
+        Transport::Stop,
+        "Stop source    K in Source · Space to play or pause",
+        Request::Pause {},
+      ),
+      control(
+        "source-play",
+        Transport::Forward,
+        "Play source forward    L in Source · Repeat for 2× or 4×",
+        Request::Forward {},
+      ),
+    ]);
+    if bar.steps {
+      buttons.push(control(
         "source-step-forward",
         Transport::StepForward,
         "Next source frame    → in Source",
         Request::StepForward {},
-      )
-      .when(width >= px(280.), |d| d.mr_2()),
-      self.match_button(MatchAction::Mark, hits, cx),
-      self.source_button(
-        "source-play-range",
-        if s.snapshot.audition == Some(Audition::Loop) {
-          Icon::Loop
-        } else {
-          Icon::PlayRange
-        },
-        "Play marked source range    / in Source · ⌘L to loop",
-        Request::PlayRange {},
-        cx,
-      ),
-      self.source_button(
-        "source-mute",
-        volume,
-        tip,
-        Request::Mute { muted: !s.muted },
-        cx,
-      ),
-    ]
+      ));
+    }
+    buttons.push(control(
+      "source-end",
+      Transport::NextClip,
+      "Go to source end    End in Source",
+      Request::GoEnd {},
+    ));
+    buttons.extend(
+      [
+        self.match_button(MatchAction::Mark, hits, cx),
+        self.source_button(
+          "source-play-range",
+          if s.snapshot.audition == Some(Audition::Loop) {
+            Icon::Loop
+          } else {
+            Icon::PlayRange
+          },
+          "Play marked source range    / in Source · ⌘L to loop",
+          Request::PlayRange {},
+          cx,
+        ),
+        self.source_button(
+          "source-mute",
+          volume,
+          tip,
+          Request::Mute { muted: !s.muted },
+          cx,
+        ),
+      ]
+      .into_iter()
+      .map(|b| b.w(px(side))),
+    );
+    buttons
   }
 }

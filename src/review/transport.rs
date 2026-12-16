@@ -1,11 +1,16 @@
 mod around;
+mod controls;
+mod edits;
 pub(super) use around::DEFAULT_ROLL_MS;
+pub(super) use controls::TransportBar;
 
 use super::*;
 use gpui::{Focusable, KeyDownEvent, PathBuilder, point};
 
 #[derive(Clone, Copy)]
 pub(super) enum Transport {
+  PreviousEdit,
+  NextEdit,
   PreviousClip,
   StepBack,
   Toggle,
@@ -434,8 +439,16 @@ impl Review {
         "-" if self.tape.enabled => self.zoom_tape(tape::Zoom::Out, window, cx),
         "z" if self.tape.enabled && !event.is_held => self.zoom_tape(tape::Zoom::Clip, window, cx),
         "up" | "down" => {
-          self.select_timeline(cx);
-          self.move_selection(if key.key == "up" { -1 } else { 1 }, cx);
+          if self.preview.is_some() {
+            let action = if key.key == "up" {
+              Transport::PreviousEdit
+            } else {
+              Transport::NextEdit
+            };
+            self.transport(action, window, cx);
+          } else {
+            self.move_selection(if key.key == "up" { -1 } else { 1 }, cx);
+          }
         }
         "left" => self.transport(Transport::StepBack, window, cx),
         "right" => self.transport(Transport::StepForward, window, cx),
@@ -478,6 +491,11 @@ impl Review {
     self.clear_skim(cx);
     self.focus_player(window, cx);
     match command {
+      Transport::PreviousEdit | Transport::NextEdit => {
+        self.select_timeline(cx);
+        let _ = self.jump_edit(matches!(command, Transport::NextEdit), cx);
+        return;
+      }
       Transport::PreviousClip if self.files.active() => return self.move_file(-1, cx),
       Transport::NextClip if self.files.active() => return self.move_file(1, cx),
       Transport::PreviousClip => return self.move_selection(-1, cx),
@@ -605,87 +623,10 @@ impl Review {
     let single = preview && !self.comparing_versions();
     let dual = self.dual_view();
     let compact = width < px(610.);
-    // Leave equal space on both sides of Play. At the minimum 476 px
-    // viewer width each side has 153 px after padding and transport.
+    // Keep the transport centered, including when a side panel is open.
     let tight = width < px(680.);
     let side_button = |button: Stateful<Div>| button.when(tight, |b| b.w(px(26.)));
-    let controls = [
-      (
-        Transport::PreviousClip,
-        if files {
-          "Previous file    ↑"
-        } else {
-          "Previous clip    ↑"
-        },
-        if self.files.file_tape_enabled() {
-          self.files.adjacent_file(true, true).is_some()
-        } else {
-          current.is_some_and(|r| r > 0)
-        },
-      ),
-      (Transport::StepBack, "Previous frame    ←", ready),
-      (
-        Transport::Toggle,
-        if playing {
-          "Pause    Space"
-        } else if source_ms == self.snapshot.end_ms {
-          "Replay    Space"
-        } else {
-          "Play    Space"
-        },
-        ready || playing,
-      ),
-      (Transport::StepForward, "Next frame    →", ready),
-      (
-        Transport::NextClip,
-        if files {
-          "Next file    ↓"
-        } else {
-          "Next clip    ↓"
-        },
-        if self.files.file_tape_enabled() {
-          self.files.adjacent_file(false, true).is_some()
-        } else {
-          current.map_or(0, |row| row + 1) < total
-        },
-      ),
-    ]
-    .into_iter()
-    .enumerate()
-    .map(|(index, (command, label, enabled))| {
-      let central = matches!(command, Transport::Toggle);
-      let color = if !enabled {
-        0x515760
-      } else if central {
-        ACCENT
-      } else {
-        TEXT
-      };
-      div()
-        .id(("transport", index))
-        .role(gpui::Role::Button)
-        .aria_label(label)
-        .w(px(if central {
-          42.
-        } else if width < px(500.) || dual && width < px(1000.) {
-          28.
-        } else {
-          32.
-        }))
-        .h(px(30.))
-        .flex()
-        .justify_center()
-        .items_center()
-        .rounded(px(3.))
-        .child(symbol(command, playing, color))
-        .tooltip(hint(label))
-        .when(enabled, |button| {
-          button
-            .cursor_pointer()
-            .hover(|style| style.bg(rgb(0x353a40)))
-            .on_click(cx.listener(move |view, _, window, cx| view.transport(command, window, cx)))
-        })
-    });
+    let controls = self.transport_controls(width, source_ms == self.snapshot.end_ms, cx);
     let viewer = div()
       .flex_1()
       .min_w(px(0.))
@@ -809,7 +750,13 @@ pub(super) fn symbol(command: Transport, playing: bool, color: u32) -> impl Into
   canvas(
     |_, _, _| (),
     move |bounds, (), window, _| {
-      let reverse = matches!(command, Transport::StepBack | Transport::PreviousClip);
+      let reverse = matches!(
+        command,
+        Transport::StepBack
+          | Transport::PreviousClip
+          | Transport::PreviousEdit
+          | Transport::Reverse
+      );
       let position = |x: f32, y: f32| {
         let x = if reverse { 20. - x } else { x };
         bounds.origin + point(px(x), px(y))
@@ -828,16 +775,21 @@ pub(super) fn symbol(command: Transport, playing: bool, color: u32) -> impl Into
             polygon(&[(x, 3.), (x + 4., 3.), (x + 4., 17.), (x, 17.)]);
           }
         }
-        Transport::Toggle => polygon(&[(4., 2.), (18., 10.), (4., 18.)]),
+        Transport::Toggle | Transport::Reverse | Transport::Forward => {
+          polygon(&[(4., 2.), (18., 10.), (4., 18.)])
+        }
+        Transport::Stop => polygon(&[(4., 4.), (16., 4.), (16., 16.), (4., 16.)]),
         Transport::StepBack | Transport::StepForward => {
           polygon(&[(5., 4.), (7., 4.), (7., 16.), (5., 16.)]);
           polygon(&[(9., 4.), (17., 10.), (9., 16.)]);
         }
-        Transport::PreviousClip | Transport::NextClip => {
+        Transport::PreviousClip
+        | Transport::NextClip
+        | Transport::PreviousEdit
+        | Transport::NextEdit => {
           polygon(&[(3., 4.), (12., 10.), (3., 16.)]);
           polygon(&[(13., 4.), (15., 4.), (15., 16.), (13., 16.)]);
         }
-        _ => unreachable!(),
       }
       if let Ok(shape) = shape.build() {
         window.paint_path(shape, rgb(color));
