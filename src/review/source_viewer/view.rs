@@ -2,6 +2,7 @@ use super::*;
 use transport::{Transport, TransportBar};
 
 pub(in crate::review) const SOURCE: u32 = 0x92caff;
+const INLINE_DURATION: Pixels = px(400.);
 
 fn pane() -> Div {
   div()
@@ -71,7 +72,7 @@ impl Review {
           cx,
         ))
       })
-      .child(self.viewer_clock(playhead::Target::Primary, window, cx))
+      .child(self.dual_clock(Pane::Timeline, half, window, cx))
       .when(!docked, |bar| {
         bar.child(self.source_viewer_toggle(cx).w(px(24.)).h(px(22.)))
       });
@@ -125,6 +126,27 @@ impl Review {
       )
   }
 
+  // Stack the readouts when both side panels leave very little width.
+  // The mark length and the editable position have independent hit areas.
+  fn dual_clock(&self, side: Pane, half: Pixels, window: &Window, cx: &Context<Self>) -> Div {
+    let target = match side {
+      Pane::Source => playhead::Target::SourceViewer,
+      Pane::Timeline => playhead::Target::Primary,
+    };
+    let clock = self.viewer_clock(target, window, cx);
+    let column = div().flex_none().flex().flex_col().items_end();
+    if half < INLINE_DURATION
+      && let Some(duration) = self.duration_field(side, true)
+    {
+      column
+        .line_height(px(12.))
+        .child(clock.py_0().h(px(14.)))
+        .child(duration)
+    } else {
+      column.child(clock)
+    }
+  }
+
   pub(in crate::review) fn monitor_header(
     &self,
     side: Pane,
@@ -143,7 +165,12 @@ impl Review {
     } else {
       self.source_viewer.as_ref().is_some_and(|s| s.focus == side)
     };
-    let stacked = half < px(370.);
+    let duration = if half < INLINE_DURATION {
+      None
+    } else {
+      self.duration_field(side, false)
+    };
+    let stacked = half < px(370.) || (duration.is_some() && half < px(495.));
     let tip = if active {
       format!("{target} has keyboard focus    Q to switch viewers")
     } else {
@@ -221,6 +248,7 @@ impl Review {
           || (self.source_viewer_visible() && self.source_viewer_skim().is_none()),
         |bar| bar.child(self.pane_zoom_button(side, half, cx)),
       )
+      .children(duration)
       .child(title)
   }
 
@@ -255,13 +283,8 @@ impl Review {
         };
         bar.child(
           icon_button("copy-source-range", icon, s.copied.visible(), tip)
-            .w_auto()
+            .w(px(24.))
             .h(px(22.))
-            .px_1()
-            .gap_1()
-            .when(half >= px(420.), |button| {
-              button.child(timecode(duration).text_size(px(10.)).text_color(rgb(MUTED)))
-            })
             .on_click(cx.listener(|v, _, _, cx| {
               v.select_pane(Pane::Source, cx);
               v.copy_viewer_range(cx);
@@ -273,7 +296,7 @@ impl Review {
         if let Some((_, at)) = skim_frame {
           bar.child(timecode(format_time(at)).px_1().text_color(rgb(SOURCE)))
         } else {
-          bar.child(self.viewer_clock(playhead::Target::SourceViewer, window, cx))
+          bar.child(self.dual_clock(Pane::Source, half, window, cx))
         }
       });
     pane()

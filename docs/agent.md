@@ -526,6 +526,26 @@ Check `capabilities.preview_marks_actions`. The read-only `state` action and `st
 - `adopt` sets the fourth mark exactly and clears the preview. It fails while there is a shortfall. The original `state.source_viewer.range` and `state.timeline_marks.range` always describe each viewer's own explicit marks with open ends extended to the media bounds.
 - When `visible` is true, marked playback, looping, timeline zoom, snapping and the Source `reference` action follow the previewed interval on the affected side. A change to the interval stops an outdated loop. Use `{"op":"view","preview_marks":false}` to hide preview marks and use the single-viewer ranges again. The preference persists. `go_in` and `go_out` can still navigate to an implied edge while hidden.
 
+### Adjust a mark under a viewer
+
+Send `{"op":"source_viewer","action":"adjust","edge":"out","source_ms":2450}` to adjust an existing source selection. Use an absolute sample position within the loaded clip or recording. The source player pauses and seeks to the chosen frame. In uses the sample start. Out uses the exclusive sample end and previews the last included frame. The other edge stays fixed, even when the request would cross it. Read `state.source_viewer.range` after `wait` for the resulting times. The equivalent operation on the other side is `timeline_marks.adjust` with `tape_ms`.
+
+The solid grips on both mini rulers adjust the corresponding viewer. The hollow grip adjusts the three-point preview. While dragging in Source, `state.source_viewer.mark_drag` reports the active edge. Timeline grips share snapping and output frame rules with the main ruler. The mini rulers always use the full item duration.
+
+### Compare and match viewer durations
+
+Use `viewer_durations` with the active sequence and its Source viewer. Check `capabilities.viewer_durations_actions`. The read-only `state` action returns the same object as `state.viewer_durations`. The object is null outside dual video view. Its `source` field is null while skimming or waiting for a usable source. The `playback` watch cursor follows changes.
+
+```jsonl
+{"op":"viewer_durations","action":"state"}
+{"op":"viewer_durations","action":"match","viewer":"timeline","edge":"out"}
+```
+
+- Each side has `start_ms`, exclusive `end_ms`, `duration_ms` and a formatted `display`. Both durations use milliseconds. A `kind` of `full` covers the whole item. A `partial` range runs from one explicit edge to the opposite boundary. A `preview` range follows the highlighted three-point selection, including a pending drag. A `marked` range has both edges set explicitly.
+- With four explicit marks, `difference_ms` is Source duration minus Timeline duration. Positive means Source is longer. Zero means a match. With fewer marks this field is null.
+- Check `can_match` and the target viewer’s `match_in_ms` or `match_out_ms`. A null target means moving that edge cannot match the ranges or no adjustment is needed. Both viewers must be paused. The example moves only Timeline Out to `timeline.match_out_ms`, keeping Timeline In fixed. Use `viewer:"source"` to adjust the source selection. Guard writes with `if_revision` and `if_timeline`.
+- Matching preserves both playheads, keyboard focus, speed, edit history and the other three marks. A request that exceeds a boundary fails without moving any mark. The `view.preview_marks` preference hides the on-picture controls without disabling the command.
+
 ### Mark a range in a recording
 
 Use the same `marks` operations in Files and Clips. The current range is available in `state.range`. A single In or Out extends to the opposite source edge. In Files each recording retains its own range in memory, independently of clip marks. A rescan drops ranges for removed or changed files. `files.list` includes the optional `range` on each row and `state.files.marked_count` counts marked files. No clip metadata is written.
@@ -954,7 +974,7 @@ To test a rendered handle, set marks, wait for the scene and send `{"op":"marks"
 
 With `visual-tests` in a settled offscreen window, `{"op":"source_tape","action":"test_pointer","anchor":0.7}` moves over the upper filmstrip. The anchor is in the half-open interval from zero to one. Add `"click":true` to seek or omit the anchor to leave the strip. Use `files.test_click` with row one and `open_tape_skim` or `end_tape_skim` to exercise the pinned preview controls.
 
-In a paused offscreen sequence, use `{"op":"test_monitor","control":"studio-framing"}` to click a measured monitor tab. Other controls include `studio-program`, `studio-source`, `studio-a`, `studio-b`, `studio-transition`, `studio-camera`, `studio-speed` and `key-g`. With playback settings open, use `preload-indicators` to toggle the frame marks. Send `{"op":"test_monitor","control":"hold-source","down":true}` and then repeat with `false` to exercise the eye button. Use `key-b` with the same booleans for the keyboard. These events stay inside the hidden GPUI scene. Wait for a rendered frame between gestures.
+In a paused offscreen sequence, use `{"op":"test_monitor","control":"studio-framing"}` to click a measured monitor tab. Other controls include `studio-program`, `studio-source`, `studio-a`, `studio-b`, `studio-transition`, `studio-camera`, `studio-speed` and `key-g`. With playback settings open, use `preload-indicators` to toggle the frame marks. Use `source-grip-in`, `source-grip-out`, `record-grip-in` or `record-grip-out` with `drag_px` on a mini ruler. Prefix the control with `cancel-` to test Escape. For unequal four-point ranges use `match-source-in`, `match-source-out`, `match-timeline-in` or `match-timeline-out`. Send `{"op":"test_monitor","control":"hold-source","down":true}` and then repeat with `false` to exercise the eye button. Use `key-b` with the same booleans for the keyboard. These events stay inside the hidden GPUI scene. Wait for a rendered frame between gestures.
 
 With an attached A2 track, send `{"op":"test_monitor","control":"music-move","drag_px":-40}` to drag from the center of the visible name strip. Add `"down":true` to hold the preview, read `state.music.drag`, then send `{"op":"test_monitor","control":"music-move","down":false}` to release or `key-escape` to cancel. The `cancel-music-move` control exercises a drag and Escape in one call.
 

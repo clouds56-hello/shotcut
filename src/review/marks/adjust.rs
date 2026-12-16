@@ -4,20 +4,20 @@ use gpui::{MouseMoveEvent, MouseUpEvent};
 
 #[derive(Clone, Copy)]
 pub(in crate::review) struct Drag {
-  edge: Mark,
-  original: Marks,
-  position: u64,
-  point: Option<usize>,
-  edge_ms: u64,
-  boundary: u64,
-  origin: Pixels,
-  width: f32,
+  pub edge: Mark,
+  pub original: Marks,
+  pub position: u64,
+  pub point: Option<usize>,
+  pub edge_ms: u64,
+  pub boundary: u64,
+  pub origin: Pixels,
+  pub width: f32,
 }
 
 impl Drag {
   // The user grabs the handle outside the selection. Keep that offset
   // constant instead of jumping to the pixel under the pointer.
-  fn probe(self, span: timeline::Span, x: Pixels) -> Option<u64> {
+  pub fn probe(self, span: timeline::Span, x: Pixels) -> Option<u64> {
     let delta = f32::from(x - self.origin);
     if delta.abs() < 1. {
       return None;
@@ -112,6 +112,7 @@ impl Review {
   pub(in crate::review) fn dragged_mark(&self) -> Option<Mark> {
     self
       .timeline_drag_edge()
+      .or_else(|| self.source_viewer_edge())
       .or_else(|| self.scrub.as_ref()?.mark.map(|drag| drag.edge))
   }
 
@@ -164,6 +165,10 @@ impl Review {
   }
 
   fn move_mark(&mut self, x: Pixels, free: bool, finish: bool, cx: &mut Context<Self>) {
+    if self.source_viewer_edge().is_some() {
+      self.move_source_edge(x, cx);
+      return;
+    }
     if self.timeline_drag_edge().is_some() {
       self.move_timeline_mark(x, free, finish, cx);
       return;
@@ -187,6 +192,10 @@ impl Review {
   }
 
   fn release_mark(&mut self, cancel: bool, cx: &mut Context<Self>) {
+    if self.source_viewer_edge().is_some() {
+      self.finish_source_edge(cancel, cx);
+      return;
+    }
     if self.timeline_drag_edge().is_some() {
       self.end_timeline_mark(cancel, cx);
       return;

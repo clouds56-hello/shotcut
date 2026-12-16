@@ -1,6 +1,10 @@
 //! A source player belongs to the open media folder. It has no placement on
 //! the timeline, so scrubs, source marks and playback cannot edit the cut.
 mod controls;
+mod edges;
+use edges::RulerDrag;
+mod durations;
+pub(super) use durations::DurationAction;
 mod focus;
 pub(super) use focus::Pane;
 mod matching;
@@ -59,6 +63,10 @@ pub(super) enum Request {
   In {},
   Out {},
   MarkAll {},
+  Adjust {
+    edge: marks::Mark,
+    source_ms: u64,
+  },
   GoIn {},
   GoOut {},
   ClearIn {},
@@ -101,7 +109,7 @@ pub(super) struct SourceViewer {
   hidden: bool,
   focus: Pane,
   request: Rc<()>,
-  drag: Option<Pane>,
+  drag: Option<RulerDrag>,
   match_menu: Option<MatchMenu>,
   match_anchor: Rc<std::cell::Cell<gpui::Point<Pixels>>>,
 }
@@ -191,6 +199,14 @@ impl SourceViewer {
         let frame = p.frame_bounds().ok_or("Source frame unavailable.")?;
         p.cancel_preview();
         self.marks.set(edge, frame);
+      }
+      Request::Adjust { edge, source_ms } => {
+        let (marks, at) = self
+          .marks
+          .adjusted(edge, source_ms, bounds, |t| p.frame_at_ms(t))?;
+        p.pause();
+        p.seek(at);
+        self.marks = marks;
       }
       Request::GoIn {} | Request::GoOut {} => {
         let range = marked()?;
@@ -426,6 +442,7 @@ impl Review {
       "playing":frame.playing, "muted":s.muted, "silent":s.muted || self.source_silent(),
       "ready":frame.ready && !frame.seeking, "pending":s.pending(), "error":frame.error,
       "in_ms":s.marks.start,"out_ms":s.marks.end,"range":range,
+      "mark_drag":self.source_viewer_edge(),
       "rate":frame.rate,
       "playing_range":matches!(frame.audition, Some(Audition::Once | Audition::Loop)),
       "looping":frame.audition==Some(Audition::Loop),

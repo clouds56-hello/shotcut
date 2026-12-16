@@ -64,11 +64,12 @@ impl Handle {
 }
 
 impl Review {
-  pub(super) fn begin_timeline_mark(
+  pub(in crate::review) fn begin_timeline_mark(
     &mut self,
     edge: Mark,
     bounds: Bounds<Pixels>,
     pointer: gpui::Point<Pixels>,
+    scale: Viewport,
     window: &mut Window,
     cx: &mut Context<Self>,
   ) {
@@ -81,14 +82,7 @@ impl Review {
       playhead: self.tape_position(),
       x: pointer.x,
     };
-    self.begin_tape_drag(
-      bounds,
-      pointer,
-      self.tape.viewport,
-      DragTarget::Mark(handle),
-      window,
-      cx,
-    );
+    self.begin_tape_drag(bounds, pointer, scale, DragTarget::Mark(handle), window, cx);
   }
 
   pub(in crate::review) fn timeline_drag_edge(&self) -> Option<Mark> {

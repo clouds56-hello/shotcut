@@ -477,6 +477,9 @@ impl Render for Review {
     }
     self.viewer.clear_frame();
     if !self.offscreen && !window.is_window_active() {
+      if self.dragged_mark().is_some() {
+        self.cancel_mark_drag(cx);
+      }
       self.jog = None;
       self.preview_drag = None;
       self.tape.music_drag = None;

@@ -223,15 +223,15 @@ impl Review {
   pub(in crate::review) fn preview_toggle(&self, cx: &Context<Self>) -> Stateful<Div> {
     let shown = !self.studio.hide_preview_marks;
     let action = if shown {
-      "Hide preview marks"
+      "Hide preview marks and duration matches"
     } else {
-      "Show preview marks"
+      "Show preview marks and duration matches"
     };
     let button = icon_button(
       "toggle-preview-marks",
       Icon::PreviewMarks,
       shown,
-      format!("{action}    Set both marks in one viewer and a single mark in the other."),
+      format!("{action}    Preview a missing mark or match the lengths of two marked ranges."),
     )
     .w(px(22.))
     .on_click(cx.listener(|v, _, _, cx| {
@@ -249,7 +249,6 @@ impl Review {
     window: &Window,
     cx: &Context<Self>,
   ) -> Option<Stateful<Div>> {
-    let mark = self.visible_mark(side)?;
     let playing = match side {
       Pane::Timeline => self.transport_rate() != 0.,
       Pane::Source => self.source_viewer.as_ref()?.snapshot.playing,
@@ -257,6 +256,9 @@ impl Review {
     if playing || self.jog.is_some() || self.clock.editing(window) {
       return None;
     }
+    let Some(mark) = self.visible_mark(side) else {
+      return self.duration_badge(side, cx);
+    };
     let label = mark.label();
     let time = format_time(mark.at());
     let length = format_time(mark.duration());

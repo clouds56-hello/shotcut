@@ -283,6 +283,7 @@ fn playback_token(state: &Value) -> String {
       &state["mark_drag"],
       &state["timeline_marks"],
       &state["preview_marks"],
+      &state["viewer_durations"],
     ),
     &state["marker"],
     &state["loading"],

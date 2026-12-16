@@ -144,6 +144,7 @@ const OPS: &[&str] = &[
   "marks",
   "timeline_marks",
   "preview_marks",
+  "viewer_durations",
   "sequence",
   "trim",
   "move",
@@ -192,7 +193,7 @@ fn read_only(command: &Value) -> bool {
     Some("source_viewer") => matches!(action, Some("reference" | "matches")),
     Some("assets") => matches!(action, Some("list" | "state")),
     Some("timeline_snap") => command["seek"] != true,
-    Some("timeline_marks" | "preview_marks") => action == Some("state"),
+    Some("timeline_marks" | "preview_marks" | "viewer_durations") => action == Some("state"),
     Some("files") => matches!(action, Some("list" | "markers" | "waveform")),
     Some("history") => matches!(action, Some("get" | "list")),
     Some("project") => action == Some("list"),
@@ -271,6 +272,7 @@ enum Command {
   Marks(review::Marks),
   TimelineMarks(tape::TimelineMarks),
   PreviewMarks(source_viewer::PreviewAction),
+  ViewerDurations(source_viewer::DurationAction),
   Sequence {
     shots: Vec<drafts::ShotInput>,
   },
@@ -476,7 +478,7 @@ impl Review {
                   | "assets.insert_image"
                   | "assets.set_music"
               ));
-            let local_view = matches!(op, "timeline_marks" | "preview_marks")
+            let local_view = matches!(op, "timeline_marks" | "preview_marks" | "viewer_durations")
               || view_transition
               || operation == "effects.view";
             let update_uses = write && !local_view && (background || target.is_some());
@@ -729,6 +731,7 @@ impl Review {
     state["mixer"] = self.mixer_state();
     state["files"] = self.file_state(cx);
     state["preview_marks"] = self.preview_marks_state();
+    state["viewer_durations"] = self.viewer_durations_state();
     state["timeline_marks"] = self.timeline_marks_state(None);
     state["recording"] = self.recording_state();
     state["tape_skim"] = self.tape_skim_state();
@@ -1056,6 +1059,7 @@ impl Review {
         capabilities["sequence_monitors"] = json!(true);
         capabilities["preload_indicators"] = true.into();
         capabilities["preview_marks"] = json!(true);
+        capabilities["viewer_durations_actions"] = json!(["state", "match"]);
         capabilities["preview_marks_actions"] = json!(["state", "go", "adopt", "fit", "adjust"]);
         capabilities["timeline_marks_actions"] = json!([
           "state",
@@ -1109,6 +1113,7 @@ impl Review {
           "in",
           "out",
           "mark_all",
+          "adjust",
           "go_in",
           "go_out",
           "clear_in",
@@ -1326,6 +1331,10 @@ impl Review {
       } => self.agent_flag(&segment_id, decision, window, cx)?,
       Command::View(view) => self.agent_view(view, window, cx)?,
       Command::Marks(action) => self.agent_marks(action, window, cx)?,
+      Command::ViewerDurations(action) => {
+        self.apply_duration_action(action, cx)?;
+        return Ok(self.viewer_durations_state());
+      }
       Command::PreviewMarks(action) => {
         self.apply_preview_mark(action, window, cx)?;
         return Ok(self.preview_marks_state());

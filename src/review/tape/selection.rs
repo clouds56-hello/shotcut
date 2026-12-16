@@ -9,6 +9,7 @@ mod drag;
 mod view;
 pub(super) use drag::Handle;
 pub(super) use view::RulerMarks;
+pub(in crate::review) use view::{GRIP, grips};
 
 pub(super) const MARK_COLOR: u32 = 0xffbe63;
 

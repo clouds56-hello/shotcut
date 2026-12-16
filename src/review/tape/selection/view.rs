@@ -1,11 +1,11 @@
 use super::*;
 use std::{cell::Cell, rc::Rc};
 
-const GRIP: f32 = 12.;
+pub(in crate::review) const GRIP: f32 = 12.;
 
 // Stay inside the ruler and keep both targets clickable even when only a
 // single output frame is selected at the very beginning or end of a tape.
-fn grips(left: f32, right: f32, width: f32) -> [f32; 2] {
+pub(in crate::review) fn grips(left: f32, right: f32, width: f32) -> [f32; 2] {
   let last = (width - GRIP).max(GRIP);
   let start = (left - GRIP).clamp(0., last - GRIP);
   [start, right.clamp(start + GRIP, last)]
@@ -122,7 +122,7 @@ impl Review {
         .items_center()
         .justify_center()
         .gap(px(2.))
-        .bg(rgb(if self.dragged_mark() == Some(edge) {
+        .bg(rgb(if self.timeline_drag_edge() == Some(edge) {
           TEXT
         } else {
           MARK_COLOR
@@ -136,7 +136,7 @@ impl Review {
             cx.stop_propagation();
             if let Some(rect) = bounds.get() {
               v.select_timeline(cx);
-              v.begin_timeline_mark(edge, rect, e.position, w, cx);
+              v.begin_timeline_mark(edge, rect, e.position, v.tape.viewport, w, cx);
             }
           }),
         );

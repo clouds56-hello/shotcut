@@ -38,6 +38,7 @@ pub(super) enum Icon {
   Ascending,
   Descending,
   MarkRange,
+  Duration,
   PreviewMarks,
   PreloadIndicators,
   NewClip,
@@ -206,6 +207,9 @@ impl Icon {
       Self::NewClip => glyph!("M10 15H3V4h14v6M3 7h14M6 4v3M10 4v3M14 4v3M12 14h6M15 11v6"),
       Self::PreloadIndicators => glyph!("M2 4h4 M9 4h2 M14 4h4 M2 8h16v8H2z M7 8v8 M13 8v8"),
       Self::PreviewMarks => glyph!("M3 7V3h4 M13 3h4v4 M3 13v4h4 M13 13h4v4h-4z M7 10h6"),
+      Self::Duration => {
+        glyph!("M7.5 2h5 M10 2v2 M16 6l1.5-1.5 M10 7v4l3 1.5 M17 11a7 7 0 1 1-14 0 7 7 0 1 1 14 0")
+      }
       Self::MarkRange => glyph!("M6 3H3v14h3 M14 3h3v14h-3 M6 10h8 M6 8v4 M14 8v4"),
       Self::Skim => glyph!("M7 5H2v10h5 M13 5h5v10h-5 M10 2v16 M7 2h6 M5 8l-2 2 2 2 M15 8l2 2-2 2"),
       Self::PlayRange => glyph!("M4 3H2v14h2 M16 3h2v14h-2 M7 5l7 5-7 5z"),

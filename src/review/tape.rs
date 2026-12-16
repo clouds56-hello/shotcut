@@ -25,7 +25,7 @@ mod reuse;
 pub(super) use recordings::SourceRequest;
 mod ruler;
 mod selection;
-pub(super) use selection::TimelineMarks;
+pub(super) use selection::{GRIP, TimelineMarks, grips};
 mod skimming;
 pub(super) mod snap;
 mod transitions;

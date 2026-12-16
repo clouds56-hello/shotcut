@@ -170,7 +170,11 @@ impl Review {
   // Changing the other viewer can invalidate an already running loop.
   // Preserve the pass through a tentative drag, including Escape.
   pub(in crate::review) fn check_marked_playback(&mut self, cx: &mut Context<Self>) {
-    if self.preview.is_none() || self.preview_drag.is_some() || self.tape.dragging() {
+    if self.preview.is_none()
+      || self.preview_drag.is_some()
+      || self.tape.dragging()
+      || self.source_viewer_edge().is_some()
+    {
       return;
     }
     if let Some(pass) = self.marked_playback_range()
@@ -257,6 +261,15 @@ impl Review {
         (other, mark.adjusted(length)?.range(other))
       }
     };
+    self.set_viewer_range(viewer, range, cx)
+  }
+
+  pub(super) fn set_viewer_range(
+    &mut self,
+    viewer: Pane,
+    range: Range<u64>,
+    cx: &mut Context<Self>,
+  ) -> Result<(), String> {
     if viewer == Pane::Timeline {
       self.apply_timeline_marks(
         None,

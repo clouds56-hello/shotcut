@@ -95,7 +95,7 @@ impl Review {
     let release =
       move |v: &mut Review, _: &MouseUpEvent, _: &mut Window, cx: &mut Context<Review>| {
         if let Some(s) = &mut v.source_viewer
-          && s.drag == Some(side)
+          && matches!(s.drag, Some(RulerDrag::Scrub(pane)) if pane == side)
         {
           s.drag = None;
           cx.notify();
@@ -125,6 +125,19 @@ impl Review {
     } else {
       tip
     };
+    let grips = range
+      .as_ref()
+      .map(|range| {
+        self.viewer_grips(
+          side,
+          span,
+          range,
+          (f32::from(width) - 2. * INSET).max(2. * tape::GRIP),
+          measured.clone(),
+          cx,
+        )
+      })
+      .unwrap_or_default();
     let ruler = div()
       .id(id)
       .role(gpui::Role::Slider)
@@ -176,25 +189,7 @@ impl Review {
             PLAYHEAD
           })),
       )
-      .when_some(self.visible_mark(side), |d, mark| {
-        let id = match side {
-          Pane::Source => "preview-source",
-          Pane::Timeline => "preview-timeline",
-        };
-        let track = (f32::from(width) - 2. * INSET).max(12.);
-        let at = (span.fraction(mark.at()) * track - 6.).clamp(0., track - 12.);
-        d.child(
-          self
-            .preview_grip(
-              mark,
-              id,
-              viewport::Viewport::fit(span.end - span.start),
-              track,
-              cx,
-            )
-            .left(px(at)),
-        )
-      })
+      .children(grips)
       .on_mouse_down(
         MouseButton::Left,
         cx.listener(move |v, e: &MouseDownEvent, w, cx| {
@@ -202,7 +197,7 @@ impl Review {
             && let Some(b) = down.get()
             && let Some(s) = &mut v.source_viewer
           {
-            s.drag = Some(side);
+            s.drag = Some(RulerDrag::Scrub(side));
             v.scrub_viewer(side, span, b, e.position.x, w, cx);
             cx.stop_propagation();
           }
@@ -212,7 +207,7 @@ impl Review {
         if v
           .source_viewer
           .as_ref()
-          .is_some_and(|s| s.drag == Some(side))
+          .is_some_and(|s| matches!(s.drag, Some(RulerDrag::Scrub(pane)) if pane == side))
           && e.pressed_button == Some(MouseButton::Left)
           && let Some(b) = drag.get()
         {

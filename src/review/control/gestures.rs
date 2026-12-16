@@ -228,6 +228,10 @@ impl Review {
     let (control, cancel) = match control {
       "cancel-wipe-drag" => ("wipe-divider", true),
       "cancel-source-pan" => ("source-picture", true),
+      "cancel-source-grip-in" => ("source-grip-in", true),
+      "cancel-source-grip-out" => ("source-grip-out", true),
+      "cancel-record-grip-in" => ("record-grip-in", true),
+      "cancel-record-grip-out" => ("record-grip-out", true),
       "cancel-primary-pan" => ("primary-picture", true),
       "cancel-jog" => ("jog", true),
       "cancel-source-jog" => ("source-jog", true),
@@ -289,6 +293,10 @@ impl Review {
           | "source-ruler"
           | "asset-wave"
           | "record-ruler"
+          | "source-grip-in"
+          | "source-grip-out"
+          | "record-grip-in"
+          | "record-grip-out"
           | "source-picture"
           | "primary-picture"
       ))
