@@ -373,6 +373,19 @@ impl<'a> Renderer<'a> {
     Self::new(plan, width, cfg!(target_os = "macos"))
   }
 
+  /// Consume this renderer so a one-picture decoder is never reused for
+  /// the following playback frames, background renders or exports.
+  pub(crate) fn paused(
+    mut self,
+    time_ms: u64,
+    view: View,
+    cancel: &AtomicBool,
+  ) -> Result<Frame, String> {
+    let picture = self.plan.picture(time_ms, view)?;
+    self.sources.prepare_paused(self.plan, &picture, cancel)?;
+    self.draw(&picture, cancel)
+  }
+
   pub(crate) fn sample(
     &mut self,
     time_ms: u64,

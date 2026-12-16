@@ -116,6 +116,37 @@ fn edit_points_have_their_own_preloaded_picture_when_the_incoming_shot_is_late()
 }
 
 #[test]
+#[ignore = "reverses direction across clip entries in a hidden viewer with an asymmetric dissolve"]
+fn previous_and_next_clip_can_return_to_the_same_picture_off_the_v1_boundary() {
+  let (_folder, mut v) = setup(false);
+  v.change(aligned());
+  let timeline = v.timeline();
+  v.change(seek(1120));
+  let warm = until(&v, |s| s["preload"]["previous_ready_ms"] == 420);
+  assert_eq!(warm["preload"]["previous_edit_ready_ms"], 920);
+  let clip = |action| json!({"op":"transport","action":action});
+  v.change(clip("previous"));
+  assert_eq!(v.state["tape_ms"], 420);
+  assert_eq!(v.state["preload"]["used_picture"], true);
+  assert_eq!(v.state["edit_points"]["previous"]["tape_ms"], 320);
+  until(&v, |s| s["preload"]["previous_ready_ms"] == 0);
+  v.change(clip("previous"));
+  assert_eq!(v.state["tape_ms"], 0);
+  assert_eq!(v.state["preload"]["next_ready_ms"], 420);
+  v.change(clip("next"));
+  assert_eq!(v.state["tape_ms"], 420);
+  assert_eq!(v.state["preload"]["used_picture"], true);
+  until(&v, |s| s["preload"]["next_ready_ms"] == 920);
+  v.change(clip("next"));
+  assert_eq!(v.state["tape_ms"], 920);
+  assert_eq!(v.state["preload"]["previous_ready_ms"], 420);
+  v.change(clip("previous"));
+  assert_eq!(v.state["tape_ms"], 420);
+  assert_eq!(v.state["preload"]["used_picture"], true);
+  assert_eq!(v.timeline(), timeline);
+}
+
+#[test]
 #[ignore = "reviews two edits repeatedly and replaces the source in a disposable project"]
 fn returning_to_an_edit_reuses_the_paused_picture_until_the_source_changes() {
   let (folder, mut v) = setup(false);
@@ -385,4 +416,64 @@ fn dual_controls_apply_the_outer_buttons_to_their_own_clock() {
   assert_eq!(v.state["tape_ms"], 920);
   assert_eq!(v.state["source_viewer"]["source_ms"], parked);
   assert_eq!(v.timeline(), original);
+}
+
+#[cfg(feature = "visual-tests")]
+#[test]
+#[ignore = "checks frame readiness on the timeline ruler and playback settings in a hidden window"]
+fn preload_indicators_follow_prepared_pictures_and_preserve_cache_hits_when_hidden() {
+  let (_folder, mut v) = setup(true);
+  v.change(aligned());
+  let timeline = v.timeline();
+  v.change(json!({"op":"view","playback_options":true,"media_pool":false,"inspector":false}));
+  v.change(json!({"op":"timeline_marks","action":"set","start_ms":197,"end_ms":982}));
+  v.change(json!({"op":"timeline_marks","action":"go_in"}));
+  assert_eq!(v.state["view"]["preload_indicators"], true);
+  let cursor = v.watch_cursor();
+  let ready = until(&v, |s| {
+    s["preload"]["previous_edit_ready_ms"] == 0 && s["preload"]["next_ready_ms"] == 420
+  });
+  let preload = &ready["preload"];
+  assert_eq!(preload["ready_ms"], json!([0, 320, 420, 966]));
+  assert_eq!(preload["preparing_ms"], Value::Null);
+  assert!(
+    preload["first_ready_ms"].as_u64().unwrap() <= preload["first_picture_ms"].as_u64().unwrap()
+  );
+  assert_eq!(v.watch_cursor()["playback"], cursor["playback"]);
+  // Compare the same ruler pixels with the indicators on and off.
+  // Include the left edge at zero. The header icon and unrelated
+  // blues in the footage cannot satisfy this check.
+  let visible = v.capture();
+  v.change(press("preload-indicators"));
+  assert_eq!(v.state["view"]["preload_indicators"], false);
+  let hidden = v.capture();
+  let columns = |y| {
+    (114..visible.width() - 18)
+      .filter(|&x| {
+        let [r, g, b] = visible.get_pixel(x, y).0;
+        r.abs_diff(70) < 18
+          && g.abs_diff(159) < 20
+          && b > 229
+          && hidden.get_pixel(x, y) != visible.get_pixel(x, y)
+      })
+      .collect::<Vec<_>>()
+  };
+  let pixels = (0..visible.height())
+    .map(columns)
+    .max_by_key(|xs| xs.len())
+    .unwrap();
+  for at in [0, 320, 420, 966] {
+    let x = (114 + (visible.width() - 132) * at / 1360).clamp(119, visible.width() - 23);
+    assert!(
+      pixels.iter().filter(|p| p.abs_diff(x) <= 6).count() >= 7,
+      "Missing {at} ms indicator near column {x}. Visible marks {pixels:?}"
+    );
+  }
+  assert_eq!(v.state["preload"]["ready_ms"], preload["ready_ms"]);
+  v.change(json!({"op":"timeline_marks","action":"go_out"}));
+  assert_eq!(v.state["tape_ms"], 966);
+  assert_eq!(v.state["preload"]["used_picture"], true);
+  v.change(json!({"op":"view","preload_indicators":true}));
+  assert_eq!(v.state["view"]["preload_indicators"], true);
+  assert_eq!(v.timeline(), timeline);
 }

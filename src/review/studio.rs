@@ -68,6 +68,7 @@ pub(super) struct Studio {
   pub(super) fixed_playhead: bool,
   pub(super) disable_snapping: bool,
   pub(super) hide_preview_marks: bool,
+  pub(super) hide_preload_indicators: bool,
 
   view: View,
   previous: Option<View>,
@@ -412,7 +413,7 @@ impl Review {
             .cursor_pointer()
             .on_click(cx.listener(|v, _, w, cx| v.toggle_playback(w, cx)))
         })
-        .when(m.pending && m.image.is_some(), |stage| {
+        .when(m.show_wait && m.pending && m.failed.is_none(), |stage| {
           stage.child(
             div()
               .absolute()
@@ -474,6 +475,16 @@ impl Review {
   }
 
   pub(super) fn open_monitor(&mut self, time: u64, rate: f32, cx: &mut Context<Self>) {
+    self.open_monitor_with_prediction(time, rate, None, cx);
+  }
+
+  pub(super) fn open_monitor_with_prediction(
+    &mut self,
+    time: u64,
+    rate: f32,
+    predicted_ms: Option<u64>,
+    cx: &mut Context<Self>,
+  ) {
     self.studio.deferred_play = rate == 1. && self.music.loading();
     let rate = if self.studio.deferred_play { 0. } else { rate };
     self.media_generation += 1;
@@ -514,13 +525,19 @@ impl Review {
       } else {
         PathBuf::new()
       };
+      let predict = rate == 0.
+        && self.preview.is_some()
+        && !self.tape.dragging()
+        && self.scrub.is_none()
+        && !self.source_viewer_dragging();
       Ok(Monitor::start(
         self.studio.monitor.as_ref(),
         (plan, self.version_reference()?),
         self.studio.view,
         monitor::Playback {
           sequence: self.preview.is_some(),
-          paired_mark: if rate == 0. && self.preview.is_some() {
+          predicted_ms: predicted_ms.filter(|_| predict),
+          paired_mark: if predict {
             self.opposite_mark(time)
           } else {
             None
@@ -592,6 +609,9 @@ impl Review {
     let Some(m) = &mut self.studio.monitor else {
       return false;
     };
+    if m.refresh_indicators() {
+      cx.notify();
+    }
     if self.studio.deferred_play && !self.music.loading() {
       let t = m.time;
       self.open_monitor(t, 1., cx);

@@ -2,6 +2,9 @@ use super::super::view::playback_summary;
 use super::*;
 use PlaybackResolution::*;
 
+const READY: u32 = 0x469fff;
+const PREPARING: u32 = 0xff776c;
+
 impl PlaybackResolution {
   pub(in crate::review::studio) fn name(self) -> &'static str {
     match self {
@@ -192,6 +195,108 @@ impl Review {
       }))
   }
 
+  // A short tick represents one decoded picture. Avoid implying that
+  // the whole shot was cached or taking over the ruler's hit targets.
+  pub(in crate::review) fn preload_ticks(
+    &self,
+    view: viewport::Viewport,
+    width: f32,
+    ruler_height: f32,
+  ) -> Option<Div> {
+    if self.studio.hide_preload_indicators || self.comparison.active() || self.comparing_versions()
+    {
+      return None;
+    }
+    let m = self
+      .studio
+      .monitor
+      .as_ref()
+      .filter(|m| m.rate == 0. && m.failed.is_none())?;
+    let marks = &m.indicators;
+    if marks.ready_ms.is_empty() && marks.preparing_ms.is_none() {
+      return None;
+    }
+    let ticks = marks
+      .ready_ms
+      .iter()
+      .map(|&at| (at, READY))
+      .chain(marks.preparing_ms.map(|at| (at, PREPARING)))
+      .filter(|(at, _)| view.contains(*at))
+      .map(|(at, color)| {
+        let x = (view.fraction(at) as f32 * width).round();
+        let length = 10_f32.min(width);
+        let left = (x - length / 2.).clamp(0., width - length);
+        div()
+          .absolute()
+          .top_0()
+          .left(px(left))
+          .w(px(length))
+          .h(px(3.))
+          .bg(rgb(color))
+      });
+    Some(
+      div()
+        .absolute()
+        .left_0()
+        .w_full()
+        .top(px(ruler_height - 3.))
+        .h(px(3.))
+        .children(ticks),
+    )
+  }
+
+  fn preload_button(&self, wide: bool, cx: &Context<Self>) -> Stateful<Div> {
+    let shown = !self.studio.hide_preload_indicators;
+    let action = if shown { "Hide" } else { "Show" };
+    let mut tip = format!(
+      "{action} frame cache indicators    Blue marks a ready frame. Red marks one being prepared.\nHiding the marks keeps preloading on."
+    );
+    let m = self
+      .studio
+      .monitor
+      .as_ref()
+      .filter(|m| m.failed.is_none() && m.rate == 0.);
+    let timing = m.and_then(|m| m.first_picture_ms);
+    if let Some(ms) = timing {
+      tip.push_str(&format!(
+        "\nThe monitor received the first picture in {ms} ms."
+      ));
+    }
+    let button = icon_button("preload-indicators", Icon::PreloadIndicators, shown, tip)
+      .h(px(23.))
+      .w(px(26.))
+      .when_some(m.filter(|_| wide), |d, m| {
+        let n = m.indicators.ready_ms.len();
+        let preparing = m.indicators.preparing_ms.is_some();
+        d.w_auto()
+          .px_1()
+          .gap_1()
+          .child(div().w(px(7.)).h(px(3.)).bg(rgb(if preparing {
+            PREPARING
+          } else if n > 0 {
+            READY
+          } else {
+            MUTED
+          })))
+          .child(format!("{n} ready"))
+          .when_some(timing, |d, ms| {
+            d.child(
+              timecode(format!("First frame  {ms} ms"))
+                .text_color(rgb(MUTED))
+                .text_size(px(11.)),
+            )
+          })
+      })
+      .on_click(cx.listener(|v, _, w, cx| {
+        v.studio.hide_preload_indicators = !v.studio.hide_preload_indicators;
+        v.focus_player(w, cx);
+        cx.notify();
+      }));
+    #[cfg(feature = "visual-tests")]
+    let button = button.child(self.measure_monitor("preload-indicators"));
+    button
+  }
+
   pub(in crate::review) fn playback_options_bar(&self, width: Pixels, cx: &Context<Self>) -> Div {
     let compact = width < px(980.);
     let monitor = self.studio.monitor.as_ref();
@@ -247,6 +352,15 @@ impl Review {
         };
         bar.children(still)
       })
+      .when(
+        !self.comparison.active() && !self.comparing_versions(),
+        |bar| {
+          bar.child(self.preload_button(
+            width >= px(775.) && monitor.is_some_and(|m| m.report.cadence.is_none()),
+            cx,
+          ))
+        },
+      )
       .child(div().flex_1().min_w(px(0.)))
       .when_some(monitor, |bar, m| {
         bar.when_some(m.report.cadence.as_ref(), |bar, stats| {

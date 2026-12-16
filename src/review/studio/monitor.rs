@@ -36,6 +36,7 @@ struct Picture {
 pub(super) struct Playback {
   pub sequence: bool,
   pub paired_mark: Option<u64>,
+  pub predicted_ms: Option<u64>,
   pub time: u64,
   pub rate: f32,
   pub bounds: Range<u64>,
@@ -67,6 +68,9 @@ pub(super) struct Monitor {
   pub other_image: Option<Arc<gpui::RenderImage>>,
   pub frames: Option<[Option<drafts::VersionFrame>; 2]>,
   pub pending: bool,
+  pub first_picture_ms: Option<u64>,
+  pub indicators: preload::Indicators,
+  pub show_wait: bool,
   pub end: bool,
   drained: bool,
   repeat: Repeat,
@@ -85,14 +89,33 @@ pub(super) struct Monitor {
 
 impl Drop for Monitor {
   fn drop(&mut self) {
-    self.preload.stop.store(true, Ordering::Release);
+    self.preload.cancel();
     self.stop.store(true, Ordering::Release)
   }
 }
 
 impl Monitor {
   pub fn preload_state(&self) -> serde_json::Value {
-    self.preload.state(&self.report.streams)
+    self
+      .preload
+      .state(&self.report.streams, self.first_picture_ms)
+  }
+
+  // A held picture needs a cue on a slow seek. Do not flash the badge
+  // over a cached frame for a single refresh. Predictions can finish
+  // after playback polling stops, even on a fully drained monitor.
+  pub fn refresh_indicators(&mut self) -> bool {
+    let show_wait = self.pending
+      && self.image.is_some()
+      && self.failed.is_none()
+      && self.preload.elapsed_ms() >= cadence::LATE_MS;
+    let indicators = self.preload.indicators();
+    if self.show_wait == show_wait && self.indicators == indicators {
+      return false;
+    }
+    self.show_wait = show_wait;
+    self.indicators = indicators;
+    true
   }
 
   pub fn start(
@@ -133,24 +156,31 @@ impl Monitor {
     let single = plans.1.is_none() && span == (0..plans.0.timeline.duration_ms());
     let idle = rate == 0. && single;
     let previous = previous.filter(|_| idle);
-    let prepared = previous.and_then(|m| m.preload.candidate(t, view));
+    let prepared = previous.and_then(|m| m.preload.claim(t, view, width));
     let origin = previous.and_then(|m| m.preload.parked(view));
     std::thread::spawn(move || {
       let (plan, reference) = plans;
-      let send = |event| tx.send(event).map_err(|_| "Viewer closed.".to_owned());
+      let send = |event| {
+        if matches!(&event, Event::Picture(_)) {
+          ahead.picture_ready();
+        }
+        tx.send(event).map_err(|_| "Viewer closed.".to_owned())
+      };
       let run = || -> Result<(), String> {
         let stats = &streams;
         if let Some(p) = origin {
           ahead.carry(&plan, time, view, p);
         }
-        if let Some(frame) = prepared.and_then(|p| ahead.reuse(&plan, p)) {
-          send(Event::Picture(frame))?;
-          ahead.prepare(&plan, time, view);
-          return Ok(());
-        }
+        let priority = if idle {
+          ahead.priority(&plan, time, view, playback.predicted_ms)
+        } else {
+          None
+        };
         if rate == 0. {
-          // Coalesce fine scrubs before allocating a decoder and a Metal context.
-          std::thread::sleep(Duration::from_millis(24));
+          // Coalesce scrubs before opening a decoder.
+          if priority.is_none() && prepared.is_none() {
+            std::thread::sleep(Duration::from_millis(24));
+          }
           if cancel.load(Ordering::Acquire) {
             return Ok(());
           }
@@ -181,20 +211,51 @@ impl Monitor {
           })
         };
         if rate == 0. {
-          // Fingerprint before decoding. A relink while the decoder is
-          // open must never label its old frame with the new file's key.
-          let mut key = if idle && ahead.is_anchor(&plan, time) {
-            plan.preview_key(t, width, view).ok()
-          } else {
-            None
-          };
-          render::stream(&plan, t..t + 1, width, view, &cancel, stats, |at, f| {
-            let frame = picture(at, f)?;
-            if let Some(key) = key.take() {
+          // Allow two inputs at a time. A transition uses both for the
+          // current picture, so defer the prediction until after delivery.
+          let overlap =
+            |at: u64| view == View::Program && plan.timeline.sample(at as f64).second.is_some();
+          let parallel = priority.is_some_and(|(at, _)| !overlap(t) && !overlap(at));
+          std::thread::scope(|scope| {
+            if let Some((at, slot)) = priority.filter(|_| parallel) {
+              // A claimed prediction already has a head start. We can
+              // begin the next step while waiting for this one to finish.
+              let cold = prepared.is_none();
+              let plan = &plan;
+              let ahead = &ahead;
+              let _ = std::thread::Builder::new().spawn_scoped(scope, move || {
+                if cold {
+                  ahead.head_start();
+                }
+                ahead.prepare_one(plan, at, view, slot);
+              });
+            }
+            // Send before the scope joins the speculative worker.
+            if let Some(frame) = prepared.and_then(|p| ahead.reuse(&plan, p)) {
+              return send(Event::Picture(frame));
+            }
+            // Fingerprint before decoding. A relink while the decoder is
+            // open must never label its old frame with the new file's key.
+            let key = if idle && ahead.is_anchor(&plan, time, view) {
+              plan.preview_key(t, width, view).ok()
+            } else {
+              None
+            };
+            let mut renderer = render::Renderer::preview(&plan, width)?;
+            let active = if idle {
+              renderer.paused(t, view, &cancel)?
+            } else {
+              renderer.sample(t, view, &cancel)?
+            };
+            let frame = picture(t, active)?;
+            if let Some(key) = key {
               ahead.remember(&frame, view, key);
             }
             send(Event::Picture(frame))
           })?;
+          if let Some((at, slot)) = priority.filter(|_| !parallel) {
+            ahead.prepare_one(&plan, at, view, slot);
+          }
           if idle {
             ahead.prepare(&plan, time, view);
           }
@@ -293,6 +354,9 @@ impl Monitor {
       other_image: None,
       frames: None,
       pending: true,
+      first_picture_ms: None,
+      indicators: Default::default(),
+      show_wait: false,
       end: false,
       drained: false,
       repeat,
@@ -452,7 +516,11 @@ impl Monitor {
           }
         }
       }
-      self.pending = false;
+      if self.pending {
+        self.first_picture_ms = Some(self.preload.elapsed_ms());
+        self.show_wait = false;
+        self.pending = false;
+      }
       if self.rate == 0. {
         self.pause()
       }

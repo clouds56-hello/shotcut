@@ -416,6 +416,7 @@ impl Review {
       fixed_playhead: self.studio.fixed_playhead,
       disable_snapping: self.studio.disable_snapping,
       hide_preview_marks: self.studio.hide_preview_marks,
+      hide_preload_indicators: self.studio.hide_preload_indicators,
       playback_resolution: self.studio.playback_resolution,
     }
   }
@@ -439,6 +440,7 @@ impl Review {
     self.studio.fixed_playhead = layout.fixed_playhead;
     self.studio.disable_snapping = layout.disable_snapping;
     self.studio.hide_preview_marks = layout.hide_preview_marks;
+    self.studio.hide_preload_indicators = layout.hide_preload_indicators;
     self.studio.playback_resolution = layout.playback_resolution;
     self.studio.playback_options = false;
     self.set_timeline_options(false);
@@ -810,10 +812,16 @@ impl Review {
       if self.preview.is_some() {
         if self.monitor_position().is_some() {
           let rate = self.transport_rate();
-          let t = self
-            .monitor_view()
-            .clip_entry(self.tape.timing(), target, rate < 0.);
-          self.seek_tape(t, rate, cx);
+          let entry = |row| {
+            self
+              .monitor_view()
+              .clip_entry(self.tape.timing(), row, rate < 0.)
+          };
+          let prediction = target
+            .checked_add_signed(direction)
+            .filter(|&next| rate == 0. && next < self.visible.len())
+            .map(entry);
+          self.seek_with_prediction(entry(target), rate, prediction, cx);
           return;
         }
         let clip = self.playback_clip(index);

@@ -51,7 +51,14 @@ impl Review {
       })?;
     self.clear_skim(cx);
     self.tape.resume_follow();
-    self.seek_tape(point.tape_ms, 0., cx);
+    let prediction = self
+      .tape
+      .timing()
+      .boundaries(point.tape_ms)
+      .adjacent(forward)
+      .map(|p| p.tape_ms)
+      .filter(|&t| t < self.tape_duration());
+    self.seek_with_prediction(point.tape_ms, 0., prediction, cx);
     Ok(())
   }
 }

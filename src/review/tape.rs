@@ -909,6 +909,18 @@ impl Review {
   }
 
   pub(super) fn seek_tape(&mut self, time_ms: u64, rate: f32, cx: &mut Context<Self>) {
+    self.seek_with_prediction(time_ms, rate, None, cx);
+  }
+
+  // Only explicit clip and edit steps predict a repeat. Arbitrary seeks
+  // and drag events keep the normal idle delay.
+  pub(super) fn seek_with_prediction(
+    &mut self,
+    time_ms: u64,
+    rate: f32,
+    predicted_ms: Option<u64>,
+    cx: &mut Context<Self>,
+  ) {
     let Some((row, source_ms)) = self.tape.map.playback_at(time_ms, rate) else {
       return;
     };
@@ -920,7 +932,7 @@ impl Review {
       };
     self.clear_monitor_audition();
     if self.use_monitor() {
-      self.open_monitor(time_ms, rate, cx);
+      self.open_monitor_with_prediction(time_ms, rate, predicted_ms, cx);
     } else {
       self.seek_native(row, source_ms, rate, cx)
     }

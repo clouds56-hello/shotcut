@@ -678,6 +678,9 @@ impl Review {
       .when_some(marks.as_ref(), |strip, marks| {
         strip.child(self.timeline_selection(marks, mark_bounds, cx))
       })
+      .when(preview, |strip| {
+        strip.children(self.preload_ticks(viewport, track_width, lanes.ruler))
+      })
       .when_some(hover_ms, |strip, time| {
         strip.child(
           div()

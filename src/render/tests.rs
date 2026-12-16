@@ -950,6 +950,34 @@ fn preload_tracks_each_view_on_the_output_grid_and_stays_inside_the_range() {
 }
 
 #[test]
+#[ignore = "compares paused and streaming pictures on Metal"]
+fn paused_pictures_match_the_renderer_in_and_around_a_dissolve() {
+  let work = tempfile::tempdir().unwrap();
+  let source = work.path().join("source.mp4");
+  fixture(&source);
+  let plan = plan(&source);
+  let cancel = AtomicBool::new(false);
+  for (at, view) in [
+    (0, View::Program),
+    (2099, View::Program),
+    (2100, View::Program),
+    (2143, View::FramingFollow),
+    (2350, View::Program),
+    (2599, View::Program),
+    (2600, View::Program),
+    (4499, View::Program),
+  ] {
+    let mut normal = Renderer::preview(&plan, 192).unwrap();
+    let expected = normal.sample(at, view, &cancel).unwrap();
+    let paused = Renderer::preview(&plan, 192)
+      .unwrap()
+      .paused(at, view, &cancel)
+      .unwrap();
+    assert!(expected.bgra == paused.bgra, "{view:?} at {at} ms");
+  }
+}
+
+#[test]
 #[ignore = "requires Metal and FFmpeg"]
 fn preload_hands_off_exact_frames_at_cuts_and_overlaps() {
   let work = tempfile::tempdir().unwrap();

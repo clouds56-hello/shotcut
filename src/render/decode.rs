@@ -78,6 +78,48 @@ impl Sources {
     }
   }
 
+  // Only a consumed, single-picture renderer may prime its slots this
+  // way. Keep the normal read path as a fallback for stills, unsupported
+  // filters and timestamps beyond the last available picture.
+  pub(super) fn prepare_paused(
+    &mut self,
+    plan: &Plan,
+    picture: &Picture,
+    cancel: &AtomicBool,
+  ) -> Result<(), String> {
+    check(cancel)?;
+    let (width, hardware) = (self.width, self.hardware);
+    let decode = |image: &Image| {
+      let shot = plan.shot(image.row).ok()?;
+      if shot.still {
+        return None;
+      }
+      Decoder::single(
+        &shot.path,
+        image.row,
+        image.source_ms,
+        width,
+        hardware,
+        cancel,
+      )
+      .ok()
+    };
+    if let Some(incoming) = &picture.second {
+      // Both sides are needed before the viewer can show a dissolve.
+      // If a worker cannot start, read() fills the empty slot.
+      self.second = None;
+      std::thread::scope(|scope| {
+        let _ = std::thread::Builder::new().spawn_scoped(scope, || {
+          self.second = decode(incoming);
+        });
+        self.first = decode(&picture.first);
+      });
+    } else {
+      self.first = decode(&picture.first);
+    }
+    check(cancel)
+  }
+
   pub(super) fn read(
     &mut self,
     plan: &Plan,
@@ -219,8 +261,41 @@ fn stamp(line: &str) -> Option<Stamp> {
   })
 }
 
+#[derive(Clone, Copy, PartialEq)]
+enum Mode {
+  Stream,
+  Single,
+}
+
 impl Decoder {
   fn open(path: &Path, row: usize, ms: f64, width: u32, hardware: bool) -> Result<Self, String> {
+    Self::start(path, row, ms, width, hardware, Mode::Stream)
+  }
+
+  fn single(
+    path: &Path,
+    row: usize,
+    ms: f64,
+    width: u32,
+    hardware: bool,
+    cancel: &AtomicBool,
+  ) -> Result<Self, String> {
+    check(cancel)?;
+    let mut decoder = Self::start(path, row, ms, width, hardware, Mode::Single)?;
+    let header = decoder.read_stamp(cancel)?.ok_or(DECODE_ERROR)?;
+    decoder.read_pixels(header)?;
+    decoder.last_ms = Some(ms);
+    Ok(decoder)
+  }
+
+  fn start(
+    path: &Path,
+    row: usize,
+    ms: f64,
+    width: u32,
+    hardware: bool,
+    mode: Mode,
+  ) -> Result<Self, String> {
     let mut command = ffmpeg();
     if hardware {
       command.args(["-hwaccel", "videotoolbox"]);
@@ -237,8 +312,18 @@ impl Decoder {
     } else {
       "bicubic"
     };
+    // Resolve the same millisecond as advance() before scaling. Round
+    // each input PTS down onto the millisecond grid, discard the preroll
+    // on that grid and transfer only the first remaining picture.
+    let select = match mode {
+      Mode::Stream => String::new(),
+      Mode::Single => format!(
+        "fps=1000:round=down:eof_action=pass,trim=start_pts={},",
+        ms.floor() as u64
+      ),
+    };
     let filter = format!(
-      "scale=w=min(iw\\,{bound}):h=min(ih\\,{bound}):force_original_aspect_ratio=decrease:force_divisible_by=2:flags={flags},format=bgra,showinfo=checksum=0"
+      "{select}scale=w=min(iw\\,{bound}):h=min(ih\\,{bound}):force_original_aspect_ratio=decrease:force_divisible_by=2:flags={flags},format=bgra,showinfo=checksum=0"
     );
     // Preserve presentation timestamps including VFR. Read a short preroll
     // so a seek between two frames selects the one on screen at that instant.
@@ -254,7 +339,11 @@ impl Decoder {
         "file",
         "-i",
       ])
-      .arg(local(path)?)
+      .arg(local(path)?);
+    if mode == Mode::Single {
+      command.args(["-frames:v", "1"]);
+    }
+    command
       .args(["-map", "0:v:0", "-an", "-sn", "-vf", &filter])
       .args([
         "-fps_mode",
@@ -316,6 +405,19 @@ impl Decoder {
     }
   }
 
+  fn read_pixels(&mut self, header: Stamp) -> Result<(), String> {
+    self.frame.width = header.width;
+    self.frame.height = header.height;
+    self
+      .frame
+      .bgra
+      .resize((header.width * header.height * 4) as usize, 0);
+    self
+      .pixels
+      .read_exact(&mut self.frame.bgra)
+      .map_err(|_| DECODE_ERROR.to_owned())
+  }
+
   fn advance(&mut self, ms: f64, cancel: &AtomicBool) -> Result<(), String> {
     if self.last_ms.is_none() {
       self.next = self.read_stamp(cancel)?;
@@ -329,16 +431,7 @@ impl Decoder {
     {
       check(cancel)?;
       let header = self.next.take().unwrap();
-      self.frame.width = header.width;
-      self.frame.height = header.height;
-      self
-        .frame
-        .bgra
-        .resize((header.width * header.height * 4) as usize, 0);
-      self
-        .pixels
-        .read_exact(&mut self.frame.bgra)
-        .map_err(|_| DECODE_ERROR)?;
+      self.read_pixels(header)?;
       self.next = self.read_stamp(cancel)?;
       self.last_ms = Some(ms);
     }
@@ -353,6 +446,55 @@ impl Decoder {
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  #[test]
+  #[ignore = "compares one-picture transfers against streaming FFmpeg samples"]
+  fn one_picture_preserves_fractional_and_variable_presentation_times() {
+    let temp = tempfile::tempdir().unwrap();
+    let cancel = AtomicBool::new(false);
+    for (index, (rate, filter)) in [
+      ("25", "null"),
+      ("30000/1001", "null"),
+      ("60000/1001", "select='not(eq(mod(n,4),1))'"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+      let path = temp.path().join(format!("times-{index}.mp4"));
+      let status = ffmpeg()
+        .args([
+          "-f",
+          "lavfi",
+          "-i",
+          &format!("testsrc2=s=160x90:rate={rate}:duration=2"),
+          "-vf",
+          filter,
+          "-fps_mode",
+          "vfr",
+          "-c:v",
+          "libx264",
+          "-g",
+          "20",
+        ])
+        .arg(&path)
+        .status()
+        .unwrap();
+      assert!(status.success());
+      for at in [
+        0., 15.4, 33., 39., 40., 66.3, 80., 100.8, 333., 334., 499., 500.2, 966., 1001., 1440.,
+        1911., 1999.,
+      ] {
+        let mut expected = Decoder::open(&path, 0, at, 104, false).unwrap();
+        expected.advance(at, &cancel).unwrap();
+        let actual = Decoder::single(&path, 0, at, 104, false, &cancel).unwrap();
+        assert_eq!(
+          (actual.frame.width, actual.frame.height),
+          (expected.frame.width, expected.frame.height)
+        );
+        assert!(actual.frame.bgra == expected.frame.bgra, "{rate} {at} ms");
+      }
+    }
+  }
 
   #[test]
   fn preload_cancellation_never_waits_for_a_worker_or_surfaces_speculative_errors() {
