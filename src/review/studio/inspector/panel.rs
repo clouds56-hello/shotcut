@@ -56,6 +56,9 @@ impl Review {
     // In a short window reserve the full height for the revision list or
     // the A/B values. Back to shot restores the heading and render actions.
     let short_history = short && full && (revisions.is_some() || self.comparing_versions());
+    // A transition describes two shots. Its pair row replaces the single
+    // shot header so the three preview targets fit above A2 in a short window.
+    let short_transition = compact && section == Section::Transition;
     let audio = section == Section::Audio;
     let video = section == Section::Video;
     let header = section_header(match section {
@@ -82,7 +85,7 @@ impl Review {
     .child(self.clip_tab(Section::Video, cx))
     .child(self.clip_tab(Section::Audio, cx));
     panel
-      .when(!short_history, |p| p.child(header))
+      .when(!short_history && !short_transition, |p| p.child(header))
       .child(
         div()
           .id(("shot-parameters", self.studio.section as usize))
@@ -320,7 +323,15 @@ impl Review {
               cx,
             ),
           )
-          .child(indicator),
+          .when_else(
+            compact && open && section == Section::Transition,
+            |row| {
+              row
+                .child(self.clip_tab(Section::Video, cx))
+                .child(self.clip_tab(Section::Audio, cx))
+            },
+            |row| row.child(indicator),
+          ),
       )
       .when(open, |d| {
         let has_keys = !m.keys_ms.is_empty();

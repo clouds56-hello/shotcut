@@ -256,11 +256,20 @@ impl SourceTape {
     &mut self,
     clips: &[Clip],
     next: crate::effects::Recipe,
+    trim: Option<crate::timing::TrimPlan>,
   ) -> Result<Option<Vec<Shot>>, String> {
-    if self.recipe == next {
+    let trim = trim.filter(|plan| plan.changes_source());
+    if self.recipe == next && trim.is_none() {
       return Ok(None);
     }
-    let shots: Vec<_> = self.shots().collect();
+    let mut shots: Vec<_> = self.shots().collect();
+    let before = trim.map(|plan| {
+      let before = shots.clone();
+      for (row, (_, range)) in shots.iter_mut().enumerate() {
+        plan.adjust(row, range);
+      }
+      before
+    });
     next.timeline_with_media(shots.iter().map(|(key, range)| {
       (
         self.shot_name(clips, *key),
@@ -270,7 +279,11 @@ impl SourceTape {
     }))?;
     let history = &mut self.order.history;
     history.initialize(&self.recipe);
-    if !history.patch(&shots) {
+    let recorded = match before {
+      Some(prior) => history.trim(&prior, &shots),
+      None => history.patch(&shots),
+    };
+    if !recorded {
       return Err("The shot list changed.".into());
     }
     history.store_effects(next);
@@ -380,13 +393,14 @@ impl Review {
     &mut self,
     parked: Option<&str>,
     next: crate::effects::Recipe,
+    trim: Option<crate::timing::TrimPlan>,
     cx: &mut Context<Self>,
   ) -> Result<(), String> {
     if parked.is_none() && (!self.can_trim() || self.comparison.active()) {
       return Err("Open an editable sequence and end cut comparison first.".into());
     }
     let (clips, tape) = self.edit_tape_mut(parked);
-    if let Some(shots) = tape.revise_effects(clips, next)? {
+    if let Some(shots) = tape.revise_effects(clips, next, trim)? {
       self.install_target(parked, shots, Focus::Playhead, None, cx);
     }
     Ok(())

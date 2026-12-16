@@ -20,6 +20,7 @@ enum Target {
   },
   Transition {
     edit: crate::timing::EditPoint,
+    trim: bool,
     time: u64,
   },
 }
@@ -72,8 +73,8 @@ impl Preview {
             Target::Opacity { time, row, opacity } => {
               renderer.preview_opacity(time, row, opacity, &cancel)?
             }
-            Target::Transition { edit, time } => {
-              renderer.preview_transition(edit, time, &cancel)?
+            Target::Transition { edit, time, trim } => {
+              renderer.preview_transition(edit, time, trim, &cancel)?
             }
           };
           if output.send(monitor::display_image(frame)).is_err() {
@@ -119,12 +120,15 @@ impl Preview {
 
 impl Review {
   fn video_preview_target(&self) -> Option<Target> {
-    if self.studio.view != View::Program || self.comparing_versions() {
+    if (self.studio.view != View::Program && self.transition_trim.is_none())
+      || self.comparing_versions()
+    {
       return None;
     }
     if let Some(point) = self.proposed_transition() {
       return Some(Target::Transition {
         edit: point,
+        trim: self.transition_trim_plan().is_some(),
         time: self.transition_preview_time(point),
       });
     }

@@ -3,11 +3,12 @@
 
 mod edit;
 mod handles;
-#[cfg(test)]
 pub(crate) use edit::Limits;
 pub(crate) use edit::{EditPoint, TransitionPosition};
 pub(crate) use handles::{Alignment, Media};
 mod speed;
+mod trim;
+pub(crate) use trim::{Handles, TrimPlan};
 #[cfg(test)]
 mod tests;
 

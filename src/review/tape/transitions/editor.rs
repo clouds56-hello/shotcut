@@ -42,6 +42,18 @@ impl Review {
 }
 
 impl control::EditView<'_> {
+  pub(in crate::review) fn trim_info(
+    &self,
+    plan: crate::timing::TrimPlan,
+    soundtrack: Option<projects::SoundtrackChange>,
+  ) -> Value {
+    let mut info = self.transition_info(plan.edit);
+    info["timeline_delta_ms"] = json!(plan.timeline_delta_ms);
+    info["trim"] = json!(plan);
+    info["soundtrack_change"] = json!(soundtrack);
+    info
+  }
+
   pub(in crate::review) fn transition_info(&self, point: EditPoint) -> Value {
     let before = self.tape.timing().outgoing(point.row).ripple_ms();
     let duration = point.transition.duration_ms;
@@ -51,7 +63,7 @@ impl control::EditView<'_> {
       "to":self.shot_id(self.tape.shot_key(point.row+1)),
       "incoming_shot":point.row+2,
       "kind":point.transition.kind,"duration_ms":duration,
-      "alignment":point.transition.alignment, "limits_ms":point.limits,
+      "alignment":point.transition.alignment, "limits_ms":point.limits,"handles_ms":point.handles,
       "cut_ms":point.anchor() - point.transition.ripple_ms()/2,
       "incoming_head_ms":point.transition.head_ms(),"outgoing_tail_ms":point.transition.tail_ms(),
       "duration_frames":frames(duration),"frame_aligned":frame_start(frames(duration))==duration,
@@ -82,6 +94,9 @@ impl Review {
   }
 
   pub(in crate::review) fn transition_preview_time(&self, point: EditPoint) -> u64 {
+    if let Some(trim) = &self.transition_trim {
+      return point.time_at(trim.at);
+    }
     let at = self
       .tape
       .timing()
@@ -96,7 +111,14 @@ impl Review {
     let Some(edit) = preview.or_else(|| self.current_edit()) else {
       return Value::Null;
     };
-    let mut data = self.edit_view(None).transition_info(edit);
+    let mut data = if let Some(plan) = self.transition_trim_plan() {
+      self.edit_view(None).trim_info(
+        plan,
+        self.transition_trim.as_ref().and_then(|t| t.soundtrack),
+      )
+    } else {
+      self.edit_view(None).transition_info(edit)
+    };
     data["preview"] = json!(preview.is_some());
     if let Some(point) = preview {
       data["preview_ms"] = json!(self.transition_preview_time(point));
@@ -106,6 +128,9 @@ impl Review {
   }
 
   pub(in crate::review) fn proposed_transition(&self) -> Option<EditPoint> {
+    if let Some(plan) = self.transition_trim_plan() {
+      return Some(plan.edit);
+    }
     if let Some(drag) = self.tape.transition_drag {
       return (drag.preview != drag.original).then_some(drag.preview);
     }

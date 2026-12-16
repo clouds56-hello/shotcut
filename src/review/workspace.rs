@@ -485,6 +485,7 @@ impl Render for Review {
     }
     self.check_audio_entry(window);
     self.check_transition_entry(window);
+    self.check_transition_trim(window);
     self.check_video_entry(window);
     self.update_video_preview(cx);
     self.request_meters(cx);
@@ -512,6 +513,7 @@ impl Render for Review {
       || self.clock.editing(window)
       || self.audio_entry.is_some()
       || self.transition_entry.is_some()
+      || self.transition_trim.is_some()
       || self.video_entry.is_some();
     let notes_open = self.notes.open && !trial;
     let layout = self.panel_layout(viewport.width);
@@ -552,6 +554,11 @@ impl Render for Review {
       .on_mouse_up_out(MouseButton::Left, cx.listener(Self::finish_resize))
       .key_context("ClipReview")
       .capture_key_down(cx.listener(|view, event: &gpui::KeyDownEvent, w, cx| {
+        if view.transition_trim.is_some() {
+          view.transition_trim_key(event, cx);
+          cx.stop_propagation();
+          return;
+        }
         if view.match_menu_key(event, w, cx)
           || view.sequence_menu_key(event, w, cx)
           || view.source_menu_key(event, w, cx)

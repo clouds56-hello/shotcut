@@ -474,3 +474,190 @@ fn transition_edits_follow_the_selected_edge_during_drag_and_entry() {
   v.change(click("key-enter"));
   assert_eq!(v.state["tape_ms"], 420);
 }
+
+fn full_edges(v: &mut Viewer) {
+  v.change(json!({"op":"trim","shots":[
+    {"shot_id":"first-shot-id","end_ms":2000},{"shot_id":"cutaway","start_ms":0}
+  ]}));
+  v.change(json!({"op":"transition","action":"select","from":"first-shot-id","to":"cutaway"}));
+}
+
+#[test]
+#[ignore = "checks both source edges and a transition as a single revision"]
+fn transition_trim_saves_one_revision_and_previews_without_replacing_the_mix() {
+  let (_folder, root, mut v) = setup();
+  let before = v.timeline();
+  let music = v.state["music"].clone();
+  let history = v.state["edit"]["history"].clone();
+  let request = json!({"op":"transition","action":"preview_trim","alignment":"center","duration_frames":15,"at":"start"});
+  let mut fixed = set("dissolve", 500);
+  fixed["alignment"] = json!("center");
+  v.reject(fixed.clone());
+  fixed["trim"] = json!(true);
+  fixed["if_timeline"] = before["timeline_id"].clone();
+  fixed["dry_run"] = json!(true);
+  let plan = v.call(fixed.clone())["data"].take();
+  assert_eq!(plan["duration_ms"], 1310);
+  assert_eq!(plan["transition"]["trim"]["incoming"]["after_ms"], 250);
+  assert_eq!(plan["transition"]["trim"]["outgoing"]["after_ms"], 1320);
+  assert_eq!(plan["transition"]["timeline_delta_ms"], -50);
+  assert!(edit(&v)["trim_limits_ms"]["center"].as_u64().unwrap() >= 500);
+  let stage = v.change(request.clone());
+  assert_eq!(stage["trim"], plan["transition"]["trim"]);
+  assert_eq!(stage["preview_ms"], 70);
+  assert_eq!(stage["soundtrack_change"], "score");
+  assert_eq!(plan["transition"]["soundtrack_change"], "score");
+  assert_eq!(stage["valid"], true);
+  assert_eq!(stage, v.state["effects"]["transition_trim"]);
+  assert_eq!(v.state["edit"]["history"], history);
+  assert_eq!(v.timeline(), before);
+  assert_eq!(v.state["music"], music);
+  v.reject(set("cut", 0));
+  v.reject(json!({"op":"transition","action":"commit_trim","if_timeline":"stale"}));
+  v.change(json!({"op":"transition","action":"cancel_trim"}));
+  assert_eq!(v.state["edit"]["history"], history);
+  assert_eq!(v.timeline(), before);
+  v.reject(json!({"op":"transition","action":"commit_trim"}));
+  v.change(request);
+  let commit =
+    v.change(json!({"op":"transition","action":"commit_trim","if_timeline":before["timeline_id"]}));
+  assert_eq!(commit["transition"], plan["transition"]);
+  assert!(v.state["effects"]["transition_trim"].is_null());
+  assert_eq!(v.state["tape_ms"], 70);
+  assert_ne!(v.state["music"], music);
+  let changed = v.timeline();
+  assert_eq!(changed["duration_ms"], 1310);
+  assert_eq!(changed["shots"][1]["start_ms"], 250);
+  assert_eq!(
+    v.state["edit"]["history"]["head"],
+    history["head"].as_u64().unwrap() + 1
+  );
+  let review = v.call(json!({"op":"effects","action":"inspect"}));
+  let changes = review["data"]["history"][0]["changes"].to_string();
+  assert!(
+    changes.contains("Center on cut") && changes.contains("Trim 02"),
+    "{changes}"
+  );
+  v.change(json!({"op":"undo"}));
+  assert_eq!(v.timeline(), before);
+  assert_eq!(v.state["music"], music);
+  v.change(json!({"op":"redo"}));
+  assert_eq!(v.timeline(), changed);
+  v.change(json!({"op":"edit","action":"save"}));
+  drop(v);
+  fs::remove_file(root.join("s")).unwrap();
+  let v = open(&root);
+  assert_eq!(v.timeline(), changed);
+}
+
+#[test]
+#[ignore = "checks the active and parked timelines against the same trim plan"]
+fn transition_trim_updates_a_parked_cut_without_changing_the_active_tab() {
+  let (_folder, _root, mut v) = setup();
+  full_edges(&mut v);
+  let before = v.timeline();
+  assert_eq!(
+    edit(&v)["handles_ms"],
+    json!({"outgoing_tail_ms":0,"incoming_head_ms":0})
+  );
+  let mut req = set("whip", 400);
+  req["alignment"] = json!("center");
+  req["trim"] = json!(true);
+  req["dry_run"] = json!(true);
+  req["if_timeline"] = before["timeline_id"].clone();
+  let expected = v.call(req.clone())["data"].take();
+  v.change(json!({"op":"transition","action":"preview_trim","alignment":"center"}));
+  v.change(json!({"op":"project","action":"open","sequence_id":"second"}));
+  let active = v.timeline();
+  assert!(v.state["effects"]["transition_trim"].is_null());
+  v.reject(json!({"op":"transition","action":"commit_trim"}));
+  v.reject(json!({"op":"transition","action":"preview_trim","target_sequence":"first","alignment":"center"}));
+  let parked =
+    |v: &Viewer| v.call(json!({"op":"timeline","target_sequence":"first"}))["data"].take();
+  assert_eq!(parked(&v), before);
+  req["target_sequence"] = json!("first");
+  let plan = v.call(req.clone())["data"].take();
+  assert_eq!(plan["transition"], expected["transition"]);
+  req["dry_run"] = json!(false);
+  let written = v.change(req.clone());
+  v.reject(req);
+  assert_eq!(written["transition"], plan["transition"]);
+  assert_eq!(written["duration_ms"], 1840);
+  let updated = parked(&v);
+  assert_eq!(updated["shots"][0]["end_ms"], 1800);
+  assert_eq!(updated["shots"][1]["start_ms"], 200);
+  assert_eq!(updated["timeline_id"], written["timeline_id"]);
+  assert_eq!(v.timeline(), active);
+  v.change(json!({"op":"undo","target_sequence":"first"}));
+  assert_eq!(parked(&v), before);
+  assert_eq!(v.timeline(), active);
+}
+
+#[cfg(feature = "visual-tests")]
+#[test]
+#[ignore = "checks the narrow native trim panel and its Program frames"]
+fn transition_trim_hidden_inspector_requires_confirmation_and_matches_program() {
+  let (_folder, _root, mut v) = setup();
+  prepare(&mut v);
+  v.change(
+    json!({"op":"transition","action":"preview_trim","alignment":"center","duration_frames":15}),
+  );
+  assert_eq!(
+    v.state["effects"]["transition_trim"]["soundtrack_change"],
+    "score"
+  );
+  v.change(click("transition-go-end"));
+  assert_eq!(v.state["effects"]["transition_trim"]["preview_ms"], 570);
+  v.change(click("trim-cancel"));
+  full_edges(&mut v);
+  let before = v.timeline();
+  let head = v.state["edit"]["history"]["head"].as_u64().unwrap();
+  let picture = |v: &Viewer| image::imageops::crop_imm(&v.capture(), 194, 102, 160, 78).to_image();
+  let first = picture(&v);
+  v.change(click("align-center"));
+  assert_eq!(v.timeline(), before);
+  assert_eq!(v.state["effects"]["transition_trim"]["trim_limit_ms"], 799);
+  v.change(click("trim-frames"));
+  v.change(click("transition:28"));
+  assert_eq!(v.state["effects"]["transition_trim"]["valid"], false);
+  v.change(click("key-enter"));
+  assert_eq!(v.timeline(), before);
+  v.change(click("key-escape"));
+  assert_eq!(v.state["edit"]["history"]["head"], head);
+  assert!(v.state["effects"]["transition_trim"].is_null());
+  assert!(picture(&v) == first);
+  v.change(click("transition-trim"));
+  v.change(click("trim-ms"));
+  v.change(click("transition:400"));
+  for (side, out_ms, in_ms) in [
+    ("start", 1600, 0),
+    ("end", 2000, 400),
+    ("center", 1800, 200),
+  ] {
+    v.change(click(&format!("trim-align-{side}")));
+    let plan = &v.state["effects"]["transition_trim"];
+    assert_eq!(plan["trim"]["outgoing"]["after_ms"], out_ms);
+    assert_eq!(plan["trim"]["incoming"]["after_ms"], in_ms);
+    assert_eq!(plan["timeline_delta_ms"], -400);
+    assert_eq!(v.timeline(), before);
+  }
+  for (at, ms) in [("start", 600), ("end", 1000), ("middle", 800)] {
+    v.change(click(&format!("transition-go-{at}")));
+    assert_eq!(v.state["effects"]["transition_trim"]["preview_ms"], ms);
+    assert_eq!(v.state["tape_ms"], 1000);
+  }
+  let preview = picture(&v);
+  assert!(preview != first);
+  v.change(click("trim-apply"));
+  assert_eq!(v.state["edit"]["history"]["head"], head + 1);
+  assert_eq!(v.state["tape_ms"], 800);
+  assert_eq!(v.timeline()["duration_ms"], 1840);
+  assert_eq!(edit(&v)["duration_ms"], 400);
+  assert!(preview == picture(&v));
+  v.change(json!({"op":"undo"}));
+  assert_eq!(v.timeline(), before);
+  v.change(click("transition-trim"));
+  v.change(click("trim-cancel"));
+  assert!(v.state["effects"]["transition_trim"].is_null());
+  assert_eq!(v.timeline(), before);
+}

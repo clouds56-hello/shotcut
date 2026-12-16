@@ -22,6 +22,24 @@ pub(super) struct ShotFrame {
 
 pub(super) const USED: u32 = 0x88bfff;
 
+#[derive(Clone, Copy, serde::Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum SoundtrackChange {
+  Score,
+  Mix,
+  Remove,
+}
+
+impl SoundtrackChange {
+  pub(super) fn label(self) -> &'static str {
+    match self {
+      Self::Score => "A2   Finished mix → Music",
+      Self::Mix => "A2   Restore finished mix",
+      Self::Remove => "A2   Finished mix → Source only",
+    }
+  }
+}
+
 #[derive(Clone, Deserialize)]
 #[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
 enum Action {
@@ -308,13 +326,59 @@ impl Review {
     self.tape.order_changed() || self.sequence_music_changed()
   }
 
-  // Evaluate the retained ranges that will actually play. A comparison can
-  // be saved directly, before its proposed edges reach the live timeline.
+  // A timing change may switch between the finished mix and the score.
+  // Use the commit rules before offering the edit for confirmation.
+  pub(super) fn trim_soundtrack(
+    &self,
+    parked: Option<&str>,
+    plan: crate::timing::TrimPlan,
+  ) -> Option<SoundtrackChange> {
+    let target = self.edit_view(parked);
+    let current = target.music.settings().ok()?;
+    let seq = self.sequence(target.tape.sequence_id.as_deref()?).ok()?;
+    let row = plan.edit.row;
+    let mut recipe = std::borrow::Cow::Borrowed(&target.tape.recipe);
+    if target.tape.timing().outgoing(row).ripple_ms() > 0 {
+      // The proposed fixed blend replaces the old ripple on this pair.
+      let from = target.shot_id(target.tape.shot_key(row));
+      recipe.to_mut().transitions.retain(|join| join.from != from);
+    } else if !plan.changes_source() {
+      return None;
+    }
+    let shots = target
+      .tape
+      .shots()
+      .enumerate()
+      .map(|(i, (key, mut source))| {
+        plan.adjust(i, &mut source);
+        (key, source)
+      });
+    let next = self.music_for_picture(parked, current.clone(), shots, &recipe);
+    if current == next {
+      return None;
+    }
+    Some(match next {
+      None => SoundtrackChange::Remove,
+      Some(m) if seq.music.as_ref() == Some(&m.path) => SoundtrackChange::Score,
+      Some(_) => SoundtrackChange::Mix,
+    })
+  }
+
   pub(super) fn music_after_change(
     &self,
     parked: Option<&str>,
     current: Option<music::MusicSettings>,
     shots: impl Iterator<Item = (usize, std::ops::Range<u64>)>,
+  ) -> Option<music::MusicSettings> {
+    self.music_for_picture(parked, current, shots, &self.edit_view(parked).tape.recipe)
+  }
+
+  fn music_for_picture(
+    &self,
+    parked: Option<&str>,
+    current: Option<music::MusicSettings>,
+    shots: impl Iterator<Item = (usize, std::ops::Range<u64>)>,
+    recipe: &crate::effects::Recipe,
   ) -> Option<music::MusicSettings> {
     let target = self.edit_view(parked);
     let Some(seq) = target
@@ -338,12 +402,12 @@ impl Review {
       .or(seq.mix.as_ref());
     let Some(mix) = mix else { return current };
     let timing_matches = imported.map_or_else(
-      || !target.tape.recipe.changes_time(),
+      || !recipe.changes_time(),
       |e| {
-        e.effects.same_overlaps(&target.tape.recipe)
+        e.effects.same_overlaps(recipe)
           && original
             .iter()
-            .all(|s| e.effects.speed(&s.shot_id) == target.tape.recipe.speed(&s.shot_id))
+            .all(|s| e.effects.speed(&s.shot_id) == recipe.speed(&s.shot_id))
       },
     );
     let base = timing_matches

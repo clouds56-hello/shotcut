@@ -438,8 +438,12 @@ impl Review {
             let operation = command["action"]
               .as_str()
               .map_or_else(|| op.into(), |action| format!("{op}.{action}"));
+            let view_transition = matches!(
+              operation.as_str(),
+              "transition.select" | "transition.preview_trim" | "transition.cancel_trim"
+            );
             let record = write
-              && operation != "transition.select"
+              && !view_transition
               && (matches!(
                 op,
                 "trim"
@@ -462,8 +466,8 @@ impl Review {
                   | "assets.insert_image"
                   | "assets.set_music"
               ));
-            let local_view = op == "timeline_marks"
-              || matches!(operation.as_str(), "effects.view" | "transition.select");
+            let local_view =
+              op == "timeline_marks" || view_transition || operation == "effects.view";
             let update_uses = write && !local_view && (background || target.is_some());
             view.drafts.book.agent = true;
             let response = view.execute(command, write, window, cx).and_then(|data| {
@@ -803,6 +807,17 @@ impl Review {
         }));
       #[cfg(not(feature = "visual-tests"))]
       let finish_test_drag = false;
+      if self.transition_trim.is_some()
+        && !test_input
+        && !(command["op"] == "transition"
+          && matches!(
+            command["action"].as_str(),
+            Some("preview_trim" | "commit_trim" | "cancel_trim")
+          ))
+        && command["op"] != "project"
+      {
+        return Err("Apply or cancel the pending transition trim first.".into());
+      }
       if self.transition_entry.is_some() && !test_input {
         return Err("Finish entering the transition duration with Enter or Esc.".into());
       }
@@ -905,7 +920,7 @@ impl Review {
           "schema_version":1,"operations":OPS, "time_unit":"ms", "shot_base":1,
           "effects_actions":["list","sample","keys","inspect","hold","patch","replace","bypass","view","loop_join"],
           "camera_actions":["recommend","apply"],"shot_actions":["patch","fade_to_playhead"],"speed_actions":["set_curve"],
-          "transition_actions":["inspect","select","standard","set","align"],"render_actions":["frame","range","export","status","cancel"],
+          "transition_actions":["inspect","select","standard","set","align","preview_trim","commit_trim","cancel_trim"],"render_actions":["frame","range","export","status","cancel"],
           "render_status":{"is_current":true,"changed_inputs":["timeline","music"],"kind":["frame","range","export"],"range_unit":"ms","dimensions":true,"view":true},
           "timecode":{"format":"HH:MM:SS:FF","fps":crate::render::FPS,"drop_frame":false,"relative":true},
           "source_time":{"format":"[H:]MM:SS.mmm","relative":true},
@@ -950,7 +965,7 @@ impl Review {
           "kinds":["cut","dissolve","fade","whip","blur"],"duration_units":["duration_ms","duration_frames"],
           "fps":crate::render::FPS,"standard_ms":1000,"timing":"overlap","inspect_after_edit":true,
           "alignments":["overlap","start","center","end"],"handles":"clip_bounds",
-          "positions":["start","middle","end"]
+          "positions":["start","middle","end"],"trim":{"action":"set","field":"trim","preview":"preview_trim","commit":"commit_trim","cancel":"cancel_trim"}
         });
         capabilities["clip_video"] = json!({
           "op":"shot","action":"patch","field":"video","inspector_section":"video",

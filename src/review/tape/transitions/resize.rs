@@ -170,7 +170,9 @@ impl Review {
     let old = self.tape.timing().edit_point(next.row)?;
     let ms = next.transition.duration_ms;
     let delta = i128::from(old.transition.ripple_ms()) - i128::from(next.transition.ripple_ms());
-    let label = if !old.transition.alignment.is_overlap() {
+    let label = if let Some(plan) = self.transition_trim_plan() {
+      format!("{ms} ms   ·   Timeline {:+} ms", plan.timeline_delta_ms)
+    } else if !old.transition.alignment.is_overlap() {
       format!("{ms} ms   ·   Cut {}", format_time(next.anchor()))
     } else if ms == 0 {
       format!("Cut   ·   Timeline {delta:+} ms")
@@ -381,6 +383,7 @@ mod tests {
         ..Default::default()
       },
       end_ms: 1700,
+      handles: crate::timing::Handles::default(),
       limits: crate::timing::Limits {
         overlap: 610,
         start: 410,

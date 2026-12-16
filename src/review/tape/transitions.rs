@@ -4,9 +4,11 @@ mod alignment;
 mod editor;
 mod inspector;
 mod resize;
+mod trim;
 pub(in crate::review) use editor::duration_from_frames;
 pub(in crate::review) use inspector::Entry;
 pub(in crate::review) use resize::Drag;
+pub(in crate::review) use trim::TransitionTrim;
 
 use super::*;
 use crate::timing::{Alignment, EditPoint, Transition, TransitionKind, TransitionPosition};

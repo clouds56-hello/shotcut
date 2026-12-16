@@ -2,7 +2,7 @@
 use super::*;
 
 impl Alignment {
-  fn label(self) -> &'static str {
+  pub(in crate::review) fn label(self) -> &'static str {
     match self {
       Self::Overlap => "Overlap",
       Self::Start => "Start on cut",
@@ -43,7 +43,12 @@ impl Review {
           shown.transition.kind != TransitionKind::Cut && alignment == shown.transition.alignment;
         let label = alignment.label();
         let result = point.aligned(alignment, true);
+        let offer_trim = result.is_err() && self.tape.timing().can_make_room(point, alignment);
         let description = match &result {
+          Err(_) if offer_trim => "Needs more media. Preview a trim before applying.".into(),
+          Err(_) if !alignment.is_overlap() => {
+            "No room between the adjacent edits, even after trimming.".into()
+          }
           Err(error) => error.clone(),
           Ok(next) => {
             let delta = i128::from(point.transition.ripple_ms()) - i128::from(next.ripple_ms());
@@ -75,9 +80,20 @@ impl Review {
           .h(px(23.))
           .w(px(31.))
           .when(alignment.is_overlap(), |b| b.mr_1());
-        let Ok(next) = result else {
+        if result.is_err() && !offer_trim {
           return button.cursor_default().opacity(0.32);
-        };
+        }
+        let button = button.when(offer_trim, |b| {
+          b.child(
+            div()
+              .absolute()
+              .right(px(1.))
+              .bottom(px(1.))
+              .size(px(4.))
+              .rounded_full()
+              .bg(rgb(TRANSITION)),
+          )
+        });
         if !self.can_edit_transition() {
           return button
             .cursor_default()
@@ -87,7 +103,11 @@ impl Review {
         let button = button.when(self.offscreen, |b| b.child(self.measure_monitor(id)));
         button.on_click(cx.listener(move |v, _, w, cx| {
           v.focus_player(w, cx);
-          v.commit_transition(point, next, cx);
+          if let Ok(next) = &result {
+            v.commit_transition(point, *next, cx);
+          } else {
+            v.open_trim(point, alignment, cx);
+          }
         }))
       }))
   }

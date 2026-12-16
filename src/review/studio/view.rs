@@ -53,7 +53,7 @@ impl Review {
     if self.comparison.active() || self.visible.is_empty() {
       return div();
     }
-    if self.studio.view == View::Program
+    if (self.studio.view == View::Program || self.transition_trim.is_some())
       && let Some(point) = self.proposed_transition()
     {
       let from = self.shot_id(self.tape.shot_key(point.row));

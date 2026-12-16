@@ -324,6 +324,12 @@ impl History {
           })
           .collect(),
       };
+      if matches!(step.edit, Edit::Trim(_))
+        && let Some([before, after]) = self.effects.get(i..=i + 1)
+        && before != after
+      {
+        lines.extend(describe_effects(before, after));
+      }
       if let Some(music) = &step.music {
         lines.extend(describe_music(music.before.as_ref(), music.after.as_ref()));
       }
@@ -593,7 +599,11 @@ fn describe_effects(
         .map(|j| {
           (
             (j.from.clone(), j.to.clone()),
-            format!("{:?} {}ms", j.kind, j.duration_ms),
+            if j.alignment.is_overlap() {
+              format!("{:?} {}ms", j.kind, j.duration_ms)
+            } else {
+              format!("{:?} {}ms · {}", j.kind, j.duration_ms, j.alignment.label())
+            },
           )
         })
         .collect::<std::collections::BTreeMap<_, _>>()

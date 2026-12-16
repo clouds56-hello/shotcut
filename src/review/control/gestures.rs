@@ -191,7 +191,13 @@ impl Review {
     canvas(
       |_, _, _| (),
       move |bounds, _, window, _| {
-        if window.content_mask().bounds.contains(&bounds.center()) {
+        let visible = window.content_mask().bounds;
+        // An exposed hit target can still hide the second line of a
+        // transition button. Require room for both the label and timecode.
+        if visible.contains(&bounds.center())
+          && (!id.starts_with("transition-go-")
+            || (visible.top() <= bounds.top() && bounds.bottom() <= visible.bottom()))
+        {
           buttons.borrow_mut().insert(id, bounds.center());
         }
       },
@@ -288,7 +294,8 @@ impl Review {
       if !(entering && control.starts_with("clock:")
         || editing_audio && control.starts_with("audio:")
         || editing_video && control.starts_with("video:")
-        || editing_transition && control.starts_with("transition:"))
+        || (editing_transition || self.transition_trim.is_some())
+          && control.starts_with("transition:"))
         || down.is_some()
         || text.is_empty()
         || text.len() > 32

@@ -345,9 +345,15 @@ impl<'a> Renderer<'a> {
     &mut self,
     edit: crate::timing::EditPoint,
     time: u64,
+    trim: bool,
     cancel: &AtomicBool,
   ) -> Result<Frame, String> {
-    let timing = self.plan.timeline.preview_edit(edit.row, edit.transition)?;
+    let timeline = &self.plan.timeline;
+    let timing = if trim {
+      timeline.preview_trim(timeline.trim_plan(edit.row, edit.transition)?)?
+    } else {
+      timeline.preview_edit(edit.row, edit.transition)?
+    };
     let image = self.plan.picture_on(&timing, time, View::Program)?;
     self.draw(&image, cancel)
   }

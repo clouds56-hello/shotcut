@@ -91,6 +91,39 @@ For a cut at 2,000 ms between the same two shots, the three fixed alignments kee
 - `incoming_head_ms` and `outgoing_tail_ms` are output durations drawn from the unused portion of each clip. Each side continues at the speed of its trimmed edge. Source video stays inside the original clip bounds. A still holds its edge frame. A centered blend needs at least 2 ms and assigns an odd extra millisecond to the incoming head.
 - A1 uses the extended source audio during the blend. A2 keeps its own clock. Changing a fixed alignment preserves the retained shot timing, global key times and sequence length. A trim or speed change that would run out of media is rejected.
 
+### Make room for a transition
+
+`transition.inspect` and `transition.select` give three measurements in output milliseconds.
+
+| Field | Meaning |
+| --- | --- |
+| `handles_ms` | The outgoing tail and incoming head available at the current edge speeds. A still has a null limit. |
+| `limits_ms` | Maximum blend length using the existing trims, including restrictions from adjacent edits. |
+| `trim_limits_ms` | Maximum blend length with permission to shorten the retained ranges. Only fixed alignments can use this option. The overlap value is zero. |
+
+For a cut at 2,400 ms with no spare media at either edge, a 12-frame centered dissolve at 30 fps uses 200 ms from each shot at normal speed. The new cut lands at 2,200 ms, the blend spans 2,000–2,400 ms and a 12-second sequence becomes 11.6 seconds. If either clip already has enough spare media, its trim stays intact. A ramp changes how much source material the edge needs. Removing a freeze can change the output length by more than the duration of the blend.
+
+Use a dry run to inspect the exact source and output changes. Both shot IDs are required for `set`. Supply the observed timeline ID when writing. The guard covers source trims and effects. The default leaves trims alone.
+
+```jsonl
+{"op":"transition","action":"set","from":"turn","to":"runout","kind":"dissolve","alignment":"center","duration_frames":12,"trim":true,"dry_run":true}
+{"op":"transition","action":"set","from":"turn","to":"runout","kind":"dissolve","alignment":"center","duration_frames":12,"trim":true,"if_timeline":"CURRENT_ID"}
+```
+
+Both requests work on a parked tab with `target_sequence`. Inspect `data.transition.trim` for the source edges `outgoing` and `incoming`. Each includes `before_ms`, `after_ms` and `removed_output_ms`. Compare `trim.previous_cut_ms` with `transition.cut_ms`. The signed `timeline_delta_ms` also accounts for removing a previous overlap. Read `transition.soundtrack_change` to anticipate switching to the independent score (`score`), restoring a finished mix (`mix`) or dropping an out-of-sync mix without a replacement (`remove`). Null means the current settings stay in place.
+
+To let someone check the pictures in the active viewer, open a temporary preview instead. Choose one of the two actions following the preview.
+
+```jsonl
+{"op":"transition","action":"preview_trim","from":"turn","to":"runout","alignment":"center","duration_frames":12,"at":"middle"}
+{"op":"transition","action":"commit_trim","if_timeline":"CURRENT_ID"}
+{"op":"transition","action":"cancel_trim"}
+```
+
+- Omit the pair to use the nearest edit. Omit the duration to fit the current effect or a new dissolve of up to 1,000 ms. An explicit duration must fit. Choose `at` from `start`, `middle` or `end`. Repeat `preview_trim` to change the proposal.
+- Read `state.effects.transition_trim` for the current preview, including `trim_limit_ms`, `preview_ms`, `valid`, `field` and `text`. An invalid entry keeps the last valid numbers for reference and disables confirmation. The preview shows the proposed Program frame. The committed tape, soundtrack and history stay unchanged.
+- Finish with `commit_trim` to save both edges and the effect in one undo step or `cancel_trim` to discard the proposal. Switching timelines closes the preview. These viewer actions require an active sequence and reject `dry_run`. Use the guarded `set` operation for background edits.
+
 ## Inspect a frame
 
 In the 4,600 ms example, the overlap starts at 1,600 ms. Sample its midpoint with the following request.

@@ -28,7 +28,7 @@ pub(super) use selection::TimelineMarks;
 mod skimming;
 mod transitions;
 pub(super) use placements::Placements;
-pub(super) use transitions::{Entry as TransitionEntry, duration_from_frames};
+pub(super) use transitions::{Entry as TransitionEntry, TransitionTrim, duration_from_frames};
 
 use super::viewport::Viewport;
 use super::*;

@@ -10,6 +10,24 @@ pub(crate) struct Limits {
 }
 
 impl Limits {
+  pub(super) fn new(left: u64, right: u64, handles: Handles) -> Self {
+    let start = right.min(handles.outgoing_tail_ms.unwrap_or(u64::MAX));
+    let end = left.min(handles.incoming_head_ms.unwrap_or(u64::MAX));
+    let center = if start == 0 {
+      0
+    } else {
+      end
+        .saturating_mul(2)
+        .min(start.saturating_mul(2).saturating_add(1))
+    };
+    Self {
+      overlap: left.min(right),
+      start,
+      center,
+      end,
+    }
+  }
+
   pub fn get(self, alignment: Alignment) -> u64 {
     match alignment {
       Alignment::Overlap => self.overlap,
@@ -35,6 +53,7 @@ pub(crate) struct EditPoint {
   pub transition: Transition,
   pub end_ms: u64,
   pub limits: Limits,
+  pub handles: Handles,
 }
 
 impl EditPoint {
@@ -135,36 +154,28 @@ impl EditPoint {
 }
 
 impl Timeline {
-  pub(crate) fn edit_point(&self, row: usize) -> Option<EditPoint> {
+  /// Keep one millisecond of each retained shot clear of both neighboring blends.
+  pub(super) fn edit_room(&self, row: usize) -> Option<(u64, u64)> {
     let left = self.rows.get(row)?;
     let right = self.rows.get(row + 1)?;
     let head = row
       .checked_sub(1)
       .map_or(left.body.start, |i| self.end_ms(i));
     let tail = right.end_ms - right.outgoing.duration_ms;
-    // Keep one millisecond of each trim clear of its neighbors. The
-    // incoming head is the longer half for odd centered durations.
-    let left_room = left.body.end - head - 1;
-    let right_room = tail - right.body.start - 1;
-    let start = right_room.min(left.media.tail(&left.source, &left.speed));
-    let end = left_room.min(right.media.head(&right.source, &right.speed));
-    let center = if start == 0 {
-      0
-    } else {
-      end
-        .saturating_mul(2)
-        .min(start.saturating_mul(2).saturating_add(1))
-    };
+    Some((left.body.end - head - 1, tail - right.body.start - 1))
+  }
+
+  pub(crate) fn edit_point(&self, row: usize) -> Option<EditPoint> {
+    let (a, b) = self.edit_room(row)?;
+    let left = &self.rows[row];
+    let right = &self.rows[row + 1];
+    let handles = Handles::between(left, left.source.end, right, right.source.start);
     Some(EditPoint {
       row,
       end_ms: left.end_ms,
       transition: left.outgoing,
-      limits: Limits {
-        overlap: left_room.min(right_room),
-        start,
-        center,
-        end,
-      },
+      handles,
+      limits: Limits::new(a, b, handles),
     })
   }
 
@@ -193,9 +204,22 @@ impl Timeline {
       .edit_point(row)
       .ok_or("Choose an interior edit.")?
       .with(next)?;
+    self.rebuild_edit(row, next, None)
+  }
+
+  pub(super) fn rebuild_edit(
+    &self,
+    row: usize,
+    next: Transition,
+    trim: Option<TrimPlan>,
+  ) -> Result<Self, String> {
     Self::with_media(self.rows.iter().enumerate().map(|(i, shot)| {
+      let mut source = shot.source.clone();
+      if let Some(plan) = trim {
+        plan.adjust(i, &mut source);
+      }
       (
-        shot.source.clone(),
+        source,
         shot.speed.clone(),
         if i == row { next } else { shot.outgoing },
         shot.media,

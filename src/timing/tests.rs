@@ -390,3 +390,126 @@ fn alignment_cannot_borrow_unavailable_frames_or_import_trimmed_freezes() {
     r#"{"kind":"whip","duration_ms":500}"#
   );
 }
+
+#[test]
+fn transition_trim_only_exposes_the_missing_source_and_restores_an_old_overlap() {
+  use Alignment::*;
+  let media = Media::Video {
+    start: 100,
+    end: 2100,
+  };
+  let make = |next| {
+    Timeline::with_media([
+      (500..2000, speed(2.), next, media),
+      (100..1600, speed(0.5), Transition::default(), media),
+    ])
+    .unwrap()
+  };
+  for (alignment, out_ms, in_ms, lost) in [
+    (Start, 1300, 100, 350),
+    (Center, 1700, 200, 350),
+    (End, 2000, 300, 400),
+  ] {
+    for old in [Transition::default(), dissolve(170)] {
+      let before = make(old);
+      let fixed = aligned(alignment, 400);
+      let point = before.edit_point(0).unwrap();
+      assert_eq!(point.handles.outgoing_tail_ms, Some(50));
+      assert_eq!(point.handles.incoming_head_ms, Some(0));
+      assert!(point.with(fixed).is_err());
+      let plan = before.trim_plan(0, fixed).unwrap();
+      assert_eq!(plan.outgoing.after_ms, out_ms);
+      assert_eq!(plan.incoming.after_ms, in_ms);
+      assert_eq!(
+        plan.timeline_delta_ms,
+        i128::from(old.duration_ms) - i128::from(lost)
+      );
+      let after = before.preview_trim(plan).unwrap();
+      assert_eq!(after.duration_ms(), 3750 - lost);
+      assert_eq!(plan.duration_ms, after.duration_ms());
+      assert_eq!(after.edit_point(0), Some(plan.edit));
+      assert!(!after.trim_plan(0, fixed).unwrap().changes_source());
+      assert_eq!(before.duration_ms(), 3750 - old.duration_ms);
+    }
+  }
+  let unchanged = make(Transition::default());
+  assert!(unchanged.trim_plan(0, dissolve(150)).is_err());
+  assert!(unchanged.trim_plan(0, aligned(Center, 1)).is_err());
+  assert!(unchanged.trim_plan(0, aligned(Start, u64::MAX)).is_err());
+  assert!(unchanged.trim_plan(1, aligned(End, 1)).is_err());
+}
+
+#[test]
+fn transition_trim_finds_the_nearest_edge_on_ramps_holds_and_neighbors() {
+  use Alignment::*;
+  let media = Media::Video { start: 0, end: 400 };
+  let ramp = Speed {
+    rate: 1.,
+    keyframes: vec![
+      key(15, 2.5, 0),
+      key(45, 0.4, 61),
+      key(150, 4., 0),
+      key(210, 0.25, 0),
+      key(310, 2., 100),
+      key(383, 0.5, 0),
+    ],
+  };
+  let base = Timeline::with_media([
+    (0..200, speed(1.), dissolve(48), media),
+    (0..400, ramp.clone(), Transition::default(), media),
+    (0..400, ramp.clone(), dissolve(64), media),
+    (0..200, speed(1.), Transition::default(), media),
+  ])
+  .unwrap();
+  for alignment in [Start, Center, End] {
+    let max = base.trim_limit(1, alignment);
+    assert!(max > 100);
+    for d in 1..=max + 1 {
+      let next = aligned(alignment, d);
+      let plan = base.trim_plan(1, next);
+      if d > max || (d == 1 && alignment == Center) {
+        assert!(plan.is_err());
+        continue;
+      }
+      let plan = plan.unwrap();
+      let out = (1..=400)
+        .rev()
+        .find(|&ms| media.tail(&(0..ms), &ramp) >= next.tail_ms());
+      let incoming = (0..400).find(|&ms| media.head(&(ms..400), &ramp) >= next.head_ms());
+      assert_eq!(out, Some(plan.outgoing.after_ms));
+      assert_eq!(incoming, Some(plan.incoming.after_ms));
+      let after = base.preview_trim(plan).unwrap();
+      assert_eq!(plan.duration_ms, after.duration_ms());
+      assert_eq!(after.edit_point(1), Some(plan.edit));
+      assert_eq!(after.outgoing(0), dissolve(48));
+      assert_eq!(after.outgoing(2), dissolve(64));
+    }
+  }
+}
+
+#[test]
+fn transition_trim_leaves_stills_intact_and_protects_short_shots() {
+  use Alignment::*;
+  let make = |d| {
+    Timeline::with_media([
+      (
+        0..d,
+        speed(1.),
+        Transition::default(),
+        Media::Video { start: 0, end: d },
+      ),
+      (0..600, speed(1.), Transition::default(), Media::Still),
+    ])
+    .unwrap()
+  };
+  assert_eq!(make(1).trim_limit(0, Start), 0);
+  assert_eq!(make(2).trim_limit(0, Center), 0);
+  assert_eq!(make(3).trim_limit(0, Center), 2);
+  let base = make(500);
+  let plan = base.trim_plan(0, aligned(Center, 301)).unwrap();
+  assert_eq!(plan.outgoing.after_ms, 350);
+  assert_eq!(plan.incoming.after_ms, 0);
+  assert_eq!(plan.edit.handles.incoming_head_ms, None);
+  let preview = base.preview_trim(plan).unwrap();
+  assert_eq!(preview.sample(215.).second.unwrap().source_ms, 0.);
+}

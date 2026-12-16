@@ -72,6 +72,7 @@ pub(super) enum Icon {
   Overlap,
   StartOnCut,
   CenterOnCut,
+  Trim,
   EndOnCut,
   Cut,
   FadeBlack,
@@ -238,6 +239,9 @@ impl Icon {
         glyph!("M2 3h16v14H2z M2 6h16 M2 14h16 M6 3v3m4-3v3m4-3v3 M6 14v3m4-3v3m4-3v3")
       }
       Self::Grid => glyph!("M3 3h5v5H3z M12 3h5v5h-5z M3 12h5v5H3z M12 12h5v5h-5z"),
+      Self::Trim => glyph!(
+        "M7 5a2.5 2.5 0 1 1-5 0 2.5 2.5 0 1 1 5 0 M7 15a2.5 2.5 0 1 1-5 0 2.5 2.5 0 1 1 5 0 M6.6 6.6L17.7 16 M6.6 13.4L17.7 4"
+      ),
       Self::Cut => glyph!("M2 5h5v10H2z M13 5h5v10h-5z M10 2v16"),
       Self::FadeBlack => glyph!("M2 5h16v10H2z M2 5l8 10 8-10 M10 6v6 M7 6v3 M13 6v3"),
       Self::Whip => glyph!("M2 5h8 M4 10h14 M2 15h8 M13 5l5 5-5 5"),

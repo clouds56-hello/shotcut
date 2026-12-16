@@ -379,7 +379,12 @@ impl Review {
       .child(arrow(true))
   }
 
-  fn transition_positions(&self, point: EditPoint, preview: bool, cx: &Context<Self>) -> Div {
+  pub(super) fn transition_positions(
+    &self,
+    point: EditPoint,
+    preview: bool,
+    cx: &Context<Self>,
+  ) -> Div {
     let cut = point.transition.kind == TransitionKind::Cut;
     let locations = [
       (
@@ -394,7 +399,12 @@ impl Review {
       locations
         .into_iter()
         .take(if cut { 1 } else { 3 })
-        .map(|(id, label, ms)| {
+        .zip([
+          TransitionPosition::Start,
+          TransitionPosition::Middle,
+          TransitionPosition::End,
+        ])
+        .map(|((id, label, ms), position)| {
           let at = if preview {
             self.transition_preview_time(point)
           } else {
@@ -425,6 +435,22 @@ impl Review {
                 .text_size(px(10.))
                 .text_color(rgb(if selected { TRANSITION } else { TEXT })),
             );
+          if let Some(trim) = &self.transition_trim {
+            if !trim.valid {
+              return item.opacity(0.45);
+            }
+            #[cfg(feature = "visual-tests")]
+            let item = item.when(self.offscreen, |b| b.child(self.measure_monitor(id)));
+            return item
+              .cursor_pointer()
+              .hover(|s| s.bg(rgb(RAISED)))
+              .on_click(cx.listener(move |v, _, _, cx| {
+                if let Some(trim) = &mut v.transition_trim {
+                  trim.at = position;
+                  cx.notify();
+                }
+              }));
+          }
           if preview || self.require_sequence_seek().is_err() {
             return item;
           }
@@ -448,6 +474,9 @@ impl Review {
 
   pub(in crate::review) fn transition_editor(&self, cx: &Context<Self>) -> Div {
     let panel = div().px_2().py(px(2.)).text_size(px(11.)).bg(rgb(0x16191d));
+    if let Some(trim) = &self.transition_trim {
+      return panel.child(self.trim_panel(trim, cx));
+    }
     let preview = self.proposed_transition();
     let Some(point) = preview
       .and_then(|p| self.tape.timing().edit_point(p.row))
@@ -504,6 +533,7 @@ impl Review {
       .child(self.transition_pair(point, cx))
       .child(self.transition_types(point, shown, cx))
       .child(self.alignment_controls(point, shown, cx))
+      .child(self.transition_handles(point, cx))
       .child(
         div()
           .flex()

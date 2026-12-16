@@ -105,6 +105,18 @@ enum Transition {
     #[serde(default)]
     at: TransitionPosition,
   },
+  PreviewTrim {
+    from: Option<String>,
+    to: Option<String>,
+    #[serde(default)]
+    at: TransitionPosition,
+    alignment: Alignment,
+    kind: Option<TransitionKind>,
+    duration_ms: Option<u64>,
+    duration_frames: Option<u64>,
+  },
+  CommitTrim {},
+  CancelTrim {},
   Align {
     from: Option<String>,
     to: Option<String>,
@@ -128,12 +140,22 @@ enum Transition {
     to: String,
     at: Option<TransitionPosition>,
     kind: TransitionKind,
+    #[serde(default)]
+    trim: bool,
     alignment: Option<Alignment>,
     duration_ms: Option<u64>,
     duration_frames: Option<u64>,
     #[serde(default)]
     inspect: bool,
   },
+}
+
+fn transition_duration(ms: Option<u64>, frames: Option<u64>) -> Result<Option<u64>, String> {
+  match (ms, frames) {
+    (Some(_), Some(_)) => Err("Choose duration_ms or duration_frames.".into()),
+    (None, Some(n)) => tape::duration_from_frames(n).map(Some),
+    (ms, None) => Ok(ms),
+  }
 }
 
 // Removing an edge also removes its curve. Leave an explicit midpoint
@@ -241,6 +263,7 @@ impl Review {
     json!({"effects_id":control::fingerprint(&self.tape.recipe),"view":self.studio.view,"holding":self.studio.previous.is_some(),"details":self.studio.details,
       "clip_video":self.clip_video_state(),"video_drag":self.video_drag_state(),
       "transition_drag":self.transition_drag_state(),
+      "transition_trim":self.transition_trim_state(),
       "input":input,"clip_audio":self.clip_audio_state(),"gain_drag":self.clip_gain_drag_state(),
       "applied":!self.tape.recipe.is_empty(),"monitor":self.studio.monitor.is_some(),
       "error":self.studio.error,"loop":self.studio.loop_range(),
@@ -313,6 +336,7 @@ impl Review {
     // of every other shot's camera path and grade.
     let mut recipe = Cow::Borrowed(&target.tape.recipe);
     let mut transition = None;
+    let mut trim_plan = None;
     match request {
       Command::Effects(Effects::Keys {
         shot_id,
@@ -459,13 +483,40 @@ impl Review {
         if parked.is_none() && self.preview.is_none() {
           return Err("Open a sequence before inspecting transitions.".into());
         }
+        if matches!(
+          action,
+          Transition::PreviewTrim { .. } | Transition::CommitTrim {} | Transition::CancelTrim {}
+        ) && (parked.is_some() || dry_run)
+        {
+          return Err("Use the active timeline for a trim preview. Use set with trim and dry_run for a background plan.".into());
+        }
         let (point, next, inspect, at) = match action {
+          Transition::PreviewTrim {
+            from,
+            to,
+            at,
+            alignment,
+            kind,
+            duration_ms,
+            duration_frames,
+          } => {
+            let point = self.resolve_transition(parked, from.as_deref(), to.as_deref())?;
+            let duration = transition_duration(duration_ms, duration_frames)?;
+            self.preview_transition_trim(point, alignment, kind, duration, at, cx)?;
+            return Ok(self.transition_trim_state());
+          }
+          Transition::CancelTrim {} => {
+            self.cancel_transition_trim(cx)?;
+            return Ok(Value::Null);
+          }
+          Transition::CommitTrim {} => return self.accept_transition_trim(cx),
           Transition::Inspect { ref from, ref to }
           | Transition::Select {
             ref from, ref to, ..
           } => {
             let point = self.resolve_transition(parked, from.as_deref(), to.as_deref())?;
-            let info = target.transition_info(point);
+            let mut info = target.transition_info(point);
+            info["trim_limits_ms"] = json!(target.tape.timing().trim_limits(point.row));
             if let Transition::Select { at, .. } = action {
               if parked.is_some() || dry_run {
                 return Err("Select an edit on the active timeline without dry_run.".into());
@@ -505,6 +556,7 @@ impl Review {
             to,
             at,
             kind,
+            trim,
             alignment,
             duration_ms,
             duration_frames,
@@ -516,21 +568,17 @@ impl Review {
             } else {
               point.transition.alignment
             });
-            let duration_ms = match (duration_ms, duration_frames) {
-              (Some(_), Some(_)) => return Err("Choose duration_ms or duration_frames.".into()),
-              (None, Some(n)) => tape::duration_from_frames(n)?,
-              (ms, None) => ms.unwrap_or_default(),
+            let duration_ms =
+              transition_duration(duration_ms, duration_frames)?.unwrap_or_default();
+            let next = crate::timing::Transition {
+              kind,
+              duration_ms,
+              alignment,
             };
-            (
-              point,
-              crate::timing::Transition {
-                kind,
-                duration_ms,
-                alignment,
-              },
-              inspect,
-              at,
-            )
+            if trim {
+              trim_plan = Some(target.tape.timing().trim_plan(point.row, next)?);
+            }
+            (point, next, inspect, at)
           }
         };
         if at.is_some() && !inspect {
@@ -542,9 +590,17 @@ impl Review {
         if inspect && !dry_run {
           self.require_sequence_seek()?;
         }
-        let proposed = point.with(next)?;
+        let (proposed, info) = if let Some(plan) = trim_plan {
+          (
+            plan.edit,
+            target.trim_info(plan, self.trim_soundtrack(parked, plan)),
+          )
+        } else {
+          let proposed = point.with(next)?;
+          (proposed, target.transition_info(proposed))
+        };
         let reveal = inspect.then(|| at.unwrap_or_default());
-        transition = Some((proposed, reveal, target.transition_info(proposed)));
+        transition = Some((proposed, reveal, info));
         if point.transition != next {
           let from = target.shot_id(target.tape.shot_key(point.row));
           let to = target.shot_id(target.tape.shot_key(point.row + 1));
@@ -571,12 +627,13 @@ impl Review {
       return Err("Open a sequence before editing effects.".into());
     }
     let mut recipe = recipe.into_owned();
-    let timeline = recipe.timeline_with_media(
-      target
-        .tape
-        .shots()
-        .map(|(i, r)| (target.shot_id(i), r, target.clip_at(i).into())),
-    )?;
+    let timeline =
+      recipe.timeline_with_media(target.tape.shots().enumerate().map(|(row, (i, mut r))| {
+        if let Some(plan) = trim_plan {
+          plan.adjust(row, &mut r);
+        }
+        (target.shot_id(i), r, target.clip_at(i).into())
+      }))?;
     for (row, key) in target.tape.keys().enumerate() {
       let id = target.shot_id(key);
       let a = recipe.audio(id);
@@ -609,10 +666,15 @@ impl Review {
     }
     self.validate_luts(&recipe)?;
     recipe.shots.retain(|_, s| *s != Default::default());
-    let changed = recipe != target.tape.recipe;
+    if let Some(plan) = trim_plan
+      && timeline.edit_point(plan.edit.row) != Some(plan.edit)
+    {
+      return Err("The proposed transition no longer matches the timeline.".into());
+    }
+    let changed = recipe != target.tape.recipe || trim_plan.is_some_and(|p| p.changes_source());
     let effects_id = control::fingerprint(&recipe);
     if !dry_run && changed {
-      self.apply_recipe(parked, recipe, cx)?
+      self.apply_recipe(parked, recipe, trim_plan, cx)?
     }
     let mut result = json!({"applied":!dry_run && changed,"changed":changed,"duration_ms":timeline.duration_ms(),
       "effects_id":effects_id,"timeline_id":self.edit_view(parked).timeline_id()});
