@@ -1,6 +1,44 @@
 use super::*;
 
 impl Review {
+  pub(super) fn reuse_navigation(&self, cx: &Context<Self>) -> Div {
+    let target = self
+      .require_sequence_seek()
+      .ok()
+      .and_then(|_| self.reuse_match());
+    let tip = if let Some(next) = target {
+      let key = self.tape.shot_key(self.reuses().items[next.index].row);
+      format!(
+        "Go to the next use of this source time    {} · {}",
+        self.shot_id(key),
+        playhead::format(next.tape_ms)
+      )
+    } else {
+      "Move to a repeated range to find another use of this source time".into()
+    };
+    let button = icon_button("match-reuse", Icon::MatchTimeline, false, tip)
+      .size(px(21.))
+      .when_else(
+        target.is_some(),
+        |b| {
+          b.on_click(cx.listener(move |v, _, w, cx| {
+            if v.match_reuse(true, cx).is_ok() {
+              v.select_timeline(cx);
+              v.focus_player(w, cx);
+            }
+          }))
+        },
+        |b| b.opacity(0.35).cursor_default(),
+      );
+    #[cfg(feature = "visual-tests")]
+    let button = button.child(self.measure_monitor("match-reuse"));
+    div()
+      .flex()
+      .items_center()
+      .child(div().flex_1().min_w(px(0.)).truncate().child("Reused"))
+      .child(button)
+  }
+
   pub(super) fn reuse_item(
     &self,
     index: usize,

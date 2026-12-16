@@ -182,9 +182,18 @@ impl Review {
       } else {
         self.current_reuse()
       };
+      let next = active
+        .and_then(|i| reuse.next_match(timing, i, view.position))
+        .map(|target| {
+          let row = reuse.items[target.index].row;
+          json!({
+            "index_reuse":target.index+1,"shot_id":view.shot_id(tape.shot_key(row)),
+            "source_ms":target.source_ms, "tape_ms":target.tape_ms
+          })
+        });
       return Ok(json!({
         "timeline_id":view.timeline_id(), "sequence_id":tape.sequence_id,
-        "active_reuse":active.map(|n| n+1), "group_count":reuse.groups,
+        "active_reuse":active.map(|n| n+1), "group_count":reuse.group_count(), "next_match":next,
         "reuse_count":reuse.items.len(), "total":rows.len(), "offset":offset, "reused":items,
       }));
     }

@@ -278,7 +278,7 @@ impl Review {
     }
     let columns = Columns(width);
     let label = if reused {
-      div().child("Reused")
+      self.reuse_navigation(cx)
     } else if markers {
       self.marker_navigation(&rows, cx)
     } else {

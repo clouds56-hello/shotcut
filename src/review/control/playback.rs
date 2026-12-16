@@ -5,6 +5,7 @@ pub(super) const TRANSPORT: &[&str] = &[
   "play",
   "play_around",
   "seek_gap",
+  "match_reuse",
   "pause",
   "mute",
   "step_forward",
@@ -54,6 +55,7 @@ pub(super) enum Transport {
   },
   Pause {},
   SeekGap {},
+  MatchReuse {},
   Mute {
     muted: bool,
   },
@@ -298,6 +300,7 @@ impl Review {
     }
     let command = match action {
       Transport::SeekGap {} => return self.seek_playback_gap(cx),
+      Transport::MatchReuse {} => return self.match_reuse(false, cx),
       Transport::PlayAround {
         before_ms,
         after_ms,

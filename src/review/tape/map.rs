@@ -616,7 +616,7 @@ mod tests {
       ..Default::default()
     };
     let reuse = tape.reuses(&clips);
-    assert_eq!(reuse.groups, 2);
+    assert_eq!(reuse.group_count(), 2);
     let uses: Vec<_> = reuse
       .items
       .iter()

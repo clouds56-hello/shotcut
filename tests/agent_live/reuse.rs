@@ -104,6 +104,58 @@ fn reused_ranges_follow_the_retained_source_and_shot_clock() {
 }
 
 #[test]
+#[ignore = "matches source time across three intersecting trims in a hidden sequence"]
+fn reuse_matches_wrap_and_skip_shots_outside_the_source_time() {
+  let (_dir, mut v) = setup();
+  let read = json!({"op":"edit_index","filter":"reused"});
+  let jump = json!({"op":"transport","action":"match_reuse"});
+  let caps = v.call(json!({"op":"capabilities"}));
+  assert!(
+    caps["data"]["transport_actions"]
+      .as_array()
+      .unwrap()
+      .contains(&json!("match_reuse"))
+  );
+  v.change(json!({"op":"trim","shots":[{"shot_id":"return","start_ms":600,"end_ms":1000}]}));
+  v.change(json!({"op":"speed","action":"set_curve","shot_id":"rise",
+    "speed":{"rate":2,"keyframes":[{"source_ms":500,"hold_ms":160}]}}));
+  let before = v.timeline();
+  v.change(json!({"op":"seek","tape_ms":40}));
+  v.reject(jump.clone());
+  assert!(v.call(read.clone())["data"]["next_match"].is_null());
+  v.change(json!({"op":"seek","tape_ms":320}));
+  let during_hold = v.call(read.clone());
+  assert_eq!(during_hold["data"]["group_count"], 1);
+  assert_eq!(during_hold["data"]["reuse_count"], 3);
+  assert_eq!(
+    during_hold["data"]["next_match"],
+    json!({
+      "index_reuse":2,"source_ms":500,"tape_ms":660,"shot_id":"turn"
+    })
+  );
+  v.reject(json!({"op":"transport","action":"match_reuse","if_timeline":"stale"}));
+  v.change(jump.clone());
+  assert_eq!(v.state["tape_ms"], 660);
+  v.change(jump.clone());
+  assert_eq!(v.state["shot_id"], "rise");
+  assert_eq!(v.state["tape_ms"], 250);
+  v.change(json!({"op":"seek","tape_ms":510}));
+  for (shot, time) in [("turn", 860), ("return", 2260), ("rise", 510)] {
+    let next = &v.call(read.clone())["data"]["next_match"];
+    assert_eq!(next["source_ms"], 700);
+    assert_eq!(next["tape_ms"], time);
+    v.change(jump.clone());
+    assert_eq!(v.state["shot_id"], shot);
+    assert_eq!(v.state["tape_ms"], time);
+  }
+  v.change(json!({"op":"seek","tape_ms":2480}));
+  v.change(jump);
+  assert_eq!(v.state["shot_id"], "turn");
+  assert_eq!(v.state["tape_ms"], 1080);
+  assert_eq!(v.timeline(), before);
+}
+
+#[test]
 #[ignore = "checks both inputs during a dissolve and the retained transition handles"]
 fn reuse_seeks_choose_the_requested_side_of_a_transition() {
   let (_dir, mut v) = setup();
@@ -120,6 +172,12 @@ fn reuse_seeks_choose_the_requested_side_of_a_transition() {
   assert_eq!(items[1]["end_ms"], 960);
   v.change(json!({"op":"seek","index_reuse":2}));
   assert_eq!(v.state["view"]["index_reuse"], 2);
+  assert_eq!(v.state["tape_ms"], 800);
+  assert_eq!(v.state["shot_id"], "turn");
+  v.change(json!({"op":"transport","action":"match_reuse"}));
+  assert_eq!(v.state["tape_ms"], 400);
+  assert_eq!(v.state["shot_id"], "rise");
+  v.change(json!({"op":"transport","action":"match_reuse"}));
   assert_eq!(v.state["tape_ms"], 800);
   assert_eq!(v.state["shot_id"], "turn");
 }
@@ -182,5 +240,13 @@ fn reuse_index_and_v1_bars_follow_a_display_toggle_without_an_edit() {
   );
   v.change(json!({"op":"view","timeline_reuse":true}));
   assert_eq!(colored(&v), shown);
+  v.change(json!({"op":"view","library_query":"rise"}));
+  v.change(json!({"op":"seek","tape_ms":600}));
+  v.change(click("match-reuse"));
+  assert_eq!(v.state["shot_id"], "turn");
+  assert_eq!(v.state["tape_ms"], 1000);
+  assert_eq!(v.state["view"]["library_query"], "");
+  v.change(click("match-reuse"));
+  assert_eq!(v.state["tape_ms"], 600);
   assert_eq!(v.timeline(), before);
 }
