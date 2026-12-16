@@ -287,3 +287,36 @@ fn file_tape_view_frames_other_recordings_without_seeking_or_changing_the_source
   v.change(tape(false));
   v.reject(zoom("center"));
 }
+
+#[test]
+#[ignore = "runs an offscreen native viewer with local media"]
+fn preload_manual_clip_and_file_selection_works_without_autoplay() {
+  let (_dir, root) = folder();
+  fixtures(&root);
+  add_file(&root, "z.mp4");
+  let mut v = Viewer::launch(&root);
+  v.change(json!({"op":"view","source_tape":false}));
+  v.change(json!({"op":"seek","clip_id":"intro","source_ms":120}));
+  let wait = |v: &Viewer| {
+    let state = until(v, |s| s["preload"]["ready"] == true);
+    assert_eq!(state["handoff_pending"], false);
+    assert_eq!(state["playing"], false);
+    assert_eq!(state["revision"], v.state["revision"]);
+  };
+  wait(&v);
+  v.change(json!({"op":"transport","action":"next"}));
+  assert_eq!(v.state["preload"]["used"], true);
+  assert_eq!(v.state["clip_id"], "middle");
+  assert_eq!(v.state["source_ms"], 1000);
+  wait(&v);
+  v.change(json!({"op":"seek","clip_id":"outro","source_ms":2440}));
+  assert_eq!(v.state["source_ms"], 2440);
+  assert_eq!(v.state["playing"], false);
+  v.change(json!({"op":"files","action":"open","source_file":"sample.mp4"}));
+  wait(&v);
+  v.change(json!({"op":"transport","action":"next"}));
+  assert_eq!(v.state["files"]["source_file"], "z.mp4");
+  assert_eq!(v.state["source_ms"], 0);
+  assert_eq!(v.state["preload"]["used"], true);
+  assert_eq!(v.state["playing"], false);
+}

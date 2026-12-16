@@ -694,6 +694,7 @@ impl Review {
       "view":self.agent_view_state(window, cx),
       "effects":self.effects_state(),"render":self.render_state(),
     });
+    state["preload"] = self.preload_state();
     state["play_around"] = self.active_play_around().map_or(Value::Null, |p| {
       json!({
         "clock":if self.preview.is_some() { "timeline" } else { "source" },

@@ -68,6 +68,14 @@ pub struct Player {
 pub struct WarmClip(Playback);
 
 impl WarmClip {
+  pub fn asset(&self) -> &PreparedMedia {
+    &self.0.asset
+  }
+
+  pub fn ready(&self) -> bool {
+    self.0.seek.is_none() && !self.0.seek_failed
+  }
+
   /// Limit the initial playback pass without seeking the prepared frame again.
   pub fn preview_intro(&mut self, duration_ms: u64) {
     let clip = &mut self.0;
@@ -148,10 +156,10 @@ impl Player {
     let Some(current) = self.clip.as_mut() else {
       return false;
     };
-    let next = &mut warm.0;
-    if next.seek.is_some() || next.seek_failed {
+    if !warm.ready() {
       return false;
     }
+    let next = &mut warm.0;
     // Recover the host time of the join before retargeting the surface.
     // Never skip an entire short shot to compensate for a late handoff.
     let join = music_delay_ms

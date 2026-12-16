@@ -237,6 +237,10 @@ pub(in crate::review) struct VersionFrame {
 }
 
 impl Reference {
+  pub(in crate::review) fn follows_time(&self) -> bool {
+    self.mode == Mode::Time
+  }
+
   pub(in crate::review) fn picture(
     &self,
     time: u64,

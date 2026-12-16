@@ -361,6 +361,7 @@ fn export_matches_frame_count_and_reuses_completed_chunks() {
     192,
     View::FramingIncoming,
     &cancel,
+    &Arc::default(),
     |time, frame| {
       assert_eq!(time, 2350);
       for (bgra, rgba) in frame.bgra.as_chunks::<4>().0.iter().zip(rgb.pixels()) {
@@ -903,4 +904,114 @@ fn transition_curve_changes_only_program_on_every_effect() {
     assert_eq!(follow.first.source_ms, source.first.source_ms);
     assert!(follow.second.is_none());
   }
+}
+
+#[test]
+fn preload_tracks_each_view_on_the_output_grid_and_stays_inside_the_range() {
+  let mut plan = plan(Path::new("video.mp4"));
+  for (view, boundary, sample) in [
+    (View::Program, 2100, 2100),
+    (View::SourceIncoming, 2100, 2100),
+    (View::FramingIncoming, 2100, 2100),
+    (View::SourceFollow, 2350, 2366),
+    (View::FramingFollow, 2350, 2366),
+    (View::Source, 2600, 2600),
+    (View::Framing, 2600, 2600),
+  ] {
+    let before = plan.picture(boundary - 1, view).unwrap();
+    assert!(plan.next_input(&before, view, sample).is_none());
+    let point = plan.next_input(&before, view, sample + 1).unwrap();
+    assert_eq!(point.row, 1);
+    assert_eq!(point.source_ms, (3000 + sample - 2100) as f64);
+    let after = plan.picture(sample, view).unwrap();
+    assert!(plan.next_input(&after, view, 4500).is_none());
+  }
+  plan.timeline = Timeline::new([
+    (100..2701, Speed::default(), Transition::default()),
+    (
+      3000..5400,
+      Speed {
+        rate: 2.,
+        ..Default::default()
+      },
+      Transition::default(),
+    ),
+  ])
+  .unwrap();
+  let far = plan.picture(100, View::Program).unwrap();
+  assert!(plan.next_input(&far, View::Program, 2900).is_none());
+  let before = plan.picture(2571, View::Program).unwrap();
+  let point = plan.next_input(&before, View::Program, 2900).unwrap();
+  assert_eq!(
+    point.source_ms,
+    plan.picture(2633, View::Program).unwrap().first.source_ms
+  );
+  assert!(point.source_ms > 3000.);
+}
+
+#[test]
+#[ignore = "requires Metal and FFmpeg"]
+fn preload_hands_off_exact_frames_at_cuts_and_overlaps() {
+  let work = tempfile::tempdir().unwrap();
+  let source = work.path().join("source.mp4");
+  fixture(&source);
+  let mut plan = plan(&source);
+  let cancel = AtomicBool::new(false);
+  for overlap in [true, false] {
+    if !overlap {
+      plan.timeline = Timeline::identity(plan.shots.iter().map(|s| s.source.clone()));
+    }
+    let boundary = plan.timeline.start_ms(1);
+    let mut cold = Renderer::preview(&plan, 192).unwrap();
+    let stats = Arc::new(Preloads::default());
+    let mut count = 0;
+    stream(
+      &plan,
+      boundary - 80..2680,
+      192,
+      View::Program,
+      &cancel,
+      &stats,
+      |at, frame| {
+        let expected = cold.sample(at, View::Program, &cancel)?;
+        assert!(expected.bgra == frame.bgra, "different pixels at {at}");
+        count += 1;
+        Ok(())
+      },
+    )
+    .unwrap();
+    assert!(count > 3);
+    assert_eq!(stats.started.load(Ordering::Relaxed), 1);
+    assert_eq!(
+      stats.hits.load(Ordering::Relaxed) + stats.late.load(Ordering::Relaxed),
+      1
+    );
+  }
+}
+
+#[test]
+fn preload_picture_key_checks_both_inputs_and_the_composited_look() {
+  let work = tempfile::tempdir().unwrap();
+  let a = work.path().join("first.mp4");
+  let b = work.path().join("next.mp4");
+  fs::write(&a, b"a").unwrap();
+  fs::write(&b, b"b").unwrap();
+  let mut plan = plan(&a);
+  plan.shots[1].path = b.clone();
+  let key = |p: &Plan| p.preview_key(2350, 1280, View::Program).unwrap();
+  let first = key(&plan);
+  plan
+    .recipe
+    .shots
+    .entry("b".to_owned())
+    .or_default()
+    .video
+    .opacity_pct = 45;
+  let edited = key(&plan);
+  assert_ne!(edited, first);
+  fs::write(a, b"relinked outgoing").unwrap();
+  let outgoing = key(&plan);
+  assert_ne!(outgoing, edited);
+  fs::write(b, b"relinked incoming").unwrap();
+  assert_ne!(key(&plan), outgoing);
 }

@@ -69,6 +69,7 @@ pub(super) struct SourceTape {
   order: order::Order,
   hover: Option<Hover>,
   neighbor: Option<Neighbor>,
+  pub(super) used_neighbor: bool,
   waiting_rate: Option<f32>,
   landing: Option<Landing>,
   cut: Option<Cut>,
@@ -111,6 +112,8 @@ struct Drag {
 
 struct Neighbor {
   request: std::rc::Rc<()>,
+  path: PathBuf,
+  range: Option<std::ops::Range<u64>>,
   index: usize,
   reverse: bool,
   state: Preparation,
@@ -326,7 +329,39 @@ impl SourceTape {
   pub(super) fn reset_clip(&mut self) {
     self.cancel();
     self.neighbor = None;
+    self.used_neighbor = false;
     self.landing = None;
+  }
+
+  pub(super) fn neighbor_ready(&self) -> bool {
+    self
+      .neighbor
+      .as_ref()
+      .is_some_and(|n| matches!(&n.state, Preparation::Loaded(warm, _) if warm.ready()))
+  }
+
+  // A manual selection must not inherit autoplay, an old trim or a file
+  // with the same list index after a rescan. Never wait for speculative work.
+  pub(super) fn take_prepared(
+    &mut self,
+    index: usize,
+    path: &std::path::Path,
+    range: Option<std::ops::Range<u64>>,
+  ) -> Option<WarmClip> {
+    let next = self.neighbor.as_mut()?;
+    if next.index != index
+      || next.reverse
+      || next.path != path
+      || next.range != range
+      || self.landing.is_some()
+      || !next.state.ready()
+    {
+      return None;
+    }
+    match self.neighbor.take()?.state {
+      Preparation::Loaded(warm, _) => Some(warm),
+      _ => None,
+    }
   }
 
   // An explicit transport action wins over an in-progress handoff.
@@ -615,7 +650,11 @@ impl Review {
 
   fn tape_neighbor(&self, reverse: bool) -> Option<usize> {
     if self.files.active() {
-      return self.files.adjacent_file(reverse, false);
+      return if self.files.file_tape_enabled() {
+        self.files.adjacent_file(reverse, false)
+      } else {
+        self.files.next_visible_file()
+      };
     }
     let row = self
       .current_row()?
@@ -649,8 +688,18 @@ impl Review {
     // original asset is still opening on the background executor.
     let request = std::rc::Rc::new(());
     let generation = self.media_generation;
+    let (media_path, range) = if let Some(clip) = &clip {
+      let Ok(media_path) = clip.media_path(&path) else {
+        return;
+      };
+      (media_path, Some(clip.start_ms..clip.end_ms))
+    } else {
+      (path.clone(), None)
+    };
     self.tape.neighbor = Some(Neighbor {
       request: request.clone(),
+      path: media_path,
+      range,
       index,
       reverse,
       state: Preparation::Opening,
@@ -689,8 +738,7 @@ impl Review {
   }
 
   pub(super) fn follow_tape(&mut self, boundary: Option<f32>, cx: &mut Context<Self>) {
-    if !(self.tape.enabled || self.files.file_tape_enabled())
-      || self.comparison.active()
+    if self.comparison.active()
       || !self.snapshot.ready
       || self.loading
       || self.scrub.is_some()
@@ -700,15 +748,24 @@ impl Review {
     {
       return;
     }
-    if let Some(rate) = boundary {
+    let continuous = if self.files.active() {
+      self.files.file_tape_enabled()
+    } else {
+      self.tape.enabled
+    };
+    // Preparing the next item in single-clip mode must never start it.
+    if !continuous {
+      self.tape.waiting_rate = None;
+    } else if let Some(rate) = boundary {
       self.tape.waiting_rate = Some(rate);
     }
     let rate = self.transport_rate();
-    let reverse = if rate == 0. {
-      self.tape.neighbor.as_ref().is_some_and(|n| n.reverse)
-    } else {
-      rate < 0.
-    };
+    let reverse = continuous
+      && if rate == 0. {
+        self.tape.neighbor.as_ref().is_some_and(|n| n.reverse)
+      } else {
+        rate < 0.
+      };
     let Some(index) = self.tape_neighbor(reverse) else {
       self.tape.neighbor = None;
       self.tape.waiting_rate = None;
@@ -744,6 +801,7 @@ impl Review {
       row
     };
     let Ok(player) = &mut self.player else { return };
+    self.tape.used_neighbor = false;
     self.media = match next.state {
       Preparation::Loaded(mut warm, aspect_ratio) => {
         if let Some(cut) = self.tape.cut
@@ -756,6 +814,7 @@ impl Review {
           .and_then(|row| self.tape.map.entry(row))
           .and_then(|entry| self.music.handoff_delay(entry.start_ms));
         if player.swap(&mut warm, rate, delay) {
+          self.tape.used_neighbor = true;
           MediaState::Loaded { aspect_ratio }
         } else {
           player.unload();
@@ -881,14 +940,17 @@ impl Review {
     self.restore = None;
     self.status = None;
     self.scroll.scroll_to_item(row, ScrollStrategy::Nearest);
+    let changed = self.selected != Some(index);
     self.select(index, cx);
     if matches!(self.media, MediaState::Loading) {
       self.tape.land_at(source_ms, rate, false);
     } else if matches!(self.media, MediaState::Loaded { .. })
       && let Ok(player) = &mut self.player
     {
-      player.pause();
-      player.seek(source_ms);
+      if !changed || !self.tape.used_neighbor || self.snapshot.source_ms != source_ms {
+        player.pause();
+        player.seek(source_ms);
+      }
       if rate != 0. {
         player.shuttle(rate);
       }

@@ -1,15 +1,26 @@
 use super::process::{Process, ffmpeg, local};
-use super::{Frame, Image, Picture, Plan, check};
+use super::{Frame, Image, Picture, Plan, Point, check};
 use std::io::{BufRead, BufReader, Read};
 use std::path::Path;
 use std::process::{ChildStderr, ChildStdout, Stdio};
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, mpsc};
+use std::time::Duration;
 
 const DECODE_ERROR: &str = "Cannot decode a source frame.";
+
+#[derive(Default)]
+pub(crate) struct Preloads {
+  pub started: AtomicUsize,
+  pub hits: AtomicUsize,
+  pub late: AtomicUsize,
+}
 
 pub(super) struct Sources {
   first: Option<Decoder>,
   second: Option<Decoder>,
+  pending: Option<Pending>,
+  retire: Option<mpsc::SyncSender<Decoder>>,
   width: u32,
   hardware: bool,
 }
@@ -19,8 +30,51 @@ impl Sources {
     Self {
       first: None,
       second: None,
+      pending: None,
+      retire: None,
       width,
       hardware: hardware && cfg!(target_os = "macos"),
+    }
+  }
+
+  /// Keep the decoder as well as its first frame. The following frames then
+  /// continue on the same PTS stream without another open or keyframe seek.
+  pub(super) fn prepare(&mut self, plan: &Plan, point: Point, stats: &Arc<Preloads>) {
+    if self.pending.is_some() {
+      return;
+    }
+    let Ok(shot) = plan.shot(point.row) else {
+      return;
+    };
+    let path = shot.path.clone();
+    let ms = if shot.still { 0. } else { point.source_ms };
+    let (row, width, hardware) = (point.row, self.width, self.hardware);
+    let stop = Arc::new(AtomicBool::new(false));
+    let cancel = stop.clone();
+    let (tx, rx) = mpsc::sync_channel(1);
+    let (retire, previous) = mpsc::sync_channel(1);
+    let worker = std::thread::Builder::new().spawn(move || {
+      if !cancel.load(Ordering::Acquire)
+        && let Ok(mut decoder) = Decoder::open(&path, row, ms, width, hardware)
+        && decoder.advance(ms, &cancel).is_ok()
+        && tx.send(decoder).is_ok()
+      {
+        // Reap the outgoing FFmpeg process here. Waiting for its exit on
+        // the render worker can cost another frame even on a preload hit.
+        drop(previous.recv());
+      }
+    });
+    if worker.is_ok() {
+      stats.started.fetch_add(1, Ordering::Relaxed);
+      self.retire = Some(retire);
+      self.pending = Some(Pending {
+        row,
+        ms,
+        hardware,
+        stop,
+        rx,
+        stats: stats.clone(),
+      });
     }
   }
 
@@ -30,8 +84,7 @@ impl Sources {
     picture: &Picture,
     cancel: &AtomicBool,
   ) -> Result<(&Frame, Option<&Frame>), String> {
-    // Promote the incoming stream at the end of a transition. A cut opens
-    // one replacement decoder. A hold just returns the previous buffer.
+    // Promote the incoming stream at the end of a transition.
     if self
       .second
       .as_ref()
@@ -39,8 +92,15 @@ impl Sources {
     {
       std::mem::swap(&mut self.first, &mut self.second);
     }
+    let mut retire = |outgoing: Option<Decoder>| {
+      if let Some(decoder) = outgoing
+        && let Some(tx) = self.retire.take()
+      {
+        let _ = tx.try_send(decoder);
+      }
+    };
     if picture.second.is_none() {
-      self.second = None;
+      retire(self.second.take());
     }
     let mut read = |slot: &mut Option<Decoder>, image: &Image| -> Result<(), String> {
       let shot = plan.shot(image.row)?;
@@ -48,6 +108,15 @@ impl Sources {
       // Keep one decoded frame throughout a still. Camera motion, grade
       // and transition progress continue to use the real timeline clock.
       let ms = if shot.still { 0. } else { image.source_ms };
+      if self.pending.as_ref().is_some_and(|p| p.row <= image.row)
+        && let Some(pending) = self.pending.take()
+        && pending.row == image.row
+        && pending.ms == ms
+        && pending.hardware == self.hardware
+        && let Some(decoder) = pending.receive(cancel)?
+      {
+        retire(slot.replace(decoder));
+      }
       let mut attempt = |hardware: bool| {
         if slot
           .as_ref()
@@ -78,6 +147,45 @@ impl Sources {
       &self.first.as_ref().unwrap().frame,
       self.second.as_ref().map(|d| &d.frame),
     ))
+  }
+}
+
+struct Pending {
+  row: usize,
+  ms: f64,
+  hardware: bool,
+  stop: Arc<AtomicBool>,
+  rx: mpsc::Receiver<Decoder>,
+  stats: Arc<Preloads>,
+}
+
+impl Pending {
+  // Only the render worker waits, and only once it actually needs this input.
+  // A failed speculative read falls through to the usual retry and error path.
+  fn receive(&self, cancel: &AtomicBool) -> Result<Option<Decoder>, String> {
+    check(cancel)?;
+    match self.rx.try_recv() {
+      Ok(decoder) => {
+        self.stats.hits.fetch_add(1, Ordering::Relaxed);
+        return Ok(Some(decoder));
+      }
+      Err(mpsc::TryRecvError::Disconnected) => return Ok(None),
+      Err(mpsc::TryRecvError::Empty) => self.stats.late.fetch_add(1, Ordering::Relaxed),
+    };
+    loop {
+      check(cancel)?;
+      match self.rx.recv_timeout(Duration::from_millis(10)) {
+        Ok(decoder) => return Ok(Some(decoder)),
+        Err(mpsc::RecvTimeoutError::Disconnected) => return Ok(None),
+        Err(mpsc::RecvTimeoutError::Timeout) => {}
+      }
+    }
+  }
+}
+
+impl Drop for Pending {
+  fn drop(&mut self) {
+    self.stop.store(true, Ordering::Release);
   }
 }
 
@@ -245,6 +353,27 @@ impl Decoder {
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  #[test]
+  fn preload_cancellation_never_waits_for_a_worker_or_surfaces_speculative_errors() {
+    let (tx, rx) = mpsc::sync_channel(1);
+    let stop = Arc::new(AtomicBool::new(false));
+    let pending = Pending {
+      row: 1,
+      ms: 1_250.,
+      hardware: false,
+      stop: stop.clone(),
+      rx,
+      stats: Arc::default(),
+    };
+    let cancel = AtomicBool::new(true);
+    assert!(pending.receive(&cancel).is_err());
+    cancel.store(false, Ordering::Release);
+    drop(tx);
+    assert!(pending.receive(&cancel).unwrap().is_none());
+    drop(pending);
+    assert!(stop.load(Ordering::Acquire));
+  }
 
   #[test]
   fn reads_presentation_time_and_post_rotation_size() {

@@ -764,6 +764,18 @@ impl Review {
     }
     if self.selected != Some(index) {
       self.restore = None;
+      if self.preview.is_none()
+        && self.monitor_position().is_some()
+        && self.use_monitor()
+        && let Some(row) = self.visible.iter().position(|&key| key == index)
+      {
+        // Library framing already owns the viewer. Going through the
+        // native player here would drop the prepared picture and seek twice.
+        self.inspector_scroll = gpui::ScrollHandle::new();
+        self.status = None;
+        self.seek_tape(self.tape.timing().join_ms(row), 0., cx);
+        return;
+      }
       self.selected = Some(index);
       self.point_index = None;
       self.status = None;
@@ -784,20 +796,10 @@ impl Review {
     if let Some(&index) = self.visible.get(target) {
       if self.preview.is_some() {
         if self.monitor_position().is_some() {
-          let range = self.tape.timing().dominant_range(target);
           let rate = self.transport_rate();
-          let mut t = if rate < 0. {
-            range.end - 1
-          } else {
-            range.start
-          };
-          if matches!(
-            self.monitor_view(),
-            crate::render::View::Framing | crate::render::View::Source
-          ) && target > 0
-          {
-            t = t.max(self.tape.timing().end_ms(target - 1))
-          }
+          let t = self
+            .monitor_view()
+            .clip_entry(self.tape.timing(), target, rate < 0.);
           self.seek_tape(t, rate, cx);
           return;
         }
@@ -851,6 +853,20 @@ impl Review {
   }
 
   fn load_media(&mut self, cx: &mut Context<Self>) {
+    let prepared = self.selected.and_then(|index| {
+      if !self.tape.neighbor_ready()
+        || self.restore.is_some()
+        || self.point_index.is_some()
+        || self.files.active()
+      {
+        return None;
+      }
+      let clip = self.playback_clip(index);
+      let path = clip.media_path(self.source_dir.as_ref()?).ok()?;
+      self
+        .tape
+        .take_prepared(index, &path, Some(clip.start_ms..clip.end_ms))
+    });
     self.reset_monitor(cx);
     self.music.pause();
     self.comparison.clear(cx);
@@ -868,6 +884,17 @@ impl Review {
       cx.notify();
       return;
     };
+    if let Some(mut warm) = prepared {
+      let aspect_ratio = warm.asset().aspect_ratio;
+      if player.swap(&mut warm, 0., None) {
+        drop(warm);
+        self.tape.used_neighbor = true;
+        self.media = MediaState::Loaded { aspect_ratio };
+        self.refresh_player(cx);
+        cx.notify();
+        return;
+      }
+    }
     player.unload();
     let Some((path, index)) = self.source_dir.clone().zip(self.selected) else {
       cx.notify();

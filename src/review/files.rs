@@ -159,6 +159,9 @@ impl Browser {
   pub(super) fn row(&self) -> Option<usize> {
     self.row_by_file.get(&self.selected?).copied()
   }
+  pub(super) fn next_visible_file(&self) -> Option<usize> {
+    self.visible.get(self.row()? + 1).copied()
+  }
   pub(super) fn recording(&self, index: usize) -> Option<&SourceFile> {
     self.sources.items.get(index)
   }
@@ -443,6 +446,11 @@ impl Review {
     view: SourceView,
     cx: &mut Context<Self>,
   ) {
+    let prepared = target.and_then(|(index, _)| {
+      self
+        .tape
+        .take_prepared(index, self.files.path(index)?, None)
+    });
     self.clear_skim(cx);
     self.tape.reset_clip();
     self.reset_monitor(cx);
@@ -453,17 +461,42 @@ impl Review {
     self.select_file(target.map(|(i, _)| i), view);
     cx.notify();
     let Ok(player) = &mut self.player else { return };
-    player.unload();
     let Some(file) = self.files.selected() else {
+      player.unload();
       return;
     };
     let requested = target
       .and_then(|(_, t)| t)
       .or_else(|| self.files.preview_range(file).map(|range| range.start));
     let Some(path) = file.path.clone() else {
+      player.unload();
       self.media = MediaState::Failed("Source file offline".into());
       return;
     };
+    if let Some(mut warm) = prepared {
+      let asset = warm.asset().clone();
+      let at = requested
+        .unwrap_or(asset.start_ms)
+        .clamp(asset.start_ms, asset.end_ms);
+      player.set_muted(self.offscreen || self.muted);
+      if player.swap(&mut warm, 0., None) {
+        drop(warm);
+        self.tape.used_neighbor = true;
+        self.files.dimensions = Some(asset.dimensions);
+        self.thumbnails.remember_file(&path, &asset);
+        self.files.view.prepare(asset.start_ms..asset.end_ms);
+        self.media = MediaState::Loaded {
+          aspect_ratio: asset.aspect_ratio,
+        };
+        if at != asset.start_ms {
+          player.seek(at);
+        }
+        self.refresh_player(cx);
+        cx.notify();
+        return;
+      }
+    }
+    player.unload();
     self.media = MediaState::Loading;
     let task = cx.background_spawn(async move { media::prepare_file(&path) });
     cx.spawn(async move |view, cx| {

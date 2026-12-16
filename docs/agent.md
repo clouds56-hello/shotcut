@@ -640,6 +640,18 @@ A successful command returns `ok`, `data` and `state`. A rejection returns `ok: 
 - `settled` means background work for the model is complete. Check `media`, `load_failed`, `flag_error`, `edit.error`, `notes.error`, `music.failed` and each cut pane's `failed` value. Playback, thumbnail generation and screen presentation are independent of this barrier.
 - After external JSON changes, use `{"op":"project","action":"reload"}` in a project or `{"op":"reload"}` in standalone source review. Follow with `wait`. Direct agent commands require no reload. Finish dragging or writing a note before handing control to the agent.
 
+### Check preview preloading
+
+Read `state.preload` with `{"op":"state"}`. Preloading is automatic. It does not change the edit, advance a revision, wake a watcher or block `wait`. Use `handoff_pending` to tell when the native player is waiting at a boundary.
+
+| Viewer | Fields |
+| --- | --- |
+| `kind: "native"` | `ready` indicates a prepared adjacent clip or recording. `used` tells whether the current selection adopted a prepared player. A seek inside that selection can still need a new frame. |
+| `kind: "monitor"` | `started` counts decoder preparations for this playback pass. `hits` counts decoders ready at first use. `late` counts requests still in progress at first use. Time-matched comparisons include both pictures. The counts reset when the monitor restarts. |
+| Paused monitor | `next_ready_ms` is the timeline position of the prepared Next picture, or `null`. `used_picture` reports a match after rechecking the scene and input files. |
+
+During forward playback each stream prepares at most one additional input up to 2.5 seconds before it will appear. Program starts using an incoming shot at the start of a dissolve. Follow switches at the midpoint. An outgoing lock keeps the first shot through the end of the overlap. The viewer evaluates speed changes on the sequence frame grid. A paused jump instead uses the exact navigation time. Export and still-frame requests do no speculative decoding.
+
 ## Watch the open viewer
 
 Use `wait` to check when work finishes. Use the read-only `watch` operation to learn what changed, including changes made in the GPUI window. One watch can wait per viewer. Other clients and the reviewer can continue editing while it waits.

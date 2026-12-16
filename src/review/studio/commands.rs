@@ -267,6 +267,13 @@ impl Review {
     Ok(target.clip_at(target.tape.keys().nth(row).unwrap()))
   }
 
+  pub(in crate::review) fn preload_state(&self) -> Value {
+    if let Some(monitor) = &self.studio.monitor {
+      return monitor.preload_state();
+    }
+    json!({"kind":"native", "ready":self.tape.neighbor_ready(), "used":self.tape.used_neighbor})
+  }
+
   pub(in crate::review) fn effects_state(&self) -> Value {
     let input = self
       .playhead_sample()

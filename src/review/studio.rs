@@ -487,6 +487,7 @@ impl Review {
         PathBuf::new()
       };
       Ok(Monitor::start(
+        self.studio.monitor.as_ref(),
         (plan, self.version_reference()?),
         self.studio.view,
         monitor::Playback {

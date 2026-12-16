@@ -101,7 +101,12 @@ pub(super) fn cached(
   check(cancel)
 }
 
-fn key(plan: &Plan, pictures: &[Picture], width: u32, hardware: bool) -> Result<String, String> {
+pub(super) fn key(
+  plan: &Plan,
+  pictures: &[Picture],
+  width: u32,
+  hardware: bool,
+) -> Result<String, String> {
   let mut key = Key::new("video-1");
   key.add(&(width, hardware, FPS, pictures))?;
   let mut rows = BTreeSet::new();

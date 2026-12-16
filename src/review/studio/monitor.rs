@@ -1,8 +1,10 @@
 //! A small bounded queue separates decoding from presentation. Dropping a
 //! monitor interrupts its decoders, including a producer waiting for the UI.
 use super::*;
+mod preload;
 mod repeat;
 use crate::media::MusicPlayer;
+use preload::{Preload, STILL_WIDTH};
 use repeat::Repeat;
 use std::{
   ops::Range,
@@ -55,6 +57,7 @@ pub(super) struct Monitor {
   pub end: bool,
   drained: bool,
   repeat: Repeat,
+  preload: Arc<Preload>,
   pub failed: Option<String>,
   pub settings: Option<music::MusicSettings>,
   bounds: Range<u64>,
@@ -68,12 +71,18 @@ pub(super) struct Monitor {
 
 impl Drop for Monitor {
   fn drop(&mut self) {
+    self.preload.stop.store(true, Ordering::Release);
     self.stop.store(true, Ordering::Release)
   }
 }
 
 impl Monitor {
+  pub fn preload_state(&self) -> serde_json::Value {
+    self.preload.state()
+  }
+
   pub fn start(
+    previous: Option<&Self>,
     plans: (render::Plan, Option<drafts::Reference>),
     view: View,
     playback: Playback,
@@ -92,10 +101,23 @@ impl Monitor {
     let reverse = rate < 0.;
     let span = bounds.clone();
     let t = time.clamp(span.start, span.end - 1);
+    let preload = Arc::new(Preload::default());
+    let ahead = preload.clone();
+    let single = plans.1.is_none() && span == (0..plans.0.timeline.duration_ms());
+    let idle = rate == 0. && single;
+    let prepared = previous
+      .filter(|_| idle)
+      .and_then(|m| m.preload.candidate(t, view));
     std::thread::spawn(move || {
       let (plan, reference) = plans;
       let send = |event| tx.send(event).map_err(|_| "Viewer closed.".to_owned());
       let run = || -> Result<(), String> {
+        let stats = &ahead.streams;
+        if let Some(frame) = prepared.and_then(|p| ahead.reuse(&plan, p)) {
+          send(Event::Picture(frame))?;
+          ahead.prepare(&plan, t, view);
+          return Ok(());
+        }
         if rate == 0. {
           // Coalesce fine scrubs before allocating a decoder and a Metal context.
           std::thread::sleep(Duration::from_millis(24));
@@ -104,7 +126,7 @@ impl Monitor {
           }
         }
         let width = if rate == 0. {
-          1280
+          STILL_WIDTH
         } else if reverse || reference.is_some() {
           640
         } else {
@@ -118,7 +140,14 @@ impl Monitor {
           let other = match &mut other {
             Some((r, renderer)) => r
               .picture(at, view)
-              .map(|(time, input)| renderer.sample(time, input, &cancel))
+              .map(|(time, input)| {
+                if rate > 0. && r.follows_time() {
+                  let end = span.end.min(r.plan.timeline.duration_ms());
+                  renderer.playback_frame(time, input, end, &cancel, stats)
+                } else {
+                  renderer.sample(time, input, &cancel)
+                }
+              })
               .transpose()?,
             None => None,
           };
@@ -129,9 +158,13 @@ impl Monitor {
           })
         };
         if rate == 0. {
-          return render::stream(&plan, t..t + 1, width, view, &cancel, |at, f| {
+          render::stream(&plan, t..t + 1, width, view, &cancel, stats, |at, f| {
             send(Event::Picture(picture(at, f)?))
-          });
+          })?;
+          if idle {
+            ahead.prepare(&plan, t, view);
+          }
+          return Ok(());
         }
         if rate == 1. {
           // Preparing a long source tape in full can delay the first picture
@@ -157,14 +190,23 @@ impl Monitor {
                 }
               });
               let mut until = 0;
-              render::stream(plan, start_at..span.end, width, view, cancel, |at, f| {
-                if at >= until {
-                  let (path, start, end) = reader.recv().map_err(|_| "Audio worker stopped.")??;
-                  send(Event::Audio(path, start))?;
-                  until = end;
-                }
-                send(Event::Picture(picture(at, f)?))
-              })
+              render::stream(
+                plan,
+                start_at..span.end,
+                width,
+                view,
+                cancel,
+                stats,
+                |at, f| {
+                  if at >= until {
+                    let (path, start, end) =
+                      reader.recv().map_err(|_| "Audio worker stopped.")??;
+                    send(Event::Audio(path, start))?;
+                    until = end;
+                  }
+                  send(Event::Picture(picture(at, f)?))
+                },
+              )
             })
           };
           pass(t)?;
@@ -179,7 +221,7 @@ impl Monitor {
           while end > span.start && !cancel.load(Ordering::Acquire) {
             let start = render::clock::reverse_block_start(span.start, end);
             let mut block = Vec::new();
-            render::stream(&plan, start..end, width, view, &cancel, |at, f| {
+            render::stream(&plan, start..end, width, view, &cancel, stats, |at, f| {
               block.push(picture(at, f)?);
               Ok(())
             })?;
@@ -190,7 +232,7 @@ impl Monitor {
           }
           Ok(())
         } else {
-          render::stream(&plan, t..span.end, width, view, &cancel, |at, f| {
+          render::stream(&plan, t..span.end, width, view, &cancel, stats, |at, f| {
             send(Event::Picture(picture(at, f)?))
           })
         }
@@ -200,6 +242,14 @@ impl Monitor {
         Ok(()) => Event::Complete,
         Err(e) => Event::Failed(e),
       });
+      // A manual pause releases the stream queue and its decoders. Reuse
+      // this worker and its immutable plan to prepare a paused Next jump.
+      if rate != 0.
+        && single
+        && let Some(&at) = ahead.paused_at.get()
+      {
+        ahead.prepare(&plan, at, view);
+      }
     });
     Self {
       time,
@@ -211,6 +261,7 @@ impl Monitor {
       end: false,
       drained: false,
       repeat,
+      preload,
       failed: None,
       settings,
       bounds,
@@ -259,6 +310,9 @@ impl Monitor {
     }
   }
   pub fn pause(&mut self) {
+    if self.rate != 0. && self.failed.is_none() && !self.pending {
+      let _ = self.preload.paused_at.set(self.time);
+    }
     self.rate = 0.;
     self.repeat = Repeat::Once;
     self.audio = None;

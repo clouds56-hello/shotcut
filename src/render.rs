@@ -14,9 +14,11 @@ use crate::timing::{Point, Sample, Timeline, TransitionKind};
 use serde::{Deserialize, Serialize};
 use std::ops::Range;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 pub use cache::video;
+pub(crate) use decode::Preloads;
 pub(crate) use mix::{MeterPreview, MeterWindow, Peaks};
 pub use mix::{audio, cached_audio};
 
@@ -72,6 +74,16 @@ pub(crate) enum Side {
 }
 
 impl View {
+  pub(crate) fn clip_entry(self, timeline: &Timeline, row: usize, reverse: bool) -> u64 {
+    let range = timeline.dominant_range(row);
+    let at = if reverse { range.end - 1 } else { range.start };
+    if self.locked_side() == Some(Side::Outgoing) && row > 0 {
+      at.max(timeline.end_ms(row - 1))
+    } else {
+      at
+    }
+  }
+
   pub fn is_framing(self) -> bool {
     matches!(
       self,
@@ -228,6 +240,50 @@ impl Image {
 }
 
 impl Plan {
+  pub(crate) fn preview_key(&self, time: u64, width: u32, view: View) -> Result<String, String> {
+    cache::key(
+      self,
+      &[self.picture(time, view)?],
+      width,
+      cfg!(target_os = "macos"),
+    )
+  }
+
+  /// Find the first output sample that will use a new decoder. A dissolve
+  /// starts using its incoming shot before the single-source viewer switches.
+  fn next_input(&self, current: &Picture, view: View, end: u64) -> Option<Point> {
+    const LEAD_MS: u64 = 2_500;
+    let row = current.first.row;
+    if current.second.is_some() || row + 1 >= self.shots.len() {
+      return None;
+    }
+    let boundary = match view {
+      View::Program | View::SourceIncoming | View::FramingIncoming => {
+        self.timeline.start_ms(row + 1)
+      }
+      View::Source | View::Framing => self.timeline.end_ms(row),
+      View::SourceFollow | View::FramingFollow => self.timeline.join_ms(row + 1),
+    };
+    if boundary <= current.time_ms || boundary - current.time_ms > LEAD_MS || boundary >= end {
+      return None;
+    }
+    // A cut can fall between grid ticks. Sample the real retime curve at
+    // the next displayed instant, even after an off-grid seek or a freeze.
+    let at = clock::frame_start(clock::frame_at(boundary - 1) + 1);
+    if at >= end {
+      return None;
+    }
+    let sample = self.timeline.sample(at as f64);
+    let point = if view != View::Program {
+      view.point(sample)
+    } else if sample.first.row == row {
+      sample.second?
+    } else {
+      sample.first
+    };
+    (point.row > row).then_some(point)
+  }
+
   fn shot(&self, row: usize) -> Result<&Shot, String> {
     self
       .shots
@@ -323,6 +379,23 @@ impl<'a> Renderer<'a> {
     cancel: &AtomicBool,
   ) -> Result<Frame, String> {
     self.draw(&self.plan.picture(time_ms, view)?, cancel)
+  }
+
+  pub(crate) fn playback_frame(
+    &mut self,
+    time_ms: u64,
+    view: View,
+    end: u64,
+    cancel: &AtomicBool,
+    stats: &Arc<Preloads>,
+  ) -> Result<Frame, String> {
+    let picture = self.plan.picture(time_ms, view)?;
+    let frame = self.draw(&picture, cancel)?;
+    check(cancel)?;
+    if let Some(point) = self.plan.next_input(&picture, view, end) {
+      self.sources.prepare(self.plan, point, stats);
+    }
+    Ok(frame)
   }
 
   /// Small edits to a single paused picture reuse both decoded inputs
@@ -440,14 +513,14 @@ pub fn stream(
   width: u32,
   view: View,
   cancel: &AtomicBool,
+  stats: &Arc<Preloads>,
   mut consume: impl FnMut(u64, Frame) -> Result<(), String>,
 ) -> Result<(), String> {
   validate(plan, &range)?;
   check(cancel)?;
   let mut worker = Renderer::preview(plan, width)?;
   for time_ms in clock::preview_times(&range) {
-    let frame = worker.sample(time_ms, view, cancel)?;
-    check(cancel)?;
+    let frame = worker.playback_frame(time_ms, view, range.end, cancel, stats)?;
     consume(time_ms, frame)?;
   }
   Ok(())

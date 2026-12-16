@@ -933,3 +933,35 @@ fn transition_curve_comparison_reads_both_frozen_versions() {
   v.change(json!({"op":"edit","action":"return"}));
   assert_eq!(edit(&v)["curve"], "ease_out");
 }
+
+#[test]
+#[ignore = "uses an offscreen project and local media"]
+fn preload_paused_jump_reuses_the_composited_entry_and_rejects_other_times() {
+  let (_dir, _root, mut v) = setup();
+  v.change(set("dissolve", 160));
+  v.change(json!({"op":"seek","tape_ms":60}));
+  let head = v.state["edit"]["history"]["head"].clone();
+  let ready = until(&v, |s| s["preload"]["next_ready_ms"] == 240);
+  assert_eq!(ready["settled"], true);
+  assert_eq!(ready["playing"], false);
+  assert_eq!(ready["revision"], v.state["revision"]);
+  v.change(json!({"op":"transport","action":"next"}));
+  assert_eq!(v.state["preload"]["used_picture"], true);
+  assert_eq!(v.state["tape_ms"], 240);
+  assert_eq!(v.state["shot_id"], "cutaway");
+  until(&v, |s| s["preload"]["next_ready_ms"] == 760);
+  v.change(json!({"op":"seek","tape_ms":840}));
+  assert_eq!(v.state["preload"]["used_picture"], false);
+  assert_eq!(v.state["tape_ms"], 840);
+  assert_eq!(v.state["shot_id"], "second-shot-id");
+  assert_eq!(v.state["edit"]["history"]["head"], head);
+  v.change(json!({"op":"seek","tape_ms":0}));
+  v.call(json!({"op":"transport","action":"play"}));
+  let end = until(&v, |s| s["tape_ms"] == 1200 && s["playing"] == false);
+  let stats = &end["preload"];
+  assert_eq!(stats["started"], 2);
+  assert_eq!(
+    stats["hits"].as_u64().unwrap() + stats["late"].as_u64().unwrap(),
+    2
+  );
+}
