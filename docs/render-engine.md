@@ -51,6 +51,8 @@ A start request returns immediately. The response data and `state.render` contai
 | --- | --- |
 | `id` | Numeric job ID in this viewer session. Optional on status and cancel to guard against acting on a newer job. |
 | `sequence_id` | Sequence that supplied the edit. A standalone edit has no sequence ID. |
+| `revision` | Input revision at submission, including the selected side of a frozen A/B comparison. Null without a document revision. |
+| `output_id` | Permanent ID of the completed render in that sequence. Null while running or when no render record was written. |
 | `timeline_id` | Timeline snapshot at submission. This ID excludes A2. |
 | `kind` | `frame`, `range` or `export`. |
 | `range` | Frozen timeline interval in milliseconds, with inclusive `start_ms` and exclusive `end_ms`. A PNG samples `start_ms` and spans one millisecond in this field. |
@@ -69,6 +71,26 @@ One job runs at a time. Its final state remains available until another job star
 Check both `status == "completed"` and `is_current == true` before presenting a file as the current cut. Changing an A2 fade, level or volume key can turn `is_current` false while the job stays completed and `timeline_id` stays the same. Undoing the change restores the match. The Inspector keeps the earlier file available in Finder and marks it in amber. With an Inspector section open, the folder and result share a row with the export controls so the active controls stay put. Hover over the link or folder button for the filename, view, time and dimensions.
 
 The check follows the target sequence even when another tab is in front. It compares the whole edit, so a change outside a rendered range can also flag the file. Video includes the active soundtrack. A PNG compares the picture edit only. Seeking, changing the monitor and muting viewer playback leave the match intact. The check does not read the file again or detect media and LUT replacements on disk. If the target is closed or its soundtrack is still resolving, the comparison can return null.
+
+## Revisit an earlier render
+
+Open **Renders** from History or the Inspector's render controls. The newest entries appear first. Scroll for older work. The folder icon reveals an existing local file. Click an entry to inspect the input revision in the monitor. The preview opens on the sampled frame or the beginning of the marked video range and uses the saved monitor view. **Return to r…** restores the working timeline with its own playhead, monitor, marks and undo history. The back arrow or Escape closes the list and keeps the current view.
+
+The thumbnail comes from the local output. The monitor reconstructs the sequence from project media. These are separate checks. A missing or replaced file can still have a valid input revision. The list updates when another render finishes. When you have selected an output or scrolled down, a dot on Refresh announces new renders and keeps your place. Use Refresh to show them or check moved files.
+
+```jsonl
+{"op":"history","action":"outputs","sequence_id":"short","limit":20}
+{"op":"history","action":"outputs","sequence_id":"short","before_id":11,"limit":20}
+{"op":"history","action":"outputs","sequence_id":"short","output_id":3}
+{"op":"history","action":"preview_output","sequence_id":"short","output_id":3}
+{"op":"wait"}
+{"op":"history","action":"resume","sequence_id":"short"}
+```
+
+- Use `output_id` from the completed job or a row in `outputs`. IDs are local to one sequence and survive a restart. The session's job ID is separate. The read-only list defaults to 25 entries, accepts 1–100, and returns a `next_before_id` cursor or null. `invalid` counts skipped entries in that page. A single-ID lookup omits paging fields in the request.
+- The list reports `available`, `missing`, `unsafe` or `unreadable` in `file_status`. A single-ID lookup and the visible list also check the file length and up to 16 sampled blocks totaling at most 2 MiB. With a saved sample, the result is `quick_match` or `changed`. A quick match cannot detect a change entirely between samples. Older records without samples stay `available` when present. Their movies use `kind: "video"` because the record did not distinguish a range from a full export.
+- `timeline_matches` compares the stored timeline ID with the recorded revision's shots and effects. It excludes A2, and two different revisions can share the same ID. A missing ID gives null. A mismatch disables automatic preview. Inspect the recorded revision separately in History. Earlier records stay unchanged.
+- During A/B review, an unscoped render records the side selected at submission. A render with `target_sequence` uses the working cut, even after the Agent has advanced it beyond the compared pair. `history.preview_output` for a parked tab prepares that preview without switching the reviewer away from their current sequence.
 
 ## Shared rendering and cache
 

@@ -9,6 +9,14 @@ pub(super) enum Action {
     mode: Mode,
   },
   List {},
+  Outputs {
+    before_id: Option<u64>,
+    limit: Option<usize>,
+    output_id: Option<u64>,
+  },
+  PreviewOutput {
+    output_id: u64,
+  },
   Get {
     revision: u64,
   },
@@ -176,13 +184,14 @@ impl History {
   fn list(&self) -> Result<Value> {
     let db = open(&self.path, false)?;
     let mut renders = Vec::new();
-    let mut query = db.prepare("SELECT revision,created_ms,actor,body FROM renders ORDER BY id")?;
+    let mut query =
+      db.prepare("SELECT revision,created_ms,actor,body,id FROM renders ORDER BY id")?;
     let mut rows = query.query([])?;
     while let Some(row) = rows.next()? {
       let body: Value = serde_json::from_str(&row.get::<_, String>(3)?)?;
       renders.push(json!({
         "revision":row.get::<_,u64>(0)?,"created_ms":row.get::<_,u64>(1)?,
-        "actor":row.get::<_,String>(2)?,"render":body
+        "actor":row.get::<_,String>(2)?,"render":body,"output_id":row.get::<_,u64>(4)?
       }));
     }
     let annotations = db
@@ -259,6 +268,9 @@ impl Review {
     action: Action,
     cx: &mut Context<Self>,
   ) -> Result<Value> {
+    if let Action::PreviewOutput { output_id } = action {
+      return self.preview_output(id, output_id, cx);
+    }
     let p = self.project.as_ref().context("Open a project")?;
     let actor = self.drafts.book.actor();
     let book = &mut self.drafts.book;
@@ -274,6 +286,13 @@ impl Review {
     };
     match action {
       Action::List {} => return h.list(),
+      Action::Outputs {
+        before_id,
+        limit,
+        output_id,
+      } => {
+        return h.output_page(&p.clips_dir, id, before_id, limit, output_id);
+      }
       Action::Diff {
         revision,
         from_revision,
@@ -337,6 +356,7 @@ impl Review {
       }
       Action::Panel { open } => {
         if open && !parked {
+          h.outputs = None;
           h.details = None;
         }
         book.panel = open;
@@ -381,6 +401,9 @@ impl Review {
       };
       if let Some(tab) = saved {
         h.details = None;
+        if let Some(panel) = &mut h.outputs {
+          panel.selected = None;
+        }
         let summary = h.summary();
         if parked {
           self.tabs.insert(id.into(), *tab);
@@ -438,6 +461,9 @@ impl Review {
     let dirty = detached.is_none() && h.dirty();
     let summary = h.summary();
     let resolved = edit.resolve(clips).map_err(anyhow::Error::msg)?;
+    if let Some(panel) = &mut h.outputs {
+      panel.selected = None;
+    }
     // Resolve before detaching the working cut. A failed lookup must leave
     // the playhead, undo stack and any earlier return point untouched.
     let browsing_history = !parked

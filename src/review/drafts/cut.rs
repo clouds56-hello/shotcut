@@ -5,6 +5,7 @@ mod events;
 mod history;
 mod migrate;
 mod numbers;
+mod outputs;
 mod resources;
 mod view;
 
@@ -178,6 +179,7 @@ struct History {
   verification: Value,
   labels: changes::Labels,
   details: Option<changes::Details>,
+  outputs: Option<outputs::Panel>,
   numbers: Numbers,
 }
 
@@ -265,6 +267,7 @@ impl History {
       verification: Value::Null,
       labels: Default::default(),
       details: None,
+      outputs: None,
       numbers,
     })
   }

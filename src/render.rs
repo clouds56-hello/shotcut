@@ -6,6 +6,7 @@ mod coverage;
 pub(crate) use coverage::Coverage;
 mod decode;
 mod mix;
+pub(crate) mod output;
 mod process;
 mod stack;
 mod still;

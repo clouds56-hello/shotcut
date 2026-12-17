@@ -180,6 +180,9 @@ impl Review {
         cx.stop_propagation();
       } else if self.active_panels().cinema {
         self.toggle_cinema(window, cx);
+      } else if self.showing_outputs() {
+        self.close_outputs(cx);
+        cx.stop_propagation();
       } else if self.source_viewer_visible() {
         self.source_viewer_click(source_viewer::Request::Hide {}, window, cx);
         cx.stop_propagation();

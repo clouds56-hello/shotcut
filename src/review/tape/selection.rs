@@ -86,6 +86,14 @@ impl SourceTape {
     self.timeline_marks.range(0..self.duration())
   }
 
+  pub(in crate::review) fn mark_output(&mut self, span: Range<u64>) {
+    debug_assert!(self.historical.is_some() && !span.is_empty() && span.end <= self.duration());
+    self.timeline_marks = Marks {
+      start: Some(span.start),
+      end: Some(span.end),
+    };
+  }
+
   pub(in crate::review) fn mark_edges(&self) -> (Option<u64>, Option<u64>) {
     (self.timeline_marks.start, self.timeline_marks.end)
   }

@@ -13,7 +13,7 @@ use std::sync::{
 };
 use std::thread::JoinHandle;
 use std::time::{SystemTime, UNIX_EPOCH};
-use std::{cell::RefCell, ops::Range, path::Path};
+use std::{cell::RefCell, ops::Range};
 
 #[derive(Deserialize)]
 #[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
@@ -65,19 +65,7 @@ fn basename(output: Option<String>, id: u64, extension: &str) -> Result<String, 
       .unwrap_or_default();
     format!("render-{}-{id}.{extension}", now.as_millis())
   });
-  if name.len() > 240
-    || name.starts_with('.')
-    || name.trim() != name
-    || name.contains(['/', '\\', ':'])
-    || name.chars().any(char::is_control)
-    || !Path::new(&name)
-      .extension()
-      .is_some_and(|ext| ext.eq_ignore_ascii_case(extension))
-  {
-    return Err(format!(
-      "Use a plain .{extension} filename without a directory."
-    ));
-  }
+  render::output::check_output_name(&name, extension)?;
   Ok(name)
 }
 
@@ -117,6 +105,8 @@ impl Changes {
 pub(super) struct Job {
   pub(super) id: u64,
   pub(super) sequence_id: Option<String>,
+  pub(super) revision: Option<u64>,
+  output_id: Option<u64>,
   pub(super) kind: Kind,
   pub(super) range: Range<u64>,
   pub(super) width: u32,
@@ -132,7 +122,7 @@ pub(super) struct Job {
   progress: Arc<AtomicU32>,
   displayed: u32,
   cancel: Arc<AtomicBool>,
-  worker: Option<JoinHandle<Result<(), String>>>,
+  worker: Option<JoinHandle<Result<Option<u64>, String>>>,
   pub(super) error: Option<String>,
 }
 
@@ -207,7 +197,8 @@ impl Job {
       .join()
       .unwrap_or_else(|_| Err("The render worker stopped unexpectedly.".into()));
     match result {
-      Ok(()) => {
+      Ok(output_id) => {
+        self.output_id = output_id;
         self.status = "completed";
         self.progress.store(1000, Ordering::Relaxed);
       }
@@ -233,6 +224,8 @@ impl Review {
       "id":job.map(|j|j.id),
       "timeline_id":job.map(|j|&j.timeline_id),
       "sequence_id":job.and_then(|j|j.sequence_id.as_deref()),
+      "revision":job.and_then(|j|j.revision),
+      "output_id":job.and_then(|j|j.output_id),
       "kind":job.map(|j|j.kind),
       "view":job.map(|j|j.view),
       "width":job.map(|j|j.width),
@@ -249,6 +242,12 @@ impl Review {
 
   pub(in crate::review) fn poll_render(&mut self, cx: &mut Context<Self>) {
     if self.studio.jobs.0.as_mut().is_some_and(Job::poll) {
+      if let Some(job) = self.latest_render()
+        && job.status == "completed"
+        && let Some(id) = job.sequence_id.clone()
+      {
+        self.refresh_open_outputs(&id, cx);
+      }
       cx.notify();
     }
   }
@@ -363,7 +362,19 @@ impl Review {
     }
     let cache_dir = self.studio_dir("cache")?;
     let view = view.unwrap_or_default();
+    // Both sides of an A/B comparison are immutable. A background edit
+    // may have advanced the head since the comparison was opened.
+    let archive = target.tape.sequence_id.as_deref().and_then(|id| {
+      let revision = if parked.is_none() && self.comparing_versions() {
+        Some(self.comparison_revision()?)
+      } else {
+        target.tape.historical
+      };
+      self.drafts.book.location(id, revision)
+    });
     let mut job = Job {
+      revision: archive.as_ref().map(|(_, revision)| *revision),
+      output_id: None,
       id,
       kind,
       range: range.clone(),
@@ -384,13 +395,11 @@ impl Review {
       worker: None,
       error: None,
     };
-    let archive = target
-      .tape
-      .sequence_id
-      .as_deref()
-      .and_then(|id| self.drafts.book.location(id, target.tape.historical));
     let actor = self.drafts.book.actor();
-    let render = json!({"timeline_id":job.timeline_id,"output":job.output,"start_ms":range.start,"end_ms":range.end,"width":width,"view":view,"frame":frame});
+    let render = json!({
+      "timeline_id":job.timeline_id,"output":job.output,"start_ms":range.start,
+      "end_ms":range.end,"width":width,"height":height,"view":view,"kind":kind,"frame":frame
+    });
     let progress = job.progress.clone();
     let cancel = job.cancel.clone();
     let worker = std::thread::Builder::new()
@@ -403,7 +412,7 @@ impl Review {
             range,
             width,
             view,
-            output,
+            output: output.clone(),
             cache_dir,
             hardware: hardware.unwrap_or(true),
           };
@@ -411,12 +420,13 @@ impl Review {
             progress.store(((fraction * 1000.) as u32).min(999), Ordering::Relaxed);
           })
         }?;
-        if let Some((path, rev)) = archive {
-          crate::review::cut::record_render(&path, rev, actor, render).map_err(|_| {
-            "Rendered the output but could not save its revision reference.".to_owned()
-          })?;
-        }
-        Ok(())
+        archive
+          .map(|(path, rev)| {
+            crate::review::cut::record_render(&path, rev, actor, render, &output).map_err(|_| {
+              "Rendered the output but could not save its revision reference.".to_owned()
+            })
+          })
+          .transpose()
       })
       .map_err(|_| "Cannot start the render worker.")?;
     job.worker = Some(worker);

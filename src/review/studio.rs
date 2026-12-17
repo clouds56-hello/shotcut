@@ -42,6 +42,7 @@ pub(super) struct Studio {
   parameters: gpui::ScrollHandle,
   parameter_focus: std::cell::Cell<Option<(Section, bool, bool)>>,
   pub(super) revision_list: UniformListScrollHandle,
+  pub(super) output_scrolls: std::collections::HashMap<String, UniformListScrollHandle>,
   pub(super) revision_strip: gpui::ScrollHandle,
   pub(super) difference_scroll: gpui::ScrollHandle,
   pub(super) strip_focus: std::cell::RefCell<Option<(String, u64)>>,

@@ -5,14 +5,22 @@ pub(in crate::review) fn record_render(
   path: &Path,
   rev: u64,
   actor: &str,
-  render: Value,
-) -> Result<()> {
+  mut render: Value,
+  output: &Path,
+) -> Result<u64> {
+  // The render worker just published the file. Use the same bounded
+  // sampling as media verification, including for large movie exports.
+  if output.symlink_metadata().is_ok_and(|m| m.is_file())
+    && let Ok(key) = resources::quick(output)
+  {
+    render["quick_v1"] = Value::String(key);
+  }
   let db = open(path, true)?;
   db.execute(
     "INSERT INTO renders(revision,created_ms,actor,body) VALUES(?,?,?,?)",
     (rev, now(), actor, render.to_string()),
   )?;
-  Ok(())
+  Ok(db.last_insert_rowid().try_into()?)
 }
 
 pub(in crate::review) fn save_note<T: Serialize>(

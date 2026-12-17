@@ -38,7 +38,7 @@ fn sample(source: &mut (impl Read + Seek), bytes: u64) -> Result<String> {
   Ok(hex(hash))
 }
 
-fn quick(path: &Path) -> Result<String> {
+pub(super) fn quick(path: &Path) -> Result<String> {
   let before = stamp(path)?;
   let mut f = fs::File::open(path)?;
   let len = f.metadata()?.len();

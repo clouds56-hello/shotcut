@@ -292,6 +292,7 @@ impl Review {
   // A deferred hit can finish after the user has moved keyboard focus.
   // Only direct input should transfer focus to the player.
   pub(super) fn inspect_layer(&mut self, id: String, cx: &mut Context<Self>) {
+    self.close_outputs(cx);
     self.set_panels(None, Some(true));
     let track = (id == "primary").then(|| id.clone()).or_else(|| {
       self
@@ -334,6 +335,7 @@ impl Review {
     section: studio::Section,
     cx: &mut Context<Self>,
   ) {
+    self.close_outputs(cx);
     if self.tape.layers.open {
       self.exit_scene_panel(cx)
     }

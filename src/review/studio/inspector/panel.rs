@@ -16,6 +16,9 @@ impl Review {
       .border_l_1()
       .border_color(rgb(BASE))
       .bg(rgb(PANEL));
+    if let Some(outputs) = self.outputs_panel(cx) {
+      return panel.child(outputs);
+    }
     if self.inspecting_layers() {
       let rows = if height < px(610.) {
         2
@@ -617,13 +620,17 @@ impl Review {
       None => ("Unverified".to_owned(), MUTED),
     };
     let view = monitor_label(job.view);
+    let origin = job
+      .revision
+      .map_or_else(String::new, |r| format!("r{r} · "));
     let description = if current {
       kind.to_owned()
     } else {
       format!("{kind}   ·   {label}")
     };
-    let tip =
-      format!("Show in Finder   ·   {description}    {file}\n{view}   ·   {time}   ·   {size}");
+    let tip = format!(
+      "Show in Finder   ·   {origin}{description}    {file}\n{view}   ·   {time}   ·   {size}"
+    );
     let reveal = if compact {
       icon_button("last-render", Icon::Folder, current, tip)
         .w(px(24.))
@@ -689,9 +696,13 @@ impl Review {
             .child(file.clone()),
         )
     };
+    let frame = job.kind == jobs::Kind::Frame;
     reveal.on_click(cx.listener(move |v, _, _, cx| {
-      if let Ok(dir) = v.studio_dir("renders") {
-        cx.reveal_path(&dir.join(&file));
+      if let Ok(path) = render::output::local_path(&v.clips_dir, &file, frame) {
+        cx.reveal_path(&path);
+      } else {
+        v.studio.error = Some("The local render file is unavailable.".into());
+        cx.notify();
       }
     }))
   }
@@ -766,7 +777,19 @@ impl Review {
         |d| d.flex().items_center().gap_1().py_1(),
         |d| d.py_2(),
       )
-      .when(compact, |d| d.child(self.changes_shortcut(cancelled, cx)))
+      .when(compact, |d| {
+        d.child(
+          self.changes_shortcut(
+            cancelled
+              || self
+                .tape
+                .sequence_id
+                .as_ref()
+                .is_some_and(|id| self.drafts.book.contains(id)),
+            cx,
+          ),
+        )
+      })
       .children(separate)
       .child(
         div()
@@ -778,6 +801,7 @@ impl Review {
             Some(status) => d.child(status),
             None => d.child(div().flex_1().text_color(rgb(MUTED)).child("Render")),
           })
+          .children(self.outputs_button(false, cx))
           .child(render(
             "render-still",
             Icon::Camera,

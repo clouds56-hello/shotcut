@@ -1,5 +1,4 @@
 use super::*;
-use sha2::{Digest, Sha256};
 use std::ops::Range;
 
 type Shot = (usize, Range<u64>);
@@ -16,30 +15,20 @@ fn timeline_with_recipe(
   shots: &[Shot],
   recipe: &crate::effects::Recipe,
 ) -> String {
-  let mut digest = Sha256::new();
-  digest.update(b"clip-review/timeline/v2");
-  let sequence_id = tape.sequence_id.as_deref().unwrap_or("");
-  digest.update((sequence_id.len() as u64).to_be_bytes());
-  digest.update(sequence_id.as_bytes());
+  let mut digest = TimelineHash::new(tape.sequence_id.as_deref());
   for (index, range) in shots {
     let clip = &clips[tape.placements.source(*index)];
-    for text in [
-      tape.placements.shot_id(*index).unwrap_or(&clip.segment_id),
-      &clip.segment_id,
-      &clip.source_collection,
-      &clip.source_file,
-    ] {
-      digest.update((text.len() as u64).to_be_bytes());
-      digest.update(text.as_bytes());
-    }
-    for edge in [clip.start_ms, clip.end_ms, range.start, range.end] {
-      digest.update(edge.to_be_bytes());
-    }
+    digest.shot(
+      [
+        tape.placements.shot_id(*index).unwrap_or(&clip.segment_id),
+        &clip.segment_id,
+        &clip.source_collection,
+        &clip.source_file,
+      ],
+      [clip.start_ms, clip.end_ms, range.start, range.end],
+    );
   }
-  if !recipe.is_empty() {
-    digest.update(fingerprint(recipe))
-  }
-  fingerprint::hex(digest)
+  digest.finish(recipe)
 }
 
 fn timeline(clips: &[Clip], tape: &tape::SourceTape, shots: &[Shot]) -> Result<Value, String> {

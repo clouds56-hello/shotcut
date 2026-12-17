@@ -164,6 +164,22 @@ impl Sequence {
 }
 
 impl Edit {
+  pub(super) fn stored_timeline_id(&self) -> String {
+    let mut digest = crate::review::control::TimelineHash::new(self.sequence_id.as_deref());
+    for s in &self.shots {
+      digest.shot(
+        [
+          s.shot_id.as_deref().unwrap_or(&s.segment_id),
+          &s.segment_id,
+          &s.source_collection,
+          &s.source_file,
+        ],
+        [s.source_start_ms, s.source_end_ms, s.start_ms, s.end_ms],
+      );
+    }
+    digest.finish(&self.effects)
+  }
+
   pub(super) fn inputs(&self) -> impl Iterator<Item = &str> {
     self
       .shots

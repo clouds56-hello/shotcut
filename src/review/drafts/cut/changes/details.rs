@@ -33,7 +33,8 @@ impl Review {
   }
 
   fn visible_details(&self) -> Option<&Details> {
-    if self.studio.section != Section::History
+    if self.showing_outputs()
+      || self.studio.section != Section::History
       || self.inspecting_layers()
       || self.notes.open
       || !self.active_panels().inspector
@@ -46,7 +47,7 @@ impl Review {
   }
 
   pub(in crate::review) fn history_panel_open(&self) -> bool {
-    self.drafts.book.panel && self.visible_details().is_none()
+    self.drafts.book.panel && !self.showing_outputs() && self.visible_details().is_none()
   }
 
   // Highlight the changed track while the detail pane retains keyboard

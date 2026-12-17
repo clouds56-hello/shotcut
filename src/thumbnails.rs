@@ -115,6 +115,7 @@ impl Cache {
 #[derive(Clone, PartialEq, Eq, Debug)]
 enum AssetKey {
   Image(String),
+  Render(String),
   Clip(String),
   File(std::path::PathBuf),
   Layer(String),
@@ -123,6 +124,7 @@ enum AssetKey {
 #[derive(Clone, Copy)]
 enum Source<'a> {
   Image(&'a crate::library::inputs::Asset),
+  Render(&'a crate::render::output::Poster),
   Clip(&'a Path, &'a Clip),
   File(&'a Path),
   Layer(&'a str, &'a dyn Fn() -> Option<crate::render::Plan>),
@@ -286,6 +288,16 @@ impl Thumbnails {
     self.0.borrow_mut().files.insert(path.to_owned(), info);
   }
 
+  pub fn render_poster(
+    &self,
+    output: &crate::render::output::Poster,
+    at_ms: u64,
+    window: &Window,
+    cx: &App,
+  ) -> Option<Arc<RenderImage>> {
+    self.request(Source::Render(output), at_ms, Target::Pool, window, cx)
+  }
+
   pub fn image_poster(
     &self,
     input: &crate::library::inputs::Asset,
@@ -343,7 +355,7 @@ impl Thumbnails {
     cx: &App,
   ) -> Option<Arc<RenderImage>> {
     let (at_ms, poster) = match source {
-      Source::Layer(..) => (at_ms, true),
+      Source::Layer(..) | Source::Render(_) => (at_ms, true),
       Source::Image(_) => (0, true),
       Source::Clip(_, clip) if clip.image_sha256.is_some() => (0, true),
       Source::Clip(_, clip) => {
@@ -355,6 +367,7 @@ impl Thumbnails {
     let requested = |key: &FrameKey| {
       key.source_ms == at_ms
         && match (&key.asset, source) {
+          (AssetKey::Render(id), Source::Render(output)) => *id == output.stamp,
           (AssetKey::Layer(id), Source::Layer(key, _)) => id == key,
           (AssetKey::Image(id), Source::Image(input)) => *id == input.asset_id,
           (AssetKey::Clip(id), Source::Clip(_, clip)) => *id == clip.segment_id,
@@ -397,6 +410,7 @@ impl Thumbnails {
     }
     let key = FrameKey {
       asset: match source {
+        Source::Render(output) => AssetKey::Render(output.stamp.clone()),
         Source::Image(input) => AssetKey::Image(input.asset_id.clone()),
         Source::Clip(_, clip) => AssetKey::Clip(clip.segment_id.clone()),
         Source::File(path) => AssetKey::File(path.to_owned()),
@@ -416,11 +430,13 @@ impl Thumbnails {
     enum Job {
       Layer(Option<Box<crate::render::Plan>>),
       Image(PathBuf),
+      Render(crate::render::output::Poster),
       File(PathBuf),
       Clip(PathBuf, Box<Clip>),
     }
     let job = match source {
       Source::Layer(_, build) => Job::Layer(build().map(Box::new)),
+      Source::Render(output) => Job::Render(output.clone()),
       Source::Image(input) => Job::Image(input.path.clone()),
       Source::File(path) => Job::File(path.to_owned()),
       Source::Clip(dir, clip) => Job::Clip(dir.to_owned(), Box::new(clip.clone())),
@@ -428,7 +444,16 @@ impl Thumbnails {
     let generation = cache.generation;
     let cache = self.0.clone();
     let task = cx.background_spawn(async move {
+      let photo =
+        |path: &Path| media::photo(path, 160).map(|frame| Arc::new(RenderImage::new([frame])));
       let media = match job {
+        Job::Render(saved) => {
+          let path = saved.path()?;
+          if saved.frame {
+            return Some((None, photo(&path)));
+          }
+          media::prepare_file(&path).ok()?
+        }
         Job::Layer(plan) => {
           let output = crate::render::frame(
             plan.as_deref()?,
@@ -443,10 +468,7 @@ impl Thumbnails {
             Some(Arc::new(RenderImage::new([image::Frame::new(pixels)]))),
           ));
         }
-        Job::Image(path) => {
-          let image = media::photo(&path, 160).map(|frame| Arc::new(RenderImage::new([frame])));
-          return Some((None, image));
-        }
+        Job::Image(path) => return Some((None, photo(&path))),
         Job::Clip(path, clip) => prepared.or_else(|| media::prepare_media(&path, &clip).ok())?,
         Job::File(path) => prepared.or_else(|| media::prepare_file(&path).ok())?,
       };

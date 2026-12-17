@@ -136,6 +136,7 @@ impl Review {
       .on_click(cx.listener(|v, _, _, cx| {
         let open = !v.history_panel_open();
         if open {
+          v.close_outputs(cx);
           v.close_details(cx);
         }
         v.drafts.book.panel = open;
@@ -538,6 +539,7 @@ impl Review {
             .items_center()
             .gap_1()
             .children(self.revision_details_button(true, cx))
+            .children(self.outputs_button(true, cx))
             .child(Icon::Branch.glyph(MUTED))
             .child(
               div()
