@@ -2047,6 +2047,8 @@ mod media_inputs;
 mod media_pool;
 #[path = "agent_live/monitor.rs"]
 mod monitor;
+#[path = "agent_live/note_origins.rs"]
+mod note_origins;
 #[path = "agent_live/outputs.rs"]
 mod outputs;
 #[path = "agent_live/play_around.rs"]

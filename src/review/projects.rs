@@ -311,14 +311,19 @@ impl Review {
     background: bool,
     cx: &mut Context<Self>,
   ) {
-    let mut tape = tape::SourceTape::for_edit(
-      &self.library.clips,
-      &resolved.indices,
-      &resolved.trims,
-      resolved.placements,
-      resolved.effects,
-    );
-    tape.sequence_id = Some(id.to_owned());
+    let tape = tape::SourceTape::for_sequence(id, &self.library.clips, resolved);
+    self.install_tape(id, tape, music, version, background, cx);
+  }
+
+  pub(in crate::review) fn install_tape(
+    &mut self,
+    id: &str,
+    mut tape: tape::SourceTape,
+    music: Option<music::MusicSettings>,
+    version: Option<u64>,
+    background: bool,
+    cx: &mut Context<Self>,
+  ) {
     if let Some(view) = self.layer_bookmarks.remove(id) {
       tape.layers.restore(&view, tape.recipe.scene.as_deref());
     }

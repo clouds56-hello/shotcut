@@ -31,6 +31,9 @@ enum Action {
   Jump {
     id: String,
   },
+  Original {
+    id: String,
+  },
   Previous {},
   Next {},
   Panel {
@@ -87,13 +90,22 @@ impl Review {
   }
 
   pub(in crate::review) fn agent_notes_state(&self) -> Value {
+    let rows = self.note_rows();
+    let selected = self
+      .notes
+      .selected
+      .filter(|&i| rows.group(self.notes.resolved).row(i).is_some());
     json!({
       "panel": self.notes.open,
-      "selected_id": self.notes.selected.and_then(|i| self.notes.records.get(i)).map(|r| &r.note.id),
+      "selected_id": selected.and_then(|i| self.notes.records.get(i)).map(|r| &r.note.id),
       "all_versions": self.notes.all,
       "resolved": self.notes.resolved,
-      "open_count": self.note_positions(false).len(),
-      "done_count": self.note_positions(true).len(),
+      "open_count": rows.open.on.len(),
+      "done_count": rows.done.on.len(),
+      "off_cut_open_count": rows.open.off.len(),
+      "off_cut_done_count": rows.done.off.len(),
+      "filtered_open_count": rows.open.hidden,
+      "filtered_done_count": rows.done.hidden,
       "writing": self.notes.composing(),
       "pending": self.notes.saving(),
       "error": self.notes.error,
@@ -117,6 +129,10 @@ impl Review {
           json!({
             "id":n.id, "note_revision":control::fingerprint(n), "text":n.text, "resolved":n.resolved,
             "segment_id":a.segment_id, "source_ms":a.source_ms, "source_file":a.source_file,
+            "original_revision":item.original_revision(),
+            "original_actor":item.origin.as_ref().map(|origin| &origin.actor),
+            "off_cut_reason":item.off_cut(&self.tape, position),
+            "filtered_out":position.is_some() && !self.notes.all && !item.in_scope(&self.tape, self.note_scope()),
             "original_scope":a.scope, "original_shot":a.shot, "original_timeline_ms":a.timeline_ms,
             "original_sequence_id":a.sequence_id, "original_shot_id":a.shot_id,
             "original_draft":a.draft, "edge":a.edge, "on_tape":position.is_some(),
@@ -131,10 +147,15 @@ impl Review {
         if self.comparison.adjusted() {
           return Err("Apply or reset the cut before exporting notes.".into());
         }
-        let positions = self.note_positions(false);
+        let rows = self.note_rows();
         let json = self
           .notes
-          .handoff(&self.tape, self.note_scope(), self.note_draft(), &positions)
+          .handoff(
+            &self.tape,
+            self.note_scope(),
+            self.note_draft(),
+            &rows.open.on,
+          )
           .ok_or("No open notes in the current filter.")?;
         return serde_json::from_str(&json).map_err(|_| "Could not prepare notes.".into());
       }
@@ -167,6 +188,11 @@ impl Review {
           .step_note(matches!(action, Action::Next {}), window, cx)
           .ok_or("No note in that direction in the current filter.")?;
         return Ok(json!({"id":self.notes.records[record].note.id}));
+      }
+      Action::Original { id } => {
+        let index = self.notes.find(&id)?;
+        let at = self.preview_original_note(index, window, cx)?;
+        return Ok(json!({"id":id, "revision":self.tape.historical,"tape_ms":at.tape_ms}));
       }
       Action::Jump { id } => {
         if self.comparison.adjusted() {

@@ -959,6 +959,8 @@ Each line is one command. The viewer accepts the same operations from the CLI an
 {"op":"wait"}
 {"op":"notes","action":"list"}
 {"op":"notes","action":"jump","id":"NOTE_ID"}
+{"op":"notes","action":"original","id":"NOTE_ID"}
+{"op":"history","action":"resume","sequence_id":"main"}
 {"op":"notes","action":"previous"}
 {"op":"notes","action":"next"}
 {"op":"notes","action":"update","id":"NOTE_ID","if_note":"REVISION_FROM_LIST","text":"Keep the last two frames."}
@@ -972,6 +974,13 @@ Each line is one command. The viewer accepts the same operations from the CLI an
 Add pauses on the current frame. In cut comparison it captures the selected side. On the effects monitor it uses the displayed shot and its mapped source time. A note inside a freeze keeps its exact timeline position while that position still shows the same source frame. Jumping between notes on either side of a dissolve selects the corresponding picture in Source and Framing. Program keeps the blended picture. Use the ID from the add response or list. Resolve with `false` to reopen. List includes all local notes, `on_tape`, and the original and current sequence and shot IDs. Export shares open notes in the current filter with both placements. The clipboard is untouched.
 
 Notes on a named sequence follow the same shot through reorders and trims. Removing that shot or trimming away the frame keeps the note off the timeline even if another shot contains the frame. Named sequences have separate notes. With `all_versions` enabled, source and legacy notes appear only when a single placement contains the frame. Jump rejects missing or ambiguous frames.
+
+The panel groups unavailable notes under **Off cut** in the owning sequence, even if the checkpoint changed. The Open and Done tab totals include these notes. The transport arrows, timeline markers and export use only mapped frames. **All versions +N** reveals additional notes that still match a frame but belong to a different version or scope.
+
+- `state.notes.open_count` and `done_count` count mapped notes in the current filter. Add `off_cut_open_count` or `off_cut_done_count` for the corresponding panel total. `filtered_open_count` and `filtered_done_count` count additional mapped notes hidden by the version filter.
+- `notes.list` sets `filtered_out` on a mapped note hidden by that filter. `off_cut_reason` can be `shot_removed`, `source_replaced`, `frame_trimmed`, `ambiguous` or `unmapped`. It is null on mapped frames and outside the owning sequence.
+- For embedded notes, `original_revision` and `original_actor` come from the first annotation event. Updating, resolving or reopening the note preserves that origin. Source notes and older imports can have a null revision.
+- Open the owning sequence and leave A/B before using `notes.original`. The History button on a note and the body of an off-cut note do the same thing. They preview the recorded revision, check the original shot and frame, and select the note. Missing or mismatched links leave the current view intact. The response includes `id`, `revision` and `tape_ms`. Use **Return to r…** or `history.resume` with that sequence ID to recover the working tab, including its marks, undo history and edits made in the meantime. Use `target_sequence` for concurrent work on the head.
 
 `previous` and `next` follow the panel's filter, using open notes when the panel is closed. They visit notes at the same frame in list order once one is selected. They return the selected ID and reject a missing neighbor without wrapping. Read `state.notes.selected_id` to follow the highlighted note.
 

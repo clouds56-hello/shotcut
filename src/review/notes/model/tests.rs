@@ -35,7 +35,11 @@ fn record(clips: &[Clip], index: usize, source_ms: u64, scope: Scope) -> Record 
   }
   let mut note = Note::new(anchor);
   note.text = "Hold this frame".into();
-  Record { index, note }
+  Record {
+    index,
+    note,
+    origin: None,
+  }
 }
 
 #[test]
@@ -61,7 +65,7 @@ fn positions_follow_reordered_shots_and_exclude_removed_or_trimmed_frames() {
   ] {
     notes.records.push(record(&clips, index, ms, Scope::Source));
   }
-  let positions = notes.positions(&tape, Scope::Source, false);
+  let positions = notes.rows(&tape, Scope::Source).open.on.clone();
   let frames: Vec<_> = positions
     .iter()
     .map(|p| (p.record, p.row, p.source_ms, p.tape_ms))
@@ -99,14 +103,19 @@ fn all_scopes_keeps_resolved_notes_separate_and_out_of_handoffs() {
     notes.records.push(record(&clips, 0, 1000, scope));
   }
   notes.records[4].note.resolved = true;
-  let open = notes.positions(&tape, active, false);
+  let rows = notes.rows(&tape, active);
+  assert_eq!(rows.open.hidden, 3);
+  assert_eq!(rows.done.hidden, 0);
+  assert!(std::sync::Arc::ptr_eq(&rows, &notes.rows(&tape, active)));
+  let open = &rows.open.on;
   assert_eq!(open.iter().map(|p| p.record).collect::<Vec<_>>(), [3]);
-  let resolved = notes.positions(&tape, active, true);
+  let resolved = rows.done.on.clone();
   assert_eq!(resolved.iter().map(|p| p.record).collect::<Vec<_>>(), [4]);
   assert!(notes.handoff(&tape, active, false, &resolved).is_none());
 
   notes.all = true;
-  let mut mixed = notes.positions(&tape, active, false);
+  assert_eq!(notes.rows(&tape, active).open.hidden, 0);
+  let mut mixed = notes.rows(&tape, active).open.on.clone();
   assert_eq!(
     mixed.iter().map(|p| p.record).collect::<Vec<_>>(),
     [0, 1, 2, 3]
@@ -144,7 +153,7 @@ fn handoff_shares_original_and_current_positions_without_private_metadata() {
   notes.records.push(item);
   notes.all = true;
   let active = Scope::Edit { version: 7 };
-  let positions = notes.positions(&tape, active, false);
+  let positions = notes.rows(&tape, active).open.on.clone();
   let share = |scope| -> Value {
     serde_json::from_str(&notes.handoff(&tape, scope, false, &positions).unwrap()).unwrap()
   };
@@ -196,7 +205,7 @@ fn repeated_source_notes_follow_only_their_original_sequence_and_shot() {
     Default::default(),
   );
   tape.sequence_id = Some("first".into());
-  let positions = notes.positions(&tape, Scope::Sequence, false);
+  let positions = notes.rows(&tape, Scope::Sequence).open.on.clone();
   assert_eq!(positions.len(), 1);
   assert_eq!((positions[0].row, positions[0].tape_ms), (0, 1000));
   let export = notes
@@ -212,10 +221,10 @@ fn repeated_source_notes_follow_only_their_original_sequence_and_shot() {
 
   notes.all = true;
   tape.sequence_id = Some("second".into());
-  assert!(notes.positions(&tape, Scope::Sequence, false).is_empty());
+  assert_eq!(notes.rows(&tape, Scope::Sequence).open.visible(), 0);
   tape.sequence_id = Some("first".into());
   let version = Scope::Edit { version: 2 };
-  assert_eq!(notes.positions(&tape, version, false).len(), 1);
+  assert_eq!(notes.rows(&tape, version).open.on.len(), 1);
   notes.records.push(record(&clips, 0, 2000, Scope::Source));
   assert!(notes.records[1].position(1, &tape, version).is_none());
   let trims = HashMap::from([(closing, 2100..3500)]);
@@ -228,6 +237,11 @@ fn repeated_source_notes_follow_only_their_original_sequence_and_shot() {
   );
   trimmed.sequence_id = Some("first".into());
   assert!(notes.records[0].position(0, &trimmed, version).is_none());
+  let rows = notes.rows(&trimmed, version);
+  assert_eq!(rows.open.off, [(0, OffCut::FrameTrimmed)]);
+  assert_eq!(rows.open.on.len(), 1);
+  assert_eq!(rows.open.row(0), Some(2));
+  assert_eq!(rows.open.row(1), Some(0));
   assert_eq!(
     notes.records[1].position(1, &trimmed, version).unwrap().row,
     1
@@ -239,7 +253,7 @@ fn repeated_source_notes_follow_only_their_original_sequence_and_shot() {
     Default::default(),
     Default::default(),
   );
-  assert_eq!(notes.positions(&library, Scope::Source, false).len(), 2);
+  assert_eq!(notes.rows(&library, Scope::Source).open.on.len(), 2);
 }
 
 #[test]

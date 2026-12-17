@@ -404,6 +404,10 @@ fn timeline_comparison_keeps_background_changes_and_notes_on_the_right_revision(
   v.change(json!({"op":"notes","action":"add","text":"Check this comparison frame"}));
   let log = v.call(json!({"op":"history","action":"list","sequence_id":"first"}));
   assert_eq!(log["data"]["annotations"][0]["revision"], 3);
+  let origin = v.call(json!({"op":"notes","action":"list"}))["data"][0].take();
+  assert_eq!(origin["original_revision"], 3);
+  assert_eq!(origin["original_actor"], "agent");
+  v.reject(json!({"op":"notes","action":"original","id":origin["id"]}));
   assert_eq!(log["data"]["revisions"][3]["actor"], "agent");
   assert_eq!(snapshot(&v)["workspace"]["page"], "sequence");
   v.change(json!({"op":"edit","action":"return"}));
@@ -412,6 +416,11 @@ fn timeline_comparison_keeps_background_changes_and_notes_on_the_right_revision(
   assert_eq!(v.state["source_ms"], 1520);
   assert_eq!(v.state["edit"]["can_undo"], true);
   assert_eq!(v.timeline()["shots"][2]["start_ms"], 1480);
+  v.change(json!({"op":"notes","action":"original","id":origin["id"]}));
+  assert_eq!(v.state["edit"]["preview_revision"], 3);
+  assert_eq!(v.state["tape_ms"], origin["original_timeline_ms"]);
+  v.change(json!({"op":"history","action":"resume","sequence_id":"first"}));
+  assert_eq!(v.state["source_ms"], 1520);
   v.change(json!({"op":"undo"}));
   assert_eq!(v.timeline()["shots"], frozen["shots"]);
 }

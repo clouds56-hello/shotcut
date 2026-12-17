@@ -253,6 +253,18 @@ impl SourceTape {
     self.enabled && self.map.has_markers()
   }
 
+  pub(super) fn for_sequence(id: &str, clips: &[Clip], resolved: drafts::Sequence) -> Self {
+    let mut tape = Self::for_edit(
+      clips,
+      &resolved.indices,
+      &resolved.trims,
+      resolved.placements,
+      resolved.effects,
+    );
+    tape.sequence_id = Some(id.to_owned());
+    tape
+  }
+
   pub(super) fn for_edit(
     clips: &[Clip],
     visible: &[usize],

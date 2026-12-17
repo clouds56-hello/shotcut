@@ -6,7 +6,7 @@ mod view;
 use super::*;
 use gpui::Focusable;
 pub(super) use model::Edge;
-use model::{Anchor, Note, Position, Record, Scope};
+use model::{Anchor, Note, OffCut, Origin, Position, Record, Rows, Scope};
 use std::thread::{self, JoinHandle};
 
 struct Change {
@@ -17,6 +17,7 @@ struct Change {
 #[derive(Default)]
 pub(super) struct Notes {
   records: Vec<Record>,
+  cached: std::cell::RefCell<Option<std::sync::Arc<Rows>>>,
   selected: Option<usize>,
   reveal_after_save: bool,
   pub(super) open: bool,
@@ -78,7 +79,12 @@ impl Review {
       } else {
         None
       };
-      self.drafts.book.location(id, preview)
+      let creation = change
+        .prior
+        .is_none()
+        .then(|| change.record.original_revision())
+        .flatten();
+      self.drafts.book.location(id, creation.or(preview))
     });
     self.notes.publish(
       self.clips_dir.clone(),
@@ -107,10 +113,8 @@ impl Review {
     self.sequence_changed() || self.comparison.adjusted()
   }
 
-  fn note_positions(&self, resolved: bool) -> Vec<Position> {
-    self
-      .notes
-      .positions(&self.tape, self.note_scope(), resolved)
+  fn note_rows(&self) -> std::sync::Arc<Rows> {
+    self.notes.rows(&self.tape, self.note_scope())
   }
 
   fn note_available(&self) -> bool {
@@ -197,8 +201,22 @@ impl Review {
       anchor.edge = edge;
       anchor.draft = self.note_draft();
     }
+    // The working head can advance while a human is typing a note.
+    let origin = anchor.sequence_id.as_deref().and_then(|id| {
+      self.drafts.book.head_revision(id).map(|head| Origin {
+        revision: Some(
+          self
+            .tape
+            .historical
+            .or_else(|| self.comparison_revision())
+            .unwrap_or(head),
+        ),
+        actor: self.drafts.book.actor().to_owned(),
+      })
+    });
     Ok(Record {
       index,
+      origin,
       note: Note::new(anchor),
     })
   }
@@ -292,6 +310,7 @@ impl Review {
         self.notes.error = Some(error);
       }
       Ok(Change { record, prior }) => {
+        self.notes.cached.take();
         let index = if let Some(index) = prior {
           self.notes.records[index] = record;
           index
@@ -327,10 +346,56 @@ impl Review {
   }
 
   fn reveal_note(&self, index: usize) {
-    let entries = self.note_positions(self.notes.resolved);
-    if let Some(row) = entries.iter().position(|p| p.record == index) {
+    let rows = self.note_rows();
+    if let Some(row) = rows.group(self.notes.resolved).row(index) {
       self.note_scroll.scroll_to_item(row);
     }
+  }
+
+  fn preview_original_note(
+    &mut self,
+    index: usize,
+    window: &mut Window,
+    cx: &mut Context<Self>,
+  ) -> Result<Position, String> {
+    if !self.note_available() {
+      return Err("Finish the pending operation first.".into());
+    }
+    if self.versions.is_some() {
+      return Err("Return from A/B before previewing the original revision.".into());
+    }
+    let record = self
+      .notes
+      .records
+      .get(index)
+      .ok_or("Unknown note.")?
+      .clone();
+    let revision = record
+      .original_revision()
+      .ok_or("No original revision was recorded for this note.")?;
+    let anchor = &record.note.anchor;
+    let id = anchor
+      .sequence_id
+      .as_deref()
+      .ok_or("This note has no sequence.")?;
+    if self.tape.sequence_id.as_deref() != Some(id) {
+      return Err(format!("Open sequence {id} before previewing this note."));
+    }
+    let mut position = None;
+    self.preview_checked(id, revision, cx, |tape| {
+      let at = record
+        .position(index, tape, anchor.scope)
+        .filter(|at| anchor.shot == Some(at.row + 1))
+        .filter(|at| anchor.edge.is_some() || anchor.timeline_ms == Some(at.tape_ms))
+        .ok_or("The recorded revision does not contain this note at its original frame.")?;
+      position = Some(at);
+      Ok(())
+    })?;
+    let at = position.ok_or("Could not verify this note on the original revision.")?;
+    self.select_timeline(cx);
+    self.notes.all |= !record.in_scope(&self.tape, self.note_scope());
+    self.jump_note(at, window, cx);
+    Ok(at)
   }
 
   fn jump_note(&mut self, at: Position, window: &mut Window, cx: &mut Context<Self>) {
@@ -392,8 +457,9 @@ impl Review {
     window: &mut Window,
     cx: &mut Context<Self>,
   ) -> Option<usize> {
-    let entries = self.note_positions(self.notes.open && self.notes.resolved);
-    let (back, next) = self.note_neighbors(&entries);
+    let rows = self.note_rows();
+    let group = rows.group(self.notes.open && self.notes.resolved);
+    let (back, next) = self.note_neighbors(&group.on);
     let at = if forward { next } else { back }?;
     self.jump_note(at, window, cx);
     Some(at.record)
@@ -410,7 +476,7 @@ impl Review {
         &self.tape,
         self.note_scope(),
         self.note_draft(),
-        &self.note_positions(false),
+        &self.note_rows().open.on,
       )
     {
       self.notes.feedback.copy(json, cx);

@@ -222,9 +222,13 @@ impl Review {
       "This render's timeline differs from its recorded revision. Inspect the revision through History."
     );
     let revision = saved.revision;
-    let duration = h.read(&self.clips_dir, revision)?.summary().1;
-    ensure!(saved.end_ms <= duration, "Output lies outside its revision");
-    let mut data = self.history_action(id, Action::Preview { revision }, cx)?;
+    let mut data = self
+      .preview_checked(id, revision, cx, |tape| {
+        (saved.end_ms <= tape.duration())
+          .then_some(())
+          .ok_or_else(|| "Output lies outside its revision".into())
+      })
+      .map_err(anyhow::Error::msg)?;
     let parked = self.tape.sequence_id.as_deref() != Some(id);
     let tape = self.edit_tape_mut(parked.then_some(id)).1;
     if saved.kind != Kind::Frame {

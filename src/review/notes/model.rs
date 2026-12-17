@@ -147,7 +147,15 @@ impl Note {
 }
 
 #[derive(Clone)]
+pub(super) struct Origin {
+  pub revision: Option<u64>,
+  pub actor: String,
+}
+
+#[derive(Clone)]
 pub(super) struct Record {
+  // Kept outside the serialized body and the optimistic edit guard.
+  pub origin: Option<Origin>,
   pub index: usize,
   pub note: Note,
 }
@@ -161,7 +169,70 @@ pub(super) struct Position {
   pub tape_ms: u64,
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum OffCut {
+  ShotRemoved,
+  SourceReplaced,
+  FrameTrimmed,
+  Ambiguous,
+  Unmapped,
+}
+
+impl OffCut {
+  pub(super) fn label(self) -> &'static str {
+    match self {
+      Self::ShotRemoved => "Shot removed",
+      Self::SourceReplaced => "Source replaced",
+      Self::FrameTrimmed => "Frame trimmed",
+      Self::Ambiguous => "Multiple matches",
+      Self::Unmapped => "Frame unavailable",
+    }
+  }
+}
+
 impl Record {
+  pub(super) fn original_revision(&self) -> Option<u64> {
+    self.origin.as_ref()?.revision
+  }
+
+  // Only a note owned by this sequence can be off its cut. In particular,
+  // an ambiguous source note and another timeline's notes stay in their library.
+  pub(super) fn off_cut(
+    &self,
+    tape: &tape::SourceTape,
+    position: Option<Position>,
+  ) -> Option<OffCut> {
+    let anchor = &self.note.anchor;
+    if position.is_some() || tape.sequence_id.is_none() || tape.sequence_id != anchor.sequence_id {
+      return None;
+    }
+    let mut reason = OffCut::ShotRemoved;
+    let mut found = false;
+    for (key, range) in tape.shots() {
+      if let Some(id) = anchor.shot_id.as_deref() {
+        if tape.placements.shot_id(key) != Some(id) {
+          continue;
+        }
+        if tape.placements.source(key) != self.index {
+          return Some(OffCut::SourceReplaced);
+        }
+      } else if tape.placements.source(key) != self.index {
+        continue;
+      }
+      if range.contains(&anchor.source_ms) {
+        if found {
+          return Some(OffCut::Ambiguous);
+        }
+        found = true;
+        reason = OffCut::Unmapped;
+      } else if !found {
+        reason = OffCut::FrameTrimmed;
+      }
+    }
+    Some(reason)
+  }
+
   pub(super) fn in_scope(&self, tape: &tape::SourceTape, scope: Scope) -> bool {
     self.note.anchor.scope == scope && self.note.anchor.sequence_id == tape.sequence_id
   }
@@ -232,24 +303,45 @@ impl Notes {
           .and_then(|n| n.anchor.sequence_id.as_deref())
           .is_some_and(|id| book.contains(id))
     });
-    for (key, body) in embedded {
-      files.push((
-        key,
-        serde_json::from_str(&body).map_err(std::io::Error::other),
-      ));
-    }
+    let files = files
+      .into_iter()
+      .map(|(key, item)| (key, item, None))
+      .chain(embedded.into_iter().map(|(key, row)| {
+        let item = serde_json::from_str::<Note>(&row.body)
+          .map_err(std::io::Error::other)
+          .and_then(|note| {
+            if note.anchor.sequence_id.as_deref() == Some(&row.sequence_id) {
+              Ok(note)
+            } else {
+              Err(std::io::Error::other("Note belongs to another sequence"))
+            }
+          });
+        (
+          key,
+          item,
+          Some(Origin {
+            revision: row.revision,
+            actor: row.actor,
+          }),
+        )
+      }));
     let indices: HashMap<_, _> = clips
       .iter()
       .enumerate()
       .map(|(index, clip)| (clip.segment_id.as_str(), index))
       .collect();
-    let count = files.len();
-    for (id, entry) in files {
+    let mut count = 0;
+    for (id, entry, origin) in files {
+      count += 1;
       if let Ok(note) = entry
         && let Some(&index) = indices.get(note.anchor.segment_id.as_str())
         && note.valid(&id, &clips[index])
       {
-        notes.records.push(Record { index, note });
+        notes.records.push(Record {
+          index,
+          note,
+          origin,
+        });
       }
     }
     let invalid = count - notes.records.len();
@@ -261,25 +353,97 @@ impl Notes {
     notes
   }
 
-  pub(super) fn positions(
-    &self,
-    tape: &tape::SourceTape,
-    scope: Scope,
-    resolved: bool,
-  ) -> Vec<Position> {
-    let mut result: Vec<_> = self
-      .records
-      .iter()
-      .enumerate()
-      .filter_map(|(record, item)| {
-        if item.note.resolved != resolved || (!self.all && !item.in_scope(tape, scope)) {
-          return None;
+  // The timeline, transport and panel all draw the same notes on each
+  // playback frame. Rebuild once per edit or filter change, never per widget.
+  pub(super) fn rows(&self, tape: &tape::SourceTape, scope: Scope) -> std::sync::Arc<Rows> {
+    let mut cache = self.cached.borrow_mut();
+    if let Some(rows) = &*cache
+      && rows.clock.same_instance(tape.timing())
+      && rows.sequence_id == tape.sequence_id
+      && rows.scope == scope
+      && rows.all == self.all
+    {
+      return rows.clone();
+    }
+
+    let mut rows = Rows {
+      clock: tape.timing().clone(),
+      sequence_id: tape.sequence_id.clone(),
+      scope,
+      all: self.all,
+      open: Group::default(),
+      done: Group::default(),
+    };
+    for (index, item) in self.records.iter().enumerate() {
+      let group = if item.note.resolved {
+        &mut rows.done
+      } else {
+        &mut rows.open
+      };
+      let at = item.position(index, tape, scope);
+      if let Some(at) = at {
+        if self.all || item.in_scope(tape, scope) {
+          group.on.push(at);
+        } else {
+          group.hidden += 1;
         }
-        item.position(record, tape, scope)
-      })
-      .collect();
-    result.sort_unstable_by_key(|at| (at.tape_ms, at.record));
-    result
+      } else if let Some(reason) = item.off_cut(tape, at) {
+        group.off.push((index, reason));
+      }
+    }
+    for group in [&mut rows.open, &mut rows.done] {
+      group.on.sort_unstable_by_key(|at| (at.tape_ms, at.record));
+      group.off.sort_unstable_by_key(|&(index, _)| {
+        let record = &self.records[index];
+        (
+          std::cmp::Reverse(record.original_revision()),
+          record.note.anchor.timeline_ms,
+          index,
+        )
+      });
+    }
+    let rows = std::sync::Arc::new(rows);
+    *cache = Some(rows.clone());
+    rows
+  }
+}
+
+pub(super) struct Rows {
+  clock: crate::timing::Timeline,
+  sequence_id: Option<String>,
+  scope: Scope,
+  all: bool,
+  pub open: Group,
+  pub done: Group,
+}
+
+impl Rows {
+  pub(super) fn group(&self, resolved: bool) -> &Group {
+    if resolved { &self.done } else { &self.open }
+  }
+}
+
+#[derive(Default)]
+pub(super) struct Group {
+  pub on: Vec<Position>,
+  pub off: Vec<(usize, OffCut)>,
+  pub hidden: usize,
+}
+
+impl Group {
+  pub(super) fn visible(&self) -> usize {
+    self.on.len() + self.off.len()
+  }
+
+  pub(super) fn row(&self, index: usize) -> Option<usize> {
+    self.on.iter().position(|p| p.record == index).or_else(|| {
+      // One section heading between the two sets of notes.
+      self
+        .off
+        .iter()
+        .position(|&(i, _)| i == index)
+        .map(|row| self.on.len() + 1 + row)
+    })
   }
 }
 

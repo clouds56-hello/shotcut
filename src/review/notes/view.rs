@@ -12,15 +12,25 @@ fn control(
 
 impl Review {
   pub(in crate::review) fn notes_button(&self, compact: bool, cx: &Context<Self>) -> Stateful<Div> {
-    let count = self.note_positions(false).len();
+    let rows = self.note_rows();
+    let off = rows.open.off.len();
+    let hidden = rows.open.hidden;
+    let count = rows.open.visible();
+    let mut detail = String::new();
+    if off > 0 {
+      detail.push_str(&format!(", {off} off cut"));
+    }
+    if hidden > 0 {
+      detail.push_str(&format!(", {hidden} more via All versions"));
+    }
     icon_button(
       "notes",
       Icon::Notes,
       self.notes.open,
-      format!("Review notes ({count} open)    ⇧N    Add at frame    N"),
+      format!("Review notes ({count} open{detail})    ⇧N    Add at frame    N"),
     )
     .when(compact, |b| b.relative().w(px(26.)))
-    .when(compact && count > 0, |b| {
+    .when(compact && count + hidden > 0, |b| {
       b.child(
         div()
           .absolute()
@@ -28,16 +38,20 @@ impl Review {
           .right(px(2.))
           .size(px(5.))
           .rounded_full()
-          .bg(rgb(GOLD)),
+          .bg(rgb(if count > 0 { GOLD } else { MUTED })),
       )
     })
-    .when(!compact && count > 0, |button| {
+    .when(!compact && count + hidden > 0, |button| {
       button
         .w_auto()
         .px_1()
         .gap_1()
-        .text_color(rgb(GOLD))
-        .child(count.to_string())
+        .text_color(rgb(if count > 0 { GOLD } else { MUTED }))
+        .child(if count > 0 {
+          count.to_string()
+        } else {
+          format!("+{hidden}")
+        })
     })
     .on_click(cx.listener(|view, _, window, cx| view.toggle_notes(window, cx)))
   }
@@ -51,8 +65,11 @@ impl Review {
     let row = self.current_row();
     let id = if tape { "tape-note" } else { "clip-note" };
     self
-      .note_positions(false)
-      .into_iter()
+      .note_rows()
+      .open
+      .on
+      .iter()
+      .copied()
       .filter_map(|at| {
         if !tape && Some(at.row) != row {
           return None;
@@ -86,34 +103,90 @@ impl Review {
       .collect()
   }
 
-  fn note_row(&self, at: Position, compact: bool, cx: &Context<Self>) -> Div {
-    let index = at.record;
-    let note = &self.notes.records[index].note;
+  fn open_note_revision(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+    if let Err(err) = self.preview_original_note(index, window, cx) {
+      self.notes.error = Some(err);
+      cx.notify();
+    }
+  }
+
+  fn note_row(
+    &self,
+    index: usize,
+    placement: Result<Position, OffCut>,
+    compact: bool,
+    cx: &Context<Self>,
+  ) -> Div {
+    let record = &self.notes.records[index];
+    let note = &record.note;
+    let anchor = &note.anchor;
     let selected = self.notes.selected == Some(index);
-    let time = if self.preview.is_some() {
-      at.tape_ms
-    } else {
-      at.source_ms
+    let revision = record.original_revision();
+    let original = revision
+      .filter(|_| anchor.sequence_id.is_some() && anchor.sequence_id == self.tape.sequence_id);
+    let time = match placement {
+      Ok(pos) if self.preview.is_some() => pos.tape_ms,
+      Ok(pos) => pos.source_ms,
+      Err(_) => anchor.timeline_ms.unwrap_or(anchor.source_ms),
     };
     let stamp = format_time(time);
-    let label = note.anchor.label();
-    let origin = format!(
-      "{}   {}   {}",
-      label,
-      note.anchor.source_file,
-      format_time(at.source_ms)
+    let author = record
+      .origin
+      .as_ref()
+      .map(|origin| origin.actor.as_str())
+      .unwrap_or("local");
+    let location = revision.map_or_else(
+      || anchor.label(),
+      |r| {
+        if anchor.sequence_id != self.tape.sequence_id || anchor.edge.is_some() {
+          format!("{} · r{r} · {author}", anchor.label())
+        } else {
+          format!("r{r} · {author}")
+        }
+      },
     );
+    let can_preview = original.is_some()
+      && self.versions.is_none()
+      && !self.comparison.adjusted()
+      && self.note_available();
+    let preview_hint = if self.versions.is_some() {
+      "Return from A/B before previewing this revision."
+    } else if self.comparison.adjusted() {
+      "Apply or reset the cut before previewing this revision."
+    } else {
+      "Finish the pending operation before previewing this revision."
+    };
+    let label = match placement {
+      Ok(_) => location.clone(),
+      Err(reason) => match revision {
+        Some(r) => format!("r{r} · {}", reason.label()),
+        None => format!("{} · No revision", reason.label()),
+      },
+    };
+    let origin = format!(
+      "{} · {} · {} · {}",
+      location,
+      anchor.shot_id.as_deref().unwrap_or(&anchor.segment_id),
+      anchor.source_file,
+      format_time(anchor.source_ms)
+    );
+    let action = if placement.is_ok() {
+      format!("Go to note at {stamp}")
+    } else if original.is_some() && !can_preview {
+      preview_hint.to_owned()
+    } else if let Some(r) = original {
+      format!("Preview original frame in r{r} at {stamp}")
+    } else {
+      "Original revision unavailable".to_owned()
+    };
     let jump = div()
       .id(("jump-note", index))
-      .role(gpui::Role::Button)
-      .aria_label(format!("Go to note at {stamp}, {}", note.text))
       .flex()
       .flex_1()
       .min_w(px(0.))
       .flex_col()
       .gap_1()
-      .cursor_pointer()
-      .tooltip(hint(origin))
+      .tooltip(hint(format!("{action}    {origin}")))
       .child(
         div()
           .flex()
@@ -129,7 +202,15 @@ impl Review {
           .line_height(px(18.))
           .child(note.text.clone()),
       )
-      .on_click(cx.listener(move |view, _, window, cx| view.jump_note(at, window, cx)));
+      .when(placement.is_ok() || can_preview, |d| {
+        d.role(gpui::Role::Button)
+          .aria_label(format!("{action}, {}", note.text))
+          .cursor_pointer()
+          .on_click(cx.listener(move |view, _, window, cx| match placement {
+            Ok(pos) => view.jump_note(pos, window, cx),
+            Err(_) => view.open_note_revision(index, window, cx),
+          }))
+      });
     let actions = div()
       .flex()
       .flex_none()
@@ -142,6 +223,37 @@ impl Review {
             .text_size(px(11.))
             .text_color(rgb(MUTED)),
         )
+      })
+      .when_some(original, |row, r| {
+        let here = self.tape.historical == Some(r) && placement.is_ok();
+        let button = icon_button(
+          ("original-note", index),
+          Icon::History,
+          here,
+          if can_preview {
+            format!("Preview the original frame in r{r}    {origin}")
+          } else {
+            format!("Preview the original frame in r{r}    {preview_hint}")
+          },
+        )
+        .when_else(
+          can_preview,
+          |b| {
+            b.on_click(
+              cx.listener(move |view, _, window, cx| view.open_note_revision(index, window, cx)),
+            )
+          },
+          |b| b.opacity(0.42).cursor_default(),
+        );
+        #[cfg(feature = "visual-tests")]
+        let button = button
+          .relative()
+          .child(self.measure_monitor(if placement.is_ok() {
+            "note-original"
+          } else {
+            "note-off-cut"
+          }));
+        row.child(button)
       })
       .child(
         icon_button(("edit-note", index), Icon::Edit, false, "Edit note").on_click(
@@ -184,9 +296,18 @@ impl Review {
   }
 
   pub(in crate::review) fn note_panel(&self, compact: bool, width: u16, cx: &Context<Self>) -> Div {
-    let open = self.note_positions(false);
-    let done = self.note_positions(true);
-    let entries = if self.notes.resolved { &done } else { &open };
+    let rows = self.note_rows();
+    let open_count = rows.open.visible();
+    let done_count = rows.done.visible();
+    let group = rows.group(self.notes.resolved);
+    let entries = &group.on;
+    let off = &group.off;
+    let hidden = group.hidden;
+    let first_off = entries.len();
+    let preview = self.tape.historical.and_then(|rev| {
+      let id = self.tape.sequence_id.as_deref()?;
+      Some((rev, self.drafts.book.head_revision(id)?))
+    });
     let copied = self.notes.feedback.visible();
     let (back, next) = self.note_neighbors(entries);
     let step = |forward: bool| {
@@ -213,9 +334,41 @@ impl Review {
       .gap_1()
       .flex_none()
       .when(!compact, |row| row.w_full())
-      .child(div().px_1().child("Notes"))
+      .when(preview.is_none(), |d| d.child(div().px_1().child("Notes")))
+      .when_some(preview, |d, (rev, head)| {
+        let btn = control("notes-return", format!("Return to r{head}"), true)
+          .tooltip(hint(format!(
+            "Leave preview r{rev} and return to the working cut"
+          )))
+          .on_click(cx.listener(|view, _, window, cx| {
+            if let Some(id) = view.tape.sequence_id.clone() {
+              view.notes.error = view.resume_history(&id, cx).err();
+              if let Some(index) = view.notes.selected {
+                view.reveal_note(index);
+              }
+              view.focus_player(window, cx);
+              cx.notify();
+            }
+          }));
+        #[cfg(feature = "visual-tests")]
+        let btn = btn.relative().child(self.measure_monitor("notes-return"));
+        d.child(btn)
+      })
       .child(step(false))
       .child(step(true))
+      .when(
+        !off.is_empty() && preview.is_none() && first_off != 0,
+        |bar| {
+          bar.child(
+            control("go-off-cut", format!("Off cut {}", off.len()), false)
+              .tooltip(hint("Show notes on frames no longer in this cut"))
+              .on_click(cx.listener(move |view, _, _, cx| {
+                view.note_scroll.scroll_to_item(first_off);
+                cx.notify();
+              })),
+          )
+        },
+      )
       .child(div().flex_1())
       .child(
         icon_button("add-note", Icon::Add, false, "Pause and add a note    N")
@@ -229,11 +382,11 @@ impl Review {
           if copied {
             "Copied notes"
           } else {
-            "Copy open notes and timecodes as JSON"
+            "Copy open notes on this timeline and timecodes as JSON"
           },
         )
         .when_else(
-          !open.is_empty(),
+          !rows.open.on.is_empty(),
           |b| b.on_click(cx.listener(|view, _, _, cx| view.copy_notes(cx))),
           |b| b.opacity(0.42).cursor_default(),
         ),
@@ -252,28 +405,34 @@ impl Review {
         },
       ))
     };
+    let versions = if hidden > 0 {
+      format!("All versions +{hidden}")
+    } else {
+      "All versions".to_owned()
+    };
+    let versions = control("all-notes", versions, self.notes.all)
+      .tooltip(hint(
+        "Include notes from other versions, picks and source on frames still in view",
+      ))
+      .on_click(cx.listener(|view, _, window, cx| {
+        view.notes.all = !view.notes.all;
+        view.notes.feedback.clear();
+        view.note_scroll.scroll_to_item(0);
+        view.focus_player(window, cx);
+        cx.notify();
+      }));
+    #[cfg(feature = "visual-tests")]
+    let versions = versions.relative().child(self.measure_monitor("notes-all"));
     let filters = div()
       .flex()
       .items_center()
       .gap_1()
       .flex_none()
       .when(!compact, |row| row.w_full())
-      .child(tab("open-notes", format!("Open {}", open.len()), false))
-      .child(tab("done-notes", format!("Done {}", done.len()), true))
+      .child(tab("open-notes", format!("Open {open_count}"), false))
+      .child(tab("done-notes", format!("Done {done_count}"), true))
       .child(div().flex_1())
-      .child(
-        control("all-notes", "All versions", self.notes.all)
-          .tooltip(hint(
-            "Include notes from other versions, picks and source on frames still in view",
-          ))
-          .on_click(cx.listener(|view, _, window, cx| {
-            view.notes.all = !view.notes.all;
-            view.notes.feedback.clear();
-            view.note_scroll.scroll_to_item(0);
-            view.focus_player(window, cx);
-            cx.notify();
-          })),
-      );
+      .child(versions);
     div()
       .flex()
       .flex_col()
@@ -304,19 +463,35 @@ impl Review {
           .min_h(px(0.))
           .overflow_y_scroll()
           .track_scroll(&self.note_scroll)
-          .when(entries.is_empty(), |list| {
+          .when(entries.is_empty() && off.is_empty(), |list| {
+            list.child(div().p_3().text_color(rgb(MUTED)).child(if hidden > 0 {
+              "Select All versions to see notes on these frames."
+            } else if self.notes.resolved {
+              "No resolved notes here."
+            } else {
+              "Press N to pause and add a note."
+            }))
+          })
+          .children(
+            entries
+              .iter()
+              .map(|&at| self.note_row(at.record, Ok(at), compact, cx)),
+          )
+          .when(!off.is_empty(), |list| {
             list.child(
               div()
-                .p_3()
+                .px_3()
+                .py_1()
                 .text_color(rgb(MUTED))
-                .child(if self.notes.resolved {
-                  "No resolved notes here."
-                } else {
-                  "Press N to pause and add a note."
-                }),
+                .bg(rgb(RAISED))
+                .child(format!("Off cut · {}", off.len())),
             )
           })
-          .children(entries.iter().map(|&at| self.note_row(at, compact, cx))),
+          .children(
+            off
+              .iter()
+              .map(|&(index, reason)| self.note_row(index, Err(reason), compact, cx)),
+          ),
       )
   }
 

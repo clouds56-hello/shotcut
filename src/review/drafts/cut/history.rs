@@ -1,4 +1,5 @@
 use super::*;
+use crate::review::tape::SourceTape;
 use gpui::{AppContext, Context};
 
 #[derive(Deserialize, Clone)]
@@ -268,6 +269,30 @@ impl Review {
     action: Action,
     cx: &mut Context<Self>,
   ) -> Result<Value> {
+    self.checked_history_action(id, action, cx, |_| Ok(()))
+  }
+
+  pub(in crate::review) fn preview_checked(
+    &mut self,
+    id: &str,
+    revision: u64,
+    cx: &mut Context<Self>,
+    verify: impl FnOnce(&SourceTape) -> Result<(), String>,
+  ) -> Result<Value, String> {
+    self
+      .checked_history_action(id, Action::Preview { revision }, cx, |tape| {
+        verify(tape).map_err(anyhow::Error::msg)
+      })
+      .map_err(|err| err.to_string())
+  }
+
+  fn checked_history_action(
+    &mut self,
+    id: &str,
+    action: Action,
+    cx: &mut Context<Self>,
+    verify: impl FnOnce(&SourceTape) -> Result<()>,
+  ) -> Result<Value> {
     if let Action::PreviewOutput { output_id } = action {
       return self.preview_output(id, output_id, cx);
     }
@@ -461,6 +486,8 @@ impl Review {
     let dirty = detached.is_none() && h.dirty();
     let summary = h.summary();
     let resolved = edit.resolve(clips).map_err(anyhow::Error::msg)?;
+    let tape = SourceTape::for_sequence(id, clips, resolved);
+    verify(&tape)?;
     if let Some(panel) = &mut h.outputs {
       panel.selected = None;
     }
@@ -485,7 +512,7 @@ impl Review {
     if let Some(saved) = &resume {
       self.sequence_bookmarks.insert(id.into(), saved.bookmark);
     }
-    self.install_sequence(id, resolved, edit.music, version, parked, cx);
+    self.install_tape(id, tape, edit.music, version, parked, cx);
     let (_, tape) = self.edit_tape_mut(parked.then_some(id));
     tape.historical = detached;
     tape.preview_return = resume;

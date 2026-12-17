@@ -57,16 +57,41 @@ pub(in crate::review) fn save_note<T: Serialize>(
   Ok(())
 }
 
+pub(in crate::review) struct Annotation {
+  pub sequence_id: String,
+  pub revision: Option<u64>,
+  pub actor: String,
+  pub body: String,
+}
+
 impl Book {
-  pub(in crate::review) fn notes(&self) -> Result<BTreeMap<String, String>> {
+  pub(in crate::review) fn notes(&self) -> Result<BTreeMap<String, Annotation>> {
     let mut notes = BTreeMap::new();
-    for history in self.files.values() {
+    for (owner, history) in &self.files {
       let db = open(&history.path, false)?;
-      let mut query=db.prepare("SELECT id,body FROM annotations WHERE event IN (SELECT MAX(event) FROM annotations GROUP BY id)")?;
-      for result in query.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))? {
-        let (id, body) = result?;
+      // Later events change text or resolution. Only the creation event
+      // identifies the picture the author actually saw.
+      let mut query = db.prepare(
+        "WITH ends AS (
+           SELECT id, MIN(event) AS start, MAX(event) AS finish FROM annotations GROUP BY id
+         )
+         SELECT ends.id, first.revision, first.actor, last.body
+         FROM ends JOIN annotations AS first ON first.event = ends.start
+                   JOIN annotations AS last ON last.event = ends.finish",
+      )?;
+      let mut rows = query.query([])?;
+      while let Some(row) = rows.next()? {
+        let id: String = row.get(0)?;
+        let item = Annotation {
+          sequence_id: owner.clone(),
+          revision: row
+            .get::<_, Option<u64>>(1)?
+            .filter(|&r| history.info(r).is_ok()),
+          actor: row.get(2)?,
+          body: row.get(3)?,
+        };
         ensure!(
-          notes.insert(id, body).is_none(),
+          notes.insert(id, item).is_none(),
           "Conflicting annotation ID"
         );
       }

@@ -69,6 +69,8 @@ The list icon beside **Revisions** or in the History strip opens details for the
 
 The history strip shows the result of the last media check beside the quick and full verification icons. Both controls are disabled during verification. In short windows the Changes view uses the Inspector space for revisions. Select **Back to shot** for render controls.
 
+The first annotation event in the sequence document links a [review note](agent.md#review-notes) to the revision and author that created it. Later events supply the current text and resolution. The note stays under **Off cut** when its placement or frame disappears. Use the note's History button to inspect the original revision and return to the working cut without writing a new revision. A legacy note without a known revision stays readable.
+
 Use the sequence ID and revision number for permanent references. The version picker and legacy A/B API share a number space across open documents. If two independently edited files use the same save number, the workspace gives the later save a display number. The history list reports both `version` and `document_version`.
 
 ## Agent requests
