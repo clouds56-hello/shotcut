@@ -287,7 +287,10 @@ pub(in crate::review) struct Reference {
 }
 
 enum ReferenceMapping {
-  Input,
+  Layer {
+    track: Option<usize>,
+    isolated: bool,
+  },
   Pin(std::ops::Range<u64>),
   Versions {
     from: Arc<Timeline>,
@@ -307,10 +310,10 @@ pub(in crate::review) struct VersionFrame {
 }
 
 impl Reference {
-  pub(in crate::review) fn input(plan: render::Plan) -> Self {
+  pub(in crate::review) fn layer(plan: render::Plan, track: Option<usize>, isolated: bool) -> Self {
     Self {
       plan,
-      mapping: ReferenceMapping::Input,
+      mapping: ReferenceMapping::Layer { track, isolated },
     }
   }
 
@@ -322,7 +325,13 @@ impl Reference {
   }
 
   pub(in crate::review) fn isolated_layer(&self) -> bool {
-    matches!(self.mapping, ReferenceMapping::Input) && self.plan.recipe.scene.is_some()
+    matches!(
+      self.mapping,
+      ReferenceMapping::Layer {
+        track: Some(_),
+        isolated: true
+      }
+    )
   }
 
   pub(in crate::review) fn follows_time(&self) -> bool {
@@ -341,11 +350,18 @@ impl Reference {
     view: render::View,
   ) -> Option<(u64, render::View)> {
     match &self.mapping {
-      ReferenceMapping::Input => {
-        // An isolated input is either V1 (no scene) or a single track.
-        // A gap has no reference pixels to compare against Program.
-        if let Some(stage) = &self.plan.recipe.scene {
-          stage.tracks.first()?.at(time)?;
+      ReferenceMapping::Layer { track, .. } => {
+        // V1 spans the sequence. For an upper track the reference has
+        // no picture in a gap, even if other tracks are still visible.
+        if let Some(index) = *track {
+          self
+            .plan
+            .recipe
+            .scene
+            .as_ref()?
+            .tracks
+            .get(index)?
+            .at(time)?;
         }
         Some((time, view))
       }

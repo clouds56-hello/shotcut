@@ -28,18 +28,24 @@ impl Target {
   }
 }
 
-struct Eye {
+struct Eye<'a> {
+  preview: Option<&'a str>,
   target: Target,
   hidden: bool,
   disabled: bool,
   tip: String,
 }
 
-impl Eye {
-  fn track(number: usize, track: Option<&Track>, hidden: bool) -> Self {
+impl<'a> Eye<'a> {
+  fn track(number: usize, track: Option<&'a Track>, hidden: bool) -> Self {
     let action = if hidden { "Show" } else { "Hide" };
     let target = track.map_or(Target::Primary, |t| Target::Track(t.id.clone()));
     Self {
+      preview: match track {
+        Some(t) if t.placements.is_empty() => None,
+        Some(t) => Some(&t.id),
+        None => Some("primary"),
+      },
       target,
       hidden,
       disabled: false,
@@ -47,7 +53,7 @@ impl Eye {
     }
   }
 
-  fn placement(number: usize, t: &Track, p: &Placement) -> Self {
+  fn placement(number: usize, t: &'a Track, p: &Placement, at: u64) -> Self {
     let hidden = p.surface.hidden;
     let action = if hidden { "Show" } else { "Hide" };
     let tip = if t.hidden {
@@ -60,6 +66,7 @@ impl Eye {
       )
     };
     Self {
+      preview: p.local(at).map(|_| t.id.as_str()),
       target: Target::Placement(p.id.clone()),
       hidden: hidden || t.hidden,
       disabled: t.hidden,
@@ -69,14 +76,25 @@ impl Eye {
 
   fn button(self, view: &Review, id: (&'static str, usize), cx: &Context<Review>) -> Stateful<Div> {
     let Self {
+      preview,
       target,
       hidden,
       disabled,
       mut tip,
     } = self;
-    let enabled = !disabled && view.can_trim() && !view.comparison.active();
-    if !enabled && !disabled {
+    let available = view.can_trim() && !view.comparison.active();
+    let enabled = !disabled && available;
+    let preview = preview.filter(|_| available).map(str::to_owned);
+    if !available && !disabled {
       tip.push_str("    Editing unavailable in this view");
+    } else if let Some(track) = &preview {
+      tip.push_str(
+        if view.layer_comparison() == Some(track) && view.tape.layers.contribution {
+          "    Option-click to close comparison"
+        } else {
+          "    Option-click to compare without editing"
+        },
+      );
     }
     icon_button(
       id,
@@ -87,8 +105,16 @@ impl Eye {
     .w(px(22.))
     .h(px(20.))
     .when(!enabled, |b| b.opacity(0.45).cursor_default())
-    .when(enabled, |b| {
-      b.on_click(cx.listener(move |v, _, _, cx| v.scene_change(target.change(!hidden), cx)))
+    .when(enabled || preview.is_some(), |b| {
+      b.on_click(cx.listener(move |v, event: &gpui::ClickEvent, w, cx| {
+        if event.modifiers().alt {
+          if let Some(track) = &preview {
+            v.preview_visibility(track.clone(), w, cx);
+          }
+        } else if enabled {
+          v.scene_change(target.change(!hidden), cx);
+        }
+      }))
     })
   }
 }
@@ -119,7 +145,7 @@ impl Review {
     cx: &Context<Self>,
   ) -> Stateful<Div> {
     let (eye, index) = match row.layer {
-      Some((t, p)) => (Eye::placement(row.number, t, p), i + 1),
+      Some((t, p)) => (Eye::placement(row.number, t, p, self.scene_time()), i + 1),
       None => (Eye::track(1, None, stage.primary.hidden), 0),
     };
     let button = eye

@@ -19,8 +19,27 @@ pub(super) struct PinPreview {
   plan: Plan,
 }
 
+// Invert each placement's effective visibility in a private render plan.
+// A muted track can contain muted placements. Both switches have to
+// be open to see what any one of these placements would contribute.
+fn reverse_visibility(track: &mut Track) {
+  for p in &mut track.placements {
+    p.surface.hidden = !(track.hidden || p.surface.hidden);
+  }
+  track.hidden = false;
+}
+
+#[derive(Clone, Copy, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(in crate::review) enum Contribution {
+  With,
+  Without,
+  Gap,
+}
+
 impl layers::Selection {
   pub(in crate::review) fn clear_pair(&mut self) -> bool {
+    self.contribution = false;
     let preview = self.pin_preview.take();
     self.compared.take().is_some() || preview.is_some()
   }
@@ -89,6 +108,7 @@ impl Review {
     a.error = None;
     a.picker = Default::default();
     a.compared = None;
+    a.contribution = false;
     a.pin_preview = Some(Box::new(PinPreview {
       id: id.into(),
       track,
@@ -118,30 +138,61 @@ impl Review {
     (id == "primary" || stage.tracks.iter().any(|t| t.id == id)).then_some(id)
   }
 
+  pub(in crate::review) fn layer_contribution(&self) -> Option<Contribution> {
+    let id = self.layer_comparison()?;
+    if !self.tape.layers.contribution || self.tape.layers.pin_preview.is_some() {
+      return None;
+    }
+    let stage = self.tape.recipe.scene.as_deref()?;
+    let hidden = if id == "primary" {
+      stage.primary.hidden
+    } else {
+      let t = stage.tracks.iter().find(|t| t.id == id)?;
+      let Some(p) = t.at(self.scene_time()) else {
+        return Some(Contribution::Gap);
+      };
+      t.hidden || p.surface.hidden
+    };
+    Some(if hidden {
+      Contribution::With
+    } else {
+      Contribution::Without
+    })
+  }
+
   pub(in crate::review) fn layer_reference(&self, program: &Plan) -> Option<drafts::Reference> {
     let id = self.layer_comparison()?;
     if let Some(pin) = &self.tape.layers.pin_preview {
       return Some(drafts::Reference::pin(pin.plan.clone(), pin.range.clone()));
     }
-    self
-      .isolated_track(program.clone(), id)
-      .map(drafts::Reference::input)
-  }
-
-  fn isolated_track(&self, mut plan: Plan, id: &str) -> Option<Plan> {
+    let mut plan = program.clone();
     plan.music = None;
-    plan.recipe.look = Default::default();
-    if id == "primary" {
-      plan.recipe.scene = None;
+    let track = if id == "primary" {
+      None
     } else {
-      let mut t = plan
-        .recipe
-        .scene
-        .as_mut()?
-        .tracks
-        .iter()
-        .find(|t| t.id == id)?
-        .clone();
+      Some(
+        plan
+          .recipe
+          .scene
+          .as_ref()?
+          .tracks
+          .iter()
+          .position(|t| t.id == id)?,
+      )
+    };
+    if self.tape.layers.contribution {
+      let stage = plan.recipe.scene.as_mut()?;
+      if let Some(i) = track {
+        reverse_visibility(&mut stage.tracks[i]);
+      } else {
+        stage.primary.hidden = !stage.primary.hidden;
+      }
+      return Some(drafts::Reference::layer(plan, track, false));
+    }
+
+    plan.recipe.look = Default::default();
+    if let Some(i) = track {
+      let mut t = plan.recipe.scene.take()?.tracks.swap_remove(i);
       t.hidden = false;
       for p in &mut t.placements {
         p.surface = Default::default()
@@ -150,15 +201,66 @@ impl Review {
       stage.primary.hidden = true;
       stage.tracks.push(t);
       plan.recipe.scene = Some(Box::new(stage));
+    } else {
+      plan.recipe.scene = None;
     }
-    Some(plan)
+    Some(drafts::Reference::layer(plan, track.map(|_| 0), true))
   }
 
   pub(super) fn compare_layer(&mut self, track: Option<String>, cx: &mut Context<Self>) {
     self.tape.layers.picker = Default::default();
     self.tape.layers.pin_preview = None;
+    self.tape.layers.contribution &= track.is_some();
     self.tape.layers.compared = track;
     self.set_monitor_view(View::Program, cx)
+  }
+
+  pub(super) fn preview_visibility(
+    &mut self,
+    track: String,
+    w: &mut Window,
+    cx: &mut Context<Self>,
+  ) {
+    if self.layer_comparison() == Some(&track) && self.tape.layers.contribution {
+      self.compare_layer(None, cx);
+    } else {
+      let Some(stage) = self.tape.recipe.scene.as_deref() else {
+        return;
+      };
+      let target = if track == "primary" {
+        "primary"
+      } else {
+        let Some(t) = stage.tracks.iter().find(|t| t.id == track) else {
+          return;
+        };
+        let Some(p) = t.at(self.scene_time()).or_else(|| t.placements.first()) else {
+          return;
+        };
+        &p.id
+      }
+      .to_owned();
+      self.close_outputs(cx);
+      self.set_panels(None, Some(true));
+      self.tape.layers.focus(target);
+      self.tape.layers.contribution = true;
+      self.compare_layer(Some(track), cx);
+    }
+    self.focus_player(w, cx);
+  }
+
+  fn contribution_button(&self, cx: &Context<Self>) -> Stateful<Div> {
+    let active = self.tape.layers.contribution;
+    let tip = if active {
+      "Show the isolated input    Return to the input before compositing"
+    } else {
+      "Compare with this layer switched on or off    Preview only. Option-click its eye for a shortcut."
+    };
+    let button = icon_button("layer-contribution", Icon::Layers, active, tip).size(px(23.));
+    measured(self, "layer-contribution", button).on_click(cx.listener(move |v, _, w, cx| {
+      v.tape.layers.contribution = !active;
+      v.set_monitor_view(View::Program, cx);
+      v.focus_player(w, cx);
+    }))
   }
 
   pub(super) fn layer_compare_button(
@@ -207,9 +309,16 @@ impl Review {
     let stage = self.tape.recipe.scene.as_ref().unwrap();
     let layer = stage.tracks.iter().enumerate().find(|(_, t)| t.id == track);
     let pin = self.tape.layers.pin_preview.as_deref();
+    let contribution = self.layer_contribution();
     let gap = layer.is_some_and(|(_, t)| t.at(self.scene_time()).is_none());
     let label = layer.map_or_else(
-      || "V1 · Before layers".to_string(),
+      || {
+        if contribution.is_some() {
+          "V1".to_string()
+        } else {
+          "V1 · Before layers".to_string()
+        }
+      },
       |(i, t)| {
         let input = match pin {
           Some(pin) => t.placements.iter().find(|p| p.id == pin.id),
@@ -240,7 +349,11 @@ impl Review {
       };
       format!("Preview r{}{status} · {label}", p.revision)
     } else {
-      label
+      match contribution {
+        Some(Contribution::With) => format!("With {label}"),
+        Some(Contribution::Without) => format!("Without {label}"),
+        _ => label,
+      }
     };
     if stage.all_hidden_at(self.scene_time()) {
       program_label = format!(
@@ -249,7 +362,7 @@ impl Review {
       );
     }
     let outside = pin.is_some_and(|p| !p.range.contains(&self.scene_time()));
-    let isolated = layer.is_some() && pin.is_none() && !gap;
+    let isolated = layer.is_some() && pin.is_none() && contribution.is_none() && !gap;
     let pane = |label: String, picture: Option<&Arc<gpui::RenderImage>>, active: bool| {
       let body = match (error, picture) {
         (Some(e), _) => player_message(e.to_owned()),
@@ -287,8 +400,12 @@ impl Review {
               d.children(self.placement_button(false, Controls::Monitor, cx))
                 .children(self.placement_button(true, Controls::Monitor, cx))
             })
-            .when(!active && pin.is_some() && !outside, |d| {
-              d.children(self.difference_button(cx))
+            .when(
+              !active && (pin.is_some() || contribution.is_some()) && !gap && !outside,
+              |d| d.children(self.difference_button(cx)),
+            )
+            .when(!active && pin.is_none(), |d| {
+              d.child(self.contribution_button(cx))
             })
             .when(active, |d| {
               d.child(

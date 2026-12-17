@@ -65,7 +65,11 @@ impl Background {
 impl Review {
   pub(in crate::review) fn layer_background_state(&self) -> Value {
     match self.layer_comparison() {
-      Some(track) if track != "primary" && self.tape.layers.pin_preview.is_none() => {
+      Some(track)
+        if track != "primary"
+          && self.tape.layers.pin_preview.is_none()
+          && !self.tape.layers.contribution =>
+      {
         json!(self.tape.layers.background)
       }
       _ => Value::Null,

@@ -13,6 +13,8 @@ pub(in crate::review) struct LayerBookmark {
   #[serde(default, skip_serializing_if = "std::ops::Not::not")]
   properties: bool,
   compared: Option<String>,
+  #[serde(skip_serializing_if = "std::ops::Not::not")]
+  contribution: bool,
   #[serde(skip_serializing_if = "background::Background::is_grid")]
   background: background::Background,
 }
@@ -31,6 +33,7 @@ pub(in crate::review) struct Selection {
   pub(in crate::review) inspected_note: Option<notes::NoteInspection>,
   pub(in crate::review) pool_query: Option<String>,
   pub(in crate::review) compared: Option<String>,
+  pub(super) contribution: bool,
   pub(super) background: background::Background,
   pub(super) pin_preview: Option<Box<super::compare::PinPreview>>,
   selected: Option<String>,
@@ -78,6 +81,7 @@ impl Selection {
       show_all: self.show_all,
       properties: self.properties,
       compared: self.compared.clone(),
+      contribution: self.contribution,
       background: self.background,
     }
   }
@@ -87,6 +91,7 @@ impl Selection {
     self.show_all = saved.show_all;
     self.properties = saved.properties;
     self.background = saved.background;
+    self.contribution = saved.contribution;
     self.selected = saved.selected.clone();
     self.compared = if saved.open {
       saved.compared.clone()
@@ -113,6 +118,7 @@ impl Selection {
     {
       self.compared = None;
     }
+    self.contribution &= self.compared.is_some();
     if let Some(id) = &self.selected
       && !matches!(id.as_str(), "primary" | "camera")
       && !stage.is_some_and(|s| s.entries().any(|p| p.id == *id))

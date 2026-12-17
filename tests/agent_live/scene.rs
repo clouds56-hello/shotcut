@@ -225,6 +225,83 @@ fn scene_input_background_preserves_translucent_color_program_and_history() {
 
 #[cfg(feature = "visual-tests")]
 #[test]
+#[ignore = "compares effective visibility on both sides of an offscreen monitor"]
+fn scene_contribution_follows_the_selected_track_without_editing() {
+  let (_folder, root, mut v) = fixture();
+  let click = |v: &mut Viewer, control: &str| {
+    v.change(json!({"op":"test_monitor","control":control}));
+  };
+  let sample = |v: &Viewer| {
+    let window = v.capture();
+    let w = &v.state["view"]["panel_widths"];
+    let origin = w["media_pool"].as_u64().unwrap() as u32;
+    let width = w["viewer"].as_u64().unwrap() as u32;
+    let y = (play_button_y(v, &window) + 80) / 2;
+    [1, 3].map(|i| window.get_pixel(origin + i * width / 4, y).0)
+  };
+  v.change(json!({"op":"scene","action":"apply","edits":[
+    {"action":"primary","patch":{"hidden":true}},
+    {"action":"track","id":"base"},
+    {"action":"insert","track":"base","placement":{"id":"green","start_ms":0,"end_ms":1200,
+      "source":{"kind":"solid","color":[0,1,0,1]}}},
+    {"action":"track","id":"art"},
+    {"action":"insert","track":"art","placement":{"id":"red","start_ms":0,"end_ms":400,
+      "source":{"kind":"solid","color":[1,0,0,1]},"surface":{"hidden":true}}},
+    {"action":"insert","track":"art","placement":{"id":"blue","start_ms":400,"end_ms":800,
+      "source":{"kind":"solid","color":[0,0,1,1]},"surface":{"pose":{"width":0.5,"height":0.5}}}}
+  ]}));
+  v.change(json!({"op":"seek","tape_ms":200}));
+  let head = v.state["edit"]["history"]["head"].clone();
+  click(&mut v, "scene-track-second");
+  click(&mut v, "option-scene-placement-eye");
+  assert_eq!(v.state["view"]["layer_comparison"], "art");
+  assert_eq!(v.state["view"]["layer_contribution"], "with");
+  assert!(v.state["view"]["layer_background"].is_null());
+  assert_eq!(sample(&v), [[255, 0, 0], [0, 255, 0]]);
+  v.change(json!({"op":"seek","tape_ms":400}));
+  assert_eq!(v.state["view"]["layer_contribution"], "without");
+  assert_eq!(sample(&v), [[0, 255, 0], [0, 0, 255]]);
+  assert_eq!(
+    render(&mut v, &root, "blue.png", 400).get_pixel(160, 90).0,
+    [0, 0, 255]
+  );
+  let bounds = &v.state["view"]["frame_difference"]["bounds"];
+  for (i, val) in [0.25, 0.25, 0.75, 0.75].into_iter().enumerate() {
+    assert!((bounds[i].as_f64().unwrap() - val).abs() < 0.02);
+  }
+  v.change(json!({"op":"seek","tape_ms":800}));
+  assert_eq!(v.state["view"]["layer_contribution"], "gap");
+  assert!(v.state["view"]["frame_difference"].is_null());
+  click(&mut v, "scene-compare-prev");
+  assert_eq!(v.state["view"]["layer_contribution"], "without");
+  click(&mut v, "layer-contribution");
+  assert!(v.state["view"]["layer_contribution"].is_null());
+  assert_eq!(v.state["view"]["layer_background"], "grid");
+  click(&mut v, "option-scene-primary-eye");
+  assert_eq!(v.state["view"]["layer_comparison"], "primary");
+  assert_eq!(v.state["view"]["layer_contribution"], "with");
+  assert_eq!(v.state["view"]["frame_difference"]["changed_pixels"], 0);
+  click(&mut v, "option-scene-primary-eye");
+  assert!(v.state["view"]["layer_comparison"].is_null());
+  assert_eq!(v.state["edit"]["history"]["head"], head);
+
+  v.change(
+    json!({"op":"scene","action":"apply","edits":[{"action":"track","id":"art","hidden":true}]}),
+  );
+  v.change(json!({"op":"seek","tape_ms":200}));
+  let muted = v.state["edit"]["history"]["head"].clone();
+  click(&mut v, "option-scene-placement-eye");
+  assert_eq!(v.state["view"]["layer_contribution"], "with");
+  assert_eq!(sample(&v), [[255, 0, 0], [0, 255, 0]]);
+  click(&mut v, "studio-program");
+  click(&mut v, "scene-compare");
+  assert!(v.state["view"]["layer_contribution"].is_null());
+  assert_eq!(v.state["edit"]["history"]["head"], muted);
+  v.change(json!({"op":"project","action":"focus"}));
+}
+
+#[cfg(feature = "visual-tests")]
+#[test]
 #[ignore = "checks four compact input rows and a narrow reorder grip offscreen"]
 fn scene_compact_tracks_keep_the_lowest_input_and_dense_v1_grips_reachable() {
   let folder = tempfile::tempdir().unwrap();
@@ -801,6 +878,7 @@ fn scene_review_follows_the_selected_input_and_keeps_the_working_cut() {
   click(&mut v, "scene-track-first");
   click(&mut v, "scene-compare");
   click(&mut v, "input-white");
+  click(&mut v, "layer-contribution");
   v.change(child);
   click(&mut v, "scene-open");
   click(&mut v, "scene-camera");
@@ -814,13 +892,15 @@ fn scene_review_follows_the_selected_input_and_keeps_the_working_cut() {
     serde_json::to_vec(&saved).unwrap(),
   )
   .unwrap();
-  let v = Viewer::launch_with(
+  let mut v = Viewer::launch_with(
     &root,
     &["--project", "workspace/project.cutproj", "--resume"],
   );
   assert_eq!(v.state["tape_ms"], 200);
   assert_eq!(v.state["view"]["layer_comparison"], "nested");
   assert_eq!(v.state["view"]["scene_inspector"], "panel");
+  assert_eq!(v.state["view"]["layer_contribution"], "without");
+  click(&mut v, "layer-contribution");
   assert_eq!(v.state["view"]["layer_background"], "white");
   assert_eq!(v.call(list)["data"], before);
 }
