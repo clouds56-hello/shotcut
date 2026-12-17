@@ -254,12 +254,16 @@ impl Image {
 
 impl Plan {
   pub(crate) fn preview_key(&self, time: u64, width: u32, view: View) -> Result<String, String> {
-    cache::key(
-      self,
-      &[self.picture(time, view)?],
-      width,
-      cfg!(target_os = "macos"),
-    )
+    let picture = self.picture(time, view)?;
+    let mut key = cache::Key::new("preview-1");
+    key.add(&(width, view, &picture))?;
+    cache::inputs(&mut key, self, std::slice::from_ref(&picture))?;
+    if picture.program
+      && let Some(stage) = self.recipe.scene.as_deref()
+    {
+      self.stack.preview_key(&mut key, stage, time, width)?;
+    }
+    Ok(key.finish())
   }
 
   /// Find the first output sample that will use a new decoder. A dissolve

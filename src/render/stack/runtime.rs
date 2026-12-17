@@ -95,8 +95,7 @@ impl<'a> Feed<'a> {
           );
         }
         Source::Frames { files, fps } => {
-          let index = (crate::render::clock::frame_at_rate(at as u64, u64::from(*fps)) as usize)
-            .min(files.len() - 1);
+          let index = frame_index(at, *fps, files.len());
           if self.index != Some(index) {
             let path = crate::scene::assets::path(&mixer.bindings.dir, &files[index], "png")
               .map_err(|e| e.to_string())?;
@@ -242,17 +241,7 @@ impl<'a> Mixer<'a> {
     cancel: &AtomicBool,
   ) -> Result<Frame, String> {
     let camera = stage.camera_at(time);
-    let active: Vec<_> = stage
-      .tracks
-      .iter()
-      .filter(|t| !t.hidden)
-      .filter_map(|track| {
-        let p = track.at(time)?;
-        let local = p.local(time)?;
-        let pose = p.surface.pose_at(local);
-        (!p.surface.hidden && pose.opacity > 0.).then_some((p, local, pose))
-      })
-      .collect();
+    let active: Vec<_> = active_layers(stage, time).collect();
     let mut retirement = self.incoming.values().filter(|job| job.time == time);
     self.feeds.retain(|id, feed| {
       if active.iter().any(|(p, ..)| p.id == *id) {

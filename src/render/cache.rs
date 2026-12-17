@@ -115,6 +115,11 @@ pub(super) fn key(
     key.add(&("scene-1", stage))?;
     plan.stack.key(&mut key)?;
   }
+  inputs(&mut key, plan, pictures)?;
+  Ok(key.finish())
+}
+
+pub(super) fn inputs(key: &mut Key, plan: &Plan, pictures: &[Picture]) -> Result<(), String> {
   let mut rows = BTreeSet::new();
   let mut luts = BTreeSet::new();
   for p in pictures {
@@ -139,7 +144,7 @@ pub(super) fn key(
   for name in luts {
     key.media(&lut_path(&plan.lut_dir, name)?)?;
   }
-  Ok(key.finish())
+  Ok(())
 }
 
 pub fn video(

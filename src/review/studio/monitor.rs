@@ -2,6 +2,7 @@
 //! monitor interrupts its decoders, including a producer waiting for the UI.
 use super::*;
 use difference::Difference;
+mod pairs;
 mod preload;
 mod repeat;
 use crate::media::MusicPlayer;
@@ -60,54 +61,6 @@ fn reference_image(
   display_image(frame)
 }
 
-// A reference can have a gap or no match on an otherwise playable frame.
-// Only publish a pair once both decoders have finished the *same* request.
-fn paused_pair(
-  plan: &render::Plan,
-  reference: &drafts::Reference,
-  at: u64,
-  view: View,
-  width: u32,
-  cancel: &AtomicBool,
-) -> Result<Picture, String> {
-  let sample = reference
-    .output_range()
-    .and_then(|r| render::clock::output_sample(r, at))
-    .unwrap_or(at);
-  let target = reference.picture(at, view);
-  let read_reference = || {
-    target
-      .map(|(time, input)| {
-        reference_renderer(reference, width)?
-          .paused(time, input, cancel)
-          .map(|(frame, _)| frame)
-      })
-      .transpose()
-  };
-  let (active, other) = std::thread::scope(|scope| {
-    let worker = target.and_then(|_| {
-      std::thread::Builder::new()
-        .spawn_scoped(scope, read_reference)
-        .ok()
-    });
-    let (active, _) = render::Renderer::preview(plan, width)?.paused(sample, view, cancel)?;
-    let other = match worker {
-      Some(handle) => handle
-        .join()
-        .map_err(|_| "Reference frame worker stopped.")??,
-      None => read_reference()?,
-    };
-    Ok::<_, String>((active, other.filter(|_| reference.still_available())))
-  })?;
-  Ok(Picture {
-    at,
-    difference: other.as_ref().and_then(|f| Difference::between(&active, f)),
-    active: display_image(active)?,
-    coverage: None,
-    other: other.map(|f| reference_image(reference, f)).transpose()?,
-  })
-}
-
 pub(super) struct Playback {
   pub sequence: bool,
   pub paired_mark: Option<u64>,
@@ -152,6 +105,7 @@ pub(super) struct Monitor {
   drained: bool,
   repeat: Repeat,
   preload: Arc<Preload>,
+  pairs: Option<pairs::Cache>,
   pub report: Report,
   pub failed: Option<String>,
   pub settings: Option<music::MusicSettings>,
@@ -236,6 +190,9 @@ impl Monitor {
       playback.paired_mark,
     ));
     let ahead = preload.clone();
+    let pairs = (paired && rate == 0.)
+      .then(|| pairs::Cache::for_stills(previous.and_then(|m| m.pairs.as_ref()), width, budget));
+    let paused = pairs.clone();
     let single = plans.1.is_none() && span == (0..plans.0.timeline.duration_ms());
     let idle = rate == 0. && single;
     let previous = previous.filter(|_| idle);
@@ -267,10 +224,9 @@ impl Monitor {
           if cancel.load(Ordering::Acquire) {
             return Ok(());
           }
-          if let Some(reference) = &reference {
-            return send(Event::Picture(paused_pair(
-              &plan, reference, t, view, width, &cancel,
-            )?));
+          if let (Some(cache), Some(reference)) = (paused, &reference) {
+            let pair = cache.picture(&plan, reference, t, view, &cancel, &ahead)?;
+            return send(Event::Picture(pair));
           }
         }
         let grid = reference
@@ -476,6 +432,7 @@ impl Monitor {
       drained: false,
       repeat,
       preload,
+      pairs,
       report,
       failed: None,
       settings,

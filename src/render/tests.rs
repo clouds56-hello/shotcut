@@ -1047,6 +1047,56 @@ fn preload_picture_key_checks_both_inputs_and_the_composited_look() {
 }
 
 #[test]
+fn preview_identity_rechecks_local_artwork_before_reusing_the_composite() {
+  let dir = tempfile::tempdir().unwrap();
+  let root = dir.path();
+  let mut plan = plan(&root.join("hidden.mp4"));
+  let art = |color| {
+    let image = image::RgbaImage::from_pixel(32, 18, image::Rgba(color));
+    let mut pixels = std::io::Cursor::new(Vec::new());
+    image
+      .write_to(&mut pixels, image::ImageFormat::Png)
+      .unwrap();
+    crate::scene::assets::put(root, pixels.get_ref(), "png").unwrap()
+  };
+  let hash = art([12u8, 16, 90, 235]);
+  let second = art([19, 55, 78, 210]);
+  let folder = crate::scene::assets::directory(root).unwrap();
+  let path = crate::scene::assets::path(&folder, &hash, "png").unwrap();
+  plan.recipe.scene = Some(
+    serde_json::from_value(serde_json::json!({
+      "primary":{"hidden":true},
+      "tracks":[{"id":"art","placements":[
+        {"id":"still","start_ms":0,"end_ms":800,
+          "source":{"kind":"frames","files":[hash,second],"fps":2}}
+      ]}]
+    }))
+    .unwrap(),
+  );
+  plan.stack = Bindings::compile(&plan.recipe, &[], root, root, None).unwrap();
+  let key = || plan.preview_key(200, 1280, View::Program);
+  let first = key().unwrap();
+  assert_eq!(key().unwrap(), first);
+  let sample = |plan: &Plan, at| plan.preview_key(at, 1280, View::Program).unwrap();
+  let next = sample(&plan, 500);
+  let empty = sample(&plan, 800);
+  let mut changed = plan.clone();
+  let stage = changed.recipe.scene.as_mut().unwrap();
+  stage.tracks[0].placements[0].surface.pose.x += 0.2;
+  assert_ne!(sample(&changed, 200), first);
+  assert_eq!(sample(&changed, 800), empty);
+  changed.recipe.scene.as_mut().unwrap().camera.zoom = 1.25;
+  assert_ne!(sample(&changed, 800), empty);
+
+  fs::rename(&path, root.join("moved.png")).unwrap();
+  assert!(key().is_err());
+  assert_eq!(sample(&plan, 500), next);
+  assert_eq!(sample(&plan, 800), empty);
+  fs::write(&path, b"new contents").unwrap();
+  assert_ne!(key().unwrap(), first);
+}
+
+#[test]
 #[ignore = "requires Metal and CoreText"]
 fn layered_scene_renders_masks_spatial_order_and_titles() {
   let mut plan = plan(Path::new("missing.mp4"));

@@ -261,6 +261,17 @@ fn scene_contribution_follows_the_selected_track_without_editing() {
   v.change(json!({"op":"seek","tape_ms":400}));
   assert_eq!(v.state["view"]["layer_contribution"], "without");
   assert_eq!(sample(&v), [[0, 255, 0], [0, 0, 255]]);
+  v.change(json!({"op":"seek","tape_ms":200}));
+  assert_eq!(v.state["preload"]["used_picture"], true);
+  assert_eq!(sample(&v), [[255, 0, 0], [0, 255, 0]]);
+  v.change(json!({"op":"seek","tape_ms":400}));
+  assert_eq!(v.state["preload"]["used_picture"], true);
+  click(&mut v, "layer-contribution");
+  assert_eq!(v.state["preload"]["used_picture"], false);
+  assert_eq!(v.state["view"]["layer_background"], "grid");
+  click(&mut v, "layer-contribution");
+  assert_eq!(v.state["preload"]["used_picture"], true);
+  assert_eq!(sample(&v), [[0, 255, 0], [0, 0, 255]]);
   assert_eq!(
     render(&mut v, &root, "blue.png", 400).get_pixel(160, 90).0,
     [0, 0, 255]

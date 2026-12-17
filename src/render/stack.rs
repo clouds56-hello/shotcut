@@ -31,6 +31,26 @@ enum Media {
   Local,
 }
 
+fn active_layers(
+  stage: &Stage,
+  time: u64,
+) -> impl Iterator<Item = (&crate::scene::Placement, u64, crate::scene::Pose)> {
+  stage
+    .tracks
+    .iter()
+    .filter(|t| !t.hidden)
+    .filter_map(move |track| {
+      let p = track.at(time)?;
+      let local = p.local(time)?;
+      let pose = p.surface.pose_at(local);
+      (!p.surface.hidden && pose.opacity > 0.).then_some((p, local, pose))
+    })
+}
+
+fn frame_index(at: f64, fps: u32, count: usize) -> usize {
+  (clock::frame_at_rate(at as u64, u64::from(fps)) as usize).min(count - 1)
+}
+
 impl Bindings {
   pub(crate) fn compile(
     recipe: &Recipe,
@@ -111,6 +131,51 @@ impl Bindings {
       );
     }
     Ok(Self { entries, dir })
+  }
+
+  // Follow the same visible placements and nested clocks as the renderer.
+  // A seek in a long cut only needs metadata for the sampled inputs.
+  pub(super) fn preview_key(
+    &self,
+    key: &mut cache::Key,
+    stage: &Stage,
+    time: u64,
+    width: u32,
+  ) -> Result<(), String> {
+    key.add(&("scene", &stage.primary, stage.camera_at(time)))?;
+    let artwork = |key: &mut cache::Key, digest: &str, ext: &str| {
+      let path = crate::scene::assets::path(&self.dir, digest, ext).map_err(|e| e.to_string())?;
+      if !path.symlink_metadata().is_ok_and(|m| m.is_file()) {
+        return Err("Cannot inspect local artwork.".into());
+      }
+      key.media(&path)
+    };
+    for (p, local, _) in active_layers(stage, time) {
+      let binding = self.entries.get(&p.id).ok_or("Missing layer binding.")?;
+      key.add(&(p, binding.duration))?;
+      let at = p.time.source_ms(local, binding.duration);
+      match &binding.media {
+        Media::Video(path, offset) => {
+          key.media(path)?;
+          key.add(offset)?;
+        }
+        Media::Image(path) => key.media(path)?,
+        Media::Child(plan) => key.add(&plan.preview_key(at as u64, width, View::Program)?)?,
+        Media::Local => match &p.source {
+          Source::Frames { files, fps } => {
+            artwork(key, &files[frame_index(at, *fps, files.len())], "png")?;
+          }
+          Source::Animation { animation } => {
+            artwork(key, &animation.manifest, "json")?;
+            for image in &animation.images {
+              artwork(key, image, "png")?;
+            }
+          }
+          _ => {}
+        },
+      }
+    }
+    Ok(())
   }
 
   pub(super) fn key(&self, key: &mut cache::Key) -> Result<(), String> {

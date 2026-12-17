@@ -76,6 +76,10 @@ impl Preload {
     self.requested.elapsed().as_millis() as u64
   }
 
+  pub(super) fn used_picture(&self) {
+    self.hit.store(true, Ordering::Release);
+  }
+
   pub fn picture_ready(&self) {
     self.first_ready_ms.get_or_init(|| self.elapsed_ms());
   }
@@ -196,7 +200,7 @@ impl Preload {
       return None;
     }
     self.joined.store(joined, Ordering::Release);
-    self.hit.store(true, Ordering::Release);
+    self.used_picture();
     let picture = Picture {
       at: prepared.at,
       active: prepared.image,

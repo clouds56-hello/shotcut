@@ -41,6 +41,10 @@ impl FrameBudget {
     (mib * 1024 * 1024 / self.0).max(1)
   }
 
+  pub(super) fn paused_pairs(self) -> usize {
+    self.capacity(32).min(4)
+  }
+
   pub(super) fn queue_len(self, streaming: bool) -> usize {
     self
       .capacity(64)
@@ -214,6 +218,8 @@ mod tests {
         }
       }
     }
+    assert_eq!(FrameBudget::new(1280, true).paused_pairs(), 4);
+    assert_eq!(FrameBudget::new(1920, true).paused_pairs(), 2);
     assert!(FrameBudget::new(960, false).fits_replay(&(313..1813)));
     assert!(!FrameBudget::new(1920, true).fits_replay(&(313..1813)));
     assert!(FrameBudget::new(1920, true).fits_replay(&(0..200)));

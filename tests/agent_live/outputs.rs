@@ -374,6 +374,7 @@ fn output_comparison_samples_the_file_on_its_own_clock_and_preserves_the_cut() {
   ready(&v, b, 100);
   v.change(json!({"op":"transport","action":"jog","frames":-2}));
   ready(&v, b, 33);
+  assert_eq!(v.state["preload"]["used_picture"], true);
   v.change(json!({"op":"transport","action":"step_back"}));
   ready(&v, b, 0);
   v.change(json!({"op":"timeline_marks","action":"go_out"}));
@@ -411,6 +412,21 @@ fn output_comparison_samples_the_file_on_its_own_clock_and_preserves_the_cut() {
   assert!(v.state["view"]["output_comparison"].is_null());
   assert_eq!(v.state["edit"]["preview_revision"], 1);
   v.change(compare(b));
+  v.change(json!({"op":"seek","tape_ms":450}));
+  let baseline = v.state["view"]["frame_difference"].clone();
+  v.change(json!({"op":"seek","tape_ms":464}));
+  assert_eq!(v.state["tape_ms"], 464);
+  assert_eq!(v.state["preload"]["used_picture"], true);
+  assert_eq!(v.state["view"]["frame_difference"], baseline);
+  // Keep the output intact, then replace the source with another inode.
+  // Its bytes are identical, but the old pair is no longer trustworthy.
+  let source = root.join("media/sample.mp4");
+  fs::rename(&source, root.join("media/saved.mp4")).unwrap();
+  fs::copy(root.join("media/saved.mp4"), &source).unwrap();
+  v.change(json!({"op":"seek","tape_ms":450}));
+  ready(&v, b, 200);
+  assert_eq!(v.state["preload"]["used_picture"], false);
+  v.change(json!({"op":"seek","tape_ms":483}));
   let files = root.join("clips/.clip-review/renders");
   fs::rename(files.join("mid.mp4"), files.join("moved.mp4")).unwrap();
   v.change(json!({"op":"seek","tape_ms":450}));
@@ -419,6 +435,7 @@ fn output_comparison_samples_the_file_on_its_own_clock_and_preserves_the_cut() {
     "unavailable"
   );
   assert!(v.state["view"]["frame_difference"].is_null());
+  assert_eq!(v.state["preload"]["used_picture"], false);
   v.reject(compare(b));
   fs::write(files.join("mid.mp4"), b"changed").unwrap();
   v.reject(compare(b));
