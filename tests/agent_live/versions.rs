@@ -150,13 +150,17 @@ fn shared_playhead_maps_both_edits_and_clears_a_missing_reference() {
   assert_eq!(pair["a"]["tape_ms"], 600);
   assert_eq!(pair["b"]["tape_ms"], 800);
   assert_eq!(pair["a"]["source_ms"], pair["b"]["source_ms"]);
+  let matched = v.state["view"]["frame_difference"].clone();
+  assert_eq!(matched["changed_pixels"], 0);
   v.change(json!({"op":"edit","action":"switch","side":"a"}));
+  assert_eq!(v.state["view"]["frame_difference"], matched);
   assert_eq!(v.state["tape_ms"], 600);
   v.change(json!({"op":"edit","action":"switch","layout":"wipe"}));
   assert_eq!(v.state["version_view"]["layout"], "wipe");
   for (at, reason) in [(0, "trimmed"), (1250, "missing")] {
     v.change(json!({"op":"seek","tape_ms":at}));
     assert_eq!(v.state["version_view"]["b"]["status"], reason);
+    assert!(v.state["view"]["frame_difference"].is_null());
     assert_eq!(v.state["version_view"]["b"]["ready"], false);
     assert!(v.state["version_view"]["b"]["tape_ms"].is_null());
     v.reject(json!({"op":"edit","action":"switch","side":"b","layout":"single"}));
@@ -175,6 +179,7 @@ fn shared_playhead_maps_both_edits_and_clears_a_missing_reference() {
     let reply = v.call(json!({"op":"state"}));
     let state = &reply["state"];
     if state["tape_ms"].as_u64().unwrap() > 1250 && state["playing"] == true {
+      assert!(state["view"]["frame_difference"].is_null());
       for side in ["a", "b"] {
         assert_eq!(state["version_view"][side]["ready"], true);
         assert_eq!(state["version_view"][side]["tape_ms"], state["tape_ms"]);

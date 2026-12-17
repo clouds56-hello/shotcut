@@ -36,6 +36,51 @@ struct Picture {
   other: Option<Arc<gpui::RenderImage>>,
 }
 
+// A reference can have a gap or no match on an otherwise playable frame.
+// Only publish a pair once both decoders have finished the *same* request.
+fn paused_pair(
+  plan: &render::Plan,
+  reference: &drafts::Reference,
+  at: u64,
+  view: View,
+  width: u32,
+  cancel: &AtomicBool,
+) -> Result<Picture, String> {
+  let still = |plan: &render::Plan, time, input| {
+    render::Renderer::preview(plan, width)?
+      .paused(time, input, cancel)
+      .map(|(frame, _)| frame)
+  };
+  let target = reference.picture(at, view);
+  let read_reference = || {
+    target
+      .map(|(time, input)| still(&reference.plan, time, input))
+      .transpose()
+  };
+  let (active, other) = std::thread::scope(|scope| {
+    let worker = target.and_then(|_| {
+      std::thread::Builder::new()
+        .spawn_scoped(scope, read_reference)
+        .ok()
+    });
+    let active = still(plan, at, view)?;
+    let other = match worker {
+      Some(handle) => handle
+        .join()
+        .map_err(|_| "Reference frame worker stopped.")??,
+      None => read_reference()?,
+    };
+    Ok::<_, String>((active, other))
+  })?;
+  Ok(Picture {
+    at,
+    difference: other.as_ref().and_then(|f| Difference::between(&active, f)),
+    active: display_image(active)?,
+    coverage: None,
+    other: other.map(display_image).transpose()?,
+  })
+}
+
 pub(super) struct Playback {
   pub sequence: bool,
   pub paired_mark: Option<u64>,
@@ -189,6 +234,11 @@ impl Monitor {
           if cancel.load(Ordering::Acquire) {
             return Ok(());
           }
+          if let Some(reference) = &reference {
+            return send(Event::Picture(paused_pair(
+              &plan, reference, t, view, width, &cancel,
+            )?));
+          }
         }
         let mut other = reference
           .as_ref()
@@ -211,10 +261,7 @@ impl Monitor {
           };
           Ok(Picture {
             at,
-            difference: other
-              .as_ref()
-              .filter(|_| rate == 0.)
-              .and_then(|f| Difference::between(&active, f)),
+            difference: None,
             active: display_image(active)?,
             coverage: None,
             other: other.map(display_image).transpose()?,
