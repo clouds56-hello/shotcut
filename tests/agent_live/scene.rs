@@ -1270,6 +1270,17 @@ fn scene_track_lookup_follows_the_playhead_without_parking_the_cut() {
   assert_eq!(v.state["view"]["scene_inspector"], "line-19");
   assert_eq!(v.state["tape_ms"], 701);
   assert_eq!(v.state["edit"]["history"], history);
+  // Let the visible pool finish decoding before using the poster shortcut.
+  for _ in 0..5 {
+    if v.call(json!({"op":"window_frame"}))["data"]["previews_pending"] == false {
+      break;
+    }
+  }
+  click(&mut v, "option-pool-current-layer");
+  assert_eq!(v.state["view"]["scene_inspector"], "line-19");
+  assert_eq!(v.state["tape_ms"], 900);
+  assert_eq!(v.state["edit"]["history"], history);
+  v.change(json!({"op":"seek","tape_ms":701}));
   v.change(json!({"op":"view","library_query":"hidden"}));
   let reveal = v.state["view"]["library_reveal"].clone();
   assert_eq!(reveal, json!({"track":"overlay-v20","row":1}));

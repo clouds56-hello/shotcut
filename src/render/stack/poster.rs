@@ -1,19 +1,62 @@
-//! Retain the midpoint of a video input across sessions. Never write
-//! arbitrary scrub positions, detail strips or rendered composites here.
+//! One representative frame for a whole placement. A timed filmstrip,
+//! marked position or single frame request must always sample its own time.
 use super::*;
 use crate::library::storage;
 use sha2::{Digest, Sha256};
 use std::{
   fs,
   io::{Read, Write},
+  ops::Range,
 };
 
 const WIDTH: u32 = LayerInput::POSTER_WIDTH;
 const HEIGHT: u32 = WIDTH * 9 / 16;
 const BYTES: usize = (WIDTH * HEIGHT * 4) as usize;
+const HEADER: usize = 16;
 
 struct Poster {
   path: PathBuf,
+  range: Range<u64>,
+}
+
+struct Sample {
+  at: u64,
+  frame: LayerFrame,
+}
+
+// Sum squared alpha to favor legible shapes over a very faint wash.
+// Do this before adding a checkerboard or removing the fit margins.
+fn visibility(frame: &LayerFrame) -> u64 {
+  frame
+    .picture
+    .bgra
+    .as_chunks::<4>()
+    .0
+    .iter()
+    .map(|p| u64::from(p[3]).pow(2))
+    .sum()
+}
+
+fn probes(range: Range<u64>) -> Vec<u64> {
+  if range.is_empty() {
+    return Vec::new();
+  }
+  let length = range.end - range.start;
+  let middle = range.start + length / 2;
+  if length <= 9 {
+    return range.filter(|&t| t != middle).collect();
+  }
+  // A handful of samples can share one decoder on short effects.
+  // Keep long clips bounded even when every probe needs a fresh seek.
+  let steps: &[u64] = if length > 6000 {
+    &[0, 10, 30, 40]
+  } else {
+    &[0, 5, 10, 16, 24, 30, 35, 40]
+  };
+  steps
+    .iter()
+    .map(|&n| range.start + ((u128::from(length) * u128::from(n) / 40) as u64).min(length - 1))
+    .collect()
 }
 
 impl LayerInput {
@@ -21,63 +64,110 @@ impl LayerInput {
 
   fn poster(&self, at: u64) -> Option<Poster> {
     let p = &self.stage.tracks[0].placements[0];
-    if at != p.start_ms + (p.end_ms - p.start_ms) / 2 {
+    let length = p.end_ms - p.start_ms;
+    if at != p.start_ms + length / 2 {
       return None;
     }
     let binding = self.bindings.entries.get(&p.id)?;
     let Media::Video(path, offset) = &binding.media else {
       return None;
     };
-    let ms = p.time.source_ms(p.local(at)?, binding.duration);
-    let ms = clock::recording_ms(*offset, *offset + binding.duration, ms).floor() as u64;
-    let mut key = cache::Key::new("layer-poster-1");
+    // Equal midpoint timestamps need not have the same alternatives.
+    // Key the entire source interval and clock, independent of placement.
+    let mut key = cache::Key::new("layer-poster-2");
     key.media(path).ok()?;
-    key.add(&(ms, WIDTH)).ok()?;
+    key
+      .add(&(offset, binding.duration, &p.time, length, WIDTH))
+      .ok()?;
     let root = self.bindings.dir.parent()?.parent()?;
     let folder = storage::folder(root, &[".clip-review", "cache", "layer-posters"]).ok()?;
     Some(Poster {
       path: folder.join(key.finish()),
+      range: p.start_ms..p.end_ms,
     })
   }
 
   pub(crate) fn cached_poster(&self, at: u64) -> Option<LayerFrame> {
-    self.poster(at)?.read()
+    Some(self.poster(at)?.read()?.frame)
   }
 
-  pub(crate) fn strip_frames(
-    &self,
-    times: &[u64],
-    width: u32,
-  ) -> Result<Vec<Option<LayerFrame>>, String> {
-    let ([at], WIDTH) = (times, width) else {
-      return self.frames(times, width);
+  fn exact_frame(&self, at: u64, width: u32) -> Option<LayerFrame> {
+    self.frames(&[at], width).ok()?.pop()?
+  }
+
+  fn choose(&self, at: u64, range: Range<u64>) -> Option<Sample> {
+    let mut best = Sample {
+      at,
+      frame: self.exact_frame(at, WIDTH)?,
     };
-    let Some(slot) = self.poster(*at) else {
-      return self.frames(times, width);
-    };
-    if let Some(frame) = slot.read() {
-      return Ok(vec![Some(frame)]);
+    let center = visibility(&best.frame);
+    // About fourteen opaque pixels at poster resolution. Keep a normal
+    // midpoint, including small handwriting, without probing its neighbors.
+    if center >= 14 * 255 * 255 {
+      return Some(best);
     }
-    let frames = self.frames(times, width)?;
-    if let [Some(frame)] = frames.as_slice()
-      && self
-        .poster(*at)
-        .is_some_and(|current| current.path == slot.path)
+    let times = probes(range);
+    let mut score = center.saturating_mul(2);
+    if !times.is_empty()
+      && let Ok(frames) = self.frames(&times, WIDTH)
     {
-      let _ = slot.write(frame);
+      for (time, frame) in times.into_iter().zip(frames) {
+        let Some(frame) = frame else { continue };
+        let visible = visibility(&frame);
+        if visible > score {
+          score = visible;
+          best = Sample { at: time, frame };
+        }
+      }
     }
-    Ok(frames)
+    Some(best)
+  }
+
+  // Use the small sample to choose the time at every display resolution.
+  // Never probe beyond the sequence end when the placement is truncated.
+  pub(crate) fn representative(&self, at: u64, width: u32) -> Option<(u64, LayerFrame)> {
+    let p = &self.stage.tracks[0].placements[0];
+    let binding = self.bindings.entries.get(&p.id)?;
+    let moving = match &p.source {
+      Source::Clip { .. } => matches!(binding.media, Media::Video(..)),
+      Source::Frames { files, .. } => files.len() > 1,
+      Source::Sequence { .. } | Source::Animation { .. } => true,
+      _ => false,
+    };
+    if !moving || at != p.start_ms + (p.end_ms - p.start_ms) / 2 {
+      return Some((at, self.exact_frame(at, width)?));
+    }
+    let slot = self.poster(at);
+    let chosen = if let Some(hit) = slot.as_ref().and_then(Poster::read) {
+      hit
+    } else {
+      let selected = self.choose(at, p.start_ms..p.end_ms)?;
+      if let Some(slot) = slot
+        && self
+          .poster(at)
+          .is_some_and(|current| current.path == slot.path)
+      {
+        let _ = slot.write(&selected);
+      }
+      selected
+    };
+    let frame = if width == WIDTH {
+      chosen.frame
+    } else {
+      self.exact_frame(chosen.at, width)?
+    };
+    Some((chosen.at, frame))
   }
 }
 
 impl Poster {
-  fn read(&self) -> Option<LayerFrame> {
+  fn read(&self) -> Option<Sample> {
     let info = self.path.symlink_metadata().ok()?;
-    if !info.is_file() || info.len() != (8 + BYTES + 32) as u64 {
+    if !info.is_file() || info.len() != (HEADER + BYTES + 32) as u64 {
       return None;
     }
     let mut file = fs::File::open(&self.path).ok()?;
-    let mut data = vec![0; BYTES + 8];
+    let mut data = vec![0; BYTES + HEADER];
     let mut hash = [0; 32];
     file.read_exact(&mut data).ok()?;
     file.read_exact(&mut hash).ok()?;
@@ -86,22 +176,32 @@ impl Poster {
     }
     let size = &data[BYTES..];
     let w = u32::from_le_bytes(size[..4].try_into().ok()?);
-    let h = u32::from_le_bytes(size[4..].try_into().ok()?);
-    if w == 0 || h == 0 {
+    let h = u32::from_le_bytes(size[4..8].try_into().ok()?);
+    let offset = u64::from_le_bytes(size[8..].try_into().ok()?);
+    let at = self.range.start.checked_add(offset)?;
+    if !self.range.contains(&at) || w == 0 || h == 0 {
       return None;
     }
     data.truncate(BYTES);
-    Some(LayerFrame {
-      picture: Frame {
-        width: WIDTH,
-        height: HEIGHT,
-        bgra: data,
+    Some(Sample {
+      at,
+      frame: LayerFrame {
+        picture: Frame {
+          width: WIDTH,
+          height: HEIGHT,
+          bgra: data,
+        },
+        source_size: Some((w, h)),
       },
-      source_size: Some((w, h)),
     })
   }
 
-  fn write(&self, frame: &LayerFrame) -> std::io::Result<()> {
+  fn write(&self, sample: &Sample) -> std::io::Result<()> {
+    if !self.range.contains(&sample.at) {
+      return Ok(());
+    }
+    let frame = &sample.frame;
+    let offset = sample.at - self.range.start;
     let Some((w, h)) = frame.source_size else {
       return Ok(());
     };
@@ -117,6 +217,7 @@ impl Poster {
       frame.picture.bgra.as_slice(),
       &w.to_le_bytes(),
       &h.to_le_bytes(),
+      &offset.to_le_bytes(),
     ] {
       file.write_all(part)?;
       hash.update(part);
@@ -151,6 +252,84 @@ mod tests {
   }
 
   #[test]
+  fn probes_keep_to_distinct_instants_inside_the_placement() {
+    for length in [0, 1, 2, 3, 8, 9, 10, 23, 6000, 6001, u64::MAX] {
+      let range = (u64::MAX - length)..u64::MAX;
+      let times = probes(range.clone());
+      assert!(times.windows(2).all(|p| p[0] < p[1]));
+      assert!(times.iter().all(|t| range.contains(t)));
+      assert!(!times.contains(&(range.start + length / 2)));
+      assert_eq!(
+        times.len(),
+        match length {
+          0..=9 => length.saturating_sub(1) as usize,
+          10..=6000 => 8,
+          _ => 4,
+        }
+      );
+    }
+  }
+
+  #[test]
+  #[ignore = "requires Metal and FFmpeg"]
+  fn a_flash_can_represent_a_placement_without_changing_timed_frames() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("flash.mov");
+    let mut encoder = crate::render::process::ffmpeg()
+      .args([
+        "-f",
+        "rawvideo",
+        "-pixel_format",
+        "rgba",
+        "-video_size",
+        "128x72",
+        "-framerate",
+        "10",
+        "-i",
+        "pipe:0",
+        "-c:v",
+        "qtrle",
+        "-pix_fmt",
+        "argb",
+      ])
+      .arg(&path)
+      .stdin(std::process::Stdio::piped())
+      .spawn()
+      .unwrap();
+    let mut stdin = encoder.stdin.take().unwrap();
+    for i in 0..16 {
+      let pixel = match i {
+        0 | 13 => [255, 0, 0, 255],
+        7 => [0, 255, 0, 255],
+        _ => [0; 4],
+      };
+      stdin.write_all(&pixel.repeat(BYTES / 4)).unwrap();
+    }
+    drop(stdin);
+    assert!(encoder.wait().unwrap().success());
+    let mut layer = movie(&path);
+    assert_eq!(visibility(&layer.exact_frame(500, WIDTH).unwrap()), 0);
+    for width in [WIDTH, 256, 640] {
+      let (at, frame) = layer.representative(500, width).unwrap();
+      assert_eq!(at, 600);
+      assert_eq!(frame.picture.width, width);
+      assert!(frame.picture.bgra[1] > 240);
+      assert_eq!(layer.poster(500).unwrap().read().unwrap().at, at);
+    }
+    assert_eq!(visibility(&layer.exact_frame(500, WIDTH).unwrap()), 0);
+    layer.stage.tracks[0].placements[0].time.rate = 0.5;
+    let (at, empty) = layer.representative(500, WIDTH).unwrap();
+    assert_eq!(at, 500);
+    assert_eq!(visibility(&empty), 0);
+    let p = &mut layer.stage.tracks[0].placements[0];
+    p.time.rate = 1.;
+    p.end_ms = 500;
+    let (at, empty) = layer.representative(250, WIDTH).unwrap();
+    assert_eq!(at, 250);
+    assert_eq!(visibility(&empty), 0);
+  }
+
+  #[test]
   fn posters_follow_recording_time_and_file_replacements() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("take.mov");
@@ -164,14 +343,18 @@ mod tests {
       bgra: vec![33; BYTES],
     };
     file
-      .write(&LayerFrame {
-        picture,
-        source_size: Some((512, 64)),
+      .write(&Sample {
+        at: 600,
+        frame: LayerFrame {
+          picture,
+          source_size: Some((512, 64)),
+        },
       })
       .unwrap();
     let p = &mut layer.stage.tracks[0].placements[0];
     p.start_ms += 3000;
     p.end_ms += 3000;
+    assert_eq!(layer.poster(3500).unwrap().read().unwrap().at, 3600);
     let frame = layer.cached_poster(3500).unwrap();
     assert_eq!(frame.source_size, Some((512, 64)));
     assert_eq!(frame.picture.bgra, vec![33; BYTES]);

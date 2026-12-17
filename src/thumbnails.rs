@@ -4,7 +4,7 @@ use crate::{
   media::{self, PreparedMedia},
 };
 use gpui::{App, AppContext, RenderImage, Window};
-pub(crate) use layers::{LayerBatch, ROW_LIMIT};
+pub(crate) use layers::{LayerBatch, LayerSample, ROW_LIMIT};
 use std::{
   cell::RefCell,
   collections::{HashMap, VecDeque},
@@ -138,7 +138,14 @@ struct Cache {
 struct Thumbnail {
   key: FrameKey,
   poster: bool,
+  sample_ms: u64,
   image: Option<Arc<RenderImage>>,
+}
+
+impl Thumbnail {
+  fn sample(&self) -> Option<(u64, Arc<RenderImage>)> {
+    Some((self.sample_ms, self.image.clone()?))
+  }
 }
 
 impl Cache {
@@ -280,8 +287,8 @@ impl Thumbnails {
     plan: impl Fn() -> Option<crate::render::LayerInput>,
     window: &Window,
     cx: &App,
-  ) -> Option<Arc<RenderImage>> {
-    self.request(
+  ) -> Option<(u64, Arc<RenderImage>)> {
+    self.request_sample(
       Source::Layer(key, &plan),
       at_ms,
       Target::tile(width, window.viewport_size().height.into()),
@@ -445,6 +452,19 @@ impl Thumbnails {
     window: &Window,
     cx: &App,
   ) -> Option<Arc<RenderImage>> {
+    self
+      .request_sample(source, at_ms, target, window, cx)
+      .map(|(_, image)| image)
+  }
+
+  fn request_sample(
+    &self,
+    source: Source<'_>,
+    at_ms: u64,
+    target: Target,
+    window: &Window,
+    cx: &App,
+  ) -> Option<(u64, Arc<RenderImage>)> {
     let (at_ms, poster) = match source {
       Source::Layer(..) | Source::Render(_) => (at_ms, true),
       Source::Image(_) => (0, true),
@@ -474,15 +494,14 @@ impl Thumbnails {
       && (frame.image.is_some() || large)
     {
       return frame
-        .image
-        .clone()
-        .or_else(|| Cache::touch(&mut cache.frames, requested)?.image.clone());
+        .sample()
+        .or_else(|| Cache::touch(&mut cache.frames, requested)?.sample());
     }
     let fallback = if let Some(frame) = Cache::touch(&mut cache.frames, requested) {
       if !large {
-        return frame.image.clone();
+        return frame.sample();
       }
-      frame.image.clone()
+      frame.sample()
     } else {
       None
     };
@@ -548,24 +567,22 @@ impl Thumbnails {
         Job::Render(saved) => {
           let path = saved.path()?;
           if saved.frame {
-            return Some((None, photo(&path)));
+            return Some((None, photo(&path), at_ms));
           }
           Pictures::open(&path, None)?
         }
         Job::Layer(plan) => {
-          let mut frame = plan?
-            .frames(&[at_ms], if large { 640 } else { 256 })
-            .ok()?
-            .pop()??;
+          let (sample_ms, mut frame) =
+            plan?.representative(at_ms, if large { 640 } else { 256 })?;
           layers::trim_wide_input(&mut frame.picture, frame.source_size);
-          return Some((None, layers::thumbnail(frame.picture)));
+          return Some((None, layers::thumbnail(frame.picture), sample_ms));
         }
-        Job::Image(path) => return Some((None, photo(&path))),
+        Job::Image(path) => return Some((None, photo(&path), at_ms)),
         Job::Clip(path, clip) => prepared.or_else(|| Pictures::open(&path, Some(&clip)))?,
         Job::File(path) => prepared.or_else(|| Pictures::open(&path, None))?,
       };
       let image = media.image(at_ms, if large { 640 } else { 240 });
-      Some((Some(media), image))
+      Some((Some(media), image, at_ms))
     });
     window
       .spawn(cx, async move |cx| {
@@ -578,7 +595,8 @@ impl Thumbnails {
             Target::Primary => cache.primary.retain(|frame| *frame != key),
           }
           if cache.generation == generation {
-            let image = result.and_then(|(media, image)| {
+            let sample_ms = result.as_ref().map_or(at_ms, |r| r.2);
+            let image = result.and_then(|(media, image, _)| {
               let Some(media) = media else { return image };
               if let AssetKey::File(path) = &key.asset {
                 cache.files.insert(path.clone(), media.info);
@@ -588,7 +606,12 @@ impl Thumbnails {
               }
               image
             });
-            let frame = Thumbnail { key, poster, image };
+            let frame = Thumbnail {
+              key,
+              poster,
+              image,
+              sample_ms,
+            };
             let discarded = if large {
               cache.insert_large(frame)
             } else {
@@ -633,6 +656,7 @@ mod tests {
         source_ms: at as u64,
       },
       poster: true,
+      sample_ms: 0,
       image: None,
     };
     cache.insert(frame(1));
@@ -658,6 +682,7 @@ mod tests {
         source_ms: u64::from(poster),
       },
       poster,
+      sample_ms: 0,
       image: None,
     };
     for index in 0..TAPE_THUMBNAILS {

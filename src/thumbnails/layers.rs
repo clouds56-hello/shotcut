@@ -20,10 +20,19 @@ static POSTER_DECODERS: std::sync::LazyLock<usize> = std::sync::LazyLock::new(||
 });
 
 type Picture = Option<Arc<RenderImage>>;
+
+// A whole-placement cover can intentionally show a different instant.
+// Keep its pixels out of timed strips even at the same midpoint.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub(crate) enum LayerSample {
+  Exact,
+  Poster,
+}
+
 #[derive(Default)]
 pub(super) struct StripCache {
   clock: u64,
-  entries: HashMap<(Arc<str>, u64), (u64, Picture)>,
+  entries: HashMap<(Arc<str>, u64, LayerSample), (u64, Picture)>,
   loading: HashSet<Arc<str>>,
   reading: HashSet<Arc<str>>,
   misses: HashSet<Arc<str>>,
@@ -46,9 +55,9 @@ impl StripCache {
     }
   }
 
-  fn insert(&mut self, key: Arc<str>, at: u64, image: Picture) -> Picture {
+  fn insert(&mut self, key: Arc<str>, at: u64, kind: LayerSample, image: Picture) -> Picture {
     self.clock += 1;
-    if let Some((_, old)) = self.entries.insert((key, at), (self.clock, image)) {
+    if let Some((_, old)) = self.entries.insert((key, at, kind), (self.clock, image)) {
       return old;
     }
     if self.entries.len() <= LIMIT {
@@ -56,7 +65,7 @@ impl StripCache {
     }
     let oldest = self.entries.iter().min_by_key(|(_, v)| v.0)?.0.clone();
     let image = self.entries.remove(&oldest)?.1;
-    if self.wide.contains_key(&oldest.0) && !self.entries.keys().any(|(k, _)| *k == oldest.0) {
+    if self.wide.contains_key(&oldest.0) && !self.entries.keys().any(|(k, ..)| *k == oldest.0) {
       self.wide.remove(&oldest.0);
     }
     image
@@ -66,6 +75,7 @@ impl StripCache {
 pub(crate) struct LayerBatch {
   key: Arc<str>,
   missing: Vec<u64>,
+  kind: LayerSample,
   width: u32,
 }
 
@@ -78,6 +88,7 @@ impl Thumbnails {
     &self,
     key: &Arc<str>,
     times: &[u64],
+    kind: LayerSample,
     display_width: f32,
     decode: bool,
   ) -> (Vec<Picture>, Option<LayerBatch>) {
@@ -101,7 +112,7 @@ impl Thumbnails {
     let mut missing = vec![];
     let mut images = Vec::with_capacity(times.len());
     for &at in times {
-      let entry = store.entries.get_mut(&(key.clone(), at));
+      let entry = store.entries.get_mut(&(key.clone(), at, kind));
       let (image, needed) = if let Some((used, image)) = entry {
         store.clock += 1;
         *used = store.clock;
@@ -120,6 +131,7 @@ impl Thumbnails {
     let batch = (!missing.is_empty()).then(|| LayerBatch {
       key: key.clone(),
       missing,
+      kind,
       width,
     });
     (images, batch)
@@ -135,7 +147,8 @@ impl Thumbnails {
     for (batch, p) in batches {
       let mut cache = self.0.borrow_mut();
       let store = &mut cache.layers;
-      let midpoint = batch.width == WIDTH
+      let midpoint = batch.kind == LayerSample::Poster
+        && batch.width == WIDTH
         && batch.missing.as_slice() == [p.start_ms + (p.end_ms - p.start_ms) / 2]
         && matches!(p.source, crate::scene::Source::Clip { .. });
       let budget = if midpoint { *POSTER_DECODERS } else { DECODERS };
@@ -173,6 +186,7 @@ impl Thumbnails {
     let LayerBatch {
       key,
       mut missing,
+      kind,
       width,
     } = batch;
     if missing.len() > BATCH {
@@ -188,9 +202,12 @@ impl Thumbnails {
     let task = cx.background_spawn(async move {
       let mut frames = if read_only {
         vec![Some(input?.cached_poster(missing[0])?)]
+      } else if kind == LayerSample::Poster {
+        debug_assert_eq!(missing.len(), 1);
+        vec![input.and_then(|s| s.representative(missing[0], width).map(|(_, frame)| frame))]
       } else {
         input
-          .and_then(|s| s.strip_frames(&missing, width).ok())
+          .and_then(|s| s.frames(&missing, width).ok())
           .unwrap_or_default()
       }
       .into_iter();
@@ -227,7 +244,7 @@ impl Thumbnails {
               cache.layers.wide.entry(key.clone()).or_insert(ratio);
             }
             for (at, frame) in result {
-              if let Some(old) = cache.layers.insert(key.clone(), at, frame) {
+              if let Some(old) = cache.layers.insert(key.clone(), at, kind, frame) {
                 cx.drop_image(old, Some(window));
               }
             }
@@ -328,27 +345,47 @@ mod tests {
     {
       let mut cache = images.0.borrow_mut();
       cache.layers.wide.insert(k.clone(), 8.);
-      cache.layers.insert(k.clone(), 100, thumbnail(blank(WIDTH)));
-      cache.layers.insert(k.clone(), 200, None);
+      cache
+        .layers
+        .insert(k.clone(), 100, LayerSample::Exact, thumbnail(blank(WIDTH)));
+      cache
+        .layers
+        .insert(k.clone(), 200, LayerSample::Exact, None);
     }
-    let (low, playing) = images.layer_strip(&k, &[100], 160., false);
+    let (cover, batch) = images.layer_strip(&k, &[100], LayerSample::Poster, 18., true);
+    assert!(cover[0].is_none());
+    assert_eq!(batch.unwrap().kind, LayerSample::Poster);
+    let (low, playing) = images.layer_strip(&k, &[100], LayerSample::Exact, 160., false);
     assert!(low[0].is_some() && playing.is_none());
-    assert!(images.layer_strip(&k, &[100], 18., true).1.is_none());
-    let (visible, batch) = images.layer_strip(&k, &[100, 200, 300], 160., true);
+    assert!(
+      images
+        .layer_strip(&k, &[100], LayerSample::Exact, 18., true)
+        .1
+        .is_none()
+    );
+    let (visible, batch) = images.layer_strip(&k, &[100, 200, 300], LayerSample::Exact, 160., true);
     assert!(visible[0].is_some());
     let batch = batch.unwrap();
     assert_eq!(batch.missing, [100, 300]);
     assert!(batch.width > WIDTH);
-    let old = images
-      .0
-      .borrow_mut()
-      .layers
-      .insert(k.clone(), 100, thumbnail(blank(batch.width)));
+    let old = images.0.borrow_mut().layers.insert(
+      k.clone(),
+      100,
+      LayerSample::Exact,
+      thumbnail(blank(batch.width)),
+    );
     assert!(old.is_some());
-    assert!(images.layer_strip(&k, &[100, 200], 160., true).1.is_none());
+    assert!(
+      images
+        .layer_strip(&k, &[100, 200], LayerSample::Exact, 160., true)
+        .1
+        .is_none()
+    );
     let mut cache = images.0.borrow_mut();
     for time in 0..LIMIT {
-      cache.layers.insert("normal".into(), time as u64, None);
+      cache
+        .layers
+        .insert("normal".into(), time as u64, LayerSample::Exact, None);
     }
     assert!(cache.layers.wide.is_empty());
   }

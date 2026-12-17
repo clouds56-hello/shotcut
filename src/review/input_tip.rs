@@ -1,4 +1,4 @@
-//! Inspect a narrow input at its midpoint without touching the transport.
+//! Inspect a narrow input without touching the transport.
 //! Resolve time and source from the current cut only when the pointer rests.
 use super::*;
 use gpui::WeakEntity;
@@ -31,7 +31,7 @@ impl Render for Preview {
       return div();
     }
     let scene = v.tape.recipe.scene.as_deref();
-    let (title, source, start, end, hidden, frame) = match &self.input {
+    let (title, source, start, end, hidden, frame, poster_time) = match &self.input {
       Input::Shot { row, .. } => {
         let Some(&key) = v.visible.get(*row) else {
           return div();
@@ -53,6 +53,7 @@ impl Render for Preview {
           span.end,
           scene.is_some_and(|s| s.primary.hidden),
           frame,
+          None,
         )
       }
       Input::Layer { track, id } => {
@@ -68,9 +69,10 @@ impl Render for Preview {
         }
         let at = p.start_ms + (end - p.start_ms) / 2;
         let key = v.layer_poster_key(p);
-        let frame = v
+        let (poster_time, frame) = v
           .thumbnails
-          .layer_poster(&key, at, 256., || v.layer_input(p), window, cx);
+          .layer_poster(&key, at, 256., || v.layer_input(p), window, cx)
+          .unzip();
         let name = if t.name.is_empty() { &t.id } else { &t.name };
         (
           format!("V{} · {name}", track + 2),
@@ -79,6 +81,7 @@ impl Render for Preview {
           p.end_ms,
           t.hidden || p.surface.hidden,
           frame,
+          poster_time,
         )
       }
     };
@@ -120,6 +123,14 @@ impl Render for Preview {
           .flex()
           .gap_1()
           .child(line(title).flex_1().text_color(rgb(ACCENT)))
+          .when_some(poster_time, |d, ms| {
+            d.child(
+              div()
+                .flex_none()
+                .text_color(rgb(MUTED))
+                .child(format!("Poster {}", format_time(ms))),
+            )
+          })
           .when(hidden, |d| {
             d.child(div().text_color(rgb(GOLD)).child("Hidden"))
           }),

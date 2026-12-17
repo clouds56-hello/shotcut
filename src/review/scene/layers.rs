@@ -260,7 +260,15 @@ impl Review {
     let mut keys = self.tape.layers.posters.borrow_mut();
     keys
       .entry(p.id.clone())
-      .or_insert_with(|| control::fingerprint(&(&p.source, &p.time, p.start_ms)).into())
+      .or_insert_with(|| {
+        control::fingerprint(&(
+          &p.source,
+          &p.time,
+          p.start_ms,
+          p.end_ms.min(self.tape.duration()),
+        ))
+        .into()
+      })
       .clone()
   }
 
@@ -276,6 +284,7 @@ impl Review {
     };
     crate::render::LayerInput::new(
       p,
+      self.tape.duration(),
       clips,
       self.source_dir.as_deref()?,
       &self.clips_dir,

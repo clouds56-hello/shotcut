@@ -177,9 +177,9 @@ impl Review {
     }
     let browsing = self.browsed_track().is_some();
     let wide_width = f32::from(layout.width.saturating_sub(18));
-    let frame = if reachable {
+    let key = self.layer_poster_key(p);
+    let sample = if reachable {
       let at = p.start_ms + (end - p.start_ms) / 2;
-      let key = self.layer_poster_key(p);
       self.thumbnails.layer_poster(
         &key,
         at,
@@ -195,6 +195,13 @@ impl Review {
     } else {
       None
     };
+    let (poster_time, frame) = sample.unzip();
+    if let Some(ms) = poster_time {
+      tip.push_str(&format!(
+        "\nOption-click to go to the poster at {}",
+        format_time(ms)
+      ));
+    }
     let wide = !layout.is_grid
       && frame.as_ref().is_some_and(|image| {
         let size = image.size(0);
@@ -345,7 +352,7 @@ impl Review {
       d.role(gpui::Role::Button)
         .cursor_pointer()
         .hover(|d| d.bg(rgb(RAISED)))
-        .on_click(move |_, w, cx| {
+        .on_click(move |event, w, cx| {
           let _ = weak.update(cx, |v, cx| {
             if v.preview.is_none() || v.tape.dragging() || v.scrub.is_some() || v.notes.composing()
             {
@@ -363,7 +370,15 @@ impl Review {
             if p.start_ms >= v.tape.duration() {
               return;
             }
-            let seek = p.local(v.scene_time()).is_none().then_some(p.start_ms);
+            let seek = if event.modifiers().alt {
+              let Some(ms) = poster_time else { return };
+              if p.local(ms).is_none() || ms >= v.tape.duration() || v.layer_poster_key(p) != key {
+                return;
+              }
+              Some(ms)
+            } else {
+              p.local(v.scene_time()).is_none().then_some(p.start_ms)
+            };
             v.select_timeline(cx);
             if let Some(ms) = seek {
               v.seek_tape(ms, 0., cx)

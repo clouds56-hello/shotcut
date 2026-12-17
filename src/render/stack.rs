@@ -218,6 +218,7 @@ pub(crate) struct LayerFrame {
 impl LayerInput {
   pub(crate) fn new(
     placement: &crate::scene::Placement,
+    sequence_end: u64,
     clips: &[Clip],
     source: &Path,
     root: &Path,
@@ -236,6 +237,13 @@ impl LayerInput {
     stage.check_inputs(owner, clips)?;
     let by_id = clips.iter().map(|c| (c.segment_id.as_str(), c)).collect();
     let bindings = Bindings::bind(&stage, &by_id, source, root)?;
+    // Keep the original input clock and keys even when the sequence
+    // ends inside a placement. A representative stays on the visible part.
+    let p = &mut stage.tracks[0].placements[0];
+    p.end_ms = p.end_ms.min(sequence_end);
+    if p.start_ms >= p.end_ms {
+      return Err("Input lies outside this sequence.".into());
+    }
     Ok(Self { stage, bindings })
   }
 

@@ -5,7 +5,7 @@ use crate::review::{
   filmstrip::{FrameGrid, Tile},
   viewport::Viewport,
 };
-use crate::thumbnails::ROW_LIMIT;
+use crate::thumbnails::{LayerSample, ROW_LIMIT};
 use gpui::{ObjectFit, img};
 
 type Requests<'a> = Vec<(crate::thumbnails::LayerBatch, &'a Placement)>;
@@ -110,7 +110,19 @@ impl Strip {
     let times: Vec<_> = tiles.iter().map(|t| t.source_ms).collect();
     let decode = editor.transport_rate() == 0. && !editor.viewer.dragging();
     let widest = tiles.iter().map(|t| t.width).fold(0., f32::max);
-    let (frames, batch) = editor.thumbnails.layer_strip(&key, &times, widest, decode);
+    let end = p.end_ms.min(self.view.duration());
+    let kind = if self.mode == TimelineThumbnails::Filmstrip
+      && times.as_slice() == [p.start_ms + (end - p.start_ms) / 2]
+      && p.start_ms >= self.view.start()
+      && end <= self.view.end()
+    {
+      LayerSample::Poster
+    } else {
+      LayerSample::Exact
+    };
+    let (frames, batch) = editor
+      .thumbnails
+      .layer_strip(&key, &times, kind, widest, decode);
     if let Some(batch) = batch {
       requests.push((batch, p))
     }
