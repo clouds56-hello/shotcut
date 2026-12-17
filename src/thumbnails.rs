@@ -1,8 +1,10 @@
+mod layers;
 use crate::{
   library::Clip,
   media::{self, PreparedMedia},
 };
 use gpui::{App, AppContext, RenderImage, Window};
+pub(crate) use layers::{LayerBatch, ROW_LIMIT};
 use std::{
   cell::RefCell,
   collections::{HashMap, VecDeque},
@@ -58,6 +60,7 @@ impl From<&PreparedMedia> for FileInfo {
 #[derive(Default)]
 struct Cache {
   files: HashMap<PathBuf, FileInfo>,
+  layers: layers::StripCache,
   generation: u64,
   frames: VecDeque<Thumbnail>,
   large: VecDeque<Thumbnail>,
@@ -127,7 +130,7 @@ enum Source<'a> {
   Render(&'a crate::render::output::Poster),
   Clip(&'a Path, &'a Clip),
   File(&'a Path),
-  Layer(&'a str, &'a dyn Fn() -> Option<crate::render::Plan>),
+  Layer(&'a str, &'a dyn Fn() -> Option<crate::render::LayerInput>),
 }
 
 #[derive(Clone)]
@@ -160,7 +163,7 @@ impl Thumbnails {
   #[cfg(feature = "visual-tests")]
   pub fn pending(&self) -> bool {
     let cache = self.0.borrow();
-    cache.pool.is_some() || cache.strip.is_some()
+    cache.pool.is_some() || cache.strip.is_some() || cache.layers.pending()
   }
 
   pub fn clip_frame(
@@ -187,7 +190,7 @@ impl Thumbnails {
     key: &str,
     at_ms: u64,
     width: f32,
-    plan: impl Fn() -> Option<crate::render::Plan>,
+    plan: impl Fn() -> Option<crate::render::LayerInput>,
     window: &Window,
     cx: &App,
   ) -> Option<Arc<RenderImage>> {
@@ -223,6 +226,7 @@ impl Thumbnails {
     cache.generation += 1;
     cache.strip_asset = None;
     cache.files.clear();
+    cache.layers.clear(cx);
     let Cache { frames, large, .. } = &mut *cache;
     for frame in frames.drain(..).chain(large.drain(..)) {
       if let Some(image) = frame.image {
@@ -428,7 +432,7 @@ impl Thumbnails {
         .map(|(_, asset)| asset),
     };
     enum Job {
-      Layer(Option<Box<crate::render::Plan>>),
+      Layer(Option<Box<crate::render::LayerInput>>),
       Image(PathBuf),
       Render(crate::render::output::Poster),
       File(PathBuf),
@@ -455,18 +459,11 @@ impl Thumbnails {
           media::prepare_file(&path).ok()?
         }
         Job::Layer(plan) => {
-          let output = crate::render::frame(
-            plan.as_deref()?,
-            at_ms,
-            if large { 640 } else { 256 },
-            crate::render::View::Program,
-          )
-          .ok()?;
-          let pixels = image::RgbaImage::from_raw(output.width, output.height, output.bgra)?;
-          return Some((
-            None,
-            Some(Arc::new(RenderImage::new([image::Frame::new(pixels)]))),
-          ));
+          let frame = plan?
+            .frames(&[at_ms], if large { 640 } else { 256 })
+            .ok()?
+            .pop()??;
+          return Some((None, layers::thumbnail(frame)));
         }
         Job::Image(path) => return Some((None, photo(&path))),
         Job::Clip(path, clip) => prepared.or_else(|| media::prepare_media(&path, &clip).ok())?,

@@ -575,3 +575,83 @@ fn scene_review_follows_the_selected_input_and_keeps_the_working_cut() {
   assert_eq!(v.state["view"]["scene_inspector"], "panel");
   assert_eq!(v.call(list)["data"], before);
 }
+
+#[cfg(feature = "visual-tests")]
+#[test]
+#[ignore = "reads layer filmstrips from an offscreen native viewer"]
+fn scene_input_strips_follow_time_edits_and_display_preferences() {
+  let (_folder, root, mut v) = fixture();
+  let paths = ["head.png", "tail.png"].map(|name| root.join(name));
+  for (path, rgba) in paths.iter().zip([[242u8, 12, 16, 255], [16, 245, 12, 255]]) {
+    image::RgbaImage::from_pixel(160, 90, image::Rgba(rgba))
+      .save(path)
+      .unwrap();
+  }
+  let frames = v.change(json!({"op":"scene","action":"import_frames","paths":paths,"fps":2}));
+  v.change(json!({"op":"scene","action":"apply","edits":[
+    {"action":"track","id":"input"},
+    {"action":"insert","track":"input","placement":{"id":"held","start_ms":0,"end_ms":1360,
+      "source":frames["source"]}},
+    {"action":"track","id":"overlay"},
+    {"action":"insert","track":"overlay","placement":{"id":"blue","start_ms":0,"end_ms":1360,
+      "source":{"kind":"solid","color":[0,0,1,1]}}}
+  ]}));
+  let history = v.state["edit"]["history"].clone();
+  // Read only the tape. The opaque blue layer completely covers the
+  // underlying input on Program and must never enter its strip.
+  let pixels = |v: &Viewer| {
+    let mut counts = [0; 3];
+    for _ in 0..5 {
+      let im = v.capture();
+      let top = play_button_y(v, &im) + 76;
+      // Sample inside the two video rows, above the V1 test pattern.
+      let bottom = top
+        + if v.state["view"]["timeline_thumbnails"] == "none" {
+          30
+        } else {
+          80
+        };
+      counts = [0; 3];
+      for (x, y, px) in im.enumerate_pixels() {
+        if x < 115 || y < top || y >= bottom {
+          continue;
+        }
+        match px.0 {
+          [190..=255, ..=35, ..=35] => counts[0] += 1,
+          [..=35, 190..=255, ..=35] => counts[1] += 1,
+          [..=35, ..=35, 190..=255] => counts[2] += 1,
+          _ => {}
+        }
+      }
+      if counts[2] > 200 || v.state["view"]["timeline_thumbnails"] == "none" {
+        break;
+      }
+    }
+    counts
+  };
+  v.change(json!({"op":"view","timeline_thumbnails":"filmstrip","zoom":"fit","video_height":62}));
+  let strip = pixels(&v);
+  assert!(
+    strip[0] > 1200 && strip[1] > 1200 && strip[2] > 200,
+    "{strip:?}"
+  );
+  v.change(json!({"op":"view","timeline_thumbnails":"head_tail"}));
+  let ends = pixels(&v);
+  assert!(
+    ends[0] > 200 && ends[1] > 200 && ends[0] < strip[0] && ends[1] < strip[1],
+    "{ends:?}"
+  );
+  v.change(json!({"op":"view","timeline_thumbnails":"none"}));
+  assert_eq!(pixels(&v), [0; 3]);
+  v.change(json!({"op":"view","timeline_thumbnails":"filmstrip"}));
+  assert_eq!(v.state["edit"]["history"], history);
+  v.change(json!({"op":"scene","action":"apply","edits":[
+    {"action":"patch","id":"held","patch":{"time":{"in_ms":500}}}
+  ]}));
+  let trimmed = pixels(&v);
+  assert!(trimmed[0] == 0 && trimmed[1] > strip[1], "{trimmed:?}");
+  v.change(json!({"op":"undo"}));
+  assert_eq!(pixels(&v), strip);
+  v.change(json!({"op":"test_monitor","control":"scene-track-first"}));
+  assert_eq!(v.state["view"]["scene_inspector"], "held");
+}

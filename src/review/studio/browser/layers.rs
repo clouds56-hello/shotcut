@@ -99,19 +99,12 @@ impl Review {
     let tip = format!("V{number} · {name} · {id}\n{label}\n{range}  {status}");
     let frame = if reachable {
       let at = p.start_ms + (end - p.start_ms) / 2;
-      let key = self
-        .tape
-        .layers
-        .posters
-        .borrow_mut()
-        .entry(id.clone())
-        .or_insert_with(|| control::fingerprint(&(&p.source, &p.time, p.start_ms)))
-        .clone();
+      let key = self.layer_poster_key(p);
       self.thumbnails.layer_poster(
         &key,
         at,
         layout.picture_width(),
-        || self.isolated_track(self.render_plan(None, false).ok()?, &t.id),
+        || self.layer_input(p),
         window,
         cx,
       )

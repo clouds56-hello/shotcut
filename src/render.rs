@@ -10,7 +10,7 @@ pub(crate) mod output;
 mod process;
 mod stack;
 mod still;
-pub(crate) use stack::Bindings;
+pub(crate) use stack::{Bindings, LayerInput};
 pub(crate) use still::encode_still;
 
 use crate::compositor::{Compositor, Grade, Guide, Input, Layer, Scene};
@@ -527,7 +527,7 @@ impl<'a> Renderer<'a> {
     };
     if self.stack.is_none() {
       self.stack = Some(stack::Mixer::new(
-        self.plan,
+        &self.plan.stack,
         self.width,
         self.height,
         self.hardware,

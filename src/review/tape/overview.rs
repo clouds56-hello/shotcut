@@ -966,7 +966,7 @@ impl Review {
         preview || viewport.duration() > Viewport::MIN_SPAN,
         |panel| panel.child(self.tape_navigator(cx)),
       )
-      .children(self.scene_lanes(lanes::GUTTER, track_width, height, cx))
+      .children(self.scene_lanes(lanes::GUTTER, track_width, height, window, cx))
       .child(
         div()
           .flex_none()

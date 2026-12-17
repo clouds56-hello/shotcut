@@ -2,7 +2,50 @@ use super::layers::measured;
 use super::view::{layer_color, source_label};
 use super::*;
 
-const ROW: f32 = 20.;
+mod strip;
+use crate::session::TimelineThumbnails;
+const LABEL_HEIGHT: f32 = 20.;
+
+#[derive(Clone, Copy, Debug)]
+struct Layout {
+  row: f32,
+  visible: usize,
+}
+
+impl Layout {
+  fn new(screen: Pixels, count: usize, mode: TimelineThumbnails, requested: u8) -> Self {
+    let (auto, budget): (f32, f32) = if screen < px(680.) {
+      (30., 90.)
+    } else if screen < px(790.) {
+      (36., 128.)
+    } else if screen < px(940.) {
+      (42., 168.)
+    } else {
+      (48., 252.)
+    };
+    if mode == TimelineThumbnails::None {
+      return Self {
+        row: LABEL_HEIGHT,
+        visible: count.min(capacity(screen)),
+      };
+    }
+    let row = if requested == 0 {
+      // Fit a short stack as a group where the automatic height can
+      // give every row a usable picture. Keep row heights stable on cuts.
+      auto.min((budget / count.max(1) as f32).floor().max(28.))
+    } else {
+      (f32::from(requested) * 0.75)
+        .round()
+        .clamp(28., budget.min(82.))
+    };
+    let visible = count.min((budget / row).floor() as usize).min(6);
+    Self { row, visible }
+  }
+
+  fn height(self) -> f32 {
+    self.row * self.visible as f32
+  }
+}
 
 fn capacity(height: Pixels) -> usize {
   if height < px(680.) {
@@ -21,6 +64,7 @@ fn band(stage: &Stage, at: u64, selected: Option<&str>, max: usize) -> (usize, u
   let mut first = usize::MAX;
   let mut last = 0;
   let mut focus = None;
+  let mut active = Vec::new();
   for (i, t) in stage.tracks.iter().rev().enumerate() {
     if selected == Some(&t.id) {
       focus = Some(i)
@@ -30,6 +74,7 @@ fn band(stage: &Stage, at: u64, selected: Option<&str>, max: usize) -> (usize, u
       && !p.surface.hidden
       && p.surface.pose_at(at - p.start_ms).opacity > 0.
     {
+      active.push(i);
       first = first.min(i);
       last = last.max(i);
     }
@@ -41,9 +86,17 @@ fn band(stage: &Stage, at: u64, selected: Option<&str>, max: usize) -> (usize, u
   let anchor = focus.unwrap_or(first);
   let centered = anchor.saturating_sub(max / 2);
   let start = if (first..=last).contains(&anchor) {
-    // Keep useful neighbors in the window when the selected picture is
-    // at the edge of the active stack and another row would be empty.
-    centered.clamp(first, first.max(last.saturating_sub(max - 1)))
+    // A sparse stack can have gaps on both sides of the selection.
+    // Keep the most live neighbors, then prefer a centered selection.
+    let lo = (anchor + 1).saturating_sub(max);
+    let hi = anchor.min(stage.tracks.len().saturating_sub(max));
+    (lo..=hi)
+      .min_by_key(|&start| {
+        let shown =
+          active.partition_point(|&i| i < start + max) - active.partition_point(|&i| i < start);
+        (max - shown, centered.abs_diff(start))
+      })
+      .unwrap_or(centered)
   } else {
     centered
   };
@@ -55,16 +108,23 @@ fn band(stage: &Stage, at: u64, selected: Option<&str>, max: usize) -> (usize, u
 }
 
 impl Review {
+  fn layer_layout(&self, screen: Pixels) -> Layout {
+    let count = if self.preview.is_none() || self.comparing_versions() {
+      0
+    } else {
+      self
+        .tape
+        .recipe
+        .scene
+        .as_ref()
+        .map_or(0, |s| s.tracks.len())
+    };
+    let tracks = &self.studio.tracks;
+    Layout::new(screen, count, tracks.thumbnails, tracks.video_height)
+  }
+
   pub(in crate::review) fn layer_height(&self, height: Pixels) -> f32 {
-    if self.preview.is_none() || self.comparing_versions() {
-      return 0.;
-    }
-    self
-      .tape
-      .recipe
-      .scene
-      .as_ref()
-      .map_or(0., |s| s.tracks.len().min(capacity(height)) as f32 * ROW)
+    self.layer_layout(height).height()
   }
 
   pub(in crate::review) fn scene_lanes(
@@ -72,10 +132,12 @@ impl Review {
     gutter: f32,
     width: f32,
     screen: Pixels,
+    window: &Window,
     cx: &Context<Self>,
   ) -> Option<Div> {
     let stage = self.tape.recipe.scene.as_deref()?;
-    let height = self.layer_height(screen);
+    let layout = self.layer_layout(screen);
+    let height = layout.height();
     if height == 0. {
       return None;
     }
@@ -89,10 +151,14 @@ impl Review {
       .inspected_track()
       .map(|t| t.id.as_str())
       .or_else(|| cue.map(|(t, _)| t));
-    let band = band(stage, pos, selected_track, capacity(screen));
-    if state.band.replace(Some(band)) != Some(band) {
+    let band = band(stage, pos, selected_track, layout.visible);
+    let first = if state.band.replace(Some(band)) != Some(band) {
       state.lanes.scroll_to_top_of_item(band.0);
-    }
+      band.0 as f32
+    } else {
+      -f32::from(state.lanes.offset().y) / layout.row
+    };
+    let mut requests = vec![];
     let mut lanes = div()
       .id("scene-tracks")
       .flex_none()
@@ -101,9 +167,18 @@ impl Review {
       .track_scroll(&state.lanes)
       .text_size(px(11.));
     for (i, t) in stage.tracks.iter().enumerate().rev() {
+      let index = (stage.tracks.len() - 1 - i) as f32;
+      let onscreen = index >= first.floor() && index < (first + layout.visible as f32).ceil();
+      let mut strip = strip::Strip::new(
+        t,
+        viewport,
+        self.studio.tracks.thumbnails,
+        width,
+        layout.row - 4.,
+      );
       let mut row = div()
         .id(("scene-row", i))
-        .h(px(ROW))
+        .h(px(layout.row))
         .flex_none()
         .flex()
         .items_center()
@@ -182,6 +257,7 @@ impl Review {
         let id = p.id.clone();
         let seek = (!live).then_some(p.start_ms);
         let caption = match &p.source {
+          Source::Clip { clip_id } => clip_id.clone(),
           Source::Sequence { snapshot } => format!(
             "{}  ·  r{}",
             if t.name.is_empty() {
@@ -204,6 +280,9 @@ impl Review {
           format_time(p.start_ms),
           format_time(p.end_ms)
         );
+        let span = (right - left - 1.).max(2.);
+        let sampled = onscreen && strip.include(left, right, selected || live);
+        let color = layer_color(p);
         let bar = div()
           .id(("scene-span", i * 2048 + j))
           .role(gpui::Role::Button)
@@ -211,22 +290,44 @@ impl Review {
           .absolute()
           .left(px(left))
           .top(px(1.))
-          .h(px(ROW - 2.))
-          .w(px((right - left - 1.).max(2.)))
+          .h(px(layout.row - 2.))
+          .w(px(span))
           .rounded(px(3.))
-          .bg(rgb(layer_color(p)))
+          .bg(rgb(if sampled { 0x20262c } else { color }))
           .text_color(rgb(BASE))
           .overflow_hidden()
           .opacity(if muted || asleep {
             0.32
           } else if selected || live {
             1.
+          } else if sampled {
+            0.84
           } else {
             0.57
           })
+          .when(sampled, |b| {
+            b.child(strip.pictures(self, p, span, &mut requests)).child(
+              div()
+                .absolute()
+                .bottom_0()
+                .left_0()
+                .right_0()
+                .h(px(2.))
+                .bg(rgb(color)),
+            )
+          })
           .when(selected, |b| b.border_1().border_color(rgb(TEXT)))
-          .when(right - left > 34., |b| {
-            b.child(div().px_1().truncate().child(caption))
+          .when(span > if sampled { 64. } else { 33. }, |b| {
+            let text = div().px_1().truncate().child(caption);
+            b.child(text.when(sampled, |d| {
+              d.absolute()
+                .bottom(px(2.))
+                .left_0()
+                .max_w(relative(0.84))
+                .bg(gpui::rgba(0x080d13cc))
+                .text_color(rgb(TEXT))
+                .text_size(px(10.))
+            }))
           })
           .children(p.surface.keys.iter().filter_map(|k| {
             let ms = p.start_ms + k.time_ms;
@@ -235,9 +336,10 @@ impl Review {
                 .absolute()
                 .left(px((pixel(ms) - left - 2.).max(0.)))
                 .bottom(px(0.))
-                .w(px(4.))
-                .h(px(3.))
+                .w(px(5.))
+                .h(px(5.))
                 .bg(rgb(BASE))
+                .when(sampled, |d| d.border_1().border_color(rgb(GOLD)))
             })
           }))
           .tooltip(hint(tip))
@@ -275,6 +377,18 @@ impl Review {
       }
       lanes = lanes.child(row.child(bars));
     }
+    // Prioritize the stack under the playhead across rows. Discard any
+    // requests that do not win a decoder on this paint, so a fast pan
+    // cannot leave hundreds of offscreen samples in a worker queue.
+    requests.sort_unstable_by_key(|(_, p)| {
+      (
+        selected != Some(&p.id),
+        pos.abs_diff(pos.clamp(p.start_ms, p.end_ms - 1)),
+      )
+    });
+    self
+      .thumbnails
+      .schedule_layers(requests.into_iter(), |p| self.layer_input(p), window, cx);
     Some(
       div()
         .relative()
@@ -289,6 +403,20 @@ impl Review {
 #[cfg(test)]
 mod tests {
   use super::*;
+  #[test]
+  fn fit_short_stacks_and_keep_a_compact_labels_mode() {
+    let fit = Layout::new(px(736.), 4, TimelineThumbnails::Filmstrip, 0);
+    assert_eq!(fit.visible, 4);
+    assert_eq!(fit.row, 32.);
+    let compact = Layout::new(px(736.), 4, TimelineThumbnails::None, 96);
+    assert_eq!(compact.height(), 80.);
+    for h in [560., 680., 780., 920., 1050.] {
+      let stack = Layout::new(px(h), 20, TimelineThumbnails::HeadTail, 128);
+      assert!((1..=6).contains(&stack.visible));
+      assert!(stack.height() < h * 0.3);
+    }
+  }
+
   #[test]
   fn a_small_view_keeps_active_neighbors_around_the_selected_row() {
     let mut stage = Stage::default();
@@ -307,5 +435,8 @@ mod tests {
     assert_eq!(band(&stage, 600, Some("track-1"), 3), (7, 0, 9));
     // Keep the chosen track visible while its comparison crosses a gap.
     assert_eq!(band(&stage, 100, Some("track-1"), 3), (7, 0, 3));
+    stage.tracks[8].hidden = true;
+    // The only live neighbor of track 7 in a two-row window is below it.
+    assert_eq!(band(&stage, 100, Some("track-7"), 2), (2, 0, 3));
   }
 }

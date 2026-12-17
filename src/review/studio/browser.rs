@@ -380,7 +380,7 @@ impl Review {
       let capacity = usize::from(width.saturating_sub(20)) / if composed { 23 } else { 20 };
       let caption = if title.len() <= capacity {
         title.clone()
-      } else if short.len() <= capacity + 1 {
+      } else if short.len() <= capacity + usize::from(!composed) {
         short
       } else {
         label.to_owned()

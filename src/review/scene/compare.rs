@@ -128,7 +128,7 @@ impl Review {
       .map(drafts::Reference::input)
   }
 
-  pub(in crate::review) fn isolated_track(&self, mut plan: Plan, id: &str) -> Option<Plan> {
+  fn isolated_track(&self, mut plan: Plan, id: &str) -> Option<Plan> {
     plan.music = None;
     plan.recipe.look = Default::default();
     if id == "primary" {

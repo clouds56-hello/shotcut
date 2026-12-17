@@ -130,11 +130,16 @@ pub(in crate::render) struct Mixer<'a> {
 }
 
 impl<'a> Mixer<'a> {
-  pub fn new(plan: &'a Plan, width: u32, height: u32, hardware: bool) -> Result<Self, String> {
+  pub fn new(
+    bindings: &'a Bindings,
+    width: u32,
+    height: u32,
+    hardware: bool,
+  ) -> Result<Self, String> {
     Ok(Self {
       gpu: gpu::Mixer::new(width, height)?,
       context: Context {
-        bindings: &plan.stack,
+        bindings,
         width,
         hardware,
       },

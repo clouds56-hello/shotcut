@@ -34,7 +34,7 @@ pub(in crate::review) struct Selection {
   reveal: Cell<Option<usize>>,
   pub(in crate::review) preview_changes: Vec<String>,
   pub(super) duration: RefCell<HashMap<String, u64>>,
-  pub(in crate::review) posters: RefCell<HashMap<String, String>>,
+  posters: RefCell<HashMap<String, std::sync::Arc<str>>>,
   pub(super) lanes: gpui::ScrollHandle,
   pub(super) band: RefCell<Option<(usize, usize, usize)>>,
 }
@@ -243,6 +243,25 @@ pub(super) fn rows(stage: &Stage, at: u64, all: bool) -> Vec<Row<'_>> {
 }
 
 impl Review {
+  pub(in crate::review) fn layer_poster_key(&self, p: &Placement) -> std::sync::Arc<str> {
+    let mut keys = self.tape.layers.posters.borrow_mut();
+    keys
+      .entry(p.id.clone())
+      .or_insert_with(|| control::fingerprint(&(&p.source, &p.time, p.start_ms)).into())
+      .clone()
+  }
+
+  pub(in crate::review) fn layer_input(&self, p: &Placement) -> Option<crate::render::LayerInput> {
+    crate::render::LayerInput::new(
+      p,
+      &self.library.clips,
+      self.source_dir.as_deref()?,
+      &self.clips_dir,
+      self.tape.sequence_id.as_deref(),
+    )
+    .ok()
+  }
+
   pub(in crate::review) fn inspecting_layers(&self) -> bool {
     self.preview.is_some()
       && self.tape.layers.open

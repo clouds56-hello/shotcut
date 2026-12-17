@@ -136,3 +136,49 @@ impl Bindings {
     Ok(())
   }
 }
+
+// An input filmstrip uses its source clock without inheriting the rest of
+// the cut. Bind just the requested picture, including a pin's own scene.
+pub(crate) struct LayerInput {
+  stage: Stage,
+  bindings: Bindings,
+}
+
+impl LayerInput {
+  pub(crate) fn new(
+    placement: &crate::scene::Placement,
+    clips: &[Clip],
+    source: &Path,
+    root: &Path,
+    owner: Option<&str>,
+  ) -> Result<Self, String> {
+    let mut stage = Stage::default();
+    stage.primary.hidden = true;
+    let mut input = placement.clone();
+    input.surface = Default::default();
+    stage.tracks.push(crate::scene::Track {
+      id: "input".into(),
+      name: String::new(),
+      hidden: false,
+      placements: vec![input],
+    });
+    stage.check_inputs(owner, clips)?;
+    let by_id = clips.iter().map(|c| (c.segment_id.as_str(), c)).collect();
+    let bindings = Bindings::bind(&stage, &by_id, source, root)?;
+    Ok(Self { stage, bindings })
+  }
+
+  // Reuse the decoder, scene resources and mesh while sampling a strip.
+  // Read samples in forward order even when they are displayed in reverse.
+  pub(crate) fn frames(&self, times: &[u64], width: u32) -> Result<Vec<Option<Frame>>, String> {
+    let (w, h) = dimensions(width)?;
+    let mut mixer = Mixer::new(&self.bindings, w, h, false)?;
+    let stop = AtomicBool::new(false);
+    Ok(
+      times
+        .iter()
+        .map(|&at| mixer.draw(&self.stage, at, None, true, &stop).ok())
+        .collect(),
+    )
+  }
+}
