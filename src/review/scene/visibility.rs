@@ -166,6 +166,7 @@ impl Review {
       && self.monitor_view() == crate::render::View::Program
       && !self.comparing_versions()
       && self.layer_comparison().is_none()
+      && self.output_comparison().is_none()
       && self
         .tape
         .recipe

@@ -70,6 +70,10 @@ fn paused_pair(
   width: u32,
   cancel: &AtomicBool,
 ) -> Result<Picture, String> {
+  let sample = reference
+    .output_range()
+    .and_then(|r| render::clock::output_sample(r, at))
+    .unwrap_or(at);
   let target = reference.picture(at, view);
   let read_reference = || {
     target
@@ -86,14 +90,14 @@ fn paused_pair(
         .spawn_scoped(scope, read_reference)
         .ok()
     });
-    let (active, _) = render::Renderer::preview(plan, width)?.paused(at, view, cancel)?;
+    let (active, _) = render::Renderer::preview(plan, width)?.paused(sample, view, cancel)?;
     let other = match worker {
       Some(handle) => handle
         .join()
         .map_err(|_| "Reference frame worker stopped.")??,
       None => read_reference()?,
     };
-    Ok::<_, String>((active, other))
+    Ok::<_, String>((active, other.filter(|_| reference.still_available())))
   })?;
   Ok(Picture {
     at,
@@ -202,7 +206,13 @@ impl Monitor {
     let paired = plans.1.is_some();
     let width = playback.resolution.width(playback.rate, paired);
     let budget = FrameBudget::new(width, paired);
-    let repeat = Repeat::new(&playback, budget);
+    let repeat = match Repeat::new(&playback, budget) {
+      // A short buffered loop could replay a removed render indefinitely.
+      Repeat::Buffered { .. } if plans.1.as_ref().is_some_and(|r| r.output_range().is_some()) => {
+        Repeat::Stream
+      }
+      other => other,
+    };
     let streaming = matches!(repeat, Repeat::Stream);
     let Playback {
       time, rate, bounds, ..
@@ -263,6 +273,12 @@ impl Monitor {
             )?));
           }
         }
+        let grid = reference
+          .as_ref()
+          .and_then(|r| r.output_range())
+          .map(render::clock::Grid::for_output)
+          .unwrap_or_default();
+        let clock = |range| grid.preview(range);
         let mut other = reference
           .as_ref()
           .map(|r| reference_renderer(r, width).map(|renderer| (r, renderer)))
@@ -280,7 +296,8 @@ impl Monitor {
                 }
                 .and_then(|frame| reference_image(r, frame))
               })
-              .transpose()?,
+              .transpose()?
+              .filter(|_| r.still_available()),
             None => None,
           };
           Ok(Picture {
@@ -370,7 +387,7 @@ impl Monitor {
               let mut until = 0;
               render::stream(
                 plan,
-                start_at..span.end,
+                clock(start_at..span.end),
                 width,
                 view,
                 cancel,
@@ -397,13 +414,20 @@ impl Monitor {
         if reverse {
           let mut end = t + 1;
           while end > span.start && !cancel.load(Ordering::Acquire) {
-            let start =
-              render::clock::reverse_block_start(span.start, end, budget.reverse_frames());
+            let start = clock(span.start..end).reverse_block_start(budget.reverse_frames());
             let mut block = Vec::new();
-            render::stream(&plan, start..end, width, view, &cancel, stats, |at, f| {
-              block.push(picture(at, f)?);
-              Ok(())
-            })?;
+            render::stream(
+              &plan,
+              clock(start..end),
+              width,
+              view,
+              &cancel,
+              stats,
+              |at, f| {
+                block.push(picture(at, f)?);
+                Ok(())
+              },
+            )?;
             for pair in block.into_iter().rev() {
               send(Event::Picture(pair))?
             }
@@ -411,9 +435,15 @@ impl Monitor {
           }
           Ok(())
         } else {
-          render::stream(&plan, t..span.end, width, view, &cancel, stats, |at, f| {
-            send(Event::Picture(picture(at, f)?))
-          })
+          render::stream(
+            &plan,
+            clock(t..span.end),
+            width,
+            view,
+            &cancel,
+            stats,
+            |at, f| send(Event::Picture(picture(at, f)?)),
+          )
         }
       };
       let result = run();

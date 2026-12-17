@@ -188,7 +188,7 @@ impl Review {
       key,
       Icon::Outputs,
       false,
-      "Browse renders and preview their input revisions",
+      "Browse renders, compare files and preview input revisions",
     )
     .w(px(24.))
     .h(px(23.));
@@ -263,7 +263,11 @@ impl Review {
       .when(self.tape.historical.is_some(), |bar| {
         let resume = button(
           "output-resume",
-          format!("Return to r{}", h.active().head),
+          if self.tape.historical == Some(h.active().head) {
+            "Return to edit".to_owned()
+          } else {
+            format!("Return to r{}", h.active().head)
+          },
           true,
         )
         .text_size(px(11.))
@@ -412,17 +416,18 @@ impl Review {
     } else {
       format!("{} – {}", format_time(r.start_ms), format_time(r.end_ms))
     };
-    let span = if r.audio == Some(render::AudioMode::CopyMusic) {
-      format!("Original AAC · {span}")
-    } else {
-      span
-    };
+    let original = r.audio == Some(render::AudioMode::CopyMusic);
     let selected =
       panel.selected == Some((r.output_id, r.revision)) && self.tape.historical == Some(r.revision);
     let tip = format!(
       "Preview the input to {} at r{}\n{} · {} · {}×{} · {}\n{} · {}",
       r.output, r.revision, view, span, r.width, r.height, r.actor, kind, status
     );
+    let tip = if original {
+      format!("{tip} · Original AAC")
+    } else {
+      tip
+    };
     let tip = if mismatch {
       format!(
         "The saved timeline differs from r{}. Inspect that revision through History.\n{}",
@@ -491,7 +496,10 @@ impl Review {
           .min_w(px(0.))
           .truncate()
           .text_color(rgb(color))
-          .child(format!("{status} · {actor}")),
+          .child(format!(
+            "{status} · {}",
+            if original { "Original AAC" } else { actor }
+          )),
       );
     let info = div()
       .id(("output-preview", index))
@@ -559,37 +567,79 @@ impl Review {
         |d| d.hover(|s| s.bg(rgb(RAISED))),
       )
       .child(info);
+    let can_compare =
+      r.timeline_matches == Some(true) && r.file_status == Local::QuickMatch && r.poster.is_some();
+    let weak = entity.downgrade();
+    let compare = icon_button(
+      ("output-compare", index),
+      Icon::Compare,
+      selected && self.output_comparison().is_some(),
+      if can_compare {
+        "Compare the exported picture with its input revision"
+      } else {
+        "Comparison requires a verified local file and matching revision"
+      },
+    )
+    .relative()
+    .w(px(22.))
+    .h(px(23.))
+    .when_else(
+      can_compare,
+      |b| {
+        b.on_click(move |_, w, cx| {
+          let _ = weak.update(cx, |v, cx| {
+            if let Some(id) = v.tape.sequence_id.clone() {
+              v.history_click(&id, Action::CompareOutput { output_id: key }, cx);
+              v.focus_player(w, cx);
+            }
+          });
+        })
+      },
+      |b| b.opacity(0.35).cursor_default(),
+    );
+    #[cfg(feature = "visual-tests")]
+    let compare = compare.when(index == 0, |b| {
+      b.child(self.measure_monitor("output-compare-newest"))
+    });
     let weak = entity.downgrade();
     let name = r.output.clone();
     let frame = r.kind == Kind::Frame;
     row.child(
-      icon_button(
-        ("output-folder", index),
-        Icon::Folder,
-        false,
-        if available {
-          "Show the local file in Finder"
-        } else {
-          "Local render file unavailable"
-        },
-      )
-      .w(px(22.))
-      .h(px(23.))
-      .when_else(
-        available,
-        |b| {
-          b.on_click(move |_, _, cx| {
-            let _ = weak.update(cx, |v, cx| {
-              if let Ok(path) = local_path(&v.clips_dir, &name, frame) {
-                cx.reveal_path(&path);
-              } else if let Some(id) = v.tape.sequence_id.clone() {
-                v.load_outputs(&id, cx);
-              }
-            });
-          })
-        },
-        |b| b.opacity(0.35).cursor_default(),
-      ),
+      div()
+        .flex()
+        .flex_none()
+        .flex_col()
+        .gap_1()
+        .child(compare)
+        .child(
+          icon_button(
+            ("output-folder", index),
+            Icon::Folder,
+            false,
+            if available {
+              "Show the local file in Finder"
+            } else {
+              "Local render file unavailable"
+            },
+          )
+          .w(px(22.))
+          .h(px(23.))
+          .when_else(
+            available,
+            |b| {
+              b.on_click(move |_, _, cx| {
+                let _ = weak.update(cx, |v, cx| {
+                  if let Ok(path) = local_path(&v.clips_dir, &name, frame) {
+                    cx.reveal_path(&path);
+                  } else if let Some(id) = v.tape.sequence_id.clone() {
+                    v.load_outputs(&id, cx);
+                  }
+                });
+              })
+            },
+            |b| b.opacity(0.35).cursor_default(),
+          ),
+        ),
     )
   }
 }

@@ -663,20 +663,21 @@ pub fn png(
 
 /// Push frames with absolute timeline timestamps. The caller owns playback
 /// pacing. Backpressure stops the decoders without queueing an entire shot.
-pub fn stream(
+pub(crate) fn stream(
   plan: &Plan,
-  range: Range<u64>,
+  clock: clock::Preview,
   width: u32,
   view: View,
   cancel: &AtomicBool,
   stats: &Arc<Preloads>,
   mut consume: impl FnMut(u64, Frame) -> Result<(), String>,
 ) -> Result<(), String> {
-  validate(plan, &range)?;
+  validate(plan, &clock.range)?;
   check(cancel)?;
   let mut worker = Renderer::preview(plan, width)?;
-  for time_ms in clock::preview_times(&range) {
-    let frame = worker.playback_frame(time_ms, view, range.end, cancel, stats)?;
+  for time_ms in clock.times() {
+    let frame =
+      worker.playback_frame(clock.sample(time_ms), view, clock.range.end, cancel, stats)?;
     consume(time_ms, frame)?;
   }
   Ok(())

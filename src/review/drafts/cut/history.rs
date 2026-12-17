@@ -18,6 +18,9 @@ pub(super) enum Action {
   PreviewOutput {
     output_id: u64,
   },
+  CompareOutput {
+    output_id: u64,
+  },
   Get {
     revision: u64,
   },
@@ -225,6 +228,15 @@ impl History {
   }
 }
 
+impl SourceTape {
+  fn finish_revision(&mut self) {
+    self.changed_cut = false;
+    self.historical = None;
+    self.preview_return = None;
+    self.output_comparison = None;
+  }
+}
+
 impl Review {
   pub(in crate::review) fn check_revision(
     &self,
@@ -302,8 +314,10 @@ impl Review {
     cx: &mut Context<Self>,
     verify: impl FnOnce(&SourceTape) -> Result<()>,
   ) -> Result<Value> {
-    if let Action::PreviewOutput { output_id } = action {
-      return self.preview_output(id, output_id, cx);
+    match action {
+      Action::PreviewOutput { output_id } => return self.preview_output(id, output_id, false, cx),
+      Action::CompareOutput { output_id } => return self.preview_output(id, output_id, true, cx),
+      _ => {}
     }
     let p = self.project.as_ref().context("Open a project")?;
     let actor = self.drafts.book.actor();
@@ -615,9 +629,7 @@ impl Review {
       },
     );
     let (_, tape) = self.edit_tape_mut(parked);
-    tape.historical = None;
-    tape.preview_return = None;
-    tape.changed_cut = false;
+    tape.finish_revision();
     Ok(version)
   }
 
@@ -699,9 +711,7 @@ impl Review {
     }
     self.drafts.book.pending.remove(id);
     let (_, tape) = self.edit_tape_mut(parked);
-    tape.changed_cut = false;
-    tape.historical = None;
-    tape.preview_return = None;
+    tape.finish_revision();
     Ok(different)
   }
 

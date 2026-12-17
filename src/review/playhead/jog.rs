@@ -70,15 +70,6 @@ impl Jog {
   }
 }
 
-fn output_offset(at: u64, frames: i16) -> u64 {
-  let n = u64::from(frames.unsigned_abs());
-  match frames {
-    0 => at,
-    1.. => frame_start(frame_at(at) + n),
-    _ => frame_start(frame_at(at.saturating_sub(1)).saturating_sub(n - 1)),
-  }
-}
-
 impl Review {
   fn jog_position(&self, target: Target) -> Option<Position> {
     if self.comparison.active() || self.loading {
@@ -118,7 +109,12 @@ impl Review {
       (Target::Primary, Scale::Source) => {
         self.player.as_ref().ok()?.jog_target(origin.at, frames)?
       }
-      (Target::Primary, Scale::Output) => output_offset(origin.at, frames),
+      (Target::Primary, Scale::Output) => {
+        self
+          .tape
+          .frame_grid()
+          .offset(origin.at, frames, origin.last)
+      }
     };
     Some(at.clamp(origin.first, origin.last))
   }
@@ -282,6 +278,7 @@ mod tests {
 
   #[test]
   fn jog_matches_individual_output_steps_from_exact_and_partial_frames() {
+    let output_offset = |at, n| crate::render::clock::Grid::default().offset(at, n, u64::MAX);
     for origin in [0, 1, 32, 33, 34, 66, 99, 100, 1023, 1_999_999] {
       for n in -20_i16..=20 {
         let expected = (0..n.unsigned_abs()).fold(origin, |at, _| frame_edge(at, n < 0));

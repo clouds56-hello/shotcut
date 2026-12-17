@@ -1,5 +1,6 @@
 //! Render rows identify an immutable input revision. A local file can
 //! disappear or be replaced without invalidating that input.
+mod comparison;
 mod panel;
 use super::{history::Action, *};
 use crate::{
@@ -9,6 +10,7 @@ use crate::{
   },
   review::studio,
 };
+pub(in crate::review) use comparison::OutputComparison;
 use gpui::Context;
 pub(super) use panel::Panel;
 
@@ -211,6 +213,7 @@ impl Review {
     &mut self,
     id: &str,
     key: u64,
+    compare: bool,
     cx: &mut Context<Self>,
   ) -> Result<Value> {
     let h = self
@@ -219,12 +222,26 @@ impl Review {
       .files
       .get(id)
       .context("Unknown sequence or legacy project")?;
-    let saved = single(&h.path, &self.clips_dir, key, false)?;
+    let saved = single(&h.path, &self.clips_dir, key, compare)?;
     ensure!(
       saved.timeline_matches != Some(false),
       "This render's timeline differs from its recorded revision. Inspect the revision through History."
     );
+    // Check the file before parking any viewer state. A revision-only
+    // preview must still work when the local export is gone.
+    let reference = compare.then(|| OutputComparison::new(&saved)).transpose()?;
     let revision = saved.revision;
+    let parked = self.tape.sequence_id.as_deref() != Some(id);
+    // A full export should open on the detail the reviewer is inspecting.
+    // Keep the normal input-only preview anchored to the render's start.
+    let (position, viewport) = if parked {
+      (self.tabs.get(id).map(|tab| tab.bookmark.position), None)
+    } else {
+      (Some(self.tape_position()), Some(self.projected_viewport()))
+    };
+    let at = position
+      .filter(|at| compare && (saved.start_ms..saved.end_ms).contains(at))
+      .unwrap_or(saved.start_ms);
     let mut data = self
       .preview_checked(id, revision, cx, |tape| {
         (saved.end_ms <= tape.duration())
@@ -232,19 +249,22 @@ impl Review {
           .ok_or_else(|| "Output lies outside its revision".into())
       })
       .map_err(anyhow::Error::msg)?;
-    let parked = self.tape.sequence_id.as_deref() != Some(id);
     let tape = self.edit_tape_mut(parked.then_some(id)).1;
+    tape.output_comparison = reference.map(Box::new);
     if saved.kind != Kind::Frame {
       tape.mark_output(saved.start_ms..saved.end_ms);
     }
     if parked {
       let tab = self.tabs.get_mut(id).expect("preview tab");
-      tab.bookmark.position = saved.start_ms;
+      tab.bookmark.position = at;
       tab.bookmark.monitor = saved.view;
     } else {
       self.prepare_monitor_view(saved.view);
       self.select_timeline(cx);
-      self.seek_tape(saved.start_ms, 0., cx);
+      self.seek_tape(at, 0., cx);
+      if let Some(window) = viewport.filter(|w| compare && w.contains(at)) {
+        self.set_tape_window(window.resized(self.tape.duration()), cx);
+      }
     }
     if let Some(panel) = self
       .drafts
@@ -256,6 +276,11 @@ impl Review {
       panel.selected = Some((key, revision));
     }
     data["output_id"] = json!(key);
+    if compare {
+      data["compare_output"] = json!(true);
+      data["tape_ms"] = json!(at);
+      data["file_status"] = json!(saved.file_status);
+    }
     data["start_ms"] = json!(saved.start_ms);
     data["end_ms"] = json!(saved.end_ms);
     data["view"] = json!(saved.view);

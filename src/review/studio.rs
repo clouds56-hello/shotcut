@@ -313,6 +313,7 @@ impl Review {
     self.source_dir.is_some()
       && self.tape_duration() > 0
       && (self.comparing_versions()
+        || self.output_comparison().is_some()
         || self.timeline_resolution() != PlaybackResolution::Auto
         || !self.tape.recipe.is_empty()
         || self.studio.audition.is_some()
@@ -386,6 +387,13 @@ impl Review {
   }
 
   pub(super) fn set_monitor_view(&mut self, view: View, cx: &mut Context<Self>) {
+    // Choosing a different monitor leaves the temporary render comparison.
+    // Holding the original only hides it until the key is released.
+    self.tape.output_comparison = None;
+    self.switch_monitor(view, cx);
+  }
+
+  fn switch_monitor(&mut self, view: View, cx: &mut Context<Self>) {
     if self.comparison.active() {
       return;
     }
@@ -404,11 +412,23 @@ impl Review {
   pub(super) fn hold_original(&mut self, down: bool, cx: &mut Context<Self>) {
     if down && self.studio.previous.is_none() && !self.comparison.active() {
       let previous = self.studio.view;
-      self.set_monitor_view(self.inspection_view(false), cx);
+      self.switch_monitor(self.inspection_view(false), cx);
       self.studio.previous = Some(previous);
     } else if !down && let Some(view) = self.studio.previous.take() {
-      self.set_monitor_view(view, cx)
+      self.switch_monitor(view, cx)
     }
+  }
+
+  pub(in crate::review) fn output_comparison_state(&self) -> serde_json::Value {
+    let Some(file) = self.output_comparison() else {
+      return serde_json::Value::Null;
+    };
+    let m = self.studio.monitor.as_ref();
+    file.state(
+      m.map_or_else(|| self.tape_position(), |m| m.time),
+      m.is_none_or(|m| m.pending),
+      m.is_some_and(|m| m.failed.is_none() && m.other_image.is_some()),
+    )
   }
 
   pub(super) fn monitor_surface(&self, cx: &Context<Self>) -> Option<gpui::AnyElement> {
@@ -419,6 +439,7 @@ impl Review {
       .and_then(|p| p.image.as_ref());
     if let Some(image) = trial
       && self.layer_comparison().is_none()
+      && self.output_comparison().is_none()
     {
       return Some(
         self
@@ -433,6 +454,20 @@ impl Review {
         m.other_image.as_ref(),
         m.failed.as_deref(),
         cx,
+      );
+    }
+    if let Some(file) = self.output_comparison() {
+      return Some(
+        file
+          .surface(
+            self,
+            m.time,
+            m.image.as_ref().filter(|_| !m.pending),
+            m.other_image.as_ref(),
+            m.failed.as_deref(),
+            cx,
+          )
+          .into_any_element(),
       );
     }
     if self.layer_comparison().is_some() {
@@ -592,7 +627,8 @@ impl Review {
         {
           let reference = self
             .version_reference()?
-            .or_else(|| self.layer_reference(&plan));
+            .or_else(|| self.layer_reference(&plan))
+            .or_else(|| self.output_comparison().map(|file| file.reference()));
           (plan, reference)
         },
         self.studio.view,
@@ -646,7 +682,8 @@ impl Review {
   pub(super) fn pause_monitor(&mut self, cx: &mut Context<Self>) {
     self.clear_monitor_audition();
     self.studio.deferred_play = false;
-    let sharpen = self.layer_comparison().is_some()
+    let sharpen = self.output_comparison().is_some()
+      || self.layer_comparison().is_some()
       || self.paired_versions()
       || self.picking_layer()
       || matches!(
@@ -776,7 +813,8 @@ impl Review {
       Toggle if rate != 0. => self.pause_monitor(cx),
       StepBack | StepForward => {
         self.clear_monitor_audition();
-        let target = frame_edge(t, matches!(cmd, StepBack)).min(duration);
+        let step = if matches!(cmd, StepBack) { -1 } else { 1 };
+        let target = self.tape.frame_grid().offset(t, step, duration);
         self.open_monitor(target, 0., cx);
       }
       Toggle | Forward | Reverse => {

@@ -259,6 +259,7 @@ impl Review {
       && !self.comparison.active()
       && !self.comparing_versions()
       && self.layer_comparison().is_none()
+      && self.output_comparison().is_none()
       && !self.active_panels().cinema
   }
 

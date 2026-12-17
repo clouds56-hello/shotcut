@@ -6,6 +6,7 @@ use super::*;
 pub(in crate::review::tape) struct Handle {
   edge: Mark,
   original: Marks,
+  clock: Grid,
   playhead: u64,
   x: Pixels,
 }
@@ -22,7 +23,7 @@ impl Handle {
     let range = self.original.range(0..duration).expect("visible range");
     let (boundary, at) = match self.edge {
       Mark::In => (range.start, range.start),
-      Mark::Out => (range.end, last_picture(&range)),
+      Mark::Out => (range.end, self.clock.preview(range.clone()).last()),
     };
     let delta = (f64::from(dx / width.max(1.)) * view.span() as f64).round() as i64;
     let moved = boundary.saturating_add_signed(delta).min(duration);
@@ -46,7 +47,7 @@ impl Handle {
         }
         Mark::Out => {
           marks.end = Some(point.tape_ms);
-          last_picture(&(range.start..point.tape_ms))
+          self.clock.preview(range.start..point.tape_ms).last()
         }
       };
       return (marks, at, Some(point));
@@ -57,7 +58,7 @@ impl Handle {
     };
     let (marks, time) = self
       .original
-      .adjust_output(self.edge, inside, duration)
+      .adjust_output(self.edge, inside, duration, self.clock)
       .unwrap_or((self.original, at));
     (marks, time, None)
   }
@@ -79,6 +80,7 @@ impl Review {
     let handle = Handle {
       edge,
       original: self.tape.timeline_marks,
+      clock: self.tape.frame_grid(),
       playhead: self.tape_position(),
       x: pointer.x,
     };
@@ -171,6 +173,7 @@ mod tests {
         end: Some(600),
       },
       playhead: 0,
+      clock: Grid::default(),
       x: px(20.),
     };
     let mut view = Viewport::fit(3000);

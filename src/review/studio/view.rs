@@ -240,7 +240,7 @@ impl Review {
         bar.child(tab(
           "studio-program",
           "Program",
-          program && self.layer_comparison().is_none(),
+          program && self.layer_comparison().is_none() && self.output_comparison().is_none(),
           View::Program,
           "Watch the edited sequence on its own",
         ))
@@ -252,7 +252,7 @@ impl Review {
         } else {
           "Source"
         },
-        !program && !framing,
+        !program && !framing && self.output_comparison().is_none(),
         self.inspection_view(false),
         if sequence && self.tape.recipe.scene.is_some() {
           "Inspect V1 before compositing    Hold B"
@@ -263,7 +263,7 @@ impl Review {
       .child(tab(
         "studio-framing",
         "Framing",
-        framing,
+        framing && self.output_comparison().is_none(),
         self.inspection_view(true),
         "Teal marks the crop. Amber marks the subject when available.    G",
       ))

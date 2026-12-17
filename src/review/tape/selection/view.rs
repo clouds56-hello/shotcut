@@ -212,7 +212,7 @@ impl Review {
         Out {},
       ));
     let Some(range) = range else { return bar };
-    let frames = frame_count(&range);
+    let frames = self.tape.frame_grid().preview(range.clone()).count();
     let duration = format_time(range.end - range.start);
     let tip = format!(
       "Zoom to marked range    Z     {} – {}    {duration}    {frames} frames",

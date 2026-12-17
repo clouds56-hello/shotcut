@@ -144,6 +144,7 @@ impl Review {
       && !self.comparing_versions()
       && !self.comparison.active()
       && self.layer_comparison().is_none()
+      && self.output_comparison().is_none()
       && !self.active_panels().cinema
       && self.viewer_skim().is_none()
   }

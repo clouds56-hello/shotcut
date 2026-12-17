@@ -54,6 +54,8 @@ pub(super) struct SourceTape {
   pub(super) placements: Placements,
   pub(super) sequence_id: Option<String>,
   pub(super) historical: Option<u64>,
+  // Lives on the temporary preview tab and never in the sequence recipe.
+  pub(super) output_comparison: Option<Box<cut::OutputComparison>>,
   // Only a temporary revision preview owns a return point. Further previews
   // transfer it, so browsing history never builds a chain of suspended tabs.
   pub(super) preview_return: Option<Box<projects::Tab>>,

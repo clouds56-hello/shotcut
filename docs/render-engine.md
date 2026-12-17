@@ -86,15 +86,18 @@ The check follows the target sequence even when another tab is in front. It comp
 
 ## Revisit an earlier render
 
-Open **Renders** from History or the Inspector's render controls. The newest entries appear first. Scroll for older work. The folder icon reveals an existing local file. Click an entry to inspect the input revision in the monitor. The preview opens on the sampled frame or the beginning of the marked video range and uses the saved monitor view. **Return to r…** restores the working timeline with its own playhead, monitor, marks and undo history. The back arrow or Escape closes the list and keeps the current view.
+Open **Renders** from History or the Inspector's render controls. The newest entries appear first. Scroll for older work. The folder icon reveals an existing local file. Click an entry to inspect the input revision in the monitor. The preview opens on the sampled frame or the beginning of the marked video range and uses the saved monitor view. **Return to edit** (or **Return to r…** for a different head) restores the working timeline with its own playhead, monitor, marks and undo history. The back arrow or Escape closes the list and keeps the current view.
 
-The thumbnail comes from the local output. The monitor reconstructs the sequence from project media. These are separate checks. A missing or replaced file can still have a valid input revision. The list updates when another render finishes. When you have selected an output or scrolled down, a dot on Refresh announces new renders and keeps your place. Use Refresh to show them or check moved files.
+Click the split icon beside a render to compare the **file on the left** with its **input revision on the right**. The left side decodes the local image or movie. The right side uses the revision's media and recorded monitor view. Only the revision plays audio. A movie opens at the current position if it lies inside the exported range. Otherwise the monitor goes to the first saved frame. While paused, click the difference value to inspect the same area on both pictures. The arrow beside the revision takes you back to work.
+
+A missing or replaced file can still have a valid input revision. Click its row to inspect that revision alone. The list updates when another render finishes. When you have selected an output or scrolled down, a dot on Refresh announces new renders and keeps your place. Use Refresh to show them or check moved files.
 
 ```jsonl
 {"op":"history","action":"outputs","sequence_id":"short","limit":20}
 {"op":"history","action":"outputs","sequence_id":"short","before_id":11,"limit":20}
 {"op":"history","action":"outputs","sequence_id":"short","output_id":3}
 {"op":"history","action":"preview_output","sequence_id":"short","output_id":3}
+{"op":"history","action":"compare_output","sequence_id":"short","output_id":3}
 {"op":"wait"}
 {"op":"history","action":"resume","sequence_id":"short"}
 ```
@@ -102,7 +105,9 @@ The thumbnail comes from the local output. The monitor reconstructs the sequence
 - Use `output_id` from the completed job or a row in `outputs`. IDs are local to one sequence and survive a restart. The session's job ID is separate. The read-only list defaults to 25 entries, accepts 1–100, and returns a `next_before_id` cursor or null. `invalid` counts skipped entries in that page. A single-ID lookup omits paging fields in the request.
 - The list reports `available`, `missing`, `unsafe` or `unreadable` in `file_status`. A single-ID lookup and the visible list also check the file length and up to 16 sampled blocks totaling at most 2 MiB. With a saved sample, the result is `quick_match` or `changed`. A quick match cannot detect a change entirely between samples. Older records without samples stay `available` when present. Their movies use `kind: "video"` because the record did not distinguish a range from a full export.
 - `timeline_matches` compares the stored timeline ID with the recorded revision's shots and effects. It excludes A2, and two different revisions can share the same ID. A missing ID gives null. A mismatch disables automatic preview. Inspect the recorded revision separately in History. Earlier records stay unchanged.
-- During A/B review, an unscoped render records the side selected at submission. A render with `target_sequence` uses the working cut, even after the Agent has advanced it beyond the compared pair. `history.preview_output` for a parked tab prepares that preview without switching the reviewer away from their current sequence.
+- `compare_output` requires `timeline_matches:true` and `file_status:"quick_match"`. Opening the comparison checks both again. After `wait`, inspect `state.view.output_comparison`. Its `status` is `pending`, `ready`, `outside` or `unavailable`. A changed file drops out on the next sample. Refresh Renders to check its status.
+- `file_ms` is the playhead position relative to the movie's in point. `sample_ms` is the original sequence time used for that encoded frame. For example, a movie starting at 250 ms shows its first frame through 282 ms. A seek to 282 reports `file_ms:32` and `sample_ms:250`. At 283 both pictures advance. Stepping, jogging, mark navigation and playback use these frame times. Hold B to inspect the original temporarily. Choosing a monitor tab exits the pair and keeps the input revision open. A PNG only matches its exact time. Outside the half-open range both fields are null and the left pane offers a jump back.
+- During A/B review, an unscoped render records the side selected at submission. A render with `target_sequence` uses the working cut, even after the Agent has advanced it beyond the compared pair. `history.preview_output` and `history.compare_output` for a parked tab prepare that preview without switching the reviewer away from their current sequence.
 
 ## Shared rendering and cache
 

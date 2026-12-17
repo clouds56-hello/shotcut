@@ -358,7 +358,7 @@ fn export_matches_frame_count_and_reuses_completed_chunks() {
   let rgb = image::open(output).unwrap().to_rgba8();
   stream(
     &plan,
-    2350..2351,
+    clock::Grid::default().preview(2350..2351),
     192,
     View::FramingIncoming,
     &cancel,
@@ -997,7 +997,7 @@ fn preload_hands_off_exact_frames_at_cuts_and_overlaps() {
     let mut count = 0;
     stream(
       &plan,
-      boundary - 80..2680,
+      clock::Grid::default().preview(boundary - 80..2680),
       192,
       View::Program,
       &cancel,
@@ -1136,7 +1136,7 @@ fn scene_stream_warms_the_incoming_stack_at_the_first_visible_sample() {
     let mut seen = vec![];
     stream(
       &plan,
-      82..401,
+      clock::Grid::default().preview(82..401),
       192,
       View::Program,
       &stop,

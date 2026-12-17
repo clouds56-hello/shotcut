@@ -399,6 +399,7 @@ impl Review {
             return Err("Change inspector details in the visible viewer.".into());
           }
           let tab = self.tabs.get_mut(id).expect("resolved sequence");
+          tab.tape.output_comparison = None;
           tab.bookmark.monitor = view;
           cx.notify();
           return Ok(json!({"sequence_id":id,"view":view,"background":true}));

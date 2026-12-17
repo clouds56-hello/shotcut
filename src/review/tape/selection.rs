@@ -1,7 +1,7 @@
 //! Transient In and Out points in output time. A range can cross shots,
 //! include a hold, or start in the middle of a transition.
 use super::*;
-use crate::render::clock::{frame_at, frame_start};
+use crate::render::clock::Grid;
 use marks::{Mark, Marks};
 use serde_json::{Value, json};
 use std::ops::Range;
@@ -33,10 +33,14 @@ pub(in crate::review) enum TimelineMarks {
 }
 
 impl Marks {
-  fn adjust_output(self, edge: Mark, at: u64, duration: u64) -> Result<(Self, u64), String> {
-    self.adjusted(edge, at, 0..duration, |ms| {
-      Some(output_sample(ms, duration))
-    })
+  fn adjust_output(
+    self,
+    edge: Mark,
+    at: u64,
+    duration: u64,
+    grid: Grid,
+  ) -> Result<(Self, u64), String> {
+    self.adjusted(edge, at, 0..duration, |ms| Some(grid.frame(ms, duration)))
   }
 
   // Changes to a sequence keep time selections at the same record times.
@@ -52,20 +56,11 @@ impl Marks {
   }
 }
 
-fn output_sample(at: u64, duration: u64) -> Range<u64> {
-  let frame = frame_at(at.min(duration.saturating_sub(1)));
-  frame_start(frame)..frame_start(frame + 1).min(duration)
-}
-
-fn last_picture(range: &Range<u64>) -> u64 {
-  playhead::frame_edge(range.end, true).max(range.start)
-}
-
 // Match Go to In / Out exactly. A range can start between grid ticks
 // and its exclusive end can fall on the next shot.
-fn opposite_picture(range: &Range<u64>, at: u64) -> Option<u64> {
+fn opposite_picture(grid: Grid, range: &Range<u64>, at: u64) -> Option<u64> {
   let first = range.start;
-  let last = last_picture(range);
+  let last = grid.preview(range.clone()).last();
   if first == last {
     None
   } else if at == first {
@@ -77,11 +72,15 @@ fn opposite_picture(range: &Range<u64>, at: u64) -> Option<u64> {
   }
 }
 
-fn frame_count(range: &Range<u64>) -> u64 {
-  frame_at(range.end - 1) - frame_at(range.start) + 1
-}
-
 impl SourceTape {
+  pub(in crate::review) fn frame_grid(&self) -> Grid {
+    self
+      .output_comparison
+      .as_ref()
+      .map(|output| output.grid())
+      .unwrap_or_default()
+  }
+
   pub(in crate::review) fn marked_range(&self) -> Option<Range<u64>> {
     self.timeline_marks.range(0..self.duration())
   }
@@ -119,7 +118,7 @@ impl Review {
   }
 
   pub(in crate::review) fn opposite_mark(&self, at: u64) -> Option<u64> {
-    opposite_picture(&self.timeline_jump_range()?, at)
+    opposite_picture(self.tape.frame_grid(), &self.timeline_jump_range()?, at)
   }
 
   pub(in crate::review::tape) fn zoom_to_marks(
@@ -148,6 +147,7 @@ impl Review {
     let Some(range) = tape.marked_range() else {
       return Value::Null;
     };
+    let frames = tape.frame_grid().preview(range.clone());
     let playback = match (parked, self.marked_playback()) {
       (None, Some(Audition::Loop)) => Some("loop"),
       (None, Some(Audition::Once)) => Some("once"),
@@ -156,8 +156,8 @@ impl Review {
     json!({
       "sequence_id":tape.sequence_id, "in_ms":tape.timeline_marks.start,
       "out_ms":tape.timeline_marks.end, "range":range,
-      "duration_ms":range.end-range.start, "frames":frame_count(&range),
-      "last_frame_ms":last_picture(&range), "playback":playback,
+      "duration_ms":range.end-range.start, "frames":frames.count(),
+      "last_frame_ms":frames.last(), "playback":playback,
     })
   }
 
@@ -191,7 +191,10 @@ impl Review {
         } else {
           Mark::Out
         };
-        next.set(edge, output_sample(target.position, duration));
+        next.set(
+          edge,
+          target.tape.frame_grid().frame(target.position, duration),
+        );
       }
       ClearIn {} => next.start = None,
       ClearOut {} => next.end = None,
@@ -206,7 +209,8 @@ impl Review {
         };
       }
       Adjust { edge, tape_ms } => {
-        let (adjusted, at) = next.adjust_output(edge, tape_ms, duration)?;
+        let (adjusted, at) =
+          next.adjust_output(edge, tape_ms, duration, target.tape.frame_grid())?;
         next = adjusted;
         if parked.is_none() {
           self.clear_skim(cx);
@@ -229,7 +233,7 @@ impl Review {
             let at = if matches!(action, GoIn {}) {
               range.start
             } else {
-              last_picture(&range)
+              target.tape.frame_grid().preview(range).last()
             };
             self.clear_skim(cx);
             self.seek_tape(at, 0., cx);
@@ -300,26 +304,36 @@ mod tests {
 
   #[test]
   fn out_includes_the_displayed_frame_even_at_an_exclusive_end() {
-    assert_eq!(output_sample(65, 101), 33..66);
-    assert_eq!(output_sample(66, 101), 66..100);
-    assert_eq!(output_sample(101, 101), 100..101);
-    assert_eq!(frame_count(&(33..66)), 1);
-    assert_eq!(frame_count(&(66..100)), 1);
+    let grid = Grid::default();
+    assert_eq!(grid.frame(65, 101), 33..66);
+    assert_eq!(grid.frame(66, 101), 66..100);
+    assert_eq!(grid.frame(101, 101), 100..101);
+    assert_eq!(grid.preview(33..66).count(), 1);
+    assert_eq!(grid.preview(66..100).count(), 1);
     // The seek at 32 ms, then the frame starts at 33, 66 and 100 ms.
-    assert_eq!(frame_count(&(32..101)), 4);
-    assert_eq!(frame_count(&(32..100)), 3);
-    assert_eq!(last_picture(&(44..66)), 44);
-    assert_eq!(last_picture(&(0..101)), 100);
+    assert_eq!(grid.preview(32..101).count(), 4);
+    assert_eq!(grid.preview(32..100).count(), 3);
+    assert_eq!(grid.preview(44..66).last(), 44);
+    assert_eq!(grid.preview(0..101).last(), 100);
   }
 
   #[test]
   fn paired_preloads_only_link_the_two_distinct_included_pictures() {
-    assert_eq!(opposite_picture(&(197..900), 197), Some(866));
-    assert_eq!(opposite_picture(&(197..900), 866), Some(197));
-    assert_eq!(opposite_picture(&(197..900), 200), None);
-    assert_eq!(opposite_picture(&(197..900), 900), None);
-    assert_eq!(opposite_picture(&(311..333), 311), None);
-    assert_eq!(opposite_picture(&(311..334), 311), Some(333));
+    assert_eq!(
+      opposite_picture(Grid::default(), &(197..900), 197),
+      Some(866)
+    );
+    assert_eq!(
+      opposite_picture(Grid::default(), &(197..900), 866),
+      Some(197)
+    );
+    assert_eq!(opposite_picture(Grid::default(), &(197..900), 200), None);
+    assert_eq!(opposite_picture(Grid::default(), &(197..900), 900), None);
+    assert_eq!(opposite_picture(Grid::default(), &(311..333), 311), None);
+    assert_eq!(
+      opposite_picture(Grid::default(), &(311..334), 311),
+      Some(333)
+    );
   }
 
   #[test]

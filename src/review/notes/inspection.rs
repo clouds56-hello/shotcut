@@ -75,6 +75,7 @@ impl Review {
       || self.transport_rate() != 0.
       || self.monitor_view() != crate::render::View::Program
       || self.layer_comparison().is_some()
+      || self.output_comparison().is_some()
     {
       return None;
     }

@@ -104,7 +104,13 @@ impl Difference {
 impl Review {
   pub(in crate::review) fn frame_difference(&self) -> Option<Difference> {
     let m = self.studio.monitor.as_ref()?;
-    if self.studio.video_preview.is_some()
+    let paired = self.paired_versions()
+      || self.layer_comparison().is_some()
+      || self
+        .output_comparison()
+        .is_some_and(|file| file.contains(m.time));
+    if !paired
+      || self.studio.video_preview.is_some()
       || m.pending
       || m.failed.is_some()
       || m.rate != 0.

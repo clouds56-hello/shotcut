@@ -21,6 +21,10 @@ fn preview(id: u64) -> Value {
   json!({"op":"history","action":"preview_output","sequence_id":"first","output_id":id})
 }
 
+fn compare(id: u64) -> Value {
+  json!({"op":"history","action":"compare_output","sequence_id":"first","output_id":id})
+}
+
 fn render(v: &mut Viewer, request: Value, revision: u64) -> u64 {
   let job = v.change(request);
   assert_eq!(job["revision"], revision);
@@ -182,6 +186,9 @@ fn output_history_isolates_invalid_rows_and_rejects_an_incorrect_revision() {
   assert_eq!(result["data"]["outputs"][1]["kind"], "video");
   assert!(result["data"]["outputs"][1]["timeline_matches"].is_null());
   assert!(!result["data"].to_string().contains("outside"));
+  for id in 1..=3 {
+    v.reject(compare(id));
+  }
   v.reject(preview(3));
   v.reject(preview(2));
   assert_eq!(v.timeline(), start);
@@ -194,12 +201,12 @@ fn output_history_isolates_invalid_rows_and_rejects_an_incorrect_revision() {
 #[ignore = "uses GPUI controls in an inactive, hidden viewer"]
 fn render_history_updates_while_open_and_returns_to_a_marked_cut() {
   let (_dir, _root, mut v) = fixture();
-  let click = |v: &mut Viewer, control: &str| {
+  fn click(v: &mut Viewer, control: &str) {
     v.change(json!({"op":"test_monitor","control":control}));
     assert_eq!(v.state["window_active"], false);
     assert_eq!(v.state["window_visible"], false);
-  };
-  let loaded = |v: &Viewer, n: u64| {
+  }
+  fn loaded(v: &Viewer, n: u64) {
     let end = Instant::now() + Duration::from_secs(5);
     loop {
       let state = v.call(json!({"op":"wait","rendered":true}));
@@ -210,7 +217,7 @@ fn render_history_updates_while_open_and_returns_to_a_marked_cut() {
       assert!(Instant::now() < end, "{panel}");
       thread::sleep(Duration::from_millis(30));
     }
-  };
+  }
   v.change(json!({"op":"view","inspector":true}));
   v.change(json!({"op":"seek","tape_ms":250}));
   v.change(json!({"op":"timeline_marks","action":"set","start_ms":220,"end_ms":500}));
@@ -221,6 +228,20 @@ fn render_history_updates_while_open_and_returns_to_a_marked_cut() {
     json!({"op":"render","action":"frame","time_ms":920,"target_sequence":"first","output":"check.png","width":320}),
     1,
   );
+  loaded(&v, 1);
+  click(&mut v, "output-compare-newest");
+  assert_eq!(v.state["view"]["output_comparison"]["output_id"], id);
+  assert_eq!(v.state["view"]["output_comparison"]["status"], "ready");
+  v.change(json!({"op":"seek","tape_ms":921}));
+  assert_eq!(v.state["view"]["output_comparison"]["status"], "outside");
+  click(&mut v, "output-start");
+  assert_eq!(v.state["tape_ms"], 920);
+  click(&mut v, "output-compare-return");
+  assert_eq!(v.state["tape_ms"], 250);
+  assert_eq!(v.state["timeline_marks"]["range"], json!(220..500));
+  assert!(v.state["view"]["output_comparison"].is_null());
+  assert!(v.state["edit"]["preview_revision"].is_null());
+  click(&mut v, "output-history");
   loaded(&v, 1);
   click(&mut v, "output-newest");
   assert_eq!(v.state["tape_ms"], 920);
@@ -290,4 +311,151 @@ fn comparison_outputs_and_notes_follow_the_selected_unnamed_revision() {
   assert_eq!(v.state["edit"]["history"]["head"], 3);
   assert_eq!(v.state["edit"]["can_undo"], true);
   assert_eq!(v.timeline()["shots"][2]["start_ms"], 1480);
+}
+
+#[test]
+#[ignore = "compares saved frames and ranges in an offscreen viewer"]
+fn output_comparison_samples_the_file_on_its_own_clock_and_preserves_the_cut() {
+  let (_dir, root, mut v) = fixture();
+  let a = render(
+    &mut v,
+    json!({"op":"render","action":"frame","width":320,"time_ms":160,"view":"framing","output":"sample.png"}),
+    1,
+  );
+  let b = render(
+    &mut v,
+    json!({"op":"render","action":"range","width":320,"start_ms":250,"end_ms":880,"hardware":false,"output":"mid.mp4"}),
+    1,
+  );
+  v.change(json!({"op":"trim","shots":[{"shot_id":"cutaway","start_ms":400}]}));
+  v.change(json!({"op":"seek","tape_ms":750}));
+  v.change(json!({"op":"timeline_marks","action":"set","start_ms":240,"end_ms":515}));
+  let initial = v.timeline();
+  let before = v.state.clone();
+  let ready = |v: &Viewer, id: u64, at: u64| {
+    let view = &v.state["view"];
+    let file = &view["output_comparison"];
+    assert_eq!(file["output_id"], id, "{file}");
+    assert_eq!(file["status"], "ready", "{file}");
+    assert_eq!(file["file_ms"], at);
+    let diff = &view["frame_difference"];
+    assert!(
+      diff["total_pixels"].as_u64().is_some_and(|p| p > 0),
+      "{diff}"
+    );
+    assert!(diff["mean_abs_rgb"].as_f64().unwrap() < 10., "{diff}");
+  };
+  v.change(json!({"op":"view","viewport_span_ms":1020}));
+  let viewport = v.state["view"]["viewport"].clone();
+  assert_eq!(v.change(compare(b))["tape_ms"], 750);
+  assert_eq!(v.state["view"]["viewport"], viewport);
+  ready(&v, b, 500);
+  v.change(compare(a));
+  ready(&v, a, 0);
+  assert_eq!(v.state["view"]["output_comparison"]["sample_ms"], 160);
+  assert_eq!(v.state["effects"]["view"], "framing");
+  v.change(json!({"op":"seek","tape_ms":161}));
+  assert_eq!(v.state["view"]["output_comparison"]["status"], "outside");
+  assert!(v.state["view"]["frame_difference"].is_null());
+  v.change(json!({"op":"project","action":"open","sequence_id":"second"}));
+  let other = v.timeline();
+  assert_eq!(v.change(compare(b))["background"], true);
+  assert_eq!(v.timeline(), other);
+  assert!(v.state["view"]["output_comparison"].is_null());
+  v.change(json!({"op":"project","action":"open","sequence_id":"first"}));
+  ready(&v, b, 0);
+  assert_eq!(v.state["timeline_marks"]["range"], json!(250..880));
+  assert_eq!(v.state["timeline_marks"]["frames"], 19);
+  assert_eq!(v.state["timeline_marks"]["last_frame_ms"], 850);
+  let first = v.state["view"]["frame_difference"].clone();
+  v.change(json!({"op":"transport","action":"step_forward"}));
+  ready(&v, b, 33);
+  v.change(json!({"op":"transport","action":"jog","frames":2}));
+  ready(&v, b, 100);
+  v.change(json!({"op":"transport","action":"jog","frames":-2}));
+  ready(&v, b, 33);
+  v.change(json!({"op":"transport","action":"step_back"}));
+  ready(&v, b, 0);
+  v.change(json!({"op":"timeline_marks","action":"go_out"}));
+  ready(&v, b, 600);
+  v.change(json!({"op":"transport","action":"step_forward"}));
+  assert_eq!(v.state["tape_ms"], 880);
+  assert_eq!(v.state["view"]["output_comparison"]["status"], "outside");
+  v.change(json!({"op":"transport","action":"step_back"}));
+  ready(&v, b, 600);
+  v.change(json!({"op":"effects","action":"hold","down":true}));
+  assert!(v.state["view"]["output_comparison"].is_null());
+  v.change(json!({"op":"effects","action":"hold","down":false}));
+  ready(&v, b, 600);
+  assert!(first["mean_abs_rgb"].as_f64().unwrap() > 0.0, "{first}");
+  for t in [249, 250, 282, 283, 316, 450, 850, 879, 880] {
+    v.change(json!({"op":"seek","tape_ms":t}));
+    if (250..880).contains(&t) {
+      ready(&v, b, t - 250);
+      let expected = match t {
+        250 | 282 => 250,
+        879 => 850,
+        _ => t,
+      };
+      assert_eq!(v.state["view"]["output_comparison"]["sample_ms"], expected);
+      assert_eq!(v.state["tape_ms"], t);
+      if expected == 250 {
+        assert_eq!(v.state["view"]["frame_difference"], first);
+      }
+    } else {
+      assert_eq!(v.state["view"]["output_comparison"]["status"], "outside");
+      assert!(v.state["view"]["frame_difference"].is_null());
+    }
+  }
+  v.change(json!({"op":"effects","action":"view","view":"program"}));
+  assert!(v.state["view"]["output_comparison"].is_null());
+  assert_eq!(v.state["edit"]["preview_revision"], 1);
+  v.change(compare(b));
+  let files = root.join("clips/.clip-review/renders");
+  fs::rename(files.join("mid.mp4"), files.join("moved.mp4")).unwrap();
+  v.change(json!({"op":"seek","tape_ms":450}));
+  assert_eq!(
+    v.state["view"]["output_comparison"]["status"],
+    "unavailable"
+  );
+  assert!(v.state["view"]["frame_difference"].is_null());
+  v.reject(compare(b));
+  fs::write(files.join("mid.mp4"), b"changed").unwrap();
+  v.reject(compare(b));
+  v.change(preview(b));
+  assert!(v.state["view"]["output_comparison"].is_null());
+  v.change(json!({"op":"history","action":"resume","sequence_id":"first"}));
+  assert_eq!(v.timeline(), initial);
+  assert_eq!(v.state["tape_ms"], before["tape_ms"]);
+  assert_eq!(v.state["timeline_marks"], before["timeline_marks"]);
+  assert_eq!(v.state["edit"]["history"], before["edit"]["history"]);
+}
+
+#[test]
+#[ignore = "exercises the end of a movie and branches from its saved input"]
+fn editing_a_compared_revision_restores_the_sequence_grid() {
+  let (_dir, _root, mut v) = fixture();
+  let end = v.state["duration_ms"].as_u64().unwrap();
+  let key = render(
+    &mut v,
+    json!({"op":"render","action":"range","width":160,"start_ms":250,"end_ms":end,"hardware":false,"output":"tail.mp4"}),
+    1,
+  );
+  v.change(compare(key));
+  v.change(json!({"op":"seek","tape_ms":end}));
+  assert_eq!(v.state["view"]["output_comparison"]["status"], "outside");
+  assert!(v.state["view"]["frame_difference"].is_null());
+  v.change(json!({"op":"seek","tape_ms":250}));
+  v.change(json!({"op":"trim","shots":[{"shot_id":"cutaway","start_ms":400}]}));
+  assert!(v.state["edit"]["preview_revision"].is_null());
+  assert!(v.state["view"]["output_comparison"].is_null());
+  assert!(v.state["view"]["frame_difference"].is_null());
+  v.change(json!({"op":"timeline_marks","action":"set","start_ms":250,"end_ms":880}));
+  assert_eq!(v.state["timeline_marks"]["last_frame_ms"], 866);
+  // The fixture's unfiltered native player steps at its recording's
+  // 25 fps. Use Framing to test the sequence monitor's 30 fps grid.
+  v.change(json!({"op":"effects","action":"view","view":"framing"}));
+  v.change(json!({"op":"seek","tape_ms":250}));
+  v.change(json!({"op":"transport","action":"step_forward"}));
+  assert_eq!(v.state["tape_ms"], 266);
 }

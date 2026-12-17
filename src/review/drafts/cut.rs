@@ -11,6 +11,7 @@ mod view;
 
 pub(in crate::review) use events::{record_render, save_note};
 use numbers::Numbers;
+pub(in crate::review) use outputs::OutputComparison;
 use resources::Check;
 
 use super::{Drafts, Edit, store};

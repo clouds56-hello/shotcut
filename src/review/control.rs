@@ -648,6 +648,7 @@ impl Review {
     view["layer_navigation"] = json!(self.layer_navigation());
     view["revision_details"] = json!(self.revision_details_state());
     view["output_history"] = self.output_history_state();
+    view["output_comparison"] = self.output_comparison_state();
     view["layer_picker"] = json!(self.picking_layer());
     view["layer_pick"] = json!(self.pick_state());
     view["layer_comparison"] = json!(self.layer_comparison());
@@ -1082,7 +1083,7 @@ impl Review {
           "timeline_lanes":["video","source_audio","camera","speed","music"],"curves":true,
           "monitor_views":["program","source","framing","source_incoming","framing_incoming","source_follow","framing_follow"],
           "target_sequence":true,"background_sequences":true,
-          "history_actions":["list","get","diff","outputs","preview_output","verify","preview","resume","branch","checkout","restore","discard","panel"],"if_revision":true,
+          "history_actions":["list","get","diff","outputs","preview_output","compare_output","verify","preview","resume","branch","checkout","restore","discard","panel"],"if_revision":true,
           "project_actions":["list","library","open","source","match_frame","open_layer","replace","focus","reload","snapshot","preview_snapshot","menu","previous","next"],
           "edit_actions":["list","picks","select","open","compare","compare_timeline","cancel_compare","changes","locate_change","switch","edit_active","save","export","keep_editing","return","discard"],
           "notes_actions":["list","add","update","resolve","jump","original","inspect","previous","next","panel","export"],
