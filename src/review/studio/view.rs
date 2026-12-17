@@ -224,7 +224,8 @@ impl Review {
         button
           .tooltip(hint(tip))
           .on_click(cx.listener(move |view, _, window, cx| {
-            view.tape.layers.compared = None;
+            view.clear_layer_pair();
+            view.tape.layers.picker = Default::default();
             view.set_monitor_view(next, cx);
             view.focus_player(window, cx);
           }))

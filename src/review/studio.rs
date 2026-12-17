@@ -3,6 +3,7 @@
 mod browser;
 mod cadence;
 mod commands;
+mod difference;
 pub(super) use commands::merge;
 mod inspector;
 pub(super) use browser::{Destination, IndexFilter, PoolItem, PoolMode, PoolRequest, Scope};
@@ -270,6 +271,34 @@ impl Review {
       music,
       lut_dir: self.clips_dir.join(".clip-review/luts"),
     })
+  }
+
+  pub(super) fn pick_coverage(&self, at: u64) -> Option<&render::Coverage> {
+    let m = self.studio.monitor.as_ref()?;
+    if !self.can_pick_layer()
+      || self.studio.video_preview.is_some()
+      || m.pending
+      || m.failed.is_some()
+      || m.image.is_none()
+      || m.rate != 0.
+      || at != m.time.min(self.tape.duration().saturating_sub(1))
+    {
+      return None;
+    }
+    m.coverage.as_deref()
+  }
+
+  pub(super) fn prepare_layer_pick(&mut self, cx: &mut Context<Self>) {
+    if let Some(m) = self.studio.monitor.as_ref()
+      && m.failed.is_none()
+      && (m.rate != 0. || (!m.pending && m.coverage.is_none()))
+    {
+      let at = m.time;
+      self.pause_monitor(cx);
+      if self.studio.monitor.as_ref().is_some_and(|m| !m.pending) {
+        self.open_monitor(at, 0., cx);
+      }
+    }
   }
 
   pub(super) fn monitor_position(&self) -> Option<u64> {
@@ -610,10 +639,13 @@ impl Review {
   pub(super) fn pause_monitor(&mut self, cx: &mut Context<Self>) {
     self.clear_monitor_audition();
     self.studio.deferred_play = false;
-    let sharpen = matches!(
-      self.timeline_resolution(),
-      PlaybackResolution::Half | PlaybackResolution::Quarter
-    );
+    let sharpen = self.layer_comparison().is_some()
+      || self.paired_versions()
+      || self.picking_layer()
+      || matches!(
+        self.timeline_resolution(),
+        PlaybackResolution::Half | PlaybackResolution::Quarter
+      );
     if let Some(m) = &mut self.studio.monitor {
       if m.pending && m.rate != 0. {
         let t = m.time;

@@ -3,6 +3,7 @@
 mod agent;
 mod find;
 mod index;
+mod layers;
 mod menu;
 mod recordings;
 mod skimming;
@@ -20,6 +21,7 @@ use std::rc::Rc;
 pub(in crate::review) enum Scope {
   #[default]
   InCut,
+  Layers,
   All,
   Files,
 }
@@ -180,6 +182,7 @@ impl Review {
     let clip_count = self.library.clips.len();
     let count = match scope {
       Scope::InCut => self.visible.len(),
+      Scope::Layers => return self.layer_pool_rows(&query),
       Scope::All => clip_count,
       Scope::Files => self.files.count(),
     };
@@ -279,6 +282,7 @@ impl Review {
       (PoolMode::Index, IndexFilter::Markers) => "Find markers    ⌘F",
       (PoolMode::Index, IndexFilter::Transitions) => "Find transitions    ⌘F",
       (PoolMode::Index, _) => "Find edits    ⌘F",
+      _ if self.studio.scope == Scope::Layers => "Find layers    ⌘F",
       _ => "Search Media Pool    ⌘F",
     };
     self
@@ -349,6 +353,13 @@ impl Review {
     .flex_1()
     .min_h(px(0.));
     let searching = !self.pool_search.read(cx).text().is_empty();
+    let layer_count = self
+      .tape
+      .recipe
+      .scene
+      .as_deref()
+      .map_or(0, |s| s.entries().count());
+    let composed = layer_count > 0 || scope == Scope::Layers;
     let tab = |id: &'static str, label: &'static str, value, total: usize| {
       let filtered = (searching || self.studio.pool_recording.is_some()) && value == scope;
       let number = if filtered {
@@ -358,14 +369,15 @@ impl Review {
       };
       let title = format!("{label}  {number}");
       let tip = match value {
-        Scope::InCut => format!("{number} shot placements on the timeline"),
+        Scope::InCut => format!("{number} shots on V1"),
+        Scope::Layers => format!("{number} layer placements above V1, including hidden inputs"),
         Scope::All => format!("{number} saved clips"),
         Scope::Files => format!("{number} complete recordings, including files without clips"),
       };
       // Keep the number of results even when the full fraction would
       // crowd a narrow tab. The tooltip always includes the total.
-      let short = format!("{label}  {}", if filtered { count } else { total });
-      let capacity = usize::from(width.saturating_sub(20)) / 20;
+      let short = format!("{label} {}", if filtered { count } else { total });
+      let capacity = usize::from(width.saturating_sub(20)) / if composed { 23 } else { 20 };
       let caption = if title.len() <= capacity {
         title.clone()
       } else if short.len() <= capacity + 1 {
@@ -374,6 +386,8 @@ impl Review {
         label.to_owned()
       };
       let button = tab_button(id, caption, value == scope)
+        .text_ellipsis()
+        .min_w(px(0.))
         .role(gpui::Role::Button)
         .aria_label(title)
         .tooltip(hint(tip))
@@ -396,7 +410,15 @@ impl Review {
       .flex_none()
       .px_1()
       .items_center()
-      .child(tab("in-cut", "In cut", Scope::InCut, self.visible.len()))
+      .child(tab(
+        "in-cut",
+        if composed { "V1" } else { "In cut" },
+        Scope::InCut,
+        self.visible.len(),
+      ))
+      .when(composed, |d| {
+        d.child(tab("pool-layers", "Layers", Scope::Layers, layer_count))
+      })
       .child(tab(
         "all-sources",
         "Clips",
@@ -421,6 +443,8 @@ impl Review {
               .text_color(rgb(MUTED))
               .child(match scope {
                 Scope::InCut => "No matching shots in this cut",
+                Scope::Layers if layer_count == 0 => "This cut only has V1 shots",
+                Scope::Layers => "No matching layer placements",
                 Scope::All => "No matching clips",
                 Scope::Files => "No matching recordings",
               }),
@@ -491,18 +515,21 @@ impl Review {
           .gap_1()
           .items_center()
           .child(div().flex_1().min_w(px(0.)).child(self.pool_search.clone()))
-          .when(mode != PoolMode::Index, |bar| {
-            let skim = icon_button(
-              "pool-skim",
-              Icon::Skim,
-              !self.skim.disabled,
-              "Preview sources across thumbnails    S",
-            )
-            .on_click(cx.listener(|v, _, w, cx| v.toggle_skim(w, cx)));
-            #[cfg(feature = "visual-tests")]
-            let skim = skim.child(self.measure_monitor("pool-skim"));
-            bar.child(skim)
-          })
+          .when(
+            mode != PoolMode::Index && self.studio.scope != Scope::Layers,
+            |bar| {
+              let skim = icon_button(
+                "pool-skim",
+                Icon::Skim,
+                !self.skim.disabled,
+                "Preview sources across thumbnails    S",
+              )
+              .on_click(cx.listener(|v, _, w, cx| v.toggle_skim(w, cx)));
+              #[cfg(feature = "visual-tests")]
+              let skim = skim.child(self.measure_monitor("pool-skim"));
+              bar.child(skim)
+            },
+          )
           .when(searching, |bar| {
             bar.child(
               icon_button(
@@ -535,6 +562,7 @@ impl Review {
         let key = *self.visible.get(row)?;
         (Some(key), self.tape.placements.source(key))
       }
+      Scope::Layers => return self.layer_pool_item(row, layout, window, cx, entity),
       Scope::All => (None, row),
       Scope::Files => return self.recording_item(row, layout, window, cx, entity),
     };

@@ -2,6 +2,8 @@
 //! pass the same scene to the compositor. FFmpeg only handles codecs and muxing.
 mod cache;
 pub(crate) mod clock;
+mod coverage;
+pub(crate) use coverage::Coverage;
 mod decode;
 mod mix;
 mod process;
@@ -389,12 +391,13 @@ impl<'a> Renderer<'a> {
     time_ms: u64,
     view: View,
     cancel: &AtomicBool,
-  ) -> Result<Frame, String> {
+  ) -> Result<(Frame, Option<Arc<Coverage>>), String> {
     let picture = self.plan.picture(time_ms, view)?;
     if !self.skip_primary(&picture) {
       self.sources.prepare_paused(self.plan, &picture, cancel)?;
     }
-    self.draw(&picture, cancel)
+    let image = self.draw(&picture, cancel)?;
+    Ok((image, self.coverage()))
   }
 
   pub(crate) fn sample(

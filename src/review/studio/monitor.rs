@@ -1,6 +1,7 @@
 //! A small bounded queue separates decoding from presentation. Dropping a
 //! monitor interrupts its decoders, including a producer waiting for the UI.
 use super::*;
+use difference::Difference;
 mod preload;
 mod repeat;
 use crate::media::MusicPlayer;
@@ -30,6 +31,8 @@ enum Event {
 struct Picture {
   at: u64,
   active: Arc<gpui::RenderImage>,
+  coverage: Option<Arc<render::Coverage>>,
+  difference: Option<Difference>,
   other: Option<Arc<gpui::RenderImage>>,
 }
 
@@ -64,6 +67,8 @@ pub(super) fn display_image(frame: render::Frame) -> Result<Arc<gpui::RenderImag
 pub(super) struct Monitor {
   pub time: u64,
   pub rate: f32,
+  pub coverage: Option<Arc<render::Coverage>>,
+  pub difference: Option<Difference>,
   pub image: Option<Arc<gpui::RenderImage>>,
   pub other_image: Option<Arc<gpui::RenderImage>>,
   pub frames: Option<[Option<drafts::VersionFrame>; 2]>,
@@ -206,7 +211,12 @@ impl Monitor {
           };
           Ok(Picture {
             at,
+            difference: other
+              .as_ref()
+              .filter(|_| rate == 0.)
+              .and_then(|f| Difference::between(&active, f)),
             active: display_image(active)?,
+            coverage: None,
             other: other.map(display_image).transpose()?,
           })
         };
@@ -242,12 +252,14 @@ impl Monitor {
               None
             };
             let mut renderer = render::Renderer::preview(&plan, width)?;
-            let active = if idle {
+            let (active, coverage) = if idle {
               renderer.paused(t, view, &cancel)?
             } else {
-              renderer.sample(t, view, &cancel)?
+              let active = renderer.sample(t, view, &cancel)?;
+              (active, if single { renderer.coverage() } else { None })
             };
-            let frame = picture(t, active)?;
+            let mut frame = picture(t, active)?;
+            frame.coverage = coverage;
             if let Some(key) = key {
               ahead.remember(&frame, view, key);
             }
@@ -351,6 +363,8 @@ impl Monitor {
       time,
       rate,
       image: None,
+      coverage: None,
+      difference: None,
       other_image: None,
       frames: None,
       pending: true,
@@ -484,8 +498,17 @@ impl Monitor {
         Ok(Event::Picture(pair)) => self.next = Some(pair),
       }
     }
-    if let Some(Picture { at, active, other }) = latest {
+    if let Some(Picture {
+      at,
+      active,
+      other,
+      coverage,
+      difference,
+    }) = latest
+    {
       self.drop_images(cx);
+      self.coverage = coverage;
+      self.difference = difference;
       self.image = Some(active);
       self.other_image = other;
       // A sharper paused frame has its own decode latency. The previous

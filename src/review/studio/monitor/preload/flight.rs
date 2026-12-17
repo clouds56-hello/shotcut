@@ -103,6 +103,7 @@ mod tests {
       at,
       view: View::Program,
       key: String::new(),
+      coverage: None,
       image: display_image(render::Frame {
         width: 1,
         height: 1,

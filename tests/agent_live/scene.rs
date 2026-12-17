@@ -12,8 +12,9 @@ fn fixture() -> (tempfile::TempDir, PathBuf, Viewer) {
 }
 
 fn render(v: &mut Viewer, root: &Path, file: &str, at: u64) -> image::RgbImage {
+  let target = v.state["sequence_id"].clone();
   let job =
-    v.change(json!({"op":"render","action":"frame","time_ms":at,"width":320,"output":file}));
+    v.change(json!({"op":"render","action":"frame","target_sequence":target,"time_ms":at,"width":320,"output":file}));
   let done = media_inputs::completed_render(v, &job);
   assert_eq!(done["is_current"], true);
   image::open(root.join("clips/.clip-review/renders").join(file))
@@ -58,6 +59,16 @@ fn scene_batch_and_pinned_sources_follow_the_edit_without_switching_tabs() {
   v.change(apply.clone());
   v.reject(apply);
   assert_eq!(v.timeline()["scene"]["placements"], 4);
+  for (i, point) in [[0.25, 0.25], [0.75, 0.25], [0.25, 0.75], [0.75, 0.75]]
+    .into_iter()
+    .enumerate()
+  {
+    let sample = v.call(json!({"op":"scene","action":"sample","time_ms":200,"point":point}));
+    assert_eq!(sample["data"]["hits"][0]["id"], format!("layer-{i}"));
+    assert_eq!(sample["data"]["hits"][0]["number"], i + 2);
+    assert_eq!(sample["data"]["hits"].as_array().unwrap().len(), 1);
+  }
+  v.reject(json!({"op":"scene","action":"sample","point":[-0.01,0.3]}));
   let sample = v.call(json!({"op":"scene","action":"sample","time_ms":200}));
   assert_eq!(sample["data"]["layers"][3]["source_ms"], 260.);
   assert_eq!(sample["data"]["layers"][3]["source"]["revision"], 1);
@@ -217,6 +228,35 @@ fn scene_review_follows_the_selected_input_and_keeps_the_working_cut() {
   let head = v.state["edit"]["history"]["head"].clone();
   v.change(json!({"op":"seek","tape_ms":200}));
   let pic = render(&mut v, &root, "solo.png", 200);
+  click(&mut v, "pool-layers");
+  let pool = json!({"op":"scene","action":"placements","pool":true});
+  let all = v.call(pool.clone());
+  assert_eq!(all["state"]["revision"], v.state["revision"]);
+  assert_eq!(all["data"]["total"], 3);
+  assert_eq!(all["data"]["placements"][2]["id"], "right");
+  v.change(json!({"op":"view","library_query":"v2 pin"}));
+  assert_eq!(v.call(pool.clone())["data"]["total"], 1);
+  v.reject(json!({"op":"clips","pool":true}));
+  click(&mut v, "pool-first-layer");
+  assert_eq!(v.state["view"]["scene_inspector"], "panel");
+  assert_eq!(v.state["tape_ms"], 200);
+  v.change(json!({"op":"view","library_query":"","library_scope":"in_cut"}));
+  if v.state["view"]["scene_inspector"].is_null() {
+    click(&mut v, "scene-open");
+  }
+  click(&mut v, "scene-pick");
+  let picked = v.call(json!({"op":"scene","action":"sample","point":[0.5,0.5]}));
+  assert_eq!(picked["state"]["revision"], v.state["revision"]);
+  assert_eq!(picked["data"]["coverage"], "texture");
+  assert_eq!(picked["data"]["hits"][0]["id"], "left");
+  for id in ["left", "panel", "primary", "left"] {
+    click(&mut v, "primary-picture");
+    assert_eq!(v.state["view"]["scene_inspector"], id);
+    assert_eq!(v.state["tape_ms"], 200);
+  }
+  click(&mut v, "key-escape");
+  assert_eq!(v.state["view"]["layer_picker"], false);
+  assert_eq!(v.call(list.clone())["data"], before);
   v.change(json!({"op":"source_viewer","action":"load","clip_id":"outro","source_ms":2200}));
   let source = v.state["source_viewer"].clone();
   click(&mut v, "scene-track-first");
@@ -228,6 +268,13 @@ fn scene_review_follows_the_selected_input_and_keeps_the_working_cut() {
     render(&mut v, &root, "pair.png", 200).as_raw(),
     pic.as_raw()
   );
+  click(&mut v, "pinch-reference-picture");
+  assert_eq!(v.state["view"]["viewer_zoom"], 2.);
+  let center = v.state["view"]["viewer_center"][0].as_f64().unwrap();
+  assert!(center > 0.5);
+  v.change(json!({"op":"test_monitor","control":"reference-picture","drag_px":40}));
+  assert!(v.state["view"]["viewer_center"][0].as_f64().unwrap() < center);
+  click(&mut v, "key-viewer-fit");
   click(&mut v, "scene-track-second");
   assert_eq!(v.state["view"]["layer_comparison"], "stills");
   assert_eq!(v.state["view"]["scene_inspector"], "left");
@@ -272,7 +319,19 @@ fn scene_review_follows_the_selected_input_and_keeps_the_working_cut() {
   assert_eq!(src["dirty"], true);
   assert_eq!(src["changed"], true);
   assert_eq!(v.call(list.clone())["data"], before);
+  click(&mut v, "scene-preview-pin");
+  assert_eq!(v.state["view"]["pin_preview"]["preview"], 2);
+  assert_eq!(v.state["view"]["pin_preview"]["pinned"], 1);
+  assert_eq!(v.state["view"]["pin_preview"]["stale"], false);
+  assert_eq!(v.state["tape_ms"], 200);
+  assert_eq!(v.state["edit"]["history"]["head"], head);
+  assert_eq!(v.call(list.clone())["data"], before);
+  assert_eq!(
+    render(&mut v, &root, "preview.png", 200).as_raw(),
+    pic.as_raw()
+  );
   click(&mut v, "scene-repin");
+  assert!(v.state["view"]["pin_preview"].is_null());
   assert_eq!(
     v.call(sample.clone())["data"]["layers"][0]["source"]["revision"],
     2

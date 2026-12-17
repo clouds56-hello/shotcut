@@ -300,6 +300,7 @@ impl Review {
           | "record-grip-out"
           | "source-picture"
           | "primary-picture"
+          | "reference-picture"
       ))
       || (cancel && drag_px.is_none())
       || (double && (down.is_some() || drag_px.is_some()))
@@ -470,7 +471,8 @@ impl Review {
     } else if !gain_release && down.is_some() != matches!(control, "hold-source" | "key-b") {
       return Err("Only hold-source and key-b require a down state.".into());
     }
-    if let Some((gesture, id @ ("source-picture" | "primary-picture"))) = control.split_once('-')
+    if let Some((gesture, id @ ("source-picture" | "primary-picture" | "reference-picture"))) =
+      control.split_once('-')
       && matches!(gesture, "scroll" | "pinch")
     {
       let mut position = *self
@@ -566,6 +568,18 @@ impl Review {
         (Some("backspace"), None)
       }
       "key-escape" => (Some("escape"), None),
+      "program-nw" | "program-ne" | "program-sw" | "program-se" if self.picking_layer() => {
+        let area = self
+          .viewer
+          .visible_picture()
+          .ok_or("Wait for a visible Program picture.")?;
+        let x = if control.ends_with('w') { 0.25 } else { 0.75 };
+        let y = if control.contains("-n") { 0.25 } else { 0.75 };
+        (
+          None,
+          Some(area.origin + gpui::point(area.size.width * x, area.size.height * y)),
+        )
+      }
       id => {
         let point = *self
           .control

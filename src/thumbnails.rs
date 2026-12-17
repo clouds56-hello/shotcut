@@ -117,6 +117,7 @@ enum AssetKey {
   Image(String),
   Clip(String),
   File(std::path::PathBuf),
+  Layer(String),
 }
 
 #[derive(Clone, Copy)]
@@ -124,6 +125,7 @@ enum Source<'a> {
   Image(&'a crate::library::inputs::Asset),
   Clip(&'a Path, &'a Clip),
   File(&'a Path),
+  Layer(&'a str, &'a dyn Fn() -> Option<crate::render::Plan>),
 }
 
 #[derive(Clone)]
@@ -171,6 +173,26 @@ impl Thumbnails {
       Source::Clip(source_dir?, clip),
       at_ms,
       Target::Pool,
+      window,
+      cx,
+    )
+  }
+
+  // Build a render snapshot only when a visible input wins the shared
+  // pool decoder slot. A scrolling grid must never queue entire scenes.
+  pub fn layer_poster(
+    &self,
+    key: &str,
+    at_ms: u64,
+    width: f32,
+    plan: impl Fn() -> Option<crate::render::Plan>,
+    window: &Window,
+    cx: &App,
+  ) -> Option<Arc<RenderImage>> {
+    self.request(
+      Source::Layer(key, &plan),
+      at_ms,
+      Target::tile(width, window.viewport_size().height.into()),
       window,
       cx,
     )
@@ -321,6 +343,7 @@ impl Thumbnails {
     cx: &App,
   ) -> Option<Arc<RenderImage>> {
     let (at_ms, poster) = match source {
+      Source::Layer(..) => (at_ms, true),
       Source::Image(_) => (0, true),
       Source::Clip(_, clip) if clip.image_sha256.is_some() => (0, true),
       Source::Clip(_, clip) => {
@@ -332,6 +355,7 @@ impl Thumbnails {
     let requested = |key: &FrameKey| {
       key.source_ms == at_ms
         && match (&key.asset, source) {
+          (AssetKey::Layer(id), Source::Layer(key, _)) => id == key,
           (AssetKey::Image(id), Source::Image(input)) => *id == input.asset_id,
           (AssetKey::Clip(id), Source::Clip(_, clip)) => *id == clip.segment_id,
           (AssetKey::File(stored), Source::File(path)) => stored == path,
@@ -376,6 +400,7 @@ impl Thumbnails {
         Source::Image(input) => AssetKey::Image(input.asset_id.clone()),
         Source::Clip(_, clip) => AssetKey::Clip(clip.segment_id.clone()),
         Source::File(path) => AssetKey::File(path.to_owned()),
+        Source::Layer(id, _) => AssetKey::Layer(id.into()),
       },
       source_ms: at_ms,
     };
@@ -388,23 +413,43 @@ impl Thumbnails {
         .filter(|(id, _)| *id == key.asset)
         .map(|(_, asset)| asset),
     };
-    let photo = matches!(source, Source::Image(_));
-    let (path, clip) = match source {
-      Source::Image(input) => (input.path.clone(), None),
-      Source::File(path) => (path.to_owned(), None),
-      Source::Clip(dir, clip) => (dir.to_owned(), Some(clip.clone())),
+    enum Job {
+      Layer(Option<Box<crate::render::Plan>>),
+      Image(PathBuf),
+      File(PathBuf),
+      Clip(PathBuf, Box<Clip>),
+    }
+    let job = match source {
+      Source::Layer(_, build) => Job::Layer(build().map(Box::new)),
+      Source::Image(input) => Job::Image(input.path.clone()),
+      Source::File(path) => Job::File(path.to_owned()),
+      Source::Clip(dir, clip) => Job::Clip(dir.to_owned(), Box::new(clip.clone())),
     };
     let generation = cache.generation;
     let cache = self.0.clone();
     let task = cx.background_spawn(async move {
-      if photo {
-        let image = media::photo(&path, 160).map(|frame| Arc::new(RenderImage::new([frame])));
-        return Some((None, image));
-      }
-      let media = prepared.or_else(|| match clip {
-        Some(clip) => media::prepare_media(&path, &clip).ok(),
-        None => media::prepare_file(&path).ok(),
-      })?;
+      let media = match job {
+        Job::Layer(plan) => {
+          let output = crate::render::frame(
+            plan.as_deref()?,
+            at_ms,
+            if large { 640 } else { 256 },
+            crate::render::View::Program,
+          )
+          .ok()?;
+          let pixels = image::RgbaImage::from_raw(output.width, output.height, output.bgra)?;
+          return Some((
+            None,
+            Some(Arc::new(RenderImage::new([image::Frame::new(pixels)]))),
+          ));
+        }
+        Job::Image(path) => {
+          let image = media::photo(&path, 160).map(|frame| Arc::new(RenderImage::new([frame])));
+          return Some((None, image));
+        }
+        Job::Clip(path, clip) => prepared.or_else(|| media::prepare_media(&path, &clip).ok())?,
+        Job::File(path) => prepared.or_else(|| media::prepare_file(&path).ok())?,
+      };
       let image = if large {
         media.large_thumbnail(at_ms)
       } else {

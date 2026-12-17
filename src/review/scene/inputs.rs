@@ -165,17 +165,54 @@ impl Review {
         })),
       );
     if !current {
+      let preview = self.tape.layers.pin_preview.as_ref().filter(|p| p.id == id);
+      let active = preview.is_some_and(|p| p.revision == revision);
+      let stale = preview.is_some() && !active;
+      let preview_id = id.clone();
+      let button = icon_button(
+        "scene-preview-pin",
+        Icon::DualViewer,
+        active,
+        if active {
+          "Close pin preview".to_owned()
+        } else {
+          format!(
+            "Compare {label} with pin r{} in this composition",
+            s.revision
+          )
+        },
+      );
+      row = row.child(
+        measured(self, "scene-preview-pin", button).on_click(cx.listener(move |v, _, _, cx| {
+          if active {
+            v.compare_layer(None, cx)
+          } else if let Err(error) = v.preview_pin(&preview_id, revision, cx) {
+            v.tape.layers.error = Some(error);
+            cx.notify()
+          }
+        })),
+      );
+      let can_replace = self.can_trim() && !stale;
       let pin = icon_button(
         "scene-repin",
         Icon::Refresh,
         false,
-        format!("Replace pin r{} with {label} in this edit", s.revision),
+        if stale {
+          format!("Preview {label} before updating the pin")
+        } else {
+          format!("Replace pin r{} with {label} in this edit", s.revision)
+        },
       );
       row = row.child(
         measured(self, "scene-repin", pin)
-          .when(!self.can_trim(), |b| b.opacity(0.45).cursor_default())
-          .when(self.can_trim(), |b| {
+          .when(!can_replace, |b| b.opacity(0.45).cursor_default())
+          .when(can_replace, |b| {
             b.on_click(cx.listener(move |v, _, _, cx| {
+              if v.drafts.book.head_revision(&source) != Some(revision) {
+                v.tape.layers.error = Some("The source changed. Check its latest revision.".into());
+                cx.notify();
+                return;
+              }
               match v.drafts.book.pinned(&v.clips_dir, &source, Some(revision)) {
                 Ok(pin) => v.scene_change(
                   Change::Patch {

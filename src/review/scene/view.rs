@@ -1,7 +1,7 @@
 use super::*;
 use crate::scene::{PoseKey, Surface};
 
-pub(super) fn source_label(source: &Source) -> String {
+pub(in crate::review) fn source_label(source: &Source) -> String {
   match source {
     Source::Clip { clip_id } => format!("Clip · {clip_id}"),
     Source::Frames { files, fps } => format!("RGBA · {} frames · {fps} fps", files.len()),
@@ -13,7 +13,7 @@ pub(super) fn source_label(source: &Source) -> String {
   }
 }
 
-pub(super) fn layer_color(p: &Placement) -> u32 {
+pub(in crate::review) fn layer_color(p: &Placement) -> u32 {
   match p.source {
     Source::Light { .. } | Source::Text { .. } => 0xf5bd79,
     Source::Animation { .. } | Source::Frames { .. } => 0xb8a6fa,

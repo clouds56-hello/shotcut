@@ -194,8 +194,10 @@ fn read_only(command: &Value) -> bool {
     Some("source_tape") => action == Some("overview"),
     Some("source_viewer") => matches!(action, Some("reference" | "matches")),
     Some("scene") => {
-      matches!(action, Some("list" | "sample" | "assets" | "pin"))
-        || command["dry_run"] == true && action == Some("apply")
+      matches!(
+        action,
+        Some("list" | "placements" | "sample" | "assets" | "pin")
+      ) || command["dry_run"] == true && action == Some("apply")
     }
     Some("mesh") => action == Some("state"),
     Some("assets") => matches!(action, Some("list" | "state")),
@@ -617,7 +619,10 @@ impl Review {
     });
     let sequence = self.preview.is_some();
     view["scene_inspector"] = json!(self.scene_target());
+    view["layer_picker"] = json!(self.picking_layer());
     view["layer_comparison"] = json!(self.layer_comparison());
+    view["pin_preview"] = json!(self.pin_preview_state());
+    view["frame_difference"] = json!(self.frame_difference());
     view["volume_curve"] = json!(sequence.then_some(self.studio.volume_curve));
     view["audio_input"] = self.audio_input_state();
     view["video_input"] = self.video_input_state();
@@ -1033,8 +1038,16 @@ impl Review {
           "marks_actions":["in","out","go_in","go_out","adjust","clear","set","marker","next","previous","play","loop"],
           "transport_actions":playback::TRANSPORT, "cut_actions":playback::CUTS,
         });
-        capabilities["scene_actions"] =
-          json!(["list", "sample", "assets", "pin", "import_frames", "apply"]);
+        capabilities["scene_actions"] = json!([
+          "list",
+          "placements",
+          "sample",
+          "assets",
+          "pin",
+          "import_frames",
+          "apply"
+        ]);
+        capabilities["scene_sample_point"] = json!({"coordinates":"normalized","order":"front_to_back","coverage":["surface","texture"]});
         capabilities["scene_edits"] = json!([
           "replace",
           "camera",
@@ -1162,7 +1175,7 @@ impl Review {
         capabilities["timeline_markers"] = json!(true);
         capabilities["viewer_markers"] = json!(true);
         capabilities["library_source_file"] = json!(true);
-        capabilities["library_scopes"] = json!(["in_cut", "all", "files"]);
+        capabilities["library_scopes"] = json!(["in_cut", "all", "files", "layers"]);
         capabilities["media_pool_actions"] = json!(["skim", "open_skim", "reveal", "back", "menu"]);
         capabilities["source_viewer_actions"] = json!([
           "load",

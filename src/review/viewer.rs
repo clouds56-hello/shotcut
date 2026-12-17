@@ -81,6 +81,7 @@ struct Drag {
 pub(super) struct Interaction {
   frame: Rc<Cell<Option<Frame>>>,
   source_frame: Rc<Cell<Option<Frame>>>,
+  reference_frame: Rc<Cell<Option<Frame>>>,
   pub(super) source: Settings,
   drag: Option<Drag>,
 }
@@ -93,12 +94,21 @@ impl Interaction {
   pub fn clear_frame(&self) {
     self.frame.set(None);
     self.source_frame.set(None);
+    self.reference_frame.set(None);
   }
 
   fn frame_for(&self, pane: Pane) -> &Rc<Cell<Option<Frame>>> {
     match pane {
       Pane::Timeline => &self.frame,
       Pane::Source => &self.source_frame,
+    }
+  }
+
+  fn input_frame(&self, pane: Pane, reference: bool) -> &Rc<Cell<Option<Frame>>> {
+    if reference {
+      &self.reference_frame
+    } else {
+      self.frame_for(pane)
     }
   }
 
@@ -227,7 +237,23 @@ impl Review {
     self.pane_picture(Pane::Timeline, surface, aspect, cx)
   }
 
-  fn play_picture(&mut self, pane: Pane, window: &mut Window, cx: &mut Context<Self>) {
+  fn picture_click(
+    &mut self,
+    pane: Pane,
+    position: Point<Pixels>,
+    option: bool,
+    window: &mut Window,
+    cx: &mut Context<Self>,
+  ) {
+    if pane == Pane::Timeline && (self.picking_layer() || option && self.can_pick_layer()) {
+      if let Some(frame) = self.viewer.frame.get()
+        && frame.stage.contains(&position)
+        && frame.picture.contains(&position)
+      {
+        self.pick_layer(frame.normalized(position), window, cx)
+      }
+      return;
+    }
     match pane {
       Pane::Source => self.toggle_source_playback(window, cx),
       Pane::Timeline => self.toggle_playback(window, cx),
@@ -243,9 +269,34 @@ impl Review {
     aspect: f32,
     cx: &Context<Self>,
   ) -> Div {
+    self.interactive_picture(pane, surface, aspect, false, cx)
+  }
+
+  pub(super) fn layer_picture(
+    &self,
+    surface: impl IntoElement,
+    active: bool,
+    cx: &Context<Self>,
+  ) -> Div {
+    self.interactive_picture(Pane::Timeline, surface, 16. / 9., !active, cx)
+  }
+
+  // The two sides of a layer comparison share a zoom and a center, but
+  // each side needs its own origin for pointer zoom and drag gestures.
+  fn interactive_picture(
+    &self,
+    pane: Pane,
+    surface: impl IntoElement,
+    aspect: f32,
+    reference: bool,
+    cx: &Context<Self>,
+  ) -> Div {
     let stage = div().absolute().inset_0().overflow_hidden();
     let input = |id| div().id(id).absolute().inset_0().occlude();
     let input = match pane {
+      Pane::Timeline if reference => input("reference-picture")
+        .role(gpui::Role::Button)
+        .aria_label("Play or pause both pictures"),
       Pane::Timeline => self.timeline_input(input("player-surface"), cx),
       Pane::Source => input("source-picture")
         .role(gpui::Role::Button)
@@ -255,13 +306,16 @@ impl Review {
     };
     #[cfg(feature = "visual-tests")]
     let input = input.child(self.measure_monitor(match pane {
+      Pane::Timeline if reference => "reference-picture",
       Pane::Timeline => "primary-picture",
       Pane::Source => "source-picture",
     }));
     let play = |input: Stateful<Div>| {
       input
         .cursor_pointer()
-        .on_click(cx.listener(move |v, _, w, cx| v.play_picture(pane, w, cx)))
+        .on_click(cx.listener(move |v, e: &gpui::ClickEvent, w, cx| {
+          v.picture_click(pane, e.position(), e.modifiers().alt, w, cx)
+        }))
     };
     if self.comparison.active() || self.viewer_skim().is_some() {
       return stage.child(surface).child(play(input));
@@ -269,18 +323,23 @@ impl Review {
     let input = input
       .on_scroll(cx.listener(move |v, e: &ScrollEvent, _, cx| {
         let dy = f32::from(e.delta.pixel_delta(px(24.)).y);
-        v.zoom_viewer(pane, 2_f32.powf(dy / 160.), Some(e.position), cx);
+        v.zoom_viewer(
+          pane,
+          2_f32.powf(dy / 160.),
+          Some((e.position, reference)),
+          cx,
+        );
         cx.stop_propagation();
       }))
       .child(Self::pinch_target(cx.listener(
         move |v, e: &PinchEvent, _, cx| {
-          v.zoom_viewer(pane, 1. + e.delta, Some(e.position), cx);
+          v.zoom_viewer(pane, 1. + e.delta, Some((e.position, reference)), cx);
           cx.stop_propagation();
         },
       )));
     let input = if self.picture_settings(pane).zoom > 1. {
       let pan = move |v: &mut Self, e: &MouseDownEvent, w: &mut Window, cx: &mut Context<Self>| {
-        v.start_view_pan(pane, e, w, cx);
+        v.start_view_pan(pane, reference, e, w, cx);
       };
       input
         .cursor_grab()
@@ -289,12 +348,16 @@ impl Review {
     } else {
       play(input)
     };
+    let input = input.when(pane == Pane::Timeline && self.picking_layer(), |d| {
+      d.cursor(gpui::CursorStyle::Crosshair)
+    });
     let marker = match pane {
+      Pane::Timeline if reference => None,
       Pane::Timeline => self.viewer_marker(),
       Pane::Source => self.source_viewer_marker(),
     };
     stage
-      .child(self.project_surface(surface, aspect, pane, true))
+      .child(self.project_surface(surface, aspect, pane, !reference))
       .children(marker.map(|m| m.overlay()))
       .child(input)
   }
@@ -318,19 +381,23 @@ impl Review {
     active: bool,
   ) -> impl IntoElement + use<T> {
     let settings = self.picture_settings(pane);
-    let frame = self.viewer.frame_for(pane).clone();
+    let frame = self.viewer.input_frame(pane, !active).clone();
     let guides = self.composition_guides(pane);
+    let outline = if pane == Pane::Timeline && active {
+      self.pick_outline()
+    } else {
+      None
+    };
+    let badge = outline.as_ref().map(|o| o.badge());
     let mut surface = div()
       .size_full()
       .relative()
       .child(surface)
       .into_any_element();
-    canvas(
+    let surface = canvas(
       move |bounds, window, cx| {
         let projection = Frame::new(bounds, aspect, settings);
-        if active {
-          frame.set(Some(projection));
-        }
+        frame.set(Some(projection));
         surface.prepaint_as_root(
           projection.picture.origin,
           projection.picture.size.map(AvailableSpace::Definite),
@@ -344,16 +411,20 @@ impl Review {
         if let Some(guides) = guides {
           guides.paint(picture, window);
         }
+        if let Some(outline) = outline {
+          outline.paint(picture, window);
+        }
       },
     )
-    .size_full()
+    .size_full();
+    div().relative().size_full().child(surface).children(badge)
   }
 
   fn zoom_viewer(
     &mut self,
     pane: Pane,
     factor: f32,
-    anchor: Option<Point<Pixels>>,
+    anchor: Option<(Point<Pixels>, bool)>,
     cx: &mut Context<Self>,
   ) {
     if self.viewer.dragging() {
@@ -366,10 +437,15 @@ impl Review {
     }
     let center = self
       .viewer
-      .frame_for(pane)
+      .input_frame(pane, anchor.is_some_and(|(_, reference)| reference))
       .get()
       .map(|frame| frame.projected(current))
-      .map(|frame| frame.magnify(anchor.unwrap_or(frame.stage.center()), zoom / current.zoom));
+      .map(|frame| {
+        frame.magnify(
+          anchor.map_or(frame.stage.center(), |(p, _)| p),
+          zoom / current.zoom,
+        )
+      });
     if let Ok(next) = current.updated(Change {
       zoom: Some(zoom),
       center,
@@ -384,11 +460,12 @@ impl Review {
   fn start_view_pan(
     &mut self,
     pane: Pane,
+    reference: bool,
     e: &MouseDownEvent,
     window: &mut Window,
     cx: &mut Context<Self>,
   ) {
-    let Some(frame) = self.viewer.frame_for(pane).get() else {
+    let Some(frame) = self.viewer.input_frame(pane, reference).get() else {
       return;
     };
     self.select_pane(pane, cx);
@@ -434,7 +511,7 @@ impl Review {
       && e.button == MouseButton::Left
       && drag.frame.stage.contains(&e.position)
     {
-      self.play_picture(drag.pane, window, cx);
+      self.picture_click(drag.pane, e.position, e.modifiers.alt, window, cx);
     }
     cx.stop_propagation();
     cx.notify();

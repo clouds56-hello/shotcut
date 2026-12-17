@@ -117,6 +117,8 @@ mod tests {
       tx.send(Event::Picture(Picture {
         at,
         active: image.clone(),
+        coverage: None,
+        difference: None,
         other: Some(image.clone()),
       }))
       .unwrap();

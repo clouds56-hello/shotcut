@@ -3,6 +3,7 @@
 //! independent sources and can share the same output interval.
 pub(crate) mod assets;
 mod evaluate;
+mod picking;
 #[cfg(test)]
 mod tests;
 mod validate;

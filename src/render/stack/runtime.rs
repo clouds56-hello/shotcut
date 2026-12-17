@@ -143,6 +143,16 @@ impl<'a> Mixer<'a> {
     })
   }
 
+  pub fn coverage(&self) -> Coverage {
+    let mut coverage = Coverage::default();
+    for (id, feed) in &self.feeds {
+      if let Some(frame) = feed.image() {
+        coverage.record(id, frame);
+      }
+    }
+    coverage
+  }
+
   pub fn draw(
     &mut self,
     stage: &Stage,

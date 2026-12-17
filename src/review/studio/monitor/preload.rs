@@ -11,6 +11,7 @@ pub(super) struct Prepared {
   view: View,
   key: String,
   image: Arc<gpui::RenderImage>,
+  coverage: Option<Arc<render::Coverage>>,
 }
 
 impl Prepared {
@@ -183,6 +184,7 @@ impl Preload {
       view,
       key,
       image: picture.active.clone(),
+      coverage: picture.coverage.clone(),
     });
   }
 
@@ -198,6 +200,8 @@ impl Preload {
     let picture = Picture {
       at: prepared.at,
       active: prepared.image,
+      coverage: prepared.coverage,
+      difference: None,
       other: None,
     };
     if self.is_anchor(plan, picture.at, prepared.view) {
@@ -312,12 +316,14 @@ impl Preload {
     };
     let render = || -> Result<Prepared, String> {
       let key = plan.preview_key(at, self.width, view)?;
-      let image = render::Renderer::preview(plan, self.width)?.paused(at, view, &stop)?;
+      let (image, coverage) =
+        render::Renderer::preview(plan, self.width)?.paused(at, view, &stop)?;
       Ok(Prepared {
         at,
         view,
         key,
         image: display_image(image)?,
+        coverage,
       })
     };
     if let Ok(prepared) = render()

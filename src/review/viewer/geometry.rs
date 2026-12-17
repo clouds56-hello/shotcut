@@ -38,7 +38,7 @@ impl Frame {
     self
   }
 
-  fn normalized(self, position: Point<Pixels>) -> [f32; 2] {
+  pub(super) fn normalized(self, position: Point<Pixels>) -> [f32; 2] {
     let delta = position - self.picture.origin;
     let fraction = |d: Pixels, extent: Pixels| (d / extent.max(px(0.001))).clamp(0., 1.);
     [

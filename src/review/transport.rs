@@ -169,6 +169,10 @@ impl Review {
         self.set_playback_options(false);
         cx.notify();
         cx.stop_propagation();
+      } else if !searching && self.picking_layer() {
+        self.tape.layers.picker = Default::default();
+        cx.stop_propagation();
+        cx.notify();
       } else if !searching && !self.comparison.active() && self.active_panels().viewer_tools {
         self.toggle_viewer_tools(cx);
         cx.stop_propagation();

@@ -18,12 +18,16 @@ pub(in crate::review) struct Selection {
   pub(in crate::review) open: bool,
   pub(in crate::review) error: Option<String>,
   pub(super) show_all: bool,
+  pub(in crate::review) picker: super::pick::Picker,
+  pub(in crate::review) pool_query: Option<String>,
   pub(in crate::review) compared: Option<String>,
+  pub(super) pin_preview: Option<Box<super::compare::PinPreview>>,
   selected: Option<String>,
   list: gpui::ScrollHandle,
   reveal: Cell<Option<usize>>,
   pub(in crate::review) preview_changes: Vec<String>,
   pub(super) duration: RefCell<HashMap<String, u64>>,
+  pub(in crate::review) posters: RefCell<HashMap<String, String>>,
   pub(super) lanes: gpui::ScrollHandle,
   pub(super) band: RefCell<Option<(usize, usize, usize)>>,
 }
@@ -69,6 +73,9 @@ impl Selection {
 
   pub(in crate::review) fn refresh(&mut self, stage: Option<&Stage>) {
     self.duration.get_mut().clear();
+    self.posters.get_mut().clear();
+    self.picker.reset_hit();
+    self.pin_preview = None;
     if let Some(id) = &self.compared
       && !stage.is_some_and(|s| id == "primary" || s.tracks.iter().any(|t| t.id == *id))
     {
@@ -148,22 +155,22 @@ pub(super) fn measured(view: &Review, id: &'static str, button: Stateful<Div>) -
   }
 }
 
-struct Row<'a> {
-  number: usize,
-  layer: Option<(&'a Track, &'a Placement)>,
+pub(super) struct Row<'a> {
+  pub(super) number: usize,
+  pub(super) layer: Option<(&'a Track, &'a Placement)>,
   active: bool,
   depth: f32,
-  hidden: bool,
-  behind: bool,
+  pub(super) hidden: bool,
+  pub(super) behind: bool,
 }
 
 impl Row<'_> {
-  fn id(&self) -> &str {
+  pub(super) fn id(&self) -> &str {
     self.layer.map_or("primary", |(_, p)| p.id.as_str())
   }
 }
 
-fn rows(stage: &Stage, at: u64, all: bool) -> Vec<Row<'_>> {
+pub(super) fn rows(stage: &Stage, at: u64, all: bool) -> Vec<Row<'_>> {
   let camera = stage.camera_at(at);
   let pose = stage.primary.pose_at(at);
   let mut rows = vec![Row {
@@ -256,9 +263,17 @@ impl Review {
     a.open = true;
     a.error = None;
     a.selected = Some(id);
+    a.picker.reset_hit();
     a.reveal.set(None);
     a.band.take();
-    if comparing && a.compared != track {
+    if comparing
+      && a
+        .pin_preview
+        .as_ref()
+        .is_some_and(|p| Some(&p.id) != a.selected.as_ref())
+    {
+      self.compare_layer(None, cx);
+    } else if comparing && a.pin_preview.is_none() && a.compared != track {
       self.compare_layer(track, cx);
     }
     self.focus_player(w, cx);
@@ -267,9 +282,8 @@ impl Review {
 
   pub(in crate::review) fn exit_scene_panel(&mut self, cx: &mut Context<Self>) {
     self.tape.layers.open = false;
-    if self.tape.layers.compared.take().is_some()
-      && self.monitor_view() == crate::render::View::Program
-    {
+    self.tape.layers.picker = Default::default();
+    if self.clear_layer_pair() && self.monitor_view() == crate::render::View::Program {
       self.set_monitor_view(crate::render::View::Program, cx);
     }
     cx.notify()
@@ -368,6 +382,7 @@ impl Review {
         .on_click(cx.listener(|v, _, _, cx| v.exit_scene_panel(cx))),
       )
       .child(info(label))
+      .children(self.pick_button(cx))
       .child(
         measured(self, "scene-index", switch).on_click(cx.listener(|v, _, _, cx| {
           v.tape.layers.show_all = !v.tape.layers.show_all;

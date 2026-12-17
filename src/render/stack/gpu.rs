@@ -93,20 +93,6 @@ pub(super) fn title(source: &Source, width: u32) -> Result<Frame, String> {
   Ok(frame)
 }
 
-fn sampling(p: &Pose, fit: Fit, aspect: f32) -> [f32; 4] {
-  let [l, t, r, b] = p.crop;
-  let mut width = r - l;
-  let mut height = b - t;
-  let ratio = (p.width * 16. / (p.height * 9.)) / (aspect * width / height);
-  match fit {
-    Fit::Stretch => {}
-    Fit::Contain if ratio > 1. => width *= ratio,
-    Fit::Cover if ratio < 1. => width *= ratio,
-    _ => height /= ratio,
-  }
-  [(l + r - width) * 0.5, (t + b - height) * 0.5, width, height]
-}
-
 impl Mixer {
   pub fn new(width: u32, height: u32) -> Result<Self, String> {
     let code = include_bytes!("../../scene/plane.metal");
@@ -153,8 +139,7 @@ impl Mixer {
       };
       let mut rows = [[0.; 4]; 10];
       rows[..4].copy_from_slice(&projection.corners);
-      rows[4] = sampling(
-        p,
+      rows[4] = p.sampling(
         if kind > 0. { Fit::Stretch } else { s.fit },
         width as f32 / height as f32,
       );

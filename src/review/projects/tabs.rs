@@ -130,6 +130,11 @@ impl Review {
 
   pub(in crate::review) fn show_tab(&mut self, tab: Tab, cx: &mut Context<Self>) {
     if self.tape.sequence_id != tab.tape.sequence_id {
+      if self.can_park_tab() {
+        self.tape.layers.pool_query = (self.studio.scope == studio::Scope::Layers
+          && self.studio.pool_mode != studio::PoolMode::Index)
+          .then(|| self.pool_search.read(cx).text().to_owned());
+      }
       self.park_tab();
     }
     let rows = tab.tape.keys().collect();
@@ -146,6 +151,25 @@ impl Review {
     self.drafts.clear_copy();
     self.drafts.error = None;
     self.tape = tab.tape;
+    // A search for a pin or a layer number has no meaning on a V1 cut.
+    // Park it with the composition and let the cut show its shots.
+    if self.studio.pool_mode != studio::PoolMode::Index {
+      let layered = self
+        .tape
+        .recipe
+        .scene
+        .as_ref()
+        .is_some_and(|s| s.entries().next().is_some());
+      if layered && let Some(q) = self.tape.layers.pool_query.take() {
+        self.studio.set_pool_scope(studio::Scope::Layers);
+        self.pool_search.update(cx, |s, cx| s.set_text(q, cx));
+        self.studio.pool_focus.set(None);
+      } else if !layered && self.studio.scope == studio::Scope::Layers {
+        self.studio.set_pool_scope(studio::Scope::InCut);
+        self.pool_search.update(cx, |s, cx| s.clear(cx));
+        self.studio.pool_focus.set(None);
+      }
+    }
     self.music = tab.music;
     self.prepare_monitor_view(tab.bookmark.monitor);
     if tab.comparison.active() {

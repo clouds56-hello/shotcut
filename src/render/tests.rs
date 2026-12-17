@@ -970,7 +970,7 @@ fn paused_pictures_match_the_renderer_in_and_around_a_dissolve() {
   ] {
     let mut normal = Renderer::preview(&plan, 192).unwrap();
     let expected = normal.sample(at, view, &cancel).unwrap();
-    let paused = Renderer::preview(&plan, 192)
+    let (paused, _) = Renderer::preview(&plan, 192)
       .unwrap()
       .paused(at, view, &cancel)
       .unwrap();

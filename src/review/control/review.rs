@@ -136,6 +136,9 @@ impl Review {
     if pool && (visible || self.preview.is_none()) {
       return Err("Use pool alone on an open sequence.".into());
     }
+    if pool && self.studio.scope == studio::Scope::Layers {
+      return Err("Use scene.placements with pool:true for layer inputs.".into());
+    }
     if pool && self.studio.scope == studio::Scope::Files {
       return Err("Use files.list with pool:true for whole recordings.".into());
     }

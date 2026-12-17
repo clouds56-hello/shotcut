@@ -45,6 +45,16 @@ impl Review {
     let found = self.studio.lookup.as_ref();
     match scope {
       Scope::InCut => self.current_row(),
+      Scope::Layers => {
+        let selected = self.scene_target()?;
+        self
+          .tape
+          .recipe
+          .scene
+          .as_deref()?
+          .entries()
+          .position(|p| p.id == selected)
+      }
       Scope::All => found
         .map(|s| s.clip)
         .or_else(|| self.selected.map(|k| self.tape.placements.source(k))),

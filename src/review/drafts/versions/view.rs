@@ -307,7 +307,9 @@ impl Review {
           } else {
             Icon::Volume
           };
-          bar.child(audio.glyph(color).size(px(15.)))
+          bar
+            .children(self.difference_button(cx))
+            .child(audio.glyph(color).size(px(15.)))
         })
         .when(
           target.is_ok_and(|f| f.time == version.timeline.duration()),

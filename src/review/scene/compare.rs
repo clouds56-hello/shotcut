@@ -6,7 +6,93 @@ use super::*;
 use crate::render::{Plan, View};
 use std::sync::Arc;
 
+// The proposed edit lives only in this reference. A child edit must
+// never replace it under the playhead. Parent edits invalidate it.
+pub(super) struct PinPreview {
+  pub(super) id: String,
+  track: String,
+  source: String,
+  from: u64,
+  pub(super) revision: u64,
+  plan: Plan,
+}
+
 impl Review {
+  pub(in crate::review) fn clear_layer_pair(&mut self) -> bool {
+    let layers = &mut self.tape.layers;
+    let preview = layers.pin_preview.take();
+    layers.compared.take().is_some() || preview.is_some()
+  }
+
+  pub(in crate::review) fn pin_preview_state(&self) -> Option<Value> {
+    self.layer_comparison()?;
+    let p = self.tape.layers.pin_preview.as_deref()?;
+    let head = self.drafts.book.head_revision(&p.source);
+    Some(
+      json!({"id":p.id,"sequence_id":p.source,"pinned":p.from,"preview":p.revision,"head":head,"stale":head!=Some(p.revision)}),
+    )
+  }
+
+  pub(super) fn preview_pin(
+    &mut self,
+    id: &str,
+    revision: u64,
+    cx: &mut Context<Self>,
+  ) -> Result<(), String> {
+    let mut plan = self.render_plan(None, false)?;
+    let stage = plan
+      .recipe
+      .scene
+      .as_deref_mut()
+      .ok_or("Open a composition first.")?;
+    let track = stage
+      .tracks
+      .iter()
+      .find(|t| t.at(self.scene_time()).is_some_and(|p| p.id == id))
+      .ok_or("Move the playhead inside this pin.")?
+      .id
+      .clone();
+    let item = stage.placement_mut(id)?;
+    let Source::Sequence { snapshot } = &mut item.source else {
+      return Err("This input is no longer a sequence.".into());
+    };
+    let source = snapshot.sequence_id.clone();
+    let from = snapshot.revision;
+    **snapshot = self
+      .drafts
+      .book
+      .pinned(&self.clips_dir, &source, Some(revision))?;
+    stage.validate()?;
+    stage
+      .check_assets(&self.clips_dir)
+      .map_err(|e| e.to_string())?;
+    plan.stack = crate::render::Bindings::compile(
+      &plan.recipe,
+      &self.library.clips,
+      self
+        .source_dir
+        .as_deref()
+        .ok_or("Choose a source folder.")?,
+      &self.clips_dir,
+      self.tape.sequence_id.as_deref(),
+    )?;
+    plan.music = None;
+    let a = &mut self.tape.layers;
+    a.error = None;
+    a.picker = Default::default();
+    a.compared = None;
+    a.pin_preview = Some(Box::new(PinPreview {
+      id: id.into(),
+      track,
+      source,
+      from,
+      revision,
+      plan,
+    }));
+    self.set_monitor_view(View::Program, cx);
+    Ok(())
+  }
+
   pub(in crate::review) fn layer_comparison(&self) -> Option<&str> {
     if self.monitor_view() != View::Program
       || self.preview.is_none()
@@ -15,6 +101,9 @@ impl Review {
     {
       return None;
     }
+    if let Some(pin) = &self.tape.layers.pin_preview {
+      return Some(&pin.track);
+    }
     let id = self.tape.layers.compared.as_deref()?;
     let stage = self.tape.recipe.scene.as_ref()?;
     (id == "primary" || stage.tracks.iter().any(|t| t.id == id)).then_some(id)
@@ -22,7 +111,15 @@ impl Review {
 
   pub(in crate::review) fn layer_reference(&self, program: &Plan) -> Option<drafts::Reference> {
     let id = self.layer_comparison()?;
-    let mut plan = program.clone();
+    if let Some(pin) = &self.tape.layers.pin_preview {
+      return Some(drafts::Reference::aligned(pin.plan.clone()));
+    }
+    self
+      .isolated_track(program.clone(), id)
+      .map(drafts::Reference::aligned)
+  }
+
+  pub(in crate::review) fn isolated_track(&self, mut plan: Plan, id: &str) -> Option<Plan> {
     plan.music = None;
     plan.recipe.look = Default::default();
     if id == "primary" {
@@ -45,10 +142,12 @@ impl Review {
       stage.tracks.push(t);
       plan.recipe.scene = Some(Box::new(stage));
     }
-    Some(drafts::Reference::aligned(plan))
+    Some(plan)
   }
 
   pub(super) fn compare_layer(&mut self, track: Option<String>, cx: &mut Context<Self>) {
+    self.tape.layers.picker = Default::default();
+    self.tape.layers.pin_preview = None;
     self.tape.layers.compared = track;
     self.set_monitor_view(View::Program, cx)
   }
@@ -68,7 +167,7 @@ impl Review {
         .find(|t| t.at(self.scene_time()).is_some_and(|p| p.id == selected))?
         .id
     };
-    let active = self.layer_comparison() == Some(id);
+    let active = self.tape.layers.pin_preview.is_none() && self.layer_comparison() == Some(id);
     let target = (!active).then(|| id.to_owned());
     let button = icon_button(
       "scene-compare",
@@ -108,13 +207,34 @@ impl Review {
         format!("V{} · {name}", i + 2)
       },
     );
+    let mut program_label = format!("Program · {}", format_time(self.scene_time()));
+    let pin = self.tape.layers.pin_preview.as_deref();
+    let label = if let Some(p) = pin {
+      program_label = format!(
+        "Program · Pin r{} · {}",
+        p.from,
+        format_time(self.scene_time())
+      );
+      let status = match self.drafts.book.head_revision(&p.source) {
+        Some(head) if head != p.revision => format!(" · Now r{head}"),
+        None => " · Offline".to_string(),
+        _ => String::new(),
+      };
+      format!("Preview r{}{status} · {label}", p.revision)
+    } else {
+      label
+    };
+    let outside = pin.is_some_and(|p| {
+      !layer.is_some_and(|(_, t)| t.at(self.scene_time()).is_some_and(|item| item.id == p.id))
+    });
     let pane = |label: String, picture: Option<&Arc<gpui::RenderImage>>, active: bool| {
       let body = match (error, picture) {
         (Some(e), _) => player_message(e.to_owned()),
+        _ if outside && !active => player_message("Outside the previewed pin"),
         _ if gap && !active => {
           player_message(format!("No input at {}", format_time(self.scene_time())))
         }
-        (_, Some(image)) => still_image(image.clone()),
+        (_, Some(image)) => self.layer_picture(still_image(image.clone()), active, cx),
         _ => player_message("Preparing comparison…"),
       };
       div()
@@ -134,6 +254,9 @@ impl Review {
             .text_size(px(11.))
             .text_color(rgb(if active { ACCENT } else { TEXT }))
             .child(super::view::info(label))
+            .when(!active && pin.is_some() && !outside, |d| {
+              d.children(self.difference_button(cx))
+            })
             .when(active, |d| {
               d.child(
                 measured(
@@ -168,10 +291,6 @@ impl Review {
       .gap(px(1.))
       .bg(rgb(BORDER))
       .child(pane(label, source, false))
-      .child(pane(
-        format!("Program · {}", format_time(self.scene_time())),
-        program,
-        true,
-      ))
+      .child(pane(program_label, program, true))
   }
 }

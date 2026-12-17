@@ -5,6 +5,7 @@ mod inputs;
 mod keys;
 mod lanes;
 mod layers;
+mod pick;
 mod view;
 use super::*;
 use crate::scene::{Camera, CameraKey, Placement, Source, Stage, Track};
@@ -12,13 +13,22 @@ pub(super) use layers::{LayerBookmark, Selection};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 use std::collections::HashMap;
+pub(super) use view::{layer_color, source_label};
 
 #[derive(Deserialize)]
 #[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
 enum Request {
   List,
+  Placements {
+    #[serde(default)]
+    pool: bool,
+    #[serde(default)]
+    offset: usize,
+    limit: Option<usize>,
+  },
   Sample {
     time_ms: Option<u64>,
+    point: Option<[f32; 2]>,
   },
   Assets,
   Pin {
@@ -221,6 +231,50 @@ impl Review {
         "timeline_id":view.timeline_id(),"effects_id":control::fingerprint(current),
         "scene":current.scene.as_deref().cloned().unwrap_or_default()
       })),
+      Request::Placements {
+        pool,
+        offset,
+        limit,
+      } => {
+        let limit = limit.unwrap_or(100);
+        if !(1..=500).contains(&limit) {
+          return Err("Use a page size between 1 and 500.".into());
+        }
+        if pool
+          && (parked.is_some()
+            || self.preview.is_none()
+            || self.studio.scope != studio::Scope::Layers)
+        {
+          return Err("Select Layers in the current sequence's Media Pool first.".into());
+        }
+        let rows = if pool {
+          self.pool_rows(cx)
+        } else {
+          Self::layer_rows(current.scene.as_deref(), "")
+        };
+        let default = Stage::default();
+        let stage = current.scene.as_deref().unwrap_or(&default);
+        let entries = Self::layer_entries(stage).collect::<Vec<_>>();
+        let clips = view
+          .clips
+          .iter()
+          .map(|c| (c.segment_id.as_str(), c))
+          .collect();
+        let mut items = vec![];
+        for i in (offset..rows.len()).take(limit) {
+          let (number, track, p) = entries[rows.get(i).unwrap()];
+          let local = p.local(at).unwrap_or(0);
+          let ms = p.time.source_ms(local, p.source.duration(&clips)?);
+          items.push(
+            json!({"id":p.id,"number":number,"track":track.id,"track_name":track.name,
+            "start_ms":p.start_ms,"end_ms":p.end_ms,"active":p.local(at).is_some(),
+            "hidden":track.hidden||p.surface.hidden,"source":self.source_identity(&p.source,ms)}),
+          )
+        }
+        Ok(
+          json!({"sequence_id":view.tape.sequence_id,"time_ms":at,"offset":offset,"total":rows.len(),"placements":items}),
+        )
+      }
       Request::Assets => {
         let motion = if let Some(path) = &self.mesh_path {
           crate::mesh::Book::load(path).map_err(|e|e.to_string())?.shots.into_iter().map(|s|json!({
@@ -274,7 +328,7 @@ impl Review {
           .map_err(|e| e.to_string())?;
         Ok(json!({"duration_ms":source.duration(&HashMap::new())?,"source":source}))
       }
-      Request::Sample { time_ms } => {
+      Request::Sample { time_ms, point } => {
         let at = time_ms.unwrap_or(at);
         if at >= view.tape.duration() {
           return Err("Choose a time inside the sequence.".into());
@@ -324,10 +378,24 @@ impl Review {
           }
         }
         order.sort_by(|a, b| b.1.total_cmp(&a.1));
-        Ok(json!({"time_ms":at,"camera":camera,"layers":layers,
+        let mut result = json!({"time_ms":at,"camera":camera,"layers":layers,
            "composite_order":order.into_iter().map(|x|x.0).collect::<Vec<_>>(),
            "primary":{"pose":primary,"projection":projection,"hidden":stage.primary.hidden,"behind_camera":projection.behind_camera(),
-             "inputs":([Some(sample.first),sample.second].into_iter().flatten().filter_map(input).collect::<Vec<_>>())}}))
+             "inputs":([Some(sample.first),sample.second].into_iter().flatten().filter_map(input).collect::<Vec<_>>())}});
+        if let Some(point) = point {
+          if !point.iter().all(|v| (0. ..=1.).contains(v)) {
+            return Err("Use normalized Program coordinates between 0 and 1.".into());
+          }
+          let coverage = parked.is_none().then(|| self.pick_coverage(at)).flatten();
+          result["point"] = json!(point);
+          result["coverage"] = json!(if coverage.is_some() {
+            "texture"
+          } else {
+            "surface"
+          });
+          result["hits"] = json!(pick::hits(stage, at, point, coverage, view.clips));
+        }
+        Ok(result)
       }
       Request::Apply {
         edits,
