@@ -141,6 +141,14 @@ impl Render for Preview {
         format_time(start),
         format_time(end)
       )))
+      .when(poster_time.is_some() && !v.comparison.active(), |d| {
+        d.child(
+          div()
+            .text_color(rgb(MUTED))
+            .text_size(px(11.))
+            .child("Option-click to go to the poster"),
+        )
+      })
       .when(
         matches!(self.input, Input::Shot { handle: true, .. }),
         |d| {

@@ -258,7 +258,7 @@ impl Review {
           }
           _ => label.clone(),
         };
-        let tip = format!(
+        let mut tip = format!(
           "{}{} · {} – {}",
           if snapshot { "Go to start of " } else { "" },
           label,
@@ -274,6 +274,24 @@ impl Review {
         } else {
           (None, false)
         };
+        let poster = sampled
+          .then(|| self.thumbnails.layer_poster_time(&self.layer_poster_key(p)))
+          .flatten();
+        let end = p.end_ms.min(viewport.duration());
+        let locator = poster.filter(|&ms| {
+          span >= 16.
+            && (live || selected || span >= 96.)
+            && ms != p.start_ms + (end - p.start_ms) / 2
+            && (viewport.start()..viewport.end()).contains(&ms)
+        });
+        if let Some(ms) = poster
+          && !self.comparison.active()
+        {
+          tip.push_str(&format!(
+            "\nOption-click to go to the poster at {}",
+            format_time(ms)
+          ));
+        }
         let bar = div()
           .id(("scene-span", i * 2048 + j))
           .group("scene-span")
@@ -320,7 +338,7 @@ impl Review {
                 .text_color(rgb(TEXT))
                 .text_size(px(10.))
                 .when(
-                  wide || layout.row < 32. || span < layout.row * 3.,
+                  wide || layout.row < 44. || span < layout.row * 3.,
                   |caption| {
                     caption
                       .opacity(0.)
@@ -328,6 +346,21 @@ impl Review {
                   },
                 )
             }))
+          })
+          // An off-center poster can be the only visible input in a
+          // short flash. Locate it above the strip, away from pose keys.
+          .when_some(locator, |bar, ms| {
+            bar.child(
+              div()
+                .absolute()
+                .top(px(1.))
+                .left(px((pixel(ms) - left - 3.5).clamp(0., span - 9.)))
+                .size(px(7.))
+                .rounded_full()
+                .bg(rgb(ACCENT))
+                .border_1()
+                .border_color(rgb(BASE)),
+            )
           })
           .children(p.surface.keys.iter().filter_map(|k| {
             let ms = p.start_ms + k.time_ms;
@@ -358,8 +391,33 @@ impl Review {
           .when(!self.comparison.active(), |b| {
             b.cursor_pointer()
               .hover(|b| b.opacity(1.))
-              .on_click(cx.listener(move |v, _, w, cx| {
-                if let Some(at) = seek {
+              .on_click(cx.listener(move |v, e: &gpui::ClickEvent, w, cx| {
+                let target = if e.modifiers().alt {
+                  let Some(p) = v
+                    .tape
+                    .recipe
+                    .scene
+                    .as_deref()
+                    .and_then(|s| s.entries().find(|p| p.id == id))
+                  else {
+                    return;
+                  };
+                  let key = v.layer_poster_key(p);
+                  let Some(ms) = v
+                    .thumbnails
+                    .layer_poster_time(&key)
+                    .or_else(|| v.thumbnails.layer_card_time(&key))
+                  else {
+                    return;
+                  };
+                  if ms >= v.tape.duration() || p.local(ms).is_none() {
+                    return;
+                  }
+                  Some(ms)
+                } else {
+                  seek
+                };
+                if let Some(at) = target {
                   v.seek_tape(at, 0., cx)
                 }
                 if !snapshot {

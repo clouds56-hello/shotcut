@@ -117,7 +117,9 @@ impl Pictures {
         }?;
         Some(Arc::new(RenderImage::new([frame])))
       }
-      PictureReader::Movie(path) => layers::thumbnail(crate::render::poster(path, at, width)?),
+      PictureReader::Movie(path) => {
+        layers::Grid::NEUTRAL.thumbnail(crate::render::poster(path, at, width)?)
+      }
     }
   }
 }
@@ -295,6 +297,18 @@ impl Thumbnails {
       window,
       cx,
     )
+  }
+
+  // The hover card can finish before the strip, and a particularly
+  // narrow placement might never have a strip. Only scan on a click.
+  pub(crate) fn layer_card_time(&self, key: &str) -> Option<u64> {
+    let cache = self.0.borrow();
+    cache
+      .large
+      .iter()
+      .chain(&cache.frames)
+      .find(|t| t.image.is_some() && matches!(&t.key.asset, AssetKey::Layer(id) if id == key))
+      .map(|t| t.sample_ms)
   }
 
   pub fn grid_poster(
@@ -575,7 +589,11 @@ impl Thumbnails {
           let (sample_ms, mut frame) =
             plan?.representative(at_ms, if large { 640 } else { 256 })?;
           layers::trim_wide_input(&mut frame.picture, frame.source_size);
-          return Some((None, layers::thumbnail(frame.picture), sample_ms));
+          return Some((
+            None,
+            layers::Grid::for_input(&frame.picture).thumbnail(frame.picture),
+            sample_ms,
+          ));
         }
         Job::Image(path) => return Some((None, photo(&path), at_ms)),
         Job::Clip(path, clip) => prepared.or_else(|| Pictures::open(&path, Some(&clip)))?,

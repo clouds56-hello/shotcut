@@ -37,6 +37,7 @@ pub(super) struct StripCache {
   reading: HashSet<Arc<str>>,
   misses: HashSet<Arc<str>>,
   wide: HashMap<Arc<str>, f32>,
+  guides: HashMap<Arc<str>, Guide>,
 }
 
 impl StripCache {
@@ -47,6 +48,7 @@ impl StripCache {
 
   pub(super) fn clear(&mut self, cx: &mut App) {
     self.wide.clear();
+    self.guides.clear();
     self.misses.clear();
     for (_, (_, image)) in self.entries.drain() {
       if let Some(image) = image {
@@ -65,14 +67,22 @@ impl StripCache {
     }
     let oldest = self.entries.iter().min_by_key(|(_, v)| v.0)?.0.clone();
     let image = self.entries.remove(&oldest)?.1;
-    if self.wide.contains_key(&oldest.0) && !self.entries.keys().any(|(k, ..)| *k == oldest.0) {
+    if !self.entries.keys().any(|(k, ..)| *k == oldest.0) {
       self.wide.remove(&oldest.0);
+      self.guides.remove(&oldest.0);
     }
     image
   }
 }
 
+#[derive(Clone, Copy)]
+struct Guide {
+  at: u64,
+  grid: Grid,
+}
+
 pub(crate) struct LayerBatch {
+  guide: Option<Guide>,
   key: Arc<str>,
   missing: Vec<u64>,
   kind: LayerSample,
@@ -80,6 +90,10 @@ pub(crate) struct LayerBatch {
 }
 
 impl Thumbnails {
+  pub(crate) fn layer_poster_time(&self, key: &str) -> Option<u64> {
+    Some(self.0.borrow().layers.guides.get(key)?.at)
+  }
+
   pub(crate) fn wide_input(&self, key: &str) -> Option<f32> {
     self.0.borrow().layers.wide.get(key).copied()
   }
@@ -129,6 +143,7 @@ impl Thumbnails {
       images.push(image);
     }
     let batch = (!missing.is_empty()).then(|| LayerBatch {
+      guide: store.guides.get(key).copied(),
       key: key.clone(),
       missing,
       kind,
@@ -184,6 +199,7 @@ impl Thumbnails {
     cx: &App,
   ) {
     let LayerBatch {
+      mut guide,
       key,
       mut missing,
       kind,
@@ -200,17 +216,46 @@ impl Thumbnails {
     missing.dedup();
     let cache = self.0.clone();
     let task = cx.background_spawn(async move {
-      let mut frames = if read_only {
-        vec![Some(input?.cached_poster(missing[0])?)]
-      } else if kind == LayerSample::Poster {
+      // Pick the background once per input, even when first opened at
+      // high zoom. Exact samples never borrow the poster's picture.
+      let mut frames = if kind == LayerSample::Poster {
         debug_assert_eq!(missing.len(), 1);
-        vec![input.and_then(|s| s.representative(missing[0], width).map(|(_, frame)| frame))]
+        let sample = if read_only {
+          Some(input?.cached_poster(missing[0])?)
+        } else {
+          input.and_then(|s| s.representative(missing[0], width))
+        };
+        vec![sample.map(|(at, frame)| {
+          guide.get_or_insert_with(|| Guide {
+            at,
+            grid: Grid::for_input(&frame.picture),
+          });
+          frame
+        })]
       } else {
         input
-          .and_then(|s| s.frames(&missing, width).ok())
+          .and_then(|s| {
+            let frames = s.frames(&missing, width).ok()?;
+            if guide.is_none() {
+              let mid = s.midpoint();
+              guide = if s.moving() {
+                s.representative(mid, WIDTH).map(|(at, frame)| Guide {
+                  at,
+                  grid: Grid::for_input(&frame.picture),
+                })
+              } else {
+                frames.iter().flatten().next().map(|frame| Guide {
+                  at: mid,
+                  grid: Grid::for_input(&frame.picture),
+                })
+              };
+            }
+            Some(frames)
+          })
           .unwrap_or_default()
       }
       .into_iter();
+      let grid = guide.map_or(Grid::NEUTRAL, |g| g.grid);
       let mut wide = None;
       let samples = missing
         .into_iter()
@@ -220,12 +265,12 @@ impl Thumbnails {
             if let Some(ratio) = trim_wide_input(&mut frame, input.source_size) {
               wide.get_or_insert(ratio);
             }
-            thumbnail(frame)
+            grid.thumbnail(frame)
           });
           (at, image)
         })
         .collect::<Vec<_>>();
-      Some((samples, wide))
+      Some((samples, wide, guide))
     });
     window
       .spawn(cx, async move |cx| {
@@ -238,8 +283,11 @@ impl Thumbnails {
             cache.layers.loading.remove(&key);
           }
           if cache.generation == generation
-            && let Some((result, wide)) = decoded
+            && let Some((result, wide, guide)) = decoded
           {
+            if let Some(g) = guide {
+              cache.layers.guides.insert(key.clone(), g);
+            }
             if let Some(ratio) = wide {
               cache.layers.wide.entry(key.clone()).or_insert(ratio);
             }
@@ -280,29 +328,56 @@ pub(super) fn trim_wide_input(frame: &mut Frame, source: Option<(u32, u32)>) -> 
   Some(w as f32 / h as f32)
 }
 
-// Metal returns premultiplied BGRA. Keep a subdued transparency grid in
-// the thumbnail only so a black matte and a transparent hole stay distinct.
-pub(super) fn thumbnail(mut f: Frame) -> Picture {
-  let cell = (f.width as usize / 16).min(f.height as usize / 4).max(1);
-  for (index, pixel) in f.bgra.as_chunks_mut::<4>().0.iter_mut().enumerate() {
-    if pixel[3] == 255 {
-      continue;
+// A single pair of grays per placement keeps transparent backgrounds
+// steady in a moving strip. Decoded pixels and Program stay untouched.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(super) struct Grid(u16);
+
+impl Grid {
+  pub(super) const NEUTRAL: Self = Self(74);
+
+  pub(super) fn for_input(f: &Frame) -> Self {
+    let mut weight = 0u64;
+    let mut light = 0u64;
+    // Premultiplied BGRA. Weight the original luma by squared alpha so
+    // faint fringes and transparent fit margins do not drive the choice.
+    for &[b, g, r, a] in f.bgra.as_chunks::<4>().0 {
+      if a == 0 {
+        continue;
+      }
+      let a = u64::from(a);
+      weight += a * a;
+      light += a * (18 * u64::from(b) + 183 * u64::from(g) + 55 * u64::from(r));
     }
-    let x = index % f.width as usize;
-    let y = index / f.width as usize;
-    let base = if ((x / cell) ^ (y / cell)) & 1 == 0 {
-      40
-    } else {
-      54
-    };
-    let lift = ((255 - u16::from(pixel[3])) * base / 255) as u8;
-    for c in &mut pixel[..3] {
-      *c = c.saturating_add(lift)
+    if weight == 0 {
+      return Self(40);
     }
-    pixel[3] = 255;
+    let luma = (light * 255 / (256 * weight)) as u16;
+    Self(40 + (148u16.saturating_sub(luma)).min(90))
   }
-  let pixels = image::RgbaImage::from_raw(f.width, f.height, f.bgra)?;
-  Some(Arc::new(RenderImage::new([image::Frame::new(pixels)])))
+
+  pub(super) fn thumbnail(self, mut f: Frame) -> Picture {
+    let cell = (f.width as usize / 16).min(f.height as usize / 4).max(1);
+    for (index, pixel) in f.bgra.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+      if pixel[3] == 255 {
+        continue;
+      }
+      let x = index % f.width as usize;
+      let y = index / f.width as usize;
+      let base = if ((x / cell) ^ (y / cell)) & 1 == 0 {
+        self.0
+      } else {
+        self.0 + 14
+      };
+      let lift = ((255 - u16::from(pixel[3])) * base / 255) as u8;
+      for c in &mut pixel[..3] {
+        *c = c.saturating_add(lift)
+      }
+      pixel[3] = 255;
+    }
+    let pixels = image::RgbaImage::from_raw(f.width, f.height, f.bgra)?;
+    Some(Arc::new(RenderImage::new([image::Frame::new(pixels)])))
+  }
 }
 
 #[cfg(test)]
@@ -316,6 +391,26 @@ mod tests {
       height,
       bgra: vec![0; (width * height * 4) as usize],
     }
+  }
+
+  #[test]
+  fn dark_silhouettes_and_light_text_keep_their_original_color() {
+    for (tone, base) in [(15u8, 130u8), (221, 40)] {
+      let mut f = blank(WIDTH);
+      f.bgra[0..4].copy_from_slice(&[tone, tone, tone, 255]);
+      f.bgra[4..8].copy_from_slice(&[tone / 2, tone / 2, tone / 2, 128]);
+      let grid = Grid::for_input(&f);
+      let image = grid.thumbnail(f).unwrap();
+      let bytes = image.as_bytes(0).unwrap();
+      let half = tone / 2 + (u16::from(base) * 127 / 255) as u8;
+      assert_eq!(&bytes[..4], &[tone, tone, tone, 255]);
+      assert_eq!(&bytes[4..8], &[half, half, half, 255]);
+      assert_eq!(&bytes[8..12], &[base, base, base, 255]);
+      assert_eq!(bytes[32], base + 14);
+    }
+    let mut f = blank(128);
+    f.bgra[..4].copy_from_slice(&[23, 23, 23, 24]);
+    assert_eq!(Grid::for_input(&f), Grid(40));
   }
 
   #[test]
@@ -345,9 +440,19 @@ mod tests {
     {
       let mut cache = images.0.borrow_mut();
       cache.layers.wide.insert(k.clone(), 8.);
-      cache
-        .layers
-        .insert(k.clone(), 100, LayerSample::Exact, thumbnail(blank(WIDTH)));
+      cache.layers.guides.insert(
+        k.clone(),
+        Guide {
+          at: 155,
+          grid: Grid(124),
+        },
+      );
+      cache.layers.insert(
+        k.clone(),
+        100,
+        LayerSample::Exact,
+        Grid::NEUTRAL.thumbnail(blank(WIDTH)),
+      );
       cache
         .layers
         .insert(k.clone(), 200, LayerSample::Exact, None);
@@ -367,12 +472,14 @@ mod tests {
     assert!(visible[0].is_some());
     let batch = batch.unwrap();
     assert_eq!(batch.missing, [100, 300]);
+    assert_eq!(images.layer_poster_time(&k), Some(155));
+    assert_eq!(batch.guide.unwrap().grid, Grid(124));
     assert!(batch.width > WIDTH);
     let old = images.0.borrow_mut().layers.insert(
       k.clone(),
       100,
       LayerSample::Exact,
-      thumbnail(blank(batch.width)),
+      Grid::NEUTRAL.thumbnail(blank(batch.width)),
     );
     assert!(old.is_some());
     assert!(
@@ -388,5 +495,6 @@ mod tests {
         .insert("normal".into(), time as u64, LayerSample::Exact, None);
     }
     assert!(cache.layers.wide.is_empty());
+    assert!(cache.layers.guides.is_empty());
   }
 }

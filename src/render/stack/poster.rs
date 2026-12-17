@@ -87,8 +87,14 @@ impl LayerInput {
     })
   }
 
-  pub(crate) fn cached_poster(&self, at: u64) -> Option<LayerFrame> {
-    Some(self.poster(at)?.read()?.frame)
+  pub(crate) fn cached_poster(&self, at: u64) -> Option<(u64, LayerFrame)> {
+    let sample = self.poster(at)?.read()?;
+    Some((sample.at, sample.frame))
+  }
+
+  pub(crate) fn midpoint(&self) -> u64 {
+    let p = &self.stage.tracks[0].placements[0];
+    p.start_ms + (p.end_ms - p.start_ms) / 2
   }
 
   fn exact_frame(&self, at: u64, width: u32) -> Option<LayerFrame> {
@@ -123,18 +129,25 @@ impl LayerInput {
     Some(best)
   }
 
+  pub(crate) fn moving(&self) -> bool {
+    let p = &self.stage.tracks[0].placements[0];
+    match &p.source {
+      Source::Clip { .. } => self
+        .bindings
+        .entries
+        .get(&p.id)
+        .is_some_and(|b| matches!(b.media, Media::Video(..))),
+      Source::Frames { files, .. } => files.len() > 1,
+      Source::Sequence { .. } | Source::Animation { .. } => true,
+      _ => false,
+    }
+  }
+
   // Use the small sample to choose the time at every display resolution.
   // Never probe beyond the sequence end when the placement is truncated.
   pub(crate) fn representative(&self, at: u64, width: u32) -> Option<(u64, LayerFrame)> {
     let p = &self.stage.tracks[0].placements[0];
-    let binding = self.bindings.entries.get(&p.id)?;
-    let moving = match &p.source {
-      Source::Clip { .. } => matches!(binding.media, Media::Video(..)),
-      Source::Frames { files, .. } => files.len() > 1,
-      Source::Sequence { .. } | Source::Animation { .. } => true,
-      _ => false,
-    };
-    if !moving || at != p.start_ms + (p.end_ms - p.start_ms) / 2 {
+    if !self.moving() || at != self.midpoint() {
       return Some((at, self.exact_frame(at, width)?));
     }
     let slot = self.poster(at);
@@ -355,7 +368,8 @@ mod tests {
     p.start_ms += 3000;
     p.end_ms += 3000;
     assert_eq!(layer.poster(3500).unwrap().read().unwrap().at, 3600);
-    let frame = layer.cached_poster(3500).unwrap();
+    let (at, frame) = layer.cached_poster(3500).unwrap();
+    assert_eq!(at, 3600);
     assert_eq!(frame.source_size, Some((512, 64)));
     assert_eq!(frame.picture.bgra, vec![33; BYTES]);
     layer.stage.tracks[0].placements[0].time.rate = 0.5;

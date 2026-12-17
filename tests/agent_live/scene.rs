@@ -1134,6 +1134,10 @@ fn wide_input_strip_keeps_both_edges_at_a_readable_height() {
   assert_eq!(after["tape_ms"], before["tape_ms"]);
   assert_eq!(after["view"]["scene_inspector"], "banner");
   assert_eq!(after["edit"]["history"], before["edit"]["history"]);
+  v.change(json!({"op":"test_monitor","control":"option-scene-track-second"}));
+  assert_eq!(v.state["view"]["scene_inspector"], "flash");
+  assert_eq!(v.state["tape_ms"], 830);
+  assert_eq!(v.state["edit"]["history"], before["edit"]["history"]);
 }
 
 #[cfg(feature = "visual-tests")]

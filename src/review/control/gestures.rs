@@ -614,6 +614,7 @@ impl Review {
         | "option-scene-primary-eye"
         | "option-scene-placement-eye"
         | "option-pool-current-layer"
+        | "option-scene-track-second"
     );
     let control = if option_pick || option_click {
       control.trim_start_matches("option-")
