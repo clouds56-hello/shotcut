@@ -43,6 +43,15 @@ impl tape::SourceTape {
 }
 
 impl Selection {
+  pub(super) fn focus(&mut self, id: String) {
+    self.open = true;
+    self.error = None;
+    self.selected = Some(id);
+    self.picker.reset_hit();
+    self.reveal.set(None);
+    self.band.take();
+  }
+
   fn bookmark(&self) -> LayerBookmark {
     LayerBookmark {
       open: self.open,
@@ -218,13 +227,39 @@ pub(super) fn rows(stage: &Stage, at: u64, all: bool) -> Vec<Row<'_>> {
 }
 
 impl Review {
+  pub(in crate::review) fn inspecting_layers(&self) -> bool {
+    self.preview.is_some()
+      && self.tape.layers.open
+      && !self.comparison.active()
+      && !self.comparing_versions()
+  }
+
   pub(in crate::review) fn scene_target(&self) -> Option<&str> {
-    if self.preview.is_none()
-      || !self.tape.layers.open
-      || self.comparison.active()
-      || self.comparing_versions()
-    {
+    if !self.inspecting_layers() {
       return None;
+    }
+    // Comparison owns the Inspector. A gap in its input has no editable
+    // target even if there are other pictures in Program.
+    if let Some(id) = self.layer_comparison() {
+      if id == "primary" {
+        return Some("primary");
+      }
+      let track = self
+        .tape
+        .recipe
+        .scene
+        .as_ref()?
+        .tracks
+        .iter()
+        .find(|t| t.id == id)?;
+      let p = track.at(self.scene_time())?;
+      return self
+        .tape
+        .layers
+        .pin_preview
+        .as_ref()
+        .is_none_or(|pin| pin.id == p.id)
+        .then_some(&p.id);
     }
     Some(
       self
@@ -246,6 +281,13 @@ impl Review {
     w: &mut Window,
     cx: &mut Context<Self>,
   ) {
+    self.inspect_layer(id, cx);
+    self.focus_player(w, cx);
+  }
+
+  // A deferred hit can finish after the user has moved keyboard focus.
+  // Only direct input should transfer focus to the player.
+  pub(super) fn inspect_layer(&mut self, id: String, cx: &mut Context<Self>) {
     self.set_panels(None, Some(true));
     let track = (id == "primary").then(|| id.clone()).or_else(|| {
       self
@@ -260,12 +302,7 @@ impl Review {
     });
     let comparing = self.layer_comparison().is_some();
     let a = &mut self.tape.layers;
-    a.open = true;
-    a.error = None;
-    a.selected = Some(id);
-    a.picker.reset_hit();
-    a.reveal.set(None);
-    a.band.take();
+    a.focus(id);
     if comparing
       && a
         .pin_preview
@@ -276,7 +313,6 @@ impl Review {
     } else if comparing && a.pin_preview.is_none() && a.compared != track {
       self.compare_layer(track, cx);
     }
-    self.focus_player(w, cx);
     cx.notify()
   }
 
@@ -309,7 +345,7 @@ impl Review {
     if self.comparison.active() || self.comparing_versions() {
       return None;
     }
-    let open = self.scene_target().is_some() && inspector;
+    let open = self.inspecting_layers() && inspector;
     let button = icon_button(
       "scene-open",
       Icon::Layers,
@@ -358,6 +394,8 @@ impl Review {
       .count();
     let label = if all {
       format!("All · {}", rows.len())
+    } else if n != rows.len() {
+      format!("Layers · {n}/{}", rows.len())
     } else {
       format!("Layers · {n}")
     };
@@ -381,7 +419,11 @@ impl Review {
         )
         .on_click(cx.listener(|v, _, _, cx| v.exit_scene_panel(cx))),
       )
-      .child(info(label))
+      .child(info(label).id("scene-stack-count").tooltip(hint(if all {
+        "All placements in track order".to_string()
+      } else {
+        format!("{n} visible of {} layers at the playhead", rows.len())
+      })))
       .children(self.pick_button(cx))
       .child(
         measured(self, "scene-index", switch).on_click(cx.listener(|v, _, _, cx| {
@@ -539,7 +581,12 @@ impl Review {
           .child(button),
       );
     }
-    div().flex_none().child(header).child(stack)
+    div()
+      .relative()
+      .flex_none()
+      .child(header)
+      .child(stack)
+      .child(workspace::scroll_indicator(&state.list))
   }
 }
 

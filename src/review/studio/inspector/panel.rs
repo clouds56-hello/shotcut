@@ -16,7 +16,7 @@ impl Review {
       .border_l_1()
       .border_color(rgb(BASE))
       .bg(rgb(PANEL));
-    if let Some(selected) = self.scene_target() {
+    if self.inspecting_layers() {
       let rows = if height < px(610.) {
         2
       } else if height < px(790.) {
@@ -24,9 +24,12 @@ impl Review {
       } else {
         5
       };
-      return panel
-        .child(self.scene_panel(selected, rows, cx))
-        .child(self.output_panel(true, cx));
+      let contents = if let Some(selected) = self.scene_target() {
+        self.scene_panel(selected, rows, cx)
+      } else {
+        self.scene_gap_panel(rows, cx)
+      };
+      return panel.child(contents).child(self.output_panel(true, cx));
     }
     let Some(info) = self.shot_readout() else {
       return panel;

@@ -169,7 +169,7 @@ impl Review {
         self.set_playback_options(false);
         cx.notify();
         cx.stop_propagation();
-      } else if !searching && self.picking_layer() {
+      } else if !searching && (self.picking_layer() || self.picking_pending()) {
         self.tape.layers.picker = Default::default();
         cx.stop_propagation();
         cx.notify();
@@ -411,8 +411,11 @@ impl Review {
         "z" if self.tape.enabled && !key.modifiers.shift && !event.is_held => {
           self.zoom_tape(tape::Zoom::Frames, window, cx)
         }
+        "up" | "down" if key.modifiers.shift && self.inspecting_layers() && !event.is_held => {
+          let _ = self.step_placement(None, key.key == "down", window, cx);
+        }
         "up" | "down" if !key.modifiers.shift && !event.is_held => {
-          if self.scene_target().is_some() {
+          if self.inspecting_layers() {
             let _ = self.step_scene_key(key.key == "down", cx);
           } else if self.preview.is_some() {
             let _ = self.step_inspector_key(self.studio.section, key.key == "down", window, cx);

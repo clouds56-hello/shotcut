@@ -983,6 +983,7 @@ impl Review {
 
   fn refresh_player(&mut self, cx: &mut Context<Self>) {
     if self.poll_monitor(cx) {
+      self.resolve_pick(cx);
       return;
     }
     if self.use_monitor()

@@ -223,13 +223,17 @@ pub(in crate::review) struct Session {
 /// renders the other edit without opening a second soundtrack.
 pub(in crate::review) struct Reference {
   pub(in crate::review) plan: render::Plan,
-  mapping: Option<ReferenceMapping>,
+  mapping: ReferenceMapping,
 }
 
-struct ReferenceMapping {
-  from: Arc<Timeline>,
-  to: Arc<Timeline>,
-  mode: Mode,
+enum ReferenceMapping {
+  Input,
+  Pin(std::ops::Range<u64>),
+  Versions {
+    from: Arc<Timeline>,
+    to: Arc<Timeline>,
+    mode: Mode,
+  },
 }
 
 // A saved version is immutable during review. Its timestamp and viewer mode
@@ -241,15 +245,28 @@ pub(in crate::review) struct VersionFrame {
 }
 
 impl Reference {
-  pub(in crate::review) fn aligned(plan: render::Plan) -> Self {
+  pub(in crate::review) fn input(plan: render::Plan) -> Self {
     Self {
       plan,
-      mapping: None,
+      mapping: ReferenceMapping::Input,
+    }
+  }
+
+  pub(in crate::review) fn pin(plan: render::Plan, range: std::ops::Range<u64>) -> Self {
+    Self {
+      plan,
+      mapping: ReferenceMapping::Pin(range),
     }
   }
 
   pub(in crate::review) fn follows_time(&self) -> bool {
-    self.mapping.as_ref().is_none_or(|m| m.mode == Mode::Time)
+    !matches!(
+      self.mapping,
+      ReferenceMapping::Versions {
+        mode: Mode::Source,
+        ..
+      }
+    )
   }
 
   pub(in crate::review) fn picture(
@@ -257,17 +274,24 @@ impl Reference {
     time: u64,
     view: render::View,
   ) -> Option<(u64, render::View)> {
-    let Some(m) = &self.mapping else {
-      return Some((time, view));
-    };
-    let matched = m
-      .from
-      .match_frame(Frame { time, view }, &m.to, m.mode)
-      .ok()?;
-    Some((
-      matched.time.min(m.to.duration().saturating_sub(1)),
-      matched.view,
-    ))
+    match &self.mapping {
+      ReferenceMapping::Input => {
+        // An isolated input is either V1 (no scene) or a single track.
+        // A gap has no reference pixels to compare against Program.
+        if let Some(stage) = &self.plan.recipe.scene {
+          stage.tracks.first()?.at(time)?;
+        }
+        Some((time, view))
+      }
+      ReferenceMapping::Pin(range) => range.contains(&time).then_some((time, view)),
+      ReferenceMapping::Versions { from, to, mode } => {
+        let matched = from.match_frame(Frame { time, view }, to, *mode).ok()?;
+        Some((
+          matched.time.min(to.duration().saturating_sub(1)),
+          matched.view,
+        ))
+      }
+    }
   }
 }
 
@@ -430,11 +454,11 @@ impl Review {
     };
     Ok(Some(Reference {
       plan: self.build_render_plan(view, false, false)?,
-      mapping: Some(ReferenceMapping {
+      mapping: ReferenceMapping::Versions {
         from: session.version(session.active).timeline.clone(),
         to: session.version(session.active.other()).timeline.clone(),
         mode: session.mode,
-      }),
+      },
     }))
   }
 

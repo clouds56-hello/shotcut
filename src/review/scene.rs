@@ -5,6 +5,7 @@ mod inputs;
 mod keys;
 mod lanes;
 mod layers;
+mod navigation;
 mod pick;
 mod view;
 use super::*;

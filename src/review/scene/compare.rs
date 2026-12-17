@@ -2,6 +2,7 @@
 //! Only the monitor gets this second plan. The output and the stored edit
 //! continue to use the unmodified Program plan and soundtrack.
 use super::layers::measured;
+use super::navigation::Controls;
 use super::*;
 use crate::render::{Plan, View};
 use std::sync::Arc;
@@ -13,6 +14,7 @@ pub(super) struct PinPreview {
   track: String,
   source: String,
   from: u64,
+  range: std::ops::Range<u64>,
   pub(super) revision: u64,
   plan: Plan,
 }
@@ -58,6 +60,7 @@ impl Review {
       .id
       .clone();
     let item = stage.placement_mut(id)?;
+    let range = item.start_ms..item.end_ms;
     let Source::Sequence { snapshot } = &mut item.source else {
       return Err("This input is no longer a sequence.".into());
     };
@@ -91,6 +94,7 @@ impl Review {
       track,
       source,
       from,
+      range,
       revision,
       plan,
     }));
@@ -117,11 +121,11 @@ impl Review {
   pub(in crate::review) fn layer_reference(&self, program: &Plan) -> Option<drafts::Reference> {
     let id = self.layer_comparison()?;
     if let Some(pin) = &self.tape.layers.pin_preview {
-      return Some(drafts::Reference::aligned(pin.plan.clone()));
+      return Some(drafts::Reference::pin(pin.plan.clone(), pin.range.clone()));
     }
     self
       .isolated_track(program.clone(), id)
-      .map(drafts::Reference::aligned)
+      .map(drafts::Reference::input)
   }
 
   pub(in crate::review) fn isolated_track(&self, mut plan: Plan, id: &str) -> Option<Plan> {
@@ -202,18 +206,20 @@ impl Review {
     let track = self.layer_comparison().unwrap();
     let stage = self.tape.recipe.scene.as_ref().unwrap();
     let layer = stage.tracks.iter().enumerate().find(|(_, t)| t.id == track);
+    let pin = self.tape.layers.pin_preview.as_deref();
     let gap = layer.is_some_and(|(_, t)| t.at(self.scene_time()).is_none());
     let label = layer.map_or_else(
       || "V1 · Before layers".to_string(),
       |(i, t)| {
-        let name = t
-          .at(self.scene_time())
-          .map_or("Gap", |p| super::layers::name(t, p));
+        let input = match pin {
+          Some(pin) => t.placements.iter().find(|p| p.id == pin.id),
+          None => t.at(self.scene_time()),
+        };
+        let name = input.map_or("Gap", |p| super::layers::name(t, p));
         format!("V{} · {name}", i + 2)
       },
     );
     let mut program_label = format!("Program · {}", format_time(self.scene_time()));
-    let pin = self.tape.layers.pin_preview.as_deref();
     let label = if let Some(p) = pin {
       program_label = format!(
         "Program · Pin r{} · {}",
@@ -229,9 +235,7 @@ impl Review {
     } else {
       label
     };
-    let outside = pin.is_some_and(|p| {
-      !layer.is_some_and(|(_, t)| t.at(self.scene_time()).is_some_and(|item| item.id == p.id))
-    });
+    let outside = pin.is_some_and(|p| !p.range.contains(&self.scene_time()));
     let pane = |label: String, picture: Option<&Arc<gpui::RenderImage>>, active: bool| {
       let body = match (error, picture) {
         (Some(e), _) => player_message(e.to_owned()),
@@ -259,6 +263,10 @@ impl Review {
             .text_size(px(11.))
             .text_color(rgb(if active { ACCENT } else { TEXT }))
             .child(super::view::info(label))
+            .when(!active && (gap || outside), |d| {
+              d.children(self.placement_button(false, Controls::Monitor, cx))
+                .children(self.placement_button(true, Controls::Monitor, cx))
+            })
             .when(!active && pin.is_some() && !outside, |d| {
               d.children(self.difference_button(cx))
             })

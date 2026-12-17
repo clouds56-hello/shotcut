@@ -619,7 +619,9 @@ impl Review {
     });
     let sequence = self.preview.is_some();
     view["scene_inspector"] = json!(self.scene_target());
+    view["layer_navigation"] = json!(self.layer_navigation());
     view["layer_picker"] = json!(self.picking_layer());
+    view["layer_pick"] = json!(self.pick_state());
     view["layer_comparison"] = json!(self.layer_comparison());
     view["pin_preview"] = json!(self.pin_preview_state());
     view["frame_difference"] = json!(self.frame_difference());

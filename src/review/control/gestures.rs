@@ -393,21 +393,31 @@ impl Review {
         ));
     // The live FPS button exists only during playback. Settings are
     // click-only and still require a settled, hidden and inactive window.
-    let playback_control = matches!(
+    let option_pick = matches!(
       control,
-      "previous-edit"
-        | "next-edit"
-        | "play-reverse"
-        | "stop-playback"
-        | "play-forward"
-        | "preview-rate"
-        | "sequence-frame-rate"
-        | "playback-auto"
-        | "playback-full"
-        | "playback-half"
-        | "playback-quarter"
-        | "close-playback-options"
-    ) && down.is_none()
+      "option-program-nw" | "option-program-ne" | "option-program-sw" | "option-program-se"
+    ) && self.can_pick_layer();
+    let playback_control = (option_pick
+      || matches!(
+        control,
+        "previous-edit"
+          | "next-edit"
+          | "play-reverse"
+          | "stop-playback"
+          | "play-forward"
+          | "preview-rate"
+          | "sequence-frame-rate"
+          | "playback-auto"
+          | "playback-full"
+          | "playback-half"
+          | "playback-quarter"
+          | "close-playback-options"
+          | "program-nw"
+          | "program-ne"
+          | "program-sw"
+          | "program-se"
+      ))
+      && down.is_none()
       && drag_px.is_none();
     if (self.preview.is_none()
       && !source
@@ -507,6 +517,11 @@ impl Review {
       });
       return Ok(());
     }
+    let control = if option_pick {
+      control.trim_start_matches("option-")
+    } else {
+      control
+    };
     let (control, shift_click) = match control.strip_prefix("shift-") {
       Some(id @ ("studio-a" | "studio-b" | "studio-readout" | "v1-marker-first")) => (id, true),
       _ => (control, false),
@@ -561,6 +576,8 @@ impl Review {
       "key-go-out" => (Some("shift-o"), None),
       "key-loop" => (Some("cmd-l"), None),
       "key-marker-back" => (Some("shift-up"), None),
+      "key-prev-placement" => (Some("alt-shift-up"), None),
+      "key-next-placement" => (Some("alt-shift-down"), None),
       "key-marker-next" => (Some("shift-down"), None),
       "key-viewer-markers" => (Some("alt-m"), None),
       "key-viewer-tools" => (Some("shift-g"), None),
@@ -573,7 +590,9 @@ impl Review {
         (Some("backspace"), None)
       }
       "key-escape" => (Some("escape"), None),
-      "program-nw" | "program-ne" | "program-sw" | "program-se" if self.picking_layer() => {
+      "program-nw" | "program-ne" | "program-sw" | "program-se"
+        if self.picking_layer() || option_pick =>
+      {
         let area = self
           .viewer
           .visible_picture()
@@ -613,7 +632,18 @@ impl Review {
           };
           window.dispatch_event(event, cx);
         } else if let Some(position) = position {
-          modified_button(window, cx, position, pressed, shift_click);
+          dispatch_button(
+            window,
+            cx,
+            position,
+            pressed,
+            gpui::Modifiers {
+              alt: option_pick,
+              shift: shift_click,
+              ..Default::default()
+            },
+            MouseButton::Left,
+          );
         }
       };
       if double && let Some(position) = position {

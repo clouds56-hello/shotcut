@@ -1,5 +1,5 @@
 use super::layers::measured;
-use super::view::{info, layer_color, source_label};
+use super::view::{layer_color, source_label};
 use super::*;
 
 const ROW: f32 = 20.;
@@ -22,14 +22,16 @@ fn band(stage: &Stage, at: u64, selected: Option<&str>, max: usize) -> (usize, u
   let mut last = 0;
   let mut focus = None;
   for (i, t) in stage.tracks.iter().rev().enumerate() {
-    if let Some(p) = t.at(at) {
-      if selected == Some(&p.id) {
-        focus = Some(i)
-      }
-      if !t.hidden && !p.surface.hidden && p.surface.pose_at(at - p.start_ms).opacity > 0. {
-        first = first.min(i);
-        last = last.max(i);
-      }
+    if selected == Some(&t.id) {
+      focus = Some(i)
+    }
+    if let Some(p) = t.at(at)
+      && !t.hidden
+      && !p.surface.hidden
+      && p.surface.pose_at(at - p.start_ms).opacity > 0.
+    {
+      first = first.min(i);
+      last = last.max(i);
     }
   }
   if first == usize::MAX {
@@ -71,7 +73,7 @@ impl Review {
     width: f32,
     screen: Pixels,
     cx: &Context<Self>,
-  ) -> Option<Stateful<Div>> {
+  ) -> Option<Div> {
     let stage = self.tape.recipe.scene.as_deref()?;
     let height = self.layer_height(screen);
     if height == 0. {
@@ -82,7 +84,8 @@ impl Review {
     let pixel = |ms| (viewport.fraction(ms) as f32 * width).round();
     let selected = self.scene_target();
     let state = &self.tape.layers;
-    let band = band(stage, self.scene_time(), selected, capacity(screen));
+    let selected_track = self.inspected_track().map(|t| t.id.as_str());
+    let band = band(stage, pos, selected_track, capacity(screen));
     if state.band.replace(Some(band)) != Some(band) {
       state.lanes.scroll_to_top_of_item(band.0);
     }
@@ -140,8 +143,11 @@ impl Review {
       } else {
         t.name.clone()
       };
+      let header = self.track_destination(t, i, &label, cx);
       row = row.child(
         div()
+          .when(selected_track == Some(&t.id), |b| b.bg(rgb(SELECTED)))
+          .h_full()
           .flex()
           .items_center()
           .flex_none()
@@ -150,7 +156,7 @@ impl Review {
           .pr_1()
           .text_color(rgb(active.map_or(MUTED, layer_color)))
           .child(toggle)
-          .child(info(format!("V{}  {label}", i + 2))),
+          .child(header),
       );
       let mut bars = div()
         .relative()
@@ -265,7 +271,14 @@ impl Review {
       }
       lanes = lanes.child(row.child(bars));
     }
-    Some(lanes)
+    Some(
+      div()
+        .relative()
+        .flex_none()
+        .h(px(height))
+        .child(lanes)
+        .child(workspace::scroll_indicator(&state.lanes)),
+    )
   }
 }
 
@@ -285,8 +298,10 @@ mod tests {
         placements: vec![p],
       })
     }
-    assert_eq!(band(&stage, 100, Some("picture-6"), 3), (1, 0, 3));
-    assert_eq!(band(&stage, 100, Some("picture-9"), 3), (0, 0, 3));
-    assert_eq!(band(&stage, 600, Some("picture-1"), 3), (7, 0, 9));
+    assert_eq!(band(&stage, 100, Some("track-6"), 3), (1, 0, 3));
+    assert_eq!(band(&stage, 100, Some("track-9"), 3), (0, 0, 3));
+    assert_eq!(band(&stage, 600, Some("track-1"), 3), (7, 0, 9));
+    // Keep the chosen track visible while its comparison crosses a gap.
+    assert_eq!(band(&stage, 100, Some("track-1"), 3), (7, 0, 3));
   }
 }

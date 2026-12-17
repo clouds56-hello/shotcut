@@ -15,6 +15,8 @@ pub(super) const TRANSPORT: &[&str] = &[
   "next",
   "previous_edit",
   "next_edit",
+  "previous_placement",
+  "next_placement",
   "previous_recording",
   "next_recording",
   "previous_key",
@@ -71,6 +73,12 @@ pub(super) enum Transport {
   Next {},
   PreviousEdit {},
   NextEdit {},
+  PreviousPlacement {
+    track: Option<String>,
+  },
+  NextPlacement {
+    track: Option<String>,
+  },
   PreviousRecording {},
   NextRecording {},
   PreviousKey {
@@ -266,6 +274,10 @@ impl Review {
     if matches!(action, Transport::PreviousEdit {} | Transport::NextEdit {}) {
       return self.jump_edit(matches!(action, Transport::NextEdit {}), cx);
     }
+    if let Transport::PreviousPlacement { track } | Transport::NextPlacement { track } = &action {
+      let forward = matches!(action, Transport::NextPlacement { .. });
+      return self.step_placement(track.as_deref(), forward, window, cx);
+    }
     // Allow skipping away from an offline recording without decoding it.
     if matches!(
       action,
@@ -332,7 +344,7 @@ impl Review {
         return Ok(());
       }
       Transport::NextKey { inspector_section } | Transport::PreviousKey { inspector_section } => {
-        if inspector_section.is_none() && self.scene_target().is_some() {
+        if inspector_section.is_none() && self.inspecting_layers() {
           return self.step_scene_key(matches!(action, Transport::NextKey { .. }), cx);
         }
         return self.step_inspector_key(
@@ -355,6 +367,8 @@ impl Review {
       | Transport::Pause {}
       | Transport::PreviousEdit {}
       | Transport::NextEdit {}
+      | Transport::PreviousPlacement { .. }
+      | Transport::NextPlacement { .. }
       | Transport::PreviousRecording {}
       | Transport::NextRecording {} => unreachable!(),
     };

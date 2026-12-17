@@ -1,6 +1,7 @@
 //! Pose keys are local to the layer. Camera and V1 keys are on the sequence
 //! clock. Jumping to a terminal key must stay inside the selected picture.
 use super::layers::measured;
+use super::navigation::Controls;
 use super::view::{info, line, surface_at};
 use super::*;
 use crate::scene::PoseKey;
@@ -195,6 +196,8 @@ impl Review {
     };
     let times = format!("{} – {}", format_time(p.start_ms), format_time(p.end_ms));
     line()
+      .gap(px(2.))
+      .children(self.placement_button(false, Controls::Range, cx))
       .child(jump(
         "scene-in",
         Icon::MarkIn,
@@ -214,6 +217,7 @@ impl Review {
         "Go to the last moment of this layer",
         end.saturating_sub(1),
       ))
+      .children(self.placement_button(true, Controls::Range, cx))
   }
 }
 

@@ -382,6 +382,29 @@ fn scene_review_follows_the_selected_input_and_keeps_the_working_cut() {
   }
   click(&mut v, "key-escape");
   assert_eq!(v.state["view"]["layer_picker"], false);
+
+  // The moving picture does not carry a pick mask. One click should
+  // resolve against the paused frame even at reduced playback quality.
+  click(&mut v, "scene-camera");
+  v.change(json!({"op":"view","playback_resolution":"quarter"}));
+  v.call(json!({"op":"transport","action":"play"}));
+  let moving = v.call(json!({"op":"wait","rendered":true}));
+  assert_eq!(moving["state"]["playing"], true);
+  let pick = v.call(json!({"op":"test_monitor","control":"option-program-sw"}));
+  v.wait_for(pick["state"]["revision"].as_u64().unwrap());
+  let hit = v.call(json!({"op":"scene","action":"sample","point":[0.25,0.75]}));
+  assert_eq!(hit["data"]["coverage"], "texture");
+  let target = &hit["data"]["hits"][0]["id"];
+  assert!(target.is_string());
+  assert_eq!(&v.state["view"]["scene_inspector"], target);
+  let status = &v.state["view"]["layer_pick"];
+  assert_eq!(&status["id"], target);
+  assert_eq!(status["pending"], false);
+  assert_eq!(status["index"], 1);
+  assert_eq!(status["time_ms"], v.state["tape_ms"]);
+  v.change(json!({"op":"seek","tape_ms":200}));
+  v.change(json!({"op":"view","playback_resolution":"auto"}));
+  assert!(v.state["view"]["layer_pick"].is_null());
   assert_eq!(v.call(list.clone())["data"], before);
   v.change(json!({"op":"source_viewer","action":"load","clip_id":"outro","source_ms":2200}));
   let source = v.state["source_viewer"].clone();
@@ -401,10 +424,38 @@ fn scene_review_follows_the_selected_input_and_keeps_the_working_cut() {
   v.change(json!({"op":"test_monitor","control":"reference-picture","drag_px":40}));
   assert!(v.state["view"]["viewer_center"][0].as_f64().unwrap() < center);
   click(&mut v, "key-viewer-fit");
+
+  // The other track still has an editable picture at 1120 ms. Its
+  // controls must never be offered for this empty comparison input.
+  v.change(json!({"op":"seek","tape_ms":1120}));
+  let nav = &v.state["view"]["layer_navigation"];
+  assert_eq!(nav["track"], "nested");
+  assert!(nav["current"].is_null());
+  assert_eq!(nav["previous"]["id"], "panel");
+  assert!(v.state["view"]["frame_difference"].is_null());
+  assert!(v.state["view"]["scene_inspector"].is_null());
+  v.reject(json!({"op":"transport","action":"next_key"}));
+  v.reject(json!({"op":"transport","action":"next_placement"}));
+  v.change(json!({"op":"view","inspector":false}));
+  click(&mut v, "scene-compare-prev");
+  assert_eq!(v.state["tape_ms"], 0);
+  assert_eq!(v.state["view"]["inspector"], false);
+  assert_eq!(v.state["view"]["layer_comparison"], "nested");
+  assert_eq!(v.state["view"]["scene_inspector"], "panel");
+  v.change(json!({"op":"view","inspector":true}));
+  v.change(json!({"op":"seek","tape_ms":200}));
   click(&mut v, "scene-track-second");
   assert_eq!(v.state["view"]["layer_comparison"], "stills");
   assert_eq!(v.state["view"]["scene_inspector"], "left");
-  v.change(json!({"op":"seek","tape_ms":600}));
+  assert_eq!(v.state["view"]["layer_navigation"]["next"]["id"], "right");
+  click(&mut v, "scene-next-placement");
+  assert_eq!(v.state["tape_ms"], 600);
+  click(&mut v, "key-prev-placement");
+  assert_eq!(v.state["tape_ms"], 0);
+  v.change(json!({"op":"transport","action":"next_placement","track":"stills"}));
+  assert_eq!(v.state["tape_ms"], 600);
+  assert_eq!(v.state["edit"]["history"]["head"], head);
+  assert_eq!(v.call(list.clone())["data"], before);
   assert_eq!(v.state["view"]["scene_inspector"], "right");
   assert_eq!(
     v.call(sample.clone())["data"]["layers"][1]["source"]["clip_id"],
@@ -450,6 +501,14 @@ fn scene_review_follows_the_selected_input_and_keeps_the_working_cut() {
   assert_eq!(v.state["view"]["pin_preview"]["pinned"], 1);
   assert_eq!(v.state["view"]["pin_preview"]["stale"], false);
   assert_eq!(v.state["tape_ms"], 200);
+  assert!(v.state["view"]["frame_difference"].is_object());
+  v.change(json!({"op":"seek","tape_ms":1100}));
+  assert!(v.state["view"]["frame_difference"].is_null());
+  assert_eq!(v.state["view"]["layer_navigation"]["outside_pin"], true);
+  click(&mut v, "scene-prev-placement");
+  assert_eq!(v.state["view"]["pin_preview"]["preview"], 2);
+  assert_eq!(v.state["tape_ms"], 0);
+  v.change(json!({"op":"seek","tape_ms":200}));
   assert_eq!(v.state["edit"]["history"]["head"], head);
   assert_eq!(v.call(list.clone())["data"], before);
   assert_eq!(

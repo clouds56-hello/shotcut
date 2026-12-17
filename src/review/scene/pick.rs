@@ -7,14 +7,25 @@ use super::{
 };
 use crate::render::{Coverage, View};
 use gpui::{PathBuilder, point};
+use std::time::Instant;
 
 #[derive(Default)]
 pub(in crate::review) struct Picker {
   enabled: bool,
   last: Option<Pick>,
+  pending: Option<Request>,
+  feedback: Option<Instant>,
+}
+
+#[derive(Clone, Copy)]
+struct Request {
+  generation: u64,
+  at: u64,
+  point: [f32; 2],
 }
 
 struct Pick {
+  generation: u64,
   at: u64,
   point: [f32; 2],
   index: usize,
@@ -23,7 +34,9 @@ struct Pick {
 
 impl Picker {
   pub(super) fn reset_hit(&mut self) {
-    self.last = None
+    self.last = None;
+    self.pending = None;
+    self.feedback = None;
   }
 }
 
@@ -155,7 +168,7 @@ impl Review {
       measured(self, "scene-pick", button).on_click(cx.listener(move |v, _, w, cx| {
         v.tape.layers.picker = Picker {
           enabled: !active,
-          last: None,
+          ..Default::default()
         };
         if !active {
           v.prepare_layer_pick(cx);
@@ -172,9 +185,78 @@ impl Review {
     w: &mut Window,
     cx: &mut Context<Self>,
   ) {
+    self.focus_player(w, cx);
     let at = self.scene_time();
-    let Some(coverage) = self.pick_coverage(at) else {
+    if self.pick_coverage(at).is_none() {
+      // Playback may have a picture but no decoded alpha masks. Pause once
+      // and remember the normalized point for this specific still request.
       self.prepare_layer_pick(cx);
+    }
+    self.tape.layers.picker.pending = Some(Request {
+      generation: self.media_generation,
+      at,
+      point,
+    });
+    self.resolve_pick(cx);
+    cx.notify();
+  }
+
+  fn pending_pick(&self) -> Option<Request> {
+    let request = self.tape.layers.picker.pending?;
+    (request.generation == self.media_generation
+      && self.can_pick_layer()
+      && request.at == self.scene_time()
+      && !self.snapshot.playing
+      && (!self.tape.layers.picker.enabled || self.picking_layer()))
+    .then_some(request)
+  }
+
+  fn current_pick(&self) -> Option<&Pick> {
+    self.tape.layers.picker.last.as_ref().filter(|p| {
+      p.generation == self.media_generation && self.can_pick_layer() && p.at == self.scene_time()
+    })
+  }
+
+  pub(in crate::review) fn picking_pending(&self) -> bool {
+    self.pending_pick().is_some()
+  }
+
+  pub(in crate::review) fn pick_state(&self) -> Option<Value> {
+    if let Some(p) = self.pending_pick() {
+      return Some(json!({"time_ms":p.at,"point":p.point,"pending":true}));
+    }
+    let pick = self.current_pick()?;
+    Some(json!({"time_ms":pick.at,"point":pick.point,"pending":false,
+      "index":(pick.count>0).then_some(pick.index+1),"count":pick.count,
+      "id":(pick.count>0).then(||self.scene_target()).flatten()}))
+  }
+
+  pub(in crate::review) fn resolve_pick(&mut self, cx: &mut Context<Self>) {
+    let picker = &mut self.tape.layers.picker;
+    if picker
+      .feedback
+      .take_if(|until| *until <= Instant::now())
+      .is_some()
+    {
+      cx.notify();
+    }
+    if picker.pending.is_none() {
+      return;
+    }
+    let Some(Request {
+      at,
+      point,
+      generation,
+    }) = self.pending_pick()
+    else {
+      self.tape.layers.picker.pending = None;
+      return;
+    };
+    if self.snapshot.seeking && self.snapshot.error.is_none() {
+      return;
+    }
+    self.tape.layers.picker.pending = None;
+    let Some(coverage) = self.pick_coverage(at) else {
       return;
     };
     let Some(stage) = self.tape.recipe.scene.as_deref() else {
@@ -182,12 +264,10 @@ impl Review {
     };
     let hits = hits(stage, at, point, Some(coverage), &self.library.clips);
     let count = hits.len();
-    let last = &self.tape.layers.picker.last;
-    let index = last
-      .as_ref()
+    let index = self
+      .current_pick()
       .filter(|p| {
-        p.at == at
-          && p.count == count
+        p.count == count
           && (p.point[0] - point[0]).hypot(p.point[1] - point[1]) < 0.006
           && hits
             .get(p.index)
@@ -195,9 +275,14 @@ impl Review {
       })
       .map_or(0, |p| (p.index + 1) % count);
     if let Some(hit) = hits.get(index) {
-      self.select_layer(hit.id.to_owned(), w, cx);
+      self.inspect_layer(hit.id.to_owned(), cx);
+    }
+    if !self.picking_layer() {
+      self.tape.layers.picker.feedback =
+        Some(Instant::now() + std::time::Duration::from_millis(1250));
     }
     self.tape.layers.picker.last = Some(Pick {
+      generation,
       at,
       point,
       index,
@@ -207,17 +292,25 @@ impl Review {
   }
 
   pub(in crate::review) fn pick_outline(&self) -> Option<Outline> {
-    if !self.picking_layer() {
+    let armed = self.picking_layer();
+    let pending = self.picking_pending();
+    let last = self.current_pick();
+    if !armed && !pending && (last.is_none() || self.tape.layers.picker.feedback.is_none()) {
       return None;
     }
     let at = self.scene_time();
     let selected = self.scene_target()?;
     let stage = self.tape.recipe.scene.as_deref()?;
-    let last = self.tape.layers.picker.last.as_ref().filter(|p| p.at == at);
     let mut color = ACCENT;
     let mut polygon = vec![];
-    let label = if self.pick_coverage(at).is_none() {
-      "Pause to pick a layer".into()
+    let label = if pending || self.snapshot.seeking {
+      "Finding layer…".into()
+    } else if self.pick_coverage(at).is_none() {
+      if self.snapshot.playing {
+        "Click to pause and pick".into()
+      } else {
+        "Click to pick a layer".into()
+      }
     } else if last.is_some_and(|p| p.count == 0) {
       "No layer here".into()
     } else if let Some(row) = rows(stage, at, false)
@@ -234,8 +327,21 @@ impl Review {
         .project(stage.camera_at(at), surface.world, 16. / 9.)
         .outline();
       let suffix = last.filter(|p| p.count > 1).map_or_else(
-        || "Esc".to_string(),
-        |p| format!("{}/{} · Click to cycle", p.index + 1, p.count),
+        || {
+          if armed {
+            "Esc".to_string()
+          } else {
+            String::new()
+          }
+        },
+        |p| {
+          format!(
+            "{}/{} · {}Click to cycle",
+            p.index + 1,
+            p.count,
+            if armed { "" } else { "⌥ " }
+          )
+        },
       );
       format!("V{} · {name}    {suffix}", row.number)
     } else {

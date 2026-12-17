@@ -158,6 +158,9 @@ impl Review {
     if pool == Some(false) {
       self.assets.close_dock();
     }
+    if inspector == Some(false) && self.preview.is_some() {
+      self.tape.layers.picker = Default::default();
+    }
     let panels = self.active_panels_mut();
     if let Some(pool) = pool {
       panels.pool = pool;
