@@ -1,6 +1,8 @@
 //! Compact edit descriptions. Never copy child recipes or frame manifests into
 //! the inspector. Compare placement IDs across moves, even between tracks.
-use super::{Descriptions, Subject, describe_fields, describe_keys};
+pub(super) mod keys;
+use super::{Descriptions, Subject};
+use crate::review::scene::values::Sample;
 use crate::scene::{Placement, Source, Stage, Surface};
 use std::collections::BTreeMap;
 
@@ -35,15 +37,7 @@ fn surface(lines: &mut Vec<String>, id: &str, a: &Surface, b: &Surface) {
     };
     lines.push(format!("{id}   Mask {state}"));
   }
-  describe_fields(lines, id, &a.pose, &b.pose);
-  if a.keys != b.keys {
-    lines.push(describe_keys(
-      id,
-      "Pose keys",
-      a.keys.len().to_string(),
-      b.keys.len().to_string(),
-    ))
-  }
+  keys::settings(lines, id, Sample::Pose(a.pose), Sample::Pose(b.pose));
 }
 
 fn source_label(source: &Source) -> String {
@@ -78,16 +72,22 @@ pub(super) fn describe(before: Option<&Stage>, after: Option<&Stage>, groups: &m
   let empty = Stage::default();
   let (a, b) = (before.unwrap_or(&empty), after.unwrap_or(&empty));
   let lines = groups.group(Subject::Camera);
-  describe_fields(lines, "Scene camera", &a.camera, &b.camera);
-  if a.camera_keys != b.camera_keys {
-    lines.push(describe_keys(
-      "Scene camera",
-      "Keys",
-      a.camera_keys.len().to_string(),
-      b.camera_keys.len().to_string(),
-    ))
-  }
+  keys::settings(
+    lines,
+    "Scene camera",
+    Sample::Camera(a.camera),
+    Sample::Camera(b.camera),
+  );
+  keys::camera(a, b, groups);
   surface(groups.group(Subject::Primary), "V1", &a.primary, &b.primary);
+  keys::pose(
+    Subject::Primary,
+    "V1",
+    &a.primary,
+    &b.primary,
+    [0, 0],
+    groups,
+  );
   for (i, track) in a.tracks.iter().enumerate() {
     if !b.tracks.iter().any(|t| t.id == track.id) {
       groups
@@ -156,14 +156,6 @@ pub(super) fn describe(before: Option<&Stage>, after: Option<&Stage>, groups: &m
           if p.time.repeat { "on" } else { "off" }
         ))
       }
-      if p.time.keys != q.time.keys {
-        lines.push(describe_keys(
-          &name,
-          "Time keys",
-          q.time.keys.len().to_string(),
-          p.time.keys.len().to_string(),
-        ))
-      }
     }
     if q.source != p.source {
       let (x, y) = (source_label(&q.source), source_label(&p.source));
@@ -222,6 +214,15 @@ pub(super) fn describe(before: Option<&Stage>, after: Option<&Stage>, groups: &m
       }
     }
     surface(lines, &name, &q.surface, &p.surface);
+    keys::playback(&name, q, p, groups);
+    keys::pose(
+      Subject::Placement { id: id.to_string() },
+      &name,
+      &q.surface,
+      &p.surface,
+      [q.start_ms, p.start_ms],
+      groups,
+    );
   }
   for (id, (_, n, _)) in old {
     groups

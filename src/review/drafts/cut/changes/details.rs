@@ -90,6 +90,7 @@ impl Review {
       && let Some(h) = self.drafts.book.files.get_mut(id)
     {
       h.details = None;
+      self.studio.revision_changes.remove(id);
     }
     cx.notify()
   }
@@ -116,7 +117,6 @@ impl Review {
     self.drafts.book.files.get_mut(&id).unwrap().details = Some(state);
     self.set_panels(None, Some(true));
     self.inspect_shot_section(Section::History, cx);
-    self.studio.difference_scroll = gpui::ScrollHandle::new();
     let sequence = id.clone();
     let task = cx.background_spawn(async move {
       open(&file, false)
@@ -134,6 +134,14 @@ impl Review {
           .and_then(|h| h.details.as_mut())
           && Arc::ptr_eq(&d.ticket, &ticket)
         {
+          if let Ok(changes) = &result
+            && !changes.groups.is_empty()
+          {
+            v.studio.revision_changes.insert(
+              id.clone(),
+              gpui::ListState::new(changes.groups.len(), gpui::ListAlignment::Top, px(140.)),
+            );
+          }
           d.result = Some(result);
           if v.tape.sequence_id.as_deref() == Some(&id) {
             cx.notify();
@@ -223,89 +231,110 @@ impl Review {
     cx.notify();
   }
 
+  fn revision_change_row(&self, index: usize, viewer: gpui::WeakEntity<Self>) -> Option<Div> {
+    let details = self.visible_details()?;
+    let d = details.result.as_ref()?.as_ref().ok()?;
+    let g = d.groups.get(index)?;
+    let link = |before: bool| {
+      let (key, rev, at) = if before {
+        ("change-before", details.parent, g.before_ms)
+      } else {
+        ("change-after", details.revision, g.after_ms)
+      };
+      let time = at.map(format_time).unwrap_or_else(|| "—".into());
+      let tip = if g.is_end_key(before) {
+        format!("Preview r{rev} at {time}, the last visible frame before the end key")
+      } else if at.is_some() {
+        format!("Preview r{rev} at {time}")
+      } else {
+        format!("No matching interval in r{rev}")
+      };
+      let selected = details.focused == Some(index)
+        && self.tape.historical == Some(rev)
+        && at == Some(self.tape_position());
+      let b = button((key, index), format!("r{rev}  {time}"), selected)
+        .h(px(23.))
+        .flex_1()
+        .px_1()
+        .text_size(px(11.))
+        .tooltip(hint(tip.clone()));
+      #[cfg(feature = "visual-tests")]
+      let b = b.when(index == 0, |b| {
+        b.relative().child(self.measure_monitor(key))
+      });
+      let ticket = details.ticket.clone();
+      b.when(at.is_none(), |b| b.opacity(0.48).cursor_default())
+        .when_some(at, |b, ms| {
+          b.role(gpui::Role::Button).aria_label(tip).on_click({
+            let viewer = viewer.clone();
+            move |_, w, cx| {
+              let _ = viewer.update(cx, |v, cx| {
+                v.preview_change(&ticket, index, rev, ms, cx);
+                v.focus_player(w, cx)
+              });
+            }
+          })
+        })
+    };
+    let timed = g.before_ms.is_some() || g.after_ms.is_some();
+    Some(
+      div()
+        .p_2()
+        .border_b_1()
+        .border_color(rgb(BORDER))
+        .when(timed, |row| {
+          row.child(
+            div()
+              .flex()
+              .gap_1()
+              .mb_1()
+              .child(link(true))
+              .child(link(false)),
+          )
+        })
+        .children(
+          d.changes[g.lines.clone()]
+            .iter()
+            .enumerate()
+            .map(|(i, line)| {
+              div()
+                .text_color(rgb(if i == 0 { TEXT } else { MUTED }))
+                .child(line.clone())
+            }),
+        ),
+    )
+  }
+
   pub(in crate::review) fn revision_details(&self, cx: &Context<Self>) -> Option<Div> {
     let details = self.visible_details()?;
     let head = self.selected_revision()?.1.active().head;
-    let mut body = div()
-      .id("revision-change-list")
-      .flex_1()
-      .min_h(px(0.))
-      .overflow_y_scroll()
-      .track_scroll(&self.studio.difference_scroll);
-    match &details.result {
-      None => body = body.child(div().p_2().child("Reading changes…")),
-      Some(Err(error)) => body = body.child(div().p_2().child(error.clone())),
-      Some(Ok(d)) => {
-        if d.groups.is_empty() {
-          body = body.child(div().p_2().child(d.summary.clone()));
-        }
-        for (index, g) in d.groups.iter().enumerate() {
-          let link = |before: bool| {
-            let (key, rev, at) = if before {
-              ("change-before", details.parent, g.before_ms)
-            } else {
-              ("change-after", details.revision, g.after_ms)
-            };
-            let time = at.map(format_time).unwrap_or_else(|| "—".into());
-            let tip = if at.is_some() {
-              format!("Preview r{rev} at {time}")
-            } else {
-              format!("No matching interval in r{rev}")
-            };
-            let selected = details.focused == Some(index)
-              && self.tape.historical == Some(rev)
-              && at == Some(self.tape_position());
-            let b = button((key, index), format!("r{rev}  {time}"), selected)
-              .h(px(23.))
-              .flex_1()
-              .px_1()
-              .text_size(px(11.))
-              .tooltip(hint(tip.clone()));
-            #[cfg(feature = "visual-tests")]
-            let b = b.when(index == 0, |b| {
-              b.relative().child(self.measure_monitor(key))
-            });
-            let ticket = details.ticket.clone();
-            b.when(at.is_none(), |b| b.opacity(0.48).cursor_default())
-              .when_some(at, |b, ms| {
-                b.role(gpui::Role::Button)
-                  .aria_label(tip)
-                  .on_click(cx.listener(move |v, _, w, cx| {
-                    v.preview_change(&ticket, index, rev, ms, cx);
-                    v.focus_player(w, cx);
-                  }))
-              })
-          };
-          let timed = g.before_ms.is_some() || g.after_ms.is_some();
-          body = body.child(
-            div()
-              .p_2()
-              .border_b_1()
-              .border_color(rgb(BORDER))
-              .when(timed, |row| {
-                row.child(
-                  div()
-                    .flex()
-                    .gap_1()
-                    .mb_1()
-                    .child(link(true))
-                    .child(link(false)),
-                )
-              })
-              .children(
-                d.changes[g.lines.clone()]
-                  .iter()
-                  .enumerate()
-                  .map(|(i, line)| {
-                    div()
-                      .text_color(rgb(if i == 0 { TEXT } else { MUTED }))
-                      .child(line.clone())
-                  }),
-              ),
-          );
-        }
+    let body = div().relative().flex_1().min_h(px(0.)).overflow_hidden();
+    let body = match &details.result {
+      None => body.p_2().child("Reading changes…"),
+      Some(Err(error)) => body.p_2().child(error.clone()),
+      Some(Ok(d)) if d.groups.is_empty() => body.p_2().child(d.summary.clone()),
+      Some(Ok(_)) => {
+        let list = self
+          .studio
+          .revision_changes
+          .get(self.tape.sequence_id.as_deref()?)?;
+        let entity = cx.entity();
+        let rows = gpui::list(list.clone(), move |i, _, cx| {
+          entity
+            .read(cx)
+            .revision_change_row(i, entity.downgrade())
+            .unwrap_or_else(div)
+            .into_any_element()
+        });
+        #[cfg(feature = "visual-tests")]
+        let body = body.when(self.offscreen, |b| {
+          b.child(self.measure_monitor("history-changes-viewport"))
+        });
+        body
+          .child(rows.size_full())
+          .child(workspace::list_indicator(list))
       }
-    }
+    };
     let back = icon_button(
       "revision-list-back",
       Icon::Back,
@@ -375,8 +404,7 @@ impl Review {
               .child("Editing this preview starts a new branch."),
           )
         })
-        .child(body)
-        .child(workspace::scroll_indicator(&self.studio.difference_scroll)),
+        .child(body),
     )
   }
 }

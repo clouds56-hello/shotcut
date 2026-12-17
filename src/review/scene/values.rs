@@ -47,7 +47,7 @@ pub(in crate::review) fn adjust_fields() -> Value {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(super) enum Sample {
+pub(in crate::review) enum Sample {
   Pose(Pose),
   Camera(Camera),
 }
@@ -87,6 +87,21 @@ impl Sample {
         CropBottom => &mut p.crop[3],
         _ => return None,
       },
+    })
+  }
+
+  pub(in crate::review) fn differences(
+    mut self,
+    mut other: Self,
+  ) -> impl Iterator<Item = (Field, f32, f32)> {
+    let fields = match self {
+      Self::Camera(_) => CAMERA,
+      Self::Pose(_) => POSE,
+    };
+    fields.iter().copied().filter_map(move |field| {
+      let from = *self.slot(field)?;
+      let to = *other.slot(field)?;
+      (from != to).then_some((field, from, to))
     })
   }
 

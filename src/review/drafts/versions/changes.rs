@@ -20,6 +20,7 @@ pub(super) struct Changes {
   lines: Vec<String>,
   groups: Vec<Group>,
   by_subject: HashMap<Subject, usize>,
+  by_time: HashMap<(Side, u64), Vec<usize>>,
   order: Vec<usize>,
   jumps: Vec<Jump>,
 }
@@ -37,11 +38,21 @@ impl Changes {
       return Ok(None);
     }
     let (lines, groups) = describe(a, b).map_err(|e| e.to_string())?;
-    let by_subject = groups
-      .iter()
-      .enumerate()
-      .map(|(i, g)| (g.subject.clone(), i))
-      .collect();
+    let mut by_subject = HashMap::new();
+    let mut by_time: HashMap<_, Vec<_>> = HashMap::new();
+    for (i, g) in groups.iter().enumerate() {
+      if g.key.is_some() {
+        // Keys belong to specific instants, even if other controls on
+        // the same surface changed throughout the placement.
+        for side in [Side::A, Side::B] {
+          if let Some(at) = position(g, side) {
+            by_time.entry((side, at)).or_default().push(i)
+          }
+        }
+      } else {
+        by_subject.insert(g.subject.clone(), i);
+      }
+    }
     // Keep the API's group indices stable. The visual list follows B's
     // clock and uses A's clock for removals. Sequence-wide changes last.
     let mut order: Vec<_> = (0..groups.len()).collect();
@@ -52,6 +63,7 @@ impl Changes {
         time.is_none() || g.subject == Subject::Music,
         time,
         g.after_ms.is_none(),
+        g.key.is_none(),
       )
     });
     let mut jumps: Vec<_> = order
@@ -77,6 +89,7 @@ impl Changes {
       lines,
       groups,
       by_subject,
+      by_time,
       order,
       jumps,
     }))
@@ -120,7 +133,7 @@ impl Changes {
     let duration = timing.duration_ms();
     let time = mapped.time.min(duration.checked_sub(1)?);
     let sample = timing.sample(time as f64);
-    let mut found = Vec::new();
+    let mut found = self.by_time.get(&(side, time)).cloned().unwrap_or_default();
     if self.groups.is_empty() {
       return Some(found);
     }

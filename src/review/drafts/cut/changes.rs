@@ -25,9 +25,42 @@ struct Difference {
 pub(in crate::review::drafts) struct Group {
   #[serde(flatten)]
   pub(in crate::review::drafts) subject: Subject,
+  #[serde(skip_serializing_if = "Option::is_none")]
+  pub(in crate::review::drafts) key: Option<tape::KeyChange>,
   pub(in crate::review::drafts) before_ms: Option<u64>,
   pub(in crate::review::drafts) after_ms: Option<u64>,
   pub(in crate::review::drafts) lines: std::ops::Range<usize>,
+}
+
+impl Group {
+  pub(in crate::review::drafts) fn is_end_key(&self, before: bool) -> bool {
+    let at = if before {
+      self.before_ms
+    } else {
+      self.after_ms
+    };
+    self
+      .key
+      .as_ref()
+      .zip(at)
+      .is_some_and(|(k, ms)| k.end_key(before, ms))
+  }
+
+  pub(in crate::review::drafts) fn key_title(&self) -> Option<String> {
+    self.key.as_ref()?;
+    let target = match &self.subject {
+      Subject::Camera => "Scene camera",
+      Subject::Primary => "V1",
+      Subject::Placement { id } => id.as_str(),
+      _ => return None,
+    };
+    let kind = if self.is_end_key(true) || self.is_end_key(false) {
+      "End key"
+    } else {
+      "Key"
+    };
+    Some(format!("{target} · {kind}"))
+  }
 }
 
 fn describe_shots(before: &Edit, after: &Edit, groups: &mut Descriptions) {
@@ -129,12 +162,13 @@ pub(in crate::review::drafts) fn describe(
   }
   let mut lines = vec![];
   let mut groups = vec![];
-  for (subject, changes) in descriptions.groups() {
+  for (subject, key, changes) in descriptions.groups() {
     let start = lines.len();
     lines.extend(changes);
     groups.push(Group {
-      before_ms: prev.at(&subject),
-      after_ms: next.at(&subject),
+      before_ms: prev.at(&subject, key.as_ref()),
+      after_ms: next.at(&subject, key.as_ref()),
+      key,
       subject,
       lines: start..lines.len(),
     });
@@ -143,6 +177,7 @@ pub(in crate::review::drafts) fn describe(
     lines.push("Sequence settings changed".into());
     groups.push(Group {
       subject: Subject::Sequence,
+      key: None,
       lines: 0..1,
       before_ms: None,
       after_ms: None,
@@ -157,15 +192,28 @@ pub(in crate::review::drafts) fn summary(groups: &[Group], lines: &[String]) -> 
   }
   if groups.len() == 1 {
     let first = lines[0].split_whitespace().collect::<Vec<_>>().join(" ");
+    if groups[0].key.is_some() && lines.len() > 1 {
+      let change = lines[1].split_whitespace().collect::<Vec<_>>().join(" ");
+      let more = if lines.len() > 2 {
+        format!("  +{}", lines.len() - 2)
+      } else {
+        String::new()
+      };
+      return format!("{first} · {change}{more}");
+    }
     return if lines.len() == 1 {
       first
     } else {
       format!("{first}  +{}", lines.len() - 1)
     };
   }
-  let mut counts = [0u32; 4];
+  let mut counts = [0u32; 5];
   let mut other = Vec::new();
   for g in groups {
+    if g.key.is_some() {
+      counts[4] += 1;
+      continue;
+    }
     match g.subject {
       Subject::Shot { .. } => counts[0] += 1,
       Subject::Placement { .. } => counts[1] += 1,
@@ -181,7 +229,7 @@ pub(in crate::review::drafts) fn summary(groups: &[Group], lines: &[String]) -> 
   }
   counts
     .into_iter()
-    .zip(["shot", "layer", "track", "join"])
+    .zip(["shot", "layer", "track", "join", "key"])
     .filter(|(n, _)| *n > 0)
     .map(|(n, name)| format!("{n} {name}{}", if n == 1 { "" } else { "s" }))
     .chain(other)

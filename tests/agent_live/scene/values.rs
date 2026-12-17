@@ -251,3 +251,65 @@ fn scene_value_preview_keeps_the_cut_and_the_input_pane_intact() {
   press(&mut v, "key-escape");
   assert_eq!(v.call(list)["data"], original);
 }
+
+#[cfg(feature = "visual-tests")]
+#[test]
+#[ignore = "navigates scene keys in offscreen history and paired revisions"]
+fn scene_key_changes_link_to_their_control_times_and_keep_the_parked_cut() {
+  let (_folder, _root, mut v) = fixture();
+  setup(&mut v);
+  let click = |v: &mut Viewer, control: &str| {
+    v.change(json!({"op":"test_monitor","control":control}));
+  };
+  let before = v.state["edit"]["history"]["head"].clone();
+  let mut edits =
+    vec![json!({"action":"adjust","id":"camera","time_ms":150,"key":true,"values":{"x":0.496175}})];
+  for i in 1..=32 {
+    edits.push(json!({"action":"adjust","id":"insert","time_ms":200+i*25,"values":{"rotation_z":-1.25*i as f32}}));
+  }
+  v.change(json!({"op":"scene","action":"apply","edits":edits}));
+  let rev = v.state["edit"]["history"]["head"].clone();
+  let history=v.call(json!({"op":"history","action":"diff","sequence_id":"first","revision":rev,"from_revision":before}))["data"].clone();
+  assert_eq!(history["groups"].as_array().unwrap().len(), 33);
+  assert_eq!(history["summary"], "33 keys");
+  assert_eq!(history["groups"][0]["kind"], "camera");
+  assert_eq!(history["groups"][0]["after_ms"], 150);
+  assert!(history["groups"][0]["key"]["before_key_ms"].is_null());
+  assert_eq!(history["groups"][32]["before_ms"], 999);
+  assert_eq!(history["groups"][32]["key"]["after_key_ms"], 1000);
+  v.change(
+    json!({"op":"view","inspector":true,"inspector_width":250,"inspector_section":"history"}),
+  );
+  click(&mut v, "revision-details");
+  let deadline = Instant::now() + Duration::from_secs(5);
+  while v.call(json!({"op":"state"}))["state"]["view"]["revision_details"]["pending"] == true {
+    assert!(Instant::now() < deadline);
+    thread::sleep(Duration::from_millis(20));
+  }
+  let top = v.capture();
+  click(&mut v, "history-scroll-down");
+  assert!(v.capture() != top);
+  click(&mut v, "history-scroll-up");
+  click(&mut v, "change-before");
+  assert_eq!(v.state["tape_ms"], 150);
+  assert_eq!(v.state["edit"]["preview_revision"], before);
+  click(&mut v, "change-after");
+  assert_eq!(v.state["edit"]["preview_revision"], rev);
+  click(&mut v, "changes-resume");
+  assert_eq!(v.state["tape_ms"], 600);
+  v.change(json!({"op":"edit","action":"compare_timeline","reference_revision":before}));
+  let delta = |v: &Viewer| v.call(json!({"op":"edit","action":"changes"}))["data"].clone();
+  let changes = delta(&v);
+  assert_eq!(changes["groups"], history["groups"]);
+  assert_eq!(changes["a"]["at_playhead"], json!([16]));
+  assert_eq!(changes["b"]["at_playhead"], json!([16]));
+  assert_eq!(changes["next"]["tape_ms"], 625);
+  for (side, index, ms) in [("a", 0, 150), ("b", 32, 999), ("a", 1, 225)] {
+    v.change(json!({"op":"edit","action":"locate_change","side":side,"index":index,"comparison_id":changes["comparison_id"]}));
+    assert_eq!(v.state["tape_ms"], ms);
+    assert_eq!(delta(&v)[side]["at_playhead"], json!([index]));
+  }
+  click(&mut v, "key-escape");
+  assert_eq!(v.state["tape_ms"], 600);
+  assert_eq!(v.state["edit"]["history"]["head"], rev);
+}

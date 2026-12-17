@@ -84,3 +84,116 @@ fn placements_and_shots_with_the_same_id_have_independent_intervals() {
     }
   }
 }
+
+#[test]
+fn scene_keys_match_on_local_time_and_jump_on_each_output_clock() {
+  let mut a = cut(&["x", "y"]);
+  a.effects.scene=Some(Box::new(serde_json::from_value(json!({
+    "camera_keys":[{"time_ms":1400,"camera":{"x":0.496}}],
+    "primary":{"keys":[{"time_ms":2000,"pose":{"x":0.25}}]},
+    "tracks":[{"id":"top","placements":[{"id":"moving","start_ms":200,"end_ms":1000,
+      "source":{"kind":"solid","color":[1,0,0,1]},
+      "time":{"keys":[{"time_ms":180,"source_ms":60}]},
+      "surface":{"keys":[{"time_ms":200,"pose":{"glow":0.75}},{"time_ms":800,"pose":{"rotation":[0,0,-12]}}]}
+    }]}]
+  })).unwrap()));
+  let mut b = a.clone();
+  let stage = b.effects.scene.as_mut().unwrap();
+  let p = &mut stage.tracks[0].placements[0];
+  p.start_ms += 450;
+  p.end_ms += 450;
+  let (_, groups) = describe(&a, &b).unwrap();
+  assert_eq!(groups.len(), 1);
+  assert!(groups[0].key.is_none());
+  let stage = b.effects.scene.as_mut().unwrap();
+  stage.camera_keys[0].camera.x = 0.496175;
+  stage.primary.keys.clear();
+  let p = &mut stage.tracks[0].placements[0];
+  p.time.keys[0].source_ms = 96;
+  p.surface.keys[1].pose.rotation[2] = -18.75;
+  let (lines, groups) = describe(&a, &b).unwrap();
+  assert_eq!(summary(&groups, &lines), "1 layer · 4 keys");
+  assert!(lines.iter().any(|l| l.contains("0.496 → 0.496175")));
+  assert!(lines.iter().any(|l| l.contains("-12° → -18.75°")));
+  let find = |kind: &str, local: u64| {
+    groups
+      .iter()
+      .map(|g| json!(g))
+      .find(|g| g["key"]["curve"] == kind && g["key"]["local_ms"] == local)
+      .unwrap()
+  };
+  let pose = find("pose", 800);
+  assert_eq!(pose["before_ms"], 999);
+  assert_eq!(pose["after_ms"], 1449);
+  assert_eq!(pose["key"]["before_key_ms"], 1000);
+  assert_eq!(pose["key"]["after_key_ms"], 1450);
+  assert_eq!(pose["key"]["fields"][0]["field"], "rotation_z");
+  let camera = find("camera", 1400);
+  assert_eq!(camera["before_ms"], 1400);
+  assert_eq!(camera["after_ms"], 1400);
+  let primary = find("pose", 2000);
+  assert_eq!(primary["kind"], "primary");
+  assert_eq!(primary["after_ms"], 1999);
+  assert!(primary["key"]["after_key_ms"].is_null());
+  let time = find("time", 180);
+  assert_eq!(time["before_ms"], 380);
+  assert_eq!(time["after_ms"], 830);
+  assert_eq!(time["key"]["before_source_ms"], 60);
+  assert_eq!(time["key"]["after_source_ms"], 96);
+  let mut shortened = b.clone();
+  shortened.effects.scene.as_mut().unwrap().tracks[0].placements[0].end_ms = 1050;
+  let (_, groups) = describe(&a, &shortened).unwrap();
+  let pose = groups
+    .iter()
+    .find(|g| g.key.as_ref().is_some_and(|k| k.local_ms == 800))
+    .unwrap();
+  assert_eq!(pose.before_ms, Some(999));
+  assert_eq!(pose.after_ms, None);
+}
+
+#[test]
+fn inserting_and_removing_keys_compares_the_evaluated_value() {
+  let mut a = cut(&["x"]);
+  let mut stage = crate::scene::Stage::default();
+  stage.primary.keys.push(crate::scene::PoseKey {
+    time_ms: 1000,
+    pose: crate::scene::Pose {
+      x: 1.,
+      ..Default::default()
+    },
+  });
+  a.effects.scene = Some(Box::new(stage));
+  let mut b = a.clone();
+  let s = b.effects.scene.as_mut().unwrap();
+  s.primary.keys.insert(
+    0,
+    crate::scene::PoseKey {
+      time_ms: 500,
+      pose: crate::scene::Pose {
+        x: 0.625,
+        ..Default::default()
+      },
+    },
+  );
+  for (from, to, verb, before, after) in [
+    (&a, &b, "added", 0.75, 0.625),
+    (&b, &a, "removed", 0.625, 0.75),
+  ] {
+    let (lines, groups) = describe(from, to).unwrap();
+    assert_eq!(groups.len(), 1);
+    let key = json!(&groups[0]);
+    assert!(summary(&groups, &lines).contains(verb));
+    assert_eq!(
+      key["key"]["fields"],
+      json!([{"field":"x","before":before,"after":after}])
+    );
+    assert_eq!(key["before_ms"], 500);
+    assert_eq!(key["after_ms"], 500);
+  }
+  b.effects.scene.as_mut().unwrap().primary.keys[0].pose.x = 0.75;
+  let (lines, groups) = describe(&a, &b).unwrap();
+  assert_eq!(groups.len(), 1);
+  assert_eq!(lines.len(), 1);
+  assert!(lines[0].contains("added"));
+  assert_eq!(json!(&groups[0])["key"]["fields"], json!([]));
+}

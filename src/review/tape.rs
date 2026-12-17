@@ -18,7 +18,7 @@ mod navigation;
 mod navigator;
 pub(super) mod number;
 mod order;
-pub(super) use order::{Descriptions, Subject, describe_music};
+pub(super) use order::{Descriptions, KeyChange, Subject, describe_music};
 mod overview;
 mod placements;
 mod preload;

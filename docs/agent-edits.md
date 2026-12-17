@@ -92,7 +92,7 @@ Use `{"op":"edit","action":"changes"}` after the pair opens. This read compares 
 
 - `comparison_id` identifies this pair. Keep the ID with the result and use it to guard each jump.
 - `summary`, `changes` and `groups` follow the structure of `history.diff`. A group's `lines` range indexes `changes` with an exclusive end. `before_ms` is a representative A time and `after_ms` is a representative B time. A null time means there is no jump on that side.
-- `a` and `b` report the revision, version, tape position and `at_playhead` group indices. Both shots of a transition can be present. Track membership includes hidden or covered layers. A missing picture has null `at_playhead`. An empty array means no changed item spans that position.
+- `a` and `b` report the revision, version, tape position and `at_playhead` group indices. Both shots of a transition can be present. Track membership includes hidden or covered layers. A [scene key change](sequence-files.md#compare-stored-edits) appears at its exact jump time. Multiple keys and a structural change can share a placement ID. Use the group index to choose one. A missing picture has null `at_playhead`. An empty array means no changed item spans that position.
 - `previous` and `next` each contain `index`, `side` and `tape_ms`, or null at the limit. These step through distinct output times, preferring B and using A for removals. The full list retains every group at a shared time.
 
 Pass a zero-based group index and a side that has a time. A jump pauses in Program on that side. This works even when the current frame has no source match.

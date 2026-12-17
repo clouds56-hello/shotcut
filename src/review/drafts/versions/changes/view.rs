@@ -33,16 +33,17 @@ impl AtPlayhead {
       Side::A => (&self.a, &self.b),
       Side::B => (&self.b, &self.a),
     };
-    primary
-      .iter()
-      .chain(other)
-      .copied()
-      .min_by_key(|&i| match changes.groups[i].subject {
-        Subject::Placement { .. } | Subject::Track { .. } => 0,
-        Subject::Transition { .. } => 1,
-        Subject::Shot { .. } => 2,
-        _ => 3,
-      })
+    primary.iter().chain(other).copied().min_by_key(|&i| {
+      (
+        changes.groups[i].key.is_none(),
+        match changes.groups[i].subject {
+          Subject::Placement { .. } | Subject::Track { .. } => 0,
+          Subject::Transition { .. } => 1,
+          Subject::Shot { .. } => 2,
+          _ => 3,
+        },
+      )
+    })
   }
 
   fn includes(&self, index: usize, side: Side) -> bool {
@@ -152,9 +153,11 @@ impl Review {
       Some(i) => {
         let group = &changes.groups[i];
         let text = &changes.lines[group.lines.clone()];
-        let mut first = text[0].clone();
-        if text.len() > 1 {
-          first.push_str(&format!("  +{}", text.len() - 1));
+        let offset = usize::from(group.key.is_some() && text.len() > 1);
+        let mut first = text[offset].clone();
+        let more = text.len() - offset - 1;
+        if more > 0 {
+          first.push_str(&format!("  +{more}"))
         }
         (first, text.join("\n"))
       }
@@ -163,11 +166,14 @@ impl Review {
         format!("Changes elsewhere in this cut\n{}", changes.summary),
       ),
     };
-    let title = if current.is_some() {
-      "At playhead"
-    } else {
-      "Elsewhere"
-    };
+    let title = current.map_or_else(
+      || "Elsewhere".to_owned(),
+      |i| {
+        changes.groups[i]
+          .key_title()
+          .unwrap_or_else(|| "At playhead".into())
+      },
+    );
     let tip = format!("Show all changes from A to B\n{detail}");
     let (prev, next) = changes.neighbors(session, self.version_frame());
     let step = |forward: bool, jump: Option<Jump>| {
@@ -214,8 +220,15 @@ impl Review {
             .flex()
             .items_center()
             .gap_1()
-            .child(div().flex_1().text_color(rgb(MUTED)).child(title))
-            .when(changes.jumps.len() > 1, |d| {
+            .child(
+              div()
+                .min_w(px(0.))
+                .flex_1()
+                .truncate()
+                .text_color(rgb(MUTED))
+                .child(title),
+            )
+            .when(!changes.jumps.is_empty() && count > 1, |d| {
               d.child(step(false, prev)).child(step(true, next))
             })
             .child(div().text_color(rgb(ACCENT)).child(change_count(count)))
@@ -365,7 +378,11 @@ impl Review {
       let (b, target, same_time) = if let Some(time) = position(group, side) {
         let label = side.label();
         let clock = format_time(time);
-        let tip = format!("View change on {label} at {clock} in Program");
+        let tip = if group.is_end_key(side == Side::A) {
+          format!("View the last visible frame before the end key on {label} at {clock}")
+        } else {
+          format!("View change on {label} at {clock} in Program")
+        };
         let b = button((key, i), format!("{label}  {clock}"), at.includes(i, side))
           .text_color(rgb(side.color()))
           .role(gpui::Role::Button)

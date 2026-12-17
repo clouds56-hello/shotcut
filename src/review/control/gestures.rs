@@ -503,10 +503,17 @@ impl Review {
     }
     if matches!(
       control,
-      "pair-scroll-down" | "pair-scroll-up" | "scene-scroll-down" | "scene-scroll-up"
+      "pair-scroll-down"
+        | "pair-scroll-up"
+        | "scene-scroll-down"
+        | "scene-scroll-up"
+        | "history-scroll-down"
+        | "history-scroll-up"
     ) {
       let target = if control.starts_with("pair-") {
         "pair-list-viewport"
+      } else if control.starts_with("history-") {
+        "history-changes-viewport"
       } else {
         "scene-properties-viewport"
       };

@@ -19,7 +19,7 @@ use std::{
 };
 use wipe::Wipe;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Deserialize, serde::Serialize)]
 #[serde(rename_all = "lowercase")]
 pub(in crate::review::drafts) enum Side {
   A,

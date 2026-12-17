@@ -8,7 +8,7 @@ mod lanes;
 mod layers;
 mod navigation;
 mod pick;
-mod values;
+pub(super) mod values;
 pub(super) use values::{Entry, Trial, adjust_fields};
 mod view;
 use super::*;

@@ -5,7 +5,7 @@ use super::*;
 pub(super) struct Index<'a> {
   time: crate::timing::Timeline,
   rows: HashMap<&'a str, usize>,
-  placements: HashMap<&'a str, u64>,
+  placements: HashMap<&'a str, std::ops::Range<u64>>,
   tracks: HashMap<&'a str, u64>,
   music: Option<u64>,
 }
@@ -26,7 +26,7 @@ impl<'a> Index<'a> {
           let end = p.end_ms.min(time.duration_ms());
           if p.start_ms < end {
             let mid = p.start_ms.midpoint(end);
-            placements.insert(p.id.as_str(), mid);
+            placements.insert(p.id.as_str(), p.start_ms..end);
             tracks.entry(track.id.as_str()).or_insert(mid);
           }
         }
@@ -49,7 +49,18 @@ impl<'a> Index<'a> {
     self.rows.contains_key(id)
   }
 
-  pub(super) fn at(&self, subject: &Subject) -> Option<u64> {
+  pub(super) fn at(&self, subject: &Subject, key: Option<&tape::KeyChange>) -> Option<u64> {
+    if let Some(key) = key {
+      let span = match subject {
+        Subject::Camera | Subject::Primary => 0..self.time.duration_ms(),
+        Subject::Placement { id } => self.placements.get(id.as_str())?.clone(),
+        _ => return None,
+      };
+      let ms = span.start.checked_add(key.local_ms)?;
+      // Only the exact endpoint controls the last visible millisecond.
+      // Don't imply that a later, off-cut key has a frame on this side.
+      return (!span.is_empty() && ms <= span.end).then(|| ms.min(span.end - 1));
+    }
     match subject {
       Subject::Shot { id } => {
         let span = self.time.dominant_range(*self.rows.get(id.as_str())?);
@@ -67,7 +78,10 @@ impl<'a> Index<'a> {
         })
       }
       Subject::Track { id } => self.tracks.get(id.as_str()).copied(),
-      Subject::Placement { id } => self.placements.get(id.as_str()).copied(),
+      Subject::Placement { id } => self
+        .placements
+        .get(id.as_str())
+        .map(|span| span.start.midpoint(span.end)),
       Subject::Music => self.music,
       _ => None,
     }

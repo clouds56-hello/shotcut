@@ -22,6 +22,15 @@ struct Control {
 }
 
 impl Field {
+  pub(in crate::review) fn title(self) -> String {
+    let label = self.control().label;
+    match self {
+      RotationX | RotationY | RotationZ => format!("Rotation {label}"),
+      CropLeft | CropTop | CropRight | CropBottom => format!("Crop {}", label.to_lowercase()),
+      _ => label.to_string(),
+    }
+  }
+
   fn control(self) -> Control {
     let (label, id, step) = match self {
       X => ("X", "scene-x", 0.01),
@@ -226,7 +235,7 @@ impl Review {
     let entry = self.scene_entry.as_ref().filter(|e| e.field == field);
     let enabled = self.can_trim();
     let text = entry.map_or_else(|| display(value), Entry::shown);
-    let name = c.id.trim_start_matches("scene-").replace('-', " ");
+    let name = field.title();
     let range = format!("{} to {}", c.min, c.max);
     let mut input = self
       .clip_number(

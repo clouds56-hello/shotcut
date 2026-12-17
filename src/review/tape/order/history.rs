@@ -1,5 +1,6 @@
 mod scene;
 use crate::fades::FadeCurve;
+pub(in crate::review) use scene::keys::KeyChange;
 
 // Retain identity separately from the display text. A shot and a placement
 // may share a name, and names can contain spaces or punctuation.
@@ -20,28 +21,34 @@ pub(in crate::review) enum Subject {
 
 #[derive(Default)]
 pub(in crate::review) struct Descriptions {
-  entries: Vec<(Subject, Vec<String>)>,
+  entries: Vec<(Subject, Option<KeyChange>, Vec<String>)>,
   index: std::collections::HashMap<Subject, usize>,
 }
 
 impl Descriptions {
   pub(in crate::review) fn group(&mut self, subject: Subject) -> &mut Vec<String> {
     let i = self.index.entry(subject.clone()).or_insert_with(|| {
-      self.entries.push((subject, vec![]));
+      self.entries.push((subject, None, vec![]));
       self.entries.len() - 1
     });
-    &mut self.entries[*i].1
+    &mut self.entries[*i].2
   }
 
-  pub(in crate::review) fn groups(self) -> impl Iterator<Item = (Subject, Vec<String>)> {
+  fn key(&mut self, subject: Subject, key: KeyChange, lines: Vec<String>) {
+    self.entries.push((subject, Some(key), lines));
+  }
+
+  pub(in crate::review) fn groups(
+    self,
+  ) -> impl Iterator<Item = (Subject, Option<KeyChange>, Vec<String>)> {
     self
       .entries
       .into_iter()
-      .filter(|(_, lines)| !lines.is_empty())
+      .filter(|(_, _, lines)| !lines.is_empty())
   }
 
   fn lines(self) -> Vec<String> {
-    self.groups().flat_map(|(_, lines)| lines).collect()
+    self.groups().flat_map(|(_, _, lines)| lines).collect()
   }
 }
 
