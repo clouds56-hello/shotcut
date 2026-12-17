@@ -165,6 +165,12 @@ cargo run -- --clips-dir ./clips --source-dir ./media
 
 Both directory flags are optional. The clip directory defaults to `./clips`. Choose the source folder in the app if you omit `--source-dir`.
 
+On macOS, run `./tools/install-macos.sh` to build the normal binary and install `local/Clip Review.app`. This copy survives Cargo cache cleanup and stays independent of test builds. The installer leaves a running session alone. It also creates a compatibility link under `target/debug` if that path is free. Use the stable path for new launchers.
+
+```sh
+"./local/Clip Review.app/Contents/MacOS/clip-review" --project ./local/review/project.cutproj --resume --no-activate
+```
+
 Pass `--no-activate` to reopen a visible editor without requesting keyboard focus or activating the app. This is useful when refreshing the working build. Automated tests use `--offscreen` and a private agent socket to keep their windows hidden.
 
 Pass `--music ./music.wav` to open Source Tape with a local reference track. You can also select a track in the app.
