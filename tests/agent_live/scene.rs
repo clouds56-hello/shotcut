@@ -1172,6 +1172,17 @@ fn scene_track_lookup_follows_the_playhead_without_parking_the_cut() {
   assert_eq!(v.state["view"]["scene_inspector"], "line-19");
   assert_eq!(v.state["tape_ms"], 701);
   assert_eq!(v.state["edit"]["history"], history);
+  v.change(json!({"op":"view","library_query":"hidden"}));
+  let reveal = v.state["view"]["library_reveal"].clone();
+  assert_eq!(reveal, json!({"track":"overlay-v20","row":1}));
+  // The earlier revision has no additional tracks at all.
+  v.change(json!({"op":"history","action":"preview","sequence_id":"first","revision":1}));
+  assert_eq!(v.call(pool.clone())["data"]["total"], 0);
+  assert_eq!(v.state["view"]["library_reveal"]["track"], "overlay-v20");
+  v.change(json!({"op":"history","action":"resume","sequence_id":"first"}));
+  assert_eq!(v.state["view"]["library_reveal"], reveal);
+  assert_eq!(v.state["view"]["library_query"], "hidden");
+  assert_eq!(v.state["tape_ms"], 701);
   v.change(json!({"op":"project","action":"open","sequence_id":"second"}));
   assert!(v.state["view"]["library_reveal"].is_null());
   assert_eq!(v.state["view"]["library_query"], "middle");

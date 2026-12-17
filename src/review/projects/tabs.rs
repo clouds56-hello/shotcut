@@ -134,7 +134,7 @@ impl Review {
 
   pub(in crate::review) fn show_tab(&mut self, tab: Tab, cx: &mut Context<Self>) {
     if self.tape.sequence_id != tab.tape.sequence_id {
-      self.leave_track_lookup(cx);
+      self.leave_track_lookup(tab.tape.sequence_id.as_deref(), cx);
       if self.can_park_tab() {
         self.tape.layers.pool_query = (self.studio.scope == studio::Scope::Layers
           && self.studio.pool_mode != studio::PoolMode::Index)
@@ -158,7 +158,7 @@ impl Review {
     self.tape = tab.tape;
     // A search for a pin or a layer number has no meaning on a V1 cut.
     // Park it with the composition and let the cut show its shots.
-    if self.studio.pool_mode != studio::PoolMode::Index {
+    if self.browsed_track().is_none() && self.studio.pool_mode != studio::PoolMode::Index {
       let layered = self
         .tape
         .recipe
@@ -185,16 +185,8 @@ impl Review {
     self.sync_music(cx);
   }
 
-  // A track lookup is scoped to the current sequence, even if two
-  // sequences happen to use the same track ID.
-  fn leave_track_lookup(&mut self, cx: &mut Context<Self>) {
-    if self.browsed_track().is_some() {
-      let _ = self.restore_pool_page(cx);
-    }
-  }
-
   pub(in crate::review) fn show_library(&mut self, cx: &mut Context<Self>) {
-    self.leave_track_lookup(cx);
+    self.leave_track_lookup(None, cx);
     if let Some(saved) = self.take_file_return(cx) {
       self.restore_review(saved, cx);
       return;

@@ -17,15 +17,21 @@ pub(in crate::review::studio) struct Lookup {
 }
 
 enum Target {
-  Source { clip: usize, file: Option<usize> },
-  Track(String),
+  Source {
+    clip: usize,
+    file: Option<usize>,
+  },
+  Track {
+    sequence: Option<String>,
+    id: String,
+  },
 }
 
 impl Lookup {
   fn source(&self) -> Option<(usize, Option<usize>)> {
     match self.target {
       Target::Source { clip, file } => Some((clip, file)),
-      Target::Track(_) => None,
+      Target::Track { .. } => None,
     }
   }
 }
@@ -106,7 +112,7 @@ impl Review {
     let row = self
       .pool_selection(self.studio.scope)
       .and_then(|i| self.pool_rows(cx).position(i));
-    if let Target::Track(id) = &found.target {
+    if let Target::Track { id, .. } = &found.target {
       return json!({"track":id,"row":row.map(|i| i+1)});
     }
     let Some(clip) = found
@@ -183,8 +189,22 @@ impl Review {
 
   pub(in crate::review) fn browsed_track(&self) -> Option<&str> {
     match &self.studio.lookup.as_ref()?.target {
-      Target::Track(id) => Some(id),
+      Target::Track { id, .. } => Some(id),
       Target::Source { .. } => None,
+    }
+  }
+
+  // Previewing a revision temporarily takes the working tape out of
+  // the viewer. Compare against the owner of the lookup itself.
+  pub(in crate::review) fn leave_track_lookup(
+    &mut self,
+    next: Option<&str>,
+    cx: &mut Context<Self>,
+  ) {
+    if let Some(Target::Track { sequence, .. }) = self.studio.lookup.as_ref().map(|l| &l.target)
+      && (next.is_none() || next != sequence.as_deref())
+    {
+      let _ = self.restore_pool_page(cx);
     }
   }
 
@@ -207,7 +227,13 @@ impl Review {
     {
       return Err("Choose a video track in the current sequence.".into());
     }
-    self.start_lookup(Target::Track(id.to_owned()), cx);
+    self.start_lookup(
+      Target::Track {
+        sequence: self.tape.sequence_id.clone(),
+        id: id.to_owned(),
+      },
+      cx,
+    );
     self.studio.scope = if primary { Scope::InCut } else { Scope::Layers };
     self.studio.pool_recording = None;
     self.studio.pool_mode = PoolMode::List;
@@ -309,7 +335,7 @@ impl Review {
       .text_size(px(11.))
       .text_color(rgb(ACCENT))
       .child(back);
-    if let Target::Track(id) = &found.target {
+    if let Target::Track { id, .. } = &found.target {
       let shown = |total: usize| {
         if results == total {
           total.to_string()
@@ -332,7 +358,7 @@ impl Review {
         .as_ref()
         .and_then(|s| s.tracks.iter().enumerate().find(|(_, t)| t.id == *id));
       let Some((i, track)) = track else {
-        return Some(bar.child("Track removed"));
+        return Some(bar.child("Track absent in this revision"));
       };
       let name = if track.name.is_empty() {
         id
