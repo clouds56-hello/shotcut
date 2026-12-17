@@ -582,14 +582,15 @@ impl Review {
       });
       return Ok(());
     }
-    let option_eye = matches!(
+    let option_click = matches!(
       control,
       "option-scene-eye"
+        | "option-render-all"
         | "option-scene-track-eye"
         | "option-scene-primary-eye"
         | "option-scene-placement-eye"
     );
-    let control = if option_pick || option_eye {
+    let control = if option_pick || option_click {
       control.trim_start_matches("option-")
     } else {
       control
@@ -715,7 +716,7 @@ impl Review {
             position,
             pressed,
             gpui::Modifiers {
-              alt: option_pick || option_eye,
+              alt: option_pick || option_click,
               shift: shift_click,
               ..Default::default()
             },

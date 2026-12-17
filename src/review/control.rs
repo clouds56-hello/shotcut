@@ -1065,7 +1065,7 @@ impl Review {
           "effects_actions":["list","sample","keys","inspect","hold","patch","replace","bypass","view","loop_join"],
           "camera_actions":["recommend","apply"],"shot_actions":["patch","fade_to_playhead"],"speed_actions":["set_curve"],
           "transition_actions":["inspect","select","standard","set","set_curve","align","preview_trim","commit_trim","cancel_trim"],"render_actions":["frame","range","export","status","cancel"],
-          "render_status":{"is_current":true,"changed_inputs":["timeline","music"],"kind":["frame","range","export"],"range_unit":"ms","dimensions":true,"view":true},
+          "render_status":{"audio":true,"is_current":true,"changed_inputs":["timeline","music"],"kind":["frame","range","export"],"range_unit":"ms","dimensions":true,"view":true},
           "timecode":{"format":"HH:MM:SS:FF","fps":crate::render::FPS,"drop_frame":false,"relative":true},
           "source_time":{"format":"[H:]MM:SS.mmm","relative":true},
           "play_around":{"before_ms":transport::DEFAULT_ROLL_MS,"after_ms":transport::DEFAULT_ROLL_MS},
@@ -1083,6 +1083,7 @@ impl Review {
           "marks_actions":["in","out","go_in","go_out","adjust","clear","set","marker","next","previous","play","loop"],
           "transport_actions":playback::TRANSPORT, "cut_actions":playback::CUTS,
         });
+        capabilities["export_audio"] = json!(["mix", "copy_music"]);
         capabilities["scene_actions"] = json!([
           "list",
           "visibility",

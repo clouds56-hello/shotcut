@@ -462,6 +462,8 @@ impl Review {
       _ => {
         let title = if earlier {
           "Rendering earlier edit"
+        } else if job.audio == Some(render::AudioMode::CopyMusic) {
+          "Rendering with original AAC"
         } else {
           "Rendering"
         };

@@ -1,6 +1,6 @@
 use super::process::{Pending, Process, directory, ffmpeg};
 use super::{
-  FPS, Picture, Plan, Renderer, Video, cached_audio, check, dimensions, times, validate,
+  AudioMode, FPS, Picture, Plan, Renderer, Video, cached_audio, check, dimensions, times, validate,
 };
 use crate::compositor::lut_path;
 use serde::Serialize;
@@ -154,7 +154,18 @@ pub fn video(
   let output = Pending::new(&request.output)?;
   let cache = directory(&request.cache_dir)?;
   progress(0.);
-  let audio = cached_audio(plan, request.range.clone(), &cache, cancel)?;
+  let audio = match request.audio {
+    AudioMode::Mix => cached_audio(plan, request.range.clone(), &cache, cancel)?,
+    AudioMode::CopyMusic => super::song::original(plan, request)?,
+  };
+  let stamp = || {
+    let mut key = Key::new("export-audio");
+    key.media(&audio)?;
+    Ok::<_, String>(key.finish())
+  };
+  let song = (request.audio == AudioMode::CopyMusic)
+    .then(stamp)
+    .transpose()?;
   progress(0.1);
   let mut reported = 0.1;
   let mut update = |value: f32| {
@@ -172,7 +183,14 @@ pub fn video(
     }
     result => result?,
   };
-  mux(&chunks, &cache, &audio, &output.path, cancel)?;
+  mux(&chunks, &cache, &audio, request.audio, &output.path, cancel)?;
+  if let Some(key) = song
+    && stamp()? != key
+  {
+    return Err(
+      "The original music file changed during export. Check the song and try again.".into(),
+    );
+  }
   output.publish(&request.output, cancel)?;
   progress(1.);
   Ok(())
@@ -282,6 +300,7 @@ fn mux(
   chunks: &[String],
   cache: &Path,
   audio: &Path,
+  mode: AudioMode,
   output: &Path,
   cancel: &AtomicBool,
 ) -> Result<(), String> {
@@ -289,23 +308,35 @@ fn mux(
   // Only generated hex names appear in the concat input. A relative file:
   // URL resolves against this child's cache directory even with stdin input.
   let mut command = ffmpeg();
+  command.current_dir(cache).args([
+    "-protocol_whitelist",
+    "file,pipe",
+    "-f",
+    "concat",
+    "-safe",
+    "0",
+    "-i",
+    "pipe:0",
+  ]);
+  if mode == AudioMode::CopyMusic {
+    command.args(["-protocol_whitelist", "file", "-f", "mov"]);
+  }
   command
-    .current_dir(cache)
-    .args([
-      "-protocol_whitelist",
-      "file,pipe",
-      "-f",
-      "concat",
-      "-safe",
-      "0",
-      "-i",
-      "pipe:0",
-    ])
     .arg("-i")
     .arg(audio)
-    .args([
-      "-map", "0:v:0", "-map", "1:a:0", "-c:v", "copy", "-c:a", "aac", "-b:a", "192k",
-    ])
+    .args(["-map", "0:v:0", "-map", "1:a:0", "-c:v", "copy"]);
+  match mode {
+    AudioMode::Mix => command.args(["-c:a", "aac", "-b:a", "192k"]),
+    AudioMode::CopyMusic => command.args([
+      "-c:a",
+      "copy",
+      "-map_metadata:s:a:0",
+      "-1",
+      "-map_chapters",
+      "-1",
+    ]),
+  };
+  command
     .args([
       "-movflags",
       "+faststart",

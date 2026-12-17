@@ -373,6 +373,7 @@ fn export_matches_frame_count_and_reuses_completed_chunks() {
   )
   .unwrap();
   let mut request = Video {
+    audio: AudioMode::Mix,
     range: 0..4500,
     width: 192,
     view: View::Program,
@@ -1201,4 +1202,55 @@ fn alpha_movie_preview_preserves_the_clock_and_never_replaces_the_source() {
   fs::rename(&path, root.join("first.mov")).unwrap();
   encode("blue");
   assert_ne!(proxy::movie(root, &path).unwrap(), preview);
+}
+
+#[test]
+fn original_music_failure_never_publishes_a_mix_or_encodes_video() {
+  let work = tempfile::tempdir().unwrap();
+  let song = work.path().join("track.m4a");
+  let mut plan = plan(&work.path().join("missing.mp4"));
+  plan.music = Some(Music {
+    path: song.clone(),
+    region: Some(Region::new(0..4500, 0, AudioClip::default())),
+    curve: Default::default(),
+    level: 100,
+    solo: true,
+  });
+  let request = Video {
+    range: 0..4500,
+    audio: AudioMode::CopyMusic,
+    width: 192,
+    view: View::Program,
+    output: work.path().join("song.mp4"),
+    cache_dir: work.path().join("cache"),
+    hardware: false,
+  };
+  let cancel = AtomicBool::new(false);
+  for (codec, duration, reason) in [("aac", "5", "one frame"), ("alac", "4.5", "stereo AAC")] {
+    assert!(
+      Command::new("ffmpeg")
+        .args([
+          "-nostdin",
+          "-v",
+          "error",
+          "-f",
+          "lavfi",
+          "-i",
+          "anullsrc=r=48000:cl=stereo",
+          "-t",
+          duration,
+          "-c:a",
+          codec,
+          "-y"
+        ])
+        .arg(&song)
+        .status()
+        .unwrap()
+        .success()
+    );
+    let err = video(&plan, &request, &cancel, |_| {}).unwrap_err();
+    assert!(err.contains(reason), "{err}");
+    assert!(!request.output.exists());
+    assert_eq!(fs::read_dir(&request.cache_dir).unwrap().count(), 0);
+  }
 }

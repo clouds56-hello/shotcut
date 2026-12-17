@@ -412,6 +412,11 @@ impl Review {
     } else {
       format!("{} – {}", format_time(r.start_ms), format_time(r.end_ms))
     };
+    let span = if r.audio == Some(render::AudioMode::CopyMusic) {
+      format!("Original AAC · {span}")
+    } else {
+      span
+    };
     let selected =
       panel.selected == Some((r.output_id, r.revision)) && self.tape.historical == Some(r.revision);
     let tip = format!(

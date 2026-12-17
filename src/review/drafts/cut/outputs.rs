@@ -26,6 +26,7 @@ struct Stored {
   frame: bool,
   timeline_id: Option<String>,
   kind: Option<Kind>,
+  audio: Option<render::AudioMode>,
   output: String,
   start_ms: u64,
   end_ms: u64,
@@ -42,6 +43,7 @@ struct Entry {
   actor: String,
   output: String,
   kind: Kind,
+  audio: Option<render::AudioMode>,
   start_ms: u64,
   end_ms: u64,
   width: u32,
@@ -116,6 +118,7 @@ fn decode(
     actor: row.get(3)?,
     output: s.output,
     kind,
+    audio: s.audio,
     start_ms: s.start_ms,
     end_ms: s.end_ms,
     width,
@@ -256,6 +259,7 @@ impl Review {
     data["start_ms"] = json!(saved.start_ms);
     data["end_ms"] = json!(saved.end_ms);
     data["view"] = json!(saved.view);
+    data["audio"] = json!(saved.audio);
     cx.notify();
     Ok(data)
   }

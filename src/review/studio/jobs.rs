@@ -33,6 +33,8 @@ enum Command {
     hardware: Option<bool>,
   },
   Export {
+    #[serde(default)]
+    audio: render::AudioMode,
     width: Option<u32>,
     view: Option<View>,
     output: Option<String>,
@@ -108,6 +110,7 @@ pub(super) struct Job {
   pub(super) revision: Option<u64>,
   output_id: Option<u64>,
   pub(super) kind: Kind,
+  pub(super) audio: Option<render::AudioMode>,
   pub(super) range: Range<u64>,
   pub(super) width: u32,
   pub(super) height: u32,
@@ -227,6 +230,7 @@ impl Review {
       "revision":job.and_then(|j|j.revision),
       "output_id":job.and_then(|j|j.output_id),
       "kind":job.map(|j|j.kind),
+      "audio":job.and_then(|j|j.audio),
       "view":job.map(|j|j.view),
       "width":job.map(|j|j.width),
       "height":job.map(|j|j.height),
@@ -302,8 +306,21 @@ impl Review {
       Command::Export { .. } => Kind::Export,
       _ => unreachable!(),
     };
+    let audio = match action {
+      Command::Export { audio, .. } => audio,
+      _ => render::AudioMode::Mix,
+    };
     let frame = kind == Kind::Frame;
     let plan = self.render_plan(parked, !frame)?;
+    if audio == render::AudioMode::CopyMusic {
+      render::check_music_copy(&plan)?;
+      // The resolved region is clipped to the picture duration. Check
+      // the saved out point too, even for a trim shorter than one frame.
+      let music = rendered_music(&target).ok_or("Enable the music track first.")?;
+      if music.start_ms != 0 || !music.clip.is_default() {
+        return Err("Use the whole song without offset, trims or fades, or export the mix.".into());
+      }
+    }
     let duration = plan.timeline.duration_ms();
     let (range, width, view, output, hardware) = match action {
       Command::Frame {
@@ -336,6 +353,7 @@ impl Review {
         hardware,
       ),
       Command::Export {
+        audio: _,
         width,
         view,
         output,
@@ -373,6 +391,7 @@ impl Review {
       self.drafts.book.location(id, revision)
     });
     let mut job = Job {
+      audio: (!frame).then_some(audio),
       revision: archive.as_ref().map(|(_, revision)| *revision),
       output_id: None,
       id,
@@ -397,7 +416,7 @@ impl Review {
     };
     let actor = self.drafts.book.actor();
     let render = json!({
-      "timeline_id":job.timeline_id,"output":job.output,"start_ms":range.start,
+      "audio":job.audio,"timeline_id":job.timeline_id,"output":job.output,"start_ms":range.start,
       "end_ms":range.end,"width":width,"height":height,"view":view,"kind":kind,"frame":frame
     });
     let progress = job.progress.clone();
@@ -409,6 +428,7 @@ impl Review {
           render::png(&plan, range.start, width, view, &output, &cancel)
         } else {
           let request = render::Video {
+            audio,
             range,
             width,
             view,

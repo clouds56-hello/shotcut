@@ -575,3 +575,93 @@ fn render_frame_tracks_picture_changes_and_ignores_audio() {
   v.change(json!({"op":"undo"}));
   assert_eq!(v.state["render"], done);
 }
+
+#[cfg(feature = "visual-tests")]
+#[test]
+#[ignore = "checks full-song export, the export button and history in a hidden editor"]
+fn original_song_export_preserves_packets_without_bypassing_a_mix() {
+  let (_folder, root) = project();
+  let song = root.join("media/song.m4a");
+  let ffmpeg = env::var_os("CLIP_REVIEW_FFMPEG").unwrap_or_else(|| "ffmpeg".into());
+  assert!(
+    Command::new(&ffmpeg)
+      .args([
+        "-nostdin",
+        "-v",
+        "error",
+        "-f",
+        "lavfi",
+        "-i",
+        "sine=frequency=723:sample_rate=48000:duration=1.369",
+        "-ac",
+        "2",
+        "-c:a",
+        "aac"
+      ])
+      .arg(&song)
+      .status()
+      .unwrap()
+      .success()
+  );
+  let mut v = Viewer::launch_with(&root, &["--project", "workspace/project.cutproj"]);
+  v.change(json!({"op":"project","action":"open","sequence_id":"first"}));
+  let id = v.call(json!({"op":"assets","action":"list"}))["data"]["assets"][0]["asset_id"].take();
+  prepare(&mut v, &id);
+  v.change(json!({"op":"assets","action":"set_music","asset_id":id,"start_ms":0,"level":100}));
+  v.change(json!({"op":"music","action":"set","solo":true,"enabled":true}));
+  let request = json!({"op":"render","action":"export","audio":"copy_music","width":192});
+  for change in [
+    json!({"op":"music","action":"set","solo":false}),
+    json!({"op":"music","action":"set","enabled":false}),
+    json!({"op":"music","action":"set","level":78}),
+    json!({"op":"music","action":"set","start_ms":20}),
+    json!({"op":"music","action":"volume","set":{"source_ms":500,"gain_percent":80}}),
+    json!({"op":"music","action":"clip","out_ms":1360}),
+    json!({"op":"music","action":"clip","fade_in_ms":15}),
+    json!({"op":"effects","action":"patch","patch":{"mixer":{"main":{"muted":true}}}}),
+    json!({"op":"effects","action":"patch","patch":{"mixer":{"main":{"gain_db":-3}}}}),
+  ] {
+    v.change(change);
+    v.reject(request.clone());
+    v.change(json!({"op":"undo"}));
+  }
+  v.reject(json!({"op":"render","action":"range","start_ms":0,"end_ms":1360,"audio":"copy_music"}));
+  v.reject(json!({"op":"render","action":"export","audio":"other"}));
+  v.change(json!({"op":"view","media_pool":false,"inspector":true,"inspector_section":"overview"}));
+  let rev = v.state["edit"]["history"]["head"].clone();
+  let packets = |path: &Path| {
+    let data = Command::new(&ffmpeg)
+      .args(["-nostdin", "-v", "error", "-i"])
+      .arg(path)
+      .args(["-map", "0:a:0", "-c", "copy", "-f", "data", "pipe:1"])
+      .output()
+      .unwrap();
+    assert!(data.status.success() && !data.stdout.is_empty());
+    data.stdout
+  };
+  let original = packets(&song);
+  for (control, mode) in [("option-render-all", "copy_music"), ("render-all", "mix")] {
+    v.change(json!({"op":"test_monitor","control":control}));
+    let job = completed_render(&v, &v.state["render"]);
+    assert_eq!(job["audio"], mode);
+    assert_eq!(job["revision"], rev);
+    let file = root
+      .join("clips/.clip-review/renders")
+      .join(job["output"].as_str().unwrap());
+    assert_eq!(packets(&file) == original, mode == "copy_music");
+    let row = v.call(
+      json!({"op":"history","action":"outputs","sequence_id":"first","output_id":job["output_id"]}),
+    )["data"]["outputs"][0]
+      .clone();
+    assert_eq!(row["audio"], mode);
+    assert_eq!(row["file_status"], "quick_match");
+    assert_eq!(v.state["edit"]["history"]["head"], rev);
+    v.change(json!({"op":"view","inspector":true}));
+  }
+  v.change(json!({"op":"project","action":"open","sequence_id":"second"}));
+  let mut parked = request;
+  parked["target_sequence"] = json!("first");
+  let job = v.change(parked);
+  assert_eq!(completed_render(&v, &job)["audio"], "copy_music");
+  assert_eq!(v.state["sequence_id"], "second");
+}

@@ -6,6 +6,8 @@ mod coverage;
 pub(crate) use coverage::Coverage;
 mod decode;
 mod mix;
+mod song;
+pub(crate) use song::{AudioMode, check_music_copy};
 pub(crate) mod output;
 mod process;
 pub(crate) mod proxy;
@@ -163,6 +165,7 @@ pub struct Frame {
 
 #[derive(Clone, Debug)]
 pub struct Video {
+  pub audio: AudioMode,
   pub range: Range<u64>,
   pub width: u32,
   pub view: View,

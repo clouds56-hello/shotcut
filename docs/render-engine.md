@@ -38,6 +38,18 @@ Output is 16:9. Width defaults to 960 for frames and ranges, 1920 for exports. U
 
 The viewer needs local `ffmpeg` and `ffprobe` executables on its search path, including the libx264 and AAC encoders for software export. Supply a plain filename ending in `.png` for frames or `.mp4` for videos. Omit `output` for an automatic name. Files land in `.clip-review/renders/` under the clip folder. Existing names and symbolic links are refused. The worker publishes a complete output only after encoding succeeds.
 
+## Keep an original soundtrack
+
+Export normally for the edited mix, including A1, level changes, fades, automation and the output limiter. To keep a finished song intact, Option-click the full export button or request `copy_music` explicitly.
+
+```json
+{"op":"render","action":"export","audio":"copy_music","output":"original-song.mp4"}
+```
+
+This copies the first stereo AAC stream from an M4A or MP4 without decoding, resampling or limiting it. Enable A2 at 100%, solo it or mute A1, and leave the main output enabled at 0 dB. The song must start at zero with no trims, offset, fades or volume keys. Its length must match the picture to within one 30 fps frame. A short audio tail can extend past the last picture. The selected picture range and output history still use the sequence clock.
+
+Only a full export accepts `audio`. The default is `mix`. The viewer rejects incompatible edits before starting a copy. Invalid files or clocks fail the job before video encoding. Neither case switches audio modes automatically. Watch `render.status` for errors. Check `capabilities.export_audio` for support. The job and its `history.outputs` entry report `audio`. Frames and older records without an audio mode have a null value.
+
 ## Follow a job
 
 ```jsonl

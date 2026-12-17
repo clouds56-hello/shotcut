@@ -606,6 +606,7 @@ impl Review {
     let kind = match job.kind {
       jobs::Kind::Frame => "Frame",
       jobs::Kind::Range => "Range",
+      jobs::Kind::Export if job.audio == Some(render::AudioMode::CopyMusic) => "Original AAC",
       jobs::Kind::Export => "Export",
     };
     let size = format!("{}×{}", job.width, job.height);
@@ -725,8 +726,12 @@ impl Review {
         busy,
         |b| b.opacity(0.4).cursor_default(),
         |b| {
-          b.on_click(cx.listener(move |v, _, w, cx| {
-            if let Err(err) = v.agent_render(command.clone(), cx) {
+          b.on_click(cx.listener(move |v, event: &gpui::ClickEvent, w, cx| {
+            let mut request = command.clone();
+            if id == "render-all" && event.modifiers().alt {
+              request["audio"] = json!("copy_music");
+            }
+            if let Err(err) = v.agent_render(request, cx) {
               v.studio.error = Some(err);
               cx.notify();
             }
@@ -820,7 +825,7 @@ impl Review {
           .child(render(
             "render-all",
             Icon::Export,
-            "Export the whole sequence with audio",
+            "Export the whole sequence with the mix    Option-click to keep unedited solo AAC music",
             export,
           )),
       )
