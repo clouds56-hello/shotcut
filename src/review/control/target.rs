@@ -10,6 +10,15 @@ pub(in crate::review) struct EditView<'a> {
 }
 
 impl<'a> EditView<'a> {
+  pub(in crate::review) fn from_tab(tab: &'a projects::Tab, clips: &'a [Clip]) -> Self {
+    Self {
+      tape: &tab.tape,
+      music: &tab.music,
+      position: tab.bookmark.position,
+      clips,
+    }
+  }
+
   pub(in crate::review) fn clip_at(&self, key: usize) -> &'a Clip {
     &self.clips[self.tape.placements.source(key)]
   }
@@ -30,7 +39,7 @@ impl<'a> EditView<'a> {
   }
 }
 
-fn supports_target(command: &Value) -> bool {
+pub(super) fn supports_target(command: &Value) -> bool {
   let action = command["action"].as_str().unwrap_or("");
   match command["op"].as_str() {
     Some(
@@ -157,16 +166,13 @@ impl Review {
   }
 
   pub(in crate::review) fn edit_view(&self, parked: Option<&str>) -> EditView<'_> {
-    let (tape, music, position) = if let Some(id) = parked {
-      let tab = &self.tabs[id];
-      (&tab.tape, &tab.music, tab.bookmark.position)
-    } else {
-      (&self.tape, &self.music, self.tape_position())
-    };
+    if let Some(id) = parked {
+      return EditView::from_tab(&self.tabs[id], &self.library.clips);
+    }
     EditView {
-      tape,
-      music,
-      position,
+      tape: &self.tape,
+      music: &self.music,
+      position: self.tape_position(),
       clips: &self.library.clips,
     }
   }

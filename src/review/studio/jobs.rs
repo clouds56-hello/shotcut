@@ -124,6 +124,7 @@ pub(super) struct Job {
   pub(super) view: View,
   pub(super) output: String,
   pub(super) status: &'static str,
+  working: bool,
   timeline_id: String,
   picture_id: Option<String>,
   music: Option<MusicSettings>,
@@ -154,7 +155,14 @@ impl Job {
   }
 
   pub(super) fn changes(&self, review: &Review) -> Option<Changes> {
-    let target = if review.preview.is_some() && self.sequence_id == review.tape.sequence_id {
+    let target = if self.working
+      && let Some(tab) = self
+        .sequence_id
+        .as_deref()
+        .and_then(|id| review.parked_head(id))
+    {
+      EditView::from_tab(tab, &review.library.clips)
+    } else if review.preview.is_some() && self.sequence_id == review.tape.sequence_id {
       review.edit_view(None)
     } else {
       let id = self.sequence_id.as_deref()?;
@@ -362,6 +370,7 @@ impl Review {
       width,
       height,
       view,
+      working: target.tape.historical.is_none() && (parked.is_some() || !self.comparing_versions()),
       timeline_id: target.timeline_id(),
       picture_id: frame.then(|| target.picture_id()),
       music: if frame { None } else { rendered_music(&target) },

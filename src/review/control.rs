@@ -448,7 +448,7 @@ impl Review {
             let background = command["background"] == true
               || command["target_sequence"]
                 .as_str()
-                .is_some_and(|id| view.tabs.contains_key(id));
+                .is_some_and(|id| view.tabs.contains_key(id) || view.reviewing_revision(id));
             if write {
               view.flush_history(cx);
             }
@@ -457,6 +457,7 @@ impl Review {
               target = command["sequence_id"].as_str().map(str::to_owned);
             }
             let op = command["op"].as_str().unwrap_or_default();
+            let project = op == "project";
             let operation = command["action"]
               .as_str()
               .map_or_else(|| op.into(), |action| format!("{op}.{action}"));
@@ -494,15 +495,23 @@ impl Review {
               || view_transition
               || operation == "effects.view";
             let update_uses = write && !local_view && (background || target.is_some());
+            let working = target.as_deref().filter(|_| {
+              target::supports_target(&command) || (background && operation == "project.replace")
+            });
             view.drafts.book.agent = true;
-            let response = view.execute(command, write, window, cx).and_then(|data| {
-              if record && let Some(id) = target.or_else(|| view.tape.sequence_id.clone()) {
-                view.record_cut(&id, Some(&operation)).map_err(|e| {
-                  view.drafts.error = Some(format!("Could not record draft. {e}"));
-                  "The edit is in memory but the draft write failed.".to_owned()
-                })?;
-              }
-              Ok(data)
+            let ready = working.map_or(Ok(()), |id| view.ensure_review_head(id, cx));
+            let response = ready.and_then(|()| {
+              view.with_working_tab(working, cx, |view, cx| {
+                let data = view.execute(command, write, window, cx)?;
+                if record && let Some(id) = target.clone().or_else(|| view.tape.sequence_id.clone())
+                {
+                  view.record_cut(&id, Some(&operation)).map_err(|e| {
+                    view.drafts.error = Some(format!("Could not record draft. {e}"));
+                    "The edit is in memory but the draft write failed.".to_owned()
+                  })?;
+                }
+                Ok(data)
+              })
             });
             #[cfg(feature = "visual-tests")]
             if let Some(frame) = view.control.still.take() {
@@ -518,6 +527,13 @@ impl Review {
             }
             match response {
               Ok(data) => {
+                // Summarize after the revision was recorded and any historical
+                // preview has been put back, just like a project.list read.
+                let data = if project {
+                  view.project_summary()
+                } else {
+                  data
+                };
                 if write {
                   if let Some(next) = binding {
                     view.control.agent_sequence = next;
@@ -557,9 +573,8 @@ impl Review {
       || self.files.reading_headers()
       || self.flags.saving()
       || self.notes.saving()
-      || self.music.loading()
+      || self.any_music_loading()
       || self.transport_rate() == 0. && self.studio.mixer.pending()
-      || self.tabs.values().any(|tab| tab.music.loading())
       || self.skim.pending()
       || self.offscreen && self.skim.active() && self.skim.busy()
       || self.comparison.decoding()
@@ -1002,7 +1017,10 @@ impl Review {
       }
       Some("render") => return self.render_target(parked, command, cx),
       Some("history") => return self.agent_revisions(command, cx),
-      Some("project") => return self.agent_project(command, window, cx),
+      Some("project") => {
+        self.agent_project(command, window, cx)?;
+        return Ok(Value::Null);
+      }
       Some("edit") => return self.agent_edit(parked, command, window, cx),
       Some("notes") => return self.agent_notes(command, window, cx),
       Some("music") => return self.agent_music(parked, command, window, cx),

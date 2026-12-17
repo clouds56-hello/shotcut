@@ -103,8 +103,7 @@ impl Review {
       cursor.insert(key.into(), fingerprint(&state[key]));
     }
     let monitors: BTreeMap<_, _> = self
-      .tabs
-      .iter()
+      .parked_heads()
       .map(|(id, tab)| (id, tab.bookmark.monitor))
       .collect();
     cursor.insert(
@@ -118,8 +117,7 @@ impl Review {
       )),
     );
     let parked: BTreeMap<_, _> = self
-      .tabs
-      .iter()
+      .parked_heads()
       .filter_map(|(id, tab)| tab.tape.marked_range().map(|_| (id, tab.tape.mark_edges())))
       .collect();
     cursor.insert(

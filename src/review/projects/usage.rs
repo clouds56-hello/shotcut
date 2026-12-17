@@ -106,18 +106,6 @@ impl ClipUses {
   }
 }
 impl Review {
-  pub(super) fn working_tape(&self, id: &str) -> Option<&tape::SourceTape> {
-    let tape = if self.tape.sequence_id.as_deref() == Some(id) && !self.comparing_versions() {
-      &self.tape
-    } else {
-      &self.tabs.get(id)?.tape
-    };
-    if tape.historical.is_some() {
-      return tape.preview_return.as_ref().map(|saved| &saved.tape);
-    }
-    Some(tape)
-  }
-
   pub(in crate::review) fn clip_uses(&self) -> ClipUses {
     let Some(project) = &self.project else {
       return ClipUses::Folder;

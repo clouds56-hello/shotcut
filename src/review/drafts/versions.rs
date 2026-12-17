@@ -803,6 +803,9 @@ impl Review {
       .number(session.active)
       .expect("saved comparison");
     self.tape.historical = self.drafts.book.by_version(number);
+    if let Some(id) = self.tape.sequence_id.clone() {
+      self.prepare_review_head(&id, cx);
+    }
     if let Some(selected) = self.drafts.versions.iter().position(|&v| v == number) {
       self.drafts.select_version(selected);
     }

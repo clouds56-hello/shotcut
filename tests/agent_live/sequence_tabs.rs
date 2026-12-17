@@ -1,6 +1,10 @@
 use super::*;
 
 fn setup(narrow: bool) -> (tempfile::TempDir, Viewer) {
+  many_tabs(narrow, false)
+}
+
+fn many_tabs(narrow: bool, portable: bool) -> (tempfile::TempDir, Viewer) {
   let dir = tempfile::tempdir().unwrap();
   let root = dir.path().canonicalize().unwrap();
   fs::set_permissions(&root, fs::Permissions::from_mode(0o700)).unwrap();
@@ -22,7 +26,13 @@ fn setup(narrow: bool) -> (tempfile::TempDir, Viewer) {
   if narrow {
     narrow_session(&root);
   }
-  let v = Viewer::launch_with(&root, &["--project", "project.json", "--resume"]);
+  let file = if portable {
+    documents::migrate(&root);
+    "workspace/project.cutproj"
+  } else {
+    "project.json"
+  };
+  let v = Viewer::launch_with(&root, &["--project", file, "--resume"]);
   (dir, v)
 }
 
@@ -39,6 +49,23 @@ fn check_active(v: &Viewer, id: &str) {
     v.state["view"]["sequence_tabs"]
   );
   assert!(v.state["view"]["sequence_tabs"]["menu"].is_null());
+}
+
+#[test]
+#[ignore = "loads a project with more timeline tabs than the viewer can display"]
+fn history_labels_keep_the_active_sequence_visible_in_a_narrow_window() {
+  let (_dir, mut v) = many_tabs(true, true);
+  let id = "cut-18";
+  v.change(json!({"op":"project","action":"open","sequence_id":id}));
+  check_active(&v, id);
+  v.change(json!({"op":"trim","shots":[{"shot_id":"cutaway","start_ms":320}]}));
+  v.change(json!({"op":"history","action":"preview","sequence_id":id,"revision":1}));
+  check_active(&v, id);
+  v.change(json!({"op":"edit","action":"save","target_sequence":id}));
+  assert_eq!(v.state["edit"]["preview_revision"], 1);
+  check_active(&v, id);
+  v.change(json!({"op":"history","action":"resume","sequence_id":id}));
+  check_active(&v, id);
 }
 
 #[test]
@@ -92,20 +119,22 @@ fn keyboard_and_pointer_can_choose_the_first_and_last_timeline_in_a_narrow_windo
       .join("clips/.clip-review/ui-checks")
       .join(shot["data"]["file"].as_str().unwrap());
     let image = image::open(path).unwrap().into_rgb8();
-    // Allow for antialiasing when GPUI downsamples the two-pixel lines.
-    let matches = |x, y, color: [u8; 3]| {
-      image
-        .get_pixel(x, y)
-        .0
-        .into_iter()
-        .zip(color)
-        .all(|(a, b)| a.abs_diff(b) < 24)
+    // GPUI downsamples the two-pixel underline over the tab background.
+    // Check its teal hue and at least 75% coverage, even if the line
+    // straddles rows. White text and a neutral border must both fail.
+    let underline = |x, y| {
+      let [r, g, b] = image.get_pixel(x, y).0.map(f32::from);
+      let coverage = (g - 41.) / (214. - 41.);
+      (0.75..=1.05).contains(&coverage)
+        && (r - (37. + coverage * (115. - 37.))).abs() < 10.
+        && (b - (46. + coverage * (206. - 46.))).abs() < 10.
     };
     // Moving the menu selection must leave the last timeline underlined.
     let width = image.width();
-    assert!((33..38).any(|y| {
-      (width / 2..width - 80).any(|x| (x..x + 80).all(|i| matches(i, y, [0x73, 0xd6, 0xce])))
-    }));
+
+    assert!(
+      (33..38).any(|y| { (width / 2..width - 80).any(|x| (x..x + 80).all(|i| underline(i, y))) })
+    );
     // Locate the menu by the highlighted row. The preceding library tools
     // can change width without changing where the thumb sits in the menu.
     let row_y = if at_end { 388 } else { 77 };
@@ -114,8 +143,18 @@ fn keyboard_and_pointer_can_choose_the_first_and_last_timeline_in_a_narrow_windo
       .find(|&x| (x - 48..x).all(|i| image.get_pixel(i, row_y).0 == [0x23, 0x3f, 0x41]))
       .expect("Selected timeline row is visible");
     // The thumb moves between ends even when the keyboard wraps across pages.
-    let thumb =
-      |y| (edge - 8..edge + 8).any(|x| (y..y + 32).all(|i| matches(x, i, [0x71, 0x81, 0x8c])));
+    let thumb = |y| {
+      (edge - 8..edge + 8).any(|x| {
+        (y..y + 32).all(|i| {
+          image
+            .get_pixel(x, i)
+            .0
+            .into_iter()
+            .zip([0x71, 0x81, 0x8c])
+            .all(|(a, b)| a.abs_diff(b) < 24)
+        })
+      })
+    };
     assert_eq!((thumb(84), thumb(336)), (!at_end, at_end));
   };
   check_menu(&v, true);

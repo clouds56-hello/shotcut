@@ -470,6 +470,9 @@ impl Review {
     if dirty {
       tape.mark_new_sequence();
     }
+    if detached.is_some() && tape.preview_return.is_none() {
+      self.prepare_review_head(id, cx);
+    }
     self.refresh_library_uses(cx);
     cx.notify();
     Ok(json!({"sequence_id":id,"current":summary,"preview":detached,"background":parked}))
@@ -646,6 +649,13 @@ impl Review {
       .filter(|_| !self.comparing_versions());
     let ids: Vec<_> = self.tabs.keys().chain(active).cloned().collect();
     for id in ids {
+      // A preview must not consume the working tab's pending music edit.
+      // Its decoder will publish the change with the original actor.
+      if self.reviewing_revision(&id)
+        && self.parked_head(&id).is_some_and(|tab| tab.music.loading())
+      {
+        continue;
+      }
       match self.record_cut(&id, None) {
         Ok(true) => cx.notify(),
         Ok(false) => (),

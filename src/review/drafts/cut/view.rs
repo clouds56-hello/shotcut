@@ -98,13 +98,17 @@ impl Review {
     let id = self.tape.sequence_id.as_ref()?;
     let h = self.drafts.book.files.get(id)?;
     let preview = self.tape.historical;
+    let head = h.active().head;
     let label = match preview {
+      Some(rev) if head != rev => Some(format!("Preview r{rev} · Head r{head}")),
       Some(rev) => Some(format!("Preview r{rev}")),
       None if compact => None,
       None => Some(format!("{}{}", h.branch, if h.dirty() { " •" } else { "" })),
     };
-    let head = h.active().head;
-    let tip = format!("History and branches    {} · Head r{head}", h.branch);
+    let mut tip = format!("History and branches    {} · Head r{head}", h.branch);
+    if let Some(rev) = preview.filter(|r| *r != head) {
+      tip.push_str(&format!("\nEditing preview r{rev} starts a new branch. Return to r{head} to continue the working cut."));
+    }
     Some(
       icon_button(
         "history-panel",
@@ -113,13 +117,21 @@ impl Review {
         tip,
       )
       .when_some(label, |item, label| {
-        item.w_auto().max_w(px(158.)).px_2().gap_1().child(
-          div()
-            .min_w(px(0.))
-            .truncate()
-            .text_color(rgb(if preview.is_some() { ACCENT } else { TEXT }))
-            .child(label),
-        )
+        item
+          .w_auto()
+          .max_w(px(if preview.is_some() { 224. } else { 158. }))
+          .when(preview.is_some(), |item| {
+            item.text_size(px(if compact { 11. } else { 12. }))
+          })
+          .px_2()
+          .gap_1()
+          .child(
+            div()
+              .min_w(px(0.))
+              .truncate()
+              .text_color(rgb(if preview.is_some() { ACCENT } else { TEXT }))
+              .child(label),
+          )
       })
       .on_click(cx.listener(|v, _, _, cx| {
         let open = !v.history_panel_open();
@@ -309,13 +321,17 @@ impl Review {
               self.tape.historical.is_some(),
               |bar| {
                 bar.child(
-                  button("inspector-resume", "Return to head", true)
-                    .text_size(px(11.))
-                    .h(px(22.))
-                    .on_click(cx.listener(move |v, _, w, cx| {
-                      v.history_click(&id, Action::Resume {}, cx);
-                      v.focus_player(w, cx);
-                    })),
+                  button(
+                    "inspector-resume",
+                    format!("Return to r{}", history.active().head),
+                    true,
+                  )
+                  .text_size(px(11.))
+                  .h(px(22.))
+                  .on_click(cx.listener(move |v, _, w, cx| {
+                    v.history_click(&id, Action::Resume {}, cx);
+                    v.focus_player(w, cx);
+                  })),
                 )
               },
               |bar| {
@@ -536,7 +552,11 @@ impl Review {
             )
             .when(preview.is_some(), |bar| {
               bar
-                .child(action("resume-head", "Return to head", Action::Resume {}))
+                .child(action(
+                  "resume-head",
+                  &format!("Return to r{}", current.head),
+                  Action::Resume {},
+                ))
                 .when(selected != current.head, |bar| {
                   bar.child(
                     action(

@@ -349,6 +349,9 @@ impl Review {
         self.tape.historical = self.drafts.book.by_version(version);
         self.tape.baseline_music = edit.music.clone();
         self.restore_music(edit.music, cx);
+        if let Some(id) = self.tape.sequence_id.clone() {
+          self.prepare_review_head(&id, cx);
+        }
         edit.resume
       }
       Completed::Saved {

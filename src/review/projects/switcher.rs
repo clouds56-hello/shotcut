@@ -21,7 +21,7 @@ struct Menu {
 }
 
 impl TabStrip {
-  pub(super) fn follow(&self, current: Option<usize>, width: Pixels) {
+  fn follow(&self, current: Option<usize>, width: Pixels) {
     let focus = current.map(|index| (index, width));
     // Manual horizontal scrolling must remain possible during playback.
     if self.followed.replace(focus) != focus
@@ -151,11 +151,28 @@ impl Review {
             )
           }))
       }));
+    // The History label, comparison and version controls can resize the
+    // strip without resizing the window. Measure the actual viewport just
+    // before GPUI resolves the row's scroll offset for this frame.
+    let entity = cx.entity();
+    let follow = canvas(
+      move |bounds, _, cx| {
+        entity
+          .read(cx)
+          .project_tabs
+          .follow(active, bounds.size.width)
+      },
+      |_, (), _, _| {},
+    )
+    .absolute()
+    .inset_0()
+    .size_full();
     div()
       .relative()
       .flex_1()
       .min_w(px(0.))
       .h(px(37.))
+      .child(follow)
       .child(row)
       .child(self.project_tabs.overflow_shadows(active))
   }

@@ -672,6 +672,8 @@ To replace an existing named sequence, send its **complete** shot list. Every en
 
 Use `background: true` on `project.open` or `project.replace` to prepare a named sequence without navigating to it. Then pass `target_sequence` on each editing request, even if the reviewer is currently watching that sequence. Keep the target ID stable across calls. An open draft stays attached to its tab while the reviewer browses Files, Clips or other sequences.
 
+An explicit `target_sequence` addresses the working cut even while an earlier revision of the same sequence is on screen or parked in a tab. This applies to reads, edits, marks, saves and renders. An unscoped command follows the visible preview. Editing an older preview directly starts a branch. To continue on the working branch, read the timeline and its guards with the same explicit ID you use for the edit. The preview keeps its playhead and comparison until the reviewer returns to the updated head.
+
 For example, this trims the second shot in the [sample project](../README.md#open-a-project). Substitute the ID from the timeline response before submitting the trim. Use the new timeline ID from the trim response when saving.
 
 ```jsonl
@@ -686,8 +688,8 @@ For example, this trims the second shot in the [sample project](../README.md#ope
 {"op":"project","action":"list"}
 ```
 
-- The response `state` describes the visible player. Read the requested sequence's result in `data`. Use `state.edit.draft_sequences` for unsaved tabs and `project.list` for each sequence's `open`, `draft` and `latest_version`. A background save returns a pending acknowledgement. Wait for completion and check `state.edit.error` and the saved version.
-- `target_sequence` supports `timeline`, `timeline_marks`, `edit_index`, `trim`, `move`, `remove`, `undo`, `redo`, `shot`, `speed`, `transition`, `camera`, effects list/sample/keys/view/patch/replace/bypass, assets insert_image/set_music, music state/hits/sample/keys/load/set/place/clip/volume/remove, edit export/save and render frame/range/export. Render status and cancellation use the job ID. Each job reports its sequence ID.
+- The response `state` describes the visible player. Read the requested sequence's result in `data`. Use `state.edit.draft_sequences` for unsaved tabs and `project.list` for each sequence's `open`, `draft`, `latest_version`, `history.head` and `preview_revision`. A background save returns a pending acknowledgement. Wait for completion and check `state.edit.error` and the saved version.
+- `target_sequence` supports `timeline`, `timeline_marks`, `edit_index`, `trim`, `move`, `remove`, `undo`, `redo`, `shot`, `speed`, `transition`, `camera`, `scene`, effects list/sample/keys/view/patch/replace/bypass, assets insert_image/set_music, music state/hits/sample/keys/load/set/place/clip/volume/remove, edit export/save and render frame/range/export. Render status and cancellation use the job ID. Each job reports its sequence ID.
 - Playback, seeking, focus and cut comparison belong to the visible player. Leave them alone when editing in the background. A pending proposed cut must be resolved on its tab before further background writes.
 - A missing target or an unsupported targeted operation fails. The viewer checks `if_timeline` and `if_effects` against the addressed sequence. After the reviewer switches tabs, an unscoped edit can fail if the last agent target differs from the visible sequence. Keep using explicit IDs to prevent an edit from landing on another sequence with matching shot names.
 - The viewer records applied changes in each `.cut` document. Use Save to assign a version number. In a legacy project drafts live in memory until saved. Explicitly discarding the visible draft leaves other tabs intact.

@@ -224,6 +224,7 @@ impl Review {
 
   pub(in crate::review) fn revision_details(&self, cx: &Context<Self>) -> Option<Div> {
     let details = self.visible_details()?;
+    let head = self.selected_revision()?.1.active().head;
     let mut body = div()
       .id("revision-change-list")
       .flex_1()
@@ -337,7 +338,7 @@ impl Review {
           .child(format!("r{} → r{}", details.parent, details.revision)),
       )
       .when(self.tape.historical.is_some(), |row| {
-        let resume = button("changes-resume", "Return to head", true)
+        let resume = button("changes-resume", format!("Return to r{head}"), true)
           .text_size(px(11.))
           .h(px(22.));
         #[cfg(feature = "visual-tests")]
@@ -363,22 +364,16 @@ impl Review {
         .text_size(px(11.))
         .text_color(rgb(TEXT))
         .child(header)
-        .when(
-          self.tape.historical.is_some()
-            && self
-              .selected_revision()
-              .is_some_and(|(_, h, r)| r != h.active().head),
-          |p| {
-            p.child(
-              div()
-                .flex_none()
-                .px_2()
-                .py_1()
-                .text_color(rgb(0xf2b76a))
-                .child("Editing this preview starts a new branch."),
-            )
-          },
-        )
+        .when(self.tape.historical.is_some_and(|rev| rev != head), |p| {
+          p.child(
+            div()
+              .flex_none()
+              .px_2()
+              .py_1()
+              .text_color(rgb(0xf2b76a))
+              .child("Editing this preview starts a new branch."),
+          )
+        })
         .child(body)
         .child(workspace::scroll_indicator(&self.studio.difference_scroll)),
     )

@@ -18,6 +18,173 @@ pub(super) fn migrate(root: &Path) {
 
 #[test]
 #[ignore = "runs an offscreen native viewer with local media"]
+fn named_edits_keep_history_previews_and_return_to_the_updated_head() {
+  let folder = tempfile::tempdir().unwrap();
+  let root = folder.path().canonicalize().unwrap();
+  fs::set_permissions(&root, fs::Permissions::from_mode(0o700)).unwrap();
+  let originals = project_fixtures(&root);
+  migrate(&root);
+  let mut v = Viewer::launch_with(
+    &root,
+    &[
+      "--project",
+      "workspace/project.cutproj",
+      "--agent-track",
+      "score.wav",
+    ],
+  );
+  let open = json!({"op":"project","action":"open","sequence_id":"second"});
+  let timeline = json!({"op":"timeline","target_sequence":"second"});
+  let preview = json!({"op":"history","action":"preview","sequence_id":"second","revision":1});
+  let history = json!({"op":"history","action":"list","sequence_id":"second"});
+  let resume = json!({"op":"history","action":"resume","sequence_id":"second"});
+  v.change(open.clone());
+  v.change(json!({"op":"trim","shots":[{"shot_id":"first-shot-id","start_ms":2240}]}));
+  v.change(json!({"op":"seek","tape_ms":120}));
+  let head = v.timeline();
+  v.change(preview.clone());
+  v.change(json!({"op":"seek","tape_ms":400}));
+  let visible = v.timeline();
+  assert_ne!(visible["timeline_id"], head["timeline_id"]);
+  assert_eq!(v.call(timeline.clone())["data"]["shots"], head["shots"]);
+  let trim = |revision: u64, guard: &Value| {
+    json!({"op":"trim","target_sequence":"second",
+    "if_revision":revision,"if_timeline":guard,"shots":[{"shot_id":"first-shot-id","end_ms":2800}]})
+  };
+  v.reject(trim(1, &head["timeline_id"]));
+  v.reject(trim(2, &visible["timeline_id"]));
+  assert_eq!(v.state["edit"]["preview_revision"], 1);
+  v.change(trim(2, &head["timeline_id"]));
+  let working = v.call(timeline.clone())["data"].take();
+  let shot = &working["shots"][0];
+  assert_eq!(shot["start_ms"], 2240);
+  assert_eq!(shot["end_ms"], 2800);
+  assert_eq!(v.timeline()["shots"], visible["shots"]);
+  assert_eq!(v.state["tape_ms"], 400);
+  assert_eq!(v.state["edit"]["history"]["branch"], "main");
+  assert_eq!(v.state["edit"]["history"]["head"], 3);
+  let checkpoint = json!({"op":"edit","action":"save","target_sequence":"second"});
+  v.change(checkpoint.clone());
+  assert_eq!(v.state["edit"]["history"]["checkpoint"], 4);
+  assert_eq!(v.state["edit"]["preview_revision"], 1);
+  let exported = v.call(json!({"op":"edit","action":"export","target_sequence":"second"}));
+  assert_eq!(exported["data"]["shots"][0]["start_ms"], 2240);
+  let job = v.change(json!({"op":"render","action":"frame","target_sequence":"second","time_ms":200,"width":320,"output":"head.png"}));
+  let done = media_inputs::completed_render(&v, &job);
+  assert_eq!(done["is_current"], true);
+  v.change(json!({"op":"music","action":"load","number":1,"target_sequence":"second"}));
+  assert_eq!(v.state["music"]["attached"], false);
+  assert_eq!(v.state["render"]["is_current"], true);
+  let music = v.call(json!({"op":"music","action":"state","target_sequence":"second"}));
+  assert_eq!(music["data"]["file_name"], "score.wav");
+  let list = v.call(history.clone());
+  let revision = &list["data"]["revisions"][4];
+  assert_eq!(revision["parent"], 4);
+  assert_eq!(revision["actor"], "agent");
+  assert_eq!(revision["operation"], "music.load");
+  v.change(json!({"op":"timeline_marks","action":"set","target_sequence":"second","start_ms":100,"end_ms":320}));
+  assert!(v.state["timeline_marks"]["range"].is_null());
+
+  // Moving the preview into the tab bar must not change routing.
+  v.change(json!({"op":"project","action":"open","sequence_id":"first"}));
+  let first = v.timeline();
+  v.change(json!({"op":"trim","target_sequence":"second","if_revision":5,"shots":[{"shot_id":"first-shot-id","end_ms":2760}]}));
+  assert_eq!(v.state["render"]["is_current"], false);
+  let project = v.call(json!({"op":"project","action":"list"}));
+  let second = &project["data"]["sequences"][1];
+  assert_eq!(second["preview_revision"], 1);
+  assert_eq!(second["history"]["head"], 6);
+  assert_eq!(second["playhead_ms"], 120);
+  assert_eq!(v.timeline()["shots"], first["shots"]);
+  assert_eq!(v.call(timeline.clone())["data"]["shots"][0]["end_ms"], 2760);
+  v.change(open.clone());
+  assert_eq!(v.state["edit"]["preview_revision"], 1);
+  assert_eq!(v.state["tape_ms"], 400);
+  assert_eq!(v.timeline()["shots"], visible["shots"]);
+  v.change(resume.clone());
+  assert_eq!(v.state["tape_ms"], 120);
+  assert_eq!(v.state["music"]["file_name"], "score.wav");
+  assert_eq!(v.state["edit"]["can_undo"], true);
+  assert_eq!(v.state["timeline_marks"]["range"], json!(100..320));
+  v.change(json!({"op":"undo"}));
+  assert_eq!(v.timeline()["shots"], working["shots"]);
+
+  // Replacing the working cut after a save must also leave review intact.
+  v.change(checkpoint);
+  v.change(preview);
+  let summary = v.change(
+    json!({"op":"project","action":"replace","background":true,"sequence_id":"second",
+    "shots":[{"shot_id":"fresh","clip_id":"intro","start_ms":100,"end_ms":600}]}),
+  );
+  assert_eq!(summary["sequences"][1]["preview_revision"], 1);
+  assert_eq!(
+    summary["sequences"][1]["history"],
+    v.state["edit"]["history"]
+  );
+  assert_eq!(v.state["edit"]["preview_revision"], 1);
+  assert_eq!(v.timeline()["shots"], visible["shots"]);
+  v.change(resume);
+  assert_eq!(v.timeline()["shots"][0]["shot_id"], "fresh");
+  assert_eq!(v.state["edit"]["history"]["branch"], "main");
+  for (path, bytes) in originals {
+    assert_eq!(fs::read(path).unwrap(), bytes);
+  }
+}
+
+#[test]
+#[ignore = "runs an offscreen native viewer with local media"]
+fn directly_opened_revisions_prepare_their_working_audio_and_bookmark() {
+  let folder = tempfile::tempdir().unwrap();
+  let root = folder.path().canonicalize().unwrap();
+  fs::set_permissions(&root, fs::Permissions::from_mode(0o700)).unwrap();
+  project_fixtures(&root);
+  migrate(&root);
+  let args = ["--project", "workspace/project.cutproj"];
+  let mut v = Viewer::launch_with(&root, &args);
+  let open = json!({"op":"project","action":"open","sequence_id":"first"});
+  let base = json!({"op":"project","action":"open","sequence_id":"first","base":true});
+  let target = json!({"op":"timeline","target_sequence":"first"});
+  let resume = json!({"op":"history","action":"resume","sequence_id":"first"});
+  v.change(open.clone());
+  v.change(json!({"op":"trim","shots":[{"shot_id":"first-shot-id","start_ms":1080}]}));
+  v.change(json!({"op":"edit","action":"save"}));
+  v.change(json!({"op":"seek","tape_ms":480}));
+  v.change(json!({"op":"project","action":"library"}));
+  v.change(base);
+  assert_eq!(v.state["edit"]["preview_revision"], 1);
+  assert_eq!(v.timeline()["shots"][0]["start_ms"], 1000);
+  assert_eq!(v.call(target.clone())["data"]["shots"][0]["start_ms"], 1080);
+  let trim = json!({"op":"trim","target_sequence":"first","if_revision":3,
+    "shots":[{"shot_id":"first-shot-id","start_ms":1120}]});
+  v.change(trim.clone());
+  v.reject(trim);
+  v.change(resume.clone());
+  assert_eq!(v.timeline()["shots"][0]["start_ms"], 1120);
+  assert_eq!(v.state["edit"]["history"]["head"], 4);
+  assert_eq!(v.state["music"]["loading"], false);
+  drop(v);
+  fs::remove_file(root.join("s")).unwrap();
+
+  // An unopened sequence can also be addressed through a snapshot.
+  let mut v = Viewer::launch_with(&root, &args);
+  v.change(json!({"op":"project","action":"open","sequence_id":"second"}));
+  v.change(json!({"op":"history","action":"preview","sequence_id":"first","revision":1}));
+  assert_eq!(v.state["sequence_id"], "second");
+  v.change(
+    json!({"op":"trim","target_sequence":"first","if_revision":4,
+    "shots":[{"shot_id":"first-shot-id","start_ms":1160}]}),
+  );
+  assert_eq!(v.call(target)["data"]["shots"][0]["start_ms"], 1160);
+  v.change(open);
+  assert_eq!(v.state["edit"]["preview_revision"], 1);
+  v.change(resume);
+  assert_eq!(v.timeline()["shots"][0]["start_ms"], 1160);
+  assert_eq!(v.state["edit"]["history"]["branch"], "main");
+  assert_eq!(v.state["edit"]["history"]["head"], 5);
+}
+
+#[test]
+#[ignore = "runs an offscreen native viewer with local media"]
 fn viewer_zoom_is_local_to_the_monitor_and_keeps_the_edit_intact() {
   let folder = tempfile::tempdir().unwrap();
   let root = folder.path().canonicalize().unwrap();

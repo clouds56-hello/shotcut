@@ -7,6 +7,7 @@ mod switcher;
 pub(super) use switcher::TabStrip;
 mod tabs;
 mod usage;
+mod working;
 use super::*;
 use crate::project::Sequence;
 use serde::Deserialize;
@@ -292,6 +293,7 @@ impl Review {
       let (_, tape) = self.edit_tape_mut(background.then_some(id));
       if base {
         tape.historical = Some(1);
+        self.prepare_review_head(id, cx);
       } else if dirty {
         tape.mark_new_sequence();
       }
@@ -575,7 +577,8 @@ impl Review {
           "sequence_id": id, "name": s.name, "shot_count": shot_count, "open": open,
           "playhead_ms": bookmark.map(|b| b.position.min(duration_ms)),
           "monitor": bookmark.unwrap_or_default().monitor,
-          "history": self.drafts.book.state(id), "draft": self.has_draft(id),
+          "history": self.drafts.book.state(id), "preview_revision": self.tab_revision(id),
+          "draft": self.has_draft(id),
           "duration_ms": duration_ms, "latest_version": latest.and_then(|(_, version)| version),
           "export": s.export.as_ref().and_then(|p| p.file_name()).map(|v| v.to_string_lossy())
         })
@@ -590,7 +593,7 @@ impl Review {
     mut args: Value,
     window: &mut Window,
     cx: &mut Context<Self>,
-  ) -> Result<Value, String> {
+  ) -> Result<(), String> {
     if self.project.is_none() {
       return Err("Open a project manifest first.".into());
     }
@@ -601,10 +604,9 @@ impl Review {
     let action: Action =
       serde_json::from_value(args).map_err(|_| "Invalid project action or fields.")?;
     if matches!(action, Action::List {}) {
-      return Ok(self.project_summary());
+      return Ok(());
     }
-    self.project_action(action, window, cx)?;
-    Ok(self.project_summary())
+    self.project_action(action, window, cx)
   }
 
   fn project_action(
@@ -691,7 +693,9 @@ impl Review {
         shots,
         background,
       } => {
-        let parked = background && self.tape.sequence_id.as_deref() != Some(&sequence_id);
+        let parked = background
+          && (self.tabs.contains_key(&sequence_id)
+            || self.tape.sequence_id.as_deref() != Some(&sequence_id));
         if !parked {
           self.can_navigate_project()?;
         }
@@ -739,7 +743,6 @@ impl Review {
     let project = self.project.as_ref()?;
     let active_index = self.active_sequence_index();
     let active = active_index.map(|i| &project.sequences[i]);
-    self.project_tabs.follow(active_index, width);
     let export = active.and_then(|s| s.export.clone());
     let compact = width < px(1090.);
     let title = project

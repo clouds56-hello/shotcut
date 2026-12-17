@@ -448,17 +448,44 @@ impl Review {
     self.load_tab_music(None, path, cx);
   }
 
+  pub(super) fn any_music_loading(&self) -> bool {
+    self.music.loading()
+      || self.tabs.values().any(|tab| tab.music.loading())
+      || self.parked_heads().any(|(_, tab)| tab.music.loading())
+  }
+
   // A picker or decoder can finish after the reviewer has changed tabs.
   // Follow the unique token, even if the same song is open in both tabs.
-  fn pending_music_tab(&self, token: &Arc<AtomicBool>) -> Option<String> {
-    self.tabs.iter().find_map(|(id, tab)| {
-      tab
-        .music
+  fn with_music_owner(
+    &mut self,
+    token: &Arc<AtomicBool>,
+    cx: &mut Context<Self>,
+    finish: impl FnOnce(&mut Self, Option<&str>, &mut Context<Self>),
+  ) {
+    let owns = |music: &Music| {
+      music
         .loading
         .as_ref()
-        .filter(|p| Arc::ptr_eq(&p.0, token))
-        .map(|_| id.clone())
-    })
+        .is_some_and(|p| Arc::ptr_eq(&p.0, token))
+    };
+    if owns(&self.music) {
+      finish(self, None, cx);
+      return;
+    }
+    if let Some(id) = self
+      .tabs
+      .iter()
+      .find_map(|(id, tab)| owns(&tab.music).then(|| id.clone()))
+    {
+      finish(self, Some(&id), cx);
+      return;
+    }
+    let hidden = self
+      .parked_heads()
+      .find_map(|(id, tab)| owns(&tab.music).then(|| id.to_owned()));
+    if let Some(id) = hidden {
+      self.with_working_tab(Some(&id), cx, |view, cx| finish(view, Some(&id), cx));
+    }
   }
 
   pub(super) fn load_tab_music(
@@ -497,48 +524,49 @@ impl Review {
     cx.spawn(async move |view, cx| {
       let decoded = read.await;
       let _ = view.update(cx, |view, cx| {
-        let owner = view.pending_music_tab(&token);
-        let offscreen = view.offscreen;
-        let music = view.tab_music_mut(owner.as_deref());
-        if !music.finish_request(&token) {
-          return;
-        }
-        let track = decoded.and_then(|analysis| {
-          let (start_ms, mix) = music.controls();
-          let mut settings = MusicSettings::snapshot(path, start_ms, mix);
-          // Restoring a saved track or relinking missing media retains its
-          // source selection. A new song gets its own untrimmed source.
-          if let Some(old) = music.history_settings()
-            && (!replacing
-              || music.unresolved.is_some()
-              || same_music_source(&old.path, &settings.path))
-          {
-            settings.clip = old.clip;
-            settings.volume_keys = old.volume_keys;
+        view.with_music_owner(&token, cx, |view, owner, cx| {
+          let offscreen = view.offscreen;
+          let music = view.tab_music_mut(owner);
+          if !music.finish_request(&token) {
+            return;
           }
-          analysis.open(settings, offscreen)
-        });
-        match track {
-          Ok(track) => {
-            let before = music.history_settings();
-            music.track = Some(track);
-            music.unresolved = None;
-            if replacing {
-              view.remember_music(owner.as_deref(), before, cx);
+          let track = decoded.and_then(|analysis| {
+            let (start_ms, mix) = music.controls();
+            let mut settings = MusicSettings::snapshot(path, start_ms, mix);
+            // Restoring a saved track or relinking missing media retains its
+            // source selection. A new song gets its own untrimmed source.
+            if let Some(old) = music.history_settings()
+              && (!replacing
+                || music.unresolved.is_some()
+                || same_music_source(&old.path, &settings.path))
+            {
+              settings.clip = old.clip;
+              settings.volume_keys = old.volume_keys;
             }
+            analysis.open(settings, offscreen)
+          });
+          match track {
+            Ok(track) => {
+              let before = music.history_settings();
+              music.track = Some(track);
+              music.unresolved = None;
+              if replacing {
+                view.remember_music(owner, before, cx);
+              }
+            }
+            Err(_) if music.unresolved.is_some() => {
+              music.error = Some(MISSING_MUSIC.into());
+            }
+            Err(message) => music.error = Some(message),
           }
-          Err(_) if music.unresolved.is_some() => {
-            music.error = Some(MISSING_MUSIC.into());
+          if owner.is_none() {
+            view.sync_music(cx);
           }
-          Err(message) => music.error = Some(message),
-        }
-        if owner.is_none() {
-          view.sync_music(cx);
-        }
-        // Publish any edit waiting on this tab's track before reporting
-        // a settled viewer to the agent.
-        view.flush_history(cx);
-        cx.notify();
+          // Publish any edit waiting on this tab's track before reporting
+          // a settled viewer to the agent.
+          view.flush_history(cx);
+          cx.notify();
+        });
       });
     })
     .detach();
@@ -569,24 +597,24 @@ impl Review {
     cx.spawn(async move |view, cx| {
       let result = pick.await;
       let _ = view.update(cx, |view, cx| {
-        let owner = view.pending_music_tab(&token);
-        if !view.tab_music_mut(owner.as_deref()).finish_request(&token) || folder != view.clips_dir
-        {
-          return;
-        }
-        match result {
-          Ok(Ok(Some(paths))) => {
-            if let Some(path) = paths.into_iter().next() {
-              view.load_tab_music(owner.as_deref(), path, cx);
+        view.with_music_owner(&token, cx, |view, owner, cx| {
+          if !view.tab_music_mut(owner).finish_request(&token) || folder != view.clips_dir {
+            return;
+          }
+          match result {
+            Ok(Ok(Some(paths))) => {
+              if let Some(path) = paths.into_iter().next() {
+                view.load_tab_music(owner, path, cx);
+              }
             }
+            Ok(Err(_)) => {
+              view.tab_music_mut(owner).error =
+                Some("Could not open the audio file picker.".into());
+            }
+            _ => {}
           }
-          Ok(Err(_)) => {
-            view.tab_music_mut(owner.as_deref()).error =
-              Some("Could not open the audio file picker.".into());
-          }
-          _ => {}
-        }
-        cx.notify();
+          cx.notify();
+        });
       });
     })
     .detach();

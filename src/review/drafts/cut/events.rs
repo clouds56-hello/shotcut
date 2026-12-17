@@ -75,6 +75,7 @@ impl Review {
   ) -> Result<(), String> {
     self.flush_history(cx);
     let mut work = || -> Result<()> {
+      let music_loading = self.any_music_loading();
       let p = self.project.as_mut().context("No open project")?;
       ensure!(
         p.portable() && p.path.extension().is_some_and(|s| s == "cutproj"),
@@ -91,8 +92,7 @@ impl Review {
         !self.drafts.busy()
           && self.drafts.book.pending.is_empty()
           && self.drafts.error.is_none()
-          && !self.music.loading()
-          && !self.tabs.values().any(|t| t.music.loading()),
+          && !music_loading,
         "Wait for all drafts to finish saving"
       );
       let mut manifest: Project = serde_json::from_slice(&fs::read(&p.path)?)?;
