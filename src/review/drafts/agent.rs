@@ -90,6 +90,7 @@ impl Review {
       "mode": mode,
       "history":self.tape.sequence_id.as_deref().map(|id|self.drafts.book.state(id)),
       "preview_revision":self.tape.historical,"history_panel":self.history_panel_open(),
+      "displayed_revision":self.displayed_revision(),
       "sequence_id":self.tape.sequence_id,
       "versions": self.drafts.versions,
       "selected_version": self.drafts.selected(),

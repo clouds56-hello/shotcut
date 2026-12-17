@@ -61,6 +61,8 @@ For a complete comparison, run `./target/debug/clip-review verify --project ./lo
 
 An applied edit creates an immutable revision on the active branch. Each branch has a head and a checkpoint. A draft is the work since the checkpoint. **Save version** creates a numbered checkpoint. Undo and redo within the session also record the resulting cut. A seek, playback or tab switch does not create a revision.
 
+The History button shows the visible revision and its saved version together when that exact revision owns a save. For example, `r8 · v3` identifies revision 8 as saved version 3. A working revision with edits since the checkpoint has a dot. The timeline title keeps the revision number in view and its tooltip includes the matching save. An output or a note can preview the current head. The branch warning appears only when the displayed preview differs from that head, including when a background edit advances the branch.
+
 **History** opens the branch controls and a horizontal list of revisions. **Inspector → Changes** shows the session's undo steps and the document's scrollable revision list separately. Click an earlier revision to preview it. The head label marks the working revision even during a preview. Clicking the head or the active branch resumes the working cut. Clicking it again leaves the current view intact. **Return to r…** shows the current head number. This button and `history.resume` bring back the working cut, its paused playhead, timeline zoom and undo history. Browsing multiple revisions keeps the same return point, including while another sequence is on screen. **New branch** starts from the selected revision. Editing an older revision automatically forks to protect the existing head. **Restore as draft** copies the selected cut into a new revision of the current branch. **Discard draft** records a return to the checkpoint. Earlier revisions stay available. Each branch retains its own head across restarts.
 
 Revision labels summarize changes from the actual parent, including edits on a branch. Both lists request descriptions for visible rows in the background. Reading them uses the stored edit values and leaves embedded assets and source files alone.
@@ -97,6 +99,8 @@ Send one object at a time on the [local socket](agent.md). Use `sequence_id` for
 ```
 
 Use revision numbers from the relevant `list` response. The optional `if_revision` guard checks the branch head before a write. Combine it with `if_timeline` for timeline mutations. A branch request without a revision uses the preview or the current head. Verification runs in the background. Poll `current.verification` in the history list for completion, counts and any error. Select `mode` of `quick` or `full`.
+
+Read `state.edit.displayed_revision` for the visible sequence or `displayed_revision` on an open `project.list` row for a parked tab. The object gives `revision`, `version` and `edit_starts_branch`. The version is null for an unsaved revision, even when `current_version` identifies an earlier save. The object is null outside a single document view. The branch flag describes an edit directly on that preview. An explicit `target_sequence` continues on the working branch. Use its head for `if_revision`.
 
 ### Compare stored edits
 

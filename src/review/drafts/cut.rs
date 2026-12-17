@@ -171,6 +171,31 @@ struct Ref {
   checkpoint: u64,
 }
 
+impl Ref {
+  // A file or a note can preview the current head. That preview only
+  // branches if another edit advances the working cut in the meantime.
+  fn fork_from(self, preview: Option<u64>) -> Option<u64> {
+    preview.filter(|r| *r != self.head)
+  }
+}
+
+#[derive(Clone, Copy, Debug, Serialize, PartialEq, Eq)]
+pub(in crate::review) struct DisplayedRevision {
+  pub(in crate::review) revision: u64,
+  version: Option<u64>,
+  pub(in crate::review) edit_starts_branch: bool,
+}
+
+impl DisplayedRevision {
+  pub(in crate::review) fn label(&self) -> String {
+    let mut label = format!("r{}", self.revision);
+    if let Some(version) = self.version {
+      label.push_str(&format!(" · v{version}"));
+    }
+    label
+  }
+}
+
 struct History {
   path: PathBuf,
   branch: String,
@@ -208,6 +233,17 @@ impl History {
   }
   fn dirty(&self) -> bool {
     self.active().head != self.active().checkpoint
+  }
+  fn displayed(&self, preview: Option<u64>) -> DisplayedRevision {
+    let branch = self.active();
+    let revision = preview.unwrap_or(branch.head);
+    DisplayedRevision {
+      revision,
+      // version() follows parents to find a save. This label must only
+      // claim a version for the exact revision that owns it.
+      version: self.info(revision).ok().and_then(|r| r.version),
+      edit_starts_branch: branch.fork_from(preview).is_some(),
+    }
   }
   fn summary(&self) -> Value {
     let at = self.active();
@@ -402,6 +438,14 @@ impl Book {
       .then_some(edit)
     })
   }
+  pub(in crate::review) fn displayed(
+    &self,
+    id: &str,
+    preview: Option<u64>,
+  ) -> Option<DisplayedRevision> {
+    Some(self.files.get(id)?.displayed(preview))
+  }
+
   pub(in crate::review) fn state(&self, id: &str) -> Value {
     self.files.get(id).map_or(Value::Null, History::summary)
   }

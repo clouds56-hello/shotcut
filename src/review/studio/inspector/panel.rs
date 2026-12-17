@@ -430,10 +430,15 @@ impl Review {
 
   fn changes_labels(&self, has_edits: bool) -> (String, &'static str) {
     let baseline = self
-      .preview
-      .as_ref()
-      .and_then(|p| p.version)
-      .map_or_else(|| "Base cut".into(), |v| format!("v{v}"));
+      .displayed_revision()
+      .map(|r| r.label())
+      .unwrap_or_else(|| {
+        self
+          .preview
+          .as_ref()
+          .and_then(|p| p.version)
+          .map_or_else(|| "Base cut".into(), |v| format!("v{v}"))
+      });
     let (status, short) = if self.tape.historical.is_some() {
       ("Revision preview", "Revision preview")
     } else if self.sequence_changed() {

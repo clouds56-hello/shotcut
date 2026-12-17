@@ -476,3 +476,64 @@ fn editing_a_compared_revision_restores_the_sequence_grid() {
   v.change(json!({"op":"transport","action":"step_forward"}));
   assert_eq!(v.state["tape_ms"], 266);
 }
+
+#[test]
+#[ignore = "checks the displayed revision on an offscreen tab as another edit arrives"]
+fn displayed_output_follows_the_branch_decision_without_relabeling_a_draft() {
+  let (_dir, _root, mut v) = fixture();
+  let state = |v: &Viewer| v.state["edit"]["displayed_revision"].clone();
+  let tab = |v: &Viewer| {
+    v.call(json!({"op":"project","action":"list"}))["data"]["sequences"]
+      .as_array()
+      .unwrap()
+      .iter()
+      .find(|row| row["sequence_id"] == "first")
+      .unwrap()["displayed_revision"]
+      .clone()
+  };
+  assert_eq!(
+    state(&v),
+    json!({"revision":1,"version":null,"edit_starts_branch":false})
+  );
+  v.change(json!({"op":"edit","action":"save"}));
+  let saved = state(&v);
+  assert_eq!(saved["revision"], 2);
+  assert_eq!(saved["version"], v.state["edit"]["current_version"]);
+  assert!(saved["version"].is_number());
+  let file = render(
+    &mut v,
+    json!({"op":"render","action":"frame","width":320,"time_ms":160,"output":"head.png"}),
+    2,
+  );
+  v.change(preview(file));
+  assert_eq!(v.state["edit"]["preview_revision"], 2);
+  assert_eq!(state(&v), saved);
+  assert_eq!(tab(&v), saved);
+  let before = v.timeline();
+  let edit = json!({"op":"trim","target_sequence":"first","if_revision":2,"shots":[{"shot_id":"cutaway","start_ms":400}]});
+  v.change(edit);
+  let mut parked = saved.clone();
+  parked["edit_starts_branch"] = json!(true);
+  assert_eq!(state(&v), parked);
+  assert_eq!(v.timeline(), before);
+  assert_eq!(v.state["edit"]["history"]["head"], 3);
+  v.change(json!({"op":"project","action":"open","sequence_id":"second"}));
+  assert_eq!(tab(&v), parked);
+  v.change(json!({"op":"project","action":"open","sequence_id":"first"}));
+  assert_eq!(state(&v), parked);
+  v.change(json!({"op":"history","action":"resume","sequence_id":"first"}));
+  assert_eq!(v.state["edit"]["history"]["branch"], "main");
+  assert_eq!(
+    state(&v),
+    json!({"revision":3,"version":null,"edit_starts_branch":false})
+  );
+  assert_eq!(v.state["edit"]["current_version"], saved["version"]);
+  v.change(preview(file));
+  assert_eq!(state(&v), parked);
+  v.change(json!({"op":"trim","shots":[{"shot_id":"cutaway","start_ms":300}]}));
+  assert_ne!(v.state["edit"]["history"]["branch"], "main");
+  assert_eq!(
+    state(&v),
+    json!({"revision":4,"version":null,"edit_starts_branch":false})
+  );
+}

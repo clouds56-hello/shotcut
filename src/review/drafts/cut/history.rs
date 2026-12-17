@@ -91,7 +91,7 @@ impl History {
     self.info(parent)?;
     let revision = self.revisions.last().context("Empty document")?.revision + 1;
     // Editing an older revision implicitly forks, preserving the old head.
-    let fork = parent != active.head;
+    let fork = active.fork_from(change.preview).is_some();
     let branch = if fork {
       format!("edit-{revision}")
     } else {

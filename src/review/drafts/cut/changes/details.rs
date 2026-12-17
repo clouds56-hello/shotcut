@@ -394,16 +394,21 @@ impl Review {
         .text_size(px(11.))
         .text_color(rgb(TEXT))
         .child(header)
-        .when(self.tape.historical.is_some_and(|rev| rev != head), |p| {
-          p.child(
-            div()
-              .flex_none()
-              .px_2()
-              .py_1()
-              .text_color(rgb(0xf2b76a))
-              .child("Editing this preview starts a new branch."),
-          )
-        })
+        .when(
+          self
+            .displayed_revision()
+            .is_some_and(|r| r.edit_starts_branch),
+          |p| {
+            p.child(
+              div()
+                .flex_none()
+                .px_2()
+                .py_1()
+                .text_color(rgb(0xf2b76a))
+                .child("Editing this preview starts a new branch."),
+            )
+          },
+        )
         .child(body),
     )
   }

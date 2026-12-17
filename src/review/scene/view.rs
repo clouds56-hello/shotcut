@@ -250,13 +250,17 @@ impl Review {
       .children(self.note_inspector_bar(cx))
       .child(heading)
       .when(expanded, |b| b.child(self.layer_key_row(selected, cx)))
-      .when_some(self.tape.historical, |b, r| {
-        b.child(
-          line().child(
-            info(format!("Preview r{r} · Editing starts a branch")).text_color(rgb(0xf5bd79)),
-          ),
-        )
-      })
+      .when_some(
+        self.displayed_revision().filter(|r| r.edit_starts_branch),
+        |b, r| {
+          b.child(
+            line().child(
+              info(format!("Preview r{} · Editing starts a branch", r.revision))
+                .text_color(rgb(0xf5bd79)),
+            ),
+          )
+        },
+      )
       .when_some(self.tape.layers.error.as_ref(), |b, error| {
         b.child(
           line()

@@ -10,18 +10,24 @@ impl Review {
       None if version.is_some() => "Edit",
       None => "Picks",
     };
+    let shown = self.displayed_revision();
+    let badge = shown
+      .map(|r| format!("r{}", r.revision))
+      .or_else(|| version.map(|v| format!("v{v}")));
     let dirty = self.sequence_changed();
     let mut tip = name.to_owned();
     if let Some(id) = id.filter(|id| *id != name) {
       tip.push_str(&format!("  ·  {id}"));
     }
-    if let Some(v) = version {
+    if let Some(r) = shown {
+      tip.push_str(&format!("  ·  {}", r.label()));
+    } else if let Some(v) = version {
       tip.push_str(&format!("  ·  v{v}"));
     }
     if dirty {
       tip.push_str("  ·  Unsaved changes");
     }
-    // Keep the version and working state legible when a long name shrinks.
+    // Keep the revision and working state legible when a long name shrinks.
     div()
       .id("timeline-title")
       .aria_label(tip.clone())
@@ -39,13 +45,8 @@ impl Review {
           .text_ellipsis_middle()
           .child(name.to_owned()),
       )
-      .when_some(version, |d, v| {
-        d.child(
-          div()
-            .flex_none()
-            .text_color(rgb(MUTED))
-            .child(format!("v{v}")),
-        )
+      .when_some(badge, |d, value| {
+        d.child(div().flex_none().text_color(rgb(MUTED)).child(value))
       })
       .when(dirty, |d| d.child(projects::unsaved_dot()))
   }

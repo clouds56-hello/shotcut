@@ -87,6 +87,16 @@ impl Review {
     cx.notify();
   }
 
+  pub(in crate::review) fn displayed_revision(&self) -> Option<super::DisplayedRevision> {
+    if self.comparing_versions() || self.preview.is_none() {
+      return None;
+    }
+    self
+      .drafts
+      .book
+      .displayed(self.tape.sequence_id.as_deref()?, self.tape.historical)
+  }
+
   pub(in crate::review) fn history_button(
     &self,
     compact: bool,
@@ -99,14 +109,28 @@ impl Review {
     let h = self.drafts.book.files.get(id)?;
     let preview = self.tape.historical;
     let head = h.active().head;
-    let label = match preview {
-      Some(rev) if head != rev => Some(format!("Preview r{rev} · Head r{head}")),
-      Some(rev) => Some(format!("Preview r{rev}")),
-      None if compact => None,
-      None => Some(format!("{}{}", h.branch, if h.dirty() { " •" } else { "" })),
+    let displayed = h.displayed(preview);
+    let identity = displayed.label();
+    let label = if displayed.edit_starts_branch {
+      format!("Preview {identity} · Head r{head}")
+    } else if preview.is_some() {
+      format!("Preview {identity}")
+    } else if h.dirty() {
+      format!("{identity} •")
+    } else {
+      identity
     };
     let mut tip = format!("History and branches    {} · Head r{head}", h.branch);
-    if let Some(rev) = preview.filter(|r| *r != head) {
+    if let Some(v) = displayed.version {
+      tip.push_str(&format!(
+        "\nSaved version v{v} · Revision r{}",
+        displayed.revision
+      ));
+    } else if preview.is_none() && h.dirty() {
+      let checkpoint = h.displayed(Some(h.active().checkpoint)).label();
+      tip.push_str(&format!("\nDraft since {checkpoint}"));
+    }
+    if let Some(rev) = h.active().fork_from(preview) {
       tip.push_str(&format!("\nEditing preview r{rev} starts a new branch. Return to r{head} to continue the working cut."));
     }
     Some(
@@ -116,20 +140,28 @@ impl Review {
         self.history_panel_open(),
         tip,
       )
-      .when_some(label, |item, label| {
+      .map(|item| {
         item
           .w_auto()
-          .max_w(px(if preview.is_some() { 224. } else { 158. }))
-          .when(preview.is_some(), |item| {
-            item.text_size(px(if compact { 11. } else { 12. }))
-          })
+          .max_w(px(if preview.is_some() { 234. } else { 176. }))
+          .text_size(px(if compact { 11. } else { 12. }))
           .px_2()
           .gap_1()
+          .when(!compact && preview.is_none(), |item| {
+            item.child(
+              div()
+                .min_w(px(0.))
+                .truncate()
+                .text_color(rgb(TEXT))
+                .child(h.branch.clone()),
+            )
+          })
           .child(
             div()
               .min_w(px(0.))
               .truncate()
-              .text_color(rgb(if preview.is_some() { ACCENT } else { TEXT }))
+              .flex_none()
+              .text_color(rgb(ACCENT))
               .child(label),
           )
       })
@@ -381,7 +413,7 @@ impl Review {
               },
             ),
         )
-        .when(selected != head, |panel| {
+        .when(history.active().fork_from(preview).is_some(), |panel| {
           panel.child(
             div()
               .flex_none()
@@ -671,6 +703,18 @@ impl Review {
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  #[test]
+  fn only_a_preview_away_from_the_working_head_forks() {
+    let branch = super::super::Ref {
+      head: 7,
+      checkpoint: 5,
+    };
+    assert_eq!(branch.fork_from(None), None);
+    assert_eq!(branch.fork_from(Some(7)), None);
+    assert_eq!(branch.fork_from(Some(5)), Some(5));
+    assert_eq!(branch.fork_from(Some(9)), Some(9));
+  }
 
   #[test]
   fn selecting_head_only_resumes_an_existing_preview() {

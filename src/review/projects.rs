@@ -578,11 +578,13 @@ impl Review {
         let open = self.tabs.contains_key(id)
           || (!self.comparing_versions() && self.tape.sequence_id.as_ref() == Some(id));
         let bookmark = self.working_bookmark(id);
+        let preview = self.tab_revision(id);
         json!({
           "sequence_id": id, "name": s.name, "shot_count": shot_count, "open": open,
           "playhead_ms": bookmark.map(|b| b.position.min(duration_ms)),
           "monitor": bookmark.unwrap_or_default().monitor,
-          "history": self.drafts.book.state(id), "preview_revision": self.tab_revision(id),
+          "history": self.drafts.book.state(id), "preview_revision": preview,
+          "displayed_revision": if open {self.drafts.book.displayed(id, preview)} else {None},
           "draft": self.has_draft(id),
           "duration_ms": duration_ms, "latest_version": latest.and_then(|(_, version)| version),
           "export": s.export.as_ref().and_then(|p| p.file_name()).map(|v| v.to_string_lossy())
@@ -787,10 +789,16 @@ impl Review {
         })
         .child(self.sequence_strip(&project.sequences, compact, active_index, cx))
         .when(self.preview.is_some(), |bar| {
+          let history = self.history_button(compact, cx);
+          let standalone_version = self
+            .preview
+            .as_ref()
+            .and_then(|p| p.version)
+            .filter(|_| history.is_none());
           bar
-            .children(self.history_button(compact, cx))
+            .children(history)
             .children(self.timeline_compare_button(cx))
-            .when_some(self.preview.as_ref().and_then(|p| p.version), |bar, v| {
+            .when_some(standalone_version, |bar, v| {
               bar.child(
                 div()
                   .flex_none()
