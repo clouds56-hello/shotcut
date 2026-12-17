@@ -10,6 +10,7 @@ pub(super) enum Background {
   Grid,
   Black,
   White,
+  Alpha,
 }
 
 impl Background {
@@ -19,7 +20,7 @@ impl Background {
 
   fn surface(self, swatch: bool) -> Div {
     let color = match self {
-      Self::Black => 0,
+      Self::Black | Self::Alpha => 0,
       Self::White => 0xffffff,
       Self::Grid => 0x41444a,
     };
@@ -27,6 +28,12 @@ impl Background {
       .absolute()
       .inset_0()
       .bg(rgb(color))
+      .when(swatch && self == Self::Alpha, |d| {
+        d.flex()
+          .items_center()
+          .justify_center()
+          .child(div().size(px(8.)).rounded_full().bg(rgb(0xffffff)))
+      })
       .when(self == Self::Grid, |d| {
         d.child(
           canvas(
@@ -63,17 +70,25 @@ impl Background {
 }
 
 impl Review {
-  pub(in crate::review) fn layer_background_state(&self) -> Value {
+  fn layer_background(&self) -> Option<Background> {
     match self.layer_comparison() {
       Some(track)
         if track != "primary"
           && self.tape.layers.pin_preview.is_none()
           && !self.tape.layers.contribution =>
       {
-        json!(self.tape.layers.background)
+        Some(self.tape.layers.background)
       }
-      _ => Value::Null,
+      _ => None,
     }
+  }
+
+  pub(in crate::review) fn show_layer_alpha(&self) -> bool {
+    self.layer_background() == Some(Background::Alpha)
+  }
+
+  pub(in crate::review) fn layer_background_state(&self) -> Value {
+    json!(self.layer_background())
   }
 
   pub(super) fn layer_background_buttons(&self, cx: &Context<Self>) -> Div {
@@ -134,6 +149,11 @@ impl Review {
         Background::White,
         "input-white",
         "Inspect the input on white",
+      ))
+      .child(swatch(
+        Background::Alpha,
+        "input-alpha",
+        "Show input alpha · White is opaque, black is transparent",
       ))
   }
 }

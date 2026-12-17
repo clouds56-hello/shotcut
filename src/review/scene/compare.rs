@@ -363,6 +363,11 @@ impl Review {
     }
     let outside = pin.is_some_and(|p| !p.range.contains(&self.scene_time()));
     let isolated = layer.is_some() && pin.is_none() && contribution.is_none() && !gap;
+    let label = if isolated && self.show_layer_alpha() {
+      format!("Alpha · {label}")
+    } else {
+      label
+    };
     let pane = |label: String, picture: Option<&Arc<gpui::RenderImage>>, active: bool| {
       let body = match (error, picture) {
         (Some(e), _) => player_message(e.to_owned()),

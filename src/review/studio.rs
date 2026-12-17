@@ -475,7 +475,7 @@ impl Review {
         self
           .layer_pair(
             trial.or(m.image.as_ref()),
-            m.other_image.as_ref(),
+            m.layer_input(self.show_layer_alpha()),
             m.failed.as_deref(),
             cx,
           )

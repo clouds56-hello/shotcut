@@ -165,7 +165,11 @@ fn scene_input_background_preserves_translucent_color_program_and_history() {
   })
   .save(&file)
   .unwrap();
-  let frames = v.change(json!({"op":"scene","action":"import_frames","paths":[file],"fps":30}));
+  let next = root.join("faint.png");
+  image::RgbaImage::from_pixel(192, 108, image::Rgba([0u8, 0, 0, 33]))
+    .save(&next)
+    .unwrap();
+  let frames = v.change(json!({"op":"scene","action":"import_frames","paths":[file,next],"fps":2}));
   v.change(json!({"op":"scene","action":"apply","edits":[
     {"action":"track","id":"art"},
     {"action":"insert","track":"art","placement":{
@@ -206,6 +210,15 @@ fn scene_input_background_preserves_translucent_color_program_and_history() {
   );
   assert_eq!(points(&grid)[0], [0, 0, 0]);
   assert!((60..100).contains(&points(&grid)[2][0]));
+  click(&mut v, "input-alpha");
+  assert_eq!(v.state["view"]["layer_background"], "alpha");
+  let (mask, other) = pictures(&v);
+  assert_eq!(other.as_raw(), program.as_raw());
+  assert_eq!(points(&mask), [[255; 3], [128; 3], [0; 3]]);
+  v.change(json!({"op":"seek","tape_ms":550}));
+  assert_eq!(points(&pictures(&v).0), [[33; 3]; 3]);
+  v.change(json!({"op":"seek","tape_ms":200}));
+  assert_eq!(pictures(&v).0.as_raw(), mask.as_raw());
   assert_eq!(v.state["tape_ms"], 200);
   assert_eq!(v.state["edit"]["history"]["head"], head);
   assert_eq!(
@@ -215,6 +228,9 @@ fn scene_input_background_preserves_translucent_color_program_and_history() {
   v.change(json!({"op":"seek","tape_ms":900}));
   v.reject(json!({"op":"test_monitor","control":"input-grid"}));
   v.change(json!({"op":"seek","tape_ms":200}));
+  assert_eq!(pictures(&v).0.as_raw(), mask.as_raw());
+  click(&mut v, "input-white");
+  assert_eq!(pictures(&v).0.as_raw(), white.as_raw());
   click(&mut v, "studio-program");
   assert!(v.state["view"]["layer_background"].is_null());
   click(&mut v, "scene-compare");
@@ -940,7 +956,7 @@ fn scene_review_follows_the_selected_input_and_keeps_the_working_cut() {
   assert_eq!(v.call(list.clone())["data"], before);
   click(&mut v, "scene-track-first");
   click(&mut v, "scene-compare");
-  click(&mut v, "input-white");
+  click(&mut v, "input-alpha");
   click(&mut v, "layer-contribution");
   v.change(child);
   click(&mut v, "scene-open");
@@ -964,7 +980,7 @@ fn scene_review_follows_the_selected_input_and_keeps_the_working_cut() {
   assert_eq!(v.state["view"]["scene_inspector"], "panel");
   assert_eq!(v.state["view"]["layer_contribution"], "without");
   click(&mut v, "layer-contribution");
-  assert_eq!(v.state["view"]["layer_background"], "white");
+  assert_eq!(v.state["view"]["layer_background"], "alpha");
   assert_eq!(v.call(list)["data"], before);
 }
 

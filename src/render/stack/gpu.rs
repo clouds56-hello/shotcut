@@ -22,6 +22,7 @@ unsafe extern "C" {
   fn plane_create(code: *const u8, length: usize, w: u32, h: u32) -> *mut c_void;
   fn plane_release(handle: *mut c_void);
   fn plane_straight_alpha(pixels: *mut u8, length: usize, width: u32, height: u32) -> i32;
+  fn plane_matte(bgra: *const u8, mask: *mut u8, pixels: usize);
   fn plane_draw(
     handle: *mut c_void,
     layers: *const Plane,
@@ -42,6 +43,22 @@ unsafe extern "C" {
 }
 
 impl Frame {
+  pub(crate) fn alpha_mask(width: u32, height: u32, source: &[u8]) -> Option<Self> {
+    let pixels = (width as usize).checked_mul(height as usize)?;
+    if pixels == 0 || pixels.checked_mul(4)? != source.len() {
+      return None;
+    }
+    let mut bgra = vec![0; source.len()];
+    // SAFETY: both spans contain exactly four bytes per pixel. The output
+    // allocation is distinct and the bridge retains neither pointer.
+    unsafe { plane_matte(source.as_ptr(), bgra.as_mut_ptr(), pixels) };
+    Some(Self {
+      width,
+      height,
+      bgra,
+    })
+  }
+
   pub(crate) fn into_straight_alpha(mut self) -> Result<Self, String> {
     // SAFETY: pixels covers the mutable span for this synchronous call.
     // The bridge checks that it contains exactly the specified image.

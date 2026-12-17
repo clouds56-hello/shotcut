@@ -96,6 +96,9 @@ pub(super) struct Monitor {
   pub difference: Option<Difference>,
   pub image: Option<Arc<gpui::RenderImage>>,
   pub other_image: Option<Arc<gpui::RenderImage>>,
+  // Only the frame on screen can have a matte. Keep it out of preloads,
+  // repeat buffers and the paused pair cache.
+  matte: std::cell::OnceCell<Arc<gpui::RenderImage>>,
   pub frames: Option<[Option<drafts::VersionFrame>; 2]>,
   pub pending: bool,
   pub first_picture_ms: Option<u64>,
@@ -423,6 +426,7 @@ impl Monitor {
       coverage: None,
       difference: None,
       other_image: None,
+      matte: Default::default(),
       frames: None,
       pending: true,
       first_picture_ms: None,
@@ -467,10 +471,31 @@ impl Monitor {
     old.drop_images(cx);
   }
 
+  pub fn layer_input(&self, alpha: bool) -> Option<&Arc<gpui::RenderImage>> {
+    let image = self.other_image.as_ref()?;
+    if !alpha {
+      return Some(image);
+    }
+    if self.matte.get().is_none() {
+      let size = image.size(0);
+      let mask = render::Frame::alpha_mask(
+        size.width.0 as u32,
+        size.height.0 as u32,
+        image.as_bytes(0)?,
+      )?;
+      self.matte.set(display_image(mask).ok()?).ok()?;
+    }
+    self.matte.get()
+  }
+
   pub fn drop_images(&mut self, cx: &mut App) {
-    for image in [self.image.take(), self.other_image.take()]
-      .into_iter()
-      .flatten()
+    for image in [
+      self.image.take(),
+      self.other_image.take(),
+      self.matte.take(),
+    ]
+    .into_iter()
+    .flatten()
     {
       cx.drop_image(image, None);
     }

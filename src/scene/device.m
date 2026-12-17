@@ -15,6 +15,16 @@ int plane_straight_alpha(uint8_t *pixels, size_t length, uint32_t width, uint32_
   return vImageUnpremultiplyData_RGBA8888(&image, &image, kvImageNoFlags) == kvImageNoError;
 }
 
+// Keep the matte view independent of the color image. This loop also
+// runs during playback, where an extra round trip to Metal costs a frame.
+void plane_matte(const uint8_t *restrict bgra, uint8_t *restrict mask, size_t pixels) {
+  for (size_t i = 0; i < pixels; i++) {
+    uint8_t a = bgra[4 * i + 3];
+    mask[4 * i] = mask[4 * i + 1] = mask[4 * i + 2] = a;
+    mask[4 * i + 3] = 255;
+  }
+}
+
 typedef struct {
   float rows[10][4];
   const uint8_t *bgra;
