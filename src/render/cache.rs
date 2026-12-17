@@ -107,7 +107,7 @@ pub(super) fn key(
   width: u32,
   hardware: bool,
 ) -> Result<String, String> {
-  let mut key = Key::new("video-1");
+  let mut key = Key::new("video-2");
   key.add(&(width, hardware, FPS, pictures))?;
   if pictures.iter().any(|p| p.program)
     && let Some(stage) = &plan.recipe.scene

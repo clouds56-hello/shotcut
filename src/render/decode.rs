@@ -4,10 +4,32 @@ use std::io::{BufRead, BufReader, Read};
 use std::path::Path;
 use std::process::{ChildStderr, ChildStdout, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{Arc, mpsc};
+use std::sync::{Arc, LazyLock, mpsc};
 use std::time::Duration;
 
 const DECODE_ERROR: &str = "Cannot decode a source frame.";
+
+// All textures use premultiplied BGRA, including decoded videos. Ask
+// swscale to honor the input's alpha mode during conversion. Older FFmpeg
+// builds emit straight BGRA and lack the format filter's alpha option.
+static ALPHA_MODES: LazyLock<bool> = LazyLock::new(|| {
+  ffmpeg()
+    .args(["-h", "filter=format"])
+    .stdout(Stdio::piped())
+    .output()
+    .is_ok_and(|o| o.status.success() && String::from_utf8_lossy(&o.stdout).contains("alpha_modes"))
+});
+
+fn premultiply(bytes: &mut [u8]) {
+  for pixel in bytes.as_chunks_mut::<4>().0 {
+    let alpha = u16::from(pixel[3]);
+    if alpha < 255 {
+      for c in &mut pixel[..3] {
+        *c = ((u16::from(*c) * alpha + 127) / 255) as u8;
+      }
+    }
+  }
+}
 
 #[derive(Default)]
 pub(crate) struct Preloads {
@@ -352,11 +374,9 @@ impl Decoder {
     } else {
       (width * 2).min(4096)
     };
-    let flags = if width <= 960 {
-      "fast_bilinear"
-    } else {
-      "bicubic"
-    };
+    // fast_bilinear loses several channel levels on translucent RGB
+    // even for a solid swatch. Preserve the matte during preview scaling.
+    let flags = if width <= 960 { "bilinear" } else { "bicubic" };
     // Resolve the same millisecond as advance() before scaling. Round
     // each input PTS down onto the millisecond grid, discard the preroll
     // on that grid and transfer only the first remaining picture.
@@ -367,8 +387,13 @@ impl Decoder {
         ms.floor() as u64
       ),
     };
+    let alpha = if *ALPHA_MODES {
+      ":alpha_modes=premultiplied"
+    } else {
+      ""
+    };
     let filter = format!(
-      "{select}scale=w=min(iw\\,{bound}):h=min(ih\\,{bound}):force_original_aspect_ratio=decrease:force_divisible_by=2:flags={flags},format=bgra,showinfo=checksum=0"
+      "{select}scale=w=min(iw\\,{bound}):h=min(ih\\,{bound}):force_original_aspect_ratio=decrease:force_divisible_by=2:flags={flags},format=bgra{alpha},showinfo=checksum=0"
     );
     // Preserve presentation timestamps including VFR. Read a short preroll
     // so a seek between two frames selects the one on screen at that instant.
@@ -460,7 +485,11 @@ impl Decoder {
     self
       .pixels
       .read_exact(&mut self.frame.bgra)
-      .map_err(|_| DECODE_ERROR.to_owned())
+      .map_err(|_| DECODE_ERROR.to_owned())?;
+    if !*ALPHA_MODES {
+      premultiply(&mut self.frame.bgra);
+    }
+    Ok(())
   }
 
   fn advance(&mut self, ms: f64, cancel: &AtomicBool) -> Result<(), String> {
@@ -491,6 +520,48 @@ impl Decoder {
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  #[test]
+  fn converts_straight_video_pixels_once_including_hidden_rgb() {
+    let mut bgra = [200, 40, 220, 128, 18, 141, 81, 255, 25, 40, 61, 0];
+    premultiply(&mut bgra);
+    assert_eq!(bgra, [100, 20, 110, 128, 18, 141, 81, 255, 0, 0, 0, 0]);
+  }
+
+  #[test]
+  #[ignore = "decodes a lossless transparent movie with FFmpeg"]
+  fn video_stream_and_paused_frame_match_premultiplied_artwork() {
+    let temp = tempfile::tempdir().unwrap();
+    let file = temp.path().join("layer.mov");
+    let png = temp.path().join("source.png");
+    image::RgbaImage::from_pixel(32, 18, image::Rgba([220, 40, 200, 128]))
+      .save(&png)
+      .unwrap();
+    assert!(
+      ffmpeg()
+        .arg("-i")
+        .arg(png)
+        .args(["-c:v", "qtrle", "-pix_fmt", "argb"])
+        .arg(&file)
+        .status()
+        .unwrap()
+        .success()
+    );
+    let cancel = AtomicBool::new(false);
+    for width in [16, 128, 1920] {
+      let mut video = Stream::new(false);
+      video.sample(&file, 0., width, &cancel).unwrap();
+      let paused = Decoder::single(&file, 0, 0., width, false, &cancel).unwrap();
+      assert_eq!(video.frame().unwrap().bgra, paused.frame.bgra);
+      assert!(!paused.frame.bgra.is_empty());
+      for pixel in paused.frame.bgra.as_chunks::<4>().0 {
+        assert_eq!(pixel[3], 128);
+        for (actual, expected) in pixel[..3].iter().zip([100, 20, 110]) {
+          assert!(actual.abs_diff(expected) <= 1, "{width}: {pixel:?}");
+        }
+      }
+    }
+  }
 
   #[test]
   #[ignore = "compares one-picture transfers against streaming FFmpeg samples"]
