@@ -265,9 +265,18 @@ impl Review {
   }
 
   pub(in crate::review) fn layer_input(&self, p: &Placement) -> Option<crate::render::LayerInput> {
+    // A direct source has one binding. Building two maps of the entire
+    // project for each visible poster makes dense tracks slow to open.
+    let clips = match &p.source {
+      Source::Clip { .. } => {
+        std::slice::from_ref(&self.library.clips[self.layer_clip_row(&p.source)?])
+      }
+      Source::Sequence { .. } => &self.library.clips[..],
+      _ => &[],
+    };
     crate::render::LayerInput::new(
       p,
-      &self.library.clips,
+      clips,
       self.source_dir.as_deref()?,
       &self.clips_dir,
       self.tape.sequence_id.as_deref(),

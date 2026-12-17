@@ -37,7 +37,7 @@ impl Review {
       .flat_map(|(i, t)| t.placements.iter().map(move |p| (i + 2, t, p)))
   }
 
-  fn layer_clip_row(&self, source: &Source) -> Option<usize> {
+  pub(in crate::review) fn layer_clip_row(&self, source: &Source) -> Option<usize> {
     let Source::Clip { clip_id } = source else {
       return None;
     };

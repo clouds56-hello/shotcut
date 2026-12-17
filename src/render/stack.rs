@@ -2,6 +2,7 @@
 //! resolve once, including any child sequences. No project or window is needed
 //! on the playback, A/B or export worker.
 mod gpu;
+mod poster;
 mod runtime;
 pub(super) use runtime::Mixer;
 

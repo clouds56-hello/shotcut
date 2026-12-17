@@ -437,7 +437,13 @@ impl Review {
         }
         let result = cx.update(|window, cx| {
           // Draw outside the Review borrow. Never present this scene.
-          if offscreen && command["op"] == "wait" && command["rendered"] != false {
+          // A just-finished thumbnail may have freed a slot after the
+          // bounded wait. Schedule the next visible tile before reporting
+          // that the readback is settled.
+          if offscreen
+            && (command["op"] == "window_frame"
+              || (command["op"] == "wait" && command["rendered"] != false))
+          {
             draw_offscreen(window, cx);
           }
           view.update(cx, |view, cx| {

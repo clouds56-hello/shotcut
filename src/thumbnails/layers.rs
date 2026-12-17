@@ -8,7 +8,16 @@ pub(crate) const ROW_LIMIT: usize = 128;
 // Six visible rows, a partially visible row and room for panning.
 const LIMIT: usize = 8 * ROW_LIMIT;
 const BATCH: usize = 8;
-const WIDTH: u32 = 128;
+const DECODERS: usize = 2;
+const POSTER_READS: usize = 16;
+const WIDTH: u32 = LayerInput::POSTER_WIDTH;
+
+// A single small input frame can use spare cores. Keep larger strips,
+// nested scenes and long-lived movie streams on the lower budget.
+static POSTER_DECODERS: std::sync::LazyLock<usize> = std::sync::LazyLock::new(|| {
+  let cores = std::thread::available_parallelism().map_or(DECODERS, usize::from);
+  (cores / 2).clamp(DECODERS, 4)
+});
 
 type Picture = Option<Arc<RenderImage>>;
 #[derive(Default)]
@@ -16,17 +25,20 @@ pub(super) struct StripCache {
   clock: u64,
   entries: HashMap<(Arc<str>, u64), (u64, Picture)>,
   loading: HashSet<Arc<str>>,
+  reading: HashSet<Arc<str>>,
+  misses: HashSet<Arc<str>>,
   wide: HashMap<Arc<str>, f32>,
 }
 
 impl StripCache {
   #[cfg(feature = "visual-tests")]
   pub(super) fn pending(&self) -> bool {
-    !self.loading.is_empty()
+    !self.loading.is_empty() || !self.reading.is_empty()
   }
 
   pub(super) fn clear(&mut self, cx: &mut App) {
     self.wide.clear();
+    self.misses.clear();
     for (_, (_, image)) in self.entries.drain() {
       if let Some(image) = image {
         cx.drop_image(image, None)
@@ -66,14 +78,22 @@ impl Thumbnails {
     &self,
     key: &Arc<str>,
     times: &[u64],
+    display_width: f32,
     decode: bool,
   ) -> (Vec<Picture>, Option<LayerBatch>) {
     let mut cache = self.0.borrow_mut();
     let store = &mut cache.layers;
-    let schedule = decode && store.loading.len() < 2 && !store.loading.contains(key);
+    let schedule = decode
+      && !store.loading.contains(key)
+      && !store.reading.contains(key)
+      && (store.loading.len() < DECODERS
+        || (times.len() == 1
+          && (store.loading.len() < *POSTER_DECODERS
+            || (store.reading.len() < POSTER_READS && !store.misses.contains(key)))));
     // Discover dimensions from normal samples. Refine only the frames
     // that are still visible after the source changes the grid pitch.
     let width = match store.wide.get(key) {
+      _ if display_width <= WIDTH as f32 / 2. => WIDTH,
       Some(&ratio) if ratio >= 5. => WIDTH * 3,
       Some(_) => WIDTH * 2,
       None => WIDTH,
@@ -114,15 +134,30 @@ impl Thumbnails {
   ) {
     for (batch, p) in batches {
       let mut cache = self.0.borrow_mut();
-      if cache.layers.loading.len() >= 2 {
-        break;
-      }
-      if !cache.layers.loading.insert(batch.key.clone()) {
+      let store = &mut cache.layers;
+      let midpoint = batch.width == WIDTH
+        && batch.missing.as_slice() == [p.start_ms + (p.end_ms - p.start_ms) / 2]
+        && matches!(p.source, crate::scene::Source::Clip { .. });
+      let budget = if midpoint { *POSTER_DECODERS } else { DECODERS };
+      let read_only = store.loading.len() >= budget;
+      if read_only {
+        // Let cache hits through while all decoders are busy. A miss
+        // competes for a decoder on the next draw, only if still visible.
+        if !midpoint
+          || store.reading.len() >= POSTER_READS
+          || store.misses.contains(&batch.key)
+          || !store.reading.insert(batch.key.clone())
+        {
+          continue;
+        }
+      } else if store.loading.insert(batch.key.clone()) {
+        store.misses.remove(&batch.key);
+      } else {
         continue;
       }
       let generation = cache.generation;
       drop(cache);
-      self.schedule_layer(batch, build(p), generation, window, cx);
+      self.schedule_layer(batch, build(p), read_only, generation, window, cx);
     }
   }
 
@@ -130,6 +165,7 @@ impl Thumbnails {
     &self,
     batch: LayerBatch,
     input: Option<LayerInput>,
+    read_only: bool,
     generation: u64,
     window: &Window,
     cx: &App,
@@ -150,10 +186,14 @@ impl Thumbnails {
     missing.dedup();
     let cache = self.0.clone();
     let task = cx.background_spawn(async move {
-      let mut frames = input
-        .and_then(|s| s.frames(&missing, width).ok())
-        .unwrap_or_default()
-        .into_iter();
+      let mut frames = if read_only {
+        vec![Some(input?.cached_poster(missing[0])?)]
+      } else {
+        input
+          .and_then(|s| s.strip_frames(&missing, width).ok())
+          .unwrap_or_default()
+      }
+      .into_iter();
       let mut wide = None;
       let samples = missing
         .into_iter()
@@ -168,15 +208,21 @@ impl Thumbnails {
           (at, image)
         })
         .collect::<Vec<_>>();
-      (samples, wide)
+      Some((samples, wide))
     });
     window
       .spawn(cx, async move |cx| {
-        let (result, wide) = task.await;
+        let decoded = task.await;
         let _ = cx.update(|window, cx| {
           let mut cache = cache.borrow_mut();
-          cache.layers.loading.remove(&key);
-          if cache.generation == generation {
+          if read_only {
+            cache.layers.reading.remove(&key);
+          } else {
+            cache.layers.loading.remove(&key);
+          }
+          if cache.generation == generation
+            && let Some((result, wide)) = decoded
+          {
             if let Some(ratio) = wide {
               cache.layers.wide.entry(key.clone()).or_insert(ratio);
             }
@@ -185,6 +231,8 @@ impl Thumbnails {
                 cx.drop_image(old, Some(window));
               }
             }
+          } else if cache.generation == generation && cache.layers.misses.len() < LIMIT {
+            cache.layers.misses.insert(key);
           }
           window.refresh();
         });
@@ -283,9 +331,10 @@ mod tests {
       cache.layers.insert(k.clone(), 100, thumbnail(blank(WIDTH)));
       cache.layers.insert(k.clone(), 200, None);
     }
-    let (low, playing) = images.layer_strip(&k, &[100], false);
+    let (low, playing) = images.layer_strip(&k, &[100], 160., false);
     assert!(low[0].is_some() && playing.is_none());
-    let (visible, batch) = images.layer_strip(&k, &[100, 200, 300], true);
+    assert!(images.layer_strip(&k, &[100], 18., true).1.is_none());
+    let (visible, batch) = images.layer_strip(&k, &[100, 200, 300], 160., true);
     assert!(visible[0].is_some());
     let batch = batch.unwrap();
     assert_eq!(batch.missing, [100, 300]);
@@ -296,7 +345,7 @@ mod tests {
       .layers
       .insert(k.clone(), 100, thumbnail(blank(batch.width)));
     assert!(old.is_some());
-    assert!(images.layer_strip(&k, &[100, 200], true).1.is_none());
+    assert!(images.layer_strip(&k, &[100, 200], 160., true).1.is_none());
     let mut cache = images.0.borrow_mut();
     for time in 0..LIMIT {
       cache.layers.insert("normal".into(), time as u64, None);

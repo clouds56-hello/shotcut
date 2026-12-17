@@ -2,6 +2,7 @@ use super::view::{layer_color, source_label};
 use super::*;
 
 mod strip;
+mod tip;
 use crate::session::TimelineThumbnails;
 const LABEL_HEIGHT: f32 = 20.;
 
@@ -199,12 +200,12 @@ impl Review {
         .at(self.scene_time())
         .filter(|p| !t.hidden && !p.surface.hidden);
       let toggle = self.track_eye(i, t, cx);
-      let label = if t.name.is_empty() {
+      let track_name = if t.name.is_empty() {
         t.id.clone()
       } else {
         t.name.clone()
       };
-      let header = self.track_destination(t, i, &label, cx);
+      let header = self.track_destination(t, i, &track_name, cx);
       row = row.child(
         div()
           .when(selected_track == Some(&t.id), |b| b.bg(rgb(SELECTED)))
@@ -217,7 +218,7 @@ impl Review {
           .pr(px(2.))
           .text_color(rgb(active.map_or(MUTED, layer_color)))
           .child(toggle)
-          .child(self.track_number_button(&t.id, i + 2, &label, cx))
+          .child(self.track_number_button(&t.id, i + 2, &track_name, cx))
           .child(header),
       );
       let mut bars = div()
@@ -342,7 +343,18 @@ impl Review {
                 .when(sampled, |d| d.border_1().border_color(rgb(GOLD)))
             })
           }))
-          .tooltip(hint(tip))
+          .when_else(
+            span < 96. && self.studio.tracks.thumbnails != TimelineThumbnails::None,
+            |b| {
+              let status = if muted { " · Hidden" } else { "" };
+              b.tooltip(tip::picture(
+                cx.entity().downgrade(),
+                id.clone(),
+                format!("V{} · {track_name}{status}\n{tip}", i + 2),
+              ))
+            },
+            |b| b.tooltip(hint(tip.clone())),
+          )
           .when(!self.comparison.active(), |b| {
             b.cursor_pointer()
               .hover(|b| b.opacity(1.))
@@ -364,6 +376,10 @@ impl Review {
           }
           _ => bar,
         };
+        #[cfg(feature = "visual-tests")]
+        let bar = bar.when(live && i + 1 == stage.tracks.len(), |b| {
+          b.child(self.measure_monitor("scene-track-last"))
+        });
         bars = bars.child(bar)
       }
       if viewport.contains(pos) {

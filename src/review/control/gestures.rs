@@ -582,6 +582,26 @@ impl Review {
       });
       return Ok(());
     }
+    if let Some(id @ ("scene-track-first" | "scene-track-second" | "scene-track-last")) =
+      control.strip_prefix("hover-")
+    {
+      let position = *self
+        .control
+        .monitor_buttons
+        .borrow()
+        .get(id)
+        .ok_or("Show a placement first.")?;
+      window.defer(cx, move |window, cx| {
+        window.dispatch_event(
+          PlatformInput::MouseMove(MouseMoveEvent {
+            position,
+            ..Default::default()
+          }),
+          cx,
+        );
+      });
+      return Ok(());
+    }
     let option_click = matches!(
       control,
       "option-scene-eye"

@@ -97,11 +97,9 @@ impl Strip {
     requests: &mut Requests<'a>,
   ) -> (Div, bool) {
     let still = match &p.source {
-      Source::Clip { clip_id } => editor
-        .library
-        .clips
-        .iter()
-        .any(|c| c.image_sha256.is_some() && c.segment_id == *clip_id),
+      Source::Clip { .. } => editor
+        .layer_clip_row(&p.source)
+        .is_some_and(|i| editor.library.clips[i].image_sha256.is_some()),
       Source::Solid { .. } | Source::Text { .. } | Source::Light { .. } => true,
       Source::Frames { files, .. } => files.len() == 1,
       Source::Sequence { .. } | Source::Animation { .. } => false,
@@ -111,7 +109,8 @@ impl Strip {
     let tiles = self.tiles(p, span, still, wide);
     let times: Vec<_> = tiles.iter().map(|t| t.source_ms).collect();
     let decode = editor.transport_rate() == 0. && !editor.viewer.dragging();
-    let (frames, batch) = editor.thumbnails.layer_strip(&key, &times, decode);
+    let widest = tiles.iter().map(|t| t.width).fold(0., f32::max);
+    let (frames, batch) = editor.thumbnails.layer_strip(&key, &times, widest, decode);
     if let Some(batch) = batch {
       requests.push((batch, p))
     }

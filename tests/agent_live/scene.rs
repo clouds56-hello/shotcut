@@ -1036,6 +1036,43 @@ fn wide_input_strip_keeps_both_edges_at_a_readable_height() {
     assert!(rows.iter().all(|r| *r >= 22), "{mode} {rows:?}");
     assert_eq!(v.state["edit"]["history"], history);
   }
+
+  // At fit zoom this second placement cannot show both edges at a
+  // useful size. Its hover picture must show both without selecting it.
+  v.change(json!({"op":"scene","action":"apply","edits":[
+    {"action":"track","id":"accent"},
+    {"action":"insert","track":"accent","placement":{"id":"flash","start_ms":800,
+      "end_ms":860,"source":frames["source"]}}
+  ]}));
+  v.change(json!({"op":"seek","tape_ms":820}));
+  v.change(json!({"op":"test_monitor","control":"scene-track-first"}));
+  let before = v.state.clone();
+  // The two color bands are centered 208 points apart in a 256-point preview.
+  let edges = |im: &image::RgbImage| {
+    (0..im.height())
+      .filter(|&y| {
+        (0..im.width().saturating_sub(208)).any(|x| {
+          matches!(im.get_pixel(x, y).0, [215..=255, ..=35, ..=35])
+            && matches!(im.get_pixel(x + 208, y).0, [..=35, 215..=255, ..=35])
+        })
+      })
+      .count()
+  };
+  let baseline = edges(&v.capture());
+  v.change(json!({"op":"test_monitor","control":"hover-scene-track-second"}));
+  std::thread::sleep(std::time::Duration::from_millis(760));
+  let mut enlarged = 0;
+  for _ in 0..4 {
+    enlarged = edges(&v.capture());
+    if enlarged >= baseline + 24 {
+      break;
+    }
+  }
+  assert!(enlarged >= baseline + 24, "rows {baseline} -> {enlarged}");
+  let after = &v.call(json!({"op":"session"}))["state"];
+  assert_eq!(after["tape_ms"], before["tape_ms"]);
+  assert_eq!(after["view"]["scene_inspector"], "banner");
+  assert_eq!(after["edit"]["history"], before["edit"]["history"]);
 }
 
 #[cfg(feature = "visual-tests")]
