@@ -1001,6 +1001,7 @@ Choose an ID from the sampled hits, including `primary` for V1. Omitting `placem
 
 - `notes.list` returns `original_point` with the placement ID, label, one-based track number, Program point, normalized input coordinates (`uv`) and optional input time in milliseconds. `current_point` reports the projected point and track number on this cut. Both are null for ordinary notes.
 - `notes.jump` selects that input and shows the point on the paused Program frame. `state.notes.marker` is the active ring and `writing_point` identifies an attachment in the composer. `notes.export` includes `placement_id` and `program_point` on mapped point notes.
+- Use `{"op":"notes","action":"inspect","id":"note-id"}` to open the layer inspector at an attached point. Read `state.notes.inspecting_id`, `state.view.scene_inspector` and `state.view.viewer_region`. The temporary view stays still during a move. `notes.inspect` leaves the edit history untouched and rejects whole-frame notes, missing points and A/B sessions. Use `notes.jump` to reopen the list at the current projection of that point. Use `notes.original` for the original revision.
 - A missing point can have an `off_cut_reason` of `layer_removed`, `layer_hidden`, `layer_source_changed`, `layer_time_changed`, `point_clipped` or `unreadable_point`. Use `notes.original` to see a valid attachment at its original revision. A damaged attachment retains its comment without being assigned to another input.
 
 ### Navigate and update notes

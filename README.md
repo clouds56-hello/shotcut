@@ -393,7 +393,7 @@ Use the arrows in the Notes header or the bracket keys to move between matching 
 
 Notes follow the original shot and source frame through a reorder. **All versions +N** shows how many more notes can be matched from other versions, picks and source review. The **Off cut** group keeps comments on frames removed from this sequence. Click one of those comments or the history icon on a mapped note to preview its original revision. **Return to r…** brings back the working cut. Imported notes can lack a revision link.
 
-For a [point on a layer](docs/scene.md#point-notes), Option-click the picture in Program and press N. The composer names the input. Use the picker icon next to that name to detach the point and keep a whole-frame note. The ring appears only in the viewer.
+For a [point on a layer](docs/scene.md#point-notes), Option-click the picture in Program and press N. The composer names the input. Use the picker icon next to that name to detach the point and keep a whole-frame note. The ring appears only in the viewer. Click a point note’s track name to inspect its layer at the reviewed frame. The note icon beside the comment returns to the list.
 
 Apply or save an extended cut before annotating a newly included frame. Apply, save or reset a proposed cut before jumping or copying.
 

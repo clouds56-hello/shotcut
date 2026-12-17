@@ -36,6 +36,9 @@ enum Action {
   Original {
     id: String,
   },
+  Inspect {
+    id: String,
+  },
   Previous {},
   Next {},
   Panel {
@@ -111,6 +114,7 @@ impl Review {
       "writing": self.notes.composing(),
       "writing_point": self.notes.editor.as_ref().and_then(|edit|edit.record.point()).map(scene::NotePoint::identity),
       "marker": self.note_marker(),
+      "inspecting_id": self.inspected_note().map(|(r,_)|&r.note.id),
       "pending": self.notes.saving(),
       "error": self.notes.error,
     })
@@ -194,6 +198,13 @@ impl Review {
           .step_note(matches!(action, Action::Next {}), window, cx)
           .ok_or("No note in that direction in the current filter.")?;
         return Ok(json!({"id":self.notes.records[record].note.id}));
+      }
+      Action::Inspect { id } => {
+        let index = self.notes.find(&id)?;
+        let at = self.inspect_note(index, window, cx)?;
+        return Ok(
+          json!({"id":id, "tape_ms":at.tape_ms, "placement_id":self.notes.records[index].point().map(|p|&p.placement_id)}),
+        );
       }
       Action::Original { id } => {
         let index = self.notes.find(&id)?;

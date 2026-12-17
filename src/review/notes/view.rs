@@ -1,6 +1,6 @@
 use super::*;
 
-const GOLD: u32 = 0xffc660;
+pub(super) const GOLD: u32 = 0xffc660;
 
 fn control(
   id: impl Into<gpui::ElementId>,
@@ -196,7 +196,7 @@ impl Review {
           .flex()
           .items_center()
           .gap_2()
-          .child(timecode(stamp).text_color(rgb(if note.resolved { MUTED } else { GOLD })))
+          .child(timecode(stamp.clone()).text_color(rgb(if note.resolved { MUTED } else { GOLD })))
           .child(div().truncate().text_color(rgb(MUTED)).child(label)),
       )
       .child(
@@ -225,20 +225,44 @@ impl Review {
           .ok()
           .and_then(|p| p.point)
           .map_or(p.number, |q| q.number);
-        row.child(
-          div()
-            .flex_1()
-            .min_w(px(0.))
-            .truncate()
-            .text_size(px(11.))
-            .text_color(rgb(ACCENT))
-            .child(format!("V{number} · {}", p.label))
-            .id(("note-target", index))
-            .tooltip(hint(format!(
-              "{} · {}    {}",
-              p.placement_id, p.label, anchor.source_file
-            ))),
-        )
+        let text = format!("V{number} · {}", p.label);
+        let source = format!("{} · {}    {}", p.placement_id, p.label, anchor.source_file);
+        let enabled = placement.is_ok_and(|pos| pos.point.is_some()) && self.can_inspect_note();
+        let tip = if enabled {
+          format!("Inspect the layer at this note    {source}")
+        } else {
+          source
+        };
+        let target = div()
+          .id(("note-target", index))
+          .relative()
+          .flex_1()
+          .min_w(px(0.))
+          .flex()
+          .items_center()
+          .gap_1()
+          .text_size(px(11.))
+          .text_color(rgb(ACCENT))
+          .tooltip(hint(tip))
+          .when(enabled, |d| {
+            d.cursor_pointer()
+              .role(gpui::Role::Button)
+              .aria_label(format!("Inspect {text} at {stamp}"))
+              .hover(|d| d.bg(rgb(SELECTED)))
+              .on_click(cx.listener(move |v, _, w, cx| {
+                if let Err(message) = v.inspect_note(index, w, cx) {
+                  v.notes.error = Some(message);
+                  cx.notify()
+                }
+              }))
+              .child(Icon::Layers.glyph(ACCENT).flex_none().size(px(15.)))
+          })
+          .child(div().min_w(px(0.)).truncate().child(text));
+        #[cfg(feature = "visual-tests")]
+        let target = target.when(enabled && selected, |b| {
+          b.child(self.measure_monitor("note-layer"))
+        });
+        row.child(target)
       })
       .when(!compact && record.point().is_none(), |row| {
         row.child(

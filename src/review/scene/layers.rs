@@ -26,6 +26,7 @@ pub(in crate::review) struct Selection {
   pub(super) properties_focus: RefCell<Option<(String, bool)>>,
   pub(in crate::review) picker: super::pick::Picker,
   pub(in crate::review) note_zoom: Option<viewer::Settings>,
+  pub(in crate::review) inspected_note: Option<notes::NoteInspection>,
   pub(in crate::review) pool_query: Option<String>,
   pub(in crate::review) compared: Option<String>,
   pub(super) pin_preview: Option<Box<super::compare::PinPreview>>,
@@ -61,6 +62,7 @@ impl Selection {
     self.properties = false;
     self.move_id = None;
     self.note_zoom = None;
+    self.inspected_note = None;
     self.picker.reset_hit();
     self.reveal.set(None);
     self.reveal_track();
@@ -354,6 +356,7 @@ impl Review {
 
   pub(in crate::review) fn exit_scene_panel(&mut self, cx: &mut Context<Self>) {
     self.tape.layers.open = false;
+    self.tape.layers.inspected_note = None;
     self.tape.layers.move_id = None;
     self.tape.layers.picker = Default::default();
     if self.clear_layer_pair() && self.monitor_view() == crate::render::View::Program {
@@ -396,6 +399,9 @@ impl Review {
     );
     Some(
       measured(self, "scene-open", button).on_click(cx.listener(move |v, _, w, cx| {
+        if v.show_selected_note_layer(w, cx) {
+          return;
+        }
         if open {
           v.exit_scene_panel(cx)
         } else if v.tape.layers.open {

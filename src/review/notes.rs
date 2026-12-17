@@ -1,10 +1,12 @@
 mod agent;
+mod inspection;
 mod model;
 pub(super) mod store;
 mod view;
 
 use super::*;
 use gpui::Focusable;
+pub(super) use inspection::NoteInspection;
 pub(super) use model::Edge;
 use model::{Anchor, Attachment, Note, OffCut, Origin, Position, Record, Rows, Scope};
 use std::thread::{self, JoinHandle};
@@ -358,6 +360,7 @@ impl Review {
   }
 
   fn toggle_notes(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    self.tape.layers.inspected_note = None;
     self.notes.open = !self.notes.open;
     if self.notes.open && self.preview.is_none() {
       self.panels.cinema = false;
@@ -440,6 +443,7 @@ impl Review {
     if self.preview.is_none() {
       self.panels.cinema = false;
     }
+    self.tape.layers.inspected_note = None;
     self.notes.selected = Some(at.record);
     self.notes.open = true;
     self.notes.resolved = self.notes.records[at.record].note.resolved;

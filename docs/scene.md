@@ -198,4 +198,6 @@ In a sequence with embedded history, Option-click in **Program** and press N on 
 
 Click a point note to select the layer and reveal the ring in Program. At high viewer zoom, a point outside the visible area temporarily pans the picture. Closing Notes returns to the previous framing. The ring never appears in an export.
 
+Click the track name beside a point note to open its layer at the reviewed frame. You can also jump to the note and open **Layers**. The inspector shows the comment and holds the temporary framing steady while you move the layer. Click the note icon to check the updated position. The close icon drops the temporary framing and leaves the layer selected. Any manual pan or zoom takes priority.
+
 The point follows the original input coordinates through changes to the layer pose, crop and scene camera. It stays on the same reviewed input frame. Changing the input or its playback time, hiding the layer, or moving the point outside the picture puts the comment under **Off cut**. Use the history icon to see what the reviewer saw. This tracks the input surface only. It does not estimate motion inside a video or reconstruct a moving subject.

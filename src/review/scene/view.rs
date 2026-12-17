@@ -300,6 +300,7 @@ impl Review {
       .when(!expanded, |b| {
         b.child(self.scene_stack(stage, selected, max_lines, cx))
       })
+      .children(self.note_inspector_bar(cx))
       .child(heading)
       .when(expanded, |b| b.child(self.layer_key_row(selected, cx)))
       .when_some(self.tape.historical, |b, r| {

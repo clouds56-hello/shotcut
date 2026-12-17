@@ -304,6 +304,7 @@ fn points_stay_off_cut_when_the_same_slot_shows_another_picture() {
     assert!(v.state["notes"]["marker"].is_null());
     assert_eq!(v.state["notes"]["off_cut_open_count"], 1);
     v.reject(json!({"op":"notes","action":"jump","id":added["id"]}));
+    v.reject(json!({"op":"notes","action":"inspect","id":added["id"]}));
     v.reject(json!({"op":"notes","action":"export"}));
     v.change(json!({"op":"undo"}));
     assert_eq!(note(&v)["on_tape"], true);
@@ -391,4 +392,84 @@ fn a_standalone_sequence_keeps_the_point_and_readable_comment() {
   assert_eq!(n["original_revision"], 2);
   v.reject(json!({"op":"notes","action":"original","id":id}));
   v.reject(json!({"op":"notes","action":"jump","id":id}));
+}
+
+#[cfg(feature = "visual-tests")]
+#[test]
+#[ignore = "inspects spatial notes through both controls without changing the original zoom or cut"]
+fn inspecting_a_note_keeps_the_marked_point_visible_after_closing_the_list() {
+  let (_dir, root, mut v) = fixture();
+  let actions = &v.call(json!({"op":"capabilities"}))["data"]["notes_actions"];
+  for action in ["original", "inspect"] {
+    assert!(actions.as_array().unwrap().contains(&json!(action)));
+  }
+  add_picture(&mut v);
+  let plain = v.change(json!({"op":"notes","action":"add","text":"Check the cut"}));
+  v.reject(json!({"op":"notes","action":"inspect","id":plain["id"]}));
+  let note=v.change(json!({"op":"notes","action":"add","point":[0.75,0.25],"placement_id":"corner","text":"Check the edge"}));
+  let id = &note["id"];
+  let jump = json!({"op":"notes","action":"jump","id":id});
+  let inspect = json!({"op":"notes","action":"inspect","id":id});
+  let click = |control| json!({"op":"test_monitor","control":control});
+  let before = fs::read(root.join("workspace/first.cut")).unwrap();
+  v.change(json!({"op":"view","viewer_zoom":5.,"viewer_center":[0.,1.]}));
+  let check = |v: &Viewer| {
+    assert_eq!(v.state["notes"]["inspecting_id"], *id);
+    assert!(v.state["notes"]["marker"].is_null());
+    assert_eq!(v.state["notes"]["panel"], false);
+    assert_eq!(v.state["view"]["scene_inspector"], "corner");
+    let region = &v.state["view"]["viewer_region"];
+    for (i, coordinate) in [0.75, 0.25].into_iter().enumerate() {
+      assert!(
+        region[i].as_f64().unwrap() < coordinate && region[i + 2].as_f64().unwrap() > coordinate,
+        "{region}"
+      );
+    }
+  };
+  v.change(jump.clone());
+  v.change(click("note-layer"));
+  check(&v);
+  v.change(click("scene-move"));
+  check(&v);
+  v.change(click("note-inspector-return"));
+  aim(&v, [0.75, 0.25]);
+  v.change(click("scene-open"));
+  check(&v);
+  v.change(click("note-inspector-dismiss"));
+  assert!(v.state["notes"]["inspecting_id"].is_null());
+  assert!(v.state["view"]["viewer_region"][2].as_f64().unwrap() < 0.5);
+  v.change(json!({"op":"seek","tape_ms":680}));
+  v.change(inspect.clone());
+  check(&v);
+  v.change(json!({"op":"view","viewer_center":[0.,0.]}));
+  assert!(v.state["view"]["viewer_region"][2].as_f64().unwrap() < 0.5);
+  v.change(json!({"op":"seek","tape_ms":620}));
+  assert!(v.state["notes"]["inspecting_id"].is_null());
+  v.change(json!({"op":"edit","action":"compare_timeline","reference_revision":1}));
+  v.reject(inspect);
+  v.change(json!({"op":"edit","action":"return"}));
+  assert!(fs::read(root.join("workspace/first.cut")).unwrap() == before);
+}
+
+#[cfg(feature = "visual-tests")]
+#[test]
+#[ignore = "checks a real drag from an inspected point in the hidden Program monitor"]
+fn releasing_a_move_keeps_the_inspection_frame_still_until_returning_to_notes() {
+  let (_dir, _root, mut v) = fixture();
+  add_picture(&mut v);
+  let note=v.change(json!({"op":"notes","action":"add","point":[0.75,0.25],"placement_id":"corner","text":"Move right"}));
+  v.change(json!({"op":"view","viewer_zoom":4.,"viewer_center":[0.,1.]}));
+  v.change(json!({"op":"notes","action":"inspect","id":note["id"]}));
+  let frame = v.state["view"]["viewer_region"].clone();
+  v.change(json!({"op":"test_monitor","control":"scene-move"}));
+  v.change(json!({"op":"test_monitor","control":"primary-picture","drag_px":28,"down":true}));
+  assert_eq!(v.state["view"]["viewer_region"], frame);
+  assert_eq!(v.state["edit"]["history"]["head"], 2);
+  v.change(json!({"op":"test_monitor","control":"primary-picture","down":false}));
+  assert_eq!(v.state["edit"]["history"]["head"], 3);
+  assert_eq!(v.state["view"]["viewer_region"], frame);
+  v.change(json!({"op":"test_monitor","control":"note-inspector-return"}));
+  assert!(v.state["notes"]["marker"]["point"][0].as_f64().unwrap() > 0.75);
+  v.change(json!({"op":"undo"}));
+  aim(&v, [0.75, 0.25]);
 }

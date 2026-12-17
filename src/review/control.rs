@@ -1077,7 +1077,7 @@ impl Review {
           "history_actions":["list","get","diff","outputs","preview_output","verify","preview","resume","branch","checkout","restore","discard","panel"],"if_revision":true,
           "project_actions":["list","library","open","source","match_frame","open_layer","replace","focus","reload","snapshot","preview_snapshot","menu","previous","next"],
           "edit_actions":["list","picks","select","open","compare","compare_timeline","cancel_compare","changes","locate_change","switch","edit_active","save","export","keep_editing","return","discard"],
-          "notes_actions":["list","add","update","resolve","jump","previous","next","panel","export"],
+          "notes_actions":["list","add","update","resolve","jump","original","inspect","previous","next","panel","export"],
           "marks_actions":["in","out","go_in","go_out","adjust","clear","set","marker","next","previous","play","loop"],
           "transport_actions":playback::TRANSPORT, "cut_actions":playback::CUTS,
         });

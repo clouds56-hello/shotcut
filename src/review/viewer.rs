@@ -414,7 +414,21 @@ impl Review {
     let marker = (pane == Pane::Timeline && active)
       .then(|| self.note_marker())
       .flatten();
-    let reveal = self.tape.layers.note_zoom == Some(settings) && settings.zoom > 1.;
+    // Inspection can keep the temporary reveal after the note panel closes.
+    // Don't draw its marker over a move preview or store a pan in the project.
+    let reveal = if active
+      && pane == Pane::Timeline
+      && self
+        .tape
+        .layers
+        .note_zoom
+        .is_some_and(|v| v.zoom == settings.zoom && v.center == settings.center)
+      && settings.zoom > 1.
+    {
+      marker.or_else(|| self.inspected_note_point())
+    } else {
+      None
+    };
     let badge = outline.as_ref().and_then(|o| o.badge());
     let mut surface = div()
       .size_full()
@@ -424,8 +438,8 @@ impl Review {
     let surface = canvas(
       move |bounds, window, cx| {
         let mut projection = Frame::new(bounds, aspect, settings);
-        if reveal && let Some(marker) = marker {
-          projection = projection.show_point(marker.point);
+        if let Some(point) = reveal {
+          projection = projection.show_point(point.point);
         }
         frame.set(Some(projection));
         surface.prepaint_as_root(
