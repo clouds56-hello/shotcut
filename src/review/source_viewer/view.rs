@@ -216,7 +216,16 @@ impl Review {
           .flex_none()
           .font_weight(gpui::FontWeight::SEMIBOLD)
           .text_color(rgb(if active { color } else { MUTED }))
-          .child(label),
+          .child(label)
+          .when(
+            side == Pane::Source
+              && !self.assets.docked()
+              && self
+                .source_viewer
+                .as_ref()
+                .is_some_and(|s| s.player.using_proxy()),
+            |d| d.flex().items_center().child(proxy_label()),
+          ),
       )
       .child(source_label(display).when_else(stacked, |d| d.w_full(), |d| d.flex_1()))
       .when(rate != 0. && rate != 1. && !stacked, |d| {

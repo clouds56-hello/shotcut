@@ -8,6 +8,7 @@ mod decode;
 mod mix;
 pub(crate) mod output;
 mod process;
+pub(crate) mod proxy;
 mod stack;
 mod still;
 pub(crate) use stack::{Bindings, LayerInput};
@@ -23,7 +24,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 pub use cache::video;
-pub(crate) use decode::Preloads;
+pub(crate) use decode::{Preloads, poster};
 pub(crate) use mix::{MeterPreview, MeterWindow, Peaks};
 pub use mix::{audio, cached_audio};
 
@@ -394,6 +395,8 @@ impl<'a> Renderer<'a> {
     cancel: &AtomicBool,
   ) -> Result<(Frame, Option<Arc<Coverage>>), String> {
     let picture = self.plan.picture(time_ms, view)?;
+    check(cancel)?;
+    self.prepare_layers(&picture, None)?;
     if !self.skip_primary(&picture) {
       self.sources.prepare_paused(self.plan, &picture, cancel)?;
     }
@@ -419,14 +422,25 @@ impl<'a> Renderer<'a> {
     stats: &Arc<Preloads>,
   ) -> Result<Frame, String> {
     let picture = self.plan.picture(time_ms, view)?;
-    let frame = self.draw(&picture, cancel)?;
     check(cancel)?;
+    self.prepare_layers(&picture, Some((end, stats)))?;
     if !self.skip_primary(&picture)
       && let Some(point) = self.plan.next_input(&picture, view, end)
     {
       self.sources.prepare(self.plan, point, stats);
     }
-    Ok(frame)
+    self.draw(&picture, cancel)
+  }
+
+  fn prepare_layers(
+    &mut self,
+    p: &Picture,
+    playback: Option<(u64, &Arc<Preloads>)>,
+  ) -> Result<(), String> {
+    if let Some(stage) = self.plan.recipe.scene.as_deref().filter(|_| p.program) {
+      self.mixer()?.prepare(stage, p.time_ms, playback);
+    }
+    Ok(())
   }
 
   /// Small edits to a single paused picture reuse both decoded inputs
@@ -514,6 +528,18 @@ impl<'a> Renderer<'a> {
     self.draw_scene(p, stage, cancel)
   }
 
+  fn mixer(&mut self) -> Result<&mut stack::Mixer<'a>, String> {
+    if self.stack.is_none() {
+      self.stack = Some(stack::Mixer::new(
+        &self.plan.stack,
+        self.width,
+        self.height,
+        self.hardware,
+      )?);
+    }
+    Ok(self.stack.as_mut().unwrap())
+  }
+
   fn draw_scene(
     &mut self,
     p: &Picture,
@@ -525,20 +551,10 @@ impl<'a> Renderer<'a> {
     } else {
       Some(self.primary(p, cancel, &Grade::default())?)
     };
-    if self.stack.is_none() {
-      self.stack = Some(stack::Mixer::new(
-        &self.plan.stack,
-        self.width,
-        self.height,
-        self.hardware,
-      )?);
-    }
-    let mut frame =
-      self
-        .stack
-        .as_mut()
-        .unwrap()
-        .draw(stage, p.time_ms, primary.as_ref(), self.nested, cancel)?;
+    let nested = self.nested;
+    let mut frame = self
+      .mixer()?
+      .draw(stage, p.time_ms, primary.as_ref(), nested, cancel)?;
     if p.global != Grade::default() {
       // Apply the sequence look once, after all visible tracks.
       let mut bgra = self.compositor.render(Scene {

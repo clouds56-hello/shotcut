@@ -30,6 +30,7 @@ use std::{ffi::CString, fs, ops::Range, os::unix::ffi::OsStrExt, path::Path, ptr
 
 #[derive(Clone)]
 pub struct PreparedMedia {
+  pub proxy: bool,
   pub start_ms: u64,
   pub end_ms: u64,
   pub aspect_ratio: f32,
@@ -202,7 +203,24 @@ impl VideoComposition {
   }
 }
 
+/// Only deliberate playback requests may generate a full viewing copy.
+/// Background indexing and individual thumbnails stay on the native path.
+pub fn preview(root: &Path, path: &Path, clip: Option<&Clip>) -> Result<PreparedMedia, String> {
+  match clip {
+    Some(c) => prepare_clip(path, c, Some(root)),
+    None => prepare_recording(path, Some(root)),
+  }
+}
+
 pub fn prepare_media(source_dir: &Path, clip: &Clip) -> Result<PreparedMedia, String> {
+  prepare_clip(source_dir, clip, None)
+}
+
+fn prepare_clip(
+  source_dir: &Path,
+  clip: &Clip,
+  root: Option<&Path>,
+) -> Result<PreparedMedia, String> {
   if clip.start_ms >= clip.end_ms || i64::try_from(clip.end_ms).is_err() {
     return Err("The clip time range is invalid.".into());
   }
@@ -216,15 +234,16 @@ pub fn prepare_media(source_dir: &Path, clip: &Clip) -> Result<PreparedMedia, St
         clip.source_file
       )
     })?;
-  autoreleasepool(|_| {
-    let url = file_url(&source)?;
-    inspect_asset(precise_asset(&url), &clip.source_file, Some(clip))
-  })
+  open_asset(&source, &clip.source_file, Some(clip), root)
 }
 
 /// Open the native track in its own time base, without any clip framing
 /// or retained range. Only directory entries selected by the viewer are used.
 pub fn prepare_file(path: &Path) -> Result<PreparedMedia, String> {
+  prepare_recording(path, None)
+}
+
+fn prepare_recording(path: &Path, root: Option<&Path>) -> Result<PreparedMedia, String> {
   let name = path
     .file_name()
     .and_then(|s| s.to_str())
@@ -233,9 +252,26 @@ pub fn prepare_file(path: &Path) -> Result<PreparedMedia, String> {
     return Err(format!("Source file {name} is offline."));
   }
   let absolute = std::path::absolute(path).map_err(|e| e.to_string())?;
+  open_asset(&absolute, name, None, root)
+}
+
+#[allow(deprecated)]
+fn open_asset(
+  source: &Path,
+  name: &str,
+  clip: Option<&Clip>,
+  root: Option<&Path>,
+) -> Result<PreparedMedia, String> {
   autoreleasepool(|_| {
-    let url = file_url(&absolute)?;
-    inspect_asset(precise_asset(&url), name, None)
+    let asset = precise_asset(&*file_url(source)?);
+    if !unsafe { asset.isPlayable() }
+      && let Some(path) = root.and_then(|dir| crate::render::proxy::movie(dir, source))
+    {
+      let mut preview = inspect_asset(precise_asset(&*file_url(&path)?), name, clip)?;
+      preview.proxy = true;
+      return Ok(preview);
+    }
+    inspect_asset(asset, name, clip)
   })
 }
 
@@ -353,6 +389,7 @@ fn inspect_asset(
       None
     };
     Ok(PreparedMedia {
+      proxy: false,
       created_ms,
       start_ms,
       end_ms,

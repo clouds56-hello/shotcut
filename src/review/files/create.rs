@@ -111,7 +111,9 @@ fn publish(file: &SourceFile, clip: Clip, root: &std::path::Path) -> Result<Clip
   if !file.is_current() {
     return Err(changed.into());
   }
-  let asset = media::prepare_file(path).map_err(|_| "Could not read the source video track.")?;
+  let asset = crate::thumbnails::Pictures::open(path, None)
+    .ok_or("Could not read the source video track.")?
+    .info;
   if clip.start_ms < asset.start_ms || clip.end_ms > asset.end_ms {
     return Err("Keep the new clip inside the source video track.".into());
   }

@@ -655,3 +655,76 @@ fn scene_input_strips_follow_time_edits_and_display_preferences() {
   v.change(json!({"op":"test_monitor","control":"scene-track-first"}));
   assert_eq!(v.state["view"]["scene_inspector"], "held");
 }
+
+#[cfg(feature = "visual-tests")]
+#[test]
+#[ignore = "reviews an alpha movie in a private native window"]
+fn scene_alpha_movie_can_skim_match_and_return_on_its_own_clock() {
+  let folder = tempfile::tempdir().unwrap();
+  let root = folder.path().canonicalize().unwrap();
+  fs::set_permissions(&root, fs::Permissions::from_mode(0o700)).unwrap();
+  project_fixtures(&root);
+  let source = root.join("media/subtitle.mov");
+  let ffmpeg = env::var_os("CLIP_REVIEW_FFMPEG").unwrap_or_else(|| "ffmpeg".into());
+  assert!(
+    Command::new(ffmpeg)
+      .args([
+        "-nostdin",
+        "-v",
+        "error",
+        "-f",
+        "lavfi",
+        "-i",
+        "color=c=green@0.5:s=192x48:r=25:d=2,format=rgba"
+      ])
+      .args(["-c:v", "qtrle", "-pix_fmt", "argb"])
+      .arg(&source)
+      .status()
+      .unwrap()
+      .success()
+  );
+  let bytes = fs::read(&source).unwrap();
+  let input = json!({"schema_version":1,"source_collection":"Layers","source_file":"subtitle.mov",
+    "segment_id":"caption","start_ms":200,"end_ms":1600,"description":"Alpha movie","image_quality":{"score":4,"reason":"Clear edges"}});
+  fs::write(root.join("clips/caption.json"), input.to_string()).unwrap();
+  documents::migrate(&root);
+  let mut v = Viewer::launch_with(&root, &["--project", "workspace/project.cutproj"]);
+  v.change(json!({"op":"project","action":"open","sequence_id":"first"}));
+  v.change(json!({"op":"scene","action":"apply","edits":[
+    {"action":"track","id":"text"},
+    {"action":"insert","track":"text","placement":{"id":"ink","start_ms":100,"end_ms":1000,
+      "source":{"kind":"clip","clip_id":"caption"},"time":{"in_ms":100}}}
+  ]}));
+  v.change(json!({"op":"seek","tape_ms":420}));
+  let original = v.state["edit"]["history"].clone();
+  v.change(json!({"op":"media_pool","action":"skim","clip_id":"caption","source_ms":420}));
+  assert_eq!(v.state["pool_skim"]["ready"], true);
+  v.change(json!({"op":"media_pool","action":"skim"}));
+  let count = || {
+    fs::read_dir(root.join("clips/.clip-review/cache"))
+      .into_iter()
+      .flatten()
+      .flatten()
+      .filter(|p| p.path().extension().is_some_and(|e| e == "mp4"))
+      .count()
+  };
+  assert_eq!(count(), 0);
+  v.change(json!({"op":"files","action":"match_layer","placement_id":"ink"}));
+  assert_eq!(v.state["media"], "ready");
+  assert_eq!(v.state["source_ms"], 620);
+  let proxy = v.state["source_proxy"].as_bool().unwrap();
+  assert_eq!(count(), usize::from(proxy));
+  v.change(json!({"op":"marks","action":"set","start_ms":400,"end_ms":1000}));
+  v.change(json!({"op":"test_monitor","control":"key-to-timeline"}));
+  assert_eq!(v.state["tape_ms"], 420);
+  v.change(json!({"op":"source_viewer","action":"load","clip_id":"caption","source_ms":620}));
+  assert_eq!(v.state["source_viewer"]["ready"], true);
+  assert_eq!(v.state["source_viewer"]["proxy"], proxy);
+  assert_eq!(v.state["source_viewer"]["source_ms"], 620);
+  assert_eq!(v.state["edit"]["history"], original);
+  v.change(json!({"op":"project","action":"source","segment_id":"caption"}));
+  assert_eq!(v.state["media"], "ready");
+  assert_eq!(v.state["source_proxy"], proxy);
+  assert_eq!(count(), usize::from(proxy));
+  assert_eq!(fs::read(&source).unwrap(), bytes);
+}

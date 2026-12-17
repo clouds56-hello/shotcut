@@ -438,7 +438,7 @@ impl Review {
       "visible":self.source_viewer_visible(), "hidden":s.hidden,
       "focus":self.source_viewer_visible().then_some(s.focus),
       "clip_id":s.clip.map(|i| &self.library.clips[i].segment_id),
-      "source_file":s.file,
+      "source_file":s.file,"proxy":s.player.using_proxy(),
       "start_ms":frame.start_ms, "end_ms":frame.end_ms, "source_ms":frame.source_ms,
       "source_time":s.clock_position().map(|_|format_time(frame.source_ms)),
       "playing":frame.playing, "muted":s.muted, "silent":s.muted || self.source_silent(),
@@ -714,12 +714,8 @@ impl Review {
       match_menu: None,
       match_anchor: Default::default(),
     });
-    let asset = cx.background_spawn(async move {
-      match clip {
-        Some(c) => media::prepare_media(&path, &c),
-        None => media::prepare_file(&path),
-      }
-    });
+    let root = self.clips_dir.clone();
+    let asset = cx.background_spawn(async move { media::preview(&root, &path, clip.as_ref()) });
     cx.spawn(async move |view, cx| {
       let result = asset.await;
       let _ = view.update(cx, |v, cx| {

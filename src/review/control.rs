@@ -761,6 +761,7 @@ impl Review {
       "view":self.agent_view_state(window, cx),
       "effects":self.effects_state(),"render":self.render_state(),
     });
+    state["source_proxy"] = self.source_proxy().into();
     state["edit_points"] = self.edit_points_state();
     state["jog"] = self.jog.map(playhead::Jog::state).unwrap_or(Value::Null);
     state["preload"] = self.preload_state();

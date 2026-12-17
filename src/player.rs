@@ -141,6 +141,10 @@ impl Player {
       .map(|playback| playback.asset.as_ref().clone())
   }
 
+  pub fn using_proxy(&self) -> bool {
+    self.clip.as_ref().is_some_and(|p| p.asset.proxy)
+  }
+
   pub fn view(&self) -> NativeView {
     self.view.clone()
   }

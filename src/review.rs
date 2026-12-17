@@ -946,7 +946,8 @@ impl Review {
     let clip = self.playback_clip(index);
     self.media = MediaState::Loading;
     cx.notify();
-    let task = cx.background_spawn(async move { media::prepare_media(&path, &clip) });
+    let root = self.clips_dir.clone();
+    let task = cx.background_spawn(async move { media::preview(&root, &path, Some(&clip)) });
     cx.spawn(async move |view, cx| {
       let result = task.await;
       let _ = view.update(cx, |view, cx| {
@@ -1461,6 +1462,21 @@ fn recording_stem(file: &str) -> &str {
     .file_stem()
     .and_then(|s| s.to_str())
     .unwrap_or(file)
+}
+
+impl Review {
+  fn source_proxy(&self) -> bool {
+    self.preview.is_none() && self.player.as_ref().is_ok_and(|p| p.using_proxy())
+  }
+}
+
+fn proxy_label() -> Div {
+  div()
+    .flex_none()
+    .px_1()
+    .text_size(px(10.))
+    .text_color(rgb(GOLD))
+    .child("Proxy")
 }
 
 fn source_label(file: &str) -> Div {

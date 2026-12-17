@@ -68,35 +68,17 @@ impl Sources {
     let Ok(shot) = plan.shot(point.row) else {
       return;
     };
-    let path = shot.path.clone();
     let ms = if shot.still { 0. } else { point.source_ms };
-    let (row, width, hardware) = (point.row, self.width, self.hardware);
-    let stop = Arc::new(AtomicBool::new(false));
-    let cancel = stop.clone();
-    let (tx, rx) = mpsc::sync_channel(1);
-    let (retire, previous) = mpsc::sync_channel(1);
-    let worker = std::thread::Builder::new().spawn(move || {
-      if !cancel.load(Ordering::Acquire)
-        && let Ok(mut decoder) = Decoder::open(&path, row, ms, width, hardware)
-        && decoder.advance(ms, &cancel).is_ok()
-        && tx.send(decoder).is_ok()
-      {
-        // Reap the outgoing FFmpeg process here. Waiting for its exit on
-        // the render worker can cost another frame even on a preload hit.
-        drop(previous.recv());
-      }
-    });
-    if worker.is_ok() {
-      stats.started.fetch_add(1, Ordering::Relaxed);
+    if let Some((pending, retire)) = Pending::start(
+      &shot.path,
+      point.row,
+      ms,
+      self.width,
+      self.hardware,
+      Some(stats),
+    ) {
       self.retire = Some(retire);
-      self.pending = Some(Pending {
-        row,
-        ms,
-        hardware,
-        stop,
-        rx,
-        stats: stats.clone(),
-      });
+      self.pending = Some(pending);
     }
   }
 
@@ -259,27 +241,121 @@ impl Stream {
   }
 }
 
+/// Read just the visible poster when the native player does not have a
+/// decoder. Scrolling past an input must not transcode the whole file.
+pub(crate) fn poster(path: &Path, at: u64, bound: u32) -> Option<Frame> {
+  let width = (bound * 4 / 5).max(32);
+  let paused = Decoder::single(path, 0, at as f64, width, false, &AtomicBool::new(false)).ok()?;
+  Some(paused.frame)
+}
+
+/// Like a V1 preload, a layer hands off the open stream and its first
+/// frame together. Only future requests contribute to hit statistics.
+pub(super) struct WarmStream {
+  pub time: u64,
+  pending: Pending,
+  retire: mpsc::SyncSender<Decoder>,
+}
+
+impl WarmStream {
+  pub fn start(
+    path: &Path,
+    time: u64,
+    ms: f64,
+    width: u32,
+    hardware: bool,
+    stats: Option<&Arc<Preloads>>,
+  ) -> Option<Self> {
+    let (pending, retire) = Pending::start(path, 0, ms, width, hardware, stats)?;
+    Some(Self {
+      time,
+      pending,
+      retire,
+    })
+  }
+
+  pub fn retire(&self, old: Stream) {
+    if let Some(decoder) = old.decoder {
+      let _ = self.retire.try_send(decoder);
+    }
+  }
+
+  pub fn receive(self, cancel: &AtomicBool) -> Result<Option<Stream>, String> {
+    Ok(self.pending.receive(cancel)?.map(|decoder| Stream {
+      decoder: Some(decoder),
+      hardware: self.pending.hardware,
+    }))
+  }
+}
+
 struct Pending {
   row: usize,
   ms: f64,
   hardware: bool,
   stop: Arc<AtomicBool>,
   rx: mpsc::Receiver<Decoder>,
-  stats: Arc<Preloads>,
+  stats: Option<Arc<Preloads>>,
 }
 
 impl Pending {
+  fn start(
+    path: &Path,
+    row: usize,
+    ms: f64,
+    width: u32,
+    hardware: bool,
+    stats: Option<&Arc<Preloads>>,
+  ) -> Option<(Self, mpsc::SyncSender<Decoder>)> {
+    let path = path.to_owned();
+    let stop = Arc::new(AtomicBool::new(false));
+    let cancel = stop.clone();
+    let (tx, rx) = mpsc::sync_channel(1);
+    let (retire, previous) = mpsc::sync_channel(1);
+    std::thread::Builder::new()
+      .spawn(move || {
+        if !cancel.load(Ordering::Acquire)
+          && let Ok(mut decoder) = Decoder::open(&path, row, ms, width, hardware)
+          && decoder.advance(ms, &cancel).is_ok()
+          && tx.send(decoder).is_ok()
+        {
+          // Reap the outgoing FFmpeg process away from the render worker.
+          drop(previous.recv());
+        }
+      })
+      .ok()?;
+    if let Some(stats) = stats {
+      stats.started.fetch_add(1, Ordering::Relaxed);
+    }
+    Some((
+      Self {
+        row,
+        ms,
+        hardware,
+        stop,
+        rx,
+        stats: stats.cloned(),
+      },
+      retire,
+    ))
+  }
+
   // Only the render worker waits, and only once it actually needs this input.
   // A failed speculative read falls through to the usual retry and error path.
   fn receive(&self, cancel: &AtomicBool) -> Result<Option<Decoder>, String> {
     check(cancel)?;
     match self.rx.try_recv() {
       Ok(decoder) => {
-        self.stats.hits.fetch_add(1, Ordering::Relaxed);
+        if let Some(stats) = &self.stats {
+          stats.hits.fetch_add(1, Ordering::Relaxed);
+        }
         return Ok(Some(decoder));
       }
       Err(mpsc::TryRecvError::Disconnected) => return Ok(None),
-      Err(mpsc::TryRecvError::Empty) => self.stats.late.fetch_add(1, Ordering::Relaxed),
+      Err(mpsc::TryRecvError::Empty) => {
+        if let Some(stats) = &self.stats {
+          stats.late.fetch_add(1, Ordering::Relaxed);
+        }
+      }
     };
     loop {
       check(cancel)?;
@@ -622,7 +698,7 @@ mod tests {
       hardware: false,
       stop: stop.clone(),
       rx,
-      stats: Arc::default(),
+      stats: Some(Arc::default()),
     };
     let cancel = AtomicBool::new(true);
     assert!(pending.receive(&cancel).is_err());

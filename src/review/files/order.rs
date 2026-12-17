@@ -2,7 +2,7 @@
 //! order. In particular, a loaded player, marks and clip links all keep
 //! referring to the same directory entry when its position changes.
 use super::*;
-use crate::thumbnails::FileInfo;
+use crate::thumbnails::Pictures;
 use serde::{Deserialize, Serialize};
 use std::cmp::Reverse;
 
@@ -163,8 +163,8 @@ impl Review {
             batch
               .into_iter()
               .filter_map(|path| {
-                let asset = media::prepare_file(&path).ok()?;
-                Some((path, FileInfo::from(&asset)))
+                let asset = Pictures::open(&path, None)?;
+                Some((path, asset.info))
               })
               .collect::<Vec<_>>()
           })

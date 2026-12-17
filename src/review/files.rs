@@ -505,7 +505,8 @@ impl Review {
     }
     player.unload();
     self.media = MediaState::Loading;
-    let task = cx.background_spawn(async move { media::prepare_file(&path) });
+    let root = self.clips_dir.clone();
+    let task = cx.background_spawn(async move { media::preview(&root, &path, None) });
     cx.spawn(async move |view, cx| {
       let result = task.await;
       let _ = view.update(cx, |view, cx| {

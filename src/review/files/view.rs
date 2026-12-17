@@ -338,6 +338,7 @@ impl Review {
     section_header("Source")
       .when_some(self.files.selected(), |bar, file| {
         bar
+          .when(self.source_proxy(), |bar| bar.child(proxy_label()))
           .child(source_label(&file.name).flex_1().text_color(rgb(MUTED)))
           .when(!inspector && !file.clips.is_empty(), |bar| {
             bar.child(

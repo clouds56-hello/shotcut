@@ -109,6 +109,8 @@ Open an editable sequence first. The example assumes two IDs from the list. Repl
 
 ## Browse source files
 
+`state.source_proxy` and `state.source_viewer.proxy` indicate a local playback copy in the main source player and the separate source monitor. For alpha video that macOS cannot play natively, opening the input prepares an H.264 preview under `.clip-review/cache`. The fallback supports even dimensions up to 4096 on each axis. It preserves the recording clock and shows transparency over a grid. Wait for the player to be ready before seeking. Skimming, reading headers and drawing thumbnails can sample the original without generating the movie. Continue to reference the original filename and clip ID for all edits. Program and exports always composite the original alpha channel.
+
 A file is a complete recording. A clip is a saved source range or a photo registered when it was first placed on a timeline. A shot is one placement of a clip in a sequence. The `files` commands work in project and folder windows. You can read both `files.list` and `clips` during playback. `assets.list` includes photos and audio even before their first use.
 
 | Request | Result |
@@ -793,7 +795,7 @@ Read `state.preload` with `{"op":"state"}`. Preloading is automatic. It does not
 | --- | --- |
 | `kind: "native"` | `ready` indicates a prepared adjacent clip or recording. `used` tells whether the current selection adopted a prepared player. A seek inside that selection can still need a new frame. |
 | Files and Clips | `previous` and `next` describe first frames for manual navigation. Values are `preparing`, `ready`, `failed` or null for no active request. A reverse playback handoff prepares the last frame and does not count as a manual target. |
-| `kind: "monitor"` | `started` counts decoder preparations for this playback pass. `hits` counts decoders ready at first use. `late` counts requests still in progress at first use. Time-matched comparisons include both pictures. The counts reset when the monitor restarts. |
+| `kind: "monitor"` | `started` counts decoder preparations for upcoming V1 and upper video track cuts in this playback pass. Simultaneous layer starts can count separately. Cold opens for the current frame are excluded. `hits` counts decoders ready at first use. `late` counts requests still in progress at first use. Time-matched comparisons include both pictures. The counts reset when the monitor restarts. |
 | Paused monitor | `previous_ready_ms` and `next_ready_ms` give the prepared shot entries. `previous_edit_ready_ms` and `next_edit_ready_ms` give prepared V1 boundary times in a sequence. `paired_mark_ready_ms` gives the prepared picture at the other end of a marked range. A field stays null until ready or if there is no image, such as at the exclusive end. |
 | Prepared pictures | `ready_ms` lists distinct prepared positions in ascending order. `preparing_ms` is the position currently being prepared in the background or null. These are timeline positions in milliseconds. |
 | First picture | `first_ready_ms` measures elapsed time from monitor startup until the worker queues its first picture. `first_picture_ms` measures elapsed time until the monitor accepts it, before display. Both fields are null until their respective events. |

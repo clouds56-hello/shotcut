@@ -57,6 +57,70 @@ impl From<&PreparedMedia> for FileInfo {
   }
 }
 
+/// Inspect an unplayable alpha movie without preparing a full-length
+/// playback proxy. Posters, pointer skims and file sorting share this path.
+pub(crate) struct Pictures {
+  pub info: FileInfo,
+  source: PictureReader,
+}
+
+enum PictureReader {
+  Native(Box<PreparedMedia>),
+  Movie(PathBuf),
+}
+
+impl Pictures {
+  pub fn open(path: &Path, clip: Option<&Clip>) -> Option<Self> {
+    let native = match clip {
+      Some(c) => media::prepare_media(path, c),
+      None => media::prepare_file(path),
+    };
+    if let Ok(m) = native {
+      return Some(Self {
+        info: FileInfo::from(&m),
+        source: PictureReader::Native(Box::new(m)),
+      });
+    }
+    let path = match clip {
+      Some(c) => c.media_path(path).ok()?,
+      None => path.to_owned(),
+    };
+    let (mut span, dimensions) = crate::render::proxy::details(&path)?;
+    if let Some(c) = clip {
+      span.start = span.start.max(c.start_ms);
+      span.end = span.end.min(c.end_ms);
+    }
+    (!span.is_empty()).then_some(Self {
+      info: FileInfo {
+        start_ms: span.start,
+        end_ms: span.end,
+        dimensions,
+        created_ms: None,
+      },
+      source: PictureReader::Movie(path),
+    })
+  }
+
+  pub fn clamp(&self, at: u64) -> u64 {
+    at.clamp(self.info.start_ms, self.info.end_ms - 1)
+  }
+
+  pub fn image(&self, at: u64, width: u32) -> Option<Arc<RenderImage>> {
+    let at = self.clamp(at);
+    match &self.source {
+      PictureReader::Native(asset) => {
+        let frame = match width {
+          ..=240 => asset.thumbnail(at),
+          241..=640 => asset.large_thumbnail(at),
+          _ => asset.skim_frame(at),
+        }?;
+        Some(Arc::new(RenderImage::new([frame])))
+      }
+      PictureReader::Movie(path) => layers::thumbnail(crate::render::poster(path, at, width)?),
+    }
+  }
+}
+
 #[derive(Default)]
 struct Cache {
   files: HashMap<PathBuf, FileInfo>,
@@ -66,7 +130,7 @@ struct Cache {
   large: VecDeque<Thumbnail>,
   pool: Option<FrameKey>,
   strip: Option<FrameKey>,
-  strip_asset: Option<(AssetKey, PreparedMedia)>,
+  strip_asset: Option<(AssetKey, Pictures)>,
 }
 
 struct Thumbnail {
@@ -456,7 +520,7 @@ impl Thumbnails {
           if saved.frame {
             return Some((None, photo(&path)));
           }
-          media::prepare_file(&path).ok()?
+          Pictures::open(&path, None)?
         }
         Job::Layer(plan) => {
           let frame = plan?
@@ -466,15 +530,10 @@ impl Thumbnails {
           return Some((None, layers::thumbnail(frame)));
         }
         Job::Image(path) => return Some((None, photo(&path))),
-        Job::Clip(path, clip) => prepared.or_else(|| media::prepare_media(&path, &clip).ok())?,
-        Job::File(path) => prepared.or_else(|| media::prepare_file(&path).ok())?,
+        Job::Clip(path, clip) => prepared.or_else(|| Pictures::open(&path, Some(&clip)))?,
+        Job::File(path) => prepared.or_else(|| Pictures::open(&path, None))?,
       };
-      let image = if large {
-        media.large_thumbnail(at_ms)
-      } else {
-        media.thumbnail(at_ms)
-      };
-      let image = image.map(|frame| Arc::new(RenderImage::new([frame])));
+      let image = media.image(at_ms, if large { 640 } else { 240 });
       Some((Some(media), image))
     });
     window
@@ -490,7 +549,7 @@ impl Thumbnails {
             let image = result.and_then(|(media, image)| {
               let Some(media) = media else { return image };
               if let AssetKey::File(path) = &key.asset {
-                cache.files.insert(path.clone(), FileInfo::from(&media));
+                cache.files.insert(path.clone(), media.info);
               }
               if matches!(target, Target::Strip) {
                 cache.strip_asset = Some((key.asset.clone(), media));

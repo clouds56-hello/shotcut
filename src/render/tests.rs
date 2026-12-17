@@ -1092,3 +1092,113 @@ fn layered_scene_renders_masks_spatial_order_and_titles() {
       > 160
   );
 }
+
+#[test]
+#[ignore = "checks layered decoder handoff against cold Metal pictures"]
+fn scene_stream_warms_the_incoming_stack_at_the_first_visible_sample() {
+  let work = tempfile::tempdir().unwrap();
+  let source = work.path().join("source.mp4");
+  fixture(&source);
+  let mut plan = plan(&source);
+  let clip: crate::library::Clip = serde_json::from_value(serde_json::json!({
+    "schema_version":1,"segment_id":"input","source_collection":"Test",
+    "source_file":"source.mp4","start_ms":200,"end_ms":4600,"description":"Motion"
+  }))
+  .unwrap();
+  let mut stage: crate::scene::Stage = serde_json::from_value(serde_json::json!({
+    "primary":{"hidden":true},
+    "tracks":[
+      {"id":"one","placements":[
+        {"id":"first","start_ms":0,"end_ms":114,"source":{"kind":"clip","clip_id":"input"}},
+        {"id":"next","start_ms":114,"end_ms":361,"source":{"kind":"clip","clip_id":"input"},
+         "time":{"in_ms":2340,"out_ms":2540,"rate":2.0,"repeat":true}}
+      ]},
+      {"id":"two","placements":[
+        {"id":"other","start_ms":115,"end_ms":219,"source":{"kind":"clip","clip_id":"input"},
+         "surface":{"pose":{"width":0.5,"height":0.5}},"time":{"in_ms":1266}}
+      ]},
+      {"id":"off","hidden":true,"placements":[
+        {"id":"missing","start_ms":150,"end_ms":750,"source":{"kind":"clip","clip_id":"input"}}
+      ]}
+    ]
+  }))
+  .unwrap();
+  let root = work.path();
+  let stop = AtomicBool::new(false);
+  for hidden in [false, true] {
+    stage.tracks[1].hidden = hidden;
+    plan.recipe.scene = Some(Box::new(stage.clone()));
+    plan.stack =
+      Bindings::compile(&plan.recipe, std::slice::from_ref(&clip), root, root, None).unwrap();
+    let mut cold = Renderer::preview(&plan, 192).unwrap();
+    let stats = Arc::new(Preloads::default());
+    let mut seen = vec![];
+    stream(
+      &plan,
+      82..401,
+      192,
+      View::Program,
+      &stop,
+      &stats,
+      |at, frame| {
+        let expected = cold.sample(at, View::Program, &stop)?;
+        assert!(expected.bgra == frame.bgra, "incorrect handoff at {at}");
+        seen.push(at);
+        Ok(())
+      },
+    )
+    .unwrap();
+    assert!(seen.contains(&133) && seen.contains(&366));
+    let ahead = if hidden { 1 } else { 2 };
+    assert_eq!(stats.started.load(Ordering::Relaxed), ahead);
+    assert_eq!(
+      stats.hits.load(Ordering::Relaxed) + stats.late.load(Ordering::Relaxed),
+      ahead
+    );
+    let paused = Renderer::preview(&plan, 192)
+      .unwrap()
+      .paused(133, View::Program, &stop)
+      .unwrap();
+    assert!(paused.0.bgra == cold.sample(133, View::Program, &stop).unwrap().bgra);
+  }
+}
+
+#[test]
+#[ignore = "verifies native playback of local alpha previews with FFmpeg"]
+fn alpha_movie_preview_preserves_the_clock_and_never_replaces_the_source() {
+  let temp = tempfile::tempdir().unwrap();
+  let root = temp.path();
+  let path = root.join("ink.mov");
+  let encode = |value: &str| {
+    let status = process::ffmpeg()
+      .args([
+        "-f",
+        "lavfi",
+        "-i",
+        &format!("color=c={value}@0.5:s=160x90:r=30:d=1,format=rgba"),
+      ])
+      .args(["-pix_fmt", "argb", "-c:v", "qtrle"])
+      .arg(&path)
+      .status()
+      .unwrap();
+    assert!(status.success());
+  };
+  encode("red");
+  let original = fs::read(&path).unwrap();
+  let frames = crate::thumbnails::Pictures::open(&path, None).unwrap();
+  assert_eq!(frames.info.end_ms, 1000);
+  assert_eq!(frames.info.dimensions, [160, 90]);
+  assert!(frames.image(999, 240).is_some());
+  assert!(!root.join(".clip-review").exists());
+  let preview = proxy::movie(root, &path).unwrap();
+  assert_eq!(proxy::movie(root, &path).unwrap(), preview);
+  let item = crate::media::prepare_file(&preview).unwrap();
+  assert_eq!((item.start_ms, item.end_ms), (0, 1000));
+  assert_eq!(item.dimensions, [160, 90]);
+  assert!(item.thumbnail(999).is_some());
+  assert_eq!(fs::read(&path).unwrap(), original);
+  assert!(proxy::movie(root, &preview).is_none());
+  fs::rename(&path, root.join("first.mov")).unwrap();
+  encode("blue");
+  assert_ne!(proxy::movie(root, &path).unwrap(), preview);
+}

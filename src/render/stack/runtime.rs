@@ -127,6 +127,7 @@ pub(in crate::render) struct Mixer<'a> {
   gpu: gpu::Mixer,
   context: Context<'a>,
   feeds: HashMap<String, Feed<'a>>,
+  incoming: HashMap<String, decode::WarmStream>,
 }
 
 impl<'a> Mixer<'a> {
@@ -144,7 +145,77 @@ impl<'a> Mixer<'a> {
         hardware,
       },
       feeds: HashMap::new(),
+      incoming: HashMap::new(),
     })
+  }
+
+  // Start cold video inputs together, while V1 is reading. In forward
+  // playback, fill spare slots with the nearest incoming cut on each row.
+  pub fn prepare(&mut self, stage: &Stage, time: u64, playback: Option<(u64, &Arc<Preloads>)>) {
+    // Bound speculative decoders even when dozens of tracks cut together.
+    let slots = match self.context.width {
+      ..=960 => 4,
+      961..=1440 => 2,
+      _ => 1,
+    };
+    self.incoming.retain(|_, job| job.time >= time);
+    if self.incoming.len() >= slots {
+      return;
+    }
+    let mut requests = Vec::new();
+    for track in stage.tracks.iter().filter(|t| !t.hidden) {
+      if let Some(p) = track.at(time)
+        && !self.feeds.contains_key(&p.id)
+      {
+        requests.push((time, p, None));
+      }
+      if let Some((end, stats)) = playback {
+        let i = track.placements.partition_point(|p| p.start_ms <= time);
+        if let Some(p) = track.placements.get(i)
+          && p.start_ms - time <= 1250
+        {
+          let at = clock::frame_start(clock::frame_at(p.start_ms - 1) + 1);
+          if at < end.min(p.end_ms) {
+            requests.push((at, p, Some(stats)));
+          }
+        }
+      }
+    }
+    requests.sort_by_key(|(at, _, _)| *at);
+    for (at, p, stats) in requests {
+      if self.incoming.len() >= slots {
+        break;
+      }
+      if self.incoming.contains_key(&p.id) || p.surface.hidden {
+        continue;
+      }
+      let Some(Binding {
+        duration,
+        media: Media::Video(path, offset),
+      }) = self.context.bindings.entries.get(&p.id)
+      else {
+        continue;
+      };
+      let local = at - p.start_ms;
+      if p.surface.pose_at(local).opacity <= 0. {
+        continue;
+      }
+      let source = clock::recording_ms(
+        *offset,
+        *offset + duration,
+        p.time.source_ms(local, *duration),
+      );
+      if let Some(job) = decode::WarmStream::start(
+        path,
+        at,
+        source,
+        self.context.width,
+        self.context.hardware,
+        stats,
+      ) {
+        self.incoming.insert(p.id.clone(), job);
+      }
+    }
   }
 
   pub fn coverage(&self) -> Coverage {
@@ -177,15 +248,27 @@ impl<'a> Mixer<'a> {
         (!p.surface.hidden && pose.opacity > 0.).then_some((p, local, pose))
       })
       .collect();
-    self
-      .feeds
-      .retain(|id, _| active.iter().any(|(p, ..)| p.id == *id));
+    let mut retirement = self.incoming.values().filter(|job| job.time == time);
+    self.feeds.retain(|id, feed| {
+      if active.iter().any(|(p, ..)| p.id == *id) {
+        return true;
+      }
+      if let Some(stream) = feed.stream.take()
+        && let Some(job) = retirement.next()
+      {
+        job.retire(stream);
+      }
+      false
+    });
     for &(p, local, _) in &active {
       check(cancel)?;
-      self
-        .feeds
-        .entry(p.id.clone())
-        .or_default()
+      let feed = self.feeds.entry(p.id.clone()).or_default();
+      if let Some(job) = self.incoming.remove(&p.id)
+        && job.time == time
+      {
+        feed.stream = job.receive(cancel)?;
+      }
+      feed
         .sample(&self.context, p, local, cancel)
         .map_err(|e| format!("Layer {}: {e}", p.id))?;
     }

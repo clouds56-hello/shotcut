@@ -308,6 +308,7 @@ impl Review {
           })
         },
       )
+      .when(self.source_proxy(), |bar| bar.child(proxy_label()))
       .child(if let Some(status) = self.scene_readout(space) {
         div()
           .flex_1()

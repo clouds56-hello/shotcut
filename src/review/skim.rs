@@ -70,7 +70,7 @@ pub(super) struct Skimmer {
   pub(super) disabled: bool,
   target: Option<Target>,
   preview: Option<Preview>,
-  asset: Option<media::PreparedMedia>,
+  asset: Option<crate::thumbnails::Pictures>,
   generation: u64,
   busy: bool,
   failed: bool,
@@ -551,22 +551,11 @@ impl Review {
           let work = cx.background_spawn(async move {
             let media = prepared.or_else(|| {
               let (path, clip) = source?;
-              match clip {
-                Some(clip) => media::prepare_media(&path, &clip).ok(),
-                None => media::prepare_file(&path).ok(),
-              }
+              crate::thumbnails::Pictures::open(&path, clip.as_ref())
             })?;
-            let actual = target.source_ms.clamp(media.start_ms, media.end_ms - 1);
-            let frame = if large {
-              media.skim_frame(actual)
-            } else {
-              media.thumbnail(actual)
-            };
-            Some((
-              media,
-              actual,
-              frame.map(|frame| Arc::new(RenderImage::new([frame]))),
-            ))
+            let actual = media.clamp(target.source_ms);
+            let frame = media.image(actual, if large { 960 } else { 240 });
+            Some((media, actual, frame))
           });
           Some((request, work))
         }) else {
@@ -582,7 +571,7 @@ impl Review {
               | Item::Pool(studio::PoolItem::File(index)) = request.target.item
                 && let Some(path) = view.files.path(index)
               {
-                view.thumbnails.remember_file(path, &asset);
+                view.thumbnails.remember_file_info(path, asset.info);
               }
               skim.asset = Some(asset);
               frame.map(|image| Preview {

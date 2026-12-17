@@ -372,10 +372,11 @@ impl Review {
     let generation = comparison.generation;
     comparison.busy[slot] = true;
     pane.error = None;
+    let root = self.clips_dir.clone();
     let work = cx.background_spawn(async move {
       let mut asset = match (prepared, source) {
         (Some(asset), _) => asset,
-        (_, Some(source)) => media::prepare_media(&path, &source)?,
+        (_, Some(source)) => media::preview(&root, &path, Some(&source))?,
         _ => return Err("Source unavailable.".to_owned()),
       };
       // Only the edge facing the current join can expand. The far edge
