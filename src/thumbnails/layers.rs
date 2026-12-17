@@ -105,7 +105,7 @@ impl Thumbnails {
     kind: LayerSample,
     display_width: f32,
     decode: bool,
-  ) -> (Vec<Picture>, Option<LayerBatch>) {
+  ) -> (Vec<TileImage>, Option<LayerBatch>) {
     let mut cache = self.0.borrow_mut();
     let store = &mut cache.layers;
     let schedule = decode
@@ -133,9 +133,9 @@ impl Thumbnails {
         let refine = image
           .as_ref()
           .is_some_and(|i| i.size(0).width.0 < width as i32);
-        (image.clone(), refine)
+        (image.clone().ok_or(Missing::Unavailable), refine)
       } else {
-        (None, true)
+        (Err(Missing::Waiting), true)
       };
       if needed && schedule && missing.last() != Some(&at) {
         missing.push(at)
@@ -458,10 +458,10 @@ mod tests {
         .insert(k.clone(), 200, LayerSample::Exact, None);
     }
     let (cover, batch) = images.layer_strip(&k, &[100], LayerSample::Poster, 18., true);
-    assert!(cover[0].is_none());
+    assert_eq!(cover[0], Err(Missing::Waiting));
     assert_eq!(batch.unwrap().kind, LayerSample::Poster);
     let (low, playing) = images.layer_strip(&k, &[100], LayerSample::Exact, 160., false);
-    assert!(low[0].is_some() && playing.is_none());
+    assert!(low[0].is_ok() && playing.is_none());
     assert!(
       images
         .layer_strip(&k, &[100], LayerSample::Exact, 18., true)
@@ -469,7 +469,9 @@ mod tests {
         .is_none()
     );
     let (visible, batch) = images.layer_strip(&k, &[100, 200, 300], LayerSample::Exact, 160., true);
-    assert!(visible[0].is_some());
+    assert!(visible[0].is_ok());
+    assert_eq!(visible[1], Err(Missing::Unavailable));
+    assert_eq!(visible[2], Err(Missing::Waiting));
     let batch = batch.unwrap();
     assert_eq!(batch.missing, [100, 300]);
     assert_eq!(images.layer_poster_time(&k), Some(155));

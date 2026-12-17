@@ -120,6 +120,7 @@ pub(super) enum Icon {
   Check,
   Save,
   Pending,
+  ImageOff,
   Trash,
   PlayFromStart,
   AddMusic,
@@ -174,6 +175,9 @@ impl Icon {
       Self::PanelLeft => glyph!("M2 3h16v14H2z M7 3v14 M4.5 6v8"),
       Self::Assets => glyph!(
         "M9 15H2V4h9 M2 13l4-4 3 3 M17 12V3l-4 1v10 M13 14a2 1.5 0 1 1-4 0 2 1.5 0 1 1 4 0 M17 12a2 1.5 0 1 1-4 0 2 1.5 0 1 1 4 0"
+      ),
+      Self::ImageOff => glyph!(
+        "M2 2l16 16 M5 3h13v12 M15 17H2V5 M2 14l4-4 3 3 1-1 M14 7a1.2 1.2 0 1 1-2.4 0 1.2 1.2 0 1 1 2.4 0"
       ),
       Self::Image => {
         glyph!("M2 3h16v14H2z M2 14l5-5 4 4 3-3 4 4 M14 7a1.2 1.2 0 1 1-2.4 0 1.2 1.2 0 1 1 2.4 0")

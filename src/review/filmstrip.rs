@@ -1,6 +1,28 @@
 use super::viewport::Viewport;
 use crate::review::timeline::Span;
+use crate::thumbnails::{Missing, TileImage};
 use std::ops::Range;
+use std::sync::Arc;
+
+// No spinner. Samples can wait for a pause, or for a free decoder.
+// A small static cue keeps real gaps visually distinct from blank tiles.
+pub(super) fn placeholder(why: Missing, width: f32, height: f32) -> gpui::Div {
+  use super::{GOLD, Icon, MUTED};
+  use gpui::{div, prelude::*, px};
+  let (icon, color) = match why {
+    Missing::Waiting => (Icon::Pending, MUTED),
+    Missing::Unavailable => (Icon::ImageOff, GOLD),
+  };
+  div()
+    .w(px(width))
+    .h(px(height))
+    .flex()
+    .items_center()
+    .justify_center()
+    .when(width >= 18. && height >= 15., |d| {
+      d.child(icon.glyph(color).size(px(13.)))
+    })
+}
 
 pub(super) const MIN_PAIR_WIDTH: f32 = 38.;
 
@@ -20,6 +42,34 @@ pub(super) struct Tile {
 }
 
 impl Tile {
+  // One indicator per continuous blank span. Do not bridge the open
+  // space between two edge samples or combine individual poster copies.
+  pub(super) fn display(
+    tiles: Vec<Self>,
+    samples: Vec<TileImage>,
+    poster: Option<&Arc<gpui::RenderImage>>,
+  ) -> impl Iterator<Item = (Self, TileImage)> {
+    let mut pairs = tiles.into_iter().zip(samples).peekable();
+    std::iter::from_fn(move || {
+      let (mut tile, sample) = pairs.next()?;
+      if let Err(reason) = &sample {
+        if *reason == Missing::Waiting
+          && let Some(poster) = poster
+        {
+          return Some((tile, Ok(poster.clone())));
+        }
+        while let Some((next, Err(why))) = pairs.peek() {
+          if why != reason || (tile.left + tile.width - next.left).abs() > 0.01 {
+            break;
+          }
+          tile.width = next.left + next.width - tile.left;
+          pairs.next();
+        }
+      }
+      Some((tile, sample))
+    })
+  }
+
   // These tiles have absolute positions. Request distant frames first so
   // the whole recording becomes recognizable while the gaps fill in.
   pub(super) fn progressive(tiles: &[Self]) -> impl Iterator<Item = &Self> {
@@ -199,6 +249,29 @@ impl FrameGrid {
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  #[test]
+  fn placeholders_preserve_independent_failures_and_space_between_samples() {
+    let tiles = [0., 24., 48., 72., 140.].map(|left| Tile {
+      source_ms: 0,
+      left,
+      width: 24.,
+    });
+    let mut samples = vec![Err(Missing::Waiting); 5];
+    samples[2] = Err(Missing::Unavailable);
+    let geometry: Vec<_> = Tile::display(tiles.into(), samples, None)
+      .map(|(t, frame)| (t.left, t.width, frame.unwrap_err()))
+      .collect();
+    assert_eq!(
+      geometry,
+      [
+        (0., 48., Missing::Waiting),
+        (48., 24., Missing::Unavailable),
+        (72., 24., Missing::Waiting),
+        (140., 24., Missing::Waiting)
+      ]
+    );
+  }
 
   #[test]
   fn early_frames_cover_each_quarter_without_changing_tile_positions() {

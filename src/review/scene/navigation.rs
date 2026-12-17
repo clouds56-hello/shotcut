@@ -1,4 +1,5 @@
 //! Navigate placements on one track without treating a gap as an edit target.
+mod gap;
 use super::layers::{measured, name};
 use super::view::{info, line};
 use super::*;
@@ -60,18 +61,17 @@ impl Review {
   }
 
   fn neighbors<'a>(&self, track: &'a Track) -> Neighbors<'a> {
+    self.track_at(track, self.scene_time())
+  }
+
+  fn track_at<'a>(&self, track: &'a Track, at: u64) -> Neighbors<'a> {
     let pin = self
       .tape
       .layers
       .pin_preview
       .as_ref()
       .filter(|_| self.layer_comparison() == Some(&track.id));
-    Neighbors::at(
-      track,
-      self.scene_time(),
-      self.tape.duration(),
-      pin.map(|p| p.id.as_str()),
-    )
+    Neighbors::at(track, at, self.tape.duration(), pin.map(|p| p.id.as_str()))
   }
 
   pub(in crate::review) fn layer_navigation(&self) -> Option<Value> {
@@ -109,9 +109,19 @@ impl Review {
       .neighbors(track)
       .target(forward)
       .ok_or("No placement in that direction on this track.")?;
-    let keep_pair = self.layer_comparison() == Some(&track.id);
-    let id = item.id.clone();
-    let time = item.start_ms;
+    self.visit_placement(track.id.clone(), item.id.clone(), item.start_ms, w, cx);
+    Ok(())
+  }
+
+  fn visit_placement(
+    &mut self,
+    track: String,
+    id: String,
+    time: u64,
+    w: &mut Window,
+    cx: &mut Context<Self>,
+  ) {
+    let keep_pair = self.layer_comparison() == Some(&track);
     self.select_timeline(cx);
     self.seek_tape(time, 0., cx);
     if keep_pair {
@@ -123,7 +133,6 @@ impl Review {
     } else {
       self.select_layer(id, w, cx);
     }
-    Ok(())
   }
 
   pub(in crate::review) fn track_number_button(
@@ -199,7 +208,7 @@ impl Review {
     let at = self.scene_time();
     // A track header works even when horizontal zoom puts all its pictures
     // outside the viewport. Use the closest available end of a gap.
-    let n = Neighbors::at(track, at, self.tape.duration(), None);
+    let n = self.neighbors(track);
     let destination = n.current.map(|p| (p, at)).or_else(|| {
       [
         n.previous.map(|p| (p, p.end_ms - 1)),

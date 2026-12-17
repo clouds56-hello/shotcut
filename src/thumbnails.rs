@@ -34,6 +34,15 @@ pub(crate) fn decode_order(count: usize) -> Vec<usize> {
   indices
 }
 
+// An empty slot may still get a frame. Once a decode has failed, a
+// cached miss stays unavailable until the source changes or is evicted.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Missing {
+  Waiting,
+  Unavailable,
+}
+pub(crate) type TileImage = Result<Arc<RenderImage>, Missing>;
+
 #[derive(Default)]
 pub struct Thumbnails(Rc<RefCell<Cache>>);
 
@@ -252,14 +261,16 @@ impl Thumbnails {
     at_ms: u64,
     window: &Window,
     cx: &App,
-  ) -> Option<Arc<RenderImage>> {
-    self.request(
-      Source::Clip(source_dir?, clip),
-      at_ms,
-      Target::Primary,
-      window,
-      cx,
-    )
+  ) -> TileImage {
+    self
+      .request_sample(
+        Source::Clip(source_dir.ok_or(Missing::Unavailable)?, clip),
+        at_ms,
+        Target::Primary,
+        window,
+        cx,
+      )
+      .map(|(_, image)| image)
   }
 
   pub fn clip_frame(
@@ -290,13 +301,15 @@ impl Thumbnails {
     window: &Window,
     cx: &App,
   ) -> Option<(u64, Arc<RenderImage>)> {
-    self.request_sample(
-      Source::Layer(key, &plan),
-      at_ms,
-      Target::tile(width, window.viewport_size().height.into()),
-      window,
-      cx,
-    )
+    self
+      .request_sample(
+        Source::Layer(key, &plan),
+        at_ms,
+        Target::tile(width, window.viewport_size().height.into()),
+        window,
+        cx,
+      )
+      .ok()
   }
 
   // The hover card can finish before the strip, and a particularly
@@ -362,6 +375,22 @@ impl Thumbnails {
     window: &Window,
     cx: &App,
   ) -> Vec<Option<Arc<RenderImage>>> {
+    self
+      .timeline_strip(source_dir, clip, count, source_ms, window, cx)
+      .into_iter()
+      .map(Result::ok)
+      .collect()
+  }
+
+  pub(crate) fn timeline_strip(
+    &self,
+    source_dir: Option<&Path>,
+    clip: &Clip,
+    count: usize,
+    source_ms: impl Fn(usize) -> u64,
+    window: &Window,
+    cx: &App,
+  ) -> Vec<TileImage> {
     self.strip_frames(
       source_dir.map(|dir| Source::Clip(dir, clip)),
       count,
@@ -378,11 +407,13 @@ impl Thumbnails {
     source_ms: impl Fn(usize) -> u64,
     window: &Window,
     cx: &App,
-  ) -> Vec<Option<Arc<RenderImage>>> {
-    let mut images = vec![None; count];
+  ) -> Vec<TileImage> {
+    let mut images = vec![Err(Missing::Unavailable); count];
     if let Some(source) = source {
       for index in decode_order(count) {
-        images[index] = self.request(source, source_ms(index), Target::Strip, window, cx);
+        images[index] = self
+          .request_sample(source, source_ms(index), Target::Strip, window, cx)
+          .map(|(_, image)| image);
       }
     }
     images
@@ -455,7 +486,11 @@ impl Thumbnails {
     window: &Window,
     cx: &App,
   ) -> Vec<Option<Arc<RenderImage>>> {
-    self.strip_frames(Some(Source::File(path)), count, source_ms, window, cx)
+    self
+      .strip_frames(Some(Source::File(path)), count, source_ms, window, cx)
+      .into_iter()
+      .map(Result::ok)
+      .collect()
   }
 
   fn request(
@@ -468,6 +503,7 @@ impl Thumbnails {
   ) -> Option<Arc<RenderImage>> {
     self
       .request_sample(source, at_ms, target, window, cx)
+      .ok()
       .map(|(_, image)| image)
   }
 
@@ -478,7 +514,7 @@ impl Thumbnails {
     target: Target,
     window: &Window,
     cx: &App,
-  ) -> Option<(u64, Arc<RenderImage>)> {
+  ) -> Result<(u64, Arc<RenderImage>), Missing> {
     let (at_ms, poster) = match source {
       Source::Layer(..) | Source::Render(_) => (at_ms, true),
       Source::Image(_) => (0, true),
@@ -509,11 +545,12 @@ impl Thumbnails {
     {
       return frame
         .sample()
-        .or_else(|| Cache::touch(&mut cache.frames, requested)?.sample());
+        .or_else(|| Cache::touch(&mut cache.frames, requested)?.sample())
+        .ok_or(Missing::Unavailable);
     }
     let fallback = if let Some(frame) = Cache::touch(&mut cache.frames, requested) {
       if !large {
-        return frame.sample();
+        return frame.sample().ok_or(Missing::Unavailable);
       }
       frame.sample()
     } else {
@@ -532,7 +569,7 @@ impl Thumbnails {
       || cache.strip.as_ref().is_some_and(requested)
       || cache.primary.iter().any(requested)
     {
-      return fallback;
+      return fallback.ok_or(Missing::Waiting);
     }
     let key = FrameKey {
       asset: match source {
@@ -643,7 +680,7 @@ impl Thumbnails {
         });
       })
       .detach();
-    fallback
+    fallback.ok_or(Missing::Waiting)
   }
 }
 

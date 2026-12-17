@@ -16,7 +16,7 @@ pub(super) struct Strip {
   grid: FrameGrid,
   width: f32,
   height: f32,
-  dense: bool,
+  visible: std::ops::Range<usize>,
 }
 
 impl Strip {
@@ -39,8 +39,12 @@ impl Strip {
       grid,
       width,
       height,
-      dense: count > ROW_LIMIT,
+      visible: start..end,
     }
+  }
+
+  pub(super) fn visible(&self) -> std::ops::Range<usize> {
+    self.visible.clone()
   }
 
   pub(super) fn include(&self, left: f32, right: f32, focus: bool) -> bool {
@@ -48,7 +52,7 @@ impl Strip {
       return false;
     }
     let bucket = |x: f32| (x / self.width * (ROW_LIMIT - 2) as f32 + 0.5).floor();
-    !self.dense || focus || bucket(left) != bucket(right)
+    self.visible.len() <= ROW_LIMIT || focus || bucket(left) != bucket(right)
   }
 
   fn tiles(&mut self, p: &Placement, span: f32, still: bool, wide: Option<f32>) -> Vec<Tile> {
@@ -127,18 +131,15 @@ impl Strip {
       requests.push((batch, p))
     }
     let pictures = div().absolute().inset_0().overflow_hidden().children(
-      tiles.into_iter().zip(frames).filter_map(|(tile, frame)| {
+      Tile::display(tiles, frames, None).map(|(tile, frame)| {
         let width = (tile.width - 1.).max(1.);
-        Some(
-          div()
-            .absolute()
-            .top_0()
-            .left(px(tile.left))
+        let body = match frame {
+          Ok(picture) => div()
             .w(px(width))
             .h(px(self.height))
             .overflow_hidden()
             .child(
-              img(frame?)
+              img(picture)
                 .size_full()
                 .aspect_ratio(width / self.height)
                 .object_fit(if wide.is_some() {
@@ -147,7 +148,9 @@ impl Strip {
                   ObjectFit::Cover
                 }),
             ),
-        )
+          Err(reason) => crate::review::filmstrip::placeholder(reason, width, self.height),
+        };
+        body.absolute().top_0().left(px(tile.left))
       }),
     );
     (pictures, wide.is_some())

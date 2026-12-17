@@ -226,10 +226,12 @@ impl Review {
         .h_full()
         .overflow_hidden()
         .bg(rgb(0x111519));
-      for (j, p) in t.placements.iter().enumerate() {
-        if p.start_ms >= viewport.end() || p.end_ms <= viewport.start() {
-          continue;
-        }
+      let visible = strip.visible();
+      if onscreen && visible.is_empty() {
+        bars = bars.children(self.track_gap(t, i, viewport, width, cx));
+      }
+      for j in visible {
+        let p = &t.placements[j];
         let left = pixel(p.start_ms.max(viewport.start()));
         let right = pixel(p.end_ms.min(viewport.end()));
         let selected = selected == Some(&p.id);

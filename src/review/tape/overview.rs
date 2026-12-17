@@ -4,7 +4,7 @@ use super::{
 };
 
 mod recording_bands;
-use crate::review::filmstrip::FrameGrid;
+use crate::review::filmstrip::{FrameGrid, Tile, placeholder};
 use crate::{
   session::TimelineThumbnails,
   thumbnails::{ROW_LIMIT, TAPE_THUMBNAILS, decode_order},
@@ -357,13 +357,11 @@ impl Review {
         let range = timing.placement_range(i);
         let at = item.source_at(range.start + (range.end - range.start) / 2);
         let source = self.clip_at(item.index);
-        if let Some(image) =
+        let image =
           self
             .thumbnails
-            .primary_frame(self.source_dir.as_deref(), source, at, window, cx)
-        {
-          posters.insert(i, image);
-        }
+            .primary_frame(self.source_dir.as_deref(), source, at, window, cx);
+        posters.insert(i, image);
       }
     }
     let cells = (if dense.is_some() { 0..0 } else { visible }).filter_map(|i| {
@@ -392,15 +390,24 @@ impl Review {
       });
       let show = show_thumbnail(i, left, right);
       let still = show && source.image_sha256.is_some();
-      let image = if overview {
+      let poster = if overview {
         posters.remove(&i)
       } else if show && (still || thumbnails == TimelineThumbnails::Filmstrip) {
         let midpoint = entry.source_at(span.start + (span.end - span.start) / 2);
-        self
-          .thumbnails
-          .clip_frame(self.source_dir.as_deref(), source, midpoint, window, cx)
+        Some(self.thumbnails.primary_frame(
+          self.source_dir.as_deref(),
+          source,
+          midpoint,
+          window,
+          cx,
+        ))
       } else {
         None
+      };
+      let (image, missing) = match poster {
+        Some(Ok(image)) => (Some(image), None),
+        Some(Err(why)) => (None, Some(why)),
+        None => (None, None),
       };
       let file_boundary = !preview && span.start >= viewport.start() && tape.recording_boundary(i);
       let band = if selected {
@@ -484,7 +491,20 @@ impl Review {
       // Keep the same label and cell geometry while the poster gives way to
       // individual frames. Source Tape uses the same grid in compact windows.
       let pictured = tiles.is_some() || image.is_some();
-      let cell = if still {
+      let cell = if let Some(why) = missing {
+        let area = poster_area();
+        let visible = area.start.max(0.)..area.end.min(track_width);
+        cell.child(
+          placeholder(
+            why,
+            (visible.end - visible.start - 1.).max(1.),
+            frame_height,
+          )
+          .absolute()
+          .top_0()
+          .left(px(visible.start - left)),
+        )
+      } else if still {
         let area = poster_area();
         cell.child(
           timeline::still_strip(
@@ -498,7 +518,7 @@ impl Review {
           .left(px(area.start - left)),
         )
       } else if let Some(tiles) = tiles {
-        let images = self.thumbnails.strip(
+        let images = self.thumbnails.timeline_strip(
           self.source_dir.as_deref(),
           source,
           tiles.len(),
@@ -506,15 +526,16 @@ impl Review {
           window,
           cx,
         );
-        cell.children(tiles.into_iter().zip(images).filter_map(|(tile, frame)| {
-          let frame = frame.or_else(|| image.clone())?;
-          Some(
-            tape_image(frame, (tile.width - 1.).max(1.), frame_height)
-              .absolute()
-              .top_0()
-              .left(px(tile.left)),
-          )
-        }))
+        cell.children(
+          Tile::display(tiles, images, image.as_ref()).map(|(tile, frame)| {
+            let width = (tile.width - 1.).max(1.);
+            let body = match frame {
+              Ok(frame) => tape_image(frame, width, frame_height),
+              Err(why) => placeholder(why, width, frame_height),
+            };
+            body.absolute().top_0().left(px(tile.left))
+          }),
+        )
       } else if let Some(frame) = image {
         cell.child(
           tape_image(frame, (cell_width - 1.).max(1.), frame_height)
