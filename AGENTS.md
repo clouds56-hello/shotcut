@@ -1,3 +1,11 @@
+# Goal completion and product quality
+
+- Before implementation, write down the user's intended outcome, the workflows that must work end to end and what would count as a failure. Keep these criteria tied to the original request as the work is split into milestones.
+- Treat implementation, integration, review and polish as distinct stages. Passing tests, a successful build, a commit or a working demo closes a milestone. Each goal still needs a separate acceptance review.
+- Review the integrated result from the user's perspective with representative projects or realistic fixtures. Inspect actual output and interaction, including transitions between states, edge cases and related workflows. Treat a reported example as a starting point and look for the same problem elsewhere.
+- Proactively find and fix friction, inconsistent behavior and quality gaps. Repeat the affected workflows after each pass and look for regressions. Continue while another pass can materially improve the requested outcome. Do not wait for the user to identify the next flaw.
+- Before marking a goal complete, revisit the original outcome and report what was exercised, what improved and any remaining limitations. Keep the goal open while required work or meaningful verification remains. Surface blockers and scope decisions explicitly. Never silently turn unfinished requirements into follow-up items.
+
 # Interface conventions
 
 - Prefer an icon over a text label for familiar actions, especially buttons. Reuse the same icon for the same action across the editor.
