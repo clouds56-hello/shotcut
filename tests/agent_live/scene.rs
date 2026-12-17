@@ -987,6 +987,59 @@ fn scene_input_strips_follow_time_edits_and_display_preferences() {
 
 #[cfg(feature = "visual-tests")]
 #[test]
+#[ignore = "measures a wide transparent source in both strip layouts offscreen"]
+fn wide_input_strip_keeps_both_edges_at_a_readable_height() {
+  let (_folder, root, mut v) = fixture();
+  let paths = ["start.png", "end.png"].map(|name| root.join(name));
+  for path in &paths {
+    image::RgbaImage::from_fn(512, 64, |x, _| {
+      image::Rgba(match x {
+        ..96 => [248, 6, 8, 255],
+        416.. => [9, 249, 7, 255],
+        _ => [0, 0, 0, 0],
+      })
+    })
+    .save(path)
+    .unwrap();
+  }
+  let frames = v.change(json!({"op":"scene","action":"import_frames","paths":paths,"fps":2}));
+  v.change(json!({"op":"scene","action":"apply","edits":[
+    {"action":"track","id":"type"},
+    {"action":"insert","track":"type","placement":{"id":"banner","start_ms":0,"end_ms":1900,
+      "source":frames["source"],"surface":{"pose":{"width":0.2,"height":0.15}}}}
+  ]}));
+  let history = v.state["edit"]["history"].clone();
+  for mode in ["filmstrip", "head_tail"] {
+    v.change(json!({"op":"view","timeline_thumbnails":mode,"zoom":"fit","video_height":62}));
+    let mut rows = [0, 0];
+    for _ in 0..7 {
+      let im = v.capture();
+      let top = play_button_y(&v, &im) + 68;
+      rows = [0, 0];
+      for y in top..top + 55 {
+        let mut line = [0, 0];
+        for x in 115..im.width() - 12 {
+          match im.get_pixel(x, y).0 {
+            [190..=255, ..=35, ..=35] => line[0] += 1,
+            [..=35, 190..=255, ..=35] => line[1] += 1,
+            _ => {}
+          }
+        }
+        for i in 0..2 {
+          rows[i] += usize::from(line[i] > 14)
+        }
+      }
+      if rows.iter().all(|r| *r >= 22) {
+        break;
+      }
+    }
+    assert!(rows.iter().all(|r| *r >= 22), "{mode} {rows:?}");
+    assert_eq!(v.state["edit"]["history"], history);
+  }
+}
+
+#[cfg(feature = "visual-tests")]
+#[test]
 #[ignore = "reviews an alpha movie in a private native window"]
 fn scene_alpha_movie_can_skim_match_and_return_on_its_own_clock() {
   let folder = tempfile::tempdir().unwrap();

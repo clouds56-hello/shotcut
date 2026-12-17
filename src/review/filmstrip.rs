@@ -97,7 +97,7 @@ impl FrameGrid {
     span: Range<u64>,
     source_at: impl Fn(u64) -> u64,
     cell: f32,
-    height: f32,
+    frame_width: f32,
   ) -> Vec<Tile> {
     use crate::review::playhead::frame_edge;
     let first = if span.start == 0 {
@@ -108,7 +108,7 @@ impl FrameGrid {
     let head = source_at(if first < span.end { first } else { span.start });
     let tail = source_at(frame_edge(span.end, true).max(span.start));
     let pair = self.remaining > 0 && cell >= MIN_PAIR_WIDTH && head != tail;
-    let width = (cell / if pair { 2. } else { 1. }).min(height * 16. / 9.);
+    let width = (cell / if pair { 2. } else { 1. }).min(frame_width);
     let mut tiles = vec![Tile {
       source_ms: head,
       left: 0.,

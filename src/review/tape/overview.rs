@@ -411,7 +411,8 @@ impl Review {
         let area = poster_area();
         // Sample the same edit edges even when the thumbnails move inward.
         let width = area.end - area.start;
-        let mut tiles = grid.head_tail(span, |t| entry.source_at(t), width, frame_height);
+        let mut tiles =
+          grid.head_tail(span, |t| entry.source_at(t), width, frame_height * 16. / 9.);
         for tile in &mut tiles {
           tile.left += area.start - left;
         }

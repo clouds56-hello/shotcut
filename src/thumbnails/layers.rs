@@ -16,6 +16,7 @@ pub(super) struct StripCache {
   clock: u64,
   entries: HashMap<(Arc<str>, u64), (u64, Picture)>,
   loading: HashSet<Arc<str>>,
+  wide: HashMap<Arc<str>, f32>,
 }
 
 impl StripCache {
@@ -25,6 +26,7 @@ impl StripCache {
   }
 
   pub(super) fn clear(&mut self, cx: &mut App) {
+    self.wide.clear();
     for (_, (_, image)) in self.entries.drain() {
       if let Some(image) = image {
         cx.drop_image(image, None)
@@ -34,21 +36,32 @@ impl StripCache {
 
   fn insert(&mut self, key: Arc<str>, at: u64, image: Picture) -> Picture {
     self.clock += 1;
-    self.entries.insert((key, at), (self.clock, image));
+    if let Some((_, old)) = self.entries.insert((key, at), (self.clock, image)) {
+      return old;
+    }
     if self.entries.len() <= LIMIT {
       return None;
     }
     let oldest = self.entries.iter().min_by_key(|(_, v)| v.0)?.0.clone();
-    self.entries.remove(&oldest)?.1
+    let image = self.entries.remove(&oldest)?.1;
+    if self.wide.contains_key(&oldest.0) && !self.entries.keys().any(|(k, _)| *k == oldest.0) {
+      self.wide.remove(&oldest.0);
+    }
+    image
   }
 }
 
 pub(crate) struct LayerBatch {
   key: Arc<str>,
   missing: Vec<u64>,
+  width: u32,
 }
 
 impl Thumbnails {
+  pub(crate) fn wide_input(&self, key: &str) -> Option<f32> {
+    self.0.borrow().layers.wide.get(key).copied()
+  }
+
   pub(crate) fn layer_strip(
     &self,
     key: &Arc<str>,
@@ -58,25 +71,36 @@ impl Thumbnails {
     let mut cache = self.0.borrow_mut();
     let store = &mut cache.layers;
     let schedule = decode && store.loading.len() < 2 && !store.loading.contains(key);
+    // Discover dimensions from normal samples. Refine only the frames
+    // that are still visible after the source changes the grid pitch.
+    let width = match store.wide.get(key) {
+      Some(&ratio) if ratio >= 5. => WIDTH * 3,
+      Some(_) => WIDTH * 2,
+      None => WIDTH,
+    };
     let mut missing = vec![];
     let mut images = Vec::with_capacity(times.len());
     for &at in times {
       let entry = store.entries.get_mut(&(key.clone(), at));
-      let image = if let Some((used, image)) = entry {
+      let (image, needed) = if let Some((used, image)) = entry {
         store.clock += 1;
         *used = store.clock;
-        image.clone()
+        let refine = image
+          .as_ref()
+          .is_some_and(|i| i.size(0).width.0 < width as i32);
+        (image.clone(), refine)
       } else {
-        if schedule && missing.last() != Some(&at) {
-          missing.push(at)
-        }
-        None
+        (None, true)
       };
+      if needed && schedule && missing.last() != Some(&at) {
+        missing.push(at)
+      }
       images.push(image);
     }
     let batch = (!missing.is_empty()).then(|| LayerBatch {
       key: key.clone(),
       missing,
+      width,
     });
     (images, batch)
   }
@@ -110,7 +134,11 @@ impl Thumbnails {
     window: &Window,
     cx: &App,
   ) {
-    let LayerBatch { key, mut missing } = batch;
+    let LayerBatch {
+      key,
+      mut missing,
+      width,
+    } = batch;
     if missing.len() > BATCH {
       missing = decode_order(missing.len())
         .into_iter()
@@ -123,21 +151,35 @@ impl Thumbnails {
     let cache = self.0.clone();
     let task = cx.background_spawn(async move {
       let mut frames = input
-        .and_then(|s| s.frames(&missing, WIDTH).ok())
+        .and_then(|s| s.frames(&missing, width).ok())
         .unwrap_or_default()
         .into_iter();
-      missing
+      let mut wide = None;
+      let samples = missing
         .into_iter()
-        .map(|at| (at, frames.next().flatten().and_then(thumbnail)))
-        .collect::<Vec<_>>()
+        .map(|at| {
+          let image = frames.next().flatten().and_then(|input| {
+            let mut frame = input.picture;
+            if let Some(ratio) = trim_wide_input(&mut frame, input.source_size) {
+              wide.get_or_insert(ratio);
+            }
+            thumbnail(frame)
+          });
+          (at, image)
+        })
+        .collect::<Vec<_>>();
+      (samples, wide)
     });
     window
       .spawn(cx, async move |cx| {
-        let result = task.await;
+        let (result, wide) = task.await;
         let _ = cx.update(|window, cx| {
           let mut cache = cache.borrow_mut();
           cache.layers.loading.remove(&key);
           if cache.generation == generation {
+            if let Some(ratio) = wide {
+              cache.layers.wide.entry(key.clone()).or_insert(ratio);
+            }
             for (at, frame) in result {
               if let Some(old) = cache.layers.insert(key.clone(), at, frame) {
                 cx.drop_image(old, Some(window));
@@ -151,16 +193,38 @@ impl Thumbnails {
   }
 }
 
+// The isolated renderer contains the source in a 16:9 frame. Remove
+// only those fit margins, never padding authored in the source itself.
+// A transparent first frame must give the same geometry as a later one.
+fn trim_wide_input(frame: &mut Frame, source: Option<(u32, u32)>) -> Option<f32> {
+  let (w, h) = source?;
+  if h == 0 || u64::from(w) * 2 < u64::from(h) * 5 {
+    return None;
+  }
+  let fitted = (u64::from(frame.width) * u64::from(h)).div_ceil(u64::from(w)) as u32;
+  let trim = frame.height.saturating_sub(fitted) / 2;
+  if trim > 0 {
+    let row = frame.width as usize * 4;
+    let inset = trim as usize * row;
+    let len = frame.bgra.len();
+    frame.bgra.copy_within(inset..len - inset, 0);
+    frame.bgra.truncate(len - 2 * inset);
+    frame.bgra.shrink_to_fit();
+    frame.height -= trim * 2;
+  }
+  Some(w as f32 / h as f32)
+}
+
 // Metal returns premultiplied BGRA. Keep a subdued transparency grid in
 // the thumbnail only so a black matte and a transparent hole stay distinct.
 pub(super) fn thumbnail(mut f: Frame) -> Picture {
+  let cell = (f.width as usize / 16).min(f.height as usize / 4).max(1);
   for (index, pixel) in f.bgra.as_chunks_mut::<4>().0.iter_mut().enumerate() {
     if pixel[3] == 255 {
       continue;
     }
     let x = index % f.width as usize;
     let y = index / f.width as usize;
-    let cell = (f.width as usize / 16).max(1);
     let base = if ((x / cell) ^ (y / cell)) & 1 == 0 {
       40
     } else {
@@ -174,4 +238,69 @@ pub(super) fn thumbnail(mut f: Frame) -> Picture {
   }
   let pixels = image::RgbaImage::from_raw(f.width, f.height, f.bgra)?;
   Some(Arc::new(RenderImage::new([image::Frame::new(pixels)])))
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  fn blank(width: u32) -> Frame {
+    let height = width * 9 / 16;
+    Frame {
+      width,
+      height,
+      bgra: vec![0; (width * height * 4) as usize],
+    }
+  }
+
+  #[test]
+  fn wide_samples_trim_only_the_fit_margins_even_when_empty() {
+    let mut frame = blank(128);
+    assert_eq!(trim_wide_input(&mut frame, Some((512, 64))), Some(8.));
+    assert_eq!((frame.width, frame.height), (128, 16));
+    assert_eq!(frame.bgra.len(), 128 * 16 * 4);
+    let mut dots = blank(128);
+    for (x, y) in [(0, 28), (127, 43)] {
+      dots.bgra[(y * 128 + x) * 4 + 3] = 255;
+    }
+    trim_wide_input(&mut dots, Some((512, 64)));
+    assert_eq!(dots.bgra[3], 255);
+    assert_eq!(dots.bgra.last(), Some(&255));
+    for size in [None, Some((512, 0)), Some((1920, 1080)), Some((1080, 1920))] {
+      let mut picture = blank(128);
+      assert_eq!(trim_wide_input(&mut picture, size), None);
+      assert_eq!(picture.height, 72);
+    }
+  }
+
+  #[test]
+  fn discovery_updates_only_visible_samples_once_and_releases_shape_on_eviction() {
+    let images = Thumbnails::default();
+    let k: Arc<str> = "wide".into();
+    {
+      let mut cache = images.0.borrow_mut();
+      cache.layers.wide.insert(k.clone(), 8.);
+      cache.layers.insert(k.clone(), 100, thumbnail(blank(WIDTH)));
+      cache.layers.insert(k.clone(), 200, None);
+    }
+    let (low, playing) = images.layer_strip(&k, &[100], false);
+    assert!(low[0].is_some() && playing.is_none());
+    let (visible, batch) = images.layer_strip(&k, &[100, 200, 300], true);
+    assert!(visible[0].is_some());
+    let batch = batch.unwrap();
+    assert_eq!(batch.missing, [100, 300]);
+    assert!(batch.width > WIDTH);
+    let old = images
+      .0
+      .borrow_mut()
+      .layers
+      .insert(k.clone(), 100, thumbnail(blank(batch.width)));
+    assert!(old.is_some());
+    assert!(images.layer_strip(&k, &[100, 200], true).1.is_none());
+    let mut cache = images.0.borrow_mut();
+    for time in 0..LIMIT {
+      cache.layers.insert("normal".into(), time as u64, None);
+    }
+    assert!(cache.layers.wide.is_empty());
+  }
 }

@@ -527,7 +527,7 @@ impl Thumbnails {
             .frames(&[at_ms], if large { 640 } else { 256 })
             .ok()?
             .pop()??;
-          return Some((None, layers::thumbnail(frame)));
+          return Some((None, layers::thumbnail(frame.picture)));
         }
         Job::Image(path) => return Some((None, photo(&path))),
         Job::Clip(path, clip) => prepared.or_else(|| Pictures::open(&path, Some(&clip)))?,

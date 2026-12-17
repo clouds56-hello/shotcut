@@ -51,21 +51,36 @@ impl Strip {
     !self.dense || focus || bucket(left) != bucket(right)
   }
 
-  fn tiles(&mut self, p: &Placement, span: f32, still: bool) -> Vec<Tile> {
+  fn tiles(&mut self, p: &Placement, span: f32, still: bool, wide: Option<f32>) -> Vec<Tile> {
     let range = p.start_ms..p.end_ms.min(self.view.duration());
-    let cell = self.height * 16. / 9.;
+    let cell = self.height * wide.unwrap_or(16. / 9.).min(10.);
     if !still && self.mode == TimelineThumbnails::HeadTail {
-      return self.grid.head_tail(range, |at| at, span, self.height);
+      return self.grid.head_tail(range, |at| at, span, cell);
     }
-    if !still && let Some(tiles) = self.grid.tiles(range.clone(), |at| at, cell) {
+    // A short, wide input reads better as a single complete picture.
+    // Decide on the full placement width to avoid changing the samples
+    // when the viewport clips one end during a pan.
+    let full_width =
+      (range.end - range.start) as f64 * f64::from(self.width) / self.view.span() as f64;
+    let single = wide.is_some() && full_width < 1.5 * f64::from(cell);
+    if !still
+      && !single
+      && let Some(tiles) = self.grid.tiles(range.clone(), |at| at, cell)
+    {
       return tiles;
     }
     let from = range.start.max(self.view.start());
     let to = range.end.min(self.view.end());
-    let width = if still { cell.min(span) } else { span };
+    let width = if still || single {
+      cell.min(span)
+    } else {
+      span
+    };
     vec![Tile {
       source_ms: if still {
         range.start
+      } else if single {
+        range.start + (range.end - range.start) / 2
       } else {
         from + (to - from) / 2
       },
@@ -80,7 +95,7 @@ impl Strip {
     p: &'a Placement,
     span: f32,
     requests: &mut Requests<'a>,
-  ) -> Div {
+  ) -> (Div, bool) {
     let still = match &p.source {
       Source::Clip { clip_id } => editor
         .library
@@ -91,19 +106,17 @@ impl Strip {
       Source::Frames { files, .. } => files.len() == 1,
       Source::Sequence { .. } | Source::Animation { .. } => false,
     };
-    let tiles = self.tiles(p, span, still);
-    let times: Vec<_> = tiles.iter().map(|t| t.source_ms).collect();
     let key = editor.layer_poster_key(p);
+    let wide = editor.thumbnails.wide_input(&key);
+    let tiles = self.tiles(p, span, still, wide);
+    let times: Vec<_> = tiles.iter().map(|t| t.source_ms).collect();
     let decode = editor.transport_rate() == 0. && !editor.viewer.dragging();
     let (frames, batch) = editor.thumbnails.layer_strip(&key, &times, decode);
     if let Some(batch) = batch {
       requests.push((batch, p))
     }
-    div()
-      .absolute()
-      .inset_0()
-      .overflow_hidden()
-      .children(tiles.into_iter().zip(frames).filter_map(|(tile, frame)| {
+    let pictures = div().absolute().inset_0().overflow_hidden().children(
+      tiles.into_iter().zip(frames).filter_map(|(tile, frame)| {
         let width = (tile.width - 1.).max(1.);
         Some(
           div()
@@ -117,9 +130,15 @@ impl Strip {
               img(frame?)
                 .size_full()
                 .aspect_ratio(width / self.height)
-                .object_fit(ObjectFit::Cover),
+                .object_fit(if wide.is_some() {
+                  ObjectFit::Contain
+                } else {
+                  ObjectFit::Cover
+                }),
             ),
         )
-      }))
+      }),
+    );
+    (pictures, wide.is_some())
   }
 }

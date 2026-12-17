@@ -267,6 +267,12 @@ impl Review {
         let span = (right - left - 1.).max(2.);
         let sampled = onscreen && strip.include(left, right, selected || live);
         let color = layer_color(p);
+        let (pictures, wide) = if sampled {
+          let (pictures, wide) = strip.pictures(self, p, span, &mut requests);
+          (Some(pictures), wide)
+        } else {
+          (None, false)
+        };
         let bar = div()
           .id(("scene-span", i * 2048 + j))
           .group("scene-span")
@@ -290,8 +296,8 @@ impl Review {
           } else {
             0.57
           })
-          .when(sampled, |b| {
-            b.child(strip.pictures(self, p, span, &mut requests)).child(
+          .when_some(pictures, |b, pictures| {
+            b.child(pictures).child(
               div()
                 .absolute()
                 .bottom_0()
@@ -312,11 +318,14 @@ impl Review {
                 .bg(gpui::rgba(0x080d13cc))
                 .text_color(rgb(TEXT))
                 .text_size(px(10.))
-                .when(layout.row < 32. || span < layout.row * 3., |caption| {
-                  caption
-                    .opacity(0.)
-                    .group_hover("scene-span", |s| s.opacity(1.))
-                })
+                .when(
+                  wide || layout.row < 32. || span < layout.row * 3.,
+                  |caption| {
+                    caption
+                      .opacity(0.)
+                      .group_hover("scene-span", |s| s.opacity(1.))
+                  },
+                )
             }))
           })
           .children(p.surface.keys.iter().filter_map(|k| {

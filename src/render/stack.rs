@@ -144,6 +144,11 @@ pub(crate) struct LayerInput {
   bindings: Bindings,
 }
 
+pub(crate) struct LayerFrame {
+  pub picture: Frame,
+  pub source_size: Option<(u32, u32)>,
+}
+
 impl LayerInput {
   pub(crate) fn new(
     placement: &crate::scene::Placement,
@@ -170,14 +175,25 @@ impl LayerInput {
 
   // Reuse the decoder, scene resources and mesh while sampling a strip.
   // Read samples in forward order even when they are displayed in reverse.
-  pub(crate) fn frames(&self, times: &[u64], width: u32) -> Result<Vec<Option<Frame>>, String> {
+  pub(crate) fn frames(
+    &self,
+    times: &[u64],
+    width: u32,
+  ) -> Result<Vec<Option<LayerFrame>>, String> {
+    let id = &self.stage.tracks[0].placements[0].id;
     let (w, h) = dimensions(width)?;
     let mut mixer = Mixer::new(&self.bindings, w, h, false)?;
     let stop = AtomicBool::new(false);
     Ok(
       times
         .iter()
-        .map(|&at| mixer.draw(&self.stage, at, None, true, &stop).ok())
+        .map(|&at| {
+          let picture = mixer.draw(&self.stage, at, None, true, &stop).ok()?;
+          Some(LayerFrame {
+            picture,
+            source_size: mixer.input_size(id),
+          })
+        })
         .collect(),
     )
   }

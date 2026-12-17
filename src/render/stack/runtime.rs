@@ -218,6 +218,11 @@ impl<'a> Mixer<'a> {
     }
   }
 
+  pub(super) fn input_size(&self, id: &str) -> Option<(u32, u32)> {
+    let image = self.feeds.get(id)?.image()?;
+    Some((image.width, image.height))
+  }
+
   pub fn coverage(&self) -> Coverage {
     let mut coverage = Coverage::default();
     for (id, feed) in &self.feeds {
