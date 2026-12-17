@@ -1,5 +1,6 @@
 //! One SQLite document per sequence. Edits are immutable. Only the selected
 //! branch and its head/checkpoint move. No path from a document is trusted.
+mod changes;
 mod events;
 mod history;
 mod migrate;
@@ -175,6 +176,8 @@ struct History {
   revisions: Vec<Revision>,
   current: Edit,
   verification: Value,
+  labels: changes::Labels,
+  details: Option<changes::Details>,
   numbers: Numbers,
 }
 
@@ -260,6 +263,8 @@ impl History {
       revisions,
       current,
       verification: Value::Null,
+      labels: Default::default(),
+      details: None,
       numbers,
     })
   }

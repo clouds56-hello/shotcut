@@ -12,6 +12,10 @@ pub(super) enum Action {
   Get {
     revision: u64,
   },
+  Diff {
+    revision: u64,
+    from_revision: Option<u64>,
+  },
   Preview {
     revision: u64,
   },
@@ -270,6 +274,12 @@ impl Review {
     };
     match action {
       Action::List {} => return h.list(),
+      Action::Diff {
+        revision,
+        from_revision,
+      } => {
+        return h.diff(id, revision, from_revision);
+      }
       Action::Verify { mode } => {
         ensure!(
           h.verification["status"] != "running",
@@ -326,6 +336,9 @@ impl Review {
         return Ok(json!({"change":h.info(revision)?,"edit":data}));
       }
       Action::Panel { open } => {
+        if open && !parked {
+          h.details = None;
+        }
         book.panel = open;
         cx.notify();
         return Ok(json!({"open":open}));
@@ -367,6 +380,7 @@ impl Review {
         self.tape.preview_return.take()
       };
       if let Some(tab) = saved {
+        h.details = None;
         let summary = h.summary();
         if parked {
           self.tabs.insert(id.into(), *tab);

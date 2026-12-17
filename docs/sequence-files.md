@@ -63,6 +63,10 @@ An applied edit creates an immutable revision on the active branch. Each branch 
 
 **History** opens the branch controls and a horizontal list of revisions. **Inspector → Changes** shows the session's undo steps and the document's scrollable revision list separately. Click an earlier revision to preview it. The head label marks the working revision even during a preview. Clicking the head or the active branch resumes the working cut. Clicking it again leaves the current view intact. **Return to head** and `history.resume` bring back the working cut, its paused playhead, timeline zoom and undo history. Browsing multiple revisions keeps the same return point, including while another sequence is on screen. **New branch** starts from the selected revision. Editing an older revision automatically forks to protect the existing head. **Restore as draft** copies the selected cut into a new revision of the current branch. **Discard draft** records a return to the checkpoint. Earlier revisions stay available. Each branch retains its own head across restarts.
 
+Revision labels summarize changes from the actual parent, including edits on a branch. Both lists request descriptions for visible rows in the background. Reading them uses the stored edit values and leaves embedded assets and source files alone.
+
+The list icon beside **Revisions** or in the History strip opens details for the selected revision. Each group shows what changed on one shot, placement, track or setting. Choose a time on either side to preview that revision at the affected interval. A missing shot has a time only on the side that contains it. A track or placement preview brings its lane into view. The details temporarily replace the strip to leave more room for the picture. The back arrow returns to the revision list. **Return to head** restores the working playhead, timeline zoom and undo stack.
+
 The history strip shows the result of the last media check beside the quick and full verification icons. Both controls are disabled during verification. In short windows the Changes view uses the Inspector space for revisions. Select **Back to shot** for render controls.
 
 Use the sequence ID and revision number for permanent references. The version picker and legacy A/B API share a number space across open documents. If two independently edited files use the same save number, the workspace gives the later save a display number. The history list reports both `version` and `document_version`.
@@ -74,6 +78,8 @@ Send one object at a time on the [local socket](agent.md). Use `sequence_id` for
 ```json
 {"op":"history","action":"list","sequence_id":"short"}
 {"op":"history","action":"get","sequence_id":"short","revision":2}
+{"op":"history","action":"diff","sequence_id":"short","revision":4}
+{"op":"history","action":"diff","sequence_id":"short","from_revision":1,"revision":4}
 {"op":"history","action":"panel","sequence_id":"short","open":true}
 {"op":"history","action":"preview","sequence_id":"short","revision":2}
 {"op":"history","action":"resume","sequence_id":"short"}
@@ -87,5 +93,11 @@ Send one object at a time on the [local socket](agent.md). Use `sequence_id` for
 ```
 
 Use revision numbers from the relevant `list` response. The optional `if_revision` guard checks the branch head before a write. Combine it with `if_timeline` for timeline mutations. A branch request without a revision uses the preview or the current head. Verification runs in the background. Poll `current.verification` in the history list for completion, counts and any error. Select `mode` of `quick` or `full`.
+
+### Compare stored edits
+
+`history.diff` is read-only. It compares a revision against its recorded parent or an explicit `from_revision` in the same document. It works while a different sequence is open. The response gives `parent`, `from_revision`, `revision`, `actor`, `operation`, `summary`, `same_edit`, `changes` and `groups`. A root with no requested baseline has a shot count and duration, null `same_edit` and no changes. `same_edit` compares stored decisions, ignoring the resume cursor and save number. It says nothing about rendered pixel equality.
+
+Each group has a `kind` and a half-open `lines` range into `changes`. Shot, placement and track groups include an `id`. Transitions identify both `from` and `to`. Read `before_ms` and `after_ms` on the respective output clocks. These are representative points inside each occurrence, usually near the middle. A track uses its first placement in the cut. A join uses its transition midpoint or cut time. Null means there is no matching interval or the setting applies to the entire cut. Use `history.preview` and `seek` to visit a time. Use `history.resume` to return. When the reviewer opens the details, `state.view.revision_details` reports the pair, selected side, focused group index, indicated track, pending status and errors.
 
 A history list includes parent and restore references, author category, operation, version numbers, branches, note events and completed renders. `get` returns an edit in the same portable handoff shape as `edit.export`. The project snapshot operation records the current heads, including drafts. Previewing a snapshot selects one sequence without moving the other heads.

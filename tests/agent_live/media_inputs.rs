@@ -196,6 +196,16 @@ fn media_inputs_project_import_timeline_export_and_portable_reopen() {
   assert_eq!(restored.timeline(), inserted);
   assert_eq!(restored.state["music"]["file_name"], "outside.wav");
   assert_eq!(restored.state["music"]["level"], 60);
+  let h = &restored.state["edit"]["history"]["head"];
+  let changes = restored.call(
+    json!({"op":"history","action":"diff","sequence_id":"second","from_revision":1,"revision":h}),
+  );
+  let changes = changes["data"]["changes"].to_string();
+  assert!(
+    changes.contains("A2") && changes.contains("title"),
+    "{changes}"
+  );
+  assert!(!changes.contains("outside.wav"), "{changes}");
   restored.change(json!({"op":"seek","tape_ms":370}));
   assert_eq!(restored.state["shot_id"], "title");
   restored.change(json!({"op":"history","action":"verify","mode":"full","sequence_id":"second"}));

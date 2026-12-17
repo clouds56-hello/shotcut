@@ -209,7 +209,7 @@ impl Edit {
     )
   }
 
-  fn timing(&self) -> Result<crate::timing::Timeline, String> {
+  pub(super) fn timing(&self) -> Result<crate::timing::Timeline, String> {
     self.effects.timeline(self.shots.iter().map(|s| {
       (
         s.shot_id.as_deref().unwrap_or(&s.segment_id),
@@ -270,11 +270,15 @@ impl Edit {
   }
 
   pub(super) fn validate(&self) -> Result<(), String> {
-    if self.schema_version != 1 || self.shots.is_empty() || self.parent_version == Some(0) {
-      return Err("Unsupported or empty edit.".into());
-    }
     if let Some(music) = &self.music {
       music.validate()?;
+    }
+    self.validate_picture()
+  }
+
+  pub(super) fn validate_picture(&self) -> Result<(), String> {
+    if self.schema_version != 1 || self.shots.is_empty() || self.parent_version == Some(0) {
+      return Err("Unsupported or empty edit.".into());
     }
     let mut total = 0u64;
     let mut seen = HashSet::new();

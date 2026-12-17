@@ -204,7 +204,7 @@ fn read_only(command: &Value) -> bool {
     Some("timeline_snap") => command["seek"] != true,
     Some("timeline_marks" | "preview_marks" | "viewer_durations") => action == Some("state"),
     Some("files") => matches!(action, Some("list" | "markers" | "waveform")),
-    Some("history") => matches!(action, Some("get" | "list")),
+    Some("history") => matches!(action, Some("get" | "list" | "diff")),
     Some("project") => action == Some("list"),
     Some("trim") => command["dry_run"] == true,
     Some("edit" | "notes") => matches!(action, Some("list" | "export")),
@@ -620,6 +620,7 @@ impl Review {
     let sequence = self.preview.is_some();
     view["scene_inspector"] = json!(self.scene_target());
     view["layer_navigation"] = json!(self.layer_navigation());
+    view["revision_details"] = json!(self.revision_details_state());
     view["layer_picker"] = json!(self.picking_layer());
     view["layer_pick"] = json!(self.pick_state());
     view["layer_comparison"] = json!(self.layer_comparison());
@@ -1035,7 +1036,7 @@ impl Review {
           "timeline_lanes":["video","source_audio","camera","speed","music"],"curves":true,
           "monitor_views":["program","source","framing","source_incoming","framing_incoming","source_follow","framing_follow"],
           "target_sequence":true,"background_sequences":true,
-          "history_actions":["list","get","verify","preview","resume","branch","checkout","restore","discard","panel"],"if_revision":true,
+          "history_actions":["list","get","diff","verify","preview","resume","branch","checkout","restore","discard","panel"],"if_revision":true,
           "project_actions":["list","library","open","source","match_frame","open_layer","replace","focus","reload","snapshot","preview_snapshot","menu","previous","next"],
           "edit_actions":["list","picks","select","open","compare","compare_timeline","cancel_compare","switch","edit_active","save","export","keep_editing","return","discard"],
           "notes_actions":["list","add","update","resolve","jump","previous","next","panel","export"],

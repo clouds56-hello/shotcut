@@ -82,9 +82,13 @@ impl Review {
     let viewport = self.projected_viewport();
     let pos = self.scene_time();
     let pixel = |ms| (viewport.fraction(ms) as f32 * width).round();
-    let selected = self.scene_target();
+    let cue = self.revision_layer();
+    let selected = self.scene_target().or_else(|| cue.and_then(|(_, p)| p));
     let state = &self.tape.layers;
-    let selected_track = self.inspected_track().map(|t| t.id.as_str());
+    let selected_track = self
+      .inspected_track()
+      .map(|t| t.id.as_str())
+      .or_else(|| cue.map(|(t, _)| t));
     let band = band(stage, pos, selected_track, capacity(screen));
     if state.band.replace(Some(band)) != Some(band) {
       state.lanes.scroll_to_top_of_item(band.0);

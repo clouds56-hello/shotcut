@@ -31,6 +31,9 @@ impl Review {
       };
       return panel.child(contents).child(self.output_panel(true, cx));
     }
+    if let Some(details) = self.revision_details(cx) {
+      return panel.child(details);
+    }
     let Some(info) = self.shot_readout() else {
       return panel;
     };

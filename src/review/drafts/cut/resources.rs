@@ -76,12 +76,17 @@ pub(super) fn embed(db: &Connection, root: &Path, path: &Path, kind: &str) -> Re
   Ok(key)
 }
 
-pub(super) fn asset_path(root: &Path, key: &str, kind: &str) -> Result<PathBuf> {
+fn split_key(key: &str) -> Result<(&str, &str)> {
   let (digest, name) = key.split_once('/').context("Invalid embedded resource")?;
   ensure!(
     valid_digest(digest) && filename(Path::new(name))? == name,
     "Invalid embedded resource"
   );
+  Ok((digest, name))
+}
+
+pub(super) fn asset_path(root: &Path, key: &str, kind: &str) -> Result<PathBuf> {
+  let (digest, name) = split_key(key)?;
   let dir = match kind {
     "image" => return inputs::input_path(root, digest, name),
     "scene" => {
@@ -211,9 +216,30 @@ pub(super) fn freeze(
   Ok(serde_json::to_string(&body)?)
 }
 
-pub(super) fn thaw(db: &Connection, root: &Path, rev: u64) -> Result<Edit> {
+// Comparing immutable edits only needs the saved values. Keep embedded
+// references as keys so that a comparison never opens media or restores it.
+pub(super) fn stored(db: &Connection, rev: u64) -> Result<Edit> {
+  let edit = body(db, rev)?;
+  if let Some(track) = &edit.music {
+    split_key(
+      track
+        .path
+        .to_str()
+        .context("Invalid soundtrack reference")?,
+    )?;
+    track.validate_mix().map_err(anyhow::Error::msg)?;
+  }
+  edit.validate_picture().map_err(anyhow::Error::msg)?;
+  Ok(edit)
+}
+
+fn body(db: &Connection, rev: u64) -> Result<Edit> {
   let body: String = db.query_row("SELECT body FROM revisions WHERE id=?", [rev], |r| r.get(0))?;
-  let mut edit: Edit = serde_json::from_str(&body)?;
+  Ok(serde_json::from_str(&body)?)
+}
+
+pub(super) fn thaw(db: &Connection, root: &Path, rev: u64) -> Result<Edit> {
+  let mut edit = body(db, rev)?;
   if let Some(track) = &mut edit.music {
     let key = track
       .path

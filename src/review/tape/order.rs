@@ -1,4 +1,5 @@
 mod history;
+pub(in crate::review) use history::{Descriptions, Subject, describe_music};
 mod view;
 
 use super::*;

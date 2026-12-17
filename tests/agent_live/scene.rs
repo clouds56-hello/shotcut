@@ -527,6 +527,20 @@ fn scene_review_follows_the_selected_input_and_keeps_the_working_cut() {
   let inspect = json!({"op":"effects","action":"inspect"});
   let changes = v.call(inspect.clone())["data"]["history"][0]["changes"].to_string();
   assert!(changes.contains("second r1 → second r2"), "{changes}");
+  let revision = v.state["edit"]["history"]["head"].clone();
+  let diff =
+    v.call(json!({"op":"history","action":"diff","revision":revision,"sequence_id":"first"}));
+  let group = &diff["data"]["groups"][0];
+  assert_eq!(group["kind"], "placement");
+  assert_eq!(group["id"], "panel");
+  assert_eq!(group["before_ms"], 550);
+  assert_eq!(group["after_ms"], 550);
+  assert!(
+    diff["data"]["summary"]
+      .as_str()
+      .unwrap()
+      .contains("second r1 → second r2")
+  );
   v.change(json!({"op":"history","action":"preview","sequence_id":"first","revision":head}));
   assert!(v.state["view"]["scene_inspector"].is_null());
   let diff = v.call(inspect)["data"]["preview_layer_changes"].to_string();

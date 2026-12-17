@@ -476,12 +476,87 @@ fn history_survives_navigation_restart_and_a_standalone_relink() {
   assert_eq!(data["revisions"][2]["operation"], "trim");
   assert_eq!(data["annotations"][0]["revision"], 1);
   assert_eq!(viewer.timeline()["shots"], screen["shots"]);
+  // Read the exact change in a parked document. The foreground timeline,
+  // active session and action counter must all stay put.
+  let diff =
+    |revision| json!({"op":"history","action":"diff","sequence_id":"first","revision":revision});
+  let r = viewer.call(diff(3));
+  assert_eq!(r["state"]["revision"], viewer.state["revision"]);
+  assert_eq!(r["state"]["sequence_id"], "second");
+  assert_eq!(r["data"]["from_revision"], 2);
+  assert_eq!(r["data"]["actor"], "agent");
+  assert_eq!(r["data"]["same_edit"], false);
+  let description = r["data"]["changes"][0].as_str().unwrap();
+  assert!(
+    description.contains("second-shot-id") && description.contains("01.520"),
+    "{description}"
+  );
+  let group = &r["data"]["groups"][0];
+  assert_eq!(group["kind"], "shot");
+  assert_eq!(group["id"], "second-shot-id");
+  assert_ne!(group["before_ms"], group["after_ms"]);
+  assert_eq!(group["lines"]["start"], 0);
+  let start = viewer.call(diff(1));
+  assert!(start["data"]["from_revision"].is_null());
+  assert!(start["data"]["same_edit"].is_null());
+  let checkpoint = viewer.call(diff(2));
+  assert_eq!(checkpoint["data"]["same_edit"], true);
+  assert_eq!(checkpoint["data"]["changes"], json!([]));
+  viewer.reject(diff(99));
+  let mut reverse = diff(2);
+  reverse["from_revision"] = json!(3);
+  let r = viewer.call(reverse.clone());
+  assert_eq!(r["data"]["parent"], 1);
+  assert_eq!(r["data"]["from_revision"], 3);
+  assert!(r["data"]["changes"][0].as_str().unwrap().contains("01.440"));
+  reverse["from_revision"] = json!(99);
+  viewer.reject(reverse);
+  assert_eq!(viewer.timeline()["shots"], screen["shots"]);
   // An archived revision can be inspected without replacing the open edit.
   viewer.change(first.clone());
   viewer.change(json!({"op":"seek","tape_ms":240}));
   viewer.change(json!({"op":"view","zoom":"clip","inspector_section":"history"}));
   let viewport = viewer.state["view"]["viewport"].clone();
   assert_eq!(viewer.state["edit"]["can_undo"], true);
+  #[cfg(feature = "visual-tests")]
+  {
+    let click = |v: &mut Viewer, key: &str| {
+      v.change(json!({"op":"test_monitor","control":key}));
+    };
+    let group = viewer.call(diff(3))["data"]["groups"][0].clone();
+    // Notes occupy the right panel after adding a note. The strip is
+    // reachable there and opens the revision Inspector explicitly.
+    assert_eq!(viewer.state["notes"]["panel"], true);
+    click(&mut viewer, "strip-details");
+    assert_eq!(viewer.state["notes"]["panel"], false);
+    let end = Instant::now() + Duration::from_secs(5);
+    while viewer.call(json!({"op":"state"}))["state"]["view"]["revision_details"]["pending"] == true
+    {
+      assert!(Instant::now() < end);
+      thread::sleep(Duration::from_millis(20));
+    }
+    for (side, rev) in [("before", 2), ("after", 3), ("before", 2)] {
+      click(&mut viewer, &format!("change-{side}"));
+      assert_eq!(viewer.state["edit"]["preview_revision"], rev);
+      assert_eq!(viewer.state["edit"]["history"]["head"], 3);
+      assert_eq!(viewer.state["tape_ms"], group[format!("{side}_ms")]);
+      assert_eq!(viewer.state["shot_id"], "second-shot-id");
+      assert_eq!(viewer.state["view"]["revision_details"]["focused"], 0);
+      assert_eq!(viewer.state["edit"]["history_panel"], false);
+    }
+    click(&mut viewer, "changes-resume");
+    assert_eq!(viewer.state["edit"]["history_panel"], true);
+    assert!(viewer.state["view"]["revision_details"].is_null());
+    click(&mut viewer, "revision-details");
+    click(&mut viewer, "revision-list-back");
+    assert_eq!(viewer.state["tape_ms"], 240);
+    assert_eq!(viewer.state["view"]["viewport"], viewport);
+    assert_eq!(viewer.state["edit"]["can_undo"], true);
+    assert_eq!(
+      viewer.call(history.clone())["data"]["revisions"],
+      data["revisions"]
+    );
+  }
   let preview = json!({"op":"history","action":"preview","sequence_id":"first","revision":1});
   let resume = json!({"op":"history","action":"resume","sequence_id":"first"});
   viewer.change(preview.clone());
@@ -521,6 +596,10 @@ fn history_survives_navigation_restart_and_a_standalone_relink() {
   viewer.change(json!({"op":"history","action":"restore","revision":2,"sequence_id":"first"}));
   assert_eq!(viewer.timeline()["shots"][2]["start_ms"], 1440);
   assert_eq!(viewer.state["edit"]["history"]["head"], 5);
+  let restored = viewer.call(diff(5));
+  assert_eq!(restored["data"]["operation"], "restore");
+  assert_eq!(restored["data"]["from_revision"], 4);
+  assert_eq!(restored["data"]["same_edit"], false);
   viewer.change(json!({"op":"history","action":"discard","sequence_id":"first"}));
   assert_eq!(viewer.timeline()["shots"][2]["start_ms"], 1520);
   viewer.change(
@@ -659,6 +738,9 @@ fn merge_preserves_both_legacy_saves_and_an_exported_draft() {
   let list = v.call(json!({"op":"history","action":"list","sequence_id":"first"}));
   assert_eq!(list["data"]["branches"]["second"]["head"], 5);
   assert_eq!(list["data"]["revisions"][5]["parent"], 3);
+  let fork = v.call(json!({"op":"history","action":"diff","sequence_id":"first","revision":6}));
+  assert_eq!(fork["data"]["from_revision"], 3);
+  assert_eq!(fork["data"]["same_edit"], false);
   for (p, original) in originals {
     assert_eq!(fs::read(p).unwrap(), original);
   }

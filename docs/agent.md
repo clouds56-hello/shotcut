@@ -636,7 +636,7 @@ Send `{"op":"files","action":"save_clip"}` to save the form and check the receip
 
 When relaunching a working editor after a local update, use `--no-activate` with its original project, session and socket arguments. The window opens without a focus request. Reconnect to the private socket after the old process releases the project lock. A covered window may defer drawing. Use `{"op":"wait","rendered":false}` to check its media and playback state without requiring a paint. Check the restored page, monitor, comparison and playhead before making any changes. Workspace edits already recorded at the branch head do not need a new checkpoint for an update.
 
-In a `.cutproj` workspace the [history API](sequence-files.md#agent-requests) can inspect or switch branches, preview a revision and restore a cut. Use `project.snapshot` to remember all heads together. Read `project.list` for the snapshot map and each sequence's current head, branch and media check.
+In a `.cutproj` workspace the [history API](sequence-files.md#agent-requests) can inspect or switch branches, preview a revision and restore a cut. Use [history.diff](sequence-files.md#compare-stored-edits) to locate changed shots and layers in either revision without moving the playhead. Use `project.snapshot` to remember all heads together. Read `project.list` for the snapshot map and each sequence's current head, branch and media check.
 
 Send one JSON object at a time. The `capabilities` response lists `project_actions`. Each project request returns the project summary in `data`.
 

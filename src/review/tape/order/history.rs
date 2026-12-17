@@ -1,11 +1,57 @@
 mod scene;
 use crate::fades::FadeCurve;
 
+// Retain identity separately from the display text. A shot and a placement
+// may share a name, and names can contain spaces or punctuation.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub(in crate::review) enum Subject {
+  Shot { id: String },
+  Track { id: String },
+  Placement { id: String },
+  Transition { from: String, to: String },
+  Camera,
+  Primary,
+  Look,
+  Mixer,
+  Music,
+  Sequence,
+}
+
+#[derive(Default)]
+pub(in crate::review) struct Descriptions {
+  entries: Vec<(Subject, Vec<String>)>,
+  index: std::collections::HashMap<Subject, usize>,
+}
+
+impl Descriptions {
+  pub(in crate::review) fn group(&mut self, subject: Subject) -> &mut Vec<String> {
+    let i = self.index.entry(subject.clone()).or_insert_with(|| {
+      self.entries.push((subject, vec![]));
+      self.entries.len() - 1
+    });
+    &mut self.entries[*i].1
+  }
+
+  pub(in crate::review) fn groups(self) -> impl Iterator<Item = (Subject, Vec<String>)> {
+    self
+      .entries
+      .into_iter()
+      .filter(|(_, lines)| !lines.is_empty())
+  }
+
+  fn lines(self) -> Vec<String> {
+    self.groups().flat_map(|(_, lines)| lines).collect()
+  }
+}
+
 pub(super) fn scene_changes(
   before: &crate::effects::Recipe,
   after: &crate::effects::Recipe,
 ) -> Vec<String> {
-  scene::describe(before.scene.as_deref(), after.scene.as_deref())
+  let mut groups = Descriptions::default();
+  scene::describe(before.scene.as_deref(), after.scene.as_deref(), &mut groups);
+  groups.lines()
 }
 
 use crate::review::music::{MusicSettings, offset_label};
@@ -390,7 +436,10 @@ impl History {
   }
 }
 
-fn describe_music(before: Option<&MusicSettings>, after: Option<&MusicSettings>) -> Vec<String> {
+pub(in crate::review) fn describe_music(
+  before: Option<&MusicSettings>,
+  after: Option<&MusicSettings>,
+) -> Vec<String> {
   let (from, to) = match (before, after) {
     (_, None) => return vec!["A2   Removed music".into()],
     (None, Some(_)) => return vec!["A2   Added music".into()],
@@ -482,165 +531,181 @@ fn describe_effects(
   before: &crate::effects::Recipe,
   after: &crate::effects::Recipe,
 ) -> Vec<String> {
-  let mut lines = scene_changes(before, after);
-  let empty = crate::effects::ShotEffects::default();
-  for id in before
-    .shots
-    .keys()
-    .chain(after.shots.keys())
-    .collect::<std::collections::BTreeSet<_>>()
-  {
-    let a = before.shots.get(id).unwrap_or(&empty);
-    let b = after.shots.get(id).unwrap_or(&empty);
-    if a == b {
-      continue;
-    }
-    if a.audio.gain_db != b.audio.gain_db {
-      lines.push(format!(
-        "{id} A1 gain   {} → {}",
-        super::super::clip_gain::db(a.audio.gain_db),
-        super::super::clip_gain::db(b.audio.gain_db)
-      ));
-    }
-    if a.audio.balance != b.audio.balance {
-      lines.push(format!(
-        "{id} A1 balance   {:+} → {:+}",
-        a.audio.balance, b.audio.balance
-      ));
-    }
-    if a.video.opacity_pct != b.video.opacity_pct {
-      lines.push(format!(
-        "{id} V1 opacity   {}% → {}%",
-        a.video.opacity_pct, b.video.opacity_pct
-      ));
-    }
-    for (track, edge, from, to) in [
-      ("V1", "in", a.video.fade_in_ms, b.video.fade_in_ms),
-      ("V1", "out", a.video.fade_out_ms, b.video.fade_out_ms),
-      ("A1", "in", a.audio.fade_in_ms, b.audio.fade_in_ms),
-      ("A1", "out", a.audio.fade_out_ms, b.audio.fade_out_ms),
-    ] {
-      if from != to {
-        lines.push(format!("{id} {track} fade {edge}   {from} ms → {to} ms"));
-      }
-    }
-    describe_fade_curves(
-      &mut lines,
-      &format!("{id} A1"),
-      [a.audio.fade_in_midpoint_pct, a.audio.fade_out_midpoint_pct],
-      [b.audio.fade_in_midpoint_pct, b.audio.fade_out_midpoint_pct],
-    );
-    if a.audio.muted != b.audio.muted {
-      let change = if b.audio.muted { "Muted" } else { "Unmuted" };
-      lines.push(format!("{id} A1   {change}"));
-    }
-    if a.camera != b.camera {
-      let state = |p: &Option<crate::effects::CameraPath>| {
-        p.as_ref().map_or("Full frame".into(), |p| {
-          format!("{} keys", p.keyframes.len())
-        })
-      };
-      lines.push(describe_keys(
-        id,
-        "Camera",
-        state(&a.camera),
-        state(&b.camera),
-      ));
-    }
-    if a.speed != b.speed {
-      let speed = |s: &crate::timing::Speed| format!("{:.2}× · {} keys", s.rate, s.keyframes.len());
-      lines.push(describe_keys(id, "Speed", speed(&a.speed), speed(&b.speed)));
-    }
-    if a.grade_keys != b.grade_keys {
-      lines.push(describe_keys(
-        id,
-        "Grade keys",
-        a.grade_keys.len().to_string(),
-        b.grade_keys.len().to_string(),
-      ));
-    }
-    describe_fields(&mut lines, id, &a.color, &b.color);
-    describe_fields(&mut lines, id, &a.filters, &b.filters);
-    describe_fields(&mut lines, &format!("{id} bypass"), &a.bypass, &b.bypass);
-  }
-  for (name, a, b) in [
-    ("A1 track", before.mixer.a1, after.mixer.a1),
-    ("Main", before.mixer.main, after.mixer.main),
-  ] {
-    if a.gain_db != b.gain_db {
-      lines.push(format!(
-        "{name} gain   {:+.1} dB → {:+.1} dB",
-        a.gain_db, b.gain_db
-      ));
-    }
-    if a.muted != b.muted {
-      let change = if b.muted { "Muted" } else { "Unmuted" };
-      lines.push(format!("{name}   {change}"));
-    }
-  }
-  if before.look != after.look {
-    describe_fields(&mut lines, "Look", &before.look.color, &after.look.color);
-    describe_fields(
-      &mut lines,
-      "Look",
-      &before.look.filters,
-      &after.look.filters,
-    );
-    if before.look.bypass != after.look.bypass {
-      lines.push(format!(
-        "Look bypass   {} → {}",
-        before.look.bypass, after.look.bypass
-      ));
-    }
-    if before.look.grade_keys != after.look.grade_keys {
-      lines.push(describe_keys(
-        "Look",
-        "Grade keys",
-        before.look.grade_keys.len().to_string(),
-        after.look.grade_keys.len().to_string(),
-      ));
-    }
-  }
-  if before.transitions != after.transitions {
-    let joins = |r: &crate::effects::Recipe| {
-      r.transitions
-        .iter()
-        .map(|j| {
-          ((j.from.clone(), j.to.clone()), {
-            let mut label = format!("{:?} {}ms", j.kind, j.duration_ms);
-            if !j.alignment.is_overlap() {
-              label.push_str(&format!(" · {}", j.alignment.label()));
-            }
-            if !j.curve.is_linear() {
-              label.push_str(&format!(" · {}", j.curve.description()));
-            }
-            label
-          })
-        })
-        .collect::<std::collections::BTreeMap<_, _>>()
-    };
-    let (a, b) = (joins(before), joins(after));
-    for pair in a
-      .keys()
-      .chain(b.keys())
-      .collect::<std::collections::BTreeSet<_>>()
-    {
-      if a.get(pair) != b.get(pair) {
-        let desc = |entry: Option<&String>| entry.cloned().unwrap_or_else(|| "Cut".into());
-        lines.push(format!(
-          "{} / {}   {} → {}",
-          pair.0,
-          pair.1,
-          desc(a.get(pair)),
-          desc(b.get(pair))
-        ));
-      }
-    }
-  }
+  let mut groups = Descriptions::default();
+  groups.add_effects(before, after, |_| true);
+  let mut lines = groups.lines();
   if lines.is_empty() {
     lines.push("Updated shot settings".into());
   }
   lines
+}
+
+impl Descriptions {
+  pub(in crate::review) fn add_effects(
+    &mut self,
+    before: &crate::effects::Recipe,
+    after: &crate::effects::Recipe,
+    keep_shot: impl Fn(&str) -> bool,
+  ) {
+    scene::describe(before.scene.as_deref(), after.scene.as_deref(), self);
+    let empty = crate::effects::ShotEffects::default();
+    for id in before
+      .shots
+      .keys()
+      .chain(after.shots.keys())
+      .collect::<std::collections::BTreeSet<_>>()
+    {
+      let a = before.shots.get(id).unwrap_or(&empty);
+      let b = after.shots.get(id).unwrap_or(&empty);
+      if a == b || !keep_shot(id) {
+        continue;
+      }
+      let lines = self.group(Subject::Shot { id: id.clone() });
+      if a.audio.gain_db != b.audio.gain_db {
+        lines.push(format!(
+          "{id} A1 gain   {} → {}",
+          super::super::clip_gain::db(a.audio.gain_db),
+          super::super::clip_gain::db(b.audio.gain_db)
+        ));
+      }
+      if a.audio.balance != b.audio.balance {
+        lines.push(format!(
+          "{id} A1 balance   {:+} → {:+}",
+          a.audio.balance, b.audio.balance
+        ));
+      }
+      if a.video.opacity_pct != b.video.opacity_pct {
+        lines.push(format!(
+          "{id} V1 opacity   {}% → {}%",
+          a.video.opacity_pct, b.video.opacity_pct
+        ));
+      }
+      for (track, edge, from, to) in [
+        ("V1", "in", a.video.fade_in_ms, b.video.fade_in_ms),
+        ("V1", "out", a.video.fade_out_ms, b.video.fade_out_ms),
+        ("A1", "in", a.audio.fade_in_ms, b.audio.fade_in_ms),
+        ("A1", "out", a.audio.fade_out_ms, b.audio.fade_out_ms),
+      ] {
+        if from != to {
+          lines.push(format!("{id} {track} fade {edge}   {from} ms → {to} ms"));
+        }
+      }
+      describe_fade_curves(
+        lines,
+        &format!("{id} A1"),
+        [a.audio.fade_in_midpoint_pct, a.audio.fade_out_midpoint_pct],
+        [b.audio.fade_in_midpoint_pct, b.audio.fade_out_midpoint_pct],
+      );
+      if a.audio.muted != b.audio.muted {
+        let change = if b.audio.muted { "Muted" } else { "Unmuted" };
+        lines.push(format!("{id} A1   {change}"));
+      }
+      if a.camera != b.camera {
+        let state = |p: &Option<crate::effects::CameraPath>| {
+          p.as_ref().map_or("Full frame".into(), |p| {
+            format!("{} keys", p.keyframes.len())
+          })
+        };
+        lines.push(describe_keys(
+          id,
+          "Camera",
+          state(&a.camera),
+          state(&b.camera),
+        ));
+      }
+      if a.speed != b.speed {
+        let speed =
+          |s: &crate::timing::Speed| format!("{:.2}× · {} keys", s.rate, s.keyframes.len());
+        lines.push(describe_keys(id, "Speed", speed(&a.speed), speed(&b.speed)));
+      }
+      if a.grade_keys != b.grade_keys {
+        lines.push(describe_keys(
+          id,
+          "Grade keys",
+          a.grade_keys.len().to_string(),
+          b.grade_keys.len().to_string(),
+        ));
+      }
+      describe_fields(lines, id, &a.color, &b.color);
+      describe_fields(lines, id, &a.filters, &b.filters);
+      describe_fields(lines, &format!("{id} bypass"), &a.bypass, &b.bypass);
+    }
+    let lines = self.group(Subject::Mixer);
+    for (name, a, b) in [
+      ("A1 track", before.mixer.a1, after.mixer.a1),
+      ("Main", before.mixer.main, after.mixer.main),
+    ] {
+      if a.gain_db != b.gain_db {
+        lines.push(format!(
+          "{name} gain   {:+.1} dB → {:+.1} dB",
+          a.gain_db, b.gain_db
+        ));
+      }
+      if a.muted != b.muted {
+        let change = if b.muted { "Muted" } else { "Unmuted" };
+        lines.push(format!("{name}   {change}"));
+      }
+    }
+    if before.look != after.look {
+      let lines = self.group(Subject::Look);
+      describe_fields(lines, "Look", &before.look.color, &after.look.color);
+      describe_fields(lines, "Look", &before.look.filters, &after.look.filters);
+      if before.look.bypass != after.look.bypass {
+        lines.push(format!(
+          "Look bypass   {} → {}",
+          before.look.bypass, after.look.bypass
+        ));
+      }
+      if before.look.grade_keys != after.look.grade_keys {
+        lines.push(describe_keys(
+          "Look",
+          "Grade keys",
+          before.look.grade_keys.len().to_string(),
+          after.look.grade_keys.len().to_string(),
+        ));
+      }
+    }
+    if before.transitions != after.transitions {
+      let joins = |r: &crate::effects::Recipe| {
+        r.transitions
+          .iter()
+          .map(|j| {
+            ((j.from.clone(), j.to.clone()), {
+              let mut label = format!("{:?} {}ms", j.kind, j.duration_ms);
+              if !j.alignment.is_overlap() {
+                label.push_str(&format!(" · {}", j.alignment.label()));
+              }
+              if !j.curve.is_linear() {
+                label.push_str(&format!(" · {}", j.curve.description()));
+              }
+              label
+            })
+          })
+          .collect::<std::collections::BTreeMap<_, _>>()
+      };
+      let (a, b) = (joins(before), joins(after));
+      for pair in a
+        .keys()
+        .chain(b.keys())
+        .collect::<std::collections::BTreeSet<_>>()
+      {
+        if a.get(pair) != b.get(pair) {
+          let lines = self.group(Subject::Transition {
+            from: pair.0.clone(),
+            to: pair.1.clone(),
+          });
+          let desc = |entry: Option<&String>| entry.cloned().unwrap_or_else(|| "Cut".into());
+          lines.push(format!(
+            "{} / {}   {} → {}",
+            pair.0,
+            pair.1,
+            desc(a.get(pair)),
+            desc(b.get(pair))
+          ));
+        }
+      }
+    }
+  }
 }
 
 fn describe_keys(id: &str, field: &str, before: String, after: String) -> String {

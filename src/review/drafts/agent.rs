@@ -73,7 +73,7 @@ impl Review {
     json!({
       "mode": mode,
       "history":self.tape.sequence_id.as_deref().map(|id|self.drafts.book.state(id)),
-      "preview_revision":self.tape.historical,"history_panel":self.drafts.book.panel,
+      "preview_revision":self.tape.historical,"history_panel":self.history_panel_open(),
       "sequence_id":self.tape.sequence_id,
       "versions": self.drafts.versions,
       "selected_version": self.drafts.selected(),

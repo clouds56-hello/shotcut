@@ -1,6 +1,6 @@
 //! Compact edit descriptions. Never copy child recipes or frame manifests into
 //! the inspector. Compare placement IDs across moves, even between tracks.
-use super::{describe_fields, describe_keys};
+use super::{Descriptions, Subject, describe_fields, describe_keys};
 use crate::scene::{Placement, Source, Stage, Surface};
 use std::collections::BTreeMap;
 
@@ -71,14 +71,14 @@ fn index(stage: &Stage) -> BTreeMap<&str, (&str, usize, &Placement)> {
     .collect()
 }
 
-pub(super) fn describe(before: Option<&Stage>, after: Option<&Stage>) -> Vec<String> {
+pub(super) fn describe(before: Option<&Stage>, after: Option<&Stage>, groups: &mut Descriptions) {
   if before == after {
-    return vec![];
+    return;
   }
   let empty = Stage::default();
   let (a, b) = (before.unwrap_or(&empty), after.unwrap_or(&empty));
-  let mut lines = vec![];
-  describe_fields(&mut lines, "Scene camera", &a.camera, &b.camera);
+  let lines = groups.group(Subject::Camera);
+  describe_fields(lines, "Scene camera", &a.camera, &b.camera);
   if a.camera_keys != b.camera_keys {
     lines.push(describe_keys(
       "Scene camera",
@@ -87,13 +87,20 @@ pub(super) fn describe(before: Option<&Stage>, after: Option<&Stage>) -> Vec<Str
       b.camera_keys.len().to_string(),
     ))
   }
-  surface(&mut lines, "V1", &a.primary, &b.primary);
+  surface(groups.group(Subject::Primary), "V1", &a.primary, &b.primary);
   for (i, track) in a.tracks.iter().enumerate() {
     if !b.tracks.iter().any(|t| t.id == track.id) {
-      lines.push(format!("Removed V{}   {}", i + 2, track.id));
+      groups
+        .group(Subject::Track {
+          id: track.id.clone(),
+        })
+        .push(format!("Removed V{}   {}", i + 2, track.id));
     }
   }
   for (i, track) in b.tracks.iter().enumerate() {
+    let lines = groups.group(Subject::Track {
+      id: track.id.clone(),
+    });
     let name = format!("V{}   {}", i + 2, track.id);
     if let Some((j, old)) = a.tracks.iter().enumerate().find(|(_, t)| t.id == track.id) {
       if j != i {
@@ -114,6 +121,7 @@ pub(super) fn describe(before: Option<&Stage>, after: Option<&Stage>) -> Vec<Str
   }
   let mut old = index(a);
   for (id, (track, n, p)) in index(b) {
+    let lines = groups.group(Subject::Placement { id: id.to_owned() });
     let name = format!("V{n}   {id}");
     let Some((from, m, q)) = old.remove(id) else {
       lines.push(format!("{name}   Added {}", source_label(&p.source)));
@@ -160,22 +168,60 @@ pub(super) fn describe(before: Option<&Stage>, after: Option<&Stage>) -> Vec<Str
       } else if let (Source::Animation { animation: prev }, Source::Animation { animation: next }) =
         (&q.source, &p.source)
       {
-        let change = if prev.strengths != next.strengths {
-          "Animation controls"
-        } else if prev.solo != next.solo || prev.hidden != next.hidden {
-          "Artwork visibility"
-        } else {
-          "Animation asset"
-        };
-        lines.push(format!("{name}   {change} changed"))
+        for key in prev
+          .strengths
+          .keys()
+          .chain(next.strengths.keys())
+          .collect::<std::collections::BTreeSet<_>>()
+        {
+          let before = prev.strengths.get(key);
+          let after = next.strengths.get(key);
+          if before != after {
+            let strength = |v: Option<&f32>| {
+              v.map(|n| format!("{n}×"))
+                .unwrap_or_else(|| "1× (default)".into())
+            };
+            lines.push(format!(
+              "{name}   {key}   {} → {}",
+              strength(before),
+              strength(after)
+            ));
+          }
+        }
+        if prev.solo != next.solo {
+          lines.push(format!(
+            "{name}   Solo   {} → {}",
+            prev.solo.as_deref().unwrap_or("Off"),
+            next.solo.as_deref().unwrap_or("Off")
+          ));
+        }
+        for layer in &prev.hidden {
+          if !next.hidden.contains(layer) {
+            lines.push(format!("{name}   Show {layer}"));
+          }
+        }
+        for layer in &next.hidden {
+          if !prev.hidden.contains(layer) {
+            lines.push(format!("{name}   Hide {layer}"));
+          }
+        }
+        if prev.manifest != next.manifest
+          || prev.images != next.images
+          || prev.frames != next.frames
+          || prev.fps != next.fps
+          || prev.label != next.label
+        {
+          lines.push(format!("{name}   Animation asset changed"));
+        }
       } else {
         lines.push(format!("{name}   {y} changed"))
       }
     }
-    surface(&mut lines, &name, &q.surface, &p.surface);
+    surface(lines, &name, &q.surface, &p.surface);
   }
   for (id, (_, n, _)) in old {
-    lines.push(format!("V{n}   Removed {id}"))
+    groups
+      .group(Subject::Placement { id: id.to_owned() })
+      .push(format!("V{n}   Removed {id}"))
   }
-  lines
 }

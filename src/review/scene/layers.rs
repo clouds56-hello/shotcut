@@ -43,13 +43,17 @@ impl tape::SourceTape {
 }
 
 impl Selection {
+  pub(in crate::review) fn reveal_track(&self) {
+    self.band.take();
+  }
+
   pub(super) fn focus(&mut self, id: String) {
     self.open = true;
     self.error = None;
     self.selected = Some(id);
     self.picker.reset_hit();
     self.reveal.set(None);
-    self.band.take();
+    self.reveal_track();
   }
 
   fn bookmark(&self) -> LayerBookmark {

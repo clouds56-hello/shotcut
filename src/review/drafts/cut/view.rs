@@ -39,7 +39,20 @@ impl Revision {
     }
   }
 
-  fn tip(&self, head: u64, preview: Option<u64>) -> String {
+  fn headline(&self, history: &super::History) -> String {
+    let Some(label) = history.labels.get(self.revision) else {
+      return self.title();
+    };
+    match (self.version, self.operation.as_str()) {
+      (Some(v), _) => format!("v{v} · {}", label.title),
+      (_, "undo" | "redo" | "restore" | "discard") => format!("{} · {}", self.title(), label.title),
+      _ if self.parent.is_none() => format!("{} · {}", self.title(), label.title),
+      _ => label.title.clone(),
+    }
+  }
+
+  fn tip(&self, history: &super::History, preview: Option<u64>) -> String {
+    let head = history.active().head;
     let verb = match revision_action(head, preview, self.revision) {
       Some(Action::Resume {}) => "Return to head",
       Some(_) => "Preview",
@@ -49,18 +62,23 @@ impl Revision {
     let parent = self
       .parent
       .map_or_else(String::new, |p| format!("   ·   From r{p}"));
-    format!(
+    let mut text = format!(
       "{verb} r{}   ·   {}   ·   {}   ·   {}{parent}",
       self.revision,
       self.title(),
       self.byline(),
       self.branch
-    )
+    );
+    if let Some(label) = history.labels.get(self.revision) {
+      text.push('\n');
+      text.push_str(&label.details);
+    }
+    text
   }
 }
 
 impl Review {
-  fn history_click(&mut self, id: &str, action: Action, cx: &mut Context<Self>) {
+  pub(super) fn history_click(&mut self, id: &str, action: Action, cx: &mut Context<Self>) {
     self.flush_history(cx);
     self.drafts.error = self
       .history_action(id, action, cx)
@@ -88,25 +106,34 @@ impl Review {
     let head = h.active().head;
     let tip = format!("History and branches    {} · Head r{head}", h.branch);
     Some(
-      icon_button("history-panel", Icon::History, self.drafts.book.panel, tip)
-        .when_some(label, |item, label| {
-          item.w_auto().max_w(px(158.)).px_2().gap_1().child(
-            div()
-              .min_w(px(0.))
-              .truncate()
-              .text_color(rgb(if preview.is_some() { ACCENT } else { TEXT }))
-              .child(label),
-          )
-        })
-        .on_click(cx.listener(|v, _, _, cx| {
-          v.drafts.book.panel = !v.drafts.book.panel;
-          cx.notify();
-        })),
+      icon_button(
+        "history-panel",
+        Icon::History,
+        self.history_panel_open(),
+        tip,
+      )
+      .when_some(label, |item, label| {
+        item.w_auto().max_w(px(158.)).px_2().gap_1().child(
+          div()
+            .min_w(px(0.))
+            .truncate()
+            .text_color(rgb(if preview.is_some() { ACCENT } else { TEXT }))
+            .child(label),
+        )
+      })
+      .on_click(cx.listener(|v, _, _, cx| {
+        let open = !v.history_panel_open();
+        if open {
+          v.close_details(cx);
+        }
+        v.drafts.book.panel = open;
+        cx.notify();
+      })),
     )
   }
 
-  // Draw only the visible revision rows. Opening the inspector must never
-  // deserialize saved edits or read the original media.
+  // Draw only visible revision rows. The UI never decodes edit bodies.
+  // Descriptions use a small background batch without opening media.
   pub(in crate::review) fn inspector_revisions(&self, cx: &Context<Self>) -> Option<Div> {
     if self.comparing_versions() {
       return None;
@@ -143,6 +170,7 @@ impl Review {
         let Some(file) = view.drafts.book.files.get(&sequence) else {
           return Vec::new();
         };
+        file.request_labels(&sequence, rows.clone(), &entity, cx);
         rows
           .filter_map(|index| {
             let r = file
@@ -151,10 +179,10 @@ impl Review {
             let revision = r.revision;
             let current = revision == head;
             let active = revision == selected;
-            let title = r.title();
+            let title = r.headline(file);
             let meta = format!("{}   ·   {}", r.byline(), r.branch);
             let action = revision_action(head, preview, revision);
-            let tip = r.tip(head, preview);
+            let tip = r.tip(file, preview);
             let compare = r
               .version
               .filter(|&number| view.can_compare_revision(number))
@@ -227,10 +255,12 @@ impl Review {
                       "›"
                     }),
                 )
+                .tooltip(hint(tip.clone()))
                 .when_some(action, |d, action| {
                   d.cursor_pointer()
+                    .role(gpui::Role::Button)
+                    .aria_label(tip)
                     .hover(|s| s.bg(rgb(RAISED)))
-                    .tooltip(hint(tip))
                     .on_click(move |_, w, cx| {
                       let _ = weak.update(cx, |v, cx| {
                         if v.tape.sequence_id.as_ref() == Some(&id) {
@@ -274,6 +304,7 @@ impl Review {
                 .font_weight(gpui::FontWeight::SEMIBOLD)
                 .child(format!("Revisions   ·   {}", history.branch)),
             )
+            .children(self.revision_details_button(false, cx))
             .when_else(
               self.tape.historical.is_some(),
               |bar| {
@@ -322,7 +353,8 @@ impl Review {
   }
 
   pub(in crate::review) fn history_panel(&self, cx: &Context<Self>) -> Option<Div> {
-    if !self.drafts.book.panel || self.comparing_versions() {
+    if !self.history_panel_open() || self.comparing_versions() {
+      self.studio.strip_focus.take();
       return None;
     }
     let id = self.tape.sequence_id.as_ref()?;
@@ -372,24 +404,74 @@ impl Review {
       .tooltip(hint(format!("{verb} {name} at r{}", reference.head)));
       bind(item, op)
     });
-    let revisions = h.revisions.iter().rev().enumerate().map(|(i, r)| {
+    // A fixed pitch keeps the strip stable when the text arrives. Render
+    // only the viewport and a small margin, regardless of history length.
+    const PITCH: f32 = 232.;
+    let strip = &self.studio.revision_strip;
+    let count = h.revisions.len();
+    let width = f32::from(strip.bounds().size.width);
+    let visible = if width > 0. {
+      (width / PITCH).ceil() as usize
+    } else {
+      6
+    };
+    let focus = &self.studio.strip_focus;
+    if focus
+      .borrow()
+      .as_ref()
+      .is_none_or(|(s, r)| s != id || *r != selected)
+    {
+      if let Ok(i) = h.revisions.binary_search_by_key(&selected, |r| r.revision) {
+        let first = (count - i - 1).saturating_sub(visible / 2);
+        strip.set_offset(gpui::point(px(-(first as f32) * PITCH), px(0.)));
+      }
+      focus.replace(Some((id.clone(), selected)));
+    }
+    let offset = (-f32::from(strip.offset().x) / PITCH).floor() as usize;
+    let start = offset.saturating_sub(2).min(count.saturating_sub(visible));
+    let end = (start + visible + 5).min(count);
+    h.request_labels(id, start..end, &cx.entity(), cx);
+    let spacer = |n: usize| div().flex_none().w(px(n as f32 * PITCH));
+    let revisions = (start..end).map(|i| {
+      let r = &h.revisions[count - i - 1];
       let revision = r.revision;
       let op = revision_action(current.head, preview, revision);
-      let kind = r.version.map_or_else(|| r.title(), |v| format!("v{v}"));
-      let label = format!("r{revision}   {kind} · {}", r.byline());
-      let item = button(("revision", i), label, selected == revision)
+      let title = r.headline(h);
+      let tip = r.tip(h, preview);
+      let item = button(
+        ("revision", i),
+        format!("r{revision}"),
+        selected == revision,
+      )
+      .w_full()
+      .text_size(px(11.))
+      .gap_1()
+      .child(div().min_w(px(0.)).flex_1().truncate().child(title))
+      .child(
+        div()
+          .flex_none()
+          .text_size(px(10.))
+          .text_color(rgb(MUTED))
+          .child(r.byline().to_owned()),
+      )
+      .when(revision == current.head, |b| {
+        b.child(
+          div()
+            .flex_none()
+            .text_size(px(10.))
+            .text_color(rgb(ACCENT))
+            .child("Head"),
+        )
+      })
+      .when(op.is_some(), |b| {
+        b.role(gpui::Role::Button).aria_label(tip.clone())
+      })
+      .tooltip(hint(tip));
+      div()
         .flex_none()
-        .when(revision == current.head, |b| {
-          b.child(
-            div()
-              .ml_2()
-              .text_size(px(10.))
-              .text_color(rgb(ACCENT))
-              .child("Head"),
-          )
-        })
-        .tooltip(hint(r.tip(current.head, preview)));
-      bind(item, op)
+        .w(px(PITCH))
+        .pr(px(4.))
+        .child(bind(item, op))
     });
     let status = &h.verification;
     let mode = if status["mode"] == "full" {
@@ -439,6 +521,7 @@ impl Review {
             .flex()
             .items_center()
             .gap_1()
+            .children(self.revision_details_button(true, cx))
             .child(Icon::Branch.glyph(MUTED))
             .child(
               div()
@@ -519,9 +602,11 @@ impl Review {
             .id("revisions")
             .flex()
             .items_center()
-            .gap_1()
             .overflow_x_scroll()
-            .children(revisions),
+            .track_scroll(strip)
+            .child(spacer(start))
+            .children(revisions)
+            .child(spacer(count - end)),
         ),
     )
   }

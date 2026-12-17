@@ -80,6 +80,10 @@ impl MusicSettings {
     {
       return Err("The edit needs an absolute music file path.".into());
     }
+    self.validate_mix()
+  }
+
+  pub(super) fn validate_mix(&self) -> Result<(), String> {
     if self.level > 100 || self.start_ms == i64::MIN {
       return Err("The music level or offset is invalid.".into());
     }
