@@ -2,7 +2,6 @@ use super::view::{layer_color, source_label};
 use super::*;
 
 mod strip;
-mod tip;
 use crate::session::TimelineThumbnails;
 const LABEL_HEIGHT: f32 = 20.;
 
@@ -344,13 +343,14 @@ impl Review {
             })
           }))
           .when_else(
-            span < 96. && self.studio.tracks.thumbnails != TimelineThumbnails::None,
+            input_tip::compact(span, self.studio.tracks.thumbnails),
             |b| {
-              let status = if muted { " · Hidden" } else { "" };
-              b.tooltip(tip::picture(
+              b.tooltip(input_tip::picture(
                 cx.entity().downgrade(),
-                id.clone(),
-                format!("V{} · {track_name}{status}\n{tip}", i + 2),
+                input_tip::Input::Layer {
+                  track: i,
+                  id: id.clone(),
+                },
               ))
             },
             |b| b.tooltip(hint(tip.clone())),

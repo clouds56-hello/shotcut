@@ -5,21 +5,28 @@ use super::{
 
 mod recording_bands;
 use crate::review::filmstrip::FrameGrid;
-use crate::{session::TimelineThumbnails, thumbnails::TAPE_THUMBNAILS};
+use crate::{
+  session::TimelineThumbnails,
+  thumbnails::{ROW_LIMIT, TAPE_THUMBNAILS, decode_order},
+};
 use gpui::{MouseDownEvent, MouseMoveEvent, MouseUpEvent, ObjectFit, RenderImage, img};
 use std::{cell::Cell, rc::Rc, sync::Arc};
 
 // Let GPUI fit the optional metadata as a whole. Width varies with the
 // zoom controls, marked range, version and clock length as well as the window.
-fn timeline_caption(number: Option<usize>, title: String, detail: Option<String>) -> Stateful<Div> {
-  let prefix = number.map(|n| format!("{n:02}"));
+fn timeline_caption(
+  prefix: Option<String>,
+  title: String,
+  detail: Option<String>,
+) -> Stateful<Div> {
+  let fixed = prefix.is_some();
   let mut tip = prefix
     .as_ref()
     .map_or_else(|| title.clone(), |n| format!("{n}  {title}"));
   if let Some(extra) = &detail {
     tip.push_str(&format!("  ·  {extra}"));
   }
-  // Give the shot number its own column. If there is too little room
+  // Give the shot number or hover timecode its own column. If there is too little room
   // even for an abbreviated name, wrap all metadata below the visible row.
   let line = || div().h(px(20.)).flex().items_center();
   let metadata = div()
@@ -54,7 +61,7 @@ fn timeline_caption(number: Option<usize>, title: String, detail: Option<String>
     .h(px(20.))
     .overflow_hidden()
     .when_some(prefix, |d, n| d.child(line().flex_none().child(n)))
-    .child(metadata.when(number.is_some(), |d| d.min_w(px(32.))))
+    .child(metadata.when(fixed, |d| d.min_w(px(32.))))
 }
 
 fn tape_image(frame: Arc<RenderImage>, width: f32, height: f32) -> Div {
@@ -71,16 +78,16 @@ fn tape_image(frame: Arc<RenderImage>, width: f32, height: f32) -> Div {
     )
 }
 
-fn include_thumbnail(count: usize, track_width: f32, left: f32, right: f32) -> bool {
+fn include_thumbnail(count: usize, limit: usize, track_width: f32, left: f32, right: f32) -> bool {
   if right - left < 3. {
     return false;
   }
-  if count <= TAPE_THUMBNAILS {
+  if count <= limit {
     return true;
   }
   // Sample evenly in tape time. A duration threshold would leave entire
   // sequences of short clips blank on longer tapes.
-  let bucket = |x: f32| (x / track_width * TAPE_THUMBNAILS as f32 + 0.5).floor();
+  let bucket = |x: f32| (x / track_width * limit as f32 + 0.5).floor();
   bucket(left) != bucket(right)
 }
 
@@ -321,6 +328,44 @@ impl Review {
     let dense = source.as_ref().filter(|t| t.detail != Detail::Clips);
     let filmstrip =
       dense.map(|overview| self.recording_filmstrip(overview, &bands, active, window, cx));
+    let limit = if preview { ROW_LIMIT } else { TAPE_THUMBNAILS };
+    let show_thumbnail = |i, left, right| {
+      thumbnails != TimelineThumbnails::None
+        && (include_thumbnail(count, limit, track_width, left, right)
+          || i == active && right - left >= 3.)
+    };
+    // Resolve a dense edit in playback priority, not paint order. Retain
+    // the original drawing order for overlaps, labels and hit testing.
+    let mut posters = std::collections::HashMap::new();
+    let overview = preview && thumbnails == TimelineThumbnails::Filmstrip && count > 1;
+    if overview {
+      let rows: Vec<_> = visible
+        .clone()
+        .filter(|&i| {
+          let range = timing.placement_range(i);
+          let x = |t| (fraction(t) * track_width).round();
+          show_thumbnail(i, x(range.start), x(range.end))
+        })
+        .collect();
+      let rest = decode_order(rows.len())
+        .into_iter()
+        .map(|j| rows[j])
+        .filter(|&i| i != active);
+      let selected = rows.contains(&active).then_some(active);
+      for i in selected.into_iter().chain(rest) {
+        let item = &tape.entries()[i];
+        let range = timing.placement_range(i);
+        let at = item.source_at(range.start + (range.end - range.start) / 2);
+        let source = self.clip_at(item.index);
+        if let Some(image) =
+          self
+            .thumbnails
+            .primary_frame(self.source_dir.as_deref(), source, at, window, cx)
+        {
+          posters.insert(i, image);
+        }
+      }
+    }
     let cells = (if dense.is_some() { 0..0 } else { visible }).filter_map(|i| {
       let entry = &tape.entries()[i];
       let selected = active == i;
@@ -345,17 +390,18 @@ impl Review {
           .h(px(3.))
           .bg(rgb(value.color()))
       });
-      let show = thumbnails != TimelineThumbnails::None
-        && (include_thumbnail(count, track_width, left, right) || selected && cell_width >= 3.);
+      let show = show_thumbnail(i, left, right);
       let still = show && source.image_sha256.is_some();
-      let image = (show && (still || thumbnails == TimelineThumbnails::Filmstrip))
-        .then(|| {
-          let midpoint = entry.source_at(span.start + (span.end - span.start) / 2);
-          self
-            .thumbnails
-            .clip_frame(self.source_dir.as_deref(), source, midpoint, window, cx)
-        })
-        .flatten();
+      let image = if overview {
+        posters.remove(&i)
+      } else if show && (still || thumbnails == TimelineThumbnails::Filmstrip) {
+        let midpoint = entry.source_at(span.start + (span.end - span.start) / 2);
+        self
+          .thumbnails
+          .clip_frame(self.source_dir.as_deref(), source, midpoint, window, cx)
+      } else {
+        None
+      };
       let file_boundary = !preview && span.start >= viewport.start() && tape.recording_boundary(i);
       let band = if selected {
         0x265954
@@ -368,7 +414,8 @@ impl Review {
       };
       // Neither transitions nor zoom should shorten a photo's displayed hold.
       let hold = (preview && source.image_sha256.is_some()).then(|| timing.body_duration(i));
-      let under_handle = handles && show && cell_width < 24.;
+      let under_handle =
+        handles && show && cell_width < 24. + ((i + 1).ilog10().saturating_sub(1) * 6) as f32;
       let handle =
         handles.then(|| self.shot_handle(i, cell_width, selected, hold, under_handle, cx));
       #[cfg(feature = "visual-tests")]
@@ -378,6 +425,16 @@ impl Review {
         })
       });
       let cell = div()
+        .id(("timeline-cell", i))
+        .when(preview && input_tip::compact(cell_width, thumbnails), |c| {
+          c.tooltip(input_tip::picture(
+            cx.entity().downgrade(),
+            input_tip::Input::Shot {
+              row: i,
+              handle: false,
+            },
+          ))
+        })
         .absolute()
         .left(px(left))
         .w(px((cell_width - 1.).max(1.)))
@@ -926,12 +983,12 @@ impl Review {
     let title_index = self.tape.placements.source(title_key);
     let target = &self.library.clips[title_index];
     let title_flag = self.flags.get(title_index).filter(|_| !preview);
-    let mut number = None;
+    let mut prefix = None;
     let mut detail = None;
     let title = if let Some(label) = self.move_label() {
       label
     } else if let Some(key) = hover_key {
-      number = Some(key.row + 1);
+      prefix = Some(format!("{:02}", key.row + 1));
       self.shot_id(self.visible[key.row]).to_owned()
     } else if let Some(sample) = hover_sample
       && let Some(second) = sample.second
@@ -949,21 +1006,13 @@ impl Review {
     } else if preview && let (Some(t), Some((row, source_ms))) = (hover_ms, hover) {
       let speed = studio::speed_label(timing.rate_at(row, t as f64));
       detail = Some(format!("{speed}    Source {}", format_time(source_ms)));
-      format!(
-        "{}    {}",
-        playhead::format(t),
-        self.shot_id(self.visible[row])
-      )
+      prefix = Some(playhead::format(t));
+      self.shot_id(self.visible[row]).to_owned()
     } else if let Some((row, source_ms)) = hover {
-      format!(
-        "{:02}    {}    {}    {}",
-        row + 1,
-        format_time(source_ms),
-        target.recording_name(),
-        target.description
-      )
+      prefix = Some(format!("{:02}    {}", row + 1, format_time(source_ms)));
+      format!("{}    {}", target.recording_name(), target.description)
     } else if preview {
-      number = Some(active + 1);
+      prefix = Some(format!("{:02}", active + 1));
       detail = Some(studio::speed_label(timing.rate_at(active, position as f64)));
       self.shot_id(title_key).to_owned()
     } else {
@@ -1085,7 +1134,7 @@ impl Review {
               .child(
                 div()
                   .flex_1()
-                  .min_w(px(if number.is_some() && skim_time.is_none() {
+                  .min_w(px(if prefix.is_some() && skim_time.is_none() {
                     24.
                   } else {
                     0.
@@ -1100,7 +1149,7 @@ impl Review {
                   }))
                   .when(
                     skim_time.is_none() && (!narrow || hover.is_some() || self.tape.moving_shot()),
-                    |d| d.child(timeline_caption(number, title, detail)),
+                    |d| d.child(timeline_caption(prefix, title, detail)),
                   ),
               )
               .when(
@@ -1298,18 +1347,20 @@ mod tests {
 
   #[test]
   fn overview_populates_short_clips_and_bounds_work_for_long_tapes() {
-    let count = |cells: usize| {
+    let count = |cells: usize, limit| {
       (0..cells)
         .filter(|&index| {
           let x = |i: usize| (860. * i as f32 / cells as f32).round();
-          include_thumbnail(cells, 860., x(index), x(index + 1))
+          include_thumbnail(cells, limit, 860., x(index), x(index + 1))
         })
         .count()
     };
-    assert_eq!(count(51), 51);
-    assert_eq!(count(100), TAPE_THUMBNAILS);
-    assert_eq!(count(210), TAPE_THUMBNAILS);
-    assert_eq!(count(1000), 0);
-    assert!(!include_thumbnail(4, 860., 0., 1.));
+    for limit in [TAPE_THUMBNAILS, ROW_LIMIT] {
+      assert_eq!(count(51, limit), 51);
+      assert_eq!(count(111, limit), 111.min(limit));
+      assert_eq!(count(210, limit), limit);
+      assert_eq!(count(1000, limit), 0);
+      assert!(!include_thumbnail(4, limit, 860., 0., 1.));
+    }
   }
 }

@@ -55,9 +55,11 @@ impl Review {
       .left_0()
       .w_full()
       .h(px(HANDLE_HEIGHT))
-      .when_else(under_handle && !dragging,
+      .when_else(
+        under_handle && !dragging,
         |h| h.border_b_2().border_color(rgb(color)),
-        |h|h.bg(rgb(color)))
+        |h| h.bg(rgb(color)),
+      )
       .flex()
       .items_center()
       .gap(px(6.))
@@ -84,7 +86,9 @@ impl Review {
             })),
         )
       })
-      .when(!under_handle,|h|h.child(div().flex_1().truncate().child(label)))
+      .when(!under_handle, |h| {
+        h.child(div().flex_1().truncate().child(label))
+      })
       .when_some(hold.filter(|_| width >= 74.), |d, duration| {
         d.child(photo_hold(duration, width))
       })
@@ -92,7 +96,16 @@ impl Review {
         bar
           .cursor_grab()
           .hover(|style| style.bg(rgb(0x3e606c)))
-          .tooltip(hint("Drag to reorder or click to select    ⌥← / ⌥→\nRight-click to find the source in the Media Pool"))
+          .when_else(
+            input_tip::compact(width, self.studio.tracks.thumbnails),
+            |b| {
+              b.tooltip(input_tip::picture(
+                cx.entity().downgrade(),
+                input_tip::Input::Shot { row, handle: true },
+              ))
+            },
+            |b| b.tooltip(hint(input_tip::SHOT_ACTIONS)),
+          )
       })
       .when(self.tape.moving_shot(), |bar| bar.cursor_grabbing())
       .when(self.comparison.adjusted(), |bar| {

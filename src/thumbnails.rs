@@ -17,7 +17,8 @@ pub(crate) const TAPE_THUMBNAILS: usize = 56;
 pub(crate) const CLIP_THUMBNAILS: usize = 32;
 pub(crate) const POOL_THUMBNAILS: usize = 56;
 // Allow a full set of posters to survive the timeline and pool strips filling with detail.
-const CACHE_CAPACITY: usize = TAPE_THUMBNAILS * 2 + CLIP_THUMBNAILS + POOL_THUMBNAILS;
+const CACHE_CAPACITY: usize = ROW_LIMIT + TAPE_THUMBNAILS + CLIP_THUMBNAILS + POOL_THUMBNAILS;
+const PRIMARY_DECODERS: usize = 3;
 // A separate pool limits the extra RGBA pixels to about 35 MiB. It cannot
 // displace tape frames or the small posters used while a large tile loads.
 const LARGE_CAPACITY: usize = 40;
@@ -129,6 +130,7 @@ struct Cache {
   frames: VecDeque<Thumbnail>,
   large: VecDeque<Thumbnail>,
   pool: Option<FrameKey>,
+  primary: Vec<FrameKey>,
   strip: Option<FrameKey>,
   strip_asset: Option<(AssetKey, Pictures)>,
 }
@@ -197,7 +199,7 @@ enum Source<'a> {
   Layer(&'a str, &'a dyn Fn() -> Option<crate::render::LayerInput>),
 }
 
-#[derive(Clone)]
+#[derive(Clone, PartialEq, Eq)]
 struct FrameKey {
   asset: AssetKey,
   source_ms: u64,
@@ -207,6 +209,7 @@ struct FrameKey {
 enum Target {
   Pool,
   LargePool,
+  Primary,
   Strip,
 }
 
@@ -227,7 +230,27 @@ impl Thumbnails {
   #[cfg(feature = "visual-tests")]
   pub fn pending(&self) -> bool {
     let cache = self.0.borrow();
-    cache.pool.is_some() || cache.strip.is_some() || cache.layers.pending()
+    cache.pool.is_some()
+      || cache.strip.is_some()
+      || !cache.primary.is_empty()
+      || cache.layers.pending()
+  }
+
+  pub fn primary_frame(
+    &self,
+    source_dir: Option<&Path>,
+    clip: &Clip,
+    at_ms: u64,
+    window: &Window,
+    cx: &App,
+  ) -> Option<Arc<RenderImage>> {
+    self.request(
+      Source::Clip(source_dir?, clip),
+      at_ms,
+      Target::Primary,
+      window,
+      cx,
+    )
   }
 
   pub fn clip_frame(
@@ -464,16 +487,18 @@ impl Thumbnails {
       None
     };
 
-    // One decoder per visible surface. Each completion redraws the current
-    // viewport, so scrolling never builds a backlog of offscreen requests.
-    if cache.pool.as_ref().is_some_and(requested) || cache.strip.as_ref().is_some_and(requested) {
-      return fallback;
-    }
-    let pending = match target {
-      Target::Pool | Target::LargePool => &mut cache.pool,
-      Target::Strip => &mut cache.strip,
+    // V1 can contain hundreds of independent files. Keep its few poster
+    // slots separate from the pool and the decoder for adjacent frames.
+    let busy = match target {
+      Target::Pool | Target::LargePool => cache.pool.is_some(),
+      Target::Strip => cache.strip.is_some(),
+      Target::Primary => cache.primary.len() >= PRIMARY_DECODERS,
     };
-    if pending.is_some() {
+    if busy
+      || cache.pool.as_ref().is_some_and(requested)
+      || cache.strip.as_ref().is_some_and(requested)
+      || cache.primary.iter().any(requested)
+    {
       return fallback;
     }
     let key = FrameKey {
@@ -486,14 +511,19 @@ impl Thumbnails {
       },
       source_ms: at_ms,
     };
-    *pending = Some(key.clone());
-    let prepared = match target {
-      Target::Pool | Target::LargePool => None,
-      Target::Strip => cache
+    match target {
+      Target::Pool | Target::LargePool => cache.pool = Some(key.clone()),
+      Target::Strip => cache.strip = Some(key.clone()),
+      Target::Primary => cache.primary.push(key.clone()),
+    }
+    let prepared = if target == Target::Strip {
+      cache
         .strip_asset
         .take()
         .filter(|(id, _)| *id == key.asset)
-        .map(|(_, asset)| asset),
+        .map(|(_, asset)| asset)
+    } else {
+      None
     };
     enum Job {
       Layer(Option<Box<crate::render::LayerInput>>),
@@ -545,6 +575,7 @@ impl Thumbnails {
           match target {
             Target::Pool | Target::LargePool => cache.pool = None,
             Target::Strip => cache.strip = None,
+            Target::Primary => cache.primary.retain(|frame| *frame != key),
           }
           if cache.generation == generation {
             let image = result.and_then(|(media, image)| {

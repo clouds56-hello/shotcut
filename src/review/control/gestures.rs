@@ -582,23 +582,27 @@ impl Review {
       });
       return Ok(());
     }
-    if let Some(id @ ("scene-track-first" | "scene-track-second" | "scene-track-last")) =
-      control.strip_prefix("hover-")
+    if let Some(
+      id @ ("scene-track-first" | "scene-track-second" | "scene-track-last" | "v1-shot"),
+    ) = control.strip_prefix("hover-")
     {
-      let position = *self
-        .control
-        .monitor_buttons
-        .borrow()
-        .get(id)
-        .ok_or("Show a placement first.")?;
+      let position = if id == "v1-shot" {
+        let row = self.active_shot().ok_or("Show an active shot first.")?;
+        self.control.shot_cells.borrow().get(&row).copied()
+      } else {
+        self.control.monitor_buttons.borrow().get(id).copied()
+      }
+      .ok_or("Show a placement first.")?;
       window.defer(cx, move |window, cx| {
-        window.dispatch_event(
-          PlatformInput::MouseMove(MouseMoveEvent {
-            position,
-            ..Default::default()
-          }),
-          cx,
-        );
+        if !window.is_visible() && !window.is_window_active() {
+          window.dispatch_event(
+            PlatformInput::MouseMove(MouseMoveEvent {
+              position,
+              ..Default::default()
+            }),
+            cx,
+          );
+        }
       });
       return Ok(());
     }

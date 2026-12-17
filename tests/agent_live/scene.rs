@@ -308,7 +308,33 @@ fn scene_compact_tracks_keep_the_lowest_input_and_dense_v1_grips_reachable() {
   let root = folder.path().canonicalize().unwrap();
   fs::set_permissions(&root, fs::Permissions::from_mode(0o700)).unwrap();
   project_fixtures(&root);
-  let shots: Vec<_> = (0..54)
+  // Distinct from the blue layers and editor chrome, even at six pixels per shot.
+  let ffmpeg = env::var_os("CLIP_REVIEW_FFMPEG").unwrap_or_else(|| "ffmpeg".into());
+  assert!(
+    Command::new(ffmpeg)
+      .args([
+        "-nostdin",
+        "-v",
+        "error",
+        "-f",
+        "lavfi",
+        "-i",
+        "color=0x29ed5e:s=160x90:r=25:d=3",
+        "-c:v",
+        "libx264",
+        "-preset",
+        "ultrafast"
+      ])
+      .arg(root.join("media/green.mp4"))
+      .status()
+      .unwrap()
+      .success()
+  );
+  let path = root.join("clips/middle.json");
+  let mut clip: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+  clip["source_file"] = json!("green.mp4");
+  fs::write(path, clip.to_string()).unwrap();
+  let shots: Vec<_> = (0..90)
     .map(|i| json!({"shot_id":format!("s-{i}"),"clip_id":"middle","start_ms":1000,"end_ms":1320}))
     .collect();
   fs::write(
@@ -328,7 +354,7 @@ fn scene_compact_tracks_keep_the_lowest_input_and_dense_v1_grips_reachable() {
       json!({
         "id":format!("track-{i}"),
         "placements":[{
-          "id":format!("input-{i}"), "start_ms":0, "end_ms":17280,
+          "id":format!("input-{i}"), "start_ms":0, "end_ms":28800,
           "source":{"kind":"solid","color":[0,0,1,1]}
         }]
       })
@@ -339,6 +365,30 @@ fn scene_compact_tracks_keep_the_lowest_input_and_dense_v1_grips_reachable() {
   );
   v.change(json!({"op":"view","zoom":"fit","timeline_thumbnails":"filmstrip","media_pool":false,"inspector":false}));
   let before = v.timeline()["shots"].clone();
+  let green = |image: &image::RgbImage| {
+    image
+      .rows()
+      .map(|line| {
+        line
+          .filter(|p| matches!(p.0, [..=90, 181..=255, ..=140]))
+          .count()
+      })
+      .collect::<Vec<_>>()
+  };
+  let filled = green(&v.capture());
+  // Allow a one-pixel gap per shot and the active border. Sampling only
+  // every second shot would leave under 400 pixels of artwork.
+  assert!(filled.iter().copied().max().unwrap() > 490);
+  let position = v.state["tape_ms"].clone();
+  v.change(json!({"op":"test_monitor","control":"hover-v1-shot"}));
+  std::thread::sleep(std::time::Duration::from_millis(760));
+  let enlarged = green(&v.capture());
+  assert!(
+    enlarged.iter().filter(|&&n| n > 200).count()
+      > filled.iter().filter(|&&n| n > 200).count() + 60
+  );
+  assert_eq!(v.state["tape_ms"], position);
+  assert_eq!(v.timeline()["shots"], before);
   v.change(json!({"op":"test_monitor","control":"scene-track-first"}));
   assert_eq!(v.state["view"]["scene_inspector"], "input-0");
   v.change(json!({"op":"test_monitor","control":"v1-first-handle","drag_px":58}));

@@ -89,16 +89,30 @@ impl Review {
     let short_transition = compact && section == Section::Transition;
     let audio = section == Section::Audio;
     let video = section == Section::Video;
+    // Reserve the narrow header for the shot ID and the in-shot clock.
+    // The track or section label stays distinct when switching inspectors.
+    let narrow = width < 312;
     let header = section_header(match section {
       Section::Audio => "Audio",
       Section::Video => "Video",
-      _ if self.tape.recipe.scene.is_some() && section != Section::History => "V1 Inspector",
+      _ if self.tape.recipe.scene.is_some() && section != Section::History => {
+        if narrow {
+          "V1"
+        } else {
+          "V1 Inspector"
+        }
+      }
+      Section::History if narrow => "History",
+      _ if narrow => "Shot",
       _ => "Inspector",
     })
     .px_2()
-    .gap(px(7.))
+    .gap(px(if narrow { 4. } else { 7. }))
     .child(
       div()
+        .id("inspector-shot-name")
+        .aria_label(info.shot_id.to_owned())
+        .tooltip(hint(info.shot_id.to_owned()))
         .flex_1()
         .min_w(px(0.))
         .truncate()
