@@ -159,6 +159,45 @@ impl Projection {
 }
 
 impl Pose {
+  /// Translate on world X/Y while keeping the point under the cursor.
+  /// Its camera depth can differ from the center of a tilted layer.
+  pub(crate) fn point_delta(
+    &self,
+    camera: Camera,
+    world: bool,
+    from: [f32; 2],
+    to: [f32; 2],
+  ) -> Option<[f32; 2]> {
+    if !from.into_iter().chain(to).all(|v| (0.0..=1.).contains(&v)) {
+      return None;
+    }
+    let aspect = 16. / 9.;
+    let depth = self.project(camera, world, aspect).depth_at(from)?;
+    let c = if world { camera } else { Camera::default() };
+    let ray = |[x, y]: [f32; 2]| {
+      let mut v = [(x - 0.5) * aspect / c.zoom, (y - 0.5) / c.zoom, -1.];
+      for (axis, angle) in c.rotation.into_iter().enumerate() {
+        spin(&mut v, axis, angle);
+      }
+      v
+    };
+    // Both rays originate at the camera. Intersect the second ray
+    // with the plane through the grabbed point parallel to world XY.
+    let a = ray(from);
+    let b = ray(to);
+    if b[2].abs() < 1e-6 {
+      return None;
+    }
+    let end = depth * (a[2] / b[2]);
+    if end < 0.01 || !end.is_finite() {
+      return None;
+    }
+    Some([
+      (end * b[0] - depth * a[0]) / aspect,
+      end * b[1] - depth * a[1],
+    ])
+  }
+
   /// A unit of world depth equals the canvas height. The neutral camera is
   /// one unit in front of the z=0 plane. Preserve W for perspective-correct UVs
   /// and Metal's near-plane clipping, including planes crossing the camera.

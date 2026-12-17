@@ -90,9 +90,9 @@ pub(super) fn hits<'a>(
 }
 
 pub(in crate::review) struct Outline {
-  polygon: Vec<[f32; 2]>,
-  color: u32,
-  label: String,
+  pub(super) polygon: Vec<[f32; 2]>,
+  pub(super) color: u32,
+  pub(super) label: Option<String>,
 }
 
 impl Outline {
@@ -115,20 +115,23 @@ impl Outline {
     }
   }
 
-  pub(in crate::review) fn badge(&self) -> Div {
-    div()
-      .absolute()
-      .top_2()
-      .left_2()
-      .max_w(relative(0.92))
-      .rounded_sm()
-      .bg(gpui::rgba(0x111315e6))
-      .px_2()
-      .py_1()
-      .truncate()
-      .text_size(px(11.))
-      .text_color(rgb(self.color))
-      .child(self.label.clone())
+  pub(in crate::review) fn badge(&self) -> Option<Div> {
+    let label = self.label.clone()?;
+    Some(
+      div()
+        .absolute()
+        .top_2()
+        .left_2()
+        .max_w(relative(0.92))
+        .rounded_sm()
+        .bg(gpui::rgba(0x111315e6))
+        .px_2()
+        .py_1()
+        .truncate()
+        .text_size(px(11.))
+        .text_color(rgb(self.color))
+        .child(label),
+    )
   }
 }
 
@@ -169,6 +172,7 @@ impl Review {
     );
     Some(
       measured(self, "scene-pick", button).on_click(cx.listener(move |v, _, w, cx| {
+        v.tape.layers.move_id = None;
         v.tape.layers.picker = Picker {
           enabled: !active,
           ..Default::default()
@@ -303,6 +307,9 @@ impl Review {
   }
 
   pub(in crate::review) fn pick_outline(&self) -> Option<Outline> {
+    if self.moving_layer() {
+      return self.move_outline();
+    }
     if self.scene_preview_state().is_some() {
       return None;
     }
@@ -369,7 +376,7 @@ impl Review {
     Some(Outline {
       polygon,
       color,
-      label,
+      label: Some(label),
     })
   }
 }

@@ -1,9 +1,12 @@
 //! Both the Inspector and scene.apply edit evaluated values on the output
 //! clock. Placement keys remain local to the placement, even on a hold.
 mod entry;
+mod movement;
 use super::*;
 use crate::scene::{Camera, Pose, PoseKey};
 pub(in crate::review) use entry::Entry;
+pub(super) use movement::Plane;
+pub(in crate::review) use movement::Slide;
 use std::collections::BTreeMap;
 
 pub(super) type Fields = BTreeMap<Field, f32>;

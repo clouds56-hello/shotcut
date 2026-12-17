@@ -21,6 +21,7 @@ pub(in crate::review) struct Selection {
   pub(in crate::review) error: Option<String>,
   pub(super) show_all: bool,
   pub(in crate::review) properties: bool,
+  pub(in crate::review) move_id: Option<String>,
   pub(super) properties_scroll: gpui::ScrollHandle,
   pub(super) properties_focus: RefCell<Option<(String, bool)>>,
   pub(in crate::review) picker: super::pick::Picker,
@@ -58,6 +59,7 @@ impl Selection {
     self.error = None;
     self.selected = Some(id);
     self.properties = false;
+    self.move_id = None;
     self.note_zoom = None;
     self.picker.reset_hit();
     self.reveal.set(None);
@@ -333,6 +335,7 @@ impl Review {
 
   pub(in crate::review) fn exit_scene_panel(&mut self, cx: &mut Context<Self>) {
     self.tape.layers.open = false;
+    self.tape.layers.move_id = None;
     self.tape.layers.picker = Default::default();
     if self.clear_layer_pair() && self.monitor_view() == crate::render::View::Program {
       self.set_monitor_view(crate::render::View::Program, cx);

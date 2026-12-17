@@ -308,7 +308,17 @@ impl Review {
           })
         },
       )
-      .child(if let Some(join) = overlap {
+      .child(if let Some(status) = self.scene_readout(space) {
+        div()
+          .flex_1()
+          .min_w(px(0.))
+          .px_1()
+          .truncate()
+          .text_size(px(11.))
+          .text_color(rgb(GOLD))
+          .child(status)
+          .into_any_element()
+      } else if let Some(join) = overlap {
         self.overlap_controls(join, space, cx).into_any_element()
       } else if let Some(i) = info.as_ref().filter(|_| sequence) {
         i.controls(self, space, details, cx).into_any_element()

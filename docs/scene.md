@@ -55,6 +55,20 @@ With no keys, an adjustment changes the constant value. Pass `key:true` to start
 
 Read `capabilities.scene_adjust_fields` for the complete lists. Use one values object to move both edges of a crop together. The full crop must fit inside the source with positive area. Unknown fields, wrong targets, out-of-range values and invalid times reject the entire batch. Read `scene.list` for `effects_id` and send it as `if_effects` on the batch. A dry run leaves history untouched. A successful change is one undo step.
 
+### Move a layer in Program
+
+In Layers, select V1 or a placement and click the four-way arrow. Drag inside the gold outline in Program. In a comparison, move the picture on the right. The left side keeps showing the input. Release to apply one edit, or press Esc to discard the move and exit the tool. A click without a drag leaves playback and the edit untouched. With viewer zoom above 1×, use the middle mouse button to pan while moving layers.
+
+Use `move_point` to place a chosen point directly. Both points are normalized within the full Program frame. The upper left is `[0,0]` and the lower right is `[1,1]`, independent of viewer zoom, pan and letterboxing. For example, to move the center of the top right picture in the four-view layout below, send this request.
+
+```json
+{"op":"scene","action":"apply","edits":[{"action":"move_point","id":"detail","time_ms":1200,"from":[0.75,0.25],"to":[0.65,0.4]}]}
+```
+
+The target is explicit. The starting point must lie inside its projected plane, including any transparent padding. Use `scene.sample` with a `point` to find the frontmost visible content first. Hidden targets, off-plane starts, invalid projections and points outside the frame reject the batch. The editor accounts for camera perspective and tilt at the grabbed point. It changes only pose X and Y and preserves depth, scale, rotation and the camera. An earlier edit in the batch can move the camera or layer before this operation.
+
+Time and `key` follow the same rules as `adjust`. When targeting the exclusive out point, sample the last visible millisecond and compensate for interpolation into the end key. If a different key already controls that entire frame, move that visible key instead.
+
 ### Four simultaneous views
 
 This example uses V1 for the top left picture. Replace the other three IDs with IDs from `clips`. Send the whole object in one request. Each source starts at its own in point. The bottom left runs at half speed and the bottom right loops. The primary returns to full frame at 4 seconds.
@@ -159,6 +173,7 @@ The sequence embeds the used frames and animation artwork by content digest. Reo
 
 | Action | Fields and behavior |
 | --- | --- |
+| `move_point` | Picture `id`, output `time_ms`, normalized `from` and `to` points, optional `key`. See [moving a layer](#move-a-layer-in-program). |
 | `adjust` | Target `id`, output `time_ms`, nonempty `values` and optional `key`. See [precise controls](#adjust-a-pose-or-camera). |
 | `key` | Target `id`, output `time_ms` and `enabled` to set or remove a single pose or camera key. |
 | `primary` | `patch` merges surface fields into V1. |

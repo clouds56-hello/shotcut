@@ -524,6 +524,7 @@ impl Render for Review {
     self.check_transition_trim(window);
     self.check_video_entry(window);
     self.check_scene_entry(window);
+    self.check_scene_move(window, cx);
     self.update_video_preview(cx);
     self.request_meters(cx);
     self.control.rendered(self.agent_pending());

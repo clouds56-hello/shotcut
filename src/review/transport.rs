@@ -169,6 +169,9 @@ impl Review {
         self.set_playback_options(false);
         cx.notify();
         cx.stop_propagation();
+      } else if !searching && self.tape.layers.move_id.take().is_some() {
+        cx.stop_propagation();
+        cx.notify();
       } else if !searching && (self.picking_layer() || self.picking_pending()) {
         self.tape.layers.picker = Default::default();
         cx.stop_propagation();
@@ -634,23 +637,6 @@ impl Review {
             });
           stage.child(player_message(message.to_owned()))
         }
-      })
-      .when(self.layer_comparison().is_none(), |b| {
-        b.when_some(self.scene_preview_label(), |b, label| {
-          b.child(
-            div()
-              .absolute()
-              .top_2()
-              .left_2()
-              .rounded_sm()
-              .px_2()
-              .py_1()
-              .bg(gpui::rgba(0x111315e6))
-              .text_size(px(11.))
-              .text_color(rgb(GOLD))
-              .child(label),
-          )
-        })
       })
       .children(self.clock_hint(playhead::Target::Primary, window));
     if self.comparison.playing() {

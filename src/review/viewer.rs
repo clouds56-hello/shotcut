@@ -84,6 +84,7 @@ pub(super) struct Interaction {
   reference_frame: Rc<Cell<Option<Frame>>>,
   pub(super) source: Settings,
   drag: Option<Drag>,
+  pub(super) slide: Option<scene::Slide>,
 }
 
 impl Interaction {
@@ -353,7 +354,13 @@ impl Review {
           cx.stop_propagation();
         },
       )));
-    let input = if self.picture_settings(pane).zoom > 1. {
+    let move_tool = pane == Pane::Timeline && !reference && self.moving_layer();
+    let input = input.when(move_tool, |d| {
+      d.role(gpui::Role::Button)
+        .aria_label("Move the selected layer in Program")
+        .aria_description("Drag inside the outline. Release to apply. Esc cancels.")
+    });
+    let input = if self.picture_settings(pane).zoom > 1. || move_tool {
       let pan = move |v: &mut Self, e: &MouseDownEvent, w: &mut Window, cx: &mut Context<Self>| {
         v.start_view_pan(pane, reference, e, w, cx);
       };
@@ -408,7 +415,7 @@ impl Review {
       .then(|| self.note_marker())
       .flatten();
     let reveal = self.tape.layers.note_zoom == Some(settings) && settings.zoom > 1.;
-    let badge = outline.as_ref().map(|o| o.badge());
+    let badge = outline.as_ref().and_then(|o| o.badge());
     let mut surface = div()
       .size_full()
       .relative()
@@ -500,6 +507,19 @@ impl Review {
       self.select_pane(pane, cx);
     }
     self.focus_player(window, cx);
+    if self.viewer.dragging() {
+      return;
+    }
+    if pane == Pane::Timeline && !reference && e.button == MouseButton::Left && self.moving_layer()
+    {
+      cx.stop_propagation();
+      if !frame.stage.contains(&e.position)
+        || !frame.picture.contains(&e.position)
+        || !self.begin_scene_move(frame.normalized(e.position), cx)
+      {
+        return;
+      }
+    }
     self.viewer.drag = Some(Drag {
       pane,
       start: e.position,
@@ -519,6 +539,11 @@ impl Review {
     let delta = position - drag.start;
     drag.moved |= delta.x.abs().max(delta.y.abs()) >= px(3.);
     if drag.moved {
+      if self.viewer.slide.is_some() {
+        let to = drag.frame.normalized(position);
+        self.drag_scene_move(to, cx);
+        return;
+      }
       let center = drag.frame.pan(delta);
       let pane = drag.pane;
       self.picture_settings_mut(pane).center = center;
@@ -536,6 +561,12 @@ impl Review {
       return;
     }
     self.pan_viewer(e.position, cx);
+    if self.viewer.slide.is_some() {
+      self.viewer.drag = None;
+      self.finish_scene_move(cx);
+      cx.stop_propagation();
+      return;
+    }
     if let Some(drag) = self.viewer.drag.take()
       && !drag.moved
       && e.button == MouseButton::Left
@@ -548,6 +579,10 @@ impl Review {
   }
 
   pub(super) fn cancel_view_pan(&mut self, cx: &mut Context<Self>) {
+    if self.viewer.slide.take().is_some() {
+      self.tape.layers.move_id = None;
+      self.tape.layers.error = None;
+    }
     if let Some(drag) = self.viewer.drag.take() {
       *self.picture_settings_mut(drag.pane) = drag.original;
       cx.notify();
@@ -568,6 +603,8 @@ impl Review {
           .is_some_and(|d| e.pressed_button == Some(d.button))
         {
           v.pan_viewer(e.position, cx);
+        } else if v.viewer.slide.is_some() {
+          v.cancel_view_pan(cx);
         } else {
           v.viewer.drag = None;
           cx.notify();

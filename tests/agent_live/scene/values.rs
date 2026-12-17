@@ -313,3 +313,179 @@ fn scene_key_changes_link_to_their_control_times_and_keep_the_parked_cut() {
   assert_eq!(v.state["tape_ms"], 600);
   assert_eq!(v.state["edit"]["history"]["head"], rev);
 }
+
+#[test]
+#[ignore = "moves pictures at visible frames through the agent and checks the output"]
+fn scene_move_point_follows_the_displayed_frame_and_preserves_the_other_axes() {
+  let (_folder, root, mut v) = fixture();
+  let list = json!({"op":"scene","action":"list"});
+  let edit = |id: &str, time_ms: u64, from: [f32; 2], to: [f32; 2]| {
+    json!({
+      "action":"move_point","id":id,"time_ms":time_ms,"from":from,"to":to
+    })
+  };
+  let center = [0.5; 2];
+  let command = |e: Value| json!({"op":"scene","action":"apply","edits":[e]});
+  let original = v.call(list.clone())["data"].clone();
+  v.change(command(edit("primary", 300, center, [0.4, 0.6])));
+  let sample = v.call(json!({"op":"scene","action":"sample","time_ms":300}));
+  assert!((sample["data"]["primary"]["pose"]["x"].as_f64().unwrap() - 0.4).abs() < 1e-6);
+  v.change(json!({"op":"undo"}));
+  assert_eq!(original, v.call(list.clone())["data"]);
+  setup(&mut v);
+  let orig = v.call(list.clone())["data"].clone();
+  let movement = edit("insert", 600, center, [0.75, 0.25]);
+  for bad in [
+    edit("camera", 600, center, center),
+    edit("primary", 600, center, center),
+    edit("insert", 600, [0., 0.], center),
+    edit("insert", 600, center, [0., 1.1]),
+    edit("insert", 199, center, center),
+    edit("insert", 1001, center, center),
+  ] {
+    v.reject(json!({"op":"scene","action":"apply","edits":[movement,bad]}));
+  }
+  assert_eq!(orig, v.call(list.clone())["data"]);
+  let mut cmd = command(movement);
+  cmd["dry_run"] = json!(true);
+  let planned = v.call(cmd.clone())["data"]["effects_id"].clone();
+  assert_eq!(orig, v.call(list.clone())["data"]);
+  cmd["dry_run"] = json!(false);
+  assert_eq!(v.change(cmd)["effects_id"], planned);
+  let picture = render(&mut v, &root, "moved.png", 600);
+  assert!(picture.get_pixel(160, 90)[0] < 10 && picture.get_pixel(240, 45)[0] > 240);
+  let before =
+    v.call(json!({"op":"scene","action":"sample","time_ms":999}))["data"]["layers"][0]["pose"]
+      .clone();
+  v.change(command(edit("insert", 1000, [0.75, 0.5], [0.5, 0.375])));
+  let after =
+    v.call(json!({"op":"scene","action":"sample","time_ms":999}))["data"]["layers"][0]["pose"]
+      .clone();
+  for (field, delta) in [("x", -0.25), ("y", -0.125)] {
+    assert!(
+      (after[field].as_f64().unwrap() - before[field].as_f64().unwrap() - delta).abs() < 1e-6
+    );
+  }
+  for field in ["width", "height", "rotation", "z", "opacity", "crop"] {
+    assert_eq!(after[field], before[field]);
+  }
+  let changed = v.call(list.clone())["data"].clone();
+  let keys = &changed["scene"]["tracks"][0]["placements"][0]["surface"]["keys"];
+  assert_eq!(keys.as_array().unwrap().len(), 3);
+  assert_eq!(keys[1]["time_ms"], 400);
+  assert_eq!(keys[2]["time_ms"], 800);
+  v.change(json!({"op":"undo"}));
+  v.change(json!({"op":"undo"}));
+  assert_eq!(v.call(list)["data"], orig);
+}
+
+#[cfg(feature = "visual-tests")]
+#[test]
+#[ignore = "moves the selected layer in a hidden Program viewer and checks the release"]
+fn scene_move_drag_previews_once_and_respects_zoom_undo_and_cancel() {
+  let (_folder, _root, mut v) = fixture();
+  setup(&mut v);
+  v.change(json!({"op":"project","action":"open","sequence_id":"second","background":true}));
+  let press = |v: &mut Viewer, control: &str| {
+    v.change(json!({"op":"test_monitor","control":control}));
+  };
+  let list = json!({"op":"scene","action":"list"});
+  let orig = v.call(list.clone())["data"].clone();
+  let head = v.state["edit"]["history"]["head"].clone();
+  press(&mut v, "scene-track-first");
+  press(&mut v, "scene-move");
+  assert_eq!(v.state["view"]["scene_move"]["id"], "insert");
+  press(&mut v, "primary-picture");
+  assert_eq!(v.state["edit"]["history"]["head"], head);
+  let hold = json!({"op":"test_monitor","control":"primary-picture","drag_px":40,"down":true});
+  v.change(hold.clone());
+  let drag = v.state["view"]["scene_move"].clone();
+  assert_eq!(drag["dragging"], true);
+  assert_eq!(drag["preview"], "ready");
+  assert!(drag["to"][0].as_f64().unwrap() > 0.51);
+  assert_eq!(v.call(list.clone())["data"], orig);
+  let mut adjust = json!({"op":"scene","action":"apply","edits":[
+    {"action":"adjust","id":"camera","time_ms":150,"values":{"zoom":1.2}}
+  ]});
+  v.reject(adjust.clone());
+  adjust["target_sequence"] = json!("second");
+  v.change(adjust);
+  assert_eq!(v.state["view"]["scene_move"], drag);
+  assert_eq!(v.state["sequence_id"], "first");
+  press(&mut v, "key-escape");
+  assert!(v.state["view"]["scene_move"].is_null());
+  assert_eq!(v.state["edit"]["history"]["head"], head);
+  assert_eq!(v.call(list.clone())["data"], orig);
+  v.change(json!({"op":"view","viewer_zoom":2.0,"viewer_center":[0.5,0.5]}));
+  press(&mut v, "scene-move");
+  v.change(hold);
+  let zoomed = v.state["view"]["scene_move"].clone();
+  assert_eq!(zoomed["preview"], "ready");
+  let x = zoomed["values"]["x"].as_f64().unwrap();
+  assert!((2. * (x - 0.5) - (drag["values"]["x"].as_f64().unwrap() - 0.5)).abs() < 1e-5);
+  v.change(json!({"op":"test_monitor","control":"primary-picture","down":false}));
+  let pose = v.call(json!({"op":"scene","action":"sample"}))["data"]["layers"][0]["pose"].clone();
+  assert_eq!(pose["x"], zoomed["values"]["x"]);
+  assert_eq!(pose["y"], 0.5);
+  assert_eq!(v.state["tape_ms"], 600);
+  let changed = v.call(list.clone())["data"].clone();
+  assert_ne!(changed, orig);
+  v.change(json!({"op":"undo","target_sequence":"first"}));
+  assert_eq!(v.call(list.clone())["data"], orig);
+  v.change(json!({"op":"redo","target_sequence":"first"}));
+  assert_eq!(v.call(list)["data"], changed);
+}
+
+#[cfg(feature = "visual-tests")]
+#[test]
+#[ignore = "starts from a plain cut, cancels a drag and compares a zoomed pair"]
+fn scene_move_can_start_on_plain_v1_and_leaves_the_reference_alone() {
+  let (_folder, _root, mut v) = fixture();
+  let click = |v: &mut Viewer, control: &str| {
+    v.change(json!({"op":"test_monitor","control":control}));
+  };
+  let list = json!({"op":"scene","action":"list"});
+  let original = v.call(list.clone())["data"].clone();
+  click(&mut v, "scene-open");
+  assert_eq!(v.state["view"]["scene_inspector"], "primary");
+  click(&mut v, "scene-move");
+  assert_eq!(v.state["view"]["scene_move"]["id"], "primary");
+  v.change(json!({"op":"test_monitor","control":"cancel-primary-pan","drag_px":24}));
+  assert_eq!(v.call(list.clone())["data"], original);
+  assert!(v.state["view"]["scene_move"].is_null());
+  click(&mut v, "scene-move");
+  v.change(json!({"op":"test_monitor","control":"primary-picture","drag_px":1}));
+  assert_eq!(v.call(list.clone())["data"], original);
+  v.change(json!({"op":"test_monitor","control":"primary-picture","drag_px":40}));
+  let moved = v.call(list.clone())["data"].clone();
+  assert!(moved["scene"]["primary"]["pose"]["x"].as_f64().unwrap() > 0.5);
+  assert_eq!(v.state["playing"], false);
+  click(&mut v, "scene-compare");
+  v.change(json!({"op":"view","viewer_zoom":2.0}));
+  if v.state["view"]["scene_move"].is_null() {
+    click(&mut v, "scene-move")
+  }
+  let region = v.state["view"]["viewer_region"].clone();
+  v.change(json!({"op":"test_monitor","control":"reference-picture","drag_px":44}));
+  assert_ne!(v.state["view"]["viewer_region"], region);
+  assert_eq!(v.call(list.clone())["data"], moved);
+  let region = v.state["view"]["viewer_region"].clone();
+  v.change(json!({"op":"test_monitor","control":"primary-picture","drag_px":-34,"down":true}));
+  assert_eq!(v.state["view"]["scene_move"]["preview"], "ready");
+  let preview = v.capture();
+  v.change(json!({"op":"test_monitor","control":"primary-picture","down":false}));
+  assert_eq!(v.state["view"]["viewer_region"], region);
+  let accepted = v.capture();
+  let widths = &v.state["view"]["panel_widths"];
+  let x = widths["media_pool"].as_u64().unwrap() as u32;
+  let w = widths["viewer"].as_u64().unwrap() as u32;
+  let h = play_button_y(&v, &accepted) - 160;
+  assert!(
+    image::imageops::crop_imm(&preview, x + 4, 120, w - 8, h).to_image()
+      == image::imageops::crop_imm(&accepted, x + 4, 120, w - 8, h).to_image()
+  );
+  v.change(json!({"op":"undo"}));
+  assert_eq!(v.call(list.clone())["data"], moved);
+  v.change(json!({"op":"undo"}));
+  assert_eq!(v.call(list)["data"], original);
+}

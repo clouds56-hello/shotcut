@@ -35,7 +35,7 @@ impl Projection {
       .then_some(point)
   }
 
-  fn local(&self, [x, y]: [f32; 2]) -> Option<[f32; 2]> {
+  fn hit(&self, [x, y]: [f32; 2]) -> Option<([f32; 2], f32)> {
     let [origin, right, down, _] = self.corners;
     let axis = |i: usize, target: f32| {
       let distance = |p: [f32; 4]| p[i] - target * p[3];
@@ -51,7 +51,15 @@ impl Projection {
     let u = (x * d - b * y) / det;
     let v = (a * y - c * x) / det;
     let w = origin[3] + u * (right[3] - origin[3]) + v * (down[3] - origin[3]);
-    (w >= 0.01 && (0. ..=1.).contains(&u) && (0. ..=1.).contains(&v)).then_some([u, v])
+    (w >= 0.01 && (0. ..=1.).contains(&u) && (0. ..=1.).contains(&v)).then_some(([u, v], w))
+  }
+
+  fn local(&self, point: [f32; 2]) -> Option<[f32; 2]> {
+    self.hit(point).map(|(uv, _)| uv)
+  }
+
+  pub(super) fn depth_at(&self, point: [f32; 2]) -> Option<f32> {
+    self.hit(point).map(|(_, depth)| depth)
   }
 
   /// Clip the selected plane to the visible canvas, including the near
@@ -195,6 +203,58 @@ mod tests {
     assert!(outline.len() >= 3 && outline.iter().flatten().all(|v| (0. ..=1.).contains(v)));
     let behind = Pose { z: 2., ..p }.project(c, true, 16. / 9.);
     assert!(behind.outline().is_empty() && behind.local([0.5; 2]).is_none());
+  }
+
+  #[test]
+  fn a_drag_tracks_the_grabbed_point_at_fixed_world_depth() {
+    let camera = Camera {
+      zoom: 1.32,
+      rotation: [6., -7., 18.],
+      x: 0.42,
+      y: 0.56,
+      ..Default::default()
+    };
+    let pose = Pose {
+      x: 0.46,
+      y: 0.52,
+      z: 0.15,
+      rotation: [25., 38., -12.],
+      width: 0.43,
+      height: 0.37,
+      ..Default::default()
+    };
+    let aspect = 16. / 9.;
+    for world in [true, false] {
+      for local in [[0.5, 0.5], [0.3, 0.65], [0.69, 0.22]] {
+        let from = pose.project(camera, world, aspect).canvas(local).unwrap();
+        for to in [[0.4, 0.74], [0.51, 0.28]] {
+          let [dx, dy] = pose.point_delta(camera, world, from, to).unwrap();
+          let moved = Pose {
+            x: pose.x + dx,
+            y: pose.y + dy,
+            ..pose
+          };
+          let mapped = moved.project(camera, world, aspect).canvas(local).unwrap();
+          assert!((mapped[0] - to[0]).abs() < 0.00001 && (mapped[1] - to[1]).abs() < 0.00001);
+        }
+      }
+    }
+    assert!(
+      pose
+        .point_delta(camera, true, [0., 0.], [0.3, 0.4])
+        .is_none()
+    );
+    let hidden = Pose { z: 1.9, ..pose };
+    assert!(
+      hidden
+        .point_delta(camera, true, [0.5; 2], [0.3, 0.4])
+        .is_none()
+    );
+    assert!(
+      pose
+        .point_delta(camera, false, [0.46, 0.52], [-0.2, 0.4])
+        .is_none()
+    );
   }
 
   #[test]

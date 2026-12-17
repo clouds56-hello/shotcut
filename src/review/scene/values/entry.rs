@@ -135,6 +135,9 @@ impl Entry {
 
 impl Review {
   pub(in crate::review) fn scene_trial(&self) -> Option<Trial> {
+    if let Some(drag) = &self.viewer.slide {
+      return drag.trial();
+    }
     let e = self.scene_entry.as_ref()?;
     let value = e.parsed()?;
     if value == e.original.value(e.field) || self.tape.layers.pin_preview.is_some() {
@@ -288,6 +291,7 @@ impl Review {
               focus,
               number: Default::default(),
             });
+            v.tape.layers.move_id = None;
             cx.notify();
           }),
         );
@@ -335,6 +339,11 @@ impl Review {
     let Some(sample) = Sample::at(stage, selected, self.scene_edit_time(selected)) else {
       return vec![];
     };
+    let sample = self
+      .viewer
+      .slide
+      .as_ref()
+      .map_or(sample, |drag| drag.sample());
     let camera = selected == "camera";
     let fields = if camera { CAMERA } else { POSE };
     let mut rows = Vec::new();

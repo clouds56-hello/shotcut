@@ -226,6 +226,7 @@ impl Review {
         .id("scene-property-title")
         .tooltip(hint(format!("{title}    {selected}"))),
       )
+      .when(!is_camera, |b| b.child(self.move_button(selected, cx)))
       .children(self.layer_compare_button(selected, cx))
       .when(!expanded, |b| b.child(self.properties_button(true, cx)));
     let details = div()

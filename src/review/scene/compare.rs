@@ -221,7 +221,10 @@ impl Review {
     );
     let mut program_label = format!(
       "{} · {}",
-      self.scene_preview_label().unwrap_or("Program"),
+      self
+        .scene_preview_label()
+        .filter(|_| !self.moving_layer())
+        .unwrap_or("Program"),
       format_time(self.scene_time())
     );
     let label = if let Some(p) = pin {

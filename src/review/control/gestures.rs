@@ -227,7 +227,9 @@ impl Review {
         ))
       && down.is_none()
       && drag_px.is_none();
-    if typing {
+    let moving = self.viewer.slide.is_some()
+      && (control == "key-escape" || control == "primary-picture" && down == Some(false));
+    if typing || moving {
       self.require_hidden_test_scene(window)?;
     } else if stop_loop {
       // The stop button remains available while the decoder seeks back to pre-roll.
@@ -282,6 +284,7 @@ impl Review {
     let moving_jog = self.jog.is_some_and(|j| j.control() == control);
     let jog_input = jog || control == "key-escape" && self.jog.is_some();
     let slider_drag = jog
+      || control == "primary-picture" && self.moving_layer()
       || matches!(
         control,
         "preview-source" | "preview-timeline" | "preview-ruler" | "mesh-gain" | "mesh-position"
@@ -492,7 +495,8 @@ impl Review {
             && self.tape.mixer_drag.is_none()
             && self.tape.gain_drag.is_none()
             && self.tape.transition_drag.is_none()
-            && self.tape.video_drag.is_none())
+            && self.tape.video_drag.is_none()
+            && self.viewer.slide.is_none())
       {
         return Err(
           "Start a control drag with a distance and release it without a distance.".into(),

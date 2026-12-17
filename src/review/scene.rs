@@ -9,7 +9,7 @@ mod layers;
 mod navigation;
 mod pick;
 pub(super) mod values;
-pub(super) use values::{Entry, Trial, adjust_fields};
+pub(super) use values::{Entry, Slide, Trial, adjust_fields};
 mod view;
 use super::*;
 use crate::scene::{Camera, CameraKey, Placement, Source, Stage, Track};
@@ -62,6 +62,14 @@ pub(super) enum Change {
     scene: Box<Stage>,
   },
   Clear,
+  MovePoint {
+    id: String,
+    time_ms: u64,
+    from: [f32; 2],
+    to: [f32; 2],
+    #[serde(default)]
+    key: bool,
+  },
   Adjust {
     id: String,
     time_ms: u64,
@@ -139,6 +147,17 @@ impl Change {
     match self {
       Self::Replace { scene: s } => *scene = *s,
       Self::Clear => *scene = Stage::default(),
+      Self::MovePoint {
+        id,
+        time_ms,
+        from,
+        to,
+        key,
+      } => {
+        let plane = values::Plane::at(scene, &id, time_ms, duration, key)?;
+        let values = plane.moved(from, to)?.fields();
+        values::Edit::Adjust { values, key }.apply(scene, &id, time_ms, duration)?;
+      }
       Self::Adjust {
         id,
         time_ms,

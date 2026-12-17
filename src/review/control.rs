@@ -638,6 +638,7 @@ impl Review {
     view["scene_inspector"] = json!(self.scene_target());
     view["scene_properties"] = json!(self.tape.layers.properties && self.scene_target().is_some());
     view["scene_input"] = self.scene_input_state();
+    view["scene_move"] = self.scene_move_state();
     view["layer_navigation"] = json!(self.layer_navigation());
     view["revision_details"] = json!(self.revision_details_state());
     view["output_history"] = self.output_history_state();
@@ -923,6 +924,11 @@ impl Review {
         });
       #[cfg(not(feature = "visual-tests"))]
       let test_jog = false;
+      let finish_test_move = test_input
+        && self.viewer.slide.is_some()
+        && command["drag_px"].is_null()
+        && (command["control"] == "key-escape"
+          || command["control"] == "primary-picture" && command["down"] == false);
       if self.transition_trim.is_some()
         && !test_input
         && !(command["op"] == "transition"
@@ -958,7 +964,7 @@ impl Review {
         || self.panel_drag.is_some()
         || self.jog.is_some() && !test_jog
         || self.preview_drag.is_some() && !test_preview
-        || self.viewer.dragging()
+        || self.viewer.dragging() && !finish_test_move
         || self.source_viewer_dragging()
         || self.dragging_wipe()
         || self.notes.composing()
@@ -1085,8 +1091,11 @@ impl Review {
         ]);
         capabilities["scene_sample_point"] = json!({"coordinates":"normalized","order":"front_to_back","coverage":["surface","texture"]});
         capabilities["scene_adjust_fields"] = scene::adjust_fields();
+        capabilities["scene_move_point"] =
+          json!({"space":"normalized_program","axes":["x","y"],"time":"output_ms"});
         capabilities["scene_edits"] = json!([
           "adjust",
+          "move_point",
           "key",
           "replace",
           "camera",
