@@ -9,17 +9,33 @@ pub(super) use panels::{Panel, PanelDrag};
 /// The handle owns the viewport, including any header or footer exclusions.
 pub(super) fn scroll_indicator(scroll: &gpui::ScrollHandle) -> impl IntoElement + use<> {
   let handle = scroll.clone();
+  scroll_thumb(move || (handle.bounds(), handle.max_offset().y, handle.offset().y))
+}
+
+pub(super) fn list_indicator(scroll: &gpui::ListState) -> impl IntoElement + use<> {
+  let handle = scroll.clone();
+  scroll_thumb(move || {
+    (
+      handle.viewport_bounds(),
+      handle.max_offset_for_scrollbar().y,
+      handle.scroll_px_offset_for_scrollbar().y,
+    )
+  })
+}
+
+fn scroll_thumb(
+  metrics: impl Fn() -> (Bounds<Pixels>, Pixels, Pixels) + 'static,
+) -> impl IntoElement {
   canvas(
     |_, _, _| {},
     move |_, (), window, _| {
-      let bounds = handle.bounds();
-      let travel = handle.max_offset().y;
+      let (bounds, travel, offset) = metrics();
       let height = bounds.size.height;
       if travel <= px(0.5) || height < px(16.) {
         return;
       }
       let thumb = (height * (height / (height + travel))).max(px(14.));
-      let position = (-handle.offset().y / travel).clamp(0., 1.);
+      let position = (-offset / travel).clamp(0., 1.);
       window.paint_quad(gpui::fill(
         Bounds::new(
           gpui::point(

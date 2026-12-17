@@ -464,6 +464,14 @@ To check an individual change, click the split-screen button beside a revision i
 
 **Escape** or **Shift-V** brings back your original playhead, marks and monitor view. To move the working playhead to the frame you just found, press **E**. This uses B's time even when A has the sound. Both pictures stay fixed to the edits you opened. If the agent edits your timeline in the background, use Escape to see the updated cut. Opening a comparison creates no save.
 
+### Find a change in A/B
+
+When both edits belong to the same sequence, the list icon in the A/B toolbar shows how many shots, layers, transitions and other items changed. Click it to open the full list, even when the Inspector is hidden. A and B timecodes jump to that part of each cut and play the selected side's mix when you resume.
+
+For a shot that appears in only one cut, **By time** shows what plays at that instant in both edits. This switches to elapsed time when the other cut has a frame there. Choose **Source** to resume matching by recording frame.
+
+Use the back arrow in the list to compare frame values. The Inspector names a change at the playhead, including changes to tracks above V1. **Elsewhere** means the affected interval is outside the current pictures. Use the arrows to step through distinct change times. A change to a track can span the playhead even when it is muted, hidden or covered.
+
 ### Compare two saved versions
 
 With two or more saved edits, choose the current edit (B) in **Saved edits** and a reference (A) in **Compare with**. Each row identifies its sequence and version. By default, A is the preceding saved version of the same sequence, or the next one for the first version. A dash means there is no other save for this sequence. Use the reference arrows to choose another sequence explicitly. Choose **A/B** or press Shift-V. Both versions and their soundtracks load before the viewer leaves review. Escape cancels loading. The comparison opens paused at the beginning of B.

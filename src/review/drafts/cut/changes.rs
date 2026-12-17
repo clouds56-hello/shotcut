@@ -22,12 +22,12 @@ struct Difference {
 }
 
 #[derive(Debug, Serialize)]
-struct Group {
+pub(in crate::review::drafts) struct Group {
   #[serde(flatten)]
-  subject: Subject,
-  before_ms: Option<u64>,
-  after_ms: Option<u64>,
-  lines: std::ops::Range<usize>,
+  pub(in crate::review::drafts) subject: Subject,
+  pub(in crate::review::drafts) before_ms: Option<u64>,
+  pub(in crate::review::drafts) after_ms: Option<u64>,
+  pub(in crate::review::drafts) lines: std::ops::Range<usize>,
 }
 
 fn describe_shots(before: &Edit, after: &Edit, groups: &mut Descriptions) {
@@ -104,7 +104,10 @@ fn describe_shots(before: &Edit, after: &Edit, groups: &mut Descriptions) {
   }
 }
 
-fn describe(before: &Edit, after: &Edit) -> Result<(Vec<String>, Vec<Group>)> {
+pub(in crate::review::drafts) fn describe(
+  before: &Edit,
+  after: &Edit,
+) -> Result<(Vec<String>, Vec<Group>)> {
   let mut descriptions = Descriptions::default();
   let prev = positions::Index::new(before)?;
   let next = positions::Index::new(after)?;
@@ -148,7 +151,7 @@ fn describe(before: &Edit, after: &Edit) -> Result<(Vec<String>, Vec<Group>)> {
   Ok((lines, groups))
 }
 
-fn summary(groups: &[Group], lines: &[String]) -> String {
+pub(in crate::review::drafts) fn summary(groups: &[Group], lines: &[String]) -> String {
   if groups.is_empty() {
     return "No edit changes".into();
   }

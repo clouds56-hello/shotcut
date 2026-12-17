@@ -368,7 +368,12 @@ impl Review {
     )
   }
 
-  pub(in crate::review) fn version_header(&self, compact: bool, cx: &Context<Self>) -> Option<Div> {
+  pub(in crate::review) fn version_header(
+    &self,
+    compact: bool,
+    inspector: bool,
+    cx: &Context<Self>,
+  ) -> Option<Div> {
     let session = self.versions.as_ref()?;
     let active = session.active;
     let frame = self.version_frame();
@@ -456,7 +461,7 @@ impl Review {
       let b = session.version(Side::B).timeline.duration();
       let delta = a.abs_diff(b) as f64 / 1000.;
       match a.cmp(&b) {
-        std::cmp::Ordering::Equal if compact => "Equal".to_owned(),
+        std::cmp::Ordering::Equal if compact => "Same length".to_owned(),
         std::cmp::Ordering::Equal => "Equal duration".to_owned(),
         std::cmp::Ordering::Greater if compact => format!("B −{delta:.3} s"),
         std::cmp::Ordering::Less if compact => format!("B +{delta:.3} s"),
@@ -486,6 +491,7 @@ impl Review {
             .tooltip(hint(status.clone()))
             .child(status),
         )
+        .children(self.pair_changes_button(inspector, cx))
         .child(
           icon_button("edit-current-version", Icon::Edit, false, edit_tip).when_else(
             can_open,

@@ -19,6 +19,9 @@ impl Review {
     if let Some(outputs) = self.outputs_panel(cx) {
       return panel.child(outputs);
     }
+    if let Some(changes) = self.comparison_list(cx) {
+      return panel.child(changes);
+    }
     if self.inspecting_layers() {
       let rows = if height < px(610.) {
         2
@@ -436,7 +439,7 @@ impl Review {
     } else if comparing {
       (
         Section::History,
-        "Compare frame values",
+        "Compare frames and locate changes",
         "Compare frames   ›",
       )
     } else {
@@ -465,7 +468,7 @@ impl Review {
     if comparing {
       return panel
         .child(heading)
-        .when(full, |d| d.children(self.comparison_table()));
+        .when(full, |d| d.children(self.comparison_table(cx)));
     }
     let mut history = self.tape.changes().peekable();
     let has_edits = history.peek().is_some();
@@ -554,7 +557,7 @@ impl Review {
         Icon::Compare,
         "Compare frames",
         ACCENT,
-        "Compare frame values".into(),
+        "Compare frames and locate changes".into(),
       )
     } else {
       let (detail, label) = self.changes_labels(self.tape.changes().next().is_some());

@@ -1,6 +1,6 @@
 //! One SQLite document per sequence. Edits are immutable. Only the selected
 //! branch and its head/checkpoint move. No path from a document is trusted.
-mod changes;
+pub(super) mod changes;
 mod events;
 mod history;
 mod migrate;

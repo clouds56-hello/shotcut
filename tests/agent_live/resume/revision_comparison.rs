@@ -133,3 +133,220 @@ fn history_and_inspector_both_offer_the_parent_without_a_numbered_save() {
   }
   assert!(documents(&root) == before);
 }
+
+fn difference(v: &Viewer) -> Value {
+  let mut response = v.call(json!({"op":"edit","action":"changes"}));
+  assert_eq!(response["state"]["revision"], v.state["revision"]);
+  response["data"].take()
+}
+
+fn locate(changes: &Value, index: usize, side: &str) -> Value {
+  json!({"op":"edit","action":"locate_change","comparison_id":changes["comparison_id"],"index":index,"side":side})
+}
+
+#[test]
+#[ignore = "checks two sides of a removed shot, stale jumps and a shorter comparison"]
+fn comparison_changes_keep_missing_frames_distinct_from_time_matching() {
+  let (_dir, root) = fixture();
+  let mut v = Viewer::launch_with(&root, ARGS);
+  v.reject(json!({"op":"edit","action":"changes"}));
+  v.change(json!({"op":"remove","shot_id":"cutaway"}));
+  v.change(json!({"op":"seek","tape_ms":100}));
+  let before = documents(&root);
+  v.change(pair(1));
+  let changes = difference(&v);
+  // Changing picture timing replaces the finished mix with the score.
+  assert_eq!(changes["groups"][1]["kind"], "music");
+  assert_eq!(changes["a"]["at_playhead"], json!([1]));
+  assert_eq!(changes["groups"][0]["id"], "cutaway");
+  assert_eq!(changes["groups"][0]["before_ms"], 620);
+  assert!(changes["groups"][0]["after_ms"].is_null());
+  assert_eq!(changes["next"], json!({"side":"a","index":0,"tape_ms":620}));
+  assert_eq!(changes["previous"]["tape_ms"], 0);
+  v.reject(locate(&changes, 0, "b"));
+  v.reject(locate(&changes, 2, "a"));
+  v.change(locate(&changes, 0, "a"));
+  assert_eq!(v.state["edit"]["comparison"]["side"], "a");
+  assert_eq!(v.state["tape_ms"], 620);
+  assert_eq!(v.state["version_view"]["b"]["status"], "missing");
+  let here = difference(&v);
+  assert_eq!(here["a"]["at_playhead"], json!([0, 1]));
+  assert!(here["b"]["at_playhead"].is_null());
+  assert_eq!(here["previous"]["index"], 1);
+  assert!(here["next"].is_null());
+  v.change(json!({"op":"edit","action":"switch","layout":"single"}));
+  let mut by_time = locate(&changes, 0, "a");
+  by_time["same_time"] = json!(true);
+  v.change(by_time.clone());
+  assert_eq!(v.state["version_view"]["layout"], "split");
+  assert_eq!(v.state["edit"]["comparison"]["matching"], "time");
+  for side in ["a", "b"] {
+    assert_eq!(v.state["version_view"][side]["ready"], true);
+    assert_eq!(v.state["version_view"][side]["tape_ms"], 620);
+  }
+  assert_eq!(v.state["version_view"]["a"]["shot_id"], "cutaway");
+  assert_eq!(v.state["version_view"]["b"]["shot_id"], "second-shot-id");
+  v.change(json!({"op":"edit","action":"return"}));
+  assert!(documents(&root) == before);
+  v.change(json!({"op":"remove","shot_id":"second-shot-id"}));
+  v.change(json!({"op":"seek","tape_ms":100}));
+  v.change(pair(1));
+  v.reject(by_time);
+  let shorter = difference(&v);
+  assert_ne!(shorter["comparison_id"], changes["comparison_id"]);
+  let mut past_end = locate(&shorter, 0, "a");
+  past_end["same_time"] = json!(true);
+  v.reject(past_end);
+  assert_eq!(v.state["tape_ms"], 100);
+}
+
+#[test]
+#[ignore = "anchors Inspector changes to the frozen pair through a background trim"]
+fn comparison_changes_track_both_output_clocks_and_ignore_background_edits() {
+  let (_dir, root) = fixture();
+  let mut v = changes(&root);
+  v.change(pair(1));
+  let original = difference(&v);
+  assert_eq!(original["a"]["revision"], 1);
+  assert_eq!(original["b"]["revision"], 3);
+  assert_eq!(original["groups"].as_array().unwrap().len(), 3);
+  assert_eq!(original["a"]["at_playhead"], json!([1, 2]));
+  assert_eq!(original["b"]["at_playhead"], json!([1, 2]));
+  assert_eq!(original["previous"]["index"], 0);
+  assert_eq!(original["next"]["index"], 1);
+  let saved = snapshot(&v);
+  let mut v = reopen(v, &root, &saved, ARGS);
+  assert_eq!(difference(&v), original);
+  v.change(
+    json!({"op":"trim","target_sequence":"first","if_revision":3,
+    "shots":[{"shot_id":"second-shot-id","start_ms":1520}]}),
+  );
+  assert_eq!(v.state["edit"]["comparison_outdated"], true);
+  assert_eq!(difference(&v), original);
+  v.change(json!({"op":"edit","action":"switch","layout":"wipe","matching":"time"}));
+  v.change(locate(&original, 0, "b"));
+  assert_eq!(v.state["version_view"]["layout"], "wipe");
+  assert_eq!(v.state["tape_ms"], original["groups"][0]["after_ms"]);
+  v.change(locate(&original, 0, "a"));
+  assert_eq!(v.state["tape_ms"], original["groups"][0]["before_ms"]);
+  assert_eq!(v.state["edit"]["comparison"]["matching"], "time");
+  v.change(json!({"op":"edit","action":"return"}));
+  assert_eq!(v.state["edit"]["history"]["head"], 4);
+  assert_eq!(v.timeline()["shots"][2]["start_ms"], 1520);
+}
+
+#[test]
+#[ignore = "disallows occurrence matching between unrelated sequences even with shared IDs"]
+fn comparison_changes_require_a_shared_sequence_and_skip_identical_saves() {
+  let (_dir, root) = fixture();
+  let mut v = Viewer::launch_with(&root, ARGS);
+  v.change(json!({"op":"edit","action":"save"}));
+  v.change(pair(1));
+  let same = difference(&v);
+  assert_eq!(same["groups"], json!([]));
+  assert!(same["previous"].is_null() && same["next"].is_null());
+  v.change(json!({"op":"edit","action":"return"}));
+  v.change(sequence("second"));
+  v.change(json!({"op":"edit","action":"save"}));
+  v.change(json!({"op":"project","action":"library"}));
+  v.change(json!({"op":"edit","action":"compare","a":1,"b":2}));
+  v.reject(json!({"op":"edit","action":"changes"}));
+  v.reject(locate(&same, 0, "b"));
+}
+
+#[cfg(feature = "visual-tests")]
+#[test]
+#[ignore = "drives frame and scrolling change controls through an offscreen viewer"]
+fn comparison_changes_show_track_visibility_and_move_between_timed_changes() {
+  let (_dir, root) = fixture();
+  let mut v = Viewer::launch_with(&root, ARGS);
+  v.change(json!({"op":"scene","action":"apply","edits":[
+    {"action":"track","id":"sky","hidden":true},
+    {"action":"insert","track":"sky","placement":{"id":"blue","start_ms":120,"end_ms":480,"source":{"kind":"solid","color":[0,0,1,1]}}}
+  ]}));
+  v.change(
+    json!({"op":"scene","action":"apply","edits":[{"action":"track","id":"sky","hidden":false}]}),
+  );
+  v.change(json!({"op":"seek","tape_ms":160}));
+  v.change(json!({"op":"view","inspector":true,"inspector_section":"history"}));
+  let before = documents(&root);
+  v.change(pair(2));
+  let delta = difference(&v);
+  assert!(delta["summary"].as_str().unwrap().contains("off → on"));
+  assert_eq!(delta["groups"][0]["kind"], "track");
+  assert_eq!(delta["a"]["at_playhead"], json!([0]));
+  assert_eq!(delta["b"]["at_playhead"], json!([0]));
+  let click = |id: &str| json!({"op":"test_monitor","control":id});
+  v.change(click("pair-here-a"));
+  assert_eq!(v.state["tape_ms"], 300);
+  assert_eq!(v.state["edit"]["comparison"]["side"], "a");
+  v.change(json!({"op":"seek","tape_ms":480}));
+  assert_eq!(difference(&v)["a"]["at_playhead"], json!([]));
+  v.change(click("pair-changes"));
+  v.change(click("pair-change-b"));
+  assert_eq!(v.state["tape_ms"], 300);
+  assert_eq!(v.state["edit"]["comparison"]["side"], "b");
+  v.change(click("pair-frames"));
+  v.change(click("key-escape"));
+  assert_eq!(v.state["tape_ms"], 160);
+  assert!(documents(&root) == before);
+  v.change(json!({"op":"remove","shot_id":"cutaway"}));
+  v.change(json!({"op":"seek","tape_ms":160}));
+  v.change(pair(2));
+  let next = difference(&v)["next"].clone();
+  v.change(click("pair-next"));
+  assert_eq!(v.state["tape_ms"], next["tape_ms"]);
+  v.change(click("pair-next"));
+  assert_eq!(v.state["tape_ms"], 620);
+  v.change(click("pair-here-time"));
+  assert_eq!(v.state["version_view"]["b"]["ready"], true);
+  v.change(click("pair-previous"));
+  assert_eq!(v.state["tape_ms"], 300);
+}
+
+#[cfg(feature = "visual-tests")]
+#[test]
+#[ignore = "opens a comparison list without an Inspector and checks its bookmark through restart"]
+fn comparison_changes_header_reveals_and_restores_the_scrollable_list() {
+  let (_dir, root) = fixture();
+  let mut v = changes(&root);
+  let tracks: Vec<_> = (0..24)
+    .map(|i| json!({"action":"track","id":format!("layer-{i}")}))
+    .collect();
+  v.change(json!({"op":"scene","action":"apply","edits":tracks}));
+  v.change(json!({"op":"seek","tape_ms":800}));
+  v.change(json!({"op":"view","inspector":false}));
+  let before = documents(&root);
+  v.change(pair(1));
+  let click = |control: &str| json!({"op":"test_monitor","control":control});
+  assert_eq!(v.state["view"]["inspector"], false);
+  v.change(click("pair-list"));
+  assert_eq!(v.state["view"]["inspector"], true);
+  assert_eq!(v.state["view"]["inspector_section"], "history");
+  let top = |v: &Viewer| snapshot(v)["workspace"]["comparison"]["change_list"].take();
+  let start = top(&v);
+  v.change(click("pair-scroll-down"));
+  let saved = snapshot(&v);
+  let scrolled = &saved["workspace"]["comparison"]["change_list"];
+  assert!(scrolled["row"].as_u64().unwrap() > start["row"].as_u64().unwrap());
+  let mut v = reopen(v, &root, &saved, ARGS);
+  assert_eq!(&top(&v), scrolled);
+  v.change(click("pair-scroll-up"));
+  assert!(top(&v)["row"].as_u64().unwrap() < scrolled["row"].as_u64().unwrap());
+  v.change(click("pair-frames"));
+  assert!(
+    snapshot(&v)["workspace"]["comparison"]
+      .get("change_list")
+      .is_none()
+  );
+  v.change(click("pair-list"));
+  v.change(click("pair-list"));
+  assert!(
+    snapshot(&v)["workspace"]["comparison"]
+      .get("change_list")
+      .is_none()
+  );
+  v.change(click("key-escape"));
+  assert_eq!(v.state["tape_ms"], 800);
+  assert!(documents(&root) == before);
+}

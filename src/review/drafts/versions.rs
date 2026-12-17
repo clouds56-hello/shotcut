@@ -1,4 +1,5 @@
 pub(super) mod agent;
+mod changes;
 mod inspector;
 mod mapping;
 mod replay;
@@ -20,7 +21,7 @@ use wipe::Wipe;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
 #[serde(rename_all = "lowercase")]
-enum Side {
+pub(in crate::review::drafts) enum Side {
   A,
   B,
 }
@@ -106,6 +107,12 @@ struct Settings {
   wipe: Option<Wipe>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
+struct ListPosition {
+  row: usize,
+  offset_px: u16,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
 pub(in crate::review) struct SavedComparison {
   #[serde(flatten)]
@@ -116,6 +123,8 @@ pub(in crate::review) struct SavedComparison {
   // The working cut already uses the normal workspace bookmark.
   #[serde(default, skip_serializing_if = "Option::is_none")]
   preview_bookmark: Option<resume::Bookmark>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  change_list: Option<ListPosition>,
   edits_key: String,
 }
 
@@ -147,6 +156,7 @@ struct Prepared {
   selection: Pair,
   edits: [Edit; 2],
   edits_key: String,
+  changes: Option<changes::Changes>,
   music: music::PreparedPair,
 }
 
@@ -184,12 +194,14 @@ impl Prepared {
     if expected.is_some_and(|key| key != edits_key) {
       return Err("The compared edits changed. Choose the two sides again.".into());
     }
+    let changes = changes::Changes::between(&edits, &pair, &edits_key)?;
     let music =
       music::PreparedPair::prepare(edits.each_ref().map(|edit| edit.music.clone()), cancelled)?;
     Ok(Self {
       selection: pair,
       edits,
       edits_key,
+      changes,
       music,
     })
   }
@@ -248,6 +260,8 @@ pub(in crate::review) struct Session {
   pair: Pair,
   versions: [Version; 2],
   edits_key: String,
+  changes: Option<changes::Changes>,
+  change_list: Option<gpui::ListState>,
   active: Side,
   mode: Mode,
   layout: Layout,
@@ -457,6 +471,13 @@ impl Review {
         .as_ref()
         .filter(|origin| origin.preview)
         .and_then(|origin| self.tab_bookmark(&origin.sequence_id)),
+      change_list: session.change_list.as_ref().map(|list| {
+        let top = list.logical_scroll_top();
+        ListPosition {
+          row: top.item_ix,
+          offset_px: f32::from(top.offset_in_item).round() as u16,
+        }
+      }),
       edits_key: session.edits_key.clone(),
     })
   }
@@ -691,7 +712,11 @@ impl Review {
     } else {
       self.park_review(indices, selected, cx);
     }
+    let mut change_list = None;
     if let Some(saved) = resume {
+      change_list = saved
+        .change_list
+        .and_then(|top| pair.changes.as_ref()?.open_list(top));
       position = saved
         .tape_ms
         .min(versions[active as usize].timeline.duration());
@@ -706,6 +731,8 @@ impl Review {
       pair: pair.selection,
       versions,
       edits_key: pair.edits_key,
+      changes: pair.changes,
+      change_list,
       active,
       mode,
       layout,

@@ -86,6 +86,24 @@ The pane clocks show output time in Time mode and recording time in Source mode.
 
 Comparison is read-only. For two saved versions opened from Clips, send `{"op":"edit","action":"edit_active"}` to continue editing the active side at its current position.
 
+### Locate changes in a comparison
+
+Use `{"op":"edit","action":"changes"}` after the pair opens. This read compares the two snapshots from the same named sequence. A background edit to the parked timeline leaves the answer tied to those snapshots. The query rejects unrelated sequences. Equal edits return an empty list.
+
+- `comparison_id` identifies this pair. Keep the ID with the result and use it to guard each jump.
+- `summary`, `changes` and `groups` follow the structure of `history.diff`. A group's `lines` range indexes `changes` with an exclusive end. `before_ms` is a representative A time and `after_ms` is a representative B time. A null time means there is no jump on that side.
+- `a` and `b` report the revision, version, tape position and `at_playhead` group indices. Both shots of a transition can be present. Track membership includes hidden or covered layers. A missing picture has null `at_playhead`. An empty array means no changed item spans that position.
+- `previous` and `next` each contain `index`, `side` and `tape_ms`, or null at the limit. These step through distinct output times, preferring B and using A for removals. The full list retains every group at a shared time.
+
+Pass a zero-based group index and a side that has a time. A jump pauses in Program on that side. This works even when the current frame has no source match.
+
+```jsonl
+{"op":"edit","action":"locate_change","comparison_id":"PAIR_ID","index":0,"side":"a"}
+{"op":"wait","rendered":true}
+```
+
+Add `"same_time":true` to compare the same elapsed time on both cuts. It switches a single view to split and keeps a wipe in place. If the other timeline has ended at that time, the request fails without changing the viewer. An ordinary jump keeps the matching mode and layout. A stale comparison ID or unavailable side also leaves the viewer unchanged.
+
 ### Compare across a divider
 
 Choose the same source frame and put version A on the left. Then swap the images without changing the active mix.
@@ -104,7 +122,7 @@ Supplying any wipe field activates the wipe and preserves the other divider sett
 
 ### Resume a comparison
 
-Check `capabilities.resume_comparison`. After a settled wait, `{"op":"session"}` returns `workspace.page` set to `comparison`. The `workspace.comparison` object carries the settings from `state.edit.comparison`, including an active wipe, the active side's output `tape_ms`, the `monitor` mode and an opaque `edits_key` for the pair. The parked clip and working sequences retain [independent playheads and monitor modes](agent.md#resume-a-workspace). For a comparison opened on a historical preview, `preview_bookmark` preserves the preview's separate position and monitor when you return. Temporary marks and playback loops end with the session.
+Check `capabilities.resume_comparison`. After a settled wait, `{"op":"session"}` returns `workspace.page` set to `comparison`. The `workspace.comparison` object carries the settings from `state.edit.comparison`, including an active wipe, the active side's output `tape_ms`, the `monitor` mode and an opaque `edits_key` for the pair. The parked clip and working sequences retain [independent playheads and monitor modes](agent.md#resume-a-workspace). For a comparison opened on a historical preview, `preview_bookmark` preserves the preview's separate position and monitor when you return. An open comparison list retains its `change_list` row and pixel offset. Temporary marks and playback loops end with the session.
 
 When launched with `--resume`, the viewer opens the saved side paused at that time, even if the other side trimmed away the matching frame. Check `state.edit.mode` and `state.version_view` after loading. If either version is missing or the pair no longer matches its key, check `state.edit.error` on the originating page. A timeline updated during comparison resumes on its latest working edit.
 

@@ -112,7 +112,11 @@ pub(super) fn describe(before: Option<&Stage>, after: Option<&Stage>, groups: &m
       if old.hidden != track.hidden {
         lines.push(format!(
           "{name}   Track {}",
-          if track.hidden { "off" } else { "on" }
+          if track.hidden {
+            "on → off"
+          } else {
+            "off → on"
+          }
         ))
       }
     } else {

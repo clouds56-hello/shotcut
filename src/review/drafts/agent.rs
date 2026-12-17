@@ -30,6 +30,14 @@ enum Action {
     reference_revision: Option<u64>,
   },
   CancelCompare {},
+  Changes {},
+  LocateChange {
+    comparison_id: String,
+    index: usize,
+    side: versions::Side,
+    #[serde(default)]
+    same_time: bool,
+  },
   Switch(versions::agent::Switch),
   EditActive {},
   Save {},
@@ -150,6 +158,7 @@ impl Review {
         state["version_sequences"] = json!(self.drafts.owners);
         return Ok(state);
       }
+      Action::Changes {} => return self.comparison_changes(),
       Action::CancelCompare {} => {
         if !self.cancel_version_load(cx) {
           return Err("No version comparison is loading.".into());
@@ -234,6 +243,14 @@ impl Review {
           _ => return Err("Choose a reference version or a reference revision, not both.".into()),
         };
         self.compare_timeline(choice, window, cx)?;
+      }
+      Action::LocateChange {
+        comparison_id,
+        index,
+        side,
+        same_time,
+      } => {
+        self.locate_change(&comparison_id, index, side, same_time, cx)?;
       }
       Action::Switch(request) => self.agent_switch_version(request, cx)?,
       Action::EditActive {} => {

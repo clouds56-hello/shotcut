@@ -485,6 +485,30 @@ impl Review {
     } else if !gain_release && down.is_some() != matches!(control, "hold-source" | "key-b") {
       return Err("Only hold-source and key-b require a down state.".into());
     }
+    if matches!(control, "pair-scroll-down" | "pair-scroll-up") {
+      let position = *self
+        .control
+        .monitor_buttons
+        .borrow()
+        .get("pair-list-viewport")
+        .ok_or("Open the comparison changes list first.")?;
+      let delta = if control == "pair-scroll-down" {
+        -174.
+      } else {
+        174.
+      };
+      let event = PlatformInput::Scroll(gpui::ScrollEvent {
+        position,
+        delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.), px(delta))),
+        ..Default::default()
+      });
+      window.defer(cx, move |w, cx| {
+        if !w.is_visible() && !w.is_window_active() {
+          w.dispatch_event(event, cx);
+        }
+      });
+      return Ok(());
+    }
     if let Some((gesture, id @ ("source-picture" | "primary-picture" | "reference-picture"))) =
       control.split_once('-')
       && matches!(gesture, "scroll" | "pinch")

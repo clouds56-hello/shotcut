@@ -74,7 +74,7 @@ impl Review {
     })
   }
 
-  pub(in crate::review) fn comparison_table(&self) -> Option<Div> {
+  pub(in crate::review) fn comparison_table(&self, cx: &Context<Self>) -> Option<Div> {
     let session = self.versions.as_ref()?;
     let values = self.comparison_readout()?;
     let heading = |side: Side| {
@@ -100,8 +100,9 @@ impl Review {
     Some(
       div()
         .pb_1()
+        .child(columns("Frame", heading(Side::A), heading(Side::B), true))
+        .children(self.comparison_summary(cx))
         .children([
-          columns("Frame", heading(Side::A), heading(Side::B), true),
           row("Shot", &|v| v.shot_id.into()),
           row("Timeline", &|v| format_time(v.tape_ms)),
           row("Source", &|v| format_time(v.source_ms)),

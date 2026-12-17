@@ -660,7 +660,7 @@ impl Review {
       .flex()
       .flex_col()
       .bg(rgb(PANEL))
-      .children(self.version_header(compact, cx))
+      .children(self.version_header(compact, inspector, cx))
       .child(match clip {
         Some(clip) => self.timeline_input(self.studio_bar(clip, inspector, width, window, cx), cx),
         None => self.file_header(inspector, window, cx),
