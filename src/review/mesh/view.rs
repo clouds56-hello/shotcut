@@ -1,4 +1,5 @@
 use super::*;
+mod updates;
 use gpui::{PathBuilder, point};
 
 const CURVES: [u32; 4] = [0x6bdcc6, 0xffbe75, 0xaea5ff, 0x8abcf9];
@@ -18,7 +19,7 @@ fn action_button(
   b
 }
 
-fn frame_panel(label: &'static str, img: Option<Image>, accent: u32) -> Div {
+fn frame_panel(label: &'static str, surface: Div, accent: u32) -> Div {
   div()
     .relative()
     .flex_1()
@@ -26,7 +27,7 @@ fn frame_panel(label: &'static str, img: Option<Image>, accent: u32) -> Div {
     .min_w(px(0.))
     .overflow_hidden()
     .bg(rgb(0x080a0d))
-    .when_some(img, |b, p| b.child(fitted_frame(p)))
+    .child(surface)
     .child(
       div()
         .absolute()
@@ -95,9 +96,28 @@ impl Review {
     self.apply_mesh(Action::Open, w, cx)
   }
 
+  fn fit_motion(&mut self, cx: &mut Context<Self>) {
+    if let Some(p) = &mut self.mesh {
+      p.viewport = Default::default();
+      cx.notify();
+    }
+  }
+
   fn mesh_key(&mut self, e: &gpui::KeyDownEvent, w: &mut Window, cx: &mut Context<Self>) {
     let Some(p) = &self.mesh else { return };
     let k = &e.keystroke;
+    if self.viewer.dragging() {
+      if k.key == "escape" {
+        self.cancel_view_pan(cx);
+      }
+      cx.stop_propagation();
+      return;
+    }
+    if k.modifiers.platform && k.key == "0" {
+      self.fit_motion(cx);
+      cx.stop_propagation();
+      return;
+    }
     if k.modifiers.platform || k.modifiers.control || k.modifiers.alt {
       return;
     }
@@ -122,6 +142,9 @@ impl Review {
       },
       "2" if p.has_reference() => Action::Mode { mode: Mode::Source },
       "3" => Action::Mode { mode: Mode::Rigid },
+      "4" if p.origin.is_some() => Action::Mode {
+        mode: Mode::Timeline,
+      },
       _ => return,
     };
     self.apply_mesh(action, w, cx);
@@ -183,17 +206,13 @@ impl Review {
         let current = self.current_motion(origin);
         let can_apply = current && self.can_trim() && p.controls_changed() && p.error.is_none();
         let name = origin.sequence.as_deref().unwrap_or("Sequence");
-        let label = if current {
-          format!("{name}  ·  {}  ·  {}", origin.id, format_time(origin.at))
-        } else {
-          "Layer changed · Reopen to update".into()
-        };
+        let label = format!("{name}  ·  {}  ·  {}", origin.id, format_time(origin.at));
         let tip = if !current {
-          "The layer changed while reviewing"
+          "Review timeline changes before applying"
         } else if !p.controls_changed() {
           "No changes to apply"
         } else {
-          "Apply controls to this placement and return"
+          "Apply and return · Option-click to go to this frame in the cut"
         };
         b.child(
           div()
@@ -206,10 +225,11 @@ impl Review {
           action_button(self, "mesh-apply", Icon::Check, false, tip)
             .when(!can_apply, |b| b.opacity(0.4).cursor_default())
             .when(can_apply, |b| {
-              b.on_click(cx.listener(move |v, _, w, cx| {
+              b.on_click(cx.listener(move |v, e: &gpui::ClickEvent, w, cx| {
                 v.apply_mesh(
                   Action::Apply {
                     placement_id: id.clone(),
+                    locate: e.modifiers().alt,
                   },
                   w,
                   cx,
@@ -476,18 +496,93 @@ impl Review {
       )
   }
 
-  fn mesh_stage(&self, p: &Panel, stack: bool, cx: &Context<Self>) -> Div {
+  fn mesh_pictures(
+    &self,
+    p: &Panel,
+    pair: Option<&Pair>,
+    cx: &Context<Self>,
+  ) -> impl IntoElement + use<> {
+    let [x, y] = p.shot().reference_size();
+    let aspect = x as f32 / y as f32;
+    let mode = p.draw.mode;
+    let picture = |image: Image, reference: bool| {
+      let size = image.size(0);
+      let ratio = size.width.0 as f32 / size.height.0 as f32;
+      self.interactive_picture(
+        source_viewer::Pane::Timeline,
+        still_image(image),
+        ratio,
+        reference,
+        cx,
+      )
+    };
+    let pictures = div()
+      .size_full()
+      .flex()
+      .gap(px(2.))
+      .bg(rgb(BORDER))
+      .map(|b| {
+        if let Some(error) = &p.error {
+          b.child(player_message(error.clone()))
+        } else if let Some(pair) = pair {
+          b.when_some(pair.left.clone(), |r, img| {
+            r.child(frame_panel(
+              match mode {
+                Mode::Source => "ORIGINAL",
+                Mode::Timeline => "TIMELINE",
+                _ => "RIGID",
+              },
+              picture(img, true),
+              MUTED,
+            ))
+          })
+          .child(frame_panel(
+            if mode == Mode::Timeline {
+              "PREVIEW"
+            } else {
+              "MOTION"
+            },
+            picture(pair.right.clone(), false),
+            ACCENT,
+          ))
+        } else {
+          b.child(player_message("Preparing motion…"))
+        }
+      });
+    // Measure after the inspector, curves and any pending changes have taken
+    // their space. Use whichever orientation shows the larger pair.
+    canvas(
+      move |bounds, w, cx| {
+        let stack = bounds.size.width < bounds.size.height * aspect;
+        let mut body = pictures
+          .when(stack, |row| row.flex_col())
+          .into_any_element();
+        body.prepaint_as_root(
+          bounds.origin,
+          bounds.size.map(gpui::AvailableSpace::Definite),
+          w,
+          cx,
+        );
+        body
+      },
+      |_, mut body, w, cx| body.paint(w, cx),
+    )
+    .flex_1()
+    .min_h(px(0.))
+    .w_full()
+  }
+
+  fn mesh_stage(&self, p: &Panel, cx: &Context<Self>) -> Div {
     let mode = p.draw.mode;
     let s = p.shot();
     let n = p.current_frame();
     let at = n as f32 / (s.frames - 1).max(1) as f32;
-    let pair = p
-      .shown
-      .as_ref()
-      .filter(|f| f.request.shot == p.draw.shot && f.request.mode == mode);
+    let pair = p.shown.as_ref().filter(|f| {
+      f.request.shot == p.draw.shot && f.request.mode == mode && f.timeline == p.timeline
+    });
     let time = n + s.start_frame;
     let sec = time / s.rate;
-    let clock = format!("{:02}:{:02}:{:02}", sec / 60, sec % 60, time % s.rate);
+    let clock = format!("SRC {:02}:{:02}:{:02}", sec / 60, sec % 60, time % s.rate);
     let pending = p.waiting() && !p.playing();
     div()
       .flex_1()
@@ -509,16 +604,26 @@ impl Review {
               (Mode::Animated, "Motion", "1"),
               (Mode::Source, "Original / Motion", "2"),
               (Mode::Rigid, "Rigid / Motion", "3"),
+              (Mode::Timeline, "Timeline / Preview", "4"),
             ]
             .into_iter()
             .enumerate()
-            .filter(|(_, (m, _, _))| *m != Mode::Source || p.has_reference())
+            .filter(|(_, (m, _, _))| match m {
+              Mode::Source => p.has_reference(),
+              Mode::Timeline => self.timeline_draw().is_some(),
+              _ => true,
+            })
             .map(|(i, (m, name, key))| {
-              tab_button(("mesh-mode", i), name, mode == m)
-                .tooltip(hint(format!("{name}    {key}")))
-                .on_click(
-                  cx.listener(move |v, _, w, cx| v.apply_mesh(Action::Mode { mode: m }, w, cx)),
-                )
+              let tab = tab_button(("mesh-mode", i), name, mode == m).px_1();
+              #[cfg(feature = "visual-tests")]
+              let tab = if m == Mode::Timeline {
+                tab.relative().child(self.measure_monitor("mesh-timeline"))
+              } else {
+                tab
+              };
+              tab.tooltip(hint(format!("{name}    {key}"))).on_click(
+                cx.listener(move |v, _, w, cx| v.apply_mesh(Action::Mode { mode: m }, w, cx)),
+              )
             }),
           )
           .child(
@@ -529,40 +634,35 @@ impl Review {
               .text_color(rgb(0xf5bd79))
               .children(p.notice.clone()),
           )
+          .when(p.viewport.zoom > 1., |r| {
+            r.child(
+              div()
+                .text_color(rgb(MUTED))
+                .child(format!("{:.1}×", p.viewport.zoom)),
+            )
+            .child(
+              action_button(
+                self,
+                "mesh-fit",
+                Icon::Fit,
+                false,
+                "Fit motion preview    ⌘0",
+              )
+              .on_click(cx.listener(|v, _, _, cx| v.fit_motion(cx))),
+            )
+          })
           .when(pending, |r| {
-            r.child(div().text_color(rgb(MUTED)).child("Rendering…"))
+            r.child(
+              div()
+                .min_w(px(0.))
+                .truncate()
+                .text_color(rgb(MUTED))
+                .child("Rendering…"),
+            )
           })
           .child(div().text_color(rgb(GOLD)).mr_1().child(clock)),
       )
-      .child(
-        div()
-          .flex_1()
-          .min_h(px(0.))
-          .flex()
-          .gap(px(2.))
-          .bg(rgb(BORDER))
-          .when(stack, |r| r.flex_col())
-          .map(|b| {
-            if let Some(error) = &p.error {
-              b.child(player_message(error.clone()))
-            } else if let Some(pair) = pair {
-              b.when_some(pair.left.clone(), |r, img| {
-                r.child(frame_panel(
-                  if mode == Mode::Source {
-                    "ORIGINAL"
-                  } else {
-                    "RIGID"
-                  },
-                  Some(img),
-                  MUTED,
-                ))
-              })
-              .child(frame_panel("MOTION", Some(pair.right.clone()), ACCENT))
-            } else {
-              b.child(player_message("Preparing motion…"))
-            }
-          }),
-      )
+      .child(self.mesh_pictures(p, pair, cx))
       .child(
         div()
           .flex_none()
@@ -623,21 +723,81 @@ impl Review {
               )
             })),
           )
-          .child(div().flex().flex_1().mx_2().child(self.slider(
-            slider::Slider::Mesh(None),
-            "mesh-position",
-            at,
-            "Motion frame".into(),
-            "Scrub both pictures".into(),
-            cx,
-          )))
+          .when_some(p.origin.as_ref(), |r, o| {
+            let frame = o.positions.entry;
+            r.child(
+              action_button(
+                self,
+                "mesh-entry",
+                Icon::Match,
+                n == frame,
+                "Return to the animation frame at the original playhead",
+              )
+              .on_click(
+                cx.listener(move |v, _, w, cx| v.apply_mesh(Action::Seek { frame }, w, cx)),
+              ),
+            )
+          })
+          .child(
+            div()
+              .flex()
+              .flex_1()
+              .min_w(px(0.))
+              .mx_2()
+              .child(self.slider(
+                slider::Slider::Mesh(None),
+                "mesh-position",
+                at,
+                "Motion frame".into(),
+                "Scrub both pictures".into(),
+                cx,
+              )),
+          )
           .child(
             div()
               .w(px(79.))
               .text_right()
               .text_color(rgb(MUTED))
               .child(format!("{} / {}", n + 1, s.frames)),
-          ),
+          )
+          .when_some(p.origin.as_ref(), |r, o| {
+            let at = o.positions.nearest[n];
+            let id = o.id.clone();
+            let tip = if !self.current_motion(o) {
+              "Review timeline changes first"
+            } else if at.is_none() {
+              "No output frame in this placement uses the displayed animation frame"
+            } else if p.controls_changed() {
+              "Reset to locate, or Option-click Apply to keep changes and locate"
+            } else if p.playing() || p.waiting() {
+              "Pause to locate the displayed frame"
+            } else {
+              "Go to the nearest occurrence of this frame in the cut"
+            };
+            let can_locate = self.motion_position(&id, false).is_ok();
+            r.child(
+              div()
+                .flex_none()
+                .ml_2()
+                .text_color(rgb(if at.is_some() { ACCENT } else { MUTED }))
+                .child(at.map_or_else(|| "Skipped".into(), format_time)),
+            )
+            .child(
+              action_button(self, "mesh-locate", Icon::MatchTimeline, false, tip)
+                .when(!can_locate, |b| b.opacity(0.4).cursor_default())
+                .when(can_locate, |b| {
+                  b.on_click(cx.listener(move |v, _, w, cx| {
+                    v.apply_mesh(
+                      Action::Locate {
+                        placement_id: id.clone(),
+                      },
+                      w,
+                      cx,
+                    )
+                  }))
+                }),
+            )
+          }),
       )
       .child(
         div()
@@ -678,12 +838,12 @@ impl Review {
     let p = self.mesh.as_ref().unwrap();
     let size = w.viewport_size();
     let side = if size.width < px(980.) { 215. } else { 261. };
-    let height =
-      (size.height - px(132. + p.shot().parameters.len().min(4) as f32 * 25.)).max(px(1.));
-    let [x, y] = p.shot().reference_size();
-    let stack = (size.width - px(side)) / height < x as f32 / y as f32;
     div()
       .id("mesh-workspace")
+      .relative()
+      .capture_any_mouse_up(cx.listener(Self::finish_view_pan))
+      .on_mouse_up_out(MouseButton::Left, cx.listener(Self::finish_view_pan))
+      .on_mouse_up_out(MouseButton::Middle, cx.listener(Self::finish_view_pan))
       .track_focus(&self.focus)
       .key_context("MeshReview")
       .on_key_down(cx.listener(Self::mesh_key))
@@ -694,13 +854,17 @@ impl Review {
       .text_color(rgb(TEXT))
       .text_size(px(12.))
       .child(self.mesh_header(p, cx))
+      .children(self.mesh_updates(p, cx))
       .child(
         div()
           .flex_1()
           .min_h(px(0.))
           .flex()
-          .child(self.mesh_stage(p, stack, cx))
+          .child(self.mesh_stage(p, cx))
           .child(self.mesh_inspector(p, side, cx)),
       )
+      .when(self.viewer.dragging(), |body| {
+        body.child(self.pan_layer(cx))
+      })
   }
 }

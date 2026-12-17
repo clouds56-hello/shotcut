@@ -2159,6 +2159,7 @@ fn mesh_review_keeps_the_clip_and_compares_the_same_frame() {
   for cmd in [
     json!({"op":"mesh","action":"parameter","id":"curl","strength":2.1}),
     json!({"op":"mesh","action":"seek","frame":75}),
+    json!({"op":"mesh","action":"mode","mode":"timeline"}),
   ] {
     assert_eq!(Viewer::request(&viewer.socket, &cmd)["ok"], false);
   }
@@ -2216,10 +2217,33 @@ fn mesh_review_keeps_the_clip_and_compares_the_same_frame() {
   let kept = viewer.call(scene.clone());
   assert_eq!(kept["data"], placed["data"]);
   assert_eq!(kept["state"]["tape_ms"], 120);
+  let click = |control: &str| {
+    viewer.call(json!({"op":"test_monitor","control":control}));
+    wait()
+  };
+  viewer.call(inspect.clone());
+  assert_eq!(wait()["placement"]["entry_frame"], frame);
+  let seek = json!({"op":"mesh","action":"seek","frame":1});
+  viewer.call(seek.clone());
+  wait();
+  assert_eq!(click("mesh-entry")["frame"], frame);
+  viewer.call(seek);
+  let at = wait()["placement"]["frame_ms"].clone();
+  assert!(at.is_number());
+  assert_eq!(click("mesh-locate")["open"], false);
+  let located = viewer.call(json!({"op":"scene","action":"sample"}));
+  assert_eq!(located["state"]["tape_ms"], at);
+  assert_eq!(located["data"]["layers"][0]["source"]["frame_index"], 1);
+  assert_eq!(viewer.call(scene.clone())["data"], placed["data"]);
+  viewer.call(json!({"op":"seek","tape_ms":120}));
+  wait();
   viewer.call(inspect.clone());
   wait();
   viewer.call(tweak.clone());
   wait();
+  let locate = json!({"op":"mesh","action":"locate","placement_id":id});
+  assert_eq!(Viewer::request(&viewer.socket, &locate)["ok"], false);
+  assert_eq!(wait()["placement"]["changed"], true);
   viewer.call(apply.clone());
   assert_eq!(wait()["open"], false);
   let updated = viewer.call(scene.clone());
@@ -2246,7 +2270,48 @@ fn mesh_review_keeps_the_clip_and_compares_the_same_frame() {
   );
   assert_eq!(wait()["strengths"]["curl"], 0.5);
   assert_eq!(Viewer::request(&viewer.socket, &apply)["ok"], false);
-  viewer.call(json!({"op":"mesh","action":"close"}));
+  let update = wait()["placement"]["sync"].clone();
+  assert_eq!(update["status"], "conflict");
+  assert_eq!(update["changes"][0]["key"], "strength:curl");
+  assert_eq!(update["changes"][0]["base"], 1.75);
+  assert_eq!(update["changes"][0]["preview"], 0.5);
+  assert_eq!(update["changes"][0]["timeline"], 1.25);
+  let mut sync = json!({"op":"mesh","action":"rebase","placement_id":id,"if_sync":update["token"]});
+  assert_eq!(Viewer::request(&viewer.socket, &sync)["ok"], false);
+  assert_eq!(click("mesh-timeline")["mode"], "timeline");
+  let magnified = click("pinch-reference-picture");
+  assert_eq!(magnified["zoom"], 2.0);
+  assert!(magnified["center"][0].as_f64().unwrap() > 0.5);
+  viewer.call(json!({"op":"test_monitor","control":"primary-picture","drag_px":42}));
+  assert!(wait()["center"][0].as_f64().unwrap() < magnified["center"][0].as_f64().unwrap());
+  assert_eq!(click("mesh-fit")["center"], json!([0.5, 0.5]));
+  assert_eq!(wait()["zoom"], 1.0);
+  let scene_before = viewer.call(scene.clone())["data"].clone();
+  viewer.call(json!({"op":"mesh","action":"parameter","id":"curl","strength":0.25}));
+  wait();
+  sync["choices"] = json!({"strength:curl":"preview"});
+  assert_eq!(Viewer::request(&viewer.socket, &sync)["ok"], false);
+  click("mesh-keep-preview");
+  let merged = click("mesh-rebase");
+  assert_eq!(merged["placement"]["sync"]["status"], "current");
+  assert_eq!(merged["strengths"]["curl"], 0.25);
+  assert_eq!(merged["mode"], "timeline");
+  assert_eq!(merged["frame"], frame);
+  assert_eq!(viewer.call(scene.clone())["data"], scene_before);
+  let mut apply_and_go = apply;
+  apply_and_go["locate"] = json!(true);
+  viewer.call(apply_and_go);
+  wait();
+  assert_eq!(
+    viewer.call(scene.clone())["state"]["tape_ms"],
+    merged["placement"]["frame_ms"]
+  );
+  assert_eq!(
+    viewer.call(scene.clone())["data"]["scene"]["tracks"][0]["placements"][0]["source"]["animation"]
+      ["strengths"]["curl"],
+    0.25
+  );
+  viewer.call(json!({"op":"undo","target_sequence":"first"}));
   wait();
   let current = viewer.call(scene);
   assert_eq!(

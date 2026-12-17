@@ -18,6 +18,7 @@ Choose the mesh button or press **Shift-Y** with the player focused. Playback of
 | **1** | Show the animated layer stack at the full viewer size. |
 | **2** | Compare the original recording and animated layers on the same frame. |
 | **3** | Compare the same layers with and without vertex offsets. Both use the same camera, timing, layer visibility and opacity. |
+| **4** | Compare the placed animation on the timeline with your preview at the same animation frame. |
 | **Space**, **L** | Play or pause, toggle looping. Motion review is silent. |
 | **Left**, **Right**, **Home**, **End** | Step one frame or go to the first or last frame. Drag the ruler to scrub. |
 | **W** | Overlay mesh edges on the animation. Focus blur is bypassed on that side so the edges stay visible. |
@@ -25,6 +26,8 @@ Choose the mesh button or press **Shift-Y** with the player focused. Playback of
 | **Esc** | Close motion review and return to the paused editor. |
 
 The original or rigid picture appears above or to the left of the animation. The timecode shows minutes, seconds and frames in the original recording. The counter starts at one for the first frame of a shot.
+
+Pinch or scroll over either picture to zoom in on a detail. Drag the enlarged picture to pan. Both pictures stay aligned. Press **Cmd-0** or choose Fit to reset the motion view. The Program and Source views keep their own framing. Click either picture to play or pause.
 
 Drag a parameter from 0% to 200% to scale its entire curve. Double-click to return to 100%. The signed number beside the gain shows its value at the playhead. Click a layer name to isolate it and click again to restore the stack. The eye changes visibility and exits isolation. Each shot keeps its playhead, gains, isolation and visibility while switching tabs. Closing discards unplaced preview changes. The source files stay unchanged.
 
@@ -50,6 +53,38 @@ For example, park on an animation with placement ID `page-turn` and adjust its `
 
 Use `mesh.close` to return without applying. The `placement` object in `mesh.state` records the parent sequence, track, time and whether controls changed. Agents can also use `scene.apply` with an explicit `target_sequence` while a person inspects an animation. Use the revision guards when modifying a shared cut.
 
+### Find the frame in the cut
+
+The button before the scrubber returns to the animation frame under the original playhead. The time next to the frame count shows the closest matching frame on the sequence output grid. Use the button beside that time to close a clean preview and jump there. **Option-click** the check button to apply edits and jump in one step. Pause and let the frame render first.
+
+Read `placement.entry_frame` and `placement.frame_ms` in `mesh.state`. For loops, holds and reverse playback the nearest match to the original playhead wins. A frame outside the placement or skipped by retiming shows **Skipped** with `frame_ms: null`. A failed jump leaves the preview open and the cut unchanged.
+
+For an unedited preview, use
+
+```json
+{"op":"mesh","action":"locate","placement_id":"page-turn"}
+```
+
+To apply the changed controls and go to the displayed frame, use
+
+```json
+{"op":"mesh","action":"apply","placement_id":"page-turn","locate":true}
+```
+
+### Concurrent changes
+
+While inspecting a placement, press **4** to see **Timeline / Preview**. Both pictures render the same artwork and frame. The timeline side follows changes to the placed animation. The preview keeps your controls. Both are shown before the parent transform and color adjustments.
+
+If someone edits the same placement, review the update strip. Scroll to see additional controls. Choose **Timeline** or **Preview** for each control that changed differently on both sides. Refresh combines the choices with independent changes in the temporary preview. The check button then applies that preview as one undoable edit. Reset uses the latest controls after a refresh.
+
+Read `placement.sync` in `mesh.state`. For `changed` or `conflict`, send the returned token as `if_sync` with `mesh.rebase`. Include exactly the keys marked `conflict:true` in `choices`. Omit choices when there are no conflicts. A stale token rejects the request without updating either side. A removed placement, a different track or incompatible artwork reports `unavailable` and prevents applying old controls.
+
+```jsonl
+{"op":"mesh","action":"mode","mode":"timeline"}
+{"op":"mesh","action":"state"}
+{"op":"mesh","action":"rebase","placement_id":"page-turn","if_sync":"<token>","choices":{"strength:curl":"preview"}}
+```
+
 ## Local API
 
 Use the [agent socket](agent.md#open-a-private-connection). The examples below use a study with a shot named `page`, a `paper` layer and a `curl` parameter. Send one object per request.
@@ -74,7 +109,7 @@ Use the [agent socket](agent.md#open-a-private-connection). The examples below u
 {"op":"mesh","action":"close"}
 ```
 
-Check `state.mesh.attached` and `state.mesh.open` for availability. When open, `mesh.state` returns shot IDs, layers, grid sizes and parameters in `data`. The modes are `animated`, `source` and `rigid`. Frame indices start at zero. The shown position during playback follows the displayed frame. Pause and wait for `pending` to clear before reading a still. Check `error` after the wait. Preview controls appear under the `view` watch topic. Return to the editor to navigate the underlying viewer.
+Check `state.mesh.attached` and `state.mesh.open` for availability. When open, `mesh.state` returns shot IDs, layers, grid sizes and parameters in `data`. The modes are `animated`, `source`, `rigid` and, for compatible placements, `timeline`. Frame indices start at zero. The shown position during playback follows the displayed frame. Pause and wait for `pending` to clear before reading a still. Check `error` after the wait. Preview controls appear under the `view` watch topic. Return to the editor to navigate the underlying viewer.
 
 ## Package format
 

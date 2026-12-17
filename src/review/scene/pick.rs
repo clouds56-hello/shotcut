@@ -119,6 +119,7 @@ impl Outline {
 impl Review {
   pub(in crate::review) fn can_pick_layer(&self) -> bool {
     self.preview.is_some()
+      && self.mesh.is_none()
       && self.tape.recipe.scene.is_some()
       && self.monitor_view() == View::Program
       && !self.comparing_versions()

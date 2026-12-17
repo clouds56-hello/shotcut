@@ -1072,7 +1072,9 @@ impl Review {
         ]);
         capabilities["mesh_actions"] = json!([
           "state",
+          "rebase",
           "inspect",
+          "locate",
           "apply",
           "open",
           "close",

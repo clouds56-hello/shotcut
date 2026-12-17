@@ -9,6 +9,7 @@ pub(super) struct Origin {
   pub(super) id: String,
   pub(super) at: u64,
   pub(super) reference: bool,
+  pub(super) positions: positions::Positions,
   pub(super) asset: Animation,
 }
 
@@ -67,11 +68,14 @@ impl Review {
       .as_ref()
       .and_then(|path| Book::load(path).ok())
       .is_some_and(|b| shot.link_reference(&b));
-    let ms = p
-      .time
-      .source_ms(at - p.start_ms, p.source.duration(&Default::default())?);
-    draw.frame =
-      (crate::render::clock::frame_at_rate(ms as u64, a.fps as u64) as usize).min(a.frames - 1);
+    let positions = positions::Positions::new(
+      p.start_ms..p.end_ms.min(self.tape.duration()),
+      &p.time,
+      a.frames,
+      a.fps,
+      at,
+    );
+    draw.frame = positions.entry;
     if !reference {
       draw.mode = Mode::Rigid;
     }
@@ -82,6 +86,7 @@ impl Review {
       track: track.clone(),
       at,
       reference,
+      positions,
       asset: a.clone(),
     });
     panel.stored[0] = draw.clone();
@@ -90,17 +95,79 @@ impl Review {
     self.show_mesh(panel, w, cx)
   }
 
+  fn latest_placement(&self, origin: &Origin) -> Option<&crate::scene::Placement> {
+    if self.tape.sequence_id != origin.sequence {
+      return None;
+    }
+    let stage = self.tape.recipe.scene.as_ref()?;
+    let p = stage
+      .tracks
+      .iter()
+      .find(|t| t.id == origin.track)?
+      .at(origin.at)?;
+    (p.id == origin.id).then_some(p)
+  }
+
+  pub(in crate::review) fn update_motion_positions(&mut self) {
+    let Some(origin) = self.mesh.as_ref().and_then(|p| p.origin.as_ref()) else {
+      return;
+    };
+    let positions = self.latest_placement(origin).and_then(|p| {
+      let Source::Animation { animation: a } = &p.source else {
+        return None;
+      };
+      if a.manifest != origin.asset.manifest
+        || a.frames != origin.asset.frames
+        || a.fps != origin.asset.fps
+      {
+        return None;
+      }
+      let span = p.start_ms..p.end_ms.min(self.tape.duration());
+      span
+        .contains(&origin.at)
+        .then(|| positions::Positions::new(span, &p.time, a.frames, a.fps, origin.at))
+    });
+    if let Some(origin) = self.mesh.as_mut().and_then(|p| p.origin.as_mut()) {
+      if let Some(positions) = positions {
+        origin.positions = positions
+      } else {
+        origin.positions.nearest.fill(None)
+      }
+    }
+  }
+
+  pub(super) fn motion_position(&self, id: &str, applying: bool) -> Result<u64, String> {
+    let panel = self
+      .mesh
+      .as_ref()
+      .ok_or("Inspect a placed animation first.")?;
+    let origin = panel
+      .origin
+      .as_ref()
+      .filter(|o| o.id == id)
+      .ok_or("Choose the inspected placement.")?;
+    if !self.current_motion(origin) {
+      return Err("Review the changed placement before navigating.".into());
+    }
+    if panel.playing() || panel.waiting() || panel.error.is_some() {
+      return Err("Pause on a rendered animation frame first.".into());
+    }
+    if !applying && panel.controls_changed() {
+      return Err("Apply or reset the preview before leaving it.".into());
+    }
+    origin.positions.nearest[panel.current_frame()]
+      .ok_or_else(|| "This animation frame is skipped by the cut.".into())
+  }
+
+  pub(super) fn latest_motion(&self, origin: &Origin) -> Option<&Animation> {
+    match &self.latest_placement(origin)?.source {
+      Source::Animation { animation } => Some(animation),
+      _ => None,
+    }
+  }
+
   pub(super) fn current_motion(&self, origin: &Origin) -> bool {
-    self.tape.sequence_id == origin.sequence
-      && self.tape.recipe.scene.as_ref().is_some_and(|s| {
-        s.tracks.iter().any(|t| {
-          t.id == origin.track
-            && t.at(origin.at).is_some_and(|p| {
-              p.id == origin.id
-                && matches!(&p.source,Source::Animation{animation} if *animation==origin.asset)
-            })
-        })
-      })
+    self.latest_motion(origin) == Some(&origin.asset)
   }
 
   pub(super) fn apply_animation(&mut self, id: &str, cx: &mut Context<Self>) -> Result<(), String> {
@@ -111,7 +178,7 @@ impl Review {
       .filter(|o| o.id == id)
       .ok_or("Choose the inspected placement.")?;
     if !self.current_motion(origin) {
-      return Err("The animation changed. Reopen the placement to inspect the latest edit.".into());
+      return Err("The animation changed. Review the timeline changes before applying.".into());
     }
     if !panel.controls_changed() {
       return Err("No animation controls have changed.".into());

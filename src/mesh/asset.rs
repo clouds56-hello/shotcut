@@ -42,6 +42,33 @@ impl Shot {
     Ok(asset)
   }
 
+  /// Decode the controls against an already verified rig. Review uses this
+  /// same mapping when a placement changes while its artwork is open.
+  pub(crate) fn animation_controls(&self, a: &Animation) -> Result<Draw> {
+    let mut draw = self.draw(0);
+    for (id, strength) in &a.strengths {
+      let index = self
+        .parameters
+        .iter()
+        .position(|p| p.id == *id)
+        .context("Unknown motion parameter.")?;
+      ensure!((0.0..=2.).contains(strength), "Invalid animation strength.");
+      draw.strengths[index] = *strength;
+    }
+    let index = |id: &str| {
+      self
+        .layers
+        .iter()
+        .position(|p| p.id == id)
+        .context("Unknown artwork layer.")
+    };
+    for id in &a.hidden {
+      draw.visible[index(id)?] = false;
+    }
+    draw.solo = a.solo.as_deref().map(index).transpose()?;
+    Ok(draw)
+  }
+
   pub(crate) fn copy_controls(&self, d: &Draw, asset: &mut Animation) {
     asset.strengths = self
       .parameters
@@ -102,27 +129,7 @@ impl Animator {
     }
     shot.reference_size = entry.reference_size;
     shot.validate(&dir.canonicalize()?, entry)?;
-    let mut draw = shot.draw(0);
-    for (id, strength) in &a.strengths {
-      let index = shot
-        .parameters
-        .iter()
-        .position(|p| p.id == *id)
-        .context("Unknown motion parameter.")?;
-      ensure!((0.0..=2.).contains(strength), "Invalid animation strength.");
-      draw.strengths[index] = *strength;
-    }
-    let index = |id: &str| {
-      shot
-        .layers
-        .iter()
-        .position(|p| p.id == id)
-        .context("Unknown artwork layer.")
-    };
-    for id in &a.hidden {
-      draw.visible[index(id)?] = false;
-    }
-    draw.solo = a.solo.as_deref().map(index).transpose()?;
+    let draw = shot.animation_controls(a)?;
     Ok((shot, draw))
   }
 

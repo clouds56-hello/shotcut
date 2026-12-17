@@ -463,6 +463,11 @@ impl Review {
     let effects_id = control::fingerprint(&next);
     if changed && !dry_run {
       self.apply_recipe(parked, next, None, cx)?;
+      if parked.is_none() && self.mesh.is_some() {
+        self.update_motion_positions();
+        self.follow_timeline_motion();
+        self.poll_mesh(cx);
+      }
     }
     Ok(
       json!({"applied":changed&&!dry_run,"changed":changed,"placements":count,"tracks":tracks,

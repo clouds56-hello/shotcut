@@ -122,6 +122,7 @@ pub enum Mode {
   #[default]
   Source,
   Rigid,
+  Timeline,
 }
 
 #[derive(Clone, PartialEq)]

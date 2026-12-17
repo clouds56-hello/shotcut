@@ -179,14 +179,23 @@ impl Review {
 
   fn picture_settings(&self, pane: Pane) -> Settings {
     match pane {
-      Pane::Timeline => self.active_panels().viewer,
+      Pane::Timeline => self
+        .mesh
+        .as_ref()
+        .map_or(self.active_panels().viewer, |p| p.viewport),
       Pane::Source => self.viewer.source,
     }
   }
 
   fn picture_settings_mut(&mut self, pane: Pane) -> &mut Settings {
     match pane {
-      Pane::Timeline => &mut self.active_panels_mut().viewer,
+      Pane::Timeline => {
+        if let Some(ref mut p) = self.mesh {
+          &mut p.viewport
+        } else {
+          &mut self.active_panels_mut().viewer
+        }
+      }
       Pane::Source => &mut self.viewer.source,
     }
   }
@@ -245,6 +254,10 @@ impl Review {
     window: &mut Window,
     cx: &mut Context<Self>,
   ) {
+    if self.mesh.is_some() {
+      self.toggle_motion_picture(window, cx);
+      return;
+    }
     if pane == Pane::Timeline && (self.picking_layer() || option && self.can_pick_layer()) {
       if let Some(frame) = self.viewer.frame.get()
         && frame.stage.contains(&position)
@@ -283,7 +296,7 @@ impl Review {
 
   // The two sides of a layer comparison share a zoom and a center, but
   // each side needs its own origin for pointer zoom and drag gestures.
-  fn interactive_picture(
+  pub(super) fn interactive_picture(
     &self,
     pane: Pane,
     surface: impl IntoElement,
@@ -297,6 +310,9 @@ impl Review {
       Pane::Timeline if reference => input("reference-picture")
         .role(gpui::Role::Button)
         .aria_label("Play or pause both pictures"),
+      Pane::Timeline if self.mesh.is_some() => input("motion-picture")
+        .role(gpui::Role::Button)
+        .aria_label("Play or pause motion preview"),
       Pane::Timeline => self.timeline_input(input("player-surface"), cx),
       Pane::Source => input("source-picture")
         .role(gpui::Role::Button)
@@ -317,7 +333,7 @@ impl Review {
           v.picture_click(pane, e.position(), e.modifiers().alt, w, cx)
         }))
     };
-    if self.comparison.active() || self.viewer_skim().is_some() {
+    if self.mesh.is_none() && (self.comparison.active() || self.viewer_skim().is_some()) {
       return stage.child(surface).child(play(input));
     }
     let input = input
@@ -352,7 +368,7 @@ impl Review {
       d.cursor(gpui::CursorStyle::Crosshair)
     });
     let marker = match pane {
-      Pane::Timeline if reference => None,
+      Pane::Timeline if reference || self.mesh.is_some() => None,
       Pane::Timeline => self.viewer_marker(),
       Pane::Source => self.source_viewer_marker(),
     };
@@ -451,7 +467,9 @@ impl Review {
       center,
       ..Default::default()
     }) {
-      self.select_pane(pane, cx);
+      if self.mesh.is_none() {
+        self.select_pane(pane, cx);
+      }
       *self.picture_settings_mut(pane) = next;
       cx.notify();
     }
@@ -468,7 +486,9 @@ impl Review {
     let Some(frame) = self.viewer.input_frame(pane, reference).get() else {
       return;
     };
-    self.select_pane(pane, cx);
+    if self.mesh.is_none() {
+      self.select_pane(pane, cx);
+    }
     self.focus_player(window, cx);
     self.viewer.drag = Some(Drag {
       pane,

@@ -10,12 +10,15 @@ use std::{
 };
 
 mod placement;
+mod positions;
+mod reconcile;
 mod view;
 
 type Image = Arc<gpui::RenderImage>;
 
 struct Pair {
   request: Draw,
+  timeline: Option<Draw>,
   left: Option<Image>,
   right: Image,
 }
@@ -31,30 +34,66 @@ fn image(frame: crate::render::Frame) -> Image {
 enum Action {
   State,
   Open,
-  Inspect { placement_id: String },
-  Apply { placement_id: String },
+  Inspect {
+    placement_id: String,
+  },
+  Locate {
+    placement_id: String,
+  },
+  Apply {
+    placement_id: String,
+    #[serde(default)]
+    locate: bool,
+  },
+  Rebase {
+    placement_id: String,
+    if_sync: String,
+    #[serde(default)]
+    choices: reconcile::Choices,
+  },
   Close,
-  Shot { id: String },
-  Seek { frame: usize },
-  Mode { mode: Mode },
-  Wire { enabled: bool },
-  Loop { enabled: bool },
+  Shot {
+    id: String,
+  },
+  Seek {
+    frame: usize,
+  },
+  Mode {
+    mode: Mode,
+  },
+  Wire {
+    enabled: bool,
+  },
+  Loop {
+    enabled: bool,
+  },
   Play,
   Pause,
-  Parameter { id: String, strength: f32 },
-  Layer { id: String, visible: bool },
-  Solo { id: Option<String> },
+  Parameter {
+    id: String,
+    strength: f32,
+  },
+  Layer {
+    id: String,
+    visible: bool,
+  },
+  Solo {
+    id: Option<String>,
+  },
   Reset,
 }
 
 pub(super) struct Panel {
   origin: Option<placement::Origin>,
+  decisions: reconcile::Decisions,
+  pub(super) viewport: viewer::Settings,
   notice: Option<String>,
   book: Arc<Book>,
   worker: Worker,
   draw: Draw,
   stored: Vec<Draw>,
-  pending: Option<Draw>,
+  timeline: Option<Draw>,
+  pending: Option<(Draw, Option<Draw>)>,
   shown: Option<Pair>,
   start: Option<(Instant, usize)>,
   looping: bool,
@@ -81,11 +120,14 @@ impl Panel {
       .collect();
     Ok(Self {
       origin: None,
+      decisions: Default::default(),
+      viewport: Default::default(),
       notice: None,
       draw: stored[0].clone(),
       stored,
       worker,
       book,
+      timeline: None,
       pending: None,
       shown: None,
       start: None,
@@ -103,7 +145,11 @@ impl Panel {
   }
 
   pub(super) fn waiting(&self) -> bool {
-    self.error.is_none() && self.shown.as_ref().is_none_or(|p| p.request != self.draw)
+    self.error.is_none()
+      && self
+        .shown
+        .as_ref()
+        .is_none_or(|p| p.request != self.draw || p.timeline != self.timeline)
   }
 
   fn remove_pair(&mut self, cx: &mut App) {
@@ -119,6 +165,7 @@ impl Panel {
     self.remove_pair(cx);
     self.shown = Some(Pair {
       request: d,
+      timeline: self.timeline.clone(),
       left: pic.left.map(image),
       right: image(pic.right),
     });
@@ -136,7 +183,7 @@ impl Panel {
         self.draw.frame = n % count
       }
     }
-    if let Some(mut request) = self.pending.take() {
+    if let Some((mut request, timeline)) = self.pending.take() {
       match self.worker.answers.try_recv() {
         Ok(result) => {
           // Do not let a late seek or a previous shot replace a newer request.
@@ -144,7 +191,7 @@ impl Panel {
           if self.start.is_some() {
             request.frame = self.draw.frame
           }
-          if request == self.draw {
+          if request == self.draw && timeline == self.timeline {
             request.frame = frame;
             match result {
               Ok(picture) => self.present(request, picture, cx),
@@ -156,13 +203,14 @@ impl Panel {
           }
           cx.notify();
         }
-        Err(TryRecvError::Empty) => self.pending = Some(request),
+        Err(TryRecvError::Empty) => self.pending = Some((request, timeline)),
         Err(TryRecvError::Disconnected) => self.error = Some("Motion worker stopped.".into()),
       }
     }
     if self.pending.is_none() && self.waiting() {
-      if self.worker.requests.try_send(self.draw.clone()).is_ok() {
-        self.pending = Some(self.draw.clone());
+      let request = (self.draw.clone(), self.timeline.clone());
+      if self.worker.requests.try_send(request.clone()).is_ok() {
+        self.pending = Some(request);
       } else {
         self.error = Some("Motion worker unavailable.".into());
       }
@@ -179,6 +227,8 @@ impl Panel {
       | Action::Open
       | Action::Inspect { .. }
       | Action::Apply { .. }
+      | Action::Locate { .. }
+      | Action::Rebase { .. }
       | Action::Close => return Ok(()),
       Action::Shot { id } if self.origin.is_some() => {
         if self.shot().id != id {
@@ -324,10 +374,12 @@ impl Panel {
       "source_frame": frame+s.start_frame, "rate": s.rate, "mode": d.mode,
       "playing": self.playing(), "loop": self.looping, "wire": d.wire,
       "pending": self.waiting(), "error": self.error, "solo": d.solo.map(|i| &s.layers[i].id),
-      "hidden": hidden, "strengths": strengths
+      "hidden": hidden, "strengths": strengths,
+      "zoom":self.viewport.zoom,"center":self.viewport.center
     });
     if let Some(origin) = &self.origin {
-      state["placement"] = json!({"id":origin.id,"sequence_id":origin.sequence,"track":origin.track,"time_ms":origin.at,"changed":self.controls_changed(),"has_reference":origin.reference});
+      state["placement"] = json!({"id":origin.id,"sequence_id":origin.sequence,"track":origin.track,"time_ms":origin.at,"changed":self.controls_changed(),"has_reference":origin.reference,"entry_frame":origin.positions.entry,
+      "frame_ms":origin.positions.nearest[frame]});
     }
     if details {
       state["shots"] = json!(
@@ -404,12 +456,24 @@ impl Review {
   pub(super) fn mesh_state(&self, details: bool) -> Value {
     self.mesh.as_ref().map_or_else(
       || json!({"open":false,"attached":self.mesh_path.is_some()}),
-      |p| p.state(details),
+      |p| {
+        let mut state = p.state(details);
+        if let Some(origin) = &p.origin {
+          state["placement"]["sync"] = self.animation_sync(p, origin).state();
+        }
+        state
+      },
     )
   }
 
   pub(super) fn poll_mesh(&mut self, cx: &mut Context<Self>) -> bool {
     self.mesh.as_mut().is_some_and(|m| m.poll(cx))
+  }
+
+  pub(super) fn toggle_motion_picture(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+    if let Some(p) = &self.mesh {
+      self.apply_mesh(p.toggle(), w, cx)
+    }
   }
 
   fn open_mesh(&mut self, w: &mut Window, cx: &mut Context<Self>) -> Result<(), String> {
@@ -471,9 +535,37 @@ impl Review {
     if let Action::Inspect { placement_id } = action {
       return self.inspect_animation(&placement_id, w, cx);
     }
-    if let Action::Apply { placement_id } = action {
+    if let Action::Rebase {
+      placement_id,
+      if_sync,
+      choices,
+    } = action
+    {
+      self.rebase_animation(&placement_id, &if_sync, &choices)?;
+      self.poll_mesh(cx);
+      cx.notify();
+      return Ok(());
+    }
+    if let Action::Apply {
+      placement_id,
+      locate,
+    } = action
+    {
+      let at = locate
+        .then(|| self.motion_position(&placement_id, true))
+        .transpose()?;
       self.apply_animation(&placement_id, cx)?;
-      return self.command_mesh(Action::Close, w, cx);
+      self.command_mesh(Action::Close, w, cx)?;
+      if let Some(at) = at {
+        self.seek_tape(at, 0., cx)
+      }
+      return Ok(());
+    }
+    if let Action::Locate { placement_id } = action {
+      let at = self.motion_position(&placement_id, false)?;
+      self.command_mesh(Action::Close, w, cx)?;
+      self.seek_tape(at, 0., cx);
+      return Ok(());
     }
     if matches!(action, Action::Open) {
       return self.open_mesh(w, cx);
@@ -481,8 +573,18 @@ impl Review {
     if matches!(action, Action::State) {
       return Ok(());
     }
+    if matches!(
+      action,
+      Action::Mode {
+        mode: Mode::Timeline
+      }
+    ) && self.timeline_draw().is_none()
+    {
+      return Err("Choose a placed animation with matching artwork on the timeline.".into());
+    }
     let panel = self.mesh.as_mut().ok_or("Open motion review first.")?;
     if matches!(action, Action::Close) {
+      self.cancel_view_pan(cx);
       if let Some(mut m) = self.mesh.take() {
         m.remove_pair(cx)
       }
@@ -490,6 +592,7 @@ impl Review {
       self.focus_player(w, cx);
     } else {
       panel.action(action)?;
+      self.follow_timeline_motion();
       self.poll_mesh(cx);
     }
     cx.notify();
