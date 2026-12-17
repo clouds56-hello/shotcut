@@ -389,7 +389,11 @@ Press N while reviewing a source, picks or a saved edit. In Compare, Tab selects
 
 Use the arrows in the Notes header or the bracket keys to move between matching notes. The checkmark resolves a note. In **Done**, the curved arrow reopens it.
 
-Notes follow the original source frame through a reorder. The panel shows source time during review and current timeline time in previews. **All versions** includes notes from other versions, picks and source review for frames still visible. Removing or trimming away a frame hides its notes and keeps their files. An asterisk marks a note made on a draft. Apply or save an extended cut before annotating a newly included frame. Apply, save or reset a proposed cut before jumping or copying.
+Notes follow the original shot and source frame through a reorder. **All versions +N** shows how many more notes can be matched from other versions, picks and source review. The **Off cut** group keeps comments on frames removed from this sequence. Click one of those comments or the history icon on a mapped note to preview its original revision. **Return to r…** brings back the working cut. Imported notes can lack a revision link.
+
+For a [point on a layer](docs/scene.md#point-notes), Option-click the picture in Program and press N. The composer names the input. Use the picker icon next to that name to detach the point and keep a whole-frame note. The ring appears only in the viewer.
+
+Apply or save an extended cut before annotating a newly included frame. Apply, save or reset a proposed cut before jumping or copying.
 
 **Copy** in Notes shares the open notes in the current filter as JSON. Each entry includes the text, source frame, current placement and original context. Check the text and file names before sharing. Sequence documents store their own note history. Library and legacy notes use individual files under `.clip-review/notes/`. A conflicting edit from another window requires a refresh. Saving a note leaves clip files, review flags and saved versions unchanged.
 

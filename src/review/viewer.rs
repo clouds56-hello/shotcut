@@ -404,6 +404,10 @@ impl Review {
     } else {
       None
     };
+    let marker = (pane == Pane::Timeline && active)
+      .then(|| self.note_marker())
+      .flatten();
+    let reveal = self.tape.layers.note_zoom == Some(settings) && settings.zoom > 1.;
     let badge = outline.as_ref().map(|o| o.badge());
     let mut surface = div()
       .size_full()
@@ -412,7 +416,10 @@ impl Review {
       .into_any_element();
     let surface = canvas(
       move |bounds, window, cx| {
-        let projection = Frame::new(bounds, aspect, settings);
+        let mut projection = Frame::new(bounds, aspect, settings);
+        if reveal && let Some(marker) = marker {
+          projection = projection.show_point(marker.point);
+        }
         frame.set(Some(projection));
         surface.prepaint_as_root(
           projection.picture.origin,
@@ -429,6 +436,9 @@ impl Review {
         }
         if let Some(outline) = outline {
           outline.paint(picture, window);
+        }
+        if let Some(marker) = marker {
+          marker.paint(picture, window);
         }
       },
     )

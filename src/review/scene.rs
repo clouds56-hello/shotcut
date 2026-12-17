@@ -1,5 +1,6 @@
 //! The inspector and socket both commit a whole batch through the existing
 //! edit recipe. A layer selection or a source preview never creates a revision.
+mod annotation;
 mod compare;
 mod inputs;
 mod keys;
@@ -10,6 +11,7 @@ mod pick;
 mod view;
 use super::*;
 use crate::scene::{Camera, CameraKey, Placement, Source, Stage, Track};
+pub(super) use annotation::{NotePoint, PointLoss, ProjectedPoint};
 pub(super) use layers::{LayerBookmark, Selection};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};

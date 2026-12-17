@@ -42,9 +42,11 @@ impl Picker {
 
 #[derive(Serialize)]
 pub(super) struct Hit<'a> {
-  id: &'a str,
-  number: usize,
-  uv: [f32; 2],
+  pub(super) id: &'a str,
+  pub(super) number: usize,
+  pub(super) uv: [f32; 2],
+  #[serde(skip)]
+  pub(super) aspect: f32,
 }
 
 pub(super) fn hits<'a>(
@@ -81,6 +83,7 @@ pub(super) fn hits<'a>(
         id,
         number: row.number,
         uv,
+        aspect,
       })
     })
     .collect()
@@ -217,6 +220,14 @@ impl Review {
     })
   }
 
+  pub(in crate::review) fn note_pick(&self) -> Option<([f32; 2], &str)> {
+    let pick = self.current_pick()?;
+    if pick.count == 0 || !self.drafts.book.contains(self.tape.sequence_id.as_deref()?) {
+      return None;
+    }
+    Some((pick.point, self.scene_target()?))
+  }
+
   pub(in crate::review) fn picking_pending(&self) -> bool {
     self.pending_pick().is_some()
   }
@@ -343,7 +354,12 @@ impl Review {
           )
         },
       );
-      format!("V{} · {name}    {suffix}", row.number)
+      let note = if self.note_pick().is_some() {
+        "    N · Add point note"
+      } else {
+        ""
+      };
+      format!("V{} · {name}{note}    {suffix}", row.number)
     } else {
       "Pick a layer    Esc".into()
     };

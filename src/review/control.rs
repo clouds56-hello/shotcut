@@ -956,6 +956,11 @@ impl Review {
         || self.source_viewer_dragging()
         || self.dragging_wipe()
         || self.notes.composing()
+          && !(test_input
+            && matches!(
+              command["control"].as_str(),
+              Some("key-escape" | "detach-point")
+            ))
         || self.notes.saving()
         || self.search.read(cx).is_composing()
         || self.pool_search.read(cx).is_composing()

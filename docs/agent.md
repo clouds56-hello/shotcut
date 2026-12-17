@@ -982,6 +982,25 @@ The panel groups unavailable notes under **Off cut** in the owning sequence, eve
 - For embedded notes, `original_revision` and `original_actor` come from the first annotation event. Updating, resolving or reopening the note preserves that origin. Source notes and older imports can have a null revision.
 - Open the owning sequence and leave A/B before using `notes.original`. The History button on a note and the body of an off-cut note do the same thing. They preview the recorded revision, check the original shot and frame, and select the note. Missing or mismatched links leave the current view intact. The response includes `id`, `revision` and `tape_ms`. Use **Return to r…** or `history.resume` with that sequence ID to recover the working tab, including its marks, undo history and edits made in the meantime. Use `target_sequence` for concurrent work on the head.
 
+### Points on layers
+
+Pause a sequence with embedded history in Program and wait for a rendered frame. Use normalized picture coordinates from the top left, independent of window size or viewer zoom.
+
+```jsonl
+{"op":"scene","action":"sample","point":[0.75,0.25]}
+{"op":"notes","action":"add","text":"Check this corner.","point":[0.75,0.25],"placement_id":"inset"}
+{"op":"wait","rendered":true}
+{"op":"notes","action":"list"}
+```
+
+Choose an ID from the sampled hits, including `primary` for V1. Omitting `placement_id` uses the frontmost hit. A missing hit, an unavailable alpha mask or an ID that does not cover the point rejects the write. Omitting both fields always creates an ordinary frame note, independent of any picker selection.
+
+- `notes.list` returns `original_point` with the placement ID, label, one-based track number, Program point, normalized input coordinates (`uv`) and optional input time in milliseconds. `current_point` reports the projected point and track number on this cut. Both are null for ordinary notes.
+- `notes.jump` selects that input and shows the point on the paused Program frame. `state.notes.marker` is the active ring and `writing_point` identifies an attachment in the composer. `notes.export` includes `placement_id` and `program_point` on mapped point notes.
+- A missing point can have an `off_cut_reason` of `layer_removed`, `layer_hidden`, `layer_source_changed`, `layer_time_changed`, `point_clipped` or `unreadable_point`. Use `notes.original` to see a valid attachment at its original revision. A damaged attachment retains its comment without being assigned to another input.
+
+### Navigate and update notes
+
 `previous` and `next` follow the panel's filter, using open notes when the panel is closed. They visit notes at the same frame in list order once one is selected. They return the selected ID and reject a missing neighbor without wrapping. Read `state.notes.selected_id` to follow the highlighted note.
 
 When collaborating, pass the note's `note_revision` as `if_note` on update or resolve. The guard is optional for backward compatibility. It checks the saved text, resolution status, ID and original frame, independently of timeline placement. A mismatch rejects the request. Re-read the note and decide whether the change still makes sense.

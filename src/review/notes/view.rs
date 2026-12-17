@@ -145,11 +145,15 @@ impl Review {
         }
       },
     );
+    let unreadable = matches!(placement, Err(OffCut::UnreadablePoint));
     let can_preview = original.is_some()
+      && !unreadable
       && self.versions.is_none()
       && !self.comparison.adjusted()
       && self.note_available();
-    let preview_hint = if self.versions.is_some() {
+    let preview_hint = if unreadable {
+      "The saved point is unreadable. Inspect its revision in History."
+    } else if self.versions.is_some() {
       "Return from A/B before previewing this revision."
     } else if self.comparison.adjusted() {
       "Apply or reset the cut before previewing this revision."
@@ -216,7 +220,27 @@ impl Review {
       .flex_none()
       .items_center()
       .gap_1()
-      .when(!compact, |row| {
+      .when_some(record.point(), |row, p| {
+        let number = placement
+          .ok()
+          .and_then(|p| p.point)
+          .map_or(p.number, |q| q.number);
+        row.child(
+          div()
+            .flex_1()
+            .min_w(px(0.))
+            .truncate()
+            .text_size(px(11.))
+            .text_color(rgb(ACCENT))
+            .child(format!("V{number} · {}", p.label))
+            .id(("note-target", index))
+            .tooltip(hint(format!(
+              "{} · {}    {}",
+              p.placement_id, p.label, anchor.source_file
+            ))),
+        )
+      })
+      .when(!compact && record.point().is_none(), |row| {
         row.child(
           source_label(&note.anchor.source_file)
             .flex_1()
@@ -566,7 +590,40 @@ impl Review {
               "New note"
             }),
         )
-        .child(div().text_color(rgb(MUTED)).child(anchor.label()))
+        .when(change.record.point().is_none(), |d| {
+          d.child(div().text_color(rgb(MUTED)).child(anchor.label()))
+        })
+        .when_some(change.record.point(), |d, p| {
+          let mut d = d.child(
+            div()
+              .max_w(px(140.))
+              .truncate()
+              .text_color(rgb(ACCENT))
+              .child(format!("V{} · {}", p.number, p.label)),
+          );
+          if change.prior.is_none() && !saving {
+            let btn = icon_button(
+              "detach-point",
+              Icon::PickLayer,
+              true,
+              "Detach the point and keep a frame note",
+            )
+            .on_click(cx.listener(|view, _, window, cx| {
+              if let Some(edit) = &mut view.notes.editor
+                && edit.prior.is_none()
+                && let Some(origin) = &mut edit.record.origin
+              {
+                origin.attachment = Attachment::Frame;
+              }
+              cx.focus_view(&view.note_input, window);
+              cx.notify();
+            }));
+            #[cfg(feature = "visual-tests")]
+            let btn = btn.relative().child(self.measure_monitor("detach-point"));
+            d = d.child(btn);
+          }
+          d
+        })
         .child(timecode(format_time(time)))
         .when_else(
           saving,

@@ -551,6 +551,7 @@ impl Review {
       "key-stop" => (Some("k"), None),
       "key-forward" => (Some("l"), None),
       "key-delete" => (Some("delete"), None),
+      "key-add-note" => (Some("n"), None),
       "key-move-left" => (Some("alt-left"), None),
       "key-match-viewer" => (Some("shift-d"), None),
       "key-reverse-match" => (Some("alt-d"), None),

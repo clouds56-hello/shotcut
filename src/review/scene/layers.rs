@@ -19,6 +19,7 @@ pub(in crate::review) struct Selection {
   pub(in crate::review) error: Option<String>,
   pub(super) show_all: bool,
   pub(in crate::review) picker: super::pick::Picker,
+  pub(in crate::review) note_zoom: Option<viewer::Settings>,
   pub(in crate::review) pool_query: Option<String>,
   pub(in crate::review) compared: Option<String>,
   pub(super) pin_preview: Option<Box<super::compare::PinPreview>>,
@@ -51,6 +52,7 @@ impl Selection {
     self.open = true;
     self.error = None;
     self.selected = Some(id);
+    self.note_zoom = None;
     self.picker.reset_hit();
     self.reveal.set(None);
     self.reveal_track();

@@ -19,6 +19,22 @@ impl Pose {
 }
 
 impl Projection {
+  // Project the stored point on the plane, with the same perspective
+  // divide and clipping as the picker uses in the opposite direction.
+  fn canvas(&self, [u, v]: [f32; 2]) -> Option<[f32; 2]> {
+    let [a, b, d, _] = self.corners;
+    let at = |i: usize| a[i] + u * (b[i] - a[i]) + v * (d[i] - a[i]);
+    let w = at(3);
+    if w < 0.01 {
+      return None;
+    }
+    let point = [0.5 + at(0) * 0.5 / w, 0.5 - at(1) * 0.5 / w];
+    point
+      .iter()
+      .all(|t| (0. ..=1.).contains(t))
+      .then_some(point)
+  }
+
   fn local(&self, [x, y]: [f32; 2]) -> Option<[f32; 2]> {
     let [origin, right, down, _] = self.corners;
     let axis = |i: usize, target: f32| {
@@ -78,6 +94,30 @@ impl Projection {
 }
 
 impl Surface {
+  fn texture_fit(&self, source: Option<&Source>) -> Fit {
+    match source {
+      Some(Source::Solid { .. } | Source::Light { .. }) => Fit::Stretch,
+      _ => self.fit,
+    }
+  }
+
+  /// A review point follows a texel under camera, crop and pose changes.
+  /// Reject a texel that has left the picture or is masked in this edit.
+  pub(crate) fn point_at_uv(
+    &self,
+    pose: Pose,
+    camera: Camera,
+    uv: [f32; 2],
+    source: Option<&Source>,
+    aspect: f32,
+  ) -> Option<[f32; 2]> {
+    let [left, top, width, height] = pose.sampling(self.texture_fit(source), aspect);
+    let local = [(uv[0] - left) / width, (uv[1] - top) / height];
+    let point = pose.project(camera, self.world, 16. / 9.).canvas(local)?;
+    let back = self.uv_at(pose, camera, point, source, aspect)?;
+    ((uv[0] - back[0]).hypot(uv[1] - back[1]) < 0.0001).then_some(point)
+  }
+
   /// Coverage before texture lookup, matching plane_fragment. Source
   /// alpha and the texture aspect belong to the decoded monitor frame.
   pub fn uv_at(
@@ -109,17 +149,13 @@ impl Surface {
         return None;
       }
     }
-    let fit = match source {
-      Some(Source::Solid { color } | Source::Light { color }) => {
-        if color[3] == 0. {
-          return None;
-        }
-        Fit::Stretch
-      }
-      Some(Source::Text { color, .. }) if color[3] == 0. => return None,
-      _ => self.fit,
-    };
-    let [left, top, width, height] = pose.sampling(fit, aspect);
+    if let Some(Source::Solid { color } | Source::Light { color } | Source::Text { color, .. }) =
+      source
+      && color[3] == 0.
+    {
+      return None;
+    }
+    let [left, top, width, height] = pose.sampling(self.texture_fit(source), aspect);
     let (x, y) = (left + u * width, top + v * height);
     let [l, t, r, b] = pose.crop;
     if !(l..=r).contains(&x)
@@ -159,6 +195,53 @@ mod tests {
     assert!(outline.len() >= 3 && outline.iter().flatten().all(|v| (0. ..=1.).contains(v)));
     let behind = Pose { z: 2., ..p }.project(c, true, 16. / 9.);
     assert!(behind.outline().is_empty() && behind.local([0.5; 2]).is_none());
+  }
+
+  #[test]
+  fn attached_points_follow_camera_crop_and_tilt_but_never_cross_masks() {
+    let camera = Camera {
+      zoom: 1.18,
+      x: 0.47,
+      rotation: [3., -6., 1.],
+      ..Default::default()
+    };
+    let pose = Pose {
+      x: 0.52,
+      y: 0.46,
+      z: 0.06,
+      rotation: [-12., 24., 10.],
+      width: 0.7,
+      height: 0.55,
+      crop: [0.1, 0.2, 0.8, 0.9],
+      ..Default::default()
+    };
+    for fit in [Fit::Cover, Fit::Stretch, Fit::Contain] {
+      let mut surface = Surface {
+        fit,
+        world: true,
+        ..Default::default()
+      };
+      let uv = [0.43, 0.54];
+      let point = surface
+        .point_at_uv(pose, camera, uv, None, 4. / 3.)
+        .unwrap();
+      let back = surface.uv_at(pose, camera, point, None, 4. / 3.).unwrap();
+      assert!((uv[0] - back[0]).hypot(uv[1] - back[1]) < 0.00001);
+      assert!(
+        surface
+          .point_at_uv(pose, camera, [0.05, 0.53], None, 4. / 3.)
+          .is_none()
+      );
+      surface.mask = Some(Mask {
+        invert: true,
+        ..Default::default()
+      });
+      assert!(
+        surface
+          .point_at_uv(pose, camera, uv, None, 4. / 3.)
+          .is_none()
+      );
+    }
   }
 
   #[test]

@@ -174,3 +174,221 @@ fn return_from_the_note_tracks_concurrent_edits_and_undo() {
   assert_eq!(v.state["notes"]["open_count"], 1);
   assert_eq!(v.state["notes"]["off_cut_open_count"], 0);
 }
+
+fn add_picture(v: &mut Viewer) {
+  v.change(json!({"op":"scene","action":"apply","edits":[{
+    "action":"replace","scene":{"tracks":[{"id":"insert","name":"Detail",
+      "placements":[{"id":"corner","start_ms":0,"end_ms":1200,
+        "source":{"kind":"clip","clip_id":"outro"},
+        "surface":{"world":true,"pose":{"x":0.75,"y":0.25,"width":0.5,"height":0.5}}
+      }]
+    }]}
+  }]}));
+  v.change(json!({"op":"seek","tape_ms":200}));
+}
+
+fn aim(v: &Viewer, xy: [f64; 2]) {
+  let marker = &v.state["notes"]["marker"];
+  assert_eq!(marker["number"], 2, "{marker}");
+  for (i, coordinate) in xy.iter().enumerate() {
+    assert!(
+      (marker["point"][i].as_f64().unwrap() - coordinate).abs() < 0.0001,
+      "{marker}"
+    );
+  }
+}
+
+#[test]
+#[ignore = "checks spatial notes against real input masks, history and exported pixels"]
+fn a_point_tracks_the_reviewed_layer_and_never_burns_into_exports() {
+  let (_dir, root, mut v) = fixture();
+  add_picture(&mut v);
+  let before = scene::render(&mut v, &root, "plain.png", 200);
+  let point = [0.75, 0.25];
+  let hit = v.call(json!({"op":"scene","action":"sample","point":point}))["data"].take();
+  assert_eq!(hit["hits"][0]["id"], "corner");
+  assert_eq!(hit["hits"][1]["id"], "primary");
+  let add = json!({"op":"notes","action":"add","point":point,"text":"Check this edge"});
+  for fields in [
+    json!({"point":[-0.2,0.1]}),
+    json!({"placement_id":"absent"}),
+    json!({"placement_id":"corner","point":[0.1,0.8]}),
+    json!({"placement_id":"corner","point":null}),
+  ] {
+    let mut request = add.clone();
+    request
+      .as_object_mut()
+      .unwrap()
+      .extend(fields.as_object().unwrap().clone());
+    v.reject(request);
+  }
+  let initial = v.change(add);
+  let id = &initial["id"];
+  assert_eq!(note(&v)["original_point"]["placement_id"], "corner");
+  assert_eq!(note(&v)["original_point"]["uv"], hit["hits"][0]["uv"]);
+  assert_eq!(note(&v)["original_revision"], 2);
+  aim(&v, point);
+  let marked = scene::render(&mut v, &root, "marked.png", 200);
+  assert!(before.as_raw() == marked.as_raw());
+  let edited = v.change(json!({"op":"notes","action":"update","id":id,
+    "if_note":initial["note_revision"],"text":"Recheck this edge"}));
+  aim(&v, point);
+  v.change(
+    json!({"op":"scene","action":"apply","target_sequence":"first","edits":[
+      {"action":"camera","camera":{"zoom":1.2}}
+    ]}),
+  );
+  aim(&v, [0.8, 0.2]);
+  assert_eq!(note(&v)["note_revision"], edited["note_revision"]);
+  let export = v.call(json!({"op":"notes","action":"export"}))["data"]["notes"][0].take();
+  assert_eq!(export["placement_id"], "corner");
+  // The clipboard serializer writes a shortest f32 decimal, whereas
+  // serde_json::Value stores a widened number. Require identical texels.
+  let coords = |p: &Value| serde_json::from_value::<[f32; 2]>(p.clone()).unwrap();
+  assert_eq!(
+    coords(&export["program_point"]),
+    coords(&v.state["notes"]["marker"]["point"])
+  );
+  let jump = json!({"op":"notes","action":"jump","id":id});
+  v.change(json!({"op":"view","viewer_zoom":5.,"viewer_center":[0.,1.]}));
+  v.change(jump.clone());
+  let region = &v.state["view"]["viewer_region"];
+  assert!(region[0].as_f64().unwrap() < 0.8 && region[2].as_f64().unwrap() > 0.8);
+  let preview = json!({"op":"notes","action":"original","id":id});
+  v.change(preview);
+  aim(&v, point);
+  v.change(json!({"op":"history","action":"resume","sequence_id":"first"}));
+  aim(&v, [0.8, 0.2]);
+  v.change(json!({"op":"notes","action":"panel","open":false}));
+  assert!(v.state["notes"]["marker"].is_null());
+  assert!(v.state["view"]["viewer_region"][2].as_f64().unwrap() < 0.5);
+  let mut v = restart(v, &root);
+  assert_eq!(note(&v)["note_revision"], edited["note_revision"]);
+  v.change(jump);
+  aim(&v, [0.8, 0.2]);
+  v.change(json!({"op":"notes","action":"resolve","id":id,"if_note":edited["note_revision"],"resolved":true}));
+  assert_eq!(v.state["notes"]["done_count"], 1);
+}
+
+#[test]
+#[ignore = "guards attachment identity across camera, timing, media and visibility edits"]
+fn points_stay_off_cut_when_the_same_slot_shows_another_picture() {
+  let (_dir, _root, mut v) = fixture();
+  add_picture(&mut v);
+  let added = v.change(json!({"op":"notes","action":"add","point":[0.75,0.25],
+    "placement_id":"corner","text":"Keep the detail here"}));
+  for (change, reason) in [
+    (
+      json!({"action":"track","id":"insert","hidden":true}),
+      "layer_hidden",
+    ),
+    (
+      json!({"action":"patch","id":"corner","patch":{"surface":{"pose":{"x":1.6}}}}),
+      "point_clipped",
+    ),
+    (
+      json!({"action":"patch","id":"corner","patch":{"time":{"rate":2.}}}),
+      "layer_time_changed",
+    ),
+    (
+      json!({"action":"patch","id":"corner","patch":{"source":{"clip_id":"intro"}}}),
+      "layer_source_changed",
+    ),
+    (json!({"action":"clear"}), "layer_removed"),
+  ] {
+    v.change(json!({"op":"scene","action":"apply","edits":[change]}));
+    let now = note(&v);
+    assert_eq!(now["off_cut_reason"], reason, "{now}");
+    assert_eq!(now["on_tape"], false);
+    assert!(now["current_point"].is_null());
+    assert!(v.state["notes"]["marker"].is_null());
+    assert_eq!(v.state["notes"]["off_cut_open_count"], 1);
+    v.reject(json!({"op":"notes","action":"jump","id":added["id"]}));
+    v.reject(json!({"op":"notes","action":"export"}));
+    v.change(json!({"op":"undo"}));
+    assert_eq!(note(&v)["on_tape"], true);
+  }
+  let primary=v.change(json!({"op":"notes","action":"add","point":[0.75,0.25],"placement_id":"primary","text":"Underlying shot"}));
+  assert_ne!(primary["id"], added["id"]);
+  assert_eq!(v.state["notes"]["marker"]["number"], 1);
+  v.change(json!({"op":"notes","action":"previous"}));
+  aim(&v, [0.75, 0.25]);
+  v.change(json!({"op":"notes","action":"next"}));
+  assert_eq!(v.state["notes"]["marker"]["number"], 1);
+}
+
+#[cfg(feature = "visual-tests")]
+#[test]
+#[ignore = "picks a layer and detaches the point with hidden native controls"]
+fn picking_a_point_is_explicit_and_can_be_detached_before_saving() {
+  let (_dir, _root, mut v) = fixture();
+  add_picture(&mut v);
+  let prior = v.timeline();
+  let click = |v: &mut Viewer, control: &str| {
+    v.change(json!({"op":"test_monitor","control":control}));
+    assert_eq!(v.state["window_visible"], false);
+    assert_eq!(v.state["window_active"], false);
+  };
+  click(&mut v, "option-program-ne");
+  click(&mut v, "key-add-note");
+  assert_eq!(v.state["notes"]["writing_point"]["placement_id"], "corner");
+  aim(&v, [0.75, 0.25]);
+  click(&mut v, "detach-point");
+  assert!(v.state["notes"]["writing_point"].is_null());
+  assert!(v.state["notes"]["marker"].is_null());
+  assert_eq!(v.state["notes"]["writing"], true);
+  click(&mut v, "key-escape");
+  assert_eq!(v.state["notes"]["writing"], false);
+  assert_eq!(v.state["notes"]["open_count"], 0);
+  v.change(json!({"op":"notes","action":"add","text":"Whole frame"}));
+  assert!(note(&v)["original_point"].is_null());
+  assert_eq!(v.timeline(), prior);
+}
+
+#[test]
+#[ignore = "relinks a single sequence and isolates a malformed point from its comment"]
+fn a_standalone_sequence_keeps_the_point_and_readable_comment() {
+  let (_dir, root, mut v) = fixture();
+  add_picture(&mut v);
+  let add =
+    v.change(json!({"op":"notes","action":"add","text":"Check the corner","point":[0.75,0.25]}));
+  let id = &add["id"];
+  v.change(json!({"op":"notes","action":"update","id":id,"text":"Still visible"}));
+  drop(v);
+  fs::remove_file(root.join("s")).unwrap();
+  let single = root.join("standalone");
+  fs::create_dir(&single).unwrap();
+  let path = single.join("single.cut");
+  fs::copy(root.join("workspace/first.cut"), &path).unwrap();
+  fs::rename(
+    root.join("media/sample.mp4"),
+    root.join("media/relinked.mp4"),
+  )
+  .unwrap();
+  fs::rename(root.join("clips"), root.join("prior_clips")).unwrap();
+  let args = [
+    "--sequence",
+    "standalone/single.cut",
+    "--source-dir",
+    "media",
+  ];
+  let mut v = Viewer::launch_with(&root, &args);
+  v.change(json!({"op":"notes","action":"original","id":id}));
+  aim(&v, [0.75, 0.25]);
+  drop(v);
+  fs::remove_file(root.join("s")).unwrap();
+  let db = rusqlite::Connection::open(path).unwrap();
+  assert_eq!(
+    db.execute("UPDATE annotation_points SET body='{}'", [])
+      .unwrap(),
+    1
+  );
+  drop(db);
+  let v = Viewer::launch_with(&root, &args);
+  let n = note(&v);
+  assert_eq!(n["text"], "Still visible");
+  assert_eq!(n["off_cut_reason"], "unreadable_point");
+  assert_eq!(n["original_revision"], 2);
+  v.reject(json!({"op":"notes","action":"original","id":id}));
+  v.reject(json!({"op":"notes","action":"jump","id":id}));
+}

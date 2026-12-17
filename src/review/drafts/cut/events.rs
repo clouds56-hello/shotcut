@@ -30,6 +30,7 @@ pub(in crate::review) fn save_note<T: Serialize>(
   id: &str,
   before: Option<&T>,
   note: &T,
+  point: Option<&impl Serialize>,
 ) -> Result<()> {
   let mut db = open(path, true)?;
   let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -53,6 +54,22 @@ pub(in crate::review) fn save_note<T: Serialize>(
     "INSERT INTO annotations(id,revision,actor,body) VALUES(?,?,?,?)",
     (id, rev, actor, serde_json::to_string(note)?),
   )?;
+  if before.is_none()
+    && let Some(point) = point
+  {
+    // Older readers still see the ordinary frame note. Its spatial
+    // attachment is immutable and shares the creation event's transaction.
+    let event = tx.last_insert_rowid();
+    tx.execute_batch(
+      "CREATE TABLE IF NOT EXISTS annotation_points (
+      event INTEGER PRIMARY KEY REFERENCES annotations(event), body TEXT NOT NULL
+    ) STRICT",
+    )?;
+    tx.execute(
+      "INSERT INTO annotation_points VALUES (?,?)",
+      (event, serde_json::to_string(point)?),
+    )?;
+  }
   tx.commit()?;
   Ok(())
 }
@@ -62,6 +79,7 @@ pub(in crate::review) struct Annotation {
   pub revision: Option<u64>,
   pub actor: String,
   pub body: String,
+  pub point: Option<String>,
 }
 
 impl Book {
@@ -69,13 +87,25 @@ impl Book {
     let mut notes = BTreeMap::new();
     for (owner, history) in &self.files {
       let db = open(&history.path, false)?;
+      let has_points: bool = db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name='annotation_points')",
+        [], |row| row.get(0)
+      )?;
+      let mut points = HashMap::new();
+      if has_points {
+        let mut query = db.prepare("SELECT event,body FROM annotation_points")?;
+        let mut rows = query.query([])?;
+        while let Some(row) = rows.next()? {
+          points.insert(row.get::<_, i64>(0)?, row.get::<_, String>(1)?);
+        }
+      }
       // Later events change text or resolution. Only the creation event
       // identifies the picture the author actually saw.
       let mut query = db.prepare(
         "WITH ends AS (
            SELECT id, MIN(event) AS start, MAX(event) AS finish FROM annotations GROUP BY id
          )
-         SELECT ends.id, first.revision, first.actor, last.body
+         SELECT ends.id, first.revision, first.actor, last.body, ends.start
          FROM ends JOIN annotations AS first ON first.event = ends.start
                    JOIN annotations AS last ON last.event = ends.finish",
       )?;
@@ -89,6 +119,7 @@ impl Book {
             .filter(|&r| history.info(r).is_ok()),
           actor: row.get(2)?,
           body: row.get(3)?,
+          point: points.remove(&row.get::<_, i64>(4)?),
         };
         ensure!(
           notes.insert(id, item).is_none(),

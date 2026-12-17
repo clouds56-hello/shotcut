@@ -47,6 +47,23 @@ impl Frame {
     ]
   }
 
+  // Reveal a selected note cropped out by viewer zoom. The temporary pan
+  // disappears with the marker and never overwrites a working bookmark.
+  pub fn show_point(self, [x, y]: [f32; 2]) -> Self {
+    let location =
+      self.picture.origin + point(self.picture.size.width * x, self.picture.size.height * y);
+    let inset = px(15.);
+    if location.x < self.stage.left() + inset
+      || location.x > self.stage.right() - inset
+      || location.y < self.stage.top() + inset
+      || location.y > self.stage.bottom() - inset
+    {
+      self.centered([x, y])
+    } else {
+      self
+    }
+  }
+
   pub fn region(self) -> [f32; 4] {
     self.normalized_rect(self.stage)
   }
@@ -138,6 +155,27 @@ mod tests {
       },
     );
     close(&portrait.region(), &[0., 0., 1., 0.5]);
+  }
+
+  #[test]
+  fn note_reveal_preserves_zoom_and_leaves_visible_points_alone() {
+    let zoomed = Frame::new(
+      stage(),
+      16. / 9.,
+      Settings {
+        zoom: 4.,
+        center: [0., 1.],
+        ..Settings::default()
+      },
+    );
+    let before = zoomed.region();
+    let visible = zoomed.show_point([0.12, 0.85]);
+    close(&before, &visible.region());
+    let revealed = zoomed.show_point([0.8, 0.2]);
+    assert_eq!(revealed.picture.size, zoomed.picture.size);
+    let [l, t, r, b] = revealed.region();
+    assert!(l < 0.8 && r > 0.8 && t < 0.2 && b > 0.2);
+    close(&before, &zoomed.region());
   }
 
   #[test]

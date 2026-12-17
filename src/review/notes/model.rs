@@ -150,11 +150,19 @@ impl Note {
 pub(super) struct Origin {
   pub revision: Option<u64>,
   pub actor: String,
+  pub attachment: Attachment,
+}
+
+#[derive(Clone)]
+pub(super) enum Attachment {
+  Frame,
+  Point(scene::NotePoint),
+  Unreadable,
 }
 
 #[derive(Clone)]
 pub(super) struct Record {
-  // Kept outside the serialized body and the optimistic edit guard.
+  // The creation event and its optional point stay outside the legacy body.
   pub origin: Option<Origin>,
   pub index: usize,
   pub note: Note,
@@ -167,6 +175,7 @@ pub(super) struct Position {
   pub row: usize,
   pub source_ms: u64,
   pub tape_ms: u64,
+  pub point: Option<scene::ProjectedPoint>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
@@ -177,6 +186,9 @@ pub(super) enum OffCut {
   FrameTrimmed,
   Ambiguous,
   Unmapped,
+  UnreadablePoint,
+  #[serde(untagged)]
+  Layer(scene::PointLoss),
 }
 
 impl OffCut {
@@ -187,24 +199,36 @@ impl OffCut {
       Self::FrameTrimmed => "Frame trimmed",
       Self::Ambiguous => "Multiple matches",
       Self::Unmapped => "Frame unavailable",
+      Self::UnreadablePoint => "Unreadable point",
+      Self::Layer(reason) => reason.label(),
     }
   }
 }
 
 impl Record {
+  pub(super) fn point(&self) -> Option<&scene::NotePoint> {
+    match &self.origin.as_ref()?.attachment {
+      Attachment::Point(point) => Some(point),
+      _ => None,
+    }
+  }
+
+  pub(super) fn revision(&self) -> String {
+    match self.point() {
+      Some(p) => control::fingerprint(&(&self.note, p)),
+      None => control::fingerprint(&self.note),
+    }
+  }
+
   pub(super) fn original_revision(&self) -> Option<u64> {
     self.origin.as_ref()?.revision
   }
 
   // Only a note owned by this sequence can be off its cut. In particular,
   // an ambiguous source note and another timeline's notes stay in their library.
-  pub(super) fn off_cut(
-    &self,
-    tape: &tape::SourceTape,
-    position: Option<Position>,
-  ) -> Option<OffCut> {
+  fn off_cut(&self, tape: &tape::SourceTape) -> Option<OffCut> {
     let anchor = &self.note.anchor;
-    if position.is_some() || tape.sequence_id.is_none() || tape.sequence_id != anchor.sequence_id {
+    if tape.sequence_id.is_none() || tape.sequence_id != anchor.sequence_id {
       return None;
     }
     let mut reason = OffCut::ShotRemoved;
@@ -237,10 +261,49 @@ impl Record {
     self.note.anchor.scope == scope && self.note.anchor.sequence_id == tape.sequence_id
   }
 
+  pub(super) fn locate(
+    &self,
+    record: usize,
+    tape: &tape::SourceTape,
+    scope: Scope,
+  ) -> (Option<Position>, Option<OffCut>) {
+    if self
+      .origin
+      .as_ref()
+      .is_some_and(|o| matches!(o.attachment, Attachment::Unreadable))
+    {
+      let reason =
+        (self.note.anchor.sequence_id == tape.sequence_id).then_some(OffCut::UnreadablePoint);
+      return (None, reason);
+    }
+    if self.point().is_some() && self.note.anchor.sequence_id != tape.sequence_id {
+      return (None, None);
+    }
+    let Some(mut at) = self.frame_position(record, tape, scope) else {
+      return (None, self.off_cut(tape));
+    };
+    if let Some(point) = self.point() {
+      match point.project(tape, at.tape_ms) {
+        Ok(p) => at.point = Some(p),
+        Err(reason) => return (None, Some(OffCut::Layer(reason))),
+      }
+    }
+    (Some(at), None)
+  }
+
+  pub(super) fn position(
+    &self,
+    record: usize,
+    tape: &tape::SourceTape,
+    scope: Scope,
+  ) -> Option<Position> {
+    self.locate(record, tape, scope).0
+  }
+
   // Never move a note to another use of the same clip when its original
   // placement was trimmed or removed. Legacy anchors and source notes can
   // follow a frame only if exactly one visible placement contains it.
-  pub(super) fn position(
+  fn frame_position(
     &self,
     record: usize,
     tape: &tape::SourceTape,
@@ -269,6 +332,7 @@ impl Record {
         row,
         source_ms,
         tape_ms,
+        point: None,
       })
     });
     let at = matches.next()?;
@@ -307,6 +371,15 @@ impl Notes {
       .into_iter()
       .map(|(key, item)| (key, item, None))
       .chain(embedded.into_iter().map(|(key, row)| {
+        // Corruption in optional geometry must never hide the actual
+        // comment or silently downgrade it into a different kind of note.
+        let attachment = match row.point {
+          None => Attachment::Frame,
+          Some(body) => match serde_json::from_str::<scene::NotePoint>(&body) {
+            Ok(point) if point.valid() => Attachment::Point(point),
+            _ => Attachment::Unreadable,
+          },
+        };
         let item = serde_json::from_str::<Note>(&row.body)
           .map_err(std::io::Error::other)
           .and_then(|note| {
@@ -322,6 +395,7 @@ impl Notes {
           Some(Origin {
             revision: row.revision,
             actor: row.actor,
+            attachment,
           }),
         )
       }));
@@ -380,14 +454,14 @@ impl Notes {
       } else {
         &mut rows.open
       };
-      let at = item.position(index, tape, scope);
+      let (at, off) = item.locate(index, tape, scope);
       if let Some(at) = at {
         if self.all || item.in_scope(tape, scope) {
           group.on.push(at);
         } else {
           group.hidden += 1;
         }
-      } else if let Some(reason) = item.off_cut(tape, at) {
+      } else if let Some(reason) = off {
         group.off.push((index, reason));
       }
     }
@@ -456,6 +530,10 @@ struct SharedNote<'a> {
   segment_id: &'a str,
   source_file: &'a str,
   source_ms: u64,
+  #[serde(skip_serializing_if = "Option::is_none")]
+  placement_id: Option<&'a str>,
+  #[serde(skip_serializing_if = "Option::is_none")]
+  program_point: Option<[f32; 2]>,
   shot: Option<usize>,
   #[serde(skip_serializing_if = "Option::is_none")]
   shot_id: Option<&'a str>,
@@ -501,6 +579,10 @@ impl Notes {
           segment_id: &anchor.segment_id,
           source_file: &anchor.source_file,
           source_ms: at.source_ms,
+          placement_id: self.records[at.record]
+            .point()
+            .map(|p| p.placement_id.as_str()),
+          program_point: at.point.map(|p| p.point),
           shot: preview.then_some(at.row + 1),
           shot_id: tape.placements.shot_id(at.key),
           timeline_ms: preview.then_some(at.tape_ms),

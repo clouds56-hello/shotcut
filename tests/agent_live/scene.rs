@@ -11,7 +11,7 @@ fn fixture() -> (tempfile::TempDir, PathBuf, Viewer) {
   (folder, root, v)
 }
 
-fn render(v: &mut Viewer, root: &Path, file: &str, at: u64) -> image::RgbImage {
+pub(super) fn render(v: &mut Viewer, root: &Path, file: &str, at: u64) -> image::RgbImage {
   let target = v.state["sequence_id"].clone();
   let job =
     v.change(json!({"op":"render","action":"frame","target_sequence":target,"time_ms":at,"width":320,"output":file}));

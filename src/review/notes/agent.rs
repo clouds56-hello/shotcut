@@ -15,6 +15,8 @@ enum Action {
   Export {},
   Add {
     text: String,
+    point: Option<[f32; 2]>,
+    placement_id: Option<String>,
   },
   Update {
     id: String,
@@ -60,7 +62,7 @@ impl Notes {
   fn for_update(&self, id: &str, expected: Option<String>) -> Result<Change, String> {
     let index = self.find(id)?;
     let record = &self.records[index];
-    if expected.is_some_and(|value| value != control::fingerprint(&record.note)) {
+    if expected.is_some_and(|value| value != record.revision()) {
       return Err("This note changed. Read the notes list before retrying.".into());
     }
     Ok(Change {
@@ -84,7 +86,7 @@ impl Review {
       .notes
       .records
       .iter()
-      .map(|record| &record.note)
+      .map(|record| (&record.note, record.point()))
       .collect();
     control::fingerprint(&(state, notes))
   }
@@ -107,6 +109,8 @@ impl Review {
       "filtered_open_count": rows.open.hidden,
       "filtered_done_count": rows.done.hidden,
       "writing": self.notes.composing(),
+      "writing_point": self.notes.editor.as_ref().and_then(|edit|edit.record.point()).map(scene::NotePoint::identity),
+      "marker": self.note_marker(),
       "pending": self.notes.saving(),
       "error": self.notes.error,
     })
@@ -125,13 +129,15 @@ impl Review {
         let notes: Vec<_> = self.notes.records.iter().enumerate().map(|(record, item)| {
           let n = &item.note;
           let a = &n.anchor;
-          let position = item.position(record, &self.tape, self.note_scope());
+          let (position, off) = item.locate(record, &self.tape, self.note_scope());
           json!({
-            "id":n.id, "note_revision":control::fingerprint(n), "text":n.text, "resolved":n.resolved,
+            "id":n.id, "note_revision":item.revision(), "text":n.text, "resolved":n.resolved,
             "segment_id":a.segment_id, "source_ms":a.source_ms, "source_file":a.source_file,
             "original_revision":item.original_revision(),
             "original_actor":item.origin.as_ref().map(|origin| &origin.actor),
-            "off_cut_reason":item.off_cut(&self.tape, position),
+            "off_cut_reason":off,
+            "original_point":item.point().map(scene::NotePoint::identity),
+            "current_point":position.and_then(|p|p.point),
             "filtered_out":position.is_some() && !self.notes.all && !item.in_scope(&self.tape, self.note_scope()),
             "original_scope":a.scope, "original_shot":a.shot, "original_timeline_ms":a.timeline_ms,
             "original_sequence_id":a.sequence_id, "original_shot_id":a.shot_id,
@@ -207,10 +213,20 @@ impl Review {
         self.jump_note(at, window, cx);
         return Ok(json!({"id":id}));
       }
-      Action::Add { text } => {
+      Action::Add {
+        text,
+        point,
+        placement_id,
+      } => {
         let text = clean_line(&text)?;
+        if placement_id.is_some() && point.is_none() {
+          return Err("Specify a Program point with placement_id.".into());
+        }
+        if point.is_some() && self.snapshot.playing {
+          return Err("Pause before attaching a Program point.".into());
+        }
         self.pause_for_note(cx);
-        let mut record = self.capture_note()?;
+        let mut record = self.capture_note(point.map(|point| (point, placement_id.as_deref())))?;
         record.note.text = text;
         Change {
           record,
@@ -232,7 +248,7 @@ impl Review {
         change
       }
     };
-    let result = json!({"id":change.record.note.id, "note_revision":control::fingerprint(&change.record.note)});
+    let result = json!({"id":change.record.note.id, "note_revision":change.record.revision()});
     self.notes.reveal_after_save = change.prior.is_none();
     self.publish_note(change);
     Ok(result)

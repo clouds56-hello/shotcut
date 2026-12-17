@@ -6,7 +6,7 @@ mod view;
 use super::*;
 use gpui::Focusable;
 pub(super) use model::Edge;
-use model::{Anchor, Note, OffCut, Origin, Position, Record, Rows, Scope};
+use model::{Anchor, Attachment, Note, OffCut, Origin, Position, Record, Rows, Scope};
 use std::thread::{self, JoinHandle};
 
 struct Change {
@@ -59,8 +59,16 @@ impl Notes {
     self.pending = Some(thread::spawn(move || {
       let note = &change.record.note;
       if let Some((path, revision)) = location {
-        cut::save_note(&path, revision, actor, &note.id, before.as_ref(), note)
-          .map_err(std::io::Error::other)
+        cut::save_note(
+          &path,
+          revision,
+          actor,
+          &note.id,
+          before.as_ref(),
+          note,
+          change.record.point(),
+        )
+        .map_err(std::io::Error::other)
       } else {
         store::save(&directory, &note.id, before.as_ref(), note)
       }
@@ -178,7 +186,7 @@ impl Review {
       .map(|t| t.min(self.tape_duration().saturating_sub(1)))
   }
 
-  fn capture_note(&self) -> Result<Record, &'static str> {
+  fn capture_note(&self, pick: Option<([f32; 2], Option<&str>)>) -> Result<Record, String> {
     let (key, time, edge) = self.note_frame()?;
     let index = self.tape.placements.source(key);
     let clip = &self.library.clips[index];
@@ -202,7 +210,7 @@ impl Review {
       anchor.draft = self.note_draft();
     }
     // The working head can advance while a human is typing a note.
-    let origin = anchor.sequence_id.as_deref().and_then(|id| {
+    let mut origin = anchor.sequence_id.as_deref().and_then(|id| {
       self.drafts.book.head_revision(id).map(|head| Origin {
         revision: Some(
           self
@@ -212,8 +220,18 @@ impl Review {
             .unwrap_or(head),
         ),
         actor: self.drafts.book.actor().to_owned(),
+        attachment: Attachment::Frame,
       })
     });
+    if let Some((point, id)) = pick {
+      let origin = origin
+        .as_mut()
+        .ok_or("Open a sequence with embedded history to attach a point.")?;
+      if anchor.timeline_ms != Some(self.scene_time()) {
+        return Err("Wait for the selected Program frame.".into());
+      }
+      origin.attachment = Attachment::Point(self.capture_point(point, id)?);
+    }
     Ok(Record {
       index,
       origin,
@@ -228,10 +246,10 @@ impl Review {
     self.pause_for_note(cx);
     let record = match prior {
       Some(index) => self.notes.records[index].clone(),
-      None => match self.capture_note() {
+      None => match self.capture_note(self.note_pick().map(|(point, id)| (point, Some(id)))) {
         Ok(record) => record,
         Err(error) => {
-          self.notes.error = Some(error.into());
+          self.notes.error = Some(error);
           cx.notify();
           return;
         }
@@ -327,7 +345,10 @@ impl Review {
           self.notes.resolved = self.notes.records[index].note.resolved;
           self.notes.selected = Some(index);
           self.reveal_note(index);
-        } else {
+        } else if self.notes.selected == Some(index)
+          && self.notes.records[index].note.resolved != self.notes.resolved
+        {
+          // A background text edit must not dismiss a selected point.
           self.notes.selected = None;
         }
       }
@@ -387,6 +408,14 @@ impl Review {
         .position(index, tape, anchor.scope)
         .filter(|at| anchor.shot == Some(at.row + 1))
         .filter(|at| anchor.edge.is_some() || anchor.timeline_ms == Some(at.tape_ms))
+        .filter(|at| match (record.point(), at.point) {
+          (Some(target), Some(hit)) => {
+            target.number == hit.number
+              && (target.point[0] - hit.point[0]).hypot(target.point[1] - hit.point[1]) < 0.0001
+          }
+          (None, None) => true,
+          _ => false,
+        })
         .ok_or("The recorded revision does not contain this note at its original frame.")?;
       position = Some(at);
       Ok(())
@@ -414,6 +443,10 @@ impl Review {
     self.notes.selected = Some(at.record);
     self.notes.open = true;
     self.notes.resolved = self.notes.records[at.record].note.resolved;
+    if let Some(target) = self.notes.records[at.record].point() {
+      let id = target.placement_id.clone();
+      self.focus_note_point(id, cx);
+    }
     self.focus_player(window, cx);
     if self.use_monitor() {
       self.follow_note_side(at.row, at.tape_ms);
@@ -422,6 +455,38 @@ impl Review {
       self.seek_row(at.row, at.source_ms, 0., cx);
     }
     self.reveal_note(at.record);
+  }
+
+  // The marker only belongs on the reviewed still. Never paint it onto
+  // a playing, stale, skimmed or comparison picture.
+  pub(super) fn note_marker(&self) -> Option<scene::ProjectedPoint> {
+    if self.snapshot.playing || self.snapshot.seeking {
+      return None;
+    }
+    let at = self.scene_time();
+    let mask = self.pick_coverage(at)?;
+    let (record, hit) = if let Some(edit) = &self.notes.editor {
+      let record = &edit.record;
+      let hit = record.position(0, &self.tape, self.note_scope())?;
+      (record, hit)
+    } else {
+      if !self.notes.open {
+        return None;
+      }
+      let index = self.notes.selected?;
+      let rows = self.note_rows();
+      let pos = rows
+        .group(self.notes.resolved)
+        .on
+        .iter()
+        .find(|p| p.record == index)?;
+      (&self.notes.records[index], *pos)
+    };
+    let point = record.point()?;
+    if hit.tape_ms != at || !mask.covers(&point.placement_id, point.uv) {
+      return None;
+    }
+    hit.point
   }
 
   fn note_neighbors(&self, entries: &[Position]) -> (Option<Position>, Option<Position>) {

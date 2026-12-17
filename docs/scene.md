@@ -152,3 +152,11 @@ The sequence embeds the used frames and animation artwork by content digest. Reo
 | `clear` | Restore the neutral scene and keep the primary cut. |
 
 A batch accepts up to 512 edits. A scene accepts 48 additional tracks and 2048 placements. The renderer also bounds nesting and active texture memory. Use shorter rendered sections when a composition would exceed these budgets.
+
+## Point notes
+
+In a sequence with embedded history, Option-click in **Program** and press N on the paused frame. Repeat the click first to choose a layer underneath another one. Check the layer name beside the note field. The highlighted picker icon detaches the point before saving. Without a pick, N leaves a whole-frame note.
+
+Click a point note to select the layer and reveal the ring in Program. At high viewer zoom, a point outside the visible area temporarily pans the picture. Closing Notes returns to the previous framing. The ring never appears in an export.
+
+The point follows the original input coordinates through changes to the layer pose, crop and scene camera. It stays on the same reviewed input frame. Changing the input or its playback time, hiding the layer, or moving the point outside the picture puts the comment under **Off cut**. Use the history icon to see what the reviewer saw. This tracks the input surface only. It does not estimate motion inside a video or reconstruct a moving subject.

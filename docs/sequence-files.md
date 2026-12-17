@@ -71,6 +71,8 @@ The history strip shows the result of the last media check beside the quick and 
 
 The first annotation event in the sequence document links a [review note](agent.md#review-notes) to the revision and author that created it. Later events supply the current text and resolution. The note stays under **Off cut** when its placement or frame disappears. Use the note's History button to inspect the original revision and return to the working cut without writing a new revision. A legacy note without a known revision stays readable.
 
+A [point note](scene.md#point-notes) adds an immutable attachment in `annotation_points` under the creation event ID. This optional table is created in the transaction that saves the first point. Opening existing documents needs no conversion. The ordinary annotation body remains usable by earlier readers. An unreadable point stays off cut with the text available for review.
+
 Use the sequence ID and revision number for permanent references. The version picker and legacy A/B API share a number space across open documents. If two independently edited files use the same save number, the workspace gives the later save a display number. The history list reports both `version` and `document_version`.
 
 ## Agent requests
