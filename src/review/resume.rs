@@ -58,6 +58,8 @@ pub(crate) struct Workspace {
   positions_ms: BTreeMap<String, u64>,
   #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
   monitors: BTreeMap<String, View>,
+  #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+  layer_views: BTreeMap<String, scene::LayerBookmark>,
   #[serde(default)]
   clip_monitor: View,
   #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -194,10 +196,24 @@ impl Review {
     } else {
       Page::Clips
     };
+    let mut layer_views = BTreeMap::new();
     let mut positions_ms = BTreeMap::new();
     let mut monitors = BTreeMap::new();
     for s in self.project.iter().flat_map(|p| &p.sequences) {
       if let Some(saved) = self.working_bookmark(&s.sequence_id) {
+        let id = &s.sequence_id;
+        let current = if self.tape.sequence_id.as_ref() == Some(id) && !self.comparing_versions() {
+          Some(&self.tape)
+        } else {
+          self.tabs.get(id).map(|tab| &tab.tape)
+        };
+        let layers = match current {
+          Some(tape) => tape.working_layer_view(),
+          None => self.layer_bookmarks.get(id).cloned(),
+        };
+        if let Some(view) = layers {
+          layer_views.insert(id.clone(), view);
+        }
         positions_ms.insert(s.sequence_id.clone(), saved.position);
         if saved.monitor != View::Program {
           monitors.insert(s.sequence_id.clone(), saved.monitor);
@@ -213,6 +229,7 @@ impl Review {
       page,
       files: self.file_workspace(),
       positions_ms,
+      layer_views,
       monitors,
       clip_monitor,
       source_viewer: self.saved_source_viewer(),
@@ -243,6 +260,14 @@ impl Review {
     self.studio.scope = saved.pool_scope;
     self.studio.grid_columns = saved.grid_columns;
     self.studio.section = saved.inspector_section;
+    self.layer_bookmarks = saved.layer_views;
+    // Older sessions only recorded the shot section. Honor an explicit
+    // selection when the first layered tab opens after an upgrade.
+    if let Page::Sequence { sequence_id } = &saved.page
+      && saved.inspector_section != studio::Section::Overview
+    {
+      self.layer_bookmarks.entry(sequence_id.clone()).or_default();
+    }
     self.studio.hide_curves = saved.hide_curves;
     self.resume_source = saved.source_viewer;
     saved.sequence_panels.restore(&mut self.studio.panels);

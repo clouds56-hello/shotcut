@@ -426,6 +426,9 @@ impl Review {
     let resolved = edit.resolve(clips).map_err(anyhow::Error::msg)?;
     // Resolve before detaching the working cut. A failed lookup must leave
     // the playhead, undo stack and any earlier return point untouched.
+    let browsing_history = !parked
+      && self.studio.section == crate::review::studio::Section::History
+      && !self.tape.layers.open;
     let resume = if detached.is_none() {
       None
     } else if preview.is_some() {
@@ -446,6 +449,10 @@ impl Review {
     let (_, tape) = self.edit_tape_mut(parked.then_some(id));
     tape.historical = detached;
     tape.preview_return = resume;
+    tape.preview_layer_changes();
+    if browsing_history && detached.is_some() {
+      tape.layers.open = false;
+    }
     if dirty {
       tape.mark_new_sequence();
     }

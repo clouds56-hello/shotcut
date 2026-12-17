@@ -157,8 +157,7 @@ impl<'a> Mixer<'a> {
       .iter()
       .filter(|t| !t.hidden)
       .filter_map(|track| {
-        let index = track.placements.partition_point(|p| p.end_ms <= time);
-        let p = track.placements.get(index)?;
+        let p = track.at(time)?;
         let local = p.local(time)?;
         let pose = p.surface.pose_at(local);
         (!p.surface.hidden && pose.opacity > 0.).then_some((p, local, pose))

@@ -95,6 +95,13 @@ impl Surface {
   }
 }
 
+impl Track {
+  pub fn at(&self, time_ms: u64) -> Option<&Placement> {
+    let i = self.placements.partition_point(|p| p.end_ms <= time_ms);
+    self.placements.get(i).filter(|p| p.start_ms <= time_ms)
+  }
+}
+
 impl Placement {
   pub fn local(&self, at: u64) -> Option<u64> {
     (self.start_ms..self.end_ms)
@@ -142,6 +149,13 @@ pub struct Projection {
   pub corners: [[f32; 4]; 4],
   pub depth: f32,
   pub blur: f32,
+}
+
+impl Projection {
+  /// The same near plane applies to the inspector, socket and compositor.
+  pub fn behind_camera(&self) -> bool {
+    self.corners.iter().all(|corner| corner[3] < 0.01)
+  }
 }
 
 impl Pose {

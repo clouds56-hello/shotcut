@@ -101,7 +101,7 @@ impl Review {
     self.finish_navigation(result, window, cx);
   }
 
-  pub(super) fn reveal_pool_clip(
+  pub(in crate::review) fn reveal_pool_clip(
     &mut self,
     index: usize,
     destination: Destination,

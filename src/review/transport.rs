@@ -408,7 +408,9 @@ impl Review {
           self.zoom_tape(tape::Zoom::Frames, window, cx)
         }
         "up" | "down" if !key.modifiers.shift && !event.is_held => {
-          if self.preview.is_some() {
+          if self.scene_target().is_some() {
+            let _ = self.step_scene_key(key.key == "down", cx);
+          } else if self.preview.is_some() {
             let _ = self.step_inspector_key(self.studio.section, key.key == "down", window, cx);
           } else {
             let _ = self.jump_recording(key.key == "down", window, cx);

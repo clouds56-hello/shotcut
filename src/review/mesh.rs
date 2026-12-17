@@ -9,6 +9,7 @@ use std::{
   time::Instant,
 };
 
+mod placement;
 mod view;
 
 type Image = Arc<gpui::RenderImage>;
@@ -30,6 +31,8 @@ fn image(frame: crate::render::Frame) -> Image {
 enum Action {
   State,
   Open,
+  Inspect { placement_id: String },
+  Apply { placement_id: String },
   Close,
   Shot { id: String },
   Seek { frame: usize },
@@ -45,6 +48,8 @@ enum Action {
 }
 
 pub(super) struct Panel {
+  origin: Option<placement::Origin>,
+  notice: Option<String>,
   book: Arc<Book>,
   worker: Worker,
   draw: Draw,
@@ -58,7 +63,11 @@ pub(super) struct Panel {
 
 impl Panel {
   fn open(path: &std::path::Path) -> anyhow::Result<Self> {
-    let book = Arc::new(Book::load(path)?);
+    Self::from_book(Book::load(path)?)
+  }
+
+  fn from_book(book: Book) -> anyhow::Result<Self> {
+    let book = Arc::new(book);
     let worker = Worker::start(book.clone())?;
     let stored: Vec<_> = book
       .shots
@@ -71,6 +80,8 @@ impl Panel {
       })
       .collect();
     Ok(Self {
+      origin: None,
+      notice: None,
       draw: stored[0].clone(),
       stored,
       worker,
@@ -164,7 +175,16 @@ impl Panel {
 
   fn action(&mut self, action: Action) -> Result<(), String> {
     match action {
-      Action::State | Action::Open | Action::Close => return Ok(()),
+      Action::State
+      | Action::Open
+      | Action::Inspect { .. }
+      | Action::Apply { .. }
+      | Action::Close => return Ok(()),
+      Action::Shot { id } if self.origin.is_some() => {
+        if self.shot().id != id {
+          return Err("Close the placed animation to browse other sources.".into());
+        }
+      }
       Action::Shot { id } => {
         let index = self
           .book
@@ -199,6 +219,9 @@ impl Panel {
         {
           self.draw.frame = p.request.frame;
         }
+      }
+      Action::Mode { mode: Mode::Source } if !self.has_reference() => {
+        return Err("No matching source movie. Compare the rigid and animated artwork.".into());
       }
       Action::Mode { mode } => self.draw.mode = mode,
       Action::Wire { enabled } => self.draw.wire = enabled,
@@ -236,6 +259,13 @@ impl Panel {
               .ok_or("Unknown layer.")
           })
           .transpose()?;
+      }
+      Action::Reset if self.origin.is_some() => {
+        let original = &self.stored[0];
+        self.draw.strengths.clone_from(&original.strengths);
+        self.draw.visible.clone_from(&original.visible);
+        self.draw.solo = original.solo;
+        self.draw.wire = false;
       }
       Action::Reset => {
         self.draw.visible.fill(true);
@@ -296,6 +326,9 @@ impl Panel {
       "pending": self.waiting(), "error": self.error, "solo": d.solo.map(|i| &s.layers[i].id),
       "hidden": hidden, "strengths": strengths
     });
+    if let Some(origin) = &self.origin {
+      state["placement"] = json!({"id":origin.id,"sequence_id":origin.sequence,"track":origin.track,"time_ms":origin.at,"changed":self.controls_changed(),"has_reference":origin.reference});
+    }
     if details {
       state["shots"] = json!(
         self
@@ -344,6 +377,9 @@ impl Review {
         .as_ref()
         .filter(|p| p.shot().id == id)
         .ok_or("Preview the requested animation first.")?;
+      if let Some(origin) = &p.origin {
+        return Ok(p.updated_motion(origin));
+      }
       return p
         .shot()
         .freeze(&self.clips_dir, Some(&p.draw))
@@ -380,6 +416,16 @@ impl Review {
     if self.mesh.is_some() {
       return Ok(());
     }
+    self.can_open_mesh(w)?;
+    let path = self
+      .mesh_path
+      .as_deref()
+      .ok_or("No motion study attached.")?;
+    let panel = Panel::open(path).map_err(|e| e.to_string())?;
+    self.show_mesh(panel, w, cx)
+  }
+
+  fn can_open_mesh(&self, w: &Window) -> Result<(), String> {
     if self.notes.composing()
       || self.scrub.is_some()
       || self.viewer.dragging()
@@ -394,11 +440,15 @@ impl Review {
     {
       return Err("Finish the current review action before opening motion.".into());
     }
-    let path = self
-      .mesh_path
-      .as_deref()
-      .ok_or("No motion study attached.")?;
-    let panel = Panel::open(path).map_err(|e| e.to_string())?;
+    Ok(())
+  }
+
+  fn show_mesh(
+    &mut self,
+    panel: Panel,
+    w: &mut Window,
+    cx: &mut Context<Self>,
+  ) -> Result<(), String> {
     self.clear_skim(cx);
     self.close_source_menu(cx);
     self.project_tabs.close();
@@ -418,6 +468,13 @@ impl Review {
     w: &mut Window,
     cx: &mut Context<Self>,
   ) -> Result<(), String> {
+    if let Action::Inspect { placement_id } = action {
+      return self.inspect_animation(&placement_id, w, cx);
+    }
+    if let Action::Apply { placement_id } = action {
+      self.apply_animation(&placement_id, cx)?;
+      return self.command_mesh(Action::Close, w, cx);
+    }
     if matches!(action, Action::Open) {
       return self.open_mesh(w, cx);
     }
@@ -456,7 +513,11 @@ impl Review {
 
   fn apply_mesh(&mut self, a: Action, w: &mut Window, cx: &mut Context<Self>) {
     if let Err(e) = self.command_mesh(a, w, cx) {
-      self.status = Some(e);
+      if let Some(p) = &mut self.mesh {
+        p.notice = Some(e)
+      } else {
+        self.status = Some(e)
+      }
       cx.notify();
     }
   }

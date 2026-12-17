@@ -1,4 +1,13 @@
+mod scene;
 use crate::fades::FadeCurve;
+
+pub(super) fn scene_changes(
+  before: &crate::effects::Recipe,
+  after: &crate::effects::Recipe,
+) -> Vec<String> {
+  scene::describe(before.scene.as_deref(), after.scene.as_deref())
+}
+
 use crate::review::music::{MusicSettings, offset_label};
 use std::{collections::HashSet, ops::Range};
 
@@ -473,7 +482,7 @@ fn describe_effects(
   before: &crate::effects::Recipe,
   after: &crate::effects::Recipe,
 ) -> Vec<String> {
-  let mut lines = Vec::new();
+  let mut lines = scene_changes(before, after);
   let empty = crate::effects::ShotEffects::default();
   for id in before
     .shots

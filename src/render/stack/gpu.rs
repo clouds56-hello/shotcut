@@ -132,7 +132,7 @@ impl Mixer {
       let s = item.surface;
       let p = &item.pose;
       let projection = p.project(camera, s.world, 16. / 9.);
-      if p.opacity == 0. || projection.corners.iter().all(|corner| corner[3] < 0.01) {
+      if p.opacity == 0. || projection.behind_camera() {
         continue;
       }
       let (width, height, bgra) = item.frame.map_or((1, 1, WHITE.as_slice()), |f| {

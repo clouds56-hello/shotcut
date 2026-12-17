@@ -119,7 +119,19 @@ impl Review {
     };
     let markers = !self.tape.clip_markers().is_empty();
     let reused = !self.studio.tracks.hide_reuse && !self.reuses().items.is_empty();
-    let video_label = if markers && reused { "" } else { "Video" };
+    let video_label = if markers && reused {
+      ""
+    } else if self
+      .tape
+      .recipe
+      .scene
+      .as_ref()
+      .is_some_and(|s| s.primary.hidden)
+    {
+      "Hidden"
+    } else {
+      "Video"
+    };
     let volume = self.volume_tools(music, cx);
     let header_height = if volume.is_some() { 22. } else { music };
     div()

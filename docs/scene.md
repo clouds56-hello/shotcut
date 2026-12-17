@@ -2,13 +2,24 @@
 
 Every sequence has a 16:9 output canvas. Existing single-track edits open with a full-frame primary picture and a neutral camera. V1 continues to define the output duration, cuts, transitions, shot framing, audio and source match. A scene adds picture tracks over that clock. Hiding V1 hides its picture only. Additional layers and child sequences contribute picture only. Mix sound on A1 and A2 in the receiving sequence.
 
-Use the layers button next to the library tabs. Choose a colored timeline span or a row in the inspector to inspect the placed source. Scroll the tracks and the layer list independently. Eye buttons change track or picture visibility in the edit. The camera button in the inspector header selects the scene camera. The camera button on a surface switches that picture between screen and world space. Numeric buttons change the constant value or write a key at the current time for an animated property group. Selecting a layer and opening the inspector are local view choices.
+## Review a frame
 
-Program displays the composite. Source and Framing show the primary shot. The same scene is used for playback, revision comparison and [rendering](render-engine.md). Documents with no spatial edits omit the scene from their stored recipe.
+Sequences with a composition open on **Layers**. A plain cut opens on the shot inspector. Use the layers icon to switch. The inspector lists the placements at the playhead from front to back. Track numbers match the timeline even when the camera changes depth order. The count excludes hidden, transparent and behind-camera surfaces. Occlusion and cropping can still hide pixels.
+
+- Click a colored span or a layer row to inspect its input. Selecting a placement outside the current time goes to its start. The list icon includes other times. The list and tracks scroll independently. Across a cut, selection follows the next picture on that track. In a gap the inspector switches to a current picture.
+- Use the range buttons to jump to the start or the last millisecond of a placement. **Input** follows its own clock, including speed changes, loops and holds. Animation and image sequence counters start at one. The locator reveals a clip in the Media Pool without moving the playhead. The mesh icon opens the [placed animation](mesh.md#inspect-a-placed-animation).
+- Use the split icon beside an input to see it on the left and **Program** on the right. Both use the same playhead. V1 shows the edited primary picture before layers and the output look. An additional track shows its timed source before the parent transform, mask, opacity and look. Select another layer to switch the left pane. A gap on the compared track is labeled. Choose **Program** or close the pair to return.
+- A child sequence shows its pinned revision and the current head or draft. Opening its tab keeps the pin. The refresh button explicitly replaces the pin in one undo step. An offline source document leaves its snapshot available as long as the necessary media resolves.
+- The eye in a track header controls the whole track. The inspector eye controls one picture. The header camera selects the scene camera. The camera on a surface toggles world space. Use the diamond to add or remove a pose or camera key. The adjacent arrows or **Option-Up** and **Option-Down** move between keys. Numeric controls change a constant or write a key when that group is animated.
+- The history shortcut shows the affected placements and settings. When previewing an earlier revision, the panel shows layer changes from the working head to the preview. Editing a preview starts a branch.
+
+Layer selection, list mode and comparison stay with the tab and can resume with the workspace. Browsing leaves edit history and [rendering](render-engine.md) unchanged. The comparison pane contributes no audio. **V1 source** and **Framing** inspect the primary shot. Documents with no spatial edits omit the scene from their stored recipe.
 
 ## Start with the API
 
-Send one JSON object per request using the [local socket](agent.md). Use `capabilities` for supported actions, edits and source kinds. Read `scene.list` for the current scene, duration and guards. `scene.assets` lists available animation sources and sequence heads. `scene.sample` evaluates camera, placement time, projection, depth and blur at an output time. Its `composite_order` lists visible surfaces from back to front before clipping.
+Send one JSON object per request using the [local socket](agent.md). Use `capabilities` for supported actions, edits and source kinds. Read `scene.list` for the current scene, duration and guards. `scene.assets` lists available animation sources and sequence heads. `scene.sample` evaluates camera, placement time, projection, depth and blur at an output time. Its `composite_order` lists surfaces submitted for drawing from back to front after visibility and near-plane tests.
+
+`primary.inputs` identifies each participating shot, clip and source time, including both sides of a transition. Each active placement has a track number, range and compact `source`. A sequence source includes `revision`, `head`, `dirty` and `changed`. A missing child document gives a null head and change status. Animations and rendered frames include a zero-based `frame_index`, count and rate. Read `scene.list` for the full snapshot. The local selection and paired track appear under `state.view.scene_inspector` and `state.view.layer_comparison`. The `effects.inspect` response includes `history` and `preview_layer_changes`.
 
 ```jsonl
 {"op":"scene","action":"assets"}
@@ -64,7 +75,7 @@ Use `dry_run: true` to validate the complete batch. Supply the last `effects_id`
 
 Each request returns `data.source` and `duration_ms`. Put the whole source in a placement. Omitting `revision` captures the current branch head. The snapshot includes its own primary edit, layers and look. Its content digest detects accidental partial edits. Use another pin and a `patch` containing the entire new `source` to change revisions. If the linked sequence has advanced, the inspector offers the current revision with a refresh button. Updating the pin preserves placement timing and transform. Cycles are rejected.
 
-A motion pin uses the [attached animation](mesh.md) and optionally its current preview settings. Close the source preview before editing its receiving sequence. The placement can override `source.animation.strengths` by parameter ID, `hidden` by layer ID and `solo` by one layer ID. Animation settings and poses are independent for each use. The original study stays editable separately.
+A motion pin uses the [attached animation](mesh.md) and optionally its current preview settings. Use an explicit `target_sequence` for concurrent `scene.apply` requests. The placement can override `source.animation.strengths` by parameter ID, `hidden` by layer ID and `solo` by one layer ID. Animation settings and poses are independent for each use. The original study stays editable separately.
 
 ### Blender and other rendered frames
 

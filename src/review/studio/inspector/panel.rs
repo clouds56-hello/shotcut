@@ -17,7 +17,16 @@ impl Review {
       .border_color(rgb(BASE))
       .bg(rgb(PANEL));
     if let Some(selected) = self.scene_target() {
-      return panel.child(self.scene_panel(selected, cx));
+      let rows = if height < px(610.) {
+        2
+      } else if height < px(790.) {
+        3
+      } else {
+        5
+      };
+      return panel
+        .child(self.scene_panel(selected, rows, cx))
+        .child(self.output_panel(true, cx));
     }
     let Some(info) = self.shot_readout() else {
       return panel;
@@ -71,6 +80,7 @@ impl Review {
     let header = section_header(match section {
       Section::Audio => "Audio",
       Section::Video => "Video",
+      _ if self.tape.recipe.scene.is_some() && section != Section::History => "V1 Inspector",
       _ => "Inspector",
     })
     .px_2()
@@ -184,7 +194,7 @@ impl Review {
     #[cfg(feature = "visual-tests")]
     let button = button.when(self.offscreen, |d| d.child(self.measure_monitor(id)));
     button.on_click(cx.listener(move |v, _, w, cx| {
-      v.studio.section = if active { Section::Overview } else { section };
+      v.inspect_shot_section(if active { Section::Overview } else { section }, cx);
       v.focus_player(w, cx);
       cx.notify();
     }))
@@ -216,11 +226,12 @@ impl Review {
       .cursor_pointer()
       .tooltip(hint(title))
       .on_click(cx.listener(move |v, _, w, cx| {
-        v.studio.section = if v.studio.section == section {
+        let target = if v.scene_target().is_none() && v.studio.section == section {
           Section::Overview
         } else {
           section
         };
+        v.inspect_shot_section(target, cx);
         v.focus_player(w, cx);
         cx.notify();
       }));
@@ -496,6 +507,24 @@ impl Review {
                 .child(label.clone()),
             )
           }),
+      )
+      .when(
+        full && self.tape.historical.is_some() && !self.tape.layers.preview_changes.is_empty(),
+        |d| {
+          d.child(
+            div()
+              .text_color(rgb(ACCENT))
+              .child("Layers · Head → Preview"),
+          )
+          .children(
+            self
+              .tape
+              .layers
+              .preview_changes
+              .iter()
+              .map(|s| div().child(s.clone())),
+          )
+        },
       )
       .when(full && has_edits, |d| {
         d.child(div().py_1().text_color(rgb(MUTED)).child("Session edits"))

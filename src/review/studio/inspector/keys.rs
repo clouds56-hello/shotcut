@@ -125,7 +125,7 @@ impl Review {
     if inspect {
       self.set_panels(None, Some(true));
     }
-    self.studio.section = section;
+    self.inspect_shot_section(section, cx);
     // Recenter even after a manual scroll away from the current key.
     self.studio.requested_key.set(None);
     self.studio.parameter_focus.set(None);

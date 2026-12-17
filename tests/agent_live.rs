@@ -2192,6 +2192,69 @@ fn mesh_review_keeps_the_clip_and_compares_the_same_frame() {
   assert_eq!(item["source"]["animation"]["strengths"]["curl"], 1.75);
   assert_eq!(placed["state"]["view"]["scene_inspector"], item["id"]);
   assert_eq!(item["end_ms"], placed["data"]["duration_ms"]);
+  let id = &item["id"];
+  let inspect = json!({"op":"mesh","action":"inspect","placement_id":id});
+  let apply = json!({"op":"mesh","action":"apply","placement_id":id});
+  let tweak = json!({"op":"mesh","action":"parameter","id":"curl","strength":0.5});
+  viewer.call(json!({"op":"seek","tape_ms":120}));
+  wait();
+  let frame=viewer.call(json!({"op":"scene","action":"sample"}))["data"]["layers"][0]["source"]["frame_index"].clone();
+  viewer.call(json!({"op":"test_monitor","control":"scene-animation"}));
+  let current = wait();
+  assert_eq!(current["placement"]["id"], *id);
+  assert_eq!(current["frame"], frame);
+  assert_eq!(current["strengths"]["curl"], 1.75);
+  viewer.call(tweak.clone());
+  assert_eq!(wait()["placement"]["changed"], true);
+  viewer.call(json!({"op":"mesh","action":"reset"}));
+  assert_eq!(wait()["strengths"]["curl"], 1.75);
+  viewer.call(tweak.clone());
+  wait();
+  viewer.call(json!({"op":"mesh","action":"close"}));
+  wait();
+  let scene = json!({"op":"scene","action":"list"});
+  let kept = viewer.call(scene.clone());
+  assert_eq!(kept["data"], placed["data"]);
+  assert_eq!(kept["state"]["tape_ms"], 120);
+  viewer.call(inspect.clone());
+  wait();
+  viewer.call(tweak.clone());
+  wait();
+  viewer.call(apply.clone());
+  assert_eq!(wait()["open"], false);
+  let updated = viewer.call(scene.clone());
+  let tracks = &updated["data"]["scene"]["tracks"];
+  assert_eq!(tracks.as_array().unwrap().len(), 1);
+  assert_eq!(
+    tracks[0]["placements"][0]["source"]["animation"]["strengths"]["curl"],
+    0.5
+  );
+  viewer.call(json!({"op":"undo"}));
+  wait();
+  assert_eq!(viewer.call(scene.clone())["data"], placed["data"]);
+
+  // An agent may edit the same sequence while a reviewer tests the rig.
+  // Retain the independent viewer and reject a conflicting write-back.
+  viewer.call(inspect);
+  wait();
+  viewer.call(tweak);
+  wait();
+  viewer.call(
+    json!({"op":"scene","action":"apply","target_sequence":"first","edits":[
+      {"action":"patch","id":id,"patch":{"source":{"animation":{"strengths":{"curl":1.25}}}}}
+    ]}),
+  );
+  assert_eq!(wait()["strengths"]["curl"], 0.5);
+  assert_eq!(Viewer::request(&viewer.socket, &apply)["ok"], false);
+  viewer.call(json!({"op":"mesh","action":"close"}));
+  wait();
+  let current = viewer.call(scene);
+  assert_eq!(
+    current["data"]["scene"]["tracks"][0]["placements"][0]["source"]["animation"]["strengths"]["curl"],
+    1.25
+  );
+  viewer.call(json!({"op":"undo"}));
+  wait();
   viewer.call(json!({"op":"undo"}));
   wait();
   assert_eq!(

@@ -399,6 +399,18 @@ impl Review {
         cx,
       );
     }
+    if self.layer_comparison().is_some() {
+      return Some(
+        self
+          .layer_pair(
+            m.image.as_ref(),
+            m.other_image.as_ref(),
+            m.failed.as_deref(),
+            cx,
+          )
+          .into_any_element(),
+      );
+    }
     let image = match (&m.failed, &m.image) {
       (Some(e), _) => player_message(e.clone()),
       (_, Some(image)) => {
@@ -541,7 +553,12 @@ impl Review {
         && !self.source_viewer_dragging();
       Ok(Monitor::start(
         self.studio.monitor.as_ref(),
-        (plan, self.version_reference()?),
+        {
+          let reference = self
+            .version_reference()?
+            .or_else(|| self.layer_reference(&plan));
+          (plan, reference)
+        },
         self.studio.view,
         monitor::Playback {
           sequence: self.preview.is_some(),

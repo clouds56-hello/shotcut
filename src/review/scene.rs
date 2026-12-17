@@ -1,12 +1,17 @@
 //! The inspector and socket both commit a whole batch through the existing
 //! edit recipe. A layer selection or a source preview never creates a revision.
+mod compare;
+mod inputs;
+mod keys;
+mod lanes;
+mod layers;
 mod view;
 use super::*;
 use crate::scene::{Camera, CameraKey, Placement, Source, Stage, Track};
+pub(super) use layers::{LayerBookmark, Selection};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 use std::collections::HashMap;
-pub(super) use view::Selection;
 
 #[derive(Deserialize)]
 #[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
@@ -79,12 +84,14 @@ pub(super) enum Change {
   },
 }
 
-fn patch<T: Serialize + DeserializeOwned>(target: &mut T, patch: Value) -> Result<(), String> {
+fn patch<T: Serialize + DeserializeOwned>(target: &mut T, mut patch: Value) -> Result<(), String> {
   let mut value = json!(&target);
+  // Replace a typed source as a whole. Preserve nulls such as a pinned
+  // grade's empty LUT so recursive merging cannot turn them into deletions.
   if patch.get("source").is_some_and(|s| s.get("kind").is_some())
-    && let Some(fields) = value.as_object_mut()
+    && let Some(source) = patch.as_object_mut().and_then(|p| p.remove("source"))
   {
-    fields.remove("source");
+    value["source"] = source;
   }
   studio::merge(&mut value, patch)?;
   *target = serde_json::from_value(value).map_err(|e| format!("Invalid scene patch. {e}"))?;
@@ -230,7 +237,7 @@ impl Review {
           .flat_map(|p| &p.sequences)
           .map(|s| {
             json!({
-              "id":s.sequence_id,"name":s.name,"head":self.drafts.book.head_revision(&s.sequence_id)
+              "id":s.sequence_id,"name":s.name,"head":self.drafts.book.head_revision(&s.sequence_id), "dirty":self.drafts.book.dirty(&s.sequence_id)
             })
           })
           .collect::<Vec<_>>();
@@ -283,29 +290,44 @@ impl Review {
         let mut layers = vec![];
         let primary = stage.primary.pose_at(at);
         let mut order = vec![];
-        if !stage.primary.hidden && primary.opacity > 0. {
+        let projection = primary.project(camera, stage.primary.world, 16. / 9.);
+        let sample = view.tape.timing().sample(at as f64);
+        let input = |point: crate::timing::Point| {
+          let key = view.tape.keys().nth(point.row)?;
+          Some(
+            json!({"shot_id":view.shot_id(key),"clip_id":view.clip_at(key).segment_id,"source_ms":point.source_ms}),
+          )
+        };
+        if !stage.primary.hidden && primary.opacity > 0. && !projection.behind_camera() {
           order.push(("primary", stage.primary.sort_depth(&primary, camera, true)))
         }
-        for track in &stage.tracks {
-          for p in &track.placements {
-            if let Some(local) = p.local(at) {
-              let pose = p.surface.pose_at(local);
-              if !track.hidden && !p.surface.hidden && pose.opacity > 0. {
-                order.push((p.id.as_str(), p.surface.sort_depth(&pose, camera, false)))
-              }
-              let ms = p.time.source_ms(local, p.source.duration(&clips)?);
-              layers.push(json!({
+        for (i, track) in stage.tracks.iter().enumerate() {
+          if let Some(p) = track.at(at) {
+            let local = at - p.start_ms;
+            let pose = p.surface.pose_at(local);
+            let layer_projection = pose.project(camera, p.surface.world, 16. / 9.);
+            if !track.hidden
+              && !p.surface.hidden
+              && pose.opacity > 0.
+              && !layer_projection.behind_camera()
+            {
+              order.push((p.id.as_str(), p.surface.sort_depth(&pose, camera, false)))
+            }
+            let ms = p.time.source_ms(local, p.source.duration(&clips)?);
+            layers.push(json!({
                 "id":p.id,"track":track.id,"hidden":track.hidden||p.surface.hidden,
                 "time_ms":local,"source_ms":ms,"pose":pose,
-                "projection":pose.project(camera,p.surface.world,16./9.)
+                "number":i+2,"track_name":track.name,"source":self.source_identity(&p.source,ms),
+                "start_ms":p.start_ms,"end_ms":p.end_ms,"behind_camera":layer_projection.behind_camera(),
+                "projection":layer_projection
               }));
-            }
           }
         }
         order.sort_by(|a, b| b.1.total_cmp(&a.1));
         Ok(json!({"time_ms":at,"camera":camera,"layers":layers,
            "composite_order":order.into_iter().map(|x|x.0).collect::<Vec<_>>(),
-           "primary":{"pose":primary,"projection":primary.project(camera,stage.primary.world,16./9.),"hidden":stage.primary.hidden}}))
+           "primary":{"pose":primary,"projection":projection,"hidden":stage.primary.hidden,"behind_camera":projection.behind_camera(),
+             "inputs":([Some(sample.first),sample.second].into_iter().flatten().filter_map(input).collect::<Vec<_>>())}}))
       }
       Request::Apply {
         edits,
@@ -318,6 +340,20 @@ impl Review {
         self.edit_scene(parked, edits, dry_run, cx)
       }
     }
+  }
+
+  pub(in crate::review) fn replace_motion(
+    &mut self,
+    id: &str,
+    animation: crate::scene::Animation,
+    cx: &mut Context<Self>,
+  ) -> Result<(), String> {
+    let edit = Change::Patch {
+      id: id.into(),
+      patch: json!({"source":Source::Animation{animation}}),
+    };
+    self.edit_scene(None, vec![edit], false, cx)?;
+    Ok(())
   }
 
   pub(super) fn edit_scene(

@@ -48,6 +48,7 @@ pub(super) const MIN_VIEWPORT_SPAN: u64 = Viewport::MIN_SPAN;
 #[derive(Default)]
 pub(super) struct SourceTape {
   pub(super) recipe: crate::effects::Recipe,
+  pub(super) layers: scene::Selection,
   pub(super) placements: Placements,
   pub(super) sequence_id: Option<String>,
   pub(super) historical: Option<u64>,
@@ -260,6 +261,7 @@ impl SourceTape {
   ) -> Self {
     let map = Self::edit_map(clips, visible, trims, &placements, &recipe);
     Self {
+      layers: scene::Selection::for_scene(recipe.scene.is_some()),
       recipe,
       placements,
       enabled: true,
@@ -534,6 +536,7 @@ impl Review {
       &recipe,
     );
     self.tape.recipe = recipe;
+    self.tape.layers.refresh(self.tape.recipe.scene.as_deref());
     self.tape.placements = placements;
     self.tape.set_map(map);
   }

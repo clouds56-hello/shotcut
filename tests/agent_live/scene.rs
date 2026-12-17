@@ -60,6 +60,18 @@ fn scene_batch_and_pinned_sources_follow_the_edit_without_switching_tabs() {
   assert_eq!(v.timeline()["scene"]["placements"], 4);
   let sample = v.call(json!({"op":"scene","action":"sample","time_ms":200}));
   assert_eq!(sample["data"]["layers"][3]["source_ms"], 260.);
+  assert_eq!(sample["data"]["layers"][3]["source"]["revision"], 1);
+  assert_eq!(
+    sample["data"]["layers"][3]["source"]["sequence_id"],
+    "second"
+  );
+  assert!(
+    sample["data"]["layers"][3]["source"]
+      .get("snapshot")
+      .is_none()
+  );
+  assert_eq!(sample["data"]["layers"][3]["number"], 5);
+  assert!(sample["data"]["primary"]["inputs"][0]["shot_id"].is_string());
   let saved = v.call(list.clone())["data"].clone();
   assert_eq!(
     sample["data"]["composite_order"],
@@ -142,6 +154,8 @@ fn scene_portable_rgba_frames_survive_reopen_and_video_export() {
     {"action":"insert","track":"front","placement":{"id":"frames","start_ms":0,"end_ms":1200,"source":frames["source"]}}
   ]}));
   v.change(json!({"op":"edit","action":"save"}));
+  let sample = v.call(json!({"op":"scene","action":"sample","time_ms":33}));
+  assert_eq!(sample["data"]["layers"][1]["source"]["frame_index"], 1);
   let first = render(&mut v, &root, "first.png", 0);
   assert_eq!(first.get_pixel(160, 90).0, [255, 0, 0]);
   let socket = v.socket.clone();
@@ -176,4 +190,127 @@ fn scene_portable_rgba_frames_survive_reopen_and_video_export() {
       .unwrap()
       .success()
   );
+}
+
+#[cfg(feature = "visual-tests")]
+#[test]
+#[ignore = "checks a live layered edit, comparison, history and session restore in hidden windows"]
+fn scene_review_follows_the_selected_input_and_keeps_the_working_cut() {
+  let (_folder, root, mut v) = fixture();
+  let click = |v: &mut Viewer, control: &str| {
+    v.change(json!({"op":"test_monitor","control":control}));
+  };
+  let parent = json!({"op":"project","action":"open","sequence_id":"first"});
+  let child = json!({"op":"project","action":"open","sequence_id":"second"});
+  let list = json!({"op":"scene","action":"list"});
+  let sample = json!({"op":"scene","action":"sample"});
+  let pin=v.call(json!({"op":"scene","action":"pin","sequence_id":"second","revision":1}))["data"]["source"].clone();
+  v.change(json!({"op":"scene","action":"apply","edits":[
+    {"action":"track","id":"nested"},
+    {"action":"insert","track":"nested","placement":{"id":"panel","start_ms":0,"end_ms":1100,"source":pin,"surface":{"pose":{"width":0.5}}}},
+    {"action":"track","id":"stills"},
+    {"action":"insert","track":"stills","placement":{"id":"left","start_ms":0,"end_ms":600,"source":{"kind":"clip","clip_id":"intro"}}},
+    {"action":"insert","track":"stills","placement":{"id":"right","start_ms":600,"end_ms":1200,"source":{"kind":"clip","clip_id":"outro"},
+      "surface":{"keys":[{"time_ms":0,"pose":{"x":0.3}},{"time_ms":370,"pose":{"x":0.6}}]}}}
+  ]}));
+  let before = v.call(list.clone())["data"].clone();
+  let head = v.state["edit"]["history"]["head"].clone();
+  v.change(json!({"op":"seek","tape_ms":200}));
+  let pic = render(&mut v, &root, "solo.png", 200);
+  v.change(json!({"op":"source_viewer","action":"load","clip_id":"outro","source_ms":2200}));
+  let source = v.state["source_viewer"].clone();
+  click(&mut v, "scene-track-first");
+  click(&mut v, "scene-compare");
+  assert_eq!(v.state["source_viewer"]["visible"], false);
+  assert_eq!(v.state["view"]["layer_comparison"], "nested");
+  assert_eq!(v.state["tape_ms"], 200);
+  assert_eq!(
+    render(&mut v, &root, "pair.png", 200).as_raw(),
+    pic.as_raw()
+  );
+  click(&mut v, "scene-track-second");
+  assert_eq!(v.state["view"]["layer_comparison"], "stills");
+  assert_eq!(v.state["view"]["scene_inspector"], "left");
+  v.change(json!({"op":"seek","tape_ms":600}));
+  assert_eq!(v.state["view"]["scene_inspector"], "right");
+  assert_eq!(
+    v.call(sample.clone())["data"]["layers"][1]["source"]["clip_id"],
+    "outro"
+  );
+  click(&mut v, "scene-next-key");
+  assert_eq!(v.state["tape_ms"], 970);
+  click(&mut v, "scene-prev-key");
+  assert_eq!(v.state["tape_ms"], 600);
+  click(&mut v, "scene-in");
+  click(&mut v, "scene-out");
+  assert_eq!(v.state["tape_ms"], 1199);
+  click(&mut v, "studio-program");
+  assert!(v.state["view"]["layer_comparison"].is_null());
+  assert_eq!(v.state["source_viewer"]["visible"], true);
+  assert_eq!(v.state["source_viewer"]["source_ms"], source["source_ms"]);
+  v.change(json!({"op":"source_viewer","action":"hide"}));
+  v.change(json!({"op":"seek","tape_ms":200}));
+  click(&mut v, "scene-track-first");
+  click(&mut v, "scene-compare");
+  click(&mut v, "scene-origin");
+  assert_eq!(v.state["sequence_id"], "second");
+  v.change(parent.clone());
+  assert_eq!(v.state["view"]["scene_inspector"], "panel");
+  assert_eq!(v.state["view"]["layer_comparison"], "nested");
+  assert_eq!(v.state["edit"]["history"]["head"], head);
+  v.change(
+    json!({"op":"scene","action":"apply","target_sequence":"second","edits":[
+    {"action":"primary","patch":{"pose":{"x":0.2}}}]}),
+  );
+  assert_eq!(v.state["sequence_id"], "first");
+  assert_eq!(v.state["tape_ms"], 200);
+  assert_eq!(v.state["view"]["layer_comparison"], "nested");
+  let details = v.call(sample.clone());
+  let src = &details["data"]["layers"][0]["source"];
+  assert_eq!(src["revision"], 1);
+  assert_eq!(src["head"], 2);
+  assert_eq!(src["dirty"], true);
+  assert_eq!(src["changed"], true);
+  assert_eq!(v.call(list.clone())["data"], before);
+  click(&mut v, "scene-repin");
+  assert_eq!(
+    v.call(sample.clone())["data"]["layers"][0]["source"]["revision"],
+    2
+  );
+  click(&mut v, "inspect-changes");
+  assert!(v.state["view"]["scene_inspector"].is_null());
+  assert!(v.state["view"]["layer_comparison"].is_null());
+  let inspect = json!({"op":"effects","action":"inspect"});
+  let changes = v.call(inspect.clone())["data"]["history"][0]["changes"].to_string();
+  assert!(changes.contains("second r1 → second r2"), "{changes}");
+  v.change(json!({"op":"history","action":"preview","sequence_id":"first","revision":head}));
+  assert!(v.state["view"]["scene_inspector"].is_null());
+  let diff = v.call(inspect)["data"]["preview_layer_changes"].to_string();
+  assert!(diff.contains("second r2 → second r1"), "{diff}");
+  v.change(json!({"op":"history","action":"resume","sequence_id":"first"}));
+  v.change(json!({"op":"undo","target_sequence":"first"}));
+  assert_eq!(v.call(list.clone())["data"], before);
+  click(&mut v, "scene-track-first");
+  click(&mut v, "scene-compare");
+  v.change(child);
+  click(&mut v, "scene-open");
+  click(&mut v, "scene-camera");
+  v.change(parent);
+  let saved = v.call(json!({"op":"session"}))["data"].clone();
+  let socket = v.socket.clone();
+  drop(v);
+  fs::remove_file(socket).unwrap();
+  fs::write(
+    root.join("clips/.clip-review/session.json"),
+    serde_json::to_vec(&saved).unwrap(),
+  )
+  .unwrap();
+  let v = Viewer::launch_with(
+    &root,
+    &["--project", "workspace/project.cutproj", "--resume"],
+  );
+  assert_eq!(v.state["tape_ms"], 200);
+  assert_eq!(v.state["view"]["layer_comparison"], "nested");
+  assert_eq!(v.state["view"]["scene_inspector"], "panel");
+  assert_eq!(v.call(list)["data"], before);
 }

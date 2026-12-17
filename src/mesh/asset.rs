@@ -37,22 +37,42 @@ impl Shot {
       solo: None,
     };
     if let Some(d) = settings {
-      asset.strengths = self
-        .parameters
-        .iter()
-        .zip(&d.strengths)
-        .map(|(p, s)| (p.id.clone(), *s))
-        .collect();
-      asset.hidden = self
-        .layers
-        .iter()
-        .zip(&d.visible)
-        .filter(|(_, v)| !**v)
-        .map(|(l, _)| l.id.clone())
-        .collect();
-      asset.solo = d.solo.map(|i| self.layers[i].id.clone());
+      self.copy_controls(d, &mut asset)
     }
     Ok(asset)
+  }
+
+  pub(crate) fn copy_controls(&self, d: &Draw, asset: &mut Animation) {
+    asset.strengths = self
+      .parameters
+      .iter()
+      .zip(&d.strengths)
+      .map(|(p, s)| (p.id.clone(), *s))
+      .collect();
+    asset.hidden = self
+      .layers
+      .iter()
+      .zip(&d.visible)
+      .filter(|(_, v)| !**v)
+      .map(|(l, _)| l.id.clone())
+      .collect();
+    asset.solo = d.solo.map(|i| self.layers[i].id.clone());
+  }
+
+  /// Only the comparison movie comes from the study. The editable rig and
+  /// artwork always come from the exact animation frozen into the sequence.
+  pub(crate) fn link_reference(&mut self, book: &Book) -> bool {
+    let Some(s) = book.shots.iter().find(|s| {
+      s.id == self.id
+        && s.rate == self.rate
+        && s.frames == self.frames
+        && s.start_frame == self.start_frame
+        && s.reference_size == self.reference_size
+    }) else {
+      return false;
+    };
+    self.reference = s.reference.clone();
+    true
   }
 }
 

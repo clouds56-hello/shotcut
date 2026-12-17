@@ -332,6 +332,9 @@ impl Review {
         return Ok(());
       }
       Transport::NextKey { inspector_section } | Transport::PreviousKey { inspector_section } => {
+        if inspector_section.is_none() && self.scene_target().is_some() {
+          return self.step_scene_key(matches!(action, Transport::NextKey { .. }), cx);
+        }
         return self.step_inspector_key(
           inspector_section.unwrap_or(self.studio.section),
           matches!(action, Transport::NextKey { .. }),

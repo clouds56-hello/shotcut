@@ -1,0 +1,573 @@
+//! Local review state travels with a parked tab. No inspector interaction
+//! belongs to the edit recipe or the history of the sequence.
+use super::view::{info, layer_color, line, source_label};
+use super::*;
+use std::cell::{Cell, RefCell};
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub(in crate::review) struct LayerBookmark {
+  open: bool,
+  selected: Option<String>,
+  show_all: bool,
+  compared: Option<String>,
+}
+
+#[derive(Default)]
+pub(in crate::review) struct Selection {
+  pub(in crate::review) open: bool,
+  pub(in crate::review) error: Option<String>,
+  pub(super) show_all: bool,
+  pub(in crate::review) compared: Option<String>,
+  selected: Option<String>,
+  list: gpui::ScrollHandle,
+  reveal: Cell<Option<usize>>,
+  pub(in crate::review) preview_changes: Vec<String>,
+  pub(super) duration: RefCell<HashMap<String, u64>>,
+  pub(super) lanes: gpui::ScrollHandle,
+  pub(super) band: RefCell<Option<(usize, usize, usize)>>,
+}
+
+impl tape::SourceTape {
+  pub(in crate::review) fn working_layer_view(&self) -> Option<LayerBookmark> {
+    let tape = self
+      .preview_return
+      .as_ref()
+      .map_or(self, |saved| &saved.tape);
+    (tape.recipe.scene.is_some() || tape.layers.open).then(|| tape.layers.bookmark())
+  }
+}
+
+impl Selection {
+  fn bookmark(&self) -> LayerBookmark {
+    LayerBookmark {
+      open: self.open,
+      selected: self.selected.clone(),
+      show_all: self.show_all,
+      compared: self.compared.clone(),
+    }
+  }
+
+  pub(in crate::review) fn restore(&mut self, saved: &LayerBookmark, stage: Option<&Stage>) {
+    self.open = saved.open;
+    self.show_all = saved.show_all;
+    self.selected = saved.selected.clone();
+    self.compared = if saved.open {
+      saved.compared.clone()
+    } else {
+      None
+    };
+    self.refresh(stage);
+  }
+
+  pub(in crate::review) fn for_scene(open: bool) -> Self {
+    Self {
+      open,
+      ..Default::default()
+    }
+  }
+
+  pub(in crate::review) fn refresh(&mut self, stage: Option<&Stage>) {
+    self.duration.get_mut().clear();
+    if let Some(id) = &self.compared
+      && !stage.is_some_and(|s| id == "primary" || s.tracks.iter().any(|t| t.id == *id))
+    {
+      self.compared = None;
+    }
+    if let Some(id) = &self.selected
+      && !matches!(id.as_str(), "primary" | "camera")
+      && !stage.is_some_and(|s| s.entries().any(|p| p.id == *id))
+    {
+      self.selected = None;
+    }
+  }
+
+  fn target<'a>(&'a self, stage: Option<&'a Stage>, at: u64) -> &'a str {
+    let focus = self.selected.as_deref();
+    if let Some(id @ ("primary" | "camera")) = focus {
+      return id;
+    }
+    let Some(stage) = stage else { return "primary" };
+    // A reviewer follows a track through a cut. A gap must never make a
+    // control silently edit the last frame of an earlier placement.
+    if let Some(id) = focus
+      && let Some(track) = stage
+        .tracks
+        .iter()
+        .find(|track| track.placements.iter().any(|p| p.id == id))
+      && let Some(p) = track.at(at)
+    {
+      return &p.id;
+    }
+    stage
+      .tracks
+      .iter()
+      .filter(|t| !t.hidden)
+      .filter_map(|t| t.at(at))
+      .filter(|p| {
+        let pose = p.surface.pose_at(at - p.start_ms);
+        !p.surface.hidden
+          && pose.opacity > 0.
+          && !pose
+            .project(stage.camera_at(at), p.surface.world, 16. / 9.)
+            .behind_camera()
+      })
+      .min_by_key(|p| match p.source {
+        Source::Sequence { .. } => 0,
+        Source::Animation { .. } | Source::Frames { .. } => 1,
+        Source::Clip { .. } => 2,
+        _ => 3,
+      })
+      .map_or("primary", |p| p.id.as_str())
+  }
+}
+
+pub(super) fn name<'a>(t: &'a Track, p: &'a Placement) -> &'a str {
+  if t.placements.len() == 1 && !t.name.is_empty() {
+    &t.name
+  } else if let Source::Animation { animation } = &p.source {
+    &animation.label
+  } else if let Source::Clip { clip_id } = &p.source {
+    clip_id
+  } else if let Source::Text { text, .. } = &p.source {
+    text
+  } else {
+    &p.id
+  }
+}
+
+pub(super) fn measured(view: &Review, id: &'static str, button: Stateful<Div>) -> Stateful<Div> {
+  #[cfg(feature = "visual-tests")]
+  {
+    button.relative().child(view.measure_monitor(id))
+  }
+  #[cfg(not(feature = "visual-tests"))]
+  {
+    let _ = (view, id);
+    button
+  }
+}
+
+struct Row<'a> {
+  number: usize,
+  layer: Option<(&'a Track, &'a Placement)>,
+  active: bool,
+  depth: f32,
+  hidden: bool,
+  behind: bool,
+}
+
+impl Row<'_> {
+  fn id(&self) -> &str {
+    self.layer.map_or("primary", |(_, p)| p.id.as_str())
+  }
+}
+
+fn rows(stage: &Stage, at: u64, all: bool) -> Vec<Row<'_>> {
+  let camera = stage.camera_at(at);
+  let pose = stage.primary.pose_at(at);
+  let mut rows = vec![Row {
+    number: 1,
+    layer: None,
+    active: true,
+    depth: stage.primary.sort_depth(&pose, camera, true),
+    hidden: stage.primary.hidden || pose.opacity == 0.,
+    behind: pose
+      .project(camera, stage.primary.world, 16. / 9.)
+      .behind_camera(),
+  }];
+  for (i, t) in stage.tracks.iter().enumerate() {
+    let mut add = |p| {
+      let p: &Placement = p;
+      let local = p.local(at);
+      let pose = p.surface.pose_at(local.unwrap_or(0));
+      rows.push(Row {
+        number: i + 2,
+        layer: Some((t, p)),
+        active: local.is_some(),
+        depth: p.surface.sort_depth(&pose, camera, false),
+        hidden: t.hidden || p.surface.hidden || pose.opacity == 0.,
+        behind: local.is_some()
+          && pose
+            .project(camera, p.surface.world, 16. / 9.)
+            .behind_camera(),
+      })
+    };
+    if all {
+      t.placements.iter().for_each(add)
+    } else if let Some(p) = t.at(at) {
+      add(p)
+    }
+  }
+  // Inspect the frontmost picture first. The full index keeps the same
+  // stable track numbers as the timeline, then increasing output time.
+  if all {
+    rows.sort_by_key(|r| std::cmp::Reverse(r.number))
+  } else {
+    rows.reverse();
+    rows.sort_by(|a, b| a.depth.total_cmp(&b.depth))
+  }
+  rows
+}
+
+impl Review {
+  pub(in crate::review) fn scene_target(&self) -> Option<&str> {
+    if self.preview.is_none()
+      || !self.tape.layers.open
+      || self.comparison.active()
+      || self.comparing_versions()
+    {
+      return None;
+    }
+    Some(
+      self
+        .tape
+        .layers
+        .target(self.tape.recipe.scene.as_deref(), self.scene_time()),
+    )
+  }
+
+  pub(in crate::review) fn scene_time(&self) -> u64 {
+    self
+      .tape_position()
+      .min(self.tape.duration().saturating_sub(1))
+  }
+
+  pub(in crate::review) fn select_layer(
+    &mut self,
+    id: String,
+    w: &mut Window,
+    cx: &mut Context<Self>,
+  ) {
+    self.set_panels(None, Some(true));
+    let track = (id == "primary").then(|| id.clone()).or_else(|| {
+      self
+        .tape
+        .recipe
+        .scene
+        .as_ref()?
+        .tracks
+        .iter()
+        .find(|t| t.placements.iter().any(|p| p.id == id))
+        .map(|t| t.id.clone())
+    });
+    let comparing = self.layer_comparison().is_some();
+    let a = &mut self.tape.layers;
+    a.open = true;
+    a.error = None;
+    a.selected = Some(id);
+    a.reveal.set(None);
+    a.band.take();
+    if comparing && a.compared != track {
+      self.compare_layer(track, cx);
+    }
+    self.focus_player(w, cx);
+    cx.notify()
+  }
+
+  pub(in crate::review) fn exit_scene_panel(&mut self, cx: &mut Context<Self>) {
+    self.tape.layers.open = false;
+    if self.tape.layers.compared.take().is_some()
+      && self.monitor_view() == crate::render::View::Program
+    {
+      self.set_monitor_view(crate::render::View::Program, cx);
+    }
+    cx.notify()
+  }
+
+  pub(in crate::review) fn inspect_shot_section(
+    &mut self,
+    section: studio::Section,
+    cx: &mut Context<Self>,
+  ) {
+    if self.tape.layers.open {
+      self.exit_scene_panel(cx)
+    }
+    self.studio.section = section;
+  }
+
+  pub(in crate::review) fn scene_button(
+    &self,
+    inspector: bool,
+    cx: &Context<Self>,
+  ) -> Option<Stateful<Div>> {
+    self.preview.as_ref()?;
+    if self.comparison.active() || self.comparing_versions() {
+      return None;
+    }
+    let open = self.scene_target().is_some() && inspector;
+    let button = icon_button(
+      "scene-open",
+      Icon::Layers,
+      open,
+      if open {
+        "Return to V1 inspector"
+      } else {
+        "Show layers at the playhead"
+      },
+    );
+    Some(
+      measured(self, "scene-open", button).on_click(cx.listener(move |v, _, w, cx| {
+        if open {
+          v.exit_scene_panel(cx)
+        } else if v.tape.layers.open {
+          v.set_panels(None, Some(true));
+          v.focus_player(w, cx);
+          cx.notify()
+        } else {
+          let id = v
+            .tape
+            .layers
+            .selected
+            .clone()
+            .unwrap_or_else(|| "primary".into());
+          v.select_layer(id, w, cx)
+        }
+      })),
+    )
+  }
+
+  pub(super) fn scene_stack(
+    &self,
+    stage: &Stage,
+    selected: &str,
+    max_lines: usize,
+    cx: &Context<Self>,
+  ) -> Div {
+    let state = &self.tape.layers;
+    let all = state.show_all;
+    let at = self.scene_time();
+    let rows = rows(stage, at, all);
+    let n = rows
+      .iter()
+      .filter(|r| r.active && !r.hidden && !r.behind)
+      .count();
+    let label = if all {
+      format!("All · {}", rows.len())
+    } else {
+      format!("Layers · {n}")
+    };
+    let switch = icon_button(
+      "scene-index",
+      Icon::List,
+      all,
+      if all {
+        "Show only layers at the playhead"
+      } else {
+        "Show all placements, including other times"
+      },
+    );
+    let header = line()
+      .h(px(34.))
+      .child(
+        measured(
+          self,
+          "scene-back",
+          icon_button("scene-back", Icon::Back, false, "Return to V1 inspector"),
+        )
+        .on_click(cx.listener(|v, _, _, cx| v.exit_scene_panel(cx))),
+      )
+      .child(info(label))
+      .child(
+        measured(self, "scene-index", switch).on_click(cx.listener(|v, _, _, cx| {
+          v.tape.layers.show_all = !v.tape.layers.show_all;
+          v.tape.layers.reveal.set(None);
+          cx.notify()
+        })),
+      )
+      .child(
+        measured(
+          self,
+          "scene-camera",
+          icon_button(
+            "scene-camera",
+            Icon::Camera,
+            selected == "camera",
+            "Inspect scene camera",
+          ),
+        )
+        .on_click(cx.listener(|v, _, w, cx| v.select_layer("camera".into(), w, cx))),
+      );
+    let target = rows.iter().position(|r| r.id() == selected);
+    if state.reveal.replace(target) != target
+      && let Some(i) = target
+    {
+      state.list.scroll_to_item(i)
+    }
+    let mut stack = div()
+      .id("layer-list")
+      .flex_none()
+      .h(px(26. * rows.len().min(max_lines) as f32))
+      .overflow_y_scroll()
+      .track_scroll(&state.list)
+      .bg(rgb(BASE));
+    for (i, row) in rows.iter().enumerate() {
+      let id = row.id().to_owned();
+      let mut color = ACCENT;
+      let mut hidden = stage.primary.hidden;
+      let mut muted = false;
+      let mut seek = None;
+      let mut timing = String::new();
+      let (label, tip) = if let Some((t, p)) = row.layer {
+        color = layer_color(p);
+        hidden = p.surface.hidden;
+        muted = t.hidden;
+        if !row.active {
+          seek = Some(p.start_ms)
+        }
+        if all {
+          timing = format_time(p.start_ms)
+        } else if let Source::Sequence { snapshot } = &p.source {
+          timing = format!("r{}", snapshot.revision)
+        } else if p.surface.world {
+          timing = format!("Z {:+.2}", p.surface.pose_at(at - p.start_ms).z)
+        }
+        let tip = format!(
+          "{} · {} – {}",
+          source_label(&p.source),
+          format_time(p.start_ms),
+          format_time(p.end_ms)
+        );
+        (name(t, p).to_string(), tip)
+      } else {
+        (
+          self
+            .primary_clip()
+            .map_or_else(|| "Primary".to_owned(), |c| c.segment_id.clone()),
+          "Inspect the primary picture".to_owned(),
+        )
+      };
+      if muted {
+        timing = "Track off".into()
+      } else if row.hidden && !hidden {
+        timing = "0%".into()
+      }
+      if row.behind && !row.hidden {
+        timing = "Behind".into()
+      }
+      let reachable = seek.is_none_or(|ms| ms < self.tape.duration());
+      if !reachable {
+        timing = "Past end".into();
+      }
+      let tint = if row.hidden || row.behind || !row.active {
+        MUTED
+      } else {
+        color
+      };
+      let visit = id.clone();
+      let button = div()
+        .id(("scene-item", i))
+        .role(gpui::Role::Button)
+        .aria_label(tip.clone())
+        .tooltip(hint(tip))
+        .flex()
+        .flex_1()
+        .min_w(px(0.))
+        .gap_1()
+        .items_center()
+        .when(reachable, |b| b.cursor_pointer())
+        .h_full()
+        .child(
+          div()
+            .text_size(px(10.))
+            .w(px(21.))
+            .text_color(rgb(tint))
+            .child(format!("V{}", row.number)),
+        )
+        .child(
+          info(label).text_color(rgb(if row.hidden || row.behind || !row.active {
+            MUTED
+          } else {
+            TEXT
+          })),
+        )
+        .child(
+          div()
+            .flex_none()
+            .text_size(px(10.))
+            .text_color(rgb(tint))
+            .child(timing),
+        )
+        .when(reachable, |b| {
+          b.on_click(cx.listener(move |v, _, w, cx| {
+            if let Some(at) = seek {
+              v.seek_tape(at, 0., cx)
+            }
+            v.select_layer(visit.clone(), w, cx)
+          }))
+        });
+      let button = if i == 0 {
+        measured(self, "scene-first", button)
+      } else {
+        button
+      };
+      let button = if row.number == 1 {
+        measured(self, "scene-v1", button)
+      } else {
+        button
+      };
+      let eye_index = if row.number == 1 { 0 } else { i + 1 };
+      stack = stack.child(
+        line()
+          .h(px(26.))
+          .pl(px(3.))
+          .gap(px(3.))
+          .border_l_2()
+          .border_color(rgb(if row.active && !row.hidden && !row.behind {
+            color
+          } else {
+            BASE
+          }))
+          .hover(|d| d.bg(rgb(RAISED)))
+          .when(id == selected, |r| r.bg(rgb(SELECTED)))
+          .child(self.scene_eye(eye_index, id, hidden, muted, cx))
+          .child(button),
+      );
+    }
+    div().flex_none().child(header).child(stack)
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  #[test]
+  fn stack_and_selection_follow_exact_cuts_without_reusing_an_inactive_layer() {
+    let layer = |id: &str, start: u64, end: u64| json!({"id":id,"start_ms":start,"end_ms":end,"source":{"kind":"clip","clip_id":id}});
+    let mut stage:Stage=serde_json::from_value(json!({"tracks":[
+      {"id":"base","placements":[layer("one",0,900)]},
+      {"id":"overlay","placements":[layer("two",0,300),layer("three",300,600),layer("four",800,900)]},
+      {"id":"top","hidden":true,"placements":[layer("five",0,900)]}
+    ]})).unwrap();
+    let mut selection = Selection {
+      open: true,
+      selected: Some("two".into()),
+      compared: Some("overlay".into()),
+      ..Default::default()
+    };
+    assert_eq!(selection.target(Some(&stage), 299), "two");
+    assert_eq!(selection.target(Some(&stage), 300), "three");
+    assert_eq!(selection.target(Some(&stage), 600), "one");
+    assert_eq!(selection.target(Some(&stage), 800), "four");
+    let stack = rows(&stage, 300, false);
+    assert!(stack[0].hidden);
+    assert_eq!(
+      stack.iter().map(Row::id).collect::<Vec<_>>(),
+      ["five", "three", "one", "primary"]
+    );
+    assert_eq!(rows(&stage, 300, true).len(), 6);
+    stage.tracks.remove(1);
+    selection.refresh(Some(&stage));
+    assert!(selection.compared.is_none());
+    assert_eq!(selection.target(Some(&stage), 300), "one");
+    stage.tracks[0].placements[0].surface.world = true;
+    stage.tracks[0].placements[0].surface.pose.z = 2.;
+    assert!(
+      rows(&stage, 300, false)
+        .iter()
+        .any(|r| r.id() == "one" && r.behind)
+    );
+    assert_eq!(selection.target(Some(&stage), 300), "primary");
+  }
+}

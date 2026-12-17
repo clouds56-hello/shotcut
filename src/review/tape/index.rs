@@ -168,11 +168,14 @@ impl Review {
     self.require_sequence_seek()?;
     if inspect {
       self.set_panels(None, Some(true));
-      self.studio.section = if event.transition.is_some() {
-        studio::Section::Transition
-      } else {
-        studio::Section::Overview
-      };
+      self.inspect_shot_section(
+        if event.transition.is_some() {
+          studio::Section::Transition
+        } else {
+          studio::Section::Overview
+        },
+        cx,
+      );
     }
     self.seek_tape(event.seek_ms(self.tape.timing()), 0., cx);
     self.clear_skim(cx);

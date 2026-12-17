@@ -197,6 +197,9 @@ impl Review {
       && let Some(id) = self.tape.sequence_id.clone()
       && let Some(bookmark) = self.working_bookmark(&id)
     {
+      if let Some(view) = self.tape.working_layer_view() {
+        self.layer_bookmarks.insert(id.clone(), view);
+      }
       self.sequence_bookmarks.insert(id, bookmark);
     }
     let saved = self.preview.take()?;

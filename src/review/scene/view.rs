@@ -1,16 +1,11 @@
 use super::*;
 use crate::scene::{PoseKey, Surface};
 
-pub(in crate::review) struct Selection {
-  owner: Option<String>,
-  id: String,
-}
-
-fn source_label(source: &Source) -> String {
+pub(super) fn source_label(source: &Source) -> String {
   match source {
     Source::Clip { clip_id } => format!("Clip · {clip_id}"),
     Source::Frames { files, fps } => format!("RGBA · {} frames · {fps} fps", files.len()),
-    Source::Sequence { snapshot: s } => format!("{} · revision {}", s.sequence_id, s.revision),
+    Source::Sequence { snapshot: s } => format!("Pin r{} · {}", s.revision, s.sequence_id),
     Source::Text { text, .. } => format!("Title · {text}"),
     Source::Animation { animation: a } => format!("Animation · {}", a.label),
     Source::Light { .. } => "Light".into(),
@@ -18,7 +13,7 @@ fn source_label(source: &Source) -> String {
   }
 }
 
-fn layer_color(p: &Placement) -> u32 {
+pub(super) fn layer_color(p: &Placement) -> u32 {
   match p.source {
     Source::Light { .. } | Source::Text { .. } => 0xf5bd79,
     Source::Animation { .. } | Source::Frames { .. } => 0xb8a6fa,
@@ -27,7 +22,7 @@ fn layer_color(p: &Placement) -> u32 {
   }
 }
 
-fn line() -> Div {
+pub(super) fn line() -> Div {
   div()
     .flex()
     .flex_none()
@@ -37,117 +32,13 @@ fn line() -> Div {
     .px_2()
 }
 
-fn info(s: impl Into<SharedString>) -> Div {
+pub(super) fn info(s: impl Into<SharedString>) -> Div {
   div().flex_1().min_w(px(0.)).truncate().child(s.into())
 }
 
 impl Review {
-  pub(in crate::review) fn scene_target(&self) -> Option<&str> {
-    let selected = self.scene_selection.as_ref()?;
-    if self.preview.is_none() || self.comparison.active() || selected.owner != self.tape.sequence_id
-    {
-      return None;
-    }
-    let id = selected.id.as_str();
-    Some(
-      if id == "primary"
-        || id == "camera"
-        || self
-          .tape
-          .recipe
-          .scene
-          .as_ref()
-          .is_some_and(|s| s.entries().any(|p| p.id == id))
-      {
-        id
-      } else {
-        "primary"
-      },
-    )
-  }
-
-  pub(in crate::review) fn select_layer(
-    &mut self,
-    id: String,
-    w: &mut Window,
-    cx: &mut Context<Self>,
-  ) {
-    self.set_panels(None, Some(true));
-    self.scene_selection = Some(Selection {
-      owner: self.tape.sequence_id.clone(),
-      id,
-    });
-    self.focus_player(w, cx);
-    cx.notify()
-  }
-
-  pub(in crate::review) fn scene_button(&self, cx: &Context<Self>) -> Option<Stateful<Div>> {
-    self.preview.as_ref()?;
-    if self.comparison.active() {
-      return None;
-    }
-    let open = self.scene_target().is_some() && self.active_panels().inspector;
-    let button =
-      icon_button("scene-open", Icon::Layers, open, "Scene layers and camera").relative();
-    #[cfg(feature = "visual-tests")]
-    let button = button.child(self.measure_monitor("scene-open"));
-    Some(button.on_click(cx.listener(move |v, _, w, cx| {
-      if open {
-        v.scene_selection = None;
-        cx.notify()
-      } else {
-        let id = v.scene_target().unwrap_or("primary").to_owned();
-        v.select_layer(id, w, cx)
-      }
-    })))
-  }
-
-  fn revision_update(&self, p: &Placement, cx: &Context<Self>) -> Option<Div> {
-    let Source::Sequence { snapshot } = &p.source else {
-      return None;
-    };
-    let revision = self.drafts.book.head_revision(&snapshot.sequence_id)?;
-    if revision == snapshot.revision {
-      return None;
-    }
-    let source = snapshot.sequence_id.clone();
-    let id = p.id.clone();
-    Some(
-      line()
-        .child(info(format!("Current revision · {revision}")).text_color(rgb(MUTED)))
-        .child(
-          icon_button(
-            "scene-repin",
-            Icon::Refresh,
-            false,
-            format!("Replace this picture with revision {revision}"),
-          )
-          .when(!self.can_trim(), |b| b.opacity(0.45).cursor_default())
-          .when(self.can_trim(), |b| {
-            b.on_click(cx.listener(move |v, _, _, cx| {
-              match v.drafts.book.pinned(&v.clips_dir, &source, Some(revision)) {
-                Ok(pin) => v.scene_change(
-                  Change::Patch {
-                    id: id.clone(),
-                    patch: json!({"source":{"kind":"sequence","snapshot":pin}}),
-                  },
-                  cx,
-                ),
-                Err(error) => {
-                  v.status = Some(error);
-                  cx.notify()
-                }
-              }
-            }))
-          }),
-        ),
-    )
-  }
-
-  fn scene_change(&mut self, edit: Change, cx: &mut Context<Self>) {
-    if let Err(error) = self.edit_scene(None, vec![edit], false, cx) {
-      self.status = Some(error)
-    }
+  pub(super) fn scene_change(&mut self, edit: Change, cx: &mut Context<Self>) {
+    self.tape.layers.error = self.edit_scene(None, vec![edit], false, cx).err();
     cx.notify()
   }
 
@@ -202,12 +93,25 @@ impl Review {
     Ok(id)
   }
 
-  fn scene_eye(&self, i: usize, id: String, hidden: bool, cx: &Context<Self>) -> Stateful<Div> {
+  pub(super) fn scene_eye(
+    &self,
+    i: usize,
+    id: String,
+    hidden: bool,
+    muted: bool,
+    cx: &Context<Self>,
+  ) -> Stateful<Div> {
     let b = icon_button(
       ("layer-eye", i),
-      if hidden { Icon::Hidden } else { Icon::Original },
+      if hidden || muted {
+        Icon::Hidden
+      } else {
+        Icon::Original
+      },
       false,
-      if hidden {
+      if muted {
+        "Enable the track in the timeline first"
+      } else if hidden {
         "Show picture"
       } else {
         "Hide picture"
@@ -222,97 +126,24 @@ impl Review {
     } else {
       b
     };
-    b.when(!self.can_trim(), |b| b.opacity(0.45).cursor_default())
-      .when(self.can_trim(), |b| {
-        b.on_click(cx.listener(move |v, _, _, cx| {
-          let edit = if id == "primary" {
-            Change::Primary {
-              patch: json!({"hidden":!hidden}),
-            }
-          } else {
-            Change::Patch {
-              id: id.clone(),
-              patch: json!({"surface":{"hidden":!hidden}}),
-            }
-          };
-          v.scene_change(edit, cx)
-        }))
-      })
-  }
-
-  fn layer_list(&self, stage: &Stage, selected: &str, cx: &Context<Self>) -> Stateful<Div> {
-    let mut stack = div()
-      .id("layer-list")
-      .flex_none()
-      .max_h(px(148.))
-      .overflow_y_scroll()
-      .bg(rgb(BASE));
-    let now = self.tape_position();
-    for (i, (t, p)) in stage
-      .tracks
-      .iter()
-      .rev()
-      .flat_map(|t| t.placements.iter().map(move |p| (t, p)))
-      .enumerate()
-    {
-      let id = p.id.clone();
-      let color = if t.hidden || p.surface.hidden {
-        MUTED
-      } else {
-        layer_color(p)
-      };
-      let label = if t.placements.len() > 1 {
-        match &p.source {
-          Source::Animation { animation } => &animation.label,
-          _ => &p.id,
-        }
-      } else if t.name.is_empty() {
-        &p.id
-      } else {
-        &t.name
-      };
-      let tip = format!(
-        "{} · {} – {}",
-        source_label(&p.source),
-        format_time(p.start_ms),
-        format_time(p.end_ms)
-      );
-      let seek = p.local(now).is_none().then_some(p.start_ms);
-      stack = stack.child(
-        line()
-          .when(id == selected, |r| r.bg(rgb(SELECTED)))
-          .child(self.scene_eye(i + 1, id.clone(), p.surface.hidden, cx))
-          .child(
-            info(label.clone())
-              .id(("scene-item", i))
-              .text_color(rgb(color))
-              .cursor_pointer()
-              .tooltip(hint(tip))
-              .on_click(cx.listener(move |v, _, w, cx| {
-                if let Some(at) = seek {
-                  v.seek_tape(at, 0., cx)
-                }
-                v.select_layer(id.clone(), w, cx)
-              })),
-          )
-          .child(
-            div()
-              .text_color(rgb(if seek.is_some() { MUTED } else { TEXT }))
-              .child(format_time(p.start_ms)),
-          ),
-      );
-    }
-    stack.child(
-      line()
-        .when(selected == "primary", |r| r.bg(rgb(SELECTED)))
-        .child(self.scene_eye(0, "primary".into(), stage.primary.hidden, cx))
-        .child(
-          info("V1 · Primary")
-            .id("scene-primary")
-            .cursor_pointer()
-            .on_click(cx.listener(|v, _, w, cx| v.select_layer("primary".into(), w, cx))),
-        ),
-    )
+    b.when(muted || !self.can_trim(), |b| {
+      b.opacity(0.45).cursor_default()
+    })
+    .when(!muted && self.can_trim(), |b| {
+      b.on_click(cx.listener(move |v, _, _, cx| {
+        let edit = if id == "primary" {
+          Change::Primary {
+            patch: json!({"hidden":!hidden}),
+          }
+        } else {
+          Change::Patch {
+            id: id.clone(),
+            patch: json!({"surface":{"hidden":!hidden}}),
+          }
+        };
+        v.scene_change(edit, cx)
+      }))
+    })
   }
 
   fn adjust_layer(&mut self, field: &str, step: f32, cx: &mut Context<Self>) {
@@ -321,7 +152,7 @@ impl Review {
     };
     let default = Stage::default();
     let stage = self.tape.recipe.scene.as_deref().unwrap_or(&default);
-    let at = self.tape_position();
+    let at = self.scene_time();
     let edit = if id == "camera" {
       let mut camera = stage.camera_at(at);
       match field {
@@ -411,21 +242,40 @@ impl Review {
       .child(button(true))
   }
 
-  pub(in crate::review) fn scene_panel(&self, selected: &str, cx: &Context<Self>) -> Div {
+  pub(in crate::review) fn scene_panel(
+    &self,
+    selected: &str,
+    max_lines: usize,
+    cx: &Context<Self>,
+  ) -> Div {
     let empty = Stage::default();
     let stage = self.tape.recipe.scene.as_deref().unwrap_or(&empty);
-    let at = self.tape_position();
+    let at = self.scene_time();
     let item = stage.entries().find(|p| p.id == selected);
     let (s, local) = surface_at(stage, item, at);
     let pose = s.pose_at(local);
     let camera = stage.camera_at(at);
     let is_camera = selected == "camera";
     let title = if is_camera {
-      format!("Scene camera · {} keys", stage.camera_keys.len())
+      "Scene camera".to_string()
     } else {
       item.map_or_else(
-        || "V1 · Primary picture".to_string(),
-        |p| source_label(&p.source),
+        || {
+          self.primary_clip().map_or_else(
+            || "V1 · Primary picture".to_string(),
+            |c| format!("V1 · {}", c.segment_id),
+          )
+        },
+        |p| match &p.source {
+          Source::Sequence { snapshot: s } => format!(
+            "Pin r{} · {}",
+            s.revision,
+            self
+              .sequence(&s.sequence_id)
+              .map_or(s.sequence_id.as_str(), |x| x.name.as_str())
+          ),
+          other => source_label(other),
+        },
       )
     };
     let mut properties = if is_camera {
@@ -450,45 +300,19 @@ impl Review {
     if s.world && !is_camera {
       properties.insert(2, ("Z", pose.z, 0.05))
     }
-    let header = line()
-      .h(px(36.))
-      .child(
-        icon_button("scene-back", Icon::Back, false, "Return to shot inspector").on_click(
-          cx.listener(|v, _, _, cx| {
-            v.scene_selection = None;
-            cx.notify()
-          }),
-        ),
-      )
-      .child(info(format!("Layers · {}", stage.entries().count() + 1)))
-      .child(
-        icon_button(
-          "scene-camera",
-          Icon::Camera,
-          is_camera,
-          "Inspect scene camera",
-        )
-        .on_click(cx.listener(|v, _, w, cx| v.select_layer("camera".into(), w, cx))),
-      );
     let details = div()
-      .id("scene-properties")
+      .id(SharedString::from(format!("scene-properties-{selected}")))
       .min_h(px(0.))
       .flex_1()
       .overflow_y_scroll()
-      .child(line().child(info(title).text_color(rgb(ACCENT))))
-      .when_some(item, |b, p| {
-        b.child(
-          line().child(
-            info(format!(
-              "{} – {}",
-              format_time(p.start_ms),
-              format_time(p.end_ms)
-            ))
-            .text_color(rgb(MUTED)),
-          ),
-        )
-      })
+      .child(
+        line()
+          .child(info(title).text_color(rgb(ACCENT)))
+          .children(self.layer_compare_button(selected, cx)),
+      )
       .children(item.and_then(|p| self.revision_update(p, cx)))
+      .children(item.and_then(|p| self.input_line(p, at, cx)))
+      .when_some(item, |b, p| b.child(self.placement_range(p, cx)))
       .when(!is_camera, |b| {
         let id = selected.to_string();
         let world = s.world;
@@ -519,13 +343,13 @@ impl Review {
               }),
             )
             .child(info(format!(
-              "{} · {:?} · {} keys",
+              "{} · {:?}",
               if world { "World" } else { "Screen" },
-              s.blend,
-              s.keys.len()
+              s.blend
             ))),
         )
       })
+      .child(self.layer_key_row(selected, cx))
       .children(properties.into_iter().map(|row| self.scene_number(row, cx)));
     div()
       .flex()
@@ -534,171 +358,43 @@ impl Review {
       .flex_1()
       .text_size(px(12.))
       .text_color(rgb(TEXT))
-      .child(header)
-      .child(self.layer_list(stage, selected, cx))
-      .child(details)
-  }
-
-  pub(in crate::review) fn layer_height(&self) -> f32 {
-    if self.preview.is_none() || self.comparing_versions() {
-      return 0.;
-    }
-    self
-      .tape
-      .recipe
-      .scene
-      .as_ref()
-      .map_or(0., |s| s.tracks.len().min(3) as f32 * 22.)
-  }
-
-  pub(in crate::review) fn scene_lanes(
-    &self,
-    gutter: f32,
-    width: f32,
-    cx: &Context<Self>,
-  ) -> Option<Stateful<Div>> {
-    let stage = self.tape.recipe.scene.as_deref()?;
-    let height = self.layer_height();
-    if height == 0. {
-      return None;
-    }
-    let viewport = self.projected_viewport();
-    let pos = self.tape_position();
-    let pixel = |ms| (viewport.fraction(ms) as f32 * width).round();
-    let mut lanes = div()
-      .id("scene-tracks")
-      .flex_none()
-      .h(px(height))
-      .overflow_y_scroll()
-      .text_size(px(11.));
-    for (i, t) in stage.tracks.iter().enumerate().rev() {
-      let mut row = div()
-        .id(("scene-row", i))
-        .h(px(22.))
-        .flex_none()
-        .flex()
-        .items_center()
-        .border_b_1()
-        .border_color(rgb(BASE));
-      let track = t.id.clone();
-      let hidden = t.hidden;
-      let toggle = icon_button(
-        ("scene-visible", i),
-        if hidden { Icon::Hidden } else { Icon::Original },
-        false,
-        if hidden { "Show track" } else { "Hide track" },
-      )
-      .w(px(22.))
-      .h(px(20.))
-      .when(!self.can_trim() || self.comparison.active(), |b| {
-        b.opacity(0.45).cursor_default()
-      })
-      .when(self.can_trim() && !self.comparison.active(), |b| {
-        b.on_click(cx.listener(move |v, _, _, cx| {
-          v.scene_change(
-            Change::Track {
-              id: track.clone(),
-              name: None,
-              hidden: Some(!hidden),
-            },
-            cx,
-          )
-        }))
-      });
-      let label = if t.name.is_empty() {
-        t.id.clone()
-      } else {
-        t.name.clone()
-      };
-      row = row.child(
-        div()
-          .flex()
-          .items_center()
-          .flex_none()
-          .gap_1()
-          .w(px(gutter))
-          .pr_1()
-          .text_color(rgb(MUTED))
-          .child(toggle)
-          .child(info(format!("V{}  {label}", i + 2))),
-      );
-      let mut bars = div()
-        .relative()
-        .flex_1()
-        .h_full()
-        .overflow_hidden()
-        .bg(rgb(0x111519));
-      for (j, p) in t.placements.iter().enumerate() {
-        if p.start_ms >= viewport.end() || p.end_ms <= viewport.start() {
-          continue;
-        }
-        let left = pixel(p.start_ms.max(viewport.start()));
-        let right = pixel(p.end_ms.min(viewport.end()));
-        let selected = self.scene_target() == Some(&p.id);
-        let label = source_label(&p.source);
-        let id = p.id.clone();
-        let seek = p.local(pos).is_none().then_some(p.start_ms);
-        let tip = format!(
-          "{} · {} – {}",
-          label,
-          format_time(p.start_ms),
-          format_time(p.end_ms)
-        );
-        let bar = div()
-          .id(("scene-span", i * 2048 + j))
-          .role(gpui::Role::Button)
-          .aria_label(tip.clone())
-          .absolute()
-          .left(px(left))
-          .top(px(1.))
-          .h(px(19.))
-          .w(px((right - left - 1.).max(2.)))
-          .rounded(px(3.))
-          .bg(rgb(layer_color(p)))
-          .text_color(rgb(BASE))
-          .overflow_hidden()
-          .opacity(if t.hidden || p.surface.hidden {
-            0.32
-          } else if selected {
-            1.
-          } else {
-            0.76
-          })
-          .when(selected, |b| b.border_1().border_color(rgb(TEXT)))
-          .when(right - left > 34., |b| {
-            b.child(div().px_1().truncate().child(label))
-          })
-          .tooltip(hint(tip))
-          .when(!self.comparison.active(), |b| {
-            b.cursor_pointer()
-              .hover(|b| b.opacity(1.))
-              .on_click(cx.listener(move |v, _, w, cx| {
-                if let Some(at) = seek {
-                  v.seek_tape(at, 0., cx)
-                }
-                v.select_layer(id.clone(), w, cx)
-              }))
-          });
-        bars = bars.child(bar)
-      }
-      if viewport.contains(pos) {
-        bars = bars.child(
-          div()
-            .absolute()
-            .top_0()
-            .bottom_0()
-            .left(px(pixel(pos)))
-            .w(px(1.))
-            .bg(rgb(PLAYHEAD)),
+      .child(self.scene_stack(stage, selected, max_lines, cx))
+      .when_some(self.tape.historical, |b, r| {
+        b.child(
+          line().child(
+            info(format!("Preview r{r} · Editing starts a branch")).text_color(rgb(0xf5bd79)),
+          ),
         )
-      }
-      lanes = lanes.child(row.child(bars));
-    }
-    Some(lanes)
+      })
+      .when_some(self.tape.layers.error.as_ref(), |b, error| {
+        b.child(
+          line()
+            .bg(rgb(BASE))
+            .child(
+              info(error.clone())
+                .text_color(rgb(0xffb782))
+                .id("layer-error")
+                .tooltip(hint(error.clone())),
+            )
+            .child(
+              icon_button("layer-dismiss", Icon::Close, false, "Dismiss layer error").on_click(
+                cx.listener(|v, _, _, cx| {
+                  v.tape.layers.error = None;
+                  cx.notify()
+                }),
+              ),
+            ),
+        )
+      })
+      .child(details)
   }
 }
 
-fn surface_at<'a>(stage: &'a Stage, item: Option<&'a Placement>, at: u64) -> (&'a Surface, u64) {
+pub(super) fn surface_at<'a>(
+  stage: &'a Stage,
+  item: Option<&'a Placement>,
+  at: u64,
+) -> (&'a Surface, u64) {
   match item {
     Some(p) => (
       &p.surface,

@@ -120,7 +120,7 @@ impl Review {
       "1" => Action::Mode {
         mode: Mode::Animated,
       },
-      "2" => Action::Mode { mode: Mode::Source },
+      "2" if p.has_reference() => Action::Mode { mode: Mode::Source },
       "3" => Action::Mode { mode: Mode::Rigid },
       _ => return,
     };
@@ -152,7 +152,11 @@ impl Review {
         div()
           .text_color(rgb(ACCENT))
           .mr_2()
-          .child("Animation source"),
+          .child(if p.origin.is_some() {
+            "Placed animation"
+          } else {
+            "Animation source"
+          }),
       )
       .child(
         div()
@@ -174,7 +178,47 @@ impl Review {
               )
           })),
       )
-      .when(self.preview.is_some(), |b| {
+      .when_some(p.origin.as_ref(), |b, origin| {
+        let id = origin.id.clone();
+        let current = self.current_motion(origin);
+        let can_apply = current && self.can_trim() && p.controls_changed() && p.error.is_none();
+        let name = origin.sequence.as_deref().unwrap_or("Sequence");
+        let label = if current {
+          format!("{name}  ·  {}  ·  {}", origin.id, format_time(origin.at))
+        } else {
+          "Layer changed · Reopen to update".into()
+        };
+        let tip = if !current {
+          "The layer changed while reviewing"
+        } else if !p.controls_changed() {
+          "No changes to apply"
+        } else {
+          "Apply controls to this placement and return"
+        };
+        b.child(
+          div()
+            .max_w(px(295.))
+            .truncate()
+            .text_color(rgb(if current { ACCENT } else { 0xf5bd79 }))
+            .child(label),
+        )
+        .child(
+          action_button(self, "mesh-apply", Icon::Check, false, tip)
+            .when(!can_apply, |b| b.opacity(0.4).cursor_default())
+            .when(can_apply, |b| {
+              b.on_click(cx.listener(move |v, _, w, cx| {
+                v.apply_mesh(
+                  Action::Apply {
+                    placement_id: id.clone(),
+                  },
+                  w,
+                  cx,
+                )
+              }))
+            }),
+        )
+      })
+      .when(self.preview.is_some() && p.origin.is_none(), |b| {
         let id = p.shot().id.clone();
         let target = self.tape.sequence_id.as_deref().unwrap_or("Sequence");
         let where_to = format!("{} · {}", target, format_time(self.tape_position()));
@@ -468,6 +512,7 @@ impl Review {
             ]
             .into_iter()
             .enumerate()
+            .filter(|(_, (m, _, _))| *m != Mode::Source || p.has_reference())
             .map(|(i, (m, name, key))| {
               tab_button(("mesh-mode", i), name, mode == m)
                 .tooltip(hint(format!("{name}    {key}")))
@@ -476,7 +521,14 @@ impl Review {
                 )
             }),
           )
-          .child(div().flex_1())
+          .child(
+            div()
+              .flex_1()
+              .min_w(px(0.))
+              .truncate()
+              .text_color(rgb(0xf5bd79))
+              .children(p.notice.clone()),
+          )
           .when(pending, |r| {
             r.child(div().text_color(rgb(MUTED)).child("Rendering…"))
           })

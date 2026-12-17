@@ -123,7 +123,7 @@ impl Review {
         .hover(|s| s.bg(rgb(BORDER)))
         .on_click(cx.listener(move |v, _, w, cx| {
           v.set_panels(None, Some(true));
-          v.studio.section = section;
+          v.inspect_shot_section(section, cx);
           v.focus_player(w, cx);
           cx.notify();
         }))
@@ -224,6 +224,7 @@ impl Review {
         button
           .tooltip(hint(tip))
           .on_click(cx.listener(move |view, _, window, cx| {
+            view.tape.layers.compared = None;
             view.set_monitor_view(next, cx);
             view.focus_player(window, cx);
           }))
@@ -238,14 +239,18 @@ impl Review {
         bar.child(tab(
           "studio-program",
           "Program",
-          program,
+          program && self.layer_comparison().is_none(),
           View::Program,
-          "Watch the edited sequence",
+          "Watch the edited sequence on its own",
         ))
       })
       .child(tab(
         "studio-source",
-        "Source",
+        if sequence && self.tape.recipe.scene.is_some() {
+          "V1 source"
+        } else {
+          "Source"
+        },
         !program && !framing,
         self.inspection_view(false),
         "Show the original picture at the playhead    Hold B",

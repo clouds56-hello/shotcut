@@ -251,7 +251,7 @@ impl Layout {
 }
 
 impl Readout {
-  fn recording(&self, clock: String, layout: &Layout, dual: bool) -> Stateful<Div> {
+  fn recording(&self, clock: String, layout: &Layout, dual: bool, layered: bool) -> Stateful<Div> {
     let file = &self.source_file;
     let name = if layout.stem {
       recording_stem(file)
@@ -261,6 +261,13 @@ impl Readout {
     let label = source_label(name)
       .text_color(rgb(MUTED))
       .when(layout.stem, |label| label.text_size(px(10.)));
+    let identity = if layered {
+      "V1"
+    } else if dual {
+      "Timeline source"
+    } else {
+      "SRC"
+    };
     let source = div()
       .flex_none()
       .flex()
@@ -270,7 +277,7 @@ impl Readout {
         div()
           .text_size(px(10.))
           .text_color(rgb(MUTED))
-          .child(if dual { "Timeline source" } else { "SRC" }),
+          .child(identity),
       )
       .child(
         timecode(clock.clone())
@@ -284,7 +291,7 @@ impl Readout {
       .overflow_hidden()
       .flex()
       .tooltip(hint(format!(
-        "{file}    SRC {clock}\n{}\n{}",
+        "{file}    {identity} {clock}\n{}\n{}",
         self.description(),
         if self.image {
           "Find image in Media Pool    ⌥⇧F"
@@ -313,7 +320,12 @@ impl Readout {
     let layout = Layout::for_space(space, &clock, view, details);
     let image = self.image;
     let source = self
-      .recording(clock, &layout, viewer.dual_view())
+      .recording(
+        clock,
+        &layout,
+        viewer.dual_view(),
+        viewer.preview.is_some() && viewer.tape.recipe.scene.is_some(),
+      )
       .role(gpui::Role::Button)
       .aria_label("Find source in the Media Pool")
       .aria_description(if image {

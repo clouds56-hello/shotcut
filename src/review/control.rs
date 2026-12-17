@@ -481,6 +481,7 @@ impl Review {
                 operation.as_str(),
                 "project.replace"
                   | "scene.apply"
+                  | "mesh.apply"
                   | "effects.patch"
                   | "effects.replace"
                   | "effects.bypass"
@@ -616,6 +617,7 @@ impl Review {
     });
     let sequence = self.preview.is_some();
     view["scene_inspector"] = json!(self.scene_target());
+    view["layer_comparison"] = json!(self.layer_comparison());
     view["volume_curve"] = json!(sequence.then_some(self.studio.volume_curve));
     view["audio_input"] = self.audio_input_state();
     view["video_input"] = self.video_input_state();
@@ -840,6 +842,7 @@ impl Review {
       && write
       && parked.is_none()
       && command["op"] != "mesh"
+      && !(target.is_some() && command["op"] == "scene" && command["action"] == "apply")
       && !(command["op"] == "project" && command["action"] == "focus")
       && !(cfg!(feature = "visual-tests") && self.offscreen && command["op"] == "test_monitor")
     {
@@ -1056,6 +1059,8 @@ impl Review {
         ]);
         capabilities["mesh_actions"] = json!([
           "state",
+          "inspect",
+          "apply",
           "open",
           "close",
           "shot",

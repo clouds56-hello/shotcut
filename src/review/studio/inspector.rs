@@ -391,6 +391,7 @@ impl Review {
       "comparison":self.comparison_readout(),
       "overlap":self.monitor_overlap(info.time_ms, self.tape.timing().sample(info.time_ms as f64)),
       "section":self.studio.section,"history":changes,
+      "preview_layer_changes":self.tape.historical.map(|_| &self.tape.layers.preview_changes),
       "key_navigation":info.key_navigation(self.studio.section, self.tape_duration()),
       "version":self.preview.as_ref().and_then(|p|p.version),"unsaved":self.sequence_changed(),
       "music_changed":self.sequence_music_changed(),"can_undo":self.can_revisit_order(false),"can_redo":self.can_revisit_order(true)}))

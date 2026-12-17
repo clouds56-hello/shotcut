@@ -179,7 +179,7 @@ impl Review {
       self.pause_for_input(cx);
       self.clear_skim(cx);
       self.set_panels(None, Some(true));
-      self.studio.section = studio::Section::Transition;
+      self.inspect_shot_section(studio::Section::Transition, cx);
     }
     self.transition_trim = Some(t);
     cx.notify();

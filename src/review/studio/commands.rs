@@ -406,11 +406,14 @@ impl Review {
         if let Some(v) = details {
           self.studio.details = v;
           if self.preview.is_some() {
-            self.studio.section = if v {
-              Section::Camera
-            } else {
-              Section::Overview
-            };
+            self.inspect_shot_section(
+              if v {
+                Section::Camera
+              } else {
+                Section::Overview
+              },
+              cx,
+            );
             if v {
               self.set_panels(None, Some(true));
             }

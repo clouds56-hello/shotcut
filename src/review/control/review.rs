@@ -409,7 +409,7 @@ impl Review {
     }
     self.set_panels(view.media_pool, view.inspector);
     if let Some(section) = view.inspector_section {
-      self.studio.section = section;
+      self.inspect_shot_section(section, cx);
     }
     if let Some(index) = view.key_index {
       self.browse_key(index);

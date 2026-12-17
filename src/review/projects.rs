@@ -306,6 +306,9 @@ impl Review {
       resolved.effects,
     );
     tape.sequence_id = Some(id.to_owned());
+    if let Some(view) = self.layer_bookmarks.remove(id) {
+      tape.layers.restore(&view, tape.recipe.scene.as_deref());
+    }
     tape.baseline_music = music.clone();
     let mut bookmark = self.tab_bookmark(id).unwrap_or_default();
     bookmark.position = bookmark.position.min(tape.duration());
@@ -757,7 +760,7 @@ impl Review {
         })
         .child(self.library_tabs(compact, cx))
         .children(self.mesh_button(cx))
-        .children(self.scene_button(cx))
+        .children(self.scene_button(inspector, cx))
         .child(div().w(px(1.)).h(px(16.)).mx_1().bg(rgb(BORDER)))
         .when(project.sequences.len() > 1, |bar| {
           bar.child(self.sequence_menu_button(cx))

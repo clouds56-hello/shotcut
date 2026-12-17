@@ -87,7 +87,7 @@ impl Review {
   ) {
     self.clear_skim(cx);
     self.set_panels(None, Some(true));
-    self.studio.section = studio::Section::Transition;
+    self.inspect_shot_section(studio::Section::Transition, cx);
     self.seek_tape(point.time_at(at), 0., cx);
     self.follow_tape_view();
     cx.notify();

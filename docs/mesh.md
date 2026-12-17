@@ -21,7 +21,7 @@ Choose the mesh button or press **Shift-Y** with the player focused. Playback of
 | **Space**, **L** | Play or pause, toggle looping. Motion review is silent. |
 | **Left**, **Right**, **Home**, **End** | Step one frame or go to the first or last frame. Drag the ruler to scrub. |
 | **W** | Overlay mesh edges on the animation. Focus blur is bypassed on that side so the edges stay visible. |
-| **R** | Restore all layers and default strengths for the shot and hide mesh edges. |
+| **R** | Restore the opening controls for a placed animation or the defaults for a source shot. Hide mesh edges. |
 | **Esc** | Close motion review and return to the paused editor. |
 
 The original or rigid picture appears above or to the left of the animation. The timecode shows minutes, seconds and frames in the original recording. The counter starts at one for the first frame of a shot.
@@ -33,6 +33,22 @@ Drag a parameter from 0% to 200% to scale its entire curve. Double-click to retu
 Open the receiving sequence and seek to the insertion point before opening the animation source. The header shows the destination and its time. Choose **+** to place the animated result with the current gains, visibility and solo selection. This adds a track, returns to Program and selects the new layer. The range ends at the earlier of the last animation boundary and the end of V1. Undo removes the insertion. Wireframes, comparison modes and the study playhead belong to the preview.
 
 An agent can use [scene.pin](scene.md#pin-a-source) with `motion_id` and `use_preview`, close the preview and insert the returned source in a single scene batch. Each placement owns its own settings. The sequence stores the rig and artwork for playback, without the comparison movie.
+
+## Inspect a placed animation
+
+Select an animation in **Layers** and click the mesh beside its input clock. The header names the receiving sequence, placement and time. Inspection opens the frozen artwork, deformation controls, layer visibility and solo selection at the exact frame sampled by the edit. With a matching study you can compare against its original movie. Without that movie you can still compare the embedded rigid and animated pictures.
+
+Scrubbing stays inside the animation. **Esc** discards temporary changes and returns to the same position in the edit. The check button applies the adjusted controls to this placement in one undo step. It preserves the source artwork, timing, transform and other uses of the animation. A concurrent change to the placed source prevents an outdated preview from replacing it.
+
+For example, park on an animation with placement ID `page-turn` and adjust its `curl` parameter.
+
+```jsonl
+{"op":"mesh","action":"inspect","placement_id":"page-turn"}
+{"op":"mesh","action":"parameter","id":"curl","strength":0.8}
+{"op":"mesh","action":"apply","placement_id":"page-turn"}
+```
+
+Use `mesh.close` to return without applying. The `placement` object in `mesh.state` records the parent sequence, track, time and whether controls changed. Agents can also use `scene.apply` with an explicit `target_sequence` while a person inspects an animation. Use the revision guards when modifying a shared cut.
 
 ## Local API
 
@@ -58,7 +74,7 @@ Use the [agent socket](agent.md#open-a-private-connection). The examples below u
 {"op":"mesh","action":"close"}
 ```
 
-Check `state.mesh.attached` and `state.mesh.open` for availability. When open, `mesh.state` returns shot IDs, layers, grid sizes and parameters in `data`. The modes are `animated`, `source` and `rigid`. Frame indices start at zero. The shown position during playback follows the displayed frame. Pause and wait for `pending` to clear before reading a still. Check `error` after the wait. Motion controls appear under the `view` watch topic. Return to the editor before changing the underlying viewer.
+Check `state.mesh.attached` and `state.mesh.open` for availability. When open, `mesh.state` returns shot IDs, layers, grid sizes and parameters in `data`. The modes are `animated`, `source` and `rigid`. Frame indices start at zero. The shown position during playback follows the displayed frame. Pause and wait for `pending` to clear before reading a still. Check `error` after the wait. Preview controls appear under the `view` watch topic. Return to the editor to navigate the underlying viewer.
 
 ## Package format
 

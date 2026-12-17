@@ -598,6 +598,16 @@ impl Review {
           .left_0()
           .right_0()
           .h(px(track_height))
+          .when(
+            preview
+              && self
+                .tape
+                .recipe
+                .scene
+                .as_ref()
+                .is_some_and(|s| s.primary.hidden),
+            |d| d.opacity(0.4),
+          )
           .children(filmstrip)
           .children(cells)
           .children(overlays.bands)
@@ -791,7 +801,7 @@ impl Review {
               if let Some(key) = marker {
                 DragTarget::Key(key, event.position)
               } else {
-                view.studio.section = section;
+                view.inspect_shot_section(section, cx);
                 DragTarget::Tape
               }
             } else {
@@ -956,7 +966,7 @@ impl Review {
         preview || viewport.duration() > Viewport::MIN_SPAN,
         |panel| panel.child(self.tape_navigator(cx)),
       )
-      .children(self.scene_lanes(lanes::GUTTER, track_width, cx))
+      .children(self.scene_lanes(lanes::GUTTER, track_width, height, cx))
       .child(
         div()
           .flex_none()
@@ -1217,7 +1227,7 @@ impl Review {
         }
         return;
       }
-      self.studio.section = key.section;
+      self.inspect_shot_section(key.section, cx);
       drag.target = DragTarget::Tape;
     }
     // Keep single clicks precise and never change a stationary preview

@@ -1,0 +1,198 @@
+//! The source readout follows each placement's clock, including loops and holds.
+//! Return small identities to the socket. Keep snapshots in the recipe.
+use super::layers::measured;
+use super::view::{info, line};
+use super::*;
+
+fn frame(ms: f64, fps: u64, total: usize) -> usize {
+  (crate::render::clock::frame_at_rate(ms as u64, fps) as usize).min(total.saturating_sub(1))
+}
+
+fn frames(source: &Source, ms: f64) -> Option<(usize, usize, u64)> {
+  let (count, fps) = match source {
+    Source::Animation { animation: a } => (a.frames, a.fps as u64),
+    Source::Frames { files, fps } => (files.len(), u64::from(*fps)),
+    _ => return None,
+  };
+  Some((frame(ms, fps, count), count, fps))
+}
+
+impl Review {
+  pub(super) fn primary_clip(&self) -> Option<&Clip> {
+    let (_, point) = self.monitor_point()?;
+    self.visible.get(point.row).map(|key| self.clip_at(*key))
+  }
+
+  pub(super) fn source_identity(&self, source: &Source, ms: f64) -> Value {
+    let mut item = match source {
+      Source::Clip { clip_id } => json!({"kind":"clip","clip_id":clip_id}),
+      Source::Sequence { snapshot: s } => {
+        let head = self.drafts.book.head_revision(&s.sequence_id);
+        json!({"kind":"sequence","sequence_id":s.sequence_id,"revision":s.revision,"head":head,
+          "dirty":self.drafts.book.dirty(&s.sequence_id),"changed":head.map(|r|r!=s.revision)})
+      }
+      Source::Animation { animation: a } => {
+        json!({"kind":"animation","motion_id":a.id,"label":a.label,
+        "strengths":a.strengths,"hidden":a.hidden,"solo":a.solo})
+      }
+      Source::Frames { .. } => json!({"kind":"frames"}),
+      Source::Text { text, .. } => json!({"kind":"text","text":text}),
+      Source::Solid { .. } => json!({"kind":"solid"}),
+      Source::Light { .. } => json!({"kind":"light"}),
+    };
+    if let Some((index, count, fps)) = frames(source, ms) {
+      item["frame_index"] = json!(index);
+      item["frames"] = json!(count);
+      item["fps"] = json!(fps);
+    }
+    item
+  }
+
+  fn source_clock(&self, p: &Placement, at: u64) -> Option<String> {
+    let local = p.local(at)?;
+    if matches!(
+      p.source,
+      Source::Light { .. } | Source::Solid { .. } | Source::Text { .. }
+    ) {
+      return None;
+    }
+    // A child time map is constant across playback. Recompute it only on edit.
+    let mut durations = self.tape.layers.duration.borrow_mut();
+    let duration = if let Some(&n) = durations.get(&p.id) {
+      n
+    } else {
+      let clips = self
+        .library
+        .clips
+        .iter()
+        .map(|c| (c.segment_id.as_str(), c))
+        .collect();
+      let n = p.source.duration(&clips).ok()?;
+      durations.insert(p.id.clone(), n);
+      n
+    };
+    let ms = p.time.source_ms(local, duration);
+    let mut label = format!("Input  {}", format_time(ms as u64));
+    if let Some((index, count, _)) = frames(&p.source, ms) {
+      label.push_str(&format!("  ·  {}/{count}", index + 1))
+    }
+    Some(label)
+  }
+
+  pub(super) fn input_line(&self, p: &Placement, at: u64, cx: &Context<Self>) -> Option<Div> {
+    let label = self.source_clock(p, at)?;
+    let mut row = line().child(info(label).text_color(rgb(MUTED)));
+    if matches!(&p.source, Source::Animation { .. }) {
+      let id = p.id.clone();
+      let inspect = icon_button(
+        "scene-animation",
+        Icon::Mesh,
+        false,
+        "Inspect this animation at the input frame",
+      );
+      row = row.child(
+        measured(self, "scene-animation", inspect).on_click(cx.listener(move |v, _, w, cx| {
+          if let Err(error) = v.inspect_animation(&id, w, cx) {
+            v.tape.layers.error = Some(error);
+            cx.notify()
+          }
+        })),
+      );
+    }
+    if let Source::Clip { clip_id } = &p.source
+      && let Some(i) = self
+        .library
+        .clips
+        .iter()
+        .position(|c| c.segment_id == *clip_id)
+    {
+      let find = icon_button(
+        "scene-find",
+        Icon::Locate,
+        false,
+        "Find this clip in Media Pool",
+      );
+      row = row.child(measured(self, "scene-find", find).on_click(cx.listener(
+        move |v, _, _, cx| {
+          if let Err(e) = v.reveal_pool_clip(i, studio::Destination::Clips, cx) {
+            v.tape.layers.error = Some(e)
+          }
+          cx.notify()
+        },
+      )));
+    }
+    Some(row)
+  }
+
+  pub(super) fn revision_update(&self, p: &Placement, cx: &Context<Self>) -> Option<Div> {
+    let Source::Sequence { snapshot: s } = &p.source else {
+      return None;
+    };
+    let id = p.id.clone();
+    let source = s.sequence_id.clone();
+    let Some(revision) = self.drafts.book.head_revision(&source) else {
+      return Some(line().child(info("Source offline · using pin").text_color(rgb(MUTED))));
+    };
+    let state = if self.drafts.book.dirty(&source) {
+      "Draft"
+    } else {
+      "Head"
+    };
+    let label = format!("{state} r{revision}");
+    let key = source.clone();
+    let open = icon_button(
+      "scene-origin",
+      Icon::OpenVersion,
+      false,
+      format!("Open {source} in its own tab. Keep this pin."),
+    );
+    let current = s.revision == revision;
+    let mut row = line()
+      .child(
+        info(if current {
+          format!("{label} · in sync")
+        } else {
+          label.clone()
+        })
+        .text_color(rgb(if current { MUTED } else { 0xf5bd79 })),
+      )
+      .child(
+        measured(self, "scene-origin", open).on_click(cx.listener(move |v, _, _, cx| {
+          if let Err(e) = v.open_sequence(&key, false, cx) {
+            v.tape.layers.error = Some(e)
+          }
+          cx.notify()
+        })),
+      );
+    if !current {
+      let pin = icon_button(
+        "scene-repin",
+        Icon::Refresh,
+        false,
+        format!("Replace pin r{} with {label} in this edit", s.revision),
+      );
+      row = row.child(
+        measured(self, "scene-repin", pin)
+          .when(!self.can_trim(), |b| b.opacity(0.45).cursor_default())
+          .when(self.can_trim(), |b| {
+            b.on_click(cx.listener(move |v, _, _, cx| {
+              match v.drafts.book.pinned(&v.clips_dir, &source, Some(revision)) {
+                Ok(pin) => v.scene_change(
+                  Change::Patch {
+                    id: id.clone(),
+                    patch: json!({"source":{"kind":"sequence","snapshot":pin}}),
+                  },
+                  cx,
+                ),
+                Err(error) => {
+                  v.tape.layers.error = Some(error);
+                  cx.notify()
+                }
+              }
+            }))
+          }),
+      );
+    }
+    Some(row)
+  }
+}

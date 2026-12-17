@@ -51,6 +51,14 @@ enum Action {
 }
 
 impl SourceTape {
+  pub(in crate::review) fn preview_layer_changes(&mut self) {
+    self.layers.preview_changes = self
+      .preview_return
+      .as_ref()
+      .map(|tab| history::scene_changes(&tab.tape.recipe, &self.recipe))
+      .unwrap_or_default();
+  }
+
   pub(in crate::review) fn changes(&self) -> impl Iterator<Item = (bool, Vec<String>)> + '_ {
     self.order.history.changes()
   }
@@ -330,6 +338,7 @@ impl SourceTape {
     let zoom_memory = self.zoom_memory;
     let marks = self.timeline_marks;
     self.recipe = self.order.history.effects().clone();
+    self.layers.refresh(self.recipe.scene.as_deref());
     self.set_map(
       TapeMap::from_timed_shots(clips, &self.placements, shots.into_iter(), &self.recipe)
         .expect("validated history entry"),

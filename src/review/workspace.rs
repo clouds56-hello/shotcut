@@ -118,6 +118,7 @@ impl Review {
       self.resume_workspace = None;
       self.library_uses = Default::default();
       self.sequence_bookmarks.clear();
+      self.layer_bookmarks.clear();
       self.prepare_monitor_view(crate::render::View::Program);
       self.reset_source_folder(cx);
       self.clips_dir = path;
@@ -229,7 +230,7 @@ impl Review {
       .border_color(rgb(0x08090a))
       .child(self.library_tabs(true, cx))
       .children(self.mesh_button(cx))
-      .children(self.scene_button(cx))
+      .children(self.scene_button(inspector, cx))
       .child(
         folder(
           "clips-dir",

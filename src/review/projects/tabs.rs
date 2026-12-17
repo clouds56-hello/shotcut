@@ -69,17 +69,22 @@ impl Review {
     Ok(())
   }
 
+  fn remember_tab(&mut self, id: String, tab: &Tab) {
+    if let Some(view) = tab.tape.working_layer_view() {
+      self.layer_bookmarks.insert(id.clone(), view);
+    }
+    self.sequence_bookmarks.insert(id, tab.working_bookmark());
+  }
+
   pub(in crate::review) fn close_tab(&mut self, id: &str) {
     if let Some(tab) = self.tabs.remove(id) {
-      self
-        .sequence_bookmarks
-        .insert(id.into(), tab.working_bookmark());
+      self.remember_tab(id.into(), &tab)
     }
   }
 
   pub(in crate::review) fn close_tabs(&mut self) {
-    for (id, tab) in self.tabs.drain() {
-      self.sequence_bookmarks.insert(id, tab.working_bookmark());
+    for (id, tab) in mem::take(&mut self.tabs) {
+      self.remember_tab(id, &tab)
     }
   }
 

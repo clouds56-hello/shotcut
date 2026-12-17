@@ -4,7 +4,7 @@ The running viewer owns playback and the active timeline. An agent can build a d
 
 Use the [scene API](scene.md) for multi-picture edits, spatial transforms, a scene camera, titles, rendered frames and nested sequence revisions. A single batch can lay out four views in one undo step.
 
-For a project with layered animation, see the [motion review commands](mesh.md#local-api) for synchronized playback, mesh overlays, parameter strengths and layer isolation.
+Use [motion review](mesh.md#local-api) for synchronized playback, mesh overlays, parameter strengths and layer isolation. To change one existing animation, [inspect the placement](mesh.md#inspect-a-placed-animation) from the timeline and apply its controls in place. During a human review, send `scene.apply` with an explicit `target_sequence` and a revision guard to keep the reviewer on the same frame.
 
 ## Open a private connection
 

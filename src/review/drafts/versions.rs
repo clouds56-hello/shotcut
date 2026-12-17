@@ -223,6 +223,10 @@ pub(in crate::review) struct Session {
 /// renders the other edit without opening a second soundtrack.
 pub(in crate::review) struct Reference {
   pub(in crate::review) plan: render::Plan,
+  mapping: Option<ReferenceMapping>,
+}
+
+struct ReferenceMapping {
   from: Arc<Timeline>,
   to: Arc<Timeline>,
   mode: Mode,
@@ -237,8 +241,15 @@ pub(in crate::review) struct VersionFrame {
 }
 
 impl Reference {
+  pub(in crate::review) fn aligned(plan: render::Plan) -> Self {
+    Self {
+      plan,
+      mapping: None,
+    }
+  }
+
   pub(in crate::review) fn follows_time(&self) -> bool {
-    self.mode == Mode::Time
+    self.mapping.as_ref().is_none_or(|m| m.mode == Mode::Time)
   }
 
   pub(in crate::review) fn picture(
@@ -246,12 +257,15 @@ impl Reference {
     time: u64,
     view: render::View,
   ) -> Option<(u64, render::View)> {
-    let matched = self
+    let Some(m) = &self.mapping else {
+      return Some((time, view));
+    };
+    let matched = m
       .from
-      .match_frame(Frame { time, view }, &self.to, self.mode)
+      .match_frame(Frame { time, view }, &m.to, m.mode)
       .ok()?;
     Some((
-      matched.time.min(self.to.duration().saturating_sub(1)),
+      matched.time.min(m.to.duration().saturating_sub(1)),
       matched.view,
     ))
   }
@@ -416,9 +430,11 @@ impl Review {
     };
     Ok(Some(Reference {
       plan: self.build_render_plan(view, false, false)?,
-      from: session.version(session.active).timeline.clone(),
-      to: session.version(session.active.other()).timeline.clone(),
-      mode: session.mode,
+      mapping: Some(ReferenceMapping {
+        from: session.version(session.active).timeline.clone(),
+        to: session.version(session.active.other()).timeline.clone(),
+        mode: session.mode,
+      }),
     }))
   }
 
