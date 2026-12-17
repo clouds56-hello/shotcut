@@ -3,19 +3,19 @@ use super::*;
 use gpui::KeyDownEvent;
 
 #[derive(Default)]
-pub(super) struct Number {
+pub(in crate::review) struct Number {
   pub text: String,
   pub bad_paste: bool,
 }
 
-pub(super) enum Action {
+pub(in crate::review) enum Action {
   Edit,
   Cancel,
   Commit,
 }
 
 impl Number {
-  pub(super) fn edit(
+  pub(in crate::review) fn edit(
     &mut self,
     event: &KeyDownEvent,
     initial: String,
@@ -85,7 +85,7 @@ impl Number {
 }
 
 impl Review {
-  pub(super) fn clip_number(
+  pub(in crate::review) fn clip_number(
     &self,
     id: &'static str,
     label: &str,

@@ -10,6 +10,8 @@ pub(in crate::review) struct LayerBookmark {
   open: bool,
   selected: Option<String>,
   show_all: bool,
+  #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+  properties: bool,
   compared: Option<String>,
 }
 
@@ -18,6 +20,9 @@ pub(in crate::review) struct Selection {
   pub(in crate::review) open: bool,
   pub(in crate::review) error: Option<String>,
   pub(super) show_all: bool,
+  pub(in crate::review) properties: bool,
+  pub(super) properties_scroll: gpui::ScrollHandle,
+  pub(super) properties_focus: RefCell<Option<(String, bool)>>,
   pub(in crate::review) picker: super::pick::Picker,
   pub(in crate::review) note_zoom: Option<viewer::Settings>,
   pub(in crate::review) pool_query: Option<String>,
@@ -52,6 +57,7 @@ impl Selection {
     self.open = true;
     self.error = None;
     self.selected = Some(id);
+    self.properties = false;
     self.note_zoom = None;
     self.picker.reset_hit();
     self.reveal.set(None);
@@ -63,6 +69,7 @@ impl Selection {
       open: self.open,
       selected: self.selected.clone(),
       show_all: self.show_all,
+      properties: self.properties,
       compared: self.compared.clone(),
     }
   }
@@ -70,6 +77,7 @@ impl Selection {
   pub(in crate::review) fn restore(&mut self, saved: &LayerBookmark, stage: Option<&Stage>) {
     self.open = saved.open;
     self.show_all = saved.show_all;
+    self.properties = saved.properties;
     self.selected = saved.selected.clone();
     self.compared = if saved.open {
       saved.compared.clone()

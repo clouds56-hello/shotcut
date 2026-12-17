@@ -1,5 +1,8 @@
 use super::*;
 
+#[path = "scene/values.rs"]
+mod values;
+
 fn fixture() -> (tempfile::TempDir, PathBuf, Viewer) {
   let folder = tempfile::tempdir().unwrap();
   let root = folder.path().canonicalize().unwrap();

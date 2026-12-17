@@ -1,5 +1,5 @@
 use super::*;
-use crate::scene::{PoseKey, Surface};
+use crate::scene::Surface;
 
 pub(in crate::review) fn source_label(source: &Source) -> String {
   match source {
@@ -146,100 +146,28 @@ impl Review {
     })
   }
 
-  fn adjust_layer(&mut self, field: &str, step: f32, cx: &mut Context<Self>) {
-    let Some(id) = self.scene_target() else {
-      return;
-    };
-    let default = Stage::default();
-    let stage = self.tape.recipe.scene.as_deref().unwrap_or(&default);
-    let at = self.scene_time();
-    let edit = if id == "camera" {
-      let mut camera = stage.camera_at(at);
-      match field {
-        "X" => camera.x += step,
-        "Y" => camera.y += step,
-        "Z" => camera.z += step,
-        "Zoom" => camera.zoom = (camera.zoom + step).max(0.01),
-        "Focus Z" => camera.focus_z += step,
-        "Aperture" => camera.aperture = (camera.aperture + step).clamp(0., 64.),
-        _ => return,
-      }
-      if stage.camera_keys.is_empty() {
-        Change::Camera { camera, keys: None }
-      } else {
-        let mut keys = stage.camera_keys.clone();
-        keys.retain(|k| k.time_ms != at);
-        keys.push(CameraKey {
-          time_ms: at,
-          camera,
-        });
-        keys.sort_by_key(|k| k.time_ms);
-        Change::Camera {
-          camera: stage.camera,
-          keys: Some(keys),
-        }
-      }
-    } else {
-      let item = stage.entries().find(|p| p.id == id);
-      let (s, at) = surface_at(stage, item, at);
-      let mut pose = s.pose_at(at);
-      match field {
-        "X" => pose.x += step,
-        "Y" => pose.y += step,
-        "Z" => pose.z += step,
-        "Width" => pose.width = (pose.width + step).max(0.01),
-        "Height" => pose.height = (pose.height + step).max(0.01),
-        "Opacity" => pose.opacity = (pose.opacity + step).clamp(0., 1.),
-        "Blur" => pose.blur = (pose.blur + step).clamp(0., 64.),
-        _ => return,
-      }
-      let patch = if s.keys.is_empty() {
-        json!({"pose":pose})
-      } else {
-        let mut keys = s.keys.clone();
-        keys.retain(|k| k.time_ms != at);
-        keys.push(PoseKey { time_ms: at, pose });
-        keys.sort_by_key(|k| k.time_ms);
-        json!({"keys":keys})
-      };
-      if item.is_none() {
-        Change::Primary { patch }
-      } else {
-        Change::Patch {
-          id: id.to_string(),
-          patch: json!({"surface":patch}),
-        }
-      }
-    };
-    self.scene_change(edit, cx)
-  }
-
-  fn scene_number(
-    &self,
-    (label, value, step): (&'static str, f32, f32),
-    cx: &Context<Self>,
-  ) -> Div {
-    let button = |increase: bool| {
-      let name = if increase { "Increase" } else { "Decrease" };
-      let delta = if increase { step } else { -step };
-      icon_button(
-        SharedString::from(format!("scene-{name}-{label}")),
-        if increase { Icon::Add } else { Icon::Minus },
-        false,
-        format!("{name} {label} by {step}"),
+  fn properties_button(&self, open: bool, cx: &Context<Self>) -> Stateful<Div> {
+    let (id, icon, hint) = if open {
+      (
+        "scene-properties",
+        Icon::Sliders,
+        "Expand camera or layer properties",
       )
-      .w(px(24.))
-      .h(px(22.))
-      .when(!self.can_trim(), |b| b.opacity(0.45).cursor_default())
-      .when(self.can_trim(), |b| {
-        b.on_click(cx.listener(move |v, _, _, cx| v.adjust_layer(label, delta, cx)))
-      })
+    } else {
+      (
+        "scene-properties-back",
+        Icon::Back,
+        "Return to the layer stack",
+      )
     };
-    line()
-      .child(info(label).text_color(rgb(MUTED)))
-      .child(button(false))
-      .child(div().w(px(60.)).text_center().child(format!("{value:.2}")))
-      .child(button(true))
+    super::layers::measured(self, id, icon_button(id, icon, false, hint)).on_click(cx.listener(
+      move |v, _, w, cx| {
+        v.tape.layers.properties = open;
+        v.scene_entry = None;
+        v.focus_player(w, cx);
+        cx.notify()
+      },
+    ))
   }
 
   pub(in crate::review) fn scene_panel(
@@ -251,10 +179,9 @@ impl Review {
     let empty = Stage::default();
     let stage = self.tape.recipe.scene.as_deref().unwrap_or(&empty);
     let at = self.scene_time();
-    let item = stage.entries().find(|p| p.id == selected);
-    let (s, local) = surface_at(stage, item, at);
-    let pose = s.pose_at(local);
-    let camera = stage.camera_at(at);
+    let row = Self::layer_entries(stage).find(|(_, _, p)| p.id == selected);
+    let item = row.map(|(_, _, p)| p);
+    let (s, _) = surface_at(stage, item, at);
     let is_camera = selected == "camera";
     let title = if is_camera {
       "Scene camera".to_string()
@@ -278,79 +205,90 @@ impl Review {
         },
       )
     };
-    let mut properties = if is_camera {
-      vec![
-        ("X", camera.x, 0.01),
-        ("Y", camera.y, 0.01),
-        ("Z", camera.z, 0.05),
-        ("Zoom", camera.zoom, 0.05),
-        ("Focus Z", camera.focus_z, 0.05),
-        ("Aperture", camera.aperture, 1.),
-      ]
-    } else {
-      vec![
-        ("X", pose.x, 0.01),
-        ("Y", pose.y, 0.01),
-        ("Width", pose.width, 0.05),
-        ("Height", pose.height, 0.05),
-        ("Opacity", pose.opacity, 0.05),
-        ("Blur", pose.blur, 1.),
-      ]
-    };
-    if s.world && !is_camera {
-      properties.insert(2, ("Z", pose.z, 0.05))
+    let layers = &self.tape.layers;
+    let expanded = layers.properties;
+    let scroll = &layers.properties_scroll;
+    let focus = (selected.to_string(), expanded);
+    if layers.properties_focus.borrow().as_ref() != Some(&focus) {
+      scroll.set_offset(Default::default());
+      layers.properties_focus.replace(Some(focus));
     }
+    let heading = line()
+      .when(expanded, |b| b.child(self.properties_button(false, cx)))
+      .child(
+        info(match row {
+          Some((number, track, p)) if expanded => {
+            format!("V{number} · {}", super::layers::name(track, p))
+          }
+          _ => title.clone(),
+        })
+        .text_color(rgb(ACCENT))
+        .id("scene-property-title")
+        .tooltip(hint(format!("{title}    {selected}"))),
+      )
+      .children(self.layer_compare_button(selected, cx))
+      .when(!expanded, |b| b.child(self.properties_button(true, cx)));
     let details = div()
-      .id(SharedString::from(format!("scene-properties-{selected}")))
+      .id("scene-values")
       .min_h(px(0.))
       .flex_1()
       .overflow_y_scroll()
-      .child(
-        line()
-          .child(info(title).text_color(rgb(ACCENT)))
-          .children(self.layer_compare_button(selected, cx)),
-      )
-      .children(item.and_then(|p| self.revision_update(p, cx)))
-      .children(item.and_then(|p| self.input_line(p, at, cx)))
-      .when_some(item, |b, p| b.child(self.placement_range(p, cx)))
-      .when(!is_camera, |b| {
-        let id = selected.to_string();
-        let world = s.world;
-        b.child(
-          line()
-            .child(
-              icon_button(
-                "scene-world",
-                Icon::Camera,
-                world,
-                "Use perspective and scene camera",
-              )
-              .when(!self.can_trim(), |b| b.opacity(0.45).cursor_default())
-              .when(self.can_trim(), |b| {
-                b.on_click(cx.listener(move |v, _, _, cx| {
-                  let edit = if id == "primary" {
-                    Change::Primary {
-                      patch: json!({"world":!world}),
-                    }
-                  } else {
-                    Change::Patch {
-                      id: id.clone(),
-                      patch: json!({"surface":{"world":!world}}),
-                    }
-                  };
-                  v.scene_change(edit, cx)
-                }))
-              }),
+      .track_scroll(scroll)
+      .when(!expanded, |b| {
+        b.children(item.and_then(|p| self.revision_update(p, cx)))
+          .children(item.and_then(|p| self.input_line(p, at, cx)))
+          .when_some(item, |b, p| b.child(self.placement_range(p, cx)))
+          .when(!is_camera, |b| {
+            let id = selected.to_string();
+            let world = s.world;
+            b.child(
+              line()
+                .child(
+                  icon_button(
+                    "scene-world",
+                    Icon::Camera,
+                    world,
+                    "Use perspective and scene camera",
+                  )
+                  .when(!self.can_trim(), |b| b.opacity(0.45).cursor_default())
+                  .when(self.can_trim(), |b| {
+                    b.on_click(cx.listener(move |v, _, _, cx| {
+                      let edit = if id == "primary" {
+                        Change::Primary {
+                          patch: json!({"world":!world}),
+                        }
+                      } else {
+                        Change::Patch {
+                          id: id.clone(),
+                          patch: json!({"surface":{"world":!world}}),
+                        }
+                      };
+                      v.scene_change(edit, cx)
+                    }))
+                  }),
+                )
+                .child(info(format!(
+                  "{} · {:?}",
+                  if world { "World" } else { "Screen" },
+                  s.blend
+                ))),
             )
-            .child(info(format!(
-              "{} · {:?}",
-              if world { "World" } else { "Screen" },
-              s.blend
-            ))),
-        )
+          })
+          .child(self.layer_key_row(selected, cx))
       })
-      .child(self.layer_key_row(selected, cx))
-      .children(properties.into_iter().map(|row| self.scene_number(row, cx)));
+      .children(self.scene_value_rows(selected, stage, s.world, cx));
+    let panel = div()
+      .relative()
+      .min_h(px(0.))
+      .flex_1()
+      .flex()
+      .flex_col()
+      .child(details)
+      .child(workspace::scroll_indicator(scroll));
+    #[cfg(feature = "visual-tests")]
+    let panel = panel.when(self.offscreen, |d| {
+      d.child(self.measure_monitor("scene-properties-viewport"))
+    });
     div()
       .flex()
       .flex_col()
@@ -358,7 +296,11 @@ impl Review {
       .flex_1()
       .text_size(px(12.))
       .text_color(rgb(TEXT))
-      .child(self.scene_stack(stage, selected, max_lines, cx))
+      .when(!expanded, |b| {
+        b.child(self.scene_stack(stage, selected, max_lines, cx))
+      })
+      .child(heading)
+      .when(expanded, |b| b.child(self.layer_key_row(selected, cx)))
       .when_some(self.tape.historical, |b, r| {
         b.child(
           line().child(
@@ -386,7 +328,7 @@ impl Review {
             ),
         )
       })
-      .child(details)
+      .child(panel)
   }
 }
 

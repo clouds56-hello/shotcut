@@ -16,7 +16,7 @@ mod lanes;
 mod map;
 mod navigation;
 mod navigator;
-mod number;
+pub(super) mod number;
 mod order;
 pub(super) use order::{Descriptions, Subject, describe_music};
 mod overview;

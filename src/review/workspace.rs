@@ -523,6 +523,7 @@ impl Render for Review {
     self.check_transition_entry(window);
     self.check_transition_trim(window);
     self.check_video_entry(window);
+    self.check_scene_entry(window);
     self.update_video_preview(cx);
     self.request_meters(cx);
     self.control.rendered(self.agent_pending());
@@ -550,6 +551,7 @@ impl Render for Review {
       || self.audio_entry.is_some()
       || self.transition_entry.is_some()
       || self.transition_trim.is_some()
+      || self.scene_entry.is_some()
       || self.video_entry.is_some();
     let notes_open = self.notes.open && !trial;
     let layout = self.panel_layout(viewport.width);

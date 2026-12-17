@@ -13,10 +13,10 @@ Sequences with a composition open on **Layers**. A plain cut opens on the shot i
 - Use the split icon beside an input to see it on the left and **Program** on the right. Both use the same playhead. Scroll, pinch or drag either picture to inspect both at the same magnification and center. V1 shows the edited primary picture before layers and the output look. An additional track shows its timed source before the parent transform, mask, opacity and look. Select another layer to switch the left pane. During comparison, a gap keeps the Inspector on that track with edits disabled. Use the arrows in the empty pane to jump to a neighboring placement even with the Inspector hidden. A pin preview can take you back to the previewed placement only. Outside comparison the Inspector can follow another picture through a gap. Choose **Program** or close the pair to return.
 - A child sequence shows its pinned revision and the current head or draft. Opening its tab keeps the pin. The paired screens beside the head compare a proposed replacement on the left with the pinned Program on the right. Both include the parent composition. The preview stays fixed if the child changes during review. Preview the newer revision before updating a stale comparison. A parent edit cancels the preview. The refresh button explicitly replaces the pin in one undo step. An offline source document leaves its snapshot available as long as the necessary media resolves.
 - In a paused pin or side-by-side version comparison, **Same frame** applies only to the visible preview time and resolution. The percentage counts pixels that differ in any channel. Click it to frame their bounding box on both sides and click again to fit.
-- The eye in a track header controls the whole track. The inspector eye controls one picture. The header camera selects the scene camera. The camera on a surface toggles world space. Use the diamond to add or remove a pose or camera key. The adjacent arrows or **Option-Up** and **Option-Down** move between keys. Numeric controls change a constant or write a key when that group is animated.
+- The eye in a track header controls the whole track. The inspector eye controls one picture. The header camera selects the scene camera. The camera on a surface toggles world space. Use the diamond to add or remove a pose or camera key. The adjacent arrows or **Option-Up** and **Option-Down** move between keys. The sliders icon expands the properties and keeps the key controls above the scrolling fields. Click a number to see its full value. Type a decimal or use the arrow keys. Shift takes larger steps. Enter applies, Esc or a click outside cancels. A red outline means the entry is invalid. **End key** identifies a key at the out point while Program shows the last visible frame.
 - The history shortcut shows the affected placements and settings. When previewing an earlier revision, the panel shows layer changes from the working head to the preview. Editing a preview starts a branch.
 
-Layer selection, list mode and comparison stay with the tab and can resume with the workspace. Browsing leaves edit history and [rendering](render-engine.md) unchanged. The comparison pane contributes no audio. **V1 source** and **Framing** inspect the primary shot. Documents with no spatial edits omit the scene from their stored recipe.
+Layer selection, expanded properties, list mode and comparison stay with the tab and can resume with the workspace. Browsing leaves edit history and [rendering](render-engine.md) unchanged. The comparison pane contributes no audio. **V1 source** and **Framing** inspect the primary shot. Documents with no spatial edits omit the scene from their stored recipe.
 
 ## Start with the API
 
@@ -34,6 +34,26 @@ Pass `point:[x,y]` to `scene.sample` for `hits` from front to back with placemen
 {"op":"scene","action":"placements","offset":0,"limit":20}
 {"op":"scene","action":"sample","time_ms":400,"point":[0.75,0.25]}
 ```
+
+### Adjust a pose or camera
+
+Use `scene.apply` with an `adjust` edit to change only the listed fields. The Inspector uses the same operation. Select `primary`, `camera` or a placement ID. Times are in output milliseconds, even on a retimed layer. A placement from 400 to 1900 ms stores a key at output 1200 ms as local 800 ms. The out point is a legal control time for the named placement. It remains exclusive for playback. If there are keys at both the last visible millisecond and the out point, the Inspector edits the first one. Use the exact output time to address either with the API.
+
+```jsonl
+{"op":"scene","action":"apply","edits":[{"action":"adjust","id":"camera","time_ms":1200,"values":{"rotation_y":1.5,"zoom":1.08},"key":true}]}
+{"op":"scene","action":"apply","edits":[{"action":"adjust","id":"detail","time_ms":1200,"values":{"rotation_z":-7.625,"crop_left":0.15,"crop_right":0.85}}]}
+{"op":"scene","action":"apply","edits":[{"action":"key","id":"detail","time_ms":1400,"enabled":true}]}
+```
+
+With no keys, an adjustment changes the constant value. Pass `key:true` to start animation. An animated target receives a key at that time when a value changes. All other fields come from its evaluated pose or camera. Setting a key explicitly also works at an unchanged value. Removing an absent key has no effect. Removing the last key keeps its value as the constant.
+
+| Target | Fields |
+| --- | --- |
+| Both | `x`, `y`, `z`, `rotation_x`, `rotation_y`, `rotation_z` in degrees for rotation |
+| Camera | `zoom`, `focus_z`, `aperture` |
+| Primary or placement | `width`, `height`, `opacity`, `exposure`, `saturation`, `glow`, `blur`, `crop_left`, `crop_top`, `crop_right`, `crop_bottom` |
+
+Read `capabilities.scene_adjust_fields` for the complete lists. Use one values object to move both edges of a crop together. The full crop must fit inside the source with positive area. Unknown fields, wrong targets, out-of-range values and invalid times reject the entire batch. Read `scene.list` for `effects_id` and send it as `if_effects` on the batch. A dry run leaves history untouched. A successful change is one undo step.
 
 ### Four simultaneous views
 
@@ -139,6 +159,8 @@ The sequence embeds the used frames and animation artwork by content digest. Reo
 
 | Action | Fields and behavior |
 | --- | --- |
+| `adjust` | Target `id`, output `time_ms`, nonempty `values` and optional `key`. See [precise controls](#adjust-a-pose-or-camera). |
+| `key` | Target `id`, output `time_ms` and `enabled` to set or remove a single pose or camera key. |
 | `primary` | `patch` merges surface fields into V1. |
 | `camera` | `camera` sets base values. Omitted `keys` preserve existing camera keys. An empty array clears them. |
 | `track` | Create or update by `id`, with optional `name` and `hidden`. |

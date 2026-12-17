@@ -25,7 +25,7 @@ fn id(s: &str) -> bool {
 }
 
 impl Pose {
-  fn valid(&self) -> bool {
+  pub(crate) fn valid(&self) -> bool {
     in_range(&[self.x, self.y, self.z], -1000.0..=1000.)
       && in_range(&[self.width, self.height], 0.0001..=100.)
       && in_range(&self.rotation, -36000.0..=36000.)
@@ -48,7 +48,7 @@ impl Surface {
   }
 }
 impl Camera {
-  fn valid(&self) -> bool {
+  pub(crate) fn valid(&self) -> bool {
     in_range(&[self.x, self.y, self.z, self.focus_z], -1000.0..=1000.)
       && in_range(&self.rotation, -36000.0..=36000.)
       && (0.01..=100.).contains(&self.zoom)

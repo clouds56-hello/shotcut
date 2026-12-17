@@ -4,13 +4,12 @@ use super::layers::measured;
 use super::navigation::Controls;
 use super::view::{info, line, surface_at};
 use super::*;
-use crate::scene::PoseKey;
 
 #[derive(Default)]
 pub(super) struct Keys {
   previous: Option<u64>,
   next: Option<u64>,
-  current: bool,
+  current: Option<u64>,
   count: usize,
 }
 
@@ -23,8 +22,13 @@ impl Keys {
         break;
       }
       keys.count += 1;
-      keys.current |= ms == pos;
+
       let seek = ms.min(end.saturating_sub(1));
+      // A key at the out point governs the final visible frame. Prefer
+      // an exact key if the author has explicitly set both.
+      if seek == pos && (keys.current.is_none() || ms == pos) {
+        keys.current = Some(ms);
+      }
       if seek < pos {
         keys.previous = Some(seek)
       }
@@ -72,66 +76,22 @@ impl Review {
     Ok(())
   }
 
+  pub(super) fn scene_edit_time(&self, selected: &str) -> u64 {
+    self
+      .scene_keys(selected)
+      .current
+      .unwrap_or_else(|| self.scene_time())
+  }
+
   fn toggle_scene_key(&mut self, cx: &mut Context<Self>) {
     let Some(selected) = self.scene_target() else {
       return;
     };
-    let empty = Stage::default();
-    let stage = self.tape.recipe.scene.as_deref().unwrap_or(&empty);
-    let at = self.scene_time();
-    let edit = if selected == "camera" {
-      let camera = stage.camera_at(at);
-      let mut keys = stage.camera_keys.clone();
-      match keys.binary_search_by_key(&at, |k| k.time_ms) {
-        Ok(i) => {
-          keys.remove(i);
-        }
-        Err(i) => keys.insert(
-          i,
-          CameraKey {
-            time_ms: at,
-            camera,
-          },
-        ),
-      }
-      Change::Camera {
-        camera: if keys.is_empty() {
-          camera
-        } else {
-          stage.camera
-        },
-        keys: Some(keys),
-      }
-    } else {
-      let item = stage.entries().find(|p| p.id == selected);
-      let (s, local) = surface_at(stage, item, at);
-      let pose = s.pose_at(local);
-      let mut keys = s.keys.clone();
-      match keys.binary_search_by_key(&local, |k| k.time_ms) {
-        Ok(i) => {
-          keys.remove(i);
-        }
-        Err(i) => keys.insert(
-          i,
-          PoseKey {
-            time_ms: local,
-            pose,
-          },
-        ),
-      }
-      let patch = if keys.is_empty() {
-        json!({"keys":[],"pose":pose})
-      } else {
-        json!({"keys":keys})
-      };
-      if item.is_none() {
-        Change::Primary { patch }
-      } else {
-        Change::Patch {
-          id: selected.into(),
-          patch: json!({"surface":patch}),
-        }
-      }
+    let current = self.scene_keys(selected).current;
+    let edit = Change::Key {
+      id: selected.into(),
+      time_ms: current.unwrap_or_else(|| self.scene_time()),
+      enabled: current.is_none(),
     };
     self.scene_change(edit, cx)
   }
@@ -161,8 +121,10 @@ impl Review {
     let toggle = icon_button(
       "scene-key",
       Icon::Key,
-      keys.current,
-      if keys.current {
+      keys.current.is_some(),
+      if keys.current.is_some_and(|at| at != self.scene_time()) {
+        "Remove the key at the out point"
+      } else if keys.current.is_some() {
         "Remove key at the playhead"
       } else {
         "Add a key at the playhead"
@@ -179,7 +141,13 @@ impl Review {
       "Pose"
     };
     line()
-      .child(info(format!("{label} keys · {}", keys.count)))
+      .child(info(
+        if keys.current.is_some_and(|t| t != self.scene_time()) {
+          format!("{label} · End key")
+        } else {
+          format!("{label} keys · {}", keys.count)
+        },
+      ))
       .child(step(false))
       .child(toggle)
       .child(step(true))
@@ -229,9 +197,14 @@ mod tests {
     let keys = Keys::at([0, 130, 300, 340].into_iter(), 530, 400, 700);
     assert_eq!(
       (keys.previous, keys.current, keys.next, keys.count),
-      (Some(400), true, Some(699), 3)
+      (Some(400), Some(530), Some(699), 3)
     );
     let keys = Keys::at([0, 300].into_iter(), 699, 400, 700);
-    assert_eq!((keys.previous, keys.next), (Some(400), None));
+    assert_eq!(
+      (keys.previous, keys.next, keys.current),
+      (Some(400), None, Some(700))
+    );
+    let both = Keys::at([299, 300].into_iter(), 699, 400, 700);
+    assert_eq!(both.current, Some(699));
   }
 }

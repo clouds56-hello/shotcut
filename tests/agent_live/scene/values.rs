@@ -1,0 +1,180 @@
+use super::*;
+
+fn setup(v: &mut Viewer) {
+  v.change(json!({"op":"scene","action":"apply","edits":[
+    {"action":"primary","patch":{"hidden":true}},
+    {"action":"track","id":"v"},
+    {"action":"insert","track":"v","placement":{
+      "id":"insert","start_ms":200,"end_ms":1000,
+      "source":{"kind":"solid","color":[1,0,0,1]},
+      "surface":{"keys":[
+        {"time_ms":0,"pose":{"width":0.25,"height":0.5,"x":0.25}},
+        {"time_ms":800,"pose":{"width":0.25,"height":0.5,"x":0.75}}
+      ]}
+    }}
+  ]}));
+  v.change(json!({"op":"seek","tape_ms":600}));
+}
+
+#[test]
+#[ignore = "checks grouped pose, camera and out point edits in an offscreen sequence"]
+fn scene_precise_edits_share_the_sequence_clock_and_export() {
+  let (_folder, root, mut v) = fixture();
+  setup(&mut v);
+  let caps = v.call(json!({"op":"capabilities"}));
+  for action in ["adjust", "key"] {
+    assert!(
+      caps["data"]["scene_edits"]
+        .as_array()
+        .unwrap()
+        .contains(&json!(action))
+    );
+  }
+  assert!(
+    caps["data"]["scene_adjust_fields"]["pose"]
+      .as_array()
+      .unwrap()
+      .contains(&json!("rotation_z"))
+  );
+  let list = json!({"op":"scene","action":"list"});
+  let original = v.call(list.clone())["data"].clone();
+  let first = render(&mut v, &root, "center.png", 600);
+  assert!(first.get_pixel(160, 90)[0] > 240);
+  let cursor = v.watch_cursor();
+  let head = v.state["edit"]["history"]["head"].clone();
+  let mut edit = json!({"op":"scene","action":"apply","if_effects":original["effects_id"],"dry_run":true,"edits":[
+    {"action":"adjust","id":"primary","time_ms":600,"values":{"exposure":0.5}},
+    {"action":"adjust","id":"camera","time_ms":600,"values":{"rotation_y":1.5,"zoom":1.125},"key":true},
+    {"action":"adjust","id":"insert","time_ms":600,"values":{"x":0.75,"rotation_z":-7.625}},
+    {"action":"adjust","id":"insert","time_ms":1000,"values":{"crop_left":0.25,"crop_right":0.75}}
+  ]});
+  let dry = v.call(edit.clone());
+  assert_eq!(dry["data"]["applied"], false);
+  assert_eq!(dry["data"]["changed"], true);
+  assert_eq!(v.call(list.clone())["data"], original);
+  edit["dry_run"] = json!(false);
+  let result = v.change(edit.clone());
+  assert_eq!(result["effects_id"], dry["data"]["effects_id"]);
+  assert_ne!(v.state["edit"]["history"]["head"], head);
+  v.reject(edit);
+  let watch = v.call(json!({"op":"watch","since":cursor}));
+  assert!(
+    watch["data"]["changed"]
+      .as_array()
+      .unwrap()
+      .contains(&json!("effects"))
+  );
+  let modified = v.call(list.clone())["data"].clone();
+  let keys = &modified["scene"]["tracks"][0]["placements"][0]["surface"]["keys"];
+  assert_eq!(keys.as_array().unwrap().len(), 3);
+  assert_eq!(keys[1]["time_ms"], 400);
+  assert_eq!(keys[2]["time_ms"], 800);
+  assert_eq!(keys[2]["pose"]["crop"], json!([0.25, 0.0, 0.75, 1.0]));
+  let sample = v.call(json!({"op":"scene","action":"sample","time_ms":600}));
+  assert_eq!(sample["data"]["camera"]["zoom"], 1.125);
+  assert_eq!(sample["data"]["layers"][0]["pose"]["rotation"][2], -7.625);
+  assert_eq!(sample["data"]["primary"]["pose"]["exposure"], 0.5);
+  let moved = render(&mut v, &root, "moved.png", 600);
+  assert!(moved.get_pixel(160, 90)[0] < 10);
+  assert!(moved.get_pixel(240, 90)[0] > 240);
+  for bad in [
+    json!({"action":"adjust","id":"insert","time_ms":1200,"values":{"x":0.5}}),
+    json!({"action":"adjust","id":"insert","time_ms":650,"values":{"zoom":2.0}}),
+    json!({"action":"adjust","id":"primary","time_ms":700,"values":{"crop_left":1.0}}),
+    json!({"action":"adjust","id":"primary","time_ms":700,"values":{}}),
+    json!({"action":"adjust","id":"camera","time_ms":600,"values":{"typo":0.5}}),
+    json!({"action":"key","id":"insert","time_ms":199,"enabled":true}),
+  ] {
+    v.reject(json!({"op":"scene","action":"apply","edits":[{"action":"key","id":"insert","time_ms":600,"enabled":false},bad]}));
+  }
+  assert_eq!(v.call(list.clone())["data"], modified);
+  v.change(json!({"op":"undo"}));
+  assert_eq!(v.call(list.clone())["data"], original);
+  assert_eq!(render(&mut v, &root, "again.png", 600), first);
+  v.change(json!({"op":"redo"}));
+  assert_eq!(v.call(list)["data"], modified);
+}
+
+#[cfg(feature = "visual-tests")]
+#[test]
+#[ignore = "checks property entry and tab isolation through the hidden native Inspector"]
+fn scene_controls_preserve_input_and_modify_only_the_selected_key() {
+  let (_folder, root, mut v) = fixture();
+  setup(&mut v);
+  v.change(json!({"op":"project","action":"open","sequence_id":"second","background":true}));
+  let click = |v: &mut Viewer, control: &str| {
+    v.change(json!({"op":"test_monitor","control":control}));
+  };
+  let list = json!({"op":"scene","action":"list"});
+  let original = v.call(list.clone())["data"].clone();
+  let initial = v.state["edit"]["history"]["head"].clone();
+  click(&mut v, "scene-track-first");
+  click(&mut v, "scene-properties");
+  assert_eq!(v.state["view"]["scene_properties"], true);
+  click(&mut v, "scene-x");
+  click(&mut v, "scene:0.5275");
+  let input = &v.state["view"]["scene_input"];
+  assert_eq!(input["id"], "insert");
+  assert_eq!(input["time_ms"], 600);
+  assert_eq!(input["valid"], true);
+  let cmd = json!({"op":"scene","action":"apply","edits":[
+      {"action":"adjust","id":"camera","time_ms":150,"values":{"zoom":2.0}}]});
+  v.reject(cmd.clone());
+  let mut background = cmd;
+  background["target_sequence"] = json!("second");
+  v.change(background);
+  assert_eq!(v.state["sequence_id"], "first");
+  assert_eq!(v.state["view"]["scene_input"]["text"], "0.5275");
+  assert_eq!(v.call(list.clone())["data"], original);
+  click(&mut v, "key-escape");
+  assert!(v.state["view"]["scene_input"].is_null());
+  assert_eq!(v.state["edit"]["history"]["head"], initial);
+  click(&mut v, "scene-next-key");
+  assert_eq!(v.state["tape_ms"], 999);
+  click(&mut v, "scene-x");
+  assert_eq!(v.state["view"]["scene_input"]["time_ms"], 1000);
+  click(&mut v, "scene:0.6875");
+  click(&mut v, "key-enter");
+  let modified = v.call(list.clone())["data"].clone();
+  let keys = &modified["scene"]["tracks"][0]["placements"][0]["surface"]["keys"];
+  assert_eq!(keys.as_array().unwrap().len(), 2);
+  assert_eq!(keys[1]["time_ms"], 800);
+  assert_eq!(keys[1]["pose"]["x"], 0.6875);
+  click(&mut v, "scene-key");
+  assert_eq!(
+    v.call(list.clone())["data"]["scene"]["tracks"][0]["placements"][0]["surface"]["keys"]
+      .as_array()
+      .unwrap()
+      .len(),
+    1
+  );
+  v.reject(json!({"op":"undo"}));
+  v.change(json!({"op":"undo","target_sequence":"first"}));
+  assert_eq!(v.call(list.clone())["data"], modified);
+  for _ in 0..3 {
+    click(&mut v, "scene-scroll-down")
+  }
+  click(&mut v, "scene-crop-left");
+  click(&mut v, "scene:1");
+  click(&mut v, "key-enter");
+  assert_eq!(v.state["view"]["scene_input"]["valid"], false);
+  click(&mut v, "key-escape");
+  assert_eq!(v.call(list.clone())["data"], modified);
+  let saved = v.call(json!({"op":"session"}))["data"].clone();
+  let socket = v.socket.clone();
+  drop(v);
+  fs::remove_file(socket).unwrap();
+  fs::write(
+    root.join("clips/.clip-review/session.json"),
+    serde_json::to_vec(&saved).unwrap(),
+  )
+  .unwrap();
+  let v = Viewer::launch_with(
+    &root,
+    &["--project", "workspace/project.cutproj", "--resume"],
+  );
+  assert_eq!(v.state["tape_ms"], 999);
+  assert_eq!(v.state["view"]["scene_properties"], true);
+  assert_eq!(v.state["view"]["scene_inspector"], "insert");
+  assert_eq!(v.call(list)["data"], modified);
+}

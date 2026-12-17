@@ -312,16 +312,19 @@ impl Review {
     let entering = self.clock.editing(window);
     let editing_audio = self.audio_entry.is_some();
     let editing_video = self.video_entry.is_some();
+    let editing_scene = self.scene_entry.is_some();
     let editing_transition = self.transition_entry.is_some();
     if let Some(text) = control
       .strip_prefix("clock:")
       .or_else(|| control.strip_prefix("audio:"))
       .or_else(|| control.strip_prefix("video:"))
+      .or_else(|| control.strip_prefix("scene:"))
       .or_else(|| control.strip_prefix("transition:"))
     {
       if !(entering && control.starts_with("clock:")
         || editing_audio && control.starts_with("audio:")
         || editing_video && control.starts_with("video:")
+        || editing_scene && control.starts_with("scene:")
         || (editing_transition || self.transition_trim.is_some())
           && control.starts_with("transition:"))
         || down.is_some()
@@ -331,7 +334,7 @@ impl Review {
           .bytes()
           .all(|b| b.is_ascii_digit() || b"+-:.".contains(&b))
       {
-        return Err("Focus a clock or clip field and supply digits and separators.".into());
+        return Err("Focus a numeric field and supply digits and separators.".into());
       }
       let text = text.to_owned();
       window.defer(cx, move |w, cx| {
@@ -485,14 +488,22 @@ impl Review {
     } else if !gain_release && down.is_some() != matches!(control, "hold-source" | "key-b") {
       return Err("Only hold-source and key-b require a down state.".into());
     }
-    if matches!(control, "pair-scroll-down" | "pair-scroll-up") {
+    if matches!(
+      control,
+      "pair-scroll-down" | "pair-scroll-up" | "scene-scroll-down" | "scene-scroll-up"
+    ) {
+      let target = if control.starts_with("pair-") {
+        "pair-list-viewport"
+      } else {
+        "scene-properties-viewport"
+      };
       let position = *self
         .control
         .monitor_buttons
         .borrow()
-        .get("pair-list-viewport")
-        .ok_or("Open the comparison changes list first.")?;
-      let delta = if control == "pair-scroll-down" {
+        .get(target)
+        .ok_or("Open the requested scroll area first.")?;
+      let delta = if control.ends_with("-down") {
         -174.
       } else {
         174.
@@ -611,7 +622,9 @@ impl Review {
       "key-enter" => (Some("enter"), None),
       "key-around" => (Some("/"), None),
       "key-alt-around" => (Some("alt-/"), None),
-      "key-backspace" if entering || editing_audio || editing_video || editing_transition => {
+      "key-backspace"
+        if entering || editing_audio || editing_video || editing_scene || editing_transition =>
+      {
         (Some("backspace"), None)
       }
       "key-escape" => (Some("escape"), None),

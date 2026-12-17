@@ -8,6 +8,8 @@ mod lanes;
 mod layers;
 mod navigation;
 mod pick;
+mod values;
+pub(super) use values::{Entry, adjust_fields};
 mod view;
 use super::*;
 use crate::scene::{Camera, CameraKey, Placement, Source, Stage, Track};
@@ -60,6 +62,18 @@ pub(super) enum Change {
     scene: Box<Stage>,
   },
   Clear,
+  Adjust {
+    id: String,
+    time_ms: u64,
+    values: values::Fields,
+    #[serde(default)]
+    key: bool,
+  },
+  Key {
+    id: String,
+    time_ms: u64,
+    enabled: bool,
+  },
   Camera {
     camera: Camera,
     keys: Option<Vec<CameraKey>>,
@@ -121,10 +135,26 @@ fn take_item(stage: &mut Stage, id: &str) -> Result<Placement, String> {
 }
 
 impl Change {
-  fn apply(self, scene: &mut Stage) -> Result<(), String> {
+  fn apply(self, scene: &mut Stage, duration: u64) -> Result<(), String> {
     match self {
       Self::Replace { scene: s } => *scene = *s,
       Self::Clear => *scene = Stage::default(),
+      Self::Adjust {
+        id,
+        time_ms,
+        values,
+        key,
+      } => {
+        if values.is_empty() {
+          return Err("Supply at least one camera or pose field.".into());
+        }
+        values::Edit::Adjust { values, key }.apply(scene, &id, time_ms, duration)?;
+      }
+      Self::Key {
+        id,
+        time_ms,
+        enabled,
+      } => values::Edit::Key(enabled).apply(scene, &id, time_ms, duration)?,
       Self::Camera { camera, keys } => {
         scene.camera = camera;
         if let Some(keys) = keys {
@@ -205,7 +235,7 @@ impl Change {
           track,
           placement: Box::new(item),
         }
-        .apply(scene)?;
+        .apply(scene, duration)?;
       }
     }
     Ok(())
@@ -449,7 +479,7 @@ impl Review {
       .cloned()
       .unwrap_or_default();
     for edit in edits {
-      edit.apply(&mut stage)?;
+      edit.apply(&mut stage, view.tape.duration())?;
     }
     for track in &mut stage.tracks {
       track.placements.sort_by_key(|p| p.start_ms);

@@ -636,6 +636,8 @@ impl Review {
     });
     let sequence = self.preview.is_some();
     view["scene_inspector"] = json!(self.scene_target());
+    view["scene_properties"] = json!(self.tape.layers.properties && self.scene_target().is_some());
+    view["scene_input"] = self.scene_input_state();
     view["layer_navigation"] = json!(self.layer_navigation());
     view["revision_details"] = json!(self.revision_details_state());
     view["output_history"] = self.output_history_state();
@@ -935,6 +937,9 @@ impl Review {
       if self.transition_entry.is_some() && !test_input {
         return Err("Finish entering the transition duration with Enter or Esc.".into());
       }
+      if self.scene_entry.is_some() && !test_input {
+        return Err("Finish entering the scene value with Enter or Esc.".into());
+      }
       if self.video_entry.is_some() && !test_input {
         return Err("Finish entering clip video settings with Enter or Esc.".into());
       }
@@ -1079,7 +1084,10 @@ impl Review {
           "apply"
         ]);
         capabilities["scene_sample_point"] = json!({"coordinates":"normalized","order":"front_to_back","coverage":["surface","texture"]});
+        capabilities["scene_adjust_fields"] = scene::adjust_fields();
         capabilities["scene_edits"] = json!([
+          "adjust",
+          "key",
           "replace",
           "camera",
           "primary",
