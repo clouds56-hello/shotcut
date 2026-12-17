@@ -53,6 +53,17 @@ pub(super) enum Mode {
   Full,
 }
 
+pub(super) fn read_edit(
+  path: &Path,
+  root: &Path,
+  revision: u64,
+  numbers: &Numbers,
+) -> Result<Edit> {
+  let mut edit = resources::thaw(&open(path, false)?, root, revision)?;
+  edit.parent_version = edit.parent_version.map(|v| numbers.display(v));
+  Ok(edit)
+}
+
 struct Change<'a> {
   actor: &'a str,
   operation: &'a str,
@@ -177,9 +188,7 @@ impl History {
 
   pub(super) fn read(&self, root: &Path, revision: u64) -> Result<Edit> {
     self.info(revision)?;
-    let mut edit = resources::thaw(&open(&self.path, false)?, root, revision)?;
-    edit.parent_version = edit.parent_version.map(|v| self.numbers.display(v));
-    Ok(edit)
+    read_edit(&self.path, root, revision, &self.numbers)
   }
 
   fn list(&self) -> Result<Value> {
@@ -597,7 +606,14 @@ impl Review {
         preview,
       },
     )?;
-    self.drafts.book.saved.insert(version, edit.clone());
+    let revision = history.active().head;
+    self.drafts.book.saved.insert(
+      version,
+      SavedEdit {
+        revision,
+        edit: edit.clone(),
+      },
+    );
     let (_, tape) = self.edit_tape_mut(parked);
     tape.historical = None;
     tape.preview_return = None;

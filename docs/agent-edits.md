@@ -20,7 +20,8 @@ Start in Clips to open saved edits or picks. Use `compare_timeline` directly fro
 | `{"op":"edit","action":"picks"}` | Open all picks from this folder in source order, paused on the first shot. Filters do not limit the picks. |
 | `{"op":"edit","action":"open","version":4}` | Open version 4 paused. Legacy versions may supply a saved position. |
 | `{"op":"edit","action":"compare","a":1,"b":4}` | Open two distinct saved versions side by side. Start paused at zero in time matching mode with B active. |
-| `{"op":"edit","action":"compare_timeline","reference":1}` | Compare a save of this sequence (A) with the current timeline (B) at its playhead. Omit `reference` for automatic selection. |
+| `{"op":"edit","action":"compare_timeline","reference":1}` | Compare a save of this sequence (A) with the current timeline (B) at its playhead. Omit both reference fields for automatic selection. |
+| `{"op":"edit","action":"compare_timeline","reference_revision":7}` | Compare r7 of the open sequence (A) with the timeline on screen (B). |
 
 `open`, `compare` and `compare_timeline` run asynchronously. A document save completes in its SQLite transaction. Legacy saves run in the background. Poll `list` until `pending` is false, then check `error`, `mode` and `current_version`. A pending save is already in progress. Sending another save after it completes creates another version. To cancel a comparison while it loads, send `{"op":"edit","action":"cancel_compare"}`.
 
@@ -52,7 +53,9 @@ An example response after comparison finishes follows.
 
 ## Compare at the playhead
 
-Read `state.edit.timeline_reference` for the default reference number. A null value means the current view cannot start this comparison. An unsaved change uses its base save if available. A saved version uses the preceding saved ancestor, falling back to an earlier or later save in the same sequence. An explicit reference must belong to the open sequence and differ from the current save. To compare across sequences, use `compare` in Clips.
+Read `state.edit.timeline_reference` for the proposed save number and `state.edit.timeline_reference_revision` for its revision. If both are null, no automatic comparison is available. An unsaved change uses its base save if available. Before the first save, A defaults to the direct parent revision. A saved version uses the preceding saved ancestor, falling back to an earlier or later save in the same sequence. To compare across sequences, use `compare` in Clips.
+
+Check `capabilities.comparison_references` for supported fields. Choose at most one. `reference` takes a project-wide save number. `reference_revision` takes a positive revision number in the open sequence document. Pick a different revision from the one on screen. To compare two older edits, preview the desired B with `history.preview`, then pass A as `reference_revision`. Use `edit.return` to return to the preview and `history.resume` for the working cut.
 
 ```jsonl
 {"op":"edit","action":"compare_timeline"}
@@ -61,9 +64,9 @@ Read `state.edit.timeline_reference` for the default reference number. A null va
 {"op":"edit","action":"return"}
 ```
 
-B opens paused in Program. The viewer tries `source` matching first and starts in `time` when no unique source frame matches. Both pictures are snapshots. The operation creates no new save. In `state.edit.comparison`, `timeline` identifies the working tab by `sequence_id`, `base_version` and `revision`. The latter two may be null. The `b` field is null when the snapshot has no save number. Read the two sets of [frame values](effects.md#inspect-a-camera) in `effects.inspect`.
+B opens paused in Program. The viewer tries `source` matching first and starts in `time` when no unique source frame matches. Both pictures are snapshots. The operation creates no new save. In `state.edit.comparison`, `timeline` identifies the working tab by `sequence_id`, `base_version` and `revision`. The latter two may be null. The `a` and `b` fields are null for sides without a save number. When selecting A by revision, read `reference_revision`. A historical B sets `timeline.preview` to true. Read the two sets of [frame values](effects.md#inspect-a-camera) in `effects.inspect`.
 
-To change the underlying cut while the reviewer compares, send a supported edit with `target_sequence`. Notes on B still belong to the displayed revision. When `state.edit.comparison_outdated` is true, the working timeline has advanced. Use `return` to see it at its own playhead. Until then `edit_active` can transfer B's matched position back to the working timeline, including when A is active. It fails if the frame has no match or the working edit changed.
+To change the underlying cut while the reviewer compares, send a supported edit with `target_sequence`. Notes and frame renders on either side use the revision on screen. A comparison of two historical revisions stays valid as the working cut advances. When `state.edit.comparison_outdated` is true, the working timeline has advanced. Use `return` to see it at its own playhead. Until then `edit_active` can transfer B's matched position back to the working timeline, including when A is active. It fails if the frame has no match or the working edit changed.
 
 ## Switch versions
 
@@ -77,7 +80,7 @@ To change the underlying cut while the reviewer compares, send a supported edit 
 - `time` follows elapsed timeline time from the beginning of each edit. A shorter edit holds its final picture.
 - `source` matches the clip and source frame. Within a sequence, a shared `shot_id` identifies the exact placement across reorders. Without a shared ID, the target must contain exactly one placement of that frame. If a requested side switch has no match, the entire request fails. A matching-only change can show a missing frame and keep the current side.
 
-During comparison, `state.version_view.a` and `state.version_view.b` report `tape_ms`, `source_ms`, `shot_id`, `view`, `status`, `visible` and `ready`. The positions, shot ID and view are null for `missing`, `trimmed` or `ambiguous`. A resolved frame has status `matched` or `end`. A hidden pane still reports the mapped time. Wait for both visible panes to be ready before reading a matched pair. Outside comparison `state.version_view` is null.
+During comparison, `state.version_view.a` and `state.version_view.b` report `revision`, `version`, `tape_ms`, `source_ms`, `shot_id`, `view`, `status`, `visible` and `ready`. The positions, shot ID and view are null for `missing`, `trimmed` or `ambiguous`. A resolved frame has status `matched` or `end`. A hidden pane still reports the mapped time. Wait for both visible panes to be ready before reading a matched pair. Outside comparison `state.version_view` is null.
 
 The pane clocks show output time in Time mode and recording time in Source mode. The timeline rows always show output time. When using source matching, Source and Framing follow the input on screen. For example, an incoming shot locked before the midpoint of a dissolve matches that same shot in a version with a hard cut. If the other picture needs a different input lock to display it, that pane reports its own `view`. Activating the pane retains that view. Program composites both versions normally and reports the dominant shot on each side.
 
@@ -101,7 +104,7 @@ Supplying any wipe field activates the wipe and preserves the other divider sett
 
 ### Resume a comparison
 
-Check `capabilities.resume_comparison`. After a settled wait, `{"op":"session"}` returns `workspace.page` set to `comparison`. The `workspace.comparison` object carries the settings from `state.edit.comparison`, including an active wipe, the active side's output `tape_ms`, the `monitor` mode and an opaque `edits_key` for the pair. The parked clip and working sequences retain [independent playheads and monitor modes](agent.md#resume-a-workspace). Temporary marks and playback loops end with the session.
+Check `capabilities.resume_comparison`. After a settled wait, `{"op":"session"}` returns `workspace.page` set to `comparison`. The `workspace.comparison` object carries the settings from `state.edit.comparison`, including an active wipe, the active side's output `tape_ms`, the `monitor` mode and an opaque `edits_key` for the pair. The parked clip and working sequences retain [independent playheads and monitor modes](agent.md#resume-a-workspace). For a comparison opened on a historical preview, `preview_bookmark` preserves the preview's separate position and monitor when you return. Temporary marks and playback loops end with the session.
 
 When launched with `--resume`, the viewer opens the saved side paused at that time, even if the other side trimmed away the matching frame. Check `state.edit.mode` and `state.version_view` after loading. If either version is missing or the pair no longer matches its key, check `state.edit.error` on the originating page. A timeline updated during comparison resumes on its latest working edit.
 

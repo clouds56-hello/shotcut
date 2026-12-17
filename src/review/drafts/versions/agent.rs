@@ -50,6 +50,8 @@ impl Review {
         Layout::Wipe => session.wipe.visible(side),
       };
       json!({
+        "revision":session.pair.revision(side,&self.drafts.book),
+        "version":session.pair.number(side),
         "tape_ms": picture.map(|f| f.time),
         "source_ms": source.map(|(_, source)| source),
         "shot_id": shot,

@@ -23,15 +23,15 @@ impl Review {
       return None;
     }
     let preparing = self.drafts.preparing.is_some();
-    let pair = self.timeline_pair(None);
+    let pair = self.timeline_pair(Choice::Automatic);
     let enabled = preparing || pair.is_ok();
     let (icon, tip) = if preparing {
       (Icon::Close, "Cancel loading comparison    Esc".to_owned())
     } else {
       let tip = match pair {
         Ok(pair) => format!(
-          "Compare this timeline with v{} at the playhead    ⇧V",
-          pair.a
+          "Compare this timeline with {} at the playhead    ⇧V",
+          pair.label(&self.drafts, Side::A, true)
         ),
         Err(reason) => format!("Compare at the playhead    {reason}"),
       };

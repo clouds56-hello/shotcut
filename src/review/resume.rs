@@ -41,7 +41,7 @@ impl Panels {
   }
 }
 
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy, Default, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(super) struct Bookmark {
   pub(super) position: u64,
   pub(super) monitor: View,

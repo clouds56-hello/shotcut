@@ -26,6 +26,8 @@ enum Action {
   },
   CompareTimeline {
     reference: Option<u64>,
+    #[serde(default, deserialize_with = "revision_number")]
+    reference_revision: Option<u64>,
   },
   CancelCompare {},
   Switch(versions::agent::Switch),
@@ -35,6 +37,10 @@ enum Action {
   KeepEditing {},
   Return {},
   Discard {},
+}
+
+fn revision_number<'de, D: serde::Deserializer<'de>>(input: D) -> Result<Option<u64>, D::Error> {
+  std::num::NonZeroU64::deserialize(input).map(|n| Some(n.get()))
 }
 
 impl Drafts {
@@ -67,6 +73,7 @@ impl Review {
       .drafts
       .reference_index()
       .map(|i| self.drafts.versions[i]);
+    let (timeline_reference, timeline_reference_revision) = self.timeline_references();
     let can_export = self.can_save_edit();
     let can_save =
       can_export && !self.comparing_versions() && !self.notes.composing() && !self.notes.saving();
@@ -81,7 +88,8 @@ impl Review {
       "reference_version": reference,
       "reference_sequence": reference.and_then(|v| self.drafts.owner(v)),
       "current_version": self.preview.as_ref().and_then(|p| p.version),
-      "timeline_reference": self.timeline_reference(),
+      "timeline_reference": timeline_reference,
+      "timeline_reference_revision": timeline_reference_revision,
       "comparison_outdated": self.comparison_outdated(),
       "comparison": self.agent_version_state(),
       "draft_sequences":self.draft_ids(),
@@ -214,7 +222,19 @@ impl Review {
         self.drafts.reference = Some(reference);
         self.compare_versions(window, cx);
       }
-      Action::CompareTimeline { reference } => self.compare_timeline(reference, window, cx)?,
+      Action::CompareTimeline {
+        reference,
+        reference_revision,
+      } => {
+        use versions::Choice;
+        let choice = match (reference, reference_revision) {
+          (Some(v), None) => Choice::Version(v),
+          (None, Some(r)) => Choice::Revision(r),
+          (None, None) => Choice::Automatic,
+          _ => return Err("Choose a reference version or a reference revision, not both.".into()),
+        };
+        self.compare_timeline(choice, window, cx)?;
+      }
       Action::Switch(request) => self.agent_switch_version(request, cx)?,
       Action::EditActive {} => {
         if !self.comparing_versions() {
@@ -287,6 +307,7 @@ mod tests {
       json!({"op":"edit","action":"list"}),
       json!({"op":"edit","action":"compare","a":1,"b":7}),
       json!({"op":"edit","action":"compare_timeline","reference":1}),
+      json!({"op":"edit","action":"compare_timeline","reference_revision":15}),
       json!({"op":"edit","action":"compare_timeline"}),
       json!({"op":"edit","action":"switch","side":"a","matching":"source"}),
       json!({"op":"edit","action":"switch","side":"b"}),
@@ -302,6 +323,8 @@ mod tests {
       json!({"op":"edit","action":"open","version":-1}),
       json!({"op":"edit","action":"compare","a":1}),
       json!({"op":"edit","action":"compare_timeline","b":1}),
+      json!({"op":"edit","action":"compare_timeline","reference_revision":null}),
+      json!({"op":"edit","action":"compare_timeline","reference_revision":0}),
       json!({"op":"edit","action":"switch","side":"c"}),
       json!({"op":"edit","action":"switch","side":"a","matching":"nearest"}),
       json!({"op":"edit","action":"switch","side":"b","play":true}),

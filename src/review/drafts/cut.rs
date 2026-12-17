@@ -285,10 +285,17 @@ impl History {
   }
 }
 
+// Keep the revision beside the edit. Playback, watch and History rows
+// can all ask for a save's origin without scanning the revision log.
+struct SavedEdit {
+  revision: u64,
+  edit: Edit,
+}
+
 #[derive(Default)]
 pub(in crate::review) struct Book {
   files: BTreeMap<String, History>,
-  pub(super) saved: BTreeMap<u64, Edit>,
+  saved: BTreeMap<u64, SavedEdit>,
   pub(in crate::review) panel: bool,
   pub(in crate::review) agent: bool,
   pending: HashMap<String, String>,
@@ -344,7 +351,16 @@ impl Book {
           }
           if let Some(version) = rev.version {
             ensure!(
-              book.saved.insert(version, edit).is_none(),
+              book
+                .saved
+                .insert(
+                  version,
+                  SavedEdit {
+                    revision: rev.revision,
+                    edit
+                  }
+                )
+                .is_none(),
               "Duplicate saved version number in project"
             );
           }
@@ -360,7 +376,7 @@ impl Book {
       .files
       .values()
       .map(|h| &h.current)
-      .chain(self.saved.values())
+      .chain(self.saved.values().map(|saved| &saved.edit))
     {
       if let Some(music) = &edit.music
         && !tracks.contains(&music.path)
@@ -373,17 +389,15 @@ impl Book {
   // Each imported mix is synchronized to its own saved cut, even when a
   // previous alternate has become a branch under another sequence.
   pub(in crate::review) fn mix_for(&self, id: &str, track: &Path) -> Option<&Edit> {
-    self.saved.iter().find_map(|(&v, edit)| {
+    self.saved.values().find_map(|saved| {
       let h = self.files.get(id)?;
+      let edit = &saved.edit;
       (edit.sequence_id.as_deref() == Some(id)
         && edit
           .music
           .as_ref()
           .is_some_and(|m| m.solo && m.path == track)
-        && h
-          .revisions
-          .iter()
-          .any(|r| r.actor == "legacy" && r.version == Some(v)))
+        && h.info(saved.revision).is_ok_and(|r| r.actor == "legacy"))
       .then_some(edit)
     })
   }
@@ -431,6 +445,44 @@ impl Book {
   pub(in crate::review) fn head_revision(&self, id: &str) -> Option<u64> {
     Some(self.files.get(id)?.active().head)
   }
+  pub(super) fn parent(&self, id: &str, revision: u64) -> Option<u64> {
+    self.files.get(id)?.info(revision).ok()?.parent
+  }
+
+  pub(super) fn revision_version(&self, id: &str, revision: u64) -> Result<Option<u64>, String> {
+    let file = self
+      .files
+      .get(id)
+      .ok_or("Open a timeline with embedded history.")?;
+    Ok(file.info(revision).map_err(|e| e.to_string())?.version)
+  }
+
+  // Capture only the document identity and numbering on the UI thread.
+  // Reading media attachments and the edit body belongs on the A/B worker.
+  pub(super) fn comparison_reader(
+    &self,
+    id: &str,
+    revision: u64,
+  ) -> Result<impl FnOnce(&Path) -> Result<Edit, String> + use<>, String> {
+    let h = self.files.get(id).ok_or("No sequence document.")?;
+    h.info(revision).map_err(|e| e.to_string())?;
+    let path = h.path.clone();
+    let numbers = h.numbers.clone();
+    let id = id.to_owned();
+    Ok(move |root: &Path| {
+      let edit = history::read_edit(&path, root, revision, &numbers)
+        .map_err(|err| format!("Could not read r{revision}. {err}"))?;
+      if edit.sequence_id.as_deref() != Some(&id) {
+        return Err("This revision belongs to another sequence.".into());
+      }
+      edit.validate()?;
+      if let Some(scene) = &edit.effects.scene {
+        scene.check_assets(root).map_err(|e| e.to_string())?;
+      }
+      Ok(edit)
+    })
+  }
+
   pub(super) fn preceding_save(&self, id: &str, revision: u64) -> Option<u64> {
     let history = self.files.get(id)?;
     history.version(history.info(revision).ok()?.parent?)
@@ -455,14 +507,11 @@ impl Book {
       .map_or(v, |h| h.numbers.local(v))
   }
   pub(in crate::review) fn by_version(&self, version: u64) -> Option<u64> {
-    let id = self.saved.get(&version)?.sequence_id.as_ref()?;
-    self
-      .files
-      .get(id)?
-      .revisions
-      .iter()
-      .find(|r| r.version == Some(version))
-      .map(|r| r.revision)
+    Some(self.saved.get(&version)?.revision)
+  }
+
+  pub(super) fn saved_edit(&self, version: u64) -> Option<&Edit> {
+    Some(&self.saved.get(&version)?.edit)
   }
 }
 
@@ -472,8 +521,8 @@ impl Drafts {
     let mut drafts = Self::default();
     drafts.selected = versions.len().saturating_sub(1);
     drafts.versions = versions;
-    for (&v, edit) in &book.saved {
-      drafts.remember(v, edit);
+    for (&v, saved) in &book.saved {
+      drafts.remember(v, &saved.edit);
     }
     drafts.book = book;
     drafts

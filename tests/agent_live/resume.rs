@@ -2,6 +2,8 @@ use super::*;
 
 #[path = "resume/playback.rs"]
 mod playback;
+#[path = "resume/revision_comparison.rs"]
+mod revision_comparison;
 
 const ARGS: &[&str] = &["--project", "workspace/project.cutproj", "--resume"];
 

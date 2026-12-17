@@ -41,16 +41,47 @@ impl Layout {
 
 #[derive(Clone, Debug, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
 struct Pair {
-  a: u64,
+  a: Option<u64>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  reference_revision: Option<u64>,
   b: Option<u64>,
   #[serde(default, skip_serializing_if = "Option::is_none")]
   timeline: Option<working::Origin>,
 }
 
+#[derive(Clone, Copy)]
+pub(super) enum Choice {
+  Automatic,
+  Version(u64),
+  Revision(u64),
+}
+
 impl Pair {
+  fn choice(&self) -> Choice {
+    if let Some(r) = self.reference_revision {
+      Choice::Revision(r)
+    } else {
+      self.a.map_or(Choice::Automatic, Choice::Version)
+    }
+  }
+
+  fn recorded(&self, side: Side) -> Option<u64> {
+    match side {
+      Side::A => self.reference_revision,
+      Side::B => self.timeline.as_ref()?.revision,
+    }
+  }
+
+  fn revision(&self, side: Side, book: &cut::Book) -> Option<u64> {
+    self
+      .recorded(side)
+      .or_else(|| book.by_version(self.number(side)?))
+  }
+
   fn saved(a: u64, b: u64) -> Self {
     Self {
-      a,
+      a: Some(a),
+      reference_revision: None,
       b: Some(b),
       timeline: None,
     }
@@ -58,7 +89,7 @@ impl Pair {
 
   fn number(&self, side: Side) -> Option<u64> {
     match side {
-      Side::A => Some(self.a),
+      Side::A => self.a,
       Side::B => self.b,
     }
   }
@@ -81,6 +112,10 @@ pub(in crate::review) struct SavedComparison {
   settings: Settings,
   tape_ms: u64,
   monitor: render::View,
+  // A comparison opened inside History has three separate playheads.
+  // The working cut already uses the normal workspace bookmark.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  preview_bookmark: Option<resume::Bookmark>,
   edits_key: String,
 }
 
@@ -138,12 +173,16 @@ impl Prepared {
     } else {
       read(pair.b.ok_or("Missing saved version B.")?, b)?
     };
-    let edits = [read(pair.a, a)?, current];
+    let reference = match pair.a {
+      Some(v) => read(v, a)?,
+      None => a.ok_or("Missing reference revision.")?,
+    };
+    let edits = [reference, current];
     // Display numbers can be reassigned when documents are added or removed.
     // Check both immutable edits once, before opening either soundtrack.
     let edits_key = control::fingerprint(&edits);
     if expected.is_some_and(|key| key != edits_key) {
-      return Err("The saved versions changed. Choose two versions to compare again.".into());
+      return Err("The compared edits changed. Choose the two sides again.".into());
     }
     let music =
       music::PreparedPair::prepare(edits.each_ref().map(|edit| edit.music.clone()), cancelled)?;
@@ -236,11 +275,13 @@ enum ReferenceMapping {
   },
 }
 
-// A saved version is immutable during review. Its timestamp and viewer mode
-// identify reusable pixels, including when the user changes which mix to hear.
+// Both sides may be unnamed edits with identical source clocks and
+// different pixels. A change of which mix is active keeps their identities.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(in crate::review) struct VersionFrame {
+  side: Side,
   number: Option<u64>,
+  revision: Option<u64>,
   frame: Frame,
 }
 
@@ -318,6 +359,8 @@ impl Session {
 
   pub(in crate::review) fn frames(&self, at: u64, view: render::View) -> [Option<VersionFrame>; 2] {
     let frame = |side, frame| VersionFrame {
+      side,
+      revision: self.pair.recorded(side),
       number: self.pair.number(side),
       frame,
     };
@@ -408,6 +451,12 @@ impl Review {
       settings: session.settings(),
       tape_ms: self.resume_timeline_ms(),
       monitor: self.resume_monitor_view(),
+      preview_bookmark: session
+        .pair
+        .timeline
+        .as_ref()
+        .filter(|origin| origin.preview)
+        .and_then(|origin| self.tab_bookmark(&origin.sequence_id)),
       edits_key: session.edits_key.clone(),
     })
   }
@@ -419,13 +468,28 @@ impl Review {
   ) -> Result<(), String> {
     let pair = saved.settings.pair.clone();
     if let Some(origin) = &pair.timeline {
+      if origin.preview {
+        let rev = origin.revision.ok_or("Missing preview revision.")?;
+        self.preview_checked(&origin.sequence_id, rev, cx, |_| Ok(()))?;
+        if let Some(mut bookmark) = saved.preview_bookmark {
+          let tab = self
+            .tabs
+            .get_mut(&origin.sequence_id)
+            .ok_or("Missing history preview.")?;
+          bookmark.position = bookmark.position.min(tab.tape.duration());
+          tab.bookmark = bookmark;
+        }
+      }
       self.open_sequence(&origin.sequence_id, false, cx)?;
-      if self.timeline_pair(Some(pair.a))? != pair {
+      if self.timeline_pair(pair.choice())? != pair {
         return Err("The timeline changed. Start a new comparison from this edit.".into());
       }
       return self.prepare_versions(pair, Some(saved), cx);
     }
-    let a = pair.a;
+    if pair.reference_revision.is_some() {
+      return Err("A revision comparison needs its source timeline.".into());
+    }
+    let a = pair.a.ok_or("Missing saved version A.")?;
     let b = pair.b.ok_or("Missing saved version B.")?;
     if !self.can_open_edit()
       || a == b
@@ -501,15 +565,30 @@ impl Review {
     let b = if pair.timeline.is_some() {
       Some(self.comparison_snapshot()?)
     } else {
-      pair.b.and_then(|v| self.drafts.book.saved.get(&v).cloned())
+      pair.b.and_then(|v| self.drafts.book.saved_edit(v).cloned())
     };
-    let saved = [self.drafts.book.saved.get(&pair.a).cloned(), b];
+    let mut saved = [
+      pair.a.and_then(|v| self.drafts.book.saved_edit(v).cloned()),
+      b,
+    ];
+    let archived = match (&pair.timeline, pair.reference_revision, pair.a) {
+      (Some(origin), Some(revision), None) => Some(
+        self
+          .drafts
+          .book
+          .comparison_reader(&origin.sequence_id, revision)?,
+      ),
+      _ => None,
+    };
     self.drafts.error = None;
     let directory = self.clips_dir.clone();
     let token = Arc::new(AtomicBool::new(false));
     self.drafts.preparing = Some(Request(token.clone()));
     let cancelled = token.clone();
     let work = cx.background_spawn(async move {
+      if let Some(read) = archived {
+        saved[0] = Some(read(&directory)?);
+      }
       let key = resume.as_ref().map(|saved| saved.edits_key.as_str());
       Prepared::read(&directory, pair, saved, key, &cancelled).map(|pair| (pair, resume))
     });
@@ -542,7 +621,7 @@ impl Review {
   ) -> Result<(), String> {
     let working = pair.selection.timeline.is_some();
     if working {
-      if self.timeline_pair(Some(pair.selection.a))? != pair.selection
+      if self.timeline_pair(pair.selection.choice())? != pair.selection
         || !self.comparison_snapshot()?.same_cut(&pair.edits[1])
       {
         return Err("The timeline changed while loading. Start the comparison again.".into());

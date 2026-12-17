@@ -456,9 +456,11 @@ Use **Copy edit** to send a sequence to the editing agent. The clipboard JSON in
 
 ### Compare the current timeline
 
-Park on a shot and press **Shift-V** or click the split-screen button in the timeline toolbar. **A** on the left is a saved reference from this sequence. **B** on the right is the edit at the playhead, including unsaved changes. Both open in Program. Source matching finds the same recording frame even when a trim moved the shot. If it cannot find a unique match, playback starts in Time mode.
+Park on a shot and press **Shift-V** or click the split-screen button in the timeline toolbar. **A** on the left is a reference from the same sequence. **B** on the right is the edit at the playhead, including unsaved changes. Both open in Program. Source matching finds the same recording frame even when a trim moved the shot. If it cannot find a unique match, playback starts in Time mode.
 
-With unsaved changes, A defaults to the save you started from. On a saved version, A prefers the previous save on the branch. To choose another reference, open **Inspector → Changes** and click the split-screen button on a saved revision. You need at least one other saved state in this sequence.
+With unsaved changes, A defaults to the save you started from. Before the first save it uses the parent revision. On a saved version, A prefers the previous save on the branch.
+
+To check an individual change, click the split-screen button beside a revision in **Inspector → Changes** or the History strip. You can compare two edits even if neither has a version number. For example, preview r12 and click the split-screen button on r11. A shows r11 and B shows r12. Escape takes you back to r12. **Return to head** brings back your working cut.
 
 **Escape** or **Shift-V** brings back your original playhead, marks and monitor view. To move the working playhead to the frame you just found, press **E**. This uses B's time even when A has the sound. Both pictures stay fixed to the edits you opened. If the agent edits your timeline in the background, use Escape to see the updated cut. Opening a comparison creates no save.
 

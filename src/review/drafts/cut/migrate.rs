@@ -546,7 +546,7 @@ fn migrate(opts: Options) -> Result<Value> {
   let migrated = Project::load(&target).map_err(anyhow::Error::msg)?;
   let book = verify_project(&migrated, false)?;
   for (v, before) in &mut versions {
-    let after = &book.saved[v];
+    let after = &book.saved[v].edit;
     if let Some(id) = &before.sequence_id
       && let Some(merged) = opts.aliases.get(id)
     {

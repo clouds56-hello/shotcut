@@ -307,7 +307,7 @@ impl Review {
     self.focus_player(window, cx);
     self.drafts.error = None;
     let directory = self.clips_dir.clone();
-    let saved = self.drafts.book.saved.get(&version).cloned();
+    let saved = self.drafts.book.saved_edit(version).cloned();
     self.drafts.pending = Some(thread::spawn(move || {
       saved
         .map_or_else(|| store::read(&directory, version), Ok)

@@ -4,7 +4,7 @@
 use super::*;
 use std::collections::BTreeSet;
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(super) struct Numbers(BTreeMap<u64, u64>);
 
 impl Numbers {

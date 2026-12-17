@@ -1,4 +1,4 @@
-//! Compare an immutable snapshot with a saved reference. The original tab
+//! Compare an immutable snapshot with a saved version or revision. The original tab
 //! stays in the project so background edits still have a writable target.
 use super::*;
 
@@ -6,7 +6,9 @@ use super::*;
 pub(super) struct Origin {
   pub(super) sequence_id: String,
   base_version: Option<u64>,
-  revision: Option<u64>,
+  pub(super) revision: Option<u64>,
+  #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+  pub(super) preview: bool,
 }
 
 // Keys are local to a tape and can change when a repeated clip is resolved
@@ -26,6 +28,21 @@ fn placements<'a>(
 
 impl Pair {
   pub(super) fn label(&self, drafts: &Drafts, side: Side, compact: bool) -> String {
+    if self.reference_revision.is_some()
+      && let Some(r) = self.recorded(side)
+    {
+      if compact {
+        return format!("r{r}");
+      }
+      let sequence = self
+        .timeline
+        .as_ref()
+        .map_or("", |o| o.sequence_id.as_str());
+      let save = self
+        .number(side)
+        .map_or_else(String::new, |n| format!(" · v{n}"));
+      return format!("{sequence} · r{r}{save}");
+    }
     if let Some(number) = self.number(side) {
       return if compact {
         format!("v{number}")
@@ -46,7 +63,7 @@ impl Pair {
 }
 
 impl Review {
-  pub(super) fn timeline_pair(&self, reference: Option<u64>) -> Result<Pair, String> {
+  pub(super) fn timeline_pair(&self, choice: Choice) -> Result<Pair, String> {
     if !self.can_park_tab()
       || self.preview.is_none()
       || self.source_dir.is_none()
@@ -72,11 +89,32 @@ impl Review {
         }
     });
     let valid = |v| Some(v) != b && self.drafts.owner(v) == Some(id);
-    let a = if let Some(v) = reference {
+    let origin = Origin {
+      sequence_id: id.into(),
+      base_version,
+      revision,
+      preview: self.tape.historical.is_some(),
+    };
+    let from_revision = |r: u64| -> Result<Pair, String> {
+      if Some(r) == revision {
+        return Err("Choose a different revision of this timeline.".into());
+      }
+      let a = book.revision_version(id, r)?;
+      Ok(Pair {
+        a,
+        b,
+        reference_revision: Some(r),
+        timeline: Some(origin.clone()),
+      })
+    };
+    if let Choice::Revision(rev) = choice {
+      return from_revision(rev);
+    }
+    let a = if let Choice::Version(v) = choice {
       if !valid(v) {
         return Err("Choose a different saved version of this timeline.".into());
       }
-      v
+      Some(v)
     } else {
       // Prefer the branch's checkpoint for an unsaved change, then the
       // preceding saved ancestor. Display numbers interleave sequences.
@@ -97,16 +135,21 @@ impl Review {
             .find(|&v| valid(v) && b.is_none_or(|n| v < n))
         })
         .or_else(|| self.drafts.versions.iter().copied().find(|&v| valid(v)))
-        .ok_or("No other saved version of this timeline to compare.")?
     };
+    // Sequences can already contain many edits before the first save.
+    // Respect branch ancestry, even when adjacent IDs are unrelated.
+    if a.is_none()
+      && b.is_none()
+      && let Some(parent) = revision.and_then(|r| book.parent(id, r))
+    {
+      return from_revision(parent);
+    }
+    let a = a.ok_or("No other saved version or earlier change to compare.")?;
     Ok(Pair {
-      a,
+      a: Some(a),
       b,
-      timeline: Some(Origin {
-        sequence_id: id.into(),
-        base_version,
-        revision,
-      }),
+      reference_revision: None,
+      timeline: Some(origin),
     })
   }
 
@@ -129,17 +172,20 @@ impl Review {
     )
   }
 
-  pub(in crate::review) fn timeline_reference(&self) -> Option<u64> {
-    self.timeline_pair(None).ok().map(|pair| pair.a)
+  pub(in crate::review) fn timeline_references(&self) -> (Option<u64>, Option<u64>) {
+    let Ok(pair) = self.timeline_pair(Choice::Automatic) else {
+      return (None, None);
+    };
+    (pair.a, pair.revision(Side::A, &self.drafts.book))
   }
 
-  pub(in crate::review) fn can_compare_revision(&self, reference: u64) -> bool {
-    self.timeline_pair(Some(reference)).is_ok()
+  pub(in crate::review) fn can_compare_revision(&self, revision: u64) -> bool {
+    self.timeline_pair(Choice::Revision(revision)).is_ok()
   }
 
-  pub(in crate::review) fn compare_timeline(
+  pub(in crate::review::drafts) fn compare_timeline(
     &mut self,
-    reference: Option<u64>,
+    reference: Choice,
     window: &mut Window,
     cx: &mut Context<Self>,
   ) -> Result<(), String> {
@@ -156,7 +202,8 @@ impl Review {
     window: &mut Window,
     cx: &mut Context<Self>,
   ) {
-    if let Err(message) = self.compare_timeline(reference, window, cx) {
+    let choice = reference.map_or(Choice::Automatic, Choice::Revision);
+    if let Err(message) = self.compare_timeline(choice, window, cx) {
       self.drafts.error = Some(message);
       cx.notify();
     }
@@ -168,10 +215,7 @@ impl Review {
 
   pub(in crate::review) fn comparison_revision(&self) -> Option<u64> {
     let session = self.versions.as_ref()?;
-    match session.active {
-      Side::B if session.pair.timeline.is_some() => session.pair.timeline.as_ref()?.revision,
-      side => self.drafts.book.by_version(session.pair.number(side)?),
-    }
+    session.pair.revision(session.active, &self.drafts.book)
   }
 
   pub(in crate::review) fn comparison_outdated(&self) -> bool {

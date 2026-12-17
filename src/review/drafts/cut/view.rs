@@ -145,6 +145,55 @@ impl Review {
     )
   }
 
+  fn revision_compare_button(
+    &self,
+    revision: u64,
+    selected: u64,
+    strip: bool,
+    weak: gpui::WeakEntity<Review>,
+  ) -> Option<Stateful<Div>> {
+    if revision == selected || !self.can_compare_revision(revision) {
+      return None;
+    }
+    let key = if strip {
+      "strip-compare"
+    } else {
+      "compare-revision"
+    };
+    let button = icon_button(
+      (key, revision as usize),
+      Icon::Compare,
+      false,
+      format!("Compare r{revision} (A) with r{selected} (B) at the playhead"),
+    )
+    .w(px(24.))
+    .h(px(24.));
+    #[cfg(feature = "visual-tests")]
+    let button = {
+      let parent = self
+        .tape
+        .sequence_id
+        .as_deref()
+        .and_then(|id| self.drafts.book.parent(id, selected));
+      button
+        .when(
+          !strip && self.timeline_references().1 == Some(revision),
+          |b| b.child(self.measure_monitor("compare-revision")),
+        )
+        .when(parent == Some(revision), |b| {
+          b.child(self.measure_monitor(if strip {
+            "strip-compare-parent"
+          } else {
+            "compare-parent"
+          }))
+        })
+    };
+    Some(button.on_click(move |_, w, cx| {
+      cx.stop_propagation();
+      let _ = weak.update(cx, |v, cx| v.timeline_compare_click(Some(revision), w, cx));
+    }))
+  }
+
   // Draw only visible revision rows. The UI never decodes edit bodies.
   // Descriptions use a small background batch without opening media.
   pub(in crate::review) fn inspector_revisions(&self, cx: &Context<Self>) -> Option<Div> {
@@ -196,28 +245,8 @@ impl Review {
             let meta = format!("{}   ·   {}", r.byline(), r.branch);
             let action = revision_action(head, preview, revision);
             let tip = r.tip(file, preview);
-            let compare = r
-              .version
-              .filter(|&number| view.can_compare_revision(number))
-              .map(|number| {
-                let weak = entity.downgrade();
-                let button = icon_button(
-                  ("compare-revision", index),
-                  Icon::Compare,
-                  false,
-                  format!("Compare the timeline with v{number} at this frame"),
-                )
-                .w(px(24.))
-                .h(px(24.));
-                #[cfg(feature = "visual-tests")]
-                let button = button.when(view.timeline_reference() == Some(number), |b| {
-                  b.child(view.measure_monitor("compare-revision"))
-                });
-                button.on_click(move |_, w, cx| {
-                  cx.stop_propagation();
-                  let _ = weak.update(cx, |v, cx| v.timeline_compare_click(Some(number), w, cx));
-                })
-              });
+            let compare =
+              view.revision_compare_button(revision, selected, false, entity.downgrade());
             let id = sequence.clone();
             let weak = entity.downgrade();
             Some(
@@ -423,7 +452,7 @@ impl Review {
     });
     // A fixed pitch keeps the strip stable when the text arrives. Render
     // only the viewport and a small margin, regardless of history length.
-    const PITCH: f32 = 232.;
+    const PITCH: f32 = 258.;
     let strip = &self.studio.revision_strip;
     let count = h.revisions.len();
     let width = f32::from(strip.bounds().size.width);
@@ -460,7 +489,8 @@ impl Review {
         format!("r{revision}"),
         selected == revision,
       )
-      .w_full()
+      .min_w(px(0.))
+      .flex_1()
       .text_size(px(11.))
       .gap_1()
       .child(div().min_w(px(0.)).flex_1().truncate().child(title))
@@ -488,7 +518,11 @@ impl Review {
         .flex_none()
         .w(px(PITCH))
         .pr(px(4.))
+        .flex()
+        .items_center()
+        .gap_1()
         .child(bind(item, op))
+        .children(self.revision_compare_button(revision, selected, true, cx.entity().downgrade()))
     });
     let status = &h.verification;
     let mode = if status["mode"] == "full" {

@@ -257,3 +257,37 @@ fn render_history_updates_while_open_and_returns_to_a_marked_cut() {
   assert!(v.state["view"]["output_history"].is_null());
   assert_eq!(v.state["edit"]["history_panel"], true);
 }
+
+#[test]
+#[ignore = "renders both unnamed sides while the Agent edits a different revision"]
+fn comparison_outputs_and_notes_follow_the_selected_unnamed_revision() {
+  let (_dir, _root, mut v) = fixture();
+  v.change(json!({"op":"trim","shots":[{"shot_id":"cutaway","start_ms":400}]}));
+  v.change(json!({"op":"seek","tape_ms":500}));
+  v.change(json!({"op":"edit","action":"compare_timeline","reference_revision":1}));
+  v.change(
+    json!({"op":"trim","target_sequence":"first","if_revision":2,
+    "shots":[{"shot_id":"second-shot-id","start_ms":1480}]}),
+  );
+  assert_eq!(v.state["edit"]["comparison_outdated"], true);
+  v.reject(json!({"op":"edit","action":"edit_active"}));
+  for (side, revision) in [("a", 1), ("b", 2)] {
+    v.change(json!({"op":"edit","action":"switch","side":side}));
+    assert!(v.state["edit"]["current_version"].is_null());
+    let image = json!({"op":"render","action":"frame","width":160,"time_ms":480,"output":format!("side-{side}.png")});
+    render(&mut v, image, revision);
+    v.change(json!({"op":"notes","action":"add","text":format!("Review {side}")}));
+    let list = v.call(json!({"op":"notes","action":"list"}));
+    let note = list["data"]
+      .as_array()
+      .unwrap()
+      .iter()
+      .find(|n| n["text"] == format!("Review {side}"))
+      .unwrap();
+    assert_eq!(note["original_revision"], revision);
+  }
+  v.change(json!({"op":"edit","action":"return"}));
+  assert_eq!(v.state["edit"]["history"]["head"], 3);
+  assert_eq!(v.state["edit"]["can_undo"], true);
+  assert_eq!(v.timeline()["shots"][2]["start_ms"], 1480);
+}
