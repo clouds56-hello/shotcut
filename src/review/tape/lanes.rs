@@ -162,17 +162,33 @@ impl Review {
           .border_color(rgb(BASE))
           .h(px(video))
           .children(eye)
-          .child(
-            self.inspect_button(
-              "V1",
-              Section::Overview,
-              "Inspect Video at the playhead".into(),
-              track("V1", video_label, video, VIDEO)
-                .when(compact, |h| h.pl(px(2.)).gap(px(3.)))
-                .flex_1(),
-              cx,
-            ),
-          )
+          .when(self.preview.is_some(), |d| {
+            d.pl(px(if compact { 0. } else { 5. })).child(
+              div()
+                .flex_none()
+                .text_color(rgb(VIDEO))
+                .child(self.track_number_button("primary", 1, "Video", cx)),
+            )
+          })
+          .child(self.inspect_button(
+            "V1",
+            Section::Overview,
+            "Inspect Video at the playhead".into(),
+            if self.preview.is_some() {
+              div()
+                .flex_1()
+                .min_w(px(0.))
+                .h(px(video))
+                .flex()
+                .items_center()
+                .pl(px(4.))
+                .overflow_hidden()
+                .child(video_label)
+            } else {
+              track("V1", video_label, video, VIDEO).flex_1()
+            },
+            cx,
+          ))
           .when(reused, |d| d.child(self.reuse_index_button(cx)))
           .when(markers, |d| d.child(self.clip_marker_button(cx))),
       )

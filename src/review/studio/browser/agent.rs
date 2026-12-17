@@ -17,6 +17,9 @@ pub(in crate::review) enum PoolRequest {
     #[serde(default)]
     destination: Destination,
   },
+  Track {
+    track: String,
+  },
   Back {},
   Menu {
     shot_id: Option<String>,
@@ -62,6 +65,7 @@ impl Review {
         self.focus_player(window, cx);
         Ok(())
       }
+      PoolRequest::Track { track } => self.browse_track(&track, window, cx),
       PoolRequest::Back {} => self.return_from_lookup(window, cx),
       PoolRequest::Menu { shot_id } => {
         if let Some(id) = shot_id {

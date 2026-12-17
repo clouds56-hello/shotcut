@@ -3,6 +3,29 @@
 use super::*;
 use crate::scene::{Placement, Source, Stage, Track};
 
+// Share the clip search index with Clips and V1. Rebuild this map only
+// on a reload or an import, never per placement on a playback tick.
+#[derive(Default)]
+pub(in crate::review::studio) struct LayerSources {
+  generation: u64,
+  count: usize,
+  rows: std::collections::HashMap<String, usize>,
+}
+
+fn matches_term(text: &str, term: &str) -> bool {
+  // A bare number finds a whole number in an ID or caption. Do not
+  // mistake it for the fractional part of an unrelated timecode.
+  if term.bytes().all(|b| b.is_ascii_digit()) {
+    return text
+      .split(|c: char| !c.is_ascii_digit())
+      .any(|s| s == term || (!term.starts_with('0') && s.trim_start_matches('0') == term));
+  }
+  text.contains(term)
+    || (!term.is_ascii()
+      && term.bytes().any(|b| b.is_ascii_digit())
+      && text.split_whitespace().collect::<String>().contains(term))
+}
+
 impl Review {
   pub(in crate::review) fn layer_entries(
     stage: &Stage,
@@ -14,17 +37,59 @@ impl Review {
       .flat_map(|(i, t)| t.placements.iter().map(move |p| (i + 2, t, p)))
   }
 
-  pub(super) fn layer_pool_rows(&self, query: &str) -> PoolRows {
-    Self::layer_rows(self.tape.recipe.scene.as_deref(), query)
+  fn layer_clip_row(&self, source: &Source) -> Option<usize> {
+    let Source::Clip { clip_id } = source else {
+      return None;
+    };
+    let mut index = self.studio.layer_sources.borrow_mut();
+    let clips = &self.library.clips;
+    if index.generation != self.load_generation || index.count != clips.len() {
+      index.generation = self.load_generation;
+      index.count = clips.len();
+      index.rows = clips
+        .iter()
+        .enumerate()
+        .map(|(i, c)| (c.segment_id.clone(), i))
+        .collect();
+    }
+    index.rows.get(clip_id).copied()
   }
 
-  pub(in crate::review) fn layer_rows(stage: Option<&Stage>, query: &str) -> PoolRows {
-    let terms = query.split_whitespace().collect::<Vec<_>>();
+  pub(super) fn layer_pool_rows(&self, query: &str) -> PoolRows {
+    self.layer_rows(
+      self.tape.recipe.scene.as_deref(),
+      self.browsed_track(),
+      query,
+    )
+  }
+
+  pub(in crate::review) fn layer_rows(
+    &self,
+    stage: Option<&Stage>,
+    track: Option<&str>,
+    query: &str,
+  ) -> PoolRows {
+    let mut numbers = vec![];
+    let mut terms = vec![];
+    for term in query.split_whitespace() {
+      if let Some(digits) = term.strip_prefix('v')
+        && digits.bytes().all(|b| b.is_ascii_digit())
+        && let Ok(n) = digits.parse::<usize>()
+      {
+        numbers.push(n);
+      } else {
+        terms.push(term);
+      }
+    }
+    let search_time = terms.iter().any(|term| term.contains([':', '.']));
     let mut rows = vec![];
     let mut count = 0;
     if let Some(stage) = stage {
       for (row, (number, t, p)) in Self::layer_entries(stage).enumerate() {
         count += 1;
+        if track.is_some_and(|id| id != t.id) || numbers.iter().any(|n| *n != number) {
+          continue;
+        }
         if !terms.is_empty() {
           let kind = scene::source_label(&p.source);
           let hidden = if t.hidden || p.surface.hidden {
@@ -40,15 +105,20 @@ impl Review {
             _ => "",
           };
           let haystack = format!(
-            "v{number} {} {} {} {kind} {extra} {hidden} {} {}",
-            t.id,
-            t.name,
-            p.id,
-            format_time(p.start_ms),
-            format_time(p.end_ms)
+            "v{number} {} {} {} {kind} {extra} {hidden}",
+            t.id, t.name, p.id
           )
           .to_lowercase();
-          if !terms.iter().all(|term| haystack.contains(term)) {
+          let times =
+            search_time.then(|| format!("{} {}", format_time(p.start_ms), format_time(p.end_ms)));
+          let clip = self
+            .layer_clip_row(&p.source)
+            .and_then(|row| self.search_index.get(row));
+          if !terms.iter().all(|term| {
+            matches_term(&haystack, term)
+              || clip.is_some_and(|c| matches_term(c, term))
+              || (term.contains([':', '.']) && times.as_ref().is_some_and(|t| t.contains(term)))
+          }) {
             continue;
           }
         }
@@ -96,14 +166,28 @@ impl Review {
       ""
     };
     let range = format!("{} – {}", format_time(p.start_ms), format_time(p.end_ms));
-    let tip = format!("V{number} · {name} · {id}\n{label}\n{range}  {status}");
+    let description = self
+      .layer_clip_row(&p.source)
+      .map(|i| self.library.clips[i].description.trim())
+      .filter(|s| !s.is_empty());
+    let mut tip = format!("V{number} · {name} · {id}\n{label}\n{range}  {status}");
+    if let Some(text) = description {
+      tip.push('\n');
+      tip.push_str(text);
+    }
+    let browsing = self.browsed_track().is_some();
+    let wide_width = f32::from(layout.width.saturating_sub(18));
     let frame = if reachable {
       let at = p.start_ms + (end - p.start_ms) / 2;
       let key = self.layer_poster_key(p);
       self.thumbnails.layer_poster(
         &key,
         at,
-        layout.picture_width(),
+        if layout.is_grid {
+          layout.picture_width()
+        } else {
+          wide_width
+        },
         || self.layer_input(p),
         window,
         cx,
@@ -111,42 +195,59 @@ impl Review {
     } else {
       None
     };
+    let wide = !layout.is_grid
+      && frame.as_ref().is_some_and(|image| {
+        let size = image.size(0);
+        size.width.0 > size.height.0 * 2
+      });
     let poster = div()
       .when_some(frame, |d, f| d.child(fitted_frame(f)))
-      .child(
-        div()
-          .absolute()
-          .top_0()
-          .left_0()
-          .bg(gpui::rgba(0x101318dd))
-          .px_1()
-          .text_size(px(10.))
-          .text_color(rgb(color))
-          .child(format!("V{number}")),
-      )
+      .when(!wide, |d| {
+        d.child(
+          div()
+            .absolute()
+            .top_0()
+            .left_0()
+            .bg(gpui::rgba(0x101318dd))
+            .px_1()
+            .text_size(px(10.))
+            .text_color(rgb(color))
+            .child(format!("V{number}")),
+        )
+      })
       .when(hidden, |d| d.opacity(0.55));
     let tag = if status.is_empty() {
       format_time(p.start_ms)
     } else {
       status.to_string()
     };
-    let picture = layout.thumbnail(poster, Some(&tag), selected);
+    let picture = if wide {
+      poster.relative().flex_none().w(px(wide_width)).h(px(40.))
+    } else {
+      layout.thumbnail(poster, Some(&tag), selected)
+    };
     let title = div()
       .min_w(px(0.))
       .w_full()
       .truncate()
       .text_color(rgb(if selected { ACCENT } else { color }))
-      .child(if layout.is_grid {
-        match &p.source {
-          Source::Animation { animation } => animation.label.clone(),
-          Source::Clip { clip_id } => clip_id.clone(),
-          Source::Text { text, .. } => text.clone(),
-          Source::Sequence { snapshot } => format!("r{} · {name}", snapshot.revision),
-          _ => name.clone(),
-        }
-      } else {
-        label
-      });
+      .child(
+        if (browsing || wide)
+          && let Some(text) = description
+        {
+          text.to_owned()
+        } else if layout.is_grid {
+          match &p.source {
+            Source::Animation { animation } => animation.label.clone(),
+            Source::Clip { clip_id } => clip_id.clone(),
+            Source::Text { text, .. } => text.clone(),
+            Source::Sequence { snapshot } => format!("r{} · {name}", snapshot.revision),
+            _ => name.clone(),
+          }
+        } else {
+          label
+        },
+      );
     let mut item = div()
       .id(("layer-input", row))
       .flex()
@@ -158,7 +259,39 @@ impl Review {
       .bg(rgb(if selected { SELECTED } else { PANEL }))
       .tooltip(hint(tip.clone()))
       .aria_label(tip);
-    item = if layout.is_grid {
+    item = if wide {
+      let time = if browsing {
+        format_time(p.start_ms)
+      } else {
+        format!("V{number}  {}", format_time(p.start_ms))
+      };
+      item
+        .w_full()
+        .flex_col()
+        .justify_center()
+        .px_2()
+        .border_l_2()
+        .border_color(rgb(if selected {
+          ACCENT
+        } else if active {
+          color
+        } else {
+          PANEL
+        }))
+        .child(picture)
+        .child(
+          div()
+            .flex()
+            .items_center()
+            .w_full()
+            .gap_1()
+            .child(div().flex_1().min_w(px(0.)).child(title))
+            .when(!status.is_empty(), |d| {
+              d.child(div().text_color(rgb(color)).child(status))
+            })
+            .child(div().text_size(px(10.)).text_color(rgb(MUTED)).child(time)),
+        )
+    } else if layout.is_grid {
       item
         .flex_col()
         .w(px(layout.tile_width()))
@@ -181,7 +314,11 @@ impl Review {
             .flex()
             .flex_col()
             .child(title)
-            .child(div().truncate().child(format!("{name}  {status}")))
+            .child(div().truncate().child(if browsing {
+              format!("{status}  {id}").trim_start().to_owned()
+            } else {
+              format!("{name}  {status}")
+            }))
             .child(
               div()
                 .truncate()
@@ -196,6 +333,12 @@ impl Review {
       item = item
         .relative()
         .child(self.measure_monitor("pool-first-layer"))
+    }
+    #[cfg(feature = "visual-tests")]
+    if browsing && active {
+      item = item
+        .relative()
+        .child(self.measure_monitor("pool-current-layer"));
     }
     let weak = entity.downgrade();
     Some(item.when(reachable, |d| {

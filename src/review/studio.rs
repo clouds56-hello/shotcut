@@ -60,6 +60,7 @@ pub(super) struct Studio {
   index_scroll: UniformListScrollHandle,
   pub(super) index_focus: std::cell::Cell<Option<(IndexFilter, Option<usize>)>>,
   pool_scroll: UniformListScrollHandle,
+  layer_sources: std::cell::RefCell<browser::LayerSources>,
   source_matches: std::cell::RefCell<Option<browser::SourceMatches>>,
   pub(super) pool_focus: std::cell::Cell<Option<browser::PoolFocus>>,
   pub(super) hide_curves: bool,

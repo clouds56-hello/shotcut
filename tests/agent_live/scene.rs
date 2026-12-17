@@ -1110,3 +1110,73 @@ fn scene_alpha_movie_can_skim_match_and_return_on_its_own_clock() {
   assert_eq!(count(), usize::from(proxy));
   assert_eq!(fs::read(&source).unwrap(), bytes);
 }
+
+#[cfg(feature = "visual-tests")]
+#[test]
+#[ignore = "browses primary and overlay tracks in a hidden sequence"]
+fn scene_track_lookup_follows_the_playhead_without_parking_the_cut() {
+  let (_folder, _, mut v) = fixture();
+  let click = |v: &mut Viewer, control: &str| {
+    v.change(json!({"op":"test_monitor","control":control}));
+  };
+  v.change(json!({"op":"scene","action":"apply","edits":[
+    {"action":"track","id":"art"},
+    {"action":"track","id":"empty"},
+    {"action":"track","id":"overlay-v20"},
+    {"action":"insert","track":"art","placement":{"id":"wide","start_ms":0,"end_ms":400,"source":{"kind":"clip","clip_id":"intro"}}},
+    {"action":"insert","track":"overlay-v20","placement":{"id":"line-09","start_ms":0,"end_ms":400,"source":{"kind":"clip","clip_id":"intro"}}},
+    {"action":"insert","track":"overlay-v20","placement":{"id":"line-19","start_ms":600,"end_ms":1200,"source":{"kind":"clip","clip_id":"outro"},"surface":{"hidden":true}}}
+  ]}));
+  v.change(json!({"op":"view","library_scope":"all","library_query":"middle","library_mode":"grid","media_pool":false}));
+  v.change(json!({"op":"seek","tape_ms":510}));
+  let history = v.state["edit"]["history"].clone();
+  let inspector = v.state["view"]["scene_inspector"].clone();
+  let pool = json!({"op":"scene","action":"placements","pool":true});
+  let lookup = json!({"op":"media_pool","action":"track","track":"overlay-v20"});
+  click(&mut v, "browse-track-last");
+  assert_eq!(
+    v.state["view"]["library_reveal"],
+    json!({"track":"overlay-v20","row":2})
+  );
+  assert_eq!(v.state["view"]["scene_inspector"], inspector);
+  assert_eq!(v.state["tape_ms"], 510);
+  assert_eq!(v.call(pool.clone())["data"]["total"], 2);
+  v.change(json!({"op":"view","library_query":"V4 pattern 9"}));
+  let hits = v.call(pool.clone());
+  assert_eq!(hits["data"]["total"], 1);
+  assert_eq!(hits["data"]["placements"][0]["id"], "line-09");
+  assert!(v.state["view"]["library_reveal"]["row"].is_null());
+  v.reject(json!({"op":"scene","action":"placements","pool":true,"query":"9"}));
+  v.reject(json!({"op":"scene","action":"placements","track":"missing"}));
+  v.reject(json!({"op":"media_pool","action":"track","track":"missing"}));
+  let other = v.call(json!({"op":"scene","action":"placements","query":"V2 sample.mp4"}));
+  assert_eq!(other["data"]["total"], 1);
+  assert_eq!(other["data"]["placements"][0]["id"], "wide");
+  v.change(json!({"op":"media_pool","action":"track","track":"empty"}));
+  assert_eq!(v.call(pool.clone())["data"]["total"], 0);
+  click(&mut v, "browse-track-primary");
+  assert_eq!(v.state["view"]["library_scope"], "in_cut");
+  assert_eq!(
+    v.state["view"]["library_reveal"],
+    json!({"track":"primary","row":2})
+  );
+  click(&mut v, "pool-back");
+  assert_eq!(v.state["view"]["library_query"], "middle");
+  assert_eq!(v.state["view"]["library_scope"], "all");
+  assert_eq!(v.state["view"]["library_mode"], "grid");
+  assert_eq!(v.state["view"]["media_pool"], false);
+  assert_eq!(v.state["tape_ms"], 510);
+  v.change(lookup);
+  v.change(json!({"op":"seek","tape_ms":701}));
+  click(&mut v, "pool-current-layer");
+  assert_eq!(v.state["view"]["scene_inspector"], "line-19");
+  assert_eq!(v.state["tape_ms"], 701);
+  assert_eq!(v.state["edit"]["history"], history);
+  v.change(json!({"op":"project","action":"open","sequence_id":"second"}));
+  assert!(v.state["view"]["library_reveal"].is_null());
+  assert_eq!(v.state["view"]["library_query"], "middle");
+  let parked=v.call(json!({"op":"scene","action":"placements","target_sequence":"first","track":"overlay-v20","query":"hidden pattern"}));
+  assert_eq!(parked["state"]["sequence_id"], "second");
+  assert_eq!(parked["data"]["total"], 1);
+  assert_eq!(parked["data"]["placements"][0]["id"], "line-19");
+}

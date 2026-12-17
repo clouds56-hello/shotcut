@@ -12,9 +12,22 @@ pub(in crate::review) enum Destination {
 }
 
 pub(in crate::review::studio) struct Lookup {
-  clip: usize,
-  file: Option<usize>,
+  target: Target,
   previous: PoolPage,
+}
+
+enum Target {
+  Source { clip: usize, file: Option<usize> },
+  Track(String),
+}
+
+impl Lookup {
+  fn source(&self) -> Option<(usize, Option<usize>)> {
+    match self.target {
+      Target::Source { clip, file } => Some((clip, file)),
+      Target::Track(_) => None,
+    }
+  }
 }
 
 struct PoolPage {
@@ -37,15 +50,32 @@ impl Review {
       .studio
       .lookup
       .as_ref()
-      .filter(|s| s.file == Some(file))
-      .map(|s| s.clip)
+      .and_then(Lookup::source)
+      .filter(|(_, f)| *f == Some(file))
+      .map(|(clip, _)| clip)
   }
 
   pub(super) fn pool_selection(&self, scope: Scope) -> Option<usize> {
-    let found = self.studio.lookup.as_ref();
+    let found = self.studio.lookup.as_ref().and_then(Lookup::source);
     match scope {
       Scope::InCut => self.current_row(),
       Scope::Layers => {
+        if let Some(id) = self.browsed_track() {
+          let stage = self.tape.recipe.scene.as_deref()?;
+          let t = stage.tracks.iter().find(|t| t.id == id)?;
+          // Center the placement under the playhead. In a gap, show
+          // the next one, or the last one at the end of the track.
+          let at = self.scene_time();
+          let i = t.placements.partition_point(|p| p.end_ms <= at);
+          let last = t.placements.len().checked_sub(1)?;
+          let offset: usize = stage
+            .tracks
+            .iter()
+            .take_while(|t| t.id != id)
+            .map(|t| t.placements.len())
+            .sum();
+          return Some(offset + i.min(last));
+        }
         let selected = self.scene_target()?;
         self
           .tape
@@ -56,10 +86,10 @@ impl Review {
           .position(|p| p.id == selected)
       }
       Scope::All => found
-        .map(|s| s.clip)
+        .map(|(clip, _)| clip)
         .or_else(|| self.selected.map(|k| self.tape.placements.source(k))),
       Scope::Files => found
-        .and_then(|s| s.file)
+        .and_then(|(_, file)| file)
         .or_else(|| self.files.find(self.current()?.recording_name())),
     }
   }
@@ -73,12 +103,18 @@ impl Review {
     else {
       return Value::Null;
     };
-    let Some(clip) = self.library.clips.get(found.clip) else {
-      return Value::Null;
-    };
     let row = self
       .pool_selection(self.studio.scope)
       .and_then(|i| self.pool_rows(cx).position(i));
+    if let Target::Track(id) = &found.target {
+      return json!({"track":id,"row":row.map(|i| i+1)});
+    }
+    let Some(clip) = found
+      .source()
+      .and_then(|(index, _)| self.library.clips.get(index))
+    else {
+      return Value::Null;
+    };
     json!({
       "clip_id":clip.segment_id, "source_file":clip.recording_name(),
       "row":row.map(|i| i+1),
@@ -133,6 +169,53 @@ impl Review {
     } else {
       Some(self.files.find(&name).ok_or("Recording unavailable.")?)
     };
+    self.start_lookup(Target::Source { clip: index, file }, cx);
+    let pool = &mut self.studio;
+    (pool.scope, pool.pool_recording) = match destination {
+      Destination::Clips => (Scope::All, file.map(|_| name)),
+      Destination::Files => (Scope::Files, None),
+    };
+    if pool.pool_mode == PoolMode::Index {
+      pool.pool_mode = PoolMode::Grid;
+    }
+    Ok(())
+  }
+
+  pub(in crate::review) fn browsed_track(&self) -> Option<&str> {
+    match &self.studio.lookup.as_ref()?.target {
+      Target::Track(id) => Some(id),
+      Target::Source { .. } => None,
+    }
+  }
+
+  pub(in crate::review) fn browse_track(
+    &mut self,
+    id: &str,
+    window: &mut Window,
+    cx: &mut Context<Self>,
+  ) -> Result<(), String> {
+    self.require_sequence_seek()?;
+    let primary = id == "primary";
+    if self.comparing_versions()
+      || !primary
+        && !self
+          .tape
+          .recipe
+          .scene
+          .as_ref()
+          .is_some_and(|s| s.tracks.iter().any(|t| t.id == id))
+    {
+      return Err("Choose a video track in the current sequence.".into());
+    }
+    self.start_lookup(Target::Track(id.to_owned()), cx);
+    self.studio.scope = if primary { Scope::InCut } else { Scope::Layers };
+    self.studio.pool_recording = None;
+    self.studio.pool_mode = PoolMode::List;
+    self.focus_player(window, cx);
+    Ok(())
+  }
+
+  fn start_lookup(&mut self, target: Target, cx: &mut Context<Self>) {
     self.assets.close_dock();
     self.clear_skim(cx);
     let pool = &mut self.studio;
@@ -156,23 +239,11 @@ impl Review {
         prefer_inspector: pool.panels.prefer_inspector,
         cinema: pool.panels.cinema,
       });
-    pool.lookup = Some(Lookup {
-      clip: index,
-      file,
-      previous,
-    });
-    (pool.scope, pool.pool_recording) = match destination {
-      Destination::Clips => (Scope::All, file.map(|_| name)),
-      Destination::Files => (Scope::Files, None),
-    };
-    if pool.pool_mode == PoolMode::Index {
-      pool.pool_mode = PoolMode::Grid;
-    }
+    pool.lookup = Some(Lookup { target, previous });
     pool.pool_focus.set(None);
     self.pool_search.update(cx, |s, cx| s.clear(cx));
     self.set_panels(Some(true), None);
     cx.notify();
-    Ok(())
   }
 
   pub(in crate::review) fn return_from_lookup(
@@ -180,8 +251,17 @@ impl Review {
     window: &mut Window,
     cx: &mut Context<Self>,
   ) -> Result<(), String> {
+    self.restore_pool_page(cx)?;
+    self.focus_player(window, cx);
+    Ok(())
+  }
+
+  pub(in crate::review) fn restore_pool_page(
+    &mut self,
+    cx: &mut Context<Self>,
+  ) -> Result<(), String> {
     let Some(lookup) = self.studio.lookup.take() else {
-      return Err("Find a source in the Media Pool first.".into());
+      return Err("Find a source or track in the Media Pool first.".into());
     };
     self.clear_skim(cx);
     let old = lookup.previous;
@@ -199,14 +279,81 @@ impl Review {
     self
       .pool_search
       .update(cx, |s, cx| s.set_text(old.query, cx));
-    self.focus_player(window, cx);
     cx.notify();
     Ok(())
   }
 
-  pub(super) fn found_source_bar(&self, cx: &Context<Self>) -> Option<Div> {
+  pub(super) fn found_source_bar(&self, results: usize, cx: &Context<Self>) -> Option<Div> {
     let found = self.studio.lookup.as_ref()?;
-    let index = found.clip;
+    let back = icon_button(
+      "pool-back",
+      Icon::Back,
+      false,
+      "Return to the previous Media Pool view    Esc",
+    )
+    .size(px(22.))
+    .on_click(cx.listener(|v, _, w, cx| {
+      let _ = v.return_from_lookup(w, cx);
+    }));
+    #[cfg(feature = "visual-tests")]
+    let back = back.child(self.measure_monitor("pool-back"));
+    let bar = div()
+      .flex()
+      .flex_none()
+      .items_center()
+      .mx_1()
+      .mb_1()
+      .gap_1()
+      .rounded(px(3.))
+      .bg(rgb(SELECTED))
+      .text_size(px(11.))
+      .text_color(rgb(ACCENT))
+      .child(back);
+    if let Target::Track(id) = &found.target {
+      let shown = |total: usize| {
+        if results == total {
+          total.to_string()
+        } else {
+          format!("{results}/{total}")
+        }
+      };
+      if id == "primary" {
+        return Some(
+          bar
+            .pr_2()
+            .child(div().flex_1().child("V1   Video"))
+            .child(shown(self.visible.len())),
+        );
+      }
+      let track = self
+        .tape
+        .recipe
+        .scene
+        .as_ref()
+        .and_then(|s| s.tracks.iter().enumerate().find(|(_, t)| t.id == *id));
+      let Some((i, track)) = track else {
+        return Some(bar.child("Track removed"));
+      };
+      let name = if track.name.is_empty() {
+        id
+      } else {
+        &track.name
+      };
+      let count = track.placements.len();
+      let title = format!("V{}   {name}", i + 2);
+      return Some(
+        bar
+          .pr_2()
+          .child(
+            source_label(&title)
+              .flex_1()
+              .id("found-track")
+              .tooltip(hint(format!("{title} · {count} placements"))),
+          )
+          .child(shown(count)),
+      );
+    }
+    let (index, file) = found.source()?;
     let name = self.library.clips.get(index)?.recording_name();
     let (icon, tip, destination) = if self.studio.scope == Scope::Files {
       (
@@ -221,49 +368,31 @@ impl Review {
         Destination::Files,
       )
     };
-    let back = icon_button(
-      "pool-back",
-      Icon::Back,
-      false,
-      "Return to the previous Media Pool view    Esc",
-    )
-    .size(px(22.))
-    .on_click(cx.listener(|v, _, w, cx| {
-      let _ = v.return_from_lookup(w, cx);
-    }));
     let change = icon_button("pool-destination", icon, false, tip)
       .size(px(22.))
       .on_click(cx.listener(move |v, _, w, cx| {
-        if v.studio.lookup.as_ref().is_some_and(|l| l.clip == index) {
+        if v
+          .studio
+          .lookup
+          .as_ref()
+          .and_then(Lookup::source)
+          .is_some_and(|(clip, _)| clip == index)
+        {
           let result = v.reveal_pool_clip(index, destination, cx);
           v.finish_navigation(result, w, cx);
         }
       }));
     #[cfg(feature = "visual-tests")]
-    let (back, change) = (
-      back.child(self.measure_monitor("pool-back")),
-      change.child(self.measure_monitor("pool-destination")),
-    );
+    let change = change.child(self.measure_monitor("pool-destination"));
     Some(
-      div()
-        .flex()
-        .flex_none()
-        .items_center()
-        .mx_1()
-        .mb_1()
-        .gap_1()
-        .rounded(px(3.))
-        .bg(rgb(SELECTED))
-        .text_size(px(11.))
-        .text_color(rgb(ACCENT))
-        .child(back)
+      bar
         .child(
           source_label(name)
             .flex_1()
             .id("found-recording")
             .tooltip(hint(format!("#{:03}    {name}", index + 1))),
         )
-        .when(found.file.is_some(), |d| d.child(change)),
+        .when(file.is_some(), |d| d.child(change)),
     )
   }
 }

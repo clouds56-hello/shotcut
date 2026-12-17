@@ -12,6 +12,7 @@ pub(in crate::review) use agent::PoolRequest;
 pub(in crate::review) use find::Destination;
 pub(super) use find::Lookup;
 pub(in crate::review) use index::IndexFilter;
+pub(super) use layers::LayerSources;
 pub(super) use menu::SourceMenu;
 pub(in crate::review) use skimming::PoolItem;
 use std::rc::Rc;
@@ -137,6 +138,7 @@ impl Studio {
 
   pub(in crate::review) fn invalidate_pool_sources(&mut self) {
     self.source_matches.take();
+    self.layer_sources.take();
     self.lookup = None;
     self.source_menu = None;
     self.pool_recording = None;
@@ -361,7 +363,9 @@ impl Review {
       .map_or(0, |s| s.entries().count());
     let composed = layer_count > 0 || scope == Scope::Layers;
     let tab = |id: &'static str, label: &'static str, value, total: usize| {
-      let filtered = (searching || self.studio.pool_recording.is_some()) && value == scope;
+      let filtered =
+        (searching || self.studio.pool_recording.is_some() || self.browsed_track().is_some())
+          && value == scope;
       let number = if filtered {
         format!("{count}/{total}")
       } else {
@@ -378,6 +382,9 @@ impl Review {
       // crowd a narrow tab. The tooltip always includes the total.
       let short = format!("{label} {}", if filtered { count } else { total });
       let capacity = usize::from(width.saturating_sub(20)) / if composed { 23 } else { 20 };
+      // Four tabs share the header in a composition. "Layers" is
+      // wider than the other labels, especially with a result count.
+      let capacity = capacity.saturating_sub(usize::from(value == Scope::Layers));
       let caption = if title.len() <= capacity {
         title.clone()
       } else if short.len() <= capacity + usize::from(!composed) {
@@ -430,7 +437,7 @@ impl Review {
       .pool_panel(width, tabs, cx)
       .children(
         self
-          .found_source_bar(cx)
+          .found_source_bar(count, cx)
           .or_else(|| self.recording_filter(cx)),
       )
       .when_else(

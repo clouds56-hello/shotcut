@@ -196,7 +196,7 @@ impl Thumbnails {
 // The isolated renderer contains the source in a 16:9 frame. Remove
 // only those fit margins, never padding authored in the source itself.
 // A transparent first frame must give the same geometry as a later one.
-fn trim_wide_input(frame: &mut Frame, source: Option<(u32, u32)>) -> Option<f32> {
+pub(super) fn trim_wide_input(frame: &mut Frame, source: Option<(u32, u32)>) -> Option<f32> {
   let (w, h) = source?;
   if h == 0 || u64::from(w) * 2 < u64::from(h) * 5 {
     return None;

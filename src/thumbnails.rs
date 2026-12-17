@@ -523,10 +523,11 @@ impl Thumbnails {
           Pictures::open(&path, None)?
         }
         Job::Layer(plan) => {
-          let frame = plan?
+          let mut frame = plan?
             .frames(&[at_ms], if large { 640 } else { 256 })
             .ok()?
             .pop()??;
+          layers::trim_wide_input(&mut frame.picture, frame.source_size);
           return Some((None, layers::thumbnail(frame.picture)));
         }
         Job::Image(path) => return Some((None, photo(&path))),

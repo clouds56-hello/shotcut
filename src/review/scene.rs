@@ -30,6 +30,8 @@ enum Request {
   Placements {
     #[serde(default)]
     pool: bool,
+    track: Option<String>,
+    query: Option<String>,
     #[serde(default)]
     offset: usize,
     limit: Option<usize>,
@@ -298,6 +300,8 @@ impl Review {
       }
       Request::Placements {
         pool,
+        track,
+        query,
         offset,
         limit,
       } => {
@@ -312,13 +316,26 @@ impl Review {
         {
           return Err("Select Layers in the current sequence's Media Pool first.".into());
         }
-        let rows = if pool {
-          self.pool_rows(cx)
-        } else {
-          Self::layer_rows(current.scene.as_deref(), "")
-        };
         let default = Stage::default();
         let stage = current.scene.as_deref().unwrap_or(&default);
+        let rows = if pool {
+          if track.is_some() || query.is_some() {
+            return Err("Use pool or a separate placement search.".into());
+          }
+          self.pool_rows(cx)
+        } else {
+          if track
+            .as_ref()
+            .is_some_and(|id| !stage.tracks.iter().any(|t| t.id == *id))
+          {
+            return Err("Unknown layer track.".into());
+          }
+          self.layer_rows(
+            Some(stage),
+            track.as_deref(),
+            &query.unwrap_or_default().to_lowercase(),
+          )
+        };
         let entries = Self::layer_entries(stage).collect::<Vec<_>>();
         let clips = view
           .clips

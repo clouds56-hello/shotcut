@@ -134,6 +134,7 @@ impl Review {
 
   pub(in crate::review) fn show_tab(&mut self, tab: Tab, cx: &mut Context<Self>) {
     if self.tape.sequence_id != tab.tape.sequence_id {
+      self.leave_track_lookup(cx);
       if self.can_park_tab() {
         self.tape.layers.pool_query = (self.studio.scope == studio::Scope::Layers
           && self.studio.pool_mode != studio::PoolMode::Index)
@@ -184,7 +185,16 @@ impl Review {
     self.sync_music(cx);
   }
 
+  // A track lookup is scoped to the current sequence, even if two
+  // sequences happen to use the same track ID.
+  fn leave_track_lookup(&mut self, cx: &mut Context<Self>) {
+    if self.browsed_track().is_some() {
+      let _ = self.restore_pool_page(cx);
+    }
+  }
+
   pub(in crate::review) fn show_library(&mut self, cx: &mut Context<Self>) {
+    self.leave_track_lookup(cx);
     if let Some(saved) = self.take_file_return(cx) {
       self.restore_review(saved, cx);
       return;

@@ -126,6 +126,64 @@ impl Review {
     Ok(())
   }
 
+  pub(in crate::review) fn track_number_button(
+    &self,
+    track: &str,
+    position: usize,
+    label: &str,
+    cx: &Context<Self>,
+  ) -> Stateful<Div> {
+    let number = format!("V{position}");
+    let active = self.browsed_track() == Some(track) && self.studio.panels.pool;
+    let button = div()
+      .id(("browse-track", position))
+      .flex_none()
+      .rounded(px(3.))
+      .px(px(2.))
+      .child(number.clone())
+      .when(active, |d| d.bg(rgb(ACCENT)).text_color(rgb(BASE)));
+    if self.comparison.active() || self.comparing_versions() {
+      return button.tooltip(hint(format!("{number}  {label}")));
+    }
+    let tip = if active {
+      format!("Return from {number} · {label} to the previous Media Pool view")
+    } else {
+      format!("Browse {number} · {label} in the Media Pool")
+    };
+    let id = track.to_owned();
+    let button = button
+      .role(gpui::Role::Button)
+      .aria_label(tip.clone())
+      .tooltip(hint(tip))
+      .cursor_pointer()
+      .when(!active, |d| {
+        d.bg(rgb(BASE))
+          .hover(|d| d.bg(rgb(RAISED)).text_color(rgb(TEXT)))
+      })
+      .on_click(cx.listener(move |v, _, w, cx| {
+        if v.browsed_track() == Some(&id) && v.studio.panels.pool {
+          let _ = v.return_from_lookup(w, cx);
+        } else {
+          let _ = v.browse_track(&id, w, cx);
+        }
+      }));
+    if position == 1 {
+      measured(self, "browse-track-primary", button)
+    } else if position == 2 {
+      measured(self, "browse-track-first", button)
+    } else if self
+      .tape
+      .recipe
+      .scene
+      .as_ref()
+      .is_some_and(|s| position == s.tracks.len() + 1)
+    {
+      measured(self, "browse-track-last", button)
+    } else {
+      button
+    }
+  }
+
   pub(super) fn track_destination(
     &self,
     track: &Track,
@@ -134,7 +192,7 @@ impl Review {
     cx: &Context<Self>,
   ) -> Stateful<Div> {
     let title = format!("V{}  {label}", i + 2);
-    let button = info(title.clone()).id(("scene-track-label", i));
+    let button = info(label.to_owned()).id(("scene-track-label", i));
     if self.comparison.active() || self.comparing_versions() {
       return button.tooltip(hint(title));
     }

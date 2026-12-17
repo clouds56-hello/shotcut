@@ -212,11 +212,12 @@ impl Review {
           .flex()
           .items_center()
           .flex_none()
-          .gap_1()
+          .gap(px(2.))
           .w(px(gutter))
-          .pr_1()
+          .pr(px(2.))
           .text_color(rgb(active.map_or(MUTED, layer_color)))
           .child(toggle)
+          .child(self.track_number_button(&t.id, i + 2, &label, cx))
           .child(header),
       );
       let mut bars = div()

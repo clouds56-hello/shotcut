@@ -328,6 +328,8 @@ Use `{"op":"media_pool","action":"reveal"}` to show the current clip among its r
 
 Use `{"op":"media_pool","action":"reveal","shot_id":"turn","destination":"files"}` to find a specific shot's recording without seeking. Both fields are optional. The default destination is `clips`. The command works with the Media Pool hidden and from the Edit Index. Pass `if_timeline` to guard the request. After a rendered wait, `state.view.library_reveal` contains `source_file`, `clip_id` and one-based `row` in the filtered results. A later search can hide this result, in which case `row` is null.
 
+Click the video track number or use `{"op":"media_pool","action":"track","track":"overlay"}` to browse a track by ID. Use `primary` for V1. The list follows the playhead without seeking or changing the inspector. Read `state.view.library_reveal.track` and its one-based `row`, which is null for an empty or filtered-out target. Changing sequences ends this lookup. For a read-only search, including another sequence, use `{"op":"scene","action":"placements","track":"overlay","query":"v3 title"}`. See [placement search](scene.md#review-a-frame).
+
 Send `{"op":"media_pool","action":"back"}` to return to the list, search, scroll position and pool visibility from before the first lookup. Subsequent finds replace the target and keep that return point. Manually choosing a pool tab, another recording or the Edit Index leaves lookup mode.
 
 The V1 context menu offers the same two destinations. Agents can call `reveal` directly. To display the menu, use `{"op":"media_pool","action":"menu","shot_id":"turn"}`. Omit `shot_id` to dismiss it. Read `state.view.source_menu` for the targeted shot and clip IDs and the highlighted choice. The menu closes when the shot changes under it.
