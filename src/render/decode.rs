@@ -192,6 +192,51 @@ impl Sources {
   }
 }
 
+/// Independent clocks for overlapping tracks cannot share the two V1 slots.
+pub(super) struct Stream {
+  decoder: Option<Decoder>,
+  hardware: bool,
+}
+
+impl Stream {
+  pub fn new(hardware: bool) -> Self {
+    Self {
+      decoder: None,
+      hardware,
+    }
+  }
+  pub fn sample(
+    &mut self,
+    path: &Path,
+    at: f64,
+    width: u32,
+    cancel: &AtomicBool,
+  ) -> Result<(), String> {
+    check(cancel)?;
+    let mut decode = |hw| {
+      if self.decoder.as_ref().is_none_or(|d| d.needs_seek(at)) {
+        self.decoder = Some(Decoder::open(path, 0, at, width, hw)?);
+      }
+      self.decoder.as_mut().unwrap().advance(at, cancel)
+    };
+    match decode(self.hardware) {
+      Err(_) if self.hardware => {
+        check(cancel)?;
+        self.hardware = false;
+        self.decoder = None;
+        let mut decoder = Decoder::open(path, 0, at, width, false)?;
+        decoder.advance(at, cancel)?;
+        self.decoder = Some(decoder);
+        Ok(())
+      }
+      r => r,
+    }
+  }
+  pub fn frame(&self) -> Option<&Frame> {
+    self.decoder.as_ref().map(|d| &d.frame)
+  }
+}
+
 struct Pending {
   row: usize,
   ms: f64,

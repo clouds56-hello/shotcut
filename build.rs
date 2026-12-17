@@ -8,7 +8,7 @@ fn main() {
   let mut objects = vec![];
   let arch = env::var("CARGO_CFG_TARGET_ARCH").unwrap();
   let arch = if arch == "aarch64" { "arm64" } else { &arch };
-  for name in ["compositor", "mesh"] {
+  for name in ["compositor", "mesh", "scene"] {
     let file = format!("src/{name}/device.m");
     println!("cargo:rerun-if-changed={file}");
     let object = out.join(format!("{name}.o"));
@@ -51,6 +51,7 @@ fn main() {
     "AVFoundation",
     "ImageIO",
     "CoreGraphics",
+    "CoreText",
   ] {
     println!("cargo:rustc-link-lib=framework={framework}");
   }

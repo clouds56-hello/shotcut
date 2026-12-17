@@ -1,0 +1,368 @@
+//! The inspector and socket both commit a whole batch through the existing
+//! edit recipe. A layer selection or a source preview never creates a revision.
+mod view;
+use super::*;
+use crate::scene::{Camera, CameraKey, Placement, Source, Stage, Track};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use serde_json::{Value, json};
+use std::collections::HashMap;
+pub(super) use view::Selection;
+
+#[derive(Deserialize)]
+#[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
+enum Request {
+  List,
+  Sample {
+    time_ms: Option<u64>,
+  },
+  Assets,
+  Pin {
+    sequence_id: Option<String>,
+    revision: Option<u64>,
+    motion_id: Option<String>,
+    #[serde(default)]
+    use_preview: bool,
+  },
+  ImportFrames {
+    paths: Vec<PathBuf>,
+    fps: u32,
+  },
+  Apply {
+    edits: Vec<Change>,
+    #[serde(default)]
+    dry_run: bool,
+    if_effects: Option<String>,
+  },
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
+pub(super) enum Change {
+  Replace {
+    scene: Box<Stage>,
+  },
+  Clear,
+  Camera {
+    camera: Camera,
+    keys: Option<Vec<CameraKey>>,
+  },
+  Primary {
+    patch: Value,
+  },
+  Track {
+    id: String,
+    name: Option<String>,
+    hidden: Option<bool>,
+  },
+  Insert {
+    track: String,
+    placement: Box<Placement>,
+  },
+  Patch {
+    id: String,
+    patch: Value,
+  },
+  Remove {
+    id: String,
+  },
+  RemoveTrack {
+    id: String,
+  },
+  Reorder {
+    track: String,
+    index: usize,
+  },
+  Move {
+    id: String,
+    track: String,
+    start_ms: u64,
+  },
+}
+
+fn patch<T: Serialize + DeserializeOwned>(target: &mut T, patch: Value) -> Result<(), String> {
+  let mut value = json!(&target);
+  if patch.get("source").is_some_and(|s| s.get("kind").is_some())
+    && let Some(fields) = value.as_object_mut()
+  {
+    fields.remove("source");
+  }
+  studio::merge(&mut value, patch)?;
+  *target = serde_json::from_value(value).map_err(|e| format!("Invalid scene patch. {e}"))?;
+  Ok(())
+}
+
+fn take_item(stage: &mut Stage, id: &str) -> Result<Placement, String> {
+  for track in &mut stage.tracks {
+    if let Some(i) = track.placements.iter().position(|p| p.id == id) {
+      return Ok(track.placements.remove(i));
+    }
+  }
+  Err("Unknown placement.".into())
+}
+
+impl Change {
+  fn apply(self, scene: &mut Stage) -> Result<(), String> {
+    match self {
+      Self::Replace { scene: s } => *scene = *s,
+      Self::Clear => *scene = Stage::default(),
+      Self::Camera { camera, keys } => {
+        scene.camera = camera;
+        if let Some(keys) = keys {
+          scene.camera_keys = keys;
+        }
+      }
+      Self::Primary { patch: p } => patch(&mut scene.primary, p)?,
+      Self::Track { id, name, hidden } => {
+        if let Some(t) = scene.tracks.iter_mut().find(|t| t.id == id) {
+          if let Some(name) = name {
+            t.name = name;
+          }
+          if let Some(hidden) = hidden {
+            t.hidden = hidden;
+          }
+        } else {
+          scene.tracks.push(Track {
+            id,
+            name: name.unwrap_or_default(),
+            hidden: hidden.unwrap_or(false),
+            placements: vec![],
+          });
+        }
+      }
+      Self::Insert { track, placement } => {
+        let t = scene
+          .tracks
+          .iter_mut()
+          .find(|t| t.id == track)
+          .ok_or("Unknown track.")?;
+        t.placements.push(*placement);
+      }
+      Self::Patch { id, patch: p } => {
+        let item = scene.placement_mut(&id)?;
+        patch(item, p)?;
+        if item.id != id {
+          return Err("Placement IDs are immutable.".into());
+        }
+      }
+      Self::Remove { id } => {
+        take_item(scene, &id)?;
+      }
+      Self::RemoveTrack { id } => {
+        let i = scene
+          .tracks
+          .iter()
+          .position(|t| t.id == id)
+          .ok_or("Unknown track.")?;
+        scene.tracks.remove(i);
+      }
+      Self::Reorder { track, index } => {
+        let i = scene
+          .tracks
+          .iter()
+          .position(|t| t.id == track)
+          .ok_or("Unknown track.")?;
+        if index >= scene.tracks.len() {
+          return Err("Track index is outside the stack.".into());
+        }
+        let t = scene.tracks.remove(i);
+        scene.tracks.insert(index, t);
+      }
+      Self::Move {
+        id,
+        track,
+        start_ms,
+      } => {
+        let mut item = take_item(scene, &id)?;
+        let duration = item
+          .end_ms
+          .checked_sub(item.start_ms)
+          .ok_or("Invalid placement duration.")?;
+        item.start_ms = start_ms;
+        item.end_ms = start_ms
+          .checked_add(duration)
+          .ok_or("Invalid placement end.")?;
+        Self::Insert {
+          track,
+          placement: Box::new(item),
+        }
+        .apply(scene)?;
+      }
+    }
+    Ok(())
+  }
+}
+
+impl Review {
+  pub(super) fn agent_scene(
+    &mut self,
+    parked: Option<&str>,
+    mut command: Value,
+    cx: &mut Context<Self>,
+  ) -> Result<Value, String> {
+    command
+      .as_object_mut()
+      .ok_or("Invalid command.")?
+      .remove("op");
+    let request: Request =
+      serde_json::from_value(command).map_err(|e| format!("Invalid scene request. {e}"))?;
+    let view = self.edit_view(parked);
+    let current = &view.tape.recipe;
+    let at = view.position.min(view.tape.duration().saturating_sub(1));
+    match request {
+      Request::List => Ok(json!({
+        "sequence_id":view.tape.sequence_id,"duration_ms":view.tape.duration(),
+        "timeline_id":view.timeline_id(),"effects_id":control::fingerprint(current),
+        "scene":current.scene.as_deref().cloned().unwrap_or_default()
+      })),
+      Request::Assets => {
+        let motion = if let Some(path) = &self.mesh_path {
+          crate::mesh::Book::load(path).map_err(|e|e.to_string())?.shots.into_iter().map(|s|json!({
+            "id":s.id,"label":s.label,"frames":s.frames,"fps":s.rate,"source_frame":s.start_frame,
+            "parameters":s.parameters.iter().map(|p| &p.id).collect::<Vec<_>>(),
+            "layers":s.layers.iter().map(|l| &l.id).collect::<Vec<_>>()
+          })).collect::<Vec<_>>()
+        } else {
+          vec![]
+        };
+        let sequences = self
+          .project
+          .iter()
+          .flat_map(|p| &p.sequences)
+          .map(|s| {
+            json!({
+              "id":s.sequence_id,"name":s.name,"head":self.drafts.book.head_revision(&s.sequence_id)
+            })
+          })
+          .collect::<Vec<_>>();
+        Ok(json!({"animations":motion,"sequences":sequences}))
+      }
+      Request::Pin {
+        sequence_id,
+        revision,
+        motion_id,
+        use_preview,
+      } => {
+        let source = match (sequence_id, motion_id) {
+          (Some(id), None) if !use_preview => {
+            let snapshot = self.drafts.book.pinned(&self.clips_dir, &id, revision)?;
+            Source::Sequence {
+              snapshot: Box::new(snapshot),
+            }
+          }
+          (None, Some(id)) if revision.is_none() => {
+            let animation = self.pin_motion(&id, use_preview)?;
+            Source::Animation { animation }
+          }
+          _ => return Err("Choose one motion_id or one sequence_id and revision.".into()),
+        };
+        let clips = view
+          .clips
+          .iter()
+          .map(|c| (c.segment_id.as_str(), c))
+          .collect();
+        Ok(json!({"duration_ms":source.duration(&clips)?,"source":source}))
+      }
+      Request::ImportFrames { paths, fps } => {
+        let source = crate::scene::assets::import_frames(&self.clips_dir, &paths, fps)
+          .map_err(|e| e.to_string())?;
+        Ok(json!({"duration_ms":source.duration(&HashMap::new())?,"source":source}))
+      }
+      Request::Sample { time_ms } => {
+        let at = time_ms.unwrap_or(at);
+        if at >= view.tape.duration() {
+          return Err("Choose a time inside the sequence.".into());
+        }
+        let default = Stage::default();
+        let stage = current.scene.as_deref().unwrap_or(&default);
+        let camera = stage.camera_at(at);
+        let clips = view
+          .clips
+          .iter()
+          .map(|c| (c.segment_id.as_str(), c))
+          .collect();
+        let mut layers = vec![];
+        let primary = stage.primary.pose_at(at);
+        let mut order = vec![];
+        if !stage.primary.hidden && primary.opacity > 0. {
+          order.push(("primary", stage.primary.sort_depth(&primary, camera, true)))
+        }
+        for track in &stage.tracks {
+          for p in &track.placements {
+            if let Some(local) = p.local(at) {
+              let pose = p.surface.pose_at(local);
+              if !track.hidden && !p.surface.hidden && pose.opacity > 0. {
+                order.push((p.id.as_str(), p.surface.sort_depth(&pose, camera, false)))
+              }
+              let ms = p.time.source_ms(local, p.source.duration(&clips)?);
+              layers.push(json!({
+                "id":p.id,"track":track.id,"hidden":track.hidden||p.surface.hidden,
+                "time_ms":local,"source_ms":ms,"pose":pose,
+                "projection":pose.project(camera,p.surface.world,16./9.)
+              }));
+            }
+          }
+        }
+        order.sort_by(|a, b| b.1.total_cmp(&a.1));
+        Ok(json!({"time_ms":at,"camera":camera,"layers":layers,
+           "composite_order":order.into_iter().map(|x|x.0).collect::<Vec<_>>(),
+           "primary":{"pose":primary,"projection":primary.project(camera,stage.primary.world,16./9.),"hidden":stage.primary.hidden}}))
+      }
+      Request::Apply {
+        edits,
+        dry_run,
+        if_effects,
+      } => {
+        if if_effects.is_some_and(|v| v != control::fingerprint(current)) {
+          return Err("Effects have changed. Read the latest scene first.".into());
+        }
+        self.edit_scene(parked, edits, dry_run, cx)
+      }
+    }
+  }
+
+  pub(super) fn edit_scene(
+    &mut self,
+    parked: Option<&str>,
+    edits: Vec<Change>,
+    dry_run: bool,
+    cx: &mut Context<Self>,
+  ) -> Result<Value, String> {
+    if edits.is_empty() || edits.len() > 512 {
+      return Err("Use 1 to 512 scene edits.".into());
+    }
+    let view = self.edit_view(parked);
+    if parked.is_none() && self.preview.is_none() {
+      return Err("Open a sequence to edit its scene.".into());
+    }
+    let mut stage = view
+      .tape
+      .recipe
+      .scene
+      .as_deref()
+      .cloned()
+      .unwrap_or_default();
+    for edit in edits {
+      edit.apply(&mut stage)?;
+    }
+    for track in &mut stage.tracks {
+      track.placements.sort_by_key(|p| p.start_ms);
+    }
+    stage.check_inputs(view.tape.sequence_id.as_deref(), view.clips)?;
+    stage
+      .check_assets(&self.clips_dir)
+      .map_err(|e| e.to_string())?;
+    let mut next = view.tape.recipe.clone();
+    let count = stage.entries().count();
+    let tracks = stage.tracks.len();
+    next.scene = (stage != Stage::default()).then(|| Box::new(stage));
+    let changed = next != view.tape.recipe;
+    let effects_id = control::fingerprint(&next);
+    if changed && !dry_run {
+      self.apply_recipe(parked, next, None, cx)?;
+    }
+    Ok(
+      json!({"applied":changed&&!dry_run,"changed":changed,"placements":count,"tracks":tracks,
+      "effects_id":effects_id,"timeline_id":self.edit_view(parked).timeline_id()}),
+    )
+  }
+}

@@ -2,6 +2,8 @@
 
 Clip Review lets an editing agent assemble a rough cut while a reviewer watches the same timeline in a native macOS window. The viewer uses [Zed GPUI](https://github.com/zed-industries/gpui) with AVFoundation and a Metal compositor.
 
+Every sequence has a [16:9 scene](docs/scene.md). The primary edit supplies timing and audio. Add independently timed clips, pinned sequences, animated artwork, transparent image sequences, lights and titles. Use the layers button to see how these inputs combine in Program.
+
 Use [Motion review](docs/mesh.md) to inspect animated layers next to the original recording or the same composition without mesh deformation. Open a study with `--mesh` or press **Shift-Y** in a project with an attached study.
 
 ## Control the viewer from code

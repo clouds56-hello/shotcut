@@ -35,7 +35,7 @@ fn supports_target(command: &Value) -> bool {
   match command["op"].as_str() {
     Some(
       "timeline" | "timeline_marks" | "edit_index" | "trim" | "move" | "remove" | "undo" | "redo"
-      | "shot" | "transition" | "speed" | "camera",
+      | "shot" | "transition" | "speed" | "camera" | "scene",
     ) => true,
     Some("edit") => matches!(action, "save" | "export"),
     Some("assets") => matches!(action, "insert_image" | "set_music"),

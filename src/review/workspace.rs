@@ -229,6 +229,7 @@ impl Review {
       .border_color(rgb(0x08090a))
       .child(self.library_tabs(true, cx))
       .children(self.mesh_button(cx))
+      .children(self.scene_button(cx))
       .child(
         folder(
           "clips-dir",

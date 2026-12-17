@@ -28,7 +28,7 @@ fn prepare(v: &mut Viewer, id: &Value) {
   assert_eq!(v.state["assets"]["selected"]["asset_id"], *id);
 }
 
-fn completed_render(v: &Viewer, job: &Value) -> Value {
+pub(super) fn completed_render(v: &Viewer, job: &Value) -> Value {
   let deadline = Instant::now() + Duration::from_secs(25);
   loop {
     let reply = v.call(json!({"op":"render","action":"status","id":job["id"]}));

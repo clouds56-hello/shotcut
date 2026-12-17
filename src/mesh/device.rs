@@ -27,6 +27,7 @@ unsafe extern "C" {
     draws: *const Packet,
     layers: usize,
     sigma: f32,
+    transparent: u32,
     pixels: *mut u8,
     capacity: usize,
   ) -> i32;
@@ -76,6 +77,16 @@ impl Device {
   }
 
   pub fn render(&mut self, shot: &Shot, draw: &Draw, animated: bool) -> Result<Frame> {
+    self.render_alpha(shot, draw, animated, false)
+  }
+
+  pub(super) fn render_alpha(
+    &mut self,
+    shot: &Shot,
+    draw: &Draw,
+    animated: bool,
+    transparent: bool,
+  ) -> Result<Frame> {
     let [width, height] = shot.reference_size;
     let mut bgra = vec![0; width as usize * height as usize * 4];
     let mut vertices = Vec::new();
@@ -115,6 +126,7 @@ impl Device {
         layers.as_ptr(),
         layers.len(),
         sigma,
+        transparent as u32,
         bgra.as_mut_ptr(),
         bgra.len(),
       )

@@ -8,6 +8,8 @@ In a [project](agent.md#work-in-one-project), use `{"op":"project","action":"ope
 
 An optional `mix` is a rendered soundtrack timed to the original shot list. The original cut plays it solo at 100%. When a trim, move or removal changes that timing, the viewer switches to source audio and the optional `music` track at 70%. Saved versions remember their own audio settings. Wait for music to load before saving.
 
+Use [scene.apply](scene.md) for multi-track picture edits. The timeline response includes scene counts, and each project clip lists `layer_uses` separately from its V1 `project_uses`.
+
 ## Start a sequence
 
 Start in Clips to open saved edits or picks. Use `compare_timeline` directly from an open project sequence.

@@ -100,7 +100,7 @@ impl Review {
     if self.studio.timeline_options || self.studio.playback_options {
       available -= OPTIONS_HEIGHT;
     }
-    available -= navigator::HEIGHT;
+    available -= navigator::HEIGHT + self.layer_height();
     if self.panel_layout(size.width).notes_below {
       available -= 112.;
     }

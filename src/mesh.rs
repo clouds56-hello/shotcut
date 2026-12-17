@@ -1,6 +1,8 @@
 //! Local artwork, motion tracks and GPU-independent geometry. All mesh offsets
 //! are relative to the unposed sprite, before the shot's camera transform.
+mod asset;
 mod device;
+pub(crate) use asset::Animator;
 #[cfg(test)]
 mod tests;
 mod worker;
@@ -15,13 +17,13 @@ use std::{
   path::{Component, Path, PathBuf},
 };
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 struct Manifest {
   schema_version: u32,
   shots: Vec<Entry>,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 struct Entry {
   id: String,
   label: String,
@@ -32,21 +34,21 @@ struct Entry {
   meshes: Vec<Mesh>,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 pub struct Parameter {
   pub id: String,
   pub label: String,
   pub samples: Vec<f32>,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 struct Mesh {
   layer: String,
   grid: [usize; 2],
   targets: Vec<Target>,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 struct Target {
   parameter: String,
   offsets: Vec<[f32; 2]>,
@@ -54,7 +56,7 @@ struct Target {
   index: usize,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 pub struct Layer {
   pub id: String,
   pub label: String,
@@ -68,13 +70,13 @@ pub struct Layer {
   mesh: Option<Mesh>,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 struct Dimensions {
   width: u32,
   height: u32,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 struct Key {
   frame: usize,
   x: f32,
@@ -84,7 +86,7 @@ struct Key {
   opacity: f32,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 struct Focus {
   sigma: f32,
   hold_through: usize,
@@ -92,7 +94,7 @@ struct Focus {
   soft_by: Option<usize>,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 pub struct Shot {
   schema_version: u32,
   pub id: String,

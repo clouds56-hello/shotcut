@@ -162,7 +162,7 @@ impl History {
     Ok(())
   }
 
-  fn read(&self, root: &Path, revision: u64) -> Result<Edit> {
+  pub(super) fn read(&self, root: &Path, revision: u64) -> Result<Edit> {
     self.info(revision)?;
     let mut edit = resources::thaw(&open(&self.path, false)?, root, revision)?;
     edit.parent_version = edit.parent_version.map(|v| self.numbers.display(v));

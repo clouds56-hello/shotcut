@@ -333,6 +333,38 @@ impl Review {
     self.apply_mesh(Action::Open, w, cx);
   }
 
+  pub(super) fn pin_motion(
+    &self,
+    id: &str,
+    use_preview: bool,
+  ) -> Result<crate::scene::Animation, String> {
+    if use_preview {
+      let p = self
+        .mesh
+        .as_ref()
+        .filter(|p| p.shot().id == id)
+        .ok_or("Preview the requested animation first.")?;
+      return p
+        .shot()
+        .freeze(&self.clips_dir, Some(&p.draw))
+        .map_err(|e| e.to_string());
+    }
+    let book = Book::load(
+      self
+        .mesh_path
+        .as_deref()
+        .ok_or("No motion study attached.")?,
+    )
+    .map_err(|e| e.to_string())?;
+    book
+      .shots
+      .iter()
+      .find(|s| s.id == id)
+      .ok_or("Unknown animation.")?
+      .freeze(&self.clips_dir, None)
+      .map_err(|e| e.to_string())
+  }
+
   pub(super) fn mesh_state(&self, details: bool) -> Value {
     self.mesh.as_ref().map_or_else(
       || json!({"open":false,"attached":self.mesh_path.is_some()}),

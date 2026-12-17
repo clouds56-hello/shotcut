@@ -16,6 +16,9 @@ impl Review {
       .border_l_1()
       .border_color(rgb(BASE))
       .bg(rgb(PANEL));
+    if let Some(selected) = self.scene_target() {
+      return panel.child(self.scene_panel(selected, cx));
+    }
     let Some(info) = self.shot_readout() else {
       return panel;
     };

@@ -12,25 +12,47 @@ pub(in crate::review) struct Placement {
   pub retained: Range<u64>,
 }
 
+// Spatial inputs are referenced by the outer placement, including every
+// picture source inside a pinned revision. They have no V1 shot number.
+#[derive(Debug, PartialEq, Eq, Serialize)]
+pub(in crate::review) struct LayerUse {
+  sequence_id: String,
+  track: String,
+  placement: String,
+  start_ms: u64,
+  end_ms: u64,
+}
+
 #[derive(Default, PartialEq, Eq)]
 pub(in crate::review) enum ClipUses {
   #[default]
   Folder,
-  Project(HashMap<String, Vec<Placement>>),
+  Project {
+    shots: HashMap<String, Vec<Placement>>,
+    layers: HashMap<String, Vec<LayerUse>>,
+  },
 }
 
 impl ClipUses {
   pub(in crate::review) fn placements(&self, clip: &Clip) -> Option<&[Placement]> {
     match self {
       Self::Folder => None,
-      Self::Project(map) => Some(map.get(&clip.segment_id).map_or(&[], Vec::as_slice)),
+      Self::Project { shots, .. } => Some(shots.get(&clip.segment_id).map_or(&[], Vec::as_slice)),
+    }
+  }
+
+  pub(in crate::review) fn layers(&self, clip: &Clip) -> &[LayerUse] {
+    match self {
+      Self::Folder => &[],
+      Self::Project { layers, .. } => layers.get(&clip.segment_id).map_or(&[], Vec::as_slice),
     }
   }
 
   pub(in crate::review) fn used(&self, clip: &Clip) -> bool {
-    self
-      .placements(clip)
-      .map_or_else(|| !clip.used_in.is_empty(), |uses| !uses.is_empty())
+    self.placements(clip).map_or_else(
+      || !clip.used_in.is_empty(),
+      |uses| !uses.is_empty() || !self.layers(clip).is_empty(),
+    )
   }
 }
 impl Review {
@@ -51,6 +73,7 @@ impl Review {
       return ClipUses::Folder;
     };
     let mut map: HashMap<String, Vec<Placement>> = HashMap::new();
+    let mut layers: HashMap<String, Vec<LayerUse>> = HashMap::new();
     for sequence in &project.sequences {
       let id = &sequence.sequence_id;
       let add = |(row, (clip_id, shot_id, retained)): (usize, (&str, &str, Range<u64>))| {
@@ -61,7 +84,7 @@ impl Review {
           retained,
         });
       };
-      if let Some(tape) = self.working_tape(id) {
+      let stage = if let Some(tape) = self.working_tape(id) {
         let clips = &self.library.clips;
         tape
           .shots()
@@ -75,8 +98,10 @@ impl Review {
           })
           .enumerate()
           .for_each(add);
+        tape.recipe.scene.as_deref()
       } else if let Some((edit, _)) = self.latest_edit(id) {
         edit.retained_shots().enumerate().for_each(add);
+        edit.effects.scene.as_deref()
       } else {
         sequence
           .shots
@@ -84,9 +109,29 @@ impl Review {
           .map(|s| (s.clip_id.as_str(), s.shot_id.as_str(), s.start_ms..s.end_ms))
           .enumerate()
           .for_each(add);
+        None
+      };
+      for track in stage.into_iter().flat_map(|stage| &stage.tracks) {
+        for p in &track.placements {
+          let mut inputs = p.source.inputs();
+          inputs.sort_unstable();
+          inputs.dedup();
+          for clip_id in inputs {
+            layers
+              .entry(clip_id.to_owned())
+              .or_default()
+              .push(LayerUse {
+                sequence_id: id.clone(),
+                track: track.id.clone(),
+                placement: p.id.clone(),
+                start_ms: p.start_ms,
+                end_ms: p.end_ms,
+              });
+          }
+        }
       }
     }
-    ClipUses::Project(map)
+    ClipUses::Project { shots: map, layers }
   }
 
   // All three browsers share the working placements. Rebuild on edits,

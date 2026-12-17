@@ -3,6 +3,7 @@
 mod browser;
 mod cadence;
 mod commands;
+pub(super) use commands::merge;
 mod inspector;
 pub(super) use browser::{Destination, IndexFilter, PoolItem, PoolMode, PoolRequest, Scope};
 pub(super) use inspector::Section;
@@ -254,7 +255,15 @@ impl Review {
     } else {
       None
     };
+    let stack = render::Bindings::compile(
+      &recipe,
+      target.clips,
+      root,
+      &self.clips_dir,
+      target.tape.sequence_id.as_deref(),
+    )?;
     Ok(render::Plan {
+      stack,
       shots,
       timeline: target.tape.timing().clone(),
       recipe,

@@ -109,10 +109,19 @@ pub(super) fn key(
 ) -> Result<String, String> {
   let mut key = Key::new("video-1");
   key.add(&(width, hardware, FPS, pictures))?;
+  if pictures.iter().any(|p| p.program)
+    && let Some(stage) = &plan.recipe.scene
+  {
+    key.add(&("scene-1", stage))?;
+    plan.stack.key(&mut key)?;
+  }
   let mut rows = BTreeSet::new();
   let mut luts = BTreeSet::new();
   for p in pictures {
     for image in std::iter::once(&p.first).chain(&p.second) {
+      if p.program && plan.recipe.scene.as_ref().is_some_and(|s| s.primary.hidden) {
+        continue;
+      }
       rows.insert(image.row);
       if let Some(name) = &image.layer.grade.filters.lut
         && !p.framing

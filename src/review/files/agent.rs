@@ -314,6 +314,7 @@ impl Review {
                   json!({"clip_id":c.segment_id,"start_ms":c.start_ms,"end_ms":c.end_ms});
                 if let Some(shots) = uses.placements(c) {
                   clip["project_uses"] = json!(shots);
+                  clip["layer_uses"] = json!(uses.layers(c));
                 }
                 clip
               })

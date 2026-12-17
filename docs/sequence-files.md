@@ -4,6 +4,8 @@ A workspace contains a small JSON manifest named `project.cutproj` and one SQLit
 
 Each document includes the shot lists, retained source ranges, camera, timing, transitions, grades, effects, music settings, used clip metadata, source fingerprints, embedded soundtracks and LUTs. It also stores sequence note changes and references to successful renders. Keep these files private. A single document can contain multiple historical mixes and review text. Original video files, rendered movies, source review flags and the unused library stay external. Playback position, pending cut comparisons and session undo stacks belong to the viewer.
 
+[Scene edits](scene.md) live inside the same revisions as the primary cut. A nested sequence stores a snapshot of its picture edit, including the source revision and a content digest. Scene artwork, rig data and RGBA frames are embedded by digest. Clip media stays linked and uses the same verification and relinking rules as the primary edit. A saved parent can reopen without the child document, animation study or original render folder. Keep the linked recordings and install any custom title fonts on the playback machine.
+
 ### Photos in a sequence
 
 The first placement writes one clip JSON with the original filename and `image_sha256`. Its 60-second source interval allows independent trims on repeated placements. The retained range controls how long the viewer holds each picture. A portable document embeds the original photo and music used by its revisions, including any metadata in the original files. Keep documents private even after removing a shot from the current cut.

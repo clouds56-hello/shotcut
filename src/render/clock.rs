@@ -3,8 +3,12 @@ use super::FPS;
 use std::ops::Range;
 
 pub(crate) fn frame_at(ms: u64) -> u64 {
+  frame_at_rate(ms, FPS)
+}
+
+pub(crate) fn frame_at_rate(ms: u64, fps: u64) -> u64 {
   // Frame n starts at floor(n * 1000 / FPS), including 33 and 66 ms.
-  (((u128::from(ms) + 1) * u128::from(FPS) - 1) / 1000) as u64
+  (((u128::from(ms) + 1) * u128::from(fps) - 1) / 1000) as u64
 }
 
 pub(crate) fn frame_start(frame: u64) -> u64 {
@@ -32,6 +36,17 @@ pub(crate) fn reverse_block_start(lower: u64, end: u64, max_frames: u64) -> u64 
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  #[test]
+  fn image_sequence_clocks_agree_with_integer_frame_boundaries() {
+    for fps in [12, 24, 25, 30, 48, 60, 120] {
+      for n in 1..3601 {
+        let start = n * 1000 / fps;
+        assert_eq!(frame_at_rate(start, fps), n);
+        assert_eq!(frame_at_rate(start - 1, fps), n - 1);
+      }
+    }
+  }
 
   #[test]
   fn resuming_at_any_frame_stays_on_the_full_sequence_clock() {

@@ -5,7 +5,9 @@ pub(crate) mod clock;
 mod decode;
 mod mix;
 mod process;
+mod stack;
 mod still;
+pub(crate) use stack::Bindings;
 pub(crate) use still::encode_still;
 
 use crate::compositor::{Compositor, Grade, Guide, Input, Layer, Scene};
@@ -32,6 +34,7 @@ pub struct Plan {
   pub recipe: Recipe,
   pub music: Option<Music>,
   pub lut_dir: PathBuf,
+  pub stack: Bindings,
 }
 
 #[derive(Clone, Debug)]
@@ -212,6 +215,8 @@ impl Shot {
 // reaches the GPU, including guide selection and both sides of a transition.
 #[derive(Serialize)]
 struct Picture {
+  #[serde(skip)]
+  program: bool,
   time_ms: u64,
   first: Image,
   second: Option<Image>,
@@ -329,6 +334,7 @@ impl Plan {
       None
     };
     Ok(Picture {
+      program,
       time_ms,
       first,
       second: if program {
@@ -361,6 +367,9 @@ pub(crate) struct Renderer<'a> {
   plan: &'a Plan,
   compositor: Compositor,
   sources: decode::Sources,
+  stack: Option<stack::Mixer<'a>>,
+  nested: bool,
+  hardware: bool,
   width: u32,
   height: u32,
 }
@@ -382,7 +391,9 @@ impl<'a> Renderer<'a> {
     cancel: &AtomicBool,
   ) -> Result<Frame, String> {
     let picture = self.plan.picture(time_ms, view)?;
-    self.sources.prepare_paused(self.plan, &picture, cancel)?;
+    if !self.skip_primary(&picture) {
+      self.sources.prepare_paused(self.plan, &picture, cancel)?;
+    }
     self.draw(&picture, cancel)
   }
 
@@ -406,7 +417,9 @@ impl<'a> Renderer<'a> {
     let picture = self.plan.picture(time_ms, view)?;
     let frame = self.draw(&picture, cancel)?;
     check(cancel)?;
-    if let Some(point) = self.plan.next_input(&picture, view, end) {
+    if !self.skip_primary(&picture)
+      && let Some(point) = self.plan.next_input(&picture, view, end)
+    {
       self.sources.prepare(self.plan, point, stats);
     }
     Ok(frame)
@@ -455,13 +468,86 @@ impl<'a> Renderer<'a> {
       plan,
       compositor: Compositor::new(&plan.lut_dir)?,
       sources: decode::Sources::new(width, hardware),
+      stack: None,
+      nested: false,
+      hardware,
       width,
       height,
     })
   }
 
+  fn skip_primary(&self, p: &Picture) -> bool {
+    p.program
+      && self
+        .plan
+        .recipe
+        .scene
+        .as_ref()
+        .is_some_and(|s| s.primary.hidden)
+  }
+
   fn draw(&mut self, p: &Picture, cancel: &AtomicBool) -> Result<Frame, String> {
     check(cancel)?;
+    let Some(stage) = self.plan.recipe.scene.as_deref().filter(|_| p.program) else {
+      return self.primary(p, cancel, &p.global);
+    };
+    let primary = if stage.primary.hidden {
+      None
+    } else {
+      Some(self.primary(p, cancel, &Grade::default())?)
+    };
+    if self.stack.is_none() {
+      self.stack = Some(stack::Mixer::new(
+        self.plan,
+        self.width,
+        self.height,
+        self.hardware,
+      )?);
+    }
+    let mut frame =
+      self
+        .stack
+        .as_mut()
+        .unwrap()
+        .draw(stage, p.time_ms, primary.as_ref(), self.nested, cancel)?;
+    if p.global != Grade::default() {
+      // Apply the sequence look once, after all visible tracks.
+      let mut bgra = self.compositor.render(Scene {
+        width: self.width,
+        height: self.height,
+        time_ms: p.time_ms,
+        first: Input {
+          width: self.width,
+          height: self.height,
+          bgra: &frame.bgra,
+          layer: &Layer::default(),
+        },
+        second: None,
+        transition: TransitionKind::Cut,
+        progress: 0.,
+        global: &p.global,
+        framing: false,
+        guide: None,
+      })?;
+      if self.nested {
+        for (out, src) in bgra
+          .as_chunks_mut::<4>()
+          .0
+          .iter_mut()
+          .zip(frame.bgra.as_chunks::<4>().0)
+        {
+          out[3] = src[3];
+          for c in &mut out[..3] {
+            *c = (*c).min(src[3])
+          }
+        }
+      }
+      frame.bgra = bgra;
+    }
+    Ok(frame)
+  }
+
+  fn primary(&mut self, p: &Picture, cancel: &AtomicBool, global: &Grade) -> Result<Frame, String> {
     let (a, b) = self.sources.read(self.plan, p, cancel)?;
     let bgra = self.compositor.render(Scene {
       width: self.width,
@@ -475,7 +561,7 @@ impl<'a> Renderer<'a> {
         .map(|(image, frame)| image.input(frame)),
       transition: p.transition,
       progress: p.progress,
-      global: &p.global,
+      global,
       framing: p.framing,
       guide: p.guide,
     })?;

@@ -1,0 +1,135 @@
+# Compose a sequence
+
+Every sequence has a 16:9 output canvas. Existing single-track edits open with a full-frame primary picture and a neutral camera. V1 continues to define the output duration, cuts, transitions, shot framing, audio and source match. A scene adds picture tracks over that clock. Hiding V1 hides its picture only. Additional layers and child sequences contribute picture only. Mix sound on A1 and A2 in the receiving sequence.
+
+Use the layers button next to the library tabs. Choose a colored timeline span or a row in the inspector to inspect the placed source. Scroll the tracks and the layer list independently. Eye buttons change track or picture visibility in the edit. The camera button in the inspector header selects the scene camera. The camera button on a surface switches that picture between screen and world space. Numeric buttons change the constant value or write a key at the current time for an animated property group. Selecting a layer and opening the inspector are local view choices.
+
+Program displays the composite. Source and Framing show the primary shot. The same scene is used for playback, revision comparison and [rendering](render-engine.md). Documents with no spatial edits omit the scene from their stored recipe.
+
+## Start with the API
+
+Send one JSON object per request using the [local socket](agent.md). Use `capabilities` for supported actions, edits and source kinds. Read `scene.list` for the current scene, duration and guards. `scene.assets` lists available animation sources and sequence heads. `scene.sample` evaluates camera, placement time, projection, depth and blur at an output time. Its `composite_order` lists visible surfaces from back to front before clipping.
+
+```jsonl
+{"op":"scene","action":"assets"}
+{"op":"scene","action":"list"}
+{"op":"scene","action":"sample","time_ms":400}
+```
+
+### Four simultaneous views
+
+This example uses V1 for the top left picture. Replace the other three IDs with IDs from `clips`. Send the whole object in one request. Each source starts at its own in point. The bottom left runs at half speed and the bottom right loops. The primary returns to full frame at 4 seconds.
+
+```json
+{
+  "op": "scene",
+  "action": "apply",
+  "edits": [
+    {"action":"primary","patch":{"keys":[
+      {"time_ms":0,"pose":{"x":0.25,"y":0.25,"width":0.5,"height":0.5}},
+      {"time_ms":3999,"pose":{"x":0.25,"y":0.25,"width":0.5,"height":0.5}},
+      {"time_ms":4000,"pose":{}}
+    ]}},
+    {"action":"track","id":"right","name":"Detail"},
+    {"action":"insert","track":"right","placement":{
+      "id":"detail","start_ms":0,"end_ms":4000,
+      "source":{"kind":"clip","clip_id":"close"},
+      "surface":{"pose":{"x":0.75,"y":0.25,"width":0.5,"height":0.5}}
+    }},
+    {"action":"track","id":"left","name":"Wide"},
+    {"action":"insert","track":"left","placement":{
+      "id":"landscape","start_ms":0,"end_ms":4000,
+      "source":{"kind":"clip","clip_id":"wide"},"time":{"rate":0.5},
+      "surface":{"pose":{"x":0.25,"y":0.75,"width":0.5,"height":0.5}}
+    }},
+    {"action":"track","id":"lower","name":"Reverse angle"},
+    {"action":"insert","track":"lower","placement":{
+      "id":"angle","start_ms":0,"end_ms":4000,
+      "source":{"kind":"clip","clip_id":"reverse"},"time":{"repeat":true},
+      "surface":{"pose":{"x":0.75,"y":0.75,"width":0.5,"height":0.5}}
+    }}
+  ]
+}
+```
+
+Use `dry_run: true` to validate the complete batch. Supply the last `effects_id` as `if_effects`, or guard the edit with `if_timeline` or `if_revision`. A successful batch produces one undo step. A failed operation leaves the entire batch unapplied. The same commands accept `target_sequence` for a prepared background tab. Save with `{"op":"edit","action":"save"}`. A pinned source stays fixed when its original advances.
+
+## Pin a source
+
+```jsonl
+{"op":"scene","action":"pin","sequence_id":"opening","revision":3}
+{"op":"scene","action":"pin","motion_id":"walk","use_preview":true}
+{"op":"scene","action":"pin","motion_id":"walk"}
+```
+
+Each request returns `data.source` and `duration_ms`. Put the whole source in a placement. Omitting `revision` captures the current branch head. The snapshot includes its own primary edit, layers and look. Its content digest detects accidental partial edits. Use another pin and a `patch` containing the entire new `source` to change revisions. If the linked sequence has advanced, the inspector offers the current revision with a refresh button. Updating the pin preserves placement timing and transform. Cycles are rejected.
+
+A motion pin uses the [attached animation](mesh.md) and optionally its current preview settings. Close the source preview before editing its receiving sequence. The placement can override `source.animation.strengths` by parameter ID, `hidden` by layer ID and `solo` by one layer ID. Animation settings and poses are independent for each use. The original study stays editable separately.
+
+### Blender and other rendered frames
+
+Render a PNG sequence with RGBA and transparent film. Supply a sorted array of absolute local paths to `scene.import_frames`. One call accepts 1–3600 same-sized PNGs at 1–120 fps. The viewer validates and copies the images. Consecutive identical frames may share a digest. Insert the returned source as for a pin. An agent with a local request helper can send the following TypeScript.
+
+```ts
+const { data } = await request({ op: "scene", action: "import_frames", paths, fps: 24 })
+await request({
+  op: "scene", action: "apply",
+  edits: [
+    { action: "track", id: "fx", name: "Render" },
+    { action: "insert", track: "fx", placement: {
+      id: "orbit", source: data.source, start_ms: 0, end_ms: data.duration_ms,
+      surface: { world: true, pose: { z: 0.1, width: 0.4, height: 0.65 } }
+    } }
+  ]
+})
+```
+
+The sequence embeds the used frames and animation artwork by content digest. Reopening a parent requires its linked media, even if the child document is absent. Blender owns geometry, lighting and object animation inside rendered frames. Clip Review treats their result as a plane. It cannot edit a `.blend` scene, recover the hidden sides of objects or compute intersections from a depth pass.
+
+## Time, space and appearance
+
+- Track and placement IDs each have their own namespace. Keep `primary` and `camera` reserved. A track holds non-overlapping placements with inclusive `start_ms` and exclusive `end_ms`. Adjacent placements can share a boundary. A cut change can leave part of a layer outside V1. Only the interval inside V1 appears in playback and export.
+- Placement `time` accepts `in_ms`, `out_ms`, `rate` and `repeat`. Source time is relative to the clip or child start. The default speed is 1. A short source holds its last frame unless looped. For a time remap use increasing `keys` with `time_ms` and `source_ms` at rate 1. Repeated or descending source values create holds or reverse motion.
+- A surface has a base `pose` and optional `keys` of `{time_ms, pose}`. Use local placement time for overlays and output time for V1 and the camera. Keys hold complete values with defaults for omitted fields. The base supplies the start until the first key, values interpolate linearly and the last key holds.
+- X and Y are normalized center coordinates with the origin at top left. Width and height are fractions of the canvas. The default fills the frame at (0.5, 0.5). Rotation is an array of XYZ angles in degrees. Crop uses normalized left, top, right and bottom edges. Fit accepts `contain`, `cover` or `stretch`.
+- Set `world: true` for perspective. At the neutral camera (0.5, 0.5, 1) with zoom 1, a plane at Z = 0 matches the canvas. Positive Z moves toward the lens. Larger zoom narrows the field of view. Camera rotation changes the optical axis. `focus_z` locates the focus plane and `aperture` controls defocus, with zero disabling it. Depth sorting and defocus use each plane's center. A flat V1 is the backdrop. World layers draw far to near with track order breaking ties. Screen overlays draw last in track order.
+- Set `surface.mask` with `shape` of `ellipse` or `rectangle`, normalized `rect`, `feather` and `invert`. Choose `normal`, `screen`, `add` or `multiply` for `surface.blend`. Pose controls include `opacity`, `exposure`, `saturation`, `glow` and `blur`. Blur and glow sample image pixels. Use the size and color of a procedural light to set its falloff.
+- Use `text` placements for timed subtitles and titles. Use a locally installed font, a size in 1080p pixels and RGBA components in the range 0–1. The default is centered white text. Explicit line breaks are supported.
+
+```json
+{
+  "op":"scene","action":"apply","edits":[
+    {"action":"camera","camera":{"focus_z":0,"aperture":6},"keys":[
+      {"time_ms":1800,"camera":{"x":0.53,"zoom":1.08,"focus_z":0.2,"aperture":6}}
+    ]},
+    {"action":"track","id":"light"},
+    {"action":"insert","track":"light","placement":{
+      "id":"sun","start_ms":0,"end_ms":2000,"source":{"kind":"light","color":[1,0.6,0.2,0.6]},
+      "surface":{"world":true,"blend":"screen","pose":{"x":0.25,"y":0.3,"width":0.4,"height":0.6,"z":0.2}}
+    }},
+    {"action":"track","id":"type"},
+    {"action":"insert","track":"type","placement":{
+      "id":"line","start_ms":300,"end_ms":1800,"source":{"kind":"text","text":"At first light","size":54},
+      "surface":{"pose":{"y":0.85}}
+    }}
+  ]
+}
+```
+
+## Edit operations
+
+| Action | Fields and behavior |
+| --- | --- |
+| `primary` | `patch` merges surface fields into V1. |
+| `camera` | `camera` sets base values. Omitted `keys` preserve existing camera keys. An empty array clears them. |
+| `track` | Create or update by `id`, with optional `name` and `hidden`. |
+| `insert` | `track` and a full `placement` including its source and time bounds. |
+| `patch` | Placement `id` and a recursive `patch`. Arrays replace, null resets optional fields and a source with `kind` replaces the source. |
+| `move` | Placement `id`, destination `track` and new `start_ms`. Preserves duration. |
+| `reorder` | `track` and zero-based `index` counted from the back. |
+| `remove` | Placement `id`. |
+| `remove_track` | Track `id` including its placements. |
+| `replace` | Full `scene` object. A `solid` source takes an RGBA color for a flat background. |
+| `clear` | Restore the neutral scene and keep the primary cut. |
+
+A batch accepts up to 512 edits. A scene accepts 48 additional tracks and 2048 placements. The renderer also bounds nesting and active texture memory. Use shorter rendered sections when a composition would exceed these budgets.

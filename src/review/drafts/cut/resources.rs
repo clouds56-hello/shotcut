@@ -84,6 +84,11 @@ pub(super) fn asset_path(root: &Path, key: &str, kind: &str) -> Result<PathBuf> 
   );
   let dir = match kind {
     "image" => return inputs::input_path(root, digest, name),
+    "scene" => {
+      let (hash, ext) = name.split_once('.').context("Invalid scene asset")?;
+      ensure!(hash == digest, "Mismatched scene asset digest");
+      return crate::scene::assets::path(&crate::scene::assets::directory(root)?, digest, ext);
+    }
     "music" => folder(root, &[".clip-review", inputs::EMBEDDED_MUSIC, digest])?,
     "lut" => {
       crate::compositor::validate_lut_name(name).map_err(anyhow::Error::msg)?;
@@ -116,14 +121,6 @@ pub(super) fn extract(db: &Connection, root: &Path) -> Result<()> {
     }
   }
   Ok(())
-}
-
-fn luts(recipe: &crate::effects::Recipe) -> impl Iterator<Item = &str> {
-  let look = &recipe.look;
-  std::iter::once((&look.filters, &look.grade_keys))
-    .chain(recipe.shots.values().map(|s| (&s.filters, &s.grade_keys)))
-    .flat_map(|(filter, keys)| std::iter::once(filter).chain(keys.iter().map(|k| &k.grade.filters)))
-    .filter_map(|f| f.lut.as_deref())
 }
 
 // Colons and slashes cannot occur in recording basenames. Two imported
@@ -188,7 +185,25 @@ pub(super) fn freeze(
   if let Some(track) = &mut body.music {
     track.path = embed(db, root, &track.path, "music")?.into();
   }
-  for name in luts(&body.effects) {
+  let mut looks = vec![&body.effects];
+  if let Some(scene) = &body.effects.scene {
+    scene.check_assets(root)?;
+    let dir = crate::scene::assets::directory(root)?;
+    for (hash, ext) in scene.resources() {
+      let p = crate::scene::assets::path(&dir, hash, ext)?;
+      let key = embed(db, root, &p, "scene")?;
+      ensure!(
+        key == format!("{hash}/{hash}.{ext}"),
+        "Scene asset changed during save."
+      );
+    }
+    scene.walk(&mut |s| {
+      if let crate::scene::Source::Sequence { snapshot } = s {
+        looks.push(&snapshot.effects)
+      }
+    });
+  }
+  for name in looks.into_iter().flat_map(crate::effects::Recipe::luts) {
     let path = crate::compositor::lut_path(&root.join(".clip-review/luts"), name)
       .map_err(anyhow::Error::msg)?;
     embed(db, root, &path, "lut")?;
@@ -216,6 +231,17 @@ pub(super) fn thaw(db: &Connection, root: &Path, rev: u64) -> Result<Edit> {
     );
   }
   edit.validate().map_err(anyhow::Error::msg)?;
+  if let Some(scene) = &edit.effects.scene {
+    let mut exists =
+      db.prepare("SELECT EXISTS(SELECT 1 FROM assets WHERE key=? AND kind='scene')")?;
+    for (hash, ext) in scene.resources() {
+      let key = format!("{hash}/{hash}.{ext}");
+      ensure!(
+        exists.query_row([key], |r| r.get::<_, bool>(0))?,
+        "Missing embedded scene resource."
+      );
+    }
+  }
   Ok(edit)
 }
 

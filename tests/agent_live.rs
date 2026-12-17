@@ -2057,6 +2057,8 @@ mod recordings;
 mod resume;
 #[path = "agent_live/reuse.rs"]
 mod reuse;
+#[path = "agent_live/scene.rs"]
+mod scene;
 #[path = "agent_live/sequence_tabs.rs"]
 mod sequence_tabs;
 #[path = "agent_live/snapping.rs"]
@@ -2175,6 +2177,27 @@ fn mesh_review_keeps_the_clip_and_compares_the_same_frame() {
   wait();
   let after = viewer.call(json!({"op":"session"}))["data"].clone();
   assert_eq!(before["workspace"], after["workspace"]);
+  viewer.call(json!({"op":"project","action":"open","sequence_id":"first"}));
+  wait();
+  viewer.call(json!({"op":"mesh","action":"open"}));
+  wait();
+  viewer.call(json!({"op":"mesh","action":"parameter","id":"curl","strength":1.75}));
+  wait();
+  let pin = viewer.call(json!({"op":"scene","action":"pin","motion_id":"page","use_preview":true}));
+  viewer.call(json!({"op":"test_monitor","control":"mesh-place"}));
+  assert_eq!(wait()["open"], false);
+  let placed = viewer.call(json!({"op":"scene","action":"list"}));
+  let item = &placed["data"]["scene"]["tracks"][0]["placements"][0];
+  assert_eq!(item["source"], pin["data"]["source"]);
+  assert_eq!(item["source"]["animation"]["strengths"]["curl"], 1.75);
+  assert_eq!(placed["state"]["view"]["scene_inspector"], item["id"]);
+  assert_eq!(item["end_ms"], placed["data"]["duration_ms"]);
+  viewer.call(json!({"op":"undo"}));
+  wait();
+  assert_eq!(
+    viewer.call(json!({"op":"scene","action":"list"}))["data"]["scene"]["tracks"],
+    json!([])
+  );
   for (file, bytes) in originals {
     assert_eq!(fs::read(file).unwrap(), bytes);
   }

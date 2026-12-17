@@ -26,7 +26,13 @@ Choose the mesh button or press **Shift-Y** with the player focused. Playback of
 
 The original or rigid picture appears above or to the left of the animation. The timecode shows minutes, seconds and frames in the original recording. The counter starts at one for the first frame of a shot.
 
-Drag a parameter from 0% to 200% to scale its entire curve. Double-click to return to 100%. The signed number beside the gain shows its value at the playhead. Click a layer name to isolate it and click again to restore the stack. The eye changes visibility and exits isolation. Each shot keeps its playhead, gains, isolation and visibility while switching tabs. Closing the workspace discards these adjustments. The study, edit history, export and source files stay unchanged.
+Drag a parameter from 0% to 200% to scale its entire curve. Double-click to return to 100%. The signed number beside the gain shows its value at the playhead. Click a layer name to isolate it and click again to restore the stack. The eye changes visibility and exits isolation. Each shot keeps its playhead, gains, isolation and visibility while switching tabs. Closing discards unplaced preview changes. The source files stay unchanged.
+
+## Use an animation in an edit
+
+Open the receiving sequence and seek to the insertion point before opening the animation source. The header shows the destination and its time. Choose **+** to place the animated result with the current gains, visibility and solo selection. This adds a track, returns to Program and selects the new layer. The range ends at the earlier of the last animation boundary and the end of V1. Undo removes the insertion. Wireframes, comparison modes and the study playhead belong to the preview.
+
+An agent can use [scene.pin](scene.md#pin-a-source) with `motion_id` and `use_preview`, close the preview and insert the returned source in a single scene batch. Each placement owns its own settings. The sequence stores the rig and artwork for playback, without the comparison movie.
 
 ## Local API
 

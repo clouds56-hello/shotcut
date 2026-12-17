@@ -192,7 +192,7 @@ fn clear_removed_curves(shot: &mut Value) {
 
 // Merge objects recursively. Arrays are atomic. A null resets a field to
 // its schema default, so deleting one control never resets its siblings.
-fn merge(target: &mut Value, patch: Value) -> Result<(), String> {
+pub(in crate::review) fn merge(target: &mut Value, patch: Value) -> Result<(), String> {
   let Value::Object(fields) = patch else {
     return Err("Use an object for a patch.".into());
   };
@@ -717,6 +717,14 @@ impl Review {
       }
       if target.clip_at(key).image_sha256.is_some() && !a.is_default() {
         return Err("Still images have no A1 clip audio.".into());
+      }
+    }
+    if let Some(scene) = &recipe.scene {
+      scene.check_inputs(target.tape.sequence_id.as_deref(), target.clips)?;
+      if target.tape.recipe.scene != recipe.scene {
+        scene
+          .check_assets(&self.clips_dir)
+          .map_err(|e| e.to_string())?;
       }
     }
     self.validate_luts(&recipe)?;

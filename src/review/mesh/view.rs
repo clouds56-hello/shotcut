@@ -148,7 +148,12 @@ impl Review {
         .on_click(cx.listener(|v, _, w, cx| v.apply_mesh(Action::Close, w, cx))),
       )
       .child(Icon::Mesh.glyph(ACCENT))
-      .child(div().text_color(rgb(ACCENT)).mr_2().child("Motion"))
+      .child(
+        div()
+          .text_color(rgb(ACCENT))
+          .mr_2()
+          .child("Animation source"),
+      )
       .child(
         div()
           .id("mesh-shots")
@@ -169,6 +174,46 @@ impl Review {
               )
           })),
       )
+      .when(self.preview.is_some(), |b| {
+        let id = p.shot().id.clone();
+        let target = self.tape.sequence_id.as_deref().unwrap_or("Sequence");
+        let where_to = format!("{} · {}", target, format_time(self.tape_position()));
+        let add = action_button(
+          self,
+          "mesh-place",
+          Icon::Add,
+          false,
+          "Place animation with these settings at the playhead",
+        );
+        let active = self.can_trim()
+          && !self.comparison.active()
+          && self.tape_position() < self.tape.duration();
+        b.child(
+          div()
+            .max_w(px(190.))
+            .truncate()
+            .text_color(rgb(ACCENT))
+            .child(where_to),
+        )
+        .child(
+          add
+            .when(!active, |b| b.opacity(0.4).cursor_default())
+            .when(active, |b| {
+              b.on_click(
+                cx.listener(move |v, _, w, cx| match v.place_motion(&id, cx) {
+                  Ok(id) => {
+                    v.apply_mesh(Action::Close, w, cx);
+                    v.select_layer(id, w, cx)
+                  }
+                  Err(e) => {
+                    v.status = Some(e);
+                    cx.notify()
+                  }
+                }),
+              )
+            }),
+        )
+      })
       .child(
         div()
           .text_color(rgb(MUTED))

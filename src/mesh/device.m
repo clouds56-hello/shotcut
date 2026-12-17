@@ -96,7 +96,7 @@ int mesh_upload(void *object, const uint8_t *png, size_t length, uint32_t w, uin
 }
 
 int mesh_draw(void *object, const float *vertices, size_t count, const MeshDraw *draws,
-              size_t layers, float sigma, uint8_t *pixels, size_t capacity) {
+              size_t layers, float sigma, uint32_t transparent, uint8_t *pixels, size_t capacity) {
   @autoreleasepool {
     @try {
       MeshRenderer *r = (__bridge MeshRenderer *)object;
@@ -105,7 +105,7 @@ int mesh_draw(void *object, const float *vertices, size_t count, const MeshDraw 
       pass.colorAttachments[0].texture = r->canvas;
       pass.colorAttachments[0].loadAction = MTLLoadActionClear;
       pass.colorAttachments[0].storeAction = MTLStoreActionStore;
-      pass.colorAttachments[0].clearColor = MTLClearColorMake(0.03,0.04,0.055,1);
+      pass.colorAttachments[0].clearColor = transparent ? MTLClearColorMake(0,0,0,0) : MTLClearColorMake(0.03,0.04,0.055,1);
       id<MTLRenderCommandEncoder> encoder = [commands renderCommandEncoderWithDescriptor:pass];
       if (!encoder) return 0;
       if (count) {

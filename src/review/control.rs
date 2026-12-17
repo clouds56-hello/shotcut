@@ -113,6 +113,7 @@ const OPS: &[&str] = &[
   #[cfg(feature = "visual-tests")]
   "test_volume",
   "capabilities",
+  "scene",
   "mesh",
   "assets",
   "camera",
@@ -192,6 +193,10 @@ fn read_only(command: &Value) -> bool {
     }
     Some("source_tape") => action == Some("overview"),
     Some("source_viewer") => matches!(action, Some("reference" | "matches")),
+    Some("scene") => {
+      matches!(action, Some("list" | "sample" | "assets" | "pin"))
+        || command["dry_run"] == true && action == Some("apply")
+    }
     Some("mesh") => action == Some("state"),
     Some("assets") => matches!(action, Some("list" | "state")),
     Some("timeline_snap") => command["seek"] != true,
@@ -475,6 +480,7 @@ impl Review {
               ) || matches!(
                 operation.as_str(),
                 "project.replace"
+                  | "scene.apply"
                   | "effects.patch"
                   | "effects.replace"
                   | "effects.bypass"
@@ -609,6 +615,7 @@ impl Review {
       "decision":self.flag_filter, "flag_counts":self.preview.is_none().then_some(self.flag_counts),
     });
     let sequence = self.preview.is_some();
+    view["scene_inspector"] = json!(self.scene_target());
     view["volume_curve"] = json!(sequence.then_some(self.studio.volume_curve));
     view["audio_input"] = self.audio_input_state();
     view["video_input"] = self.video_input_state();
@@ -956,6 +963,7 @@ impl Review {
         Some(
           "files"
             | "mesh"
+            | "scene"
             | "assets"
             | "marks"
             | "view"
@@ -972,6 +980,7 @@ impl Review {
       return Err("Return to Clips or open a sequence before changing clip decisions.".into());
     }
     match command["op"].as_str() {
+      Some("scene") => return self.agent_scene(parked, command, cx),
       Some("mesh") => return self.agent_mesh(command, window, cx),
       Some("assets") => return self.agent_assets(parked, command, window, cx),
       Some("files") => return self.agent_files(command, window, cx),
@@ -1021,6 +1030,30 @@ impl Review {
           "marks_actions":["in","out","go_in","go_out","adjust","clear","set","marker","next","previous","play","loop"],
           "transport_actions":playback::TRANSPORT, "cut_actions":playback::CUTS,
         });
+        capabilities["scene_actions"] =
+          json!(["list", "sample", "assets", "pin", "import_frames", "apply"]);
+        capabilities["scene_edits"] = json!([
+          "replace",
+          "camera",
+          "primary",
+          "track",
+          "insert",
+          "patch",
+          "remove",
+          "remove_track",
+          "reorder",
+          "move",
+          "clear"
+        ]);
+        capabilities["scene_sources"] = json!([
+          "clip",
+          "animation",
+          "frames",
+          "text",
+          "light",
+          "solid",
+          "sequence"
+        ]);
         capabilities["mesh_actions"] = json!([
           "state",
           "open",

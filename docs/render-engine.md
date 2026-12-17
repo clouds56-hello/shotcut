@@ -2,6 +2,8 @@
 
 Open a sequence and send one JSON request per line to the [local agent API](agent.md). A render takes a snapshot of the edit, its timing and the active mix. You can keep reviewing and editing during the render. Pass `timeline_id` from `timeline` as `if_timeline` to guard shot order, trims and effects. The timeline guard excludes A2. For a sequence with embedded history, pass the reviewed branch head as [`if_revision`](sequence-files.md#agent-requests) to guard the music edit at submission too. Check `is_current` when the job finishes to catch a mix change during the render.
 
+Program draws the [sequence scene](scene.md), including pinned animations and all visible layers, before the final look. Source and framing views inspect the primary shot. To compare a composition with its input, request the same frame in Program and Source. The live monitor, A/B, PNG, range and export paths use the same renderer.
+
 ## Inspect framing
 
 Render a PNG at the playhead, or choose a specific timeline millisecond. These two examples let a reviewer compare the framing guide to the processed picture. Wait for the first job to complete before starting the second.

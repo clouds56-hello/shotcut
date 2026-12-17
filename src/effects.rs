@@ -24,6 +24,8 @@ pub struct Recipe {
   pub look: Look,
   #[serde(skip_serializing_if = "TrackMix::is_default")]
   pub mixer: TrackMix,
+  #[serde(skip_serializing_if = "Option::is_none")]
+  pub scene: Option<Box<crate::scene::Stage>>,
 }
 
 /// A2 keeps its existing music controls and source-relative automation.
@@ -259,11 +261,21 @@ fn evaluate(color: Color, filters: &Filters, keys: &[GradeKey], t: f64) -> Grade
 }
 
 impl Recipe {
+  pub fn luts(&self) -> impl Iterator<Item = &str> {
+    std::iter::once((&self.look.filters, &self.look.grade_keys))
+      .chain(self.shots.values().map(|s| (&s.filters, &s.grade_keys)))
+      .flat_map(|(filter, keys)| {
+        std::iter::once(filter).chain(keys.iter().map(|k| &k.grade.filters))
+      })
+      .filter_map(|f| f.lut.as_deref())
+  }
+
   pub fn is_empty(&self) -> bool {
     self.shots.is_empty()
       && self.transitions.is_empty()
       && self.look == Look::default()
       && self.mixer.is_default()
+      && self.scene.is_none()
   }
   // A fixed edit can change the blend and A1 handles, but the retained
   // pictures still line up with an existing score or finished mix.
@@ -368,6 +380,9 @@ impl Recipe {
   ) -> Result<Timeline, String> {
     let rows: Vec<_> = rows.into_iter().collect();
     validate_grade(self.look.color, &self.look.filters, &self.look.grade_keys)?;
+    if let Some(scene) = &self.scene {
+      scene.validate()?;
+    }
     self.mixer.a1.validate("A1 track")?;
     self.mixer.main.validate("Main")?;
     let ids: HashSet<_> = rows.iter().map(|(id, ..)| *id).collect();

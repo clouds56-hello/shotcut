@@ -331,6 +331,9 @@ impl Book {
             "Mismatched revision identity"
           );
           edit.resolve(&library.clips).map_err(anyhow::Error::msg)?;
+          if let Some(scene) = &edit.effects.scene {
+            scene.check_assets(root)?;
+          }
           if let Some(version) = rev.version {
             ensure!(
               book.saved.insert(version, edit).is_none(),
@@ -385,6 +388,38 @@ impl Book {
   pub(in crate::review) fn dirty(&self, id: &str) -> bool {
     self.files.get(id).is_some_and(History::dirty)
   }
+  pub(in crate::review) fn pinned(
+    &self,
+    root: &Path,
+    id: &str,
+    revision: Option<u64>,
+  ) -> Result<crate::scene::Snapshot, String> {
+    let h = self
+      .files
+      .get(id)
+      .ok_or("Choose a sequence with a revision history.")?;
+    let revision = revision.unwrap_or(h.active().head);
+    let edit = h.read(root, revision).map_err(|e| e.to_string())?;
+    let shots = edit
+      .retained_shots()
+      .map(|(clip_id, shot_id, range)| crate::scene::Shot {
+        clip_id: clip_id.into(),
+        shot_id: shot_id.into(),
+        start_ms: range.start,
+        end_ms: range.end,
+      })
+      .collect();
+    let mut pin = crate::scene::Snapshot {
+      content_id: String::new(),
+      sequence_id: id.into(),
+      revision,
+      shots,
+      effects: edit.effects,
+    };
+    pin.content_id = pin.fingerprint()?;
+    Ok(pin)
+  }
+
   pub(in crate::review) fn head_revision(&self, id: &str) -> Option<u64> {
     Some(self.files.get(id)?.active().head)
   }

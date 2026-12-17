@@ -101,6 +101,15 @@ pub(in crate::review) fn usage_badge(count: usize) -> Div {
 impl ClipUses {
   pub(in crate::review) fn label(&self, clip: &Clip) -> String {
     match self.placements(clip) {
+      Some(placements) if !self.layers(clip).is_empty() => {
+        let n = self.layers(clip).len();
+        let label = format!("{n} layer{}", if n == 1 { "" } else { "s" });
+        if placements.is_empty() {
+          label
+        } else {
+          format!("{} · {label}", shot_count_label(placements.len()))
+        }
+      }
       Some(placements) => shot_count_label(placements.len()),
       None if self.used(clip) => "Used".into(),
       None => "Unused".into(),
@@ -129,7 +138,9 @@ impl ClipUses {
             placements.iter().map(|p| &p.retained),
           ))
         })
-        .when(badge, |d| d.child(usage_badge(placements.len()))),
+        .when(badge, |d| {
+          d.child(usage_badge(placements.len() + self.layers(clip).len()))
+        }),
     )
   }
 }

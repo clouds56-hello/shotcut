@@ -80,7 +80,8 @@ fn timeline(clips: &[Clip], tape: &tape::SourceTape, shots: &[Shot]) -> Result<V
     })
     .collect();
   Ok(
-    json!({"sequence_id":tape.sequence_id,"shots":rows,"duration_ms":timing.duration_ms(),"timeline_id":timeline_id(clips,tape,shots),"effects_id":fingerprint(&tape.recipe)}),
+    json!({"sequence_id":tape.sequence_id,"shots":rows,"duration_ms":timing.duration_ms(),"timeline_id":timeline_id(clips,tape,shots),"effects_id":fingerprint(&tape.recipe),
+      "scene":tape.recipe.scene.as_ref().map(|s| json!({"tracks":s.tracks.len(),"placements":s.entries().count(),"camera_keys":s.camera_keys.len()}))}),
   )
 }
 

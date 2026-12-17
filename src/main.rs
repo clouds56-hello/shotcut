@@ -10,6 +10,7 @@ mod player;
 mod project;
 mod render;
 mod review;
+mod scene;
 mod search;
 mod session;
 mod soundtrack;

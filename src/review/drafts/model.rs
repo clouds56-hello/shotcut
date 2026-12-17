@@ -165,7 +165,11 @@ impl Sequence {
 
 impl Edit {
   pub(super) fn inputs(&self) -> impl Iterator<Item = &str> {
-    self.shots.iter().map(|s| s.segment_id.as_str())
+    self
+      .shots
+      .iter()
+      .map(|s| s.segment_id.as_str())
+      .chain(self.effects.scene.iter().flat_map(|stage| stage.inputs()))
   }
 
   pub(in crate::review) fn retained_shots(&self) -> impl Iterator<Item = (&str, &str, Range<u64>)> {
@@ -326,6 +330,9 @@ impl Edit {
 
   pub fn resolve(&self, clips: &[Clip]) -> Result<Sequence, String> {
     self.validate()?;
+    if let Some(scene) = &self.effects.scene {
+      scene.check_inputs(self.sequence_id.as_deref(), clips)?;
+    }
     let by_id: HashMap<_, _> = clips
       .iter()
       .enumerate()

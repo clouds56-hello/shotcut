@@ -172,6 +172,7 @@ impl Review {
         clip["used"] = json!(uses.used(source));
         if let Some(placements) = uses.placements(source) {
           clip["project_uses"] = json!(placements);
+          clip["layer_uses"] = json!(uses.layers(source));
         }
         clip["clip_id"] = clip["segment_id"].clone();
         if visible && self.preview.is_some() {

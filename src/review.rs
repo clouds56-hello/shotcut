@@ -23,6 +23,7 @@ mod resume;
 pub(crate) use resume::Workspace as ResumeWorkspace;
 mod rows;
 use rows::PoolRows;
+mod scene;
 mod skim;
 mod slider;
 mod source_viewer;
@@ -139,6 +140,7 @@ enum Directory {
 pub struct Review {
   mesh_path: Option<PathBuf>,
   mesh: Option<mesh::Panel>,
+  scene_selection: Option<scene::Selection>,
   project: Option<crate::project::Project>,
   project_start: Option<String>,
   project_tabs: projects::TabStrip,
@@ -305,6 +307,7 @@ impl Review {
     let mut view = Self {
       mesh_path: mesh_path.is_file().then_some(mesh_path),
       mesh: None,
+      scene_selection: None,
       offscreen,
       project_start: project.as_ref().and_then(|p| p.default_sequence_id.clone()),
       project_tabs: Default::default(),

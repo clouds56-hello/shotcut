@@ -38,6 +38,7 @@ fn plan(path: &Path) -> Plan {
     recipe: Recipe::default(),
     music: None,
     lut_dir: PathBuf::new(),
+    stack: Default::default(),
   }
 }
 
@@ -1042,4 +1043,52 @@ fn preload_picture_key_checks_both_inputs_and_the_composited_look() {
   assert_ne!(outgoing, edited);
   fs::write(b, b"relinked incoming").unwrap();
   assert_ne!(key(&plan), outgoing);
+}
+
+#[test]
+#[ignore = "requires Metal and CoreText"]
+fn layered_scene_renders_masks_spatial_order_and_titles() {
+  let mut plan = plan(Path::new("missing.mp4"));
+  plan.recipe.scene = Some(
+    serde_json::from_value(serde_json::json!({
+      "primary":{"hidden":true},
+      "tracks":[
+        {"id":"bottom","placements":[{"id":"red","start_ms":0,"end_ms":1200,
+          "source":{"kind":"solid","color":[1,0,0,1]}}]},
+        {"id":"top","placements":[{"id":"blue","start_ms":200,"end_ms":800,
+          "source":{"kind":"solid","color":[0,0,1,1]},
+          "surface":{"mask":{"shape":"ellipse"},"pose":{"width":0.5,"height":0.5,"opacity":0.5}}}]},
+        {"id":"words","placements":[{"id":"label","start_ms":900,"end_ms":1200,
+          "source":{"kind":"text","text":"Review","size":220}}]}
+      ]
+    }))
+    .unwrap(),
+  );
+  plan.stack = Bindings::compile(&plan.recipe, &[], Path::new("."), Path::new("."), None).unwrap();
+  let mut r = Renderer::preview(&plan, 320).unwrap();
+  let pixel =
+    |f: &Frame, x: usize, y: usize| <[u8; 4]>::try_from(&f.bgra[(y * 320 + x) * 4..][..4]).unwrap();
+  let cancel = AtomicBool::new(false);
+  let a = r.sample(199, View::Program, &cancel).unwrap();
+  assert_eq!(pixel(&a, 160, 90), [0, 0, 255, 255]);
+  let b = r.sample(200, View::Program, &cancel).unwrap();
+  let blended = pixel(&b, 160, 90);
+  assert!(
+    blended[0].abs_diff(128) <= 1 && blended[2].abs_diff(128) <= 1,
+    "{blended:?}"
+  );
+  assert_eq!(pixel(&b, 82, 47), [0, 0, 255, 255]);
+  let c = r.sample(800, View::Program, &cancel).unwrap();
+  assert_eq!(a.bgra, c.bgra);
+  let text = r.sample(1000, View::Program, &cancel).unwrap();
+  assert!(
+    text
+      .bgra
+      .as_chunks::<4>()
+      .0
+      .iter()
+      .filter(|p| p[1] > 200)
+      .count()
+      > 160
+  );
 }

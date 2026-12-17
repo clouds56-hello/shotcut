@@ -1,0 +1,179 @@
+use super::*;
+
+fn fixture() -> (tempfile::TempDir, PathBuf, Viewer) {
+  let folder = tempfile::tempdir().unwrap();
+  let root = folder.path().canonicalize().unwrap();
+  fs::set_permissions(&root, fs::Permissions::from_mode(0o700)).unwrap();
+  project_fixtures(&root);
+  documents::migrate(&root);
+  let mut v = Viewer::launch_with(&root, &["--project", "workspace/project.cutproj"]);
+  v.change(json!({"op":"project","action":"open","sequence_id":"first"}));
+  (folder, root, v)
+}
+
+fn render(v: &mut Viewer, root: &Path, file: &str, at: u64) -> image::RgbImage {
+  let job =
+    v.change(json!({"op":"render","action":"frame","time_ms":at,"width":320,"output":file}));
+  let done = media_inputs::completed_render(v, &job);
+  assert_eq!(done["is_current"], true);
+  image::open(root.join("clips/.clip-review/renders").join(file))
+    .unwrap()
+    .to_rgb8()
+}
+
+#[test]
+#[ignore = "runs an offscreen native viewer with local media"]
+fn scene_batch_and_pinned_sources_follow_the_edit_without_switching_tabs() {
+  let (_folder, root, mut v) = fixture();
+  let list = json!({"op":"scene","action":"list"});
+  let original = v.call(list.clone())["data"].clone();
+  let child =
+    v.call(json!({"op":"scene","action":"pin","sequence_id":"second","revision":1}))["data"]
+      .clone();
+  assert_eq!(child["duration_ms"], 840);
+  let pin = &child["source"];
+  let mut tracks = vec![];
+  for (i, (x, y)) in [(0.25, 0.25), (0.75, 0.25), (0.25, 0.75), (0.75, 0.75)]
+    .into_iter()
+    .enumerate()
+  {
+    let source = if i == 3 {
+      pin.clone()
+    } else {
+      json!({"kind":"clip","clip_id":(["intro","middle","outro"][i])})
+    };
+    tracks.push(
+      json!({"id":format!("track-{i}"),"placements":[{"id":format!("layer-{i}"),
+      "start_ms":0,"end_ms":1200,"source":source,"time":{"rate":1.+0.1*i as f64},
+      "surface":{"pose":{"x":x,"y":y,"width":0.5,"height":0.5}}}]}),
+    )
+  }
+  let edits = json!([{"action":"replace","scene":{"primary":{"hidden":true},"tracks":tracks}}]);
+  let mut apply = json!({"op":"scene","action":"apply","edits":edits,"if_effects":original["effects_id"],"dry_run":true});
+  let dry = v.call(apply.clone());
+  assert_eq!(dry["data"]["applied"], false);
+  assert_eq!(dry["data"]["changed"], true);
+  assert_eq!(v.call(list.clone())["data"], original);
+  apply["dry_run"] = json!(false);
+  v.change(apply.clone());
+  v.reject(apply);
+  assert_eq!(v.timeline()["scene"]["placements"], 4);
+  let sample = v.call(json!({"op":"scene","action":"sample","time_ms":200}));
+  assert_eq!(sample["data"]["layers"][3]["source_ms"], 260.);
+  let saved = v.call(list.clone())["data"].clone();
+  assert_eq!(
+    sample["data"]["composite_order"],
+    json!(["layer-0", "layer-1", "layer-2", "layer-3"])
+  );
+  v.reject(json!({"op":"scene","action":"apply","edits":[{"action":"patch","id":"layer-3","patch":{"source":{"snapshot":{"revision":42}}}}]}));
+  let pic = render(&mut v, &root, "four.png", 200);
+  for (x, y) in [(0, 0), (160, 0), (0, 90), (160, 90)] {
+    assert!(
+      (0..90).any(|j| (0..160).any(|k| pic.get_pixel(x + k, y + j).0.iter().any(|c| *c > 30)))
+    );
+  }
+  for invalid in [
+    json!({"action":"move","id":"layer-0","track":"track-1","start_ms":1}),
+    json!({"action":"patch","id":"layer-0","patch":{"time":{"in_ms":9999}}}),
+    json!({"action":"patch","id":"layer-0","patch":{"surface":{"mask":{"rect":[1,0,0,1]}}}}),
+    json!({"action":"patch","id":"layer-3","patch":{"source":{"snapshot":{"sequence_id":"first"}}}}),
+  ] {
+    v.reject(
+      json!({"op":"scene","action":"apply","edits":[{"action":"track","id":"new"},invalid]}),
+    );
+  }
+  assert_eq!(v.call(list.clone())["data"], saved);
+  v.change(json!({"op":"undo"}));
+  assert_eq!(v.call(list.clone())["data"], original);
+  v.change(json!({"op":"redo"}));
+  assert_eq!(v.call(list.clone())["data"], saved);
+  v.change(json!({"op":"project","action":"library"}));
+  let items = v.call(json!({"op":"clips"}));
+  let outro = items["data"]["clips"]
+    .as_array()
+    .unwrap()
+    .iter()
+    .find(|c| c["clip_id"] == "outro")
+    .unwrap();
+  assert_eq!(outro["layer_uses"].as_array().unwrap().len(), 2);
+  v.change(json!({"op":"project","action":"open","sequence_id":"second"}));
+  v.change(
+    json!({"op":"scene","action":"apply","edits":[{"action":"primary","patch":{"hidden":true}}]}),
+  );
+  v.change(json!({"op":"scene","action":"apply","target_sequence":"first","edits":[{"action":"reorder","track":"track-1","index":0}]}));
+  assert_eq!(v.state["sequence_id"], "second");
+  v.change(json!({"op":"undo","target_sequence":"first"}));
+  assert_eq!(
+    v.call(json!({"op":"scene","action":"list","target_sequence":"first"}))["data"],
+    saved
+  );
+  v.change(json!({"op":"project","action":"open","sequence_id":"first"}));
+  let still = render(&mut v, &root, "pinned.png", 200);
+  assert_eq!(pic.as_raw(), still.as_raw());
+  #[cfg(feature = "visual-tests")]
+  {
+    v.change(json!({"op":"test_monitor","control":"scene-open"}));
+    assert_eq!(v.state["view"]["scene_inspector"], "primary");
+    let hidden = v.capture();
+    v.change(json!({"op":"test_monitor","control":"scene-eye"}));
+    assert_eq!(v.call(list)["data"]["scene"]["primary"]["hidden"], false);
+    assert_ne!(hidden.as_raw(), v.capture().as_raw());
+    v.change(json!({"op":"project","action":"focus"}));
+  }
+}
+
+#[test]
+#[ignore = "runs an offscreen native viewer with local media"]
+fn scene_portable_rgba_frames_survive_reopen_and_video_export() {
+  let (_folder, root, mut v) = fixture();
+  let files = ["one.png", "two.png"].map(|name| root.join(name));
+  for (path, color) in files.iter().zip([[255u8, 0, 0, 255], [0, 255, 0, 128]]) {
+    image::RgbaImage::from_pixel(160, 90, image::Rgba(color))
+      .save(path)
+      .unwrap();
+  }
+  let frames = v.change(json!({"op":"scene","action":"import_frames","paths":files,"fps":30}));
+  assert_eq!(frames["duration_ms"], 66);
+  v.change(json!({"op":"scene","action":"apply","edits":[
+    {"action":"primary","patch":{"hidden":true}},
+    {"action":"track","id":"back"},
+    {"action":"insert","track":"back","placement":{"id":"blue","start_ms":0,"end_ms":1360,"source":{"kind":"solid","color":[0,0,1,1]}}},
+    {"action":"track","id":"front"},
+    {"action":"insert","track":"front","placement":{"id":"frames","start_ms":0,"end_ms":1200,"source":frames["source"]}}
+  ]}));
+  v.change(json!({"op":"edit","action":"save"}));
+  let first = render(&mut v, &root, "first.png", 0);
+  assert_eq!(first.get_pixel(160, 90).0, [255, 0, 0]);
+  let socket = v.socket.clone();
+  drop(v);
+  fs::remove_file(socket).unwrap();
+  for file in files {
+    fs::remove_file(file).unwrap()
+  }
+  fs::rename(
+    root.join("clips/.clip-review/scene"),
+    root.join("old-frame-cache"),
+  )
+  .unwrap();
+  let mut v = Viewer::launch_with(&root, &["--project", "workspace/project.cutproj"]);
+  v.change(json!({"op":"project","action":"open","sequence_id":"first"}));
+  let second = render(&mut v, &root, "reopened.png", 33);
+  let [r, g, b] = second.get_pixel(160, 90).0;
+  assert!(
+    r <= 1 && g.abs_diff(128) <= 2 && b.abs_diff(127) <= 2,
+    "{r} {g} {b}"
+  );
+  let job = v.change(
+    json!({"op":"render","action":"export","width":320,"output":"layers.mp4","hardware":false}),
+  );
+  let done = media_inputs::completed_render(&v, &job);
+  assert_eq!(done["range"]["end_ms"], 1360);
+  assert!(
+    Command::new(APP)
+      .current_dir(&root)
+      .args(["verify", "--project", "workspace/project.cutproj", "--full"])
+      .status()
+      .unwrap()
+      .success()
+  );
+}
