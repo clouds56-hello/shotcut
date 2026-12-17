@@ -9,7 +9,7 @@ mod layers;
 mod navigation;
 mod pick;
 mod values;
-pub(super) use values::{Entry, adjust_fields};
+pub(super) use values::{Entry, Trial, adjust_fields};
 mod view;
 use super::*;
 use crate::scene::{Camera, CameraKey, Placement, Source, Stage, Track};

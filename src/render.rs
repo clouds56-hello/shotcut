@@ -466,6 +466,22 @@ impl<'a> Renderer<'a> {
     self.draw(&image, cancel)
   }
 
+  /// A live pose edit changes only transforms. Reuse all media bindings,
+  /// texture feeds and the final grade from the immutable preview plan.
+  pub(crate) fn preview_scene(
+    &mut self,
+    time_ms: u64,
+    stage: &crate::scene::Stage,
+    cancel: &AtomicBool,
+  ) -> Result<Frame, String> {
+    let picture = self.plan.picture(time_ms, View::Program)?;
+    check(cancel)?;
+    if stage == &crate::scene::Stage::default() {
+      return self.primary(&picture, cancel, &picture.global);
+    }
+    self.draw_scene(&picture, stage, cancel)
+  }
+
   fn new(plan: &'a Plan, width: u32, hardware: bool) -> Result<Self, String> {
     let (width, height) = dimensions(width)?;
     Ok(Self {
@@ -495,6 +511,15 @@ impl<'a> Renderer<'a> {
     let Some(stage) = self.plan.recipe.scene.as_deref().filter(|_| p.program) else {
       return self.primary(p, cancel, &p.global);
     };
+    self.draw_scene(p, stage, cancel)
+  }
+
+  fn draw_scene(
+    &mut self,
+    p: &Picture,
+    stage: &crate::scene::Stage,
+    cancel: &AtomicBool,
+  ) -> Result<Frame, String> {
     let primary = if stage.primary.hidden {
       None
     } else {

@@ -71,7 +71,12 @@ impl Difference {
 impl Review {
   pub(in crate::review) fn frame_difference(&self) -> Option<Difference> {
     let m = self.studio.monitor.as_ref()?;
-    if m.pending || m.failed.is_some() || m.rate != 0. || m.other_image.is_none() {
+    if self.studio.video_preview.is_some()
+      || m.pending
+      || m.failed.is_some()
+      || m.rate != 0.
+      || m.other_image.is_none()
+    {
       return None;
     }
     m.difference

@@ -219,7 +219,11 @@ impl Review {
         format!("V{} · {name}", i + 2)
       },
     );
-    let mut program_label = format!("Program · {}", format_time(self.scene_time()));
+    let mut program_label = format!(
+      "{} · {}",
+      self.scene_preview_label().unwrap_or("Program"),
+      format_time(self.scene_time())
+    );
     let label = if let Some(p) = pin {
       program_label = format!(
         "Program · Pin r{} · {}",

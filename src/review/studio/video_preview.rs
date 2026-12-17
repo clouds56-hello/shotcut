@@ -11,8 +11,9 @@ use std::sync::{
 
 type Image = Arc<gpui::RenderImage>;
 
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, PartialEq)]
 enum Target {
+  Scene(scene::Trial),
   Opacity {
     time: u64,
     row: usize,
@@ -26,8 +27,9 @@ enum Target {
 }
 
 impl Target {
-  fn same_gesture(self, other: Self) -> bool {
+  fn same_gesture(&self, other: &Self) -> bool {
     match (self, other) {
+      (Self::Scene(a), Self::Scene(b)) => a.same_gesture(b),
       (
         Self::Opacity {
           time: a, row: r, ..
@@ -59,7 +61,7 @@ impl Drop for Preview {
 }
 
 impl Preview {
-  fn start(plan: Result<render::Plan, String>, target: Target) -> Self {
+  fn start(plan: Result<render::Plan, String>, target: Target, width: u32) -> Self {
     let cancelled = Arc::new(AtomicBool::new(false));
     let cancel = cancelled.clone();
     let (requests, values) = mpsc::sync_channel(1);
@@ -67,9 +69,17 @@ impl Preview {
     std::thread::spawn(move || {
       let run = || -> Result<(), String> {
         let plan = plan?;
-        let mut renderer = render::Renderer::preview(&plan, 1280)?;
+        let mut renderer = render::Renderer::preview(&plan, width)?;
+        let mut trial_scene = None;
         while let Ok(value) = values.recv() {
           let frame = match value {
+            Target::Scene(trial) => {
+              let frame_ms = trial.frame_ms;
+              let stage = trial_scene
+                .get_or_insert_with(|| plan.recipe.scene.as_deref().cloned().unwrap_or_default());
+              trial.apply(stage, plan.timeline.duration_ms())?;
+              renderer.preview_scene(frame_ms, stage, &cancel)?
+            }
             Target::Opacity { time, row, opacity } => {
               renderer.preview_opacity(time, row, opacity, &cancel)?
             }
@@ -88,7 +98,7 @@ impl Preview {
       }
     });
     let mut preview = Self {
-      sent: target,
+      sent: target.clone(),
       requests,
       frames,
       cancelled,
@@ -104,7 +114,7 @@ impl Preview {
     if self.pending || self.error.is_some() {
       return;
     }
-    self.sent = target;
+    self.sent = target.clone();
     self.pending = self.requests.try_send(target).is_ok();
     if !self.pending {
       self.error = Some("The picture preview stopped.".into());
@@ -146,6 +156,9 @@ impl Review {
     if self.studio.view != View::Program {
       return None;
     }
+    if let Some(trial) = self.scene_trial() {
+      return Some(Target::Scene(trial));
+    }
     let (key, video) = self.proposed_video()?;
     let (time, sample) = self.playhead_sample()?;
     let row = std::iter::once(sample.first)
@@ -157,6 +170,26 @@ impl Review {
     let original = self.tape.recipe.video(self.shot_id(key));
     let current = original.opacity(original.fades(self.tape.timing(), row), time);
     (opacity != current).then_some(Target::Opacity { time, row, opacity })
+  }
+
+  pub(in crate::review) fn scene_preview_state(&self) -> Option<&'static str> {
+    if self.studio.view != View::Program || self.comparing_versions() {
+      return None;
+    }
+    let target = Target::Scene(self.scene_trial()?);
+    Some(match &self.studio.video_preview {
+      Some(p) if p.error.is_some() && p.sent.same_gesture(&target) => "error",
+      Some(p) if p.sent == target && !p.pending && p.image.is_some() => "ready",
+      _ => "pending",
+    })
+  }
+
+  pub(in crate::review) fn scene_preview_label(&self) -> Option<&'static str> {
+    Some(match self.scene_preview_state()? {
+      "ready" => "Edit preview",
+      "error" => "Preview unavailable",
+      _ => "Updating preview…",
+    })
   }
 
   pub(in crate::review) fn video_preview_pending(&self) -> bool {
@@ -172,11 +205,11 @@ impl Review {
   pub(in crate::review) fn update_video_preview(&mut self, cx: &mut App) {
     let target = self.video_preview_target();
     if let Some(preview) = &mut self.studio.video_preview {
-      if let Some(t) = target
-        && t.same_gesture(preview.sent)
+      if let Some(ref t) = target
+        && t.same_gesture(&preview.sent)
       {
-        if t != preview.sent {
-          preview.submit(t);
+        if t != &preview.sent {
+          preview.submit(t.clone());
         }
         return;
       }
@@ -184,7 +217,11 @@ impl Review {
       self.studio.video_preview = None;
     }
     if let Some(t) = target {
-      self.studio.video_preview = Some(Preview::start(self.render_plan(None, false), t));
+      self.studio.video_preview = Some(Preview::start(
+        self.render_plan(None, false),
+        t,
+        self.timeline_resolution().still_width(),
+      ));
     }
   }
 

@@ -411,11 +411,13 @@ impl Review {
   }
 
   pub(super) fn monitor_surface(&self, cx: &Context<Self>) -> Option<gpui::AnyElement> {
-    if let Some(image) = self
+    let trial = self
       .studio
       .video_preview
       .as_ref()
-      .and_then(|p| p.image.as_ref())
+      .and_then(|p| p.image.as_ref());
+    if let Some(image) = trial
+      && self.layer_comparison().is_none()
     {
       return Some(
         self
@@ -436,7 +438,7 @@ impl Review {
       return Some(
         self
           .layer_pair(
-            m.image.as_ref(),
+            trial.or(m.image.as_ref()),
             m.other_image.as_ref(),
             m.failed.as_deref(),
             cx,

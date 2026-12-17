@@ -303,6 +303,9 @@ impl Review {
   }
 
   pub(in crate::review) fn pick_outline(&self) -> Option<Outline> {
+    if self.scene_preview_state().is_some() {
+      return None;
+    }
     let armed = self.picking_layer();
     let pending = self.picking_pending();
     let last = self.current_pick();

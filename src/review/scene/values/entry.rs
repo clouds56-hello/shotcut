@@ -125,11 +125,26 @@ impl Entry {
 }
 
 impl Review {
+  pub(in crate::review) fn scene_trial(&self) -> Option<Trial> {
+    let e = self.scene_entry.as_ref()?;
+    let value = e.parsed()?;
+    if value == e.original.value(e.field) || self.tape.layers.pin_preview.is_some() {
+      return None;
+    }
+    Some(Trial {
+      generation: self.media_generation,
+      id: e.id.clone(),
+      time_ms: e.at,
+      frame_ms: self.scene_time(),
+      values: Fields::from([(e.field, value)]),
+    })
+  }
+
   pub(in crate::review) fn scene_input_state(&self) -> Value {
     let Some(e) = self.scene_entry.as_ref() else {
       return Value::Null;
     };
-    json!({"id":e.id,"time_ms":e.at,"field":e.field,"text":e.shown(),"valid":e.parsed().is_some()})
+    json!({"id":e.id,"time_ms":e.at,"field":e.field,"text":e.shown(),"valid":e.parsed().is_some(),"preview":self.scene_preview_state()})
   }
 
   fn current_sample(&self, id: &str, at: u64) -> Option<Sample> {

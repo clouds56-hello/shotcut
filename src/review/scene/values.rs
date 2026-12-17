@@ -98,6 +98,37 @@ impl Sample {
   }
 }
 
+/// A single in-progress gesture. Only the preview worker owns the
+/// temporary scene. History, sample requests and export use the recipe.
+#[derive(Clone, PartialEq)]
+pub(in crate::review) struct Trial {
+  generation: u64,
+  id: String,
+  time_ms: u64,
+  pub(in crate::review) frame_ms: u64,
+  values: Fields,
+}
+
+impl Trial {
+  pub(in crate::review) fn same_gesture(&self, other: &Self) -> bool {
+    self.generation == other.generation
+      && self.id == other.id
+      && self.frame_ms == other.frame_ms
+      && self.time_ms == other.time_ms
+      && self.values.keys().eq(other.values.keys())
+  }
+
+  // Requests within one gesture set the same fields to absolute values
+  // on the same key. Repeated previews only replace those fields.
+  pub(in crate::review) fn apply(self, stage: &mut Stage, duration: u64) -> Result<(), String> {
+    Edit::Adjust {
+      values: self.values,
+      key: false,
+    }
+    .apply(stage, &self.id, self.time_ms, duration)
+  }
+}
+
 pub(super) enum Edit {
   Adjust { values: Fields, key: bool },
   Key(bool),

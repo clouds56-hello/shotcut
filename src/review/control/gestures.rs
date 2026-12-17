@@ -216,7 +216,20 @@ impl Review {
     cx: &mut Context<Self>,
   ) -> Result<(), String> {
     let stop_loop = control == "transition-loop" && self.studio.looped_join().is_some();
-    if stop_loop {
+    // A focused field still takes keys while its picture is rendering.
+    // These keystrokes have no dependency on measured click targets.
+    let typing = self.scene_entry.is_some()
+      && self.video_preview_pending()
+      && (control.starts_with("scene:")
+        || matches!(
+          control,
+          "key-up" | "key-down" | "key-backspace" | "key-enter" | "key-escape"
+        ))
+      && down.is_none()
+      && drag_px.is_none();
+    if typing {
+      self.require_hidden_test_scene(window)?;
+    } else if stop_loop {
       // The stop button remains available while the decoder seeks back to pre-roll.
       self.require_drawn_test_scene(window)?;
     } else {
@@ -840,12 +853,15 @@ impl Review {
     Ok(())
   }
 
+  fn require_hidden_test_scene(&self, window: &Window) -> Result<(), String> {
+    if !self.offscreen || window.is_visible() || window.is_window_active() {
+      return Err("Use a hidden offscreen viewer.".into());
+    }
+    Ok(())
+  }
   fn require_drawn_test_scene(&self, window: &Window) -> Result<(), String> {
-    if !self.offscreen
-      || window.is_visible()
-      || window.is_window_active()
-      || self.control.rendered != self.control.revision
-    {
+    self.require_hidden_test_scene(window)?;
+    if self.control.rendered != self.control.revision {
       return Err("Wait for a rendered offscreen viewer.".into());
     }
     Ok(())

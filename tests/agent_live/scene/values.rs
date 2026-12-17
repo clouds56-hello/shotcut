@@ -178,3 +178,76 @@ fn scene_controls_preserve_input_and_modify_only_the_selected_key() {
   assert_eq!(v.state["view"]["scene_inspector"], "insert");
   assert_eq!(v.call(list)["data"], modified);
 }
+
+#[cfg(feature = "visual-tests")]
+#[test]
+#[ignore = "checks provisional screen pixels and committed data in both monitor layouts"]
+fn scene_value_preview_keeps_the_cut_and_the_input_pane_intact() {
+  let (_folder, _root, mut v) = fixture();
+  setup(&mut v);
+  let press = |v: &mut Viewer, key: &str| {
+    v.change(json!({"op":"test_monitor","control":key}));
+  };
+  let list = json!({"op":"scene","action":"list"});
+  let original = v.call(list.clone())["data"].clone();
+  let head = v.state["edit"]["history"]["head"].clone();
+  let images = |v: &Viewer| {
+    let monitor = v.capture();
+    let widths = &v.state["view"]["panel_widths"];
+    let left = widths["media_pool"].as_u64().unwrap() as u32;
+    let width = widths["viewer"].as_u64().unwrap() as u32;
+    let height = play_button_y(v, &monitor) - 160;
+    let half = |x| image::imageops::crop_imm(&monitor, x, 120, width / 2 - 8, height).to_image();
+    (half(left + 4), half(left + width / 2 + 4))
+  };
+  press(&mut v, "scene-track-first");
+  press(&mut v, "scene-properties");
+  let initial = images(&v);
+  press(&mut v, "scene-x");
+  press(&mut v, "scene:0.875");
+  assert_eq!(v.state["view"]["scene_input"]["preview"], "ready");
+  assert!(images(&v) != initial);
+  assert_eq!(v.call(list.clone())["data"], original);
+  assert_eq!(v.state["edit"]["history"]["head"], head);
+  press(&mut v, "key-escape");
+  assert!(images(&v) == initial);
+  press(&mut v, "scene-compare");
+  let pair = images(&v);
+  press(&mut v, "scene-x");
+  press(&mut v, "scene:0.75");
+  let (source, proposed) = images(&v);
+  assert!(source == pair.0 && proposed != pair.1);
+  assert!(v.state["view"]["frame_difference"].is_null());
+  press(&mut v, "key-up");
+  assert_eq!(v.state["view"]["scene_input"]["preview"], "ready");
+  press(&mut v, "key-down");
+  press(&mut v, "key-enter");
+  assert!(v.state["view"]["scene_input"].is_null());
+  let (left, right) = images(&v);
+  assert!(source == left && proposed == right);
+  assert_eq!(v.state["view"]["layer_comparison"], "v");
+  assert_eq!(v.state["tape_ms"], 600);
+  v.change(json!({"op":"undo"}));
+  assert!(images(&v) == pair);
+  assert_eq!(v.call(list.clone())["data"], original);
+  press(&mut v, "scene-next-key");
+  press(&mut v, "scene-x");
+  press(&mut v, "scene:0.25");
+  assert_eq!(v.state["view"]["scene_input"]["time_ms"], 1000);
+  assert_eq!(v.state["tape_ms"], 999);
+  let trial = images(&v);
+  press(&mut v, "key-enter");
+  assert!(images(&v) == trial);
+  v.change(json!({"op":"undo"}));
+  let before = images(&v);
+  press(&mut v, "scene-width");
+  press(&mut v, "scene:0.51");
+  assert!(images(&v) != before);
+  press(&mut v, "key-backspace");
+  press(&mut v, "key-backspace");
+  assert_eq!(v.state["view"]["scene_input"]["valid"], false);
+  assert!(v.state["view"]["scene_input"]["preview"].is_null());
+  assert!(images(&v) == before);
+  press(&mut v, "key-escape");
+  assert_eq!(v.call(list)["data"], original);
+}
