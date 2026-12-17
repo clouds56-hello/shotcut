@@ -28,6 +28,16 @@ fn sample<T: Copy, K>(
 }
 
 impl Stage {
+  /// Visibility switches only. An enabled layer can still be transparent,
+  /// behind the camera or outside the picture.
+  pub fn all_hidden_at(&self, at: u64) -> bool {
+    self.primary.hidden
+      && self
+        .tracks
+        .iter()
+        .all(|t| t.hidden || t.at(at).is_none_or(|p| p.surface.hidden))
+  }
+
   pub fn camera_at(&self, at: u64) -> Camera {
     sample(
       self.camera,

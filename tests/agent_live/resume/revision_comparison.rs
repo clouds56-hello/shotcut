@@ -261,6 +261,7 @@ fn comparison_changes_show_track_visibility_and_move_between_timed_changes() {
   let (_dir, root) = fixture();
   let mut v = Viewer::launch_with(&root, ARGS);
   v.change(json!({"op":"scene","action":"apply","edits":[
+    {"action":"primary","patch":{"hidden":true}},
     {"action":"track","id":"sky","hidden":true},
     {"action":"insert","track":"sky","placement":{"id":"blue","start_ms":120,"end_ms":480,"source":{"kind":"solid","color":[0,0,1,1]}}}
   ]}));
@@ -271,6 +272,12 @@ fn comparison_changes_show_track_visibility_and_move_between_timed_changes() {
   v.change(json!({"op":"view","inspector":true,"inspector_section":"history"}));
   let before = documents(&root);
   v.change(pair(2));
+  let hidden = |v: &Viewer, side: &str| {
+    v.call(json!({"op":"effects","action":"inspect"}))["data"]["comparison"][side]["all_hidden"]
+      .clone()
+  };
+  assert_eq!(hidden(&v, "a"), true);
+  assert_eq!(hidden(&v, "b"), false);
   let delta = difference(&v);
   assert!(delta["summary"].as_str().unwrap().contains("off → on"));
   assert_eq!(delta["groups"][0]["kind"], "track");
@@ -278,6 +285,8 @@ fn comparison_changes_show_track_visibility_and_move_between_timed_changes() {
   assert_eq!(delta["b"]["at_playhead"], json!([0]));
   let click = |id: &str| json!({"op":"test_monitor","control":id});
   v.change(click("pair-here-a"));
+  assert_eq!(hidden(&v, "a"), true);
+  assert_eq!(hidden(&v, "b"), false);
   assert_eq!(v.state["tape_ms"], 300);
   assert_eq!(v.state["edit"]["comparison"]["side"], "a");
   v.change(json!({"op":"seek","tape_ms":480}));

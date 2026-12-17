@@ -390,6 +390,7 @@ pub(super) fn icon_button(
   let tip = description.into();
   let label = tip.split("    ").next().unwrap_or(&tip).to_owned();
   let (color, selected, hover) = match icon {
+    Icon::Hidden if active => (GOLD, 0x473c2d, 0x594a34),
     Icon::Music | Icon::SoloMusic if active => (0xd4baff, 0x413357, 0x574274),
     Icon::MusicHits | Icon::VolumeCurve | Icon::VolumeKey if active => {
       (0xffcd78, 0x473c2d, 0x594a34)

@@ -93,59 +93,6 @@ impl Review {
     Ok(id)
   }
 
-  pub(super) fn scene_eye(
-    &self,
-    i: usize,
-    id: String,
-    hidden: bool,
-    muted: bool,
-    cx: &Context<Self>,
-  ) -> Stateful<Div> {
-    let b = icon_button(
-      ("layer-eye", i),
-      if hidden || muted {
-        Icon::Hidden
-      } else {
-        Icon::Original
-      },
-      false,
-      if muted {
-        "Enable the track in the timeline first"
-      } else if hidden {
-        "Show picture"
-      } else {
-        "Hide picture"
-      },
-    )
-    .w(px(23.))
-    .h(px(22.))
-    .relative();
-    #[cfg(feature = "visual-tests")]
-    let b = if i == 0 {
-      b.child(self.measure_monitor("scene-eye"))
-    } else {
-      b
-    };
-    b.when(muted || !self.can_trim(), |b| {
-      b.opacity(0.45).cursor_default()
-    })
-    .when(!muted && self.can_trim(), |b| {
-      b.on_click(cx.listener(move |v, _, _, cx| {
-        let edit = if id == "primary" {
-          Change::Primary {
-            patch: json!({"hidden":!hidden}),
-          }
-        } else {
-          Change::Patch {
-            id: id.clone(),
-            patch: json!({"surface":{"hidden":!hidden}}),
-          }
-        };
-        v.scene_change(edit, cx)
-      }))
-    })
-  }
-
   fn properties_button(&self, open: bool, cx: &Context<Self>) -> Stateful<Div> {
     let (id, icon, hint) = if open {
       (

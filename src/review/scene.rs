@@ -11,6 +11,7 @@ mod pick;
 pub(super) mod values;
 pub(super) use values::{Entry, Slide, Trial, adjust_fields};
 mod view;
+mod visibility;
 use super::*;
 use crate::scene::{Camera, CameraKey, Placement, Source, Stage, Track};
 pub(super) use annotation::{NotePoint, PointLoss, ProjectedPoint};
@@ -320,6 +321,7 @@ impl Review {
           items.push(
             json!({"id":p.id,"number":number,"track":track.id,"track_name":track.name,
             "start_ms":p.start_ms,"end_ms":p.end_ms,"active":p.local(at).is_some(),
+            "track_hidden":track.hidden,"placement_hidden":p.surface.hidden,
             "hidden":track.hidden||p.surface.hidden,"source":self.source_identity(&p.source,ms,&clips)}),
           )
         }
@@ -422,6 +424,7 @@ impl Review {
             let ms = p.time.source_ms(local, p.source.duration(&clips)?);
             layers.push(json!({
                 "id":p.id,"track":track.id,"hidden":track.hidden||p.surface.hidden,
+                "track_hidden":track.hidden,"placement_hidden":p.surface.hidden,
                 "time_ms":local,"source_ms":ms,"pose":pose,
                 "number":i+2,"track_name":track.name,"source":self.source_identity(&p.source,ms,&clips),
                 "start_ms":p.start_ms,"end_ms":p.end_ms,"behind_camera":layer_projection.behind_camera(),
@@ -431,6 +434,7 @@ impl Review {
         }
         order.sort_by(|a, b| b.1.total_cmp(&a.1));
         let mut result = json!({"time_ms":at,"camera":camera,"layers":layers,
+           "all_hidden":stage.all_hidden_at(at),
            "composite_order":order.into_iter().map(|x|x.0).collect::<Vec<_>>(),
            "primary":{"pose":primary,"projection":projection,"hidden":stage.primary.hidden,"behind_camera":projection.behind_camera(),
              "inputs":([Some(sample.first),sample.second].into_iter().flatten().filter_map(input).collect::<Vec<_>>())}});

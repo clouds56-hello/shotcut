@@ -254,7 +254,11 @@ impl Review {
         },
         !program && !framing,
         self.inspection_view(false),
-        "Show the original picture at the playhead    Hold B",
+        if sequence && self.tape.recipe.scene.is_some() {
+          "Inspect V1 before compositing    Hold B"
+        } else {
+          "Show the original picture at the playhead    Hold B"
+        },
       ))
       .child(tab(
         "studio-framing",
@@ -268,7 +272,13 @@ impl Review {
           "hold-source",
           Icon::Original,
           self.studio.previous.is_some(),
-          if self.comparing_versions() {
+          if self.tape.recipe.scene.is_some() {
+            if self.comparing_versions() {
+              "Hold to see V1 before compositing"
+            } else {
+              "Hold to see V1 before compositing    B"
+            }
+          } else if self.comparing_versions() {
             "Hold to see the original picture"
           } else {
             "Hold to see the original picture    B"
@@ -319,6 +329,8 @@ impl Review {
           .text_color(rgb(GOLD))
           .child(status)
           .into_any_element()
+      } else if self.program_hidden() {
+        self.hidden_layers_button(space, cx).into_any_element()
       } else if let Some(join) = overlap {
         self.overlap_controls(join, space, cx).into_any_element()
       } else if let Some(i) = info.as_ref().filter(|_| sequence) {

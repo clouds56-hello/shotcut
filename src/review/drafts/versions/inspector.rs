@@ -9,6 +9,7 @@ use serde::Serialize;
 struct Values<'a> {
   shot_id: &'a str,
   tape_ms: u64,
+  all_hidden: bool,
   source_ms: u64,
   duration_ms: u64,
   rate: f64,
@@ -53,6 +54,7 @@ impl Review {
       Some(Values {
         shot_id,
         tape_ms: frame.time,
+        all_hidden: session.all_hidden(&self.tape, side, frame),
         source_ms: timing.source_ms(row, time),
         duration_ms: timing.end_ms(row) - start,
         rate: timing.rate_at(row, time as f64),

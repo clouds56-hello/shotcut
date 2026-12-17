@@ -242,6 +242,12 @@ impl Review {
     } else {
       label
     };
+    if stage.all_hidden_at(self.scene_time()) {
+      program_label = format!(
+        "Program · All layers hidden · {}",
+        format_time(self.scene_time())
+      );
+    }
     let outside = pin.is_some_and(|p| !p.range.contains(&self.scene_time()));
     let pane = |label: String, picture: Option<&Arc<gpui::RenderImage>>, active: bool| {
       let body = match (error, picture) {

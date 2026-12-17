@@ -409,6 +409,16 @@ impl Session {
     }
   }
 
+  fn all_hidden(&self, tape: &tape::SourceTape, side: Side, frame: Frame) -> bool {
+    let tape = self.tape(tape, side);
+    let time = frame.time.min(tape.duration().saturating_sub(1));
+    tape
+      .recipe
+      .scene
+      .as_ref()
+      .is_some_and(|s| s.all_hidden_at(time))
+  }
+
   fn picture(&self, active: Frame, side: Side) -> Result<Frame, Miss> {
     if side == self.active {
       Ok(active)

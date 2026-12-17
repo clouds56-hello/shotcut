@@ -195,7 +195,7 @@ impl Review {
     if self.preview.is_none() || self.comparison.active() || self.viewer_skim().is_some() {
       return Vec::new();
     }
-    if self.scene_readout(0.).is_some() {
+    if self.scene_readout(0.).is_some() || self.program_hidden() {
       return Vec::new();
     }
     let Some((time, sample)) = self.playhead_sample() else {

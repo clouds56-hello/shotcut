@@ -531,11 +531,12 @@ impl Review {
         );
         (name(t, p).to_string(), tip)
       } else {
+        timing = "All shots".into();
         (
           self
             .primary_clip()
             .map_or_else(|| "Primary".to_owned(), |c| c.segment_id.clone()),
-          "Inspect the primary picture".to_owned(),
+          "Inspect V1 across the entire timeline".to_owned(),
         )
       };
       if muted {
@@ -607,7 +608,6 @@ impl Review {
       } else {
         button
       };
-      let eye_index = if row.number == 1 { 0 } else { i + 1 };
       stack = stack.child(
         line()
           .h(px(26.))
@@ -621,7 +621,7 @@ impl Review {
           }))
           .hover(|d| d.bg(rgb(RAISED)))
           .when(id == selected, |r| r.bg(rgb(SELECTED)))
-          .child(self.scene_eye(eye_index, id, hidden, muted, cx))
+          .child(self.scene_eye(i, row, stage, cx))
           .child(button),
       );
     }

@@ -119,16 +119,20 @@ impl Review {
     };
     let markers = !self.tape.clip_markers().is_empty();
     let reused = !self.studio.tracks.hide_reuse && !self.reuses().items.is_empty();
-    let video_label = if markers && reused {
-      ""
-    } else if self
+    let eye = self.primary_eye(cx);
+    let compact = eye.is_some();
+    let hidden = self
       .tape
       .recipe
       .scene
       .as_ref()
-      .is_some_and(|s| s.primary.hidden)
-    {
-      "Hidden"
+      .is_some_and(|s| s.primary.hidden);
+    let video_label = if markers && reused {
+      ""
+    } else if hidden {
+      "Off"
+    } else if compact && (markers || reused) {
+      ""
     } else {
       "Video"
     };
@@ -157,13 +161,18 @@ impl Review {
           .border_b_1()
           .border_color(rgb(BASE))
           .h(px(video))
-          .child(self.inspect_button(
-            "V1",
-            Section::Overview,
-            "Inspect Video at the playhead".into(),
-            track("V1", video_label, video, VIDEO).flex_1(),
-            cx,
-          ))
+          .children(eye)
+          .child(
+            self.inspect_button(
+              "V1",
+              Section::Overview,
+              "Inspect Video at the playhead".into(),
+              track("V1", video_label, video, VIDEO)
+                .when(compact, |h| h.pl(px(2.)).gap(px(3.)))
+                .flex_1(),
+              cx,
+            ),
+          )
           .when(reused, |d| d.child(self.reuse_index_button(cx)))
           .when(markers, |d| d.child(self.clip_marker_button(cx))),
       )

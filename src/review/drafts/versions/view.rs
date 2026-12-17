@@ -243,6 +243,8 @@ impl Review {
       let label = side.label();
       let color = side.color();
       let target = session.picture(frame, side);
+      let hidden = frame.view == render::View::Program
+        && target.is_ok_and(|f| session.all_hidden(&self.tape, side, f));
       let image = if active { current } else { other };
       let screen = div().relative().flex_1().min_h(px(0.)).overflow_hidden();
       let screen = match (error, target, image) {
@@ -293,6 +295,17 @@ impl Review {
             .font_weight(gpui::FontWeight::BOLD)
             .child(label),
         )
+        .when(hidden, |header| {
+          let tip = format!("{label} · All layers hidden at this time");
+          header.child(
+            div()
+              .id(("version-hidden", side as usize))
+              .flex_none()
+              .aria_label(tip.clone())
+              .tooltip(hint(tip))
+              .child(Icon::Hidden.glyph(GOLD).size(px(14.))),
+          )
+        })
         .child(
           div()
             .flex_1()

@@ -148,6 +148,71 @@ fn scene_batch_and_pinned_sources_follow_the_edit_without_switching_tabs() {
   }
 }
 
+#[cfg(feature = "visual-tests")]
+#[test]
+#[ignore = "checks the timeline and layer eyes in an offscreen viewer"]
+fn scene_visibility_distinguishes_tracks_placements_and_transparency() {
+  let (_folder, root, mut v) = fixture();
+  let click = |v: &mut Viewer, control: &str| {
+    v.change(json!({"op":"test_monitor","control":control}));
+  };
+  let sample = |v: &Viewer, at: u64| {
+    v.call(json!({"op":"scene","action":"sample","time_ms":at}))["data"].clone()
+  };
+  v.change(json!({"op":"scene","action":"apply","edits":[
+    {"action":"primary","patch":{"hidden":true}},
+    {"action":"track","id":"art"},
+    {"action":"insert","track":"art","placement":{"id":"left","start_ms":0,"end_ms":400,
+      "source":{"kind":"solid","color":[1,0,0,1]},"surface":{"hidden":true}}},
+    {"action":"insert","track":"art","placement":{"id":"right","start_ms":400,"end_ms":900,
+      "source":{"kind":"solid","color":[0,1,0,1]},"surface":{"pose":{"opacity":0}}}}
+  ]}));
+  v.change(json!({"op":"seek","tape_ms":200}));
+  assert_eq!(sample(&v, 399)["all_hidden"], true);
+  let transparent = sample(&v, 400);
+  assert_eq!(transparent["all_hidden"], false);
+  assert_eq!(transparent["composite_order"], json!([]));
+  assert_eq!(sample(&v, 900)["all_hidden"], true);
+  let head = v.state["edit"]["history"]["head"].clone();
+  click(&mut v, "inspect-hidden-layers");
+  assert_eq!(v.state["view"]["scene_inspector"], "primary");
+  click(&mut v, "scene-compare");
+  assert_eq!(v.state["view"]["layer_comparison"], "primary");
+  click(&mut v, "studio-program");
+  assert_eq!(v.state["edit"]["history"]["head"], head);
+  let black = render(&mut v, &root, "hidden.png", 200);
+  assert_eq!(black.get_pixel(160, 90).0, [0, 0, 0]);
+
+  click(&mut v, "scene-primary-eye");
+  for at in [399, 400, 900] {
+    assert_eq!(sample(&v, at)["primary"]["hidden"], false);
+  }
+  assert_eq!(sample(&v, 200)["layers"][0]["placement_hidden"], true);
+  let visible = render(&mut v, &root, "shown.png", 200);
+  assert_ne!(black.as_raw(), visible.as_raw());
+  v.change(json!({"op":"undo"}));
+  assert_eq!(sample(&v, 200)["all_hidden"], true);
+  click(&mut v, "scene-placement-eye");
+  assert_eq!(sample(&v, 200)["composite_order"], json!(["left"]));
+  assert_eq!(sample(&v, 400)["layers"][0]["hidden"], false);
+  click(&mut v, "scene-track-eye");
+  let index = v.call(json!({"op":"scene","action":"placements"}));
+  for item in index["data"]["placements"].as_array().unwrap() {
+    assert_eq!(item["hidden"], true);
+    assert_eq!(item["track_hidden"], true);
+    assert_eq!(item["placement_hidden"], false);
+  }
+  let muted = sample(&v, 400);
+  assert_eq!(muted["all_hidden"], true);
+  assert_eq!(muted["layers"][0]["track_hidden"], true);
+  assert_eq!(muted["layers"][0]["placement_hidden"], false);
+  v.change(json!({"op":"undo"}));
+  assert_eq!(sample(&v, 200)["all_hidden"], false);
+  v.change(json!({"op":"redo"}));
+  assert_eq!(sample(&v, 200)["all_hidden"], true);
+  v.change(json!({"op":"project","action":"focus"}));
+}
+
 #[test]
 #[ignore = "runs an offscreen native viewer with local media"]
 fn scene_portable_rgba_frames_survive_reopen_and_video_export() {

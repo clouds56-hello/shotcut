@@ -1,4 +1,3 @@
-use super::layers::measured;
 use super::view::{layer_color, source_label};
 use super::*;
 
@@ -191,39 +190,10 @@ impl Review {
         .items_center()
         .border_b_1()
         .border_color(rgb(BASE));
-      let track = t.id.clone();
-      let hidden = t.hidden;
-      let toggle = icon_button(
-        ("scene-visible", i),
-        if hidden { Icon::Hidden } else { Icon::Original },
-        false,
-        if hidden { "Show track" } else { "Hide track" },
-      )
-      .w(px(22.))
-      .h(px(20.))
-      .when(!self.can_trim() || self.comparison.active(), |b| {
-        b.opacity(0.45).cursor_default()
-      })
-      .when(self.can_trim() && !self.comparison.active(), |b| {
-        b.on_click(cx.listener(move |v, _, _, cx| {
-          v.scene_change(
-            Change::Track {
-              id: track.clone(),
-              name: None,
-              hidden: Some(!hidden),
-            },
-            cx,
-          )
-        }))
-      });
       let active = t
         .at(self.scene_time())
         .filter(|p| !t.hidden && !p.surface.hidden);
-      let toggle = if i == 0 {
-        measured(self, "scene-track-eye", toggle)
-      } else {
-        toggle
-      };
+      let toggle = self.track_eye(i, t, cx);
       let label = if t.name.is_empty() {
         t.id.clone()
       } else {

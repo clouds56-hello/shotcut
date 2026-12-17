@@ -142,17 +142,20 @@ impl Review {
       let label = side.label();
       let color = side.color();
       let version = session.version(side);
-      let end = session
-        .picture(self.version_frame(), side)
-        .is_ok_and(|frame| frame.time == version.timeline.duration());
+      let frame = self.version_frame();
+      let target = session.picture(frame, side);
+      let end = target.is_ok_and(|f| f.time == version.timeline.duration());
+      let hidden = frame.view == render::View::Program
+        && target.is_ok_and(|f| session.all_hidden(&self.tape, side, f));
+      let status = if hidden { " · All layers hidden" } else { "" };
       let tip = format!(
-        "{}    Activate {label}",
+        "{}{status}    Activate {label}",
         session.pair.label(self, side, false)
       );
       let tag = div()
         .id(("wipe-side", side as usize))
         .role(gpui::Role::Button)
-        .aria_label(format!("Activate version {label}"))
+        .aria_label(format!("Activate version {label}{status}"))
         .tooltip(hint(tip))
         .absolute()
         .occlude()
@@ -181,6 +184,7 @@ impl Review {
         .justify_center()
         .gap_1()
         .child(label)
+        .when(hidden, |d| d.child(Icon::Hidden.glyph(GOLD).size(px(14.))))
         .when(active, |d| {
           d.child(
             if self.muted {
