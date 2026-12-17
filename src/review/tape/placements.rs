@@ -3,12 +3,13 @@ use std::collections::HashMap;
 // A key is stable across moves, removals and undo within a single tape. Source
 // review uses the library index directly. Extra occurrences live above the
 // library's index range, never in the library, search index or media caches.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(in crate::review) struct Placements {
   slots: HashMap<usize, Placement>,
   extras: usize,
 }
 
+#[derive(Clone)]
 struct Placement {
   source: usize,
   shot_id: Option<String>,
@@ -28,6 +29,19 @@ impl Placements {
     };
     self.slots.insert(key, Placement { source, shot_id });
     key
+  }
+
+  // A previous input may still be referenced by undo, even if it isn't
+  // in the current order. Never rewrite its slot in place.
+  pub(super) fn for_input(&mut self, source: usize, id: &str, clip_id: &str) -> usize {
+    if let Some((&key, _)) = self
+      .slots
+      .iter()
+      .find(|(_, p)| p.source == source && p.shot_id.as_deref().unwrap_or(clip_id) == id)
+    {
+      return key;
+    }
+    self.push(source, Some(id.to_owned()))
   }
 
   pub(in crate::review) fn source(&self, key: usize) -> usize {

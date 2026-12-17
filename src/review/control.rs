@@ -1107,6 +1107,7 @@ impl Review {
         capabilities["scene_move_point"] =
           json!({"space":"normalized_program","axes":["x","y"],"time":"output_ms"});
         capabilities["scene_edits"] = json!([
+          "replace_shot",
           "adjust",
           "move_point",
           "key",

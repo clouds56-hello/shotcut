@@ -152,6 +152,15 @@ impl Review {
       .button(self, ("layer-eye", index), cx)
       .w(px(23.))
       .h(px(22.));
+    #[cfg(feature = "visual-tests")]
+    let button = if row
+      .layer
+      .is_some_and(|(_, p)| self.scene_target() == Some(p.id.as_str()))
+    {
+      measured(self, "scene-selected-eye", button)
+    } else {
+      button
+    };
     if index == 0 {
       measured(self, "scene-eye", button)
     } else if i == 0 {

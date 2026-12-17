@@ -70,6 +70,16 @@ pub(super) type Shot = (usize, Range<u64>);
 pub(super) enum Focus {
   Row(usize),
   Playhead,
+  // A source change keeps the output time, even within a speed hold,
+  // but also invalidates the library's record of which clips are used.
+  Inputs,
+}
+
+pub(super) struct Replacement {
+  pub row: usize,
+  pub before: Shot,
+  pub after: Shot,
+  pub description: String,
 }
 
 struct Trim {
@@ -102,6 +112,7 @@ enum Edit {
   Insert { shot: Shot, row: usize },
   Remove { shot: Shot, row: usize },
   Trim(Vec<Trim>),
+  Inputs(Vec<Replacement>),
 }
 
 struct MusicChange {
@@ -168,6 +179,12 @@ impl Edit {
   fn undo(&self, order: &mut Vec<Shot>) -> Focus {
     match self {
       Self::Effects(_) | Self::Music => Focus::Playhead,
+      Self::Inputs(changes) => {
+        for change in changes {
+          order[change.row] = change.before.clone();
+        }
+        Focus::Inputs
+      }
       Self::Move { from, to } => Focus::Row(move_shot(order, *to, *from)),
       Self::Insert { row, .. } => Focus::Row(remove_shot(order, *row)),
       Self::Remove { shot, row } => {
@@ -186,6 +203,12 @@ impl Edit {
   fn redo(&self, order: &mut Vec<Shot>) -> Focus {
     match self {
       Self::Effects(_) | Self::Music => Focus::Playhead,
+      Self::Inputs(changes) => {
+        for change in changes {
+          order[change.row] = change.after.clone();
+        }
+        Focus::Inputs
+      }
       Self::Move { from, to } => Focus::Row(move_shot(order, *from, *to)),
       Self::Insert { shot, row } => {
         order.insert(*row, shot.clone());
@@ -307,6 +330,14 @@ impl History {
 
   // Compare supplies the complete layouts on either side of a single edit.
   // Validate all rows before touching the saved baseline or the redo branch.
+  pub(super) fn replace_inputs(&mut self, before: &[Shot], changes: Vec<Replacement>) -> bool {
+    if changes.is_empty() || !self.begin(before) {
+      return false;
+    }
+    self.record(Edit::Inputs(changes));
+    true
+  }
+
   pub fn trim(&mut self, before: &[Shot], after: &[Shot]) -> bool {
     if before.len() != after.len() || !valid_intervals(after) {
       return false;
@@ -372,6 +403,7 @@ impl History {
           row + 1,
           (shot.1.end - shot.1.start) as f64 / 1000.
         )],
+        Edit::Inputs(changes) => changes.iter().map(|c| c.description.clone()).collect(),
         Edit::Trim(trims) => trims
           .iter()
           .map(|trim| {
@@ -386,7 +418,7 @@ impl History {
           })
           .collect(),
       };
-      if matches!(step.edit, Edit::Trim(_))
+      if matches!(step.edit, Edit::Trim(_) | Edit::Inputs(_))
         && let Some([before, after]) = self.effects.get(i..=i + 1)
         && before != after
       {

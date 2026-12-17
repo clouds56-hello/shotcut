@@ -1,5 +1,7 @@
 use super::*;
 
+#[path = "scene/inputs.rs"]
+mod inputs;
 #[path = "scene/values.rs"]
 mod values;
 

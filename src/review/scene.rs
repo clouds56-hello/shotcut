@@ -63,6 +63,7 @@ enum Request {
 #[derive(Deserialize)]
 #[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
 pub(super) enum Change {
+  ReplaceShot(crate::project::Shot),
   Replace {
     scene: Box<Stage>,
   },
@@ -148,8 +149,14 @@ fn take_item(stage: &mut Stage, id: &str) -> Result<Placement, String> {
 }
 
 impl Change {
-  fn apply(self, scene: &mut Stage, duration: u64) -> Result<(), String> {
+  fn apply(
+    self,
+    scene: &mut Stage,
+    duration: u64,
+    inputs: &mut Vec<crate::project::Shot>,
+  ) -> Result<(), String> {
     match self {
+      Self::ReplaceShot(shot) => inputs.push(shot),
       Self::Replace { scene: s } => *scene = *s,
       Self::Clear => *scene = Stage::default(),
       Self::MovePoint {
@@ -259,7 +266,7 @@ impl Change {
           track,
           placement: Box::new(item),
         }
-        .apply(scene, duration)?;
+        .apply(scene, duration, inputs)?;
       }
     }
     Ok(())
@@ -530,8 +537,9 @@ impl Review {
       .as_deref()
       .cloned()
       .unwrap_or_default();
+    let mut inputs = Vec::new();
     for edit in edits {
-      edit.apply(&mut stage, view.tape.duration())?;
+      edit.apply(&mut stage, view.tape.duration(), &mut inputs)?;
     }
     for track in &mut stage.tracks {
       track.placements.sort_by_key(|p| p.start_ms);
@@ -544,18 +552,24 @@ impl Review {
     let count = stage.entries().count();
     let tracks = stage.tracks.len();
     next.scene = (stage != Stage::default()).then(|| Box::new(stage));
-    let changed = next != view.tape.recipe;
+    let scene_changed = next != view.tape.recipe;
     let effects_id = control::fingerprint(&next);
-    if changed && !dry_run {
-      self.apply_recipe(parked, next, None, cx)?;
-      if parked.is_none() && self.mesh.is_some() {
-        self.update_motion_positions();
-        self.follow_timeline_motion();
-        self.poll_mesh(cx);
+    let replaced = if inputs.is_empty() {
+      if scene_changed && !dry_run {
+        self.apply_recipe(parked, next, None, cx)?;
       }
+      0
+    } else {
+      self.apply_scene_inputs(parked, inputs, next, dry_run, cx)?
+    };
+    let changed = scene_changed || replaced > 0;
+    if changed && !dry_run && parked.is_none() && self.mesh.is_some() {
+      self.update_motion_positions();
+      self.follow_timeline_motion();
+      self.poll_mesh(cx);
     }
     Ok(
-      json!({"applied":changed&&!dry_run,"changed":changed,"placements":count,"tracks":tracks,
+      json!({"applied":changed&&!dry_run,"changed":changed,"replaced_shots":replaced,"placements":count,"tracks":tracks,
       "effects_id":effects_id,"timeline_id":self.edit_view(parked).timeline_id()}),
     )
   }

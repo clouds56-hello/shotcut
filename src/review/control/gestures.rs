@@ -613,6 +613,7 @@ impl Review {
         | "option-scene-track-eye"
         | "option-scene-primary-eye"
         | "option-scene-placement-eye"
+        | "option-scene-selected-eye"
         | "option-pool-current-layer"
         | "option-scene-track-second"
     );

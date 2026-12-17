@@ -678,6 +678,8 @@ Use `background: true` on `project.open` or `project.replace` to prepare a named
 
 An explicit `target_sequence` addresses the working cut even while an earlier revision of the same sequence is on screen or parked in a tab. This applies to reads, edits, marks, saves and renders. An unscoped command follows the visible preview. Editing an older preview directly starts a branch. To continue on the working branch, read the timeline and its guards with the same explicit ID you use for the edit. The preview keeps its playhead and comparison until the reviewer returns to the updated head.
 
+To swap a shot and its overlays together, use [`scene.apply` with `replace_shot`](scene.md#replace-inputs-together). The same sequence targeting and revision guards apply to the whole batch.
+
 For example, this trims the second shot in the [sample project](../README.md#open-a-project). Substitute the ID from the timeline response before submitting the trim. Use the new timeline ID from the trim response when saving.
 
 ```jsonl

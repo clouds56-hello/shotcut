@@ -196,6 +196,7 @@ The sequence embeds the used frames and animation artwork by content digest. Reo
 | `move_point` | Picture `id`, output `time_ms`, normalized `from` and `to` points, optional `key`. See [moving a layer](#move-a-layer-in-program). |
 | `adjust` | Target `id`, output `time_ms`, nonempty `values` and optional `key`. See [precise controls](#adjust-a-pose-or-camera). |
 | `key` | Target `id`, output `time_ms` and `enabled` to set or remove a single pose or camera key. |
+| `replace_shot` | Replace a V1 input by `shot_id`, `clip_id`, `start_ms` and `end_ms`. See [replacing inputs together](#replace-inputs-together). |
 | `primary` | `patch` merges surface fields into V1. |
 | `camera` | `camera` sets base values. Omitted `keys` preserve existing camera keys. An empty array clears them. |
 | `track` | Create or update by `id`, with optional `name` and `hidden`. |
@@ -209,6 +210,28 @@ The sequence embeds the used frames and animation artwork by content digest. Reo
 | `clear` | Restore the neutral scene and keep the primary cut. |
 
 A batch accepts up to 512 edits. A scene accepts 48 additional tracks and 2048 placements. The renderer also bounds nesting and active texture memory. Use shorter rendered sections when a composition would exceed these budgets.
+
+## Replace inputs together
+
+Use `replace_shot` when a new plate and one or more overlays must land on the same frame. Read `timeline` and `scene.list` for the same `target_sequence`. Copy the shot IDs, placement IDs and current guards from that sequence. This example assumes a 1200 ms retained source range and a replacement overlay that covers the existing placement.
+
+```json
+{
+  "op":"scene","action":"apply","target_sequence":"short",
+  "if_revision":4,"if_timeline":"CURRENT_ID","if_effects":"CURRENT_EFFECTS_ID",
+  "dry_run":true,
+  "edits":[
+    {"action":"replace_shot","shot_id":"arrival","clip_id":"empty-street","start_ms":800,"end_ms":2000},
+    {"action":"patch","id":"passing-bike","patch":{"source":{"kind":"clip","clip_id":"bike-matte"}}}
+  ]
+}
+```
+
+Review `changed` and `replaced_shots` in the plan. Resubmit with `dry_run: false` and the same guards. One undo restores the previous inputs and scene together. Read the new timeline ID before saving.
+
+- Use absolute source times within the new clip. Match the previous retained source duration before speed changes. The playhead, shot order, speed settings, transitions and scene keys stay in place. A1 follows the replacement source audio. The separate music mix stays in place.
+- Name each shot only once. Several shots can use the same new clip. An identical interval on the same clip contributes zero to `replaced_shots`.
+- An unknown ID, an invalid range, insufficient transition handles or a failed layer edit rejects the batch. Use a separate trim to change the length of a cut.
 
 ## Point notes
 

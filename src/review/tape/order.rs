@@ -1,4 +1,5 @@
 mod history;
+mod inputs;
 pub(in crate::review) use history::{Descriptions, KeyChange, Subject, describe_music};
 mod view;
 
@@ -449,12 +450,16 @@ impl Review {
     if let Some(Replay::Music(settings)) = replay {
       return self.revisit_music(parked, settings, cx);
     }
-    let keep_clock = self
-      .edit_view(parked)
-      .tape
-      .same_timing(&self.library.clips, &shots);
+    let keep_clock = focus == Focus::Inputs
+      || self
+        .edit_view(parked)
+        .tape
+        .same_timing(&self.library.clips, &shots);
     if let Some(id) = parked {
       self.install_parked(id, shots, keep_clock);
+      if focus == Focus::Inputs {
+        self.refresh_library_uses(cx);
+      }
     } else {
       self.install_shots(shots, focus, keep_clock, cx);
     }
@@ -515,7 +520,7 @@ impl Review {
   ) {
     let (row, pair) = match focus {
       Focus::Row(row) => (row, None),
-      Focus::Playhead => (
+      Focus::Playhead | Focus::Inputs => (
         self.current_row().unwrap_or(0),
         self.comparison.current_join(),
       ),
@@ -530,14 +535,14 @@ impl Review {
     };
     // A source instant can occupy a long hold. Keep the precise output
     // position when changing only the visual treatment of an edit.
-    let clock =
-      (focus == Focus::Playhead && pair.is_none() && keep_clock).then(|| self.tape_position());
+    let clock = (matches!(focus, Focus::Playhead | Focus::Inputs) && pair.is_none() && keep_clock)
+      .then(|| self.tape_position());
 
     self.drafts.clear_copy();
     self.music.pause();
     self.visible = shots.iter().map(|(index, _)| *index).collect();
     self.tape.commit_shots(&self.library.clips, shots);
-    if !keep_clock {
+    if !keep_clock || focus == Focus::Inputs {
       self.refresh_library_uses(cx);
     }
     // Invalidate the old player's pending seeks and the old neighbor decoder.
