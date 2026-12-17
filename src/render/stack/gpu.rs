@@ -21,6 +21,7 @@ const _: () = assert!(size_of::<Plane>() == 184);
 unsafe extern "C" {
   fn plane_create(code: *const u8, length: usize, w: u32, h: u32) -> *mut c_void;
   fn plane_release(handle: *mut c_void);
+  fn plane_straight_alpha(pixels: *mut u8, length: usize, width: u32, height: u32) -> i32;
   fn plane_draw(
     handle: *mut c_void,
     layers: *const Plane,
@@ -38,6 +39,25 @@ unsafe extern "C" {
     w: u32,
     h: u32,
   ) -> i32;
+}
+
+impl Frame {
+  pub(crate) fn into_straight_alpha(mut self) -> Result<Self, String> {
+    // SAFETY: pixels covers the mutable span for this synchronous call.
+    // The bridge checks that it contains exactly the specified image.
+    let ok = unsafe {
+      plane_straight_alpha(
+        self.bgra.as_mut_ptr(),
+        self.bgra.len(),
+        self.width,
+        self.height,
+      )
+    };
+    if ok == 0 {
+      return Err("Could not prepare the transparent input.".into());
+    }
+    Ok(self)
+  }
 }
 
 pub(super) struct Mixer {

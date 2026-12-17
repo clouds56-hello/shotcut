@@ -36,6 +36,30 @@ struct Picture {
   other: Option<Arc<gpui::RenderImage>>,
 }
 
+fn reference_renderer(
+  reference: &drafts::Reference,
+  width: u32,
+) -> Result<render::Renderer<'_>, String> {
+  let renderer = render::Renderer::preview(&reference.plan, width)?;
+  Ok(if reference.isolated_layer() {
+    renderer.with_alpha()
+  } else {
+    renderer
+  })
+}
+
+fn reference_image(
+  reference: &drafts::Reference,
+  frame: render::Frame,
+) -> Result<Arc<gpui::RenderImage>, String> {
+  let frame = if reference.isolated_layer() {
+    frame.into_straight_alpha()?
+  } else {
+    frame
+  };
+  display_image(frame)
+}
+
 // A reference can have a gap or no match on an otherwise playable frame.
 // Only publish a pair once both decoders have finished the *same* request.
 fn paused_pair(
@@ -46,15 +70,14 @@ fn paused_pair(
   width: u32,
   cancel: &AtomicBool,
 ) -> Result<Picture, String> {
-  let still = |plan: &render::Plan, time, input| {
-    render::Renderer::preview(plan, width)?
-      .paused(time, input, cancel)
-      .map(|(frame, _)| frame)
-  };
   let target = reference.picture(at, view);
   let read_reference = || {
     target
-      .map(|(time, input)| still(&reference.plan, time, input))
+      .map(|(time, input)| {
+        reference_renderer(reference, width)?
+          .paused(time, input, cancel)
+          .map(|(frame, _)| frame)
+      })
       .transpose()
   };
   let (active, other) = std::thread::scope(|scope| {
@@ -63,7 +86,7 @@ fn paused_pair(
         .spawn_scoped(scope, read_reference)
         .ok()
     });
-    let active = still(plan, at, view)?;
+    let (active, _) = render::Renderer::preview(plan, width)?.paused(at, view, cancel)?;
     let other = match worker {
       Some(handle) => handle
         .join()
@@ -77,7 +100,7 @@ fn paused_pair(
     difference: other.as_ref().and_then(|f| Difference::between(&active, f)),
     active: display_image(active)?,
     coverage: None,
-    other: other.map(display_image).transpose()?,
+    other: other.map(|f| reference_image(reference, f)).transpose()?,
   })
 }
 
@@ -242,7 +265,7 @@ impl Monitor {
         }
         let mut other = reference
           .as_ref()
-          .map(|r| render::Renderer::preview(&r.plan, width).map(|renderer| (r, renderer)))
+          .map(|r| reference_renderer(r, width).map(|renderer| (r, renderer)))
           .transpose()?;
         let mut picture = |at, active| -> Result<Picture, String> {
           let other = match &mut other {
@@ -255,6 +278,7 @@ impl Monitor {
                 } else {
                   renderer.sample(time, input, &cancel)
                 }
+                .and_then(|frame| reference_image(r, frame))
               })
               .transpose()?,
             None => None,
@@ -264,7 +288,7 @@ impl Monitor {
             difference: None,
             active: display_image(active)?,
             coverage: None,
-            other: other.map(display_image).transpose()?,
+            other,
           })
         };
         if rate == 0. {

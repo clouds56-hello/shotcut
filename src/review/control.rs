@@ -645,6 +645,7 @@ impl Review {
     view["layer_picker"] = json!(self.picking_layer());
     view["layer_pick"] = json!(self.pick_state());
     view["layer_comparison"] = json!(self.layer_comparison());
+    view["layer_background"] = self.layer_background_state();
     view["pin_preview"] = json!(self.pin_preview_state());
     view["frame_difference"] = json!(self.frame_difference());
     view["volume_curve"] = json!(sequence.then_some(self.studio.volume_curve));

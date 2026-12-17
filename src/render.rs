@@ -372,7 +372,7 @@ pub(crate) struct Renderer<'a> {
   compositor: Compositor,
   sources: decode::Sources,
   stack: Option<stack::Mixer<'a>>,
-  nested: bool,
+  preserve_alpha: bool,
   hardware: bool,
   width: u32,
   height: u32,
@@ -384,6 +384,13 @@ impl<'a> Renderer<'a> {
   pub(crate) fn preview(plan: &'a Plan, width: u32) -> Result<Self, String> {
     validate(plan, &(0..plan.timeline.duration_ms()))?;
     Self::new(plan, width, cfg!(target_os = "macos"))
+  }
+
+  /// Keep the transparent clear color for a child composition or an
+  /// isolated input. Program and full exports retain their opaque canvas.
+  pub(crate) fn with_alpha(mut self) -> Self {
+    self.preserve_alpha = true;
+    self
   }
 
   /// Consume this renderer so a one-picture decoder is never reused for
@@ -503,7 +510,7 @@ impl<'a> Renderer<'a> {
       compositor: Compositor::new(&plan.lut_dir)?,
       sources: decode::Sources::new(width, hardware),
       stack: None,
-      nested: false,
+      preserve_alpha: false,
       hardware,
       width,
       height,
@@ -551,10 +558,11 @@ impl<'a> Renderer<'a> {
     } else {
       Some(self.primary(p, cancel, &Grade::default())?)
     };
-    let nested = self.nested;
-    let mut frame = self
-      .mixer()?
-      .draw(stage, p.time_ms, primary.as_ref(), nested, cancel)?;
+    let preserve_alpha = self.preserve_alpha;
+    let mut frame =
+      self
+        .mixer()?
+        .draw(stage, p.time_ms, primary.as_ref(), preserve_alpha, cancel)?;
     if p.global != Grade::default() {
       // Apply the sequence look once, after all visible tracks.
       let mut bgra = self.compositor.render(Scene {
@@ -574,7 +582,7 @@ impl<'a> Renderer<'a> {
         framing: false,
         guide: None,
       })?;
-      if self.nested {
+      if self.preserve_alpha {
         for (out, src) in bgra
           .as_chunks_mut::<4>()
           .0

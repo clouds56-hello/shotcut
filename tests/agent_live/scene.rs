@@ -150,6 +150,81 @@ fn scene_batch_and_pinned_sources_follow_the_edit_without_switching_tabs() {
 
 #[cfg(feature = "visual-tests")]
 #[test]
+#[ignore = "reads real pixels on both sides of an offscreen layer comparison"]
+fn scene_input_background_preserves_translucent_color_program_and_history() {
+  let (_folder, root, mut v) = fixture();
+  let file = root.join("stripes.png");
+  image::RgbaImage::from_fn(192, 108, |x, _| {
+    image::Rgba(match x {
+      ..64 => [0, 0, 0, 255],
+      64..128 => [255, 0, 0, 128],
+      _ => [0, 0, 0, 0],
+    })
+  })
+  .save(&file)
+  .unwrap();
+  let frames = v.change(json!({"op":"scene","action":"import_frames","paths":[file],"fps":30}));
+  v.change(json!({"op":"scene","action":"apply","edits":[
+    {"action":"track","id":"art"},
+    {"action":"insert","track":"art","placement":{
+      "id":"stripes","start_ms":0,"end_ms":700,"source":frames["source"]
+    }}
+  ]}));
+  v.change(json!({"op":"seek","tape_ms":200}));
+  let head = v.state["edit"]["history"]["head"].clone();
+  let output = render(&mut v, &root, "program.png", 200);
+  let click = |v: &mut Viewer, id: &str| {
+    v.change(json!({"op":"test_monitor","control":id}));
+  };
+  let pictures = |v: &Viewer| {
+    let window = v.capture();
+    let widths = &v.state["view"]["panel_widths"];
+    let left = widths["media_pool"].as_u64().unwrap() as u32;
+    let half = widths["viewer"].as_u64().unwrap() as u32 / 2;
+    let center = (play_button_y(v, &window) + 80) / 2;
+    let strip = |x| image::imageops::crop_imm(&window, x + 4, center - 10, half - 8, 20).to_image();
+    (strip(left), strip(left + half))
+  };
+  click(&mut v, "scene-track-first");
+  click(&mut v, "scene-compare");
+  assert_eq!(v.state["view"]["layer_background"], "grid");
+  let (grid, program) = pictures(&v);
+  click(&mut v, "input-black");
+  let (black, other) = pictures(&v);
+  assert_eq!(other.as_raw(), program.as_raw());
+  click(&mut v, "input-white");
+  assert_eq!(v.state["view"]["layer_background"], "white");
+  let (white, other) = pictures(&v);
+  assert_eq!(other.as_raw(), program.as_raw());
+  let points = |im: &image::RgbImage| [1, 3, 5].map(|i| im.get_pixel(im.width() * i / 6, 10).0);
+  assert_eq!(points(&black), [[0, 0, 0], [128, 0, 0], [0, 0, 0]]);
+  assert_eq!(
+    points(&white),
+    [[0, 0, 0], [255, 127, 127], [255, 255, 255]]
+  );
+  assert_eq!(points(&grid)[0], [0, 0, 0]);
+  assert!((60..100).contains(&points(&grid)[2][0]));
+  assert_eq!(v.state["tape_ms"], 200);
+  assert_eq!(v.state["edit"]["history"]["head"], head);
+  assert_eq!(
+    render(&mut v, &root, "unchanged.png", 200).as_raw(),
+    output.as_raw()
+  );
+  v.change(json!({"op":"seek","tape_ms":900}));
+  v.reject(json!({"op":"test_monitor","control":"input-grid"}));
+  v.change(json!({"op":"seek","tape_ms":200}));
+  click(&mut v, "studio-program");
+  assert!(v.state["view"]["layer_background"].is_null());
+  click(&mut v, "scene-compare");
+  assert_eq!(v.state["view"]["layer_background"], "white");
+  click(&mut v, "scene-v1");
+  assert!(v.state["view"]["layer_background"].is_null());
+  v.reject(json!({"op":"test_monitor","control":"input-grid"}));
+  v.change(json!({"op":"project","action":"focus"}));
+}
+
+#[cfg(feature = "visual-tests")]
+#[test]
 #[ignore = "checks four compact input rows and a narrow reorder grip offscreen"]
 fn scene_compact_tracks_keep_the_lowest_input_and_dense_v1_grips_reachable() {
   let folder = tempfile::tempdir().unwrap();
@@ -725,6 +800,7 @@ fn scene_review_follows_the_selected_input_and_keeps_the_working_cut() {
   assert_eq!(v.call(list.clone())["data"], before);
   click(&mut v, "scene-track-first");
   click(&mut v, "scene-compare");
+  click(&mut v, "input-white");
   v.change(child);
   click(&mut v, "scene-open");
   click(&mut v, "scene-camera");
@@ -745,6 +821,7 @@ fn scene_review_follows_the_selected_input_and_keeps_the_working_cut() {
   assert_eq!(v.state["tape_ms"], 200);
   assert_eq!(v.state["view"]["layer_comparison"], "nested");
   assert_eq!(v.state["view"]["scene_inspector"], "panel");
+  assert_eq!(v.state["view"]["layer_background"], "white");
   assert_eq!(v.call(list)["data"], before);
 }
 

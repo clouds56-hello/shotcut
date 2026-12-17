@@ -249,12 +249,16 @@ impl Review {
       );
     }
     let outside = pin.is_some_and(|p| !p.range.contains(&self.scene_time()));
+    let isolated = layer.is_some() && pin.is_none() && !gap;
     let pane = |label: String, picture: Option<&Arc<gpui::RenderImage>>, active: bool| {
       let body = match (error, picture) {
         (Some(e), _) => player_message(e.to_owned()),
         _ if outside && !active => player_message("Outside the previewed pin"),
         _ if gap && !active => {
           player_message(format!("No input at {}", format_time(self.scene_time())))
+        }
+        (_, Some(image)) if !active && isolated => {
+          self.layer_picture(self.tape.layers.background.input(image.clone()), false, cx)
         }
         (_, Some(image)) => self.layer_picture(still_image(image.clone()), active, cx),
         _ => player_message("Preparing comparison…"),
@@ -276,6 +280,9 @@ impl Review {
             .text_size(px(11.))
             .text_color(rgb(if active { ACCENT } else { TEXT }))
             .child(super::view::info(label))
+            .when(!active && isolated, |d| {
+              d.child(self.layer_background_buttons(cx))
+            })
             .when(!active && (gap || outside), |d| {
               d.children(self.placement_button(false, Controls::Monitor, cx))
                 .children(self.placement_button(true, Controls::Monitor, cx))

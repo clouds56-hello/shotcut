@@ -4,6 +4,16 @@
 #import <Metal/Metal.h>
 #import <MetalPerformanceShaders/MetalPerformanceShaders.h>
 #import <CoreText/CoreText.h>
+#import <Accelerate/Accelerate.h>
+
+// Compositing uses premultiplied BGRA. GPUI samples a straight-alpha
+// sprite, so convert only the isolated input just before presentation.
+int plane_straight_alpha(uint8_t *pixels, size_t length, uint32_t width, uint32_t height) {
+  size_t stride = (size_t)width * 4;
+  if (!pixels || !stride || !height || length / stride != height || length % stride) return 0;
+  vImage_Buffer image = { pixels, height, width, stride };
+  return vImageUnpremultiplyData_RGBA8888(&image, &image, kvImageNoFlags) == kvImageNoError;
+}
 
 typedef struct {
   float rows[10][4];

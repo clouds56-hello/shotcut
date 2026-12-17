@@ -66,9 +66,9 @@ impl<'a> Feed<'a> {
       }
       Media::Child(plan) => {
         if self.child.is_none() {
-          let mut child = Renderer::new(plan, width, mixer.hardware)?;
-          child.nested = true;
-          self.child = Some(Box::new(child));
+          self.child = Some(Box::new(
+            Renderer::new(plan, width, mixer.hardware)?.with_alpha(),
+          ));
         }
         self.frame = Some(
           self

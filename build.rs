@@ -44,6 +44,7 @@ fn main() {
   println!("cargo:rustc-link-lib=static=clip_compositor");
   println!("cargo:rustc-link-lib=framework=Foundation");
   for framework in [
+    "Accelerate",
     "Metal",
     "MetalPerformanceShaders",
     "CoreVideo",

@@ -321,6 +321,10 @@ impl Reference {
     }
   }
 
+  pub(in crate::review) fn isolated_layer(&self) -> bool {
+    matches!(self.mapping, ReferenceMapping::Input) && self.plan.recipe.scene.is_some()
+  }
+
   pub(in crate::review) fn follows_time(&self) -> bool {
     !matches!(
       self.mapping,

@@ -13,6 +13,8 @@ pub(in crate::review) struct LayerBookmark {
   #[serde(default, skip_serializing_if = "std::ops::Not::not")]
   properties: bool,
   compared: Option<String>,
+  #[serde(skip_serializing_if = "background::Background::is_grid")]
+  background: background::Background,
 }
 
 #[derive(Default)]
@@ -29,6 +31,7 @@ pub(in crate::review) struct Selection {
   pub(in crate::review) inspected_note: Option<notes::NoteInspection>,
   pub(in crate::review) pool_query: Option<String>,
   pub(in crate::review) compared: Option<String>,
+  pub(super) background: background::Background,
   pub(super) pin_preview: Option<Box<super::compare::PinPreview>>,
   selected: Option<String>,
   list: gpui::ScrollHandle,
@@ -75,6 +78,7 @@ impl Selection {
       show_all: self.show_all,
       properties: self.properties,
       compared: self.compared.clone(),
+      background: self.background,
     }
   }
 
@@ -82,6 +86,7 @@ impl Selection {
     self.open = saved.open;
     self.show_all = saved.show_all;
     self.properties = saved.properties;
+    self.background = saved.background;
     self.selected = saved.selected.clone();
     self.compared = if saved.open {
       saved.compared.clone()
