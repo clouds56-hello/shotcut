@@ -1,5 +1,7 @@
 # Goal completion and product quality
 
+- The user owns the closing decision for the ongoing Clip Review polish goal. Keep it active until the user explicitly asks to close it. Continue working between reviews. A progress report, an installation, a review with no new findings or a period without feedback does not authorize closure.
+- After each pass, review the editor again as someone encountering an unfamiliar project. Look beyond the last checklist and keep track of remaining friction, why it matters and what to try next. Share progress without waiting for a new prompt.
 - Before implementation, write down the user's intended outcome, the workflows that must work end to end and what would count as a failure. Keep these criteria tied to the original request as the work is split into milestones.
 - Treat implementation, integration, review and polish as distinct stages. Passing tests, a successful build, a commit or a working demo closes a milestone. Each goal still needs a separate acceptance review.
 - Review the integrated result from the user's perspective with representative projects or realistic fixtures. Inspect actual output and interaction, including transitions between states, edge cases and related workflows. Treat a reported example as a starting point and look for the same problem elsewhere.
