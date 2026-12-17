@@ -306,6 +306,7 @@ impl Review {
       && !matches!(
         control,
         "tape-navigator"
+          | "v1-first-handle"
           | "wipe-divider"
           | "source-ruler"
           | "asset-wave"

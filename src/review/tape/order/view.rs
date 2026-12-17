@@ -21,6 +21,7 @@ impl Review {
     width: f32,
     active: bool,
     hold: Option<u64>,
+    under_handle: bool,
     cx: &Context<Self>,
   ) -> Stateful<Div> {
     let dragging = self
@@ -54,7 +55,9 @@ impl Review {
       .left_0()
       .w_full()
       .h(px(HANDLE_HEIGHT))
-      .bg(rgb(color))
+      .when_else(under_handle && !dragging,
+        |h| h.border_b_2().border_color(rgb(color)),
+        |h|h.bg(rgb(color)))
       .flex()
       .items_center()
       .gap(px(6.))
@@ -81,7 +84,7 @@ impl Review {
             })),
         )
       })
-      .child(div().flex_1().truncate().child(label))
+      .when(!under_handle,|h|h.child(div().flex_1().truncate().child(label)))
       .when_some(hold.filter(|_| width >= 74.), |d, duration| {
         d.child(photo_hold(duration, width))
       })

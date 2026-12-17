@@ -42,6 +42,7 @@ impl Pin {
     top: f32,
     color: u32,
     tip: String,
+    compact: bool,
   ) -> Stateful<Div> {
     div()
       .id((id, self.indices.start))
@@ -54,7 +55,37 @@ impl Pin {
       .cursor_pointer()
       .rounded(px(2.))
       .hover(|s| s.bg(rgb(TEXT)))
-      .child(bookmark(color, self.indices.len() > 1))
+      .group("marker-pin")
+      .when(compact, |b| {
+        // Keep the entire hit target. A short video strip needs to
+        // show the picture even when adjacent pins touch.
+        let mark = |x| {
+          div()
+            .absolute()
+            .top_0()
+            .left(px(x))
+            .w(px(5.))
+            .h(px(6.))
+            .border_1()
+            .border_color(rgb(BASE))
+            .rounded(px(1.))
+            .bg(rgb(color))
+        };
+        if self.indices.len() > 1 {
+          b.child(mark(2.)).child(mark(7.))
+        } else {
+          b.child(mark(4.5))
+        }
+      })
+      .child(
+        div()
+          .absolute()
+          .inset_0()
+          .when(compact, |d| {
+            d.opacity(0.).group_hover("marker-pin", |s| s.opacity(1.))
+          })
+          .child(bookmark(color, self.indices.len() > 1)),
+      )
       .tooltip(hint(tip))
   }
 

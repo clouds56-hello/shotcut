@@ -22,16 +22,13 @@ impl Layout {
     } else {
       (48., 252.)
     };
-    if mode == TimelineThumbnails::None {
-      return Self {
-        row: LABEL_HEIGHT,
-        visible: count.min(capacity(screen)),
-      };
-    }
-    let row = if requested == 0 {
-      // Fit a short stack as a group where the automatic height can
-      // give every row a usable picture. Keep row heights stable on cuts.
-      auto.min((budget / count.max(1) as f32).floor().max(28.))
+    let row = if mode == TimelineThumbnails::None {
+      LABEL_HEIGHT
+    } else if requested == 0 {
+      // Leave room for the eye and one line of thumbnails. A fourth
+      // automatic row can fit on a laptop without shrinking Program.
+      let minimum = if screen < px(680.) { 22. } else { 24. };
+      auto.min((budget / count.max(1) as f32).floor().max(minimum))
     } else {
       (f32::from(requested) * 0.75)
         .round()
@@ -46,14 +43,20 @@ impl Layout {
   }
 }
 
-fn capacity(height: Pixels) -> usize {
-  if height < px(680.) {
-    3
-  } else if height < px(790.) {
-    4
-  } else {
-    6
+// Cover both ends of the viewport first, then its halves, quarters
+// and smaller divisions. Recomputing on each paint keeps pending
+// work local to the visible area even during a rapid zoom.
+fn overview_pass(start: f64, end: f64) -> u8 {
+  if start <= 0. || end >= 1. {
+    return 0;
   }
+  for pass in 1..=6 {
+    let scale = f64::from(1 << pass);
+    if (start * scale).ceil() < end * scale {
+      return pass;
+    }
+  }
+  7
 }
 
 // Anchor the view on a deliberate selection or on the smallest band that
@@ -123,7 +126,9 @@ impl Review {
     // On a short display the comparison scrolls the whole timeline. Keep
     // the first four automatic rows in that one scroll area with V1.
     if self.comparing_versions() && screen < px(680.) && tracks.video_height == 0 {
-      layout.row = layout.row.min(28.);
+      if tracks.thumbnails != TimelineThumbnails::None {
+        layout.row = 28.;
+      }
       layout.visible = count.min(4);
     }
     layout
@@ -264,6 +269,7 @@ impl Review {
         let color = layer_color(p);
         let bar = div()
           .id(("scene-span", i * 2048 + j))
+          .group("scene-span")
           .role(gpui::Role::Button)
           .aria_label(tip.clone())
           .absolute()
@@ -306,6 +312,11 @@ impl Review {
                 .bg(gpui::rgba(0x080d13cc))
                 .text_color(rgb(TEXT))
                 .text_size(px(10.))
+                .when(layout.row < 32. || span < layout.row * 3., |caption| {
+                  caption
+                    .opacity(0.)
+                    .group_hover("scene-span", |s| s.opacity(1.))
+                })
             }))
           })
           .children(p.surface.keys.iter().filter_map(|k| {
@@ -361,11 +372,15 @@ impl Review {
     // Prioritize the stack under the playhead across rows. Discard any
     // requests that do not win a decoder on this paint, so a fast pan
     // cannot leave hundreds of offscreen samples in a worker queue.
-    requests.sort_unstable_by_key(|(_, p)| {
-      (
-        selected != Some(&p.id),
-        pos.abs_diff(pos.clamp(p.start_ms, p.end_ms - 1)),
-      )
+    let spread = requests.len() > 24;
+    requests.sort_by_cached_key(|(_, p)| {
+      let distance = pos.abs_diff(pos.clamp(p.start_ms, p.end_ms - 1));
+      let pass = if spread && distance > 0 {
+        1 + overview_pass(viewport.fraction(p.start_ms), viewport.fraction(p.end_ms))
+      } else {
+        0
+      };
+      (selected != Some(&p.id), pass, distance)
     });
     self
       .thumbnails
@@ -386,6 +401,19 @@ mod tests {
   use super::*;
   #[test]
   fn fit_short_stacks_and_keep_a_compact_labels_mode() {
+    for mode in [
+      TimelineThumbnails::Filmstrip,
+      TimelineThumbnails::HeadTail,
+      TimelineThumbnails::None,
+    ] {
+      let short = Layout::new(px(530.), 4, mode, 0);
+      assert_eq!(short.visible, 4);
+      assert!(short.row >= LABEL_HEIGHT && short.height() <= 90.);
+      assert_eq!(Layout::new(px(736.), 5, mode, 0).visible, 5);
+    }
+    let manual = Layout::new(px(530.), 4, TimelineThumbnails::Filmstrip, 96);
+    assert_eq!(manual.row, 72.);
+    assert_eq!(manual.visible, 1);
     let fit = Layout::new(px(736.), 4, TimelineThumbnails::Filmstrip, 0);
     assert_eq!(fit.visible, 4);
     assert_eq!(fit.row, 32.);
@@ -396,6 +424,15 @@ mod tests {
       assert!((1..=6).contains(&stack.visible));
       assert!(stack.height() < h * 0.3);
     }
+  }
+
+  #[test]
+  fn overview_decoding_covers_the_viewport_without_stealing_a_cut_from_its_successor() {
+    let pass = |i: u32| overview_pass(i as f64 / 64., (i + 1) as f64 / 64.);
+    assert_eq!((pass(0), pass(63)), (0, 0));
+    assert_eq!((pass(32), pass(31)), (1, 6));
+    assert_eq!((pass(16), pass(48)), (2, 2));
+    assert_eq!((pass(8), pass(56)), (3, 3));
   }
 
   #[test]

@@ -72,7 +72,7 @@ fn tape_image(frame: Arc<RenderImage>, width: f32, height: f32) -> Div {
 }
 
 fn include_thumbnail(count: usize, track_width: f32, left: f32, right: f32) -> bool {
-  if right - left < 6. {
+  if right - left < 3. {
     return false;
   }
   if count <= TAPE_THUMBNAILS {
@@ -346,7 +346,7 @@ impl Review {
           .bg(rgb(value.color()))
       });
       let show = thumbnails != TimelineThumbnails::None
-        && (include_thumbnail(count, track_width, left, right) || selected && cell_width >= 6.);
+        && (include_thumbnail(count, track_width, left, right) || selected && cell_width >= 3.);
       let still = show && source.image_sha256.is_some();
       let image = (show && (still || thumbnails == TimelineThumbnails::Filmstrip))
         .then(|| {
@@ -368,7 +368,15 @@ impl Review {
       };
       // Neither transitions nor zoom should shorten a photo's displayed hold.
       let hold = (preview && source.image_sha256.is_some()).then(|| timing.body_duration(i));
-      let handle = handles.then(|| self.shot_handle(i, cell_width, selected, hold, cx));
+      let under_handle = handles && show && cell_width < 24.;
+      let handle =
+        handles.then(|| self.shot_handle(i, cell_width, selected, hold, under_handle, cx));
+      #[cfg(feature = "visual-tests")]
+      let handle = handle.map(|bar| {
+        bar.when(self.offscreen && i == 0, |b| {
+          b.child(self.measure_monitor("v1-first-handle"))
+        })
+      });
       let cell = div()
         .absolute()
         .left(px(left))
@@ -386,7 +394,11 @@ impl Review {
         } else {
           0x607b91
         }));
-      let frame_height = film_height - 2.;
+      let frame_height = if under_handle {
+        track_height
+      } else {
+        film_height
+      } - 2.;
       let poster_area = || {
         let start = i.checked_sub(1).map_or(0, |prev| timing.end_ms(prev));
         let end = timing.end_ms(i) - timing.outgoing(i).duration_ms;
@@ -1295,6 +1307,7 @@ mod tests {
     };
     assert_eq!(count(51), 51);
     assert_eq!(count(100), TAPE_THUMBNAILS);
+    assert_eq!(count(210), TAPE_THUMBNAILS);
     assert_eq!(count(1000), 0);
     assert!(!include_thumbnail(4, 860., 0., 1.));
   }

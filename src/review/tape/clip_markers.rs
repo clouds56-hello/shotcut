@@ -110,7 +110,10 @@ impl Review {
         .border_color(rgb(BASE))
     }));
     let mut slots = Vec::new();
-    for pin in Pin::visible(markers, view, width) {
+    let pins = Pin::visible(markers, view, width);
+    let compact = self.studio.tracks.thumbnails != crate::session::TimelineThumbnails::None
+      && (height < SIZE * 1.5 || pins.len() as f32 * SIZE > width * 0.4);
+    for pin in pins {
       let Some(offset) = pin.offset(&overlays.slots, height) else {
         continue;
       };
@@ -141,7 +144,7 @@ impl Review {
       tip.push_str("\nShift-click to show in Edit Index");
       let color = if hot.is_some() { ACCENT } else { BLUE };
       let button = pin
-        .button("v1-marker", lanes::RULER + offset, color, tip)
+        .button("v1-marker", lanes::RULER + offset, color, tip, compact)
         .on_mouse_move(cx.listener(move |v, _: &MouseMoveEvent, _, cx| {
           if !v.tape.dragging() {
             cx.stop_propagation();

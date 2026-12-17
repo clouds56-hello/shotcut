@@ -85,7 +85,7 @@ impl Review {
       }
       let color = if active.is_some() { ACCENT } else { TRANSITION };
       let button = pin
-        .button("recording-marker", 15., color, tip)
+        .button("recording-marker", 15., color, tip, false)
         .on_mouse_down(
           MouseButton::Left,
           cx.listener(move |v, event: &gpui::MouseDownEvent, w, cx| {

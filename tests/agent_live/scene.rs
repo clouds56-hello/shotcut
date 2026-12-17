@@ -150,6 +150,55 @@ fn scene_batch_and_pinned_sources_follow_the_edit_without_switching_tabs() {
 
 #[cfg(feature = "visual-tests")]
 #[test]
+#[ignore = "checks four compact input rows and a narrow reorder grip offscreen"]
+fn scene_compact_tracks_keep_the_lowest_input_and_dense_v1_grips_reachable() {
+  let folder = tempfile::tempdir().unwrap();
+  let root = folder.path().canonicalize().unwrap();
+  fs::set_permissions(&root, fs::Permissions::from_mode(0o700)).unwrap();
+  project_fixtures(&root);
+  let shots: Vec<_> = (0..54)
+    .map(|i| json!({"shot_id":format!("s-{i}"),"clip_id":"middle","start_ms":1000,"end_ms":1320}))
+    .collect();
+  fs::write(
+    root.join("first.json"),
+    json!({"schema_version":1,"shots":shots}).to_string(),
+  )
+  .unwrap();
+  documents::migrate(&root);
+  narrow_session(&root);
+  let mut v = Viewer::launch_with(
+    &root,
+    &["--project", "workspace/project.cutproj", "--resume"],
+  );
+  v.change(json!({"op":"project","action":"open","sequence_id":"first"}));
+  let tracks: Vec<_> = (0..4)
+    .map(|i| {
+      json!({
+        "id":format!("track-{i}"),
+        "placements":[{
+          "id":format!("input-{i}"), "start_ms":0, "end_ms":17280,
+          "source":{"kind":"solid","color":[0,0,1,1]}
+        }]
+      })
+    })
+    .collect();
+  v.change(
+    json!({"op":"scene","action":"apply","edits":[{"action":"replace","scene":{"tracks":tracks}}]}),
+  );
+  v.change(json!({"op":"view","zoom":"fit","timeline_thumbnails":"filmstrip","media_pool":false,"inspector":false}));
+  let before = v.timeline()["shots"].clone();
+  v.change(json!({"op":"test_monitor","control":"scene-track-first"}));
+  assert_eq!(v.state["view"]["scene_inspector"], "input-0");
+  v.change(json!({"op":"test_monitor","control":"v1-first-handle","drag_px":58}));
+  let moved = v.timeline();
+  assert_eq!(moved["shots"][0]["shot_id"], "s-1");
+  v.change(json!({"op":"undo"}));
+  assert_eq!(v.timeline()["shots"], before);
+  v.change(json!({"op":"project","action":"focus"}));
+}
+
+#[cfg(feature = "visual-tests")]
+#[test]
 #[ignore = "checks hidden ranges on a copy of two local timelines"]
 fn scene_visibility_scan_matches_navigation_and_updates_after_undo() {
   let (_folder, _root, mut v) = fixture();
