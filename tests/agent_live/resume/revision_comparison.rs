@@ -38,7 +38,7 @@ fn compare_before_the_first_save_and_return_to_the_marked_edit() {
   let caps = v.call(json!({"op":"capabilities"}));
   assert_eq!(
     caps["data"]["comparison_references"],
-    json!(["reference", "reference_revision"])
+    json!(["reference", "reference_revision", "reference_sequence"])
   );
   assert!(v.state["edit"]["timeline_reference"].is_null());
   assert_eq!(v.state["edit"]["timeline_reference_revision"], 2);
@@ -348,5 +348,125 @@ fn comparison_changes_header_reveals_and_restores_the_scrollable_list() {
   );
   v.change(click("key-escape"));
   assert_eq!(v.state["tape_ms"], 800);
+  assert!(documents(&root) == before);
+}
+
+#[cfg(feature = "visual-tests")]
+#[test]
+#[ignore = "compares two timelines, edits the parked reference and reopens the original pair"]
+fn compare_another_sequence_without_moving_either_tab() {
+  let (_dir, root) = fixture();
+  let mut v = Viewer::launch_with(&root, ARGS);
+  v.change(sequence("second"));
+  v.change(json!({"op":"seek","tape_ms":160}));
+  v.change(sequence("first"));
+  v.change(json!({"op":"seek","tape_ms":420}));
+  v.change(json!({"op":"view","viewport_span_ms":1050}));
+  let compare = json!({"op":"edit","action":"compare_timeline","reference_sequence":"second"});
+  for id in ["first", "absent"] {
+    v.reject(json!({"op":"edit","action":"compare_timeline","reference_sequence":id}));
+  }
+  for (key, value) in [("reference", 1), ("reference_revision", 200)] {
+    let mut bad = compare.clone();
+    bad[key] = json!(value);
+    v.reject(bad);
+  }
+  let before = documents(&root);
+  v.change(json!({"op":"project","action":"menu","open":true,"sequence_id":"second"}));
+  v.change(json!({"op":"test_monitor","control":"sequence-compare"}));
+  check(&v, 1, 1);
+  assert_eq!(v.state["view"]["viewport_span_ms"], 1050);
+  assert_eq!(v.state["edit"]["comparison"]["matching"], "time");
+  assert_eq!(
+    v.state["edit"]["comparison"]["reference_sequence"],
+    "second"
+  );
+  for (side, id) in [("a", "second"), ("b", "first")] {
+    let frame = &v.state["version_view"][side];
+    assert_eq!(frame["sequence_id"], id);
+    assert_eq!(frame["tape_ms"], 420);
+  }
+  v.change(json!({"op":"seek","tape_ms":1240}));
+  assert_eq!(v.state["version_view"]["a"]["status"], "end");
+  v.change(json!({"op":"seek","tape_ms":520}));
+  v.change(json!({"op":"edit","action":"switch","side":"a","layout":"wipe"}));
+  assert_eq!(v.state["sequence_id"], "second");
+  let pair = v.state["version_view"].clone();
+  assert!(documents(&root) == before);
+  v.change(
+    json!({"op":"trim","target_sequence":"second","if_revision":1,
+    "shots":[{"shot_id":"first-shot-id","start_ms":2200}]}),
+  );
+  assert_eq!(v.state["version_view"], pair);
+  let saved = snapshot(&v);
+  let mut v = reopen(v, &root, &saved, ARGS);
+  assert_eq!(v.state["version_view"], pair);
+  v.change(json!({"op":"notes","action":"add","text":"Check the reference"}));
+  let listed = v.call(json!({"op":"notes","action":"list"}));
+  let note = &listed["data"][0];
+  assert_eq!(note["original_sequence_id"], "second");
+  assert_eq!(note["original_revision"], 1);
+  assert_eq!(note["original_timeline_ms"], 520);
+  v.change(json!({"op":"edit","action":"return"}));
+  assert_eq!(v.state["sequence_id"], "first");
+  assert_eq!(v.state["tape_ms"], 420);
+  v.change(compare);
+  check(&v, 2, 1);
+  v.change(json!({"op":"edit","action":"return"}));
+  v.change(sequence("second"));
+  // Trimming 80 ms off the front preserves the parked source frame.
+  assert_eq!(v.state["tape_ms"], 80);
+  assert_eq!(v.state["source_ms"], 2280);
+  assert_eq!(v.timeline()["shots"][0]["start_ms"], 2200);
+}
+
+#[cfg(feature = "visual-tests")]
+#[test]
+#[ignore = "checks the monitor and scrollable timeline on a small display"]
+fn comparing_a_layered_cut_keeps_both_pictures_in_view() {
+  let (_dir, root) = fixture();
+  narrow_session(&root);
+  let mut v = Viewer::launch_with(&root, ARGS);
+  let tracks = (0..4)
+    .map(|i| {
+      json!({
+        "id":format!("track-{i}"),
+        "placements":[{"id":format!("detail-{i}"),"start_ms":80,"end_ms":810,
+          "source":{"kind":"clip","clip_id":"outro"}}]
+      })
+    })
+    .collect::<Vec<_>>();
+  v.change(
+    json!({"op":"scene","action":"apply","edits":[{"action":"replace","scene":{"tracks":tracks}}]}),
+  );
+  v.change(json!({"op":"seek","tape_ms":360}));
+  let before = documents(&root);
+  v.change(json!({"op":"edit","action":"compare_timeline","reference_sequence":"second"}));
+  check(&v, 1, 2);
+  let top = v.capture();
+  let y = play_button_y(&v, &top);
+  assert!(
+    y > 250,
+    "Comparison left no space for the pictures at y={y}"
+  );
+  assert!(v.state["view"]["frame_difference"]["mean_abs_rgb"].is_number());
+  let click = |name| json!({"op":"test_monitor","control":name});
+  v.change(click("pair-tracks-down"));
+  let bottom = v.capture();
+  assert_eq!(play_button_y(&v, &bottom), y);
+  assert!(
+    top
+      .rows()
+      .zip(bottom.rows())
+      .skip(y as usize + 25)
+      .any(|(a, b)| a.ne(b))
+  );
+  v.change(click("pair-tracks-up"));
+  v.change(click("scene-track-first"));
+  assert_eq!(v.state["tape_ms"], 80);
+  v.change(json!({"op":"edit","action":"switch","side":"a"}));
+  assert_eq!(play_button_y(&v, &v.capture()), y);
+  v.change(json!({"op":"edit","action":"return"}));
+  assert_eq!(v.state["tape_ms"], 360);
   assert!(documents(&root) == before);
 }

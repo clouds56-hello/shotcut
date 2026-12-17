@@ -1140,7 +1140,8 @@ impl Review {
           "reset"
         ]);
         capabilities["comparison_layouts"] = json!(["split", "single", "wipe"]);
-        capabilities["comparison_references"] = json!(["reference", "reference_revision"]);
+        capabilities["comparison_references"] =
+          json!(["reference", "reference_revision", "reference_sequence"]);
         capabilities["music_actions"] = json!([
           "state", "tracks", "load", "set", "hits", "place", "clip", "keys", "volume", "sample",
           "align", "undo", "remove"

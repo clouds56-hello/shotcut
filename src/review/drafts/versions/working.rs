@@ -27,7 +27,24 @@ fn placements<'a>(
 }
 
 impl Pair {
-  pub(super) fn label(&self, drafts: &Drafts, side: Side, compact: bool) -> String {
+  pub(super) fn label(&self, editor: &Review, side: Side, compact: bool) -> String {
+    let drafts = &editor.drafts;
+    if let (Some(reference), Some(origin), Some(r)) = (
+      &self.reference_sequence,
+      &self.timeline,
+      self.recorded(side),
+    ) {
+      let id = match side {
+        Side::A => reference,
+        Side::B => &origin.sequence_id,
+      };
+      let name = editor.sequence(id).map_or(id, |s| &s.name);
+      return if compact {
+        name.clone()
+      } else {
+        format!("{name} · r{r}")
+      };
+    }
     if self.reference_revision.is_some()
       && let Some(r) = self.recorded(side)
     {
@@ -95,6 +112,22 @@ impl Review {
       revision,
       preview: self.tape.historical.is_some(),
     };
+    if let Choice::Sequence(reference, selected) = choice {
+      if reference == id {
+        return Err("Use a revision to compare the same timeline.".into());
+      }
+      self.sequence(&reference)?;
+      let at = selected
+        .or_else(|| book.head_revision(&reference))
+        .ok_or("Choose a timeline with embedded history.")?;
+      return Ok(Pair {
+        a: book.revision_version(&reference, at)?,
+        b,
+        reference_sequence: Some(reference),
+        reference_revision: Some(at),
+        timeline: Some(origin),
+      });
+    }
     let from_revision = |r: u64| -> Result<Pair, String> {
       if Some(r) == revision {
         return Err("Choose a different revision of this timeline.".into());
@@ -104,6 +137,7 @@ impl Review {
         a,
         b,
         reference_revision: Some(r),
+        reference_sequence: None,
         timeline: Some(origin.clone()),
       })
     };
@@ -149,6 +183,7 @@ impl Review {
       a: Some(a),
       b,
       reference_revision: None,
+      reference_sequence: None,
       timeline: Some(origin),
     })
   }
@@ -194,6 +229,26 @@ impl Review {
     self.prepare_versions(pair, None, cx)?;
     self.transport(transport::Transport::Stop, window, cx);
     Ok(())
+  }
+
+  pub(in crate::review) fn can_compare_sequence(&self, id: &str) -> bool {
+    self
+      .timeline_pair(Choice::Sequence(id.into(), None))
+      .is_ok()
+  }
+
+  pub(in crate::review) fn compare_sequence_click(
+    &mut self,
+    id: String,
+    window: &mut Window,
+    cx: &mut Context<Self>,
+  ) {
+    self.project_tabs.close();
+    self.focus_player(window, cx);
+    if let Err(message) = self.compare_timeline(Choice::Sequence(id, None), window, cx) {
+      self.drafts.error = Some(message);
+      cx.notify();
+    }
   }
 
   pub(in crate::review) fn timeline_compare_click(

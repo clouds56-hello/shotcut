@@ -31,7 +31,7 @@ impl Review {
       let tip = match pair {
         Ok(pair) => format!(
           "Compare this timeline with {} at the playhead    ⇧V",
-          pair.label(&self.drafts, Side::A, true)
+          pair.label(self, Side::A, true)
         ),
         Err(reason) => format!("Compare at the playhead    {reason}"),
       };
@@ -298,8 +298,9 @@ impl Review {
             .flex_1()
             .min_w(px(0.))
             .truncate()
+            .text_ellipsis_middle()
             .text_color(rgb(TEXT))
-            .child(session.pair.label(&self.drafts, side, false)),
+            .child(session.pair.label(self, side, false)),
         )
         .when(active, |bar| {
           let audio = if self.muted {
@@ -399,10 +400,8 @@ impl Review {
       } else {
         format!("Switch to {label}    {label}     Play from beginning    Shift-{label}")
       };
-      let name = format!(
-        "{label}  {}",
-        session.pair.label(&self.drafts, side, compact)
-      );
+      let short = compact || session.pair.reference_sequence.is_some();
+      let name = format!("{label}  {}", session.pair.label(self, side, short));
       button(("select-version", side as usize), name, selected)
         .h(px(24.))
         .min_w(px(if compact { 46. } else { 60. }))
@@ -410,7 +409,7 @@ impl Review {
         .text_color(rgb(side.color()))
         .tooltip(hint(format!(
           "{}    {tip}",
-          session.pair.label(&self.drafts, side, false)
+          session.pair.label(self, side, false)
         )))
         .when(selected, |item| {
           item.border_1().border_color(rgb(side.color()))
@@ -443,7 +442,7 @@ impl Review {
         .when(selected, |item| item.text_color(rgb(ACCENT)))
         .on_click(cx.listener(move |view, _, _, cx| view.set_version_mode(mode, cx)))
     };
-    let selected_edit = session.pair.label(&self.drafts, active, false);
+    let selected_edit = session.pair.label(self, active, false);
     let working = session.pair.timeline.is_some();
     let can_open = !working || (!outdated && (active == Side::B || can_switch));
     let edit_tip = if !working {
@@ -461,6 +460,7 @@ impl Review {
       let b = session.version(Side::B).timeline.duration();
       let delta = a.abs_diff(b) as f64 / 1000.;
       match a.cmp(&b) {
+        std::cmp::Ordering::Equal if compact && session.layout == Layout::Wipe => String::new(),
         std::cmp::Ordering::Equal if compact => "Same length".to_owned(),
         std::cmp::Ordering::Equal => "Equal duration".to_owned(),
         std::cmp::Ordering::Greater if compact => format!("B −{delta:.3} s"),
@@ -501,6 +501,52 @@ impl Review {
         )
         .child(self.back_to_review_button(cx)),
     )
+  }
+
+  pub(in crate::review) fn comparison_tracks(
+    &self,
+    tape: Div,
+    height: Pixels,
+    viewer_width: Pixels,
+    notes_below: bool,
+  ) -> Div {
+    let Some(session) = &self.versions else {
+      return tape;
+    };
+    // Reserve space for both monitors even when switching from a single
+    // video to a layered cut. One scroll offset follows the active side.
+    let scroll = &session.track_scroll;
+    // Allow for project, monitor, identity and transport bars plus a
+    // pair of 16:9 pictures. Wider windows still need space to scrub.
+    let height = f32::from(height);
+    let pair_height = 176. + f32::from(viewer_width) * 9. / 32.;
+    let mut limit = height - pair_height.min(height * 0.58);
+    if notes_below {
+      limit -= 112.;
+    }
+    if self.active_panels().viewer_tools {
+      limit -= viewer::TOOLS_HEIGHT;
+    }
+    let body = div()
+      .id("comparison-tracks")
+      .relative()
+      .flex_none()
+      .flex()
+      .flex_col()
+      .max_h(px(limit.max(82.).floor()))
+      .overflow_y_scroll()
+      .track_scroll(scroll)
+      .child(tape);
+    let panel = div()
+      .flex_none()
+      .relative()
+      .child(body)
+      .child(workspace::scroll_indicator(scroll));
+    #[cfg(feature = "visual-tests")]
+    let panel = panel.when(self.offscreen, |d| {
+      d.child(self.measure_monitor("pair-tracks-viewport"))
+    });
+    panel
   }
 
   pub(in crate::review) fn version_tracks(&self, width: Pixels, cx: &Context<Self>) -> Option<Div> {

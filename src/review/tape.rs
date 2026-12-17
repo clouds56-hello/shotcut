@@ -301,6 +301,10 @@ impl SourceTape {
     TapeMap::from_timed_shots(clips, placements, shots, recipe).expect("validated edit")
   }
 
+  pub(super) fn match_comparison_window(&mut self, view: Viewport) {
+    self.viewport = view.resized(self.duration());
+  }
+
   pub(super) fn rebuild(&mut self, clips: &[Clip], visible: &[usize]) {
     self.set_map(TapeMap::new(clips, visible));
   }

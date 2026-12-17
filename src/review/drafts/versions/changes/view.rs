@@ -267,7 +267,7 @@ impl Review {
         cx.notify();
       }
     }));
-    let labels = |side| session.pair.label(&self.drafts, side, true);
+    let labels = |side| session.pair.label(self, side, true);
     let header = div()
       .h(px(34.))
       .px_1()

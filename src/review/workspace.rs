@@ -769,7 +769,13 @@ impl Render for Review {
                         this
                           .when(self.tape.enabled, |stack| {
                             let tape = self.tape_overview(width, viewport.height, window, cx);
-                            stack.child(self.timeline_input(tape, cx))
+                            let tape = self.timeline_input(tape, cx);
+                            stack.child(self.comparison_tracks(
+                              tape,
+                              viewport.height,
+                              viewer_width,
+                              layout.notes_below,
+                            ))
                           })
                           .children(detail)
                       }),

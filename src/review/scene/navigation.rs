@@ -135,8 +135,8 @@ impl Review {
   ) -> Stateful<Div> {
     let title = format!("V{}  {label}", i + 2);
     let button = info(title.clone()).id(("scene-track-label", i));
-    if self.comparison.active() {
-      return button;
+    if self.comparison.active() || self.comparing_versions() {
+      return button.tooltip(hint(title));
     }
     let at = self.scene_time();
     // A track header works even when horizontal zoom puts all its pictures

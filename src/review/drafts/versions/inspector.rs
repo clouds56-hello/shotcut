@@ -78,7 +78,7 @@ impl Review {
     let session = self.versions.as_ref()?;
     let values = self.comparison_readout()?;
     let heading = |side: Side| {
-      let name = session.pair.label(&self.drafts, side, true);
+      let name = session.pair.label(self, side, true);
       format!("{}  {name}", side.label())
     };
     let row = |label, display: &dyn Fn(&Values) -> String| {

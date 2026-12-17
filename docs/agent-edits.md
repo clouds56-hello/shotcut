@@ -21,6 +21,7 @@ Start in Clips to open saved edits or picks. Use `compare_timeline` directly fro
 | `{"op":"edit","action":"open","version":4}` | Open version 4 paused. Legacy versions may supply a saved position. |
 | `{"op":"edit","action":"compare","a":1,"b":4}` | Open two distinct saved versions side by side. Start paused at zero in time matching mode with B active. |
 | `{"op":"edit","action":"compare_timeline","reference":1}` | Compare a save of this sequence (A) with the current timeline (B) at its playhead. Omit both reference fields for automatic selection. |
+| `{"op":"edit","action":"compare_timeline","reference_sequence":"original"}` | Open the original sequence at the working playhead. Add `reference_revision` to pin a specific revision. |
 | `{"op":"edit","action":"compare_timeline","reference_revision":7}` | Compare r7 of the open sequence (A) with the timeline on screen (B). |
 
 `open`, `compare` and `compare_timeline` run asynchronously. A document save completes in its SQLite transaction. Legacy saves run in the background. Poll `list` until `pending` is false, then check `error`, `mode` and `current_version`. A pending save is already in progress. Sending another save after it completes creates another version. To cancel a comparison while it loads, send `{"op":"edit","action":"cancel_compare"}`.
@@ -53,9 +54,9 @@ An example response after comparison finishes follows.
 
 ## Compare at the playhead
 
-Read `state.edit.timeline_reference` for the proposed save number and `state.edit.timeline_reference_revision` for its revision. If both are null, no automatic comparison is available. An unsaved change uses its base save if available. Before the first save, A defaults to the direct parent revision. A saved version uses the preceding saved ancestor, falling back to an earlier or later save in the same sequence. To compare across sequences, use `compare` in Clips.
+Read `state.edit.timeline_reference` for the proposed save number and `state.edit.timeline_reference_revision` for its revision. If both are null, no automatic comparison is available. An unsaved change uses its base save if available. Before the first save, A defaults to the direct parent revision. A saved version uses the preceding saved ancestor, falling back to an earlier or later save in the same sequence.
 
-Check `capabilities.comparison_references` for supported fields. Choose at most one. `reference` takes a project-wide save number. `reference_revision` takes a positive revision number in the open sequence document. Pick a different revision from the one on screen. To compare two older edits, preview the desired B with `history.preview`, then pass A as `reference_revision`. Use `edit.return` to return to the preview and `history.resume` for the working cut.
+Check `capabilities.comparison_references` for supported fields. `reference` takes a project-wide save number and cannot be combined with the other fields. `reference_revision` alone takes a positive revision number in the open sequence document. Pick a different revision from the one on screen. To compare two older edits, preview the desired B with `history.preview`, then pass A as `reference_revision`. Use `edit.return` to return to the preview and `history.resume` for the working cut.
 
 ```jsonl
 {"op":"edit","action":"compare_timeline"}
@@ -64,7 +65,9 @@ Check `capabilities.comparison_references` for supported fields. Choose at most 
 {"op":"edit","action":"return"}
 ```
 
-B opens paused in Program. The viewer tries `source` matching first and starts in `time` when no unique source frame matches. Both pictures are snapshots. The operation creates no new save. In `state.edit.comparison`, `timeline` identifies the working tab by `sequence_id`, `base_version` and `revision`. The latter two may be null. The `a` and `b` fields are null for sides without a save number. When selecting A by revision, read `reference_revision`. A historical B sets `timeline.preview` to true. Read the two sets of [frame values](effects.md#inspect-a-camera) in `effects.inspect`.
+To check a recut against another timeline, pass its ID in `reference_sequence`. A uses that sequence's current head, including unsaved revisions. Add `reference_revision` to select an older revision on A. The pair starts in `time` at B's playhead. Read `state.version_view.a.sequence_id` and `b.sequence_id` along with the revision numbers. A stays on the selected revision through background edits and session resume. Open a new comparison to pick up a newer A. The change list is available only for two revisions of the same sequence.
+
+B opens paused in Program. Within the same sequence the viewer tries `source` matching first and starts in `time` when no unique source frame matches. Both pictures are snapshots. The operation creates no new save. In `state.edit.comparison`, `timeline` identifies the working tab by `sequence_id`, `base_version` and `revision`. The latter two may be null. The `a` and `b` fields are null for sides without a save number. When selecting A by revision, read `reference_revision`. A historical B sets `timeline.preview` to true. Read the two sets of [frame values](effects.md#inspect-a-camera) in `effects.inspect`.
 
 To change the underlying cut while the reviewer compares, send a supported edit with `target_sequence`. Notes and frame renders on either side use the revision on screen. A comparison of two historical revisions stays valid as the working cut advances. When `state.edit.comparison_outdated` is true, the working timeline has advanced. Use `return` to see it at its own playhead. Until then `edit_active` can transfer B's matched position back to the working timeline, including when A is active. It fails if the frame has no match or the working edit changed.
 

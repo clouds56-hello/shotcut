@@ -45,21 +45,26 @@ struct Pair {
   a: Option<u64>,
   #[serde(default, skip_serializing_if = "Option::is_none")]
   reference_revision: Option<u64>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  reference_sequence: Option<String>,
   b: Option<u64>,
   #[serde(default, skip_serializing_if = "Option::is_none")]
   timeline: Option<working::Origin>,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub(super) enum Choice {
   Automatic,
   Version(u64),
   Revision(u64),
+  Sequence(String, Option<u64>),
 }
 
 impl Pair {
   fn choice(&self) -> Choice {
-    if let Some(r) = self.reference_revision {
+    if let Some(id) = &self.reference_sequence {
+      Choice::Sequence(id.clone(), self.reference_revision)
+    } else if let Some(r) = self.reference_revision {
       Choice::Revision(r)
     } else {
       self.a.map_or(Choice::Automatic, Choice::Version)
@@ -83,6 +88,7 @@ impl Pair {
     Self {
       a: Some(a),
       reference_revision: None,
+      reference_sequence: None,
       b: Some(b),
       timeline: None,
     }
@@ -267,6 +273,7 @@ pub(in crate::review) struct Session {
   layout: Layout,
   wipe: Wipe,
   wipe_drag: Option<wipe::Drag>,
+  track_scroll: gpui::ScrollHandle,
   other_tape: tape::SourceTape,
   other_indices: Vec<usize>,
   other_music: music::Music,
@@ -507,7 +514,7 @@ impl Review {
       }
       return self.prepare_versions(pair, Some(saved), cx);
     }
-    if pair.reference_revision.is_some() {
+    if pair.reference_revision.is_some() || pair.reference_sequence.is_some() {
       return Err("A revision comparison needs its source timeline.".into());
     }
     let a = pair.a.ok_or("Missing saved version A.")?;
@@ -594,10 +601,13 @@ impl Review {
     ];
     let archived = match (&pair.timeline, pair.reference_revision, pair.a) {
       (Some(origin), Some(revision), None) => Some(
-        self
-          .drafts
-          .book
-          .comparison_reader(&origin.sequence_id, revision)?,
+        self.drafts.book.comparison_reader(
+          pair
+            .reference_sequence
+            .as_deref()
+            .unwrap_or(&origin.sequence_id),
+          revision,
+        )?,
       ),
       _ => None,
     };
@@ -664,6 +674,11 @@ impl Review {
         sequence.placements,
         sequence.effects,
       );
+      // Keep the shot neighborhood visible on both snapshots without sharing
+      // scroll handles or zoom history with the parked working timeline.
+      if working {
+        tape.match_comparison_window(self.projected_viewport());
+      }
       tape.sequence_id = edit.sequence_id.clone();
       tape.baseline_music = edit.music.clone();
       Ok::<_, String>((version, tape, sequence.indices))
@@ -696,10 +711,11 @@ impl Review {
         time: position,
         view: render::View::Program,
       };
-      if versions[1]
-        .timeline
-        .match_frame(frame, &versions[0].timeline, Mode::Source)
-        .is_ok()
+      if pair.selection.reference_sequence.is_none()
+        && versions[1]
+          .timeline
+          .match_frame(frame, &versions[0].timeline, Mode::Source)
+          .is_ok()
       {
         mode = Mode::Source;
       }
@@ -738,6 +754,7 @@ impl Review {
       layout,
       wipe,
       wipe_drag: None,
+      track_scroll: gpui::ScrollHandle::new(),
       other_tape,
       other_indices,
       other_music,

@@ -403,6 +403,7 @@ impl Review {
         && matches!(
           control,
           "sequence-choice"
+            | "sequence-compare"
             | "key-home"
             | "key-end"
             | "key-up"
@@ -507,14 +508,18 @@ impl Review {
     }
     if matches!(
       control,
-      "pair-scroll-down"
+      "pair-tracks-down"
+        | "pair-tracks-up"
+        | "pair-scroll-down"
         | "pair-scroll-up"
         | "scene-scroll-down"
         | "scene-scroll-up"
         | "history-scroll-down"
         | "history-scroll-up"
     ) {
-      let target = if control.starts_with("pair-") {
+      let target = if control.starts_with("pair-tracks-") {
+        "pair-tracks-viewport"
+      } else if control.starts_with("pair-") {
         "pair-list-viewport"
       } else if control.starts_with("history-") {
         "history-changes-viewport"

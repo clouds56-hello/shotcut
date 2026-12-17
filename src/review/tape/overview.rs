@@ -140,6 +140,9 @@ impl Review {
       .map_or(row, |(target, _)| target);
     let preview = self.preview.is_some();
     let compact = height < px(650.) && !preview;
+    // Short comparisons show the active filmstrip and layers above the
+    // two full-length maps. The latter are a short scroll away.
+    let maps_below = self.comparing_versions() && height < px(760.);
     let audio_enabled = !self.waveforms.hidden && self.source_dir.is_some();
     let narrow = !preview && width <= px(620.);
     let add_music = (!self.comparing_versions())
@@ -995,7 +998,9 @@ impl Review {
           .flex_col()
           .flex_none()
           .px(px(if packed { 7. } else { 18. }))
-          .children(self.version_tracks(width, cx))
+          .when(!maps_below, |bar| {
+            bar.children(self.version_tracks(width, cx))
+          })
           .child(
             div()
               .h(px(if preview { 34. } else { 28. }))
@@ -1127,6 +1132,14 @@ impl Review {
             row.child(self.mixer_panel(mixer_width, cx))
           }),
       )
+      .when(maps_below, |body| {
+        body.child(
+          div()
+            .px(px(18.))
+            .flex_none()
+            .children(self.version_tracks(width, cx)),
+        )
+      })
   }
 
   pub(super) fn begin_tape_drag(

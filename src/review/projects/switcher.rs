@@ -390,7 +390,7 @@ impl Review {
     button
   }
 
-  fn sequence_choice(&self, index: usize, s: &Sequence, entity: &Entity<Self>) -> Stateful<Div> {
+  fn sequence_choice(&self, index: usize, s: &Sequence, entity: &Entity<Self>) -> Div {
     let (shots, duration) = self.sequence_size(s);
     let bookmark = self.tab_bookmark(&s.sequence_id);
     let at = bookmark.map(|b| b.position.min(duration));
@@ -415,7 +415,8 @@ impl Review {
       .aria_label(tip.clone())
       .tooltip(hint(tip))
       .relative()
-      .w_full()
+      .flex_1()
+      .min_w(px(0.))
       .h(px(ROW_HEIGHT))
       .rounded(px(3.))
       .px_2()
@@ -423,7 +424,6 @@ impl Review {
       .gap_2()
       .items_center()
       .cursor_pointer()
-      .when(highlighted, |d| d.bg(rgb(SELECTED)))
       .hover(|d| d.bg(rgb(0x315054)))
       .child(
         div()
@@ -486,7 +486,40 @@ impl Review {
     let button = button.when(self.offscreen && highlighted, |b| {
       b.child(self.measure_monitor("sequence-choice"))
     });
-    button
+    let action = div().flex_none().w(px(34.)).when(
+      !active && self.can_compare_sequence(&s.sequence_id),
+      |slot| {
+        let id = s.sequence_id.clone();
+        let weak = entity.downgrade();
+        let compare = icon_button(
+          ("compare-sequence", index),
+          Icon::Compare,
+          false,
+          format!(
+            "Compare {} with the active timeline at the playhead",
+            s.name
+          ),
+        )
+        .relative()
+        .on_click(move |_, w, cx| {
+          let _ = weak.update(cx, |v, cx| v.compare_sequence_click(id.clone(), w, cx));
+        });
+        #[cfg(feature = "visual-tests")]
+        let compare = compare.when(self.offscreen && highlighted, |b| {
+          b.child(self.measure_monitor("sequence-compare"))
+        });
+        slot.child(compare)
+      },
+    );
+    div()
+      .flex()
+      .items_center()
+      .h(px(ROW_HEIGHT))
+      .w_full()
+      .rounded(px(3.))
+      .when(highlighted, |d| d.bg(rgb(SELECTED)))
+      .child(button)
+      .child(action)
   }
 
   pub(in crate::review) fn sequence_menu_overlay(
@@ -539,7 +572,7 @@ impl Review {
           .text_color(rgb(MUTED))
           .text_size(px(11.))
           .child(format!("Timelines   {count}"))
-          .child("Playhead   /   Duration"),
+          .child(div().mr(px(34.)).child("Playhead   /   Duration")),
       )
       .child(list)
       .when(count > MAX_ROWS, |panel| {

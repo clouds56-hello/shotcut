@@ -109,7 +109,7 @@ fn band(stage: &Stage, at: u64, selected: Option<&str>, max: usize) -> (usize, u
 
 impl Review {
   fn layer_layout(&self, screen: Pixels) -> Layout {
-    let count = if self.preview.is_none() || self.comparing_versions() {
+    let count = if self.preview.is_none() {
       0
     } else {
       self
@@ -120,7 +120,14 @@ impl Review {
         .map_or(0, |s| s.tracks.len())
     };
     let tracks = &self.studio.tracks;
-    Layout::new(screen, count, tracks.thumbnails, tracks.video_height)
+    let mut layout = Layout::new(screen, count, tracks.thumbnails, tracks.video_height);
+    // On a short display the comparison scrolls the whole timeline. Keep
+    // the first four automatic rows in that one scroll area with V1.
+    if self.comparing_versions() && screen < px(680.) && tracks.video_height == 0 {
+      layout.row = layout.row.min(28.);
+      layout.visible = count.min(4);
+    }
+    layout
   }
 
   pub(in crate::review) fn layer_height(&self, height: Pixels) -> f32 {
@@ -255,7 +262,8 @@ impl Review {
         let asleep = live && p.surface.pose_at(pos - p.start_ms).opacity == 0.;
         let label = source_label(&p.source);
         let id = p.id.clone();
-        let seek = (!live).then_some(p.start_ms);
+        let snapshot = self.comparing_versions();
+        let seek = (snapshot || !live).then_some(p.start_ms);
         let caption = match &p.source {
           Source::Clip { clip_id } => clip_id.clone(),
           Source::Sequence { snapshot } => format!(
@@ -275,7 +283,8 @@ impl Review {
           _ => label.clone(),
         };
         let tip = format!(
-          "{} · {} – {}",
+          "{}{} · {} – {}",
+          if snapshot { "Go to start of " } else { "" },
           label,
           format_time(p.start_ms),
           format_time(p.end_ms)
@@ -350,7 +359,9 @@ impl Review {
                 if let Some(at) = seek {
                   v.seek_tape(at, 0., cx)
                 }
-                v.select_layer(id.clone(), w, cx)
+                if !snapshot {
+                  v.select_layer(id.clone(), w, cx)
+                }
               }))
           });
         #[cfg(feature = "visual-tests")]

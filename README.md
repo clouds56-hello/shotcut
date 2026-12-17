@@ -466,6 +466,10 @@ To check an individual change, click the split-screen button beside a revision i
 
 **Escape** or **Shift-V** brings back your original playhead, marks and monitor view. To move the working playhead to the frame you just found, press **E**. This uses B's time even when A has the sound. Both pictures stay fixed to the edits you opened. If the agent edits your timeline in the background, use Escape to see the updated cut. Opening a comparison creates no save.
 
+### Compare a recut with the original
+
+Open the recut and move to the frame you want to check. In the timeline menu, click the split-screen icon beside the original. A shows that timeline's current revision and B shows the recut. Both start at the same elapsed time, up to the end of the shorter cut. You can drag the wipe divider, switch the active soundtrack or click a layer in the active timeline to jump to its start. The two snapshots stay fixed even when an agent edits a timeline. Escape brings back the working tab.
+
 ### Find a change in A/B
 
 When both edits belong to the same sequence, the list icon in the A/B toolbar shows how many shots, layers, transitions and other items changed. Click it to open the full list, even when the Inspector is hidden. A and B timecodes jump to that part of each cut and play the selected side's mix when you resume.

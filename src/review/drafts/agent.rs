@@ -28,6 +28,7 @@ enum Action {
     reference: Option<u64>,
     #[serde(default, deserialize_with = "revision_number")]
     reference_revision: Option<u64>,
+    reference_sequence: Option<String>,
   },
   CancelCompare {},
   Changes {},
@@ -234,13 +235,15 @@ impl Review {
       Action::CompareTimeline {
         reference,
         reference_revision,
+        reference_sequence,
       } => {
         use versions::Choice;
-        let choice = match (reference, reference_revision) {
-          (Some(v), None) => Choice::Version(v),
-          (None, Some(r)) => Choice::Revision(r),
-          (None, None) => Choice::Automatic,
-          _ => return Err("Choose a reference version or a reference revision, not both.".into()),
+        let choice = match (reference, reference_revision, reference_sequence) {
+          (Some(v), None, None) => Choice::Version(v),
+          (None, Some(r), None) => Choice::Revision(r),
+          (None, None, None) => Choice::Automatic,
+          (None, revision, Some(id)) => Choice::Sequence(id, revision),
+          _ => return Err("Choose a saved version or a sequence revision.".into()),
         };
         self.compare_timeline(choice, window, cx)?;
       }
@@ -325,6 +328,8 @@ mod tests {
       json!({"op":"edit","action":"compare","a":1,"b":7}),
       json!({"op":"edit","action":"compare_timeline","reference":1}),
       json!({"op":"edit","action":"compare_timeline","reference_revision":15}),
+      json!({"op":"edit","action":"compare_timeline","reference_sequence":"reference"}),
+      json!({"op":"edit","action":"compare_timeline","reference_sequence":"reference","reference_revision":1}),
       json!({"op":"edit","action":"compare_timeline"}),
       json!({"op":"edit","action":"switch","side":"a","matching":"source"}),
       json!({"op":"edit","action":"switch","side":"b"}),
