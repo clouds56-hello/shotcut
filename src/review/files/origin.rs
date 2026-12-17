@@ -18,6 +18,12 @@ pub(super) struct Origin {
 #[serde(tag = "kind", rename_all = "snake_case")]
 enum Target {
   Clip,
+  Layer {
+    sequence_id: String,
+    placement_id: String,
+    usage_id: String,
+    tape_ms: u64,
+  },
   Shot {
     sequence_id: String,
     shot_id: String,
@@ -89,7 +95,7 @@ impl SourceView {
     // Metadata may be reloaded while Files is parked. Resolve a saved
     // range by ID in this recording, never by a previous library index.
     self.origin.take_if(|o| {
-      if !matches!(o.target, Target::Clip) {
+      if !matches!(o.target, Target::Clip | Target::Layer { .. }) {
         return false;
       }
       let Some(clip) = file
@@ -105,8 +111,17 @@ impl SourceView {
     });
   }
 
-  pub(super) fn sync_shot(&mut self, shots: &[shots::FileShot]) {
-    self.origin.take_if(|o| !o.sync_shot(shots));
+  pub(super) fn sync_origin(&mut self, uses: Option<&usage::Uses>) {
+    self.origin.take_if(|origin| {
+      if let Target::Layer { usage_id, .. } = &origin.target {
+        return !uses.is_some_and(|u| {
+          u.layers.iter().any(|layer| {
+            layer.link.usage_id == *usage_id && layer.clip_ids.contains(&origin.clip_id)
+          })
+        });
+      }
+      !origin.sync_shot(uses.map_or(&[], |u| &u.shots))
+    });
   }
 
   pub(super) fn prepare(&mut self, track: Range<u64>) {
@@ -121,7 +136,114 @@ impl SourceView {
   }
 }
 
+impl Browser {
+  fn layer_origin_index(&self) -> Option<usize> {
+    let Target::Layer { usage_id, .. } = &self.view.origin.as_ref()?.target else {
+      return None;
+    };
+    self
+      .layers()
+      .iter()
+      .position(|layer| layer.link.usage_id == *usage_id)
+  }
+}
+
 impl Review {
+  pub(in crate::review) fn file_layer_match(&self) -> Option<(&projects::LayerUse, &str, u64)> {
+    if !self.files.active() || !self.snapshot.ready || self.snapshot.seeking {
+      return None;
+    }
+    let origin = self.files.view.origin.as_ref()?;
+    let Target::Layer { tape_ms, .. } = &origin.target else {
+      return None;
+    };
+    if self.file_time() != origin.source_ms {
+      return None;
+    }
+    let reference = self.files.layers().get(self.files.layer_origin_index()?)?;
+    Some((&reference.link, &origin.clip_id, *tape_ms))
+  }
+
+  pub(in crate::review) fn can_match_layer_file(&self) -> bool {
+    self.project.is_some()
+      && self.preview.is_some()
+      && !self.comparing_versions()
+      && self.tape.historical.is_none()
+      && !self.comparison.active()
+  }
+
+  pub(in crate::review) fn match_layer_file(
+    &mut self,
+    placement_id: &str,
+    cx: &mut Context<Self>,
+  ) -> Result<(), String> {
+    if !self.can_match_layer_file() {
+      return Err("Choose a video layer in the working cut.".into());
+    }
+    let sequence_id = self
+      .tape
+      .sequence_id
+      .as_deref()
+      .ok_or("Open a project sequence.")?;
+    let tape_ms = self.scene_time();
+    let (track, p) = self
+      .tape
+      .recipe
+      .scene
+      .as_deref()
+      .and_then(|stage| {
+        stage.tracks.iter().find_map(|track| {
+          track
+            .at(tape_ms)
+            .filter(|p| p.id == placement_id)
+            .map(|p| (track, p))
+        })
+      })
+      .ok_or("Move the playhead inside this layer.")?;
+    let crate::scene::Source::Clip { clip_id } = &p.source else {
+      return Err("Choose a direct video layer.".into());
+    };
+    let (index, clip) = self
+      .library
+      .clips
+      .iter()
+      .enumerate()
+      .find(|(_, c)| c.segment_id == *clip_id && c.image_sha256.is_none())
+      .ok_or("This layer has no recording.")?;
+    let file = self
+      .files
+      .sources
+      .containing(index)
+      .ok_or("Source file unavailable.")?;
+    let (link, _) =
+      projects::LayerUse::link(sequence_id, track, p).ok_or("Missing layer input.")?;
+    let local = tape_ms - p.start_ms;
+    let ms = p.time.source_ms(local, clip.end_ms - clip.start_ms);
+    let source_ms = crate::render::clock::recording_ms(clip.start_ms, clip.end_ms, ms) as u64;
+    let origin = Origin {
+      source_ms,
+      clip_id: clip_id.clone(),
+      retained: clip.start_ms..clip.end_ms,
+      target: Target::Layer {
+        sequence_id: sequence_id.into(),
+        placement_id: placement_id.into(),
+        usage_id: link.usage_id,
+        tape_ms,
+      },
+    };
+    self.open_file_match(file, origin, cx)?;
+    self.files.show_layers = true;
+    if let Some(index) = self.files.layer_origin_index() {
+      self
+        .files
+        .layer_scroll
+        .scroll_to_item(index, ScrollStrategy::Nearest);
+    }
+    self.set_panels(None, Some(true));
+    self.select_file_inspector(Inspector::Shots, cx);
+    Ok(())
+  }
+
   pub(super) fn matched_file(&self) -> Result<(usize, Origin), String> {
     if self.files.active() {
       return Err("Match a frame from a clip or sequence.".into());
@@ -200,7 +322,7 @@ impl Review {
   // selection rules, so a shorter action inside it can still be framed.
   pub(super) fn matched_shot_at_playhead(&self) -> Option<Range<u64>> {
     let origin = self.files.view.origin.as_ref()?;
-    if matches!(origin.target, Target::Clip) {
+    if matches!(origin.target, Target::Clip | Target::Layer { .. }) {
       return None;
     }
     origin

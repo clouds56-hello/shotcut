@@ -14,13 +14,63 @@ pub(in crate::review) struct Placement {
 
 // Spatial inputs are referenced by the outer placement, including every
 // picture source inside a pinned revision. They have no V1 shot number.
-#[derive(Debug, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub(super) struct Pin {
+  pub sequence_id: String,
+  pub revision: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub(in crate::review) struct LayerUse {
-  sequence_id: String,
-  track: String,
-  placement: String,
-  start_ms: u64,
-  end_ms: u64,
+  pub(super) sequence_id: String,
+  pub(super) track: String,
+  pub(super) placement: String,
+  pub(super) start_ms: u64,
+  pub(super) end_ms: u64,
+  pub(super) hidden: bool,
+  pub(super) pin: Option<Pin>,
+  pub(in crate::review) usage_id: String,
+}
+
+impl LayerUse {
+  // One reference per outer placement, even when the same clip supplies
+  // several pictures in a pinned child. Do not hash the decoded artwork.
+  pub(in crate::review) fn link<'a>(
+    sequence: &str,
+    track: &crate::scene::Track,
+    p: &'a crate::scene::Placement,
+  ) -> Option<(Self, Vec<&'a str>)> {
+    let mut inputs = p.source.inputs();
+    if inputs.is_empty() {
+      return None;
+    }
+    inputs.sort_unstable();
+    inputs.dedup();
+    let pin = match &p.source {
+      crate::scene::Source::Sequence { snapshot } => Some(Pin {
+        sequence_id: snapshot.sequence_id.clone(),
+        revision: snapshot.revision,
+      }),
+      _ => None,
+    };
+    let hidden = track.hidden || p.surface.hidden;
+    let usage_id = control::fingerprint(&(
+      sequence, &track.id, &p.id, p.start_ms, p.end_ms, &p.time, hidden, &pin, &inputs,
+    ));
+    Some((
+      Self {
+        sequence_id: sequence.to_owned(),
+        track: track.id.clone(),
+        placement: p.id.clone(),
+        start_ms: p.start_ms,
+        end_ms: p.end_ms,
+        hidden,
+        pin,
+        usage_id,
+      },
+      inputs,
+    ))
+  }
 }
 
 #[derive(Default, PartialEq, Eq)]
@@ -113,20 +163,13 @@ impl Review {
       };
       for track in stage.into_iter().flat_map(|stage| &stage.tracks) {
         for p in &track.placements {
-          let mut inputs = p.source.inputs();
-          inputs.sort_unstable();
-          inputs.dedup();
-          for clip_id in inputs {
-            layers
-              .entry(clip_id.to_owned())
-              .or_default()
-              .push(LayerUse {
-                sequence_id: id.clone(),
-                track: track.id.clone(),
-                placement: p.id.clone(),
-                start_ms: p.start_ms,
-                end_ms: p.end_ms,
-              });
+          if let Some((link, inputs)) = LayerUse::link(id, track, p) {
+            for clip_id in inputs {
+              layers
+                .entry(clip_id.to_owned())
+                .or_default()
+                .push(link.clone());
+            }
           }
         }
       }

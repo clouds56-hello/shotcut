@@ -55,29 +55,37 @@ impl FileShot {
 impl Review {
   // Opening the list on the loaded file is a panel change. On another
   // recording start at its earliest use rather than an unrelated first frame.
-  pub(super) fn show_file_shots(
+  pub(super) fn open_file_uses(
     &mut self,
     index: usize,
     cx: &mut Context<Self>,
   ) -> Result<(), String> {
     let name = &self.files.sources.items[index].name;
-    let first = self
+    let uses = self
       .files
       .uses
       .get(name)
-      .and_then(|shots| shots.first())
-      .ok_or("No working timeline shots in this recording.")?;
+      .filter(|u| u.count() > 0)
+      .ok_or("No working timeline uses for this recording.")?;
     if self.files.forms.contains_key(name) {
       return Err("Finish the clip form for this recording first.".into());
     }
     if self.files.selected_index() == Some(index) {
       self.clear_skim(cx);
-    } else {
+    } else if let Some(first) = uses.shots.first() {
       self.open_file_match(index, Origin::shot(first), cx)?;
+    } else {
+      // A reference inside a pin does not establish an exact source time.
+      self.open_files(Some((index, None)), cx)?;
     }
     self.set_panels(None, Some(true));
-    self.select_file_inspector(Inspector::Shots, cx);
+    self.show_file_uses(cx);
     Ok(())
+  }
+
+  pub(in crate::review) fn show_file_uses(&mut self, cx: &mut Context<Self>) {
+    self.files.show_layers = false;
+    self.select_file_inspector(Inspector::Shots, cx);
   }
 
   pub(super) fn locate_file_shot(
@@ -113,18 +121,28 @@ impl Review {
       return None;
     }
     let mut matches = self.file_matches();
-    let enabled = !self.files.shots().is_empty() && !self.snapshot.seeking;
-    let (tip, active) = match (matches.next(), matches.next()) {
-      (Some(s), None) => (
-        format!(
-          "Match frame in {} · {}",
-          s.placement.sequence_id, s.placement.shot_id
-        ),
+    let enabled = self.files.use_count() > 0 && !self.snapshot.seeking;
+    let (tip, active) = if let Some((link, _, at)) = self.file_layer_match() {
+      (
+        format!("Return to {} at {}", link.destination(), format_time(at)),
         true,
-      ),
-      (Some(_), Some(_)) => ("Choose a matching shot in the Inspector".into(), true),
-      _ if self.files.shots().is_empty() => ("Recording unused in timelines".into(), false),
-      _ => ("Show timeline shots from this recording".into(), false),
+      )
+    } else {
+      match (matches.next(), matches.next()) {
+        (Some(s), None) => (
+          format!(
+            "Match frame in {} · {}",
+            s.placement.sequence_id, s.placement.shot_id
+          ),
+          true,
+        ),
+        (Some(_), Some(_)) => ("Choose a matching shot in the Inspector".into(), true),
+        _ if self.files.use_count() == 0 => ("Recording unused in timelines".into(), false),
+        _ if !self.files.layers().is_empty() => {
+          ("Show timeline uses from this recording".into(), false)
+        }
+        _ => ("Show timeline shots from this recording".into(), false),
+      }
     };
     Some(
       icon_button(
@@ -148,6 +166,7 @@ impl Review {
   ) -> Option<Div> {
     let file = self.files.selected()?;
     let shots = self.files.shots().len();
+    let layers = self.files.layers().len();
     if self.files.has_form() {
       return None;
     }
@@ -185,20 +204,73 @@ impl Review {
             "Show saved ranges",
           ))
         })
-        .when(shots != 0 && width >= px(780.), |d| {
-          d.child(item(
-            "legend-shots",
-            Inspector::Shots,
-            projects::USED,
-            projects::shot_count_label(shots),
-            "Show shots in working timelines",
-          ))
-        }),
+        .when(
+          shots + layers != 0 && width >= px(if layers > 0 && shots > 0 { 890. } else { 780. }),
+          |d| {
+            d.child(item(
+              "legend-shots",
+              Inspector::Shots,
+              projects::USED,
+              projects::usage_label(shots, layers),
+              "Show shots and layers in working timelines",
+            ))
+          },
+        ),
     )
   }
 
-  pub(super) fn file_shot_list(&self, panel: Div, cx: &Context<Self>) -> Div {
+  pub(super) fn file_use_list(&self, panel: Div, cx: &Context<Self>) -> Div {
     let shots = self.files.shots();
+    let layers = self.files.layers();
+    let panel = panel.when(!shots.is_empty() && !layers.is_empty(), |r| {
+      let tabs = [
+        ("file-shots-list", "Shots", shots.len(), false),
+        ("file-layers-list", "Layers", layers.len(), true),
+      ];
+      r.child(
+        div()
+          .flex()
+          .flex_none()
+          .h(px(29.))
+          .bg(rgb(BASE))
+          .children(tabs.into_iter().map(|(id, title, count, is_layers)| {
+            let label = format!("{title}  {count}");
+            let tab = tab_button(id, label.clone(), self.files.layers_visible() == is_layers)
+              .role(gpui::Role::Button)
+              .aria_label(label.clone())
+              .tooltip(hint(label))
+              .flex_1()
+              .h_full()
+              .on_click(cx.listener(move |v, _, w, cx| {
+                v.files.show_layers = is_layers;
+                v.files.shot_focus.set(None);
+                v.focus_player(w, cx);
+                cx.notify();
+              }));
+            #[cfg(feature = "visual-tests")]
+            let tab = tab.relative().child(self.measure_monitor(id));
+            tab
+          })),
+      )
+    });
+    if self.files.layers_visible() {
+      let entity = cx.entity();
+      return panel.child(
+        uniform_list("file-layers", layers.len(), move |range, _, cx| {
+          let view = entity.read(cx);
+          range
+            .filter_map(|i| {
+              let layer = view.files.layers().get(i)?;
+              let row = layer.link.row(i, &layer.clip_ids, view, &entity)?;
+              Some(div().w_full().px_2().py(px(2.)).child(row))
+            })
+            .collect()
+        })
+        .track_scroll(&self.files.layer_scroll)
+        .flex_1()
+        .min_h(px(0.)),
+      );
+    }
     if shots.is_empty() {
       return panel.child(
         div()

@@ -94,6 +94,8 @@ pub(super) struct Browser {
   pub(super) usage: Usage,
   pub(super) counts: usage::Counts,
   uses: usage::FileUses,
+  show_layers: bool,
+  layer_scroll: UniformListScrollHandle,
   pub(super) pool_usage_id: Option<String>,
   scroll: UniformListScrollHandle,
   segments: UniformListScrollHandle,
@@ -272,7 +274,7 @@ impl Review {
         if let Some((i, unchanged)) = current {
           if unchanged && v.snapshot.ready {
             v.files.selected = Some(i);
-            v.files.sync_selected_shots();
+            v.files.sync_selected_uses();
             v.files.reveal();
           } else {
             v.load_file(Some((i, Some(t))), SourceView::default(), cx);
@@ -430,11 +432,12 @@ impl Review {
   fn select_file(&mut self, index: Option<usize>, view: SourceView) {
     self.files.selected = index;
     self.files.shot_scroll = UniformListScrollHandle::new();
+    self.files.layer_scroll = UniformListScrollHandle::new();
     self.files.shot_focus.set(None);
     self.files.reset_marker_search();
     self.files.marker_scroll = UniformListScrollHandle::new();
     self.files.view = view;
-    self.files.sync_selected_shots();
+    self.files.sync_selected_uses();
     self.files.dimensions = None;
     self.files.segments = UniformListScrollHandle::new();
     self.files.focus.set(None);

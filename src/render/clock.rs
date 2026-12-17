@@ -2,6 +2,12 @@
 use super::FPS;
 use std::ops::Range;
 
+// Adding the recording offset can round a held frame back up to the
+// exclusive end. The decoder and the source match must stay inside it.
+pub(crate) fn recording_ms(start_ms: u64, end_ms: u64, local_ms: f64) -> f64 {
+  (start_ms as f64 + local_ms).min((end_ms as f64).next_down())
+}
+
 pub(crate) fn frame_at(ms: u64) -> u64 {
   frame_at_rate(ms, FPS)
 }
@@ -36,6 +42,13 @@ pub(crate) fn reverse_block_start(lower: u64, end: u64, max_frames: u64) -> u64 
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  #[test]
+  fn held_layer_frame_stays_before_its_recording_out_point() {
+    let relative = 1000_f64.next_down();
+    assert_eq!(recording_ms(70_000, 71_000, relative) as u64, 70_999);
+    assert_eq!(recording_ms(70_000, 71_000, 111.5), 70_111.5);
+  }
 
   #[test]
   fn image_sequence_clocks_agree_with_integer_frame_boundaries() {

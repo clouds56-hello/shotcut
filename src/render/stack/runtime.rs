@@ -52,10 +52,9 @@ impl<'a> Feed<'a> {
         let stream = self
           .stream
           .get_or_insert_with(|| decode::Stream::new(mixer.hardware));
-        let end = (*offset + b.duration) as f64;
         stream.sample(
           path,
-          (*offset as f64 + at).min(end.next_down()),
+          crate::render::clock::recording_ms(*offset, *offset + b.duration, at),
           width,
           cancel,
         )?;

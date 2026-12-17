@@ -394,19 +394,16 @@ impl Review {
         .file_poster(file.path.as_deref()?, range, layout.image_width, window, cx)
     });
     let marker = self.files.marked_range(file);
-    let shots = self.files.uses.get(&file.name);
-    let usage = match shots {
-      Some(shots) if shots.is_empty() => "Tagged as used".to_owned(),
-      Some(shots) => format!(
-        "{} in working timelines",
-        projects::shot_count_label(shots.len())
-      ),
+    let uses = self.files.uses.get(&file.name);
+    let usage = match uses {
+      Some(list) if list.count() == 0 => "Tagged as used".to_owned(),
+      Some(list) => format!("{} in working timelines", list.label()),
       None => "Unused".to_owned(),
     };
     let cursor = self.skim.file_target().filter(|(index, _)| *index == i);
     // On very small tiles, the two top badges would overlap. Use
     // the duration corner for a marked length until the pointer scrubs.
-    let bottom_mark = dense && marker.is_some() && shots.is_some();
+    let bottom_mark = dense && marker.is_some() && uses.is_some();
     let badge = if let Some((_, t)) = cursor {
       Some(if self.skim.failed() {
         "Unavailable".into()
@@ -446,17 +443,17 @@ impl Review {
       .bg(rgb(BASE))
       .overflow_hidden()
       .when_some(picture, |d, p| d.child(fitted_frame(p)))
-      .when_some(shots, |d, shots| {
-        let d = if shots.is_empty() {
+      .when_some(uses, |d, list| {
+        let d = if list.count() == 0 {
           d.child(projects::usage_badge(0))
         } else {
-          d.child(self.shot_count_button(i, shots.len(), entity, current))
+          d.child(self.usage_count_button(i, list, entity, current))
         };
         d.when_some(span, |d, span| {
           d.children(projects::retained_strip(
             span,
             layout.image_width,
-            shots.iter().map(|s| &s.placement.retained),
+            list.shots.iter().map(|s| &s.placement.retained),
           ))
         })
       })

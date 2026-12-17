@@ -98,19 +98,23 @@ pub(in crate::review) fn usage_badge(count: usize) -> Div {
     })
 }
 
+pub(in crate::review) fn usage_label(shots: usize, layers: usize) -> String {
+  if layers == 0 {
+    return shot_count_label(shots);
+  }
+  let suffix = if layers == 1 { "" } else { "s" };
+  let label = format!("{layers} layer{suffix}");
+  if shots == 0 {
+    label
+  } else {
+    format!("{} · {label}", shot_count_label(shots))
+  }
+}
+
 impl ClipUses {
   pub(in crate::review) fn label(&self, clip: &Clip) -> String {
     match self.placements(clip) {
-      Some(placements) if !self.layers(clip).is_empty() => {
-        let n = self.layers(clip).len();
-        let label = format!("{n} layer{}", if n == 1 { "" } else { "s" });
-        if placements.is_empty() {
-          label
-        } else {
-          format!("{} · {label}", shot_count_label(placements.len()))
-        }
-      }
-      Some(placements) => shot_count_label(placements.len()),
+      Some(placements) => usage_label(placements.len(), self.layers(clip).len()),
       None if self.used(clip) => "Used".into(),
       None => "Unused".into(),
     }

@@ -3,6 +3,7 @@
 use super::layers::measured;
 use super::view::{info, line};
 use super::*;
+use crate::render::clock::recording_ms;
 
 fn frame(ms: f64, fps: u64, total: usize) -> usize {
   (crate::render::clock::frame_at_rate(ms as u64, fps) as usize).min(total.saturating_sub(1))
@@ -23,9 +24,23 @@ impl Review {
     self.visible.get(point.row).map(|key| self.clip_at(*key))
   }
 
-  pub(super) fn source_identity(&self, source: &Source, ms: f64) -> Value {
+  pub(super) fn source_identity(
+    &self,
+    source: &Source,
+    ms: f64,
+    clips: &HashMap<&str, &Clip>,
+  ) -> Value {
     let mut item = match source {
-      Source::Clip { clip_id } => json!({"kind":"clip","clip_id":clip_id}),
+      Source::Clip { clip_id } => {
+        let mut source = json!({"kind":"clip","clip_id":clip_id});
+        if let Some(clip) = clips
+          .get(clip_id.as_str())
+          .filter(|c| c.image_sha256.is_none())
+        {
+          source["recording_ms"] = json!(recording_ms(clip.start_ms, clip.end_ms, ms) as u64);
+        }
+        source
+      }
       Source::Sequence { snapshot: s } => {
         let head = self.drafts.book.head_revision(&s.sequence_id);
         json!({"kind":"sequence","sequence_id":s.sequence_id,"revision":s.revision,"head":head,
@@ -48,7 +63,7 @@ impl Review {
     item
   }
 
-  fn source_clock(&self, p: &Placement, at: u64) -> Option<String> {
+  fn input_ms(&self, p: &Placement, at: u64) -> Option<f64> {
     let local = p.local(at)?;
     if matches!(
       p.source,
@@ -71,17 +86,44 @@ impl Review {
       durations.insert(p.id.clone(), n);
       n
     };
-    let ms = p.time.source_ms(local, duration);
+    Some(p.time.source_ms(local, duration))
+  }
+
+  pub(super) fn input_line(&self, p: &Placement, at: u64, cx: &Context<Self>) -> Option<Div> {
+    let ms = self.input_ms(p, at)?;
     let mut label = format!("Input  {}", format_time(ms as u64));
     if let Some((index, count, _)) = frames(&p.source, ms) {
       label.push_str(&format!("  ·  {}/{count}", index + 1))
     }
-    Some(label)
-  }
-
-  pub(super) fn input_line(&self, p: &Placement, at: u64, cx: &Context<Self>) -> Option<Div> {
-    let label = self.source_clock(p, at)?;
-    let mut row = line().child(info(label).text_color(rgb(MUTED)));
+    let clip = match &p.source {
+      Source::Clip { clip_id } => self
+        .library
+        .clips
+        .iter()
+        .enumerate()
+        .find(|(_, clip)| clip.segment_id == *clip_id),
+      _ => None,
+    };
+    let mut row = if let Some((_, file)) = clip.filter(|(_, c)| c.image_sha256.is_none()) {
+      let clock = recording_ms(file.start_ms, file.end_ms, ms);
+      line().h(px(35.)).child(
+        div()
+          .flex()
+          .flex_col()
+          .min_w(px(0.))
+          .flex_1()
+          .line_height(px(15.))
+          .text_size(px(11.))
+          .child(div().truncate().text_color(rgb(MUTED)).child(label))
+          .child(
+            div()
+              .truncate()
+              .child(format!("File    {}", format_time(clock as u64))),
+          ),
+      )
+    } else {
+      line().child(info(label).text_color(rgb(MUTED)))
+    };
     if matches!(&p.source, Source::Animation { .. }) {
       let id = p.id.clone();
       let inspect = icon_button(
@@ -99,13 +141,22 @@ impl Review {
         })),
       );
     }
-    if let Source::Clip { clip_id } = &p.source
-      && let Some(i) = self
-        .library
-        .clips
-        .iter()
-        .position(|c| c.segment_id == *clip_id)
-    {
+    if let Some((i, c)) = clip {
+      if self.can_match_layer_file() && c.image_sha256.is_none() {
+        let placement = p.id.clone();
+        let file = icon_button(
+          "scene-match-file",
+          Icon::MatchFile,
+          false,
+          format!("Show this layer frame in {}", c.source_file),
+        );
+        row = row.child(
+          measured(self, "scene-match-file", file).on_click(cx.listener(move |v, _, w, cx| {
+            let result = v.match_layer_file(&placement, cx);
+            v.finish_navigation(result, w, cx);
+          })),
+        );
+      }
       let find = icon_button(
         "scene-find",
         Icon::Locate,

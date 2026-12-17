@@ -3,6 +3,7 @@
 use super::*;
 use crate::{render::View, timing::Timeline};
 
+mod layers;
 mod view;
 
 impl Placement {
@@ -114,6 +115,11 @@ impl Review {
       return Err("The shot was trimmed. Read its retained interval again.".into());
     }
     let (time, view) = match_position(tape.timing(), row, at, tab.bookmark.position);
+    self.show_match(id, time, view, cx);
+    Ok(())
+  }
+
+  fn show_match(&mut self, id: &str, time: u64, view: View, cx: &mut Context<Self>) {
     let mut tab = self.tabs.remove(id).expect("prepared target");
     tab.bookmark = resume::Bookmark {
       position: time,
@@ -122,7 +128,6 @@ impl Review {
     tab.tape.resume_follow();
     self.show_tab(tab, cx);
     self.follow_tape_view();
-    Ok(())
   }
 
   pub(in crate::review) fn match_shortcut(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -138,14 +143,12 @@ impl Review {
       return;
     }
     if self.files.active() {
-      if self.files.shots().is_empty()
-        || !self.snapshot.ready
-        || self.snapshot.seeking
-        || self.files.has_form()
-      {
+      if self.files.use_count() == 0 || self.snapshot.seeking || self.files.has_form() {
         return;
       }
-      let target = {
+      let target = if let Some((link, clip_id, time)) = self.file_layer_match() {
+        Some(link.action(clip_id, Some(time)))
+      } else {
         let mut matches = self.file_matches();
         match (matches.next(), matches.next()) {
           (Some(shot), None) => Some(shot.placement.action(&shot.clip_id)),
@@ -156,16 +159,17 @@ impl Review {
         self.navigate_project(action, window, cx);
       } else {
         self.set_panels(None, Some(true));
-        self.select_file_inspector(files::Inspector::Shots, cx);
+        self.show_file_uses(cx);
         self.focus_player(window, cx);
       }
       return;
     }
     let Some(clip) = self.current() else { return };
     let uses = self.library_uses.placements(clip).unwrap_or_default();
-    if let Some(target) = single_use(uses, self.source_position(clip)) {
-      self.navigate_project(target.action(&clip.segment_id), window, cx);
-    } else if !uses.is_empty() {
+    let layers = self.library_uses.layers(clip);
+    if let Some(action) = self.clip_destination(clip).0 {
+      self.navigate_project(action, window, cx);
+    } else if !uses.is_empty() || !layers.is_empty() {
       self.set_panels(None, Some(true));
       self
         .inspector_scroll

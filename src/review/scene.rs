@@ -268,7 +268,7 @@ impl Review {
           items.push(
             json!({"id":p.id,"number":number,"track":track.id,"track_name":track.name,
             "start_ms":p.start_ms,"end_ms":p.end_ms,"active":p.local(at).is_some(),
-            "hidden":track.hidden||p.surface.hidden,"source":self.source_identity(&p.source,ms)}),
+            "hidden":track.hidden||p.surface.hidden,"source":self.source_identity(&p.source,ms,&clips)}),
           )
         }
         Ok(
@@ -371,7 +371,7 @@ impl Review {
             layers.push(json!({
                 "id":p.id,"track":track.id,"hidden":track.hidden||p.surface.hidden,
                 "time_ms":local,"source_ms":ms,"pose":pose,
-                "number":i+2,"track_name":track.name,"source":self.source_identity(&p.source,ms),
+                "number":i+2,"track_name":track.name,"source":self.source_identity(&p.source,ms,&clips),
                 "start_ms":p.start_ms,"end_ms":p.end_ms,"behind_camera":layer_projection.behind_camera(),
                 "projection":layer_projection
               }));

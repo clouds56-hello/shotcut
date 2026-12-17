@@ -5,9 +5,31 @@ use super::shots::FileShot;
 use super::*;
 use std::collections::BTreeMap;
 
-// Only used files are present. Standalone folders have used_in labels
-// but no project shots, so those entries have an empty list.
-pub(super) type FileUses = BTreeMap<String, Vec<FileShot>>;
+// Unused files are absent. A standalone folder may have a "used" tag
+// without any known project placements.
+pub(super) type FileUses = BTreeMap<String, Uses>;
+
+#[derive(serde::Serialize)]
+pub(super) struct FileLayer {
+  pub clip_ids: Vec<String>,
+  #[serde(flatten)]
+  pub link: projects::LayerUse,
+}
+
+#[derive(Default, serde::Serialize)]
+pub(super) struct Uses {
+  pub shots: Vec<FileShot>,
+  pub layers: Vec<FileLayer>,
+}
+
+impl Uses {
+  pub fn count(&self) -> usize {
+    self.shots.len() + self.layers.len()
+  }
+  pub fn label(&self) -> String {
+    projects::usage_label(self.shots.len(), self.layers.len())
+  }
+}
 
 #[derive(Default, Clone, Copy, serde::Serialize)]
 pub(in crate::review) struct Counts {
@@ -20,21 +42,36 @@ impl Browser {
   pub(super) fn index_usage(&mut self, clips: &[Clip], uses: &projects::ClipUses) -> bool {
     let mut next = FileUses::new();
     for file in &self.sources.items {
+      let mut slots = HashMap::new();
       for clip in file.clips.iter().map(|&i| &clips[i]) {
         if !uses.used(clip) {
           continue;
         }
         let list = next.entry(file.name.clone()).or_default();
         if let Some(placements) = uses.placements(clip) {
-          list.extend(placements.iter().map(|p| FileShot {
+          list.shots.extend(placements.iter().map(|p| FileShot {
             clip_id: clip.segment_id.clone(),
             placement: p.clone(),
           }));
+          for link in uses.layers(clip) {
+            // A pin can reference many clips from this recording. It still
+            // has just one location in the parent timeline.
+            let slot = *slots.entry(&link.usage_id).or_insert_with(|| {
+              list.layers.push(FileLayer {
+                clip_ids: vec![],
+                link: link.clone(),
+              });
+              list.layers.len() - 1
+            });
+            list.layers[slot].clip_ids.push(clip.segment_id.clone());
+          }
         }
       }
     }
-    for shots in next.values_mut() {
-      shots.sort_by_key(|s| (s.placement.retained.start, s.placement.retained.end));
+    for list in next.values_mut() {
+      list
+        .shots
+        .sort_by_key(|s| (s.placement.retained.start, s.placement.retained.end));
     }
     let membership_changed = self.uses.keys().ne(next.keys());
     self.pool_usage_id = (!next.is_empty()).then(|| control::fingerprint(&next));
@@ -42,25 +79,35 @@ impl Browser {
     membership_changed
   }
 
-  pub(in crate::review) fn shots(&self) -> &[FileShot] {
-    self
-      .selected()
-      .and_then(|file| self.uses.get(&file.name))
-      .map_or(&[], Vec::as_slice)
+  fn selected_uses(&self) -> Option<&Uses> {
+    self.selected().and_then(|file| self.uses.get(&file.name))
   }
 
-  pub(super) fn sync_selected_shots(&mut self) {
-    let shots = self
+  pub(in crate::review) fn shots(&self) -> &[FileShot] {
+    self.selected_uses().map_or(&[], |u| &u.shots)
+  }
+  pub(super) fn layers(&self) -> &[FileLayer] {
+    self.selected_uses().map_or(&[], |u| &u.layers)
+  }
+  pub(in crate::review) fn use_count(&self) -> usize {
+    self.selected_uses().map_or(0, Uses::count)
+  }
+
+  pub(super) fn layers_visible(&self) -> bool {
+    !self.layers().is_empty() && (self.show_layers || self.shots().is_empty())
+  }
+
+  pub(super) fn sync_selected_uses(&mut self) {
+    let uses = self
       .selected
       .and_then(|i| self.sources.items.get(i))
-      .and_then(|file| self.uses.get(&file.name))
-      .map_or(&[][..], Vec::as_slice);
-    let id = (!shots.is_empty()).then(|| control::fingerprint(&shots));
+      .and_then(|file| self.uses.get(&file.name));
+    let id = uses.filter(|u| u.count() > 0).map(control::fingerprint);
     if id != self.usage_id {
       self.usage_id = id;
       self.shot_focus.set(None);
     }
-    self.view.sync_shot(shots);
+    self.view.sync_origin(uses);
   }
 
   pub(super) fn filter(&mut self, query: &str, thumbnails: &Thumbnails) {
@@ -99,7 +146,7 @@ impl Review {
     let changed = self
       .files
       .index_usage(&self.library.clips, &self.library_uses);
-    self.files.sync_selected_shots();
+    self.files.sync_selected_uses();
     if changed {
       // A background edit may change the counts without changing membership
       // of the visible list. Keep a manually scrolled grid and skim in place.
@@ -116,26 +163,23 @@ impl Review {
     }
   }
 
-  pub(super) fn shot_count_button(
+  pub(super) fn usage_count_button(
     &self,
     index: usize,
-    count: usize,
+    uses: &Uses,
     entity: &Entity<Self>,
     current: impl Fn(&Self) -> bool + Copy + 'static,
   ) -> Stateful<Div> {
     let name = &self.files.sources.items[index].name;
     let enabled = !self.files.forms.contains_key(name);
     let tip = if enabled {
-      format!(
-        "Show {} from {name} in the Inspector",
-        projects::shot_count_label(count)
-      )
+      format!("Show {} from {name} in the Inspector", uses.label())
     } else {
       "Finish this recording’s clip form to show its shots".to_owned()
     };
     let hover = entity.downgrade();
     let show = hover.clone();
-    let badge = projects::usage_badge(count)
+    let badge = projects::usage_badge(uses.count())
       .id(("file-uses", index))
       .role(gpui::Role::Button)
       .aria_label(tip.clone())
@@ -162,7 +206,7 @@ impl Review {
         cx.stop_propagation();
         let _ = show.update(cx, |v, cx| {
           if enabled && current(v) {
-            let result = v.show_file_shots(index, cx);
+            let result = v.open_file_uses(index, cx);
             v.finish_navigation(result, w, cx);
           }
         });

@@ -1,7 +1,7 @@
 //! A project shares one source library, native viewer and agent
 //! connection. A named sequence owns a timeline, never a second clip folder.
 mod indicators;
-pub(super) use indicators::{retained_strip, shot_count_label, usage_badge};
+pub(super) use indicators::{retained_strip, shot_count_label, usage_badge, usage_label};
 mod matching;
 mod switcher;
 pub(super) use switcher::TabStrip;
@@ -12,7 +12,7 @@ use crate::project::Sequence;
 use serde::Deserialize;
 use serde_json::{Value, json};
 pub(super) use tabs::Tab;
-pub(super) use usage::{ClipUses, Placement};
+pub(super) use usage::{ClipUses, LayerUse, Placement};
 
 pub(super) struct ShotFrame {
   pub(super) row: usize,
@@ -49,6 +49,16 @@ impl SoundtrackChange {
 }
 
 #[derive(Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct LayerTarget {
+  sequence_id: String,
+  placement_id: String,
+  clip_id: String,
+  if_usage: Option<String>,
+  tape_ms: Option<u64>,
+}
+
+#[derive(Clone, Deserialize)]
 #[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
 enum Action {
   List {},
@@ -79,6 +89,7 @@ enum Action {
     shot_id: Option<String>,
     segment_id: Option<String>,
   },
+  OpenLayer(LayerTarget),
   MatchFrame {
     sequence_id: String,
     shot_id: String,
@@ -659,6 +670,7 @@ impl Review {
           .ok_or("Unknown source clip.")?;
         self.open_library_clip(index, self.library.clips[index].start_ms, cx)?;
       }
+      Action::OpenLayer(target) => self.open_linked_layer(target, window, cx)?,
       Action::MatchFrame {
         sequence_id,
         shot_id,

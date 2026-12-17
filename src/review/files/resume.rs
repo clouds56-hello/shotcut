@@ -13,6 +13,7 @@ struct Recording {
 pub(in crate::review) struct FileWorkspace {
   recording: Option<Recording>,
   inspector: Inspector,
+  show_layers: bool,
   mode: Mode,
   grid_columns: grid::Columns,
   file_tape: bool,
@@ -36,6 +37,7 @@ impl Review {
     FileWorkspace {
       recording,
       inspector: files.inspector,
+      show_layers: files.show_layers,
       mode: files.mode,
       grid_columns: files.grid_columns,
       file_tape: files.tape_preference(),
@@ -49,6 +51,7 @@ impl Review {
       Inspector::Shots if self.project.is_none() => Inspector::Clips,
       inspector => inspector,
     };
+    files.show_layers = saved.show_layers;
     files.mode = saved.mode;
     files.grid_columns = saved.grid_columns;
     files.hide_markers = saved.hide_markers;

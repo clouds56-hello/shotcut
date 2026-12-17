@@ -205,6 +205,132 @@ fn scene_portable_rgba_frames_survive_reopen_and_video_export() {
 
 #[cfg(feature = "visual-tests")]
 #[test]
+#[ignore = "checks recording and layer links with two working sequences in a hidden viewer"]
+fn layer_uses_follow_the_working_cut_without_fabricating_shot_matches() {
+  let (_folder, _root, mut v) = fixture();
+  let click = |v: &mut Viewer, control: &str| {
+    v.change(json!({"op":"test_monitor","control":control}));
+  };
+  let file = json!({"op":"files","action":"list"});
+  let scene = json!({"op":"scene","action":"list"});
+  let first = json!({"op":"project","action":"open","sequence_id":"first"});
+  let open_source = json!({"op":"project","action":"source","segment_id":"intro"});
+  let direct = json!({"op":"files","action":"match_layer","placement_id":"detail"});
+  v.change(json!({"op":"remove","shot_id":"cutaway"}));
+  v.change(json!({"op":"scene","action":"apply","edits":[
+    {"action":"track","id":"overlay"},
+    {"action":"insert","track":"overlay","placement":{"id":"detail","start_ms":100,"end_ms":730,
+      "source":{"kind":"clip","clip_id":"intro"},"surface":{"hidden":true},
+      "time":{"in_ms":200,"out_ms":480,"repeat":true,"rate":1.5}}}
+  ]}));
+  let before = v.call(scene.clone())["data"].clone();
+  let rev = v.state["edit"]["history"]["head"].clone();
+  v.change(open_source.clone());
+  let get_intro = |v: &Viewer| {
+    let data = v.call(json!({"op":"clips"}))["data"].clone();
+    data["clips"]
+      .as_array()
+      .unwrap()
+      .iter()
+      .find(|c| c["clip_id"] == "intro")
+      .unwrap()
+      .clone()
+  };
+  let intro = get_intro(&v);
+  assert_eq!(intro["used"], true);
+  assert_eq!(intro["project_uses"], json!([]));
+  let reference = &intro["layer_uses"][0];
+  assert_eq!(reference["hidden"], true);
+  assert_eq!(reference["start_ms"], 100);
+  let mut link = json!({"op":"project","action":"open_layer","sequence_id":"first","clip_id":"intro",
+    "placement_id":"detail","if_usage":reference["usage_id"],"tape_ms":730});
+  v.reject(link.clone());
+  assert_eq!(v.state["clip_id"], "intro");
+  click(&mut v, "key-to-timeline");
+  assert_eq!(v.state["view"]["scene_inspector"], "detail");
+  assert_eq!(v.state["tape_ms"], 100);
+  v.change(json!({"op":"seek","tape_ms":420}));
+  let sample = v.call(json!({"op":"scene","action":"sample"}));
+  assert_eq!(sample["data"]["layers"][0]["source"]["recording_ms"], 400);
+  click(&mut v, "scene-match-file");
+  let origin = &v.state["files"]["origin"];
+  assert_eq!(origin["kind"], "layer");
+  assert_eq!(origin["usage_id"], reference["usage_id"]);
+  assert_eq!(origin["tape_ms"], 420);
+  assert_eq!(v.state["source_ms"], 400);
+  assert_eq!(v.state["files"]["matches"], json!([]));
+  assert_eq!(v.state["files"]["use_kind"], "layers");
+  assert_eq!(v.state["files"]["layer_count"], 1);
+  v.change(json!({"op":"marks","action":"set","start_ms":300,"end_ms":440}));
+  let range = v.state["range"].clone();
+  click(&mut v, "key-to-timeline");
+  assert_eq!(v.state["tape_ms"], 420);
+  assert_eq!(v.state["view"]["scene_inspector"], "detail");
+  assert_eq!(v.call(scene.clone())["data"], before);
+  assert_eq!(v.state["edit"]["history"]["head"], rev);
+  v.change(direct);
+  assert_eq!(v.state["range"], range);
+  let usage = v.state["files"]["usage_id"].clone();
+  v.change(
+    json!({"op":"scene","action":"apply","target_sequence":"first","edits":[
+      {"action":"patch","id":"detail","patch":{"surface":{"hidden":false}}}
+    ]}),
+  );
+  assert_ne!(v.state["files"]["usage_id"], usage);
+  assert!(v.state["files"]["origin"].is_null());
+  link["tape_ms"] = json!(420);
+  v.reject(link.clone());
+  assert_eq!(v.state["source_ms"], 400);
+  assert_eq!(v.state["range"], range);
+  click(&mut v, "file-shots-list");
+  assert_eq!(v.state["files"]["use_kind"], "shots");
+  click(&mut v, "file-layers-list");
+  click(&mut v, "library-layer-use");
+  assert_eq!(v.state["tape_ms"], 100);
+  assert_eq!(v.state["view"]["scene_inspector"], "detail");
+  // The old revision references both intro and middle from the same recording.
+  let pin = v.call(json!({"op":"scene","action":"pin","sequence_id":"first","revision":1}))["data"]
+    ["source"]
+    .clone();
+  v.change(json!({"op":"project","action":"open","sequence_id":"second"}));
+  v.change(json!({"op":"scene","action":"apply","edits":[
+    {"action":"track","id":"child"},
+    {"action":"insert","track":"child","placement":{"id":"nested","start_ms":0,"end_ms":800,"source":pin}}
+  ]}));
+  v.reject(json!({"op":"files","action":"match_layer","placement_id":"nested"}));
+  v.change(open_source);
+  let uses = get_intro(&v);
+  let pin = &uses["layer_uses"][1];
+  assert_eq!(pin["pin"], json!({"sequence_id":"first","revision":1}));
+  let listing = v.call(file);
+  let recording = &listing["data"]["files"][0];
+  assert_eq!(recording["shot_count"], 3);
+  assert_eq!(recording["layer_count"], 2);
+  assert_eq!(
+    recording["clips"]
+      .as_array()
+      .unwrap()
+      .iter()
+      .filter(|clip| clip["layer_uses"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|l| l["usage_id"] == pin["usage_id"]))
+      .count(),
+    2
+  );
+  v.change(
+    json!({"op":"project","action":"open_layer","sequence_id":"second","placement_id":"nested",
+    "clip_id":"intro","if_usage":pin["usage_id"],"tape_ms":390}),
+  );
+  assert_eq!(v.state["sequence_id"], "second");
+  assert_eq!(v.state["tape_ms"], 390);
+  assert_eq!(v.state["view"]["scene_inspector"], "nested");
+  v.change(first);
+  assert_eq!(v.state["tape_ms"], 100);
+}
+
+#[test]
 #[ignore = "checks a live layered edit, comparison, history and session restore in hidden windows"]
 fn scene_review_follows_the_selected_input_and_keeps_the_working_cut() {
   let (_folder, root, mut v) = fixture();

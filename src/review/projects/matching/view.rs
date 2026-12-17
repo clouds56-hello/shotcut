@@ -12,27 +12,49 @@ impl Review {
       .collect()
   }
 
+  pub(super) fn clip_destination(&self, clip: &Clip) -> (Option<Action>, String) {
+    let shots = self.library_uses.placements(clip).unwrap_or_default();
+    let layers = self.library_uses.layers(clip);
+    let current = self.source_position(clip);
+    if let Some(p) = single_use(shots, current) {
+      if p.retained.contains(&current) {
+        return (
+          Some(p.action(&clip.segment_id)),
+          format!("Match frame in {} · {}", p.sequence_id, p.shot_id),
+        );
+      }
+      if layers.is_empty() {
+        return (
+          Some(p.action(&clip.segment_id)),
+          format!("Go to the start of {} · {}", p.sequence_id, p.shot_id),
+        );
+      }
+    }
+    if shots.is_empty()
+      && let [layer] = layers
+    {
+      return (
+        Some(layer.action(&clip.segment_id, None)),
+        format!("Open layer {}", layer.destination()),
+      );
+    }
+    (None, "Choose a timeline use in the Inspector".into())
+  }
+
   pub(in crate::review) fn match_timeline_button(
     &self,
     clip: &Clip,
     cx: &Context<Self>,
   ) -> Option<Stateful<Div>> {
-    let placements = self.library_uses.placements(clip)?;
-    let current = self.source_position(clip);
-    let tip = match single_use(placements, current) {
-      Some(p) if p.retained.contains(&current) => {
-        format!("Match frame in {} · {}", p.sequence_id, p.shot_id)
-      }
-      Some(p) => format!("Go to the start of {} · {}", p.sequence_id, p.shot_id),
-      None if placements.is_empty() => {
-        return Some(
-          icon_button("match-timeline", Icon::MatchTimeline, false, "Unused clip")
-            .opacity(0.35)
-            .cursor_default(),
-        );
-      }
-      None => "Choose a timeline shot in the Inspector".into(),
-    };
+    self.library_uses.placements(clip)?;
+    let (_, tip) = self.clip_destination(clip);
+    if !self.library_uses.used(clip) {
+      return Some(
+        icon_button("match-timeline", Icon::MatchTimeline, false, "Unused clip")
+          .opacity(0.35)
+          .cursor_default(),
+      );
+    }
     Some(
       icon_button(
         "match-timeline",
@@ -54,7 +76,8 @@ impl Review {
         .text_color(rgb(MUTED))
         .child(clip.used_in.join(" · ").replace('_', " "));
     };
-    if placements.is_empty() {
+    let layers = self.library_uses.layers(clip);
+    if placements.is_empty() && layers.is_empty() {
       return empty();
     }
     let current = self.source_position(clip);
@@ -69,8 +92,16 @@ impl Review {
           .gap_2()
           .text_color(rgb(MUTED))
           .child(div().w(px(14.)).h(px(3.)).bg(rgb(USED)))
-          .child(format!("Used in timeline · {}", placements.len())),
+          .child(self.library_uses.label(clip)),
       )
+      .children(layers.iter().enumerate().filter_map(|(i, layer)| {
+        layer.row(
+          i,
+          std::slice::from_ref(&clip.segment_id),
+          self,
+          &cx.entity(),
+        )
+      }))
       .children(
         placements
           .iter()

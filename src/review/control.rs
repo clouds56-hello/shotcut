@@ -949,7 +949,9 @@ impl Review {
         || command["op"] == "project"
           && matches!(
             command["action"].as_str(),
-            Some("library" | "source" | "open" | "match_frame" | "next" | "previous")
+            Some(
+              "library" | "source" | "open" | "match_frame" | "open_layer" | "next" | "previous"
+            )
           );
       if self.drafts.busy()
         && !(navigate && !self.drafts.blocks_navigation())
@@ -1032,7 +1034,7 @@ impl Review {
           "monitor_views":["program","source","framing","source_incoming","framing_incoming","source_follow","framing_follow"],
           "target_sequence":true,"background_sequences":true,
           "history_actions":["list","get","verify","preview","resume","branch","checkout","restore","discard","panel"],"if_revision":true,
-          "project_actions":["list","library","open","source","match_frame","replace","focus","reload","snapshot","preview_snapshot","menu","previous","next"],
+          "project_actions":["list","library","open","source","match_frame","open_layer","replace","focus","reload","snapshot","preview_snapshot","menu","previous","next"],
           "edit_actions":["list","picks","select","open","compare","compare_timeline","cancel_compare","switch","edit_active","save","export","keep_editing","return","discard"],
           "notes_actions":["list","add","update","resolve","jump","previous","next","panel","export"],
           "marks_actions":["in","out","go_in","go_out","adjust","clear","set","marker","next","previous","play","loop"],
@@ -1251,6 +1253,7 @@ impl Review {
           "markers",
           "open",
           "match",
+          "match_layer",
           "focus_match",
           "mark_match",
           "clear_match",

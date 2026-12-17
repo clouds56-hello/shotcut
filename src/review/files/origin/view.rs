@@ -4,7 +4,7 @@ use crate::review::timeline::Span;
 impl Origin {
   fn color(&self) -> u32 {
     match self.target {
-      Target::Shot { .. } => projects::USED,
+      Target::Shot { .. } | Target::Layer { .. } => projects::USED,
       Target::Clip | Target::Preview { .. } => TRANSITION,
     }
   }
@@ -22,6 +22,19 @@ impl Origin {
       Target::Preview { shot_id, shot } => (
         format!("Preview  ·  {shot:02}"),
         format!("Preview  ·  {shot_id}"),
+      ),
+      Target::Layer {
+        sequence_id,
+        placement_id,
+        tape_ms,
+        ..
+      } => (
+        format!("{sequence_id} · {placement_id}"),
+        format!(
+          "{sequence_id} · {placement_id} at {} · Clip {}",
+          format_time(*tape_ms),
+          self.clip_id
+        ),
       ),
       Target::Clip => ("Clip".into(), self.clip_id.clone()),
     }

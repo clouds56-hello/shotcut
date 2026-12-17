@@ -208,6 +208,9 @@ fn view_token(state: &Value) -> String {
     motion["frame"] = Value::Null;
     motion["source_frame"] = Value::Null;
     motion["pending"] = Value::Null;
+    if let Some(placement) = motion["placement"].as_object_mut() {
+      placement.remove("frame_ms");
+    }
   }
   let mut media = state["assets"].clone();
   if media["playing"] == true {
@@ -221,6 +224,7 @@ fn view_token(state: &Value) -> String {
       &state["files"]["creation"],
       &state["files"]["clip_form"],
       &state["files"]["pool_usage_id"],
+      &state["files"]["use_kind"],
       &state["files"]["visible_clip_count"],
       &state["files"]["marker_count"],
       &state["files"]["waveform"]["status"],
@@ -302,6 +306,22 @@ fn playback_token(state: &Value) -> String {
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  #[test]
+  fn playing_motion_skips_frame_locations_but_reports_changes_and_pauses() {
+    let mut state =
+      json!({"mesh":{"playing":true,"frame":1,"placement":{"frame_ms":133,"changed":false}}});
+    let playing = view_token(&state);
+    state["mesh"]["frame"] = json!(2);
+    state["mesh"]["placement"]["frame_ms"] = Value::Null;
+    assert_eq!(view_token(&state), playing);
+    state["mesh"]["placement"]["changed"] = json!(true);
+    assert_ne!(view_token(&state), playing);
+    state["mesh"]["playing"] = json!(false);
+    let paused = view_token(&state);
+    state["mesh"]["placement"]["frame_ms"] = json!(166);
+    assert_ne!(view_token(&state), paused);
+  }
 
   #[test]
   fn fixed_playhead_reports_zoom_and_paused_seeks_but_skips_playback_ticks() {

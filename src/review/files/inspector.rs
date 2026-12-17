@@ -70,9 +70,13 @@ impl Review {
         bar.child(tab(
           "file-inspector-uses",
           Inspector::Shots,
-          "Shots",
-          self.files.shots().len(),
-          "Show shots in working timelines",
+          if self.files.layers().is_empty() {
+            "Shots"
+          } else {
+            "Uses"
+          },
+          self.files.use_count(),
+          "Show shots and layers in working timelines",
         ))
       })
       .child(tab(
@@ -84,7 +88,7 @@ impl Review {
       ))
   }
 
-  pub(super) fn linked_index(&self, id: &str) -> Result<usize, String> {
+  pub(in crate::review) fn linked_index(&self, id: &str) -> Result<usize, String> {
     self
       .files
       .selected()
@@ -261,7 +265,7 @@ impl Review {
       return self.file_marker_list(file, panel, cx);
     }
     if self.files.inspector == Inspector::Shots && self.project.is_some() {
-      return self.file_shot_list(panel, cx);
+      return self.file_use_list(panel, cx);
     }
     let active = self
       .active_file_clip()

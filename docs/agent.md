@@ -187,7 +187,24 @@ In a project, each linked clip in `files.list` includes `project_uses` for the w
 
 With several matches, choose by sequence and shot ID. Supply the observed `source_ms` to reject a stale match if the frame has been trimmed out. Without it, a shot outside the current frame opens at its start. `files.match` returns to the full recording from a shot. Use `file_inspector:"clips"` to see saved ranges again.
 
-`state.files.shot_count` counts all uses of the open recording. `state.files.usage_id` changes when placements or trims change, even away from the playhead. It is null when there are no uses. The `watch` playback cursor includes this ID and the matching shots. A background change to a working cut updates the list without moving the source playhead.
+Read `state.files.shot_count` for V1 shots and `layer_count` for layer references in working cuts. The `usage_id` of the open recording tracks changes to either set, including retiming a direct layer or replacing a pinned revision. It is null when there are no uses. The `watch` playback cursor includes this ID and the matching shots. A background change to a working cut updates the list without moving the source playhead.
+
+### Trace a clip or recording to a layer
+
+In Clips, the Inspector lists individual layer references and V1 shots. **Shift-F** matches a unique V1 frame or opens the sole layer of a clip used only in that layer. In Files, click the usage count or send `files.show_shots`. When the recording has both kinds of uses, the **Uses** tab separates **Shots** and **Layers**. The current group is in `state.files.use_kind`. The blue range strips and `state.files.matches` describe V1 intervals only.
+
+Read `layer_uses` on the clip in `clips` or `files.list`. Each entry has the parent `sequence_id`, `track`, `placement`, parent interval, `hidden`, and its own `usage_id`. A non-null `pin` identifies the referenced child sequence and revision. A pin can contain this clip even if the parent uses a different part of the child. Multiple clips from the same recording inside one pin count as a single recording use. Hidden layers still count.
+
+Select the clip or its recording. Pass the entry's `placement` as `placement_id` and its `usage_id` as `if_usage` to reject changed links. This opens Program on the working cut and selects the layer in the Inspector. Omit `tape_ms` to go to the start of the placement. A time outside its interval is rejected.
+
+```jsonl
+{"op":"project","action":"open_layer","sequence_id":"main","placement_id":"inset","clip_id":"turn","if_usage":"<layer usage_id>","tape_ms":1200}
+{"op":"wait","rendered":true}
+{"op":"files","action":"match_layer","placement_id":"inset"}
+{"op":"wait","rendered":true}
+```
+
+`files.match_layer` follows the clock of a direct video layer back to the full recording in Files, including speed changes, reverse keys, holds and loops. The bracket shows the linked clip range. Source marks remain independent. On this frame, **Shift-F** returns to the originating placement and time even if a V1 shot also uses the footage. To return by API, use `sequence_id`, `placement_id`, `clip_id`, `tape_ms` and `usage_id` from `state.files.origin` when its kind is `layer`. A changed reference clears that origin. Use `files.match` for V1.
 
 ### Sort and locate files
 
@@ -217,7 +234,7 @@ Combine the case-insensitive filename substring `query` with `scope` (`all`, `cl
 
 Check `capabilities.file_scopes` and `capabilities.file_usage` for supported values. Read `state.files.scope`, `state.files.usage` and `state.files.visible_count` for the current results. `usage_counts` counts recordings after search and scope, before the usage filter. `clipped_count` and `unclipped_count` cover the entire folder. Use `files.list` with `visible:true` for the filtered rows.
 
-Each recording in `files.list` includes `used` and `shot_count`. The count includes every shot across the working timelines that references any linked clip. Repeated shots count separately. In a standalone folder, `used` follows linked clips' `used_in` labels and `shot_count` is null. Scope and usage apply to the entire recording, including in Marked. The blue line on a marked thumbnail is clipped to its displayed interval. Watch the `view` cursor for changes to `state.files.pool_usage_id`, including a trim on a different recording. The open recording has its own `usage_id` in the `playback` cursor.
+Each recording in `files.list` includes `used`, `shot_count` and `layer_count`. Repeated V1 shots count separately. Each [layer reference](#trace-a-clip-or-recording-to-a-layer) counts once per recording. In a standalone folder, `used` follows linked clips' `used_in` labels and both placement counts are null. Scope and usage apply to the entire recording, including in Marked. The blue line on a marked thumbnail is clipped to its displayed interval. Watch the `view` cursor for changes to `state.files.pool_usage_id`, including a trim on a different recording. The open recording has its own `usage_id` in the `playback` cursor.
 
 The older `unclipped` boolean selects `unclipped` when true or `all` when false. Supply only one of `scope` and `unclipped`. In Marked, the thumbnail covers the marked interval. Previous and next file start at the marked In. Explicit source times for open, seek and skim still address the full recording. Clearing marks removes that row from Marked while leaving its recording loaded.
 

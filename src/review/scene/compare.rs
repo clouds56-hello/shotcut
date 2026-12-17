@@ -17,11 +17,16 @@ pub(super) struct PinPreview {
   plan: Plan,
 }
 
+impl layers::Selection {
+  pub(in crate::review) fn clear_pair(&mut self) -> bool {
+    let preview = self.pin_preview.take();
+    self.compared.take().is_some() || preview.is_some()
+  }
+}
+
 impl Review {
   pub(in crate::review) fn clear_layer_pair(&mut self) -> bool {
-    let layers = &mut self.tape.layers;
-    let preview = layers.pin_preview.take();
-    layers.compared.take().is_some() || preview.is_some()
+    self.tape.layers.clear_pair()
   }
 
   pub(in crate::review) fn pin_preview_state(&self) -> Option<Value> {

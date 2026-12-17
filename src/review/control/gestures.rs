@@ -432,6 +432,10 @@ impl Review {
           | "tape-navigator"
           | "playhead"
           | "show-file-time"
+          | "file-layers-list"
+          | "file-shots-list"
+          | "library-layer-use"
+          | "key-to-timeline"
           | "file-tape-center"
       ))
       || (self.comparison.active() && !matches!(control, "key-switch-viewer" | "key-compare-cut"))
@@ -538,6 +542,7 @@ impl Review {
       "key-mark-match" => (Some("shift-x"), None),
       "key-version-wipe" => (Some("shift-d"), None),
       "key-find-source" => (Some("alt-shift-f"), None),
+      "key-to-timeline" => (Some("shift-f"), None),
       "key-up" => (Some("up"), None),
       "key-down" => (Some("down"), None),
       "key-next-sequence" => (Some("ctrl-tab"), None),

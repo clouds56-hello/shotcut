@@ -107,13 +107,16 @@ impl Review {
 
   pub(super) fn next_binding(&self, command: &Value) -> Option<Option<String>> {
     if command["op"] == "files"
-      && matches!(command["action"].as_str(), Some("open" | "match" | "clips"))
+      && matches!(
+        command["action"].as_str(),
+        Some("open" | "match" | "match_layer" | "clips")
+      )
     {
       return Some(None);
     }
     if command["op"] == "project" {
       return match command["action"].as_str() {
-        Some("open" | "replace" | "match_frame") => {
+        Some("open" | "replace" | "match_frame" | "open_layer") => {
           Some(command["sequence_id"].as_str().map(str::to_owned))
         }
         Some("next" | "previous") => {

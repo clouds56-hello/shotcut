@@ -84,6 +84,9 @@ enum Request {
   #[cfg(feature = "visual-tests")]
   TestRuler(control::RulerGesture),
   Match {},
+  MatchLayer {
+    placement_id: String,
+  },
   FocusMatch {},
   MarkMatch {},
   ClearMatch {},
@@ -133,7 +136,7 @@ impl Review {
       Some(json!({"source_file":file.name,"requested_ms":at,"source_ms":frame.map(|p|p.source_ms),
         "pending":self.skim.busy(),"ready":frame.is_some(),"error":self.skim.failed(),"pinned":self.skim.pinned()}))
     });
-    json!({
+    let mut state = json!({
       "waveform":self.file_audio_status(), "origin": self.files.view.origin,
       "usage_id":self.files.usage_id,
       "matches":self.file_matches().collect::<Vec<_>>(),"shot_count":self.files.shots().len(),
@@ -160,7 +163,16 @@ impl Review {
       "source_file":file.map(|f|&f.name),"clip_count":file.map(|f|f.clips.len()),
       "start_ms":ready.then_some(self.snapshot.start_ms),"end_ms":ready.then_some(self.snapshot.end_ms),
       "dimensions":self.files.dimensions,"error":error,"folder_error":self.files.sources.error,
-    })
+    });
+    state["layer_count"] = json!(self.files.layers().len());
+    state["use_kind"] = json!((self.files.inspector == Inspector::Shots).then_some(
+      if self.files.layers_visible() {
+        "layers"
+      } else {
+        "shots"
+      }
+    ));
+    state
   }
 
   pub(in crate::review) fn agent_files(
@@ -201,7 +213,7 @@ impl Review {
           .files
           .find(&source_file)
           .ok_or("Unknown source file.")?;
-        self.show_file_shots(index, cx)?;
+        self.open_file_uses(index, cx)?;
       }
       Request::LocateShot {
         sequence_id,
@@ -300,7 +312,7 @@ impl Review {
               row
             };
             let file = &self.files.sources.items[i];
-            let shots = self.files.uses.get(&file.name);
+            let links = self.files.uses.get(&file.name);
             let info = file
               .path
               .as_deref()
@@ -321,7 +333,8 @@ impl Review {
               .collect();
             json!({"source_file":file.name,"available":file.path.is_some(),"bytes":file.bytes,
             "in_review":self.files.review.as_ref().is_some_and(|r|r.files.contains(&file.name)),
-            "used":shots.is_some(),"shot_count":self.project.as_ref().map(|_|shots.map_or(0,Vec::len)),
+            "used":links.is_some(),"shot_count":self.project.as_ref().map(|_|links.map_or(0,|l|l.shots.len())),
+            "layer_count":self.project.as_ref().map(|_|links.map_or(0,|l|l.layers.len())),
             "filename_time":file.filename_time,
             "created_ms":info.and_then(|m|m.created_ms),
             "duration_ms":info.map(|m|m.end_ms-m.start_ms),"dimensions":info.map(|m|m.dimensions),
@@ -431,6 +444,7 @@ impl Review {
       #[cfg(feature = "visual-tests")]
       Request::TestRuler(gesture) => self.test_file_ruler(gesture, window, cx)?,
       Request::Match {} => self.match_file(cx)?,
+      Request::MatchLayer { placement_id } => self.match_layer_file(&placement_id, cx)?,
       Request::FocusMatch {} => self.focus_match(cx)?,
       Request::MarkMatch {} => self.mark_match(cx)?,
       Request::ClearMatch {} => {
