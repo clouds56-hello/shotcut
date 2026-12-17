@@ -25,6 +25,7 @@ pub(super) use view::{layer_color, source_label};
 #[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
 enum Request {
   List,
+  Visibility,
   Placements {
     #[serde(default)]
     pool: bool,
@@ -284,6 +285,16 @@ impl Review {
         "timeline_id":view.timeline_id(),"effects_id":control::fingerprint(current),
         "scene":current.scene.as_deref().cloned().unwrap_or_default()
       })),
+      Request::Visibility => {
+        let ranges = view.tape.hidden_ranges();
+        Ok(
+          json!({"sequence_id":view.tape.sequence_id,"duration_ms":view.tape.duration(),
+          "timeline_id":view.timeline_id(),"effects_id":control::fingerprint(current),
+          "fps":crate::render::FPS,
+          "primary_hidden":current.scene.as_ref().is_some_and(|s|s.primary.hidden),
+          "ranges":ranges.as_ref(),"hidden_frames":ranges.iter().map(|s|s.frames).sum::<u64>()}),
+        )
+      }
       Request::Placements {
         pool,
         offset,

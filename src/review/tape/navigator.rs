@@ -90,11 +90,55 @@ impl Review {
     cx.notify();
   }
 
+  fn hidden_range_button(
+    &self,
+    spans: &[hidden::HiddenRange],
+    cx: &Context<Self>,
+  ) -> Option<Stateful<Div>> {
+    let next = hidden::destination(spans, self.scene_time(), false)?;
+    let count = spans.len();
+    let unit = if next.frames == 1 { "frame" } else { "frames" };
+    let tip = format!(
+      "Go to {} – {} · {} {unit} with all layers hidden    Shift-click for previous",
+      format_time(next.start_ms),
+      format_time(next.end_ms),
+      next.frames,
+    );
+    let button = icon_button("hidden-ranges", Icon::Hidden, true, tip)
+      .h(px(HEIGHT))
+      .w(px(24. + 7. * count.to_string().len() as f32))
+      .gap(px(3.))
+      .text_size(px(10.))
+      .child(count.to_string());
+    #[cfg(feature = "visual-tests")]
+    let button = button.child(self.measure_monitor("hidden-ranges"));
+    Some(
+      button.on_click(cx.listener(|v, e: &gpui::ClickEvent, w, cx| {
+        let Some(span) =
+          hidden::destination(v.tape.hidden_ranges(), v.scene_time(), e.modifiers().shift)
+        else {
+          return;
+        };
+        v.clear_skim(cx);
+        v.select_timeline(cx);
+        v.seek_tape(span.first_frame_ms, 0., cx);
+        v.focus_player(w, cx);
+        cx.notify()
+      })),
+    )
+  }
+
   pub(in crate::review) fn tape_navigator(&self, cx: &Context<Self>) -> Div {
     let position = self.overview_position();
     let viewport = self.tape.viewport;
     let full = Viewport::fit(viewport.duration());
     let cuts = self.navigator_divisions(full);
+    let hidden = (self.preview.is_some() && !self.files.active() && !self.comparison.active())
+      .then(|| self.tape.hidden_ranges().clone())
+      .filter(|spans| !spans.is_empty());
+    let hidden_button = hidden
+      .as_deref()
+      .and_then(|spans| self.hidden_range_button(spans, cx));
     let selection = self.timeline_play_range();
     let selected = position
       .filter(|_| viewport.fitted())
@@ -178,6 +222,20 @@ impl Review {
               let edge = size.min(2.);
               bar(left, edge, 4., ACCENT);
               bar(left + size - edge, edge, 4., ACCENT);
+            }
+            if let Some(spans) = &hidden {
+              // Paint on the overview, independent of the detail viewport.
+              // Keep one-frame gaps legible even on a very long tape.
+              let mut right = 0.0_f32;
+              for span in spans.iter() {
+                let start = (width * full.fraction(span.start_ms) as f32).min(width - 2.);
+                let end = (width * full.fraction(span.end_ms) as f32).max(start + 2.);
+                if end > right {
+                  let left = start.max(right);
+                  bar(left, end - left, 6., GOLD);
+                  right = end;
+                }
+              }
             }
             if let Some(position) = position {
               bar(
@@ -265,6 +323,7 @@ impl Review {
       .items_center()
       .gap_2()
       .child(clock(viewport.start()))
+      .children(hidden_button)
       .child(rail)
       .child(clock(viewport.end()).text_right())
   }

@@ -12,6 +12,7 @@ pub(crate) struct TapeMap {
   rows: HashMap<usize, usize>,
   pub(super) markers: Vec<ClipMarker>,
   pub(super) reuse: OnceLock<super::reuse::Reuses>,
+  pub(super) hidden_ranges: OnceLock<std::sync::Arc<[super::hidden::HiddenRange]>>,
   recording_starts: Vec<usize>,
   pub(super) by_recording: OnceLock<HashMap<String, Vec<usize>>>,
 }
@@ -264,6 +265,7 @@ impl TapeMap {
       recording_starts: Vec::new(),
       by_recording: OnceLock::new(),
       reuse: OnceLock::new(),
+      hidden_ranges: OnceLock::new(),
     }
   }
 

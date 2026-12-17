@@ -150,6 +150,64 @@ fn scene_batch_and_pinned_sources_follow_the_edit_without_switching_tabs() {
 
 #[cfg(feature = "visual-tests")]
 #[test]
+#[ignore = "checks hidden ranges on a copy of two local timelines"]
+fn scene_visibility_scan_matches_navigation_and_updates_after_undo() {
+  let (_folder, _root, mut v) = fixture();
+  let scan = |v: &Viewer| {
+    v.call(json!({"op":"scene","action":"visibility","target_sequence":"first"}))["data"].clone()
+  };
+  let click = |v: &mut Viewer, control: &str| {
+    v.change(json!({"op":"test_monitor","control":control}));
+  };
+  assert_eq!(scan(&v)["ranges"], json!([]));
+  v.change(json!({"op":"scene","action":"apply","edits":[
+    {"action":"primary","patch":{"hidden":true}},
+    {"action":"track","id":"panels"},
+    {"action":"insert","track":"panels","placement":{"id":"one","start_ms":0,"end_ms":201,
+      "source":{"kind":"solid","color":[1,0,0,1]}}},
+    {"action":"insert","track":"panels","placement":{"id":"two","start_ms":300,"end_ms":600,
+      "source":{"kind":"solid","color":[0,1,0,1]}}}
+  ]}));
+  v.change(json!({"op":"seek","tape_ms":100}));
+  let head = v.state["edit"]["history"]["head"].clone();
+  let before = scan(&v);
+  assert_eq!(before["ranges"].as_array().unwrap().len(), 2);
+  assert_eq!(
+    before["ranges"][0],
+    json!({"start_ms":201,"end_ms":300,"first_frame_ms":233,"frames":2})
+  );
+  for (button, ms) in [
+    ("hidden-ranges", 233),
+    ("hidden-ranges", 600),
+    ("hidden-ranges", 233),
+    ("shift-hidden-ranges", 600),
+  ] {
+    click(&mut v, button);
+    assert_eq!(v.state["tape_ms"], ms);
+    assert_eq!(v.state["edit"]["history"]["head"], head);
+  }
+  click(&mut v, "scene-primary-eye");
+  assert_eq!(scan(&v)["hidden_frames"], 0);
+  v.change(json!({"op":"undo"}));
+  assert_eq!(scan(&v), before);
+  v.change(json!({"op":"project","action":"open","sequence_id":"second"}));
+  let at = v.state["tape_ms"].clone();
+  assert_eq!(scan(&v), before);
+  v.change(
+    json!({"op":"scene","action":"apply","target_sequence":"first",
+    "if_effects":before["effects_id"],"edits":[{"action":"track","id":"panels","hidden":true}]}),
+  );
+  let after = scan(&v);
+  assert_eq!(after["ranges"].as_array().unwrap().len(), 1);
+  assert_eq!(after["ranges"][0]["start_ms"], 0);
+  assert_eq!(after["ranges"][0]["end_ms"], after["duration_ms"]);
+  assert_eq!(v.state["tape_ms"], at);
+  assert_eq!(v.state["sequence_id"], "second");
+  v.change(json!({"op":"project","action":"focus"}));
+}
+
+#[cfg(feature = "visual-tests")]
+#[test]
 #[ignore = "checks the timeline and layer eyes in an offscreen viewer"]
 fn scene_visibility_distinguishes_tracks_placements_and_transparency() {
   let (_folder, root, mut v) = fixture();

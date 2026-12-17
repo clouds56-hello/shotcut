@@ -196,7 +196,7 @@ fn read_only(command: &Value) -> bool {
     Some("scene") => {
       matches!(
         action,
-        Some("list" | "placements" | "sample" | "assets" | "pin")
+        Some("list" | "placements" | "sample" | "visibility" | "assets" | "pin")
       ) || command["dry_run"] == true && action == Some("apply")
     }
     Some("mesh") => action == Some("state"),
@@ -1083,6 +1083,7 @@ impl Review {
         });
         capabilities["scene_actions"] = json!([
           "list",
+          "visibility",
           "placements",
           "sample",
           "assets",

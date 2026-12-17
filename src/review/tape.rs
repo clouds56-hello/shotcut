@@ -10,6 +10,7 @@ pub(super) use display::{OPTIONS_HEIGHT, Track};
 mod fades;
 mod video;
 pub(super) use video::Entry as VideoEntry;
+mod hidden;
 mod index;
 pub(super) use index::EditEvent;
 mod lanes;

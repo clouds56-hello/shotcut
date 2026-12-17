@@ -17,6 +17,7 @@ Sequences with a composition open on **Layers**. A plain cut opens on the shot i
 - In a paused pin or side-by-side version comparison, **Same frame** applies only to the visible preview time and resolution. The Δ label gives the mean absolute difference across RGB channels on a 0–255 scale. Hover for the exact pixel count, including alpha changes. Click to frame the changed area on both sides. When changes span most of the picture, the button zooms to the 32 × 32 preview tile with the largest total channel difference. Click again to fit.
 - The eye at the left of each timeline row controls the whole track. V1 has one shared surface. Its **All shots** eye in the inspector also affects every shot. Each upper eye in the inspector affects just the placement over its indicated time range. A gold crossed eye marks a hidden input. Use the split icon to check an input without changing the edit.
 - Click **All layers hidden** above Program to inspect visibility at the playhead. The message opens the layer stack and leaves all switches as they were. In A/B and wipe, the crossed eye follows each side's own time.
+- Gold marks in the timeline overview locate ranges with all layers switched off. The number beside the crossed eye counts ranges across the whole sequence. Click it to seek to the first output frame of the next range. Shift-click goes back. Both directions wrap and leave the edit alone. A deliberate fade to black or a black end card can look identical to a hidden picture. Use A/B to check before changing visibility.
 - The header camera selects the scene camera. The camera on a surface toggles world space. Use the diamond to add or remove a pose or camera key. The adjacent arrows or **Option-Up** and **Option-Down** move between keys. The sliders icon expands the properties and keeps the key controls above the scrolling fields. Click a number to see its full value. Type a decimal or use the arrow keys. Shift takes larger steps. A valid change appears in **Program** as an **Edit preview**. During input comparison only the right picture changes. Enter applies, Esc or a click outside cancels. A red outline means the entry is invalid and restores the committed picture. Return to Program from a source, framing or proposed pin comparison to preview an edit. **End key** identifies a key at the out point while Program shows the last visible frame.
 - The history shortcut shows the affected placements and settings. When previewing an earlier revision, the panel shows layer changes from the working head to the preview. Editing a preview starts a branch.
 
@@ -28,6 +29,8 @@ Send one JSON object per request using the [local socket](agent.md). Use `capabi
 
 Use `scene.placements` for an index of additional inputs without the full nested recipes. It returns `total` and `placements` sorted by start and track. Use a zero-based `offset` and a `limit` of 1 to 500. Active inputs report the frame at the playhead. Inactive inputs report the frame at their start. With `pool:true`, select the current Layers tab first. Without that flag, a background sequence works too.
 
+Use `scene.visibility` to scan the whole sequence without decoding frames or moving the playhead. Pass `target_sequence` for a background timeline. Each item in `ranges` contains `start_ms`, exclusive `end_ms`, `frames` and `first_frame_ms` for seeking. Only intervals containing a full-export frame are listed. The result includes `fps`, `hidden_frames`, `primary_hidden` and the edit guards. A separate range export starts at its own in point, which can land between full-export frames.
+
 Both `scene.placements` and `scene.sample` give each placement separate `track_hidden` and `placement_hidden` flags. Their logical OR is `hidden`. Read `primary.hidden` for V1. In `scene.sample`, `all_hidden` means V1 is switched off and every other track is off, in a gap or on a hidden placement. Zero opacity, camera position and image content do not affect this flag. During A/B, `effects.inspect` reports `all_hidden` for each matched picture in `comparison.a` and `comparison.b`.
 
 Pass `point:[x,y]` to `scene.sample` for `hits` from front to back with placement ID, track number and source UV. Coordinates are normalized from the top left of the full Program picture. The `texture` result uses the paused frame's decoded input dimensions and alpha at the nearest texel, before blur and grading. It includes covered layers below the first hit. The `surface` result for other times or unopened pictures uses projected surfaces, crop, mask and estimated aspect without decoding media. Treat those hits as candidates.
@@ -38,6 +41,7 @@ Pass `point:[x,y]` to `scene.sample` for `hits` from front to back with placemen
 {"op":"scene","action":"assets"}
 {"op":"scene","action":"list"}
 {"op":"scene","action":"placements","offset":0,"limit":20}
+{"op":"scene","action":"visibility"}
 {"op":"scene","action":"sample","time_ms":400,"point":[0.75,0.25]}
 ```
 

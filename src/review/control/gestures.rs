@@ -587,7 +587,9 @@ impl Review {
       control
     };
     let (control, shift_click) = match control.strip_prefix("shift-") {
-      Some(id @ ("studio-a" | "studio-b" | "studio-readout" | "v1-marker-first")) => (id, true),
+      Some(
+        id @ ("studio-a" | "studio-b" | "studio-readout" | "v1-marker-first" | "hidden-ranges"),
+      ) => (id, true),
       _ => (control, false),
     };
     let (key, position) = match control {
