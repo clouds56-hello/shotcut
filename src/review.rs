@@ -10,6 +10,7 @@ mod icons;
 use icons::{Icon, icon_button};
 mod marker_pins;
 mod marks;
+mod mesh;
 mod mixer;
 mod music;
 mod notes;
@@ -136,6 +137,8 @@ enum Directory {
 }
 
 pub struct Review {
+  mesh_path: Option<PathBuf>,
+  mesh: Option<mesh::Panel>,
   project: Option<crate::project::Project>,
   project_start: Option<String>,
   project_tabs: projects::TabStrip,
@@ -276,7 +279,9 @@ impl Review {
           if view.studio.mixer.open {
             view.request_meters(cx);
           }
+          let motion = view.poll_mesh(cx);
           view.poll_source_viewer(cx)
+            || motion
             || view.drafts.busy()
             || view.notes.saving()
             || view.snapshot.playing
@@ -293,7 +298,13 @@ impl Review {
         interval_ms = if active { 16 } else { 80 };
       }
     });
+    let mesh_path = project
+      .as_ref()
+      .map(|p| p.path.with_extension("mesh.json"))
+      .unwrap_or_else(|| clips_dir.join(".clip-review/mesh.json"));
     let mut view = Self {
+      mesh_path: mesh_path.is_file().then_some(mesh_path),
+      mesh: None,
       offscreen,
       project_start: project.as_ref().and_then(|p| p.default_sequence_id.clone()),
       project_tabs: Default::default(),

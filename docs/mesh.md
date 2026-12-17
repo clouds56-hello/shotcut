@@ -1,0 +1,113 @@
+# Motion review
+
+Open a local set of layered shots in the native macOS viewer.
+
+```sh
+cargo build
+target/debug/clip-review --mesh ./motion/mesh.json
+```
+
+Opening a study alone uses an empty temporary library. Add `--project` or `--clips-dir` to keep an edit available in the same window. With a project named `film.cutproj`, place a file or symlink called `film.mesh.json` beside it to enable the mesh button beside the library tabs. A clip folder uses `.clip-review/mesh.json`. These attachments are discovered when opening the project or folder. An explicit `--mesh` takes precedence and opens the study immediately.
+
+## Inspect a shot
+
+Choose the mesh button or press **Shift-Y** with the player focused. Playback of the edit pauses. Each shot opens on a representative frame two thirds of the way through. Choose a tab at the top to inspect another shot.
+
+| Control | Result |
+| --- | --- |
+| **1** | Show the animated layer stack at the full viewer size. |
+| **2** | Compare the original recording and animated layers on the same frame. |
+| **3** | Compare the same layers with and without vertex offsets. Both use the same camera, timing, layer visibility and opacity. |
+| **Space**, **L** | Play or pause, toggle looping. Motion review is silent. |
+| **Left**, **Right**, **Home**, **End** | Step one frame or go to the first or last frame. Drag the ruler to scrub. |
+| **W** | Overlay mesh edges on the animation. Focus blur is bypassed on that side so the edges stay visible. |
+| **R** | Restore all layers and default strengths for the shot and hide mesh edges. |
+| **Esc** | Close motion review and return to the paused editor. |
+
+The original or rigid picture appears above or to the left of the animation. The timecode shows minutes, seconds and frames in the original recording. The counter starts at one for the first frame of a shot.
+
+Drag a parameter from 0% to 200% to scale its entire curve. Double-click to return to 100%. The signed number beside the gain shows its value at the playhead. Click a layer name to isolate it and click again to restore the stack. The eye changes visibility and exits isolation. Each shot keeps its playhead, gains, isolation and visibility while switching tabs. Closing the workspace discards these adjustments. The study, edit history, export and source files stay unchanged.
+
+## Local API
+
+Use the [agent socket](agent.md#open-a-private-connection). The examples below use a study with a shot named `page`, a `paper` layer and a `curl` parameter. Send one object per request.
+
+```jsonl
+{"op":"mesh","action":"open"}
+{"op":"mesh","action":"state"}
+{"op":"mesh","action":"shot","id":"page"}
+{"op":"mesh","action":"mode","mode":"rigid"}
+{"op":"mesh","action":"seek","frame":12}
+{"op":"mesh","action":"parameter","id":"curl","strength":1.4}
+{"op":"mesh","action":"wire","enabled":true}
+{"op":"wait","rendered":true}
+{"op":"mesh","action":"layer","id":"paper","visible":false}
+{"op":"mesh","action":"solo","id":"paper"}
+{"op":"mesh","action":"solo","id":null}
+{"op":"mesh","action":"reset"}
+{"op":"mesh","action":"mode","mode":"source"}
+{"op":"mesh","action":"loop","enabled":true}
+{"op":"mesh","action":"play"}
+{"op":"mesh","action":"pause"}
+{"op":"mesh","action":"close"}
+```
+
+Check `state.mesh.attached` and `state.mesh.open` for availability. When open, `mesh.state` returns shot IDs, layers, grid sizes and parameters in `data`. The modes are `animated`, `source` and `rigid`. Frame indices start at zero. The shown position during playback follows the displayed frame. Pause and wait for `pending` to clear before reading a still. Check `error` after the wait. Motion controls appear under the `view` watch topic. Return to the editor before changing the underlying viewer.
+
+## Package format
+
+The manifest and scenes use JSON with `schema_version` set to 1. Paths are relative to the containing JSON. References and scenes must stay under the resolved manifest directory. Artwork must stay under its scene directory. IDs use 1 to 80 ASCII letters, digits, hyphens or underscores.
+
+A minimal manifest for a two-frame study looks like this.
+
+```json
+{
+  "schema_version": 1,
+  "shots": [{
+    "id": "page",
+    "label": "Page turn",
+    "scene": "page/scene.json",
+    "reference": "page.mp4",
+    "reference_size": [160, 90],
+    "parameters": [{"id": "curl", "label": "Curl", "samples": [0, 1]}],
+    "meshes": [{
+      "layer": "paper",
+      "grid": [1, 1],
+      "targets": [{"parameter": "curl", "offsets": [[0, 0], [0, 0], [0, 0], [-8, -4]]}]
+    }]
+  }]
+}
+```
+
+The corresponding `page/scene.json` describes the artwork and the motion shared by both layer views.
+
+```json
+{
+  "schema_version": 1,
+  "id": "page",
+  "frames": 2,
+  "start_frame": 150,
+  "rate": 25,
+  "size": [160, 90],
+  "order": "back_to_front",
+  "layers": [{
+    "id": "paper",
+    "label": "Sheet",
+    "file": "paper.png",
+    "bounds": {"width": 72, "height": 50},
+    "anchor": [0, 0],
+    "keys": [
+      {"frame": 0, "x": 22, "y": 18, "degrees": 0, "scale": 1, "opacity": 1},
+      {"frame": 1, "x": 24, "y": 19, "degrees": 5, "scale": 1, "opacity": 1}
+    ]
+  }]
+}
+```
+
+- Supply an upright, constant-rate MP4 trimmed to exactly the shot and a PNG per layer. The original timecode adds `start_frame` to the local frame. The reference size determines the Metal preview resolution and must match the scene aspect ratio.
+- Each parameter has one signed sample in the range −1 to 1 per frame. Layers have one ordered key per frame. Coordinates start at the top left. The anchor is in sprite pixels. A key places that anchor in scene pixels after applying scale and clockwise rotation. Set `screen` to true on a layer for screen blending.
+- A grid of `[columns, rows]` has `(columns + 1) × (rows + 1)` vertices in row-major order. Every target supplies that many pixel offsets. For each vertex the renderer adds the offsets multiplied by the sample and strength, then applies the layer transform. A layer without a mesh follows its keys alone.
+- Optional scene `focus` has `sigma` in scene pixels, `hold_through` and either `clear_by` or `soft_by`. The first holds a blur before clearing it. The second starts sharp.
+- Limits include 64 shots per study, 600 frames at 1–120 fps, 96 layers, 16 parameters and grids up to 32 × 32 cells. The current shot may use up to 48 × 2²⁰ artwork pixels, 4 × 2²⁰ pixels per reference frame and 64 × 2²⁰ reference pixels in total. Only the active shot holds decoded media.
+
+Use `cargo test --features visual-tests --test agent_live mesh_review -- --ignored --test-threads=1` on macOS to exercise the native controls, render comparisons and verify that the test window stays hidden.

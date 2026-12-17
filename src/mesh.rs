@@ -1,0 +1,396 @@
+//! Local artwork, motion tracks and GPU-independent geometry. All mesh offsets
+//! are relative to the unposed sprite, before the shot's camera transform.
+mod device;
+#[cfg(test)]
+mod tests;
+mod worker;
+pub(crate) use worker::{Picture, Worker};
+
+use anyhow::{Context, Result, ensure};
+use serde::{Deserialize, Serialize};
+use std::{
+  collections::HashSet,
+  fs,
+  io::Read,
+  path::{Component, Path, PathBuf},
+};
+
+#[derive(Deserialize)]
+struct Manifest {
+  schema_version: u32,
+  shots: Vec<Entry>,
+}
+
+#[derive(Deserialize)]
+struct Entry {
+  id: String,
+  label: String,
+  scene: PathBuf,
+  reference: PathBuf,
+  reference_size: [u32; 2],
+  parameters: Vec<Parameter>,
+  meshes: Vec<Mesh>,
+}
+
+#[derive(Deserialize)]
+pub struct Parameter {
+  pub id: String,
+  pub label: String,
+  pub samples: Vec<f32>,
+}
+
+#[derive(Deserialize)]
+struct Mesh {
+  layer: String,
+  grid: [usize; 2],
+  targets: Vec<Target>,
+}
+
+#[derive(Deserialize)]
+struct Target {
+  parameter: String,
+  offsets: Vec<[f32; 2]>,
+  #[serde(skip)]
+  index: usize,
+}
+
+#[derive(Deserialize)]
+pub struct Layer {
+  pub id: String,
+  pub label: String,
+  file: PathBuf,
+  anchor: [f32; 2],
+  bounds: Dimensions,
+  #[serde(default)]
+  screen: bool,
+  keys: Vec<Key>,
+  #[serde(skip)]
+  mesh: Option<Mesh>,
+}
+
+#[derive(Deserialize)]
+struct Dimensions {
+  width: u32,
+  height: u32,
+}
+
+#[derive(Deserialize)]
+struct Key {
+  frame: usize,
+  x: f32,
+  y: f32,
+  degrees: f32,
+  scale: f32,
+  opacity: f32,
+}
+
+#[derive(Deserialize)]
+struct Focus {
+  sigma: f32,
+  hold_through: usize,
+  clear_by: Option<usize>,
+  soft_by: Option<usize>,
+}
+
+#[derive(Deserialize)]
+pub struct Shot {
+  schema_version: u32,
+  pub id: String,
+  pub frames: usize,
+  pub start_frame: usize,
+  pub rate: usize,
+  size: [u32; 2],
+  order: String,
+  focus: Option<Focus>,
+  pub layers: Vec<Layer>,
+  #[serde(skip)]
+  pub label: String,
+  #[serde(skip)]
+  pub parameters: Vec<Parameter>,
+  #[serde(skip)]
+  reference: PathBuf,
+  #[serde(skip)]
+  reference_size: [u32; 2],
+}
+
+#[derive(Debug, Default, Clone, Copy, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum Mode {
+  Animated,
+  #[default]
+  Source,
+  Rigid,
+}
+
+#[derive(Clone, PartialEq)]
+pub struct Draw {
+  pub shot: usize,
+  pub frame: usize,
+  pub mode: Mode,
+  pub wire: bool,
+  pub strengths: Vec<f32>,
+  pub visible: Vec<bool>,
+  pub solo: Option<usize>,
+}
+
+pub struct Book {
+  pub shots: Vec<Shot>,
+}
+
+fn read(path: &Path, limit: usize) -> Result<Vec<u8>> {
+  let file = fs::File::open(path)?;
+  ensure!(file.metadata()?.is_file(), "Expected a regular file.");
+  let mut data = Vec::new();
+  file.take(limit as u64 + 1).read_to_end(&mut data)?;
+  ensure!(
+    data.len() <= limit,
+    "Motion resource exceeds its size limit."
+  );
+  Ok(data)
+}
+
+fn resolve(root: &Path, path: &Path, ext: &str) -> Result<PathBuf> {
+  ensure!(
+    path.components().all(|p| matches!(p, Component::Normal(_)))
+      && path.extension().is_some_and(|x| x == ext),
+    "Expected a relative {ext} resource."
+  );
+  let file = root
+    .join(path)
+    .canonicalize()
+    .with_context(|| format!("Missing {ext} resource."))?;
+  ensure!(
+    file.starts_with(root) && file.is_file(),
+    "Resource must stay inside the motion folder."
+  );
+  Ok(file)
+}
+
+fn identifier(id: &str) -> bool {
+  !id.is_empty()
+    && id.len() <= 80
+    && id
+      .bytes()
+      .all(|x| x.is_ascii_alphanumeric() || matches!(x, b'_' | b'-'))
+}
+
+impl Book {
+  pub fn load(path: &Path) -> Result<Self> {
+    let file = path
+      .canonicalize()
+      .context("Cannot find the motion study.")?;
+    let root = file.parent().context("Missing motion folder.")?;
+    let manifest: Manifest = serde_json::from_slice(&read(&file, 8 << 20)?)?;
+    ensure!(
+      manifest.schema_version == 1 && (1..=64).contains(&manifest.shots.len()),
+      "Invalid motion study."
+    );
+    let mut ids = HashSet::new();
+    let mut remaining = 24 << 20;
+    let mut shots = Vec::new();
+    for entry in manifest.shots {
+      ensure!(
+        identifier(&entry.id) && ids.insert(entry.id.clone()),
+        "Invalid or duplicate shot."
+      );
+      let path = resolve(root, &entry.scene, "json")?;
+      let json = read(&path, remaining.min(6 << 20))?;
+      remaining -= json.len();
+      let mut shot: Shot = serde_json::from_slice(&json)?;
+      shot.reference = resolve(root, &entry.reference, "mp4")?;
+      shot.reference_size = entry.reference_size;
+      shot.validate(path.parent().unwrap(), entry)?;
+      shots.push(shot)
+    }
+    Ok(Self { shots })
+  }
+}
+
+impl Shot {
+  fn validate(&mut self, root: &Path, entry: Entry) -> Result<()> {
+    let [w, h] = self.size;
+    let [rw, rh] = self.reference_size;
+    ensure!(
+      self.schema_version == 1
+        && self.id == entry.id
+        && self.order == "back_to_front"
+        && (1..=600).contains(&self.frames)
+        && (1..=120).contains(&self.rate)
+        && self.start_frame.checked_add(self.frames).is_some()
+        && (1..=96).contains(&self.layers.len())
+        && (1..=16).contains(&entry.parameters.len())
+        && [w, h, rw, rh].iter().all(|x| (1..=8192).contains(x))
+        && w * rh == rw * h
+        && rw as usize * rh as usize * self.frames <= 64 * 1024 * 1024
+        && rw * rh <= 4_194_304,
+      "Invalid shot timing, geometry or resource budget."
+    );
+    if let Some(f) = &self.focus {
+      ensure!(
+        (0.0..=32.).contains(&f.sigma)
+          && f
+            .clear_by
+            .xor(f.soft_by)
+            .is_some_and(|end| end > f.hold_through),
+        "Invalid focus change."
+      );
+    }
+    self.label = entry.label;
+    self.parameters = entry.parameters;
+    let mut unique = HashSet::new();
+    for p in &self.parameters {
+      ensure!(
+        identifier(&p.id)
+          && unique.insert(p.id.clone())
+          && p.samples.len() == self.frames
+          && p.samples.iter().all(|x| x.abs() <= 1.),
+        "Invalid motion parameter."
+      );
+    }
+    unique.clear();
+    let mut total = 0u64;
+    for layer in &mut self.layers {
+      let b = &layer.bounds;
+      ensure!(
+        identifier(&layer.id)
+          && unique.insert(layer.id.clone())
+          && (1..=8192).contains(&b.width)
+          && (1..=8192).contains(&b.height)
+          && layer.anchor.iter().all(|x| x.abs() < 1e6)
+          && layer.keys.len() == self.frames
+          && layer.keys.iter().enumerate().all(|(i, k)| k.frame == i
+            && (0.0..=1.).contains(&k.opacity)
+            && k.degrees.abs() < 1e6
+            && k.x.abs() < 1e6
+            && k.y.abs() < 1e6
+            && k.scale > 0.
+            && k.scale < 1000.),
+        "Invalid layer or animation keys for {}.",
+        layer.id
+      );
+      total += u64::from(b.width) * u64::from(b.height);
+      layer.file = resolve(root, &layer.file, "png")?;
+    }
+    ensure!(
+      total <= 48 * 1024 * 1024 && !entry.meshes.is_empty(),
+      "Invalid artwork budget or missing meshes."
+    );
+    for mut mesh in entry.meshes {
+      let l = self
+        .layers
+        .iter_mut()
+        .find(|l| l.id == mesh.layer)
+        .context("Unknown mesh layer.")?;
+      ensure!(l.mesh.is_none(), "Duplicate mesh.");
+      mesh.bind(&self.parameters)?;
+      l.mesh = Some(mesh);
+    }
+    for i in 0..self.parameters.len() {
+      ensure!(
+        self.layers.iter().any(|l| l
+          .mesh
+          .as_ref()
+          .is_some_and(|m| m.targets.iter().any(|t| t.index == i))),
+        "Unused parameter."
+      );
+    }
+    Ok(())
+  }
+
+  pub fn reference_size(&self) -> [u32; 2] {
+    self.reference_size
+  }
+
+  pub fn draw(&self, index: usize) -> Draw {
+    Draw {
+      shot: index,
+      frame: 0,
+      mode: Mode::default(),
+      wire: false,
+      strengths: vec![1.; self.parameters.len()],
+      visible: vec![true; self.layers.len()],
+      solo: None,
+    }
+  }
+
+  fn blur(&self, frame: usize) -> f32 {
+    let Some(f) = &self.focus else { return 0. };
+    let end = f.clear_by.or(f.soft_by).unwrap();
+    let fraction =
+      (frame.saturating_sub(f.hold_through) as f32 / (end - f.hold_through) as f32).min(1.);
+    let amount = if f.clear_by.is_some() {
+      1. - fraction
+    } else {
+      fraction
+    };
+    amount * f.sigma * self.reference_size[0] as f32 / self.size[0] as f32
+  }
+}
+
+impl Mesh {
+  fn bind(&mut self, parameters: &[Parameter]) -> Result<()> {
+    let [x, y] = self.grid;
+    ensure!(
+      (1..=32).contains(&x) && (1..=32).contains(&y) && !self.targets.is_empty(),
+      "Invalid mesh grid."
+    );
+    let mut used = HashSet::new();
+    for t in &mut self.targets {
+      t.index = parameters
+        .iter()
+        .position(|p| p.id == t.parameter)
+        .context("Unknown mesh parameter.")?;
+      ensure!(
+        used.insert(t.index)
+          && t.offsets.len() == (x + 1) * (y + 1)
+          && t.offsets.iter().flatten().all(|d| d.abs() <= 8192.),
+        "Invalid vertex offsets."
+      );
+    }
+    Ok(())
+  }
+}
+
+impl Layer {
+  pub fn grid(&self) -> Option<[usize; 2]> {
+    self.mesh.as_ref().map(|m| m.grid)
+  }
+
+  fn vertices(&self, shot: &Shot, request: &Draw, animated: bool, output: &mut Vec<[f32; 4]>) {
+    let key = &self.keys[request.frame];
+    let (sin, cos) = key.degrees.to_radians().sin_cos();
+    let mesh = self.mesh.as_ref().filter(|_| animated);
+    let [cols, rows] = mesh.map_or([1, 1], |m| m.grid);
+    let mut nodes = Vec::with_capacity((cols + 1) * (rows + 1));
+    let [width, height] = shot.size.map(|x| x as f32);
+    for row in 0..=rows {
+      for col in 0..=cols {
+        let u = col as f32 / cols as f32;
+        let v = row as f32 / rows as f32;
+        let mut x = u * self.bounds.width as f32 - self.anchor[0];
+        let mut y = v * self.bounds.height as f32 - self.anchor[1];
+        if let Some(mesh) = mesh {
+          for t in &mesh.targets {
+            let [dx, dy] = t.offsets[nodes.len()];
+            let gain = request.strengths[t.index] * shot.parameters[t.index].samples[request.frame];
+            x += gain * dx;
+            y += gain * dy;
+          }
+        }
+        nodes.push([
+          (key.x + (cos * x - sin * y) * key.scale) / width,
+          (key.y + (sin * x + cos * y) * key.scale) / height,
+          u,
+          v,
+        ]);
+      }
+    }
+    for row in 0..rows {
+      for col in 0..cols {
+        let a = row * (cols + 1) + col;
+        let b = a + cols + 1;
+        output.extend([a, a + 1, b, b, a + 1, b + 1].map(|i| nodes[i]));
+      }
+    }
+  }
+}

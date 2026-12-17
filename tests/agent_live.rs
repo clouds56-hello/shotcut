@@ -2069,3 +2069,113 @@ mod transitions;
 mod versions;
 #[path = "agent_live/zoom.rs"]
 mod zoom;
+
+#[cfg(feature = "visual-tests")]
+#[test]
+#[ignore = "runs a hidden native viewer and Metal renderer with generated media"]
+fn mesh_review_keeps_the_clip_and_compares_the_same_frame() {
+  let folder = tempfile::tempdir().unwrap();
+  let root = folder.path().canonicalize().unwrap();
+  fs::set_permissions(&root, fs::Permissions::from_mode(0o700)).unwrap();
+  let originals = project_fixtures(&root);
+  let media = root.join("media");
+  image::RgbaImage::from_pixel(72, 50, image::Rgba([240, 85, 30, 255]))
+    .save(media.join("paper.png"))
+    .unwrap();
+  let keys: Vec<_> = (0..75)
+    .map(|i| {
+      json!({
+        "frame": i, "x": 22, "y": 18, "degrees": 0, "scale": 1, "opacity": 1
+      })
+    })
+    .collect();
+  let scene = json!({
+    "schema_version": 1, "id": "page", "frames": 75, "start_frame": 150,
+    "rate": 25, "size": [160, 90], "order": "back_to_front", "layers": [{
+      "id": "paper", "label": "Sheet", "file": "paper.png", "anchor": [0, 0],
+      "bounds": {"width": 72, "height": 50}, "keys": keys
+    }]
+  });
+  let manifest = json!({
+    "schema_version": 1, "shots": [{
+      "id": "page", "label": "Page", "scene": "scene.json",
+      "reference": "sample.mp4", "reference_size": [160, 90],
+      "parameters": [{"id": "curl", "label": "Curl", "samples": vec![1; 75]}],
+      "meshes": [{"layer": "paper", "grid": [1, 1], "targets": [
+        {"parameter": "curl", "offsets": [[0,0], [0,0], [0,0], [-21,-12]]}
+      ]}]
+    }]
+  });
+  fs::write(media.join("scene.json"), scene.to_string()).unwrap();
+  fs::write(media.join("mesh.json"), manifest.to_string()).unwrap();
+  let viewer = Viewer::launch_with(
+    &root,
+    &["--project", "project.json", "--mesh", "media/mesh.json"],
+  );
+  let wait = || {
+    let reply = viewer.call(json!({"op":"wait", "rendered":true}));
+    let mesh = &reply["state"]["mesh"];
+    assert!(mesh["error"].is_null(), "{mesh}");
+    mesh.clone()
+  };
+  assert_eq!(wait()["mode"], "source");
+  viewer.call(json!({"op":"project", "action":"focus"}));
+  viewer.call(json!({"op":"mesh", "action":"seek", "frame":74}));
+  assert_eq!(wait()["source_frame"], 224);
+  let original = viewer.capture();
+  viewer.call(json!({"op":"mesh", "action":"mode", "mode":"rigid"}));
+  wait();
+  let pair = viewer.capture();
+  let orange = |frame: &image::RgbImage| {
+    frame
+      .pixels()
+      .filter(|p| p[0] > 215 && p[1] < 120 && p[2] < 60)
+      .count()
+  };
+  assert!(orange(&pair) > 1000);
+  assert!(original != pair);
+  viewer.call(json!({"op":"test_monitor","control":"mesh-gain","drag_px":30}));
+  assert!(wait()["strengths"]["curl"].as_f64().unwrap() > 1.1);
+  viewer.call(json!({"op":"test_monitor","control":"reset-mesh-gain"}));
+  assert_eq!(wait()["strengths"]["curl"], 1.0);
+  viewer.call(json!({"op":"test_monitor","control":"mesh-position","drag_px":-90}));
+  let frame = wait()["frame"].as_u64().unwrap();
+  assert!((1..37).contains(&frame));
+  viewer.call(json!({"op":"test_monitor","control":"mesh-wire"}));
+  assert_eq!(wait()["wire"], true);
+  viewer.call(json!({"op":"mesh","action":"reset"}));
+  viewer.call(json!({"op":"mesh","action":"parameter","id":"curl","strength":0}));
+  wait();
+  let still = viewer.capture();
+  assert!(orange(&still) > orange(&pair) + 100);
+  viewer.call(json!({"op":"mesh","action":"layer","id":"paper","visible":false}));
+  wait();
+  assert!(orange(&viewer.capture()) < 500);
+  viewer.call(json!({"op":"mesh","action":"solo","id":"paper"}));
+  wait();
+  assert!(orange(&viewer.capture()) > 1000);
+  for cmd in [
+    json!({"op":"mesh","action":"parameter","id":"curl","strength":2.1}),
+    json!({"op":"mesh","action":"seek","frame":75}),
+  ] {
+    assert_eq!(Viewer::request(&viewer.socket, &cmd)["ok"], false);
+  }
+  viewer.call(json!({"op":"test_monitor","control":"mesh-back"}));
+  assert_eq!(wait()["open"], false);
+  let before = viewer.call(json!({"op":"session"}))["data"].clone();
+  viewer.call(json!({"op":"test_monitor","control":"mesh-open"}));
+  assert_eq!(wait()["strengths"]["curl"], 1.0);
+  viewer.call(json!({"op":"test_monitor","control":"mesh-escape"}));
+  assert_eq!(wait()["open"], false);
+  viewer.call(json!({"op":"test_monitor","control":"mesh-shortcut"}));
+  let start = wait()["frame"].as_u64().unwrap();
+  viewer.call(json!({"op":"test_monitor","control":"mesh-next-key"}));
+  assert_eq!(wait()["frame"], start + 1);
+  viewer.call(json!({"op":"mesh","action":"close"}));
+  wait();
+  let after = viewer.call(json!({"op":"session"}))["data"].clone();
+  assert_eq!(before["workspace"], after["workspace"]);
+  for (file, bytes) in originals {
+    assert_eq!(fs::read(file).unwrap(), bytes);
+  }
+}

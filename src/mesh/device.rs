@@ -1,0 +1,153 @@
+use super::*;
+use crate::render::Frame;
+use std::{
+  ffi::{CString, c_char, c_void},
+  os::unix::ffi::OsStrExt,
+  ptr::NonNull,
+};
+#[repr(C)]
+struct Packet {
+  texture: u32,
+  first: u32,
+  count: u32,
+  screen: u32,
+  opacity: f32,
+  wire: f32,
+}
+const _: () = assert!(size_of::<Packet>() == 24);
+
+unsafe extern "C" {
+  fn mesh_create(source: *const u8, length: usize, w: u32, h: u32) -> *mut c_void;
+  fn mesh_release(object: *mut c_void);
+  fn mesh_upload(object: *mut c_void, png: *const u8, length: usize, w: u32, h: u32) -> i32;
+  fn mesh_draw(
+    object: *mut c_void,
+    vertices: *const [f32; 4],
+    count: usize,
+    draws: *const Packet,
+    layers: usize,
+    sigma: f32,
+    pixels: *mut u8,
+    capacity: usize,
+  ) -> i32;
+  fn mesh_reference(
+    filename: *const c_char,
+    fps: u32,
+    frames: u32,
+    w: u32,
+    h: u32,
+    dest: *mut u8,
+    capacity: usize,
+  ) -> i32;
+}
+
+pub(super) struct Device(NonNull<c_void>);
+
+impl Drop for Device {
+  fn drop(&mut self) {
+    // SAFETY: a successful create transferred exactly one retain.
+    unsafe { mesh_release(self.0.as_ptr()) }
+  }
+}
+
+impl Device {
+  pub fn load(shot: &Shot) -> Result<Self> {
+    let [w, h] = shot.reference_size;
+    let code = include_bytes!("shader.metal");
+    // SAFETY: the constructor copies the shader and owns its output surfaces.
+    let handle = unsafe { mesh_create(code.as_ptr(), code.len(), w, h) };
+    let device = Self(NonNull::new(handle).context("Cannot start the Metal mesh renderer.")?);
+    for l in &shot.layers {
+      let bytes = read(&l.file, 32 << 20)?;
+      let w = l.bounds.width;
+      let h = l.bounds.height;
+      ensure!(
+        bytes.starts_with(b"\x89PNG\r\n\x1a\n")
+          && bytes.get(16..20) == Some(&w.to_be_bytes())
+          && bytes.get(20..24) == Some(&h.to_be_bytes()),
+        "Invalid PNG dimensions for {}.",
+        l.id
+      );
+      // SAFETY: upload copies the decoded pixels before releasing the borrowed data.
+      let ok = unsafe { mesh_upload(device.0.as_ptr(), bytes.as_ptr(), bytes.len(), w, h) };
+      ensure!(ok == 1, "Cannot load artwork for {}.", l.id);
+    }
+    Ok(device)
+  }
+
+  pub fn render(&mut self, shot: &Shot, draw: &Draw, animated: bool) -> Result<Frame> {
+    let [width, height] = shot.reference_size;
+    let mut bgra = vec![0; width as usize * height as usize * 4];
+    let mut vertices = Vec::new();
+    let mut layers = Vec::new();
+    for (slot, l) in shot.layers.iter().enumerate() {
+      let opacity = l.keys[draw.frame].opacity;
+      if !draw.solo.map_or(draw.visible[slot], |i| i == slot) || opacity == 0. {
+        continue;
+      }
+      let first = vertices.len() as u32;
+      l.vertices(shot, draw, animated, &mut vertices);
+      layers.push(Packet {
+        texture: slot as u32,
+        first,
+        count: vertices.len() as u32 - first,
+        screen: l.screen as u32,
+        opacity,
+        wire: if animated && draw.wire && l.mesh.is_some() {
+          0.77
+        } else {
+          0.
+        },
+      });
+    }
+    let sigma = if animated && draw.wire {
+      0.
+    } else {
+      shot.blur(draw.frame)
+    };
+    // SAFETY: the synchronous bridge receives the length of every input span
+    // and validates the destination capacity before copying the GPU output.
+    let ok = unsafe {
+      mesh_draw(
+        self.0.as_ptr(),
+        vertices.as_ptr(),
+        vertices.len(),
+        layers.as_ptr(),
+        layers.len(),
+        sigma,
+        bgra.as_mut_ptr(),
+        bgra.len(),
+      )
+    };
+    ensure!(ok == 1, "Metal could not render the mesh.");
+    Ok(Frame {
+      width,
+      height,
+      bgra,
+    })
+  }
+}
+
+pub(super) fn reference(shot: &Shot) -> Result<Vec<u8>> {
+  let [w, h] = shot.reference_size;
+  let path = CString::new(shot.reference.as_os_str().as_bytes())?;
+  let mut dest = vec![0; w as usize * h as usize * 4 * shot.frames];
+  // SAFETY: both buffers live across the call. The decoder checks capacity,
+  // row stride, dimensions, timestamps and frame count before success.
+  let ok = unsafe {
+    mesh_reference(
+      path.as_ptr(),
+      shot.rate as u32,
+      shot.frames as u32,
+      w,
+      h,
+      dest.as_mut_ptr(),
+      dest.len(),
+    )
+  };
+  ensure!(
+    ok == 1,
+    "The reference must match the shot size, frame count and frame rate."
+  );
+  Ok(dest)
+}

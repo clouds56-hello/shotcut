@@ -108,6 +108,10 @@ impl Review {
           .or_else(|| self.restore.take()),
       };
       let next = self.visits.switch(self.clips_dir.clone(), leaving, &path);
+      self.mesh_path = path
+        .join(".clip-review/mesh.json")
+        .is_file()
+        .then(|| path.join(".clip-review/mesh.json"));
       self.project = None;
       self.project_tabs = Default::default();
       self.project_start = None;
@@ -224,6 +228,7 @@ impl Review {
       .border_b_1()
       .border_color(rgb(0x08090a))
       .child(self.library_tabs(true, cx))
+      .children(self.mesh_button(cx))
       .child(
         folder(
           "clips-dir",
@@ -476,6 +481,10 @@ impl Render for Review {
       self.restore_source_viewer(source, window, cx);
     }
     self.viewer.clear_frame();
+    if self.mesh.is_some() {
+      self.control.rendered(self.agent_pending());
+      return self.mesh_page(window, cx);
+    }
     if !self.offscreen && !window.is_window_active() {
       if self.dragged_mark().is_some() {
         self.cancel_mark_drag(cx);

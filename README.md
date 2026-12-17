@@ -2,6 +2,8 @@
 
 Clip Review lets an editing agent assemble a rough cut while a reviewer watches the same timeline in a native macOS window. The viewer uses [Zed GPUI](https://github.com/zed-industries/gpui) with AVFoundation and a Metal compositor.
 
+Use [Motion review](docs/mesh.md) to inspect animated layers next to the original recording or the same composition without mesh deformation. Open a study with `--mesh` or press **Shift-Y** in a project with an attached study.
+
 ## Control the viewer from code
 
 The [local JSON API](docs/agent.md) accepts complete shot lists, transport and cut commands, review notes, music settings and version operations. Commands change the running viewer directly. The agent can read the same playhead, decisions and annotations as the reviewer. Start with the [Bun example](examples/rough-cut.ts) to assemble a draft from three picks. Use [watch](docs/agent.md#watch-the-open-viewer) to follow changes in the open window, including feedback from the reviewer. See [saved edits](docs/agent-edits.md) and [music](docs/agent-music.md) for detailed commands.

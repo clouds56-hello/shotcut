@@ -1,0 +1,457 @@
+//! A separate viewing surface. No timeline placement, draft or source file is
+//! modified when switching shots, changing motion gains or isolating layers.
+use super::*;
+use crate::mesh::{Book, Draw, Mode, Picture, Shot, Worker};
+use serde::Deserialize;
+use serde_json::{Value, json};
+use std::{
+  sync::{Arc, mpsc::TryRecvError},
+  time::Instant,
+};
+
+mod view;
+
+type Image = Arc<gpui::RenderImage>;
+
+struct Pair {
+  request: Draw,
+  left: Option<Image>,
+  right: Image,
+}
+
+fn image(frame: crate::render::Frame) -> Image {
+  let pixels = image::RgbaImage::from_raw(frame.width, frame.height, frame.bgra)
+    .expect("worker validated byte count");
+  Arc::new(gpui::RenderImage::new([image::Frame::new(pixels)]))
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
+enum Action {
+  State,
+  Open,
+  Close,
+  Shot { id: String },
+  Seek { frame: usize },
+  Mode { mode: Mode },
+  Wire { enabled: bool },
+  Loop { enabled: bool },
+  Play,
+  Pause,
+  Parameter { id: String, strength: f32 },
+  Layer { id: String, visible: bool },
+  Solo { id: Option<String> },
+  Reset,
+}
+
+pub(super) struct Panel {
+  book: Arc<Book>,
+  worker: Worker,
+  draw: Draw,
+  stored: Vec<Draw>,
+  pending: Option<Draw>,
+  shown: Option<Pair>,
+  start: Option<(Instant, usize)>,
+  looping: bool,
+  error: Option<String>,
+}
+
+impl Panel {
+  fn open(path: &std::path::Path) -> anyhow::Result<Self> {
+    let book = Arc::new(Book::load(path)?);
+    let worker = Worker::start(book.clone())?;
+    let stored: Vec<_> = book
+      .shots
+      .iter()
+      .enumerate()
+      .map(|(i, s)| {
+        let mut d = s.draw(i);
+        d.frame = s.frames * 2 / 3;
+        d
+      })
+      .collect();
+    Ok(Self {
+      draw: stored[0].clone(),
+      stored,
+      worker,
+      book,
+      pending: None,
+      shown: None,
+      start: None,
+      looping: true,
+      error: None,
+    })
+  }
+
+  fn shot(&self) -> &Shot {
+    &self.book.shots[self.draw.shot]
+  }
+
+  pub(super) fn playing(&self) -> bool {
+    self.start.is_some()
+  }
+
+  pub(super) fn waiting(&self) -> bool {
+    self.error.is_none() && self.shown.as_ref().is_none_or(|p| p.request != self.draw)
+  }
+
+  fn remove_pair(&mut self, cx: &mut App) {
+    if let Some(pair) = self.shown.take() {
+      if let Some(left) = pair.left {
+        cx.drop_image(left, None);
+      }
+      cx.drop_image(pair.right, None);
+    }
+  }
+
+  fn present(&mut self, d: Draw, pic: Picture, cx: &mut App) {
+    self.remove_pair(cx);
+    self.shown = Some(Pair {
+      request: d,
+      left: pic.left.map(image),
+      right: image(pic.right),
+    });
+  }
+
+  fn poll(&mut self, cx: &mut Context<Review>) -> bool {
+    if let Some((at, first)) = self.start {
+      let count = self.shot().frames;
+      let n = first + (at.elapsed().as_secs_f64() * self.shot().rate as f64) as usize;
+      if n >= count && !self.looping {
+        self.draw.frame = count - 1;
+        self.start = None;
+        cx.notify();
+      } else {
+        self.draw.frame = n % count
+      }
+    }
+    if let Some(mut request) = self.pending.take() {
+      match self.worker.answers.try_recv() {
+        Ok(result) => {
+          // Do not let a late seek or a previous shot replace a newer request.
+          let frame = request.frame;
+          if self.start.is_some() {
+            request.frame = self.draw.frame
+          }
+          if request == self.draw {
+            request.frame = frame;
+            match result {
+              Ok(picture) => self.present(request, picture, cx),
+              Err(error) => {
+                self.error = Some(error);
+                self.start = None;
+              }
+            }
+          }
+          cx.notify();
+        }
+        Err(TryRecvError::Empty) => self.pending = Some(request),
+        Err(TryRecvError::Disconnected) => self.error = Some("Motion worker stopped.".into()),
+      }
+    }
+    if self.pending.is_none() && self.waiting() {
+      if self.worker.requests.try_send(self.draw.clone()).is_ok() {
+        self.pending = Some(self.draw.clone());
+      } else {
+        self.error = Some("Motion worker unavailable.".into());
+      }
+    }
+    if self.error.is_some() {
+      self.start = None
+    }
+    self.start.is_some() || self.pending.is_some()
+  }
+
+  fn action(&mut self, action: Action) -> Result<(), String> {
+    match action {
+      Action::State | Action::Open | Action::Close => return Ok(()),
+      Action::Shot { id } => {
+        let index = self
+          .book
+          .shots
+          .iter()
+          .position(|s| s.id == id)
+          .ok_or("Unknown motion shot.")?;
+        self.stored[self.draw.shot] = self.draw.clone();
+        let mut next = self.stored[index].clone();
+        next.mode = self.draw.mode;
+        next.wire = self.draw.wire;
+        self.draw = next;
+        self.start = None;
+      }
+      Action::Seek { frame } => {
+        if frame >= self.shot().frames {
+          return Err("Frame outside this shot.".into());
+        }
+        self.start = None;
+        self.draw.frame = frame;
+      }
+      Action::Play => {
+        if self.draw.frame + 1 == self.shot().frames {
+          self.draw.frame = 0
+        }
+        self.start = Some((Instant::now(), self.draw.frame))
+      }
+      Action::Pause => {
+        if self.start.take().is_some()
+          && let Some(p) = &self.shown
+          && p.request.shot == self.draw.shot
+        {
+          self.draw.frame = p.request.frame;
+        }
+      }
+      Action::Mode { mode } => self.draw.mode = mode,
+      Action::Wire { enabled } => self.draw.wire = enabled,
+      Action::Loop { enabled } => self.looping = enabled,
+      Action::Parameter { id, strength } => {
+        let i = self
+          .shot()
+          .parameters
+          .iter()
+          .position(|p| p.id == id)
+          .ok_or("Unknown parameter.")?;
+        if !(0.0..=2.0).contains(&strength) {
+          return Err("Strength must be between zero and two.".into());
+        }
+        self.draw.strengths[i] = strength;
+      }
+      Action::Layer { id, visible } => {
+        let i = self
+          .shot()
+          .layers
+          .iter()
+          .position(|p| p.id == id)
+          .ok_or("Unknown layer.")?;
+        self.draw.visible[i] = visible;
+        self.draw.solo = None;
+      }
+      Action::Solo { id } => {
+        self.draw.solo = id
+          .map(|v| {
+            self
+              .shot()
+              .layers
+              .iter()
+              .position(|l| l.id == v)
+              .ok_or("Unknown layer.")
+          })
+          .transpose()?;
+      }
+      Action::Reset => {
+        self.draw.visible.fill(true);
+        self.draw.solo = None;
+        self.draw.strengths.fill(1.);
+        self.draw.wire = false;
+      }
+    }
+    self.error = None;
+    Ok(())
+  }
+
+  fn current_frame(&self) -> usize {
+    self
+      .shown
+      .as_ref()
+      .filter(|p| p.request.shot == self.draw.shot && self.start.is_some())
+      .map_or(self.draw.frame, |p| p.request.frame)
+  }
+
+  fn toggle(&self) -> Action {
+    if self.start.is_some() {
+      Action::Pause
+    } else {
+      Action::Play
+    }
+  }
+  fn step(&self, delta: isize) -> Action {
+    Action::Seek {
+      frame: self
+        .current_frame()
+        .saturating_add_signed(delta)
+        .min(self.shot().frames - 1),
+    }
+  }
+
+  fn state(&self, details: bool) -> Value {
+    let d = &self.draw;
+    let s = self.shot();
+    let frame = self.current_frame();
+    let hidden: Vec<_> = s
+      .layers
+      .iter()
+      .zip(&d.visible)
+      .filter(|(_, visible)| !**visible)
+      .map(|(l, _)| &l.id)
+      .collect();
+    let strengths: std::collections::BTreeMap<_, _> = s
+      .parameters
+      .iter()
+      .zip(&d.strengths)
+      .map(|(p, strength)| (&p.id, *strength))
+      .collect();
+    let mut state = json!({
+      "attached": true, "open": true, "shot": s.id, "frame": frame, "frames": s.frames,
+      "source_frame": frame+s.start_frame, "rate": s.rate, "mode": d.mode,
+      "playing": self.playing(), "loop": self.looping, "wire": d.wire,
+      "pending": self.waiting(), "error": self.error, "solo": d.solo.map(|i| &s.layers[i].id),
+      "hidden": hidden, "strengths": strengths
+    });
+    if details {
+      state["shots"] = json!(
+        self
+          .book
+          .shots
+          .iter()
+          .map(|s| json!({"id":s.id,"label":s.label,"frames":s.frames}))
+          .collect::<Vec<_>>()
+      );
+      state["layers"] = json!(
+        s.layers
+          .iter()
+          .map(|l| json!({"id":l.id,"label":l.label,"grid":l.grid()}))
+          .collect::<Vec<_>>()
+      );
+      state["parameters"] = Value::Array(
+        s.parameters
+          .iter()
+          .zip(&d.strengths)
+          .map(|(p, gain)| {
+            json!({
+              "id": p.id, "label": p.label, "strength": gain, "value": p.samples[frame] * gain
+            })
+          })
+          .collect(),
+      );
+    }
+    state
+  }
+}
+
+impl Review {
+  pub(crate) fn start_with_mesh(&mut self, path: PathBuf, w: &mut Window, cx: &mut Context<Self>) {
+    self.mesh_path = Some(path);
+    self.apply_mesh(Action::Open, w, cx);
+  }
+
+  pub(super) fn mesh_state(&self, details: bool) -> Value {
+    self.mesh.as_ref().map_or_else(
+      || json!({"open":false,"attached":self.mesh_path.is_some()}),
+      |p| p.state(details),
+    )
+  }
+
+  pub(super) fn poll_mesh(&mut self, cx: &mut Context<Self>) -> bool {
+    self.mesh.as_mut().is_some_and(|m| m.poll(cx))
+  }
+
+  fn open_mesh(&mut self, w: &mut Window, cx: &mut Context<Self>) -> Result<(), String> {
+    if self.mesh.is_some() {
+      return Ok(());
+    }
+    if self.notes.composing()
+      || self.scrub.is_some()
+      || self.viewer.dragging()
+      || self.tape.dragging()
+      || self.jog.is_some()
+      || self.preview_drag.is_some()
+      || self.source_viewer_dragging()
+      || self.panel_drag.is_some()
+      || self.comparison.active()
+      || self.assets.open()
+      || self.clock.editing(w)
+    {
+      return Err("Finish the current review action before opening motion.".into());
+    }
+    let path = self
+      .mesh_path
+      .as_deref()
+      .ok_or("No motion study attached.")?;
+    let panel = Panel::open(path).map_err(|e| e.to_string())?;
+    self.clear_skim(cx);
+    self.close_source_menu(cx);
+    self.project_tabs.close();
+    self.pause_for_input(cx);
+    self.assets.stop();
+    self.mesh = Some(panel);
+    self.poll_source_viewer(cx);
+    self.poll_mesh(cx);
+    self.focus_player(w, cx);
+    cx.notify();
+    Ok(())
+  }
+
+  fn command_mesh(
+    &mut self,
+    action: Action,
+    w: &mut Window,
+    cx: &mut Context<Self>,
+  ) -> Result<(), String> {
+    if matches!(action, Action::Open) {
+      return self.open_mesh(w, cx);
+    }
+    if matches!(action, Action::State) {
+      return Ok(());
+    }
+    let panel = self.mesh.as_mut().ok_or("Open motion review first.")?;
+    if matches!(action, Action::Close) {
+      if let Some(mut m) = self.mesh.take() {
+        m.remove_pair(cx)
+      }
+      self.slider_drag = None;
+      self.focus_player(w, cx);
+    } else {
+      panel.action(action)?;
+      self.poll_mesh(cx);
+    }
+    cx.notify();
+    Ok(())
+  }
+
+  pub(super) fn agent_mesh(
+    &mut self,
+    mut command: Value,
+    w: &mut Window,
+    cx: &mut Context<Self>,
+  ) -> Result<Value, String> {
+    command
+      .as_object_mut()
+      .ok_or("Expected a motion command.")?
+      .remove("op");
+    let action = serde_json::from_value::<Action>(command).map_err(|e| e.to_string())?;
+    self.command_mesh(action, w, cx)?;
+    Ok(self.mesh_state(true))
+  }
+
+  fn apply_mesh(&mut self, a: Action, w: &mut Window, cx: &mut Context<Self>) {
+    if let Err(e) = self.command_mesh(a, w, cx) {
+      self.status = Some(e);
+      cx.notify();
+    }
+  }
+
+  pub(super) fn mesh_slider(
+    &mut self,
+    index: Option<usize>,
+    value: Option<f32>,
+    cx: &mut Context<Self>,
+  ) {
+    let Some(p) = self.mesh.as_mut() else { return };
+    let a = if let Some(i) = index {
+      let Some(param) = p.shot().parameters.get(i) else {
+        return;
+      };
+      Action::Parameter {
+        id: param.id.clone(),
+        strength: value.unwrap_or(0.5).clamp(0., 1.) * 2.,
+      }
+    } else {
+      Action::Seek {
+        frame: (value.unwrap_or(0.).clamp(0., 1.) * (p.shot().frames - 1) as f32).round() as usize,
+      }
+    };
+    if p.action(a).is_ok() {
+      p.poll(cx);
+      cx.notify()
+    }
+  }
+}

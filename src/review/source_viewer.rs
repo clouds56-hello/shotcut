@@ -328,6 +328,7 @@ impl Review {
 
   fn can_show_source_viewer(&self) -> bool {
     self.preview.is_some()
+      && self.mesh.is_none()
       && !self.assets.open()
       && !self.loading
       && !self.files.active()

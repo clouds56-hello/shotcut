@@ -113,6 +113,7 @@ const OPS: &[&str] = &[
   #[cfg(feature = "visual-tests")]
   "test_volume",
   "capabilities",
+  "mesh",
   "assets",
   "camera",
   "shot",
@@ -191,6 +192,7 @@ fn read_only(command: &Value) -> bool {
     }
     Some("source_tape") => action == Some("overview"),
     Some("source_viewer") => matches!(action, Some("reference" | "matches")),
+    Some("mesh") => action == Some("state"),
     Some("assets") => matches!(action, Some("list" | "state")),
     Some("timeline_snap") => command["seek"] != true,
     Some("timeline_marks" | "preview_marks" | "viewer_durations") => action == Some("state"),
@@ -365,7 +367,8 @@ impl Review {
           // paused sample on demand from the exact asset in the player.
           let still = view
             .read_with(cx, |v, _| {
-              if v.transport_rate() != 0.
+              if v.mesh.is_some()
+                || v.transport_rate() != 0.
                 || v.viewer_skim().is_some()
                 || v.snapshot.seeking
                 || !v.snapshot.ready
@@ -531,6 +534,10 @@ impl Review {
 
   pub(super) fn agent_pending(&self) -> bool {
     self.loading
+      || self
+        .mesh
+        .as_ref()
+        .is_some_and(|m| m.waiting() && !m.playing())
       || self.assets.pending()
       || self.video_preview_pending()
       || self.source_viewer_pending()
@@ -739,6 +746,10 @@ impl Review {
     state["source_viewer"] = self.source_viewer_state().unwrap_or(Value::Null);
     state["source_matches"] = self.source_match_state();
     state["assets"] = self.asset_state();
+    state["mesh"] = self.mesh_state(false);
+    if self.mesh.is_some() {
+      state["view"]["page"] = json!("mesh");
+    }
     if self.files.active() {
       state["duration_ms"] = json!(self.snapshot.end_ms.saturating_sub(self.snapshot.start_ms));
       state["tape_ms"] = Value::Null;
@@ -817,6 +828,15 @@ impl Review {
           && matches!(command["action"].as_str(), Some("refresh" | "reload")))
     {
       return Err("Wait for the new clip before reloading the library.".into());
+    }
+    if self.mesh.is_some()
+      && write
+      && parked.is_none()
+      && command["op"] != "mesh"
+      && !(command["op"] == "project" && command["action"] == "focus")
+      && !(cfg!(feature = "visual-tests") && self.offscreen && command["op"] == "test_monitor")
+    {
+      return Err("Close motion review before changing the underlying viewer.".into());
     }
     if write && parked.is_none() {
       let test_input =
@@ -935,6 +955,7 @@ impl Review {
         command["op"].as_str(),
         Some(
           "files"
+            | "mesh"
             | "assets"
             | "marks"
             | "view"
@@ -951,6 +972,7 @@ impl Review {
       return Err("Return to Clips or open a sequence before changing clip decisions.".into());
     }
     match command["op"].as_str() {
+      Some("mesh") => return self.agent_mesh(command, window, cx),
       Some("assets") => return self.agent_assets(parked, command, window, cx),
       Some("files") => return self.agent_files(command, window, cx),
       Some("effects" | "camera" | "shot" | "transition" | "speed") => {
@@ -999,6 +1021,22 @@ impl Review {
           "marks_actions":["in","out","go_in","go_out","adjust","clear","set","marker","next","previous","play","loop"],
           "transport_actions":playback::TRANSPORT, "cut_actions":playback::CUTS,
         });
+        capabilities["mesh_actions"] = json!([
+          "state",
+          "open",
+          "close",
+          "shot",
+          "seek",
+          "mode",
+          "wire",
+          "loop",
+          "play",
+          "pause",
+          "parameter",
+          "layer",
+          "solo",
+          "reset"
+        ]);
         capabilities["comparison_layouts"] = json!(["split", "single", "wipe"]);
         capabilities["music_actions"] = json!([
           "state", "tracks", "load", "set", "hits", "place", "clip", "keys", "volume", "sample",

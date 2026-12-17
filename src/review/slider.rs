@@ -8,6 +8,7 @@ use tape::{Track, Zoom};
 pub(super) enum Slider {
   Height(Track),
   Zoom,
+  Mesh(Option<usize>),
   Grid(grid::Pool, u8),
 }
 
@@ -15,7 +16,7 @@ impl Review {
   pub(super) fn slider(
     &self,
     slider: Slider,
-    id: &'static str,
+    id: impl Into<gpui::ElementId>,
     fraction: f32,
     label: String,
     tip: String,
@@ -36,7 +37,7 @@ impl Review {
         cx.notify();
       }
     };
-    div()
+    let bar = div()
       .id(id)
       .role(gpui::Role::Slider)
       .aria_label(label)
@@ -93,7 +94,14 @@ impl Review {
         }
       }))
       .on_mouse_up(MouseButton::Left, cx.listener(release))
-      .on_mouse_up_out(MouseButton::Left, cx.listener(release))
+      .on_mouse_up_out(MouseButton::Left, cx.listener(release));
+    #[cfg(feature = "visual-tests")]
+    let bar = match slider {
+      Slider::Mesh(Some(0)) => bar.child(self.measure_monitor("mesh-gain")),
+      Slider::Mesh(None) => bar.child(self.measure_monitor("mesh-position")),
+      _ => bar,
+    };
+    bar
   }
 
   fn adjust_slider(
@@ -105,6 +113,7 @@ impl Review {
   ) {
     let position = drag.map(|(b, x)| (x - b.left()) / b.size.width.max(px(1.)));
     match slider {
+      Slider::Mesh(index) => self.mesh_slider(index, position, cx),
       Slider::Grid(pool, max) => {
         self.set_grid_columns(pool, grid::Columns::from_slider(max, position), cx);
         cx.notify();

@@ -756,6 +756,7 @@ impl Review {
           )
         })
         .child(self.library_tabs(compact, cx))
+        .children(self.mesh_button(cx))
         .child(div().w(px(1.)).h(px(16.)).mx_1().bg(rgb(BORDER)))
         .when(project.sequences.len() > 1, |bar| {
           bar.child(self.sequence_menu_button(cx))

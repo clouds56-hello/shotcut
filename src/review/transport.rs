@@ -109,6 +109,21 @@ impl Review {
       cx.stop_propagation();
       return;
     }
+    if self.mesh_path.is_some()
+      && event.keystroke.key == "y"
+      && event.keystroke.modifiers.shift
+      && !event.keystroke.modifiers.platform
+      && !event.keystroke.modifiers.control
+      && !event.keystroke.modifiers.alt
+      && !self.notes.composing()
+      && self.focus.is_focused(window)
+    {
+      if !event.is_held {
+        self.mesh_shortcut(window, cx);
+      }
+      cx.stop_propagation();
+      return;
+    }
     if self.files.active() {
       self.file_key(event, window, cx);
       return;

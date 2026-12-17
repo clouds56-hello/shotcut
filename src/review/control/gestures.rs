@@ -239,6 +239,7 @@ impl Review {
       other => (other, false),
     };
     let (control, double) = match control.strip_prefix("reset-") {
+      Some("mesh-gain") => ("mesh-gain", true),
       None if control == "double-transition-select" => ("transition-select", true),
       Some(id @ ("mixer-a1" | "mixer-a2" | "mixer-main")) => (id, true),
       Some(
@@ -270,7 +271,7 @@ impl Review {
     let slider_drag = jog
       || matches!(
         control,
-        "preview-source" | "preview-timeline" | "preview-ruler"
+        "preview-source" | "preview-timeline" | "preview-ruler" | "mesh-gain" | "mesh-position"
       )
       || music_drag
       || transition_curve
@@ -410,6 +411,7 @@ impl Review {
     if (self.preview.is_none()
       && !source
       && !control.starts_with("asset")
+      && !control.starts_with("mesh-")
       && !tabs
       && !jog_input
       && !entering
@@ -507,6 +509,9 @@ impl Review {
       _ if moving_jog || gain_release || slider_drag && down == Some(false) => {
         (None, Some(window.mouse_position()))
       }
+      "mesh-shortcut" => (Some("shift-y"), None),
+      "mesh-next-key" => (Some("right"), None),
+      "mesh-escape" => (Some("escape"), None),
       "key-transition" => (Some("cmd-t"), None),
       "key-b" => (Some("b"), None),
       "key-g" => (Some("g"), None),

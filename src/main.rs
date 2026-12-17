@@ -5,6 +5,7 @@ mod effects;
 mod fades;
 mod library;
 mod media;
+mod mesh;
 mod player;
 mod project;
 mod render;
@@ -25,6 +26,8 @@ struct Options {
   clips_dir: PathBuf,
   source_dir: Option<PathBuf>,
   music: Option<PathBuf>,
+  mesh: Option<PathBuf>,
+  standalone: Option<tempfile::TempDir>,
   resume: bool,
   offscreen: bool,
   no_activate: bool,
@@ -40,6 +43,8 @@ fn options() -> Result<Option<Options>, String> {
     clips_dir: PathBuf::from("clips"),
     source_dir: None,
     music: None,
+    mesh: None,
+    standalone: None,
     resume: false,
     offscreen: false,
     no_activate: false,
@@ -57,6 +62,17 @@ fn options() -> Result<Option<Options>, String> {
         project_path = Some(PathBuf::from(
           args.next().ok_or("--project needs a manifest")?,
         ));
+      }
+      Some("--mesh") => {
+        if result.mesh.is_some() {
+          return Err("Choose only one motion study.".into());
+        }
+        let path = PathBuf::from(args.next().ok_or("--mesh needs a manifest")?);
+        result.mesh = Some(
+          path
+            .canonicalize()
+            .map_err(|e| format!("Cannot open motion study: {e}"))?,
+        );
       }
       Some("--resume") => result.resume = true,
       Some("--offscreen") => result.offscreen = true,
@@ -111,6 +127,11 @@ fn options() -> Result<Option<Options>, String> {
       }
     }
     result.project = Some(project);
+  } else if result.mesh.is_some() && !explicit_dirs {
+    // A motion package opened alone must not scan the caller's default library.
+    let empty = tempfile::tempdir().map_err(|e| e.to_string())?;
+    result.clips_dir = empty.path().to_owned();
+    result.standalone = Some(empty);
   }
   // A folder opened again through the native picker has an absolute path.
   result.clips_dir = std::path::absolute(&result.clips_dir).map_err(|error| error.to_string())?;
@@ -140,7 +161,7 @@ fn main() -> ExitCode {
   if cmd.as_deref() == Some(std::ffi::OsStr::new("agent")) {
     return agent::client(args);
   }
-  const USAGE: &str = "Usage: clip-review [--project MANIFEST | [--clips-dir DIRECTORY] [--source-dir DIRECTORY] [--music FILE]] [--resume] [--no-activate] [--agent-socket PATH [--offscreen]] [--agent-track FILE]...\n       clip-review agent --socket PATH [JSON]\n       clip-review migrate (--project MANIFEST [--earlier MANIFEST] | --clips-dir DIRECTORY --source-dir DIRECTORY) [--merge alternate=sequence] [--draft EXPORT] --output NEW_DIRECTORY [--full]\n       clip-review verify --project FILE [--source-dir DIRECTORY] [--full]\n       clip-review --sequence FILE.cut [--source-dir DIRECTORY]";
+  const USAGE: &str = "Usage: clip-review [--project MANIFEST | [--clips-dir DIRECTORY] [--source-dir DIRECTORY] [--music FILE]] [--mesh MANIFEST] [--resume] [--no-activate] [--agent-socket PATH [--offscreen]] [--agent-track FILE]...\n       clip-review agent --socket PATH [JSON]\n       clip-review migrate (--project MANIFEST [--earlier MANIFEST] | --clips-dir DIRECTORY --source-dir DIRECTORY) [--merge alternate=sequence] [--draft EXPORT] --output NEW_DIRECTORY [--full]\n       clip-review verify --project FILE [--source-dir DIRECTORY] [--full]\n       clip-review --sequence FILE.cut [--source-dir DIRECTORY]";
   let options = match options() {
     Ok(Some(options)) => options,
     Ok(None) => {
@@ -180,6 +201,7 @@ fn main() -> ExitCode {
   };
   // Keep AppKit and Metal available without registering a Dock app or presenting
   // a window. The activation policy must be in place before the event loop starts.
+  let _standalone = options.standalone;
   let offscreen = options.offscreen;
   // A refreshed working window can stay visible behind the active app.
   // An offscreen test must never show or activate a window.
@@ -237,6 +259,9 @@ fn main() -> ExitCode {
           }
           if let Some(server) = server {
             review.connect_agent(server, options.agent_tracks, window, cx);
+          }
+          if let Some(path) = options.mesh {
+            review.start_with_mesh(path, window, cx);
           }
           review.focus_player(window, cx);
         });

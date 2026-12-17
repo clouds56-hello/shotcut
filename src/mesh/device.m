@@ -1,0 +1,197 @@
+// One private instance per active mesh review. All calls run on its worker.
+#import <AVFoundation/AVFoundation.h>
+#import <ImageIO/ImageIO.h>
+#import <Metal/Metal.h>
+#import <MetalPerformanceShaders/MetalPerformanceShaders.h>
+
+typedef struct {
+  uint32_t texture, first, count, screen;
+  float opacity, wire;
+} MeshDraw;
+
+@interface MeshRenderer : NSObject {
+@public
+  id<MTLDevice> device;
+  id<MTLCommandQueue> queue;
+  id<MTLRenderPipelineState> blend[2];
+  id<MTLTexture> canvas, blurred;
+  NSMutableArray<id<MTLTexture>> *atlas;
+}
+@end
+@implementation MeshRenderer
+@end
+
+_Static_assert(sizeof(MeshDraw) == 24, "Keep MeshDraw and Rust Packet in sync.");
+
+static id<MTLTexture> surface(MeshRenderer *r, uint32_t width, uint32_t height, MTLTextureUsage usage) {
+  MTLTextureDescriptor *spec = [MTLTextureDescriptor
+    texture2DDescriptorWithPixelFormat:MTLPixelFormatBGRA8Unorm width:width height:height mipmapped:NO];
+  spec.storageMode = r->device.hasUnifiedMemory ? MTLStorageModeShared : MTLStorageModeManaged;
+  spec.usage = usage;
+  return [r->device newTextureWithDescriptor:spec];
+}
+
+void *mesh_create(const uint8_t *source, size_t length, uint32_t w, uint32_t h) {
+  @autoreleasepool {
+    @try {
+      MeshRenderer *r = [MeshRenderer new];
+      r->device = MTLCreateSystemDefaultDevice();
+      r->queue = [r->device newCommandQueue];
+      r->atlas = [NSMutableArray array];
+      NSString *code = [[NSString alloc] initWithBytes:source length:length encoding:NSUTF8StringEncoding];
+      id<MTLLibrary> library = [r->device newLibraryWithSource:code options:nil error:nil];
+      if (!library || !r->queue) return NULL;
+      for (int i=0; i<2; ++i) {
+        MTLRenderPipelineDescriptor *spec = [MTLRenderPipelineDescriptor new];
+        spec.vertexFunction = [library newFunctionWithName:@"mesh_vertex"];
+        spec.fragmentFunction = [library newFunctionWithName:@"mesh_fragment"];
+        MTLRenderPipelineColorAttachmentDescriptor *color = spec.colorAttachments[0];
+        color.pixelFormat = MTLPixelFormatBGRA8Unorm;
+        color.blendingEnabled = YES;
+        color.sourceRGBBlendFactor = color.sourceAlphaBlendFactor = MTLBlendFactorOne;
+        color.destinationRGBBlendFactor = i ? MTLBlendFactorOneMinusSourceColor : MTLBlendFactorOneMinusSourceAlpha;
+        color.destinationAlphaBlendFactor = MTLBlendFactorOneMinusSourceAlpha;
+        r->blend[i] = [r->device newRenderPipelineStateWithDescriptor:spec error:nil];
+        if (!r->blend[i]) return NULL;
+      }
+      r->canvas = surface(r,w,h,MTLTextureUsageRenderTarget|MTLTextureUsageShaderRead);
+      r->blurred = surface(r,w,h,MTLTextureUsageShaderRead|MTLTextureUsageShaderWrite);
+      if (!r->canvas || !r->blurred) return NULL;
+      return (__bridge_retained void *)r;
+    } @catch(NSException *ex) { return NULL; }
+  }
+}
+
+void mesh_release(void *object) {
+  @autoreleasepool { MeshRenderer *r = (__bridge_transfer MeshRenderer *)object; (void)r; }
+}
+
+int mesh_upload(void *object, const uint8_t *png, size_t length, uint32_t w, uint32_t h) {
+  @autoreleasepool {
+    @try {
+      MeshRenderer *r = (__bridge MeshRenderer *)object;
+      NSData *data = [NSData dataWithBytesNoCopy:(void *)png length:length freeWhenDone:NO];
+      CGImageSourceRef source = CGImageSourceCreateWithData((__bridge CFDataRef)data, NULL);
+      if (!source) return 0;
+      CGImageRef image = CGImageSourceCreateImageAtIndex(source, 0, NULL);
+      CFRelease(source);
+      if (!image) return 0;
+      BOOL valid = CGImageGetWidth(image)==w && CGImageGetHeight(image)==h;
+      CGColorSpaceRef space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+      CGContextRef ctx = valid ? CGBitmapContextCreate(NULL,w,h,8,4*w,space,
+        kCGImageAlphaPremultipliedFirst|kCGBitmapByteOrder32Little) : NULL;
+      CGColorSpaceRelease(space);
+      if (ctx) CGContextDrawImage(ctx, CGRectMake(0,0,w,h), image);
+      CGImageRelease(image);
+      if (!ctx) return 0;
+      id<MTLTexture> texture = surface(r,w,h,MTLTextureUsageShaderRead);
+      [texture replaceRegion:MTLRegionMake2D(0,0,w,h) mipmapLevel:0
+        withBytes:CGBitmapContextGetData(ctx) bytesPerRow:w*4];
+      CGContextRelease(ctx);
+      if (!texture) return 0;
+      [r->atlas addObject:texture];
+      return 1;
+    } @catch(NSException *ex) { return 0; }
+  }
+}
+
+int mesh_draw(void *object, const float *vertices, size_t count, const MeshDraw *draws,
+              size_t layers, float sigma, uint8_t *pixels, size_t capacity) {
+  @autoreleasepool {
+    @try {
+      MeshRenderer *r = (__bridge MeshRenderer *)object;
+      id<MTLCommandBuffer> commands = [r->queue commandBuffer];
+      MTLRenderPassDescriptor *pass = [MTLRenderPassDescriptor renderPassDescriptor];
+      pass.colorAttachments[0].texture = r->canvas;
+      pass.colorAttachments[0].loadAction = MTLLoadActionClear;
+      pass.colorAttachments[0].storeAction = MTLStoreActionStore;
+      pass.colorAttachments[0].clearColor = MTLClearColorMake(0.03,0.04,0.055,1);
+      id<MTLRenderCommandEncoder> encoder = [commands renderCommandEncoderWithDescriptor:pass];
+      if (!encoder) return 0;
+      if (count) {
+        id<MTLBuffer> data = [r->device newBufferWithBytes:vertices length:count*16 options:MTLResourceStorageModeShared];
+        if (!data) return 0;
+        [encoder setVertexBuffer:data offset:0 atIndex:0];
+      }
+      for (size_t i=0; i<layers; ++i) {
+        MeshDraw d = draws[i];
+        if (d.texture>=r->atlas.count || d.first+(size_t)d.count>count || d.screen>1) return 0;
+        [encoder setRenderPipelineState:r->blend[d.screen]];
+        [encoder setFragmentTexture:r->atlas[d.texture] atIndex:0];
+        float params[] = { d.opacity, d.wire };
+        [encoder setFragmentBytes:params length:sizeof(params) atIndex:0];
+        [encoder drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:d.first vertexCount:d.count];
+      }
+      [encoder endEncoding];
+      id<MTLTexture> output = r->canvas;
+      if (sigma > 0.25f) {
+        MPSImageGaussianBlur *blur = [[MPSImageGaussianBlur alloc] initWithDevice:r->device sigma:sigma];
+        blur.edgeMode = MPSImageEdgeModeClamp;
+        [blur encodeToCommandBuffer:commands sourceTexture:r->canvas destinationTexture:r->blurred];
+        output = r->blurred;
+      }
+      if (!r->device.hasUnifiedMemory) {
+        id<MTLBlitCommandEncoder> blit = [commands blitCommandEncoder];
+        [blit synchronizeResource:output];
+        [blit endEncoding];
+      }
+      [commands commit];
+      [commands waitUntilCompleted];
+      size_t w = output.width, h = output.height;
+      if (commands.status != MTLCommandBufferStatusCompleted || capacity != w*h*4) return 0;
+      [output getBytes:pixels bytesPerRow:4*w fromRegion:MTLRegionMake2D(0,0,w,h) mipmapLevel:0];
+      return 1;
+    } @catch(NSException *ex) { return 0; }
+  }
+}
+
+// Read a short constant-rate, upright reference once. All seeks then use the
+// same integer clock as the geometry. Never index by a rounded millisecond.
+int mesh_reference(const char *filename, uint32_t fps, uint32_t frames, uint32_t w,
+                   uint32_t h, uint8_t *dest, size_t capacity) {
+  @autoreleasepool {
+    @try {
+      if (capacity != (size_t)frames*w*h*4) return 0;
+      NSURL *url = [NSURL fileURLWithPath:[NSString stringWithUTF8String:filename]];
+      AVURLAsset *asset = [AVURLAsset URLAssetWithURL:url options:nil];
+      AVAssetTrack *track = [asset tracksWithMediaType:AVMediaTypeVideo].firstObject;
+      if (!track || !CGAffineTransformIsIdentity(track.preferredTransform)) return 0;
+      AVAssetReader *reader = [AVAssetReader assetReaderWithAsset:asset error:nil];
+      NSDictionary *opts = @{(id)kCVPixelBufferPixelFormatTypeKey:@(kCVPixelFormatType_32BGRA)};
+      AVAssetReaderTrackOutput *output = [AVAssetReaderTrackOutput assetReaderTrackOutputWithTrack:track outputSettings:opts];
+      output.alwaysCopiesSampleData = NO;
+      if (![reader canAddOutput:output]) return 0;
+      [reader addOutput:output];
+      if (![reader startReading]) return 0;
+      CMTime first = kCMTimeInvalid;
+      size_t n=0;
+      for (;;) {
+        @autoreleasepool {
+          CMSampleBufferRef sample = [output copyNextSampleBuffer];
+          if (!sample) break;
+          CVPixelBufferRef pixel = CMSampleBufferGetImageBuffer(sample);
+          CMTime ts = CMSampleBufferGetPresentationTimeStamp(sample);
+          if (!n) first=ts;
+          double elapsed=CMTimeGetSeconds(CMTimeSubtract(ts,first))*fps;
+          if (!pixel || n>=frames || CVPixelBufferGetWidth(pixel)!=w || CVPixelBufferGetHeight(pixel)!=h ||
+              CVPixelBufferGetPixelFormatType(pixel)!=kCVPixelFormatType_32BGRA ||
+              !isfinite(elapsed) || fabs(elapsed-n)>.15 ||
+              CVPixelBufferLockBaseAddress(pixel,kCVPixelBufferLock_ReadOnly)!=kCVReturnSuccess) {
+            CFRelease(sample);
+            return 0;
+          }
+          const uint8_t *ptr = CVPixelBufferGetBaseAddress(pixel);
+          size_t stride = CVPixelBufferGetBytesPerRow(pixel);
+          if (ptr && stride>=4*w) {
+            for (size_t y=0;y<h;y++) memcpy(dest+(n*h+y)*w*4,ptr+y*stride,w*4);
+          }
+          CVPixelBufferUnlockBaseAddress(pixel,kCVPixelBufferLock_ReadOnly);
+          CFRelease(sample);
+          if (!ptr || stride<4*w) return 0;
+          n++;
+        }
+      }
+      return n==frames && reader.status==AVAssetReaderStatusCompleted;
+    } @catch(NSException *ex) { return 0; }
+  }
+}

@@ -2,6 +2,8 @@
 
 The running viewer owns playback and the active timeline. An agent can build a draft, inspect its cut frames, adjust the music and save versions without sending keyboard events. A reviewer can play the draft or leave a frame note in that same window. Use [watch](#watch-the-open-viewer) to follow changes from either side.
 
+For a project with layered animation, see the [motion review commands](mesh.md#local-api) for synchronized playback, mesh overlays, parameter strengths and layer isolation.
+
 ## Open a private connection
 
 Build once with `cargo build`. Start the viewer with a project manifest to share one source library and several named sequences in the same window. One local socket controls that window.

@@ -5,6 +5,7 @@ use crate::decisions::Decision;
 
 #[derive(Clone, Copy)]
 pub(super) enum Icon {
+  Mesh,
   PanelLeft,
   Assets,
   Image,
@@ -29,6 +30,7 @@ pub(super) enum Icon {
   PlayCut,
   Timelines,
   Original,
+  Hidden,
   Skim,
   SourceTape,
   ClearFilters,
@@ -194,6 +196,9 @@ impl Icon {
       Self::Stop => glyph!("M4 4h12v12H4z"),
       Self::PlayCut => glyph!("M7 4H2v12h5 M13 4h5v12h-5 M8 7l5 3-5 3z M10 2v3 M10 15v3"),
       Self::Timelines => glyph!("M2 4h5v4H2z M10 4h5v4h-5z M2 12h7v4H2z M12 12l3 3 3-3"),
+      Self::Hidden => glyph!(
+        "M3 3l14 14 M4.6 6.8Q3 8 2 10Q6 16 10 16Q12 16 13.5 15 M7.5 4.5Q14 2 18 10L16 12.5 M7.5 9A3 3 0 0 0 11 12.5"
+      ),
       Self::Original => glyph!("M2 10Q10 -2 18 10Q10 22 2 10z M13 10a3 3 0 1 1-6 0 3 3 0 1 1 6 0"),
       Self::SourceTape => glyph!("M2 4h16v12H2z M6 4v12 M14 4v12 M9 8l3 2-3 2z"),
       Self::Locate => {
@@ -254,6 +259,9 @@ impl Icon {
       Self::ClipLabels => glyph!("M2 4h16v12H2z M5 8h10 M5 12h6"),
       Self::Filmstrip => {
         glyph!("M2 3h16v14H2z M2 6h16 M2 14h16 M6 3v3m4-3v3m4-3v3 M6 14v3m4-3v3m4-3v3")
+      }
+      Self::Mesh => {
+        glyph!("M3 3L17 5L15 17L4 15Z M10 4L9 16 M3.5 9L16 11 M3 3L9.5 10L15 17 M4 15L9.5 10L17 5")
       }
       Self::Grid => glyph!("M3 3h5v5H3z M12 3h5v5h-5z M3 12h5v5H3z M12 12h5v5h-5z"),
       Self::Trim => glyph!(
