@@ -327,6 +327,20 @@ impl Review {
       );
     }
     let entering = self.clock.editing(window);
+    if let Some(text) = control.strip_prefix("mesh-search:") {
+      use gpui::{EntityInputHandler, Focusable};
+      let input = self
+        .motion_search()
+        .filter(|v| v.focus_handle(cx).is_focused(window))
+        .ok_or("Focus motion search first.")?;
+      if text.len() > 240 || text.chars().any(char::is_control) || down.is_some() {
+        return Err("Use a short single-line motion query.".into());
+      }
+      input.update(cx, |field, cx| {
+        field.replace_text_in_range(None, text, window, cx)
+      });
+      return Ok(());
+    }
     let editing_audio = self.audio_entry.is_some();
     let editing_video = self.video_entry.is_some();
     let editing_scene = self.scene_entry.is_some();
@@ -642,6 +656,12 @@ impl Review {
         (None, Some(window.mouse_position()))
       }
       "mesh-shortcut" => (Some("shift-y"), None),
+      "mesh-find" => (Some("cmd-f"), None),
+      "mesh-key-prev" => (Some("["), None),
+      "mesh-key-next" => (Some("]"), None),
+      "mesh-key-up" => (Some("up"), None),
+      "mesh-key-down" => (Some("down"), None),
+      "mesh-key-enter" => (Some("enter"), None),
       "mesh-next-key" => (Some("right"), None),
       "mesh-escape" => (Some("escape"), None),
       "key-transition" => (Some("cmd-t"), None),

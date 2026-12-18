@@ -2,6 +2,11 @@ use super::*;
 use serde_json::{Value, json};
 
 fn study(change: impl FnOnce(&mut Value, &mut Value)) -> Result<Book> {
+  let (_dir, file) = study_file(change)?;
+  Book::load(&file)
+}
+
+fn study_file(change: impl FnOnce(&mut Value, &mut Value)) -> Result<(tempfile::TempDir, PathBuf)> {
   let temp = tempfile::tempdir()?;
   let root = temp.path();
   let mut scene = json!({
@@ -32,7 +37,70 @@ fn study(change: impl FnOnce(&mut Value, &mut Value)) -> Result<Book> {
   fs::write(root.join("scene.json"), serde_json::to_vec(&scene)?)?;
   let file = root.join("mesh.json");
   fs::write(&file, serde_json::to_vec(&manifest)?)?;
-  Book::load(&file)
+  Ok((temp, file))
+}
+
+#[test]
+fn large_studies_preserve_order_and_select_only_the_requested_scene() -> Result<()> {
+  let (temp, file) = study_file(|_, _| {})?;
+  let mut manifest: Value = serde_json::from_slice(&fs::read(&file)?)?;
+  let mut entry = manifest["shots"][0].clone();
+  let mut scene: Value = serde_json::from_slice(&fs::read(temp.path().join("scene.json"))?)?;
+  for n in 1..512 {
+    let name = format!("turn-{n}.json");
+    entry["id"] = json!(format!("turn-{n}"));
+    entry["scene"] = json!(name);
+    scene["id"] = entry["id"].clone();
+    fs::write(temp.path().join(name), serde_json::to_vec(&scene)?)?;
+    manifest["shots"]
+      .as_array_mut()
+      .unwrap()
+      .push(entry.clone());
+  }
+  let write = |m: &Value| fs::write(&file, serde_json::to_vec(m).unwrap());
+  write(&manifest)?;
+  let book = Book::load(&file)?;
+  assert_eq!(book.shots.len(), 512);
+  assert_eq!(book.shots[0].id, "sheet");
+  assert_eq!(book.shots[511].id, "turn-511");
+  assert_eq!(Book::select(&file, "turn-511")?.id, "turn-511");
+  assert!(Book::select(&file, "missing").is_err());
+
+  manifest["shots"][22]["scene"] = json!("unavailable.json");
+  write(&manifest)?;
+  assert!(Book::load(&file).is_err());
+  assert!(Book::select(&file, "turn-22").is_err());
+  assert_eq!(Book::select(&file, "sheet")?.id, "sheet");
+  let mut placed = Book::select(&file, "turn-511")?;
+  assert!(placed.link_reference(&book.shots[511]));
+  assert!(!placed.link_reference(&book.shots[510]));
+  placed.start_frame += 1;
+  assert!(!placed.link_reference(&book.shots[511]));
+
+  manifest["shots"]
+    .as_array_mut()
+    .unwrap()
+    .push(json!({"id":"extra"}));
+  write(&manifest)?;
+  assert!(Book::select(&file, "sheet").is_err());
+  Ok(())
+}
+
+#[test]
+fn single_selection_rejects_ambiguity_and_checks_the_selected_artwork() -> Result<()> {
+  let (_dir, file) = study_file(|m, _| {
+    m["shots"] = json!([m["shots"][0], m["shots"][0]]);
+  })?;
+  assert!(Book::select(&file, "sheet").is_err());
+  let (_dir, file) = study_file(|m, _| {
+    m["shots"][0]["scene"] = json!("../scene.json");
+  })?;
+  assert!(Book::select(&file, "sheet").is_err());
+  let (_dir, file) = study_file(|_, scene| {
+    scene["layers"][0]["file"] = json!("../artwork.png");
+  })?;
+  assert!(Book::select(&file, "sheet").is_err());
+  Ok(())
 }
 
 #[test]

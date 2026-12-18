@@ -66,7 +66,7 @@ impl Review {
     let reference = self
       .mesh_path
       .as_ref()
-      .and_then(|path| Book::load(path).ok())
+      .and_then(|path| Book::select(path, &a.id).ok())
       .is_some_and(|b| shot.link_reference(&b));
     let positions = positions::Positions::new(
       p.start_ms..p.end_ms.min(self.tape.duration()),

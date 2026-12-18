@@ -93,6 +93,7 @@ enum Action {
 
 pub(super) struct Panel {
   origin: Option<placement::Origin>,
+  picker: Option<view::Picker>,
   decisions: reconcile::Decisions,
   pub(super) viewport: viewer::Settings,
   notice: Option<String>,
@@ -129,6 +130,7 @@ impl Panel {
       .collect();
     Ok(Self {
       origin: None,
+      picker: None,
       decisions: Default::default(),
       viewport: Default::default(),
       notice: None,
@@ -442,6 +444,7 @@ impl Panel {
       .collect();
     let mut state = json!({
       "attached": true, "open": true, "shot": s.id, "frame": frame, "frames": s.frames,
+      "shot_index":d.shot,"shot_count":self.book.shots.len(),
       "source_frame": frame+s.start_frame, "rate": s.rate, "mode": d.mode,
       "playing": self.playing(), "loop": self.looping, "wire": d.wire,
       "backdrop":d.backdrop, "artwork_bounds":self.artwork_bounds(),
@@ -511,20 +514,15 @@ impl Review {
         .freeze(&self.clips_dir, Some(&p.draw))
         .map_err(|e| e.to_string());
     }
-    let book = Book::load(
+    Book::select(
       self
         .mesh_path
         .as_deref()
         .ok_or("No motion study attached.")?,
+      id,
     )
-    .map_err(|e| e.to_string())?;
-    book
-      .shots
-      .iter()
-      .find(|s| s.id == id)
-      .ok_or("Unknown animation.")?
-      .freeze(&self.clips_dir, None)
-      .map_err(|e| e.to_string())
+    .and_then(|shot| shot.freeze(&self.clips_dir, None))
+    .map_err(|e| format!("{e:#}"))
   }
 
   pub(super) fn mesh_state(&self, details: bool) -> Value {
@@ -559,7 +557,7 @@ impl Review {
       .mesh_path
       .as_deref()
       .ok_or("No motion study attached.")?;
-    let panel = Panel::open(path).map_err(|e| e.to_string())?;
+    let panel = Panel::open(path).map_err(|e| format!("{e:#}"))?;
     self.show_mesh(panel, w, cx)
   }
 
@@ -665,7 +663,11 @@ impl Review {
       self.slider_drag = None;
       self.focus_player(w, cx);
     } else {
+      let selecting = matches!(action, Action::Shot { .. });
       panel.action(action)?;
+      if selecting && panel.picker.take().is_some() {
+        self.focus_player(w, cx);
+      }
       self.follow_timeline_motion();
       self.poll_mesh(cx);
     }

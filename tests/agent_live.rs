@@ -2112,6 +2112,101 @@ fn write_motion_study(root: &Path, reference: &str) {
 
 #[cfg(feature = "visual-tests")]
 #[test]
+#[ignore = "browses a large motion study in a narrow hidden window"]
+fn mesh_review_finds_sources_and_keeps_per_shot_controls() {
+  let folder = tempfile::tempdir().unwrap();
+  let root = folder.path().canonicalize().unwrap();
+  fs::set_permissions(&root, fs::Permissions::from_mode(0o700)).unwrap();
+  let originals = project_fixtures(&root);
+  narrow_session(&root);
+  write_motion_study(&root, "sample.mp4");
+  let media = root.join("media");
+  let read =
+    |name: &str| serde_json::from_slice::<Value>(&fs::read(media.join(name)).unwrap()).unwrap();
+  let mut manifest = read("mesh.json");
+  let mut scene = read("scene.json");
+  let mut shot = manifest["shots"][0].clone();
+  for i in 2..=77 {
+    let name = format!("page-{i}.json");
+    scene["id"] = json!(format!("page-{i}"));
+    shot["id"] = scene["id"].clone();
+    shot["label"] = json!(format!("{} · 星光 {i}", "Turning pages ".repeat(7)));
+    shot["scene"] = json!(&name);
+    fs::write(media.join(name), scene.to_string()).unwrap();
+    manifest["shots"].as_array_mut().unwrap().push(shot.clone());
+  }
+  fs::write(media.join("mesh.json"), manifest.to_string()).unwrap();
+  let viewer = Viewer::launch_with(
+    &root,
+    &[
+      "--project",
+      "project.json",
+      "--mesh",
+      "media/mesh.json",
+      "--resume",
+    ],
+  );
+  let edit = || viewer.call(json!({"op":"timeline"}))["data"].clone();
+  let before = edit();
+  let wait = || {
+    let reply = viewer.call(json!({"op":"wait","rendered":true}));
+    let state = &reply["state"];
+    assert_eq!(state["offscreen"], true);
+    assert_eq!(state["window_visible"], false);
+    assert_eq!(state["window_active"], false);
+    assert!(state["mesh"]["error"].is_null());
+    state["mesh"].clone()
+  };
+  let click = |control: &str| {
+    viewer.call(json!({"op":"test_monitor","control":control}));
+    wait()
+  };
+  assert_eq!(wait()["shot_count"], 77);
+  viewer.call(json!({"op":"project","action":"focus"}));
+  viewer.call(json!({"op":"mesh","action":"seek","frame":17}));
+  viewer.call(json!({"op":"mesh","action":"parameter","id":"curl","strength":0.5}));
+  viewer.call(json!({"op":"mesh","action":"solo","id":"paper"}));
+  let first = wait();
+  assert_eq!(first["shot_index"], 0);
+  let picture = viewer.capture();
+  click("mesh-sources");
+  assert_ne!(viewer.capture(), picture);
+  click("mesh-search:星光 PAGE-77");
+  let last = click("mesh-source-choice");
+  assert_eq!(last["shot_index"], 76);
+  assert!(last["solo"].is_null());
+  assert_eq!(last["strengths"]["curl"], 1.0);
+  assert_eq!(click("mesh-key-next")["shot"], "page-77");
+  click("mesh-find");
+  assert_eq!(click("mesh-key-up")["shot"], "page-77");
+  assert_eq!(click("mesh-key-enter")["shot"], "page-76");
+  assert_eq!(click("mesh-source-next")["shot"], "page-77");
+  click("mesh-sources");
+  click("mesh-search:unknown");
+  assert_eq!(click("mesh-key-enter")["shot"], "page-77");
+  assert_eq!(click("mesh-escape")["shot"], "page-77");
+  click("mesh-find");
+  let before_rejection = viewer.call(json!({"op":"session"}));
+  let rejected = Viewer::request(
+    &viewer.socket,
+    &json!({"op":"mesh","action":"shot","id":"missing"}),
+  );
+  assert_eq!(rejected["ok"], false);
+  for field in ["revision", "edit", "mesh"] {
+    assert_eq!(rejected["state"][field], before_rejection["state"][field]);
+  }
+  click("mesh-search:page-2");
+  viewer.call(json!({"op":"mesh","action":"shot","id":"page"}));
+  assert_eq!(wait(), first);
+  assert_eq!(click("mesh-escape")["open"], false);
+  assert_eq!(edit(), before);
+  for (path, bytes) in originals {
+    assert_eq!(fs::read(path).unwrap(), bytes);
+  }
+}
+
+#[cfg(feature = "visual-tests")]
+#[test]
 #[ignore = "inspects transparent motion artwork on a hidden native surface"]
 fn mesh_review_frames_visible_pixels_without_applying_monitor_settings() {
   let folder = tempfile::tempdir().unwrap();

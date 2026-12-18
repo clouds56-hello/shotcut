@@ -11,7 +11,11 @@ Opening a study alone uses an empty temporary library. Add `--project` or `--cli
 
 ## Inspect a shot
 
-Choose the mesh button or press **Shift-Y** with the player focused. Playback of the edit pauses. Each shot opens on a representative frame two thirds of the way through. Choose a tab at the top to inspect another shot.
+Choose the mesh button or press **Shift-Y** with the player focused. Playback of the edit pauses. Each shot first opens two thirds of the way through.
+
+For a study with several shots, the header shows the current animation and its position in the list. Click the name or press **Cmd-F** to search. Each row shows a name, ID, source time and length in frames. Search terms can match across the name and ID. Use **Up** and **Down** to highlight a result, then click or press **Enter** to switch. **Esc** dismisses the list without changing shots. The check mark stays on the current shot while you browse.
+
+Use **[** and **]** to move between adjacent sources. Returning to a shot within the same review restores its frame, parameter settings and layer visibility. The comparison mode, wireframe and backdrop follow you between shots. A placed animation stays tied to one placement and has no source switcher.
 
 | Control | Result |
 | --- | --- |
@@ -127,7 +131,7 @@ Use the [agent socket](agent.md#open-a-private-connection). The examples below u
 {"op":"mesh","action":"close"}
 ```
 
-Check `state.mesh.attached` and `state.mesh.open` for availability. When open, `mesh.state` returns shot IDs, layers, grid sizes and parameters in `data`. The modes are `animated`, `source`, `rigid` and, for compatible placements, `timeline`. Frame indices start at zero. The shown position during playback follows the displayed frame. Pause and wait for `pending` to clear before reading a still. Check `error` after the wait. Preview controls appear under the `view` watch topic. Return to the editor to navigate the underlying viewer.
+Check `state.mesh.attached` and `state.mesh.open` for availability. When open, `mesh.state` returns shot IDs, layers, grid sizes and parameters in `data`. The modes are `animated`, `source`, `rigid` and, for compatible placements, `timeline`. `shot_index` and frame indices start at zero. `shot_count` gives the total. Use `shot` for the stable ID. The shown position during playback follows the displayed frame. Pause and wait for `pending` to clear before reading a still. Check `error` after the wait. Preview controls appear under the `view` watch topic. Return to the editor to navigate the underlying viewer.
 
 ## Package format
 
@@ -183,6 +187,7 @@ The corresponding `page/scene.json` describes the artwork and the motion shared 
 - Each parameter has one signed sample in the range −1 to 1 per frame. Layers have one ordered key per frame. Coordinates start at the top left. The anchor is in sprite pixels. A key places that anchor in scene pixels after applying scale and clockwise rotation. Set `screen` to true on a layer for screen blending.
 - A grid of `[columns, rows]` has `(columns + 1) × (rows + 1)` vertices in row-major order. Every target supplies that many pixel offsets. For each vertex the renderer adds the offsets multiplied by the sample and strength, then applies the layer transform. A layer without a mesh follows its keys alone.
 - Optional scene `focus` has `sigma` in scene pixels, `hold_through` and either `clear_by` or `soft_by`. The first holds a blur before clearing it. The second starts sharp.
-- Limits include 64 shots per study, 600 frames at 1–120 fps, 96 layers, 16 parameters and grids up to 32 × 32 cells. The current shot may use up to 48 × 2²⁰ artwork pixels, 4 × 2²⁰ pixels per reference frame and 64 × 2²⁰ reference pixels in total. Only the active shot holds decoded media.
+- A study can hold up to 512 shots. The manifest can use up to 32 MiB with at most 8 MiB per entry. Each scene JSON can use up to 6 MiB with at most 96 MiB across the study. Browsing checks all scenes. Pinning or looking up a placed animation checks the list of IDs and reads only the selected scene, so a missing file in another scene does not block it.
+- Each shot can have up to 600 frames at 1–120 fps, 96 layers, 16 parameters and grids up to 32 × 32 cells. The current shot may use up to 48 × 2²⁰ artwork pixels, 4 × 2²⁰ pixels per reference frame and 64 × 2²⁰ reference pixels in total. Only the active shot holds decoded media.
 
 Use `cargo test --features visual-tests --test agent_live mesh_review -- --ignored --test-threads=1` on macOS to exercise the native controls, render comparisons and verify that the test window stays hidden.

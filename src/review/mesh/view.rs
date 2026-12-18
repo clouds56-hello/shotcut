@@ -1,4 +1,6 @@
 use super::*;
+mod picker;
+pub(super) use picker::Picker;
 mod updates;
 use gpui::{PathBuilder, point};
 
@@ -124,10 +126,19 @@ impl Review {
   fn mesh_key(&mut self, e: &gpui::KeyDownEvent, w: &mut Window, cx: &mut Context<Self>) {
     let Some(p) = &self.mesh else { return };
     let k = &e.keystroke;
+    if p.picker.is_some() {
+      self.motion_picker_key(e, w, cx);
+      return;
+    }
     if self.viewer.dragging() {
       if k.key == "escape" {
         self.cancel_view_pan(cx);
       }
+      cx.stop_propagation();
+      return;
+    }
+    if k.modifiers.platform && k.key == "f" && p.can_browse() {
+      self.open_motion_picker(w, cx);
       cx.stop_propagation();
       return;
     }
@@ -141,6 +152,11 @@ impl Review {
     }
     let action = match k.key.as_str() {
       "escape" => Action::Close,
+      "[" | "]" if p.can_browse() => {
+        self.adjacent_motion(if k.key == "[" { -1 } else { 1 }, w, cx);
+        cx.stop_propagation();
+        return;
+      }
       "space" if !e.is_held => p.toggle(),
       "left" => p.step(-1),
       "right" => p.step(1),
@@ -203,26 +219,7 @@ impl Review {
             "Animation source"
           }),
       )
-      .child(
-        div()
-          .id("mesh-shots")
-          .min_w(px(0.))
-          .flex_1()
-          .flex()
-          .overflow_x_scroll()
-          .gap_1()
-          .children(p.book.shots.iter().enumerate().map(|(i, s)| {
-            let id = s.id.clone();
-            tab_button(("mesh-shot", i), s.label.clone(), i == p.draw.shot)
-              .flex_none()
-              .tooltip(hint(format!("{} · {} frames", s.label, s.frames)))
-              .on_click(
-                cx.listener(move |v, _, w, cx| {
-                  v.apply_mesh(Action::Shot { id: id.clone() }, w, cx)
-                }),
-              )
-          })),
-      )
+      .child(self.motion_identity(p, cx))
       .when_some(p.origin.as_ref(), |b, origin| {
         let id = origin.id.clone();
         let current = self.current_motion(origin);
@@ -961,5 +958,6 @@ impl Review {
       .when(self.viewer.dragging(), |body| {
         body.child(self.pan_layer(cx))
       })
+      .children(self.motion_picker(p, w, cx))
   }
 }

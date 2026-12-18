@@ -88,16 +88,15 @@ impl Shot {
 
   /// Only the comparison movie comes from the study. The editable rig and
   /// artwork always come from the exact animation frozen into the sequence.
-  pub(crate) fn link_reference(&mut self, book: &Book) -> bool {
-    let Some(s) = book.shots.iter().find(|s| {
-      s.id == self.id
-        && s.rate == self.rate
-        && s.frames == self.frames
-        && s.start_frame == self.start_frame
-        && s.reference_size == self.reference_size
-    }) else {
+  pub(crate) fn link_reference(&mut self, s: &Shot) -> bool {
+    if s.id != self.id
+      || s.rate != self.rate
+      || s.frames != self.frames
+      || s.start_frame != self.start_frame
+      || s.reference_size != self.reference_size
+    {
       return false;
-    };
+    }
     self.reference = s.reference.clone();
     true
   }

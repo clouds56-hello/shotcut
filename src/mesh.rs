@@ -2,6 +2,7 @@
 //! are relative to the unposed sprite, before the shot's camera transform.
 mod asset;
 mod device;
+mod study;
 pub(crate) use asset::Animator;
 #[cfg(test)]
 mod tests;
@@ -16,12 +17,6 @@ use std::{
   io::Read,
   path::{Component, Path, PathBuf},
 };
-
-#[derive(Deserialize, Serialize)]
-struct Manifest {
-  schema_version: u32,
-  shots: Vec<Entry>,
-}
 
 #[derive(Deserialize, Serialize)]
 struct Entry {
@@ -216,38 +211,6 @@ fn identifier(id: &str) -> bool {
     && id
       .bytes()
       .all(|x| x.is_ascii_alphanumeric() || matches!(x, b'_' | b'-'))
-}
-
-impl Book {
-  pub fn load(path: &Path) -> Result<Self> {
-    let file = path
-      .canonicalize()
-      .context("Cannot find the motion study.")?;
-    let root = file.parent().context("Missing motion folder.")?;
-    let manifest: Manifest = serde_json::from_slice(&read(&file, 8 << 20)?)?;
-    ensure!(
-      manifest.schema_version == 1 && (1..=64).contains(&manifest.shots.len()),
-      "Invalid motion study."
-    );
-    let mut ids = HashSet::new();
-    let mut remaining = 24 << 20;
-    let mut shots = Vec::new();
-    for entry in manifest.shots {
-      ensure!(
-        identifier(&entry.id) && ids.insert(entry.id.clone()),
-        "Invalid or duplicate shot."
-      );
-      let path = resolve(root, &entry.scene, "json")?;
-      let json = read(&path, remaining.min(6 << 20))?;
-      remaining -= json.len();
-      let mut shot: Shot = serde_json::from_slice(&json)?;
-      shot.reference = Some(Reference::new(root, &entry.reference)?);
-      shot.reference_size = entry.reference_size;
-      shot.validate(path.parent().unwrap(), entry)?;
-      shots.push(shot)
-    }
-    Ok(Self { shots })
-  }
 }
 
 impl Shot {

@@ -202,6 +202,14 @@ impl SearchInput {
     }
   }
 
+  pub fn for_motions(cx: &mut Context<Self>) -> Self {
+    Self {
+      element_id: "motion-search-input",
+      placeholder: "Find an animation by name or ID",
+      ..Self::new(cx)
+    }
+  }
+
   pub fn for_assets(cx: &mut Context<Self>) -> Self {
     Self {
       element_id: "asset-search-input",
