@@ -116,7 +116,9 @@ int plane_draw(void *handle, const Plane *layers, size_t count, int transparent,
           id<MTLTexture> blurred = texture(m,p->width,p->height,MTLTextureUsageShaderRead|MTLTextureUsageShaderWrite);
           if (!blurred) return 0;
           MPSImageGaussianBlur *blur = [[MPSImageGaussianBlur alloc] initWithDevice:m->gpu sigma:p->sigma];
-          blur.edgeMode = MPSImageEdgeModeZero;
+          // Match the motion renderer and plane sampler. Black padding would
+          // attenuate even a fully opaque source along all four frame edges.
+          blur.edgeMode = MPSImageEdgeModeClamp;
           [blur encodeToCommandBuffer:commands sourceTexture:t destinationTexture:blurred];
           t = blurred;
         }

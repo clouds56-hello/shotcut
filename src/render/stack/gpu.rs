@@ -234,3 +234,93 @@ impl Drop for Mixer {
     unsafe { plane_release(self.handle.as_ptr()) }
   }
 }
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+  use crate::scene::Mask;
+
+  const WIDTH: u32 = 320;
+  const HEIGHT: u32 = 180;
+
+  fn pixel(frame: &Frame, x: u32, y: u32) -> &[u8] {
+    let index = ((y * frame.width + x) * 4) as usize;
+    &frame.bgra[index..index + 4]
+  }
+
+  fn draw(mixer: &mut Mixer, frame: &Frame, surface: &Surface) -> Frame {
+    let item = Item {
+      surface,
+      pose: surface.pose,
+      frame: Some(frame),
+      source: None,
+    };
+    mixer.draw(Camera::default(), &[item], true).unwrap()
+  }
+
+  fn defocused() -> Surface {
+    Surface {
+      pose: Pose {
+        blur: 30.,
+        ..Pose::default()
+      },
+      ..Surface::default()
+    }
+  }
+
+  #[test]
+  #[ignore = "checks the blur boundaries of the Metal compositor"]
+  fn blur_preserves_coverage_at_the_outer_frame() {
+    let mut mixer = Mixer::new(WIDTH, HEIGHT).unwrap();
+    let mut source = blank(WIDTH, HEIGHT);
+    let surface = defocused();
+    for color in [[220, 155, 98, 255], [110, 77, 49, 128]] {
+      source.bgra.as_chunks_mut::<4>().0.fill(color);
+      let picture = draw(&mut mixer, &source, &surface);
+      for (x, y) in [
+        (0, 0),
+        (WIDTH / 2, 0),
+        (WIDTH - 1, 0),
+        (0, HEIGHT / 2),
+        (WIDTH / 2, HEIGHT / 2),
+        (WIDTH - 1, HEIGHT / 2),
+        (0, HEIGHT - 1),
+        (WIDTH / 2, HEIGHT - 1),
+        (WIDTH - 1, HEIGHT - 1),
+      ] {
+        let actual = pixel(&picture, x, y);
+        assert!(
+          actual.iter().zip(color).all(|(a, b)| a.abs_diff(b) <= 2),
+          "pixel ({x}, {y}) changed from {color:?} to {actual:?}"
+        );
+      }
+    }
+  }
+
+  #[test]
+  #[ignore = "checks premultiplied alpha and masking on Metal"]
+  fn blur_respects_transparency_inside_the_source_and_the_output_mask() {
+    let mut mixer = Mixer::new(WIDTH, HEIGHT).unwrap();
+    let mut source = blank(WIDTH, HEIGHT);
+    let pixels = source.bgra.as_chunks_mut::<4>().0;
+    for line in pixels.as_chunks_mut::<{ WIDTH as usize }>().0 {
+      line[WIDTH as usize / 4..].fill([0, 100, 200, 200]);
+    }
+    let mut surface = defocused();
+    let picture = draw(&mut mixer, &source, &surface);
+    assert_eq!(pixel(&picture, 0, 0), [0; 4]);
+    assert_eq!(pixel(&picture, WIDTH / 8, HEIGHT / 2), [0; 4]);
+    let edge = pixel(&picture, WIDTH / 4, HEIGHT / 2);
+    assert!((80..140).contains(&edge[3]));
+    assert!(edge[2].abs_diff(edge[3]) <= 2 && (2 * edge[1]).abs_diff(edge[3]) <= 3);
+
+    surface.mask = Some(Mask {
+      rect: [0.3, 0.1, 0.7, 0.9],
+      ..Mask::default()
+    });
+    let picture = draw(&mut mixer, &source, &surface);
+    assert_eq!(pixel(&picture, WIDTH - 1, HEIGHT / 2), [0; 4]);
+    assert_eq!(pixel(&picture, WIDTH / 2, 0), [0; 4]);
+    assert!(pixel(&picture, WIDTH / 2, HEIGHT / 2)[3].abs_diff(200) <= 2);
+  }
+}
