@@ -192,13 +192,18 @@ pub(super) fn freeze(
   }
   let mut looks = vec![&body.effects];
   if let Some(scene) = &body.effects.scene {
-    scene.check_assets(root)?;
+    let resources = scene.checked_resources(root)?;
     let dir = crate::scene::assets::directory(root)?;
-    for (hash, ext) in scene.resources() {
+    let mut exists =
+      db.prepare_cached("SELECT EXISTS(SELECT 1 FROM assets WHERE key=?1 AND kind='scene')")?;
+    for (hash, ext) in resources {
+      let key = format!("{hash}/{hash}.{ext}");
+      if exists.query_row([&key], |row| row.get::<_, bool>(0))? {
+        continue;
+      }
       let p = crate::scene::assets::path(&dir, hash, ext)?;
-      let key = embed(db, root, &p, "scene")?;
       ensure!(
-        key == format!("{hash}/{hash}.{ext}"),
+        embed(db, root, &p, "scene")? == key,
         "Scene asset changed during save."
       );
     }

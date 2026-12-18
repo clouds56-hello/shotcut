@@ -1,10 +1,12 @@
 //! Content-addressed, portable artwork. No paths supplied by a scene can
 //! select arbitrary files. Original videos keep the existing clip resolver.
 use super::*;
-use crate::library::storage::{fingerprint, folder, hex, valid_digest};
+use crate::library::storage::{file_stamp, fingerprint, folder, hex, valid_digest};
 use anyhow::{Context, Result, ensure};
 use sha2::{Digest, Sha256};
 use std::{
+  cell::RefCell,
+  collections::{BTreeSet, HashMap},
   fs,
   io::{Read, Write},
   path::{Path, PathBuf},
@@ -138,9 +140,57 @@ pub fn import_frames(
   Ok(Source::Frames { files, fps })
 }
 
+type Resources<'a> = BTreeSet<(&'a str, &'static str)>;
+
+// One edit may validate the same stage during preflight, application and
+// history capture. Only remember successful checks of immutable data. Never
+// retain decoded images, mesh geometry or the viewer's active project.
+#[derive(Default)]
+struct Verified {
+  files: HashMap<String, String>,
+  animations: HashMap<String, Animation>,
+}
+
+thread_local! {
+  static VERIFIED: RefCell<Verified> = RefCell::new(Verified::default());
+}
+
+impl Verified {
+  fn check(&mut self, root: &Path, dir: &Path, hash: &str, ext: &str) -> Result<()> {
+    let p = path(dir, hash, ext)?;
+    // Always stat the file itself. A link to a once valid payload must fail.
+    let stamp = file_stamp(&p.symlink_metadata()?)?;
+    if self.files.get(hash) != Some(&stamp) {
+      ensure!(
+        fingerprint(root, &p, false)? == hash,
+        "Missing or changed scene resource."
+      );
+      if self.files.len() >= 8192 {
+        self.files.clear();
+      }
+      self.files.insert(hash.to_owned(), stamp);
+    }
+    Ok(())
+  }
+
+  fn motion(&mut self, dir: &Path, animation: &Animation) -> Result<()> {
+    // A manifest digest alone does not cover the placement's controls.
+    if self.animations.get(&animation.manifest) != Some(animation) {
+      crate::mesh::Animator::validate(dir, animation)?;
+      if self.animations.len() >= 512 {
+        self.animations.clear();
+      }
+      self
+        .animations
+        .insert(animation.manifest.clone(), animation.clone());
+    }
+    Ok(())
+  }
+}
+
 impl Stage {
-  pub fn resources(&self) -> std::collections::BTreeSet<(&str, &'static str)> {
-    let mut files = std::collections::BTreeSet::new();
+  pub fn resources(&self) -> Resources<'_> {
+    let mut files = BTreeSet::new();
     self.walk(&mut |s| match s {
       Source::Frames { files: frames, .. } => {
         files.extend(frames.iter().map(|v| (v.as_str(), "png")))
@@ -155,28 +205,30 @@ impl Stage {
   }
 
   pub fn check_assets(&self, root: &Path) -> Result<()> {
+    self.checked_resources(root).map(|_| ())
+  }
+
+  pub(crate) fn checked_resources(&self, root: &Path) -> Result<Resources<'_>> {
     let resources = self.resources();
     if resources.is_empty() {
-      return Ok(());
+      return Ok(resources);
     }
     let dir = directory(root)?;
-    for (hash, ext) in resources {
-      let p = path(&dir, hash, ext)?;
-      ensure!(
-        p.symlink_metadata()?.is_file() && fingerprint(root, &p, false)? == hash,
-        "Missing or changed scene resource."
-      );
-    }
-    let mut animations = vec![];
-    self.walk(&mut |s| {
-      if let Source::Animation { animation } = s {
-        animations.push(animation)
+    VERIFIED.with_borrow_mut(|cache| -> Result<()> {
+      for &(hash, ext) in &resources {
+        cache.check(root, &dir, hash, ext)?;
       }
-    });
-    for a in animations {
-      crate::mesh::Animator::validate(&dir, a)?;
-    }
-    Ok(())
+      let mut result = Ok(());
+      self.walk(&mut |s| {
+        if result.is_ok()
+          && let Source::Animation { animation } = s
+        {
+          result = cache.motion(&dir, animation);
+        }
+      });
+      result
+    })?;
+    Ok(resources)
   }
 }
 

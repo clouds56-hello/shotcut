@@ -150,6 +150,47 @@ fn single_selection_rejects_ambiguity_and_checks_the_selected_artwork() -> Resul
 }
 
 #[test]
+fn rechecking_a_pinned_motion_detects_changed_controls_and_replaced_assets() -> Result<()> {
+  use crate::scene::{Stage, assets};
+  use std::os::unix::fs::symlink;
+
+  let (tmp, file) = study_file(|_, _| {})?;
+  let root = tmp.path();
+  let art = root.join("paper.png");
+  image::RgbaImage::new(20, 40).save(&art)?;
+  let animation = Book::load(&file)?.shots[0].freeze(root, None)?;
+  let stage = |animation: &crate::scene::Animation| -> Result<Stage> {
+    Ok(serde_json::from_value(
+      json!({"tracks":[{"id":"paper","placements":[
+        {"id":"turn","start_ms":0,"end_ms":60,
+          "source":{"kind":"animation","animation":animation}}
+      ]}]}),
+    )?)
+  };
+  let valid = stage(&animation)?;
+  valid.check_assets(root)?;
+  valid.check_assets(root)?;
+  let mut edited = animation.clone();
+  edited.solo = Some("missing".into());
+  assert!(stage(&edited)?.check_assets(root).is_err());
+  edited.solo = Some("paper".into());
+  stage(&edited)?.check_assets(root)?;
+  edited.strengths.insert("curl".into(), 3.);
+  assert!(stage(&edited)?.check_assets(root).is_err());
+  let png = assets::path(&assets::directory(root)?, &animation.images[0], "png")?;
+  let mut bytes = fs::read(&png)?;
+  bytes[5] ^= 1;
+  fs::write(&png, &bytes)?;
+  assert!(valid.check_assets(root).is_err());
+  fs::copy(&art, &png)?;
+  valid.check_assets(root)?;
+  fs::remove_file(&png)?;
+  symlink(art, png)?;
+  assert!(valid.check_assets(root).is_err());
+  Ok(())
+}
+
+#[test]
 fn missing_comparison_is_recoverable_but_cannot_redirect_outside_the_study() {
   use std::os::unix::fs::symlink;
 

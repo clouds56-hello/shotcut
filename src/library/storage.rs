@@ -35,7 +35,10 @@ pub(crate) fn folder(root: &Path, names: &[&str]) -> Result<PathBuf> {
 }
 
 pub(crate) fn stamp(path: &Path) -> Result<String> {
-  let m = path.metadata()?;
+  file_stamp(&path.metadata()?)
+}
+
+pub(crate) fn file_stamp(m: &fs::Metadata) -> Result<String> {
   ensure!(m.is_file(), "Expected a regular source");
   Ok(format!(
     "{}-{}-{}-{}-{}-{}-{}",
