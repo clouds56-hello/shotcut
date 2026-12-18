@@ -103,16 +103,36 @@ fn serve(stream: &mut UnixStream, sender: &SyncSender<Request>) {
     return;
   }
   let response = read_message(stream, MAX_COMMAND, Instant::now() + READ_TIMEOUT)
-    .and_then(|command| dispatch(sender, command))
+    .and_then(|command| dispatch(sender, command, REPLY_TIMEOUT))
     .unwrap_or_else(failure);
   if let Ok(bytes) = encode(&response) {
     let _ = write_message(stream, &bytes, Instant::now() + WRITE_TIMEOUT);
   }
 }
 
-fn dispatch(sender: &SyncSender<Request>, command: Value) -> io::Result<Value> {
+// A lost reply says nothing about the job. Suggest only a read, preserving
+// a known job ID without echoing output names or other request fields.
+fn render_inquiry(command: &Value) -> Option<Value> {
+  if command["op"] != "render" {
+    return None;
+  }
+  let mut status = json!({"op":"render","action":"status"});
+  match command["action"].as_str()? {
+    "status" | "cancel" => {
+      if let Some(id) = command.get("id").filter(|id| !id.is_null()) {
+        status["id"] = json!(id.as_u64()?);
+      }
+    }
+    "frame" | "range" | "export" => (),
+    _ => return None,
+  }
+  Some(status)
+}
+
+fn dispatch(sender: &SyncSender<Request>, command: Value, timeout: Duration) -> io::Result<Value> {
   let (reply, response) = mpsc::sync_channel(1);
-  let expires = Instant::now() + REPLY_TIMEOUT;
+  let inquiry = render_inquiry(&command);
+  let expires = Instant::now() + timeout;
   sender
     .try_send(Request {
       command,
@@ -120,14 +140,22 @@ fn dispatch(sender: &SyncSender<Request>, command: Value) -> io::Result<Value> {
       reply,
     })
     .map_err(|_| io::Error::other("The viewer is busy or closing."))?;
-  response
-    .recv_timeout(remaining(expires)?)
-    .map_err(|error| match error {
-      mpsc::RecvTimeoutError::Disconnected => io::Error::other("The viewer closed the request."),
-      mpsc::RecvTimeoutError::Timeout => {
-        io::Error::other("Viewer timed out. Check the edit before retrying.")
-      }
-    })
+  match response.recv_timeout(expires.saturating_duration_since(Instant::now())) {
+    Ok(value) => Ok(value),
+    Err(mpsc::RecvTimeoutError::Disconnected) => {
+      Err(io::Error::other("The viewer closed the request."))
+    }
+    Err(mpsc::RecvTimeoutError::Timeout) => match inquiry {
+      Some(status) => Ok(json!({
+        "ok":false,"code":"viewer_timeout",
+        "error":"Viewer timed out. Render state is unknown. Check the current job before submitting another render.",
+        "status_request":status
+      })),
+      None => Err(io::Error::other(
+        "Viewer timed out. Check the edit before retrying.",
+      )),
+    },
+  }
 }
 
 fn failure(error: io::Error) -> Value {

@@ -212,3 +212,40 @@ fn expired_commands_are_discarded_before_the_next_live_command() -> io::Result<(
   assert!(server.try_recv().is_none());
   Ok(())
 }
+
+#[test]
+fn render_timeout_suggests_a_read_without_dispatching_a_second_request() {
+  let (sender, pending) = mpsc::sync_channel(1);
+  for action in ["frame", "range", "export", "status", "cancel"] {
+    let mut request = json!({"op":"render","action":action});
+    let mut status = json!({"op":"render","action":"status"});
+    if matches!(action, "status" | "cancel") {
+      request["id"] = json!(17);
+      status["id"] = json!(17);
+    } else {
+      request["output"] = json!("local-movie.mp4");
+    }
+    let result = dispatch(&sender, request.clone(), Duration::ZERO).unwrap();
+    assert_eq!(result["ok"], false);
+    assert_eq!(result["code"], "viewer_timeout");
+    assert_eq!(result["status_request"], status);
+    assert!(!result.to_string().contains("local-movie"));
+    let queued = pending.try_recv().unwrap();
+    assert_eq!(queued.command, request);
+    assert!(queued.expires <= Instant::now());
+    assert!(pending.try_recv().is_err());
+  }
+  assert!(
+    dispatch(
+      &sender,
+      json!({"op":"scene","action":"apply"}),
+      Duration::ZERO
+    )
+    .is_err()
+  );
+  assert!(render_inquiry(&json!({"op":"render","action":"status","id":"wrong"})).is_none());
+  assert_eq!(
+    render_inquiry(&json!({"op":"render","action":"status"})),
+    Some(json!({"op":"render","action":"status"}))
+  );
+}

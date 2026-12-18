@@ -57,6 +57,8 @@ Only a full export accepts `audio`. The default is `mix`. The viewer rejects inc
 {"op":"render","action":"cancel","id":1}
 ```
 
+A missing reply leaves the job state unknown. On a viewer timeout, the server returns `ok: false`, `code: "viewer_timeout"` and a read-only `status_request`. Send that request to the same viewer session. Status and cancellation queries retain their job ID. After a lost start reply, check the latest job against the intended output, sequence and revision before submitting anything else. The server never repeats the submission.
+
 A start request returns immediately. The response data and `state.render` contain the same fields. The `render` topic on `watch` tracks changes. The regular viewer `wait` command does not wait for delivery.
 
 | Field | Meaning |
