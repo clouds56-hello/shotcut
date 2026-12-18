@@ -2112,6 +2112,79 @@ fn write_motion_study(root: &Path, reference: &str) {
 
 #[cfg(feature = "visual-tests")]
 #[test]
+#[ignore = "inspects transparent motion artwork on a hidden native surface"]
+fn mesh_review_frames_visible_pixels_without_applying_monitor_settings() {
+  let folder = tempfile::tempdir().unwrap();
+  let root = folder.path().canonicalize().unwrap();
+  fs::set_permissions(&root, fs::Permissions::from_mode(0o700)).unwrap();
+  let originals = project_fixtures(&root);
+  write_motion_study(&root, "sample.mp4");
+  let viewer = Viewer::launch_with(
+    &root,
+    &["--project", "project.json", "--mesh", "media/mesh.json"],
+  );
+  let wait = || {
+    let reply = viewer.call(json!({"op":"wait","rendered":true}));
+    let state = &reply["state"];
+    assert_eq!(state["offscreen"], true);
+    assert_eq!(state["window_visible"], false);
+    assert_eq!(state["window_active"], false);
+    assert_eq!(state["mesh"]["pending"], false);
+    assert!(state["mesh"]["error"].is_null());
+    state["mesh"].clone()
+  };
+  let click = |control: &str| {
+    viewer.call(json!({"op":"test_monitor","control":control}));
+    wait()
+  };
+  let original = viewer.call(json!({"op":"timeline"}))["data"].clone();
+  viewer.call(json!({"op":"project","action":"focus"}));
+  viewer.call(json!({"op":"mesh","action":"mode","mode":"animated"}));
+  let start = wait();
+  assert_eq!(start["artwork_size"], json!([160, 90]));
+  assert_eq!(start["backdrop"], "dark");
+  let dark = viewer.capture();
+  let check = |level: u8| {
+    viewer
+      .capture()
+      .pixels()
+      .filter(|p| p.0.iter().all(|v| v.abs_diff(level) < 4))
+      .count()
+  };
+  assert_eq!(click("mesh-backdrop")["backdrop"], "light");
+  assert!(check(215) > 10000);
+  assert_eq!(click("mesh-backdrop")["backdrop"], "checkerboard");
+  assert!(check(126) > 10000 && check(174) > 10000);
+  assert_eq!(click("mesh-backdrop")["backdrop"], "alpha");
+  assert!(check(255) > 10000 && check(0) > 10000);
+  assert_ne!(viewer.capture(), dark);
+  let framed = click("mesh-frame-artwork");
+  assert_eq!(framed["artwork_bounds"], start["artwork_bounds"]);
+  assert!(framed["zoom"].as_f64().unwrap() > 1.5);
+  assert!(framed["center"][0].as_f64().unwrap() < 0.4);
+  viewer.call(json!({"op":"mesh","action":"seek","frame":1}));
+  assert_eq!(wait()["center"], framed["center"]);
+  assert_eq!(click("mesh-fit")["zoom"], 1.0);
+  viewer.call(json!({"op":"mesh","action":"layer","id":"paper","visible":false}));
+  assert!(wait()["artwork_bounds"].is_null());
+  let frame = json!({"op":"mesh","action":"frame_artwork"});
+  assert_eq!(Viewer::request(&viewer.socket, &frame)["ok"], false);
+  viewer.call(json!({"op":"mesh","action":"solo","id":"paper"}));
+  assert_eq!(wait()["artwork_bounds"], start["artwork_bounds"]);
+  viewer.call(frame);
+  assert_eq!(wait()["zoom"], framed["zoom"]);
+  viewer.call(json!({"op":"mesh","action":"fit"}));
+  viewer.call(json!({"op":"mesh","action":"backdrop","value":"dark"}));
+  assert_eq!(wait()["center"], json!([0.5, 0.5]));
+  viewer.call(json!({"op":"mesh","action":"close"}));
+  assert_eq!(viewer.call(json!({"op":"timeline"}))["data"], original);
+  for (path, bytes) in originals {
+    assert_eq!(fs::read(path).unwrap(), bytes);
+  }
+}
+
+#[cfg(feature = "visual-tests")]
+#[test]
 #[ignore = "runs an inactive motion viewer with a replaceable original movie"]
 fn mesh_review_survives_bad_comparisons_and_retries_without_a_new_edit() {
   let folder = tempfile::tempdir().unwrap();
@@ -2315,6 +2388,10 @@ fn mesh_review_keeps_the_clip_and_compares_the_same_frame() {
   assert_eq!(current["placement"]["id"], *id);
   assert_eq!(current["frame"], frame);
   assert_eq!(current["strengths"]["curl"], 1.75);
+  viewer.call(json!({"op":"mesh","action":"backdrop","value":"alpha"}));
+  wait();
+  viewer.call(json!({"op":"mesh","action":"frame_artwork"}));
+  assert_eq!(wait()["placement"]["changed"], false);
   viewer.call(tweak.clone());
   assert_eq!(wait()["placement"]["changed"], true);
   viewer.call(json!({"op":"mesh","action":"reset"}));

@@ -22,6 +22,8 @@ Choose the mesh button or press **Shift-Y** with the player focused. Playback of
 | **Space**, **L** | Play or pause, toggle looping. Motion review is silent. |
 | **Left**, **Right**, **Home**, **End** | Step one frame or go to the first or last frame. Drag the ruler to scrub. |
 | **W** | Overlay mesh edges on the animation. Focus blur is bypassed on that side so the edges stay visible. |
+| **B** | Cycle through dark, light, checkerboard and alpha. Alpha shows coverage from black (transparent) to white (opaque) and temporarily hides the wireframe. Original movies keep their colors. |
+| **F**, **Cmd-0** | Frame the visible artwork in both panes, or return to the whole frame. Framing stays fixed during playback, even when the subject moves. |
 | **R** | Restore the opening controls for a placed animation or the defaults for a source shot. Hide mesh edges. |
 | **Esc** | Close motion review and return to the paused editor. |
 
@@ -32,6 +34,18 @@ If the comparison movie is missing or cannot be aligned, **Original / Motion** k
 In the Agent API, `mesh.reference_error` describes a recoverable original-movie problem. `mesh.error` reports a failure to display the animation itself. After fixing the movie, send `{"op":"mesh","action":"mode","mode":"source"}` and wait for the rendered state. A placement's `has_reference` flag describes its link to the study, independently of whether the movie can be decoded.
 
 Pinch or scroll over either picture to zoom in on a detail. Drag the enlarged picture to pan. Both pictures stay aligned. Press **Cmd-0** or choose Fit to reset the motion view. The Program and Source views keep their own framing. Click either picture to play or pause.
+
+To check a cutout, isolate its layer, pause where the detail is visible, then press **F**. Step through the motion against light and dark backgrounds to find halos. Use alpha to look for holes or stray opaque pixels. The viewer renders directly from artwork up to about two megapixels or the comparison size, whichever is larger. A small reference movie can stay small. Monitor backgrounds and framing never enter a placement or an export.
+
+The agent can request the same view. Wait for the frame after changing a layer or seeking. `mesh.state` reports `backdrop` (`dark`, `light`, `checkerboard` or `alpha`), `artwork_size` in pixels and `artwork_bounds` as normalized left, top, right and bottom edges. Bounds are null while the selection is unavailable or empty. Framing needs a visible selection and magnifies it up to 8×.
+
+```jsonl
+{"op":"mesh","action":"backdrop","value":"checkerboard"}
+{"op":"wait","rendered":true}
+{"op":"mesh","action":"frame_artwork"}
+{"op":"mesh","action":"backdrop","value":"alpha"}
+{"op":"mesh","action":"fit"}
+```
 
 Drag a parameter from 0% to 200% to scale its entire curve. Double-click to return to 100%. The signed number beside the gain shows its value at the playhead. Click a layer name to isolate it and click again to restore the stack. The eye changes visibility and exits isolation. Each shot keeps its playhead, gains, isolation and visibility while switching tabs. Closing discards unplaced preview changes. The source files stay unchanged.
 

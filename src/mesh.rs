@@ -125,11 +125,23 @@ pub enum Mode {
   Timeline,
 }
 
+/// A motion monitor setting, deliberately absent from saved animation controls.
+#[derive(Debug, Default, Clone, Copy, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum Backdrop {
+  #[default]
+  Dark,
+  Light,
+  Checkerboard,
+  Alpha,
+}
+
 #[derive(Clone, PartialEq)]
 pub struct Draw {
   pub shot: usize,
   pub frame: usize,
   pub mode: Mode,
+  pub backdrop: Backdrop,
   pub wire: bool,
   pub strengths: Vec<f32>,
   pub visible: Vec<bool>,
@@ -333,11 +345,25 @@ impl Shot {
     self.reference_size
   }
 
+  fn preview_size(&self) -> [u32; 2] {
+    // Tiny reference proxies are useful for scrubbing. Retain the detail
+    // in the original sprites up to a full HD surface when inspecting them.
+    let [w, h] = self.size;
+    let scale = (1920. * 1080. / (w * h) as f64).sqrt().min(1.);
+    let size = self.size.map(|n| (n as f64 * scale).round().max(1.) as u32);
+    if size[0] > self.reference_size[0] {
+      size
+    } else {
+      self.reference_size
+    }
+  }
+
   pub fn draw(&self, index: usize) -> Draw {
     Draw {
       shot: index,
       frame: 0,
       mode: Mode::default(),
+      backdrop: Backdrop::default(),
       wire: false,
       strengths: vec![1.; self.parameters.len()],
       visible: vec![true; self.layers.len()],
@@ -345,7 +371,7 @@ impl Shot {
     }
   }
 
-  fn blur(&self, frame: usize) -> f32 {
+  fn blur(&self, frame: usize, render_width: u32) -> f32 {
     let Some(f) = &self.focus else { return 0. };
     let end = f.clear_by.or(f.soft_by).unwrap();
     let fraction =
@@ -355,7 +381,7 @@ impl Shot {
     } else {
       fraction
     };
-    amount * f.sigma * self.reference_size[0] as f32 / self.size[0] as f32
+    amount * f.sigma * render_width as f32 / self.size[0] as f32
   }
 }
 

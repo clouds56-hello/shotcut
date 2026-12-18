@@ -96,7 +96,7 @@ int mesh_upload(void *object, const uint8_t *png, size_t length, uint32_t w, uin
 }
 
 int mesh_draw(void *object, const float *vertices, size_t count, const MeshDraw *draws,
-              size_t layers, float sigma, uint32_t transparent, uint8_t *pixels, size_t capacity) {
+              size_t layers, float sigma, uint8_t *pixels, size_t capacity) {
   @autoreleasepool {
     @try {
       MeshRenderer *r = (__bridge MeshRenderer *)object;
@@ -105,7 +105,7 @@ int mesh_draw(void *object, const float *vertices, size_t count, const MeshDraw 
       pass.colorAttachments[0].texture = r->canvas;
       pass.colorAttachments[0].loadAction = MTLLoadActionClear;
       pass.colorAttachments[0].storeAction = MTLStoreActionStore;
-      pass.colorAttachments[0].clearColor = transparent ? MTLClearColorMake(0,0,0,0) : MTLClearColorMake(0.03,0.04,0.055,1);
+      pass.colorAttachments[0].clearColor = MTLClearColorMake(0,0,0,0);
       id<MTLRenderCommandEncoder> encoder = [commands renderCommandEncoderWithDescriptor:pass];
       if (!encoder) return 0;
       if (count) {
@@ -143,6 +143,42 @@ int mesh_draw(void *object, const float *vertices, size_t count, const MeshDraw 
       return 1;
     } @catch(NSException *ex) { return 0; }
   }
+}
+
+// Flatten a premultiplied readback for display only. Measure the visible
+// artwork before adding the monitor background, excluding faint blur tails.
+void mesh_monitor(uint8_t *pixels, uint32_t w, uint32_t h, uint32_t backdrop, uint32_t *bounds) {
+  uint32_t l = w, t = h, r = 0, b = 0;
+  const uint32_t tile = MAX(8, MIN(w, h) / 32);
+  const uint8_t dark[] = {14, 10, 8};
+  for (uint32_t y = 0; y < h; ++y) {
+    uint8_t *p = pixels + (size_t)y*w*4;
+    const uint32_t row = y / tile;
+    for (uint32_t x = 0; x < w; ++x, p += 4) {
+      uint8_t a = p[3];
+      if (a >= 8) {
+        l = MIN(x, l);
+        t = MIN(y, t);
+        r = MAX(x + 1, r);
+        b = y + 1;
+      }
+      if (backdrop == 3) {
+        p[0] = p[1] = p[2] = a;
+      } else if (a < 255) {
+        uint8_t neutral = backdrop == 2 ? (((row ^ (x / tile)) & 1) ? 174 : 126) : 215;
+        for (int i = 0; i < 3; ++i) {
+          int shade = backdrop == 0 ? dark[i] : neutral;
+          int value = p[i] + (shade * (255 - a) + 127) / 255;
+          p[i] = MIN(255, value);
+        }
+      }
+      p[3] = 255;
+    }
+  }
+  bounds[0] = r ? l : 0;
+  bounds[1] = b ? t : 0;
+  bounds[2] = r;
+  bounds[3] = b;
 }
 
 // Read a short constant-rate, upright reference once. All seeks then use the

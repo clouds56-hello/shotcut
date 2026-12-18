@@ -8,6 +8,7 @@ use std::sync::{
 pub struct Picture {
   pub left: Option<Frame>,
   pub right: Frame,
+  pub bounds: Option<[f32; 4]>,
   pub reference_error: Option<String>,
 }
 
@@ -34,9 +35,10 @@ impl Loaded {
           .timeline
           .context("The timeline animation is no longer available.")?;
         placed.frame = draw.frame;
-        Some(self.device.render(shot, &placed, true)?)
+        placed.backdrop = draw.backdrop;
+        Some(self.device.inspect(shot, &placed, true)?.0)
       }
-      Mode::Rigid => Some(self.device.render(shot, draw, false)?),
+      Mode::Rigid => Some(self.device.inspect(shot, draw, false)?.0),
       Mode::Source => {
         // Cache failures too. A scrub through a broken comparison must
         // never decode a whole movie again on every frame.
@@ -64,9 +66,11 @@ impl Loaded {
         }
       }
     };
+    let (right, bounds) = self.device.inspect(shot, draw, true)?;
     Ok(Picture {
       left,
-      right: self.device.render(shot, draw, true)?,
+      right,
+      bounds,
       reference_error,
     })
   }
@@ -95,7 +99,7 @@ impl Worker {
               drop(cache.take());
               cache = Some(Loaded {
                 shot: draw.shot,
-                device: device::Device::load(shot)?,
+                device: device::Device::preview(shot)?,
                 reference: None,
               });
             }

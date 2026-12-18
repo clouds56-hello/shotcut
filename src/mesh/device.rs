@@ -27,7 +27,6 @@ unsafe extern "C" {
     draws: *const Packet,
     layers: usize,
     sigma: f32,
-    transparent: u32,
     pixels: *mut u8,
     capacity: usize,
   ) -> i32;
@@ -40,9 +39,10 @@ unsafe extern "C" {
     dest: *mut u8,
     capacity: usize,
   ) -> i32;
+  fn mesh_monitor(pixels: *mut u8, w: u32, h: u32, backdrop: u32, bounds: *mut u32);
 }
 
-pub(super) struct Device(NonNull<c_void>);
+pub(super) struct Device(NonNull<c_void>, [u32; 2]);
 
 impl Drop for Device {
   fn drop(&mut self) {
@@ -53,11 +53,21 @@ impl Drop for Device {
 
 impl Device {
   pub fn load(shot: &Shot) -> Result<Self> {
-    let [w, h] = shot.reference_size;
+    Self::with_size(shot, shot.reference_size)
+  }
+
+  pub fn preview(shot: &Shot) -> Result<Self> {
+    Self::with_size(shot, shot.preview_size())
+  }
+
+  fn with_size(shot: &Shot, [w, h]: [u32; 2]) -> Result<Self> {
     let code = include_bytes!("shader.metal");
     // SAFETY: the constructor copies the shader and owns its output surfaces.
     let handle = unsafe { mesh_create(code.as_ptr(), code.len(), w, h) };
-    let device = Self(NonNull::new(handle).context("Cannot start the Metal mesh renderer.")?);
+    let device = Self(
+      NonNull::new(handle).context("Cannot start the Metal mesh renderer.")?,
+      [w, h],
+    );
     for l in &shot.layers {
       let bytes = read(&l.file, 32 << 20)?;
       let w = l.bounds.width;
@@ -76,18 +86,20 @@ impl Device {
     Ok(device)
   }
 
-  pub fn render(&mut self, shot: &Shot, draw: &Draw, animated: bool) -> Result<Frame> {
-    self.render_alpha(shot, draw, animated, false)
-  }
-
-  pub(super) fn render_alpha(
+  pub fn inspect(
     &mut self,
     shot: &Shot,
     draw: &Draw,
     animated: bool,
-    transparent: bool,
-  ) -> Result<Frame> {
-    let [width, height] = shot.reference_size;
+  ) -> Result<(Frame, Option<[f32; 4]>)> {
+    let mut frame = self.render_alpha(shot, draw, animated)?;
+    let bounds = composite_monitor(&mut frame, draw.backdrop);
+    Ok((frame, bounds))
+  }
+
+  pub(super) fn render_alpha(&mut self, shot: &Shot, draw: &Draw, animated: bool) -> Result<Frame> {
+    let [width, height] = self.1;
+    let wire = animated && draw.wire && draw.backdrop != Backdrop::Alpha;
     let mut bgra = vec![0; width as usize * height as usize * 4];
     let mut vertices = Vec::new();
     let mut layers = Vec::new();
@@ -104,17 +116,13 @@ impl Device {
         count: vertices.len() as u32 - first,
         screen: l.screen as u32,
         opacity,
-        wire: if animated && draw.wire && l.mesh.is_some() {
-          0.77
-        } else {
-          0.
-        },
+        wire: if wire && l.mesh.is_some() { 0.77 } else { 0. },
       });
     }
-    let sigma = if animated && draw.wire {
+    let sigma = if wire {
       0.
     } else {
-      shot.blur(draw.frame)
+      shot.blur(draw.frame, width)
     };
     // SAFETY: the synchronous bridge receives the length of every input span
     // and validates the destination capacity before copying the GPU output.
@@ -126,7 +134,6 @@ impl Device {
         layers.as_ptr(),
         layers.len(),
         sigma,
-        transparent as u32,
         bgra.as_mut_ptr(),
         bgra.len(),
       )
@@ -138,6 +145,30 @@ impl Device {
       bgra,
     })
   }
+}
+
+pub(super) fn composite_monitor(frame: &mut Frame, backdrop: Backdrop) -> Option<[f32; 4]> {
+  let [w, h] = [frame.width, frame.height];
+  let kind = match backdrop {
+    Backdrop::Dark => 0,
+    Backdrop::Light => 1,
+    Backdrop::Checkerboard => 2,
+    Backdrop::Alpha => 3,
+  };
+  let mut bounds = [0; 4];
+  assert_eq!(frame.bgra.len(), 4 * w as usize * h as usize);
+  // SAFETY: the worker owns an exact BGRA buffer. The function writes
+  // four bounds and never retains either pointer.
+  unsafe { mesh_monitor(frame.bgra.as_mut_ptr(), w, h, kind, bounds.as_mut_ptr()) };
+  let [l, t, r, b] = bounds;
+  (l < r && t < b).then(|| {
+    [
+      l as f32 / w as f32,
+      t as f32 / h as f32,
+      r as f32 / w as f32,
+      b as f32 / h as f32,
+    ]
+  })
 }
 
 pub(super) fn reference(shot: &Shot) -> Result<Vec<u8>> {

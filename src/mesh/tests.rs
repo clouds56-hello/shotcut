@@ -63,6 +63,62 @@ fn missing_comparison_is_recoverable_but_cannot_redirect_outside_the_study() {
 }
 
 #[test]
+fn preview_uses_artwork_detail_independently_of_the_movie() {
+  let book = study(|_, scene| {
+    scene["size"] = json!([3840, 2160]);
+    scene["focus"] = json!({"hold_through": 0, "clear_by": 1, "sigma": 24});
+  })
+  .unwrap();
+  let s = &book.shots[0];
+  assert_eq!(s.preview_size(), [1920, 1080]);
+  assert_eq!(s.reference_size(), [160, 90]);
+  assert_eq!(s.blur(0, s.preview_size()[0]), 12.);
+  assert_eq!(s.blur(0, s.reference_size()[0]), 1.);
+  assert_eq!(s.blur(1, s.preview_size()[0]), 0.);
+  let smaller = study(|_, scene| scene["size"] = json!([80, 45])).unwrap();
+  assert_eq!(smaller.shots[0].preview_size(), [160, 90]);
+}
+
+#[test]
+fn backdrop_preserves_premultiplied_edges_and_measures_only_artwork() {
+  for backdrop in [
+    Backdrop::Dark,
+    Backdrop::Light,
+    Backdrop::Checkerboard,
+    Backdrop::Alpha,
+  ] {
+    let mut frame = crate::render::Frame {
+      width: 16,
+      height: 2,
+      bgra: vec![0; 128],
+    };
+    frame.bgra[0..4].copy_from_slice(&[1, 2, 3, 4]);
+    frame.bgra[8..12].copy_from_slice(&[0, 64, 128, 128]);
+    frame.bgra[124..128].copy_from_slice(&[34, 45, 56, 255]);
+    let b = device::composite_monitor(&mut frame, backdrop);
+    assert_eq!(b, Some([0.125, 0., 1., 1.]));
+    let edge = match backdrop {
+      Backdrop::Dark => [7, 69, 132, 255],
+      Backdrop::Light => [107, 171, 235, 255],
+      Backdrop::Checkerboard => [63, 127, 191, 255],
+      Backdrop::Alpha => [128, 128, 128, 255],
+    };
+    assert_eq!(frame.bgra[8..12], edge);
+    if backdrop == Backdrop::Checkerboard {
+      assert_eq!(frame.bgra[32..36], [174, 174, 174, 255]);
+    }
+    if backdrop == Backdrop::Alpha {
+      assert_eq!(frame.bgra[0..4], [4, 4, 4, 255]);
+      assert_eq!(frame.bgra[124..128], [255; 4]);
+    } else {
+      assert_eq!(frame.bgra[124..128], [34, 45, 56, 255]);
+    }
+    frame.bgra.fill(0);
+    assert_eq!(device::composite_monitor(&mut frame, backdrop), None);
+  }
+}
+
+#[test]
 fn offsets_are_applied_before_anchor_rotation_and_scale() {
   let book = study(|_, _| {}).unwrap();
   let s = &book.shots[0];

@@ -4,6 +4,31 @@ use gpui::{PathBuilder, point};
 
 const CURVES: [u32; 4] = [0x6bdcc6, 0xffbe75, 0xaea5ff, 0x8abcf9];
 
+fn backdrop_control(value: Backdrop) -> (Icon, &'static str, Backdrop) {
+  match value {
+    Backdrop::Dark => (
+      Icon::Dark,
+      "Dark background · Switch to light    B",
+      Backdrop::Light,
+    ),
+    Backdrop::Light => (
+      Icon::Light,
+      "Light background · Switch to checkerboard    B",
+      Backdrop::Checkerboard,
+    ),
+    Backdrop::Checkerboard => (
+      Icon::Checkerboard,
+      "Checkerboard · Show alpha    B",
+      Backdrop::Alpha,
+    ),
+    Backdrop::Alpha => (
+      Icon::Alpha,
+      "Alpha · Return to dark background    B",
+      Backdrop::Dark,
+    ),
+  }
+}
+
 fn action_button(
   view: &Review,
   id: &'static str,
@@ -96,13 +121,6 @@ impl Review {
     self.apply_mesh(Action::Open, w, cx)
   }
 
-  fn fit_motion(&mut self, cx: &mut Context<Self>) {
-    if let Some(p) = &mut self.mesh {
-      p.viewport = Default::default();
-      cx.notify();
-    }
-  }
-
   fn mesh_key(&mut self, e: &gpui::KeyDownEvent, w: &mut Window, cx: &mut Context<Self>) {
     let Some(p) = &self.mesh else { return };
     let k = &e.keystroke;
@@ -114,7 +132,7 @@ impl Review {
       return;
     }
     if k.modifiers.platform && k.key == "0" {
-      self.fit_motion(cx);
+      self.apply_mesh(Action::Fit, w, cx);
       cx.stop_propagation();
       return;
     }
@@ -133,7 +151,11 @@ impl Review {
       "l" if !e.is_held => Action::Loop {
         enabled: !p.looping,
       },
-      "w" if !e.is_held => Action::Wire {
+      "b" if !e.is_held => Action::Backdrop {
+        value: backdrop_control(p.draw.backdrop).2,
+      },
+      "f" if !e.is_held && p.artwork_bounds().is_some() => Action::FrameArtwork,
+      "w" if !e.is_held && p.draw.backdrop != Backdrop::Alpha => Action::Wire {
         enabled: !p.draw.wire,
       },
       "r" if !e.is_held => Action::Reset,
@@ -290,6 +312,7 @@ impl Review {
     let s = p.shot();
     let n = p.current_frame();
     let rigged = s.layers.iter().filter(|l| l.grid().is_some()).count();
+    let alpha = p.draw.backdrop == Backdrop::Alpha;
     div()
       .flex()
       .flex_col()
@@ -312,13 +335,20 @@ impl Review {
               self,
               "mesh-wire",
               Icon::Mesh,
-              p.draw.wire,
-              "Show mesh edges    W",
+              p.draw.wire && !alpha,
+              if alpha {
+                "Switch out of alpha to show mesh edges    B"
+              } else {
+                "Show mesh edges    W"
+              },
             )
-            .on_click(cx.listener(|v, _, w, cx| {
-              let enabled = !v.mesh.as_ref().unwrap().draw.wire;
-              v.apply_mesh(Action::Wire { enabled }, w, cx)
-            })),
+            .when(alpha, |b| b.opacity(0.4).cursor_default())
+            .when(!alpha, |b| {
+              b.on_click(cx.listener(|v, _, w, cx| {
+                let enabled = !v.mesh.as_ref().unwrap().draw.wire;
+                v.apply_mesh(Action::Wire { enabled }, w, cx)
+              }))
+            }),
           )
           .child(
             action_button(
@@ -529,6 +559,8 @@ impl Review {
             r.child(frame_panel(
               match mode {
                 Mode::Source => "ORIGINAL",
+                Mode::Timeline if p.draw.backdrop == Backdrop::Alpha => "TIMELINE · ALPHA",
+                _ if p.draw.backdrop == Backdrop::Alpha => "RIGID · ALPHA",
                 Mode::Timeline => "TIMELINE",
                 _ => "RIGID",
               },
@@ -537,7 +569,13 @@ impl Review {
             ))
           })
           .child(frame_panel(
-            if mode == Mode::Timeline {
+            if p.draw.backdrop == Backdrop::Alpha {
+              if mode == Mode::Timeline {
+                "PREVIEW · ALPHA"
+              } else {
+                "MOTION · ALPHA"
+              }
+            } else if mode == Mode::Timeline {
               "PREVIEW"
             } else {
               "MOTION"
@@ -582,6 +620,8 @@ impl Review {
     let sec = time / s.rate;
     let clock = format!("SRC {:02}:{:02}:{:02}", sec / 60, sec % 60, time % s.rate);
     let pending = p.waiting() && !p.playing();
+    let (background_icon, background_tip, next) = backdrop_control(p.draw.backdrop);
+    let can_frame = p.artwork_bounds().is_some();
     div()
       .flex_1()
       .min_w(px(0.))
@@ -646,7 +686,7 @@ impl Review {
                 false,
                 "Fit motion preview    ⌘0",
               )
-              .on_click(cx.listener(|v, _, _, cx| v.fit_motion(cx))),
+              .on_click(cx.listener(|v, _, w, cx| v.apply_mesh(Action::Fit, w, cx))),
             )
           })
           .when(pending, |r| {
@@ -764,6 +804,35 @@ impl Review {
               ),
             )
           })
+          .child(
+            action_button(
+              self,
+              "mesh-backdrop",
+              background_icon,
+              p.draw.backdrop != Backdrop::Dark,
+              background_tip,
+            )
+            .on_click(
+              cx.listener(move |v, _, w, cx| v.apply_mesh(Action::Backdrop { value: next }, w, cx)),
+            ),
+          )
+          .child(
+            action_button(
+              self,
+              "mesh-frame-artwork",
+              Icon::FrameArtwork,
+              false,
+              if can_frame {
+                "Frame visible artwork    F"
+              } else {
+                "No visible artwork on this frame"
+              },
+            )
+            .when(!can_frame, |b| b.opacity(0.4).cursor_default())
+            .when(can_frame, |b| {
+              b.on_click(cx.listener(|v, _, w, cx| v.apply_mesh(Action::FrameArtwork, w, cx)))
+            }),
+          )
           .child(
             div()
               .flex()

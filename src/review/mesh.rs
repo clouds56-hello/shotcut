@@ -1,7 +1,7 @@
 //! A separate viewing surface. No timeline placement, draft or source file is
 //! modified when switching shots, changing motion gains or isolating layers.
 use super::*;
-use crate::mesh::{Book, Draw, Mode, Picture, Shot, Worker};
+use crate::mesh::{Backdrop, Book, Draw, Mode, Picture, Shot, Worker};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{
@@ -21,6 +21,8 @@ struct Pair {
   timeline: Option<Draw>,
   left: Option<Image>,
   right: Image,
+  artwork_size: [u32; 2],
+  bounds: Option<[f32; 4]>,
   reference_error: Option<String>,
 }
 
@@ -62,6 +64,11 @@ enum Action {
   Mode {
     mode: Mode,
   },
+  Backdrop {
+    value: Backdrop,
+  },
+  FrameArtwork,
+  Fit,
   Wire {
     enabled: bool,
   },
@@ -163,6 +170,7 @@ impl Panel {
     self.shown.as_ref().filter(|p| {
       p.request.shot == self.draw.shot
         && p.request.mode == self.draw.mode
+        && p.request.backdrop == self.draw.backdrop
         && p.timeline == self.timeline
         && self.error.is_none()
     })
@@ -170,6 +178,22 @@ impl Panel {
 
   fn reference_error(&self) -> Option<&str> {
     self.current_pair()?.reference_error.as_deref()
+  }
+
+  fn artwork_bounds(&self) -> Option<[f32; 4]> {
+    let pair = self.current_pair()?;
+    let d = &pair.request;
+    // Playback can present a frame behind the clock. Only frame the
+    // displayed pixels, and never use bounds from an earlier selection.
+    if d.frame != self.current_frame()
+      || d.solo != self.draw.solo
+      || d.visible != self.draw.visible
+      || d.strengths != self.draw.strengths
+      || d.wire != self.draw.wire
+    {
+      return None;
+    }
+    pair.bounds
   }
 
   fn remove_pair(&mut self, cx: &mut App) {
@@ -187,6 +211,8 @@ impl Panel {
       request: d,
       timeline: self.timeline.clone(),
       left: pic.left.map(image),
+      artwork_size: [pic.right.width, pic.right.height],
+      bounds: pic.bounds,
       right: image(pic.right),
       reference_error: pic.reference_error,
     });
@@ -271,6 +297,10 @@ impl Panel {
         let mut next = self.stored[index].clone();
         next.mode = self.draw.mode;
         next.wire = self.draw.wire;
+        next.backdrop = self.draw.backdrop;
+        if self.draw.shot != index {
+          self.viewport = Default::default();
+        }
         self.draw = next;
         self.start = None;
       }
@@ -302,6 +332,18 @@ impl Panel {
         self.retry_reference =
           mode == Mode::Source && (self.draw.mode != mode || self.reference_error().is_some());
         self.draw.mode = mode;
+      }
+      Action::Backdrop { value } => self.draw.backdrop = value,
+      Action::Fit => self.viewport = Default::default(),
+      Action::FrameArtwork => {
+        let [l, t, r, b] = self
+          .artwork_bounds()
+          .ok_or("No visible artwork on this frame.")?;
+        self.viewport = self.viewport.updated(viewer::Change {
+          zoom: Some((0.86 / (r - l).max(b - t)).clamp(1., viewer::MAX_ZOOM)),
+          center: Some([(l + r) * 0.5, (t + b) * 0.5]),
+          ..Default::default()
+        })?;
       }
       Action::Wire { enabled } => self.draw.wire = enabled,
       Action::Loop { enabled } => self.looping = enabled,
@@ -402,6 +444,8 @@ impl Panel {
       "attached": true, "open": true, "shot": s.id, "frame": frame, "frames": s.frames,
       "source_frame": frame+s.start_frame, "rate": s.rate, "mode": d.mode,
       "playing": self.playing(), "loop": self.looping, "wire": d.wire,
+      "backdrop":d.backdrop, "artwork_bounds":self.artwork_bounds(),
+      "artwork_size":self.current_pair().map(|p|p.artwork_size),
       "pending": self.waiting(), "error": self.error, "reference_error": self.reference_error(),
       "solo": d.solo.map(|i| &s.layers[i].id),
       "hidden": hidden, "strengths": strengths,

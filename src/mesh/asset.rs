@@ -145,6 +145,6 @@ impl Animator {
     self.draw.frame = (crate::render::clock::frame_at_rate(ms as u64, self.shot.rate as u64)
       as usize)
       .min(self.shot.frames - 1);
-    self.device.render_alpha(&self.shot, &self.draw, true, true)
+    self.device.render_alpha(&self.shot, &self.draw, true)
   }
 }

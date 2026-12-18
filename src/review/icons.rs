@@ -99,6 +99,11 @@ pub(super) enum Icon {
   TitleSafe,
   ZoomIn,
   ZoomFrames,
+  FrameArtwork,
+  Dark,
+  Light,
+  Checkerboard,
+  Alpha,
   PlayheadLeft,
   PlayheadRight,
   FixedPlayhead,
@@ -319,6 +324,17 @@ impl Icon {
       Self::Fit => glyph!("M2 4v12 M18 4v12 M5 10h10 M8 7l-3 3 3 3 M12 7l3 3-3 3"),
       Self::RestoreZoom => glyph!("M2 2v5h5 M2 7a6.5 6.5 0 1 1 1 5 M13 13l5 5"),
       Self::ZoomFrames => glyph!("M2 4h16v12H2z M2 7h16 M6 4v3 M10 4v3 M14 4v3 M7 7v9 M13 7v9"),
+      Self::FrameArtwork => glyph!("M2 7V3h4 M14 3h4v4 M18 13v4h-4 M6 17H2v-4 M6 7h8v6H6z"),
+      Self::Dark => glyph!("M17.7 11A7.8 7.8 0 1 1 9 2.3a6.7 6.7 0 0 0 8.7 8.7Z"),
+      Self::Light => glyph!(
+        "M14 10a4 4 0 1 1-8 0 4 4 0 1 1 8 0 M10 1v2 M10 17v2 M1 10h2 M17 10h2 M4 4l1 1 M15 15l1 1 M4 16l1-1 M15 5l1-1"
+      ),
+      Self::Checkerboard => {
+        glyph!("M3 3h14v14H3z M3 10h14 M10 3v14 M3 7l4-4 M6 10l4-4 M10 14l4-4 M13 17l4-4")
+      }
+      Self::Alpha => {
+        glyph!("M18 10a8 8 0 1 1-16 0 8 8 0 1 1 16 0 M10 2v16 M7.5 3v14 M5 4v12 M3 7v6")
+      }
       Self::PlayheadLeft => glyph!("M2 2h6v3L5 8 2 5z M5 8v10 M18 12H9l3-3 M9 12l3 3"),
       Self::PlayheadRight => glyph!("M12 2h6v3l-3 3-3-3z M15 8v10 M2 12h9l-3-3 M11 12l-3 3"),
       Self::FixedPlayhead => glyph!(
