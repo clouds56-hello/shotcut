@@ -240,7 +240,10 @@ impl Review {
         bar.child(tab(
           "studio-program",
           "Program",
-          program && self.layer_comparison().is_none() && self.output_comparison().is_none(),
+          program
+            && self.layer_comparison().is_none()
+            && self.output_comparison().is_none()
+            && self.solo_tracks().is_empty(),
           View::Program,
           "Watch the edited sequence on its own",
         ))
@@ -319,7 +322,9 @@ impl Review {
         },
       )
       .when(self.source_proxy(), |bar| bar.child(proxy_label()))
-      .child(if let Some(status) = self.scene_readout(space) {
+      .child(if !self.solo_tracks().is_empty() {
+        self.solo_exit(space, cx).into_any_element()
+      } else if let Some(status) = self.scene_readout(space) {
         div()
           .flex_1()
           .min_w(px(0.))

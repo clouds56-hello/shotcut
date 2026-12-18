@@ -1,7 +1,7 @@
 //! Inspect the picture the reviewer is actually looking at. Picking is a
 //! transient tool, independent of sequence history and panel bookmarks.
 use super::{
-  layers::{measured, rows},
+  layers::{measured, monitored_rows},
   view::{layer_color, surface_at},
   *,
 };
@@ -55,9 +55,10 @@ pub(super) fn hits<'a>(
   point: [f32; 2],
   coverage: Option<&Coverage>,
   clips: &[Clip],
+  solo: &[String],
 ) -> Vec<Hit<'a>> {
   let camera = stage.camera_at(at);
-  rows(stage, at, false)
+  monitored_rows(stage, at, false, solo)
     .into_iter()
     .filter_map(|row| {
       if row.hidden || row.behind {
@@ -278,7 +279,14 @@ impl Review {
     let Some(stage) = self.tape.recipe.scene.as_deref() else {
       return;
     };
-    let hits = hits(stage, at, point, Some(coverage), &self.library.clips);
+    let hits = hits(
+      stage,
+      at,
+      point,
+      Some(coverage),
+      &self.library.clips,
+      self.solo_tracks(),
+    );
     let count = hits.len();
     let index = self
       .current_pick()
@@ -335,7 +343,7 @@ impl Review {
       }
     } else if last.is_some_and(|p| p.count == 0) {
       "No layer here".into()
-    } else if let Some(row) = rows(stage, at, false)
+    } else if let Some(row) = monitored_rows(stage, at, false, self.solo_tracks())
       .into_iter()
       .find(|r| r.id() == selected && !r.hidden && !r.behind)
     {

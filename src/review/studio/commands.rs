@@ -400,6 +400,7 @@ impl Review {
           }
           let tab = self.tabs.get_mut(id).expect("resolved sequence");
           tab.tape.output_comparison = None;
+          tab.tape.layers.solo_tracks.clear();
           tab.bookmark.monitor = view;
           cx.notify();
           return Ok(json!({"sequence_id":id,"view":view,"background":true}));

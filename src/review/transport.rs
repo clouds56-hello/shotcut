@@ -176,6 +176,9 @@ impl Review {
         self.tape.layers.picker = Default::default();
         cx.stop_propagation();
         cx.notify();
+      } else if !searching && !self.solo_tracks().is_empty() {
+        self.set_solo_tracks(Vec::new(), cx);
+        cx.stop_propagation();
       } else if !searching && !self.comparison.active() && self.active_panels().viewer_tools {
         self.toggle_viewer_tools(cx);
         cx.stop_propagation();

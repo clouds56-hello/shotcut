@@ -218,7 +218,7 @@ impl Review {
     }
     if let Some(t) = target {
       self.studio.video_preview = Some(Preview::start(
-        self.render_plan(None, false),
+        self.monitor_plan(false),
         t,
         self.timeline_resolution().still_width(),
       ));

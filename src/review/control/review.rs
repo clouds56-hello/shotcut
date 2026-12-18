@@ -33,6 +33,7 @@ pub(super) struct Filter {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct View {
+  solo_tracks: Option<Vec<String>>,
   source_tape: Option<bool>,
   filmstrips: Option<bool>,
   waveforms: Option<bool>,
@@ -221,6 +222,9 @@ impl Review {
     window: &mut Window,
     cx: &mut Context<Self>,
   ) -> Result<(), String> {
+    if let Some(ids) = &view.solo_tracks {
+      self.validate_solo(ids)?;
+    }
     if view.source_tape.is_some() || view.filmstrips.is_some() {
       self.require_review()?;
     }
@@ -553,6 +557,9 @@ impl Review {
     }
     if view.fixed_playhead == Some(true) && matches!(zoom, Some(tape::Zoom::Fit)) {
       self.set_fixed_playhead(true);
+    }
+    if let Some(ids) = view.solo_tracks {
+      self.set_solo_tracks(ids, cx);
     }
     Ok(())
   }

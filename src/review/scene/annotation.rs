@@ -190,10 +190,17 @@ impl Review {
       .pick_coverage(at)
       .ok_or("Pause on a layered Program frame and wait for it to load.")?;
     let stage = self.tape.recipe.scene.as_deref().ok_or("No composition.")?;
-    let hit = pick::hits(stage, at, point, Some(coverage), &self.library.clips)
-      .into_iter()
-      .find(|hit| id.is_none_or(|id| id == hit.id))
-      .ok_or("No matching layer at this point in Program.")?;
+    let hit = pick::hits(
+      stage,
+      at,
+      point,
+      Some(coverage),
+      &self.library.clips,
+      self.solo_tracks(),
+    )
+    .into_iter()
+    .find(|hit| id.is_none_or(|id| id == hit.id))
+    .ok_or("No matching layer at this point in Program.")?;
     let row = rows(stage, at, false)
       .into_iter()
       .find(|r| r.id() == hit.id)

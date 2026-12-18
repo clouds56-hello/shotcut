@@ -470,7 +470,11 @@ impl Review {
         overlays.poster_span(left..right, pixel(start)..pixel(end))
       };
       let tiles = if still {
-        None
+        if preview && thumbnails == TimelineThumbnails::Filmstrip {
+          grid.still_tiles(span, frame_height * 16. / 9.)
+        } else {
+          None
+        }
       } else if show && thumbnails == TimelineThumbnails::HeadTail {
         let area = poster_area();
         // Sample the same edit edges even when the thumbnails move inward.
@@ -503,6 +507,28 @@ impl Review {
           .absolute()
           .top_0()
           .left(px(visible.start - left)),
+        )
+      } else if still && let (Some(tiles), Some(frame)) = (&tiles, &image) {
+        let area = poster_area();
+        let inset = area.start - left;
+        cell.child(
+          div()
+            .absolute()
+            .top_0()
+            .left(px(inset))
+            .h(px(frame_height))
+            .w(px((area.end - area.start - 1.).max(1.)))
+            .overflow_hidden()
+            .children(tiles.iter().map(|tile| {
+              div()
+                .absolute()
+                .top_0()
+                .left(px(tile.left - inset))
+                .w(px((tile.width - 1.).max(1.)))
+                .h_full()
+                .bg(rgb(BASE))
+                .child(fitted_frame(frame.clone()))
+            })),
         )
       } else if still {
         let area = poster_area();

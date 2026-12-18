@@ -74,6 +74,7 @@ impl Review {
       .tape
       .layers;
     layers.clear_pair();
+    layers.solo_tracks.clear();
     layers.picker = Default::default();
     self.show_match(id, time, View::Program, cx);
     self.select_timeline(cx);

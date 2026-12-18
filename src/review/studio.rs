@@ -352,6 +352,10 @@ impl Review {
     self.studio.previous.unwrap_or(self.studio.view)
   }
 
+  pub(super) fn holding_source(&self) -> bool {
+    self.studio.previous.is_some()
+  }
+
   pub(super) fn inspection_view(&self, framing: bool) -> View {
     if self.preview.is_none() {
       return if framing { View::Framing } else { View::Source };
@@ -390,10 +394,11 @@ impl Review {
     // Choosing a different monitor leaves the temporary render comparison.
     // Holding the original only hides it until the key is released.
     self.tape.output_comparison = None;
+    self.tape.layers.solo_tracks.clear();
     self.switch_monitor(view, cx);
   }
 
-  fn switch_monitor(&mut self, view: View, cx: &mut Context<Self>) {
+  pub(super) fn switch_monitor(&mut self, view: View, cx: &mut Context<Self>) {
     if self.comparison.active() {
       return;
     }
@@ -611,7 +616,7 @@ impl Review {
         }
       });
     let build = || -> Result<Monitor, String> {
-      let plan = self.render_plan(None, rate == 1.)?;
+      let plan = self.monitor_plan(rate == 1.)?;
       let cache = if rate == 1. {
         self.studio_dir("cache")?
       } else {
@@ -652,6 +657,7 @@ impl Review {
     };
     match build() {
       Ok(mut monitor) => {
+        monitor.solo_tracks = self.solo_tracks().to_vec();
         monitor.frames = self
           .versions
           .as_ref()

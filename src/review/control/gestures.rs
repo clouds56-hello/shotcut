@@ -624,7 +624,16 @@ impl Review {
     };
     let (control, shift_click) = match control.strip_prefix("shift-") {
       Some(
-        id @ ("studio-a" | "studio-b" | "studio-readout" | "v1-marker-first" | "hidden-ranges"),
+        id @ ("studio-a"
+        | "studio-b"
+        | "studio-readout"
+        | "v1-marker-first"
+        | "hidden-ranges"
+        | "scene-primary-eye"
+        | "scene-track-eye"
+        | "scene-eye"
+        | "scene-placement-eye"
+        | "scene-selected-eye"),
       ) => (id, true),
       _ => (control, false),
     };

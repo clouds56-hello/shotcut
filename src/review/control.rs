@@ -652,6 +652,8 @@ impl Review {
     view["layer_picker"] = json!(self.picking_layer());
     view["layer_pick"] = json!(self.pick_state());
     view["layer_comparison"] = json!(self.layer_comparison());
+    view["solo_tracks"] = json!(self.solo_tracks());
+    view["solo_gap"] = json!(self.solo_gap());
     view["layer_contribution"] = json!(self.layer_contribution());
     view["layer_background"] = self.layer_background_state();
     view["pin_preview"] = json!(self.pin_preview_state());
@@ -1090,6 +1092,7 @@ impl Review {
           "marks_actions":["in","out","go_in","go_out","adjust","clear","set","marker","next","previous","play","loop"],
           "transport_actions":playback::TRANSPORT, "cut_actions":playback::CUTS,
         });
+        capabilities["solo_tracks"] = json!(true);
         capabilities["export_audio"] = json!(["mix", "copy_music"]);
         capabilities["scene_actions"] = json!([
           "list",

@@ -65,6 +65,12 @@ impl Strip {
   ) -> Vec<Tile> {
     let range = p.start_ms..p.end_ms.min(self.view.duration());
     let cell = self.height * wide.unwrap_or(16. / 9.).min(10.);
+    if still
+      && self.mode == TimelineThumbnails::Filmstrip
+      && let Some(tiles) = self.grid.still_tiles(range.clone(), cell)
+    {
+      return tiles;
+    }
     if !still && self.mode == TimelineThumbnails::HeadTail {
       return self.grid.head_tail(range, |at| at, span, cell);
     }

@@ -5,6 +5,9 @@ use super::*;
 mod gap;
 #[path = "scene/inputs.rs"]
 mod inputs;
+#[cfg(feature = "visual-tests")]
+#[path = "scene/solo.rs"]
+mod solo;
 #[path = "scene/values.rs"]
 mod values;
 

@@ -13,6 +13,8 @@ pub(in crate::review) struct LayerBookmark {
   #[serde(default, skip_serializing_if = "std::ops::Not::not")]
   properties: bool,
   compared: Option<String>,
+  #[serde(skip_serializing_if = "Vec::is_empty")]
+  solo_tracks: Vec<String>,
   #[serde(skip_serializing_if = "std::ops::Not::not")]
   contribution: bool,
   #[serde(skip_serializing_if = "background::Background::is_grid")]
@@ -33,6 +35,7 @@ pub(in crate::review) struct Selection {
   pub(in crate::review) inspected_note: Option<notes::NoteInspection>,
   pub(in crate::review) pool_query: Option<String>,
   pub(in crate::review) compared: Option<String>,
+  pub(in crate::review) solo_tracks: Vec<String>,
   pub(super) contribution: bool,
   pub(super) background: background::Background,
   pub(super) pin_preview: Option<Box<super::compare::PinPreview>>,
@@ -81,6 +84,7 @@ impl Selection {
       show_all: self.show_all,
       properties: self.properties,
       compared: self.compared.clone(),
+      solo_tracks: self.solo_tracks.clone(),
       contribution: self.contribution,
       background: self.background,
     }
@@ -93,6 +97,7 @@ impl Selection {
     self.background = saved.background;
     self.contribution = saved.contribution;
     self.selected = saved.selected.clone();
+    self.solo_tracks.clone_from(&saved.solo_tracks);
     self.compared = if saved.open {
       saved.compared.clone()
     } else {
@@ -119,6 +124,10 @@ impl Selection {
       self.compared = None;
     }
     self.contribution &= self.compared.is_some();
+    self.solo_tracks.retain(|id| {
+      self.compared.is_none()
+        && stage.is_some_and(|s| id == "primary" || s.tracks.iter().any(|t| t.id == *id))
+    });
     if let Some(id) = &self.selected
       && !matches!(id.as_str(), "primary" | "camera")
       && !stage.is_some_and(|s| s.entries().any(|p| p.id == *id))
@@ -209,6 +218,15 @@ impl Row<'_> {
 }
 
 pub(super) fn rows(stage: &Stage, at: u64, all: bool) -> Vec<Row<'_>> {
+  monitored_rows(stage, at, all, &[])
+}
+
+pub(super) fn monitored_rows<'a>(
+  stage: &'a Stage,
+  at: u64,
+  all: bool,
+  solo: &[String],
+) -> Vec<Row<'a>> {
   let camera = stage.camera_at(at);
   let pose = stage.primary.pose_at(at);
   let mut rows = vec![Row {
@@ -216,7 +234,7 @@ pub(super) fn rows(stage: &Stage, at: u64, all: bool) -> Vec<Row<'_>> {
     layer: None,
     active: true,
     depth: stage.primary.sort_depth(&pose, camera, true),
-    hidden: stage.primary.hidden || pose.opacity == 0.,
+    hidden: solo::hidden(solo, "primary", stage.primary.hidden) || pose.opacity == 0.,
     behind: pose
       .project(camera, stage.primary.world, 16. / 9.)
       .behind_camera(),
@@ -231,7 +249,7 @@ pub(super) fn rows(stage: &Stage, at: u64, all: bool) -> Vec<Row<'_>> {
         layer: Some((t, p)),
         active: local.is_some(),
         depth: p.surface.sort_depth(&pose, camera, false),
-        hidden: t.hidden || p.surface.hidden || pose.opacity == 0.,
+        hidden: solo::hidden(solo, &t.id, t.hidden) || p.surface.hidden || pose.opacity == 0.,
         behind: local.is_some()
           && pose
             .project(camera, p.surface.world, 16. / 9.)

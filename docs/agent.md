@@ -884,6 +884,10 @@ Before a write, you can pass the reviewed timeline's `cursor.timeline` as `if_ti
 
 ## Review and transport
 
+Check `capabilities.solo_tracks`. Use `{"op":"view","solo_tracks":["primary","titles"]}` to inspect V1 together with the upper track whose ID is `titles`. Read IDs with `{"op":"scene","action":"list"}`. Each call replaces the selection on the open sequence. A duplicate or unknown ID fails the request. Use `{"op":"view","solo_tracks":[]}` to exit. This affects only the monitor. Frame and movie exports, revision comparisons, nested sequences and saved visibility continue to use the authored composition.
+
+Read `state.view.solo_tracks` for the displayed track IDs and `state.view.solo_gap` for a selection without any enabled placement here. Solo can reveal a hidden track while keeping individually hidden placements off. The selected IDs survive a reorder or a tab switch. A removed track leaves the selection. With a point, `scene.sample` reports hits on the displayed tracks and identifies them in `solo_tracks`. Its layer switches and `composite_order` still describe the edit.
+
 Each line is one command. The viewer accepts the same operations from the CLI and a socket client.
 
 ```jsonl

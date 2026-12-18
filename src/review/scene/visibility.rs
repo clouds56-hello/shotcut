@@ -29,6 +29,8 @@ impl Target {
 }
 
 struct Eye<'a> {
+  number: usize,
+  track: &'a str,
   preview: Option<&'a str>,
   target: Target,
   hidden: bool,
@@ -41,6 +43,8 @@ impl<'a> Eye<'a> {
     let action = if hidden { "Show" } else { "Hide" };
     let target = track.map_or(Target::Primary, |t| Target::Track(t.id.clone()));
     Self {
+      number,
+      track: track.map_or("primary", |t| &t.id),
       preview: match track {
         Some(t) if t.placements.is_empty() => None,
         Some(t) => Some(&t.id),
@@ -66,6 +70,8 @@ impl<'a> Eye<'a> {
       )
     };
     Self {
+      number,
+      track: &t.id,
       preview: p.local(at).map(|_| t.id.as_str()),
       target: Target::Placement(p.id.clone()),
       hidden: hidden || t.hidden,
@@ -76,18 +82,41 @@ impl<'a> Eye<'a> {
 
   fn button(self, view: &Review, id: (&'static str, usize), cx: &Context<Review>) -> Stateful<Div> {
     let Self {
+      number,
+      track,
       preview,
       target,
       hidden,
       disabled,
       mut tip,
     } = self;
+    let solo = view.solo_tracks();
+    let soloing = !solo.is_empty();
+    let selected = soloing && !solo::hidden(solo, track, false);
+    let can_solo = view.can_solo();
+    let track = track.to_owned();
     let available = view.can_trim() && !view.comparison.active();
-    let enabled = !disabled && available;
+    let enabled = if soloing {
+      can_solo
+    } else {
+      !disabled && available && !view.holding_source()
+    };
     let preview = preview.filter(|_| available).map(str::to_owned);
-    if !available && !disabled {
+    if soloing {
+      tip = match (selected, solo.len()) {
+        (true, 1) => "Exit solo    Esc".into(),
+        (true, _) => format!("Remove V{number} from solo"),
+        _ => format!("Add V{number} to solo"),
+      };
+      tip.push_str("    Preview only. Saved visibility is unchanged.");
+    } else if can_solo {
+      tip.push_str(&format!(
+        "    Shift-click to solo V{number} without editing"
+      ));
+    } else if !available && !disabled {
       tip.push_str("    Editing unavailable in this view");
-    } else if let Some(track) = &preview {
+    }
+    if let Some(track) = &preview {
       tip.push_str(
         if view.layer_comparison() == Some(track) && view.tape.layers.contribution {
           "    Option-click to close comparison"
@@ -96,21 +125,30 @@ impl<'a> Eye<'a> {
         },
       );
     }
+    let crossed = if soloing { !selected } else { hidden };
     icon_button(
       id,
-      if hidden { Icon::Hidden } else { Icon::Original },
-      hidden,
+      if crossed {
+        Icon::Hidden
+      } else {
+        Icon::Original
+      },
+      if soloing { selected } else { hidden },
       tip,
     )
     .w(px(22.))
     .h(px(20.))
-    .when(!enabled, |b| b.opacity(0.45).cursor_default())
-    .when(enabled || preview.is_some(), |b| {
+    .when(!enabled || (soloing && !selected), |b| b.opacity(0.55))
+    .when(!enabled && !can_solo, |b| b.cursor_default())
+    .when(enabled || preview.is_some() || can_solo, |b| {
       b.on_click(cx.listener(move |v, event: &gpui::ClickEvent, w, cx| {
         if event.modifiers().alt {
           if let Some(track) = &preview {
             v.preview_visibility(track.clone(), w, cx);
           }
+        } else if event.modifiers().shift || soloing {
+          v.toggle_solo(track.clone(), cx);
+          v.focus_player(w, cx);
         } else if enabled {
           v.scene_change(target.change(!hidden), cx);
         }
@@ -176,6 +214,7 @@ impl Review {
       && !self.comparing_versions()
       && self.layer_comparison().is_none()
       && self.output_comparison().is_none()
+      && self.solo_tracks().is_empty()
       && self
         .tape
         .recipe

@@ -184,6 +184,19 @@ impl FrameGrid {
     self.sample_tiles(clip, source_at, width, None)
   }
 
+  // A held image needs only one cached texture. Use the same anchored grid
+  // as moving footage without consuming the row's remaining decode slots.
+  pub(super) fn still_tiles(&self, clip: Range<u64>, width: f32) -> Option<Vec<Tile>> {
+    let at = clip.start;
+    let mut grid = Self::new(
+      self.viewport,
+      self.track_width,
+      crate::thumbnails::TAPE_THUMBNAILS,
+    );
+    grid.min_width = f64::from(width * 1.5);
+    grid.tiles(clip, |_| at, width)
+  }
+
   // The representative input may be a single flash. Only the cell
   // containing that instant can use it, and only while it is in view.
   pub(super) fn layer_tiles(
@@ -326,6 +339,37 @@ mod tests {
         .zip(&tiles)
         .all(|(a, b)| std::ptr::eq(a, b))
     );
+  }
+
+  #[test]
+  fn held_images_tile_once_decoded_and_keep_their_position_during_a_pan() {
+    let mut view = Viewport::fit(60_000);
+    let grid = FrameGrid::new(view, 900., 0);
+    assert!(grid.still_tiles(0..3_000, 100.).is_none());
+    let held = grid.still_tiles(0..60_000, 100.).unwrap();
+    assert_eq!(held.len(), 9);
+    assert_eq!(held.last().unwrap().left, 800.);
+    view.window_from(15_000, 10_000);
+    let tiles = |v| {
+      FrameGrid::new(v, 900., 0)
+        .still_tiles(5_000..50_000, 100.)
+        .unwrap()
+    };
+    let before = tiles(view);
+    view.pan(0.05);
+    let after = tiles(view);
+    for strip in [&before, &after] {
+      assert!(strip.iter().all(|tile| tile.source_ms == 5_000));
+      assert!(strip.first().unwrap().left <= 0.);
+      assert!(strip.last().is_some_and(|t| t.left + t.width >= 900.));
+    }
+    for tile in before.iter().filter(|t| t.left > 45.) {
+      assert!(
+        after
+          .iter()
+          .any(|n| n.left == tile.left - 45. && n.width == tile.width)
+      );
+    }
   }
 
   #[test]

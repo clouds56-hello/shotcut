@@ -11,6 +11,7 @@ mod lanes;
 mod layers;
 mod navigation;
 mod pick;
+mod solo;
 pub(super) mod values;
 pub(super) use values::{Entry, Slide, Trial, adjust_fields};
 mod view;
@@ -524,7 +525,13 @@ impl Review {
           } else {
             "surface"
           });
-          result["hits"] = json!(pick::hits(stage, at, point, coverage, view.clips));
+          let solo = if parked.is_none() {
+            self.solo_tracks()
+          } else {
+            &[]
+          };
+          result["solo_tracks"] = json!(solo);
+          result["hits"] = json!(pick::hits(stage, at, point, coverage, view.clips, solo));
         }
         Ok(result)
       }

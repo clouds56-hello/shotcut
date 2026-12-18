@@ -297,25 +297,40 @@ fn media_inputs_buttons_preview_and_insert_on_the_selected_sequence() {
   assert_eq!(photo["max_hold_ms"], 60000);
   assert_eq!(photo.get("image_quality"), Some(&Value::Null));
   v.change(json!({"op":"view","zoom":"fit"}));
-  // In the 62px video track, a 9:16 portrait fits in about 24px after
-  // allowing for the shot handle. A tiled image or a second tail would
-  // paint at least twice as much green. The rest of the shot stays clear.
+  // The portrait stays about 24 px wide in the 62 px track. Filmstrip
+  // repeats the cached portrait while Head and Tail keeps a single copy.
   for mode in ["filmstrip", "head_tail", "none"] {
     v.change(json!({"op":"view","timeline_thumbnails":mode,"video_height":62,"curves":false}));
     let frame = v.capture();
-    let green_width = (frame.height() - 175..frame.height())
+    let green_widths = (frame.height() - 175..frame.height())
       .map(|y| {
-        (frame.width() / 6..frame.width() * 7 / 10)
-          .filter(|&x| {
-            let p = frame.get_pixel(x, y);
-            p[0] < 20 && p[1] > 190 && (40..85).contains(&p[2])
-          })
-          .count()
+        let mut runs = Vec::new();
+        let mut width = 0;
+        for x in frame.width() / 6..frame.width() * 7 / 10 {
+          let p = frame.get_pixel(x, y);
+          if p[0] < 20 && p[1] > 190 && (40..85).contains(&p[2]) {
+            width += 1;
+          } else if width > 0 {
+            runs.push(width);
+            width = 0;
+          }
+        }
+        if width > 0 {
+          runs.push(width);
+        }
+        runs
       })
-      .max()
+      .max_by_key(|runs| runs.iter().sum::<u32>())
       .unwrap();
-    let expected = if mode == "none" { 0..=0 } else { 18..=30 };
-    assert!(expected.contains(&green_width), "{mode}: {green_width}");
+    let portraits = green_widths
+      .iter()
+      .filter(|w| (18..=30).contains(*w))
+      .count();
+    match mode {
+      "filmstrip" => assert!(portraits >= 2, "{green_widths:?}"),
+      "head_tail" => assert_eq!(portraits, 1, "{green_widths:?}"),
+      _ => assert!(green_widths.is_empty(), "{green_widths:?}"),
+    }
   }
   v.change(json!({"op":"media_pool","action":"test_menu","shot_id":"cover-1"}));
   click(&mut v, "key-up");
