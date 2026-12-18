@@ -212,3 +212,45 @@ fn scene_png_copy_follows_the_input_clock_and_preserves_earlier_copies() {
   let output = root.join("clips/Artwork");
   assert_eq!(fs::read_dir(&output).unwrap().count(), 6);
 }
+
+#[cfg(feature = "visual-tests")]
+#[test]
+#[ignore = "locates a held tail in a hidden viewer and shortens the placement"]
+fn scene_hold_jump_uses_the_output_grid_without_creating_an_edit() {
+  let (_folder, _root, mut v) = fixture();
+  v.change(json!({"op":"scene","action":"apply","edits":[
+    {"action":"track","id":"marks"},
+    {"action":"insert","track":"marks","placement":{"id":"brush","start_ms":103,"end_ms":1200,
+      "source":{"kind":"clip","clip_id":"intro"},"time":{"in_ms":50,"out_ms":458,"rate":2.}}}
+  ]}));
+  let query = json!({"op":"scene","action":"placements","track":"marks"});
+  let hold = |v: &Viewer| v.call(query.clone())["data"]["placements"][0]["auto_hold"].take();
+  let range = json!({"start_ms":333,"end_ms":1200});
+  assert_eq!(hold(&v), range);
+  v.change(json!({"op":"seek","tape_ms":200}));
+  v.change(json!({"op":"test_monitor","control":"scene-track-first"}));
+  let before = v.timeline();
+  let history = v.state["edit"]["history"].clone();
+  v.change(json!({"op":"test_monitor","control":"scene-hold"}));
+  assert_eq!(v.state["tape_ms"], 333);
+  assert_eq!(v.state["view"]["scene_inspector"], "brush");
+  let sample = v.call(json!({"op":"scene","action":"sample"}));
+  let layer = &sample["data"]["layers"][0];
+  assert_eq!(layer["auto_hold"], range);
+  assert!(
+    layer["source_ms"]
+      .as_f64()
+      .is_some_and(|t| (457.99..458.).contains(&t))
+  );
+  assert_eq!(v.timeline(), before);
+  assert_eq!(v.state["edit"]["history"], history);
+  v.change(json!({"op":"scene","action":"apply","edits":[{"action":"patch","id":"brush","patch":{"end_ms":333}}]}));
+  assert_eq!(hold(&v), Value::Null);
+  v.change(json!({"op":"undo"}));
+  assert_eq!(hold(&v), range);
+  v.change(json!({"op":"project","action":"open","sequence_id":"second"}));
+  let mut other = query;
+  other["target_sequence"] = json!("first");
+  assert_eq!(v.call(other)["data"]["placements"][0]["auto_hold"], range);
+  assert_eq!(v.state["sequence_id"], "second");
+}

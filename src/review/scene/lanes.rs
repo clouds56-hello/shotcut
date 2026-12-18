@@ -267,6 +267,10 @@ impl Review {
           format_time(p.start_ms),
           format_time(p.end_ms)
         );
+        let hold = self.layer_hold(p);
+        if let Some(h) = hold {
+          tip.push_str(&format!("\n{}", h.description()));
+        }
         let span = (right - left - 1.).max(2.);
         let sampled = onscreen && strip.include(left, right, selected || live);
         let color = layer_color(p);
@@ -349,6 +353,34 @@ impl Review {
                 )
             }))
           })
+          .when_some(
+            hold.filter(|h| h.start_ms < viewport.end() && h.end_ms > viewport.start()),
+            |bar, h| {
+              let x = (pixel(h.start_ms.max(viewport.start())) - left).clamp(0., span);
+              let width = span - x;
+              bar
+                .child(
+                  div()
+                    .absolute()
+                    .top_0()
+                    .left(px(x))
+                    .right_0()
+                    .h(px(2.))
+                    .bg(rgb(GOLD)),
+                )
+                .when(width >= 22., |bar| {
+                  bar.child(
+                    div()
+                      .absolute()
+                      .top(px(2.))
+                      .right(px(1.))
+                      .rounded(px(2.))
+                      .bg(gpui::rgba(0x10151de0))
+                      .child(Icon::HoldFrame.glyph(GOLD).size(px(15.))),
+                  )
+                })
+            },
+          )
           // An off-center poster can be the only visible input in a
           // short flash. Locate it above the strip, away from pose keys.
           .when_some(locator, |bar, ms| {

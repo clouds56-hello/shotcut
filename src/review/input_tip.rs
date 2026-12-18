@@ -31,6 +31,7 @@ impl Render for Preview {
       return div();
     }
     let scene = v.tape.recipe.scene.as_deref();
+    let mut hold = None;
     let (title, source, start, end, hidden, frame, poster_time) = match &self.input {
       Input::Shot { row, .. } => {
         let Some(&key) = v.visible.get(*row) else {
@@ -67,6 +68,7 @@ impl Render for Preview {
         if p.start_ms >= end {
           return div();
         }
+        hold = v.layer_hold(p);
         let at = p.start_ms + (end - p.start_ms) / 2;
         let key = v.layer_poster_key(p);
         let (poster_time, frame) = v
@@ -141,6 +143,14 @@ impl Render for Preview {
         format_time(start),
         format_time(end)
       )))
+      .when_some(hold, |d, h| {
+        d.child(
+          div()
+            .text_color(rgb(GOLD))
+            .text_size(px(11.))
+            .child(h.description()),
+        )
+      })
       .when(poster_time.is_some() && !v.comparison.active(), |d| {
         d.child(
           div()

@@ -3,6 +3,7 @@
 mod annotation;
 mod background;
 mod compare;
+mod hold;
 mod inputs;
 mod keys;
 mod lanes;
@@ -357,10 +358,17 @@ impl Review {
         for i in (offset..rows.len()).take(limit) {
           let (number, track, p) = entries[rows.get(i).unwrap()];
           let local = p.local(at).unwrap_or(0);
-          let ms = p.time.source_ms(local, p.source.duration(&clips)?);
+          let duration = p.source.duration(&clips)?;
+          let ms = p.time.source_ms(local, duration);
+          let held = hold::tail(
+            p,
+            duration,
+            view.tape.duration(),
+            inputs::clip(&p.source, &clips),
+          );
           items.push(
             json!({"id":p.id,"number":number,"track":track.id,"track_name":track.name,
-            "start_ms":p.start_ms,"end_ms":p.end_ms,"active":p.local(at).is_some(),
+            "start_ms":p.start_ms,"end_ms":p.end_ms,"active":p.local(at).is_some(), "auto_hold":held,
             "track_hidden":track.hidden,"placement_hidden":p.surface.hidden,
             "hidden":track.hidden||p.surface.hidden,"source":self.source_identity(&p.source,ms,&clips)}),
           )
@@ -487,11 +495,18 @@ impl Review {
             {
               order.push((p.id.as_str(), p.surface.sort_depth(&pose, camera, false)))
             }
-            let ms = p.time.source_ms(local, p.source.duration(&clips)?);
+            let duration = p.source.duration(&clips)?;
+            let ms = p.time.source_ms(local, duration);
+            let held = hold::tail(
+              p,
+              duration,
+              view.tape.duration(),
+              inputs::clip(&p.source, &clips),
+            );
             layers.push(json!({
                 "id":p.id,"track":track.id,"hidden":track.hidden||p.surface.hidden,
                 "track_hidden":track.hidden,"placement_hidden":p.surface.hidden,
-                "time_ms":local,"source_ms":ms,"pose":pose,
+                "time_ms":local,"source_ms":ms,"pose":pose,"auto_hold":held,
                 "number":i+2,"track_name":track.name,"source":self.source_identity(&p.source,ms,&clips),
                 "start_ms":p.start_ms,"end_ms":p.end_ms,"behind_camera":layer_projection.behind_camera(),
                 "projection":layer_projection

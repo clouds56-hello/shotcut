@@ -22,6 +22,14 @@ pub(super) fn png(source: &Source, ms: f64) -> Option<(usize, &str)> {
   Some((index, files.get(index)?))
 }
 
+pub(super) fn clip<'a>(source: &Source, clips: &HashMap<&str, &'a Clip>) -> Option<&'a Clip> {
+  if let Source::Clip { clip_id } = source {
+    clips.get(clip_id.as_str()).copied()
+  } else {
+    None
+  }
+}
+
 impl Review {
   pub(super) fn primary_clip(&self) -> Option<&Clip> {
     let (_, point) = self.monitor_point()?;
@@ -70,47 +78,50 @@ impl Review {
     item
   }
 
-  fn input_ms(&self, p: &Placement, at: u64) -> Option<f64> {
-    let local = p.local(at)?;
-    if matches!(
-      p.source,
-      Source::Light { .. } | Source::Solid { .. } | Source::Text { .. }
-    ) {
-      return None;
+  pub(super) fn input_duration(&self, p: &Placement) -> Option<u64> {
+    match &p.source {
+      Source::Light { .. } | Source::Solid { .. } | Source::Text { .. } => None,
+      Source::Clip { .. } => {
+        let clip = &self.library.clips[self.layer_clip_row(&p.source)?];
+        Some(clip.end_ms - clip.start_ms)
+      }
+      Source::Sequence { .. } => {
+        // Only a nested cut needs the full set of bindings. Cache its
+        // duration until an edit, including when the inspector is closed.
+        let mut durations = self.tape.layers.duration.borrow_mut();
+        if let Some(&n) = durations.get(&p.id) {
+          return Some(n);
+        }
+        let clips = self
+          .library
+          .clips
+          .iter()
+          .map(|c| (c.segment_id.as_str(), c))
+          .collect();
+        let duration = p.source.duration(&clips).ok()?;
+        durations.insert(p.id.clone(), duration);
+        Some(duration)
+      }
+      _ => p.source.duration(&HashMap::new()).ok(),
     }
-    // A child time map is constant across playback. Recompute it only on edit.
-    let mut durations = self.tape.layers.duration.borrow_mut();
-    let duration = if let Some(&n) = durations.get(&p.id) {
-      n
-    } else {
-      let clips = self
-        .library
-        .clips
-        .iter()
-        .map(|c| (c.segment_id.as_str(), c))
-        .collect();
-      let n = p.source.duration(&clips).ok()?;
-      durations.insert(p.id.clone(), n);
-      n
-    };
-    Some(p.time.source_ms(local, duration))
   }
 
   pub(super) fn input_line(&self, p: &Placement, at: u64, cx: &Context<Self>) -> Option<Div> {
-    let ms = self.input_ms(p, at)?;
-    let mut label = format!("Input  {}", format_time(ms as u64));
+    let ms = p.time.source_ms(p.local(at)?, self.input_duration(p)?);
+    let hold = self.layer_hold(p);
+    let held = hold.is_some_and(|h| at >= h.start_ms);
+    let color = if held { GOLD } else { MUTED };
+    let mut label = format!(
+      "{}  {}",
+      if held { "Held" } else { "Input" },
+      format_time(ms as u64)
+    );
     if let Some((index, count, _)) = frames(&p.source, ms) {
       label.push_str(&format!("  ·  {}/{count}", index + 1))
     }
-    let clip = match &p.source {
-      Source::Clip { clip_id } => self
-        .library
-        .clips
-        .iter()
-        .enumerate()
-        .find(|(_, clip)| clip.segment_id == *clip_id),
-      _ => None,
-    };
+    let clip = self
+      .layer_clip_row(&p.source)
+      .map(|i| (i, &self.library.clips[i]));
     // A held PNG has a placement duration, but no moving input clock.
     let mut row = if matches!(&p.source, Source::Frames { files, .. } if files.len()==1)
       || clip.is_some_and(|(_, c)| c.image_sha256.is_some())
@@ -127,7 +138,7 @@ impl Review {
           .flex_1()
           .line_height(px(15.))
           .text_size(px(11.))
-          .child(div().truncate().text_color(rgb(MUTED)).child(label))
+          .child(div().truncate().text_color(rgb(color)).child(label))
           .child(
             div()
               .truncate()
@@ -135,8 +146,26 @@ impl Review {
           ),
       )
     } else {
-      line().child(info(label).text_color(rgb(MUTED)))
+      line().child(info(label).text_color(rgb(color)))
     };
+    if let Some(h) = hold {
+      let jump = icon_button(
+        "scene-hold",
+        Icon::HoldFrame,
+        held,
+        format!("Go to the first held frame\n{}", h.description()),
+      );
+      row = row.child(measured(self, "scene-hold", jump).on_click(cx.listener(
+        move |v, _, _, cx| {
+          v.seek_tape(h.start_ms, 0., cx);
+          let mut viewport = v.projected_viewport();
+          if viewport.zoomed() && !viewport.pinned() {
+            viewport.center(h.start_ms);
+            v.set_tape_window(viewport, cx);
+          }
+        },
+      )));
+    }
     if let Some((index, digest)) = png(&p.source, ms) {
       let busy = self.exporting_png;
       let copy = icon_button(

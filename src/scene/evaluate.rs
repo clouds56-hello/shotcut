@@ -121,11 +121,21 @@ impl Placement {
 }
 
 impl Playback {
+  fn linear_elapsed(&self, local: u64) -> f64 {
+    local as f64 * self.rate
+  }
+
+  pub(crate) fn reached_end(&self, local: u64, duration: u64) -> bool {
+    !self.repeat
+      && self.keys.is_empty()
+      && self.in_ms as f64 + self.linear_elapsed(local) >= self.out_ms.unwrap_or(duration) as f64
+  }
+
   pub fn source_ms(&self, local: u64, duration: u64) -> f64 {
     let start = self.in_ms as f64;
     let end = self.out_ms.unwrap_or(duration) as f64;
     let elapsed = if self.keys.is_empty() {
-      local as f64 * self.rate
+      self.linear_elapsed(local)
     } else {
       let i = self.keys.partition_point(|k| k.time_ms <= local);
       let (a, x) = i

@@ -16,6 +16,7 @@ pub(super) enum Icon {
   InsertBefore,
   InsertAfter,
   Pause,
+  HoldFrame,
   Play,
   PanelRight,
   History,
@@ -187,6 +188,7 @@ impl Icon {
       Self::InsertAfter => glyph!("M2 4h7v12H2z M12 10h6 M15 7v6"),
       Self::Play => glyph!("M5 3l11 7-11 7z"),
       Self::Pause => glyph!("M7 4v12 M13 4v12"),
+      Self::HoldFrame => glyph!("M2 4h16v12H2z M8 8v4 M12 8v4"),
       Self::PanelRight => glyph!("M2 3h16v14H2z M13 3v14 M15.5 6v8"),
       Self::History => glyph!("M2 4v5h5 M2 9a8 8 0 1 1 1.2 5 M10 5v5l3 2"),
       Self::Branch => glyph!(
