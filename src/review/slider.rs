@@ -97,7 +97,9 @@ impl Review {
       .on_mouse_up_out(MouseButton::Left, cx.listener(release));
     #[cfg(feature = "visual-tests")]
     let bar = match slider {
-      Slider::Mesh(Some(0)) => bar.child(self.measure_monitor("mesh-gain")),
+      Slider::Mesh(Some(i)) if self.selected_motion_parameter() == Some(i) => {
+        bar.child(self.measure_monitor("mesh-gain"))
+      }
       Slider::Mesh(None) => bar.child(self.measure_monitor("mesh-position")),
       _ => bar,
     };

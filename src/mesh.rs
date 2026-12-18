@@ -377,6 +377,13 @@ impl Layer {
     self.mesh.as_ref().map(|m| m.grid)
   }
 
+  pub fn driven_by(&self, parameter: usize) -> bool {
+    self
+      .mesh
+      .as_ref()
+      .is_some_and(|mesh| mesh.targets.iter().any(|target| target.index == parameter))
+  }
+
   fn vertices(&self, shot: &Shot, request: &Draw, animated: bool, output: &mut Vec<[f32; 4]>) {
     let key = &self.keys[request.frame];
     let (sin, cos) = key.degrees.to_radians().sin_cos();

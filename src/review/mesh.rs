@@ -91,6 +91,28 @@ enum Action {
   Reset,
 }
 
+/// Source-local navigation. None of these fields belong in a draw request,
+/// a motion pin, or the comparison against an uncommitted edit.
+#[derive(Default)]
+struct Inspector {
+  selected: usize,
+  linked_only: bool,
+  parameters: gpui::ScrollHandle,
+  curves: gpui::ScrollHandle,
+  layers: gpui::ScrollHandle,
+}
+
+impl Inspector {
+  fn select(&mut self, index: usize) {
+    if index != self.selected && self.linked_only {
+      self.layers.scroll_to_item(0);
+    }
+    self.selected = index;
+    self.parameters.scroll_to_item(index);
+    self.curves.scroll_to_item(index);
+  }
+}
+
 pub(super) struct Panel {
   origin: Option<placement::Origin>,
   picker: Option<view::Picker>,
@@ -101,6 +123,8 @@ pub(super) struct Panel {
   worker: Worker,
   draw: Draw,
   stored: Vec<Draw>,
+  inspector: Inspector,
+  other_inspectors: std::collections::HashMap<usize, Inspector>,
   timeline: Option<Draw>,
   pending: Option<(Draw, Option<Draw>)>,
   retry_reference: bool,
@@ -136,6 +160,8 @@ impl Panel {
       notice: None,
       draw: stored[0].clone(),
       stored,
+      inspector: Default::default(),
+      other_inspectors: Default::default(),
       worker,
       book,
       timeline: None,
@@ -302,6 +328,10 @@ impl Panel {
         next.backdrop = self.draw.backdrop;
         if self.draw.shot != index {
           self.viewport = Default::default();
+          self
+            .other_inspectors
+            .insert(self.draw.shot, std::mem::take(&mut self.inspector));
+          self.inspector = self.other_inspectors.remove(&index).unwrap_or_default();
         }
         self.draw = next;
         self.start = None;
@@ -360,6 +390,7 @@ impl Panel {
           return Err("Strength must be between zero and two.".into());
         }
         self.draw.strengths[i] = strength;
+        self.inspector.select(i);
       }
       Action::Layer { id, visible } => {
         let i = self
@@ -451,6 +482,8 @@ impl Panel {
       "artwork_size":self.current_pair().map(|p|p.artwork_size),
       "pending": self.waiting(), "error": self.error, "reference_error": self.reference_error(),
       "solo": d.solo.map(|i| &s.layers[i].id),
+      "selected_parameter":s.parameters[self.inspector.selected].id,
+      "linked_layers_only":self.inspector.linked_only,
       "hidden": hidden, "strengths": strengths,
       "zoom":self.viewport.zoom,"center":self.viewport.center
     });
@@ -470,7 +503,10 @@ impl Panel {
       state["layers"] = json!(
         s.layers
           .iter()
-          .map(|l| json!({"id":l.id,"label":l.label,"grid":l.grid()}))
+          .map(|l| json!({"id":l.id,"label":l.label,"grid":l.grid(),
+             "parameter_ids":s.parameters.iter().enumerate()
+               .filter(|(i,_)| l.driven_by(*i))
+               .map(|(_,param)|&param.id).collect::<Vec<_>>()}))
           .collect::<Vec<_>>()
       );
       state["parameters"] = Value::Array(
@@ -699,6 +735,11 @@ impl Review {
       }
       cx.notify();
     }
+  }
+
+  #[cfg(feature = "visual-tests")]
+  pub(super) fn selected_motion_parameter(&self) -> Option<usize> {
+    self.mesh.as_ref().map(|p| p.inspector.selected)
   }
 
   pub(super) fn mesh_slider(

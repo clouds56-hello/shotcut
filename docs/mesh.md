@@ -25,6 +25,7 @@ Use **[** and **]** to move between adjacent sources. Returning to a shot within
 | **4** | Compare the placed animation on the timeline with your preview at the same animation frame. |
 | **Space**, **L** | Play or pause, toggle looping. Motion review is silent. |
 | **Left**, **Right**, **Home**, **End** | Step one frame or go to the first or last frame. Drag the ruler to scrub. |
+| **Up**, **Down** | Select the previous or next deformation parameter when the source list is closed. |
 | **W** | Overlay mesh edges on the animation. Focus blur is bypassed on that side so the edges stay visible. |
 | **B** | Cycle through dark, light, checkerboard and alpha. Alpha shows coverage from black (transparent) to white (opaque) and temporarily hides the wireframe. Original movies keep their colors. |
 | **F**, **Cmd-0** | Frame the visible artwork in both panes, or return to the whole frame. Framing stays fixed during playback, even when the subject moves. |
@@ -51,7 +52,11 @@ The agent can request the same view. Wait for the frame after changing a layer o
 {"op":"mesh","action":"fit"}
 ```
 
-Drag a parameter from 0% to 200% to scale its entire curve. Double-click to return to 100%. The signed number beside the gain shows its value at the playhead. Click a layer name to isolate it and click again to restore the stack. The eye changes visibility and exits isolation. Each shot keeps its playhead, gains, isolation and visibility while switching tabs. Closing discards unplaced preview changes. The source files stay unchanged.
+Click a parameter name to find its curve, or click a curve name to find its slider. Click a point on the graph to cue that frame. Drag the slider from 0% to 200% to scale the entire curve. Double-click to return to 100%. The signed number beside the gain shows the resulting value at the playhead.
+
+Colored ticks mark layers driven by the selected parameter. The filter next to **Layers** lists just those layers. Filtering leaves the picture, the pinned animation and the export alone. Click a layer name to isolate it. Click again or use the close button beside **Solo** to restore the stack, even if the filter hides the isolated row. The eye changes visibility and exits isolation. A paused frame with no visible artwork is marked in the picture. Step through adjacent frames to check where the subject enters or leaves.
+
+Each shot keeps its playhead, gains, isolation, visibility, selected parameter and filter while switching sources. Closing discards unplaced preview changes. The source files stay unchanged. The Agent API's `mesh` action `state` includes `selected_parameter`, `linked_layers_only` and the `parameter_ids` of each layer. The `parameter` action reveals the changed control and its curve.
 
 ## Use an animation in an edit
 

@@ -1,10 +1,12 @@
 use super::*;
+mod parameters;
 mod picker;
 pub(super) use picker::Picker;
 mod updates;
-use gpui::{PathBuilder, point};
 
-const CURVES: [u32; 4] = [0x6bdcc6, 0xffbe75, 0xaea5ff, 0x8abcf9];
+const CURVES: [u32; 8] = [
+  0x6bdcc6, 0xffbe75, 0xaea5ff, 0x8abcf9, 0xf693ae, 0xbecc78, 0xf0d280, 0xcb9ce1,
+];
 
 fn backdrop_control(value: Backdrop) -> (Icon, &'static str, Backdrop) {
   match value {
@@ -70,40 +72,6 @@ fn frame_panel(label: &'static str, surface: Div, accent: u32) -> Div {
     )
 }
 
-fn curve(samples: Vec<f32>, strength: f32, at: f32, color: u32) -> impl IntoElement {
-  canvas(
-    |_, _, _| {},
-    move |bounds, (), window, _| {
-      let w = bounds.size.width;
-      let h = bounds.size.height;
-      let mid = bounds.top() + h * 0.5;
-      let mut p = PathBuilder::stroke(px(1.5));
-      let mut marker = PathBuilder::stroke(px(1.));
-      let x = bounds.left() + w * at;
-      marker.move_to(point(x, bounds.top()));
-      marker.line_to(point(x, bounds.bottom()));
-      let mut axis = PathBuilder::stroke(px(1.));
-      axis.move_to(point(bounds.left(), mid));
-      axis.line_to(point(bounds.right(), mid));
-      if let Ok(line) = axis.build() {
-        window.paint_path(line, rgb(BORDER))
-      }
-      for (i, &s) in samples.iter().enumerate() {
-        let x = bounds.left() + w * (i as f32 / (samples.len() - 1).max(1) as f32);
-        let v = point(x, mid - h * (0.24 * s * strength));
-        if i == 0 { p.move_to(v) } else { p.line_to(v) }
-      }
-      if let Ok(line) = p.build() {
-        window.paint_path(line, rgb(color))
-      }
-      if let Ok(line) = marker.build() {
-        window.paint_path(line, rgb(PLAYHEAD))
-      }
-    },
-  )
-  .size_full()
-}
-
 impl Review {
   pub(in crate::review) fn mesh_button(&self, cx: &Context<Self>) -> Option<Stateful<Div>> {
     self.mesh_path.as_ref()?;
@@ -152,6 +120,17 @@ impl Review {
     }
     let action = match k.key.as_str() {
       "escape" => Action::Close,
+      "up" | "down" => {
+        let delta = if k.key == "up" { -1 } else { 1 };
+        let index = p
+          .inspector
+          .selected
+          .saturating_add_signed(delta)
+          .min(p.shot().parameters.len() - 1);
+        self.select_motion_parameter(index, cx);
+        cx.stop_propagation();
+        return;
+      }
       "[" | "]" if p.can_browse() => {
         self.adjacent_motion(if k.key == "[" { -1 } else { 1 }, w, cx);
         cx.stop_propagation();
@@ -307,13 +286,16 @@ impl Review {
 
   fn mesh_inspector(&self, p: &Panel, side: f32, cx: &Context<Self>) -> Div {
     let s = p.shot();
-    let n = p.current_frame();
+    let selected = p.inspector.selected;
+    let linked = p.inspector.linked_only;
+    let affected = s.layers.iter().filter(|l| l.driven_by(selected)).count();
     let rigged = s.layers.iter().filter(|l| l.grid().is_some()).count();
     let alpha = p.draw.backdrop == Backdrop::Alpha;
     div()
       .flex()
       .flex_col()
       .flex_none()
+      .relative()
       .w(px(side))
       .border_l_1()
       .border_color(rgb(BORDER))
@@ -327,6 +309,12 @@ impl Review {
           .px_3()
           .gap_1()
           .child(div().flex_1().child("Deformation"))
+          .child(
+            div()
+              .text_color(rgb(CURVES[selected % CURVES.len()]))
+              .text_size(px(11.))
+              .child(format!("{}/{}", selected + 1, s.parameters.len())),
+          )
           .child(
             action_button(
               self,
@@ -358,50 +346,7 @@ impl Review {
             .on_click(cx.listener(|v, _, w, cx| v.apply_mesh(Action::Reset, w, cx))),
           ),
       )
-      .child(
-        div()
-          .id("motion-parameters")
-          .flex_none()
-          .max_h(px(204.))
-          .overflow_y_scroll()
-          .children(s.parameters.iter().enumerate().map(|(i, param)| {
-            let a = p.draw.strengths[i];
-            let tip = format!("{} strength · double-click to reset", param.label);
-            div()
-              .flex_none()
-              .px_3()
-              .pb_1()
-              .child(
-                div()
-                  .flex()
-                  .items_center()
-                  .gap_2()
-                  .child(div().size(px(7.)).rounded_full().bg(rgb(CURVES[i % 4])))
-                  .child(div().flex_1().truncate().child(param.label.clone()))
-                  .child(
-                    div()
-                      .text_color(rgb(MUTED))
-                      .text_size(px(11.))
-                      .child(format!("{:+.2}", param.samples[n] * a)),
-                  )
-                  .child(
-                    div()
-                      .w(px(42.))
-                      .text_right()
-                      .text_color(rgb(CURVES[i % 4]))
-                      .child(format!("{:.0}%", a * 100.)),
-                  ),
-              )
-              .child(div().flex().child(self.slider(
-                slider::Slider::Mesh(Some(i)),
-                ("mesh-gain", i),
-                a * 0.5,
-                param.label.clone(),
-                tip,
-                cx,
-              )))
-          })),
-      )
+      .child(self.motion_sliders(p, cx))
       .child(
         div()
           .px_3()
@@ -411,115 +356,189 @@ impl Review {
           .items_center()
           .border_t_1()
           .border_color(rgb(BORDER))
+          .gap_1()
           .child(div().flex_1().child("Layers"))
           .child(
             div()
               .text_color(rgb(MUTED))
               .text_size(px(11.))
-              .child(format!("{rigged} meshes · {} PNG", s.layers.len())),
+              .child(if linked {
+                format!("{affected} of {} linked", s.layers.len())
+              } else {
+                format!("{rigged} grids · {} PNG", s.layers.len())
+              }),
+          )
+          .child(
+            action_button(
+              self,
+              "mesh-linked",
+              Icon::Filter,
+              linked,
+              if linked {
+                "Show all motion layers"
+              } else {
+                "Show layers driven by the selected parameter"
+              },
+            )
+            .on_click(cx.listener(|v, _, _, cx| {
+              if let Some(p) = v.mesh.as_mut() {
+                p.inspector.linked_only = !p.inspector.linked_only;
+                p.inspector.layers.scroll_to_item(0);
+                cx.notify();
+              }
+            })),
           ),
       )
       .child(
         div()
           .id(("mesh-layers", p.draw.shot))
+          .track_scroll(&p.inspector.layers)
           .flex_1()
           .min_h(px(0.))
           .overflow_y_scroll()
           .px_2()
-          .children(s.layers.iter().enumerate().rev().map(|(i, l)| {
-            let solo = p.draw.solo == Some(i);
-            let on = p.draw.solo.map_or(p.draw.visible[i], |j| i == j);
-            let id = l.id.clone();
-            let other = id.clone();
-            let grid = l.grid();
-            div()
-              .flex()
-              .items_center()
-              .gap_1()
-              .h(px(30.))
-              .border_t_1()
-              .border_color(rgb(0x252a30))
-              .child(
-                icon_button(
-                  ("mesh-eye", i),
-                  if on { Icon::Original } else { Icon::Hidden },
-                  false,
-                  format!("{} {}", if on { "Hide" } else { "Show" }, l.label),
-                )
-                .w(px(24.))
-                .opacity(if on { 1. } else { 0.46 })
-                .on_click(cx.listener(move |v, _, w, cx| {
-                  v.apply_mesh(
-                    Action::Layer {
-                      id: id.clone(),
-                      visible: !on,
-                    },
-                    w,
-                    cx,
-                  )
-                })),
-              )
-              .child(
+          .children(
+            s.layers
+              .iter()
+              .enumerate()
+              .rev()
+              .filter(|(_, l)| !linked || l.driven_by(selected))
+              .map(|(i, l)| {
+                let solo = p.draw.solo == Some(i);
+                let on = p.draw.solo.map_or(p.draw.visible[i], |j| i == j);
+                let id = l.id.clone();
+                let other = id.clone();
+                let grid = l.grid();
                 div()
-                  .id(("mesh-solo", i))
-                  .role(gpui::Role::Button)
-                  .aria_label(if solo {
-                    "Show the layer stack".to_owned()
-                  } else {
-                    format!("Isolate {}", l.label)
-                  })
-                  .flex_1()
-                  .min_w(px(0.))
                   .flex()
                   .items_center()
                   .gap_1()
-                  .px_1()
-                  .h(px(26.))
-                  .rounded(px(3.))
-                  .cursor_pointer()
-                  .tooltip(hint(if solo {
-                    "Show the layer stack"
-                  } else {
-                    "Isolate this layer"
-                  }))
-                  .when(solo, |r| r.bg(rgb(SELECTED)))
-                  .hover(|r| r.bg(rgb(BORDER)))
-                  .text_color(rgb(if on { TEXT } else { MUTED }))
+                  .h(px(30.))
+                  .border_t_1()
+                  .border_color(rgb(0x252a30))
                   .child(
                     div()
+                      .flex_none()
+                      .h(px(14.))
+                      .w(px(2.))
+                      .rounded_full()
+                      .when(l.driven_by(selected), |d| {
+                        d.bg(rgb(CURVES[selected % CURVES.len()]))
+                      }),
+                  )
+                  .child(
+                    icon_button(
+                      ("mesh-eye", i),
+                      if on { Icon::Original } else { Icon::Hidden },
+                      false,
+                      format!("{} {}", if on { "Hide" } else { "Show" }, l.label),
+                    )
+                    .w(px(24.))
+                    .opacity(if on { 1. } else { 0.46 })
+                    .on_click(cx.listener(move |v, _, w, cx| {
+                      v.apply_mesh(
+                        Action::Layer {
+                          id: id.clone(),
+                          visible: !on,
+                        },
+                        w,
+                        cx,
+                      )
+                    })),
+                  )
+                  .child(
+                    div()
+                      .id(("mesh-solo", i))
+                      .role(gpui::Role::Button)
+                      .aria_label(if solo {
+                        "Show the layer stack".to_owned()
+                      } else {
+                        format!("Isolate {}", l.label)
+                      })
                       .flex_1()
                       .min_w(px(0.))
-                      .truncate()
-                      .child(l.label.clone()),
+                      .flex()
+                      .items_center()
+                      .gap_1()
+                      .px_1()
+                      .h(px(26.))
+                      .rounded(px(3.))
+                      .cursor_pointer()
+                      .tooltip(hint(if solo {
+                        "Show the layer stack"
+                      } else {
+                        "Isolate this layer"
+                      }))
+                      .when(solo, |r| r.bg(rgb(SELECTED)))
+                      .hover(|r| r.bg(rgb(BORDER)))
+                      .text_color(rgb(if on { TEXT } else { MUTED }))
+                      .child(
+                        div()
+                          .flex_1()
+                          .min_w(px(0.))
+                          .truncate()
+                          .child(l.label.clone()),
+                      )
+                      .when_some(grid, |r, [x, y]| {
+                        r.child(
+                          div()
+                            .text_size(px(10.))
+                            .text_color(rgb(ACCENT))
+                            .child(format!("{x}×{y}")),
+                        )
+                      })
+                      .on_click(cx.listener(move |v, _, w, cx| {
+                        v.apply_mesh(
+                          Action::Solo {
+                            id: (!solo).then(|| other.clone()),
+                          },
+                          w,
+                          cx,
+                        )
+                      })),
                   )
-                  .when_some(grid, |r, [x, y]| {
-                    r.child(
-                      div()
-                        .text_size(px(10.))
-                        .text_color(rgb(ACCENT))
-                        .child(format!("{x}×{y}")),
-                    )
-                  })
-                  .on_click(cx.listener(move |v, _, w, cx| {
-                    v.apply_mesh(
-                      Action::Solo {
-                        id: (!solo).then(|| other.clone()),
-                      },
-                      w,
-                      cx,
-                    )
-                  })),
-              )
-          })),
+              }),
+          ),
       )
+      .child(workspace::scroll_indicator(&p.inspector.layers))
+      .child(self.motion_isolation(p, cx))
+  }
+
+  // An isolated layer can fall outside the parameter filter. Keep its name
+  // and the way back to the stack in view even when its row isn't visible.
+  fn motion_isolation(&self, p: &Panel, cx: &Context<Self>) -> Div {
+    let footer = div()
+      .flex_none()
+      .h(px(34.))
+      .flex()
+      .items_center()
+      .px_3()
+      .gap_1()
+      .border_t_1()
+      .border_color(rgb(BORDER))
+      .text_size(px(11.))
+      .text_color(rgb(MUTED));
+    let Some(i) = p.draw.solo else {
+      return footer.child("Click a layer to isolate it.");
+    };
+    footer
+      .child(div().text_color(rgb(ACCENT)).child("Solo"))
       .child(
         div()
-          .flex_none()
-          .px_3()
-          .py_2()
-          .text_size(px(11.))
-          .text_color(rgb(MUTED))
-          .child("Click a layer to isolate it."),
+          .flex_1()
+          .min_w(px(0.))
+          .truncate()
+          .child(p.shot().layers[i].label.clone()),
+      )
+      .child(
+        action_button(
+          self,
+          "mesh-exit-solo",
+          Icon::Close,
+          false,
+          "Show the layer stack",
+        )
+        .on_click(cx.listener(|v, _, w, cx| v.apply_mesh(Action::Solo { id: None }, w, cx))),
       )
   }
 
@@ -566,7 +585,13 @@ impl Review {
             ))
           })
           .child(frame_panel(
-            if p.draw.backdrop == Backdrop::Alpha {
+            if !p.playing() && !p.waiting() && pair.bounds.is_none() {
+              if mode == Mode::Timeline {
+                "PREVIEW · NO VISIBLE ARTWORK"
+              } else {
+                "MOTION · NO VISIBLE ARTWORK"
+              }
+            } else if p.draw.backdrop == Backdrop::Alpha {
               if mode == Mode::Timeline {
                 "PREVIEW · ALPHA"
               } else {
@@ -891,39 +916,7 @@ impl Review {
             )
           }),
       )
-      .child(
-        div()
-          .px_3()
-          .py_1()
-          .id("motion-curves")
-          .max_h(px(108.))
-          .overflow_y_scroll()
-          .flex_none()
-          .border_t_1()
-          .border_color(rgb(BORDER))
-          .children(s.parameters.iter().enumerate().map(|(i, param)| {
-            let color = CURVES[i % 4];
-            div()
-              .flex()
-              .items_center()
-              .gap_2()
-              .h(px(25.))
-              .child(
-                div()
-                  .w(px(83.))
-                  .truncate()
-                  .text_size(px(11.))
-                  .text_color(rgb(color))
-                  .child(param.label.clone()),
-              )
-              .child(div().flex_1().h_full().child(curve(
-                param.samples.clone(),
-                p.draw.strengths[i],
-                at,
-                color,
-              )))
-          })),
-      )
+      .child(self.motion_curves(p, at, cx))
   }
 
   pub(in crate::review) fn mesh_page(&self, w: &Window, cx: &Context<Self>) -> Stateful<Div> {

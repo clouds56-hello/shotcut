@@ -2077,6 +2077,10 @@ mod versions;
 mod zoom;
 
 #[cfg(feature = "visual-tests")]
+#[path = "agent_live/motion.rs"]
+mod motion;
+
+#[cfg(feature = "visual-tests")]
 fn write_motion_study(root: &Path, reference: &str) {
   let media = root.join("media");
   image::RgbaImage::from_pixel(72, 50, image::Rgba([240, 85, 30, 255]))
