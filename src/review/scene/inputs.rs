@@ -148,6 +148,34 @@ impl Review {
     } else {
       line().child(info(label).text_color(rgb(color)))
     };
+    if let Some(asset) = p.source.asset()
+      && let Some(stage) = self.tape.recipe.scene.as_ref()
+    {
+      let count = stage.use_count(asset);
+      let shown = self.studio.panels.pool
+        && self
+          .browsed_input()
+          .is_some_and(|id| stage.placed_asset(id) == Ok(asset));
+      if count > 1 || shown {
+        let tip = if shown {
+          "Return to the previous Media Pool view    Esc".to_string()
+        } else {
+          format!("Find all {count} layer placements using this input in the current sequence")
+        };
+        let button = icon_button("scene-input-uses", Icon::Reuse, shown, tip);
+        let id = p.id.clone();
+        row = row.child(
+          measured(self, "scene-input-uses", button).on_click(cx.listener(move |v, _, w, cx| {
+            if shown {
+              let _ = v.return_from_lookup(w, cx);
+            } else {
+              let result = v.browse_input(&id, w, cx);
+              v.finish_navigation(result, w, cx);
+            }
+          })),
+        );
+      }
+    }
     if let Some(h) = hold {
       let jump = icon_button(
         "scene-hold",

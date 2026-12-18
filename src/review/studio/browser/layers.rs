@@ -1,7 +1,7 @@
 //! V1 shots and overlapping picture inputs use separate row identities.
 //! A layer row addresses a placement, including another use of the same clip.
 use super::*;
-use crate::scene::{Placement, Source, Stage, Track};
+use crate::scene::{LayerAsset, Placement, Source, Stage, Track};
 
 // Share the clip search index with Clips and V1. Rebuild this map only
 // on a reload or an import, never per placement on a playback tick.
@@ -56,17 +56,25 @@ impl Review {
   }
 
   pub(super) fn layer_pool_rows(&self, query: &str) -> PoolRows {
-    self.layer_rows(
-      self.tape.recipe.scene.as_deref(),
-      self.browsed_track(),
-      query,
-    )
+    let stage = self.tape.recipe.scene.as_deref();
+    let asset = if let Some(id) = self.browsed_input() {
+      let Some(a) = stage.and_then(|s| s.placed_asset(id).ok()) else {
+        // A revision may not contain the placement. Never broaden this
+        // lookup to the entire layer list when its anchor disappears.
+        return self.layer_rows(None, None, None, query);
+      };
+      Some(a)
+    } else {
+      None
+    };
+    self.layer_rows(stage, self.browsed_track(), asset, query)
   }
 
   pub(in crate::review) fn layer_rows(
     &self,
     stage: Option<&Stage>,
     track: Option<&str>,
+    asset: Option<LayerAsset<'_>>,
     query: &str,
   ) -> PoolRows {
     let mut numbers = vec![];
@@ -87,7 +95,10 @@ impl Review {
     if let Some(stage) = stage {
       for (row, (number, t, p)) in Self::layer_entries(stage).enumerate() {
         count += 1;
-        if track.is_some_and(|id| id != t.id) || numbers.iter().any(|n| *n != number) {
+        if track.is_some_and(|id| id != t.id)
+          || asset.is_some_and(|a| p.source.asset() != Some(a))
+          || numbers.iter().any(|n| *n != number)
+        {
           continue;
         }
         if !terms.is_empty() {
@@ -177,6 +188,7 @@ impl Review {
       tip.push_str(text);
     }
     let browsing = self.browsed_track().is_some();
+    let uses = self.browsed_input().is_some();
     let wide_width = f32::from(layout.width.saturating_sub(18));
     let key = self.layer_poster_key(p);
     let sample = if reachable {
@@ -239,23 +251,23 @@ impl Review {
       .w_full()
       .truncate()
       .text_color(rgb(if selected { ACCENT } else { color }))
-      .child(
-        if (browsing || wide)
-          && let Some(text) = description
-        {
-          text.to_owned()
-        } else if layout.is_grid {
-          match &p.source {
-            Source::Animation { animation } => animation.label.clone(),
-            Source::Clip { clip_id } => clip_id.clone(),
-            Source::Text { text, .. } => text.clone(),
-            Source::Sequence { snapshot } => format!("r{} · {name}", snapshot.revision),
-            _ => name.clone(),
-          }
-        } else {
-          label
-        },
-      );
+      .child(if uses {
+        id.clone()
+      } else if (browsing || wide)
+        && let Some(text) = description
+      {
+        text.to_owned()
+      } else if layout.is_grid {
+        match &p.source {
+          Source::Animation { animation } => animation.label.clone(),
+          Source::Clip { clip_id } => clip_id.clone(),
+          Source::Text { text, .. } => text.clone(),
+          Source::Sequence { snapshot } => format!("r{} · {name}", snapshot.revision),
+          _ => name.clone(),
+        }
+      } else {
+        label
+      });
     let mut item = div()
       .id(("layer-input", row))
       .flex()
@@ -343,10 +355,16 @@ impl Review {
         .child(self.measure_monitor("pool-first-layer"))
     }
     #[cfg(feature = "visual-tests")]
-    if browsing && active {
+    if (browsing || uses) && active {
       item = item
         .relative()
         .child(self.measure_monitor("pool-current-layer"));
+    }
+    #[cfg(feature = "visual-tests")]
+    if uses && !selected {
+      item = item
+        .relative()
+        .child(self.measure_monitor("pool-other-use"));
     }
     let weak = entity.downgrade();
     Some(item.when(reachable, |d| {

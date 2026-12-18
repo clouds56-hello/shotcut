@@ -268,3 +268,76 @@ fn scene_hold_jump_uses_the_output_grid_without_creating_an_edit() {
   assert_eq!(v.call(other)["data"]["placements"][0]["auto_hold"], range);
   assert_eq!(v.state["sequence_id"], "second");
 }
+
+#[cfg(feature = "visual-tests")]
+#[test]
+#[ignore = "finds reused inputs from the inspector in a hidden native viewer"]
+fn scene_input_uses_follow_the_cut_without_linking_placements() {
+  let (_folder, _, mut v) = fixture();
+  let click = |v: &mut Viewer, control: &str| {
+    v.change(json!({"op":"test_monitor","control":control}));
+  };
+  // Different clips in the same recording must not be grouped together.
+  v.change(json!({"op":"scene","action":"apply","edits":[
+    {"action":"track","id":"red"},
+    {"action":"track","id":"blue","hidden":true},
+    {"action":"insert","track":"blue","placement":{"id":"late","start_ms":610,"end_ms":1150,"source":{"kind":"clip","clip_id":"intro"},"time":{"rate":0.5}}},
+    {"action":"insert","track":"red","placement":{"id":"early","start_ms":0,"end_ms":500,"source":{"kind":"clip","clip_id":"intro"}}},
+    {"action":"insert","track":"red","placement":{"id":"middle","start_ms":550,"end_ms":810,"source":{"kind":"clip","clip_id":"middle"}}},
+    {"action":"insert","track":"red","placement":{"id":"flat","start_ms":900,"end_ms":1100,"source":{"kind":"solid","color":[1,1,1,1]}}}
+  ]}));
+  v.change(json!({"op":"view","library_scope":"all","library_query":"middle","library_mode":"grid","media_pool":false,"inspector":true}));
+  v.change(json!({"op":"seek","tape_ms":200}));
+  click(&mut v, "scene-track-first");
+  let before = v.timeline();
+  let history = v.state["edit"]["history"].clone();
+  let pool = json!({"op":"scene","action":"placements","pool":true});
+  let lookup = json!({"op":"media_pool","action":"input_uses","placement_id":"early"});
+  let search = json!({"op":"scene","action":"placements","same_input_as":"early"});
+  let uses = v.call(search.clone());
+  assert_eq!(uses["data"]["total"], 2);
+  let list = &uses["data"]["placements"];
+  assert_eq!(list[0]["id"], "early");
+  assert_eq!(list[1]["id"], "late");
+  assert_eq!(list[1]["hidden"], true);
+  assert_eq!(uses["state"]["view"]["media_pool"], false);
+  for invalid in ["flat", "missing"] {
+    v.reject(json!({"op":"scene","action":"placements","same_input_as":invalid}));
+    v.reject(json!({"op":"media_pool","action":"input_uses","placement_id":invalid}));
+  }
+  v.reject(json!({"op":"scene","action":"placements","same_input_as":"early","pool":true}));
+  click(&mut v, "scene-input-uses");
+  assert_eq!(v.state["tape_ms"], 200);
+  assert_eq!(
+    v.state["view"]["library_reveal"],
+    json!({"same_input_as":"early","row":1})
+  );
+  assert_eq!(v.call(pool.clone())["data"], uses["data"]);
+  click(&mut v, "pool-other-use");
+  assert_eq!(v.state["view"]["scene_inspector"], "late");
+  assert_eq!(v.state["tape_ms"], 610);
+  assert_eq!(v.state["view"]["library_reveal"]["row"], 2);
+  click(&mut v, "scene-input-uses");
+  assert_eq!(v.state["view"]["library_query"], "middle");
+  assert_eq!(v.state["view"]["library_mode"], "grid");
+  assert_eq!(v.state["view"]["media_pool"], false);
+  assert_eq!(v.state["tape_ms"], 610);
+  assert_eq!(v.state["edit"]["history"], history);
+  assert_eq!(v.timeline(), before);
+  v.change(lookup);
+  v.change(json!({"op":"scene","action":"apply","edits":[{"action":"remove","id":"early"}]}));
+  assert_eq!(v.call(pool.clone())["data"]["total"], 0);
+  v.change(json!({"op":"undo"}));
+  assert_eq!(v.call(pool.clone())["data"]["total"], 2);
+  v.change(json!({"op":"history","action":"preview","sequence_id":"first","revision":1}));
+  assert_eq!(v.call(pool.clone())["data"]["total"], 0);
+  v.change(json!({"op":"history","action":"resume","sequence_id":"first"}));
+  assert_eq!(v.call(pool)["data"]["total"], 2);
+  v.change(json!({"op":"project","action":"open","sequence_id":"second"}));
+  assert!(v.state["view"]["library_reveal"].is_null());
+  assert_eq!(v.state["view"]["library_query"], "middle");
+  let parked = v.call(json!({"op":"scene","action":"placements","same_input_as":"early","track":"blue","query":"hidden","target_sequence":"first"}));
+  assert_eq!(parked["state"]["sequence_id"], "second");
+  assert_eq!(parked["data"]["total"], 1);
+  assert_eq!(parked["data"]["placements"][0]["id"], "late");
+}

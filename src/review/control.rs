@@ -1103,7 +1103,7 @@ impl Review {
           "apply"
         ]);
         capabilities["scene_auto_holds"] = json!(true);
-        capabilities["scene_placement_filters"] = json!(["track", "query"]);
+        capabilities["scene_placement_filters"] = json!(["track", "query", "same_input_as"]);
         capabilities["scene_sample_point"] = json!({"coordinates":"normalized","order":"front_to_back","coverage":["surface","texture"]});
         capabilities["scene_adjust_fields"] = scene::adjust_fields();
         capabilities["scene_move_point"] =
@@ -1244,8 +1244,15 @@ impl Review {
         capabilities["viewer_markers"] = json!(true);
         capabilities["library_source_file"] = json!(true);
         capabilities["library_scopes"] = json!(["in_cut", "all", "files", "layers"]);
-        capabilities["media_pool_actions"] =
-          json!(["skim", "open_skim", "reveal", "track", "back", "menu"]);
+        capabilities["media_pool_actions"] = json!([
+          "skim",
+          "open_skim",
+          "reveal",
+          "track",
+          "input_uses",
+          "back",
+          "menu"
+        ]);
         capabilities["source_viewer_actions"] = json!([
           "load",
           "match",

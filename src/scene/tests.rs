@@ -69,3 +69,42 @@ fn adjacent_placements_share_a_track_but_overlapping_ones_need_distinct_tracks()
   s.tracks[1].placements[0].surface.pose.crop = [0., 0., 0., 0.5];
   assert!(s.validate().is_err());
 }
+
+#[test]
+fn layer_inputs_compare_assets_independently_of_their_playback() {
+  let frames = |files: [&str; 2], fps| Source::Frames {
+    files: files.map(str::to_owned).to_vec(),
+    fps,
+  };
+  let art = frames(["a", "b"], 24);
+  assert_eq!(art.asset(), frames(["a", "b"], 60).asset());
+  assert_ne!(art.asset(), frames(["b", "a"], 24).asset());
+  assert_ne!(art.asset(), frames(["a", "c"], 24).asset());
+  let motion = |strength, image: &str| Source::Animation {
+    animation: Animation {
+      id: "owl".into(),
+      label: "Owl".into(),
+      manifest: "mesh".into(),
+      images: vec![image.into()],
+      frames: 12,
+      fps: 24,
+      strengths: [("wing".into(), strength)].into(),
+      hidden: vec![],
+      solo: None,
+    },
+  };
+  assert_eq!(motion(0., "a").asset(), motion(1., "a").asset());
+  assert_ne!(motion(0., "a").asset(), motion(0., "b").asset());
+  let pin = |revision, content: &str| Source::Sequence {
+    snapshot: Box::new(Snapshot {
+      sequence_id: "a".into(),
+      revision,
+      content_id: content.into(),
+      shots: vec![],
+      effects: Default::default(),
+    }),
+  };
+  assert_ne!(pin(1, "a").asset(), pin(2, "a").asset());
+  assert_ne!(pin(1, "a").asset(), pin(1, "b").asset());
+  assert_eq!(Source::Solid { color: [0.; 4] }.asset(), None);
+}

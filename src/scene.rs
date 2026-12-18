@@ -146,6 +146,47 @@ pub enum Source {
   },
 }
 
+/// Direct input identity within a single cut. Borrow even the longest
+/// image sequence. Retiming, layer poses and animation controls are local.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum LayerAsset<'a> {
+  Clip(&'a str),
+  Frames(&'a [String]),
+  Pin(&'a str, u64, &'a str),
+  Motion(&'a str, &'a str, &'a [String]),
+}
+
+impl Source {
+  pub(crate) fn asset(&self) -> Option<LayerAsset<'_>> {
+    Some(match self {
+      Self::Clip { clip_id } => LayerAsset::Clip(clip_id),
+      Self::Frames { files, .. } => LayerAsset::Frames(files),
+      Self::Sequence { snapshot: s } => LayerAsset::Pin(&s.sequence_id, s.revision, &s.content_id),
+      Self::Animation { animation: a } => LayerAsset::Motion(&a.id, &a.manifest, &a.images),
+      Self::Text { .. } | Self::Light { .. } | Self::Solid { .. } => return None,
+    })
+  }
+}
+
+impl Stage {
+  pub(crate) fn use_count(&self, asset: LayerAsset<'_>) -> usize {
+    self
+      .entries()
+      .filter(|p| p.source.asset() == Some(asset))
+      .count()
+  }
+
+  pub(crate) fn placed_asset(&self, id: &str) -> Result<LayerAsset<'_>, String> {
+    self
+      .entries()
+      .find(|p| p.id == id)
+      .ok_or("Unknown layer placement.")?
+      .source
+      .asset()
+      .ok_or_else(|| "Select a clip, PNG, animation or pinned sequence.".into())
+  }
+}
+
 fn white() -> [f32; 4] {
   [1.; 4]
 }

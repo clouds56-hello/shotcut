@@ -21,6 +21,10 @@ enum Target {
     clip: usize,
     file: Option<usize>,
   },
+  Input {
+    sequence: Option<String>,
+    placement_id: String,
+  },
   Track {
     sequence: Option<String>,
     id: String,
@@ -31,7 +35,7 @@ impl Lookup {
   fn source(&self) -> Option<(usize, Option<usize>)> {
     match self.target {
       Target::Source { clip, file } => Some((clip, file)),
-      Target::Track { .. } => None,
+      Target::Track { .. } | Target::Input { .. } => None,
     }
   }
 }
@@ -112,6 +116,9 @@ impl Review {
     let row = self
       .pool_selection(self.studio.scope)
       .and_then(|i| self.pool_rows(cx).position(i));
+    if let Target::Input { placement_id, .. } = &found.target {
+      return json!({"same_input_as":placement_id,"row":row.map(|i| i+1)});
+    }
     if let Target::Track { id, .. } = &found.target {
       return json!({"track":id,"row":row.map(|i| i+1)});
     }
@@ -190,8 +197,47 @@ impl Review {
   pub(in crate::review) fn browsed_track(&self) -> Option<&str> {
     match &self.studio.lookup.as_ref()?.target {
       Target::Track { id, .. } => Some(id),
-      Target::Source { .. } => None,
+      _ => None,
     }
+  }
+
+  pub(in crate::review) fn browsed_input(&self) -> Option<&str> {
+    match &self.studio.lookup.as_ref()?.target {
+      Target::Input { placement_id, .. } => Some(placement_id),
+      _ => None,
+    }
+  }
+
+  pub(in crate::review) fn browsing_layers(&self) -> bool {
+    self.browsed_track().is_some() || self.browsed_input().is_some()
+  }
+
+  pub(in crate::review) fn browse_input(
+    &mut self,
+    id: &str,
+    window: &mut Window,
+    cx: &mut Context<Self>,
+  ) -> Result<(), String> {
+    self.require_sequence_seek()?;
+    if self.comparing_versions() {
+      return Err("Choose a single sequence first.".into());
+    }
+    self
+      .tape
+      .recipe
+      .scene
+      .as_ref()
+      .ok_or("Open a layered sequence first.")?
+      .placed_asset(id)?;
+    self.start_lookup(
+      Target::Input {
+        sequence: self.tape.sequence_id.clone(),
+        placement_id: id.to_owned(),
+      },
+      cx,
+    );
+    self.show_picture_list(Scope::Layers, window, cx);
+    Ok(())
   }
 
   // Previewing a revision temporarily takes the working tape out of
@@ -201,7 +247,8 @@ impl Review {
     next: Option<&str>,
     cx: &mut Context<Self>,
   ) {
-    if let Some(Target::Track { sequence, .. }) = self.studio.lookup.as_ref().map(|l| &l.target)
+    if let Some(Target::Track { sequence, .. } | Target::Input { sequence, .. }) =
+      self.studio.lookup.as_ref().map(|l| &l.target)
       && (next.is_none() || next != sequence.as_deref())
     {
       let _ = self.restore_pool_page(cx);
@@ -234,11 +281,19 @@ impl Review {
       },
       cx,
     );
-    self.studio.scope = if primary { Scope::InCut } else { Scope::Layers };
+    self.show_picture_list(
+      if primary { Scope::InCut } else { Scope::Layers },
+      window,
+      cx,
+    );
+    Ok(())
+  }
+
+  fn show_picture_list(&mut self, scope: Scope, window: &mut Window, cx: &mut Context<Self>) {
+    self.studio.scope = scope;
     self.studio.pool_recording = None;
     self.studio.pool_mode = PoolMode::List;
     self.focus_player(window, cx);
-    Ok(())
   }
 
   fn start_lookup(&mut self, target: Target, cx: &mut Context<Self>) {
@@ -335,14 +390,36 @@ impl Review {
       .text_size(px(11.))
       .text_color(rgb(ACCENT))
       .child(back);
-    if let Target::Track { id, .. } = &found.target {
-      let shown = |total: usize| {
-        if results == total {
-          total.to_string()
-        } else {
-          format!("{results}/{total}")
-        }
+    let shown = |total: usize| {
+      if results == total {
+        total.to_string()
+      } else {
+        format!("{results}/{total}")
+      }
+    };
+    if let Target::Input { placement_id, .. } = &found.target {
+      let Some(total) = self.tape.recipe.scene.as_deref().and_then(|stage| {
+        let asset = stage.placed_asset(placement_id).ok()?;
+        Some(stage.use_count(asset))
+      }) else {
+        return Some(bar.child("Input absent in this revision"));
       };
+      let title = format!("Uses of {placement_id}");
+      return Some(
+        bar
+          .pr_2()
+          .child(
+            source_label(&title)
+              .flex_1()
+              .id("found-input")
+              .tooltip(hint(format!(
+                "Layers using the input from {placement_id}. Each has its own timing and pose."
+              ))),
+          )
+          .child(shown(total)),
+      );
+    }
+    if let Target::Track { id, .. } = &found.target {
       if id == "primary" {
         return Some(
           bar

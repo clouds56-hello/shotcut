@@ -363,9 +363,8 @@ impl Review {
       .map_or(0, |s| s.entries().count());
     let composed = layer_count > 0 || scope == Scope::Layers;
     let tab = |id: &'static str, label: &'static str, value, total: usize| {
-      let filtered =
-        (searching || self.studio.pool_recording.is_some() || self.browsed_track().is_some())
-          && value == scope;
+      let filtered = (searching || self.studio.pool_recording.is_some() || self.browsing_layers())
+        && value == scope;
       let number = if filtered {
         format!("{count}/{total}")
       } else {

@@ -158,7 +158,7 @@ impl Review {
     self.tape = tab.tape;
     // A search for a pin or a layer number has no meaning on a V1 cut.
     // Park it with the composition and let the cut show its shots.
-    if self.browsed_track().is_none() && self.studio.pool_mode != studio::PoolMode::Index {
+    if !self.browsing_layers() && self.studio.pool_mode != studio::PoolMode::Index {
       let layered = self
         .tape
         .recipe

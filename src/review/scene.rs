@@ -33,6 +33,7 @@ enum Request {
     #[serde(default)]
     pool: bool,
     track: Option<String>,
+    same_input_as: Option<String>,
     query: Option<String>,
     #[serde(default)]
     offset: usize,
@@ -314,6 +315,7 @@ impl Review {
       Request::Placements {
         pool,
         track,
+        same_input_as,
         query,
         offset,
         limit,
@@ -332,7 +334,7 @@ impl Review {
         let default = Stage::default();
         let stage = current.scene.as_deref().unwrap_or(&default);
         let rows = if pool {
-          if track.is_some() || query.is_some() {
+          if track.is_some() || query.is_some() || same_input_as.is_some() {
             return Err("Use pool or a separate placement search.".into());
           }
           self.pool_rows(cx)
@@ -343,9 +345,14 @@ impl Review {
           {
             return Err("Unknown layer track.".into());
           }
+          let asset = same_input_as
+            .as_deref()
+            .map(|id| stage.placed_asset(id))
+            .transpose()?;
           self.layer_rows(
             Some(stage),
             track.as_deref(),
+            asset,
             &query.unwrap_or_default().to_lowercase(),
           )
         };
