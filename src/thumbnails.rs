@@ -67,7 +67,7 @@ impl From<&PreparedMedia> for FileInfo {
   }
 }
 
-/// Inspect an unplayable alpha movie without preparing a full-length
+/// Inspect an unplayable alpha or RGB movie without preparing a full-length
 /// playback proxy. Posters, pointer skims and file sorting share this path.
 pub(crate) struct Pictures {
   pub info: FileInfo,

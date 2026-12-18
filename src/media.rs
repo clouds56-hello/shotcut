@@ -4,7 +4,7 @@ mod photo;
 pub(crate) use photo::photo;
 
 use crate::library::{Clip, Framing};
-pub(crate) use audio::AudioBuffer;
+pub(crate) use audio::{AudioBuffer, WaveformInput};
 use image::{Frame, RgbaImage};
 pub(crate) use music::{MusicPlayer, read_music};
 use objc2::{
@@ -204,7 +204,7 @@ impl VideoComposition {
 }
 
 /// Only deliberate playback requests may generate a full viewing copy.
-/// Background indexing and individual thumbnails stay on the native path.
+/// Indexing and individual thumbnails can sample without a viewing copy.
 pub fn preview(root: &Path, path: &Path, clip: Option<&Clip>) -> Result<PreparedMedia, String> {
   match clip {
     Some(c) => prepare_clip(path, c, Some(root)),

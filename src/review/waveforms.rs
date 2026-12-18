@@ -312,7 +312,7 @@ impl Review {
     let source = source.clone();
     self.start_audio(
       Target::Clip(index),
-      move || media::prepare_media(&source, &clip),
+      move || media::WaveformInput::clip(&source, &clip),
       cx,
     );
   }
@@ -320,7 +320,7 @@ impl Review {
   fn start_audio(
     &mut self,
     target: Target,
-    prepare: impl FnOnce() -> Result<media::PreparedMedia, String> + Send + 'static,
+    prepare: impl FnOnce() -> Result<media::WaveformInput, String> + Send + 'static,
     cx: &mut Context<Self>,
   ) {
     let cancelled = Arc::new(AtomicBool::new(false));
@@ -331,7 +331,7 @@ impl Review {
     let task = cx.background_spawn(async move {
       let media = prepare()?;
       let range = match target {
-        Target::Clip(_) => media.start_ms..media.end_ms,
+        Target::Clip(_) => media.range.clone(),
         Target::File(page) => page.range(),
       };
       let mut builder = Builder::new(range.clone());

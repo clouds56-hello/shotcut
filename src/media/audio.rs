@@ -1,11 +1,11 @@
-use super::PreparedMedia;
+use super::{Clip, PreparedMedia};
 use objc2::{
   rc::{Retained, autoreleasepool},
   runtime::AnyObject,
 };
 use objc2_av_foundation::{
   AVAsset, AVAssetReader, AVAssetReaderStatus, AVAssetReaderTrackOutput, AVAssetTrack,
-  AVMediaTypeAudio,
+  AVMediaTypeAudio, AVURLAsset,
 };
 use objc2_avf_audio::{
   AVFormatIDKey, AVLinearPCMBitDepthKey, AVLinearPCMIsBigEndianKey, AVLinearPCMIsFloatKey,
@@ -19,7 +19,7 @@ use objc2_core_media::{
   CMAudioFormatDescriptionGetStreamBasicDescription, CMSampleBuffer, CMTime, CMTimeRange,
 };
 use objc2_foundation::{NSDictionary, NSNumber, NSString};
-use std::ptr::NonNull;
+use std::{ops::Range, path::Path, ptr::NonNull};
 
 /// Interleaved signed PCM. The timestamp is in asset time, including track edits.
 pub(crate) struct AudioBuffer<'a> {
@@ -49,15 +49,51 @@ fn pcm_settings() -> Option<Retained<NSDictionary<NSString, AnyObject>>> {
   ))
 }
 
-impl PreparedMedia {
+/// Waveforms need a valid video interval and an audio reader, but never
+/// a playable video track or a full-length viewing copy.
+pub(crate) struct WaveformInput {
+  asset: Retained<AVURLAsset>,
+  pub range: Range<u64>,
+}
+
+impl From<PreparedMedia> for WaveformInput {
+  fn from(media: PreparedMedia) -> Self {
+    Self {
+      asset: media.asset,
+      range: media.start_ms..media.end_ms,
+    }
+  }
+}
+
+impl WaveformInput {
+  pub fn clip(dir: &Path, clip: &Clip) -> Result<Self, String> {
+    let error = match super::prepare_media(dir, clip) {
+      Ok(media) => return Ok(media.into()),
+      Err(e) => e,
+    };
+    let path = clip.media_path(dir)?;
+    let Some((span, _)) = crate::render::proxy::details(&path) else {
+      return Err(error);
+    };
+    let range = span.start.max(clip.start_ms)..span.end.min(clip.end_ms);
+    if range.is_empty() || range.end > i64::MAX as u64 {
+      return Err(error);
+    }
+    let asset = autoreleasepool(|_| {
+      super::file_url(&std::fs::canonicalize(&path).map_err(|_| error)?)
+        .map(|url| super::precise_asset(&url))
+    })?;
+    Ok(Self { asset, range })
+  }
+
   /// Run on a background thread. Returns false for an asset without an enabled
   /// audio track. Returning false from the consumer cancels the read early.
   pub(crate) fn read_audio(
     &self,
-    source: std::ops::Range<u64>,
+    source: Range<u64>,
     consume: impl FnMut(AudioBuffer<'_>) -> bool,
   ) -> Result<bool, String> {
-    if source.is_empty() || source.start < self.start_ms || source.end > self.end_ms {
+    if source.is_empty() || source.start < self.range.start || source.end > self.range.end {
       return Err("Audio range is outside the video track.".into());
     }
     // The validated time range fits in i64.

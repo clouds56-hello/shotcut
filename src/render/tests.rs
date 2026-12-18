@@ -1215,6 +1215,91 @@ fn scene_stream_warms_the_incoming_stack_at_the_first_visible_sample() {
 }
 
 #[test]
+#[ignore = "checks lossless RGB video and source audio with FFmpeg and AVFoundation"]
+fn rgb_plates_keep_pictures_and_waveforms_without_building_a_movie() {
+  let temp = tempfile::tempdir().unwrap();
+  let root = temp.path();
+  let mut clip: crate::library::Clip = serde_json::from_value(serde_json::json!({
+    "schema_version":1,"source_collection":"Layers","source_file":"silent.mp4",
+    "segment_id":"plate","start_ms":200,"end_ms":1001,"description":"RGB plate"
+  }))
+  .unwrap();
+  for audio in [false, true] {
+    if audio {
+      clip.source_file = "tone.mp4".into();
+    }
+    let path = clip.media_path(root).unwrap();
+    let mut cmd = process::ffmpeg();
+    cmd.args([
+      "-f",
+      "lavfi",
+      "-i",
+      "color=c=red:s=160x90:r=30:d=1,format=rgb24",
+    ]);
+    if audio {
+      cmd.args(["-f", "lavfi", "-i", "sine=d=1", "-c:a", "aac"]);
+    }
+    assert!(
+      cmd
+        .args(["-c:v", "libx264rgb", "-qp", "0"])
+        .arg(&path)
+        .status()
+        .unwrap()
+        .success()
+    );
+    let bytes = fs::read(&path).unwrap();
+    for (dir, input) in [(&path as &Path, None), (root, Some(&clip))] {
+      let pictures = crate::thumbnails::Pictures::open(dir, input).unwrap();
+      assert_eq!(pictures.info.end_ms, 1000);
+      assert_eq!(
+        pictures.info.start_ms,
+        if input.is_some() { 200 } else { 0 }
+      );
+      for at in [200, 550, 1000] {
+        assert!(pictures.image(at, 240).is_some());
+      }
+    }
+    let wave = crate::media::WaveformInput::clip(root, &clip).unwrap();
+    assert_eq!(wave.range, 200..1000);
+    let mut heard = false;
+    assert_eq!(
+      wave
+        .read_audio(wave.range.clone(), |chunk| {
+          heard |= chunk.samples.iter().any(|v| *v != 0);
+          true
+        })
+        .unwrap(),
+      audio
+    );
+    assert_eq!(heard, audio);
+    assert!(!root.join(".clip-review").exists());
+    let private = tempfile::tempdir().unwrap();
+    let copy = proxy::movie(private.path(), &path).unwrap();
+    let media = crate::media::prepare_file(&copy).unwrap();
+    assert_eq!((media.start_ms, media.end_ms), (0, 1000));
+    let image = media.thumbnail(600).unwrap();
+    let mut span = [(255u8, 0u8); 4];
+    for pixel in image.buffer().pixels() {
+      for (c, value) in pixel.0.into_iter().enumerate() {
+        span[c].0 = span[c].0.min(value);
+        span[c].1 = span[c].1.max(value);
+      }
+    }
+    // The native reader color-manages red for the display. A checker
+    // pattern or swapped red and blue would fail even on a wide gamut panel.
+    assert!(
+      span[2].0 > 210 && span[0].1 < 65 && span[1].1 < 65,
+      "{span:?}"
+    );
+    assert!(span.iter().all(|&(min, max)| max - min < 5), "{span:?}");
+    assert_eq!(fs::read(&path).unwrap(), bytes);
+  }
+  fs::write(clip.media_path(root).unwrap(), b"broken").unwrap();
+  assert!(crate::media::WaveformInput::clip(root, &clip).is_err());
+  assert!(crate::thumbnails::Pictures::open(root, Some(&clip)).is_none());
+}
+
+#[test]
 #[ignore = "verifies native playback of local alpha previews with FFmpeg"]
 fn alpha_movie_preview_preserves_the_clock_and_never_replaces_the_source() {
   let temp = tempfile::tempdir().unwrap();

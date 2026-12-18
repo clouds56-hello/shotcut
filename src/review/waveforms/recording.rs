@@ -296,7 +296,7 @@ impl Review {
     if let Some(page) = self.waveforms.files.next(&view, at)
       && let Some(asset) = self.player.as_ref().ok().and_then(|p| p.loaded_asset())
     {
-      self.start_audio(Target::File(page), move || Ok(asset), cx);
+      self.start_audio(Target::File(page), move || Ok(asset.into()), cx);
     }
   }
 

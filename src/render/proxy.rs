@@ -1,12 +1,13 @@
-//! A local viewing copy for alpha movies the native player cannot open.
-//! Its grid is for inspection only. Timeline playback and rendering always
-//! decode the original file.
+//! A local viewing copy for alpha and RGB movies without a native decoder.
+//! The transparency grid belongs to the preview only. The compositor and
+//! exporter read the original media.
 use super::{cache, process};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::AtomicBool;
 
 fn name(path: &Path) -> Result<String, String> {
+  // Retain the existing key for alpha copies. RGB had no viewing copies.
   let mut key = cache::Key::new("alpha-preview-1");
   key.media(path)?;
   Ok(format!("{}.mp4", key.finish()))
@@ -32,7 +33,27 @@ struct Video {
   duration: Option<String>,
 }
 
-fn alpha_video(path: &Path) -> Option<Video> {
+impl Video {
+  fn has_alpha(&self) -> bool {
+    ["rgba", "argb", "abgr", "bgra", "yuva", "gbrap", "ya"]
+      .iter()
+      .any(|format| self.pix_fmt.starts_with(format))
+  }
+
+  fn supported(&self) -> bool {
+    // FFmpeg reports H.264 from libx264rgb as planar GBR. The leading
+    // zero in packed RGB is padding and must never become transparency.
+    let rgb = ["gbrp", "rgb", "bgr", "0rgb", "0bgr"]
+      .iter()
+      .any(|format| self.pix_fmt.starts_with(format));
+    (self.has_alpha() || rgb)
+      && [self.width, self.height]
+        .into_iter()
+        .all(|d| (2..=4096).contains(&d) && d.is_multiple_of(2))
+  }
+}
+
+fn preview_video(path: &Path) -> Option<Video> {
   let probe = Command::new("ffprobe")
     .env_remove("FFREPORT")
     .args([
@@ -60,19 +81,12 @@ fn alpha_video(path: &Path) -> Option<Video> {
   if stream.duration.is_none() {
     stream.duration = data.format.and_then(|f| f.duration);
   }
-  let alpha = ["rgba", "argb", "abgr", "bgra", "yuva", "gbrap", "ya"]
-    .iter()
-    .any(|format| stream.pix_fmt.starts_with(format));
-  (alpha
-    && [stream.width, stream.height]
-      .into_iter()
-      .all(|d| (2..=4096).contains(&d) && d.is_multiple_of(2)))
-  .then_some(stream)
+  stream.supported().then_some(stream)
 }
 
 /// Give still readers a source interval without creating the movie.
 pub(crate) fn details(source: &Path) -> Option<(std::ops::Range<u64>, [u32; 2])> {
-  let v = alpha_video(&process::local(source).ok()?)?;
+  let v = preview_video(&process::local(source).ok()?)?;
   let start = v.start_time.as_deref().unwrap_or("0").parse::<f64>().ok()?;
   let duration = v.duration?.parse::<f64>().ok()?;
   if !start.is_finite() || !duration.is_finite() {
@@ -89,7 +103,7 @@ pub(crate) fn movie(root: &Path, source: &Path) -> Option<PathBuf> {
   let target = process::directory(&dir.join("cache")).ok()?.join(&id);
   let stop = AtomicBool::new(false);
   cache::cached(&target, &stop, || {
-    let video = alpha_video(&path).ok_or("Unsupported preview format.")?;
+    let video = preview_video(&path).ok_or("Unsupported preview format.")?;
     let pending = process::Pending::new(&target)?;
     video.encode(&path, &pending.path, &stop)?;
     if name(&path)? != id {
@@ -111,13 +125,19 @@ impl Video {
       format=yuv420p[grid];[grid][fg]overlay=alpha=straight",
       self.width, self.height
     );
+    let filter = if self.has_alpha() {
+      &grid
+    } else {
+      // Name the RGB to YUV matrix explicitly, including on small plates.
+      "scale=out_color_matrix=bt709:out_range=tv,format=yuv420p,setparams=colorspace=bt709:range=tv"
+    };
     let mut cmd = process::ffmpeg();
     cmd
       .args(["-threads", "2", "-filter_threads", "1", "-noautorotate"])
       .args(["-protocol_whitelist", "file", "-i"])
       .arg(input)
       .args([
-        "-map", "0:v:0", "-map", "0:a:0?", "-sn", "-dn", "-vf", &grid,
+        "-map", "0:v:0", "-map", "0:a:0?", "-sn", "-dn", "-vf", filter,
       ])
       .args(["-fps_mode", "passthrough", "-enc_time_base:v", "1:90000"])
       .args(["-c:v", "libx264", "-pix_fmt", "yuv420p", "-threads:v", "2"])
@@ -132,6 +152,6 @@ impl Video {
         "mp4",
       ])
       .arg(output);
-    process::Process::start(&mut cmd)?.finish(stop, "Cannot prepare alpha preview.")
+    process::Process::start(&mut cmd)?.finish(stop, "Cannot prepare movie preview.")
   }
 }
