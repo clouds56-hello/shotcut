@@ -30,8 +30,8 @@ struct Stored {
   kind: Option<Kind>,
   audio: Option<render::AudioMode>,
   output: String,
-  start_ms: u64,
-  end_ms: u64,
+  #[serde(flatten)]
+  clock: render::clock::Output,
   width: u32,
   view: View,
   quick_v1: Option<String>,
@@ -46,8 +46,9 @@ struct Entry {
   output: String,
   kind: Kind,
   audio: Option<render::AudioMode>,
-  start_ms: u64,
-  end_ms: u64,
+  #[serde(flatten)]
+  clock: render::clock::Output,
+  frame_count: u64,
   width: u32,
   height: u32,
   view: View,
@@ -100,13 +101,15 @@ fn decode(
   let kind = s
     .kind
     .unwrap_or(if s.frame { Kind::Frame } else { Kind::Video });
+  let clock = s.clock;
   ensure!(
     (kind == Kind::Frame) == s.frame
-      && s.start_ms < s.end_ms
-      && (!s.frame || s.end_ms - s.start_ms == 1),
+      && clock.start < clock.end
+      && (!s.frame || clock.end - clock.start == 1),
     "Invalid output range"
   );
   let (width, height) = render::dimensions(s.width).map_err(anyhow::Error::msg)?;
+  ensure!(clock.valid_grid(), "Invalid output frame grid");
   let poster = verify
     .then(|| Poster::load(root, &s.output, s.frame))
     .flatten();
@@ -121,8 +124,8 @@ fn decode(
     output: s.output,
     kind,
     audio: s.audio,
-    start_ms: s.start_ms,
-    end_ms: s.end_ms,
+    clock,
+    frame_count: clock.frame_count(),
     width,
     height,
     view: s.view,
@@ -240,11 +243,11 @@ impl Review {
       (Some(self.tape_position()), Some(self.projected_viewport()))
     };
     let at = position
-      .filter(|at| compare && (saved.start_ms..saved.end_ms).contains(at))
-      .unwrap_or(saved.start_ms);
+      .filter(|at| compare && saved.clock.contains(*at))
+      .unwrap_or(saved.clock.start);
     let mut data = self
       .preview_checked(id, revision, cx, |tape| {
-        (saved.end_ms <= tape.duration())
+        (saved.clock.end <= tape.duration())
           .then_some(())
           .ok_or_else(|| "Output lies outside its revision".into())
       })
@@ -252,7 +255,7 @@ impl Review {
     let tape = self.edit_tape_mut(parked.then_some(id)).1;
     tape.output_comparison = reference.map(Box::new);
     if saved.kind != Kind::Frame {
-      tape.mark_output(saved.start_ms..saved.end_ms);
+      tape.mark_output(saved.clock.start..saved.clock.end);
     }
     if parked {
       let tab = self.tabs.get_mut(id).expect("preview tab");
@@ -281,8 +284,10 @@ impl Review {
       data["tape_ms"] = json!(at);
       data["file_status"] = json!(saved.file_status);
     }
-    data["start_ms"] = json!(saved.start_ms);
-    data["end_ms"] = json!(saved.end_ms);
+    data["start_ms"] = json!(saved.clock.start);
+    data["end_ms"] = json!(saved.clock.end);
+    data["frame_count"] = json!(saved.frame_count);
+    data["frame_grid"] = json!(saved.clock.sampling);
     data["view"] = json!(saved.view);
     data["audio"] = json!(saved.audio);
     cx.notify();

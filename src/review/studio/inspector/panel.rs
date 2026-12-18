@@ -631,7 +631,11 @@ impl Review {
     let size = format!("{}×{}", job.width, job.height);
     let mut time = format_time(job.range.start);
     if job.kind != jobs::Kind::Frame {
-      time.push_str(&format!(" – {}", format_time(job.range.end)));
+      time.push_str(&format!(
+        " – {} · {}",
+        format_time(job.range.end),
+        job.clock().frame_label()
+      ));
     }
     let changes = job.changes(self);
     let current = changes.is_some_and(|c| !c.any());

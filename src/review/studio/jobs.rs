@@ -143,6 +143,10 @@ fn rendered_music(target: &EditView<'_>) -> Option<MusicSettings> {
 }
 
 impl Job {
+  pub(super) fn clock(&self) -> render::clock::Output {
+    render::clock::Output::new(&self.range)
+  }
+
   pub(super) fn progress(&self) -> f64 {
     f64::from(self.progress.load(Ordering::Relaxed)) / 1000.
   }
@@ -235,6 +239,8 @@ impl Review {
       "width":job.map(|j|j.width),
       "height":job.map(|j|j.height),
       "range":job.map(|j|json!({"start_ms":j.range.start,"end_ms":j.range.end})),
+      "frame_grid":job.map(|j|j.clock().sampling),
+      "frame_count":job.map(|j|j.clock().frame_count()),
       "is_current":changes.map(|c| !c.any()),
       "changed_inputs":changes.map(Changes::inputs),
       "status":job.map_or("idle", |j|j.status),
@@ -417,7 +423,8 @@ impl Review {
     let actor = self.drafts.book.actor();
     let render = json!({
       "audio":job.audio,"timeline_id":job.timeline_id,"output":job.output,"start_ms":range.start,
-      "end_ms":range.end,"width":width,"height":height,"view":view,"kind":kind,"frame":frame
+      "end_ms":range.end,"width":width,"height":height,"view":view,"kind":kind,"frame":frame,
+      "frame_grid":job.clock().sampling
     });
     let progress = job.progress.clone();
     let cancel = job.cancel.clone();

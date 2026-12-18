@@ -10,13 +10,13 @@ use crate::{
   timing::Timeline,
 };
 use gpui::{Div, RenderImage, div, prelude::*, px, rgb};
-use std::{ops::Range, sync::Arc};
+use std::sync::Arc;
 
 pub(in crate::review) struct OutputComparison {
   id: u64,
   revision: u64,
   output: String,
-  range: Range<u64>,
+  clock: render::clock::Output,
   view: View,
   file: Poster,
   plan: render::Plan,
@@ -35,7 +35,7 @@ impl OutputComparison {
     let path = file
       .path()
       .context("The local render changed. Reload Renders.")?;
-    let source = 0..saved.end_ms - saved.start_ms;
+    let source = 0..saved.clock.end - saved.clock.start;
     let timeline = Timeline::identity(std::iter::once(source.clone()));
     let shot = render::Shot {
       id: "output".into(),
@@ -57,7 +57,7 @@ impl OutputComparison {
       id: saved.output_id,
       revision: saved.revision,
       output: saved.output.clone(),
-      range: saved.start_ms..saved.end_ms,
+      clock: saved.clock,
       view: saved.view,
       file,
       plan,
@@ -65,20 +65,20 @@ impl OutputComparison {
   }
 
   pub(in crate::review) fn contains(&self, at: u64) -> bool {
-    self.range.contains(&at)
+    self.clock.contains(at)
   }
 
   pub(in crate::review) fn grid(&self) -> render::clock::Grid {
-    render::clock::Grid::for_output(&self.range)
+    self.clock.grid()
   }
 
   pub(in crate::review) fn reference(&self) -> drafts::Reference {
-    drafts::Reference::output(self.plan.clone(), self.range.clone(), self.file.clone())
+    drafts::Reference::output(self.plan.clone(), self.clock, self.file.clone())
   }
 
   pub(in crate::review) fn state(&self, at: u64, pending: bool, ready: bool) -> Value {
-    let local = self.range.contains(&at).then(|| at - self.range.start);
-    let sample = render::clock::output_sample(&self.range, at);
+    let sample = self.clock.sample(at);
+    let local = sample.map(|_| at - self.clock.start);
     let status = if local.is_none() {
       "outside"
     } else if pending {
@@ -88,7 +88,13 @@ impl OutputComparison {
     } else {
       "unavailable"
     };
-    json!({"output_id":self.id,"revision":self.revision,"output":self.output,"start_ms":self.range.start,"end_ms":self.range.end,"view":self.view,"file_ms":local,"sample_ms":sample,"status":status})
+    json!({
+      "output_id":self.id,"revision":self.revision,"output":self.output,
+      "start_ms":self.clock.start,"end_ms":self.clock.end,"view":self.view,
+      "file_ms":local,"frame_grid":self.clock.sampling,"file_frame_ms":sample.map(|s|s.file_ms),
+      "frame_index":sample.map(|s|s.index),"frame_count":self.clock.frame_count(),
+      "sample_ms":sample.map(|s|s.sequence_ms),"status":status
+    })
   }
 
   pub(in crate::review) fn surface(
@@ -100,13 +106,15 @@ impl OutputComparison {
     error: Option<&str>,
     cx: &Context<Review>,
   ) -> Div {
-    let sample = render::clock::output_sample(&self.range, at);
+    let sample = self.clock.sample(at);
     let inside = sample.is_some();
     let file_label = match sample {
       Some(t) if !self.file.frame => format!(
-        "File · {} · {}",
+        "File · {}/{} · {} · {}",
+        t.index + 1,
+        self.clock.frame_count(),
         self.output,
-        format_time(t - self.range.start)
+        format_time(t.file_ms)
       ),
       _ => format!("File · {}", self.output),
     };
@@ -154,7 +162,7 @@ impl OutputComparison {
       .child(caption("output-local-file", file_label))
       .when(inside, |bar| bar.children(v.difference_button(cx)));
     let file_body = if !inside {
-      let at = self.range.start;
+      let at = self.clock.start;
       let label = if self.file.frame {
         "Go to saved frame"
       } else {
@@ -212,7 +220,7 @@ impl OutputComparison {
           "r{} · {} · {}",
           self.revision,
           studio::monitor_label(v.monitor_view()),
-          format_time(sample.unwrap_or(at))
+          format_time(sample.map_or(at, |s| s.sequence_ms))
         ),
       ))
       .child(back);

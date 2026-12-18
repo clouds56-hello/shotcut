@@ -36,6 +36,8 @@ fn render(v: &mut Viewer, request: Value, revision: u64) -> u64 {
   assert_eq!(row["revision"], revision);
   assert_eq!(row["file_status"], "quick_match");
   assert_eq!(row["output"], job["output"]);
+  assert_eq!(row["frame_grid"], job["frame_grid"]);
+  assert_eq!(row["frame_count"], job["frame_count"]);
   assert_eq!(row["actor"], "agent");
   id
 }
@@ -164,12 +166,17 @@ fn output_history_isolates_invalid_rows_and_rejects_an_incorrect_revision() {
   drop(v);
   fs::remove_file(root.join("s")).unwrap();
   let db = rusqlite::Connection::open(root.join("workspace/first.cut")).unwrap();
-  for (name, timeline) in [
-    ("old.mp4", None),
-    ("wrong.mp4", Some("unrelated")),
-    ("../outside.mp4", None),
+  for (name, timeline, grid) in [
+    ("old.mp4", None, None),
+    ("wrong.mp4", Some("unrelated"), None),
+    ("../outside.mp4", None, None),
+    ("off-grid.mp4", None, Some("sequence")),
   ] {
-    let record = json!({"output":name,"view":"program","width":320,"start_ms":100,"end_ms":500,"frame":false,"timeline_id":timeline});
+    let mut record = json!({"output":name,"view":"program","width":320,"start_ms":100,"end_ms":500,"frame":false,"timeline_id":timeline});
+    if let Some(grid) = grid {
+      record["frame_grid"] = json!(grid);
+      record["start_ms"] = json!(101);
+    }
     db.execute(
       "INSERT INTO renders (revision,created_ms,actor,body) VALUES (1,1,'human',?)",
       [record.to_string()],
@@ -181,14 +188,16 @@ fn output_history_isolates_invalid_rows_and_rejects_an_incorrect_revision() {
   v.change(json!({"op":"project","action":"open","sequence_id":"first"}));
   let start = v.timeline();
   let result = v.call(json!({"op":"history","action":"outputs","sequence_id":"first"}));
-  assert_eq!(result["data"]["invalid"], 1);
+  assert_eq!(result["data"]["invalid"], 2);
   assert_eq!(result["data"]["outputs"][0]["timeline_matches"], false);
   assert_eq!(result["data"]["outputs"][1]["kind"], "video");
+  assert_eq!(result["data"]["outputs"][1]["frame_grid"], "relative");
   assert!(result["data"]["outputs"][1]["timeline_matches"].is_null());
   assert!(!result["data"].to_string().contains("outside"));
-  for id in 1..=3 {
+  for id in 1..=4 {
     v.reject(compare(id));
   }
+  v.reject(preview(4));
   v.reject(preview(3));
   v.reject(preview(2));
   assert_eq!(v.timeline(), start);
@@ -311,6 +320,118 @@ fn comparison_outputs_and_notes_follow_the_selected_unnamed_revision() {
   assert_eq!(v.state["edit"]["history"]["head"], 3);
   assert_eq!(v.state["edit"]["can_undo"], true);
   assert_eq!(v.timeline()["shots"][2]["start_ms"], 1480);
+}
+
+#[test]
+#[ignore = "encodes a different color at each cut in a private offscreen project"]
+fn frame_aligned_ranges_match_the_full_movie_and_review_at_each_boundary() {
+  let (_dir, root, mut v) = fixture();
+  let colors = [
+    [0, 0, 0],
+    [1, 0, 0],
+    [0, 1, 0],
+    [0, 0, 1],
+    [1, 1, 1],
+    [1, 0, 1],
+  ];
+  let mut edits = vec![json!({"action":"track","id":"frames"})];
+  for (i, [r, g, b]) in colors.into_iter().enumerate() {
+    edits.push(json!({"action":"insert","track":"frames","placement":{
+      "id":format!("card-{i}"),"start_ms":i*1000/30,"end_ms":(i+1)*1000/30,
+      "source":{"kind":"solid","color":[r,g,b,1]}
+    }}));
+  }
+  v.change(json!({"op":"scene","action":"apply","edits":edits}));
+  let timeline = v.timeline();
+  let full = render(
+    &mut v,
+    json!({"op":"render","action":"export","width":160,"hardware":false,"output":"full.mp4"}),
+    2,
+  );
+  let part = render(
+    &mut v,
+    json!({"op":"render","action":"range","start_ms":66,"end_ms":200,"width":160,"hardware":false,"output":"four.mp4"}),
+    2,
+  );
+  let decode = |id| {
+    let row = output(&v, id);
+    assert_eq!(row["frame_grid"], "sequence");
+    let path = root
+      .join("clips/.clip-review/renders")
+      .join(row["output"].as_str().unwrap());
+    let pixels = Command::new(env::var_os("CLIP_REVIEW_FFMPEG").unwrap_or_else(|| "ffmpeg".into()))
+      .args(["-nostdin", "-v", "error", "-i"])
+      .arg(path)
+      .args([
+        "-an",
+        "-vf",
+        "scale=1:1",
+        "-pix_fmt",
+        "rgb24",
+        "-fps_mode",
+        "passthrough",
+        "-f",
+        "rawvideo",
+        "pipe:1",
+      ])
+      .output()
+      .unwrap();
+    assert!(pixels.status.success());
+    assert_eq!(row["frame_count"], pixels.stdout.len() / 3);
+    pixels.stdout
+  };
+  let a = decode(full);
+  let b = decode(part);
+  assert_eq!(b.len(), 4 * 3);
+  for (i, (&pixel, &source)) in b.iter().zip(&a[6..18]).enumerate() {
+    assert!(pixel.abs_diff(source) < 8, "{a:?} vs {b:?}");
+    assert!(pixel.abs_diff(colors[2 + i / 3][i % 3] * 255) < 12, "{b:?}");
+  }
+
+  v.change(compare(part));
+  assert_eq!(v.state["timeline_marks"]["frames"], 4);
+  assert_eq!(v.state["timeline_marks"]["last_frame_ms"], 166);
+  let check = |v: &Viewer, playhead, sequence, file| {
+    let view = &v.state["view"];
+    let pair = &view["output_comparison"];
+    assert_eq!(v.state["tape_ms"], playhead);
+    assert_eq!(pair["status"], "ready", "{pair}");
+    assert_eq!(pair["sample_ms"], sequence);
+    assert_eq!(pair["file_frame_ms"], file);
+    assert_eq!(pair["frame_count"], 4);
+    assert_eq!(pair["frame_grid"], "sequence");
+    assert_eq!(
+      pair["frame_index"],
+      [0, 33, 66, 100].iter().position(|t| *t == file).unwrap()
+    );
+    assert_eq!(pair["file_ms"], playhead - 66);
+    assert!(
+      view["frame_difference"]["mean_abs_rgb"].as_f64().unwrap() < 8.,
+      "{pair}"
+    );
+  };
+  for (at, sample, local) in [
+    (66, 66, 0),
+    (99, 66, 0),
+    (100, 100, 33),
+    (132, 100, 33),
+    (133, 133, 66),
+    (199, 166, 100),
+  ] {
+    v.change(json!({"op":"seek","tape_ms":at}));
+    check(&v, at, sample, local);
+  }
+  v.change(json!({"op":"transport","action":"step_forward"}));
+  assert_eq!(v.state["tape_ms"], 200);
+  assert_eq!(v.state["view"]["output_comparison"]["status"], "outside");
+  v.change(json!({"op":"transport","action":"step_back"}));
+  check(&v, 166, 166, 100);
+  v.change(json!({"op":"transport","action":"jog","frames":-3}));
+  check(&v, 66, 66, 0);
+  v.change(json!({"op":"transport","action":"step_forward"}));
+  check(&v, 100, 100, 33);
+  v.change(json!({"op":"history","action":"resume","sequence_id":"first"}));
+  assert_eq!(v.timeline(), timeline);
 }
 
 #[test]

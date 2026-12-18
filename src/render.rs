@@ -195,9 +195,8 @@ pub(crate) fn dimensions(width: u32) -> Result<(u32, u32), String> {
   Ok((width, width * 9 / 16))
 }
 
-fn times(range: &Range<u64>) -> impl Iterator<Item = u64> + '_ {
-  let count = (u128::from(range.end - range.start) * u128::from(FPS)).div_ceil(1000);
-  (0..count).map(|index| range.start + (index * 1000 / u128::from(FPS)) as u64)
+fn times(range: &Range<u64>) -> impl Iterator<Item = u64> {
+  clock::Output::new(range).times()
 }
 
 impl Shot {

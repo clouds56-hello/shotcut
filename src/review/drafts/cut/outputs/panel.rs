@@ -308,11 +308,8 @@ impl Review {
         rows
           .map(|i| {
             if let Some(row) = p.entries.get(i) {
-              let at = if row.kind == Kind::Frame {
-                0
-              } else {
-                (row.end_ms - row.start_ms) / 2
-              };
+              let midpoint = row.clock.start.midpoint(row.clock.end);
+              let at = row.clock.sample(midpoint).map_or(0, |s| s.file_ms);
               let poster = row
                 .poster
                 .as_ref()
@@ -412,16 +409,25 @@ impl Review {
     };
     let view = studio::monitor_label(r.view);
     let span = if r.kind == Kind::Frame {
-      format_time(r.start_ms)
+      format_time(r.clock.start)
     } else {
-      format!("{} – {}", format_time(r.start_ms), format_time(r.end_ms))
+      format!(
+        "{} – {}",
+        format_time(r.clock.start),
+        format_time(r.clock.end)
+      )
+    };
+    let details = if r.kind == Kind::Frame {
+      kind.to_owned()
+    } else {
+      format!("{kind} · {}", r.clock.frame_label())
     };
     let original = r.audio == Some(render::AudioMode::CopyMusic);
     let selected =
       panel.selected == Some((r.output_id, r.revision)) && self.tape.historical == Some(r.revision);
     let tip = format!(
       "Preview the input to {} at r{}\n{} · {} · {}×{} · {}\n{} · {}",
-      r.output, r.revision, view, span, r.width, r.height, r.actor, kind, status
+      r.output, r.revision, view, span, r.width, r.height, r.actor, details, status
     );
     let tip = if original {
       format!("{tip} · Original AAC")

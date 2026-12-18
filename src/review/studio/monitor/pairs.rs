@@ -57,9 +57,9 @@ impl Cache {
     preload: &Preload,
   ) -> Result<Picture, String> {
     let sample = reference
-      .output_range()
-      .and_then(|r| render::clock::output_sample(r, at))
-      .unwrap_or(at);
+      .output_clock()
+      .and_then(|clock| clock.sample(at))
+      .map_or(at, |s| s.sequence_ms);
     let target = reference.picture(at, view);
     // Recompute both keys on the decoder thread. A relink, a grade or a
     // placement edit can change either side without moving the playhead.

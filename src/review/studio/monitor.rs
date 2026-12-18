@@ -165,7 +165,7 @@ impl Monitor {
     let budget = FrameBudget::new(width, paired);
     let repeat = match Repeat::new(&playback, budget) {
       // A short buffered loop could replay a removed render indefinitely.
-      Repeat::Buffered { .. } if plans.1.as_ref().is_some_and(|r| r.output_range().is_some()) => {
+      Repeat::Buffered { .. } if plans.1.as_ref().is_some_and(|r| r.output_clock().is_some()) => {
         Repeat::Stream
       }
       other => other,
@@ -234,8 +234,8 @@ impl Monitor {
         }
         let grid = reference
           .as_ref()
-          .and_then(|r| r.output_range())
-          .map(render::clock::Grid::for_output)
+          .and_then(|r| r.output_clock())
+          .map(render::clock::Output::grid)
           .unwrap_or_default();
         let clock = |range| grid.preview(range);
         let mut other = reference

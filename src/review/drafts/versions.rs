@@ -293,7 +293,7 @@ enum ReferenceMapping {
   },
   Pin(std::ops::Range<u64>),
   Output {
-    range: std::ops::Range<u64>,
+    clock: render::clock::Output,
     file: render::output::Poster,
   },
   Versions {
@@ -330,18 +330,18 @@ impl Reference {
 
   pub(in crate::review) fn output(
     plan: render::Plan,
-    range: std::ops::Range<u64>,
+    clock: render::clock::Output,
     file: render::output::Poster,
   ) -> Self {
     Self {
       plan,
-      mapping: ReferenceMapping::Output { range, file },
+      mapping: ReferenceMapping::Output { clock, file },
     }
   }
 
-  pub(in crate::review) fn output_range(&self) -> Option<&std::ops::Range<u64>> {
+  pub(in crate::review) fn output_clock(&self) -> Option<render::clock::Output> {
     match &self.mapping {
-      ReferenceMapping::Output { range, .. } => Some(range),
+      ReferenceMapping::Output { clock, .. } => Some(*clock),
       _ => None,
     }
   }
@@ -395,14 +395,13 @@ impl Reference {
         Some((time, view))
       }
       ReferenceMapping::Pin(range) => range.contains(&time).then_some((time, view)),
-      ReferenceMapping::Output { range, file } => {
-        // A range is encoded on a new clock starting at zero. Check
-        // the saved identity on the worker, including after a seek.
-        if !range.contains(&time) || file.path().as_deref()? != self.plan.shots.first()?.path {
+      ReferenceMapping::Output { clock, file } => {
+        let sample = clock.sample(time)?;
+        // Check the saved identity on the worker, including after a seek.
+        if file.path().as_deref()? != self.plan.shots.first()?.path {
           return None;
         }
-        let sample = render::clock::output_sample(range, time)?;
-        Some((sample - range.start, render::View::Program))
+        Some((sample.file_ms, render::View::Program))
       }
       ReferenceMapping::Versions { from, to, mode } => {
         let matched = from.match_frame(Frame { time, view }, to, *mode).ok()?;
