@@ -32,6 +32,10 @@ fn clip_fades_follow_output_time_retimes_and_history_on_repeated_sources() {
   req["dry_run"] = json!(false);
   let applied = v.change(req.clone());
   assert_eq!(applied["effects_id"], dry["effects_id"]);
+  assert_eq!(dry["prior_timeline_id"], before["timeline_id"]);
+  assert_ne!(dry["timeline_id"], before["timeline_id"]);
+  assert_eq!(applied["timeline_id"], dry["timeline_id"]);
+  assert_eq!(applied["timeline_id"], v.timeline()["timeline_id"]);
   v.reject(req);
   v.change(patch("first-shot-id", json!({"fade_out_ms":180})));
   let faded = v.timeline();

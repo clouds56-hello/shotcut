@@ -239,7 +239,7 @@ Use `replace_shot` when a new plate and one or more overlays must land on the sa
 }
 ```
 
-Review `changed` and `replaced_shots` in the plan. Resubmit with `dry_run: false` and the same guards. One undo restores the previous inputs and scene together. Read the new timeline ID before saving.
+Review `changed` and `replaced_shots` in the plan. A dry run reports the current cut in `prior_timeline_id` and the proposed result in `timeline_id` and `effects_id`. Replacing a V1 input can change only the timeline ID. Resubmit with `dry_run: false` and the original guards. Match the returned timeline ID to the plan and use it as `if_timeline` when saving. One undo restores the previous inputs and scene together.
 
 - Use absolute source times within the new clip. Match the previous retained source duration before speed changes. The playhead, shot order, speed settings, transitions and scene keys stay in place. A1 follows the replacement source audio. The separate music mix stays in place.
 - Name each shot only once. Several shots can use the same new clip. An identical interval on the same clip contributes zero to `replaced_shots`.

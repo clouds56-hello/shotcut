@@ -584,11 +584,13 @@ impl Review {
     next.scene = (stage != Stage::default()).then(|| Box::new(stage));
     let scene_changed = next != view.tape.recipe;
     let effects_id = control::fingerprint(&next);
-    let replaced = if inputs.is_empty() {
+    let prior_timeline_id = view.timeline_id();
+    let (replaced, timeline_id) = if inputs.is_empty() {
+      let timeline_id = view.id_for_recipe(&next, None);
       if scene_changed && !dry_run {
         self.apply_recipe(parked, next, None, cx)?;
       }
-      0
+      (0, timeline_id)
     } else {
       self.apply_scene_inputs(parked, inputs, next, dry_run, cx)?
     };
@@ -600,7 +602,7 @@ impl Review {
     }
     Ok(
       json!({"applied":changed&&!dry_run,"changed":changed,"replaced_shots":replaced,"placements":count,"tracks":tracks,
-      "effects_id":effects_id,"timeline_id":self.edit_view(parked).timeline_id()}),
+      "effects_id":effects_id,"timeline_id":timeline_id,"prior_timeline_id":prior_timeline_id}),
     )
   }
 }

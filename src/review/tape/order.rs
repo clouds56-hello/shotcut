@@ -272,14 +272,8 @@ impl SourceTape {
     if self.recipe == next && trim.is_none() {
       return Ok(None);
     }
-    let mut shots: Vec<_> = self.shots().collect();
-    let before = trim.map(|plan| {
-      let before = shots.clone();
-      for (row, (_, range)) in shots.iter_mut().enumerate() {
-        plan.adjust(row, range);
-      }
-      before
-    });
+    let before = trim.map(|_| self.shots().collect::<Vec<_>>());
+    let shots = self.shots_after_trim(trim).collect::<Vec<_>>();
     next.timeline_with_media(shots.iter().map(|(key, range)| {
       (
         self.shot_name(clips, *key),

@@ -592,6 +592,10 @@ fn transition_trim_updates_a_parked_cut_without_changing_the_active_tab() {
   assert_eq!(updated["shots"][0]["end_ms"], 1800);
   assert_eq!(updated["shots"][1]["start_ms"], 200);
   assert_eq!(updated["timeline_id"], written["timeline_id"]);
+  for result in [expected, plan, written] {
+    assert_eq!(result["prior_timeline_id"], before["timeline_id"]);
+    assert_eq!(result["timeline_id"], updated["timeline_id"]);
+  }
   assert_eq!(v.timeline(), active);
   v.change(json!({"op":"undo","target_sequence":"first"}));
   assert_eq!(parked(&v), before);

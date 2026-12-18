@@ -95,16 +95,17 @@ impl Review {
     recipe: crate::effects::Recipe,
     dry_run: bool,
     cx: &mut Context<Self>,
-  ) -> Result<usize, String> {
+  ) -> Result<(usize, String), String> {
     let view = self.edit_view(parked);
     let plan = Inputs::plan(view.tape, view.clips, inputs, &recipe)?;
     let count = plan.changes.len();
+    let timeline_id = view.id_for_inputs(&plan.placements, plan.shots.iter().cloned(), &recipe);
     if dry_run {
-      return Ok(count);
+      return Ok((count, timeline_id));
     }
     if count == 0 {
       self.apply_recipe(parked, recipe, None, cx)?;
-      return Ok(0);
+      return Ok((0, timeline_id));
     }
     if parked.is_none() && (!self.can_change_shots() || self.comparison.active()) {
       return Err("Open an editable sequence and end cut comparison first.".into());
@@ -119,6 +120,6 @@ impl Review {
     history.store_effects(recipe);
     tape.placements = plan.placements;
     self.install_target(parked, plan.shots, Focus::Inputs, None, cx);
-    Ok(count)
+    Ok((count, timeline_id))
   }
 }

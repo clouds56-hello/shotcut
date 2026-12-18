@@ -686,13 +686,12 @@ impl Review {
       return Err("Open a sequence before editing effects.".into());
     }
     let mut recipe = recipe.into_owned();
-    let timeline =
-      recipe.timeline_with_media(target.tape.shots().enumerate().map(|(row, (i, mut r))| {
-        if let Some(plan) = trim_plan {
-          plan.adjust(row, &mut r);
-        }
-        (target.shot_id(i), r, target.clip_at(i).into())
-      }))?;
+    let timeline = recipe.timeline_with_media(
+      target
+        .tape
+        .shots_after_trim(trim_plan)
+        .map(|(i, r)| (target.shot_id(i), r, target.clip_at(i).into())),
+    )?;
     for (row, key) in target.tape.keys().enumerate() {
       let id = target.shot_id(key);
       let a = recipe.audio(id);
@@ -740,11 +739,13 @@ impl Review {
     }
     let changed = recipe != target.tape.recipe || trim_plan.is_some_and(|p| p.changes_source());
     let effects_id = control::fingerprint(&recipe);
+    let prior_timeline_id = target.timeline_id();
+    let timeline_id = target.id_for_recipe(&recipe, trim_plan);
     if !dry_run && changed {
       self.apply_recipe(parked, recipe, trim_plan, cx)?
     }
     let mut result = json!({"applied":!dry_run && changed,"changed":changed,"duration_ms":timeline.duration_ms(),
-      "effects_id":effects_id,"timeline_id":self.edit_view(parked).timeline_id()});
+      "effects_id":effects_id,"timeline_id":timeline_id,"prior_timeline_id":prior_timeline_id});
     if let Some((point, reveal, info)) = transition {
       result["transition"] = info;
       if let Some((at, show_curve)) = reveal.filter(|_| !dry_run) {

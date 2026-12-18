@@ -23,7 +23,7 @@ The following example slows down a turn, holds the image for 240 ms at source ti
 }
 ```
 
-Check the proposed `duration_ms` and resend without `dry_run` to apply. For concurrent edits, use the current `effects_id` from `{"op":"effects","action":"list"}` as `if_effects`. A dry run returns the proposed fingerprint. Keep the original fingerprint for the write.
+Check the proposed `duration_ms` and resend without `dry_run` to apply. For concurrent edits, use the current `effects_id` from `{"op":"effects","action":"list"}` as `if_effects`. The dry run returns the proposed `effects_id` and `timeline_id`, including any changes to retained ranges. Keep the original effects ID for the write. To guard the whole cut, pass `prior_timeline_id` as `if_timeline`.
 
 Each `set_curve` replaces the entire speed curve for one shot. Use `"speed":{"rate":2}` for constant double speed or `"speed":{}` to restore normal speed. To hear or see the original timing temporarily, bypass the curve and set `enabled` back to `false` to restore it.
 

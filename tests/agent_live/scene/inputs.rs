@@ -38,6 +38,8 @@ fn scene_replaces_shot_inputs_and_layers_together_on_both_tabs() {
   let plan = v.call(command.clone());
   assert_eq!(plan["data"]["replaced_shots"], 2);
   assert_eq!(plan["data"]["applied"], false);
+  assert_eq!(plan["data"]["prior_timeline_id"], before["timeline_id"]);
+  assert_ne!(plan["data"]["timeline_id"], before["timeline_id"]);
   assert_eq!(v.timeline(), before);
   assert_eq!(source(&v), original);
   assert_eq!(v.state["edit"]["history"]["head"], head);
@@ -51,6 +53,9 @@ fn scene_replaces_shot_inputs_and_layers_together_on_both_tabs() {
   v.reject(command);
   let after = v.timeline();
   assert_eq!(after["duration_ms"], before["duration_ms"]);
+  assert_eq!(applied["prior_timeline_id"], before["timeline_id"]);
+  assert_eq!(applied["timeline_id"], plan["data"]["timeline_id"]);
+  assert_eq!(applied["timeline_id"], after["timeline_id"]);
   assert_eq!(after["shots"][2], before["shots"][2]);
   assert_eq!(after["scene"]["placements"], 1);
   assert_eq!(music(&v)["solo"], score["solo"]);
@@ -59,6 +64,9 @@ fn scene_replaces_shot_inputs_and_layers_together_on_both_tabs() {
   let no_change =
     v.call(json!({"op":"scene","action":"apply","edits":[first,second],"dry_run":true}));
   assert_eq!(no_change["data"]["changed"], false);
+  for key in ["prior_timeline_id", "timeline_id"] {
+    assert_eq!(no_change["data"][key], after["timeline_id"]);
+  }
   v.change(json!({"op":"undo"}));
   assert_eq!(v.timeline(), before);
   assert_eq!(v.state["tape_ms"], 555);
@@ -72,10 +80,18 @@ fn scene_replaces_shot_inputs_and_layers_together_on_both_tabs() {
   v.change(json!({"op":"seek","tape_ms":317}));
   let live = v.timeline();
   let request = swap("cutaway", "outro", 2130, 600);
-  v.change(json!({"op":"scene","action":"apply","target_sequence":"first","if_timeline":after["timeline_id"],"edits":[request]}));
+  let mut swap = json!({"op":"scene","action":"apply","target_sequence":"first","if_timeline":after["timeline_id"],"edits":[request],"dry_run":true});
+  let planned = v.call(swap.clone())["data"].take();
+  assert_eq!(planned["prior_timeline_id"], after["timeline_id"]);
+  assert_ne!(planned["timeline_id"], after["timeline_id"]);
+  assert_eq!(planned["effects_id"], after["effects_id"]);
+  swap["dry_run"] = json!(false);
+  let applied = v.change(swap);
   let read = |v: &Viewer| v.call(json!({"op":"timeline","target_sequence":"first"}))["data"].take();
   let parked = read(&v);
   assert_eq!(parked["shots"][1]["clip_id"], "outro");
+  assert_eq!(planned["timeline_id"], parked["timeline_id"]);
+  assert_eq!(applied["timeline_id"], parked["timeline_id"]);
   assert_eq!(parked["scene"], after["scene"]);
   v.change(json!({"op":"undo","target_sequence":"first"}));
   assert_eq!(read(&v), after);

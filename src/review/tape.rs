@@ -158,6 +158,22 @@ impl SourceTape {
       .map(|e| (e.index, e.source.clone()))
   }
 
+  // Validation, dry-run identities and history must use the same handles.
+  pub(super) fn shots_after_trim(
+    &self,
+    trim: Option<crate::timing::TrimPlan>,
+  ) -> impl ExactSizeIterator<Item = (usize, std::ops::Range<u64>)> + '_ {
+    self
+      .shots()
+      .enumerate()
+      .map(move |(row, (key, mut range))| {
+        if let Some(plan) = trim {
+          plan.adjust(row, &mut range);
+        }
+        (key, range)
+      })
+  }
+
   pub(super) fn keys(&self) -> impl ExactSizeIterator<Item = usize> + '_ {
     self.map.entries().iter().map(|e| e.index)
   }

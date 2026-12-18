@@ -6,21 +6,28 @@ type Shot = (usize, Range<u64>);
 // Deliberately exclude review state and in-memory library indices. An agent
 // can seek, inspect notes and reopen a version between planning and writing.
 fn timeline_id(clips: &[Clip], tape: &tape::SourceTape, shots: &[Shot]) -> String {
-  timeline_with_recipe(clips, tape, shots, &tape.recipe)
+  timeline_with_recipe(
+    clips,
+    tape.sequence_id.as_deref(),
+    &tape.placements,
+    shots.iter().cloned(),
+    &tape.recipe,
+  )
 }
 
 fn timeline_with_recipe(
   clips: &[Clip],
-  tape: &tape::SourceTape,
-  shots: &[Shot],
+  sequence: Option<&str>,
+  placements: &tape::Placements,
+  shots: impl IntoIterator<Item = Shot>,
   recipe: &crate::effects::Recipe,
 ) -> String {
-  let mut digest = TimelineHash::new(tape.sequence_id.as_deref());
+  let mut digest = TimelineHash::new(sequence);
   for (index, range) in shots {
-    let clip = &clips[tape.placements.source(*index)];
+    let clip = &clips[placements.source(index)];
     digest.shot(
       [
-        tape.placements.shot_id(*index).unwrap_or(&clip.segment_id),
+        placements.shot_id(index).unwrap_or(&clip.segment_id),
         &clip.segment_id,
         &clip.source_collection,
         &clip.source_file,
@@ -76,10 +83,33 @@ fn timeline(clips: &[Clip], tape: &tape::SourceTape, shots: &[Shot]) -> Result<V
 
 impl super::target::EditView<'_> {
   pub(in crate::review) fn timeline_id(&self) -> String {
-    timeline_id(
+    self.id_for_recipe(&self.tape.recipe, None)
+  }
+
+  pub(in crate::review) fn id_for_inputs(
+    &self,
+    placements: &tape::Placements,
+    shots: impl IntoIterator<Item = Shot>,
+    recipe: &crate::effects::Recipe,
+  ) -> String {
+    timeline_with_recipe(
       self.clips,
-      self.tape,
-      &self.tape.shots().collect::<Vec<_>>(),
+      self.tape.sequence_id.as_deref(),
+      placements,
+      shots,
+      recipe,
+    )
+  }
+
+  pub(in crate::review) fn id_for_recipe(
+    &self,
+    recipe: &crate::effects::Recipe,
+    trim: Option<crate::timing::TrimPlan>,
+  ) -> String {
+    self.id_for_inputs(
+      &self.tape.placements,
+      self.tape.shots_after_trim(trim),
+      recipe,
     )
   }
 
@@ -92,12 +122,7 @@ impl super::target::EditView<'_> {
       shot.audio = Default::default();
       *shot != Default::default()
     });
-    timeline_with_recipe(
-      self.clips,
-      self.tape,
-      &self.tape.shots().collect::<Vec<_>>(),
-      &recipe,
-    )
+    self.id_for_recipe(&recipe, None)
   }
 
   pub(super) fn check_timeline(&self, expected: &Value) -> Result<(), String> {

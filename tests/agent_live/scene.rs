@@ -64,7 +64,11 @@ fn scene_batch_and_pinned_sources_follow_the_edit_without_switching_tabs() {
   assert_eq!(dry["data"]["changed"], true);
   assert_eq!(v.call(list.clone())["data"], original);
   apply["dry_run"] = json!(false);
-  v.change(apply.clone());
+  let applied = v.change(apply.clone());
+  assert_eq!(dry["data"]["prior_timeline_id"], original["timeline_id"]);
+  assert_ne!(dry["data"]["timeline_id"], original["timeline_id"]);
+  assert_eq!(dry["data"]["timeline_id"], applied["timeline_id"]);
+  assert_eq!(applied["timeline_id"], v.timeline()["timeline_id"]);
   v.reject(apply);
   assert_eq!(v.timeline()["scene"]["placements"], 4);
   for (i, point) in [[0.25, 0.25], [0.75, 0.25], [0.25, 0.75], [0.75, 0.75]]
