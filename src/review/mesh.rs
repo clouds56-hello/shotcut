@@ -21,6 +21,7 @@ struct Pair {
   timeline: Option<Draw>,
   left: Option<Image>,
   right: Image,
+  reference_error: Option<String>,
 }
 
 fn image(frame: crate::render::Frame) -> Image {
@@ -94,6 +95,7 @@ pub(super) struct Panel {
   stored: Vec<Draw>,
   timeline: Option<Draw>,
   pending: Option<(Draw, Option<Draw>)>,
+  retry_reference: bool,
   shown: Option<Pair>,
   start: Option<(Instant, usize)>,
   looping: bool,
@@ -129,6 +131,7 @@ impl Panel {
       book,
       timeline: None,
       pending: None,
+      retry_reference: false,
       shown: None,
       start: None,
       looping: true,
@@ -145,11 +148,28 @@ impl Panel {
   }
 
   pub(super) fn waiting(&self) -> bool {
+    // A retry can have the very same shot, controls and frame as the
+    // displayed fallback. Wait for its new answer before reporting ready.
     self.error.is_none()
-      && self
-        .shown
-        .as_ref()
-        .is_none_or(|p| p.request != self.draw || p.timeline != self.timeline)
+      && (self.pending.is_some()
+        || self.retry_reference
+        || self
+          .shown
+          .as_ref()
+          .is_none_or(|p| p.request != self.draw || p.timeline != self.timeline))
+  }
+
+  fn current_pair(&self) -> Option<&Pair> {
+    self.shown.as_ref().filter(|p| {
+      p.request.shot == self.draw.shot
+        && p.request.mode == self.draw.mode
+        && p.timeline == self.timeline
+        && self.error.is_none()
+    })
+  }
+
+  fn reference_error(&self) -> Option<&str> {
+    self.current_pair()?.reference_error.as_deref()
   }
 
   fn remove_pair(&mut self, cx: &mut App) {
@@ -168,6 +188,7 @@ impl Panel {
       timeline: self.timeline.clone(),
       left: pic.left.map(image),
       right: image(pic.right),
+      reference_error: pic.reference_error,
     });
   }
 
@@ -208,9 +229,13 @@ impl Panel {
       }
     }
     if self.pending.is_none() && self.waiting() {
-      let request = (self.draw.clone(), self.timeline.clone());
-      if self.worker.requests.try_send(request.clone()).is_ok() {
-        self.pending = Some(request);
+      let request = crate::mesh::Request {
+        draw: self.draw.clone(),
+        timeline: self.timeline.clone(),
+        retry_reference: std::mem::take(&mut self.retry_reference),
+      };
+      if self.worker.requests.try_send(request).is_ok() {
+        self.pending = Some((self.draw.clone(), self.timeline.clone()));
       } else {
         self.error = Some("Motion worker unavailable.".into());
       }
@@ -273,7 +298,11 @@ impl Panel {
       Action::Mode { mode: Mode::Source } if !self.has_reference() => {
         return Err("No matching source movie. Compare the rigid and animated artwork.".into());
       }
-      Action::Mode { mode } => self.draw.mode = mode,
+      Action::Mode { mode } => {
+        self.retry_reference =
+          mode == Mode::Source && (self.draw.mode != mode || self.reference_error().is_some());
+        self.draw.mode = mode;
+      }
       Action::Wire { enabled } => self.draw.wire = enabled,
       Action::Loop { enabled } => self.looping = enabled,
       Action::Parameter { id, strength } => {
@@ -373,7 +402,8 @@ impl Panel {
       "attached": true, "open": true, "shot": s.id, "frame": frame, "frames": s.frames,
       "source_frame": frame+s.start_frame, "rate": s.rate, "mode": d.mode,
       "playing": self.playing(), "loop": self.looping, "wire": d.wire,
-      "pending": self.waiting(), "error": self.error, "solo": d.solo.map(|i| &s.layers[i].id),
+      "pending": self.waiting(), "error": self.error, "reference_error": self.reference_error(),
+      "solo": d.solo.map(|i| &s.layers[i].id),
       "hidden": hidden, "strengths": strengths,
       "zoom":self.viewport.zoom,"center":self.viewport.center
     });

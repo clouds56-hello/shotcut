@@ -6,7 +6,7 @@ pub(crate) use asset::Animator;
 #[cfg(test)]
 mod tests;
 mod worker;
-pub(crate) use worker::{Picture, Worker};
+pub(crate) use worker::{Picture, Request, Worker};
 
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
@@ -110,7 +110,7 @@ pub struct Shot {
   #[serde(skip)]
   pub parameters: Vec<Parameter>,
   #[serde(skip)]
-  reference: PathBuf,
+  reference: Option<Reference>,
   #[serde(skip)]
   reference_size: [u32; 2],
 }
@@ -138,6 +138,35 @@ pub struct Draw {
 
 pub struct Book {
   pub shots: Vec<Shot>,
+}
+
+#[derive(Clone)]
+struct Reference {
+  root: PathBuf,
+  path: PathBuf,
+}
+
+impl Reference {
+  fn new(root: &Path, path: &Path) -> Result<Self> {
+    let source = Self {
+      root: root.to_owned(),
+      path: path.to_owned(),
+    };
+    // An absent movie can be restored while the study is open. Keep
+    // rejecting unsafe paths and invalid resources at load time.
+    if let Err(err) = source.resolve()
+      && !err
+        .downcast_ref::<std::io::Error>()
+        .is_some_and(|e| e.kind() == std::io::ErrorKind::NotFound)
+    {
+      return Err(err);
+    }
+    Ok(source)
+  }
+
+  fn resolve(&self) -> Result<PathBuf> {
+    resolve(&self.root, &self.path, "mp4")
+  }
 }
 
 fn read(path: &Path, limit: usize) -> Result<Vec<u8>> {
@@ -200,7 +229,7 @@ impl Book {
       let json = read(&path, remaining.min(6 << 20))?;
       remaining -= json.len();
       let mut shot: Shot = serde_json::from_slice(&json)?;
-      shot.reference = resolve(root, &entry.reference, "mp4")?;
+      shot.reference = Some(Reference::new(root, &entry.reference)?);
       shot.reference_size = entry.reference_size;
       shot.validate(path.parent().unwrap(), entry)?;
       shots.push(shot)

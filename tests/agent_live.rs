@@ -2077,13 +2077,7 @@ mod versions;
 mod zoom;
 
 #[cfg(feature = "visual-tests")]
-#[test]
-#[ignore = "runs a hidden native viewer and Metal renderer with generated media"]
-fn mesh_review_keeps_the_clip_and_compares_the_same_frame() {
-  let folder = tempfile::tempdir().unwrap();
-  let root = folder.path().canonicalize().unwrap();
-  fs::set_permissions(&root, fs::Permissions::from_mode(0o700)).unwrap();
-  let originals = project_fixtures(&root);
+fn write_motion_study(root: &Path, reference: &str) {
   let media = root.join("media");
   image::RgbaImage::from_pixel(72, 50, image::Rgba([240, 85, 30, 255]))
     .save(media.join("paper.png"))
@@ -2105,7 +2099,7 @@ fn mesh_review_keeps_the_clip_and_compares_the_same_frame() {
   let manifest = json!({
     "schema_version": 1, "shots": [{
       "id": "page", "label": "Page", "scene": "scene.json",
-      "reference": "sample.mp4", "reference_size": [160, 90],
+      "reference": reference, "reference_size": [160, 90],
       "parameters": [{"id": "curl", "label": "Curl", "samples": vec![1; 75]}],
       "meshes": [{"layer": "paper", "grid": [1, 1], "targets": [
         {"parameter": "curl", "offsets": [[0,0], [0,0], [0,0], [-21,-12]]}
@@ -2114,6 +2108,118 @@ fn mesh_review_keeps_the_clip_and_compares_the_same_frame() {
   });
   fs::write(media.join("scene.json"), scene.to_string()).unwrap();
   fs::write(media.join("mesh.json"), manifest.to_string()).unwrap();
+}
+
+#[cfg(feature = "visual-tests")]
+#[test]
+#[ignore = "runs an inactive motion viewer with a replaceable original movie"]
+fn mesh_review_survives_bad_comparisons_and_retries_without_a_new_edit() {
+  let folder = tempfile::tempdir().unwrap();
+  let root = folder.path().canonicalize().unwrap();
+  fs::set_permissions(&root, fs::Permissions::from_mode(0o700)).unwrap();
+  let originals = project_fixtures(&root);
+  let media = root.join("media");
+  write_motion_study(&root, "comparison.mp4");
+  let viewer = Viewer::launch_with(
+    &root,
+    &["--project", "project.json", "--mesh", "media/mesh.json"],
+  );
+  let wait = || {
+    let reply = viewer.call(json!({"op":"wait","rendered":true}));
+    let state = &reply["state"];
+    assert_eq!(state["offscreen"], true);
+    assert_eq!(state["window_active"], false);
+    assert_eq!(state["window_visible"], false);
+    assert_eq!(state["mesh"]["pending"], false);
+    assert!(state["mesh"]["error"].is_null());
+    state["mesh"].clone()
+  };
+  let retry = || {
+    viewer.call(json!({"op":"test_monitor","control":"mesh-retry"}));
+    wait()
+  };
+  let original = viewer.call(json!({"op":"timeline"}))["data"].clone();
+  let missing = wait();
+  assert!(
+    missing["reference_error"]
+      .as_str()
+      .unwrap()
+      .contains("Restore")
+  );
+  assert!(
+    viewer
+      .capture()
+      .pixels()
+      .filter(|p| p[0] > 215 && p[1] < 120 && p[2] < 60)
+      .count()
+      > 1000
+  );
+  let prepare = |args: &[&str]| {
+    let ffmpeg = env::var_os("CLIP_REVIEW_FFMPEG").unwrap_or_else(|| "ffmpeg".into());
+    let status = Command::new(ffmpeg)
+      .args(["-nostdin", "-v", "error", "-y", "-i"])
+      .arg(media.join("sample.mp4"))
+      .args(args)
+      .arg(media.join("comparison.mp4"))
+      .status()
+      .unwrap();
+    assert!(status.success());
+  };
+  prepare(&["-frames:v", "74", "-c:v", "copy"]);
+  viewer.call(json!({"op":"mesh","action":"seek","frame":74}));
+  assert_eq!(wait()["reference_error"], missing["reference_error"]);
+  let short = retry();
+  assert!(
+    short["reference_error"]
+      .as_str()
+      .unwrap()
+      .contains("75 frames"),
+    "{short}"
+  );
+  assert_eq!(short["frame"], 74);
+  viewer.call(json!({"op":"mesh","action":"parameter","id":"curl","strength":0.5}));
+  viewer.call(json!({"op":"mesh","action":"mode","mode":"rigid"}));
+  let rigid = wait();
+  assert!(rigid["reference_error"].is_null());
+  assert_eq!(rigid["strengths"]["curl"], 0.5);
+  prepare(&["-vf", "scale=128:72", "-c:v", "libx264"]);
+  viewer.call(json!({"op":"mesh","action":"mode","mode":"source"}));
+  assert!(
+    wait()["reference_error"]
+      .as_str()
+      .unwrap()
+      .contains("160 × 90")
+  );
+  prepare(&["-vf", "fps=20", "-c:v", "libx264"]);
+  assert!(
+    retry()["reference_error"]
+      .as_str()
+      .unwrap()
+      .contains("25 fps")
+  );
+  // MP4 edit lists may introduce an empty lead-in. It has no artwork frame.
+  prepare(&["-output_ts_offset", "0.04", "-c:v", "copy"]);
+  let repaired = retry();
+  assert!(repaired["reference_error"].is_null(), "{repaired}");
+  assert_eq!(repaired["frame"], 74);
+  assert_eq!(repaired["strengths"], rigid["strengths"]);
+  assert_eq!(repaired["mode"], "source");
+  viewer.call(json!({"op":"mesh","action":"close"}));
+  assert_eq!(viewer.call(json!({"op":"timeline"}))["data"], original);
+  for (path, bytes) in originals {
+    assert_eq!(fs::read(path).unwrap(), bytes);
+  }
+}
+
+#[cfg(feature = "visual-tests")]
+#[test]
+#[ignore = "runs a hidden native viewer and Metal renderer with generated media"]
+fn mesh_review_keeps_the_clip_and_compares_the_same_frame() {
+  let folder = tempfile::tempdir().unwrap();
+  let root = folder.path().canonicalize().unwrap();
+  fs::set_permissions(&root, fs::Permissions::from_mode(0o700)).unwrap();
+  let originals = project_fixtures(&root);
+  write_motion_study(&root, "sample.mp4");
   let viewer = Viewer::launch_with(
     &root,
     &["--project", "project.json", "--mesh", "media/mesh.json"],

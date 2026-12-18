@@ -27,6 +27,10 @@ Choose the mesh button or press **Shift-Y** with the player focused. Playback of
 
 The original or rigid picture appears above or to the left of the animation. The timecode shows minutes, seconds and frames in the original recording. The counter starts at one for the first frame of a shot.
 
+If the comparison movie is missing or cannot be aligned, **Original / Motion** keeps the animation visible and explains the problem. Restore the matching MP4 in its original location, then click the refresh icon or press **2** to retry. Playback, layer controls and the other comparisons remain available. A leading empty edit in the MP4 is skipped. Missing frames, internal gaps and a different image size or frame rate prevent an aligned comparison.
+
+In the Agent API, `mesh.reference_error` describes a recoverable original-movie problem. `mesh.error` reports a failure to display the animation itself. After fixing the movie, send `{"op":"mesh","action":"mode","mode":"source"}` and wait for the rendered state. A placement's `has_reference` flag describes its link to the study, independently of whether the movie can be decoded.
+
 Pinch or scroll over either picture to zoom in on a detail. Drag the enlarged picture to pan. Both pictures stay aligned. Press **Cmd-0** or choose Fit to reset the motion view. The Program and Source views keep their own framing. Click either picture to play or pause.
 
 Drag a parameter from 0% to 200% to scale its entire curve. Double-click to return to 100%. The signed number beside the gain shows its value at the playhead. Click a layer name to isolate it and click again to restore the stack. The eye changes visibility and exits isolation. Each shot keeps its playhead, gains, isolation and visibility while switching tabs. Closing discards unplaced preview changes. The source files stay unchanged.

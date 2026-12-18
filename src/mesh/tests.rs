@@ -36,6 +36,33 @@ fn study(change: impl FnOnce(&mut Value, &mut Value)) -> Result<Book> {
 }
 
 #[test]
+fn missing_comparison_is_recoverable_but_cannot_redirect_outside_the_study() {
+  use std::os::unix::fs::symlink;
+
+  let dir = tempfile::tempdir().unwrap();
+  let root = dir.path().canonicalize().unwrap();
+  let study_dir = root.join("motion");
+  fs::create_dir(&study_dir).unwrap();
+  let file = study_dir.join("source.mp4");
+  let relative = Path::new("source.mp4");
+  let reference = Reference::new(&study_dir, relative).unwrap();
+  assert!(reference.resolve().is_err());
+  fs::write(root.join("source.mp4"), []).unwrap();
+  symlink("../source.mp4", &file).unwrap();
+  assert!(reference.resolve().is_err());
+  assert!(Reference::new(&study_dir, relative).is_err());
+  fs::remove_file(&file).unwrap();
+  fs::write(&file, []).unwrap();
+  assert_eq!(reference.resolve().unwrap(), file);
+  for invalid in ["../missing.mp4", "missing.txt", "nested/../missing.mp4"] {
+    assert!(Reference::new(&study_dir, Path::new(invalid)).is_err());
+  }
+  assert!(study(|m, _| m["shots"][0]["reference"] = json!("absent.mp4")).is_ok());
+  assert!(study(|m, _| m["shots"][0]["scene"] = json!("absent.json")).is_err());
+  assert!(study(|_, s| s["layers"][0]["file"] = json!("absent.png")).is_err());
+}
+
+#[test]
 fn offsets_are_applied_before_anchor_rotation_and_scale() {
   let book = study(|_, _| {}).unwrap();
   let s = &book.shots[0];

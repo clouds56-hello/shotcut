@@ -577,9 +577,7 @@ impl Review {
     let s = p.shot();
     let n = p.current_frame();
     let at = n as f32 / (s.frames - 1).max(1) as f32;
-    let pair = p.shown.as_ref().filter(|f| {
-      f.request.shot == p.draw.shot && f.request.mode == mode && f.timeline == p.timeline
-    });
+    let pair = p.current_pair();
     let time = n + s.start_frame;
     let sec = time / s.rate;
     let clock = format!("SRC {:02}:{:02}:{:02}", sec / 60, sec % 60, time % s.rate);
@@ -662,6 +660,34 @@ impl Review {
           })
           .child(div().text_color(rgb(GOLD)).mr_1().child(clock)),
       )
+      .when_some(p.reference_error(), |stage, reason| {
+        let message = format!("Motion only · {reason}");
+        stage.child(
+          div()
+            .flex_none()
+            .flex()
+            .items_center()
+            .gap_2()
+            .px_2()
+            .py_1()
+            .bg(rgb(PANEL))
+            .text_size(px(12.))
+            .text_color(rgb(GOLD))
+            .child(
+              action_button(
+                self,
+                "mesh-retry",
+                Icon::Refresh,
+                false,
+                "Retry original movie    2",
+              )
+              .on_click(
+                cx.listener(|v, _, w, cx| v.apply_mesh(Action::Mode { mode: Mode::Source }, w, cx)),
+              ),
+            )
+            .child(div().flex_1().min_w(px(0.)).child(message)),
+        )
+      })
       .child(self.mesh_pictures(p, pair, cx))
       .child(
         div()

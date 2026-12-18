@@ -155,8 +155,24 @@ int mesh_reference(const char *filename, uint32_t fps, uint32_t frames, uint32_t
       NSURL *url = [NSURL fileURLWithPath:[NSString stringWithUTF8String:filename]];
       AVURLAsset *asset = [AVURLAsset URLAssetWithURL:url options:nil];
       AVAssetTrack *track = [asset tracksWithMediaType:AVMediaTypeVideo].firstObject;
-      if (!track || !CGAffineTransformIsIdentity(track.preferredTransform)) return 0;
+      if (!track) return 0;
+      if (!CGAffineTransformIsIdentity(track.preferredTransform)) return -1;
       AVAssetReader *reader = [AVAssetReader assetReaderWithAsset:asset error:nil];
+      // A leading empty edit can make AVAssetReader synthesize a black
+      // sample at zero. Index the real samples from the first media edit.
+      // Internal gaps are never valid in a frame-for-frame comparison.
+      BOOL started = NO;
+      for (AVAssetTrackSegment *segment in track.segments) {
+        CMTimeRange range = segment.timeMapping.target;
+        if (segment.isEmpty) {
+          if (started && CMTimeCompare(range.duration, kCMTimeZero) > 0) return -2;
+          continue;
+        }
+        if (!started && CMTIME_IS_NUMERIC(range.start) && CMTimeCompare(range.start, kCMTimeZero) > 0) {
+          reader.timeRange = CMTimeRangeMake(range.start, kCMTimePositiveInfinity);
+        }
+        started = YES;
+      }
       NSDictionary *opts = @{(id)kCVPixelBufferPixelFormatTypeKey:@(kCVPixelFormatType_32BGRA)};
       AVAssetReaderTrackOutput *output = [AVAssetReaderTrackOutput assetReaderTrackOutputWithTrack:track outputSettings:opts];
       output.alwaysCopiesSampleData = NO;
@@ -173,12 +189,15 @@ int mesh_reference(const char *filename, uint32_t fps, uint32_t frames, uint32_t
           CMTime ts = CMSampleBufferGetPresentationTimeStamp(sample);
           if (!n) first=ts;
           double elapsed=CMTimeGetSeconds(CMTimeSubtract(ts,first))*fps;
-          if (!pixel || n>=frames || CVPixelBufferGetWidth(pixel)!=w || CVPixelBufferGetHeight(pixel)!=h ||
-              CVPixelBufferGetPixelFormatType(pixel)!=kCVPixelFormatType_32BGRA ||
-              !isfinite(elapsed) || fabs(elapsed-n)>.15 ||
-              CVPixelBufferLockBaseAddress(pixel,kCVPixelBufferLock_ReadOnly)!=kCVReturnSuccess) {
+          int result = 1;
+          if (!pixel || CVPixelBufferGetPixelFormatType(pixel)!=kCVPixelFormatType_32BGRA) result = 0;
+          else if (n>=frames) result = -3;
+          else if (CVPixelBufferGetWidth(pixel)!=w || CVPixelBufferGetHeight(pixel)!=h) result = -4;
+          else if (!isfinite(elapsed) || fabs(elapsed-n)>.15) result = -2;
+          else if (CVPixelBufferLockBaseAddress(pixel,kCVPixelBufferLock_ReadOnly)!=kCVReturnSuccess) result = 0;
+          if (result!=1) {
             CFRelease(sample);
-            return 0;
+            return result;
           }
           const uint8_t *ptr = CVPixelBufferGetBaseAddress(pixel);
           size_t stride = CVPixelBufferGetBytesPerRow(pixel);
@@ -191,7 +210,8 @@ int mesh_reference(const char *filename, uint32_t fps, uint32_t frames, uint32_t
           n++;
         }
       }
-      return n==frames && reader.status==AVAssetReaderStatusCompleted;
+      if (reader.status!=AVAssetReaderStatusCompleted) return 0;
+      return n==frames ? 1 : -3;
     } @catch(NSException *ex) { return 0; }
   }
 }

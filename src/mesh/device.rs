@@ -142,7 +142,14 @@ impl Device {
 
 pub(super) fn reference(shot: &Shot) -> Result<Vec<u8>> {
   let [w, h] = shot.reference_size;
-  let path = CString::new(shot.reference.as_os_str().as_bytes())?;
+  let source = shot
+    .reference
+    .as_ref()
+    .context("No original movie linked.")?;
+  let file = source
+    .resolve()
+    .context("Original movie unavailable. Restore the MP4 in the motion folder.")?;
+  let path = CString::new(file.as_os_str().as_bytes())?;
   let mut dest = vec![0; w as usize * h as usize * 4 * shot.frames];
   // SAFETY: both buffers live across the call. The decoder checks capacity,
   // row stride, dimensions, timestamps and frame count before success.
@@ -157,9 +164,12 @@ pub(super) fn reference(shot: &Shot) -> Result<Vec<u8>> {
       dest.len(),
     )
   };
-  ensure!(
-    ok == 1,
-    "The reference must match the shot size, frame count and frame rate."
-  );
-  Ok(dest)
+  match ok {
+    1 => Ok(dest),
+    -1 => anyhow::bail!("The original movie must be upright without a rotation tag."),
+    -2 => anyhow::bail!("Expected a continuous original at {} fps.", shot.rate),
+    -3 => anyhow::bail!("Expected {} frames in the original movie.", shot.frames),
+    -4 => anyhow::bail!("Expected a {w} × {h} original movie."),
+    _ => anyhow::bail!("Could not decode the original movie."),
+  }
 }
