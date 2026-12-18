@@ -566,16 +566,19 @@ fn scene_portable_rgba_frames_survive_reopen_and_video_export() {
   }
   let frames = v.change(json!({"op":"scene","action":"import_frames","paths":files,"fps":30}));
   assert_eq!(frames["duration_ms"], 66);
+  let still = v.change(json!({"op":"scene","action":"import_frames","paths":[files[0]],"fps":30}));
   v.change(json!({"op":"scene","action":"apply","edits":[
     {"action":"primary","patch":{"hidden":true}},
     {"action":"track","id":"back"},
     {"action":"insert","track":"back","placement":{"id":"blue","start_ms":0,"end_ms":1360,"source":{"kind":"solid","color":[0,0,1,1]}}},
     {"action":"track","id":"front"},
-    {"action":"insert","track":"front","placement":{"id":"frames","start_ms":0,"end_ms":1200,"source":frames["source"]}}
+    {"action":"insert","track":"front","placement":{"id":"frames","start_ms":0,"end_ms":1200,"source":frames["source"]}},
+    {"action":"insert","track":"front","placement":{"id":"held","start_ms":1200,"end_ms":1360,"source":still["source"]}}
   ]}));
   v.change(json!({"op":"edit","action":"save"}));
   let sample = v.call(json!({"op":"scene","action":"sample","time_ms":33}));
   assert_eq!(sample["data"]["layers"][1]["source"]["frame_index"], 1);
+  assert_eq!(sample["data"]["layers"][1]["source"]["still"], false);
   let first = render(&mut v, &root, "first.png", 0);
   assert_eq!(first.get_pixel(160, 90).0, [255, 0, 0]);
   let socket = v.socket.clone();
@@ -591,6 +594,11 @@ fn scene_portable_rgba_frames_survive_reopen_and_video_export() {
   .unwrap();
   let mut v = Viewer::launch_with(&root, &["--project", "workspace/project.cutproj"]);
   v.change(json!({"op":"project","action":"open","sequence_id":"first"}));
+  let held = v.call(json!({"op":"scene","action":"sample","time_ms":1300}));
+  let src = &held["data"]["layers"][1]["source"];
+  assert_eq!(src["still"], true);
+  assert_eq!(src["frame_index"], 0);
+  assert_eq!(src["fps"], 30);
   let second = render(&mut v, &root, "reopened.png", 33);
   let [r, g, b] = second.get_pixel(160, 90).0;
   assert!(

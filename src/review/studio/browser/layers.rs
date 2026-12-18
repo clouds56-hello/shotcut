@@ -100,6 +100,7 @@ impl Review {
           let extra = match &p.source {
             Source::Animation { animation } => animation.id.as_str(),
             Source::Text { .. } => "text",
+            Source::Frames { files, .. } if files.len() == 1 => "image frames rgba",
             Source::Frames { .. } => "frames",
             Source::Sequence { .. } => "sequence",
             _ => "",

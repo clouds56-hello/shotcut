@@ -4,6 +4,7 @@ use crate::scene::Surface;
 pub(in crate::review) fn source_label(source: &Source) -> String {
   match source {
     Source::Clip { clip_id } => format!("Clip · {clip_id}"),
+    Source::Frames { files, .. } if files.len() == 1 => "Still · PNG".into(),
     Source::Frames { files, fps } => format!("RGBA · {} frames · {fps} fps", files.len()),
     Source::Sequence { snapshot: s } => format!("Pin r{} · {}", s.revision, s.sequence_id),
     Source::Text { text, .. } => format!("Title · {text}"),

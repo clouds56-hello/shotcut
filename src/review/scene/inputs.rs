@@ -33,11 +33,12 @@ impl Review {
     let mut item = match source {
       Source::Clip { clip_id } => {
         let mut source = json!({"kind":"clip","clip_id":clip_id});
-        if let Some(clip) = clips
-          .get(clip_id.as_str())
-          .filter(|c| c.image_sha256.is_none())
-        {
-          source["recording_ms"] = json!(recording_ms(clip.start_ms, clip.end_ms, ms) as u64);
+        if let Some(clip) = clips.get(clip_id.as_str()) {
+          if clip.image_sha256.is_some() {
+            source["still"] = true.into();
+          } else {
+            source["recording_ms"] = json!(recording_ms(clip.start_ms, clip.end_ms, ms) as u64);
+          }
         }
         source
       }
@@ -50,7 +51,7 @@ impl Review {
         json!({"kind":"animation","motion_id":a.id,"label":a.label,
         "strengths":a.strengths,"hidden":a.hidden,"solo":a.solo})
       }
-      Source::Frames { .. } => json!({"kind":"frames"}),
+      Source::Frames { files, .. } => json!({"kind":"frames","still":files.len()==1}),
       Source::Text { text, .. } => json!({"kind":"text","text":text}),
       Source::Solid { .. } => json!({"kind":"solid"}),
       Source::Light { .. } => json!({"kind":"light"}),
@@ -104,7 +105,16 @@ impl Review {
         .find(|(_, clip)| clip.segment_id == *clip_id),
       _ => None,
     };
-    let mut row = if let Some((_, file)) = clip.filter(|(_, c)| c.image_sha256.is_none()) {
+    // A held PNG has a placement duration, but no moving input clock.
+    if matches!(&p.source, Source::Frames { files, .. } if files.len()==1)
+      || clip.is_some_and(|(_, c)| c.image_sha256.is_some())
+    {
+      let duration = format_time(p.end_ms - p.start_ms);
+      return Some(
+        line().child(info(format!("Still duration  {duration}")).text_color(rgb(MUTED))),
+      );
+    }
+    let mut row = if let Some((_, file)) = clip {
       let clock = recording_ms(file.start_ms, file.end_ms, ms);
       line().h(px(35.)).child(
         div()

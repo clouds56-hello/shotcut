@@ -45,6 +45,7 @@ fn source_label(source: &Source) -> String {
     Source::Sequence { snapshot: s } => format!("{} r{}", s.sequence_id, s.revision),
     Source::Clip { clip_id } => clip_id.clone(),
     Source::Animation { animation: a } => format!("Animation {}", a.id),
+    Source::Frames { files, .. } if files.len() == 1 => "PNG still".into(),
     Source::Frames { files, fps } => format!("{} frames at {fps} fps", files.len()),
     Source::Text { .. } => "Title".into(),
     Source::Solid { .. } => "Solid".into(),

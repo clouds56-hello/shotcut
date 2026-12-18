@@ -331,14 +331,23 @@ pub(super) fn trim_wide_input(frame: &mut Frame, source: Option<(u32, u32)>) -> 
 // A single pair of grays per placement keeps transparent backgrounds
 // steady in a moving strip. Decoded pixels and Program stay untouched.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub(super) struct Grid(u16);
+pub(super) struct Grid {
+  base: u16,
+  gain: u16,
+}
 
 impl Grid {
-  pub(super) const NEUTRAL: Self = Self(74);
+  pub(super) const NEUTRAL: Self = Self::plain(74);
+
+  const fn plain(base: u16) -> Self {
+    Self { base, gain: 1 }
+  }
 
   pub(super) fn for_input(f: &Frame) -> Self {
     let mut weight = 0u64;
     let mut light = 0u64;
+    let mut mass = 0u64;
+    let mut covered = 0usize;
     // Premultiplied BGRA. Weight the original luma by squared alpha so
     // faint fringes and transparent fit margins do not drive the choice.
     for &[b, g, r, a] in f.bgra.as_chunks::<4>().0 {
@@ -347,13 +356,26 @@ impl Grid {
       }
       let a = u64::from(a);
       weight += a * a;
+      mass += a;
+      covered += 1;
       light += a * (18 * u64::from(b) + 183 * u64::from(g) + 55 * u64::from(r));
     }
     if weight == 0 {
-      return Self(40);
+      return Self::plain(40);
     }
     let luma = (light * 255 / (256 * weight)) as u16;
-    Self(40 + (148u16.saturating_sub(luma)).min(90))
+    // A thin stroke may occupy much less than a pixel after fitting.
+    // Restore its contrast against the grid only for sparse artwork.
+    // Keep one gain across the strip so fades retain their direction.
+    let gain = if covered * 3 < f.bgra.len() / 4 {
+      ((124 * mass + weight / 2) / weight).clamp(1, 12) as u16
+    } else {
+      1
+    };
+    Self {
+      base: 40 + (148u16.saturating_sub(luma)).min(90),
+      gain,
+    }
   }
 
   pub(super) fn thumbnail(self, mut f: Frame) -> Picture {
@@ -362,12 +384,20 @@ impl Grid {
       if pixel[3] == 255 {
         continue;
       }
+      if self.gain > 1 && pixel[3] > 0 {
+        let before = u16::from(pixel[3]);
+        let after = (before * self.gain).min(255);
+        for c in &mut pixel[..3] {
+          *c = ((u16::from(*c) * after + before / 2) / before).min(after) as u8;
+        }
+        pixel[3] = after as u8;
+      }
       let x = index % f.width as usize;
       let y = index / f.width as usize;
       let base = if ((x / cell) ^ (y / cell)) & 1 == 0 {
-        self.0
+        self.base
       } else {
-        self.0 + 14
+        self.base + if self.gain > 1 { 6 } else { 14 }
       };
       let lift = ((255 - u16::from(pixel[3])) * base / 255) as u8;
       for c in &mut pixel[..3] {
@@ -410,7 +440,30 @@ mod tests {
     }
     let mut f = blank(128);
     f.bgra[..4].copy_from_slice(&[23, 23, 23, 24]);
-    assert_eq!(Grid::for_input(&f), Grid(40));
+    assert_eq!(Grid::for_input(&f).base, 40);
+  }
+
+  #[test]
+  fn sparse_strokes_keep_their_hue_and_a_shared_scale_during_fades() {
+    let mut frame = blank(WIDTH);
+    for pixel in frame.bgra[..WIDTH as usize * 4].as_chunks_mut::<4>().0 {
+      pixel.copy_from_slice(&[16, 12, 8, 16]);
+    }
+    let grid = Grid::for_input(&frame);
+    assert_eq!(grid.gain, 8);
+    frame.bgra[4..8].copy_from_slice(&[8, 6, 4, 8]);
+    frame.bgra[8..12].copy_from_slice(&[255, 200, 32, 255]);
+    let image = grid.thumbnail(frame).unwrap();
+    let bytes = image.as_bytes(0).unwrap();
+    assert_eq!(&bytes[..4], &[147, 115, 83, 255]);
+    assert_eq!(&bytes[4..8], &[93, 77, 61, 255]);
+    assert_eq!(&bytes[8..12], &[255, 200, 32, 255]);
+    let mut wash = blank(WIDTH);
+    for pixel in wash.bgra.as_chunks_mut::<4>().0 {
+      pixel.copy_from_slice(&[16, 12, 8, 16]);
+    }
+    assert_eq!(Grid::for_input(&wash).gain, 1);
+    assert_eq!(Grid::for_input(&blank(WIDTH)).gain, 1);
   }
 
   #[test]
@@ -444,7 +497,7 @@ mod tests {
         k.clone(),
         Guide {
           at: 155,
-          grid: Grid(124),
+          grid: Grid::plain(124),
         },
       );
       cache.layers.insert(
@@ -475,7 +528,7 @@ mod tests {
     let batch = batch.unwrap();
     assert_eq!(batch.missing, [100, 300]);
     assert_eq!(images.layer_poster_time(&k), Some(155));
-    assert_eq!(batch.guide.unwrap().grid, Grid(124));
+    assert_eq!(batch.guide.unwrap().grid, Grid::plain(124));
     assert!(batch.width > WIDTH);
     let old = images.0.borrow_mut().layers.insert(
       k.clone(),
