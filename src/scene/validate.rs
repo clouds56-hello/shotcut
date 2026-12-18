@@ -3,10 +3,7 @@ use crate::{
   library::{Clip, storage::valid_digest},
   timing::Timeline,
 };
-use std::{
-  collections::{HashMap, HashSet},
-  ops::RangeInclusive,
-};
+use std::{collections::HashMap, ops::RangeInclusive};
 
 fn in_range(values: &[f32], range: RangeInclusive<f32>) -> bool {
   values.iter().all(|v| range.contains(v))
@@ -38,13 +35,22 @@ impl Pose {
   }
 }
 impl Surface {
-  fn valid(&self) -> bool {
-    self.pose.valid()
-      && ordered(self.keys.iter().map(|k| k.time_ms))
-      && self.keys.iter().all(|k| k.pose.valid())
-      && self
-        .mask
-        .is_none_or(|m| rect(m.rect) && (0.0..=1.).contains(&m.feather))
+  fn validate(&self) -> Result<(), &'static str> {
+    if !self.pose.valid() {
+      return Err("Invalid surface pose.");
+    }
+    if !ordered(self.keys.iter().map(|k| k.time_ms)) {
+      return Err("Use up to 4096 surface keys in increasing time order within 24 hours.");
+    }
+    if !self.keys.iter().all(|k| k.pose.valid()) {
+      return Err("Invalid surface key pose.");
+    }
+    if let Some(m) = self.mask
+      && (!rect(m.rect) || !(0.0..=1.).contains(&m.feather))
+    {
+      return Err("Invalid surface mask rectangle or feather.");
+    }
+    Ok(())
   }
 }
 impl Camera {
@@ -58,17 +64,30 @@ impl Camera {
 impl Playback {
   pub fn validate(&self, duration: u64) -> Result<(), String> {
     let end = self.out_ms.unwrap_or(duration);
-    if self.in_ms >= end
-      || end > duration
-      || !(0.01..=100.).contains(&self.rate)
-      || (!self.keys.is_empty() && self.rate != 1.)
-      || !ordered(self.keys.iter().map(|k| k.time_ms))
-      || self
-        .keys
-        .iter()
-        .any(|k| !(self.in_ms..=end).contains(&k.source_ms))
+    if self.in_ms >= end || end > duration {
+      return Err(format!(
+        "Invalid source trim {}..{end} ms for a source of {duration} ms.",
+        self.in_ms
+      ));
+    }
+    if !(0.01..=100.).contains(&self.rate) {
+      return Err("Playback rate must be between 0.01 and 100.".into());
+    }
+    if !self.keys.is_empty() && self.rate != 1. {
+      return Err("Set playback rate to 1 when using time keys.".into());
+    }
+    if !ordered(self.keys.iter().map(|k| k.time_ms)) {
+      return Err("Use up to 4096 playback keys in increasing time order within 24 hours.".into());
+    }
+    if let Some(key) = self
+      .keys
+      .iter()
+      .find(|k| !(self.in_ms..=end).contains(&k.source_ms))
     {
-      return Err("Invalid placement trim, rate or time keys.".into());
+      return Err(format!(
+        "Playback key at {} ms samples {} ms outside the source trim {}..{end} ms.",
+        key.time_ms, key.source_ms, self.in_ms
+      ));
     }
     Ok(())
   }
@@ -91,7 +110,7 @@ impl Snapshot {
     for s in &self.shots {
       let c = *clips
         .get(s.clip_id.as_str())
-        .ok_or_else(|| format!("Missing nested clip {}.", s.clip_id))?;
+        .ok_or_else(|| missing_clip("nested", &s.clip_id))?;
       if !id(&s.shot_id) || s.start_ms < c.start_ms || s.end_ms > c.end_ms || s.start_ms >= s.end_ms
       {
         return Err("A nested shot is outside its source clip.".into());
@@ -108,7 +127,7 @@ impl Source {
       Self::Clip { clip_id } => {
         let c = clips
           .get(clip_id.as_str())
-          .ok_or_else(|| format!("Missing layer clip {clip_id}."))?;
+          .ok_or_else(|| missing_clip("layer", clip_id))?;
         Ok(c.end_ms - c.start_ms)
       }
       Self::Frames { files, fps } => Ok(files.len() as u64 * 1000 / *fps as u64),
@@ -155,42 +174,152 @@ impl Source {
   }
 }
 
+// Imported IDs can contain paths. Use positions when an identifier would
+// display a path, control characters or other untrusted punctuation.
+fn printable(value: &str) -> bool {
+  id(value)
+    && value
+      .chars()
+      .all(|c| c.is_alphanumeric() || " ._-".contains(c))
+}
+
+fn missing_clip(kind: &str, clip_id: &str) -> String {
+  if printable(clip_id) {
+    format!("Missing {kind} clip {clip_id}.")
+  } else {
+    format!("Missing {kind} clip.")
+  }
+}
+
+fn label(value: &str, index: usize) -> String {
+  if printable(value) {
+    format!("'{value}'")
+  } else {
+    format!("#{}", index + 1)
+  }
+}
+
+fn span(p: &Placement, index: usize) -> String {
+  format!("{} ({}..{} ms)", label(&p.id, index), p.start_ms, p.end_ms)
+}
+
+impl Track {
+  fn validate_placement(&self, ti: usize, i: usize) -> Result<(), String> {
+    let p = &self.placements[i];
+    let track = || label(&self.id, ti);
+    let location = || format!("Placement {} on track {}", label(&p.id, i), track());
+    if p.start_ms >= p.end_ms || p.end_ms > 86_400_000 {
+      return Err(format!(
+        "{}. Invalid range {}..{} ms. Start before the end and finish within 24 hours.",
+        location(),
+        p.start_ms,
+        p.end_ms
+      ));
+    }
+    if i > 0 {
+      let previous = &self.placements[i - 1];
+      if p.start_ms < previous.end_ms {
+        let reason = if p.end_ms <= previous.start_ms {
+          "Out of order"
+        } else {
+          "Overlap"
+        };
+        return Err(format!(
+          "{reason} on track {} between placements {} and {}.",
+          track(),
+          span(previous, i - 1),
+          span(p, i)
+        ));
+      }
+    }
+    p.surface
+      .validate()
+      .map_err(|e| format!("{}. {e}", location()))?;
+    if !p.source.valid() {
+      return Err(format!("{}. Invalid source.", location()));
+    }
+    p.time
+      .validate(86_400_000)
+      .map_err(|e| format!("{}. {e}", location()))?;
+    Ok(())
+  }
+}
+
 impl Stage {
   pub fn validate(&self) -> Result<(), String> {
-    if !self.camera.valid()
-      || !ordered(self.camera_keys.iter().map(|k| k.time_ms))
-      || self.camera_keys.iter().any(|k| !k.camera.valid())
-      || !self.primary.valid()
-      || self.tracks.len() > 48
-    {
-      return Err("Invalid scene camera, primary surface or track count.".into());
+    if !self.camera.valid() {
+      return Err("Invalid scene camera.".into());
     }
-    let mut tracks = HashSet::from(["primary"]);
-    let mut names = HashSet::from(["primary", "camera"]);
-    let mut count = 0;
-    for t in &self.tracks {
-      if !id(&t.id) || !tracks.insert(&t.id) || t.name.len() > 240 {
-        return Err("Invalid or duplicate track ID.".into());
+    if !ordered(self.camera_keys.iter().map(|k| k.time_ms)) {
+      return Err("Use up to 4096 camera keys in increasing time order within 24 hours.".into());
+    }
+    if self.camera_keys.iter().any(|k| !k.camera.valid()) {
+      return Err("Invalid camera key pose.".into());
+    }
+    self
+      .primary
+      .validate()
+      .map_err(|e| format!("Primary track. {e}"))?;
+    if self.tracks.len() > 48 {
+      return Err(format!(
+        "The scene has {} tracks. Use at most 48 additional tracks.",
+        self.tracks.len()
+      ));
+    }
+    let mut tracks = HashMap::new();
+    let mut names = HashMap::new();
+    for (ti, t) in self.tracks.iter().enumerate() {
+      let track = || label(&t.id, ti);
+      if !id(&t.id) {
+        return Err(format!("Invalid ID for track #{}.", ti + 1));
       }
-      let mut end = 0;
-      for p in &t.placements {
-        count += 1;
-        if count > 2048
-          || !id(&p.id)
-          || !names.insert(&p.id)
-          || p.start_ms < end
-          || p.start_ms >= p.end_ms
-          || p.end_ms > 86_400_000
-          || !p.surface.valid()
-          || !p.source.valid()
-        {
+      if t.id == "primary" {
+        return Err("The track ID 'primary' is reserved.".into());
+      }
+      if let Some(previous) = tracks.insert(t.id.as_str(), ti) {
+        return Err(format!(
+          "Duplicate track ID {} on tracks #{} and #{}.",
+          track(),
+          previous + 1,
+          ti + 1
+        ));
+      }
+      if t.name.len() > 240 {
+        return Err(format!("The name of track {} exceeds 240 bytes.", track()));
+      }
+      for (i, p) in t.placements.iter().enumerate() {
+        let location = || format!("Placement {} on track {}", label(&p.id, i), track());
+        if names.len() >= 2048 {
           return Err(format!(
-            "Invalid, duplicate or overlapping placement on {}.",
-            t.id
+            "{} exceeds the scene limit of 2048 placements.",
+            location()
           ));
         }
-        p.time.validate(86_400_000)?;
-        end = p.end_ms;
+        if !id(&p.id) {
+          return Err(format!(
+            "Invalid ID for placement #{} on track {}.",
+            i + 1,
+            track()
+          ));
+        }
+        if matches!(p.id.as_str(), "primary" | "camera") {
+          return Err(format!("{} uses a reserved ID.", location()));
+        }
+        if let Some((first_track, first_index)) = names.insert(p.id.as_str(), (ti, i)) {
+          let first = &self.tracks[first_track];
+          let other = &first.placements[first_index];
+          return Err(format!(
+            "Duplicate placement ID {} on track {} ({}..{} ms). First used on track {} ({}..{} ms).",
+            label(&p.id, i),
+            track(),
+            p.start_ms,
+            p.end_ms,
+            label(&first.id, first_track),
+            other.start_ms,
+            other.end_ms
+          ));
+        }
+        t.validate_placement(ti, i)?;
       }
     }
     Ok(())
@@ -213,23 +342,34 @@ impl Stage {
     if path.len() > 8 || *total > 4096 {
       return Err("Sequence nesting exceeds the render budget.".into());
     }
-    for p in self.entries() {
-      if let Source::Sequence { snapshot: s } = &p.source {
-        if path.contains(&s.sequence_id.as_str()) {
-          return Err("A sequence cannot contain itself.".into());
+    for (ti, t) in self.tracks.iter().enumerate() {
+      for (i, p) in t.placements.iter().enumerate() {
+        if let Source::Sequence { snapshot: s } = &p.source {
+          if path.contains(&s.sequence_id.as_str()) {
+            return Err("A sequence cannot contain itself.".into());
+          }
+          if s.content_id != s.fingerprint()? {
+            return Err(
+              "The pinned edit changed. Pin a revision and replace the source as a whole.".into(),
+            );
+          }
+          if let Some(child) = &s.effects.scene {
+            path.push(&s.sequence_id);
+            child.check_path(path, clips, total)?;
+            path.pop();
+          }
         }
-        if s.content_id != s.fingerprint()? {
-          return Err(
-            "The pinned edit changed. Pin a revision and replace the source as a whole.".into(),
-          );
-        }
-        if let Some(child) = &s.effects.scene {
-          path.push(&s.sequence_id);
-          child.check_path(path, clips, total)?;
-          path.pop();
-        }
+        p.source
+          .duration(clips)
+          .and_then(|duration| p.time.validate(duration))
+          .map_err(|e| {
+            format!(
+              "Placement {} on track {}. {e}",
+              label(&p.id, i),
+              label(&t.id, ti)
+            )
+          })?;
       }
-      p.time.validate(p.source.duration(clips)?)?;
     }
     Ok(())
   }

@@ -57,7 +57,10 @@ fn adjacent_placements_share_a_track_but_overlapping_ones_need_distinct_tracks()
   .unwrap();
   assert!(s.check_inputs(None, &[]).is_ok());
   s.tracks[0].placements[1].start_ms = 399;
-  assert!(s.validate().is_err());
+  assert_eq!(
+    s.validate().unwrap_err(),
+    "Overlap on track 'a' between placements 'first' (0..400 ms) and 'second' (399..900 ms)."
+  );
   let other = s.tracks[0].placements.pop().unwrap();
   s.tracks.push(Track {
     id: "b".into(),
@@ -67,7 +70,100 @@ fn adjacent_placements_share_a_track_but_overlapping_ones_need_distinct_tracks()
   });
   assert!(s.validate().is_ok());
   s.tracks[1].placements[0].surface.pose.crop = [0., 0., 0., 0.5];
-  assert!(s.validate().is_err());
+  assert_eq!(
+    s.validate().unwrap_err(),
+    "Placement 'second' on track 'b'. Invalid surface pose."
+  );
+}
+
+fn two_planes() -> Stage {
+  serde_json::from_value(json!({"tracks":[
+    {"id":"art","placements":[
+      {"id":"leaf","start_ms":0,"end_ms":800,"source":{"kind":"solid","color":[1,1,1,1]}}
+    ]},
+    {"id":"light","placements":[
+      {"id":"sun","start_ms":900,"end_ms":1000,"source":{"kind":"light","color":[1,1,1,1]}}
+    ]}
+  ]}))
+  .unwrap()
+}
+
+#[test]
+fn placement_conflicts_distinguish_global_names_from_track_time() {
+  let mut stage = two_planes();
+  stage.tracks[1].placements[0].id = "leaf".into();
+  assert_eq!(
+    stage.validate().unwrap_err(),
+    "Duplicate placement ID 'leaf' on track 'light' (900..1000 ms). First used on track 'art' (0..800 ms)."
+  );
+  for reserved in ["camera", "primary"] {
+    stage.tracks[1].placements[0].id = reserved.into();
+    assert!(stage.validate().unwrap_err().contains("reserved ID"));
+  }
+  let mut stage = two_planes();
+  let later = stage.tracks.remove(1).placements.remove(0);
+  stage.tracks[0].placements.insert(0, later);
+  assert!(stage.validate().unwrap_err().contains("Out of order"));
+  stage.tracks[0].placements[1].end_ms = 0;
+  assert!(stage.validate().unwrap_err().contains("Invalid range"));
+}
+
+#[test]
+fn placement_validation_locates_the_source_mask_and_clock_separately() {
+  let mut stage = two_planes();
+  let check = |s: &Stage, reason: &str| {
+    let message = s.check_inputs(None, &[]).unwrap_err();
+    assert!(
+      message.contains("Placement 'sun' on track 'light'"),
+      "{message}"
+    );
+    assert!(message.contains(reason), "{message}");
+  };
+  stage.tracks[1].placements[0].surface.mask = Some(Mask {
+    feather: -1.,
+    ..Mask::default()
+  });
+  check(&stage, "surface mask");
+  let p = &mut stage.tracks[1].placements[0];
+  p.surface.mask = None;
+  p.source = Source::Frames {
+    files: vec![],
+    fps: 10,
+  };
+  check(&stage, "Invalid source");
+  let p = &mut stage.tracks[1].placements[0];
+  p.source = Source::Frames {
+    files: vec!["a".repeat(64)],
+    fps: 10,
+  };
+  p.time.out_ms = Some(101);
+  check(&stage, "source trim 0..101 ms");
+  let p = &mut stage.tracks[1].placements[0];
+  p.time.out_ms = Some(90);
+  p.time.keys.push(TimeKey {
+    time_ms: 20,
+    source_ms: 91,
+  });
+  check(&stage, "91 ms outside");
+  stage.tracks[1].placements[0].time.rate = 0.5;
+  check(&stage, "rate to 1");
+}
+
+#[test]
+fn imported_identifiers_use_positions_when_unsafe_to_display() {
+  let mut stage = two_planes();
+  stage.tracks[0].id = "private/path".into();
+  let p = &mut stage.tracks[0].placements[0];
+  p.id = "another/path".into();
+  p.source = Source::Clip {
+    clip_id: "bad/path".into(),
+  };
+  assert_eq!(
+    stage.check_inputs(None, &[]).unwrap_err(),
+    "Placement #1 on track #1. Missing layer clip."
+  );
+  stage.tracks[1].id = "art\nwarning".into();
+  assert_eq!(stage.validate().unwrap_err(), "Invalid ID for track #2.");
 }
 
 #[test]

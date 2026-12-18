@@ -34,6 +34,51 @@ pub(super) fn render(v: &mut Viewer, root: &Path, file: &str, at: u64) -> image:
 }
 
 #[test]
+#[ignore = "rejects conflicting layer edits in an offscreen project"]
+fn scene_collision_reports_are_atomic_in_preflight_and_live_edits() {
+  let (_folder, _root, mut v) = fixture();
+  let list = json!({"op":"scene","action":"list"});
+  let layer = |id: &str, track: &str, start_ms, end_ms| {
+    json!({"action":"insert","track":track,"placement":{
+      "id":id,"start_ms":start_ms,"end_ms":end_ms,"source":{"kind":"solid","color":[1,1,1,1]}
+    }})
+  };
+  v.change(json!({"op":"scene","action":"apply","edits":[
+    {"action":"track","id":"front"},{"action":"track","id":"rear"},
+    layer("leaf","front",0,320)
+  ]}));
+  let before = v.call(list.clone())["data"].clone();
+  for (edit, words) in [
+    (
+      layer("leaf", "rear", 400, 500),
+      ["Duplicate placement", "'front'", "'rear'", "400..500"],
+    ),
+    (
+      layer("branch", "front", 300, 480),
+      ["Overlap", "'leaf'", "'branch'", "300..480"],
+    ),
+  ] {
+    for dry_run in [true, false] {
+      let command = json!({"op":"scene","action":"apply","dry_run":dry_run,
+        "if_effects":before["effects_id"],"edits":[{"action":"track","id":"rear","hidden":true},edit]});
+      let response = Viewer::request(&v.socket, &command);
+      assert_eq!(response["ok"], false);
+      let error = response["error"].as_str().unwrap();
+      assert!(words.iter().all(|w| error.contains(w)), "{error}");
+      assert_eq!(response["state"]["revision"], v.state["revision"]);
+      assert_eq!(response["state"]["edit"], v.state["edit"]);
+      assert_eq!(v.call(list.clone())["data"], before);
+    }
+  }
+  v.change(
+    json!({"op":"scene","action":"apply","if_effects":before["effects_id"],
+    "edits":[layer("branch","front",320,480)]}),
+  );
+  v.change(json!({"op":"undo"}));
+  assert_eq!(v.call(list)["data"], before);
+}
+
+#[test]
 #[ignore = "runs an offscreen native viewer with local media"]
 fn scene_batch_and_pinned_sources_follow_the_edit_without_switching_tabs() {
   let (_folder, root, mut v) = fixture();
