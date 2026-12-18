@@ -55,7 +55,14 @@ impl Strip {
     self.visible.len() <= ROW_LIMIT || focus || bucket(left) != bucket(right)
   }
 
-  fn tiles(&mut self, p: &Placement, span: f32, still: bool, wide: Option<f32>) -> Vec<Tile> {
+  fn tiles(
+    &mut self,
+    p: &Placement,
+    span: f32,
+    still: bool,
+    wide: Option<f32>,
+    poster: Option<u64>,
+  ) -> Vec<Tile> {
     let range = p.start_ms..p.end_ms.min(self.view.duration());
     let cell = self.height * wide.unwrap_or(16. / 9.).min(10.);
     if !still && self.mode == TimelineThumbnails::HeadTail {
@@ -69,7 +76,7 @@ impl Strip {
     let single = wide.is_some() && full_width < 1.5 * f64::from(cell);
     if !still
       && !single
-      && let Some(tiles) = self.grid.tiles(range.clone(), |at| at, cell)
+      && let Some(tiles) = self.grid.layer_tiles(range.clone(), cell, poster)
     {
       return tiles;
     }
@@ -110,13 +117,18 @@ impl Strip {
     };
     let key = editor.layer_poster_key(p);
     let wide = editor.thumbnails.wide_input(&key);
-    let tiles = self.tiles(p, span, still, wide);
+    let end = p.end_ms.min(self.view.duration());
+    let midpoint = p.start_ms + (end - p.start_ms) / 2;
+    let poster = editor
+      .thumbnails
+      .layer_poster_time(&key)
+      .filter(|&at| at != midpoint);
+    let tiles = self.tiles(p, span, still, wide, poster);
     let times: Vec<_> = tiles.iter().map(|t| t.source_ms).collect();
     let decode = editor.transport_rate() == 0. && !editor.viewer.dragging();
     let widest = tiles.iter().map(|t| t.width).fold(0., f32::max);
-    let end = p.end_ms.min(self.view.duration());
     let kind = if self.mode == TimelineThumbnails::Filmstrip
-      && times.as_slice() == [p.start_ms + (end - p.start_ms) / 2]
+      && times.as_slice() == [midpoint]
       && p.start_ms >= self.view.start()
       && end <= self.view.end()
     {

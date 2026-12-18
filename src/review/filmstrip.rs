@@ -181,12 +181,34 @@ impl FrameGrid {
     source_at: impl Fn(u64) -> u64,
     width: f32,
   ) -> Option<Vec<Tile>> {
+    self.sample_tiles(clip, source_at, width, None)
+  }
+
+  // The representative input may be a single flash. Only the cell
+  // containing that instant can use it, and only while it is in view.
+  pub(super) fn layer_tiles(
+    &mut self,
+    clip: Range<u64>,
+    width: f32,
+    poster: Option<u64>,
+  ) -> Option<Vec<Tile>> {
+    self.sample_tiles(clip, |at| at, width, poster)
+  }
+
+  fn sample_tiles(
+    &mut self,
+    clip: Range<u64>,
+    source_at: impl Fn(u64) -> u64,
+    width: f32,
+    poster: Option<u64>,
+  ) -> Option<Vec<Tile>> {
     let view = self.viewport;
     let start = clip.start.max(view.start());
     let end = clip.end.min(view.end());
     if self.remaining < 2 || start >= end {
       return None;
     }
+    let poster = poster.filter(|&at| (start..end).contains(&at));
     let span = view.span();
     let pixels_per_ms = f64::from(self.track_width) / span as f64;
     let visible_width = (end - start) as f64 * pixels_per_ms;
@@ -195,16 +217,23 @@ impl FrameGrid {
     }
     let frame_width = f64::from(width.max(self.track_width / 44.));
     if !view.zoomed() && !view.pinned() {
-      // Entire clips have no partial edge tiles. Sample the middle of each
-      // equal-width cell, sharing the same time rule as the clip filmstrip.
+      // Entire clips have no partial edge tiles. Keep the normal midpoint
+      // rule in every cell except the one containing the poster.
       let count = ((visible_width / frame_width).round() as usize).clamp(2, self.remaining);
       self.remaining -= count;
       let tape = Span { start, end };
+      let chosen = poster.map(|at| {
+        let index = u128::from(at - start) * count as u128 / u128::from(end - start);
+        (index as usize, at)
+      });
       let pixel = |index: usize| (visible_width * index as f64 / count as f64).round() as f32;
       return Some(
         (0..count)
           .map(|i| Tile {
-            source_ms: source_at(tape.sample(i, count)),
+            source_ms: source_at(match chosen {
+              Some((index, at)) if index == i => at,
+              _ => tape.sample(i, count),
+            }),
             left: pixel(i),
             width: pixel(i + 1) - pixel(i),
           })
@@ -235,7 +264,11 @@ impl FrameGrid {
           let left = pixel(from);
           let right = pixel(to);
           Tile {
-            source_ms: source_at(from + (to - from) / 2),
+            source_ms: source_at(
+              poster
+                .filter(|&at| (from..to).contains(&at))
+                .unwrap_or(from + (to - from) / 2),
+            ),
             left,
             width: right - left,
           }
@@ -361,6 +394,53 @@ mod tests {
     assert_eq!(frames.len(), 2);
     assert_eq!(frames[0].source_ms, 0);
     assert_eq!(frames[1].source_ms, 966);
+  }
+
+  #[test]
+  fn a_brief_layer_poster_belongs_to_just_its_own_interval() {
+    let samples = |view, at| {
+      let mut grid = FrameGrid::new(view, 1000., 32);
+      grid
+        .layer_tiles(100..1100, 100., at)
+        .unwrap()
+        .into_iter()
+        .map(|tile| tile.source_ms)
+        .collect::<Vec<_>>()
+    };
+    let fit = Viewport::fit(2000);
+    let middle = samples(fit, None);
+    assert_eq!(middle, [200, 400, 600, 800, 1000]);
+    assert_eq!(samples(fit, Some(299)), [299, 400, 600, 800, 1000]);
+    assert_eq!(samples(fit, Some(300)), [200, 300, 600, 800, 1000]);
+    assert_eq!(samples(fit, Some(1099)), [200, 400, 600, 800, 1099]);
+    assert_eq!(samples(fit, Some(1100)), middle);
+    assert_eq!(samples(fit, Some(99)), middle);
+  }
+
+  #[test]
+  fn zoomed_layer_tiles_never_borrow_an_offscreen_flash() {
+    let mut view = Viewport::fit(16_000);
+    view.zoom(4., 0.);
+    let samples = |view, poster| {
+      FrameGrid::new(view, 1000., 48)
+        .layer_tiles(0..15_900, 64., poster)
+        .unwrap()
+        .into_iter()
+        .map(|tile| tile.source_ms)
+        .collect::<Vec<_>>()
+    };
+    // 256 ms per cell, anchored to the start of the clip.
+    let normal = samples(view, None);
+    let mut visible = normal.clone();
+    visible[3] = 999;
+    assert_eq!(samples(view, Some(999)), visible);
+    assert_eq!(samples(view, Some(4000)), normal);
+    view.pan(0.25);
+    let normal = samples(view, None);
+    assert_eq!(samples(view, Some(999)), normal);
+    let mut first = normal;
+    first[0] = 1000;
+    assert_eq!(samples(view, Some(1000)), first);
   }
 
   #[test]

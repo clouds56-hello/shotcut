@@ -1077,6 +1077,62 @@ fn scene_input_strips_follow_time_edits_and_display_preferences() {
 
 #[cfg(feature = "visual-tests")]
 #[test]
+#[ignore = "checks a single-frame effect in the offscreen layer strip"]
+fn scene_flash_has_one_visible_cell_and_no_borrowed_endpoints() {
+  let (_folder, root, mut v) = fixture();
+  let clear = root.join("clear.png");
+  let flash = root.join("flash.png");
+  for (path, color) in [(&clear, [0u8; 4]), (&flash, [0, 255, 0, 255])] {
+    image::RgbaImage::from_pixel(160, 90, image::Rgba(color))
+      .save(path)
+      .unwrap();
+  }
+  let mut paths = vec![&clear; 120];
+  paths[48] = &flash;
+  let frames = v.change(json!({"op":"scene","action":"import_frames","paths":paths,"fps":120}));
+  v.change(json!({"op":"scene","action":"apply","edits":[
+    {"action":"track","id":"back"},
+    {"action":"track","id":"lights"},
+    {"action":"insert","track":"lights","placement":{"id":"flash","start_ms":0,"end_ms":1000,
+      "source":frames["source"]}}
+  ]}));
+  v.change(json!({"op":"seek","tape_ms":500}));
+  let history = v.state["edit"]["history"].clone();
+  let green = |v: &Viewer| {
+    let mut columns = vec![];
+    for _ in 0..8 {
+      let picture = v.capture();
+      let top = play_button_y(v, &picture) + 70;
+      columns = (115..picture.width() - 12)
+        .filter(|&x| {
+          (top..top + 39)
+            .filter(|&y| matches!(picture.get_pixel(x, y).0, [..=35, 190..=255, ..=35]))
+            .count()
+            > 6
+        })
+        .collect::<Vec<_>>();
+      if v.call(json!({"op":"window_frame"}))["data"]["previews_pending"] == false
+        && (!columns.is_empty() || v.state["view"]["timeline_thumbnails"] == "head_tail")
+      {
+        break;
+      }
+    }
+    columns
+  };
+  v.change(json!({"op":"view","timeline_thumbnails":"filmstrip","zoom":"fit","video_height":62,"media_pool":false}));
+  let strip = green(&v);
+  assert!((16..=120).contains(&strip.len()), "{strip:?}");
+  assert!(strip.last().unwrap() - strip[0] < 120);
+  assert_eq!(v.state["tape_ms"], 500);
+  v.change(json!({"op":"test_monitor","control":"option-scene-track-second"}));
+  assert_eq!(v.state["tape_ms"], 400);
+  v.change(json!({"op":"view","timeline_thumbnails":"head_tail"}));
+  assert!(green(&v).is_empty());
+  assert_eq!(v.state["edit"]["history"], history);
+}
+
+#[cfg(feature = "visual-tests")]
+#[test]
 #[ignore = "measures a wide transparent source in both strip layouts offscreen"]
 fn wide_input_strip_keeps_both_edges_at_a_readable_height() {
   let (_folder, root, mut v) = fixture();
