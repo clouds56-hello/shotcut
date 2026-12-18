@@ -4,6 +4,7 @@ mod annotation;
 mod background;
 mod compare;
 mod hold;
+pub(super) use hold::planned_holds;
 mod inputs;
 mod keys;
 mod lanes;
@@ -358,14 +359,7 @@ impl Review {
         for i in (offset..rows.len()).take(limit) {
           let (number, track, p) = entries[rows.get(i).unwrap()];
           let local = p.local(at).unwrap_or(0);
-          let duration = p.source.duration(&clips)?;
-          let ms = p.time.source_ms(local, duration);
-          let held = hold::tail(
-            p,
-            duration,
-            view.tape.duration(),
-            inputs::clip(&p.source, &clips),
-          );
+          let (ms, held) = hold::clock(p, local, view.tape.duration(), &clips)?;
           items.push(
             json!({"id":p.id,"number":number,"track":track.id,"track_name":track.name,
             "start_ms":p.start_ms,"end_ms":p.end_ms,"active":p.local(at).is_some(), "auto_hold":held,
@@ -495,14 +489,7 @@ impl Review {
             {
               order.push((p.id.as_str(), p.surface.sort_depth(&pose, camera, false)))
             }
-            let duration = p.source.duration(&clips)?;
-            let ms = p.time.source_ms(local, duration);
-            let held = hold::tail(
-              p,
-              duration,
-              view.tape.duration(),
-              inputs::clip(&p.source, &clips),
-            );
+            let (ms, held) = hold::clock(p, local, view.tape.duration(), &clips)?;
             layers.push(json!({
                 "id":p.id,"track":track.id,"hidden":track.hidden||p.surface.hidden,
                 "track_hidden":track.hidden,"placement_hidden":p.surface.hidden,
@@ -597,6 +584,7 @@ impl Review {
     let count = stage.entries().count();
     let tracks = stage.tracks.len();
     next.scene = (stage != Stage::default()).then(|| Box::new(stage));
+    let auto_holds = planned_holds(next.scene.as_deref(), view.tape.duration(), view.clips)?;
     let scene_changed = next != view.tape.recipe;
     let effects_id = control::fingerprint(&next);
     let prior_timeline_id = view.timeline_id();
@@ -616,7 +604,7 @@ impl Review {
       self.poll_mesh(cx);
     }
     Ok(
-      json!({"applied":changed&&!dry_run,"changed":changed,"replaced_shots":replaced,"placements":count,"tracks":tracks,
+      json!({"applied":changed&&!dry_run,"changed":changed,"replaced_shots":replaced,"placements":count,"tracks":tracks,"auto_holds":auto_holds,
       "effects_id":effects_id,"timeline_id":timeline_id,"prior_timeline_id":prior_timeline_id}),
     )
   }

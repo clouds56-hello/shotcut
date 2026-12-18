@@ -1072,7 +1072,7 @@ impl Review {
           "effects_actions":["list","sample","keys","inspect","hold","patch","replace","bypass","view","loop_join"],
           "camera_actions":["recommend","apply"],"shot_actions":["patch","fade_to_playhead"],"speed_actions":["set_curve"],
           "transition_actions":["inspect","select","standard","set","set_curve","align","preview_trim","commit_trim","cancel_trim"],"render_actions":["frame","range","export","status","cancel"],
-          "render_status":{"audio":true,"is_current":true,"changed_inputs":["timeline","music"],"kind":["frame","range","export"],"range_unit":"ms","dimensions":true,"view":true},
+          "render_status":{"timeout_status_request":true,"audio":true,"is_current":true,"changed_inputs":["timeline","music"],"kind":["frame","range","export"],"range_unit":"ms","dimensions":true,"view":true},
           "timecode":{"format":"HH:MM:SS:FF","fps":crate::render::FPS,"drop_frame":false,"relative":true},
           "source_time":{"format":"[H:]MM:SS.mmm","relative":true},
           "play_around":{"before_ms":transport::DEFAULT_ROLL_MS,"after_ms":transport::DEFAULT_ROLL_MS},
@@ -1102,6 +1102,7 @@ impl Review {
           "export_png",
           "apply"
         ]);
+        capabilities["scene_auto_holds"] = json!(true);
         capabilities["scene_placement_filters"] = json!(["track", "query"]);
         capabilities["scene_sample_point"] = json!({"coordinates":"normalized","order":"front_to_back","coverage":["surface","texture"]});
         capabilities["scene_adjust_fields"] = scene::adjust_fields();

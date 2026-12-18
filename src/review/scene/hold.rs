@@ -19,12 +19,41 @@ impl Hold {
   }
 }
 
-pub(super) fn tail(
+pub(super) fn clock(
   p: &Placement,
-  duration: u64,
+  local: u64,
   cut_end: u64,
-  clip: Option<&Clip>,
-) -> Option<Hold> {
+  clips: &HashMap<&str, &Clip>,
+) -> Result<(f64, Option<Hold>), String> {
+  let duration = p.source.duration(clips)?;
+  let hold = tail(p, duration, cut_end, inputs::clip(&p.source, clips));
+  Ok((p.time.source_ms(local, duration), hold))
+}
+
+// Report direct placements only. Pinned edits own their nested timelines.
+pub(in crate::review) fn planned_holds(
+  stage: Option<&Stage>,
+  cut_end: u64,
+  clips: &[Clip],
+) -> Result<Vec<Value>, String> {
+  let Some(stage) = stage else {
+    return Ok(Vec::new());
+  };
+  let index = clips.iter().map(|c| (c.segment_id.as_str(), c)).collect();
+  let mut held = Vec::new();
+  for t in &stage.tracks {
+    for p in &t.placements {
+      let duration = p.source.duration(&index)?;
+      if let Some(h) = tail(p, duration, cut_end, inputs::clip(&p.source, &index)) {
+        held
+          .push(json!({"track":t.id,"placement_id":p.id,"start_ms":h.start_ms,"end_ms":h.end_ms}));
+      }
+    }
+  }
+  Ok(held)
+}
+
+fn tail(p: &Placement, duration: u64, cut_end: u64, clip: Option<&Clip>) -> Option<Hold> {
   match &p.source {
     Source::Clip { .. } if clip?.image_sha256.is_some() => return None,
     Source::Frames { files, .. } if files.len() < 2 => return None,

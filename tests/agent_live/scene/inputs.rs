@@ -218,11 +218,21 @@ fn scene_png_copy_follows_the_input_clock_and_preserves_earlier_copies() {
 #[ignore = "locates a held tail in a hidden viewer and shortens the placement"]
 fn scene_hold_jump_uses_the_output_grid_without_creating_an_edit() {
   let (_folder, _root, mut v) = fixture();
-  v.change(json!({"op":"scene","action":"apply","edits":[
+  let mut batch = json!({"op":"scene","action":"apply","dry_run":true,"edits":[
     {"action":"track","id":"marks"},
     {"action":"insert","track":"marks","placement":{"id":"brush","start_ms":103,"end_ms":1200,
       "source":{"kind":"clip","clip_id":"intro"},"time":{"in_ms":50,"out_ms":458,"rate":2.}}}
-  ]}));
+  ]});
+  let before = v.timeline();
+  let plan = v.call(batch.clone())["data"].take();
+  assert_eq!(
+    plan["auto_holds"],
+    json!([{"track":"marks","placement_id":"brush","start_ms":333,"end_ms":1200}])
+  );
+  assert_eq!(v.timeline(), before);
+  batch["dry_run"] = json!(false);
+  let wrote = v.change(batch);
+  assert_eq!(plan["auto_holds"], wrote["auto_holds"]);
   let query = json!({"op":"scene","action":"placements","track":"marks"});
   let hold = |v: &Viewer| v.call(query.clone())["data"]["placements"][0]["auto_hold"].take();
   let range = json!({"start_ms":333,"end_ms":1200});
@@ -244,7 +254,11 @@ fn scene_hold_jump_uses_the_output_grid_without_creating_an_edit() {
   );
   assert_eq!(v.timeline(), before);
   assert_eq!(v.state["edit"]["history"], history);
-  v.change(json!({"op":"scene","action":"apply","edits":[{"action":"patch","id":"brush","patch":{"end_ms":333}}]}));
+  let plan=v.call(json!({"op":"scene","action":"apply","dry_run":true,"edits":[{"action":"patch","id":"brush","patch":{"end_ms":333}}]}));
+  assert_eq!(plan["data"]["auto_holds"], json!([]));
+  assert_eq!(hold(&v), range);
+  let applied=v.change(json!({"op":"scene","action":"apply","edits":[{"action":"patch","id":"brush","patch":{"end_ms":333}}]}));
+  assert_eq!(applied["auto_holds"], json!([]));
   assert_eq!(hold(&v), Value::Null);
   v.change(json!({"op":"undo"}));
   assert_eq!(hold(&v), range);

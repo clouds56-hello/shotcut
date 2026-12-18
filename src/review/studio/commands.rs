@@ -739,13 +739,18 @@ impl Review {
     }
     let changed = recipe != target.tape.recipe || trim_plan.is_some_and(|p| p.changes_source());
     let effects_id = control::fingerprint(&recipe);
+    let auto_holds = crate::review::scene::planned_holds(
+      recipe.scene.as_deref(),
+      timeline.duration_ms(),
+      target.clips,
+    )?;
     let prior_timeline_id = target.timeline_id();
     let timeline_id = target.id_for_recipe(&recipe, trim_plan);
     if !dry_run && changed {
       self.apply_recipe(parked, recipe, trim_plan, cx)?
     }
     let mut result = json!({"applied":!dry_run && changed,"changed":changed,"duration_ms":timeline.duration_ms(),
-      "effects_id":effects_id,"timeline_id":timeline_id,"prior_timeline_id":prior_timeline_id});
+      "effects_id":effects_id,"timeline_id":timeline_id,"prior_timeline_id":prior_timeline_id,"auto_holds":auto_holds});
     if let Some((point, reveal, info)) = transition {
       result["transition"] = info;
       if let Some((at, show_curve)) = reveal.filter(|_| !dry_run) {

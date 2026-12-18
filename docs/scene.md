@@ -144,6 +144,8 @@ A motion pin uses the [attached animation](mesh.md) and optionally its current p
 
 ### Check for held frames
 
+Check `data.auto_holds` on a `scene.apply` dry run before writing. It lists the top-level placements that would hold their final frame in the proposed edit, including hidden and unchanged layers. Each entry identifies a `track`, `placement_id`, `start_ms` and exclusive `end_ms`. The editor leaves these holds in place. An empty array means there are no automatic holds in this cut. Pinned sequences keep their own internal clocks. The same summary is available on commit and on effects changes, including speed and transition plans.
+
 Each placement in `scene.placements` and layer in `scene.sample` includes `auto_hold`. A non-null value contains `start_ms` and `end_ms` in sequence time. The start is the first output frame where the input clock has reached the exclusive source out point. The end is the earlier of the placement end and the end of the cut. The field describes the range even if the playhead is elsewhere. Query all pages of placements to check hidden layers and the rest of the cut without moving the playhead. A placement can still move or change opacity while its input is held.
 
 ### Recover the original PNG
