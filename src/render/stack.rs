@@ -48,7 +48,7 @@ fn active_layers(
 }
 
 fn frame_index(at: f64, fps: u32, count: usize) -> usize {
-  (clock::frame_at_rate(at as u64, u64::from(fps)) as usize).min(count - 1)
+  clock::input_frame(at, u64::from(fps), count)
 }
 
 impl Bindings {

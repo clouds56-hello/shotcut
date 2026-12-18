@@ -17,6 +17,11 @@ pub(crate) fn frame_at_rate(ms: u64, fps: u64) -> u64 {
   (((u128::from(ms) + 1) * u128::from(fps) - 1) / 1000) as u64
 }
 
+// Display, composition and PNG extraction must choose the same held frame.
+pub(crate) fn input_frame(ms: f64, fps: u64, count: usize) -> usize {
+  (frame_at_rate(ms as u64, fps) as usize).min(count.saturating_sub(1))
+}
+
 pub(crate) fn frame_start(frame: u64) -> u64 {
   (u128::from(frame) * 1000 / u128::from(FPS)).min(u128::from(u64::MAX)) as u64
 }

@@ -1099,6 +1099,7 @@ impl Review {
           "assets",
           "pin",
           "import_frames",
+          "export_png",
           "apply"
         ]);
         capabilities["scene_placement_filters"] = json!(["track", "query"]);

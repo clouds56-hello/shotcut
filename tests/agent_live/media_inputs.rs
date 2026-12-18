@@ -538,3 +538,33 @@ fn media_inputs_dock_routes_keys_and_aligns_scrubbed_audio() {
   assert_eq!(v.state["assets"]["open"], false);
   assert_eq!(v.state["sequence_id"], "first");
 }
+
+#[cfg(feature = "visual-tests")]
+#[test]
+#[ignore = "locates an image input from an offscreen layer inspector"]
+fn inspector_can_find_a_still_clip_without_a_recording_clock() {
+  let (_folder, root) = project();
+  photo(&root.join("media/cover.png"), [38, 159, 102]);
+  let mut v = Viewer::launch_with(&root, &["--project", "workspace/project.cutproj"]);
+  v.change(json!({"op":"project","action":"open","sequence_id":"first"}));
+  let id = v.call(json!({"op":"assets","action":"list"}))["data"]["assets"][0]["asset_id"].clone();
+  prepare(&mut v, &id);
+  v.change(json!({"op":"assets","action":"insert_image","asset_id":id,"shot_id":"cover","duration_ms":700}));
+  let clip = v.timeline()["shots"].as_array().unwrap().last().unwrap()["clip_id"].clone();
+  v.change(json!({"op":"scene","action":"apply","edits":[
+    {"action":"track","id":"photo"},
+    {"action":"insert","track":"photo","placement":{"id":"cover-art","start_ms":0,"end_ms":650,
+      "source":{"kind":"clip","clip_id":clip}}}
+  ]}));
+  v.change(json!({"op":"seek","tape_ms":300}));
+  let history = v.state["edit"]["history"].clone();
+  v.change(json!({"op":"view","media_pool":false,"inspector":true}));
+  v.change(json!({"op":"test_monitor","control":"scene-track-first"}));
+  let sample = v.call(json!({"op":"scene","action":"sample"}));
+  assert_eq!(sample["data"]["layers"][0]["source"]["still"], true);
+  v.change(json!({"op":"test_monitor","control":"scene-find"}));
+  assert_eq!(v.state["view"]["library_reveal"]["clip_id"], clip);
+  assert!(v.state["view"]["library_reveal"]["row"].is_number());
+  assert_eq!(v.state["edit"]["history"], history);
+  assert_eq!(v.state["tape_ms"], 300);
+}

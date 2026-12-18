@@ -48,6 +48,10 @@ enum Request {
     #[serde(default)]
     use_preview: bool,
   },
+  ExportPng {
+    placement_id: String,
+    time_ms: Option<u64>,
+  },
   ImportFrames {
     paths: Vec<PathBuf>,
     fps: u32,
@@ -412,6 +416,32 @@ impl Review {
           .map(|c| (c.segment_id.as_str(), c))
           .collect();
         Ok(json!({"duration_ms":source.duration(&clips)?,"source":source}))
+      }
+      Request::ExportPng {
+        placement_id,
+        time_ms,
+      } => {
+        let time_ms = time_ms.unwrap_or(at);
+        let p = current
+          .scene
+          .as_ref()
+          .and_then(|stage| stage.entries().find(|p| p.id == placement_id))
+          .ok_or("Unknown layer placement.")?;
+        let local = p
+          .local(time_ms)
+          .filter(|_| time_ms < view.tape.duration())
+          .ok_or("Choose a time inside this layer.")?;
+        if !matches!(p.source, Source::Frames { .. }) {
+          return Err("Choose a PNG layer.".into());
+        }
+        let ms = p.time.source_ms(local, p.source.duration(&HashMap::new())?);
+        let (index, digest) = inputs::png(&p.source, ms).ok_or("Choose a PNG layer.")?;
+        let file = crate::scene::assets::export_png(&self.clips_dir, digest, &p.id, index)
+          .map_err(|e| format!("Cannot export the input PNG. {e}"))?;
+        Ok(
+          json!({"sequence_id":view.tape.sequence_id, "placement_id":placement_id, "time_ms":time_ms,
+          "frame_index":index,"sha256":digest,"directory":crate::scene::assets::COPIES,"file_name":file.file_name().and_then(|f|f.to_str())}),
+        )
       }
       Request::ImportFrames { paths, fps } => {
         let source = crate::scene::assets::import_frames(&self.clips_dir, &paths, fps)

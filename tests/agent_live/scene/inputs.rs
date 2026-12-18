@@ -131,3 +131,68 @@ fn scene_replacements_preserve_fixed_joins_or_reject_missing_handles() {
   v.change(json!({"op":"undo"}));
   assert_eq!(v.timeline(), before);
 }
+
+#[test]
+#[ignore = "extracts held and reversed frames from a parked cut in a hidden viewer"]
+fn scene_png_copy_follows_the_input_clock_and_preserves_earlier_copies() {
+  let (_folder, root, mut v) = fixture();
+  let files = ["black.png", "blue.png"].map(|name| root.join(name));
+  for (i, path) in files.iter().enumerate() {
+    image::RgbaImage::from_pixel(160, 90, image::Rgba([4u8, 13, i as u8 * 236, 107]))
+      .save(path)
+      .unwrap();
+  }
+  let expected = files.each_ref().map(|path| fs::read(path).unwrap());
+  let frames = v.change(json!({"op":"scene","action":"import_frames","paths":files,"fps":30}));
+  for path in files {
+    fs::remove_file(path).unwrap();
+  }
+  v.change(json!({"op":"scene","action":"apply","edits":[
+    {"action":"track","id":"drawing"},
+    {"action":"insert","track":"drawing","placement":{"id":"sheet","start_ms":100,"end_ms":1200,
+      "source":frames["source"],"time":{"keys":[
+        {"time_ms":0,"source_ms":50},{"time_ms":400,"source_ms":50},{"time_ms":500,"source_ms":0},
+        {"time_ms":1000,"source_ms":0}
+      ]}}}
+  ]}));
+  v.change(json!({"op":"seek","tape_ms":300}));
+  let head = v.state["edit"]["history"]["head"].clone();
+  let file = |result: &Value| {
+    assert_eq!(result["directory"], "Artwork");
+    assert!(!result.to_string().contains(root.to_str().unwrap()));
+    root
+      .join("clips/Artwork")
+      .join(result["file_name"].as_str().unwrap())
+  };
+  let cmd = json!({"op":"scene","action":"export_png","placement_id":"sheet"});
+  let active = v.change(cmd.clone());
+  let first = file(&active);
+  assert_eq!(active["frame_index"], 1);
+  assert_eq!(active["sha256"], frames["source"]["files"][1]);
+  assert_eq!(fs::read(&first).unwrap(), expected[1]);
+  fs::write(&first, b"my changes").unwrap();
+  let mut invalid = cmd.clone();
+  for t in [99, 1200, 1450] {
+    invalid["time_ms"] = json!(t);
+    v.reject(invalid.clone());
+  }
+  v.change(json!({"op":"project","action":"open","sequence_id":"second"}));
+  let parked = v.state["tape_ms"].clone();
+  let mut command = cmd;
+  command["target_sequence"] = json!("first");
+  command["if_revision"] = json!(0);
+  v.reject(command.clone());
+  command["if_revision"] = head;
+  for (time, index) in [(100, 1usize), (534, 1), (535, 0), (830, 0), (1199, 0)] {
+    command["time_ms"] = json!(time);
+    let copied = v.change(command.clone());
+    assert_eq!(copied["frame_index"], index, "{time}");
+    assert_eq!(copied["sha256"], frames["source"]["files"][index]);
+    assert_eq!(fs::read(file(&copied)).unwrap(), expected[index]);
+    assert_eq!(v.state["tape_ms"], parked);
+    assert_eq!(v.state["sequence_id"], "second");
+  }
+  assert_eq!(fs::read(&first).unwrap(), b"my changes");
+  let output = root.join("clips/Artwork");
+  assert_eq!(fs::read_dir(&output).unwrap().count(), 6);
+}

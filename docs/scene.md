@@ -141,6 +141,16 @@ Each request returns `data.source` and `duration_ms`. Put the whole source in a 
 
 A motion pin uses the [attached animation](mesh.md) and optionally its current preview settings. Use an explicit `target_sequence` for concurrent `scene.apply` requests. The placement can override `source.animation.strengths` by parameter ID, `hidden` by layer ID and `solo` by one layer ID. Animation settings and poses are independent for each use. The original study stays editable separately.
 
+### Recover the original PNG
+
+Select an embedded still or image sequence in Layers. The export icon beside the input clock or still duration saves a separate PNG in the clip folder's `Artwork` directory and reveals the copy in Finder. It preserves the original resolution and alpha. It excludes the layer transform, effects and other tracks. For a library photo, the locator in the same row finds its source in Clips.
+
+```json
+{"op":"scene","action":"export_png","placement_id":"orbit","time_ms":960}
+```
+
+Choose a time inside a `frames` placement, or omit it to use the playhead. The same request accepts `target_sequence` and `if_revision` for a parked sequence. It follows the input clock through holds, loops and time remapping. The response includes `directory` relative to the clip folder, a fresh `file_name`, zero-based `frame_index` and the original `sha256`. The digest is also available in the source returned by `scene.sample` and `scene.placements`. Saving a copy leaves the edit and previous copies unchanged. To use revised artwork, import it and patch the placement's source.
+
 ### Blender and other rendered frames
 
 Render a PNG sequence with RGBA and transparent film. Supply a sorted array of absolute local paths to `scene.import_frames`. One call accepts 1–3600 same-sized PNGs at 1–120 fps. The viewer validates and copies the images. Consecutive identical frames may share a digest. Insert the returned source as for a pin. An agent with a local request helper can send the following TypeScript.

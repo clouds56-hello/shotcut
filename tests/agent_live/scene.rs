@@ -566,6 +566,7 @@ fn scene_portable_rgba_frames_survive_reopen_and_video_export() {
   }
   let frames = v.change(json!({"op":"scene","action":"import_frames","paths":files,"fps":30}));
   assert_eq!(frames["duration_ms"], 66);
+  let original = fs::read(&files[0]).unwrap();
   let still = v.change(json!({"op":"scene","action":"import_frames","paths":[files[0]],"fps":30}));
   v.change(json!({"op":"scene","action":"apply","edits":[
     {"action":"primary","patch":{"hidden":true}},
@@ -599,6 +600,18 @@ fn scene_portable_rgba_frames_survive_reopen_and_video_export() {
   assert_eq!(src["still"], true);
   assert_eq!(src["frame_index"], 0);
   assert_eq!(src["fps"], 30);
+  let copy =
+    v.change(json!({"op":"scene","action":"export_png","placement_id":"held","time_ms":1300}));
+  assert_eq!(copy["sha256"], src["sha256"]);
+  assert_eq!(
+    fs::read(
+      root
+        .join("clips/Artwork")
+        .join(copy["file_name"].as_str().unwrap())
+    )
+    .unwrap(),
+    original
+  );
   let second = render(&mut v, &root, "reopened.png", 33);
   let [r, g, b] = second.get_pixel(160, 90).0;
   assert!(

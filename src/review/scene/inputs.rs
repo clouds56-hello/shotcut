@@ -3,11 +3,7 @@
 use super::layers::measured;
 use super::view::{info, line};
 use super::*;
-use crate::render::clock::recording_ms;
-
-fn frame(ms: f64, fps: u64, total: usize) -> usize {
-  (crate::render::clock::frame_at_rate(ms as u64, fps) as usize).min(total.saturating_sub(1))
-}
+use crate::render::clock::{input_frame, recording_ms};
 
 fn frames(source: &Source, ms: f64) -> Option<(usize, usize, u64)> {
   let (count, fps) = match source {
@@ -15,7 +11,15 @@ fn frames(source: &Source, ms: f64) -> Option<(usize, usize, u64)> {
     Source::Frames { files, fps } => (files.len(), u64::from(*fps)),
     _ => return None,
   };
-  Some((frame(ms, fps, count), count, fps))
+  Some((input_frame(ms, fps, count), count, fps))
+}
+
+pub(super) fn png(source: &Source, ms: f64) -> Option<(usize, &str)> {
+  let Source::Frames { files, fps } = source else {
+    return None;
+  };
+  let index = input_frame(ms, u64::from(*fps), files.len());
+  Some((index, files.get(index)?))
 }
 
 impl Review {
@@ -51,7 +55,9 @@ impl Review {
         json!({"kind":"animation","motion_id":a.id,"label":a.label,
         "strengths":a.strengths,"hidden":a.hidden,"solo":a.solo})
       }
-      Source::Frames { files, .. } => json!({"kind":"frames","still":files.len()==1}),
+      Source::Frames { files, .. } => {
+        json!({"kind":"frames","still":files.len()==1,"sha256":png(source,ms).map(|(_,hash)|hash)})
+      }
       Source::Text { text, .. } => json!({"kind":"text","text":text}),
       Source::Solid { .. } => json!({"kind":"solid"}),
       Source::Light { .. } => json!({"kind":"light"}),
@@ -106,15 +112,12 @@ impl Review {
       _ => None,
     };
     // A held PNG has a placement duration, but no moving input clock.
-    if matches!(&p.source, Source::Frames { files, .. } if files.len()==1)
+    let mut row = if matches!(&p.source, Source::Frames { files, .. } if files.len()==1)
       || clip.is_some_and(|(_, c)| c.image_sha256.is_some())
     {
       let duration = format_time(p.end_ms - p.start_ms);
-      return Some(
-        line().child(info(format!("Still duration  {duration}")).text_color(rgb(MUTED))),
-      );
-    }
-    let mut row = if let Some((_, file)) = clip {
+      line().child(info(format!("Still duration  {duration}")).text_color(rgb(MUTED)))
+    } else if let Some((_, file)) = clip {
       let clock = recording_ms(file.start_ms, file.end_ms, ms);
       line().h(px(35.)).child(
         div()
@@ -134,6 +137,28 @@ impl Review {
     } else {
       line().child(info(label).text_color(rgb(MUTED)))
     };
+    if let Some((index, digest)) = png(&p.source, ms) {
+      let busy = self.exporting_png;
+      let copy = icon_button(
+        "scene-export-png",
+        if busy { Icon::Pending } else { Icon::Export },
+        false,
+        if busy {
+          "Saving a copy of the original PNG…".to_owned()
+        } else {
+          format!(
+            "Save a copy of input PNG {} in Artwork and show it in Finder",
+            index + 1
+          )
+        },
+      );
+      let (id, digest) = (p.id.clone(), digest.to_owned());
+      row = row.child(measured(self, "scene-export-png", copy).when(!busy, |b| {
+        b.on_click(
+          cx.listener(move |v, _, _, cx| v.export_png(id.clone(), digest.clone(), index, cx)),
+        )
+      }));
+    }
     if matches!(&p.source, Source::Animation { .. }) {
       let id = p.id.clone();
       let inspect = icon_button(
@@ -183,6 +208,34 @@ impl Review {
       )));
     }
     Some(row)
+  }
+
+  // Capture the frame from the displayed input line before seeking or
+  // switching tabs can change it. Never expose the backing file to Finder.
+  fn export_png(&mut self, id: String, digest: String, index: usize, cx: &mut Context<Self>) {
+    if self.exporting_png {
+      return;
+    }
+    self.exporting_png = true;
+    let root = self.clips_dir.clone();
+    let task =
+      cx.background_spawn(
+        async move { crate::scene::assets::export_png(&root, &digest, &id, index) },
+      );
+    cx.spawn(async move |view, cx| {
+      let result = task.await;
+      let _ = view.update(cx, |v, cx| {
+        v.exporting_png = false;
+        match result {
+          Ok(path) if !v.offscreen => cx.reveal_path(&path),
+          Ok(_) => (),
+          Err(e) => v.tape.layers.error = Some(format!("Cannot export the input PNG. {e}")),
+        }
+        cx.notify();
+      });
+    })
+    .detach();
+    cx.notify();
   }
 
   pub(super) fn revision_update(&self, p: &Placement, cx: &Context<Self>) -> Option<Div> {
