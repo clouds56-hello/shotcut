@@ -34,6 +34,34 @@ pub(super) fn render(v: &mut Viewer, root: &Path, file: &str, at: u64) -> image:
 }
 
 #[test]
+#[ignore = "prepares artwork without mutating the open project"]
+fn scene_frame_import_recovers_after_invalid_input_without_recording_a_cut() {
+  let (_folder, root, mut v) = fixture();
+  let file = root.join("tile.png");
+  let bad = root.join("invalid.png");
+  image::RgbaImage::new(40, 32).save(&file).unwrap();
+  fs::write(&bad, b"incomplete").unwrap();
+  let timeline = v.timeline();
+  let history = v.state["edit"]["history"].clone();
+  let import = json!({"op":"scene","action":"import_frames","fps":25,"paths":[file,file]});
+  let mut guarded = import.clone();
+  guarded["if_timeline"] = json!("obsolete");
+  v.reject(guarded);
+  let mut invalid = import.clone();
+  invalid["paths"][1] = json!(bad);
+  let error = Viewer::request(&v.socket, &invalid);
+  assert_eq!(error["ok"], false);
+  assert!(error["error"].as_str().unwrap().contains("frame 2 of 2"));
+  assert!(error["state"]["frame_import"].is_null());
+  let frame = v.change(import);
+  assert_eq!(frame["source"]["files"][0], frame["source"]["files"][1]);
+  assert_eq!(frame["duration_ms"], 80);
+  assert_eq!(v.state["edit"]["history"], history);
+  assert_eq!(v.timeline(), timeline);
+  assert_eq!(v.state["frame_import"], Value::Null);
+}
+
+#[test]
 #[ignore = "rejects conflicting layer edits in an offscreen project"]
 fn scene_collision_reports_are_atomic_in_preflight_and_live_edits() {
   let (_folder, _root, mut v) = fixture();

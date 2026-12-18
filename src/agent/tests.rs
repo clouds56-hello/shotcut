@@ -208,9 +208,23 @@ fn expired_commands_are_discarded_before_the_next_live_command() -> io::Result<(
   let live = server.try_recv().unwrap();
   assert_eq!(live.command, 2);
   live.respond(json!(true));
-  assert_eq!(answers.try_recv().unwrap(), true);
+  assert!(matches!(answers.try_recv(), Ok(Reply::Complete(value)) if value == true));
   assert!(server.try_recv().is_none());
   Ok(())
+}
+
+#[test]
+fn png_import_widens_only_the_reply_window_after_acknowledgement() {
+  let command = json!({"op":"scene","action":"import_frames","paths":[],"fps":24});
+  let (sender, receiver) = mpsc::sync_channel(1);
+  assert!(dispatch(&sender, command.clone(), Duration::ZERO).is_err());
+  assert!(receiver.recv().unwrap().begin_frame_import().is_none());
+  let result = thread::spawn(move || dispatch(&sender, command, REPLY_TIMEOUT));
+  let request = receiver.recv().unwrap();
+  assert!(request.begin_frame_import().is_some());
+  request.respond(json!({"ok":true,"data":123}));
+  assert_eq!(result.join().unwrap().unwrap()["data"], 123);
+  assert!(!imports_frames(&json!({"op":"scene","action":"apply"})));
 }
 
 #[test]

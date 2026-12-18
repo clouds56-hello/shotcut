@@ -56,10 +56,6 @@ enum Request {
     placement_id: String,
     time_ms: Option<u64>,
   },
-  ImportFrames {
-    paths: Vec<PathBuf>,
-    fps: u32,
-  },
   Apply {
     edits: Vec<Change>,
     #[serde(default)]
@@ -452,11 +448,6 @@ impl Review {
           json!({"sequence_id":view.tape.sequence_id, "placement_id":placement_id, "time_ms":time_ms,
           "frame_index":index,"sha256":digest,"directory":crate::scene::assets::COPIES,"file_name":file.file_name().and_then(|f|f.to_str())}),
         )
-      }
-      Request::ImportFrames { paths, fps } => {
-        let source = crate::scene::assets::import_frames(&self.clips_dir, &paths, fps)
-          .map_err(|e| e.to_string())?;
-        Ok(json!({"duration_ms":source.duration(&HashMap::new())?,"source":source}))
       }
       Request::Sample { time_ms, point } => {
         let at = time_ms.unwrap_or(at);

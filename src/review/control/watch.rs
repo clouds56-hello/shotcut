@@ -1,5 +1,4 @@
-//! One local long poll at a time. The other socket worker remains available
-//! for an edit, including the one that wakes the pending observer.
+//! One long poll at a time. Keep room for an import and interactive edits.
 use super::*;
 use crate::agent::Request;
 use std::{collections::BTreeMap, path::Path};
@@ -99,7 +98,11 @@ impl Review {
       )),
     );
     cursor.insert("view".into(), view_token(state));
-    for key in ["cut", "music", "render"] {
+    cursor.insert(
+      "render".into(),
+      fingerprint(&(&state["render"], &state["frame_import"])),
+    );
+    for key in ["cut", "music"] {
       cursor.insert(key.into(), fingerprint(&state[key]));
     }
     let monitors: BTreeMap<_, _> = self

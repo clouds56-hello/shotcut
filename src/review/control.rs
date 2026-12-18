@@ -1,6 +1,7 @@
 //! Local commands run on the same Review instance that owns the player.
 //! Socket workers never touch GPUI or the native decoders.
 mod fingerprint;
+mod frames;
 #[cfg(feature = "visual-tests")]
 mod gestures;
 #[cfg(feature = "visual-tests")]
@@ -62,10 +63,16 @@ pub(super) struct Connection {
   pub(super) source_still: Option<std::sync::Arc<gpui::RenderImage>>,
   worker: Option<Task<()>>,
   watching: bool,
+  frame_import: Option<frames::Progress>,
   agent_sequence: Option<String>,
   background_revision: u64,
   revision: u64,
   rendered: u64,
+}
+
+enum Execution {
+  Ready(Value),
+  Import(frames::Import),
 }
 
 impl Connection {
@@ -448,7 +455,8 @@ impl Review {
           }
           view.update(cx, |view, cx| {
             if view.clips_dir != folder {
-              return json!({"ok":false, "error":"The window switched clip folders."});
+              return request
+                .respond(json!({"ok":false, "error":"The window switched clip folders."}));
             }
             let write = !read_only(&command);
             let binding = view.next_binding(&command);
@@ -532,8 +540,11 @@ impl Review {
             if update_uses {
               view.refresh_library_uses(cx);
             }
-            match response {
-              Ok(data) => {
+            let response = match response {
+              Ok(Execution::Import(import)) => {
+                return view.start_frame_import(import, request, binding.flatten(), window, cx);
+              }
+              Ok(Execution::Ready(data)) => {
                 // Summarize after the revision was recorded and any historical
                 // preview has been put back, just like a project.list read.
                 let data = if project {
@@ -555,11 +566,11 @@ impl Review {
                 json!({"ok":true, "data":data, "state":view.agent_state(window,cx)})
               }
               Err(error) => json!({"ok":false,"error":error,"state":view.agent_state(window,cx)}),
-            }
+            };
+            request.respond(response);
           })
         });
-        let Ok(Ok(response)) = result else { break };
-        request.respond(response);
+        let Ok(Ok(())) = result else { break };
       }
     }));
   }
@@ -772,6 +783,12 @@ impl Review {
       "view":self.agent_view_state(window, cx),
       "effects":self.effects_state(),"render":self.render_state(),
     });
+    state["frame_import"] = self
+      .control
+      .frame_import
+      .as_ref()
+      .map(frames::Progress::state)
+      .into();
     state["source_proxy"] = self.source_proxy().into();
     state["edit_points"] = self.edit_points_state();
     state["jog"] = self.jog.map(playhead::Jog::state).unwrap_or(Value::Null);
@@ -813,7 +830,7 @@ impl Review {
     write: bool,
     window: &mut Window,
     cx: &mut Context<Self>,
-  ) -> Result<Value, String> {
+  ) -> Result<Execution, String> {
     let target = command
       .as_object_mut()
       .and_then(|fields| fields.remove("target_sequence"));
@@ -1038,6 +1055,21 @@ impl Review {
     {
       return Err("Return to Clips or open a sequence before changing clip decisions.".into());
     }
+    if crate::agent::imports_frames(&command) {
+      return frames::Import::parse(command).map(Execution::Import);
+    }
+    self
+      .execute_now(parked, command, window, cx)
+      .map(Execution::Ready)
+  }
+
+  fn execute_now(
+    &mut self,
+    parked: Option<&str>,
+    command: Value,
+    window: &mut Window,
+    cx: &mut Context<Self>,
+  ) -> Result<Value, String> {
     match command["op"].as_str() {
       Some("scene") => return self.agent_scene(parked, command, cx),
       Some("mesh") => return self.agent_mesh(command, window, cx),

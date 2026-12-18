@@ -2,7 +2,7 @@
 //! select arbitrary files. Original videos keep the existing clip resolver.
 use super::*;
 use crate::library::storage::{fingerprint, folder, hex, valid_digest};
-use anyhow::{Result, ensure};
+use anyhow::{Context, Result, ensure};
 use sha2::{Digest, Sha256};
 use std::{
   fs,
@@ -27,38 +27,37 @@ pub fn path(dir: &Path, digest: &str, ext: &str) -> Result<PathBuf> {
 
 pub fn put(root: &Path, data: &[u8], ext: &str) -> Result<String> {
   let hash = hex(Sha256::new().chain_update(data));
+  store(root, data, ext, &hash)?;
+  Ok(hash)
+}
+
+fn store(root: &Path, data: &[u8], ext: &str, hash: &str) -> Result<()> {
   let dir = directory(root)?;
-  let dest = path(&dir, &hash, ext)?;
+  let dest = path(&dir, hash, ext)?;
   if dest.symlink_metadata().is_err() {
     let mut temp = tempfile::NamedTempFile::new_in(&dir)?;
     temp.write_all(data)?;
-    temp.persist_noclobber(&dest)?;
+    // An animation pin may have published the very same image meanwhile.
+    if let Err(e) = temp.persist_noclobber(&dest)
+      && e.error.kind() != std::io::ErrorKind::AlreadyExists
+    {
+      return Err(e.into());
+    }
   }
   ensure!(
     dest.symlink_metadata()?.is_file() && fingerprint(root, &dest, false)? == hash,
     "Corrupt local artwork."
   );
-  Ok(hash)
+  Ok(())
 }
 
 /// Copy one original frame out of the immutable store. A fresh regular
 /// file keeps changes in an external image editor away from saved cuts.
 pub(crate) fn export_png(root: &Path, digest: &str, id: &str, index: usize) -> Result<PathBuf> {
-  use rustix::fs::{Mode, OFlags, open};
   let source = path(&directory(root)?, digest, "png")?;
-  let flags = OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::CLOEXEC | OFlags::NONBLOCK;
-  let file = fs::File::from(open(&source, flags, Mode::empty())?);
-  let meta = file.metadata()?;
+  let bytes = read_png(&source)?;
   ensure!(
-    meta.is_file() && meta.len() <= MAX_PNG_BYTES,
-    "Expected a regular PNG file."
-  );
-  let mut bytes = Vec::with_capacity(meta.len() as usize);
-  file.take(meta.len() + 1).read_to_end(&mut bytes)?;
-  ensure!(
-    bytes.len() as u64 == meta.len()
-      && bytes.starts_with(b"\x89PNG\r\n\x1a\n")
-      && hex(Sha256::new().chain_update(&bytes)) == digest,
+    hex(Sha256::new().chain_update(&bytes)) == digest,
     "Missing or changed PNG artwork."
   );
   let folder = folder(root, &[COPIES])?;
@@ -79,35 +78,62 @@ pub(crate) fn export_png(root: &Path, digest: &str, id: &str, index: usize) -> R
   Ok(copy.into_temp_path().keep()?)
 }
 
-pub fn import_frames(root: &Path, paths: &[PathBuf], fps: u32) -> Result<Source> {
+fn read_png(file: &Path) -> Result<Vec<u8>> {
+  use rustix::fs::{Mode, OFlags, open};
+  let flags = OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::CLOEXEC | OFlags::NONBLOCK;
+  let input = fs::File::from(open(file, flags, Mode::empty())?);
+  let meta = input.metadata()?;
+  ensure!(
+    meta.is_file() && meta.len() <= MAX_PNG_BYTES,
+    "Expected a regular PNG file."
+  );
+  let mut bytes = Vec::with_capacity(meta.len() as usize);
+  input.take(meta.len() + 1).read_to_end(&mut bytes)?;
+  ensure!(
+    bytes.len() as u64 == meta.len() && bytes.starts_with(b"\x89PNG\r\n\x1a\n"),
+    "Expected PNG artwork."
+  );
+  Ok(bytes)
+}
+
+pub fn import_frames(
+  root: &Path,
+  paths: &[PathBuf],
+  fps: u32,
+  mut progress: impl FnMut(usize) -> bool,
+) -> Result<Source> {
   ensure!(
     (1..=120).contains(&fps) && (1..=3600).contains(&paths.len()),
     "Choose 1–3600 PNG frames and 1–120 fps."
   );
-  let mut files = vec![];
+  let mut files = Vec::with_capacity(paths.len());
   let mut size = None;
-  for p in paths {
-    ensure!(
-      p.is_absolute() && p.symlink_metadata()?.is_file() && p.metadata()?.len() <= MAX_PNG_BYTES,
-      "Choose regular PNG files by absolute path."
-    );
-    let bytes = fs::read(p)?;
-    ensure!(
-      bytes.starts_with(b"\x89PNG\r\n\x1a\n"),
-      "Expected PNG artwork."
-    );
-    let wh = image::ImageReader::with_format(std::io::Cursor::new(&bytes), image::ImageFormat::Png)
-      .into_dimensions()?;
-    ensure!(
-      wh.0 > 0
-        && wh.1 > 0
-        && wh.0 <= 8192
-        && wh.1 <= 8192
-        && size.replace(wh).is_none_or(|s| s == wh)
-        && crate::media::photo(p, 128).is_some(),
-      "Frames must be decodable and the same size."
-    );
-    files.push(put(root, &bytes, "png")?);
+  let mut checked = std::collections::HashSet::new();
+  for (index, p) in paths.iter().enumerate() {
+    ensure!(progress(index), "Import cancelled.");
+    let frame = || format!("PNG frame {} of {}", index + 1, paths.len());
+    ensure!(p.is_absolute(), "{} needs an absolute path.", frame());
+    let bytes = read_png(p).with_context(frame)?;
+    let hash = hex(Sha256::new().chain_update(&bytes));
+    if checked.insert(hash.clone()) {
+      // Validate the exact bytes being stored, row by row. A separate
+      // thumbnail read can succeed on a different or truncated file.
+      let mut image = png::Decoder::new(std::io::Cursor::new(&bytes))
+        .read_info()
+        .with_context(frame)?;
+      let wh = image.info().size();
+      ensure!(
+        (1..=8192).contains(&wh.0)
+          && (1..=8192).contains(&wh.1)
+          && size.replace(wh).is_none_or(|s| s == wh),
+        "{} must match the other frames and fit within 8192 by 8192.",
+        frame()
+      );
+      while image.next_row().with_context(frame)?.is_some() {}
+      image.finish().with_context(frame)?;
+      store(root, &bytes, "png", &hash).with_context(frame)?;
+    }
+    files.push(hash);
   }
   Ok(Source::Frames { files, fps })
 }
@@ -158,6 +184,51 @@ impl Stage {
 mod tests {
   use super::*;
   use std::os::unix::fs::symlink;
+
+  #[test]
+  fn png_sequence_validates_whole_frames_and_preserves_repeats() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let root = temp.path();
+    let a = root.join("a.png");
+    let b = root.join("b.png");
+    let bad = root.join("broken.png");
+    image::RgbaImage::new(31, 28).save(&a)?;
+    image::RgbaImage::from_pixel(31, 28, image::Rgba([8, 12, 36, 9])).save(&b)?;
+    let paths = [b.clone(), a.clone(), b.clone()];
+    let mut calls = vec![];
+    let source = import_frames(root, &paths, 24, |index| {
+      calls.push(index);
+      true
+    })?;
+    assert_eq!(calls, [0, 1, 2]);
+    let Source::Frames { files, fps } = source else {
+      panic!()
+    };
+    assert_eq!(fps, 24);
+    assert_eq!(files[0], files[2]);
+    assert_ne!(files[0], files[1]);
+    assert_eq!(fs::read_dir(directory(root)?)?.count(), 2);
+    assert_eq!(
+      fs::read(path(&directory(root)?, &files[0], "png")?)?,
+      fs::read(&b)?
+    );
+    assert!(import_frames(root, &paths, 24, |i| i < 1).is_err());
+    let reject = || {
+      let error = import_frames(root, &[a.clone(), bad.clone()], 24, |_| true).unwrap_err();
+      assert!(error.to_string().contains("frame 2 of 2"), "{error}");
+    };
+    let bytes = fs::read(&a)?;
+    fs::write(&bad, &bytes[..bytes.len() - 18])?;
+    reject();
+    image::RgbaImage::new(31, 25).save(&bad)?;
+    reject();
+    fs::remove_file(&bad)?;
+    symlink(&a, &bad)?;
+    reject();
+    assert!(import_frames(root, &paths, 0, |_| true).is_err());
+    assert!(import_frames(root, &[], 30, |_| true).is_err());
+    Ok(())
+  }
 
   #[test]
   fn png_copies_reject_changed_content_and_linked_files_or_folders() {

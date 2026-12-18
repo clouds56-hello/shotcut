@@ -23,23 +23,39 @@ use std::{
 };
 
 const MAX_COMMAND: usize = 1024 * 1024;
-const WORKERS: usize = 2;
+// A frame import and a long poll can coexist with interactive commands.
+// The viewer accepts only one of each at a time.
+const WORKERS: usize = 3;
 const READ_TIMEOUT: Duration = Duration::from_secs(2);
 const REPLY_TIMEOUT: Duration = Duration::from_secs(5);
 const WRITE_TIMEOUT: Duration = Duration::from_secs(5);
 const CLIENT_TIMEOUT: Duration = Duration::from_secs(15);
+const FRAME_TIMEOUT: Duration = Duration::from_secs(15 * 60);
 const TOO_LARGE: &str = "Commands must fit in 1 MiB.";
 const USAGE: &str = "Usage: clip-review agent --socket PATH [JSON]";
 
 pub(crate) struct Request {
   pub command: Value,
   expires: Instant,
-  reply: SyncSender<Value>,
+  reply: SyncSender<Reply>,
+}
+
+enum Reply {
+  ImportStarted,
+  Complete(Value),
 }
 
 impl Request {
+  pub(crate) fn begin_frame_import(&self) -> Option<Instant> {
+    if Instant::now() >= self.expires {
+      return None;
+    }
+    self.reply.try_send(Reply::ImportStarted).ok()?;
+    Some(Instant::now() + FRAME_TIMEOUT)
+  }
+
   pub(crate) fn respond(self, response: Value) {
-    let _ = self.reply.try_send(response);
+    let _ = self.reply.try_send(Reply::Complete(response));
   }
 }
 
@@ -129,9 +145,17 @@ fn render_inquiry(command: &Value) -> Option<Value> {
   Some(status)
 }
 
+pub(crate) fn imports_frames(command: &Value) -> bool {
+  command["op"] == "scene" && command["action"] == "import_frames"
+}
+
 fn dispatch(sender: &SyncSender<Request>, command: Value, timeout: Duration) -> io::Result<Value> {
-  let (reply, response) = mpsc::sync_channel(1);
+  // The importer can finish before the socket consumes its acknowledgement.
+  let (reply, response) = mpsc::sync_channel(2);
   let inquiry = render_inquiry(&command);
+  // Only the reply to an import can be slow. Keep the short deadline for
+  // accepting a queued command, including one addressed to a specific tab.
+  let frames = imports_frames(&command);
   let expires = Instant::now() + timeout;
   sender
     .try_send(Request {
@@ -140,11 +164,19 @@ fn dispatch(sender: &SyncSender<Request>, command: Value, timeout: Duration) -> 
       reply,
     })
     .map_err(|_| io::Error::other("The viewer is busy or closing."))?;
-  match response.recv_timeout(expires.saturating_duration_since(Instant::now())) {
-    Ok(value) => Ok(value),
+  let answer = match response.recv_timeout(expires.saturating_duration_since(Instant::now())) {
+    Ok(Reply::ImportStarted) if frames => response.recv_timeout(FRAME_TIMEOUT),
+    other => other,
+  };
+  match answer {
+    Ok(Reply::Complete(value)) => Ok(value),
+    Ok(Reply::ImportStarted) => Err(io::Error::other("Unexpected import acknowledgement.")),
     Err(mpsc::RecvTimeoutError::Disconnected) => {
       Err(io::Error::other("The viewer closed the request."))
     }
+    Err(mpsc::RecvTimeoutError::Timeout) if frames => Err(io::Error::other(
+      "PNG import timed out. Check frame_import in state. The import does not edit the timeline.",
+    )),
     Err(mpsc::RecvTimeoutError::Timeout) => match inquiry {
       Some(status) => Ok(json!({
         "ok":false,"code":"viewer_timeout",
@@ -258,7 +290,8 @@ fn run(mut args: impl Iterator<Item = OsString>, stdin: impl Read) -> io::Result
     return Err(io::Error::other(TOO_LARGE));
   }
   // Compact multiline stdin before framing it for the server.
-  let request = encode(&parse(&bytes)?)?;
+  let command = parse(&bytes)?;
+  let request = encode(&command)?;
   if request.len() > MAX_COMMAND + 1 {
     return Err(io::Error::other(TOO_LARGE));
   }
@@ -273,6 +306,11 @@ fn run(mut args: impl Iterator<Item = OsString>, stdin: impl Read) -> io::Result
     .recv_timeout(remaining(deadline)?)
     .map_err(|_| io::Error::other("Could not connect to the viewer in time."))??;
   write_message(&mut stream, &request, deadline)?;
+  let deadline = if imports_frames(&command) {
+    deadline + FRAME_TIMEOUT
+  } else {
+    deadline
+  };
   read_message(&mut stream, usize::MAX, deadline)
 }
 

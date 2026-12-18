@@ -166,7 +166,9 @@ Choose a time inside a `frames` placement, or omit it to use the playhead. The s
 
 ### Blender and other rendered frames
 
-Render a PNG sequence with RGBA and transparent film. Supply a sorted array of absolute local paths to `scene.import_frames`. One call accepts 1–3600 same-sized PNGs at 1–120 fps. The viewer validates and copies the images. Consecutive identical frames may share a digest. Insert the returned source as for a pin. An agent with a local request helper can send the following TypeScript.
+Render a PNG sequence with RGBA and transparent film. Supply an ordered array of absolute local paths to `scene.import_frames`. One call accepts 1–3600 regular PNG files at 1–120 fps. Each frame must have the same dimensions, at most 8192 by 8192 pixels and 64 MiB. The viewer checks and copies the images in the background. Equal frames share a digest and retain their individual positions.
+
+Keep the request open for the returned source. One PNG import may run per viewer. Allow up to 15 minutes after acceptance. Other connections can scrub, edit, open a different sequence or follow the `render` watch topic. `state.frame_import` gives `completed` and `total` while the viewer checks files and returns to null when idle. An error identifies the first invalid frame. A failed import may leave validated images in the shared store. No import places images on a timeline. Apply the source to the intended sequence after checking its current timeline and revision.
 
 ```ts
 const { data } = await request({ op: "scene", action: "import_frames", paths, fps: 24 })
