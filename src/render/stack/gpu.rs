@@ -14,10 +14,46 @@ struct Plane {
   pixels: *const u8,
   width: u32,
   height: u32,
+  stride: u32,
+  minify: u32,
   mode: u32,
   sigma: f32,
 }
-const _: () = assert!(size_of::<Plane>() == 184);
+const _: () = assert!(size_of::<Plane>() == 192);
+
+// Upload only the texels intersecting the crop. A filter that samples a
+// coarse level near the boundary must never bring excluded pixels back.
+// Fractional edges stay in the shader's continuous coordinates.
+fn crop_axis(size: u32, uv: &mut [f32; 4], crop: &mut [f32; 4], axis: usize) -> (u32, u32) {
+  let end = axis + 2;
+  let first = ((crop[axis] * size as f32).floor() as u32).min(size - 1);
+  let last = ((crop[end] * size as f32).ceil() as u32).clamp(first + 1, size);
+  let length = last - first;
+  if length == size {
+    return (first, length);
+  }
+  let remap = |x: f32| (x * size as f32 - first as f32) / length as f32;
+  uv[axis] = remap(uv[axis]);
+  uv[end] *= size as f32 / length as f32;
+  crop[axis] = remap(crop[axis]);
+  crop[end] = remap(crop[end]);
+  (first, length)
+}
+
+fn needs_mips(corners: &[[f32; 4]; 4], output: [u32; 2], span: [f32; 2]) -> bool {
+  let origin = corners[0];
+  // A tilted plane can be magnified in front and minified at the back.
+  if corners.iter().any(|c| c[3] != origin[3]) {
+    return true;
+  }
+  (0..2).any(|axis| {
+    let tip = corners[axis + 1];
+    let dx = (tip[0] - origin[0]) * output[0] as f32;
+    let dy = (tip[1] - origin[1]) * output[1] as f32;
+    dx.hypot(dy) < 2. * origin[3] * span[axis] - 0.001
+  })
+}
+
 unsafe extern "C" {
   fn plane_create(code: *const u8, length: usize, w: u32, h: u32) -> *mut c_void;
   fn plane_release(handle: *mut c_void);
@@ -176,11 +212,22 @@ impl Mixer {
       };
       let mut rows = [[0.; 4]; 10];
       rows[..4].copy_from_slice(&projection.corners);
-      rows[4] = p.sampling(
+      let mut uv = p.sampling(
         if kind > 0. { Fit::Stretch } else { s.fit },
         width as f32 / height as f32,
       );
-      rows[5] = p.crop;
+      let minify = kind == 0.
+        && (width > 1 || height > 1)
+        && needs_mips(
+          &projection.corners,
+          [self.width, self.height],
+          [width as f32 * uv[2], height as f32 * uv[3]],
+        );
+      let mut crop = p.crop;
+      let (left, columns) = crop_axis(width, &mut uv, &mut crop, 0);
+      let (top, lines) = crop_axis(height, &mut uv, &mut crop, 1);
+      rows[4] = uv;
+      rows[5] = crop;
       if let Some(mask) = s.mask {
         rows[6] = mask.rect;
         rows[7] = [
@@ -202,9 +249,11 @@ impl Mixer {
       let sigma = (projection.blur * width as f32 / (1920. * p.width)).min(80.);
       planes.push(Plane {
         rows,
-        width,
-        height,
-        pixels: bgra.as_ptr(),
+        width: columns,
+        height: lines,
+        stride: width * 4,
+        minify: u32::from(minify && (columns > 1 || lines > 1)),
+        pixels: bgra[((top * width + left) * 4) as usize..].as_ptr(),
         mode,
         sigma,
       });
@@ -265,6 +314,145 @@ mod tests {
         ..Pose::default()
       },
       ..Surface::default()
+    }
+  }
+
+  #[test]
+  fn fractional_crops_keep_the_same_source_coordinates() {
+    for (width, height) in [(1, 1), (3, 5), (1919, 1079)] {
+      let p = Pose {
+        crop: [0.37, 0.002, 0.91, 0.837],
+        ..Pose::default()
+      };
+      for fit in [Fit::Contain, Fit::Cover, Fit::Stretch] {
+        let original = p.sampling(fit, width as f32 / height as f32);
+        let mut uv = original;
+        let mut crop = p.crop;
+        for (i, n) in [width, height].into_iter().enumerate() {
+          let (offset, length) = crop_axis(n, &mut uv, &mut crop, i);
+          assert!(length > 0 && offset + length <= n);
+          for k in [i, i + 2] {
+            assert!((offset as f32 + length as f32 * crop[k] - p.crop[k] * n as f32).abs() < 0.001);
+          }
+          for t in [0., 0.3, 0.8, 1.] {
+            let source = n as f32 * (original[i] + original[i + 2] * t);
+            let upload = offset as f32 + length as f32 * (uv[i] + uv[i + 2] * t);
+            assert!((source - upload).abs() < 0.001);
+          }
+        }
+      }
+    }
+  }
+
+  #[test]
+  fn normal_video_skips_mips_until_the_projection_shrinks() {
+    let output = [WIDTH, HEIGHT];
+    let span = output.map(|x| x as f32);
+    let test = |pose: Pose| {
+      let plane = pose.project(Camera::default(), true, 16. / 9.);
+      needs_mips(&plane.corners, output, span)
+    };
+    assert!(!test(Pose::default()));
+    assert!(!test(Pose {
+      rotation: [0., 0., 22.],
+      ..Pose::default()
+    }));
+    assert!(test(Pose {
+      rotation: [0., 7., 0.],
+      ..Pose::default()
+    }));
+    assert!(test(Pose {
+      height: 0.48,
+      ..Pose::default()
+    }));
+    assert!(test(Pose {
+      z: -0.63,
+      ..Pose::default()
+    }));
+  }
+
+  #[test]
+  #[ignore = "checks mip and blur radii around cropped Metal textures"]
+  fn small_moving_crops_exclude_pixels_beyond_all_four_edges() {
+    let mut mixer = Mixer::new(WIDTH, HEIGHT).unwrap();
+    let mut source = blank(257, 129);
+    let mut surface = Surface {
+      fit: Fit::Stretch,
+      pose: Pose {
+        width: 16. / WIDTH as f32,
+        height: 8. / HEIGHT as f32,
+        ..Pose::default()
+      },
+      ..Surface::default()
+    };
+    for (x, y, w, h, blur) in [
+      (17, 3, 128, 64, 0.),
+      (95, 59, 128, 64, 9.),
+      (35, 15, 173, 81, 0.),
+      (79, 7, 1, 121, 0.),
+      (254, 126, 1, 1, 0.),
+    ] {
+      for (i, p) in source.bgra.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+        *p = if (x..x + w).contains(&(i % 257)) && (y..y + h).contains(&(i / 257)) {
+          [30, 100, 10, 128]
+        } else {
+          [0, 0, 255, 255]
+        };
+      }
+      surface.pose.blur = blur;
+      surface.pose.crop = [
+        x as f32 / 257.,
+        y as f32 / 129.,
+        (x + w) as f32 / 257.,
+        (y + h) as f32 / 129.,
+      ];
+      let frame = draw(&mut mixer, &source, &surface);
+      for row in 86..94 {
+        for col in 152..168 {
+          let p = pixel(&frame, col, row);
+          assert!(
+            p.iter()
+              .zip([30, 100, 10, 128])
+              .all(|(a, b)| a.abs_diff(b) <= 2),
+            "crop {w}x{h} at ({x},{y}) produced {p:?} at ({col},{row})"
+          );
+        }
+      }
+    }
+  }
+
+  #[test]
+  #[ignore = "checks minification of moving scene layers on Metal"]
+  fn small_moving_layers_preserve_coverage_across_scale_changes() {
+    let mut mixer = Mixer::new(WIDTH, HEIGHT).unwrap();
+    let mut source = blank(128, 64);
+    for (x, p) in source.bgra.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+      if x % 8 < 4 {
+        *p = [0, 64, 192, 192];
+      }
+    }
+    let mut surface = Surface {
+      fit: Fit::Stretch,
+      ..Surface::default()
+    };
+    for step in [1, 8, 4, 8, 1] {
+      surface.pose.width = 128. / (WIDTH * step) as f32;
+      surface.pose.height = 64. / (HEIGHT * step) as f32;
+      for phase in 0..step {
+        surface.pose.x = 0.5 + phase as f32 / (WIDTH * step) as f32;
+        let frame = draw(&mut mixer, &source, &surface);
+        let p = pixel(&frame, WIDTH / 2, HEIGHT / 2);
+        if step == 8 {
+          assert!(
+            p.iter()
+              .zip([0, 32, 96, 96])
+              .all(|(a, b)| a.abs_diff(b) <= 2),
+            "phase {phase} has BGRA {p:?}"
+          );
+        } else if phase == 0 {
+          assert_eq!(p, [0, 64, 192, 192]);
+        }
+      }
     }
   }
 

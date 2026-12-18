@@ -1,6 +1,7 @@
 use super::*;
 use crate::render::Frame;
 use std::{
+  collections::HashMap,
   ffi::{CString, c_char, c_void},
   os::unix::ffi::OsStrExt,
   ptr::NonNull,
@@ -42,12 +43,16 @@ unsafe extern "C" {
   fn mesh_monitor(pixels: *mut u8, w: u32, h: u32, backdrop: u32, bounds: *mut u32);
 }
 
-pub(super) struct Device(NonNull<c_void>, [u32; 2]);
+pub(super) struct Device {
+  handle: NonNull<c_void>,
+  size: [u32; 2],
+  textures: Vec<u32>,
+}
 
 impl Drop for Device {
   fn drop(&mut self) {
     // SAFETY: a successful create transferred exactly one retain.
-    unsafe { mesh_release(self.0.as_ptr()) }
+    unsafe { mesh_release(self.handle.as_ptr()) }
   }
 }
 
@@ -64,14 +69,22 @@ impl Device {
     let code = include_bytes!("shader.metal");
     // SAFETY: the constructor copies the shader and owns its output surfaces.
     let handle = unsafe { mesh_create(code.as_ptr(), code.len(), w, h) };
-    let device = Self(
-      NonNull::new(handle).context("Cannot start the Metal mesh renderer.")?,
-      [w, h],
-    );
+    let mut device = Self {
+      handle: NonNull::new(handle).context("Cannot start the Metal mesh renderer.")?,
+      size: [w, h],
+      textures: Vec::with_capacity(shot.layers.len()),
+    };
+    // Repeated sprites have independent poses but share one texture pyramid.
+    let mut images = HashMap::new();
     for l in &shot.layers {
-      let bytes = read(&l.file, 32 << 20)?;
       let w = l.bounds.width;
       let h = l.bounds.height;
+      if let Some(&(index, size)) = images.get(&l.file) {
+        ensure!(size == [w, h], "Invalid PNG dimensions for {}.", l.id);
+        device.textures.push(index);
+        continue;
+      }
+      let bytes = read(&l.file, 32 << 20)?;
       ensure!(
         bytes.starts_with(b"\x89PNG\r\n\x1a\n")
           && bytes.get(16..20) == Some(&w.to_be_bytes())
@@ -80,8 +93,11 @@ impl Device {
         l.id
       );
       // SAFETY: upload copies the decoded pixels before releasing the borrowed data.
-      let ok = unsafe { mesh_upload(device.0.as_ptr(), bytes.as_ptr(), bytes.len(), w, h) };
+      let ok = unsafe { mesh_upload(device.handle.as_ptr(), bytes.as_ptr(), bytes.len(), w, h) };
       ensure!(ok == 1, "Cannot load artwork for {}.", l.id);
+      let index = images.len() as u32;
+      images.insert(&l.file, (index, [w, h]));
+      device.textures.push(index);
     }
     Ok(device)
   }
@@ -98,7 +114,7 @@ impl Device {
   }
 
   pub(super) fn render_alpha(&mut self, shot: &Shot, draw: &Draw, animated: bool) -> Result<Frame> {
-    let [width, height] = self.1;
+    let [width, height] = self.size;
     let wire = animated && draw.wire && draw.backdrop != Backdrop::Alpha;
     let mut bgra = vec![0; width as usize * height as usize * 4];
     let mut vertices = Vec::new();
@@ -111,7 +127,7 @@ impl Device {
       let first = vertices.len() as u32;
       l.vertices(shot, draw, animated, &mut vertices);
       layers.push(Packet {
-        texture: slot as u32,
+        texture: self.textures[slot],
         first,
         count: vertices.len() as u32 - first,
         screen: l.screen as u32,
@@ -128,7 +144,7 @@ impl Device {
     // and validates the destination capacity before copying the GPU output.
     let ok = unsafe {
       mesh_draw(
-        self.0.as_ptr(),
+        self.handle.as_ptr(),
         vertices.as_ptr(),
         vertices.len(),
         layers.as_ptr(),

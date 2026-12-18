@@ -19,7 +19,8 @@ vertex Corner mesh_vertex(uint index [[vertex_id]], const device float4 *vertice
 
 fragment float4 mesh_fragment(Corner in [[stage_in]], texture2d<float> art [[texture(0)]],
                               constant float2 &params [[buffer(0)]]) {
-  constexpr sampler filter(coord::normalized, address::clamp_to_edge, filter::linear);
+  constexpr sampler filter(coord::normalized, address::clamp_to_edge, filter::linear,
+                           mip_filter::linear, max_anisotropy(4));
   float4 color = art.sample(filter, in.uv) * params.x;
   if (params.y > 0) {
     float3 w = in.edge / max(fwidth(in.edge), float3(0.00001));

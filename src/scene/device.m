@@ -28,10 +28,10 @@ void plane_matte(const uint8_t *restrict bgra, uint8_t *restrict mask, size_t pi
 typedef struct {
   float rows[10][4];
   const uint8_t *bgra;
-  uint32_t width, height, mode;
+  uint32_t width, height, stride, minify, mode;
   float sigma;
 } Plane;
-_Static_assert(sizeof(Plane)==184, "Check the Rust Plane layout.");
+_Static_assert(sizeof(Plane)==192, "Check the Rust Plane layout.");
 
 @interface PlaneMixer : NSObject {
 @public
@@ -45,9 +45,10 @@ _Static_assert(sizeof(Plane)==184, "Check the Rust Plane layout.");
 @implementation PlaneMixer
 @end
 
-static id<MTLTexture> texture(PlaneMixer *m, uint32_t w, uint32_t h, MTLTextureUsage usage) {
+static id<MTLTexture> texture(PlaneMixer *m, uint32_t w, uint32_t h,
+                              MTLTextureUsage usage, BOOL mipmapped) {
   MTLTextureDescriptor *d = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatBGRA8Unorm
-    width:w height:h mipmapped:NO];
+    width:w height:h mipmapped:mipmapped];
   d.usage = usage;
   d.storageMode = m->gpu.hasUnifiedMemory ? MTLStorageModeShared : MTLStorageModeManaged;
   return [m->gpu newTextureWithDescriptor:d];
@@ -60,7 +61,7 @@ void *plane_create(const uint8_t *src, size_t length, uint32_t w, uint32_t h) {
       m->gpu = MTLCreateSystemDefaultDevice();
       m->queue = [m->gpu newCommandQueue];
       m->uploads = [NSMutableArray array];
-      m->output = texture(m,w,h,MTLTextureUsageRenderTarget);
+      m->output = texture(m,w,h,MTLTextureUsageRenderTarget,NO);
       NSString *code = [[NSString alloc] initWithBytes:src length:length encoding:NSUTF8StringEncoding];
       NSError *error = nil;
       id<MTLLibrary> lib = [m->gpu newLibraryWithSource:code options:nil error:&error];
@@ -103,17 +104,20 @@ int plane_draw(void *handle, const Plane *layers, size_t count, int transparent,
       while (m->uploads.count > count) [m->uploads removeLastObject];
       for (size_t i=0;i<count;i++) {
         const Plane *p=&layers[i];
-        if (!p->width || !p->height || p->mode>3 || !p->bgra) return 0;
+        if (!p->width || !p->height || p->stride < (size_t)p->width*4 || p->mode>3 || !p->bgra) return 0;
+        BOOL blurSource = p->sigma>.25f && p->width>1 && p->height>1;
+        BOOL minify = p->minify != 0;
+        BOOL mipmapped = minify && !blurSource;
         id<MTLTexture> t = i<m->uploads.count ? m->uploads[i] : nil;
-        if (t.width!=p->width || t.height!=p->height) {
-          t = texture(m,p->width,p->height,MTLTextureUsageShaderRead);
+        if (t.width!=p->width || t.height!=p->height || (t.mipmapLevelCount>1)!=mipmapped) {
+          t = texture(m,p->width,p->height,MTLTextureUsageShaderRead,mipmapped);
           if (!t) return 0;
           m->uploads[i]=t;
         }
         [t replaceRegion:MTLRegionMake2D(0,0,p->width,p->height) mipmapLevel:0
-          withBytes:p->bgra bytesPerRow:p->width*4];
-        if (p->sigma>.25f && p->width>1 && p->height>1) {
-          id<MTLTexture> blurred = texture(m,p->width,p->height,MTLTextureUsageShaderRead|MTLTextureUsageShaderWrite);
+          withBytes:p->bgra bytesPerRow:p->stride];
+        if (blurSource) {
+          id<MTLTexture> blurred = texture(m,p->width,p->height,MTLTextureUsageShaderRead|MTLTextureUsageShaderWrite,minify);
           if (!blurred) return 0;
           MPSImageGaussianBlur *blur = [[MPSImageGaussianBlur alloc] initWithDevice:m->gpu sigma:p->sigma];
           // Match the motion renderer and plane sampler. Black padding would
@@ -124,6 +128,16 @@ int plane_draw(void *handle, const Plane *layers, size_t count, int transparent,
         }
         [frames addObject:t];
       }
+      // Full-size video planes skip this pass. Mips of defocused planes
+      // must be generated from the blur output, after the source upload.
+      id<MTLBlitCommandEncoder> downsample = nil;
+      for (id<MTLTexture> frame in frames) {
+        if (frame.mipmapLevelCount<=1) continue;
+        if (!downsample) downsample = [commands blitCommandEncoder];
+        if (!downsample) return 0;
+        [downsample generateMipmapsForTexture:frame];
+      }
+      [downsample endEncoding];
       MTLRenderPassDescriptor *pass = [MTLRenderPassDescriptor renderPassDescriptor];
       pass.colorAttachments[0].texture = m->output;
       pass.colorAttachments[0].loadAction = MTLLoadActionClear;

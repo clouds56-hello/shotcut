@@ -142,7 +142,7 @@ impl Bindings {
     time: u64,
     width: u32,
   ) -> Result<(), String> {
-    key.add(&("scene", &stage.primary, stage.camera_at(time)))?;
+    key.add(&(cache::SCENE_VERSION, &stage.primary, stage.camera_at(time)))?;
     let artwork = |key: &mut cache::Key, digest: &str, ext: &str| {
       let path = crate::scene::assets::path(&self.dir, digest, ext).map_err(|e| e.to_string())?;
       if !path.symlink_metadata().is_ok_and(|m| m.is_file()) {

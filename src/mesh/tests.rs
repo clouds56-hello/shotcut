@@ -41,6 +41,52 @@ fn study_file(change: impl FnOnce(&mut Value, &mut Value)) -> Result<(tempfile::
 }
 
 #[test]
+#[ignore = "checks minification of transparent animation artwork on Metal"]
+fn small_moving_art_preserves_coverage_and_full_size_detail() -> Result<()> {
+  let (dir, file) = study_file(|_, scene| {
+    let layer = &mut scene["layers"][0];
+    layer["bounds"] = json!({"width": 128, "height": 64});
+    layer["anchor"] = json!([64, 32]);
+    let mut full = layer.clone();
+    full["id"] = json!("detail");
+    scene["layers"].as_array_mut().unwrap().push(full);
+  })?;
+  let tile = image::RgbaImage::from_fn(128, 64, |x, _| {
+    // Bright blue is hidden behind transparent pixels.
+    image::Rgba(if x % 8 < 4 {
+      [255, 0, 0, 255]
+    } else {
+      [0, 0, 255, 0]
+    })
+  });
+  tile.save(dir.path().join("paper.png"))?;
+  let mut book = Book::load(&file)?;
+  let shot = &mut book.shots[0];
+  let mut gpu = device::Device::preview(shot)?;
+  let mut draw = shot.draw(0);
+  draw.solo = Some(0);
+  let pixel = |frame: &crate::render::Frame, x: usize| {
+    let i = (45 * frame.width as usize + x) * 4;
+    <[u8; 4]>::try_from(&frame.bgra[i..i + 4]).unwrap()
+  };
+  for phase in 0..8 {
+    shot.layers[0].keys[0].scale = 0.125;
+    shot.layers[0].keys[0].x = 80. + phase as f32 * 0.125;
+    let frame = gpu.render_alpha(shot, &draw, true)?;
+    let p = pixel(&frame, 80);
+    assert!(
+      p[0] == 0 && p[1] == 0 && p[2].abs_diff(128) <= 2 && p[3].abs_diff(128) <= 2,
+      "phase {phase} has BGRA {p:?}"
+    );
+  }
+  draw.solo = Some(1);
+  let frame = gpu.render_alpha(shot, &draw, false)?;
+  assert_eq!(pixel(&frame, 81), [0, 0, 255, 255]);
+  assert_eq!(pixel(&frame, 85), [0; 4]);
+  Ok(())
+}
+
+#[test]
 fn large_studies_preserve_order_and_select_only_the_requested_scene() -> Result<()> {
   let (temp, file) = study_file(|_, _| {})?;
   let mut manifest: Value = serde_json::from_slice(&fs::read(&file)?)?;

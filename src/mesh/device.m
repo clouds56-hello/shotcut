@@ -16,6 +16,7 @@ typedef struct {
   id<MTLRenderPipelineState> blend[2];
   id<MTLTexture> canvas, blurred;
   NSMutableArray<id<MTLTexture>> *atlas;
+  NSUInteger prepared;
 }
 @end
 @implementation MeshRenderer
@@ -23,9 +24,10 @@ typedef struct {
 
 _Static_assert(sizeof(MeshDraw) == 24, "Keep MeshDraw and Rust Packet in sync.");
 
-static id<MTLTexture> surface(MeshRenderer *r, uint32_t width, uint32_t height, MTLTextureUsage usage) {
+static id<MTLTexture> surface(MeshRenderer *r, uint32_t width, uint32_t height,
+                              MTLTextureUsage usage, BOOL mipmapped) {
   MTLTextureDescriptor *spec = [MTLTextureDescriptor
-    texture2DDescriptorWithPixelFormat:MTLPixelFormatBGRA8Unorm width:width height:height mipmapped:NO];
+    texture2DDescriptorWithPixelFormat:MTLPixelFormatBGRA8Unorm width:width height:height mipmapped:mipmapped];
   spec.storageMode = r->device.hasUnifiedMemory ? MTLStorageModeShared : MTLStorageModeManaged;
   spec.usage = usage;
   return [r->device newTextureWithDescriptor:spec];
@@ -54,8 +56,8 @@ void *mesh_create(const uint8_t *source, size_t length, uint32_t w, uint32_t h) 
         r->blend[i] = [r->device newRenderPipelineStateWithDescriptor:spec error:nil];
         if (!r->blend[i]) return NULL;
       }
-      r->canvas = surface(r,w,h,MTLTextureUsageRenderTarget|MTLTextureUsageShaderRead);
-      r->blurred = surface(r,w,h,MTLTextureUsageShaderRead|MTLTextureUsageShaderWrite);
+      r->canvas = surface(r,w,h,MTLTextureUsageRenderTarget|MTLTextureUsageShaderRead,NO);
+      r->blurred = surface(r,w,h,MTLTextureUsageShaderRead|MTLTextureUsageShaderWrite,NO);
       if (!r->canvas || !r->blurred) return NULL;
       return (__bridge_retained void *)r;
     } @catch(NSException *ex) { return NULL; }
@@ -84,7 +86,7 @@ int mesh_upload(void *object, const uint8_t *png, size_t length, uint32_t w, uin
       if (ctx) CGContextDrawImage(ctx, CGRectMake(0,0,w,h), image);
       CGImageRelease(image);
       if (!ctx) return 0;
-      id<MTLTexture> texture = surface(r,w,h,MTLTextureUsageShaderRead);
+      id<MTLTexture> texture = surface(r,w,h,MTLTextureUsageShaderRead,YES);
       [texture replaceRegion:MTLRegionMake2D(0,0,w,h) mipmapLevel:0
         withBytes:CGBitmapContextGetData(ctx) bytesPerRow:w*4];
       CGContextRelease(ctx);
@@ -101,6 +103,17 @@ int mesh_draw(void *object, const float *vertices, size_t count, const MeshDraw 
     @try {
       MeshRenderer *r = (__bridge MeshRenderer *)object;
       id<MTLCommandBuffer> commands = [r->queue commandBuffer];
+      // The atlas is immutable. Prepare all new sprites together, once,
+      // using the premultiplied pixels that will be composited on screen.
+      if (r->prepared < r->atlas.count) {
+        id<MTLBlitCommandEncoder> blit = [commands blitCommandEncoder];
+        if (!blit) return 0;
+        for (NSUInteger i=r->prepared; i<r->atlas.count; ++i) {
+          id<MTLTexture> art = r->atlas[i];
+          if (art.mipmapLevelCount > 1) [blit generateMipmapsForTexture:art];
+        }
+        [blit endEncoding];
+      }
       MTLRenderPassDescriptor *pass = [MTLRenderPassDescriptor renderPassDescriptor];
       pass.colorAttachments[0].texture = r->canvas;
       pass.colorAttachments[0].loadAction = MTLLoadActionClear;
@@ -139,6 +152,7 @@ int mesh_draw(void *object, const float *vertices, size_t count, const MeshDraw 
       [commands waitUntilCompleted];
       size_t w = output.width, h = output.height;
       if (commands.status != MTLCommandBufferStatusCompleted || capacity != w*h*4) return 0;
+      r->prepared = r->atlas.count;
       [output getBytes:pixels bytesPerRow:4*w fromRegion:MTLRegionMake2D(0,0,w,h) mipmapLevel:0];
       return 1;
     } @catch(NSException *ex) { return 0; }

@@ -21,9 +21,13 @@ vertex Varying plane_vertex(uint i [[vertex_id]], constant Uniforms &u [[buffer(
 
 fragment float4 plane_fragment(Varying in [[stage_in]], texture2d<float> tex [[texture(0)]],
                                constant Uniforms &u [[buffer(0)]]) {
-  constexpr sampler smp(coord::normalized, filter::linear, address::clamp_to_edge);
+  constexpr sampler smp(coord::normalized, filter::linear, address::clamp_to_edge,
+                        mip_filter::linear, max_anisotropy(4));
   float2 point = in.local;
   float2 uv = u.uv.xy + point*u.uv.zw;
+  // A glow tap clamped at the crop boundary still has the footprint of
+  // the projected image. Measure it before discarding any fragments.
+  gradient2d footprint(dfdx(uv), dfdy(uv));
   if (any(uv < u.crop.xy) || any(uv > u.crop.zw)) discard_fragment();
   float coverage = u.tone.x;
   if (u.edge.x > 0) {
@@ -40,12 +44,12 @@ fragment float4 plane_fragment(Varying in [[stage_in]], texture2d<float> tex [[t
       pixel *= exp(-3.8f*radius*radius) * (1-smoothstep(.8f,1.f,radius));
     }
   } else {
-    pixel = tex.sample(smp,uv);
+    pixel = tex.sample(smp,uv,footprint);
     if (u.tone.w > 0) {
       float2 step = float2(1.f/tex.get_width(),1.f/tex.get_height());
       float4 glow = 0;
       for (int y=-1;y<=1;y++) for (int x=-1;x<=1;x++) {
-        float4 neighbor = tex.sample(smp,clamp(uv+float2(x,y)*step*3,u.crop.xy,u.crop.zw));
+        float4 neighbor = tex.sample(smp,clamp(uv+float2(x,y)*step*3,u.crop.xy,u.crop.zw),footprint);
         glow += neighbor*smoothstep(.15f,.78f,max(max(neighbor.r,neighbor.g),neighbor.b));
       }
       glow = saturate(glow*(u.tone.w/9));
