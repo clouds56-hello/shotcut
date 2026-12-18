@@ -366,6 +366,7 @@ mod tests {
     ));
     assert!(store.next(Step::Redo).is_none());
     store.finish();
+    assert!(store.errors.is_empty(), "{:?}", store.errors);
     let reloaded = Store::load(directory.path(), &clips);
     assert_eq!(reloaded.values, [Some(Pick), Some(Maybe)]);
     assert!(reloaded.errors.is_empty());
