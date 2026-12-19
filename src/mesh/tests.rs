@@ -320,3 +320,90 @@ fn enforces_resource_limits_and_paths() {
     assert!(resolve(&root, Path::new(path), "png").is_err());
   }
 }
+
+#[test]
+#[ignore = "checks Metal point sampling against full rendered sprites"]
+fn mesh_picking_shares_the_animated_render_geometry() -> Result<()> {
+  let (dir, file) = study_file(|_, scene| {
+    let base = &scene["layers"][0];
+    let mut sheet = base.clone();
+    sheet["id"] = json!("sheet");
+    sheet["screen"] = json!(true);
+    sheet["keys"][0]["opacity"] = json!(0.4);
+    sheet["keys"][1]["degrees"] = json!(76);
+    sheet["keys"][1]["scale"] = json!(0.5);
+    let mut empty = base.clone();
+    empty["id"] = json!("invisible");
+    for k in empty["keys"].as_array_mut().unwrap() {
+      k["opacity"] = json!(0)
+    }
+    scene["layers"]
+      .as_array_mut()
+      .unwrap()
+      .extend([empty, sheet]);
+  })?;
+  image::RgbaImage::from_fn(20, 40, |x, y| {
+    let a = if (4..10).contains(&x) && (8..12).contains(&y) {
+      0
+    } else if y > 20 {
+      161
+    } else {
+      255
+    };
+    image::Rgba([255, 60, 26, a])
+  })
+  .save(dir.path().join("paper.png"))?;
+  let book = Book::load(&file)?;
+  let shot = &book.shots[0];
+  let mut draw = shot.draw(0);
+  let mut renderer = device::Device::preview(shot)?;
+  let at = |x: usize, y: usize| [(x as f32 + 0.5) / 160., (y as f32 + 0.5) / 90.];
+  assert_eq!(
+    renderer.pick(shot, &draw, at(78, 39))?,
+    vec![
+      device::Hit {
+        slot: 2,
+        alpha: 102
+      },
+      device::Hit {
+        slot: 0,
+        alpha: 255
+      }
+    ]
+  );
+  assert!(renderer.pick(shot, &draw, at(81, 45))?.is_empty());
+  assert!(renderer.pick(shot, &draw, [1., 1.])?.is_empty());
+  assert!(renderer.pick(shot, &draw, [-0.01, 0.1]).is_err());
+  draw.frame = 1;
+  let frames = (0..3)
+    .map(|slot| {
+      let mut d = draw.clone();
+      d.solo = Some(slot);
+      renderer.render_alpha(shot, &d, true)
+    })
+    .collect::<Result<Vec<_>>>()?;
+  let mut checked = 0;
+  draw.wire = true;
+  for y in (21..78).step_by(4) {
+    for x in (20..107).step_by(5) {
+      let expected = frames
+        .iter()
+        .enumerate()
+        .rev()
+        .filter_map(|(slot, f)| {
+          let alpha = f.bgra[4 * (y * 160 + x) + 3];
+          (alpha >= 8).then_some(device::Hit { slot, alpha })
+        })
+        .collect::<Vec<_>>();
+      let actual = renderer.pick(shot, &draw, at(x, y))?;
+      assert_eq!(actual, expected, "{x},{y}");
+      checked += actual.len();
+    }
+  }
+  assert!(checked > 30);
+  draw.visible.fill(false);
+  assert!(renderer.pick(shot, &draw, at(78, 39))?.is_empty());
+  draw.solo = Some(0);
+  assert_eq!(renderer.pick(shot, &draw, at(70, 41))?[0].slot, 0);
+  Ok(())
+}

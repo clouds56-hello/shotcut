@@ -119,6 +119,7 @@ impl Review {
       return;
     }
     let action = match k.key.as_str() {
+      "escape" if p.parts.has_focus() => Action::PickMode { enabled: false },
       "escape" => Action::Close,
       "up" | "down" => {
         let delta = if k.key == "up" { -1 } else { 1 };
@@ -290,6 +291,22 @@ impl Review {
     let linked = p.inspector.linked_only;
     let affected = s.layers.iter().filter(|l| l.driven_by(selected)).count();
     let rigged = s.layers.iter().filter(|l| l.grid().is_some()).count();
+    let part = p.focused_part();
+    let controls = part.map(|layer| {
+      (0..s.parameters.len())
+        .filter(|i| layer.driven_by(*i))
+        .count()
+    });
+    let caption = match controls {
+      None => "Deformation",
+      Some(0) => "Rigid part",
+      Some(_) => "Part controls",
+    };
+    let count = match controls {
+      None => format!("{}/{}", selected + 1, s.parameters.len()),
+      Some(0) => String::new(),
+      Some(n) => format!("{n} of {}", s.parameters.len()),
+    };
     let alpha = p.draw.backdrop == Backdrop::Alpha;
     div()
       .flex()
@@ -308,12 +325,12 @@ impl Review {
           .flex_none()
           .px_3()
           .gap_1()
-          .child(div().flex_1().child("Deformation"))
+          .child(div().flex_1().min_w(px(0.)).truncate().child(caption))
           .child(
             div()
               .text_color(rgb(CURVES[selected % CURVES.len()]))
               .text_size(px(11.))
-              .child(format!("{}/{}", selected + 1, s.parameters.len())),
+              .child(count),
           )
           .child(
             action_button(
@@ -346,6 +363,39 @@ impl Review {
             .on_click(cx.listener(|v, _, w, cx| v.apply_mesh(Action::Reset, w, cx))),
           ),
       )
+      .when_some(part, |d, layer| {
+        let pose = layer.pose(p.current_frame());
+        let [w, h] = pose.size;
+        let [x, y] = pose.position;
+        let id = layer.id.clone();
+        d.child(
+          div()
+            .id("mesh-picked-pose")
+            .tooltip(hint(format!(
+              "{} · {id}\nPNG size and layer pose before the camera and mesh offsets",
+              layer.label
+            )))
+            .px_3()
+            .pb_1()
+            .flex_none()
+            .text_size(px(11.))
+            .text_color(rgb(MUTED))
+            .child(
+              div()
+                .text_color(rgb(TEXT))
+                .truncate()
+                .child(layer.label.clone()),
+            )
+            .child(div().truncate().child(format!(
+              "{w}×{h} PNG  ·  {:.0}% opacity",
+              pose.opacity * 100.
+            )))
+            .child(div().truncate().child(format!(
+              "X {x:.0}  Y {y:.0}  ·  {:.1}°  ·  {:.2}×",
+              pose.degrees, pose.scale
+            ))),
+        )
+      })
       .child(self.motion_sliders(p, cx))
       .child(
         div()
@@ -357,7 +407,7 @@ impl Review {
           .border_t_1()
           .border_color(rgb(BORDER))
           .gap_1()
-          .child(div().flex_1().child("Layers"))
+          .child(div().flex_1().min_w(px(0.)).truncate().child("Layers"))
           .child(
             div()
               .text_color(rgb(MUTED))
@@ -371,6 +421,24 @@ impl Review {
           .child(
             action_button(
               self,
+              "mesh-pick",
+              Icon::PickLayer,
+              p.parts.enabled,
+              if p.parts.enabled {
+                "Stop picking animation parts    Esc"
+              } else {
+                "Pick a part in Motion · Click again for the next part    ⌥ Click"
+              },
+            )
+            .size(px(23.))
+            .on_click(cx.listener(|v, _, w, cx| {
+              let enabled = !v.picking_part();
+              v.apply_mesh(Action::PickMode { enabled }, w, cx);
+            })),
+          )
+          .child(
+            action_button(
+              self,
               "mesh-linked",
               Icon::Filter,
               linked,
@@ -380,6 +448,7 @@ impl Review {
                 "Show layers driven by the selected parameter"
               },
             )
+            .size(px(23.))
             .on_click(cx.listener(|v, _, _, cx| {
               if let Some(p) = v.mesh.as_mut() {
                 p.inspector.linked_only = !p.inspector.linked_only;
@@ -406,6 +475,7 @@ impl Review {
               .map(|(i, l)| {
                 let solo = p.draw.solo == Some(i);
                 let on = p.draw.solo.map_or(p.draw.visible[i], |j| i == j);
+                let focused = p.parts.slot() == Some(i);
                 let id = l.id.clone();
                 let other = id.clone();
                 let grid = l.grid();
@@ -471,9 +541,9 @@ impl Review {
                       .tooltip(hint(if solo {
                         "Show the layer stack"
                       } else {
-                        "Isolate this layer"
+                        "Isolate this layer · ⌥ Click to inspect its controls"
                       }))
-                      .when(solo, |r| r.bg(rgb(SELECTED)))
+                      .when(solo || focused, |r| r.bg(rgb(SELECTED)))
                       .hover(|r| r.bg(rgb(BORDER)))
                       .text_color(rgb(if on { TEXT } else { MUTED }))
                       .child(
@@ -491,14 +561,17 @@ impl Review {
                             .child(format!("{x}×{y}")),
                         )
                       })
-                      .on_click(cx.listener(move |v, _, w, cx| {
-                        v.apply_mesh(
+                      .on_click(cx.listener(move |v, e: &gpui::ClickEvent, w, cx| {
+                        let action = if e.modifiers().alt {
+                          Action::SelectPart {
+                            id: (!focused).then(|| other.clone()),
+                          }
+                        } else {
                           Action::Solo {
                             id: (!solo).then(|| other.clone()),
-                          },
-                          w,
-                          cx,
-                        )
+                          }
+                        };
+                        v.apply_mesh(action, w, cx)
                       })),
                   )
               }),
@@ -523,7 +596,60 @@ impl Review {
       .text_size(px(11.))
       .text_color(rgb(MUTED));
     let Some(i) = p.draw.solo else {
-      return footer.child("Click a layer to isolate it.");
+      if p.parts.point().is_some() {
+        return footer.child("Finding part…");
+      }
+      if let Some((rank, count)) = p.parts.rank() {
+        let title = p
+          .parts
+          .slot()
+          .map(|i| p.shot().layers[i].label.clone())
+          .unwrap_or_else(|| "No part here".into());
+        return footer
+          .child(
+            div()
+              .flex_1()
+              .min_w(px(0.))
+              .truncate()
+              .text_color(rgb(ACCENT))
+              .child(title),
+          )
+          .when(count > 1, |d| {
+            d.child(format!("{rank}/{count}")).child(
+              action_button(
+                self,
+                "mesh-pick-next",
+                Icon::Next,
+                false,
+                "Pick the next part at this point",
+              )
+              .size(px(23.))
+              .on_click(cx.listener(|v, _, w, cx| {
+                if let Some(point) = v.mesh.as_ref().and_then(|p| p.parts.last_point()) {
+                  v.pick_motion_part(point, w, cx);
+                }
+              })),
+            )
+          })
+          .child(
+            action_button(
+              self,
+              "mesh-pick-clear",
+              Icon::Close,
+              false,
+              "Clear picked part    Esc",
+            )
+            .size(px(23.))
+            .on_click(
+              cx.listener(|v, _, w, cx| v.apply_mesh(Action::PickMode { enabled: false }, w, cx)),
+            ),
+          );
+      }
+      return footer.truncate().child(if p.parts.enabled {
+        "Click a part in Motion"
+      } else {
+        "⌥ Click to find a part"
+      });
     };
     footer
       .child(div().text_color(rgb(ACCENT)).child("Solo"))

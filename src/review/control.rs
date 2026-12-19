@@ -1210,6 +1210,12 @@ impl Review {
         ]);
         capabilities["mesh_actions"] = json!([
           "state",
+          "pick",
+          "pick_mode",
+          "select_part",
+          "backdrop",
+          "frame_artwork",
+          "fit",
           "rebase",
           "inspect",
           "locate",

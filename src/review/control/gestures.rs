@@ -466,6 +466,18 @@ impl Review {
       && !source
       && !control.starts_with("asset")
       && !control.starts_with("mesh-")
+      && !(self.mesh.is_some()
+        && matches!(
+          control,
+          "primary-picture"
+            | "reference-picture"
+            | "option-primary-picture"
+            | "option-reference-picture"
+            | "pinch-primary-picture"
+            | "pinch-reference-picture"
+            | "scroll-primary-picture"
+            | "scroll-reference-picture"
+        ))
       && !tabs
       && !jog_input
       && !entering
@@ -635,6 +647,8 @@ impl Review {
     let option_click = matches!(
       control,
       "option-scene-eye"
+        | "option-primary-picture"
+        | "option-reference-picture"
         | "option-sequence-tab-second"
         | "option-sequence-choice"
         | "option-render-all"
@@ -743,6 +757,15 @@ impl Review {
         (Some("backspace"), None)
       }
       "key-escape" => (Some("escape"), None),
+      "mesh-margin" if self.mesh.is_some() => (
+        None,
+        Some(
+          self
+            .viewer
+            .motion_margin()
+            .ok_or("Wait for a letterboxed motion picture.")?,
+        ),
+      ),
       "program-nw" | "program-ne" | "program-sw" | "program-se"
         if self.picking_layer() || option_pick =>
       {

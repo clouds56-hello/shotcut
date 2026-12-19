@@ -9,6 +9,7 @@ use std::{
   time::Instant,
 };
 
+mod pick;
 mod placement;
 mod positions;
 mod reconcile;
@@ -36,6 +37,15 @@ fn image(frame: crate::render::Frame) -> Image {
 #[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
 enum Action {
   State,
+  Pick {
+    point: [f32; 2],
+  },
+  PickMode {
+    enabled: bool,
+  },
+  SelectPart {
+    id: Option<String>,
+  },
   Open,
   Inspect {
     placement_id: String,
@@ -126,7 +136,8 @@ pub(super) struct Panel {
   inspector: Inspector,
   other_inspectors: std::collections::HashMap<usize, Inspector>,
   timeline: Option<Draw>,
-  pending: Option<(Draw, Option<Draw>)>,
+  pending: Option<crate::mesh::Request>,
+  parts: pick::Picking,
   retry_reference: bool,
   shown: Option<Pair>,
   start: Option<(Instant, usize)>,
@@ -166,6 +177,7 @@ impl Panel {
       book,
       timeline: None,
       pending: None,
+      parts: Default::default(),
       retry_reference: false,
       shown: None,
       start: None,
@@ -187,6 +199,7 @@ impl Panel {
     // displayed fallback. Wait for its new answer before reporting ready.
     self.error.is_none()
       && (self.pending.is_some()
+        || self.parts.point().is_some()
         || self.retry_reference
         || self
           .shown
@@ -258,38 +271,49 @@ impl Panel {
         self.draw.frame = n % count
       }
     }
-    if let Some((mut request, timeline)) = self.pending.take() {
+    self.parts.retain_pose(&self.draw, self.start.is_some());
+    if let Some(mut request) = self.pending.take() {
       match self.worker.answers.try_recv() {
         Ok(result) => {
           // Do not let a late seek or a previous shot replace a newer request.
-          let frame = request.frame;
-          if self.start.is_some() {
-            request.frame = self.draw.frame
-          }
-          if request == self.draw && timeline == self.timeline {
-            request.frame = frame;
-            match result {
-              Ok(picture) => self.present(request, picture, cx),
-              Err(error) => {
-                self.error = Some(error);
-                self.start = None;
+          if let Some(point) = request.point {
+            if request.draw == self.draw {
+              self.accept_part(point, result);
+            }
+          } else {
+            let frame = request.draw.frame;
+            if self.start.is_some() {
+              request.draw.frame = self.draw.frame
+            }
+            if request.draw == self.draw && request.timeline == self.timeline {
+              request.draw.frame = frame;
+              match result {
+                Ok(crate::mesh::Answer::Frame(picture)) => self.present(request.draw, picture, cx),
+                Ok(crate::mesh::Answer::Hits(_)) => {
+                  unreachable!("a frame request cannot return a hit")
+                }
+                Err(error) => {
+                  self.error = Some(error);
+                  self.start = None;
+                }
               }
             }
           }
           cx.notify();
         }
-        Err(TryRecvError::Empty) => self.pending = Some((request, timeline)),
+        Err(TryRecvError::Empty) => self.pending = Some(request),
         Err(TryRecvError::Disconnected) => self.error = Some("Motion worker stopped.".into()),
       }
     }
     if self.pending.is_none() && self.waiting() {
       let request = crate::mesh::Request {
+        point: self.parts.point(),
         draw: self.draw.clone(),
         timeline: self.timeline.clone(),
         retry_reference: std::mem::take(&mut self.retry_reference),
       };
-      if self.worker.requests.try_send(request).is_ok() {
-        self.pending = Some((self.draw.clone(), self.timeline.clone()));
+      if self.worker.requests.try_send(request.clone()).is_ok() {
+        self.pending = Some(request);
       } else {
         self.error = Some("Motion worker unavailable.".into());
       }
@@ -309,6 +333,26 @@ impl Panel {
       | Action::Locate { .. }
       | Action::Rebase { .. }
       | Action::Close => return Ok(()),
+      Action::Pick { point } => return self.request_part(point),
+      Action::SelectPart { id } => {
+        let slot = id
+          .map(|id| {
+            self
+              .shot()
+              .layers
+              .iter()
+              .position(|p| p.id == id)
+              .ok_or("Unknown layer.")
+          })
+          .transpose()?;
+        self.focus_part(slot);
+        return Ok(());
+      }
+      Action::PickMode { enabled } => {
+        self.focus_part(None);
+        self.parts.enabled = enabled;
+        return Ok(());
+      }
       Action::Shot { id } if self.origin.is_some() => {
         if self.shot().id != id {
           return Err("Close the placed animation to browse other sources.".into());
@@ -327,6 +371,7 @@ impl Panel {
         next.wire = self.draw.wire;
         next.backdrop = self.draw.backdrop;
         if self.draw.shot != index {
+          self.parts = Default::default();
           self.viewport = Default::default();
           self
             .other_inspectors
@@ -390,7 +435,7 @@ impl Panel {
           return Err("Strength must be between zero and two.".into());
         }
         self.draw.strengths[i] = strength;
-        self.inspector.select(i);
+        self.focus_parameter(i);
       }
       Action::Layer { id, visible } => {
         let i = self
@@ -413,6 +458,9 @@ impl Panel {
               .ok_or("Unknown layer.")
           })
           .transpose()?;
+        if self.draw.solo.is_some() && self.parts.slot() != self.draw.solo {
+          self.focus_part(None);
+        }
       }
       Action::Reset if self.origin.is_some() => {
         let original = &self.stored[0];
@@ -482,6 +530,9 @@ impl Panel {
       "artwork_size":self.current_pair().map(|p|p.artwork_size),
       "pending": self.waiting(), "error": self.error, "reference_error": self.reference_error(),
       "solo": d.solo.map(|i| &s.layers[i].id),
+      "picking": self.parts.enabled, "pick": self.parts.state(s,details),
+      "selected_part": self.focused_part().map(|l|json!({"id":l.id,"label":l.label,"pose":l.pose(frame),"grid":l.grid(),
+        "parameter_ids":s.parameters.iter().enumerate().filter(|(i,_)|l.driven_by(*i)).map(|(_,p)|&p.id).collect::<Vec<_>>() })),
       "selected_parameter":s.parameters[self.inspector.selected].id,
       "linked_layers_only":self.inspector.linked_only,
       "hidden": hidden, "strengths": strengths,

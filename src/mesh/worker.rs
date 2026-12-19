@@ -12,7 +12,14 @@ pub struct Picture {
   pub reference_error: Option<String>,
 }
 
+pub enum Answer {
+  Frame(Picture),
+  Hits(Vec<Hit>),
+}
+
+#[derive(Clone)]
 pub struct Request {
+  pub point: Option<[f32; 2]>,
   pub draw: Draw,
   pub timeline: Option<Draw>,
   pub retry_reference: bool,
@@ -25,8 +32,11 @@ struct Loaded {
 }
 
 impl Loaded {
-  fn render(&mut self, shot: &Shot, request: Request) -> Result<Picture> {
+  fn render(&mut self, shot: &Shot, request: Request) -> Result<Answer> {
     let draw = &request.draw;
+    if let Some(point) = request.point {
+      return self.device.pick(shot, draw, point).map(Answer::Hits);
+    }
     let mut reference_error = None;
     let left = match draw.mode {
       Mode::Animated => None,
@@ -67,12 +77,12 @@ impl Loaded {
       }
     };
     let (right, bounds) = self.device.inspect(shot, draw, true)?;
-    Ok(Picture {
+    Ok(Answer::Frame(Picture {
       left,
       right,
       bounds,
       reference_error,
-    })
+    }))
   }
 }
 
@@ -80,7 +90,7 @@ impl Loaded {
 // keeping stale frames out of the queue. The renderer never leaves this thread.
 pub struct Worker {
   pub requests: SyncSender<Request>,
-  pub answers: Receiver<Result<Picture, String>>,
+  pub answers: Receiver<Result<Answer, String>>,
 }
 
 impl Worker {
@@ -92,7 +102,7 @@ impl Worker {
       .spawn(move || {
         let mut cache: Option<Loaded> = None;
         while let Ok(request) = rx.recv() {
-          let result = (|| -> Result<Picture> {
+          let result = (|| -> Result<Answer> {
             let draw = &request.draw;
             let shot = &book.shots[draw.shot];
             if cache.as_ref().is_none_or(|v| v.shot != draw.shot) {

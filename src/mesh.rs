@@ -7,7 +7,8 @@ pub(crate) use asset::Animator;
 #[cfg(test)]
 mod tests;
 mod worker;
-pub(crate) use worker::{Picture, Request, Worker};
+pub(crate) use device::Hit;
+pub(crate) use worker::{Answer, Picture, Request, Worker};
 
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
@@ -372,7 +373,28 @@ impl Mesh {
   }
 }
 
+/// Local sprite values, before the scene camera and mesh offsets.
+#[derive(Clone, Copy, Serialize)]
+pub struct PartPose {
+  pub size: [u32; 2],
+  pub position: [f32; 2],
+  pub degrees: f32,
+  pub scale: f32,
+  pub opacity: f32,
+}
+
 impl Layer {
+  pub fn pose(&self, frame: usize) -> PartPose {
+    let k = &self.keys[frame];
+    PartPose {
+      size: [self.bounds.width, self.bounds.height],
+      position: [k.x, k.y],
+      degrees: k.degrees,
+      scale: k.scale,
+      opacity: k.opacity,
+    }
+  }
+
   pub fn grid(&self) -> Option<[usize; 2]> {
     self.mesh.as_ref().map(|m| m.grid)
   }

@@ -191,3 +191,127 @@ fn mesh_review_links_parameter_curves_and_layers_without_changing_the_cut() {
     assert_eq!(fs::read(path).unwrap(), bytes);
   }
 }
+
+#[test]
+#[ignore = "picks overlapping parts from the motion side without applying preview changes"]
+fn motion_pick_uses_picture_coordinates_and_follows_the_part() {
+  let folder = tempfile::tempdir().unwrap();
+  let root = folder.path().canonicalize().unwrap();
+  fs::set_permissions(&root, fs::Permissions::from_mode(0o700)).unwrap();
+  project_fixtures(&root);
+  narrow_session(&root);
+  write_motion_study(&root, "sample.mp4");
+  let file = root.join("media/scene.json");
+  let mut scene: Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+  for k in scene["layers"][0]["keys"].as_array_mut().unwrap() {
+    k["x"] = json!(45);
+    k["y"] = json!(25);
+  }
+  let mut cover = scene["layers"][0].clone();
+  cover["id"] = json!("cover");
+  cover["label"] = json!("Cover");
+  cover["keys"][12]["opacity"] = json!(0);
+  scene["layers"].as_array_mut().unwrap().push(cover);
+  fs::write(&file, scene.to_string()).unwrap();
+  let viewer = Viewer::launch_with(
+    &root,
+    &[
+      "--project",
+      "project.json",
+      "--mesh",
+      "media/mesh.json",
+      "--resume",
+    ],
+  );
+  let read = || {
+    let result = viewer.call(json!({"op":"wait","rendered":true}));
+    let state = &result["state"];
+    assert_eq!(state["window_visible"], false);
+    assert_eq!(state["window_active"], false);
+    assert!(state["mesh"]["error"].is_null());
+    if state["mesh"]["open"] == true {
+      assert_eq!(state["mesh"]["pending"], false);
+    }
+    state["mesh"].clone()
+  };
+  let change = |q: Value| {
+    viewer.call(q);
+    read()
+  };
+  let click = |control: &str| change(json!({"op":"test_monitor","control":control}));
+  let timeline = viewer.call(json!({"op":"timeline"}))["data"].clone();
+  let initial = change(json!({"op":"mesh","action":"mode","mode":"rigid"}));
+  assert_eq!(click("option-reference-picture"), initial);
+  let cover = click("option-primary-picture");
+  assert_eq!(cover["selected_part"]["id"], "cover");
+  assert_eq!(cover["selected_part"]["parameter_ids"], json!([]));
+  assert_eq!(cover["pick"]["count"], 2);
+  assert_eq!(cover["pick"]["rank"], 1);
+  assert_eq!(cover["pick"]["alpha"], 255);
+  let picked = click("mesh-pick-next");
+  assert_eq!(picked["pick"]["layer_id"], "paper");
+  assert_eq!(picked["selected_part"]["parameter_ids"], json!(["curl"]));
+  let all = viewer.call(json!({"op":"mesh","action":"state"}));
+  assert_eq!(all["data"]["pick"]["hits"][0]["layer_id"], "cover");
+  assert_eq!(click("mesh-escape"), initial);
+  let active = click("mesh-pick");
+  assert_eq!(active["picking"], true);
+  assert_eq!(click("mesh-margin"), active);
+  assert_eq!(click("reference-picture"), active);
+  let hit = click("primary-picture");
+  assert_eq!(hit["pick"]["layer_id"], "cover");
+  let next = change(json!({"op":"mesh","action":"seek","frame":12}));
+  assert!(next["pick"].is_null());
+  assert_eq!(next["selected_part"]["pose"]["opacity"], 0.0);
+  let hit = click("primary-picture");
+  assert_eq!(hit["pick"]["layer_id"], "paper");
+  assert_eq!(hit["pick"]["count"], 1);
+  for key in ["solo", "hidden", "strengths", "wire", "backdrop"] {
+    assert_eq!(hit[key], initial[key]);
+  }
+  let empty = change(json!({"op":"mesh","action":"pick","point":[0.05,0.05]}));
+  assert_eq!(empty["pick"]["count"], 0);
+  assert!(empty["selected_part"].is_null());
+  let reject = |command: Value| {
+    let prior = viewer.call(json!({"op":"mesh","action":"state"}))["state"].clone();
+    let reply = Viewer::request(&viewer.socket, &command);
+    assert_eq!(reply["ok"], false);
+    for field in ["edit", "mesh", "revision"] {
+      assert_eq!(reply["state"][field], prior[field]);
+    }
+  };
+  reject(json!({"op":"mesh","action":"pick","point":[1.01,0]}));
+  let focus = change(json!({"op":"mesh","action":"select_part","id":"paper"}));
+  assert!(focus["pick"].is_null());
+  assert_eq!(focus["selected_part"]["pose"]["size"], json!([72, 50]));
+  reject(json!({"op":"mesh","action":"select_part","id":"missing"}));
+  let zoom = change(json!({"op":"mesh","action":"frame_artwork"}));
+  assert!(zoom["zoom"].as_f64().unwrap() > 1.);
+  assert_eq!(click("reference-picture"), zoom);
+  // Frame artwork can still leave a horizontal margin in the stacked
+  // comparison. Zoom past it before dragging horizontally.
+  let magnified = click("pinch-primary-picture");
+  assert!(magnified["zoom"].as_f64().unwrap() > zoom["zoom"].as_f64().unwrap());
+  let centered = click("primary-picture");
+  assert_eq!(centered["pick"]["layer_id"], "paper");
+  let shifted = change(json!({"op":"test_monitor","control":"primary-picture","drag_px":13}));
+  assert_eq!(shifted["pick"], centered["pick"]);
+  assert_ne!(shifted["center"], centered["center"]);
+  let after_pan = click("primary-picture");
+  assert_eq!(after_pan["pick"]["layer_id"], "paper");
+  assert_ne!(after_pan["pick"]["point"], centered["pick"]["point"]);
+  let hidden = change(json!({"op":"mesh","action":"layer","id":"paper","visible":false}));
+  assert!(hidden["pick"].is_null());
+  assert_eq!(click("primary-picture")["pick"]["count"], 0);
+  let solo = change(json!({"op":"mesh","action":"solo","id":"paper"}));
+  assert_eq!(solo["solo"], "paper");
+  assert_eq!(click("primary-picture")["pick"]["layer_id"], "paper");
+  viewer.call(json!({"op":"mesh","action":"play"}));
+  let stopped = change(json!({"op":"mesh","action":"pick","point":[0.5,0.5]}));
+  assert_eq!(stopped["playing"], false);
+  assert_eq!(stopped["frame"], stopped["pick"]["frame"]);
+  assert_eq!(stopped["pick"]["layer_id"], "paper");
+  assert_eq!(click("mesh-escape")["open"], true);
+  assert_eq!(click("mesh-escape")["open"], false);
+  assert_eq!(viewer.call(json!({"op":"timeline"}))["data"], timeline);
+}

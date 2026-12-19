@@ -30,7 +30,8 @@ Use **[** and **]** to move between adjacent sources. Returning to a shot within
 | **B** | Cycle through dark, light, checkerboard and alpha. Alpha shows coverage from black (transparent) to white (opaque) and temporarily hides the wireframe. Original movies keep their colors. |
 | **F**, **Cmd-0** | Frame the visible artwork in both panes, or return to the whole frame. Framing stays fixed during playback, even when the subject moves. |
 | **R** | Restore the opening controls for a placed animation or the defaults for a source shot. Hide mesh edges. |
-| **Esc** | Close motion review and return to the paused editor. |
+| **Option-click** | Pick a part in the motion picture. Repeat to cycle through overlapping parts. Option-click a layer name to inspect its controls directly. |
+| **Esc** | Clear the picked part and leave the pick tool. With no pick active, close motion review and return to the paused editor. |
 
 The original or rigid picture appears above or to the left of the animation. The timecode shows minutes, seconds and frames in the original recording. The counter starts at one for the first frame of a shot.
 
@@ -39,6 +40,10 @@ If the comparison movie is missing or cannot be aligned, **Original / Motion** k
 In the Agent API, `mesh.reference_error` describes a recoverable original-movie problem. `mesh.error` reports a failure to display the animation itself. After fixing the movie, send `{"op":"mesh","action":"mode","mode":"source"}` and wait for the rendered state. A placement's `has_reference` flag describes its link to the study, independently of whether the movie can be decoded.
 
 Pinch or scroll over either picture to zoom in on a detail. Drag the enlarged picture to pan. Both pictures stay aligned. Press **Cmd-0** or choose Fit to reset the motion view. The Program and Source views keep their own framing. Click either picture to play or pause.
+
+Choose the pick tool beside **Layers** for repeated clicks. The editable picture is on the right or below when comparing. The reference picture, black bars and transparent margins are excluded. While playing, a pick pauses on the displayed frame. At high zoom, dragging still pans the picture.
+
+A ring marks the sampled point. The part's row scrolls into view, its pose appears in the inspector and the sliders show the parameters that affect it. A rigid sprite has a pose without mesh controls. The footer shows the part name and overlap position. Use the next arrow to look underneath it. The part stays selected as you step through the shot. The ring and overlap order belong to a single pose and clear when the frame or controls change. Picking alone leaves visibility, solo and all parameter values intact.
 
 To check a cutout, isolate its layer, pause where the detail is visible, then press **F**. Step through the motion against light and dark backgrounds to find halos. Use alpha to look for holes or stray opaque pixels. The viewer renders directly from artwork up to about two megapixels or the comparison size, whichever is larger. A small reference movie can stay small. Monitor backgrounds and framing never enter a placement or an export.
 
@@ -137,6 +142,22 @@ Use the [agent socket](agent.md#open-a-private-connection). The examples below u
 ```
 
 Check `state.mesh.attached` and `state.mesh.open` for availability. When open, `mesh.state` returns shot IDs, layers, grid sizes and parameters in `data`. The modes are `animated`, `source`, `rigid` and, for compatible placements, `timeline`. `shot_index` and frame indices start at zero. `shot_count` gives the total. Use `shot` for the stable ID. The shown position during playback follows the displayed frame. Pause and wait for `pending` to clear before reading a still. Check `error` after the wait. Preview controls appear under the `view` watch topic. Return to the editor to navigate the underlying viewer.
+
+### Locate a part
+
+```jsonl
+{"op":"mesh","action":"pick","point":[0.5,0.5]}
+{"op":"wait","rendered":true}
+{"op":"mesh","action":"state"}
+{"op":"mesh","action":"select_part","id":"paper"}
+{"op":"mesh","action":"select_part","id":null}
+{"op":"mesh","action":"pick_mode","enabled":true}
+{"op":"mesh","action":"pick_mode","enabled":false}
+```
+
+Use normalized coordinates from the top left of the full motion picture. Wait for the requested pose to render before picking. Each click samples the same textured triangles as the motion preview, including layer opacity and visibility, before focus blur, overlay lines and monitor backgrounds. A part needs at least 8 of 255 alpha at that pixel. `pick.hits` in the detailed response lists the parts front to back, including those underneath another sprite. `pick.rank` starts at one. A miss has zero hits and a null layer ID.
+
+`state.mesh.selected_part` reports the part ID, label, optional grid, linked parameter IDs and the current pose. The pose includes the PNG dimensions, sprite position, angle in degrees, scale and opacity before the scene camera and mesh offsets. Select a known ID directly to inspect an occluded part. Use a null ID to clear selection, or disable the tool to clear selection and restore normal playback clicks.
 
 ## Package format
 

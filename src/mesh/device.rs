@@ -28,6 +28,7 @@ unsafe extern "C" {
     draws: *const Packet,
     layers: usize,
     sigma: f32,
+    sample: *const u32,
     pixels: *mut u8,
     capacity: usize,
   ) -> i32;
@@ -41,6 +42,12 @@ unsafe extern "C" {
     capacity: usize,
   ) -> i32;
   fn mesh_monitor(pixels: *mut u8, w: u32, h: u32, backdrop: u32, bounds: *mut u32);
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Hit {
+  pub slot: usize,
+  pub alpha: u8,
 }
 
 pub(super) struct Device {
@@ -114,16 +121,50 @@ impl Device {
   }
 
   pub(super) fn render_alpha(&mut self, shot: &Shot, draw: &Draw, animated: bool) -> Result<Frame> {
-    let [width, height] = self.size;
-    let wire = animated && draw.wire && draw.backdrop != Backdrop::Alpha;
-    let mut bgra = vec![0; width as usize * height as usize * 4];
+    self.rasterize(shot, draw, animated, None)
+  }
+
+  // Test the posed sprites individually, before focus blur, wire overlays
+  // and the monitor background. Keep the covered artwork for repeat picks.
+  pub(super) fn pick(&mut self, shot: &Shot, draw: &Draw, point: [f32; 2]) -> Result<Vec<Hit>> {
+    ensure!(
+      point.iter().all(|c| (0.0..=1.0).contains(c)),
+      "Point outside the picture."
+    );
+    let pixel =
+      std::array::from_fn(|i| ((point[i] * self.size[i] as f32) as u32).min(self.size[i] - 1));
+    let samples = self.rasterize(shot, draw, true, Some(pixel))?;
+    let mut hits = Self::active(shot, draw)
+      .zip(samples.bgra.as_chunks::<4>().0)
+      .filter_map(|((slot, _), color)| {
+        (color[3] >= 8).then_some(Hit {
+          slot,
+          alpha: color[3],
+        })
+      })
+      .collect::<Vec<_>>();
+    hits.reverse();
+    Ok(hits)
+  }
+
+  fn active<'a>(shot: &'a Shot, draw: &'a Draw) -> impl Iterator<Item = (usize, &'a Layer)> {
+    shot.layers.iter().enumerate().filter(|(slot, l)| {
+      draw.solo.map_or(draw.visible[*slot], |i| i == *slot) && l.keys[draw.frame].opacity > 0.
+    })
+  }
+
+  fn rasterize(
+    &mut self,
+    shot: &Shot,
+    draw: &Draw,
+    animated: bool,
+    sample: Option<[u32; 2]>,
+  ) -> Result<Frame> {
+    let wire = sample.is_none() && animated && draw.wire && draw.backdrop != Backdrop::Alpha;
     let mut vertices = Vec::new();
     let mut layers = Vec::new();
-    for (slot, l) in shot.layers.iter().enumerate() {
+    for (slot, l) in Self::active(shot, draw) {
       let opacity = l.keys[draw.frame].opacity;
-      if !draw.solo.map_or(draw.visible[slot], |i| i == slot) || opacity == 0. {
-        continue;
-      }
       let first = vertices.len() as u32;
       l.vertices(shot, draw, animated, &mut vertices);
       layers.push(Packet {
@@ -135,7 +176,20 @@ impl Device {
         wire: if wire && l.mesh.is_some() { 0.77 } else { 0. },
       });
     }
-    let sigma = if wire {
+    let [width, height] = if sample.is_some() {
+      [layers.len() as u32, 1]
+    } else {
+      self.size
+    };
+    let mut bgra = vec![0; width as usize * height as usize * 4];
+    if bgra.is_empty() {
+      return Ok(Frame {
+        width,
+        height,
+        bgra,
+      });
+    }
+    let sigma = if wire || sample.is_some() {
       0.
     } else {
       shot.blur(draw.frame, width)
@@ -150,6 +204,7 @@ impl Device {
         layers.as_ptr(),
         layers.len(),
         sigma,
+        sample.as_ref().map_or(std::ptr::null(), |p| p.as_ptr()),
         bgra.as_mut_ptr(),
         bgra.len(),
       )

@@ -70,6 +70,7 @@ impl Settings {
 #[derive(Clone, Copy)]
 struct Drag {
   pane: Pane,
+  reference: bool,
   start: Point<Pixels>,
   button: MouseButton,
   frame: Frame,
@@ -123,6 +124,18 @@ impl Interaction {
       let size = frame.picture.size;
       f32::from(size.width.max(size.height)).ceil() as u32
     })
+  }
+
+  #[cfg(feature = "visual-tests")]
+  pub fn motion_margin(&self) -> Option<Point<Pixels>> {
+    let Frame { stage, picture, .. } = self.frame.get()?;
+    let gap = picture.left() - stage.left();
+    if gap > px(4.) {
+      Some(gpui::point(stage.left() + gap * 0.5, stage.center().y))
+    } else {
+      let gap = picture.top() - stage.top();
+      (gap > px(4.)).then_some(gpui::point(stage.center().x, stage.top() + gap * 0.5))
+    }
   }
 
   pub fn visible_picture(&self) -> Option<gpui::Bounds<Pixels>> {
@@ -250,13 +263,24 @@ impl Review {
   fn picture_click(
     &mut self,
     pane: Pane,
+    reference: bool,
     position: Point<Pixels>,
     option: bool,
     window: &mut Window,
     cx: &mut Context<Self>,
   ) {
     if self.mesh.is_some() {
-      self.toggle_motion_picture(window, cx);
+      if option || self.picking_part() {
+        if !reference
+          && let Some(frame) = self.viewer.frame.get()
+          && frame.stage.contains(&position)
+          && frame.picture.contains(&position)
+        {
+          self.pick_motion_part(frame.normalized(position), window, cx);
+        }
+      } else {
+        self.toggle_motion_picture(window, cx);
+      }
       return;
     }
     if pane == Pane::Timeline && (self.picking_layer() || option && self.can_pick_layer()) {
@@ -313,7 +337,14 @@ impl Review {
         .aria_label("Play or pause both pictures"),
       Pane::Timeline if self.mesh.is_some() => input("motion-picture")
         .role(gpui::Role::Button)
-        .aria_label("Play or pause motion preview"),
+        .aria_label(if self.picking_part() {
+          "Pick an animation part"
+        } else {
+          "Play or pause motion preview"
+        })
+        .aria_description(
+          "Option-click the motion picture to find a part. Click again for the next part.",
+        ),
       Pane::Timeline => self.timeline_input(input("player-surface"), cx),
       Pane::Source => input("source-picture")
         .role(gpui::Role::Button)
@@ -331,7 +362,7 @@ impl Review {
       input
         .cursor_pointer()
         .on_click(cx.listener(move |v, e: &gpui::ClickEvent, w, cx| {
-          v.picture_click(pane, e.position(), e.modifiers().alt, w, cx)
+          v.picture_click(pane, reference, e.position(), e.modifiers().alt, w, cx)
         }))
     };
     if self.mesh.is_none() && (self.comparison.active() || self.viewer_skim().is_some()) {
@@ -371,9 +402,10 @@ impl Review {
     } else {
       play(input)
     };
-    let input = input.when(pane == Pane::Timeline && self.picking_layer(), |d| {
-      d.cursor(gpui::CursorStyle::Crosshair)
-    });
+    let input = input.when(
+      pane == Pane::Timeline && !reference && (self.picking_layer() || self.picking_part()),
+      |d| d.cursor(gpui::CursorStyle::Crosshair),
+    );
     let marker = match pane {
       Pane::Timeline if reference || self.mesh.is_some() => None,
       Pane::Timeline => self.viewer_marker(),
@@ -411,12 +443,16 @@ impl Review {
     } else {
       None
     };
-    let marker = (pane == Pane::Timeline && active)
+    let part = (pane == Pane::Timeline && active)
+      .then(|| self.part_marker())
+      .flatten();
+    let marker = (pane == Pane::Timeline && active && self.mesh.is_none())
       .then(|| self.note_marker())
       .flatten();
     // Inspection can keep the temporary reveal after the note panel closes.
     // Don't draw its marker over a move preview or store a pan in the project.
     let reveal = if active
+      && self.mesh.is_none()
       && pane == Pane::Timeline
       && self
         .tape
@@ -460,6 +496,9 @@ impl Review {
         }
         if let Some(marker) = marker {
           marker.paint(picture, window);
+        }
+        if let Some(part) = part {
+          part.paint(picture, window);
         }
       },
     )
@@ -536,6 +575,7 @@ impl Review {
     }
     self.viewer.drag = Some(Drag {
       pane,
+      reference,
       start: e.position,
       button: e.button,
       frame,
@@ -586,7 +626,14 @@ impl Review {
       && e.button == MouseButton::Left
       && drag.frame.stage.contains(&e.position)
     {
-      self.picture_click(drag.pane, e.position, e.modifiers.alt, window, cx);
+      self.picture_click(
+        drag.pane,
+        drag.reference,
+        e.position,
+        e.modifiers.alt,
+        window,
+        cx,
+      );
     }
     cx.stop_propagation();
     cx.notify();

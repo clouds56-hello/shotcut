@@ -46,7 +46,7 @@ impl Review {
     if let Some(p) = self.mesh.as_mut()
       && index < p.shot().parameters.len()
     {
-      p.inspector.select(index);
+      p.focus_parameter(index);
       cx.notify();
     }
   }
@@ -54,7 +54,11 @@ impl Review {
   pub(super) fn motion_sliders(&self, p: &Panel, cx: &Context<Self>) -> impl IntoElement + use<> {
     let s = p.shot();
     let n = p.current_frame();
-    let scroll = &p.inspector.parameters;
+    let scroll = if p.focused_part().is_some() {
+      &p.parts.controls
+    } else {
+      &p.inspector.parameters
+    };
     div()
       .relative()
       .flex_none()
@@ -64,67 +68,73 @@ impl Review {
           .max_h(px(184.))
           .overflow_y_scroll()
           .track_scroll(scroll)
-          .children(s.parameters.iter().enumerate().map(|(i, param)| {
-            let a = p.draw.strengths[i];
-            let color = CURVES[i % CURVES.len()];
-            let selected = i == p.inspector.selected;
-            let tip = format!("{} strength · double-click to reset", param.label);
-            let title = div()
-              .relative()
-              .id(("motion-control", i))
-              .role(gpui::Role::Button)
-              .aria_label(format!("Inspect {} curve", param.label))
-              .tooltip(hint(format!(
-                "{} · Show its curve and linked layers    ↑ ↓",
-                param.label
-              )))
-              .cursor_pointer()
-              .h(px(21.))
-              .flex()
-              .items_center()
-              .gap_2()
-              .child(div().size(px(7.)).rounded_full().bg(rgb(color)))
-              .child(
+          .children(
+            s.parameters
+              .iter()
+              .enumerate()
+              .filter(|(i, _)| p.part_parameter(*i))
+              .map(|(i, param)| {
+                let a = p.draw.strengths[i];
+                let color = CURVES[i % CURVES.len()];
+                let selected = i == p.inspector.selected;
+                let tip = format!("{} strength · double-click to reset", param.label);
+                let title = div()
+                  .relative()
+                  .id(("motion-control", i))
+                  .role(gpui::Role::Button)
+                  .aria_label(format!("Inspect {} curve", param.label))
+                  .tooltip(hint(format!(
+                    "{} · Show its curve and linked layers    ↑ ↓",
+                    param.label
+                  )))
+                  .cursor_pointer()
+                  .h(px(21.))
+                  .flex()
+                  .items_center()
+                  .gap_2()
+                  .child(div().size(px(7.)).rounded_full().bg(rgb(color)))
+                  .child(
+                    div()
+                      .flex_1()
+                      .min_w(px(0.))
+                      .truncate()
+                      .child(param.label.clone()),
+                  )
+                  .child(
+                    div()
+                      .text_color(rgb(MUTED))
+                      .text_size(px(11.))
+                      .child(format!("{:+.2}", param.samples[n] * a)),
+                  )
+                  .child(
+                    div()
+                      .w(px(42.))
+                      .text_right()
+                      .text_color(rgb(color))
+                      .child(format!("{:.0}%", a * 100.)),
+                  )
+                  .on_click(cx.listener(move |v, _, _, cx| v.select_motion_parameter(i, cx)));
+                #[cfg(feature = "visual-tests")]
+                let title = title.when(i == 1, |t| {
+                  t.child(self.measure_monitor("mesh-second-control"))
+                });
                 div()
-                  .flex_1()
-                  .min_w(px(0.))
-                  .truncate()
-                  .child(param.label.clone()),
-              )
-              .child(
-                div()
-                  .text_color(rgb(MUTED))
-                  .text_size(px(11.))
-                  .child(format!("{:+.2}", param.samples[n] * a)),
-              )
-              .child(
-                div()
-                  .w(px(42.))
-                  .text_right()
-                  .text_color(rgb(color))
-                  .child(format!("{:.0}%", a * 100.)),
-              )
-              .on_click(cx.listener(move |v, _, _, cx| v.select_motion_parameter(i, cx)));
-            #[cfg(feature = "visual-tests")]
-            let title = title.when(i == 1, |t| {
-              t.child(self.measure_monitor("mesh-second-control"))
-            });
-            div()
-              .flex_none()
-              .h(px(46.))
-              .px_3()
-              .pt(px(1.))
-              .when(selected, |t| t.bg(rgb(0x29323a)))
-              .child(title)
-              .child(div().flex().child(self.slider(
-                slider::Slider::Mesh(Some(i)),
-                ("mesh-gain", i),
-                a * 0.5,
-                param.label.clone(),
-                tip,
-                cx,
-              )))
-          })),
+                  .flex_none()
+                  .h(px(46.))
+                  .px_3()
+                  .pt(px(1.))
+                  .when(selected, |t| t.bg(rgb(0x29323a)))
+                  .child(title)
+                  .child(div().flex().child(self.slider(
+                    slider::Slider::Mesh(Some(i)),
+                    ("mesh-gain", i),
+                    a * 0.5,
+                    param.label.clone(),
+                    tip,
+                    cx,
+                  )))
+              }),
+          ),
       )
       .child(workspace::scroll_indicator(scroll))
   }
@@ -211,7 +221,8 @@ impl Review {
               .gap_2()
               .h(px(25.))
               .flex_none()
-              .when(selected, |r| r.bg(rgb(0x253038)))
+              .when(!p.part_parameter(i), |r| r.opacity(0.43))
+              .when(selected && p.part_parameter(i), |r| r.bg(rgb(0x253038)))
               .child(name)
               .child(graph)
           })),

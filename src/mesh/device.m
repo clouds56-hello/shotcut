@@ -98,7 +98,7 @@ int mesh_upload(void *object, const uint8_t *png, size_t length, uint32_t w, uin
 }
 
 int mesh_draw(void *object, const float *vertices, size_t count, const MeshDraw *draws,
-              size_t layers, float sigma, uint8_t *pixels, size_t capacity) {
+              size_t layers, float sigma, const uint32_t *sample, uint8_t *pixels, size_t capacity) {
   @autoreleasepool {
     @try {
       MeshRenderer *r = (__bridge MeshRenderer *)object;
@@ -114,8 +114,15 @@ int mesh_draw(void *object, const float *vertices, size_t count, const MeshDraw 
         }
         [blit endEncoding];
       }
+      id<MTLTexture> output = r->canvas;
+      if (sample) {
+        if (sample[0] >= r->canvas.width || sample[1] >= r->canvas.height ||
+            !layers || layers > 96 || capacity != layers*4 || sigma != 0) return 0;
+        output = surface(r, layers, 1, MTLTextureUsageRenderTarget, NO);
+        if (!output) return 0;
+      }
       MTLRenderPassDescriptor *pass = [MTLRenderPassDescriptor renderPassDescriptor];
-      pass.colorAttachments[0].texture = r->canvas;
+      pass.colorAttachments[0].texture = output;
       pass.colorAttachments[0].loadAction = MTLLoadActionClear;
       pass.colorAttachments[0].storeAction = MTLStoreActionStore;
       pass.colorAttachments[0].clearColor = MTLClearColorMake(0,0,0,0);
@@ -129,6 +136,16 @@ int mesh_draw(void *object, const float *vertices, size_t count, const MeshDraw 
       for (size_t i=0; i<layers; ++i) {
         MeshDraw d = draws[i];
         if (d.texture>=r->atlas.count || d.first+(size_t)d.count>count || d.screen>1) return 0;
+        if (sample) {
+          // Shift each layer by whole pixels so the selected texel lands in
+          // its own column. Preserve the original viewport scale, triangle
+          // coverage, texture derivatives and mip selection.
+          MTLViewport viewport = {(double)i - sample[0], -(double)sample[1],
+            (double)r->canvas.width, (double)r->canvas.height, 0, 1};
+          MTLScissorRect rect = {i, 0, 1, 1};
+          [encoder setViewport:viewport];
+          [encoder setScissorRect:rect];
+        }
         [encoder setRenderPipelineState:r->blend[d.screen]];
         [encoder setFragmentTexture:r->atlas[d.texture] atIndex:0];
         float params[] = { d.opacity, d.wire };
@@ -136,7 +153,6 @@ int mesh_draw(void *object, const float *vertices, size_t count, const MeshDraw 
         [encoder drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:d.first vertexCount:d.count];
       }
       [encoder endEncoding];
-      id<MTLTexture> output = r->canvas;
       if (sigma > 0.25f) {
         MPSImageGaussianBlur *blur = [[MPSImageGaussianBlur alloc] initWithDevice:r->device sigma:sigma];
         blur.edgeMode = MPSImageEdgeModeClamp;
