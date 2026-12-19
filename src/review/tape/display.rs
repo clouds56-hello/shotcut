@@ -136,8 +136,54 @@ impl Review {
     tracks
   }
 
+  // Collapsing the tracks leaves the sequence clock, zoom, playback and
+  // soundtrack alone. A cut comparison still needs its two trim controls.
+  pub(in crate::review) fn timeline_collapsed(&self) -> bool {
+    self.preview.is_some() && self.studio.timeline_collapsed && !self.comparison.active()
+  }
+
+  pub(in crate::review) fn can_resize_timeline(&self) -> bool {
+    self.preview.is_some()
+      && self.tape.enabled
+      && !self.comparison.active()
+      && !self.tape.dragging()
+      && self.scrub.is_none()
+      && !self.source_viewer_dragging()
+      && self.slider_drag.is_none()
+  }
+
+  pub(in crate::review) fn set_timeline_collapsed(
+    &mut self,
+    collapsed: bool,
+    cx: &mut Context<Self>,
+  ) {
+    if self.studio.timeline_collapsed == collapsed {
+      return;
+    }
+    self.tape.hover = None;
+    self.clear_skim(cx);
+    if collapsed {
+      self.set_timeline_options(false);
+      self.set_playback_options(false);
+    }
+    self.studio.timeline_collapsed = collapsed;
+    cx.notify();
+  }
+
+  pub(in crate::review) fn toggle_timeline_panel(
+    &mut self,
+    window: &mut Window,
+    cx: &mut Context<Self>,
+  ) {
+    if self.can_resize_timeline() && !self.active_panels().cinema {
+      self.set_timeline_collapsed(!self.studio.timeline_collapsed, cx);
+      self.focus_player(window, cx);
+    }
+  }
+
   pub(in crate::review) fn set_playback_options(&mut self, open: bool) {
     if open {
+      self.studio.timeline_collapsed = false;
       self.set_timeline_options(false);
     }
     self.studio.playback_options = open;
@@ -146,6 +192,7 @@ impl Review {
   pub(in crate::review) fn set_timeline_options(&mut self, open: bool) {
     self.studio.timeline_options = open;
     if open {
+      self.studio.timeline_collapsed = false;
       self.studio.playback_options = false;
     }
     if matches!(

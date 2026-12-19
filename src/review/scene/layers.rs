@@ -4,6 +4,15 @@ use super::view::{info, layer_color, line, source_label};
 use super::*;
 use std::cell::{Cell, RefCell};
 
+const LAYER_ROW: f32 = 26.;
+
+fn compact_layer_rows(room: Pixels) -> usize {
+  // Retain the two headers, source controls and several property rows.
+  let available = f32::from(room);
+  let budget = (available - 205.).min(available * 0.48);
+  ((budget / LAYER_ROW) as usize).clamp(1, 10)
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(default)]
 pub(in crate::review) struct LayerBookmark {
@@ -42,7 +51,8 @@ pub(in crate::review) struct Selection {
   pub(super) pin_preview: Option<Box<super::compare::PinPreview>>,
   selected: Option<String>,
   list: gpui::ScrollHandle,
-  reveal: Cell<Option<usize>>,
+  reveal: Cell<Option<(usize, usize)>>,
+  compact_rows: std::rc::Rc<Cell<Option<usize>>>,
   pub(in crate::review) preview_changes: Vec<String>,
   pub(super) duration: RefCell<HashMap<String, u64>>,
   posters: RefCell<HashMap<String, std::sync::Arc<str>>>,
@@ -471,6 +481,54 @@ impl Review {
     )
   }
 
+  pub(in crate::review) fn layer_inspector(&self, height: Pixels, cx: &Context<Self>) -> Div {
+    let compact = self.timeline_collapsed();
+    let budget = self.tape.layers.compact_rows.clone();
+    let lines = if compact {
+      budget
+        .get()
+        .unwrap_or_else(|| compact_layer_rows(height - px(110.)))
+    } else if height < px(610.) {
+      2
+    } else if height < px(790.) {
+      3
+    } else {
+      5
+    };
+    let content = if let Some(selected) = self.scene_target() {
+      self.scene_panel(selected, lines, cx)
+    } else {
+      self.scene_gap_panel(lines, cx)
+    };
+    if !compact {
+      return content;
+    }
+    // Notes, history, and the export bar can all change the available space
+    // without a window resize. Measure the outer panel so the number of rows
+    // cannot affect its own budget.
+    div()
+      .relative()
+      .flex_1()
+      .min_h(px(0.))
+      .flex()
+      .flex_col()
+      .child(content)
+      .child(
+        canvas(
+          |_, _, _| (),
+          move |bounds, (), window, _| {
+            let next = compact_layer_rows(bounds.size.height);
+            budget.set(Some(next));
+            if next != lines {
+              window.on_next_frame(|window, _| window.refresh());
+            }
+          },
+        )
+        .absolute()
+        .inset_0(),
+      )
+  }
+
   pub(super) fn scene_stack(
     &self,
     stage: &Stage,
@@ -540,16 +598,20 @@ impl Review {
         )
         .on_click(cx.listener(|v, _, w, cx| v.select_layer("camera".into(), w, cx))),
       );
-    let target = rows.iter().position(|r| r.id() == selected);
+    let lines = rows.len().min(max_lines);
+    let target = rows
+      .iter()
+      .position(|r| r.id() == selected)
+      .map(|i| (i, lines));
     if state.reveal.replace(target) != target
-      && let Some(i) = target
+      && let Some((i, _)) = target
     {
       state.list.scroll_to_item(i)
     }
     let mut stack = div()
       .id("layer-list")
       .flex_none()
-      .h(px(26. * rows.len().min(max_lines) as f32))
+      .h(px(LAYER_ROW * lines as f32))
       .overflow_y_scroll()
       .track_scroll(&state.list)
       .bg(rgb(BASE));
@@ -661,7 +723,7 @@ impl Review {
       };
       stack = stack.child(
         line()
-          .h(px(26.))
+          .h(px(LAYER_ROW))
           .pl(px(3.))
           .gap(px(3.))
           .border_l_2()

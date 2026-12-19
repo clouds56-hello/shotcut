@@ -389,4 +389,27 @@ fn a_six_track_stack_keeps_the_top_and_bottom_eyes_available_without_scrolling()
   );
   click(&mut v, "visibility-reset");
   assert_eq!(v.state["edit"]["history"]["head"], head);
+  // With the timeline hidden, both ends of the stack must be reachable
+  // from the Inspector without scrolling the selected layer out of sight.
+  click(&mut v, "timeline-panel-toggle");
+  assert_eq!(v.state["view"]["timeline_collapsed"], true);
+  click(&mut v, "scene-eye");
+  click(&mut v, "scene-placement-eye");
+  assert_eq!(
+    v.state["view"]["preview_visibility"]["tracks"]["primary"],
+    false
+  );
+  assert_eq!(
+    v.state["view"]["preview_visibility"]["placements"]["input-7"],
+    false
+  );
+  click(&mut v, "visibility-reset");
+  click(&mut v, "key-t");
+  assert_eq!(v.state["view"]["scene_inspector"], "input-2");
+  click(&mut v, "scene-selected-eye");
+  assert_eq!(
+    v.state["view"]["preview_visibility"]["placements"]["input-2"],
+    false
+  );
+  assert_eq!(v.state["edit"]["history"]["head"], head);
 }

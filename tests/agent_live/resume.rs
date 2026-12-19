@@ -816,3 +816,42 @@ fn repeated_history_resume_leaves_the_working_playhead_and_edit_stack_alone() {
   v.change(json!({"op":"undo"}));
   assert_eq!(v.timeline()["shots"][1]["start_ms"], 200);
 }
+
+#[test]
+#[ignore = "restores compact review mode without changing the project or library"]
+fn compact_timeline_is_a_workspace_preference_and_yields_to_explicit_tools() {
+  let (_dir, root) = fixture();
+  let mut v = Viewer::launch_with(&root, ARGS);
+  let before = documents(&root);
+  v.change(sequence("first"));
+  v.change(json!({"op":"seek","tape_ms":480}));
+  v.change(json!({"op":"view","timeline_collapsed":true}));
+  for tool in ["timeline_options", "playback_options", "mixer"] {
+    v.reject(json!({"op":"view","timeline_collapsed":true,(tool):true}));
+    v.change(json!({"op":"view",(tool):true}));
+    assert_eq!(v.state["view"][tool], true);
+    assert_eq!(v.state["view"]["timeline_collapsed"], false);
+    v.change(json!({"op":"view","timeline_collapsed":true,(tool):false}));
+  }
+  v.change(sequence("second"));
+  assert_eq!(v.state["view"]["timeline_collapsed"], true);
+  v.change(json!({"op":"project","action":"library"}));
+  assert!(v.state["view"]["timeline_collapsed"].is_null());
+  v.change(sequence("first"));
+  assert_eq!(v.state["tape_ms"], 480);
+  let mut saved = snapshot(&v);
+  let v = reopen(v, &root, &saved, ARGS);
+  assert_eq!(v.state["view"]["timeline_collapsed"], true);
+  assert_eq!(v.state["tape_ms"], 480);
+  assert_eq!(
+    saved["workspace"]
+      .as_object_mut()
+      .unwrap()
+      .remove("timeline_collapsed"),
+    Some(json!(true))
+  );
+  let v = reopen(v, &root, &saved, ARGS);
+  assert_eq!(v.state["view"]["timeline_collapsed"], false);
+  assert_eq!(v.state["tape_ms"], 480);
+  assert_eq!(documents(&root), before);
+}

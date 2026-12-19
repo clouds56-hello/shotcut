@@ -128,10 +128,55 @@ impl Review {
     )
   }
 
+  pub(in crate::review) fn compact_timeline(&self, width: Pixels, cx: &Context<Self>) -> Div {
+    let label = self
+      .tape
+      .map
+      .timing()
+      .at(self.tape_position())
+      .and_then(|(row, _)| {
+        self
+          .visible
+          .get(row)
+          .map(|&key| format!("{:02}   {}", row + 1, self.shot_id(key)))
+      });
+    // Keep the rail still under the mouse as shot names and clocks change.
+    let title_width = (width * 0.16).min(px(214.));
+    div()
+      .flex()
+      .flex_none()
+      .h(px(36.))
+      .bg(rgb(PANEL))
+      .border_t_1()
+      .border_color(rgb(BORDER))
+      .px_3()
+      .gap_3()
+      .items_center()
+      .when(self.project.is_none(), |bar| {
+        bar.child(self.timeline_panel_button(cx))
+      })
+      .child(
+        div()
+          .id("compact-shot")
+          .w(title_width)
+          .flex_none()
+          .truncate()
+          .text_color(rgb(TEXT))
+          .when_some(label, |d, title| {
+            d.tooltip(hint(title.clone())).child(title)
+          }),
+      )
+      .child(self.navigator(true, cx))
+  }
+
   pub(in crate::review) fn tape_navigator(&self, cx: &Context<Self>) -> Div {
+    self.navigator(false, cx)
+  }
+
+  fn navigator(&self, compact: bool, cx: &Context<Self>) -> Div {
     let position = self.overview_position();
-    let viewport = self.tape.viewport;
-    let full = Viewport::fit(viewport.duration());
+    let full = Viewport::fit(self.tape.viewport.duration());
+    let viewport = if compact { full } else { self.tape.viewport };
     let cuts = self.navigator_divisions(full);
     let hidden = (self.preview.is_some() && !self.files.active() && !self.comparison.active())
       .then(|| self.tape.hidden_ranges().clone())
@@ -143,8 +188,11 @@ impl Review {
     let selected = position
       .filter(|_| viewport.fitted())
       .and_then(|at| self.navigator_selection(at));
-    let interactive = viewport.pinned() || viewport.duration() > Viewport::MIN_SPAN;
-    let label = if viewport.pinned() {
+    let scrub = compact || viewport.pinned();
+    let interactive = scrub || viewport.duration() > Viewport::MIN_SPAN;
+    let label = if compact {
+      "Click or drag to seek across the full sequence    T  Show tracks"
+    } else if viewport.pinned() {
       "Scrub the timeline with the fixed playhead"
     } else if !interactive {
       "Timeline overview"
@@ -270,7 +318,7 @@ impl Review {
             return;
           }
           if let Some(bounds) = down.get() {
-            if viewport.pinned() {
+            if scrub {
               view.begin_tape_drag(bounds, event.position, full, DragTarget::Tape, window, cx);
               return;
             }
@@ -308,21 +356,31 @@ impl Review {
     let rail = rail.when(interactive && self.offscreen, |d| {
       d.child(self.measure_monitor("tape-navigator"))
     });
-    let clock_width = px(format_time(viewport.duration()).len() as f32 * 6.2);
+    let clock_width =
+      px(format_time(viewport.duration()).len() as f32 * if compact { 7.5 } else { 6.2 });
     let clock = |ms| {
       timecode(format_time(ms))
         .flex_none()
         .w(clock_width)
-        .text_size(px(10.))
+        .text_size(px(if compact { 12. } else { 10. }))
         .text_color(rgb(MUTED))
     };
     div()
       .flex()
-      .flex_none()
-      .h(px(HEIGHT))
+      .map(|bar| {
+        if compact {
+          bar.flex_1().min_w(px(0.)).h(px(24.))
+        } else {
+          bar.flex_none().h(px(HEIGHT))
+        }
+      })
       .items_center()
       .gap_2()
-      .child(clock(viewport.start()))
+      .child(if compact {
+        clock(position.unwrap_or_default()).text_color(rgb(ACCENT))
+      } else {
+        clock(viewport.start())
+      })
       .children(hidden_button)
       .child(rail)
       .child(clock(viewport.end()).text_right())

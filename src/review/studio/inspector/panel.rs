@@ -23,19 +23,9 @@ impl Review {
       return panel.child(changes);
     }
     if self.inspecting_layers() {
-      let rows = if height < px(610.) {
-        2
-      } else if height < px(790.) {
-        3
-      } else {
-        5
-      };
-      let contents = if let Some(selected) = self.scene_target() {
-        self.scene_panel(selected, rows, cx)
-      } else {
-        self.scene_gap_panel(rows, cx)
-      };
-      return panel.child(contents).child(self.output_panel(true, cx));
+      return panel
+        .child(self.layer_inspector(height, cx))
+        .child(self.output_panel(true, cx));
     }
     if let Some(details) = self.revision_details(cx) {
       return panel.child(details);

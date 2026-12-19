@@ -66,6 +66,7 @@ pub(super) struct Studio {
   source_matches: std::cell::RefCell<Option<browser::SourceMatches>>,
   pub(super) pool_focus: std::cell::Cell<Option<browser::PoolFocus>>,
   pub(super) hide_curves: bool,
+  pub(super) timeline_collapsed: bool,
   pub(super) volume_curve: bool,
   pub(super) transition_curve: bool,
   pub(super) clip_gain: bool,

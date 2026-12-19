@@ -150,6 +150,7 @@ fn values(p: Peaks) -> Value {
 impl Review {
   pub(super) fn mixer_visible(&self) -> bool {
     self.studio.mixer.open
+      && !self.timeline_collapsed()
       && self.preview.is_some()
       && self.tape.enabled
       && self.tape_duration() > 0

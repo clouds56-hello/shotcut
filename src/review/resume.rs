@@ -73,6 +73,8 @@ pub(crate) struct Workspace {
   grid_columns: grid::Columns,
   inspector_section: studio::Section,
   hide_curves: bool,
+  #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+  timeline_collapsed: bool,
 }
 
 impl Review {
@@ -242,6 +244,7 @@ impl Review {
       grid_columns: self.studio.grid_columns,
       inspector_section: self.studio.section,
       hide_curves: self.studio.hide_curves,
+      timeline_collapsed: self.studio.timeline_collapsed,
     })
   }
 
@@ -269,6 +272,7 @@ impl Review {
       self.layer_bookmarks.entry(sequence_id.clone()).or_default();
     }
     self.studio.hide_curves = saved.hide_curves;
+    self.studio.timeline_collapsed = saved.timeline_collapsed;
     self.resume_source = saved.source_viewer;
     saved.sequence_panels.restore(&mut self.studio.panels);
     let recording = self.restore_file_workspace(saved.files);

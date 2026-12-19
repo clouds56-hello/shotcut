@@ -2,6 +2,25 @@ use super::*;
 use crate::review::slider::Slider;
 
 impl Review {
+  pub(in crate::review) fn timeline_panel_button(&self, cx: &Context<Self>) -> Stateful<Div> {
+    let collapsed = self.timeline_collapsed();
+    let tip = if collapsed {
+      "Show timeline tracks    T"
+    } else {
+      "Collapse timeline to a scrub bar    T"
+    };
+    let button = icon_button("timeline-panel-toggle", Icon::PanelBottom, !collapsed, tip);
+    #[cfg(feature = "visual-tests")]
+    let button = button.when(self.offscreen, |b| {
+      b.child(self.measure_monitor("timeline-panel-toggle"))
+    });
+    if !self.can_resize_timeline() || self.active_panels().cinema {
+      button.opacity(0.4)
+    } else {
+      button.on_click(cx.listener(|v, _, w, cx| v.toggle_timeline_panel(w, cx)))
+    }
+  }
+
   pub(in crate::review::tape) fn pin_button(
     &self,
     id: &'static str,

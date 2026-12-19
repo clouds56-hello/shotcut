@@ -311,6 +311,8 @@ An agent can [inspect and apply a camera path](docs/effects.md), [set a speed ra
 
 Hover over a toolbar icon to see its action and keyboard shortcut, when available. A teal background marks an active toggle. Unavailable actions are dimmed.
 
+In a sequence, press **T** or click the bottom-panel icon between the two side-panel controls to give the picture more room. The timeline folds into a bar showing the shot, playhead and full duration. Click or drag on the bar to seek across the entire cut. The Media Pool and Inspector stay available, so you can check a layer with its eye button while watching the larger picture. Press **T** again to restore the tracks at their previous scale. This layout follows the workspace across tabs and relaunches.
+
 Select the text beside a thumbnail in **Media Pool** to open a different clip at its first frame. Filter by usage or image quality and search descriptions, sources, and notes. Click the refresh icon or press Command-R after changing the JSON files. The media pool and inspector can be hidden independently. Narrow windows show one side panel at a time.
 
 Move across a thumbnail to skim a clip. When paused, the viewer temporarily shows the sampled frame, source time, and a nearby marker note or clip description. During playback, only the thumbnail changes. The inspector, timeline, and marks stay on the selected clip. Move away or press Escape to dismiss the preview.
@@ -336,7 +338,7 @@ In Files, the viewer reads the visible part of the recording in sections, starti
 | N / Shift-N | Pause and write a note on the current frame or toggle the Notes panel |
 | Enter / Escape | Save a note or cancel writing |
 | [ / ] | Jump to the previous or next note |
-| T | Toggle File Tape in Files or Source Tape in Clips |
+| T | Show or collapse tracks in a sequence, toggle File Tape in Files or Source Tape in Clips |
 | W | Show or hide source and music waveforms |
 | Shift-W | Cycle source waveform height |
 | M | Choose a music file or toggle the current track |

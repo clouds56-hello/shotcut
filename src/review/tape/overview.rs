@@ -158,7 +158,8 @@ impl Review {
     // The range adds a duration, three actions and four gaps. Use the
     // same remaining width for the title, clocks, marks and zoom controls
     // so a wide window with extra actions can use a compact toolbar.
-    let mut toolbar_width = width;
+    let standalone = preview && self.project.is_none() && !self.comparison.active();
+    let mut toolbar_width = if standalone { width - px(36.) } else { width };
     if preview {
       if add_music.is_some() {
         toolbar_width -= px(38.);
@@ -1115,6 +1116,9 @@ impl Review {
               } else {
                 8.
               }))
+              .when(standalone, |bar| {
+                bar.child(tool(self.timeline_panel_button(cx)))
+              })
               .when(preview, |bar| {
                 bar.child(tool(self.timeline_options_button(cx)))
               })

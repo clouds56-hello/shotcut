@@ -43,6 +43,7 @@ pub(super) struct View {
   clip_gain: Option<bool>,
   mixer: Option<bool>,
   reset_mixer_peaks: Option<bool>,
+  timeline_collapsed: Option<bool>,
   timeline_options: Option<bool>,
   playback_options: Option<bool>,
   playback_resolution: Option<crate::session::PlaybackResolution>,
@@ -280,6 +281,7 @@ impl Review {
         || view.reset_mixer_peaks.is_some()
         || view.playback_resolution.is_some()
         || view.playback_options.is_some()
+        || view.timeline_collapsed.is_some()
         || view.timeline_options.is_some()
         || view.fixed_playhead.is_some()
         || view.snapping.is_some()
@@ -291,6 +293,20 @@ impl Review {
         || view.audio_height.is_some())
     {
       return Err("Open a sequence to inspect shots.".into());
+    }
+    let opening_track_tool = view.playback_options == Some(true)
+      || view.timeline_options == Some(true)
+      || view.mixer == Some(true);
+    if view.timeline_collapsed == Some(true) && opening_track_tool {
+      return Err("Show the timeline tracks before opening timeline tools.".into());
+    }
+    let collapsed = view
+      .timeline_collapsed
+      .or_else(|| opening_track_tool.then_some(false));
+    if collapsed.is_some_and(|state| state != self.studio.timeline_collapsed)
+      && !self.can_resize_timeline()
+    {
+      return Err("Finish the comparison or drag before resizing the timeline.".into());
     }
     if view.playback_options == Some(true) && view.timeline_options == Some(true) {
       return Err("Open either playback or timeline options.".into());
@@ -510,6 +526,9 @@ impl Review {
     }
     if let Some(enabled) = view.snapping {
       self.studio.disable_snapping = !enabled;
+    }
+    if let Some(state) = collapsed {
+      self.set_timeline_collapsed(state, cx);
     }
     if let Some(open) = view.timeline_options {
       self.set_timeline_options(open);

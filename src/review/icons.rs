@@ -10,6 +10,7 @@ pub(super) enum Icon {
   MoveLayer,
   Mesh,
   PanelLeft,
+  PanelBottom,
   Assets,
   Image,
   Import,
@@ -179,6 +180,7 @@ impl Icon {
 
   fn data(self) -> &'static [u8] {
     match self {
+      Self::PanelBottom => glyph!("M2 3h16v14H2z M2 12h16 M5 14.5h10"),
       Self::PanelLeft => glyph!("M2 3h16v14H2z M7 3v14 M4.5 6v8"),
       Self::Assets => glyph!(
         "M9 15H2V4h9 M2 13l4-4 3 3 M17 12V3l-4 1v10 M13 14a2 1.5 0 1 1-4 0 2 1.5 0 1 1 4 0 M17 12a2 1.5 0 1 1-4 0 2 1.5 0 1 1 4 0"

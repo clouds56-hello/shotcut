@@ -639,7 +639,6 @@ impl Review {
       "notes_width":panels.widths.notes, "panel_widths":layout,
       "library_columns":self.preview.as_ref().filter(|_|layout.media_pool>0 && !self.assets.open()).map(|_|self.studio.pool_mode.columns(layout.media_pool,self.studio.grid_columns)),
       "curves":self.preview.as_ref().map(|_| !self.studio.hide_curves),
-      "timeline_options":self.preview.as_ref().map(|_| self.studio.timeline_options),
       "timeline_thumbnails":self.preview.as_ref().map(|_| self.studio.tracks.thumbnails),
       "video_height":self.preview.as_ref().map(|_| self.studio.tracks.video_height),
       "audio_height":self.preview.as_ref().map(|_| self.studio.tracks.audio_height),
@@ -675,6 +674,8 @@ impl Review {
     view["volume_curve"] = json!(sequence.then_some(self.studio.volume_curve));
     view["audio_input"] = self.audio_input_state();
     view["video_input"] = self.video_input_state();
+    view["timeline_options"] = json!(sequence.then_some(self.studio.timeline_options));
+    view["timeline_collapsed"] = json!(sequence.then_some(self.timeline_collapsed()));
     view["playback_options"] = json!(sequence.then_some(self.studio.playback_options));
     view["playback_resolution"] = json!(sequence.then_some(self.studio.playback_resolution));
     view["transition_input"] = self.transition_input_state();
@@ -1131,7 +1132,7 @@ impl Review {
           "play_around":{"before_ms":transport::DEFAULT_ROLL_MS,"after_ms":transport::DEFAULT_ROLL_MS},
           "zoom":["fit","toggle_fit","clip","recording","center","frames","in","out"],"min_viewport_span_ms":tape::MIN_VIEWPORT_SPAN,
           "library_modes":["grid","list","index"],"pool_search":true,
-          "timeline_options":true,"fixed_playhead":true,"timeline_thumbnails":["filmstrip","head_tail","none"],
+          "timeline_thumbnails":["filmstrip","head_tail","none"],
           "track_heights":{"auto":0, "video":tape::Track::Video.bounds(),"audio":tape::Track::Audio.bounds()},
           "timeline_lanes":["video","source_audio","camera","speed","music"],"curves":true,
           "monitor_views":["program","source","framing","source_incoming","framing_incoming","source_follow","framing_follow"],
@@ -1236,6 +1237,9 @@ impl Review {
         });
         capabilities["playback_stats"] = Self::playback_capabilities();
         capabilities["playback_resolution"] = json!(["auto", "full", "half", "quarter"]);
+        capabilities["timeline_options"] = true.into();
+        capabilities["timeline_collapsed"] = true.into();
+        capabilities["fixed_playhead"] = true.into();
         capabilities["playback_options"] = true.into();
         capabilities["transition"] = json!({
           "kinds":["cut","dissolve","fade","whip","blur"],"duration_units":["duration_ms","duration_frames"],

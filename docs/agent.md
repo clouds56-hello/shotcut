@@ -884,6 +884,8 @@ Before a write, you can pass the reviewed timeline's `cursor.timeline` as `if_ti
 
 ## Review and transport
 
+Use `{"op":"view","timeline_collapsed":true}` in a sequence to keep the picture, Media Pool and Inspector above a full-length scrub bar. Read `state.view.timeline_collapsed` for the current setting. Send `false` to restore the tracks. Track zoom, the fixed playhead, audio and edit history are independent of this preference. The full-length bar always seeks, including on cuts shorter than the minimum zoom span. Opening the mixer or either timeline or playback options restores the tracks. Requests to collapse and open one of those tools together fail before applying any change. A cut comparison temporarily needs the expanded tracks.
+
 Use `capabilities.preview_visibility` to check support for the same temporary overrides as the timeline and Inspector eyes. Read IDs with `scene.list`. Each `view` request replaces both maps on the open sequence. A value of `true` shows that input and `false` hides it. An upper placement needs both its track and its own switch on. Use `primary` for V1.
 
 ```jsonl

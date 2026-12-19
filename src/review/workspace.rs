@@ -226,6 +226,9 @@ impl Review {
       .gap_1()
       .flex_none()
       .child(toggle("media-pool-toggle", "Media Pool", true, pool))
+      .when(self.preview.is_some(), |bar| {
+        bar.child(self.timeline_panel_button(cx))
+      })
       .child(toggle("inspector-toggle", "Inspector", false, inspector))
   }
 
@@ -768,6 +771,10 @@ impl Render for Review {
                         });
                         this
                           .when(self.tape.enabled, |stack| {
+                            if self.timeline_collapsed() {
+                              return stack
+                                .child(self.timeline_input(self.compact_timeline(width, cx), cx));
+                            }
                             let tape = self.tape_overview(width, viewport.height, window, cx);
                             let tape = self.timeline_input(tape, cx);
                             stack.child(self.comparison_tracks(

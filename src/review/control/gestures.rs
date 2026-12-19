@@ -664,6 +664,7 @@ impl Review {
       "mesh-key-enter" => (Some("enter"), None),
       "mesh-next-key" => (Some("right"), None),
       "mesh-escape" => (Some("escape"), None),
+      "key-t" => (Some("t"), None),
       "key-transition" => (Some("cmd-t"), None),
       "key-b" => (Some("b"), None),
       "key-g" => (Some("g"), None),

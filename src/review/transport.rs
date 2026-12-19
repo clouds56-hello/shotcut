@@ -407,6 +407,7 @@ impl Review {
           | "g"
           | "s"
           | "b"
+          | "t"
           | "f"
           | "c"
           | "j"
@@ -509,6 +510,7 @@ impl Review {
         }
         "b" if !event.is_held && !self.comparison.active() => self.hold_original(true, cx),
         "f" if !event.is_held => self.toggle_cinema(window, cx),
+        "t" if self.preview.is_some() && !event.is_held => self.toggle_timeline_panel(window, cx),
         "t" if !event.is_held => self.toggle_tape(window, cx),
         "s" if !event.is_held => self.toggle_skim(window, cx),
         "v" if !event.is_held => self.toggle_pool_view(window, cx),

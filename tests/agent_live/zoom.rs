@@ -313,3 +313,47 @@ fn overview_magnifies_without_changing_the_picture_or_shifting_transport() {
   assert_eq!(v.state["view"]["viewport"], json!(240..1240));
   assert_eq!(v.state["source_ms"], 740);
 }
+
+#[cfg(feature = "visual-tests")]
+#[test]
+#[ignore = "clicks the compact timeline and checks the monitor on a narrow screen"]
+fn compact_timeline_seeks_without_changing_the_edit_or_track_zoom() {
+  let (_dir, mut v) = setup();
+  let press = |control: &str| json!({"op":"test_monitor","control":control});
+  v.reject(json!({"op":"view","timeline_collapsed":true}));
+  v.change(json!({"op":"project","action":"open","sequence_id":"first"}));
+  v.change(json!({"op":"view","inspector":true,"media_pool":false,"inspector_width":250,"zoom":"frames","snapping":false}));
+  let before = v.timeline();
+  let music = v.state["music"].clone();
+  let height = play_button_y(&v, &v.capture());
+  let span = v.state["view"]["viewport_span_ms"].clone();
+  assert_eq!(v.state["view"]["timeline_collapsed"], false);
+  v.change(press("timeline-panel-toggle"));
+  assert_eq!(v.state["view"]["timeline_collapsed"], true);
+  assert_eq!(v.state["tape_ms"], 0);
+  assert!(play_button_y(&v, &v.capture()) > height + 80);
+  assert_eq!(v.state["view"]["inspector"], true);
+  assert_eq!(v.state["music"], music);
+  v.change(press("tape-navigator"));
+  assert_eq!(v.state["tape_ms"], 680);
+  assert_eq!(v.state["shot_id"], "cutaway");
+  assert_eq!(v.state["view"]["viewport_span_ms"], span);
+  let drag = |px| json!({"op":"test_monitor","control":"tape-navigator","drag_px":px});
+  v.change(drag(173));
+  let end = v.state["tape_ms"].as_u64().unwrap();
+  assert!(end > 950 && end < 1300, "{end}");
+  v.change(press("key-t"));
+  assert_eq!(v.state["view"]["timeline_collapsed"], false);
+  assert_eq!(v.state["view"]["viewport_span_ms"], span);
+  assert_eq!(v.state["tape_ms"], end);
+  assert_eq!(play_button_y(&v, &v.capture()), height);
+  v.change(json!({"op":"view","fixed_playhead":true,"timeline_collapsed":true}));
+  v.change(press("tape-navigator"));
+  assert_eq!(v.state["tape_ms"], 680);
+  v.change(press("timeline-panel-toggle"));
+  assert_eq!(v.state["view"]["timeline_collapsed"], false);
+  assert_eq!(v.state["view"]["fixed_playhead"], true);
+  assert_eq!(v.state["view"]["viewport_span_ms"], span);
+  assert_eq!(v.timeline()["timeline_id"], before["timeline_id"]);
+  assert_eq!(v.state["edit"]["draft_sequences"], json!([]));
+}
