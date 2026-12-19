@@ -234,7 +234,11 @@ fn read_only(command: &Value) -> bool {
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 enum Command {
   #[cfg(feature = "visual-tests")]
-  WindowFrame {},
+  WindowFrame {
+    // Consumed by the offscreen draw loop before dispatch.
+    #[serde(rename = "wait_previews")]
+    _wait_previews: Option<bool>,
+  },
   #[cfg(feature = "visual-tests")]
   TestMotionKey(gestures::MotionGesture),
   #[cfg(feature = "visual-tests")]
@@ -431,7 +435,8 @@ impl Review {
             }
           }
           let until = Instant::now() + Duration::from_secs(2);
-          while Instant::now() < until
+          while command["wait_previews"] != false
+            && Instant::now() < until
             && cx
               .update(|window, cx| {
                 draw_offscreen(window, cx);
@@ -1457,7 +1462,7 @@ impl Review {
         self.test_grid_slider(start, end, reset, window, cx)?
       }
       #[cfg(feature = "visual-tests")]
-      Command::WindowFrame {} => {
+      Command::WindowFrame { .. } => {
         if !(self.offscreen || window.is_visible()) || !self.agent_settled(true) {
           return Err("Wait for a settled visible or offscreen viewer.".into());
         }

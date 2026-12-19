@@ -595,7 +595,10 @@ fn offscreen_renders_without_activation_or_writing_a_session() {
     image
   };
   viewer.change(json!({"op":"effects","action":"view","view":"framing"}));
+  let partial = viewer.call(json!({"op":"window_frame","wait_previews":false}));
+  assert!(partial["data"]["previews_pending"].is_boolean());
   let fit = capture(&viewer);
+  assert_eq!(partial["data"]["width"], fit.width());
   viewer.change(json!({"op":"view","viewer_zoom":3.}));
   let detail = capture(&viewer);
   assert_eq!(fit.dimensions(), detail.dimensions());

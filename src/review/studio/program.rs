@@ -11,7 +11,9 @@ use std::{
 };
 
 const WIDTH: u32 = 320;
-const WORKERS: usize = 2;
+// Reading a finished poster should never queue behind an expensive cut.
+const RENDERS: usize = 3;
+const LOOKUPS: usize = 16;
 const CAPACITY: usize = 128;
 const RECHECK: Duration = Duration::from_secs(5);
 
@@ -29,9 +31,48 @@ pub(super) struct Posters(Rc<RefCell<Cache>>);
 #[derive(Default)]
 struct Cache {
   cut: Option<Cut>,
-  loading: HashSet<Tile>,
+  jobs: Jobs,
   images: HashMap<String, (u64, Image)>,
   clock: u64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Work {
+  Lookup,
+  Render,
+}
+
+#[derive(Default)]
+struct Jobs {
+  active: HashSet<Tile>,
+  renders: usize,
+}
+
+impl Jobs {
+  // Do not queue renders for cards the person might have scrolled past.
+  // Each completion lets the next prepaint choose the current visible cards.
+  fn start(&mut self, tile: Tile, miss: bool) -> Option<Work> {
+    if self.active.contains(&tile) {
+      return None;
+    }
+    let job = if self.renders < RENDERS {
+      self.renders += 1;
+      Work::Render
+    } else if !miss && self.active.len() - self.renders < LOOKUPS {
+      Work::Lookup
+    } else {
+      return None;
+    };
+    self.active.insert(tile);
+    Some(job)
+  }
+
+  fn finish(&mut self, tile: Tile, job: Work) {
+    self.active.remove(&tile);
+    if job == Work::Render {
+      self.renders -= 1;
+    }
+  }
 }
 
 struct Cut {
@@ -94,6 +135,7 @@ fn decode(
   plan: &render::Plan,
   Tile { at, view }: Tile,
   known: HashSet<String>,
+  work: Work,
   cache_dir: Option<&std::path::Path>,
 ) -> Result<(String, Option<Image>), String> {
   let key = plan.preview_key(at, WIDTH, view)?;
@@ -104,6 +146,8 @@ fn decode(
   let miss = cached.is_none();
   let frame = if let Some(frame) = cached {
     frame
+  } else if work == Work::Lookup {
+    return Ok((key, None));
   } else {
     let renderer = render::Renderer::preview(plan, WIDTH)?;
     renderer.paused(at, view, &AtomicBool::new(false))?.0
@@ -120,7 +164,7 @@ fn decode(
 impl Posters {
   #[cfg(feature = "visual-tests")]
   pub(super) fn pending(&self) -> bool {
-    !self.0.borrow().loading.is_empty()
+    !self.0.borrow().jobs.active.is_empty()
   }
 
   // Run only for prepainted cards. A uniform list measures row zero even
@@ -130,11 +174,10 @@ impl Posters {
       return;
     }
     let mut cache = self.0.borrow_mut();
-    if cache.loading.len() >= WORKERS || cache.loading.contains(&tile) {
-      return;
-    }
-    if let Some(s) = cache.sample(v, tile)
-      && s.checked.elapsed() < RECHECK
+    let recent = cache
+      .sample(v, tile)
+      .filter(|s| s.checked.elapsed() < RECHECK);
+    if let Some(s) = recent
       && s
         .key
         .as_ref()
@@ -142,6 +185,10 @@ impl Posters {
     {
       return;
     }
+    let miss = recent.is_some();
+    let Some(work) = cache.jobs.start(tile, miss) else {
+      return;
+    };
     if cache.cut.as_ref().is_none_or(|c| !c.matches(v)) {
       cache.cut = Some(Cut {
         token: v.tape.picture_token().clone(),
@@ -158,17 +205,17 @@ impl Posters {
     let token = cut.token.clone();
     let epochs = (cut.library, cut.files);
     let known = cache.images.keys().cloned().collect();
-    cache.loading.insert(tile);
     drop(cache);
     let shared = self.0.clone();
-    let task =
-      cx.background_spawn(async move { decode(plan?.as_ref(), tile, known, cache_dir.as_deref()) });
+    let task = cx.background_spawn(async move {
+      decode(plan?.as_ref(), tile, known, work, cache_dir.as_deref())
+    });
     window
       .spawn(cx, async move |cx| {
         let result = task.await;
         let _ = cx.update(|window, cx| {
           let mut cache = shared.borrow_mut();
-          cache.loading.remove(&tile);
+          cache.jobs.finish(tile, work);
           let key = result.map(|(key, frame)| {
             if let Some(image) = frame
               && let Some(old) = cache.insert(key.clone(), image)
@@ -177,6 +224,9 @@ impl Posters {
             }
             key
           });
+          // A known miss needs no paint while every render slot is in use.
+          let waiting = cache.jobs.renders == RENDERS
+            && key.as_ref().is_ok_and(|k| !cache.images.contains_key(k));
           if let Some(cut) = cache.cut.as_mut()
             && Arc::ptr_eq(&cut.token, &token)
             && (cut.library, cut.files) == epochs
@@ -189,7 +239,9 @@ impl Posters {
               },
             );
           }
-          window.refresh();
+          if !waiting {
+            window.refresh();
+          }
         });
       })
       .detach();
@@ -245,5 +297,38 @@ impl Review {
       Some(Err(e)) => (base.child(Icon::ImageOff.glyph(GOLD)), Some(e)),
       None => (base.child(Icon::Pending.glyph(MUTED)), None),
     }
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  #[test]
+  fn cached_cards_bypass_busy_renderers_and_misses_wait_for_the_next_paint() {
+    let tile = |n: usize| Tile {
+      at: n as u64,
+      view: View::Program,
+    };
+    let mut jobs = Jobs::default();
+    for i in 0..RENDERS {
+      assert_eq!(jobs.start(tile(i), false), Some(Work::Render));
+    }
+    assert_eq!(jobs.start(tile(0), false), None);
+    let cold = tile(RENDERS + LOOKUPS);
+    assert_eq!(jobs.start(cold, true), None);
+    for i in RENDERS..RENDERS + LOOKUPS {
+      assert_eq!(jobs.start(tile(i), false), Some(Work::Lookup));
+    }
+    assert_eq!(jobs.start(cold, false), None);
+    jobs.finish(tile(RENDERS), Work::Lookup);
+    assert_eq!(jobs.start(tile(RENDERS), true), None);
+    assert_eq!(jobs.start(cold, false), Some(Work::Lookup));
+    jobs.finish(tile(0), Work::Render);
+    assert_eq!(jobs.start(cold, false), None);
+    // Choose a new visible miss. Nothing schedules the scrolled-away card.
+    assert_eq!(jobs.start(tile(100), true), Some(Work::Render));
+    assert_eq!(jobs.active.len(), RENDERS + LOOKUPS);
+    assert_eq!(jobs.renders, RENDERS);
   }
 }

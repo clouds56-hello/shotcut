@@ -1,6 +1,6 @@
-//! A disposable, bounded cache for expensive composited posters. Two slots
-//! per bucket allow the last two edits to coexist. Missing, stale, short or
-//! damaged entries fall back to the same renderer as a cold start.
+//! A disposable, bounded cache for expensive composited posters. Each key
+//! has two possible buckets, so crowded chapters can use spare slots without
+//! losing older edits or increasing the limit. Verify every byte on read.
 use super::WIDTH;
 use crate::render::Frame;
 use sha2::{Digest, Sha256};
@@ -15,7 +15,7 @@ const BYTES: usize = (WIDTH * HEIGHT * 4) as usize;
 const HEADER: usize = 64 + 32;
 const SIZE: u64 = (HEADER + BYTES) as u64;
 
-fn slots(root: &Path, key: &str) -> Option<[PathBuf; 2]> {
+fn slots(root: &Path, key: &str) -> Option<[PathBuf; 4]> {
   if key.len() != 64
     || !key.bytes().all(|c| c.is_ascii_hexdigit())
     || !root.symlink_metadata().ok()?.is_dir()
@@ -24,7 +24,14 @@ fn slots(root: &Path, key: &str) -> Option<[PathBuf; 2]> {
   }
   // 256 pairs of 320x180 BGRA images take at most 113 MiB.
   let bucket = &key[..2];
-  Some(["a", "b"].map(|suffix| root.join(format!("v1-{bucket}-{suffix}.poster"))))
+  let alternate = &key[2..4];
+  let slot = |prefix, suffix| root.join(format!("v1-{prefix}-{suffix}.poster"));
+  Some([
+    slot(bucket, "a"),
+    slot(bucket, "b"),
+    slot(alternate, "a"),
+    slot(alternate, "b"),
+  ])
 }
 
 fn checksum(key: &str, bytes: &[u8]) -> [u8; 32] {
@@ -68,21 +75,28 @@ pub(super) fn store(root: &Path, key: &str, frame: &Frame) -> Option<()> {
     return None;
   }
   let paths = slots(root, key)?;
+  let mut tmp = tempfile::NamedTempFile::new_in(root).ok()?;
+  tmp.write_all(key.as_bytes()).ok()?;
+  tmp.write_all(&checksum(key, &frame.bgra)).ok()?;
+  tmp.write_all(&frame.bgra).ok()?;
   let mut oldest = None;
   for path in &paths {
     let modified = match path.symlink_metadata() {
-      Ok(m) if m.is_file() => Some(m.modified().ok()?),
-      Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+      Ok(m) if m.is_file() => m.modified().ok()?,
+      Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+        // A parallel renderer may have claimed the same empty slot.
+        match tmp.persist_noclobber(path) {
+          Ok(_) => return Some(()),
+          Err(e) => tmp = e.file,
+        }
+        continue;
+      }
       _ => continue,
     };
     if oldest.as_ref().is_none_or(|(last, _)| modified < *last) {
       oldest = Some((modified, path));
     }
   }
-  let mut tmp = tempfile::NamedTempFile::new_in(root).ok()?;
-  tmp.write_all(key.as_bytes()).ok()?;
-  tmp.write_all(&checksum(key, &frame.bgra)).ok()?;
-  tmp.write_all(&frame.bgra).ok()?;
   tmp.persist(oldest?.1).ok()?;
   Some(())
 }
@@ -90,6 +104,33 @@ pub(super) fn store(root: &Path, key: &str, frame: &Frame) -> Option<()> {
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  #[test]
+  fn concurrent_posters_can_overflow_a_shared_bucket_without_evicting_each_other() {
+    let d = tempfile::tempdir().unwrap();
+    let root = d.path();
+    let key = |i: u8| format!("f0{i:02x}{}", "a".repeat(60));
+    let count = 12;
+    let ready = std::sync::Barrier::new(count as usize);
+    std::thread::scope(|scope| {
+      for i in 0..count {
+        let ready = &ready;
+        scope.spawn(move || {
+          let frame = Frame {
+            width: WIDTH,
+            height: HEIGHT,
+            bgra: vec![i; BYTES],
+          };
+          ready.wait();
+          store(root, &key(i), &frame).unwrap();
+        });
+      }
+    });
+    for i in 0..count {
+      assert_eq!(load(root, &key(i)).unwrap().bgra, vec![i; BYTES]);
+    }
+    assert_eq!(fs::read_dir(root).unwrap().count(), count as usize);
+  }
 
   #[test]
   fn poster_slots_check_the_full_input_key_and_all_pixels() {
