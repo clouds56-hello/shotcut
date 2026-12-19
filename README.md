@@ -197,13 +197,17 @@ Open a sequence to see the Media Pool, the timeline viewer, the Inspector and th
 
 | Tab | One item represents | Open an item |
 | --- | --- | --- |
-| **Program** (screen with a play symbol) | The composited picture at the middle of each shot's dominant output interval. | Seek to the pictured time in Program. Option-click to load the corresponding V1 frame in Source. |
+| **Program** (screen with a play symbol) | One composited picture per shot. A layer search follows the matching frame. | Seek to the pictured time in Program. Shift-click a single layer match to inspect it. Option-click to load the corresponding V1 frame in Source. |
 | **In cut** or **V1** | The original input for a placement in timeline order. Repeated uses appear separately. | Seek to that shot. |
 | **Layers** | One placement above V1, including hidden inputs. | Inspect the layer. Option-click to seek to its poster when available. |
 | **Clips** | A saved range within a recording. Each clip appears once. | Review the saved range on the Clips page. |
 | **Files** | A complete recording, including files with no saved clips. | Review the whole file on the Files page. The current recording opens at the matching frame. |
 
-Use **Program** to find a shot by its finished appearance, especially when V1 is a background plate. The thumbnails include camera moves, color, speed changes, transitions and upper layers. Temporary visibility and solo switches stay in the viewer. Search by shot, source, sample time or an active layer's name and ID. Hover a narrow V1 cell to compare its source and the edited picture side by side when the shot has visual changes.
+Use **Program** to find a shot by its finished appearance, especially when V1 is a background plate. The thumbnails include camera moves, color, speed changes, transitions and upper layers. Temporary visibility and solo switches stay in the viewer. Search by shot, source, sample time or a layer's name and ID.
+
+For a short title, try a track and a number together, such as **V3 12**. A track badge identifies the matching input on each thumbnail. Search covers the whole interval where each shot leads the edit. It keeps the midpoint when it matches and otherwise shows a frame inside the match. In an open Layers inspector a click follows a single matching input. Shift-click opens the inspector as well. During A/B the pool follows the selected picture and its revision.
+
+Hover a narrow V1 cell to compare its source and the edited picture side by side when the shot has visual changes.
 
 Click a recording's **clip count** in the grid or list to see just those clips in source order. The sequence stays open. Search within that recording or click the × beside its name to remove the filter. **Match source** takes the current frame back to **Clips**.
 

@@ -187,7 +187,7 @@ impl Review {
             clip["shot"] = json!(row + 1);
             clip["retained"] = json!(self.tape.shot_range(row));
             if program {
-              clip["program"] = self.program_sample_info(row);
+              clip["program"] = self.program_sample_info(row, cx);
             }
           }
         }

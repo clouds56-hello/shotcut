@@ -1,7 +1,9 @@
 //! One composited picture per shot, indexed by output time. The V1 clip
 //! remains addressable even when the authored scene hides it completely.
+mod search;
 use super::*;
 use crate::scene::Source;
+pub(super) use search::Match;
 use serde_json::{Value, json};
 use std::sync::Arc;
 
@@ -12,6 +14,9 @@ struct Layer<'a> {
   name: &'a str,
   placement_id: &'a str,
   label: String,
+  start_ms: u64,
+  end_ms: u64,
+  local_ms: u64,
   animation_id: Option<&'a str>,
 }
 
@@ -28,13 +33,16 @@ impl Review {
         .iter()
         .enumerate()
         .filter_map(move |(index, t)| {
-          let (p, _, _) = t.active_at(at)?;
+          let (p, local_ms, _) = t.active_at(at)?;
           Some(Layer {
             number: index + 2,
             track: &t.id,
             name: &t.name,
             placement_id: &p.id,
             label: scene::source_label(&p.source),
+            start_ms: p.start_ms,
+            end_ms: p.end_ms,
+            local_ms,
             animation_id: match &p.source {
               Source::Animation { animation } => Some(&animation.id),
               _ => None,
@@ -44,8 +52,17 @@ impl Review {
     })
   }
 
-  pub(in crate::review) fn program_sample_info(&self, row: usize) -> Value {
-    let at = self.program_time(row);
+  fn program_sample(&self, row: usize, cx: &App) -> (u64, Option<Match>) {
+    let default = self.program_time(row);
+    let found = self.program_match(row, cx);
+    (
+      found.as_ref().map_or(default, |hit| hit.time(default)),
+      found,
+    )
+  }
+
+  pub(in crate::review) fn program_sample_info(&self, row: usize, cx: &App) -> Value {
+    let (at, found) = self.program_sample(row, cx);
     let primary = self
       .tape
       .recipe
@@ -55,44 +72,8 @@ impl Review {
     json!({
       "tape_ms":at,
       "source_ms":self.tape.timing().source_ms(row, at),
-      "primary_active":primary,
+      "primary_active":primary, "match":found,
       "layers":self.program_layers(at).collect::<Vec<_>>(),
-    })
-  }
-
-  pub(super) fn program_matches(&self, row: usize, terms: &[&str]) -> bool {
-    let key = self.visible[row];
-    let at = self.program_time(row);
-    let stamp = format_time(at);
-    let title = self.shot_id(key).to_lowercase();
-    let clip = &self.search_index[self.tape.placements.source(key)];
-    let layers: Vec<_> = self
-      .program_layers(at)
-      .map(|p| {
-        (
-          p.number,
-          format!(
-            "{} {} {} {} {}",
-            p.track,
-            p.name,
-            p.placement_id,
-            p.label,
-            p.animation_id.unwrap_or_default()
-          )
-          .to_lowercase(),
-        )
-      })
-      .collect();
-    terms.iter().all(|term| {
-      if let Some(n) = term.strip_prefix('v').and_then(|s| s.parse::<usize>().ok()) {
-        return n == 1 || layers.iter().any(|(track, _)| *track == n);
-      }
-      (term.contains([':', '.']) && stamp.contains(term))
-        || layers::matches_term(&title, term)
-        || layers::matches_term(clip, term)
-        || layers
-          .iter()
-          .any(|(_, text)| layers::matches_term(text, term))
     })
   }
 
@@ -130,11 +111,12 @@ impl Review {
     &self,
     row: usize,
     layout: PoolGrid,
+    cx: &App,
     entity: &Entity<Self>,
   ) -> Option<Stateful<Div>> {
     let key = *self.visible.get(row)?;
     let index = self.tape.placements.source(key);
-    let at = self.program_time(row);
+    let (at, found) = self.program_sample(row, cx);
     let source_ms = self.tape.timing().source_ms(row, at);
     let stamp = format_time(at);
     let title = self.shot_id(key).to_owned();
@@ -142,9 +124,25 @@ impl Review {
     let (picture, failure) = self.shot_poster(at, View::Program, entity);
     let clip = self.clip_at(key);
     let layers: Vec<_> = self.program_layers(at).collect();
-    let subtitle = layers
-      .iter()
-      .find(|l| l.animation_id.is_some())
+    let matched = |l: &Layer<'_>| {
+      found
+        .as_ref()
+        .is_some_and(|hit| hit.placement_ids.iter().any(|id| id == l.placement_id))
+    };
+    let matches: Vec<_> = layers.iter().filter(|l| matched(l)).collect();
+    let inspect = (!self.comparing_versions() && matches.len() == 1)
+      .then(|| matches[0].placement_id.to_string());
+    let badge = matches.first().map(|layer| {
+      if matches.len() == 1 {
+        format!("V{}", layer.number)
+      } else {
+        format!("V{} +{}", layer.number, matches.len() - 1)
+      }
+    });
+    let subtitle = matches
+      .first()
+      .copied()
+      .or_else(|| layers.iter().find(|l| l.animation_id.is_some()))
       .or_else(|| layers.last())
       .map_or_else(
         || {
@@ -171,11 +169,20 @@ impl Review {
       clip.recording_name(),
       source_time
     );
+    if let Some(hit) = &found {
+      tip.push_str(&format!(
+        "\nMatch  ·  {} – {}",
+        format_time(hit.start_ms),
+        format_time(hit.end_ms)
+      ));
+    }
     for l in &layers {
       let label: String = l.label.chars().take(54).collect();
       tip.push_str(&format!(
-        "\nV{}  ·  {}  ·  {label}",
-        l.number, l.placement_id
+        "\n{}V{}  ·  {}  ·  {label}",
+        if matched(l) { "→ " } else { "" },
+        l.number,
+        l.placement_id
       ));
     }
     if let Some(error) = &failure {
@@ -185,7 +192,25 @@ impl Review {
       tip.push_str("\nPreview switches only affect the viewer");
     }
     tip.push_str("\nClick to seek  ·  Option-click to load V1 in Source");
-    let thumbnail = layout.thumbnail(picture, Some(&stamp), selected);
+    if let Some(id) = &inspect {
+      tip.push_str(&format!("\nShift-click to inspect {id}"));
+    }
+    let thumbnail = layout
+      .thumbnail(picture, Some(&stamp), selected)
+      .when_some(badge, |d, b| {
+        d.child(
+          div()
+            .absolute()
+            .top(px(2.))
+            .left(px(2.))
+            .px_1()
+            .rounded(px(2.))
+            .text_color(rgb(ACCENT))
+            .bg(gpui::rgba(0x0b0c0ee6))
+            .text_size(px(10.))
+            .child(b),
+        )
+      });
     #[cfg(feature = "visual-tests")]
     let thumbnail = thumbnail.child(self.measure_pool_thumbnail(row));
     let name = div()
@@ -248,7 +273,10 @@ impl Review {
     let weak = entity.downgrade();
     Some(item.on_click(move |event, w, cx| {
       let _ = weak.update(cx, |v, cx| {
-        if !Arc::ptr_eq(v.tape.picture_token(), &token) || v.studio.scope != Scope::Program {
+        if !Arc::ptr_eq(v.tape.picture_token(), &token)
+          || v.studio.scope != Scope::Program
+          || v.program_match(row, cx) != found
+        {
           return;
         }
         let result = v.require_sequence_seek().and_then(|()| {
@@ -258,6 +286,12 @@ impl Review {
           v.select_timeline(cx);
           v.prepare_monitor_view(View::Program);
           v.seek_tape(at, 0., cx);
+          if let Some(id) = &inspect
+            && (event.modifiers().shift || (v.inspecting_layers() && v.active_panels().inspector))
+            && !v.comparing_versions()
+          {
+            v.select_layer(id.clone(), w, cx);
+          }
           Ok(())
         });
         v.finish_navigation(result, w, cx);

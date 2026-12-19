@@ -132,6 +132,7 @@ pub(super) struct SourceMatches {
   query: String,
   picture: Option<std::sync::Arc<()>>,
   rows: Rc<Vec<usize>>,
+  program: std::collections::BTreeMap<usize, program::Match>,
 }
 
 impl Studio {
@@ -209,6 +210,7 @@ impl Review {
         return cached.rows.clone();
       }
       let terms: Vec<_> = query.split_whitespace().collect();
+      let mut program = std::collections::BTreeMap::new();
       let matches = |&row: &usize| {
         if terms.is_empty() {
           return true;
@@ -216,9 +218,6 @@ impl Review {
 
         if scope == Scope::Files {
           return self.recording_matches(row, &terms);
-        }
-        if scope == Scope::Program {
-          return self.program_matches(row, &terms);
         }
         let (index, label) = if used {
           let key = self.visible[row];
@@ -233,7 +232,9 @@ impl Review {
           .iter()
           .all(|term| label.contains(term) || self.search_index[index].contains(term))
       };
-      let rows = Rc::new(if let Some(name) = recording {
+      let rows = Rc::new(if scope == Scope::Program {
+        self.program_rows(&query, &mut program)
+      } else if let Some(name) = recording {
         self
           .files
           .find(name)
@@ -255,6 +256,7 @@ impl Review {
           query,
           picture: (scope == Scope::Program).then(|| self.tape.picture_token().clone()),
           rows: rows.clone(),
+          program,
         }));
       }
       rows
@@ -651,7 +653,7 @@ impl Review {
         let key = *self.visible.get(row)?;
         (Some(key), self.tape.placements.source(key))
       }
-      Scope::Program => return self.program_pool_item(row, layout, entity),
+      Scope::Program => return self.program_pool_item(row, layout, cx, entity),
       Scope::Layers => return self.layer_pool_item(row, layout, window, cx, entity),
       Scope::All => (None, row),
       Scope::Files => return self.recording_item(row, layout, window, cx, entity),

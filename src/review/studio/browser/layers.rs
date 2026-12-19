@@ -12,6 +12,24 @@ pub(in crate::review::studio) struct LayerSources {
   rows: std::collections::HashMap<String, usize>,
 }
 
+// In scripts that do not require spaces between words, a trailing number
+// often names a caption. Preserve IDs, timecodes and alphanumeric filenames.
+pub(super) fn search_terms(query: &str) -> impl Iterator<Item = &str> {
+  query
+    .split_whitespace()
+    .flat_map(|term| {
+      let label = term.trim_end_matches(|c: char| c.is_ascii_digit());
+      let split =
+        label.len() < term.len() && label.ends_with(|c: char| !c.is_ascii() && c.is_alphabetic());
+      if split {
+        [Some(label), Some(&term[label.len()..])]
+      } else {
+        [Some(term), None]
+      }
+    })
+    .flatten()
+}
+
 pub(super) fn matches_term(text: &str, term: &str) -> bool {
   // A bare number finds a whole number in an ID or caption. Do not
   // mistake it for the fractional part of an unrelated timecode.
@@ -24,6 +42,24 @@ pub(super) fn matches_term(text: &str, term: &str) -> bool {
     || (!term.is_ascii()
       && term.bytes().any(|b| b.is_ascii_digit())
       && text.split_whitespace().collect::<String>().contains(term))
+}
+
+pub(super) fn search_text(t: &Track, p: &Placement) -> String {
+  let kind = scene::source_label(&p.source);
+  let hidden = if t.hidden || p.surface.hidden {
+    "hidden"
+  } else {
+    ""
+  };
+  let extra = match &p.source {
+    Source::Animation { animation } => animation.id.as_str(),
+    Source::Text { .. } => "text",
+    Source::Frames { files, .. } if files.len() == 1 => "image frames rgba",
+    Source::Frames { .. } => "frames",
+    Source::Sequence { .. } => "sequence",
+    _ => "",
+  };
+  format!("{} {} {} {kind} {extra} {hidden}", t.id, t.name, p.id).to_lowercase()
 }
 
 impl Review {
@@ -79,7 +115,7 @@ impl Review {
   ) -> PoolRows {
     let mut numbers = vec![];
     let mut terms = vec![];
-    for term in query.split_whitespace() {
+    for term in search_terms(query) {
       if let Some(digits) = term.strip_prefix('v')
         && digits.bytes().all(|b| b.is_ascii_digit())
         && let Ok(n) = digits.parse::<usize>()
@@ -102,25 +138,7 @@ impl Review {
           continue;
         }
         if !terms.is_empty() {
-          let kind = scene::source_label(&p.source);
-          let hidden = if t.hidden || p.surface.hidden {
-            "hidden"
-          } else {
-            ""
-          };
-          let extra = match &p.source {
-            Source::Animation { animation } => animation.id.as_str(),
-            Source::Text { .. } => "text",
-            Source::Frames { files, .. } if files.len() == 1 => "image frames rgba",
-            Source::Frames { .. } => "frames",
-            Source::Sequence { .. } => "sequence",
-            _ => "",
-          };
-          let haystack = format!(
-            "v{number} {} {} {} {kind} {extra} {hidden}",
-            t.id, t.name, p.id
-          )
-          .to_lowercase();
+          let haystack = search_text(t, p);
           let times =
             search_time.then(|| format!("{} {}", format_time(p.start_ms), format_time(p.end_ms)));
           let clip = self

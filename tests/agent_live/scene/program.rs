@@ -50,7 +50,12 @@ fn program_cards_follow_the_edit_independently_of_preview_eyes_and_solo() {
   let timeline = v.timeline();
   let edit = v.state["edit"].clone();
   assert_eq!(v.state["view"]["library_scope"], "program");
-  for query in ["room 44 v2", "00:00.620", "cutaway"] {
+  // The shelf extends into the last 20 ms of shot one, too.
+  v.change(json!({"op":"view","library_query":"room 44 v2"}));
+  let partial = v.call(json!({"op":"clips","pool":true}));
+  assert_eq!(partial["data"]["total"], 2);
+  assert_eq!(partial["data"]["clips"][0]["program"]["tape_ms"], 310);
+  for query in ["room 44 v2 cutaway", "00:00.620", "cutaway"] {
     v.change(json!({"op":"view","library_query":query}));
     let shot = sample(&v);
     assert_eq!(shot["shot"], 2);
@@ -101,6 +106,11 @@ fn program_cards_follow_the_edit_independently_of_preview_eyes_and_solo() {
     0
   );
   v.change(json!({"op":"project","action":"open","sequence_id":"first"}));
+  assert_eq!(
+    v.call(json!({"op":"clips","pool":true}))["data"]["total"],
+    2
+  );
+  v.change(json!({"op":"view","library_query":"reading cutaway"}));
   assert_eq!(sample(&v)["shot"], 2);
   poster(&v, [255, 0, 0]);
 }
@@ -207,4 +217,130 @@ fn program_poster_tracks_camera_and_color_edits_and_undo() {
   assert_eq!(v.state["tape_ms"], time);
   v.change(json!({"op":"undo"}));
   assert!(difference(&card(&v, 2), &source) < 10.);
+}
+
+#[test]
+#[ignore = "checks short and overlapping Program matches with real poster pixels"]
+fn program_search_reveals_late_layers_at_the_frame_that_matched() {
+  let (_folder, _root, mut v) = fixture();
+  v.change(json!({"op":"scene","action":"apply","edits":[{"action":"replace","scene":{
+    "primary":{"hidden":true},"tracks":[
+      {"id":"captions","placements":[
+        {"id":"line-36","start_ms":320,"end_ms":820,"source":{"kind":"solid","color":[0,1,0,1]}},
+        {"id":"line-37","start_ms":820,"end_ms":1100,"source":{"kind":"solid","color":[1,0,0,1]}}]},
+      {"id":"effect","placements":[
+        {"id":"glint","start_ms":880,"end_ms":900,"source":{"kind":"solid","color":[0,0,1,1]}}]}
+  ]}}]}));
+  let edit = v.state["edit"].clone();
+  let timeline = v.timeline();
+  v.change(
+    json!({"op":"view","media_pool":true,"library_mode":"grid","media_pool_width":272,
+    "library_scope":"program","library_query":"cutaway line-37"}),
+  );
+  let data = sample(&v);
+  assert_eq!(data["shot"], 2);
+  let frame = &data["program"];
+  assert_eq!(frame["tape_ms"], 870);
+  assert_eq!(frame["source_ms"], 750);
+  assert_eq!(
+    frame["match"],
+    json!({"start_ms":820,"end_ms":920,"placement_ids":["line-37"]})
+  );
+  poster(&v, [255, 0, 0]);
+  choose(&mut v, "select");
+  assert_eq!(v.state["tape_ms"], 870);
+  v.change(json!({"op":"media_pool","action":"test_pointer","row":1,"anchor":0.5,"open":true}));
+  assert_eq!(v.state["view"]["scene_inspector"], "line-37");
+  assert_eq!(v.state["tape_ms"], 870);
+  v.change(json!({"op":"view","library_mode":"list"}));
+  choose(&mut v, "source");
+  assert_eq!(v.state["source_viewer"]["source_ms"], 750);
+  v.change(json!({"op":"source_viewer","action":"hide"}));
+  v.change(json!({"op":"view","library_query":"line-37 glint"}));
+  let pair = sample(&v);
+  assert_eq!(pair["program"]["tape_ms"], 890);
+  assert_eq!(
+    pair["program"]["match"]["placement_ids"],
+    json!(["line-37", "glint"])
+  );
+  poster(&v, [0, 0, 255]);
+  for query in ["line-36 line-37", "line-36 glint", "v3 line-36"] {
+    v.change(json!({"op":"view","library_query":query}));
+    assert_eq!(
+      v.call(json!({"op":"clips","pool":true}))["data"]["total"],
+      0
+    );
+  }
+  v.change(json!({"op":"view","library_query":"line-37"}));
+  let hits = v.call(json!({"op":"clips","pool":true}));
+  assert_eq!(hits["data"]["total"], 2);
+  assert_eq!(hits["data"]["clips"][1]["program"]["tape_ms"], 1010);
+  v.change(json!({"op":"view","library_query":"cutaway"}));
+  assert_eq!(sample(&v)["program"]["tape_ms"], 620);
+  assert!(sample(&v)["program"]["match"].is_null());
+  poster(&v, [0, 255, 0]);
+  v.change(json!({"op":"view","library_query":""}));
+  assert_eq!(
+    v.call(json!({"op":"clips","pool":true}))["data"]["clips"][1]["program"]["tape_ms"],
+    620
+  );
+  assert_eq!(v.state["edit"], edit);
+  assert_eq!(v.timeline(), timeline);
+}
+
+#[test]
+#[ignore = "keeps numbered names on their own layer and excludes zero-opacity intervals"]
+fn program_queries_bind_numbers_to_the_input_and_respect_fade_boundaries() {
+  let (_folder, _root, mut v) = fixture();
+  v.change(
+    json!({"op":"scene","action":"apply","edits":[{"action":"replace","scene":{
+    "tracks":[
+      {"id":"captions","name":"Sample","placements":[
+        {"id":"line-23","start_ms":0,"end_ms":820,"source":{"kind":"solid","color":[0,1,0,1]}},
+        {"id":"line-24","start_ms":820,"end_ms":920,"source":{"kind":"solid","color":[1,0,0,1]},
+          "surface":{"pose":{"opacity":0},"keys":[
+            {"time_ms":19,"pose":{"opacity":0}},
+            {"time_ms":20,"pose":{"opacity":1}},
+            {"time_ms":21,"pose":{"opacity":0}}]}}]},
+      {"id":"banners","placements":[
+        {"id":"flag-24","start_ms":0,"end_ms":840,"source":{"kind":"solid","color":[0,0,1,1]}},
+        {"id":"flag-25","start_ms":840,"end_ms":1100,"source":{"kind":"solid","color":[0,0,1,1]}}]}
+    ]}}]}),
+  );
+  v.change(json!({"op":"view","media_pool":true,"library_scope":"program"}));
+  let before = v.timeline();
+  for query in [
+    "v2 24",
+    "captions 24",
+    "sample 24",
+    "line-24",
+    "line-24 flag-25",
+  ] {
+    v.change(json!({"op":"view","library_query":query}));
+    let item = sample(&v);
+    assert_eq!(item["shot_id"], "cutaway");
+    assert_eq!(item["program"]["tape_ms"], 840);
+    assert_eq!(item["program"]["match"]["start_ms"], 840);
+    assert_eq!(item["program"]["match"]["end_ms"], 841);
+  }
+  for query in [
+    "v2 2",
+    "captions 25",
+    "banners 23",
+    "line-24 flag-24",
+    "line-23 flag-25",
+  ] {
+    v.change(json!({"op":"view","library_query":query}));
+    assert_eq!(
+      v.call(json!({"op":"clips","pool":true}))["data"]["total"],
+      0,
+      "{query}"
+    );
+  }
+  v.change(json!({"op":"view","library_scope":"layers","library_query":"v2 2"}));
+  assert_eq!(
+    v.call(json!({"op":"scene","action":"placements","pool":true}))["data"]["total"],
+    0
+  );
+  assert_eq!(v.timeline(), before);
 }
