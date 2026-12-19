@@ -1,5 +1,7 @@
 use super::*;
 
+#[path = "resume/assets.rs"]
+mod assets;
 #[path = "resume/playback.rs"]
 mod playback;
 #[path = "resume/revision_comparison.rs"]

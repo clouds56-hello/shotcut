@@ -1,6 +1,8 @@
 //! A private source preview for photos and sound. Preparing media never
 //! edits a sequence, seeks its viewer or starts audio output.
 mod commands;
+mod resume;
+pub(super) use resume::SavedAssets;
 mod view;
 use super::*;
 use crate::library::inputs::{self, Asset, Kind};
@@ -396,7 +398,13 @@ impl Review {
                 .scroll_to_item_strict(row, ScrollStrategy::Center);
             }
           }
-          Ok(ResultData::Selection(prepared)) => pool.prepared = Some(prepared),
+          Ok(ResultData::Selection(prepared)) => {
+            pool.audition.position = match &prepared.preview {
+              Preview::Image(..) => 0,
+              Preview::Audio(audio) => pool.audition.position.min(audio.duration_ms),
+            };
+            pool.prepared = Some(prepared);
+          }
         }
         cx.notify();
       });

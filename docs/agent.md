@@ -43,6 +43,8 @@ Check `capabilities.sequence_monitors`. Each working sequence in `project.list` 
 
 The optional `workspace.source_viewer` bookmark is shared across timeline tabs. On resume the app looks up the recording by name and the clip by ID when present. It restores the paused frame, visibility preference, focus and mute setting. Bookmarks saved before focus support default to the timeline. Marks return only when the media bounds still match. A missing recording or clip leaves the timeline usable.
 
+When Images & Audio is open, `workspace.assets` also remembers the browser or dock, search, selected asset ID, keyboard target, image hold duration and audio position. Relaunching prepares only that exact ID, always paused. If it no longer exists, the panel keeps the search with no selection. Close the panel to return to the underlying source and shot board. A closed panel has no bookmark and will stay closed on resume.
+
 Saved A/B comparisons have `workspace.page` set to `comparison` and a [comparison bookmark](agent-edits.md#resume-a-comparison). While comparing, the live `state.view.page` remains `preview` and `state.edit.mode` is `compare`. Cut inspection, paired cut playback and pick previews keep the last usable workspace. Historical previews reopen at the working head. A missing tab falls back to Clips. Offscreen windows may read a session but never save it.
 
 ## Photos and audio

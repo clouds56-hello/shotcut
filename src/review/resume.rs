@@ -64,6 +64,8 @@ pub(crate) struct Workspace {
   clip_monitor: View,
   #[serde(default, skip_serializing_if = "Option::is_none")]
   source_viewer: Option<source_viewer::SavedSource>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  assets: Option<assets::SavedAssets>,
   selected_version: Option<u64>,
   reference_version: Option<u64>,
   library_panels: Panels,
@@ -175,6 +177,7 @@ impl Review {
       || self.jog.is_some()
       || self.preview_drag.is_some()
       || self.source_viewer_pending()
+      || (self.assets.open() && self.assets.pending())
       || self.tape.dragging()
       || self.tape.handoff_pending()
       || self.snapshot.seeking
@@ -237,6 +240,7 @@ impl Review {
       monitors,
       clip_monitor,
       source_viewer: self.saved_source_viewer(),
+      assets: self.assets.bookmark(),
       selected_version,
       reference_version,
       library_panels: Panels::capture(&self.panels),
@@ -309,10 +313,13 @@ impl Review {
       // A removed sequence or offline file must not open an unrelated edit.
       _ => Ok(()),
     };
-    if result.is_ok()
-      && let Some(board) = saved.storyboard
-    {
-      self.restore_board(board, cx);
+    if result.is_ok() {
+      if let Some(board) = saved.storyboard {
+        self.restore_board(board, cx);
+      }
+      if let Some(assets) = saved.assets {
+        self.restore_assets(assets, cx);
+      }
     }
     saved.library_panels.restore(&mut self.panels);
     result
