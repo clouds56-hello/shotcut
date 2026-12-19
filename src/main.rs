@@ -163,29 +163,32 @@ fn main() -> ExitCode {
     return agent::client(args);
   }
   const USAGE: &str = "Usage: clip-review [--project MANIFEST | [--clips-dir DIRECTORY] [--source-dir DIRECTORY] [--music FILE]] [--mesh MANIFEST] [--resume] [--no-activate] [--agent-socket PATH [--offscreen]] [--agent-track FILE]...\n       clip-review agent --socket PATH [JSON]\n       clip-review migrate (--project MANIFEST [--earlier MANIFEST] | --clips-dir DIRECTORY --source-dir DIRECTORY) [--merge alternate=sequence] [--draft EXPORT] --output NEW_DIRECTORY [--full]\n       clip-review verify --project FILE [--source-dir DIRECTORY] [--full]\n       clip-review --sequence FILE.cut [--source-dir DIRECTORY]";
-  let options = match options() {
-    Ok(Some(options)) => options,
-    Ok(None) => {
-      println!("{USAGE}");
-      return ExitCode::SUCCESS;
-    }
-    Err(error) => {
-      eprintln!("{error}\n{USAGE}");
-      return ExitCode::FAILURE;
-    }
-  };
-  // Keep the lock for the lifetime of the native event loop. The launcher
-  // can focus an existing session without creating a second player.
-  let _project_lock = match options
-    .project
-    .as_ref()
-    .map(project::Project::lock)
-    .transpose()
-  {
-    Ok(lock) => lock,
-    Err(error) => {
-      eprintln!("{error}");
-      return ExitCode::FAILURE;
+  // Retry once only after observing a release. Re-evaluate the entire
+  // launch so source paths, music and the sequence set come from one read.
+  // Hold all acquired files for the lifetime of the native event loop.
+  let mut allow_handoff = true;
+  let (options, _project_lock) = loop {
+    let options = match options() {
+      Ok(Some(options)) => options,
+      Ok(None) => {
+        println!("{USAGE}");
+        return ExitCode::SUCCESS;
+      }
+      Err(error) => {
+        eprintln!("{error}\n{USAGE}");
+        return ExitCode::FAILURE;
+      }
+    };
+    let Some(project) = &options.project else {
+      break (options, Vec::new());
+    };
+    match project.try_open(allow_handoff) {
+      Ok(Some(locks)) => break (options, locks),
+      Ok(None) => allow_handoff = false,
+      Err(error) => {
+        eprintln!("{error}");
+        return ExitCode::FAILURE;
+      }
     }
   };
   let server = match options

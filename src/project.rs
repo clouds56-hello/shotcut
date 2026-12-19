@@ -75,12 +75,42 @@ fn resolve(root: &Path, path: &Path) -> Result<PathBuf, String> {
   Ok(root.join(path))
 }
 
+fn released_soon(file: &fs::File) -> Result<bool, String> {
+  // Only called before the application event loop starts. No handle is
+  // removed or stolen, even when the previous owner has already exited.
+  for delay in [8, 16, 32, 64, 128] {
+    std::thread::sleep(std::time::Duration::from_millis(delay));
+    match file.try_lock() {
+      Ok(()) => return Ok(true),
+      Err(fs::TryLockError::WouldBlock) => {}
+      Err(fs::TryLockError::Error(e)) => return Err(format!("Cannot lock the project. {e}")),
+    }
+  }
+  Ok(false)
+}
+
 impl Project {
   pub fn portable(&self) -> bool {
     self.schema_version == 2
   }
 
-  pub fn lock(&self) -> Result<Vec<fs::File>, String> {
+  // A media process may still share the outgoing editor's open file
+  // description between fork and exec. If it releases during the handoff,
+  // re-read the manifest and acquire the entire set again in the new order.
+  pub fn try_open(&self, allow_handoff: bool) -> Result<Option<Vec<fs::File>>, String> {
+    self.acquire(|file| {
+      if allow_handoff {
+        released_soon(file)
+      } else {
+        Ok(false)
+      }
+    })
+  }
+
+  fn acquire(
+    &self,
+    handoff: impl FnOnce(&fs::File) -> Result<bool, String>,
+  ) -> Result<Option<Vec<fs::File>>, String> {
     let mut locks = Vec::new();
     let mut paths = vec![&self.path];
     if self.portable() {
@@ -98,14 +128,21 @@ impl Project {
       } else {
         fs::File::open(path).map_err(|e| format!("Cannot open the project. {e}"))?
       };
-      file.try_lock().map_err(|e| match e {
-        fs::TryLockError::WouldBlock => "This project is already open in Clip Review.".to_owned(),
-        fs::TryLockError::Error(e) => format!("Cannot lock the project. {e}"),
-      })?;
-      locks.push(file);
+      match file.try_lock() {
+        Ok(()) => locks.push(file),
+        Err(fs::TryLockError::WouldBlock) => {
+          drop(locks);
+          if handoff(&file)? {
+            return Ok(None);
+          }
+          return Err("This project is already open in Clip Review.".into());
+        }
+        Err(fs::TryLockError::Error(e)) => return Err(format!("Cannot lock the project. {e}")),
+      }
     }
-    Ok(locks)
+    Ok(Some(locks))
   }
+
   pub fn load(path: &Path) -> Result<Self, String> {
     Self::load_at(path, None)
   }
@@ -231,6 +268,55 @@ mod tests {
   }
 
   #[test]
+  fn an_open_project_stays_exclusive_but_a_handoff_reloads_the_manifest() {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("project.json");
+    let mut project = manifest();
+    fs::write(&path, project.to_string()).unwrap();
+    fs::write(dir.path().join("first.json"), list().to_string()).unwrap();
+    let old = Project::load(&path).unwrap();
+    let guards = old.try_open(false).unwrap().unwrap();
+    assert!(old.try_open(true).is_err());
+    let attempt = old
+      .acquire(|busy| {
+        project["name"] = json!("Saved before exit");
+        fs::write(&path, project.to_string()).unwrap();
+        drop(guards);
+        released_soon(busy)
+      })
+      .unwrap();
+    assert!(attempt.is_none());
+    let current = Project::load(&path).unwrap();
+    assert_eq!(current.name, "Saved before exit");
+    let _session = current.try_open(false).unwrap().unwrap();
+    assert!(old.try_open(false).is_err());
+  }
+
+  #[test]
+  fn handoff_releases_partial_locks_before_waiting_on_a_sequence() {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("project.json");
+    fs::write(&path, manifest().to_string()).unwrap();
+    fs::write(dir.path().join("first.json"), list().to_string()).unwrap();
+    let mut project = Project::load(&path).unwrap();
+    project.schema_version = 2;
+    let guard = crate::review::cut::lock_file(&project.sequences[0].file).unwrap();
+    guard.try_lock().unwrap();
+    let attempt = project
+      .acquire(|busy| {
+        let manifest = crate::review::cut::lock_file(&path).unwrap();
+        manifest.try_lock().unwrap();
+        drop(guard);
+        released_soon(busy)
+      })
+      .unwrap();
+    assert!(attempt.is_none());
+    let guards = project.try_open(false).unwrap().unwrap();
+    assert_eq!(guards.len(), 2);
+    assert!(project.try_open(false).is_err());
+  }
+
+  #[test]
   fn relative_paths_and_reused_clips_survive_reload_without_media() {
     let dir = tempdir().unwrap();
     let root = dir.path();
@@ -240,10 +326,10 @@ mod tests {
     fs::write(&path, project.to_string()).unwrap();
     fs::write(root.join("first.json"), list().to_string()).unwrap();
     let loaded = Project::load(&path).unwrap();
-    let window = loaded.lock().unwrap();
-    assert!(Project::load(&path).unwrap().lock().is_err());
+    let window = loaded.try_open(false).unwrap().unwrap();
+    assert!(Project::load(&path).unwrap().try_open(false).is_err());
     drop(window);
-    assert!(loaded.lock().is_ok());
+    assert!(loaded.try_open(false).unwrap().is_some());
     assert_eq!(loaded.clips_dir, root.join("clips"));
     assert_eq!(loaded.source_dir, root.join("offline"));
     let seq = &loaded.sequences[0];
