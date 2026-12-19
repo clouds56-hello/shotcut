@@ -161,9 +161,9 @@ impl Device {
 
   fn active<'a>(shot: &'a Shot, draw: &'a Draw) -> impl Iterator<Item = (usize, &'a Layer)> {
     shot
-      .layers
+      .draw_order(draw.frame)
       .iter()
-      .enumerate()
+      .map(|&slot| (slot, &shot.layers[slot]))
       .filter(|(slot, l)| l.active(*slot, draw))
   }
 

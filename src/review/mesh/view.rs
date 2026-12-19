@@ -142,6 +142,9 @@ impl Review {
       "space" if !e.is_held => p.toggle(),
       "left" => p.step(-1),
       "right" => p.step(1),
+      "k" if !p.shot().order_changes().is_empty() => Action::OrderChange {
+        previous: k.modifiers.shift,
+      },
       "home" => Action::Seek { frame: 0 },
       "end" => Action::Seek {
         frame: p.shot().frames - 1,
@@ -301,6 +304,9 @@ impl Review {
 
   fn mesh_inspector(&self, p: &Panel, side: f32, cx: &Context<Self>) -> Div {
     let s = p.shot();
+    let frame = p.current_frame();
+    let show_order =
+      !s.order_changes().is_empty() || !s.draw_order(frame).iter().copied().eq(0..s.layers.len());
     let selected = p.inspector.selected;
     let linked = p.inspector.linked_only;
     let affected = s.layers.iter().filter(|l| l.driven_by(selected)).count();
@@ -571,6 +577,7 @@ impl Review {
                 let solo = p.draw.solo == Some(i);
                 let on = p.draw.solo.map_or(p.draw.visible[i], |j| i == j);
                 let focused = p.parts.slot() == Some(i);
+                let rank = show_order.then(|| s.draw_rank(frame, i));
                 let id = l.id.clone();
                 let other = id.clone();
                 let grid = l.grid();
@@ -654,6 +661,40 @@ impl Review {
                             .text_size(px(10.))
                             .text_color(rgb(ACCENT))
                             .child(format!("{x}×{y}")),
+                        )
+                      })
+                      // Keep the controls under the same pointer while
+                      // playing. The number follows the displayed pose.
+                      .when_some(rank, |r, rank| {
+                        let moved = frame > 0 && s.draw_rank(frame - 1, i) != rank;
+                        let color = if moved {
+                          GOLD
+                        } else if on {
+                          TEXT
+                        } else {
+                          MUTED
+                        };
+                        r.child(
+                          div()
+                            .id(("mesh-rank", i))
+                            .tooltip(hint(format!(
+                              "Draw order  {rank} / {}  ·  1 at the back\nZ index  {}",
+                              s.layers.len(),
+                              l.pose(frame).z_index
+                            )))
+                            .flex_none()
+                            .flex()
+                            .items_center()
+                            .gap(px(2.))
+                            .w(px(36.))
+                            .px(px(4.))
+                            .h(px(18.))
+                            .rounded(px(4.))
+                            .bg(rgb(BASE))
+                            .text_size(px(10.))
+                            .text_color(rgb(color))
+                            .child(Icon::Layers.glyph(color).size(px(12.)).flex_none())
+                            .child(div().flex_1().text_right().child(rank.to_string())),
                         )
                       })
                       .on_click(cx.listener(move |v, e: &gpui::ClickEvent, w, cx| {
@@ -1091,20 +1132,48 @@ impl Review {
               b.on_click(cx.listener(|v, _, w, cx| v.apply_mesh(Action::FrameArtwork, w, cx)))
             }),
           )
+          .when(!s.order_changes().is_empty(), |bar| {
+            bar.child(
+              action_button(
+                self,
+                "mesh-order",
+                Icon::Layers,
+                s.order_changes().contains(&n),
+                "Next layer order change    K\nFrame before a change    ⇧K or Shift-click",
+              )
+              .on_click(cx.listener(|v, e: &gpui::ClickEvent, w, cx| {
+                v.apply_mesh(
+                  Action::OrderChange {
+                    previous: e.modifiers().shift,
+                  },
+                  w,
+                  cx,
+                )
+              })),
+            )
+          })
           .child(
-            div()
-              .flex()
-              .flex_1()
-              .min_w(px(0.))
-              .mx_2()
-              .child(self.slider(
-                slider::Slider::Mesh(None),
-                "mesh-position",
-                at,
-                "Motion frame".into(),
-                "Scrub both pictures".into(),
-                cx,
-              )),
+            div().flex().flex_1().min_w(px(0.)).mx_2().child(
+              self
+                .slider(
+                  slider::Slider::Mesh(None),
+                  "mesh-position",
+                  at,
+                  "Motion frame".into(),
+                  "Scrub both pictures".into(),
+                  cx,
+                )
+                .children(s.order_changes().iter().map(|&frame| {
+                  div()
+                    .absolute()
+                    .top(px(1.))
+                    .h(px(5.))
+                    .w(px(2.))
+                    .ml(px(-1.))
+                    .left(relative(frame as f32 / (s.frames - 1) as f32))
+                    .bg(rgb(if frame == n { TEXT } else { GOLD }))
+                })),
+            ),
           )
           .child(
             div()

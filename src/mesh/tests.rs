@@ -6,6 +6,92 @@ fn study(change: impl FnOnce(&mut Value, &mut Value)) -> Result<Book> {
   Book::load(&file)
 }
 
+fn crossing(_: &mut Value, scene: &mut Value) {
+  scene["schema_version"] = json!(3);
+  let mut cover = scene["layers"][0].clone();
+  cover["id"] = json!("cover");
+  cover["file"] = json!("cover.png");
+  cover["keys"][0]["z_index"] = json!(-1);
+  cover["keys"][1]["z_index"] = json!(0);
+  scene["layers"].as_array_mut().unwrap().push(cover);
+}
+
+#[test]
+fn draw_order_is_versioned_and_ties_use_original_slots() -> Result<()> {
+  let (tmp, file) = study_file(crossing)?;
+  fs::write(tmp.path().join("cover.png"), [])?;
+  let book = Book::load(&file)?;
+  let shot = &book.shots[0];
+  assert_eq!(shot.order_changes(), &[1]);
+  assert_eq!(shot.draw_order(1), &[0, 1]);
+  assert_eq!(shot.draw_order(0), &[1, 0]);
+  assert_eq!(shot.draw_rank(0, 0), 2);
+  assert_eq!(shot.draw_rank(1, 0), 1);
+  for (version, z) in [
+    (2, json!(0)),
+    (1, json!(1)),
+    (3, json!(0.5)),
+    (3, json!(32768)),
+  ] {
+    assert!(
+      study(|_, s| {
+        s["schema_version"] = json!(version);
+        s["layers"][0]["keys"][0]["z_index"] = z;
+      })
+      .is_err()
+    );
+  }
+  let old = study(|_, _| {})?;
+  assert!(old.shots[0].order_changes().is_empty());
+  assert!(!serde_json::to_string(&old.shots[0])?.contains("z_index"));
+  Ok(())
+}
+
+#[test]
+#[ignore = "checks depth changes in rendered pictures and in part selection on Metal"]
+fn drawing_and_picking_share_the_same_order_after_pinning() -> Result<()> {
+  let (tmp, file) = study_file(crossing)?;
+  let root = tmp.path();
+  for (name, rgba) in [("paper", [255u8, 0, 0, 255]), ("cover", [0, 0, 255, 255])] {
+    image::RgbaImage::from_pixel(20, 40, image::Rgba(rgba))
+      .save(root.join(format!("{name}.png")))?;
+  }
+  let book = Book::load(&file)?;
+  let shot = &book.shots[0];
+  let mut gpu = device::Device::preview(shot)?;
+  let mut draw = shot.draw(0);
+  let frozen = shot.freeze(root, Some(&draw))?;
+  let dir = crate::scene::assets::directory(root)?;
+  let mut pinned = Animator::new(&dir, &frozen, 160)?;
+  for frame in [0, 1, 0] {
+    draw.frame = frame;
+    let hits = gpu.pick(shot, &draw, [0.5, 0.5])?;
+    assert_eq!(
+      hits.iter().map(|h| h.slot).collect::<Vec<_>>(),
+      [frame, 1 - frame]
+    );
+    for animated in [true, false] {
+      let image = gpu.render_alpha(shot, &draw, animated)?;
+      let pixel = &image.bgra[(45 * 160 + 80) * 4..][..4];
+      assert_eq!(
+        pixel,
+        if frame == 0 {
+          &[0, 0, 255, 255]
+        } else {
+          &[255, 0, 0, 255]
+        }
+      );
+      if animated {
+        assert_eq!(pinned.render(frame as f64 * 34.)?.bgra, image.bgra);
+      }
+    }
+    draw.visible[frame] = false;
+    assert_eq!(gpu.pick(shot, &draw, [0.5, 0.5])?[0].slot, 1 - frame);
+    draw.visible[frame] = true;
+  }
+  Ok(())
+}
+
 fn study_file(change: impl FnOnce(&mut Value, &mut Value)) -> Result<(tempfile::TempDir, PathBuf)> {
   let temp = tempfile::tempdir()?;
   let root = temp.path();
@@ -516,7 +602,7 @@ fn independent_light_and_focus_curves_do_not_need_dummy_grids() -> Result<()> {
 fn optical_bindings_are_strict_and_old_scenes_keep_their_shape() -> Result<()> {
   for (path, value) in [
     ("/schema_version", json!(1)),
-    ("/schema_version", json!(3)),
+    ("/schema_version", json!(4)),
     ("/focus/parameter", json!("unknown")),
     ("/focus/sigma", json!(33)),
     (

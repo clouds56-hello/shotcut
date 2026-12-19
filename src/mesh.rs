@@ -3,6 +3,7 @@
 mod asset;
 mod device;
 mod optics;
+mod order;
 mod study;
 pub(crate) use asset::Animator;
 #[cfg(test)]
@@ -86,6 +87,8 @@ struct Key {
   degrees: f32,
   scale: f32,
   opacity: f32,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  z_index: Option<i16>,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -97,6 +100,8 @@ pub struct Shot {
   pub rate: usize,
   size: [u32; 2],
   order: String,
+  #[serde(skip)]
+  stack: order::Stack,
   focus: Option<Focus>,
   pub layers: Vec<Layer>,
   #[serde(skip)]
@@ -217,7 +222,7 @@ impl Shot {
     let [w, h] = self.size;
     let [rw, rh] = self.reference_size;
     ensure!(
-      matches!(self.schema_version, 1 | 2)
+      matches!(self.schema_version, 1..=3)
         && self.id == entry.id
         && self.order == "back_to_front"
         && (1..=600).contains(&self.frames)
@@ -293,6 +298,7 @@ impl Shot {
         "Unused parameter."
       );
     }
+    self.stack = order::Stack::build(self)?;
     Ok(())
   }
 
@@ -379,6 +385,7 @@ pub struct PartPose {
   pub degrees: f32,
   pub scale: f32,
   pub opacity: f32,
+  pub z_index: i16,
 }
 
 impl Layer {
@@ -390,6 +397,7 @@ impl Layer {
       degrees: k.degrees,
       scale: k.scale,
       opacity: k.opacity,
+      z_index: k.z_index.unwrap_or_default(),
     }
   }
 

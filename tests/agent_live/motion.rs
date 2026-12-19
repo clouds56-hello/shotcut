@@ -1,5 +1,7 @@
 use super::*;
 
+#[path = "motion/order.rs"]
+mod order;
 #[path = "motion/program.rs"]
 mod program;
 

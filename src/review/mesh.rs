@@ -18,6 +18,31 @@ mod view;
 
 type Image = Arc<gpui::RenderImage>;
 
+// Land on opposite sides so the two commands can alternate across a
+// crossing. With a single event, pressing Next again compares its two frames.
+fn order_target(changes: &[usize], at: usize, previous: bool) -> Option<usize> {
+  let &first = changes.first()?;
+  let next = changes.partition_point(|&frame| frame <= at);
+  if previous || (changes.len() == 1 && at == first) {
+    let n = if next == 0 { changes.len() } else { next };
+    Some(changes[n - 1] - 1)
+  } else {
+    Some(changes.get(next).copied().unwrap_or(first))
+  }
+}
+
+#[cfg(test)]
+#[test]
+fn change_navigation_compares_both_sides_and_wraps() {
+  assert_eq!(order_target(&[], 0, false), None);
+  assert_eq!(order_target(&[1], 0, false), Some(1));
+  assert_eq!(order_target(&[1], 1, false), Some(0));
+  assert_eq!(order_target(&[2, 7], 0, true), Some(6));
+  assert_eq!(order_target(&[2, 7], 7, true), Some(6));
+  assert_eq!(order_target(&[2, 7], 6, false), Some(7));
+  assert_eq!(order_target(&[2, 7], 7, false), Some(2));
+}
+
 struct Pair {
   request: Draw,
   timeline: Option<Draw>,
@@ -72,6 +97,10 @@ enum Action {
   },
   Seek {
     frame: usize,
+  },
+  OrderChange {
+    #[serde(default)]
+    previous: bool,
   },
   Mode {
     mode: Mode,
@@ -402,6 +431,11 @@ impl Panel {
         self.draw = next;
         self.start = None;
       }
+      Action::OrderChange { previous } => {
+        self.draw.frame = order_target(self.shot().order_changes(), self.current_frame(), previous)
+          .ok_or("No change in layer order in this shot.")?;
+        self.start = None;
+      }
       Action::Seek { frame } => {
         if frame >= self.shot().frames {
           return Err("Frame outside this shot.".into());
@@ -539,6 +573,26 @@ impl Panel {
     }
   }
 
+  fn selected_part_state(&self, frame: usize) -> Option<Value> {
+    let shot = self.shot();
+    let slot = self.parts.slot()?;
+    let part = shot.layers.get(slot)?;
+    let parameters = shot
+      .parameters
+      .iter()
+      .enumerate()
+      .filter(|(i, _)| part.driven_by(*i))
+      .map(|(_, p)| &p.id)
+      .collect::<Vec<_>>();
+    Some(json!({
+      "id":part.id, "label":part.label,"pose":part.pose(frame),
+      "draw_rank":shot.draw_rank(frame,slot),
+      "rgb_gain":part.rgb_gain(shot, frame, &self.draw.strengths),
+      "grid":part.grid(),"bounds":self.selected_part_bounds(),
+      "parameter_ids":parameters
+    }))
+  }
+
   fn state(&self, details: bool) -> Value {
     let d = &self.draw;
     let s = self.shot();
@@ -568,8 +622,7 @@ impl Panel {
       "solo": d.solo.map(|i| &s.layers[i].id),
       "following_part":self.parts.follow.is_some(), "follow_visible":self.parts.follow.map(|f| f.visible),
       "picking": self.parts.enabled, "pick": self.parts.state(s,details),
-      "selected_part": self.focused_part().map(|l|json!({"id":l.id,"label":l.label,"pose":l.pose(frame),"rgb_gain":l.rgb_gain(s, frame, &d.strengths),"grid":l.grid(),"bounds":self.selected_part_bounds(),
-        "parameter_ids":s.parameters.iter().enumerate().filter(|(i,_)|l.driven_by(*i)).map(|(_,p)|&p.id).collect::<Vec<_>>() })),
+      "selected_part":self.selected_part_state(frame),
       "selected_parameter":self.part_parameter(self.inspector.selected).then(|| &s.parameters[self.inspector.selected].id),
       "pose_curves":self.parts.pose_curves,
       "linked_layers_only":self.inspector.linked_only,
@@ -581,6 +634,13 @@ impl Panel {
       "frame_ms":origin.positions.nearest[frame]});
     }
     if details {
+      state["draw_order"] = json!(
+        s.draw_order(frame)
+          .iter()
+          .map(|&i| &s.layers[i].id)
+          .collect::<Vec<_>>()
+      );
+      state["order_changes"] = json!(s.order_changes());
       state["shots"] = json!(
         self
           .book
@@ -592,7 +652,7 @@ impl Panel {
       state["layers"] = json!(
         s.layers
           .iter()
-          .map(|l| json!({"id":l.id,"label":l.label,"grid":l.grid(),
+          .map(|l| json!({"id":l.id,"label":l.label,"grid":l.grid(),"z_index":l.pose(frame).z_index,
              "rgb_gain":l.rgb_gain(s, frame, &d.strengths),
              "light_parameters":s.parameters.iter().enumerate().filter(|(i,_)|l.lit_by(*i)).map(|(_,param)|&param.id).collect::<Vec<_>>(),
              "parameter_ids":s.parameters.iter().enumerate()

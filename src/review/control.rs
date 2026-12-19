@@ -1217,7 +1217,7 @@ impl Review {
           "solid",
           "sequence"
         ]);
-        capabilities["mesh_scene_versions"] = json!([1, 2]);
+        capabilities["mesh_scene_versions"] = json!([1, 2, 3]);
         capabilities["mesh_inspect_program_point"] = json!(true);
         capabilities["mesh_actions"] = json!([
           "state",
@@ -1237,6 +1237,7 @@ impl Review {
           "close",
           "shot",
           "seek",
+          "order_change",
           "mode",
           "wire",
           "loop",

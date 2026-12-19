@@ -25,6 +25,7 @@ Use **[** and **]** to move between adjacent sources. Returning to a shot within
 | **4** | Compare the placed animation on the timeline with your preview at the same animation frame. |
 | **Space**, **L** | Play or pause, toggle looping. Motion review is silent. |
 | **Left**, **Right**, **Home**, **End** | Step one frame or go to the first or last frame. Drag the ruler to scrub. |
+| **K**, **Shift-K** | Inspect the next change in part order, or the frame before the preceding change. With one change, repeat **K** to compare both sides. |
 | **Up**, **Down** | Select the previous or next visible parameter when the source list is closed. While inspecting a part, stay within its controls. |
 | **W** | Overlay mesh edges on the animation. Focus blur is bypassed on that side so the edges stay visible. |
 | **B** | Cycle through dark, light, checkerboard and alpha. Alpha shows coverage from black (transparent) to white (opaque) and temporarily hides the wireframe. Original movies keep their colors. |
@@ -185,7 +186,7 @@ Use normalized coordinates from the top left of the full motion picture. Wait fo
 
 ## Package format
 
-The manifest and scenes use JSON with `schema_version` set to 1. Paths are relative to the containing JSON. References and scenes must stay under the resolved manifest directory. Artwork must stay under its scene directory. IDs use 1 to 80 ASCII letters, digits, hyphens or underscores.
+The manifest uses JSON with `schema_version` set to 1. Scene files support versions 1–3. Paths are relative to the containing JSON. References and scenes must stay under the resolved manifest directory. Artwork must stay under its scene directory. IDs use 1 to 80 ASCII letters, digits, hyphens or underscores.
 
 A minimal manifest for a two-frame study looks like this.
 
@@ -241,6 +242,32 @@ The corresponding `page/scene.json` describes the artwork and the motion shared 
 - Each shot can have up to 600 frames at 1–120 fps, 96 layers, 16 parameters and grids up to 32 × 32 cells. The current shot may use up to 48 × 2²⁰ artwork pixels, 4 × 2²⁰ pixels per reference frame and 64 × 2²⁰ reference pixels in total. Only the active shot holds decoded media.
 
 Use `cargo test --features visual-tests --test agent_live mesh_review -- --ignored --test-threads=1` on macOS to exercise the native controls, render comparisons and verify that the test window stays hidden.
+
+### Move a part behind another part
+
+Give the scene `schema_version` 3. The layer's existing per-frame keys accept a signed 16-bit integer `z_index`. Smaller values draw first. Each missing value defaults to zero, including after a key with a different value. Ties follow the order of the layers in the file. This controls overlap inside one animation. The camera and the placement's XYZ coordinates still apply to the assembled picture.
+
+For example, put a sleeve behind a hand on the second frame by changing the sleeve's keys while the hand stays at zero.
+
+```json
+[
+  {"frame":0,"x":80,"y":45,"degrees":0,"scale":1,"opacity":1,"z_index":1},
+  {"frame":1,"x":84,"y":45,"degrees":0,"scale":1,"opacity":1,"z_index":-1}
+]
+```
+
+The Layers list keeps each control in place. When the stack differs from file order, a badge shows each part's current position, counting from 1 at the back. Gold ticks above the ruler mark frames where the order changes. Click the stack button to reach a change or Shift-click to see the frame before it. Navigation wraps. Hiding, isolating and following a part keep its identity across the change.
+
+Check `capabilities.mesh_scene_versions` before authoring a scene. Open it in Motion or inspect a pinned placement. Use the same controls from the agent.
+
+```jsonl
+{"op":"mesh","action":"order_change"}
+{"op":"wait","rendered":true}
+{"op":"mesh","action":"state"}
+{"op":"mesh","action":"order_change","previous":true}
+```
+
+The detailed response includes all part IDs in `draw_order` from back to front, zero-based `order_changes` frames, and the current `layers[].z_index`. The `layers` array stays in file order. The selected part reports its one-based `draw_rank` and its authored `pose.z_index`. Visibility and solo affect drawing and picking without renumbering the parts. The order travels with the pinned source through edits, history and export.
 
 ### Key light and focus independently
 
