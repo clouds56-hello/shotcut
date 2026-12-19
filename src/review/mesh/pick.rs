@@ -162,9 +162,14 @@ impl Panel {
     let bounds = self
       .follow_bounds()
       .ok_or("Select a visible part to follow.")?;
-    self.frame_bounds(bounds, 0.78);
+    let zoom = self.viewport.zoom;
+    if zoom > 1. {
+      self.center_follow(bounds, zoom);
+    } else {
+      self.frame_bounds(bounds, 0.78);
+    }
     self.parts.follow = Some(Follow {
-      zoom: self.viewport.zoom,
+      zoom: if zoom > 1. { zoom } else { self.viewport.zoom },
       visible: true,
     });
     Ok(())
@@ -185,10 +190,14 @@ impl Panel {
       visible: bounds.is_some(),
       ..follow
     });
-    if let Some(bounds @ [l, t, r, b]) = bounds {
-      let limit = 0.92 / (r - l).max(b - t);
-      self.place_bounds(bounds, follow.zoom.min(limit));
+    if let Some(bounds) = bounds {
+      self.center_follow(bounds, follow.zoom);
     }
+  }
+
+  fn center_follow(&mut self, bounds @ [l, t, r, b]: [f32; 4], zoom: f32) {
+    let limit = 0.92 / (r - l).max(b - t);
+    self.place_bounds(bounds, zoom.min(limit));
   }
 
   pub(in crate::review) fn release_follow(&mut self) {

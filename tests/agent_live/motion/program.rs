@@ -198,6 +198,10 @@ fn frame_small_part_once_on_entry_from_program() {
   assert_eq!(m["pick"]["point"], uv);
   assert!(m["zoom"].as_f64().unwrap() > 4.);
   assert_eq!(m["placement"]["changed"], false);
+  let framing = m["zoom"].clone();
+  click(&mut v, "mesh-follow-key");
+  assert_eq!(v.state["mesh"]["zoom"], framing);
+  assert_eq!(v.state["mesh"]["following_part"], true);
   click(&mut v, "mesh-fit");
   v.change(json!({"op":"mesh","action":"pick","point":uv}));
   assert_eq!(v.state["mesh"]["selected_part"]["id"], "paper");
