@@ -88,7 +88,7 @@ impl Pair {
 }
 
 impl Review {
-  pub(super) fn timeline_pair(&self, choice: Choice) -> Result<Pair, String> {
+  fn comparison_source(&self) -> Result<&str, String> {
     if !self.can_park_tab()
       || self.preview.is_none()
       || self.source_dir.is_none()
@@ -100,7 +100,11 @@ impl Review {
       return Err("Finish the current cut or pending operation before comparing.".into());
     }
     self.can_navigate_project()?;
-    let id = self.tape.sequence_id.as_deref().expect("project timeline");
+    Ok(self.tape.sequence_id.as_deref().expect("project timeline"))
+  }
+
+  pub(super) fn timeline_pair(&self, choice: Choice) -> Result<Pair, String> {
+    let id = self.comparison_source()?;
     let base_version = self.preview.as_ref().and_then(|preview| preview.version);
     let book = &self.drafts.book;
     let revision = self.tape.historical.or_else(|| book.head_revision(id));
@@ -239,10 +243,11 @@ impl Review {
     Ok(())
   }
 
+  // A tab already identifies a project sequence. Avoid building a pair
+  // or scanning the project once per tab on every playback frame.
   pub(in crate::review) fn can_compare_sequence(&self, id: &str) -> bool {
-    self
-      .timeline_pair(Choice::Sequence(id.into(), None))
-      .is_ok()
+    self.comparison_source().is_ok_and(|active| id != active)
+      && self.drafts.book.head_revision(id).is_some()
   }
 
   pub(in crate::review) fn compare_sequence_click(

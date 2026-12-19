@@ -216,6 +216,7 @@ impl Review {
     };
     let id = track.id.clone();
     let action = button(("preview-track", i), label, !hidden)
+      .role(gpui::Role::Button)
       .aria_label(tip.clone())
       .tooltip(hint(tip))
       .h(px(20.))

@@ -362,6 +362,58 @@ fn comparison_changes_header_reveals_and_restores_the_scrollable_list() {
 
 #[cfg(feature = "visual-tests")]
 #[test]
+#[ignore = "checks tab and picker comparisons from an unsaved sequence without switching either tab"]
+fn compare_shortcuts_leave_the_active_edit_and_parked_time_intact() {
+  let (_dir, root) = fixture();
+  let mut v = changes(&root);
+  let press = |control: &str| json!({"op":"test_monitor","control":control});
+  v.change(press("sequence-tab-second"));
+  assert_eq!(v.state["sequence_id"], "second");
+  v.change(json!({"op":"seek","tape_ms":160}));
+  v.change(sequence("first"));
+  assert_eq!(v.state["tape_ms"], 800);
+  v.change(json!({"op":"timeline_marks","action":"shot"}));
+  let marked = v.state["timeline_marks"].clone();
+  let drafts = v.state["edit"]["draft_sequences"].clone();
+  assert_eq!(drafts, json!(["first"]));
+  let positions = snapshot(&v)["workspace"]["positions_ms"].clone();
+  assert_eq!(positions["second"], 160);
+  let before = documents(&root);
+  for control in [
+    "option-sequence-tab-second",
+    "key-compare-sequence",
+    "option-sequence-choice",
+  ] {
+    if control != "option-sequence-tab-second" {
+      v.change(press("sequence-menu"));
+      v.change(press("key-compare-sequence"));
+      assert_eq!(v.state["view"]["sequence_tabs"]["menu"], "first");
+      v.change(press("key-down"));
+      assert_eq!(v.state["view"]["sequence_tabs"]["menu"], "second");
+    }
+    v.change(press(control));
+    check(&v, 1, 3);
+    assert!(v.state["view"]["sequence_tabs"]["menu"].is_null());
+    let frames = &v.state["version_view"];
+    assert_eq!(frames["a"]["sequence_id"], "second");
+    assert_eq!(frames["b"]["sequence_id"], "first");
+    for side in ["a", "b"] {
+      assert_eq!(frames[side]["tape_ms"], 800);
+      assert_eq!(frames[side]["held"], false);
+    }
+    v.change(json!({"op":"seek","tape_ms":290}));
+    v.change(press("key-escape"));
+    assert_eq!(v.state["sequence_id"], "first");
+    assert_eq!(v.state["tape_ms"], 800);
+    assert_eq!(v.state["timeline_marks"], marked);
+    assert_eq!(v.state["edit"]["draft_sequences"], drafts);
+    assert_eq!(snapshot(&v)["workspace"]["positions_ms"], positions);
+    assert!(documents(&root) == before);
+  }
+}
+
+#[cfg(feature = "visual-tests")]
+#[test]
 #[ignore = "compares two timelines, edits the parked reference and reopens the original pair"]
 fn compare_another_sequence_without_moving_either_tab() {
   let (_dir, root) = fixture();
@@ -395,9 +447,29 @@ fn compare_another_sequence_without_moving_either_tab() {
     assert_eq!(frame["sequence_id"], id);
     assert_eq!(frame["tape_ms"], 420);
   }
+  v.change(json!({"op":"edit","action":"switch","wipe":{"position":0.37}}));
+  assert_eq!(v.state["version_view"]["layout"], "wipe");
+  assert!(v.state["view"]["frame_difference"]["mean_abs_rgb"].is_number());
   v.change(json!({"op":"seek","tape_ms":1240}));
   assert_eq!(v.state["version_view"]["a"]["status"], "end");
+  assert_eq!(v.state["version_view"]["a"]["held"], true);
+  assert_eq!(v.state["version_view"]["b"]["held"], false);
+  assert_eq!(v.state["version_view"]["layout"], "split");
+  assert_eq!(v.state["edit"]["comparison"]["layout"], "wipe");
+  assert!(v.state["view"]["frame_difference"].is_null());
+  assert_eq!(v.state["version_view"]["last_common_ms"], 833);
+  v.change(json!({"op":"test_monitor","control":"version-common-end"}));
+  assert_eq!(v.state["tape_ms"], 833);
+  assert_eq!(v.state["sequence_id"], "first");
+  assert_eq!(v.state["version_view"]["layout"], "wipe");
+  assert_eq!(v.state["version_view"]["a"]["status"], "matched");
+  assert_eq!(v.state["version_view"]["b"]["tape_ms"], 833);
+  assert!(v.state["view"]["frame_difference"]["mean_abs_rgb"].is_number());
   v.change(json!({"op":"seek","tape_ms":520}));
+  assert_eq!(v.state["version_view"]["a"]["held"], false);
+  assert_eq!(v.state["version_view"]["layout"], "wipe");
+  assert_eq!(v.state["edit"]["comparison"]["wipe"]["position"], 0.37);
+  assert!(v.state["view"]["frame_difference"]["mean_abs_rgb"].is_number());
   v.change(json!({"op":"edit","action":"switch","side":"a","layout":"wipe"}));
   assert_eq!(v.state["sequence_id"], "second");
   assert_eq!(

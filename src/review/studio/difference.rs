@@ -104,7 +104,7 @@ impl Difference {
 impl Review {
   pub(in crate::review) fn frame_difference(&self) -> Option<Difference> {
     let m = self.studio.monitor.as_ref()?;
-    let paired = self.paired_versions()
+    let paired = self.comparable_versions()
       || self.layer_comparison().is_some()
       || self
         .output_comparison()

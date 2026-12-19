@@ -151,6 +151,7 @@ fn shared_playhead_maps_both_edits_and_clears_a_missing_reference() {
   assert_eq!(pair["b"]["tape_ms"], 800);
   assert_eq!(pair["a"]["source_ms"], pair["b"]["source_ms"]);
   let matched = v.state["view"]["frame_difference"].clone();
+  assert!(v.state["version_view"]["last_common_ms"].is_null());
   assert_eq!(matched["changed_pixels"], 0);
   v.change(json!({"op":"edit","action":"switch","side":"a"}));
   assert_eq!(v.state["view"]["frame_difference"], matched);
@@ -199,8 +200,17 @@ fn shared_playhead_maps_both_edits_and_clears_a_missing_reference() {
   assert_eq!(v.state["version_view"]["b"]["status"], "end");
   assert_eq!(v.state["version_view"]["b"]["tape_ms"], 2600);
   assert_eq!(v.state["version_view"]["b"]["ready"], true);
-  v.change(json!({"op":"edit","action":"switch","side":"b"}));
+  for switch in [false, true] {
+    if switch {
+      v.change(json!({"op":"edit","action":"switch","side":"b"}));
+    }
+    assert_eq!(v.state["version_view"]["b"]["held"], true);
+    assert_eq!(v.state["version_view"]["a"]["held"], false);
+    assert_eq!(v.state["version_view"]["layout"], "split");
+    assert!(v.state["view"]["frame_difference"].is_null());
+  }
   assert_eq!(v.state["tape_ms"], 2600);
+  assert_eq!(v.state["version_view"]["last_common_ms"], 2566);
   v.change(json!({"op":"edit","action":"return"}));
   assert!(v.state["version_view"].is_null());
 }

@@ -413,11 +413,17 @@ impl Review {
     let tabs = self.project.is_some()
       && (matches!(
         control,
-        "sequence-menu" | "key-next-sequence" | "key-previous-sequence"
+        "sequence-menu"
+          | "key-next-sequence"
+          | "key-previous-sequence"
+          | "sequence-tab-second"
+          | "option-sequence-tab-second"
       ) || self.project_tabs.menu_open()
         && matches!(
           control,
           "sequence-choice"
+            | "option-sequence-choice"
+            | "key-compare-sequence"
             | "sequence-compare"
             | "key-home"
             | "key-end"
@@ -623,6 +629,8 @@ impl Review {
     let option_click = matches!(
       control,
       "option-scene-eye"
+        | "option-sequence-tab-second"
+        | "option-sequence-choice"
         | "option-render-all"
         | "option-scene-track-eye"
         | "option-scene-primary-eye"
@@ -693,6 +701,7 @@ impl Review {
       "key-to-timeline" => (Some("shift-f"), None),
       "key-up" => (Some("up"), None),
       "key-down" => (Some("down"), None),
+      "key-compare-sequence" => (Some("alt-enter"), None),
       "key-next-sequence" => (Some("ctrl-tab"), None),
       "key-previous-sequence" => (Some("ctrl-shift-tab"), None),
       "key-home" => (Some("home"), None),

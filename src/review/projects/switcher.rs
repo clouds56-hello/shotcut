@@ -117,12 +117,11 @@ impl Review {
       .overflow_x_scroll()
       .track_scroll(&self.project_tabs.strip)
       .children(sequences.iter().enumerate().map(|(i, sequence)| {
-        let id = sequence.sequence_id.clone();
         let selected = active == Some(i);
-        let dirty = self.has_draft(&id);
+        let dirty = self.has_draft(&sequence.sequence_id);
         let short = compact && !selected;
         let tip = self.sequence_tab_tip(sequence, dirty);
-        tab_button(("sequence", i), sequence.name.clone(), selected)
+        let tab = tab_button(("sequence", i), sequence.name.clone(), selected)
           .flex_none()
           .h(px(37.))
           .min_w(px(36.))
@@ -139,17 +138,15 @@ impl Review {
           .aria_label(sequence.name.clone())
           .aria_description(tip.clone())
           .tooltip(hint(tip))
-          .on_click(cx.listener(move |v, _, w, cx| {
-            v.navigate_project(
-              Action::Open {
-                sequence_id: id.clone(),
-                base: false,
-                background: false,
-              },
-              w,
-              cx,
-            )
-          }))
+          .on_click(cx.listener(move |v, event: &gpui::ClickEvent, w, cx| {
+            v.select_sequence_tab(i, event.modifiers().alt, w, cx);
+          }));
+        #[cfg(feature = "visual-tests")]
+        let tab = tab.when(self.offscreen && i == 1, |t| {
+          t.relative()
+            .child(self.measure_monitor("sequence-tab-second"))
+        });
+        tab
       }));
     // The History label, comparison and version controls can resize the
     // strip without resizing the window. Measure the actual viewport just
@@ -191,6 +188,9 @@ impl Review {
         playhead::format(saved.position),
         studio::monitor_label(saved.monitor)
       ));
+    }
+    if self.can_compare_sequence(&s.sequence_id) {
+      label.push_str("\nCompare at the current playhead    ⌥Click");
     }
     label
   }
@@ -283,7 +283,22 @@ impl Review {
     }
   }
 
-  fn select_sequence_tab(&mut self, row: usize, window: &mut Window, cx: &mut Context<Self>) {
+  fn select_sequence_tab(
+    &mut self,
+    row: usize,
+    compare: bool,
+    window: &mut Window,
+    cx: &mut Context<Self>,
+  ) {
+    // An unavailable comparison must never silently switch timelines.
+    if compare {
+      if let Some(s) = self.project.as_ref().and_then(|p| p.sequences.get(row))
+        && self.can_compare_sequence(&s.sequence_id)
+      {
+        self.compare_sequence_click(s.sequence_id.clone(), window, cx);
+      }
+      return;
+    }
     self.project_tabs.close();
     if let Some(s) = self.project.as_ref().and_then(|p| p.sequences.get(row)) {
       self.project_tabs.strip.scroll_to_item(row);
@@ -356,7 +371,7 @@ impl Review {
           .scroll_to_item(menu.row, ScrollStrategy::Nearest);
         cx.notify();
       }
-      "enter" if !event.is_held => self.select_sequence_tab(row, window, cx),
+      "enter" if !event.is_held => self.select_sequence_tab(row, m.alt, window, cx),
       _ => {
         self.project_tabs.close();
         cx.notify();
@@ -370,7 +385,7 @@ impl Review {
       "sequence-menu",
       Icon::Timelines,
       self.project_tabs.menu.is_some(),
-      "Choose a timeline    Next ⌃Tab  ·  Previous ⌃⇧Tab",
+      "Choose a timeline    Next ⌃Tab  ·  Previous ⌃⇧Tab\nCompare at the playhead    ⌥Click a tab or ⌥Return in the list",
     )
     .w(px(26.))
     .when_else(
@@ -482,8 +497,10 @@ impl Review {
           .text_color(rgb(if at.is_some() { TEXT } else { MUTED }))
           .child(clocks),
       )
-      .on_click(move |_, w, cx| {
-        let _ = weak.update(cx, |v, cx| v.select_sequence_tab(index, w, cx));
+      .on_click(move |event, w, cx| {
+        let _ = weak.update(cx, |v, cx| {
+          v.select_sequence_tab(index, event.modifiers().alt, w, cx)
+        });
       });
     #[cfg(feature = "visual-tests")]
     let button = button.when(self.offscreen && highlighted, |b| {
@@ -499,7 +516,7 @@ impl Review {
           Icon::Compare,
           false,
           format!(
-            "Compare {} with the active timeline at the playhead",
+            "Compare {} with the active timeline at the playhead    ⌥Return",
             s.name
           ),
         )

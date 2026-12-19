@@ -58,6 +58,7 @@ impl Review {
         "shot_id": shot,
         "view": picture.map(|f| f.view),
         "status": status,
+        "held": session.held_end(frame.time) == Some(side),
         "visible": visible,
         "ready": visible && picture.is_some() && self.snapshot.ready && !self.snapshot.seeking,
       })
@@ -65,6 +66,7 @@ impl Review {
     Some(json!({
       "a":pane(Side::A), "b":pane(Side::B),
       "layout":layout,
+      "last_common_ms":session.last_common_ms(),
       "dragging":session.wipe_drag.is_some()
     }))
   }

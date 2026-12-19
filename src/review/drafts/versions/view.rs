@@ -334,7 +334,14 @@ impl Review {
         })
         .when(
           target.is_ok_and(|f| f.time == version.timeline.duration()),
-          |bar| bar.child(div().text_color(rgb(GOLD)).child("End")),
+          |bar| {
+            let end = if session.held_end(frame.time) == Some(side) {
+              "Held"
+            } else {
+              "End"
+            };
+            bar.child(div().flex_none().text_color(rgb(GOLD)).child(end))
+          },
         )
         .children(target.ok().map(|f| {
           let clock = match session.mode {
@@ -389,6 +396,41 @@ impl Review {
     )
   }
 
+  fn last_common_button(
+    &self,
+    session: &Session,
+    frame: Frame,
+    cx: &Context<Self>,
+  ) -> Option<Stateful<Div>> {
+    let side = session.held_end(frame.time)?.label();
+    let at = session.last_common_ms()?;
+    let button = icon_button(
+      "version-common-end",
+      Icon::LastSharedFrame,
+      false,
+      format!(
+        "Go to the last shared frame    {side} held at end · {}",
+        playhead::format(at)
+      ),
+    )
+    .w(px(24.));
+    #[cfg(feature = "visual-tests")]
+    let button = button.child(self.measure_monitor("version-common-end"));
+    Some(button.when_else(
+      self.tape.dragging(),
+      |b| b.opacity(0.45).cursor_default(),
+      |b| {
+        b.on_click(cx.listener(move |v, _, w, cx| {
+          v.clear_skim(cx);
+          v.select_timeline(cx);
+          v.seek_tape(at, 0., cx);
+          v.focus_player(w, cx);
+          cx.notify();
+        }))
+      },
+    ))
+  }
+
   pub(in crate::review) fn version_header(
     &self,
     width: Pixels,
@@ -416,10 +458,14 @@ impl Review {
       Err(Miss::Missing) => Some(format!("Shot absent in {other}")),
       Err(Miss::Trimmed) => Some(format!("Trimmed out of {other}")),
       Err(Miss::Ambiguous) => Some(format!("Several matches in {other}. Choose Time.")),
-      Ok(other_frame) if session.mode == Mode::Time && other_frame.time < frame.time => {
-        Some(format!("{other} ends earlier"))
-      }
-      _ => None,
+      Ok(_) => session.held_end(frame.time).map(|side| {
+        let held = side.label();
+        if session.layout == Layout::Wipe {
+          format!("{held} held at end · Wipe paused")
+        } else {
+          format!("{held} held at end")
+        }
+      }),
     };
     let side_button = |side: Side| {
       let label = side.label();
@@ -531,6 +577,7 @@ impl Review {
         })
         .child(mode_button(Mode::Source))
         .child(mode_button(Mode::Time))
+        .children(self.last_common_button(session, frame, cx))
         .child(
           div()
             .flex_1()
@@ -546,7 +593,7 @@ impl Review {
                 Err(Miss::Missing) => "Missing",
                 Err(Miss::Trimmed) => "Trimmed",
                 Err(Miss::Ambiguous) => "Multiple",
-                Ok(_) => "End",
+                Ok(_) => "Held",
               }
               .into()
             } else {

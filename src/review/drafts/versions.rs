@@ -429,10 +429,36 @@ impl Session {
     }
   }
 
-  // If one picture has no match, keep the usable image and the recovery
-  // action side by side. Never fill a wipe with the last matched frame.
+  // Elapsed-time matching clamps the shorter clock at its end so either
+  // side remains selectable. A held picture is useful context, but it is
+  // no longer a sample at the same time as the other side.
+  fn held_end(&self, at: u64) -> Option<Side> {
+    if self.mode != Mode::Time {
+      return None;
+    }
+    let a = self.version(Side::A).timeline.duration();
+    let b = self.version(Side::B).timeline.duration();
+    (a != b && at >= a.min(b)).then_some(if a < b { Side::A } else { Side::B })
+  }
+
+  fn aligned(&self, active: Frame) -> bool {
+    self.held_end(active.time).is_none() && self.target(active).is_ok()
+  }
+
+  fn last_common_ms(&self) -> Option<u64> {
+    if self.mode != Mode::Time {
+      return None;
+    }
+    let end = self.versions.iter().map(|v| v.timeline.duration()).min()?;
+    // The duration itself is an addressable endpoint, not a picture. Use
+    // the last sample of the intersection, including a partial final frame.
+    (end > 0).then(|| render::clock::Grid::default().frame(end, end).start)
+  }
+
+  // Show the clocks and recovery actions side by side until the requested
+  // wipe has two matching pictures again.
   fn displayed_layout(&self, active: Frame) -> Layout {
-    if self.layout == Layout::Wipe && self.target(active).is_err() {
+    if self.layout == Layout::Wipe && !self.aligned(active) {
       Layout::Split
     } else {
       self.layout
@@ -603,6 +629,13 @@ impl Review {
 
   pub(in crate::review) fn paired_versions(&self) -> bool {
     self.versions.as_ref().is_some_and(|s| s.layout.paired())
+  }
+
+  pub(in crate::review) fn comparable_versions(&self) -> bool {
+    self
+      .versions
+      .as_ref()
+      .is_some_and(|s| s.layout.paired() && s.aligned(self.version_frame()))
   }
 
   pub(in crate::review) fn version_reference(&self) -> Result<Option<Reference>, String> {
