@@ -346,3 +346,47 @@ fn history_eyes_cannot_create_a_branch_or_overwrite_working_visibility() {
     "Review wrote to the document"
   );
 }
+
+#[test]
+#[ignore = "checks both ends of the layer stack in a laptop-sized offscreen viewer"]
+fn a_six_track_stack_keeps_the_top_and_bottom_eyes_available_without_scrolling() {
+  let folder = tempfile::tempdir().unwrap();
+  let root = folder.path().canonicalize().unwrap();
+  fs::set_permissions(&root, fs::Permissions::from_mode(0o700)).unwrap();
+  project_fixtures(&root);
+  documents::migrate(&root);
+  let layout = narrow_session(&root).join("session.json");
+  let mut session: Value = serde_json::from_slice(&fs::read(&layout).unwrap()).unwrap();
+  session["window"]["frame"]["size"] = json!({"width":1160, "height":768});
+  fs::write(layout, session.to_string()).unwrap();
+  let mut v = Viewer::launch_with(
+    &root,
+    &["--project", "workspace/project.cutproj", "--resume"],
+  );
+  v.change(json!({"op":"project","action":"open","sequence_id":"first"}));
+  let tracks: Vec<_> = (2..=7)
+    .map(|i| {
+      json!({
+        "id":format!("v{i}"),
+        "placements":[{"id":format!("input-{i}"),"start_ms":0,"end_ms":1000,
+          "source":{"kind":"solid","color":[0,0,1,1]}}]
+      })
+    })
+    .collect();
+  v.change(
+    json!({"op":"scene","action":"apply","edits":[{"action":"replace","scene":{"tracks":tracks}}]}),
+  );
+  v.change(json!({"op":"view","timeline_thumbnails":"filmstrip","video_height":0}));
+  v.change(json!({"op":"seek","tape_ms":400}));
+  let head = v.state["edit"]["history"]["head"].clone();
+  click(&mut v, "scene-track-first");
+  assert_eq!(v.state["view"]["scene_inspector"], "input-2");
+  click(&mut v, "scene-top-eye");
+  click(&mut v, "scene-track-eye");
+  assert_eq!(
+    v.state["view"]["preview_visibility"]["tracks"],
+    json!({"v7":false,"v2":false})
+  );
+  click(&mut v, "visibility-reset");
+  assert_eq!(v.state["edit"]["history"]["head"], head);
+}

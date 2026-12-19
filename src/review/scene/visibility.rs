@@ -167,6 +167,17 @@ impl Review {
       ("scene-visible", i + 2),
       cx,
     );
+    #[cfg(feature = "visual-tests")]
+    if i > 0
+      && self
+        .tape
+        .recipe
+        .scene
+        .as_ref()
+        .is_some_and(|s| i + 1 == s.tracks.len())
+    {
+      return measured(self, "scene-top-eye", button);
+    }
     if i == 0 {
       measured(self, "scene-track-eye", button)
     } else {

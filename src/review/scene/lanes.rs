@@ -4,6 +4,7 @@ use super::*;
 mod strip;
 use crate::session::TimelineThumbnails;
 const LABEL_HEIGHT: f32 = 20.;
+const MAX_VISIBLE: usize = 6;
 
 #[derive(Clone, Copy, Debug)]
 struct Layout {
@@ -25,16 +26,21 @@ impl Layout {
     let row = if mode == TimelineThumbnails::None {
       LABEL_HEIGHT
     } else if requested == 0 {
-      // Leave room for the eye and one line of thumbnails. A fourth
-      // automatic row can fit on a laptop without shrinking Program.
-      let minimum = if screen < px(680.) { 22. } else { 24. };
-      auto.min((budget / count.max(1) as f32).floor().max(minimum))
+      // Prefer the entire stack when every eye and its row divider fit.
+      // When scrolling is inevitable, keep larger thumbnails.
+      let fit = (budget / count.max(1) as f32).floor();
+      if count <= MAX_VISIBLE && fit > LABEL_HEIGHT {
+        auto.min(fit)
+      } else {
+        let minimum = if screen < px(680.) { 22. } else { 24. };
+        auto.min(fit.max(minimum))
+      }
     } else {
       (f32::from(requested) * 0.75)
         .round()
         .clamp(28., budget.min(82.))
     };
-    let visible = count.min((budget / row).floor() as usize).min(6);
+    let visible = count.min((budget / row).floor() as usize).min(MAX_VISIBLE);
     Self { row, visible }
   }
 
@@ -540,6 +546,22 @@ mod tests {
       let stack = Layout::new(px(h), 20, TimelineThumbnails::HeadTail, 128);
       assert!((1..=6).contains(&stack.visible));
       assert!(stack.height() < h * 0.3);
+    }
+  }
+
+  #[test]
+  fn auto_fit_keeps_both_ends_of_a_six_track_stack_reachable() {
+    for height in [680., 720., 780., 789.] {
+      for mode in [TimelineThumbnails::Filmstrip, TimelineThumbnails::HeadTail] {
+        let fit = Layout::new(px(height), 6, mode, 0);
+        assert_eq!(fit.visible, 6);
+        assert!(fit.row > LABEL_HEIGHT && fit.height() <= 128.);
+        let scroll = Layout::new(px(height), 7, mode, 0);
+        assert!(scroll.row >= 24. && scroll.height() <= 128.);
+        let manual = Layout::new(px(height), 6, mode, 52);
+        assert_eq!(manual.row, 39.);
+        assert_eq!(manual.visible, 3);
+      }
     }
   }
 
