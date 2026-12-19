@@ -165,14 +165,14 @@ cargo run -- --clips-dir ./clips --source-dir ./media
 
 Both directory flags are optional. The clip directory defaults to `./clips`. Choose the source folder in the app if you omit `--source-dir`.
 
-On macOS, run `./tools/install-macos.sh` to build the normal binary and install `local/Clip Review.app`. This copy survives Cargo cache cleanup and stays independent of test builds. The installer leaves a running session alone. It also creates a compatibility link under `target/debug` if that path is free. Use the stable path for new launchers.
+On macOS, run `./tools/install-macos.sh` to build the optimized release binary and install `local/Clip Review.app`. This copy survives Cargo cache cleanup and stays independent of test builds. The installer leaves a running session alone. It also creates a compatibility link under `target/debug` if that path is free. Use the stable path for new launchers.
 
-The installer signs the assembled app locally and verifies it before and after publishing. Signing changes the embedded executable. To identify the input build, compare the recorded SHA-256 with Cargo's normal binary immediately after installing.
+The installer signs the assembled app locally and verifies it before and after publishing. Signing changes the embedded executable. To identify the input build, compare the recorded SHA-256 with Cargo's release binary immediately after installing.
 
 ```sh
 codesign --verify --strict "local/Clip Review.app"
 plutil -extract ClipReviewBuildSHA256 raw -o - "local/Clip Review.app/Contents/Info.plist"
-shasum -a 256 target/debug/clip-review
+shasum -a 256 target/release/clip-review
 ```
 
 To reopen a project without taking keyboard focus, run the installed executable with its original launch options.

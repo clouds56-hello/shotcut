@@ -5,7 +5,7 @@ cd "$(dirname "$0")/.."
 
 app="local/Clip Review.app"
 legacy="target/debug/Clip Review.app"
-binary="target/debug/clip-review"
+binary="target/release/clip-review"
 bundle_id=dev.clipreview.viewer
 installed="$app/Contents/MacOS/clip-review"
 
@@ -36,10 +36,10 @@ if [ -e "$app" ]; then
   mode=swap
 fi
 
-# Always rebuild without test features. A previous test run may have
-# placed an offscreen test executable at the normal debug path.
-cargo build --locked --bin clip-review --target-dir target
-mkdir -p local
+# The installed viewer decodes audio, validates artwork and composites frames
+# on every open. Rebuild optimized, without any test features left by Cargo.
+cargo build --release --locked --bin clip-review --target-dir target
+mkdir -p local target/debug
 stage=$(mktemp -d local/.clip-review-install.XXXXXXXX)
 trap 'rm -rf "$stage"' EXIT
 candidate="$stage/Clip Review.app"

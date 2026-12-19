@@ -25,7 +25,7 @@ fn verify(root: &Path) -> io::Result<()> {
     .arg(Path::new(APP).join("Contents/Info.plist"))
     .output()?;
   assert!(recorded.status.success(), "{recorded:?}");
-  let binary = fs::read(root.join("target/debug/clip-review"))?;
+  let binary = fs::read(root.join("target/release/clip-review"))?;
   let mut hash = String::new();
   for byte in Sha256::digest(binary) {
     write!(hash, "{byte:02x}").unwrap();
@@ -64,6 +64,11 @@ fn bundle_install_preserves_resources_and_rolls_back_failed_verification() -> io
   let first = install().output()?;
   assert!(first.status.success(), "{first:?}");
   verify(root)?;
+  assert_eq!(
+    root.join("target/debug/Clip Review.app").canonicalize()?,
+    root.join(APP).canonicalize()?
+  );
+  assert!(!root.join("target/debug/clip-review").exists());
 
   let resource = root.join(APP).join("Contents/Resources/keep.txt");
   fs::create_dir_all(resource.parent().unwrap())?;
