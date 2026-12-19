@@ -6,6 +6,7 @@ fn main() {
   }
   let out = PathBuf::from(env::var_os("OUT_DIR").unwrap());
   let mut objects = vec![];
+  println!("cargo:rerun-if-changed=src/metal/coverage.h");
   let arch = env::var("CARGO_CFG_TARGET_ARCH").unwrap();
   let arch = if arch == "aarch64" { "arm64" } else { &arch };
   for name in ["compositor", "mesh", "scene"] {

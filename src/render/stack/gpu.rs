@@ -422,6 +422,73 @@ mod tests {
   }
 
   #[test]
+  #[ignore = "checks contained and stretched silhouettes on Metal"]
+  fn a_narrow_plane_has_the_same_coverage_inside_a_wider_surface() {
+    let mut mixer = Mixer::new(WIDTH, HEIGHT).unwrap();
+    let mut source = blank(1, 32);
+    source.bgra.as_chunks_mut::<4>().0.fill([0, 0, 255, 255]);
+    for (fit, width) in [(Fit::Stretch, 0.5), (Fit::Contain, 32.)] {
+      let mut surface = Surface {
+        fit,
+        pose: Pose {
+          width: width / WIDTH as f32,
+          height: 16. / HEIGHT as f32,
+          ..Pose::default()
+        },
+        ..Surface::default()
+      };
+      for phase in 0..=4 {
+        surface.pose.x = 0.5 + phase as f32 / (4 * WIDTH) as f32;
+        let frame = draw(&mut mixer, &source, &surface);
+        let mut total = 0u16;
+        for col in 158..163 {
+          let p = pixel(&frame, col, HEIGHT / 2);
+          assert_eq!(p, [0, 0, p[3], p[3]]);
+          total += u16::from(p[3]);
+        }
+        assert!(
+          total.abs_diff(128) <= 2,
+          "{fit:?} at {phase} had alpha {total}"
+        );
+      }
+    }
+  }
+
+  #[test]
+  #[ignore = "checks coverage at the join between projected layers on Metal"]
+  fn neighboring_panels_meet_inside_a_pixel_without_a_transparent_seam() {
+    let mut mixer = Mixer::new(WIDTH, HEIGHT).unwrap();
+    let mut red = blank(1, 1);
+    let mut blue = blank(1, 1);
+    red.bgra.copy_from_slice(&[0, 0, 255, 255]);
+    blue.bgra.copy_from_slice(&[255, 0, 0, 255]);
+    let surface = Surface {
+      fit: Fit::Stretch,
+      ..Surface::default()
+    };
+    let offset = 0.5 / WIDTH as f32;
+    let panel = |frame, x| Item {
+      surface: &surface,
+      pose: Pose {
+        x: x + offset,
+        width: 0.5,
+        ..Pose::default()
+      },
+      frame: Some(frame),
+      source: None,
+    };
+    let items = [panel(&red, 0.25), panel(&blue, 0.75)];
+    let frame = mixer.draw(Camera::default(), &items, true).unwrap();
+    for y in [0, HEIGHT / 2, HEIGHT - 1] {
+      assert_eq!(pixel(&frame, WIDTH / 2 - 1, y), [0, 0, 255, 255]);
+      let edge = pixel(&frame, WIDTH / 2, y);
+      assert!(edge[0].abs_diff(128) <= 1 && edge[2].abs_diff(128) <= 1);
+      assert_eq!(edge[3], 255);
+      assert_eq!(pixel(&frame, WIDTH / 2 + 1, y), [255, 0, 0, 255]);
+    }
+  }
+
+  #[test]
   #[ignore = "checks minification of moving scene layers on Metal"]
   fn small_moving_layers_preserve_coverage_across_scale_changes() {
     let mut mixer = Mixer::new(WIDTH, HEIGHT).unwrap();

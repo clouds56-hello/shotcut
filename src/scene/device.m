@@ -5,6 +5,7 @@
 #import <MetalPerformanceShaders/MetalPerformanceShaders.h>
 #import <CoreText/CoreText.h>
 #import <Accelerate/Accelerate.h>
+#import "../metal/coverage.h"
 
 // Compositing uses premultiplied BGRA. GPUI samples a straight-alpha
 // sprite, so convert only the isolated input just before presentation.
@@ -38,7 +39,7 @@ _Static_assert(sizeof(Plane)==192, "Check the Rust Plane layout.");
   id<MTLDevice> gpu;
   id<MTLCommandQueue> queue;
   id<MTLRenderPipelineState> pipelines[4];
-  id<MTLTexture> output;
+  id<MTLTexture> output, coverage;
   NSMutableArray<id<MTLTexture>> *uploads;
 }
 @end
@@ -69,8 +70,11 @@ void *plane_create(const uint8_t *src, size_t length, uint32_t w, uint32_t h) {
         if (error) NSLog(@"Scene pipeline: %@",error.localizedDescription);
         return NULL;
       }
+      m->coverage = coverageTarget(m->gpu, m->output);
+      if (!m->coverage) return NULL;
       for (int i=0;i<4;i++) {
         MTLRenderPipelineDescriptor *p = [MTLRenderPipelineDescriptor new];
+        p.rasterSampleCount = m->coverage.sampleCount;
         p.vertexFunction = [lib newFunctionWithName:@"plane_vertex"];
         p.fragmentFunction = [lib newFunctionWithName:@"plane_fragment"];
         MTLRenderPipelineColorAttachmentDescriptor *c = p.colorAttachments[0];
@@ -138,11 +142,7 @@ int plane_draw(void *handle, const Plane *layers, size_t count, int transparent,
         [downsample generateMipmapsForTexture:frame];
       }
       [downsample endEncoding];
-      MTLRenderPassDescriptor *pass = [MTLRenderPassDescriptor renderPassDescriptor];
-      pass.colorAttachments[0].texture = m->output;
-      pass.colorAttachments[0].loadAction = MTLLoadActionClear;
-      pass.colorAttachments[0].clearColor = MTLClearColorMake(0,0,0,transparent ? 0 : 1);
-      pass.colorAttachments[0].storeAction = MTLStoreActionStore;
+      MTLRenderPassDescriptor *pass = colorPass(m->output, m->coverage, transparent ? 0 : 1);
       id<MTLRenderCommandEncoder> enc = [commands renderCommandEncoderWithDescriptor:pass];
       if (!enc) return 0;
       for (size_t i=0;i<count;i++) {

@@ -3,6 +3,7 @@
 #import <ImageIO/ImageIO.h>
 #import <Metal/Metal.h>
 #import <MetalPerformanceShaders/MetalPerformanceShaders.h>
+#import "../metal/coverage.h"
 
 typedef struct {
   uint32_t texture, first, count, screen;
@@ -14,7 +15,7 @@ typedef struct {
   id<MTLDevice> device;
   id<MTLCommandQueue> queue;
   id<MTLRenderPipelineState> blend[2];
-  id<MTLTexture> canvas, blurred;
+  id<MTLTexture> canvas, coverage, blurred;
   NSMutableArray<id<MTLTexture>> *atlas;
   NSUInteger prepared;
 }
@@ -43,8 +44,14 @@ void *mesh_create(const uint8_t *source, size_t length, uint32_t w, uint32_t h) 
       NSString *code = [[NSString alloc] initWithBytes:source length:length encoding:NSUTF8StringEncoding];
       id<MTLLibrary> library = [r->device newLibraryWithSource:code options:nil error:nil];
       if (!library || !r->queue) return NULL;
+      r->canvas = surface(r,w,h,MTLTextureUsageRenderTarget|MTLTextureUsageShaderRead,NO);
+      r->blurred = surface(r,w,h,MTLTextureUsageShaderRead|MTLTextureUsageShaderWrite,NO);
+      if (!r->canvas || !r->blurred) return NULL;
+      r->coverage = coverageTarget(r->device, r->canvas);
+      if (!r->coverage) return NULL;
       for (int i=0; i<2; ++i) {
         MTLRenderPipelineDescriptor *spec = [MTLRenderPipelineDescriptor new];
+        spec.rasterSampleCount = r->coverage.sampleCount;
         spec.vertexFunction = [library newFunctionWithName:@"mesh_vertex"];
         spec.fragmentFunction = [library newFunctionWithName:@"mesh_fragment"];
         MTLRenderPipelineColorAttachmentDescriptor *color = spec.colorAttachments[0];
@@ -56,9 +63,6 @@ void *mesh_create(const uint8_t *source, size_t length, uint32_t w, uint32_t h) 
         r->blend[i] = [r->device newRenderPipelineStateWithDescriptor:spec error:nil];
         if (!r->blend[i]) return NULL;
       }
-      r->canvas = surface(r,w,h,MTLTextureUsageRenderTarget|MTLTextureUsageShaderRead,NO);
-      r->blurred = surface(r,w,h,MTLTextureUsageShaderRead|MTLTextureUsageShaderWrite,NO);
-      if (!r->canvas || !r->blurred) return NULL;
       return (__bridge_retained void *)r;
     } @catch(NSException *ex) { return NULL; }
   }
@@ -121,11 +125,9 @@ int mesh_draw(void *object, const float *vertices, size_t count, const MeshDraw 
         output = surface(r, layers, 1, MTLTextureUsageRenderTarget, NO);
         if (!output) return 0;
       }
-      MTLRenderPassDescriptor *pass = [MTLRenderPassDescriptor renderPassDescriptor];
-      pass.colorAttachments[0].texture = output;
-      pass.colorAttachments[0].loadAction = MTLLoadActionClear;
-      pass.colorAttachments[0].storeAction = MTLStoreActionStore;
-      pass.colorAttachments[0].clearColor = MTLClearColorMake(0,0,0,0);
+      id<MTLTexture> coverage = sample ? coverageTarget(r->device, output) : r->coverage;
+      if (!coverage) return 0;
+      MTLRenderPassDescriptor *pass = colorPass(output, coverage, 0);
       id<MTLRenderCommandEncoder> encoder = [commands renderCommandEncoderWithDescriptor:pass];
       if (!encoder) return 0;
       if (count) {

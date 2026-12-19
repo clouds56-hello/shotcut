@@ -16,7 +16,7 @@ use std::sync::atomic::AtomicBool;
 const CHUNK: usize = FPS as usize * 4;
 // A scene shader change invalidates both sampled program previews and
 // encoded chunks. Leave the source-only and audio caches intact.
-pub(super) const SCENE_VERSION: &str = "scene-2";
+pub(super) const SCENE_VERSION: &str = "scene-3";
 const ENCODE_ERROR: &str = "Cannot encode the video stream.";
 const MUX_ERROR: &str = "Cannot combine video and audio.";
 

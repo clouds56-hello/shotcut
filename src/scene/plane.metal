@@ -13,10 +13,17 @@ struct Uniforms {
 };
 struct Varying {
   float4 position [[position]];
-  float2 local;
+  float2 local [[center_perspective]];
 };
 vertex Varying plane_vertex(uint i [[vertex_id]], constant Uniforms &u [[buffer(0)]]) {
-  return {u.corners[i], float2(i & 1, i >> 1)};
+  // A contained picture may end inside its plane. Clip in local space so
+  // its edges receive the same coverage as the outer projected quad.
+  float2 corner = float2(i & 1, i >> 1);
+  float2 extent = mix(u.crop.xy, u.crop.zw, corner);
+  float2 p = saturate((extent - u.uv.xy) / u.uv.zw);
+  float4 top = mix(u.corners[0], u.corners[1], p.x);
+  float4 bottom = mix(u.corners[2], u.corners[3], p.x);
+  return {mix(top, bottom, p.y), p};
 }
 
 fragment float4 plane_fragment(Varying in [[stage_in]], texture2d<float> tex [[texture(0)]],
@@ -25,10 +32,10 @@ fragment float4 plane_fragment(Varying in [[stage_in]], texture2d<float> tex [[t
                         mip_filter::linear, max_anisotropy(4));
   float2 point = in.local;
   float2 uv = u.uv.xy + point*u.uv.zw;
-  // A glow tap clamped at the crop boundary still has the footprint of
-  // the projected image. Measure it before discarding any fragments.
+  // A partially covered pixel may be centered just outside the crop.
+  // Measure the projected footprint before clamping any color taps.
   gradient2d footprint(dfdx(uv), dfdy(uv));
-  if (any(uv < u.crop.xy) || any(uv > u.crop.zw)) discard_fragment();
+  uv = clamp(uv, u.crop.xy, u.crop.zw);
   float coverage = u.tone.x;
   if (u.edge.x > 0) {
     float2 q = abs((point-u.mask.xy)/(u.mask.zw-u.mask.xy)*2-1);

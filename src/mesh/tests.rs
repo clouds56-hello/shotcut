@@ -127,6 +127,39 @@ fn study_file(change: impl FnOnce(&mut Value, &mut Value)) -> Result<(tempfile::
 }
 
 #[test]
+#[ignore = "checks fractional silhouettes and point selection on Metal"]
+fn a_thin_edge_keeps_its_coverage_between_pixel_centers() -> Result<()> {
+  let (dir, file) = study_file(|_, scene| {
+    let layer = &mut scene["layers"][0];
+    layer["bounds"] = json!({"width": 1, "height": 40});
+    layer["anchor"] = json!([0, 20]);
+    layer["keys"][0]["scale"] = json!(0.5);
+  })?;
+  image::RgbaImage::from_pixel(1, 40, image::Rgba([255u8, 0, 0, 255]))
+    .save(dir.path().join("paper.png"))?;
+  let mut book = Book::load(&file)?;
+  let shot = &mut book.shots[0];
+  let draw = shot.draw(0);
+  let mut gpu = device::Device::load(shot)?;
+  for phase in 0..=4 {
+    shot.layers[0].keys[0].x = 80. + phase as f32 / 4.;
+    let frame = gpu.render_alpha(shot, &draw, true)?;
+    let mut total = 0u16;
+    for x in 79..=82 {
+      let i = (45 * 160 + x) * 4;
+      let alpha = frame.bgra[i + 3];
+      assert_eq!(frame.bgra[i..i + 3], [0, 0, alpha]);
+      total += u16::from(alpha);
+      let point = [(x as f32 + 0.5) / 160., 45.5 / 90.];
+      let hits = gpu.pick(shot, &draw, point)?;
+      assert_eq!(hits.first().map_or(0, |hit| hit.alpha), alpha);
+    }
+    assert!(total.abs_diff(128) <= 2, "phase {phase} had alpha {total}");
+  }
+  Ok(())
+}
+
+#[test]
 #[ignore = "checks minification of transparent animation artwork on Metal"]
 fn small_moving_art_preserves_coverage_and_full_size_detail() -> Result<()> {
   let (dir, file) = study_file(|_, scene| {

@@ -3,7 +3,9 @@ using namespace metal;
 
 struct Corner {
   float4 position [[position]];
-  float2 uv;
+  // Derivatives for mip selection must stay stable across shared triangle
+  // edges and one-pixel pick scissors. Only coverage is multisampled.
+  float2 uv [[center_perspective]];
   float3 edge;
 };
 

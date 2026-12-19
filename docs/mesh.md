@@ -53,6 +53,8 @@ A part can change brightness while staying opaque. For a lit part, the inspector
 
 To check a cutout, isolate its layer, pause where the detail is visible, then press **F**. Step through the motion against light and dark backgrounds to find halos. Use alpha to look for holes or stray opaque pixels. The viewer renders directly from artwork up to about two megapixels or the comparison size, whichever is larger. A small reference movie can stay small. Monitor backgrounds and framing never enter a placement or an export.
 
+Thin edges can cover part of a pixel as they move. On supported Metal devices, the viewer and export renderer use four coverage samples per pixel. The picker uses the same coverage when reading each part before focus blur. Fully covered texture detail keeps its usual sampling scale.
+
 The agent can request the same view. Wait for the frame after changing a layer or seeking. `mesh.state` reports `backdrop` (`dark`, `light`, `checkerboard` or `alpha`), `artwork_size` in pixels and `artwork_bounds` as normalized left, top, right and bottom edges. Bounds are null while the selection is unavailable or empty. Framing needs a visible selection and magnifies it up to 8×.
 
 ```jsonl
