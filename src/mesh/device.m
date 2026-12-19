@@ -6,7 +6,7 @@
 
 typedef struct {
   uint32_t texture, first, count, screen;
-  float opacity, wire;
+  float opacity, wire, gain[3];
 } MeshDraw;
 
 @interface MeshRenderer : NSObject {
@@ -22,7 +22,7 @@ typedef struct {
 @implementation MeshRenderer
 @end
 
-_Static_assert(sizeof(MeshDraw) == 24, "Keep MeshDraw and Rust Packet in sync.");
+_Static_assert(sizeof(MeshDraw) == 36, "Keep MeshDraw and Rust Packet in sync.");
 
 static id<MTLTexture> surface(MeshRenderer *r, uint32_t width, uint32_t height,
                               MTLTextureUsage usage, BOOL mipmapped) {
@@ -148,7 +148,7 @@ int mesh_draw(void *object, const float *vertices, size_t count, const MeshDraw 
         }
         [encoder setRenderPipelineState:r->blend[d.screen]];
         [encoder setFragmentTexture:r->atlas[d.texture] atIndex:0];
-        float params[] = { d.opacity, d.wire };
+        float params[] = { d.opacity, d.wire, d.gain[0], d.gain[1], d.gain[2] };
         [encoder setFragmentBytes:params length:sizeof(params) atIndex:0];
         [encoder drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:d.first vertexCount:d.count];
       }

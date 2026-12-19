@@ -14,8 +14,9 @@ struct Packet {
   screen: u32,
   opacity: f32,
   wire: f32,
+  gain: [f32; 3],
 }
-const _: () = assert!(size_of::<Packet>() == 24);
+const _: () = assert!(size_of::<Packet>() == 36);
 
 unsafe extern "C" {
   fn mesh_create(source: *const u8, length: usize, w: u32, h: u32) -> *mut c_void;
@@ -173,7 +174,11 @@ impl Device {
     animated: bool,
     sample: Option<[u32; 2]>,
   ) -> Result<Frame> {
-    let wire = sample.is_none() && animated && draw.wire && draw.backdrop != Backdrop::Alpha;
+    let wire = sample.is_none()
+      && animated
+      && draw.wire
+      && shot.has_grid()
+      && draw.backdrop != Backdrop::Alpha;
     let mut vertices = Vec::new();
     let mut layers = Vec::new();
     for (slot, l) in Self::active(shot, draw) {
@@ -186,6 +191,7 @@ impl Device {
         count: vertices.len() as u32 - first,
         screen: l.screen as u32,
         opacity,
+        gain: l.rgb_gain(shot, draw.frame, &draw.strengths),
         wire: if wire && l.mesh.is_some() { 0.77 } else { 0. },
       });
     }
@@ -205,7 +211,7 @@ impl Device {
     let sigma = if wire || sample.is_some() {
       0.
     } else {
-      shot.blur(draw.frame, width)
+      shot.blur(draw.frame, &draw.strengths, width)
     };
     // SAFETY: the synchronous bridge receives the length of every input span
     // and validates the destination capacity before copying the GPU output.

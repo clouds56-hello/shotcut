@@ -104,6 +104,12 @@ impl Review {
                 let a = p.draw.strengths[i];
                 let color = CURVES[i % CURVES.len()];
                 let selected = i == p.inspector.selected;
+                let focus = s.focus_parameter() == Some(param.id.as_str());
+                let value = if focus {
+                  format!("{:.1} px", s.focus_sigma(n, &p.draw.strengths))
+                } else {
+                  format!("{:+.2}", param.samples[n] * a)
+                };
                 let tip = format!("{} strength · double-click to reset", param.label);
                 let title = div()
                   .relative()
@@ -127,12 +133,7 @@ impl Review {
                       .truncate()
                       .child(param.label.clone()),
                   )
-                  .child(
-                    div()
-                      .text_color(rgb(MUTED))
-                      .text_size(px(11.))
-                      .child(format!("{:+.2}", param.samples[n] * a)),
-                  )
+                  .child(div().text_color(rgb(MUTED)).text_size(px(11.)).child(value))
                   .child(
                     div()
                       .w(px(42.))
@@ -179,8 +180,35 @@ impl Review {
       &p.inspector.curves
     };
     let mut rows = Vec::new();
+    for (i, param) in s
+      .parameters
+      .iter()
+      .enumerate()
+      .filter(|(i, _)| p.part_parameter(*i))
+    {
+      let name = div()
+        .id(("motion-curve-name", i))
+        .role(gpui::Role::Button)
+        .aria_label(format!("Show {} control", param.label))
+        .tooltip(hint(format!(
+          "{} · Show its strength control    ↑ ↓",
+          param.label
+        )))
+        .cursor_pointer()
+        .child(param.label.clone())
+        .on_click(cx.listener(move |v, _, _, cx| v.select_motion_parameter(i, cx)));
+      let graph = Graph {
+        key: i,
+        parameter: Some(i),
+        tip: format!("{} · Click to cue a frame", param.label),
+        color: CURVES[i % CURVES.len()],
+        trace: Trace::Deformation(param.samples.clone(), p.draw.strengths[i]),
+      };
+      rows.push(graph.row(self, name, i == p.inspector.selected, at, cx));
+    }
+
     if let Some(channels) = &p.parts.pose_curves {
-      if channels.is_empty() {
+      if channels.is_empty() && rows.is_empty() {
         rows.push(
           div()
             .px_3()
@@ -231,33 +259,6 @@ impl Review {
               .child(range),
           ),
         );
-      }
-    } else {
-      for (i, param) in s
-        .parameters
-        .iter()
-        .enumerate()
-        .filter(|(i, _)| p.part_parameter(*i))
-      {
-        let name = div()
-          .id(("motion-curve-name", i))
-          .role(gpui::Role::Button)
-          .aria_label(format!("Show {} control", param.label))
-          .tooltip(hint(format!(
-            "{} · Show its strength control    ↑ ↓",
-            param.label
-          )))
-          .cursor_pointer()
-          .child(param.label.clone())
-          .on_click(cx.listener(move |v, _, _, cx| v.select_motion_parameter(i, cx)));
-        let graph = Graph {
-          key: i,
-          parameter: Some(i),
-          tip: format!("{} · Click to cue a frame", param.label),
-          color: CURVES[i % CURVES.len()],
-          trace: Trace::Deformation(param.samples.clone(), p.draw.strengths[i]),
-        };
-        rows.push(graph.row(self, name, i == p.inspector.selected, at, cx));
       }
     }
     div()

@@ -205,11 +205,23 @@ fn folder_changed() -> Value {
 fn view_token(state: &Value) -> String {
   let view = &state["view"];
   let mut motion = state["mesh"].clone();
-  if motion["playing"] == true {
-    motion["frame"] = Value::Null;
-    motion["source_frame"] = Value::Null;
-    motion["pending"] = Value::Null;
-    if let Some(placement) = motion["placement"].as_object_mut() {
+  if motion["playing"] == true
+    && let Some(motion) = motion.as_object_mut()
+  {
+    motion.retain(|key, _| {
+      !matches!(
+        key.as_str(),
+        "frame" | "source_frame" | "pending" | "focus_sigma"
+      )
+    });
+    // Keep selection and bindings observable while the keyed values move.
+    if let Some(part) = motion
+      .get_mut("selected_part")
+      .and_then(Value::as_object_mut)
+    {
+      part.retain(|key, _| !matches!(key.as_str(), "pose" | "rgb_gain" | "bounds"));
+    }
+    if let Some(placement) = motion.get_mut("placement").and_then(Value::as_object_mut) {
       placement.remove("frame_ms");
     }
   }
@@ -325,8 +337,16 @@ mod tests {
   fn playing_motion_skips_frame_locations_but_reports_changes_and_pauses() {
     let mut state =
       json!({"mesh":{"playing":true,"frame":1,"placement":{"frame_ms":133,"changed":false}}});
+    state["mesh"]["selected_part"] = json!({"id":"page","pose":{"x":10}});
     let playing = view_token(&state);
     state["mesh"]["frame"] = json!(2);
+    state["mesh"]["focus_sigma"] = json!(2.5);
+    state["mesh"]["selected_part"]["pose"]["x"] = json!(90);
+    state["mesh"]["selected_part"]["rgb_gain"] = json!([1.2, 1., 0.95]);
+    assert_eq!(view_token(&state), playing);
+    state["mesh"]["selected_part"]["id"] = json!("ink");
+    assert_ne!(view_token(&state), playing);
+    state["mesh"]["selected_part"]["id"] = json!("page");
     state["mesh"]["placement"]["frame_ms"] = Value::Null;
     assert_eq!(view_token(&state), playing);
     state["mesh"]["placement"]["changed"] = json!(true);

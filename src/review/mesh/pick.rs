@@ -239,8 +239,10 @@ impl Panel {
         inspector.select(param);
       } else {
         inspector.linked_only = false;
-        self.parts.pose_curves = Some(pose::Curve::for_layer(layer, shot.frames));
       }
+    }
+    if layer.grid().is_none() {
+      self.parts.pose_curves = Some(pose::Curve::for_layer(layer, shot.frames));
     }
     self.parts.controls.set_offset(Default::default());
     self.parts.curves.set_offset(Default::default());

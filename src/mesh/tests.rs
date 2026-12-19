@@ -227,9 +227,9 @@ fn preview_uses_artwork_detail_independently_of_the_movie() {
   let s = &book.shots[0];
   assert_eq!(s.preview_size(), [1920, 1080]);
   assert_eq!(s.reference_size(), [160, 90]);
-  assert_eq!(s.blur(0, s.preview_size()[0]), 12.);
-  assert_eq!(s.blur(0, s.reference_size()[0]), 1.);
-  assert_eq!(s.blur(1, s.preview_size()[0]), 0.);
+  assert_eq!(s.blur(0, &[1.], s.preview_size()[0]), 12.);
+  assert_eq!(s.blur(0, &[1.], s.reference_size()[0]), 1.);
+  assert_eq!(s.blur(1, &[1.], s.preview_size()[0]), 0.);
   let smaller = study(|_, scene| scene["size"] = json!([80, 45])).unwrap();
   assert_eq!(smaller.shots[0].preview_size(), [160, 90]);
 }
@@ -479,5 +479,146 @@ fn mesh_pick_preserves_faint_details_without_hiding_clearer_parts() -> Result<()
   );
   assert_eq!(pick(2.)?, vec![device::Hit { slot: 0, alpha: 8 }]);
   assert!(pick(3.)?.is_empty());
+  Ok(())
+}
+
+fn lit_paper(m: &mut Value, s: &mut Value) {
+  s["schema_version"] = json!(2);
+  s["layers"][0]["lighting"] = json!([{"parameter":"lamp", "rgb":[1.0,-0.5,0.0]}]);
+  s["focus"] = json!({"sigma":20,"parameter":"rack"});
+  m["shots"][0]["parameters"] = json!([
+    {"id":"lamp","label":"Window","samples":[1,-0.5]},
+    {"id":"rack","label":"Focus","samples":[0,1]}
+  ]);
+  m["shots"][0]["meshes"] = json!([]);
+}
+
+#[test]
+fn independent_light_and_focus_curves_do_not_need_dummy_grids() -> Result<()> {
+  let book = study(lit_paper)?;
+  let shot = &book.shots[0];
+  let layer = &shot.layers[0];
+  assert!(!shot.has_grid());
+  assert!(layer.lit_by(0) && !layer.lit_by(1));
+  assert!(layer.driven_by(0) && layer.driven_by(1));
+  assert_eq!(shot.focus_parameter(), Some("rack"));
+  assert_eq!(layer.rgb_gain(shot, 0, &[1., 1.]), [2., 0.5, 1.]);
+  assert_eq!(layer.rgb_gain(shot, 1, &[1., 1.]), [0.5, 1.25, 1.]);
+  assert_eq!(layer.rgb_gain(shot, 1, &[2., 0.]), [0., 1.5, 1.]);
+  assert_eq!(layer.rgb_gain(shot, 0, &[0., 2.]), [1.; 3]);
+  assert_eq!(shot.blur(0, &[1., 2.], 160), 0.);
+  assert_eq!(shot.blur(1, &[1., 0.5], 80), 5.);
+  assert_eq!(shot.blur(1, &[0., 2.], 80), 16.);
+  Ok(())
+}
+
+#[test]
+fn optical_bindings_are_strict_and_old_scenes_keep_their_shape() -> Result<()> {
+  for (path, value) in [
+    ("/schema_version", json!(1)),
+    ("/schema_version", json!(3)),
+    ("/focus/parameter", json!("unknown")),
+    ("/focus/sigma", json!(33)),
+    (
+      "/focus",
+      json!({"sigma":3,"hold_through":0,"clear_by":1,"parameter":"rack"}),
+    ),
+    ("/layers/0/lighting/0/rgb", json!([1, -8.01, 0])),
+    ("/layers/0/lighting/0/parameter", json!("unbound")),
+    (
+      "/layers/0/lighting",
+      json!([
+        {"parameter":"lamp","rgb":[1,0,0]},
+        {"parameter":"lamp","rgb":[0,1,0]}
+      ]),
+    ),
+  ] {
+    assert!(
+      study(|m, s| {
+        lit_paper(m, s);
+        *s.pointer_mut(path).unwrap() = value;
+      })
+      .is_err(),
+      "{path}"
+    );
+  }
+  assert!(
+    study(|m, s| {
+      lit_paper(m, s);
+      m["shots"][0]["parameters"][1]["samples"] = json!([1, -0.1]);
+    })
+    .is_err()
+  );
+  assert!(
+    study(|m, s| {
+      lit_paper(m, s);
+      s["layers"][0]["lighting"] = json!([]);
+    })
+    .is_err()
+  );
+  let book = study(|_, s| {
+    s["focus"] = json!({"sigma":1,"hold_through":0,"clear_by":1});
+  })?;
+  let v = serde_json::to_value(&book.shots[0])?;
+  assert!(v["layers"][0].get("lighting").is_none());
+  assert_eq!(
+    v["focus"],
+    json!({"sigma":1.,"hold_through":0,"clear_by":1,"soft_by":null})
+  );
+  Ok(())
+}
+
+#[test]
+#[ignore = "checks light, alpha and focus in live and pinned Metal renderers"]
+fn lighting_preserves_mattes_and_pinned_playback() -> Result<()> {
+  let (tmp, file) = study_file(lit_paper)?;
+  let root = tmp.path();
+  image::RgbaImage::from_fn(20, 40, |x, _| {
+    image::Rgba([204, 120, 80, if x < 10 { 128 } else { 255 }])
+  })
+  .save(root.join("paper.png"))?;
+  let book = Book::load(&file)?;
+  let shot = &book.shots[0];
+  let mut gpu = device::Device::preview(shot)?;
+  let mut draw = shot.draw(0);
+  let pixel = |f: &crate::render::Frame, x: usize| {
+    let i = (45 * f.width as usize + x) * 4;
+    <[u8; 4]>::try_from(&f.bgra[i..i + 4]).unwrap()
+  };
+  let bright = gpu.render_alpha(shot, &draw, true)?;
+  for (x, want) in [
+    (80, [40, 30, 128, 128]),
+    (90, [80, 60, 255, 255]),
+    (72, [0; 4]),
+  ] {
+    let got = pixel(&bright, x);
+    assert!(
+      got.iter().zip(want).all(|(a, b)| a.abs_diff(b) <= 1),
+      "{x}: {got:?}"
+    );
+  }
+  draw.strengths[0] = 0.;
+  let unlit = gpu.render_alpha(shot, &draw, true)?;
+  assert_eq!(pixel(&unlit, 90), [80, 120, 204, 255]);
+  assert!(
+    bright
+      .bgra
+      .as_chunks::<4>()
+      .0
+      .iter()
+      .zip(unlit.bgra.as_chunks::<4>().0)
+      .all(|(a, b)| a[3] == b[3])
+  );
+  draw.strengths = vec![0.75, 0.5];
+  draw.frame = 1;
+  let focus = gpu.render_alpha(shot, &draw, true)?;
+  let frozen = shot.freeze(root, Some(&draw))?;
+  let dir = crate::scene::assets::directory(root)?;
+  let mut pinned = Animator::new(&dir, &frozen, 160)?;
+  assert_eq!(pinned.render(34.)?.bgra, focus.bgra);
+  let hit = gpu.pick(shot, &draw, [0.5, 0.5])?;
+  draw.strengths[1] = 0.;
+  assert_eq!(gpu.pick(shot, &draw, [0.5, 0.5])?, hit);
+  assert_ne!(gpu.render_alpha(shot, &draw, true)?.bgra, focus.bgra);
   Ok(())
 }

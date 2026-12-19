@@ -46,7 +46,9 @@ Choose the pick tool beside **Layers** for repeated clicks. The editable picture
 
 A ring marks the sampled point. The part's row scrolls into view, its pose appears in the inspector and the sliders show the parameters that affect it. Both the sliders and the curves show the parameters of the picked part. Press **Esc** to return to the complete set.
 
-For a rigid sprite, the curves show only the pose channels that change over the shot. The left value follows the current frame. The right range covers the whole shot. Horizontal and vertical travel share the same pixel scale. Rotation, scale and opacity use their own ranges. Click to cue a frame. Pose curves have no strength control. A stationary part shows a constant pose message. The footer shows the part name and overlap position. Use the next arrow to look underneath it. The part stays selected as you step through the shot. The ring and overlap order belong to a single pose and clear when the frame or controls change. Picking alone leaves visibility, solo and all parameter values intact.
+For a rigid sprite, the curves show the pose channels that change over the shot, below any light and focus controls. The left value follows the current frame. The right range covers the whole shot. Horizontal and vertical travel share the same pixel scale. Rotation, scale and opacity use their own ranges. Click to cue a frame. Pose curves have no strength control. A stationary part with no linked controls shows a constant pose message. The footer shows the part name and overlap position. Use the next arrow to look underneath it. The part stays selected as you step through the shot. The ring and overlap order belong to a single pose and clear when the frame or controls change. Picking alone leaves visibility, solo and all parameter values intact.
+
+A part can change brightness while staying opaque. For a lit part, the inspector shows the current RGB multipliers. Lower the light strength to zero to see the original ink with that light removed. A focus curve applies to the assembled shot. Its slider shows blur in scene pixels. The wire view temporarily bypasses the blur to show edges clearly. Both controls use the same strength sliders, reset behavior and placement history as the deformation controls.
 
 To check a cutout, isolate its layer, pause where the detail is visible, then press **F**. Step through the motion against light and dark backgrounds to find halos. Use alpha to look for holes or stray opaque pixels. The viewer renders directly from artwork up to about two megapixels or the comparison size, whichever is larger. A small reference movie can stay small. Monitor backgrounds and framing never enter a placement or an export.
 
@@ -235,3 +237,40 @@ The corresponding `page/scene.json` describes the artwork and the motion shared 
 - Each shot can have up to 600 frames at 1–120 fps, 96 layers, 16 parameters and grids up to 32 × 32 cells. The current shot may use up to 48 × 2²⁰ artwork pixels, 4 × 2²⁰ pixels per reference frame and 64 × 2²⁰ reference pixels in total. Only the active shot holds decoded media.
 
 Use `cargo test --features visual-tests --test agent_live mesh_review -- --ignored --test-threads=1` on macOS to exercise the native controls, render comparisons and verify that the test window stays hidden.
+
+### Key light and focus independently
+
+The study manifest stays at version 1. Set `schema_version` to 2 **in the scene file** when using parameter-driven light or focus. Check `mesh_scene_versions` in the agent capabilities before writing. Older viewers reject a version 2 scene. Existing scenes retain their original format, focus ramps and asset identity.
+
+For a three-frame shot, the following two parameters can drive a warm light on a page and a change of focus. Put them in the study entry's `parameters` list. Include the usual `meshes` list. It can be empty for rigid parts in version 2.
+
+```json
+[
+  {"id":"lamp","label":"Window light","samples":[1,0,-0.5]},
+  {"id":"rack","label":"Focus","samples":[0.8,0,0.35]}
+]
+```
+
+Add the following fields to the scene and its page layer. Keep the normal artwork, geometry and key fields.
+
+```json
+{
+  "focus":{"parameter":"rack","sigma":4},
+  "layers":[
+    {"lighting":[{"parameter":"lamp","rgb":[0.5,0.3,0.1]}]}
+  ]
+}
+```
+
+Each layer starts with unit RGB gain. Each light adds its three coefficients multiplied by the current sample and parameter strength. A coefficient can range from −8 to 8. Each light can appear once per layer. The renderer limits the combined gain to 0–8 and multiplies the sprite's RGB channels before compositing. Alpha and hit coverage are unchanged. Other layers can use different coefficients for the same parameter.
+
+A focus curve takes nonnegative samples and a maximum `sigma` in scene pixels. The renderer multiplies the sample, strength and sigma, limits the result to 32 scene pixels, then scales it to output resolution. Use either a parameter or a timed ramp for focus. Do not mix both in a single definition.
+
+Read `focus_parameter`, `focus_sigma`, `layers[].light_parameters` and `layers[].rgb_gain` with `mesh.state`. A selected part reports its own `rgb_gain` and includes the shot focus control in `parameter_ids`. For a placed animation, adjust the controls in the open inspection and apply them to that placement.
+
+```jsonl
+{"op":"mesh","action":"inspect","placement_id":"page-turn"}
+{"op":"mesh","action":"parameter","id":"lamp","strength":0.6}
+{"op":"mesh","action":"parameter","id":"rack","strength":1.25}
+{"op":"mesh","action":"apply","placement_id":"page-turn"}
+```

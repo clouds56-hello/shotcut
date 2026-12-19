@@ -18,16 +18,18 @@ vertex Corner mesh_vertex(uint index [[vertex_id]], const device float4 *vertice
 }
 
 fragment float4 mesh_fragment(Corner in [[stage_in]], texture2d<float> art [[texture(0)]],
-                              constant float2 &params [[buffer(0)]]) {
+                              constant float *params [[buffer(0)]]) {
   constexpr sampler filter(coord::normalized, address::clamp_to_edge, filter::linear,
                            mip_filter::linear, max_anisotropy(4));
-  float4 color = art.sample(filter, in.uv) * params.x;
-  if (params.y > 0) {
+  float4 color = art.sample(filter, in.uv) * params[0];
+  // The atlas is premultiplied. Even a bright light cannot add color outside its matte.
+  color.rgb = min(color.rgb * float3(params[2], params[3], params[4]), float3(color.a));
+  if (params[1] > 0) {
     float3 w = in.edge / max(fwidth(in.edge), float3(0.00001));
     float wire = 1 - smoothstep(0.05, 0.88, min(w.x, min(w.y, w.z)));
     // Keep a faint outline around transparent margins so overlapping
     // sprite rectangles do not obscure the artwork.
-    float alpha = wire * params.y * mix(.11, 1., smoothstep(.01, .28, color.a));
+    float alpha = wire * params[1] * mix(.11, 1., smoothstep(.01, .28, color.a));
     color = color * (1 - alpha) + float4(.22, .98, .84, 1) * alpha;
   }
   return color;

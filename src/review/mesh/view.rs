@@ -158,9 +158,11 @@ impl Review {
       "f" if !e.is_held && !k.modifiers.shift && p.artwork_bounds().is_some() => {
         Action::FrameArtwork
       }
-      "w" if !e.is_held && p.draw.backdrop != Backdrop::Alpha => Action::Wire {
-        enabled: !p.draw.wire,
-      },
+      "w" if !e.is_held && p.shot().has_grid() && p.draw.backdrop != Backdrop::Alpha => {
+        Action::Wire {
+          enabled: !p.draw.wire,
+        }
+      }
       "r" if !e.is_held => Action::Reset,
       "1" => Action::Mode {
         mode: Mode::Animated,
@@ -306,6 +308,9 @@ impl Review {
         .count()
     });
     let caption = match controls {
+      None if s.focus_parameter().is_some() || s.layers.iter().any(|l| l.has_lights()) => {
+        "Motion & light"
+      }
       None => "Deformation",
       Some(0) => "Rigid part",
       Some(_) => "Part controls",
@@ -316,6 +321,7 @@ impl Review {
       Some(n) => format!("{n} of {}", s.parameters.len()),
     };
     let alpha = p.draw.backdrop == Backdrop::Alpha;
+    let can_wire = !alpha && rigged > 0;
     div()
       .flex()
       .flex_col()
@@ -345,15 +351,17 @@ impl Review {
               self,
               "mesh-wire",
               Icon::Mesh,
-              p.draw.wire && !alpha,
-              if alpha {
+              p.draw.wire && can_wire,
+              if rigged == 0 {
+                "This animation has no mesh edges"
+              } else if alpha {
                 "Switch out of alpha to show mesh edges    B"
               } else {
                 "Show mesh edges    W"
               },
             )
-            .when(alpha, |b| b.opacity(0.4).cursor_default())
-            .when(!alpha, |b| {
+            .when(!can_wire, |b| b.opacity(0.4).cursor_default())
+            .when(can_wire, |b| {
               b.on_click(cx.listener(|v, _, w, cx| {
                 let enabled = !v.mesh.as_ref().unwrap().draw.wire;
                 v.apply_mesh(Action::Wire { enabled }, w, cx)
@@ -428,7 +436,15 @@ impl Review {
             .child(div().truncate().child(format!(
               "X {x:.0}  Y {y:.0}  ·  {:.1}°  ·  {:.2}×",
               pose.degrees, pose.scale
-            ))),
+            )))
+            .when(layer.has_lights(), |d| {
+              let [r, g, b] = layer.rgb_gain(s, p.current_frame(), &p.draw.strengths);
+              d.child(
+                div()
+                  .truncate()
+                  .child(format!("RGB  {r:.2}  {g:.2}  {b:.2}×")),
+              )
+            }),
         )
       })
       .child(self.motion_sliders(p, cx))
@@ -478,7 +494,7 @@ impl Review {
               Icon::Filter,
               linked,
               if !has_parameter {
-                "This part has no deformation parameter"
+                "This part has no adjustable parameter"
               } else if linked {
                 "Show all motion layers"
               } else {

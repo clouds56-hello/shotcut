@@ -2,12 +2,14 @@
 //! are relative to the unposed sprite, before the shot's camera transform.
 mod asset;
 mod device;
+mod optics;
 mod study;
 pub(crate) use asset::Animator;
 #[cfg(test)]
 mod tests;
 mod worker;
 pub(crate) use device::Hit;
+use optics::{Focus, Light};
 pub(crate) use worker::{Answer, Picture, Request, Worker};
 
 use anyhow::{Context, Result, ensure};
@@ -62,6 +64,10 @@ pub struct Layer {
   #[serde(default)]
   screen: bool,
   keys: Vec<Key>,
+  #[serde(default, skip_serializing_if = "Vec::is_empty")]
+  lighting: Vec<Light>,
+  #[serde(skip)]
+  focus_index: Option<usize>,
   #[serde(skip)]
   mesh: Option<Mesh>,
 }
@@ -80,14 +86,6 @@ struct Key {
   degrees: f32,
   scale: f32,
   opacity: f32,
-}
-
-#[derive(Deserialize, Serialize)]
-struct Focus {
-  sigma: f32,
-  hold_through: usize,
-  clear_by: Option<usize>,
-  soft_by: Option<usize>,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -219,7 +217,7 @@ impl Shot {
     let [w, h] = self.size;
     let [rw, rh] = self.reference_size;
     ensure!(
-      self.schema_version == 1
+      matches!(self.schema_version, 1 | 2)
         && self.id == entry.id
         && self.order == "back_to_front"
         && (1..=600).contains(&self.frames)
@@ -233,16 +231,6 @@ impl Shot {
         && rw * rh <= 4_194_304,
       "Invalid shot timing, geometry or resource budget."
     );
-    if let Some(f) = &self.focus {
-      ensure!(
-        (0.0..=32.).contains(&f.sigma)
-          && f
-            .clear_by
-            .xor(f.soft_by)
-            .is_some_and(|end| end > f.hold_through),
-        "Invalid focus change."
-      );
-    }
     self.label = entry.label;
     self.parameters = entry.parameters;
     let mut unique = HashSet::new();
@@ -255,9 +243,15 @@ impl Shot {
         "Invalid motion parameter."
       );
     }
+    let focus_index = match &mut self.focus {
+      Some(focus) => focus.bind(self.schema_version, &self.parameters)?,
+      None => None,
+    };
     unique.clear();
     let mut total = 0u64;
     for layer in &mut self.layers {
+      layer.focus_index = focus_index;
+      layer.bind_lights(self.schema_version, &self.parameters)?;
       let b = &layer.bounds;
       ensure!(
         identifier(&layer.id)
@@ -280,7 +274,7 @@ impl Shot {
       layer.file = resolve(root, &layer.file, "png")?;
     }
     ensure!(
-      total <= 48 * 1024 * 1024 && !entry.meshes.is_empty(),
+      total <= 48 * 1024 * 1024 && (self.schema_version >= 2 || !entry.meshes.is_empty()),
       "Invalid artwork budget or missing meshes."
     );
     for mut mesh in entry.meshes {
@@ -295,14 +289,15 @@ impl Shot {
     }
     for i in 0..self.parameters.len() {
       ensure!(
-        self.layers.iter().any(|l| l
-          .mesh
-          .as_ref()
-          .is_some_and(|m| m.targets.iter().any(|t| t.index == i))),
+        self.layers.iter().any(|l| l.driven_by(i)),
         "Unused parameter."
       );
     }
     Ok(())
+  }
+
+  pub fn has_grid(&self) -> bool {
+    self.layers.iter().any(|l| l.mesh.is_some())
   }
 
   pub fn reference_size(&self) -> [u32; 2] {
@@ -349,19 +344,6 @@ impl Shot {
       visible: vec![true; self.layers.len()],
       solo: None,
     }
-  }
-
-  fn blur(&self, frame: usize, render_width: u32) -> f32 {
-    let Some(f) = &self.focus else { return 0. };
-    let end = f.clear_by.or(f.soft_by).unwrap();
-    let fraction =
-      (frame.saturating_sub(f.hold_through) as f32 / (end - f.hold_through) as f32).min(1.);
-    let amount = if f.clear_by.is_some() {
-      1. - fraction
-    } else {
-      fraction
-    };
-    amount * f.sigma * render_width as f32 / self.size[0] as f32
   }
 }
 
@@ -416,10 +398,12 @@ impl Layer {
   }
 
   pub fn driven_by(&self, parameter: usize) -> bool {
-    self
-      .mesh
-      .as_ref()
-      .is_some_and(|mesh| mesh.targets.iter().any(|target| target.index == parameter))
+    self.focus_index == Some(parameter)
+      || self.lit_by(parameter)
+      || self
+        .mesh
+        .as_ref()
+        .is_some_and(|mesh| mesh.targets.iter().any(|target| target.index == parameter))
   }
 
   fn active(&self, slot: usize, draw: &Draw) -> bool {

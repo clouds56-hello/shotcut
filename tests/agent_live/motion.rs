@@ -425,3 +425,87 @@ fn motion_curves_stay_on_the_chosen_part() {
   assert_eq!(click("mesh-second-curve")["selected_parameter"], "other");
   assert_eq!(v.call(json!({"op":"timeline"}))["data"], before);
 }
+
+#[test]
+#[ignore = "checks light and focus from rigid motion curves through a pinned edit"]
+fn light_and_focus_continue_to_work_without_a_deformation_grid() {
+  let folder = tempfile::tempdir().unwrap();
+  let root = folder.path().canonicalize().unwrap();
+  fs::set_permissions(&root, fs::Permissions::from_mode(0o700)).unwrap();
+  project_fixtures(&root);
+  documents::migrate(&root);
+  write_motion_study(&root, "sample.mp4");
+  let media = root.join("media");
+  let read =
+    |name: &str| serde_json::from_slice::<Value>(&fs::read(media.join(name)).unwrap()).unwrap();
+  let mut book = read("mesh.json");
+  let mut scene = read("scene.json");
+  scene["schema_version"] = json!(2);
+  scene["focus"] = json!({"parameter":"rack","sigma":4});
+  scene["layers"][0]["lighting"] = json!([{"parameter":"lamp","rgb":[-0.5,0,0.25]}]);
+  scene["layers"][0]["keys"][37]["x"] = json!(35);
+  book["shots"][0]["meshes"] = json!([]);
+  book["shots"][0]["parameters"] = json!([
+    {"id":"lamp","label":"Paper light","samples":vec![1;75]},
+    {"id":"rack","label":"Focus","samples":vec![0.5;75]}
+  ]);
+  fs::write(media.join("mesh.json"), book.to_string()).unwrap();
+  fs::write(media.join("scene.json"), scene.to_string()).unwrap();
+  let v = Viewer::launch_with(
+    &root,
+    &[
+      "--project",
+      "workspace/project.cutproj",
+      "--mesh",
+      "media/mesh.json",
+    ],
+  );
+  let show = |command: Value| {
+    v.call(command);
+    let r = v.call(json!({"op":"wait","rendered":true}));
+    assert_eq!(r["state"]["window_active"], false);
+    assert_eq!(r["state"]["window_visible"], false);
+    assert!(r["state"]["mesh"]["error"].is_null());
+    r["state"]["mesh"].clone()
+  };
+  let select = json!({"op":"mesh","action":"select_part","id":"paper"});
+  let paper = show(select.clone());
+  assert_eq!(paper["focus_sigma"], 2.);
+  assert_eq!(paper["focus_parameter"], "rack");
+  assert_eq!(
+    paper["selected_part"]["parameter_ids"],
+    json!(["lamp", "rack"])
+  );
+  assert_eq!(paper["selected_part"]["rgb_gain"], json!([0.5, 1., 1.25]));
+  assert_eq!(paper["pose_curves"][0]["axis"], "x");
+  let cue = show(json!({"op":"test_monitor","control":"mesh-pose-curve-0"}));
+  assert_eq!(cue["frame"], 37);
+  assert_eq!(cue["selected_parameter"], "lamp");
+  let rack = show(json!({"op":"test_monitor","control":"mesh-key-down"}));
+  assert_eq!(rack["selected_parameter"], "rack");
+  show(json!({"op":"mesh","action":"close"}));
+  show(json!({"op":"project","action":"open","sequence_id":"first"}));
+  let pin = v.call(json!({"op":"scene","action":"pin","motion_id":"page"}));
+  show(json!({"op":"scene","action":"apply","edits":[
+    {"action":"track","id":"art"},
+    {"action":"insert","track":"art","placement":{
+      "id":"leaf","start_ms":0,"end_ms":600,"source":pin["data"]["source"]}}
+  ]}));
+  let inspect = json!({"op":"mesh","action":"inspect","placement_id":"leaf"});
+  show(inspect.clone());
+  show(json!({"op":"mesh","action":"parameter","id":"rack","strength":1.5}));
+  show(json!({"op":"mesh","action":"parameter","id":"lamp","strength":0.5}));
+  let before = show(select.clone());
+  assert_eq!(before["focus_sigma"], 3.);
+  assert_eq!(
+    before["selected_part"]["rgb_gain"],
+    json!([0.75, 1., 1.125])
+  );
+  assert_eq!(before["placement"]["changed"], true);
+  show(json!({"op":"mesh","action":"apply","placement_id":"leaf"}));
+  show(inspect);
+  let after = show(select);
+  assert_eq!(after["placement"]["changed"], false);
+  assert_eq!(after["selected_part"], before["selected_part"]);
+  assert_eq!(after["focus_sigma"], before["focus_sigma"]);
+}

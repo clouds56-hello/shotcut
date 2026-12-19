@@ -381,7 +381,7 @@ impl Panel {
         self.stored[self.draw.shot] = self.draw.clone();
         let mut next = self.stored[index].clone();
         next.mode = self.draw.mode;
-        next.wire = self.draw.wire;
+        next.wire = self.draw.wire && self.book.shots[next.shot].has_grid();
         next.backdrop = self.draw.backdrop;
         if self.draw.shot != index {
           self.parts = Default::default();
@@ -440,7 +440,12 @@ impl Panel {
           .ok_or("Pause on a visible part to frame it.")?;
         self.frame_bounds(bounds, 0.78);
       }
-      Action::Wire { enabled } => self.draw.wire = enabled,
+      Action::Wire { enabled } => {
+        if enabled && !self.shot().has_grid() {
+          return Err("This animation has no mesh edges.".into());
+        }
+        self.draw.wire = enabled;
+      }
       Action::Loop { enabled } => self.looping = enabled,
       Action::Parameter { id, strength } => {
         let i = self
@@ -541,6 +546,7 @@ impl Panel {
       .collect();
     let mut state = json!({
       "attached": true, "open": true, "shot": s.id, "frame": frame, "frames": s.frames,
+      "focus_sigma":s.focus_sigma(frame, &d.strengths),"focus_parameter":s.focus_parameter(),
       "shot_index":d.shot,"shot_count":self.book.shots.len(),
       "source_frame": frame+s.start_frame, "rate": s.rate, "mode": d.mode,
       "playing": self.playing(), "loop": self.looping, "wire": d.wire,
@@ -549,7 +555,7 @@ impl Panel {
       "pending": self.waiting(), "error": self.error, "reference_error": self.reference_error(),
       "solo": d.solo.map(|i| &s.layers[i].id),
       "picking": self.parts.enabled, "pick": self.parts.state(s,details),
-      "selected_part": self.focused_part().map(|l|json!({"id":l.id,"label":l.label,"pose":l.pose(frame),"grid":l.grid(),"bounds":self.selected_part_bounds(),
+      "selected_part": self.focused_part().map(|l|json!({"id":l.id,"label":l.label,"pose":l.pose(frame),"rgb_gain":l.rgb_gain(s, frame, &d.strengths),"grid":l.grid(),"bounds":self.selected_part_bounds(),
         "parameter_ids":s.parameters.iter().enumerate().filter(|(i,_)|l.driven_by(*i)).map(|(_,p)|&p.id).collect::<Vec<_>>() })),
       "selected_parameter":self.part_parameter(self.inspector.selected).then(|| &s.parameters[self.inspector.selected].id),
       "pose_curves":self.parts.pose_curves,
@@ -574,6 +580,8 @@ impl Panel {
         s.layers
           .iter()
           .map(|l| json!({"id":l.id,"label":l.label,"grid":l.grid(),
+             "rgb_gain":l.rgb_gain(s, frame, &d.strengths),
+             "light_parameters":s.parameters.iter().enumerate().filter(|(i,_)|l.lit_by(*i)).map(|(_,param)|&param.id).collect::<Vec<_>>(),
              "parameter_ids":s.parameters.iter().enumerate()
                .filter(|(i,_)| l.driven_by(*i))
                .map(|(_,param)|&param.id).collect::<Vec<_>>()}))
