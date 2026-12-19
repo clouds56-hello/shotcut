@@ -122,13 +122,15 @@ impl Review {
       "escape" if p.parts.has_focus() => Action::PickMode { enabled: false },
       "escape" => Action::Close,
       "up" | "down" => {
-        let delta = if k.key == "up" { -1 } else { 1 };
-        let index = p
-          .inspector
-          .selected
-          .saturating_add_signed(delta)
-          .min(p.shot().parameters.len() - 1);
-        self.select_motion_parameter(index, cx);
+        let current = p.inspector.selected;
+        let target = if k.key == "up" {
+          (0..current).rev().find(|i| p.part_parameter(*i))
+        } else {
+          (current + 1..p.shot().parameters.len()).find(|i| p.part_parameter(*i))
+        };
+        if let Some(index) = target {
+          self.select_motion_parameter(index, cx);
+        }
         cx.stop_propagation();
         return;
       }
@@ -295,6 +297,7 @@ impl Review {
     let selected = p.inspector.selected;
     let linked = p.inspector.linked_only;
     let affected = s.layers.iter().filter(|l| l.driven_by(selected)).count();
+    let has_parameter = p.part_parameter(selected);
     let rigged = s.layers.iter().filter(|l| l.grid().is_some()).count();
     let part = p.focused_part();
     let controls = part.map(|layer| {
@@ -474,20 +477,25 @@ impl Review {
               "mesh-linked",
               Icon::Filter,
               linked,
-              if linked {
+              if !has_parameter {
+                "This part has no deformation parameter"
+              } else if linked {
                 "Show all motion layers"
               } else {
                 "Show layers driven by the selected parameter"
               },
             )
             .size(px(23.))
-            .on_click(cx.listener(|v, _, _, cx| {
-              if let Some(p) = v.mesh.as_mut() {
-                p.inspector.linked_only = !p.inspector.linked_only;
-                p.inspector.layers.scroll_to_item(0);
-                cx.notify();
-              }
-            })),
+            .when(!has_parameter, |b| b.opacity(0.4).cursor_default())
+            .when(has_parameter, |b| {
+              b.on_click(cx.listener(|v, _, _, cx| {
+                if let Some(p) = v.mesh.as_mut() {
+                  p.inspector.linked_only = !p.inspector.linked_only;
+                  p.inspector.layers.scroll_to_item(0);
+                  cx.notify();
+                }
+              }))
+            }),
           ),
       )
       .child(
@@ -524,7 +532,7 @@ impl Review {
                       .h(px(14.))
                       .w(px(2.))
                       .rounded_full()
-                      .when(l.driven_by(selected), |d| {
+                      .when(has_parameter && l.driven_by(selected), |d| {
                         d.bg(rgb(CURVES[selected % CURVES.len()]))
                       }),
                   )

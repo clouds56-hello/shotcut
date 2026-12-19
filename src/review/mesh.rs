@@ -11,6 +11,7 @@ use std::{
 
 mod pick;
 mod placement;
+mod pose;
 mod positions;
 mod reconcile;
 mod view;
@@ -550,7 +551,8 @@ impl Panel {
       "picking": self.parts.enabled, "pick": self.parts.state(s,details),
       "selected_part": self.focused_part().map(|l|json!({"id":l.id,"label":l.label,"pose":l.pose(frame),"grid":l.grid(),"bounds":self.selected_part_bounds(),
         "parameter_ids":s.parameters.iter().enumerate().filter(|(i,_)|l.driven_by(*i)).map(|(_,p)|&p.id).collect::<Vec<_>>() })),
-      "selected_parameter":s.parameters[self.inspector.selected].id,
+      "selected_parameter":self.part_parameter(self.inspector.selected).then(|| &s.parameters[self.inspector.selected].id),
+      "pose_curves":self.parts.pose_curves,
       "linked_layers_only":self.inspector.linked_only,
       "hidden": hidden, "strengths": strengths,
       "zoom":self.viewport.zoom,"center":self.viewport.center

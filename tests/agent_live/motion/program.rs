@@ -7,6 +7,11 @@ fn fixture() -> (tempfile::TempDir, Viewer) {
   project_fixtures(&root);
   documents::migrate(&root);
   write_motion_study(&root, "sample.mp4");
+  let path = root.join("media/scene.json");
+  let mut study: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+  study["layers"][0]["keys"][30] =
+    json!({"frame":30,"x":49,"y":37,"scale":0.18,"degrees":0,"opacity":1});
+  fs::write(&path, study.to_string()).unwrap();
   let mut v = Viewer::launch_with(
     &root,
     &[
@@ -165,5 +170,28 @@ fn frame_part_in_both_pictures() {
   assert!(v.state["mesh"]["selected_part"]["bounds"].is_null());
   v.reject(frame);
   v.change(json!({"op":"mesh","action":"close"}));
+  assert_eq!(v.timeline(), before);
+}
+
+#[test]
+#[ignore = "enlarges tiny details only on entry and preserves a later manual Fit"]
+fn frame_small_part_once_on_entry_from_program() {
+  let (_folder, mut v) = fixture();
+  let before = v.timeline();
+  v.change(json!({"op":"seek","tape_ms":800}));
+  let point = json!([0.25, 0.75]);
+  let uv = sample(&v, point.clone());
+  v.change(json!({"op":"mesh","action":"inspect","placement_id":"sheet","program_point":point}));
+  let m = &v.state["mesh"];
+  assert_eq!(m["frame"], 30);
+  assert_eq!(m["pick"]["point"], uv);
+  assert!(m["zoom"].as_f64().unwrap() > 4.);
+  assert_eq!(m["placement"]["changed"], false);
+  click(&mut v, "mesh-fit");
+  v.change(json!({"op":"mesh","action":"pick","point":uv}));
+  assert_eq!(v.state["mesh"]["selected_part"]["id"], "paper");
+  assert_eq!(v.state["mesh"]["zoom"], 1.0);
+  v.change(json!({"op":"mesh","action":"close"}));
+  assert_eq!(v.state["tape_ms"], 800);
   assert_eq!(v.timeline(), before);
 }

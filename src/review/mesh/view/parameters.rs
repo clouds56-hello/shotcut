@@ -4,10 +4,37 @@ use super::*;
 use gpui::{PathBuilder, point};
 use std::{cell::Cell, rc::Rc};
 
-fn curve(samples: Vec<f32>, strength: f32, at: f32, color: u32) -> impl IntoElement {
+enum Trace {
+  Deformation(Vec<f32>, f32),
+  Pose {
+    values: Arc<[f32]>,
+    center: f32,
+    span: f32,
+  },
+}
+
+impl Trace {
+  fn samples(&self) -> &[f32] {
+    match self {
+      Self::Deformation(values, _) => values,
+      Self::Pose { values, .. } => values,
+    }
+  }
+  fn height(&self, sample: f32) -> f32 {
+    match self {
+      Self::Deformation(_, gain) => 0.24 * sample * gain,
+      // Position channels share one pixels-per-unit scale. Constant axes
+      // have already been omitted and never reach this division.
+      Self::Pose { center, span, .. } => 0.85 * ((sample - center) / span),
+    }
+  }
+}
+
+fn curve(trace: Trace, at: f32, color: u32) -> impl IntoElement {
   canvas(
     |_, _, _| {},
     move |bounds, (), window, _| {
+      let samples = trace.samples();
       let w = bounds.size.width;
       let h = bounds.size.height;
       let mid = bounds.top() + h * 0.5;
@@ -24,11 +51,11 @@ fn curve(samples: Vec<f32>, strength: f32, at: f32, color: u32) -> impl IntoElem
       }
       for (i, &s) in samples.iter().enumerate() {
         let x = bounds.left() + w * (i as f32 / (samples.len() - 1).max(1) as f32);
-        let v = point(x, mid - h * (0.24 * s * strength));
+        let v = point(x, mid - h * trace.height(s));
         if i == 0 { p.move_to(v) } else { p.line_to(v) }
       }
-      if let [sample] = samples.as_slice() {
-        p.line_to(point(bounds.right(), mid - h * (0.24 * sample * strength)));
+      if let [sample] = samples {
+        p.line_to(point(bounds.right(), mid - h * trace.height(*sample)));
       }
       if let Ok(line) = p.build() {
         window.paint_path(line, rgb(color))
@@ -145,8 +172,94 @@ impl Review {
     at: f32,
     cx: &Context<Self>,
   ) -> impl IntoElement + use<> {
-    let scroll = &p.inspector.curves;
     let s = p.shot();
+    let scroll = if p.focused_part().is_some() {
+      &p.parts.curves
+    } else {
+      &p.inspector.curves
+    };
+    let mut rows = Vec::new();
+    if let Some(channels) = &p.parts.pose_curves {
+      if channels.is_empty() {
+        rows.push(
+          div()
+            .px_3()
+            .text_size(px(11.))
+            .text_color(rgb(MUTED))
+            .child("Pose stays constant throughout this shot"),
+        );
+      }
+      for channel in channels {
+        let axis = channel.axis;
+        let value = axis.format(channel.samples[p.current_frame()]);
+        let label = axis.label();
+        let tip = format!(
+          "{label} · {} – {} · Read only · Click to cue a frame",
+          axis.format(channel.min),
+          axis.format(channel.max)
+        );
+        let color = CURVES[axis as usize];
+        let name = div()
+          .id(("pose-axis", axis as usize))
+          .tooltip(hint(tip.clone()))
+          .child(format!("{label}  {value}"));
+        let graph = Graph {
+          key: axis as usize,
+          parameter: None,
+          tip,
+          color,
+          trace: Trace::Pose {
+            values: channel.samples.clone(),
+            center: (channel.min + channel.max) * 0.5,
+            span: channel.span(channels),
+          },
+        };
+        let range = format!(
+          "{} – {}",
+          axis.format(channel.min),
+          axis.format(channel.max)
+        );
+        rows.push(
+          graph.row(self, name, false, at, cx).child(
+            div()
+              .w(px(126.))
+              .flex_none()
+              .truncate()
+              .text_right()
+              .text_size(px(10.))
+              .text_color(rgb(MUTED))
+              .child(range),
+          ),
+        );
+      }
+    } else {
+      for (i, param) in s
+        .parameters
+        .iter()
+        .enumerate()
+        .filter(|(i, _)| p.part_parameter(*i))
+      {
+        let name = div()
+          .id(("motion-curve-name", i))
+          .role(gpui::Role::Button)
+          .aria_label(format!("Show {} control", param.label))
+          .tooltip(hint(format!(
+            "{} · Show its strength control    ↑ ↓",
+            param.label
+          )))
+          .cursor_pointer()
+          .child(param.label.clone())
+          .on_click(cx.listener(move |v, _, _, cx| v.select_motion_parameter(i, cx)));
+        let graph = Graph {
+          key: i,
+          parameter: Some(i),
+          tip: format!("{} · Click to cue a frame", param.label),
+          color: CURVES[i % CURVES.len()],
+          trace: Trace::Deformation(param.samples.clone(), p.draw.strengths[i]),
+        };
+        rows.push(graph.row(self, name, i == p.inspector.selected, at, cx));
+      }
+    }
     div()
       .relative()
       .flex_none()
@@ -159,74 +272,100 @@ impl Review {
           .max_h(px(100.))
           .overflow_y_scroll()
           .track_scroll(scroll)
-          .children(s.parameters.iter().enumerate().map(|(i, param)| {
-            let selected = i == p.inspector.selected;
-            let color = CURVES[i % CURVES.len()];
-            let bounds = Rc::new(Cell::new(None::<Bounds<Pixels>>));
-            let measure = bounds.clone();
-            let name = div()
-              .id(("motion-curve-name", i))
-              .role(gpui::Role::Button)
-              .aria_label(format!("Show {} control", param.label))
-              .tooltip(hint(format!(
-                "{} · Show its strength control    ↑ ↓",
-                param.label
-              )))
-              .cursor_pointer()
-              .truncate()
-              .w(px(100.))
-              .flex_none()
-              .text_size(px(11.))
-              .text_color(rgb(color))
-              .child(param.label.clone())
-              .on_click(cx.listener(move |v, _, _, cx| v.select_motion_parameter(i, cx)));
-            let graph = div()
-              .id(("motion-graph", i))
-              .role(gpui::Role::Button)
-              .aria_label(format!("Seek on {} curve", param.label))
-              .tooltip(hint(format!("{} · Click to cue a frame", param.label)))
-              .cursor_pointer()
-              .flex_1()
-              .h_full()
-              .relative()
-              .child(
-                canvas(move |b, _, _| measure.set(Some(b)), |_, _, _, _| {})
-                  .absolute()
-                  .inset_0(),
-              )
-              .child(curve(param.samples.clone(), p.draw.strengths[i], at, color))
-              .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(move |v, e: &gpui::MouseDownEvent, _, cx| {
-                  if let Some(b) = bounds.get() {
-                    let fraction = (e.position.x - b.left()) / b.size.width.max(px(1.));
-                    v.select_motion_parameter(i, cx);
-                    v.mesh_slider(None, Some(fraction), cx);
-                    cx.stop_propagation();
-                  }
-                }),
-              );
-            #[cfg(feature = "visual-tests")]
-            let graph = graph
-              .when(selected, |g| {
-                g.child(self.measure_monitor("mesh-current-curve"))
-              })
-              .when(i == 1, |g| {
-                g.child(self.measure_monitor("mesh-second-curve"))
-              });
-            div()
-              .flex()
-              .px_3()
-              .items_center()
-              .gap_2()
-              .h(px(25.))
-              .flex_none()
-              .when(!p.part_parameter(i), |r| r.opacity(0.43))
-              .when(selected && p.part_parameter(i), |r| r.bg(rgb(0x253038)))
-              .child(name)
-              .child(graph)
-          })),
+          .children(rows),
       )
       .child(workspace::scroll_indicator(scroll))
+  }
+}
+
+struct Graph {
+  key: usize,
+  parameter: Option<usize>,
+  tip: String,
+  color: u32,
+  trace: Trace,
+}
+
+impl Graph {
+  fn row(
+    self,
+    _view: &Review,
+    name: Stateful<Div>,
+    selected: bool,
+    at: f32,
+    cx: &Context<Review>,
+  ) -> Div {
+    let Self {
+      key,
+      parameter,
+      tip,
+      color,
+      trace,
+    } = self;
+    let bounds = Rc::new(Cell::new(None::<Bounds<Pixels>>));
+    let measure = bounds.clone();
+    let graph = div()
+      .id((
+        if parameter.is_none() {
+          "pose-graph"
+        } else {
+          "motion-graph"
+        },
+        key,
+      ))
+      .role(gpui::Role::Button)
+      .aria_label(tip.clone())
+      .tooltip(hint(tip))
+      .cursor_pointer()
+      .flex_1()
+      .h_full()
+      .relative()
+      .child(
+        canvas(move |b, _, _| measure.set(Some(b)), |_, _, _, _| {})
+          .absolute()
+          .inset_0(),
+      )
+      .child(curve(trace, at, color))
+      .on_mouse_down(
+        MouseButton::Left,
+        cx.listener(move |v, e: &gpui::MouseDownEvent, _, cx| {
+          if let Some(b) = bounds.get() {
+            let fraction = (e.position.x - b.left()) / b.size.width.max(px(1.));
+            if let Some(i) = parameter {
+              v.select_motion_parameter(i, cx);
+            }
+            v.mesh_slider(None, Some(fraction), cx);
+            cx.stop_propagation();
+          }
+        }),
+      );
+    #[cfg(feature = "visual-tests")]
+    let graph = graph
+      .when(selected, |g| {
+        g.child(_view.measure_monitor("mesh-current-curve"))
+      })
+      .when(parameter == Some(1), |g| {
+        g.child(_view.measure_monitor("mesh-second-curve"))
+      })
+      .when(parameter.is_none(), |g| {
+        g.child(_view.measure_monitor(&format!("mesh-pose-curve-{key}")))
+      });
+    div()
+      .flex()
+      .px_3()
+      .items_center()
+      .gap_2()
+      .h(px(25.))
+      .flex_none()
+      .when(selected, |r| r.bg(rgb(0x253038)))
+      .child(
+        name
+          .truncate()
+          .w(px(110.))
+          .flex_none()
+          .text_size(px(11.))
+          .text_color(rgb(color)),
+      )
+      .child(graph)
   }
 }

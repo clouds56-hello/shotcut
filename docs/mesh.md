@@ -25,7 +25,7 @@ Use **[** and **]** to move between adjacent sources. Returning to a shot within
 | **4** | Compare the placed animation on the timeline with your preview at the same animation frame. |
 | **Space**, **L** | Play or pause, toggle looping. Motion review is silent. |
 | **Left**, **Right**, **Home**, **End** | Step one frame or go to the first or last frame. Drag the ruler to scrub. |
-| **Up**, **Down** | Select the previous or next deformation parameter when the source list is closed. |
+| **Up**, **Down** | Select the previous or next visible parameter when the source list is closed. While inspecting a part, stay within its controls. |
 | **W** | Overlay mesh edges on the animation. Focus blur is bypassed on that side so the edges stay visible. |
 | **B** | Cycle through dark, light, checkerboard and alpha. Alpha shows coverage from black (transparent) to white (opaque) and temporarily hides the wireframe. Original movies keep their colors. |
 | **Shift-F** | Frame the selected part in both pictures at the current pose. |
@@ -44,7 +44,9 @@ Pinch or scroll over either picture to zoom in on a detail. Drag the enlarged pi
 
 Choose the pick tool beside **Layers** for repeated clicks. The editable picture is on the right or below when comparing. The reference picture, black bars and transparent margins are excluded. While playing, a pick pauses on the displayed frame. At high zoom, dragging still pans the picture.
 
-A ring marks the sampled point. The part's row scrolls into view, its pose appears in the inspector and the sliders show the parameters that affect it. A rigid sprite has a pose without mesh controls. The footer shows the part name and overlap position. Use the next arrow to look underneath it. The part stays selected as you step through the shot. The ring and overlap order belong to a single pose and clear when the frame or controls change. Picking alone leaves visibility, solo and all parameter values intact.
+A ring marks the sampled point. The part's row scrolls into view, its pose appears in the inspector and the sliders show the parameters that affect it. Both the sliders and the curves show the parameters of the picked part. Press **Esc** to return to the complete set.
+
+For a rigid sprite, the curves show only the pose channels that change over the shot. The left value follows the current frame. The right range covers the whole shot. Horizontal and vertical travel share the same pixel scale. Rotation, scale and opacity use their own ranges. Click to cue a frame. Pose curves have no strength control. A stationary part shows a constant pose message. The footer shows the part name and overlap position. Use the next arrow to look underneath it. The part stays selected as you step through the shot. The ring and overlap order belong to a single pose and clear when the frame or controls change. Picking alone leaves visibility, solo and all parameter values intact.
 
 To check a cutout, isolate its layer, pause where the detail is visible, then press **F**. Step through the motion against light and dark backgrounds to find halos. Use alpha to look for holes or stray opaque pixels. The viewer renders directly from artwork up to about two megapixels or the comparison size, whichever is larger. A small reference movie can stay small. Monitor backgrounds and framing never enter a placement or an export.
 
@@ -62,7 +64,7 @@ Click a parameter name to find its curve, or click a curve name to find its slid
 
 Colored ticks mark layers driven by the selected parameter. The filter next to **Layers** lists just those layers. Filtering leaves the picture, the pinned animation and the export alone. Click a layer name to isolate it. Click again or use the close button beside **Solo** to restore the stack, even if the filter hides the isolated row. The eye changes visibility and exits isolation. A paused frame with no visible artwork is marked in the picture. Step through adjacent frames to check where the subject enters or leaves.
 
-Each shot keeps its playhead, gains, isolation, visibility, selected parameter and filter while switching sources. Closing discards unplaced preview changes. The source files stay unchanged. The Agent API's `mesh` action `state` includes `selected_parameter`, `linked_layers_only` and the `parameter_ids` of each layer. The `parameter` action reveals the changed control and its curve.
+Each shot keeps its playhead, gains, isolation, visibility, selected parameter and filter while switching sources. Closing discards unplaced preview changes. The source files stay unchanged. The Agent API's `mesh` action `state` includes `selected_parameter`, `linked_layers_only` and the `parameter_ids` of each layer. The `parameter` action reveals the changed control and its curve. On a rigid part, `selected_parameter` is null. The `pose_curves` array gives the axis, minimum and maximum in input pixels for `x` and `y`, degrees for `rotation`, a factor for `scale` and a fraction for `opacity`. An empty array indicates a constant pose. Without a rigid selection, `pose_curves` is null.
 
 ## Use an animation in an edit
 

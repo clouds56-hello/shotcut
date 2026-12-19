@@ -10,6 +10,8 @@ pub(super) struct Picking {
   // and overlap order expire when the pose changes.
   focused: Option<usize>,
   pub controls: gpui::ScrollHandle,
+  pub curves: gpui::ScrollHandle,
+  pub pose_curves: Option<Vec<pose::Curve>>,
   requested: Option<PartRequest>,
   last: Option<Selection>,
 }
@@ -81,6 +83,11 @@ impl Picking {
     self.focused
   }
 
+  fn reveal_parameter(&self, row: usize) {
+    self.controls.scroll_to_item(row);
+    self.curves.scroll_to_item(row);
+  }
+
   pub fn rank(&self) -> Option<(usize, usize)> {
     if let Some(pick) = self.current() {
       return Some((pick.index + 1, pick.hits.len()));
@@ -136,7 +143,7 @@ impl Panel {
       self.focus_part(None);
     } else if self.focused_part().is_some() {
       let row = (0..index).filter(|i| self.part_parameter(*i)).count();
-      self.parts.controls.scroll_to_item(row);
+      self.parts.reveal_parameter(row);
     }
     self.inspector.select(index);
   }
@@ -212,6 +219,7 @@ impl Panel {
 
   pub(super) fn focus_part(&mut self, slot: Option<usize>) {
     self.parts.focused = slot;
+    self.parts.pose_curves = None;
     self.parts.requested = None;
     self.parts.last = None;
     let Some(slot) = slot else {
@@ -226,10 +234,12 @@ impl Panel {
         inspector.select(param);
       } else {
         inspector.linked_only = false;
+        self.parts.pose_curves = Some(pose::Curve::for_layer(layer, shot.frames));
       }
     }
     self.parts.controls.set_offset(Default::default());
-    self.parts.controls.scroll_to_item(
+    self.parts.curves.set_offset(Default::default());
+    self.parts.reveal_parameter(
       (0..inspector.selected)
         .filter(|i| layer.driven_by(*i))
         .count(),

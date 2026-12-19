@@ -318,3 +318,110 @@ fn motion_pick_uses_picture_coordinates_and_follows_the_part() {
   assert_eq!(click("mesh-escape")["open"], false);
   assert_eq!(viewer.call(json!({"op":"timeline"}))["data"], timeline);
 }
+
+#[test]
+#[ignore = "maps filtered curves to their original parameters and cues rigid poses without editing"]
+fn motion_curves_stay_on_the_chosen_part() {
+  let folder = tempfile::tempdir().unwrap();
+  let root = folder.path().canonicalize().unwrap();
+  fs::set_permissions(&root, fs::Permissions::from_mode(0o700)).unwrap();
+  project_fixtures(&root);
+  narrow_session(&root);
+  write_motion_study(&root, "sample.mp4");
+  let media = root.join("media");
+  let read =
+    |name: &str| serde_json::from_slice::<Value>(&fs::read(media.join(name)).unwrap()).unwrap();
+  let mut scene = read("scene.json");
+  let mut book = read("mesh.json");
+  for id in ["moving", "fixed", "other"] {
+    let mut layer = scene["layers"][0].clone();
+    layer["id"] = json!(id);
+    if id == "moving" {
+      for (i, key) in layer["keys"].as_array_mut().unwrap().iter_mut().enumerate() {
+        key["x"] = json!(i);
+        key["y"] = json!(12. + i as f64 / 4.);
+        key["degrees"] = json!(i as f64 / 2.);
+        key["opacity"] = json!(if i == 12 { 0 } else { 1 });
+      }
+    }
+    scene["layers"].as_array_mut().unwrap().push(layer);
+  }
+  let shot = &mut book["shots"][0];
+  for id in ["other", "fold"] {
+    shot["parameters"]
+      .as_array_mut()
+      .unwrap()
+      .push(json!({"id":id,"label":id,"samples":vec![0.25;75]}));
+  }
+  let mut other = shot["meshes"][0].clone();
+  other["layer"] = json!("other");
+  other["targets"][0]["parameter"] = json!("other");
+  shot["meshes"].as_array_mut().unwrap().push(other);
+  shot["meshes"][0]["targets"]
+    .as_array_mut()
+    .unwrap()
+    .push(json!({
+      "parameter":"fold","offsets":[[0,0],[0,0],[0,0],[2,1]]
+    }));
+  fs::write(media.join("scene.json"), scene.to_string()).unwrap();
+  fs::write(media.join("mesh.json"), book.to_string()).unwrap();
+  let v = Viewer::launch_with(
+    &root,
+    &[
+      "--project",
+      "project.json",
+      "--mesh",
+      "media/mesh.json",
+      "--resume",
+    ],
+  );
+  let change = |cmd: Value| {
+    v.call(cmd);
+    let r = v.call(json!({"op":"wait","rendered":true}));
+    assert_eq!(r["state"]["window_active"], false);
+    assert_eq!(r["state"]["window_visible"], false);
+    assert!(r["state"]["mesh"]["error"].is_null());
+    r["state"]["mesh"].clone()
+  };
+  let select = |id: &str| change(json!({"op":"mesh","action":"select_part","id":id}));
+  let click = |control: &str| change(json!({"op":"test_monitor","control":control}));
+  change(json!({"op":"project","action":"focus"}));
+  let before = v.call(json!({"op":"timeline"}))["data"].clone();
+  let start = select("paper");
+  assert_eq!(
+    start["selected_part"]["parameter_ids"],
+    json!(["curl", "fold"])
+  );
+  assert_eq!(click("mesh-key-down")["selected_parameter"], "fold");
+  assert_eq!(click("mesh-key-down")["selected_part"]["id"], "paper");
+  assert_eq!(click("mesh-current-curve")["frame"], 37);
+  assert_eq!(click("mesh-key-up")["selected_parameter"], "curl");
+  assert_eq!(click("mesh-key-up")["selected_part"]["id"], "paper");
+  change(json!({"op":"mesh","action":"seek","frame":50}));
+  let moving = select("moving");
+  assert_eq!(
+    moving["pose_curves"],
+    json!([
+      {"axis":"x","min":0.0,"max":74.0},
+      {"axis":"y","min":12.0,"max":30.5},
+      {"axis":"rotation","min":0.0,"max":37.0},
+      {"axis":"opacity","min":0.0,"max":1.0}
+    ])
+  );
+  assert!(moving["selected_parameter"].is_null());
+  assert_eq!(click("mesh-key-down"), moving);
+  let cued = click("mesh-pose-curve-0");
+  assert_eq!(cued["frame"], 37);
+  assert_eq!(cued["selected_part"]["id"], "moving");
+  assert_eq!(
+    cued["selected_part"]["pose"]["position"],
+    json!([37.0, 21.25])
+  );
+  assert_eq!(cued["strengths"], start["strengths"]);
+  let still = select("fixed");
+  assert_eq!(still["pose_curves"], json!([]));
+  assert_eq!(click("mesh-key-up"), still);
+  assert_eq!(click("mesh-escape")["selected_parameter"], "curl");
+  assert_eq!(click("mesh-second-curve")["selected_parameter"], "other");
+  assert_eq!(v.call(json!({"op":"timeline"}))["data"], before);
+}
