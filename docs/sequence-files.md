@@ -98,6 +98,8 @@ Send one object at a time on the [local socket](agent.md). Use `sequence_id` for
 {"op":"project","action":"preview_snapshot","name":"Review","sequence_id":"short"}
 ```
 
+To leave a revision preview, use `{"op":"history","action":"resume","sequence_id":"short"}`. This returns to the working cut and its parked playhead without restoring a revision or adding an edit. Use `{"op":"edit","action":"return"}` to exit a timeline A/B comparison. Outside a comparison, that command leaves the sequence for review. If a comparison started from a historical preview, exit the pair first, then resume the working cut.
+
 Use revision numbers from the relevant `list` response. The optional `if_revision` guard checks the branch head before a write. Combine it with `if_timeline` for timeline mutations. A branch request without a revision uses the preview or the current head. Verification runs in the background. Poll `current.verification` in the history list for completion, counts and any error. Select `mode` of `quick` or `full`.
 
 Read `state.edit.displayed_revision` for the visible sequence or `displayed_revision` on an open `project.list` row for a parked tab. The object gives `revision`, `version` and `edit_starts_branch`. The version is null for an unsaved revision, even when `current_version` identifies an earlier save. The object is null outside a single document view. The branch flag describes an edit directly on that preview. An explicit `target_sequence` continues on the working branch. Use its head for `if_revision`.

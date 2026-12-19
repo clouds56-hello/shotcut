@@ -214,6 +214,10 @@ impl SourceTape {
   pub(super) fn monitor_cut_end(&self) -> Option<u64> {
     self.cut.map(|c| c.end_ms)
   }
+  pub(super) fn picture_token(&self) -> &std::sync::Arc<()> {
+    &self.map.picture
+  }
+
   pub(super) fn timing(&self) -> &crate::timing::Timeline {
     self.map.timing()
   }

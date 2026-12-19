@@ -5,6 +5,7 @@ mod find;
 mod index;
 mod layers;
 mod menu;
+mod program;
 mod recordings;
 mod skimming;
 use super::*;
@@ -22,6 +23,7 @@ use std::rc::Rc;
 pub(in crate::review) enum Scope {
   #[default]
   InCut,
+  Program,
   Layers,
   All,
   Files,
@@ -128,6 +130,7 @@ pub(super) struct SourceMatches {
   generation: u64,
   count: usize,
   query: String,
+  picture: Option<std::sync::Arc<()>>,
   rows: Rc<Vec<usize>>,
 }
 
@@ -183,7 +186,7 @@ impl Review {
     let used = scope == Scope::InCut;
     let clip_count = self.library.clips.len();
     let count = match scope {
-      Scope::InCut => self.visible.len(),
+      Scope::InCut | Scope::Program => self.visible.len(),
       Scope::Layers => return self.layer_pool_rows(&query),
       Scope::All => clip_count,
       Scope::Files => self.files.count(),
@@ -198,6 +201,10 @@ impl Review {
         && cached.generation == self.load_generation
         && cached.count == count
         && cached.query == query
+        && cached
+          .picture
+          .as_ref()
+          .is_none_or(|token| std::sync::Arc::ptr_eq(token, self.tape.picture_token()))
       {
         return cached.rows.clone();
       }
@@ -209,6 +216,9 @@ impl Review {
 
         if scope == Scope::Files {
           return self.recording_matches(row, &terms);
+        }
+        if scope == Scope::Program {
+          return self.program_matches(row, &terms);
         }
         let (index, label) = if used {
           let key = self.visible[row];
@@ -243,6 +253,7 @@ impl Review {
           generation: self.load_generation,
           count,
           query,
+          picture: (scope == Scope::Program).then(|| self.tape.picture_token().clone()),
           rows: rows.clone(),
         }));
       }
@@ -285,6 +296,7 @@ impl Review {
       (PoolMode::Index, IndexFilter::Transitions) => "Find transitions    ⌘F",
       (PoolMode::Index, _) => "Find edits    ⌘F",
       _ if self.studio.scope == Scope::Layers => "Find layers    ⌘F",
+      _ if self.studio.scope == Scope::Program => "Find shots or layers    ⌘F",
       _ => "Search Media Pool    ⌘F",
     };
     self
@@ -320,12 +332,9 @@ impl Review {
         && let Some(visible) =
           grid::Visible::read(scroll, old.grid.columns, old.grid.row_height(), rows.len())
       {
-        let anchor = if old.grid.is_grid && grid.is_grid {
-          focus.row
-        } else {
-          None
-        };
-        visible.restore(scroll, columns, anchor);
+        // Keep the current result in view when changing between list
+        // and grid too. A manual scroll away still anchors the first row.
+        visible.restore(scroll, columns, focus.row);
       }
     } else {
       scroll.scroll_to_item_strict(focus.row.unwrap_or(0) / columns, ScrollStrategy::Center);
@@ -373,6 +382,7 @@ impl Review {
       let title = format!("{label}  {number}");
       let tip = match value {
         Scope::InCut => format!("{number} shots on V1"),
+        Scope::Program => format!("{number} Program shots"),
         Scope::Layers => format!("{number} layer placements above V1, including hidden inputs"),
         Scope::All => format!("{number} saved clips"),
         Scope::Files => format!("{number} complete recordings, including files without clips"),
@@ -380,7 +390,7 @@ impl Review {
       // Keep the number of results even when the full fraction would
       // crowd a narrow tab. The tooltip always includes the total.
       let short = format!("{label} {}", if filtered { count } else { total });
-      let capacity = usize::from(width.saturating_sub(20)) / if composed { 23 } else { 20 };
+      let capacity = usize::from(width.saturating_sub(50)) / if composed { 23 } else { 20 };
       // Four tabs share the header in a composition. "Layers" is
       // wider than the other labels, especially with a result count.
       let capacity = capacity.saturating_sub(usize::from(value == Scope::Layers));
@@ -411,11 +421,13 @@ impl Review {
       let button = button.child(self.measure_monitor(id));
       button
     };
+    let program = self.program_tab(count, searching, cx);
     let tabs = div()
       .flex()
       .flex_none()
       .px_1()
       .items_center()
+      .child(program)
       .child(tab(
         "in-cut",
         if composed { "V1" } else { "In cut" },
@@ -449,6 +461,7 @@ impl Review {
               .text_color(rgb(MUTED))
               .child(match scope {
                 Scope::InCut => "No matching shots in this cut",
+                Scope::Program => "No matching Program shots",
                 Scope::Layers if layer_count == 0 => "This cut only has V1 shots",
                 Scope::Layers => "No matching layer placements",
                 Scope::All => "No matching clips",
@@ -465,9 +478,22 @@ impl Review {
     let searching = !self.pool_search.read(cx).text().is_empty();
     let title = if mode == PoolMode::Index {
       "Edit Index"
+    } else if self.studio.scope == Scope::Program {
+      "Program"
     } else {
       "Media Pool"
     };
+    let inline = mode == PoolMode::Grid && grid::Pool::Library.fits_header(width);
+    let count = self
+      .studio
+      .pool_focus
+      .get()
+      .filter(|f| {
+        mode != PoolMode::Index
+          && f.scope == Scope::Program
+          && width >= if inline { 344 } else { 210 }
+      })
+      .map(|f| f.count);
     let switch = |id: &'static str, title: &'static str, value| {
       let active = mode == value;
       let button = icon_button(
@@ -498,18 +524,31 @@ impl Review {
       .border_r_1()
       .border_color(rgb(BASE))
       .child(
-        section_header(title).px_2().gap_1().child(
-          div()
-            .flex()
-            .gap_1()
-            .when(
-              mode == PoolMode::Grid && grid::Pool::Library.fits_header(width),
-              |d| d.child(self.grid_control(grid::Pool::Library, width, cx)),
+        section_header(title)
+          .px_2()
+          .gap_1()
+          .when_some(count, |d, n| {
+            d.child(
+              div()
+                .flex_1()
+                .min_w(px(0.))
+                .truncate()
+                .text_size(px(11.))
+                .text_color(rgb(MUTED))
+                .child(n.to_string()),
             )
-            .child(switch("pool-grid", "Thumbnail view", PoolMode::Grid))
-            .child(switch("pool-list", "List view", PoolMode::List))
-            .child(switch("pool-index", "Edit Index", PoolMode::Index)),
-        ),
+          })
+          .child(
+            div()
+              .flex()
+              .gap_1()
+              .when(inline, |d| {
+                d.child(self.grid_control(grid::Pool::Library, width, cx))
+              })
+              .child(switch("pool-grid", "Thumbnail view", PoolMode::Grid))
+              .child(switch("pool-list", "List view", PoolMode::List))
+              .child(switch("pool-index", "Edit Index", PoolMode::Index)),
+          ),
       )
       .child(tabs)
       .child(
@@ -522,7 +561,7 @@ impl Review {
           .items_center()
           .child(div().flex_1().min_w(px(0.)).child(self.pool_search.clone()))
           .when(
-            mode != PoolMode::Index && self.studio.scope != Scope::Layers,
+            mode != PoolMode::Index && !matches!(self.studio.scope, Scope::Layers | Scope::Program),
             |bar| {
               let skim = icon_button(
                 "pool-skim",
@@ -568,6 +607,7 @@ impl Review {
         let key = *self.visible.get(row)?;
         (Some(key), self.tape.placements.source(key))
       }
+      Scope::Program => return self.program_pool_item(row, layout, entity),
       Scope::Layers => return self.layer_pool_item(row, layout, window, cx, entity),
       Scope::All => (None, row),
       Scope::Files => return self.recording_item(row, layout, window, cx, entity),

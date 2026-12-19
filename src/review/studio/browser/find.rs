@@ -68,7 +68,7 @@ impl Review {
   pub(super) fn pool_selection(&self, scope: Scope) -> Option<usize> {
     let found = self.studio.lookup.as_ref().and_then(Lookup::source);
     match scope {
-      Scope::InCut => self.current_row(),
+      Scope::InCut | Scope::Program => self.current_row(),
       Scope::Layers => {
         if let Some(id) = self.browsed_track() {
           let stage = self.tape.recipe.scene.as_deref()?;

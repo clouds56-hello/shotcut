@@ -766,3 +766,22 @@ fn stale_context_cannot_open_files_outside_the_scan_or_change_another_project() 
   v.change(json!({"op":"project","action":"library"}));
   assert_eq!(v.state["source_ms"], 1623);
 }
+
+#[test]
+#[ignore = "keeps the output overview on the original sequence clock after a restart"]
+fn program_pool_resumes_on_the_same_shot_without_changing_the_edit() {
+  let (_dir, root) = fixture();
+  let mut v = Viewer::launch_with(&root, ARGS);
+  let before = documents(&root);
+  v.change(json!({"op":"view","media_pool":true,"library_scope":"program","library_mode":"list"}));
+  v.change(json!({"op":"seek","tape_ms":620}));
+  let saved = snapshot(&v);
+  let v = reopen(v, &root, &saved, ARGS);
+  assert_eq!(v.state["view"]["library_scope"], "program");
+  assert_eq!(v.state["view"]["library_mode"], "list");
+  assert_eq!(v.state["tape_ms"], 620);
+  assert_eq!(v.state["shot_id"], "cutaway");
+  let rows = v.call(json!({"op":"clips","pool":true}));
+  assert_eq!(rows["data"]["clips"][1]["program"]["tape_ms"], 620);
+  assert!(before == documents(&root));
+}

@@ -1,6 +1,7 @@
 //! Inspect a narrow input without touching the transport.
 //! Resolve time and source from the current cut only when the pointer rests.
 use super::*;
+use crate::render::View;
 use gpui::WeakEntity;
 
 pub(super) const SHOT_ACTIONS: &str =
@@ -32,6 +33,7 @@ impl Render for Preview {
     }
     let scene = v.tape.recipe.scene.as_deref();
     let mut hold = None;
+    let mut comparison = None;
     let (title, source, start, end, hidden, frame, poster_time) = match &self.input {
       Input::Shot { row, .. } => {
         let Some(&key) = v.visible.get(*row) else {
@@ -43,13 +45,35 @@ impl Render for Preview {
         }
         let span = timing.placement_range(*row);
         let clip = v.clip_at(key);
-        let at = timing.source_ms(*row, span.start + (span.end - span.start) / 2);
-        let frame = v
-          .thumbnails
-          .clip_frame(v.source_dir.as_deref(), clip, at, window, cx);
+        let time = v.program_time(*row);
+        let at = timing.source_ms(*row, time);
+        let sample = timing.sample(time as f64);
+        let recipe = &v.tape.recipe;
+        if recipe.scene.is_some()
+          || sample.second.is_some()
+          || recipe.grade(time as f64) != Default::default()
+          || recipe.program_layer(v.shot_id(key), timing, sample.first, time) != Default::default()
+        {
+          let source = if clip.image_sha256.is_some() {
+            "Still".to_owned()
+          } else {
+            format_time(at)
+          };
+          comparison = Some((source, time));
+        }
+        let frame = if comparison.is_none() {
+          v.thumbnails
+            .clip_frame(v.source_dir.as_deref(), clip, at, window, cx)
+        } else {
+          None
+        };
         (
           format!("V1 · {:02} · {}", row + 1, v.shot_id(key)),
-          format!("Clip · {}", clip.segment_id),
+          if clip.image_sha256.is_some() {
+            format!("Still · {}", clip.recording_name())
+          } else {
+            format!("{} · {}", clip.segment_id, clip.recording_name())
+          },
           span.start,
           span.end,
           v.primary_hidden_in_monitor(),
@@ -94,8 +118,62 @@ impl Render for Preview {
         .text_ellipsis_middle()
         .child(text)
     };
+    let paired = comparison.is_some();
+    let pictures = if let Some((source, ms)) = comparison {
+      let card = |label: String, picture: Div| {
+        div()
+          .flex_none()
+          .w(px(256.))
+          .flex()
+          .flex_col()
+          .gap(px(3.))
+          .child(line(label).text_size(px(11.)).text_color(rgb(MUTED)))
+          .child(
+            picture
+              .w(px(256.))
+              .h(px(144.))
+              .overflow_hidden()
+              .bg(rgb(BASE)),
+          )
+      };
+      // Sample both sides with the same decoder settings and the same
+      // timeline instant. A filmstrip proxy would blur only the original.
+      let (original, source_error) = v.shot_poster(ms, View::SourceFollow, &editor);
+      let (poster, error) = v.shot_poster(ms, View::Program, &editor);
+      let source = if source_error.is_some() {
+        "Preview unavailable".into()
+      } else {
+        source
+      };
+      let label = if error.is_some() {
+        "Program · Preview unavailable".into()
+      } else {
+        format!("Program · {}", format_time(ms))
+      };
+      Some(
+        div()
+          .flex()
+          .mb(px(3.))
+          .gap(px(8.))
+          .child(card(format!("V1 source · {source}"), original))
+          .child(card(label, poster)),
+      )
+    } else {
+      frame.map(|f| {
+        let size = f.size(0);
+        let height = (256. * size.height.0 as f32 / size.width.0.max(1) as f32).clamp(32., 144.);
+        div()
+          .relative()
+          .w(px(256.))
+          .h(px(height))
+          .mb(px(3.))
+          .overflow_hidden()
+          .bg(rgb(BASE))
+          .child(fitted_frame(f))
+      })
+    };
     div()
-      .w(px(274.))
+      .w(px(if paired { 538. } else { 274. }))
       .flex()
       .flex_col()
       .gap(px(2.))
@@ -106,20 +184,7 @@ impl Render for Preview {
       .bg(rgb(RAISED))
       .text_color(rgb(TEXT))
       .text_xs()
-      .when_some(frame, |d, f| {
-        let size = f.size(0);
-        let height = (256. * size.height.0 as f32 / size.width.0.max(1) as f32).clamp(32., 144.);
-        d.child(
-          div()
-            .relative()
-            .w(px(256.))
-            .h(px(height))
-            .mb(px(3.))
-            .overflow_hidden()
-            .bg(rgb(BASE))
-            .child(fitted_frame(f)),
-        )
-      })
+      .children(pictures)
       .child(
         div()
           .flex()

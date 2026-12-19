@@ -38,13 +38,7 @@ fn active_layers(
   stage
     .tracks
     .iter()
-    .filter(|t| !t.hidden)
-    .filter_map(move |track| {
-      let p = track.at(time)?;
-      let local = p.local(time)?;
-      let pose = p.surface.pose_at(local);
-      (!p.surface.hidden && pose.opacity > 0.).then_some((p, local, pose))
-    })
+    .filter_map(move |track| track.active_at(time))
 }
 
 fn frame_index(at: f64, fps: u32, count: usize) -> usize {

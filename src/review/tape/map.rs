@@ -7,6 +7,9 @@ pub(super) const CUT_HANDLE_MS: u64 = 1000;
 #[derive(Default)]
 pub(crate) struct TapeMap {
   timing: Timeline,
+  // Every committed picture edit builds a new map, including edits that
+  // leave all shot times intact. Keep a cheap, non-serializable identity.
+  pub(super) picture: std::sync::Arc<()>,
   entries: Vec<Entry>,
   pub(super) events: Vec<super::EditEvent>,
   rows: HashMap<usize, usize>,
@@ -258,6 +261,7 @@ impl TapeMap {
       .collect();
     Self {
       timing,
+      picture: std::sync::Arc::default(),
       entries,
       events,
       markers,

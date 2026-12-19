@@ -12,7 +12,7 @@ pub(in crate::review::studio) struct LayerSources {
   rows: std::collections::HashMap<String, usize>,
 }
 
-fn matches_term(text: &str, term: &str) -> bool {
+pub(super) fn matches_term(text: &str, term: &str) -> bool {
   // A bare number finds a whole number in an ID or caption. Do not
   // mistake it for the fractional part of an unrelated timecode.
   if term.bytes().all(|b| b.is_ascii_digit()) {

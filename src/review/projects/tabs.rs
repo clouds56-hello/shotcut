@@ -165,7 +165,10 @@ impl Review {
         .scene
         .as_ref()
         .is_some_and(|s| s.entries().next().is_some());
-      if layered && let Some(q) = self.tape.layers.pool_query.take() {
+      if layered
+        && self.studio.scope != studio::Scope::Program
+        && let Some(q) = self.tape.layers.pool_query.take()
+      {
         self.studio.set_pool_scope(studio::Scope::Layers);
         self.pool_search.update(cx, |s, cx| s.set_text(q, cx));
         self.studio.pool_focus.set(None);

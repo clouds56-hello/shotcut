@@ -11,6 +11,7 @@ pub(super) use inspector::Section;
 mod jobs;
 mod monitor;
 mod overlap;
+mod program;
 mod readout;
 mod resolution;
 mod video_preview;
@@ -61,6 +62,7 @@ pub(super) struct Studio {
   pub(super) index_focus: std::cell::Cell<Option<(IndexFilter, Option<usize>)>>,
   pool_scroll: UniformListScrollHandle,
   layer_sources: std::cell::RefCell<browser::LayerSources>,
+  program: program::Posters,
   source_matches: std::cell::RefCell<Option<browser::SourceMatches>>,
   pub(super) pool_focus: std::cell::Cell<Option<browser::PoolFocus>>,
   pub(super) hide_curves: bool,
@@ -150,6 +152,7 @@ impl Review {
   #[cfg(feature = "visual-tests")]
   pub(super) fn previews_pending(&self) -> bool {
     self.thumbnails.pending()
+      || self.studio.program.pending()
       || self.waveforms.pending()
       || self.studio.mixer.pending()
       || self.video_preview_pending()
@@ -179,6 +182,7 @@ impl Review {
     Ok(serde_json::json!({
       "file":name, "width":frame.width(),"height":frame.height(),
       "previews_pending":self.previews_pending(),
+      "pool_thumbnails":self.pool_thumbnail_bounds(),
     }))
   }
 

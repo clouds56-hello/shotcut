@@ -1197,6 +1197,19 @@ impl Review {
     Ok(())
   }
 
+  pub(in crate::review) fn pool_thumbnail_bounds(&self) -> Value {
+    let mut frames = json!({});
+    for (row, bounds) in self.control.pool_thumbnails.borrow().iter() {
+      frames[(row + 1).to_string()] = json!([
+        f32::from(bounds.left()).round() as i32,
+        f32::from(bounds.top()).round() as i32,
+        f32::from(bounds.size.width).round() as u32,
+        f32::from(bounds.size.height).round() as u32,
+      ]);
+    }
+    frames
+  }
+
   pub(in crate::review) fn measure_pool_thumbnail(&self, row: usize) -> impl IntoElement + use<> {
     let thumbnails = self.control.pool_thumbnails.clone();
     canvas(

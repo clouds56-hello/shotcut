@@ -106,6 +106,18 @@ impl Surface {
 }
 
 impl Track {
+  // Keep the renderer, Program thumbnails and their input list on the
+  // same authored visibility and local clock. Occlusion is resolved later.
+  pub(crate) fn active_at(&self, at: u64) -> Option<(&Placement, u64, Pose)> {
+    if self.hidden {
+      return None;
+    }
+    let p = self.at(at)?;
+    let local = p.local(at)?;
+    let pose = p.surface.pose_at(local);
+    (!p.surface.hidden && pose.opacity > 0.).then_some((p, local, pose))
+  }
+
   pub fn at(&self, time_ms: u64) -> Option<&Placement> {
     let i = self.placements.partition_point(|p| p.end_ms <= time_ms);
     self.placements.get(i).filter(|p| p.start_ms <= time_ms)

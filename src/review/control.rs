@@ -1280,7 +1280,7 @@ impl Review {
         capabilities["timeline_markers"] = json!(true);
         capabilities["viewer_markers"] = json!(true);
         capabilities["library_source_file"] = json!(true);
-        capabilities["library_scopes"] = json!(["in_cut", "all", "files", "layers"]);
+        capabilities["library_scopes"] = json!(["in_cut", "all", "files", "layers", "program"]);
         capabilities["media_pool_actions"] = json!([
           "skim",
           "open_skim",

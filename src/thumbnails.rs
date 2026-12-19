@@ -245,6 +245,10 @@ impl Target {
 }
 
 impl Thumbnails {
+  pub(crate) fn generation(&self) -> u64 {
+    self.0.borrow().generation
+  }
+
   #[cfg(feature = "visual-tests")]
   pub fn pending(&self) -> bool {
     let cache = self.0.borrow();

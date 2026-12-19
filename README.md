@@ -193,13 +193,17 @@ Changing clip folders resets the search and filters. The window remembers each f
 
 ## Inspect a sequence
 
-Open a sequence to see the Media Pool, the timeline viewer, the Inspector and the timeline. The version beside the panel controls belongs to the open sequence. An asterisk marks unsaved changes. Switch between three views of the Media Pool without moving the playhead. These click actions apply with the source viewer closed.
+Open a sequence to see the Media Pool, the timeline viewer, the Inspector and the timeline. The version beside the panel controls belongs to the open sequence. An asterisk marks unsaved changes. Switch Media Pool tabs without moving the playhead. These click actions apply with the source viewer closed.
 
 | Tab | One item represents | Open an item |
 | --- | --- | --- |
-| **In cut** | A placement in timeline order. Repeated uses appear separately. | Seek to that shot. |
+| **Program** (screen with a play symbol) | The composited picture at the middle of each shot's dominant output interval. | Seek to the pictured time in Program. Option-click to load the corresponding V1 frame in Source. |
+| **In cut** or **V1** | The original input for a placement in timeline order. Repeated uses appear separately. | Seek to that shot. |
+| **Layers** | One placement above V1, including hidden inputs. | Inspect the layer. Option-click to seek to its poster when available. |
 | **Clips** | A saved range within a recording. Each clip appears once. | Review the saved range on the Clips page. |
 | **Files** | A complete recording, including files with no saved clips. | Review the whole file on the Files page. The current recording opens at the matching frame. |
+
+Use **Program** to find a shot by its finished appearance, especially when V1 is a background plate. The thumbnails include camera moves, color, speed changes, transitions and upper layers. Temporary visibility and solo switches stay in the viewer. Search by shot, source, sample time or an active layer's name and ID. Hover a narrow V1 cell to compare its source and the edited picture side by side when the shot has visual changes.
 
 Click a recording's **clip count** in the grid or list to see just those clips in source order. The sequence stays open. Search within that recording or click the × beside its name to remove the filter. **Match source** takes the current frame back to **Clips**.
 
@@ -207,7 +211,7 @@ Click **SRC** above the viewer (**Timeline source** in dual mode) or press **Opt
 
 Right-click any shot on **V1** to find its clip or recording while the playhead stays put. The menu identifies the shot and source clip. Use the arrow keys and Enter to choose, or press Escape to dismiss. The first click outside the menu closes it without acting on the controls underneath.
 
-Move across a Media Pool thumbnail to preview the original picture. **Files** spans the recording, **Clips** spans the saved range and **In cut** follows the shot's speed curve and holds. During a dissolve you see the chosen input. The top clock shows source time. **In cut** also shows sequence time below the picture.
+Move across a source thumbnail in the Media Pool to preview the original picture. **Files** spans the recording, **Clips** spans the saved range and **In cut** follows the shot's speed curve and holds. During a dissolve you see the chosen input. The top clock shows source time. **In cut** also shows sequence time below the picture.
 
 Move away or press **Escape** to see the edit again. The playhead, Inspector and marks stay in place. During playback only the thumbnail changes. **Shift-click** the picture to open that position in Files or Clips, or seek to that instant in the shot. Press **S** or use the skim button beside search to turn previews on or off.
 

@@ -146,7 +146,8 @@ impl Review {
     }
     let uses = &self.library_uses;
     let matches = pool.then(|| self.pool_rows(cx));
-    let visible = visible || (pool && self.studio.scope == studio::Scope::InCut);
+    let program = pool && self.studio.scope == studio::Scope::Program;
+    let visible = visible || program || (pool && self.studio.scope == studio::Scope::InCut);
     let total = if let Some(rows) = &matches {
       rows.len()
     } else if visible {
@@ -185,6 +186,9 @@ impl Review {
           if pool {
             clip["shot"] = json!(row + 1);
             clip["retained"] = json!(self.tape.shot_range(row));
+            if program {
+              clip["program"] = self.program_sample_info(row);
+            }
           }
         }
         clip["decision"] = json!(self.flags.get(index));
