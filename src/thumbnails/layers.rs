@@ -21,6 +21,13 @@ static POSTER_DECODERS: std::sync::LazyLock<usize> = std::sync::LazyLock::new(||
 
 type Picture = Option<Arc<RenderImage>>;
 
+// Kept with the same image so eviction and resolution changes cannot leave
+// stale bounds behind. None means every pixel of the source is transparent.
+struct Prepared {
+  image: Arc<RenderImage>,
+  content: Option<gpui::Bounds<f32>>,
+}
+
 // A whole-placement cover can intentionally show a different instant.
 // Keep its pixels out of timed strips even at the same midpoint.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -29,10 +36,12 @@ pub(crate) enum LayerSample {
   Poster,
 }
 
+type SampleKey = (Arc<str>, u64, LayerSample);
+
 #[derive(Default)]
 pub(super) struct StripCache {
   clock: u64,
-  entries: HashMap<(Arc<str>, u64, LayerSample), (u64, Picture)>,
+  entries: HashMap<SampleKey, (u64, Option<Prepared>)>,
   loading: HashSet<Arc<str>>,
   reading: HashSet<Arc<str>>,
   misses: HashSet<Arc<str>>,
@@ -52,15 +61,21 @@ impl StripCache {
     self.misses.clear();
     for (_, (_, image)) in self.entries.drain() {
       if let Some(image) = image {
-        cx.drop_image(image, None)
+        cx.drop_image(image.image, None)
       }
     }
   }
 
-  fn insert(&mut self, key: Arc<str>, at: u64, kind: LayerSample, image: Picture) -> Picture {
+  fn insert(
+    &mut self,
+    key: Arc<str>,
+    at: u64,
+    kind: LayerSample,
+    image: Option<Prepared>,
+  ) -> Picture {
     self.clock += 1;
     if let Some((_, old)) = self.entries.insert((key, at, kind), (self.clock, image)) {
-      return old;
+      return old.map(|p| p.image);
     }
     if self.entries.len() <= LIMIT {
       return None;
@@ -71,7 +86,7 @@ impl StripCache {
       self.wide.remove(&oldest.0);
       self.guides.remove(&oldest.0);
     }
-    image
+    image.map(|p| p.image)
   }
 }
 
@@ -96,6 +111,15 @@ impl Thumbnails {
 
   pub(crate) fn wide_input(&self, key: &str) -> Option<f32> {
     self.0.borrow().layers.wide.get(key).copied()
+  }
+
+  pub(crate) fn layer_content(&self, key: &Arc<str>, at: u64) -> Option<gpui::Bounds<f32>> {
+    let cache = self.0.borrow();
+    let sample = cache
+      .layers
+      .entries
+      .get(&(key.clone(), at, LayerSample::Exact))?;
+    sample.1.as_ref()?.content
   }
 
   pub(crate) fn layer_strip(
@@ -130,10 +154,9 @@ impl Thumbnails {
       let (image, needed) = if let Some((used, image)) = entry {
         store.clock += 1;
         *used = store.clock;
-        let refine = image
-          .as_ref()
-          .is_some_and(|i| i.size(0).width.0 < width as i32);
-        (image.clone().ok_or(Missing::Unavailable), refine)
+        let image = image.as_ref().map(|p| &p.image);
+        let refine = image.is_some_and(|i| i.size(0).width.0 < width as i32);
+        (image.cloned().ok_or(Missing::Unavailable), refine)
       } else {
         (Err(Missing::Waiting), true)
       };
@@ -273,7 +296,7 @@ impl Thumbnails {
             if let Some(ratio) = trim_wide_input(&mut frame, input.source_size) {
               wide.get_or_insert(ratio);
             }
-            grid.thumbnail(frame)
+            grid.prepare(frame)
           });
           (at, image)
         })
@@ -386,9 +409,23 @@ impl Grid {
     }
   }
 
-  pub(super) fn thumbnail(self, mut f: Frame) -> Picture {
+  pub(super) fn thumbnail(self, f: Frame) -> Picture {
+    self.prepare(f).map(|p| p.image)
+  }
+
+  fn prepare(self, mut f: Frame) -> Option<Prepared> {
+    let (mut left, mut top) = (f.width, f.height);
+    let (mut right, mut bottom) = (0, 0);
     let cell = (f.width as usize / 16).min(f.height as usize / 4).max(1);
     for (index, pixel) in f.bgra.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+      let x = index as u32 % f.width;
+      let y = index as u32 / f.width;
+      if pixel[3] != 0 {
+        left = left.min(x);
+        top = top.min(y);
+        right = right.max(x + 1);
+        bottom = bottom.max(y + 1);
+      }
       if pixel[3] == 255 {
         continue;
       }
@@ -400,9 +437,7 @@ impl Grid {
         }
         pixel[3] = after as u8;
       }
-      let x = index % f.width as usize;
-      let y = index / f.width as usize;
-      let base = if ((x / cell) ^ (y / cell)) & 1 == 0 {
+      let base = if ((x as usize / cell) ^ (y as usize / cell)) & 1 == 0 {
         self.base
       } else {
         self.base + if self.gain > 1 { 6 } else { 14 }
@@ -414,7 +449,16 @@ impl Grid {
       pixel[3] = 255;
     }
     let pixels = image::RgbaImage::from_raw(f.width, f.height, f.bgra)?;
-    Some(Arc::new(RenderImage::new([image::Frame::new(pixels)])))
+    let content = (left < right).then(|| {
+      gpui::Bounds::new(
+        gpui::point(left as f32, top as f32),
+        gpui::size((right - left) as f32, (bottom - top) as f32),
+      )
+    });
+    Some(Prepared {
+      image: Arc::new(RenderImage::new([image::Frame::new(pixels)])),
+      content,
+    })
   }
 }
 
@@ -429,6 +473,35 @@ mod tests {
       height,
       bgra: vec![0; (width * height * 4) as usize],
     }
+  }
+
+  #[test]
+  fn input_bounds_use_original_alpha_before_the_grid_and_expire_with_the_image() {
+    let images = Thumbnails::default();
+    let k: Arc<str> = "title".into();
+    let mut frame = blank(128);
+    for (x, y, a) in [(20, 52, 1), (80, 65, 255)] {
+      frame.bgra[(y * 128 + x) * 4 + 3] = a;
+    }
+    let prepared = Grid::NEUTRAL.prepare(frame);
+    images
+      .0
+      .borrow_mut()
+      .layers
+      .insert(k.clone(), 100, LayerSample::Exact, prepared);
+    let bounds = images.layer_content(&k, 100).unwrap();
+    assert_eq!(bounds.origin, gpui::point(20., 52.));
+    assert_eq!(bounds.size, gpui::size(61., 14.));
+    assert!(images.layer_content(&k, 101).is_none());
+    images.0.borrow_mut().layers.insert(
+      k.clone(),
+      100,
+      LayerSample::Exact,
+      Grid::NEUTRAL.prepare(blank(256)),
+    );
+    assert!(images.layer_content(&k, 100).is_none());
+    let (ready, batch) = images.layer_strip(&k, &[100], LayerSample::Exact, 30., true);
+    assert!(ready[0].is_ok() && batch.is_none());
   }
 
   #[test]
@@ -512,7 +585,7 @@ mod tests {
         k.clone(),
         100,
         LayerSample::Exact,
-        Grid::NEUTRAL.thumbnail(blank(WIDTH)),
+        Grid::NEUTRAL.prepare(blank(WIDTH)),
       );
       cache
         .layers
@@ -542,7 +615,7 @@ mod tests {
       k.clone(),
       100,
       LayerSample::Exact,
-      Grid::NEUTRAL.thumbnail(blank(batch.width)),
+      Grid::NEUTRAL.prepare(blank(batch.width)),
     );
     assert!(old.is_some());
     assert!(

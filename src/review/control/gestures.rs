@@ -620,9 +620,11 @@ impl Review {
       });
       return Ok(());
     }
-    if let Some(
-      id @ ("scene-track-first" | "scene-track-second" | "scene-track-last" | "v1-shot"),
-    ) = control.strip_prefix("hover-")
+    if let Some(id) = control.strip_prefix("hover-")
+      && (matches!(
+        id,
+        "scene-track-first" | "scene-track-second" | "scene-track-last" | "v1-shot"
+      ) || id.starts_with("shots-jump-"))
     {
       let position = if id == "v1-shot" {
         let row = self.active_shot().ok_or("Show an active shot first.")?;
@@ -658,7 +660,7 @@ impl Review {
         | "option-scene-selected-eye"
         | "option-pool-current-layer"
         | "option-scene-track-second"
-    );
+    ) || control.starts_with("option-shots-jump-");
     let control = if option_pick || option_click {
       control.trim_start_matches("option-")
     } else {

@@ -262,6 +262,26 @@ impl Review {
     )
   }
 
+  // Resolve the requested side even if the other shot dominates the blend.
+  // Match the monitor's source color conversion and frame clock exactly.
+  pub(super) fn primary_input_picture(
+    &self,
+    row: usize,
+    at: u64,
+    window: &Window,
+    cx: &App,
+  ) -> Option<Result<Image, String>> {
+    let sample = self.tape.timing().sample(at as f64);
+    let view = View::SourceFollow.for_row(sample, row);
+    if view.point(sample).row != row {
+      return Some(Err("Shot is outside its source interval.".into()));
+    }
+    let tile = Tile { at, view };
+    let posters = &self.studio.program;
+    posters.request(self, tile, window, cx);
+    posters.0.borrow_mut().picture(self, tile)
+  }
+
   pub(in crate::review) fn shot_poster(
     &self,
     at: u64,

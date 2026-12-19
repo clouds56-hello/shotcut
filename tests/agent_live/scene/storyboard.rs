@@ -70,7 +70,10 @@ fn storyboard_finds_a_late_video_on_both_sides_of_a_cut() {
   assert_eq!(shot["inputs"][2]["placement_id"], "drift");
   assert_eq!(shot["inputs"][2]["start_ms"], 900);
   assert_eq!(shot["inputs"][2]["end_ms"], 920);
-  assert_eq!(inspect(&v, "second-shot-id")["inputs"][1]["start_ms"], 920);
+  let next = inspect(&v, "second-shot-id");
+  assert_eq!(next["inputs"][1]["start_ms"], 920);
+  assert_eq!(shot["inputs"][2]["poster_ms"], 910);
+  assert_eq!(next["inputs"][1]["poster_ms"], 954);
   let timeline = v.timeline();
   let history = v.state["edit"]["history"].clone();
   v.change(json!({"op":"view","preview_visibility":{"tracks":{"sky":false}}}));
@@ -118,7 +121,10 @@ fn storyboard_returns_to_the_same_shot_then_the_prior_pool() {
     json!({"op":"media_pool","action":"test_pointer","row":1,"anchor":0.5,"click":"select"}),
   );
   assert_eq!(v.state["shot_id"], "cutaway");
+  v.change(json!({"op":"seek","tape_ms":902}));
   click(&mut v, "shots-jump-2");
+  assert_eq!(v.state["tape_ms"], 902);
+  click(&mut v, "option-shots-jump-2");
   assert_eq!(v.state["tape_ms"], 910);
   assert_eq!(v.state["view"]["scene_inspector"], "drift");
   click(&mut v, "shots-compare");
@@ -201,4 +207,88 @@ fn resume_the_shot_board_with_its_previous_pool() {
   assert_eq!(v.state["view"]["library_scope"], "all");
   assert_eq!(v.state["view"]["library_mode"], "list");
   assert_eq!(v.state["view"]["library_query"], "intro");
+}
+
+#[test]
+#[ignore = "reads both sides of a dissolve and a hidden input in an offscreen shot board"]
+fn shot_inputs_use_distinct_source_clocks_even_during_a_dissolve() {
+  let folder = tempfile::tempdir().unwrap();
+  let root = folder.path().canonicalize().unwrap();
+  fs::set_permissions(&root, fs::Permissions::from_mode(0o700)).unwrap();
+  project_fixtures(&root);
+  // The first shot is blue. Its incoming picture is red.
+  let status = Command::new(env::var_os("CLIP_REVIEW_FFMPEG").unwrap_or_else(|| "ffmpeg".into()))
+    .args([
+      "-nostdin",
+      "-v",
+      "error",
+      "-y",
+      "-f",
+      "lavfi",
+      "-i",
+      "color=red:s=160x90:r=25:d=1[r];color=blue:s=160x90:r=25:d=2[b];[r][b]concat=n=2:v=1:a=0",
+      "-an",
+      "-c:v",
+      "libx264",
+      "-preset",
+      "ultrafast",
+      "-g",
+      "1",
+    ])
+    .arg(root.join("media/sample.mp4"))
+    .status()
+    .unwrap();
+  assert!(status.success());
+  documents::migrate(&root);
+  let mut v = Viewer::launch_with(&root, &["--project", "workspace/project.cutproj"]);
+  v.change(json!({"op":"project","action":"open","sequence_id":"first"}));
+  v.change(
+    json!({"op":"transition","action":"set","from":"first-shot-id",
+    "to":"cutaway","kind":"dissolve","duration_ms":160}),
+  );
+  v.change(json!({"op":"scene","action":"apply","edits":[
+    {"action":"replace","scene":{"tracks":[{"id":"hidden","hidden":true,"placements":[
+      {"id":"green","start_ms":0,"end_ms":300,"source":{"kind":"solid","color":[0,1,0,1]}}
+    ]}]}}
+  ]}));
+  let input = inspect(&v, "first-shot-id");
+  assert_eq!(input["inputs"][1]["shot_id"], "cutaway");
+  assert_eq!(input["inputs"][2]["visible"], json!([]));
+  v.change(json!({"op":"view","media_pool":true,"media_pool_width":260}));
+  v.change(json!({"op":"seek","tape_ms":input["inputs"][0]["poster_ms"]}));
+  let timeline = v.timeline();
+  let history = v.state["edit"]["history"].clone();
+  click(&mut v, "project-shots");
+  let image = v.capture();
+  let mut count = [0u32; 3];
+  let mut rows = [0u32; 3];
+  // Keep the full-width storyboard below the monitor out of this check.
+  for (_, y, p) in image
+    .enumerate_pixels()
+    .filter(|(x, y, _)| (6..76).contains(x) && *y < 300)
+  {
+    for i in 0..3 {
+      if p.0[i] > 220 && p.0[(i + 1) % 3] < 35 && p.0[(i + 2) % 3] < 35 {
+        count[i] += 1;
+        rows[i] += y;
+      }
+    }
+  }
+  assert!(count.iter().all(|&n| n > 700), "{count:?}");
+  let [red, green, blue] = std::array::from_fn(|i| rows[i] / count[i]);
+  assert!(blue < red && red < green, "{rows:?}");
+  click(&mut v, "option-shots-jump-1");
+  assert_eq!(v.state["tape_ms"], input["inputs"][1]["poster_ms"]);
+  assert_eq!(v.state["shot_id"], "first-shot-id");
+  let selected = v.capture();
+  let highlight = [35, 63, 65];
+  assert_eq!(selected.get_pixel(4, red).0, highlight);
+  assert_ne!(selected.get_pixel(4, blue).0, highlight);
+  click(&mut v, "shots-jump-0");
+  assert_eq!(v.state["tape_ms"], input["inputs"][1]["poster_ms"]);
+  let selected = v.capture();
+  assert_ne!(selected.get_pixel(4, red).0, highlight);
+  assert_eq!(selected.get_pixel(4, blue).0, highlight);
+  assert_eq!(v.timeline(), timeline);
+  assert_eq!(v.state["edit"]["history"], history);
 }

@@ -2,6 +2,10 @@
 
 Choose **Shots** in the top bar. The pictures below the monitor follow the current cut. Select a picture to seek, then choose an input on the left to find a frame where it is enabled. The bars span the shot, so a layer near the end can be found even when it is missing from the poster. The mesh button opens the placed animation. Folder buttons reveal linked files. A missing file leaves the picture and the rest of the inputs available.
 
+Each row on the left shows the input before scene transforms. The thumbnail samples the longest enabled interval inside this shot. For a disabled input it samples the middle of the overlap. A V1 dissolve can have two numbered source shots with independent clocks. The small pictures of upper layers enlarge the artwork within transparent margins. Hover to see its framing, the full name and the sample time. A checkerboard icon means the sampled frame is transparent. A crossed picture means that the frame could not be read.
+
+Click to inspect the input at the playhead when it is enabled there. Otherwise the viewer seeks to the picture time. **Option-click** always seeks to the pictured instant. These actions leave the cut, visibility and edit history unchanged.
+
 Use **Chapters**, the input filter and **⌘F** together. Try a shot number such as `#12`, a title, an input label, a clip name or a placement ID. Use the reset button to clear the filters. The comparison button appears for sequences with a reference. It uses timeline time, which is useful when both versions follow the same soundtrack. **Esc** leaves the comparison at the original shot. Close Shots to return to the previous pool. Resuming the project restores the shot search, filters and previous pool.
 
 Shot pictures use the same compositor as the paused monitor. The viewer can read finished pictures while it renders missing ones. It chooses the next pictures from the visible rows, so a fast scroll changes the priority. `.clip-review/shot-posters` in the clips directory holds up to 512 disposable pictures. Exclude this directory from backups.
@@ -18,7 +22,7 @@ Use the sequence and shot IDs returned by the project and list calls. Omit `targ
 
 - Use `all`, `video`, `layer_video` (video above V1), `animation`, `still`, `frames`, `model` (linked source model), `world` (a layer in 3D space), `light`, `text` or `sequence`. A shot can match several categories.
 - `no_video` requires no direct video and no unresolved or nested input in the enabled spans. `unknown` flags shots with an unresolved or nested input and no known direct video. The counts concern picture inputs. Audio, per-pixel occlusion, creative quality and temporary preview eyes have no effect.
-- Inspect includes disabled placements. Each input's `visible` array holds enabled ranges on the timeline in milliseconds, end exclusive. A placement crossing a cut can appear in both shots with different ranges. An empty array means disabled throughout this shot. `sample_ms` prefers the playhead when enabled and otherwise falls back to a middle frame. Inspect also reports the track, kind, source identifiers, part or frame count where applicable, coordinate space and attached files.
+- Inspect includes disabled placements. Each input's `visible` array holds enabled ranges on the timeline in milliseconds, end exclusive. A placement crossing a cut can appear in both shots with different ranges. An empty array means disabled throughout this shot. `sample_ms` follows an ordinary click. `poster_ms` is the output time depicted on the input row and the destination of Option-click. Inspect also reports the track, kind, source identifiers, part or frame count where applicable, coordinate space and attached files.
 
 ## View controls
 

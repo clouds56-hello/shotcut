@@ -3,6 +3,7 @@
 mod board;
 mod breakdown;
 mod outline;
+mod pictures;
 mod requests;
 mod search;
 use super::*;

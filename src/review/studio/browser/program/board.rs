@@ -9,6 +9,7 @@ pub(in crate::review::studio) struct Board {
   section: Option<Menu>,
   pub(in crate::review::studio::browser) sequence: Option<String>,
   pub(super) input_scroll: gpui::ScrollHandle,
+  pub(super) primary: Option<breakdown::Primary>,
   pub(super) input_selected: std::cell::Cell<Option<usize>>,
   pub(super) input_focus: std::cell::RefCell<Option<(String, Option<String>)>>,
 }

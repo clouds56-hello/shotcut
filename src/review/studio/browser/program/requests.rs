@@ -143,6 +143,7 @@ impl Review {
           .zip(&shot.inputs)
         {
           value["sample_ms"] = json!(input.sample(self.edit_view(parked).position));
+          value["poster_ms"] = json!(input.poster_ms());
           for (link, attachment) in value["files"]
             .as_array_mut()
             .unwrap()

@@ -24,6 +24,8 @@ pub(super) enum Kind {
 #[derive(Debug, Serialize)]
 pub(super) struct Input {
   pub number: usize,
+  #[serde(skip)]
+  pub primary_row: Option<usize>,
   pub track: String,
   pub group: String,
   pub placement_id: Option<String>,
@@ -52,6 +54,12 @@ impl Input {
     if self.visible.iter().any(|r| r.contains(&time)) {
       return time;
     }
+    self.poster_ms()
+  }
+
+  // Sample the portion of the placement inside this shot. Long layers can
+  // cross cuts, and during a dissolve two separate V1 clocks can be present.
+  pub fn poster_ms(&self) -> u64 {
     if let Some(r) = self.visible.iter().max_by_key(|r| r.end - r.start) {
       return r.start + (r.end - r.start) / 2;
     }
@@ -257,6 +265,7 @@ impl Review {
     };
     Input {
       number,
+      primary_row: None,
       track: track.id.clone(),
       group: track.name.clone(),
       placement_id: Some(p.id.clone()),
@@ -347,6 +356,7 @@ impl Review {
         inputs.push(
           Input {
             number: 1,
+            primary_row: Some(i),
             track: "V1".into(),
             group: if row == i { "Primary" } else { "Dissolve" }.into(),
             placement_id: None,

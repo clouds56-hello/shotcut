@@ -3,6 +3,22 @@
 use super::*;
 use crate::project::guide::{Attachment, Role};
 
+// V1 has a single inspector, but it can have two rows during a transition.
+// Keep the choice local to this shot, instant and revision.
+pub(super) struct Primary {
+  outline: std::rc::Weak<Outline>,
+  row: usize,
+  slot: usize,
+  at: u64,
+}
+
+#[derive(Clone, Copy)]
+enum Visit {
+  Input,
+  Picture,
+  Animation,
+}
+
 impl Kind {
   fn label(self) -> &'static str {
     match self {
@@ -29,6 +45,20 @@ impl Kind {
 }
 
 impl Input {
+  fn title<'a>(&'a self, shot: &Shot) -> &'a str {
+    let mut label = self.label.as_str();
+    for context in [&shot.chapter, &shot.title] {
+      if !context.is_empty()
+        && let Some(rest) = label.strip_prefix(context)
+        && let Some(rest) = rest.trim_start().strip_prefix('·')
+        && !rest.trim().is_empty()
+      {
+        label = rest.trim_start();
+      }
+    }
+    label
+  }
+
   fn summary(&self) -> String {
     let kind = self.kind.label();
     let detail = if let Some(count) = self.parts {
@@ -81,11 +111,31 @@ impl Input {
 }
 
 impl Review {
+  fn selected_input(&self, outline: &Rc<Outline>, shot: &Shot) -> Option<usize> {
+    let target = self.scene_target();
+    if let Some(id) = target
+      && id != "primary"
+    {
+      return shot
+        .inputs
+        .iter()
+        .position(|i| i.placement_id.as_deref() == Some(id));
+    }
+    if let Some(pick) = &self.studio.board.primary
+      && pick.row == shot.number - 1
+      && pick.at == self.scene_time()
+      && pick.outline.ptr_eq(&Rc::downgrade(outline))
+    {
+      return Some(pick.slot);
+    }
+    (target == Some("primary")).then_some(0)
+  }
+
   fn visit_input(
     &mut self,
     row: usize,
     slot: usize,
-    mesh: bool,
+    visit: Visit,
     w: &mut Window,
     cx: &mut Context<Self>,
   ) -> Result<(), String> {
@@ -93,14 +143,23 @@ impl Review {
     let summary = self.program_outline();
     let shot = summary.shots.get(row).ok_or("Shot unavailable.")?;
     let input = shot.inputs.get(slot).ok_or("Input unavailable.")?;
-    let at = input.sample(self.scene_time());
+    let at = match visit {
+      Visit::Picture => input.poster_ms(),
+      _ => input.sample(self.scene_time()),
+    };
     self.clear_skim(cx);
     self.select_timeline(cx);
     self.prepare_monitor_view(View::Program);
     self.seek_tape(at, 0., cx);
+    self.studio.board.primary = input.primary_row.map(|_| Primary {
+      outline: Rc::downgrade(&summary),
+      row,
+      slot,
+      at,
+    });
     if let Some(id) = &input.placement_id {
       self.select_layer(id.clone(), w, cx);
-      if mesh {
+      if matches!(visit, Visit::Animation) {
         self.inspect_animation(id, w, cx)?;
       }
     } else if self.tape.recipe.scene.is_some() {
@@ -121,14 +180,21 @@ impl Review {
     cx: &Context<Self>,
   ) -> Stateful<Div> {
     let token = self.tape.picture_token().clone();
-    let el = element.on_click(cx.listener(move |v, _, w, cx| {
+    let el = element.on_click(cx.listener(move |v, event: &gpui::ClickEvent, w, cx| {
       if !v.showing_storyboard()
         || !Arc::ptr_eq(&token, v.tape.picture_token())
         || v.current_row() != Some(row)
       {
         return;
       }
-      match v.visit_input(row, slot, mesh, w, cx) {
+      let visit = if mesh {
+        Visit::Animation
+      } else if event.modifiers().alt {
+        Visit::Picture
+      } else {
+        Visit::Input
+      };
+      match v.visit_input(row, slot, visit, w, cx) {
         Ok(()) if !mesh => v.focus_player(w, cx),
         Ok(()) => {}
         Err(error) => v.studio.error = Some(error),
@@ -191,22 +257,32 @@ impl Review {
     shot: &Shot,
     slot: usize,
     input: &Input,
+    selected: bool,
     cx: &Context<Self>,
   ) -> Stateful<Div> {
     let at = self.scene_time();
     let active = input.visible.iter().any(|r| r.contains(&at));
-    let selected = active
-      && self.inspecting_layers()
-      && self.scene_target() == Some(input.placement_id.as_deref().unwrap_or("primary"));
+    let picture = pictures::Picture::new(self, shot.number - 1, slot, cx);
     let number = format!("V{}", input.number);
     let title = if !input.active() {
       format!("Off  ·  {}", input.label)
     } else {
       input.label.clone()
     };
+    let name = input.title(shot);
+    let mut short = if let Some(row) = input.primary_row
+      && shot.inputs.get(1).is_some_and(|i| i.primary_row.is_some())
+    {
+      format!("#{:03}  ·  {name}", row + 1)
+    } else {
+      name.to_owned()
+    };
+    if !input.active() {
+      short.insert_str(0, "Off  ·  ");
+    }
     let info = input.summary();
     let tip = format!(
-      "{number}  ·  {}  ·  {}\n{title}\n{info}\n{} – {}\nInspect at {}",
+      "{number}  ·  {}  ·  {}\n{title}\n{info}\n{} – {}\nInspect at {}\n⌥-click for the picture at {}",
       input.group,
       input
         .placement_id
@@ -215,29 +291,23 @@ impl Review {
         .unwrap_or_default(),
       format_time(input.start_ms),
       format_time(input.end_ms),
-      format_time(input.sample(at))
+      format_time(input.sample(at)),
+      format_time(input.poster_ms())
     );
     let jump = div()
       .id("jump")
       .role(gpui::Role::Button)
       .aria_label(tip.clone())
-      .tooltip(hint(tip))
+      .tooltip(picture.hint(tip))
       .min_w(px(0.))
       .flex_1()
       .cursor_pointer()
       .flex()
       .items_center()
-      .gap_2()
-      .h(px(42.))
+      .gap(px(6.))
+      .h(px(44.))
       .hover(|b| b.bg(rgb(RAISED)))
-      .child(
-        div()
-          .w(px(23.))
-          .flex_none()
-          .text_size(px(11.))
-          .text_color(rgb(if active { input.kind.color() } else { MUTED }))
-          .child(number),
-      )
+      .child(picture.tile(number, if active { input.kind.color() } else { MUTED }))
       .child(
         div()
           .flex_1()
@@ -249,7 +319,7 @@ impl Review {
               .truncate()
               .text_size(px(12.))
               .text_color(rgb(if active { TEXT } else { MUTED }))
-              .child(title),
+              .child(short),
           )
           .child(
             div()
@@ -346,15 +416,10 @@ impl Review {
     let focus = (shot.shot_id.clone(), self.tape.sequence_id.clone());
     if self.studio.board.input_focus.borrow().as_ref() != Some(&focus) {
       self.studio.board.input_focus.replace(Some(focus));
+      self.studio.board.input_selected.set(None);
       scroll.set_offset(Default::default());
     }
-    let current = self.scene_target().filter(|_| self.inspecting_layers());
-    let selected = current.and_then(|target| {
-      shot
-        .inputs
-        .iter()
-        .position(|i| i.placement_id.as_deref() == Some(target))
-    });
+    let selected = self.selected_input(&outline, shot);
     if self.studio.board.input_selected.replace(selected) != selected
       && let Some(index) = selected
     {
@@ -441,7 +506,7 @@ impl Review {
           .inputs
           .iter()
           .enumerate()
-          .map(|(slot, input)| self.input_row(shot, slot, input, cx)),
+          .map(|(slot, input)| self.input_row(shot, slot, input, selected == Some(slot), cx)),
       );
     let list = div()
       .relative()
