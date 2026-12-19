@@ -108,17 +108,30 @@ pub(in crate::review) struct Cut {
 impl TapeMap {
   pub(crate) fn new(clips: &[Clip], visible: &[usize]) -> Self {
     let mut tape = Self::trimmed(clips, visible, &HashMap::new());
+    tape.index_recordings(clips);
+    tape
+  }
+
+  pub(super) fn relink_sources(&mut self, clips: &[Clip]) {
+    self.by_recording.take();
+    self.reuse.take();
+    if !self.recording_starts.is_empty() {
+      self.index_recordings(clips);
+    }
+  }
+
+  fn index_recordings(&mut self, clips: &[Clip]) {
+    self.recording_starts.clear();
     // New clips append in save order. The same recording can therefore
     // appear again later on the tape, separated by another file.
     let mut last = None;
-    for (row, &index) in visible.iter().enumerate() {
-      let name = clips[index].recording_name();
+    for (row, entry) in self.entries.iter().enumerate() {
+      let name = clips[entry.index].recording_name();
       if last != Some(name) {
-        tape.recording_starts.push(row);
+        self.recording_starts.push(row);
         last = Some(name);
       }
     }
-    tape
   }
 
   pub(super) fn recording_boundary(&self, row: usize) -> bool {

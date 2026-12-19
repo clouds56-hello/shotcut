@@ -72,7 +72,8 @@ impl Review {
   ) {
     // A missing source must never prevent the timeline itself from opening.
     if let Some(item) = saved.item(self) {
-      let _ = self.prepare_source_viewer(item, Some(saved.source_ms), Some(saved), window, cx);
+      let _ =
+        self.prepare_source_viewer(item, Some(saved.source_ms), Some(saved), Some(window), cx);
     }
   }
 }

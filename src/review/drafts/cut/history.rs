@@ -1,6 +1,6 @@
 use super::*;
 use crate::review::tape::SourceTape;
-use gpui::{AppContext, Context};
+use gpui::Context;
 
 #[derive(Deserialize, Clone)]
 #[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
@@ -132,7 +132,13 @@ impl History {
       )?;
     }
     let total: usize = tx.query_row("SELECT count(*) FROM sources", [], |r| r.get(0))?;
+    let names = (total != self.source_names.len())
+      .then(|| Self::source_names(&tx))
+      .transpose()?;
     tx.commit()?;
+    if let Some(names) = names {
+      self.source_names = names;
+    }
     self.current = edit.clone();
     if self.verification["total"].as_u64() != Some(total as u64)
       && self.verification["status"] != "running"
@@ -348,53 +354,11 @@ impl Review {
         return h.diff(id, revision, from_revision);
       }
       Action::Verify { mode } => {
-        ensure!(
-          h.verification["status"] != "running",
-          "Verification is already running"
-        );
-        let file = h.path.clone();
-        let source = p.source_dir.clone();
-        let root = p.clips_dir.clone();
-        let name = id.to_owned();
-        let expected = h.revisions.len();
-        let full = matches!(mode, Mode::Full);
-        let check = if full { Check::Full } else { Check::Quick };
-        let label = if full { "full" } else { "quick" };
-        let task = cx.background_spawn(async move {
-          let verify = || -> Result<Value> {
-            let db = open(&file, false)?;
-            let (files, bytes, hashes) =
-              resources::match_sources(&db, &root, &source, check, &mut HashMap::new())?;
-            Ok(json!({
-              "mode":label,"matched":files,"total":files,
-              "bytes_read":bytes,"full_hashes":hashes,"status":"verified"
-            }))
-          };
-          verify().unwrap_or_else(|e| {
-            json!({
-              "mode":label,"status":"failed","error":e.to_string()
-            })
-          })
-        });
-        h.verification = json!({"status":"running","mode":label});
-        cx.spawn(async move |view, cx| {
-          let result = task.await;
-          let _ = view.update(cx, |view, cx| {
-            if let Some(h) = view.drafts.book.files.get_mut(&name)
-              && h.verification["status"] == "running"
-            {
-              h.verification = if h.revisions.len() == expected {
-                result
-              } else {
-                json!({"status":"changed"})
-              };
-              cx.notify();
-            }
-          });
-        })
-        .detach();
-        cx.notify();
-        return Ok(h.verification.clone());
+        let check = match mode {
+          Mode::Full => Check::Full,
+          Mode::Quick => Check::Quick,
+        };
+        return self.verify_sources(id, check, cx);
       }
       Action::Get { revision } => {
         let edit = h.read(&p.clips_dir, revision)?;

@@ -415,6 +415,10 @@ impl Reference {
 }
 
 impl Session {
+  pub(in crate::review) fn relink_sources(&mut self, clips: &[Clip]) {
+    self.other_tape.relink_sources(clips);
+  }
+
   fn settings(&self) -> Settings {
     Settings {
       pair: self.pair.clone(),

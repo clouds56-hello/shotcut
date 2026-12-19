@@ -631,6 +631,20 @@ impl Review {
       Some("failed") => format!("{mode} · Failed"),
       _ => "Check media".into(),
     };
+    let tip = if let Some(error) = status["error"].as_str() {
+      error.to_owned()
+    } else if let Some(count) = status["relinked"].as_u64() {
+      let noun = if count == 1 {
+        "recording"
+      } else {
+        "recordings"
+      };
+      format!("{mode} check passed. Reconnected {count} {noun} for preview and export.")
+    } else if status["status"] == "changed" {
+      "The project or its sources changed. Check media again.".to_owned()
+    } else {
+      "Media verification status".to_owned()
+    };
     let running = status["status"] == "running";
     let verify = |key: &'static str, icon: Icon, mode: Mode, tip: &'static str| {
       let item = icon_button(
@@ -715,12 +729,7 @@ impl Review {
                   _ => MUTED,
                 }))
                 .child(label)
-                .tooltip(hint(
-                  status["error"]
-                    .as_str()
-                    .unwrap_or("Media verification status")
-                    .to_owned(),
-                )),
+                .tooltip(hint(tip)),
             )
             .child(verify(
               "check-quick",

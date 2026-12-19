@@ -328,6 +328,15 @@ impl SourceTape {
     self.viewport = view.resized(self.duration());
   }
 
+  pub(super) fn relink_sources(&mut self, clips: &[Clip]) {
+    self.map.relink_sources(clips);
+    self.neighbors = Neighbors::default();
+    self.used_neighbor = false;
+    if let Some(tab) = self.preview_return.as_mut() {
+      tab.tape.relink_sources(clips);
+    }
+  }
+
   pub(super) fn rebuild(&mut self, clips: &[Clip], visible: &[usize]) {
     self.set_map(TapeMap::new(clips, visible));
   }
@@ -456,7 +465,11 @@ impl Review {
   pub(super) fn review_position(&self, clip: &Clip) -> u64 {
     // Once the native player accepts a pending seek it owns the target,
     // even before the first frame attaches to the viewer.
-    if self.snapshot.ready || self.snapshot.seeking || self.tape.requested_time().is_some() {
+    if self.snapshot.ready
+      || self.snapshot.seeking
+      || self.tape.requested_time().is_some()
+      || (matches!(self.media, MediaState::Failed(_)) && self.snapshot.source_ms >= clip.start_ms)
+    {
       self.source_position(clip)
     } else {
       self.selected_time(clip)

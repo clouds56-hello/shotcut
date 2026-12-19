@@ -12,6 +12,7 @@ mod pins;
 use origin::Origin;
 mod pool;
 pub(super) use pool::duration_label;
+mod relink;
 mod resume;
 mod review;
 pub(super) use resume::FileWorkspace;
@@ -208,12 +209,22 @@ impl Browser {
 
 impl Review {
   pub(super) fn replace_files(&mut self, sources: SourceFiles, cx: &mut Context<Self>) {
+    self.replace_linked_files(sources, &HashMap::new(), cx);
+  }
+
+  fn replace_linked_files(
+    &mut self,
+    sources: SourceFiles,
+    names: &HashMap<String, String>,
+    cx: &mut Context<Self>,
+  ) {
     let previous = &self.files.sources;
     let unchanged = |name: &str| {
-      previous
-        .find(name)
-        .zip(sources.find(name))
-        .is_some_and(|(a, b)| previous.items[a].unchanged(&sources.items[b]))
+      names.contains_key(name)
+        || previous
+          .find(name)
+          .zip(sources.find(name))
+          .is_some_and(|(a, b)| previous.items[a].unchanged(&sources.items[b]))
     };
     self.files.bookmark.take_if(|b| !unchanged(&b.file));
     // Reloading metadata can reorder clip indices or a clip's time points.
@@ -226,6 +237,7 @@ impl Review {
       .creation
       .take_if(|job| !unchanged(&job.source_file));
     self.files.selections.retain(|name, _| unchanged(name));
+    self.files.rename_verified_files(names);
     self.waveforms.clear_files();
     self.files.clear_index();
     self.files.visible.clear();
@@ -261,28 +273,7 @@ impl Review {
           return;
         }
         v.loading = false;
-        let current = v.files.selected().and_then(|file| {
-          let i = files.find(&file.name)?;
-          Some((i, file.unchanged(&files.items[i])))
-        });
-        let t = v.file_time();
-        v.thumbnails.clear(cx);
-        v.replace_files(files, cx);
-        if !v.files.active() {
-          return;
-        }
-        if let Some((i, unchanged)) = current {
-          if unchanged && v.snapshot.ready {
-            v.files.selected = Some(i);
-            v.files.sync_selected_uses();
-            v.files.reveal();
-          } else {
-            v.load_file(Some((i, Some(t))), SourceView::default(), cx);
-          }
-        } else {
-          let next = v.files.visible.first().map(|&i| (i, None));
-          v.load_file(next, SourceView::default(), cx);
-        }
+        v.install_file_scan(files, &HashMap::new(), cx);
       });
     })
     .detach();
@@ -475,6 +466,7 @@ impl Review {
     let requested = target
       .and_then(|(_, t)| t)
       .or_else(|| self.files.preview_range(file).map(|range| range.start));
+    self.snapshot.source_ms = requested.unwrap_or_default();
     let Some(path) = file.path.clone() else {
       player.unload();
       self.media = MediaState::Failed("Source file offline".into());

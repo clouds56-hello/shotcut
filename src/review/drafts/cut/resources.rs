@@ -1,6 +1,7 @@
 //! Camera originals stay external. Always check embedded photos, music and
 //! LUTs on extraction. Photo playback copies are disposable.
 mod copies;
+mod verify;
 pub(super) use copies::extract;
 
 use super::*;
@@ -279,12 +280,14 @@ pub(super) fn register_full(db: &Connection, root: &Path, sources: &Path) -> Res
   Ok(())
 }
 
+#[derive(Clone)]
 struct Fingerprints {
   bytes: u64,
   hash: String,
   full: Option<String>,
 }
 
+#[derive(Clone)]
 pub(super) struct LinkedSource {
   fingerprints: Fingerprints,
   path: PathBuf,
@@ -292,14 +295,16 @@ pub(super) struct LinkedSource {
 }
 
 impl LinkedSource {
+  fn agrees(&self, next: &Fingerprints) -> bool {
+    let known = &self.fingerprints;
+    known.bytes == next.bytes
+      && known.hash == next.hash
+      && (known.full.is_none() || next.full.is_none() || known.full == next.full)
+  }
+
   fn reuse(&mut self, next: Fingerprints) -> Result<bool> {
+    ensure!(self.agrees(&next), "Conflicting source fingerprints");
     let known = &mut self.fingerprints;
-    ensure!(
-      known.bytes == next.bytes
-        && known.hash == next.hash
-        && (known.full.is_none() || next.full.is_none() || known.full == next.full),
-      "Conflicting source fingerprints"
-    );
     // Keep a full digest learned after a quick-only document. A third
     // sequence must agree with it even when the first had none.
     if known.full.is_none() {
@@ -445,6 +450,19 @@ pub(super) fn match_sources(
     );
   }
   Ok((files, bytes_read, full_available))
+}
+
+// Only placements are frozen in a sequence. Candidates in the clip folder
+// share the recording too, including after a restart with a renamed movie.
+pub(super) fn link_candidates(clips: &mut [Clip], matched: &Matches) {
+  for clip in clips {
+    if clip.image_sha256.is_none()
+      && clip.linked_source.is_none()
+      && let Some(link) = matched.get(&clip.source_file)
+    {
+      clip.linked_source = Some(link.path.clone());
+    }
+  }
 }
 
 pub(super) fn merge(

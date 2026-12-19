@@ -1,5 +1,8 @@
 use super::*;
 
+#[path = "documents/media.rs"]
+mod media;
+
 pub(super) fn migrate(root: &Path) {
   let status = Command::new(APP)
     .current_dir(root)

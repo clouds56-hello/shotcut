@@ -203,6 +203,7 @@ struct History {
   branches: BTreeMap<String, Ref>,
   revisions: Vec<Revision>,
   current: Edit,
+  source_names: std::collections::HashSet<String>,
   verification: Value,
   labels: changes::Labels,
   details: Option<changes::Details>,
@@ -251,6 +252,14 @@ impl History {
     json!({"branch":self.branch,"head":at.head,"checkpoint":at.checkpoint,"draft":self.dirty(),
       "version":self.version(at.checkpoint),"count":self.revisions.len(),"verification":self.verification})
   }
+  fn source_names(db: &Connection) -> Result<std::collections::HashSet<String>> {
+    Ok(
+      db.prepare("SELECT name FROM sources")?
+        .query_map([], |r| r.get(0))?
+        .collect::<rusqlite::Result<_>>()?,
+    )
+  }
+
   fn load(db: &Connection, path: &Path, root: &Path, numbers: Numbers) -> Result<Self> {
     let branch: String = db.query_row("SELECT current_branch FROM document", [], |r| r.get(0))?;
     let branches = db
@@ -302,6 +311,7 @@ impl History {
       branches,
       revisions,
       current,
+      source_names: Self::source_names(db)?,
       verification: Value::Null,
       labels: Default::default(),
       details: None,
@@ -333,6 +343,9 @@ struct SavedEdit {
 #[derive(Default)]
 pub(in crate::review) struct Book {
   files: BTreeMap<String, History>,
+  // Rechecks compare the real files in use, including sources that were
+  // offline on open. These bindings never enter a revision.
+  linked: std::sync::Arc<resources::Matches>,
   saved: BTreeMap<u64, SavedEdit>,
   pub(in crate::review) panel: bool,
   pub(in crate::review) agent: bool,
@@ -369,7 +382,7 @@ impl Book {
         root,
         numbers.remove(id).unwrap_or_default(),
       )?;
-      let total: usize = db.query_row("SELECT count(*) FROM sources", [], |r| r.get(0))?;
+      let total = history.source_names.len();
       history.verification = json!({
         "mode":if mode==Check::Full{"full"}else{"quick"},
         "matched":files,"total":total,"bytes_read":bytes,"full_hashes":full,
@@ -406,6 +419,8 @@ impl Book {
       }
       book.files.insert(id.clone(), history);
     }
+    resources::link_candidates(&mut library.clips, &matched);
+    book.linked = std::sync::Arc::new(matched);
     Ok(book)
   }
 

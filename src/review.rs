@@ -968,11 +968,11 @@ impl Review {
             || view.selected_time(clip),
             |(_, ms)| ms.clamp(clip.start_ms, clip.end_ms),
           );
+        let at_ms = landing.as_ref().map_or(at_ms, |target| target.source_ms);
         let Ok(player) = &mut view.player else { return };
         view.media = result
           .and_then(|asset| {
             let aspect_ratio = asset.aspect_ratio;
-            let at_ms = landing.as_ref().map_or(at_ms, |target| target.source_ms);
             player.load(asset, at_ms)?;
             if let Some(target) = landing {
               target.apply(player);
@@ -980,6 +980,10 @@ impl Review {
             Ok(MediaState::Loaded { aspect_ratio })
           })
           .unwrap_or_else(MediaState::Failed);
+        if matches!(view.media, MediaState::Failed(_)) {
+          // Keep the requested frame for a later media check.
+          view.snapshot.source_ms = at_ms;
+        }
         view.refresh_player(cx);
         cx.notify();
       });

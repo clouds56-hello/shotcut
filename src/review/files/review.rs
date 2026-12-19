@@ -29,6 +29,15 @@ pub(super) struct FileReview {
 }
 
 impl FileReview {
+  pub(super) fn relink_sources(&mut self, names: &HashMap<String, String>, clips: &[Clip]) {
+    self.files = self
+      .files
+      .iter()
+      .map(|old| names.get(old).unwrap_or(old).clone())
+      .collect();
+    self.previous.position.relink_sources(clips);
+  }
+
   pub(super) fn contains(&self, clip: &Clip) -> bool {
     self.files.contains(clip.recording_name())
   }

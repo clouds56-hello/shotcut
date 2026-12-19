@@ -616,7 +616,7 @@ impl Review {
         return Ok(());
       }
     };
-    self.prepare_source_viewer(item, at, None, window, cx)
+    self.prepare_source_viewer(item, at, None, Some(window), cx)
   }
 
   pub(super) fn load_source_viewer(
@@ -630,9 +630,39 @@ impl Review {
     if !self.can_show_source_viewer() {
       return Err("Finish the current comparison first.".into());
     }
-    self.prepare_source_viewer(item, at, None, window, cx)?;
+    self.prepare_source_viewer(item, at, None, Some(window), cx)?;
     self.select_pane(Pane::Source, cx);
     Ok(())
+  }
+
+  pub(super) fn relink_source_viewer(
+    &mut self,
+    names: &std::collections::HashMap<String, String>,
+    cx: &mut Context<Self>,
+  ) {
+    let Some(source) = self.source_viewer.as_ref() else {
+      return;
+    };
+    let Some(file) = names.get(&source.file) else {
+      return;
+    };
+    let item = source
+      .clip
+      .map(PoolItem::Clip)
+      .or_else(|| self.files.find(file).map(PoolItem::File));
+    if let Some(item) = item {
+      let saved = self.saved_source_viewer();
+      let at = Some(source.bookmark_ms());
+      let hidden = source.hidden;
+      if let Err(error) = self.prepare_source_viewer(item, at, saved, None, cx)
+        && let Some(source) = self.source_viewer.as_mut()
+      {
+        source.snapshot.error = Some(error);
+      }
+      if let Some(source) = self.source_viewer.as_mut() {
+        source.hidden = hidden;
+      }
+    }
   }
 
   fn prepare_source_viewer(
@@ -640,7 +670,7 @@ impl Review {
     item: PoolItem,
     at: Option<u64>,
     restore: Option<SavedSource>,
-    window: &mut Window,
+    window: Option<&mut Window>,
     cx: &mut Context<Self>,
   ) -> Result<(), String> {
     let file = item
@@ -670,7 +700,8 @@ impl Review {
       return Err("Unknown Media Pool source.".into());
     };
     self.clear_skim(cx);
-    if let Some(s) = &mut self.source_viewer
+    if window.is_some()
+      && let Some(s) = &mut self.source_viewer
       && s.file == file
       && s.clip == index
       && s.snapshot.ready
@@ -695,7 +726,10 @@ impl Review {
       old.player.unload();
       (old.player, old.muted)
     } else {
-      (Self::native_player(window, cx, self.offscreen)?, false)
+      (
+        Self::native_player(window.ok_or("Source viewer closed.")?, cx, self.offscreen)?,
+        false,
+      )
     };
     let muted = restore.as_ref().map_or(muted, |r| r.muted);
     player.set_muted(muted || self.muted || self.transport_rate() != 0.);
@@ -704,7 +738,12 @@ impl Review {
       clip: index,
       file,
       player,
-      snapshot: Snapshot::default(),
+      snapshot: Snapshot {
+        source_ms: at
+          .or_else(|| clip.as_ref().map(|c| c.start_ms))
+          .unwrap_or_default(),
+        ..Default::default()
+      },
       marks: marks::Marks::default(),
       copied: Default::default(),
       muted,
@@ -741,6 +780,7 @@ impl Review {
         s.snapshot = match loaded {
           Ok(()) => s.player.snapshot(),
           Err(error) => Snapshot {
+            source_ms: s.snapshot.source_ms,
             error: Some(error),
             ..Default::default()
           },

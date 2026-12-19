@@ -18,6 +18,10 @@ pub(super) struct ReturnPoint {
 }
 
 impl ReturnPoint {
+  pub(super) fn relink_sources(&mut self, clips: &[Clip]) {
+    self.tape.relink_sources(clips);
+  }
+
   pub(super) fn clip_cursor(&self) -> Option<(usize, u64)> {
     self.cursor
   }
