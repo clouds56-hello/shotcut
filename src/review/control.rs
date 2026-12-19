@@ -669,6 +669,7 @@ impl Review {
     view["solo_gap"] = json!(self.solo_gap());
     view["layer_contribution"] = json!(self.layer_contribution());
     view["layer_background"] = self.layer_background_state();
+    view["layer_alpha"] = self.layer_alpha_state();
     view["pin_preview"] = json!(self.pin_preview_state());
     view["frame_difference"] = json!(self.frame_difference());
     view["volume_curve"] = json!(sequence.then_some(self.studio.volume_curve));
@@ -1146,6 +1147,7 @@ impl Review {
         });
         capabilities["if_return_target"] = json!(true);
         capabilities["preview_visibility"] = json!(true);
+        capabilities["layer_alpha"] = json!(true);
         capabilities["solo_tracks"] = json!(true);
         capabilities["export_audio"] = json!(["mix", "copy_music"]);
         capabilities["scene_actions"] = json!([

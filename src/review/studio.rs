@@ -490,6 +490,7 @@ impl Review {
       return Some(
         self
           .layer_pair(
+            width,
             trial.or(m.image.as_ref()),
             m.layer_input(self.show_layer_alpha()),
             m.failed.as_deref(),

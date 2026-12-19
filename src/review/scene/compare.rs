@@ -300,6 +300,7 @@ impl Review {
 
   pub(in crate::review) fn layer_pair(
     &self,
+    width: Pixels,
     program: Option<&Arc<gpui::RenderImage>>,
     source: Option<&Arc<gpui::RenderImage>>,
     error: Option<&str>,
@@ -397,7 +398,17 @@ impl Review {
             .flex_none()
             .text_size(px(11.))
             .text_color(rgb(if active { ACCENT } else { TEXT }))
-            .child(super::view::info(label))
+            .child(
+              if let Some((index, _)) = layer
+                && !active
+                && isolated
+                && self.show_layer_alpha()
+              {
+                self.alpha_header(label, index + 2, width * 0.5, cx)
+              } else {
+                super::view::info(label)
+              },
+            )
             .when(!active && isolated, |d| {
               d.child(self.layer_background_buttons(cx))
             })

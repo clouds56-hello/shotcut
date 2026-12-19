@@ -273,4 +273,49 @@ impl LayerInput {
         .collect(),
     )
   }
+
+  // Sample the untransformed input on the sequence's output grid. A reversed
+  // clock or a loop should still use a single forward decoder. Reduce each
+  // picture immediately, without keeping a strip of decoded frames in RAM.
+  pub(crate) fn alpha_coverage(
+    &self,
+    frames: Range<u64>,
+    stop: &AtomicBool,
+  ) -> Result<Vec<f32>, String> {
+    check(stop)?;
+    let p = &self.stage.tracks[0].placements[0];
+    let duration = self.bindings.entries[&p.id].duration;
+    let mut samples = Vec::new();
+    for n in frames {
+      let time = clock::frame_start(n);
+      let local = p.local(time).ok_or("Frame outside the input.")?;
+      samples.push((p.time.source_ms(local, duration), time, samples.len()));
+    }
+    samples.sort_unstable_by(|a, b| a.0.total_cmp(&b.0));
+    let (w, h) = dimensions(256)?;
+    let mut mixer = Mixer::new(&self.bindings, w, h, false)?;
+    let mut values = vec![0.; samples.len()];
+    let mut previous = None;
+    for (source, time, i) in samples {
+      check(stop)?;
+      if let Some((at, value)) = previous
+        && source == at
+      {
+        values[i] = value;
+        continue;
+      }
+      let frame = mixer.draw(&self.stage, time, None, true, stop)?;
+      let sum: u32 = frame
+        .bgra
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|p| u32::from(p[3]))
+        .sum();
+      let value = sum as f32 / (w * h * 255) as f32;
+      values[i] = value;
+      previous = Some((source, value));
+    }
+    Ok(values)
+  }
 }

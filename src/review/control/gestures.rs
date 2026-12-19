@@ -651,6 +651,7 @@ impl Review {
         | "studio-readout"
         | "v1-marker-first"
         | "hidden-ranges"
+        | "alpha-next"
         | "scene-primary-eye"
         | "scene-track-eye"
         | "scene-eye"

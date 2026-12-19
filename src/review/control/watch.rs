@@ -235,9 +235,18 @@ fn view_token(state: &Value) -> String {
         .filter(|_| state["playing"] != true),
     ))
   };
-  if state["playing"] == true && view["fixed_playhead"] == true {
+  let fixed = view["fixed_playhead"] == true;
+  if state["playing"] == true && (fixed || view["layer_alpha"].is_object()) {
     let mut stable = view.clone();
-    stable["viewport"] = Value::Null;
+    if fixed {
+      stable["viewport"] = Value::Null;
+    }
+    // Advancing the red cursor does not change the reviewed interval.
+    // Keep status, placement and gap changes observable during playback.
+    if let Some(scan) = stable.get_mut("layer_alpha").and_then(Value::as_object_mut) {
+      scan.remove("sample_ms");
+      scan.remove("coverage");
+    }
     token(&stable)
   } else {
     token(view)
@@ -321,6 +330,23 @@ mod tests {
     state["mesh"]["playing"] = json!(false);
     let paused = view_token(&state);
     state["mesh"]["placement"]["frame_ms"] = json!(166);
+    assert_ne!(view_token(&state), paused);
+  }
+
+  #[test]
+  fn playing_alpha_reports_the_scan_without_waking_for_each_frame() {
+    let mut state = json!({"playing":true,"view":{"layer_alpha":{
+      "status":"ready","sample_ms":200,"coverage":0.3,"placement_id":"sky"
+    }}});
+    let initial = view_token(&state);
+    state["view"]["layer_alpha"]["sample_ms"] = json!(233);
+    state["view"]["layer_alpha"]["coverage"] = json!(0.6);
+    assert_eq!(view_token(&state), initial);
+    state["view"]["layer_alpha"]["placement_id"] = json!("water");
+    assert_ne!(view_token(&state), initial);
+    state["playing"] = json!(false);
+    let paused = view_token(&state);
+    state["view"]["layer_alpha"]["sample_ms"] = json!(266);
     assert_ne!(view_token(&state), paused);
   }
 

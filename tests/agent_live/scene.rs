@@ -1,6 +1,9 @@
 use super::*;
 
 #[cfg(feature = "visual-tests")]
+#[path = "scene/alpha.rs"]
+mod alpha;
+#[cfg(feature = "visual-tests")]
 #[path = "scene/gap.rs"]
 mod gap;
 #[path = "scene/inputs.rs"]

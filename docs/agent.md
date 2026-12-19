@@ -364,6 +364,14 @@ In a composition, `state.view.layer_navigation` describes the inspected track. I
 
 These commands pause at the start of the neighboring placement, skipping the current placement and any gap. Omit `track` to stay on the inspected track. Use a track ID to select a different track. Missing neighbors fail without moving. In a comparison gap, `scene_inspector` is null and the compared track still provides navigation. If `outside_pin` is true, stepping toward the pin returns to it without changing the proposed revision. The comparison preserves the viewer layout and zoom. `state.view.frame_difference` is available for two decoded, paused pictures of the same size. It is null in a gap and outside a previewed pin. Use `mean_abs_rgb` for the average absolute channel difference from 0 to 255. `changed_pixels` counts every unequal pixel, including one-level changes and alpha. `bounds` covers all differences. `detail_center` locates the preview tile with the greatest accumulated difference.
 
+### Read input alpha during a layer comparison
+
+Check `capabilities.layer_alpha`. When the reviewer chooses **Alpha** on a timed video, PNG sequence or mesh input, `state.view.layer_alpha` reports the inspected interval. The field is null outside that view. The scan starts on pause and runs independently of the playback wait fence. Its status is `deferred` during playback without a scan, `scanning`, `ready` or `unavailable` if the input cannot be read. Watch the `view` cursor for completion.
+
+For a ready scan, `placement_id`, `start_ms`, exclusive `end_ms` and `frame_count` describe at most ten seconds on the sequence frame grid. A true `partial` means the placement extends outside this interval. The value of `coverage` is mean alpha from 0 to 1 in a fitted 256 × 144 input preview at `sample_ms`. Both fields are null before the first sampled frame. The scan follows source timing and excludes the placement's mask, opacity and visibility switches.
+
+`fully_transparent` describes the sampled interval. Each entry in `gaps` has a `start_ms` and exclusive `end_ms` for clear frames bounded on both sides by visible frames. These intervals can include intentional changes. Seek to a start time to inspect one. An unreadable input has no coverage or gaps. The scan never marks or edits the sequence.
+
 ### Jog by frames
 
 Check `capabilities.jog` for the accepted signed frame count. Positive values move forward and negative values move backward. Use a nonzero integer and wait for each seek to settle.

@@ -1,5 +1,7 @@
 //! The inspector and socket both commit a whole batch through the existing
 //! edit recipe. A layer selection or a source preview never creates a revision.
+mod alpha;
+pub(super) use alpha::AlphaScan;
 mod annotation;
 mod background;
 mod compare;
