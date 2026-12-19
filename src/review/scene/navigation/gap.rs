@@ -41,7 +41,6 @@ impl Review {
       };
       let time = p.start_ms;
       let stamp = format_time(time);
-      let icon = if forward { Icon::Next } else { Icon::Previous };
       let target = if forward { "next" } else { "previous" };
       let hidden = if self.layer_filter().hidden(track, p) {
         " · Hidden"
@@ -55,25 +54,16 @@ impl Review {
       );
       let id = p.id.clone();
       let which = track.id.clone();
-      let button = div()
-        .id(("track-gap-link", index * 2 + usize::from(forward)))
-        .role(gpui::Role::Button)
-        .aria_label(hint_text.clone())
-        .tooltip(hint(hint_text))
-        .h_full()
-        .flex()
-        .items_center()
-        .justify_center()
-        .gap(px(2.))
-        .px_1()
-        .cursor_pointer()
-        .hover(|b| b.bg(rgb(RAISED)).text_color(rgb(TEXT)))
-        .when(forward, |b| b.flex_row_reverse())
-        .child(icon.glyph(MUTED).size(px(14.)))
-        .when(width >= 216., |b| b.child(stamp))
-        .on_click(
-          cx.listener(move |v, _, w, cx| v.visit_placement(which.clone(), id.clone(), time, w, cx)),
-        );
+      let button = tape::time_link(
+        ("track-gap-link", index * 2 + usize::from(forward)),
+        forward,
+        width,
+        stamp,
+        hint_text,
+      )
+      .on_click(
+        cx.listener(move |v, _, w, cx| v.visit_placement(which.clone(), id.clone(), time, w, cx)),
+      );
       #[cfg(feature = "visual-tests")]
       let button = if index == 0 {
         measured(

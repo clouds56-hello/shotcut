@@ -1,5 +1,33 @@
 use super::*;
 
+/// A location outside the current interval. Leave the central part of the
+/// row free for scrubbing and keep the timestamp inside the track.
+pub(in crate::review) fn time_link(
+  id: impl Into<gpui::ElementId>,
+  forward: bool,
+  width: f32,
+  stamp: String,
+  tip: String,
+) -> Stateful<Div> {
+  let icon = if forward { Icon::Next } else { Icon::Previous };
+  div()
+    .id(id)
+    .role(gpui::Role::Button)
+    .aria_label(tip.clone())
+    .tooltip(hint(tip))
+    .h_full()
+    .flex()
+    .items_center()
+    .justify_center()
+    .gap(px(2.))
+    .px_1()
+    .cursor_pointer()
+    .hover(|b| b.bg(rgb(RAISED)).text_color(rgb(TEXT)))
+    .when(forward, |b| b.flex_row_reverse())
+    .child(icon.glyph(MUTED).size(px(14.)))
+    .when(width >= 216., |b| b.child(stamp))
+}
+
 #[derive(Clone, Copy, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub(in crate::review) enum Zoom {

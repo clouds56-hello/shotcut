@@ -1,5 +1,6 @@
 //! Derived tracks share the video strip's viewport, playhead and hit tests.
 mod markers;
+mod scene_camera;
 use super::*;
 use crate::render::Side;
 use gpui::{PathBuilder, fill, point};
@@ -8,19 +9,48 @@ use studio::Section;
 
 pub(super) const GUTTER: f32 = 96.;
 pub(super) const RULER: f32 = 23.;
+const SCENE_CAMERA: u32 = 0xc2a1fc;
 const VIDEO: u32 = 0x9acbff;
 const AUDIO: u32 = 0x8bd9ae;
 const MUSIC: u32 = 0xd4baff;
 
+/// The scene camera is on the sequence clock. Do not route it through
+/// the shot Inspector, even when the playhead is on a transition.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(in crate::review) enum MotionLane {
+  Camera,
+  Speed,
+  SceneCamera,
+}
+
+impl MotionLane {
+  fn section(self) -> Option<Section> {
+    match self {
+      Self::Camera => Some(Section::Camera),
+      Self::Speed => Some(Section::Speed),
+      Self::SceneCamera => None,
+    }
+  }
+
+  pub(super) fn inspect(self, review: &mut Review, cx: &mut Context<Review>) {
+    match self.section() {
+      Some(section) => review.inspect_shot_section(section, cx),
+      None => review.inspect_layer("camera".into(), cx),
+    }
+  }
+}
+
 #[derive(Clone, Copy)]
 pub(super) struct Lanes {
   pub camera: f32,
+  pub scene: f32,
   pub speed: f32,
   pub ruler: f32,
 }
 
 impl Lanes {
-  pub fn new(sequence: bool, compact: bool, curves: bool) -> Self {
+  pub fn new(sequence: bool, compact: bool, curves: bool, scene: bool) -> Self {
     let (camera, speed) = match (sequence && curves, compact) {
       (false, _) => (0., 0.),
       (true, true) => (19., 24.),
@@ -28,31 +58,43 @@ impl Lanes {
     };
     Self {
       camera,
+      scene: if scene { camera } else { 0. },
       speed,
       ruler: if sequence { RULER } else { 0. },
     }
   }
 
-  pub fn section(self, y: f32) -> Option<Section> {
+  pub fn section(self, y: f32) -> Option<MotionLane> {
     (0.0..self.height())
       .contains(&y)
       .then_some(if y < self.camera {
-        Section::Camera
+        MotionLane::Camera
+      } else if y < self.camera + self.scene {
+        MotionLane::SceneCamera
       } else {
-        Section::Speed
+        MotionLane::Speed
       })
   }
 
   fn speed_position(self, value: f32) -> f32 {
-    self.camera + 5. + value * (self.speed - 10.)
+    self.camera + self.scene + 5. + value * (self.speed - 10.)
   }
 
   pub fn height(self) -> f32 {
-    self.camera + self.speed
+    self.camera + self.scene + self.speed
   }
 }
 
 impl Review {
+  pub(super) fn motion_layout(&self, preview: bool, compact: bool) -> Lanes {
+    Lanes::new(
+      preview,
+      compact,
+      !self.studio.hide_curves,
+      !self.scene_camera_keys().is_empty(),
+    )
+  }
+
   fn reuse_index_button(&self, cx: &Context<Self>) -> Stateful<Div> {
     let tip = format!(
       "Find reused footage in the Edit Index    {} occurrences",
@@ -217,6 +259,9 @@ impl Review {
       })
       .when(lanes.height() > 0., |d| {
         d.child(self.motion_header(Section::Camera, lanes.camera, cx))
+          .when(lanes.scene > 0., |d| {
+            d.child(self.scene_camera_header(lanes.scene, cx))
+          })
           .child(self.motion_header(Section::Speed, lanes.speed, cx))
       })
       .child(
@@ -248,7 +293,7 @@ impl Review {
       "motion-curves",
       Icon::Curves,
       !self.studio.hide_curves,
-      "Show or hide camera keys and the speed curve",
+      "Show or hide shot and scene camera keys and the speed curve",
     )
     .on_click(cx.listener(|v, _, w, cx| {
       v.studio.hide_curves = !v.studio.hide_curves;
@@ -348,6 +393,7 @@ impl Review {
     let viewport = self.tape.viewport;
     let timing = self.tape.timing();
     let x = |t| viewport.fraction(t) as f32 * width;
+    let scene_line = self.mark_scene_camera(lanes, width, &mut markers);
     let segments = self
       .tape
       .map
@@ -401,7 +447,10 @@ impl Review {
         };
         if s.is_some() {
           let inset = 4_f32.min(width / 2.);
-          for section in [Section::Camera, Section::Speed] {
+          for (lane, section) in [
+            (MotionLane::Camera, Section::Camera),
+            (MotionLane::Speed, Section::Speed),
+          ] {
             for (index, raw) in self.shot_key_times(row, section).into_iter().enumerate() {
               let ms = section.key_time(raw, timing.end_ms(row), timing.duration_ms());
               if !span.contains(&ms) || !viewport.contains(ms) {
@@ -417,8 +466,9 @@ impl Review {
               };
               markers.add(
                 Key {
-                  row,
-                  section,
+                  row: Some(row),
+                  group: None,
+                  lane,
                   index,
                   ms,
                 },
@@ -452,13 +502,27 @@ impl Review {
           |_, _, _| {},
           move |bounds, (), window, _| {
             let pos = |x: f32, y: f32| bounds.origin + point(px(x), px(y));
+            if lanes.scene > 0. {
+              let top = lanes.camera;
+              window.paint_quad(fill(
+                Bounds::from_corners(pos(0., top + 1.), pos(width, top + lanes.scene)),
+                rgb(0x262237),
+              ));
+              if let Some((start, end)) = scene_line {
+                let center = top + lanes.scene / 2.;
+                window.paint_quad(fill(
+                  Bounds::from_corners(pos(start, center), pos(end, center + 1.)),
+                  rgb(0x9173bd),
+                ));
+              }
+            }
             for part in &segments {
               let c = lanes.camera;
               let y = |v: f32| lanes.speed_position(v);
               for (a, b, bg) in [
                 (0., c, if part.active { 0x183335 } else { 0x162225 }),
                 (
-                  c,
+                  c + lanes.scene,
                   lanes.height(),
                   if part.active { 0x202d44 } else { 0x171e29 },
                 ),
@@ -503,12 +567,12 @@ mod tests {
   #[test]
   fn folding_motion_tracks_keeps_the_ruler_and_removes_the_hit_area() {
     for small in [true, false] {
-      let folded = Lanes::new(true, small, false);
+      let folded = Lanes::new(true, small, false, false);
       assert_eq!(folded.ruler, RULER);
       assert_eq!(folded.height(), 0.);
-      let visible = Lanes::new(true, small, true);
+      let visible = Lanes::new(true, small, true, false);
       assert!(visible.camera > 0. && visible.speed > 0.);
-      let source = Lanes::new(false, small, true);
+      let source = Lanes::new(false, small, true, false);
       assert_eq!(source.ruler + source.height(), 0.);
     }
   }

@@ -44,6 +44,31 @@ impl Layout {
     Self { row, visible }
   }
 
+  fn limited(mut self, available: f32) -> Self {
+    if self.visible > 0 && self.height() > available {
+      let budget = available.max(LABEL_HEIGHT);
+      self.row = self.row.min(budget);
+      self.visible = self.visible.min((budget / self.row).floor() as usize);
+    }
+    self
+  }
+
+  // Keep the same space above V1 as the visible interval moves. In
+  // automatic mode share it among the remaining rows so the viewer and
+  // playback controls never jump to a different height.
+  fn filtered(self, count: usize, auto: bool) -> Self {
+    if !auto || count == 0 || self.visible == 0 {
+      return self;
+    }
+    let visible = count
+      .min((self.height() / LABEL_HEIGHT).floor() as usize)
+      .max(1);
+    Self {
+      row: self.height() / visible as f32,
+      visible,
+    }
+  }
+
   fn height(self) -> f32 {
     self.row * self.visible as f32
   }
@@ -65,15 +90,37 @@ fn overview_pass(start: f64, end: f64) -> u8 {
   7
 }
 
+// The time filter is independent of visibility, opacity and solo. A
+// hidden input must remain reachable via its eye. Use half-open intervals.
+fn layer_rows(stage: &Stage, range: Option<std::ops::Range<u64>>) -> Vec<(usize, &Track)> {
+  stage
+    .tracks
+    .iter()
+    .enumerate()
+    .rev()
+    .filter(|(_, t)| {
+      range.as_ref().is_none_or(|span| {
+        let i = t.placements.partition_point(|p| p.end_ms <= span.start);
+        !span.is_empty() && t.placements.get(i).is_some_and(|p| p.start_ms < span.end)
+      })
+    })
+    .collect()
+}
+
 // Anchor the view on a deliberate selection or on the smallest band that
 // shows the active tracks. Keep the track order and leave manual scrolling
 // alone between changes in that band.
-fn band(stage: &Stage, at: u64, selected: Option<&str>, max: usize) -> (usize, usize, usize) {
+fn band(
+  rows: &[(usize, &Track)],
+  at: u64,
+  selected: Option<&str>,
+  max: usize,
+) -> (usize, usize, usize) {
   let mut first = usize::MAX;
   let mut last = 0;
   let mut focus = None;
   let mut active = Vec::new();
-  for (i, t) in stage.tracks.iter().rev().enumerate() {
+  for (i, &(_, t)) in rows.iter().enumerate() {
     if selected == Some(&t.id) {
       focus = Some(i)
     }
@@ -97,7 +144,7 @@ fn band(stage: &Stage, at: u64, selected: Option<&str>, max: usize) -> (usize, u
     // A sparse stack can have gaps on both sides of the selection.
     // Keep the most live neighbors, then prefer a centered selection.
     let lo = (anchor + 1).saturating_sub(max);
-    let hi = anchor.min(stage.tracks.len().saturating_sub(max));
+    let hi = anchor.min(rows.len().saturating_sub(max));
     (lo..=hi)
       .min_by_key(|&start| {
         let shown =
@@ -108,14 +155,29 @@ fn band(stage: &Stage, at: u64, selected: Option<&str>, max: usize) -> (usize, u
   } else {
     centered
   };
-  (
-    start.min(stage.tracks.len().saturating_sub(max)),
-    first,
-    last,
-  )
+  (start.min(rows.len().saturating_sub(max)), first, last)
 }
 
 impl Review {
+  fn tracks_in_view<'a>(&self, stage: &'a Stage) -> Vec<(usize, &'a Track)> {
+    let range = self.studio.tracks.occupied_only.then(|| {
+      let view = self.projected_viewport();
+      view.start()..view.end()
+    });
+    layer_rows(stage, range)
+  }
+
+  pub(in crate::review) fn timeline_layer_rows(&self) -> Vec<usize> {
+    let Some(stage) = self.tape.recipe.scene.as_deref() else {
+      return Vec::new();
+    };
+    self
+      .tracks_in_view(stage)
+      .iter()
+      .map(|(i, _)| i + 2)
+      .collect()
+  }
+
   fn layer_layout(&self, screen: Pixels) -> Layout {
     let count = if self.preview.is_none() {
       0
@@ -137,11 +199,39 @@ impl Review {
       }
       layout.visible = count.min(4);
     }
-    layout
+    if self.comparing_versions() {
+      layout
+    } else {
+      layout.limited(self.layer_height_limit(screen))
+    }
   }
 
   pub(in crate::review) fn layer_height(&self, height: Pixels) -> f32 {
     self.layer_layout(height).height()
+  }
+
+  fn empty_track_notice(&self, height: f32, cx: &Context<Self>) -> Div {
+    let id = "show-all-layer-tracks";
+    let clear = icon_button(id, Icon::ClearFilters, false, "Show all layer tracks").on_click(
+      cx.listener(|v, _, w, cx| {
+        v.studio.tracks.occupied_only = false;
+        v.tape.layers.reveal_track();
+        v.focus_player(w, cx);
+        cx.notify();
+      }),
+    );
+    #[cfg(feature = "visual-tests")]
+    let clear = clear.child(self.measure_monitor(id));
+    div()
+      .flex_none()
+      .h(px(height))
+      .flex()
+      .items_center()
+      .justify_center()
+      .gap_2()
+      .text_color(rgb(MUTED))
+      .child("No layers in this time range")
+      .child(clear)
   }
 
   pub(in crate::review) fn scene_lanes(
@@ -158,6 +248,17 @@ impl Review {
     if height == 0. {
       return None;
     }
+    let rows = self.tracks_in_view(stage);
+    if rows.is_empty() {
+      return Some(self.empty_track_notice(height, cx));
+    }
+    let tracks = &self.studio.tracks;
+    let layout = layout.filtered(
+      rows.len(),
+      tracks.occupied_only
+        && tracks.video_height == 0
+        && tracks.thumbnails != TimelineThumbnails::None,
+    );
     let viewport = self.projected_viewport();
     let pos = self.scene_time();
     let pixel = |ms| (viewport.fraction(ms) as f32 * width).round();
@@ -168,7 +269,7 @@ impl Review {
       .inspected_track()
       .map(|t| t.id.as_str())
       .or_else(|| cue.map(|(t, _)| t));
-    let band = band(stage, pos, selected_track, layout.visible);
+    let band = band(&rows, pos, selected_track, layout.visible);
     let first = if state.band.replace(Some(band)) != Some(band) {
       state.lanes.scroll_to_top_of_item(band.0);
       band.0 as f32
@@ -184,8 +285,8 @@ impl Review {
       .track_scroll(&state.lanes)
       .text_size(px(11.));
     let filter = self.layer_filter();
-    for (i, t) in stage.tracks.iter().enumerate().rev() {
-      let index = (stage.tracks.len() - 1 - i) as f32;
+    for (position, (i, t)) in rows.into_iter().enumerate() {
+      let index = position as f32;
       let onscreen = index >= first.floor() && index < (first + layout.visible as f32).ceil();
       let mut strip = strip::Strip::new(
         t,
@@ -527,6 +628,41 @@ impl Review {
 mod tests {
   use super::*;
   #[test]
+  fn occupancy_uses_visible_time_only_and_keeps_stack_indices() {
+    let stage:Stage=serde_json::from_value(json!({"tracks":[
+      {"id":"early","placements":[{"id":"a","start_ms":0,"end_ms":400,"source":{"kind":"solid","color":[1,0,0,1]}}]},
+      {"id":"empty","placements":[]},
+      {"id":"hidden","hidden":true,"placements":[{"id":"b","start_ms":400,"end_ms":600,"source":{"kind":"solid","color":[0,1,0,1]}}]},
+      {"id":"after","placements":[{"id":"c","start_ms":600,"end_ms":800,"source":{"kind":"solid","color":[0,0,1,1]}}]}
+    ]})).unwrap();
+    let numbers = |span| {
+      layer_rows(&stage, span)
+        .into_iter()
+        .map(|(i, _)| i + 2)
+        .collect::<Vec<_>>()
+    };
+    assert_eq!(numbers(None), [5, 4, 3, 2]);
+    assert_eq!(numbers(Some(400..600)), [4]);
+    assert_eq!(numbers(Some(399..601)), [5, 4, 2]);
+    assert!(numbers(Some(420..420)).is_empty());
+  }
+
+  #[test]
+  fn filtering_keeps_the_viewer_stationary_and_preserves_row_controls() {
+    let original = Layout::new(px(540.), 8, TimelineThumbnails::Filmstrip, 0);
+    let small = original.limited(63.);
+    assert_eq!(small.visible, 2);
+    for layout in [small, original, original.limited(1.)] {
+      for count in [1, 2, 4, 7, 48] {
+        let filtered = layout.filtered(count, true);
+        assert!(filtered.row >= LABEL_HEIGHT);
+        assert!((filtered.height() - layout.height()).abs() < 0.01);
+        assert!(filtered.visible >= 1 && filtered.visible <= count);
+      }
+    }
+  }
+
+  #[test]
   fn fit_short_stacks_and_keep_a_compact_labels_mode() {
     for mode in [
       TimelineThumbnails::Filmstrip,
@@ -591,13 +727,28 @@ mod tests {
         placements: vec![p],
       })
     }
-    assert_eq!(band(&stage, 100, Some("track-6"), 3), (1, 0, 3));
-    assert_eq!(band(&stage, 100, Some("track-9"), 3), (0, 0, 3));
-    assert_eq!(band(&stage, 600, Some("track-1"), 3), (7, 0, 9));
+    assert_eq!(
+      band(&layer_rows(&stage, None), 100, Some("track-6"), 3),
+      (1, 0, 3)
+    );
+    assert_eq!(
+      band(&layer_rows(&stage, None), 100, Some("track-9"), 3),
+      (0, 0, 3)
+    );
+    assert_eq!(
+      band(&layer_rows(&stage, None), 600, Some("track-1"), 3),
+      (7, 0, 9)
+    );
     // Keep the chosen track visible while its comparison crosses a gap.
-    assert_eq!(band(&stage, 100, Some("track-1"), 3), (7, 0, 3));
+    assert_eq!(
+      band(&layer_rows(&stage, None), 100, Some("track-1"), 3),
+      (7, 0, 3)
+    );
     stage.tracks[8].hidden = true;
     // The only live neighbor of track 7 in a two-row window is below it.
-    assert_eq!(band(&stage, 100, Some("track-7"), 2), (2, 0, 3));
+    assert_eq!(
+      band(&layer_rows(&stage, None), 100, Some("track-7"), 2),
+      (2, 0, 3)
+    );
   }
 }

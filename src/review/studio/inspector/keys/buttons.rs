@@ -55,7 +55,15 @@ impl Review {
     cx: &Context<Self>,
   ) -> Div {
     let (id, label, color) = if section == Section::Camera {
-      ("camera-track", "Camera", ACCENT)
+      (
+        "camera-track",
+        if self.scene_camera_keys().is_empty() {
+          "Camera"
+        } else {
+          "V1 cam"
+        },
+        ACCENT,
+      )
     } else {
       ("speed-track", "Speed", SPEED)
     };
@@ -96,7 +104,11 @@ impl Review {
       .child(self.inspect_button(
         id,
         section,
-        format!("Inspect {label} at the playhead"),
+        if section == Section::Camera {
+          "Inspect the shot camera at the playhead".into()
+        } else {
+          format!("Inspect {label} at the playhead")
+        },
         title,
         cx,
       ))

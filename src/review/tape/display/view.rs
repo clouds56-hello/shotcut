@@ -43,17 +43,29 @@ impl Review {
     &self,
     cx: &Context<Self>,
   ) -> Stateful<Div> {
-    icon_button(
+    let filtered = self.studio.tracks.occupied_only;
+    let (icon, tip) = if filtered && !self.studio.timeline_options {
+      (
+        Icon::Filter,
+        "Timeline view options    Empty layer tracks are filtered",
+      )
+    } else {
+      (Icon::TimelineOptions, "Timeline view options")
+    };
+    let button = icon_button(
       "timeline-options",
-      Icon::TimelineOptions,
-      self.studio.timeline_options,
-      "Timeline view options",
+      icon,
+      self.studio.timeline_options || filtered,
+      tip,
     )
     .on_click(cx.listener(|v, _, w, cx| {
       v.set_timeline_options(!v.studio.timeline_options);
       v.focus_player(w, cx);
       cx.notify();
-    }))
+    }));
+    #[cfg(feature = "visual-tests")]
+    let button = button.child(self.measure_monitor("timeline-options"));
+    button
   }
 
   pub(in crate::review::tape) fn timeline_options_bar(
@@ -92,6 +104,7 @@ impl Review {
       .border_color(rgb(BORDER))
       .child(self.pin_button("options-pin", cx))
       .child(self.reuse_button(cx))
+      .child(self.occupied_button(cx))
       .child(div().h(px(17.)).w(px(1.)).bg(rgb(BORDER)))
       .child(div().text_color(rgb(MUTED)).child("Thumbnails"))
       .child(
@@ -124,7 +137,7 @@ impl Review {
           "reset-track-layout",
           Icon::Reset,
           false,
-          "Restore automatic track heights, filmstrip, clip markers and reuse indicators",
+          "Restore all layer tracks, automatic heights, filmstrip, clip markers and reuse indicators",
         )
         .on_click(cx.listener(|v, _, w, cx| {
           v.studio.tracks = TrackLayout::default();
@@ -145,6 +158,26 @@ impl Review {
           cx.notify();
         })),
       )
+  }
+
+  fn occupied_button(&self, cx: &Context<Self>) -> Stateful<Div> {
+    let filtered = self.studio.tracks.occupied_only;
+    let tip = if filtered {
+      "Show all layer tracks"
+    } else {
+      "Only show layer tracks with clips in the visible time range"
+    };
+    let button = icon_button("timeline-occupied-only", Icon::Filter, filtered, tip).on_click(
+      cx.listener(move |v, _, w, cx| {
+        v.studio.tracks.occupied_only = !filtered;
+        v.tape.layers.reveal_track();
+        v.focus_player(w, cx);
+        cx.notify();
+      }),
+    );
+    #[cfg(feature = "visual-tests")]
+    let button = button.child(self.measure_monitor("timeline-occupied-only"));
+    button
   }
 
   fn reuse_button(&self, cx: &Context<Self>) -> Stateful<Div> {

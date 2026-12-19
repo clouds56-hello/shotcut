@@ -89,18 +89,30 @@ impl TrackLayout {
 }
 
 impl Review {
-  pub(in crate::review) fn track_heights(&self, size: Size<Pixels>) -> TrackHeights {
-    let small = size.height < px(715.);
-    let curves = lanes::Lanes::new(true, small, !self.studio.hide_curves).height();
-    // Keep room for the viewer and its controls, the ruler and music toolbar.
-    let mut available = f32::from(size.height) - 350. - curves;
+  fn track_space(&self, height: Pixels) -> f32 {
+    let curves = self.motion_layout(true, height < px(715.)).height();
+    let mut available = f32::from(height) - curves - navigator::HEIGHT;
     if self.active_panels().viewer_tools && !self.comparison.active() {
       available -= crate::review::viewer::TOOLS_HEIGHT;
     }
     if self.studio.timeline_options || self.studio.playback_options {
       available -= OPTIONS_HEIGHT;
     }
-    available -= navigator::HEIGHT + self.layer_height(size.height);
+    available
+  }
+
+  pub(in crate::review) fn layer_height_limit(&self, height: Pixels) -> f32 {
+    // Budget the project, monitor, transport and timeline bars, a small
+    // picture and the minimum V1, A1 and A2 heights before adding V2+.
+    let video = f32::from(Track::Video.bounds()[0]);
+    let audio = f32::from(Track::Audio.bounds()[0]);
+    self.track_space(height) - 294. - video - audio * 2.
+  }
+
+  pub(in crate::review) fn track_heights(&self, size: Size<Pixels>) -> TrackHeights {
+    let small = size.height < px(715.);
+    // Keep room for the viewer and its controls, the ruler and music toolbar.
+    let mut available = self.track_space(size.height) - 350. - self.layer_height(size.height);
     if self.panel_layout(size.width).notes_below {
       available -= 112.;
     }

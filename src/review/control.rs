@@ -741,6 +741,8 @@ impl Review {
     view["preview_marks"] = json!(sequence.then_some(!self.studio.hide_preview_marks));
     view["snapping"] = json!(sequence.then(|| self.snapping()));
     view["snap_target"] = json!(self.snap_target());
+    view["timeline_occupied_only"] = json!(sequence.then_some(self.studio.tracks.occupied_only));
+    view["timeline_layer_rows"] = json!(sequence.then(|| self.timeline_layer_rows()));
     view["timeline_reuse"] = json!(sequence.then_some(!self.studio.tracks.hide_reuse));
     view["reuse_count"] = json!(sequence.then(|| self.reuses().items.len()));
     view["index_reuse"] = json!(sequence.then(|| self.current_reuse().map(|i| i + 1)));
@@ -1135,7 +1137,7 @@ impl Review {
           "library_modes":["grid","list","index"],"pool_search":true,
           "timeline_thumbnails":["filmstrip","head_tail","none"],
           "track_heights":{"auto":0, "video":tape::Track::Video.bounds(),"audio":tape::Track::Audio.bounds()},
-          "timeline_lanes":["video","source_audio","camera","speed","music"],"curves":true,
+          "timeline_lanes":["video","source_audio","camera","scene_camera","speed","music"],"curves":true,
           "monitor_views":["program","source","framing","source_incoming","framing_incoming","source_follow","framing_follow"],
           "target_sequence":true,"background_sequences":true,
           "history_actions":["list","get","diff","outputs","preview_output","compare_output","verify","preview","resume","branch","checkout","restore","discard","panel"],"if_revision":true,
@@ -1301,6 +1303,7 @@ impl Review {
         capabilities["index_marker_base"] = json!(1);
         capabilities["index_reuse_base"] = json!(1);
         capabilities["snapping"] = json!(true);
+        capabilities["timeline_occupied_only"] = json!(true);
         capabilities["timeline_reuse"] = json!(true);
         capabilities["timeline_markers"] = json!(true);
         capabilities["viewer_markers"] = json!(true);

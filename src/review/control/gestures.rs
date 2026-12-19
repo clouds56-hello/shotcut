@@ -12,13 +12,13 @@ use std::{
 };
 
 pub(in crate::review) type MotionCenters =
-  Rc<RefCell<HashMap<(usize, studio::Section, usize), Point<Pixels>>>>;
+  Rc<RefCell<HashMap<(Option<usize>, tape::MotionLane, usize), Point<Pixels>>>>;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct MotionGesture {
-  shot_id: String,
-  inspector_section: studio::Section,
+  shot_id: Option<String>,
+  inspector_section: tape::MotionLane,
   key_index: usize,
   #[serde(default)]
   hover_only: bool,
@@ -719,6 +719,8 @@ impl Review {
       "key-go-out" => (Some("shift-o"), None),
       "key-loop" => (Some("cmd-l"), None),
       "key-marker-back" => (Some("shift-up"), None),
+      "key-previous-key" => (Some("alt-up"), None),
+      "key-next-key" => (Some("alt-down"), None),
       "key-prev-placement" => (Some("alt-shift-up"), None),
       "key-next-placement" => (Some("alt-shift-down"), None),
       "key-marker-next" => (Some("shift-down"), None),
@@ -1029,7 +1031,14 @@ impl Review {
     if gesture.hover_only && gesture.drag_px.is_some() {
       return Err("Choose hover or drag.".into());
     }
-    let row = self.agent_row(None, Some(&gesture.shot_id))?;
+    let row = match (gesture.inspector_section, gesture.shot_id.as_deref()) {
+      (tape::MotionLane::SceneCamera, None) => None,
+      (tape::MotionLane::SceneCamera, Some(_)) => {
+        return Err("A scene camera spans the sequence. Omit shot_id.".into());
+      }
+      (_, Some(id)) => Some(self.agent_row(None, Some(id))?),
+      (_, None) => return Err("Choose a shot_id for Camera or Speed.".into()),
+    };
     let mut position = *self
       .control
       .motion_keys

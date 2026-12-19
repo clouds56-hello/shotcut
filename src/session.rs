@@ -96,6 +96,8 @@ pub(crate) struct TrackLayout {
   pub(crate) thumbnails: TimelineThumbnails,
   pub(crate) hide_clip_markers: bool,
   pub(crate) hide_reuse: bool,
+  #[serde(skip_serializing_if = "std::ops::Not::not")]
+  pub(crate) occupied_only: bool,
   // Zero follows the window's automatic track size.
   pub(crate) video_height: u8,
   pub(crate) audio_height: u8,
@@ -413,6 +415,7 @@ mod tests {
           thumbnails: TimelineThumbnails::HeadTail,
           hide_clip_markers: true,
           hide_reuse: true,
+          occupied_only: true,
           video_height: 82,
           audio_height: 36,
         },

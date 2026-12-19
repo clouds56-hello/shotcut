@@ -60,6 +60,11 @@ impl Review {
     Keys::at(s.keys.iter().map(|k| k.time_ms), at, start, end)
   }
 
+  pub(in crate::review) fn scene_camera_neighbors(&self) -> (Option<u64>, Option<u64>) {
+    let keys = self.scene_keys("camera");
+    (keys.previous, keys.next)
+  }
+
   pub(in crate::review) fn step_scene_key(
     &mut self,
     forward: bool,

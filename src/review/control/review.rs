@@ -54,6 +54,7 @@ pub(super) struct View {
   timeline_thumbnails: Option<crate::session::TimelineThumbnails>,
   timeline_markers: Option<bool>,
   timeline_reuse: Option<bool>,
+  timeline_occupied_only: Option<bool>,
   video_height: Option<u8>,
   audio_height: Option<u8>,
   waveform_scale: Option<WaveformScale>,
@@ -289,6 +290,7 @@ impl Review {
         || view.timeline_thumbnails.is_some()
         || view.timeline_markers.is_some()
         || view.timeline_reuse.is_some()
+        || view.timeline_occupied_only.is_some()
         || view.video_height.is_some()
         || view.audio_height.is_some())
     {
@@ -342,6 +344,7 @@ impl Review {
     let current = self.studio.tracks;
     let tracks = crate::session::TrackLayout {
       thumbnails: view.timeline_thumbnails.unwrap_or(current.thumbnails),
+      occupied_only: view.timeline_occupied_only.unwrap_or(current.occupied_only),
       hide_reuse: view.timeline_reuse.map_or(current.hide_reuse, |show| !show),
       hide_clip_markers: view
         .timeline_markers

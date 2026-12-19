@@ -14,6 +14,8 @@ mod hidden;
 mod index;
 pub(super) use index::EditEvent;
 mod lanes;
+#[cfg(feature = "visual-tests")]
+pub(super) use lanes::MotionLane;
 mod map;
 mod navigation;
 mod navigator;
@@ -44,7 +46,7 @@ pub(super) use comparison::{Comparison, Side, Version as CutVersion};
 pub(super) use cuts::{CutCommand, PairPass};
 use map::TapeMap;
 pub(super) use map::{ClipMarker, Cut};
-pub(super) use navigation::Zoom;
+pub(super) use navigation::{Zoom, time_link};
 pub(super) const MIN_VIEWPORT_SPAN: u64 = Viewport::MIN_SPAN;
 
 #[derive(Default)]

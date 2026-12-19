@@ -175,7 +175,7 @@ impl Review {
     let tight = preview && toolbar_width < px(980.);
     let tool = |button: Stateful<Div>| button.when(packed, |b| b.w(px(24.)));
     let small = height < px(715.);
-    let lanes = lanes::Lanes::new(preview, small, !self.studio.hide_curves);
+    let lanes = self.motion_layout(preview, small);
     let mixer_width = self.mixer_width(width);
     let tape_width = width - mixer_width;
     let track_width = self.timeline_track_width(width);
@@ -870,7 +870,10 @@ impl Review {
         },
       )
       .when(lanes.height() > 0., |strip| {
-        strip.child(markers.overlay(motion_top, lanes.height(), hover_key))
+        strip
+          .children(self.scene_camera_gap(lanes, track_width, motion_top, cx))
+          .children(markers.group_buttons(self, lanes, track_width, motion_top, cx))
+          .child(markers.overlay(motion_top, lanes.height(), hover_key))
       })
       .children(overlays.buttons)
       .children(self.note_markers(
@@ -915,7 +918,7 @@ impl Review {
               if let Some(key) = marker {
                 DragTarget::Key(key, event.position)
               } else {
-                view.inspect_shot_section(section, cx);
+                section.inspect(view, cx);
                 DragTarget::Tape
               }
             } else {
@@ -1029,8 +1032,13 @@ impl Review {
     let title = if let Some(label) = self.move_label() {
       label
     } else if let Some(key) = hover_key {
-      prefix = Some(format!("{:02}", key.row + 1));
-      self.shot_id(self.visible[key.row]).to_owned()
+      if let Some(row) = key.row {
+        prefix = Some(format!("{:02}", row + 1));
+        self.shot_id(self.visible[row]).to_owned()
+      } else {
+        prefix = Some(format_time(key.ms));
+        "Scene camera".to_owned()
+      }
     } else if let Some(sample) = hover_sample
       && let Some(second) = sample.second
     {
@@ -1340,13 +1348,13 @@ impl Review {
       // gesture into a normal scrub, even if it ends over another diamond.
       if (pointer.x - start.x).abs() <= px(3.) && (pointer.y - start.y).abs() <= px(3.) {
         if finish {
-          let _ = self.jump_to_key(key.row, key.section, key.ms, true, cx);
+          key.seek(self, cx);
         } else {
           self.tape.drag = Some(drag);
         }
         return;
       }
-      self.inspect_shot_section(key.section, cx);
+      key.lane.inspect(self, cx);
       drag.target = DragTarget::Tape;
     }
     // Keep single clicks precise and never change a stationary preview

@@ -52,7 +52,7 @@ pub(in crate::review) struct Selection {
   selected: Option<String>,
   list: gpui::ScrollHandle,
   reveal: Cell<Option<(usize, usize)>>,
-  compact_rows: std::rc::Rc<Cell<Option<usize>>>,
+  panel_rows: std::rc::Rc<Cell<Option<usize>>>,
   pub(in crate::review) preview_changes: Vec<String>,
   pub(super) duration: RefCell<HashMap<String, u64>>,
   posters: RefCell<HashMap<String, std::sync::Arc<str>>>,
@@ -404,7 +404,7 @@ impl Review {
 
   // A deferred hit can finish after the user has moved keyboard focus.
   // Only direct input should transfer focus to the player.
-  pub(super) fn inspect_layer(&mut self, id: String, cx: &mut Context<Self>) {
+  pub(in crate::review) fn inspect_layer(&mut self, id: String, cx: &mut Context<Self>) {
     self.close_outputs(cx);
     self.set_panels(None, Some(true));
     let track = (id == "primary").then(|| id.clone()).or_else(|| {
@@ -503,26 +503,28 @@ impl Review {
 
   pub(in crate::review) fn layer_inspector(&self, height: Pixels, cx: &Context<Self>) -> Div {
     let compact = self.timeline_collapsed();
-    let budget = self.tape.layers.compact_rows.clone();
-    let lines = if compact {
-      budget
-        .get()
-        .unwrap_or_else(|| compact_layer_rows(height - px(110.)))
-    } else if height < px(610.) {
-      2
-    } else if height < px(790.) {
-      3
-    } else {
-      5
+    let budget = self.tape.layers.panel_rows.clone();
+    let target = move |room| {
+      if compact {
+        return compact_layer_rows(room);
+      }
+      let limit = if height < px(610.) {
+        2
+      } else if height < px(790.) {
+        3
+      } else {
+        5
+      };
+      // Reserve the stack title, source heading and one complete property.
+      let usable = f32::from(room) - 34. - 2. * 28.;
+      ((usable / LAYER_ROW) as usize).clamp(1, limit)
     };
+    let lines = budget.get().unwrap_or_else(|| target(height - px(110.)));
     let content = if let Some(selected) = self.scene_target() {
       self.scene_panel(selected, lines, cx)
     } else {
       self.scene_gap_panel(lines, cx)
     };
-    if !compact {
-      return content;
-    }
     // Notes, history, and the export bar can all change the available space
     // without a window resize. Measure the outer panel so the number of rows
     // cannot affect its own budget.
@@ -532,12 +534,13 @@ impl Review {
       .min_h(px(0.))
       .flex()
       .flex_col()
+      .overflow_hidden()
       .child(content)
       .child(
         canvas(
           |_, _, _| (),
           move |bounds, (), window, _| {
-            let next = compact_layer_rows(bounds.size.height);
+            let next = target(bounds.size.height);
             budget.set(Some(next));
             if next != lines {
               window.on_next_frame(|window, _| window.refresh());
