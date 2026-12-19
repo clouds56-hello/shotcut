@@ -100,7 +100,7 @@ pub(super) struct Monitor {
   // repeat buffers and the paused pair cache.
   matte: std::cell::OnceCell<Arc<gpui::RenderImage>>,
   pub frames: Option<[Option<drafts::VersionFrame>; 2]>,
-  pub solo_tracks: Vec<String>,
+  pub layer_filter: crate::review::scene::LayerFilter,
   pub pending: bool,
   pub first_picture_ms: Option<u64>,
   pub indicators: preload::Indicators,
@@ -429,7 +429,7 @@ impl Monitor {
       other_image: None,
       matte: Default::default(),
       frames: None,
-      solo_tracks: Vec::new(),
+      layer_filter: Default::default(),
       pending: true,
       first_picture_ms: None,
       indicators: Default::default(),
@@ -453,7 +453,7 @@ impl Monitor {
   }
   pub fn retain_matching_images(&mut self, old: &mut Self, cx: &mut App) {
     match (self.frames, old.frames) {
-      (None, None) if self.solo_tracks == old.solo_tracks => self.image = old.image.take(),
+      (None, None) if self.layer_filter == old.layer_filter => self.image = old.image.take(),
       (Some(new), Some(previous)) if old.failed.is_none() => {
         let mut images = [old.image.take(), old.other_image.take()];
         for (slot, key) in [&mut self.image, &mut self.other_image]

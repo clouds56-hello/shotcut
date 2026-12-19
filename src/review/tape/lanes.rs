@@ -121,12 +121,7 @@ impl Review {
     let reused = !self.studio.tracks.hide_reuse && !self.reuses().items.is_empty();
     let eye = self.primary_eye(cx);
     let compact = eye.is_some();
-    let hidden = self
-      .tape
-      .recipe
-      .scene
-      .as_ref()
-      .is_some_and(|s| s.primary.hidden);
+    let hidden = self.primary_hidden_in_monitor();
     let video_label = if markers && reused {
       ""
     } else if hidden {

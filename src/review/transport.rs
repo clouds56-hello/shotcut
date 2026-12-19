@@ -179,6 +179,9 @@ impl Review {
       } else if !searching && !self.solo_tracks().is_empty() {
         self.set_solo_tracks(Vec::new(), cx);
         cx.stop_propagation();
+      } else if !searching && !self.visibility_preview().is_empty() {
+        self.exit_visibility_preview(cx);
+        cx.stop_propagation();
       } else if !searching && !self.comparison.active() && self.active_panels().viewer_tools {
         self.toggle_viewer_tools(cx);
         cx.stop_propagation();
@@ -768,9 +771,9 @@ impl Review {
       },
       self.muted,
       if self.muted {
-        "Unmute playback"
+        "Unmute playback    Monitor only · Export unchanged"
       } else {
-        "Mute playback"
+        "Mute playback    Monitor only · Export unchanged"
       },
     )
     .when_else(

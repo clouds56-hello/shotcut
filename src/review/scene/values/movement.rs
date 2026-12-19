@@ -161,12 +161,12 @@ impl Review {
     }
     let empty = Stage::default();
     let stage = self.tape.recipe.scene.as_deref().unwrap_or(&empty);
-    if !self.solo_tracks().is_empty()
-      && !layers::monitored_rows(stage, self.scene_time(), false, self.solo_tracks())
+    if !self.layer_filter().is_empty()
+      && !layers::monitored_rows(stage, self.scene_time(), false, self.layer_filter())
         .iter()
         .any(|row| row.id() == id && !row.hidden)
     {
-      return Err("Add this track to solo or exit solo before moving it.".into());
+      return Err("Show this picture in the monitor before moving it.".into());
     }
     Plane::at(
       stage,

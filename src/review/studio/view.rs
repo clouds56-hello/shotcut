@@ -225,6 +225,7 @@ impl Review {
           .tooltip(hint(tip))
           .on_click(cx.listener(move |view, _, window, cx| {
             view.clear_layer_pair();
+            view.tape.layers.filter = Default::default();
             view.tape.layers.picker = Default::default();
             view.set_monitor_view(next, cx);
             view.focus_player(window, cx);
@@ -243,7 +244,7 @@ impl Review {
           program
             && self.layer_comparison().is_none()
             && self.output_comparison().is_none()
-            && self.solo_tracks().is_empty(),
+            && self.layer_filter().is_empty(),
           View::Program,
           "Watch the edited sequence on its own",
         ))
@@ -324,6 +325,8 @@ impl Review {
       .when(self.source_proxy(), |bar| bar.child(proxy_label()))
       .child(if !self.solo_tracks().is_empty() {
         self.solo_exit(space, cx).into_any_element()
+      } else if !self.visibility_preview().is_empty() {
+        self.visibility_controls(space, cx).into_any_element()
       } else if let Some(status) = self.scene_readout(space) {
         div()
           .flex_1()

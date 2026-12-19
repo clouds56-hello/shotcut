@@ -215,7 +215,7 @@ impl Review {
     self.set_monitor_view(View::Program, cx)
   }
 
-  pub(super) fn preview_visibility(
+  pub(super) fn compare_visibility(
     &mut self,
     track: String,
     w: &mut Window,

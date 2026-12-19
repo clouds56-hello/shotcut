@@ -265,7 +265,11 @@ impl Review {
       Channel::A2 => "mute-a2",
       Channel::Main => "mute-main",
     };
-    let tip = format!("{} {}", if muted { "Unmute" } else { "Mute" }, ch.name());
+    let tip = format!(
+      "{} {} in the mix    Changes the edit and export",
+      if muted { "Unmute" } else { "Mute" },
+      ch.name()
+    );
     let mute = self
       .mixer_icon(
         id,
@@ -306,9 +310,9 @@ impl Review {
               Icon::SoloMusic,
               solo,
               if solo {
-                "Turn off music solo"
+                "Turn off music solo in the mix    Changes the edit and export"
               } else {
-                "Solo music"
+                "Solo music in the mix    Changes the edit and export"
               },
             )
             .w(px(26.))

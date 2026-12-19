@@ -400,7 +400,8 @@ impl Review {
           }
           let tab = self.tabs.get_mut(id).expect("resolved sequence");
           tab.tape.output_comparison = None;
-          tab.tape.layers.solo_tracks.clear();
+          tab.tape.layers.filter = Default::default();
+          tab.tape.layers.confirm_visibility = false;
           tab.bookmark.monitor = view;
           cx.notify();
           return Ok(json!({"sequence_id":id,"view":view,"background":true}));
@@ -421,6 +422,7 @@ impl Review {
             }
           }
         }
+        self.tape.layers.filter = Default::default();
         self.set_monitor_view(view, cx);
         return Ok(self.effects_state());
       }

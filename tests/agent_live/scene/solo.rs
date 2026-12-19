@@ -149,3 +149,200 @@ fn solo_follows_track_ids_across_tab_changes_and_edits() {
   v.change(json!({"op":"view","solo_tracks":[]}));
   assert_eq!(v.state["view"]["solo_tracks"], json!([]));
 }
+
+#[test]
+#[ignore = "checks an offscreen monitor, scene output and the saved sequence"]
+fn preview_eyes_do_not_write_a_draft_or_change_an_export() {
+  let (_folder, root, mut v) = fixture();
+  set_up(&mut v);
+  v.change(json!({"op":"edit","action":"save"}));
+  let before = v.timeline();
+  let history = v.state["edit"]["history"].clone();
+  // Frame exports are recorded in the sequence. Compare the whole file
+  // between exports so any write from the monitor itself fails this test.
+  let document = || fs::read(root.join("workspace/first.cut")).unwrap();
+  let result = render(&mut v, &root, "frame.png", 450);
+  let clean = document();
+  assert_eq!(v.state["edit"]["draft_sequences"], json!([]));
+  assert_eq!(sample(&v), [GREEN; 2]);
+  let cursor = v.watch_cursor();
+  v.change(json!({"op":"view","preview_visibility":{"tracks":{"green":false}}}));
+  assert_eq!(sample(&v), [BLACK; 2]);
+  assert_eq!(v.state["view"]["solo_tracks"], json!([]));
+  let changed = v.watch_cursor();
+  for key in ["timeline", "effects", "edit"] {
+    assert_eq!(cursor[key], changed[key]);
+  }
+  assert_ne!(cursor["view"], changed["view"]);
+  click(&mut v, "scene-track-eye");
+  assert_eq!(sample(&v), [BLACK, BLUE]);
+  let tracks = json!({"cards":true,"green":false});
+  assert_eq!(v.state["view"]["preview_visibility"]["tracks"], tracks);
+  let point = json!({"op":"scene","action":"sample","point":[0.5,0.5]});
+  let frame = v.call(point.clone());
+  assert_eq!(frame["data"]["hits"][0]["id"], "badge");
+  assert_eq!(frame["data"]["composite_order"], json!(["wash"]));
+  click(&mut v, "scene-primary-eye");
+  let pixels = sample(&v);
+  assert_ne!(pixels[0], BLACK);
+  assert_eq!(pixels[1], BLUE);
+  click(&mut v, "scene-primary-eye");
+  assert_eq!(v.state["view"]["preview_visibility"]["tracks"], tracks);
+  assert!(clean == document(), "The preview changed the sequence file");
+  assert!(render(&mut v, &root, "again.png", 450).as_raw() == result.as_raw());
+  let exported = document();
+  assert_eq!(sample(&v), [BLACK, BLUE]);
+  click(&mut v, "visibility-edit");
+  click(&mut v, "visibility-cancel");
+  assert_eq!(sample(&v), [BLACK, BLUE]);
+  click(&mut v, "key-escape");
+  assert_eq!(sample(&v), [GREEN; 2]);
+  assert_eq!(v.state["edit"]["history"], history);
+  assert_eq!(v.state["edit"]["draft_sequences"], json!([]));
+  assert_eq!(v.timeline(), before);
+  assert!(
+    exported == document(),
+    "Closing a preview wrote to the sequence"
+  );
+}
+
+#[test]
+#[ignore = "checks private visibility on a real edit and through solo and tab changes"]
+fn preview_visibility_follows_the_tab_and_preserves_a_real_edit() {
+  let (_folder, _root, mut v) = fixture();
+  set_up(&mut v);
+  let before = v.timeline();
+  let history = v.state["edit"]["history"].clone();
+  let trial = json!({"tracks":{"cards":true,"green":false},"placements":{"text":true}});
+  for invalid in [
+    json!({"tracks":{"no-such-track":true}}),
+    json!({"placements":{"green":true}}),
+    json!({"tracks":{"primary":"off"}}),
+    json!({"place":{}}),
+  ] {
+    v.reject(json!({"op":"view","inspector":false,"preview_visibility":invalid}));
+  }
+  v.reject(json!({"op":"view","solo_tracks":["green"],"preview_visibility":trial}));
+  v.change(json!({"op":"view","preview_visibility":trial}));
+  assert_eq!(sample(&v), [BLACK, BLUE]);
+  v.change(json!({"op":"seek","tape_ms":200}));
+  let red = [255, 0, 0];
+  assert_eq!(sample(&v), [red; 2]);
+  click(&mut v, "shift-scene-track-eye");
+  assert_eq!(sample(&v), [BLACK; 2]);
+  click(&mut v, "key-escape");
+  assert_eq!(sample(&v), [red; 2]);
+  for down in [true, false] {
+    v.change(json!({"op":"test_monitor","control":"key-b","down":down}));
+    if !down {
+      assert_eq!(sample(&v), [red; 2])
+    }
+  }
+  v.change(json!({"op":"project","action":"open","sequence_id":"second"}));
+  let empty = json!({"tracks":{},"placements":{}});
+  assert_eq!(v.state["view"]["preview_visibility"], empty);
+  v.change(json!({"op":"project","action":"open","sequence_id":"first"}));
+  assert_eq!(v.state["view"]["preview_visibility"], trial);
+  assert_eq!(sample(&v), [red; 2]);
+  click(&mut v, "visibility-reset");
+  assert_eq!(sample(&v), [GREEN; 2]);
+  assert_eq!(v.state["edit"]["history"], history);
+  assert_eq!(v.timeline(), before);
+  v.change(json!({"op":"undo"}));
+  assert_ne!(v.timeline()["timeline_id"], before["timeline_id"]);
+  v.change(json!({"op":"redo"}));
+  assert_eq!(v.timeline(), before);
+  assert_eq!(v.state["view"]["preview_visibility"], empty);
+}
+
+#[test]
+#[ignore = "checks offscreen review when the editor changes the underlying composition"]
+fn preview_visibility_reconciles_changes_by_id_and_applies_only_on_confirmation() {
+  let (_folder, _root, mut v) = fixture();
+  set_up(&mut v);
+  let trial =
+    json!({"tracks":{"primary":true,"green":false,"cards":true},"placements":{"text":true}});
+  v.change(json!({"op":"view","preview_visibility":trial}));
+  let empty = json!({"tracks":{},"placements":{}});
+  click(&mut v, "visibility-edit");
+  // A newer edit must invalidate an outstanding confirmation. Absolute
+  // visibility prevents an already matched switch from flipping again.
+  v.change(json!({"op":"scene","action":"apply","edits":[
+    {"action":"reorder","track":"green","index":0},
+    {"action":"track","id":"cards","hidden":false},
+    {"action":"remove","id":"text"}
+  ]}));
+  let reduced = json!({"tracks":{"primary":true,"green":false},"placements":{}});
+  assert_eq!(v.state["view"]["preview_visibility"], reduced);
+  let before = v.timeline();
+  let head = v.state["edit"]["history"]["head"].as_u64().unwrap();
+  let colors = sample(&v);
+  assert_ne!(colors[0], BLACK);
+  assert_eq!(colors[1], BLUE);
+  click(&mut v, "visibility-edit");
+  click(&mut v, "key-escape");
+  assert_eq!(v.state["view"]["preview_visibility"], reduced);
+  assert_eq!(v.timeline(), before);
+  click(&mut v, "visibility-edit");
+  click(&mut v, "visibility-apply");
+  assert_eq!(v.state["view"]["preview_visibility"], empty);
+  assert_eq!(v.state["edit"]["history"]["head"], head + 1);
+  let list = v.call(json!({"op":"scene","action":"list"}));
+  assert_eq!(list["data"]["scene"]["primary"]["hidden"], false);
+  let green = &list["data"]["scene"]["tracks"][0];
+  assert_eq!(green["id"], "green");
+  assert_eq!(green["hidden"], true);
+  assert_eq!(sample(&v), colors);
+  v.change(json!({"op":"undo"}));
+  assert_eq!(v.timeline(), before);
+  assert_eq!(v.state["view"]["preview_visibility"], empty);
+  assert_eq!(sample(&v), [GREEN, BLUE]);
+  v.change(json!({"op":"view","preview_visibility":reduced}));
+  click(&mut v, "studio-program");
+  assert_eq!(sample(&v), [GREEN, BLUE]);
+  v.change(json!({"op":"redo"}));
+  assert_eq!(sample(&v), colors);
+}
+
+#[test]
+#[ignore = "checks offscreen review of an older revision while a real draft stays open"]
+fn history_eyes_cannot_create_a_branch_or_overwrite_working_visibility() {
+  let (_folder, root, mut v) = fixture();
+  set_up(&mut v);
+  v.change(json!({"op":"edit","action":"save"}));
+  let saved = v.state["edit"]["history"]["head"].clone();
+  let earlier = v.timeline();
+  v.change(json!({"op":"scene","action":"apply","edits":[
+    {"action":"track","id":"cards","hidden":false}
+  ]}));
+  let working = v.timeline();
+  let draft = v.state["edit"]["history"].clone();
+  assert_eq!(draft["draft"], true);
+  assert_ne!(working["timeline_id"], earlier["timeline_id"]);
+  let file = root.join("workspace/first.cut");
+  let before = fs::read(&file).unwrap();
+  v.change(json!({"op":"view","preview_visibility":{"placements":{"wash":false}}}));
+  let filter = v.state["view"]["preview_visibility"].clone();
+  assert_eq!(sample(&v), [BLACK, BLUE]);
+  v.change(json!({"op":"history","action":"preview","sequence_id":"first","revision":saved}));
+  v.change(json!({"op":"seek","tape_ms":450}));
+  assert_eq!(v.state["edit"]["preview_revision"], saved);
+  assert_eq!(sample(&v), [GREEN; 2]);
+  v.change(json!({"op":"view","preview_visibility":{"tracks":{"green":false}}}));
+  assert_eq!(sample(&v), [BLACK; 2]);
+  click(&mut v, "scene-track-eye");
+  assert_eq!(sample(&v), [BLACK, BLUE]);
+  v.reject(json!({"op":"test_monitor","control":"visibility-edit"}));
+  v.reject(json!({"op":"test_monitor","control":"visibility-apply"}));
+  assert_eq!(v.timeline(), earlier);
+  assert_eq!(v.state["edit"]["preview_revision"], saved);
+  v.change(json!({"op":"history","action":"resume","sequence_id":"first"}));
+  assert_eq!(v.state["view"]["preview_visibility"], filter);
+  assert_eq!(sample(&v), [BLACK, BLUE]);
+  assert_eq!(v.state["edit"]["history"], draft);
+  assert_eq!(v.timeline(), working);
+  assert!(
+    before == fs::read(file).unwrap(),
+    "Review wrote to the document"
+  );
+}

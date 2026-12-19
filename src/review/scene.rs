@@ -3,6 +3,8 @@
 mod annotation;
 mod background;
 mod compare;
+mod filter;
+pub(super) use filter::{LayerFilter, PreviewVisibility};
 mod hold;
 pub(super) use hold::planned_holds;
 mod inputs;
@@ -24,6 +26,8 @@ use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 use std::collections::HashMap;
 pub(super) use view::{layer_color, source_label};
+
+const MAX_SCENE_EDITS: usize = 512;
 
 #[derive(Deserialize)]
 #[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
@@ -516,13 +520,13 @@ impl Review {
           } else {
             "surface"
           });
-          let solo = if parked.is_none() {
-            self.solo_tracks()
+          let filter = if parked.is_none() {
+            self.layer_filter()
           } else {
-            &[]
+            &filter::UNFILTERED
           };
-          result["solo_tracks"] = json!(solo);
-          result["hits"] = json!(pick::hits(stage, at, point, coverage, view.clips, solo));
+          result["solo_tracks"] = json!(filter.solo_tracks);
+          result["hits"] = json!(pick::hits(stage, at, point, coverage, view.clips, filter));
         }
         Ok(result)
       }
@@ -560,8 +564,8 @@ impl Review {
     dry_run: bool,
     cx: &mut Context<Self>,
   ) -> Result<Value, String> {
-    if edits.is_empty() || edits.len() > 512 {
-      return Err("Use 1 to 512 scene edits.".into());
+    if edits.is_empty() || edits.len() > MAX_SCENE_EDITS {
+      return Err(format!("Use 1 to {MAX_SCENE_EDITS} scene edits."));
     }
     let view = self.edit_view(parked);
     if parked.is_none() && self.preview.is_none() {

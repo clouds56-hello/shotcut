@@ -177,6 +177,7 @@ impl Review {
       .overflow_y_scroll()
       .track_scroll(&state.lanes)
       .text_size(px(11.));
+    let filter = self.layer_filter();
     for (i, t) in stage.tracks.iter().enumerate().rev() {
       let index = (stage.tracks.len() - 1 - i) as f32;
       let onscreen = index >= first.floor() && index < (first + layout.visible as f32).ceil();
@@ -195,9 +196,7 @@ impl Review {
         .items_center()
         .border_b_1()
         .border_color(rgb(BASE));
-      let active = t
-        .at(self.scene_time())
-        .filter(|p| !t.hidden && !p.surface.hidden);
+      let active = t.at(self.scene_time()).filter(|p| !filter.hidden(t, p));
       let toggle = self.track_eye(i, t, cx);
       let track_name = if t.name.is_empty() {
         t.id.clone()
@@ -236,7 +235,7 @@ impl Review {
         let right = pixel(p.end_ms.min(viewport.end()));
         let selected = selected == Some(&p.id);
         let live = p.local(pos).is_some();
-        let muted = t.hidden || p.surface.hidden;
+        let muted = filter.hidden(t, p);
         let asleep = live && p.surface.pose_at(pos - p.start_ms).opacity == 0.;
         let label = source_label(&p.source);
         let id = p.id.clone();

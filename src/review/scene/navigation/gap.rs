@@ -43,7 +43,7 @@ impl Review {
       let stamp = format_time(time);
       let icon = if forward { Icon::Next } else { Icon::Previous };
       let target = if forward { "next" } else { "previous" };
-      let hidden = if p.surface.hidden || track.hidden {
+      let hidden = if self.layer_filter().hidden(track, p) {
         " · Hidden"
       } else {
         ""

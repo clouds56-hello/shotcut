@@ -214,9 +214,9 @@ impl Review {
             },
             mix.enabled,
             if mix.enabled {
-              "Disable music    M"
+              "Disable music in the mix    M · Affects export"
             } else {
-              "Enable music    M"
+              "Enable music in the mix    M · Affects export"
             },
           )
           .h(px(22.))
@@ -294,9 +294,9 @@ impl Review {
           "music-solo",
           Icon::SoloMusic,
           if mix.solo_active() {
-            "End music solo and listen to source audio too"
+            "Restore source audio in the mix    Affects export"
           } else {
-            "Solo music and mute source audio"
+            "Solo music and mute source audio in the mix    Affects export"
           },
           Change::Solo,
         ))

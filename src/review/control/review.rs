@@ -34,6 +34,7 @@ pub(super) struct Filter {
 #[serde(deny_unknown_fields)]
 pub(super) struct View {
   solo_tracks: Option<Vec<String>>,
+  preview_visibility: Option<scene::PreviewVisibility>,
   source_tape: Option<bool>,
   filmstrips: Option<bool>,
   waveforms: Option<bool>,
@@ -222,6 +223,12 @@ impl Review {
     window: &mut Window,
     cx: &mut Context<Self>,
   ) -> Result<(), String> {
+    if let Some(preview) = &view.preview_visibility {
+      if view.solo_tracks.is_some() {
+        return Err("Set preview_visibility and solo_tracks separately.".into());
+      }
+      self.validate_visibility_preview(preview)?;
+    }
     if let Some(ids) = &view.solo_tracks {
       self.validate_solo(ids)?;
     }
@@ -557,6 +564,9 @@ impl Review {
     }
     if view.fixed_playhead == Some(true) && matches!(zoom, Some(tape::Zoom::Fit)) {
       self.set_fixed_playhead(true);
+    }
+    if let Some(preview) = view.preview_visibility {
+      self.set_visibility_preview(preview, cx);
     }
     if let Some(ids) = view.solo_tracks {
       self.set_solo_tracks(ids, cx);

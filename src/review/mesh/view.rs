@@ -210,7 +210,7 @@ impl Review {
         } else if !p.controls_changed() {
           "No changes to apply"
         } else {
-          "Apply and return · Option-click to go to this frame in the cut"
+          "Apply animation changes and return    Includes visibility and solo · Option-click to go to this frame in the cut"
         };
         b.child(
           div()
@@ -431,7 +431,11 @@ impl Review {
                       ("mesh-eye", i),
                       if on { Icon::Original } else { Icon::Hidden },
                       false,
-                      format!("{} {}", if on { "Hide" } else { "Show" }, l.label),
+                      format!(
+                        "{} {} in preview    Changes the animation only when applied or placed",
+                        if on { "Hide" } else { "Show" },
+                        l.label
+                      ),
                     )
                     .w(px(24.))
                     .opacity(if on { 1. } else { 0.46 })

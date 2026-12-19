@@ -35,7 +35,8 @@ pub(in crate::review) struct Selection {
   pub(in crate::review) inspected_note: Option<notes::NoteInspection>,
   pub(in crate::review) pool_query: Option<String>,
   pub(in crate::review) compared: Option<String>,
-  pub(in crate::review) solo_tracks: Vec<String>,
+  pub(in crate::review) filter: LayerFilter,
+  pub(in crate::review) confirm_visibility: bool,
   pub(super) contribution: bool,
   pub(super) background: background::Background,
   pub(super) pin_preview: Option<Box<super::compare::PinPreview>>,
@@ -84,7 +85,7 @@ impl Selection {
       show_all: self.show_all,
       properties: self.properties,
       compared: self.compared.clone(),
-      solo_tracks: self.solo_tracks.clone(),
+      solo_tracks: self.filter.solo_tracks.clone(),
       contribution: self.contribution,
       background: self.background,
     }
@@ -97,7 +98,7 @@ impl Selection {
     self.background = saved.background;
     self.contribution = saved.contribution;
     self.selected = saved.selected.clone();
-    self.solo_tracks.clone_from(&saved.solo_tracks);
+    self.filter.solo_tracks.clone_from(&saved.solo_tracks);
     self.compared = if saved.open {
       saved.compared.clone()
     } else {
@@ -124,7 +125,9 @@ impl Selection {
       self.compared = None;
     }
     self.contribution &= self.compared.is_some();
-    self.solo_tracks.retain(|id| {
+    self.confirm_visibility = false;
+    self.filter.preview.refresh(stage);
+    self.filter.solo_tracks.retain(|id| {
       self.compared.is_none()
         && stage.is_some_and(|s| id == "primary" || s.tracks.iter().any(|t| t.id == *id))
     });
@@ -218,14 +221,14 @@ impl Row<'_> {
 }
 
 pub(super) fn rows(stage: &Stage, at: u64, all: bool) -> Vec<Row<'_>> {
-  monitored_rows(stage, at, all, &[])
+  monitored_rows(stage, at, all, &filter::UNFILTERED)
 }
 
 pub(super) fn monitored_rows<'a>(
   stage: &'a Stage,
   at: u64,
   all: bool,
-  solo: &[String],
+  filter: &LayerFilter,
 ) -> Vec<Row<'a>> {
   let camera = stage.camera_at(at);
   let pose = stage.primary.pose_at(at);
@@ -234,7 +237,7 @@ pub(super) fn monitored_rows<'a>(
     layer: None,
     active: true,
     depth: stage.primary.sort_depth(&pose, camera, true),
-    hidden: solo::hidden(solo, "primary", stage.primary.hidden) || pose.opacity == 0.,
+    hidden: filter.track_hidden("primary", stage.primary.hidden) || pose.opacity == 0.,
     behind: pose
       .project(camera, stage.primary.world, 16. / 9.)
       .behind_camera(),
@@ -249,7 +252,7 @@ pub(super) fn monitored_rows<'a>(
         layer: Some((t, p)),
         active: local.is_some(),
         depth: p.surface.sort_depth(&pose, camera, false),
-        hidden: solo::hidden(solo, &t.id, t.hidden) || p.surface.hidden || pose.opacity == 0.,
+        hidden: filter.hidden(t, p) || pose.opacity == 0.,
         behind: local.is_some()
           && pose
             .project(camera, p.surface.world, 16. / 9.)
@@ -478,7 +481,8 @@ impl Review {
     let state = &self.tape.layers;
     let all = state.show_all;
     let at = self.scene_time();
-    let rows = rows(stage, at, all);
+    let filter = self.layer_filter();
+    let rows = monitored_rows(stage, at, all, filter);
     let n = rows
       .iter()
       .filter(|r| r.active && !r.hidden && !r.behind)
@@ -552,14 +556,14 @@ impl Review {
     for (i, row) in rows.iter().enumerate() {
       let id = row.id().to_owned();
       let mut color = ACCENT;
-      let mut hidden = stage.primary.hidden;
+      let mut hidden = filter.track_hidden("primary", stage.primary.hidden);
       let mut muted = false;
       let mut seek = None;
       let mut timing = String::new();
       let (label, tip) = if let Some((t, p)) = row.layer {
         color = layer_color(p);
-        hidden = p.surface.hidden;
-        muted = t.hidden;
+        hidden = filter.placement_hidden(p);
+        muted = filter.track_hidden(&t.id, t.hidden);
         if !row.active {
           seek = Some(p.start_ms)
         }

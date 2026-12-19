@@ -55,10 +55,10 @@ pub(super) fn hits<'a>(
   point: [f32; 2],
   coverage: Option<&Coverage>,
   clips: &[Clip],
-  solo: &[String],
+  filter: &LayerFilter,
 ) -> Vec<Hit<'a>> {
   let camera = stage.camera_at(at);
-  monitored_rows(stage, at, false, solo)
+  monitored_rows(stage, at, false, filter)
     .into_iter()
     .filter_map(|row| {
       if row.hidden || row.behind {
@@ -285,7 +285,7 @@ impl Review {
       point,
       Some(coverage),
       &self.library.clips,
-      self.solo_tracks(),
+      self.layer_filter(),
     );
     let count = hits.len();
     let index = self
@@ -343,7 +343,7 @@ impl Review {
       }
     } else if last.is_some_and(|p| p.count == 0) {
       "No layer here".into()
-    } else if let Some(row) = monitored_rows(stage, at, false, self.solo_tracks())
+    } else if let Some(row) = monitored_rows(stage, at, false, self.layer_filter())
       .into_iter()
       .find(|r| r.id() == selected && !r.hidden && !r.behind)
     {

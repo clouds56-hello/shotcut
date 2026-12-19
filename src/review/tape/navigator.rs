@@ -99,7 +99,7 @@ impl Review {
     let count = spans.len();
     let unit = if next.frames == 1 { "frame" } else { "frames" };
     let tip = format!(
-      "Go to {} – {} · {} {unit} with all layers hidden    Shift-click for previous",
+      "Go to {} – {} · {} {unit} with all layers hidden in the edit    Shift-click for previous",
       format_time(next.start_ms),
       format_time(next.end_ms),
       next.frames,

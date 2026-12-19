@@ -718,16 +718,9 @@ impl Review {
           .left_0()
           .right_0()
           .h(px(track_height))
-          .when(
-            preview
-              && self
-                .tape
-                .recipe
-                .scene
-                .as_ref()
-                .is_some_and(|s| s.primary.hidden),
-            |d| d.opacity(0.4),
-          )
+          .when(preview && self.primary_hidden_in_monitor(), |d| {
+            d.opacity(0.4)
+          })
           .children(filmstrip)
           .children(cells)
           .children(overlays.bands)

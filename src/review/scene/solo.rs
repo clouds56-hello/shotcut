@@ -3,29 +3,9 @@
 use super::{layers::measured, *};
 use crate::render::{Plan, View};
 
-pub(super) fn hidden(ids: &[String], id: &str, authored: bool) -> bool {
-  if ids.is_empty() {
-    authored
-  } else {
-    !ids.iter().any(|s| s == id)
-  }
-}
-
 impl Review {
   pub(in crate::review) fn solo_tracks(&self) -> &[String] {
-    let ids = &self.tape.layers.solo_tracks;
-    if ids.is_empty()
-      || self.preview.is_none()
-      || self.monitor_view() != View::Program
-      || self.comparison.active()
-      || self.comparing_versions()
-      || self.layer_comparison().is_some()
-      || self.output_comparison().is_some()
-      || self.tape.recipe.scene.is_none()
-    {
-      return &[];
-    }
-    ids
+    &self.layer_filter().solo_tracks
   }
 
   pub(super) fn can_solo(&self) -> bool {
@@ -61,7 +41,7 @@ impl Review {
   }
 
   pub(in crate::review) fn set_solo_tracks(&mut self, ids: Vec<String>, cx: &mut Context<Self>) {
-    if ids.is_empty() && self.tape.layers.solo_tracks.is_empty()
+    if ids.is_empty() && self.tape.layers.filter.solo_tracks.is_empty()
       || !ids.is_empty() && ids == self.solo_tracks()
     {
       return;
@@ -70,7 +50,8 @@ impl Review {
     self.tape.output_comparison = None;
     self.tape.layers.picker = Default::default();
     self.tape.layers.move_id = None;
-    self.tape.layers.solo_tracks = ids;
+    self.tape.layers.confirm_visibility = false;
+    self.tape.layers.filter.solo_tracks = ids;
     self.switch_monitor(View::Program, cx);
   }
 
@@ -88,14 +69,8 @@ impl Review {
 
   pub(in crate::review) fn monitor_plan(&self, audio: bool) -> Result<Plan, String> {
     let mut plan = self.render_plan(None, audio)?;
-    let ids = self.solo_tracks();
-    if !ids.is_empty()
-      && let Some(stage) = plan.recipe.scene.as_deref_mut()
-    {
-      stage.primary.hidden = hidden(ids, "primary", stage.primary.hidden);
-      for t in &mut stage.tracks {
-        t.hidden = hidden(ids, &t.id, t.hidden);
-      }
+    if let Some(stage) = plan.recipe.scene.as_deref_mut() {
+      self.layer_filter().apply(stage);
     }
     Ok(plan)
   }
@@ -126,7 +101,7 @@ impl Review {
           .flat_map(|s| s.tracks.iter().map(|t| t.id.as_str())),
       )
       .enumerate()
-      .filter(|(_, id)| !hidden(ids, id, false))
+      .filter(|(_, id)| ids.iter().any(|s| s == id))
       .map(|(i, _)| format!("V{}", i + 1))
       .collect::<Vec<_>>();
     let tracks = labels.join(" + ");

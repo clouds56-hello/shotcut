@@ -884,6 +884,15 @@ Before a write, you can pass the reviewed timeline's `cursor.timeline` as `if_ti
 
 ## Review and transport
 
+Use `capabilities.preview_visibility` to check support for the same temporary overrides as the timeline and Inspector eyes. Read IDs with `scene.list`. Each `view` request replaces both maps on the open sequence. A value of `true` shows that input and `false` hides it. An upper placement needs both its track and its own switch on. Use `primary` for V1.
+
+```jsonl
+{"op":"view","preview_visibility":{"tracks":{"primary":false,"titles":true},"placements":{"intro-title":false}}}
+{"op":"view","preview_visibility":{}}
+```
+
+Read `state.view.preview_visibility` for effective differences from the edit. Matching and removed IDs drop out automatically. Unknown IDs reject the whole request. Set `solo_tracks` separately. Solo and paired comparisons temporarily suspend the overrides. Holding the source also suspends them. The `view` cursor reports changes. With a point, `scene.sample` reports hits in the monitored composition. Stored layer switches, `composite_order`, `scene.visibility`, frame exports, movies, pins and undo still follow the edit. For an intentional change, use `scene.apply` with a primary patch, a track change or a placement surface patch. Its `hidden` field is the inverse of the preview map's visible value.
+
 Check `capabilities.solo_tracks`. Use `{"op":"view","solo_tracks":["primary","titles"]}` to inspect V1 together with the upper track whose ID is `titles`. Read IDs with `{"op":"scene","action":"list"}`. Each call replaces the selection on the open sequence. A duplicate or unknown ID fails the request. Use `{"op":"view","solo_tracks":[]}` to exit. This affects only the monitor. Frame and movie exports, revision comparisons, nested sequences and saved visibility continue to use the authored composition.
 
 Read `state.view.solo_tracks` for the displayed track IDs and `state.view.solo_gap` for a selection without any enabled placement here. Solo can reveal a hidden track while keeping individually hidden placements off. The selected IDs survive a reorder or a tab switch. A removed track leaves the selection. With a point, `scene.sample` reports hits on the displayed tracks and identifies them in `solo_tracks`. Its layer switches and `composite_order` still describe the edit.

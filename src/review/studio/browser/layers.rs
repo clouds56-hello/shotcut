@@ -156,7 +156,8 @@ impl Review {
     let stage = self.tape.recipe.scene.as_deref()?;
     let (number, t, p) = Self::layer_entries(stage).nth(row)?;
     let id = p.id.clone();
-    let hidden = t.hidden || p.surface.hidden;
+    let hidden = self.layer_filter().hidden(t, p);
+    let temporary = hidden != (t.hidden || p.surface.hidden);
     let active = p.local(self.scene_time()).is_some();
     let selected = self.scene_target() == Some(id.as_str());
     let end = p.end_ms.min(self.tape.duration());
@@ -170,6 +171,8 @@ impl Review {
     let name = if t.name.is_empty() { &t.id } else { &t.name };
     let status = if !reachable {
       "Past end"
+    } else if temporary {
+      if hidden { "Preview off" } else { "Preview on" }
     } else if hidden {
       "Hidden"
     } else if active {

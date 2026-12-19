@@ -52,7 +52,7 @@ impl Render for Preview {
           format!("Clip · {}", clip.segment_id),
           span.start,
           span.end,
-          scene.is_some_and(|s| s.primary.hidden),
+          v.primary_hidden_in_monitor(),
           frame,
           None,
         )
@@ -81,7 +81,7 @@ impl Render for Preview {
           scene::source_label(&p.source),
           p.start_ms,
           p.end_ms,
-          t.hidden || p.surface.hidden,
+          v.layer_filter().hidden(t, p),
           frame,
           poster_time,
         )

@@ -196,7 +196,7 @@ impl Review {
       point,
       Some(coverage),
       &self.library.clips,
-      self.solo_tracks(),
+      self.layer_filter(),
     )
     .into_iter()
     .find(|hit| id.is_none_or(|id| id == hit.id))

@@ -226,8 +226,15 @@ fn scene_batch_and_pinned_sources_follow_the_edit_without_switching_tabs() {
     v.change(json!({"op":"test_monitor","control":"scene-open"}));
     assert_eq!(v.state["view"]["scene_inspector"], "primary");
     let hidden = v.capture();
+    let before = v.call(list.clone())["data"].clone();
+    let head = v.state["edit"]["history"]["head"].clone();
     v.change(json!({"op":"test_monitor","control":"scene-eye"}));
-    assert_eq!(v.call(list)["data"]["scene"]["primary"]["hidden"], false);
+    assert_eq!(v.call(list)["data"], before);
+    assert_eq!(v.state["edit"]["history"]["head"], head);
+    assert_eq!(
+      v.state["view"]["preview_visibility"]["tracks"]["primary"],
+      true
+    );
     assert_ne!(hidden.as_raw(), v.capture().as_raw());
     v.change(json!({"op":"project","action":"focus"}));
   }
@@ -550,6 +557,10 @@ fn scene_visibility_scan_matches_navigation_and_updates_after_undo() {
     assert_eq!(v.state["edit"]["history"]["head"], head);
   }
   click(&mut v, "scene-primary-eye");
+  assert_eq!(scan(&v), before);
+  click(&mut v, "visibility-edit");
+  assert_eq!(v.state["edit"]["history"]["head"], head);
+  click(&mut v, "visibility-apply");
   assert_eq!(scan(&v)["hidden_frames"], 0);
   v.change(json!({"op":"undo"}));
   assert_eq!(scan(&v), before);
@@ -605,6 +616,12 @@ fn scene_visibility_distinguishes_tracks_placements_and_transparency() {
   assert_eq!(black.get_pixel(160, 90).0, [0, 0, 0]);
 
   click(&mut v, "scene-primary-eye");
+  assert_eq!(sample(&v, 200)["all_hidden"], true);
+  let check = render(&mut v, &root, "still-hidden.png", 200);
+  assert_eq!(check.as_raw(), black.as_raw());
+  assert_eq!(v.state["edit"]["history"]["head"], head);
+  click(&mut v, "visibility-edit");
+  click(&mut v, "visibility-apply");
   for at in [399, 400, 900] {
     assert_eq!(sample(&v, at)["primary"]["hidden"], false);
   }
@@ -614,9 +631,19 @@ fn scene_visibility_distinguishes_tracks_placements_and_transparency() {
   v.change(json!({"op":"undo"}));
   assert_eq!(sample(&v, 200)["all_hidden"], true);
   click(&mut v, "scene-placement-eye");
+  assert_eq!(sample(&v, 200)["composite_order"], json!([]));
+  assert_eq!(
+    v.state["view"]["preview_visibility"]["placements"],
+    json!({"left":true})
+  );
+  click(&mut v, "visibility-edit");
+  click(&mut v, "visibility-apply");
   assert_eq!(sample(&v, 200)["composite_order"], json!(["left"]));
   assert_eq!(sample(&v, 400)["layers"][0]["hidden"], false);
   click(&mut v, "scene-track-eye");
+  assert_eq!(sample(&v, 200)["all_hidden"], false);
+  click(&mut v, "visibility-edit");
+  click(&mut v, "visibility-apply");
   let index = v.call(json!({"op":"scene","action":"placements"}));
   for item in index["data"]["placements"].as_array().unwrap() {
     assert_eq!(item["hidden"], true);

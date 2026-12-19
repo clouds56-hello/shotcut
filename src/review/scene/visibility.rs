@@ -1,70 +1,52 @@
-//! The primary surface spans every V1 shot. Only upper tracks have
-//! individual placements. Keep the scope and the edit on the same control.
+//! Timeline eyes address whole tracks. Inspector eyes on upper tracks
+//! address one placement. Both operate on the private monitor filter.
+mod controls;
 use super::layers::measured;
 use super::*;
-
-enum Target {
-  Primary,
-  Track(String),
-  Placement(String),
-}
-
-impl Target {
-  fn change(&self, hidden: bool) -> Change {
-    match self {
-      Self::Primary => Change::Primary {
-        patch: json!({"hidden":hidden}),
-      },
-      Self::Track(id) => Change::Track {
-        id: id.clone(),
-        name: None,
-        hidden: Some(hidden),
-      },
-      Self::Placement(id) => Change::Patch {
-        id: id.clone(),
-        patch: json!({"surface":{"hidden":hidden}}),
-      },
-    }
-  }
-}
 
 struct Eye<'a> {
   number: usize,
   track: &'a str,
   preview: Option<&'a str>,
-  target: Target,
+  placement: Option<&'a str>,
+  overridden: bool,
   hidden: bool,
   disabled: bool,
   tip: String,
 }
 
 impl<'a> Eye<'a> {
-  fn track(number: usize, track: Option<&'a Track>, hidden: bool) -> Self {
+  fn track(number: usize, track: Option<&'a Track>, hidden: bool, filter: &LayerFilter) -> Self {
+    let id = track.map_or("primary", |t| &t.id);
+    let hidden = filter.track_hidden(id, hidden);
     let action = if hidden { "Show" } else { "Hide" };
-    let target = track.map_or(Target::Primary, |t| Target::Track(t.id.clone()));
     Self {
       number,
-      track: track.map_or("primary", |t| &t.id),
-      preview: match track {
-        Some(t) if t.placements.is_empty() => None,
-        Some(t) => Some(&t.id),
-        None => Some("primary"),
-      },
-      target,
+      track: id,
+      preview: track.is_none_or(|t| !t.placements.is_empty()).then_some(id),
+      placement: None,
+      overridden: filter.preview.tracks.contains_key(id),
       hidden,
       disabled: false,
-      tip: format!("{action} V{number} across the entire timeline"),
+      tip: format!("{action} V{number} in preview    Entire track · Esc to restore"),
     }
   }
 
-  fn placement(number: usize, t: &'a Track, p: &Placement, at: u64) -> Self {
-    let hidden = p.surface.hidden;
+  fn placement(
+    number: usize,
+    t: &'a Track,
+    p: &'a Placement,
+    at: u64,
+    filter: &LayerFilter,
+  ) -> Self {
+    let hidden = filter.placement_hidden(p);
+    let disabled = filter.track_hidden(&t.id, t.hidden);
     let action = if hidden { "Show" } else { "Hide" };
-    let tip = if t.hidden {
+    let tip = if disabled {
       format!("V{number} is hidden    Show the track in the timeline first")
     } else {
       format!(
-        "{action} only this V{number} placement    {} – {}",
+        "{action} this V{number} placement in preview    {} – {} · Esc to restore",
         format_time(p.start_ms),
         format_time(p.end_ms)
       )
@@ -73,9 +55,10 @@ impl<'a> Eye<'a> {
       number,
       track: &t.id,
       preview: p.local(at).map(|_| t.id.as_str()),
-      target: Target::Placement(p.id.clone()),
-      hidden: hidden || t.hidden,
-      disabled: t.hidden,
+      placement: Some(&p.id),
+      overridden: filter.preview.placements.contains_key(&p.id),
+      hidden: hidden || disabled,
+      disabled,
       tip,
     }
   }
@@ -85,23 +68,20 @@ impl<'a> Eye<'a> {
       number,
       track,
       preview,
-      target,
+      placement,
+      overridden,
       hidden,
       disabled,
       mut tip,
     } = self;
     let solo = view.solo_tracks();
     let soloing = !solo.is_empty();
-    let selected = soloing && !solo::hidden(solo, track, false);
+    let selected = solo.iter().any(|id| id == track);
     let can_solo = view.can_solo();
     let track = track.to_owned();
-    let available = view.can_trim() && !view.comparison.active();
-    let enabled = if soloing {
-      can_solo
-    } else {
-      !disabled && available && !view.holding_source()
-    };
-    let preview = preview.filter(|_| available).map(str::to_owned);
+    let placement = placement.map(str::to_owned);
+    let enabled = can_solo && (soloing || !disabled);
+    let preview = preview.filter(|_| can_solo).map(str::to_owned);
     if soloing {
       tip = match (selected, solo.len()) {
         (true, 1) => "Exit solo    Esc".into(),
@@ -110,11 +90,9 @@ impl<'a> Eye<'a> {
       };
       tip.push_str("    Preview only. Saved visibility is unchanged.");
     } else if can_solo {
-      tip.push_str(&format!(
-        "    Shift-click to solo V{number} without editing"
-      ));
-    } else if !available && !disabled {
-      tip.push_str("    Editing unavailable in this view");
+      tip.push_str(&format!("    Shift-click to solo V{number} · Preview only"));
+    } else if !disabled {
+      tip.push_str("    Preview unavailable in this view");
     }
     if let Some(track) = &preview {
       tip.push_str(
@@ -133,24 +111,38 @@ impl<'a> Eye<'a> {
       } else {
         Icon::Original
       },
-      if soloing { selected } else { hidden },
+      if soloing {
+        selected
+      } else {
+        hidden || overridden
+      },
       tip,
     )
     .w(px(22.))
     .h(px(20.))
+    .when(overridden && !soloing, |b| {
+      b.border_1().border_color(rgb(ACCENT))
+    })
     .when(!enabled || (soloing && !selected), |b| b.opacity(0.55))
-    .when(!enabled && !can_solo, |b| b.cursor_default())
-    .when(enabled || preview.is_some() || can_solo, |b| {
+    .when(!can_solo, |b| b.cursor_default())
+    .when(can_solo, |b| {
       b.on_click(cx.listener(move |v, event: &gpui::ClickEvent, w, cx| {
         if event.modifiers().alt {
           if let Some(track) = &preview {
-            v.preview_visibility(track.clone(), w, cx);
+            v.compare_visibility(track.clone(), w, cx);
           }
         } else if event.modifiers().shift || soloing {
           v.toggle_solo(track.clone(), cx);
           v.focus_player(w, cx);
         } else if enabled {
-          v.scene_change(target.change(!hidden), cx);
+          let mut next = v.visibility_preview().clone();
+          if let Some(id) = &placement {
+            next.placements.insert(id.clone(), hidden);
+          } else {
+            next.tracks.insert(track.clone(), hidden);
+          }
+          v.set_visibility_preview(next, cx);
+          v.focus_player(w, cx);
         }
       }))
     })
@@ -161,13 +153,20 @@ impl Review {
   pub(in crate::review) fn primary_eye(&self, cx: &Context<Self>) -> Option<Stateful<Div>> {
     self.preview.as_ref()?;
     let stage = self.tape.recipe.scene.as_deref()?;
-    let button = Eye::track(1, None, stage.primary.hidden).button(self, ("scene-visible", 1), cx);
+    let button = Eye::track(1, None, stage.primary.hidden, self.layer_filter()).button(
+      self,
+      ("scene-visible", 1),
+      cx,
+    );
     Some(measured(self, "scene-primary-eye", button))
   }
 
   pub(super) fn track_eye(&self, i: usize, track: &Track, cx: &Context<Self>) -> Stateful<Div> {
-    let button =
-      Eye::track(i + 2, Some(track), track.hidden).button(self, ("scene-visible", i + 2), cx);
+    let button = Eye::track(i + 2, Some(track), track.hidden, self.layer_filter()).button(
+      self,
+      ("scene-visible", i + 2),
+      cx,
+    );
     if i == 0 {
       measured(self, "scene-track-eye", button)
     } else {
@@ -183,8 +182,14 @@ impl Review {
     cx: &Context<Self>,
   ) -> Stateful<Div> {
     let (eye, index) = match row.layer {
-      Some((t, p)) => (Eye::placement(row.number, t, p, self.scene_time()), i + 1),
-      None => (Eye::track(1, None, stage.primary.hidden), 0),
+      Some((t, p)) => (
+        Eye::placement(row.number, t, p, self.scene_time(), self.layer_filter()),
+        i + 1,
+      ),
+      None => (
+        Eye::track(1, None, stage.primary.hidden, self.layer_filter()),
+        0,
+      ),
     };
     let button = eye
       .button(self, ("layer-eye", index), cx)
@@ -215,12 +220,15 @@ impl Review {
       && self.layer_comparison().is_none()
       && self.output_comparison().is_none()
       && self.solo_tracks().is_empty()
-      && self
-        .tape
-        .recipe
-        .scene
-        .as_deref()
-        .is_some_and(|stage| stage.all_hidden_at(self.scene_time()))
+      && self.tape.recipe.scene.as_deref().is_some_and(|stage| {
+        let filter = self.layer_filter();
+        let at = self.scene_time();
+        filter.track_hidden("primary", stage.primary.hidden)
+          && stage
+            .tracks
+            .iter()
+            .all(|t| t.at(at).is_none_or(|p| filter.hidden(t, p)))
+      })
   }
 
   pub(in crate::review) fn hidden_layers_button(

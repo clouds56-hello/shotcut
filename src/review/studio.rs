@@ -394,7 +394,8 @@ impl Review {
     // Choosing a different monitor leaves the temporary render comparison.
     // Holding the original only hides it until the key is released.
     self.tape.output_comparison = None;
-    self.tape.layers.solo_tracks.clear();
+    self.tape.layers.filter.solo_tracks.clear();
+    self.tape.layers.confirm_visibility = false;
     self.switch_monitor(view, cx);
   }
 
@@ -657,7 +658,7 @@ impl Review {
     };
     match build() {
       Ok(mut monitor) => {
-        monitor.solo_tracks = self.solo_tracks().to_vec();
+        monitor.layer_filter = self.layer_filter().clone();
         monitor.frames = self
           .versions
           .as_ref()
