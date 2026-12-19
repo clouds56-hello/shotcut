@@ -364,6 +364,7 @@ impl Review {
     }
     let outside = pin.is_some_and(|p| !p.range.contains(&self.scene_time()));
     let isolated = layer.is_some() && pin.is_none() && contribution.is_none() && !gap;
+    let check_input = pin.is_none() && contribution.is_none() && !gap;
     let label = if isolated && self.show_layer_alpha() {
       format!("Alpha · {label}")
     } else {
@@ -399,16 +400,16 @@ impl Review {
             .text_size(px(11.))
             .text_color(rgb(if active { ACCENT } else { TEXT }))
             .child(
-              if let Some((index, _)) = layer
-                && !active
-                && isolated
-                && self.show_layer_alpha()
+              if !active && check_input && (self.show_layer_alpha() || self.tape.layers.continuity)
               {
-                self.alpha_header(label, index + 2, width * 0.5, cx)
+                self.scan_header(label, layer.map_or(1, |(i, _)| i + 2), width * 0.5, cx)
               } else {
                 super::view::info(label)
               },
             )
+            .when(!active && check_input, |d| {
+              d.children(self.continuity_button(cx))
+            })
             .when(!active && isolated, |d| {
               d.child(self.layer_background_buttons(cx))
             })

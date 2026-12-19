@@ -2,6 +2,7 @@
 //! pass the same scene to the compositor. FFmpeg only handles codecs and muxing.
 mod cache;
 pub(crate) mod clock;
+pub(crate) mod continuity;
 mod coverage;
 pub(crate) use coverage::Coverage;
 mod decode;

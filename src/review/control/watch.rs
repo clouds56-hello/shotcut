@@ -236,16 +236,20 @@ fn view_token(state: &Value) -> String {
     ))
   };
   let fixed = view["fixed_playhead"] == true;
-  if state["playing"] == true && (fixed || view["layer_alpha"].is_object()) {
+  if state["playing"] == true
+    && (fixed || view["layer_alpha"].is_object() || view["layer_continuity"].is_object())
+  {
     let mut stable = view.clone();
     if fixed {
       stable["viewport"] = Value::Null;
     }
     // Advancing the red cursor does not change the reviewed interval.
     // Keep status, placement and gap changes observable during playback.
-    if let Some(scan) = stable.get_mut("layer_alpha").and_then(Value::as_object_mut) {
-      scan.remove("sample_ms");
-      scan.remove("coverage");
+    for (key, value) in [("layer_alpha", "coverage"), ("layer_continuity", "delta")] {
+      if let Some(scan) = stable.get_mut(key).and_then(Value::as_object_mut) {
+        scan.remove("sample_ms");
+        scan.remove(value);
+      }
     }
     token(&stable)
   } else {
@@ -331,6 +335,22 @@ mod tests {
     let paused = view_token(&state);
     state["mesh"]["placement"]["frame_ms"] = json!(166);
     assert_ne!(view_token(&state), paused);
+  }
+
+  #[test]
+  fn playing_changes_only_wake_for_new_results_or_a_different_input() {
+    let mut state = json!({"playing":true,"view":{"layer_continuity":{
+      "shot_id":"one","sample_ms":200,"delta":1.2,"changes":[]
+    }}});
+    let first = view_token(&state);
+    state["view"]["layer_continuity"]["sample_ms"] = json!(233);
+    state["view"]["layer_continuity"]["delta"] = json!(3.2);
+    assert_eq!(first, view_token(&state));
+    state["view"]["layer_continuity"]["changes"] = json!([{"start_ms":66}]);
+    assert_ne!(first, view_token(&state));
+    let first = view_token(&state);
+    state["view"]["layer_continuity"]["shot_id"] = json!("two");
+    assert_ne!(first, view_token(&state));
   }
 
   #[test]

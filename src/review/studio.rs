@@ -23,6 +23,7 @@ use super::*;
 use crate::render::{self, Side, View};
 use crate::session::PlaybackResolution;
 use monitor::Monitor;
+pub(super) use monitor::display_image;
 pub(super) use readout::speed_label;
 use std::{ops::Range, os::unix::fs::DirBuilderExt};
 

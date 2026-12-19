@@ -1,7 +1,7 @@
 //! The inspector and socket both commit a whole batch through the existing
 //! edit recipe. A layer selection or a source preview never creates a revision.
-mod alpha;
-pub(super) use alpha::AlphaScan;
+mod scan;
+pub(super) use scan::Inspections;
 mod annotation;
 mod background;
 mod compare;
@@ -37,6 +37,13 @@ const MAX_SCENE_EDITS: usize = 512;
 enum Request {
   List,
   Visibility,
+  Continuity {
+    placement_id: Option<String>,
+    shot_id: Option<String>,
+    time_ms: Option<u64>,
+    #[serde(default)]
+    refresh: bool,
+  },
   Placements {
     #[serde(default)]
     pool: bool,
@@ -306,6 +313,12 @@ impl Review {
         "timeline_id":view.timeline_id(),"effects_id":control::fingerprint(current),
         "scene":current.scene.as_deref().cloned().unwrap_or_default()
       })),
+      Request::Continuity {
+        placement_id,
+        shot_id,
+        time_ms,
+        refresh,
+      } => self.inspect_continuity(parked, placement_id, shot_id, time_ms, refresh, cx),
       Request::Visibility => {
         let ranges = view.tape.hidden_ranges();
         Ok(

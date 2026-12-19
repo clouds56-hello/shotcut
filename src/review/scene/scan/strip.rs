@@ -14,18 +14,15 @@ fn opacity(fraction: f32) -> String {
   }
 }
 
-fn index_at(fraction: f32, n: usize) -> usize {
-  ((fraction.clamp(0., 1.) * n as f32) as usize).min(n - 1)
-}
-
 fn plot(
   data: &Readings,
   current: Option<usize>,
   area: Rc<Cell<Option<Bounds<Pixels>>>>,
 ) -> impl IntoElement + use<> {
   let samples = data.values.clone();
-  let gaps = data.gaps.clone();
-  let peak = samples.iter().copied().fold(0.02, f32::max);
+  let markers = data.markers.clone();
+  let floor = if data.report.is_some() { 3. } else { 0.02 };
+  let peak = samples.iter().copied().fold(floor, f32::max);
   canvas(
     move |bounds, _, _| area.set(Some(bounds)),
     move |bounds, (), window, _| {
@@ -47,7 +44,7 @@ fn plot(
           column(px_at(i), px_at(i + 1), h, ACCENT, window);
         }
       }
-      for gap in gaps {
+      for gap in markers {
         let x = px_at(gap.start);
         column(
           x,
@@ -70,18 +67,18 @@ fn plot(
 
 enum Destination {
   Frame(usize),
-  Gap(bool),
+  Marker(bool),
 }
 
 impl Review {
-  fn visit_alpha(
+  fn visit_input_sample(
     &mut self,
     scan_id: &Arc<AtomicBool>,
     destination: Destination,
     w: &mut Window,
     cx: &mut Context<Self>,
   ) {
-    let Some(target) = self.alpha_target() else {
+    let Some(target) = self.input_target() else {
       return;
     };
     let Some(scan) = self
@@ -94,8 +91,8 @@ impl Review {
     let span = &target.span;
     let index = match destination {
       Destination::Frame(i) => Some(i),
-      Destination::Gap(forward) => {
-        data.gap(span.index(self.scene_time()).unwrap_or_default(), forward)
+      Destination::Marker(forward) => {
+        data.marker(span.index(self.scene_time()).unwrap_or_default(), forward)
       }
     };
     if let Some(i) = index.filter(|&i| i < data.values.len()) {
@@ -106,20 +103,22 @@ impl Review {
     }
   }
 
-  pub(in crate::review::scene) fn alpha_header(
+  pub(in crate::review::scene) fn scan_header(
     &self,
     title: String,
     track: usize,
     width: Pixels,
     cx: &Context<Self>,
   ) -> Div {
-    let Some(target) = self.alpha_target() else {
+    let Some(target) = self.input_target() else {
       return view::info(title);
     };
-    let label = if width < px(300.) {
-      "α".into()
+    let changes = target.mode == Mode::Continuity;
+    let sign = if changes { "Δ" } else { "α" };
+    let label = if width < px(300.) && track != 1 {
+      sign.into()
     } else {
-      format!("α · V{track}")
+      format!("{sign} · V{track}")
     };
     let status = |message: &str| view::info(format!("{label}   {message}")).text_color(rgb(MUTED));
     let Some(scan) = self.scan_for(&target) else {
@@ -138,35 +137,78 @@ impl Review {
     let span = &scan.target.span;
     let current = span.index(self.scene_time());
     let value = current
-      .map(|i| opacity(data.values[i]))
+      .filter(|&i| !changes || i + span.visible().start != 0)
+      .map(|i| {
+        if changes {
+          format!("{:.1}", data.values[i])
+        } else {
+          opacity(data.values[i])
+        }
+      })
       .unwrap_or_else(|| "—".into());
     let area = Rc::new(Cell::new(None::<Bounds<Pixels>>));
     let count = data.values.len();
-    let jumps = data.gaps.len();
+    let jumps = data.markers.len();
     let job = scan.cancel.clone();
-    let zone = if span.clipped { "Excerpt" } else { "Placement" };
-    let gap_label = format!("{jumps} gap{}", if jumps == 1 { "" } else { "s" });
-    let summary = if data.values.iter().all(|&v| v == 0.) {
+    let zone = if span.clipped {
+      "Excerpt"
+    } else if track == 1 {
+      "Shot"
+    } else {
+      "Placement"
+    };
+    let noun = if changes { "change" } else { "gap" };
+    let marker_label = format!("{jumps} {noun}{}", if jumps == 1 { "" } else { "s" });
+    let summary = if changes {
+      if jumps == 0 {
+        "No brief returns detected".into()
+      } else {
+        format!("{marker_label} to check in gold")
+      }
+    } else if data.values.iter().all(|&v| v == 0.) {
       "Transparent throughout".into()
     } else if jumps == 0 {
       "No internal gaps".into()
     } else {
-      format!("{gap_label} in gold")
+      format!("{marker_label} in gold")
     };
     let sample = current
       .map(|i| format_time(span.time(i)))
       .unwrap_or_else(|| "—".into());
+    let metric = if changes {
+      "Mean change from the preceding frame"
+    } else {
+      "Mean alpha on frame"
+    };
     let tooltip = format!(
-      "{title}\n{zone}  {} – {}  ·  {count} frames\nMean alpha on frame {sample}  ·  {value}\n{summary}  ·  Click to inspect a frame",
+      "{title}\n{zone}  {} – {}  ·  {count} frames\n{metric}  {sample}  ·  {value}\n{summary}  ·  Click to inspect a frame",
       format_time(span.time(0)),
       format_time(span.time(count - 1))
     );
+    let graph_id = if changes {
+      "change-strip"
+    } else {
+      "alpha-strip"
+    };
     let graph = div()
-      .id("alpha-strip")
+      .id(graph_id)
       .role(gpui::Role::Slider)
-      .aria_label("Seek in input alpha")
+      .aria_label(if changes {
+        "Seek in input frame changes"
+      } else {
+        "Seek in input alpha"
+      })
       .aria_description(tooltip.clone())
-      .tooltip(hint(tooltip))
+      .when(changes, |d| {
+        d.tooltip(neighbors::tip(
+          cx.entity().downgrade(),
+          job.clone(),
+          Some(area.clone()),
+          title.clone(),
+          tooltip.clone(),
+        ))
+      })
+      .when(!changes, |d| d.tooltip(hint(tooltip)))
       .flex_1()
       .min_w(px(0.))
       .h(px(18.))
@@ -176,14 +218,19 @@ impl Review {
       .cursor_pointer()
       .child(plot(data, current, area.clone()))
       .on_click(cx.listener(move |v, e: &gpui::ClickEvent, w, cx| {
-        let Some(b) = area.get().filter(|b| b.size.width > px(0.)) else {
+        let Some(i) = neighbors::frame_at_pointer(&area, e.position(), count) else {
           return;
         };
-        let i = index_at((e.position().x - b.left()) / b.size.width, count);
-        v.visit_alpha(&job, Destination::Frame(i), w, cx)
+        v.visit_input_sample(&job, Destination::Frame(i), w, cx)
       }));
-    let compact = width < px(330.);
-    let blank = current.is_some_and(|i| data.values[i] == 0.);
+    let compact = width < px(if track == 1 { 210. } else { 354. });
+    let marked = current.is_some_and(|i| {
+      if changes {
+        data.markers.iter().any(|r| r.contains(&i))
+      } else {
+        data.values[i] == 0.
+      }
+    });
     div()
       .flex()
       .flex_1()
@@ -192,30 +239,51 @@ impl Review {
       .gap_1()
       .pr_1()
       .child(div().flex_none().child(label))
-      .child(measured(self, "alpha-strip", graph))
+      .child(measured(self, graph_id, graph))
       .when(!compact, |d| {
         d.child(
           div()
             .flex_none()
             .w(px(40.))
             .text_right()
-            .text_color(rgb(if blank { GOLD } else { TEXT }))
+            .text_color(rgb(if marked { GOLD } else { TEXT }))
             .child(value),
         )
       })
       .when(jumps > 0, |d| {
         let job = scan.cancel.clone();
-        let count_label = format!(
-          "{jumps} internal gap{} in input alpha",
-          if jumps == 1 { "" } else { "s" }
-        );
-        let tip = format!("{count_label}\nGo to the next gap · Shift-click for previous");
+        let (id, name, description) = if changes {
+          (
+            "change-next",
+            "Go to next short change",
+            format!("{marker_label} to check · A change may be intentional"),
+          )
+        } else {
+          (
+            "alpha-next",
+            "Go to next gap in input alpha",
+            format!(
+              "{jumps} internal gap{} in input alpha",
+              if jumps == 1 { "" } else { "s" }
+            ),
+          )
+        };
+        let tip = format!("{description}\nGo to the next {noun} · Shift-click for previous");
         let button = div()
-          .id("alpha-next")
+          .id(id)
           .role(gpui::Role::Button)
-          .aria_label("Go to next gap in input alpha")
+          .aria_label(name)
           .aria_description(tip.clone())
-          .tooltip(hint(tip))
+          .when(changes, |d| {
+            d.tooltip(neighbors::tip(
+              cx.entity().downgrade(),
+              job.clone(),
+              None,
+              title.clone(),
+              tip.clone(),
+            ))
+          })
+          .when(!changes, |d| d.tooltip(hint(tip)))
           .flex()
           .items_center()
           .justify_center()
@@ -227,16 +295,57 @@ impl Review {
           .rounded(px(3.))
           .hover(|d| d.bg(rgb(0x594a34)))
           .text_color(rgb(GOLD))
-          .child(if width >= px(385.) {
-            gap_label
+          .child(if width >= px(412.) {
+            marker_label
           } else {
             jumps.to_string()
           })
           .child(Icon::Next.glyph(GOLD).size(px(14.)))
           .on_click(cx.listener(move |v, e: &gpui::ClickEvent, w, cx| {
-            v.visit_alpha(&job, Destination::Gap(!e.modifiers().shift), w, cx)
+            v.visit_input_sample(&job, Destination::Marker(!e.modifiers().shift), w, cx)
           }));
-        d.child(measured(self, "alpha-next", button))
+        d.child(measured(self, id, button))
       })
+  }
+
+  pub(in crate::review::scene) fn continuity_button(
+    &self,
+    cx: &Context<Self>,
+  ) -> Option<Stateful<Div>> {
+    if self.layer_comparison()? != "primary" {
+      let track = self.layer_comparison()?;
+      let p = self
+        .tape
+        .recipe
+        .scene
+        .as_deref()?
+        .tracks
+        .iter()
+        .find(|t| t.id == track)?
+        .at(self.scene_time())?;
+      if !self.moving_input(p, Mode::Continuity) {
+        return None;
+      }
+    }
+    let active = self.tape.layers.continuity;
+    let button = icon_button(
+      "input-changes",
+      Icon::Continuity,
+      active,
+      if active {
+        "Hide frame changes"
+      } else {
+        "Inspect frame changes    Pause to check for brief jumps in color or transparency"
+      },
+    )
+    .w(px(22.))
+    .h(px(22.))
+    .mx(px(2.))
+    .on_click(cx.listener(|v, _, w, cx| {
+      v.tape.layers.continuity = !v.tape.layers.continuity;
+      v.focus_player(w, cx);
+      cx.notify();
+    }));
+    Some(measured(self, "input-changes", button))
   }
 }

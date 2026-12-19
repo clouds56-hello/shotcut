@@ -623,7 +623,12 @@ impl Review {
     if let Some(id) = control.strip_prefix("hover-")
       && (matches!(
         id,
-        "scene-track-first" | "scene-track-second" | "scene-track-last" | "v1-shot"
+        "scene-track-first"
+          | "scene-track-second"
+          | "scene-track-last"
+          | "v1-shot"
+          | "change-strip"
+          | "change-next"
       ) || id.starts_with("shots-jump-"))
     {
       let position = if id == "v1-shot" {
@@ -674,6 +679,7 @@ impl Review {
         | "v1-marker-first"
         | "hidden-ranges"
         | "alpha-next"
+        | "change-next"
         | "scene-primary-eye"
         | "scene-track-eye"
         | "scene-eye"

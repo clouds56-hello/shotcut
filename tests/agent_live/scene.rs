@@ -7,6 +7,9 @@ mod alpha;
 #[path = "scene/camera.rs"]
 mod camera;
 #[cfg(feature = "visual-tests")]
+#[path = "scene/continuity.rs"]
+mod continuity;
+#[cfg(feature = "visual-tests")]
 #[path = "scene/gap.rs"]
 mod gap;
 #[path = "scene/inputs.rs"]

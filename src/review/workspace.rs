@@ -508,7 +508,7 @@ impl Render for Review {
       self.restore_source_viewer(source, window, cx);
     }
     self.viewer.clear_frame();
-    self.request_layer_alpha(cx);
+    self.request_input_scan(cx);
     if self.mesh.is_some() {
       self.control.rendered(self.agent_pending());
       return self.mesh_page(window, cx);

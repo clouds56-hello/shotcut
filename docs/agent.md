@@ -374,6 +374,25 @@ For a ready scan, `placement_id`, `start_ms`, exclusive `end_ms` and `frame_coun
 
 `fully_transparent` describes the sampled interval. Each entry in `gaps` has a `start_ms` and exclusive `end_ms` for clear frames bounded on both sides by visible frames. These intervals can include intentional changes. Seek to a start time to inspect one. An unreadable input has no coverage or gaps. The scan never marks or edits the sequence.
 
+### Inspect brief changes within a shot or layer
+
+Check `capabilities.layer_continuity` and `capabilities.scene_actions`. The pulse button above an isolated input opens the [frame change graph](scene.md). Read `state.view.layer_continuity` for its interval and status. As with the alpha graph, the view cursor reports completed scans. A paused seek updates `sample_ms` and `delta`. A change of swatch affects the picture only. The graph always measures both color and transparency.
+
+For a private check without seeking, pausing playback or changing either monitor, send one of these requests.
+
+```json
+{"op":"scene","action":"continuity","placement_id":"foreground"}
+{"op":"scene","action":"continuity","shot_id":"crossing","target_sequence":"alternate"}
+```
+
+Supply one ID. A placement uses its own clock before the parent transform, mask and look. A primary shot uses its dominant interval with the same retiming, looks and transitions as V1 before the upper layers and output look. Poll the same request while `status` is `scanning`. The agent has one independent check at a time. A different request replaces the previous interval. If a file becomes available after an `unavailable` result, add `refresh:true` once. An edit invalidates the result. Compare `timeline_id` before using it to guide an edit.
+
+The report includes `sequence_id`, `fps`, `sample_size`, `start_ms`, exclusive `end_ms`, `frame_count` and `partial`. Long inputs are read in pages of up to ten seconds. Use `time_ms` to choose a page or pass the preceding page's `next_ms` until it is null. The default is the first page. Each event belongs to the page of its first changed frame. Neighboring pictures can extend beyond that page within the same input.
+
+A ready response contains `deltas` in output frame order. The first frame of an input has no preceding picture and reads null. Each later value is the mean over the fitted 128 × 72 image of the larger of the absolute alpha difference and mean absolute difference of premultiplied RGB, on a 0–255 scale. Use the absolute sequence frame grid when mapping indices to time.
+
+Each entry in `changes` gives the changed interval, `frame_count`, `before_ms`, `after_ms`, `kind`, `peak` and a normalized input rectangle `region:[left,top,right,bottom]`. A `transparent` entry is a short hole between visible samples. A `return` indicates a local or overall jump that reverses within two frames, judged against nearby motion. The rectangle and peak are estimates from 8 × 8 tiles. Check the neighbors in context. Intentional flashes may trigger a mark and subtle, sustained or fast-moving changes can escape detection.
+
 ### Jog by frames
 
 Check `capabilities.jog` for the accepted signed frame count. Positive values move forward and negative values move backward. Use a nonzero integer and wait for each seek to settle.

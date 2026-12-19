@@ -274,14 +274,15 @@ impl LayerInput {
     )
   }
 
-  // Sample the untransformed input on the sequence's output grid. A reversed
-  // clock or a loop should still use a single forward decoder. Reduce each
-  // picture immediately, without keeping a strip of decoded frames in RAM.
-  pub(crate) fn alpha_coverage(
+  // Reduce isolated frames as the decoder advances. The result stays on
+  // the output clock even across reversed keys, holds and repeated inputs.
+  pub(super) fn inspect<T: Clone>(
     &self,
     frames: Range<u64>,
+    width: u32,
     stop: &AtomicBool,
-  ) -> Result<Vec<f32>, String> {
+    reduce: impl Fn(&Frame) -> T,
+  ) -> Result<Vec<T>, String> {
     check(stop)?;
     let p = &self.stage.tracks[0].placements[0];
     let duration = self.bindings.entries[&p.id].duration;
@@ -292,19 +293,33 @@ impl LayerInput {
       samples.push((p.time.source_ms(local, duration), time, samples.len()));
     }
     samples.sort_unstable_by(|a, b| a.0.total_cmp(&b.0));
-    let (w, h) = dimensions(256)?;
+    let (w, h) = dimensions(width)?;
     let mut mixer = Mixer::new(&self.bindings, w, h, false)?;
-    let mut values = vec![0.; samples.len()];
-    let mut previous = None;
+    let mut values = Vec::with_capacity(samples.len());
+    let mut previous: Option<(f64, T)> = None;
     for (source, time, i) in samples {
       check(stop)?;
-      if let Some((at, value)) = previous
-        && source == at
+      if let Some((at, value)) = &previous
+        && source == *at
       {
-        values[i] = value;
+        values.push((i, value.clone()));
         continue;
       }
       let frame = mixer.draw(&self.stage, time, None, true, stop)?;
+      let value = reduce(&frame);
+      previous = Some((source, value.clone()));
+      values.push((i, value));
+    }
+    values.sort_unstable_by_key(|(i, _)| *i);
+    Ok(values.into_iter().map(|(_, value)| value).collect())
+  }
+
+  pub(crate) fn alpha_coverage(
+    &self,
+    frames: Range<u64>,
+    stop: &AtomicBool,
+  ) -> Result<Vec<f32>, String> {
+    self.inspect(frames, 256, stop, |frame| {
       let sum: u32 = frame
         .bgra
         .as_chunks::<4>()
@@ -312,10 +327,7 @@ impl LayerInput {
         .iter()
         .map(|p| u32::from(p[3]))
         .sum();
-      let value = sum as f32 / (w * h * 255) as f32;
-      values[i] = value;
-      previous = Some((source, value));
-    }
-    Ok(values)
+      sum as f32 / (frame.width * frame.height * 255) as f32
+    })
   }
 }

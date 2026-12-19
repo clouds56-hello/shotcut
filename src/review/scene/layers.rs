@@ -28,6 +28,8 @@ pub(in crate::review) struct LayerBookmark {
   contribution: bool,
   #[serde(skip_serializing_if = "background::Background::is_grid")]
   background: background::Background,
+  #[serde(skip_serializing_if = "std::ops::Not::not")]
+  continuity: bool,
 }
 
 #[derive(Default)]
@@ -48,6 +50,7 @@ pub(in crate::review) struct Selection {
   pub(in crate::review) confirm_visibility: bool,
   pub(super) contribution: bool,
   pub(super) background: background::Background,
+  pub(super) continuity: bool,
   pub(super) pin_preview: Option<Box<super::compare::PinPreview>>,
   selected: Option<String>,
   list: gpui::ScrollHandle,
@@ -98,6 +101,7 @@ impl Selection {
       solo_tracks: self.filter.solo_tracks.clone(),
       contribution: self.contribution,
       background: self.background,
+      continuity: self.continuity,
     }
   }
 
@@ -106,6 +110,7 @@ impl Selection {
     self.show_all = saved.show_all;
     self.properties = saved.properties;
     self.background = saved.background;
+    self.continuity = saved.continuity;
     self.contribution = saved.contribution;
     self.selected = saved.selected.clone();
     self.filter.solo_tracks.clone_from(&saved.solo_tracks);
@@ -326,6 +331,14 @@ impl Review {
   }
 
   pub(in crate::review) fn layer_input(&self, p: &Placement) -> Option<crate::render::LayerInput> {
+    self.bound_input(&self.tape, p)
+  }
+
+  pub(super) fn bound_input(
+    &self,
+    tape: &tape::SourceTape,
+    p: &Placement,
+  ) -> Option<crate::render::LayerInput> {
     // A direct source has one binding. Building two maps of the entire
     // project for each visible poster makes dense tracks slow to open.
     let clips = match &p.source {
@@ -337,11 +350,11 @@ impl Review {
     };
     crate::render::LayerInput::new(
       p,
-      self.tape.duration(),
+      tape.duration(),
       clips,
       self.source_dir.as_deref()?,
       &self.clips_dir,
-      self.tape.sequence_id.as_deref(),
+      tape.sequence_id.as_deref(),
     )
     .ok()
   }
