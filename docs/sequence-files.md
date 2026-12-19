@@ -55,6 +55,8 @@ To play one document after moving it, use `./target/debug/clip-review --sequence
 
 The default check hashes the size, offsets and bytes of 16 evenly spaced 128 KiB windows including the first and last blocks. A file up to 2 MiB is read in full. This caps sampled reads at 2 MiB per candidate. The result can miss changes between windows. A matching sample establishes a quick match only.
 
+Opening a project checks independent files in small groups using up to four readers. Sequences that share a recording must agree on its size, quick fingerprint and any available full digests. Reuse requires the same unchanged file. Embedded artwork, stills, music and LUTs always receive a full SHA-256 check. The viewer compares local copies byte for byte, restores missing resources and leaves conflicting files untouched.
+
 For a complete comparison, run `./target/debug/clip-review verify --project ./local/cuts/project.cutproj --full`. This reads every referenced source and compares its SHA-256 against the recorded digest. It requires a full digest for every file. Sources added during normal editing have quick fingerprints. The CLI shares checks across sequences within a single run. Per-sequence `bytes_read` counts only the source bytes read for that sequence during this run.
 
 ## Working with history

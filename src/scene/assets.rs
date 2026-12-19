@@ -155,7 +155,20 @@ thread_local! {
   static VERIFIED: RefCell<Verified> = RefCell::new(Verified::default());
 }
 
+// An extracted scene copy was just compared byte-for-byte with the checked
+// document payload. Reuse that result only while the same file is unchanged.
+pub(crate) fn remember_verified(hash: &str, stamp: String) {
+  VERIFIED.with_borrow_mut(|cache| cache.remember(hash, stamp));
+}
+
 impl Verified {
+  fn remember(&mut self, hash: &str, stamp: String) {
+    if self.files.len() >= 8192 {
+      self.files.clear();
+    }
+    self.files.insert(hash.to_owned(), stamp);
+  }
+
   fn check(&mut self, root: &Path, dir: &Path, hash: &str, ext: &str) -> Result<()> {
     let p = path(dir, hash, ext)?;
     // Always stat the file itself. A link to a once valid payload must fail.
@@ -165,18 +178,27 @@ impl Verified {
         fingerprint(root, &p, false)? == hash,
         "Missing or changed scene resource."
       );
-      if self.files.len() >= 8192 {
-        self.files.clear();
-      }
-      self.files.insert(hash.to_owned(), stamp);
+      self.remember(hash, stamp);
     }
     Ok(())
   }
 
-  fn motion(&mut self, dir: &Path, animation: &Animation) -> Result<()> {
-    // A manifest digest alone does not cover the placement's controls.
-    if self.animations.get(&animation.manifest) != Some(animation) {
-      crate::mesh::Animator::validate(dir, animation)?;
+  fn check_motion(&mut self, stage: &Stage, dir: &Path) -> Result<()> {
+    // The same manifest can be placed more than once with distinct controls.
+    let mut pending = Vec::new();
+    let mut seen = HashMap::new();
+    stage.walk(&mut |source| {
+      if let Source::Animation { animation } = source
+        && self.animations.get(&animation.manifest) != Some(animation)
+        && seen.insert(&animation.manifest, animation) != Some(animation)
+      {
+        pending.push(animation);
+      }
+    });
+    crate::library::storage::check_files(&pending, |a| {
+      crate::mesh::Animator::validate(dir, a).map(|_| ())
+    })?;
+    for animation in pending {
       if self.animations.len() >= 512 {
         self.animations.clear();
       }
@@ -218,15 +240,7 @@ impl Stage {
       for &(hash, ext) in &resources {
         cache.check(root, &dir, hash, ext)?;
       }
-      let mut result = Ok(());
-      self.walk(&mut |s| {
-        if result.is_ok()
-          && let Source::Animation { animation } = s
-        {
-          result = cache.motion(&dir, animation);
-        }
-      });
-      result
+      cache.check_motion(self, &dir)
     })?;
     Ok(resources)
   }

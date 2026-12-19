@@ -1,5 +1,8 @@
 //! Camera originals stay external. Always check embedded photos, music and
 //! LUTs on extraction. Photo playback copies are disposable.
+mod copies;
+pub(super) use copies::extract;
+
 use super::*;
 use crate::library::Clip;
 pub(super) use crate::library::storage::{fingerprint, folder};
@@ -8,7 +11,7 @@ use crate::library::{
   storage::{filename, hash_file, hex, stamp, valid_digest},
 };
 use sha2::{Digest, Sha256};
-use std::io::{Read, Seek, SeekFrom, Write};
+use std::io::{Read, Seek, SeekFrom};
 
 // Include the byte length and offsets in a versioned digest. The first
 // and last windows cover container headers and trailers; short inputs
@@ -102,30 +105,6 @@ pub(super) fn asset_path(root: &Path, key: &str, kind: &str) -> Result<PathBuf> 
     _ => bail!("Unsupported resource"),
   };
   Ok(dir.join(name))
-}
-
-pub(super) fn extract(db: &Connection, root: &Path) -> Result<()> {
-  let mut statement = db.prepare("SELECT key,kind,data FROM assets")?;
-  let mut rows = statement.query([])?;
-  while let Some(row) = rows.next()? {
-    let key: String = row.get(0)?;
-    let kind: String = row.get(1)?;
-    let path = asset_path(root, &key, &kind)?;
-    let data = row.get_ref(2)?.as_blob()?;
-    let digest = hex(Sha256::new().chain_update(data));
-    ensure!(key.starts_with(&digest), "Corrupt embedded resource");
-    if path.symlink_metadata().is_ok() {
-      ensure!(
-        path.symlink_metadata()?.is_file() && hash_file(&path)? == digest,
-        "Conflicting local resource. Check the media or LUT cache"
-      );
-    } else {
-      let mut tmp = tempfile::NamedTempFile::new_in(path.parent().unwrap())?;
-      tmp.write_all(data)?;
-      tmp.persist_noclobber(path)?;
-    }
-  }
-  Ok(())
 }
 
 // Colons and slashes cannot occur in recording basenames. Two imported
@@ -282,7 +261,7 @@ pub(super) enum Check {
   Quick,
   Full,
 }
-pub(super) type Matches = HashMap<String, (String, Option<String>, PathBuf)>;
+pub(super) type Matches = HashMap<String, LinkedSource>;
 
 pub(super) fn register_full(db: &Connection, root: &Path, sources: &Path) -> Result<()> {
   let mut query = db.prepare("SELECT name,quick_v1 FROM sources")?;
@@ -300,6 +279,97 @@ pub(super) fn register_full(db: &Connection, root: &Path, sources: &Path) -> Res
   Ok(())
 }
 
+struct Fingerprints {
+  bytes: u64,
+  hash: String,
+  full: Option<String>,
+}
+
+pub(super) struct LinkedSource {
+  fingerprints: Fingerprints,
+  path: PathBuf,
+  stamp: Option<String>,
+}
+
+impl LinkedSource {
+  fn reuse(&mut self, next: Fingerprints) -> Result<bool> {
+    let known = &mut self.fingerprints;
+    ensure!(
+      known.bytes == next.bytes
+        && known.hash == next.hash
+        && (known.full.is_none() || next.full.is_none() || known.full == next.full),
+      "Conflicting source fingerprints"
+    );
+    // Keep a full digest learned after a quick-only document. A third
+    // sequence must agree with it even when the first had none.
+    if known.full.is_none() {
+      known.full = next.full;
+    }
+    let current = if self.path.is_file() {
+      Some(stamp(&self.path)?)
+    } else {
+      None
+    };
+    ensure!(current == self.stamp, "Source changed during verification");
+    Ok(current.is_some())
+  }
+}
+
+impl Fingerprints {
+  fn check(&self, candidate: &Path, mode: Check, read: &mut u64) -> Result<Option<String>> {
+    if !candidate.is_file() || candidate.metadata()?.len() != self.bytes {
+      return Ok(None);
+    }
+    let original = stamp(candidate)?;
+    *read += self.bytes.min(BUDGET);
+    if quick(candidate)? != self.hash {
+      return Ok(None);
+    }
+    if mode == Check::Full {
+      *read += self.bytes;
+      if Some(hash_file(candidate)?) != self.full {
+        return Ok(None);
+      }
+    }
+    ensure!(
+      stamp(candidate)? == original,
+      "Source changed during verification"
+    );
+    Ok(Some(original))
+  }
+
+  fn locate(
+    &self,
+    name: &str,
+    expected: &Path,
+    sources: &Path,
+    mode: Check,
+  ) -> Result<(PathBuf, Option<String>, u64)> {
+    let mut read = 0;
+    if let Some(stamp) = self.check(expected, mode, &mut read)? {
+      return Ok((expected.to_owned(), Some(stamp), read));
+    }
+    let recording = !name.starts_with("image:");
+    if recording && sources.is_dir() {
+      for item in fs::read_dir(sources)? {
+        let entry = item?;
+        let path = entry.path();
+        if entry.file_type()?.is_file()
+          && path != expected
+          && let Some(stamp) = self.check(&path, mode, &mut read)?
+        {
+          return Ok((path, Some(stamp), read));
+        }
+      }
+    }
+    ensure!(
+      recording && mode == Check::Open && !expected.exists(),
+      "Media mismatch or missing source: {name}"
+    );
+    Ok((expected.to_owned(), None, read))
+  }
+}
+
 pub(super) fn match_sources(
   db: &Connection,
   root: &Path,
@@ -310,7 +380,7 @@ pub(super) fn match_sources(
   let mut stmt = db.prepare("SELECT name,bytes,quick_v1,sha256 FROM sources")?;
   let mut rows = stmt.query([])?;
   let mut files = 0;
-  let mut bytes_read = 0;
+  let mut pending = Vec::new();
   let mut full_available = 0;
   while let Some(row) = rows.next()? {
     let name: String = row.get(0)?;
@@ -348,58 +418,31 @@ pub(super) fn match_sources(
         "No full hash was recorded for {name}. Use quick verification"
       );
     }
-    if !matched.contains_key(&name) {
-      let mut path = None;
-      let mut matches = |candidate: &Path| -> Result<bool> {
-        if !candidate.is_file() || candidate.metadata()?.len() != bytes {
-          return Ok(false);
-        }
-        let original = stamp(candidate)?;
-        bytes_read += bytes.min(BUDGET);
-        if quick(candidate)? != hash {
-          return Ok(false);
-        }
-        if mode == Check::Full {
-          bytes_read += bytes;
-          if Some(hash_file(candidate)?) != full {
-            return Ok(false);
-          }
-        }
-        ensure!(
-          stamp(candidate)? == original,
-          "Source changed during verification"
-        );
-        Ok(true)
-      };
-      if matches(&expected)? {
-        path = Some(expected.clone());
-      }
-      if image.is_none() && path.is_none() && sources.is_dir() {
-        for item in fs::read_dir(sources)? {
-          let entry = item?;
-          if entry.file_type()?.is_file() && entry.path() != expected && matches(&entry.path())? {
-            path = Some(entry.path());
-            break;
-          }
-        }
-      }
-      ensure!(
-        path.is_some() || (image.is_none() && mode == Check::Open && !expected.exists()),
-        "Media mismatch or missing source: {name}"
-      );
-      matched.insert(
-        name.clone(),
-        (hash.clone(), full.clone(), path.unwrap_or(expected)),
-      );
+    let fingerprints = Fingerprints { bytes, hash, full };
+    if let Some(previous) = matched.get_mut(&name) {
+      files += usize::from(previous.reuse(fingerprints)?);
+    } else {
+      pending.push((name, expected, fingerprints));
     }
-    let (known, prior, linked) = &matched[&name];
+  }
+
+  // SQLite stays on this thread. The sources table has one row per name.
+  let checked = crate::library::storage::check_files(&pending, |(name, path, fingerprints)| {
+    fingerprints.locate(name, path, sources, mode)
+  })?;
+  let mut bytes_read = 0;
+  for ((name, _, fingerprints), (path, stamp, read)) in pending.into_iter().zip(checked) {
+    bytes_read += read;
+    files += usize::from(stamp.is_some());
+    let linked = LinkedSource {
+      fingerprints,
+      path,
+      stamp,
+    };
     ensure!(
-      *known == hash && (prior.is_none() || full.is_none() || prior == &full),
-      "Conflicting source fingerprints"
+      matched.insert(name, linked).is_none(),
+      "Duplicate source fingerprint"
     );
-    if linked.is_file() {
-      files += 1
-    }
   }
   Ok((files, bytes_read, full_available))
 }
@@ -421,7 +464,10 @@ pub(super) fn merge(
       id == clip.segment_id && name == source_key(&clip),
       "Invalid frozen clip identity"
     );
-    let (_, _, path) = matched.get(&name).context("Missing source fingerprint")?;
+    let path = &matched
+      .get(&name)
+      .context("Missing source fingerprint")?
+      .path;
     clip.linked_source = Some(if let Some(hash) = &clip.image_sha256 {
       inputs::prepare_movie(root, hash, path)?
     } else {
@@ -493,6 +539,94 @@ mod tests {
       assert_eq!(original, sample(&mut source, len).unwrap());
     }
   }
+  #[test]
+  fn shared_media_checks_file_size_and_late_full_digests() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let root = dir.path();
+    let path = root.join("one.mp4");
+    fs::write(&path, b"abc")?;
+    let db = Connection::open_in_memory()?;
+    db.execute_batch(include_str!("schema.sql"))?;
+    db.execute(
+      "INSERT INTO sources VALUES('one.mp4',3,?,NULL)",
+      [quick(&path)?],
+    )?;
+    let mut matched = Matches::new();
+    let mut check = || match_sources(&db, root, root, Check::Open, &mut matched);
+    assert_eq!(check()?, (1, 3, 0));
+    db.execute("UPDATE sources SET bytes=4", [])?;
+    assert!(
+      check()
+        .unwrap_err()
+        .to_string()
+        .contains("Conflicting source")
+    );
+    db.execute("UPDATE sources SET bytes=3, sha256=?", [hash_file(&path)?])?;
+    assert_eq!(check()?, (1, 0, 1));
+    db.execute("UPDATE sources SET sha256=?", ["0".repeat(64)])?;
+    assert!(
+      check()
+        .unwrap_err()
+        .to_string()
+        .contains("Conflicting source")
+    );
+    db.execute("UPDATE sources SET sha256=NULL", [])?;
+    fs::rename(&path, root.join("old.mp4"))?;
+    fs::write(&path, b"abc")?;
+    assert!(check().unwrap_err().to_string().contains("Source changed"));
+    Ok(())
+  }
+
+  #[test]
+  fn batch_matching_preserves_counts_offline_media_and_shared_links() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let root = dir.path();
+    let db = Connection::open_in_memory()?;
+    db.execute_batch(include_str!("schema.sql"))?;
+    let mut total = 0;
+    for i in 1..=19 {
+      let name = format!("take-{i}.mp4");
+      let path = root.join(&name);
+      let bytes = i * 1024;
+      fs::write(&path, vec![i as u8; bytes])?;
+      total += bytes as u64;
+      db.execute(
+        "INSERT INTO sources VALUES(?,?,?,?)",
+        (&name, bytes, quick(&path)?, hash_file(&path)?),
+      )?;
+    }
+    let renamed = root.join("renamed.mp4");
+    fs::rename(root.join("take-3.mp4"), &renamed)?;
+    let check = |mode, matched: &mut Matches| match_sources(&db, root, root, mode, matched);
+    let mut matched = Matches::new();
+    assert_eq!(check(Check::Quick, &mut matched)?, (19, total, 19));
+    assert_eq!(matched["take-3.mp4"].path, renamed);
+    assert_eq!(check(Check::Open, &mut matched)?, (19, 0, 19));
+    assert_eq!(
+      check(Check::Full, &mut Matches::new())?,
+      (19, total * 2, 19)
+    );
+
+    fs::remove_file(&renamed)?;
+    let mut offline = Matches::new();
+    assert_eq!(check(Check::Open, &mut offline)?, (18, total - 3072, 19));
+    assert_eq!(offline["take-3.mp4"].path, root.join("take-3.mp4"));
+    assert!(check(Check::Quick, &mut Matches::new()).is_err());
+    fs::write(root.join("take-3.mp4"), [0u8; 3072])?;
+    assert!(check(Check::Open, &mut Matches::new()).is_err());
+    db.execute(
+      "UPDATE sources SET quick_v1=? WHERE name='take-3.mp4'",
+      ["a".repeat(64)],
+    )?;
+    assert!(
+      check(Check::Open, &mut matched)
+        .unwrap_err()
+        .to_string()
+        .contains("Conflicting source")
+    );
+    Ok(())
+  }
+
   #[test]
   fn unsampled_edits_need_a_full_check_and_a_same_size_decoy_is_skipped() {
     let dir = tempfile::tempdir().unwrap();

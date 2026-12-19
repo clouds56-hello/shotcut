@@ -79,6 +79,42 @@ pub(crate) fn valid_digest(key: &str) -> bool {
   key.len() == 64 && key.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
+/// Verify independent files on a few readers. Keep results and failures in
+/// document order, and keep small checks on the caller's thread.
+pub(crate) fn check_files<T: Sync, R: Send>(
+  files: &[T],
+  check: impl Fn(&T) -> Result<R> + Sync,
+) -> Result<Vec<R>> {
+  use std::thread;
+  let run = |batch: &[T]| batch.iter().map(&check).collect::<Result<Vec<_>>>();
+  if files.len() < 8 {
+    return run(files);
+  }
+  let readers = thread::available_parallelism()
+    .map_or(1, usize::from)
+    .min(4);
+  let (first, rest) = files.split_at(files.len().div_ceil(readers));
+  thread::scope(|scope| {
+    let jobs = rest
+      .chunks(first.len())
+      .map(|batch| {
+        let job = thread::Builder::new().spawn_scoped(scope, move || run(batch));
+        (batch, job)
+      })
+      .collect::<Vec<_>>();
+    let mut results = run(first)?;
+    for (batch, job) in jobs {
+      results.extend(match job {
+        Ok(handle) => handle
+          .join()
+          .map_err(|_| anyhow::anyhow!("File check failed"))??,
+        Err(_) => run(batch)?,
+      });
+    }
+    Ok(results)
+  })
+}
+
 pub(crate) fn hash_file(path: &Path) -> Result<String> {
   let mut source = fs::File::open(path)?;
   let mut hash = Sha256::new();
@@ -129,6 +165,26 @@ pub(crate) fn filename(path: &Path) -> Result<&str> {
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  #[test]
+  fn file_checks_report_the_first_error_in_document_order() -> Result<()> {
+    for len in [0, 1, 7, 8, 15, 32, 101] {
+      let files: Vec<_> = (0..len).collect();
+      assert_eq!(check_files(&files, |n| Ok(*n))?, files);
+      if len >= 8 {
+        let first = len / 3;
+        let result = check_files(&files, |n| {
+          ensure!(*n != first && *n != len - 1, "failed at {n}");
+          Ok(())
+        });
+        assert_eq!(
+          result.unwrap_err().to_string(),
+          format!("failed at {first}")
+        );
+      }
+    }
+    Ok(())
+  }
 
   #[test]
   fn a_shared_descriptor_cannot_keep_a_completed_save_locked() -> io::Result<()> {
