@@ -150,7 +150,12 @@ impl Review {
       "b" if !e.is_held => Action::Backdrop {
         value: backdrop_control(p.draw.backdrop).2,
       },
-      "f" if !e.is_held && p.artwork_bounds().is_some() => Action::FrameArtwork,
+      "f" if !e.is_held && k.modifiers.shift && p.selected_part_bounds().is_some() => {
+        Action::FramePart
+      }
+      "f" if !e.is_held && !k.modifiers.shift && p.artwork_bounds().is_some() => {
+        Action::FrameArtwork
+      }
       "w" if !e.is_held && p.draw.backdrop != Backdrop::Alpha => Action::Wire {
         enabled: !p.draw.wire,
       },
@@ -364,6 +369,7 @@ impl Review {
           ),
       )
       .when_some(part, |d, layer| {
+        let can_frame = p.selected_part_bounds().is_some();
         let pose = layer.pose(p.current_frame());
         let [w, h] = pose.size;
         let [x, y] = pose.position;
@@ -382,9 +388,35 @@ impl Review {
             .text_color(rgb(MUTED))
             .child(
               div()
-                .text_color(rgb(TEXT))
-                .truncate()
-                .child(layer.label.clone()),
+                .flex()
+                .items_center()
+                .gap_1()
+                .child(
+                  div()
+                    .flex_1()
+                    .min_w(px(0.))
+                    .text_color(rgb(TEXT))
+                    .truncate()
+                    .child(layer.label.clone()),
+                )
+                .child(
+                  action_button(
+                    self,
+                    "mesh-frame-part",
+                    Icon::FrameArtwork,
+                    false,
+                    if can_frame {
+                      "Frame this part    ⇧F"
+                    } else {
+                      "Pause on a visible part to frame it"
+                    },
+                  )
+                  .size(px(22.))
+                  .when(!can_frame, |b| b.opacity(0.4).cursor_default())
+                  .when(can_frame, |b| {
+                    b.on_click(cx.listener(|v, _, w, cx| v.apply_mesh(Action::FramePart, w, cx)))
+                  }),
+                ),
             )
             .child(div().truncate().child(format!(
               "{w}×{h} PNG  ·  {:.0}% opacity",

@@ -79,6 +79,7 @@ enum Action {
     value: Backdrop,
   },
   FrameArtwork,
+  FramePart,
   Fit,
   Wire {
     enabled: bool,
@@ -325,6 +326,16 @@ impl Panel {
     self.start.is_some() || self.pending.is_some()
   }
 
+  fn frame_bounds(&mut self, [l, t, r, b]: [f32; 4], fraction: f32) {
+    let zoom = (fraction / (r - l).max(b - t)).clamp(1., viewer::MAX_ZOOM);
+    self.viewport.zoom = zoom;
+    self.viewport.center = if zoom > 1. {
+      [(l + r) * 0.5, (t + b) * 0.5]
+    } else {
+      [0.5; 2]
+    };
+  }
+
   fn action(&mut self, action: Action) -> Result<(), String> {
     match action {
       Action::State
@@ -412,16 +423,21 @@ impl Panel {
         self.draw.mode = mode;
       }
       Action::Backdrop { value } => self.draw.backdrop = value,
-      Action::Fit => self.viewport = Default::default(),
+      Action::Fit => {
+        self.parts.cancel_framing();
+        self.viewport = Default::default();
+      }
       Action::FrameArtwork => {
-        let [l, t, r, b] = self
+        let bounds = self
           .artwork_bounds()
           .ok_or("No visible artwork on this frame.")?;
-        self.viewport = self.viewport.updated(viewer::Change {
-          zoom: Some((0.86 / (r - l).max(b - t)).clamp(1., viewer::MAX_ZOOM)),
-          center: Some([(l + r) * 0.5, (t + b) * 0.5]),
-          ..Default::default()
-        })?;
+        self.frame_bounds(bounds, 0.86);
+      }
+      Action::FramePart => {
+        let bounds = self
+          .selected_part_bounds()
+          .ok_or("Pause on a visible part to frame it.")?;
+        self.frame_bounds(bounds, 0.78);
       }
       Action::Wire { enabled } => self.draw.wire = enabled,
       Action::Loop { enabled } => self.looping = enabled,
@@ -532,7 +548,7 @@ impl Panel {
       "pending": self.waiting(), "error": self.error, "reference_error": self.reference_error(),
       "solo": d.solo.map(|i| &s.layers[i].id),
       "picking": self.parts.enabled, "pick": self.parts.state(s,details),
-      "selected_part": self.focused_part().map(|l|json!({"id":l.id,"label":l.label,"pose":l.pose(frame),"grid":l.grid(),
+      "selected_part": self.focused_part().map(|l|json!({"id":l.id,"label":l.label,"pose":l.pose(frame),"grid":l.grid(),"bounds":self.selected_part_bounds(),
         "parameter_ids":s.parameters.iter().enumerate().filter(|(i,_)|l.driven_by(*i)).map(|(_,p)|&p.id).collect::<Vec<_>>() })),
       "selected_parameter":s.parameters[self.inspector.selected].id,
       "linked_layers_only":self.inspector.linked_only,

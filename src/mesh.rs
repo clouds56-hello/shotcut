@@ -322,6 +322,22 @@ impl Shot {
     }
   }
 
+  /// Clipped bounds of the posed grid in the motion picture. Transparent
+  /// padding in a sprite remains part of its grid when inspecting a rig.
+  pub fn part_bounds(&self, slot: usize, draw: &Draw) -> Option<[f32; 4]> {
+    let layer = self.layers.get(slot)?;
+    if !layer.active(slot, draw) {
+      return None;
+    }
+    let (_, nodes) = layer.nodes(self, draw, true);
+    let [l, t, r, b] = nodes.into_iter().fold(
+      [1_f32, 1_f32, 0_f32, 0_f32],
+      |[l, t, r, b], [x, y, _, _]| [l.min(x), t.min(y), r.max(x), b.max(y)],
+    );
+    let bounds = [l, t, r, b].map(|v| v.clamp(0., 1.));
+    (bounds[0] < bounds[2] && bounds[1] < bounds[3]).then_some(bounds)
+  }
+
   pub fn draw(&self, index: usize) -> Draw {
     Draw {
       shot: index,
@@ -406,7 +422,13 @@ impl Layer {
       .is_some_and(|mesh| mesh.targets.iter().any(|target| target.index == parameter))
   }
 
-  fn vertices(&self, shot: &Shot, request: &Draw, animated: bool, output: &mut Vec<[f32; 4]>) {
+  fn active(&self, slot: usize, draw: &Draw) -> bool {
+    draw.solo.map_or(draw.visible[slot], |i| i == slot) && self.keys[draw.frame].opacity > 0.
+  }
+
+  // Framing and drawing must agree on the deformed extent. A mesh node
+  // can move past every corner of its original sprite.
+  fn nodes(&self, shot: &Shot, request: &Draw, animated: bool) -> ([usize; 2], Vec<[f32; 4]>) {
     let key = &self.keys[request.frame];
     let (sin, cos) = key.degrees.to_radians().sin_cos();
     let mesh = self.mesh.as_ref().filter(|_| animated);
@@ -435,6 +457,11 @@ impl Layer {
         ]);
       }
     }
+    ([cols, rows], nodes)
+  }
+
+  fn vertices(&self, shot: &Shot, request: &Draw, animated: bool, output: &mut Vec<[f32; 4]>) {
+    let ([cols, rows], nodes) = self.nodes(shot, request, animated);
     for row in 0..rows {
       for col in 0..cols {
         let a = row * (cols + 1) + col;

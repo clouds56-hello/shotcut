@@ -10,8 +10,14 @@ pub(super) struct Picking {
   // and overlap order expire when the pose changes.
   focused: Option<usize>,
   pub controls: gpui::ScrollHandle,
-  requested: Option<(Draw, [f32; 2])>,
+  requested: Option<PartRequest>,
   last: Option<Selection>,
+}
+
+struct PartRequest {
+  pose: Draw,
+  point: [f32; 2],
+  frame_small: bool,
 }
 
 struct Selection {
@@ -24,12 +30,25 @@ struct Selection {
 impl Picking {
   // Queue against this exact pose. The worker can inspect it on initial
   // load. Seeking, changing a control or playing supersedes that request.
-  pub(super) fn request(&mut self, pose: &Draw, point: [f32; 2]) {
-    self.requested = Some((pose.clone(), point));
+  pub(super) fn from_program(pose: &Draw, point: [f32; 2]) -> Self {
+    Self {
+      requested: Some(PartRequest {
+        pose: pose.clone(),
+        point,
+        frame_small: true,
+      }),
+      ..Default::default()
+    }
+  }
+
+  pub(super) fn cancel_framing(&mut self) {
+    if let Some(request) = &mut self.requested {
+      request.frame_small = false;
+    }
   }
 
   pub fn point(&self) -> Option<[f32; 2]> {
-    self.requested.as_ref().map(|(_, point)| *point)
+    self.requested.as_ref().map(|request| request.point)
   }
 
   pub fn has_focus(&self) -> bool {
@@ -41,7 +60,7 @@ impl Picking {
       || self
         .requested
         .as_ref()
-        .is_some_and(|(pose, _)| pose != draw)
+        .is_some_and(|request| &request.pose != draw)
     {
       self.requested = None;
     }
@@ -70,8 +89,8 @@ impl Picking {
   }
 
   pub fn state(&self, shot: &Shot, details: bool) -> Value {
-    if let Some((pose, point)) = &self.requested {
-      return json!({"point":point,"frame":pose.frame,"pending":true});
+    if let Some(request) = &self.requested {
+      return json!({"point":request.point,"frame":request.pose.frame,"pending":true});
     }
     let Some(pick) = self.current() else {
       return Value::Null;
@@ -101,6 +120,13 @@ impl Panel {
     self.parts.slot().and_then(|i| self.shot().layers.get(i))
   }
 
+  pub(super) fn selected_part_bounds(&self) -> Option<[f32; 4]> {
+    if self.playing() || self.parts.point().is_some() {
+      return None;
+    }
+    self.shot().part_bounds(self.parts.slot()?, &self.draw)
+  }
+
   pub(super) fn part_parameter(&self, index: usize) -> bool {
     self.focused_part().is_none_or(|part| part.driven_by(index))
   }
@@ -126,7 +152,11 @@ impl Panel {
     }
     self.start = None;
     self.draw.frame = pose.frame;
-    self.parts.request(&pose, point);
+    self.parts.requested = Some(PartRequest {
+      pose,
+      point,
+      frame_small: false,
+    });
     Ok(())
   }
 
@@ -138,7 +168,7 @@ impl Panel {
     if self.parts.point() != Some(point) {
       return;
     }
-    self.parts.requested = None;
+    let frame_small = self.parts.requested.take().is_some_and(|r| r.frame_small);
     let hits = match result {
       Ok(crate::mesh::Answer::Hits(hits)) => hits,
       Err(error) => {
@@ -163,6 +193,15 @@ impl Panel {
       })
       .map_or(0, |old| (old.index + 1) % hits.len());
     self.focus_part(hits.get(index).map(|hit| hit.slot));
+    // Enter small details with some surrounding artwork. Later picks in
+    // this viewer keep their screen point so overlap cycling stays usable.
+    if frame_small
+      && self.viewport == viewer::Settings::default()
+      && let Some(bounds @ [l, t, r, b]) = self.selected_part_bounds()
+      && (r - l).max(b - t) < 0.23
+    {
+      self.frame_bounds(bounds, 0.46);
+    }
     self.parts.last = Some(Selection {
       draw: self.draw.clone(),
       point,

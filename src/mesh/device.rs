@@ -148,9 +148,11 @@ impl Device {
   }
 
   fn active<'a>(shot: &'a Shot, draw: &'a Draw) -> impl Iterator<Item = (usize, &'a Layer)> {
-    shot.layers.iter().enumerate().filter(|(slot, l)| {
-      draw.solo.map_or(draw.visible[*slot], |i| i == *slot) && l.keys[draw.frame].opacity > 0.
-    })
+    shot
+      .layers
+      .iter()
+      .enumerate()
+      .filter(|(slot, l)| l.active(*slot, draw))
   }
 
   fn rasterize(

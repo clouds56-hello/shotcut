@@ -296,6 +296,40 @@ fn offsets_are_applied_before_anchor_rotation_and_scale() {
 }
 
 #[test]
+fn part_bounds_follow_mesh_offsets_rotation_and_visibility() {
+  let book = study(|manifest, _| {
+    manifest["shots"][0]["meshes"][0]["targets"][0]["offsets"][3] = json!([-60, -90]);
+  })
+  .unwrap();
+  let shot = &book.shots[0];
+  let mut draw = shot.draw(0);
+  let pixels = |draw: &Draw| {
+    shot
+      .part_bounds(0, draw)
+      .map(|[l, t, r, b]| [l * 160., t * 90., r * 160., b * 90.].map(f32::round))
+  };
+  assert_eq!(pixels(&draw), Some([75., 35., 95., 75.]));
+  draw.frame = 1;
+  // With deformation, one corner crosses the left and bottom edges.
+  assert_eq!(pixels(&draw), Some([0., 35., 100., 90.]));
+  draw.strengths[0] = 0.;
+  assert_eq!(pixels(&draw), Some([20., 35., 100., 75.]));
+  draw.visible[0] = false;
+  assert_eq!(pixels(&draw), None);
+  draw.solo = Some(0);
+  assert_eq!(pixels(&draw), Some([20., 35., 100., 75.]));
+  let book = study(|_, scene| {
+    scene["layers"][0]["keys"][0]["opacity"] = json!(0);
+    scene["layers"][0]["keys"][1]["x"] = json!(-50);
+  })
+  .unwrap();
+  draw.frame = 0;
+  assert_eq!(book.shots[0].part_bounds(0, &draw), None);
+  draw.frame = 1;
+  assert_eq!(book.shots[0].part_bounds(0, &draw), None);
+}
+
+#[test]
 fn rejects_invalid_scene_timing_and_bindings() {
   assert!(study(|m, _| m["shots"][0]["parameters"][0]["samples"] = json!([1])).is_err());
   assert!(study(|_, s| s["layers"][0]["keys"][1]["frame"] = json!(0)).is_err());

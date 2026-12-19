@@ -1221,6 +1221,7 @@ impl Review {
           "select_part",
           "backdrop",
           "frame_artwork",
+          "frame_part",
           "fit",
           "rebase",
           "inspect",

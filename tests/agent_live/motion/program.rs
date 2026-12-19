@@ -134,3 +134,36 @@ fn open_the_picked_part_from_both_animation_buttons() {
   assert_eq!(v.timeline(), before);
   assert_eq!(v.state["edit"]["history"], history);
 }
+
+#[test]
+#[ignore = "frames a selected grid without isolating it, changing its pose or editing the parent"]
+fn frame_part_in_both_pictures() {
+  let (_folder, mut v) = fixture();
+  let before = v.timeline();
+  v.change(json!({"op":"mesh","action":"inspect","placement_id":"sheet"}));
+  let frame = json!({"op":"mesh","action":"frame_part"});
+  v.reject(frame.clone());
+  v.change(json!({"op":"mesh","action":"select_part","id":"paper"}));
+  let initial = v.state["mesh"].clone();
+  assert_eq!(initial["zoom"], 1.);
+  assert!(initial["selected_part"]["bounds"].is_array());
+  v.change(frame.clone());
+  let framed = v.state["mesh"].clone();
+  assert!(framed["zoom"].as_f64().unwrap() > 1.3);
+  assert_ne!(framed["center"], initial["center"]);
+  assert_eq!(framed["selected_part"], initial["selected_part"]);
+  assert_eq!(framed["placement"], initial["placement"]);
+  assert_eq!(framed["solo"], initial["solo"]);
+  click(&mut v, "mesh-fit");
+  assert_eq!(v.state["mesh"], initial);
+  click(&mut v, "mesh-frame-part-key");
+  assert_eq!(v.state["mesh"], framed);
+  v.change(json!({"op":"mesh","action":"fit"}));
+  click(&mut v, "mesh-frame-part");
+  assert_eq!(v.state["mesh"], framed);
+  v.change(json!({"op":"mesh","action":"layer","id":"paper","visible":false}));
+  assert!(v.state["mesh"]["selected_part"]["bounds"].is_null());
+  v.reject(frame);
+  v.change(json!({"op":"mesh","action":"close"}));
+  assert_eq!(v.timeline(), before);
+}

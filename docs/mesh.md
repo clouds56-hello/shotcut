@@ -28,6 +28,7 @@ Use **[** and **]** to move between adjacent sources. Returning to a shot within
 | **Up**, **Down** | Select the previous or next deformation parameter when the source list is closed. |
 | **W** | Overlay mesh edges on the animation. Focus blur is bypassed on that side so the edges stay visible. |
 | **B** | Cycle through dark, light, checkerboard and alpha. Alpha shows coverage from black (transparent) to white (opaque) and temporarily hides the wireframe. Original movies keep their colors. |
+| **Shift-F** | Frame the selected part in both pictures at the current pose. |
 | **F**, **Cmd-0** | Frame the visible artwork in both panes, or return to the whole frame. Framing stays fixed during playback, even when the subject moves. |
 | **R** | Restore the opening controls for a placed animation or the defaults for a source shot. Hide mesh edges. |
 | **Option-click** | Pick a part in the motion picture. Repeat to cycle through overlapping parts. Option-click a layer name to inspect its controls directly. |
@@ -75,7 +76,7 @@ Select an animation in **Layers** and click the mesh beside its input clock. The
 
 Scrubbing stays inside the animation. **Esc** discards temporary changes and returns to the same position in the edit. The check button applies the adjusted controls to this placement in one undo step. It preserves the source artwork, timing, transform and other uses of the animation. A concurrent change to the placed source prevents an outdated preview from replacing it.
 
-In **Program**, **Option-click** a detail to pick its layer. Repeat to reach a layer underneath. The highlighted mesh button in Layers or the shot's input list opens that animation with the part under the pointer selected. A new frame, layer selection or edit clears the sampled point. **Esc** clears the part before returning to the cut.
+In **Program**, **Option-click** a detail to pick its layer. Repeat to reach a layer underneath. The highlighted mesh button in Layers or the shot's input list opens that animation with the picked part selected. Small details open enlarged with some surrounding artwork. Further picks keep the zoom and pan. Use **Cmd-0** to see the entire frame, **Shift-F** or the frame button beside the part name to examine its posed grid and **F** to see all visible artwork. A new frame, layer selection or edit clears the sampled point. **Esc** clears the part before returning to the cut.
 
 Check `capabilities.mesh_inspect_program_point`. Supply `program_point` to inspect a detail without relying on an earlier mouse click. Both coordinates are normalized from the top left of the full Program picture. Use `scene.sample` on a paused frame with texture coverage to identify the placement.
 
@@ -95,6 +96,8 @@ For example, park on an animation with placement ID `page-turn` and adjust its `
 {"op":"mesh","action":"parameter","id":"curl","strength":0.8}
 {"op":"mesh","action":"apply","placement_id":"page-turn"}
 ```
+
+Send `{"op":"mesh","action":"frame_part"}` on a paused, enabled selection to frame its deformed grid. `selected_part.bounds` gives the normalized left, top, right and bottom of this grid clipped to the picture, including transparent padding. It is null when the part cannot be framed. Use `mesh.fit` for the entire frame.
 
 Use `mesh.close` to return without applying. The `placement` object in `mesh.state` records the parent sequence, track, time and whether controls changed. Agents can also use `scene.apply` with an explicit `target_sequence` while a person inspects an animation. Use the revision guards when modifying a shared cut.
 

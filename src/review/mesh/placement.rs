@@ -124,7 +124,7 @@ impl Review {
     panel.stored[0] = draw.clone();
     panel.draw = draw;
     if let Some(uv) = uv {
-      panel.parts.request(&panel.draw, uv);
+      panel.parts = pick::Picking::from_program(&panel.draw, uv);
     }
     self.tape.layers.error = None;
     self.show_mesh(panel, w, cx)
