@@ -20,12 +20,20 @@ for path in local "$app" "$app/Contents" "$app/Contents/MacOS" "$installed" "$ap
     exit 1
   fi
 done
+mode=create
 if [ -e "$app" ]; then
   identifier=$(plutil -extract CFBundleIdentifier raw -o - "$app/Contents/Info.plist")
-  if [ "$identifier" != "$bundle_id" ] || [ ! -f "$installed" ]; then
+  executable=$(plutil -extract CFBundleExecutable raw -o - "$app/Contents/Info.plist")
+  if [ "$identifier" != "$bundle_id" ] || [ "$executable" != clip-review ] || [ ! -f "$installed" ]; then
     echo "The destination is not a Clip Review app." >&2
     exit 1
   fi
+  unexpected=$(find "$app" ! -type d ! -type f -print -quit)
+  if [ -n "$unexpected" ]; then
+    echo "Refusing to copy a link or special file at $unexpected." >&2
+    exit 1
+  fi
+  mode=swap
 fi
 
 # Always rebuild without test features. A previous test run may have
@@ -34,17 +42,13 @@ cargo build --locked --bin clip-review --target-dir target
 mkdir -p local
 stage=$(mktemp -d local/.clip-review-install.XXXXXXXX)
 trap 'rm -rf "$stage"' EXIT
-contents="$stage/Clip Review.app/Contents"
-mkdir -p "$contents/MacOS"
-copy="$contents/MacOS/clip-review"
-install -m 755 "$binary" "$copy"
-cmp "$binary" "$copy"
-codesign --verify "$copy"
-if [ -d "$app" ]; then
-  # An open editor keeps its old executable until the session is restored.
-  mv -f "$copy" "$installed"
+candidate="$stage/Clip Review.app"
+contents="$candidate/Contents"
+plist="$contents/Info.plist"
+if [ "$mode" = swap ]; then
+  cp -RX "$app" "$candidate"
 else
-  plist="$contents/Info.plist"
+  mkdir -p "$contents/MacOS"
   plutil -create xml1 "$plist"
   plutil -insert CFBundleIdentifier -string "$bundle_id" "$plist"
   plutil -insert CFBundleExecutable -string clip-review "$plist"
@@ -53,10 +57,43 @@ else
   plutil -insert CFBundlePackageType -string APPL "$plist"
   plutil -insert CFBundleVersion -string 1 "$plist"
   plutil -insert NSHighResolutionCapable -bool YES "$plist"
-  plutil -lint "$plist"
-  mv "$stage/Clip Review.app" "$app"
 fi
-cmp "$binary" "$installed"
+
+# The linker signature only covers a standalone executable. Record the
+# input build before applying a local ad hoc signature to the bundle.
+copy="$contents/MacOS/clip-review"
+install -m 755 "$binary" "$copy"
+cmp "$binary" "$copy"
+build=$(shasum -a 256 "$copy")
+plutil -replace ClipReviewBuildSHA256 -string "${build%% *}" "$plist"
+plutil -lint "$plist"
+codesign --force --sign - --timestamp=none "$candidate"
+codesign --verify --strict "$candidate"
+signed=$(shasum -a 256 "$copy")
+
+# Publish the executable, Info.plist and resource seal together. An open
+# editor keeps running from the original inode until its session restarts.
+publish_bundle() {
+  xcrun swift -module-cache-path "$stage/modules" -e '
+    import Darwin
+    let args = CommandLine.arguments
+    let flags = args[3] == "swap" ? RENAME_SWAP : RENAME_EXCL
+    if renamex_np(args[1], args[2], UInt32(flags)) != 0 {
+      perror("Could not install Clip Review")
+      exit(1)
+    }
+  ' "$1" "$2" "$mode"
+}
+publish_bundle "$candidate" "$app"
+if ! codesign --verify --strict "$app" || ! actual=$(shasum -a 256 "$installed") ||
+    [ "${actual%% *}" != "${signed%% *}" ]; then
+  echo "Installed app failed verification. Rolling back." >&2
+  if ! publish_bundle "$app" "$candidate"; then
+    trap - EXIT
+    echo "Rollback failed. Retained the staging directory at $stage." >&2
+  fi
+  exit 1
+fi
 
 # Keep earlier launchers working without replacing an existing bundle.
 if [ ! -e "$legacy" ] && [ ! -L "$legacy" ]; then
