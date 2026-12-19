@@ -357,3 +357,30 @@ fn compact_timeline_seeks_without_changing_the_edit_or_track_zoom() {
   assert_eq!(v.timeline()["timeline_id"], before["timeline_id"]);
   assert_eq!(v.state["edit"]["draft_sequences"], json!([]));
 }
+
+#[cfg(feature = "visual-tests")]
+#[test]
+#[ignore = "routes compact scrubs to the cut while keeping the source, notes and cinema independent"]
+fn compact_timeline_routes_only_the_sequence_clock_in_a_dual_viewer() {
+  let (_dir, mut v) = setup();
+  let click = |name| json!({"op":"test_monitor","control":name});
+  v.change(json!({"op":"project","action":"open","sequence_id":"second"}));
+  let before = v.timeline();
+  v.change(json!({"op":"source_viewer","action":"load","clip_id":"middle","source_ms":1240}));
+  v.change(json!({"op":"source_viewer","action":"in"}));
+  v.change(json!({"op":"view","timeline_collapsed":true}));
+  v.change(json!({"op":"notes","action":"panel","open":true}));
+  v.change(click("tape-navigator"));
+  assert_eq!(v.state["tape_ms"], 420);
+  assert_eq!(v.state["source_viewer"]["source_ms"], 1240);
+  assert_eq!(v.state["source_viewer"]["in_ms"], 1240);
+  v.change(json!({"op":"view","cinema":true}));
+  v.change(json!({"op":"view","cinema":false}));
+  assert_eq!(v.state["view"]["timeline_collapsed"], true);
+  assert_eq!(v.state["tape_ms"], 420);
+  v.change(json!({"op":"notes","action":"panel","open":false}));
+  v.change(click("key-t"));
+  assert_eq!(v.state["view"]["timeline_collapsed"], false);
+  assert_eq!(v.state["source_viewer"]["source_ms"], 1240);
+  assert_eq!(v.timeline()["timeline_id"], before["timeline_id"]);
+}

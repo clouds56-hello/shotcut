@@ -601,3 +601,30 @@ fn returning_after_a_background_edit_requires_the_new_destination() {
   assert_eq!(v.timeline()["shots"][2]["start_ms"], 1520);
   assert_eq!(v.state["edit"]["can_undo"], true);
 }
+
+#[cfg(feature = "visual-tests")]
+#[test]
+#[ignore = "seeks both revision pictures from the compact rail in a hidden narrow viewer"]
+fn compact_timeline_keeps_both_revisions_and_the_working_position() {
+  let (_dir, root) = fixture();
+  narrow_session(&root);
+  let mut v = changes(&root);
+  let before = documents(&root);
+  let click = |name| json!({"op":"test_monitor","control":name});
+  v.change(pair(1));
+  check(&v, 1, 3);
+  v.change(click("timeline-panel-toggle"));
+  assert_eq!(v.state["view"]["timeline_collapsed"], true);
+  v.change(click("tape-navigator"));
+  check(&v, 1, 3);
+  assert_eq!(v.state["tape_ms"], 560);
+  assert!(v.state["view"]["frame_difference"]["mean_abs_rgb"].is_number());
+  v.change(click("key-t"));
+  assert_eq!(v.state["view"]["timeline_collapsed"], false);
+  v.change(click("key-t"));
+  assert_eq!(v.state["view"]["timeline_collapsed"], true);
+  v.change(json!({"op":"edit","action":"return"}));
+  assert_eq!(v.state["tape_ms"], 800);
+  assert_eq!(v.state["edit"]["history"]["head"], 3);
+  assert!(before == documents(&root));
+}
