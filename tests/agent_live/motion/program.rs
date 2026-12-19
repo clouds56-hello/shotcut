@@ -1,0 +1,136 @@
+use super::*;
+
+fn fixture() -> (tempfile::TempDir, Viewer) {
+  let folder = tempfile::tempdir().unwrap();
+  let root = folder.path().canonicalize().unwrap();
+  fs::set_permissions(&root, fs::Permissions::from_mode(0o700)).unwrap();
+  project_fixtures(&root);
+  documents::migrate(&root);
+  write_motion_study(&root, "sample.mp4");
+  let mut v = Viewer::launch_with(
+    &root,
+    &[
+      "--project",
+      "workspace/project.cutproj",
+      "--mesh",
+      "media/mesh.json",
+    ],
+  );
+  v.change(json!({"op":"mesh","action":"close"}));
+  v.change(json!({"op":"project","action":"open","sequence_id":"first"}));
+  let pin = v.call(json!({"op":"scene","action":"pin","motion_id":"page"}));
+  v.change(json!({"op":"scene","action":"apply","edits":[
+    {"action":"camera","camera":{"zoom":1.08},"keys":[]},
+    {"action":"track","id":"art"},
+    {"action":"insert","track":"art","placement":{
+      "id":"sheet","start_ms":100,"end_ms":1150,"source":pin["data"]["source"],
+      "time":{"in_ms":160,"rate":1.5},
+      "surface":{"world":true,"fit":"contain","mask":{"shape":"ellipse","rect":[0.16,0.16,0.84,0.84]},
+        "pose":{"x":0.29,"y":0.71,"z":0.08,"width":0.44,"height":0.43,
+        "rotation":[-11,13,6],"crop":[0.05,0.08,0.65,0.82]}}}}
+  ]}));
+  v.change(json!({"op":"seek","tape_ms":620}));
+  (folder, v)
+}
+
+fn sample(v: &Viewer, point: Value) -> Value {
+  let r = v.call(json!({"op":"scene","action":"sample","point":point}));
+  assert_eq!(r["data"]["coverage"], "texture");
+  assert_eq!(r["data"]["hits"][0]["id"], "sheet", "{}", r["data"]["hits"]);
+  r["data"]["hits"][0]["uv"].clone()
+}
+
+fn check(v: &Viewer, uv: &Value) {
+  let m = &v.state["mesh"];
+  assert_eq!(m["open"], true);
+  assert_eq!(m["placement"]["id"], "sheet");
+  assert_eq!(m["placement"]["changed"], false);
+  assert_eq!(m["frame"], 23);
+  assert_eq!(m["pick"]["point"], *uv);
+  assert_eq!(m["pick"]["frame"], m["frame"]);
+  assert_eq!(m["pick"]["layer_id"], "paper");
+  assert_eq!(m["selected_part"]["parameter_ids"], json!(["curl"]));
+  assert!(m["solo"].is_null());
+  assert_eq!(v.state["tape_ms"], 620);
+}
+
+fn click(v: &mut Viewer, control: &str) {
+  v.change(json!({"op":"test_monitor","control":control}));
+}
+
+#[test]
+#[ignore = "projects a paused Program hit onto a placed animated part, with no editor change"]
+fn inspect_program_point_in_the_placed_pose() {
+  let (_folder, mut v) = fixture();
+  let initial = v.timeline();
+  let history = v.state["edit"]["history"].clone();
+  assert_eq!(
+    v.call(json!({"op":"capabilities"}))["data"]["mesh_inspect_program_point"],
+    true
+  );
+  let point = json!([0.25, 0.75]);
+  let uv = sample(&v, point.clone());
+  assert_ne!(uv, point);
+  let inspect =
+    |p: Value| json!({"op":"mesh","action":"inspect","placement_id":"sheet","program_point":p});
+  for miss in [json!([0.25, 1.1]), json!([0.75, 0.25]), json!([0.06, 0.75])] {
+    v.reject(inspect(miss));
+  }
+  v.change(inspect(point.clone()));
+  check(&v, &uv);
+  v.change(json!({"op":"mesh","action":"close"}));
+  click(&mut v, "option-program-sw");
+  assert_eq!(v.state["view"]["layer_pick"]["id"], "sheet");
+  // An unqualified agent request must not depend on a human's last click.
+  v.change(json!({"op":"mesh","action":"inspect","placement_id":"sheet"}));
+  assert!(v.state["mesh"]["pick"].is_null());
+  assert!(v.state["mesh"]["selected_part"].is_null());
+  v.change(json!({"op":"mesh","action":"close"}));
+  assert_eq!(v.timeline(), initial);
+  assert_eq!(v.state["edit"]["history"], history);
+  v.change(json!({"op":"scene","action":"apply","edits":[
+    {"action":"patch","id":"sheet","patch":{"surface":{"hidden":true}}}
+  ]}));
+  v.reject(inspect(point.clone()));
+  v.change(json!({"op":"undo"}));
+  assert_eq!(v.timeline(), initial);
+  v.change(json!({"op":"seek","tape_ms":30}));
+  v.reject(inspect(point));
+}
+
+#[test]
+#[ignore = "follows an Option-click into motion from Layers and Shots, then returns to that shot"]
+fn open_the_picked_part_from_both_animation_buttons() {
+  let (_folder, mut v) = fixture();
+  let before = v.timeline();
+  let history = v.state["edit"]["history"].clone();
+  for control in ["scene-animation", "shots-mesh-1"] {
+    if control.starts_with("shots") {
+      v.change(json!({"op":"media_pool","action":"storyboard"}));
+    }
+    let board = v.state["view"]["storyboard"].clone();
+    click(&mut v, "option-program-sw");
+    let pick = v.state["view"]["layer_pick"].clone();
+    assert_eq!(pick["id"], "sheet");
+    let uv = sample(&v, pick["point"].clone());
+    click(&mut v, control);
+    check(&v, &uv);
+    click(&mut v, "mesh-escape");
+    assert!(v.state["mesh"]["selected_part"].is_null());
+    assert_eq!(v.state["mesh"]["open"], true);
+    click(&mut v, "mesh-escape");
+    assert_eq!(v.state["mesh"]["open"], false);
+    assert_eq!(v.state["tape_ms"], 620);
+    assert_eq!(v.state["view"]["storyboard"], board);
+    assert_eq!(v.state["view"]["scene_inspector"], "sheet");
+    v.change(json!({"op":"seek","tape_ms":660}));
+    click(&mut v, control);
+    assert!(v.state["mesh"]["pick"].is_null());
+    assert!(v.state["mesh"]["selected_part"].is_null());
+    assert_eq!(v.state["mesh"]["frame"], 25);
+    v.change(json!({"op":"mesh","action":"close"}));
+    v.change(json!({"op":"seek","tape_ms":620}));
+  }
+  assert_eq!(v.timeline(), before);
+  assert_eq!(v.state["edit"]["history"], history);
+}

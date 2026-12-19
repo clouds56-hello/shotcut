@@ -22,6 +22,12 @@ struct Selection {
 }
 
 impl Picking {
+  // Queue against this exact pose. The worker can inspect it on initial
+  // load. Seeking, changing a control or playing supersedes that request.
+  pub(super) fn request(&mut self, pose: &Draw, point: [f32; 2]) {
+    self.requested = Some((pose.clone(), point));
+  }
+
   pub fn point(&self) -> Option<[f32; 2]> {
     self.requested.as_ref().map(|(_, point)| *point)
   }
@@ -120,7 +126,7 @@ impl Panel {
     }
     self.start = None;
     self.draw.frame = pose.frame;
-    self.parts.requested = Some((pose, point));
+    self.parts.request(&pose, point);
     Ok(())
   }
 

@@ -218,12 +218,7 @@ impl Review {
     }
     if matches!(&p.source, Source::Animation { .. }) {
       let id = p.id.clone();
-      let inspect = icon_button(
-        "scene-animation",
-        Icon::Mesh,
-        false,
-        "Inspect this animation at the input frame",
-      );
+      let inspect = self.animation_inspection_button("scene-animation", &id);
       row = row.child(
         measured(self, "scene-animation", inspect).on_click(cx.listener(move |v, _, w, cx| {
           if let Err(error) = v.inspect_animation(&id, w, cx) {

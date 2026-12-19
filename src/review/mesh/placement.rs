@@ -35,9 +35,41 @@ impl Panel {
 }
 
 impl Review {
+  pub(in crate::review) fn animation_inspection_button(
+    &self,
+    control: &'static str,
+    id: &str,
+  ) -> Stateful<Div> {
+    let picked = self.picked_input_point(id).is_some();
+    icon_button(
+      control,
+      Icon::Mesh,
+      picked,
+      if picked {
+        "Inspect the part picked in Program"
+      } else {
+        "Inspect this animation at the input frame · ⌥-click in Program to pick a part"
+      },
+    )
+  }
+
   pub(in crate::review) fn inspect_animation(
     &mut self,
     id: &str,
+    w: &mut Window,
+    cx: &mut Context<Self>,
+  ) -> Result<(), String> {
+    let uv = self
+      .picked_input_point(id)
+      .map(|point| self.program_input_uv(id, point))
+      .transpose()?;
+    self.inspect_animation_at(id, uv, w, cx)
+  }
+
+  pub(super) fn inspect_animation_at(
+    &mut self,
+    id: &str,
+    uv: Option<[f32; 2]>,
     w: &mut Window,
     cx: &mut Context<Self>,
   ) -> Result<(), String> {
@@ -91,6 +123,9 @@ impl Review {
     });
     panel.stored[0] = draw.clone();
     panel.draw = draw;
+    if let Some(uv) = uv {
+      panel.parts.request(&panel.draw, uv);
+    }
     self.tape.layers.error = None;
     self.show_mesh(panel, w, cx)
   }

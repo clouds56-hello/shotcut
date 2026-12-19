@@ -147,6 +147,15 @@ impl Review {
       Visit::Picture => input.poster_ms(),
       _ => input.sample(self.scene_time()),
     };
+    // Re-selecting the same placement would clear the Program pick before
+    // motion can use it. Leave the underlying picture and inspector intact.
+    if matches!(visit, Visit::Animation)
+      && at == self.scene_time()
+      && let Some(id) = &input.placement_id
+      && self.picked_input_point(id).is_some()
+    {
+      return self.inspect_animation(id, w, cx);
+    }
     self.clear_skim(cx);
     self.select_timeline(cx);
     self.prepare_monitor_view(View::Program);
@@ -342,13 +351,12 @@ impl Review {
           .gap(px(2.))
           .child(self.input_jump(shot.number - 1, slot, false, jump, cx))
           .when(input.kind == Kind::Animation, |d| {
-            let inspect = icon_button(
-              "inspect",
-              Icon::Mesh,
-              false,
-              "Inspect the placed animation at this frame",
-            )
-            .size(px(23.));
+            let Some(id) = input.placement_id.as_deref() else {
+              return d;
+            };
+            let inspect = self
+              .animation_inspection_button("inspect", id)
+              .size(px(23.));
             d.child(self.input_jump(shot.number - 1, slot, true, inspect, cx))
           })
           .children(

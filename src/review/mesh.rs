@@ -49,6 +49,7 @@ enum Action {
   Open,
   Inspect {
     placement_id: String,
+    program_point: Option<[f32; 2]>,
   },
   Locate {
     placement_id: String,
@@ -691,8 +692,15 @@ impl Review {
     w: &mut Window,
     cx: &mut Context<Self>,
   ) -> Result<(), String> {
-    if let Action::Inspect { placement_id } = action {
-      return self.inspect_animation(&placement_id, w, cx);
+    if let Action::Inspect {
+      placement_id,
+      program_point,
+    } = action
+    {
+      let uv = program_point
+        .map(|point| self.program_input_uv(&placement_id, point))
+        .transpose()?;
+      return self.inspect_animation_at(&placement_id, uv, w, cx);
     }
     if let Action::Rebase {
       placement_id,

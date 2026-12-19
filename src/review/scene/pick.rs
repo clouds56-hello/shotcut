@@ -226,6 +226,51 @@ impl Review {
     })
   }
 
+  // A Program point is on the output canvas. Only the input UV from
+  // the current composition accounts for camera, crop, mask and fit.
+  pub(in crate::review) fn program_input_uv(
+    &self,
+    id: &str,
+    point: [f32; 2],
+  ) -> Result<[f32; 2], String> {
+    if !point.iter().all(|v| (0.0..=1.0).contains(v)) {
+      return Err("Choose a point inside the Program picture.".into());
+    }
+    let at = self.scene_time();
+    let coverage = self
+      .pick_coverage(at)
+      .ok_or("Wait for a paused Program frame before picking a part.")?;
+    let stage = self
+      .tape
+      .recipe
+      .scene
+      .as_deref()
+      .ok_or("No composition at this frame.")?;
+    hits(
+      stage,
+      at,
+      point,
+      Some(coverage),
+      &self.library.clips,
+      self.layer_filter(),
+    )
+    .into_iter()
+    .find(|h| h.id == id)
+    .map(|h| h.uv)
+    .ok_or_else(|| "The chosen input does not cover that point in Program.".into())
+  }
+
+  // Do not re-project the whole scene for every icon on each repaint.
+  // The actual click rechecks coverage and resolves the current input UV.
+  pub(in crate::review) fn picked_input_point(&self, id: &str) -> Option<[f32; 2]> {
+    let pick = self.current_pick()?;
+    (pick.count > 0
+      && !self.picking_pending()
+      && self.scene_target() == Some(id)
+      && self.pick_coverage(pick.at).is_some())
+    .then_some(pick.point)
+  }
+
   pub(in crate::review) fn note_pick(&self) -> Option<([f32; 2], &str)> {
     let pick = self.current_pick()?;
     if pick.count == 0 || !self.drafts.book.contains(self.tape.sequence_id.as_deref()?) {

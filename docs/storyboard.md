@@ -6,6 +6,8 @@ Each row on the left shows the input before scene transforms. The thumbnail samp
 
 Click to inspect the input at the playhead when it is enabled there. Otherwise the viewer seeks to the picture time. **Option-click** always seeks to the pictured instant. These actions leave the cut, visibility and edit history unchanged.
 
+To trace a detail in the main picture, **Option-click in Program** to pick a layer. If it is animated, choose its highlighted mesh button to [inspect the picked part](mesh.md#inspect-a-placed-animation). Repeated clicks in Program cycle through overlapping inputs. The same gesture on a thumbnail still seeks to its picture time.
+
 Use **Chapters**, the input filter and **⌘F** together. Try a shot number such as `#12`, a title, an input label, a clip name or a placement ID. Use the reset button to clear the filters. The comparison button appears for sequences with a reference. It uses timeline time, which is useful when both versions follow the same soundtrack. **Esc** leaves the comparison at the original shot. Close Shots to return to the previous pool. Resuming the project restores the shot search, filters and previous pool.
 
 Shot pictures use the same compositor as the paused monitor. The viewer can read finished pictures while it renders missing ones. It chooses the next pictures from the visible rows, so a fast scroll changes the priority. `.clip-review/shot-posters` in the clips directory holds up to 512 disposable pictures. Exclude this directory from backups.

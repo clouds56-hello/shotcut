@@ -75,6 +75,19 @@ Select an animation in **Layers** and click the mesh beside its input clock. The
 
 Scrubbing stays inside the animation. **Esc** discards temporary changes and returns to the same position in the edit. The check button applies the adjusted controls to this placement in one undo step. It preserves the source artwork, timing, transform and other uses of the animation. A concurrent change to the placed source prevents an outdated preview from replacing it.
 
+In **Program**, **Option-click** a detail to pick its layer. Repeat to reach a layer underneath. The highlighted mesh button in Layers or the shot's input list opens that animation with the part under the pointer selected. A new frame, layer selection or edit clears the sampled point. **Esc** clears the part before returning to the cut.
+
+Check `capabilities.mesh_inspect_program_point`. Supply `program_point` to inspect a detail without relying on an earlier mouse click. Both coordinates are normalized from the top left of the full Program picture. Use `scene.sample` on a paused frame with texture coverage to identify the placement.
+
+```jsonl
+{"op":"scene","action":"sample","point":[0.25,0.75]}
+{"op":"mesh","action":"inspect","placement_id":"page-turn","program_point":[0.25,0.75]}
+{"op":"wait","rendered":true}
+{"op":"mesh","action":"state"}
+```
+
+Review maps the point through the camera, placement, crop, fit and mask at the current playhead. A miss on the requested placement leaves Program open. After a hit, `mesh.pick.point` uses the animation picture's coordinates, which can differ from the Program coordinates. The animation may have no solid part at a soft edge. Inspecting without `program_point` always opens the full placement with no part selected.
+
 For example, park on an animation with placement ID `page-turn` and adjust its `curl` parameter.
 
 ```jsonl

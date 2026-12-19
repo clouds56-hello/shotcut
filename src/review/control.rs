@@ -1213,6 +1213,7 @@ impl Review {
           "solid",
           "sequence"
         ]);
+        capabilities["mesh_inspect_program_point"] = json!(true);
         capabilities["mesh_actions"] = json!([
           "state",
           "pick",

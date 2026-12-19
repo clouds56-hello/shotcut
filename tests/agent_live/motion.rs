@@ -1,5 +1,8 @@
 use super::*;
 
+#[path = "motion/program.rs"]
+mod program;
+
 #[test]
 #[ignore = "checks animation posters across edits and a second offscreen launch"]
 fn motion_posters_survive_reopen_and_change_with_the_actual_rig() {
