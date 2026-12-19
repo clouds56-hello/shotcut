@@ -169,7 +169,8 @@ mod tests {
       append(path, &1).unwrap_err().kind(),
       io::ErrorKind::WouldBlock
     );
-    drop(dir);
+    // End the competing write even if a parallel test just spawned a child.
+    dir.unlock()?;
     assert_eq!(append(path, &2)?, 1);
     assert!(publish(&folder(path, false)?, 1, b"3").is_err());
     assert_eq!(read::<u64>(path, 1)?, 2);

@@ -204,7 +204,8 @@ mod tests {
     dir.lock()?;
     let error = save(root.path(), &clip, Some(Pick), Some(Reject)).unwrap_err();
     assert_eq!(error.kind(), io::ErrorKind::WouldBlock);
-    drop(dir);
+    // End the competing write even if a parallel test just spawned a child.
+    dir.unlock()?;
     assert_eq!(load(root.path(), &clip)?, Some(Pick));
     Ok(())
   }
