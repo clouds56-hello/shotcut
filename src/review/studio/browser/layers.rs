@@ -147,6 +147,9 @@ impl Review {
           if !terms.iter().all(|term| {
             matches_term(&haystack, term)
               || clip.is_some_and(|c| matches_term(c, term))
+              || self
+                .credited_label(p)
+                .is_some_and(|s| matches_term(&s.to_lowercase(), term))
               || (term.contains([':', '.']) && times.as_ref().is_some_and(|t| t.contains(term)))
           }) {
             continue;

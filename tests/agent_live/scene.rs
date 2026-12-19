@@ -17,6 +17,9 @@ mod program;
 #[cfg(feature = "visual-tests")]
 #[path = "scene/solo.rs"]
 mod solo;
+#[cfg(feature = "visual-tests")]
+#[path = "scene/storyboard.rs"]
+mod storyboard;
 #[path = "scene/values.rs"]
 mod values;
 

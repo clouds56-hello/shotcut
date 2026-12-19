@@ -10,11 +10,13 @@ mod recordings;
 mod skimming;
 use super::*;
 pub(in crate::review) use agent::PoolRequest;
-pub(in crate::review) use find::Destination;
 pub(super) use find::Lookup;
+pub(in crate::review) use find::{Destination, SavedBoard};
 pub(in crate::review) use index::IndexFilter;
 pub(super) use layers::LayerSources;
 pub(super) use menu::SourceMenu;
+pub(in crate::review) use program::Filter as ShotFilter;
+pub(super) use program::{Board, Outline};
 pub(in crate::review) use skimming::PoolItem;
 use std::rc::Rc;
 
@@ -49,6 +51,7 @@ impl PoolMode {
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct PoolGrid {
+  board: bool,
   is_grid: bool,
   width: u16,
   columns: usize,
@@ -105,7 +108,9 @@ impl PoolGrid {
   }
 
   fn row_height(self) -> f32 {
-    if !self.is_grid {
+    if self.board {
+      self.picture_height() + 45.
+    } else if !self.is_grid {
       63.
     } else {
       self.picture_height() + 28.
@@ -130,6 +135,7 @@ pub(super) struct SourceMatches {
   generation: u64,
   count: usize,
   query: String,
+  filtered_board: bool,
   picture: Option<std::sync::Arc<()>>,
   rows: Rc<Vec<usize>>,
   program: std::collections::BTreeMap<usize, program::Match>,
@@ -142,6 +148,7 @@ impl Studio {
 
   pub(in crate::review) fn invalidate_pool_sources(&mut self) {
     self.source_matches.take();
+    self.outline.take();
     self.layer_sources.take();
     self.lookup = None;
     self.source_menu = None;
@@ -193,7 +200,7 @@ impl Review {
       Scope::Files => self.files.count(),
     };
     let recording = &self.studio.pool_recording;
-    let hits = (recording.is_some() || !query.is_empty()).then(|| {
+    let hits = (recording.is_some() || !query.is_empty() || self.shots_filtered()).then(|| {
       if !used
         && let Some(cached) = self.studio.source_matches.borrow().as_ref()
         && cached.scope == scope
@@ -202,6 +209,7 @@ impl Review {
         && cached.generation == self.load_generation
         && cached.count == count
         && cached.query == query
+        && cached.filtered_board == self.shots_filtered()
         && cached
           .picture
           .as_ref()
@@ -254,6 +262,7 @@ impl Review {
           generation: self.load_generation,
           count,
           query,
+          filtered_board: self.shots_filtered(),
           picture: (scope == Scope::Program).then(|| self.tape.picture_token().clone()),
           rows: rows.clone(),
           program,
@@ -278,7 +287,8 @@ impl Review {
       || focus.scope != pool.scope
       || pool.pool_mode == PoolMode::Index
       || grid.is_grid != (pool.pool_mode == PoolMode::Grid)
-      || grid.columns != pool.pool_mode.columns(width, pool.grid_columns)
+      || grid.board != self.showing_storyboard()
+      || grid.columns != self.shot_pool_columns(width)
     {
       return None;
     }
@@ -310,61 +320,14 @@ impl Review {
     }
     self.studio.index_focus.set(None);
     let scope = self.studio.scope;
-    let rows = self.pool_rows(cx);
     let columns = mode.columns(width, self.studio.grid_columns);
     let grid = PoolGrid {
+      board: false,
       is_grid: mode == PoolMode::Grid,
       width,
       columns,
     };
-    let selected = self.pool_selection(scope);
-    let focus = PoolFocus {
-      grid,
-      count: rows.len(),
-      scope,
-      row: selected.and_then(|row| rows.position(row)),
-    };
-    let previous = self.studio.pool_focus.replace(Some(focus));
-    let scroll = &self.studio.pool_scroll;
-    if let Some(old) = previous
-      && old.row == focus.row
-      && old.scope == scope
-    {
-      if (old.grid.columns != columns || old.grid.row_height() != grid.row_height())
-        && let Some(visible) =
-          grid::Visible::read(scroll, old.grid.columns, old.grid.row_height(), rows.len())
-      {
-        // Keep the current result in view when changing between list
-        // and grid too. A manual scroll away still anchors the first row.
-        visible.restore(scroll, columns, focus.row);
-      }
-    } else {
-      scroll.scroll_to_item_strict(focus.row.unwrap_or(0) / columns, ScrollStrategy::Center);
-    }
-    let entity = cx.entity();
-    let count = rows.len();
-    let list = uniform_list(
-      ("pool-rows", columns),
-      count.div_ceil(columns),
-      move |range, window, cx| {
-        let state = entity.read(cx);
-        range
-          .map(|line| {
-            let start = line * columns;
-            div()
-              .flex()
-              .w_full()
-              .children((start..start + columns).filter_map(|index| {
-                let row = rows.get(index)?;
-                state.pool_item(row, scope, grid, window, cx, &entity)
-              }))
-          })
-          .collect()
-      },
-    )
-    .track_scroll(&self.studio.pool_scroll)
-    .flex_1()
-    .min_h(px(0.));
+    let (count, list) = self.picture_rows(grid, cx);
     let searching = !self.pool_search.read(cx).text().is_empty();
     let layer_count = self
       .tape
@@ -473,6 +436,73 @@ impl Review {
         },
         |panel| panel.child(list),
       )
+  }
+
+  fn picture_rows(&self, grid: PoolGrid, cx: &Context<Self>) -> (usize, Div) {
+    let scope = self.studio.scope;
+    let columns = grid.columns;
+    let rows = self.pool_rows(cx);
+    let selected = self.pool_selection(scope);
+    let focus = PoolFocus {
+      grid,
+      count: rows.len(),
+      scope,
+      row: selected.and_then(|row| rows.position(row)),
+    };
+    let previous = self.studio.pool_focus.replace(Some(focus));
+    let scroll = &self.studio.pool_scroll;
+    if let Some(old) = previous
+      && old.row == focus.row
+      && old.scope == scope
+    {
+      if (old.grid.columns != columns || old.grid.row_height() != grid.row_height())
+        && let Some(visible) =
+          grid::Visible::read(scroll, old.grid.columns, old.grid.row_height(), rows.len())
+      {
+        // Keep the current result in view when changing between list
+        // and grid too. A manual scroll away still anchors the first row.
+        if grid.board && !old.grid.board {
+          scroll.scroll_to_item_strict(focus.row.unwrap_or(0) / columns, ScrollStrategy::Top);
+        } else {
+          visible.restore(scroll, columns, focus.row);
+        }
+      }
+    } else {
+      let strategy = if grid.board {
+        ScrollStrategy::Top
+      } else {
+        ScrollStrategy::Center
+      };
+      scroll.scroll_to_item_strict(focus.row.unwrap_or(0) / columns, strategy);
+    }
+    let entity = cx.entity();
+    let count = rows.len();
+    let list = uniform_list(
+      ("pool-rows", columns),
+      count.div_ceil(columns),
+      move |range, window, cx| {
+        let state = entity.read(cx);
+        range
+          .map(|line| {
+            let start = line * columns;
+            div()
+              .flex()
+              .w_full()
+              .children((start..start + columns).filter_map(|index| {
+                let row = rows.get(index)?;
+                state.pool_item(row, scope, grid, window, cx, &entity)
+              }))
+          })
+          .collect()
+      },
+    )
+    .track_scroll(&self.studio.pool_scroll)
+    .flex_1()
+    .min_h(px(0.));
+    (
+      count,
+      div().flex().flex_col().flex_1().min_h(px(0.)).child(list),
+    )
   }
 
   fn pool_panel(&self, width: u16, tabs: Div, cx: &Context<Self>) -> Div {
@@ -892,6 +922,7 @@ mod tests {
       assert_eq!(columns, expected);
       assert_eq!(PoolMode::List.columns(width, grid::Columns::default()), 1);
       let grid = PoolGrid {
+        board: false,
         is_grid: true,
         width,
         columns,

@@ -1,11 +1,18 @@
 //! One composited picture per shot, indexed by output time. The V1 clip
 //! remains addressable even when the authored scene hides it completely.
+mod board;
+mod breakdown;
+mod outline;
+mod requests;
 mod search;
 use super::*;
 use crate::scene::Source;
+pub(in crate::review) use outline::Filter;
+use outline::{Input, Kind, Shot};
 pub(super) use search::Match;
 use serde_json::{Value, json};
 use std::sync::Arc;
+pub(in crate::review::studio) use {board::Board, outline::Outline};
 
 #[derive(serde::Serialize)]
 struct Layer<'a> {
@@ -39,7 +46,10 @@ impl Review {
             track: &t.id,
             name: &t.name,
             placement_id: &p.id,
-            label: scene::source_label(&p.source),
+            label: self
+              .credited_label(p)
+              .map(str::to_owned)
+              .unwrap_or_else(|| scene::source_label(&p.source)),
             start_ms: p.start_ms,
             end_ms: p.end_ms,
             local_ms,
@@ -53,7 +63,12 @@ impl Review {
   }
 
   fn program_sample(&self, row: usize, cx: &App) -> (u64, Option<Match>) {
-    let default = self.program_time(row);
+    let at = self.program_time(row);
+    let default = if self.shots_filtered() {
+      self.board_sample(&self.program_outline().shots[row], at)
+    } else {
+      at
+    };
     let found = self.program_match(row, cx);
     (
       found.as_ref().map_or(default, |hit| hit.time(default)),
@@ -69,8 +84,11 @@ impl Review {
       .scene
       .as_ref()
       .is_none_or(|s| !s.primary.hidden && s.primary.pose_at(at).opacity > 0.);
+    let outline = self.program_outline();
+    let shot = &outline.shots[row];
     json!({
-      "tape_ms":at,
+      "title":shot.title,"chapter":shot.chapter,"start_ms":shot.start_ms,"end_ms":shot.end_ms,
+      "input_count":shot.inputs.len(),"tape_ms":at,
       "source_ms":self.tape.timing().source_ms(row, at),
       "primary_active":primary, "match":found,
       "layers":self.program_layers(at).collect::<Vec<_>>(),
@@ -90,18 +108,22 @@ impl Review {
     } else {
       total.to_string()
     };
-    let tab = icon_button(
-      "pool-program",
-      Icon::RenderShot,
-      active,
-      format!("Browse Program  ·  {number} shots\nComposited edit before preview-only switches"),
-    )
-    .on_click(cx.listener(|v, _, w, cx| {
-      v.clear_skim(cx);
-      v.studio.set_pool_scope(Scope::Program);
-      v.focus_player(w, cx);
-      cx.notify();
-    }));
+    let tip =
+      format!("Browse Program  ·  {number} shots\nComposited edit before preview-only switches");
+    let tab = tab_button("pool-program", "Shots", active)
+      .px(px(4.))
+      .flex_none()
+      .h(px(29.))
+      .text_size(px(11.))
+      .role(gpui::Role::Button)
+      .aria_label(tip.clone())
+      .tooltip(hint(tip))
+      .on_click(cx.listener(|v, _, w, cx| {
+        v.clear_skim(cx);
+        v.studio.set_pool_scope(Scope::Program);
+        v.focus_player(w, cx);
+        cx.notify();
+      }));
     #[cfg(feature = "visual-tests")]
     let tab = tab.child(self.measure_monitor("pool-program"));
     tab
@@ -119,6 +141,8 @@ impl Review {
     let (at, found) = self.program_sample(row, cx);
     let source_ms = self.tape.timing().source_ms(row, at);
     let stamp = format_time(at);
+    let outline = self.program_outline();
+    let shot = outline.shots.get(row)?;
     let title = self.shot_id(key).to_owned();
     let selected = self.current_row() == Some(row);
     let (picture, failure) = self.shot_poster(at, View::Program, entity);
@@ -165,7 +189,8 @@ impl Review {
       format_time(source_ms)
     };
     let mut tip = format!(
-      "Program  ·  {title}  ·  {stamp}\nV1  ·  {}  ·  {}",
+      "Program  ·  {title}  ·  {stamp}\n{}\nV1  ·  {}  ·  {}",
+      shot.title,
       clip.recording_name(),
       source_time
     );
@@ -185,13 +210,30 @@ impl Review {
         l.placement_id
       ));
     }
+    if layout.board {
+      tip = format!(
+        "#{:03}  ·  {}  ·  {} – {}",
+        shot.number,
+        shot.title,
+        format_time(shot.start_ms),
+        format_time(shot.end_ms)
+      );
+      if !shot.chapter.is_empty() {
+        tip.push_str(&format!("\n{}", shot.chapter));
+      }
+      if !shot.keywords.is_empty() {
+        tip.push_str(&format!("  ·  {}", shot.keywords.join(" / ")));
+      }
+    }
     if let Some(error) = &failure {
       tip.push_str(&format!("\nPreview unavailable  ·  {error}"));
     }
     if !self.layer_filter().is_empty() {
       tip.push_str("\nPreview switches only affect the viewer");
     }
-    tip.push_str("\nClick to seek  ·  Option-click to load V1 in Source");
+    if !layout.board {
+      tip.push_str("\nClick to seek  ·  Option-click to load V1 in Source");
+    }
     if let Some(id) = &inspect {
       tip.push_str(&format!("\nShift-click to inspect {id}"));
     }
@@ -213,13 +255,18 @@ impl Review {
       });
     #[cfg(feature = "visual-tests")]
     let thumbnail = thumbnail.child(self.measure_pool_thumbnail(row));
+    let caption = if layout.board || self.shot_caption(&shot.shot_id).is_some() {
+      format!("{:03}   {}", shot.number, shot.title)
+    } else {
+      title
+    };
     let name = div()
       .w_full()
       .min_w(px(0.))
       .truncate()
-      .text_ellipsis_middle()
+      .when(!layout.board, |d| d.text_ellipsis_middle())
       .text_color(rgb(if selected { ACCENT } else { TEXT }))
-      .child(title);
+      .child(caption);
     let item = div()
       .id(("program-shot", row))
       .role(gpui::Role::Button)
@@ -246,6 +293,36 @@ impl Review {
         .flex_col()
         .child(thumbnail)
         .child(name.w(px(layout.picture_width())))
+        .when(layout.board, |item| {
+          let kind = if Filter::Video.matches(shot) {
+            "Video"
+          } else if Filter::Unknown.matches(shot) {
+            "Nested"
+          } else {
+            "No video"
+          };
+          let count = shot.inputs.len();
+          let line = format!(
+            "{count} {}  ·  {kind}",
+            if count == 1 { "input" } else { "inputs" }
+          );
+          item.child(
+            div()
+              .w(px(layout.picture_width()))
+              .flex()
+              .gap_1()
+              .items_center()
+              .text_size(px(10.))
+              .text_color(rgb(MUTED))
+              .child(div().flex_1().min_w(px(0.)).truncate().child(line))
+              .when(Filter::Model.matches(shot), |d| {
+                d.child(Icon::Folder.glyph(GOLD).size(px(12.)))
+              })
+              .when(Filter::Animation.matches(shot), |d| {
+                d.child(Icon::Mesh.glyph(0xc0a1f1).size(px(12.)))
+              }),
+          )
+        })
     } else {
       item
         .w_full()
@@ -287,10 +364,15 @@ impl Review {
           v.prepare_monitor_view(View::Program);
           v.seek_tape(at, 0., cx);
           if let Some(id) = &inspect
-            && (event.modifiers().shift || (v.inspecting_layers() && v.active_panels().inspector))
+            && (event.modifiers().shift
+              || layout.board
+              || (v.inspecting_layers() && v.active_panels().inspector))
             && !v.comparing_versions()
           {
             v.select_layer(id.clone(), w, cx);
+            if layout.board && !event.modifiers().shift {
+              v.studio.panels.prefer_inspector = false;
+            }
           }
           Ok(())
         });

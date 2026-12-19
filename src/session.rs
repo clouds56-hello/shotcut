@@ -160,8 +160,8 @@ struct Checkpoint {
 }
 
 impl Checkpoint {
-  fn capture(view: &Review, window: Placement) -> Self {
-    let workspace = view.workspace_snapshot();
+  fn capture(view: &Review, window: Placement, cx: &App) -> Self {
+    let workspace = view.workspace_snapshot(cx);
     let position = workspace
       .as_ref()
       .and_then(|_| view.parked_clip_position())
@@ -202,7 +202,7 @@ pub(crate) fn snapshot(
   window: &Window,
   cx: &App,
 ) -> Result<serde_json::Value, String> {
-  let state = Checkpoint::capture(view, Placement::capture(window, cx));
+  let state = Checkpoint::capture(view, Placement::capture(window, cx), cx);
   if state.workspace.is_none() {
     return Err("Wait for a playable file, clip, sequence or saved A/B comparison.".into());
   }
@@ -260,23 +260,23 @@ impl Session {
     })
     .detach();
 
-    let checkpoint = move |view: &Review| {
+    let checkpoint = move |view: &Review, cx: &App| {
       if view.clips_dir() != folder {
         return None;
       }
-      Some(Checkpoint::capture(view, placement.get()))
+      Some(Checkpoint::capture(view, placement.get(), cx))
     };
     let changes = sender.clone();
     let capture = checkpoint.clone();
-    cx.observe_self(move |view, _| {
-      if let Some(state) = capture(view) {
+    cx.observe_self(move |view, cx| {
+      if let Some(state) = capture(view, cx) {
         let _ = changes.send(Some(state));
       }
     })
     .detach();
 
-    cx.on_release(move |view, _| {
-      if let Some(state) = checkpoint(view) {
+    cx.on_release(move |view, cx| {
+      if let Some(state) = checkpoint(view, cx) {
         let _ = sender.send(Some(state));
       }
       let _ = sender.send(None);

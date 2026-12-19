@@ -781,6 +781,7 @@ impl Review {
           )
         })
         .child(self.library_tabs(compact, cx))
+        .children(self.shots_tab(cx))
         .children(self.mesh_button(cx))
         .children(self.scene_button(inspector, cx))
         .child(div().w(px(1.)).h(px(16.)).mx_1().bg(rgb(BORDER)))

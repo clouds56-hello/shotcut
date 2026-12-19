@@ -34,25 +34,36 @@ struct Span<'a> {
 fn visible_intervals(p: &Placement, shot: &Range<u64>) -> Vec<Range<u64>> {
   let start = shot.start.max(p.start_ms);
   let end = shot.end.min(p.end_ms);
+  opacity_intervals(&p.surface, p.start_ms, start..end)
+}
+
+pub(super) fn opacity_intervals(
+  surface: &crate::scene::Surface,
+  origin: u64,
+  range: Range<u64>,
+) -> Vec<Range<u64>> {
+  let Range { start, end } = range;
+  if surface.hidden || start >= end {
+    return vec![];
+  }
   let mut edges = vec![start];
-  let surface = &p.surface;
   let mut zero = |at: u64| {
     if at >= start && at < end {
       edges.extend([at, at + 1]);
     }
   };
   if surface.pose.opacity == 0. {
-    zero(p.start_ms);
+    zero(origin);
   }
   let first = surface
     .keys
-    .partition_point(|key| key.time_ms < start - p.start_ms);
+    .partition_point(|key| key.time_ms < start - origin);
   for key in &surface.keys[first..] {
-    if key.time_ms >= end - p.start_ms {
+    if key.time_ms >= end - origin {
       break;
     }
     if key.pose.opacity == 0. {
-      zero(p.start_ms + key.time_ms);
+      zero(origin + key.time_ms);
     }
   }
   edges.push(end);
@@ -61,7 +72,7 @@ fn visible_intervals(p: &Placement, shot: &Range<u64>) -> Vec<Range<u64>> {
   let mut intervals: Vec<Range<u64>> = Vec::new();
   for pair in edges.windows(2) {
     let (a, b) = (pair[0], pair[1]);
-    if surface.pose_at(a + (b - a) / 2 - p.start_ms).opacity > 0. {
+    if surface.pose_at(a + (b - a) / 2 - origin).opacity > 0. {
       if let Some(last) = intervals.last_mut()
         && last.end == a
       {
@@ -176,14 +187,19 @@ impl Review {
     matches: &mut BTreeMap<usize, Match>,
   ) -> Vec<usize> {
     let filter = Query::new(query, self);
+    let summary = self.program_outline();
     (0..self.visible.len())
-      .filter(|&row| self.program_matches(row, &filter, matches))
+      .filter(|&row| self.board_accepts(&summary.shots[row]))
+      .filter(|&row| {
+        query.is_empty() || self.program_matches(row, &summary.shots[row], &filter, matches)
+      })
       .collect()
   }
 
   fn program_matches(
     &self,
     row: usize,
+    shot_info: &Shot,
     filter: &Query<'_>,
     matches: &mut BTreeMap<usize, Match>,
   ) -> bool {
@@ -191,12 +207,23 @@ impl Review {
     let middle = self.program_time(row);
     let stamp = format_time(middle);
     let title = self.shot_id(key).to_lowercase();
+    let caption = format!(
+      "{} {} {}",
+      shot_info.title,
+      shot_info.chapter,
+      shot_info.keywords.join(" ")
+    )
+    .to_lowercase();
     let clip = &self.search_index[self.tape.placements.source(key)];
     let primary_matches = |term: &str| {
       if let Some(tracks) = filter.tracks.get(term) {
         return tracks.contains(&1);
       }
+      if let Some(number) = term.strip_prefix('#').and_then(|n| n.parse::<usize>().ok()) {
+        return number == row + 1;
+      }
       (term.contains([':', '.']) && stamp.contains(term))
+        || layers::matches_term(&caption, term)
         || layers::matches_term(&title, term)
         || layers::matches_term(clip, term)
     };
@@ -240,7 +267,15 @@ impl Review {
         if p.surface.hidden {
           continue;
         }
-        let text = layers::search_text(t, p);
+        let mut text = layers::search_text(t, p);
+        if let Some(input) = shot_info
+          .inputs
+          .iter()
+          .find(|l| l.placement_id.as_deref() == Some(p.id.as_str()))
+        {
+          text.push(' ');
+          text.push_str(&input.terms());
+        }
         let source = self
           .layer_clip_row(&p.source)
           .and_then(|i| self.search_index.get(i));

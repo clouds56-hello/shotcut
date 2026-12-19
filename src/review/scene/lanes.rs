@@ -348,23 +348,27 @@ impl Review {
         let id = p.id.clone();
         let snapshot = self.comparing_versions();
         let seek = (snapshot || !live).then_some(p.start_ms);
-        let caption = match &p.source {
-          Source::Clip { .. } => self.layer_title(t, p).to_owned(),
-          Source::Sequence { snapshot } => format!(
-            "{}  ·  r{}",
-            if t.name.is_empty() {
-              &snapshot.sequence_id
-            } else {
-              &t.name
-            },
-            snapshot.revision
-          ),
-          Source::Animation { animation }
-            if !t.name.is_empty() && t.placements.len() == 1 && t.name != animation.label =>
-          {
-            format!("{}  ·  {}", t.name, animation.label)
+        let caption = if let Some(name) = self.credited_label(p) {
+          name.to_owned()
+        } else {
+          match &p.source {
+            Source::Clip { .. } => self.layer_title(t, p).to_owned(),
+            Source::Sequence { snapshot } => format!(
+              "{}  ·  r{}",
+              if t.name.is_empty() {
+                &snapshot.sequence_id
+              } else {
+                &t.name
+              },
+              snapshot.revision
+            ),
+            Source::Animation { animation }
+              if !t.name.is_empty() && t.placements.len() == 1 && t.name != animation.label =>
+            {
+              format!("{}  ·  {}", t.name, animation.label)
+            }
+            _ => label.clone(),
           }
-          _ => label.clone(),
         };
         let mut tip = format!(
           "{}{} · {} – {}",

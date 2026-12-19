@@ -12,6 +12,11 @@ pub(in crate::review) enum PoolClick {
 #[derive(serde::Deserialize)]
 #[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
 pub(in crate::review) enum PoolRequest {
+  Storyboard {
+    #[serde(default)]
+    filter: ShotFilter,
+    chapter: Option<String>,
+  },
   Reveal {
     shot_id: Option<String>,
     #[serde(default)]
@@ -60,6 +65,9 @@ impl Review {
   ) -> Result<(), String> {
     self.require_sequence_seek()?;
     match request {
+      PoolRequest::Storyboard { filter, chapter } => {
+        self.open_storyboard(filter, chapter, window, cx)
+      }
       PoolRequest::Reveal {
         shot_id,
         destination,

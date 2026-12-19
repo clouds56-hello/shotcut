@@ -142,6 +142,7 @@ impl Review {
           )
         },
         |(_, track, p)| match &p.source {
+          _ if self.credited_label(p).is_some() => self.layer_title(track, p).to_owned(),
           Source::Sequence { snapshot: s } => format!(
             "Pin r{} · {}",
             s.revision,

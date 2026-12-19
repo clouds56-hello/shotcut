@@ -49,7 +49,7 @@ pub(super) struct VolumeGesture {
   hold: bool,
 }
 pub(super) type ButtonCenters = Rc<RefCell<HashMap<(FileButton, usize), Point<Pixels>>>>;
-pub(super) type MonitorCenters = Rc<RefCell<HashMap<&'static str, Point<Pixels>>>>;
+pub(super) type MonitorCenters = Rc<RefCell<HashMap<String, Point<Pixels>>>>;
 pub(super) type PoolThumbnails = Rc<RefCell<HashMap<usize, Bounds<Pixels>>>>;
 pub(super) type ShotCells = Rc<RefCell<HashMap<usize, Point<Pixels>>>>;
 
@@ -186,7 +186,8 @@ fn dispatch_button(
 }
 
 impl Review {
-  pub(in crate::review) fn measure_monitor(&self, id: &'static str) -> impl IntoElement + use<> {
+  pub(in crate::review) fn measure_monitor(&self, id: &str) -> impl IntoElement + use<> {
+    let id = id.to_owned();
     let buttons = self.control.monitor_buttons.clone();
     canvas(
       |_, _, _| (),
@@ -198,7 +199,7 @@ impl Review {
           && (!id.starts_with("transition-go-")
             || (visible.top() <= bounds.top() && bounds.bottom() <= visible.bottom()))
         {
-          buttons.borrow_mut().insert(id, bounds.center());
+          buttons.borrow_mut().insert(id.clone(), bounds.center());
         }
       },
     )
@@ -414,6 +415,7 @@ impl Review {
       && (matches!(
         control,
         "sequence-menu"
+          | "project-shots"
           | "key-next-sequence"
           | "key-previous-sequence"
           | "sequence-tab-second"
@@ -535,6 +537,8 @@ impl Review {
         | "pair-scroll-up"
         | "scene-scroll-down"
         | "scene-scroll-up"
+        | "shots-scroll-down"
+        | "shots-scroll-up"
         | "history-scroll-down"
         | "history-scroll-up"
     ) {
@@ -544,6 +548,8 @@ impl Review {
         "pair-list-viewport"
       } else if control.starts_with("history-") {
         "history-changes-viewport"
+      } else if control.starts_with("shots-") {
+        "shots-input-viewport"
       } else {
         "scene-properties-viewport"
       };

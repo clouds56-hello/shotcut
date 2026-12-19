@@ -1,6 +1,7 @@
 //! A project binds one clip library to independent, ordered shot lists.
 //! Only the manifest and shot lists need to be online when opening a project.
 
+pub(crate) mod guide;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use std::{
   collections::{BTreeMap, HashSet},
@@ -32,6 +33,8 @@ pub struct Sequence {
   pub music: Option<PathBuf>,
   pub mix: Option<PathBuf>,
   pub export: Option<PathBuf>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub guide: Option<guide::Guide>,
   #[serde(skip)]
   pub shots: Vec<Shot>,
   #[serde(skip)]
@@ -162,6 +165,11 @@ impl Project {
       && !ids.contains(default)
     {
       return Err("The default_sequence_id does not match any sequence.".into());
+    }
+    for sequence in &project.sequences {
+      if let Some(guide) = &sequence.guide {
+        guide.validate(&project, &sequence.sequence_id)?;
+      }
     }
     project.path = path;
     Ok(project)

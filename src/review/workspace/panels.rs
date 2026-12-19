@@ -216,6 +216,16 @@ impl Review {
     }
     // Borrow the pool's space while browsing. Keep the user's saved panel
     // preferences intact, including a previously hidden Media Pool.
+    if self.showing_storyboard() {
+      let mut review = Panels {
+        pool: true,
+        ..*panels
+      };
+      if review.widths.media_pool == 0 {
+        review.widths.media_pool = 300;
+      }
+      return review.arrange(width, true, false, false);
+    }
     if self.assets.docked() && self.can_dock_assets() {
       let dock = Panels {
         pool: true,

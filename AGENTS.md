@@ -8,6 +8,12 @@
 - Proactively find and fix friction, inconsistent behavior and quality gaps. Repeat the affected workflows after each pass and look for regressions. Continue while another pass can materially improve the requested outcome. Do not wait for the user to identify the next flaw.
 - Before marking a goal complete, revisit the original outcome and report what was exercised, what improved and any remaining limitations. Keep the goal open while required work or meaningful verification remains. Surface blockers and scope decisions explicitly. Never silently turn unfinished requirements into follow-up items.
 
+# Native review
+
+- Keep review and explanation inside Clip Review. Needing a separate web page, report or viewer to show how a cut was made reveals a gap in the editor. Improve the existing native workflow and verify it on the working project through an isolated copy.
+- Derive shot summaries and source links from the cut being viewed. Let people move from an overview to the relevant picture, layer, source and comparison in the same window. Keep review actions free of edits.
+- Only produce a separate presentation when the user explicitly requests one.
+
 # Interface conventions
 
 - Prefer an icon over a text label for familiar actions, especially buttons. Reuse the same icon for the same action across the editor.

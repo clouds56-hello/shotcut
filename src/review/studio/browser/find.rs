@@ -17,6 +17,7 @@ pub(in crate::review::studio) struct Lookup {
 }
 
 enum Target {
+  Board,
   Source {
     clip: usize,
     file: Option<usize>,
@@ -35,26 +36,93 @@ impl Lookup {
   fn source(&self) -> Option<(usize, Option<usize>)> {
     match self.target {
       Target::Source { clip, file } => Some((clip, file)),
-      Target::Track { .. } | Target::Input { .. } => None,
+      Target::Track { .. } | Target::Input { .. } | Target::Board => None,
     }
   }
 }
 
-struct PoolPage {
+// Store navigation only. Scroll handles and focused rows refer to the previous
+// window's layout and can become invalid after edits while the app is closed.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub(in crate::review) struct SavedBoard {
+  sequence: String,
+  query: String,
+  filter: ShotFilter,
+  chapter: Option<String>,
+  previous: PoolLocation,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+struct PoolLocation {
   scope: Scope,
   mode: PoolMode,
   recording: Option<String>,
   query: String,
-  scroll: UniformListScrollHandle,
-  focus: Option<PoolFocus>,
   index_filter: IndexFilter,
-  index_focus: Option<(IndexFilter, Option<usize>)>,
   pool_shown: bool,
   prefer_inspector: bool,
   cinema: bool,
 }
 
+struct PoolPage {
+  location: PoolLocation,
+  scroll: UniformListScrollHandle,
+  focus: Option<PoolFocus>,
+  index_focus: Option<(IndexFilter, Option<usize>)>,
+}
+
 impl Review {
+  pub(in crate::review) fn saved_board(&self, cx: &App) -> Option<SavedBoard> {
+    let lookup = self.studio.lookup.as_ref()?;
+    if !matches!(lookup.target, Target::Board) || self.preview.is_none() {
+      return None;
+    }
+    let sequence = self
+      .comparison_origin()
+      .or(self.tape.sequence_id.as_deref())?;
+    let board = &self.studio.board;
+    Some(SavedBoard {
+      sequence: sequence.to_owned(),
+      query: self.pool_search.read(cx).query().to_owned(),
+      filter: board.filter,
+      chapter: board.chapter.clone(),
+      previous: lookup.previous.location.clone(),
+    })
+  }
+
+  pub(in crate::review) fn restore_board(&mut self, saved: SavedBoard, cx: &mut Context<Self>) {
+    if self.preview.is_none()
+      || self
+        .comparison_origin()
+        .or(self.tape.sequence_id.as_deref())
+        != Some(&saved.sequence)
+    {
+      return;
+    }
+    self.studio.lookup = Some(Lookup {
+      target: Target::Board,
+      previous: PoolPage {
+        location: saved.previous,
+        scroll: Default::default(),
+        focus: None,
+        index_focus: None,
+      },
+    });
+    let board = &mut self.studio.board;
+    board.filter = saved.filter;
+    board.chapter = saved.chapter;
+    board.sequence = Some(saved.sequence);
+    self.studio.scope = Scope::Program;
+    self.studio.pool_mode = PoolMode::Grid;
+    self.studio.pool_recording = None;
+    self.studio.pool_focus.set(None);
+    self.studio.source_matches.take();
+    self
+      .pool_search
+      .update(cx, |s, cx| s.set_text(saved.query, cx));
+    cx.notify();
+  }
+
   pub(super) fn found_clip_in_file(&self, file: usize) -> Option<usize> {
     self
       .studio
@@ -113,6 +181,9 @@ impl Review {
     else {
       return Value::Null;
     };
+    if matches!(found.target, Target::Board) {
+      return Value::Null;
+    }
     let row = self
       .pool_selection(self.studio.scope)
       .and_then(|i| self.pool_rows(cx).position(i));
@@ -296,6 +367,25 @@ impl Review {
     self.focus_player(window, cx);
   }
 
+  pub(in crate::review) fn board_lookup(&self) -> bool {
+    matches!(
+      self.studio.lookup.as_ref().map(|l| &l.target),
+      Some(Target::Board)
+    )
+  }
+
+  pub(super) fn start_board(&mut self, cx: &mut Context<Self>) {
+    let query =
+      (self.studio.scope == Scope::Program).then(|| self.pool_search.read(cx).query().to_owned());
+    self.start_lookup(Target::Board, cx);
+    self.studio.scope = Scope::Program;
+    self.studio.pool_mode = PoolMode::Grid;
+    self.studio.pool_recording = None;
+    if let Some(query) = query {
+      self.pool_search.update(cx, |s, cx| s.set_text(query, cx));
+    }
+  }
+
   fn start_lookup(&mut self, target: Target, cx: &mut Context<Self>) {
     self.assets.close_dock();
     self.clear_skim(cx);
@@ -308,17 +398,19 @@ impl Review {
       .take()
       .map(|l| l.previous)
       .unwrap_or_else(|| PoolPage {
-        scope: pool.scope,
-        mode: pool.pool_mode,
-        recording: pool.pool_recording.take(),
-        query: self.pool_search.read(cx).query().to_owned(),
+        location: PoolLocation {
+          scope: pool.scope,
+          mode: pool.pool_mode,
+          recording: pool.pool_recording.take(),
+          query: self.pool_search.read(cx).query().to_owned(),
+          index_filter: pool.index_filter,
+          pool_shown: pool.panels.pool,
+          prefer_inspector: pool.panels.prefer_inspector,
+          cinema: pool.panels.cinema,
+        },
         scroll: std::mem::take(&mut pool.pool_scroll),
         focus: pool.pool_focus.get(),
-        index_filter: pool.index_filter,
         index_focus: pool.index_focus.get(),
-        pool_shown: pool.panels.pool,
-        prefer_inspector: pool.panels.prefer_inspector,
-        cinema: pool.panels.cinema,
       });
     pool.lookup = Some(Lookup { target, previous });
     pool.pool_focus.set(None);
@@ -345,15 +437,23 @@ impl Review {
       return Err("Find a source or track in the Media Pool first.".into());
     };
     self.clear_skim(cx);
-    let old = lookup.previous;
+    if matches!(lookup.target, Target::Board) {
+      self.studio.source_matches.take();
+    }
+    let PoolPage {
+      location: old,
+      scroll,
+      focus,
+      index_focus,
+    } = lookup.previous;
     let pool = &mut self.studio;
     pool.scope = old.scope;
     pool.pool_recording = old.recording;
     pool.pool_mode = old.mode;
     pool.index_filter = old.index_filter;
-    pool.pool_scroll = old.scroll;
-    pool.pool_focus.set(old.focus);
-    pool.index_focus.set(old.index_focus);
+    pool.pool_scroll = scroll;
+    pool.pool_focus.set(focus);
+    pool.index_focus.set(index_focus);
     pool.panels.pool = old.pool_shown;
     pool.panels.prefer_inspector = old.prefer_inspector;
     pool.panels.cinema = old.cinema;

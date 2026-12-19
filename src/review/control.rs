@@ -213,6 +213,10 @@ fn read_only(command: &Value) -> bool {
     Some("files") => matches!(action, Some("list" | "markers" | "waveform")),
     Some("history") => matches!(action, Some("get" | "list" | "diff" | "outputs")),
     Some("project") => action == Some("list"),
+    Some("storyboard") => {
+      matches!(action, Some("list" | "inspect" | "guide"))
+        || (action == Some("set_guide") && command["dry_run"] == true)
+    }
     Some("trim") => command["dry_run"] == true,
     Some("edit") => matches!(action, Some("list" | "export" | "changes")),
     Some("notes") => matches!(action, Some("list" | "export")),
@@ -610,6 +614,11 @@ impl Review {
 
   fn agent_view_state(&self, window: &Window, cx: &Context<Self>) -> Value {
     let layout = self.panel_layout(window.viewport_size().width);
+    let pool_width = if self.showing_storyboard() {
+      f32::from(window.viewport_size().width) as u16
+    } else {
+      layout.media_pool
+    };
     let inspector = layout.inspector > 0;
     let panels = self.active_panels();
     let zoom_return = if self.files.active() {
@@ -637,7 +646,7 @@ impl Review {
       "viewer_zoom":panels.viewer.zoom, "viewer_center":panels.viewer.center,
       "viewer_tools":panels.viewer_tools, "viewer_region":self.viewer.region(),
       "notes_width":panels.widths.notes, "panel_widths":layout,
-      "library_columns":self.preview.as_ref().filter(|_|layout.media_pool>0 && !self.assets.open()).map(|_|self.studio.pool_mode.columns(layout.media_pool,self.studio.grid_columns)),
+      "library_columns":self.preview.as_ref().filter(|_|pool_width>0 && !self.assets.open()).map(|_|self.shot_pool_columns(pool_width)),
       "curves":self.preview.as_ref().map(|_| !self.studio.hide_curves),
       "timeline_thumbnails":self.preview.as_ref().map(|_| self.studio.tracks.thumbnails),
       "video_height":self.preview.as_ref().map(|_| self.studio.tracks.video_height),
@@ -676,6 +685,7 @@ impl Review {
     view["audio_input"] = self.audio_input_state();
     view["video_input"] = self.video_input_state();
     view["timeline_options"] = json!(sequence.then_some(self.studio.timeline_options));
+    view["storyboard"] = self.storyboard_state(cx);
     view["timeline_collapsed"] = json!(sequence.then_some(self.timeline_collapsed()));
     view["playback_options"] = json!(sequence.then_some(self.studio.playback_options));
     view["playback_resolution"] = json!(sequence.then_some(self.studio.playback_resolution));
@@ -705,7 +715,7 @@ impl Review {
     view["library_rows"] = if self.assets.open() {
       Value::Null
     } else {
-      json!(self.drawn_library_rows(layout.media_pool))
+      json!(self.drawn_library_rows(pool_width))
     };
     view["file_list_columns"] = json!(self.files.list_columns(layout.media_pool));
     view["file_sort_pending"] = json!(self.files.sorting_files());
@@ -1049,6 +1059,7 @@ impl Review {
             | "scene"
             | "assets"
             | "marks"
+            | "storyboard"
             | "view"
             | "transport"
             | "seek"
@@ -1094,6 +1105,7 @@ impl Review {
     cx: &mut Context<Self>,
   ) -> Result<Value, String> {
     match command["op"].as_str() {
+      Some("storyboard") => return self.agent_storyboard(parked, command, cx),
       Some("scene") => return self.agent_scene(parked, command, cx),
       Some("mesh") => return self.agent_mesh(command, window, cx),
       Some("assets") => return self.agent_assets(parked, command, window, cx),
@@ -1135,6 +1147,7 @@ impl Review {
           "play_around":{"before_ms":transport::DEFAULT_ROLL_MS,"after_ms":transport::DEFAULT_ROLL_MS},
           "zoom":["fit","toggle_fit","clip","recording","center","frames","in","out"],"min_viewport_span_ms":tape::MIN_VIEWPORT_SPAN,
           "library_modes":["grid","list","index"],"pool_search":true,
+          "storyboard_actions":["list","inspect","guide","set_guide"],"storyboard_filters":studio::ShotFilter::ALL,
           "timeline_thumbnails":["filmstrip","head_tail","none"],
           "track_heights":{"auto":0, "video":tape::Track::Video.bounds(),"audio":tape::Track::Audio.bounds()},
           "timeline_lanes":["video","source_audio","camera","scene_camera","speed","music"],"curves":true,
@@ -1310,6 +1323,7 @@ impl Review {
         capabilities["library_source_file"] = json!(true);
         capabilities["library_scopes"] = json!(["in_cut", "all", "files", "layers", "program"]);
         capabilities["media_pool_actions"] = json!([
+          "storyboard",
           "skim",
           "open_skim",
           "reveal",

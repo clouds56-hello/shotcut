@@ -1,5 +1,6 @@
 //! A Program poster is one output-time sample of the authored cut. Never
 //! substitute a source poster, exported movie or temporary monitor filter.
+mod disk;
 use super::*;
 use std::{
   cell::RefCell,
@@ -38,6 +39,7 @@ struct Cut {
   library: u64,
   files: u64,
   plan: Result<Arc<render::Plan>, String>,
+  cache_dir: Option<PathBuf>,
   samples: HashMap<Tile, Sample>,
 }
 
@@ -92,15 +94,25 @@ fn decode(
   plan: &render::Plan,
   Tile { at, view }: Tile,
   known: HashSet<String>,
+  cache_dir: Option<&std::path::Path>,
 ) -> Result<(String, Option<Image>), String> {
   let key = plan.preview_key(at, WIDTH, view)?;
   if known.contains(&key) {
     return Ok((key, None));
   }
-  let renderer = render::Renderer::preview(plan, WIDTH)?;
-  let (frame, _) = renderer.paused(at, view, &AtomicBool::new(false))?;
+  let cached = cache_dir.and_then(|dir| disk::load(dir, &key));
+  let miss = cached.is_none();
+  let frame = if let Some(frame) = cached {
+    frame
+  } else {
+    let renderer = render::Renderer::preview(plan, WIDTH)?;
+    renderer.paused(at, view, &AtomicBool::new(false))?.0
+  };
   if key != plan.preview_key(at, WIDTH, view)? {
     return Err("An input changed while sampling the shot.".into());
+  }
+  if miss && let Some(dir) = cache_dir {
+    disk::store(dir, &key, &frame);
   }
   Ok((key, Some(monitor::display_image(frame)?)))
 }
@@ -136,18 +148,21 @@ impl Posters {
         library: v.load_generation,
         files: v.thumbnails.generation(),
         plan: v.render_plan(None, false).map(Arc::new),
+        cache_dir: v.studio_dir("shot-posters").ok(),
         samples: HashMap::new(),
       });
     }
     let cut = cache.cut.as_ref().unwrap();
     let plan = cut.plan.clone();
+    let cache_dir = cut.cache_dir.clone();
     let token = cut.token.clone();
     let epochs = (cut.library, cut.files);
     let known = cache.images.keys().cloned().collect();
     cache.loading.insert(tile);
     drop(cache);
     let shared = self.0.clone();
-    let task = cx.background_spawn(async move { decode(plan?.as_ref(), tile, known) });
+    let task =
+      cx.background_spawn(async move { decode(plan?.as_ref(), tile, known, cache_dir.as_deref()) });
     window
       .spawn(cx, async move |cx| {
         let result = task.await;
@@ -182,6 +197,19 @@ impl Posters {
 }
 
 impl Review {
+  // Request the chosen picture before prepainting any neighboring row.
+  pub(super) fn prioritize_shot(&self, at: u64, window: &Window, cx: &App) {
+    self.studio.program.request(
+      self,
+      Tile {
+        at,
+        view: View::Program,
+      },
+      window,
+      cx,
+    )
+  }
+
   pub(in crate::review) fn shot_poster(
     &self,
     at: u64,

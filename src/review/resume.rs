@@ -70,6 +70,8 @@ pub(crate) struct Workspace {
   sequence_panels: Panels,
   pool_mode: studio::PoolMode,
   pool_scope: studio::Scope,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  storyboard: Option<studio::SavedBoard>,
   grid_columns: grid::Columns,
   inspector_section: studio::Section,
   hide_curves: bool,
@@ -164,7 +166,7 @@ impl Review {
       .or_else(|| self.sequence_bookmarks.get(id).copied())
   }
 
-  pub(crate) fn workspace_snapshot(&self) -> Option<Workspace> {
+  pub(crate) fn workspace_snapshot(&self, cx: &App) -> Option<Workspace> {
     if self.loading
       || self.load_error.is_some()
       || self.scrub.is_some()
@@ -241,6 +243,7 @@ impl Review {
       sequence_panels: Panels::capture(&self.studio.panels),
       pool_mode: self.studio.pool_mode,
       pool_scope: self.studio.scope,
+      storyboard: self.saved_board(cx),
       grid_columns: self.studio.grid_columns,
       inspector_section: self.studio.section,
       hide_curves: self.studio.hide_curves,
@@ -306,6 +309,11 @@ impl Review {
       // A removed sequence or offline file must not open an unrelated edit.
       _ => Ok(()),
     };
+    if result.is_ok()
+      && let Some(board) = saved.storyboard
+    {
+      self.restore_board(board, cx);
+    }
     saved.library_panels.restore(&mut self.panels);
     result
   }

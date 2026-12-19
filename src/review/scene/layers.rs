@@ -290,7 +290,9 @@ impl Review {
   // A track with just one placement can supply the author's title. For
   // repeated shots, prefer the actual input to a generated clip ID.
   pub(in crate::review) fn layer_title<'a>(&'a self, t: &'a Track, p: &'a Placement) -> &'a str {
-    if t.placements.len() == 1 && !t.name.is_empty() {
+    if let Some(label) = self.credited_label(p) {
+      label
+    } else if t.placements.len() == 1 && !t.name.is_empty() {
       &t.name
     } else if let Some(index) = self.layer_clip_row(&p.source) {
       self.library.clips[index].input_title()

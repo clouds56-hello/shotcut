@@ -166,7 +166,9 @@ impl Review {
         cx.stop_propagation();
         return;
       }
-      if self.preview.is_some()
+      if self.close_storyboard_menu(cx) {
+        cx.stop_propagation();
+      } else if self.preview.is_some()
         && (self.studio.timeline_options || self.studio.playback_options)
         && !self.active_panels().cinema
       {
@@ -199,6 +201,9 @@ impl Review {
         cx.stop_propagation();
       } else if self.source_viewer_visible() {
         self.source_viewer_click(source_viewer::Request::Hide {}, window, cx);
+        cx.stop_propagation();
+      } else if self.board_lookup() && self.comparison_origin().is_some() {
+        self.end_pick_preview(cx);
         cx.stop_propagation();
       } else if self.preview.is_some() && self.return_from_lookup(window, cx).is_ok() {
         cx.stop_propagation();

@@ -135,10 +135,10 @@ impl Review {
       .timing()
       .at(self.tape_position())
       .and_then(|(row, _)| {
-        self
-          .visible
-          .get(row)
-          .map(|&key| format!("{:02}   {}", row + 1, self.shot_id(key)))
+        self.visible.get(row).map(|&key| {
+          let id = self.shot_id(key);
+          format!("{:02}   {}", row + 1, self.shot_caption(id).unwrap_or(id))
+        })
       });
     // Keep the rail still under the mouse as shot names and clocks change.
     let title_width = (width * 0.16).min(px(214.));

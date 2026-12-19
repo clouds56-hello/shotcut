@@ -1,0 +1,458 @@
+//! Follow one shot in the same window. The time bars show when each
+//! input is enabled, independent of the sample used for its thumbnail.
+use super::*;
+use crate::project::guide::{Attachment, Role};
+
+impl Kind {
+  fn label(self) -> &'static str {
+    match self {
+      Self::Video => "Video",
+      Self::Still => "Still",
+      Self::Frames => "Frames",
+      Self::Animation => "Mesh",
+      Self::Text => "Text",
+      Self::Light => "Light",
+      Self::Solid => "Solid",
+      Self::Sequence => "Sequence",
+      Self::Missing => "Missing",
+    }
+  }
+  fn color(self) -> u32 {
+    match self {
+      Self::Video => 0x8abaed,
+      Self::Animation => 0xc4a2f8,
+      Self::Light | Self::Text | Self::Solid => GOLD,
+      Self::Missing => PLAYHEAD,
+      _ => ACCENT,
+    }
+  }
+}
+
+impl Input {
+  fn summary(&self) -> String {
+    let kind = self.kind.label();
+    let detail = if let Some(count) = self.parts {
+      format!("{kind}  ·  {count} parts")
+    } else if let Some(file) = &self.source_file {
+      format!("{kind}  ·  {file}")
+    } else if let Some(n) = self.frames.filter(|&n| n > 1) {
+      format!("{n} frames")
+    } else {
+      kind.to_owned()
+    };
+    if let Some(model) = self.files.iter().find(|f| f.role == Role::Model)
+      && let Some(name) = model.path.file_name()
+    {
+      format!("{} · {detail}", name.to_string_lossy())
+    } else if self.world {
+      format!("3D  ·  {detail}")
+    } else {
+      detail
+    }
+  }
+
+  fn timing(&self, shot: &Shot, at: u64) -> Div {
+    let unit = |t: u64| gpui::relative((t as f32) / (shot.end_ms - shot.start_ms).max(1) as f32);
+    let x = |t: u64| unit(t.clamp(shot.start_ms, shot.end_ms) - shot.start_ms);
+    div()
+      .h(px(3.))
+      .w_full()
+      .relative()
+      .overflow_hidden()
+      .bg(rgb(BASE))
+      .children(self.visible.iter().map(|r| {
+        div()
+          .absolute()
+          .h_full()
+          .left(x(r.start))
+          .w(unit(r.end - r.start))
+          .min_w(px(1.))
+          .bg(rgb(self.kind.color()))
+      }))
+      .child(
+        div()
+          .absolute()
+          .h_full()
+          .left(x(at))
+          .w(px(2.))
+          .bg(rgb(TEXT)),
+      )
+  }
+}
+
+impl Review {
+  fn visit_input(
+    &mut self,
+    row: usize,
+    slot: usize,
+    mesh: bool,
+    w: &mut Window,
+    cx: &mut Context<Self>,
+  ) -> Result<(), String> {
+    self.require_sequence_seek()?;
+    let summary = self.program_outline();
+    let shot = summary.shots.get(row).ok_or("Shot unavailable.")?;
+    let input = shot.inputs.get(slot).ok_or("Input unavailable.")?;
+    let at = input.sample(self.scene_time());
+    self.clear_skim(cx);
+    self.select_timeline(cx);
+    self.prepare_monitor_view(View::Program);
+    self.seek_tape(at, 0., cx);
+    if let Some(id) = &input.placement_id {
+      self.select_layer(id.clone(), w, cx);
+      if mesh {
+        self.inspect_animation(id, w, cx)?;
+      }
+    } else if self.tape.recipe.scene.is_some() {
+      self.select_layer("primary".into(), w, cx);
+    } else {
+      self.set_panels(None, Some(true));
+      self.inspect_shot_section(Section::Overview, cx);
+    }
+    Ok(())
+  }
+
+  fn input_jump(
+    &self,
+    row: usize,
+    slot: usize,
+    mesh: bool,
+    element: Stateful<Div>,
+    cx: &Context<Self>,
+  ) -> Stateful<Div> {
+    let token = self.tape.picture_token().clone();
+    let el = element.on_click(cx.listener(move |v, _, w, cx| {
+      if !v.showing_storyboard()
+        || !Arc::ptr_eq(&token, v.tape.picture_token())
+        || v.current_row() != Some(row)
+      {
+        return;
+      }
+      match v.visit_input(row, slot, mesh, w, cx) {
+        Ok(()) if !mesh => v.focus_player(w, cx),
+        Ok(()) => {}
+        Err(error) => v.studio.error = Some(error),
+      }
+      cx.notify()
+    }));
+    #[cfg(feature = "visual-tests")]
+    let el = el.child(self.measure_monitor(&format!(
+      "shots-{}-{slot}",
+      if mesh { "mesh" } else { "jump" }
+    )));
+    el
+  }
+
+  fn input_link(
+    &self,
+    slot: usize,
+    index: usize,
+    link: &Attachment,
+    cx: &Context<Self>,
+  ) -> Stateful<Div> {
+    let (icon, role) = match link.role {
+      Role::Model => (Icon::Folder, "Model"),
+      Role::Artwork => (Icon::Folder, "Artwork"),
+      Role::Notes => (Icon::Notes, "Notes"),
+      Role::Alternate => (Icon::History, "Alternate"),
+    };
+    let title = format!(
+      "Show in Finder  ·  {role}  ·  {}\n{}",
+      link.label,
+      link.path.display()
+    );
+    let link = link.clone();
+    let token = self.tape.picture_token().clone();
+    let button = icon_button(("shots-file", index), icon, false, title)
+      .size(px(23.))
+      .on_click(cx.listener(move |v, _, _, cx| {
+        if let Some(project) = &v.project
+          && v.showing_storyboard()
+          && Arc::ptr_eq(&token, v.tape.picture_token())
+        {
+          match link.resolve(&project.path) {
+            Ok(path) if !v.offscreen => cx.reveal_path(&path),
+            Ok(_) => {}
+            Err(e) => {
+              v.studio.error = Some(e);
+              cx.notify()
+            }
+          }
+        }
+      }));
+    #[cfg(feature = "visual-tests")]
+    let button = button.child(self.measure_monitor(&format!("shots-link-{slot}-{index}")));
+    let _ = slot;
+    button
+  }
+
+  fn input_row(
+    &self,
+    shot: &Shot,
+    slot: usize,
+    input: &Input,
+    cx: &Context<Self>,
+  ) -> Stateful<Div> {
+    let at = self.scene_time();
+    let active = input.visible.iter().any(|r| r.contains(&at));
+    let selected = active
+      && self.inspecting_layers()
+      && self.scene_target() == Some(input.placement_id.as_deref().unwrap_or("primary"));
+    let number = format!("V{}", input.number);
+    let title = if !input.active() {
+      format!("Off  ·  {}", input.label)
+    } else {
+      input.label.clone()
+    };
+    let info = input.summary();
+    let tip = format!(
+      "{number}  ·  {}  ·  {}\n{title}\n{info}\n{} – {}\nInspect at {}",
+      input.group,
+      input
+        .placement_id
+        .as_deref()
+        .or(input.shot_id.as_deref())
+        .unwrap_or_default(),
+      format_time(input.start_ms),
+      format_time(input.end_ms),
+      format_time(input.sample(at))
+    );
+    let jump = div()
+      .id("jump")
+      .role(gpui::Role::Button)
+      .aria_label(tip.clone())
+      .tooltip(hint(tip))
+      .min_w(px(0.))
+      .flex_1()
+      .cursor_pointer()
+      .flex()
+      .items_center()
+      .gap_2()
+      .h(px(42.))
+      .hover(|b| b.bg(rgb(RAISED)))
+      .child(
+        div()
+          .w(px(23.))
+          .flex_none()
+          .text_size(px(11.))
+          .text_color(rgb(if active { input.kind.color() } else { MUTED }))
+          .child(number),
+      )
+      .child(
+        div()
+          .flex_1()
+          .flex()
+          .flex_col()
+          .min_w(px(0.))
+          .child(
+            div()
+              .truncate()
+              .text_size(px(12.))
+              .text_color(rgb(if active { TEXT } else { MUTED }))
+              .child(title),
+          )
+          .child(
+            div()
+              .truncate()
+              .text_size(px(10.))
+              .text_color(rgb(MUTED))
+              .child(info),
+          ),
+      );
+    div()
+      .id(("shot-input", slot))
+      .px_2()
+      .pb_1()
+      .flex_none()
+      .when(selected, |b| b.bg(rgb(SELECTED)))
+      .child(
+        div()
+          .flex()
+          .items_center()
+          .gap(px(2.))
+          .child(self.input_jump(shot.number - 1, slot, false, jump, cx))
+          .when(input.kind == Kind::Animation, |d| {
+            let inspect = icon_button(
+              "inspect",
+              Icon::Mesh,
+              false,
+              "Inspect the placed animation at this frame",
+            )
+            .size(px(23.));
+            d.child(self.input_jump(shot.number - 1, slot, true, inspect, cx))
+          })
+          .children(
+            input
+              .files
+              .iter()
+              .enumerate()
+              .map(|(i, f)| self.input_link(slot, i, f, cx)),
+          ),
+      )
+      .child(input.timing(shot, at))
+  }
+
+  pub(super) fn compare_reference(
+    &self,
+    id: &str,
+    compact: bool,
+    cx: &Context<Self>,
+  ) -> Option<Stateful<Div>> {
+    let seq = self.sequence(id).ok()?;
+    let name = &seq.name;
+    let active = self.can_compare_sequence(id);
+    let tip = if active {
+      format!("Compare with {name} at the current time")
+    } else {
+      format!("Return to the working cut to compare with {name}")
+    };
+    let id = id.to_owned();
+    let button = icon_button("shots-compare", Icon::Compare, false, tip)
+      .when(!compact, |b| {
+        b.w_auto().gap_1().px_2().child(
+          div()
+            .max_w(px(100.))
+            .truncate()
+            .text_size(px(11.))
+            .child(name.clone()),
+        )
+      })
+      .when(!active, |b| b.opacity(0.4).cursor_default())
+      .when(active, |b| {
+        b.on_click(cx.listener(move |v, _, w, cx| v.compare_sequence_click(id.clone(), w, cx)))
+      });
+    #[cfg(feature = "visual-tests")]
+    let button = button.child(self.measure_monitor("shots-compare"));
+    Some(button)
+  }
+
+  pub(in crate::review) fn shot_inputs(&self, width: u16, cx: &Context<Self>) -> Div {
+    let panel = div()
+      .flex_none()
+      .w(px(width as f32))
+      .flex()
+      .flex_col()
+      .bg(rgb(PANEL))
+      .border_r_1()
+      .border_color(rgb(BASE));
+    let outline = self.program_outline();
+    let Some(row) = self.current_row() else {
+      return panel;
+    };
+    let Some(shot) = outline.shots.get(row) else {
+      return panel;
+    };
+    let scroll = &self.studio.board.input_scroll;
+    let focus = (shot.shot_id.clone(), self.tape.sequence_id.clone());
+    if self.studio.board.input_focus.borrow().as_ref() != Some(&focus) {
+      self.studio.board.input_focus.replace(Some(focus));
+      scroll.set_offset(Default::default());
+    }
+    let current = self.scene_target().filter(|_| self.inspecting_layers());
+    let selected = current.and_then(|target| {
+      shot
+        .inputs
+        .iter()
+        .position(|i| i.placement_id.as_deref() == Some(target))
+    });
+    if self.studio.board.input_selected.replace(selected) != selected
+      && let Some(index) = selected
+    {
+      scroll.scroll_to_item(index)
+    }
+    let title = if shot.chapter.is_empty() {
+      shot.title.clone()
+    } else {
+      format!("{} · {}", shot.chapter, shot.title)
+    };
+    let tip = format!(
+      "{}  ·  {} – {}\n{}\n{}",
+      shot.shot_id,
+      format_time(shot.start_ms),
+      format_time(shot.end_ms),
+      title,
+      shot.keywords.join(" · ")
+    );
+    let n = shot.inputs.len();
+    let duration = format!("{:.2} s", (shot.end_ms - shot.start_ms) as f64 / 1000.);
+    let count = if n == 1 {
+      "1 input".to_owned()
+    } else {
+      format!("{n} inputs")
+    };
+    let camera = if shot.camera_keys == 0 {
+      String::new()
+    } else {
+      format!("  ·  {} camera keys", shot.camera_keys)
+    };
+    let header = div()
+      .flex_none()
+      .px_2()
+      .py_1()
+      .border_b_1()
+      .border_color(rgb(BORDER))
+      .child(
+        div()
+          .flex()
+          .items_center()
+          .gap_2()
+          .h(px(30.))
+          .child(
+            div()
+              .flex_none()
+              .text_color(rgb(ACCENT))
+              .child(format!("#{:03}", row + 1)),
+          )
+          .child(
+            div()
+              .id("shots-title")
+              .flex_1()
+              .min_w(px(0.))
+              .truncate()
+              .text_color(rgb(TEXT))
+              .text_size(px(12.))
+              .tooltip(hint(tip))
+              .child(shot.title.clone()),
+          )
+          .child(
+            div()
+              .text_color(rgb(MUTED))
+              .text_size(px(10.))
+              .max_w(px((width as f32 * 0.28).min(90.)))
+              .truncate()
+              .child(shot.chapter.clone()),
+          ),
+      )
+      .child(
+        div()
+          .truncate()
+          .text_color(rgb(MUTED))
+          .text_size(px(11.))
+          .child(format!("{duration}  ·  {count}{camera}")),
+      );
+    let list = div()
+      .id("shots-input-list")
+      .flex_1()
+      .min_h(px(0.))
+      .overflow_y_scroll()
+      .track_scroll(scroll)
+      .children(
+        shot
+          .inputs
+          .iter()
+          .enumerate()
+          .map(|(slot, input)| self.input_row(shot, slot, input, cx)),
+      );
+    let list = div()
+      .relative()
+      .flex()
+      .flex_col()
+      .flex_1()
+      .min_h(px(0.))
+      .child(list)
+      .child(workspace::scroll_indicator(scroll));
+    #[cfg(feature = "visual-tests")]
+    let list = list.child(self.measure_monitor("shots-input-viewport"));
+    panel.child(header).child(list)
+  }
+}

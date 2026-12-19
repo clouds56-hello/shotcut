@@ -1,0 +1,64 @@
+# Reviewing shots in a sequence
+
+Choose **Shots** in the top bar. The pictures below the monitor follow the current cut. Select a picture to seek, then choose an input on the left to find a frame where it is enabled. The bars span the shot, so a layer near the end can be found even when it is missing from the poster. The mesh button opens the placed animation. Folder buttons reveal linked files. A missing file leaves the picture and the rest of the inputs available.
+
+Use **Chapters**, the input filter and **⌘F** together. Try a shot number such as `#12`, a title, an input label, a clip name or a placement ID. Use the reset button to clear the filters. The comparison button appears for sequences with a reference. It uses timeline time, which is useful when both versions follow the same soundtrack. **Esc** leaves the comparison at the original shot. Close Shots to return to the previous pool. Resuming the project restores the shot search, filters and previous pool.
+
+## Read the cut without moving the viewer
+
+```json
+{"op":"project","action":"open","sequence_id":"main","background":true}
+{"op":"storyboard","action":"list","target_sequence":"main","filter":"layer_video","offset":0,"limit":50}
+{"op":"storyboard","action":"inspect","target_sequence":"main","shot_id":"opening"}
+```
+
+Use the sequence and shot IDs returned by the project and list calls. Omit `target_sequence` for the displayed sequence. List defaults to 100 rows and accepts up to 500. An optional `chapter` matches the whole chapter name. `total` is the result count. `counts` and `chapters` describe the whole cut. Shot numbers always refer to positions in the unfiltered cut.
+
+- Use `all`, `video`, `layer_video` (video above V1), `animation`, `still`, `frames`, `model` (linked source model), `world` (a layer in 3D space), `light`, `text` or `sequence`. A shot can match several categories.
+- `no_video` requires no direct video and no unresolved or nested input in the enabled spans. `unknown` flags shots with an unresolved or nested input and no known direct video. The counts concern picture inputs. Audio, per-pixel occlusion, creative quality and temporary preview eyes have no effect.
+- Inspect includes disabled placements. Each input's `visible` array holds enabled ranges on the timeline in milliseconds, end exclusive. A placement crossing a cut can appear in both shots with different ranges. An empty array means disabled throughout this shot. `sample_ms` prefers the playhead when enabled and otherwise falls back to a middle frame. Inspect also reports the track, kind, source identifiers, part or frame count where applicable, coordinate space and attached files.
+
+## View controls
+
+```json
+{"op":"media_pool","action":"storyboard","filter":"model","chapter":"Interior"}
+{"op":"view","library_query":"west wall"}
+{"op":"clips","pool":true}
+{"op":"media_pool","action":"back"}
+```
+
+These calls affect the current view. Read `state.view.storyboard` to check the current shot, result count and reference. The same Program pictures are available in the regular Media Pool. No guide is required for browsing, input classification or search.
+
+## Optional project annotations
+
+Keep captions and source links alongside the sequence entry in the project manifest. Clip Review derives shot order, input spans, previews and counts from the sequence being viewed. The guide is shared across revisions of that sequence. It does not create a timeline revision or a draft.
+
+```json
+{"op":"storyboard","action":"guide","sequence_id":"main"}
+```
+
+Merge changes into the returned guide. Use the current `guide_id` as `if_guide`. Copy each input key from `inspect.inputs[].input_id`. Reusing a source keeps its label. Replacing the source with different artwork can change the key.
+
+```json
+{
+  "op": "storyboard",
+  "action": "set_guide",
+  "sequence_id": "main",
+  "if_guide": "<current guide_id>",
+  "dry_run": true,
+  "guide": {
+    "reference_sequence_id": "original",
+    "shots": {
+      "opening": {"title": "The stairwell", "chapter": "Interior", "keywords": ["sunrise"]}
+    },
+    "inputs": {
+      "<input_id>": {
+        "label": "West wall",
+        "files": [{"label": "Room", "path": "art/room.blend", "role": "model"}]
+      }
+    }
+  }
+}
+```
+
+Inspect the proposed ID, then send the same request with `dry_run` set to `false`. This replaces the whole guide. Use `null` to remove it. A stale ID requires a fresh read and merge. The reference must be another sequence in the same project. Optional file roles are `model`, `artwork`, `notes` and `alternate`. Use paths relative to the project file. Each reveal checks that the target still resolves to a file inside that folder. Inspect reports `available` per link.

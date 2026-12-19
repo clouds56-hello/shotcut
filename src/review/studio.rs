@@ -6,7 +6,9 @@ mod commands;
 mod difference;
 pub(super) use commands::merge;
 mod inspector;
-pub(super) use browser::{Destination, IndexFilter, PoolItem, PoolMode, PoolRequest, Scope};
+pub(super) use browser::{
+  Destination, IndexFilter, PoolItem, PoolMode, PoolRequest, SavedBoard, Scope, ShotFilter,
+};
 pub(super) use inspector::Section;
 mod jobs;
 mod monitor;
@@ -52,6 +54,8 @@ pub(super) struct Studio {
   key_focus: std::cell::Cell<Option<(usize, Section, usize)>>,
   requested_key: std::cell::Cell<Option<usize>>,
   pub(super) scope: Scope,
+  board: browser::Board,
+  outline: std::cell::RefCell<Option<std::rc::Rc<browser::Outline>>>,
   pub(super) pool_recording: Option<String>,
   lookup: Option<browser::Lookup>,
   source_menu: Option<browser::SourceMenu>,

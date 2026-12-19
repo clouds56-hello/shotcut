@@ -173,6 +173,9 @@ impl Review {
   pub(super) fn set_panels(&mut self, pool: Option<bool>, inspector: Option<bool>) {
     if pool == Some(false) {
       self.assets.close_dock();
+      if self.board_lookup() {
+        self.studio.set_pool_scope(studio::Scope::Program);
+      }
     }
     if inspector == Some(false) && self.preview.is_some() {
       self.tape.layers.picker = Default::default();
@@ -559,6 +562,7 @@ impl Render for Review {
       || self.scene_entry.is_some()
       || self.video_entry.is_some();
     let notes_open = self.notes.open && !trial;
+    self.prepare_storyboard(window, cx);
     let layout = self.panel_layout(viewport.width);
     let pool = layout.media_pool > 0;
     if !pool {
@@ -731,7 +735,9 @@ impl Render for Review {
                           .min_h(px(0.))
                           .relative()
                           .when(pool && preview, |this| {
-                            this.child(if self.assets.docked() {
+                            this.child(if self.showing_storyboard() {
+                              self.shot_inputs(layout.media_pool, cx)
+                            } else if self.assets.docked() {
                               self.asset_pool(layout.media_pool, cx)
                             } else {
                               self.sequence_library(layout.media_pool, cx)
@@ -772,6 +778,11 @@ impl Render for Review {
                         });
                         this
                           .when(self.tape.enabled, |stack| {
+                            if self.showing_storyboard() {
+                              return stack
+                                .child(self.timeline_input(self.compact_timeline(width, cx), cx))
+                                .child(self.storyboard_panel(width, viewport.height, cx));
+                            }
                             if self.timeline_collapsed() {
                               return stack
                                 .child(self.timeline_input(self.compact_timeline(width, cx), cx));
