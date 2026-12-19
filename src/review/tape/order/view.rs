@@ -32,15 +32,17 @@ impl Review {
       .is_some_and(|drag| drag.from == row);
     let available = self.can_reorder();
     let id = format!("{:02}", row + 1);
+    let key = self.visible[row];
     let label = if width > 48.
-      && let Some(shot) = self.tape.placements.shot_id(self.visible[row])
+      && let Some(name) = self.shot_caption(self.shot_id(key))
+    {
+      format!("{id}   {name}")
+    } else if width > 48.
+      && let Some(shot) = self.tape.placements.shot_id(key)
     {
       shot.to_owned()
     } else if width > 92. {
-      format!(
-        "{id}   {}",
-        self.clip_at(self.visible[row]).recording_name()
-      )
+      format!("{id}   {}", self.clip_at(key).recording_name())
     } else {
       id
     };
@@ -53,6 +55,8 @@ impl Review {
     };
     div()
       .id(("shot-handle", row))
+      .role(gpui::Role::Button)
+      .aria_label(format!("Shot {} · {}", row + 1, self.shot_tip(key)))
       .absolute()
       .bottom_0()
       .left_0()
@@ -90,7 +94,7 @@ impl Review {
         )
       })
       .when(!under_handle, |h| {
-        h.child(div().flex_1().truncate().child(label))
+        h.child(div().flex_1().min_w(px(0.)).truncate().child(label))
       })
       .when_some(hold.filter(|_| width >= 74.), |d, duration| {
         d.child(photo_hold(duration, width))
@@ -107,7 +111,13 @@ impl Review {
                 input_tip::Input::Shot { row, handle: true },
               ))
             },
-            |b| b.tooltip(hint(input_tip::SHOT_ACTIONS)),
+            |b| {
+              b.tooltip(hint(format!(
+                "{}\n{}",
+                self.shot_tip(key),
+                input_tip::SHOT_ACTIONS
+              )))
+            },
           )
       })
       .when(self.tape.moving_shot(), |bar| bar.cursor_grabbing())

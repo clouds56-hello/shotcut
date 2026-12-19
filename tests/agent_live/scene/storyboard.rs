@@ -57,6 +57,50 @@ fn set_guide(v: &mut Viewer) -> Value {
 }
 
 #[test]
+#[ignore = "checks guide changes in both filmstrips with the side panels closed"]
+fn timeline_names_follow_the_guide_without_reopening_the_shot() {
+  let (_d, _root, mut v) = fixture();
+  setup(&mut v);
+  v.change(json!({"op":"seek","tape_ms":580}));
+  v.change(json!({"op":"view","media_pool":false,"inspector":false,
+    "timeline_thumbnails":"filmstrip","video_height":60}));
+  let timeline = v.timeline();
+  let edit = v.state["edit"]["history"].clone();
+  // Only the names change. Count the different strokes over the red
+  // layer and the blue V1 handle, excluding the gutter and the ruler.
+  set_guide(&mut v);
+  let original = v.capture();
+  let y = play_button_y(&v, &original);
+  let mut updated = guide(&v);
+  updated["guide"]["shots"]["cutaway"]["title"] = json!("West window");
+  updated["guide"]["inputs"]
+    .as_object_mut()
+    .unwrap()
+    .values_mut()
+    .next()
+    .unwrap()["label"] = json!("Evening light");
+  v.change(
+    json!({"op":"storyboard","action":"set_guide","sequence_id":"first",
+    "if_guide":updated["guide_id"],"guide":updated["guide"]}),
+  );
+  let picture = v.capture();
+  let strokes = |rows: std::ops::Range<u32>| {
+    picture
+      .enumerate_pixels()
+      .filter(|&(x, row, pixel)| {
+        x > 120 && rows.contains(&row) && pixel[1].abs_diff(original.get_pixel(x, row)[1]) > 35
+      })
+      .count()
+  };
+  assert!(strokes(y + 76..y + 165) > 20, "layer caption");
+  assert!(strokes(y + 170..y + 260) > 20, "V1 title");
+  assert_eq!(v.state["shot_id"], "cutaway");
+  assert_eq!(v.state["tape_ms"], 580);
+  assert_eq!(v.state["edit"]["history"], edit);
+  assert_eq!(v.timeline(), timeline);
+}
+
+#[test]
 #[ignore = "checks cut-wide input intervals, preview isolation and targeted reads"]
 fn storyboard_finds_a_late_video_on_both_sides_of_a_cut() {
   let (_d, _root, mut v) = fixture();

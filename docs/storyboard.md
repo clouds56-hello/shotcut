@@ -2,6 +2,8 @@
 
 Choose **Shots** in the top bar. The pictures below the monitor follow the current cut. Select a picture to seek, then choose an input on the left to find a frame where it is enabled. The bars span the shot, so a layer near the end can be found even when it is missing from the poster. The mesh button opens the placed animation. Folder buttons reveal linked files. A missing file leaves the picture and the rest of the inputs available.
 
+The timeline keeps the track name beside its V number. At editing zoom, each current or selected strip shows the input name over its pictures. The V1 handle and time display use the shot title when one is available. Hover a strip to read the full name and placement, or a V1 handle to find the shot ID. Short strips leave the picture clear until you hover. Choose labels only in timeline display to read neighboring names without thumbnails.
+
 Each row on the left shows the input before scene transforms. The thumbnail samples the longest enabled interval inside this shot. For a disabled input it samples the middle of the overlap. A V1 dissolve can have two numbered source shots with independent clocks. The small pictures of upper layers enlarge the artwork within transparent margins. Hover to see its framing, the full name and the sample time. A checkerboard icon means the sampled frame is transparent. A crossed picture means that the frame could not be read.
 
 Click to inspect the input at the playhead when it is enabled there. Otherwise the viewer seeks to the picture time. **Option-click** always seeks to the pictured instant. These actions leave the cut, visibility and edit history unchanged.

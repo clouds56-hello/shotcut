@@ -68,7 +68,7 @@ impl Render for Preview {
           None
         };
         (
-          format!("V1 · {:02} · {}", row + 1, v.shot_id(key)),
+          format!("V1 · {:02} · {}", row + 1, v.shot_tip(key)),
           if clip.image_sha256.is_some() {
             format!("Still · {}", clip.recording_name())
           } else {
@@ -99,7 +99,7 @@ impl Render for Preview {
           .thumbnails
           .layer_poster(&key, at, 256., || v.layer_input(p), window, cx)
           .unzip();
-        let name = if t.name.is_empty() { &t.id } else { &t.name };
+        let name = v.layer_title(t, p);
         (
           format!("V{} · {name}", track + 2),
           scene::source_label(&p.source),

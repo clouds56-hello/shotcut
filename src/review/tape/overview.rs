@@ -633,7 +633,13 @@ impl Review {
               .text_size(px(10.))
               .child(div().flex_none().child(format!("{:02}", i + 1)))
               .when(cell_width > 178. && !compact, |d| {
-                d.gap_1().child(source_label(source.recording_name()))
+                let title = if preview {
+                  self.shot_caption(self.shot_id(entry.index))
+                } else {
+                  None
+                };
+                let title = title.unwrap_or_else(|| source.recording_name());
+                d.gap_1().child(source_label(title))
               })
               .when_some(hold.filter(|_| cell_width >= 74.), |d, duration| {
                 d.gap_1().child(order::photo_hold(duration, cell_width))
@@ -1034,7 +1040,7 @@ impl Review {
     } else if let Some(key) = hover_key {
       if let Some(row) = key.row {
         prefix = Some(format!("{:02}", row + 1));
-        self.shot_id(self.visible[row]).to_owned()
+        self.shot_title(self.visible[row]).to_owned()
       } else {
         prefix = Some(format_time(key.ms));
         "Scene camera".to_owned()
@@ -1056,14 +1062,14 @@ impl Review {
       let speed = studio::speed_label(timing.rate_at(row, t as f64));
       detail = Some(format!("{speed}    Source {}", format_time(source_ms)));
       prefix = Some(playhead::format(t));
-      self.shot_id(self.visible[row]).to_owned()
+      self.shot_title(self.visible[row]).to_owned()
     } else if let Some((row, source_ms)) = hover {
       prefix = Some(format!("{:02}    {}", row + 1, format_time(source_ms)));
       format!("{}    {}", target.recording_name(), target.description)
     } else if preview {
       prefix = Some(format!("{:02}", active + 1));
       detail = Some(studio::speed_label(timing.rate_at(active, position as f64)));
-      self.shot_id(title_key).to_owned()
+      self.shot_title(title_key).to_owned()
     } else {
       target.description.clone()
     };

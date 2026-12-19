@@ -565,6 +565,23 @@ impl Review {
       .unwrap_or(&self.clip_at(key).segment_id)
   }
 
+  // Show the same name as Shots. Keep the stable id available for a
+  // handoff even when the strip is too short to display both.
+  pub(super) fn shot_title(&self, key: usize) -> &str {
+    let id = self.shot_id(key);
+    self.shot_caption(id).unwrap_or(id)
+  }
+
+  pub(super) fn shot_tip(&self, key: usize) -> String {
+    let id = self.shot_id(key);
+    let title = self.shot_title(key);
+    if title == id {
+      id.to_owned()
+    } else {
+      format!("{title}  ·  {id}")
+    }
+  }
+
   // Player items use the retained range. Thumbnails, comparison handles
   // and audio caches keep the full source so a later edit can extend it.
   pub(super) fn playback_clip(&self, index: usize) -> Clip {

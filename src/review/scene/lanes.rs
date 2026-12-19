@@ -6,6 +6,19 @@ use crate::session::TimelineThumbnails;
 const LABEL_HEIGHT: f32 = 20.;
 const MAX_VISIBLE: usize = 6;
 
+// The gutter names a track, which may carry many different inputs. Label
+// the current picture inside its span, leaving its center free. Panoramic
+// posters need more room than a standard filmstrip at the same row height.
+fn caption_width(span: f32, row: f32, wide: bool, focused: bool) -> Option<f32> {
+  if focused && span >= 132. && span >= row * if wide { 7. } else { 3. } {
+    Some((span * 0.4).min(192.))
+  } else if !wide && row >= 44. && span >= row * 3. {
+    Some(span * 0.84)
+  } else {
+    None
+  }
+}
+
 #[derive(Clone, Copy, Debug)]
 struct Layout {
   row: f32,
@@ -344,7 +357,6 @@ impl Review {
         let live = p.local(pos).is_some();
         let muted = filter.hidden(t, p);
         let asleep = live && p.surface.pose_at(pos - p.start_ms).opacity == 0.;
-        let label = source_label(&p.source);
         let id = p.id.clone();
         let snapshot = self.comparing_versions();
         let seek = (snapshot || !live).then_some(p.start_ms);
@@ -367,19 +379,18 @@ impl Review {
             {
               format!("{}  ·  {}", t.name, animation.label)
             }
-            _ => label.clone(),
+            Source::Animation { animation } => animation.label.clone(),
+            Source::Text { text, .. } => text.clone(),
+            _ => source_label(&p.source),
           }
         };
         let mut tip = format!(
-          "{}{} · {} – {}",
+          "{}V{} · {caption}   {} – {}\n{}",
           if snapshot { "Go to start of " } else { "" },
-          if matches!(p.source, Source::Clip { .. }) {
-            self.layer_tip(p)
-          } else {
-            label
-          },
+          i + 2,
           format_time(p.start_ms),
-          format_time(p.end_ms)
+          format_time(p.end_ms),
+          self.layer_tip(p)
         );
         let hold = self.layer_hold(p);
         if let Some(h) = hold {
@@ -448,23 +459,28 @@ impl Review {
           })
           .when(selected, |b| b.border_1().border_color(rgb(TEXT)))
           .when(span > if sampled { 64. } else { 33. }, |b| {
-            let text = div().px_1().truncate().child(caption);
+            // In a group of related inputs the distinguishing name often
+            // follows a shared prefix. Preserve it at intermediate zoom.
+            let text = div()
+              .px_1()
+              .truncate()
+              .when_else(
+                caption.contains('·'),
+                |d| d.text_ellipsis_start(),
+                |d| d.text_ellipsis_middle(),
+              )
+              .child(caption);
             b.child(text.when(sampled, |d| {
+              let width = caption_width(span, layout.row, wide, selected || live);
               d.absolute()
                 .bottom(px(2.))
                 .left_0()
-                .max_w(relative(0.84))
+                .max_w(px(width.unwrap_or(span * 0.84)))
                 .bg(gpui::rgba(0x080d13cc))
                 .text_color(rgb(TEXT))
                 .text_size(px(10.))
-                .when(
-                  wide || layout.row < 44. || span < layout.row * 3.,
-                  |caption| {
-                    caption
-                      .opacity(0.)
-                      .group_hover("scene-span", |s| s.opacity(1.))
-                  },
-                )
+                .when(width.is_none(), |caption| caption.opacity(0.))
+                .group_hover("scene-span", |s| s.opacity(1.).max_w(relative(0.84)))
             }))
           })
           .when_some(
@@ -631,6 +647,16 @@ impl Review {
 #[cfg(test)]
 mod tests {
   use super::*;
+  #[test]
+  fn current_names_leave_the_center_visible_on_short_and_wide_rows() {
+    assert_eq!(caption_width(120., 24., false, true), None);
+    assert_eq!(caption_width(164., 24., true, true), None);
+    assert_eq!(caption_width(300., 28., true, true), Some(120.));
+    assert_eq!(caption_width(300., 28., false, false), None);
+    assert_eq!(caption_width(300., 28., false, true), Some(120.));
+    assert_eq!(caption_width(900., 48., true, true), Some(192.));
+    assert!(caption_width(300., 48., false, false).is_some());
+  }
   #[test]
   fn occupancy_uses_visible_time_only_and_keeps_stack_indices() {
     let stage:Stage=serde_json::from_value(json!({"tracks":[
