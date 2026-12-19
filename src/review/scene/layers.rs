@@ -52,7 +52,7 @@ pub(in crate::review) struct Selection {
   selected: Option<String>,
   list: gpui::ScrollHandle,
   reveal: Cell<Option<(usize, usize)>>,
-  panel_rows: std::rc::Rc<Cell<Option<usize>>>,
+  panel_rows: std::rc::Rc<Cell<Option<(bool, usize)>>>,
   pub(in crate::review) preview_changes: Vec<String>,
   pub(super) duration: RefCell<HashMap<String, u64>>,
   posters: RefCell<HashMap<String, std::sync::Arc<str>>>,
@@ -519,7 +519,12 @@ impl Review {
       let usable = f32::from(room) - 34. - 2. * 28.;
       ((usable / LAYER_ROW) as usize).clamp(1, limit)
     };
-    let lines = budget.get().unwrap_or_else(|| target(height - px(110.)));
+    // A track toggle can change the available space by hundreds of pixels.
+    // Don't spend the first frame after the toggle using the old row count.
+    let lines = budget
+      .get()
+      .filter(|(mode, _)| *mode == compact)
+      .map_or_else(|| target(height - px(110.)), |(_, lines)| lines);
     let content = if let Some(selected) = self.scene_target() {
       self.scene_panel(selected, lines, cx)
     } else {
@@ -541,14 +546,15 @@ impl Review {
           |_, _, _| (),
           move |bounds, (), window, _| {
             let next = target(bounds.size.height);
-            budget.set(Some(next));
+            budget.set(Some((compact, next)));
             if next != lines {
               window.on_next_frame(|window, _| window.refresh());
             }
           },
         )
         .absolute()
-        .inset_0(),
+        .inset_0()
+        .size_full(),
       )
   }
 
