@@ -53,16 +53,7 @@ impl Target {
             report
               .changes
               .iter()
-              .map(|change| json!({
-                  "start_ms":span.sample_time(change.frames.start),
-                  "end_ms":span.sample_time(change.frames.end),
-                  "before_ms":span.sample_time(change.frames.start-1),
-                  "after_ms":span.sample_time(change.frames.end),
-                  "frame_count":change.frames.len(),
-                  "region":change.region,
-              "kind": if change.transparent {"transparent"} else {"return"},
-                  "peak":change.peak,
-                }))
+              .map(|change| batch::Cue::of(span, change))
               .collect::<Vec<_>>()
           );
         } else {
@@ -149,7 +140,7 @@ impl Review {
     state["fps"] = json!(crate::render::FPS);
     state["sample_size"] = json!([continuity::WIDTH, continuity::HEIGHT]);
     if cached.is_none() {
-      self.launch_scan(target, parked, true, cx);
+      self.launch_scan(target, parked, Owner::Agent, cx);
     }
     Ok(state)
   }

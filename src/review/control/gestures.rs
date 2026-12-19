@@ -665,14 +665,21 @@ impl Review {
         | "option-scene-selected-eye"
         | "option-pool-current-layer"
         | "option-scene-track-second"
-    ) || control.starts_with("option-shots-jump-");
+    ) || control.starts_with("option-shots-jump-")
+      || control == "option-shots-check-visible";
     let control = if option_pick || option_click {
       control.trim_start_matches("option-")
     } else {
       control
     };
     let (control, shift_click) = match control.strip_prefix("shift-") {
-      Some(id) if id.starts_with("shots-jump-") => (id, true),
+      Some(id)
+        if id.starts_with("shots-jump-")
+          || id.starts_with("shots-cue-")
+          || matches!(id, "shots-local-next" | "shots-changes-next") =>
+      {
+        (id, true)
+      }
       Some(
         id @ ("studio-a"
         | "studio-b"

@@ -12,6 +12,9 @@ pub(super) struct Input {
   pub number: usize,
   #[serde(skip)]
   pub primary_row: Option<usize>,
+  // Keep the input clock beyond this cut for checks across shot boundaries.
+  #[serde(skip)]
+  pub source_interval: Range<u64>,
   pub track: String,
   pub group: String,
   pub placement_id: Option<String>,
@@ -235,6 +238,7 @@ impl Review {
     Input {
       number,
       primary_row: None,
+      source_interval: p.start_ms..p.end_ms,
       track: track.id.clone(),
       group: track.name.clone(),
       placement_id: Some(p.id.clone()),
@@ -326,6 +330,7 @@ impl Review {
           Input {
             number: 1,
             primary_row: Some(i),
+            source_interval: cut.clone(),
             track: "V1".into(),
             group: if row == i { "Primary" } else { "Dissolve" }.into(),
             placement_id: None,

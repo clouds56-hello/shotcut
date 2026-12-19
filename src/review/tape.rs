@@ -216,6 +216,14 @@ impl SourceTape {
   pub(super) fn monitor_cut_end(&self) -> Option<u64> {
     self.cut.map(|c| c.end_ms)
   }
+  pub(super) fn checks(&self) -> &scene::Checks {
+    &self.map.checks
+  }
+
+  pub(super) fn checks_mut(&mut self) -> &mut scene::Checks {
+    &mut self.map.checks
+  }
+
   pub(super) fn picture_token(&self) -> &std::sync::Arc<()> {
     &self.map.picture
   }

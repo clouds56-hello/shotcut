@@ -80,9 +80,13 @@ impl Review {
     let board = &self.studio.board;
     let outline = self.program_outline();
     let current = self.current_row().and_then(|i| outline.shots.get(i));
-    json!({"filter":board.filter,"chapter":board.chapter,"menu":board.section,
+    let mut report = json!({"filter":board.filter,"chapter":board.chapter,"menu":board.section,
       "count":self.pool_rows(cx).len(),"total":outline.shots.len(),"shot_id":current.map(|s|&s.shot_id),
-      "inputs":current.map_or(0,|s|s.inputs.len()),"reference_sequence_id":outline.reference})
+      "inputs":current.map_or(0,|s|s.inputs.len()),"reference_sequence_id":outline.reference});
+    if self.tape.checks().count() > 0 {
+      report["checks"] = json!({"status":self.checks_status(&self.tape),"totals":self.tape.checks().totals(),"shot":self.current_row().and_then(|r|self.tape.checks().row(r))});
+    }
+    report
   }
 
   pub(in crate::review::studio::browser) fn shots_filtered(&self) -> bool {
@@ -496,6 +500,7 @@ impl Review {
     }
     bar = bar
       .child(div().flex_1())
+      .child(self.check_controls(None, cx))
       .children(
         outline
           .reference

@@ -10,6 +10,7 @@ pub(crate) struct TapeMap {
   // Every committed picture edit builds a new map, including edits that
   // leave all shot times intact. Keep a cheap, non-serializable identity.
   pub(super) picture: std::sync::Arc<()>,
+  pub(super) checks: crate::review::scene::Checks,
   entries: Vec<Entry>,
   pub(super) events: Vec<super::EditEvent>,
   rows: HashMap<usize, usize>,
@@ -113,6 +114,8 @@ impl TapeMap {
   }
 
   pub(super) fn relink_sources(&mut self, clips: &[Clip]) {
+    self.picture = Default::default();
+    self.checks = Default::default();
     self.by_recording.take();
     self.reuse.take();
     if !self.recording_starts.is_empty() {
@@ -275,6 +278,7 @@ impl TapeMap {
     Self {
       timing,
       picture: std::sync::Arc::default(),
+      checks: Default::default(),
       entries,
       events,
       markers,

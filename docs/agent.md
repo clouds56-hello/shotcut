@@ -393,6 +393,25 @@ A ready response contains `deltas` in output frame order. The first frame of an 
 
 Each entry in `changes` gives the changed interval, `frame_count`, `before_ms`, `after_ms`, `kind`, `peak` and a normalized input rectangle `region:[left,top,right,bottom]`. A `transparent` entry is a short hole between visible samples. A `return` indicates a local or overall jump that reverses within two frames, judged against nearby motion. The rectangle and peak are estimates from 8 × 8 tiles. Check the neighbors in context. Intentional flashes may trigger a mark and subtle, sustained or fast-moving changes can escape detection.
 
+### Check shots together
+
+Check `capabilities.storyboard_actions` for `check` and `checks`. A batch populates [temporary badges in Shots](storyboard.md#check-a-shot-or-the-filtered-set). Use `scene.continuity` for a private input measurement. The batch has a separate queue. None of these commands seek, change tabs, write project files or advance the edit history.
+
+```json
+{"op":"storyboard","action":"check","shot_id":"opening"}
+{"op":"storyboard","action":"check","all":true,"target_sequence":"alternate"}
+{"op":"storyboard","action":"checks","target_sequence":"alternate","offset":0,"limit":100}
+{"op":"storyboard","action":"checks","shot_id":"opening"}
+{"op":"storyboard","action":"check","shot_id":"opening","refresh":true}
+{"op":"storyboard","action":"stop_checks","target_sequence":"alternate"}
+{"op":"storyboard","action":"clear_checks","target_sequence":"alternate"}
+```
+
+- Request exactly one `shot_id` or use `all:true` for the full sequence regardless of the open filters. Requests add work to that cut and reuse completed pages. Use `refresh:true` to repeat completed measurements. A page shared by several shots updates them together.
+- Poll `checks` on the same target. The cut can be `idle`, `queued`, `scanning`, `deferred` during playback or `ready`. Verify `timeline_id` before using times. The list includes requested shots in cut order. The default page has 100 shots, with a maximum of 500. A single-shot request omits pagination and includes the input clocks and changes for that shot. An unrequested shot has a null `shot` summary.
+- Totals count input occurrences across shots. A change is counted once per input in the shot owning its first frame. A missing input or a range with no sample is unavailable. Disabled moving inputs are included. Check the isolated picture against Program before interpreting a return or a short transparent interval.
+- Stopping drops unfinished shots. Clearing drops all results for this cut. The queue, measurements and navigation are separate from the authored shot list. The same summary is available at `state.view.storyboard.checks` when the board and results are present.
+
 ### Jog by frames
 
 Check `capabilities.jog` for the accepted signed frame count. Positive values move forward and negative values move backward. Use a nonzero integer and wait for each seek to settle.

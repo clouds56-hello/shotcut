@@ -214,8 +214,10 @@ fn read_only(command: &Value) -> bool {
     Some("history") => matches!(action, Some("get" | "list" | "diff" | "outputs")),
     Some("project") => action == Some("list"),
     Some("storyboard") => {
-      matches!(action, Some("list" | "inspect" | "guide"))
-        || (action == Some("set_guide") && command["dry_run"] == true)
+      matches!(
+        action,
+        Some("list" | "inspect" | "guide" | "check" | "checks" | "stop_checks" | "clear_checks")
+      ) || (action == Some("set_guide") && command["dry_run"] == true)
     }
     Some("trim") => command["dry_run"] == true,
     Some("edit") => matches!(action, Some("list" | "export" | "changes")),
@@ -1152,7 +1154,7 @@ impl Review {
           "play_around":{"before_ms":transport::DEFAULT_ROLL_MS,"after_ms":transport::DEFAULT_ROLL_MS},
           "zoom":["fit","toggle_fit","clip","recording","center","frames","in","out"],"min_viewport_span_ms":tape::MIN_VIEWPORT_SPAN,
           "library_modes":["grid","list","index"],"pool_search":true,
-          "storyboard_actions":["list","inspect","guide","set_guide"],"storyboard_filters":studio::ShotFilter::ALL,
+          "storyboard_actions":["list","inspect","guide","set_guide","check","checks","stop_checks","clear_checks"],"storyboard_filters":studio::ShotFilter::ALL,
           "timeline_thumbnails":["filmstrip","head_tail","none"],
           "track_heights":{"auto":0, "video":tape::Track::Video.bounds(),"audio":tape::Track::Audio.bounds()},
           "timeline_lanes":["video","source_audio","camera","scene_camera","speed","music"],"curves":true,

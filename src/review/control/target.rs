@@ -46,7 +46,10 @@ pub(super) fn supports_target(command: &Value) -> bool {
       "timeline" | "timeline_marks" | "edit_index" | "trim" | "move" | "remove" | "undo" | "redo"
       | "shot" | "transition" | "speed" | "camera" | "scene",
     ) => true,
-    Some("storyboard") => matches!(action, "list" | "inspect"),
+    Some("storyboard") => matches!(
+      action,
+      "list" | "inspect" | "check" | "checks" | "stop_checks" | "clear_checks"
+    ),
     Some("edit") => matches!(action, "save" | "export"),
     Some("assets") => matches!(action, "insert_image" | "set_music"),
     Some("effects") => matches!(

@@ -14,6 +14,16 @@ Use **Chapters**, the input filter and **⌘F** together. Try a shot number such
 
 Shot pictures use the same compositor as the paused monitor. The viewer can read finished pictures while it renders missing ones. It chooses the next pictures from the visible rows, so a fast scroll changes the priority. `.clip-review/shot-posters` in the clips directory holds up to 512 disposable pictures. Exclude this directory from backups.
 
+## Check a shot or the filtered set
+
+With playback paused, click the pulse beside the input count on the left to check one shot. The pulse above the grid checks **all shots matching the current search and filters**, including those below the fold. Starting a check leaves the playhead and panels alone. A shot can use the same layer as another shot. A change appears only in the shot containing its first frame.
+
+- The grid shows completed shots. The input panel shows progress within this shot. Playback defers work. The square stops the queue for this sequence and keeps completed shots. Option-click the grid control to clear its checks. The circular arrow refreshes a finished set.
+- A gold number counts brief changes in individual inputs. Two inputs may change at the same time. Click a gold badge on a shot to go straight to its next change. Click the gold number beside the grid to step through the visible results, or the one above the input rows to stay within this shot. Shift-click goes back. The order includes ties and wraps.
+- A gold number on an input opens its first change. Shift-click the thumbnail to check at the playhead. Compare with Program before deciding whether to change the edit. Fast moves, a light switching off and a foreground wipe can all produce a mark.
+- A muted pulse means the check is pending. An exclamation mark indicates that an input could not be sampled. A tick means all eligible inputs were checked and no brief changes were found. The check covers V1 and moving picture inputs, including disabled layers. It does not evaluate the final composite.
+- Results stay with the open cut as you switch tabs. A change of picture, relink or restart discards the temporary checks. Checking never writes to sequence history.
+
 ## Read the cut without moving the viewer
 
 ```json

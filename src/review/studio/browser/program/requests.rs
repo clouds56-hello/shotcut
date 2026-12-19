@@ -18,6 +18,20 @@ enum Request {
   Inspect {
     shot_id: String,
   },
+  Check {
+    shot_id: Option<String>,
+    #[serde(default)]
+    all: bool,
+    #[serde(default)]
+    refresh: bool,
+  },
+  Checks {
+    shot_id: Option<String>,
+    offset: Option<usize>,
+    limit: Option<usize>,
+  },
+  StopChecks {},
+  ClearChecks {},
   Guide {
     sequence_id: String,
   },
@@ -82,6 +96,31 @@ impl Review {
     if parked.is_none() && self.preview.is_none() {
       return Err("Open a sequence or specify target_sequence.".into());
     }
+    if matches!(request, Request::StopChecks {} | Request::ClearChecks {}) {
+      self.cancel_checks(parked, matches!(request, Request::ClearChecks {}), cx);
+      return Ok(self.describe_checks(parked, None));
+    }
+    if let Request::Checks {
+      shot_id: None,
+      offset,
+      limit,
+    } = request
+    {
+      let limit = limit.unwrap_or(100);
+      if !(1..=500).contains(&limit) {
+        return Err("Use a page size of 1 to 500 shots.".into());
+      }
+      let offset = offset.unwrap_or(0);
+      let view = self.edit_view(parked);
+      let checks = view.tape.checks();
+      let mut report = self.describe_checks(parked, None);
+      report["total"] = json!(checks.count());
+      report["offset"] = json!(offset);
+      report["shots"]=json!(checks.rows().skip(offset).take(limit).map(|(row,stats)|{
+        json!({"number":row+1,"shot_id":view.tape.keys().nth(row).map(|key|view.shot_id(key)),"checks":stats})
+      }).collect::<Vec<_>>());
+      return Ok(report);
+    }
     let tape = self.edit_view(parked).tape;
     let outline = if parked.is_some() {
       Rc::new(self.make_outline(tape))
@@ -89,7 +128,40 @@ impl Review {
       self.program_outline()
     };
     let shots = &outline.shots;
+    let find = |id: &str| {
+      shots
+        .iter()
+        .find(|s| s.shot_id == id)
+        .ok_or("Unknown shot in this sequence.")
+    };
     match request {
+      Request::Check {
+        shot_id,
+        all,
+        refresh,
+      } => {
+        let shot = match (shot_id, all) {
+          (Some(id), false) => Some(find(&id)?),
+          (None, true) => None,
+          _ => return Err("Use one shot_id or all:true to check this cut.".into()),
+        };
+        if let Some(s) = shot {
+          self.queue_shots(parked, [s], refresh, cx);
+        } else {
+          self.queue_shots(parked, shots, refresh, cx);
+        }
+        Ok(self.describe_checks(parked, shot))
+      }
+      Request::Checks {
+        shot_id,
+        offset,
+        limit,
+      } => {
+        if offset.is_some() || limit.is_some() {
+          return Err("Omit pagination for a single shot.".into());
+        }
+        Ok(self.describe_checks(parked, shot_id.as_deref().map(find).transpose()?))
+      }
       Request::List {
         filter,
         chapter,
@@ -129,10 +201,7 @@ impl Review {
         )
       }
       Request::Inspect { shot_id } => {
-        let shot = shots
-          .iter()
-          .find(|s| s.shot_id == shot_id)
-          .ok_or("Unknown shot in this sequence.")?;
+        let shot = find(&shot_id)?;
         let mut report = json!(shot);
         report["sequence_id"] = json!(tape.sequence_id);
         report["reference_sequence_id"] = json!(outline.reference);
@@ -160,7 +229,10 @@ impl Review {
         }
         Ok(report)
       }
-      Request::Guide { .. } | Request::SetGuide { .. } => unreachable!(),
+      Request::Guide { .. }
+      | Request::SetGuide { .. }
+      | Request::StopChecks {}
+      | Request::ClearChecks {} => unreachable!(),
     }
   }
 }

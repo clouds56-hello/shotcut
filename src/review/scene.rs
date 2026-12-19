@@ -1,7 +1,7 @@
 //! The inspector and socket both commit a whole batch through the existing
 //! edit recipe. A layer selection or a source preview never creates a revision.
 mod scan;
-pub(super) use scan::Inspections;
+pub(super) use scan::{Checks, Inspections, Totals};
 mod annotation;
 mod background;
 mod compare;

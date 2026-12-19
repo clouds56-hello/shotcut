@@ -2,6 +2,7 @@
 //! remains addressable even when the authored scene hides it completely.
 mod board;
 mod breakdown;
+mod checks;
 mod outline;
 mod pictures;
 mod requests;
@@ -220,6 +221,9 @@ impl Review {
         format_time(shot.start_ms),
         format_time(shot.end_ms)
       );
+      if let Some(totals) = self.tape.checks().row(row) {
+        tip.push_str(&format!("\n{}", checks::summary(totals)));
+      }
       if !shot.chapter.is_empty() {
         tip.push_str(&format!("\n{}", shot.chapter));
       }
@@ -241,6 +245,9 @@ impl Review {
     }
     let thumbnail = layout
       .thumbnail(picture, Some(&stamp), selected)
+      .when(layout.board, |d| {
+        d.children(self.shot_check_badge(row, entity))
+      })
       .when_some(badge, |d, b| {
         d.child(
           div()

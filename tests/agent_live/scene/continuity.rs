@@ -28,7 +28,7 @@ pub(super) fn ready(v: &mut Viewer, request: Option<Value>) -> Value {
   }
 }
 
-fn artwork(v: &mut Viewer, root: &Path) -> Value {
+pub(super) fn artwork(v: &mut Viewer, root: &Path) -> Value {
   let gray = [30, 30, 30, 255];
   let red = [210, 30, 30, 255];
   let blue = [30, 30, 210, 255];

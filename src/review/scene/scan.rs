@@ -1,5 +1,7 @@
 //! Bounded checks of the picture on the left of the layer comparison.
 //! The viewer and the agent can inspect different inputs at the same time.
+mod batch;
+pub(in crate::review) use batch::{Checks, Totals};
 mod neighbors;
 mod query;
 mod strip;
@@ -167,7 +169,7 @@ impl Readings {
   }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 enum Subject {
   Placement(String),
   Primary(String),
@@ -216,10 +218,28 @@ impl Drop for Scan {
   }
 }
 
+#[derive(Clone, Copy)]
+enum Owner {
+  Visible,
+  Agent,
+  Batch,
+}
+
 #[derive(Default)]
 pub(in crate::review) struct Inspections {
   visible: Option<Scan>,
   agent: Option<Scan>,
+  batch: Option<Scan>,
+}
+
+impl Inspections {
+  fn slot(&mut self, owner: Owner) -> &mut Option<Scan> {
+    match owner {
+      Owner::Visible => &mut self.visible,
+      Owner::Agent => &mut self.agent,
+      Owner::Batch => &mut self.batch,
+    }
+  }
 }
 
 impl Review {
@@ -381,14 +401,14 @@ impl Review {
     if self.snapshot.playing {
       return;
     }
-    self.launch_scan(target, None, false, cx)
+    self.launch_scan(target, None, Owner::Visible, cx)
   }
 
   fn launch_scan(
     &mut self,
     target: Target,
     parked: Option<&str>,
-    agent: bool,
+    owner: Owner,
     cx: &mut Context<Self>,
   ) {
     let tape = self.edit_view(parked).tape;
@@ -413,16 +433,14 @@ impl Review {
       cancel: cancel.clone(),
       result: None,
     });
-    if agent {
-      self.inspections.agent = scan
-    } else {
-      self.inspections.visible = scan
-    }
+    *self.inspections.slot(owner) = scan;
     let stop = cancel.clone();
     let task = cx.background_spawn(async move {
       let mut result = input?.read(mode, span, &stop)?;
       // Only the visible strip can use neighboring pictures after analysis.
-      if agent && let Some(report) = &mut result.report {
+      if !matches!(owner, Owner::Visible)
+        && let Some(report) = &mut result.report
+      {
         report.pictures.clear();
       }
       Ok(result)
@@ -430,17 +448,23 @@ impl Review {
     cx.spawn(async move |view, cx| {
       let result = task.await;
       let _ = view.update(cx, |v, cx| {
-        let slot = if agent {
-          &mut v.inspections.agent
-        } else {
-          &mut v.inspections.visible
-        };
-        if let Some(active) = slot
-          && Arc::ptr_eq(&cancel, &active.cancel)
+        let slot = v.inspections.slot(owner);
+        if !slot
+          .as_ref()
+          .is_some_and(|s| Arc::ptr_eq(&s.cancel, &cancel))
         {
-          active.result = Some(result);
-          if !agent {
-            cx.notify();
+          return;
+        }
+        match owner {
+          Owner::Batch => {
+            let scan = slot.take().expect("matching batch");
+            v.finish_check(&scan.target, result, cx);
+          }
+          Owner::Visible | Owner::Agent => {
+            slot.as_mut().unwrap().result = Some(result);
+            if matches!(owner, Owner::Visible) {
+              cx.notify();
+            }
           }
         }
       });

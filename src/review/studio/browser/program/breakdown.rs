@@ -17,6 +17,7 @@ enum Visit {
   Input,
   Picture,
   Check,
+  Cue(u64),
   Animation,
 }
 
@@ -47,7 +48,7 @@ impl Input {
     label
   }
 
-  fn can_check(&self, row: usize) -> bool {
+  pub(super) fn can_check(&self, row: usize) -> bool {
     // The isolated V1 picture is the blend before layers. Never offer
     // that as a view of only the non-dominant side of a transition.
     if let Some(primary) = self.primary_row {
@@ -144,7 +145,7 @@ impl Review {
     let summary = self.program_outline();
     let shot = summary.shots.get(row).ok_or("Shot unavailable.")?;
     let input = shot.inputs.get(slot).ok_or("Input unavailable.")?;
-    if matches!(visit, Visit::Check) {
+    if matches!(visit, Visit::Check | Visit::Cue(_)) {
       if !input.can_check(row) {
         return Err("Choose a moving input in this shot.".into());
       }
@@ -155,6 +156,7 @@ impl Review {
     }
     let at = match visit {
       Visit::Picture => input.poster_ms(),
+      Visit::Cue(at) => at,
       Visit::Check if (input.start_ms..input.end_ms).contains(&self.scene_time()) => {
         self.scene_time()
       }
@@ -175,7 +177,7 @@ impl Review {
       slot,
       at,
     });
-    if matches!(visit, Visit::Check) {
+    if matches!(visit, Visit::Check | Visit::Cue(_)) {
       return self.check_shot_input(input.placement_id.as_deref(), at, cx);
     }
     self.clear_skim(cx);
@@ -213,6 +215,12 @@ impl Review {
         return;
       }
       let visit = match action {
+        Visit::Check => v
+          .tape
+          .checks()
+          .input(row, slot)
+          .and_then(|s| s.cues.first().map(|c| Visit::Cue(c.start_ms)))
+          .unwrap_or(Visit::Check),
         Visit::Input if event.modifiers().alt => Visit::Picture,
         Visit::Input
           if event.modifiers().shift
@@ -344,12 +352,7 @@ impl Review {
       } else {
         title.as_str()
       };
-      let tip = if active {
-        "Return to Program    Esc".into()
-      } else {
-        format!("Check frame changes in {what}    ⇧-click the input")
-      };
-      let button = icon_button("check-input", Icon::Continuity, active, tip).size(px(23.));
+      let button = self.check_input_button(row, slot, active, what);
       actions.push(self.input_jump(row, slot, Visit::Check, button, cx));
     }
     if input.kind == Kind::Animation
@@ -568,10 +571,19 @@ impl Review {
       )
       .child(
         div()
-          .truncate()
-          .text_color(rgb(MUTED))
-          .text_size(px(11.))
-          .child(format!("{duration}  ·  {count}{camera}")),
+          .flex()
+          .items_center()
+          .gap(px(2.))
+          .child(
+            div()
+              .flex_1()
+              .min_w(px(0.))
+              .truncate()
+              .text_color(rgb(MUTED))
+              .text_size(px(11.))
+              .child(format!("{duration}  ·  {count}{camera}")),
+          )
+          .child(self.check_controls(Some(row), cx)),
       );
     let list = div()
       .id("shots-input-list")
