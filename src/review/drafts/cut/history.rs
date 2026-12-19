@@ -439,6 +439,13 @@ impl Review {
       "Finish the pending music or cut adjustment first"
     );
     if matches!(action, Action::Resume {}) {
+      // A repeated request can follow a click or another client's return.
+      // Reloading an already active head loses the tab's undo and redo stacks.
+      if preview.is_none() && (!parked || self.tabs.contains_key(id)) {
+        return Ok(
+          json!({"sequence_id":id,"current":h.summary(),"preview":null,"background":parked}),
+        );
+      }
       let saved = if parked {
         self
           .tabs

@@ -785,3 +785,34 @@ fn program_pool_resumes_on_the_same_shot_without_changing_the_edit() {
   assert_eq!(rows["data"]["clips"][1]["program"]["tape_ms"], 620);
   assert!(before == documents(&root));
 }
+
+#[test]
+#[ignore = "replays a duplicate resume on an offscreen sequence with a live undo stack"]
+fn repeated_history_resume_leaves_the_working_playhead_and_edit_stack_alone() {
+  let (_dir, root) = fixture();
+  let mut v = Viewer::launch_with(&root, ARGS);
+  v.change(json!({"op":"trim","shots":[{"shot_id":"cutaway","start_ms":400}]}));
+  v.change(json!({"op":"seek","tape_ms":680}));
+  let before = documents(&root);
+  let resume = json!({"op":"history","action":"resume","sequence_id":"first"});
+  v.change(json!({"op":"history","action":"preview","sequence_id":"first","revision":1}));
+  v.change(resume.clone());
+  assert_eq!(v.state["tape_ms"], 680);
+  assert_eq!(v.state["edit"]["can_undo"], true);
+  let edit = v.state["edit"].clone();
+  v.change(resume.clone());
+  assert_eq!(v.state["edit"]["can_undo"], true);
+  assert_eq!(v.state["tape_ms"], 680);
+  assert_eq!(v.state["edit"], edit);
+  v.change(sequence("second"));
+  let parked_at = v.state["tape_ms"].clone();
+  v.change(resume);
+  assert_eq!(v.state["sequence_id"], "second");
+  assert_eq!(v.state["tape_ms"], parked_at);
+  v.change(sequence("first"));
+  assert_eq!(v.state["tape_ms"], 680);
+  assert_eq!(v.state["edit"]["can_undo"], true);
+  assert!(documents(&root) == before);
+  v.change(json!({"op":"undo"}));
+  assert_eq!(v.timeline()["shots"][1]["start_ms"], 200);
+}
