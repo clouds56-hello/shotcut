@@ -270,6 +270,7 @@ impl Review {
           },
           true,
         )
+        .when_some(self.return_target(), |b, t| b.tooltip(hint(t.tip())))
         .text_size(px(11.))
         .h(px(22.));
         #[cfg(feature = "visual-tests")]
@@ -277,13 +278,7 @@ impl Review {
           .relative()
           .child(self.measure_monitor("output-resume"));
         bar.child(resume.on_click(cx.listener(|v, _, w, cx| {
-          if let Some(id) = v.tape.sequence_id.clone() {
-            v.history_click(&id, Action::Resume {}, cx);
-            if v.tape.historical.is_none() {
-              v.close_outputs(cx);
-            }
-            v.focus_player(w, cx)
-          }
+          v.resume_visible_cut(w, cx);
         })))
       })
       .child(refresh.on_click(cx.listener(|v, _, w, cx| {

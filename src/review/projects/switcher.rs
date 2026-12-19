@@ -121,14 +121,14 @@ impl Review {
         let selected = active == Some(i);
         let dirty = self.has_draft(&id);
         let short = compact && !selected;
-        let title = if short { &id } else { &sequence.name };
         let tip = self.sequence_tab_tip(sequence, dirty);
-        tab_button(("sequence", i), title.to_owned(), selected)
+        tab_button(("sequence", i), sequence.name.clone(), selected)
           .flex_none()
           .h(px(37.))
           .min_w(px(36.))
+          .when(short, |item| item.px_1())
           .max_w(px(if short {
-            66.
+            82.
           } else if compact {
             145.
           } else {
@@ -179,6 +179,9 @@ impl Review {
 
   fn sequence_tab_tip(&self, s: &Sequence, dirty: bool) -> String {
     let mut label = s.name.clone();
+    if s.sequence_id != s.name {
+      label.push_str(&format!("  ·  {}", s.sequence_id));
+    }
     if dirty {
       label.push_str("  ·  Unsaved changes");
     }

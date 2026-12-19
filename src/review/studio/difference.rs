@@ -121,7 +121,11 @@ impl Review {
     m.difference
   }
 
-  pub(in crate::review) fn difference_button(&self, cx: &Context<Self>) -> Option<Stateful<Div>> {
+  pub(in crate::review) fn difference_button(
+    &self,
+    compact: bool,
+    cx: &Context<Self>,
+  ) -> Option<Stateful<Div>> {
     let d = self.frame_difference()?;
     let Some([l, t, r, b]) = d.bounds else {
       return Some(
@@ -130,7 +134,7 @@ impl Review {
           .flex_none()
           .text_size(px(11.))
           .text_color(rgb(MUTED))
-          .child(d.label())
+          .child(if compact { "Same".into() } else { d.label() })
           .tooltip(hint(
             "Both pictures match at this time and preview resolution.",
           )),
@@ -153,10 +157,13 @@ impl Review {
       "Frame the changed area on both sides"
     };
     let tip = format!(
-      "Mean absolute RGB difference on a 0–255 scale. {} of {} preview pixels differ. {action}.",
-      d.changed_pixels, d.total_pixels
+      "{} · Mean absolute RGB difference on a 0–255 scale. {} of {} preview pixels differ. {action}.",
+      d.label(),
+      d.changed_pixels,
+      d.total_pixels
     );
-    let button = button("frame-difference", d.label(), fit && zoom > 1.)
+    let label = if compact { "Δ".into() } else { d.label() };
+    let button = button("frame-difference", label, fit && zoom > 1.)
       .h(px(20.))
       .px_1()
       .text_size(px(11.))

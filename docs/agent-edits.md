@@ -71,6 +71,16 @@ B opens paused in Program. Within the same sequence the viewer tries `source` ma
 
 To change the underlying cut while the reviewer compares, send a supported edit with `target_sequence`. Notes and frame renders on either side use the revision on screen. A comparison of two historical revisions stays valid as the working cut advances. When `state.edit.comparison_outdated` is true, the working timeline has advanced. Use `return` to see it at its own playhead. Until then `edit_active` can transfer B's matched position back to the working timeline, including when A is active. It fails if the frame has no match or the working edit changed.
 
+## Return to the parked cut
+
+To leave a timeline comparison or revision preview, read `state.view.return_target`. It describes the next destination by sequence ID, name, revision, exact saved version if any, draft status, parked `tape_ms` and monitor. A comparison launched from an earlier revision returns to that preview first (`kind:"preview"`). Its next return goes to the latest working tab (`kind:"working"`), including any edits made in the background. A null target means there is no parked cut to return to from this view.
+
+When `capabilities.if_return_target` is true, send the target's `request` object as received. The viewer checks the originating comparison or preview and the destination before using `edit.return` or `history.resume`. Read state again after every step, including a failed guard. A bare `edit.return` can leave a sequence for Clips. An unguarded `history.resume` can address another tab and leaves an already active working cut and its undo stack intact.
+
+The back arrow in the comparison bar or next to the revision preview returns to the parked playhead. Escape dismisses temporary views first, then returns one level. Press E in a timeline comparison to transfer the matched B frame instead.
+
+`state.view.media_pool_origin` follows the active picture for Program, In Cut, Layers and Edit Index. It gives the sequence, revision, exact saved version, comparison `side` (`"a"`, `"b"` or null) and whether a revision is being previewed outside comparison. A frozen B can differ from the working head. Library-wide Clips and Files have no timeline origin.
+
 ## Switch versions
 
 ```json

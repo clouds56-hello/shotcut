@@ -222,6 +222,7 @@ impl Review {
 
   pub(in crate::review) fn version_surface(
     &self,
+    width: Pixels,
     current: Option<&Arc<gpui::RenderImage>>,
     other: Option<&Arc<gpui::RenderImage>>,
     error: Option<&str>,
@@ -237,6 +238,9 @@ impl Review {
       };
       return Some(surface.into_any_element());
     }
+    // Each split header also needs room for the clock, active audio and
+    // frame difference. Keep the distinguishing part of the name readable.
+    let narrow = width < px(670.);
     let pane = |side: Side| {
       let active = session.active == side;
       let version = session.version(side);
@@ -286,6 +290,7 @@ impl Review {
         .items_center()
         .gap_2()
         .px_2()
+        .when(narrow, |h| h.px_1().gap_1())
         .bg(rgb(if active { RAISED } else { PANEL }))
         .text_color(rgb(color))
         .text_size(px(12.))
@@ -313,7 +318,9 @@ impl Review {
             .truncate()
             .text_ellipsis_middle()
             .text_color(rgb(TEXT))
-            .child(session.pair.label(self, side, false)),
+            .id(("version-identity", side as usize))
+            .tooltip(hint(session.pair.label(self, side, false)))
+            .child(session.pair.label(self, side, narrow)),
         )
         .when(active, |bar| {
           let audio = if self.muted {
@@ -322,7 +329,7 @@ impl Review {
             Icon::Volume
           };
           bar
-            .children(self.difference_button(cx))
+            .children(self.difference_button(width < px(550.), cx))
             .child(audio.glyph(color).size(px(15.)))
         })
         .when(
@@ -384,11 +391,20 @@ impl Review {
 
   pub(in crate::review) fn version_header(
     &self,
-    compact: bool,
+    width: Pixels,
     inspector: bool,
     cx: &Context<Self>,
   ) -> Option<Div> {
     let session = self.versions.as_ref()?;
+    // Wipe mode has an extra reverse button and a position readout.
+    let available = width
+      - px(if session.layout == Layout::Wipe {
+        66.
+      } else {
+        0.
+      });
+    let compact = available < px(834.);
+    let tight = available < px(555.);
     let active = session.active;
     let frame = self.version_frame();
     let target = session.target(frame);
@@ -418,7 +434,13 @@ impl Review {
       button(("select-version", side as usize), name, selected)
         .h(px(24.))
         .min_w(px(if compact { 46. } else { 60. }))
-        .max_w(px(134.))
+        .max_w(px(if tight { 74. } else { 134. }))
+        .when(tight, |b| b.px_1().text_size(px(11.)))
+        .role(gpui::Role::Button)
+        .aria_label(format!(
+          "{label} · {}",
+          session.pair.label(self, side, false)
+        ))
         .text_color(rgb(side.color()))
         .tooltip(hint(format!(
           "{}    {tip}",
@@ -451,6 +473,10 @@ impl Review {
       let selected = session.mode == mode;
       button(id, name, selected)
         .h(px(24.))
+        .flex_none()
+        .when(tight, |b| b.px_1().text_size(px(11.)))
+        .role(gpui::Role::Button)
+        .aria_label(tip)
         .tooltip(hint(tip))
         .when(selected, |item| item.text_color(rgb(ACCENT)))
         .on_click(cx.listener(move |view, _, _, cx| view.set_version_mode(mode, cx)))
@@ -463,9 +489,12 @@ impl Review {
     } else if outdated {
       "The timeline changed. Return to the latest edit    Esc".into()
     } else if can_open {
-      "Open the B frame on the working timeline    E".into()
+      self.return_target().map_or_else(
+        || "Open the B frame on the timeline    E".to_owned(),
+        |target| format!("Open the B frame on the {}    E", target.destination()),
+      )
     } else {
-      "No matching frame on the working timeline".into()
+      "No matching frame on the timeline".into()
     };
     let warning = message.is_some();
     let status = message.unwrap_or_else(|| {
@@ -473,7 +502,7 @@ impl Review {
       let b = session.version(Side::B).timeline.duration();
       let delta = a.abs_diff(b) as f64 / 1000.;
       match a.cmp(&b) {
-        std::cmp::Ordering::Equal if compact && session.layout == Layout::Wipe => String::new(),
+        std::cmp::Ordering::Equal if tight => String::new(),
         std::cmp::Ordering::Equal if compact => "Same length".to_owned(),
         std::cmp::Ordering::Equal => "Equal duration".to_owned(),
         std::cmp::Ordering::Greater if compact => format!("B −{delta:.3} s"),
@@ -483,7 +512,15 @@ impl Review {
       }
     });
     Some(
-      section_header("A/B")
+      section_header_row()
+        .when(!tight, |d| {
+          d.child(
+            div()
+              .flex_none()
+              .font_weight(gpui::FontWeight::SEMIBOLD)
+              .child("A/B"),
+          )
+        })
         .gap(px(if compact { 3. } else { 7. }))
         .when(compact, |d| d.px_1())
         .child(self.comparison_tools(session, compact, cx))
@@ -501,8 +538,20 @@ impl Review {
             .truncate()
             .text_color(rgb(if warning { GOLD } else { MUTED }))
             .id("version-comparison-status")
+            .aria_label(status.clone())
             .tooltip(hint(status.clone()))
-            .child(status),
+            .child(if tight && warning {
+              match target {
+                _ if outdated => "Updated",
+                Err(Miss::Missing) => "Missing",
+                Err(Miss::Trimmed) => "Trimmed",
+                Err(Miss::Ambiguous) => "Multiple",
+                Ok(_) => "End",
+              }
+              .into()
+            } else {
+              status
+            }),
         )
         .children(self.pair_changes_button(inspector, cx))
         .child(

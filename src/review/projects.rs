@@ -797,6 +797,7 @@ impl Review {
             .filter(|_| history.is_none());
           bar
             .children(history)
+            .children(self.history_return_button(cx))
             .children(self.timeline_compare_button(cx))
             .when_some(standalone_version, |bar, v| {
               bar.child(

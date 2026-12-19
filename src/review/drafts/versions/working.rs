@@ -51,10 +51,11 @@ impl Pair {
       if compact {
         return format!("r{r}");
       }
-      let sequence = self
-        .timeline
-        .as_ref()
-        .map_or("", |o| o.sequence_id.as_str());
+      let sequence = self.timeline.as_ref().map_or("", |o| {
+        editor
+          .sequence(&o.sequence_id)
+          .map_or(o.sequence_id.as_str(), |s| &s.name)
+      });
       let save = self
         .number(side)
         .map_or_else(String::new, |n| format!(" · v{n}"));
@@ -64,7 +65,11 @@ impl Pair {
       return if compact {
         format!("v{number}")
       } else {
-        drafts.version_label(number)
+        let owner = drafts.owner(number).and_then(|id| editor.sequence(id).ok());
+        owner.map_or_else(
+          || drafts.version_label(number),
+          |s| format!("{} · v{number}", s.name),
+        )
       };
     }
     match &self.timeline {
@@ -72,7 +77,10 @@ impl Pair {
         let suffix = origin
           .revision
           .map_or_else(String::new, |r| format!(" r{r}"));
-        format!("{} · Snapshot{suffix}", origin.sequence_id)
+        let name = editor
+          .sequence(&origin.sequence_id)
+          .map_or(&origin.sequence_id, |s| &s.name);
+        format!("{name} · Snapshot{suffix}")
       }
       _ => "Snapshot".into(),
     }
@@ -266,6 +274,18 @@ impl Review {
 
   pub(in crate::review) fn comparison_origin(&self) -> Option<&str> {
     Some(&self.versions.as_ref()?.pair.timeline.as_ref()?.sequence_id)
+  }
+
+  pub(in crate::review) fn comparison_return_key(&self) -> Option<String> {
+    let session = self.versions.as_ref()?;
+    session.pair.timeline.as_ref()?;
+    Some(control::fingerprint(&(&session.pair, &session.edits_key)))
+  }
+
+  pub(in crate::review) fn pool_side(&self) -> Option<(&'static str, u32, Option<u64>)> {
+    let session = self.versions.as_ref()?;
+    let side = session.active;
+    Some((side.label(), side.color(), session.pair.number(side)))
   }
 
   pub(in crate::review) fn comparison_revision(&self) -> Option<u64> {

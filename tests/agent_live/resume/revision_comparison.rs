@@ -400,6 +400,13 @@ fn compare_another_sequence_without_moving_either_tab() {
   v.change(json!({"op":"seek","tape_ms":520}));
   v.change(json!({"op":"edit","action":"switch","side":"a","layout":"wipe"}));
   assert_eq!(v.state["sequence_id"], "second");
+  assert_eq!(
+    v.state["view"]["media_pool_origin"]["sequence_id"],
+    "second"
+  );
+  assert_eq!(v.state["view"]["media_pool_origin"]["side"], "a");
+  assert_eq!(v.state["view"]["return_target"]["sequence_id"], "first");
+  assert_eq!(v.state["view"]["return_target"]["tape_ms"], 420);
   let pair = v.state["version_view"].clone();
   assert!(documents(&root) == before);
   v.change(
@@ -478,4 +485,119 @@ fn comparing_a_layered_cut_keeps_both_pictures_in_view() {
   v.change(json!({"op":"edit","action":"return"}));
   assert_eq!(v.state["tape_ms"], 360);
   assert!(documents(&root) == before);
+}
+
+#[test]
+#[ignore = "returns through comparison and preview with guarded requests on a private socket"]
+fn return_targets_follow_the_parked_edit_and_reject_stale_exits() {
+  let (_dir, root) = fixture();
+  let mut v = changes(&root);
+  v.change(json!({"op":"view","media_pool":true,"library_scope":"program"}));
+  v.change(json!({"op":"timeline_marks","action":"shot"}));
+  let marks = v.state["timeline_marks"].clone();
+  assert!(v.state["view"]["return_target"].is_null());
+  assert_eq!(v.state["view"]["media_pool_origin"]["revision"], 3);
+  let before = documents(&root);
+  v.change(json!({"op":"history","action":"preview","revision":2,"sequence_id":"first"}));
+  let target = v.state["view"]["return_target"].clone();
+  assert_eq!(target["kind"], "working");
+  assert_eq!(target["sequence_id"], "first");
+  assert_eq!(target["draft"], true);
+  assert_eq!(target["revision"], 3);
+  assert!(target["version"].is_null());
+  assert_eq!(target["tape_ms"], 800);
+  assert_eq!(target["monitor"], "program");
+  assert_eq!(v.state["view"]["media_pool_origin"]["preview"], true);
+  assert_eq!(v.state["view"]["media_pool_origin"]["revision"], 2);
+  v.change(json!({"op":"seek","tape_ms":420}));
+  v.change(monitor("framing_follow"));
+  v.change(pair(1));
+  let nested = v.state["view"]["return_target"].clone();
+  assert_eq!(nested["kind"], "preview");
+  assert_eq!(nested["revision"], 2);
+  assert_eq!(nested["draft"], false);
+  assert_eq!(nested["monitor"], "framing_follow");
+  assert_eq!(nested["tape_ms"], 420);
+  assert_eq!(v.state["view"]["media_pool_origin"]["side"], "b");
+  assert_eq!(v.state["view"]["media_pool_origin"]["revision"], 2);
+  v.reject(target["request"].clone());
+  v.change(json!({"op":"edit","action":"switch","side":"a","matching":"time"}));
+  assert_eq!(v.state["view"]["media_pool_origin"]["side"], "a");
+  assert_eq!(v.state["view"]["media_pool_origin"]["revision"], 1);
+  v.change(json!({"op":"view","library_scope":"all"}));
+  assert!(v.state["view"]["media_pool_origin"].is_null());
+  v.change(json!({"op":"seek","tape_ms":540}));
+  assert_eq!(v.state["view"]["return_target"], nested);
+  v.change(nested["request"].clone());
+  v.reject(nested["request"].clone());
+  assert_eq!(v.state["tape_ms"], 420);
+  assert_eq!(v.state["effects"]["view"], "framing_follow");
+  assert_eq!(v.state["view"]["return_target"], target);
+  v.change(sequence("second"));
+  v.reject(target["request"].clone());
+  v.change(sequence("first"));
+  assert_eq!(v.state["edit"]["preview_revision"], 2);
+  v.change(target["request"].clone());
+  v.reject(target["request"].clone());
+  assert!(v.state["view"]["return_target"].is_null());
+  assert_eq!(v.state["tape_ms"], 800);
+  assert_eq!(v.state["timeline_marks"], marks);
+  assert_eq!(v.state["edit"]["can_undo"], true);
+  v.change(pair(1));
+  v.reject(nested["request"].clone());
+  let working = v.state["view"]["return_target"]["request"].clone();
+  v.change(working.clone());
+  v.reject(working.clone());
+  v.change(pair(2));
+  v.reject(working);
+  v.change(v.state["view"]["return_target"]["request"].clone());
+  assert!(documents(&root) == before);
+}
+
+#[cfg(feature = "visual-tests")]
+#[test]
+#[ignore = "clicks the project bar and Escape without opening history or changing the edit"]
+fn working_return_is_reachable_with_the_inspector_hidden() {
+  let (_dir, root) = fixture();
+  let mut v = changes(&root);
+  let click = |name| json!({"op":"test_monitor","control":name});
+  v.change(json!({"op":"view","inspector":false}));
+  let before = documents(&root);
+  for control in ["return-working-cut", "key-escape"] {
+    v.change(json!({"op":"history","action":"preview","sequence_id":"first","revision":1}));
+    v.change(json!({"op":"seek","tape_ms":410}));
+    assert_eq!(v.state["view"]["visible_panels"]["inspector"], false);
+    let _ = v.capture();
+    v.change(click(control));
+    assert_eq!(v.state["sequence_id"], "first");
+    assert!(v.state["edit"]["preview_revision"].is_null());
+    assert!(v.state["view"]["return_target"].is_null());
+    assert_eq!(v.state["tape_ms"], 800);
+    assert_eq!(v.state["edit"]["can_undo"], true);
+  }
+  assert!(documents(&root) == before);
+}
+
+#[test]
+#[ignore = "avoids replacing an unseen working change and mislabeled A/B snapshots"]
+fn returning_after_a_background_edit_requires_the_new_destination() {
+  let (_dir, root) = fixture();
+  let mut v = changes(&root);
+  v.change(json!({"op":"view","library_scope":"program"}));
+  v.change(pair(1));
+  let old = v.state["view"]["return_target"]["request"].clone();
+  v.change(
+    json!({"op":"trim","target_sequence":"first","if_revision":3,
+    "shots":[{"shot_id":"second-shot-id","start_ms":1520}]}),
+  );
+  assert_eq!(v.state["view"]["return_target"]["revision"], 4);
+  assert_eq!(v.state["view"]["media_pool_origin"]["revision"], 3);
+  v.reject(old);
+  let fresh = v.state["view"]["return_target"]["request"].clone();
+  let mut wrong = fresh.clone();
+  wrong["action"] = json!("discard");
+  v.reject(wrong);
+  v.change(fresh);
+  assert_eq!(v.timeline()["shots"][2]["start_ms"], 1520);
+  assert_eq!(v.state["edit"]["can_undo"], true);
 }

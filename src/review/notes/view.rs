@@ -385,8 +385,9 @@ impl Review {
       .when(preview.is_none(), |d| d.child(div().px_1().child("Notes")))
       .when_some(preview, |d, (rev, head)| {
         let btn = control("notes-return", format!("Return to r{head}"), true)
-          .tooltip(hint(format!(
-            "Leave preview r{rev} and return to the working cut"
+          .tooltip(hint(self.return_target().map_or_else(
+            || format!("Leave preview r{rev} and return to the working cut"),
+            |t| t.tip(),
           )))
           .on_click(cx.listener(|view, _, window, cx| {
             if let Some(id) = view.tape.sequence_id.clone() {

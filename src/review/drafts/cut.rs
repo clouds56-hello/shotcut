@@ -4,6 +4,7 @@ pub(super) mod changes;
 mod events;
 mod history;
 mod migrate;
+mod navigation;
 mod numbers;
 mod outputs;
 mod resources;

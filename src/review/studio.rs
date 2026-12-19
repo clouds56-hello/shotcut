@@ -441,7 +441,11 @@ impl Review {
     )
   }
 
-  pub(super) fn monitor_surface(&self, cx: &Context<Self>) -> Option<gpui::AnyElement> {
+  pub(super) fn monitor_surface(
+    &self,
+    width: Pixels,
+    cx: &Context<Self>,
+  ) -> Option<gpui::AnyElement> {
     let trial = self
       .studio
       .video_preview
@@ -460,6 +464,7 @@ impl Review {
     let m = self.studio.monitor.as_ref()?;
     if self.paired_versions() {
       return self.version_surface(
+        width,
         m.image.as_ref(),
         m.other_image.as_ref(),
         m.failed.as_deref(),

@@ -369,6 +369,7 @@ impl Review {
       )
       .when(self.tape.historical.is_some(), |row| {
         let resume = button("changes-resume", format!("Return to r{head}"), true)
+          .when_some(self.return_target(), |b, t| b.tooltip(hint(t.tip())))
           .text_size(px(11.))
           .h(px(22.));
         #[cfg(feature = "visual-tests")]

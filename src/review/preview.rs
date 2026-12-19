@@ -35,10 +35,9 @@ fn finished(boundary: Option<f32>, row: Option<usize>, count: usize) -> bool {
 
 impl Review {
   pub(super) fn back_to_review_button(&self, cx: &Context<Self>) -> Stateful<Div> {
-    let tip = self.comparison_origin().map_or_else(
-      || "Back to review    Esc".to_owned(),
-      |id| format!("Return to timeline {id}    Esc or ⇧V"),
-    );
+    let tip = self
+      .return_target()
+      .map_or_else(|| "Back to review    Esc".to_owned(), |target| target.tip());
     let button = icon_button("back-to-review", Icon::Back, false, tip).h(px(24.));
     #[cfg(feature = "visual-tests")]
     let button = button.child(self.measure_monitor("back-to-review"));

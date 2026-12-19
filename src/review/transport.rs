@@ -161,6 +161,11 @@ impl Review {
       return;
     }
     if key.key == "escape" {
+      // A held key must not exit successive overlays and the cut underneath.
+      if event.is_held {
+        cx.stop_propagation();
+        return;
+      }
       if self.preview.is_some()
         && (self.studio.timeline_options || self.studio.playback_options)
         && !self.active_panels().cinema
@@ -196,6 +201,9 @@ impl Review {
         self.source_viewer_click(source_viewer::Request::Hide {}, window, cx);
         cx.stop_propagation();
       } else if self.preview.is_some() && self.return_from_lookup(window, cx).is_ok() {
+        cx.stop_propagation();
+      } else if !self.comparing_versions() && self.return_target().is_some() {
+        self.resume_visible_cut(window, cx);
         cx.stop_propagation();
       } else if self.preview.is_some() {
         self.end_pick_preview(cx);
@@ -614,7 +622,7 @@ impl Review {
       .map(|stage| {
         if let Some(frame) = skim {
           stage.child(frame.overlay())
-        } else if let Some(surface) = self.monitor_surface(cx) {
+        } else if let Some(surface) = self.monitor_surface(width, cx) {
           stage.child(surface)
         } else if let Ok(player) = &self.player
           && ready
@@ -669,7 +677,7 @@ impl Review {
       .flex()
       .flex_col()
       .bg(rgb(PANEL))
-      .children(self.version_header(compact, inspector, cx))
+      .children(self.version_header(width, inspector, cx))
       .child(match clip {
         Some(clip) => self.timeline_input(self.studio_bar(clip, inspector, width, window, cx), cx),
         None => self.file_header(inspector, window, cx),

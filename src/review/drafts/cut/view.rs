@@ -97,6 +97,65 @@ impl Review {
       .displayed(self.tape.sequence_id.as_deref()?, self.tape.historical)
   }
 
+  pub(in crate::review) fn resume_visible_cut(
+    &mut self,
+    window: &mut gpui::Window,
+    cx: &mut Context<Self>,
+  ) {
+    if self.comparing_versions() || self.tape.historical.is_none() {
+      return;
+    }
+    if let Some(id) = self.tape.sequence_id.clone() {
+      self.history_click(&id, Action::Resume {}, cx);
+      if self.tape.historical.is_none() {
+        self.close_outputs(cx);
+        self.focus_player(window, cx);
+      }
+    }
+  }
+
+  pub(in crate::review) fn history_return_button(
+    &self,
+    cx: &Context<Self>,
+  ) -> Option<Stateful<Div>> {
+    if self.comparing_versions() {
+      return None;
+    }
+    let from = self.tape.historical?;
+    let id = self.tape.sequence_id.clone()?;
+    let target = self.return_target()?;
+    let ready = self.can_navigate_project().is_ok()
+      && !self.drafts.busy()
+      && !self.drafts.book.pending.contains_key(&id)
+      && !self.music.loading()
+      && !self.comparison.adjusted();
+    let mut tip = target.tip();
+    if !ready {
+      tip.push_str("\nFinish the current operation first.");
+    }
+    let back = icon_button("return-working-cut", Icon::Back, true, tip)
+      .w_auto()
+      .gap_1()
+      .px_2()
+      .text_size(px(11.))
+      .child(target.button_label());
+    #[cfg(feature = "visual-tests")]
+    let back = back
+      .relative()
+      .child(self.measure_monitor("return-working-cut"));
+    Some(back.when_else(
+      ready,
+      |button| {
+        button.on_click(cx.listener(move |v, _, w, cx| {
+          if v.tape.historical == Some(from) && v.tape.sequence_id.as_ref() == Some(&id) {
+            v.resume_visible_cut(w, cx);
+          }
+        }))
+      },
+      |button| button.opacity(0.4).cursor_default(),
+    ))
+  }
+
   pub(in crate::review) fn history_button(
     &self,
     compact: bool,
@@ -111,9 +170,7 @@ impl Review {
     let head = h.active().head;
     let displayed = h.displayed(preview);
     let identity = displayed.label();
-    let label = if displayed.edit_starts_branch {
-      format!("Preview {identity} · Head r{head}")
-    } else if preview.is_some() {
+    let label = if preview.is_some() {
       format!("Preview {identity}")
     } else if h.dirty() {
       format!("{identity} •")
@@ -143,7 +200,7 @@ impl Review {
       .map(|item| {
         item
           .w_auto()
-          .max_w(px(if preview.is_some() { 234. } else { 176. }))
+          .max_w(px(176.))
           .text_size(px(if compact { 11. } else { 12. }))
           .px_2()
           .gap_1()
@@ -161,7 +218,11 @@ impl Review {
               .min_w(px(0.))
               .truncate()
               .flex_none()
-              .text_color(rgb(ACCENT))
+              .text_color(rgb(if displayed.edit_starts_branch {
+                0xffc660
+              } else {
+                ACCENT
+              }))
               .child(label),
           )
       })
@@ -388,6 +449,7 @@ impl Review {
                     format!("Return to r{}", history.active().head),
                     true,
                   )
+                  .when_some(self.return_target(), |b, t| b.tooltip(hint(t.tip())))
                   .text_size(px(11.))
                   .h(px(22.))
                   .on_click(cx.listener(move |v, _, w, cx| {
@@ -620,11 +682,14 @@ impl Review {
             )
             .when(preview.is_some(), |bar| {
               bar
-                .child(action(
-                  "resume-head",
-                  &format!("Return to r{}", current.head),
-                  Action::Resume {},
-                ))
+                .child(
+                  action(
+                    "resume-head",
+                    &format!("Return to r{}", current.head),
+                    Action::Resume {},
+                  )
+                  .when_some(self.return_target(), |b, t| b.tooltip(hint(t.tip()))),
+                )
                 .when(selected != current.head, |bar| {
                   bar.child(
                     action(

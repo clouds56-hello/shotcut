@@ -660,6 +660,8 @@ impl Review {
     view["revision_details"] = json!(self.revision_details_state());
     view["output_history"] = self.output_history_state();
     view["output_comparison"] = self.output_comparison_state();
+    view["return_target"] = self.return_target().map_or(Value::Null, |t| t.state(self));
+    view["media_pool_origin"] = self.media_pool_origin().map_or(Value::Null, |o| o.state());
     view["layer_picker"] = json!(self.picking_layer());
     view["layer_pick"] = json!(self.pick_state());
     view["layer_comparison"] = json!(self.layer_comparison());
@@ -1056,6 +1058,22 @@ impl Review {
     {
       return Err("Return to Clips or open a sequence before changing clip decisions.".into());
     }
+    if command.get("if_return_target").is_some() {
+      if target.is_some()
+        || self
+          .return_target()
+          .is_none_or(|t| t.request(self) != command)
+      {
+        return Err("The return target changed. Read view.return_target again.".into());
+      }
+      let resume = command["op"] == "history";
+      command.as_object_mut().unwrap().remove("if_return_target");
+      let result = self.execute_now(None, command, window, cx)?;
+      if resume {
+        self.close_outputs(cx);
+      }
+      return Ok(Execution::Ready(result));
+    }
     if crate::agent::imports_frames(&command) {
       return frames::Import::parse(command).map(Execution::Import);
     }
@@ -1125,6 +1143,7 @@ impl Review {
           "marks_actions":["in","out","go_in","go_out","adjust","clear","set","marker","next","previous","play","loop"],
           "transport_actions":playback::TRANSPORT, "cut_actions":playback::CUTS,
         });
+        capabilities["if_return_target"] = json!(true);
         capabilities["preview_visibility"] = json!(true);
         capabilities["solo_tracks"] = json!(true);
         capabilities["export_audio"] = json!(["mix", "copy_music"]);

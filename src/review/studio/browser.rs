@@ -484,6 +484,27 @@ impl Review {
       "Media Pool"
     };
     let inline = mode == PoolMode::Grid && grid::Pool::Library.fits_header(width);
+    let badge = self.media_pool_origin().and_then(|origin| {
+      let label = origin.badge()?;
+      let tip = origin.tip();
+      Some(
+        div()
+          .id("pool-origin")
+          .aria_label(tip.clone())
+          .tooltip(hint(tip))
+          .text_size(px(11.))
+          .text_color(rgb(origin.color))
+          .flex_none()
+          .child(label),
+      )
+    });
+    let available = width.saturating_sub(if inline { 134 } else { 0 });
+    let compact = badge.is_some() && available < 242;
+    let title = match (title, compact) {
+      ("Media Pool", true) => "Pool",
+      ("Edit Index", true) => "Index",
+      _ => title,
+    };
     let count = self
       .studio
       .pool_focus
@@ -491,9 +512,15 @@ impl Review {
       .filter(|f| {
         mode != PoolMode::Index
           && f.scope == Scope::Program
-          && width >= if inline { 344 } else { 210 }
+          && available >= if badge.is_some() { 260 } else { 210 }
       })
-      .map(|f| f.count);
+      .map(|f| {
+        if badge.is_some() {
+          format!("· {}", f.count)
+        } else {
+          f.count.to_string()
+        }
+      });
     let switch = |id: &'static str, title: &'static str, value| {
       let active = mode == value;
       let button = icon_button(
@@ -505,7 +532,8 @@ impl Review {
         },
         active,
         title,
-      );
+      )
+      .when(compact, |b| b.w(px(26.)));
       #[cfg(feature = "visual-tests")]
       let button = button.child(self.measure_monitor(id));
       button.on_click(cx.listener(move |v, _, w, cx| {
@@ -524,20 +552,36 @@ impl Review {
       .border_r_1()
       .border_color(rgb(BASE))
       .child(
-        section_header(title)
+        section_header_row()
           .px_2()
           .gap_1()
-          .when_some(count, |d, n| {
-            d.child(
-              div()
-                .flex_1()
-                .min_w(px(0.))
-                .truncate()
-                .text_size(px(11.))
-                .text_color(rgb(MUTED))
-                .child(n.to_string()),
-            )
-          })
+          .child(
+            div()
+              .flex()
+              .flex_1()
+              .min_w(px(0.))
+              .items_center()
+              .gap_1()
+              .child(
+                div()
+                  .min_w(px(0.))
+                  .truncate()
+                  .when(compact, |d| d.text_size(px(11.)))
+                  .font_weight(gpui::FontWeight::SEMIBOLD)
+                  .child(title),
+              )
+              .children(badge)
+              .when_some(count, |d, n| {
+                d.child(
+                  div()
+                    .min_w(px(0.))
+                    .truncate()
+                    .text_size(px(11.))
+                    .text_color(rgb(MUTED))
+                    .child(n),
+                )
+              }),
+          )
           .child(
             div()
               .flex()

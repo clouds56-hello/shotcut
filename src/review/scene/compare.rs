@@ -407,7 +407,7 @@ impl Review {
             })
             .when(
               !active && (pin.is_some() || contribution.is_some()) && !gap && !outside,
-              |d| d.children(self.difference_button(cx)),
+              |d| d.children(self.difference_button(false, cx)),
             )
             .when(!active && pin.is_none(), |d| {
               d.child(self.contribution_button(cx))

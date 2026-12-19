@@ -160,7 +160,7 @@ impl OutputComparison {
     };
     let file_header = header()
       .child(caption("output-local-file", file_label))
-      .when(inside, |bar| bar.children(v.difference_button(cx)));
+      .when(inside, |bar| bar.children(v.difference_button(false, cx)));
     let file_body = if !inside {
       let at = self.clock.start;
       let label = if self.file.frame {
@@ -196,19 +196,14 @@ impl OutputComparison {
       "output-compare-return",
       Icon::Back,
       false,
-      "Return to the working cut",
+      v.return_target()
+        .map_or_else(|| "Return to the working cut".to_owned(), |t| t.tip()),
     )
     .w(px(23.))
     .h(px(23.))
     .relative()
     .on_click(cx.listener(|v, _, window, cx| {
-      if let Some(id) = v.tape.sequence_id.clone() {
-        v.history_click(&id, Action::Resume {}, cx);
-        if v.tape.historical.is_none() {
-          v.close_outputs(cx);
-        }
-        v.focus_player(window, cx);
-      }
+      v.resume_visible_cut(window, cx);
     }));
     #[cfg(feature = "visual-tests")]
     let back = back.child(v.measure_monitor("output-compare-return"));
