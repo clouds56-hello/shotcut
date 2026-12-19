@@ -133,6 +133,26 @@ impl Bindings {
     Ok(Self { entries, dir })
   }
 
+  fn artwork_key(&self, key: &mut cache::Key, digest: &str, ext: &str) -> Result<(), String> {
+    let path = crate::scene::assets::path(&self.dir, digest, ext).map_err(|e| e.to_string())?;
+    if !path.symlink_metadata().is_ok_and(|m| m.is_file()) {
+      return Err("Cannot inspect local artwork.".into());
+    }
+    key.media(&path)
+  }
+
+  fn animation_key(
+    &self,
+    key: &mut cache::Key,
+    animation: &crate::scene::Animation,
+  ) -> Result<(), String> {
+    self.artwork_key(key, &animation.manifest, "json")?;
+    for image in &animation.images {
+      self.artwork_key(key, image, "png")?;
+    }
+    Ok(())
+  }
+
   // Follow the same visible placements and nested clocks as the renderer.
   // A seek in a long cut only needs metadata for the sampled inputs.
   pub(super) fn preview_key(
@@ -143,13 +163,6 @@ impl Bindings {
     width: u32,
   ) -> Result<(), String> {
     key.add(&(cache::SCENE_VERSION, &stage.primary, stage.camera_at(time)))?;
-    let artwork = |key: &mut cache::Key, digest: &str, ext: &str| {
-      let path = crate::scene::assets::path(&self.dir, digest, ext).map_err(|e| e.to_string())?;
-      if !path.symlink_metadata().is_ok_and(|m| m.is_file()) {
-        return Err("Cannot inspect local artwork.".into());
-      }
-      key.media(&path)
-    };
     for (p, local, _) in active_layers(stage, time) {
       let binding = self.entries.get(&p.id).ok_or("Missing layer binding.")?;
       key.add(&(p, binding.duration))?;
@@ -163,14 +176,9 @@ impl Bindings {
         Media::Child(plan) => key.add(&plan.preview_key(at as u64, width, View::Program)?)?,
         Media::Local => match &p.source {
           Source::Frames { files, fps } => {
-            artwork(key, &files[frame_index(at, *fps, files.len())], "png")?;
+            self.artwork_key(key, &files[frame_index(at, *fps, files.len())], "png")?;
           }
-          Source::Animation { animation } => {
-            artwork(key, &animation.manifest, "json")?;
-            for image in &animation.images {
-              artwork(key, image, "png")?;
-            }
-          }
+          Source::Animation { animation } => self.animation_key(key, animation)?,
           _ => {}
         },
       }

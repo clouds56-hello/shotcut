@@ -1,6 +1,91 @@
 use super::*;
 
 #[test]
+#[ignore = "checks animation posters across edits and a second offscreen launch"]
+fn motion_posters_survive_reopen_and_change_with_the_actual_rig() {
+  use std::{collections::BTreeMap, os::unix::fs::MetadataExt};
+  let folder = tempfile::tempdir().unwrap();
+  let root = folder.path().canonicalize().unwrap();
+  fs::set_permissions(&root, fs::Permissions::from_mode(0o700)).unwrap();
+  project_fixtures(&root);
+  documents::migrate(&root);
+  write_motion_study(&root, "sample.mp4");
+  let mut v = Viewer::launch_with(
+    &root,
+    &[
+      "--project",
+      "workspace/project.cutproj",
+      "--mesh",
+      "media/mesh.json",
+    ],
+  );
+  v.change(json!({"op":"mesh","action":"close"}));
+  let open = |v: &mut Viewer| {
+    v.change(json!({"op":"project","action":"open","sequence_id":"first"}));
+    v.change(
+      json!({"op":"view","timeline_thumbnails":"filmstrip","zoom":"fit","media_pool":false}),
+    );
+  };
+  open(&mut v);
+  let pin = v.call(json!({"op":"scene","action":"pin","motion_id":"page"}));
+  v.change(json!({"op":"scene","action":"apply","edits":[
+    {"action":"track","id":"art"},
+    {"action":"insert","track":"art","placement":{
+      "id":"page","start_ms":600,"end_ms":640,"source":pin["data"]["source"]}}
+  ]}));
+  let posters = |v: &Viewer| {
+    for _ in 0..12 {
+      let paint = v.call(json!({"op":"window_frame"}));
+      assert_eq!(paint["state"]["window_active"], false);
+      assert_eq!(paint["state"]["window_visible"], false);
+      if paint["data"]["previews_pending"] == false {
+        return fs::read_dir(root.join("clips/.clip-review/cache/layer-posters"))
+          .unwrap()
+          .map(|entry| {
+            let file = entry.unwrap();
+            (
+              file.file_name(),
+              (
+                file.metadata().unwrap().ino(),
+                fs::read(file.path()).unwrap(),
+              ),
+            )
+          })
+          .collect::<BTreeMap<_, _>>();
+      }
+    }
+    panic!("Posters did not settle");
+  };
+  let initial = posters(&v);
+  assert_eq!(initial.len(), 1);
+  let edit = v.timeline();
+  let socket = v.socket.clone();
+  drop(v);
+  fs::remove_file(socket).unwrap();
+  let mut v = Viewer::launch_with(&root, &["--project", "workspace/project.cutproj"]);
+  open(&mut v);
+  assert_eq!(v.timeline(), edit);
+  let reopened = posters(&v);
+  assert!(
+    reopened == initial,
+    "A second launch rewrote a cached poster"
+  );
+  v.change(json!({"op":"scene","action":"apply","edits":[
+    {"action":"patch","id":"page","patch":{"source":{"animation":{"strengths":{"curl":2.0}}}}}
+  ]}));
+  let changed = posters(&v);
+  assert_eq!(changed.len(), 2);
+  let mut pictures = changed.values().map(|(_, bytes)| bytes);
+  assert!(
+    pictures.next() != pictures.next(),
+    "The rig change reused the original picture"
+  );
+  v.change(json!({"op":"undo"}));
+  assert_eq!(v.timeline(), edit);
+  assert!(posters(&v) == changed);
+}
+
+#[test]
 #[ignore = "uses a narrow offscreen window to inspect a rig with sixteen controls"]
 fn mesh_review_links_parameter_curves_and_layers_without_changing_the_cut() {
   let folder = tempfile::tempdir().unwrap();

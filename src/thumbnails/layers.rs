@@ -164,14 +164,22 @@ impl Thumbnails {
       let store = &mut cache.layers;
       let midpoint = batch.kind == LayerSample::Poster
         && batch.width == WIDTH
-        && batch.missing.as_slice() == [p.start_ms + (p.end_ms - p.start_ms) / 2]
-        && matches!(p.source, crate::scene::Source::Clip { .. });
-      let budget = if midpoint { *POSTER_DECODERS } else { DECODERS };
+        && batch.missing.as_slice() == [p.start_ms + (p.end_ms - p.start_ms) / 2];
+      // An animation can upload an entire rig even for a small picture.
+      // Let it share the disk reader pool without increasing GPU work.
+      let clip = midpoint && matches!(p.source, crate::scene::Source::Clip { .. });
+      let budget = if clip { *POSTER_DECODERS } else { DECODERS };
       let read_only = store.loading.len() >= budget;
       if read_only {
         // Let cache hits through while all decoders are busy. A miss
         // competes for a decoder on the next draw, only if still visible.
         if !midpoint
+          || !matches!(
+            p.source,
+            crate::scene::Source::Clip { .. }
+              | crate::scene::Source::Animation { .. }
+              | crate::scene::Source::Frames { .. }
+          )
           || store.reading.len() >= POSTER_READS
           || store.misses.contains(&batch.key)
           || !store.reading.insert(batch.key.clone())

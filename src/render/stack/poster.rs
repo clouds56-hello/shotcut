@@ -69,13 +69,40 @@ impl LayerInput {
       return None;
     }
     let binding = self.bindings.entries.get(&p.id)?;
-    let Media::Video(path, offset) = &binding.media else {
-      return None;
-    };
     // Equal midpoint timestamps need not have the same alternatives.
     // Key the entire source interval and clock, independent of placement.
-    let mut key = cache::Key::new("layer-poster-2");
-    key.media(path).ok()?;
+    let (mut key, offset) = match (&binding.media, &p.source) {
+      (Media::Video(path, offset), _) => {
+        let mut key = cache::Key::new("layer-poster-2");
+        key.media(path).ok()?;
+        (key, *offset)
+      }
+      (Media::Local, Source::Animation { animation }) => {
+        let mut key = cache::Key::new("animation-poster-1");
+        key.add(&(cache::SCENE_VERSION, animation)).ok()?;
+        self.bindings.animation_key(&mut key, animation).ok()?;
+        (key, 0)
+      }
+      (Media::Local, Source::Frames { files, fps }) if files.len() > 1 => {
+        let mut key = cache::Key::new("frames-poster-1");
+        key.add(&(cache::SCENE_VERSION, &p.source)).ok()?;
+        // Only the center and the possible fallback samples can affect
+        // this picture. Avoid opening thousands of unrelated PNGs.
+        let mut seen = std::collections::BTreeSet::new();
+        for time in std::iter::once(at).chain(probes(p.start_ms..p.end_ms)) {
+          let ms = p.time.source_ms(time - p.start_ms, binding.duration);
+          let index = frame_index(ms, *fps, files.len());
+          if seen.insert(index) {
+            self
+              .bindings
+              .artwork_key(&mut key, &files[index], "png")
+              .ok()?;
+          }
+        }
+        (key, 0)
+      }
+      _ => return None,
+    };
     key
       .add(&(offset, binding.duration, &p.time, length, WIDTH))
       .ok()?;
@@ -264,6 +291,123 @@ mod tests {
     }
   }
 
+  fn artwork(root: &Path, source: Source) -> LayerInput {
+    let placement = crate::scene::Placement {
+      id: "layer".into(),
+      start_ms: 3000,
+      end_ms: 4000,
+      source,
+      time: Default::default(),
+      surface: Default::default(),
+    };
+    LayerInput::new(&placement, 4000, &[], root, root, None).unwrap()
+  }
+
+  fn save_sample(slot: &Poster, at: u64) {
+    slot
+      .write(&Sample {
+        at,
+        frame: LayerFrame {
+          picture: Frame {
+            width: WIDTH,
+            height: HEIGHT,
+            bgra: vec![33; BYTES],
+          },
+          source_size: Some((512, 64)),
+        },
+      })
+      .unwrap();
+  }
+
+  #[test]
+  fn animation_posters_follow_the_frozen_rig_images_and_controls() {
+    use crate::scene::{Animation, assets};
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let manifest = assets::put(root, b"rig", "json").unwrap();
+    let image = assets::put(root, b"left sleeve", "png").unwrap();
+    let mut animation = Animation {
+      id: "turn".into(),
+      label: "Turn".into(),
+      manifest: manifest.clone(),
+      images: vec![
+        image.clone(),
+        assets::put(root, b"right sleeve", "png").unwrap(),
+      ],
+      frames: 30,
+      fps: 30,
+      strengths: BTreeMap::new(),
+      hidden: vec![],
+      solo: None,
+    };
+    let input = |a: &Animation| {
+      artwork(
+        root,
+        Source::Animation {
+          animation: a.clone(),
+        },
+      )
+    };
+    let rig = input(&animation);
+    let slot = rig.poster(3500).unwrap();
+    save_sample(&slot, 3600);
+    let hit = |a: &Animation| input(a).cached_poster(3500).map(|(at, _)| at);
+    assert_eq!(hit(&animation), Some(3600));
+    assert!(rig.cached_poster(3499).is_none());
+    animation.strengths.insert("wind".into(), 1.5);
+    assert_eq!(hit(&animation), None);
+    animation.strengths.clear();
+    animation.hidden.push("sleeve".into());
+    assert_eq!(hit(&animation), None);
+    animation.hidden.clear();
+    animation.solo = Some("hand".into());
+    assert_eq!(hit(&animation), None);
+    animation.solo = None;
+    assert_eq!(hit(&animation), Some(3600));
+    fs::write(
+      assets::path(&rig.bindings.dir, &image, "png").unwrap(),
+      "replacement",
+    )
+    .unwrap();
+    assert_eq!(hit(&animation), None);
+    save_sample(&rig.poster(3500).unwrap(), 3600);
+    fs::remove_file(assets::path(&rig.bindings.dir, &manifest, "json").unwrap()).unwrap();
+    assert!(rig.poster(3500).is_none());
+  }
+
+  #[test]
+  fn sequence_posters_check_the_retimed_candidates_including_alternates() {
+    use crate::scene::assets;
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let files: Vec<_> = (0..100u8)
+      .map(|i| assets::put(root, &[i], "png").unwrap())
+      .collect();
+    let mut layer = artwork(
+      root,
+      Source::Frames {
+        files: files.clone(),
+        fps: 100,
+      },
+    );
+    let frame =
+      |i: usize| assets::path(&assets::directory(root).unwrap(), &files[i], "png").unwrap();
+    layer.stage.tracks[0].placements[0].time.rate = 0.5;
+    save_sample(&layer.poster(3500).unwrap(), 3600);
+    // At half speed, only the first half of the image sequence is visible.
+    fs::remove_file(frame(80)).unwrap();
+    assert_eq!(layer.cached_poster(3500).unwrap().0, 3600);
+    let p = &mut layer.stage.tracks[0].placements[0];
+    p.start_ms += 800;
+    p.end_ms += 800;
+    assert_eq!(layer.cached_poster(4300).unwrap().0, 4400);
+    fs::write(frame(30), "replaced alternate").unwrap();
+    assert!(layer.cached_poster(4300).is_none());
+    save_sample(&layer.poster(4300).unwrap(), 4300);
+    fs::remove_file(frame(25)).unwrap();
+    assert!(layer.poster(4300).is_none());
+  }
+
   #[test]
   fn probes_keep_to_distinct_instants_inside_the_placement() {
     for length in [0, 1, 2, 3, 8, 9, 10, 23, 6000, 6001, u64::MAX] {
@@ -350,20 +494,7 @@ mod tests {
     let mut layer = movie(&path);
     assert!(layer.poster(499).is_none());
     let file = layer.poster(500).unwrap();
-    let picture = Frame {
-      width: WIDTH,
-      height: HEIGHT,
-      bgra: vec![33; BYTES],
-    };
-    file
-      .write(&Sample {
-        at: 600,
-        frame: LayerFrame {
-          picture,
-          source_size: Some((512, 64)),
-        },
-      })
-      .unwrap();
+    save_sample(&file, 600);
     let p = &mut layer.stage.tracks[0].placements[0];
     p.start_ms += 3000;
     p.end_ms += 3000;
