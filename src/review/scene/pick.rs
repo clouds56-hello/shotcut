@@ -350,7 +350,7 @@ impl Review {
       let (surface, local) = surface_at(stage, row.layer.map(|(_, p)| p), at);
       let name = row.layer.map_or("Primary", |(t, p)| {
         color = layer_color(p);
-        layers::name(t, p)
+        self.layer_title(t, p)
       });
       polygon = surface
         .pose_at(local)

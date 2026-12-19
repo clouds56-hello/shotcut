@@ -237,7 +237,7 @@ impl Review {
         )
         .child(div().flex_none().child(format!("{label}   Source 1×")))
         .child(
-          source_label(&clip.source_file)
+          source_label(clip.recording_name())
             .flex_1()
             .text_color(rgb(MUTED)),
         )
@@ -466,7 +466,7 @@ impl Review {
               .child(label),
           )
           .child(
-            source_label(&clip.source_file)
+            source_label(clip.recording_name())
               .flex_1()
               .text_color(rgb(MUTED)),
           )

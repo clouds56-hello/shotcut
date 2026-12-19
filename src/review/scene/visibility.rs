@@ -43,7 +43,7 @@ impl<'a> Eye<'a> {
     let disabled = filter.track_hidden(&t.id, t.hidden);
     let action = if hidden { "Show" } else { "Hide" };
     let tip = if disabled {
-      format!("V{number} is hidden    Show the track in the timeline first")
+      format!("V{number} is hidden    Show the whole track before checking this placement")
     } else {
       format!(
         "{action} this V{number} placement in preview    {} – {} · Esc to restore",
@@ -183,6 +183,66 @@ impl Review {
     } else {
       button
     }
+  }
+
+  // The placement eye must never switch scope and affect a whole track.
+  // Keep the track action separate and reachable with the timeline closed.
+  pub(super) fn track_visibility_action(
+    &self,
+    i: usize,
+    row: &layers::Row<'_>,
+    cx: &Context<Self>,
+  ) -> Option<Stateful<Div>> {
+    let (track, placement) = row.layer?;
+    if !self.can_solo() || !self.solo_tracks().is_empty() {
+      return None;
+    }
+    let hidden = self.layer_filter().track_hidden(&track.id, track.hidden);
+    let number = row.number;
+    let (label, tip) = if hidden {
+      (
+        format!("Show V{number}"),
+        format!("Show the entire V{number} track in preview    Keep individual placement settings"),
+      )
+    } else if self.visibility_preview().tracks.contains_key(&track.id) {
+      (
+        format!("Reset V{number}"),
+        format!(
+          "Restore saved visibility for V{number} only    Other preview settings stay in place"
+        ),
+      )
+    } else {
+      return None;
+    };
+    let id = track.id.clone();
+    let action = button(("preview-track", i), label, !hidden)
+      .aria_label(tip.clone())
+      .tooltip(hint(tip))
+      .h(px(20.))
+      .px_1()
+      .text_size(px(10.))
+      .on_click(cx.listener(move |v, _, w, cx| {
+        let mut next = v.visibility_preview().clone();
+        if hidden {
+          next.tracks.insert(id.clone(), true);
+        } else {
+          next.tracks.remove(&id);
+        }
+        if v.solo_tracks().is_empty() && v.validate_visibility_preview(&next).is_ok() {
+          v.set_visibility_preview(next, cx);
+          v.focus_player(w, cx);
+        }
+      }));
+    let action = if self.scene_target() == Some(placement.id.as_str()) {
+      measured(self, "scene-selected-track-action", action)
+    } else {
+      action
+    };
+    Some(if i == 0 {
+      measured(self, "scene-first-track-action", action)
+    } else {
+      action
+    })
   }
 
   pub(super) fn scene_eye(

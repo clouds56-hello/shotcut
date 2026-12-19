@@ -248,7 +248,7 @@ impl Review {
         let snapshot = self.comparing_versions();
         let seek = (snapshot || !live).then_some(p.start_ms);
         let caption = match &p.source {
-          Source::Clip { clip_id } => clip_id.clone(),
+          Source::Clip { .. } => self.layer_title(t, p).to_owned(),
           Source::Sequence { snapshot } => format!(
             "{}  ·  r{}",
             if t.name.is_empty() {
@@ -268,7 +268,11 @@ impl Review {
         let mut tip = format!(
           "{}{} · {} – {}",
           if snapshot { "Go to start of " } else { "" },
-          label,
+          if matches!(p.source, Source::Clip { .. }) {
+            self.layer_tip(p)
+          } else {
+            label
+          },
           format_time(p.start_ms),
           format_time(p.end_ms)
         );

@@ -180,7 +180,7 @@ impl Review {
     let selected = self.scene_target() == Some(id.as_str());
     let end = p.end_ms.min(self.tape.duration());
     let reachable = p.start_ms < end;
-    let label = scene::source_label(&p.source);
+    let label = self.layer_title(t, p).to_owned();
     let color = if hidden || !reachable {
       MUTED
     } else {
@@ -203,11 +203,10 @@ impl Review {
       .layer_clip_row(&p.source)
       .map(|i| self.library.clips[i].description.trim())
       .filter(|s| !s.is_empty());
-    let mut tip = format!("V{number} · {name} · {id}\n{label}\n{range}  {status}");
-    if let Some(text) = description {
-      tip.push('\n');
-      tip.push_str(text);
-    }
+    let mut tip = format!(
+      "V{number} · {name}\n{}\n{range}  {status}",
+      self.layer_tip(p)
+    );
     let browsing = self.browsed_track().is_some();
     let uses = self.browsed_input().is_some();
     let wide_width = f32::from(layout.width.saturating_sub(18));
@@ -281,7 +280,7 @@ impl Review {
       } else if layout.is_grid {
         match &p.source {
           Source::Animation { animation } => animation.label.clone(),
-          Source::Clip { clip_id } => clip_id.clone(),
+          Source::Clip { .. } => label,
           Source::Text { text, .. } => text.clone(),
           Source::Sequence { snapshot } => format!("r{} · {name}", snapshot.revision),
           _ => name.clone(),

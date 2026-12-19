@@ -331,11 +331,20 @@ impl Review {
         format!("{kind:?}   ·   {pair}"),
       )
     } else {
-      let file = &self.clip_at(key).source_file;
+      let clip = self.clip_at(key);
       let source = self.tape.shot_range(event.row)?;
       let (start, end) = (format_time(source.start), format_time(source.end));
-      let tip = format!("{name}   ·   {file}\nSource   {start} – {end}");
-      (name.to_owned(), file.clone(), start, end, tip)
+      let tip = format!(
+        "{name}   ·   {}\nSource   {start} – {end}",
+        clip.recording_tip()
+      );
+      (
+        name.to_owned(),
+        clip.recording_name().to_owned(),
+        start,
+        end,
+        tip,
+      )
     };
     let start = playhead::format(record.start);
     let end = playhead::format(record.end);

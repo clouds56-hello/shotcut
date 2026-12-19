@@ -108,7 +108,7 @@ impl Review {
     let tip = format!(
       "{}\n{name}   ·   {}\nRecord   {}\nSource   {}",
       point.description,
-      clip.source_file,
+      clip.recording_tip(),
       span(&start, &end),
       span(&source, &source_end)
     );

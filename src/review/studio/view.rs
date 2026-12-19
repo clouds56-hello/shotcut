@@ -347,12 +347,12 @@ impl Review {
         let body = if let Some(i) = info.as_ref().filter(|_| framing && !details) {
           div().child(i.framing_label(compact))
         } else {
-          source_label(&clip.source_file)
+          source_label(clip.recording_name())
         };
         let tip = if info.is_some() {
-          format!("{}\n{description}", clip.source_file)
+          format!("{}\n{description}", clip.recording_tip())
         } else {
-          clip.source_file.clone()
+          clip.input_tip()
         };
         body
           .id("studio-readout")

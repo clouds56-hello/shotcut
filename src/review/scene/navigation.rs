@@ -1,6 +1,6 @@
 //! Navigate placements on one track without treating a gap as an edit target.
 mod gap;
-use super::layers::{measured, name};
+use super::layers::measured;
 use super::view::{info, line};
 use super::*;
 
@@ -223,11 +223,11 @@ impl Review {
     };
     let id = p.id.clone();
     let tip = if time == at {
-      format!("Inspect {title} · {}", name(track, p))
+      format!("Inspect {title} · {}", self.layer_title(track, p))
     } else {
       format!(
         "Go to {} · {} on {title}",
-        name(track, p),
+        self.layer_title(track, p),
         format_time(time)
       )
     };
@@ -284,7 +284,7 @@ impl Review {
       |p| {
         format!(
           "{title} · {} · {}    {key}",
-          name(track, p),
+          self.layer_title(track, p),
           format_time(p.start_ms)
         )
       },

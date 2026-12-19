@@ -364,7 +364,7 @@ impl Review {
     });
     Some(Inspector {
       shot_id: id,
-      source_file: &self.clip_at(key).source_file,
+      source_file: self.clip_at(key).recording_name(),
       retained: source,
       output: start..end,
       time_ms: time,

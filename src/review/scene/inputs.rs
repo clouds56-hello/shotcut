@@ -240,7 +240,7 @@ impl Review {
           "scene-match-file",
           Icon::MatchFile,
           false,
-          format!("Show this layer frame in {}", c.source_file),
+          format!("Show this layer frame in {}", c.recording_tip()),
         );
         row = row.child(
           measured(self, "scene-match-file", file).on_click(cx.listener(move |v, _, w, cx| {

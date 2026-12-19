@@ -51,7 +51,7 @@ impl Review {
       let hint_text = format!(
         "Go to {target} input on V{} · {} · {stamp}{hidden}",
         index + 2,
-        name(track, p)
+        self.layer_title(track, p)
       );
       let id = p.id.clone();
       let which = track.id.clone();

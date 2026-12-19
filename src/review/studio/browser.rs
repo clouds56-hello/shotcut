@@ -757,7 +757,7 @@ impl Review {
       .when(!self.skim_on(item), |d| {
         d.tooltip(hint(format!(
           "{action}  ·  {title}  ·  {source_time}\n{}{}\nOption-click to load in Source",
-          clip.source_file,
+          clip.recording_tip(),
           usage
             .map(|label| format!("  ·  {label}"))
             .unwrap_or_default()
@@ -829,7 +829,7 @@ impl Review {
                   ))
                   .when(!image, |d| d.child(source_time))
                   .when(layout.width >= 315 && !image, |d| {
-                    d.child(source_label(&clip.source_file).flex_1())
+                    d.child(source_label(clip.recording_name()).flex_1())
                   }),
               ),
           )

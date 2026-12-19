@@ -389,10 +389,20 @@ fn a_six_track_stack_keeps_the_top_and_bottom_eyes_available_without_scrolling()
   );
   click(&mut v, "visibility-reset");
   assert_eq!(v.state["edit"]["history"]["head"], head);
+  v.change(json!({"op":"view","preview_visibility":{"tracks":{"v7":false},"placements":{"input-2":false}}}));
   // With the timeline hidden, both ends of the stack must be reachable
   // from the Inspector without scrolling the selected layer out of sight.
   click(&mut v, "timeline-panel-toggle");
   assert_eq!(v.state["view"]["timeline_collapsed"], true);
+  click(&mut v, "scene-first-track-action");
+  assert_eq!(v.state["view"]["preview_visibility"]["tracks"], json!({}));
+  assert_eq!(
+    v.state["view"]["preview_visibility"]["placements"],
+    json!({"input-2":false})
+  );
+  assert_eq!(v.state["view"]["scene_inspector"], "input-2");
+  assert_eq!(v.state["tape_ms"], 400);
+  click(&mut v, "visibility-reset");
   click(&mut v, "scene-eye");
   click(&mut v, "scene-placement-eye");
   assert_eq!(
@@ -412,4 +422,42 @@ fn a_six_track_stack_keeps_the_top_and_bottom_eyes_available_without_scrolling()
     false
   );
   assert_eq!(v.state["edit"]["history"]["head"], head);
+}
+
+#[test]
+#[ignore = "reveals an authored hidden track in the Inspector without affecting the export"]
+fn inspector_track_action_never_clears_other_eyes_or_saves_a_draft() {
+  let (_folder, root, mut v) = fixture();
+  set_up(&mut v);
+  v.change(json!({"op":"edit","action":"save"}));
+  let before = v.timeline();
+  let head = v.state["edit"]["history"]["head"].clone();
+  click(&mut v, "scene-track-first");
+  assert_eq!(v.state["view"]["scene_inspector"], "badge");
+  let others = json!({"tracks":{"green":false},"placements":{"text":true}});
+  v.change(json!({"op":"view","timeline_collapsed":true,"preview_visibility":others}));
+  assert_eq!(v.state["view"]["preview_visibility"], others);
+  assert_eq!(sample(&v), [BLACK; 2]);
+  click(&mut v, "scene-selected-track-action");
+  assert_eq!(sample(&v), [BLACK, BLUE]);
+  assert_eq!(
+    v.state["view"]["preview_visibility"],
+    json!({"tracks":{"green":false,"cards":true},"placements":{"text":true}})
+  );
+  assert_eq!(v.state["view"]["scene_inspector"], "badge");
+  assert_eq!(v.state["tape_ms"], 450);
+  assert_eq!(
+    render(&mut v, &root, "authored.png", 450)
+      .get_pixel(160, 90)
+      .0,
+    GREEN
+  );
+  click(&mut v, "scene-selected-track-action");
+  assert_eq!(sample(&v), [BLACK; 2]);
+  assert_eq!(v.state["view"]["preview_visibility"], others);
+  click(&mut v, "key-escape");
+  assert_eq!(sample(&v), [GREEN; 2]);
+  assert_eq!(v.state["edit"]["history"]["head"], head);
+  assert_eq!(v.timeline()["timeline_id"], before["timeline_id"]);
+  assert_eq!(v.state["edit"]["draft_sequences"], json!([]));
 }

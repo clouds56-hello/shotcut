@@ -37,7 +37,10 @@ impl Review {
     {
       shot.to_owned()
     } else if width > 92. {
-      format!("{id}   {}", self.clip_at(self.visible[row]).source_file)
+      format!(
+        "{id}   {}",
+        self.clip_at(self.visible[row]).recording_name()
+      )
     } else {
       id
     };

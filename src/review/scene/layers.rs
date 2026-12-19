@@ -287,6 +287,26 @@ pub(super) fn monitored_rows<'a>(
 }
 
 impl Review {
+  // A track with just one placement can supply the author's title. For
+  // repeated shots, prefer the actual input to a generated clip ID.
+  pub(in crate::review) fn layer_title<'a>(&'a self, t: &'a Track, p: &'a Placement) -> &'a str {
+    if t.placements.len() == 1 && !t.name.is_empty() {
+      &t.name
+    } else if let Some(index) = self.layer_clip_row(&p.source) {
+      self.library.clips[index].input_title()
+    } else {
+      name(t, p)
+    }
+  }
+
+  pub(in crate::review) fn layer_tip(&self, p: &Placement) -> String {
+    let source = self
+      .layer_clip_row(&p.source)
+      .map(|i| self.library.clips[i].input_tip())
+      .unwrap_or_else(|| source_label(&p.source));
+    format!("{source}\nPlacement  {}", p.id)
+  }
+
   pub(in crate::review) fn layer_poster_key(&self, p: &Placement) -> std::sync::Arc<str> {
     let mut keys = self.tape.layers.posters.borrow_mut();
     keys
@@ -638,23 +658,28 @@ impl Review {
         }
         let tip = format!(
           "{} · {} – {}",
-          source_label(&p.source),
+          self.layer_tip(p),
           format_time(p.start_ms),
           format_time(p.end_ms)
         );
-        (name(t, p).to_string(), tip)
+        (self.layer_title(t, p).to_string(), tip)
       } else {
         timing = "All shots".into();
-        (
-          self
-            .primary_clip()
-            .map_or_else(|| "Primary".to_owned(), |c| c.segment_id.clone()),
-          "Inspect V1 across the entire timeline".to_owned(),
+        let scope = "Inspect V1 across the entire timeline";
+        self.primary_clip().map_or_else(
+          || ("Primary".to_owned(), scope.to_owned()),
+          |clip| {
+            (
+              clip.recording_name().to_owned(),
+              format!("{scope}\n{}", clip.input_tip()),
+            )
+          },
         )
       };
-      if muted {
+      let track_action = self.track_visibility_action(i, row, cx);
+      if muted && track_action.is_none() {
         timing = "Track off".into()
-      } else if row.hidden && !hidden {
+      } else if row.hidden && !hidden && !muted {
         timing = "0%".into()
       }
       if row.behind && !row.hidden {
@@ -735,7 +760,8 @@ impl Review {
           .hover(|d| d.bg(rgb(RAISED)))
           .when(id == selected, |r| r.bg(rgb(SELECTED)))
           .child(self.scene_eye(i, row, stage, cx))
-          .child(button),
+          .child(button)
+          .children(track_action),
       );
     }
     div()

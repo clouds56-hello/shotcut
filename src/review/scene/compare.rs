@@ -324,7 +324,7 @@ impl Review {
           Some(pin) => t.placements.iter().find(|p| p.id == pin.id),
           None => t.at(self.scene_time()),
         };
-        let name = input.map_or("Gap", |p| super::layers::name(t, p));
+        let name = input.map_or("Gap", |p| self.layer_title(t, p));
         format!("V{} · {name}", i + 2)
       },
     );

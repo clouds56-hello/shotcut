@@ -134,14 +134,14 @@ impl Review {
     let title = if is_camera {
       "Scene camera".to_string()
     } else {
-      item.map_or_else(
+      row.map_or_else(
         || {
           self.primary_clip().map_or_else(
             || "V1 · Primary picture".to_string(),
-            |c| format!("V1 · {}", c.segment_id),
+            |c| format!("V1 · {}", c.recording_name()),
           )
         },
-        |p| match &p.source {
+        |(_, track, p)| match &p.source {
           Source::Sequence { snapshot: s } => format!(
             "Pin r{} · {}",
             s.revision,
@@ -149,9 +149,17 @@ impl Review {
               .sequence(&s.sequence_id)
               .map_or(s.sequence_id.as_str(), |x| x.name.as_str())
           ),
+          Source::Clip { .. } | Source::Animation { .. } => self.layer_title(track, p).to_owned(),
           other => source_label(other),
         },
       )
+    };
+    let tip = match item {
+      Some(p) => self.layer_tip(p),
+      None if !is_camera => self
+        .primary_clip()
+        .map_or_else(|| title.clone(), Clip::input_tip),
+      None => title.clone(),
     };
     let layers = &self.tape.layers;
     let expanded = layers.properties;
@@ -166,13 +174,13 @@ impl Review {
       .child(
         info(match row {
           Some((number, track, p)) if expanded => {
-            format!("V{number} · {}", super::layers::name(track, p))
+            format!("V{number} · {}", self.layer_title(track, p))
           }
           _ => title.clone(),
         })
         .text_color(rgb(ACCENT))
         .id("scene-property-title")
-        .tooltip(hint(format!("{title}    {selected}"))),
+        .tooltip(hint(tip)),
       )
       .when(!is_camera, |b| b.child(self.move_button(selected, cx)))
       .children(self.layer_compare_button(selected, cx))

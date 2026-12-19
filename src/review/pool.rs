@@ -486,7 +486,7 @@ fn clip_row(
         .flex_1()
         .min_w(px(0.))
         .id("clip-label")
-        .tooltip(hint(format!("{}\n{}", clip.source_file, clip.description)))
+        .tooltip(hint(clip.input_tip()))
         .when(filmstrips, |info| info.w_full())
         .flex()
         .flex_col()
@@ -500,7 +500,7 @@ fn clip_row(
               row.child(Icon::Image.glyph(ACCENT).size(px(14.)))
             })
             .child(
-              source_label(&clip.source_file)
+              source_label(clip.recording_name())
                 .flex_1()
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(rgb(if selected { ACCENT } else { TEXT })),

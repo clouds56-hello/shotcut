@@ -8,6 +8,7 @@ mod flags;
 mod grid;
 mod icons;
 mod input_tip;
+mod labels;
 use icons::{Icon, icon_button};
 mod marker_pins;
 mod marks;
