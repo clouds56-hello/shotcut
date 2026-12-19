@@ -205,3 +205,46 @@ fn frame_small_part_once_on_entry_from_program() {
   assert_eq!(v.state["tape_ms"], 800);
   assert_eq!(v.timeline(), before);
 }
+
+#[test]
+#[ignore = "returns to the exact Program pixel after checking a moving input"]
+fn frame_check_keeps_the_picked_part_only_at_the_same_instant() {
+  let (_folder, mut v) = fixture();
+  let before = v.timeline();
+  let history = v.state["edit"]["history"].clone();
+  for (open, close) in [
+    ("check-picked-shortcut", "key-escape"),
+    ("shots-check-1", "scene-compare-close"),
+  ] {
+    if open == "shots-check-1" {
+      click(&mut v, "project-shots");
+    }
+    click(&mut v, "option-program-sw");
+    let pick = v.state["view"]["layer_pick"].clone();
+    assert_eq!(pick["id"], "sheet");
+    let uv = sample(&v, pick["point"].clone());
+    click(&mut v, open);
+    assert!(v.state["view"]["layer_pick"].is_null());
+    assert_eq!(v.state["view"]["layer_comparison"], "art");
+    assert_eq!(v.state["view"]["layer_continuity"]["placement_id"], "sheet");
+    assert_eq!(v.state["tape_ms"], 620);
+    click(&mut v, close);
+    assert_eq!(v.state["view"]["layer_pick"], pick);
+    click(&mut v, "mesh-picked-shortcut");
+    check(&v, &uv);
+    v.change(json!({"op":"mesh","action":"close"}));
+    // A second click on the same pick cycles to the image behind it.
+    // Start a fresh pick for the next route.
+    v.change(json!({"op":"seek","tape_ms":660}));
+    v.change(json!({"op":"seek","tape_ms":620}));
+  }
+  click(&mut v, "option-program-sw");
+  assert_eq!(v.state["view"]["layer_pick"]["id"], "sheet");
+  click(&mut v, "check-picked-shortcut");
+  v.change(json!({"op":"seek","tape_ms":800}));
+  click(&mut v, "key-escape");
+  assert!(v.state["view"]["layer_pick"].is_null());
+  assert_eq!(v.state["tape_ms"], 800);
+  assert_eq!(v.timeline(), before);
+  assert_eq!(v.state["edit"]["history"], history);
+}

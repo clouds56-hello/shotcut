@@ -292,3 +292,69 @@ fn shot_inputs_use_distinct_source_clocks_even_during_a_dissolve() {
   assert_eq!(v.timeline(), timeline);
   assert_eq!(v.state["edit"]["history"], history);
 }
+
+#[test]
+#[ignore = "opens a V1 check without creating a composition or losing the filtered shot"]
+fn storyboard_checks_primary_in_a_plain_cut() {
+  let (_d, _root, mut v) = fixture();
+  v.change(json!({"op":"view","inspector":false}));
+  click(&mut v, "project-shots");
+  v.change(json!({"op":"view","library_query":"#1"}));
+  v.change(json!({"op":"seek","tape_ms":120}));
+  let edits = v.timeline();
+  let history = v.state["edit"]["history"].clone();
+  let board = v.state["view"]["storyboard"].clone();
+  assert_eq!(board["count"], 1);
+  for (open, close) in [
+    ("shots-check-0", "key-escape"),
+    ("shift-shots-jump-0", "shots-check-0"),
+  ] {
+    click(&mut v, open);
+    let active = super::continuity::ready(&mut v, None);
+    assert_eq!(active["shot_id"], "first-shot-id");
+    assert_eq!(active["end_ms"], 320);
+    assert_eq!(v.state["view"]["layer_comparison"], "primary");
+    assert_eq!(v.state["view"]["inspector"], false);
+    assert_eq!(v.state["view"]["media_pool"], true);
+    assert_eq!(v.state["tape_ms"], 120);
+    v.capture();
+    click(&mut v, close);
+    assert!(v.state["view"]["layer_comparison"].is_null());
+    assert!(v.state["view"]["layer_continuity"].is_null());
+    assert_eq!(v.state["view"]["storyboard"], board);
+    assert_eq!(v.state["view"]["library_query"], "#1");
+    assert_eq!(v.state["tape_ms"], 120);
+  }
+  assert_eq!(v.timeline(), edits);
+  assert_eq!(v.state["edit"]["history"], history);
+}
+
+#[test]
+#[ignore = "retargets a frame check without requiring an Inspector or enabling a hidden track"]
+fn storyboard_checks_an_input_that_enters_after_the_cut() {
+  let (_d, _root, mut v) = fixture();
+  setup(&mut v);
+  v.change(json!({"op":"view","inspector":false,"preview_visibility":{"tracks":{"sky":false}}}));
+  v.change(json!({"op":"media_pool","action":"storyboard","filter":"layer_video"}));
+  v.change(json!({"op":"seek","tape_ms":340}));
+  let edits = v.timeline();
+  let history = v.state["edit"]["history"].clone();
+  let visibility = v.state["view"]["preview_visibility"].clone();
+  click(&mut v, "shots-check-0");
+  assert_eq!(v.state["view"]["layer_comparison"], "primary");
+  click(&mut v, "shift-shots-jump-2");
+  assert_eq!(v.state["tape_ms"], 910);
+  let scan = super::continuity::ready(&mut v, None);
+  assert_eq!(scan["placement_id"], "drift");
+  assert_eq!(v.state["view"]["layer_comparison"], "sky");
+  assert_eq!(v.state["view"]["inspector"], false);
+  assert_eq!(v.state["view"]["media_pool"], true);
+  click(&mut v, "key-escape");
+  assert!(v.state["view"]["layer_comparison"].is_null());
+  assert_eq!(v.state["view"]["storyboard"]["shot_id"], "cutaway");
+  assert_eq!(v.state["view"]["storyboard"]["count"], 2);
+  assert_eq!(v.state["view"]["preview_visibility"], visibility);
+  assert_eq!(v.state["tape_ms"], 910);
+  assert_eq!(v.timeline(), edits);
+  assert_eq!(v.state["edit"]["history"], history);
+}

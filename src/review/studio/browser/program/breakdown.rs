@@ -16,6 +16,7 @@ pub(super) struct Primary {
 enum Visit {
   Input,
   Picture,
+  Check,
   Animation,
 }
 
@@ -44,6 +45,19 @@ impl Input {
       }
     }
     label
+  }
+
+  fn can_check(&self, row: usize) -> bool {
+    // The isolated V1 picture is the blend before layers. Never offer
+    // that as a view of only the non-dominant side of a transition.
+    if let Some(primary) = self.primary_row {
+      return primary == row;
+    }
+    match self.kind {
+      Kind::Video | Kind::Sequence => true,
+      Kind::Animation | Kind::Frames => self.frames.is_some_and(|n| n > 1),
+      _ => false,
+    }
   }
 
   fn summary(&self) -> String {
@@ -130,8 +144,20 @@ impl Review {
     let summary = self.program_outline();
     let shot = summary.shots.get(row).ok_or("Shot unavailable.")?;
     let input = shot.inputs.get(slot).ok_or("Input unavailable.")?;
+    if matches!(visit, Visit::Check) {
+      if !input.can_check(row) {
+        return Err("Choose a moving input in this shot.".into());
+      }
+      if self.checking_input(input.placement_id.as_deref()) {
+        self.close_input_comparison(cx);
+        return Ok(());
+      }
+    }
     let at = match visit {
       Visit::Picture => input.poster_ms(),
+      Visit::Check if (input.start_ms..input.end_ms).contains(&self.scene_time()) => {
+        self.scene_time()
+      }
       _ => input.sample(self.scene_time()),
     };
     // Re-selecting the same placement would clear the Program pick before
@@ -143,16 +169,19 @@ impl Review {
     {
       return self.inspect_animation(id, w, cx);
     }
-    self.clear_skim(cx);
-    self.select_timeline(cx);
-    self.prepare_monitor_view(View::Program);
-    self.seek_tape(at, 0., cx);
     self.studio.board.primary = input.primary_row.map(|_| Primary {
       outline: Rc::downgrade(&summary),
       row,
       slot,
       at,
     });
+    if matches!(visit, Visit::Check) {
+      return self.check_shot_input(input.placement_id.as_deref(), at, cx);
+    }
+    self.clear_skim(cx);
+    self.select_timeline(cx);
+    self.prepare_monitor_view(View::Program);
+    self.seek_tape(at, 0., cx);
     if let Some(id) = &input.placement_id {
       self.select_layer(id.clone(), w, cx);
       if matches!(visit, Visit::Animation) {
@@ -171,7 +200,7 @@ impl Review {
     &self,
     row: usize,
     slot: usize,
-    mesh: bool,
+    action: Visit,
     element: Stateful<Div>,
     cx: &Context<Self>,
   ) -> Stateful<Div> {
@@ -183,15 +212,23 @@ impl Review {
       {
         return;
       }
-      let visit = if mesh {
-        Visit::Animation
-      } else if event.modifiers().alt {
-        Visit::Picture
-      } else {
+      let visit = match action {
+        Visit::Input if event.modifiers().alt => Visit::Picture,
         Visit::Input
+          if event.modifiers().shift
+            && v
+              .program_outline()
+              .shots
+              .get(row)
+              .and_then(|s| s.inputs.get(slot))
+              .is_some_and(|i| i.can_check(row)) =>
+        {
+          Visit::Check
+        }
+        _ => action,
       };
       match v.visit_input(row, slot, visit, w, cx) {
-        Ok(()) if !mesh => v.focus_player(w, cx),
+        Ok(()) if !matches!(visit, Visit::Animation) => v.focus_player(w, cx),
         Ok(()) => {}
         Err(error) => v.studio.error = Some(error),
       }
@@ -200,7 +237,11 @@ impl Review {
     #[cfg(feature = "visual-tests")]
     let el = el.child(self.measure_monitor(&format!(
       "shots-{}-{slot}",
-      if mesh { "mesh" } else { "jump" }
+      match action {
+        Visit::Animation => "mesh",
+        Visit::Check => "check",
+        _ => "jump",
+      }
     )));
     el
   }
@@ -277,7 +318,9 @@ impl Review {
       short.insert_str(0, "Off  ·  ");
     }
     let info = input.summary();
-    let tip = format!(
+    let row = shot.number - 1;
+    let check = input.can_check(row);
+    let mut tip = format!(
       "{number}  ·  {}  ·  {}\n{title}\n{info}\n{} – {}\nInspect at {}\n⌥-click for the picture at {}",
       input.group,
       input
@@ -290,13 +333,69 @@ impl Review {
       format_time(input.sample(at)),
       format_time(input.poster_ms())
     );
+    if check {
+      tip.push_str("\n⇧-click to check frame changes");
+    }
+    let mut actions = Vec::new();
+    if check {
+      let active = self.checking_input(input.placement_id.as_deref());
+      let what = if input.primary_row.is_some() {
+        "V1 before layers"
+      } else {
+        title.as_str()
+      };
+      let tip = if active {
+        "Return to Program    Esc".into()
+      } else {
+        format!("Check frame changes in {what}    ⇧-click the input")
+      };
+      let button = icon_button("check-input", Icon::Continuity, active, tip).size(px(23.));
+      actions.push(self.input_jump(row, slot, Visit::Check, button, cx));
+    }
+    if input.kind == Kind::Animation
+      && let Some(id) = input.placement_id.as_deref()
+    {
+      let inspect = self
+        .animation_inspection_button("inspect", id)
+        .size(px(23.));
+      actions.push(self.input_jump(row, slot, Visit::Animation, inspect, cx));
+    }
+    actions.extend(
+      input
+        .files
+        .iter()
+        .enumerate()
+        .map(|(i, f)| self.input_link(slot, i, f, cx)),
+    );
+    // Give the input name a full line, even on the smallest board. Extra
+    // attachment buttons flow below the picture instead of obscuring it.
+    let inline = actions.len() <= 4;
+    let reserved = if inline {
+      actions.len() as f32 * 25.
+    } else {
+      0.
+    };
+    let subtitle = if reserved >= 50.
+      && let Some(count) = input.parts
+    {
+      format!("{count} parts")
+    } else {
+      info
+    };
+    let buttons = div()
+      .flex()
+      .items_center()
+      .gap(px(2.))
+      .when(inline, |d| d.absolute().right_0().bottom_0())
+      .when(!inline, |d| d.flex_wrap().justify_end())
+      .children(actions.into_iter().map(|button| button.occlude()));
     let jump = div()
       .id("jump")
       .role(gpui::Role::Button)
       .aria_label(tip.clone())
       .tooltip(picture.hint(tip))
       .min_w(px(0.))
-      .flex_1()
+      .w_full()
       .cursor_pointer()
       .flex()
       .items_center()
@@ -319,10 +418,11 @@ impl Review {
           )
           .child(
             div()
+              .mr(px(reserved))
               .truncate()
               .text_size(px(10.))
               .text_color(rgb(MUTED))
-              .child(info),
+              .child(subtitle),
           ),
       );
     div()
@@ -333,26 +433,9 @@ impl Review {
       .when(selected, |b| b.bg(rgb(SELECTED)))
       .child(
         div()
-          .flex()
-          .items_center()
-          .gap(px(2.))
-          .child(self.input_jump(shot.number - 1, slot, false, jump, cx))
-          .when(input.kind == Kind::Animation, |d| {
-            let Some(id) = input.placement_id.as_deref() else {
-              return d;
-            };
-            let inspect = self
-              .animation_inspection_button("inspect", id)
-              .size(px(23.));
-            d.child(self.input_jump(shot.number - 1, slot, true, inspect, cx))
-          })
-          .children(
-            input
-              .files
-              .iter()
-              .enumerate()
-              .map(|(i, f)| self.input_link(slot, i, f, cx)),
-          ),
+          .relative()
+          .child(self.input_jump(row, slot, Visit::Input, jump, cx))
+          .child(buttons),
       )
       .child(input.timing(shot, at))
   }

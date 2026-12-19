@@ -284,6 +284,80 @@ impl Review {
     }
   }
 
+  pub(in crate::review) fn checking_input(&self, placement: Option<&str>) -> bool {
+    let l = &self.tape.layers;
+    l.continuity
+      && !l.contribution
+      && l.pin_preview.is_none()
+      && self.layer_comparison().is_some()
+      && self.scene_target() == Some(placement.unwrap_or("primary"))
+  }
+
+  // V1 includes the blend at a cut. Other inputs have their own clocks.
+  fn check_track(&self, id: &str, at: u64) -> Option<&str> {
+    if id == "primary" {
+      return Some("primary");
+    }
+    let stage = self.tape.recipe.scene.as_deref()?;
+    stage
+      .tracks
+      .iter()
+      .find(|t| {
+        t.at(at)
+          .is_some_and(|p| p.id == id && self.moving_input(p, Mode::Continuity))
+      })
+      .map(|t| t.id.as_str())
+  }
+
+  pub(in crate::review) fn picked_motion(&self) -> Option<&str> {
+    let id = self.scene_target()?;
+    (self.picked_input_point(id).is_some()
+      && !self.assets.open()
+      && self.solo_tracks().is_empty()
+      && self.check_track(id, self.scene_time()).is_some())
+    .then_some(id)
+  }
+
+  // Enter from the input list without also opening the right Inspector.
+  // Narrow windows may have room for just one of those panels.
+  pub(in crate::review) fn check_shot_input(
+    &mut self,
+    placement: Option<&str>,
+    at: u64,
+    cx: &mut Context<Self>,
+  ) -> Result<(), String> {
+    self.require_sequence_seek()?;
+    let id = placement.unwrap_or("primary");
+    let track = self
+      .check_track(id, at)
+      .ok_or("This input has no moving picture at the selected time.")?
+      .to_owned();
+    let point = (at == self.scene_time() && self.picked_motion() == Some(id))
+      .then(|| self.tape.layers.picker.take_point(self.media_generation))
+      .flatten();
+    self.clear_skim(cx);
+    self.select_timeline(cx);
+    self.close_outputs(cx);
+    let selection = &mut self.tape.layers;
+    selection.focus(id.to_owned());
+    selection.contribution = false;
+    selection.continuity = true;
+    selection.pin_preview = None;
+    selection.picker = Default::default();
+    selection.compared = Some(track);
+    // Seek once with the new pair. Seeking first would also queue a
+    // decode for the previous target, expensive on long layered shots.
+    self.clear_monitor_comparisons();
+    self.prepare_monitor_view(crate::render::View::Program);
+    self.seek_tape(at, 0., cx);
+    self
+      .tape
+      .layers
+      .picker
+      .return_point(point, self.media_generation);
+    Ok(())
+  }
+
   fn scan_for(&self, target: &Target) -> Option<&Scan> {
     self
       .inspections

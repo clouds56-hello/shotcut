@@ -135,11 +135,12 @@ impl Selection {
     self.picker.reset_hit();
     self.pin_preview = None;
     if let Some(id) = &self.compared
-      && !stage.is_some_and(|s| id == "primary" || s.tracks.iter().any(|t| t.id == *id))
+      && id != "primary"
+      && !stage.is_some_and(|s| s.tracks.iter().any(|t| t.id == *id))
     {
       self.compared = None;
     }
-    self.contribution &= self.compared.is_some();
+    self.contribution &= self.compared.is_some() && stage.is_some();
     self.confirm_visibility = false;
     self.filter.preview.refresh(stage);
     self.filter.solo_tracks.retain(|id| {

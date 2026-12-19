@@ -134,8 +134,14 @@ impl Review {
       return Some(&pin.track);
     }
     let id = self.tape.layers.compared.as_deref()?;
-    let stage = self.tape.recipe.scene.as_ref()?;
-    (id == "primary" || stage.tracks.iter().any(|t| t.id == id)).then_some(id)
+    (id == "primary"
+      || self
+        .tape
+        .recipe
+        .scene
+        .as_ref()
+        .is_some_and(|stage| stage.tracks.iter().any(|t| t.id == id)))
+    .then_some(id)
   }
 
   pub(in crate::review) fn layer_contribution(&self) -> Option<Contribution> {
@@ -207,12 +213,26 @@ impl Review {
     Some(drafts::Reference::layer(plan, track.map(|_| 0), true))
   }
 
+  pub(in crate::review) fn close_input_comparison(&mut self, cx: &mut Context<Self>) {
+    self.compare_layer(None, cx)
+  }
+
   pub(super) fn compare_layer(&mut self, track: Option<String>, cx: &mut Context<Self>) {
+    let point = if track.is_none() && self.layer_comparison().is_some() {
+      self.tape.layers.picker.take_point(self.media_generation)
+    } else {
+      None
+    };
     self.tape.layers.picker = Default::default();
     self.tape.layers.pin_preview = None;
     self.tape.layers.contribution &= track.is_some();
     self.tape.layers.compared = track;
-    self.set_monitor_view(View::Program, cx)
+    self.set_monitor_view(View::Program, cx);
+    self
+      .tape
+      .layers
+      .picker
+      .return_point(point, self.media_generation);
   }
 
   pub(super) fn compare_visibility(
@@ -268,11 +288,14 @@ impl Review {
     selected: &str,
     cx: &Context<Self>,
   ) -> Option<Stateful<Div>> {
-    let stage = self.tape.recipe.scene.as_ref()?;
     let id = if selected == "primary" {
       "primary"
     } else {
-      &stage
+      &self
+        .tape
+        .recipe
+        .scene
+        .as_ref()?
         .tracks
         .iter()
         .find(|t| t.at(self.scene_time()).is_some_and(|p| p.id == selected))?
@@ -307,7 +330,9 @@ impl Review {
     cx: &Context<Self>,
   ) -> Div {
     let track = self.layer_comparison().unwrap();
-    let stage = self.tape.recipe.scene.as_ref().unwrap();
+    // A cut with no authored layers still has V1 and its own output look.
+    let empty = Stage::default();
+    let stage = self.tape.recipe.scene.as_deref().unwrap_or(&empty);
     let layer = stage.tracks.iter().enumerate().find(|(_, t)| t.id == track);
     let pin = self.tape.layers.pin_preview.as_deref();
     let contribution = self.layer_contribution();
@@ -421,9 +446,10 @@ impl Review {
               !active && (pin.is_some() || contribution.is_some()) && !gap && !outside,
               |d| d.children(self.difference_button(false, cx)),
             )
-            .when(!active && pin.is_none(), |d| {
-              d.child(self.contribution_button(cx))
-            })
+            .when(
+              !active && pin.is_none() && self.tape.recipe.scene.is_some(),
+              |d| d.child(self.contribution_button(cx)),
+            )
             .when(active, |d| {
               d.child(
                 measured(
@@ -433,12 +459,12 @@ impl Review {
                     "scene-compare-close",
                     Icon::Close,
                     false,
-                    "Return to Program",
+                    "Return to Program    Esc",
                   )
                   .w(px(24.))
                   .h(px(24.)),
                 )
-                .on_click(cx.listener(|v, _, _, cx| v.compare_layer(None, cx))),
+                .on_click(cx.listener(|v, _, _, cx| v.close_input_comparison(cx))),
               )
             }),
         )

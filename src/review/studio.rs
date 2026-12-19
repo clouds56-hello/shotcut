@@ -403,10 +403,14 @@ impl Review {
   pub(super) fn set_monitor_view(&mut self, view: View, cx: &mut Context<Self>) {
     // Choosing a different monitor leaves the temporary render comparison.
     // Holding the original only hides it until the key is released.
+    self.clear_monitor_comparisons();
+    self.switch_monitor(view, cx);
+  }
+
+  pub(super) fn clear_monitor_comparisons(&mut self) {
     self.tape.output_comparison = None;
     self.tape.layers.filter.solo_tracks.clear();
     self.tape.layers.confirm_visibility = false;
-    self.switch_monitor(view, cx);
   }
 
   pub(super) fn switch_monitor(&mut self, view: View, cx: &mut Context<Self>) {

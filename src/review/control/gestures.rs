@@ -672,6 +672,7 @@ impl Review {
       control
     };
     let (control, shift_click) = match control.strip_prefix("shift-") {
+      Some(id) if id.starts_with("shots-jump-") => (id, true),
       Some(
         id @ ("studio-a"
         | "studio-b"
@@ -693,6 +694,7 @@ impl Review {
         (None, Some(window.mouse_position()))
       }
       "mesh-shortcut" => (Some("shift-y"), None),
+      "check-picked-shortcut" => (Some("alt-c"), None),
       "mesh-picked-shortcut" => (Some("alt-y"), None),
       "mesh-find" => (Some("cmd-f"), None),
       "mesh-key-prev" => (Some("["), None),

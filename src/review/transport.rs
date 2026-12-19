@@ -220,6 +220,9 @@ impl Review {
       } else if self.source_viewer_visible() {
         self.source_viewer_click(source_viewer::Request::Hide {}, window, cx);
         cx.stop_propagation();
+      } else if !searching && self.layer_comparison().is_some() {
+        self.close_input_comparison(cx);
+        cx.stop_propagation();
       } else if self.board_lookup() && self.comparison_origin().is_some() {
         self.end_pick_preview(cx);
         cx.stop_propagation();
@@ -273,6 +276,21 @@ impl Review {
       return;
     }
     if searching || key.modifiers.platform || key.modifiers.control {
+      return;
+    }
+    if key.key == "c"
+      && key.modifiers.alt
+      && !key.modifiers.shift
+      && self.focus.is_focused(window)
+      && let Some(id) = self.picked_motion().map(str::to_owned)
+    {
+      if !event.is_held
+        && let Err(error) = self.check_shot_input(Some(&id), self.scene_time(), cx)
+      {
+        self.tape.layers.error = Some(error);
+        cx.notify();
+      }
+      cx.stop_propagation();
       return;
     }
     if key.key == "n" && key.modifiers.alt && !key.modifiers.shift && self.preview.is_some() {

@@ -24,7 +24,7 @@ struct Request {
   point: [f32; 2],
 }
 
-struct Pick {
+pub(super) struct Pick {
   generation: u64,
   at: u64,
   point: [f32; 2],
@@ -34,6 +34,19 @@ struct Pick {
 }
 
 impl Picker {
+  // The same input can be opened beside Program and immediately closed.
+  // A seek, another selection or a new edit invalidates the saved point.
+  pub(super) fn take_point(&mut self, generation: u64) -> Option<Pick> {
+    self.last.take().filter(|hit| hit.generation == generation)
+  }
+
+  pub(super) fn return_point(&mut self, point: Option<Pick>, generation: u64) {
+    if let Some(mut point) = point {
+      point.generation = generation;
+      self.last = Some(point);
+    }
+  }
+
   pub(super) fn reset_hit(&mut self) {
     self.last = None;
     self.pending = None;
@@ -447,10 +460,14 @@ impl Review {
         ""
       };
       let kind = last.and_then(|pick| pick.kind).map_or("", InputKind::label);
-      let shortcut = if self.picked_animation().is_some() {
-        " ⌥Y"
-      } else {
-        ""
+      let shortcut = match (
+        self.picked_animation().is_some(),
+        self.picked_motion().is_some(),
+      ) {
+        (true, true) => " ⌥Y · ⌥C",
+        (false, true) => " ⌥C",
+        (true, false) => " ⌥Y",
+        _ => "",
       };
       format!(
         "V{} · {kind}{shortcut}  {name}    {suffix}{note}",

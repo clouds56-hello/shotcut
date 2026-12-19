@@ -376,7 +376,7 @@ For a ready scan, `placement_id`, `start_ms`, exclusive `end_ms` and `frame_coun
 
 ### Inspect brief changes within a shot or layer
 
-Check `capabilities.layer_continuity` and `capabilities.scene_actions`. The pulse button above an isolated input opens the [frame change graph](scene.md). Read `state.view.layer_continuity` for its interval and status. As with the alpha graph, the view cursor reports completed scans. A paused seek updates `sample_ms` and `delta`. A change of swatch affects the picture only. The graph always measures both color and transparency.
+Check `capabilities.layer_continuity` and `capabilities.scene_actions`. The pulse in [Shots](storyboard.md) or above an isolated input opens the [frame change graph](scene.md). The two views share the same check, including V1 in a cut without authored layers. Read `state.view.layer_continuity` for its interval and status. As with the alpha graph, the view cursor reports completed scans. A paused seek updates `sample_ms` and `delta`. A change of swatch affects the picture only. The graph always measures both color and transparency.
 
 For a private check without seeking, pausing playback or changing either monitor, send one of these requests.
 

@@ -4,7 +4,7 @@ fn click(v: &mut Viewer, control: &str) {
   v.change(json!({"op":"test_monitor","control":control}));
 }
 
-fn ready(v: &mut Viewer, request: Option<Value>) -> Value {
+pub(super) fn ready(v: &mut Viewer, request: Option<Value>) -> Value {
   let deadline = Instant::now() + Duration::from_secs(15);
   let current = v.state["revision"].clone();
   let query = request.clone().unwrap_or_else(|| json!({"op":"state"}));
