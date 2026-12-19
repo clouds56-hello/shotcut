@@ -101,6 +101,10 @@ For example, park on an animation with placement ID `page-turn` and adjust its `
 {"op":"mesh","action":"apply","placement_id":"page-turn"}
 ```
 
+To keep a moving detail in view, select its part and press **T** or click the crosshair next to the part name. Both pictures follow the displayed animation frame. Magnification stays steady unless the part grows too large to fit. The picture holds its last position while the part is absent and follows it again when it returns. Press **T** again to keep the current framing. Panning, changing zoom, framing once, fitting or switching parts also releases the lock. This only moves the review view. It leaves the scene camera, edit and export unchanged.
+
+Send `{"op":"mesh","action":"follow_part","enabled":true}` to follow a visible part. During playback, `following_part` identifies an active lock and `follow_visible` distinguishes a visible part from a held frame. Send `enabled: false` to release it.
+
 Send `{"op":"mesh","action":"frame_part"}` on a paused, enabled selection to frame its deformed grid. `selected_part.bounds` gives the normalized left, top, right and bottom of this grid clipped to the picture, including transparent padding. It is null when the part cannot be framed. Use `mesh.fit` for the entire frame.
 
 Use `mesh.close` to return without applying. The `placement` object in `mesh.state` records the parent sequence, track, time and whether controls changed. Agents can also use `scene.apply` with an explicit `target_sequence` while a person inspects an animation. Use the revision guards when modifying a shared cut.

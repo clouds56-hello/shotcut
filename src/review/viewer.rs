@@ -205,6 +205,7 @@ impl Review {
     match pane {
       Pane::Timeline => {
         if let Some(ref mut p) = self.mesh {
+          p.release_follow();
           &mut p.viewport
         } else {
           &mut self.active_panels_mut().viewer

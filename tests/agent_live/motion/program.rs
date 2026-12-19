@@ -9,6 +9,7 @@ fn fixture() -> (tempfile::TempDir, Viewer) {
   write_motion_study(&root, "sample.mp4");
   let path = root.join("media/scene.json");
   let mut study: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+  study["layers"][0]["keys"][29]["opacity"] = json!(0);
   study["layers"][0]["keys"][30] =
     json!({"frame":30,"x":49,"y":37,"scale":0.18,"degrees":0,"opacity":1});
   fs::write(&path, study.to_string()).unwrap();
@@ -247,4 +248,58 @@ fn frame_check_keeps_the_picked_part_only_at_the_same_instant() {
   assert_eq!(v.state["tape_ms"], 800);
   assert_eq!(v.timeline(), before);
   assert_eq!(v.state["edit"]["history"], history);
+}
+
+#[test]
+#[ignore = "follows a moving part in both pictures through a hidden pose without editing"]
+fn following_keeps_a_visible_pose_and_holds_on_missing_frames() {
+  let (_folder, mut v) = fixture();
+  let before = v.timeline();
+  v.change(json!({"op":"mesh","action":"inspect","placement_id":"sheet"}));
+  let follow = json!({"op":"mesh","action":"follow_part","enabled":true});
+  v.reject(follow.clone());
+  v.change(json!({"op":"mesh","action":"select_part","id":"paper"}));
+  let seek = |frame| json!({"op":"mesh","action":"seek","frame":frame});
+  v.change(seek(30));
+  click(&mut v, "mesh-follow-part");
+  let small = v.state["mesh"].clone();
+  assert_eq!(small["following_part"], true);
+  assert_eq!(small["follow_visible"], true);
+  assert!(small["zoom"].as_f64().unwrap() > 6.);
+  let centered = |m: &Value| {
+    let b = &m["selected_part"]["bounds"];
+    for i in 0..2 {
+      let expected = (b[i].as_f64().unwrap() + b[i + 2].as_f64().unwrap()) * 0.5;
+      assert!((m["center"][i].as_f64().unwrap() - expected).abs() < 1e-5);
+    }
+  };
+  centered(&small);
+  v.change(seek(29));
+  let held = &v.state["mesh"];
+  assert_eq!(held["following_part"], true);
+  assert_eq!(held["follow_visible"], false);
+  assert_eq!(held["center"], small["center"]);
+  assert_eq!(held["zoom"], small["zoom"]);
+  v.change(seek(28));
+  let large = v.state["mesh"].clone();
+  centered(&large);
+  assert_eq!(large["follow_visible"], true);
+  assert_ne!(large["center"], small["center"]);
+  assert!(large["zoom"].as_f64().unwrap() < 2.);
+  v.change(seek(30));
+  assert_eq!(v.state["mesh"]["zoom"], small["zoom"]);
+  click(&mut v, "mesh-follow-key");
+  assert_eq!(v.state["mesh"]["following_part"], false);
+  v.change(seek(28));
+  assert_eq!(v.state["mesh"]["center"], small["center"]);
+  click(&mut v, "mesh-follow-key");
+  centered(&v.state["mesh"]);
+  click(&mut v, "mesh-fit");
+  assert_eq!(v.state["mesh"]["following_part"], false);
+  v.change(follow);
+  v.change(json!({"op":"mesh","action":"select_part","id":null}));
+  assert_eq!(v.state["mesh"]["following_part"], false);
+  assert_eq!(v.state["mesh"]["placement"]["changed"], false);
+  v.change(json!({"op":"mesh","action":"close"}));
+  assert_eq!(v.timeline(), before);
 }

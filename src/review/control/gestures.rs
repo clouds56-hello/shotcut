@@ -712,7 +712,7 @@ impl Review {
       "mesh-next-key" => (Some("right"), None),
       "mesh-escape" => (Some("escape"), None),
       "mesh-frame-part-key" => (Some("shift-f"), None),
-      "key-t" => (Some("t"), None),
+      "mesh-follow-key" | "key-t" => (Some("t"), None),
       "key-transition" => (Some("cmd-t"), None),
       "key-b" => (Some("b"), None),
       "key-g" => (Some("g"), None),

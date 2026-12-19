@@ -81,6 +81,9 @@ enum Action {
   },
   FrameArtwork,
   FramePart,
+  FollowPart {
+    enabled: bool,
+  },
   Fit,
   Wire {
     enabled: bool,
@@ -251,6 +254,7 @@ impl Panel {
 
   fn present(&mut self, d: Draw, pic: Picture, cx: &mut App) {
     self.remove_pair(cx);
+    self.track_presented_part(&d);
     self.shown = Some(Pair {
       request: d,
       timeline: self.timeline.clone(),
@@ -327,8 +331,12 @@ impl Panel {
     self.start.is_some() || self.pending.is_some()
   }
 
-  fn frame_bounds(&mut self, [l, t, r, b]: [f32; 4], fraction: f32) {
-    let zoom = (fraction / (r - l).max(b - t)).clamp(1., viewer::MAX_ZOOM);
+  fn frame_bounds(&mut self, bounds @ [l, t, r, b]: [f32; 4], fraction: f32) {
+    self.place_bounds(bounds, fraction / (r - l).max(b - t));
+  }
+
+  fn place_bounds(&mut self, [l, t, r, b]: [f32; 4], zoom: f32) {
+    let zoom = zoom.clamp(1., viewer::MAX_ZOOM);
     self.viewport.zoom = zoom;
     self.viewport.center = if zoom > 1. {
       [(l + r) * 0.5, (t + b) * 0.5]
@@ -424,7 +432,9 @@ impl Panel {
         self.draw.mode = mode;
       }
       Action::Backdrop { value } => self.draw.backdrop = value,
+      Action::FollowPart { enabled } => self.set_follow(enabled)?,
       Action::Fit => {
+        self.release_follow();
         self.parts.cancel_framing();
         self.viewport = Default::default();
       }
@@ -432,12 +442,14 @@ impl Panel {
         let bounds = self
           .artwork_bounds()
           .ok_or("No visible artwork on this frame.")?;
+        self.release_follow();
         self.frame_bounds(bounds, 0.86);
       }
       Action::FramePart => {
         let bounds = self
           .selected_part_bounds()
           .ok_or("Pause on a visible part to frame it.")?;
+        self.release_follow();
         self.frame_bounds(bounds, 0.78);
       }
       Action::Wire { enabled } => {
@@ -554,6 +566,7 @@ impl Panel {
       "artwork_size":self.current_pair().map(|p|p.artwork_size),
       "pending": self.waiting(), "error": self.error, "reference_error": self.reference_error(),
       "solo": d.solo.map(|i| &s.layers[i].id),
+      "following_part":self.parts.follow.is_some(), "follow_visible":self.parts.follow.map(|f| f.visible),
       "picking": self.parts.enabled, "pick": self.parts.state(s,details),
       "selected_part": self.focused_part().map(|l|json!({"id":l.id,"label":l.label,"pose":l.pose(frame),"rgb_gain":l.rgb_gain(s, frame, &d.strengths),"grid":l.grid(),"bounds":self.selected_part_bounds(),
         "parameter_ids":s.parameters.iter().enumerate().filter(|(i,_)|l.driven_by(*i)).map(|(_,p)|&p.id).collect::<Vec<_>>() })),

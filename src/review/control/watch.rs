@@ -208,6 +208,9 @@ fn view_token(state: &Value) -> String {
   if motion["playing"] == true
     && let Some(motion) = motion.as_object_mut()
   {
+    if motion.get("following_part") == Some(&Value::Bool(true)) {
+      motion.retain(|key, _| !matches!(key.as_str(), "center" | "zoom" | "follow_visible"));
+    }
     motion.retain(|key, _| {
       !matches!(
         key.as_str(),
@@ -344,6 +347,19 @@ mod tests {
     state["mesh"]["selected_part"]["pose"]["x"] = json!(90);
     state["mesh"]["selected_part"]["rgb_gain"] = json!([1.2, 1., 0.95]);
     assert_eq!(view_token(&state), playing);
+    state["mesh"]["following_part"] = json!(true);
+    let following = view_token(&state);
+    assert_ne!(following, playing);
+    state["mesh"]["center"] = json!([0.2, 0.8]);
+    state["mesh"]["zoom"] = json!(2.6);
+    state["mesh"]["follow_visible"] = json!(false);
+    assert_eq!(view_token(&state), following);
+    state["mesh"].as_object_mut().unwrap().retain(|key, _| {
+      !matches!(
+        key.as_str(),
+        "center" | "zoom" | "follow_visible" | "following_part"
+      )
+    });
     state["mesh"]["selected_part"]["id"] = json!("ink");
     assert_ne!(view_token(&state), playing);
     state["mesh"]["selected_part"]["id"] = json!("page");

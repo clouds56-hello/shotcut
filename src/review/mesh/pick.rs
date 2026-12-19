@@ -6,6 +6,7 @@ use crate::mesh::Hit;
 #[derive(Default)]
 pub(super) struct Picking {
   pub enabled: bool,
+  pub follow: Option<Follow>,
   // Keep following the same part through a scrub. Only the sampled point
   // and overlap order expire when the pose changes.
   focused: Option<usize>,
@@ -14,6 +15,12 @@ pub(super) struct Picking {
   pub pose_curves: Option<Vec<pose::Curve>>,
   requested: Option<PartRequest>,
   last: Option<Selection>,
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct Follow {
+  zoom: f32,
+  pub visible: bool,
 }
 
 struct PartRequest {
@@ -139,6 +146,55 @@ impl Panel {
     self.shot().part_bounds(self.parts.slot()?, &self.draw)
   }
 
+  pub(super) fn follow_bounds(&self) -> Option<[f32; 4]> {
+    if self.parts.point().is_some() {
+      return None;
+    }
+    let shown = &self.current_pair()?.request;
+    self.shot().part_bounds(self.parts.slot()?, shown)
+  }
+
+  pub(super) fn set_follow(&mut self, enabled: bool) -> Result<(), String> {
+    if !enabled {
+      self.parts.follow = None;
+      return Ok(());
+    }
+    let bounds = self
+      .follow_bounds()
+      .ok_or("Select a visible part to follow.")?;
+    self.frame_bounds(bounds, 0.78);
+    self.parts.follow = Some(Follow {
+      zoom: self.viewport.zoom,
+      visible: true,
+    });
+    Ok(())
+  }
+
+  // Keep the same magnification as the part moves. Back off only if the
+  // selected grid grows beyond the safety margin. Keep the last framing
+  // across absent frames instead of jumping to the full picture.
+  pub(super) fn track_presented_part(&mut self, shown: &Draw) {
+    let Some(slot) = self.parts.slot() else {
+      return;
+    };
+    let Some(follow) = self.parts.follow else {
+      return;
+    };
+    let bounds = self.shot().part_bounds(slot, shown);
+    self.parts.follow = Some(Follow {
+      visible: bounds.is_some(),
+      ..follow
+    });
+    if let Some(bounds @ [l, t, r, b]) = bounds {
+      let limit = 0.92 / (r - l).max(b - t);
+      self.place_bounds(bounds, follow.zoom.min(limit));
+    }
+  }
+
+  pub(in crate::review) fn release_follow(&mut self) {
+    self.parts.follow = None;
+  }
+
   pub(super) fn part_parameter(&self, index: usize) -> bool {
     self.focused_part().is_none_or(|part| part.driven_by(index))
   }
@@ -223,6 +279,9 @@ impl Panel {
   }
 
   pub(super) fn focus_part(&mut self, slot: Option<usize>) {
+    if self.parts.focused != slot {
+      self.release_follow();
+    }
     self.parts.focused = slot;
     self.parts.pose_curves = None;
     self.parts.requested = None;

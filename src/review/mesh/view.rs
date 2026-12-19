@@ -152,6 +152,11 @@ impl Review {
       "b" if !e.is_held => Action::Backdrop {
         value: backdrop_control(p.draw.backdrop).2,
       },
+      "t" if !e.is_held && (p.parts.follow.is_some() || p.follow_bounds().is_some()) => {
+        Action::FollowPart {
+          enabled: p.parts.follow.is_none(),
+        }
+      }
       "f" if !e.is_held && k.modifiers.shift && p.selected_part_bounds().is_some() => {
         Action::FramePart
       }
@@ -381,6 +386,9 @@ impl Review {
       )
       .when_some(part, |d, layer| {
         let can_frame = p.selected_part_bounds().is_some();
+        let following = p.parts.follow.is_some();
+        let holding = p.parts.follow.is_some_and(|f| !f.visible);
+        let can_follow = following || p.follow_bounds().is_some();
         let pose = layer.pose(p.current_frame());
         let [w, h] = pose.size;
         let [x, y] = pose.position;
@@ -409,6 +417,37 @@ impl Review {
                     .text_color(rgb(TEXT))
                     .truncate()
                     .child(layer.label.clone()),
+                )
+                .child(
+                  action_button(
+                    self,
+                    "mesh-follow-part",
+                    Icon::Crosshair,
+                    following,
+                    if holding {
+                      "Waiting for this part to reappear · Stop following    T"
+                    } else if following {
+                      "Stop following this part    T"
+                    } else if can_follow {
+                      "Follow this part in both pictures    T"
+                    } else {
+                      "Select a visible part to follow    T"
+                    },
+                  )
+                  .size(px(22.))
+                  .when(holding, |b| b.opacity(0.65))
+                  .when(!can_follow, |b| b.opacity(0.4).cursor_default())
+                  .when(can_follow, |b| {
+                    b.on_click(cx.listener(move |v, _, w, cx| {
+                      v.apply_mesh(
+                        Action::FollowPart {
+                          enabled: !following,
+                        },
+                        w,
+                        cx,
+                      )
+                    }))
+                  }),
                 )
                 .child(
                   action_button(
