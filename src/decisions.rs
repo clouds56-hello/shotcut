@@ -1,4 +1,5 @@
 use crate::library::Clip;
+use crate::library::storage::WriteLock;
 use rustix::{
   fs::{self, AtFlags, Mode, OFlags, RenameFlags},
   io::Errno,
@@ -116,13 +117,10 @@ pub fn save(
     };
   };
   // Avoid waiting on another process indefinitely during refresh or exit.
-  dir.try_lock().map_err(|error| match error {
-    std::fs::TryLockError::WouldBlock => io::Error::new(
-      io::ErrorKind::WouldBlock,
-      "Another window is saving flags. Refresh and try again.",
-    ),
-    std::fs::TryLockError::Error(error) => error,
-  })?;
+  let _lock = WriteLock::acquire(
+    &dir,
+    "Another window is saving flags. Refresh and try again.",
+  )?;
   let name = filename(clip);
   if read(&dir, &name, clip)? != previous {
     return Err(stale());

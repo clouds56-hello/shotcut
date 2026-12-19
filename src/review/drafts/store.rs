@@ -1,3 +1,4 @@
+use crate::library::storage::WriteLock;
 use rustix::{
   fs::{self, AtFlags, Dir, FileType, Mode, OFlags, RenameFlags},
   io::Errno,
@@ -82,13 +83,7 @@ pub(super) fn read<T: DeserializeOwned>(root: &Path, version: u64) -> io::Result
 pub(super) fn append<T: Serialize>(root: &Path, edit: &T) -> io::Result<u64> {
   let bytes = serde_json::to_vec_pretty(edit)?;
   let dir = folder(root, true)?;
-  dir.try_lock().map_err(|error| match error {
-    std::fs::TryLockError::WouldBlock => io::Error::new(
-      io::ErrorKind::WouldBlock,
-      "Another window is saving an edit. Try again.",
-    ),
-    std::fs::TryLockError::Error(error) => error,
-  })?;
+  let _lock = WriteLock::acquire(&dir, "Another window is saving an edit. Try again.")?;
   let version = list(&dir)?
     .last()
     .copied()

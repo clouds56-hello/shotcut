@@ -1,10 +1,11 @@
+use crate::library::storage::WriteLock;
 use rustix::{
   fs::{self, AtFlags, Dir, Mode, OFlags, RenameFlags},
   io::Errno,
 };
 use serde::{Serialize, de::DeserializeOwned};
 use std::{
-  fs::{File, TryLockError},
+  fs::File,
   hash::{BuildHasher, RandomState},
   io::{self, BufReader, Write},
   path::Path,
@@ -80,13 +81,10 @@ pub(super) fn save<T: Serialize + DeserializeOwned + PartialEq>(
   }
   let dir = folder(root, before.is_none())?;
   // Serialize competing windows from the comparison through the rename.
-  dir.try_lock().map_err(|error| match error {
-    TryLockError::WouldBlock => io::Error::new(
-      io::ErrorKind::WouldBlock,
-      "Another window is saving a note. Refresh and try again.",
-    ),
-    TryLockError::Error(error) => error,
-  })?;
+  let _lock = WriteLock::acquire(
+    &dir,
+    "Another window is saving a note. Refresh and try again.",
+  )?;
   let name = format!("{id}.json");
   let rename = if let Some(expected) = before {
     if &read::<T>(&dir, &name)? != expected {

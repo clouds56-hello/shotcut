@@ -4,10 +4,33 @@ use sha2::{Digest, Sha256};
 use std::{
   fmt::Write as _,
   fs,
-  io::{Read, Write},
+  io::{self, Read, Write},
   os::unix::fs::MetadataExt,
   path::{Path, PathBuf},
 };
+
+/// Keep a save exclusive from the on-disk comparison through publication.
+/// A media helper can temporarily share the open file description between
+/// fork and exec. Closing our descriptor alone may then leave the next
+/// queued save locked out. Release explicitly, including on early returns.
+#[must_use]
+pub(crate) struct WriteLock<'a>(&'a fs::File);
+
+impl<'a> WriteLock<'a> {
+  pub(crate) fn acquire(file: &'a fs::File, busy: &'static str) -> io::Result<Self> {
+    file.try_lock().map_err(|error| match error {
+      fs::TryLockError::WouldBlock => io::Error::new(io::ErrorKind::WouldBlock, busy),
+      fs::TryLockError::Error(error) => error,
+    })?;
+    Ok(Self(file))
+  }
+}
+
+impl Drop for WriteLock<'_> {
+  fn drop(&mut self) {
+    let _ = self.0.unlock();
+  }
+}
 
 pub(crate) fn hex(digest: Sha256) -> String {
   let mut id = String::with_capacity(64);
@@ -101,4 +124,30 @@ pub(crate) fn filename(path: &Path) -> Result<&str> {
     "Invalid resource name"
   );
   Ok(name)
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  #[test]
+  fn a_shared_descriptor_cannot_keep_a_completed_save_locked() -> io::Result<()> {
+    let root = tempfile::tempdir()?;
+    let dir = fs::File::open(root.path())?;
+    let next = fs::File::open(root.path())?;
+    let duplicate = {
+      let _guard = WriteLock::acquire(&dir, "busy")?;
+      let duplicate = dir.try_clone()?;
+      let Err(error) = WriteLock::acquire(&next, "busy") else {
+        panic!("concurrent writer acquired the lock");
+      };
+      assert_eq!(error.kind(), io::ErrorKind::WouldBlock);
+      assert_eq!(error.to_string(), "busy");
+      duplicate
+    };
+    drop(dir);
+    let _guard = WriteLock::acquire(&next, "busy")?;
+    drop(duplicate);
+    Ok(())
+  }
 }
