@@ -20,19 +20,6 @@ enum Visit {
 }
 
 impl Kind {
-  fn label(self) -> &'static str {
-    match self {
-      Self::Video => "Video",
-      Self::Still => "Still",
-      Self::Frames => "Frames",
-      Self::Animation => "Mesh",
-      Self::Text => "Text",
-      Self::Light => "Light",
-      Self::Solid => "Solid",
-      Self::Sequence => "Sequence",
-      Self::Missing => "Missing",
-    }
-  }
   fn color(self) -> u32 {
     match self {
       Self::Video => 0x8abaed,

@@ -117,6 +117,7 @@ fn open_the_picked_part_from_both_animation_buttons() {
     click(&mut v, "option-program-sw");
     let pick = v.state["view"]["layer_pick"].clone();
     assert_eq!(pick["id"], "sheet");
+    assert_eq!(pick["kind"], "animation");
     let uv = sample(&v, pick["point"].clone());
     click(&mut v, control);
     check(&v, &uv);
@@ -179,9 +180,18 @@ fn frame_small_part_once_on_entry_from_program() {
   let (_folder, mut v) = fixture();
   let before = v.timeline();
   v.change(json!({"op":"seek","tape_ms":800}));
-  let point = json!([0.25, 0.75]);
-  let uv = sample(&v, point.clone());
-  v.change(json!({"op":"mesh","action":"inspect","placement_id":"sheet","program_point":point}));
+  click(&mut v, "option-program-sw");
+  let pick = &v.state["view"]["layer_pick"];
+  assert_eq!(pick["kind"], "animation");
+  // Reproject the actual pointer, including layout rounding. It must hit
+  // the same source pixel as the intended quarter point.
+  let uv = sample(&v, pick["point"].clone());
+  let intended = sample(&v, json!([0.25, 0.75]));
+  for (axis, size) in [160., 90.].into_iter().enumerate() {
+    let texel = |point: &Value| (point[axis].as_f64().unwrap() * size).floor();
+    assert_eq!(texel(&uv), texel(&intended));
+  }
+  click(&mut v, "mesh-picked-shortcut");
   let m = &v.state["mesh"];
   assert_eq!(m["frame"], 30);
   assert_eq!(m["pick"]["point"], uv);

@@ -79,9 +79,9 @@ impl Review {
       action_button(
         self,
         "mesh-open",
-        Icon::Mesh,
+        Icon::MotionLibrary,
         false,
-        "Open motion review    ⇧Y",
+        "Browse motion studies    ⇧Y",
       )
       .on_click(cx.listener(|v, _, w, cx| v.apply_mesh(Action::Open, w, cx))),
     )
@@ -654,6 +654,17 @@ impl Review {
               .text_color(rgb(ACCENT))
               .child(title),
           )
+          .when_some(p.parts.hit().filter(|hit| hit.faint()), |d, hit| {
+            d.child(
+              div()
+                .id("mesh-faint-hit")
+                .text_color(rgb(0xffbe75))
+                .tooltip(hint(
+                  "Only faint artwork at this point · Alpha before focus blur",
+                ))
+                .child(format!("α {}/255", hit.alpha)),
+            )
+          })
           .when(count > 1, |d| {
             d.child(format!("{rank}/{count}")).child(
               action_button(

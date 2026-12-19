@@ -9,6 +9,7 @@ pub(super) enum Icon {
   PickLayer,
   MoveLayer,
   Mesh,
+  MotionLibrary,
   PanelLeft,
   PanelBottom,
   Assets,
@@ -290,6 +291,7 @@ impl Icon {
       }
       Self::PickLayer => glyph!("M3 8V3h5 M12 3h5v5 M3 12v5h5 M8 8l9 4-4 1-1 4z M13 13l4 4"),
       Self::Layers => glyph!("M2 6l8-4 8 4-8 4z M2 10l8 4 8-4 M2 14l8 4 8-4"),
+      Self::MotionLibrary => glyph!("M2 13V2h11 M5 16V5h11 M8 8h10v10H8z M8 8l10 10 M8 18L18 8"),
       Self::Mesh => {
         glyph!("M3 3L17 5L15 17L4 15Z M10 4L9 16 M3.5 9L16 11 M3 3L9.5 10L15 17 M4 15L9.5 10L17 5")
       }

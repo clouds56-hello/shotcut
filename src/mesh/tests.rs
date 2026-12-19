@@ -426,9 +426,14 @@ fn mesh_picking_shares_the_animated_render_geometry() -> Result<()> {
         .rev()
         .filter_map(|(slot, f)| {
           let alpha = f.bgra[4 * (y * 160 + x) + 3];
-          (alpha >= 8).then_some(device::Hit { slot, alpha })
+          (alpha > 0).then_some(device::Hit { slot, alpha })
         })
         .collect::<Vec<_>>();
+      let expected = if expected.iter().any(|h| h.alpha >= 8) {
+        expected.into_iter().filter(|h| h.alpha >= 8).collect()
+      } else {
+        expected
+      };
       let actual = renderer.pick(shot, &draw, at(x, y))?;
       assert_eq!(actual, expected, "{x},{y}");
       checked += actual.len();
@@ -439,5 +444,40 @@ fn mesh_picking_shares_the_animated_render_geometry() -> Result<()> {
   assert!(renderer.pick(shot, &draw, at(78, 39))?.is_empty());
   draw.solo = Some(0);
   assert_eq!(renderer.pick(shot, &draw, at(70, 41))?[0].slot, 0);
+  Ok(())
+}
+
+#[test]
+#[ignore = "checks the soft edge of a light against clear shapes at the same pixel in Metal"]
+fn mesh_pick_preserves_faint_details_without_hiding_clearer_parts() -> Result<()> {
+  let (dir, file) = study_file(|_, scene| {
+    let mut light = scene["layers"][0].clone();
+    light["id"] = json!("wash");
+    light["file"] = json!("light.png");
+    scene["layers"].as_array_mut().unwrap().push(light);
+  })?;
+  for (name, alpha) in [("light.png", [1u8, 7, 1, 0]), ("paper.png", [0, 2, 8, 0])] {
+    image::RgbaImage::from_fn(20, 40, |x, _| {
+      image::Rgba([255, 255, 255, alpha[x as usize / 5]])
+    })
+    .save(dir.path().join(name))?;
+  }
+  let book = Book::load(&file)?;
+  let shot = &book.shots[0];
+  let draw = shot.draw(0);
+  let mut renderer = device::Device::preview(shot)?;
+  let mut pick = |col: f32| renderer.pick(shot, &draw, [(75. + col * 5. + 2.5) / 160., 50.5 / 90.]);
+  let one = pick(0.)?;
+  assert_eq!(one, vec![device::Hit { slot: 1, alpha: 1 }]);
+  assert!(one[0].faint());
+  assert_eq!(
+    pick(1.)?,
+    vec![
+      device::Hit { slot: 1, alpha: 7 },
+      device::Hit { slot: 0, alpha: 2 }
+    ]
+  );
+  assert_eq!(pick(2.)?, vec![device::Hit { slot: 0, alpha: 8 }]);
+  assert!(pick(3.)?.is_empty());
   Ok(())
 }

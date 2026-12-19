@@ -30,6 +30,7 @@ struct Pick {
   point: [f32; 2],
   index: usize,
   count: usize,
+  kind: Option<InputKind>,
 }
 
 impl Picker {
@@ -47,6 +48,8 @@ pub(super) struct Hit<'a> {
   pub(super) uv: [f32; 2],
   #[serde(skip)]
   pub(super) aspect: f32,
+  #[serde(skip)]
+  source: Option<&'a Source>,
 }
 
 pub(super) fn hits<'a>(
@@ -85,6 +88,7 @@ pub(super) fn hits<'a>(
         number: row.number,
         uv,
         aspect,
+        source,
       })
     })
     .collect()
@@ -271,6 +275,14 @@ impl Review {
     .then_some(pick.point)
   }
 
+  pub(in crate::review) fn picked_animation(&self) -> Option<&str> {
+    let id = self.scene_target()?;
+    (self.current_pick()?.kind == Some(InputKind::Animation)
+      && self.picked_input_point(id).is_some()
+      && !self.assets.open())
+    .then_some(id)
+  }
+
   pub(in crate::review) fn note_pick(&self) -> Option<([f32; 2], &str)> {
     let pick = self.current_pick()?;
     if pick.count == 0 || !self.drafts.book.contains(self.tape.sequence_id.as_deref()?) {
@@ -289,7 +301,7 @@ impl Review {
     }
     let pick = self.current_pick()?;
     Some(json!({"time_ms":pick.at,"point":pick.point,"pending":false,
-      "index":(pick.count>0).then_some(pick.index+1),"count":pick.count,
+      "index":(pick.count>0).then_some(pick.index+1),"count":pick.count,"kind":pick.kind,
       "id":(pick.count>0).then(||self.scene_target()).flatten()}))
   }
 
@@ -343,6 +355,16 @@ impl Review {
             .is_some_and(|h| Some(h.id) == self.scene_target())
       })
       .map_or(0, |p| (p.index + 1) % count);
+    let kind = hits.get(index).map(|hit| match hit.source {
+      Some(source) => InputKind::of(
+        source,
+        self.layer_clip_row(source).map(|i| &self.library.clips[i]),
+      ),
+      None => self
+        .current()
+        .map(InputKind::clip)
+        .unwrap_or(InputKind::Missing),
+    });
     if let Some(hit) = hits.get(index) {
       self.inspect_layer(hit.id.to_owned(), cx);
     }
@@ -356,6 +378,7 @@ impl Review {
       point,
       index,
       count,
+      kind,
     });
     cx.notify();
   }
@@ -423,7 +446,16 @@ impl Review {
       } else {
         ""
       };
-      format!("V{} · {name}{note}    {suffix}", row.number)
+      let kind = last.and_then(|pick| pick.kind).map_or("", InputKind::label);
+      let shortcut = if self.picked_animation().is_some() {
+        " ⌥Y"
+      } else {
+        ""
+      };
+      format!(
+        "V{} · {kind}{shortcut}  {name}    {suffix}{note}",
+        row.number
+      )
     } else {
       "Pick a layer    Esc".into()
     };

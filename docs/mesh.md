@@ -11,7 +11,7 @@ Opening a study alone uses an empty temporary library. Add `--project` or `--cli
 
 ## Inspect a shot
 
-Choose the mesh button or press **Shift-Y** with the player focused. Playback of the edit pauses. Each shot first opens two thirds of the way through.
+Choose the stacked motion studies button or press **Shift-Y** with the player focused. Playback of the edit pauses. Each shot first opens two thirds of the way through.
 
 For a study with several shots, the header shows the current animation and its position in the list. Click the name or press **Cmd-F** to search. Each row shows a name, ID, source time and length in frames. Search terms can match across the name and ID. Use **Up** and **Down** to highlight a result, then click or press **Enter** to switch. **Esc** dismisses the list without changing shots. The check mark stays on the current shot while you browse.
 
@@ -78,7 +78,7 @@ Select an animation in **Layers** and click the mesh beside its input clock. The
 
 Scrubbing stays inside the animation. **Esc** discards temporary changes and returns to the same position in the edit. The check button applies the adjusted controls to this placement in one undo step. It preserves the source artwork, timing, transform and other uses of the animation. A concurrent change to the placed source prevents an outdated preview from replacing it.
 
-In **Program**, **Option-click** a detail to pick its layer. Repeat to reach a layer underneath. The highlighted mesh button in Layers or the shot's input list opens that animation with the picked part selected. Small details open enlarged with some surrounding artwork. Further picks keep the zoom and pan. Use **Cmd-0** to see the entire frame, **Shift-F** or the frame button beside the part name to examine its posed grid and **F** to see all visible artwork. A new frame, layer selection or edit clears the sampled point. **Esc** clears the part before returning to the cut.
+In **Program**, **Option-click** a detail to pick its layer. Repeat to reach a layer underneath. The pick badge identifies the input type. For a mesh, press **Option-Y** or choose the highlighted mesh button in Layers or the shot's input list to open the animation with the picked part selected. Small details open enlarged with some surrounding artwork. Further picks keep the zoom and pan. Use **Cmd-0** to see the entire frame, **Shift-F** or the frame button beside the part name to examine its posed grid and **F** to see all visible artwork. A new frame, layer selection or edit clears the sampled point. **Esc** clears the part before returning to the cut.
 
 Check `capabilities.mesh_inspect_program_point`. Supply `program_point` to inspect a detail without relying on an earlier mouse click. Both coordinates are normalized from the top left of the full Program picture. Use `scene.sample` on a paused frame with texture coverage to identify the placement.
 
@@ -173,7 +173,7 @@ Check `state.mesh.attached` and `state.mesh.open` for availability. When open, `
 {"op":"mesh","action":"pick_mode","enabled":false}
 ```
 
-Use normalized coordinates from the top left of the full motion picture. Wait for the requested pose to render before picking. Each click samples the same textured triangles as the motion preview, including layer opacity and visibility, before focus blur, overlay lines and monitor backgrounds. A part needs at least 8 of 255 alpha at that pixel. `pick.hits` in the detailed response lists the parts front to back, including those underneath another sprite. `pick.rank` starts at one. A miss has zero hits and a null layer ID.
+Use normalized coordinates from the top left of the full motion picture. Wait for the requested pose to render before picking. Each click samples the same textured triangles as the motion preview, including layer opacity and visibility, before focus blur, overlay lines and monitor backgrounds. The picker prefers parts at or above 8 of 255 alpha. If every part at the point falls below that threshold, it keeps contributions with nonzero alpha. An amber ring, an alpha readout and `pick.faint` identify these low-opacity hits. Fully transparent pixels remain misses. `pick.hits` in the detailed response lists the parts front to back, including those underneath another sprite. `pick.rank` starts at one. A miss has zero hits and a null layer ID.
 
 `state.mesh.selected_part` reports the part ID, label, optional grid, linked parameter IDs and the current pose. The pose includes the PNG dimensions, sprite position, angle in degrees, scale and opacity before the scene camera and mesh offsets. Select a known ID directly to inspect an occluded part. Use a null ID to clear selection, or disable the tool to clear selection and restore normal playback clicks.
 

@@ -687,6 +687,7 @@ impl Review {
         (None, Some(window.mouse_position()))
       }
       "mesh-shortcut" => (Some("shift-y"), None),
+      "mesh-picked-shortcut" => (Some("alt-y"), None),
       "mesh-find" => (Some("cmd-f"), None),
       "mesh-key-prev" => (Some("["), None),
       "mesh-key-next" => (Some("]"), None),

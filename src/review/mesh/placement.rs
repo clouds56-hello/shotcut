@@ -46,7 +46,7 @@ impl Review {
       Icon::Mesh,
       picked,
       if picked {
-        "Inspect the part picked in Program"
+        "Inspect the part picked in Program    ⌥Y"
       } else {
         "Inspect this animation at the input frame · ⌥-click in Program to pick a part"
       },

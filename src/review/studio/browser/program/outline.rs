@@ -7,20 +7,6 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::ops::Range;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub(super) enum Kind {
-  Video,
-  Still,
-  Frames,
-  Animation,
-  Text,
-  Light,
-  Solid,
-  Sequence,
-  Missing,
-}
-
 #[derive(Debug, Serialize)]
 pub(super) struct Input {
   pub number: usize,
@@ -89,14 +75,6 @@ impl Input {
       text.push_str(&link.path.to_string_lossy());
     }
     text.to_lowercase()
-  }
-}
-
-fn clip_kind(clip: &Clip) -> Kind {
-  if clip.image_sha256.is_some() {
-    Kind::Still
-  } else {
-    Kind::Video
   }
 }
 
@@ -244,16 +222,7 @@ impl Review {
     } else {
       None
     };
-    let kind = match &p.source {
-      Source::Clip { .. } => clip.map(clip_kind).unwrap_or(Kind::Missing),
-      Source::Frames { files, .. } if files.len() == 1 => Kind::Still,
-      Source::Frames { .. } => Kind::Frames,
-      Source::Animation { .. } => Kind::Animation,
-      Source::Sequence { .. } => Kind::Sequence,
-      Source::Solid { .. } => Kind::Solid,
-      Source::Light { .. } => Kind::Light,
-      Source::Text { .. } => Kind::Text,
-    };
+    let kind = Kind::of(&p.source, clip);
     let label = if let Some(c) = clip {
       clip_label(c)
     } else if let Some(a) = animation {
@@ -362,7 +331,7 @@ impl Review {
             placement_id: None,
             shot_id: Some(tape.shot_name(clips, keys[i]).into()),
             input_id: format!("clip:{}", c.segment_id),
-            kind: clip_kind(c),
+            kind: Kind::clip(c),
             label: clip_label(c),
             source_file: Some(c.recording_name().into()),
             clip_id: Some(c.segment_id.clone()),

@@ -75,6 +75,11 @@ impl Picking {
     self.last.as_ref().filter(|_| self.requested.is_none())
   }
 
+  pub fn hit(&self) -> Option<&Hit> {
+    let pick = self.current()?;
+    pick.hits.get(pick.index)
+  }
+
   pub fn last_point(&self) -> Option<[f32; 2]> {
     self.current().map(|p| p.point)
   }
@@ -106,7 +111,7 @@ impl Picking {
     let mut value = json!({
       "point":pick.point, "frame":pick.draw.frame, "pending":false,
       "layer_id":hit.map(|h|&shot.layers[h.slot].id),
-      "alpha":hit.map(|h|h.alpha),"rank":hit.map(|_|pick.index+1),
+      "alpha":hit.map(|h|h.alpha),"faint":hit.is_some_and(Hit::faint),"rank":hit.map(|_|pick.index+1),
       "count":pick.hits.len()
     });
     if details {
@@ -282,7 +287,7 @@ impl Review {
       point: parts.point().or_else(|| parts.last_point())?,
       color: if parts.point().is_some() {
         TEXT
-      } else if parts.slot().is_some() {
+      } else if parts.hit().is_some_and(|hit| !hit.faint()) {
         ACCENT
       } else {
         0xffbe75

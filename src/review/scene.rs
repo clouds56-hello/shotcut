@@ -10,6 +10,7 @@ pub(super) use filter::{LayerFilter, PreviewVisibility};
 mod hold;
 pub(super) use hold::planned_holds;
 mod inputs;
+pub(super) use inputs::InputKind;
 mod keys;
 mod lanes;
 mod layers;

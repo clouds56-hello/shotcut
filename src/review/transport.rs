@@ -109,6 +109,24 @@ impl Review {
       cx.stop_propagation();
       return;
     }
+    if event.keystroke.key == "y"
+      && event.keystroke.modifiers.alt
+      && !event.keystroke.modifiers.platform
+      && !event.keystroke.modifiers.control
+      && !event.keystroke.modifiers.shift
+      && !self.notes.composing()
+      && self.focus.is_focused(window)
+      && let Some(id) = self.picked_animation().map(str::to_owned)
+    {
+      if !event.is_held
+        && let Err(error) = self.inspect_animation(&id, window, cx)
+      {
+        self.tape.layers.error = Some(error);
+        cx.notify();
+      }
+      cx.stop_propagation();
+      return;
+    }
     if self.mesh_path.is_some()
       && event.keystroke.key == "y"
       && event.keystroke.modifiers.shift

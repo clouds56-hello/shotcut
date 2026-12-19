@@ -50,6 +50,12 @@ pub struct Hit {
   pub alpha: u8,
 }
 
+impl Hit {
+  pub fn faint(&self) -> bool {
+    self.alpha < 8
+  }
+}
+
 pub(super) struct Device {
   handle: NonNull<c_void>,
   size: [u32; 2],
@@ -137,12 +143,17 @@ impl Device {
     let mut hits = Self::active(shot, draw)
       .zip(samples.bgra.as_chunks::<4>().0)
       .filter_map(|((slot, _), color)| {
-        (color[3] >= 8).then_some(Hit {
+        (color[3] != 0).then_some(Hit {
           slot,
           alpha: color[3],
         })
       })
       .collect::<Vec<_>>();
+    // Avoid picking stray texture fringes over a clearer subject. Some
+    // lights and translucent ink have only a few alpha levels everywhere.
+    if hits.iter().any(|hit| !hit.faint()) {
+      hits.retain(|hit| !hit.faint());
+    }
     hits.reverse();
     Ok(hits)
   }

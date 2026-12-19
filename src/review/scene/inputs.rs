@@ -5,6 +5,59 @@ use super::view::{info, line};
 use super::*;
 use crate::render::clock::{input_frame, recording_ms};
 
+/// Use the same input categories for a Program hit and the shot board.
+/// A single pinned PNG and a still on the primary track are both stills.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(in crate::review) enum InputKind {
+  Video,
+  Still,
+  Frames,
+  Animation,
+  Text,
+  Light,
+  Solid,
+  Sequence,
+  Missing,
+}
+
+impl InputKind {
+  pub(in crate::review) fn clip(clip: &Clip) -> Self {
+    if clip.image_sha256.is_some() {
+      Self::Still
+    } else {
+      Self::Video
+    }
+  }
+
+  pub(in crate::review) fn of(source: &Source, clip: Option<&Clip>) -> Self {
+    match source {
+      Source::Clip { .. } => clip.map(Self::clip).unwrap_or(Self::Missing),
+      Source::Frames { files, .. } if files.len() == 1 => Self::Still,
+      Source::Frames { .. } => Self::Frames,
+      Source::Animation { .. } => Self::Animation,
+      Source::Sequence { .. } => Self::Sequence,
+      Source::Solid { .. } => Self::Solid,
+      Source::Light { .. } => Self::Light,
+      Source::Text { .. } => Self::Text,
+    }
+  }
+
+  pub(in crate::review) fn label(self) -> &'static str {
+    match self {
+      Self::Video => "Video",
+      Self::Still => "Still",
+      Self::Frames => "Frames",
+      Self::Animation => "Mesh",
+      Self::Text => "Text",
+      Self::Light => "Light",
+      Self::Solid => "Solid",
+      Self::Sequence => "Sequence",
+      Self::Missing => "Missing",
+    }
+  }
+}
+
 fn frames(source: &Source, ms: f64) -> Option<(usize, usize, u64)> {
   let (count, fps) = match source {
     Source::Animation { animation: a } => (a.frames, a.fps as u64),
