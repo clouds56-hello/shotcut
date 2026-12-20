@@ -58,13 +58,31 @@ The following checks describe the current implementation. Other entries in the d
 
 The first workflow runs from an agent edit to a saved working file, a playing native preview and an encoded movie. Use [First Light](../README.md#try-a-cut) as the repeatable fixture. Its three shots include a selection of a compressed recording and two views of the same six-layer space. The score crosses both cuts. The room example above remains a headless test of shared space and independent cameras.
 
-| Area | Exercised | Still to check or implement |
+### Progress by stage
+
+This is a working map of the product. The starting review is based on `c3621da`. Each row describes what an editor can use, what the current checks establish and where the workflow still breaks down. An entry here does not certify a whole stage.
+
+| Stage | In use | Limits and next work |
 | --- | --- | --- |
-| P0 and P1 | [Exact cut evaluation](../crates/core/tests/cut.rs), [publication and rollback](../crates/store/tests/history.rs), [independent agent clients](../crates/agent/tests/transport.rs), [historical playback](../crates/demo/tests/assembly.rs) and [side-by-side working alternatives before and after publication](../crates/app/tests/native/alternatives.rs) | Conflict resolution beyond rejection and branching, comments, explicit dependency pins and long history scaling |
-| P2 and P4 | [Native mixed import, matching and relinking](../crates/app/tests/native/media_files.rs), 106 files, 205 saved selections, frame stepping, nested uses across sequences, [source inspection and comparison](../crates/app/tests/native.rs), three views, matched sound and motion, agent edits during playback and reconnection | Name search, batch triage, picking sources outside the active media root and sustained playback on a physical display |
-| P3 and P5 | [GPU composition](../crates/render/tests/pixels.rs), shared Scene2D, depth-separated planes, virtual shot clips, camera paths, reusable and inline curves, mesh deformation, ordered exposure, contrast and saturation | Explicit transitions, text and overlay passes, retiming, object constraints, binding and IK |
-| P6 | Perspective on flat planes and a separate scene observer are available in Scene2D | Scene3D, lighting, true depth testing, lens focus, depth of field and dedicated 3D asset handling |
-| P7 and P8 | [Hardware export](../crates/media/tests/delivery.rs), stereo timing, [4K and variable-rate sampling](../crates/media/tests/video.rs), a rolling preview queue and hidden native captures | Long-cut frame pacing, total GPU memory, HDR and wide gamut, mix automation and export lineage |
+| P0 · Foundation | The [model](../crates/core/src/model.rs) and [clock](../crates/core/tests/time.rs) support portable identities and exact sample times. [Three shots](../crates/core/tests/cut.rs) and [rendered pixels](../crates/render/tests/pixels.rs) exercise separate cameras, sharing and validation. | Keep testing graph limits, data integrity and time mappings as richer cuts are added. GPU delivery still waits for completion. |
+| P1 · Collaboration | [History](../crates/store/tests/history.rs), [multiple clients](../crates/agent/tests/transport.rs) and [working alternatives](../crates/app/tests/native/alternatives.rs) support undo, redo, object restore, branches, checkpoints, checked publication and replay. | A conflicting writer can branch but cannot yet reconcile changes in place. Add discussion tied to a shot, dependency pins and long history checks. Make differences legible before acting on them. |
+| P2 · Library | One native path handles [mixed import and recovery](../crates/app/tests/native/media_files.rs). A selection can carry timed notes and a quality score. Occurrences trace nested uses across sequences. | Similar file names are hard to distinguish. Find by name, notes and path, compare across cards, triage a batch, bring in external files and reconnect a relocated folder. Suggested camera paths remain separate work. |
+| P3 · Composition | [Scene2D and filmed inputs](../crates/core/src/evaluate.rs) share layered artwork with separate cameras and ordered exposure, contrast and saturation. Explicit music spans cuts. | Exercise a full four-way moving split. Add editable transitions, blurs, sharp titles and overlays with deliberate pass order. Show both sides of a blend in the timeline and inspector. |
+| P4 · Native review | The [GPUI workflow](../crates/app/tests/native.rs) supports three playing views, shot navigation, a source inspector, A/B and live edits. Checks include 205 saved selections and 106 folder entries. | Maintain context through filtering, offline recovery, nested composition, alternative edits and return visits. Validate physical display pacing separately. |
+| P5 · Motion | [Curves and deformation](../crates/core/src/motion.rs) work as reusable assets and inline motion. Review can compare sampled values. | Bind multiple compatible parts, support parenting, following, target constraints and IK. Explain invalid relationships at the affected object. |
+| P6 · Spatial scenes | An [observer](../crates/render/src/observer.rs) reveals flat layers separated in Z and the taking camera. Perspective works on these planes. | Scene3D remains unimplemented. Add spatial meshes, depth testing, occlusion, lighting, focus, lens effects and 3D asset handling. Preserve the cost of plain cuts. |
+| P7 · Finishing | [Hardware delivery](../crates/media/tests/delivery.rs) and the stereo mixer share source timing with playback. Output is SDR H.264 with optional AAC. | Add retiming, extended color and image controls, track envelopes, transitions and durable export lineage. Check the encoded result after reopening. Verify HDR and wide gamut separately. |
+| P8 · Product and performance | [4K and variable-rate sampling](../crates/media/tests/video.rs), preview lookahead, bounded decode cursors and the worker measurement below cover short material. | Profile a sustained cut, repeated source switches, seek tails, memory including GPU allocations, display intervals, dropped frames and slow or absent drives. Use the results to improve the same workflows. |
+
+### How to continue
+
+Develop connected workflows across the stages. Walk through a new project from the first input to the finished movie. Inspect what a person sees and hears at each decision. Check discovery, recovery and the effect on nearby work as carefully as the edited result. Address confusing states and unnecessary work even if a narrower automated check already passes. Keep the project open to concurrent agent changes. Revisit the other stages after each pass.
+
+1. Begin with two cards containing the same file names. Discover, inspect, select and reconnect media without losing the cut, scroll position or active input. Keep storage choices explicit.
+2. Assemble a layered edit from those sources. Combine a four-way view, a filmed insert, a transition, ordered softening and crisp type. Follow the contribution of every input in the native monitor, with continuous music.
+3. Animate a reusable subject, bind its parts, film it from different views, then combine flat artwork and real spatial elements. Diagnose a broken relationship without dismantling the scene.
+4. Compare alternatives, reconcile concurrent changes and explain a published revision. Reopen an export's actual source state and inspect timing, titles, grading, audio and transformed frames.
+5. Carry the same work into a long project. Measure and improve seeking, responsiveness, frame delivery, memory, recovery and clarity. Repeat with new and experienced users' workflows as the product changes.
 
 Use the [native test workflow](agent.md#test-the-native-workflow) for regression checks. The production smoke test uses a fresh project and working file. Automated checks must keep their windows hidden and inactive.
 
@@ -83,7 +101,9 @@ The native History panel lists independent working files for the same project in
 
 The media browser scans the selected root, samples possible matches and displays only visible file previews. A generated project exercises a moved image shared by two shots, disconnected music, a different video under the original name, an invalid batch, sample matches changed after preview, explicit relinking, undo, redo and reopening. The earlier revision stays offline until the original is restored. The [native workflow](review.md#bring-in-files-and-recover-missing-originals) describes the controls and failure cases.
 
-### Next review
+### Find the right source
+
+Open a large library and search using mixed case, non-Latin names, a partial path, a clip note and multiple words. Respect native text composition. Typing a playback shortcut in the field must never move playback or change views. Show which original matched and how many results remain. Keep a selection stable while a second client renames a file in the results. Clearing a search must restore the prior browsing position. Filtering, selecting and canceling must not touch either document.
 
 Use a multi-card recording with repeated file names. Find an asset by name or relative path, identify which shots need it, then decide how to bring in a recording from outside the active root. Never silently copy a large file, widen the permitted media root or replace a same-named original. Verify that playback survives a slow or disconnected drive and that an unrelated edit preserves the selected input and scroll position.
 
