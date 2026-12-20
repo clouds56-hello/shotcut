@@ -52,4 +52,50 @@ The frozen Git tag is the source for selective extraction. The [reuse policy](..
 
 ## Verification record
 
-Use the repository's tests, reproducible commands and actual native captures to distinguish working features from plans. Report outstanding gaps explicitly. A completed implementation stage does not close the user-owned product polish goal.
+The following checks describe the current implementation. Other entries in the delivery sequence are planned work. A completed implementation stage does not close the user-owned product polish goal.
+
+### First working cut
+
+The first workflow runs from an agent edit to a saved working file, a playing native preview and an encoded movie. Use [First Light](../README.md#try-a-cut) as the repeatable fixture. Its three shots include a selection of a compressed recording and two views of the same six-layer space. The score crosses both cuts. The room example above remains a headless test of shared space and independent cameras.
+
+| Area | Exercised | Still to check or implement |
+| --- | --- | --- |
+| P0 and P1 | [Exact cut evaluation](../crates/core/tests/cut.rs), [publication and rollback](../crates/store/tests/history.rs), [independent agent clients](../crates/agent/tests/transport.rs) and [historical playback](../crates/demo/tests/assembly.rs) | Conflict resolution beyond rejection and branching, comments, explicit dependency pins and long history scaling |
+| P2 and P4 | Mixed media ingest, bounded matching, relinking, 205 saved selections, frame stepping, nested uses across sequences, [native source inspection and comparison](../crates/app/tests/native.rs), three views, matched sound and motion, agent edits during playback and reconnection | Search and batch triage, a native import and relink workflow, clearer handling of offline originals, and sustained playback on a physical display |
+| P3 and P5 | [GPU composition](../crates/render/tests/pixels.rs), shared Scene2D, depth-separated planes, virtual shot clips, camera paths, reusable and inline curves, mesh deformation, ordered exposure, contrast and saturation | Explicit transitions, text and overlay passes, retiming, object constraints, binding and IK |
+| P6 | Perspective on flat planes and a separate scene observer are available in Scene2D | Scene3D, lighting, true depth testing, lens focus, depth of field and dedicated 3D asset handling |
+| P7 and P8 | [Hardware export](../crates/media/tests/delivery.rs), stereo timing, [4K and variable-rate sampling](../crates/media/tests/video.rs), a rolling preview queue and hidden native captures | Long-cut frame pacing, total GPU memory, HDR and wide gamut, mix automation and export lineage |
+
+Use the [native test workflow](agent.md#test-the-native-workflow) for regression checks. The production smoke test uses a fresh project and working file. Automated checks must keep their windows hidden and inactive.
+
+For a full pass on macOS with Metal, FFmpeg and the hardware H.264 encoder, run the checks from the repository root. The serial test option keeps independently spawned native fixtures from competing with one another.
+
+```sh
+cargo fmt --all -- --check
+cargo clippy --locked --workspace --all-targets -- -D warnings
+cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
+cargo test --locked --workspace --all-features -- --test-threads=1 --nocapture
+```
+
+### Next review
+
+Start with an unfamiliar folder of mixed recordings, stills and sound. The agent can already scan, import, verify and relink these files. Connect that workflow to native Review. Check that a person can find an offline source, distinguish its saved identity from the match at the new location and see every affected shot before applying a replacement. Check again after reopening the project and comparing the earlier revision. Replacing a source during a search or silently changing historical playback would fail this review.
+
+### Extracted from V1
+
+The private socket transport retains ownership and deadline checks. The bounded source sampler can read a seekable file without any project metadata. The inactive window lifecycle and selected icon paths fit the new GPUI controls. The local installer retains the atomic directory exchange. Each is exercised independently of the V1 project format. The graph, clocks, storage, protocol, renderer and review layout belong to V2.
+
+### Worker timings before and after cursor reuse
+
+The [worker measurement](#reproduce-the-worker-measurement) produced the following times in milliseconds on one machine. The first run held one cursor per recording. The second used a shared limit of four active video cursors and selected the nearest one that could advance without a seek.
+
+| Picture | First | Continuous p50 | Continuous p95 | Over budget | Backward cut | Seek p50 | Slowest seek |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Direct, before | 115.02 | 3.53 | 5.89 | 1 of 238 | 37.08 | 99.54 | 134.78 |
+| Mesh and two effects, before | 50.45 | 3.25 | 4.87 | 0 of 238 | 33.96 | 104.16 | 407.91 |
+| Direct, after | 141.29 | 3.41 | 6.47 | 1 of 238 | 90.95 | 11.08 | 364.05 |
+| Mesh and two effects, after | 41.46 | 3.30 | 4.93 | 0 of 238 | 40.12 | 15.34 | 106.74 |
+
+The direct case ran first. Device and codec warmup can affect both cases. Peak resident size was about 348 MiB before and 349 MiB after. This measure cannot isolate GPU allocations. The compositor used one and two intermediate textures respectively. The Metal bridge shares video and preview surfaces. Images still require an initial upload. The worker waits for GPU completion before handing the surface to GPUI. See [media and transfer details](rendering.md#macos-media-path).
+
+Both runs exceeded a single 60 Hz frame budget at the cut. The second run completed 14 of 24 jumps within budget in each case. This short fixture often revisits nearby times. It cannot predict the cost of random access across an entire recording. The direct cut and the slowest direct seek took longer on the second run. Repeat the test before drawing conclusions about cold starts or isolated jumps. Measure the viewer separately with a presentation trace before claiming sustained 60 fps.
