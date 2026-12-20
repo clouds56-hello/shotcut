@@ -8,27 +8,26 @@ mod review;
 mod timeline;
 mod transport;
 mod ui;
+mod workspace;
 
 use anyhow::{Context as _, Result, ensure};
-use clap::Parser;
+use clap::{ArgGroup, Parser};
 use gpui::{
   App, AppContext as _, Bounds, QuitMode, TitlebarOptions, WindowBounds, WindowOptions, px, size,
 };
-use model::Model;
 use review::Review;
-use review_agent::Session;
 use review_core::Id;
-use review_media::MediaRoot;
-use review_store::{History, WorkingCopy};
-use std::{
-  path::{Path, PathBuf},
-  process::ExitCode,
-};
+use std::{path::PathBuf, process::ExitCode};
+use workspace::{Document, Preferences};
 
 #[derive(Parser, Debug)]
+#[command(group(ArgGroup::new("document").args(["working","workspace"])))]
 #[command(version, about = "Inspect a Clip Review V2 working copy")]
 struct Args {
-  /// Portable working file. The packaged example is used if omitted.
+  /// Keep navigation in this existing local workspace file.
+  #[arg(long,conflicts_with_all=["project","sequence","media_root"])]
+  workspace: Option<PathBuf>,
+  /// Portable working file. The installed app can also use a local workspace.
   #[arg(long)]
   working: Option<PathBuf>,
   /// Shared project history for comparisons.
@@ -44,7 +43,7 @@ struct Args {
   #[arg(long)]
   agent_socket: Option<PathBuf>,
   /// Open an inactive, hidden test window and use an in-memory audio sink.
-  #[arg(long,requires_all=["agent_socket","working"])]
+  #[arg(long,requires_all=["agent_socket","document"])]
   offscreen: bool,
   /// Show the working window without activating the application.
   #[arg(long)]
@@ -55,53 +54,57 @@ struct Args {
   height: u32,
 }
 
-fn parent(path: &Path) -> PathBuf {
-  path
-    .parent()
-    .filter(|p| !p.as_os_str().is_empty())
-    .unwrap_or(Path::new("."))
-    .to_owned()
-}
-
 fn launch(mut args: Args) -> Result<()> {
-  if args.working.is_none() {
+  let installed = args.working.is_none() && args.workspace.is_none();
+  let mut workspace = args.workspace.map(std::fs::canonicalize).transpose()?;
+  if installed {
     ensure!(
-      args.project.is_none() && args.media_root.is_none(),
+      args.project.is_none() && args.media_root.is_none() && args.sequence.is_none(),
       "pass --working to select a working copy"
     );
     let exe = std::env::current_exe()?;
-    let demo = exe
+    let folder = exe
       .ancestors()
       .nth(4)
       .context("pass --working FILE")?
-      .join("v2/first-light");
-    let working = demo.join("take.changes");
-    ensure!(
-      working.exists(),
-      "pass --working FILE and optionally --project FILE"
-    );
-    args.project = Some(demo.join("first-light.review"));
-    args.working = Some(working);
+      .join("v2");
+    let saved = folder.join("current.workspace");
+    ensure!(saved.is_file(), "pass --working FILE or --workspace FILE");
+    workspace = Some(saved);
+    if args.agent_socket.is_none() {
+      args.agent_socket = Some(folder.join("control/review.sock"));
+    }
   }
-  let working = args.working.context("pass --working FILE")?;
-  let root = args.media_root.unwrap_or_else(|| parent(&working));
-  let media = MediaRoot::new(&root)?;
-  let history = args.project.as_deref().map(History::open).transpose()?;
-  let work = WorkingCopy::open(&working)?;
-  let seq = args
-    .sequence
-    .map(|s| s.parse::<Id>().map_err(anyhow::Error::msg))
-    .transpose()?;
-  let model = Model::open(work.state()?, history, seq)?;
-  let session = Session {
-    working: Some(working),
-    project: args.project,
-    media_root: Some(root),
-    output: None,
+  let (document, prefs) = if let Some(path) = &workspace {
+    match workspace::read(path) {
+      Ok(data) => data,
+      Err(error) if installed => {
+        eprintln!("Cannot resume the last workspace: {error:#}");
+        let data = workspace::read(&path.with_file_name("example.workspace"))?;
+        workspace = None;
+        data
+      }
+      Err(error) => return Err(error),
+    }
+  } else {
+    let seq = args
+      .sequence
+      .map(|s| s.parse::<Id>().map_err(anyhow::Error::msg))
+      .transpose()?;
+    let work = args.working.context("pass --working FILE")?;
+    (
+      Document::open(
+        &work,
+        args.project.as_deref(),
+        args.media_root.as_deref(),
+        seq,
+      )?,
+      Preferences::default(),
+    )
   };
   let offscreen = args.offscreen;
   let activate = !offscreen && !args.no_activate;
-  let state = Review::new(model, work, media, session, args.agent_socket, offscreen)?;
+  let state = Review::new(document, prefs, workspace, args.agent_socket, offscreen)?;
   let platform = gpui_platform::current_platform(false);
   if offscreen {
     platform.set_activation_policy(gpui::ActivationPolicy::Accessory);

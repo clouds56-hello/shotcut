@@ -1,3 +1,4 @@
+use crate::workspace::{self, Document, Preferences};
 use crate::{
   control::{self, Action},
   model::{self, Model, Scope, Watcher},
@@ -8,11 +9,10 @@ use crate::{
 use anyhow::{Context as _, bail};
 use anyhow::{Result, ensure};
 use gpui::{Context, FocusHandle, Window};
-use review_agent::{Session, transport::Server};
+use review_agent::transport::Server;
 use review_core::{Id, Object, Time};
 use review_media::MediaRoot;
 use review_render::Observer;
-use review_store::WorkingCopy;
 use serde_json::{Value, json};
 use std::{
   path::PathBuf,
@@ -29,6 +29,9 @@ pub struct Review {
   root: MediaRoot,
   watcher: Watcher,
   pub server: Option<Server>,
+  sessions: control::Sessions,
+  workspace: Option<PathBuf>,
+  pub opening: bool,
   commands: Option<Receiver<control::Pending>>,
   #[cfg(feature = "visual-tests")]
   socket: Option<PathBuf>,
@@ -48,14 +51,20 @@ pub struct Review {
 
 impl Review {
   pub fn new(
-    model: Model,
-    work: WorkingCopy,
-    root: MediaRoot,
-    session: Session,
+    document: Document,
+    prefs: Preferences,
+    workspace: Option<PathBuf>,
     socket: Option<PathBuf>,
     offscreen: bool,
   ) -> Result<Self> {
-    let (server, commands) = control::listen(socket.as_deref(), session)?;
+    let Document {
+      session,
+      model,
+      work,
+      media: root,
+    } = document;
+    let sessions = std::sync::Arc::new(std::sync::RwLock::new(session));
+    let (server, commands) = control::listen(socket.as_deref(), sessions.clone())?;
     let watcher = model::watch(work, model.history.clone(), model.status.token)?;
     let mut preview = Preview::new(root.clone())?;
     preview.request(&model, true, false);
@@ -64,8 +73,15 @@ impl Review {
       &model,
       model.sequence.clone().map(Subject::Sequence),
     );
-    let source_wave = Waveform::request(root.clone(), &model, None);
-    let transport = Transport::new(root.clone(), offscreen)?;
+    let source_wave = Waveform::request(
+      root.clone(),
+      &model,
+      model.source.clone().map(Subject::Source),
+    );
+    let mut transport = Transport::new(root.clone(), offscreen)?;
+    transport.muted = prefs.muted;
+    transport.looping = prefs.looping;
+    let [show_library, show_inspector, show_history] = prefs.panels.unwrap_or([true, true, false]);
     let mut view = Self {
       model,
       preview,
@@ -75,19 +91,22 @@ impl Review {
       root,
       watcher,
       server,
+      sessions,
+      workspace,
+      opening: false,
       commands: Some(commands),
       #[cfg(feature = "visual-tests")]
       socket,
       offscreen,
       focus: None,
-      show_library: true,
-      show_inspector: true,
-      show_history: false,
+      show_library,
+      show_inspector,
+      show_history,
       error: None,
       document_error: None,
       orbit_drag: None,
       scrub: None,
-      viewport: Default::default(),
+      viewport: prefs.viewport,
       layout: Default::default(),
       sequence_menu: false,
     };
@@ -97,6 +116,13 @@ impl Review {
 
   pub fn attach(mut self, window: &mut Window, cx: &mut Context<Self>) -> Self {
     self.layout = crate::timeline::Layout::from_window(window);
+    self.layout.view = self.viewport;
+    cx.on_app_quit(|v, _| {
+      v.flush_preferences();
+      async {}
+    })
+    .detach();
+    cx.on_release(|v, _| v.flush_preferences()).detach();
     self.thumbnails(None);
     let focus = cx.focus_handle();
     window.focus(&focus, cx);
@@ -176,6 +202,91 @@ impl Review {
     })
     .detach();
     self
+  }
+
+  fn flush_preferences(&mut self) {
+    if self.offscreen {
+      return;
+    }
+    let Some(path) = self.workspace.take() else {
+      return;
+    };
+    let prefs = Preferences {
+      viewport: self.viewport,
+      panels: Some([self.show_library, self.show_inspector, self.show_history]),
+      muted: self.transport.muted,
+      looping: self.transport.looping,
+    };
+    if let Ok(session) = self.sessions.read()
+      && let Err(e) = workspace::save(&path, &session, &self.model, prefs)
+    {
+      eprintln!("Could not save local workspace: {e:#}");
+    }
+  }
+
+  fn switch_document(&mut self, doc: Document) -> Result<()> {
+    let mut next = Self::new(doc, Preferences::default(), None, None, self.offscreen)?;
+    let session = next
+      .sessions
+      .read()
+      .map_err(|_| anyhow::anyhow!("session unavailable"))?
+      .clone();
+    *self
+      .sessions
+      .write()
+      .map_err(|_| anyhow::anyhow!("session unavailable"))? = session;
+    next.sessions = self.sessions.clone();
+    next.server = self.server.take();
+    next.focus = self.focus.take();
+    next.workspace = self.workspace.take();
+    #[cfg(feature = "visual-tests")]
+    {
+      next.socket = self.socket.take();
+    }
+    next.layout = self.layout;
+    next.layout.view = next.viewport;
+    next.thumbnails(None);
+    *self = next;
+    Ok(())
+  }
+
+  pub fn choose_working(&mut self, cx: &mut Context<Self>) {
+    if self.offscreen || self.opening {
+      return;
+    }
+    self.opening = true;
+    cx.notify();
+    let pick = cx.prompt_for_paths(gpui::PathPromptOptions {
+      files: true,
+      directories: false,
+      multiple: false,
+      prompt: Some("Open working file (.changes)".into()),
+    });
+    cx.spawn(async move |view, cx| {
+      let result = match pick.await {
+        Ok(Ok(Some(paths))) if !paths.is_empty() => {
+          let path = paths[0].clone();
+          Some(
+            cx.background_executor()
+              .spawn(async move { Document::discover(&path) })
+              .await,
+          )
+        }
+        Ok(Ok(_)) => None,
+        Ok(Err(e)) => Some(Err(e)),
+        Err(_) => None,
+      };
+      let _ = view.update(cx, |v, cx| {
+        v.opening = false;
+        if let Some(result) = result
+          && let Err(err) = result.and_then(|doc| v.switch_document(doc))
+        {
+          v.error = Some(format!("Could not open working file · {err:#}"));
+        }
+        cx.notify();
+      });
+    })
+    .detach();
   }
 
   pub fn library(&self) -> Vec<Id> {
@@ -451,6 +562,34 @@ impl Review {
       }
       #[cfg(feature = "visual-tests")]
       PointerTest { .. } | KeyTest { .. } => bail!("gestures require a hidden test window"),
+      #[cfg(feature = "visual-tests")]
+      OpenTest { file } => {
+        ensure!(
+          self.offscreen,
+          "opening a test fixture requires a hidden window"
+        );
+        let name = std::path::Path::new(&file);
+        ensure!(
+          name.file_name() == Some(name.as_os_str())
+            && name.extension().is_some_and(|e| e == "changes"),
+          "choose a sibling test working file"
+        );
+        let parent = self
+          .sessions
+          .read()
+          .map_err(|_| anyhow::anyhow!("session unavailable"))?
+          .working
+          .as_ref()
+          .and_then(|p| p.parent())
+          .context("missing fixture directory")?
+          .to_owned();
+        let target = parent.join(file);
+        ensure!(
+          target.symlink_metadata()?.file_type().is_file(),
+          "expected a regular fixture"
+        );
+        self.switch_document(Document::discover(&target)?)?;
+      }
       #[cfg(feature = "visual-tests")]
       WindowFrame {} => {
         ensure!(self.offscreen, "readback requires a hidden test window");

@@ -1,0 +1,317 @@
+//! Local presentation settings live in a separate file. No workspace
+//! operation changes the working document, its history or any original.
+use crate::{
+  model::{Mode, Model, Scope},
+  timeline::Viewport,
+};
+use anyhow::{Context, Result, ensure};
+use review_agent::Session;
+use review_core::{Id, Time};
+use review_media::MediaRoot;
+use review_render::Observer;
+use review_store::{History, WorkingCopy};
+use serde::{Deserialize, Serialize};
+use std::{
+  fs,
+  io::Write,
+  path::{Path, PathBuf},
+};
+use uuid::Uuid;
+
+pub struct Document {
+  pub session: Session,
+  pub work: WorkingCopy,
+  pub model: Model,
+  pub media: MediaRoot,
+}
+
+impl Document {
+  pub fn open(
+    working: &Path,
+    project: Option<&Path>,
+    root: Option<&Path>,
+    sequence: Option<Id>,
+  ) -> Result<Self> {
+    let working = working.canonicalize()?;
+    let project = project.map(Path::canonicalize).transpose()?;
+    let root = root
+      .unwrap_or_else(|| working.parent().unwrap())
+      .canonicalize()?;
+    let media = MediaRoot::new(&root)?;
+    let work = WorkingCopy::open(&working)?;
+    let history = project.as_deref().map(History::open).transpose()?;
+    let model = Model::open(work.state()?, history, sequence)?;
+    let session = Session {
+      working: Some(working),
+      project,
+      media_root: Some(root),
+      output: None,
+    };
+    Ok(Self {
+      session,
+      work,
+      model,
+      media,
+    })
+  }
+
+  /// The picker identifies a working file. Attach only a unique matching
+  /// sibling history and otherwise keep the copy detached and usable.
+  pub fn discover(working: &Path) -> Result<Self> {
+    let mut doc =
+      Self::open(working, None, None, None).context("Choose a V2 working file (.changes)")?;
+    let root = doc.session.media_root.as_ref().unwrap();
+    let histories = fs::read_dir(root)?
+      .flatten()
+      .map(|entry| entry.path())
+      .filter(|path| path.extension().is_some_and(|e| e == "review"))
+      .filter_map(|path| {
+        let history = History::open(&path).ok()?;
+        let info = history.info().ok()?;
+        (info.project == doc.model.status.project
+          && info.revisions.iter().any(|r| r.id == doc.model.status.base))
+        .then_some((path, history, info))
+      })
+      .take(2)
+      .collect::<Vec<_>>();
+    if histories.len() == 1 {
+      let (path, history, info) = histories.into_iter().next().unwrap();
+      doc.session.project = Some(path);
+      doc.model.history = Some(history);
+      doc.model.info = Some(info);
+    }
+    Ok(doc)
+  }
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Selection {
+  working_id: Uuid,
+  sequence: Option<Id>,
+  placement: Option<Id>,
+  local: Time,
+  sequence_at: Time,
+  source: Option<Id>,
+  source_at: Time,
+  scope: Scope,
+  mode: Mode,
+  observer: [f64; 3],
+  viewport: [f32; 2],
+  panels: [bool; 3],
+  muted: bool,
+  looping: bool,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Workspace {
+  working: PathBuf,
+  project: Option<PathBuf>,
+  media_root: Option<PathBuf>,
+  #[serde(skip_serializing_if = "Option::is_none")]
+  initial_at: Option<Time>,
+  selection: Option<Selection>,
+}
+
+#[derive(Clone, Copy, Default)]
+pub struct Preferences {
+  pub viewport: Viewport,
+  pub panels: Option<[bool; 3]>,
+  pub muted: bool,
+  pub looping: bool,
+}
+
+pub fn read(path: &Path) -> Result<(Document, Preferences)> {
+  ensure!(
+    path.extension().is_some_and(|e| e == "workspace"),
+    "expected a .workspace file"
+  );
+  let base = path.parent().context("workspace needs a parent folder")?;
+  let state: Workspace = serde_json::from_slice(&fs::read(path)?)?;
+  let working = base.join(&state.working);
+  let project = state.project.map(|p| base.join(p)).filter(|p| p.is_file());
+  let root = state
+    .media_root
+    .map(|p| base.join(p))
+    .filter(|p| p.is_dir());
+  let mut doc = Document::open(&working, project.as_deref(), root.as_deref(), None)?;
+  let mut prefs = Preferences::default();
+  if let Some(at) = state.initial_at {
+    doc.model.seek(at);
+  }
+  if let Some(s) = state.selection
+    && s.working_id == doc.model.status.id
+  {
+    let m = &mut doc.model;
+    if let Some(id) = s.sequence
+      && m.project.sequence(&id).is_ok()
+    {
+      m.select_sequence(id)?;
+    }
+    let time = s
+      .placement
+      .and_then(|id| m.cuts.iter().find(|cut| cut.placement == id))
+      .and_then(|cut| {
+        let local = if s.local < cut.span.duration {
+          s.local
+        } else {
+          Time::ZERO
+        };
+        cut.span.start.plus(local).ok()
+      })
+      .unwrap_or(s.sequence_at);
+    m.seek(time);
+    if let Some(id) = s.source
+      && m.select_source(Some(id)).is_ok()
+    {
+      m.seek(s.source_at);
+    }
+    m.scope = s.scope;
+    m.mode = s.mode;
+    let [yaw, pitch, zoom] = s.observer;
+    if yaw.abs() <= 85. && pitch.abs() <= 80. && (0.1..=8.).contains(&zoom) {
+      m.observer = Observer { yaw, pitch, zoom };
+    }
+    prefs = Preferences {
+      viewport: Viewport::new(s.viewport[0], s.viewport[1]).unwrap_or_default(),
+      panels: Some(s.panels),
+      muted: s.muted,
+      looping: s.looping,
+    };
+  }
+  Ok((doc, prefs))
+}
+
+pub fn save(path: &Path, session: &Session, m: &Model, prefs: Preferences) -> Result<()> {
+  ensure!(
+    path.extension().is_some_and(|e| e == "workspace"),
+    "expected a .workspace file"
+  );
+  let parent = path
+    .parent()
+    .context("workspace needs a directory")?
+    .canonicalize()?;
+  let relative = |p: &PathBuf| p.strip_prefix(&parent).unwrap_or(p).to_owned();
+  let selection = Selection {
+    working_id: m.status.id,
+    sequence: m.sequence.clone(),
+    placement: m.cut().map(|c| c.placement.clone()),
+    local: m
+      .cut()
+      .and_then(|c| m.at.minus(c.span.start).ok())
+      .unwrap_or_default(),
+    sequence_at: m.at,
+    source: m.source.clone(),
+    source_at: m.current(),
+    scope: m.scope,
+    mode: m.mode,
+    observer: [m.observer.yaw, m.observer.pitch, m.observer.zoom],
+    viewport: [prefs.viewport.zoom, prefs.viewport.start],
+    panels: prefs.panels.unwrap_or([true, true, false]),
+    muted: prefs.muted,
+    looping: prefs.looping,
+  };
+  let workspace = Workspace {
+    working: relative(session.working.as_ref().context("no working file")?),
+    project: session.project.as_ref().map(relative),
+    media_root: session.media_root.as_ref().map(relative),
+    initial_at: None,
+    selection: Some(selection),
+  };
+  let mut file = tempfile::NamedTempFile::new_in(parent)?;
+  serde_json::to_writer_pretty(&mut file, &workspace)?;
+  writeln!(file)?;
+  file.as_file().sync_all()?;
+  file.persist(path)?;
+  Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+  use review_core::{Edit, Project};
+  use review_store::Actor;
+  use serde_json::json;
+
+  fn id(s: &str) -> Id {
+    s.parse().unwrap()
+  }
+  fn fixture() -> Result<Vec<Edit>> {
+    let size = json!({"width":1920,"height":1080});
+    let edits = json!([
+      {"op":"create","id":"art","name":"Still","object":{"kind":"media","path":"ridge.png","media":{"kind":"image","size":size}}},
+      {"op":"create","id":"shot","name":"Shot","object":{"kind":"shot","size":size,"duration":{"ticks":3,"scale":1},"source":"art"}},
+      {"op":"create","id":"film","name":"Main","object":{"kind":"sequence","size":size,"frame_duration":{"ticks":1,"scale":24},
+        "shots":[{"id":"one","shot":"shot"},{"id":"two","shot":"shot"},{"id":"three","shot":"shot"}]}},
+    ]);
+    let batch: Vec<Edit> = serde_json::from_value(edits)?;
+    Project::default().edit(&batch)?;
+    Ok(batch)
+  }
+
+  #[test]
+  fn preserve_the_second_instance_across_reorder_live_and_after_reopen() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let root = dir.path().canonicalize()?;
+    let path = root.join("cut.review");
+    let working = root.join("take.changes");
+    let workspace = root.join("last.workspace");
+    let history = History::create(&path)?;
+    let work = history.checkout(history.head(&id("main"))?, &working)?;
+    let state = work.apply(work.status()?.token, Actor::Agent, &fixture()?)?;
+    fs::write(
+      &workspace,
+      br#"{"working":"take.changes","initial_at":{"ticks":4,"scale":1}}"#,
+    )?;
+    assert_eq!(read(&workspace)?.0.model.at, Time::millis(4000));
+    let mut doc = Document::discover(&working)?;
+    assert!(doc.model.history.is_some());
+    let m = &mut doc.model;
+    m.seek(Time::millis(4125));
+    assert_eq!(m.cut().unwrap().placement, id("two"));
+    m.mode = Mode::Scene;
+    m.observer.yaw = 65.;
+    m.select_source(Some(id("art")))?;
+    let prefs = Preferences {
+      viewport: Viewport::new(4., 0.36)?,
+      muted: true,
+      looping: true,
+      panels: Some([false, true, true]),
+    };
+    let before = fs::read(&working)?;
+    save(&workspace, &doc.session, m, prefs)?;
+    assert!(!fs::read_to_string(&workspace)?.contains(root.to_str().unwrap()));
+    assert!(before == fs::read(&working)?);
+    let update = work.apply(
+      state.status.token,
+      Actor::Agent,
+      &[Edit::Reorder {
+        id: id("film"),
+        order: ["three", "one", "two"].map(id).into(),
+      }],
+    )?;
+    let expected = Time::millis(7125);
+    m.refresh(update, Some(history.info()?))?;
+    assert_eq!(m.at, expected);
+    assert_eq!(m.source, Some(id("art")));
+    let unchanged = fs::read(&working)?;
+    let (saved, settings) = read(&workspace)?;
+    assert_eq!(saved.model.at, expected);
+    assert_eq!(saved.model.source, Some(id("art")));
+    assert_eq!(saved.model.mode, Mode::Scene);
+    assert_eq!(saved.model.observer.yaw, 65.);
+    assert_eq!(settings.panels, prefs.panels);
+    assert_eq!(settings.viewport, prefs.viewport);
+    assert!(settings.muted && settings.looping);
+    assert!(unchanged == fs::read(&working)?);
+    assert!(save(&working, &doc.session, m, prefs).is_err());
+    fs::copy(&path, root.join("duplicate.review"))?;
+    assert!(Document::discover(&working)?.model.history.is_none());
+    fs::rename(&path, root.join("away"))?;
+    let (detached, _) = read(&workspace)?;
+    assert_eq!(detached.model.at, expected);
+    assert!(detached.model.history.is_none());
+    Ok(())
+  }
+}

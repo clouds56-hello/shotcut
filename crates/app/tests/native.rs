@@ -291,6 +291,31 @@ fn review_in_one_hidden_monitor_and_follow_agent_changes() -> Result<()> {
   app.wait(|v| {
     v["token"] == json!(previous.status.token) && v["at"] == json!({"ticks":7,"scale":1})
   })?;
+  // A failed picker result does not detach the agent. An explicit successful
+  // open moves all four surfaces and subsequent requests to the chosen copy.
+  let saved = app.send(json!({"op":"status"}))?;
+  fs::write(project.join("invalid.changes"), b"unreadable")?;
+  assert!(
+    app
+      .send(json!({"op":"open_test","file":"invalid.changes"}))
+      .is_err()
+  );
+  assert_eq!(app.send(json!({"op":"status"}))?, saved);
+  let versions = review_store::History::open(&history)?;
+  let assembly = versions.info()?.checkpoints[&"assembly".parse().unwrap()];
+  let other = versions.checkout(assembly, project.join("alternative.changes"))?;
+  app.send(json!({"op":"open_test","file":"alternative.changes"}))?;
+  let opened = app.ready()?;
+  assert_eq!(opened["base"], json!(assembly));
+  assert_eq!(opened["placement"], "dawn");
+  assert_eq!(opened["token"], json!(other.status()?.token));
+  assert_eq!(app.send(json!({"op":"status"}))?["token"], opened["token"]);
+  let rejected = call(
+    &app.socket,
+    &serde_json::to_vec(&json!({"op":"undo","token":saved["token"]}))?,
+  )?;
+  assert_eq!(rejected.error.unwrap()["code"], "stale_working_copy");
+  assert_eq!(json!(external.status()?.token), saved["token"]);
   app.quit()?;
   let small = Hidden::open(&dir, &project, 860, 560, &out)?;
   small.send(seek(5, 1))?;

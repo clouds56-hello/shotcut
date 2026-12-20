@@ -6,12 +6,14 @@ use review_agent::{Response, Session, transport::Server};
 use review_core::{Id, Time};
 use serde::Deserialize;
 use serde_json::{Value, json};
+use std::sync::{Arc, RwLock};
 use std::{
   path::Path,
   sync::mpsc::{self, Receiver, SyncSender},
   time::{Duration, Instant},
 };
 use uuid::Uuid;
+pub type Sessions = Arc<RwLock<Session>>;
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
@@ -77,6 +79,10 @@ pub enum Action {
   #[cfg(feature = "visual-tests")]
   WindowFrame {},
   #[cfg(feature = "visual-tests")]
+  OpenTest {
+    file: String,
+  },
+  #[cfg(feature = "visual-tests")]
   PointerTest {
     from: [f32; 2],
     to: Option<[f32; 2]>,
@@ -116,7 +122,7 @@ pub fn result(result: Result<Value>) -> Response {
 
 pub fn listen(
   path: Option<&Path>,
-  session: Session,
+  sessions: Sessions,
 ) -> Result<(Option<Server>, Receiver<Pending>)> {
   let (tx, rx) = mpsc::channel();
   let Some(path) = path else {
@@ -124,6 +130,11 @@ pub fn listen(
   };
   let server = Server::bind(path, move |bytes| {
     let Ok(action) = serde_json::from_slice::<Action>(bytes) else {
+      // Select one immutable binding per request. Opening another document
+      // cannot retarget an operation already accepted by this socket.
+      let Ok(session) = sessions.read().map(|s| s.clone()) else {
+        return error("session unavailable");
+      };
       return session.respond(bytes);
     };
     let (reply, answer) = mpsc::sync_channel(1);

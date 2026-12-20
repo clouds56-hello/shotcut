@@ -40,3 +40,16 @@ A rolling queue can prepare up to eight future pictures or four pairs across a c
 Test input dispatch uses the hidden GPUI window directly. Input simulation and scene capture require both the visual test feature and an inactive, invisible test window. No operating system input is synthesized.
 
 When opening a different working file, update the browser, inspector, timeline, media root and the agent's active session together. A failed open must retain the previous session. Keep local window preferences in a separate workspace file. On relaunch, use the saved sequence, placement, local time and observer where available. Never infer an edit, new working copy or release from opening a window. A disconnected history must not invalidate the working file.
+
+Use the folder button or Command-O to open another working file. The picker attaches a sibling history only if a single project matches both project ID and base revision. An explicit `--project` selects a history when more than one is available. Saving local navigation requires a separate `.workspace` file. A minimal example follows.
+
+```json
+{
+  "working": "take.changes",
+  "project": "first-light.review",
+  "media_root": ".",
+  "initial_at": {"ticks": 5, "scale": 1}
+}
+```
+
+Relative paths start at the workspace directory. On normal close, the selected placement and local time replace the initial position. A missing placement falls back to the saved time on the sequence. The offscreen process never saves a workspace.

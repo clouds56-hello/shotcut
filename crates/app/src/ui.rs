@@ -136,6 +136,19 @@ impl Review {
         },
       ))
       .child(rule())
+      .child(
+        icon(
+          "open-work",
+          Icon::Folder,
+          if self.opening {
+            "Opening working file…"
+          } else {
+            "Open working file    ⌘O"
+          },
+          self.opening,
+        )
+        .on_click(cx.listener(|v, _, _, cx| v.choose_working(cx))),
+      )
       .child(identity);
     if let Some(id) = &m.sequence
       && let Ok(seq) = m.project.sequence(id)
@@ -249,6 +262,10 @@ impl Review {
   fn keyboard(&mut self, event: &gpui::KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
     let key = event.keystroke.key.as_str();
     let cmd = event.keystroke.modifiers.platform;
+    if cmd && key == "o" {
+      self.choose_working(cx);
+      return;
+    }
     if cmd && key == "q" {
       cx.quit();
       return;
