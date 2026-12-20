@@ -36,6 +36,12 @@ Each row requires implementation, integration, a review of the actual result, an
 
 Run a synthetic reference test through the same GPU passes as preview. Then decode a 4K recording, animate a translucent mesh and apply multiple passes. Present in a hidden GPUI window and encode output. Measure dropped frames, time to first picture after seeking, GPU and CPU copies, memory and color or alpha differences. Stress a cut while playback is busy. Aim for real-time 1080p60 on simple material and responsive reduced-resolution playback on heavy scenes. Treat these as targets until measured. If the native surface bridge is too costly, isolate a Metal-specific path without changing the editing model.
 
+### Reproduce the worker measurement
+
+Run `cargo run --release --locked -p review-media --example profile` on macOS with Metal and FFmpeg. A temporary four-second 4K60 H.264 recording drives two 1920 × 1080 comparisons. One uses a direct shot. The other adds a moving transparent mesh and two ordered image effects. Both cut backward halfway through the same recording. Each run reports setup, first picture, 238 continuous frames, the cut and 24 non-sequential seeks. The frame budget is 1/60 second.
+
+Timing includes evaluation, file access, native decoding, GPU composition and delivery of a completed Core Video surface. No window, display refresh, audio, capture readback or encoder is included. A frame over budget is a slow request. Whether it leads to a visible drop depends on the player's queue and clock. Keep the chosen frame exact for off-grid requests and long variable-rate holds when optimizing seeks.
+
 ## Reuse decisions
 
 The frozen Git tag is the source for selective extraction. The [reuse policy](../AGENTS.md) applies before importing anything.

@@ -1,0 +1,217 @@
+//! Measure an actual preview worker up to the handoff of a completed
+//! IOSurface. There is no UI, display refresh, pixel readback or file export.
+use anyhow::{Result, ensure};
+use review_core::*;
+use review_media::{Engine, MediaRoot};
+use std::{path::Path, process::Command, time::Instant};
+
+const HD: Size = Size {
+  width: 1920,
+  height: 1080,
+};
+const END: Time = Time::seconds(4);
+
+fn id(name: &str) -> Id {
+  name.parse().unwrap()
+}
+
+fn create(name: &str, object: Object) -> Edit {
+  Edit::Create {
+    id: id(name),
+    name: name.into(),
+    object,
+  }
+}
+
+fn fixture(dir: &Path) -> Result<MediaRoot> {
+  let status = Command::new("ffmpeg")
+    .args([
+      "-v",
+      "error",
+      "-f",
+      "lavfi",
+      "-i",
+      "testsrc2=size=3840x2160:rate=60:duration=4",
+      "-c:v",
+      "libx264",
+      "-threads",
+      "4",
+      "-pix_fmt",
+      "yuv420p",
+      "-g",
+      "60",
+      "-preset",
+      "ultrafast",
+      "-crf",
+      "20",
+    ])
+    .arg(dir.join("source.mp4"))
+    .status()?;
+  ensure!(status.success(), "could not generate the test pattern");
+  image::RgbaImage::from_fn(512, 512, |x, y| {
+    let dx = x as f32 - 256.;
+    let dy = y as f32 - 256.;
+    image::Rgba([40, 194, 233, (248.0 - dx.hypot(dy)).clamp(0., 130.) as u8])
+  })
+  .save(dir.join("overlay.png"))?;
+  MediaRoot::new(dir)
+}
+
+fn project(root: &MediaRoot, layered: bool) -> Result<Project> {
+  let plane = |name: &str| Layer {
+    id: id(name),
+    source: id(name),
+    span: Span {
+      start: Time::ZERO,
+      duration: END,
+    },
+    offset: Time::ZERO,
+    transform: Transform::full(HD),
+    opacity: 1.,
+    visible: true,
+    mesh: None,
+    motion: None,
+  };
+  let mut front = plane("overlay");
+  front.transform.width = 720.;
+  front.transform.height = 720.;
+  front.mesh = Some(Mesh {
+    columns: 3,
+    rows: 3,
+    amount: 0.,
+    offsets: (0..9)
+      .map(|i| if i == 4 { [0.23, -0.18] } else { [0., 0.] })
+      .collect(),
+  });
+  front.motion = Some(Motion::Inline {
+    animation: Animation {
+      duration: END,
+      channels: [(Property::Deformation, 0., 1.), (Property::X, -600., 600.)]
+        .map(|(property, start, end)| Channel {
+          property,
+          keys: [(Time::ZERO, start), (END, end)]
+            .map(|(at, value)| Key {
+              at,
+              value,
+              easing: Easing::Smooth,
+            })
+            .into(),
+        })
+        .into(),
+    },
+  });
+  let shot = |offset| {
+    Object::Shot(Shot {
+      source: id(if layered { "scene" } else { "video" }),
+      size: HD,
+      duration: Time::seconds(2),
+      offset,
+      camera: Camera::default(),
+      motion: None,
+      post: if layered {
+        vec![
+          Effect::Exposure { stops: -0.25 },
+          Effect::Contrast { amount: 1.1 },
+        ]
+      } else {
+        vec![]
+      },
+    })
+  };
+  Ok(
+    Project::default().edit(&[
+      create("video", Object::Media(root.import("source.mp4", false)?)),
+      create("overlay", Object::Media(root.import("overlay.png", false)?)),
+      create(
+        "scene",
+        Object::Scene2D(Scene2D {
+          size: HD,
+          duration: END,
+          layers: vec![plane("video"), front],
+        }),
+      ),
+      // This cut forces a backward seek in the same long-GOP decoder.
+      create("late", shot(Time::seconds(2))),
+      create("early", shot(Time::ZERO)),
+      create(
+        "film",
+        Object::Sequence(Sequence {
+          size: HD,
+          frame_duration: Time::new(1, 60)?,
+          shots: ["late", "early"]
+            .map(|s| Placement {
+              id: id(s),
+              shot: id(s),
+            })
+            .into(),
+          audio: vec![],
+        }),
+      ),
+    ])?,
+  )
+}
+
+fn stats(label: &str, mut times: Vec<f64>) {
+  let n = times.len();
+  let average = times.iter().sum::<f64>() / n as f64;
+  let over = times.iter().filter(|t| **t > 1000. / 60.).count();
+  times.sort_by(f64::total_cmp);
+  let p = |percent: usize| times[(n * percent).div_ceil(100) - 1];
+  println!(
+    "{label}: n={n} mean_ms={average:.2} p50_ms={:.2} p95_ms={:.2} p99_ms={:.2} max_ms={:.2} over_frame_budget={over}",
+    p(50),
+    p(95),
+    p(99),
+    p(100)
+  );
+}
+
+fn measure(root: MediaRoot, layered: bool) -> Result<()> {
+  let project = project(&root, layered)?;
+  let seq = id("film");
+  let start = Instant::now();
+  let mut engine = Engine::new(root)?;
+  let setup = start.elapsed().as_secs_f64() * 1000.;
+  let mut present = |i: u64| -> Result<f64> {
+    let start = Instant::now();
+    let frame = project.frame(&seq, Time::new(i, 60)?)?;
+    let rendered = engine.render(&project, &frame, HD)?;
+    let surface = engine.display.preview(engine.renderer.gpu(), &rendered)?;
+    std::hint::black_box(surface);
+    Ok(start.elapsed().as_secs_f64() * 1000.)
+  };
+  let first = present(0)?;
+  let mut continuous = vec![];
+  let mut cut = 0.;
+  for i in 1..240 {
+    let ms = present(i)?;
+    if i == 120 {
+      cut = ms
+    } else {
+      continuous.push(ms);
+    }
+  }
+  let mut seeks = vec![];
+  for i in 0..24 {
+    seeks.push(present((i * 83 + 55) % 240)?);
+  }
+  let label = if layered {
+    "mesh and two image passes"
+  } else {
+    "direct"
+  };
+  println!(
+    "{label}: setup_ms={setup:.2} first_ms={first:.2} cut_ms={cut:.2} intermediate_textures={}",
+    engine.renderer.target_allocations()
+  );
+  stats("continuous", continuous);
+  stats("seek", seeks);
+  Ok(())
+}
+
+fn main() -> Result<()> {
+  let dir = tempfile::tempdir()?;
+  let root = fixture(dir.path())?;
+  measure(root.clone(), false)?;
+  measure(root, true)
+}
