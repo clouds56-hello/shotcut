@@ -9,6 +9,8 @@ publish = false
 
 [workspace.dependencies]
 review-core = { path = "crates/core" }
+review-store = { path = "crates/store" }
+clap = { version = "4", features = ["derive"] }
 rusqlite = { version = "0.43", features = ["bundled", "uuid"] }
 uuid = { version = "1", features = ["v4", "serde"] }
 tempfile = "3"

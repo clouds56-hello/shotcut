@@ -1,6 +1,65 @@
 # Agent and testing guide
 
-The agent is a client of the headless editor. The native viewer consumes the same state and changes. Protocol examples belong here as their implementations land.
+Build the standalone client with `cargo build -p review-agent`. It accepts a single JSON request as an argument or on standard input, prints one JSON reply and exits nonzero on error. A success contains `ok` and `data`. Failures carry `ok: false` and an `error` with a code and message. File paths are supplied by the caller outside the request.
+
+## Try an independent edit
+
+Use an unused directory and run these commands from the repository root with `jq` installed.
+
+```sh
+set -eu
+mkdir -p local
+demo=$(mktemp -d local/first-edit.XXXXXX)
+edit_cut() {
+  target/debug/review-agent --project "$demo/cut.review" --working "$demo/take.changes" "$@"
+}
+base=$(edit_cut '{"op":"init"}' | jq -r .data.branches.main)
+token=$(edit_cut "{\"op\":\"checkout\",\"revision\":\"$base\"}" | jq -r .data.token)
+edit_cut <<JSON
+{
+  "op": "apply",
+  "token": "$token",
+  "edits": [
+    {"op":"create","id":"art","name":"Art","object":{"kind":"media","path":"art.png","media":{"kind":"image","size":{"width":640,"height":360}}}},
+    {"op":"create","id":"wide","name":"Wide","object":{"kind":"shot","source":"art","size":{"width":640,"height":360},"duration":{"ticks":2,"scale":1}}},
+    {"op":"create","id":"film","name":"Film","object":{"kind":"sequence","size":{"width":640,"height":360},"frame_duration":{"ticks":1001,"scale":30000},"shots":[{"id":"opening","shot":"wide"}]}}
+  ]
+}
+JSON
+edit_cut '{"op":"frame","sequence":"film","at":{"ticks":1,"scale":2}}'
+edit_cut '{"op":"diff"}'
+token=$(edit_cut '{"op":"status"}' | jq -r .data.token)
+edit_cut "{\"op\":\"publish\",\"token\":\"$token\",\"branch\":\"main\",\"message\":\"Opening shot\"}"
+edit_cut '{"op":"history"}'
+```
+
+The example exercises an offline image reference. Frame evaluation returns a render plan and source times. Media decoding is a separate operation. Use fractional seconds for all times. Ranges include the in point and exclude the out point. The first sample has time `{"ticks":0,"scale":1}`.
+
+## Commands
+
+| Operation | Required fields | Result |
+| --- | --- | --- |
+| `init`, `history` | none | Create a new project or read its branches, checkpoints and revision metadata |
+| `checkout` | `revision` | Create a new working file at the exact revision, returning its status |
+| `branch`, `checkpoint` | `name`, `revision` | Create a new reference |
+| `status`, `state` | none | Read a working token and cursor flags, or include the full project |
+| `events` | optional `after` generation | Accepted operations, actors and changed IDs in generation order |
+| `object`, `uses` | `id` | Read a named object or the IDs that refer to it directly |
+| `cuts` | `sequence` | Ordered placements with exact intervals |
+| `frame`, `picture` | `sequence` or `shot`, plus `at` | Evaluate a sequence frame or a shot at local time |
+| `diff` | optional `revision` | Changes from the selected revision or working base to the current state |
+| `apply` | `token`, `edits` | Apply an ordered batch and return the new status |
+| `undo`, `redo` | `token` | Move one batch through persistent local history |
+| `restore` | `token`, `revision`, `objects` | Restore specified object IDs as an undoable batch |
+| `publish` | `token`, `branch`, `message` | Add a revision, advance the checked branch and reset the working base |
+
+Add a `revision` UUID to `state`, `object`, `uses`, `cuts`, `frame` or `picture` for a read-only historical query. Choose the project with `--project` and the working file with `--working`. Detached editing requires only the working file. Checkout and publication require both. See [file semantics](history.md).
+
+The [typed edits](../crates/core/src/edit.rs) include `create`, `replace`, `rename`, `remove`, `set_camera`, `set_post`, `set_transform`, `set_visibility` and `reorder`. Replace accepts a complete [object](../crates/core/src/model.rs) of the existing kind. Reorder accepts every placement ID exactly once. Set visibility explicitly changes a scene. Temporary preview visibility belongs to the viewer alone.
+
+Every accepted write rotates the working token. On `stale_working_copy`, read the current state and reconcile the changes before retrying. On `branch_moved`, the working file is intact. An explicit branch from its base can receive the alternative. After a timeout, read status and events to learn whether the operation took effect.
+
+On macOS, `--socket PATH` addresses a running server instead of local file arguments. Use a private directory with mode 0700, an unused socket name and a path without symbolic links. The server accepts one newline-delimited JSON request per connection, limits it to 16 MiB and checks the peer. Large media and preview frames stay out of JSON.
 
 ## Test the native workflow
 

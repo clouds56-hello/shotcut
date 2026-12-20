@@ -1,0 +1,69 @@
+use super::{Result, Value, json};
+use review_store::Error as Store;
+use serde::{Deserialize, Serialize};
+
+#[derive(Debug, thiserror::Error)]
+pub enum Error {
+  #[error("request exceeds the size limit")]
+  TooLarge,
+  #[error("missing {0} for this operation")]
+  Path(&'static str),
+  #[error(transparent)]
+  Request(serde_json::Error),
+  #[error(transparent)]
+  Format(#[from] serde_json::Error),
+  #[error(transparent)]
+  Edit(#[from] review_core::Error),
+  #[error(transparent)]
+  Store(#[from] Store),
+  #[error(transparent)]
+  Io(#[from] std::io::Error),
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct Response {
+  pub ok: bool,
+  #[serde(skip_serializing_if = "Option::is_none")]
+  pub data: Option<Value>,
+  #[serde(skip_serializing_if = "Option::is_none")]
+  pub error: Option<Value>,
+}
+
+impl From<Result<Value>> for Response {
+  fn from(result: Result<Value>) -> Self {
+    match result {
+      Ok(data) => Self {
+        ok: true,
+        data: Some(data),
+        error: None,
+      },
+      Err(err) => {
+        let mut info = match &err {
+          Error::Store(Store::Stale { current }) => {
+            json!({"code":"stale_working_copy","current":current})
+          }
+          Error::Store(Store::BranchMoved { branch, base, head }) => {
+            json!({"code":"branch_moved","branch":branch,"base":base,"head":head})
+          }
+          Error::Store(Store::Unrelated) => json!({"code":"wrong_project"}),
+          Error::Store(Store::Clean) => json!({"code":"no_changes"}),
+          Error::Store(Store::NoStep(_)) => json!({"code":"no_step"}),
+          Error::Store(Store::Edit(_)) | Error::Edit(_) => json!({"code":"invalid_edit"}),
+          Error::Store(Store::Revision(_) | Store::Branch(_)) => {
+            json!({"code":"unknown_reference"})
+          }
+          Error::Store(_) => json!({"code":"document_error"}),
+          Error::TooLarge | Error::Request(_) | Error::Path(_) => json!({"code":"invalid_request"}),
+          Error::Format(_) => json!({"code":"encoding_error"}),
+          Error::Io(_) => json!({"code":"io_error"}),
+        };
+        info["message"] = Value::String(err.to_string());
+        Self {
+          ok: false,
+          error: Some(info),
+          data: None,
+        }
+      }
+    }
+  }
+}

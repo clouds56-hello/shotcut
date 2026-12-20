@@ -1,0 +1,57 @@
+use clap::Parser;
+use review_agent::{Error, MAX_REQUEST, Response, Session};
+use std::{
+  io::{self, Read, Write},
+  path::PathBuf,
+  process::ExitCode,
+};
+
+#[derive(Parser)]
+#[command(version, about = "Run a Clip Review editing or inspection command")]
+struct Args {
+  /// Project history file.
+  #[arg(long)]
+  project: Option<PathBuf>,
+  /// Portable working file.
+  #[arg(long)]
+  working: Option<PathBuf>,
+  /// Contact an existing viewer using its private local socket.
+  #[cfg(target_os = "macos")]
+  #[arg(long,conflicts_with_all=["project","working"])]
+  socket: Option<PathBuf>,
+  /// One JSON request. Omit to read it from standard input.
+  request: Option<String>,
+}
+
+fn main() -> ExitCode {
+  let args = Args::parse();
+  let session = Session {
+    project: args.project,
+    working: args.working,
+  };
+  let respond = |request: &[u8]| {
+    #[cfg(target_os = "macos")]
+    if let Some(path) = &args.socket {
+      return review_agent::transport::call(path, request)
+        .unwrap_or_else(|e| Response::from(Err(Error::Io(e))));
+    }
+    session.respond(request)
+  };
+  let response = if let Some(request) = args.request {
+    respond(request.as_bytes())
+  } else {
+    let mut buf = Vec::new();
+    match io::stdin()
+      .take((MAX_REQUEST + 1) as u64)
+      .read_to_end(&mut buf)
+    {
+      Ok(_) => respond(&buf),
+      Err(e) => Response::from(Err(Error::Io(e))),
+    }
+  };
+  let mut out = io::stdout().lock();
+  if serde_json::to_writer(&mut out, &response).is_err() || writeln!(out).is_err() || !response.ok {
+    return ExitCode::FAILURE;
+  }
+  ExitCode::SUCCESS
+}

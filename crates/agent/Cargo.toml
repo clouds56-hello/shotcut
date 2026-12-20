@@ -1,0 +1,20 @@
+[package]
+name = "review-agent"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+clap.workspace = true
+review-core.workspace = true
+review-store.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+uuid.workspace = true
+
+[target.'cfg(target_os = "macos")'.dependencies]
+rustix = { version = "1", features = ["event", "fs"] }
+
+[dev-dependencies]
+tempfile.workspace = true
