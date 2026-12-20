@@ -40,6 +40,15 @@ pub enum Edit {
     layer: Id,
     visible: bool,
   },
+  SetTransition {
+    id: Id,
+    placement: Id,
+    transition: Option<crate::Transition>,
+  },
+  SetAudio {
+    id: Id,
+    audio: Vec<crate::Sound>,
+  },
   Reorder {
     id: Id,
     order: Vec<Id>,
@@ -208,6 +217,27 @@ impl Project {
           Edit::SetVisibility { visible, .. } => item.visible = *visible,
           _ => unreachable!(),
         }
+      }
+      Edit::SetTransition {
+        id,
+        placement,
+        transition,
+      } => {
+        let Object::Sequence(seq) = &mut self.mutable(id)?.object else {
+          return Err(invalid(id, "expected a sequence"));
+        };
+        let p = seq
+          .shots
+          .iter_mut()
+          .find(|p| p.id == *placement)
+          .ok_or_else(|| invalid(id, format!("unknown placement '{placement}'")))?;
+        p.transition.clone_from(transition);
+      }
+      Edit::SetAudio { id, audio } => {
+        let Object::Sequence(seq) = &mut self.mutable(id)?.object else {
+          return Err(invalid(id, "expected a sequence"));
+        };
+        seq.audio.clone_from(audio);
       }
       Edit::Reorder { id, order } => {
         let Object::Sequence(seq) = &mut self.mutable(id)?.object else {

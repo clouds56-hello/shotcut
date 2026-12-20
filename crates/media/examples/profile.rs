@@ -140,6 +140,7 @@ fn project(root: &MediaRoot, layered: bool) -> Result<Project> {
           frame_duration: Time::new(1, 60)?,
           shots: ["late", "early"]
             .map(|s| Placement {
+              transition: None,
               id: id(s),
               shot: id(s),
             })

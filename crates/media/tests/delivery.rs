@@ -48,6 +48,7 @@ fn cut(root: &Path) -> Result<Project> {
       }),
     );
     shots.push(Placement {
+      transition: None,
       id: id(name),
       shot: id(&shot),
     });
@@ -212,6 +213,7 @@ fn writer_keeps_both_encoders_moving_beyond_the_initial_buffers() -> Result<()> 
   for i in 0..11 {
     for shot in ["red", "green"] {
       film.shots.push(Placement {
+        transition: None,
         id: id(&format!("{shot}-{i}")),
         shot: id(&format!("s-{shot}")),
       });
@@ -235,5 +237,75 @@ fn writer_keeps_both_encoders_moving_beyond_the_initial_buffers() -> Result<()> 
   assert_eq!((movie.frames, movie.samples), (264, 528000));
   let mut movie = Video::open(&path)?;
   assert!(energy(&movie.audio(510000, 12000)?) > 0.03);
+  Ok(())
+}
+
+#[test]
+fn decoded_transitions_and_music_match_the_frame_schedule() -> Result<()> {
+  let dir = tempfile::tempdir()?;
+  let base = cut(dir.path())?;
+  let root = MediaRoot::new(dir.path())?;
+  let seq = id("film");
+  let mut film = base.sequence(&seq)?.clone();
+  film.frame_duration = Time::millis(25);
+  let entry = |from: &str, blend: Blend| {
+    Some(Transition {
+      from: id(from),
+      duration: Time::millis(250),
+      blend,
+      easing: Easing::Linear,
+    })
+  };
+  film.shots[1].transition = entry("red", Blend::Dissolve);
+  film.shots.push(Placement {
+    id: id("return"),
+    shot: id("s-red"),
+    transition: entry(
+      "green",
+      Blend::Wipe {
+        direction: Direction::Right,
+        feather: 0.,
+      },
+    ),
+  });
+  let project = base.edit(&[Edit::Replace {
+    id: seq.clone(),
+    object: Object::Sequence(film),
+  }])?;
+  let path = dir.path().join("joined.mp4");
+  let encoded = export(root.clone(), &project, &seq, &path, true)?;
+  assert_eq!((encoded.frames, encoded.samples), (40, 48000));
+  let mut movie = Video::open(&path)?;
+  let mut engine = Engine::new(root.clone())?;
+  for index in [0, 9, 10, 11, 15, 19, 20, 21, 25, 29, 30, 39] {
+    let time = Time::millis(index * 25);
+    let pixels = engine.pixels(&project, &seq, time)?;
+    let shot = base.picture(&id("s-red"), Time::ZERO)?;
+    let rendered = engine
+      .renderer
+      .render(&shot, SIZE, &mut |gpu, _| movie.frame(gpu, time))?;
+    let actual = engine.renderer.capture(&rendered)?;
+    for x in [18, 131, 183, 301] {
+      let (a, b) = (pixels.pixel(x, 80), actual.pixel(x, 80));
+      assert!(
+        a.iter().zip(b).all(|(&v, &w)| v.abs_diff(w) <= 9),
+        "{time} at x={x}, expected {a:?}, found {b:?}"
+      );
+    }
+    if index == 15 {
+      let p = actual.pixel(131, 80);
+      assert!(p[0] > 140 && p[1] > 128);
+    }
+    if index == 25 {
+      assert!(actual.pixel(18, 80)[0] > 210 && actual.pixel(301, 80)[1] > 190);
+    }
+  }
+  let before = Mixer::new(&root, &base, &seq)?.render(0..48000)?;
+  let after = Mixer::new(&root, &project, &seq)?.render(0..48000)?;
+  assert_eq!(before, after);
+  let sound = movie.audio(0, 48000)?;
+  for n in (12000..36000).step_by(2400) {
+    assert!(energy(&sound[n..n + 2400]) > 0.025);
+  }
   Ok(())
 }

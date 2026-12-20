@@ -3,7 +3,8 @@
 use crate::{Guides, Observer, observer::Orbit};
 use anyhow::{Result, ensure};
 use review_core::{
-  Camera, Content, Effect, Id, Mesh, Picture, Projection, Sample, Size, Time, Transform,
+  Blend, Camera, Content, Effect, Id, Mesh, Outgoing, Picture, Projection, Sample, Size, Time,
+  Transform,
 };
 use std::collections::BTreeMap;
 
@@ -149,6 +150,12 @@ pub(crate) struct Draw {
 
 pub(crate) enum Pass {
   Source(Sample),
+  Transition {
+    size: Size,
+    inputs: [usize; 2],
+    blend: Blend,
+    progress: f32,
+  },
   Composite {
     size: Size,
     draws: Vec<Draw>,
@@ -182,8 +189,37 @@ impl Graph {
     Ok((graph, guides))
   }
 
-  pub fn build(picture: &Picture, target: Size) -> Result<Self> {
+  pub fn build(picture: &Picture, transition: Option<&Outgoing>, target: Size) -> Result<Self> {
     let mut graph = Self::default();
+    match transition {
+      None => {
+        graph.fit(picture, target)?;
+      }
+      Some(t) if t.progress == 0. => {
+        graph.fit(&t.picture, target)?;
+      }
+      Some(t) if t.progress == 1. => {
+        graph.fit(picture, target)?;
+      }
+      Some(t) => {
+        ensure!(
+          (0.0..=1.0).contains(&t.progress),
+          "invalid transition progress"
+        );
+        let outgoing = graph.fit(&t.picture, target)?;
+        let incoming = graph.fit(picture, target)?;
+        graph.add(Pass::Transition {
+          size: target,
+          inputs: [outgoing, incoming],
+          blend: t.blend,
+          progress: t.progress as f32,
+        });
+      }
+    }
+    Ok(graph)
+  }
+
+  fn fit(&mut self, picture: &Picture, target: Size) -> Result<usize> {
     let size = picture.size;
     ensure!(
       target.width > 0 && target.height > 0 && size.width > 0 && size.height > 0,
@@ -192,7 +228,7 @@ impl Graph {
     if u64::from(size.width) * u64::from(target.height)
       == u64::from(size.height) * u64::from(target.width)
     {
-      graph.picture(picture, target)?;
+      self.picture(picture, target)
     } else {
       // Film the complete gate before fitting it to a different delivery
       // aspect. Moving a camera cannot reveal material in the letterbox.
@@ -202,22 +238,21 @@ impl Graph {
         width: (size.width as f64 * scale).round().max(1.) as u32,
         height: (size.height as f64 * scale).round().max(1.) as u32,
       };
-      let input = graph.picture(picture, inner)?;
+      let input = self.picture(picture, inner)?;
       let quad = Quad {
         x: [2. * inner.width as f32 / target.width as f32, 0.],
         y: [0., -2. * inner.height as f32 / target.height as f32],
         ..Quad::FULL
       };
-      graph.add(Pass::Composite {
+      Ok(self.add(Pass::Composite {
         size: target,
         draws: vec![Draw {
           input,
           quad,
           mesh: None,
         }],
-      });
+      }))
     }
-    Ok(graph)
   }
 
   fn add(&mut self, pass: Pass) -> usize {
@@ -303,6 +338,11 @@ impl Graph {
     for (i, pass) in self.passes.iter().enumerate() {
       match pass {
         Pass::Source(_) => {}
+        Pass::Transition { inputs, .. } => {
+          for input in inputs {
+            last[*input] = Some(i)
+          }
+        }
         Pass::Composite { draws, .. } => {
           for d in draws {
             last[d.input] = Some(i)

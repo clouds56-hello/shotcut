@@ -46,6 +46,8 @@ impl fmt::Display for Id {
 #[serde(try_from = "Document")]
 pub struct Project {
   pub(crate) objects: BTreeMap<Id, Arc<Entry>>,
+  #[serde(skip)]
+  pub(crate) schedules: Arc<BTreeMap<Id, crate::schedule::Schedule>>,
 }
 
 #[derive(Deserialize)]
@@ -81,8 +83,9 @@ fn unique_objects<'de, D: serde::Deserializer<'de>>(
 impl TryFrom<Document> for Project {
   type Error = crate::Error;
   fn try_from(doc: Document) -> Result<Self, Self::Error> {
-    let result = Self {
+    let mut result = Self {
       objects: doc.objects,
+      schedules: Default::default(),
     };
     result.validate()?;
     Ok(result)
@@ -323,6 +326,8 @@ pub struct Sequence {
 pub struct Placement {
   pub id: Id,
   pub shot: Id,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub transition: Option<crate::Transition>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

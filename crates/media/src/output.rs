@@ -31,7 +31,7 @@ impl Engine {
   }
 
   pub fn render(&mut self, project: &Project, frame: &Frame, size: Size) -> Result<Rendered> {
-    self.picture(project, &frame.picture, size)
+    self.composite(project, &frame.picture, frame.transition.as_ref(), size)
   }
 
   pub fn observe(
@@ -49,9 +49,21 @@ impl Engine {
   }
 
   pub fn picture(&mut self, project: &Project, picture: &Picture, size: Size) -> Result<Rendered> {
-    self.renderer.render(picture, size, &mut |gpu, sample| {
-      self.sources.input(project, gpu, sample)
-    })
+    self.composite(project, picture, None, size)
+  }
+
+  pub fn composite(
+    &mut self,
+    project: &Project,
+    picture: &Picture,
+    transition: Option<&review_core::Outgoing>,
+    size: Size,
+  ) -> Result<Rendered> {
+    self
+      .renderer
+      .compose_picture(picture, transition, size, &mut |gpu, sample| {
+        self.sources.input(project, gpu, sample)
+      })
   }
 
   /// Inspect the last sample used for a direct recording on this worker.

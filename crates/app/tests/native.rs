@@ -668,3 +668,6 @@ mod media_files;
 
 #[path = "native/folders.rs"]
 mod folders;
+
+#[path = "native/transitions.rs"]
+mod transitions;

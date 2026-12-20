@@ -2,7 +2,7 @@
 use crate::{model::Model, preview::Tile};
 use anyhow::{Result, ensure};
 use gpui::Window;
-use review_core::Id;
+use review_core::{Id, Time};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Viewport {
@@ -62,7 +62,16 @@ pub struct Cell {
   pub index: usize,
   pub left: f32,
   pub width: f32,
-  pub tiles: Vec<(f32, f32, Tile)>,
+  pub overlap: bool,
+  pub duration: Time,
+  pub tiles: Vec<CellTile>,
+}
+
+pub struct CellTile {
+  pub left: f32,
+  pub width: f32,
+  pub incoming: Tile,
+  pub outgoing: Option<Tile>,
 }
 impl Layout {
   pub fn from_window(w: &Window) -> Self {
@@ -106,29 +115,67 @@ impl Layout {
       if left >= self.width {
         break;
       }
-      let width = (self.scaled() * (cut.span.duration.as_seconds() / total) as f32 - 3.).max(1.);
-      let available = (width - 5.).max(1.);
-      let count = (available / ((self.height - 25.) * 16. / 9.))
-        .round()
-        .clamp(1., 99.) as usize;
-      let span = available / count as f32;
-      let mut tiles = vec![];
-      for i in 0..count {
-        let x = i as f32 * span;
-        if left + x + span < 0. || left + x > self.width {
+      let start = cut.transition.as_ref().map_or(Time::ZERO, |t| t.duration);
+      let tail = m
+        .cuts
+        .get(index + 1)
+        .and_then(|next| next.transition.as_ref())
+        .map_or(Time::ZERO, |t| t.duration);
+      let solo = cut
+        .span
+        .duration
+        .minus(tail)
+        .and_then(|d| d.minus(start))
+        .unwrap_or_default();
+      // An overlap occupies one region with two synchronized filmstrips.
+      // Partition the rest so the same interval never appears twice.
+      for (overlap, offset, duration) in [(true, Time::ZERO, start), (false, start, solo)] {
+        if duration == Time::ZERO {
           continue;
         }
-        let percent = ((i as f32 + 0.5) * 100. / count as f32)
+        let to_x = |time: Time| self.scaled() * (time.as_seconds() / total) as f32;
+        let x = left + to_x(offset);
+        let width = (to_x(duration) - if overlap { 1. } else { 3. }).max(1.);
+        if x + width < 0. || x >= self.width {
+          continue;
+        }
+        let available = (width - 4.).max(1.);
+        let tile_height = (self.height - 25.) / if overlap { 2. } else { 1. };
+        let count = (available / (tile_height * 16. / 9.))
           .round()
-          .clamp(1., 99.) as u8;
-        tiles.push((x, span, Tile(cut.shot.clone(), percent)));
+          .clamp(1., if overlap { 160. } else { 99. }) as u32;
+        let step = available / count as f32;
+        let mut tiles = vec![];
+        let previous = overlap.then(|| &m.cuts[index - 1]);
+        for i in 0..count {
+          let start = i as f32 * step;
+          if x + start + step < 0. || x + start > self.width {
+            continue;
+          }
+          let at = duration
+            .portion(u64::from(2 * i + 1), 2 * count)
+            .unwrap_or_default();
+          let incoming = Tile(cut.shot.clone(), Some(offset.plus(at).unwrap_or(offset)));
+          let outgoing = previous.map(|prior| {
+            let tail = prior.span.duration.minus(duration).unwrap_or_default();
+            Tile(prior.shot.clone(), Some(tail.plus(at).unwrap_or(tail)))
+          });
+          tiles.push(CellTile {
+            left: start,
+            width: step,
+            incoming,
+            outgoing,
+          });
+        }
+        out.push(Cell {
+          index,
+          left: x,
+          width,
+          tiles,
+          overlap,
+          duration,
+        });
       }
-      out.push(Cell {
-        index,
-        left,
-        width,
-        tiles,
-      });
     }
     out
   }
@@ -137,7 +184,11 @@ impl Layout {
       .cells(m)
       .iter()
       .filter(|cell| cell.width > 5.)
-      .map(|cell| m.cuts[cell.index].shot.clone())
+      .flat_map(|cell| {
+        let incoming = m.cuts[cell.index].shot.clone();
+        let outgoing = cell.overlap.then(|| m.cuts[cell.index - 1].shot.clone());
+        std::iter::once(incoming).chain(outgoing)
+      })
       .collect()
   }
   pub fn tiles(&self, m: &Model) -> Vec<Tile> {
@@ -145,7 +196,8 @@ impl Layout {
       .cells(m)
       .into_iter()
       .filter(|cell| cell.width > 20.)
-      .flat_map(|cell| cell.tiles.into_iter().map(|(_, _, key)| key))
+      .flat_map(|cell| cell.tiles)
+      .flat_map(|t| std::iter::once(t.incoming).chain(t.outgoing))
       .collect()
   }
 }

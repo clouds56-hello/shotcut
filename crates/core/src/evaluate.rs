@@ -9,6 +9,8 @@ pub struct Frame {
   pub size: Size,
   pub placement: Id,
   pub picture: Picture,
+  #[serde(skip_serializing_if = "Option::is_none")]
+  pub transition: Option<Outgoing>,
   pub audio: Vec<AudioSample>,
 }
 
@@ -101,54 +103,61 @@ impl Picture {
   }
 }
 
+/// During an overlap the incoming placement owns the sequence cursor.
+/// The outgoing clock continues from the tail of its original full span.
 #[derive(Clone, Debug, PartialEq, Serialize)]
-pub struct Cut {
+pub struct Outgoing {
   pub placement: Id,
-  pub shot: Id,
-  pub span: Span,
+  pub picture: Picture,
+  pub blend: Blend,
+  pub duration: Time,
+  pub progress: f64,
+}
+
+impl Frame {
+  pub fn sources(&self) -> Vec<&Sample> {
+    let mut sources = vec![];
+    if let Some(transition) = &self.transition {
+      transition.picture.content.collect(&mut sources);
+      if transition.progress <= 0. {
+        return sources;
+      }
+    }
+    self.picture.content.collect(&mut sources);
+    sources
+  }
 }
 
 impl Project {
-  pub fn cuts(&self, sequence: &Id) -> Result<Vec<Cut>, Error> {
-    let mut start = Time::ZERO;
-    self
-      .sequence(sequence)?
-      .shots
-      .iter()
-      .map(|p| {
-        let span = Span {
-          start,
-          duration: self.shot(&p.shot)?.duration,
-        };
-        start = span.end()?;
-        Ok(Cut {
-          placement: p.id.clone(),
-          shot: p.shot.clone(),
-          span,
-        })
-      })
-      .collect()
-  }
-
   pub fn frame(&self, sequence: &Id, at: Time) -> Result<Frame, Error> {
     let seq = self.sequence(sequence)?;
-    let mut start = Time::ZERO;
-    for placement in &seq.shots {
-      let duration = self.shot(&placement.shot)?.duration;
-      let span = Span { start, duration };
-      if let Some(local) = span.local(at)? {
-        return Ok(Frame {
-          sequence: sequence.clone(),
-          at,
-          size: seq.size,
-          placement: placement.id.clone(),
-          picture: self.picture(&placement.shot, local)?,
-          audio: self.audio(sequence, at)?,
-        });
-      }
-      start = span.end()?;
-    }
-    Err(invalid(sequence, format!("{at} is outside the sequence")))
+    let current = self.cut_at(sequence, at)?;
+    let local = at.minus(current.span.start)?;
+    let mut evaluator = Evaluator {
+      project: self,
+      remaining: 65_536,
+    };
+    let transition = if let Some((t, progress)) = current.transition_at(at) {
+      let previous = self.placement(sequence, &t.from)?;
+      Some(Outgoing {
+        placement: t.from.clone(),
+        picture: evaluator.picture(&previous.shot, at.minus(previous.span.start)?)?,
+        blend: t.blend,
+        duration: t.duration,
+        progress,
+      })
+    } else {
+      None
+    };
+    Ok(Frame {
+      sequence: sequence.clone(),
+      at,
+      size: seq.size,
+      placement: current.placement.clone(),
+      picture: evaluator.picture(&current.shot, local)?,
+      transition,
+      audio: self.audio(sequence, at)?,
+    })
   }
 
   pub fn audio(&self, sequence: &Id, at: Time) -> Result<Vec<AudioSample>, Error> {

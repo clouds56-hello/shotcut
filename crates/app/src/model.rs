@@ -98,6 +98,13 @@ impl Reference {
   }
 }
 
+pub struct Overlap<'a> {
+  pub outgoing: &'a Cut,
+  pub incoming: &'a Cut,
+  pub transition: &'a review_core::Transition,
+  pub progress: f64,
+}
+
 pub struct Model {
   pub project: Arc<Project>,
   pub status: Status,
@@ -113,9 +120,22 @@ pub struct Model {
   source_at: Time,
   pub cadence: Option<Time>,
   pub mode: Mode,
+  pub inspect_outgoing: Option<Id>,
   pub observer: Observer,
   pub visibility: Visibility,
   pub scope: Scope,
+}
+
+fn last_frame_before(end: Time, step: Time) -> Time {
+  let start = end
+    .index_of(step)
+    .and_then(|n| step.times(n))
+    .unwrap_or_default();
+  if start == end {
+    start.minus(step).unwrap_or_default()
+  } else {
+    start
+  }
 }
 
 impl Model {
@@ -153,6 +173,7 @@ impl Model {
       source_at: Time::ZERO,
       cadence: None,
       mode: Mode::Camera,
+      inspect_outgoing: None,
       observer: Observer::default(),
       visibility: Visibility::default(),
       scope: Scope::Assets,
@@ -241,13 +262,7 @@ impl Model {
     t.index_of(step).and_then(|n| step.times(n)).unwrap_or(t)
   }
   pub fn last_frame(&self) -> Time {
-    let end = self.duration();
-    let start = self.frame_start(end);
-    if start == end {
-      start.minus(self.step()).unwrap_or_default()
-    } else {
-      start
-    }
+    last_frame_before(self.duration(), self.step())
   }
   pub fn seek(&mut self, t: Time) {
     let at = if t >= self.duration() {
@@ -258,7 +273,8 @@ impl Model {
     if self.source.is_some() {
       self.source_at = at
     } else {
-      self.at = at
+      self.at = at;
+      self.retain_transition_side();
     }
   }
   pub fn step_by(&mut self, forward: bool) {
@@ -277,11 +293,61 @@ impl Model {
     let i = self.cuts.partition_point(|c| c.span.start <= self.at);
     i.checked_sub(1).and_then(|i| self.cuts.get(i))
   }
+  pub fn overlap(&self) -> Option<Overlap<'_>> {
+    let current = self
+      .cuts
+      .partition_point(|c| c.span.start <= self.at)
+      .checked_sub(1)?;
+    let incoming = self.cuts.get(current)?;
+    let (transition, progress) = incoming.transition_at(self.at)?;
+    let outgoing = self.cuts.get(current.checked_sub(1)?)?;
+    Some(Overlap {
+      outgoing,
+      incoming,
+      transition,
+      progress,
+    })
+  }
+
+  pub fn inspected_cut(&self) -> Option<&Cut> {
+    if let Some(pair) = self.overlap()
+      && self.inspect_outgoing.as_ref() == Some(&pair.outgoing.placement)
+    {
+      return Some(pair.outgoing);
+    }
+    self.cut()
+  }
+
+  fn retain_transition_side(&mut self) {
+    if let Some(id) = &self.inspect_outgoing
+      && self
+        .overlap()
+        .is_none_or(|pair| &pair.outgoing.placement != id)
+    {
+      self.inspect_outgoing = None;
+    }
+  }
+
+  pub fn inspect_side(&mut self, placement: Id) -> Result<()> {
+    ensure!(
+      self.source.is_none(),
+      "return to the sequence to inspect a transition"
+    );
+    let pair = self.overlap().context("no transition at the playhead")?;
+    ensure!(
+      placement == pair.incoming.placement || placement == pair.outgoing.placement,
+      "expected one of the two active placements"
+    );
+    self.inspect_outgoing = (placement == pair.outgoing.placement).then_some(placement);
+    Ok(())
+  }
+
   pub fn select_sequence(&mut self, id: Id) -> Result<()> {
     let cuts = self.project.cuts(&id)?;
     if self.sequence.as_ref() != Some(&id) {
       self.at = Time::ZERO;
     }
+    self.inspect_outgoing = None;
     self.sequence = Some(id);
     self.cuts = cuts;
     self.source = None;
@@ -295,6 +361,7 @@ impl Model {
       .find(|c| &c.placement == placement)
       .context("unknown shot placement")?;
     self.at = cut.span.start;
+    self.inspect_outgoing = None;
     self.source = None;
     self.occurrences = Ok(Vec::new());
     Ok(())
@@ -350,12 +417,7 @@ impl Model {
       self.status.id == state.status.id && self.status.project == state.status.project,
       "the open working file was replaced"
     );
-    let anchor = self.cut().map(|c| {
-      (
-        c.placement.clone(),
-        self.at.minus(c.span.start).unwrap_or_default(),
-      )
-    });
+    let anchor = self.anchor();
     let selection = self
       .sequence
       .clone()
@@ -387,24 +449,12 @@ impl Model {
     self.project = Arc::new(state.project);
     self.status = state.status;
     self.cuts = cuts;
-    if self.sequence != selection {
-      self.at = Time::ZERO;
-    } else if let Some((id, local)) = anchor
-      && let Some(cut) = self.cuts.iter().find(|c| c.placement == id)
-    {
-      self.at = cut.span.start.plus(if local < cut.span.duration {
-        local
-      } else {
-        cut
-          .span
-          .duration
-          .minus(self.sequence_step())
-          .unwrap_or_default()
-      })?;
-    }
     self.sequence = selection;
-    if self.at >= self.total() {
-      self.at = self.cuts.last().map_or(Time::ZERO, |c| c.span.start);
+    if self.sequence != old_sequence {
+      self.at = Time::ZERO;
+      self.inspect_outgoing = None;
+    } else {
+      self.restore_anchor(anchor, self.at);
     }
     if self
       .source
@@ -413,6 +463,7 @@ impl Model {
     {
       self.source = None;
     }
+    self.retain_transition_side();
     self.map_occurrences();
     if self.source.is_some() && self.current() >= self.duration() {
       self.source_at = self.last_frame();
@@ -480,6 +531,45 @@ impl Model {
       source_wave: candidate_closed || switched || (self.source.is_some() && audio),
       affected,
     })
+  }
+
+  /// The inspected frame is the user's anchor even when the sequence clock
+  /// has already entered the next placement. Reopen and live edits agree.
+  pub fn anchor(&self) -> Option<(Id, Time)> {
+    let cut = self.inspected_cut()?;
+    Some((cut.placement.clone(), self.at.minus(cut.span.start).ok()?))
+  }
+
+  pub fn restore_anchor(&mut self, anchor: Option<(Id, Time)>, fallback: Time) {
+    self.inspect_outgoing = None;
+    if let Some((id, local)) = anchor
+      && let Some(cut) = self
+        .sequence
+        .as_ref()
+        .and_then(|s| self.project.placement(s, &id).ok())
+    {
+      let end = cut.span.end().expect("validated placement");
+      self.at = cut
+        .span
+        .start
+        .plus(local)
+        .ok()
+        .filter(|t| *t < end)
+        .unwrap_or_else(|| last_frame_before(end, self.sequence_step()).max(cut.span.start));
+      if self
+        .overlap()
+        .is_some_and(|pair| pair.outgoing.placement == id)
+      {
+        self.inspect_outgoing = Some(id);
+      }
+    } else {
+      let end = self.total();
+      self.at = if fallback < end {
+        fallback
+      } else {
+        last_frame_before(end, self.sequence_step())
+      };
+    }
   }
 
   fn sequence_step(&self) -> Time {
@@ -602,15 +692,40 @@ impl Model {
     }
     Ok(())
   }
-  pub fn active_picture(&self) -> Option<Picture> {
+  pub fn active_inputs(&self) -> BTreeSet<Id> {
+    let mut ids = BTreeSet::new();
+    let mut add = |mut picture: Picture| {
+      self.visibility.apply(&mut picture.content);
+      for sample in picture.sources() {
+        ids.insert(sample.media.clone());
+        if let Some(id) = &sample.clip {
+          ids.insert(id.clone());
+        }
+      }
+    };
     if let Some(id) = &self.source {
-      return source_picture(&self.project, id, self.source_at).ok();
+      if let Ok(picture) = source_picture(&self.project, id, self.source_at) {
+        add(picture);
+      }
+    } else if self.mode == Mode::Camera {
+      if let Some(id) = &self.sequence
+        && let Ok(frame) = self.project.frame(id, self.at)
+      {
+        if let Some(t) = frame.transition {
+          add(t.picture);
+          if t.progress <= 0. {
+            return ids;
+          }
+        }
+        add(frame.picture);
+      }
+    } else if let Some(cut) = self.inspected_cut()
+      && let Ok(local) = self.at.minus(cut.span.start)
+      && let Ok(picture) = self.project.picture(&cut.shot, local)
+    {
+      add(picture);
     }
-    self
-      .project
-      .frame(self.sequence.as_ref()?, self.at)
-      .ok()
-      .map(|f| f.picture)
+    ids
   }
 }
 

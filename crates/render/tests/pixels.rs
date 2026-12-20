@@ -298,3 +298,66 @@ fn observing_depth_changes_quads_without_touching_the_taking_camera() -> Result<
   }
   Ok(())
 }
+
+#[test]
+fn dissolve_and_directional_wipes_sample_complete_filmed_pictures() -> Result<()> {
+  let mut renderer = Renderer::new()?;
+  let shot = |name: &str| Picture {
+    content: image(name),
+    shot: id(name),
+    ..room()
+  };
+  let incoming = shot("blue");
+  let size = incoming.size;
+  let mut join = Outgoing {
+    placement: id("first"),
+    picture: shot("red"),
+    blend: Blend::Dissolve,
+    duration: Time::seconds(1),
+    progress: 0.,
+  };
+  let mut requested = vec![];
+  let frame = renderer.compose_picture(&incoming, Some(&join), size, &mut |gpu, s| {
+    requested.push(s.media.clone());
+    colors(gpu, s)
+  })?;
+  assert_eq!(frame.passes, 1);
+  assert_eq!(requested, [id("red")]);
+  near(renderer.capture(&frame)?.pixel(8, 4), [255, 0, 0, 255]);
+  drop(frame);
+  let mut blend = |join: &Outgoing, incoming: &Picture| -> Result<_> {
+    let frame = renderer.compose_picture(incoming, Some(join), size, &mut colors)?;
+    renderer.capture(&frame)
+  };
+  join.progress = 0.5;
+  near(blend(&join, &incoming)?.pixel(8, 4), [213, 0, 156, 192]);
+  for (direction, x, y) in [
+    (Direction::Left, 14, 4),
+    (Direction::Right, 1, 4),
+    (Direction::Up, 6, 7),
+    (Direction::Down, 7, 0),
+  ] {
+    join.blend = Blend::Wipe {
+      direction,
+      feather: 0.,
+    };
+    let pixels = blend(&join, &incoming)?;
+    near(pixels.pixel(x, y), [0, 0, 255, 128]);
+    near(pixels.pixel(15 - x, 7 - y), [255, 0, 0, 255]);
+  }
+  join.blend = Blend::Wipe {
+    direction: Direction::Right,
+    feather: 0.5,
+  };
+  let pixels = blend(&join, &incoming)?;
+  assert!((6..10).all(|x| pixels.pixel(x, 4)[0] < pixels.pixel(x + 1, 4)[0]));
+  // Post is local to each shot and the narrower outgoing gate is fitted
+  // before the dissolve. The transparent letterbox keeps the blue edge.
+  join.blend = Blend::Dissolve;
+  join.picture.post.push(Effect::Exposure { stops: -1. });
+  join.picture.size.width = 8;
+  let pixels = blend(&join, &incoming)?;
+  near(pixels.pixel(0, 4), [0, 0, 255, 64]);
+  near(pixels.pixel(8, 4), [156, 0, 156, 192]);
+  Ok(())
+}

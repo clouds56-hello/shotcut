@@ -6,6 +6,7 @@ mod observer;
 pub use observer::{Guides, Observer, Outline, Point};
 mod pipeline;
 mod pool;
+mod transition;
 
 use anyhow::{Result, bail};
 pub use gpu::{Gpu, Input, Pixels};
@@ -18,6 +19,7 @@ use wgpu::TextureUsages as Uses;
 pub struct Renderer {
   gpu: Gpu,
   compose: Pipeline,
+  transition: transition::Transition,
   export: Pipeline,
   targets: Pool,
 }
@@ -41,12 +43,14 @@ impl Renderer {
     let errors = gpu.device.push_error_scope(wgpu::ErrorFilter::Validation);
     let compose = Pipeline::new(&gpu, false);
     let export = Pipeline::new(&gpu, true);
+    let transition = transition::Transition::new(&gpu);
     if let Some(error) = pollster::block_on(errors.pop()) {
       bail!("{error}")
     }
     Ok(Self {
       gpu,
       compose,
+      transition,
       export,
       targets: Pool::default(),
     })
@@ -67,7 +71,18 @@ impl Renderer {
     size: Size,
     source: &mut impl FnMut(&Gpu, &Sample) -> Result<Input>,
   ) -> Result<Rendered> {
-    self.execute(Graph::build(picture, size)?, size, source)
+    self.compose_picture(picture, None, size, source)
+  }
+
+  /// Both sides share the graph, including decoded samples and filmed clips.
+  pub fn compose_picture(
+    &mut self,
+    picture: &Picture,
+    transition: Option<&review_core::Outgoing>,
+    size: Size,
+    source: &mut impl FnMut(&Gpu, &Sample) -> Result<Input>,
+  ) -> Result<Rendered> {
+    self.execute(Graph::build(picture, transition, size)?, size, source)
   }
 
   pub fn observe(
@@ -95,7 +110,7 @@ impl Renderer {
       let get = |i: usize| &results[i].as_ref().expect("live input").input;
       let output = match pass {
         Pass::Source(sample) => Image::external(source(&self.gpu, sample)?),
-        Pass::Composite { size, .. } | Pass::Post { size, .. } => {
+        Pass::Composite { size, .. } | Pass::Transition { size, .. } | Pass::Post { size, .. } => {
           passes += 1;
           let output = self.targets.take(&self.gpu, *size)?;
           let texture = &output.input.texture;
@@ -107,6 +122,19 @@ impl Renderer {
               draws
                 .iter()
                 .map(|draw| (get(draw.input), draw.quad, None, draw.mesh.as_ref())),
+            ),
+            Pass::Transition {
+              inputs,
+              blend,
+              progress,
+              ..
+            } => self.transition.draw(
+              &self.gpu,
+              &mut encoder,
+              texture,
+              inputs.map(get),
+              *blend,
+              *progress,
             ),
             Pass::Post { input, effect, .. } => self.compose.draw(
               &self.gpu,

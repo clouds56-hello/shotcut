@@ -45,36 +45,57 @@ struct Request {
   project: Arc<Project>,
   reference: Option<Arc<Project>>,
   mode: Mode,
+  inspect_outgoing: Option<Id>,
   pose: Observer,
   visibility: Visibility,
 }
 
 impl Request {
-  fn resolve(&self, p: &Project, reference: bool) -> Result<(Picture, Size)> {
+  fn resolve(
+    &self,
+    p: &Project,
+    reference: bool,
+  ) -> Result<(Picture, Size, Option<review_core::Outgoing>)> {
     match &self.subject {
       Subject::Source(id) => {
         let picture = model::source_picture(p, id, self.at)?;
         let size = picture.size;
-        Ok((picture, size))
+        Ok((picture, size, None))
       }
       Subject::Sequence(id) => {
-        let at = if reference {
-          let current = self.project.frame(id, self.at)?;
+        let current = self.project.cut_at(id, self.at)?;
+        let focus = if self.mode != Mode::Camera
+          && let Some((t, _)) = current.transition_at(self.at)
+          && Some(&t.from) == self.inspect_outgoing.as_ref()
+        {
+          self.project.placement(id, &t.from)?
+        } else {
+          current
+        };
+        let local = self.at.minus(focus.span.start)?;
+        let cut = if reference {
           let cut = p
-            .cuts(id)?
-            .into_iter()
-            .find(|c| c.placement == current.placement)
+            .placement(id, &focus.placement)
             .context("No matching placement on A")?;
           ensure!(
-            current.picture.at < cut.span.duration,
+            local < cut.span.duration,
             "Beyond the duration of the shot on A"
           );
-          cut.span.start.plus(current.picture.at)?
+          cut
+        } else {
+          focus
+        };
+        if self.mode != Mode::Camera {
+          let picture = p.picture(&cut.shot, local)?;
+          return Ok((picture, p.sequence(id)?.size, None));
+        }
+        let at = if reference {
+          cut.span.start.plus(local)?
         } else {
           self.at
         };
         let frame = p.frame(id, at)?;
-        Ok((frame.picture, frame.size))
+        Ok((frame.picture, frame.size, frame.transition))
       }
     }
   }
@@ -85,12 +106,15 @@ impl Request {
     } else {
       &self.project
     };
-    let (mut picture, size) = self.resolve(project, reference)?;
+    let (mut picture, size, mut transition) = self.resolve(project, reference)?;
+    if let Some(t) = &mut transition {
+      self.visibility.apply(&mut t.picture.content);
+    }
     self.visibility.apply(&mut picture.content);
     let max = if self.reference.is_some() { 800 } else { 1280 };
     let (frame, overlay) = match self.mode {
       Mode::Camera => (
-        engine.picture(project, &picture, fit(size, max))?,
+        engine.composite(project, &picture, transition.as_ref(), fit(size, max))?,
         Overlay::None,
       ),
       Mode::Canvas => {
@@ -160,10 +184,10 @@ fn fit(size: Size, max: u32) -> Size {
   }
 }
 
-/// Fractional position in a shot, in percent of its duration. Keeping
-/// the key independent of a placement reuses samples for repeated shots.
+/// A timeline tile carries an exact shot time. Library tiles request the
+/// midpoint. A short overlap at the end of a long shot must stay visible.
 #[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd)]
-pub struct Tile(pub Id, pub u8);
+pub struct Tile(pub Id, pub Option<Time>);
 
 struct Thumbs {
   project: Arc<Project>,
@@ -171,9 +195,9 @@ struct Thumbs {
   todo: VecDeque<Tile>,
 }
 
-fn thumbnail(engine: &mut Engine, p: &Project, Tile(id, percent): &Tile) -> Result<Still> {
+fn thumbnail(engine: &mut Engine, p: &Project, Tile(id, time): &Tile) -> Result<Still> {
   let t = p.duration(id)?.unwrap_or_default();
-  let at = Time::millis((t.as_seconds() * 10. * f64::from(*percent)) as u64);
+  let at = time.unwrap_or_else(|| t.portion(1, 2).unwrap_or_default());
   let picture = if p.shot(id).is_ok() {
     p.picture(id, at)?
   } else {
@@ -426,6 +450,7 @@ impl Preview {
           } else {
             m.mode
           },
+          inspect_outgoing: m.inspect_outgoing.clone(),
           pose: m.observer,
           visibility: m.visibility.clone(),
         });
@@ -465,7 +490,7 @@ impl Preview {
     let mut seen = std::collections::BTreeSet::new();
     let wanted: Vec<_> = ids
       .into_iter()
-      .map(|id| Tile(id, 50))
+      .map(|id| Tile(id, None))
       .chain(samples)
       .filter(|tile| seen.insert(tile.clone()))
       .collect();
@@ -479,7 +504,7 @@ impl Preview {
     let valid = |id: &Id| invalid.is_none_or(|set| !set.contains(id));
     self
       .thumbs
-      .retain(|id, _| valid(id) && seen.contains(&Tile(id.clone(), 50)));
+      .retain(|id, _| valid(id) && seen.contains(&Tile(id.clone(), None)));
     self
       .strip
       .retain(|tile, _| valid(&tile.0) && seen.contains(tile));
@@ -497,8 +522,23 @@ impl Preview {
     }));
   }
 
+  pub fn nearest(&self, key: &Tile) -> Option<&Image> {
+    let time = key.1?.as_seconds();
+    let before = self.strip.range(..=key).next_back();
+    let after = self.strip.range(key..).next();
+    [before, after]
+      .into_iter()
+      .flatten()
+      .filter(|(t, _)| t.0 == key.0)
+      .min_by(|a, b| {
+        let distance = |t: &Tile| (t.1.unwrap_or_default().as_seconds() - time).abs();
+        distance(a.0).total_cmp(&distance(b.0))
+      })
+      .map(|(_, image)| image)
+  }
+
   pub fn tile(&self, tile: &Tile) -> Option<&Image> {
-    if tile.1 == 50 {
+    if tile.1.is_none() {
       self.thumbs.get(&tile.0)
     } else {
       self.strip.get(tile)
@@ -526,7 +566,7 @@ impl Preview {
         }
         Ready::Thumbnail(batch, id, image) if batch == self.batch => {
           self.pending = self.pending.saturating_sub(1);
-          if id.1 == 50 {
+          if id.1.is_none() {
             self.thumbs.insert(id.0, image);
           } else {
             self.strip.insert(id, image);

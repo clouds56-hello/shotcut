@@ -73,6 +73,18 @@ fn card(label: impl Into<SharedString>, color: u32, bg: u32) -> Div {
     .py(px(2.))
     .flex_none()
 }
+fn blend_name(blend: review_core::Blend) -> &'static str {
+  use review_core::{Blend, Direction};
+  match blend {
+    Blend::Dissolve => "Dissolve",
+    Blend::Wipe { direction, .. } => match direction {
+      Direction::Left => "Wipe left",
+      Direction::Right => "Wipe right",
+      Direction::Up => "Wipe up",
+      Direction::Down => "Wipe down",
+    },
+  }
+}
 fn count_label(count: usize, noun: &str) -> String {
   format!("{count} {noun}{}", if count == 1 { "" } else { "s" })
 }

@@ -110,9 +110,13 @@ impl Time {
   }
 
   pub fn times(self, factor: u64) -> Result<Self, TimeError> {
+    self.portion(factor, 1)
+  }
+
+  pub fn portion(self, numerator: u64, denominator: u32) -> Result<Self, TimeError> {
     Self::reduced(
-      u128::from(self.ticks) * u128::from(factor),
-      self.scale.into(),
+      u128::from(self.ticks) * u128::from(numerator),
+      u128::from(self.scale) * u128::from(denominator),
     )
   }
 

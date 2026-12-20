@@ -8,6 +8,12 @@ The root uses the input's center as the origin and fits it to the shot canvas. X
 
 Equal-depth layers retain their authored order. Each active flat input contributes a projected quad. The graph culls planes outside the gate and shares repeated samples and filmed pictures within a frame. The graph records each producer's last consumer so intermediate textures can be reused in submission order. Retained pictures hold their own leases. The pool currently budgets 512 MiB of half-float color targets per renderer. Source textures, presentation surfaces, driver allocations and explicit captures have separate lifetimes.
 
+## Shot transitions
+
+A validated project holds an exact schedule and an index by placement. Neither is serialized. Lookup uses the latest start at or before the requested time. During an overlap, each shot has an independent local time, camera and post-processing stack. Each picture is fitted to the sequence aspect before mixing. The [transition pass](../crates/render/src/transition.wgsl) combines all four linear premultiplied channels. A moving wipe carries its entire soft edge across the frame. At progress zero the incoming picture can skip decoding and drawing. A plain cut needs no second texture or blend pass.
+
+The [GPU tests](../crates/render/tests/pixels.rs) check the four wipe directions, feathering, exposure, transparency and dissimilar gates. The [delivery test](../crates/media/tests/delivery.rs) checks both sides of joins after H.264 decoding and compares stereo samples with a continuous mix. Audio stays on sequence time through every overlap.
+
 ## Color and output
 
 Straight RGBA inputs use sRGB transfer. Linear-space taps are premultiplied before interpolation to keep invisible colors out of transparent edges. A composite uses linear premultiplied RGBA16F. Exposure multiplies linear intensity by two raised to the requested stops. Saturation interpolates from luminance. Contrast scales about linear 18 percent gray. Each effect consumes the preceding composite. An explicit capture unpremultiplies to straight sRGB with an 8-bit alpha channel and copies aligned rows into tightly packed bytes.

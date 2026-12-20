@@ -61,11 +61,45 @@ Add a `revision` UUID to `state`, `object`, `uses`, `occurrences`, `cuts`, `fram
 
 For `occurrences`, the source at a sequence time `t` within `span` is `offset + t - span.start`. A null `shot` indicates a sound placement. Disabled layers still have an authored occurrence with `enabled: false`. A trim that removes the entire layer's time range removes that occurrence. For an animation, offset refers to the local driver clock, including its held end. Temporary visibility, camera cropping and occlusion have no effect on these intervals.
 
-The [typed edits](../crates/core/src/edit.rs) include `create`, `replace`, `rename`, `remove`, `set_camera`, `set_post`, `set_transform`, `set_visibility` and `reorder`. Replace accepts a complete [object](../crates/core/src/model.rs) of the existing kind. Reorder accepts every placement ID exactly once. Set visibility explicitly changes a scene. Temporary preview visibility belongs to the viewer alone.
+The [typed edits](../crates/core/src/edit.rs) include `create`, `replace`, `rename`, `remove`, `set_camera`, `set_post`, `set_transform`, `set_visibility`, `set_transition`, `set_audio` and `reorder`. Replace accepts a complete [object](../crates/core/src/model.rs) of the existing kind. Reorder accepts every placement ID exactly once. Set visibility explicitly changes a scene. Temporary preview visibility belongs to the viewer alone.
 
 Every accepted write rotates the working token. On `stale_working_copy`, read the current state and reconcile the changes before retrying. On `branch_moved`, the working file is intact. An explicit branch from its base can receive the alternative. After a timeout, read status and events to learn whether the operation took effect.
 
 On macOS, `--socket PATH` addresses a running server instead of local file arguments. Use a private directory with mode 0700, an unused socket name and a path without symbolic links. The server accepts one newline-delimited JSON request per connection, limits it to 16 MiB and checks the peer. Large media and preview frames stay out of JSON.
+
+## Edit a join
+
+In a new working copy of First Light, submit the following array as the `edits` of a single `apply` request with its current token. The placements keep their original shot durations. Two overlaps reduce the sequence from nine seconds to seven and a half. The score keeps its original start and source offset. Its new end is explicit.
+
+```json
+[
+  {
+    "op": "set_transition", "id": "film", "placement": "valley",
+    "transition": {"from": "dawn", "duration": {"ticks": 1, "scale": 1}, "easing": "smooth"}
+  },
+  {
+    "op": "set_transition", "id": "film", "placement": "passengers",
+    "transition": {
+      "from": "valley", "duration": {"ticks": 1, "scale": 2},
+      "blend": {"kind": "wipe", "direction": "right", "feather": 0.055}
+    }
+  },
+  {
+    "op": "set_audio", "id": "film",
+    "audio": [
+      {
+        "id": "music", "source": "bells", "gain": 0.87,
+        "span": {"start": {"ticks": 0, "scale": 1}, "duration": {"ticks": 15, "scale": 2}}
+      }
+    ]
+  }
+]
+```
+
+- Both endpoints are placement IDs. The incoming placement owns the join. Pass `"transition": null` to remove it. A reorder that separates the pair must also remove or retarget its join in the same batch.
+- The default blend is `{"kind":"dissolve"}`. A wipe travels left, right, up or down. Feather ranges from zero for a hard edge to one for the full dimension along that axis. Easing can be `linear` (default) or `smooth`.
+- Overlaps are positive, shorter than each neighbor and cannot intersect each other. A sequence's duration is the sum of the shots minus the overlaps. No hidden handles are added. `set_audio` supplies the entire list of sound placements. Sound exceeding the new end fails the transaction.
+- `cuts` gives the full overlapping spans. During a join, `frame.picture` belongs to the incoming placement. `frame.transition` contains the outgoing placement, its picture, the blend, duration and eased progress. Each picture's `at` is local to its own shot. The final boundary is exclusive. At sequence time 2 in this example, the two shots are at 2 and 0.5 seconds and progress is 0.5.
 
 ## Sources and delivery
 
@@ -143,6 +177,8 @@ Use a disposable project or an isolated copy, a private socket and a hidden, ina
 Run `cargo test -p clip-review-v2 --features visual-tests --test native -- --nocapture` to generate a disposable project and launch wide and narrow windows. The test prints the relative folder for GPUI scene captures. All captures and source media remain untracked.
 
 The native socket also accepts the [viewing request types](../crates/app/src/control.rs). Query `{"op":"view"}` to inspect the current placement, working token, preview readiness and actual window activation and visibility. Set `mode` to `camera`, `canvas` or `scene`. Use `select_source` with an ID or null, `select_shot` with a placement ID, or `seek` with a time. Opening an independent item starts at zero. `inspect_input` accepts an input `id` and its local `at`. Use `visit` with `sequence` and `at` for a deliberate jump to a mapped occurrence. Neither operation edits the cut. `preview_layer` takes a scene, layer and a mode of `hidden`, `shown`, `solo` or `clear_solo`. Only the explicit authored edit `set_visibility` persists. `window_frame` and `quit_test` are hidden-test operations excluded from the normal build.
+
+In a join, `view.transition` includes `from`, `to`, both shot IDs, `outgoing_at`, `incoming_at`, `inspecting`, progress and the blend. Use `{"op":"inspect_transition","placement":"dawn"}` to inspect one of the two placements. With both inspector rows visible and paused, `samples_ready` reports whether both exact thumbnails have arrived. The active sequence placement and playhead stay unchanged. This selection has no editing effect.
 
 While comparing two audio sources, use `{"op":"audition","side":"a"}` for the saved version or `{"op":"audition","side":"b"}` for the working version. The `view` response includes `audition`, `source_waveform`, `reference_waveform` and a separate `comparison_error`. A null side means that switching audio is unavailable. `compare` accepts a revision ID or null. Selection, comparison and audition are local to this viewer.
 

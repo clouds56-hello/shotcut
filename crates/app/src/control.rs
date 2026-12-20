@@ -27,6 +27,9 @@ pub enum Action {
   Step {
     forward: bool,
   },
+  InspectTransition {
+    placement: Id,
+  },
   SelectShot {
     placement: Id,
   },

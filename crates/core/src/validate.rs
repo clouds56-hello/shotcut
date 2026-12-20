@@ -30,12 +30,19 @@ impl Object {
 }
 
 impl Project {
-  pub(crate) fn validate(&self) -> Result<(), Error> {
+  pub(crate) fn validate(&mut self) -> Result<(), Error> {
     let mut depths = BTreeMap::new();
     for (id, e) in self.entries() {
       ensure(id, !e.name.trim().is_empty(), "empty object name")?;
       self.visit(id, &mut vec![], &mut depths)?;
     }
+    let mut schedules = BTreeMap::new();
+    for (id, entry) in self.entries() {
+      if let Object::Sequence(s) = &entry.object {
+        schedules.insert(id.clone(), crate::schedule::Schedule::compile(self, id, s)?);
+      }
+    }
+    self.schedules = std::sync::Arc::new(schedules);
     for (id, e) in self.entries() {
       self.validate_object(id, &e.object)?;
     }
@@ -91,13 +98,7 @@ impl Project {
       Object::Animation(a) => Some(a.duration),
       Object::Shot(s) => Some(s.duration),
       Object::Scene2D(s) => Some(s.duration),
-      Object::Sequence(s) => {
-        let mut duration = Time::ZERO;
-        for placement in &s.shots {
-          duration = duration.plus(self.shot(&placement.shot)?.duration)?
-        }
-        Some(duration)
-      }
+      Object::Sequence(_) => Some(self.schedule(id)?.end),
     })
   }
 
@@ -303,14 +304,20 @@ impl Project {
       Object::Sequence(s) => {
         check_size(id, s.size)?;
         ensure(id, s.frame_duration > Time::ZERO, "empty frame duration")?;
-        let duration = self.duration(id)?;
-        let mut seen = BTreeSet::new();
-        for p in &s.shots {
-          ensure(id, seen.insert(&p.id), "duplicate placement ID")?;
-        }
+        let picture_end = self.schedule(id)?.end;
+        let mut seen = s.shots.iter().map(|p| &p.id).collect::<BTreeSet<_>>();
         for a in &s.audio {
           ensure(id, seen.insert(&a.id), "duplicate placement ID")?;
-          input_range(id, a.span.start, a.span.duration, duration)?;
+          let end = a.span.end()?;
+          if end > picture_end {
+            return Err(invalid(
+              id,
+              format!(
+                "audio placement '{}' ends at {end} beyond picture end {picture_end}. Adjust it with set_audio in the same edit batch",
+                a.id
+              ),
+            ));
+          }
           self.source(id, &a.source, a.offset, a.span.duration, true)?;
           ensure(id, (0.0..=64.0).contains(&a.gain), "invalid audio gain")?;
         }

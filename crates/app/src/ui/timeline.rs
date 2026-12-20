@@ -97,6 +97,30 @@ impl Review {
     }
   }
 
+  fn tile_picture(
+    &self,
+    key: &crate::preview::Tile,
+    x: f32,
+    y: f32,
+    width: f32,
+    height: f32,
+  ) -> Div {
+    let frame = row()
+      .absolute()
+      .left(px(x + 1.))
+      .top(px(y))
+      .h(px(height))
+      .w(px((width - 1.).max(1.)))
+      .overflow_hidden()
+      .bg(rgb(DARK))
+      .justify_center();
+    match self.preview.tile(key) {
+      Some(Ok(sample)) => frame.child(monitor::surface(sample.clone(), true)),
+      Some(Err(_)) => frame.child(Icon::Hidden.draw(AMBER, 14.)),
+      None => frame,
+    }
+  }
+
   fn shot_strip(&self) -> Div {
     let m = &self.model;
     let height = self.layout.height;
@@ -106,11 +130,22 @@ impl Review {
       .h(px(height))
       .relative()
       .overflow_hidden();
-    let selected = m.cut().map(|c| &c.placement);
+    let selected = m.inspected_cut().map(|c| &c.placement);
     for cell in self.layout.cells(m) {
       let i = cell.index;
       let cut = &m.cuts[i];
-      let active = selected == Some(&cut.placement);
+      let active = if cell.overlap {
+        cut.transition_at(m.at).is_some()
+      } else {
+        selected == Some(&cut.placement)
+      };
+      let color = if active {
+        MINT
+      } else if cell.overlap {
+        BLUE
+      } else {
+        EDGE
+      };
       let mut item = column()
         .absolute()
         .left(px(cell.left))
@@ -118,9 +153,15 @@ impl Review {
         .w(px(cell.width))
         .h(px(height))
         .overflow_hidden()
-        .bg(rgb(if active { SELECTED } else { RAISED }))
+        .bg(rgb(if active {
+          SELECTED
+        } else if cell.overlap {
+          0x233346
+        } else {
+          RAISED
+        }))
         .border_1()
-        .border_color(rgb(if active { MINT } else { EDGE }))
+        .border_color(rgb(color))
         .rounded(px(5.));
       let indent = (-cell.left).max(0.);
       let mut caption = row()
@@ -129,9 +170,27 @@ impl Review {
         .px(px(6.))
         .gap(px(8.))
         .ml(px(indent))
-        .w(px((cell.width - indent).min(self.layout.width) - 2.))
-        .overflow_hidden()
-        .child(
+        .w(px(
+          ((cell.width - indent).min(self.layout.width) - 2.).max(1.),
+        ))
+        .overflow_hidden();
+      let room = (cell.width - indent).min(self.layout.width);
+      if cell.overlap {
+        let t = cut.transition.as_ref().unwrap();
+        caption = caption
+          .px(px(3.))
+          .gap_1()
+          .child(Icon::Blend.draw(color, 14.));
+        if room > 63. {
+          caption = caption.child(strong(blend_name(t.blend), TEXT, 11.));
+        }
+        if room > 134. {
+          caption = caption
+            .child(space())
+            .child(mono(seconds(t.duration), color, 10.5));
+        }
+      } else {
+        caption = caption.child(
           mono(
             format!("{:02}", i + 1),
             if active { MINT } else { SOFT },
@@ -139,17 +198,18 @@ impl Review {
           )
           .flex_none(),
         );
-      if cell.width > 48. {
+      }
+      if !cell.overlap && room > 48. {
         caption = caption
           .child(strong(m.label(&cut.shot), TEXT, 11.5))
           .child(space());
-        if cell.width > 185. && m.project.shot(&cut.shot).is_ok_and(|s| s.motion.is_some()) {
+        if room > 185. && m.project.shot(&cut.shot).is_ok_and(|s| s.motion.is_some()) {
           caption = caption.child(Icon::Animation.draw(MINT, 13.));
         }
-        if cell.width > 105. {
+        if room > 125. {
           caption = caption.child(
             mono(
-              seconds(cut.span.duration),
+              seconds(cell.duration),
               if active { MINT } else { SOFT },
               10.5,
             )
@@ -160,26 +220,17 @@ impl Review {
       item = item.child(caption);
       let mut pictures = row().w_full().flex_1().overflow_hidden().relative();
       if cell.width > 5. {
-        for (x, span, key) in cell.tiles {
-          let mut frame = row()
-            .absolute()
-            .left(px(1. + x))
-            .top_0()
-            .h(px(height - 25.))
-            .w(px((span - 1.).max(1.)))
-            .overflow_hidden()
-            .bg(rgb(DARK))
-            .justify_center();
-          match self
-            .preview
-            .tile(&key)
-            .or_else(|| self.preview.thumbs.get(&cut.shot))
-          {
-            Some(Ok(sample)) => frame = frame.child(monitor::surface(sample.clone(), true)),
-            Some(Err(_)) => frame = frame.child(Icon::Hidden.draw(AMBER, 14.)),
-            None => {}
+        let h = height - 25.;
+        for tile in cell.tiles {
+          if let Some(out) = tile.outgoing {
+            let row = (h - 1.) / 2.;
+            pictures = pictures
+              .child(self.tile_picture(&out, tile.left, 0., tile.width, row))
+              .child(self.tile_picture(&tile.incoming, tile.left, row + 1., tile.width, row));
+          } else {
+            pictures =
+              pictures.child(self.tile_picture(&tile.incoming, tile.left, 0., tile.width, h));
           }
-          pictures = pictures.child(frame);
         }
       }
       strip = strip.child(item.child(pictures));
@@ -209,6 +260,22 @@ impl Review {
         .child(txt(m.label(id), SOFT, 12.))
         .child(rule())
         .child(txt(count_label(m.cuts.len(), "shot"), SOFT, 11.));
+    }
+    if let Some(t) = m.overlap().filter(|_| !source && width > 740.) {
+      header = header
+        .child(rule())
+        .child(Icon::Blend.draw(BLUE, 15.))
+        .child(txt(
+          format!(
+            "{}  ·  {:02} → {:02}",
+            blend_name(t.transition.blend),
+            m.cuts
+              .partition_point(|c| c.span.start < t.incoming.span.start),
+            m.cuts.partition_point(|c| c.span.start <= m.at)
+          ),
+          BLUE,
+          11.,
+        ));
     }
     if source {
       header = header

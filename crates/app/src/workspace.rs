@@ -140,24 +140,16 @@ pub fn read(path: &Path) -> Result<(Document, Preferences)> {
     && s.working_id == doc.model.status.id
   {
     let m = &mut doc.model;
-    if let Some(id) = s.sequence
-      && m.project.sequence(&id).is_ok()
+    if let Some(id) = &s.sequence
+      && m.project.sequence(id).is_ok()
     {
-      m.select_sequence(id)?;
+      m.select_sequence(id.clone())?;
     }
-    let time = s
+    let anchor = s
       .placement
-      .and_then(|id| m.cuts.iter().find(|cut| cut.placement == id))
-      .and_then(|cut| {
-        let local = if s.local < cut.span.duration {
-          s.local
-        } else {
-          Time::ZERO
-        };
-        cut.span.start.plus(local).ok()
-      })
-      .unwrap_or(s.sequence_at);
-    m.seek(time);
+      .filter(|_| s.sequence == m.sequence)
+      .map(|id| (id, s.local));
+    m.restore_anchor(anchor, s.sequence_at);
     if let Some(id) = s.source
       && m.select_source(Some(id)).is_ok()
     {
@@ -189,14 +181,12 @@ pub fn save(path: &Path, session: &Session, m: &Model, prefs: Preferences) -> Re
     .context("workspace needs a directory")?
     .canonicalize()?;
   let relative = |p: &PathBuf| p.strip_prefix(&parent).unwrap_or(p).to_owned();
+  let (placement, local) = m.anchor().unzip();
   let selection = Selection {
     working_id: m.status.id,
     sequence: m.sequence.clone(),
-    placement: m.cut().map(|c| c.placement.clone()),
-    local: m
-      .cut()
-      .and_then(|c| m.at.minus(c.span.start).ok())
-      .unwrap_or_default(),
+    placement,
+    local: local.unwrap_or_default(),
     sequence_at: m.at,
     source: m.source.clone(),
     source_at: m.current(),
@@ -274,6 +264,49 @@ mod tests {
     fs::create_dir(root.join("disconnected"))?;
     fs::write(root.join("disconnected/ridge.png"), b"original")?;
     assert_eq!(fs::read(media.resolve("ridge.png")?)?, b"original");
+    Ok(())
+  }
+
+  #[test]
+  fn keep_the_inspected_frame_when_the_length_of_a_transition_changes() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let root = dir.path().canonicalize()?;
+    let history = History::create(root.join("cut.review"))?;
+    let working = root.join("take.changes");
+    let path = root.join("view.workspace");
+    let work = history.checkout(history.head(&id("main"))?, &working)?;
+    let overlap = |millis| -> Result<Edit> {
+      Ok(serde_json::from_value(json!({
+        "op":"set_transition","id":"film","placement":"two",
+        "transition":{"from":"one","duration":Time::millis(millis)}
+      }))?)
+    };
+    let mut edits = fixture()?;
+    edits.push(overlap(1000)?);
+    let state = work.apply(work.status()?.token, Actor::Agent, &edits)?;
+    let mut doc = Document::discover(&working)?;
+    let m = &mut doc.model;
+    m.seek(Time::millis(2750));
+    assert_eq!(m.cut().unwrap().placement, id("two"));
+    m.inspect_side(id("one"))?;
+    m.mode = Mode::Canvas;
+    save(&path, &doc.session, m, Preferences::default())?;
+    let changed = work.apply(state.status.token, Actor::Agent, &[overlap(500)?])?;
+    let unchanged = fs::read(&working)?;
+    m.refresh(changed)?;
+    let reopened = read(&path)?.0;
+    for model in [&*m, &reopened.model] {
+      assert_eq!(model.mode, Mode::Canvas);
+      assert_eq!(model.at, Time::millis(2750));
+      assert_eq!(model.cut().unwrap().placement, id("two"));
+      assert_eq!(model.inspected_cut().unwrap().placement, id("one"));
+    }
+    assert_eq!(unchanged, fs::read(&working)?);
+    m.refresh(work.apply(m.status.token, Actor::Agent, &[overlap(125)?])?)?;
+    assert_eq!(m.at, Time::millis(2750));
+    assert!(m.inspect_outgoing.is_none() && m.overlap().is_none());
+    m.seek(Time::millis(2900));
+    assert_eq!(m.inspected_cut().unwrap().placement, id("two"));
     Ok(())
   }
 

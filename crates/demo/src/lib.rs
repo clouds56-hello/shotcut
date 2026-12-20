@@ -154,6 +154,7 @@ fn cut(shots: &[(&str, &str)], audio: Vec<Sound>) -> Object {
     shots: shots
       .iter()
       .map(|&(place, shot)| Placement {
+        transition: None,
         id: id(place),
         shot: id(shot),
       })

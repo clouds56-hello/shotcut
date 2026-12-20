@@ -39,6 +39,14 @@ Use space to play or pause, left and right to step, and 1, 2 and 3 for the camer
 
 Each shot's filmstrip samples different points of its own time range. Zoom with + or −, scroll along a zoomed timeline and press 0 to fit the entire sequence. Select a library source for its own scrubber. Clip notes mark the local time. Select an occurrence in the inspector to return to that placement. An alpha grid under a transparent asset is for inspection only. The program and movie use an opaque black backing.
 
+## Inspect a transition
+
+A join occupies its own interval in the shot strip. The top row follows the outgoing shot, the bottom follows the incoming one. Each neighboring block shows its own time on the timeline. The inspector shows a selected shot's full duration including its overlaps.
+
+Pause inside the join. The inspector shows two frame samples at their separate shot times. Choose either row to follow its source, layers and camera. Camera shows the delivered blend. Canvas and Scene show the selected side, including during playback. Comparison in those two views uses the same placement and local time on A. In Camera, A samples its own edit at the corresponding incoming placement and local time, even if its join differs.
+
+During playback the small rows reuse nearby timeline samples. Pausing requests both exact times. As a join changes, the viewer follows the inspected frame if the placement survives. Reopening a saved workspace follows the same rule. Inspecting either side only affects the local view.
+
 ## Find an input
 
 Use the magnifying glass or Command-F. The two tabs count matching assets and saved clips. Combine a folder name and part of a file name to distinguish recordings. Search also covers descriptions and timed notes. Select a matching note result to land on its exact clip time. The sequence keeps its own position. Return leaves the filter in place. Escape clears the filter and restores the earlier scroll position.

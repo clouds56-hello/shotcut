@@ -5,7 +5,7 @@ use crate::{
   library::Library,
   media_files::MediaFiles,
   model::{self, Model, Watcher},
-  preview::{Preview, Waveform},
+  preview::{Preview, Tile, Waveform},
   transport::{Subject, Transport},
 };
 #[cfg(feature = "visual-tests")]
@@ -362,9 +362,10 @@ impl Review {
   }
 
   pub fn thumbnails(&mut self, invalid: Option<&std::collections::BTreeSet<review_core::Id>>) {
-    let samples = self.layout.tiles(&self.model);
+    let mut samples = vec![];
+    self.inspector_thumbnails.schedule(&mut samples);
+    samples.extend(self.layout.tiles(&self.model));
     let mut ids = self.layout.shots(&self.model);
-    self.inspector_thumbnails.schedule(&mut ids);
     if self.show_library && !self.files.open {
       self.library.schedule(self.model.scope, &mut ids);
     }
@@ -767,6 +768,18 @@ impl Review {
     let t = &self.transport;
     let p = &self.preview;
     let cut = m.cut();
+    let transition = m.overlap().filter(|_|m.source.is_none()).map(|pair|{
+      let samples_ready = [pair.outgoing, pair.incoming].iter().all(|cut| {
+        m.at.minus(cut.span.start).is_ok_and(|at| matches!(p.tile(&Tile(cut.shot.clone(), Some(at))),Some(Ok(_))))
+      });
+      json!({
+        "from":pair.outgoing.placement,"to":pair.incoming.placement,
+        "outgoing":pair.outgoing.shot,"incoming":pair.incoming.shot,
+        "outgoing_at":m.at.minus(pair.outgoing.span.start).ok(),"incoming_at":m.at.minus(pair.incoming.span.start).ok(),
+        "duration":pair.transition.duration,"progress":pair.progress,"blend":pair.transition.blend,
+        "inspecting":m.inspected_cut().map(|cut|&cut.placement),"samples_ready":samples_ready
+      })
+    });
     let plot = m.plot_source().is_some();
     let comparison_error = if plot {
       m.plot_error().or(self.reference_wave.error.as_deref())
@@ -791,7 +804,7 @@ impl Review {
       "token":m.status.token,"generation":m.status.generation,"base":m.status.base,"dirty":m.status.dirty,
       "offscreen":self.offscreen,"active":window.is_window_active(),"visible":window.is_visible(),
       "width":f32::from(window.viewport_size().width),"height":f32::from(window.viewport_size().height),
-      "sequence":m.sequence,"placement":cut.map(|c|&c.placement),"shot":cut.map(|c|&c.shot),
+      "transition":transition,"sequence":m.sequence,"placement":cut.map(|c|&c.placement),"shot":cut.map(|c|&c.shot),
       "at":m.current(),"sequence_at":m.at,"duration":m.duration(),"mode":m.mode,"scope":m.scope,"source":m.source,
       "local":cut.and_then(|c|m.at.minus(c.span.start).ok()),"compare":m.reference.as_ref().and_then(|r|r.revision()),
       "reference":m.reference.as_ref().map(|r|&r.source),
@@ -875,6 +888,10 @@ impl Review {
         self.model.seek(at);
         reposition = true;
       }
+      InspectTransition { placement } => {
+        self.model.inspect_side(placement)?;
+        reframe = self.model.mode != model::Mode::Camera;
+      }
       SelectShot { placement } => {
         self.model.select_shot(&placement)?;
         sources = true;
@@ -956,6 +973,7 @@ impl Review {
         reframe = true;
       }
       ResetPreview {} => {
+        self.model.inspect_outgoing = None;
         self.model.visibility = Default::default();
         self.model.observer = Default::default();
         reframe = true;

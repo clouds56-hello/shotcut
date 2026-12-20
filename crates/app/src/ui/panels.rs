@@ -1,4 +1,5 @@
 use super::*;
+use crate::preview::Tile;
 use review_core::{Content, Effect, Motion, Projection};
 use std::{cell::RefCell, collections::BTreeSet, rc::Rc};
 
@@ -6,8 +7,8 @@ use std::{cell::RefCell, collections::BTreeSet, rc::Rc};
 /// visible rows after layout, independently of the library's scroll range.
 #[derive(Default)]
 pub struct InspectorThumbnails {
-  visible: Rc<RefCell<BTreeSet<Id>>>,
-  scheduled: BTreeSet<Id>,
+  visible: Rc<RefCell<BTreeSet<Tile>>>,
+  scheduled: BTreeSet<Tile>,
 }
 
 impl InspectorThumbnails {
@@ -15,13 +16,12 @@ impl InspectorThumbnails {
     self.visible.borrow_mut().clear();
   }
 
-  fn observe(&self, id: &Id, thumbnail: Div) -> Div {
+  fn observe(&self, tile: Tile, thumbnail: Div) -> Div {
     let visible = self.visible.clone();
-    let id = id.clone();
     thumbnail.on_children_prepainted(move |children, window, _| {
       let clip = window.content_mask().bounds;
       if children.iter().any(|bounds| clip.intersects(bounds)) {
-        visible.borrow_mut().insert(id.clone());
+        visible.borrow_mut().insert(tile.clone());
       }
     })
   }
@@ -30,9 +30,9 @@ impl InspectorThumbnails {
     self.scheduled != *self.visible.borrow()
   }
 
-  pub fn schedule(&mut self, ids: &mut Vec<Id>) {
+  pub fn schedule(&mut self, samples: &mut Vec<Tile>) {
     self.scheduled.clone_from(&self.visible.borrow());
-    ids.extend(self.scheduled.iter().cloned());
+    samples.extend(self.scheduled.iter().cloned());
   }
 }
 
@@ -93,9 +93,39 @@ impl Review {
   fn inspector_thumbnail(&self, id: &Id, width: f32, height: f32) -> Div {
     self
       .inspector_thumbnails
-      .observe(id, self.thumbnail(id, width, height))
+      .observe(Tile(id.clone(), None), self.thumbnail(id, width, height))
   }
 
+  fn transition_thumbnail(&self, id: &Id, at: Time) -> Div {
+    // During playback use the nearest already scheduled timeline sample.
+    // A pause requests the exact time without disturbing frame lookahead.
+    let tile = Tile(id.clone(), Some(at));
+    let moving = self.transport.playing() || self.scrub.is_some();
+    let still = if moving {
+      self.preview.nearest(&tile)
+    } else {
+      self.preview.tile(&tile)
+    };
+    let base = row()
+      .flex_none()
+      .justify_center()
+      .w(px(48.))
+      .h(px(27.))
+      .bg(rgb(DARK))
+      .rounded(px(3.))
+      .overflow_hidden();
+    let content = match still {
+      Some(Ok(still)) => base.child(monitor::still(still.clone())),
+      Some(Err(_)) => base.child(Icon::Hidden.draw(AMBER, 13.)),
+      None if moving => self.thumbnail(id, 48., 27.),
+      None => base.child(space()),
+    };
+    if moving {
+      content
+    } else {
+      self.inspector_thumbnails.observe(tile, content)
+    }
+  }
   pub(super) fn thumbnail(&self, id: &Id, width: f32, height: f32) -> Div {
     let base = row()
       .flex_none()
@@ -249,15 +279,7 @@ impl Review {
     cx: &mut Context<Self>,
   ) -> Vec<Div> {
     let m = &self.model;
-    let active = m
-      .active_picture()
-      .map(|p| {
-        p.sources()
-          .into_iter()
-          .map(|s| s.media.clone())
-          .collect::<Vec<_>>()
-      })
-      .unwrap_or_default();
+    let active = m.active_inputs();
     let mut rows = Vec::with_capacity(range.len());
     for i in range {
       let Some(id) = self.library.group(m.scope).ids.get(i).cloned() else {
@@ -572,12 +594,85 @@ impl Review {
 
   fn shot_details(&self, cx: &mut Context<Self>) -> Div {
     let m = &self.model;
-    let Some(cut) = m.cut() else {
+    let Some(cut) = m.inspected_cut() else {
       return section().child(detail("No shot at this time."));
     };
-    let n = m.cuts.partition_point(|c| c.span.start <= m.at);
+    let n = m.cuts.partition_point(|c| c.span.start <= cut.span.start);
     let local = m.at.minus(cut.span.start).unwrap_or_default();
-    self.take_details(&cut.shot, local, format!("SHOT {n:02}"), cx)
+    let mut body = column().flex_none();
+    if let Some(pair) = m.overlap() {
+      let name = blend_name(pair.transition.blend);
+      let mut info = section()
+        .gap_1()
+        .child(
+          row()
+            .child(heading(Icon::Blend, name))
+            .child(space())
+            .child(mono(seconds(pair.transition.duration), SOFT, 11.)),
+        )
+        .child(
+          row()
+            .w_full()
+            .h(px(3.))
+            .rounded(px(2.))
+            .bg(rgb(EDGE))
+            .child(
+              div()
+                .h_full()
+                .w(gpui::relative(pair.progress as f32))
+                .rounded(px(2.))
+                .bg(rgb(MINT)),
+            ),
+        );
+      for (i, (label, side)) in [("Outgoing", pair.outgoing), ("Incoming", pair.incoming)]
+        .into_iter()
+        .enumerate()
+      {
+        let selected = side.placement == cut.placement;
+        let placement = side.placement.clone();
+        let title = m.label(&side.shot);
+        let time = m.at.minus(side.span.start).unwrap_or_default();
+        let thumb = self.transition_thumbnail(&side.shot, time);
+        info = info.child(
+          clickable(
+            ("transition-side", i),
+            format!("Inspect {label} · {title} at {}", elapsed(time)),
+          )
+          .gap_2()
+          .w_full()
+          .h(px(47.))
+          .px_1()
+          .rounded(px(5.))
+          .bg(rgb(if selected { SELECTED } else { RAISED }))
+          .hover(|s| s.bg(rgb(HOVER)))
+          .child(thumb)
+          .child(
+            column()
+              .flex_1()
+              .gap(px(2.))
+              .child(strong(title, if selected { MINT } else { TEXT }, 12.))
+              .child(
+                row()
+                  .gap_1()
+                  .child(txt(label, SOFT, 10.5))
+                  .child(space())
+                  .child(mono(seconds(time), SOFT, 10.5).flex_none()),
+              ),
+          )
+          .on_click(cx.listener(move |v, _, w, c| {
+            v.apply(
+              Action::InspectTransition {
+                placement: placement.clone(),
+              },
+              w,
+              c,
+            )
+          })),
+        );
+      }
+      body = body.child(info);
+    }
+    body.child(self.take_details(&cut.shot, local, format!("SHOT {n:02}"), cx))
   }
 
   fn take_details(&self, id: &Id, local: Time, context: String, cx: &mut Context<Self>) -> Div {
@@ -595,7 +690,7 @@ impl Review {
         row()
           .child(strong(context, MINT, 11.))
           .child(space())
-          .child(mono(seconds(shot.duration), SOFT, 11.)),
+          .child(mono(format!("{} total", seconds(shot.duration)), SOFT, 11.)),
       )
       .child(strong(m.label(id), TEXT, 17.))
       .child(self.link(

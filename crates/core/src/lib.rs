@@ -7,6 +7,7 @@ mod evaluate;
 mod model;
 mod motion;
 mod occurrence;
+mod schedule;
 mod search;
 mod validate;
 
@@ -16,6 +17,7 @@ pub use evaluate::*;
 pub use model::*;
 pub use motion::*;
 pub use occurrence::*;
+pub use schedule::*;
 pub use search::*;
 
 #[derive(Debug, thiserror::Error, PartialEq)]

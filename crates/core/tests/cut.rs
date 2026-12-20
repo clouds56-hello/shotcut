@@ -289,3 +289,154 @@ fn trace_clips_and_sounds_through_trims_and_repeated_placements() {
   );
   assert!(project.occurrences(&id("missing")).is_err());
 }
+
+#[test]
+fn transitions_keep_both_shot_clocks_while_music_stays_in_sequence_time() {
+  let base = room();
+  let transition = json!({"op":"set_transition","id":"film","placement":"two","transition":{
+    "from":"one","duration":{"ticks":4,"scale":5},"easing":"smooth"}});
+  let music = json!({"op":"set_audio","id":"film","audio":[{"id":"score","source":"song",
+    "span":{"start":{"ticks":0,"scale":1},"duration":{"ticks":5,"scale":1}}}]});
+  // Shortening picture cannot silently truncate a song.
+  let message = base
+    .edit(&batch(json!([transition])))
+    .unwrap_err()
+    .to_string();
+  assert!(
+    message.contains("audio placement 'score'") && message.contains("set_audio"),
+    "{message}"
+  );
+  let film = id("film");
+  let project = base.edit(&batch(json!([transition, music]))).unwrap();
+  let cuts = project.cuts(&film).unwrap();
+  assert_eq!(cuts[1].span.start, Time::millis(1200));
+  assert_eq!(cuts[2].span.start, Time::millis(3200));
+  assert_eq!(project.duration(&film).unwrap(), Some(Time::millis(5200)));
+  assert_eq!(base.duration(&film).unwrap(), Some(Time::seconds(6)));
+  let at = |ms| project.frame(&film, Time::millis(ms)).unwrap();
+  assert!(at(1199).transition.is_none());
+  let start = at(1200);
+  assert_eq!(start.placement, id("two"));
+  assert_eq!(start.picture.at, Time::ZERO);
+  assert_eq!(start.transition.as_ref().unwrap().progress, 0.);
+  assert_eq!(start.sources().len(), 1);
+  assert_eq!(start.sources()[0].media, id("video"));
+  assert_eq!(at(1400).transition.unwrap().progress, 0.15625);
+  let middle = at(1600);
+  let outgoing = middle.transition.as_ref().unwrap();
+  assert_eq!(outgoing.progress, 0.5);
+  assert_eq!(outgoing.placement, id("one"));
+  assert_eq!(outgoing.picture.at, Time::millis(1600));
+  assert_eq!(middle.picture.at, Time::millis(400));
+  assert_eq!(middle.sources()[0].at, Time::millis(3100));
+  assert_eq!(middle.sources()[1].at, Time::millis(400));
+  assert_eq!(middle.audio[0].input.at, Time::millis(1600));
+  let end = at(2000);
+  assert!(end.transition.is_none());
+  assert_eq!(end.picture.at, Time::millis(800));
+  assert_eq!(end.audio[0].input.at, Time::seconds(2));
+  assert_eq!(at(3200).placement, id("three"));
+  assert!(project.frame(&film, Time::millis(5200)).is_err());
+  let occurrences = project.occurrences(&id("art")).unwrap();
+  assert_eq!(occurrences[0].span.start, Time::millis(1200));
+  assert_eq!(occurrences[1].span.start, Time::millis(3200));
+  let data = serde_json::to_value(&project).unwrap();
+  assert!(data.get("schedules").is_none());
+  let loaded: Project = serde_json::from_value(data).unwrap();
+  assert_eq!(loaded, project);
+  assert_eq!(loaded.frame(&film, Time::millis(1600)).unwrap(), middle);
+}
+
+#[test]
+fn a_reorder_cannot_transfer_a_blend_and_three_shots_cannot_overlap() {
+  let base = room()
+    .edit(&batch(json!([
+      {"op":"set_audio","id":"film","audio":[]},
+      {"op":"set_transition","id":"film","placement":"two","transition":{"from":"one",
+        "duration":{"ticks":3,"scale":4},"blend":{"kind":"wipe","direction":"left","feather":0.08}}}
+    ])))
+    .unwrap();
+  let reorder = json!({"op":"reorder","id":"film","order":["one","three","two"]});
+  let join = |from: &str, ticks: u64| {
+    json!({"op":"set_transition","id":"film","placement":"three",
+    "transition":{"from":from,"duration":{"ticks":ticks,"scale":4}}})
+  };
+  for bad in [
+    reorder.clone(),
+    join("one", 1),
+    join("two", 6),
+    join("two", 0),
+    join("two", 8),
+  ] {
+    let message = base.edit(&batch(json!([bad]))).unwrap_err().to_string();
+    assert!(
+      message.contains("transition") && message.contains("film"),
+      "{message}"
+    );
+  }
+  let adjacent = base.edit(&batch(json!([join("two", 5)]))).unwrap();
+  let cut = adjacent.frame(&id("film"), Time::seconds(2)).unwrap();
+  assert_eq!(cut.placement, id("three"));
+  assert_eq!(cut.transition.unwrap().placement, id("two"));
+  let ordered = base
+    .edit(&batch(
+      json!([reorder,{"op":"set_transition","id":"film","placement":"two","transition":null}]),
+    ))
+    .unwrap();
+  assert_eq!(
+    ordered.duration(&id("film")).unwrap(),
+    Some(Time::seconds(6))
+  );
+}
+
+#[test]
+fn a_fractional_rate_overlap_has_exact_first_and_last_samples() {
+  let tick = Time::new(1001, 30000).unwrap();
+  let base = room();
+  let shot = |i| Placement {
+    id: id(&format!("p-{i}")),
+    shot: id("intro"),
+    transition: (i != 0).then(|| Transition {
+      from: id(&format!("p-{}", i - 1)),
+      duration: tick.times(7).unwrap(),
+      blend: Blend::Dissolve,
+      easing: Easing::Linear,
+    }),
+  };
+  let object = Object::Sequence(Sequence {
+    size: Size {
+      width: 640,
+      height: 360,
+    },
+    frame_duration: tick,
+    shots: (0..2000).map(shot).collect(),
+    audio: vec![],
+  });
+  let film = id("film");
+  let project = base
+    .edit(&[Edit::Replace {
+      id: film.clone(),
+      object,
+    }])
+    .unwrap();
+  let join = Time::seconds(2)
+    .minus(tick.times(7).unwrap())
+    .unwrap()
+    .times(1999)
+    .unwrap();
+  let frame = project
+    .frame(&film, join.plus(tick.times(6).unwrap()).unwrap())
+    .unwrap();
+  assert_eq!(frame.placement, id("p-1999"));
+  assert_eq!(frame.picture.at, tick.times(6).unwrap());
+  let previous = frame.transition.unwrap();
+  assert_eq!(previous.picture.at, Time::seconds(2).minus(tick).unwrap());
+  assert!((previous.progress - 6. / 7.).abs() < 1e-10);
+  assert!(
+    project
+      .frame(&film, join.plus(tick.times(7).unwrap()).unwrap())
+      .unwrap()
+      .transition
+      .is_none()
+  );
+}

@@ -198,6 +198,24 @@ impl Review {
         );
       }
       bar = bar.child(tabs);
+      if let Some(pair) = m.overlap()
+        && width > 654.
+      {
+        let text = if m.mode == Mode::Camera {
+          format!(
+            "{}   {:.0}%",
+            blend_name(pair.transition.blend),
+            100. * pair.progress
+          )
+        } else if m.inspect_outgoing.is_some() {
+          format!("Outgoing · {}", m.label(&pair.outgoing.shot))
+        } else {
+          format!("Incoming · {}", m.label(&pair.incoming.shot))
+        };
+        bar = bar
+          .child(Icon::Blend.draw(BLUE, 15.))
+          .child(txt(text, BLUE, 12.));
+      }
     }
     bar = bar.child(space());
     let overrides = !m.visibility.hidden.is_empty() || m.visibility.solo.is_some();
