@@ -115,3 +115,84 @@ fn invalid_requests_do_not_open_or_create_files() {
   }
   assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 0);
 }
+
+#[test]
+fn inspect_motion_and_camera_history_without_loading_a_media_file() {
+  let dir = tempfile::tempdir().unwrap();
+  let run = |request: Value| {
+    let reply = call(&dir, request);
+    assert_eq!(reply["ok"], true, "{reply}");
+    reply["data"].clone()
+  };
+  let base = run(json!({"op":"init"}))["branches"]["main"].clone();
+  let initial = run(json!({"op":"checkout","revision":base}));
+  let t = |seconds: u32| json!({"ticks":seconds,"scale":1});
+  let size = json!({"width":320,"height":180});
+  let span = json!({"start":t(0),"duration":t(2)});
+  let setup = run(json!({"op":"apply","token":initial["token"],"edits":[
+    {"op":"create","id":"drawing","name":"Drawing","object":{"kind":"media","path":"absent.png","media":{"kind":"image","size":size}}},
+    {"op":"create","id":"stage","name":"Stage","object":{"kind":"scene_2d","duration":t(2),"size":size,"layers":[
+      {"id":"sled","source":"drawing","span":span,"transform":{"x":-10,"width":50,"height":18}},
+      {"id":"flag","source":"drawing","span":span,"transform":{"x":-20,"width":12,"height":9}}
+    ]}},
+    {"op":"create","id":"take","name":"Close","object":{"kind":"shot","size":size,"source":"stage","duration":t(2)}},
+    {"op":"create","id":"cut","name":"Film","object":{"kind":"sequence","size":size,"frame_duration":{"ticks":1,"scale":24},"shots":[{"id":"slide","shot":"take"}]}}
+  ]}));
+  let first =
+    run(json!({"op":"publish","token":setup["token"],"branch":"main","message":"Stage the sled"}));
+  let read = || run(json!({"op":"pose","scene":"stage","at":t(1)}));
+  let original = read();
+  let driven = run(json!({"op":"apply","token":first["token"],"edits":[
+    {"op":"create","id":"move","name":"Downhill","object":{"kind":"animation","duration":t(2),"channels":[
+      {"target":"root","property":"x","keys":[{"at":t(0),"value":0},{"at":t(2),"value":140}]}
+    ]}},
+    {"op":"set_rig","id":"stage","rig":{
+      "bindings":[{"id":"run","motion":{"kind":"asset","id":"move"},"span":span,"targets":{"root":"sled"}}],
+      "constraints":[{"kind":"parent","layer":"flag","target":{"layer":"sled"}}]
+    }},
+    {"op":"set_motion","id":"stage","layer":"flag","motion":{"kind":"inline","animation":{"duration":t(2),"channels":[
+      {"property":"y","keys":[{"at":t(1),"value":-26}]}
+    ]}}},
+    {"op":"set_tracking","id":"take","tracking":{"target":{"layer":"flag"}}}
+  ]}));
+  let changed = read();
+  assert_eq!(changed["layers"][1]["world"]["x"], 40.);
+  assert_eq!(changed["layers"][1]["world"]["y"], -26.);
+  assert_eq!(
+    run(json!({"op":"pose","scene":"stage","at":t(1),"revision":first["base"]})),
+    original
+  );
+  let picture = run(json!({"op":"frame","sequence":"cut","at":t(1)}))["picture"].clone();
+  assert_eq!(picture["camera"]["x"], 40.);
+  assert_eq!(picture["target"], json!([40., -26., 0.]));
+  assert_eq!(
+    run(json!({"op":"occurrences","id":"move"}))[0]["binding"],
+    "run"
+  );
+  let data = || fs::read(dir.path().join("cut.changes")).unwrap();
+  let unmodified = data();
+  let conflict = call(
+    &dir,
+    json!({"op":"apply","token":driven["token"],"edits":[
+      {"op":"set_tracking","id":"take","tracking":null},
+      {"op":"set_rig","id":"stage","rig":{"constraints":[
+        {"kind":"follow","layer":"sled","target":{"layer":"flag"}},
+        {"kind":"parent","layer":"flag","target":{"layer":"sled"}}
+      ]}}
+    ]}),
+  );
+  assert_eq!(conflict["ok"], false);
+  assert!(conflict.to_string().contains("rig cycle"));
+  assert_eq!(data(), unmodified);
+  assert_eq!(read(), changed);
+  let undo = run(json!({"op":"undo","token":driven["token"]}));
+  assert_eq!(read(), original);
+  let redo = run(json!({"op":"redo","token":undo["token"]}));
+  assert_eq!(read(), changed);
+  let second =
+    run(json!({"op":"publish","token":redo["token"],"branch":"main","message":"Follow the flag"}));
+  assert_eq!(
+    run(json!({"op":"pose","scene":"stage","at":t(1),"revision":second["base"]})),
+    changed
+  );
+}

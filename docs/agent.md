@@ -48,6 +48,7 @@ The example exercises an offline image reference. Frame evaluation returns a ren
 | `object`, `uses` | `id` | Read a named object or the IDs that refer to it directly |
 | `occurrences` | `id` | All sequence placements, occupied time ranges, layer paths and source offsets for the object |
 | `cuts` | `sequence` | Ordered placements with exact intervals |
+| `pose` | `scene`, `at` | Read authored, animated and resolved transforms, cue times and constraint lines at this scene time |
 | `frame`, `picture` | `sequence` or `shot`, plus `at` | Evaluate a sequence frame or a shot at local time |
 | `diff` | optional `revision` | Changes from the selected revision or working base to the current state |
 | `apply` | `token`, `edits` | Apply an ordered batch and return the new status |
@@ -55,17 +56,78 @@ The example exercises an offline image reference. Frame evaluation returns a ren
 | `restore` | `token`, `revision`, `objects` | Restore specified object IDs as an undoable batch |
 | `publish` | `token`, `branch`, `message` | Add a revision, advance the checked branch and reset the working base |
 
-Search terms are case insensitive and Unicode normalized. Each word must occur in the name, ID, relative path, clip description, original source or one matching observation. For example, `{"op":"find_sources","query":"ridge tree line"}` finds the saved selection in First Light. The result includes `from`, `items[].id`, `kind`, `name`, `source`, `path` and `at`. A matching note's `at` is local to the clip. Pass it to the viewer's `inspect_input` or map it to the edit using `occurrences`. No file scan, decode or viewer navigation is involved. An empty query returns the full library in browser order.
+Search terms are case insensitive and Unicode normalized. Each word must occur in the name, ID, relative path, clip description, original source or one matching observation. A scene also includes its layer IDs, cue IDs and roles. Animation matches include channel properties and roles. For example, `{"op":"find_sources","query":"ridge tree line"}` finds the saved selection in First Light. The result includes `from`, `items[].id`, `kind`, `name`, `source`, `path` and `at`. A matching note's `at` is local to the clip. Pass it to the viewer's `inspect_input` or map it to the edit using `occurrences`. No file scan, decode or viewer navigation is involved. An empty query returns the full library in browser order.
 
-Add a `revision` UUID to `state`, `object`, `uses`, `occurrences`, `cuts`, `frame` or `picture` for a read-only historical query. Choose the project with `--project` and the working file with `--working`. Detached editing requires only the working file. Checkout and publication require both. See [file semantics](history.md).
+Add a `revision` UUID to `state`, `object`, `uses`, `occurrences`, `cuts`, `pose`, `frame` or `picture` for a read-only historical query. Choose the project with `--project` and the working file with `--working`. Detached editing requires only the working file. Checkout and publication require both. See [file semantics](history.md).
 
 For `occurrences`, the source at a sequence time `t` within `span` is `offset + t - span.start`. A null `shot` with no `post` indicates a sound placement. Screen overlays have a `post` owner ID. Their layer path includes the overlay ID. An overlay on the sequence has a null shot and its own placement ID. Disabled layers still have an authored occurrence with `enabled: false`. A trim that removes the entire layer's time range removes that occurrence. For an animation, offset refers to the local driver clock, including its held end. Temporary visibility, camera cropping and occlusion have no effect on these intervals.
 
-The [typed edits](../crates/core/src/edit.rs) include `create`, `replace`, `rename`, `remove`, `set_camera`, `set_text`, `set_post`, `set_transform`, `set_visibility`, `set_transition`, `set_audio` and `reorder`. Replace accepts a complete [object](../crates/core/src/model.rs) of the existing kind. Reorder accepts every placement ID exactly once. Set transform and set visibility accept a scene layer or a screen overlay identified by its shot or sequence and local layer ID. Temporary preview visibility belongs to the viewer alone.
+The [typed edits](../crates/core/src/edit.rs) include `create`, `replace`, `rename`, `remove`, `set_camera`, `set_tracking`, `set_rig`, `set_motion`, `set_text`, `set_post`, `set_transform`, `set_visibility`, `set_transition`, `set_audio` and `reorder`. Replace accepts a complete [object](../crates/core/src/model.rs) of the existing kind. Reorder accepts every placement ID exactly once. Set transform and set visibility accept a scene layer or a screen overlay identified by its shot or sequence and local layer ID. Temporary preview visibility belongs to the viewer alone.
 
 Every accepted write rotates the working token. On `stale_working_copy`, read the current state and reconcile the changes before retrying. On `branch_moved`, the working file is intact. An explicit branch from its base can receive the alternative. After a timeout, read status and events to learn whether the operation took effect.
 
 On macOS, `--socket PATH` addresses a running server instead of local file arguments. Use a private directory with mode 0700, an unused socket name and a path without symbolic links. The server accepts one newline-delimited JSON request per connection, limits it to 16 MiB and checks the peer. Large media and preview frames stay out of JSON.
+
+## Animate a subject and track a point
+
+The [motion project](../README.md#follow-an-articulated-subject) includes a `downhill` scene, a `carve` animation and two cameras. Try these queries in the headless client or an isolated viewer. Each line is a separate request.
+
+```jsonl
+{"op":"object","id":"downhill"}
+{"op":"object","id":"carve"}
+{"op":"pose","scene":"downhill","at":{"ticks":9,"scale":2}}
+{"op":"picture","shot":"detail","at":{"ticks":5,"scale":4}}
+{"op":"frame","sequence":"film","at":{"ticks":7,"scale":1}}
+{"op":"occurrences","id":"carve"}
+```
+
+The last three time queries describe the same moment. The close shot starts at 5.75 seconds in the sequence and at 3.25 seconds in the scene. At seven seconds, its own time is 1.25 seconds. The scene is at 4.5 seconds. The two bindings read 4.5 and 5.05 seconds of the animation. Each occurrence reports one `binding` per cue, even if that cue drives several parts. A trimmed filmed insert intersects those ranges again.
+
+Put these edits in `apply.edits` to move the taking camera's target and replace its zoom curve. Both changes affect only `detail`.
+
+```json
+[
+  {"op":"set_tracking","id":"detail","tracking":{
+    "target":{"layer":"lead-helmet","uv":[0.6,0.5]},"screen":[0.49,0.28]
+  }},
+  {"op":"set_motion","id":"detail","motion":{"kind":"inline","animation":{
+    "duration":{"ticks":13,"scale":4},"channels":[
+      {"property":"zoom","keys":[
+        {"at":{"ticks":0,"scale":1},"value":1.8,"easing":"smooth"},
+        {"at":{"ticks":13,"scale":4},"value":2.1}
+      ]}
+    ]
+  }}}
+]
+```
+
+Send `tracking: null` or `motion: null` to remove the corresponding driver. Include a local `layer` in `set_motion` for a scene layer or a screen overlay. A reusable direct driver has the form `{"kind":"asset","id":"drift"}`. To change a shared movement, fetch its animation object and send a complete `replace` edit. All references update in the same transaction.
+
+Use `set_rig` to replace a scene's complete `rig`. Read the existing bindings and constraints first. The example below assumes a scene named `platform` with layers named `car`, `pin` and `sign`. It embeds one movement and attaches a level sign and a rotating part. A binding can also use an asset whose channels all have named targets.
+
+```json
+{
+  "op":"set_rig","id":"platform","rig":{
+    "bindings":[{
+      "id":"pass","targets":{"vehicle":"car"},"mode":"relative",
+      "span":{"start":{"ticks":0,"scale":1},"duration":{"ticks":2,"scale":1}},
+      "motion":{"kind":"inline","animation":{
+        "duration":{"ticks":2,"scale":1},
+        "channels":[{"target":"vehicle","property":"x","keys":[
+          {"at":{"ticks":0,"scale":1},"value":0},
+          {"at":{"ticks":2,"scale":1},"value":100}
+        ]}]
+      }}
+    }],
+    "constraints":[
+      {"kind":"parent","layer":"pin","target":{"layer":"car","uv":[0.5,0]},"pivot":[0.5,1]},
+      {"kind":"follow","layer":"sign","target":{"layer":"car"}}
+    ]
+  }
+}
+```
+
+Other relationships include `{"kind":"look_at","layer":"arrow","target":{"layer":"sign"},"offset":0}` and `{"kind":"two_bone_ik","upper":"arm","lower":"sleeve","root":{"layer":"coat","uv":[0.5,0.24]},"goal":{"layer":"hand"},"bend":"clockwise"}`. See [coordinates and evaluation](rendering.md#motion-and-constraints) for the way these interact. The transaction fails on cycles, overlapping drivers, unused or missing roles, invalid anchors and missing layers. The working token stays valid.
 
 ## Place text and ordered effects
 

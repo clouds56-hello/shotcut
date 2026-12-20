@@ -167,6 +167,7 @@ mod tests {
     };
     let picture = Picture {
       shot: "first".parse().unwrap(),
+      target: None,
       at: Time::ZERO,
       size,
       camera: Camera::default(),

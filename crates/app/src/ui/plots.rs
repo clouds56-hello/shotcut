@@ -1,7 +1,7 @@
 //! Compare timed sources using a shared local clock and property ranges.
 use super::monitor::{Rect, path, pos};
 use super::*;
-use review_core::{Animation, Easing};
+use review_core::{Animation, Channel, Easing};
 use review_render::Point;
 
 // Use the longer take as the common horizontal axis. The scrubber still
@@ -82,8 +82,20 @@ pub(super) fn channel_color(index: usize) -> u32 {
   PALETTE[index % PALETTE.len()]
 }
 
+pub(super) fn channel_name(c: &Channel) -> String {
+  if let Some(role) = &c.target {
+    format!("{role}  ·  {:?}", c.property)
+  } else {
+    format!("{:?}", c.property)
+  }
+}
+
+fn same(a: &Channel, b: &Channel) -> bool {
+  a.property == b.property && a.target == b.target
+}
+
 struct Curve {
-  property: review_core::Property,
+  index: usize,
   color: u32,
   points: Vec<Point>,
   keys: Vec<Point>,
@@ -105,12 +117,12 @@ fn curves(
       let index = working
         .channels
         .iter()
-        .position(|c| c.property == channel.property)
+        .position(|c| same(c, channel))
         .unwrap_or_else(|| {
           extra += 1;
           extra - 1
         });
-      let paired = other.and_then(|a| a.channels.iter().find(|c| c.property == channel.property));
+      let paired = other.and_then(|a| a.channels.iter().find(|c| same(c, channel)));
       let (low, high) = channel
         .keys
         .iter()
@@ -155,7 +167,7 @@ fn curves(
         points.push([extent, last[1]]);
       }
       Curve {
-        property: channel.property,
+        index,
         color: channel_color(index),
         points,
         keys,
@@ -194,22 +206,21 @@ fn motion_tracks(
   let added = earlier
     .into_iter()
     .flat_map(|a| &a.channels)
-    .filter(|c| !working.channels.iter().any(|b| b.property == c.property));
+    .filter(|c| !working.channels.iter().any(|b| same(b, c)));
   for (index, definition) in working.channels.iter().chain(added).enumerate() {
-    let property = definition.property;
     let mut lane = column().flex_1().min_h(px(64.)).gap_1().py_1();
     let title = row()
       .flex_none()
       .h(px(16.))
       .gap_2()
-      .child(strong(format!("{property:?}"), channel_color(index), 11.))
+      .child(strong(channel_name(definition), channel_color(index), 11.))
       .child(space());
-    if let Some(position) = channels.iter().position(|c| c.property == property) {
+    if let Some(position) = channels.iter().position(|c| c.index == index) {
       let curve = channels.swap_remove(position);
       let value = animation
         .channels
         .iter()
-        .find(|c| c.property == property)
+        .find(|c| same(c, definition))
         .filter(|_| at <= animation.duration)
         .and_then(|c| c.sample(at))
         .map_or_else(|| "—".to_string(), |value| format!("{value:.2}"));

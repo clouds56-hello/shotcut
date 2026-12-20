@@ -102,7 +102,11 @@ impl Review {
             row()
               .h(px(24.))
               .child(Icon::Animation.draw(color, 14.))
-              .child(txt(format!("  {:?}", channel.property), SOFT, 12.))
+              .child(txt(
+                format!("  {}", plots::channel_name(channel)),
+                SOFT,
+                12.,
+              ))
               .child(space())
               .child(mono(
                 format!("{:.2}", channel.sample(m.current()).unwrap_or_default()),
@@ -173,8 +177,15 @@ impl Review {
         (None, Some(_)) => format!("Overlay · {}", usage.placement),
         _ => format!("Audio · {}", usage.placement),
       };
+      let name = if let Some(binding) = &usage.binding {
+        format!("{binding} · {name}")
+      } else {
+        name
+      };
       let thumb = match &usage.shot {
-        _ if static_text => self.sample_thumbnail(&sequence, at, 52., 30.),
+        _ if static_text || usage.binding.is_some() => {
+          self.sample_thumbnail(&sequence, at, 52., 30.)
+        }
         Some(id) => self.inspector_thumbnail(id, 52., 30.),
         None if usage.post.is_some() => self.inspector_thumbnail(id, 52., 30.),
         None => row()

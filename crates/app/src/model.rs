@@ -151,6 +151,9 @@ pub struct Model {
   pub mode: Mode,
   pub inspect_outgoing: Option<Id>,
   pub observer: Observer,
+  pub guides: bool,
+  pub expanded_layer: Option<(Id, Id)>,
+  pub frame_layer: bool,
   pub visibility: Visibility,
   pub scope: Scope,
 }
@@ -206,6 +209,9 @@ impl Model {
       mode: Mode::Camera,
       inspect_outgoing: None,
       observer: Observer::default(),
+      guides: true,
+      expanded_layer: None,
+      frame_layer: false,
       visibility: Visibility::default(),
       scope: Scope::Assets,
     })
@@ -510,6 +516,17 @@ impl Model {
         .and_then(|e| e.object.layer(layer))
         .is_some_and(|l| l.visible)
     };
+    if self.expanded_layer.as_ref().is_some_and(|(scene, layer)| {
+      self
+        .project
+        .get(scene)
+        .ok()
+        .and_then(|e| e.object.layer(layer))
+        .is_none()
+    }) {
+      self.expanded_layer = None;
+      self.frame_layer = false;
+    }
     self.visibility.hidden.retain(exists);
     if self.visibility.solo.as_ref().is_some_and(|s| !exists(s)) {
       self.visibility.solo = None;
@@ -740,15 +757,39 @@ impl Model {
     }
     Ok(())
   }
+  pub fn selected_part(&self) -> Option<&(Id, Id)> {
+    self
+      .expanded_layer
+      .as_ref()
+      .filter(|(scene, _)| self.inspected_scene() == Some(scene))
+  }
+
+  pub fn inspected_scene(&self) -> Option<&Id> {
+    let subject = if let Some(input) = &self.source {
+      input
+    } else {
+      &self.inspected_cut()?.shot
+    };
+    match &self.project.get(subject).ok()?.object {
+      Object::Scene2D(_) => Some(subject),
+      Object::Shot(s) if matches!(self.project.get(&s.source).ok()?.object, Object::Scene2D(_)) => {
+        Some(&s.source)
+      }
+      _ => None,
+    }
+  }
+
   pub fn active_inputs(&self) -> BTreeSet<Id> {
-    let mut ids = BTreeSet::new();
+    let mut inputs = Inputs {
+      project: &self.project,
+      ids: BTreeSet::new(),
+    };
     let mut collect_picture = |mut picture: Picture| {
       self.visibility.picture(&mut picture);
       if self.mode != Mode::Camera {
         picture.post.clear();
       }
-      collect_inputs(&picture.content, &mut ids);
-      collect_overlays(&picture.post, &mut ids);
+      inputs.picture(&picture);
     };
     if let Some(id) = &self.source {
       if let Ok(picture) = source_picture(&self.project, id, self.source_at) {
@@ -760,14 +801,15 @@ impl Model {
       {
         self.visibility.frame(&mut frame);
         if let Some(t) = &frame.transition {
-          collect_inputs(&t.picture.content, &mut ids);
-          collect_overlays(&t.picture.post, &mut ids);
+          inputs.picture(&t.picture);
         }
         if frame.transition.as_ref().is_none_or(|t| t.progress > 0.) {
-          collect_inputs(&frame.picture.content, &mut ids);
-          collect_overlays(&frame.picture.post, &mut ids);
+          inputs.picture(&frame.picture);
         }
-        collect_overlays(&frame.post, &mut ids);
+        inputs.overlays(id, &frame.post);
+        for s in &frame.audio {
+          inputs.sample(&s.input);
+        }
       }
     } else if let Some(cut) = self.inspected_cut()
       && let Ok(at) = self.at.minus(cut.span.start)
@@ -775,32 +817,72 @@ impl Model {
     {
       collect_picture(picture);
     }
-    ids
+    inputs.ids
   }
 }
 
-fn collect_overlays(post: &[ResolvedEffect], ids: &mut BTreeSet<Id>) {
-  for layer in post.iter().filter_map(Effect::overlay) {
-    collect_inputs(&layer.content, ids);
-  }
+struct Inputs<'a> {
+  project: &'a Project,
+  ids: BTreeSet<Id>,
 }
 
-fn collect_inputs(content: &Content, ids: &mut BTreeSet<Id>) {
-  match content {
-    Content::Media { input, .. } => {
-      ids.insert(input.media.clone());
-      ids.extend(input.clip.iter().cloned());
+impl Inputs<'_> {
+  fn sample(&mut self, input: &review_core::Sample) {
+    self.ids.insert(input.media.clone());
+    self.ids.extend(input.clip.iter().cloned());
+  }
+  fn motion(&mut self, motion: Option<&review_core::Motion>) {
+    if let Some(review_core::Motion::Asset { id }) = motion {
+      self.ids.insert(id.clone());
     }
-    Content::Scene { scene, layers, .. } => {
-      ids.insert(scene.clone());
-      for layer in layers {
-        collect_inputs(&layer.content, ids);
+  }
+  fn overlays(&mut self, owner: &Id, post: &[ResolvedEffect]) {
+    for layer in post.iter().filter_map(Effect::overlay) {
+      if let Ok(e) = self.project.get(owner)
+        && let Some(l) = e.object.layer(&layer.layer)
+      {
+        self.motion(l.motion.as_ref());
       }
+      self.content(&layer.content);
     }
-    Content::Filmed { clip, picture } => {
-      ids.insert(clip.clone());
-      collect_inputs(&picture.content, ids);
-      collect_overlays(&picture.post, ids);
+  }
+  fn picture(&mut self, picture: &Picture) {
+    if let Ok(s) = self.project.shot(&picture.shot) {
+      self.motion(s.motion.as_ref());
+    }
+    self.content(&picture.content);
+    self.overlays(&picture.shot, &picture.post);
+  }
+  fn content(&mut self, content: &Content) {
+    match content {
+      Content::Media { input, .. } => self.sample(input),
+      Content::Scene {
+        scene, layers, at, ..
+      } => {
+        self.ids.insert(scene.clone());
+        if let Ok(e) = self.project.get(scene)
+          && let Object::Scene2D(s) = &e.object
+        {
+          for binding in &s.rig.bindings {
+            if binding.span.local(*at).ok().flatten().is_some() {
+              self.motion(Some(&binding.motion));
+            }
+          }
+          // A hidden controller still moves its descendants.
+          for layer in &s.layers {
+            if layer.motion.is_some() && layer.span.local(*at).ok().flatten().is_some() {
+              self.motion(layer.motion.as_ref());
+            }
+          }
+        }
+        for l in layers {
+          self.content(&l.content);
+        }
+      }
+      Content::Filmed { clip, picture } => {
+        self.ids.insert(clip.clone());
+        self.picture(picture);
+      }
     }
   }
 }
@@ -827,6 +909,7 @@ pub fn source_picture(p: &Project, id: &Id, at: Time) -> Result<Picture> {
   let content = p.source_at(id, at)?;
   Ok(Picture {
     shot: id.clone(),
+    target: None,
     at,
     size: content.size(),
     camera: Default::default(),

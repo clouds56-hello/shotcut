@@ -57,6 +57,7 @@ fn decode_4k_by_timestamp_in_both_directions_and_present_on_iosurface() -> Resul
   };
   let mut shot = Picture {
     shot: "first".parse().unwrap(),
+    target: None,
     size,
     at: Time::ZERO,
     camera: Camera::default(),

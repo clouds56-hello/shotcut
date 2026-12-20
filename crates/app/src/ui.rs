@@ -8,7 +8,7 @@ mod panels;
 mod plots;
 mod timeline;
 
-pub use panels::InspectorThumbnails;
+pub use panels::{InspectorScroll, InspectorThumbnails};
 
 use crate::{
   control::Action,
@@ -369,6 +369,20 @@ impl Review {
       (false, "left" | "right") => Action::Step {
         forward: key == "right",
       },
+      (false, "f")
+        if self.model.source.is_none()
+          && self.model.mode == Mode::Scene
+          && self.model.selected_part().is_some() =>
+      {
+        Action::FrameLayer {
+          enabled: !self.model.frame_layer,
+        }
+      }
+      (false, "g") if self.model.source.is_none() && self.model.mode != Mode::Camera => {
+        Action::Guides {
+          visible: !self.model.guides,
+        }
+      }
       (false, "1" | "2" | "3") if self.model.source.is_none() => Action::Mode {
         mode: match key {
           "1" => Mode::Camera,

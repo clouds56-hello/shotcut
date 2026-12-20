@@ -22,6 +22,20 @@ pub enum Edit {
   Remove {
     id: Id,
   },
+  SetRig {
+    id: Id,
+    rig: crate::Rig,
+  },
+  SetMotion {
+    id: Id,
+    #[serde(default)]
+    layer: Option<Id>,
+    motion: Option<crate::Motion>,
+  },
+  SetTracking {
+    id: Id,
+    tracking: Option<crate::Tracking>,
+  },
   SetText {
     id: Id,
     text: String,
@@ -196,6 +210,31 @@ impl Project {
           .objects
           .remove(id)
           .ok_or_else(|| Error::Missing(id.clone()))?;
+      }
+      Edit::SetRig { id, rig } => {
+        let Object::Scene2D(scene) = &mut self.mutable(id)?.object else {
+          return Err(invalid(id, "a rig requires a 2D scene"));
+        };
+        scene.rig.clone_from(rig);
+      }
+      Edit::SetTracking { id, tracking } => {
+        let Object::Shot(shot) = &mut self.mutable(id)?.object else {
+          return Err(invalid(id, "tracking requires a shot"));
+        };
+        shot.tracking.clone_from(tracking);
+      }
+      Edit::SetMotion { id, layer, motion } => {
+        let object = &mut self.mutable(id)?.object;
+        if let Some(layer) = layer {
+          let target = object
+            .layer_mut(layer)
+            .ok_or_else(|| invalid(id, format!("unknown layer '{layer}'")))?;
+          target.motion.clone_from(motion);
+        } else if let Object::Shot(shot) = object {
+          shot.motion.clone_from(motion);
+        } else {
+          return Err(invalid(id, "specify a layer or a shot camera"));
+        }
       }
       Edit::SetText { id, text } => {
         let Object::Title(title) = &mut self.mutable(id)?.object else {

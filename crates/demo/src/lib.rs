@@ -4,6 +4,7 @@
 #![forbid(unsafe_code)]
 mod art;
 mod composition;
+mod motion;
 mod music;
 
 use anyhow::{Context, Result};
@@ -38,6 +39,7 @@ fn media(root: &MediaRoot, key: &str, name: &str, path: &str) -> Result<Edit> {
 
 fn curve(property: Property, easing: Easing, values: &[(u64, f64)]) -> Channel {
   Channel {
+    target: None,
     property,
     keys: values
       .iter()
@@ -126,6 +128,7 @@ fn landscape() -> Vec<Layer> {
 
 fn scene(layers: Vec<Layer>) -> Object {
   Object::Scene2D(Scene2D {
+    rig: Default::default(),
     size: SPACE,
     duration: Time::millis(TRIP),
     layers,
@@ -134,6 +137,7 @@ fn scene(layers: Vec<Layer>) -> Object {
 
 fn shot(source: &str, start: u64, duration: u64, zoom: f64, motion: Option<Motion>) -> Object {
   Object::Shot(Shot {
+    tracking: None,
     source: id(source),
     size: OUTPUT,
     offset: Time::millis(start),
@@ -246,8 +250,44 @@ fn crossing(batch: &mut Vec<Edit>) {
   ]);
 }
 
-fn build(dir: &Path, composed: bool) -> Result<()> {
-  art::generate(dir)?;
+#[derive(Clone, Copy, PartialEq)]
+enum Edition {
+  Crossing,
+  Composition,
+  Motion,
+}
+
+fn polish_crossing() -> Vec<Edit> {
+  vec![
+    Edit::SetCamera {
+      id: id("detail"),
+      camera: Camera {
+        zoom: 2.42,
+        projection: Projection::Perspective { distance: 3600. },
+        ..Default::default()
+      },
+    },
+    Edit::SetPost {
+      id: id("wide"),
+      post: vec![
+        Effect::Contrast { amount: 1.07 },
+        Effect::Saturation { amount: 1.15 },
+      ],
+    },
+    Edit::SetPost {
+      id: id("detail"),
+      post: vec![
+        Effect::Exposure { stops: 0.08 },
+        Effect::Saturation { amount: 1.06 },
+      ],
+    },
+  ]
+}
+
+fn build(dir: &Path, edition: Edition) -> Result<()> {
+  let composed = edition == Edition::Composition;
+  let skiing = edition == Edition::Motion;
+  art::generate(dir, !skiing)?;
   music::generate(dir)?;
   let root = MediaRoot::new(dir)?;
   let mut batch = vec![];
@@ -256,9 +296,14 @@ fn build(dir: &Path, composed: bool) -> Result<()> {
     ("clouds", "Cloud drift"),
     ("peaks", "Snow line"),
     ("forest", "Fir trees"),
-    ("cables", "Lift cables"),
-    ("cabin", "Red gondola"),
-  ] {
+  ]
+  .into_iter()
+  .chain(
+    (!skiing)
+      .then_some([("cables", "Lift cables"), ("cabin", "Red gondola")])
+      .into_iter()
+      .flatten(),
+  ) {
     batch.push(media(&root, key, name, &format!("{key}.png"))?);
   }
   recording(dir, &root, &batch)?;
@@ -293,7 +338,11 @@ fn build(dir: &Path, composed: bool) -> Result<()> {
     "First light",
     shot("summit", 0, 2500, 1., None),
   ));
-  crossing(&mut batch);
+  if skiing {
+    motion::build(dir, &root, &mut batch)?;
+  } else {
+    crossing(&mut batch);
+  }
   batch.push(object(
     "film",
     "First Light",
@@ -301,7 +350,7 @@ fn build(dir: &Path, composed: bool) -> Result<()> {
       &[
         ("dawn", "opening"),
         ("valley", "wide"),
-        ("passengers", "detail"),
+        (if skiing { "pursuit" } else { "passengers" }, "detail"),
       ],
       vec![Sound {
         id: id("music"),
@@ -315,6 +364,9 @@ fn build(dir: &Path, composed: bool) -> Result<()> {
       }],
     ),
   ));
+  if skiing {
+    batch.push(motion::join());
+  }
   let history = History::create_as(dir.join("first-light.review"), Actor::Agent)?;
   let branch = id("main");
   let work = history.checkout(history.head(&branch)?, dir.join("take.changes"))?;
@@ -324,45 +376,37 @@ fn build(dir: &Path, composed: bool) -> Result<()> {
     &history,
     &branch,
     Actor::Agent,
-    "Assemble the dawn crossing",
+    if skiing {
+      "Film two riders in a shared scene"
+    } else {
+      "Assemble the dawn crossing"
+    },
   )?;
   history.checkpoint(&id("assembly"), first.status.base)?;
   let second = work.apply(
     first.status.token,
     Actor::Agent,
-    &[
-      Edit::SetCamera {
-        id: id("detail"),
-        camera: Camera {
-          zoom: 2.42,
-          projection: Projection::Perspective { distance: 3600. },
-          ..Default::default()
-        },
-      },
-      Edit::SetPost {
-        id: id("wide"),
-        post: vec![
-          Effect::Contrast { amount: 1.07 },
-          Effect::Saturation { amount: 1.15 },
-        ],
-      },
-      Edit::SetPost {
-        id: id("detail"),
-        post: vec![
-          Effect::Exposure { stops: 0.08 },
-          Effect::Saturation { amount: 1.06 },
-        ],
-      },
-    ],
+    &if skiing {
+      motion::follow()
+    } else {
+      polish_crossing()
+    },
   )?;
   let second = work.publish(
     second.status.token,
     &history,
     &branch,
     Actor::Agent,
-    "Follow the passengers closer and warm the crossing",
+    if skiing {
+      "Follow the leading skier and refine both turns"
+    } else {
+      "Follow the passengers closer and warm the crossing"
+    },
   )?;
-  history.checkpoint(&id("close-up"), second.status.base)?;
+  history.checkpoint(
+    &id(if skiing { "follow" } else { "close-up" }),
+    second.status.base,
+  )?;
   if composed {
     let edits = composition::edits(dir, &root, &second.project)?;
     let edited = work.apply(second.status.token, Actor::Agent, &edits)?;
@@ -396,11 +440,17 @@ fn build(dir: &Path, composed: bool) -> Result<()> {
 /// Reserve a new directory exclusively. Never replace an existing project.
 pub fn create(dir: &Path) -> Result<()> {
   fs::create_dir(dir).context("choose a new directory under an existing parent")?;
-  build(dir, false)
+  build(dir, Edition::Crossing)
 }
 
 /// The same project with an additional published composition and its own poster.
 pub fn create_composition(dir: &Path) -> Result<()> {
   fs::create_dir(dir).context("choose a new directory under an existing parent")?;
-  build(dir, true)
+  build(dir, Edition::Composition)
+}
+
+/// Two articulated skiers share one movement and two independent cameras.
+pub fn create_motion(dir: &Path) -> Result<()> {
+  fs::create_dir(dir).context("choose a new directory under an existing parent")?;
+  build(dir, Edition::Motion)
 }

@@ -1,10 +1,10 @@
 //! Compile visible inputs into producer-before-consumer passes. Scene instances
 //! retain their space. A nested filmed picture gets its own render target.
-use crate::{Guides, Observer, observer::Orbit};
+use crate::{GuideLayer, GuideLink, Guides, Observer, observer::Orbit};
 use anyhow::{Result, ensure};
 use review_core::{
-  Blend, Camera, Content, Effect, Frame, Id, Mesh, Outgoing, Picture, Projection, ResolvedEffect,
-  Sample, Size, Time, Transform,
+  Blend, Camera, Content, Effect, Frame, Id, Mesh, Outgoing, Picture, ResolvedEffect, Sample, Size,
+  Time, Transform,
 };
 use std::collections::BTreeMap;
 
@@ -28,6 +28,11 @@ impl Space {
 
   fn vector(self, x: f64, y: f64) -> [f64; 2] {
     std::array::from_fn(|i| self.x[i] * x + self.y[i] * y)
+  }
+
+  fn point(self, [x, y, z]: [f64; 3]) -> [f64; 3] {
+    let [u, v] = self.vector(x, y);
+    [self.center[0] + u, self.center[1] + v, self.z + z]
   }
 
   fn child(self, t: Transform, size: Size, opacity: f64) -> Self {
@@ -71,14 +76,11 @@ struct View {
 
 impl View {
   fn new(p: &Picture) -> Self {
-    let source = p.content.size();
-    let scale = (f64::from(p.size.width) / f64::from(source.width))
-      .min(f64::from(p.size.height) / f64::from(source.height));
     Self {
       camera: p.camera,
       orbit: None,
       canvas: p.size,
-      scale: scale * p.camera.zoom,
+      scale: p.camera.fit(p.content.size(), p.size),
     }
   }
 
@@ -103,16 +105,10 @@ impl View {
       return Ok(Some(quad));
     }
     let camera = self.camera;
-    let scale = self.scale
-      * match camera.projection {
-        Projection::Orthographic => 1.,
-        Projection::Perspective { distance } => {
-          if space.z >= distance {
-            return Ok(None);
-          }
-          distance / (distance - space.z)
-        }
-      };
+    let Some(depth_scale) = camera.plane_scale(space.z) else {
+      return Ok(None);
+    };
+    let scale = self.scale * depth_scale;
     let (s, c) = camera.roll.to_radians().sin_cos();
     let project = |[x, y]: [f64; 2]| {
       [
@@ -177,6 +173,8 @@ pub(crate) enum Pass {
 pub(crate) struct Graph {
   pub passes: Vec<Pass>,
   sources: BTreeMap<(Id, Time), usize>,
+  links: Vec<GuideLink>,
+  layers: Vec<GuideLayer>,
   filmed: BTreeMap<(Id, Time), usize>,
 }
 
@@ -190,6 +188,8 @@ impl Graph {
     };
     let mut draws = vec![];
     graph.walk(&picture.content, None, Space::ROOT, &view, &mut draws)?;
+    guides.links = std::mem::take(&mut graph.links);
+    guides.layers = std::mem::take(&mut graph.layers);
     guides.planes = draws.iter().map(|d| d.quad.outline()).collect();
     graph.add(Pass::Composite { size, draws });
     Ok((graph, guides))
@@ -404,9 +404,33 @@ impl Graph {
     view: &View,
     draws: &mut Vec<Draw>,
   ) -> Result<()> {
-    if let Content::Scene { layers, .. } = content {
+    if let Content::Scene {
+      scene,
+      layers,
+      links,
+      ..
+    } = content
+    {
+      if let Some(orbit) = view.orbit {
+        self.links.extend(links.iter().map(|link| GuideLink {
+          scene: scene.clone(),
+          layer: link.layer.clone(),
+          kind: link.kind,
+          from: orbit.point(space.point(link.from)),
+          to: orbit.point(space.point(link.to)),
+        }));
+      }
       for layer in layers {
         let child = space.child(layer.transform, layer.content.size(), layer.opacity);
+        if let Some(orbit) = view.orbit {
+          let outline = [[0., 0.], [1., 0.], [1., 1.], [0., 1.]]
+            .map(|uv| orbit.point(space.point(layer.transform.point(uv))));
+          self.layers.push(GuideLayer {
+            scene: scene.clone(),
+            layer: layer.layer.clone(),
+            outline,
+          });
+        }
         self.walk(&layer.content, layer.mesh.as_ref(), child, view, draws)?;
       }
       return Ok(());

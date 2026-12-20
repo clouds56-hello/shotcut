@@ -1,0 +1,185 @@
+//! Local channels, scene relationships and their solved result are
+//! different quantities. Show all three without editing the document.
+use super::*;
+use review_core::{
+  BindingMode, Constraint, LayerPose, LinkKind, Motion, Scene2D, ScenePose, Transform,
+};
+
+impl Review {
+  pub(super) fn rig_details(&self, s: &Scene2D, pose: &ScenePose, cx: &mut Context<Self>) -> Div {
+    if s.rig.is_empty() {
+      return div();
+    }
+    let mut panel = section().child(
+      row()
+        .child(heading(Icon::Animation, "Motion"))
+        .child(space())
+        .child(mono(seconds(pose.at), SOFT, 11.)),
+    );
+    for (i, b) in s.rig.bindings.iter().enumerate() {
+      let local = b.span.local(pose.at).ok().flatten();
+      let at = b.offset.plus(local.unwrap_or_default()).unwrap_or(b.offset);
+      let (name, asset) = match &b.motion {
+        Motion::Inline { .. } => ("Embedded".to_owned(), None),
+        Motion::Asset { id } => (self.model.label(id), Some(id)),
+      };
+      let style = if b.mode == BindingMode::Relative {
+        "Relative"
+      } else {
+        "Absolute"
+      };
+      let label = if local.is_some() {
+        seconds(at)
+      } else {
+        format!("At {}", seconds(b.span.start))
+      };
+      let mut line = row()
+        .gap_1()
+        .flex_none()
+        .h(px(44.))
+        .child(
+          column()
+            .min_w_0()
+            .flex_1()
+            .child(strong(name, if local.is_some() { TEXT } else { DIM }, 12.))
+            .child(txt(format!("{}  ·  {style}", b.id), SOFT, 10.5)),
+        )
+        .child(mono(label, if local.is_some() { MINT } else { DIM }, 10.5));
+      if let Some(id) = asset {
+        line = line.child(
+          button(
+            cx,
+            ("cue", i),
+            Icon::Animation,
+            format!("Inspect curves for {} at {}", b.id, elapsed(at)),
+            false,
+            Action::InspectInput { id: id.clone(), at },
+          )
+          .size(px(23.)),
+        );
+      }
+      panel = panel.child(line);
+    }
+    if !s.rig.constraints.is_empty() {
+      panel = panel.child(field("Constraints", s.rig.constraints.len().to_string()));
+    }
+    for link in &pose.links {
+      if link.kind == LinkKind::Unreachable {
+        let short = (link.to[0] - link.from[0]).hypot(link.to[1] - link.from[1]);
+        panel = panel.child(strong(
+          format!("{}  ·  {:.1} px beyond reach", link.layer, short),
+          RED,
+          11.,
+        ));
+      }
+    }
+    panel
+  }
+
+  pub(super) fn pose_details(
+    &self,
+    s: &Scene2D,
+    layer: &LayerPose,
+    pose: &ScenePose,
+    cx: &mut Context<Self>,
+  ) -> Div {
+    let mut panel = column()
+      .flex_none()
+      .bg(rgb(HEADER))
+      .rounded(px(5.))
+      .px_2()
+      .py_1()
+      .gap_1();
+    let numbers = |name: &'static str, v: Transform, color: u32| {
+      column()
+        .gap(px(1.))
+        .child(
+          row()
+            .child(strong(name, color, 11.))
+            .child(space())
+            .child(mono(format!("{:.1}°", v.rotation), color, 10.5)),
+        )
+        .child(mono(
+          format!("XYZ   {:.1}   {:.1}   {:.1}", v.x, v.y, v.z),
+          SOFT,
+          10.5,
+        ))
+        .child(mono(
+          format!("Size  {:.1} × {:.1}", v.width, v.height),
+          SOFT,
+          10.5,
+        ))
+    };
+    panel = panel
+      .child(numbers("Authored", layer.authored, SOFT))
+      .child(numbers("Animated", layer.animated, BLUE))
+      .child(numbers("Scene", layer.world, MINT));
+    for cue in &layer.cues {
+      panel = panel.child(field(
+        format!("{} · {}", cue.binding, cue.target),
+        seconds(cue.at),
+      ));
+    }
+    let mut count = 0usize;
+    let mut linked = |mut el: Div, role: &'static str, to: &Id| {
+      count += 1;
+      let target = to.clone();
+      let scene = pose.scene.clone();
+      el = el.child(
+        clickable(("related", count), format!("Inspect {to}"))
+          .h(px(23.))
+          .w_full()
+          .gap_1()
+          .rounded(px(4.))
+          .hover(|s| s.bg(rgb(HOVER)))
+          .child(txt(role, SOFT, 11.))
+          .child(space())
+          .child(txt(to.to_string(), BLUE, 11.))
+          .child(Icon::Arrow.draw(BLUE, 11.))
+          .on_click(cx.listener(move |v, _, w, c| {
+            v.apply(
+              Action::LayerDetails {
+                scene: scene.clone(),
+                layer: Some(target.clone()),
+              },
+              w,
+              c,
+            )
+          })),
+      );
+      el
+    };
+    let id = &layer.layer;
+    for c in &s.rig.constraints {
+      panel = match c {
+        Constraint::Parent { layer, target, .. } if layer == id => {
+          linked(panel, "Parent", &target.layer)
+        }
+        Constraint::Follow { layer, target, .. } if layer == id => {
+          linked(panel, "Follows", &target.layer)
+        }
+        Constraint::LookAt { layer, target, .. } if layer == id => {
+          linked(panel, "Aims at", &target.layer)
+        }
+        Constraint::TwoBoneIk {
+          upper,
+          lower,
+          root,
+          goal,
+          bend,
+        } if upper == id || lower == id => {
+          let mut result = linked(panel, "IK root", &root.layer);
+          result = linked(result, "Goal", &goal.layer);
+          result = if upper == id {
+            linked(result, "Lower", lower)
+          } else {
+            linked(result, "Upper", upper)
+          };
+          result.child(field("Bend", format!("{bend:?}")))
+        }
+        _ => panel,
+      };
+    }
+    panel
+  }
+}

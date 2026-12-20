@@ -15,37 +15,44 @@ impl Review {
     let Ok(Object::Scene2D(s)) = m.project.get(scene).map(|e| &e.object) else {
       return body;
     };
+    let pose = match m.project.scene_pose(scene, at) {
+      Ok(pose) => pose,
+      Err(e) => return body.child(detail(e.to_string())),
+    };
+    let motion = self.rig_details(s, &pose, cx);
     body = body.child(
       row()
         .child(heading(Icon::Layers, "Layers"))
         .child(space())
         .child(txt("Preview only", SOFT, 10.5)),
     );
-    let mut layers = s
-      .layers
-      .iter()
-      .map(|layer| {
-        let local = layer.span.local(at).ok().flatten();
-        let transform = m
-          .project
-          .layer_at(layer, local.unwrap_or_default())
-          .map_or(layer.transform, |v| v.0);
-        (layer, local, transform)
-      })
-      .collect::<Vec<_>>();
-    layers.sort_by(|a, b| a.2.z.total_cmp(&b.2.z));
-    for (layer, local, transform) in layers.into_iter().rev() {
-      body = body.child(self.layer_row(
+    let mut layers = s.layers.iter().zip(&pose.layers).collect::<Vec<_>>();
+    layers.sort_by(|a, b| a.1.world.z.total_cmp(&b.1.world.z));
+    for (layer, sample) in layers.into_iter().rev() {
+      let line = self.layer_row(
         LayerRow {
           owner: scene,
           layer,
-          local,
-          z: Some(transform.z),
+          local: sample.local,
+          z: Some(sample.world.z),
         },
         cx,
-      ));
+      );
+      if m
+        .expanded_layer
+        .as_ref()
+        .is_some_and(|(owner, key)| owner == scene && *key == layer.id)
+      {
+        body = body.child(
+          self
+            .detail_scroll()
+            .expanded(line, self.pose_details(s, sample, &pose, cx)),
+        );
+      } else {
+        body = body.child(line);
+      }
     }
-    body
+    column().flex_none().child(motion).child(body)
   }
 
   fn post_details(
@@ -122,6 +129,11 @@ impl Review {
       .is_some_and(|(group, id)| group == owner && *id != layer.id);
     let mut line = row().flex_none().gap(px(4.)).h(px(38.));
     let name = m.label(&layer.source);
+    let label = if z.is_some() && layer.id != layer.source {
+      layer.id.as_str().replace(['-', '_'], " ")
+    } else {
+      name.clone()
+    };
     let source = layer.source.clone();
     let active = layer.visible && local.is_some();
     let source_time = layer
@@ -149,6 +161,26 @@ impl Review {
     } else {
       "Disabled".into()
     };
+    if z.is_some() {
+      let show = m.expanded_layer.as_ref() == Some(&key);
+      line = line.child(
+        button(
+          cx,
+          element("pose"),
+          if show { Icon::Down } else { Icon::Arrow },
+          format!(
+            "{} pose for {label}",
+            if show { "Collapse" } else { "Inspect" }
+          ),
+          show,
+          Action::LayerDetails {
+            scene: owner.clone(),
+            layer: (!show).then(|| layer.id.clone()),
+          },
+        )
+        .size(px(19.)),
+      );
+    }
     line = line.child(
       clickable(element("layer"), format!("Inspect {name}"))
         .flex_1()
@@ -162,7 +194,7 @@ impl Review {
             .flex_1()
             .min_w_0()
             .child(txt(
-              name,
+              label,
               if !active || hidden || suppressed {
                 DIM
               } else {
@@ -354,8 +386,9 @@ impl Review {
     let Ok(shot) = m.project.shot(id) else {
       return body;
     };
-    let Ok(pic) = m.project.picture(id, local) else {
-      return body.child(section().child(detail("Could not evaluate this shot.")));
+    let pic = match m.project.picture(id, local) {
+      Ok(pic) => pic,
+      Err(e) => return body.child(section().child(detail(e.to_string()))),
     };
     let title = section()
       .gap(px(7.))
@@ -406,6 +439,19 @@ impl Review {
       .child(field("Zoom", format!("{:.2}×", cam.zoom)));
     if cam.roll != 0. {
       camera = camera.child(field("Roll", format!("{:.1}°", cam.roll)));
+    }
+    if let Some(tracking) = &shot.tracking {
+      camera = camera.child(field("Following", tracking.target.layer.to_string()));
+      if let Some(actual) = pic
+        .target
+        .and_then(|p| cam.project(p, pic.content.size(), pic.size))
+      {
+        let pct = |p: [f64; 2]| format!("{:.1}%   {:.1}%", p[0] * 100., p[1] * 100.);
+        camera = camera.child(field("In frame", pct(actual)));
+        if pct(actual) != pct(tracking.screen) {
+          camera = camera.child(field("Before offset", pct(tracking.screen)));
+        }
+      }
     }
     if let Some(Motion::Asset { id }) = &shot.motion {
       camera = camera.child(self.link(id, local, "motion-input", cx));

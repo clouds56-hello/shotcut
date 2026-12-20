@@ -1,5 +1,6 @@
 use crate::*;
 use serde::Serialize;
+use std::{collections::BTreeMap, sync::Arc};
 
 /// A complete sample in sequence time. Renderers consume only resolved data.
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -22,6 +23,8 @@ pub struct Picture {
   pub at: Time,
   pub size: Size,
   pub camera: Camera,
+  #[serde(skip_serializing_if = "Option::is_none")]
+  pub target: Option<[f64; 3]>,
   pub content: Content,
   pub post: Vec<ResolvedEffect>,
 }
@@ -38,6 +41,8 @@ pub enum Content {
     at: Time,
     size: Size,
     layers: Vec<Plane>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    links: Vec<RigLink>,
   },
   Filmed {
     clip: Id,
@@ -146,10 +151,7 @@ impl Project {
     let seq = self.sequence(sequence)?;
     let current = self.cut_at(sequence, at)?;
     let local = at.minus(current.span.start)?;
-    let mut evaluator = Evaluator {
-      project: self,
-      remaining: 65_536,
-    };
+    let mut evaluator = Evaluator::new(self);
     let transition = if let Some((t, progress)) = current.transition_at(at) {
       let previous = self.placement(sequence, &t.from)?;
       Some(Outgoing {
@@ -220,11 +222,7 @@ impl Project {
         "expected visual media, a title, a clip or a scene",
       ));
     }
-    Evaluator {
-      project: self,
-      remaining: 65_536,
-    }
-    .content(id, at)
+    Evaluator::new(self).content(id, at)
   }
 
   /// Select the sound in a single recording or saved selection.
@@ -274,31 +272,64 @@ impl Project {
 
   pub fn picture(&self, shot: &Id, at: Time) -> Result<Picture, Error> {
     // Bound expansion of graphs in which repeated placements share inputs.
-    Evaluator {
-      project: self,
-      remaining: 65_536,
-    }
-    .picture(shot, at)
+    Evaluator::new(self).picture(shot, at)
   }
 }
 
 struct Evaluator<'a> {
   project: &'a Project,
   remaining: usize,
+  poses: BTreeMap<(Id, Time), Arc<ScenePose>>,
 }
 
-impl Evaluator<'_> {
+impl<'a> Evaluator<'a> {
+  fn new(project: &'a Project) -> Self {
+    Self {
+      project,
+      remaining: 65_536,
+      poses: BTreeMap::new(),
+    }
+  }
+
+  // The taking camera, contents and repeated views at the same instant
+  // share a solution. Nothing survives a frame or a project change.
+  fn pose(&mut self, id: &Id, at: Time) -> Result<Arc<ScenePose>, Error> {
+    let key = (id.clone(), at);
+    if let Some(pose) = self.poses.get(&key) {
+      return Ok(pose.clone());
+    }
+    let pose = Arc::new(self.project.scene_pose(id, at)?);
+    self.remaining = self
+      .remaining
+      .checked_sub(pose.layers.len())
+      .ok_or_else(|| invalid(id, "too many posed layers in one frame"))?;
+    self.poses.insert(key, pose.clone());
+    Ok(pose)
+  }
+
   fn picture(&mut self, id: &Id, at: Time) -> Result<Picture, Error> {
     let shot = self.project.shot(id)?;
     if at >= shot.duration {
       return Err(invalid(id, "time outside the shot"));
     }
+    let source_at = shot.offset.plus(at)?;
+    let pose = shot
+      .tracking
+      .as_ref()
+      .map(|_| self.pose(&shot.source, source_at))
+      .transpose()?;
+    let target = pose
+      .as_deref()
+      .zip(shot.tracking.as_ref())
+      .map(|(pose, t)| pose.point(&t.target))
+      .transpose()?;
     Ok(Picture {
       shot: id.clone(),
       at,
       size: shot.size,
-      camera: self.project.camera_at(shot, at)?,
-      content: self.content(&shot.source, shot.offset.plus(at)?)?,
+      camera: self.project.camera_with_pose(shot, at, pose.as_deref())?,
+      target,
+      content: self.content(&shot.source, source_at)?,
       post: self.post(&shot.post, at)?,
     })
   }
@@ -312,7 +343,7 @@ impl Evaluator<'_> {
         Effect::Contrast { amount } => Effect::Contrast { amount },
         Effect::Blur { sigma } => Effect::Blur { sigma },
         Effect::Overlay { ref layer } => {
-          let Some(plane) = self.plane(layer, at)? else {
+          let Some(plane) = self.plane(layer, at, None)? else {
             continue;
           };
           Effect::Overlay {
@@ -324,14 +355,23 @@ impl Evaluator<'_> {
     Ok(out)
   }
 
-  fn plane(&mut self, layer: &Layer, at: Time) -> Result<Option<Plane>, Error> {
+  fn plane(
+    &mut self,
+    layer: &Layer,
+    at: Time,
+    pose: Option<&LayerPose>,
+  ) -> Result<Option<Plane>, Error> {
     if !layer.visible {
       return Ok(None);
     }
     let Some(local) = layer.span.local(at)? else {
       return Ok(None);
     };
-    let (transform, opacity, mesh) = self.project.layer_at(layer, local)?;
+    let (transform, opacity, mesh) = if let Some(p) = pose {
+      (p.world, p.opacity, p.mesh.clone())
+    } else {
+      self.project.layer_at(layer, local)?
+    };
     if opacity == 0. {
       return Ok(None);
     }
@@ -364,9 +404,14 @@ impl Evaluator<'_> {
         Ok(Content::Media { input, size })
       }
       Object::Scene2D(s) => {
+        let posed = if s.rig.is_empty() {
+          self.poses.get(&(id.clone(), at)).cloned()
+        } else {
+          Some(self.pose(id, at)?)
+        };
         let mut layers = Vec::new();
-        for layer in &s.layers {
-          if let Some(plane) = self.plane(layer, at)? {
+        for (i, layer) in s.layers.iter().enumerate() {
+          if let Some(plane) = self.plane(layer, at, posed.as_ref().map(|p| &p.layers[i]))? {
             layers.push(plane);
           }
         }
@@ -376,6 +421,7 @@ impl Evaluator<'_> {
           scene: id.clone(),
           at,
           size: s.size,
+          links: posed.map_or_else(Vec::new, |p| p.links.clone()),
           layers,
         })
       }

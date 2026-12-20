@@ -15,6 +15,9 @@ pub struct Occurrence {
   pub post: Option<Id>,
   /// Layer and overlay IDs from the outside inward.
   pub layers: Vec<Id>,
+  /// The scene cue using this animation, counted once across all roles.
+  #[serde(skip_serializing_if = "Option::is_none")]
+  pub binding: Option<Id>,
   /// Interval in the sequence and the source time at its start.
   pub span: Span,
   pub offset: Time,
@@ -23,6 +26,19 @@ pub struct Occurrence {
 }
 
 impl Occurrence {
+  fn intersect(&self, span: Span) -> Result<Option<Self>, Error> {
+    let left = self.offset.max(span.start);
+    let right = self.offset.plus(self.span.duration)?.min(span.end()?);
+    if left >= right {
+      return Ok(None);
+    }
+    let mut nested = self.clone();
+    nested.span.start = self.span.start.plus(left.minus(self.offset)?)?;
+    nested.span.duration = right.minus(left)?;
+    nested.offset = left.minus(span.start)?;
+    Ok(Some(nested))
+  }
+
   pub fn sequence_time(&self, source: Time) -> Result<Option<Time>, Error> {
     let range = Span {
       start: self.offset,
@@ -72,6 +88,7 @@ impl Project {
             placement: cut.placement,
             shot: Some(cut.shot.clone()),
             post: None,
+            binding: None,
             layers: vec![],
             span: cut.span,
             offset: Time::ZERO,
@@ -85,6 +102,7 @@ impl Project {
           placement: layer.id.clone(),
           shot: None,
           post: Some(sequence.clone()),
+          binding: None,
           layers: vec![layer.id.clone()],
           span: layer.span,
           offset: Time::ZERO,
@@ -102,6 +120,7 @@ impl Project {
             placement: sound.id.clone(),
             shot: None,
             post: None,
+            binding: None,
             layers: vec![],
             span: sound.span,
             offset: sound.offset,
@@ -126,19 +145,12 @@ impl Trace<'_> {
   }
 
   fn layer(&mut self, item: &Occurrence, layer: &Layer, post: Option<&Id>) -> Result<(), Error> {
-    let end = item.offset.plus(item.span.duration)?;
-    let left = item.offset.max(layer.span.start);
-    let right = end.min(layer.span.end()?);
-    if left < right {
-      let mut nested = item.clone();
+    if let Some(mut nested) = item.intersect(layer.span)? {
       if let Some(id) = post {
         nested.post = Some(id.clone());
       }
       nested.layers.push(layer.id.clone());
       nested.enabled &= layer.visible;
-      nested.span.start = item.span.start.plus(left.minus(item.offset)?)?;
-      nested.span.duration = right.minus(left)?;
-      nested.offset = left.minus(layer.span.start)?;
       self.motion(layer.motion.as_ref(), &nested)?;
       nested.offset = layer.offset.plus(nested.offset)?;
       self.record(&layer.source, nested)?;
@@ -172,6 +184,13 @@ impl Trace<'_> {
         self.record(&clip.source, item)?;
       }
       Object::Scene2D(scene) => {
+        for binding in &scene.rig.bindings {
+          if let Some(mut cue) = item.intersect(binding.span)? {
+            cue.binding = Some(binding.id.clone());
+            cue.offset = binding.offset.plus(cue.offset)?;
+            self.motion(Some(&binding.motion), &cue)?;
+          }
+        }
         for layer in &scene.layers {
           self.layer(&item, layer, None)?;
         }

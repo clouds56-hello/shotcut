@@ -128,7 +128,7 @@ fn cables() -> String {
   )
 }
 
-pub fn generate(root: &Path) -> Result<()> {
+pub fn generate(root: &Path, lift: bool) -> Result<()> {
   let mut sky = SKY.to_string();
   let mut rand = Rand(100);
   for _ in 0..145 {
@@ -145,16 +145,23 @@ pub fn generate(root: &Path) -> Result<()> {
     ("clouds", 1600, 900, CLOUDS.to_owned()),
     ("peaks", 1600, 900, PEAKS.to_owned()),
     ("forest", 1600, 900, forest()),
-    ("cables", 1600, 900, cables()),
-    ("cabin", 400, 380, CAR.to_owned()),
   ] {
-    let xml = format!(
-      r#"<svg xmlns="http://www.w3.org/2000/svg" width="{w}" height="{h}" viewBox="0 0 {w} {h}">{body}</svg>"#
-    );
-    let tree = resvg::usvg::Tree::from_str(&xml, &resvg::usvg::Options::default())?;
-    let mut map = tiny_skia::Pixmap::new(w, h).context("cannot allocate the painting")?;
-    resvg::render(&tree, tiny_skia::Transform::identity(), &mut map.as_mut());
-    map.save_png(root.join(format!("{name}.png")))?;
+    paint(root, name, w, h, &body)?;
   }
+  if lift {
+    paint(root, "cables", 1600, 900, &cables())?;
+    paint(root, "cabin", 400, 380, CAR)?;
+  }
+  Ok(())
+}
+
+pub(super) fn paint(root: &Path, name: &str, w: u32, h: u32, body: &str) -> Result<()> {
+  let xml = format!(
+    r#"<svg xmlns="http://www.w3.org/2000/svg" width="{w}" height="{h}" viewBox="0 0 {w} {h}">{body}</svg>"#
+  );
+  let tree = resvg::usvg::Tree::from_str(&xml, &resvg::usvg::Options::default())?;
+  let mut map = tiny_skia::Pixmap::new(w, h).context("cannot allocate the painting")?;
+  resvg::render(&tree, tiny_skia::Transform::identity(), &mut map.as_mut());
+  map.save_png(root.join(format!("{name}.png")))?;
   Ok(())
 }

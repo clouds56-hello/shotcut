@@ -49,3 +49,11 @@ cargo run -p review-demo -- --composition local/four-views
 ```
 
 Look at the title at one second, four moving pictures at three seconds, the wipe at four and the caption over a dissolve at six and a half. Search for `First Light` in Assets and open the main title to find both uses. See [editing the text and pass order](docs/agent.md#place-text-and-ordered-effects) and [following layers in Review](docs/review.md#follow-text-and-screen-overlays).
+
+## Follow an articulated subject
+
+```sh
+cargo run -p review-demo -- --motion local/twin-tracks
+```
+
+Open `take.changes` in the new directory. At seven seconds, choose Scene, expand a body part in Layers and press F to follow it. Press G to hide the guides. Inspect either motion cue to compare two performances of the same movement. The `assembly` checkpoint uses a fixed camera and shallower knee bends. The `follow` checkpoint changes both riders and tracks the leader through a shot transition. See [motion editing](docs/agent.md#animate-a-subject-and-track-a-point) and [pose inspection](docs/review.md#inspect-a-moving-subject).

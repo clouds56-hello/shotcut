@@ -43,6 +43,8 @@ pub enum Property {
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct Channel {
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub target: Option<Id>,
   pub property: Property,
   pub keys: Vec<Key>,
 }
@@ -86,6 +88,17 @@ impl Mesh {
   }
 }
 
+impl Property {
+  pub(crate) fn compatible(self, layer: Option<&Layer>) -> bool {
+    match self {
+      Self::X | Self::Y => true,
+      Self::Zoom | Self::Roll => layer.is_none(),
+      Self::Deformation => layer.is_some_and(|l| l.mesh.is_some()),
+      _ => layer.is_some(),
+    }
+  }
+}
+
 impl Animation {
   pub(crate) fn validate(&self, id: &Id) -> Result<(), Error> {
     if self.channels.is_empty() || self.duration == Time::ZERO {
@@ -93,7 +106,13 @@ impl Animation {
     }
     let mut seen = BTreeSet::new();
     for channel in &self.channels {
-      if !seen.insert(channel.property) {
+      if channel.target.is_some() != self.channels[0].target.is_some() {
+        return Err(invalid(
+          id,
+          "use either named roles or direct channels in one animation",
+        ));
+      }
+      if !seen.insert((&channel.target, channel.property)) {
         return Err(invalid(id, "multiple drivers for one property"));
       }
       if channel.keys.is_empty() || channel.keys.windows(2).any(|p| p[0].at >= p[1].at) {
@@ -166,13 +185,13 @@ impl Project {
       a.validate(id)?
     }
     for c in &a.channels {
-      let compatible = match c.property {
-        Property::X | Property::Y => true,
-        Property::Zoom | Property::Roll => layer.is_none(),
-        Property::Deformation => layer.is_some_and(|l| l.mesh.is_some()),
-        _ => layer.is_some(),
-      };
-      if !compatible {
+      if c.target.is_some() {
+        return Err(invalid(
+          id,
+          "bind named animation channels to scene layers before use",
+        ));
+      }
+      if !c.property.compatible(layer) {
         return Err(invalid(
           id,
           format!("incompatible animation target {:?}", c.property),
@@ -182,7 +201,7 @@ impl Project {
     Ok(())
   }
 
-  pub fn camera_at(&self, shot: &Shot, at: Time) -> Result<Camera, Error> {
+  pub(crate) fn local_camera(&self, shot: &Shot, at: Time) -> Result<Camera, Error> {
     let mut camera = shot.camera;
     if let Some(motion) = &shot.motion {
       for channel in &self.animation(motion)?.channels {

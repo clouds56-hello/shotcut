@@ -134,6 +134,11 @@ pub enum Request {
     at: Time,
     revision: Option<Uuid>,
   },
+  Pose {
+    scene: Id,
+    at: Time,
+    revision: Option<Uuid>,
+  },
   Picture {
     shot: Id,
     at: Time,
@@ -340,6 +345,11 @@ impl Session {
         at,
         revision,
       } => value(self.snapshot(revision)?.frame(&sequence, at)?),
+      Pose {
+        scene,
+        at,
+        revision,
+      } => value(self.snapshot(revision)?.scene_pose(&scene, at)?),
       Picture { shot, at, revision } => value(self.snapshot(revision)?.picture(&shot, at)?),
       Diff { revision: None } => value(self.work()?.changes()?),
       Diff { revision: Some(at) } => value(self.work()?.history_diff(&self.history()?, at)?),

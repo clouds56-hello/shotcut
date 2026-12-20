@@ -47,24 +47,26 @@ impl fmt::Display for Id {
 pub struct Project {
   pub(crate) objects: BTreeMap<Id, Arc<Entry>>,
   #[serde(skip)]
+  pub(crate) rigs: Arc<BTreeMap<Id, crate::rig::Plan>>,
+  #[serde(skip)]
   pub(crate) schedules: Arc<BTreeMap<Id, crate::schedule::Schedule>>,
 }
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Document {
-  #[serde(deserialize_with = "unique_objects")]
+  #[serde(deserialize_with = "unique_ids")]
   objects: BTreeMap<Id, Arc<Entry>>,
 }
 
-fn unique_objects<'de, D: serde::Deserializer<'de>>(
+pub(crate) fn unique_ids<'de, V: Deserialize<'de>, D: serde::Deserializer<'de>>(
   de: D,
-) -> Result<BTreeMap<Id, Arc<Entry>>, D::Error> {
-  struct Objects;
-  impl<'de> serde::de::Visitor<'de> for Objects {
-    type Value = BTreeMap<Id, Arc<Entry>>;
+) -> Result<BTreeMap<Id, V>, D::Error> {
+  struct Objects<T>(std::marker::PhantomData<T>);
+  impl<'de, V: Deserialize<'de>> serde::de::Visitor<'de> for Objects<V> {
+    type Value = BTreeMap<Id, V>;
     fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-      f.write_str("a map of unique project object IDs")
+      f.write_str("a map of unique IDs")
     }
     fn visit_map<A: serde::de::MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
       let mut out = BTreeMap::new();
@@ -77,7 +79,7 @@ fn unique_objects<'de, D: serde::Deserializer<'de>>(
       Ok(out)
     }
   }
-  de.deserialize_map(Objects)
+  de.deserialize_map(Objects(std::marker::PhantomData))
 }
 
 impl TryFrom<Document> for Project {
@@ -86,6 +88,7 @@ impl TryFrom<Document> for Project {
     let mut result = Self {
       objects: doc.objects,
       schedules: Default::default(),
+      rigs: Default::default(),
     };
     result.validate()?;
     Ok(result)
@@ -198,6 +201,8 @@ pub struct Scene2D {
   pub size: Size,
   pub duration: Time,
   pub layers: Vec<Layer>,
+  #[serde(default, skip_serializing_if = "crate::Rig::is_empty")]
+  pub rig: crate::Rig,
 }
 
 fn one() -> f64 {
@@ -266,6 +271,8 @@ pub struct Shot {
   pub duration: Time,
   #[serde(default)]
   pub camera: Camera,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub tracking: Option<crate::Tracking>,
   #[serde(default)]
   pub motion: Option<Motion>,
   #[serde(default)]

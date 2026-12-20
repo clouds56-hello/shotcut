@@ -29,10 +29,21 @@ fn ring(outline: Outline) -> impl Iterator<Item = (Point, Point)> {
   outline.into_iter().zip(outline.into_iter().cycle().skip(1))
 }
 
-fn draw_overlay(window: &mut Window, rect: Rect, overlay: &Overlay) {
+fn marker(window: &mut Window, rect: Rect, [x, y]: Point, color: u32, radius: f32) {
+  if !(0.0..=1.).contains(&x) || !(0.0..=1.).contains(&y) {
+    return;
+  }
+  let dx = radius / f32::from(rect.size.width).max(1.);
+  let dy = radius / f32::from(rect.size.height).max(1.);
+  let vertices = [[x, y - dy], [x + dx, y], [x, y + dy], [x - dx, y]];
+  path(window, rect, ring(vertices), 0x101821ce, 3.5);
+  path(window, rect, ring(vertices), color, 1.5);
+}
+
+fn draw_overlay(window: &mut Window, rect: Rect, overlay: &Overlay, active: Option<&(Id, Id)>) {
   match overlay {
     Overlay::None => (),
-    Overlay::Gate(k) => {
+    Overlay::Gate { ratio: k, target } => {
       let a = (1. - k) * 0.5;
       let b = 1. - a;
       for (x, y, w, h) in [
@@ -60,6 +71,9 @@ fn draw_overlay(window: &mut Window, rect: Rect, overlay: &Overlay) {
         segments.push(([x, y], [x, y + dy]));
       }
       path(window, rect, segments, 0xafffecff, 3.);
+      if let Some(p) = target {
+        marker(window, rect, *p, 0xffcb80ff, 7.);
+      }
     }
     Overlay::Scene(guides) => {
       path(
@@ -82,6 +96,46 @@ fn draw_overlay(window: &mut Window, rect: Rect, overlay: &Overlay) {
         0xffbf76bd,
         1.1,
       );
+      // Keep a deep hierarchy readable. Selection changes only the
+      // GPUI overlay, without rerendering any frame or resetting audio.
+      let selected = active.filter(|(scene, layer)| {
+        guides
+          .layers
+          .iter()
+          .any(|l| l.scene == *scene && l.layer == *layer)
+          || guides
+            .links
+            .iter()
+            .any(|l| l.scene == *scene && l.layer == *layer)
+      });
+      for link in &guides.links {
+        if selected.is_some_and(|(scene, layer)| link.scene != *scene || link.layer != *layer) {
+          continue;
+        }
+        use review_core::LinkKind::*;
+        let (color, weight) = match link.kind {
+          Bone => (0x71eddaff, 2.6),
+          LookAt => (0x9bbdffff, 1.5),
+          Parent | Follow => (0xe3eaf6dc, 1.2),
+          Unreachable => (0xff775fff, 2.5),
+        };
+        let line = [(link.from, link.to)];
+        path(window, rect, line, 0x151826a0, weight + 1.8);
+        path(window, rect, line, color, weight);
+        marker(window, rect, link.to, color, 3.5);
+      }
+      if let Some(p) = guides.target {
+        path(window, rect, [(guides.eye, p)], 0xffcb80c4, 1.5);
+        marker(window, rect, p, 0xffcb80ff, 7.);
+      }
+      if let Some((scene, layer)) = selected {
+        for item in &guides.layers {
+          if item.scene == *scene && item.layer == *layer {
+            path(window, rect, ring(item.outline), 0x121a28ed, 4.);
+            path(window, rect, ring(item.outline), 0xf4f9ffff, 1.6);
+          }
+        }
+      }
       let [x, y] = guides.eye;
       let camera = [
         [x - 0.017, y - 0.017],
@@ -114,6 +168,10 @@ pub(super) fn still(image: Still) -> impl IntoElement {
 }
 
 pub(super) fn surface(image: Still, cover: bool) -> impl IntoElement {
+  selected_surface(image, cover, None)
+}
+
+fn selected_surface(image: Still, cover: bool, active: Option<(Id, Id)>) -> impl IntoElement {
   canvas(
     |_, _, _| (),
     move |bounds, _, window, _| {
@@ -138,7 +196,11 @@ pub(super) fn surface(image: Still, cover: bool) -> impl IntoElement {
         );
       let frame = Bounds::new(origin, extent);
       window.paint_surface(frame, image.surface.buffer());
-      draw_overlay(window, frame, &image.overlay);
+      if !matches!(&image.overlay, Overlay::None) {
+        window.with_content_mask(Some(gpui::ContentMask { bounds: frame }), |window| {
+          draw_overlay(window, frame, &image.overlay, active.as_ref());
+        });
+      }
     },
   )
   .size_full()
@@ -218,6 +280,36 @@ impl Review {
       }
     }
     bar = bar.child(space());
+    if m.mode == Mode::Scene && m.source.is_none() && m.selected_part().is_some() {
+      bar = bar.child(button(
+        cx,
+        "frame-part",
+        Icon::Fit,
+        if m.frame_layer {
+          "Show whole scene    F"
+        } else {
+          "Frame selected layer    F"
+        },
+        m.frame_layer,
+        Action::FrameLayer {
+          enabled: !m.frame_layer,
+        },
+      ));
+    }
+    if m.mode != Mode::Camera && m.source.is_none() {
+      bar = bar.child(button(
+        cx,
+        "guides",
+        Icon::Guides,
+        if m.guides {
+          "Hide guides    G"
+        } else {
+          "Show guides    G"
+        },
+        m.guides,
+        Action::Guides { visible: !m.guides },
+      ));
+    }
     let overrides = !m.visibility.hidden.is_empty() || m.visibility.solo.is_some();
     if overrides || m.mode == Mode::Scene {
       if overrides && width > 560. {
@@ -331,7 +423,13 @@ impl Review {
       surface = surface.child(self.plot(id, reference));
     } else {
       surface = match self.preview.image(reference) {
-        Some(Ok(frame)) => surface.child(still(frame.clone())),
+        Some(Ok(frame)) => {
+          let mut image = frame.clone();
+          if !m.guides {
+            image.overlay = Overlay::None;
+          }
+          surface.child(selected_surface(image, false, m.expanded_layer.clone()))
+        }
         Some(Err(err)) => surface
           .gap_2()
           .child(Icon::Hidden.draw(AMBER, 24.))
@@ -643,7 +741,9 @@ impl Review {
           }
         }))
         .on_scroll(cx.listener(|v, e: &gpui::ScrollEvent, w, c| {
-          let Observer { yaw, pitch, zoom } = v.model.observer;
+          let Observer {
+            yaw, pitch, zoom, ..
+          } = v.model.observer;
           let amount = f64::from(f32::from(e.delta.pixel_delta(px(18.)).y));
           v.apply(
             Action::Orbit {
@@ -665,8 +765,11 @@ impl Review {
           .h(px(24.))
           .gap_2()
           .justify_center()
-          .child(txt("Taking camera", AMBER, 11.))
-          .child(txt("Frame", MINT, 11.))
+          .when(m.guides, |b| {
+            b.child(txt("Taking camera", AMBER, 11.))
+              .child(txt("Frame", MINT, 11.))
+          })
+          .when(!m.guides, |b| b.child(txt("Guides hidden", SOFT, 11.)))
           .child(rule())
           .child(mono(
             format!(
@@ -678,6 +781,12 @@ impl Review {
             SOFT,
             11.,
           ))
+          .when_some(
+            m.expanded_layer
+              .as_ref()
+              .filter(|(scene, _)| m.guides && width > 390. && m.inspected_scene() == Some(scene)),
+            |b, (_, part)| b.child(txt(part.to_string(), TEXT, 11.)),
+          )
           .when(width > 555., |b| {
             b.child(txt("Drag to orbit  ·  Scroll to zoom", DIM, 11.))
           }),

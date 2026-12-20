@@ -203,13 +203,14 @@ impl Review {
         caption = caption
           .child(strong(m.label(&cut.shot), TEXT, 11.5))
           .child(space());
-        if room > 185. && m.project.shot(&cut.shot).is_ok_and(|s| s.motion.is_some()) {
+        if room>185. && m.project.shot(&cut.shot).is_ok_and(|s|s.motion.is_some() || s.tracking.is_some() ||
+          m.project.get(&s.source).is_ok_and(|e|matches!(&e.object,Object::Scene2D(scene) if !scene.rig.is_empty() || scene.layers.iter().any(|l|l.motion.is_some())))) {
           caption = caption.child(Icon::Animation.draw(MINT, 13.));
         }
         if room > 125. {
           caption = caption.child(
             mono(
-              seconds(cell.duration),
+              seconds(cut.span.duration),
               if active { MINT } else { SOFT },
               10.5,
             )

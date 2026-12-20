@@ -8,6 +8,7 @@ mod finishing;
 mod model;
 mod motion;
 mod occurrence;
+mod rig;
 mod schedule;
 mod search;
 mod validate;
@@ -19,6 +20,7 @@ pub use finishing::*;
 pub use model::*;
 pub use motion::*;
 pub use occurrence::*;
+pub use rig::*;
 pub use schedule::*;
 pub use search::*;
 

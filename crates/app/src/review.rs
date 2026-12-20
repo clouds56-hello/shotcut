@@ -38,6 +38,8 @@ pub struct Review {
   pub reference_wave: Waveform,
   pub audition: model::Audition,
   pub graph_scroll: gpui::ScrollHandle,
+  pub shot_scroll: crate::ui::InspectorScroll,
+  pub source_scroll: crate::ui::InspectorScroll,
   root: MediaRoot,
   watcher: Watcher,
   pub server: Option<Server>,
@@ -132,6 +134,8 @@ impl Review {
       reference_wave: Waveform::default(),
       audition: Default::default(),
       graph_scroll: Default::default(),
+      shot_scroll: Default::default(),
+      source_scroll: Default::default(),
       root,
       watcher,
       server,
@@ -792,7 +796,7 @@ impl Review {
       .image(false)
       .and_then(|i| i.as_ref().err())
       .or(p.error.as_ref());
-    json!({
+    let mut status = json!({
       "version":crate::VERSION, "build":crate::BUILD,"process_id":std::process::id(),
       "working_id":m.status.id, "project_id":m.status.project,
       "occurrences":m.occurrences.as_ref().ok().map(|v|v.len()),
@@ -810,8 +814,11 @@ impl Review {
       "reference":m.reference.as_ref().map(|r|&r.source),
       "alternatives":self.alternatives.files,"alternatives_pending":self.alternatives.busy(),
       "alternatives_error":self.alternatives.error,
-      "hidden":m.visibility.hidden,"solo":m.visibility.solo,
-      "observer":{"yaw":m.observer.yaw,"pitch":m.observer.pitch,"zoom":m.observer.zoom},
+      "frame_layer":m.frame_layer && m.selected_part().is_some() && m.mode==model::Mode::Scene && m.source.is_none(),
+      "expanded_layer":m.expanded_layer,"hidden":m.visibility.hidden,"solo":m.visibility.solo,
+      "guides":m.guides,"observer":{"yaw":m.observer.yaw,"pitch":m.observer.pitch,"zoom":m.observer.zoom},
+    });
+    let playback = json!({
       "sample_at":p.source_times(m).map(|s|s.current),"pending_steps":self.pending_steps,
       "ready":p.ready(m) && self.pending_steps==0,"shown_at":p.at(),"latency_ms":p.latency_ms(),"presented":p.presented,"prefetched":p.hits,"buffered":p.buffered(),"pending":p.pending,
       "tiles":p.thumbs.len(),"strip":p.strip.len(),"zoom":self.viewport.zoom,"timeline_start":self.viewport.start,"waveform":self.waveform.data.len(),"waveform_pending":self.waveform.pending()||self.source_wave.pending()||self.reference_wave.pending(),
@@ -830,7 +837,11 @@ impl Review {
       "library_start":self.library.group(m.scope).visible.start,
       "library_end":self.library.group(m.scope).visible.end,
       "library":self.show_library,"inspector":self.show_inspector,"history_panel":self.show_history,
-    })
+    });
+    if let Value::Object(playback) = playback {
+      status.as_object_mut().unwrap().extend(playback);
+    }
+    status
   }
 
   pub fn apply(&mut self, action: Action, window: &mut Window, cx: &mut Context<Self>) {
@@ -978,14 +989,54 @@ impl Review {
           yaw.abs() <= 85. && pitch.abs() <= 80. && (0.1..=8.).contains(&zoom),
           "observer outside supported range"
         );
-        self.model.observer = Observer { yaw, pitch, zoom };
+        self.model.observer = Observer {
+          yaw,
+          pitch,
+          zoom,
+          focus: None,
+        };
         reframe = true;
       }
       PreviewLayer { owner, layer, mode } => {
         self.model.preview_layer(owner, layer, mode)?;
         reframe = true;
       }
+      Guides { visible } => self.model.guides = visible,
+      FrameLayer { enabled } => {
+        ensure!(
+          !enabled
+            || self.model.mode == model::Mode::Scene
+              && self.model.source.is_none()
+              && self.model.selected_part().is_some(),
+          "select a layer in Scene view first"
+        );
+        self.model.frame_layer = enabled;
+        reframe = true;
+      }
+      LayerDetails { scene, layer } => {
+        reframe = self.model.frame_layer && self.model.mode == model::Mode::Scene;
+        if let Some(layer) = layer {
+          let obj = &self.model.project.get(&scene)?.object;
+          ensure!(
+            matches!(obj, review_core::Object::Scene2D(_)) && obj.layer(&layer).is_some(),
+            "expected a scene layer"
+          );
+          ensure!(
+            self.model.inspected_scene() == Some(&scene),
+            "inspect a shot or scene containing this layer first"
+          );
+          self.model.expanded_layer = Some((scene, layer));
+          self.detail_scroll().reveal();
+          self.show_history = false;
+          self.show_inspector = true;
+        } else {
+          self.model.expanded_layer = None;
+          self.model.frame_layer = false;
+        }
+      }
       ResetPreview {} => {
+        self.model.guides = true;
+        self.model.frame_layer = false;
         self.model.inspect_outgoing = None;
         self.model.visibility = Default::default();
         self.model.observer = Default::default();

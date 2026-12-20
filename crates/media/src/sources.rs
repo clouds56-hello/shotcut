@@ -443,6 +443,7 @@ mod tests {
         let content = p.source_at(&id, at)?;
         let picture = Picture {
           shot: id.clone(),
+          target: None,
           at,
           size: content.size(),
           content,

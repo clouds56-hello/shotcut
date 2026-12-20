@@ -70,6 +70,16 @@ pub enum Action {
     layer: Id,
     mode: LayerMode,
   },
+  Guides {
+    visible: bool,
+  },
+  FrameLayer {
+    enabled: bool,
+  },
+  LayerDetails {
+    scene: Id,
+    layer: Option<Id>,
+  },
   ResetPreview {},
   Compare {
     revision: Option<Uuid>,
@@ -339,6 +349,8 @@ pub fn test_input(action: &Action, w: &mut gpui::Window, c: &mut gpui::App) -> R
             | "left"
             | "right"
             | "b"
+            | "g"
+            | "f"
             | "1"
             | "2"
             | "3"

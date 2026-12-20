@@ -41,12 +41,14 @@ fn room() -> Picture {
   };
   Picture {
     shot: id("room"),
+    target: None,
     at: Time::ZERO,
     size,
     camera: Camera::default(),
     post: vec![],
     content: Content::Scene {
       scene: id("stage"),
+      links: vec![],
       size,
       at: Time::ZERO,
       layers: vec![plane("red", 0., 0., 8.), plane("blue", 2., 5., 4.)],
@@ -477,5 +479,147 @@ fn a_sequence_overlay_is_drawn_once_after_the_shot_transition() -> Result<()> {
   near(draw(&mut r, &frame)?.pixel(8, 4), [187, 0, 188, 255]);
   frame.transition = None;
   near(draw(&mut r, &frame)?.pixel(8, 4), [0, 0, 255, 128]);
+  Ok(())
+}
+
+#[test]
+fn rendered_pose_matches_the_tracking_point_and_orbit_guides_across_aspects() -> Result<()> {
+  let space = Size {
+    width: 640,
+    height: 360,
+  };
+  let gate = Size {
+    width: 300,
+    height: 400,
+  };
+  let duration = Time::seconds(2);
+  let create = |name: &str, object| Edit::Create {
+    id: id(name),
+    name: name.into(),
+    object,
+  };
+  let point = |layer: &str| Anchor {
+    layer: id(layer),
+    uv: [0.5; 2],
+  };
+  let mut root = Layer {
+    id: id("root"),
+    source: id("red"),
+    span: Span {
+      start: Time::ZERO,
+      duration,
+    },
+    offset: Time::ZERO,
+    transform: Transform {
+      x: 105.,
+      y: -90.,
+      z: 100.,
+      width: 48.,
+      height: 30.,
+      rotation: 32.,
+    },
+    opacity: 1.,
+    visible: false,
+    mesh: None,
+    motion: None,
+  };
+  let mut dot = root.clone();
+  dot.id = id("dot");
+  dot.visible = true;
+  dot.transform = Transform {
+    x: 50.,
+    y: 6.,
+    z: 15.,
+    width: 12.,
+    height: 12.,
+    rotation: 0.,
+  };
+  root.motion = Some(Motion::Inline {
+    animation: Animation {
+      duration,
+      channels: vec![Channel {
+        target: None,
+        property: Property::X,
+        keys: [(0, -100.), (2, 170.)]
+          .map(|(t, value)| Key {
+            at: Time::seconds(t),
+            value,
+            easing: Easing::Linear,
+          })
+          .into(),
+      }],
+    },
+  });
+  let p = Project::default().edit(&[
+    create(
+      "red",
+      Object::Media(Media {
+        folder: None,
+        path: "ink.png".into(),
+        identity: None,
+        media: MediaKind::Image { size: space },
+      }),
+    ),
+    create(
+      "stage",
+      Object::Scene2D(Scene2D {
+        size: space,
+        duration,
+        layers: vec![dot, root],
+        rig: Rig {
+          bindings: vec![],
+          constraints: vec![Constraint::Parent {
+            layer: id("dot"),
+            target: point("root"),
+            pivot: [0.5; 2],
+          }],
+        },
+      }),
+    ),
+    create(
+      "take",
+      Object::Shot(Shot {
+        source: id("stage"),
+        size: gate,
+        duration,
+        offset: Time::ZERO,
+        motion: None,
+        post: vec![],
+        camera: Camera {
+          zoom: 2.3,
+          roll: 46.,
+          projection: Projection::Perspective { distance: 435. },
+          ..Default::default()
+        },
+        tracking: Some(Tracking {
+          target: point("dot"),
+          screen: [0.75, 0.25],
+        }),
+      }),
+    ),
+  ])?;
+  let mut renderer = Renderer::new()?;
+  let mut initial = None;
+  for t in [0, 800, 1900, 0] {
+    let picture = p.picture(&id("take"), Time::millis(t))?;
+    let render = renderer.render(&picture, gate, &mut colors)?;
+    let pixels = renderer.capture(&render)?;
+    near(pixels.pixel(225, 100), [255, 0, 0, 255]);
+    near(pixels.pixel(150, 200), [0; 4]);
+    near(pixels.pixel(250, 100), [0; 4]);
+    if let Some(first) = &initial {
+      assert!(first == &pixels.rgba);
+    } else {
+      initial = Some(pixels.rgba);
+    }
+    let (_, guides) = renderer.observe(&picture, space, Observer::default(), &mut colors)?;
+    let target = guides.target.unwrap();
+    assert_eq!(guides.links.len(), 1);
+    assert_eq!(guides.links[0].to, target);
+    let plane = guides.planes[0];
+    for i in 0..2 {
+      assert!(((plane[0][i] + plane[2][i]) * 0.5 - target[i]).abs() < 1e-5);
+    }
+  }
   Ok(())
 }

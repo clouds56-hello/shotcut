@@ -14,7 +14,9 @@ impl Object {
     match self {
       Self::Media(_) | Self::Title(_) | Self::Animation(_) => vec![],
       Self::Clip(c) => vec![&c.source],
-      Self::Scene2D(s) => layers(s.layers.iter()).collect(),
+      Self::Scene2D(s) => layers(s.layers.iter())
+        .chain(s.rig.bindings.iter().filter_map(|b| b.motion.reference()))
+        .collect(),
       Self::Shot(s) => std::iter::once(&s.source)
         .chain(s.motion.as_ref().and_then(Motion::reference))
         .chain(layers(s.post.iter().filter_map(Effect::overlay)))
@@ -44,9 +46,16 @@ impl Project {
       }
     }
     self.schedules = std::sync::Arc::new(schedules);
+    let mut rigs = BTreeMap::new();
     for (id, e) in self.entries() {
       self.validate_object(id, &e.object)?;
+      if let Object::Scene2D(s) = &e.object
+        && !s.rig.is_empty()
+      {
+        rigs.insert(id.clone(), crate::rig::Plan::compile(self, id, s)?);
+      }
     }
+    self.rigs = std::sync::Arc::new(rigs);
     Ok(())
   }
 
@@ -256,6 +265,9 @@ impl Project {
         check_size(id, s.size)?;
         self.source(id, &s.source, s.offset, s.duration, false)?;
         self.check_motion(id, s.motion.as_ref(), None)?;
+        if let Some(tracking) = &s.tracking {
+          tracking.validate(self, id, s)?;
+        }
         let c = s.camera;
         ensure(
           id,

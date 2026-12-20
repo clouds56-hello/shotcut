@@ -1,19 +1,5 @@
 use super::*;
 
-fn monitor_distance(a: &image::RgbImage, b: &image::RgbImage) -> f64 {
-  let mut sum = 0.;
-  let mut n = 0;
-  for y in (125..530).step_by(2) {
-    for x in (283..1070).step_by(2) {
-      for c in 0..3 {
-        sum += f64::from(a.get_pixel(x, y)[c].abs_diff(b.get_pixel(x, y)[c]));
-        n += 1;
-      }
-    }
-  }
-  sum / f64::from(n)
-}
-
 #[test]
 fn follow_type_from_a_shot_to_an_animated_scene_and_an_overlay_across_the_join() -> Result<()> {
   let tmp = tempfile::tempdir()?;

@@ -96,6 +96,8 @@ struct Selection {
   scope: Scope,
   mode: Mode,
   observer: [f64; 3],
+  #[serde(default)]
+  hide_guides: bool,
   viewport: [f32; 2],
   panels: [bool; 3],
   muted: bool,
@@ -157,9 +159,15 @@ pub fn read(path: &Path) -> Result<(Document, Preferences)> {
     }
     m.scope = s.scope;
     m.mode = s.mode;
+    m.guides = !s.hide_guides;
     let [yaw, pitch, zoom] = s.observer;
     if yaw.abs() <= 85. && pitch.abs() <= 80. && (0.1..=8.).contains(&zoom) {
-      m.observer = Observer { yaw, pitch, zoom };
+      m.observer = Observer {
+        yaw,
+        pitch,
+        zoom,
+        focus: None,
+      };
     }
     prefs = Preferences {
       viewport: Viewport::new(s.viewport[0], s.viewport[1]).unwrap_or_default(),
@@ -192,6 +200,7 @@ pub fn save(path: &Path, session: &Session, m: &Model, prefs: Preferences) -> Re
     source_at: m.current(),
     scope: m.scope,
     mode: m.mode,
+    hide_guides: !m.guides,
     observer: [m.observer.yaw, m.observer.pitch, m.observer.zoom],
     viewport: [prefs.viewport.zoom, prefs.viewport.start],
     panels: prefs.panels.unwrap_or([true, true, false]),
@@ -332,6 +341,7 @@ mod tests {
     assert_eq!(m.cut().unwrap().placement, id("two"));
     m.mode = Mode::Scene;
     m.observer.yaw = 65.;
+    m.guides = false;
     m.select_source(Some(id("art")))?;
     let prefs = Preferences {
       viewport: Viewport::new(4., 0.36)?,
@@ -362,6 +372,7 @@ mod tests {
     assert_eq!(saved.model.source, Some(id("art")));
     assert_eq!(saved.model.mode, Mode::Scene);
     assert_eq!(saved.model.observer.yaw, 65.);
+    assert!(!saved.model.guides);
     assert_eq!(settings.panels, prefs.panels);
     assert_eq!(settings.viewport, prefs.viewport);
     assert!(settings.muted && settings.looping);

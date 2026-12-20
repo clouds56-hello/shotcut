@@ -26,7 +26,10 @@ pub type Image = std::result::Result<Still, String>;
 #[derive(Clone)]
 pub enum Overlay {
   None,
-  Gate(f32),
+  Gate {
+    ratio: f32,
+    target: Option<review_render::Point>,
+  },
   Scene(Arc<Guides>),
 }
 #[derive(Clone)]
@@ -47,6 +50,7 @@ struct Request {
   mode: Mode,
   inspect_outgoing: Option<Id>,
   pose: Observer,
+  frame_layer: Option<(Id, Id)>,
   visibility: Visibility,
 }
 
@@ -119,6 +123,28 @@ impl Request {
       }
       ViewSample::Picture(picture) => picture,
     };
+    let mut pose = self.pose;
+    if self.mode == Mode::Scene
+      && let Some((owner, selected)) = &self.frame_layer
+      && let review_core::Content::Scene {
+        scene, at, layers, ..
+      } = &picture.content
+      && scene == owner
+    {
+      // Resolve the inspection center before hide/solo. A controller may be
+      // disabled in the document, with no corresponding plane in the picture.
+      pose.focus = layers
+        .iter()
+        .find(|l| l.layer == *selected)
+        .map(|l| l.transform)
+        .or_else(|| {
+          project
+            .scene_pose(scene, *at)
+            .ok()?
+            .get(selected)
+            .map(|p| p.world)
+        });
+    }
     self.visibility.picture(&mut picture);
     let (frame, overlay) = match self.mode {
       Mode::Camera => (
@@ -134,7 +160,17 @@ impl Request {
         let target = fit(picture.size, max);
         (
           engine.picture(project, &picture, target)?,
-          Overlay::Gate(ratio as f32),
+          Overlay::Gate {
+            ratio: ratio as f32,
+            target: picture
+              .target
+              .and_then(|point| {
+                picture
+                  .camera
+                  .project(point, picture.content.size(), picture.size)
+              })
+              .map(|p| p.map(|v| v as f32)),
+          },
         )
       }
       Mode::Scene => {
@@ -149,7 +185,7 @@ impl Request {
             height: 720,
           }
         };
-        let (frame, guides) = engine.observe(project, &picture, target, self.pose)?;
+        let (frame, guides) = engine.observe(project, &picture, target, pose)?;
         (frame, Overlay::Scene(Arc::new(guides)))
       }
     };
@@ -470,6 +506,7 @@ impl Preview {
           },
           inspect_outgoing: m.inspect_outgoing.clone(),
           pose: m.observer,
+          frame_layer: m.expanded_layer.clone().filter(|_| m.frame_layer),
           visibility: m.visibility.clone(),
         });
       }

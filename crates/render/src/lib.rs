@@ -5,7 +5,7 @@ mod fullscreen;
 mod gpu;
 mod graph;
 mod observer;
-pub use observer::{Guides, Observer, Outline, Point};
+pub use observer::{GuideLayer, GuideLink, Guides, Observer, Outline, Point};
 mod pipeline;
 mod pool;
 mod transition;

@@ -63,7 +63,6 @@ pub struct Cell {
   pub left: f32,
   pub width: f32,
   pub overlap: bool,
-  pub duration: Time,
   pub tiles: Vec<CellTile>,
 }
 
@@ -173,7 +172,6 @@ impl Layout {
           width,
           tiles,
           overlap,
-          duration,
         });
       }
     }

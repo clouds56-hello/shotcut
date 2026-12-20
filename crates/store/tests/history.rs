@@ -233,6 +233,7 @@ fn deleting_and_recreating_an_object_cannot_leave_an_unreadable_overlay() {
     id: id("a"),
     name: "Scene".into(),
     object: Object::Scene2D(review_core::Scene2D {
+      rig: Default::default(),
       size: Size {
         width: 100,
         height: 100,

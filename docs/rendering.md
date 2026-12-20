@@ -40,13 +40,34 @@ An explicit audio placement can use an audio file, a clip, or a video with an au
 
 Tests generate temporary media with FFmpeg and use FFprobe to check encoded tags. They decode a 4K recording forward and backward, inspect both Core Video output formats, require hardware H.264 encoding for a short two-shot cut and compare its decoded output with reference pixels. They also verify sound through a cut, silent margins, preservation of an existing output and cleanup after a missing input. Run them on a Mac with Metal and the hardware encoder available.
 
-## First motion channels
+## Motion and constraints
 
 A shot camera and a scene layer each accept an optional `motion` value. Use `{"kind":"asset","id":"drift"}` to reference an animation object or `{"kind":"inline","animation": ...}` to embed the same duration and channels. Create or replace these through a normal editing batch. Object inspection returns authored values. Picture inspection returns the evaluated camera and transforms.
 
-A channel names one property and a strictly increasing list of keys. Each key includes a local time, value and optional outgoing easing of `linear`, `smooth` or `hold`. Values outside the keyed interval hold the nearest key. An animated channel supplies an absolute property value. Use X and Y on either target, zoom and roll on cameras, and Z, width, height, rotation, opacity and deformation on layers. Invalid targets and multiple drivers for the same property are rejected.
+A channel names one property and a strictly increasing list of keys. Each key includes a local time, value and optional outgoing easing of `linear`, `smooth` or `hold`. Values outside the keyed interval hold the nearest key. A direct channel supplies an absolute property value. Use X and Y on either target, zoom and roll on cameras, and Z, width, height, rotation, opacity and deformation on layers. Invalid targets and multiple drivers for the same property are rejected.
 
-For deformation, a layer can carry a regular mesh with 2 to 64 columns and rows. Each vertex has a local displacement expressed as fractions of width and height. The GPU interpolates texture coordinates over the displaced triangles. The deformation channel scales the offsets from zero to full strength. A nested scene must first become a filmed picture before its composite can be deformed. More advanced rig bindings, constraints and IK remain separate stages.
+For deformation, a layer can carry a regular mesh with 2 to 64 columns and rows. Each vertex has a local displacement expressed as fractions of width and height. The GPU interpolates texture coordinates over the displaced triangles. The deformation channel scales the offsets from zero to full strength. A nested scene must first become a filmed picture before its composite can be deformed. Rig anchors use the undeformed rectangle. A deformed pixel inside that rectangle can move relative to an attachment.
+
+### Scene time and roles
+
+A scene may have a `rig`. Its bindings each have a local ID, a scene span, an animation offset, an asset or inline animation, and a map from role to layer ID. Name the role in each channel's `target`. Named and direct channels live in separate animations. One named channel may control the hand's X offset while another controls the body's X offset.
+
+At each scene sample, evaluate layer-local motion and apply active bindings. A binding uses the time `offset + scene time - span start`. Beyond the last key the value holds. The binding releases its properties at the exclusive end of the span. Relative bindings add X, Y, Z and rotation to the authored transform and multiply the layer's dimensions and opacity. Deformation always uses the supplied amount. Absolute bindings replace values. Distinct properties can come from different cues. Two bindings may drive the same property in adjacent spans.
+
+### Local coordinates and connections
+
+Anchors and pivots use normalized coordinates on the layer, with the origin at top left and a default of `[0.5, 0.5]`. The scene origin is at center. Positive Y points down, positive Z approaches the lens and positive angles turn clockwise. Lengths are scene units before projection.
+
+- A parent moves the child's pivot to the target point plus the child's XY offset in the parent's axes. Its rotation adds to the local rotation. The child's dimensions stay independent. Its Z is an offset from the parent.
+- A follow constraint keeps the local offsets and angle aligned to the scene axes. The selected anchor on the parent still moves with the parent.
+- Look-at points the child's positive X axis at an anchor from its pivot, with an optional offset in degrees. Coincident points retain the starting rotation. The same layer can have one attachment and one aim.
+- Two-bone IK fixes the first segment at the root anchor and reaches toward the goal in the XY plane. Each width is a segment length. Bend can be `clockwise` or `counterclockwise`. The reachable distance is between the absolute length difference and the sum. A goal outside those limits produces an `unreachable` link from the clamped tip to the requested goal. Both segments inherit root depth plus their own Z offsets. Keep these offsets equal for an unbroken joint under perspective.
+
+Validation compiles the constraint order independently of draw order. Direct motion samples the first or last local transform outside a layer's span. A disabled or invisible controller can still drive a visible layer. Painter order remains stable at equal Z. Evaluation shares the pose across simultaneous camera and scene samples of the same ID and time. Plain scenes need no compiled rig.
+
+### Framing a target
+
+Tracking belongs to one shot. Use a layer in the shot's immediate scene and an optional `screen` coordinate measured from the top left of the output. Project the selected point with the evaluated roll, zoom, gate fit and layer depth. Solve for the camera center that places the point at the requested coordinate. Authored or animated camera X and Y are additional scene-space offsets. The resolved picture includes the world target and actual camera. A point at or behind the perspective lens reports a sampling error. Film the scene first to carry this framing into a different composition.
 
 ## Observation
 

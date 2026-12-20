@@ -1,11 +1,64 @@
 mod browser;
 mod history;
 mod inputs;
+mod rig;
 mod shots;
 
 use super::*;
 use crate::preview::Tile;
 use std::{cell::RefCell, collections::BTreeSet, rc::Rc};
+
+/// Show the selected layer in long inspectors once, then leave scrolling
+/// under the reviewer's control as time or an agent edit changes the pose.
+#[derive(Default)]
+pub struct InspectorScroll {
+  handle: gpui::ScrollHandle,
+  requested: Rc<std::cell::Cell<bool>>,
+}
+
+impl InspectorScroll {
+  pub fn reveal(&self) {
+    self.requested.set(true);
+  }
+
+  pub(super) fn expanded(&self, row: Div, details: Div) -> Div {
+    let handle = self.handle.clone();
+    let requested = self.requested.clone();
+    column()
+      .flex_none()
+      .child(row)
+      .child(details)
+      .on_children_prepainted(move |rows, window, _| {
+        if requested.replace(false)
+          && let [first, last] = rows.as_slice()
+        {
+          let visible = handle.bounds();
+          let offset = handle.offset();
+          let top = first.top() - px(6.);
+          let bottom = last.bottom() + px(6.);
+          if top < visible.top() || bottom > visible.bottom() {
+            let dy = if top < visible.top() || bottom - top > visible.size.height {
+              visible.top() - top
+            } else {
+              visible.bottom() - bottom
+            };
+            handle.set_offset(point(offset.x, offset.y + dy));
+            window.on_next_frame(|window, _| window.refresh());
+          }
+        }
+      })
+  }
+}
+
+impl Review {
+  pub fn detail_scroll(&self) -> &InspectorScroll {
+    if self.model.source.is_none() {
+      &self.shot_scroll
+    } else {
+      &self.source_scroll
+    }
+  }
+}
 
 /// Layer details and project uses have variable heights. Collect actual
 /// visible rows after layout, independently of the library's scroll range.
@@ -253,6 +306,17 @@ impl Review {
       .border_l_1()
       .border_color(rgb(DARK))
       .child(head)
-      .child(column().flex_1().id(key).overflow_y_scroll().child(body))
+      .child(
+        column()
+          .flex_1()
+          .id(key)
+          .overflow_y_scroll()
+          .when(
+            !self.show_history
+              && (self.model.source.is_none() || self.model.inspected_scene().is_some()),
+            |el| el.track_scroll(&self.detail_scroll().handle),
+          )
+          .child(body),
+      )
   }
 }

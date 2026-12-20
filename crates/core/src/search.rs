@@ -99,13 +99,32 @@ impl SourceIndex {
       text.push(id.as_str());
       let (kind, source, original) = match &entry.object {
         Object::Media(media) => (SourceKind::Media, None, Some(media)),
-        Object::Animation(_) => (SourceKind::Animation, None, None),
+        Object::Animation(a) => {
+          for channel in &a.channels {
+            if let Some(role) = &channel.target {
+              text.push(role.as_str());
+            }
+            text.push(&format!("{:?}", channel.property));
+          }
+          (SourceKind::Animation, None, None)
+        }
         Object::Title(title) => {
           text.push(&title.text);
           text.push(&title.font);
           (SourceKind::Title, None, None)
         }
-        Object::Scene2D(_) => (SourceKind::Scene, None, None),
+        Object::Scene2D(scene) => {
+          for layer in &scene.layers {
+            text.push(layer.id.as_str());
+          }
+          for cue in &scene.rig.bindings {
+            text.push(cue.id.as_str());
+            for role in cue.targets.keys() {
+              text.push(role.as_str());
+            }
+          }
+          (SourceKind::Scene, None, None)
+        }
         Object::Clip(clip) => {
           let parent = project.get(&clip.source).expect("validated clip input");
           text.push(clip.source.as_str());

@@ -132,6 +132,16 @@ For a timed source, display elapsed time in milliseconds. Left and right should 
 
 A still image has dimensions and project uses. A clip of that same image has an authored interval and can play. Show the appropriate controls for each. Space and frame keys on a still or empty monitor must not start a clock or produce an error. Every project use should identify the destination sequence, shot and time even after the section header scrolls away. Opening another input should reveal its own details. Try the last of sixty shots in a second sequence with the library closed.
 
+## Inspect a moving subject
+
+Open the [two-skier project](../README.md#follow-an-articulated-subject). At seven seconds, inspect the tracking target and the actual screen coordinate in Camera. Choose Canvas to see an amber diamond at the sampled point inside the expanded framing view. Choose Scene to see the taking camera, its frame, the connection to the target and the articulated parts.
+
+Expand a layer in the inspector to see its authored transform, its animated local transform, the final scene pose and active roles. Select a parent, aim target, IK segment or goal to reveal the related row. A white outline marks the selected part in Scene. Green segments indicate bones. Blue indicates aim. Red marks an unreachable goal. Press F to bring the selected layer into view and follow it through playback. A second F restores the full scene view with its previous orbit and zoom. Press G in Scene or Canvas to hide or show guides. These controls leave the edit and taking camera alone.
+
+Use the diamond beside a motion cue to open its curves at the binding's local time. Compare the two checkpoints. Named channels align by role and property on both sides even after reordering. Choose a use of the animation to go to its corresponding moment in that shot. Return with Escape to leave the sequence playhead parked. A layer's eye and solo buttons affect preview visibility after pose evaluation.
+
+The native socket accepts `{"op":"layer_details","scene":"downhill","layer":"lead-arm"}` when inspecting that scene, `{"op":"frame_layer","enabled":true}` in Scene and `{"op":"guides","visible":false}`. Pass a null layer to collapse details. The viewer keeps guide visibility in its local workspace. Motion edits and historical queries use the [headless interface](agent.md#animate-a-subject-and-track-a-point).
+
 ## Comparing sound and motion
 
 Select an audio source or an animation, then choose a revision from History or press B. Both panes should refer to the same object and local time. Align the time axes and the ranges of matching motion properties. Preserve channel colors across reordered keys or properties. A deleted or incompatible earlier asset must be identified on side A. Check the two plots and the position marker, including different durations and values.

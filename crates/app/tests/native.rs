@@ -128,6 +128,20 @@ impl Hidden {
 fn seek(ticks: u64, scale: u32) -> Value {
   json!({"op":"seek","at":{"ticks":ticks,"scale":scale}})
 }
+fn monitor_distance(a: &image::RgbImage, b: &image::RgbImage) -> f64 {
+  let mut sum = 0.;
+  let mut n = 0;
+  for y in (125..530).step_by(2) {
+    for x in (283..1070).step_by(2) {
+      for c in 0..3 {
+        sum += f64::from(a.get_pixel(x, y)[c].abs_diff(b.get_pixel(x, y)[c]));
+        n += 1;
+      }
+    }
+  }
+  sum / f64::from(n)
+}
+
 fn red_pixels(image: &image::RgbImage) -> usize {
   image
     .pixels()
@@ -674,3 +688,6 @@ mod transitions;
 
 #[path = "native/finishing.rs"]
 mod finishing;
+
+#[path = "native/rig.rs"]
+mod rig;

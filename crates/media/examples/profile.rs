@@ -88,6 +88,7 @@ fn project(root: &MediaRoot, layered: bool) -> Result<Project> {
       duration: END,
       channels: [(Property::Deformation, 0., 1.), (Property::X, -600., 600.)]
         .map(|(property, start, end)| Channel {
+          target: None,
           property,
           keys: [(Time::ZERO, start), (END, end)]
             .map(|(at, value)| Key {
@@ -102,6 +103,7 @@ fn project(root: &MediaRoot, layered: bool) -> Result<Project> {
   });
   let shot = |offset| {
     Object::Shot(Shot {
+      tracking: None,
       source: id(if layered { "scene" } else { "video" }),
       size: HD,
       duration: Time::seconds(2),
@@ -125,6 +127,7 @@ fn project(root: &MediaRoot, layered: bool) -> Result<Project> {
       create(
         "scene",
         Object::Scene2D(Scene2D {
+          rig: Default::default(),
           size: HD,
           duration: END,
           layers: vec![plane("video"), front],

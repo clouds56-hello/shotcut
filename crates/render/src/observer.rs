@@ -2,7 +2,7 @@
 //! Coordinates shared by GPU quads and review-only overlays use the same map.
 use crate::graph::Quad;
 use anyhow::{Result, ensure};
-use review_core::{Picture, Projection, Size};
+use review_core::{Id, LinkKind, Picture, Projection, Size, Transform};
 
 pub type Point = [f32; 2];
 pub type Outline = [Point; 4];
@@ -12,6 +12,8 @@ pub struct Observer {
   pub yaw: f64,
   pub pitch: f64,
   pub zoom: f64,
+  /// Optional inspection center in scene units. Never changes the taking lens.
+  pub focus: Option<Transform>,
 }
 
 impl Default for Observer {
@@ -20,6 +22,7 @@ impl Default for Observer {
       yaw: 33.,
       pitch: 12.,
       zoom: 1.,
+      focus: None,
     }
   }
 }
@@ -32,6 +35,25 @@ pub struct Guides {
   pub gate: Outline,
   pub rear: Option<Outline>,
   pub planes: Vec<Outline>,
+  pub target: Option<Point>,
+  pub links: Vec<GuideLink>,
+  pub layers: Vec<GuideLayer>,
+}
+
+#[derive(Clone, Debug)]
+pub struct GuideLayer {
+  pub scene: Id,
+  pub layer: Id,
+  pub outline: Outline,
+}
+
+#[derive(Clone, Debug)]
+pub struct GuideLink {
+  pub scene: Id,
+  pub layer: Id,
+  pub kind: LinkKind,
+  pub from: Point,
+  pub to: Point,
 }
 
 #[derive(Clone, Copy)]
@@ -68,7 +90,7 @@ impl Orbit {
     let size = p.content.size();
     let (w, h) = (f64::from(size.width), f64::from(size.height));
     let (sw, sh) = (f64::from(p.size.width), f64::from(p.size.height));
-    let fit = (sw / w).min(sh / h) * cam.zoom;
+    let fit = cam.fit(size, p.size);
     let (s, c) = cam.roll.to_radians().sin_cos();
     let depth = match cam.projection {
       Projection::Perspective { distance } => distance,
@@ -92,6 +114,7 @@ impl Orbit {
       .chain(gate)
       .chain(rear.into_iter().flatten())
       .chain([eye])
+      .chain(p.target)
     {
       let xy = map.raw(position);
       for i in 0..2 {
@@ -100,14 +123,30 @@ impl Orbit {
       }
     }
     let (tw, th) = (f64::from(target.width), f64::from(target.height));
-    let scale = (tw / (max[0] - min[0])).min(th / (max[1] - min[1])) * 0.82 * pose.zoom;
-    map.origin = std::array::from_fn(|i| (min[i] + max[i]) * 0.5);
+    let scale = if let Some(part) = pose.focus {
+      let extent = part.width.hypot(part.height);
+      ensure!(
+        extent.is_finite()
+          && extent > 0.
+          && [part.x, part.y, part.z].into_iter().all(f64::is_finite),
+        "invalid observer focus"
+      );
+      map.origin = map.raw([part.x, part.y, part.z]);
+      // Estimate from the unrotated diagonal to avoid breathing while a limb turns.
+      tw.min(th) * 0.48 / extent.max(w.min(h) * 0.025)
+    } else {
+      map.origin = std::array::from_fn(|i| (min[i] + max[i]) * 0.5);
+      (tw / (max[0] - min[0])).min(th / (max[1] - min[1])) * 0.82
+    } * pose.zoom;
     map.scale = [scale / tw, scale / th];
     let guides = Guides {
       eye: map.point(eye),
       gate: gate.map(|v| map.point(v)),
       rear: rear.map(|r| r.map(|v| map.point(v))),
       planes: vec![],
+      target: p.target.map(|at| map.point(at)),
+      links: vec![],
+      layers: vec![],
     };
     Ok((map, guides))
   }
@@ -116,7 +155,7 @@ impl Orbit {
     [dot(v, self.right), dot(v, self.down)]
   }
 
-  fn point(&self, v: [f64; 3]) -> Point {
+  pub(crate) fn point(&self, v: [f64; 3]) -> Point {
     let xy = self.raw(v);
     std::array::from_fn(|i| (0.5 + (xy[i] - self.origin[i]) * self.scale[i]) as f32)
   }

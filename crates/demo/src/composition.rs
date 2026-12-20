@@ -199,6 +199,7 @@ fn windows(edits: &mut Vec<Edit>) {
     "windows",
     "Four views",
     Object::Scene2D(Scene2D {
+      rig: Default::default(),
       size: OUTPUT,
       duration: Time::millis(2500),
       layers,
