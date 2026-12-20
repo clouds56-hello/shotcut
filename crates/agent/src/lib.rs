@@ -8,7 +8,9 @@ use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 use uuid::Uuid;
 
+mod media;
 mod response;
+pub use media::{ImportItem, Origin};
 #[cfg(target_os = "macos")]
 pub mod transport;
 pub use response::{Error, Response};
@@ -19,6 +21,43 @@ type Result<T> = std::result::Result<T, Error>;
 #[derive(Debug, Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Request {
+  ScanMedia {},
+  InspectMedia {
+    path: String,
+    #[serde(default)]
+    full: bool,
+  },
+  Import {
+    token: Uuid,
+    items: Vec<ImportItem>,
+    #[serde(default)]
+    full: bool,
+  },
+  VerifyMedia {
+    id: Id,
+    revision: Option<Uuid>,
+    path: Option<String>,
+    #[serde(default)]
+    full: bool,
+  },
+  Relink {
+    token: Uuid,
+    id: Id,
+    path: String,
+    #[serde(default)]
+    full: bool,
+  },
+  RenderFrame {
+    sequence: Id,
+    at: Time,
+    from: Origin,
+  },
+  Export {
+    sequence: Id,
+    from: Origin,
+    #[serde(default)]
+    hardware: bool,
+  },
   Init {},
   History {},
   Checkout {
@@ -93,6 +132,8 @@ pub enum Request {
 pub struct Session {
   pub project: Option<PathBuf>,
   pub working: Option<PathBuf>,
+  pub media_root: Option<PathBuf>,
+  pub output: Option<PathBuf>,
 }
 
 impl Session {
@@ -134,6 +175,27 @@ impl Session {
     use Request::*;
     let actor = Actor::Agent;
     match request {
+      ScanMedia {} => value(self.root()?.scan()?),
+      InspectMedia { path, full } => value(self.root()?.import(&path, full)?),
+      Import { token, items, full } => self.import(token, &items, full),
+      VerifyMedia {
+        id,
+        path,
+        full,
+        revision,
+      } => self.verify(&id, path, full, revision),
+      Relink {
+        token,
+        id,
+        path,
+        full,
+      } => self.relink(token, &id, path, full),
+      RenderFrame { sequence, at, from } => self.output(&sequence, from, Some(at), false),
+      Export {
+        sequence,
+        from,
+        hardware,
+      } => self.output(&sequence, from, None, hardware),
       Init {} => value(review_store::History::create_as(self.project_path()?, actor)?.info()?),
       History {} => value(self.history()?.info()?),
       Checkout { revision } => value(

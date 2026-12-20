@@ -952,8 +952,11 @@ dependencies = [
 name = "review-agent"
 version = "0.2.0"
 dependencies = [
+ "anyhow",
  "clap",
+ "image",
  "review-core",
+ "review-media",
  "review-store",
  "rustix",
  "serde",

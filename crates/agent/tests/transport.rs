@@ -28,6 +28,7 @@ fn connected_and_standalone_clients_share_one_authoritative_working_file() {
   let session = Session {
     project: Some(path),
     working: Some(working),
+    ..Default::default()
   };
   fs::set_permissions(&dir, fs::Permissions::from_mode(0o755)).unwrap();
   assert!(Server::bind(&socket, |_| unreachable!()).is_err());

@@ -61,6 +61,34 @@ Every accepted write rotates the working token. On `stale_working_copy`, read th
 
 On macOS, `--socket PATH` addresses a running server instead of local file arguments. Use a private directory with mode 0700, an unused socket name and a path without symbolic links. The server accepts one newline-delimited JSON request per connection, limits it to 16 MiB and checks the peer. Large media and preview frames stay out of JSON.
 
+## Sources and delivery
+
+Pass `--media-root DIR` to choose a local folder outside the shared document. Media paths inside requests are relative to that folder. A native session already has its own root. Audio, video and stills share the same import transaction.
+
+| Operation | Required fields | Behavior |
+| --- | --- | --- |
+| `scan_media` | none | List candidate paths below the media root, skipping hidden entries and symbolic links |
+| `inspect_media` | `path` | Probe a source and calculate its identity without adding it |
+| `import` | `token`, `items` | Import an array of objects with `id`, `name` and `path` as one undoable batch |
+| `verify_media` | `id` | Check a saved source or an alternative `path`. Optionally select a historical `revision` |
+| `relink` | `token`, `id`, `path` | Verify a candidate before changing the locator. References retain their identities |
+| `render_frame` | `from`, `sequence`, `at` | Render one PNG at a sequence time |
+| `export` | `from`, `sequence` | Encode H.264 and optional AAC. Set `hardware` to true to require hardware encoding |
+
+Inspection, import, verification and relinking accept `full: true` to calculate or compare the complete digest. By default they use a sample of up to 2 MiB, which can miss changes. Full verification requires a previously saved full digest. A manually authored offline reference can omit its identity. Use `inspect_media` and an explicit `replace` to assign a verified source.
+
+For delivery specify a new file via `--output FILE` on the standalone process. Socket clients cannot supply arbitrary destinations. Pin a working token or a saved revision. The result identifies the input, its base, the sequence and frame or movie details. The output is never placed in the JSON reply. For example, after generating [First Light](../README.md#try-a-cut) run the following.
+
+```sh
+sample=local/first-light
+token=$(target/debug/review-agent --working "$sample/take.changes" '{"op":"status"}' | jq -r .data.token)
+target/debug/review-agent --working "$sample/take.changes" --media-root "$sample" --output "$sample/valley.png" <<JSON
+{"op":"render_frame","sequence":"film","from":{"kind":"working","token":"$token"},"at":{"ticks":4,"scale":1}}
+JSON
+```
+
+Use `{"kind":"revision","revision":"…"}` for `from` and supply `--project` to render a saved revision. A delivery keeps its initial state even if another process edits the working file during rendering.
+
 ## Test the native workflow
 
 Use a disposable project or an isolated copy, a private socket and a hidden, inactive GPUI window. Run the viewer with `--offscreen` and a dedicated `--agent-socket` once native support is available. Verify both visibility and activation after launch, navigation, focus requests and playback. Read back the real GPUI scene and inspect rendered content, layout and state transitions. Check the project and working file for unintended writes.

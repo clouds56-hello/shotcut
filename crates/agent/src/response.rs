@@ -4,6 +4,10 @@ use serde::{Deserialize, Serialize};
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
+  #[error("{0:#}")]
+  Media(#[from] anyhow::Error),
+  #[error("{0}")]
+  Invalid(&'static str),
   #[error("request exceeds the size limit")]
   TooLarge,
   #[error("missing {0} for this operation")]
@@ -54,6 +58,8 @@ impl From<Result<Value>> for Response {
           }
           Error::Store(_) => json!({"code":"document_error"}),
           Error::TooLarge | Error::Request(_) | Error::Path(_) => json!({"code":"invalid_request"}),
+          Error::Media(_) => json!({"code":"media_error"}),
+          Error::Invalid(_) => json!({"code":"invalid_request"}),
           Error::Format(_) => json!({"code":"encoding_error"}),
           Error::Io(_) => json!({"code":"io_error"}),
         };
