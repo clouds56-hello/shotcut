@@ -8,7 +8,7 @@ Each document includes the shot lists, retained source ranges, camera, timing, t
 
 ### Photos in a sequence
 
-The first placement writes one clip JSON with the original filename and `image_sha256`. Its 60-second source interval allows independent trims on repeated placements. The retained range controls how long the viewer holds each picture. A portable document embeds the original photo and music used by its revisions, including any metadata in the original files. Keep documents private even after removing a shot from the current cut.
+Adding a photo to Clips or placing it for the first time writes one clip JSON with the original filename and `image_sha256`. Its 60-second source interval allows independent trims on repeated placements. The retained range controls how long the viewer holds each picture. A portable document embeds the original photo and music used by its revisions, including any metadata in the original files. Keep documents private even after removing a shot from the current cut.
 
 Managed inputs live under `.clip-review/inputs/` in the clip folder. ImageIO decodes the oriented picture. FFmpeg makes a reusable 16:9 H.264 hold under `.clip-review/stills-v1/`, fitting the complete image on black up to 3840 × 2160. The renderer samples one frame while continuing to evaluate motion, color and transitions in timeline time. Stills contribute silence to A1. Opening a portable document in a fresh workspace extracts the originals and builds any missing playback copies. Camera originals still need to be linked.
 

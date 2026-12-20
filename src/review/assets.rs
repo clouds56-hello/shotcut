@@ -1,6 +1,7 @@
 //! A private source preview for photos and sound. Preparing media never
 //! edits a sequence, seeks its viewer or starts audio output.
 mod commands;
+mod images;
 mod resume;
 pub(super) use resume::SavedAssets;
 mod view;
@@ -94,6 +95,7 @@ impl Audition {
 enum ResultData {
   Index(Vec<Asset>, Vec<String>),
   Selection(Prepared),
+  Image(Box<images::PinnedImage>),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
@@ -113,6 +115,9 @@ pub(super) struct Pool {
   index_id: String,
   imported: Vec<String>,
   selected: Option<usize>,
+  selected_clip_id: Option<String>,
+  registering: Option<String>,
+  registered_image: Option<images::RegisteredImage>,
   prepared: Option<Prepared>,
   audition: Audition,
   pending: bool,
@@ -181,6 +186,14 @@ impl Pool {
     }
   }
 
+  fn lookup(&self, id: &str) -> Result<usize, String> {
+    self
+      .items
+      .iter()
+      .position(|item| item.asset_id == id)
+      .ok_or_else(|| "Unknown media ID. Refresh Images & Audio.".into())
+  }
+
   fn selected(&self) -> Option<&Asset> {
     self.items.get(self.selected?)
   }
@@ -214,6 +227,7 @@ impl Pool {
       cx.drop_image(image, None);
     }
     self.selected = None;
+    self.selected_clip_id = None;
   }
 
   fn state(&self) -> Value {
@@ -224,6 +238,8 @@ impl Pool {
       "query": self.query, "matches": self.rows.len(),
       "pending": self.pending, "error": self.error, "ready": self.prepared.is_some(),
       "selected": self.selected(), "imported_ids": self.imported,
+      "selected_clip_id":self.selected_clip_id, "registering":self.registering,
+      "registered_image":self.registered_image,
       "playing": self.audition.started.is_some(),
       "position_ms": duration.map(|d| self.audition.time(d)),
       "duration_ms": duration, "image_duration_ms": self.duration_ms
@@ -234,7 +250,7 @@ impl Pool {
 impl Review {
   fn selected_music_use(&self) -> Option<music::SourceUse> {
     let prepared = self.assets.prepared.as_ref()?;
-    if self.assets.pending || !matches!(prepared.preview, Preview::Audio(_)) {
+    if !matches!(prepared.preview, Preview::Audio(_)) {
       return None;
     }
     self.music_source_use(&prepared.input.path)
@@ -381,15 +397,32 @@ impl Review {
         }
         let pool = &mut view.assets;
         pool.pending = false;
+        pool.registering = None;
         match result {
           Err(error) => pool.error = Some(error),
+          Ok(ResultData::Image(image)) => {
+            if let Err(error) = view.publish_image(*image, cx) {
+              view.assets.error = Some(error);
+            }
+          }
           Ok(ResultData::Index(items, ids)) => {
-            pool.clear_preview(cx);
+            // A scan can move rows, and a filename may now denote other bytes.
+            let selected = pool
+              .selected()
+              .filter(|old| {
+                old.current() && pool.prepared.as_ref().is_some_and(|p| p.input.current())
+              })
+              .and_then(|old| items.iter().position(|new| new.asset_id == old.asset_id));
+            if selected.is_none() {
+              pool.clear_preview(cx);
+            }
+            pool.selected = selected;
             pool.index_id = control::fingerprint(&items);
             pool.items = items;
             pool.imported = ids;
             pool.filter(view.asset_search.read(cx).query());
-            if let Some(id) = pool.imported.first()
+            if pool.selected.is_none()
+              && let Some(id) = pool.imported.first()
               && let Some(index) = pool.items.iter().position(|i| i.asset_id == *id)
               && let Some(row) = pool.rows.position(index)
             {
@@ -404,6 +437,7 @@ impl Review {
               Preview::Audio(audio) => pool.audition.position.min(audio.duration_ms),
             };
             pool.prepared = Some(prepared);
+            view.assets.selected_clip_id = view.selected_image_clip();
           }
         }
         cx.notify();
@@ -420,7 +454,6 @@ impl Review {
   }
 
   fn scan_inputs(&mut self, paths: Vec<PathBuf>, cx: &mut Context<Self>) {
-    self.assets.stop();
     self.assets.imported.clear();
     let source = self.source_dir.clone();
     self.asset_work(
@@ -429,18 +462,15 @@ impl Review {
         let items = inputs::scan(root, source.as_deref());
         let ids = added
           .iter()
-          .filter_map(|a| {
+          .map(|a| {
             items
               .iter()
               .find(|i| i.asset_id == a.asset_id)
-              .or_else(|| {
-                items
-                  .iter()
-                  .find(|i| !i.imported && i.file_name == a.file_name)
-              })
+              .or_else(|| items.iter().find(|i| a.matches_source(root, i)))
               .map(|i| i.asset_id.clone())
+              .ok_or("Media changed during import. Refresh Images & Audio.")
           })
-          .collect();
+          .collect::<Result<Vec<_>, _>>()?;
         Ok(ResultData::Index(items, ids))
       },
       cx,
@@ -451,12 +481,7 @@ impl Review {
     if self.assets.pending {
       return Err("Wait for the media operation to finish.".into());
     }
-    let index = self
-      .assets
-      .items
-      .iter()
-      .position(|a| a.asset_id == id)
-      .ok_or("Unknown media ID. Refresh Images & Audio.")?;
+    let index = self.assets.lookup(id)?;
     if self.assets.selected == Some(index)
       && self
         .assets

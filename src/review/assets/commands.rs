@@ -14,6 +14,8 @@ pub(in crate::review) const ACTIONS: &[&str] = &[
   "play",
   "pause",
   "seek",
+  "register_image",
+  "reveal_image",
   "insert_image",
   "set_music",
 ];
@@ -49,6 +51,12 @@ pub(super) enum Request {
   Pause {},
   Seek {
     position_ms: u64,
+  },
+  RevealImage {
+    clip_id: String,
+  },
+  RegisterImage {
+    asset_id: String,
   },
   InsertImage {
     asset_id: String,
@@ -149,6 +157,9 @@ impl Review {
           | Request::Close {}
           | Request::Focus { .. }
           | Request::Search { .. }
+          | Request::Play {}
+          | Request::Pause {}
+          | Request::Seek { .. }
       )
     {
       return Err("Wait for the media operation to finish.".into());
@@ -216,6 +227,11 @@ impl Review {
           .asset_search
           .update(cx, |input, cx| input.set_text(query, cx));
       }
+      Request::RevealImage { clip_id } => {
+        self.reveal_image(&clip_id, cx)?;
+        self.show_assets(None, window, cx)?;
+      }
+      Request::RegisterImage { asset_id } => self.register_image(&asset_id, cx)?,
       Request::Prepare { asset_id } => self.prepare_input(&asset_id, cx)?,
       Request::Play {} => self.audition_asset(true, cx)?,
       Request::Pause {} => self.audition_asset(false, cx)?,
@@ -262,23 +278,7 @@ impl Review {
         if shot_id.trim().is_empty() || shot_id.chars().any(char::is_control) || used(&shot_id) {
           return Err("Choose a unique, nonempty shot ID.".into());
         }
-        let index = if let Some(index) = self
-          .library
-          .clips
-          .iter()
-          .position(|c| c.segment_id == clip_id)
-        {
-          let old = &self.library.clips[index];
-          if old.image_sha256 != clip.image_sha256 || old.source_file != clip.source_file {
-            return Err("A different clip already uses this image ID.".into());
-          }
-          index
-        } else {
-          let index = self.library.clips.len();
-          let clip = clip.as_ref().clone().write_new(&self.clips_dir)?;
-          self.insert_clip(None, clip, cx);
-          index
-        };
+        let (index, _) = self.ensure_image_clip(clip.as_ref().clone(), cx)?;
         self.insert_photo_shot(parked, index, shot_id.clone(), row, duration_ms, cx)?;
         cx.notify();
         return Ok(

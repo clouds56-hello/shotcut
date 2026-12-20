@@ -1,5 +1,5 @@
 //! Photos and sound files have their own index. Nothing here extends the
-//! recording tape or creates a clip until a photo is actually used.
+//! recording tape or creates a clip until a photo is registered or placed.
 use super::{
   Clip,
   storage::{filename, fingerprint, folder, hash_file, hex, stamp, valid_digest},
@@ -98,6 +98,18 @@ impl Asset {
       stamp,
       digest: digest.map(str::to_owned),
     })
+  }
+
+  // An imported copy can be hidden by an identical source during a scan.
+  // Resolve only the very same bytes, even if a file changed during import.
+  pub fn matches_source(&self, root: &Path, source: &Self) -> bool {
+    source.digest.is_none()
+      && source.file_name == self.file_name
+      && source.bytes == self.bytes
+      && self
+        .digest
+        .as_ref()
+        .is_some_and(|key| fingerprint(root, &source.path, false).is_ok_and(|v| v == *key))
   }
 
   pub fn current(&self) -> bool {
@@ -270,9 +282,10 @@ pub(crate) fn scan(root: &Path, source: Option<&Path>) -> Vec<Asset> {
           continue;
         };
         // A pinned copy of an online source should not add a second row.
-        if !sources.get(&asset.file_name).is_some_and(|a| {
-          a.bytes == asset.bytes && fingerprint(root, &a.path, false).is_ok_and(|v| v == key)
-        }) {
+        if !sources
+          .get(&asset.file_name)
+          .is_some_and(|a| asset.matches_source(root, a))
+        {
           assets.push(asset);
         }
       }

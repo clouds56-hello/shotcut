@@ -54,7 +54,9 @@ Read `capabilities.assets_actions` and `state.assets`. The viewer scans the top 
 | Request | Result |
 | --- | --- |
 | `{"op":"assets","action":"list","offset":0,"limit":100}` | Return `total` and rows with `asset_id`, `kind` (image or audio), `file_name`, `bytes` and `imported`. Use a zero-based offset and a limit of 1–500. Set `filtered` to true to page through the current search results. |
-| `{"op":"assets","action":"refresh"}` | Rescan in the background without reloading sequences. |
+| `{"op":"assets","action":"refresh"}` | Rescan in the background without reloading sequences. Import and refresh keep a current selection, search and audition clock. A changed or missing selection clears the preview. |
+| `{"op":"assets","action":"register_image","asset_id":"<id>"}` | Add a reusable image to Clips. No sequence or viewer preparation is required. Read [the registration result](#register-a-still-for-compositing) after waiting. |
+| `{"op":"assets","action":"reveal_image","clip_id":"<still>"}` | Show the registered still in Clips. This explicit navigation closes Images & Audio. On a sequence, read `state.view.library_reveal` and use `media_pool.back` to return to the previous list. |
 | `{"op":"assets","action":"open"}` | Pause playback and show Images & Audio. An open timeline uses the dock when available. Request `layout` explicitly to choose `dock` or `browser`. Use `close` to end auditioning and restore the workspace. |
 | `{"op":"assets","action":"focus","viewer":"timeline"}` | Set the dock's keyboard target to `source` or `timeline`. Transport requests always use their explicit player. |
 | `{"op":"assets","action":"search","query":"audio wav"}` | Filter by filename, type (`image`, `audio`) and origin (`imported`, `source`). All words must match. Send an empty string to clear. Read `query` and `matches` in `state.assets`. |
@@ -77,6 +79,19 @@ const request = {
 ```
 
 After `import`, `refresh` and `prepare`, issue `{"op":"wait"}` and check `state.assets.error` before proceeding. Resolve imports through `state.assets.imported_ids` in request order. List rows expose basenames only. Input copies use a SHA-256 directory, so same-name files with different bytes stay distinct. A replacement in the source folder gets a new ID on refresh. Preparation pins a local copy for playback. Reuse the prepared ID only while `ready` is true and `selected.asset_id` still matches.
+
+### Register a still for compositing
+
+Use an image ID from `assets.list` or `state.assets.imported_ids`. This library operation works with the browser closed and leaves any current preview and sequence alone. Omit `target_sequence`.
+
+```jsonl
+{"op":"assets","action":"register_image","asset_id":"<photo>"}
+{"op":"wait"}
+```
+
+While the image is being prepared, `state.assets.registering` holds the requested ID. Check that `state.assets.pending` is false and `state.assets.error` is null. Match `state.assets.registered_image.asset_id` to the request and read its `clip_id`, `max_hold_ms` and `created`. Repeating the same request reuses the clip and reports `created: false`. Each accepted registration replaces the previous result. The independent `state.assets.selected_clip_id` identifies an already registered image in the viewer.
+
+Use the clip ID for V1 or a clip layer in [one scene edit](scene.md#replace-inputs-together). Snapshot the target timeline and effects IDs, try `scene.apply` with `dry_run: true`, then apply the same edits with both guards. Undo restores the cut and leaves the still available for another edit.
 
 ### Place a photo and attach a score
 
@@ -113,7 +128,7 @@ Open an editable sequence first. The example assumes two IDs from the list. Repl
 
 `state.source_proxy` and `state.source_viewer.proxy` indicate a local playback copy in the main source player and the separate source monitor. For alpha and RGB video that macOS cannot play natively (including lossless RGB H.264), opening the input prepares an H.264 preview under `.clip-review/cache`. The fallback supports even dimensions up to 4096 on each axis. It preserves the recording clock and shows a grid only behind transparent pixels. Wait for the player to be ready before seeking. Skimming, reading headers, drawing thumbnails and reading clip waveforms can use the original without generating the movie. An RGB clip without an audio track shows **No audio**. Continue to reference the original filename and clip ID for all edits. Program and exports always composite the original alpha channel.
 
-A file is a complete recording. A clip is a saved source range or a photo registered when it was first placed on a timeline. A shot is one placement of a clip in a sequence. The `files` commands work in project and folder windows. You can read both `files.list` and `clips` during playback. `assets.list` includes photos and audio even before their first use.
+A file is a complete recording. A clip is a saved source range or a photo added to Clips explicitly or at its first placement. A shot is one placement of a clip in a sequence. The `files` commands work in project and folder windows. You can read both `files.list` and `clips` during playback. `assets.list` includes photos and audio even before their first use.
 
 | Request | Result |
 | --- | --- |

@@ -254,6 +254,8 @@ A batch accepts up to 512 edits. A scene accepts 48 additional tracks and 2048 p
 
 ## Replace inputs together
 
+For a new still, [register the image](agent.md#register-a-still-for-compositing) and use its clip ID below. Registration does not change the target sequence or its transitions.
+
 Use `replace_shot` when a new plate and one or more overlays must land on the same frame. Read `timeline` and `scene.list` for the same `target_sequence`. Copy the shot IDs, placement IDs and current guards from that sequence. This example assumes a 1200 ms retained source range and a replacement overlay that covers the existing placement.
 
 ```json

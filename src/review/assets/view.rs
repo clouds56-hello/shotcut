@@ -171,6 +171,46 @@ impl Review {
     self.focus_player(window, cx);
   }
 
+  fn image_clip_button(&self, id: &str, cx: &Context<Self>) -> Stateful<Div> {
+    let clip = self.assets.selected_clip_id.clone();
+    let (icon, tip) = if clip.is_some() {
+      (Icon::Locate, "Show this image in Clips")
+    } else if self.assets.registering.as_deref() == Some(id) {
+      (Icon::NewClip, "Adding image to Clips…")
+    } else {
+      (
+        Icon::NewClip,
+        "Add image to Clips without changing the timeline",
+      )
+    };
+    action(
+      self,
+      if clip.is_some() {
+        "asset-locate"
+      } else {
+        "asset-register"
+      },
+      icon,
+      tip,
+      clip.is_some(),
+    )
+    .when(self.assets.pending, |b| b.cursor_default().opacity(0.45))
+    .when(!self.assets.pending, |b| {
+      let id = id.to_owned();
+      b.on_click(cx.listener(move |v, _, w, cx| {
+        let request = match &clip {
+          Some(id) => Request::RevealImage {
+            clip_id: id.clone(),
+          },
+          None => Request::RegisterImage {
+            asset_id: id.clone(),
+          },
+        };
+        v.run_input(request, w, cx);
+      }))
+    })
+  }
+
   fn input_footer(&self, width: Pixels, cx: &Context<Self>) -> Div {
     let compact = width < px(320.);
     let row = div()
@@ -184,7 +224,7 @@ impl Review {
     let Some(asset) = self
       .assets
       .selected()
-      .filter(|_| self.assets.prepared.is_some() && !self.assets.pending)
+      .filter(|_| self.assets.prepared.is_some())
     else {
       return row;
     };
@@ -193,14 +233,32 @@ impl Review {
         .text_color(rgb(ACCENT))
         .child(div().truncate().child(drag.hint(compact)));
     }
+    let row = row.when(asset.kind == Kind::Image, |row| {
+      row.child(self.image_clip_button(&asset.asset_id, cx))
+    });
+    if self.assets.pending {
+      return row.text_color(rgb(MUTED)).child(div().truncate().child(
+        if self.assets.registering.is_some() {
+          "Adding image to Clips…"
+        } else {
+          "Updating media…"
+        },
+      ));
+    }
     if !self.can_trim() || self.source_dir.is_none() || self.comparison.active() {
-      return row
-        .text_color(rgb(MUTED))
-        .child(div().truncate().child(if self.preview.is_some() {
+      return row.text_color(rgb(MUTED)).child(div().truncate().child(
+        if asset.kind == Kind::Image {
+          if self.assets.selected_clip_id.is_some() {
+            "Image in Clips"
+          } else {
+            "Add this image to Clips"
+          }
+        } else if self.preview.is_some() {
           "Finish the current action first."
         } else {
           "Open an editable sequence to use this file."
-        }));
+        },
+      ));
     }
     let asset_id = asset.asset_id.clone();
 
@@ -273,7 +331,14 @@ impl Review {
               .min_w(px(0.))
               .text_color(rgb(MUTED))
               .truncate()
-              .child(format!("Shot {:02}", self.current_row().unwrap_or(0) + 1)),
+              .child({
+                let number = self.current_row().unwrap_or(0) + 1;
+                if compact {
+                  format!("#{number:02}")
+                } else {
+                  format!("Shot {number:02}")
+                }
+              }),
           )
           .child(insert(true))
           .child(insert(false))
@@ -284,9 +349,9 @@ impl Review {
 
   fn input_preview(&self, width: Pixels, cx: &Context<Self>) -> Div {
     let pool = &self.assets;
-    let content = if pool.pending {
+    let content = if pool.pending && pool.prepared.is_none() {
       player_message("Preparing media…")
-    } else if let Some(error) = &pool.error {
+    } else if let Some(error) = pool.error.as_ref().filter(|_| pool.prepared.is_none()) {
       player_message(error.clone()).text_color(rgb(TRANSITION))
     } else {
       match pool.prepared.as_ref().map(|p| &p.preview) {
@@ -305,6 +370,26 @@ impl Review {
       .overflow_hidden()
       .bg(rgb(0x08090a))
       .child(content)
+      .when_some(
+        pool.error.as_ref().filter(|_| pool.prepared.is_some()),
+        |pane, error| {
+          pane.child(
+            div()
+              .id("asset-error")
+              .absolute()
+              .top_0()
+              .left_0()
+              .right_0()
+              .px_2()
+              .py_1()
+              .bg(rgb(PANEL))
+              .text_color(rgb(TRANSITION))
+              .truncate()
+              .child(error.clone())
+              .tooltip(hint(error.clone())),
+          )
+        },
+      )
   }
 
   pub(in crate::review) fn asset_source_pane(&self, width: Pixels, cx: &Context<Self>) -> Div {

@@ -2,6 +2,8 @@ use super::*;
 
 #[path = "media_inputs/clip_gain.rs"]
 mod clip_gain;
+#[path = "media_inputs/images.rs"]
+mod images;
 #[path = "media_inputs/music.rs"]
 mod music;
 #[path = "media_inputs/video.rs"]
