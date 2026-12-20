@@ -76,3 +76,36 @@ fn closing_a_server_leaves_a_replacement_and_unrelated_files_alone() {
   assert!(Server::bind(&unrelated, |_| unreachable!()).is_err());
   assert_eq!(fs::read(unrelated).unwrap(), b"keep");
 }
+
+#[test]
+fn only_the_installed_app_can_reclaim_its_abandoned_socket() -> anyhow::Result<()> {
+  use review_agent::transport::InstalledEndpoint;
+  let tmp = tempfile::tempdir()?;
+  let path = tmp.path().canonicalize()?;
+  fs::set_permissions(&path, fs::Permissions::from_mode(0o700))?;
+  let socket = path.join("review.sock");
+
+  let lease = InstalledEndpoint::claim(&path)?;
+  assert_eq!(lease.path(), socket);
+  assert!(InstalledEndpoint::claim(&path).is_err());
+  let listener = UnixListener::bind(&socket)?;
+  fs::set_permissions(&socket, fs::Permissions::from_mode(0o600))?;
+  drop(lease);
+  assert!(InstalledEndpoint::claim(&path).is_err());
+  assert!(socket.exists());
+  drop(listener);
+  assert!(Server::bind(&socket, |_| unreachable!()).is_err());
+  fs::set_permissions(&socket, fs::Permissions::from_mode(0o660))?;
+  assert!(InstalledEndpoint::claim(&path).is_err());
+  assert!(socket.exists());
+  fs::set_permissions(&socket, fs::Permissions::from_mode(0o600))?;
+  let lease = InstalledEndpoint::claim(&path)?;
+  assert!(!socket.exists());
+  let server = Server::bind(lease.path(), |_| unreachable!())?;
+  drop(server);
+  drop(lease);
+  fs::write(&socket, b"preserve")?;
+  assert!(InstalledEndpoint::claim(&path).is_err());
+  assert_eq!(fs::read(&socket)?, b"preserve");
+  Ok(())
+}

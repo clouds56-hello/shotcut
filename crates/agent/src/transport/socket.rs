@@ -13,7 +13,7 @@ use std::{
       net::{UnixListener, UnixStream},
     },
   },
-  path::Path,
+  path::{Path, PathBuf},
 };
 
 // Darwin's uid_t and gid_t are unsigned 32-bit integers. UnixStream's
@@ -110,13 +110,67 @@ impl BoundSocket {
   }
 }
 
+/// A launch lease for the installed app's reserved endpoint. A custom
+/// socket never goes through this recovery path.
+pub struct InstalledEndpoint {
+  path: PathBuf,
+  _lease: File,
+}
+
+impl InstalledEndpoint {
+  pub fn claim(private_dir: &Path) -> io::Result<Self> {
+    let path = private_dir.join("review.sock");
+    let location = Location::check(&path)?;
+    location.dir.try_lock().map_err(|e| {
+      io::Error::other(format!(
+        "Cannot claim the installed editor's control directory: {e}"
+      ))
+    })?;
+    match fs::statat(&location.dir, &location.name, AtFlags::SYMLINK_NOFOLLOW) {
+      Err(Errno::NOENT) => {}
+      Err(e) => return Err(e.into()),
+      Ok(_) => {
+        let old = location.socket()?;
+        if old.st_mode & 0o7777 != 0o600 {
+          return Err(io::Error::other(
+            "Unexpected permissions on the existing socket.",
+          ));
+        }
+        match UnixStream::connect(&path) {
+          Err(e) if e.kind() == io::ErrorKind::ConnectionRefused => {}
+          Err(e) => return Err(e),
+          Ok(_) => return Err(io::Error::other("The editor is already connected.")),
+        }
+        if !same_socket(&old, &location.socket()?) {
+          return Err(io::Error::other(
+            "The editor socket changed during startup.",
+          ));
+        }
+        fs::unlinkat(&location.dir, &location.name, AtFlags::empty())?;
+      }
+    }
+    Ok(Self {
+      path,
+      _lease: location.dir,
+    })
+  }
+
+  pub fn path(&self) -> &Path {
+    &self.path
+  }
+}
+
+fn same_socket(a: &Stat, b: &Stat) -> bool {
+  a.st_dev == b.st_dev
+    && a.st_ino == b.st_ino
+    && a.st_birthtime == b.st_birthtime
+    && a.st_birthtime_nsec == b.st_birthtime_nsec
+}
+
 impl Drop for BoundSocket {
   fn drop(&mut self) {
     if let Ok(current) = self.location.socket()
-      && current.st_dev == self.identity.st_dev
-      && current.st_ino == self.identity.st_ino
-      && current.st_birthtime == self.identity.st_birthtime
-      && current.st_birthtime_nsec == self.identity.st_birthtime_nsec
+      && same_socket(&current, &self.identity)
     {
       let _ = fs::unlinkat(&self.location.dir, &self.location.name, AtFlags::empty());
     }

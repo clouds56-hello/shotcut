@@ -3,6 +3,7 @@
 #[allow(unsafe_code)]
 mod socket;
 mod wire;
+pub use socket::InstalledEndpoint;
 
 use crate::{Error, MAX_REQUEST, Response};
 use std::{

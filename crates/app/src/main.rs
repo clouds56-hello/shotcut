@@ -63,6 +63,7 @@ struct Args {
 
 fn launch(mut args: Args) -> Result<()> {
   let installed = args.working.is_none() && args.workspace.is_none();
+  let _endpoint;
   let mut workspace = args.workspace.map(std::fs::canonicalize).transpose()?;
   if installed {
     ensure!(
@@ -79,7 +80,8 @@ fn launch(mut args: Args) -> Result<()> {
     ensure!(saved.is_file(), "pass --working FILE or --workspace FILE");
     workspace = Some(saved);
     if args.agent_socket.is_none() {
-      args.agent_socket = Some(folder.join("control/review.sock"));
+      _endpoint = review_agent::transport::InstalledEndpoint::claim(&folder.join("control"))?;
+      args.agent_socket = Some(_endpoint.path().to_owned());
     }
   }
   let (document, prefs) = if let Some(path) = &workspace {
