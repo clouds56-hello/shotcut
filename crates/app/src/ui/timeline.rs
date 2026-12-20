@@ -391,7 +391,11 @@ impl Review {
           Icon::Back,
           "Return to sequence    Esc",
           false,
-          Action::SelectSource { at: None, id: None },
+          Action::SelectSource {
+            layer: None,
+            at: None,
+            id: None,
+          },
         ))
         .child(txt("Source open", AMBER, 11.));
     }
@@ -516,7 +520,15 @@ impl Review {
         MouseButton::Left,
         cx.listener(move |v, e: &gpui::MouseDownEvent, w, c| {
           if v.model.source.is_some() {
-            v.apply(Action::SelectSource { at: None, id: None }, w, c);
+            v.apply(
+              Action::SelectSource {
+                layer: None,
+                at: None,
+                id: None,
+              },
+              w,
+              c,
+            );
           }
           v.start_scrub(e.position.x, x0, layout.scaled(), w, c);
         }),

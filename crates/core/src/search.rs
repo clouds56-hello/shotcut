@@ -62,6 +62,14 @@ pub enum SourceKind {
   Clip,
 }
 
+/// Context for an indirect match. Layer time is local to its scene.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum SourceMatch {
+  Layer { layer: Id, source: Id, at: Time },
+  Light { light: Id },
+}
+
 #[derive(Debug, Serialize)]
 pub struct SourceHit<'a> {
   pub id: &'a Id,
@@ -72,6 +80,8 @@ pub struct SourceHit<'a> {
   pub source: Option<&'a Id>,
   /// Clip-local time of a matching observation, if there is one.
   pub at: Option<Time>,
+  #[serde(skip_serializing_if = "Option::is_none")]
+  pub matched: Option<&'a SourceMatch>,
 }
 
 struct Row {
@@ -82,6 +92,8 @@ struct Row {
   folder: Option<Id>,
   path: Option<String>,
   text: SearchText,
+  identity: SearchText,
+  parts: Vec<(SourceMatch, SearchText)>,
   notes: Vec<(Time, SearchText)>,
 }
 
@@ -101,6 +113,8 @@ impl SourceIndex {
       let mut notes = Vec::new();
       let mut text = SearchText::new(&entry.name);
       text.push(id.as_str());
+      let identity = text.clone();
+      let mut parts = vec![];
       let (kind, source, original) = match &entry.object {
         Object::Media(media) => (SourceKind::Media, None, Some(media)),
         Object::Animation(a) => {
@@ -126,7 +140,12 @@ impl SourceIndex {
           let kind = if let Some(lighting) = entry.object.lighting() {
             text.push("scene 3d");
             for l in &lighting.lights {
-              text.push(l.id.as_str());
+              parts.push((
+                SourceMatch::Light {
+                  light: l.id.clone(),
+                },
+                SearchText::new(l.id.as_str()),
+              ));
             }
             SourceKind::Scene3D
           } else {
@@ -134,7 +153,22 @@ impl SourceIndex {
             SourceKind::Scene2D
           };
           for layer in &scene.layers {
-            text.push(layer.id.as_str());
+            let mut words = SearchText::new(layer.id.as_str());
+            words.push(layer.source.as_str());
+            words.push(
+              &project
+                .get(&layer.source)
+                .expect("validated scene input")
+                .name,
+            );
+            parts.push((
+              SourceMatch::Layer {
+                layer: layer.id.clone(),
+                source: layer.source.clone(),
+                at: layer.span.start,
+              },
+              words,
+            ));
           }
           for cue in &scene.rig.bindings {
             text.push(cue.id.as_str());
@@ -184,6 +218,8 @@ impl SourceIndex {
         folder,
         path,
         text,
+        identity,
+        parts,
         notes,
       });
     }
@@ -202,25 +238,32 @@ impl SourceIndex {
   /// Words may span a name, folder, description and one observation.
   /// Never link to an invented time assembled from unrelated observations.
   pub fn find<'a>(&'a self, terms: &'a SearchTerms) -> impl Iterator<Item = SourceHit<'a>> {
-    self.0.iter().filter_map(move |row| {
-      let at = if terms.matches(&row.text) {
-        None
-      } else {
-        Some(
-          row
-            .notes
-            .iter()
-            .filter(|(_, note)| {
-              terms
-                .0
-                .iter()
-                .all(|word| row.text.0.contains(word) || note.0.contains(word))
-            })
-            .map(|(at, _)| *at)
-            .min()?,
-        )
+    let mut groups: [Vec<SourceHit<'a>>; 4] = std::array::from_fn(|_| Vec::new());
+    for row in &self.0 {
+      let mixed = |field: &SearchText| {
+        terms
+          .0
+          .iter()
+          .all(|word| row.text.0.contains(word) || field.0.contains(word))
       };
-      Some(SourceHit {
+      let (rank, at, matched) = if terms.is_empty() || terms.matches(&row.identity) {
+        (0, None, None)
+      } else if terms.matches(&row.text) {
+        (1, None, None)
+      } else if let Some(t) = row
+        .notes
+        .iter()
+        .filter(|(_, n)| mixed(n))
+        .map(|(t, _)| *t)
+        .min()
+      {
+        (2, Some(t), None)
+      } else if let Some((detail, _)) = row.parts.iter().find(|(_, part)| mixed(part)) {
+        (3, None, Some(detail))
+      } else {
+        continue;
+      };
+      groups[rank].push(SourceHit {
         id: &row.id,
         name: &row.name,
         kind: row.kind,
@@ -228,7 +271,9 @@ impl SourceIndex {
         folder: row.folder.as_ref(),
         path: row.path.as_deref(),
         at,
+        matched,
       })
-    })
+    }
+    groups.into_iter().flatten()
   }
 }

@@ -37,6 +37,8 @@ pub enum Action {
   SelectSource {
     id: Option<Id>,
     #[serde(default)]
+    layer: Option<Id>,
+    #[serde(default)]
     at: Option<Time>,
   },
   InspectInput {

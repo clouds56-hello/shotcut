@@ -528,6 +528,7 @@ impl Review {
                 "Review matching file",
                 false,
                 Action::SelectSource {
+                  layer: None,
                   at: None,
                   id: Some(id.clone()),
                 },

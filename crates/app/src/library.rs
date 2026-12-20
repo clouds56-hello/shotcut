@@ -2,7 +2,7 @@
 //! thumbnail working set are independent for assets and clips.
 use crate::model::{Model, Scope};
 use gpui::{ScrollStrategy, UniformListScrollHandle};
-use review_core::{Id, Project, SearchTerms, SourceIndex, SourceKind, Time};
+use review_core::{Id, Project, SearchTerms, SourceIndex, SourceKind, SourceMatch, Time};
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
 
@@ -73,6 +73,7 @@ pub struct Library {
   index: SourceIndex,
   pub query: String,
   pub notes: BTreeMap<Id, Time>,
+  pub parts: BTreeMap<Id, SourceMatch>,
   pub ambiguous: BTreeSet<Id>,
   scheduled: Option<(Scope, Range<usize>)>,
 }
@@ -116,10 +117,14 @@ impl Library {
     let mut assets = Vec::new();
     let mut clips = Vec::new();
     self.notes.clear();
+    self.parts.clear();
     let terms = SearchTerms::new(&self.query);
     for hit in self.index.find(&terms) {
       if let Some(at) = hit.at {
         self.notes.insert(hit.id.clone(), at);
+      }
+      if let Some(detail) = hit.matched {
+        self.parts.insert(hit.id.clone(), detail.clone());
       }
       match hit.kind {
         SourceKind::Clip => clips.push(hit.id.clone()),

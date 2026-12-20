@@ -36,3 +36,46 @@ fn follow_a_note_to_its_clip_across_two_cards_with_identical_file_names() {
   assert!(search("late jump").is_empty());
   assert_eq!(search("   ").len(), 3);
 }
+
+#[test]
+fn a_named_asset_precedes_the_scene_and_each_match_identifies_one_input() {
+  let size = json!({"width":128,"height":64});
+  let d = Time::seconds(3);
+  let layer = |id: &str, source: &str| {
+    json!({
+      "id":id,"source":source,"transform":{"width":5,"height":5,"depth":5},
+      "span":{"start":Time::seconds(1),"duration":Time::seconds(2)}
+    })
+  };
+  let project: Project = serde_json::from_value(json!({"objects":{
+    "roof":{"name":"Gable end","object":{"kind":"geometry","shape":"panel"}},
+    "pillar":{"name":"Tower","object":{"kind":"geometry","shape":"box"}},
+    "set":{"name":"Lodge","object":{"kind":"scene_3d","size":size,"duration":d,"layers":[
+      layer("peak","roof"),layer("support","pillar")
+    ]}}
+  }}))
+  .unwrap();
+  let index = SourceIndex::new(&project);
+  let query = SearchTerms::new("3D gable");
+  let found = index.find(&query).collect::<Vec<_>>();
+  assert_eq!(found.len(), 2);
+  assert_eq!(found[0].id.as_str(), "roof");
+  assert!(found[0].matched.is_none());
+  assert_eq!(found[1].id.as_str(), "set");
+  assert_eq!(
+    serde_json::to_value(found[1].matched).unwrap(),
+    json!({"kind":"layer","source":"roof","layer":"peak","at":Time::seconds(1)})
+  );
+  assert_eq!(index.find(&SearchTerms::new("support peak")).count(), 0);
+  assert_eq!(index.find(&SearchTerms::new("gable pillar")).count(), 0);
+  assert_eq!(index.find(&SearchTerms::new("lodge peak roof")).count(), 1);
+  assert_eq!(
+    index
+      .find(&SearchTerms::default())
+      .next()
+      .unwrap()
+      .id
+      .as_str(),
+    "set"
+  );
+}

@@ -356,6 +356,7 @@ impl Review {
             v.show_inspector = true;
             v.apply(
               Action::SelectSource {
+                layer: None,
                 at: None,
                 id: Some(id.clone()),
               },

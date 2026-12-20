@@ -156,6 +156,17 @@ impl Review {
         .filter(|s| s.offline());
       let error = state.is_some() || self.preview.thumbs.get(&id).is_some_and(|i| i.is_err());
       let note = self.library.notes.get(&id).copied();
+      let (hint, layer, when) = match self.library.parts.get(&id) {
+        Some(review_core::SourceMatch::Layer { layer, source, at }) => (
+          Some(format!("{} · {}", layer, m.label(source))),
+          Some(layer.clone()),
+          Some(*at),
+        ),
+        Some(review_core::SourceMatch::Light { light }) => {
+          (Some(format!("Light · {light}")), None, None)
+        }
+        None => (None, None, note),
+      };
       let path = match obj {
         Object::Media(media) => Some(self.file_location(media.folder.as_ref(), &media.path)),
         Object::Clip(clip) => {
@@ -180,6 +191,8 @@ impl Review {
         } else {
           "Offline".to_owned()
         }
+      } else if let Some(detail) = &hint {
+        detail.clone()
       } else if let Some(at) = note
         && let Object::Clip(clip) = obj
       {
@@ -213,6 +226,7 @@ impl Review {
             match (note, path) {
               (Some(at), _) => format!("Inspect {name} at {meta} ({})", elapsed(at)),
               (_, Some(p)) => format!("Inspect {name} · {p}"),
+              _ if hint.is_some() => format!("Inspect {name} · {meta}"),
               _ => format!("Inspect {name}"),
             },
           )
@@ -250,7 +264,8 @@ impl Review {
           .on_click(cx.listener(move |v, _, w, c| {
             let action = Action::SelectSource {
               id: Some(id.clone()),
-              at: note,
+              at: when,
+              layer: layer.clone(),
             };
             v.apply(action, w, c)
           })),

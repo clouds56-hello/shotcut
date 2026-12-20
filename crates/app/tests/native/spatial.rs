@@ -106,6 +106,27 @@ fn inspect_the_set_then_relight_the_lift_while_crossing_a_cut() -> Result<()> {
   assert_eq!(returned["observer"], orbit);
   assert_eq!(returned["expanded_layer"], json!(["station", "lift"]));
   assert_eq!(returned["token"], old["token"]);
+  let query = "3d gable";
+  let hits = app.send(json!({"op":"find_sources","query":query}))?;
+  assert_eq!(hits["items"][0]["id"], "gable");
+  assert_eq!(hits["items"][1]["matched"]["layer"], "gable");
+  key("cmd-f")?;
+  app.send(json!({"op":"text_test","text":query}))?;
+  app.wait(|v| v["library_size"] == 2)?;
+  app.capture("geometry-results")?;
+  app.send(json!({"op":"pointer_test","from":[97,217]}))?;
+  let assembly = app.ready()?;
+  assert_eq!(assembly["source"], "house");
+  assert_eq!(assembly["expanded_layer"], json!(["house", "gable"]));
+  assert_eq!(assembly["sequence_at"], old["at"]);
+  app.capture("geometry-in-set")?;
+  key("escape")?;
+  assert!(
+    app
+      .send(json!({"op":"select_source","id":"station","layer":"gable"}))
+      .is_err()
+  );
+  assert_eq!(app.ready()?["source"], "house");
   source("gable")?;
   app.capture("uses")?;
   app.send(json!({"op":"pointer_test","from":[1287,366]}))?;

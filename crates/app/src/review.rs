@@ -984,12 +984,31 @@ impl Review {
         sources = true;
         reposition = true;
       }
-      SelectSource { id, at } => {
+      SelectSource { id, at, layer } => {
+        let selection = if let Some(layer) = layer {
+          let scene = id
+            .as_ref()
+            .ok_or_else(|| anyhow::anyhow!("a layer requires a scene"))?;
+          let object = &self.model.project.get(scene)?.object;
+          ensure!(
+            object.stage().is_some() && object.layer(&layer).is_some(),
+            "expected a scene layer"
+          );
+          Some((scene.clone(), layer))
+        } else {
+          None
+        };
         ensure!(
           id.is_some() || at.is_none(),
           "a source time requires an input"
         );
         self.model.select_source(id)?;
+        if let Some(selection) = selection {
+          self.model.expanded_layer = Some(selection);
+          self.detail_scroll().reveal();
+          self.show_inspector = true;
+          self.show_history = false;
+        }
         if let Some(time) = at {
           self.model.seek(time);
         }
