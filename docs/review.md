@@ -32,3 +32,11 @@ The browser and inspector distinguish assets from saved clips. Select a file, sc
 Use space to play or pause, left and right to step, and 1, 2 and 3 for the camera, canvas and observer. Drag in the observer to orbit and scroll to zoom. B toggles comparison. L loops and M mutes. The eye and solo controls change the review overlay. Escape leaves comparison or source inspection and can reset the observer and preview visibility.
 
 Each shot's filmstrip samples different points of its own time range. Zoom with + or −, scroll along a zoomed timeline and press 0 to fit the entire sequence. Select a library source for its own scrubber. Clip notes mark the local time. Select an occurrence in the inspector to return to that placement. An alpha grid under a transparent asset is for inspection only. The program and movie use an opaque black backing.
+
+## Playback and recovery checks
+
+A rolling queue can prepare up to eight future pictures or four pairs across a cut. The audio clock decides which picture to present. Changes to the viewpoint or document retire the previous generation. A skipped display tick can retire obsolete work. The viewer reports its requested time, shown time, number of queued pictures and count of prefetched pictures used. These counters do not measure physical display scanout.
+
+Test input dispatch uses the hidden GPUI window directly. Input simulation and scene capture require both the visual test feature and an inactive, invisible test window. No operating system input is synthesized.
+
+When opening a different working file, update the browser, inspector, timeline, media root and the agent's active session together. A failed open must retain the previous session. Keep local window preferences in a separate workspace file. On relaunch, use the saved sequence, placement, local time and observer where available. Never infer an edit, new working copy or release from opening a window. A disconnected history must not invalidate the working file.

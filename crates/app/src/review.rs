@@ -58,7 +58,7 @@ impl Review {
     let (server, commands) = control::listen(socket.as_deref(), session)?;
     let watcher = model::watch(work, model.history.clone(), model.status.token)?;
     let mut preview = Preview::new(root.clone())?;
-    preview.request(&model, true);
+    preview.request(&model, true, false);
     let waveform = Waveform::request(
       root.clone(),
       &model,
@@ -149,6 +149,17 @@ impl Review {
               window.refresh();
               window.draw(cx).clear(cx);
             }
+            #[cfg(feature = "visual-tests")]
+            if hidden
+              && matches!(
+                command.action,
+                Action::PointerTest { .. } | Action::KeyTest { .. }
+              )
+            {
+              let answer = control::result(control::test_input(&command.action, window, cx));
+              let _ = command.reply.send(answer);
+              continue;
+            }
             let result = view.update(cx, |review, cx| review.handle(command.action, window, cx));
             let response = match result {
               Ok(data) => control::result(data),
@@ -233,7 +244,9 @@ impl Review {
       self.document_error = result.err().map(|e| format!("Cannot follow edits · {e:#}"));
       if self.document_error.is_none() {
         self.thumbnails(Some(&previous));
-        self.preview.request(&self.model, true);
+        self
+          .preview
+          .request(&self.model, true, self.transport.playing());
         self.update_waveforms(true);
         if self.transport.playing() {
           self.play();
@@ -253,12 +266,16 @@ impl Review {
           self.model.seek(end);
         }
         changed = true;
-        self.preview.request(&self.model, false);
+        self
+          .preview
+          .request(&self.model, false, self.transport.playing());
       } else {
         let next = self.model.frame_start(at);
         if next > old {
           self.model.seek(next);
-          self.preview.request(&self.model, false);
+          self
+            .preview
+            .request(&self.model, false, self.transport.playing());
           changed = true;
         }
       }
@@ -297,7 +314,7 @@ impl Review {
       "local":cut.and_then(|c|m.at.minus(c.span.start).ok()),"compare":m.reference.as_ref().map(|r|r.revision),
       "hidden":m.visibility.hidden,"solo":m.visibility.solo,
       "observer":{"yaw":m.observer.yaw,"pitch":m.observer.pitch,"zoom":m.observer.zoom},
-      "ready":p.ready(m),"shown_at":p.at(),"latency_ms":p.latency_ms(),"presented":p.presented,"pending":p.pending,
+      "ready":p.ready(m),"shown_at":p.at(),"latency_ms":p.latency_ms(),"presented":p.presented,"prefetched":p.hits,"buffered":p.buffered(),"pending":p.pending,
       "tiles":p.thumbs.len(),"strip":p.strip.len(),"zoom":self.viewport.zoom,"timeline_start":self.viewport.start,"waveform":self.waveform.data.len(),"waveform_pending":self.waveform.pending()||self.source_wave.pending(),
       "playing":t.playing(),"audio_clock":t.uses_audio(),"muted":t.muted,"audio_peak":t.peak,
       "audio_warning":t.warning,"error":error.or(self.document_error.as_ref()).or(self.error.as_ref()),
@@ -336,10 +353,15 @@ impl Review {
           reframe = true;
         }
         self.play();
+        if !reframe {
+          self.preview.request(&self.model, false, true);
+        }
       }
       Pause {} => {
         self.transport.stop();
-        self.preview.request(&self.model, false);
+        self
+          .preview
+          .request(&self.model, false, self.transport.playing());
       }
       Step { forward } => {
         self.transport.stop();
@@ -428,6 +450,8 @@ impl Review {
         }
       }
       #[cfg(feature = "visual-tests")]
+      PointerTest { .. } | KeyTest { .. } => bail!("gestures require a hidden test window"),
+      #[cfg(feature = "visual-tests")]
       WindowFrame {} => {
         ensure!(self.offscreen, "readback requires a hidden test window");
         return control::capture(
@@ -459,7 +483,9 @@ impl Review {
       self.play();
     }
     if reposition || reframe {
-      self.preview.request(&self.model, self.scrub.is_none());
+      self
+        .preview
+        .request(&self.model, self.scrub.is_none(), self.transport.playing());
     }
     cx.notify();
     Ok(self.status(window))

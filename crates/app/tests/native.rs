@@ -159,6 +159,38 @@ fn review_in_one_hidden_monitor_and_follow_agent_changes() -> Result<()> {
   let token = status["token"].clone();
   app.send(json!({"op":"focus"}))?;
   app.capture("opening")?;
+  // Exercise real hit-testing and key bindings in the hidden GPUI scene.
+  let w = status["width"].as_f64().unwrap();
+  let h = status["height"].as_f64().unwrap();
+  app.send(json!({"op":"pointer_test","from":[w*0.51,h-83.]}))?;
+  assert_eq!(app.ready()?["placement"], "valley");
+  app.send(json!({"op":"key_test","key":"3"}))?;
+  assert_eq!(app.ready()?["mode"], "scene");
+  app.send(json!({"op":"pointer_test","from":[w*0.46,245.],"to":[w*0.56,280.]}))?;
+  ensure!(
+    app.ready()?["observer"]["yaw"].as_f64().unwrap() > 40.,
+    "orbit gesture did not move"
+  );
+  app.send(json!({"op":"key_test","key":"escape"}))?;
+  app.send(json!({"op":"key_test","key":"1"}))?;
+  let parked = app.ready()?;
+  assert_eq!(parked["mode"], "camera");
+  app.send(json!({"op":"pointer_test","from":[111,70]}))?;
+  assert_eq!(app.ready()?["scope"], "clips");
+  app.send(json!({"op":"pointer_test","from":[70,126]}))?;
+  assert_eq!(app.ready()?["source"], "summit");
+  let track = h - 252.;
+  app.send(json!({"op":"pointer_test","from":[w*0.27,track],"to":[w*0.61,track]}))?;
+  let scrubbed = app.ready()?;
+  assert_eq!(scrubbed["sequence_at"], parked["at"]);
+  ensure!(
+    scrubbed["at"]["ticks"] != 0,
+    "source scrub missed: {scrubbed}"
+  );
+  app.send(json!({"op":"key_test","key":"escape"}))?;
+  assert_eq!(app.ready()?["source"], Value::Null);
+  app.send(json!({"op":"pointer_test","from":[43,71]}))?;
+  assert_eq!(app.ready()?["scope"], "assets");
   app.send(seek(5, 1))?;
   let wide = app.capture("wide")?;
   ensure!(
@@ -229,7 +261,12 @@ fn review_in_one_hidden_monitor_and_follow_agent_changes() -> Result<()> {
     count = state["presented"].as_u64().unwrap();
   }
   app.send(json!({"op":"pause"}))?;
-  assert_eq!(app.ready()?["token"], token);
+  let stopped = app.ready()?;
+  assert_eq!(stopped["token"], token);
+  ensure!(
+    stopped["prefetched"].as_u64().unwrap_or_default() > 0,
+    "no lookahead frame was used"
+  );
   assert!(
     initial.0 == fs::read(&working)? && initial.1 == fs::read(&history)?,
     "review changed a document"

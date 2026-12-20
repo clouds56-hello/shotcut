@@ -77,6 +77,15 @@ pub enum Action {
   #[cfg(feature = "visual-tests")]
   WindowFrame {},
   #[cfg(feature = "visual-tests")]
+  PointerTest {
+    from: [f32; 2],
+    to: Option<[f32; 2]>,
+  },
+  #[cfg(feature = "visual-tests")]
+  KeyTest {
+    key: String,
+  },
+  #[cfg(feature = "visual-tests")]
   QuitTest {},
 }
 
@@ -158,4 +167,112 @@ pub fn capture(window: &gpui::Window, path: &Path) -> Result<Value> {
   Ok(
     json!({"file":name,"width":frame.width(),"height":frame.height(),"active":window.is_window_active(),"visible":window.is_visible()}),
   )
+}
+
+#[cfg(feature = "visual-tests")]
+pub fn test_input(action: &Action, w: &mut gpui::Window, c: &mut gpui::App) -> Result<Value> {
+  use anyhow::{bail, ensure};
+  use gpui::{
+    KeyDownEvent, KeyUpEvent, Keystroke, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
+    PlatformInput, point, px,
+  };
+  ensure!(
+    !w.is_visible() && !w.is_window_active(),
+    "hidden window required"
+  );
+  w.refresh();
+  w.draw(c).clear(c);
+  match action {
+    Action::PointerTest { from, to } => {
+      let end = to.as_ref().unwrap_or(from);
+      let locate = |p: &[f32; 2]| point(px(p[0]), px(p[1]));
+      let start = locate(from);
+      let finish = locate(end);
+      let size = w.viewport_size();
+      for p in [start, finish] {
+        ensure!(
+          p.x >= px(0.) && p.x < size.width && p.y >= px(0.) && p.y < size.height,
+          "pointer outside hidden scene"
+        );
+      }
+      let button = MouseButton::Left;
+      w.dispatch_event(
+        PlatformInput::MouseMove(MouseMoveEvent {
+          position: start,
+          pressed_button: None,
+          modifiers: Default::default(),
+        }),
+        c,
+      );
+      w.dispatch_event(
+        PlatformInput::MouseDown(MouseDownEvent {
+          button,
+          position: start,
+          click_count: 1,
+          first_mouse: false,
+          modifiers: Default::default(),
+        }),
+        c,
+      );
+      if start != finish {
+        w.dispatch_event(
+          PlatformInput::MouseMove(MouseMoveEvent {
+            position: finish,
+            pressed_button: Some(button),
+            modifiers: Default::default(),
+          }),
+          c,
+        );
+      }
+      w.dispatch_event(
+        PlatformInput::MouseUp(MouseUpEvent {
+          button,
+          position: finish,
+          click_count: 1,
+          modifiers: Default::default(),
+        }),
+        c,
+      );
+    }
+    Action::KeyTest { key } => {
+      ensure!(
+        matches!(
+          key.as_str(),
+          "escape"
+            | "space"
+            | "left"
+            | "right"
+            | "b"
+            | "1"
+            | "2"
+            | "3"
+            | "m"
+            | "l"
+            | "-"
+            | "="
+            | "0"
+        ),
+        "unknown test key"
+      );
+      let keystroke = Keystroke {
+        key: key.clone(),
+        ..Default::default()
+      };
+      w.dispatch_event(
+        PlatformInput::KeyDown(KeyDownEvent {
+          keystroke: keystroke.clone(),
+          is_held: false,
+          prefer_character_input: false,
+        }),
+        c,
+      );
+      w.dispatch_event(PlatformInput::KeyUp(KeyUpEvent { keystroke }), c);
+    }
+    _ => bail!("expected a test gesture"),
+  }
+  ensure!(
+    !w.is_visible() && !w.is_window_active(),
+    "unexpected activation"
+  );
+  Ok(json!({"active":false,"visible":false}))
 }

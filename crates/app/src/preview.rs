@@ -34,7 +34,6 @@ pub struct Still {
 }
 
 struct Request {
-  serial: u64,
   epoch: u64,
   start: Instant,
   subject: Subject,
@@ -175,12 +174,16 @@ impl Thumbs {
 }
 
 enum Command {
-  Picture(Box<Request>),
+  Schedule {
+    epoch: u64,
+    from: Time,
+    until: Time,
+    pictures: Vec<Request>,
+  },
   Thumbnails(Thumbs),
 }
 
 struct Displayed {
-  serial: u64,
   epoch: u64,
   at: Time,
   latency: Duration,
@@ -201,28 +204,35 @@ fn format_error(error: anyhow::Error) -> String {
 fn run(root: MediaRoot, rx: Receiver<Command>, tx: Sender<Ready>) -> Result<()> {
   let mut engine = Engine::new(root)?;
   let mut thumbs: Option<Thumbs> = None;
+  let mut pictures = VecDeque::<Request>::new();
   loop {
-    let first = if thumbs.is_none() {
+    let first = if thumbs.is_none() && pictures.is_empty() {
       let Ok(command) = rx.recv() else { break };
       Some(command)
     } else {
       None
     };
-    let mut latest = None;
     for request in first.into_iter().chain(rx.try_iter()) {
       match request {
-        Command::Picture(job) => latest = Some(job),
+        Command::Schedule {
+          epoch,
+          from,
+          until,
+          pictures: jobs,
+        } => {
+          pictures.retain(|job| job.epoch == epoch && job.at >= from && job.at <= until);
+          pictures.extend(jobs);
+        }
         Command::Thumbnails(jobs) => thumbs = Some(jobs),
       }
     }
-    let ready = if let Some(job) = latest {
+    let ready = if let Some(job) = pictures.pop_front() {
       let image = job.render(&mut engine, false).map_err(format_error);
       let reference = job
         .reference
         .as_ref()
         .map(|_| job.render(&mut engine, true).map_err(format_error));
       Ready::Frame(Displayed {
-        serial: job.serial,
         epoch: job.epoch,
         at: job.at,
         latency: job.start.elapsed(),
@@ -248,7 +258,10 @@ fn run(root: MediaRoot, rx: Receiver<Command>, tx: Sender<Ready>) -> Result<()> 
 pub struct Preview {
   tx: Sender<Command>,
   rx: Receiver<Ready>,
-  serial: u64,
+  target: Time,
+  scheduled: std::collections::BTreeSet<Time>,
+  future: BTreeMap<Time, Displayed>,
+  pub hits: u64,
   epoch: u64,
   batch: u64,
   latest: Option<Displayed>,
@@ -274,7 +287,10 @@ impl Preview {
     Ok(Self {
       tx,
       rx,
-      serial: 0,
+      target: Time::ZERO,
+      scheduled: Default::default(),
+      future: Default::default(),
+      hits: 0,
       epoch: 0,
       batch: 0,
       latest: None,
@@ -287,40 +303,93 @@ impl Preview {
     })
   }
 
-  pub fn request(&mut self, m: &Model, reset: bool) {
-    if reset {
+  /// Queue a short rolling window in sequence time, including inputs on
+  /// the far side of a cut. A seek or a new document invalidates the whole
+  /// window. Presentation stays on the audio clock even when decoding races ahead.
+  pub fn request(&mut self, m: &Model, reset: bool, playing: bool) {
+    let now = m.current();
+    if reset || now < self.target {
       self.epoch += 1;
-      self.latest = None;
+      self.scheduled.clear();
+      self.future.clear();
+      if reset {
+        self.latest = None;
+      }
     }
-    let Some(subject) = m.subject() else { return };
-    if let Subject::Source(id) = &subject
-      && !model::is_picture(&m.project, id)
-    {
-      return;
-    }
-    if matches!(subject, Subject::Sequence(_)) && m.cuts.is_empty() {
-      return;
-    }
-    self.serial += 1;
-    let request = Request {
-      serial: self.serial,
-      epoch: self.epoch,
-      start: Instant::now(),
-      subject,
-      at: m.current(),
-      project: m.project.clone(),
-      reference: m.reference.as_ref().map(|r| r.project.clone()),
-      mode: if m.source.is_some() {
-        Mode::Camera
-      } else {
-        m.mode
-      },
-      pose: m.observer,
-      visibility: m.visibility.clone(),
+    self.target = now;
+    let playing = playing && m.duration() > Time::ZERO;
+    let count = if playing {
+      if m.reference.is_some() { 4 } else { 8 }
+    } else {
+      0
     };
-    if self.tx.send(Command::Picture(Box::new(request))).is_err() && self.error.is_none() {
+    let step = m.step();
+    let start = m.frame_start(now);
+    let mut times = vec![now];
+    for n in 1..=count {
+      if let Ok(t) = step.times(n).and_then(|t| start.plus(t))
+        && t < m.duration()
+      {
+        times.push(t);
+      }
+    }
+    let until = *times.last().unwrap();
+    self.scheduled.retain(|t| *t >= now && *t <= until);
+    self.future.retain(|t, _| *t >= now && *t <= until);
+    if let Some(frame) = self.future.remove(&now) {
+      self.hits += 1;
+      self.present(frame);
+    }
+    let mut pictures = vec![];
+    if let Some(subject) = m.subject()
+      && match &subject {
+        Subject::Sequence(_) => !m.cuts.is_empty(),
+        Subject::Source(id) => model::is_picture(&m.project, id),
+      }
+    {
+      for at in times {
+        if !self.scheduled.insert(at) {
+          continue;
+        }
+        pictures.push(Request {
+          epoch: self.epoch,
+          start: Instant::now(),
+          subject: subject.clone(),
+          at,
+          project: m.project.clone(),
+          reference: m.reference.as_ref().map(|r| r.project.clone()),
+          mode: if m.source.is_some() {
+            Mode::Camera
+          } else {
+            m.mode
+          },
+          pose: m.observer,
+          visibility: m.visibility.clone(),
+        });
+      }
+    }
+    if self
+      .tx
+      .send(Command::Schedule {
+        epoch: self.epoch,
+        from: now,
+        until,
+        pictures,
+      })
+      .is_err()
+      && self.error.is_none()
+    {
       self.error = Some("Renderer unavailable".into());
     }
+  }
+
+  fn present(&mut self, frame: Displayed) {
+    self.presented += 1;
+    self.latest = Some(frame);
+  }
+
+  pub fn buffered(&self) -> usize {
+    self.future.len()
   }
 
   pub fn thumbnails(
@@ -381,11 +450,20 @@ impl Preview {
     let mut changed = false;
     while let Ok(item) = self.rx.try_recv() {
       match item {
-        Ready::Frame(frame)
-          if frame.epoch == self.epoch && (playing || frame.serial == self.serial) =>
-        {
-          self.presented += 1;
-          self.latest = Some(frame);
+        Ready::Frame(frame) if frame.epoch == self.epoch => {
+          if frame.at > self.target {
+            if self.scheduled.contains(&frame.at) {
+              self.future.insert(frame.at, frame);
+            }
+            continue;
+          }
+          if frame.at == self.target
+            || (playing && self.latest.as_ref().is_none_or(|p| p.at < frame.at))
+          {
+            self.present(frame);
+          } else {
+            continue;
+          }
         }
         Ready::Thumbnail(batch, id, image) if batch == self.batch => {
           self.pending = self.pending.saturating_sub(1);
@@ -431,7 +509,7 @@ impl Preview {
       || self
         .latest
         .as_ref()
-        .is_some_and(|s| s.serial == self.serial)
+        .is_some_and(|s| s.epoch == self.epoch && s.at == m.current())
   }
 }
 
