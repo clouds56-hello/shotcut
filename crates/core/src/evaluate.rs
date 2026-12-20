@@ -44,6 +44,7 @@ pub enum Content {
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Plane {
   pub layer: Id,
+  pub mesh: Option<Mesh>,
   pub transform: Transform,
   pub opacity: f64,
   pub content: Content,
@@ -222,7 +223,7 @@ impl Evaluator<'_> {
       shot: id.clone(),
       at,
       size: shot.size,
-      camera: shot.camera,
+      camera: self.project.camera_at(shot, at)?,
       content: self.content(&shot.source, shot.offset.plus(at)?)?,
       post: shot.post.clone(),
     })
@@ -247,13 +248,17 @@ impl Evaluator<'_> {
         let mut layers = Vec::new();
         for layer in &s.layers {
           if layer.visible
-            && layer.opacity > 0.
             && let Some(local) = layer.span.local(at)?
           {
+            let (transform, opacity, mesh) = self.project.layer_at(layer, local)?;
+            if opacity == 0. {
+              continue;
+            }
             layers.push(Plane {
               layer: layer.id.clone(),
-              transform: layer.transform,
-              opacity: layer.opacity,
+              transform,
+              opacity,
+              mesh,
               content: self.content(&layer.source, layer.offset.plus(local)?)?,
             });
           }

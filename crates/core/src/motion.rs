@@ -1,0 +1,225 @@
+use crate::{Camera, Error, Id, Layer, Object, Project, Shot, Time, Transform, invalid};
+use serde::{Deserialize, Serialize};
+use std::{collections::BTreeSet, sync::Arc};
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Motion {
+  Asset { id: Id },
+  Inline { animation: Animation },
+}
+
+impl Motion {
+  pub(crate) fn reference(&self) -> Option<&Id> {
+    match self {
+      Self::Asset { id } => Some(id),
+      _ => None,
+    }
+  }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Animation {
+  pub duration: Time,
+  pub channels: Vec<Channel>,
+}
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord)]
+#[serde(rename_all = "snake_case")]
+pub enum Property {
+  X,
+  Y,
+  Z,
+  Rotation,
+  Opacity,
+  Width,
+  Height,
+  Deformation,
+  Zoom,
+  Roll,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Channel {
+  pub property: Property,
+  pub keys: Vec<Key>,
+}
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Key {
+  pub at: Time,
+  pub value: f64,
+  #[serde(default)]
+  pub easing: Easing,
+}
+
+#[derive(Clone, Copy, Default, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "snake_case")]
+pub enum Easing {
+  Hold,
+  #[default]
+  Linear,
+  Smooth,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Mesh {
+  pub columns: u16,
+  pub rows: u16,
+  /// Vertex displacements in fractions of the local layer width and height.
+  pub offsets: Arc<[[f32; 2]]>,
+  #[serde(default)]
+  pub amount: f64,
+}
+
+impl Mesh {
+  pub fn valid(&self) -> bool {
+    (2..=64).contains(&self.columns)
+      && (2..=64).contains(&self.rows)
+      && usize::from(self.columns) * usize::from(self.rows) == self.offsets.len()
+      && self.offsets.iter().flatten().all(|v| v.abs() <= 4.)
+      && (0.0..=1.0).contains(&self.amount)
+  }
+}
+
+impl Animation {
+  pub(crate) fn validate(&self, id: &Id) -> Result<(), Error> {
+    if self.channels.is_empty() || self.duration == Time::ZERO {
+      return Err(invalid(id, "empty animation"));
+    }
+    let mut seen = BTreeSet::new();
+    for channel in &self.channels {
+      if !seen.insert(channel.property) {
+        return Err(invalid(id, "multiple drivers for one property"));
+      }
+      if channel.keys.is_empty() || channel.keys.windows(2).any(|p| p[0].at >= p[1].at) {
+        return Err(invalid(id, "animation keys need strictly increasing times"));
+      }
+      for key in &channel.keys {
+        let value = key.value;
+        let valid = match channel.property {
+          Property::Zoom => (0.0001..=10_000.).contains(&value),
+          Property::Opacity | Property::Deformation => (0.0..=1.0).contains(&value),
+          Property::Width | Property::Height => value > 0. && value <= 1e7,
+          _ => value.abs() <= 1e7,
+        };
+        if key.at > self.duration || !valid {
+          return Err(invalid(id, "animation key outside supported range"));
+        }
+      }
+    }
+    Ok(())
+  }
+}
+
+impl Channel {
+  pub fn sample(&self, at: Time) -> Option<f64> {
+    let n = self.keys.partition_point(|k| k.at <= at);
+    if n == 0 {
+      return self.keys.first().map(|k| k.value);
+    }
+    let a = self.keys[n - 1];
+    let Some(b) = self.keys.get(n) else {
+      return Some(a.value);
+    };
+    let t = at.fraction(a.at, b.at);
+    let t = match a.easing {
+      Easing::Hold => 0.,
+      Easing::Linear => t,
+      Easing::Smooth => t * t * (3. - 2. * t),
+    };
+    Some(a.value + (b.value - a.value) * t)
+  }
+}
+
+impl Project {
+  pub fn animation<'a>(&'a self, motion: &'a Motion) -> Result<&'a Animation, Error> {
+    match motion {
+      Motion::Asset { id } => match &self.get(id)?.object {
+        Object::Animation(a) => Ok(a),
+        _ => Err(invalid(id, "expected an animation asset")),
+      },
+      Motion::Inline { animation } => Ok(animation),
+    }
+  }
+
+  pub(crate) fn check_motion(
+    &self,
+    id: &Id,
+    motion: Option<&Motion>,
+    layer: Option<&Layer>,
+  ) -> Result<(), Error> {
+    let Some(motion) = motion else { return Ok(()) };
+    let a = self.animation(motion)?;
+    if motion.reference().is_none() {
+      a.validate(id)?
+    }
+    for c in &a.channels {
+      let compatible = match c.property {
+        Property::X | Property::Y => true,
+        Property::Zoom | Property::Roll => layer.is_none(),
+        Property::Deformation => layer.is_some_and(|l| l.mesh.is_some()),
+        _ => layer.is_some(),
+      };
+      if !compatible {
+        return Err(invalid(
+          id,
+          format!("incompatible animation target {:?}", c.property),
+        ));
+      }
+    }
+    Ok(())
+  }
+
+  pub fn camera_at(&self, shot: &Shot, at: Time) -> Result<Camera, Error> {
+    let mut camera = shot.camera;
+    if let Some(motion) = &shot.motion {
+      for channel in &self.animation(motion)?.channels {
+        let Some(value) = channel.sample(at) else {
+          continue;
+        };
+        match channel.property {
+          Property::X => camera.x = value,
+          Property::Y => camera.y = value,
+          Property::Roll => camera.roll = value,
+          Property::Zoom => camera.zoom = value,
+          _ => continue,
+        }
+      }
+    }
+    Ok(camera)
+  }
+
+  pub fn layer_at(&self, layer: &Layer, at: Time) -> Result<(Transform, f64, Option<Mesh>), Error> {
+    let mut transform = layer.transform;
+    let mut opacity = layer.opacity;
+    let mut mesh = layer.mesh.clone();
+    if let Some(motion) = &layer.motion {
+      for channel in &self.animation(motion)?.channels {
+        let Some(value) = channel.sample(at) else {
+          continue;
+        };
+        match channel.property {
+          Property::X => transform.x = value,
+          Property::Y => transform.y = value,
+          Property::Z => transform.z = value,
+          Property::Rotation => transform.rotation = value,
+          Property::Width => transform.width = value,
+          Property::Height => transform.height = value,
+          Property::Opacity => opacity = value,
+          Property::Deformation => {
+            if let Some(m) = &mut mesh {
+              m.amount = value
+            }
+          }
+          _ => continue,
+        }
+      }
+    }
+    Ok((transform, opacity, mesh))
+  }
+}

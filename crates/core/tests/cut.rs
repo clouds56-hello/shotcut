@@ -162,3 +162,37 @@ fn invalid_reload_or_duplicate_identity_is_rejected() {
   value["objects"]["intro"]["object"]["source"] = json!("absent");
   assert!(serde_json::from_value::<Project>(value).is_err());
 }
+
+#[test]
+fn shared_and_embedded_motion_use_the_same_curve_and_resolve_local_time() {
+  let base = room();
+  let animation = json!({"duration":{"ticks":2,"scale":1},"channels":[
+    {"property":"x","keys":[{"at":{"ticks":0,"scale":1},"value":0.,"easing":"smooth"},{"at":{"ticks":2,"scale":1},"value":64.}]}
+  ]});
+  let mut value = serde_json::to_value(&base).unwrap();
+  let objects = &mut value["objects"];
+  let mut asset = animation.clone();
+  asset["kind"] = json!("animation");
+  objects["move"] = json!({"name":"Drift","object":asset});
+  for shot in ["wide", "detail"] {
+    objects[shot]["object"]["motion"] = json!({"kind":"asset","id":"move"})
+  }
+  objects["room"]["object"]["layers"][0]["motion"] = json!({"kind":"inline","animation":animation});
+  let scene: Project = serde_json::from_value(value.clone()).unwrap();
+  for shot in ["wide", "detail"] {
+    let evaluated = scene.picture(&id(shot), Time::millis(500)).unwrap();
+    assert_eq!(evaluated.camera.x, 10.);
+    let Content::Scene { layers, .. } = evaluated.content else {
+      panic!()
+    };
+    assert_eq!(layers[0].transform.x, 10.);
+    assert_eq!(scene.shot(&id(shot)).unwrap().camera.x, 0.);
+  }
+  assert_eq!(scene.users(&id("move")).len(), 2);
+  let bad =
+    &mut value["objects"]["room"]["object"]["layers"][0]["motion"]["animation"]["channels"][0];
+  bad["property"] = json!("zoom");
+  bad["keys"][0]["value"] = json!(1.);
+  let error = serde_json::from_value::<Project>(value).unwrap_err();
+  assert!(error.to_string().contains("incompatible animation target"));
+}

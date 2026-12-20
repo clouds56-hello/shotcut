@@ -2,7 +2,7 @@
 //! retain their space. A nested filmed picture gets its own render target.
 use anyhow::{Result, ensure};
 use review_core::{
-  Camera, Content, Effect, Id, Picture, Projection, Sample, Size, Time, Transform,
+  Camera, Content, Effect, Id, Mesh, Picture, Projection, Sample, Size, Time, Transform,
 };
 use std::collections::BTreeMap;
 
@@ -78,7 +78,7 @@ impl View {
     }
   }
 
-  fn project(&self, space: Space, size: Size) -> Result<Option<Quad>> {
+  fn project(&self, space: Space, size: Size, mesh: Option<&Mesh>) -> Result<Option<Quad>> {
     let camera = self.camera;
     let scale = self.scale
       * match camera.projection {
@@ -106,7 +106,7 @@ impl View {
         radius.is_finite() && center[i].is_finite(),
         "projection out of range"
       );
-      if center[i].abs() >= 1. + radius {
+      if mesh.is_none() && center[i].abs() >= 1. + radius {
         return Ok(None);
       }
     }
@@ -122,6 +122,7 @@ impl View {
 pub(crate) struct Draw {
   pub input: usize,
   pub quad: Quad,
+  pub mesh: Option<Mesh>,
 }
 
 pub(crate) enum Pass {
@@ -173,7 +174,11 @@ impl Graph {
       };
       graph.add(Pass::Composite {
         size: target,
-        draws: vec![Draw { input, quad }],
+        draws: vec![Draw {
+          input,
+          quad,
+          mesh: None,
+        }],
       });
     }
     Ok(graph)
@@ -189,6 +194,7 @@ impl Graph {
     let mut draws = Vec::new();
     self.walk(
       &picture.content,
+      None,
       Space::ROOT,
       &View::new(picture),
       &mut draws,
@@ -207,6 +213,7 @@ impl Graph {
   fn walk(
     &mut self,
     content: &Content,
+    mesh: Option<&Mesh>,
     space: Space,
     view: &View,
     draws: &mut Vec<Draw>,
@@ -214,11 +221,12 @@ impl Graph {
     if let Content::Scene { layers, .. } = content {
       for layer in layers {
         let child = space.child(layer.transform, layer.content.size(), layer.opacity);
-        self.walk(&layer.content, child, view, draws)?;
+        self.walk(&layer.content, layer.mesh.as_ref(), child, view, draws)?;
       }
       return Ok(());
     }
-    let Some(quad) = view.project(space, content.size())? else {
+    ensure!(mesh.is_none_or(Mesh::valid), "invalid mesh dimensions");
+    let Some(quad) = view.project(space, content.size(), mesh)? else {
       return Ok(());
     };
     let input = match content {
@@ -244,7 +252,11 @@ impl Graph {
       }
       Content::Scene { .. } => unreachable!(),
     };
-    draws.push(Draw { input, quad });
+    draws.push(Draw {
+      input,
+      quad,
+      mesh: mesh.cloned(),
+    });
     Ok(())
   }
 }

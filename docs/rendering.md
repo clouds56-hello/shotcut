@@ -23,3 +23,11 @@ The native monitor path writes both planes of a full-range 4:2:0 Core Video surf
 An explicit audio placement can use an audio file, a clip, or a video with an audio track. The mixer works in stereo at 48 kHz, maps sample boundaries to exact times and decodes bounded windows. It applies linear gain and clamps the final mix. An MP4 with sound uses AAC. A video shot alone is silent unless its sound is placed on the sequence.
 
 Tests generate temporary media with FFmpeg and use FFprobe to check encoded tags. They decode a 4K recording forward and backward, inspect both Core Video output formats, require hardware H.264 encoding for a short two-shot cut and compare its decoded output with reference pixels. They also verify sound through a cut, silent margins, preservation of an existing output and cleanup after a missing input. Run them on a Mac with Metal and the hardware encoder available.
+
+## First motion channels
+
+A shot camera and a scene layer each accept an optional `motion` value. Use `{"kind":"asset","id":"drift"}` to reference an animation object or `{"kind":"inline","animation": ...}` to embed the same duration and channels. Create or replace these through a normal editing batch. Object inspection returns authored values. Picture inspection returns the evaluated camera and transforms.
+
+A channel names one property and a strictly increasing list of keys. Each key includes a local time, value and optional outgoing easing of `linear`, `smooth` or `hold`. Values outside the keyed interval hold the nearest key. An animated channel supplies an absolute property value. Use X and Y on either target, zoom and roll on cameras, and Z, width, height, rotation, opacity and deformation on layers. Invalid targets and multiple drivers for the same property are rejected.
+
+For deformation, a layer can carry a regular mesh with 2 to 64 columns and rows. Each vertex has a local displacement expressed as fractions of width and height. The GPU interpolates texture coordinates over the displaced triangles. The deformation channel scales the offsets from zero to full strength. A nested scene must first become a filmed picture before its composite can be deformed. More advanced rig bindings, constraints and IK remain separate stages.

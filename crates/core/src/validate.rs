@@ -7,10 +7,18 @@ const SPACE_LIMIT: f64 = 1e7;
 impl Object {
   pub fn references(&self) -> Vec<&Id> {
     match self {
-      Self::Media(_) => vec![],
+      Self::Media(_) | Self::Animation(_) => vec![],
       Self::Clip(c) => vec![&c.source],
-      Self::Scene2D(s) => s.layers.iter().map(|l| &l.source).collect(),
-      Self::Shot(s) => vec![&s.source],
+      Self::Scene2D(s) => s
+        .layers
+        .iter()
+        .flat_map(|l| {
+          std::iter::once(&l.source).chain(l.motion.as_ref().and_then(Motion::reference))
+        })
+        .collect(),
+      Self::Shot(s) => std::iter::once(&s.source)
+        .chain(s.motion.as_ref().and_then(Motion::reference))
+        .collect(),
       Self::Sequence(s) => s
         .shots
         .iter()
@@ -80,6 +88,7 @@ impl Project {
         MediaKind::Audio { duration } | MediaKind::Video { duration, .. } => Some(duration),
       },
       Object::Clip(c) => Some(c.span.duration),
+      Object::Animation(a) => Some(a.duration),
       Object::Shot(s) => Some(s.duration),
       Object::Scene2D(s) => Some(s.duration),
       Object::Sequence(s) => {
@@ -152,6 +161,7 @@ impl Project {
 
   fn validate_object(&self, id: &Id, object: &Object) -> Result<(), Error> {
     match object {
+      Object::Animation(a) => a.validate(id)?,
       Object::Media(m) => {
         ensure(
           id,
@@ -196,6 +206,15 @@ impl Project {
           ensure(id, seen.insert(&layer.id), "duplicate layer ID")?;
           input_range(id, layer.span.start, layer.span.duration, Some(s.duration))?;
           self.source(id, &layer.source, layer.offset, layer.span.duration, false)?;
+          if let Some(mesh) = &layer.mesh {
+            ensure(id, mesh.valid(), "invalid deformation grid")?;
+            ensure(
+              id,
+              !matches!(self.get(&layer.source)?.object, Object::Scene2D(_)),
+              "film a scene before deforming its image",
+            )?;
+          }
+          self.check_motion(id, layer.motion.as_ref(), Some(layer))?;
           let t = layer.transform;
           ensure(
             id,
@@ -214,6 +233,7 @@ impl Project {
       Object::Shot(s) => {
         check_size(id, s.size)?;
         self.source(id, &s.source, s.offset, s.duration, false)?;
+        self.check_motion(id, s.motion.as_ref(), None)?;
         let c = s.camera;
         ensure(
           id,

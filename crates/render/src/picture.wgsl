@@ -4,11 +4,13 @@ struct Params {
   // Exposure multiplier, saturation, contrast, output conversion
   post:vec4<f32>,
   orientation:vec4<f32>,
+  grid:vec4<f32>,
 }
 
 @group(0) @binding(0) var image:texture_2d<f32>;
 @group(0) @binding(1) var linear_sampler:sampler;
 @group(0) @binding(2) var<uniform> p:Params;
+@group(0) @binding(3) var<storage,read> offsets:array<vec2<f32>>;
 
 struct Corner {
   @builtin(position) position:vec4<f32>,
@@ -16,9 +18,15 @@ struct Corner {
 }
 
 @vertex fn vertex(@builtin(vertex_index) i:u32) -> Corner {
-  let uv = vec2<f32>(f32(i&1u), f32(i>>1u));
+  let cells=vec2<u32>(p.grid.xy)-1u;
+  let square=i/6u;
+  let base=vec2<u32>(square%cells.x,square/cells.x);
+  let index=array<u32,6>(0u,1u,2u,2u,1u,3u)[i%6u];
+  let v=base+vec2<u32>(index&1u,index>>1u);
+  let uv=vec2<f32>(v)/vec2<f32>(cells);
+  let point=uv+offsets[v.x+v.y*(cells.x+1u)]*p.grid.z;
   let center = p.center_opacity_straight.xy;
-  let pos = center + (uv.x - 0.5) * p.axes.xy + (uv.y - 0.5) * p.axes.zw;
+  let pos = center + (point.x - 0.5) * p.axes.xy + (point.y - 0.5) * p.axes.zw;
   let q=uv-0.5;
   let sample_uv=vec2<f32>(dot(p.orientation.xy,q),dot(p.orientation.zw,q))+0.5;
   return Corner(vec4<f32>(pos,0.,1.), sample_uv);

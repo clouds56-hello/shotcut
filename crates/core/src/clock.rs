@@ -83,6 +83,14 @@ impl Time {
     self.ticks as f64 / self.scale as f64
   }
 
+  pub(crate) fn fraction(self, start: Self, end: Self) -> f64 {
+    // Subtract using the exact common denominator before converting to
+    // floats. Nearby key times can be far from the start of the recording.
+    let (a, b, s) = self.common(start);
+    let (c, d, u) = end.common(start);
+    (a - b) as f64 / (c - d) as f64 * (u as f64 / s as f64)
+  }
+
   fn common(self, other: Self) -> (u128, u128, u128) {
     (
       u128::from(self.ticks) * u128::from(other.scale),

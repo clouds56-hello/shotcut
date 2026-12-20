@@ -83,13 +83,15 @@ impl Renderer {
               &self.gpu,
               &mut encoder,
               texture,
-              draws.iter().map(|draw| (get(draw.input), draw.quad, None)),
+              draws
+                .iter()
+                .map(|draw| (get(draw.input), draw.quad, None, draw.mesh.as_ref())),
             ),
             Pass::Post { input, effect, .. } => self.compose.draw(
               &self.gpu,
               &mut encoder,
               texture,
-              [(get(*input), Quad::FULL, Some(*effect))],
+              [(get(*input), Quad::FULL, Some(*effect), None)],
             ),
             _ => unreachable!(),
           }
@@ -124,7 +126,7 @@ impl Renderer {
       &self.gpu,
       &mut encoder,
       &texture,
-      [(&frame.color.input, Quad::FULL, None)],
+      [(&frame.color.input, Quad::FULL, None, None)],
     );
     self.gpu.readback(encoder, &texture)
   }

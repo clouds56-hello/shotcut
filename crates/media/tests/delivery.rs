@@ -36,6 +36,7 @@ fn cut(root: &Path) -> Result<Project> {
     add(
       &shot,
       Object::Shot(Shot {
+        motion: None,
         source: id(name),
         size: SIZE,
         offset: Time::ZERO,

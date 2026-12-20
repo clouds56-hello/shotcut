@@ -20,6 +20,7 @@ fn image(name: &str) -> Content {
 }
 fn plane(name: &str, x: f64, z: f64, width: f64) -> Plane {
   Plane {
+    mesh: None,
     layer: id(name),
     transform: Transform {
       x,
@@ -219,5 +220,38 @@ fn a_change_of_canvas_preserves_the_camera_gate() -> Result<()> {
   near(output.pixel(7, 4), [255, 0, 0, 255]);
   near(output.pixel(7, 11), [255, 0, 0, 255]);
   near(output.pixel(7, 12), [0, 0, 0, 0]);
+  Ok(())
+}
+
+#[test]
+fn a_grid_moves_translucent_pixels_without_moving_the_backdrop() -> Result<()> {
+  let mut renderer = Renderer::new()?;
+  let mut shot = room();
+  let render = |r: &mut Renderer, shot: &Picture| -> Result<Pixels> {
+    let frame = r.render(shot, shot.size, &mut colors)?;
+    r.capture(&frame)
+  };
+  let before = render(&mut renderer, &shot)?;
+  if let Content::Scene { layers, .. } = &mut shot.content {
+    layers[1].mesh = Some(Mesh {
+      columns: 3,
+      rows: 2,
+      amount: 1.,
+      offsets: vec![
+        [0., -0.5],
+        [0., -0.5],
+        [0., -0.5],
+        [0., 0.],
+        [0., 0.],
+        [0., 0.],
+      ]
+      .into(),
+    });
+  }
+  let after = render(&mut renderer, &shot)?;
+  near(before.pixel(9, 1), [0, 0, 0, 0]);
+  near(after.pixel(9, 1), [0, 0, 255, 128]);
+  assert_eq!(after.pixel(9, 4), before.pixel(9, 4));
+  assert_eq!(after.pixel(4, 4), before.pixel(4, 4));
   Ok(())
 }

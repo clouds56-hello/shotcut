@@ -1,4 +1,4 @@
-use crate::{Span, Time};
+use crate::{Animation, Mesh, Motion, Span, Time};
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, fmt, str::FromStr, sync::Arc};
 
@@ -99,6 +99,7 @@ pub struct Entry {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Object {
+  Animation(Animation),
   Media(Media),
   Clip(Clip),
   #[serde(rename = "scene_2d")]
@@ -189,6 +190,10 @@ pub struct Layer {
   pub opacity: f64,
   #[serde(default = "enabled")]
   pub visible: bool,
+  #[serde(default)]
+  pub mesh: Option<Mesh>,
+  #[serde(default)]
+  pub motion: Option<Motion>,
 }
 
 /// Coordinates are in canvas pixels from the center. X points right, Y down
@@ -231,6 +236,8 @@ pub struct Shot {
   pub duration: Time,
   #[serde(default)]
   pub camera: Camera,
+  #[serde(default)]
+  pub motion: Option<Motion>,
   #[serde(default)]
   pub post: Vec<Effect>,
 }
