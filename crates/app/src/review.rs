@@ -1,7 +1,8 @@
 use crate::workspace::{self, Document, Preferences};
 use crate::{
   control::{self, Action},
-  model::{self, Model, Scope, Watcher},
+  library::Library,
+  model::{self, Model, Watcher},
   preview::{Preview, Waveform},
   transport::{Subject, Transport},
 };
@@ -10,7 +11,7 @@ use anyhow::{Context as _, bail};
 use anyhow::{Result, ensure};
 use gpui::{Context, FocusHandle, Window};
 use review_agent::transport::Server;
-use review_core::{Id, Object, Time};
+use review_core::Time;
 use review_media::MediaRoot;
 use review_render::Observer;
 use serde_json::{Value, json};
@@ -22,6 +23,7 @@ use std::{
 
 pub struct Review {
   pub model: Model,
+  pub library: Library,
   pub preview: Preview,
   pub transport: Transport,
   pub waveform: Waveform,
@@ -83,6 +85,7 @@ impl Review {
     transport.looping = prefs.looping;
     let [show_library, show_inspector, show_history] = prefs.panels.unwrap_or([true, true, false]);
     let mut view = Self {
+      library: Library::open(&model),
       model,
       preview,
       transport,
@@ -179,7 +182,7 @@ impl Review {
             if hidden
               && matches!(
                 command.action,
-                Action::PointerTest { .. } | Action::KeyTest { .. }
+                Action::PointerTest { .. } | Action::ScrollTest { .. } | Action::KeyTest { .. }
               )
             {
               let answer = control::result(control::test_input(&command.action, window, cx));
@@ -289,30 +292,12 @@ impl Review {
     .detach();
   }
 
-  pub fn library(&self) -> Vec<Id> {
-    let mut items = self
-      .model
-      .project
-      .entries()
-      .filter_map(|(id, e)| {
-        let group = match &e.object {
-          Object::Media(_) => 1,
-          Object::Scene2D(_) => 0,
-          Object::Animation(_) => 2,
-          Object::Clip(_) => 3,
-          _ => return None,
-        };
-        ((group == 3) == (self.model.scope == Scope::Clips))
-          .then(|| (group, e.name.to_lowercase(), id.clone()))
-      })
-      .collect::<Vec<_>>();
-    items.sort();
-    items.into_iter().map(|(_, _, id)| id).collect()
-  }
   pub fn thumbnails(&mut self, previous: Option<&review_core::Project>) {
     let samples = self.layout.tiles(&self.model);
     let mut ids = self.layout.shots(&self.model);
-    ids.extend(self.library().into_iter().take(160));
+    if self.show_library {
+      self.library.schedule(self.model.scope, &mut ids);
+    }
     if let Some(c) = self.model.cut() {
       ids.push(c.shot.clone());
     }
@@ -354,6 +339,7 @@ impl Review {
       let result = update.and_then(|(state, info)| self.model.refresh(state, info));
       self.document_error = result.err().map(|e| format!("Cannot follow edits · {e:#}"));
       if self.document_error.is_none() {
+        self.library.refresh(&self.model.project);
         self.thumbnails(Some(&previous));
         self
           .preview
@@ -396,7 +382,9 @@ impl Review {
       self.viewport.follow(&self.model);
     }
     layout.view = self.viewport;
-    if layout != self.layout {
+    if layout != self.layout
+      || (self.show_library && self.library.needs_thumbnails(self.model.scope))
+    {
       self.layout = layout;
       self.thumbnails(None);
       changed = true;
@@ -432,6 +420,9 @@ impl Review {
       "playing":t.playing(),"audio_clock":t.uses_audio(),"muted":t.muted,"audio_peak":t.peak,
       "audio_warning":t.warning,"error":error.or(self.document_error.as_ref()).or(self.error.as_ref()),
       "comparison_error":p.image(true).and_then(|i|i.as_ref().err()),"sides":if p.image(true).is_some(){2}else{1},
+      "library_size":self.library.group(m.scope).ids.len(),
+      "library_start":self.library.group(m.scope).visible.start,
+      "library_end":self.library.group(m.scope).visible.end,
       "library":self.show_library,"inspector":self.show_inspector,"history_panel":self.show_history,
     })
   }
@@ -499,6 +490,7 @@ impl Review {
       }
       SelectSource { id } => {
         self.model.select_source(id)?;
+        self.library.reveal(&self.model);
         sources = true;
         reposition = true;
       }
@@ -555,7 +547,10 @@ impl Review {
         self.show_history = open;
         self.show_inspector = true;
       }
-      LibraryPanel { open } => self.show_library = open,
+      LibraryPanel { open } => {
+        self.show_library = open;
+        thumbs = true;
+      }
       InspectorPanel { open } => self.show_inspector = open,
       Focus {} => {
         if !self.offscreen {
@@ -563,7 +558,9 @@ impl Review {
         }
       }
       #[cfg(feature = "visual-tests")]
-      PointerTest { .. } | KeyTest { .. } => bail!("gestures require a hidden test window"),
+      PointerTest { .. } | ScrollTest { .. } | KeyTest { .. } => {
+        bail!("gestures require a hidden test window")
+      }
       #[cfg(feature = "visual-tests")]
       OpenTest { file } => {
         ensure!(

@@ -53,3 +53,7 @@ Use the folder button or Command-O to open another working file. The picker atta
 ```
 
 Relative paths start at the workspace directory. On normal close, the selected placement and local time replace the initial position. A missing placement falls back to the saved time on the sequence. The offscreen process never saves a workspace.
+
+## Large libraries
+
+Reviewers must be able to scroll through hundreds of saved clips, see real pictures at either end, open one and switch back to assets without losing their place. Scope counts and selection follow edits while browsing remains independent of editing. A fixed prefix of rendered previews, unbounded growth of resident thumbnails, reordering the list on every frame or a jump back to the start during playback would fail this workflow. Exercise a real scroll and a click beyond the first 200 entries in the hidden window.

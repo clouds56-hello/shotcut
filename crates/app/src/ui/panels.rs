@@ -107,14 +107,6 @@ impl Review {
       .gap_2()
       .border_b_1()
       .border_color(rgb(EDGE));
-    let mut counts = [0; 2];
-    for (_, entry) in m.project.entries() {
-      match entry.object {
-        Object::Media(_) | Object::Animation(_) | Object::Scene2D(_) => counts[0] += 1,
-        Object::Clip(_) => counts[1] += 1,
-        _ => (),
-      }
-    }
     for (i, (scope, label)) in [(Scope::Assets, "Assets"), (Scope::Clips, "Clips")]
       .into_iter()
       .enumerate()
@@ -130,28 +122,59 @@ impl Review {
           .hover(|h| h.bg(rgb(RAISED)))
           .child(strong(label, if selected { TEXT } else { SOFT }, 13.))
           .child(mono(
-            counts[i].to_string(),
+            self.library.group(scope).ids.len().to_string(),
             if selected { MINT } else { DIM },
             11.,
           ))
           .on_click(cx.listener(move |v, _, w, c| v.apply(Action::Scope { scope }, w, c))),
       );
     }
-    let mut list = column()
-      .flex_1()
-      .p(px(7.))
-      .gap(px(3.))
-      .id("assets")
-      .overflow_y_scroll();
-    let thumb_w = if width < 204. { 52. } else { 67. };
-    let library = self.library();
-    if library.is_empty() {
-      list = list.child(div().p_3().child(detail(if m.scope == Scope::Assets {
+    let scope = m.scope;
+    let group = self.library.group(scope);
+    let mut list = column().flex_1().overflow_hidden().p(px(7.));
+    if group.ids.is_empty() {
+      list = list.child(div().p_3().child(detail(if scope == Scope::Assets {
         "No assets in this project."
       } else {
         "No saved selections yet."
       })));
+    } else {
+      let thumb_w = if width < 204. { 52. } else { 67. };
+      let id = if scope == Scope::Assets {
+        "assets"
+      } else {
+        "clips"
+      };
+      list = list.child(
+        gpui::uniform_list(
+          id,
+          group.ids.len(),
+          cx.processor(move |v, range: std::ops::Range<usize>, _, c| {
+            v.library.displayed(scope, range.clone());
+            v.browser_rows(range, thumb_w, c)
+          }),
+        )
+        .track_scroll(&group.scroll)
+        .size_full(),
+      );
     }
+    column()
+      .w(px(width))
+      .flex_none()
+      .bg(rgb(PANEL))
+      .border_r_1()
+      .border_color(rgb(DARK))
+      .child(header)
+      .child(list)
+  }
+
+  fn browser_rows(
+    &self,
+    range: std::ops::Range<usize>,
+    thumb_w: f32,
+    cx: &mut Context<Self>,
+  ) -> Vec<Div> {
+    let m = &self.model;
     let active = m
       .active_picture()
       .map(|p| {
@@ -161,7 +184,11 @@ impl Review {
           .collect::<Vec<_>>()
       })
       .unwrap_or_default();
-    for (i, id) in library.into_iter().enumerate() {
+    let mut rows = Vec::with_capacity(range.len());
+    for i in range {
+      let Some(id) = self.library.group(m.scope).ids.get(i).cloned() else {
+        continue;
+      };
       let Ok(entry) = m.project.get(&id) else {
         continue;
       };
@@ -182,47 +209,44 @@ impl Review {
       };
       let name = entry.name.clone();
       let showing = active.contains(&id);
-      list = list.child(
-        clickable(("source", i), format!("Inspect {name}"))
-          .gap(px(9.))
-          .w_full()
-          .flex_none()
-          .rounded(px(6.))
-          .p(px(6.))
-          .when(selected, |r| r.bg(rgb(SELECTED)))
-          .hover(|s| s.bg(rgb(HOVER)))
-          .child(self.thumbnail(&id, thumb_w, thumb_w * 9. / 16.))
-          .child(
-            column()
-              .flex_1()
-              .gap(px(4.))
-              .child(strong(name, if selected { MINT } else { TEXT }, 12.))
-              .child(
-                row()
-                  .gap_1()
-                  .child(glyph.draw(if showing { MINT } else { DIM }, 12.))
-                  .child(txt(meta, if error { AMBER } else { SOFT }, 10.5)),
-              ),
-          )
-          .on_click(cx.listener(move |v, _, w, c| {
-            v.apply(
-              Action::SelectSource {
-                id: Some(id.clone()),
-              },
-              w,
-              c,
+      rows.push(
+        div().w_full().h(px(54.)).pb(px(3.)).child(
+          clickable(("source", i), format!("Inspect {name}"))
+            .gap(px(9.))
+            .w_full()
+            .h_full()
+            .flex_none()
+            .rounded(px(6.))
+            .p(px(6.))
+            .when(selected, |r| r.bg(rgb(SELECTED)))
+            .hover(|s| s.bg(rgb(HOVER)))
+            .child(self.thumbnail(&id, thumb_w, thumb_w * 9. / 16.))
+            .child(
+              column()
+                .flex_1()
+                .gap(px(4.))
+                .child(strong(name, if selected { MINT } else { TEXT }, 12.))
+                .child(
+                  row()
+                    .gap_1()
+                    .child(glyph.draw(if showing { MINT } else { DIM }, 12.))
+                    .child(txt(meta, if error { AMBER } else { SOFT }, 10.5)),
+                ),
             )
-          })),
+            .on_click(cx.listener(move |v, _, w, c| {
+              v.apply(
+                Action::SelectSource {
+                  id: Some(id.clone()),
+                },
+                w,
+                c,
+              )
+            })),
+        ),
       );
     }
-    column()
-      .w(px(width))
-      .flex_none()
-      .bg(rgb(PANEL))
-      .border_r_1()
-      .border_color(rgb(DARK))
-      .child(header)
-      .child(list)
+
+    rows
   }
 
   fn link(&self, id: &Id, key: &'static str, cx: &mut Context<Self>) -> Stateful<Div> {

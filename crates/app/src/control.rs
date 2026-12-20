@@ -88,6 +88,11 @@ pub enum Action {
     to: Option<[f32; 2]>,
   },
   #[cfg(feature = "visual-tests")]
+  ScrollTest {
+    at: [f32; 2],
+    delta: f32,
+  },
+  #[cfg(feature = "visual-tests")]
   KeyTest {
     key: String,
   },
@@ -245,6 +250,34 @@ pub fn test_input(action: &Action, w: &mut gpui::Window, c: &mut gpui::App) -> R
         c,
       );
     }
+    Action::ScrollTest { at, delta } => {
+      let position = point(px(at[0]), px(at[1]));
+      let size = w.viewport_size();
+      ensure!(
+        position.x >= px(0.)
+          && position.x < size.width
+          && position.y >= px(0.)
+          && position.y < size.height
+          && delta.is_finite(),
+        "invalid test scroll"
+      );
+      w.dispatch_event(
+        PlatformInput::MouseMove(MouseMoveEvent {
+          position,
+          pressed_button: None,
+          modifiers: Default::default(),
+        }),
+        c,
+      );
+      w.dispatch_event(
+        PlatformInput::Scroll(gpui::ScrollEvent {
+          position,
+          delta: gpui::ScrollDelta::Pixels(point(px(0.), px(*delta))),
+          ..Default::default()
+        }),
+        c,
+      );
+    }
     Action::KeyTest { key } => {
       ensure!(
         matches!(
@@ -281,6 +314,8 @@ pub fn test_input(action: &Action, w: &mut gpui::Window, c: &mut gpui::App) -> R
     }
     _ => bail!("expected a test gesture"),
   }
+  w.refresh();
+  w.draw(c).clear(c);
   ensure!(
     !w.is_visible() && !w.is_window_active(),
     "unexpected activation"

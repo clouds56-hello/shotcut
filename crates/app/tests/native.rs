@@ -316,6 +316,41 @@ fn review_in_one_hidden_monitor_and_follow_agent_changes() -> Result<()> {
   )?;
   assert_eq!(rejected.error.unwrap()["code"], "stale_working_copy");
   assert_eq!(json!(external.status()?.token), saved["token"]);
+
+  // Scroll through a collection larger than a single thumbnail cache.
+  // The last rows have distinctive red pictures for the pixel check.
+  let many: Vec<_> = (1..=204)
+    .map(|i| {
+      json!({"op":"create","id":format!("turn-{i:03}"),"name":format!("Turn {i:03}"),
+      "object":{"kind":"clip","source":if i >= 190 {"cabin"} else {"ridge"},
+        "span":{"start":{"ticks":i,"scale":100},"duration":{"ticks":1,"scale":2}}}})
+    })
+    .collect();
+  let applied = app.send(json!({"op":"apply","token":opened["token"],"edits":many}))?;
+  app.wait(|v| v["token"] == applied["token"])?;
+  let saved_other = fs::read(project.join("alternative.changes"))?;
+  app.send(json!({"op":"pointer_test","from":[111,70]}))?;
+  let top = app.ready()?;
+  assert_eq!(top["library_size"], 205);
+  assert_eq!(top["library_start"], 0);
+  app.send(json!({"op":"scroll_test","at":[80,225],"delta":-15500.0}))?;
+  let bottom = app.wait(|v| v["library_end"] == 205 && v["pending"] == 0)?;
+  ensure!(
+    bottom["tiles"].as_u64().unwrap() < 50,
+    "previews grew with the entire library"
+  );
+  let list = app.capture("many-clips")?;
+  let rows = image::imageops::crop_imm(&list, 8, 115, 86, 420).to_image();
+  ensure!(red_pixels(&rows) > 400, "last clip pictures missing");
+  app.send(json!({"op":"pointer_test","from":[70,h-235.]}))?;
+  assert_eq!(app.ready()?["source"], "turn-204");
+  app.send(json!({"op":"pointer_test","from":[43,71]}))?;
+  assert_eq!(app.ready()?["library_start"], 0);
+  app.send(json!({"op":"pointer_test","from":[111,70]}))?;
+  let returned = app.ready()?;
+  assert_eq!(returned["library_end"], 205);
+  assert_eq!(returned["source"], "turn-204");
+  assert!(saved_other == fs::read(project.join("alternative.changes"))?);
   app.quit()?;
   let small = Hidden::open(&dir, &project, 860, 560, &out)?;
   small.send(seek(5, 1))?;

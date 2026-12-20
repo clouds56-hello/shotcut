@@ -414,7 +414,10 @@ impl Preview {
     let mut invalid = std::collections::BTreeSet::new();
     if let Some(old) = previous {
       for change in old.diff(&m.project) {
-        invalid.extend(m.project.dependents(&change.id).unwrap_or_default());
+        // A new ID has no cached dependents from the previous valid project.
+        if change.before.is_some() {
+          invalid.extend(m.project.dependents(&change.id).unwrap_or_default());
+        }
         invalid.insert(change.id);
       }
     }
