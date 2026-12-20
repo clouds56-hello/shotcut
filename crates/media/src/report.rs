@@ -25,6 +25,7 @@ impl LinkState {
 
 #[derive(Debug, Serialize)]
 pub struct Link {
+  pub folder: Option<Id>,
   pub path: String,
   pub state: LinkState,
   pub saved: Option<SourceIdentity>,
@@ -38,6 +39,9 @@ pub struct MediaFile {
 
 #[derive(Default, Debug, Serialize)]
 pub struct MediaReport {
+  /// A detached card stops discovery but its linked entries must stay visible.
+  #[serde(skip_serializing_if = "Option::is_none")]
+  pub folder_problem: Option<LinkState>,
   pub sources: BTreeMap<Id, Link>,
   pub available: Vec<MediaFile>,
   /// Group possible locations by the *saved sample*, so repeated references
@@ -55,12 +59,10 @@ impl MediaReport {
   }
 }
 
+type Samples<'a> = BTreeMap<(Option<&'a Id>, &'a str), Option<SourceIdentity>>;
+
 impl MediaRoot {
-  fn link_state<'a>(
-    &self,
-    media: &'a Media,
-    samples: &mut BTreeMap<&'a str, Option<SourceIdentity>>,
-  ) -> LinkState {
+  fn link_state<'a>(&self, media: &'a Media, samples: &mut Samples<'a>) -> LinkState {
     let result = self
       .resolve(&media.path)
       .and_then(|file| Ok(file.metadata()?.len()));
@@ -82,7 +84,7 @@ impl MediaRoot {
       return LinkState::Different;
     }
     match samples
-      .entry(&media.path)
+      .entry((media.folder.as_ref(), &media.path))
       .or_insert_with(|| self.sample_identity(&media.path).ok())
     {
       Some(actual) if actual.sample_sha256 == saved.sample_sha256 => LinkState::Sample,
@@ -107,8 +109,12 @@ impl MediaRoot {
         continue;
       };
       ensure!(current(), "media scan cancelled");
-      saved_paths.insert(&media.path);
-      let state = self.link_state(media, &mut samples);
+      if self.folder_id() == media.folder.as_ref() {
+        saved_paths.insert(&media.path);
+      }
+      let state = self
+        .select(media.folder.as_ref())
+        .link_state(media, &mut samples);
       if state.offline()
         && let Some(identity) = &media.identity
       {
@@ -121,6 +127,7 @@ impl MediaRoot {
       report.sources.insert(
         id.clone(),
         Link {
+          folder: media.folder.clone(),
           path: media.path.clone(),
           state,
           saved: media.identity.clone(),
@@ -128,7 +135,21 @@ impl MediaRoot {
       );
     }
 
-    for path in self.scan_while(&current)? {
+    let paths = match self.scan_while(&current) {
+      Ok(paths) => paths,
+      Err(e) => {
+        let Some(io) = e.downcast_ref::<std::io::Error>() else {
+          return Err(e);
+        };
+        report.folder_problem = Some(if io.kind() == std::io::ErrorKind::NotFound {
+          LinkState::Missing
+        } else {
+          LinkState::Unreadable
+        });
+        return Ok(report);
+      }
+    };
+    for path in paths {
       ensure!(current(), "media scan cancelled");
       let Ok(bytes) = self
         .resolve(&path)
@@ -139,7 +160,7 @@ impl MediaRoot {
       };
       if wanted_sizes.contains(&bytes) {
         let Some(identity) = samples
-          .get(path.as_str())
+          .get(&(self.folder_id(), path.as_str()))
           .cloned()
           .unwrap_or_else(|| self.sample_identity(&path).ok())
         else {

@@ -67,6 +67,11 @@ impl History {
     Ok(self.path.metadata()?.modified()?)
   }
 
+  pub fn project_id(&self) -> Result<Uuid> {
+    let db = db::open(&self.path, db::HISTORY, false)?;
+    identity(&db)
+  }
+
   pub fn info(&self) -> Result<HistoryInfo> {
     let mut db = db::open(&self.path, db::HISTORY, false)?;
     let tx = db.transaction()?;

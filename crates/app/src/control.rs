@@ -84,6 +84,17 @@ pub enum Action {
   MediaPanel {
     open: bool,
   },
+  FolderPanel {
+    open: bool,
+  },
+  BrowseFolder {
+    folder: Option<Id>,
+  },
+  #[cfg(feature = "visual-tests")]
+  ChooseFolderTest {
+    folder: Option<Id>,
+    paths: Vec<String>,
+  },
   PreviewMatch {
     id: Id,
     path: String,

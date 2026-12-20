@@ -8,9 +8,11 @@ use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 use uuid::Uuid;
 
+mod folders;
+pub use folders::{FolderCheck, FolderStore, FolderSummary, Folders, default_locations};
 mod media;
 mod response;
-pub use media::{ImportItem, Origin};
+pub use media::{ImportItem, MediaWrite, Origin};
 #[cfg(target_os = "macos")]
 pub mod transport;
 pub use response::{Error, Response};
@@ -21,26 +23,49 @@ type Result<T> = std::result::Result<T, Error>;
 #[derive(Debug, Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Request {
-  ScanMedia {},
+  Folders {},
+  CheckFolder {
+    token: Uuid,
+    folder: Id,
+  },
+  ConnectFolder {
+    token: Uuid,
+    folder: Id,
+    generation: Uuid,
+    #[serde(default)]
+    allow_missing: bool,
+  },
+  DisconnectFolder {
+    token: Uuid,
+    folder: Id,
+    generation: Uuid,
+  },
+  ScanMedia {
+    folder: Option<Id>,
+  },
   FindSources {
     query: String,
     revision: Option<Uuid>,
   },
   MediaReport {
+    folder: Option<Id>,
     revision: Option<Uuid>,
   },
   InspectMedia {
+    folder: Option<Id>,
     path: String,
     #[serde(default)]
     full: bool,
   },
   Import {
+    folder_generation: Option<Uuid>,
     token: Uuid,
     items: Vec<ImportItem>,
     #[serde(default)]
     full: bool,
   },
   VerifyMedia {
+    folder: Option<Id>,
     id: Id,
     revision: Option<Uuid>,
     path: Option<String>,
@@ -48,6 +73,8 @@ pub enum Request {
     full: bool,
   },
   Relink {
+    folder_generation: Option<Uuid>,
+    folder: Option<Id>,
     token: Uuid,
     id: Id,
     path: String,
@@ -145,6 +172,9 @@ pub struct Session {
   pub working: Option<PathBuf>,
   pub media_root: Option<PathBuf>,
   pub output: Option<PathBuf>,
+  /// Both paths come from the host process. Socket payloads cannot supply either.
+  pub locations: Option<PathBuf>,
+  pub source_folder: Option<PathBuf>,
 }
 
 impl Session {
@@ -192,22 +222,83 @@ impl Session {
         let terms = review_core::SearchTerms::new(&query);
         Ok(json!({"from":from, "items":index.find(&terms).collect::<Vec<_>>() }))
       }
-      ScanMedia {} => value(self.root()?.scan()?),
-      MediaReport { revision } => self.media_report(revision),
-      InspectMedia { path, full } => value(self.root()?.import(&path, full)?),
-      Import { token, items, full } => value(self.import_media(actor, token, &items, full)?),
+      Folders {} => {
+        let snapshot = self.work()?.state()?;
+        let local = self.folder_store(snapshot.status.project).load()?;
+        Ok(
+          json!({"token":snapshot.status.token,"generation":local.generation,"folders":local.summary(&snapshot.project)}),
+        )
+      }
+      CheckFolder { token, folder } => {
+        value(self.check_folder(token, &folder, self.folder_argument()?)?)
+      }
+      ConnectFolder {
+        token,
+        folder,
+        generation,
+        allow_missing,
+      } => {
+        let local = self.connect_folder(
+          token,
+          &folder,
+          generation,
+          self.folder_argument()?,
+          allow_missing,
+        )?;
+        Ok(json!({"folder":folder,"generation":local.generation}))
+      }
+      DisconnectFolder {
+        token,
+        folder,
+        generation,
+      } => {
+        let local = self.disconnect_folder(token, &folder, generation)?;
+        Ok(json!({"folder":folder,"generation":local.generation}))
+      }
+      ScanMedia { folder } => value(self.root()?.select(folder.as_ref()).scan()?),
+      MediaReport { revision, folder } => self.media_report(revision, folder.as_ref()),
+      InspectMedia { path, full, folder } => {
+        value(self.root()?.select(folder.as_ref()).import(&path, full)?)
+      }
+      Import {
+        folder_generation,
+        token,
+        items,
+        full,
+      } => value(self.import_media(
+        MediaWrite {
+          actor,
+          token,
+          folder_generation,
+          full,
+        },
+        &items,
+      )?),
       VerifyMedia {
+        folder,
         id,
         path,
         full,
         revision,
-      } => self.verify(&id, path, full, revision),
+      } => self.verify(&id, path, folder, full, revision),
       Relink {
+        folder_generation,
+        folder,
         token,
         id,
         path,
         full,
-      } => value(self.relink_media(actor, token, &id, path, full)?),
+      } => value(self.relink_media(
+        MediaWrite {
+          actor,
+          token,
+          folder_generation,
+          full,
+        },
+        &id,
+        folder,
+        path,
+      )?),
       RenderFrame { sequence, at, from } => self.output(&sequence, from, Some(at), false),
       Export {
         sequence,

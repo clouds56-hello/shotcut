@@ -13,13 +13,75 @@ use std::{
 /// A local root is separate from the authored file. Resolve symlinks and
 /// reject paths that escape that root before contacting a decoder.
 #[derive(Clone)]
-pub struct MediaRoot(PathBuf);
+pub struct MediaRoot {
+  primary: PathBuf,
+  folders: std::sync::Arc<BTreeMap<Id, PathBuf>>,
+  selected: Option<Id>,
+}
 
 impl MediaRoot {
   pub fn new(root: impl AsRef<Path>) -> Result<Self> {
     let root = root.as_ref().canonicalize()?;
     ensure!(root.is_dir(), "media root must be a directory");
-    Ok(Self(root))
+    Ok(Self {
+      primary: root,
+      folders: Default::default(),
+      selected: None,
+    })
+  }
+
+  /// A saved location can be temporarily unmounted. Preserve its identity
+  /// and let the other attached cards continue to supply their sources.
+  pub fn configured(root: impl AsRef<Path>) -> Result<Self> {
+    let path = root.as_ref();
+    match path.canonicalize() {
+      Ok(dir) => Self::new(dir),
+      Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Self {
+        primary: std::path::absolute(path)?,
+        folders: Default::default(),
+        selected: None,
+      }),
+      Err(e) => Err(e.into()),
+    }
+  }
+
+  pub fn primary(&self) -> &Path {
+    &self.primary
+  }
+
+  pub fn folder_label(&self, folder: &Id) -> Option<&str> {
+    self.folders.get(folder)?.file_name()?.to_str()
+  }
+
+  /// Local paths are host configuration. An unresolved folder ID must never
+  /// fall back to another card containing a file with the same name.
+  pub fn with_folders(mut self, folders: BTreeMap<Id, PathBuf>) -> Self {
+    self.folders = std::sync::Arc::new(folders);
+    self
+  }
+
+  pub fn folder_id(&self) -> Option<&Id> {
+    self.selected.as_ref()
+  }
+
+  pub fn select(&self, folder: Option<&Id>) -> Self {
+    Self {
+      selected: folder.cloned(),
+      ..self.clone()
+    }
+  }
+
+  fn directory(&self) -> Result<&Path> {
+    match &self.selected {
+      Some(id) => self.folders.get(id).map(PathBuf::as_path).ok_or_else(|| {
+        std::io::Error::new(
+          std::io::ErrorKind::NotFound,
+          format!("folder '{id}' is disconnected"),
+        )
+        .into()
+      }),
+      None => Ok(&self.primary),
+    }
   }
 
   pub fn resolve(&self, path: &str) -> Result<PathBuf> {
@@ -29,13 +91,13 @@ impl MediaRoot {
         && path.split('/').all(|s| !matches!(s, "" | "." | "..")),
       "expected a relative media path"
     );
-    let file = self
-      .0
+    let dir = self.directory()?;
+    let file = dir
       .join(path)
       .canonicalize()
       .with_context(|| format!("missing media '{path}'"))?;
     ensure!(
-      file.starts_with(&self.0) && file.is_file(),
+      file.starts_with(dir) && file.is_file(),
       "expected a file inside the media root"
     );
     Ok(file)
@@ -56,7 +118,12 @@ impl MediaRoot {
   }
 
   pub(crate) fn scan_while(&self, current: impl Fn() -> bool) -> Result<Vec<String>> {
-    let mut pending = vec![self.0.clone()];
+    let root = self.directory()?;
+    ensure!(
+      root.canonicalize()? == root,
+      "folder location changed. Reconnect it first"
+    );
+    let mut pending = vec![root.to_path_buf()];
     let mut paths = vec![];
     while let Some(dir) = pending.pop() {
       for entry in std::fs::read_dir(dir)? {
@@ -74,30 +141,10 @@ impl MediaRoot {
           continue;
         }
         let path = entry.path();
-        let Some(s) = path.strip_prefix(&self.0)?.to_str() else {
+        let Some(s) = path.strip_prefix(root)?.to_str() else {
           continue;
         };
-        let ext = path
-          .extension()
-          .and_then(|e| e.to_str())
-          .unwrap_or_default()
-          .to_ascii_lowercase();
-        if matches!(
-          ext.as_str(),
-          "mov"
-            | "mp4"
-            | "m4v"
-            | "mp3"
-            | "aac"
-            | "wav"
-            | "aif"
-            | "aiff"
-            | "m4a"
-            | "flac"
-            | "png"
-            | "jpg"
-            | "jpeg"
-        ) {
+        if supported_file(&path) {
           paths.push(s.to_string());
           ensure!(paths.len() <= 100_000, "select a smaller media root");
         }
@@ -106,6 +153,31 @@ impl MediaRoot {
     paths.sort();
     Ok(paths)
   }
+}
+
+/// Shared by the native picker and recursive discovery.
+pub fn supported_file(path: &Path) -> bool {
+  let ext = path
+    .extension()
+    .and_then(|e| e.to_str())
+    .unwrap_or_default()
+    .to_ascii_lowercase();
+  matches!(
+    ext.as_str(),
+    "mov"
+      | "mp4"
+      | "m4v"
+      | "mp3"
+      | "aac"
+      | "wav"
+      | "aif"
+      | "aiff"
+      | "m4a"
+      | "flac"
+      | "png"
+      | "jpg"
+      | "jpeg"
+  )
 }
 
 struct Cached<T> {
@@ -153,11 +225,26 @@ impl Sources {
     }
   }
 
+  pub(crate) fn update_root(&mut self, root: MediaRoot) {
+    let same = |m: &Media| {
+      let old = self.root.select(m.folder.as_ref());
+      let new = root.select(m.folder.as_ref());
+      old.directory().ok() == new.directory().ok()
+    };
+    self.images.retain(|_, entry| same(&entry.media));
+    self.videos.retain(|entry| same(&entry.media));
+    self.last_video = None;
+    self.root = root;
+  }
+
   pub fn input(&mut self, project: &Project, gpu: &Gpu, sample: &Sample) -> Result<Input> {
     let Object::Media(media) = &project.get(&sample.media)?.object else {
       bail!("expected a media source")
     };
-    let path = self.root.resolve(&media.path)?;
+    let path = self
+      .root
+      .select(media.folder.as_ref())
+      .resolve(&media.path)?;
     let stamp = Stamp::from(path.metadata()?);
     self.clock += 1;
     self.last_video = None;

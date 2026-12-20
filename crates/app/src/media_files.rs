@@ -2,7 +2,7 @@
 //! Capture the session and token together when a person commits an edit.
 use anyhow::{Context, Result, ensure};
 use gpui::UniformListScrollHandle;
-use review_agent::{ImportItem, Session};
+use review_agent::{ImportItem, MediaWrite, Session};
 use review_core::{Id, Object, Project, SearchTerms, SearchText};
 use review_media::{Link, LinkState, MediaReport, MediaRoot};
 use review_store::{Actor, Status};
@@ -39,19 +39,37 @@ pub struct Listing {
   pub issues: Vec<Id>,
   pub linked: Vec<Id>,
   paths: Vec<SearchText>,
+  folders: std::collections::BTreeMap<Id, String>,
   available: Vec<usize>,
 }
 
 impl Listing {
-  fn new(report: MediaReport, project: &Project) -> Self {
+  fn new(report: MediaReport, project: &Project, root: &MediaRoot) -> Self {
+    let folders = report
+      .sources
+      .values()
+      .filter_map(|link| {
+        let id = link.folder.as_ref()?;
+        Some((id.clone(), root.folder_label(id)?.to_owned()))
+      })
+      .collect();
     let paths = report
       .available
       .iter()
-      .map(|file| SearchText::new(&file.path))
+      .map(|file| match root.folder_id() {
+        Some(id) => SearchText::new(&format!(
+          "{id}/{}\n{}/{}",
+          file.path,
+          root.folder_label(id).unwrap_or_default(),
+          file.path
+        )),
+        None => SearchText::new(&file.path),
+      })
       .collect();
     let mut list = Self {
       report,
       paths,
+      folders,
       ..Default::default()
     };
     list.filter(project, "");
@@ -72,13 +90,20 @@ impl Listing {
     self.linked.clear();
     for (id, link) in &self.report.sources {
       let Ok(entry) = project.get(id) else { continue };
-      if !terms.is_empty()
-        && !terms.matches(&SearchText::new(&format!(
-          "{id}\n{}\n{}",
-          entry.name, link.path
-        )))
-      {
-        continue;
+      if !terms.is_empty() {
+        let path = &link.path;
+        let name = &entry.name;
+        let origin = link
+          .folder
+          .as_ref()
+          .map(|folder| {
+            let label = self.folders.get(folder).map_or("", String::as_str);
+            format!("{folder}/{path}\n{label}/{path}")
+          })
+          .unwrap_or_default();
+        if !terms.matches(&SearchText::new(&format!("{id}\n{name}\n{path}\n{origin}"))) {
+          continue;
+        }
       }
       let items = if link.state.offline() {
         &mut self.issues
@@ -91,6 +116,11 @@ impl Listing {
       ids.sort_by_cached_key(|id| {
         (
           project.get(id).unwrap().name.to_lowercase(),
+          self.report.sources[id]
+            .folder
+            .as_ref()
+            .and_then(|id| self.folders.get(id))
+            .cloned(),
           self.report.sources[id].path.clone(),
         )
       });
@@ -119,7 +149,7 @@ impl Listing {
           .report
           .sources
           .get(id)
-          .is_some_and(|s| s.path == m.path && s.saved == m.identity)
+          .is_some_and(|s| s.path == m.path && s.folder == m.folder && s.saved == m.identity)
         {
           return false;
         }
@@ -156,6 +186,7 @@ struct Job {
   label: &'static str,
   result: Receiver<Result<Outcome>>,
   _alive: Sender<()>,
+  scanning: bool,
 }
 
 #[derive(Default)]
@@ -163,12 +194,13 @@ pub struct MediaFiles {
   pub open: bool,
   pub group: Group,
   pub folder: String,
+  pub folder_id: Option<Id>,
   pub query: String,
   bookmark: Option<(Group, UniformListScrollHandle)>,
   pub listing: Listing,
   pub scroll: UniformListScrollHandle,
   pub visible: std::ops::Range<usize>,
-  pub selected: BTreeSet<String>,
+  pub selected: BTreeSet<(Option<Id>, String)>,
   pub full: bool,
   pub error: Option<String>,
   pub notice: Option<String>,
@@ -193,6 +225,10 @@ impl MediaFiles {
     }
   }
 
+  pub fn editing(&self) -> bool {
+    self.waiting.is_some() || self.job.as_ref().is_some_and(|j| !j.scanning)
+  }
+
   pub fn progress(&self) -> Option<&'static str> {
     self
       .job
@@ -207,9 +243,9 @@ impl MediaFiles {
 
   pub fn status(&self) -> Value {
     json!({
-      "open":self.open, "group": self.group, "progress":self.progress(),
+      "open":self.open, "folder":self.folder_id,"group": self.group, "progress":self.progress(),
       "checked":self.checked, "error":self.error, "notice":self.notice,
-      "issues":self.listing.issues.len(), "linked":self.listing.linked.len(),
+      "folder_problem":self.listing.report.folder_problem, "issues":self.listing.issues.len(), "linked":self.listing.linked.len(),
       "available":self.listing.len(Group::New), "selected":self.selected.len(),
       "query":self.query, "matches":self.listing.len(self.group), "outside_filter":self.outside_filter(),
       "full":self.full
@@ -255,13 +291,16 @@ impl MediaFiles {
   }
 
   pub fn outside_filter(&self) -> usize {
-    if self.query.is_empty() {
-      return 0;
-    }
     self
       .selected
       .iter()
-      .filter(|path| {
+      .filter(|(folder, path)| {
+        if folder != &self.folder_id {
+          return true;
+        }
+        if self.query.is_empty() {
+          return false;
+        }
         self
           .listing
           .available
@@ -275,18 +314,63 @@ impl MediaFiles {
     if self.progress().is_some() {
       return;
     }
-    let paths = self
-      .listing
-      .available
-      .iter()
-      .map(|&i| &self.listing.report.available[i].path);
-    if paths.clone().all(|p| self.selected.contains(p)) {
+    let paths = self.listing.available.iter().map(|&i| {
+      (
+        self.folder_id.clone(),
+        self.listing.report.available[i].path.clone(),
+      )
+    });
+    if paths.clone().all(|p| self.selected.contains(&p)) {
       for path in paths {
-        self.selected.remove(path);
+        self.selected.remove(&path);
       }
     } else {
-      self.selected.extend(paths.cloned());
+      self.selected.extend(paths);
     }
+  }
+
+  pub fn folders_changed(
+    &mut self,
+    previous: &review_agent::Folders,
+    updated: &review_agent::Folders,
+  ) {
+    self.selected.retain(|(folder, _)| {
+      folder
+        .as_ref()
+        .is_none_or(|id| previous.directory(id) == updated.directory(id))
+    });
+    if self
+      .folder_id
+      .as_ref()
+      .is_some_and(|id| updated.directory(id).is_none())
+    {
+      self.folder_id = None;
+      self.choose_group = true;
+    }
+    self.invalidate();
+  }
+
+  fn invalidate(&mut self) {
+    if self.job.as_ref().is_some_and(|job| job.scanning) {
+      self.job = None;
+    }
+    self.checked = false;
+    self.listing = Listing::default();
+    self.error = None;
+    self.notice = None;
+    self.visible = 0..0;
+  }
+
+  pub fn browse(&mut self, folder: Option<Id>, paths: Vec<String>) {
+    self.invalidate();
+    self.open = true;
+    self.folder_id = folder.clone();
+    self.query.clear();
+    self.bookmark = None;
+    self.show(Group::New);
+    self
+      .selected
+      .extend(paths.into_iter().map(|path| (folder.clone(), path)));
   }
 
   pub fn set_open(&mut self, open: bool) {
@@ -299,6 +383,7 @@ impl MediaFiles {
   fn launch(
     &mut self,
     label: &'static str,
+    scanning: bool,
     task: impl FnOnce(Receiver<()>) -> Result<Outcome> + Send + 'static,
   ) -> Result<()> {
     ensure!(
@@ -316,6 +401,7 @@ impl MediaFiles {
       label,
       result,
       _alive: alive,
+      scanning,
     });
     self.error = None;
     Ok(())
@@ -325,25 +411,27 @@ impl MediaFiles {
     if self.progress().is_some() {
       return Ok(());
     }
-    self.launch("Checking files…", move |closed| {
+    let root = root.select(self.folder_id.as_ref());
+    self.launch("Checking files…", true, move |closed| {
       let report = root.report_while(&project, || {
         matches!(closed.try_recv(), Err(TryRecvError::Empty))
       })?;
-      Ok(Outcome::Scanned(Listing::new(report, &project)))
+      Ok(Outcome::Scanned(Listing::new(report, &project, &root)))
     })
   }
 
   pub fn select(&mut self, path: String) {
+    let path = (self.folder_id.clone(), path);
     if self.progress().is_none() && !self.selected.remove(&path) {
       self.selected.insert(path);
     }
   }
 
-  pub fn import(&mut self, session: Session, token: Uuid) -> Result<()> {
+  pub fn import(&mut self, session: Session, token: Uuid, generation: Uuid) -> Result<()> {
     ensure!(self.checked, "Refresh the file list first");
     ensure!(!self.selected.is_empty(), "Select files to import");
     let mut items = vec![];
-    for path in &self.selected {
+    for (folder, path) in &self.selected {
       let name = Path::new(path)
         .file_stem()
         .and_then(|n| n.to_str())
@@ -355,12 +443,21 @@ impl MediaFiles {
         id,
         name: name.to_owned(),
         path: path.clone(),
+        folder: folder.clone(),
       });
     }
     let full = self.full;
     self.notice = None;
-    self.launch("Importing files…", move |_| {
-      let status = session.import_media(Actor::Human, token, &items, full)?;
+    self.launch("Importing files…", false, move |_| {
+      let status = session.import_media(
+        MediaWrite {
+          actor: Actor::Human,
+          token,
+          folder_generation: Some(generation),
+          full,
+        },
+        &items,
+      )?;
       let count = items.len();
       let msg = if count == 1 {
         "Imported one file".to_owned()
@@ -371,7 +468,14 @@ impl MediaFiles {
     })
   }
 
-  pub fn relink(&mut self, session: Session, token: Uuid, id: Id, path: String) -> Result<()> {
+  pub fn relink(
+    &mut self,
+    session: Session,
+    token: Uuid,
+    generation: Uuid,
+    id: Id,
+    path: String,
+  ) -> Result<()> {
     ensure!(
       self.checked && self.listing.candidates(&id).contains(&path),
       "Choose a matching file before relinking"
@@ -387,8 +491,19 @@ impl MediaFiles {
     } else {
       ("Checking sample…", "Relinked · Sample matched")
     };
-    self.launch(label, move |_| {
-      let status = session.relink_media(Actor::Human, token, &id, path, full)?;
+    let folder = self.folder_id.clone();
+    self.launch(label, false, move |_| {
+      let status = session.relink_media(
+        MediaWrite {
+          actor: Actor::Human,
+          token,
+          folder_generation: Some(generation),
+          full,
+        },
+        &id,
+        folder,
+        path,
+      )?;
       Ok(Outcome::Applied(status, message.to_owned()))
     })
   }
@@ -428,7 +543,10 @@ impl MediaFiles {
           let mut affected = vec![];
           affected.extend(self.listing.offline());
           affected.extend(list.offline());
-          self.selected.retain(|path| {
+          self.selected.retain(|(folder, path)| {
+            if *folder != self.folder_id {
+              return true;
+            }
             list
               .report
               .available

@@ -76,11 +76,15 @@ Reviewers must be able to scroll through hundreds of saved clips, see real pictu
 
 ## Bring in files and recover missing originals
 
-Select the folder with a plus sign beside Assets and Clips. **Media files** checks the open document's media root. Its three groups share the same folder and the same editor.
+Select the folder with a plus sign beside Assets and Clips. In **Media files**, the current folder appears under the heading. Click the heading to switch folders. Use the plus button here to choose one directory or several recordings in the same directory. When choosing individual files, Review proposes their parent folder and preselects the files. Check the proposed directory and choose **Connect and review**. Only this Mac remembers its location. Files stay in place. Importing is a separate action.
+
+New files and candidates come from the selected folder. Issues and Linked cover the entire project. A search can include the folder's local display name or its portable ID. If the drive is missing the existing file status remains visible.
 
 - **Issues** lists missing, changed or unreadable originals. Choose a row to inspect its saved path, digest, affected shots and project uses. Select a sample match in the inspector. A shows the proposed location. B keeps the current path. Follow a placement to check the shot in context, or audition the proposed audio with the speaker on A. Return to the original to relink. The check is repeated before writing and the result is one undoable human edit.
 - **New** lists files outside the current selection of project sources and suggested matches. Tick the files to add and select Import. A full SHA-256 is optional at import. The initial picture samples the middle of a video. The small audio graph covers at most the first second. Full playback and source inspection are available after import.
 - **Linked** lists existing files and indicates which passed the sample check. An unverified item has no saved digest. Use the agent's `verify_media` with `full: true` if a full digest is available and an exact check is required.
+
+To reconnect a drive, click the link beside the folder or use **Reconnect folder** on an offline original. Choose the directory with the same relative layout. Review lists mismatches before changing anything. A missing subset can stay offline if at least one original matches and you choose **Connect matching files**. Unreadable, unverified or different files block the change. Disconnecting only forgets that local mapping. Every working file and saved revision of the project uses the new mapping, including a version currently visible in A.
 
 Refresh to retry a restored file without rewriting its locator. Close a candidate comparison with B or Escape. A comparison ends if its source changes. Edits elsewhere keep it in place and apply to both pictures. A relink updates the working file only. Previous revisions keep their own paths and require the matching media to remain available there.
 

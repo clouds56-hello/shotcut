@@ -78,15 +78,15 @@ pub struct Library {
 }
 
 impl Library {
-  pub fn open(m: &Model) -> Self {
+  pub fn open(m: &Model, root: &review_media::MediaRoot) -> Self {
     let mut browser = Self::default();
-    browser.refresh(&m.project);
+    browser.refresh(&m.project, root);
     browser.reveal(m);
     browser
   }
 
-  pub fn refresh(&mut self, project: &Project) {
-    self.index = SourceIndex::new(project);
+  pub fn refresh(&mut self, project: &Project, root: &review_media::MediaRoot) {
+    self.index = SourceIndex::with_folder_labels(project, |id| root.folder_label(id));
     self.ambiguous.clear();
     let mut names = BTreeMap::new();
     for hit in self.index.find(&SearchTerms::default()) {

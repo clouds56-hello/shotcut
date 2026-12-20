@@ -69,22 +69,60 @@ On macOS, `--socket PATH` addresses a running server instead of local file argum
 
 ## Sources and delivery
 
-Pass `--media-root DIR` to choose a local folder outside the shared document. Media paths inside requests are relative to that folder. A native session already has its own root. Audio, video and stills share the same import transaction.
+Pass `--media-root DIR` to select the primary folder. A native session already has its own root. Leave `folder` out for the primary root. Refer to other folders by their portable IDs. Paths are always relative to the selected folder. Audio, video and stills can share one import across multiple folders.
 
 | Operation | Required fields | Behavior |
 | --- | --- | --- |
-| `scan_media` | none | List candidate paths below the media root, skipping hidden entries and symbolic links |
-| `media_report` | optional `revision` | Check saved sources, group candidate locations by sample and list available files |
-| `inspect_media` | `path` | Probe a source and calculate its identity without adding it |
-| `import` | `token`, `items` | Import an array of objects with `id`, `name` and `path` as one undoable batch |
+| `folders` | none | List folder IDs, configured flags and reference counts for the working state, plus its token and the local mapping generation |
+| `check_folder` | `token`, `folder` | Check originals in the directory chosen by the host. Returns `verified`, `full`, `problems` by source ID and the local generation |
+| `connect_folder` | `token`, `folder`, `generation` | Check again before recording the location on this machine |
+| `disconnect_folder` | `token`, `folder`, `generation` | Forget the local mapping while retaining all saved references |
+| `scan_media` | optional `folder` | List candidate paths under one folder, skipping hidden entries and symbolic links |
+| `media_report` | optional `revision`, `folder` | Check all saved sources and discover candidates and new files under one folder |
+| `inspect_media` | `path` | Probe a source, optionally in `folder`, and calculate its identity without adding it |
+| `import` | `token`, `items` | Each item has `id`, `name`, `path` and an optional `folder`. The batch is one undoable edit |
 | `verify_media` | `id` | Check a saved source or an alternative `path`. Optionally select a historical `revision` |
 | `relink` | `token`, `id`, `path` | Verify a candidate before changing the locator. References retain their identities |
 | `render_frame` | `from`, `sequence`, `at` | Render one PNG at a sequence time |
 | `export` | `from`, `sequence` | Encode H.264 and optional AAC. Set `hardware` to true to require hardware encoding |
 
-Inspection, import, verification and relinking accept `full: true` to calculate or compare the complete digest. By default they use a sample of up to 2 MiB, which can miss changes. Full verification requires a previously saved full digest. A manually authored offline reference can omit its identity. Use `inspect_media` and an explicit `replace` to assign a verified source.
+Inspection, import, verification and single-file relinking accept `full: true` to calculate or compare the complete digest. By default they use a sample of up to 2 MiB, which can miss changes. Full verification requires a previously saved full digest. A manually authored offline reference can omit its identity. Use `inspect_media` and an explicit `replace` to assign a verified source.
 
 `media_report` returns the selected `from` state and a read-only `report`. Each `sources[id]` gives the saved path, identity and current state (`missing`, `different`, `unreadable`, `unverified` or `sample`). For a missing or changed file, look up `candidates` by its saved `sample_sha256`. Check `occurrences` and the list of alternatives before choosing one. A match never changes a project by itself. Pass the returned working token when importing or relinking. Unclaimed files are listed in `available`. File names alone do not guarantee that the decoder can read them.
+
+### Connect a recording folder
+
+On macOS the default mapping lives under the user's Application Support directory in `Clip Review V2/Folders`, keyed by project ID. Set `--locations DIR` on the native process and the direct agent to use the same private host directory. It must belong to the current user with mode 0700. Choose a directory outside any shared project. The viewer in offscreen mode defaults to a private directory next to its socket.
+
+For a new card, choose an unused ID. To move a card, use its existing ID and point `--source-folder` at the replacement directory. Confirm that its relative paths still agree with the project. The following example assumes a working file and a local directory containing originals.
+
+```sh
+work=local/first-light/take.changes
+card=local/recordings
+agent=target/debug/review-agent
+token=$("$agent" --working "$work" '{"op":"status"}' | jq -er .data.token)
+result=$("$agent" --working "$work" --source-folder "$card" <<JSON
+{"op":"check_folder","token":"$token","folder":"camera-a"}
+JSON
+)
+printf '%s\n' "$result" | jq .data
+```
+
+Review the counts and any problems before proceeding.
+
+```sh
+generation=$(printf '%s\n' "$result" | jq -er .data.generation)
+"$agent" --working "$work" --source-folder "$card" <<JSON
+{"op":"connect_folder","token":"$token","folder":"camera-a","generation":"$generation"}
+JSON
+"$agent" --working "$work" --media-root local/first-light '{"op":"scan_media","folder":"camera-a"}'
+```
+
+The two path flags are host configuration and never accepted over a socket. Only a direct process can grant access to another directory. A directory check covers the selected working state. It checks the full digest when one was saved. With `allow_missing: true` at least one file must match and every other problem must be a missing file. Different, unreadable and unverified files always block replacement. A new folder may have zero references. A configured folder can still be offline. Inspect `report.folder_problem` if discovery fails.
+
+Use the returned generation as `folder_generation` with `import` and `relink` for external selections. An outdated selection fails even when the working token still matches. Either operation checks again at the time of the write. To verify the saved locator, omit `path` and `folder`. For a candidate, supply its `path` and optional target `folder`. A single-file relink always checks the full digest when saved. A folder move leaves portable locators unchanged and takes effect for every working file and revision on this Mac.
+
+### Render a saved state
 
 For delivery specify a new file via `--output FILE` on the standalone process. Socket clients cannot supply arbitrary destinations. Pin a working token or a saved revision. The result identifies the input, its base, the sequence and frame or movie details. The output is never placed in the JSON reply. For example, after generating [First Light](../README.md#try-a-cut) run the following.
 
@@ -109,6 +147,8 @@ The native socket also accepts the [viewing request types](../crates/app/src/con
 While comparing two audio sources, use `{"op":"audition","side":"a"}` for the saved version or `{"op":"audition","side":"b"}` for the working version. The `view` response includes `audition`, `source_waveform`, `reference_waveform` and a separate `comparison_error`. A null side means that switching audio is unavailable. `compare` accepts a revision ID or null. Selection, comparison and audition are local to this viewer.
 
 Use `{"op":"refresh_alternatives"}` to list sibling working files of the same project. Wait until `view.alternatives_pending` is false. Pass the chosen `alternatives[].status.token` to `compare_working` as `token`. The viewer loads a snapshot for A and leaves B as the active edit target. The socket accepts no file path for this operation. A changed or missing file reports `alternatives_error` and leaves any prior comparison intact. Check the tagged `reference` for the selected working snapshot or revision. Refreshing the list never updates the selected snapshot. End either comparison with `{"op":"compare","revision":null}`.
+
+`{"op":"folder_panel","open":true}` opens source folders. `browse_folder` with `folder` set to a known ID or null selects a directory. `view.folder_panel` reports IDs and any pending check without exposing local paths. `view.media_files.folder` identifies the directory used for new files and candidate searches. These actions leave the working token alone.
 
 `{"op":"media_panel","open":true}` opens or refreshes the native media browser. Wait for `view.media_files.progress` to become null and check `media_files.error`. Select a missing source, then use `preview_match` with its `id` and one of the suggested relative paths as `path`. The viewer adds a temporary A pane with that locator. Use `visit` to inspect it at a placement. This request cannot commit a change. Use the checked `relink` or `import` request for actual edits. When recreating a native relink, set `full` if the source has a saved full digest. The socket always records the caller as an agent.
 

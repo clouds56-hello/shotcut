@@ -665,3 +665,6 @@ mod alternatives;
 mod find;
 #[path = "native/media_files.rs"]
 mod media_files;
+
+#[path = "native/folders.rs"]
+mod folders;

@@ -34,10 +34,8 @@ impl Document {
   ) -> Result<Self> {
     let working = working.canonicalize()?;
     let project = project.map(Path::canonicalize).transpose()?;
-    let root = root
-      .unwrap_or_else(|| working.parent().unwrap())
-      .canonicalize()?;
-    let media = MediaRoot::new(&root)?;
+    let media = MediaRoot::configured(root.unwrap_or_else(|| working.parent().unwrap()))?;
+    let root = media.primary().to_owned();
     let work = WorkingCopy::open(&working)?;
     let history = project.as_deref().map(History::open).transpose()?;
     let model = Model::open(work.state()?, history, sequence)?;
@@ -46,6 +44,7 @@ impl Document {
       project,
       media_root: Some(root),
       output: None,
+      ..Default::default()
     };
     Ok(Self {
       session,
@@ -131,10 +130,7 @@ pub fn read(path: &Path) -> Result<(Document, Preferences)> {
   let state: Workspace = serde_json::from_slice(&fs::read(path)?)?;
   let working = base.join(&state.working);
   let project = state.project.map(|p| base.join(p)).filter(|p| p.is_file());
-  let root = state
-    .media_root
-    .map(|p| base.join(p))
-    .filter(|p| p.is_dir());
+  let root = state.media_root.map(|p| base.join(p));
   let mut doc = Document::open(&working, project.as_deref(), root.as_deref(), None)?;
   let mut prefs = Preferences::default();
   if let Some(at) = state.initial_at {
@@ -248,6 +244,37 @@ mod tests {
     let batch: Vec<Edit> = serde_json::from_value(edits)?;
     Project::default().edit(&batch)?;
     Ok(batch)
+  }
+
+  #[test]
+  fn missing_root_does_not_fall_back_to_a_same_named_file() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let root = tmp.path().canonicalize()?;
+    let history = History::create(root.join("cut.review"))?;
+    let work = history.checkout(history.head(&id("main"))?, root.join("take.changes"))?;
+    work.apply(work.status()?.token, Actor::Agent, &fixture()?)?;
+    let path = root.join("local.workspace");
+    fs::write(
+      &path,
+      br#"{"working":"take.changes","media_root":"disconnected"}"#,
+    )?;
+    fs::write(root.join("ridge.png"), b"another file")?;
+    let (doc, _) = read(&path)?;
+    let media = doc.media;
+    assert!(media.resolve("ridge.png").is_err());
+    let report = media.report(&doc.model.project)?;
+    assert_eq!(
+      report.folder_problem,
+      Some(review_media::LinkState::Missing)
+    );
+    assert_eq!(
+      report.sources[&id("art")].state,
+      review_media::LinkState::Missing
+    );
+    fs::create_dir(root.join("disconnected"))?;
+    fs::write(root.join("disconnected/ridge.png"), b"original")?;
+    assert_eq!(fs::read(media.resolve("ridge.png")?)?, b"original");
+    Ok(())
   }
 
   #[test]

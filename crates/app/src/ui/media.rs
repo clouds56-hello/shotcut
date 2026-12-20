@@ -49,6 +49,9 @@ fn check(selected: bool) -> Div {
 
 impl Review {
   pub(super) fn media_browser(&self, width: f32, cx: &mut Context<Self>) -> Div {
+    if self.folders.open {
+      return self.folder_browser(width, cx);
+    }
     let files = &self.files;
     let busy = files.progress().is_some();
     let header = row()
@@ -67,11 +70,22 @@ impl Review {
         Action::MediaPanel { open: false },
       ))
       .child(
-        column()
+        clickable("folder-panel", "Browse or reconnect source folders")
           .flex_1()
-          .child(strong("Media files", TEXT, 13.))
-          .child(txt(files.folder.clone(), SOFT, 11.)),
+          .min_w_0()
+          .gap_1()
+          .rounded(px(4.))
+          .hover(|s| s.bg(rgb(HOVER)))
+          .child(
+            column()
+              .flex_1()
+              .child(strong("Media files", TEXT, 13.))
+              .child(txt(self.folder_title(files.folder_id.as_ref()), SOFT, 11.)),
+          )
+          .child(Icon::Down.draw(SOFT, 14.))
+          .on_click(cx.listener(|v, _, w, c| v.apply(Action::FolderPanel { open: true }, w, c))),
       )
+      .child(self.pick_button(cx, 0, None))
       .child(self.find_button(cx))
       .child(button(
         cx,
@@ -149,6 +163,24 @@ impl Review {
     } else if let Some(msg) = &files.notice {
       panel = panel.child(section().child(detail(msg.clone()).text_color(rgb(MINT))));
     }
+    let unavailable = files.listing.report.folder_problem.is_some();
+    if unavailable && !busy {
+      let folder = files.folder_id.clone();
+      let mut note = row().gap_2().child(
+        column()
+          .flex_1()
+          .child(strong("Folder unavailable", AMBER, 12.))
+          .child(detail(if folder.is_some() {
+            "Reconnect this folder or attach the drive."
+          } else {
+            "Attach the drive and refresh."
+          })),
+      );
+      if folder.is_some() {
+        note = note.child(self.pick_button(cx, 1, folder));
+      }
+      panel = panel.child(section().child(note));
+    }
     let skipped = files.listing.report.unreadable.len();
     if skipped > 0 {
       panel = panel.child(section().child(txt(
@@ -171,7 +203,7 @@ impl Review {
         .track_scroll(&files.scroll)
         .size_full(),
       );
-    } else if !busy && files.error.is_none() {
+    } else if !busy && files.error.is_none() && !(unavailable && files.group == Group::New) {
       body = body.child(section().child(detail(if !files.query.is_empty() {
         "No matches in this list. Clear the search or check another tab."
       } else {
@@ -249,7 +281,9 @@ impl Review {
         name,
         desc,
         file_icon(&file.path),
-        files.selected.contains(&file.path),
+        files
+          .selected
+          .contains(&(files.folder_id.clone(), file.path.clone())),
         tooltip,
       )
     } else {
@@ -272,7 +306,8 @@ impl Review {
           if matches == 1 { "match" } else { "matches" }
         ));
       }
-      if let Some((folder, _)) = link.path.rsplit_once('/') {
+      let location = self.file_location(link.folder.as_ref(), &link.path);
+      if let Some((folder, _)) = location.rsplit_once('/') {
         desc = format!("{folder}  ·  {desc}");
       }
       input = Some(id.clone());
@@ -281,7 +316,7 @@ impl Review {
         desc,
         kind(&entry.object).0,
         self.model.source.as_ref() == Some(id),
-        format!("Inspect {}", link.path),
+        format!("Inspect {location}"),
       )
     };
     let color = if files.group == Group::Issues || unreadable {
@@ -337,6 +372,7 @@ impl Review {
     let enabled = files.progress().is_none();
     let ready = enabled && count > 0;
     let token = self.model.status.token;
+    let generation = self.folders.locations.generation;
     let n = files.listing.len(Group::New);
     let outside = files.outside_filter();
     let all = n > 0 && count - outside == n;
@@ -348,7 +384,7 @@ impl Review {
     section()
       .when(outside > 0, |s| {
         s.child(txt(
-          format!("{outside} selected outside this search"),
+          format!("{outside} selected outside this list"),
           AMBER,
           11.,
         ))
@@ -425,7 +461,7 @@ impl Review {
             .on_click(cx.listener(move |v, _, _, cx| {
               if let Err(e) = v
                 .active_session()
-                .and_then(|session| v.files.import(session, token))
+                .and_then(|session| v.files.import(session, token, generation))
               {
                 v.files.error = Some(e.to_string());
               }
@@ -458,6 +494,22 @@ impl Review {
       if offline { AMBER } else { MINT },
       12.,
     ));
+    if offline && let Some(folder) = &media.folder {
+      let target = folder.clone();
+      body = body.child(
+        clickable("reconnect-source", "Reconnect all originals in this folder")
+          .gap_2()
+          .h(px(28.))
+          .child(Icon::Link.draw(AMBER, 16.))
+          .child(strong("Reconnect folder", AMBER, 12.))
+          .on_click(cx.listener(move |v, _, w, c| {
+            if v.find.is_some() {
+              v.finish_find(false, w, c);
+            }
+            v.choose_folder(Some(target.clone()), c);
+          })),
+      );
+    }
     let Some(saved) = &media.identity else {
       return body.child(detail(
         "A saved identity is required to verify another file.",
@@ -486,7 +538,9 @@ impl Review {
         count_label(names.len(), "shot"),
         names.join(", ")
       )));
-    } else if let Ok(uses) = &self.model.occurrences {
+    } else if let Ok(uses) = &self.model.occurrences
+      && !uses.is_empty()
+    {
       body = body.child(detail(format!(
         "{} in the project",
         count_label(uses.len(), "placement")
@@ -495,10 +549,17 @@ impl Review {
     let candidates = files.listing.candidates(id);
     if candidates.is_empty() {
       return body.child(detail(
-        "No matching file found. Put the original inside the media folder and refresh.",
+        "No match in the selected folder. Choose another folder or refresh after reconnecting the drive.",
       ));
     }
-    body = body.child(strong("Sample matches", TEXT, 12.));
+    body = body.child(strong(
+      format!(
+        "Sample matches · {}",
+        self.folder_title(files.folder_id.as_ref())
+      ),
+      TEXT,
+      12.,
+    ));
     for (i, path) in candidates.iter().enumerate() {
       let active = self.model.candidate() == Some((id, path.as_str()));
       let action = if active {
@@ -552,6 +613,7 @@ impl Review {
       );
     }
     let token = self.model.status.token;
+    let generation = self.folders.locations.generation;
     body.child(
       clickable("apply-link", label)
         .h(px(33.))
@@ -569,10 +631,10 @@ impl Review {
               if v.model.candidate() != Some((&source, path.as_str())) {
                 return;
               }
-              if let Err(e) = v
-                .active_session()
-                .and_then(|session| v.files.relink(session, token, source.clone(), path.clone()))
-              {
+              if let Err(e) = v.active_session().and_then(|session| {
+                v.files
+                  .relink(session, token, generation, source.clone(), path.clone())
+              }) {
                 v.files.error = Some(e.to_string());
               }
               cx.notify();

@@ -3,6 +3,7 @@
 #![recursion_limit = "256"]
 mod alternatives;
 mod control;
+mod folders;
 mod library;
 mod media_files;
 mod model;
@@ -45,6 +46,9 @@ struct Args {
   /// Root for portable asset paths. Defaults to the working file's parent.
   #[arg(long)]
   media_root: Option<PathBuf>,
+  /// Host directory for private per-project media locations.
+  #[arg(long)]
+  locations: Option<PathBuf>,
   /// Open this sequence.
   #[arg(long)]
   sequence: Option<String>,
@@ -86,7 +90,7 @@ fn launch(mut args: Args) -> Result<()> {
       args.agent_socket = Some(_endpoint.path().to_owned());
     }
   }
-  let (document, prefs) = if let Some(path) = &workspace {
+  let (mut document, prefs) = if let Some(path) = &workspace {
     match workspace::read(path) {
       Ok(data) => data,
       Err(error) if installed => {
@@ -114,6 +118,17 @@ fn launch(mut args: Args) -> Result<()> {
     )
   };
   let offscreen = args.offscreen;
+  document.session.locations = args.locations.or_else(|| {
+    if offscreen {
+      args
+        .agent_socket
+        .as_ref()?
+        .parent()
+        .map(|p| p.join("locations"))
+    } else {
+      None
+    }
+  });
   let activate = !offscreen && !args.no_activate;
   let state = Review::new(document, prefs, workspace, args.agent_socket, offscreen)?;
   let platform = gpui_platform::current_platform(false);

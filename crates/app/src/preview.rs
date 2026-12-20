@@ -194,6 +194,7 @@ fn thumbnail(engine: &mut Engine, p: &Project, Tile(id, percent): &Tile) -> Resu
 }
 
 enum Command {
+  Locations(MediaRoot),
   Schedule {
     epoch: u64,
     from: Time,
@@ -201,7 +202,7 @@ enum Command {
     pictures: Vec<Request>,
   },
   Thumbnails(Thumbs),
-  Files(u64, VecDeque<String>),
+  Files(u64, VecDeque<String>, Option<Id>),
 }
 
 struct Displayed {
@@ -229,9 +230,9 @@ fn format_error(error: anyhow::Error) -> String {
   format!("{error:#}")
 }
 
-fn run(root: MediaRoot, rx: Receiver<Command>, tx: Sender<Ready>) -> Result<()> {
+fn run(mut root: MediaRoot, rx: Receiver<Command>, tx: Sender<Ready>) -> Result<()> {
   let mut engine = Engine::new(root.clone())?;
-  let mut files = (0, VecDeque::new());
+  let mut files = (0, VecDeque::new(), root.clone());
   let mut thumbs: Option<Thumbs> = None;
   let mut pictures = VecDeque::<Request>::new();
   loop {
@@ -243,6 +244,11 @@ fn run(root: MediaRoot, rx: Receiver<Command>, tx: Sender<Ready>) -> Result<()> 
     };
     for request in first.into_iter().chain(rx.try_iter()) {
       match request {
+        Command::Locations(updated) => {
+          root = updated;
+          engine.update_root(root.clone());
+          files = (0, VecDeque::new(), root.clone());
+        }
         Command::Schedule {
           epoch,
           from,
@@ -253,7 +259,7 @@ fn run(root: MediaRoot, rx: Receiver<Command>, tx: Sender<Ready>) -> Result<()> 
           pictures.extend(jobs);
         }
         Command::Thumbnails(jobs) => thumbs = Some(jobs),
-        Command::Files(batch, jobs) => files = (batch, jobs),
+        Command::Files(batch, jobs, folder) => files = (batch, jobs, root.select(folder.as_ref())),
       }
     }
     let ready = if let Some(job) = pictures.pop_front() {
@@ -275,7 +281,7 @@ fn run(root: MediaRoot, rx: Receiver<Command>, tx: Sender<Ready>) -> Result<()> 
       let image = thumbnail(&mut engine, &queue.project, &id).map_err(format_error);
       Ready::Thumbnail(queue.epoch, id, image)
     } else if let Some(path) = files.1.pop_front() {
-      let sample = FileSample::read(&root, &mut engine, &path).map_err(format_error);
+      let sample = FileSample::read(&files.2, &mut engine, &path).map_err(format_error);
       Ready::File(files.0, path, sample)
     } else {
       thumbs = None;
@@ -348,6 +354,11 @@ impl Preview {
       error: None,
       presented: 0,
     })
+  }
+
+  pub fn update_root(&mut self, root: MediaRoot) {
+    let _ = self.tx.send(Command::Locations(root));
+    self.file_tiles(None, std::iter::empty(), true);
   }
 
   /// Queue a short rolling window in sequence time, including inputs on

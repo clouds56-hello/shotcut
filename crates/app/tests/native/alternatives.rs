@@ -29,6 +29,7 @@ fn compare_independent_working_files_and_publish_each_cut() -> Result<()> {
     working: Some(other.clone()),
     media_root: Some(project.clone()),
     output: None,
+    ..Default::default()
   };
   let start = direct(&session, json!({"op":"checkout","revision":base}))?;
   let a = direct(

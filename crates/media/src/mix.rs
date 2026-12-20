@@ -37,6 +37,7 @@ impl Mixer {
       let Object::Media(media) = &project.get(&region.source.media)?.object else {
         anyhow::bail!("expected an audio source")
       };
+      let root = root.select(media.folder.as_ref());
       if media.identity.is_some() {
         root.verify(media, &media.path, false)?;
       }

@@ -281,19 +281,21 @@ impl Review {
       let error = state.is_some() || self.preview.thumbs.get(&id).is_some_and(|i| i.is_err());
       let note = self.library.notes.get(&id).copied();
       let path = match obj {
-        Object::Media(media) => Some(media.path.as_str()),
+        Object::Media(media) => Some(self.file_location(media.folder.as_ref(), &media.path)),
         Object::Clip(clip) => {
           m.project
             .get(&clip.source)
             .ok()
             .and_then(|entry| match &entry.object {
-              Object::Media(media) => Some(media.path.as_str()),
+              Object::Media(media) => Some(self.file_location(media.folder.as_ref(), &media.path)),
               _ => None,
             })
         }
         _ => None,
       };
-      let parent = path.and_then(|p| p.rsplit_once('/').map(|(d, _)| d));
+      let parent = path
+        .as_deref()
+        .and_then(|p| p.rsplit_once('/').map(|(d, _)| d));
       let meta = if let Some(state) = state {
         crate::media_files::state_name(state).to_owned()
       } else if error {
@@ -666,7 +668,12 @@ impl Review {
     }
     match &entry.object {
       Object::Media(media) => {
-        info = info.child(detail(media.path.clone()));
+        info = info.child(detail(
+          self.file_location(media.folder.as_ref(), &media.path),
+        ));
+        if let Some(folder) = &media.folder {
+          info = info.child(field("Source folder", folder.to_string()));
+        }
         if let MediaKind::Image { size } | MediaKind::Video { size, .. } = media.media {
           info = info.child(field("Size", format!("{} × {}", size.width, size.height)));
         }

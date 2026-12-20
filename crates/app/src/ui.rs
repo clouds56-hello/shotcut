@@ -1,5 +1,6 @@
 pub mod field;
 mod find;
+mod folders;
 mod icons;
 mod media;
 mod monitor;
@@ -372,6 +373,10 @@ impl Review {
       (false, "escape") if self.sequence_menu => {
         self.sequence_menu = false;
         cx.notify();
+        return;
+      }
+      (false, "escape") if self.show_library && self.files.open && self.folders.open => {
+        self.leave_folders(window, cx);
         return;
       }
       (false, "escape") if self.model.reference.is_some() => Action::Compare { revision: None },

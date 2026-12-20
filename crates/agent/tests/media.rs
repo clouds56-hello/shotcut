@@ -18,6 +18,7 @@ fn ingest_relink_and_render_exact_states_without_navigation() -> Result<()> {
     working: Some(path.join("edit.changes")),
     media_root: Some(path.to_owned()),
     output: None,
+    ..Default::default()
   };
   let history = History::create(session.project.as_ref().unwrap())?;
   let work: WorkingCopy = history.checkout(
@@ -105,6 +106,7 @@ fn report_distinguishes_missing_changed_shared_and_unclaimed_files() -> Result<(
     working: Some(path.join("test.changes")),
     media_root: Some(path.to_owned()),
     output: None,
+    ..Default::default()
   };
   let history = History::create(session.project.as_ref().unwrap())?;
   let copy = history.checkout(
@@ -169,11 +171,15 @@ fn report_distinguishes_missing_changed_shared_and_unclaimed_files() -> Result<(
   assert_eq!(failed["code"], "media_error");
   assert!(before == inputs()?);
   let linked = session.relink_media(
-    review_store::Actor::Human,
-    copy.status()?.token,
+    review_agent::MediaWrite {
+      actor: review_store::Actor::Human,
+      token: copy.status()?.token,
+      full: true,
+      folder_generation: None,
+    },
     &"a".parse().unwrap(),
+    None,
     "relocated/a.png".into(),
-    true,
   )?;
   assert_eq!(
     copy.events(0)?.last().unwrap().actor,

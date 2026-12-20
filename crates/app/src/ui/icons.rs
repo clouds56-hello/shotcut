@@ -10,6 +10,7 @@ pub(super) enum Icon {
   SelectAll,
   Import,
   Link,
+  Unlink,
   ZoomIn,
   ZoomOut,
   Fit,
@@ -63,6 +64,9 @@ impl Icon {
       Self::SelectAll => glyph!("M6 2h12v12H6z M9 8l2 2 4-5 M2 6v12h12"),
       Self::Folder => glyph!("M2 4h6l2 2h8v10H2z M2 9h16"),
       Self::Import => glyph!("M2 4h6l2 2h8v10H2z M7 11h6 M10 8v6"),
+      Self::Unlink => glyph!(
+        "M11 4l1-1a4 4 0 0 1 6 6l-1 1 M9 16l-1 1a4 4 0 0 1-6-6l2-2 M2 2l16 16 M8 2v2 M12 16v2 M16 12h2 M2 8h2"
+      ),
       Self::Link => glyph!(
         "M11 4l1-1a4 4 0 0 1 6 6l-3 3a4 4 0 0 1-6 0 M9 16l-1 1a4 4 0 0 1-6-6l3-3a4 4 0 0 1 6 0"
       ),

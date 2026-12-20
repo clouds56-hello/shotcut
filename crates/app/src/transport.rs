@@ -40,6 +40,7 @@ impl Subject {
 }
 
 struct Plan {
+  root: MediaRoot,
   key: u64,
   project: Arc<Project>,
   subject: Subject,
@@ -65,8 +66,8 @@ struct Stream {
 }
 
 impl Stream {
-  fn start(plan: Plan, root: &MediaRoot, manual: bool) -> Result<Self> {
-    let mixer = plan.subject.mixer(&plan.project, root)?;
+  fn start(plan: Plan, manual: bool) -> Result<Self> {
+    let mixer = plan.subject.mixer(&plan.project, &plan.root)?;
     let origin = plan.at.units_floor(SAMPLE_RATE)?;
     let mut stream = Self {
       key: plan.key,
@@ -124,7 +125,7 @@ struct Pulse {
   value: Result<(u64, f32)>,
 }
 
-fn audio(root: MediaRoot, manual: bool, rx: Receiver<Command>, tx: Sender<Pulse>) {
+fn audio(manual: bool, rx: Receiver<Command>, tx: Sender<Pulse>) {
   let mut active: Option<Stream> = None;
   loop {
     let command = if active.is_none() {
@@ -142,7 +143,7 @@ fn audio(root: MediaRoot, manual: bool, rx: Receiver<Command>, tx: Sender<Pulse>
       let item = rx.try_iter().last().unwrap_or(item);
       if let Command::Play(plan) = item {
         let key = plan.key;
-        match Stream::start(plan, &root, manual) {
+        match Stream::start(plan, manual) {
           Ok(stream) => active = Some(stream),
           Err(e) => {
             let _ = tx.send(Pulse { key, value: Err(e) });
@@ -170,6 +171,7 @@ fn audio(root: MediaRoot, manual: bool, rx: Receiver<Command>, tx: Sender<Pulse>
 }
 
 pub struct Transport {
+  pub root: MediaRoot,
   tx: Sender<Command>,
   rx: Receiver<Pulse>,
   key: u64,
@@ -188,8 +190,9 @@ impl Transport {
     let (events, rx) = mpsc::channel();
     thread::Builder::new()
       .name("preview audio".into())
-      .spawn(move || audio(root, manual, control, events))?;
+      .spawn(move || audio(manual, control, events))?;
     Ok(Self {
+      root,
       tx,
       rx,
       key: 0,
@@ -232,6 +235,7 @@ impl Transport {
       if self
         .tx
         .send(Command::Play(Plan {
+          root: self.root.clone(),
           key: self.key,
           project,
           subject,

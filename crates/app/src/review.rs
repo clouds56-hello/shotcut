@@ -28,6 +28,7 @@ pub struct Review {
   pub alternatives: Alternatives,
   pub library: Library,
   pub files: MediaFiles,
+  pub folders: crate::folders::Panel,
   pub find: Option<gpui::Entity<crate::ui::field::Field>>,
   pub inspector_thumbnails: crate::ui::InspectorThumbnails,
   pub preview: Preview,
@@ -82,10 +83,21 @@ impl Review {
         .ok_or_else(|| anyhow::anyhow!("Missing working file"))?,
       model.status.project,
     );
+    let store = session.folder_store(model.status.project);
+    let locations = store.load()?;
+    let generation = locations.generation;
+    let root = locations.bind(root);
+    let folders = crate::folders::Panel::new(locations, &model.project);
     let files = MediaFiles::new(&session);
     let sessions = std::sync::Arc::new(std::sync::RwLock::new(session));
     let (server, commands) = control::listen(socket.as_deref(), sessions.clone())?;
-    let watcher = model::watch(work, model.history.clone(), model.status.token)?;
+    let watcher = model::watch(
+      work,
+      model.history.clone(),
+      model.status.token,
+      store,
+      generation,
+    )?;
     let mut preview = Preview::new(root.clone())?;
     preview.request(&model, true, false);
     let waveform = Waveform::request(
@@ -106,8 +118,9 @@ impl Review {
       alternatives.scan();
     }
     let mut view = Self {
-      library: Library::open(&model),
+      library: Library::open(&model, &root),
       files,
+      folders,
       find: None,
       alternatives,
       inspector_thumbnails: Default::default(),
@@ -274,7 +287,8 @@ impl Review {
     }
   }
 
-  fn switch_document(&mut self, doc: Document) -> Result<()> {
+  fn switch_document(&mut self, mut doc: Document) -> Result<()> {
+    doc.session.locations = self.active_session()?.locations;
     let mut next = Self::new(doc, Preferences::default(), None, None, self.offscreen)?;
     let session = next
       .sessions
@@ -401,7 +415,112 @@ impl Review {
     }
   }
 
-  fn refresh_files(&mut self, mut changed: Vec<review_core::Id>) {
+  fn changed_locations(&mut self, next: review_agent::Folders) {
+    self.folders.settings_error = None;
+    let previous = &self.folders.locations;
+    if &next == previous {
+      return;
+    }
+    let changed = |p: &review_core::Project| {
+      p.entries()
+        .filter_map(|(id, entry)| {
+          let review_core::Object::Media(media) = &entry.object else {
+            return None;
+          };
+          let folder = media.folder.as_ref()?;
+          (previous.directory(folder) != next.directory(folder)).then(|| id.clone())
+        })
+        .collect::<Vec<_>>()
+    };
+    let sources = changed(&self.model.project);
+    let reference_changed = self.model.reference.as_ref().is_some_and(|r| {
+      let affected = r.project.affected_by(changed(&r.project));
+      self
+        .model
+        .subject()
+        .is_some_and(|s| affected.contains(s.id()))
+    });
+    self.files.folders_changed(previous, &next);
+    self.root = next.bind(self.root.clone());
+    self.library.refresh(&self.model.project, &self.root);
+    self.transport.root = self.root.clone();
+    self.preview.update_root(self.root.clone());
+    self.folders.locations = next;
+    self.folders.refresh(&self.model.project);
+    if self.folders.proposal.is_some() || self.folders.forget.is_some() {
+      self.folders.reset();
+      self.folders.error = Some("Folder settings changed. Check the folder again.".into());
+    }
+    self.close_match();
+    self.refresh_files(sources, reference_changed);
+  }
+
+  fn browse_folder(&mut self, browse: crate::folders::Browse) -> Result<()> {
+    ensure!(
+      !self.files.editing() && self.folders.progress().is_none(),
+      "A media operation is in progress"
+    );
+    ensure!(
+      browse
+        .folder
+        .as_ref()
+        .is_none_or(|id| self.folders.locations.directory(id).is_some()),
+      "Reconnect this folder first"
+    );
+    self.close_match();
+    self.files.browse(browse.folder, browse.files);
+    self.files.show(browse.group);
+    self.folders.reset();
+    self.folders.open = false;
+    Ok(())
+  }
+
+  fn poll_folders(&mut self) -> bool {
+    use crate::folders::Change;
+    let Some(result) = self.folders.poll() else {
+      return false;
+    };
+    let return_to_files = self.show_library && self.files.open && self.folders.open;
+    let result = result.and_then(|change| {
+      let browse = match change {
+        Change::Confirm(proposal) => {
+          ensure!(
+            proposal.check.generation == self.folders.locations.generation
+              && proposal.check.token == self.model.status.token,
+            "The project or folder settings changed. Check the folder again."
+          );
+          if return_to_files {
+            self.folders.proposal = Some(proposal);
+          }
+          None
+        }
+        Change::Browse(browse) => Some(browse),
+        Change::Saved {
+          prior,
+          locations,
+          browse,
+        } => {
+          ensure!(
+            prior == self.folders.locations.generation
+              || locations.generation == self.folders.locations.generation,
+            "The folder changed again. Review its current location."
+          );
+          self.changed_locations(locations);
+          browse
+        }
+      };
+      if return_to_files && let Some(browse) = browse {
+        self.browse_folder(browse)?;
+      }
+      Ok(())
+    });
+    if let Err(e) = result {
+      self.folders.error = Some(e.to_string());
+    }
+    true
+  }
+
+  fn refresh_files(&mut self, mut changed: Vec<review_core::Id>, reference_changed: bool) {
     // A source can return to its existing path without changing the graph.
     // Retire failed pictures and waveforms when the folder is checked again.
     changed.extend(
@@ -420,7 +539,7 @@ impl Review {
     let failed = [true, false]
       .iter()
       .any(|&a| self.preview.image(a).is_some_and(|i| i.is_err()));
-    if failed || m.subject().is_some_and(|s| affected.contains(s.id())) {
+    if failed || reference_changed || m.subject().is_some_and(|s| affected.contains(s.id())) {
       self.pending_steps = 0;
       self.preview.request(m, true, self.transport.playing());
     }
@@ -435,12 +554,19 @@ impl Review {
             .iter()
             .any(|track| affected.contains(&track.source))
         });
-    let source = self.source_wave.error.is_some()
+    let source = (reference_changed && m.audio_pair())
+      || self.source_wave.error.is_some()
       || self.reference_wave.error.is_some()
       || m.source.as_ref().is_some_and(|id| {
         affected.contains(id) && m.project.source_sound(id).ok().flatten().is_some()
       });
-    let audible = if m.source.is_some() { source } else { sequence };
+    let audible = match m.source.as_ref() {
+      Some(_) if self.audition == model::Audition::A => {
+        reference_changed || self.reference_wave.error.is_some()
+      }
+      Some(id) => source && m.project.source_sound(id).ok().flatten().is_some(),
+      None => sequence,
+    };
     self.update_waveforms(sequence, source);
     if audible || self.transport.warning.is_some() {
       self.transport.warning = None;
@@ -511,6 +637,10 @@ impl Review {
     }
     for update in self.watcher.arrivals.try_iter().collect::<Vec<_>>() {
       match update {
+        model::Arrival::Locations(Ok(next)) => self.changed_locations(next),
+        model::Arrival::Locations(Err(e)) => {
+          self.folders.settings_error = Some(format!("Cannot load folder settings · {e}"))
+        }
         model::Arrival::History(info) => {
           let matched = info.filter(|h| {
             h.project == self.model.status.project
@@ -525,10 +655,15 @@ impl Review {
         {
           Ok(effect) => {
             self.document_error = None;
+            self.folders.refresh(&self.model.project);
+            if self.folders.proposal.is_some() || self.folders.forget.is_some() {
+              self.folders.reset();
+              self.folders.error = Some("The project changed. Check the folder again.".into());
+            }
             self
               .files
               .changed(&self.model.project, self.model.status.generation);
-            self.library.refresh(&self.model.project);
+            self.library.refresh(&self.model.project, &self.root);
             self.thumbnails(Some(&effect.affected));
             if effect.picture {
               self.pending_steps = 0;
@@ -549,14 +684,15 @@ impl Review {
       }
       changed = true;
     }
+    changed |= self.poll_folders();
     if let Some(update) = self.files.poll(
       &self.model.project,
       self.model.status.generation,
       &self.root,
     ) {
       if let crate::media_files::Update::Checked(sources) = update {
-        self.preview.file_tiles(std::iter::empty(), true);
-        self.refresh_files(sources);
+        self.preview.file_tiles(None, std::iter::empty(), true);
+        self.refresh_files(sources, false);
       }
       changed = true;
     }
@@ -599,9 +735,13 @@ impl Review {
       self.thumbnails(None);
       changed = true;
     }
-    self
-      .preview
-      .file_tiles(self.files.visible_files(self.show_library), false);
+    self.preview.file_tiles(
+      self.files.folder_id.as_ref(),
+      self
+        .files
+        .visible_files(self.show_library && !self.folders.open),
+      false,
+    );
     changed |= self.preview.poll(self.transport.playing());
     if let Some(timing) = self.preview.source_times(&self.model) {
       self.model.cadence = timing.cadence;
@@ -670,7 +810,7 @@ impl Review {
       "library_size":self.library.group(m.scope).ids.len(),
       "library_query":self.library.query,
       "find_open":self.find.is_some(),
-      "media_files":self.files.status(),
+      "media_files":self.files.status(), "folder_panel":self.folders.status(),
       "file_tiles":p.files.samples.len(), "file_tiles_pending":p.files.pending,
       "file_tile_errors":p.files.samples.values().filter(|v|v.is_err()).count(),
       "file_start":self.files.visible.start, "file_end":self.files.visible.end,
@@ -787,6 +927,7 @@ impl Review {
         }
         self.close_match();
         self.files.set_open(false);
+        self.folders.open = false;
         self.model.scope = scope;
         thumbs = true;
       }
@@ -863,6 +1004,7 @@ impl Review {
         self.close_match();
         self.show_library = true;
         self.files.set_open(open);
+        self.folders.open = false;
         if open {
           self.files.notice = None;
           self
@@ -873,6 +1015,75 @@ impl Review {
         }
         thumbs = true;
       }
+      FolderPanel { open } => {
+        if self.find.is_some() {
+          self.finish_find(false, window, cx);
+        }
+        if open {
+          self.show_library = true;
+          self.files.set_open(true);
+        }
+        if self.folders.open != open {
+          self.folders.reset();
+        }
+        self.folders.open = open;
+        thumbs = true;
+      }
+      BrowseFolder { folder } => {
+        if self.find.is_some() {
+          self.finish_find(false, window, cx);
+        }
+        self.browse_folder(crate::folders::Browse {
+          folder,
+          files: vec![],
+          group: crate::media_files::Group::New,
+        })?;
+        self.show_library = true;
+        thumbs = true;
+      }
+      #[cfg(feature = "visual-tests")]
+      ChooseFolderTest { folder, paths } => {
+        ensure!(
+          self.offscreen && !window.is_visible() && !window.is_window_active(),
+          "hidden window required"
+        );
+        ensure!(
+          self.files.open && !self.files.editing(),
+          "Open the file browser first"
+        );
+        let dir = self
+          .socket
+          .as_deref()
+          .and_then(std::path::Path::parent)
+          .context("missing fixture directory")?
+          .canonicalize()?;
+        let mut inputs = Vec::new();
+        for path in paths {
+          let path = std::path::Path::new(&path);
+          ensure!(
+            path
+              .components()
+              .all(|c| matches!(c, std::path::Component::Normal(_))),
+            "choose a fixture under the private socket directory"
+          );
+          let target = dir.join(path);
+          let absolute = target.canonicalize()?;
+          ensure!(
+            absolute != dir && absolute.starts_with(&dir),
+            "choose a fixture inside the private socket directory"
+          );
+          inputs.push(target);
+        }
+        if self.find.is_some() {
+          self.finish_find(false, window, cx);
+        }
+        self.folders.check(
+          self.active_session()?,
+          self.model.status.token,
+          folder,
+          inputs,
+        )?;
+      }
       PreviewMatch { id, path } => {
         ensure!(
           self.files.open
@@ -880,7 +1091,9 @@ impl Review {
             && self.files.listing.candidates(&id).contains(&path),
           "Select a current match from the media folder"
         );
-        self.model.preview_match(id, path)?;
+        self
+          .model
+          .preview_match(id, self.files.folder_id.clone(), path)?;
         self.alternatives.cancel();
         self.comparison_changed();
       }

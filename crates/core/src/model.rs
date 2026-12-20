@@ -118,7 +118,10 @@ pub struct Size {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Media {
-  /// Portable, relative locator. Each client resolves a local media root.
+  /// A stable source folder ID. None refers to the project media root.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub folder: Option<Id>,
+  /// Relative to the selected root. Never an absolute machine path.
   pub path: String,
   pub media: MediaKind,
   #[serde(default, skip_serializing_if = "Option::is_none")]

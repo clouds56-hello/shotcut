@@ -25,6 +25,11 @@ impl Engine {
     })
   }
 
+  /// Replace host locations while keeping the device and unaffected inputs alive.
+  pub fn update_root(&mut self, root: MediaRoot) {
+    self.sources.update_root(root);
+  }
+
   pub fn render(&mut self, project: &Project, frame: &Frame, size: Size) -> Result<Rendered> {
     self.picture(project, &frame.picture, size)
   }

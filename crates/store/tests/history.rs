@@ -12,6 +12,7 @@ fn create() -> Edit {
     id: id("a"),
     name: "Original".into(),
     object: Object::Media(Media {
+      folder: None,
       identity: None,
       path: "image.png".into(),
       media: MediaKind::Image {

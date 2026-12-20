@@ -8,7 +8,7 @@ Start with the [architecture](docs/architecture.md), [delivery plan and acceptan
 
 The local Git tag `v1` preserves the last V1 tree. The original branch and installed V1 application remain usable. This branch develops V2 in the same repository. It has its own project format, working files and application bundle. No V1 file migration is required.
 
-Keep all private media, projects, test captures and installations under the ignored `local/` directory. Use synthetic inputs for automated checks.
+Keep projects, test captures and installations under the ignored `local/` directory. Reference external originals in place through [source folders](docs/agent.md#connect-a-recording-folder). Use synthetic inputs for automated checks.
 
 ## Open the editor
 

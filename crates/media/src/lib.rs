@@ -11,7 +11,7 @@ mod identity;
 mod report;
 pub use report::{Link, LinkState, MediaFile, MediaReport};
 mod sources;
-pub use sources::{MediaRoot, Sources};
+pub use sources::{MediaRoot, Sources, supported_file};
 mod mix;
 pub use mix::{Mixer, SAMPLE_RATE};
 mod output;

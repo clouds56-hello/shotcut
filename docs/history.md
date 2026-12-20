@@ -1,6 +1,6 @@
 # Project history and working files
 
-A project (`.review`) and a working file (`.changes`) are separate SQLite documents. Their application IDs are `RV2P` and `RV2W`. Both currently have schema version 1. Users can move either file while closed. Media is external and referenced relative to the chosen media root.
+A project (`.review`) and a working file (`.changes`) are separate SQLite documents. Their application IDs are `RV2P` and `RV2W`. Both currently have schema version 1. Users can move either file while closed. Media stays external. A relative path uses the primary root unless the object also names a portable source folder.
 
 ## Project
 
@@ -19,6 +19,10 @@ Publication requires a matching project, the exact checked-out base, a current w
 The integration tests exercise two competing writers, a stale branch, a detached copy, restart across undo and redo, selective restoration, wrong project detection, byte-for-byte read-only access and a database error between branch advancement and the working-file reset. A simulated database error does not measure resilience to hardware failure.
 
 ## Media matching
+
+Use a stable folder ID for each external directory. The private mapping lives on the machine and is shared by every working file with the same project ID. Moving a folder leaves the snapshots, source identities, edit log, working token and undo pointer unchanged. Reopening a historical state resolves the folder ID through this same mapping. An individual file move within or between directories can change the saved relative locator and requires an explicit relink. Older states keep their previous locators.
+
+Folder settings use a separate generation. Both edit and mapping tokens protect an import chosen from external files. A writer locks the mapping only during the final database write. Listing and checking the files leave the editor free to accept other changes. No directory mapping or local path is accepted from a shared document. See [connecting a folder](agent.md#connect-a-recording-folder).
 
 Opening a recording in a different local folder should retain its ID and every clip and shot. Preserve portable relative locators and optional source identity in the project. An import takes a bounded sample by default. A quick comparison checks size, header, trailer and evenly spaced windows. It can miss changes outside those windows. Full verification compares a stored full SHA-256 digest. Missing or changed media must remain inspectable. Loading a different file under the same name should not silently replace a sampled source.
 

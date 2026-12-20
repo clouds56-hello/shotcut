@@ -6,12 +6,23 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
+/// A user or agent can tie the selection to a particular local folder map.
+/// The working token continues to protect the authored project separately.
+#[derive(Clone, Copy, Debug)]
+pub struct MediaWrite {
+  pub actor: Actor,
+  pub token: Uuid,
+  pub folder_generation: Option<Uuid>,
+  pub full: bool,
+}
+
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ImportItem {
   pub id: Id,
   pub name: String,
   pub path: String,
+  pub folder: Option<Id>,
 }
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
@@ -29,8 +40,8 @@ fn source<'a>(project: &'a Project, id: &Id) -> Result<&'a Media> {
 }
 
 impl Session {
-  pub(crate) fn root(&self) -> Result<MediaRoot> {
-    Ok(MediaRoot::new(
+  fn primary_root(&self) -> Result<MediaRoot> {
+    Ok(MediaRoot::configured(
       self
         .media_root
         .as_deref()
@@ -38,7 +49,23 @@ impl Session {
     )?)
   }
 
-  fn checked(&self, token: Uuid) -> Result<Snapshot> {
+  pub(crate) fn root(&self) -> Result<MediaRoot> {
+    self.root_for(false)
+  }
+
+  fn root_for(&self, historical: bool) -> Result<MediaRoot> {
+    let root = self.primary_root()?;
+    let id = if !historical && self.working.as_ref().is_some_and(|p| p.is_file()) {
+      self.work()?.status()?.project
+    } else if self.project.as_ref().is_some_and(|p| p.is_file()) {
+      self.history()?.project_id()?
+    } else {
+      return Ok(root);
+    };
+    Ok(self.folder_store(id).load()?.bind(root))
+  }
+
+  pub(crate) fn checked(&self, token: Uuid) -> Result<Snapshot> {
     let state = self.work()?.state()?;
     if state.status.token != token {
       return Err(
@@ -69,21 +96,58 @@ impl Session {
     })
   }
 
-  pub(crate) fn media_report(&self, revision: Option<Uuid>) -> Result<Value> {
+  pub(crate) fn media_report(&self, revision: Option<Uuid>, folder: Option<&Id>) -> Result<Value> {
     let (from, project) = self.versioned(revision)?;
-    Ok(json!({"from": from, "report": self.root()?.report(&project)?}))
+    Ok(
+      json!({"from": from, "folder":folder, "report": self.root_for(revision.is_some())?.select(folder).report(&project)?}),
+    )
+  }
+
+  fn selected_root(
+    &self,
+    options: MediaWrite,
+    state: &Snapshot,
+    external: bool,
+  ) -> Result<(MediaRoot, Option<Uuid>)> {
+    let root = self.primary_root()?;
+    if !external {
+      return Ok((root, None));
+    }
+    let folders = self.folder_store(state.status.project).load()?;
+    if options
+      .folder_generation
+      .is_some_and(|expected| expected != folders.generation)
+    {
+      return Err(Error::Invalid(
+        "Folder locations changed. Refresh the selection.",
+      ));
+    }
+    Ok((folders.bind(root), Some(folders.generation)))
+  }
+
+  fn apply_media(
+    &self,
+    options: MediaWrite,
+    state: &Snapshot,
+    generation: Option<Uuid>,
+    batch: &[Edit],
+  ) -> Result<Status> {
+    let _lock = generation
+      .map(|expected| self.folder_store(state.status.project).guard(expected))
+      .transpose()?;
+    Ok(
+      self
+        .work()?
+        .apply(options.token, options.actor, batch)?
+        .status,
+    )
   }
 
   /// The local caller supplies the actor. Wire requests always use Agent.
-  pub fn import_media(
-    &self,
-    actor: Actor,
-    token: Uuid,
-    items: &[ImportItem],
-    full: bool,
-  ) -> Result<Status> {
-    self.checked(token)?;
-    let root = self.root()?;
+  pub fn import_media(&self, options: MediaWrite, items: &[ImportItem]) -> Result<Status> {
+    let state = self.checked(options.token)?;
+    let (root, generation) =
+      self.selected_root(options, &state, items.iter().any(|i| i.folder.is_some()))?;
     let mut batch = Vec::with_capacity(items.len());
     for item in items {
       batch.push(Edit::Create {
@@ -91,45 +155,60 @@ impl Session {
         name: item.name.clone(),
         object: Object::Media(
           root
-            .import(&item.path, full)
+            .select(item.folder.as_ref())
+            .import(&item.path, options.full)
             .map_err(|err| err.context(format!("Could not import '{}'", item.path)))?,
         ),
       });
     }
-    Ok(self.work()?.apply(token, actor, &batch)?.status)
+    self.apply_media(options, &state, generation, &batch)
   }
 
   pub(crate) fn verify(
     &self,
     id: &Id,
     path: Option<String>,
+    folder: Option<Id>,
     full: bool,
     revision: Option<Uuid>,
   ) -> Result<Value> {
     let state = self.snapshot(revision)?;
     let input = source(&state, id)?;
+    let folder = if path.is_none() {
+      folder.as_ref().or(input.folder.as_ref())
+    } else {
+      folder.as_ref()
+    };
     let path = path.as_deref().unwrap_or(&input.path);
-    self.root()?.verify(input, path, full)?;
-    Ok(json!({"id":id,"path":path,"match":if full{"full"}else{"sample"}}))
+    self
+      .root_for(revision.is_some())?
+      .select(folder)
+      .verify(input, path, full)?;
+    Ok(json!({"id":id,"folder":folder,"path":path,"match":if full{"full"}else{"sample"}}))
   }
 
   pub fn relink_media(
     &self,
-    actor: Actor,
-    token: Uuid,
+    options: MediaWrite,
     id: &Id,
+    folder: Option<Id>,
     path: String,
-    full: bool,
   ) -> Result<Status> {
-    let state = self.checked(token)?;
+    let state = self.checked(options.token)?;
+    let (root, generation) = self.selected_root(options, &state, folder.is_some())?;
     let mut input = source(&state.project, id)?.clone();
-    self.root()?.verify(&input, &path, full)?;
+    root.select(folder.as_ref()).verify(
+      &input,
+      &path,
+      options.full || input.identity.as_ref().is_some_and(|i| i.sha256.is_some()),
+    )?;
+    input.folder = folder;
     input.path = path;
     let batch = [Edit::Replace {
       id: id.clone(),
       object: Object::Media(input),
     }];
-    Ok(self.work()?.apply(token, actor, &batch)?.status)
+    self.apply_media(options, &state, generation, &batch)
   }
 
   pub(crate) fn output(
@@ -157,7 +236,7 @@ impl Session {
       }
       Origin::Revision { revision } => (self.history()?.revision(revision)?, revision),
     };
-    let root = self.root()?;
+    let root = self.root_for(matches!(from, Origin::Revision { .. }))?;
     let result = if let Some(at) = at {
       let pixels = Engine::new(root)?.pixels(&project, sequence, at)?;
       save_png(&pixels, target)?;

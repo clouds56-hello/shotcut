@@ -37,6 +37,7 @@ impl FileSample {
       id: id.clone(),
       name: "File".into(),
       object: Object::Media(Media {
+        folder: root.folder_id().cloned(),
         path: path.into(),
         media,
         identity: None,
@@ -53,14 +54,22 @@ pub struct FileTiles {
   pub pending: usize,
   pub(super) epoch: u64,
   window: Vec<String>,
+  folder: Option<Id>,
 }
 
 impl Preview {
-  pub fn file_tiles<'a>(&mut self, files: impl Iterator<Item = &'a str> + Clone, refresh: bool) {
+  pub fn file_tiles<'a>(
+    &mut self,
+    folder: Option<&Id>,
+    files: impl Iterator<Item = &'a str> + Clone,
+    refresh: bool,
+  ) {
     let tiles = &mut self.files;
+    let refresh = refresh || tiles.folder.as_ref() != folder;
     if !refresh && tiles.window.iter().map(String::as_str).eq(files.clone()) {
       return;
     }
+    tiles.folder = folder.cloned();
     tiles.epoch += 1;
     tiles.window = files.map(str::to_owned).collect();
     tiles
@@ -73,7 +82,11 @@ impl Preview {
       .cloned()
       .collect();
     tiles.pending = todo.len();
-    if self.tx.send(Command::Files(tiles.epoch, todo)).is_err() {
+    if self
+      .tx
+      .send(Command::Files(tiles.epoch, todo, folder.cloned()))
+      .is_err()
+    {
       tiles.pending = 0;
     }
   }

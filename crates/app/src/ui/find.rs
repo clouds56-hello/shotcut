@@ -69,6 +69,19 @@ impl Review {
     w: &mut Window,
     c: &mut Context<Self>,
   ) -> bool {
+    if self.files.open && self.folders.open && self.show_library {
+      if cmd && key == "f" {
+        if self.folders.progress().is_some()
+          || self.folders.proposal.is_some()
+          || self.folders.forget.is_some()
+        {
+          return true;
+        }
+        self.folders.open = false;
+      } else {
+        return false;
+      }
+    }
     if cmd && key == "f" {
       self.open_find(w, c);
       w.prevent_default();

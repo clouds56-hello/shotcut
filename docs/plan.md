@@ -78,6 +78,8 @@ This is a working map of the product. The starting review is based on `c3621da`.
 
 The [source search](../crates/core/src/search.rs) and [native search workflow](../crates/app/tests/native/find.rs) now cover path and note retrieval, two identically named inputs, text composition, returning to a deep scroll position, batch selection across filters and an unrelated agent edit. The review exposed two interaction failures. A delayed field event left an inactive file list without thumbnails. The clear-selection control also moved the select-all target when it appeared. The window now lays out after child events and the two controls have fixed positions.
 
+The [external folder workflow](../crates/app/tests/native/folders.rs) now selects files across two cards, imports them together, checks the conflict on a different card, reconnects a moved folder and watches the historical side of A/B disappear and return while the active edit remains visible. The first run lost the entire issues list when the selected disk disappeared. The browser now reports discovery failures separately from the states of the project's originals. [Agent checks](../crates/agent/tests/folders.rs) also render a saved revision and reopen both working files after a move.
+
 ### How to continue
 
 Develop connected workflows across the stages. Walk through a new project from the first input to the finished movie. Inspect what a person sees and hears at each decision. Check discovery, recovery and the effect on nearby work as carefully as the edited result. Address confusing states and unnecessary work even if a narrower automated check already passes. Keep the project open to concurrent agent changes. Revisit the other stages after each pass.

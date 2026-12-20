@@ -18,12 +18,18 @@ struct Args {
   /// Directory containing the portable source paths used by the project.
   #[arg(long)]
   media_root: Option<PathBuf>,
+  /// Trusted local settings directory. Defaults to this user's private app settings.
+  #[arg(long)]
+  locations: Option<PathBuf>,
+  /// Directory to check or connect. Only accepted in a direct call.
+  #[arg(long)]
+  source_folder: Option<PathBuf>,
   /// New PNG or MP4 file. Only accepted in a direct call.
   #[arg(long)]
   output: Option<PathBuf>,
   /// Contact an existing viewer using its private local socket.
   #[cfg(target_os = "macos")]
-  #[arg(long,conflicts_with_all=["project","working","media_root","output"])]
+  #[arg(long,conflicts_with_all=["project","working","media_root","output","locations","source_folder"])]
   socket: Option<PathBuf>,
   /// One JSON request. Omit to read it from standard input.
   request: Option<String>,
@@ -36,6 +42,8 @@ fn main() -> ExitCode {
     working: args.working,
     media_root: args.media_root,
     output: args.output,
+    locations: args.locations,
+    source_folder: args.source_folder,
   };
   let respond = |request: &[u8]| {
     #[cfg(target_os = "macos")]

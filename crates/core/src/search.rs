@@ -62,6 +62,7 @@ pub struct SourceHit<'a> {
   pub id: &'a Id,
   pub name: &'a str,
   pub kind: SourceKind,
+  pub folder: Option<&'a Id>,
   pub path: Option<&'a str>,
   pub source: Option<&'a Id>,
   /// Clip-local time of a matching observation, if there is one.
@@ -73,6 +74,7 @@ struct Row {
   name: String,
   kind: SourceKind,
   source: Option<Id>,
+  folder: Option<Id>,
   path: Option<String>,
   text: SearchText,
   notes: Vec<(Time, SearchText)>,
@@ -83,6 +85,12 @@ pub struct SourceIndex(Vec<Row>);
 
 impl SourceIndex {
   pub fn new(project: &Project) -> Self {
+    Self::with_folder_labels(project, |_| None)
+  }
+
+  /// A local UI may include the folder name it displays without persisting
+  /// that name or including it in portable agent responses.
+  pub fn with_folder_labels<'a>(project: &Project, label: impl Fn(&Id) -> Option<&'a str>) -> Self {
     let mut rows = Vec::new();
     for (id, entry) in project.entries() {
       let mut notes = Vec::new();
@@ -109,6 +117,13 @@ impl SourceIndex {
         Object::Shot(_) | Object::Sequence(_) => continue,
       };
       let path = original.map(|m| m.path.clone());
+      let folder = original.and_then(|m| m.folder.clone());
+      if let (Some(id), Some(relative)) = (&folder, &path) {
+        text.push(&format!("{id}/{relative}"));
+        if let Some(name) = label(id) {
+          text.push(&format!("{name}/{relative}"));
+        }
+      }
       if let Some(p) = &path {
         text.push(p);
       }
@@ -117,12 +132,21 @@ impl SourceIndex {
         name: entry.name.clone(),
         kind,
         source,
+        folder,
         path,
         text,
         notes,
       });
     }
-    rows.sort_by_cached_key(|r| (r.kind, normalize(&r.name), r.path.clone(), r.id.clone()));
+    rows.sort_by_cached_key(|r| {
+      (
+        r.kind,
+        normalize(&r.name),
+        r.path.clone(),
+        r.folder.clone(),
+        r.id.clone(),
+      )
+    });
     Self(rows)
   }
 
@@ -152,6 +176,7 @@ impl SourceIndex {
         name: &row.name,
         kind: row.kind,
         source: row.source.as_ref(),
+        folder: row.folder.as_ref(),
         path: row.path.as_deref(),
         at,
       })

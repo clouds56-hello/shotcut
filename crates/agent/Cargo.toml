@@ -14,10 +14,10 @@ serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
 uuid.workspace = true
+tempfile.workspace = true
 
-[target.'cfg(target_os = "macos")'.dependencies]
-rustix = { version = "1", features = ["event", "fs"] }
+[target.'cfg(unix)'.dependencies]
+rustix = { version = "1", features = ["event", "fs", "process"] }
 
 [dev-dependencies]
 image.workspace = true
-tempfile.workspace = true

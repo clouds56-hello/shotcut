@@ -70,9 +70,18 @@ impl Visibility {
 #[derive(Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum ReferenceSource {
-  Revision { revision: Uuid },
-  Working { name: String, status: Status },
-  Candidate { id: Id, path: String },
+  Revision {
+    revision: Uuid,
+  },
+  Working {
+    name: String,
+    status: Status,
+  },
+  Candidate {
+    id: Id,
+    folder: Option<Id>,
+    path: String,
+  },
 }
 
 pub struct Reference {
@@ -360,11 +369,14 @@ impl Model {
     // A location preview must differ from the live cut only by its locator.
     // Keep it through unrelated edits, but retire it if the source changed.
     let mut candidate_closed = false;
-    if let Some((id, path)) = self.candidate() {
+    if let Some(ReferenceSource::Candidate { id, folder, path }) =
+      self.reference.as_ref().map(|r| &r.source)
+    {
       if old.get(id).ok().map(|e| &e.object) == state.project.get(id).ok().map(|e| &e.object) {
         self.reference = Some(Self::candidate_reference(
           &state.project,
           id.clone(),
+          folder.clone(),
           path.to_owned(),
         )?);
       } else {
@@ -513,33 +525,39 @@ impl Model {
 
   pub fn candidate(&self) -> Option<(&Id, &str)> {
     match &self.reference.as_ref()?.source {
-      ReferenceSource::Candidate { id, path } => Some((id, path)),
+      ReferenceSource::Candidate { id, path, .. } => Some((id, path)),
       _ => None,
     }
   }
 
   /// Evaluate a possible path only on A. Using the complete graph lets a
   /// person follow a placement link to see the repair in context.
-  pub fn preview_match(&mut self, id: Id, path: String) -> Result<()> {
+  pub fn preview_match(&mut self, id: Id, folder: Option<Id>, path: String) -> Result<()> {
     ensure!(
       self.source.as_ref() == Some(&id),
       "Inspect this original first"
     );
-    self.reference = Some(Self::candidate_reference(&self.project, id, path)?);
+    self.reference = Some(Self::candidate_reference(&self.project, id, folder, path)?);
     Ok(())
   }
 
-  fn candidate_reference(project: &Project, id: Id, path: String) -> Result<Reference> {
+  fn candidate_reference(
+    project: &Project,
+    id: Id,
+    folder: Option<Id>,
+    path: String,
+  ) -> Result<Reference> {
     let Object::Media(mut media) = project.get(&id)?.object.clone() else {
       bail!("Choose a media file")
     };
     media.path.clone_from(&path);
+    media.folder.clone_from(&folder);
     let project = project.edit(&[review_core::Edit::Replace {
       id: id.clone(),
       object: Object::Media(media),
     }])?;
     Ok(Reference {
-      source: ReferenceSource::Candidate { id, path },
+      source: ReferenceSource::Candidate { id, folder, path },
       project: Arc::new(project),
     })
   }
@@ -648,6 +666,7 @@ pub struct Refresh {
 }
 
 pub enum Arrival {
+  Locations(Result<review_agent::Folders>),
   Working(Result<Snapshot>),
   History(Option<HistoryInfo>),
 }
@@ -655,7 +674,13 @@ pub struct Watcher {
   pub arrivals: mpsc::Receiver<Arrival>,
   _stop: mpsc::Sender<()>,
 }
-pub fn watch(work: WorkingCopy, history: Option<History>, mut token: Uuid) -> Result<Watcher> {
+pub fn watch(
+  work: WorkingCopy,
+  history: Option<History>,
+  mut token: Uuid,
+  store: review_agent::FolderStore,
+  mut locations: Uuid,
+) -> Result<Watcher> {
   let (stop, quit) = mpsc::channel();
   let (tx, rx) = mpsc::sync_channel(1);
   thread::Builder::new()
@@ -664,6 +689,8 @@ pub fn watch(work: WorkingCopy, history: Option<History>, mut token: Uuid) -> Re
       let mut previous_error = false;
       let mut last_info = None;
       let mut last_check = std::time::Instant::now();
+      let mut folder_check = last_check;
+      let mut folder_failed = false;
       let mut stale = history.is_some();
       let mut stamp = None;
       let mut last_read = last_check;
@@ -685,6 +712,23 @@ pub fn watch(work: WorkingCopy, history: Option<History>, mut token: Uuid) -> Re
             break;
           }
           previous_error = failed;
+        }
+        if folder_check.elapsed() >= Duration::from_millis(480) {
+          folder_check = std::time::Instant::now();
+          let update = store.load();
+          let changed = match &update {
+            Ok(new) => new.generation != locations || folder_failed,
+            Err(_) => !folder_failed,
+          };
+          if changed {
+            folder_failed = update.is_err();
+            if let Ok(new) = &update {
+              locations = new.generation;
+            }
+            if tx.send(Arrival::Locations(update)).is_err() {
+              break;
+            }
+          }
         }
         // Checkpoints and publications from other copies can change the
         // history without touching our working token. Keep them independent.

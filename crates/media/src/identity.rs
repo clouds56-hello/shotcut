@@ -124,6 +124,7 @@ impl crate::MediaRoot {
     let identity = read(&file, stamp, full)?;
     ensure!(file == self.resolve(path)?, "source moved during import");
     Ok(Media {
+      folder: self.folder_id().cloned(),
       path: path.to_owned(),
       media,
       identity: Some(identity),
