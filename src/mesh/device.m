@@ -89,10 +89,13 @@ size_t mesh_texture_bytes(void *object) {
   }
 }
 
-int mesh_upload(void *object, const uint8_t *png, size_t length, uint32_t w, uint32_t h) {
+// The background loader can decode upcoming artwork without touching a
+// renderer. The bitmap remains owned by the caller throughout this call.
+int mesh_decode(const uint8_t *png, size_t length, uint32_t w, uint32_t h,
+                uint8_t *pixels, size_t capacity) {
   @autoreleasepool {
     @try {
-      MeshRenderer *r = (__bridge MeshRenderer *)object;
+      if (!w || !h || w > 8192 || h > 8192 || !pixels || capacity != 4u*w*h) return 0;
       NSData *data = [NSData dataWithBytesNoCopy:(void *)png length:length freeWhenDone:NO];
       CGImageSourceRef source = CGImageSourceCreateWithData((__bridge CFDataRef)data, NULL);
       if (!source) return 0;
@@ -101,17 +104,27 @@ int mesh_upload(void *object, const uint8_t *png, size_t length, uint32_t w, uin
       if (!image) return 0;
       BOOL valid = CGImageGetWidth(image)==w && CGImageGetHeight(image)==h;
       CGColorSpaceRef space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
-      CGContextRef ctx = valid ? CGBitmapContextCreate(NULL,w,h,8,4*w,space,
+      CGContextRef ctx = valid ? CGBitmapContextCreate(pixels,w,h,8,4*w,space,
         kCGImageAlphaPremultipliedFirst|kCGBitmapByteOrder32Little) : NULL;
       CGColorSpaceRelease(space);
       if (ctx) CGContextDrawImage(ctx, CGRectMake(0,0,w,h), image);
       CGImageRelease(image);
       if (!ctx) return 0;
-      id<MTLTexture> texture = surface(r,w,h,MTLTextureUsageShaderRead,YES);
-      [texture replaceRegion:MTLRegionMake2D(0,0,w,h) mipmapLevel:0
-        withBytes:CGBitmapContextGetData(ctx) bytesPerRow:w*4];
       CGContextRelease(ctx);
+      return 1;
+    } @catch(NSException *ex) { return 0; }
+  }
+}
+
+int mesh_upload(void *object, const uint8_t *pixels, size_t length, uint32_t w, uint32_t h) {
+  @autoreleasepool {
+    @try {
+      if (!w || !h || w > 8192 || h > 8192 || !pixels || length != 4u*w*h) return 0;
+      MeshRenderer *r = (__bridge MeshRenderer *)object;
+      id<MTLTexture> texture = surface(r,w,h,MTLTextureUsageShaderRead,YES);
       if (!texture) return 0;
+      [texture replaceRegion:MTLRegionMake2D(0,0,w,h) mipmapLevel:0
+        withBytes:pixels bytesPerRow:w*4];
       [r->atlas addObject:texture];
       return 1;
     } @catch(NSException *ex) { return 0; }

@@ -1,6 +1,7 @@
 use super::*;
 use crate::{mesh::Animator, scene::Placement};
 use gpu::Item;
+mod animation;
 mod reads;
 use reads::{Read, Readers};
 
@@ -149,6 +150,7 @@ impl<'a> Context<'a> {
 
 pub(in crate::render) struct Mixer<'a> {
   readers: Readers,
+  artwork: Option<animation::Upcoming>,
   gpu: gpu::Mixer,
   context: Context<'a>,
   feeds: HashMap<String, Feed<'a>>,
@@ -164,6 +166,7 @@ impl<'a> Mixer<'a> {
   ) -> Result<Self, String> {
     Ok(Self {
       readers: Readers::default(),
+      artwork: None,
       gpu: gpu::Mixer::new(width, height)?,
       context: Context {
         bindings,
@@ -210,8 +213,8 @@ impl<'a> Mixer<'a> {
       }
     }
     self.incoming.retain(|_, job| job.time >= time);
-    if self.incoming.len() >= slots {
-      return;
+    if playback.is_none() || self.artwork.as_ref().is_some_and(|a| !a.pending(time)) {
+      self.artwork = None;
     }
     let mut requests = Vec::new();
     for track in stage.tracks.iter().filter(|t| !t.hidden) {
@@ -233,6 +236,16 @@ impl<'a> Mixer<'a> {
       }
     }
     requests.sort_by_key(|(at, _, _)| *at);
+    if playback.is_some() && self.artwork.is_none() {
+      self.artwork = animation::Upcoming::start(
+        &self.context.bindings.dir,
+        time,
+        requests
+          .iter()
+          .map(|&(at, p, _)| (at, p))
+          .filter(|(_, p)| !self.feeds.contains_key(&p.id)),
+      );
+    }
     for (at, p, stats) in requests {
       if self.incoming.len() >= slots {
         break;
@@ -345,6 +358,14 @@ impl<'a> Mixer<'a> {
     for &(p, local, _) in &active {
       check(cancel)?;
       let feed = self.feeds.entry(p.id.clone()).or_default();
+      if let Source::Animation { .. } = &p.source
+        && feed.animation.is_none()
+        && let Some(batch) = self.artwork.as_mut()
+      {
+        feed.animation = batch
+          .claim(&p.id, time, self.context.width, cancel)
+          .map_err(|e| format!("Layer {}: {e}", p.id))?;
+      }
       if let Some(job) = self.incoming.remove(&p.id)
         && job.time == time
       {

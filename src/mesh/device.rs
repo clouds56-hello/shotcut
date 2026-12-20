@@ -1,5 +1,7 @@
 use super::*;
+mod artwork;
 use crate::render::Frame;
+pub(super) use artwork::Atlas;
 use std::{
   collections::HashMap,
   ffi::{CString, c_char, c_void},
@@ -36,7 +38,7 @@ unsafe extern "C" {
   fn mesh_create(source: *const u8, length: usize, w: u32, h: u32) -> *mut c_void;
   fn mesh_release(object: *mut c_void);
   fn mesh_texture_bytes(object: *mut c_void) -> usize;
-  fn mesh_upload(object: *mut c_void, png: *const u8, length: usize, w: u32, h: u32) -> i32;
+  fn mesh_upload(object: *mut c_void, pixels: *const u8, length: usize, w: u32, h: u32) -> i32;
   fn mesh_draw(
     object: *mut c_void,
     vertices: *const [f32; 4],
@@ -106,14 +108,18 @@ impl Device {
   }
 
   pub fn load(shot: &Shot) -> Result<Self> {
-    Self::with_size(shot, shot.reference_size)
+    Self::with_size(shot, shot.reference_size, None)
+  }
+
+  pub(super) fn prepared(shot: &Shot, atlas: Atlas) -> Result<Self> {
+    Self::with_size(shot, shot.reference_size, Some(atlas))
   }
 
   pub fn preview(shot: &Shot) -> Result<Self> {
-    Self::with_size(shot, shot.preview_size())
+    Self::with_size(shot, shot.preview_size(), None)
   }
 
-  fn with_size(shot: &Shot, [w, h]: [u32; 2]) -> Result<Self> {
+  fn with_size(shot: &Shot, [w, h]: [u32; 2], mut atlas: Option<Atlas>) -> Result<Self> {
     let code = include_bytes!("shader.metal");
     // SAFETY: the constructor copies the shader and owns its output surfaces.
     let handle = unsafe { mesh_create(code.as_ptr(), code.len(), w, h) };
@@ -132,14 +138,10 @@ impl Device {
         device.textures.push(index);
         continue;
       }
-      let bytes = read(&l.file, 32 << 20)?;
-      ensure!(
-        bytes.starts_with(b"\x89PNG\r\n\x1a\n")
-          && bytes.get(16..20) == Some(&w.to_be_bytes())
-          && bytes.get(20..24) == Some(&h.to_be_bytes()),
-        "Invalid PNG dimensions for {}.",
-        l.id
-      );
+      let bytes = match atlas.as_mut().and_then(|a| a.take(&l.file)) {
+        Some(pixels) => pixels,
+        None => artwork::decode(l)?,
+      };
       // SAFETY: upload copies the decoded pixels before releasing the borrowed data.
       let ok = unsafe { mesh_upload(device.handle.as_ptr(), bytes.as_ptr(), bytes.len(), w, h) };
       ensure!(ok == 1, "Cannot load artwork for {}.", l.id);

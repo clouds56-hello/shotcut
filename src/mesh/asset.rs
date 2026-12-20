@@ -108,6 +108,40 @@ pub(crate) struct Animator {
   device: device::Device,
 }
 
+// A loader can prepare a placement, but only the owner of its playback
+// renderer starts the device and selects a frame.
+pub(crate) struct Prepared {
+  shot: Shot,
+  draw: Draw,
+  atlas: device::Atlas,
+}
+
+impl Prepared {
+  pub fn load(dir: &Path, a: &Animation, stop: &std::sync::atomic::AtomicBool) -> Result<Self> {
+    let (shot, draw) = Animator::validate(dir, a)?;
+    let atlas = device::Atlas::prepare(&shot, stop)?;
+    Ok(Self { shot, draw, atlas })
+  }
+
+  pub fn start(mut self, width: u32) -> Result<Animator> {
+    self.shot.match_width(width);
+    let device = device::Device::prepared(&self.shot, self.atlas)?;
+    Ok(Animator {
+      shot: self.shot,
+      draw: self.draw,
+      device,
+    })
+  }
+}
+
+impl Shot {
+  fn match_width(&mut self, width: u32) {
+    let [w, h] = self.size;
+    let scale = (width as f64 / w as f64).min(1.).min(4096. / h as f64);
+    self.reference_size = [w, h].map(|x| (x as f64 * scale).round().max(1.) as u32);
+  }
+}
+
 impl Animator {
   pub fn validate(dir: &Path, a: &Animation) -> Result<(Shot, Draw)> {
     let path = assets::path(dir, &a.manifest, "json")?;
@@ -134,9 +168,7 @@ impl Animator {
 
   pub fn new(dir: &Path, a: &Animation, width: u32) -> Result<Self> {
     let (mut shot, draw) = Self::validate(dir, a)?;
-    let [w, h] = shot.size;
-    let scale = (width as f64 / w as f64).min(1.).min(4096. / h as f64);
-    shot.reference_size = [w, h].map(|x| (x as f64 * scale).round().max(1.) as u32);
+    shot.match_width(width);
     let device = device::Device::load(&shot)?;
     Ok(Self { shot, draw, device })
   }

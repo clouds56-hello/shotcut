@@ -6,7 +6,7 @@ mod optics;
 mod order;
 mod study;
 mod surface;
-pub(crate) use asset::Animator;
+pub(crate) use asset::{Animator, Prepared};
 #[cfg(test)]
 mod tests;
 mod worker;

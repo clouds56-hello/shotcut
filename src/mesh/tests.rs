@@ -180,6 +180,66 @@ fn study_file(change: impl FnOnce(&mut Value, &mut Value)) -> Result<(tempfile::
 }
 
 #[test]
+#[ignore = "compares preloaded sprite layers against cold Metal renders at both edges"]
+fn animated_cut_preparation_preserves_the_first_and_last_visible_frames() -> Result<()> {
+  use crate::{effects::Recipe, render, timing::Timeline};
+  let (temp, file) = study_file(|_, _| {})?;
+  let root = temp.path();
+  image::RgbaImage::from_fn(20, 40, |x, _| {
+    image::Rgba([185, 47, 89, if x < 10 { 170 } else { 255 }])
+  })
+  .save(root.join("paper.png"))?;
+  let animation = Book::load(&file)?.shots[0].freeze(root, None)?;
+  let art = json!({"kind":"animation","animation":animation});
+  let recipe = Recipe {
+    scene: Some(serde_json::from_value(json!({
+      "primary":{"hidden":true},
+      "tracks":[{"id":"page","placements":[
+        {"id":"first","start_ms":95,"end_ms":160,"source":art},
+        {"id":"second","start_ms":195,"end_ms":260,"source":art,
+         "surface":{"pose":{"x":0.25}}}
+      ]}]
+    }))?),
+    ..Default::default()
+  };
+  let plan = render::Plan {
+    stack: render::Bindings::compile(&recipe, &[], root, root, None).unwrap(),
+    timeline: Timeline::new([(0..300, Default::default(), Default::default())]).unwrap(),
+    shots: vec![render::Shot {
+      id: "base".into(),
+      path: root.join("unused.mov"),
+      source: 0..300,
+      audio: false,
+      still: false,
+      guides: Vec::new(),
+    }],
+    recipe,
+    music: None,
+    lut_dir: root.to_owned(),
+  };
+  let mut visible = Vec::new();
+  render::stream(
+    &plan,
+    render::clock::Grid::default().preview(0..300),
+    160,
+    render::View::Program,
+    &false.into(),
+    &Default::default(),
+    |at, frame| {
+      let cold = render::frame(&plan, at, 160, render::View::Program)?;
+      assert!(frame.bgra == cold.bgra, "Incorrect animation at {at}");
+      if frame.bgra.as_chunks::<4>().0.iter().any(|p| p[2] > 40) {
+        visible.push(at)
+      }
+      Ok(())
+    },
+  )
+  .unwrap();
+  assert_eq!(visible, [100, 133, 200, 233]);
+  Ok(())
+}
+
+#[test]
 #[ignore = "checks fractional silhouettes and point selection on Metal"]
 fn a_thin_edge_keeps_its_coverage_between_pixel_centers() -> Result<()> {
   let (dir, file) = study_file(|_, scene| {
@@ -788,6 +848,11 @@ fn lighting_preserves_mattes_and_pinned_playback() -> Result<()> {
   let dir = crate::scene::assets::directory(root)?;
   let mut pinned = Animator::new(&dir, &frozen, 160)?;
   assert_eq!(pinned.render(34.)?.bgra, focus.bgra);
+  let mut warm = Prepared::load(&dir, &frozen, &false.into())?.start(160)?;
+  for at in [0., 34., 12., 50.] {
+    assert!(warm.render(at)?.bgra == pinned.render(at)?.bgra);
+  }
+  assert!(Prepared::load(&dir, &frozen, &true.into()).is_err());
   let hit = gpu.pick(shot, &draw, [0.5, 0.5])?;
   draw.strengths[1] = 0.;
   assert_eq!(gpu.pick(shot, &draw, [0.5, 0.5])?, hit);

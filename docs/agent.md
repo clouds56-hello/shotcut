@@ -874,7 +874,9 @@ After a paused `previous`, `next`, `previous_edit` or `next_edit` command the mo
 
 For example, mark 197 through 982 ms on a 30 fps timeline with effects, then send `timeline_marks.go_in`. A paused monitor can prepare 966 ms for `go_out`, the last included frame. The same rule covers implied marks. After a jump to Out, look for `paired_mark_ready_ms:197`. On a subsequent jump to In, `used_picture:true` confirms reuse. The ready time describes the cached picture and can outlast a mark change until the next seek.
 
-During forward playback each stream prepares at most one additional input up to 2.5 seconds before it will appear. Program starts using an incoming shot at the start of a dissolve. Follow switches at the midpoint. An outgoing lock keeps the first shot through the end of the overlap. The viewer evaluates speed changes on the sequence frame grid. A paused jump instead uses the exact navigation time. Export and still-frame requests do no speculative decoding.
+During forward playback each primary stream prepares at most one additional input up to 2.5 seconds before it will appear. Program starts using an incoming shot at the start of a dissolve. Follow switches at the midpoint. An outgoing lock keeps the first shot through the end of the overlap. The viewer evaluates speed changes on the sequence frame grid. A paused jump instead uses the exact navigation time. Export and still-frame requests do no speculative decoding.
+
+The scene renderer also looks up to 1.25 seconds ahead for incoming layer movies and the next group of mesh animations. It prepares artwork for up to four placements starting together. All preview workers share a 192 MiB limit on decoded sprites waiting for a cut. The remaining sprites load on demand. Each animation starts sampling when its placement becomes visible. Reading the artwork leaves the layer list, playhead, draft and export unchanged.
 
 ### Adjust timeline playback resolution
 
