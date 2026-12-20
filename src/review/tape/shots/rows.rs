@@ -362,11 +362,17 @@ impl Review {
     let duration = span.end - span.start;
     let pos = self.tape_position().clamp(span.start, span.end) - span.start;
     let view = Viewport::fit(duration);
-    let mut names = div().flex_none().flex().flex_col().child(label(
-      if local { "Shot time" } else { "Sequence" },
-      lanes::RULER,
-      MUTED,
-    ));
+    let mut names = div().flex_none().flex().flex_col().child(
+      div()
+        .flex_none()
+        .h(px(lanes::RULER))
+        .w(px(lanes::GUTTER))
+        .flex()
+        .items_center()
+        .text_size(px(11.))
+        .text_color(rgb(MUTED))
+        .child(self.playback_ruler_button(cx)),
+    );
     let mut body = div()
       .relative()
       .flex_1()

@@ -22,7 +22,7 @@ impl PlaybackResolution {
 
   fn description(self) -> String {
     let detail = if self == Auto {
-      "Prefer native playback. Use 540p for effects and 360p in reverse or A/B.".to_owned()
+      "Prefer native playback. Effects start at 540p. Canvas, Scene, shot loops, reverse and comparisons start at 360p.".to_owned()
     } else {
       let width = self.width(1., false);
       format!(
@@ -298,14 +298,17 @@ impl Review {
     let compact = width < px(980.);
     let monitor = self.studio.monitor.as_ref();
     let mode = self.studio.playback_resolution;
-    let rate = monitor.map_or(1., |m| if m.rate == 0. { 1. } else { m.rate });
-    let pixels = mode.width(rate, self.comparing_versions());
+    // Changing perspective during a pass retains its decoder. When stopped
+    // the report belongs to the last pass, which can have a different size.
+    let live = monitor.filter(|m| m.rate != 0.);
+    let pixels = live.map_or_else(|| mode.width(1., self.paired_preview()), |m| m.report.width);
     let value = if self.comparison.active() {
       "Applies on return to timeline".to_owned()
     } else if monitor.is_none() && mode == Auto {
       "Native".to_owned()
     } else {
-      format!("{pixels} × {}", pixels * 9 / 16)
+      let when = if live.is_some() { "Live" } else { "Next" };
+      format!("{when}  {pixels} × {}", pixels * 9 / 16)
     };
     let close = icon_button(
       "close-playback-options",
@@ -361,7 +364,11 @@ impl Review {
       .child(div().flex_1().min_w(px(0.)))
       .when_some(monitor, |bar, m| {
         bar.when_some(m.report.cadence.as_ref(), |bar, stats| {
-          let last = if m.rate == 0. { "Last" } else { "Live" };
+          let rate = if m.rate == 0. {
+            Some(format!("Last  {}p", m.report.width * 9 / 16))
+          } else {
+            stats.fps.map(|n| format!("{n} fps"))
+          };
           let count = |n, label| {
             div()
               .text_color(rgb(if n == 0 { MUTED } else { GOLD }))
@@ -375,7 +382,7 @@ impl Review {
                 .flex()
                 .items_center()
                 .gap_3()
-                .child(format!("{last}  {}p", m.report.width * 9 / 16))
+                .children(rate)
                 .when(!compact, |d| d.child(format!("{} frames", stats.presented)))
                 .child(count(stats.skipped, "skipped"))
                 .child(count(

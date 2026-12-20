@@ -296,7 +296,12 @@ impl Review {
     } else {
       self.tape.duration()
     };
-    let clock = if local { "Shot" } else { "Sequence" };
+    let clock = match (local, width >= px(980.)) {
+      (true, true) => "Shot time",
+      (true, false) => "Shot",
+      (false, true) => "Sequence time",
+      (false, false) => "Sequence",
+    };
     let title = if shot.chapter.is_empty() {
       shot.title.clone()
     } else {

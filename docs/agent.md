@@ -900,7 +900,7 @@ Set either field independently while a sequence is open. Read `state.view.playba
 | `half` | 960 × 540 | 960 × 540 | 1920 × 1080 |
 | `quarter` | 480 × 270 | 480 × 270 | 1920 × 1080 |
 
-In `auto`, a pass started in Canvas, Scene or a single-shot loop uses 640 × 360 for each picture. Switching perspectives in the same pass preserves the decoder resolution and playhead. A new pass uses the current perspective to choose its size. Read `playback_stats.width` for the running pass and `playback_preview.forward_width` for a new one.
+In `auto`, a pass started in Canvas, Scene or a single-shot loop uses 640 × 360 for each picture. Switching perspectives in the same pass preserves the decoder resolution and playhead. A new pass uses the current perspective to choose its size. The settings bar beside the ruler shows **Live** during playback and **Next** when paused, in all three timeline layouts. Read `playback_stats.width` for the running pass and `playback_preview.forward_width` for a new one.
 
 Manual modes use the effects monitor. Changing the working size during playback restarts decoding at the current position with the same rate and loop. Pausing a proxy requests a sharp image at the held time. Wait for `settled` before reading that image. The last included picture remains visible at a range's exclusive end. Export jobs and the adjacent source viewer have independent resolutions. While comparing individual cut frames, a resolution change takes effect on return to the timeline and keeps both proposed edges intact.
 

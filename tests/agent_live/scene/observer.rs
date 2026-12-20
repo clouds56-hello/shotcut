@@ -309,6 +309,11 @@ fn observer_modes_and_local_seeking_work_with_a_narrow_viewer() {
   let cursor = v.watch_cursor();
   click(&mut v, "timeline-shots");
   click(&mut v, "studio-canvas");
+  click(&mut v, "sequence-frame-rate");
+  assert_eq!(v.state["view"]["playback_options"], true);
+  assert_eq!(v.state["view"]["timeline_mode"], "shots");
+  assert_eq!(v.state["playback_preview"]["forward_width"], 640);
+  click(&mut v, "close-playback-options");
   let live = v.watch_cursor();
   for key in ["timeline", "edit", "effects", "cut"] {
     assert_eq!(cursor[key], live[key], "Unexpected change to {key}");
@@ -324,6 +329,10 @@ fn observer_modes_and_local_seeking_work_with_a_narrow_viewer() {
   assert_eq!(v.state["tape_ms"], clock);
   click(&mut v, "studio-scene");
   click(&mut v, "timeline-shot-detail");
+  click(&mut v, "sequence-frame-rate");
+  assert_eq!(v.state["view"]["playback_options"], true);
+  assert_eq!(v.state["view"]["timeline_mode"], "shot");
+  click(&mut v, "close-playback-options");
   click(&mut v, "observer-guides");
   assert_eq!(v.state["view"]["observer"]["guides"], false);
   click(&mut v, "shot-scrub");
