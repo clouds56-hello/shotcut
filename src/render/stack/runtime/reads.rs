@@ -91,17 +91,37 @@ pub(super) struct Readers {
   slots: Vec<Reader>,
   pending: Vec<String>,
   at: u64,
+  ahead: bool,
 }
 
 impl Readers {
   // The caller can abandon a prepared frame before drawing it. Never
   // apply an old reply to another clock tick, even after a failed render.
   pub(super) fn begin(&mut self, at: u64) {
+    // A worker can start a PNG sequence's next frame during composition.
+    // Adopt those reads only on the exact predicted tick, once.
+    if std::mem::take(&mut self.ahead) && self.at == at {
+      return;
+    }
     self.at = at;
     if !self.pending.is_empty() {
       self.slots.clear();
       self.pending.clear();
     }
+  }
+
+  pub(super) fn ahead(&mut self, at: u64) {
+    debug_assert!(self.pending.is_empty());
+    self.at = at;
+    self.ahead = true;
+  }
+
+  pub(super) fn contains(&self, id: &str) -> bool {
+    self.pending.iter().any(|item| item == id)
+  }
+
+  pub(super) fn len(&self) -> usize {
+    self.pending.len()
   }
 
   pub(super) fn submit(&mut self, id: &str, job: Read, width: u32) {
@@ -171,6 +191,39 @@ mod tests {
     pool.receive(166, &mut feeds, &stop).unwrap();
     assert_eq!(feeds["front"].index, Some(8));
     assert_eq!(feeds["back"].index, Some(12));
+  }
+
+  #[test]
+  fn predicted_image_reads_survive_only_the_requested_tick() {
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("tile.png");
+    image::RgbaImage::from_pixel(32, 18, image::Rgba([13, 56, 77, 255]))
+      .save(&path)
+      .unwrap();
+    let mut pool = Readers::default();
+    let mut feeds = HashMap::new();
+    let stop = AtomicBool::new(false);
+    pool.ahead(33);
+    pool.submit("art", Read::Photo(path.clone(), Some(7)), 160);
+    pool.begin(33);
+    assert!(pool.contains("art"));
+    assert_eq!(pool.len(), 1);
+    pool.receive(33, &mut feeds, &stop).unwrap();
+    assert_eq!(feeds["art"].index, Some(7));
+    pool.ahead(66);
+    pool.submit(
+      "art",
+      Read::Photo(folder.path().join("missing.png"), Some(8)),
+      160,
+    );
+    pool.begin(100);
+    assert!(!pool.contains("art"));
+    pool.receive(100, &mut feeds, &stop).unwrap();
+    assert_eq!(feeds["art"].index, Some(7));
+    pool.ahead(133);
+    pool.submit("art", Read::Photo(path, Some(9)), 160);
+    pool.begin(33);
+    assert_eq!(pool.len(), 0);
   }
 
   #[test]

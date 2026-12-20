@@ -1120,6 +1120,51 @@ fn preview_identity_rechecks_local_artwork_before_reusing_the_composite() {
 }
 
 #[test]
+#[ignore = "compares image sequence read-ahead with isolated Metal frames"]
+fn image_sequence_read_ahead_follows_repeats_skips_and_both_cut_edges() {
+  let dir = tempfile::tempdir().unwrap();
+  let root = dir.path();
+  let mut plan = plan(&root.join("hidden.mp4"));
+  let files: Vec<_> = (1..=6)
+    .map(|i| {
+      let image = image::RgbaImage::from_pixel(32, 18, image::Rgba([i * 40u8, 16, 90, 245]));
+      let mut pixels = std::io::Cursor::new(Vec::new());
+      image
+        .write_to(&mut pixels, image::ImageFormat::Png)
+        .unwrap();
+      crate::scene::assets::put(root, pixels.get_ref(), "png").unwrap()
+    })
+    .collect();
+  let art = serde_json::json!({"kind":"frames","files":files,"fps":30});
+  plan.recipe.scene = Some(
+    serde_json::from_value(serde_json::json!({
+      "primary":{"hidden":true},
+      "tracks":[{"id":"images","placements":[
+        {"id":"a","start_ms":0,"end_ms":367,"source":art,"time":{"rate":1.5,"repeat":true}},
+        {"id":"b","start_ms":367,"end_ms":610,"source":art,"time":{"rate":0.5}}
+      ]}]
+    }))
+    .unwrap(),
+  );
+  plan.stack = Bindings::compile(&plan.recipe, &[], root, root, None).unwrap();
+  let mut stream = Renderer::preview(&plan, 160).unwrap();
+  let stop = AtomicBool::new(false);
+  let stats = Arc::new(Preloads::default());
+  let mut colors = std::collections::BTreeSet::new();
+  for at in [
+    0, 33, 66, 133, 166, 200, 333, 366, 400, 433, 466, 500, 600, 633, 12, 33,
+  ] {
+    let live = stream
+      .playback_frame(at, View::Program, 655, &stop, &stats)
+      .unwrap();
+    let cold = frame(&plan, at, 160, View::Program).unwrap();
+    assert!(live.bgra == cold.bgra, "Wrong animation frame at {at}");
+    colors.insert(live.bgra[2]);
+  }
+  assert!(colors.len() >= 5);
+}
+
+#[test]
 #[ignore = "requires Metal and CoreText"]
 fn layered_scene_renders_masks_spatial_order_and_titles() {
   let mut plan = plan(Path::new("missing.mp4"));

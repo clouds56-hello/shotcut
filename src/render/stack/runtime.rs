@@ -150,6 +150,7 @@ impl<'a> Context<'a> {
 
 pub(in crate::render) struct Mixer<'a> {
   readers: Readers,
+  next_images: Option<(u64, usize)>,
   artwork: Option<animation::Upcoming>,
   gpu: gpu::Mixer,
   context: Context<'a>,
@@ -166,6 +167,7 @@ impl<'a> Mixer<'a> {
   ) -> Result<Self, String> {
     Ok(Self {
       readers: Readers::default(),
+      next_images: None,
       artwork: None,
       gpu: gpu::Mixer::new(width, height)?,
       context: Context {
@@ -188,11 +190,20 @@ impl<'a> Mixer<'a> {
       _ => 1,
     };
     self.readers.begin(time);
+    self.next_images = playback.and_then(|(end, _)| {
+      let next = clock::frame_start(clock::frame_at(time) + 1);
+      (slots >= 2 && next < end).then_some((next, slots / 2))
+    });
     if playback.is_some() {
       // Open video cuts below. Here the existing decoders can advance on
       // independent PTS streams while V1 is being read and composited.
-      let mut left = slots;
       for (p, local, _) in active_layers(stage, time) {
+        if self.readers.len() >= slots {
+          break;
+        }
+        if self.readers.contains(&p.id) {
+          continue;
+        }
         let Some(binding) = self.context.bindings.entries.get(&p.id) else {
           continue;
         };
@@ -205,10 +216,6 @@ impl<'a> Mixer<'a> {
         let feed = self.feeds.entry(p.id.clone()).or_default();
         if let Ok(Some(job)) = feed.read(&self.context, p, local) {
           self.readers.submit(&p.id, job, self.context.width);
-          left -= 1;
-          if left == 0 {
-            break;
-          }
         }
       }
     }
@@ -338,6 +345,25 @@ impl<'a> Mixer<'a> {
     self.readers.receive(time, &mut self.feeds, cancel)?;
     let camera = stage.camera_at(time);
     let active: Vec<_> = active_layers(stage, time).collect();
+    // A sequence of stills can cost most of one frame just to decompress.
+    // Reuse up to half the existing reader slots while Metal draws this one.
+    // Ask the placement clock for the next input, including repeats and holds.
+    if let Some((next, limit)) = self.next_images.take() {
+      self.readers.ahead(next);
+      for &(p, ..) in &active {
+        if self.readers.len() >= limit {
+          break;
+        }
+        if matches!(p.source, Source::Frames { .. })
+          && let Some(local) = p.local(next)
+          && p.surface.pose_at(local).opacity > 0.
+          && let Some(feed) = self.feeds.get_mut(&p.id)
+          && let Ok(Some(job)) = feed.read(&self.context, p, local)
+        {
+          self.readers.submit(&p.id, job, self.context.width);
+        }
+      }
+    }
     let mut retirement = self.incoming.values().filter(|job| job.time == time);
     self.feeds.retain(|id, feed| {
       if active.iter().any(|(p, ..)| p.id == *id) {

@@ -878,6 +878,8 @@ During forward playback each primary stream prepares at most one additional inpu
 
 The scene renderer also looks up to 1.25 seconds ahead for incoming layer movies and the next group of mesh animations. It prepares artwork for up to four placements starting together. All preview workers share a 192 MiB limit on decoded sprites waiting for a cut. The remaining sprites load on demand. Each animation starts sampling when its placement becomes visible. Reading the artwork leaves the layer list, playhead, draft and export unchanged.
 
+For a sequence of still images, the player can read the next image during the current composition. This uses the placement’s source time, so playback rate and repeats still apply. A skip or seek discards an unmatched read. The player uses at most two of the existing layer readers for this work at preview widths up to 960 pixels, one up to 1440 and none above that.
+
 ### Adjust timeline playback resolution
 
 ```jsonl
