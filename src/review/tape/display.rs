@@ -153,8 +153,10 @@ impl Review {
   pub(in crate::review) fn timeline_collapsed(&self) -> bool {
     self.preview.is_some()
       && (self.studio.timeline_collapsed
-        || self.showing_storyboard()
-        || (self.board_lookup() && self.comparison_origin().is_some()))
+        || self.showing_storyboard_grid()
+        || (self.board_lookup()
+          && !self.following_shot_inputs()
+          && self.comparison_origin().is_some()))
       && !self.comparison.active()
   }
 
@@ -173,7 +175,7 @@ impl Review {
     collapsed: bool,
     cx: &mut Context<Self>,
   ) {
-    if self.board_lookup() {
+    if self.board_lookup() && !self.following_shot_inputs() {
       let _ = self.restore_pool_page(cx);
     }
     if self.studio.timeline_collapsed == collapsed {

@@ -49,6 +49,15 @@ struct Jobs {
 }
 
 impl Jobs {
+  // During playback use only existing files. Decode no new source frames
+  // and limit background reads so a cold strip cannot starve the monitor.
+  fn playing_lookup(&mut self, tile: Tile) -> Option<Work> {
+    if self.active.len() >= 2 || !self.active.insert(tile) {
+      return None;
+    }
+    Some(Work::Lookup)
+  }
+
   // Do not queue renders for cards the person might have scrolled past.
   // Each completion lets the next prepaint choose the current visible cards.
   fn start(&mut self, tile: Tile, miss: bool) -> Option<Work> {
@@ -170,13 +179,19 @@ impl Posters {
   // Run only for prepainted cards. A uniform list measures row zero even
   // if the reviewer is many pages away. Never decode that measurement.
   fn request(&self, v: &Review, tile: Tile, window: &Window, cx: &App) {
-    if v.preview.is_none() || v.transport_rate() != 0. || v.tape.dragging() || v.scrub.is_some() {
+    if v.preview.is_none() || v.tape.dragging() || v.scrub.is_some() {
+      return;
+    }
+    let playing = v.transport_rate() != 0.;
+    if playing
+      && (tile.view != View::Program || v.sequence_timeline_mode() != observer::TimelineMode::Shots)
+    {
       return;
     }
     let mut cache = self.0.borrow_mut();
     let recent = cache
       .sample(v, tile)
-      .filter(|s| s.checked.elapsed() < RECHECK);
+      .filter(|s| playing || s.checked.elapsed() < RECHECK);
     if let Some(s) = recent
       && s
         .key
@@ -186,7 +201,15 @@ impl Posters {
       return;
     }
     let miss = recent.is_some();
-    let Some(work) = cache.jobs.start(tile, miss) else {
+    let work = if playing {
+      if miss {
+        return;
+      }
+      cache.jobs.playing_lookup(tile)
+    } else {
+      cache.jobs.start(tile, miss)
+    };
+    let Some(work) = work else {
       return;
     };
     if cache.cut.as_ref().is_none_or(|c| !c.matches(v)) {
@@ -249,8 +272,30 @@ impl Posters {
 }
 
 impl Review {
+  pub(in crate::review) fn playing_shot_picture(&self, row: usize) -> Option<Div> {
+    if self.monitor_view() != View::Program
+      || !self.layer_filter().is_empty()
+      || !self.supports_perspectives()
+    {
+      return None;
+    }
+    let monitor = self.studio.monitor.as_ref()?;
+    if monitor.rate == 0.
+      || monitor.pending
+      || !self
+        .tape
+        .timing()
+        .dominant_range(row)
+        .contains(&monitor.time)
+    {
+      return None;
+    }
+    let image = monitor.image.as_ref()?.clone();
+    Some(div().size_full().child(fitted_frame(image)))
+  }
+
   // Request the chosen picture before prepainting any neighboring row.
-  pub(super) fn prioritize_shot(&self, at: u64, window: &Window, cx: &App) {
+  pub(in crate::review) fn prioritize_shot(&self, at: u64, window: &Window, cx: &App) {
     self.studio.program.request(
       self,
       Tile {
@@ -323,6 +368,22 @@ impl Review {
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  #[test]
+  fn running_shots_read_only_one_copy_of_each_cached_poster_and_yield_to_playback() {
+    let tile = |at| Tile {
+      at,
+      view: View::Program,
+    };
+    let mut jobs = Jobs::default();
+    assert_eq!(jobs.playing_lookup(tile(0)), Some(Work::Lookup));
+    assert_eq!(jobs.playing_lookup(tile(0)), None);
+    assert_eq!(jobs.playing_lookup(tile(1)), Some(Work::Lookup));
+    assert_eq!(jobs.playing_lookup(tile(2)), None);
+    assert_eq!(jobs.renders, 0);
+    jobs.finish(tile(0), Work::Lookup);
+    assert_eq!(jobs.start(tile(0), true), Some(Work::Render));
+  }
 
   #[test]
   fn cached_cards_bypass_busy_renderers_and_misses_wait_for_the_next_paint() {

@@ -180,7 +180,16 @@ impl Review {
     };
     let buttons = 1 + u8::from(!inspector) + u8::from(self.visible.len() > 1);
     let extra = if self.dual_view() { 108. - 56. } else { 0. };
-    let available = f32::from(width) - fixed - button * f32::from(buttons) + extra;
+    let perspectives = if !self.supports_perspectives() {
+      0.
+    } else if width < px(540.) {
+      30.
+    } else if width < px(790.) {
+      86.
+    } else {
+      148.
+    };
+    let available = f32::from(width) - fixed - button * f32::from(buttons) + extra - perspectives;
     let meter = if self.active_cadence().is_none() || available < 176. {
       0.
     } else if available < 268. {

@@ -621,7 +621,7 @@ impl Review {
 
   fn agent_view_state(&self, window: &Window, cx: &Context<Self>) -> Value {
     let layout = self.panel_layout(window.viewport_size().width);
-    let pool_width = if self.showing_storyboard() {
+    let pool_width = if self.showing_storyboard_grid() {
       f32::from(window.viewport_size().width) as u16
     } else {
       layout.media_pool
@@ -695,6 +695,7 @@ impl Review {
     view["video_input"] = self.video_input_state();
     view["timeline_options"] = json!(sequence.then_some(self.studio.timeline_options));
     view["storyboard"] = self.storyboard_state(cx);
+    self.describe_observer(&mut view);
     view["timeline_collapsed"] = json!(sequence.then_some(self.timeline_collapsed()));
     view["playback_options"] = json!(sequence.then_some(self.studio.playback_options));
     view["playback_resolution"] = json!(sequence.then_some(self.studio.playback_resolution));
@@ -1279,7 +1280,12 @@ impl Review {
         });
         capabilities["playback_stats"] = Self::playback_capabilities();
         capabilities["playback_resolution"] = json!(["auto", "full", "half", "quarter"]);
+        capabilities["perspectives"] = json!(["camera", "canvas", "scene"]);
+        capabilities["timeline_modes"] = json!(["tracks", "shots", "shot"]);
+        capabilities["observer"] = json!({"zoom":[0.15,10],"pan":[-4,4],"pitch_deg":[-89,89],"yaw_deg":true,"spread":true,"camera_inset":true,"guides":true,"reset":true});
         capabilities["timeline_options"] = true.into();
+        capabilities["shot_ms"] =
+          json!({"origin":"dominant_start","end":"exclusive","shot_id":"optional"});
         capabilities["timeline_collapsed"] = true.into();
         capabilities["fixed_playhead"] = true.into();
         capabilities["playback_options"] = true.into();
@@ -1349,6 +1355,7 @@ impl Review {
         capabilities["library_scopes"] = json!(["in_cut", "all", "files", "layers", "program"]);
         capabilities["media_pool_actions"] = json!([
           "storyboard",
+          "shot_inputs",
           "skim",
           "open_skim",
           "reveal",

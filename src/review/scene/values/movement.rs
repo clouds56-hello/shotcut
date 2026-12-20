@@ -153,6 +153,11 @@ impl Slide {
 
 impl Review {
   fn move_plane(&self, id: &str) -> Result<Plane, String> {
+    if self.external_lens().is_some() {
+      return Err(
+        "Switch to Camera to move a layer. Dragging here moves only the observer.".into(),
+      );
+    }
     if self.monitor_view() != View::Program
       || self.tape.layers.pin_preview.is_some()
       || self.mesh.is_some()
@@ -181,6 +186,7 @@ impl Review {
     self.tape.layers.move_id.is_some()
       && self.tape.layers.move_id.as_deref() == self.scene_target()
       && self.monitor_view() == View::Program
+      && self.external_lens().is_none()
       && self.tape.layers.pin_preview.is_none()
       && self.mesh.is_none()
       && self.active_panels().inspector

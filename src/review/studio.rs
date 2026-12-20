@@ -14,6 +14,7 @@ pub(super) use browser::{
 pub(super) use inspector::Section;
 mod jobs;
 mod monitor;
+pub(super) mod observer;
 mod overlap;
 mod program;
 mod readout;
@@ -87,6 +88,8 @@ pub(super) struct Studio {
   pub(super) hide_preview_marks: bool,
   pub(super) hide_preload_indicators: bool,
 
+  navigation: observer::Navigation,
+  pub(super) views: std::collections::BTreeMap<String, observer::Settings>,
   view: View,
   previous: Option<View>,
   details: bool,
@@ -103,6 +106,7 @@ pub(super) struct Studio {
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum MonitorTarget {
   Clip,
+  Shot(usize),
   Marks,
   Join(usize),
 }
@@ -114,6 +118,13 @@ struct MonitorPass {
 }
 
 impl Studio {
+  pub(super) fn looped_shot(&self) -> Option<usize> {
+    match self.audition.as_ref()?.target {
+      MonitorTarget::Shot(row) => Some(row),
+      _ => None,
+    }
+  }
+
   pub(super) fn looped_join(&self) -> Option<usize> {
     match self.audition.as_ref()?.target {
       MonitorTarget::Join(row) => Some(row),
@@ -326,6 +337,7 @@ impl Review {
       && self.tape_duration() > 0
       && (self.comparing_versions()
         || self.output_comparison().is_some()
+        || self.external_lens().is_some()
         || self.timeline_resolution() != PlaybackResolution::Auto
         || !self.tape.recipe.is_empty()
         || self.studio.audition.is_some()
@@ -420,7 +432,11 @@ impl Review {
       return;
     }
     let time = self.tape_position();
-    let rate = self.transport_rate();
+    let rate = if self.studio.deferred_play {
+      1.
+    } else {
+      self.transport_rate()
+    };
     self.prepare_monitor_view(view);
     if self.use_monitor() {
       self.open_monitor(time, rate, cx);
@@ -509,6 +525,9 @@ impl Review {
           )
           .into_any_element(),
       );
+    }
+    if self.external_lens().is_some() && m.failed.is_none() {
+      return Some(self.observer_surface(width, m, cx).into_any_element());
     }
     let image = match (&m.failed, &m.image) {
       (Some(e), _) => player_message(e.clone()),
@@ -676,6 +695,7 @@ impl Review {
         },
         cache,
         self.music.settings().ok().flatten(),
+        self.monitor_lens(rate),
       ))
     };
     match build() {
@@ -711,7 +731,11 @@ impl Review {
   pub(super) fn pause_monitor(&mut self, cx: &mut Context<Self>) {
     self.clear_monitor_audition();
     self.studio.deferred_play = false;
-    let sharpen = self.output_comparison().is_some()
+    let sharpen = self.external_lens().is_some()
+      || self.studio.monitor.as_ref().is_some_and(|m| {
+        m.observing() && m.report.width < self.timeline_resolution().width(1., false)
+      })
+      || self.output_comparison().is_some()
       || self.layer_comparison().is_some()
       || self.paired_versions()
       || self.picking_layer()
@@ -737,6 +761,7 @@ impl Review {
   }
 
   pub(super) fn poll_monitor(&mut self, cx: &mut Context<Self>) -> bool {
+    let inspecting = self.external_lens().is_some();
     let Some(m) = &mut self.studio.monitor else {
       return false;
     };
@@ -756,6 +781,7 @@ impl Review {
       self.open_monitor(t, 1., cx);
       return true;
     }
+    let playing = m.rate != 0.;
     match m.poll(self.offscreen, self.muted, cx) {
       Ok(false) => return true,
       Ok(true) if m.end && m.rate != 0. => {
@@ -780,6 +806,11 @@ impl Review {
               // to the exclusive edge could select the next shot.
               self.studio.audition = None;
               m.pause();
+              if inspecting {
+                let t = m.time;
+                self.refresh_paused_frame(t, cx);
+                return true;
+              }
               self.update_monitor_position();
               cx.notify();
               return true;
@@ -811,6 +842,14 @@ impl Review {
         self.studio.audition = None;
         self.studio.error = Some(e);
       }
+    }
+    // A last-frame perspective change may arrive after the final video
+    // block has been queued. Resolve it on the exact stopped frame, then
+    // retain that frame for interactive inspection just like manual pause.
+    if inspecting && playing && m.rate == 0. && m.failed.is_none() {
+      let t = m.time;
+      self.refresh_paused_frame(t, cx);
+      return true;
     }
     self.update_monitor_position();
     cx.notify();

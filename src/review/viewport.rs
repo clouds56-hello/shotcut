@@ -93,6 +93,18 @@ impl ZoomMemory {
 impl Viewport {
   pub(super) const MIN_SPAN: u64 = 1_000;
 
+  // A shot can last less than the usual minimum interactive zoom. Its
+  // projected window must never include frames owned by a neighboring cut.
+  pub(super) fn interval(duration: u64, range: std::ops::Range<u64>) -> Self {
+    debug_assert!(!range.is_empty() && range.end <= duration);
+    Self {
+      duration,
+      start: range.start,
+      span: range.end - range.start,
+      pin: None,
+    }
+  }
+
   pub(super) fn fit(duration: u64) -> Self {
     Self {
       duration,

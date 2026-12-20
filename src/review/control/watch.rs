@@ -251,10 +251,25 @@ fn view_token(state: &Value) -> String {
     ))
   };
   let fixed = view["fixed_playhead"] == true;
-  if state["playing"] == true
-    && (fixed || view["layer_alpha"].is_object() || view["layer_continuity"].is_object())
+  let playing = state["playing"] == true;
+  let sample = view["shot"].is_object() || view["observer"].is_object();
+  if sample
+    || (playing
+      && (fixed || view["layer_alpha"].is_object() || view["layer_continuity"].is_object()))
   {
     let mut stable = view.clone();
+    // An observer gesture or shot boundary is a view change. Intermediate
+    // frame projections and clock ticks belong to the transport.
+    if let Some(shot) = stable.get_mut("shot").and_then(Value::as_object_mut) {
+      shot.remove("local_ms");
+    }
+    if let Some(observer) = stable.get_mut("observer").and_then(Value::as_object_mut) {
+      observer.remove("displayed");
+      observer.remove("frame_matches");
+    }
+    if !playing {
+      return token(&stable);
+    }
     if fixed {
       stable["viewport"] = Value::Null;
     }
@@ -335,6 +350,24 @@ fn playback_token(state: &Value) -> String {
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  #[test]
+  fn observer_watch_ignores_clock_ticks_but_follows_viewpoint_and_shot_changes() {
+    let mut state = json!({"playing":true,"view":{
+      "perspective":"scene","timeline_mode":"shot",
+      "shot":{"shot_id":"first","local_ms":20},
+      "observer":{"yaw_deg":12,"displayed":{"at_ms":20,"layers":[]}}
+    }});
+    let start = view_token(&state);
+    state["view"]["shot"]["local_ms"] = json!(53);
+    state["view"]["observer"]["displayed"] = json!({"at_ms":53,"layers":[{"track":2}]});
+    assert_eq!(view_token(&state), start);
+    state["view"]["observer"]["yaw_deg"] = json!(31);
+    let moved = view_token(&state);
+    assert_ne!(moved, start);
+    state["view"]["shot"]["shot_id"] = json!("second");
+    assert_ne!(view_token(&state), moved);
+  }
 
   #[test]
   fn playing_motion_skips_frame_locations_but_reports_changes_and_pauses() {

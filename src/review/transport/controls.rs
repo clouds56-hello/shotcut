@@ -6,6 +6,7 @@ pub(in crate::review) struct TransportBar {
   rate: f32,
   accent: u32,
   width: f32,
+  replay: bool,
   pub steps: bool,
 }
 
@@ -34,6 +35,7 @@ impl TransportBar {
       rate,
       accent,
       width: (free / count).floor().clamp(20., 32.),
+      replay: false,
       steps,
     }
   }
@@ -48,6 +50,7 @@ impl TransportBar {
   ) -> Stateful<Div> {
     let active = matches!(command, Transport::Reverse) && self.rate < 0.
       || matches!(command, Transport::Forward) && self.rate > 0.;
+    let restart = self.replay && matches!(command, Transport::Forward | Transport::Toggle);
     let color = if !enabled {
       0x676d74
     } else if active
@@ -102,7 +105,11 @@ impl TransportBar {
       .items_center()
       .rounded(px(3.))
       .when(active, |b| b.bg(rgb(SELECTED)))
-      .child(symbol(command, self.rate != 0., color))
+      .when_else(
+        restart,
+        |b| b.child(Icon::PlayFromStart.glyph(color).size(px(20.))),
+        |b| b.child(symbol(command, self.rate != 0., color)),
+      )
       .when_some(underline, |button, tint| {
         button.child(
           div()
@@ -138,16 +145,24 @@ impl Review {
     let ready = self.snapshot.ready;
     let playing = rate != 0.;
     let mut actions = Vec::with_capacity(7);
-    let bar = if self.dual_view() {
+    let mut bar = if self.dual_view() {
       TransportBar::dual((width - px(2.)) * 0.5, rate, ACCENT)
     } else {
       TransportBar {
         rate,
         accent: ACCENT,
         width: if width < px(500.) { 28. } else { 32. },
+        replay: false,
         steps: width >= px(640.),
       }
     };
+    bar.replay = !playing
+      && if self.preview.is_some() {
+        // A source can end in the middle of a sequence, including a dissolve.
+        self.tape_position() == self.tape_duration() && self.tape_duration() > 0
+      } else {
+        at_end
+      };
     if self.preview.is_some() {
       let points = self.edit_points().unwrap_or_default();
       let steps = bar.steps;
@@ -176,7 +191,11 @@ impl Review {
         (
           "play-forward",
           Forward,
-          "Play forward    L · Repeat for 2× or 4×",
+          if bar.replay {
+            "Play from start    Space or L"
+          } else {
+            "Play forward    L · Repeat for 2× or 4×"
+          },
           ready,
         ),
       ]);

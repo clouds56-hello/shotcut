@@ -76,6 +76,29 @@ fn overlap_keeps_source_and_framing_on_the_requested_layer() {
 }
 
 #[test]
+fn realtime_preview_keeps_both_edges_and_the_midpoint_of_an_overlap() {
+  let p = plan(Path::new("video.mp4"));
+  for change in [2100, 2350, 2600] {
+    assert!(!p.same_preview_inputs(change - 1, change));
+    assert!(p.same_preview_inputs(change, change + 1));
+  }
+  assert!(p.same_preview_inputs(0, 50));
+  let mut p = p;
+  let stage: crate::scene::Stage = serde_json::from_value(serde_json::json!({
+    "tracks": [{"id":"flash","placements":[
+      {"id":"a","start_ms":33,"end_ms":66,"source":{"kind":"solid","color":[1,0,0,1]}},
+      {"id":"b","start_ms":66,"end_ms":133,"source":{"kind":"solid","color":[0,1,0,1]}}
+    ]}]
+  }))
+  .unwrap();
+  p.recipe.scene = Some(stage.into());
+  assert!(!p.same_preview_inputs(0, 33));
+  assert!(!p.same_preview_inputs(33, 66));
+  assert!(p.same_preview_inputs(66, 100));
+  assert!(!p.same_preview_inputs(100, 133));
+}
+
+#[test]
 fn following_original_and_framing_switch_inputs_on_the_timeline_join() {
   let plan = plan(Path::new("video.mp4"));
   for t in [2099, 2100, 2349, 2350, 2599, 2600] {

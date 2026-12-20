@@ -155,6 +155,10 @@ impl Review {
       .when(self.project.is_none(), |bar| {
         bar.child(self.timeline_panel_button(cx))
       })
+      .when(
+        self.preview.is_some() && !self.comparing_versions() && !self.comparison.active(),
+        |bar| bar.child(self.timeline_modes(width, cx)),
+      )
       .child(
         div()
           .id("compact-shot")

@@ -257,6 +257,18 @@ Mark a two-second section on the timeline. Press **Q** to switch to Source and s
 
 These controls change the selection only. They leave the edit and its history intact.
 
+### Follow a shot outside the camera
+
+Use the three controls at the upper left of the sequence viewer. Play, pause and seek work in all three views.
+
+- **Camera** shows the finished frame.
+- **Canvas** shows the area around the teal frame. A single cropped recording shows the source beyond the crop, including the roll angle. In a spatial scene you can see surfaces extending beyond the picture. Drag to pan.
+- **Scene** shows the camera, its field of view and the layers it sees. Drag to orbit, Shift-drag to pan and scroll or pinch to zoom. The layers button separates screen graphics for inspection. World layers keep their actual depth. Option-click to select a layer, then repeat to cycle through overlapping bounds.
+
+Drag the Camera inset to move it or click it to return to the finished frame. Use ⇧G for observer tools, shot framing guides and viewing angles, ⌥G for guides and ⌘0 to reset your position. These are local preferences for the sequence. They leave drafts, revisions and exports unchanged.
+
+The controls at the left of the timeline switch between **Tracks**, **Shots** and **Shot detail**. Scroll through the shot cards, click to jump or double-click to see one shot's source, layers, keys and audio on a local ruler. Playback continues into the next shot. Click the loop icon beside the shot number to replay just that shot. Use the input count to open its source list alongside the picture. A layer spanning more than one shot retains its timing. The [agent controls](docs/agent.md#inspect-the-sequence-from-outside-the-camera) follow the same sequence clock.
+
 ### Inspect the timeline
 
 - Switch between thumbnails and list view in **Media Pool**. Press ⌘F to search for a shot ID, filename or clip metadata. Escape clears the pool search. Filtering leaves the edit, playhead and clip filters intact.

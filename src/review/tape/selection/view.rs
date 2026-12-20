@@ -161,7 +161,7 @@ impl Review {
     &self,
     width: Pixels,
     cx: &Context<Self>,
-  ) -> Div {
+  ) -> (Div, Option<Div>) {
     use TimelineMarks::*;
     let range = self.timeline_play_range();
     let (start, end) = self.tape.mark_edges();
@@ -211,7 +211,9 @@ impl Review {
         "Mark Out    O     Go to Out    ⇧O     Clear Out    ⌥O",
         Out {},
       ));
-    let Some(range) = range else { return bar };
+    let Some(range) = range else {
+      return (bar, None);
+    };
     let frames = self.tape.frame_grid().preview(range.clone()).count();
     let duration = format_time(range.end - range.start);
     let tip = format!(
@@ -234,7 +236,11 @@ impl Review {
     let zoom = zoom.child(self.measure_monitor("timeline-range-zoom"));
     let active = self.marked_playback();
     let looping = active == Some(Audition::Loop);
-    bar
+    let actions = div()
+      .flex()
+      .flex_none()
+      .items_center()
+      .gap(px(2.))
       .child(zoom)
       .child(control(
         "timeline-play",
@@ -260,7 +266,31 @@ impl Review {
         false,
         "Clear timeline marks    ⌥X",
         Clear {},
-      ))
+      ));
+    if width >= px(725.) {
+      return (bar.child(actions), None);
+    }
+    // Don't displace the timeline ruler or narrow the navigator when
+    // marking a selection in a small window.
+    let details = div()
+      .flex()
+      .items_center()
+      .h(px(27.))
+      .gap_2()
+      .px_2()
+      .text_size(px(11.))
+      .bg(rgb(0x29251e))
+      .text_color(rgb(MARK_COLOR))
+      .child("Marked range")
+      .child(timecode(format!(
+        "{} – {}",
+        format_time(range.start),
+        format_time(range.end)
+      )))
+      .child(format!("{frames} frames"))
+      .child(div().flex_1())
+      .child(actions);
+    (bar, Some(details))
   }
 }
 

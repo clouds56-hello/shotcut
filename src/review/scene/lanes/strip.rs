@@ -27,11 +27,8 @@ impl Strip {
     width: f32,
     height: f32,
   ) -> Self {
-    let entries = &track.placements;
-    let start = entries.partition_point(|p| p.end_ms <= view.start());
-    let end = entries.partition_point(|p| p.start_ms < view.end());
-    let count = end.saturating_sub(start);
-    let mut grid = FrameGrid::new(view, width, ROW_LIMIT.saturating_sub(count));
+    let visible = track.overlapping_indices(&(view.start()..view.end()));
+    let mut grid = FrameGrid::new(view, width, ROW_LIMIT.saturating_sub(visible.len()));
     grid.fill_shots(height);
     Self {
       view,
@@ -39,7 +36,7 @@ impl Strip {
       grid,
       width,
       height,
-      visible: start..end,
+      visible,
     }
   }
 

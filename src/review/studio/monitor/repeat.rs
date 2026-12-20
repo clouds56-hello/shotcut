@@ -14,13 +14,19 @@ pub(super) enum Repeat {
 }
 
 impl Repeat {
+  pub(super) fn spare(span: &Range<u64>, budget: FrameBudget) -> Option<usize> {
+    if span.end.saturating_sub(span.start) > REPLAY_MS {
+      return None;
+    }
+    budget.replay_spare(span)
+  }
+
   pub(super) fn new(playback: &Playback, budget: FrameBudget) -> Self {
     let span = &playback.bounds;
     if !playback.looping || playback.rate != 1. {
       return Self::Once;
     }
-    if playback.time != span.start || span.end - span.start > REPLAY_MS || !budget.fits_replay(span)
-    {
+    if playback.time != span.start || Self::spare(span, budget).is_none() {
       return Self::Stream;
     }
     Self::Buffered {
@@ -117,6 +123,7 @@ mod tests {
       tx.send(Event::Picture(Picture {
         at,
         active: image.clone(),
+        drawing: None,
         coverage: None,
         difference: None,
         other: Some(image.clone()),

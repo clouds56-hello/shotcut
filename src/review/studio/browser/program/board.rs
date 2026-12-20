@@ -4,6 +4,7 @@ use super::*;
 
 #[derive(Default)]
 pub(in crate::review::studio) struct Board {
+  pub(in crate::review::studio::browser) inputs_only: bool,
   pub(in crate::review::studio::browser) filter: Filter,
   pub(in crate::review::studio::browser) chapter: Option<String>,
   section: Option<Menu>,
@@ -60,6 +61,14 @@ impl Filter {
 }
 
 impl Review {
+  pub(in crate::review) fn showing_storyboard_grid(&self) -> bool {
+    self.showing_storyboard() && !self.studio.board.inputs_only
+  }
+
+  pub(in crate::review) fn following_shot_inputs(&self) -> bool {
+    self.board_lookup() && self.studio.board.inputs_only
+  }
+
   pub(in crate::review) fn showing_storyboard(&self) -> bool {
     self.board_lookup()
       && self.preview.is_some()
@@ -83,6 +92,9 @@ impl Review {
     let mut report = json!({"filter":board.filter,"chapter":board.chapter,"menu":board.section,
       "count":self.pool_rows(cx).len(),"total":outline.shots.len(),"shot_id":current.map(|s|&s.shot_id),
       "inputs":current.map_or(0,|s|s.inputs.len()),"reference_sequence_id":outline.reference});
+    if board.inputs_only {
+      report["inputs_only"] = true.into();
+    }
     if self.tape.checks().count() > 0 {
       report["checks"] = json!({"status":self.checks_status(&self.tape),"totals":self.tape.checks().totals(),"shot":self.current_row().and_then(|r|self.tape.checks().row(r))});
     }
@@ -155,6 +167,7 @@ impl Review {
     if !self.board_lookup() {
       self.start_board(cx);
     }
+    self.studio.board.inputs_only = false;
     self.studio.pool_mode = PoolMode::Grid;
     self.studio.scope = Scope::Program;
     self.set_timeline_options(false);
@@ -164,6 +177,70 @@ impl Review {
     self.focus_player(w, cx);
     cx.notify();
     Ok(())
+  }
+
+  pub(in crate::review) fn show_timeline_inputs(
+    &mut self,
+    w: &mut Window,
+    cx: &mut Context<Self>,
+  ) -> Result<(), String> {
+    self.open_storyboard(Filter::All, None, w, cx)?;
+    self.studio.board.inputs_only = true;
+    self.set_timeline_collapsed(false, cx);
+    Ok(())
+  }
+
+  pub(in crate::review) fn shot_inputs_button(
+    &self,
+    count: usize,
+    label: bool,
+    close: bool,
+    cx: &Context<Self>,
+  ) -> Stateful<Div> {
+    let active = self.following_shot_inputs();
+    let (id, icon, tip) = if close {
+      (
+        "shot-inputs-close",
+        Icon::Close,
+        "Return to the Media Pool    Esc",
+      )
+    } else if active {
+      (
+        "shot-inputs",
+        Icon::Layers,
+        "Return to the Media Pool    Esc",
+      )
+    } else {
+      (
+        "shot-inputs",
+        Icon::Layers,
+        "Follow this shot’s inputs beside the viewer",
+      )
+    };
+    let button = icon_button(id, icon, active && !close, tip)
+      .size(px(24.))
+      .when(label, |b| {
+        b.w_auto()
+          .px(px(6.))
+          .gap(px(5.))
+          .text_size(px(11.))
+          .child(if count == 1 {
+            "1 input".to_owned()
+          } else {
+            format!("{count} inputs")
+          })
+      })
+      .on_click(cx.listener(move |v, _, w, cx| {
+        let result = if active {
+          v.return_from_lookup(w, cx)
+        } else {
+          v.show_timeline_inputs(w, cx)
+        };
+        v.finish_navigation(result, w, cx);
+      }));
+    #[cfg(feature = "visual-tests")]
+    let button = button.child(self.measure_monitor(id));
+    button
   }
 
   pub(in crate::review) fn shots_tab(&self, cx: &Context<Self>) -> Option<Stateful<Div>> {
@@ -176,7 +253,7 @@ impl Review {
       .or(p.default_sequence_id.as_ref())
       .or_else(|| p.sequences.first().map(|s| &s.sequence_id))?;
     let name = &self.sequence(seq).ok()?.name;
-    let active = self.showing_storyboard();
+    let active = self.showing_storyboard_grid();
     let enabled =
       !self.comparison.active() && !self.comparing_versions() && !self.notes.composing();
     let tip = if !enabled {
@@ -199,7 +276,7 @@ impl Review {
       tab.opacity(0.4).cursor_default()
     } else {
       tab.on_click(cx.listener(move |v, _, w, cx| {
-        let result = if v.showing_storyboard() {
+        let result = if v.showing_storyboard_grid() {
           v.return_from_lookup(w, cx)
         } else {
           let ready = if v.preview.is_none() {

@@ -112,10 +112,9 @@ fn layer_rows(stage: &Stage, range: Option<std::ops::Range<u64>>) -> Vec<(usize,
     .enumerate()
     .rev()
     .filter(|(_, t)| {
-      range.as_ref().is_none_or(|span| {
-        let i = t.placements.partition_point(|p| p.end_ms <= span.start);
-        !span.is_empty() && t.placements.get(i).is_some_and(|p| p.start_ms < span.end)
-      })
+      range
+        .as_ref()
+        .is_none_or(|span| !t.overlapping(span).is_empty())
     })
     .collect()
 }
@@ -173,9 +172,11 @@ fn band(
 
 impl Review {
   fn tracks_in_view<'a>(&self, stage: &'a Stage) -> Vec<(usize, &'a Track)> {
-    let range = self.studio.tracks.occupied_only.then(|| {
-      let view = self.projected_viewport();
-      view.start()..view.end()
+    let range = self.shot_window().map(|v| v.start()..v.end()).or_else(|| {
+      self.studio.tracks.occupied_only.then(|| {
+        let view = self.projected_viewport();
+        view.start()..view.end()
+      })
     });
     layer_rows(stage, range)
   }
@@ -262,17 +263,31 @@ impl Review {
       return None;
     }
     let rows = self.tracks_in_view(stage);
+    let shot = self.shot_window();
     if rows.is_empty() {
+      if shot.is_some() {
+        return Some(
+          div()
+            .flex_none()
+            .h(px(height))
+            .flex()
+            .items_center()
+            .justify_center()
+            .text_color(rgb(MUTED))
+            .text_size(px(12.))
+            .child("No additional video layers in this shot"),
+        );
+      }
       return Some(self.empty_track_notice(height, cx));
     }
     let tracks = &self.studio.tracks;
     let layout = layout.filtered(
       rows.len(),
-      tracks.occupied_only
+      (tracks.occupied_only || shot.is_some())
         && tracks.video_height == 0
         && tracks.thumbnails != TimelineThumbnails::None,
     );
-    let viewport = self.projected_viewport();
+    let viewport = shot.unwrap_or_else(|| self.projected_viewport());
     let pos = self.scene_time();
     let pixel = |ms| (viewport.fraction(ms) as f32 * width).round();
     let cue = self.revision_layer();
@@ -359,7 +374,8 @@ impl Review {
         let asleep = live && p.surface.pose_at(pos - p.start_ms).opacity == 0.;
         let id = p.id.clone();
         let snapshot = self.comparing_versions();
-        let seek = (snapshot || !live).then_some(p.start_ms);
+        let seek =
+          (snapshot || !live).then_some(shot.map_or(p.start_ms, |v| p.start_ms.max(v.start())));
         let caption = if let Some(name) = self.credited_label(p) {
           name.to_owned()
         } else {

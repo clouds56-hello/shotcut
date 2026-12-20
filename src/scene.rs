@@ -3,6 +3,7 @@
 //! independent sources and can share the same output interval.
 pub(crate) mod assets;
 mod evaluate;
+pub(crate) use evaluate::Projection;
 mod picking;
 #[cfg(test)]
 mod tests;

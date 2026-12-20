@@ -2003,6 +2003,7 @@ fn project_background_replacement_and_playback_use_independent_cursors() {
   }
 }
 
+#[track_caller]
 fn until(v: &Viewer, predicate: impl Fn(&Value) -> bool) -> Value {
   let deadline = Instant::now() + Duration::from_secs(12);
   loop {

@@ -896,6 +896,8 @@ Set either field independently while a sequence is open. Read `state.view.playba
 | `half` | 960 × 540 | 960 × 540 | 1920 × 1080 |
 | `quarter` | 480 × 270 | 480 × 270 | 1920 × 1080 |
 
+In `auto`, a pass started in Canvas, Scene or a single-shot loop uses 640 × 360 for each picture. Switching perspectives in the same pass preserves the decoder resolution and playhead. A new pass uses the current perspective to choose its size. Read `playback_stats.width` for the running pass and `playback_preview.forward_width` for a new one.
+
 Manual modes use the effects monitor. Changing the working size during playback restarts decoding at the current position with the same rate and loop. Pausing a proxy requests a sharp image at the held time. Wait for `settled` before reading that image. The last included picture remains visible at a range's exclusive end. Export jobs and the adjacent source viewer have independent resolutions. While comparing individual cut frames, a resolution change takes effect on return to the timeline and keeps both proposed edges intact.
 
 `state.playback_preview` is null outside a sequence. It reports `kind` (`native`, `monitor` or `cut`), `resolution`, the monitor's planned `forward_width`, `reverse_width` and `still_width`, and the actual `image` and `reference_image` as `[width, height]` or null. During a seek the displayed picture may still belong to the preceding request. A change to the preference wakes `view` and `playback` watchers without changing the edit, history or render status.
@@ -946,6 +948,48 @@ The viewer compares snapshots roughly every 120 ms. Several changes can appear t
 Before a write, you can pass the reviewed timeline's `cursor.timeline` as `if_timeline`. For a note update or resolution, read `{"op":"notes","action":"list"}` and use the individual note's `note_revision` as `if_note`. The `notes` cursor covers the entire topic.
 
 ## Review and transport
+
+### Inspect the sequence from outside the camera
+
+Use `view` on an open sequence. The three perspectives follow one playhead, including during playback. `camera` shows the edited picture. `canvas` shows the area around its frame. `scene` gives the observer an independent position from which to see the camera, layers and the current shot's path. The Camera inset is the Program picture sampled at the same time.
+
+```json
+{"op":"view","perspective":"canvas","timeline_mode":"shots"}
+{"op":"view","perspective":"scene","observer":{"yaw_deg":48,"pitch_deg":20,"pan":[-0.05,0],"zoom":1.25}}
+{"op":"view","observer":{"spread":true,"guides":true,"camera_inset":true}}
+{"op":"transport","action":"play"}
+{"op":"view","perspective":"camera"}
+{"op":"transport","action":"pause"}
+```
+
+Drag in Canvas to pan. Drag in Scene to orbit. Shift-drag or middle-drag to pan in either view. Scroll or pinch to zoom around the pointer. Option-click a projected plane to inspect it. Repeat to cycle through overlapping plane bounds. Drag the Camera inset to reposition it or click to return to Camera. In Scene, select a track number in the World or Screen group for direct inspection. The legend shows counts when the monitor is narrow. Shift-G opens observer tools, including Front, Side and Top in Scene. Option-G toggles guides. Command-0 or the reset button restores the current observer's position. Use `{"op":"view","observer":{"reset":true}}` for the same action. Each sequence remembers its perspective, separate Canvas and Scene positions, guides, inset and timeline layout in the local workspace. Changing these values advances the viewer command revision. It leaves the timeline ID, edit history, drafts and export unchanged.
+
+The observer accepts zoom from 0.15 to 10 and pan in fractions of the viewing rectangle from −4 to 4 along each axis. Positive pan moves the image right and down. Set `observer.inset_position` to `[x,y]` in the available monitor space from `[0,0]` at top left to `[1,1]` at bottom right. The position applies to both outside views. Scene accepts yaw in degrees, elevation from −89 to 89 degrees and `spread` to separate screen layers for inspection. Only world planes have authored depth. Screen graphics follow the taking camera. With spacing enabled, a line connects each separated plane to its original corner. The plane's `inspection_offset` is its temporary displacement in observer image fractions. Its `projection` includes that offset. World layers and V1 stay in place. For a flat source the camera represents the actual source crop and roll. A baked picture provides no geometry behind its pixels.
+
+Scene fits the camera path and visible world surfaces over the shot before applying the observer zoom. The gold wireframe marks the taking camera, teal marks its frame, coral traces its movement and violet marks the focus plane when distinct and active. With Shift-G open, gold and coral corners show the first and last framing within the shot, including zoom-only moves. Corners coinciding with the current frame are omitted. A flat crop also has these marks in Canvas. The external view shows individual surfaces. Check the Camera inset for final grading, lens blur and the exact composite. During a dissolve Canvas shows the blended V1 picture.
+
+Read `state.view.observer.displayed` for the sampled time, lens, camera, normalized gate corners and projected planes on the current frame. A plane's `track` starts at 1. Its `world` flag distinguishes scene geometry from screen graphics. Check `state.view.observer.frame_matches` before using the displayed geometry for the requested time and lens. It is false while a seek holds the previous sample or a prior projection is still in flight. A paused `wait` settles the latest request. At the exclusive end of a sequence the playhead stays at the end and `displayed.at_ms` is the last included millisecond.
+
+At normal speed the player reads independent layer movies and pictures in parallel. When playback falls behind it can skip up to two overdue preview samples at a time within a shot. The monitor counts these in `state.playback_stats.skipped`. Paused seeks, frame steps, comparisons, loops and exports retain their original sampling.
+
+### Navigate by shot
+
+The timeline switches between `tracks` for full editing, `shots` for a row of Program pictures above the time-proportional cut and `shot` to follow the current shot. Click a card to visit its beginning or double-click to follow it. Scroll the cards while paused to browse without seeking. When a shot guide has chapter names, click a chapter on the proportional strip to jump to its first shot. Separate appearances of the same chapter stay separate. Narrow chapter cells use the first shot number. Hover on the time strip to read the shot title and position without seeking. In Shot detail the pointer shows both local and sequence times. The local ruler starts at zero. Click near a Camera or Speed diamond to land on the exact key. Scrub the ruler or another lane for continuous time. Playback crosses cuts and updates the displayed layers. A caption or piece of music spanning a cut keeps its original clock and remains a single placement.
+
+```json
+{"op":"view","timeline_mode":"shot"}
+{"op":"seek","shot_id":"turn","shot_ms":200}
+{"op":"media_pool","action":"shot_inputs"}
+{"op":"seek","shot_ms":0}
+{"op":"media_pool","action":"back"}
+{"op":"view","timeline_mode":"tracks"}
+```
+
+Click the input count to follow a shot's inputs in the Media Pool beside the viewer. This leaves the time ruler and tracks in place. The panel follows cuts, including jumps, playback and scrubbing. Click a row to inspect its source and placement. The full shot browser remains available from the top Shots tab. Esc or `media_pool.back` returns to the prior pool. `state.view.storyboard.inputs_only` reports this compact layout. Opening the mixer or timeline options switches to Tracks.
+
+Use the loop icon beside the shot number to repeat its visible interval in any perspective. Click it again or pause to stop. Existing timeline marks stay in place. Send `{"op":"transport","action":"loop_shot"}` for the current shot, or add a `shot_id` to start another one. Repeating the same request keeps the loop running. Read `state.view.shot.looping` and `state.effects.loop` for the active interval. Loops up to 1.5 seconds can reuse matching pictures within a 96 MiB replay budget. Switching back to Camera reuses the output from a cached pair. Changing the projection resumes rendering at the first affected frame.
+
+Read `state.view.shot` for the current ID, one-based number, `start_ms`, exclusive `end_ms`, `duration_ms` and `local_ms`. The shot modes also report input and camera key counts, track numbers and placements extending across a cut. A transition belongs to the shot that dominates the blend at each instant. The incoming and outgoing sources may both contribute to the picture. `shot_ms` is an offset on the edited clock, including holds and speed changes. It must be smaller than the shot duration. Omit `shot_id` for the current shot.
 
 Use `{"op":"view","timeline_collapsed":true}` in a sequence to keep the picture, Media Pool and Inspector above a full-length scrub bar. Read `state.view.timeline_collapsed` for the current setting. Send `false` to restore the tracks. Track zoom, the fixed playhead, audio and edit history are independent of this preference. The full-length bar always seeks, including on cuts shorter than the minimum zoom span. Opening the mixer or either timeline or playback options restores the tracks. Requests to collapse and open one of those tools together fail before applying any change. A cut comparison temporarily needs the expanded tracks.
 

@@ -6,6 +6,9 @@ use crate::decisions::Decision;
 #[derive(Clone, Copy)]
 pub(super) enum Icon {
   Layers,
+  Scene,
+  Inset,
+  Shot,
   PickLayer,
   MoveLayer,
   Mesh,
@@ -298,6 +301,9 @@ impl Icon {
         glyph!("M10 2v16 M2 10h16 M7 5l3-3 3 3 M7 15l3 3 3-3 M5 7l-3 3 3 3 M15 7l3 3-3 3")
       }
       Self::PickLayer => glyph!("M3 8V3h5 M12 3h5v5 M3 12v5h5 M8 8l9 4-4 1-1 4z M13 13l4 4"),
+      Self::Scene => glyph!("M10 1.5L18 6v8l-8 4.5L2 14V6z M2 6l8 4.5L18 6 M10 10.5v8"),
+      Self::Inset => glyph!("M2 4h16v12H2z M10 9h6v5h-6z"),
+      Self::Shot => glyph!("M2 7V3h4 M14 3h4v4 M18 13v4h-4 M6 17H2v-4 M8 6.5l5 3.5-5 3.5z"),
       Self::Layers => glyph!("M2 6l8-4 8 4-8 4z M2 10l8 4 8-4 M2 14l8 4 8-4"),
       Self::MotionLibrary => glyph!("M2 13V2h11 M5 16V5h11 M8 8h10v10H8z M8 8l10 10 M8 18L18 8"),
       Self::Mesh => {

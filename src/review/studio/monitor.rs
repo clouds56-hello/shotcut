@@ -2,6 +2,7 @@
 //! monitor interrupts its decoders, including a producer waiting for the UI.
 use super::*;
 use difference::Difference;
+mod observer;
 mod pairs;
 mod preload;
 mod repeat;
@@ -31,6 +32,7 @@ enum Event {
 #[derive(Clone)]
 struct Picture {
   at: u64,
+  drawing: Option<Arc<render::observer::Drawing>>,
   active: Arc<gpui::RenderImage>,
   coverage: Option<Arc<render::Coverage>>,
   difference: Option<Difference>,
@@ -92,6 +94,8 @@ pub(in crate::review) fn display_image(
 }
 
 pub(super) struct Monitor {
+  observer: Option<observer::Control>,
+  pub drawing: Option<Arc<render::observer::Drawing>>,
   pub time: u64,
   pub rate: f32,
   pub coverage: Option<Arc<render::Coverage>>,
@@ -162,11 +166,26 @@ impl Monitor {
     playback: Playback,
     cache: PathBuf,
     settings: Option<music::MusicSettings>,
+    lens: Option<render::observer::Lens>,
   ) -> Self {
     let paired = plans.1.is_some();
-    let width = playback.resolution.width(playback.rate, paired);
-    let budget = FrameBudget::new(width, paired);
+    // Let a normal Program stream enter and leave an observer without
+    // restarting audio or discarding the current decoder and prefetched cut.
+    let inspecting = lens.is_some();
+    let switchable = playback.sequence && playback.rate != 0. && !playback.looping;
+    let (observer, mut external) = lens
+      .or_else(|| switchable.then(Default::default))
+      .filter(|_| !paired && view == View::Program)
+      .map(|lens| observer::connect(lens, playback.rate == 0.))
+      .unzip();
+    let width = playback
+      .resolution
+      .width(playback.rate, paired || inspecting);
+    let budget = FrameBudget::new(width, paired || external.is_some());
     let repeat = match Repeat::new(&playback, budget) {
+      // The observer worker handles its own short replays so a drag can
+      // switch projections in the middle of a pass.
+      Repeat::Buffered { .. } if inspecting => Repeat::Stream,
       // A short buffered loop could replay a removed render indefinitely.
       Repeat::Buffered { .. } if plans.1.as_ref().is_some_and(|r| r.output_clock().is_some()) => {
         Repeat::Stream
@@ -174,11 +193,21 @@ impl Monitor {
       other => other,
     };
     let streaming = matches!(repeat, Repeat::Stream);
+    if streaming
+      && let Some(spare) = Repeat::spare(&playback.bounds, budget)
+      && let Some(camera) = external.as_mut()
+    {
+      camera.buffer_loop(playback.bounds.start, spare);
+    }
     let Playback {
       time, rate, bounds, ..
     } = playback;
     // Give a long loop up to a second to seek and warm its next pass.
-    let (tx, rx) = mpsc::sync_channel(budget.queue_len(streaming));
+    let (tx, rx) = mpsc::sync_channel(if external.is_some() {
+      budget.queue_len(streaming).min(2)
+    } else {
+      budget.queue_len(streaming)
+    });
     let stop = Arc::new(AtomicBool::new(false));
     let cancel = stop.clone();
     let reverse = rate < 0.;
@@ -199,7 +228,7 @@ impl Monitor {
     let pairs = (paired && rate == 0.)
       .then(|| pairs::Cache::for_stills(previous.and_then(|m| m.pairs.as_ref()), width, budget));
     let paused = pairs.clone();
-    let single = plans.1.is_none() && span == (0..plans.0.timeline.duration_ms());
+    let single = !inspecting && plans.1.is_none() && span == (0..plans.0.timeline.duration_ms());
     let idle = rate == 0. && single;
     let previous = previous.filter(|_| idle);
     let prepared = previous.and_then(|m| m.preload.claim(t, view, width));
@@ -222,6 +251,11 @@ impl Monitor {
         } else {
           None
         };
+        if rate == 0.
+          && let Some(camera) = external.as_ref()
+        {
+          return camera.still(&plan, width, t, &cancel, send);
+        }
         if rate == 0. {
           // Coalesce scrubs before opening a decoder.
           if priority.is_none() && prepared.is_none() {
@@ -264,6 +298,7 @@ impl Monitor {
           };
           Ok(Picture {
             at,
+            drawing: None,
             difference: None,
             active: display_image(active)?,
             coverage: None,
@@ -323,6 +358,23 @@ impl Monitor {
           }
           return Ok(());
         }
+        // Keep one renderer for this immutable plan. Rewinding a short
+        // shot or a reverse block should not rebuild its Metal pipelines,
+        // validate every asset or reopen static artwork.
+        let mut projection = match external.take() {
+          Some(worker) => Some((worker, render::observer::Viewer::new(&plan, width)?)),
+          None => None,
+        };
+        let mut stream =
+          |range: Range<u64>, sink: &mut dyn FnMut(Picture) -> Result<(), String>| {
+            if let Some((camera, viewer)) = projection.as_mut() {
+              camera.stream(&plan, viewer, range, &cancel, stats, sink)
+            } else {
+              render::stream(&plan, clock(range), width, view, &cancel, stats, |at, f| {
+                sink(picture(at, f)?)
+              })
+            }
+          };
         if rate == 1. {
           // Preparing a long source tape in full can delay the first picture
           // by minutes. Stay one audio block ahead of the bounded video queue.
@@ -347,23 +399,15 @@ impl Monitor {
                 }
               });
               let mut until = 0;
-              render::stream(
-                plan,
-                clock(start_at..span.end),
-                width,
-                view,
-                cancel,
-                stats,
-                |at, f| {
-                  if at >= until {
-                    let (path, start, end) =
-                      reader.recv().map_err(|_| "Audio worker stopped.")??;
-                    send(Event::Audio(path, start))?;
-                    until = end;
-                  }
-                  send(Event::Picture(picture(at, f)?))
-                },
-              )
+              stream(start_at..span.end, &mut |image| {
+                let at = image.at;
+                if at >= until {
+                  let (path, start, end) = reader.recv().map_err(|_| "Audio worker stopped.")??;
+                  send(Event::Audio(path, start))?;
+                  until = end;
+                }
+                send(Event::Picture(image))
+              })
             })
           };
           pass(t)?;
@@ -378,18 +422,10 @@ impl Monitor {
           while end > span.start && !cancel.load(Ordering::Acquire) {
             let start = clock(span.start..end).reverse_block_start(budget.reverse_frames());
             let mut block = Vec::new();
-            render::stream(
-              &plan,
-              clock(start..end),
-              width,
-              view,
-              &cancel,
-              stats,
-              |at, f| {
-                block.push(picture(at, f)?);
-                Ok(())
-              },
-            )?;
+            stream(start..end, &mut |image| {
+              block.push(image);
+              Ok(())
+            })?;
             for pair in block.into_iter().rev() {
               send(Event::Picture(pair))?
             }
@@ -397,15 +433,7 @@ impl Monitor {
           }
           Ok(())
         } else {
-          render::stream(
-            &plan,
-            clock(t..span.end),
-            width,
-            view,
-            &cancel,
-            stats,
-            |at, f| send(Event::Picture(picture(at, f)?)),
-          )
+          stream(t..span.end, &mut |image| send(Event::Picture(image)))
         }
       };
       let result = run();
@@ -423,6 +451,8 @@ impl Monitor {
       }
     });
     Self {
+      observer,
+      drawing: None,
       time,
       rate,
       image: None,
@@ -455,7 +485,15 @@ impl Monitor {
   }
   pub fn retain_matching_images(&mut self, old: &mut Self, cx: &mut App) {
     match (self.frames, old.frames) {
-      (None, None) if self.layer_filter == old.layer_filter => self.image = old.image.take(),
+      (None, None) if self.layer_filter == old.layer_filter => {
+        self.image = old.image.take();
+        // Hold the whole displayed pair through a scrub or pause. The new
+        // observer replaces both images and the guides atomically.
+        if self.observing() && old.observing() && old.drawing.is_some() {
+          self.drawing = old.drawing.take();
+          self.other_image = old.other_image.take();
+        }
+      }
       (Some(new), Some(previous)) if old.failed.is_none() => {
         let mut images = [old.image.take(), old.other_image.take()];
         for (slot, key) in [&mut self.image, &mut self.other_image]
@@ -493,6 +531,7 @@ impl Monitor {
   }
 
   pub fn drop_images(&mut self, cx: &mut App) {
+    self.drawing = None;
     for image in [
       self.image.take(),
       self.other_image.take(),
@@ -511,6 +550,9 @@ impl Monitor {
     }
   }
   pub fn pause(&mut self) {
+    if self.failed.is_none() && self.wait_for_observer() {
+      return;
+    }
     if self.rate != 0. && self.failed.is_none() && !self.pending {
       let _ = self.preload.paused_at.set(self.time);
     }
@@ -536,6 +578,15 @@ impl Monitor {
       let dt = now.duration_since(start).as_secs_f64() * 1000. * self.rate as f64;
       (t as f64 + dt).max(0.) as u64
     });
+    // Only the ordinary forward Program and its outside views follow a
+    // shared realtime deadline. A loop may already be preparing another pass.
+    let pacing = self.rate == 1. && matches!(self.repeat, Repeat::Once) && self.observing();
+    if pacing
+      && self.clock.is_some()
+      && let Some(control) = &self.observer
+    {
+      control.due(target);
+    }
     if self.drained {
       if (self.rate > 0. && target >= self.bounds.end)
         || (self.rate < 0. && target <= self.bounds.start)
@@ -587,22 +638,34 @@ impl Monitor {
     }
     if let Some(Picture {
       at,
+      drawing,
       active,
       other,
       coverage,
       difference,
     }) = latest
     {
+      // Orbiting a paused frame changes only the external texture. Keep
+      // the same inset in GPUI's cache across pointer events.
+      if self.image.as_ref().is_some_and(|p| Arc::ptr_eq(p, &active)) {
+        self.image = None;
+      }
       self.drop_images(cx);
       self.coverage = coverage;
       self.difference = difference;
       self.image = Some(active);
       self.other_image = other;
+      self.drawing = drawing;
       // A sharper paused frame has its own decode latency. The previous
       // playback report is read-only while this monitor is stopped.
       if self.rate == 1.
         && let Some(meter) = &mut self.report.cadence
       {
+        if pacing && !self.pending {
+          use render::clock::frame_at;
+          let missed = frame_at(at).saturating_sub(frame_at(self.time) + 1);
+          skipped = skipped.max(missed);
+        }
         meter.present(now, at, skipped);
       }
       if self.rate != 0. {
@@ -618,6 +681,9 @@ impl Monitor {
         }
         if changed || self.clock.is_none() || target.abs_diff(at) > cadence::LATE_MS {
           self.clock = Some((now, at));
+          if pacing && let Some(control) = &self.observer {
+            control.due(at);
+          }
           if let Some((a, offset)) = &self.audio {
             a.seek(at.saturating_sub(*offset));
             if !a.play() {

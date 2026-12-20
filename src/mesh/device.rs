@@ -35,6 +35,7 @@ const _: () = assert!(size_of::<Packet>() == 36);
 unsafe extern "C" {
   fn mesh_create(source: *const u8, length: usize, w: u32, h: u32) -> *mut c_void;
   fn mesh_release(object: *mut c_void);
+  fn mesh_texture_bytes(object: *mut c_void) -> usize;
   fn mesh_upload(object: *mut c_void, png: *const u8, length: usize, w: u32, h: u32) -> i32;
   fn mesh_draw(
     object: *mut c_void,
@@ -99,6 +100,11 @@ impl Drop for Device {
 }
 
 impl Device {
+  pub(super) fn texture_bytes(&self) -> usize {
+    // SAFETY: the worker owns this live renderer for the entire read.
+    unsafe { mesh_texture_bytes(self.handle.as_ptr()) }
+  }
+
   pub fn load(shot: &Shot) -> Result<Self> {
     Self::with_size(shot, shot.reference_size)
   }

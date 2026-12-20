@@ -80,6 +80,15 @@ void mesh_release(void *object) {
   @autoreleasepool { MeshRenderer *r = (__bridge_transfer MeshRenderer *)object; (void)r; }
 }
 
+size_t mesh_texture_bytes(void *object) {
+  @autoreleasepool {
+    MeshRenderer *r = (__bridge MeshRenderer *)object;
+    size_t size = r->canvas.allocatedSize + r->blurred.allocatedSize + r->coverage.allocatedSize;
+    for (id<MTLTexture> texture in r->atlas) size += texture.allocatedSize;
+    return size;
+  }
+}
+
 int mesh_upload(void *object, const uint8_t *png, size_t length, uint32_t w, uint32_t h) {
   @autoreleasepool {
     @try {

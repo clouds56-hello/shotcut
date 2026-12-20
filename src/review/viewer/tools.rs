@@ -70,6 +70,10 @@ impl Review {
   }
 
   fn toggle_guides(&mut self, cx: &mut Context<Self>) {
+    if self.tool_pane() == Pane::Timeline && self.external_lens().is_some() {
+      self.observer_guides(cx);
+      return;
+    }
     let enabled = !self.picture_settings(self.tool_pane()).guides.enabled;
     self.apply_guide(
       GuideChange {
@@ -93,6 +97,10 @@ impl Review {
   }
 
   pub(in crate::review) fn fit_viewer(&mut self, cx: &mut Context<Self>) {
+    if self.tool_pane() == Pane::Timeline && self.external_lens().is_some() {
+      self.observer_fit(cx);
+      return;
+    }
     self.zoom_viewer(self.tool_pane(), 0., None, cx);
   }
 
@@ -101,6 +109,9 @@ impl Review {
     compact: bool,
     cx: &Context<Self>,
   ) -> Stateful<Div> {
+    if self.external_lens().is_some() {
+      return self.observer_tools_button("viewer-tools", cx);
+    }
     let settings = self.active_panels().viewer;
     let label = magnification(settings.zoom);
     let action = format!("Viewer zoom ({label}), guides and clip markers");
@@ -139,6 +150,9 @@ impl Review {
     width: Pixels,
     cx: &Context<Self>,
   ) -> Stateful<Div> {
+    if pane == Pane::Timeline && self.external_lens().is_some() {
+      return self.observer_tools_button("timeline-zoom", cx);
+    }
     let (id, name, color) = match pane {
       Pane::Source => ("source-zoom", "Source", source_viewer::SOURCE),
       Pane::Timeline => ("timeline-zoom", "Timeline", ACCENT),
@@ -181,6 +195,11 @@ impl Review {
 
   pub(in crate::review) fn viewer_tools(&self, width: Pixels, cx: &Context<Self>) -> Div {
     let pane = self.tool_pane();
+    if pane == Pane::Timeline
+      && let Some(lens) = self.external_lens()
+    {
+      return self.observer_tools(width, lens, cx);
+    }
     let settings = self.picture_settings(pane);
     let (name, color) = match pane {
       Pane::Source => ("Source", source_viewer::SOURCE),

@@ -4,6 +4,7 @@
 mod gpu;
 mod poster;
 mod runtime;
+pub(super) mod survey;
 pub(super) use runtime::Mixer;
 
 use super::*;

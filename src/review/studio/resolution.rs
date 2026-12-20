@@ -51,10 +51,14 @@ impl FrameBudget {
       .min(if streaming { render::FPS as usize } else { 6 })
   }
 
-  pub(super) fn fits_replay(self, span: &Range<u64>) -> bool {
+  pub(super) fn replay_spare(self, span: &Range<u64>) -> Option<usize> {
     use render::clock::frame_at;
-    let frames = frame_at(span.end.saturating_sub(1)).saturating_sub(frame_at(span.start)) + 1;
-    frames <= self.capacity(96) as u64
+    if span.is_empty() {
+      return None;
+    }
+    let frames = frame_at(span.end - 1) - frame_at(span.start) + 1;
+    let bytes = self.0.checked_mul(usize::try_from(frames).ok()?)?;
+    (96 * 1024 * 1024_usize).checked_sub(bytes)
   }
 
   pub(super) fn reverse_frames(self) -> u64 {
@@ -63,6 +67,13 @@ impl FrameBudget {
 }
 
 impl Review {
+  fn paired_preview(&self) -> bool {
+    self.paired_versions()
+      || self.layer_comparison().is_some()
+      || self.output_comparison().is_some()
+      || self.monitor_lens(1.).is_some()
+  }
+
   pub(super) fn timeline_resolution(&self) -> PlaybackResolution {
     if self.preview.is_some() {
       self.studio.playback_resolution
@@ -114,10 +125,11 @@ impl Review {
         if self.studio.monitor.is_none() || old.still_width() != resolution.still_width() {
           self.refresh_paused_frame(time, cx);
         }
-      } else if self.studio.monitor.is_none()
-        || old.width(rate, self.comparing_versions())
-          != resolution.width(rate, self.comparing_versions())
-      {
+      } else if self.studio.monitor.as_ref().is_none_or(|m| {
+        // A running view switch keeps the current decoder. Its real
+        // size can differ from the one we would choose for a new pass.
+        m.report.width != resolution.width(rate, self.paired_preview())
+      }) {
         self.open_monitor(time, rate, cx);
       }
     } else if self.studio.monitor.is_some() {
@@ -170,12 +182,13 @@ impl Review {
       [size.width.0, size.height.0]
     };
     let resolution = self.timeline_resolution();
+    let paired = self.paired_preview();
     Some(serde_json::json!({
       "kind":if self.comparison.active() { "cut" } else if monitor.is_some() { "monitor" } else { "native" },
       "resolution":resolution,
       "gap_target_ms":self.preview_gap_target(),
-      "forward_width":resolution.width(1., self.comparing_versions()),
-      "reverse_width":resolution.width(-1., self.comparing_versions()),
+      "forward_width":resolution.width(1., paired),
+      "reverse_width":resolution.width(-1., paired),
       "still_width":resolution.still_width(),
       "image":monitor.and_then(|m| m.image.as_ref()).map(size),
       "reference_image":monitor.and_then(|m| m.other_image.as_ref()).map(size),
@@ -220,9 +233,18 @@ mod tests {
     }
     assert_eq!(FrameBudget::new(1280, true).paused_pairs(), 4);
     assert_eq!(FrameBudget::new(1920, true).paused_pairs(), 2);
-    assert!(FrameBudget::new(960, false).fits_replay(&(313..1813)));
-    assert!(!FrameBudget::new(1920, true).fits_replay(&(313..1813)));
-    assert!(FrameBudget::new(1920, true).fits_replay(&(0..200)));
-    assert!(!FrameBudget::new(1920, true).fits_replay(&(1..201)));
+    assert!(
+      FrameBudget::new(960, false)
+        .replay_spare(&(313..1813))
+        .is_some()
+    );
+    let full = FrameBudget::new(1920, true);
+    assert_eq!(full.replay_spare(&(313..1813)), None);
+    assert_eq!(
+      full.replay_spare(&(0..200)),
+      Some(96 * 1024 * 1024 - 6 * full.0)
+    );
+    assert_eq!(full.replay_spare(&(1..201)), None);
+    assert_eq!(full.replay_spare(&(77..77)), None);
   }
 }

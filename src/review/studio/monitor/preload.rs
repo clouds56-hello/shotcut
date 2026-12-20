@@ -203,6 +203,7 @@ impl Preload {
     self.used_picture();
     let picture = Picture {
       at: prepared.at,
+      drawing: None,
       active: prepared.image,
       coverage: prepared.coverage,
       difference: None,

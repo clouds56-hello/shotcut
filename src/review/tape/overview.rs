@@ -64,7 +64,7 @@ fn timeline_caption(
     .child(metadata.when(fixed, |d| d.min_w(px(32.))))
 }
 
-fn tape_image(frame: Arc<RenderImage>, width: f32, height: f32) -> Div {
+pub(super) fn tape_image(frame: Arc<RenderImage>, width: f32, height: f32) -> Div {
   div()
     .flex_none()
     .overflow_hidden()
@@ -130,6 +130,9 @@ impl Review {
     window: &Window,
     cx: &mut Context<Self>,
   ) -> Div {
+    if let Some(panel) = self.shot_timeline(width, height, window, cx) {
+      return panel;
+    }
     let tape = &self.tape.map;
     let timing = tape.timing();
     let duration = tape.duration_ms();
@@ -160,6 +163,10 @@ impl Review {
     // so a wide window with extra actions can use a compact toolbar.
     let standalone = preview && self.project.is_none() && !self.comparison.active();
     let mut toolbar_width = if standalone { width - px(36.) } else { width };
+    let show_modes = preview && !self.comparison.active() && !self.comparing_versions();
+    if show_modes {
+      toolbar_width -= px(if width >= px(1210.) { 145. } else { 88. })
+    }
     if preview {
       if add_music.is_some() {
         toolbar_width -= px(38.);
@@ -171,6 +178,12 @@ impl Review {
         toolbar_width -= px(3. * 28. + 4. * 2. + 8. + digits * 7.);
       }
     }
+    let (mark_buttons, range_bar) = if preview && !self.comparison.active() {
+      let (marks, bar) = self.timeline_marks_bar(toolbar_width, cx);
+      (Some(marks), bar)
+    } else {
+      (None, None)
+    };
     let packed = preview && toolbar_width < px(825.);
     let tight = preview && toolbar_width < px(980.);
     let tool = |button: Stateful<Div>| button.when(packed, |b| b.w(px(24.)));
@@ -1133,6 +1146,7 @@ impl Review {
               .when(standalone, |bar| {
                 bar.child(tool(self.timeline_panel_button(cx)))
               })
+              .when(show_modes, |bar| bar.child(self.timeline_modes(width, cx)))
               .when(preview, |bar| {
                 bar.child(tool(self.timeline_options_button(cx)))
               })
@@ -1186,9 +1200,7 @@ impl Review {
                 title_flag.filter(|_| !narrow || skim_time.is_none()),
                 |bar, flag| bar.child(flag.badge()),
               )
-              .when(preview && !self.comparison.active(), |bar| {
-                bar.child(self.timeline_marks_bar(toolbar_width, cx))
-              })
+              .children(mark_buttons)
               .child(
                 div()
                   .flex_1()
@@ -1239,6 +1251,7 @@ impl Review {
               })
               .child(self.zoom_controls(position, toolbar_width, cx)),
           )
+          .children(range_bar)
           .when(preview && self.studio.playback_options, |bar| {
             bar.child(self.playback_options_bar(width, cx))
           }),

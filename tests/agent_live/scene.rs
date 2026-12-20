@@ -18,6 +18,9 @@ mod gap;
 #[path = "scene/inputs.rs"]
 mod inputs;
 #[cfg(feature = "visual-tests")]
+#[path = "scene/observer.rs"]
+mod observer;
+#[cfg(feature = "visual-tests")]
 #[path = "scene/program.rs"]
 mod program;
 #[cfg(feature = "visual-tests")]

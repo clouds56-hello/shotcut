@@ -515,6 +515,8 @@ impl Render for Review {
       return self.mesh_page(window, cx);
     }
     if !self.offscreen && !window.is_window_active() {
+      self.cancel_observer_drag();
+      self.tape.cancel_shot_scrub();
       if self.dragged_mark().is_some() {
         self.cancel_mark_drag(cx);
       }
@@ -779,7 +781,7 @@ impl Render for Review {
                         });
                         this
                           .when(self.tape.enabled, |stack| {
-                            if self.showing_storyboard() {
+                            if self.showing_storyboard_grid() {
                               return stack
                                 .child(self.timeline_input(self.compact_timeline(width, cx), cx))
                                 .child(self.storyboard_panel(width, viewport.height, cx));

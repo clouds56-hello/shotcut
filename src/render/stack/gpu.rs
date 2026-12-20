@@ -184,13 +184,24 @@ impl Mixer {
     items: &[Item<'_>],
     transparent: bool,
   ) -> Result<Frame, String> {
+    self.draw_projected(items, transparent, |_, item| {
+      item.pose.project(camera, item.surface.world, 16. / 9.)
+    })
+  }
+
+  pub(super) fn draw_projected(
+    &mut self,
+    items: &[Item<'_>],
+    transparent: bool,
+    project: impl Fn(usize, &Item<'_>) -> crate::scene::Projection,
+  ) -> Result<Frame, String> {
     static WHITE: [u8; 4] = [255; 4];
     let mut planes = Vec::with_capacity(items.len());
     let mut pixels = 0u64;
-    for item in items {
+    for (index, item) in items.iter().enumerate() {
       let s = item.surface;
       let p = &item.pose;
-      let projection = p.project(camera, s.world, 16. / 9.);
+      let projection = project(index, item);
       if p.opacity == 0. || projection.behind_camera() {
         continue;
       }

@@ -2,6 +2,8 @@ use super::*;
 
 #[path = "resume/assets.rs"]
 mod assets;
+#[path = "resume/observer.rs"]
+mod observer;
 #[path = "resume/playback.rs"]
 mod playback;
 #[path = "resume/revision_comparison.rs"]

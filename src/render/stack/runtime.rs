@@ -8,6 +8,7 @@ use reads::{Read, Readers};
 struct Feed<'a> {
   stream: Option<decode::Stream>,
   animation: Option<Animator>,
+  keep_animation: bool,
   child: Option<Box<Renderer<'a>>>,
   frame: Option<Frame>,
   index: Option<usize>,
@@ -268,9 +269,39 @@ impl<'a> Mixer<'a> {
     }
   }
 
+  /// Called once on the first frame of a short replay. An animation can
+  /// disappear before the end. Keep its texture atlas warm for the next
+  /// projection change using only room left after reserving all pictures.
+  pub(in crate::render) fn retain_loop_head(&mut self, spare: usize) {
+    let mut available = spare.min(32 * 1024 * 1024);
+    let mut count = 0;
+    let mut candidates: Vec<_> = self
+      .feeds
+      .iter_mut()
+      .filter(|(_, feed)| feed.animation.is_some())
+      .collect();
+    candidates.sort_unstable_by_key(|(id, _)| *id);
+    for (_, feed) in candidates {
+      if let Some(animation) = &feed.animation
+        && let Some(left) = available.checked_sub(animation.texture_bytes())
+      {
+        feed.keep_animation = true;
+        available = left;
+        count += 1;
+        if count == 2 {
+          break;
+        }
+      }
+    }
+  }
+
   pub(super) fn input_size(&self, id: &str) -> Option<(u32, u32)> {
     let image = self.feeds.get(id)?.image()?;
     Some((image.width, image.height))
+  }
+
+  pub(in crate::render) fn current_input(&self, id: &str) -> Option<&Frame> {
+    self.feeds.get(id)?.image()
   }
 
   pub fn coverage(&self) -> Coverage {
@@ -297,6 +328,11 @@ impl<'a> Mixer<'a> {
     let mut retirement = self.incoming.values().filter(|job| job.time == time);
     self.feeds.retain(|id, feed| {
       if active.iter().any(|(p, ..)| p.id == *id) {
+        return true;
+      }
+      if feed.keep_animation {
+        // A parked animation carries no picture, coverage or active input.
+        feed.frame = None;
         return true;
       }
       if let Some(stream) = feed.stream.take()

@@ -259,11 +259,7 @@ impl Review {
         continue;
       }
       let number = i + 2;
-      let first = t.placements.partition_point(|p| p.end_ms <= shot.start);
-      for p in &t.placements[first..] {
-        if p.start_ms >= shot.end {
-          break;
-        }
+      for p in t.overlapping(&shot) {
         if p.surface.hidden {
           continue;
         }

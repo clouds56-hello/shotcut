@@ -204,7 +204,7 @@ impl Preview {
     .filter(|(_, r)| !r.is_empty())
   }
 
-  pub(super) fn times(&self) -> impl DoubleEndedIterator<Item = u64> {
+  pub(crate) fn times(&self) -> impl DoubleEndedIterator<Item = u64> {
     self
       .segments()
       .flat_map(|(origin, r)| preview_times(r).map(move |t| t + origin))

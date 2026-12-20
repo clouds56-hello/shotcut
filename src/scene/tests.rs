@@ -89,6 +89,24 @@ fn two_planes() -> Stage {
 }
 
 #[test]
+fn the_viewer_and_shot_list_share_exact_edges_gaps_and_spanning_placements() {
+  let mut stage = two_planes();
+  let mut track = stage.tracks.remove(0);
+  track.placements.append(&mut stage.tracks[0].placements);
+  track.placements[1].surface.hidden = true;
+  assert_eq!(track.overlapping_indices(&(0..800)), 0..1);
+  assert_eq!(track.overlapping_indices(&(799..901)), 0..2);
+  assert!(track.overlapping(&(550..550)).is_empty());
+  assert!(track.overlapping(&(800..900)).is_empty());
+  assert!(track.overlapping(&(1000..1100)).is_empty());
+  assert_eq!(track.overlapping(&(860..990))[0].id, "sun");
+  assert!(track.active_at(900).is_none());
+  track.placements[1].start_ms = 800;
+  assert_eq!(track.overlapping_indices(&(800..801)), 1..2);
+  assert_eq!(track.overlapping_indices(&(0..800)), 0..1);
+}
+
+#[test]
 fn placement_conflicts_distinguish_global_names_from_track_time() {
   let mut stage = two_planes();
   stage.tracks[1].placements[0].id = "leaf".into();

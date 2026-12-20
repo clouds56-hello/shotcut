@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 use std::ops::Range;
 
 #[derive(Debug, Serialize)]
-pub(super) struct Input {
+pub(in crate::review) struct Input {
   pub number: usize,
   #[serde(skip)]
   pub primary_row: Option<usize>,
@@ -105,7 +105,7 @@ fn identity(placement: &Placement) -> String {
 }
 
 #[derive(Debug, Serialize)]
-pub(super) struct Shot {
+pub(in crate::review) struct Shot {
   pub shot_id: String,
   pub number: usize,
   pub title: String,
@@ -183,11 +183,11 @@ impl Filter {
   }
 }
 
-pub(in crate::review::studio) struct Outline {
+pub(in crate::review) struct Outline {
   token: Arc<()>,
   generation: u64,
   sequence: Option<String>,
-  pub(super) shots: Vec<Shot>,
+  pub(in crate::review) shots: Vec<Shot>,
   pub(super) counts: BTreeMap<Filter, usize>,
   pub(super) chapters: Vec<(String, usize)>,
   pub(super) reference: Option<String>,
@@ -267,7 +267,7 @@ impl Review {
     }
   }
 
-  pub(in crate::review::studio::browser) fn program_outline(&self) -> Rc<Outline> {
+  pub(in crate::review) fn program_outline(&self) -> Rc<Outline> {
     let mut cache = self.studio.outline.borrow_mut();
     if let Some(outline) = cache.as_ref()
       && outline.generation == self.load_generation
@@ -361,11 +361,7 @@ impl Review {
             .camera_keys
             .partition_point(|key| key.time_ms < cut.start);
         for (i, t) in stage.tracks.iter().enumerate() {
-          let first = t.placements.partition_point(|p| p.end_ms <= cut.start);
-          for p in t.placements[first..]
-            .iter()
-            .take_while(|p| p.start_ms < cut.end)
-          {
+          for p in t.overlapping(&cut) {
             inputs.push(self.placed_input(i + 2, t, p, &cut).credit(guide));
           }
         }

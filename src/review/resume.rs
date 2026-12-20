@@ -59,6 +59,8 @@ pub(crate) struct Workspace {
   #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
   monitors: BTreeMap<String, View>,
   #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+  sequence_views: BTreeMap<String, studio::observer::Settings>,
+  #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
   layer_views: BTreeMap<String, scene::LayerBookmark>,
   #[serde(default)]
   clip_monitor: View,
@@ -238,6 +240,7 @@ impl Review {
       positions_ms,
       layer_views,
       monitors,
+      sequence_views: self.studio.views.clone(),
       clip_monitor,
       source_viewer: self.saved_source_viewer(),
       assets: self.assets.bookmark(),
@@ -271,6 +274,7 @@ impl Review {
     self.studio.grid_columns = saved.grid_columns;
     self.studio.section = saved.inspector_section;
     self.layer_bookmarks = saved.layer_views;
+    self.studio.views = saved.sequence_views;
     // Older sessions only recorded the shot section. Honor an explicit
     // selection when the first layered tab opens after an upgrade.
     if let Page::Sequence { sequence_id } = &saved.page

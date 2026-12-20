@@ -159,6 +159,7 @@ impl Review {
       && self.mesh.is_none()
       && self.tape.recipe.scene.is_some()
       && self.monitor_view() == View::Program
+      && self.external_lens().is_none()
       && !self.comparing_versions()
       && !self.comparison.active()
       && self.layer_comparison().is_none()

@@ -54,7 +54,7 @@ impl Projection {
     (w >= 0.01 && (0. ..=1.).contains(&u) && (0. ..=1.).contains(&v)).then_some(([u, v], w))
   }
 
-  fn local(&self, point: [f32; 2]) -> Option<[f32; 2]> {
+  pub(crate) fn local(&self, point: [f32; 2]) -> Option<[f32; 2]> {
     self.hit(point).map(|(uv, _)| uv)
   }
 

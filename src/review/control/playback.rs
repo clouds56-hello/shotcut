@@ -4,6 +4,7 @@ use transport::Transport as Playback;
 pub(super) const TRANSPORT: &[&str] = &[
   "play",
   "play_around",
+  "loop_shot",
   "seek_gap",
   "match_reuse",
   "pause",
@@ -35,6 +36,7 @@ pub(super) const CUTS: &[&str] = &[
 #[serde(deny_unknown_fields)]
 pub(super) struct Seek {
   tape_ms: Option<u64>,
+  shot_ms: Option<u64>,
   event: Option<usize>,
   index_marker: Option<usize>,
   index_reuse: Option<usize>,
@@ -54,6 +56,9 @@ pub(super) struct Seek {
 #[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
 pub(super) enum Transport {
   Play {},
+  LoopShot {
+    shot_id: Option<String>,
+  },
   PlayAround {
     before_ms: Option<u64>,
     after_ms: Option<u64>,
@@ -127,6 +132,44 @@ impl Review {
 
   pub(super) fn agent_seek(&mut self, target: Seek, cx: &mut Context<Self>) -> Result<(), String> {
     self.keep_cut()?;
+    if let Some(offset) = target.shot_ms {
+      self.require_sequence_seek()?;
+      if target.tape_ms.is_some()
+        || target.source_ms.is_some()
+        || target.source_time.is_some()
+        || target.segment_id.is_some()
+        || target.timecode.is_some()
+        || target.event.is_some()
+        || target.key_index.is_some()
+        || target.inspector_section.is_some()
+        || target.index_marker.is_some()
+        || target.index_reuse.is_some()
+        || target.inspect
+      {
+        return Err("Provide shot_ms alone or with a shot_id.".into());
+      }
+      let row = match target.shot_id.as_deref() {
+        Some(id) => self.agent_row(None, Some(id))?,
+        None => {
+          self
+            .tape
+            .timing()
+            .at(self.scene_time())
+            .ok_or("Select a shot.")?
+            .0
+        }
+      };
+      let range = self.tape.timing().dominant_range(row);
+      let at = range
+        .start
+        .checked_add(offset)
+        .filter(|n| range.contains(n))
+        .ok_or("Shot time is outside the shot's visible interval.")?;
+      self.clear_skim(cx);
+      self.follow_shot_side(row, at);
+      self.seek_tape(at, 0., cx);
+      return Ok(());
+    }
     if let Some(value) = target.source_time {
       if target.tape_ms.is_some()
         || target.event.is_some()
@@ -328,6 +371,7 @@ impl Review {
       }
       Transport::SeekGap {} => return self.seek_playback_gap(cx),
       Transport::MatchReuse {} => return self.match_reuse(false, cx),
+      Transport::LoopShot { shot_id } => return self.loop_shot(shot_id.as_deref(), cx),
       Transport::PlayAround {
         before_ms,
         after_ms,

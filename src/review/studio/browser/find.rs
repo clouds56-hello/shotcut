@@ -45,6 +45,8 @@ impl Lookup {
 // window's layout and can become invalid after edits while the app is closed.
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub(in crate::review) struct SavedBoard {
+  #[serde(default)]
+  inputs_only: bool,
   sequence: String,
   query: String,
   filter: ShotFilter,
@@ -82,6 +84,7 @@ impl Review {
       .or(self.tape.sequence_id.as_deref())?;
     let board = &self.studio.board;
     Some(SavedBoard {
+      inputs_only: board.inputs_only,
       sequence: sequence.to_owned(),
       query: self.pool_search.read(cx).query().to_owned(),
       filter: board.filter,
@@ -109,6 +112,7 @@ impl Review {
       },
     });
     let board = &mut self.studio.board;
+    board.inputs_only = saved.inputs_only;
     board.filter = saved.filter;
     board.chapter = saved.chapter;
     board.sequence = Some(saved.sequence);

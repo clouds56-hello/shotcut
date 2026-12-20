@@ -1,4 +1,5 @@
 use super::*;
+use std::ops::Range;
 
 fn mix(a: f32, b: f32, t: f32) -> f32 {
   a + (b - a) * t
@@ -106,6 +107,21 @@ impl Surface {
 }
 
 impl Track {
+  /// Placements are sorted and disjoint. A cut at an exact edge belongs
+  /// to the incoming placement. Keep hidden layers available for inspection.
+  pub(crate) fn overlapping_indices(&self, span: &Range<u64>) -> Range<usize> {
+    if span.is_empty() {
+      return 0..0;
+    }
+    let first = self.placements.partition_point(|p| p.end_ms <= span.start);
+    let count = self.placements[first..].partition_point(|p| p.start_ms < span.end);
+    first..first + count
+  }
+
+  pub(crate) fn overlapping(&self, span: &Range<u64>) -> &[Placement] {
+    &self.placements[self.overlapping_indices(span)]
+  }
+
   // Keep the renderer, Program thumbnails and their input list on the
   // same authored visibility and local clock. Occlusion is resolved later.
   pub(crate) fn active_at(&self, at: u64) -> Option<(&Placement, u64, Pose)> {
@@ -175,7 +191,41 @@ fn spin(p: &mut [f32; 3], axis: usize, deg: f32) {
   (p[i], p[j]) = (p[i] * c - p[j] * s, p[i] * s + p[j] * c);
 }
 
-#[derive(Debug, Serialize)]
+impl Camera {
+  /// A position in the same canvas units as Pose. Keep homogeneous coordinates
+  /// until after the observer has clipped the line or plane at its near plane.
+  pub(crate) fn clip_point(self, point: [f32; 3], aspect: f32) -> [f32; 4] {
+    let mut p = [
+      (point[0] - self.x) * aspect,
+      point[1] - self.y,
+      point[2] - self.z,
+    ];
+    for axis in (0..3).rev() {
+      spin(&mut p, axis, -self.rotation[axis]);
+    }
+    [
+      2. * p[0] * self.zoom / aspect,
+      -2. * p[1] * self.zoom,
+      0.01,
+      -p[2],
+    ]
+  }
+
+  /// Invert the projection even for a corner outside the recorded image.
+  pub(crate) fn world_point(self, clip: [f32; 4], aspect: f32) -> [f32; 3] {
+    let mut p = [
+      clip[0] * aspect / (2. * self.zoom),
+      -clip[1] / (2. * self.zoom),
+      -clip[3],
+    ];
+    for (axis, angle) in self.rotation.into_iter().enumerate() {
+      spin(&mut p, axis, angle);
+    }
+    [self.x + p[0] / aspect, self.y + p[1], self.z + p[2]]
+  }
+}
+
+#[derive(Debug, Clone, Copy, Serialize)]
 pub struct Projection {
   /// Homogeneous clip positions in top-left, top-right, bottom-left, bottom-right order.
   pub corners: [[f32; 4]; 4],

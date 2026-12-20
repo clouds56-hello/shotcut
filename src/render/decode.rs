@@ -48,6 +48,10 @@ pub(super) struct Sources {
 }
 
 impl Sources {
+  pub(super) fn current_primary(&self) -> Option<&Frame> {
+    self.first.as_ref().map(|decoder| &decoder.frame)
+  }
+
   pub(super) fn new(width: u32, hardware: bool) -> Self {
     Self {
       first: None,

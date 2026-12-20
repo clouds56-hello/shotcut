@@ -140,6 +140,11 @@ impl Animator {
     let device = device::Device::load(&shot)?;
     Ok(Self { shot, draw, device })
   }
+
+  pub fn texture_bytes(&self) -> usize {
+    self.device.texture_bytes()
+  }
+
   pub fn render(&mut self, ms: f64) -> Result<crate::render::Frame> {
     self.draw.frame = (crate::render::clock::frame_at_rate(ms as u64, self.shot.rate as u64)
       as usize)

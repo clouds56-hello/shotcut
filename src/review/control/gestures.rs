@@ -216,7 +216,19 @@ impl Review {
     window: &mut Window,
     cx: &mut Context<Self>,
   ) -> Result<(), String> {
-    let stop_loop = control == "transition-loop" && self.studio.looped_join().is_some();
+    let stop_loop = control == "transition-loop" && self.studio.looped_join().is_some()
+      || control == "shot-loop" && self.studio.looped_shot().is_some();
+    let shot_card = control
+      .strip_prefix("double-")
+      .unwrap_or(control)
+      .strip_prefix("shot-card-")
+      .is_some_and(|n| n.parse::<usize>().is_ok());
+    let watching = self.transport_rate() != 0.
+      && self.supports_perspectives()
+      && (shot_card
+        || matches!(control, "studio-program" | "studio-canvas" | "studio-scene")
+        || (self.external_lens().is_some()
+          && matches!(control, "observer-picture" | "observer-camera")));
     // A focused field still takes keys while its picture is rendering.
     // These keystrokes have no dependency on measured click targets.
     let typing = self.scene_entry.is_some()
@@ -232,8 +244,9 @@ impl Review {
       && (control == "key-escape" || control == "primary-picture" && down == Some(false));
     if typing || moving {
       self.require_hidden_test_scene(window)?;
-    } else if stop_loop {
-      // The stop button remains available while the decoder seeks back to pre-roll.
+    } else if stop_loop || watching {
+      // Playback never settles. Use measured controls only after the
+      // hidden window has rendered this command revision.
       self.require_drawn_test_scene(window)?;
     } else {
       self.require_test_scene(window)?;
@@ -257,6 +270,7 @@ impl Review {
     let (control, double) = match control.strip_prefix("reset-") {
       Some("mesh-gain") => ("mesh-gain", true),
       None if control == "double-transition-select" => ("transition-select", true),
+      None if control.starts_with("double-shot-card-") => (&control["double-".len()..], true),
       Some(id @ ("mixer-a1" | "mixer-a2" | "mixer-main")) => (id, true),
       Some(
         id @ ("music-trim-in" | "music-trim-out" | "music-fade-in" | "music-fade-out"
@@ -318,6 +332,9 @@ impl Review {
           | "record-grip-out"
           | "source-picture"
           | "primary-picture"
+          | "observer-picture"
+          | "observer-camera"
+          | "shot-scrub"
           | "reference-picture"
       ))
       || (cancel && drag_px.is_none())
@@ -507,7 +524,7 @@ impl Review {
           | "file-tape-center"
       ))
       || (self.comparison.active() && !matches!(control, "key-switch-viewer" | "key-compare-cut"))
-      || (self.transport_rate() != 0. && !stop_loop && !playback_control && !jog_input)
+      || (self.transport_rate() != 0. && !stop_loop && !watching && !playback_control && !jog_input)
     {
       return Err("Pause the viewer and select a control on the current page.".into());
     }
@@ -627,6 +644,7 @@ impl Review {
       && (matches!(
         id,
         "scene-track-first"
+          | "shot-scrub"
           | "scene-track-second"
           | "scene-track-last"
           | "v1-shot"
@@ -657,6 +675,7 @@ impl Review {
     let option_click = matches!(
       control,
       "option-scene-eye"
+        | "option-observer-picture"
         | "option-primary-picture"
         | "option-reference-picture"
         | "option-sequence-tab-second"
@@ -850,6 +869,13 @@ impl Review {
         }
       };
       if double && let Some(position) = position {
+        if shot_card {
+          // Deliver both clicks at the same physical point. The first
+          // seek can change the card under the pointer during playback.
+          dispatch(true, window, cx);
+          dispatch(false, window, cx);
+          draw_offscreen(window, cx);
+        }
         window.dispatch_event(
           PlatformInput::MouseDown(MouseDownEvent {
             position,
@@ -860,7 +886,15 @@ impl Review {
           cx,
         );
         draw_offscreen(window, cx);
-        mouse_button(window, cx, position, false);
+        window.dispatch_event(
+          PlatformInput::MouseUp(MouseUpEvent {
+            position,
+            button: MouseButton::Left,
+            click_count: 2,
+            ..Default::default()
+          }),
+          cx,
+        );
       } else if let (Some(mut position), Some(delta)) = (position, drag_px) {
         if !moving_jog {
           mouse_button(window, cx, position, true);
@@ -996,7 +1030,7 @@ impl Review {
             position,
             button: MouseButton::Left,
             modifiers,
-            click_count: 1,
+            click_count: if gesture.double { 2 } else { 1 },
           }),
           cx,
         );

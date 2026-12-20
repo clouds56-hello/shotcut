@@ -1,5 +1,15 @@
 # Reviewing shots in a sequence
 
+## Follow the cut during playback
+
+Use the three controls at the left of the timeline to switch layouts. **Tracks** keeps the editing lanes. **Shots** shows a row of finished pictures with shot numbers, durations and input counts. The strip below uses the real running time. A chapter name there takes you to its first shot. Short chapter cells show the first shot number when the name does not fit. Hover on the time strip to identify a short shot without moving the playhead. Scroll the cards while paused to browse, click to seek, or double-click to open **Shot detail**.
+
+The detail ruler starts at zero for each shot. Look across the same time on the source strip, layer rows, camera keys and sound. Hover to see local time and sequence time together. Click a camera or speed diamond to land on its key. Play through a cut and the lanes follow the next shot. Use the loop icon beside the shot number to repeat a single shot while inspecting the camera. Click again to stop. The loop leaves any existing In and Out points in place. Captions, layers and music that span cuts continue from their original positions. The input count above the ruler opens the current shot's source list alongside the timeline.
+
+Above the viewer, **Camera** shows the finished picture. **Canvas** reveals the area around the frame. **Scene** shows the camera and the placement of the scene's layers. Drag to orbit, Shift-drag to pan or scroll to zoom. Press Shift-G to inspect the taking camera and the framing at both ends of the shot. The teal frame follows playback. The gold and coral corners show where framing starts and ends. Use the stacked layers icon in Scene to fan out overlapping screen graphics. A line points to each original position. Select the V number above the scene to inspect its source. Drag the small Camera picture to move it out of the way. Click it to return to the output. The [observer controls](agent.md#inspect-the-sequence-from-outside-the-camera) change only the local view. They leave the cut, its history and any existing draft alone.
+
+## Browse all shots
+
 Choose **Shots** in the top bar. The pictures below the monitor follow the current cut. Select a picture to seek, then choose an input on the left to find a frame where it is enabled. The bars span the shot, so a layer near the end can be found even when it is missing from the poster. The mesh button opens the placed animation. Folder buttons reveal linked files. A missing file leaves the picture and the rest of the inputs available.
 
 The timeline keeps the track name beside its V number. At editing zoom, each current or selected strip shows the input name over its pictures. The V1 handle and time display use the shot title when one is available. Hover a strip to read the full name and placement, or a V1 handle to find the shot ID. Short strips leave the picture clear until you hover. Choose labels only in timeline display to read neighboring names without thumbnails.

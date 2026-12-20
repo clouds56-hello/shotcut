@@ -44,6 +44,9 @@ pub(super) struct View {
   mixer: Option<bool>,
   reset_mixer_peaks: Option<bool>,
   timeline_collapsed: Option<bool>,
+  perspective: Option<crate::render::observer::Perspective>,
+  observer: Option<studio::observer::Change>,
+  timeline_mode: Option<studio::observer::TimelineMode>,
   timeline_options: Option<bool>,
   playback_options: Option<bool>,
   playback_resolution: Option<crate::session::PlaybackResolution>,
@@ -229,6 +232,15 @@ impl Review {
     window: &mut Window,
     cx: &mut Context<Self>,
   ) -> Result<(), String> {
+    let track_controls = view.timeline_options == Some(true) || view.mixer == Some(true);
+    let tracks = studio::observer::TimelineMode::Tracks;
+    if track_controls && view.timeline_mode.is_some_and(|mode| mode != tracks) {
+      return Err("Choose Tracks to open the mixer or timeline options.".into());
+    }
+    let mode = view
+      .timeline_mode
+      .or_else(|| track_controls.then_some(tracks));
+    let settings = self.next_review_settings(view.perspective, view.observer, mode)?;
     if let Some(preview) = &view.preview_visibility {
       if view.solo_tracks.is_some() {
         return Err("Set preview_visibility and solo_tracks separately.".into());
@@ -304,7 +316,7 @@ impl Review {
     }
     let collapsed = view
       .timeline_collapsed
-      .or_else(|| opening_track_tool.then_some(false));
+      .or_else(|| (opening_track_tool || view.timeline_mode.is_some()).then_some(false));
     if collapsed.is_some_and(|state| state != self.studio.timeline_collapsed)
       && !self.can_resize_timeline()
     {
@@ -519,6 +531,13 @@ impl Review {
       if let Some(row) = self.current_row() {
         self.scroll.scroll_to_item(row, ScrollStrategy::Nearest);
       }
+    }
+    if let Some(settings) = settings {
+      self.apply_review_settings(
+        settings,
+        view.perspective.is_some() || view.observer.is_some(),
+        cx,
+      );
     }
     self.studio.tracks = tracks;
     if let Some(enabled) = view.preload_indicators {

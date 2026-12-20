@@ -7,6 +7,7 @@ mod coverage;
 pub(crate) use coverage::Coverage;
 mod decode;
 mod mix;
+pub(crate) mod observer;
 mod song;
 pub(crate) use song::{AudioMode, check_music_copy};
 pub(crate) mod output;
@@ -253,6 +254,29 @@ impl Image {
 }
 
 impl Plan {
+  /// Coalesce late preview samples within one span of inputs. Preserve cuts,
+  /// both endpoints of a dissolve, the switch of dominant shot and the first
+  /// visible frame of an incoming layer. This is never used for delivery.
+  pub(crate) fn same_preview_inputs(&self, before: u64, at: u64) -> bool {
+    let shot = |t| {
+      let sample = self.timeline.sample(t as f64);
+      (
+        sample.first.row,
+        sample.second.map(|p| p.row),
+        View::Program.point(sample).row,
+      )
+    };
+    if shot(before) != shot(at) {
+      return false;
+    }
+    self.recipe.scene.as_deref().is_none_or(|scene| {
+      scene.tracks.iter().all(|track| {
+        let layer = |t| track.active_at(t).map(|(p, ..)| p.id.as_str());
+        layer(before) == layer(at)
+      })
+    })
+  }
+
   pub(crate) fn preview_key(&self, time: u64, width: u32, view: View) -> Result<String, String> {
     let picture = self.picture(time, view)?;
     let mut key = cache::Key::new("preview-1");
@@ -560,6 +584,17 @@ impl<'a> Renderer<'a> {
     stage: &crate::scene::Stage,
     cancel: &AtomicBool,
   ) -> Result<Frame, String> {
+    self.compose(p, stage, cancel).map(|(frame, _)| frame)
+  }
+
+  // Inspection can borrow this exact composition's V1 surface along with the
+  // active feeds. Do not re-open a decoder or seek independently for a view.
+  fn compose(
+    &mut self,
+    p: &Picture,
+    stage: &crate::scene::Stage,
+    cancel: &AtomicBool,
+  ) -> Result<(Frame, Option<Frame>), String> {
     let primary = if stage.primary.hidden {
       None
     } else {
@@ -604,7 +639,7 @@ impl<'a> Renderer<'a> {
       }
       frame.bgra = bgra;
     }
-    Ok(frame)
+    Ok((frame, primary))
   }
 
   fn primary(&mut self, p: &Picture, cancel: &AtomicBool, global: &Grade) -> Result<Frame, String> {

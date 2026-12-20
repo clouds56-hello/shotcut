@@ -65,6 +65,46 @@ fn click(v: &mut Viewer, control: &str) {
 }
 
 #[test]
+#[ignore = "reprojects a short loop with an animation ending inside the shot"]
+fn observer_reuses_animation_textures_without_showing_the_layer_after_its_end() {
+  let (_folder, mut v) = fixture();
+  v.change(json!({"op":"scene","action":"apply","edits":[
+    {"action":"patch","id":"sheet","patch":{"start_ms":320,"end_ms":610}}
+  ]}));
+  let edit = v.state["edit"].clone();
+  let timeline = v.timeline();
+  v.change(json!({"op":"view","perspective":"scene","timeline_mode":"shot"}));
+  v.call(json!({"op":"transport","action":"loop_shot","shot_id":"cutaway"}));
+  let check = |early: bool| {
+    let s = until(&v, |s| {
+      let t = s["tape_ms"].as_u64().unwrap();
+      s["view"]["observer"]["frame_matches"] == true && if early { t < 570 } else { t >= 650 }
+    });
+    assert_eq!(s["playing"], true);
+    assert_eq!(s["view"]["shot"]["number"], 2);
+    let frame = &s["view"]["observer"]["displayed"];
+    assert_eq!(frame["at_ms"], s["tape_ms"]);
+    let sheet = frame["layers"]
+      .as_array()
+      .unwrap()
+      .iter()
+      .any(|l| l["track"] == 2);
+    assert_eq!(sheet, early);
+  };
+  check(true);
+  for mode in ["canvas", "scene"] {
+    check(false);
+    v.call(json!({"op":"view","perspective":mode}));
+    check(true);
+  }
+  let paused = v.call(json!({"op":"transport","action":"pause"}));
+  v.wait_for(paused["state"]["revision"].as_u64().unwrap());
+  assert_eq!(v.timeline(), timeline);
+  assert_eq!(v.state["edit"]["history"], edit["history"]);
+  assert_eq!(v.state["edit"]["draft_sequences"], edit["draft_sequences"]);
+}
+
+#[test]
 #[ignore = "projects a paused Program hit onto a placed animated part, with no editor change"]
 fn inspect_program_point_in_the_placed_pose() {
   let (_folder, mut v) = fixture();

@@ -540,10 +540,11 @@ impl Review {
     } else {
       format!("{n} inputs")
     };
-    let camera = if shot.camera_keys == 0 {
-      String::new()
-    } else {
-      format!("  ·  {} camera keys", shot.camera_keys)
+    let keys = shot.camera_keys + self.shot_key_times(row, Section::Camera).len();
+    let camera = match keys {
+      0 => String::new(),
+      1 => "  ·  1 camera key".to_owned(),
+      n => format!("  ·  {n} camera keys"),
     };
     let header = div()
       .flex_none()
@@ -581,7 +582,10 @@ impl Review {
               .max_w(px((width as f32 * 0.28).min(90.)))
               .truncate()
               .child(shot.chapter.clone()),
-          ),
+          )
+          .when(self.following_shot_inputs(), |h| {
+            h.child(self.shot_inputs_button(n, false, true, cx))
+          }),
       )
       .child(
         div()

@@ -32,6 +32,7 @@ mod reuse;
 pub(super) use recordings::SourceRequest;
 mod ruler;
 mod selection;
+mod shots;
 pub(super) use selection::{GRIP, TimelineMarks, grips};
 mod skimming;
 pub(super) mod snap;
@@ -66,6 +67,7 @@ pub(super) struct SourceTape {
   pub(super) enabled: bool,
   map: TapeMap,
   viewport: Viewport,
+  shot_navigation: shots::Navigation,
   zoom_memory: viewport::ZoomMemory,
   // These marks live on the sequence clock and stay with a parked tab.
   timeline_marks: marks::Marks,
@@ -376,6 +378,7 @@ impl SourceTape {
 
   // An explicit transport action wins over an in-progress handoff.
   pub(super) fn cancel(&mut self) {
+    self.cancel_shot_scrub();
     self.stop_autoplay();
     self.cancel_move();
     self.music_drag = None;
@@ -429,6 +432,7 @@ impl SourceTape {
 
   pub(super) fn dragging(&self) -> bool {
     self.drag.is_some()
+      || self.scrubbing_shot()
       || self.music_drag.is_some()
       || self.transition_drag.is_some()
       || self.video_drag.is_some()

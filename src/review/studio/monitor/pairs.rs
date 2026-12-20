@@ -106,6 +106,7 @@ impl Cache {
     let picture = Picture {
       at,
       difference: other.as_ref().and_then(|f| Difference::between(&active, f)),
+      drawing: None,
       active: display_image(active)?,
       coverage: None,
       other: other.map(|f| reference_image(reference, f)).transpose()?,

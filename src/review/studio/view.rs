@@ -195,6 +195,7 @@ impl Review {
     let sequence = self.preview.is_some();
     let view = self.studio.view;
     let program = sequence && view == View::Program;
+    let perspectives = self.supports_perspectives();
     let framing = view.is_framing();
     let compact = width < px(610.);
     let (space, meter) = self.readout_space(width, inspector);
@@ -237,7 +238,10 @@ impl Review {
       .items_center()
       .gap(px(2.))
       .h(px(35.))
-      .when(sequence, |bar| {
+      .when(perspectives, |bar| {
+        bar.child(self.perspective_controls(width, cx))
+      })
+      .when(sequence && !perspectives, |bar| {
         bar.child(tab(
           "studio-program",
           "Program",
@@ -366,14 +370,22 @@ impl Review {
       })
       .when(!sequence, |bar| bar.child(self.flag_controls(cx)))
       .when(
-        sequence && self.visible.len() > 1 && self.tape.marked_range().is_none(),
+        sequence
+          && self.visible.len() > 1
+          && self.tape.marked_range().is_none()
+          && (self.sequence_timeline_mode() == observer::TimelineMode::Tracks
+            || self.studio.looped_join().is_some()),
         |bar| {
           bar.child(
             icon_button(
               "studio-loop",
               Icon::Loop,
               self.studio.loop_range().is_some(),
-              "Loop the cut and surrounding frames",
+              if self.studio.looped_shot().is_some() {
+                "Stop looping this shot"
+              } else {
+                "Loop the cut and surrounding frames"
+              },
             )
             .when(compact, |b| b.w(px(23.)))
             .on_click(cx.listener(|view, _, window, cx| {
