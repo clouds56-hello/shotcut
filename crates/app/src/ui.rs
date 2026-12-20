@@ -264,6 +264,20 @@ impl Review {
       (true, "3") => Action::InspectorPanel {
         open: !self.show_inspector,
       },
+      (false, "-" | "=" | "+" | "0") => {
+        let factor = match key {
+          "-" => 0.5,
+          "0" => 0.,
+          _ => 2.,
+        };
+        let next = self
+          .viewport
+          .centered(crate::timeline::fraction(&self.model), factor);
+        Action::Timeline {
+          zoom: next.zoom,
+          start: next.start,
+        }
+      }
       (false, "space") => {
         if self.transport.playing() {
           Action::Pause {}
@@ -327,7 +341,7 @@ impl Render for Review {
     if self.show_library {
       split = split.child(self.browser(left, cx));
     }
-    split = split.child(self.monitor(w - left - right, compact, cx));
+    split = split.child(self.monitor(left, w - left - right, compact, cx));
     if self.show_inspector {
       split = split.child(self.inspector(right, cx));
     }
@@ -345,13 +359,15 @@ impl Render for Review {
       .overflow_hidden()
       .track_focus(self.focus.as_ref().unwrap())
       .on_key_down(cx.listener(Self::keyboard))
-      .on_mouse_up(
-        MouseButton::Left,
-        cx.listener(|v, _, _, _| {
-          v.orbit_drag = None;
-          v.scrub = false;
-        }),
-      )
+      .on_mouse_move(cx.listener(|v, e: &MouseMoveEvent, w, c| {
+        if e.dragging() {
+          v.move_scrub(e.position.x, w, c);
+        } else {
+          v.end_scrub(c);
+        }
+      }))
+      .on_mouse_up(MouseButton::Left, cx.listener(|v, _, _, c| v.end_scrub(c)))
+      .on_mouse_up_out(MouseButton::Left, cx.listener(|v, _, _, c| v.end_scrub(c)))
       .child(self.header(w, cx))
       .child(split)
       .when_some(error, |el, msg| {
@@ -364,7 +380,7 @@ impl Render for Review {
             .child(txt(msg.clone(), AMBER, 12.)),
         )
       })
-      .child(self.timeline(w, compact, cx))
+      .child(self.timeline(compact, cx))
       .when(self.sequence_menu, |el| el.child(self.sequences(cx)))
   }
 }

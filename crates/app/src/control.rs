@@ -34,6 +34,10 @@ pub enum Action {
   SelectSequence {
     id: Id,
   },
+  Timeline {
+    zoom: f32,
+    start: f32,
+  },
   Scope {
     scope: Scope,
   },

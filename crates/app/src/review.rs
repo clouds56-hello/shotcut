@@ -40,7 +40,9 @@ pub struct Review {
   pub error: Option<String>,
   pub document_error: Option<String>,
   pub orbit_drag: Option<(gpui::Point<gpui::Pixels>, Observer)>,
-  pub scrub: bool,
+  pub scrub: Option<(f32, f32, bool)>,
+  pub viewport: crate::timeline::Viewport,
+  pub layout: crate::timeline::Layout,
   pub sequence_menu: bool,
 }
 
@@ -84,7 +86,9 @@ impl Review {
       error: None,
       document_error: None,
       orbit_drag: None,
-      scrub: false,
+      scrub: None,
+      viewport: Default::default(),
+      layout: Default::default(),
       sequence_menu: false,
     };
     view.thumbnails(None);
@@ -92,6 +96,8 @@ impl Review {
   }
 
   pub fn attach(mut self, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    self.layout = crate::timeline::Layout::from_window(window);
+    self.thumbnails(None);
     let focus = cx.focus_handle();
     window.focus(&focus, cx);
     self.focus = Some(focus);
@@ -110,7 +116,7 @@ impl Review {
             return false;
           }
           let Ok((changed, playing, busy)) = view.update(cx, |review, cx| {
-            let changed = review.tick();
+            let changed = review.tick(window);
             if changed {
               cx.notify();
             }
@@ -181,14 +187,9 @@ impl Review {
     items.sort();
     items.into_iter().map(|(_, _, id)| id).collect()
   }
-  fn thumbnails(&mut self, previous: Option<&review_core::Project>) {
-    let mut ids = self
-      .model
-      .cuts
-      .iter()
-      .take(100)
-      .map(|c| c.shot.clone())
-      .collect::<Vec<_>>();
+  pub fn thumbnails(&mut self, previous: Option<&review_core::Project>) {
+    let samples = self.layout.tiles(&self.model);
+    let mut ids = self.layout.shots(&self.model);
     ids.extend(self.library().into_iter().take(160));
     if let Some(c) = self.model.cut() {
       ids.push(c.shot.clone());
@@ -196,7 +197,7 @@ impl Review {
     if let Some(id) = &self.model.source {
       ids.push(id.clone());
     }
-    self.preview.thumbnails(&self.model, ids, previous);
+    self.preview.thumbnails(&self.model, ids, samples, previous);
   }
   fn update_waveforms(&mut self, sequence: bool) {
     let m = &self.model;
@@ -211,7 +212,7 @@ impl Review {
       Waveform::request(self.root.clone(), m, m.source.clone().map(Subject::Source));
   }
 
-  fn play(&mut self) {
+  pub fn play(&mut self) {
     let m = &mut self.model;
     if m.duration() == Time::ZERO {
       self.transport.stop();
@@ -224,7 +225,7 @@ impl Review {
     }
   }
 
-  fn tick(&mut self) -> bool {
+  fn tick(&mut self, window: &Window) -> bool {
     let mut changed = false;
     for update in self.watcher.arrivals.try_iter().collect::<Vec<_>>() {
       let previous = self.model.project.clone();
@@ -262,6 +263,16 @@ impl Review {
         }
       }
     }
+    let mut layout = crate::timeline::Layout::from_window(window);
+    if self.transport.playing() {
+      self.viewport.follow(&self.model);
+    }
+    layout.view = self.viewport;
+    if layout != self.layout {
+      self.layout = layout;
+      self.thumbnails(None);
+      changed = true;
+    }
     changed |= self.preview.poll(self.transport.playing());
     changed |= self.waveform.poll();
     changed |= self.source_wave.poll();
@@ -287,7 +298,7 @@ impl Review {
       "hidden":m.visibility.hidden,"solo":m.visibility.solo,
       "observer":{"yaw":m.observer.yaw,"pitch":m.observer.pitch,"zoom":m.observer.zoom},
       "ready":p.ready(m),"shown_at":p.at(),"latency_ms":p.latency_ms(),"presented":p.presented,"pending":p.pending,
-      "tiles":p.thumbs.len(),"waveform":self.waveform.data.len(),"waveform_pending":self.waveform.pending()||self.source_wave.pending(),
+      "tiles":p.thumbs.len(),"strip":p.strip.len(),"zoom":self.viewport.zoom,"timeline_start":self.viewport.start,"waveform":self.waveform.data.len(),"waveform_pending":self.waveform.pending()||self.source_wave.pending(),
       "playing":t.playing(),"audio_clock":t.uses_audio(),"muted":t.muted,"audio_peak":t.peak,
       "audio_warning":t.warning,"error":error.or(self.document_error.as_ref()).or(self.error.as_ref()),
       "comparison_error":p.image(true).and_then(|i|i.as_ref().err()),"sides":if p.image(true).is_some(){2}else{1},
@@ -355,6 +366,11 @@ impl Review {
         self.model.select_source(id)?;
         sources = true;
         reposition = true;
+      }
+      Timeline { zoom, start } => {
+        self.viewport = crate::timeline::Viewport::new(zoom, start)?;
+        self.layout.view = self.viewport;
+        thumbs = true;
       }
       Scope { scope } => {
         self.model.scope = scope;
@@ -428,6 +444,11 @@ impl Review {
       }
     }
     self.error = None;
+    if reposition && self.scrub.is_none() {
+      self.viewport.follow(&self.model);
+      self.layout.view = self.viewport;
+      thumbs = true;
+    }
     if sources || thumbs {
       self.thumbnails(None);
     }
@@ -438,7 +459,7 @@ impl Review {
       self.play();
     }
     if reposition || reframe {
-      self.preview.request(&self.model, true);
+      self.preview.request(&self.model, self.scrub.is_none());
     }
     cx.notify();
     Ok(self.status(window))

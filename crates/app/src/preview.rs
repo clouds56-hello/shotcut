@@ -119,7 +119,11 @@ impl Request {
       }
     };
     Ok(Still {
-      surface: engine.display.preview(engine.renderer.gpu(), &frame)?,
+      surface: if matches!(self.subject, Subject::Source(_)) {
+        engine.display.inspect(engine.renderer.gpu(), &frame)?
+      } else {
+        engine.display.preview(engine.renderer.gpu(), &frame)?
+      },
       size: frame.size,
       overlay,
     })
@@ -135,17 +139,22 @@ fn fit(size: Size, max: u32) -> Size {
   }
 }
 
+/// Fractional position in a shot, in percent of its duration. Keeping
+/// the key independent of a placement reuses samples for repeated shots.
+#[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd)]
+pub struct Tile(pub Id, pub u8);
+
 struct Thumbs {
   project: Arc<Project>,
   epoch: u64,
-  todo: VecDeque<Id>,
+  todo: VecDeque<Tile>,
 }
 
 impl Thumbs {
-  fn draw(&self, engine: &mut Engine, id: &Id) -> Result<Still> {
+  fn draw(&self, engine: &mut Engine, Tile(id, percent): &Tile) -> Result<Still> {
     let p = &self.project;
     let t = p.duration(id)?.unwrap_or_default();
-    let at = Time::millis((t.as_seconds() * 450.) as u64);
+    let at = Time::millis((t.as_seconds() * 10. * f64::from(*percent)) as u64);
     let picture = if p.shot(id).is_ok() {
       p.picture(id, at)?
     } else {
@@ -154,7 +163,11 @@ impl Thumbs {
     let size = fit(picture.size, 224);
     let rendered = engine.picture(p, &picture, size)?;
     Ok(Still {
-      surface: engine.display.preview(engine.renderer.gpu(), &rendered)?,
+      surface: if p.shot(id).is_ok() {
+        engine.display.preview(engine.renderer.gpu(), &rendered)?
+      } else {
+        engine.display.inspect(engine.renderer.gpu(), &rendered)?
+      },
       size,
       overlay: Overlay::None,
     })
@@ -177,7 +190,7 @@ struct Displayed {
 
 enum Ready {
   Frame(Displayed),
-  Thumbnail(u64, Id, Image),
+  Thumbnail(u64, Tile, Image),
   Failed(String),
 }
 
@@ -240,6 +253,8 @@ pub struct Preview {
   batch: u64,
   latest: Option<Displayed>,
   pub thumbs: BTreeMap<Id, Image>,
+  pub strip: BTreeMap<Tile, Image>,
+  pub wants: Vec<Tile>,
   pub pending: usize,
   pub error: Option<String>,
   pub presented: u64,
@@ -264,6 +279,8 @@ impl Preview {
       batch: 0,
       latest: None,
       thumbs: BTreeMap::new(),
+      strip: BTreeMap::new(),
+      wants: vec![],
       pending: 0,
       error: None,
       presented: 0,
@@ -306,26 +323,43 @@ impl Preview {
     }
   }
 
-  pub fn thumbnails(&mut self, m: &Model, ids: Vec<Id>, previous: Option<&Project>) {
+  pub fn thumbnails(
+    &mut self,
+    m: &Model,
+    ids: Vec<Id>,
+    samples: Vec<Tile>,
+    previous: Option<&Project>,
+  ) {
+    let mut seen = std::collections::BTreeSet::new();
+    let wanted: Vec<_> = ids
+      .into_iter()
+      .map(|id| Tile(id, 50))
+      .chain(samples)
+      .filter(|tile| seen.insert(tile.clone()))
+      .collect();
+    if previous.is_none() && wanted == self.wants {
+      return;
+    }
+    self.wants = wanted;
     self.batch += 1;
+    let mut invalid = std::collections::BTreeSet::new();
     if let Some(old) = previous {
       for change in old.diff(&m.project) {
-        self.thumbs.remove(&change.id);
-        for id in m.project.dependents(&change.id).unwrap_or_default() {
-          self.thumbs.remove(&id);
-        }
+        invalid.extend(m.project.dependents(&change.id).unwrap_or_default());
+        invalid.insert(change.id);
       }
     }
-    let wanted: std::collections::BTreeSet<_> = ids.iter().cloned().collect();
-    self.thumbs.retain(|id, _| wanted.contains(id));
-    let mut seen = std::collections::BTreeSet::new();
-    let todo: VecDeque<_> = ids
-      .into_iter()
-      .filter(|id| {
-        !self.thumbs.contains_key(id)
-          && seen.insert(id.clone())
-          && model::is_picture(&m.project, id)
-      })
+    self
+      .thumbs
+      .retain(|id, _| !invalid.contains(id) && seen.contains(&Tile(id.clone(), 50)));
+    self
+      .strip
+      .retain(|tile, _| !invalid.contains(&tile.0) && seen.contains(tile));
+    let todo: VecDeque<_> = self
+      .wants
+      .iter()
+      .filter(|tile| self.tile(tile).is_none() && model::is_picture(&m.project, &tile.0))
+      .cloned()
       .collect();
     self.pending = todo.len();
     let _ = self.tx.send(Command::Thumbnails(Thumbs {
@@ -333,6 +367,14 @@ impl Preview {
       project: m.project.clone(),
       todo,
     }));
+  }
+
+  pub fn tile(&self, tile: &Tile) -> Option<&Image> {
+    if tile.1 == 50 {
+      self.thumbs.get(&tile.0)
+    } else {
+      self.strip.get(tile)
+    }
   }
 
   pub fn poll(&mut self, playing: bool) -> bool {
@@ -347,7 +389,11 @@ impl Preview {
         }
         Ready::Thumbnail(batch, id, image) if batch == self.batch => {
           self.pending = self.pending.saturating_sub(1);
-          self.thumbs.insert(id, image);
+          if id.1 == 50 {
+            self.thumbs.insert(id.0, image);
+          } else {
+            self.strip.insert(id, image);
+          }
         }
         Ready::Failed(message) => {
           self.error = Some(message);

@@ -110,11 +110,20 @@ fn draw_overlay(window: &mut Window, rect: Rect, overlay: &Overlay) {
 }
 
 pub(super) fn still(image: Still) -> impl IntoElement {
+  surface(image, false)
+}
+
+pub(super) fn surface(image: Still, cover: bool) -> impl IntoElement {
   canvas(
     |_, _, _| (),
     move |bounds, _, window, _| {
-      let scale = (f32::from(bounds.size.width) / image.size.width as f32)
-        .min(f32::from(bounds.size.height) / image.size.height as f32);
+      let x = f32::from(bounds.size.width) / image.size.width as f32;
+      let y = f32::from(bounds.size.height) / image.size.height as f32;
+      let scale = if cover && x.max(y) < 1.45 * x.min(y) {
+        x.max(y)
+      } else {
+        x.min(y)
+      };
       if scale <= 0. {
         return;
       }
@@ -150,7 +159,7 @@ pub(super) fn waveform(data: Vec<f32>, color: u32) -> impl IntoElement {
           .iter()
           .copied()
           .fold(0., f32::max);
-        let h = (bounds.size.height * peak.sqrt().min(1.)).max(px(1.));
+        let h = (bounds.size.height * peak.min(1.)).max(px(1.));
         let origin = bounds.origin + point(px(i as f32 * step), (bounds.size.height - h) * 0.5);
         w.paint_quad(fill(
           Bounds::new(origin, size(px((step - 1.).max(1.)), h)),
@@ -286,6 +295,13 @@ impl Review {
         Action::ResetPreview {},
       ));
     }
+    if m
+      .source
+      .as_ref()
+      .is_some_and(|id| !model::is_picture(&m.project, id))
+    {
+      return bar;
+    }
     let comparing = m.reference.is_some();
     if comparing || m.comparison_choice().is_some() {
       let target = if comparing {
@@ -316,7 +332,12 @@ impl Review {
       .overflow_hidden()
       .justify_center()
       .items_center();
-    if let Some(other) = &m.reference {
+    if let Some(other) = &m.reference
+      && m
+        .source
+        .as_ref()
+        .is_none_or(|id| model::is_picture(&m.project, id))
+    {
       let choice = if reference {
         m.revision_name(other.revision)
       } else if m.status.dirty {
@@ -507,7 +528,70 @@ impl Review {
       ))
   }
 
-  pub(super) fn monitor(&self, width: f32, compact: bool, cx: &mut Context<Self>) -> Div {
+  fn source_scrubber(&self, left: f32, width: f32, cx: &mut Context<Self>) -> Div {
+    let m = &self.model;
+    let duration = m.duration().as_seconds();
+    let extent = width - 28.;
+    let progress = (m.current().as_seconds() / duration) as f32;
+    let mut track = div()
+      .relative()
+      .w_full()
+      .h(px(4.))
+      .rounded(px(2.))
+      .bg(rgb(HOVER))
+      .child(
+        div()
+          .h_full()
+          .w(px(extent * progress))
+          .rounded(px(2.))
+          .bg(rgb(MINT)),
+      );
+    if let Some(id) = &m.source
+      && let Ok(Object::Clip(clip)) = m.project.get(id).map(|e| &e.object)
+    {
+      for moment in &clip.moments {
+        let x = (moment.at.as_seconds() / duration) as f32 * extent;
+        track = track.child(
+          div()
+            .absolute()
+            .left(px(x))
+            .top(px(-3.))
+            .w(px(2.))
+            .h(px(10.))
+            .bg(rgb(AMBER)),
+        );
+      }
+    }
+    let knob = div()
+      .absolute()
+      .left(px(extent * progress - 5.))
+      .top(px(-3.))
+      .size(px(10.))
+      .rounded(px(5.))
+      .bg(rgb(TEXT));
+    row()
+      .w_full()
+      .flex_none()
+      .h(px(18.))
+      .bg(rgb(PANEL))
+      .px(px(14.))
+      .cursor_pointer()
+      .child(track.child(knob))
+      .on_mouse_down(
+        MouseButton::Left,
+        cx.listener(move |v, e: &gpui::MouseDownEvent, w, c| {
+          v.start_scrub(e.position.x, left + 14., extent, w, c)
+        }),
+      )
+  }
+
+  pub(super) fn monitor(
+    &self,
+    left: f32,
+    width: f32,
+    compact: bool,
+    cx: &mut Context<Self>,
+  ) -> Div {
     let m = &self.model;
     let observing = m.source.is_none() && m.mode == Mode::Scene;
     let mut monitor = column()
@@ -522,7 +606,12 @@ impl Review {
       .p(px(if compact { 6. } else { 13. }))
       .gap(px(5.))
       .overflow_hidden();
-    if m.reference.is_some() {
+    if m.reference.is_some()
+      && m
+        .source
+        .as_ref()
+        .is_none_or(|id| model::is_picture(&m.project, id))
+    {
       display = display
         .child(self.pane(true))
         .child(div().h_full().w(px(1.)).bg(rgb(EDGE)));
@@ -598,6 +687,9 @@ impl Review {
             b.child(txt("Drag to orbit  ·  Scroll to zoom", DIM, 11.))
           }),
       );
+    }
+    if m.source.is_some() && m.duration() > Time::ZERO {
+      monitor = monitor.child(self.source_scrubber(left, width, cx));
     }
     monitor.child(self.controls(width, cx))
   }

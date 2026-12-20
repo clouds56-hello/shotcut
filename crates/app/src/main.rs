@@ -5,6 +5,7 @@ mod control;
 mod model;
 mod preview;
 mod review;
+mod timeline;
 mod transport;
 mod ui;
 

@@ -10,6 +10,8 @@ pub struct Display {
   luma: wgpu::RenderPipeline,
   chroma: wgpu::RenderPipeline,
   movie: wgpu::RenderPipeline,
+  inspected_luma: wgpu::RenderPipeline,
+  inspected_chroma: wgpu::RenderPipeline,
 }
 
 impl Display {
@@ -47,6 +49,8 @@ impl Display {
     let result = Self {
       luma: pipeline(Format::R8Unorm, "luma"),
       chroma: pipeline(Format::Rg8Unorm, "chroma"),
+      inspected_luma: pipeline(Format::R8Unorm, "inspected_luma"),
+      inspected_chroma: pipeline(Format::Rg8Unorm, "inspected_chroma"),
       movie: pipeline(Format::Bgra8UnormSrgb, "movie"),
     };
     if let Some(error) = pollster::block_on(errors.pop()) {
@@ -61,6 +65,17 @@ impl Display {
       frame,
       NV12,
       &[&self.luma, &self.chroma],
+    )?))
+  }
+
+  /// Make transparency apparent in an asset preview. This backing is
+  /// outside the render graph and cannot affect a shot or an export.
+  pub fn inspect(&self, gpu: &Gpu, frame: &Rendered) -> Result<PreviewSurface> {
+    Ok(PreviewSurface(self.convert(
+      gpu,
+      frame,
+      NV12,
+      &[&self.inspected_luma, &self.inspected_chroma],
     )?))
   }
 
@@ -187,6 +202,15 @@ mod tests {
     let new = renderer.render(&picture, size, &mut |gpu, _| movie.sampled(gpu))?;
     drop(movie);
     assert_eq!(renderer.capture(&new)?.pixel(0, 0), rgb);
+    let transparent = renderer.render(&picture, size, &mut |gpu, _| {
+      gpu.upload(size, &[0u8; 64 * 32 * 4])
+    })?;
+    let raw = display.preview(renderer.gpu(), &transparent)?;
+    let checked = display.inspect(renderer.gpu(), &transparent)?;
+    let levels = bytes(&checked.0, 0, 16);
+    assert!(levels[0] > 50 && levels[8] > levels[0]);
+    assert_eq!(bytes(&raw.0, 0, 16), [0; 16]);
+    assert_eq!(renderer.capture(&transparent)?.pixel(0, 0), [0; 4]);
     Ok(())
   }
 }

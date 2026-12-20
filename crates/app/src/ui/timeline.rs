@@ -1,4 +1,12 @@
 use super::*;
+use crate::timeline::{Layout, Viewport, fraction};
+
+fn timeline(view: Viewport) -> Action {
+  Action::Timeline {
+    zoom: view.zoom,
+    start: view.start,
+  }
+}
 
 fn at_x(x: Pixels, start: f32, width: f32, duration: Time) -> Time {
   let fraction = ((f32::from(x) - start) / width).clamp(0., 1.);
@@ -9,29 +17,31 @@ fn at_x(x: Pixels, start: f32, width: f32, duration: Time) -> Time {
   .unwrap_or_default()
 }
 
-fn ruler(width: f32, time: Time) -> Div {
+fn ruler(layout: Layout, time: Time) -> Div {
+  let width = layout.width;
   let mut surface = div().w_full().h(px(23.)).relative().flex_none();
   let length = time.as_seconds() as f32;
   if length <= 0. {
     return surface;
   }
-  let desired = (length * 76. / width).max(0.01);
+  let desired = (length * 76. / layout.scaled()).max(0.01);
   let n = 10f32.powf(desired.log10().floor());
   let step = [1., 2., 5., 10.]
     .into_iter()
     .find(|x| x * n >= desired)
     .unwrap_or(10.)
     * n;
-  let unit = width * step / length;
-  for i in 0..=(width / unit) as usize {
+  let unit = layout.scaled() * step / length;
+  let first = (layout.view.start * length / step).floor() as usize;
+  for i in first..=first + (width / unit).ceil() as usize {
     let second = i as f32 * step;
-    let left = unit * i as f32;
+    let left = layout.x(second / length);
     let label = if step < 1. {
       format!("{second:.2}s")
     } else {
       format!("{:02}:{:02}", second as usize / 60, second as usize % 60)
     };
-    if left + 40. < width {
+    if left >= -0.5 && left + 40. < width {
       surface = surface.child(
         mono(label, DIM, 10.5)
           .absolute()
@@ -58,83 +68,134 @@ fn ruler(width: f32, time: Time) -> Div {
 }
 
 impl Review {
-  fn shot_strip(&self, width: f32, height: f32) -> Div {
+  pub(super) fn start_scrub(
+    &mut self,
+    x: Pixels,
+    left: f32,
+    width: f32,
+    w: &mut Window,
+    c: &mut Context<Self>,
+  ) {
+    self.scrub = Some((left, width, self.transport.playing()));
+    self.transport.stop();
+    self.move_scrub(x, w, c);
+  }
+
+  pub(super) fn move_scrub(&mut self, x: Pixels, w: &mut Window, c: &mut Context<Self>) {
+    if let Some((left, width, _)) = self.scrub {
+      let at = at_x(x, left, width, self.model.duration());
+      self.apply(Action::Seek { at }, w, c);
+    }
+  }
+  pub(super) fn end_scrub(&mut self, c: &mut Context<Self>) {
+    self.orbit_drag = None;
+    if let Some((_, _, resume)) = self.scrub.take() {
+      if resume {
+        self.play();
+      }
+      c.notify();
+    }
+  }
+
+  fn shot_strip(&self) -> Div {
     let m = &self.model;
+    let height = self.layout.height;
     let mut strip = row()
       .w_full()
       .flex_none()
       .h(px(height))
       .relative()
       .overflow_hidden();
-    let total = m.total().as_seconds();
-    let mut left = 0.;
-    for (i, cut) in m.cuts.iter().enumerate() {
-      let right = width * (cut.span.end().unwrap_or_default().as_seconds() / total) as f32;
-      let extent = (right - left - 3.).max(1.);
-      let selected = m.cut().is_some_and(|c| c.placement == cut.placement);
-      let mut item = row()
+    let selected = m.cut().map(|c| &c.placement);
+    for cell in self.layout.cells(m) {
+      let i = cell.index;
+      let cut = &m.cuts[i];
+      let active = selected == Some(&cut.placement);
+      let mut item = column()
         .absolute()
-        .left(px(left))
-        .top(px(0.))
-        .w(px(extent))
+        .left(px(cell.left))
+        .top_0()
+        .w(px(cell.width))
         .h(px(height))
         .overflow_hidden()
-        .bg(rgb(if selected { SELECTED } else { RAISED }))
+        .bg(rgb(if active { SELECTED } else { RAISED }))
         .border_1()
-        .border_color(rgb(if selected { MINT } else { EDGE }))
-        .rounded(px(5.))
-        .gap(px(10.))
-        .p(px(3.));
-      let picture = ((height - 8.) * 16. / 9.).min(extent - 6.);
-      if picture > 10. {
-        item = item.child(self.thumbnail(&cut.shot, picture, height - 8.));
-      }
-      if extent > picture + 50. {
-        let color = if selected { MINT } else { SOFT };
-        let label = self.model.label(&cut.shot);
-        item = item.child(
-          column()
-            .flex_1()
-            .gap(px(3.))
-            .pr_1()
-            .child(
-              row()
-                .gap_2()
-                .child(mono(format!("{:02}", i + 1), color, 11.))
-                .child(strong(label, TEXT, 12.)),
-            )
-            .child(
-              row()
-                .gap_2()
-                .child(mono(seconds(cut.span.duration), SOFT, 11.))
-                .when(extent > picture + 150., |b| {
-                  b.child(txt(
-                    if m.project.shot(&cut.shot).is_ok_and(|s| s.motion.is_some()) {
-                      "•  Motion"
-                    } else {
-                      ""
-                    },
-                    color,
-                    11.,
-                  ))
-                }),
-            ),
+        .border_color(rgb(if active { MINT } else { EDGE }))
+        .rounded(px(5.));
+      let indent = (-cell.left).max(0.);
+      let mut caption = row()
+        .flex_none()
+        .h(px(22.))
+        .px(px(6.))
+        .gap(px(8.))
+        .ml(px(indent))
+        .w(px((cell.width - indent).min(self.layout.width) - 2.))
+        .overflow_hidden()
+        .child(
+          mono(
+            format!("{:02}", i + 1),
+            if active { MINT } else { SOFT },
+            11.,
+          )
+          .flex_none(),
         );
+      if cell.width > 48. {
+        caption = caption
+          .child(strong(m.label(&cut.shot), TEXT, 11.5))
+          .child(space());
+        if cell.width > 185. && m.project.shot(&cut.shot).is_ok_and(|s| s.motion.is_some()) {
+          caption = caption.child(Icon::Animation.draw(MINT, 13.));
+        }
+        if cell.width > 105. {
+          caption = caption.child(
+            mono(
+              seconds(cut.span.duration),
+              if active { MINT } else { SOFT },
+              10.5,
+            )
+            .flex_none(),
+          );
+        }
       }
-      strip = strip.child(item);
-      left = right;
+      item = item.child(caption);
+      let mut pictures = row().w_full().flex_1().overflow_hidden().relative();
+      if cell.width > 5. {
+        for (x, span, key) in cell.tiles {
+          let mut frame = row()
+            .absolute()
+            .left(px(1. + x))
+            .top_0()
+            .h(px(height - 25.))
+            .w(px((span - 1.).max(1.)))
+            .overflow_hidden()
+            .bg(rgb(DARK))
+            .justify_center();
+          match self
+            .preview
+            .tile(&key)
+            .or_else(|| self.preview.thumbs.get(&cut.shot))
+          {
+            Some(Ok(sample)) => frame = frame.child(monitor::surface(sample.clone(), true)),
+            Some(Err(_)) => frame = frame.child(Icon::Hidden.draw(AMBER, 14.)),
+            None => {}
+          }
+          pictures = pictures.child(frame);
+        }
+      }
+      strip = strip.child(item.child(pictures));
     }
     strip
   }
 
-  pub(super) fn timeline(&self, w: f32, compact: bool, cx: &mut Context<Self>) -> Div {
+  pub(super) fn timeline(&self, compact: bool, cx: &mut Context<Self>) -> Div {
     let m = &self.model;
     let source = m.source.is_some();
     let audio_h = if compact { 30. } else { 40. };
-    let shot_h = if compact { 51. } else { 69. };
-    let label = if w < 1100. { 79. } else { 105. };
-    let x0 = label + 15.;
-    let width = w - x0 - 15.;
+    let layout = self.layout;
+    let shot_h = layout.height;
+    let label = layout.label;
+    let x0 = label + 15. + layout.x(0.);
+    let width = layout.width;
     let duration = m.total();
     let mut header = row()
       .w_full()
@@ -163,7 +224,37 @@ impl Review {
     }
     header = header
       .child(space())
-      .child(mono(seconds(duration), SOFT, 11.));
+      .child(mono(seconds(duration), SOFT, 11.))
+      .child(rule());
+    if duration > Time::ZERO {
+      let at = fraction(m);
+      header = header
+        .child(button(
+          cx,
+          "zoom-out",
+          Icon::ZoomOut,
+          "Zoom out of timeline    −",
+          false,
+          timeline(self.viewport.centered(at, 0.5)),
+        ))
+        .child(mono(format!("{:.0}×", self.viewport.zoom), SOFT, 11.))
+        .child(button(
+          cx,
+          "zoom-in",
+          Icon::ZoomIn,
+          "Zoom into timeline    +",
+          false,
+          timeline(self.viewport.centered(at, 2.)),
+        ))
+        .child(button(
+          cx,
+          "fit",
+          Icon::Fit,
+          "Fit whole sequence    0",
+          false,
+          timeline(Viewport::default()),
+        ));
+    }
     let track = |icon: Icon, text: &'static str, h: f32, color: u32| {
       row()
         .h(px(h))
@@ -205,7 +296,14 @@ impl Review {
         11.,
       ));
     } else {
-      audio = audio.child(monitor::waveform(self.waveform.data.clone(), BLUE));
+      let n = self.waveform.data.len();
+      let start = (n as f32 * self.viewport.start) as usize;
+      let end =
+        ((n as f32 * (self.viewport.start + 1. / self.viewport.zoom)).ceil() as usize).min(n);
+      audio = audio.child(monitor::waveform(
+        self.waveform.data[start..end].to_vec(),
+        BLUE,
+      ));
     }
     let mut tracks = column()
       .relative()
@@ -213,11 +311,11 @@ impl Review {
       .flex_none()
       .overflow_hidden()
       .gap(px(5.))
-      .child(ruler(width, duration))
-      .child(self.shot_strip(width, shot_h))
+      .child(ruler(layout, duration))
+      .child(self.shot_strip())
       .child(audio);
     if duration > Time::ZERO {
-      let x = ((m.at.as_seconds() / duration.as_seconds()) as f32 * width).min(width - 2.);
+      let x = layout.x(fraction(m));
       let cursor = div()
         .absolute()
         .top_0()
@@ -235,34 +333,15 @@ impl Review {
             .bg(rgb(RED))
             .rounded(px(2.)),
         );
-      tracks = tracks
-        .child(cursor)
-        .cursor_pointer()
-        .on_mouse_down(
-          MouseButton::Left,
-          cx.listener(move |v, e: &gpui::MouseDownEvent, w, c| {
-            v.scrub = true;
-            if v.model.source.is_some() {
-              v.apply(Action::SelectSource { id: None }, w, c);
-            }
-            let at = at_x(e.position.x, x0, width, duration);
-            v.apply(Action::Seek { at }, w, c);
-          }),
-        )
-        .on_mouse_move(cx.listener(move |v, e: &MouseMoveEvent, w, c| {
-          if !e.dragging() {
-            v.scrub = false;
+      tracks = tracks.child(cursor).cursor_pointer().on_mouse_down(
+        MouseButton::Left,
+        cx.listener(move |v, e: &gpui::MouseDownEvent, w, c| {
+          if v.model.source.is_some() {
+            v.apply(Action::SelectSource { id: None }, w, c);
           }
-          if v.scrub {
-            v.apply(
-              Action::Seek {
-                at: at_x(e.position.x, x0, width, duration),
-              },
-              w,
-              c,
-            );
-          }
-        }));
+          v.start_scrub(e.position.x, x0, layout.scaled(), w, c);
+        }),
+      );
     }
     column()
       .flex_none()

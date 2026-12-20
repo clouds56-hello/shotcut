@@ -161,6 +161,13 @@ fn review_in_one_hidden_monitor_and_follow_agent_changes() -> Result<()> {
   app.capture("opening")?;
   app.send(seek(5, 1))?;
   let wide = app.capture("wide")?;
+  ensure!(
+    app.ready()?["strip"].as_u64().unwrap_or_default() >= 7,
+    "a shot strip should contain multiple real frames"
+  );
+  app.send(json!({"op":"timeline","zoom":2.0,"start":0.27}))?;
+  app.capture("zoom")?;
+  app.send(json!({"op":"timeline","zoom":1.0,"start":0.0}))?;
   app.send(json!({"op":"mode","mode":"canvas"}))?;
   let canvas = app.capture("canvas")?;
   assert!(wide.as_raw() != canvas.as_raw());

@@ -4,6 +4,9 @@ use super::*;
 
 #[derive(Clone, Copy)]
 pub(super) enum Icon {
+  ZoomIn,
+  ZoomOut,
+  Fit,
   PanelLeft,
   PanelRight,
   Camera,
@@ -48,6 +51,9 @@ macro_rules! glyph{
 impl Icon {
   pub(super) fn draw(self, color: u32, side: f32) -> gpui::Svg {
     let bytes: &'static [u8] = match self {
+      Self::ZoomIn => glyph!("M14 8a6 6 0 1 1-12 0 6 6 0 1 1 12 0M13 13l5 5M5 8h6M8 5v6"),
+      Self::ZoomOut => glyph!("M14 8a6 6 0 1 1-12 0 6 6 0 1 1 12 0M13 13l5 5M5 8h6"),
+      Self::Fit => glyph!("M3 4v12m14-12v12M1 10h18M6 7l-3 3 3 3m8-6 3 3-3 3"),
       Self::PanelLeft => glyph!("M2 3h16v14H2z M7 3v14 M4.5 6v8"),
       Self::PanelRight => glyph!("M2 3h16v14H2z M13 3v14 M15.5 6v8"),
       Self::Layers => glyph!("M2 6l8-4 8 4-8 4z M2 10l8 4 8-4 M2 14l8 4 8-4"),

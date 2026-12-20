@@ -26,3 +26,9 @@ An active sequence has its own playhead. Inspecting a saved selection, recording
 The player uses a 48 kHz audio clock for audible cuts. A muted or silent cut uses monotonic time. The hidden test process uses an in-memory audio engine. The renderer coalesces work while playing and rejects frames from an older seek or view. GPUI receives a retained Core Video surface. Hidden tests additionally read back the window scene.
 
 The browser and inspector distinguish assets from saved clips. Select a file, scene or motion to follow its use back to a shot. Use the layer eye and solo icons for temporary inspection. Use the agent's editing operations to author a change.
+
+## Navigation and source inspection
+
+Use space to play or pause, left and right to step, and 1, 2 and 3 for the camera, canvas and observer. Drag in the observer to orbit and scroll to zoom. B toggles comparison. L loops and M mutes. The eye and solo controls change the review overlay. Escape leaves comparison or source inspection and can reset the observer and preview visibility.
+
+Each shot's filmstrip samples different points of its own time range. Zoom with + or −, scroll along a zoomed timeline and press 0 to fit the entire sequence. Select a library source for its own scrubber. Clip notes mark the local time. Select an occurrence in the inspector to return to that placement. An alpha grid under a transparent asset is for inspection only. The program and movie use an opaque black backing.
