@@ -8,7 +8,7 @@ pub use panels::InspectorThumbnails;
 
 use crate::{
   control::Action,
-  model::{LayerMode, Mode, Scope},
+  model::{LayerMode, Mode, ReferenceSource, Scope},
   preview::{Overlay, Still},
   review::Review,
 };

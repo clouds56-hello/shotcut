@@ -248,12 +248,16 @@ impl Review {
       .justify_center()
       .items_center();
     if let Some(other) = &m.reference {
-      let choice = if reference {
-        m.revision_name(other.revision)
-      } else if m.status.dirty {
-        "Working copy".into()
-      } else {
-        m.revision_name(m.status.base)
+      let choice = match (&other.source, reference) {
+        (ReferenceSource::Working { name, status }, true) => {
+          format!("{name}  ·  Snapshot {}", status.generation)
+        }
+        (ReferenceSource::Working { .. }, false) => {
+          format!("{}  ·  Live", self.alternatives.active_name())
+        }
+        (ReferenceSource::Revision { revision }, true) => m.revision_name(*revision),
+        (_, false) if m.status.dirty => self.alternatives.active_name(),
+        (_, false) => m.revision_name(m.status.base),
       };
       pane = pane.child(
         row()

@@ -33,6 +33,7 @@ pub(super) enum Icon {
   Hidden,
   Solo,
   Reset,
+  Refresh,
   Music,
   Animation,
   Image,
@@ -85,6 +86,9 @@ impl Icon {
         "M18 10a8 8 0 1 1-16 0 8 8 0 1 1 16 0 M12.6 6.8Q8 4.9 7.6 8Q7.3 9.6 10 10Q13 10.4 12.5 12.3Q12 15 7.4 13"
       ),
       Self::Reset => glyph!("M3 3v5h5 M3 8a7.2 7.2 0 1 1 .6 6"),
+      Self::Refresh => {
+        glyph!("M3 3v5h5M3 8a7.2 7.2 0 0 1 13-2M17 17v-5h-5M17 12A7.2 7.2 0 0 1 4 14")
+      }
       Self::Music => glyph!(
         "M7 15V5l10-2v10M7 8l10-2M7 15a2.6 2.2 0 1 1-5.2 0 2.6 2.2 0 1 1 5.2 0M17 13a2.6 2.2 0 1 1-5.2 0 2.6 2.2 0 1 1 5.2 0"
       ),

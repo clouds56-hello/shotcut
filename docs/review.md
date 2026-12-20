@@ -23,6 +23,12 @@ The native app uses the V1 offscreen lifecycle, private socket boundary and a se
 
 An active sequence has its own playhead. Inspecting a saved selection, recording, sound, animation or layered scene uses a separate local time. Return to the sequence to resume the original position. History compares a selected revision on the left with the current work on the right. Shots match by placement ID and local time. A missing or shorter historical placement reports an unavailable picture.
 
+## Compare unpublished alternatives
+
+Two people can try different cuts of the same project before either publishes. Place the working files together and use the same media root. In History, select a neighboring working file to take a read-only snapshot for A. Keep the current working file live on B. Identify both files and distinguish the snapshot from a published revision. Keep the active time, layer visibility, sound selection rules and agent connection when entering or leaving comparison. Refresh the list to see newer edits and explicitly select a new snapshot.
+
+Start two edits from the same checkpoint. Compare the results, change both files independently and check the displayed images. Switch to a saved revision, publish one edit and recover the other on its own branch. A moved or obsolete selection must leave the existing picture intact. Loading an unrelated project, replacing A in the middle of a comparison, redirecting an edit to A or writing either document through navigation fails this check.
+
 The player uses a 48 kHz audio clock for audible cuts. A muted or silent cut uses monotonic time. The hidden test process uses an in-memory audio engine. The renderer coalesces work while playing and rejects frames from an older seek or view. GPUI receives a retained Core Video surface. Hidden tests additionally read back the window scene.
 
 The browser and inspector distinguish assets from saved clips. Select a file, scene or motion to follow its use back to a shot. Use the layer eye and solo icons for temporary inspection. Use the agent's editing operations to author a change.

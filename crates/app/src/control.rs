@@ -68,6 +68,10 @@ pub enum Action {
   Compare {
     revision: Option<Uuid>,
   },
+  RefreshAlternatives {},
+  CompareWorking {
+    token: Uuid,
+  },
   Audition {
     side: Audition,
   },

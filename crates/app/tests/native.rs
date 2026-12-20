@@ -655,3 +655,6 @@ fn compare_timed_sources_and_audition_only_one_side() -> Result<()> {
   ensure!(history == fs::read(project.join("first-light.review"))?);
   app.quit()
 }
+
+#[path = "native/alternatives.rs"]
+mod alternatives;

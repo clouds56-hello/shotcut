@@ -1,6 +1,7 @@
 //! A native review window over an agent-editable V2 working file.
 #![forbid(unsafe_code)]
 #![recursion_limit = "256"]
+mod alternatives;
 mod control;
 mod library;
 mod model;

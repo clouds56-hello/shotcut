@@ -1,5 +1,6 @@
 use crate::workspace::{self, Document, Preferences};
 use crate::{
+  alternatives::Alternatives,
   control::{self, Action},
   library::Library,
   model::{self, Model, Watcher},
@@ -23,6 +24,7 @@ use std::{
 
 pub struct Review {
   pub model: Model,
+  pub alternatives: Alternatives,
   pub library: Library,
   pub inspector_thumbnails: crate::ui::InspectorThumbnails,
   pub preview: Preview,
@@ -70,6 +72,13 @@ impl Review {
       work,
       media: root,
     } = document;
+    let mut alternatives = Alternatives::new(
+      session
+        .working
+        .clone()
+        .ok_or_else(|| anyhow::anyhow!("Missing working file"))?,
+      model.status.project,
+    );
     let sessions = std::sync::Arc::new(std::sync::RwLock::new(session));
     let (server, commands) = control::listen(socket.as_deref(), sessions.clone())?;
     let watcher = model::watch(work, model.history.clone(), model.status.token)?;
@@ -89,8 +98,12 @@ impl Review {
     transport.muted = prefs.muted;
     transport.looping = prefs.looping;
     let [show_library, show_inspector, show_history] = prefs.panels.unwrap_or([true, true, false]);
+    if show_inspector && show_history {
+      alternatives.scan();
+    }
     let mut view = Self {
       library: Library::open(&model),
+      alternatives,
       inspector_thumbnails: Default::default(),
       model,
       preview,
@@ -336,6 +349,19 @@ impl Review {
     }
   }
 
+  fn comparison_changed(&mut self) {
+    let restore = self.audition == model::Audition::A;
+    self.audition = model::Audition::B;
+    self.update_reference_wave();
+    if restore && self.transport.playing() {
+      self.play();
+    }
+    self.pending_steps = 0;
+    self
+      .preview
+      .request(&self.model, true, self.transport.playing());
+  }
+
   fn update_reference_wave(&mut self) {
     let m = &self.model;
     self.reference_wave = match (&m.reference, &m.source) {
@@ -388,13 +414,24 @@ impl Review {
 
   fn tick(&mut self, window: &Window) -> bool {
     let mut changed = false;
+    if let Some(result) = self.alternatives.poll() {
+      if let crate::alternatives::Update::Compare(reference) = result {
+        self.model.reference = Some(reference);
+        self.comparison_changed();
+      }
+      changed = true;
+    }
     for update in self.watcher.arrivals.try_iter().collect::<Vec<_>>() {
       match update {
         model::Arrival::History(info) => {
-          self.model.info = info.filter(|h| {
+          let matched = info.filter(|h| {
             h.project == self.model.status.project
               && h.revisions.iter().any(|r| r.id == self.model.status.base)
           });
+          if matched != self.model.info && self.show_history && self.show_inspector {
+            self.alternatives.scan();
+          }
+          self.model.info = matched;
         }
         model::Arrival::Working(update) => match update.and_then(|state| self.model.refresh(state))
         {
@@ -507,7 +544,10 @@ impl Review {
       "width":f32::from(window.viewport_size().width),"height":f32::from(window.viewport_size().height),
       "sequence":m.sequence,"placement":cut.map(|c|&c.placement),"shot":cut.map(|c|&c.shot),
       "at":m.current(),"sequence_at":m.at,"duration":m.duration(),"mode":m.mode,"scope":m.scope,"source":m.source,
-      "local":cut.and_then(|c|m.at.minus(c.span.start).ok()),"compare":m.reference.as_ref().map(|r|r.revision),
+      "local":cut.and_then(|c|m.at.minus(c.span.start).ok()),"compare":m.reference.as_ref().and_then(|r|r.revision()),
+      "reference":m.reference.as_ref().map(|r|&r.source),
+      "alternatives":self.alternatives.files,"alternatives_pending":self.alternatives.busy(),
+      "alternatives_error":self.alternatives.error,
       "hidden":m.visibility.hidden,"solo":m.visibility.solo,
       "observer":{"yaw":m.observer.yaw,"pitch":m.observer.pitch,"zoom":m.observer.zoom},
       "sample_at":p.source_times(m).map(|s|s.current),"pending_steps":self.pending_steps,
@@ -661,14 +701,11 @@ impl Review {
       }
       Compare { revision } => {
         self.model.compare(revision)?;
-        let restore = self.audition == model::Audition::A;
-        self.audition = model::Audition::B;
-        self.update_reference_wave();
-        if restore && self.transport.playing() {
-          self.play();
-        }
-        reframe = true;
+        self.alternatives.cancel();
+        self.comparison_changed();
       }
+      RefreshAlternatives {} => self.alternatives.scan(),
+      CompareWorking { token } => self.alternatives.select(token)?,
       Audition { side } => {
         ensure!(self.model.audio_pair(), "compare two audio sources first");
         if self.audition != side {
@@ -688,12 +725,20 @@ impl Review {
       HistoryPanel { open } => {
         self.show_history = open;
         self.show_inspector = true;
+        if open {
+          self.alternatives.scan();
+        }
       }
       LibraryPanel { open } => {
         self.show_library = open;
         thumbs = true;
       }
-      InspectorPanel { open } => self.show_inspector = open,
+      InspectorPanel { open } => {
+        self.show_inspector = open;
+        if open && self.show_history {
+          self.alternatives.scan();
+        }
+      }
       Focus {} => {
         if !self.offscreen {
           window.activate_window();

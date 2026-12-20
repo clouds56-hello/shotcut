@@ -67,9 +67,25 @@ impl Visibility {
   }
 }
 
+#[derive(Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum ReferenceSource {
+  Revision { revision: Uuid },
+  Working { name: String, status: Status },
+}
+
 pub struct Reference {
-  pub revision: Uuid,
+  pub source: ReferenceSource,
   pub project: Arc<Project>,
+}
+
+impl Reference {
+  pub fn revision(&self) -> Option<Uuid> {
+    match self.source {
+      ReferenceSource::Revision { revision } => Some(revision),
+      ReferenceSource::Working { .. } => None,
+    }
+  }
 }
 
 pub struct Model {
@@ -160,7 +176,7 @@ impl Model {
     let id = self.plot_source()?;
     let earlier = &self.reference.as_ref()?.project;
     match earlier.get(id) {
-      Err(_) => Some("This source is absent from the earlier revision."),
+      Err(_) => Some("This source is absent from A."),
       Ok(e)
         if matches!(e.object, Object::Animation(_))
           && matches!(
@@ -171,7 +187,7 @@ impl Model {
         None
       }
       Ok(_) if self.audio_pair() => None,
-      Ok(_) => Some("This source had a different type in the earlier revision."),
+      Ok(_) => Some("This source has a different type on A."),
     }
   }
 
@@ -451,7 +467,7 @@ impl Model {
           .context("no project history attached")?;
         let project = history.revision(revision)?;
         Some(Reference {
-          revision,
+          source: ReferenceSource::Revision { revision },
           project: Arc::new(project),
         })
       }

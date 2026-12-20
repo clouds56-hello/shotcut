@@ -61,10 +61,10 @@ impl Request {
             .cuts(id)?
             .into_iter()
             .find(|c| c.placement == current.placement)
-            .context("No matching placement in this revision")?;
+            .context("No matching placement on A")?;
           ensure!(
             current.picture.at < cut.span.duration,
-            "Beyond the earlier shot's duration"
+            "Beyond the duration of the shot on A"
           );
           cut.span.start.plus(current.picture.at)?
         } else {
