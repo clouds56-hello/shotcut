@@ -98,6 +98,12 @@ Use `--output` and `--media-root` for a rendered preview. `describe_changes`, `r
 
 The selected branch must descend from the working base in the same project. `diverged_history` and `already_current` leave the working file alone. `stale_working_copy` and `branch_moved` require a new comparison. Never retry an old set of choices against different inputs without review. See the [two-author example](../crates/agent/tests/collaboration.rs).
 
+### Inspect an update in the native monitor
+
+The native `review_update` command takes the same `target` as `plan_rebase`. The monitor freezes the exact working snapshot on B, with the published or combined version on A. `resolve_update` takes a conflict `at` and a `take` value. Use null to clear a decision. `show_combined` takes `enabled`. `reload_update` reads the branch and working file again, discarding the previous choices. `compare` with a null `revision` leaves the update. For ordinary comparison with a detached working base use `compare_base`. `inspect_change` takes a change address `at` or null to return to the list.
+
+These viewing operations never update the file. A script applies a reviewed proposal with the normal `rebase` operation, supplying its complete target and resolutions. An agent write has agent attribution even if the monitor is displaying the same proposal. Check `view.changes` for the pending state, selected component, number of destinations, readiness, conflicts, staleness and any waiting generation. During a frozen review `view.token` belongs to the displayed working snapshot. Query `status` for the latest writable token.
+
 ## Animate a subject and track a point
 
 The [motion project](../README.md#follow-an-articulated-subject) includes a `downhill` scene, a `carve` animation and two cameras. Try these queries in the headless client or an isolated viewer. Each line is a separate request.
@@ -367,7 +373,11 @@ In Scene or a spatial source, `orbit` accepts `yaw` from −180 to 180, `pitch` 
 
 In a join, `view.transition` includes `from`, `to`, both shot IDs, `outgoing_at`, `incoming_at`, `inspecting`, progress and the blend. Use `{"op":"inspect_transition","placement":"dawn"}` to inspect one of the two placements. With both inspector rows visible and paused, `samples_ready` reports whether both exact thumbnails have arrived. The active sequence placement and playhead stay unchanged. This selection has no editing effect.
 
-While comparing two audio sources, use `{"op":"audition","side":"a"}` for the saved version or `{"op":"audition","side":"b"}` for the working version. The `view` response includes `audition`, `source_waveform`, `reference_waveform` and a separate `comparison_error`. A null side means that switching audio is unavailable. `compare` accepts a revision ID or null. Selection, comparison and audition are local to this viewer.
+For a sequence comparison, use `{"op":"compare_by","mode":"placement"}` for the same placement at the working shot's local time, or `{"op":"compare_by","mode":"timeline"}` to play both edits at one sequence time. Timeline alignment uses the longer duration. A or B can reach its end independently. The view reports `alignment`, `a_at`, `a_local`, `a_shot`, `a_placement`, `a_duration`, `b_duration`, `a_gap`, `b_gap` and `reference_strip`. A gap of `no_sequence`, `no_placement`, `short_placement` or `end` has no media error. The working clock is `sequence_at`. The normal `placement` and `shot` are null after B ends.
+
+Use `{"op":"visit_reference","sequence":"film","at":{"ticks":4,"scale":1}}` to see a removed placement on A. This selects timeline alignment and the reference mix when available. An entire deleted sequence can play independently on A. In that case `reference_only` is true and the previous working sequence is parked until the comparison closes. Use `changes.reference_destinations` to count uses specific to the reference.
+
+While comparing two audio sources or two sequences on the same timeline, use `{"op":"audition","side":"a"}` for the saved version or `{"op":"audition","side":"b"}` for the working version. The `view` response includes `audition`, `source_waveform`, `reference_waveform` and a separate `comparison_error`. A null side means that switching audio is unavailable. `compare` accepts a revision ID or null. Selection, comparison and audition are local to this viewer.
 
 Use `{"op":"refresh_alternatives"}` to list sibling working files of the same project. Wait until `view.alternatives_pending` is false. Pass the chosen `alternatives[].status.token` to `compare_working` as `token`. The viewer loads a snapshot for A and leaves B as the active edit target. The socket accepts no file path for this operation. A changed or missing file reports `alternatives_error` and leaves any prior comparison intact. Check the tagged `reference` for the selected working snapshot or revision. Refreshing the list never updates the selected snapshot. End either comparison with `{"op":"compare","revision":null}`.
 

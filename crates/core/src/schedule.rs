@@ -155,7 +155,12 @@ impl Project {
   }
 
   pub fn cuts(&self, id: &Id) -> Result<Vec<Cut>, Error> {
-    Ok(self.schedule(id)?.cuts.clone())
+    Ok(self.cut_list(id)?.to_vec())
+  }
+
+  /// The compiled placement order, including overlaps, without copying a long edit.
+  pub fn cut_list(&self, id: &Id) -> Result<&[Cut], Error> {
+    Ok(&self.schedule(id)?.cuts)
   }
 
   pub fn placement(&self, id: &Id, placement: &Id) -> Result<&Cut, Error> {

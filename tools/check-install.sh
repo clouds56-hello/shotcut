@@ -97,8 +97,16 @@ request_view "$(jq -nc --arg token "$alternative" '{op:"compare_working",token:$
 pair=$(wait_for_view '.sides == 2 and .ready and .reference.kind == "working"')
 jq -e --argjson stopped "$stopped" --arg token "$alternative" '
   .at == $stopped.at and .token == $stopped.token and .reference.status.token == $token
+  and .alignment == "placement" and .a_placement == .placement
   and .comparison_error == null' <<<"$pair" >/dev/null
-request_view '{"op":"compare","revision":null}' >/dev/null
+request_view '{"op":"compare_by","mode":"timeline"}' >/dev/null
+aligned=$(wait_for_view '.ready and .pending == 0 and .reference_strip > 0 and .reference_waveform > 0
+  and .waveform_pending == false and .changes.pending == false')
+jq -e --argjson pair "$pair" '.alignment == "timeline" and .a_at == .at and .audition == "b"
+  and .at == $pair.at and .token == $pair.token and .a_gap == null and .b_gap == null
+  and .changes.count > 0 and .changes.error == null' <<<"$aligned" >/dev/null
+request_view '{"op":"audition","side":"a"}' | jq -e '.audition == "a"' >/dev/null
+request_view '{"op":"compare","revision":null}' | jq -e '.audition == null and .alignment == null' >/dev/null
 request_view '{"op":"media_panel","open":true}' >/dev/null
 files=$(wait_for_view '.media_files.checked and .media_files.progress == null and .ready and .sides == 1
   and .playing == false and .file_tiles == 2 and .file_tiles_pending == 0')
@@ -110,6 +118,7 @@ jq -e --argjson stopped "$stopped" '.at == $stopped.at and .working_id == $stopp
     and (.data.report.sources | length) == $files.media_files.linked
     and (.data.report.available | length) == $files.media_files.available' >/dev/null
 [ "$before" = "$(snapshot_files)" ]
-jq --argjson pair "$pair" '{version,build,sequence,placement,tiles,strip,presented,prefetched,
+jq --argjson pair "$pair" --argjson aligned "$aligned" '{version,build,sequence,placement,tiles,strip,presented,prefetched,
+  reference_strip:$aligned.reference_strip,changes:$aligned.changes.count,
   comparison:$pair.reference.kind,sides:$pair.sides,linked:.media_files.linked,
   available:.media_files.available,file_tiles,active,visible,dirty}' <<<"$files"

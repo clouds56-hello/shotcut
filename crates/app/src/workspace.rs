@@ -206,13 +206,14 @@ pub fn save(path: &Path, session: &Session, m: &Model, prefs: Preferences) -> Re
     .context("workspace needs a directory")?
     .canonicalize()?;
   let relative = |p: &PathBuf| p.strip_prefix(&parent).unwrap_or(p).to_owned();
-  let (placement, local) = m.anchor().unzip();
+  let bookmark = m.bookmark();
+  let (placement, local) = bookmark.anchor.unzip();
   let selection = Selection {
     working_id: m.status.id,
-    sequence: m.sequence.clone(),
+    sequence: bookmark.sequence,
     placement,
     local: local.unwrap_or_default(),
-    sequence_at: m.at,
+    sequence_at: bookmark.at,
     source: m.source.clone(),
     source_at: m.current(),
     scope: m.scope,

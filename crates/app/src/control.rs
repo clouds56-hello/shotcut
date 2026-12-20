@@ -1,6 +1,6 @@
 //! Native diagnostics and navigation. The headless service continues to own
 //! all edits. Only requests addressed to the viewer enter the window queue.
-use crate::model::{Audition, LayerMode, Mode, Scope};
+use crate::model::{Alignment, Audition, LayerMode, Mode, Scope};
 use anyhow::Result;
 use review_agent::{Response, Session, transport::Server};
 use review_core::{Id, Time};
@@ -43,6 +43,10 @@ pub enum Action {
   },
   InspectInput {
     id: Id,
+    at: Time,
+  },
+  VisitReference {
+    sequence: Id,
     at: Time,
   },
   Visit {
@@ -96,9 +100,27 @@ pub enum Action {
   Compare {
     revision: Option<Uuid>,
   },
+  CompareBase {},
+  ReviewUpdate {
+    target: review_store::RebaseTarget,
+  },
+  ReloadUpdate {},
+  ResolveUpdate {
+    at: review_core::Address,
+    take: Option<review_core::Side>,
+  },
+  ShowCombined {
+    enabled: bool,
+  },
+  InspectChange {
+    at: Option<review_core::Address>,
+  },
   RefreshAlternatives {},
   CompareWorking {
     token: Uuid,
+  },
+  CompareBy {
+    mode: Alignment,
   },
   Audition {
     side: Audition,

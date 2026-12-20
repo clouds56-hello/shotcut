@@ -57,6 +57,16 @@ impl InspectorScroll {
 pub struct SourceScrolls(RefCell<std::collections::VecDeque<(Id, InspectorScroll)>>);
 
 impl Review {
+  pub(super) fn trace_control(&self, key: &'static str, el: Div) -> Div {
+    #[cfg(feature = "visual-tests")]
+    return self.inspector_thumbnails.tracked_label(key, el);
+    #[cfg(not(feature = "visual-tests"))]
+    {
+      let _ = key;
+      el
+    }
+  }
+
   pub fn detail_scroll(&self) -> InspectorScroll {
     let Some(id) = &self.model.source else {
       return self.shot_scroll.clone();
@@ -193,16 +203,26 @@ pub(super) fn kind(obj: &Object) -> (Icon, &'static str) {
 
 impl Review {
   fn inspector_thumbnail(&self, id: &Id, width: f32, height: f32) -> Div {
-    self
-      .inspector_thumbnails
-      .observe(Tile(id.clone(), None), self.thumbnail(id, width, height))
+    self.inspector_thumbnails.observe(
+      Tile::live(id.clone(), None),
+      self.thumbnail(id, width, height),
+    )
   }
 
   fn sample_thumbnail(&self, id: &Id, at: Time, width: f32, height: f32) -> Div {
+    self.side_thumbnail(id, at, width, height, false)
+  }
+
+  fn side_thumbnail(&self, id: &Id, at: Time, width: f32, height: f32, reference: bool) -> Div {
     // During playback use the nearest already scheduled timeline sample.
     // A pause requests the exact time without disturbing frame lookahead.
-    let tile = Tile(id.clone(), Some(at));
-    let moving = (self.transport.playing() || self.scrub.is_some())
+    let tile = Tile {
+      reference,
+      id: id.clone(),
+      time: Some(at),
+    };
+    let moving = !reference
+      && (self.transport.playing() || self.scrub.is_some())
       && self.model.project.sequence(id).is_err();
     let still = if moving {
       self.preview.nearest(&tile)
@@ -337,7 +357,7 @@ impl Review {
       );
     }
     let (key, body) = if self.show_history {
-      (SharedString::from("history-scroll"), self.versions(cx))
+      (self.history_key(), self.versions(cx))
     } else if let Some(id) = &self.model.source {
       (
         SharedString::from(format!("source-scroll-{id}")),

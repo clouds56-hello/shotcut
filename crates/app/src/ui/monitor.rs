@@ -1,5 +1,5 @@
 use super::*;
-use crate::model::Audition;
+use crate::model::{Alignment, Audition, Gap};
 use review_render::{Observer, Outline, Point};
 
 pub(super) type Rect = Bounds<Pixels>;
@@ -446,6 +446,23 @@ impl Review {
           format!("{}  ·  Live", self.alternatives.active_name())
         }
         (ReferenceSource::Revision { revision }, true) => m.revision_name(*revision),
+        (ReferenceSource::Base { revision }, true) => {
+          format!("Base · {}", m.revision_name(*revision))
+        }
+        (ReferenceSource::Update { target, combined }, true) => {
+          if *combined {
+            "Combined preview".to_owned()
+          } else {
+            format!("{} · {}", target.branch, m.revision_name(target.head))
+          }
+        }
+        (ReferenceSource::Update { .. }, false) => {
+          if self.versions.stale(m).is_some() {
+            format!("Frozen · Snapshot {}", m.status.generation)
+          } else {
+            format!("Working · Snapshot {}", m.status.generation)
+          }
+        }
         (_, false) if m.status.dirty => self.alternatives.active_name(),
         (_, false) => m.revision_name(m.status.base),
       };
@@ -462,6 +479,9 @@ impl Review {
             if reference { 0x2c3a55 } else { SELECTED },
           ))
           .child(strong(choice, TEXT, 12.))
+          .when_some(m.position(reference).and_then(Result::ok), |row, p| {
+            row.child(mono(elapsed(p.at), SOFT, 10.5).flex_none())
+          })
           .when(m.audio_pair(), |row| {
             let side = if reference { Audition::A } else { Audition::B };
             let active = self.audition == side;
@@ -495,6 +515,49 @@ impl Review {
       .overflow_hidden();
     if let Some(id) = m.plot_source() {
       surface = surface.child(self.plot(id, reference));
+    } else if let Some(gap) = m.gap(reference) {
+      let color = if reference { BLUE } else { MINT };
+      let extent = if reference {
+        m.reference_total()
+      } else {
+        Some(m.live_total())
+      };
+      surface = surface
+        .gap_2()
+        .child(
+          (if gap == Gap::End {
+            Icon::Clock
+          } else {
+            Icon::Shot
+          })
+          .draw(color, 22.),
+        )
+        .child(strong(gap.label(reference), TEXT, 13.))
+        .when_some(extent.filter(|_| gap == Gap::End), |s, t| {
+          s.child(mono(seconds(t), SOFT, 12.))
+        })
+        .when(matches!(gap, Gap::NoPlacement | Gap::ShortPlacement), |s| {
+          s.child(
+            clickable("gap-at-time", "Compare at this sequence time")
+              .gap_1()
+              .rounded(px(5.))
+              .px_2()
+              .py_1()
+              .bg(rgb(RAISED))
+              .hover(|s| s.bg(rgb(HOVER)))
+              .child(Icon::Clock.draw(BLUE, 14.))
+              .child(strong("Compare by time", TEXT, 11.))
+              .on_click(cx.listener(move |v, _, w, c| {
+                v.apply(
+                  Action::CompareBy {
+                    mode: Alignment::Timeline,
+                  },
+                  w,
+                  c,
+                )
+              })),
+          )
+        });
     } else {
       surface = match self.preview.image(reference) {
         Some(Ok(frame)) => {

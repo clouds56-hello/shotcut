@@ -144,7 +144,11 @@ impl Review {
     let label = m
       .sequence
       .as_ref()
-      .map(|id| m.label(id))
+      .map(|id| {
+        m.sequence_project()
+          .get(id)
+          .map_or_else(|_| id.to_string(), |e| e.name.clone())
+      })
       .unwrap_or_else(|| "No sequence".into());
     let count = m
       .project
@@ -155,7 +159,7 @@ impl Review {
       .gap_2()
       .child(Icon::Shot.draw(MINT, 20.))
       .child(strong(label, TEXT, 15.));
-    if count > 1 {
+    if count > 1 || (m.reference_only() && count > 0) {
       identity = identity.child(
         icon(
           "sequences",
@@ -203,7 +207,7 @@ impl Review {
       )
       .child(identity);
     if let Some(id) = &m.sequence
-      && let Ok(seq) = m.project.sequence(id)
+      && let Ok(seq) = m.sequence_project().sequence(id)
     {
       let rate = 1. / seq.frame_duration.as_seconds();
       let rate = if rate.fract().abs() < 0.001 {
@@ -333,6 +337,29 @@ impl Review {
       return;
     }
     if self.find_key(key, cmd, window, cx) {
+      return;
+    }
+    if cmd
+      && key == "z"
+      && self.show_history
+      && self.show_inspector
+      && self.model.reference.is_none()
+    {
+      let redo = event.keystroke.modifiers.shift;
+      if !self.versions.busy()
+        && if redo {
+          self.model.status.can_redo
+        } else {
+          self.model.status.can_undo
+        }
+      {
+        let op = if redo {
+          crate::versions::Write::Redo
+        } else {
+          crate::versions::Write::Undo
+        };
+        self.working_action(op, self.model.status.token, cx);
+      }
       return;
     }
     let action = match (cmd, key) {

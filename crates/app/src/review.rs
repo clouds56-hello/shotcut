@@ -23,7 +23,11 @@ use std::{
   time::{Duration, Instant},
 };
 
+mod versions;
+
 pub struct Review {
+  work: review_store::WorkingCopy,
+  pub versions: crate::versions::Versions,
   pub model: Model,
   pub alternatives: Alternatives,
   pub library: Library,
@@ -94,7 +98,7 @@ impl Review {
     let sessions = std::sync::Arc::new(std::sync::RwLock::new(session));
     let (server, commands) = control::listen(socket.as_deref(), sessions.clone())?;
     let watcher = model::watch(
-      work,
+      work.clone(),
       model.history.clone(),
       model.status.token,
       store,
@@ -120,6 +124,8 @@ impl Review {
       alternatives.scan();
     }
     let mut view = Self {
+      work,
+      versions: Default::default(),
       library: Library::open(&model, &root),
       files,
       folders,
@@ -396,15 +402,30 @@ impl Review {
         &m.project,
         m.source.clone().map(Subject::Source),
       );
+    }
+    if source || (sequence && m.source.is_none()) {
       self.update_reference_wave();
     }
   }
 
   fn comparison_changed(&mut self) {
-    let restore = self.audition == model::Audition::A;
-    self.audition = model::Audition::B;
-    self.update_reference_wave();
-    if restore && self.transport.playing() {
+    let auditioning_a = self.audition == model::Audition::A;
+    let restored = self.model.constrain_comparison().unwrap_or_else(|e| {
+      self.document_error = Some(format!("Could not restore the overlay tracks · {e:#}"));
+      true
+    });
+    self.viewport.follow(&self.model);
+    self.layout.view = self.viewport;
+    self.thumbnails(None);
+    if restored {
+      self.audition = model::Audition::B;
+      self.update_waveforms(true, true);
+    } else {
+      self.update_reference_wave();
+    }
+    if self.transport.playing()
+      && (restored || auditioning_a || self.transport.end != self.model.duration())
+    {
       self.play();
     }
     self.pending_steps = 0;
@@ -438,13 +459,11 @@ impl Review {
         .collect::<Vec<_>>()
     };
     let sources = changed(&self.model.project);
-    let reference_changed = self.model.reference.as_ref().is_some_and(|r| {
-      let affected = r.project.affected_by(changed(&r.project));
-      self
-        .model
-        .subject()
-        .is_some_and(|s| affected.contains(s.id()))
-    });
+    let reference_changed = self
+      .model
+      .reference
+      .as_ref()
+      .is_some_and(|r| !changed(&r.project).is_empty());
     self.files.folders_changed(previous, &next);
     self.root = next.bind(self.root.clone());
     self.library.refresh(&self.model.project, &self.root);
@@ -537,7 +556,10 @@ impl Review {
         .map(|(id, _)| id.clone()),
     );
     let affected = self.model.project.affected_by(changed);
-    if !affected.is_empty() {
+    if reference_changed {
+      self.preview.invalidate_reference();
+    }
+    if !affected.is_empty() || reference_changed {
       self.thumbnails(Some(&affected));
     }
     let m = &self.model;
@@ -566,7 +588,7 @@ impl Review {
         affected.contains(id) && m.project.source_sound(id).ok().flatten().is_some()
       });
     let audible = match m.source.as_ref() {
-      Some(_) if self.audition == model::Audition::A => {
+      _ if self.audition == model::Audition::A => {
         reference_changed || self.reference_wave.error.is_some()
       }
       Some(id) => source && m.project.source_sound(id).ok().flatten().is_some(),
@@ -583,12 +605,8 @@ impl Review {
 
   fn update_reference_wave(&mut self) {
     let m = &self.model;
-    self.reference_wave = match (&m.reference, &m.source) {
-      (Some(a), Some(id)) if m.audio_pair() => Waveform::request(
-        self.root.clone(),
-        &a.project,
-        Some(Subject::Source(id.clone())),
-      ),
+    self.reference_wave = match &m.reference {
+      Some(a) if m.audio_pair() => Waveform::request(self.root.clone(), &a.project, m.subject()),
       _ => {
         self.audition = model::Audition::B;
         Waveform::default()
@@ -635,6 +653,7 @@ impl Review {
     let mut changed = false;
     if let Some(result) = self.alternatives.poll() {
       if let crate::alternatives::Update::Compare(reference) = result {
+        self.versions.reset_pair();
         self.model.reference = Some(reference);
         self.comparison_changed();
       }
@@ -656,39 +675,11 @@ impl Review {
           }
           self.model.info = matched;
         }
-        model::Arrival::Working(update) => match update.and_then(|state| self.model.refresh(state))
-        {
-          Ok(effect) => {
-            self.document_error = None;
-            self.folders.refresh(&self.model.project);
-            if self.folders.proposal.is_some() || self.folders.forget.is_some() {
-              self.folders.reset();
-              self.folders.error = Some("The project changed. Check the folder again.".into());
-            }
-            self
-              .files
-              .changed(&self.model.project, self.model.status.generation);
-            self.library.refresh(&self.model.project, &self.root);
-            self.thumbnails(Some(&effect.affected));
-            if effect.picture {
-              self.pending_steps = 0;
-              self
-                .preview
-                .request(&self.model, true, self.transport.playing());
-            }
-            self.update_waveforms(effect.waveform, effect.source_wave);
-            if effect.clock {
-              self.transport.warning = None;
-              if self.transport.playing() {
-                self.play();
-              }
-            }
-          }
-          Err(e) => self.document_error = Some(format!("Cannot follow edits · {e:#}")),
-        },
+        model::Arrival::Working(update) => self.incoming(update),
       }
       changed = true;
     }
+    changed |= self.poll_versions();
     changed |= self.poll_folders();
     if let Some(update) = self.files.poll(
       &self.model.project,
@@ -774,7 +765,7 @@ impl Review {
     let cut = m.cut();
     let transition = m.overlap().filter(|_|m.source.is_none()).map(|pair|{
       let samples_ready = [pair.outgoing, pair.incoming].iter().all(|cut| {
-        m.at.minus(cut.span.start).is_ok_and(|at| matches!(p.tile(&Tile(cut.shot.clone(), Some(at))),Some(Ok(_))))
+        m.at.minus(cut.span.start).is_ok_and(|at| matches!(p.tile(&Tile::live(cut.shot.clone(), Some(at))),Some(Ok(_))))
       });
       json!({
         "from":pair.outgoing.placement,"to":pair.incoming.placement,
@@ -785,7 +776,12 @@ impl Review {
       })
     });
     let plot = m.plot_source().is_some();
-    let comparison_error = if plot {
+    let a_gap = m.gap(true);
+    let b_gap = m.gap(false);
+    let reference = m.position(true).and_then(Result::ok);
+    let comparison_error = if a_gap.is_some() {
+      None
+    } else if plot {
       m.plot_error().or(self.reference_wave.error.as_deref())
     } else {
       p.image(true)
@@ -794,6 +790,7 @@ impl Review {
     };
     let error = p
       .image(false)
+      .filter(|_| b_gap.is_none())
       .and_then(|i| i.as_ref().err())
       .or(p.error.as_ref());
     let mut status = json!({
@@ -812,6 +809,12 @@ impl Review {
       "at":m.current(),"sequence_at":m.at,"duration":m.duration(),"mode":m.mode,"scope":m.scope,"source":m.source,"source_path":m.source_path(),
       "local":cut.and_then(|c|m.at.minus(c.span.start).ok()),"compare":m.reference.as_ref().and_then(|r|r.revision()),
       "reference":m.reference.as_ref().map(|r|&r.source),
+      "reference_only":m.reference_only(),
+      "alignment":m.reference.as_ref().filter(|_|m.source.is_none()).map(|_|m.alignment),
+      "a_at":reference.as_ref().map(|p|p.at),"a_placement":reference.as_ref().map(|p|&p.cut.placement),
+      "a_shot":reference.as_ref().map(|p|&p.cut.shot),"a_local":reference.as_ref().map(|p|p.local),
+      "a_duration":m.reference_total(),"b_duration":m.live_total(),"a_gap":a_gap,"b_gap":b_gap,
+      "changes":self.versions.status(m),
       "alternatives":self.alternatives.files,"alternatives_pending":self.alternatives.busy(),
       "alternatives_error":self.alternatives.error,
       "frame_layer":m.frame_layer && m.selected_part().is_some() && m.observing(),
@@ -820,13 +823,13 @@ impl Review {
     });
     let playback = json!({
       "sample_at":p.source_times(m).map(|s|s.current),"pending_steps":self.pending_steps,
-      "ready":p.ready(m) && self.pending_steps==0,"shown_at":p.at(),"latency_ms":p.latency_ms(),"presented":p.presented,"prefetched":p.hits,"buffered":p.buffered(),"pending":p.pending,
-      "tiles":p.thumbs.len(),"strip":p.strip.len(),"zoom":self.viewport.zoom,"timeline_start":self.viewport.start,"waveform":self.waveform.data.len(),"waveform_pending":self.waveform.pending()||self.source_wave.pending()||self.reference_wave.pending(),
+      "ready":p.ready(m) && self.pending_steps==0 && !self.versions.busy(),"shown_at":p.at(),"latency_ms":p.latency_ms(),"presented":p.presented,"prefetched":p.hits,"buffered":p.buffered(),"pending":p.pending,
+      "tiles":p.thumbs.len(),"strip":p.strip.len(),"reference_strip":p.strip.keys().filter(|t|t.reference).count(),"zoom":self.viewport.zoom,"timeline_start":self.viewport.start,"waveform":self.waveform.data.len(),"waveform_pending":self.waveform.pending()||self.source_wave.pending()||self.reference_wave.pending(),
       "source_waveform":self.source_wave.data.len(),"reference_waveform":self.reference_wave.data.len(),
       "audition":m.audio_pair().then_some(self.audition),
       "playing":t.playing(),"clock_generation":t.generation(),"audio_clock":t.uses_audio(),"muted":t.muted,"audio_peak":t.peak,
       "audio_warning":t.warning,"error":error.or(self.document_error.as_ref()).or(self.error.as_ref()),
-      "comparison_error":comparison_error,"sides":if m.reference.is_some() && (plot || p.image(true).is_some()){2}else{1},
+      "comparison_error":comparison_error,"sides":if m.reference.is_some() && (plot || p.at().is_some() || a_gap.is_some()){2}else{1},
       "library_size":self.library.group(m.scope).ids.len(),
       "library_query":self.library.query,
       "find_open":self.find.is_some(),
@@ -866,6 +869,9 @@ impl Review {
     let mut sources = false;
     let mut sequence = false;
     let mut thumbs = false;
+    let prior_subject = self.model.subject();
+    let prior_pair = self.model.audio_pair();
+    let mut visiting_a = false;
     match action {
       View {} => return Ok(self.status(window)),
       Play {} => {
@@ -911,6 +917,14 @@ impl Review {
         self.model.select_shot(&placement)?;
         sources = true;
         reposition = true;
+      }
+      VisitReference { sequence: id, at } => {
+        self.model.visit_reference(id, at)?;
+        visiting_a = true;
+        sources = true;
+        sequence = true;
+        reposition = true;
+        self.sequence_menu = false;
       }
       Visit {
         sequence: id,
@@ -1124,15 +1138,43 @@ impl Review {
         }
         reframe = true;
       }
-      Compare { revision } => {
-        self.model.compare(revision)?;
-        self.alternatives.cancel();
-        self.comparison_changed();
+      Compare { revision } => self.compare_version(revision)?,
+      CompareBase {} => self.compare_base()?,
+      ReviewUpdate { target } => self.review_update(target, vec![])?,
+      ReloadUpdate {} => self.reload_update()?,
+      ResolveUpdate { at, take } => {
+        ensure!(
+          self.versions.stale(&self.model).is_none(),
+          "Review the latest versions before choosing"
+        );
+        let (target, choices) = self.versions.resolve(at, take)?;
+        self.review_update(target, choices)?;
       }
+      ShowCombined { enabled } => self.toggle_combined(enabled)?,
+      InspectChange { at } => self.versions.focus(at, &self.model)?,
       RefreshAlternatives {} => self.alternatives.scan(),
-      CompareWorking { token } => self.alternatives.select(token)?,
+      CompareWorking { token } => {
+        self.stop_update()?;
+        self.alternatives.select(token)?;
+      }
+      CompareBy { mode } => {
+        ensure!(
+          self.model.source.is_none()
+            && self.model.reference_cuts().is_some()
+            && !self.model.reference_only()
+            && self.model.candidate().is_none(),
+          "Open a sequence present on both sides to choose alignment"
+        );
+        if self.model.alignment != mode {
+          self.model.alignment = mode;
+          self.comparison_changed();
+        }
+      }
       Audition { side } => {
-        ensure!(self.model.audio_pair(), "compare two audio sources first");
+        ensure!(
+          self.model.audio_pair(),
+          "Compare audio sources or align sequences by time first"
+        );
         if self.audition != side {
           self.audition = side;
           if self.transport.playing() {
@@ -1255,6 +1297,7 @@ impl Review {
             && self.files.listing.candidates(&id).contains(&path),
           "Select a current match from the media folder"
         );
+        self.stop_update()?;
         self
           .model
           .preview_match(id, self.files.folder_id.clone(), path)?;
@@ -1356,8 +1399,15 @@ impl Review {
         self.close_match();
       }
       self.graph_scroll.set_offset(Default::default());
-      self.audition = model::Audition::B;
-      self.update_waveforms(sequence, true);
+      if prior_subject != self.model.subject() || prior_pair != self.model.audio_pair() {
+        self.audition = model::Audition::B;
+        self.update_waveforms(sequence, true);
+      }
+      if self.model.audio_pair()
+        && (visiting_a || (self.model.reference_only() && self.model.source.is_none()))
+      {
+        self.audition = model::Audition::A;
+      }
     }
     if reposition && self.transport.playing() {
       self.play();

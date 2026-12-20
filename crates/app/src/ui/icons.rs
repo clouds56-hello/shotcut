@@ -32,6 +32,7 @@ pub(super) enum Icon {
   Compare,
   Blend,
   History,
+  Clock,
   Volume,
   Muted,
   Loop,
@@ -43,6 +44,9 @@ pub(super) enum Icon {
   Solo,
   Reset,
   Refresh,
+  Undo,
+  Redo,
+  Merge,
   Music,
   Animation,
   Image,
@@ -63,6 +67,11 @@ macro_rules! glyph{
 impl Icon {
   pub(super) fn draw(self, color: u32, side: f32) -> gpui::Svg {
     let bytes: &'static [u8] = match self {
+      Self::Undo => glyph!("M7 3L2 8l5 5 M2 8h10a5 5 0 0 1 0 10H8"),
+      Self::Redo => glyph!("M13 3l5 5-5 5 M18 8H8a5 5 0 0 0 0 10h4"),
+      Self::Merge => glyph!(
+        "M5 2a2 2 0 1 0 .01 0 M5 14a2 2 0 1 0 .01 0 M15 2a2 2 0 1 0 .01 0 M5 6v8 M15 6v2c0 4-10 0-10 6"
+      ),
       Self::Title => glyph!("M3 6V3h14v3 M10 3v14 M6 17h8"),
       Self::Find => glyph!("M14 8a6 6 0 1 1-12 0 6 6 0 1 1 12 0M13 13l5 5"),
       Self::Close => glyph!("M5 5l10 10M15 5L5 15"),
@@ -99,6 +108,7 @@ impl Icon {
       Self::StepForward => glyph!("M8 4l6 6-6 6"),
       Self::Blend => glyph!("M2 4h16v12H2z M2 4l16 12M2 16L18 4"),
       Self::Compare => glyph!("M2 4h16v12H2z M10 2v16 M5 10h2 M13 10h2"),
+      Self::Clock => glyph!("M10 2a8 8 0 1 1 0 16a8 8 0 1 1 0-16 M10 5v5l3 2"),
       Self::History => glyph!("M2 3v5h5 M2 8a8 8 0 1 1 1 7M10 5v5l3 2"),
       Self::Volume => glyph!("M2 7h3l5-4v14l-5-4H2z M13 7q3 3 0 6 M15.5 4q5.8 6 0 12"),
       Self::Muted => glyph!("M2 7h3l5-4v14l-5-4H2z M13.5 7.5l5 5 M13.5 12.5l5-5"),

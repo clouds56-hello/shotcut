@@ -21,7 +21,11 @@ Failure includes a second competing preview, an unidentifiable input, empty colo
 
 The native app uses the V1 offscreen lifecycle, private socket boundary and a selection of its inline monochrome icons. All are independent of the document model. The renderer, audio transport, navigation and working-file watcher use V2 services. The window's control queue receives only explicit viewing requests. Editing requests run on the headless service. The working file also remains editable by independent processes.
 
-An active sequence has its own playhead. Inspecting a saved selection, recording, sound, animation or layered scene uses a separate local time. Return to the sequence to resume the original position. History compares a selected revision on the left with the current work on the right. Shots match by placement ID and local time. A missing or shorter historical placement reports an unavailable picture.
+An active sequence has its own playhead. Inspecting a saved selection, recording, sound, animation or layered scene uses a separate local time. Return to the sequence to resume the original position. History compares a selected revision on the left with the current work on the right. Choose **Shot** to match a placement ID and local time. A can show a different sequence time when a shot moved. A missing placement has a shortcut to compare at the current sequence time. The end of a shorter placement, a missing sequence and a media error have distinct messages.
+
+Choose **Time** to judge the cut and score together. The two filmstrips share a ruler. Blue A and green B show their own pictures, order, joins, shot count and end. The overlays track belongs to the working film. Sound follows the speaker selected above the pictures. Only the selected mix appears below the video tracks. Play through the end of the shorter film. Its monitor should show its duration, its mix should fall silent and the longer film should keep playing. Scrub either row or change the zoom in the remaining section.
+
+Open a change in History. Follow a removed placement on A, including one from a sequence that no longer exists on B. Review switches to Time and plays the reference sound on request. Closing comparison restores the parked working sequence when the earlier sequence has no counterpart. If a collaborator reordered the parked sequence in the meantime, the same placement and local time should return. A shared clock stays at the same sequence time during a live reorder. Shot alignment follows the working placement instead.
 
 ## Compare unpublished alternatives
 
@@ -119,6 +123,16 @@ Check failure on a changed candidate, a competing edit and a mixed import contai
 ## Editing while somebody watches
 
 A rename, an unrelated import or an independent history update must leave playback and buffered pictures alone. New camera settings must replace affected pictures without restarting unchanged music. When the time mapping or sound changes, rebuild just the required clocks and waveforms. A lost history connection must leave the working document editable and show its detached state. Verify that new checkpoint names and branch heads appear on a parked window, that another project's history cannot be compared, and that the original history reconnects without a new edit.
+
+### Update a working file from History
+
+Open History with the right panel visible. The working file and its base appear first. Compare the base, a revision or a second working file. Open a named change to see both values and visit affected shots, including layers inside shared scenes. The playhead stays at the same local time if it is already inside the affected range. Other links open at the middle of the occupied range. The inspector can follow a direct layer into its source.
+
+If a branch advanced from the current base, use **Review update**. The monitor holds the working snapshot on B and shows the published head on A while a decision remains. A conflict offers the published and working values. Choosing a value changes the proposal only. Once it is valid, alternate between **Published** and **Combined** on A. Reordering the film keeps comparisons aligned by placement ID and local time. A missing placement has no counterpart on that side.
+
+Use **Update working file** from Combined to apply one undoable step. The branch stays at the published head. The undo and redo controls act on the current working file when its controls are visible in History. Their shortcuts are Cmd-Z and Shift-Cmd-Z. Typing in search uses the text field's own editing behavior.
+
+If a writer changes either input, the two pictures remain fixed and the update cannot be applied. **Review latest** loads the current pair and clears earlier choices. Escape leaves the update without writing and reconnects the live side. A normal A/B comparison keeps its reference fixed while B continues to follow edits.
 
 ## Trace the current picture
 

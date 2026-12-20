@@ -1,0 +1,338 @@
+use super::*;
+use crate::{
+  model::{Reference, ReferenceSource},
+  versions::{Loaded, Proposal, Write},
+};
+use review_core::Resolution;
+use review_store::{Actor, RebaseTarget, Snapshot};
+use uuid::Uuid;
+
+impl Review {
+  /// The watcher may have seen a newer write while a local command was
+  /// returning. Never replace it with the command's older snapshot.
+  pub(super) fn incoming(&mut self, update: Result<Snapshot>) {
+    let state = match update {
+      Ok(s) => s,
+      Err(e) => {
+        self.document_error = Some(format!("Cannot follow edits · {e:#}"));
+        return;
+      }
+    };
+    if state.status.id == self.model.status.id && state.status.project == self.model.status.project
+    {
+      if state.status.generation <= self.model.status.generation {
+        if state.status.token == self.model.status.token {
+          self.document_error = None;
+        } else if state.status.generation == self.model.status.generation {
+          self.document_error =
+            Some("This working file was replaced. Reopen it to see the new contents.".to_owned());
+        }
+        return;
+      }
+      if self.versions.proposal.is_some() {
+        if self
+          .versions
+          .deferred
+          .as_ref()
+          .is_none_or(|pending| pending.status.generation < state.status.generation)
+        {
+          self.versions.deferred = Some(state);
+        }
+        return;
+      }
+    }
+    match self.model.refresh(state) {
+      Ok(effect) => {
+        self.document_error = None;
+        self.folders.refresh(&self.model.project);
+        if self.folders.proposal.is_some() || self.folders.forget.is_some() {
+          self.folders.reset();
+          self.folders.error = Some("The project changed. Check the folder again.".into());
+        }
+        self
+          .files
+          .changed(&self.model.project, self.model.status.generation);
+        self.library.refresh(&self.model.project, &self.root);
+        self.thumbnails(Some(&effect.affected));
+        if effect.picture {
+          self.pending_steps = 0;
+          self
+            .preview
+            .request(&self.model, true, self.transport.playing());
+        }
+        self.update_waveforms(effect.waveform, effect.source_wave);
+        if effect.clock {
+          self.transport.warning = None;
+          if self.transport.playing() {
+            self.play();
+          }
+        }
+      }
+      Err(e) => self.document_error = Some(format!("Cannot follow edits · {e:#}")),
+    }
+  }
+
+  fn resume_live(&mut self) {
+    if let Some(u) = self.versions.proposal.take() {
+      self.model.reference = u.prior;
+      self.versions.reset_pair();
+      if let Some(s) = self.versions.deferred.take() {
+        self.incoming(Ok(s));
+      }
+      self.comparison_changed();
+    }
+  }
+
+  pub(super) fn stop_update(&mut self) -> Result<()> {
+    self.versions.cancel_read()?;
+    self.resume_live();
+    Ok(())
+  }
+
+  pub(super) fn compare_version(&mut self, revision: Option<Uuid>) -> Result<()> {
+    self.alternatives.cancel();
+    let Some(revision) = revision else {
+      self.versions.cancel_read()?;
+      if self.versions.proposal.is_some() {
+        self.resume_live();
+      } else {
+        self.model.reference = None;
+        self.versions.reset_pair();
+        self.comparison_changed();
+      }
+      return Ok(());
+    };
+    let m = &self.model;
+    ensure!(
+      m.info
+        .as_ref()
+        .is_some_and(|info| info.revisions.iter().any(|r| r.id == revision)),
+      "revision unavailable in the attached history"
+    );
+    let history = m.history.clone().context("no project history attached")?;
+    let project_id = m.status.project;
+    self.stop_update()?;
+    self.versions.start(None, move || {
+      let (project, body) = history.snapshot(revision)?;
+      ensure!(project == project_id, "The attached history changed");
+      Ok(Loaded::Reference(Reference {
+        source: ReferenceSource::Revision { revision },
+        project: body.into(),
+      }))
+    })
+  }
+
+  pub(super) fn compare_base(&mut self) -> Result<()> {
+    self.stop_update()?;
+    self.alternatives.cancel();
+    let token = self.model.status.token;
+    let work = self.work.clone();
+    self.versions.start(None, move || {
+      let (status, project) = work.recorded_base(token)?;
+      Ok(Loaded::Reference(Reference {
+        source: ReferenceSource::Base {
+          revision: status.base,
+        },
+        project: project.into(),
+      }))
+    })
+  }
+
+  pub(super) fn review_update(
+    &mut self,
+    target: RebaseTarget,
+    choices: Vec<Resolution>,
+  ) -> Result<()> {
+    ensure!(!self.versions.busy(), "Waiting for the current review");
+    ensure!(
+      target.token == self.model.status.token,
+      "The working file changed. Check its latest edits."
+    );
+    if let Some(u) = &self.versions.proposal {
+      ensure!(
+        u.target == target,
+        "Return to the live file before switching updates"
+      );
+    }
+    let history = self
+      .model
+      .history
+      .clone()
+      .context("Reconnect the project to review this update")?;
+    let work = self.work.clone();
+    self.alternatives.cancel();
+    self.versions.start(None, move || {
+      Ok(Loaded::Proposal(Box::new(
+        work.plan_rebase(&history, &target, &choices)?,
+      )))
+    })?;
+    self.show_inspector = true;
+    self.show_history = true;
+    Ok(())
+  }
+
+  pub(super) fn reload_update(&mut self) -> Result<()> {
+    let branch = self
+      .versions
+      .proposal
+      .as_ref()
+      .context("Open an update first")?
+      .target
+      .branch
+      .clone();
+    self.stop_update()?;
+    let head = *self
+      .model
+      .info
+      .as_ref()
+      .and_then(|h| h.branches.get(&branch))
+      .context("Reconnect the selected branch")?;
+    if self.model.status.base == head {
+      self.versions.notice = Some("The working file is already up to date.".to_owned());
+      return Ok(());
+    }
+    self.review_update(
+      RebaseTarget {
+        token: self.model.status.token,
+        branch,
+        head,
+      },
+      vec![],
+    )
+  }
+
+  pub(super) fn toggle_combined(&mut self, enabled: bool) -> Result<()> {
+    let u = self
+      .versions
+      .proposal
+      .as_mut()
+      .context("Open an update first")?;
+    ensure!(
+      !enabled || u.combined.is_some(),
+      "Resolve every conflict before viewing the combined film"
+    );
+    u.show_combined = enabled;
+    self.model.reference = Some(u.reference());
+    self.versions.load_destinations(&self.model);
+    self.comparison_changed();
+    Ok(())
+  }
+
+  /// Invoked only by a native control. Socket writes go through the
+  /// headless session with agent attribution and the same store checks.
+  pub fn working_action(&mut self, op: Write, token: Uuid, cx: &mut Context<Self>) {
+    if let Err(e) = self.begin_working_action(op, token) {
+      self.versions.error = Some(e.to_string());
+    }
+    cx.notify();
+  }
+
+  fn begin_working_action(&mut self, op: Write, token: Uuid) -> Result<()> {
+    ensure!(
+      !self.versions.busy(),
+      "Wait for the current operation to finish"
+    );
+    ensure!(
+      self.model.status.token == token,
+      "The working file changed. Check the latest version."
+    );
+    let work = self.work.clone();
+    if op == Write::Update {
+      let u = self
+        .versions
+        .proposal
+        .as_ref()
+        .context("Review an update first")?;
+      ensure!(
+        self.versions.stale(&self.model).is_none(),
+        "The update changed. Review it again."
+      );
+      ensure!(
+        u.combined.is_some() && u.show_combined,
+        "Preview the combined version before updating"
+      );
+      let target = u.target.clone();
+      let choices = u.resolutions();
+      let history = self
+        .model
+        .history
+        .clone()
+        .context("Reconnect the project before updating")?;
+      self.versions.start(Some(op), move || {
+        let snapshot = work.rebase(&history, Actor::Human, &target, &choices)?;
+        Ok(Loaded::Written(Box::new(snapshot), op))
+      })
+    } else {
+      ensure!(
+        self.versions.proposal.is_none(),
+        "Finish reviewing the update before changing the working file"
+      );
+      self.versions.start(Some(op), move || {
+        let s = if op == Write::Undo {
+          work.undo(token, Actor::Human)
+        } else {
+          work.redo(token, Actor::Human)
+        }?;
+        Ok(Loaded::Written(Box::new(s), op))
+      })
+    }
+  }
+
+  fn loaded(&mut self, output: Loaded) -> Result<()> {
+    match output {
+      Loaded::Reference(reference) => {
+        self.versions.reset_pair();
+        self.model.reference = Some(reference);
+        self.comparison_changed();
+      }
+      Loaded::Proposal(plan) => {
+        ensure!(
+          plan.working.status == self.model.status && plan.working.project == *self.model.project,
+          "Working file changed during review. Open the current update again."
+        );
+        let prior = if let Some(prev) = self.versions.proposal.take() {
+          prev.prior
+        } else {
+          self.versions.reset_pair();
+          self
+            .model
+            .reference
+            .take()
+            .filter(|r| !matches!(r.source, ReferenceSource::Candidate { .. }))
+        };
+        let proposal = Proposal::new(*plan, prior);
+        self.model.reference = Some(proposal.reference());
+        self.versions.proposal = Some(proposal);
+        self.versions.load_destinations(&self.model);
+        self.comparison_changed();
+      }
+      Loaded::Written(s, op) => {
+        self.resume_live();
+        self.incoming(Ok(*s));
+        self.versions.notice = Some(
+          match op {
+            Write::Undo => "Undid one working change.",
+            Write::Redo => "Reapplied one working change.",
+            Write::Update => "Updated the working file. Publication remains separate.",
+          }
+          .to_owned(),
+        );
+        self.alternatives.scan();
+      }
+    }
+    Ok(())
+  }
+  pub(super) fn poll_versions(&mut self) -> bool {
+    let result = self.versions.arrival();
+    let changed = result.is_some();
+    if let Some(outcome) = result
+      && let Err(e) = outcome.and_then(|item| self.loaded(item))
+    {
+      self.versions.error = Some(format!("{e:#}"));
+    }
+    self
+      .versions
+      .follow(&self.model, self.show_history && self.show_inspector)
+      || changed
+  }
+}

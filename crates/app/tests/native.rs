@@ -704,3 +704,9 @@ mod optics;
 
 #[path = "native/spatial.rs"]
 mod spatial;
+
+#[path = "native/update.rs"]
+mod update;
+
+#[path = "native/comparison.rs"]
+mod comparison;

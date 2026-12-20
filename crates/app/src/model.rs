@@ -1,8 +1,10 @@
 //! All navigation state lives here, outside the persisted project and the
 //! working copy. A placement ID anchors the playhead across live edits.
+mod comparison;
 mod navigation;
 use crate::transport::Subject;
 use anyhow::{Context, Result, bail, ensure};
+pub use comparison::{Alignment, Gap};
 pub use navigation::Navigation;
 use review_core::{
   Content, Cut, Effect, Frame, Id, MediaKind, Object, Picture, Project, ResolvedEffect, Time,
@@ -118,6 +120,13 @@ impl Visibility {
 #[derive(Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum ReferenceSource {
+  Base {
+    revision: Uuid,
+  },
+  Update {
+    target: review_store::RebaseTarget,
+    combined: bool,
+  },
   Revision {
     revision: Uuid,
   },
@@ -159,6 +168,8 @@ pub struct Model {
   pub history: Option<History>,
   pub info: Option<HistoryInfo>,
   pub reference: Option<Reference>,
+  pub alignment: Alignment,
+  parked: Option<comparison::Bookmark>,
   pub sequence: Option<Id>,
   pub cuts: Vec<Cut>,
   pub overlay_rows: Vec<Vec<crate::timeline::OverlaySpan>>,
@@ -219,6 +230,8 @@ impl Model {
       history,
       info,
       reference: None,
+      alignment: Alignment::default(),
+      parked: None,
       sequence,
       cuts,
       at: Time::ZERO,
@@ -255,6 +268,11 @@ impl Model {
   }
 
   pub fn audio_pair(&self) -> bool {
+    if self.time_compare()
+      && let (Some(subject), Some(a)) = (self.subject(), &self.reference)
+    {
+      return subject.sound(&self.project) || subject.sound(&a.project);
+    }
     self.plot_source().is_some_and(|id| {
       is_audio(&self.project, id)
         && self
@@ -297,17 +315,10 @@ impl Model {
       .map(|id| self.project.duration(id).ok().flatten().unwrap_or_default())
       .unwrap_or_else(|| self.total())
   }
-  pub fn total(&self) -> Time {
-    self
-      .cuts
-      .last()
-      .and_then(|c| c.span.end().ok())
-      .unwrap_or_default()
-  }
   pub fn step(&self) -> Time {
     if self.source.is_none()
       && let Some(id) = &self.sequence
-      && let Ok(seq) = self.project.sequence(id)
+      && let Ok(seq) = self.sequence_project().sequence(id)
     {
       return seq.frame_duration;
     }
@@ -349,8 +360,7 @@ impl Model {
     self.seek(at);
   }
   pub fn cut(&self) -> Option<&Cut> {
-    let i = self.cuts.partition_point(|c| c.span.start <= self.at);
-    i.checked_sub(1).and_then(|i| self.cuts.get(i))
+    self.project.cut_at(self.sequence.as_ref()?, self.at).ok()
   }
   pub fn overlap(&self) -> Option<Overlap<'_>> {
     let current = self
@@ -408,6 +418,7 @@ impl Model {
       self.at = Time::ZERO;
     }
     self.inspect_outgoing = None;
+    self.parked = None;
     self.sequence = Some(id);
     self.cuts = cuts;
     self.select_source(None)
@@ -447,25 +458,32 @@ impl Model {
     let old = self.project.clone();
     let at = self.current();
     let duration = self.duration();
-    let total = self.total();
+    let total = self.live_total();
     let subject = self.subject();
     let old_sequence = self.sequence.clone();
     ensure!(
       self.status.id == state.status.id && self.status.project == state.status.project,
       "the open working file was replaced"
     );
+    let shared = self.shared_timeline();
     let anchor = self.anchor();
+    let inspecting_reference = self.reference_only()
+      && self.reference_cuts().is_some()
+      && self
+        .sequence
+        .as_ref()
+        .is_some_and(|id| state.project.sequence(id).is_err());
     let selection = self
       .sequence
       .clone()
-      .filter(|id| state.project.sequence(id).is_ok())
+      .filter(|id| inspecting_reference || state.project.sequence(id).is_ok())
       .or_else(|| first_sequence(&state.project));
-    let cuts = selection
-      .as_ref()
+    let live_sequence = selection.as_ref().filter(|_| !inspecting_reference);
+    let cuts = live_sequence
       .map(|id| state.project.cuts(id))
       .transpose()?
       .unwrap_or_default();
-    let overlay_rows = crate::timeline::overlay_rows(&state.project, selection.as_ref(), &cuts)?;
+    let overlay_rows = crate::timeline::overlay_rows(&state.project, live_sequence, &cuts)?;
     // A location preview must differ from the live cut only by its locator.
     // Keep it through unrelated edits, but retire it if the source changed.
     let mut candidate_closed = false;
@@ -489,9 +507,16 @@ impl Model {
     self.overlay_rows = overlay_rows;
     self.cuts = cuts;
     self.sequence = selection;
+    if !inspecting_reference {
+      self.parked = None;
+    }
     if self.sequence != old_sequence {
       self.at = Time::ZERO;
       self.inspect_outgoing = None;
+    } else if shared && self.shared_timeline() {
+      if self.at >= self.total() {
+        self.restore_anchor(None, self.at);
+      }
     } else {
       self.restore_anchor(anchor, self.at);
     }
@@ -543,7 +568,7 @@ impl Model {
       .and_then(|id| self.project.sequence(id).ok());
     let moved = old_sequence != self.sequence;
     let sound_changed = moved
-      || total != self.total()
+      || total != self.live_total()
       || old_cut.map(|s| &s.audio) != new_cut.map(|s| &s.audio)
       || new_cut.is_some_and(|s| s.audio.iter().any(|track| affected.contains(&track.source)));
     let visuals_changed = moved
@@ -629,34 +654,10 @@ impl Model {
     self
       .sequence
       .as_ref()
-      .and_then(|id| self.project.sequence(id).ok())
+      .and_then(|id| self.sequence_project().sequence(id).ok())
       .map_or(Time::ZERO, |seq| seq.frame_duration)
   }
 
-  pub fn compare(&mut self, at: Option<Uuid>) -> Result<()> {
-    self.reference = match at {
-      Some(revision) => {
-        ensure!(
-          self
-            .info
-            .as_ref()
-            .is_some_and(|info| info.revisions.iter().any(|r| r.id == revision)),
-          "revision unavailable in the attached history"
-        );
-        let history = self
-          .history
-          .as_ref()
-          .context("no project history attached")?;
-        let project = history.revision(revision)?;
-        Some(Reference {
-          source: ReferenceSource::Revision { revision },
-          project: Arc::new(project),
-        })
-      }
-      None => None,
-    };
-    Ok(())
-  }
   pub fn comparison_choice(&self) -> Option<Uuid> {
     let info = self.info.as_ref()?;
     let base = self.status.base;

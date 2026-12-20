@@ -364,6 +364,26 @@ impl Review {
   pub(super) fn shot_details(&self, cx: &mut Context<Self>) -> Div {
     let m = &self.model;
     let Some(cut) = m.inspected_cut() else {
+      if let Some(Ok(p)) = m.position(true)
+        && let Some(a) = &m.reference
+        && let Ok(shot) = a.project.get(&p.cut.shot)
+      {
+        let mut panel = section()
+          .child(heading(Icon::Shot, "Reference · A"))
+          .child(strong(shot.name.clone(), TEXT, 14.))
+          .child(field("In shot", seconds(p.local)))
+          .child(field("Duration", seconds(p.cut.span.duration)));
+        if let Ok(s) = a.project.shot(&p.cut.shot)
+          && let Ok(e) = a.project.get(&s.source)
+        {
+          panel = panel.child(field("Input", e.name.clone()));
+        }
+        return panel.child(detail(if m.reference_only() {
+          "This sequence is absent from B."
+        } else {
+          "B has ended."
+        }));
+      }
       return section().child(detail("No shot at this time."));
     };
     let n = m.cuts.partition_point(|c| c.span.start <= cut.span.start);

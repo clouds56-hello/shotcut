@@ -1,4 +1,5 @@
 use super::*;
+use crate::model::{Alignment, Audition};
 use crate::timeline::{Layout, Viewport, fraction};
 
 fn timeline(view: Viewport) -> Action {
@@ -121,26 +122,38 @@ impl Review {
     }
   }
 
-  fn shot_strip(&self) -> Div {
+  fn shot_strip(&self, reference: bool) -> Div {
     let m = &self.model;
-    let height = self.layout.height;
+    let height = self.layout.track_height(m);
+    let (project, cuts, accent) = if reference && let Some(a) = &m.reference {
+      (&a.project, m.reference_cuts().unwrap_or_default(), BLUE)
+    } else {
+      (&m.project, m.cuts.as_slice(), MINT)
+    };
     let mut strip = row()
       .w_full()
       .flex_none()
       .h(px(height))
       .relative()
       .overflow_hidden();
-    let selected = m.inspected_cut().map(|c| &c.placement);
-    for cell in self.layout.cells(m) {
+    let selected = if reference {
+      m.sequence
+        .as_ref()
+        .and_then(|id| project.cut_at(id, m.at).ok())
+    } else {
+      m.inspected_cut()
+    }
+    .map(|c| &c.placement);
+    for cell in self.layout.cells(m, reference) {
       let i = cell.index;
-      let cut = &m.cuts[i];
+      let cut = &cuts[i];
       let active = if cell.overlap {
         cut.transition_at(m.at).is_some()
       } else {
         selected == Some(&cut.placement)
       };
       let color = if active {
-        MINT
+        accent
       } else if cell.overlap {
         BLUE
       } else {
@@ -154,7 +167,7 @@ impl Review {
         .h(px(height))
         .overflow_hidden()
         .bg(rgb(if active {
-          SELECTED
+          if reference { 0x293d5c } else { SELECTED }
         } else if cell.overlap {
           0x233346
         } else {
@@ -193,7 +206,7 @@ impl Review {
         caption = caption.child(
           mono(
             format!("{:02}", i + 1),
-            if active { MINT } else { SOFT },
+            if active { accent } else { SOFT },
             11.,
           )
           .flex_none(),
@@ -201,15 +214,20 @@ impl Review {
       }
       if !cell.overlap && room > 48. {
         caption = caption
-          .child(strong(m.label(&cut.shot), TEXT, 11.5))
+          .child(strong(
+            project
+              .get(&cut.shot)
+              .map_or_else(|_| cut.shot.to_string(), |e| e.name.clone()),
+            TEXT,
+            11.5,
+          ))
           .child(space());
         if room > 185.
-          && m.project.shot(&cut.shot).is_ok_and(|s| {
+          && project.shot(&cut.shot).is_ok_and(|s| {
             s.motion.is_some()
               || s.tracking.is_some()
               || s.focus_target.is_some()
-              || m
-                .project
+              || project
                 .get(&s.source)
                 .ok()
                 .and_then(|e| e.object.stage())
@@ -224,7 +242,7 @@ impl Review {
           caption = caption.child(
             mono(
               seconds(cut.span.duration),
-              if active { MINT } else { SOFT },
+              if active { accent } else { SOFT },
               10.5,
             )
             .flex_none(),
@@ -248,6 +266,38 @@ impl Review {
         }
       }
       strip = strip.child(item.child(pictures));
+    }
+    let end = cuts
+      .last()
+      .and_then(|c| c.span.end().ok())
+      .unwrap_or_default();
+    if m.shared_timeline() && end < m.total() {
+      let x = self
+        .layout
+        .x((end.as_seconds() / m.total().as_seconds()) as f32);
+      if x < self.layout.width {
+        let left = x.max(0.);
+        strip = strip.child(
+          row()
+            .absolute()
+            .left(px(left))
+            .w(px(self.layout.width - left))
+            .h(px(height))
+            .pl(px(9.))
+            .bg(rgb(DARK))
+            .border_l_1()
+            .border_color(rgb(accent))
+            .child(mono(
+              if !reference && m.reference_only() {
+                "Sequence absent".to_owned()
+              } else {
+                format!("End  ·  {}", seconds(end))
+              },
+              SOFT,
+              11.,
+            )),
+        );
+      }
     }
     strip
   }
@@ -344,12 +394,55 @@ impl Review {
     stack
   }
 
+  fn alignment_picker(&self, cx: &mut Context<Self>) -> Div {
+    let mut picker = row()
+      .rounded(px(6.))
+      .p(px(2.))
+      .gap(px(2.))
+      .bg(rgb(DARK))
+      .flex_none();
+    for (id, mode, icon, label, help) in [
+      (
+        "align-placement",
+        Alignment::Placement,
+        Icon::Shot,
+        "Shot",
+        "Match each placement at its local time",
+      ),
+      (
+        "align-time",
+        Alignment::Timeline,
+        Icon::Clock,
+        "Time",
+        "Compare both edits at the same sequence time",
+      ),
+    ] {
+      let selected = self.model.alignment == mode;
+      let color = if selected { MINT } else { SOFT };
+      picker = picker.child(
+        clickable(id, help)
+          .rounded(px(4.))
+          .px(px(8.))
+          .gap_1()
+          .h(px(22.))
+          .when(selected, |b| b.bg(rgb(SELECTED)))
+          .hover(|s| s.bg(rgb(HOVER)))
+          .child(icon.draw(color, 14.))
+          .child(self.trace_control(id, strong(label, color, 11.)))
+          .on_click(cx.listener(move |v, _, w, c| v.apply(Action::CompareBy { mode }, w, c))),
+      );
+    }
+    picker
+  }
+
   pub(super) fn timeline(&self, compact: bool, cx: &mut Context<Self>) -> Div {
     let m = &self.model;
     let source = m.source.is_some();
     let audio_h = if compact { 30. } else { 40. };
     let layout = self.layout;
-    let shot_h = layout.height;
+    let shot_h = layout.track_height(m);
+    let pair = m.shared_timeline();
+    let listen_a = m.time_compare() && self.audition == Audition::A;
     let label = layout.label;
     let x0 = label + 15. + layout.x(0.);
     let width = layout.width;
@@ -362,10 +455,30 @@ impl Review {
       .child(Icon::Video.draw(MINT, 16.))
       .child(strong("Sequence", TEXT, 12.));
     if let Some(id) = &m.sequence {
-      header = header
-        .child(txt(m.label(id), SOFT, 12.))
-        .child(rule())
-        .child(txt(count_label(m.cuts.len(), "shot"), SOFT, 11.));
+      let name = m
+        .sequence_project()
+        .get(id)
+        .map_or_else(|_| id.to_string(), |e| e.name.clone());
+      header = header.child(txt(name, SOFT, 12.)).child(rule());
+      if let Some(cuts) = m
+        .reference_cuts()
+        .filter(|_| !source && m.candidate().is_none())
+      {
+        header = header.child(txt(
+          format!("A · {}", count_label(cuts.len(), "shot")),
+          BLUE,
+          11.,
+        ));
+        if !m.reference_only() {
+          header = header.child(txt(
+            format!("B · {}", count_label(m.cuts.len(), "shot")),
+            MINT,
+            11.,
+          ));
+        }
+      } else {
+        header = header.child(txt(count_label(m.cuts.len(), "shot"), SOFT, 11.));
+      }
     }
     if let Some(t) = m.overlap().filter(|_| !source && width > 740.) {
       header = header
@@ -399,8 +512,11 @@ impl Review {
         ))
         .child(txt("Source open", AMBER, 11.));
     }
+    header = header.child(space());
+    if !source && m.reference_cuts().is_some() && !m.reference_only() && m.candidate().is_none() {
+      header = header.child(self.alignment_picker(cx)).child(space());
+    }
     header = header
-      .child(space())
       .child(mono(seconds(duration), SOFT, 11.))
       .child(rule());
     if duration > Time::ZERO {
@@ -446,13 +562,55 @@ impl Review {
       .w(px(label))
       .pt(px(23.))
       .gap(px(5.))
-      .child(track(Icon::Shot, "Shots", shot_h, MINT))
+      .when(pair, |col| {
+        col.child(track(Icon::Shot, "A · Shots", shot_h, BLUE))
+      })
+      .child(track(
+        Icon::Shot,
+        if pair { "B · Shots" } else { "Shots" },
+        shot_h,
+        MINT,
+      ))
       .when(overlays > 0, |col| {
         col.child(track(Icon::Layers, "Overlays", overlay_h, 0xdbc1ff))
       })
-      .child(track(Icon::Music, "Audio", audio_h, BLUE));
+      .child(track(
+        Icon::Music,
+        if listen_a {
+          "A · Mix"
+        } else if pair {
+          "B · Mix"
+        } else {
+          "Audio"
+        },
+        audio_h,
+        if pair && !listen_a { MINT } else { BLUE },
+      ));
+    let (wave, length, color) = if listen_a {
+      (
+        &self.reference_wave,
+        m.reference_total().unwrap_or_default(),
+        BLUE,
+      )
+    } else {
+      (
+        &self.waveform,
+        m.live_total(),
+        if pair { MINT } else { BLUE },
+      )
+    };
+    let extent = if duration > Time::ZERO {
+      (length.as_seconds() / duration.as_seconds()) as f32
+    } else {
+      1.
+    };
+    let remaining = if pair {
+      layout.x(extent).clamp(0., width)
+    } else {
+      width
+    };
     let mut audio = row()
-      .w_full()
+      .w(px(remaining))
       .h(px(audio_h))
       .flex_none()
       .rounded(px(5.))
@@ -460,9 +618,9 @@ impl Review {
       .px(px(4.))
       .py(px(3.))
       .overflow_hidden();
-    if self.waveform.data.is_empty() {
-      let title = self.waveform.error.clone().unwrap_or_else(|| {
-        if self.waveform.pending() {
+    if wave.data.is_empty() {
+      let title = wave.error.clone().unwrap_or_else(|| {
+        if wave.pending() {
           "Reading audio…".to_string()
         } else {
           "No audio placements".to_string()
@@ -470,22 +628,16 @@ impl Review {
       });
       audio = audio.child(txt(
         title,
-        if self.waveform.error.is_some() {
-          AMBER
-        } else {
-          DIM
-        },
+        if wave.error.is_some() { AMBER } else { DIM },
         11.,
       ));
     } else {
-      let n = self.waveform.data.len();
-      let start = (n as f32 * self.viewport.start) as usize;
-      let end =
-        ((n as f32 * (self.viewport.start + 1. / self.viewport.zoom)).ceil() as usize).min(n);
-      audio = audio.child(plots::waveform(
-        self.waveform.data[start..end].to_vec(),
-        BLUE,
-      ));
+      let n = wave.data.len();
+      let start = ((n as f32 * self.viewport.start / extent) as usize).min(n);
+      let end = ((n as f32 * (self.viewport.start + 1. / self.viewport.zoom) / extent).ceil()
+        as usize)
+        .min(n);
+      audio = audio.child(plots::waveform(wave.data[start..end].to_vec(), color));
     }
     let mut tracks = column()
       .relative()
@@ -494,9 +646,16 @@ impl Review {
       .overflow_hidden()
       .gap(px(5.))
       .child(ruler(layout, duration))
-      .child(self.shot_strip())
+      .when(pair, |col| col.child(self.shot_strip(true)))
+      .child(self.shot_strip(false))
       .when(overlays > 0, |col| col.child(self.overlays(overlay_h)))
-      .child(audio);
+      .child(
+        row()
+          .w_full()
+          .h(px(audio_h))
+          .overflow_hidden()
+          .when(remaining > 8., |line| line.child(audio)),
+      );
     if duration > Time::ZERO {
       let x = layout.x(fraction(m));
       let cursor = div()

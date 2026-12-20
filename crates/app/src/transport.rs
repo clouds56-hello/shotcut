@@ -176,6 +176,7 @@ pub struct Transport {
   rx: Receiver<Pulse>,
   key: u64,
   anchor: Option<(Time, Instant)>,
+  pub end: Time,
   sample: Option<Time>,
   last_pulse: Instant,
   pub muted: bool,
@@ -197,6 +198,7 @@ impl Transport {
       rx,
       key: 0,
       anchor: None,
+      end: Time::ZERO,
       sample: None,
       last_pulse: Instant::now(),
       muted: false,
@@ -228,6 +230,7 @@ impl Transport {
     self.stop();
     self.peak = 0.;
     self.warning = None;
+    self.end = end;
     self.anchor = Some((at, Instant::now()));
     if !self.muted && subject.sound(&project) {
       self.last_pulse = Instant::now();

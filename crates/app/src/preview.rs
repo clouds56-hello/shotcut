@@ -4,7 +4,7 @@ use crate::{
   model::{self, Mode, Model, Visibility},
   transport::Subject,
 };
-use anyhow::{Context, Result, ensure};
+use anyhow::{Context, Result};
 use review_core::{Id, Picture, Project, Size, Time};
 use review_media::{Engine, FrameTimes, MediaRoot, PreviewSurface, SAMPLE_RATE};
 use review_render::{Guides, Observer};
@@ -48,6 +48,7 @@ struct Request {
   project: Arc<Project>,
   reference: Option<Arc<Project>>,
   mode: Mode,
+  alignment: model::Alignment,
   inspect_outgoing: Option<Id>,
   pose: Observer,
   frame_layer: Option<(Id, Id)>,
@@ -60,57 +61,59 @@ enum ViewSample {
 }
 
 impl Request {
-  fn resolve(&self, p: &Project, reference: bool) -> Result<ViewSample> {
+  fn resolve(&self, p: &Project, reference: bool) -> Result<Option<ViewSample>> {
     match &self.subject {
       Subject::Source(id) => {
         let picture = model::source_picture(p, id, self.at)?;
-        Ok(ViewSample::Picture(Box::new(picture)))
+        Ok(Some(ViewSample::Picture(Box::new(picture))))
       }
       Subject::Sequence(id) => {
-        let current = self.project.cut_at(id, self.at)?;
-        let focus = if self.mode != Mode::Camera
-          && let Some((t, _)) = current.transition_at(self.at)
-          && Some(&t.from) == self.inspect_outgoing.as_ref()
-        {
-          self.project.placement(id, &t.from)?
+        let alignment = if reference {
+          self.alignment
         } else {
-          current
+          model::Alignment::Timeline
         };
-        let local = self.at.minus(focus.span.start)?;
-        let cut = if reference {
-          let cut = p
-            .placement(id, &focus.placement)
-            .context("No matching placement on A")?;
-          ensure!(
-            local < cut.span.duration,
-            "Beyond the duration of the shot on A"
-          );
-          cut
-        } else {
-          focus
+        let outgoing = self
+          .inspect_outgoing
+          .as_ref()
+          .filter(|_| self.mode != Mode::Camera);
+        let Ok(sample) = alignment.locate(p, &self.project, id, self.at, outgoing) else {
+          // An unmatched placement or an intentional gap is not a decode error.
+          return Ok(None);
         };
         if self.mode != Mode::Camera {
-          let picture = p.picture(&cut.shot, local)?;
-          return Ok(ViewSample::Picture(Box::new(picture)));
+          let picture = p.picture(&sample.cut.shot, sample.local)?;
+          return Ok(Some(ViewSample::Picture(Box::new(picture))));
         }
-        let at = if reference {
-          cut.span.start.plus(local)?
-        } else {
-          self.at
-        };
-        Ok(ViewSample::Sequence(Box::new(p.frame(id, at)?)))
+        Ok(Some(ViewSample::Sequence(Box::new(
+          p.frame(id, sample.at)?,
+        ))))
       }
     }
   }
 
-  fn render(&self, engine: &mut Engine, reference: bool) -> Result<Still> {
+  fn render(&self, engine: &mut Engine, reference: bool) -> Option<Image> {
     let project = if reference {
-      self.reference.as_ref().context("missing comparison")?
+      self.reference.as_ref()?
     } else {
       &self.project
     };
+    self.resolve(project, reference).transpose().map(|sample| {
+      sample
+        .and_then(|s| self.render_sample(engine, project, s, reference))
+        .map_err(format_error)
+    })
+  }
+
+  fn render_sample(
+    &self,
+    engine: &mut Engine,
+    project: &Project,
+    sample: ViewSample,
+    reference: bool,
+  ) -> Result<Still> {
     let max = if self.reference.is_some() { 800 } else { 1280 };
-    let mut picture = match self.resolve(project, reference)? {
+    let mut picture = match sample {
       ViewSample::Sequence(mut frame) => {
         self.visibility.frame(&mut frame);
         let rendered = engine.render(project, &frame, fit(frame.size, max))?;
@@ -247,15 +250,30 @@ fn fit(size: Size, max: u32) -> Size {
 /// A timeline tile carries an exact shot time. Library tiles request the
 /// midpoint. A short overlap at the end of a long shot must stay visible.
 #[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd)]
-pub struct Tile(pub Id, pub Option<Time>);
+pub struct Tile {
+  pub reference: bool,
+  pub id: Id,
+  pub time: Option<Time>,
+}
+
+impl Tile {
+  pub fn live(id: Id, time: Option<Time>) -> Self {
+    Self {
+      reference: false,
+      id,
+      time,
+    }
+  }
+}
 
 struct Thumbs {
   project: Arc<Project>,
+  reference: Option<Arc<Project>>,
   epoch: u64,
   todo: VecDeque<Tile>,
 }
 
-fn thumbnail(engine: &mut Engine, p: &Project, Tile(id, time): &Tile) -> Result<Still> {
+fn thumbnail(engine: &mut Engine, p: &Project, Tile { id, time, .. }: &Tile) -> Result<Still> {
   let t = p.duration(id)?.unwrap_or_default();
   let at = time.unwrap_or_else(|| t.portion(1, 2).unwrap_or_default());
   if let Ok(seq) = p.sequence(id) {
@@ -303,7 +321,7 @@ struct Displayed {
   epoch: u64,
   at: Time,
   latency: Duration,
-  image: Image,
+  image: Option<Image>,
   reference: Option<Image>,
 }
 
@@ -357,11 +375,8 @@ fn run(mut root: MediaRoot, rx: Receiver<Command>, tx: Sender<Ready>) -> Result<
       }
     }
     let ready = if let Some(job) = pictures.pop_front() {
-      let image = job.render(&mut engine, false).map_err(format_error);
-      let reference = job
-        .reference
-        .as_ref()
-        .map(|_| job.render(&mut engine, true).map_err(format_error));
+      let image = job.render(&mut engine, false);
+      let reference = job.render(&mut engine, true);
       Ready::Frame(Displayed {
         epoch: job.epoch,
         at: job.at,
@@ -372,7 +387,17 @@ fn run(mut root: MediaRoot, rx: Receiver<Command>, tx: Sender<Ready>) -> Result<
     } else if let Some(queue) = &mut thumbs
       && let Some(id) = queue.todo.pop_front()
     {
-      let image = thumbnail(&mut engine, &queue.project, &id).map_err(format_error);
+      let project = if id.reference {
+        queue
+          .reference
+          .as_deref()
+          .context("reference strip is unavailable")
+      } else {
+        Ok(queue.project.as_ref())
+      };
+      let image = project
+        .and_then(|p| thumbnail(&mut engine, p, &id))
+        .map_err(format_error);
       Ready::Thumbnail(queue.epoch, id, image)
     } else if let Some(path) = files.1.pop_front() {
       let sample = FileSample::read(&files.2, &mut engine, &path).map_err(format_error);
@@ -402,6 +427,7 @@ pub struct Preview {
   pub strip: BTreeMap<Tile, Image>,
   pub files: FileTiles,
   pub wants: Vec<Tile>,
+  strip_reference: std::sync::Weak<Project>,
   pub pending: usize,
   pub error: Option<String>,
   pub presented: u64,
@@ -444,6 +470,7 @@ impl Preview {
       strip: BTreeMap::new(),
       files: Default::default(),
       wants: vec![],
+      strip_reference: Default::default(),
       pending: 0,
       error: None,
       presented: 0,
@@ -500,7 +527,7 @@ impl Preview {
     let mut pictures = vec![];
     if let Some(subject) = m.subject()
       && match &subject {
-        Subject::Sequence(_) => !m.cuts.is_empty(),
+        Subject::Sequence(_) => m.total() > Time::ZERO,
         Subject::Source(id) => model::is_picture(&m.project, id),
       }
     {
@@ -515,6 +542,7 @@ impl Preview {
           at,
           project: m.project.clone(),
           reference: m.reference.as_ref().map(|r| r.project.clone()),
+          alignment: m.alignment,
           mode: if m.spatial_source() {
             Mode::Scene
           } else if m.source.is_some() {
@@ -553,6 +581,10 @@ impl Preview {
     self.future.len()
   }
 
+  pub fn invalidate_reference(&mut self) {
+    self.strip_reference = Default::default();
+  }
+
   pub fn thumbnails(
     &mut self,
     m: &Model,
@@ -560,14 +592,23 @@ impl Preview {
     samples: Vec<Tile>,
     invalid: Option<&std::collections::BTreeSet<Id>>,
   ) {
+    let reference = m
+      .reference
+      .as_ref()
+      .filter(|_| samples.iter().any(|t| t.reference))
+      .map(|a| a.project.clone());
+    let current = reference.as_ref().map(Arc::downgrade).unwrap_or_default();
+    let changed = !self.strip_reference.ptr_eq(&current);
+    self.strip_reference = current;
     let mut seen = std::collections::BTreeSet::new();
     let wanted: Vec<_> = ids
       .into_iter()
-      .map(|id| Tile(id, None))
+      .map(|id| Tile::live(id, None))
       .chain(samples)
       .filter(|tile| seen.insert(tile.clone()))
       .collect();
-    if invalid.is_none_or(|ids| !seen.iter().any(|tile| ids.contains(&tile.0)))
+    if !changed
+      && invalid.is_none_or(|ids| !seen.iter().any(|tile| ids.contains(&tile.id)))
       && wanted == self.wants
     {
       return;
@@ -577,17 +618,28 @@ impl Preview {
     let valid = |id: &Id| invalid.is_none_or(|set| !set.contains(id));
     self
       .thumbs
-      .retain(|id, _| valid(id) && seen.contains(&Tile(id.clone(), None)));
-    self
-      .strip
-      .retain(|tile, _| valid(&tile.0) && seen.contains(tile));
+      .retain(|id, _| valid(id) && seen.contains(&Tile::live(id.clone(), None)));
+    self.strip.retain(|tile, _| {
+      seen.contains(tile)
+        && if tile.reference {
+          !changed
+        } else {
+          valid(&tile.id)
+        }
+    });
     let todo: VecDeque<_> = self
       .wants
       .iter()
       .filter(|tile| {
+        let project = if tile.reference {
+          reference.as_deref()
+        } else {
+          Some(m.project.as_ref())
+        };
         self.tile(tile).is_none()
-          && (model::is_picture(&m.project, &tile.0)
-            || (tile.1.is_some() && m.project.sequence(&tile.0).is_ok()))
+          && project.is_some_and(|p| {
+            model::is_picture(p, &tile.id) || (tile.time.is_some() && p.sequence(&tile.id).is_ok())
+          })
       })
       .cloned()
       .collect();
@@ -595,28 +647,29 @@ impl Preview {
     let _ = self.tx.send(Command::Thumbnails(Thumbs {
       epoch: self.batch,
       project: m.project.clone(),
+      reference,
       todo,
     }));
   }
 
   pub fn nearest(&self, key: &Tile) -> Option<&Image> {
-    let time = key.1?.as_seconds();
+    let time = key.time?.as_seconds();
     let before = self.strip.range(..=key).next_back();
     let after = self.strip.range(key..).next();
     [before, after]
       .into_iter()
       .flatten()
-      .filter(|(t, _)| t.0 == key.0)
+      .filter(|(t, _)| t.reference == key.reference && t.id == key.id)
       .min_by(|a, b| {
-        let distance = |t: &Tile| (t.1.unwrap_or_default().as_seconds() - time).abs();
+        let distance = |t: &Tile| (t.time.unwrap_or_default().as_seconds() - time).abs();
         distance(a.0).total_cmp(&distance(b.0))
       })
       .map(|(_, image)| image)
   }
 
   pub fn tile(&self, tile: &Tile) -> Option<&Image> {
-    if tile.1.is_none() {
-      self.thumbs.get(&tile.0)
+    if tile.time.is_none() {
+      self.thumbs.get(&tile.id)
     } else {
       self.strip.get(tile)
     }
@@ -643,8 +696,8 @@ impl Preview {
         }
         Ready::Thumbnail(batch, id, image) if batch == self.batch => {
           self.pending = self.pending.saturating_sub(1);
-          if id.1.is_none() {
-            self.thumbs.insert(id.0, image);
+          if id.time.is_none() {
+            self.thumbs.insert(id.id, image);
           } else {
             self.strip.insert(id, image);
           }
@@ -669,7 +722,7 @@ impl Preview {
       if reference {
         s.reference.as_ref()
       } else {
-        Some(&s.image)
+        s.image.as_ref()
       }
     })
   }
@@ -689,7 +742,7 @@ impl Preview {
   pub fn ready(&self, m: &Model) -> bool {
     self.error.is_some()
       || m.subject().is_none()
-      || (m.source.is_none() && m.cuts.is_empty())
+      || (m.source.is_none() && m.total() == Time::ZERO)
       || m
         .source
         .as_ref()

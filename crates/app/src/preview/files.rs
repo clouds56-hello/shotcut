@@ -43,7 +43,7 @@ impl FileSample {
         identity: None,
       }),
     }])?;
-    let frame = thumbnail(engine, &source, &Tile(id, None))?;
+    let frame = thumbnail(engine, &source, &Tile::live(id, None))?;
     Ok(Self::Picture(frame, media))
   }
 }

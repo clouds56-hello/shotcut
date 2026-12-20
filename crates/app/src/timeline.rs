@@ -97,26 +97,37 @@ impl Layout {
   pub fn x(self, fraction: f32) -> f32 {
     (fraction - self.view.start) * self.scaled()
   }
-  pub fn cells(&self, m: &Model) -> Vec<Cell> {
+  pub fn track_height(&self, m: &Model) -> f32 {
+    if m.shared_timeline() {
+      (self.height * 0.76).max(48.)
+    } else {
+      self.height
+    }
+  }
+  pub fn cells(&self, m: &Model, reference: bool) -> Vec<Cell> {
+    let cuts = if reference {
+      m.reference_cuts().unwrap_or_default()
+    } else {
+      &m.cuts
+    };
     let mut out = vec![];
     let total = m.total().as_seconds();
     if total <= 0. || self.width <= 0. {
       return out;
     }
-    let first = m.cuts.partition_point(|cut| {
+    let first = cuts.partition_point(|cut| {
       cut
         .span
         .end()
         .is_ok_and(|t| t.as_seconds() <= f64::from(self.view.start) * total)
     });
-    for (index, cut) in m.cuts.iter().enumerate().skip(first) {
+    for (index, cut) in cuts.iter().enumerate().skip(first) {
       let left = self.x((cut.span.start.as_seconds() / total) as f32);
       if left >= self.width {
         break;
       }
       let start = cut.transition.as_ref().map_or(Time::ZERO, |t| t.duration);
-      let tail = m
-        .cuts
+      let tail = cuts
         .get(index + 1)
         .and_then(|next| next.transition.as_ref())
         .map_or(Time::ZERO, |t| t.duration);
@@ -139,13 +150,13 @@ impl Layout {
           continue;
         }
         let available = (width - 4.).max(1.);
-        let tile_height = (self.height - 25.) / if overlap { 2. } else { 1. };
+        let tile_height = (self.track_height(m) - 25.) / if overlap { 2. } else { 1. };
         let count = (available / (tile_height * 16. / 9.))
           .round()
           .clamp(1., if overlap { 160. } else { 99. }) as u32;
         let step = available / count as f32;
         let mut tiles = vec![];
-        let previous = overlap.then(|| &m.cuts[index - 1]);
+        let previous = overlap.then(|| &cuts[index - 1]);
         for i in 0..count {
           let start = i as f32 * step;
           if x + start + step < 0. || x + start > self.width {
@@ -154,10 +165,18 @@ impl Layout {
           let at = duration
             .portion(u64::from(2 * i + 1), 2 * count)
             .unwrap_or_default();
-          let incoming = Tile(cut.shot.clone(), Some(offset.plus(at).unwrap_or(offset)));
+          let incoming = Tile {
+            reference,
+            id: cut.shot.clone(),
+            time: Some(offset.plus(at).unwrap_or(offset)),
+          };
           let outgoing = previous.map(|prior| {
             let tail = prior.span.duration.minus(duration).unwrap_or_default();
-            Tile(prior.shot.clone(), Some(tail.plus(at).unwrap_or(tail)))
+            Tile {
+              reference,
+              id: prior.shot.clone(),
+              time: Some(tail.plus(at).unwrap_or(tail)),
+            }
           });
           tiles.push(CellTile {
             left: start,
@@ -179,7 +198,7 @@ impl Layout {
   }
   pub fn shots(&self, m: &Model) -> Vec<Id> {
     self
-      .cells(m)
+      .cells(m, false)
       .iter()
       .filter(|cell| cell.width > 5.)
       .flat_map(|cell| {
@@ -190,10 +209,11 @@ impl Layout {
       .collect()
   }
   pub fn tiles(&self, m: &Model) -> Vec<Tile> {
-    self
-      .cells(m)
+    [false, true]
       .into_iter()
-      .filter(|cell| cell.width > 20.)
+      .filter(|reference| !*reference || m.shared_timeline())
+      .flat_map(|reference| self.cells(m, reference))
+      .filter(|cell| cell.width > 5.)
       .flat_map(|cell| cell.tiles)
       .flat_map(|t| std::iter::once(t.incoming).chain(t.outgoing))
       .collect()

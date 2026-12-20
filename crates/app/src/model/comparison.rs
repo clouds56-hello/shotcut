@@ -1,0 +1,224 @@
+//! Resolve both monitors from one clock. The worker uses the same lookup for
+//! prefetched frames as the UI uses for the playhead, gaps and shot badges.
+use super::*;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Alignment {
+  #[default]
+  Placement,
+  Timeline,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Gap {
+  NoSequence,
+  NoPlacement,
+  ShortPlacement,
+  End,
+}
+
+impl Gap {
+  pub fn label(self, reference: bool) -> &'static str {
+    match self {
+      Gap::NoSequence if reference => "Sequence absent from A",
+      Gap::NoSequence => "Sequence absent from B",
+      Gap::NoPlacement => "No matching placement on A",
+      Gap::ShortPlacement => "Shot on A ended",
+      Gap::End if reference => "End of A",
+      Gap::End => "End of B",
+    }
+  }
+}
+
+pub struct Position<'a> {
+  pub cut: &'a Cut,
+  pub at: Time,
+  pub local: Time,
+}
+
+impl Alignment {
+  /// Camera shows the completed frame, including both sides of a transition.
+  /// The spatial views can instead inspect the outgoing shot in isolation.
+  pub fn locate<'a>(
+    self,
+    project: &'a Project,
+    live: &Project,
+    id: &Id,
+    at: Time,
+    outgoing: Option<&Id>,
+  ) -> Result<Position<'a>, Gap> {
+    let selected = match self {
+      Self::Placement => live,
+      Self::Timeline => project,
+    };
+    if project.sequence(id).is_err() {
+      return Err(Gap::NoSequence);
+    }
+    let current = selected.cut_at(id, at).map_err(|_| Gap::End)?;
+    let focus = if let Some((join, _)) = current.transition_at(at)
+      && outgoing == Some(&join.from)
+    {
+      selected
+        .placement(id, &join.from)
+        .map_err(|_| Gap::NoPlacement)?
+    } else {
+      current
+    };
+    let local = at.minus(focus.span.start).map_err(|_| Gap::End)?;
+    let cut = project
+      .placement(id, &focus.placement)
+      .map_err(|_| Gap::NoPlacement)?;
+    if local >= cut.span.duration {
+      return Err(Gap::ShortPlacement);
+    }
+    let at = cut.span.start.plus(local).map_err(|_| Gap::End)?;
+    Ok(Position { cut, at, local })
+  }
+}
+
+fn length(cuts: &[Cut]) -> Time {
+  cuts
+    .last()
+    .and_then(|c| c.span.end().ok())
+    .unwrap_or_default()
+}
+
+/// A reference-only film temporarily takes the monitor, without replacing
+/// the working sequence bookmark used for reopening the workspace.
+pub struct Bookmark {
+  pub sequence: Option<Id>,
+  pub anchor: Option<(Id, Time)>,
+  pub at: Time,
+}
+
+impl Model {
+  pub fn bookmark(&self) -> Bookmark {
+    if let Some(earlier) = &self.parked {
+      Bookmark {
+        sequence: earlier.sequence.clone(),
+        anchor: earlier.anchor.clone(),
+        at: earlier.at,
+      }
+    } else {
+      Bookmark {
+        sequence: self.sequence.clone(),
+        anchor: self.anchor(),
+        at: self.at,
+      }
+    }
+  }
+  pub fn reference_only(&self) -> bool {
+    self.parked.is_some()
+  }
+  pub fn sequence_project(&self) -> &Project {
+    if self.reference_only()
+      && let Some(a) = &self.reference
+    {
+      return &a.project;
+    }
+    &self.project
+  }
+  pub fn visit_reference(&mut self, id: Id, at: Time) -> Result<()> {
+    let a = self
+      .reference
+      .as_ref()
+      .context("No reference film is open")?;
+    ensure!(
+      self.candidate().is_none(),
+      "Finish checking the media path first"
+    );
+    a.project.cut_at(&id, at)?;
+    if self.project.sequence(&id).is_ok() {
+      self.select_sequence(id)?;
+    } else {
+      if self.parked.is_none() {
+        self.parked = Some(self.bookmark());
+      }
+      self.sequence = Some(id);
+      self.cuts.clear();
+      self.overlay_rows.clear();
+      self.select_source(None)?;
+    }
+    self.alignment = Alignment::Timeline;
+    self.inspect_outgoing = None;
+    self.seek(at);
+    Ok(())
+  }
+  pub fn reference_cuts(&self) -> Option<&[Cut]> {
+    self
+      .reference
+      .as_ref()?
+      .project
+      .cut_list(self.sequence.as_ref()?)
+      .ok()
+  }
+  pub fn live_total(&self) -> Time {
+    length(&self.cuts)
+  }
+  pub fn reference_total(&self) -> Option<Time> {
+    self.reference_cuts().map(length)
+  }
+  pub fn shared_timeline(&self) -> bool {
+    self.alignment == Alignment::Timeline && self.reference_cuts().is_some()
+  }
+  pub fn time_compare(&self) -> bool {
+    self.source.is_none() && self.shared_timeline()
+  }
+  pub fn total(&self) -> Time {
+    let b = self.live_total();
+    if self.alignment == Alignment::Timeline {
+      b.max(self.reference_total().unwrap_or_default())
+    } else {
+      b
+    }
+  }
+  pub fn position(&self, reference: bool) -> Option<Result<Position<'_>, Gap>> {
+    if self.source.is_some() {
+      return None;
+    }
+    let id = self.sequence.as_ref()?;
+    let (project, alignment) = if reference {
+      (&self.reference.as_ref()?.project, self.alignment)
+    } else {
+      (&self.project, Alignment::Timeline)
+    };
+    let outgoing = self
+      .inspect_outgoing
+      .as_ref()
+      .filter(|_| self.mode != Mode::Camera);
+    Some(alignment.locate(project, &self.project, id, self.at, outgoing))
+  }
+  pub fn gap(&self, reference: bool) -> Option<Gap> {
+    self.reference.as_ref()?;
+    self.position(reference)?.err()
+  }
+  pub fn constrain_comparison(&mut self) -> Result<bool> {
+    let mut restored = false;
+    if self.reference_cuts().is_none()
+      && let Some(earlier) = self.parked.take()
+    {
+      self.sequence = earlier
+        .sequence
+        .filter(|id| self.project.sequence(id).is_ok())
+        .or_else(|| first_sequence(&self.project));
+      self.cuts = self
+        .sequence
+        .as_ref()
+        .and_then(|id| self.project.cuts(id).ok())
+        .unwrap_or_default();
+      self.restore_anchor(earlier.anchor, earlier.at);
+      self.overlay_rows =
+        crate::timeline::overlay_rows(&self.project, self.sequence.as_ref(), &self.cuts)?;
+      restored = true;
+    }
+    if self.reference.is_none() || self.candidate().is_some() {
+      self.alignment = Alignment::Placement;
+    }
+    if self.at >= self.total() {
+      self.restore_anchor(None, self.at);
+    }
+    Ok(restored)
+  }
+}

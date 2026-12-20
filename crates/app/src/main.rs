@@ -12,6 +12,7 @@ mod review;
 mod timeline;
 mod transport;
 mod ui;
+mod versions;
 mod workspace;
 
 use anyhow::{Context as _, Result, ensure};
