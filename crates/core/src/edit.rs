@@ -26,6 +26,12 @@ pub enum Edit {
     id: Id,
     rig: crate::Rig,
   },
+  SetTimeMap {
+    id: Id,
+    #[serde(default)]
+    layer: Option<Id>,
+    time_map: crate::TimeMap,
+  },
   SetMotion {
     id: Id,
     #[serde(default)]
@@ -244,6 +250,23 @@ impl Project {
           return Err(invalid(id, "tracking requires a shot"));
         };
         shot.tracking.clone_from(tracking);
+      }
+      Edit::SetTimeMap {
+        id,
+        layer,
+        time_map,
+      } => {
+        let object = &mut self.mutable(id)?.object;
+        if let Some(layer) = layer {
+          let target = object
+            .layer_mut(layer)
+            .ok_or_else(|| invalid(id, format!("unknown layer '{layer}'")))?;
+          target.time_map.clone_from(time_map);
+        } else if let Object::Shot(shot) = object {
+          shot.time_map.clone_from(time_map);
+        } else {
+          return Err(invalid(id, "specify a shot or layer to retime"));
+        }
       }
       Edit::SetMotion { id, layer, motion } => {
         let object = &mut self.mutable(id)?.object;

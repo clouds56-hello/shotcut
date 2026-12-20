@@ -196,3 +196,67 @@ fn inspect_motion_and_camera_history_without_loading_a_media_file() {
     changed
   );
 }
+
+#[test]
+fn a_clock_edit_matches_the_held_source_in_both_directions_and_rejects_a_bad_endpoint() {
+  let dir = tempfile::tempdir().unwrap();
+  let run = |request: Value| {
+    let reply = call(&dir, request.clone());
+    assert_eq!(reply["ok"], true, "{request}: {reply}");
+    reply["data"].clone()
+  };
+  let t = review_core::Time::millis;
+  let base = run(json!({"op":"init"}))["branches"]["main"].clone();
+  let copy = run(json!({"op":"checkout","revision":base}));
+  let size = json!({"width":1280,"height":720});
+  let setup = run(json!({"op":"apply","token":copy["token"],"edits":[
+    {"op":"create","id":"pass","name":"Last run","object":{"kind":"media","path":"ride.mp4",
+      "media":{"kind":"video","duration":t(5000),"has_audio":true,"size":size}}},
+    {"op":"create","id":"turn","name":"Turn","object":{"kind":"shot","source":"pass","offset":t(500),"size":size,"duration":t(4000)}},
+    {"op":"create","id":"film","name":"Ski","object":{"kind":"sequence","size":size,"frame_duration":t(40),
+      "shots":[{"id":"follow","shot":"turn"}]}}
+  ]}));
+  let saved = run(
+    json!({"op":"publish","token":setup["token"],"branch":"main","message":"Follow the skier"}),
+  );
+  let curve = json!([{"at":t(0),"input":t(0)},{"at":t(1000),"input":t(2000),"speed":0},
+    {"at":t(2000),"input":t(2000),"speed":0},{"at":t(4000),"input":t(4000)}]);
+  let work = run(
+    json!({"op":"apply","token":saved["token"],"edits":[{"op":"set_time_map","id":"turn","time_map":curve}]}),
+  );
+  let timing = run(json!({"op":"input_timing","id":"turn","at":t(1500)}));
+  assert_eq!(timing["holding"], true);
+  assert_eq!(timing["input"], json!(t(2500)));
+  assert_eq!(
+    timing["interval"],
+    json!({"start":t(1000),"duration":t(1000)})
+  );
+  let previous =
+    run(json!({"op":"input_timing","id":"turn","at":t(1500),"revision":saved["base"]}));
+  assert_eq!(previous["input"], json!(t(2000)));
+  assert_eq!(previous["speed"], 1.);
+  let hit = run(json!({"op":"locate_source","id":"pass","at":t(2500)}));
+  assert_eq!(hit[0]["at"], json!(t(1000)));
+  assert_eq!(hit[0]["placement"], "follow");
+  let history =
+    run(json!({"op":"locate_source","id":"pass","at":t(2500),"revision":saved["base"]}));
+  assert_eq!(history[0]["at"], json!(t(2000)));
+  let bytes = || fs::read(dir.path().join("cut.changes")).unwrap();
+  let original = bytes();
+  let rejected = call(
+    &dir,
+    json!({"op":"apply","token":work["token"],"edits":[
+      {"op":"rename","id":"film","name":"Invalid"},
+      {"op":"set_time_map","id":"turn","time_map":[{"at":t(0),"input":t(0)},{"at":t(4000),"input":t(5000)}]}
+    ]}),
+  );
+  assert_eq!(rejected["ok"], false);
+  assert!(bytes() == original);
+  run(
+    json!({"op":"apply","token":work["token"],"edits":[{"op":"set_time_map","id":"turn","time_map":[]}]}),
+  );
+  assert_eq!(
+    run(json!({"op":"input_timing","id":"turn","at":t(1500)})),
+    previous
+  );
+}

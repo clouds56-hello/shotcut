@@ -24,6 +24,14 @@ A validated project holds an exact schedule and an index by placement. Neither i
 
 The [GPU tests](../crates/render/tests/pixels.rs) check the four wipe directions, feathering, exposure, transparency and dissimilar gates. The [delivery test](../crates/media/tests/delivery.rs) checks both sides of joins after H.264 decoding and compares stereo samples with a continuous mix. Audio stays on sequence time through every overlap.
 
+## Input time and exact sample selection
+
+The [timing model](../crates/core/src/retime.rs) maps output time to relative input time before applying a trim. Straight intervals use exact rational products with cancellation. A cubic Hermite interval meets its two beats and endpoint speeds. The quadratic derivative is checked at its endpoints and interior minimum to prevent reversal. The native graph draws this derivative as a quadratic Bézier. Inverse lookups search the same monotone function, returning the first occurrence of a held input. Nested filmed clips, scene layers, texture maps and screen overlays follow the same evaluation path.
+
+Authored times retain exact rational arithmetic. Nonlinear interpolation uses 3,528,000,000 ticks per second and remains inside its half-open interval. When an evaluated sum or difference of unrelated source clocks cannot fit a reduced fraction, the sample rounds down and an inverse boundary rounds up on that grid. A decoder seek hint with a denominator beyond Core Media's signed timescale rounds toward the preceding sample. Presentation still compares the unmodified request to the actual recording timestamps. File writing requires a representable output clock.
+
+[The example movie test](../crates/demo/tests/tempo.rs) compares input clocks and lens focus, checks that one pane stays fixed while the others move, and independently decodes frames around the beats and transitions. [The decoder test](../crates/media/tests/video.rs) starts cold immediately before and after a cut with subnanosecond requests.
+
 ## Color and output
 
 Straight RGBA inputs use sRGB transfer. Linear-space taps are premultiplied before interpolation to keep invisible colors out of transparent edges. A composite uses linear premultiplied RGBA16F. Exposure multiplies linear intensity by two raised to the requested stops. Saturation interpolates from luminance. Contrast scales about linear 18 percent gray. Each effect consumes the preceding composite. An explicit capture unpremultiplies to straight sRGB with an 8-bit alpha channel and copies aligned rows into tightly packed bytes.

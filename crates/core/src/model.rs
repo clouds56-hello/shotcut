@@ -117,8 +117,14 @@ pub enum Object {
   #[serde(rename = "scene_3d")]
   Scene3D(crate::Scene3D),
   Geometry(Arc<crate::Geometry>),
-  Shot(Shot),
+  Shot(Box<Shot>),
   Sequence(Sequence),
+}
+
+impl From<Shot> for Object {
+  fn from(shot: Shot) -> Self {
+    Self::Shot(Box::new(shot))
+  }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -221,6 +227,8 @@ fn enabled() -> bool {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Layer {
+  #[serde(default, skip_serializing_if = "crate::TimeMap::is_empty")]
+  pub time_map: crate::TimeMap,
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub material: Option<crate::Material>,
   pub id: Id,
@@ -298,6 +306,8 @@ impl Transform {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Shot {
+  #[serde(default, skip_serializing_if = "crate::TimeMap::is_empty")]
+  pub time_map: crate::TimeMap,
   pub source: Id,
   pub size: Size,
   #[serde(default)]

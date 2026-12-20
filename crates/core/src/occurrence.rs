@@ -1,10 +1,10 @@
 //! Inverse source navigation for all shot and sound placements in a project.
 //! Intersect the actual occupied intervals at every step of the graph.
-use crate::{Effect, Error, Id, Layer, Motion, Object, Project, Span, Time, invalid};
+use crate::{Effect, Error, Id, Layer, Motion, Object, Project, Span, Time, TimeMap, invalid};
 use serde::Serialize;
 use std::collections::BTreeSet;
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Occurrence {
   pub sequence: Id,
   pub placement: Id,
@@ -21,35 +21,125 @@ pub struct Occurrence {
   /// Interval in the sequence and the source time at its start.
   pub span: Span,
   pub offset: Time,
+  #[serde(skip_serializing_if = "Vec::is_empty")]
+  pub clocks: Vec<ClockStep>,
   /// Persistent layer visibility. Temporary review controls are irrelevant.
   pub enabled: bool,
 }
 
+/// A route from the sequence clock down to a particular input. Simple
+/// selections keep their original constant-offset representation.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct ClockStep {
+  pub start: Time,
+  pub offset: Time,
+  #[serde(skip_serializing_if = "TimeMap::is_empty")]
+  pub time_map: TimeMap,
+}
+
 impl Occurrence {
+  fn map(&mut self, start: Time, offset: Time, time_map: &TimeMap) -> Result<(), Error> {
+    if self.clocks.is_empty() && !time_map.is_empty() {
+      self.clocks.push(ClockStep {
+        start: self.span.start,
+        offset: self.offset,
+        time_map: TimeMap::default(),
+      });
+    }
+    if !self.clocks.is_empty()
+      && (start != Time::ZERO || offset != Time::ZERO || !time_map.is_empty())
+    {
+      self.clocks.push(ClockStep {
+        start,
+        offset,
+        time_map: time_map.clone(),
+      });
+    }
+    self.offset = time_map
+      .with_offset(self.offset.sample_since(start)?, offset)?
+      .input;
+    Ok(())
+  }
+
+  fn translate(&mut self, offset: Time) -> Result<(), Error> {
+    self.map(Time::ZERO, offset, &TimeMap::default())
+  }
+
+  /// Allow the right boundary internally for intersection and for finding
+  /// the end of an occurrence which settles on a held frame.
+  fn forward(&self, at: Time) -> Result<Time, Error> {
+    if self.clocks.is_empty() {
+      return Ok(self.offset.sample_plus(at.sample_since(self.span.start)?)?);
+    }
+    let mut input = at;
+    for step in &self.clocks {
+      input = step
+        .time_map
+        .with_offset(input.sample_since(step.start)?, step.offset)?
+        .input;
+    }
+    Ok(input)
+  }
+
+  pub fn input_time(&self, at: Time) -> Result<Option<Time>, Error> {
+    if self.span.local(at)?.is_none() {
+      return Ok(None);
+    }
+    self.forward(at).map(Some)
+  }
+
+  /// Return the earliest sequence time that reaches a boundary in the
+  /// input, clamped to this occurrence's own half-open window.
+  fn boundary(&self, source: Time) -> Result<Time, Error> {
+    if source <= self.offset {
+      return Ok(self.span.start);
+    }
+    let end = self.span.end()?;
+    if self.clocks.is_empty() {
+      let delta = source.boundary_since(self.offset)?;
+      return Ok(
+        self
+          .span
+          .start
+          .boundary_plus(delta.min(self.span.duration))?,
+      );
+    }
+    if source > self.forward(end)? {
+      return Ok(end);
+    }
+    let mut time = source;
+    for step in self.clocks.iter().rev() {
+      let input = time.max(step.offset).boundary_since(step.offset)?;
+      let Some(local) = step.time_map.first_at(input)? else {
+        return Ok(end);
+      };
+      time = step.start.boundary_plus(local)?;
+    }
+    Ok(time.clamp(self.span.start, end))
+  }
+
   fn intersect(&self, span: Span) -> Result<Option<Self>, Error> {
-    let left = self.offset.max(span.start);
-    let right = self.offset.plus(self.span.duration)?.min(span.end()?);
-    if left >= right {
+    let start = self.boundary(span.start)?;
+    let end = self.boundary(span.end()?)?;
+    if start >= end {
       return Ok(None);
     }
     let mut nested = self.clone();
-    nested.span.start = self.span.start.plus(left.minus(self.offset)?)?;
-    nested.span.duration = right.minus(left)?;
-    nested.offset = left.minus(span.start)?;
+    nested.span = Span {
+      start,
+      duration: end.minus(start)?,
+    };
+    nested.offset = self.forward(start)?;
+    nested.map(span.start, Time::ZERO, &TimeMap::default())?;
     Ok(Some(nested))
   }
 
   pub fn sequence_time(&self, source: Time) -> Result<Option<Time>, Error> {
-    let range = Span {
-      start: self.offset,
-      duration: self.span.duration,
-    };
-    Ok(
-      range
-        .local(source)?
-        .map(|t| self.span.start.plus(t))
-        .transpose()?,
-    )
+    if source < self.offset {
+      return Ok(None);
+    }
+    let time = self.boundary(source)?;
+    Ok((time < self.span.end()?).then_some(time))
   }
 }
 
@@ -92,6 +182,7 @@ impl Project {
             layers: vec![],
             span: cut.span,
             offset: Time::ZERO,
+            clocks: vec![],
             enabled: true,
           },
         )?;
@@ -106,10 +197,11 @@ impl Project {
           layers: vec![layer.id.clone()],
           span: layer.span,
           offset: Time::ZERO,
+          clocks: vec![],
           enabled: layer.visible,
         };
         trace.motion(layer.motion.as_ref(), &item)?;
-        item.offset = layer.offset;
+        item.map(Time::ZERO, layer.offset, &layer.time_map)?;
         trace.record(&layer.source, item)?;
       }
       for sound in &s.audio {
@@ -124,6 +216,7 @@ impl Project {
             layers: vec![],
             span: sound.span,
             offset: sound.offset,
+            clocks: vec![],
             enabled: true,
           },
         )?;
@@ -152,7 +245,7 @@ impl Trace<'_> {
       nested.layers.push(layer.id.clone());
       nested.enabled &= layer.visible;
       self.motion(layer.motion.as_ref(), &nested)?;
-      nested.offset = layer.offset.plus(nested.offset)?;
+      nested.map(Time::ZERO, layer.offset, &layer.time_map)?;
       if let Some(texture) = layer.material.as_ref().and_then(|m| m.texture.as_ref()) {
         self.record(texture, nested.clone())?;
       }
@@ -179,18 +272,18 @@ impl Trace<'_> {
         for layer in shot.post.iter().filter_map(Effect::overlay) {
           self.layer(&item, layer, Some(id))?;
         }
-        item.offset = shot.offset.plus(item.offset)?;
+        item.map(Time::ZERO, shot.offset, &shot.time_map)?;
         self.record(&shot.source, item)?;
       }
       Object::Clip(clip) => {
-        item.offset = clip.span.start.plus(item.offset)?;
+        item.translate(clip.span.start)?;
         self.record(&clip.source, item)?;
       }
       Object::Scene2D(scene) | Object::Scene3D(crate::Scene3D { stage: scene, .. }) => {
         for binding in &scene.rig.bindings {
           if let Some(mut cue) = item.intersect(binding.span)? {
             cue.binding = Some(binding.id.clone());
-            cue.offset = binding.offset.plus(cue.offset)?;
+            cue.translate(binding.offset)?;
             self.motion(Some(&binding.motion), &cue)?;
           }
         }
@@ -234,6 +327,7 @@ impl Project {
               binding: None,
               span: sound.span,
               offset: sound.offset,
+              clocks: vec![],
               enabled: true,
             })
             .collect(),
@@ -259,6 +353,7 @@ impl Project {
               binding: None,
               span: cut.span,
               offset: Time::ZERO,
+              clocks: vec![],
               enabled: true,
             }
           })
@@ -278,7 +373,7 @@ impl Project {
         if let Some(mut destination) = usage.intersect(layer.span)? {
           destination.layers.push(layer.id.clone());
           destination.enabled &= layer.visible;
-          destination.offset = destination.offset.plus(layer.offset)?;
+          destination.map(Time::ZERO, layer.offset, &layer.time_map)?;
           found.push(destination);
         }
       }

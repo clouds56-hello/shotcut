@@ -121,8 +121,8 @@ impl Review {
       return body;
     };
     let at = layer
-      .offset
-      .plus(local.unwrap_or_default())
+      .timing(local.unwrap_or_default())
+      .map(|t| t.input)
       .unwrap_or(layer.offset);
     if let Object::Geometry(g) = &entry.object {
       let mat = layer

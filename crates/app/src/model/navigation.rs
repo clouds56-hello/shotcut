@@ -6,6 +6,45 @@ use std::collections::BTreeMap;
 
 const MAX_PARENTS: usize = 64;
 
+impl Model {
+  /// Resolve a retiming key in the current inspector. Scene layers live on
+  /// the shot's input clock, whereas its camera and overlays use local time.
+  /// Stop at the last playable sample when the final key is exclusive.
+  pub fn speed_key(&self, owner: &Id, at: Time, exclusive: bool) -> Option<(Time, Option<Id>)> {
+    let (root, origin, placement) = if let Some(id) = &self.source {
+      (id, Time::ZERO, None)
+    } else if self.sequence.as_ref() == Some(owner) {
+      (owner, Time::ZERO, None)
+    } else {
+      let cut = self.inspected_cut()?;
+      (&cut.shot, cut.span.start, Some(cut.placement.clone()))
+    };
+    let local = if root == owner {
+      at
+    } else {
+      let shot = self.project.shot(root).ok()?;
+      if &shot.source != owner {
+        return None;
+      }
+      shot
+        .time_map
+        .first_at(at.boundary_since(shot.offset).ok()?)
+        .ok()??
+    };
+    let end = self.project.duration(root).ok()??;
+    if local > end || (local == end && !exclusive) {
+      return None;
+    }
+    let target = origin.boundary_plus(local).ok()?;
+    let time = if exclusive {
+      last_frame_before(target, self.step()).max(origin)
+    } else {
+      target
+    };
+    Some((time, placement))
+  }
+}
+
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 struct Detail {

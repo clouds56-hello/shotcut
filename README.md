@@ -52,6 +52,14 @@ Look at the title at one second, four moving pictures at three seconds, the wipe
 
 At seven seconds watch the focus shift from the ridge to the gondola. In History compare `four-views` with `focus`. The Camera view shows the result, Canvas shows the surrounding artwork and Scene shows the focal plane. Select the camera's animation to see its curves. See [focus inspection](docs/review.md#review-a-focus-pull).
 
+## Hold one window while the others play
+
+```sh
+cargo run -p review-demo -- --tempo local/tempo
+```
+
+Open `take.changes` and pause at three seconds. Compare `focus` to `tempo`. The passengers in the top right hold for a beat as the other three views move. At five seconds the car pauses in the wide shot while its camera keeps moving. Inspect [the local and input clocks](docs/review.md#inspect-a-speed-change) or [change the timing](docs/agent.md#place-an-input-on-a-beat). Edits live in the project and working copy. The example movie is an independent export.
+
 ## Follow an articulated subject
 
 ```sh

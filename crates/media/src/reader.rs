@@ -149,7 +149,7 @@ impl Video {
     if unsafe {
       rv_seek(
         self.handle.0.as_ptr(),
-        start.try_into()?,
+        Stamp::seek_hint(start)?,
         message.as_mut_ptr(),
       )
     } == 0

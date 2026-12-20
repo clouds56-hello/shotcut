@@ -122,6 +122,17 @@ pub enum Request {
     id: Id,
     revision: Option<Uuid>,
   },
+  InputTiming {
+    id: Id,
+    layer: Option<Id>,
+    at: Time,
+    revision: Option<Uuid>,
+  },
+  LocateSource {
+    id: Id,
+    at: Time,
+    revision: Option<Uuid>,
+  },
   Occurrences {
     id: Id,
     revision: Option<Uuid>,
@@ -354,6 +365,28 @@ impl Session {
         let state = self.snapshot(revision)?;
         state.get(&id)?;
         value(state.users(&id))
+      }
+      InputTiming {
+        id,
+        layer,
+        at,
+        revision,
+      } => value(
+        self
+          .snapshot(revision)?
+          .input_timing(&id, layer.as_ref(), at)?,
+      ),
+      LocateSource { id, at, revision } => {
+        let project = self.snapshot(revision)?;
+        let mut hits = vec![];
+        for u in project.occurrences(&id)? {
+          if let Some(sequence_at) = u.sequence_time(at)? {
+            hits.push(json!({"sequence":u.sequence,"placement":u.placement,
+              "shot":u.shot,"layers":u.layers,"post":u.post,"binding":u.binding,"enabled":u.enabled,
+              "at":sequence_at,"input":u.input_time(sequence_at)?}));
+          }
+        }
+        value(hits)
       }
       Occurrences { id, revision } => value(self.snapshot(revision)?.occurrences(&id)?),
       Cuts { sequence, revision } => value(self.snapshot(revision)?.cuts(&sequence)?),

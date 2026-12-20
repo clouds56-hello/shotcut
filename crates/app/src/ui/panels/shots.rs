@@ -192,10 +192,12 @@ impl Review {
     };
     let source = layer.source.clone();
     let active = layer.visible && local.is_some();
-    let source_time = layer
-      .offset
-      .plus(local.unwrap_or_default())
-      .unwrap_or(layer.offset);
+    let timing = local.and_then(|t| layer.timing(t).ok());
+    let source_time = timing.map_or(layer.offset, |t| t.input);
+    let mapped = !layer.time_map.is_empty();
+    let opened = m.expanded_layer.as_ref() == Some(&key);
+    let show_input =
+      active && (mapped || opened) && m.project.duration(&layer.source).ok().flatten().is_some();
     let inline = matches!(layer.motion, Some(Motion::Inline { .. }));
     let depth = if active {
       z.map_or_else(
@@ -220,7 +222,11 @@ impl Review {
     let readout = row()
       .gap_1()
       .child(mono(depth, DIM, 10.))
-      .when(inline, |el| el.child(Icon::Animation.draw(MINT, 11.)));
+      .when(inline, |el| el.child(Icon::Animation.draw(MINT, 11.)))
+      .when_some(
+        timing.filter(|_| mapped && !opened && z.is_some()),
+        |el, t| el.child(mono(retime::label(t), AMBER, 10.)),
+      );
     let (readout, annotation) = match focus {
       Some(value) => (
         None,
@@ -234,7 +240,7 @@ impl Review {
       None => (Some(readout), None),
     };
     if z.is_some() {
-      let show = m.expanded_layer.as_ref() == Some(&key);
+      let show = opened;
       line = line.child(
         button(
           cx,
@@ -260,7 +266,18 @@ impl Review {
         .gap(px(7.))
         .rounded(px(4.))
         .hover(|s| s.bg(rgb(HOVER)))
-        .child(self.inspector_thumbnail(&layer.source, 34., 22.))
+        .child({
+          let tile = if show_input {
+            self.sample_thumbnail(&layer.source, source_time, 34., 22.)
+          } else {
+            self.inspector_thumbnail(&layer.source, 34., 22.)
+          };
+          if opened {
+            self.trace_control("selected-input", div().flex_none().child(tile))
+          } else {
+            tile
+          }
+        })
         .child(
           column()
             .flex_1()
@@ -355,9 +372,21 @@ impl Review {
           .size(px(23.)),
         );
     }
-    match annotation {
+    let line = match annotation {
       None => line,
       Some(note) => column().flex_none().child(line).child(note),
+    };
+    if mapped
+      && (opened || z.is_none())
+      && let (Some(at), Some(timing)) = (local, timing)
+    {
+      column()
+        .flex_none()
+        .gap_1()
+        .child(line)
+        .child(self.speed_readout(owner, Some(layer), at, timing, cx))
+    } else {
+      line
     }
   }
 
@@ -387,7 +416,7 @@ impl Review {
       return section().child(detail("No shot at this time."));
     };
     let n = m.cuts.partition_point(|c| c.span.start <= cut.span.start);
-    let local = m.at.minus(cut.span.start).unwrap_or_default();
+    let local = m.at.sample_since(cut.span.start).unwrap_or_default();
     let mut body = column().flex_none();
     if let Some(pair) = m.overlap() {
       let name = blend_name(pair.transition.blend);
@@ -420,7 +449,7 @@ impl Review {
         let selected = side.placement == cut.placement;
         let placement = side.placement.clone();
         let title = m.label(&side.shot);
-        let time = m.at.minus(side.span.start).unwrap_or_default();
+        let time = m.at.sample_since(side.span.start).unwrap_or_default();
         let thumb = self.sample_thumbnail(&side.shot, time, 48., 27.);
         info = info.child(
           clickable(
@@ -491,11 +520,16 @@ impl Review {
       .child(strong(m.label(id), TEXT, 17.))
       .child(self.link(
         &shot.source,
-        shot.offset.plus(local).unwrap_or_default(),
+        shot.timing(local).map(|t| t.input).unwrap_or(shot.offset),
         "input",
         cx,
       ));
     body = body.child(title);
+    if !shot.time_map.is_empty()
+      && let Ok(timing) = shot.timing(local)
+    {
+      body = body.child(section().child(self.speed_readout(id, None, local, timing, cx)));
+    }
     let has_layers = shot
       .post
       .iter()

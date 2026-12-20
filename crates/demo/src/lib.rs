@@ -7,6 +7,7 @@ mod composition;
 mod motion;
 mod music;
 mod stage;
+mod tempo;
 
 use anyhow::{Context, Result};
 use review_core::*;
@@ -64,6 +65,7 @@ fn local(ms: u64, channels: Vec<Channel>) -> Option<Motion> {
 
 fn plane(source: &str, z: f64, width: f64, y: f64) -> Layer {
   Layer {
+    time_map: Default::default(),
     material: None,
     id: id(source),
     source: id(source),
@@ -139,7 +141,8 @@ fn scene(layers: Vec<Layer>) -> Object {
 }
 
 fn shot(source: &str, start: u64, duration: u64, zoom: f64, motion: Option<Motion>) -> Object {
-  Object::Shot(Shot {
+  Object::from(Shot {
+    time_map: Default::default(),
     focus_target: None,
     tracking: None,
     source: id(source),
@@ -259,6 +262,7 @@ enum Edition {
   Crossing,
   Composition,
   Motion,
+  Tempo,
 }
 
 fn polish_crossing() -> Vec<Edit> {
@@ -289,7 +293,7 @@ fn polish_crossing() -> Vec<Edit> {
 }
 
 fn build(dir: &Path, edition: Edition) -> Result<()> {
-  let composed = edition == Edition::Composition;
+  let composed = matches!(edition, Edition::Composition | Edition::Tempo);
   let skiing = edition == Edition::Motion;
   art::generate(dir, !skiing)?;
   music::generate(dir)?;
@@ -407,6 +411,13 @@ fn build(dir: &Path, edition: Edition) -> Result<()> {
       &composition::change_focus(&cut.project)?,
     )?;
   }
+  if edition == Edition::Tempo {
+    session.save(
+      "tempo",
+      "Hold the passengers, then catch up with the lift",
+      &tempo::timing(),
+    )?;
+  }
   session.render(dir, root, if composed { 3000 } else { 6950 })
 }
 
@@ -480,4 +491,10 @@ pub fn create_composition(dir: &Path) -> Result<()> {
 pub fn create_motion(dir: &Path) -> Result<()> {
   fs::create_dir(dir).context("choose a new directory under an existing parent")?;
   build(dir, Edition::Motion)
+}
+
+/// A finished sequence with independently timed camera and subject movement.
+pub fn create_tempo(dir: &Path) -> Result<()> {
+  fs::create_dir(dir).context("choose a new directory under an existing parent")?;
+  build(dir, Edition::Tempo)
 }

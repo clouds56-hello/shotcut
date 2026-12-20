@@ -172,6 +172,7 @@ pub struct Model {
   parked: Option<comparison::Bookmark>,
   pub sequence: Option<Id>,
   pub cuts: Vec<Cut>,
+  pub speed_rows: Vec<Vec<usize>>,
   pub overlay_rows: Vec<Vec<crate::timeline::OverlaySpan>>,
   pub at: Time,
   pub source: Option<Id>,
@@ -224,6 +225,7 @@ impl Model {
       .unwrap_or_default();
     let overlay_rows = crate::timeline::overlay_rows(&project, sequence.as_ref(), &cuts)?;
     Ok(Self {
+      speed_rows: crate::timeline::speed_rows(&project, &cuts),
       project,
       overlay_rows,
       status: state.status,
@@ -420,6 +422,7 @@ impl Model {
     self.inspect_outgoing = None;
     self.parked = None;
     self.sequence = Some(id);
+    self.speed_rows = crate::timeline::speed_rows(&self.project, &cuts);
     self.cuts = cuts;
     self.select_source(None)
   }
@@ -505,6 +508,7 @@ impl Model {
     self.project = Arc::new(state.project);
     self.status = state.status;
     self.overlay_rows = overlay_rows;
+    self.speed_rows = crate::timeline::speed_rows(&self.project, &cuts);
     self.cuts = cuts;
     self.sequence = selection;
     if !inspecting_reference {
@@ -615,7 +619,10 @@ impl Model {
   /// has already entered the next placement. Reopen and live edits agree.
   pub fn anchor(&self) -> Option<(Id, Time)> {
     let cut = self.inspected_cut()?;
-    Some((cut.placement.clone(), self.at.minus(cut.span.start).ok()?))
+    Some((
+      cut.placement.clone(),
+      self.at.sample_since(cut.span.start).ok()?,
+    ))
   }
 
   pub fn restore_anchor(&mut self, anchor: Option<(Id, Time)>, fallback: Time) {
@@ -630,7 +637,7 @@ impl Model {
       self.at = cut
         .span
         .start
-        .plus(local)
+        .sample_plus(local)
         .ok()
         .filter(|t| *t < end)
         .unwrap_or_else(|| last_frame_before(end, self.sequence_step()).max(cut.span.start));
@@ -755,6 +762,18 @@ impl Model {
       .filter(|(scene, _)| self.inspected_scene() == Some(scene))
   }
 
+  /// Describe the input of the shot being inspected. The incoming placement
+  /// can already own the timeline while the outgoing shot is selected.
+  pub fn inspected_timing(&self) -> Option<review_core::InputTiming> {
+    let (shot, at) = if let Some(id) = &self.source {
+      (id, self.source_at)
+    } else {
+      let cut = self.inspected_cut()?;
+      (&cut.shot, self.at.sample_since(cut.span.start).ok()?)
+    };
+    self.project.input_timing(shot, None, at).ok().flatten()
+  }
+
   pub fn inspected_scene(&self) -> Option<&Id> {
     let subject = if let Some(input) = &self.source {
       input
@@ -803,7 +822,7 @@ impl Model {
         }
       }
     } else if let Some(cut) = self.inspected_cut()
-      && let Ok(at) = self.at.minus(cut.span.start)
+      && let Ok(at) = self.at.sample_since(cut.span.start)
       && let Ok(picture) = self.project.picture(&cut.shot, at)
     {
       collect_picture(picture);

@@ -6,9 +6,10 @@ mod media;
 mod monitor;
 mod panels;
 mod plots;
+mod retime;
 mod timeline;
 
-pub use panels::{InspectorScroll, InspectorThumbnails, SourceScrolls};
+pub use panels::{InspectorScrolls, InspectorThumbnails};
 
 use crate::{
   control::Action,

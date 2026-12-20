@@ -83,7 +83,7 @@ impl Review {
         info = info
           .child(self.link(
             &clip.source,
-            clip.span.start.plus(m.current()).unwrap_or_default(),
+            clip.span.start.sample_plus(m.current()).unwrap_or_default(),
             "clip-original",
             cx,
           ))
@@ -151,9 +151,14 @@ impl Review {
         usage.sequence_time(m.current()).ok().flatten()
       };
       let still = m.duration() == Time::ZERO;
-      let parked = still
-        && m.sequence.as_ref() == Some(&sequence)
-        && usage.span.local(m.at).ok().flatten().is_some();
+      // A single source frame can occupy a long hold. Keep the reviewer's
+      // exact place inside it when following the link back to this use.
+      let parked = m.sequence.as_ref() == Some(&sequence)
+        && usage
+          .input_time(m.at)
+          .ok()
+          .flatten()
+          .is_some_and(|time| still || time == m.current());
       let middle = || {
         usage
           .span
@@ -209,7 +214,9 @@ impl Review {
         name
       };
       let thumb = match &usage.shot {
-        _ if still || usage.binding.is_some() => self.sample_thumbnail(&sequence, at, 52., 30.),
+        _ if still || usage.binding.is_some() || !usage.clocks.is_empty() => {
+          self.sample_thumbnail(&sequence, at, 52., 30.)
+        }
         Some(id) => self.inspector_thumbnail(id, 52., 30.),
         None if usage.post.is_some() => self.inspector_thumbnail(id, 52., 30.),
         None => row()
@@ -219,6 +226,11 @@ impl Review {
           .bg(rgb(0x212f45))
           .rounded(px(4.))
           .child(Icon::Music.draw(BLUE, 17.)),
+      };
+      let thumb = if i == 0 {
+        self.trace_control("first-use", div().flex_none().child(thumb))
+      } else {
+        thumb
       };
       references = references.child(
         clickable(

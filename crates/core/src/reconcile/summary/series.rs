@@ -176,6 +176,9 @@ fn overlay(all: [Option<&Layer>; 3], item: &Layer) -> String {
   if layers.iter().any(|l| l.opacity != item.opacity) {
     parts.push(format!("Opacity {}", item.opacity));
   }
+  if layers.iter().any(|l| l.time_map != item.time_map) {
+    parts.push(time_map(layers.map(|l| &l.time_map), &item.time_map));
+  }
   if layers.iter().any(|l| l.motion != item.motion) {
     parts.push(motion(
       layers.map(|l| l.motion.as_ref()),
@@ -289,4 +292,14 @@ pub(in crate::reconcile) fn rig(all: [&Rig; 3], value: &Rig) -> String {
     .filter(|s| !s.is_empty())
     .collect::<Vec<_>>()
     .join(" · ")
+}
+
+pub(in crate::reconcile) fn time_map(all: [&TimeMap; 3], current: &TimeMap) -> String {
+  if current.is_empty() {
+    return "Original speed".into();
+  }
+  samples(all.map(|m| m.0.as_ref()), &current.0, "Beat", |_, k| {
+    let speed = k.speed.map(|s| format!(" · {s}×")).unwrap_or_default();
+    format!("{} → {}{speed}", time(&k.at), time(&k.input))
+  })
 }

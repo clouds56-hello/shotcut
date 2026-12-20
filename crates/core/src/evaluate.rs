@@ -173,13 +173,13 @@ impl Project {
   pub fn frame(&self, sequence: &Id, at: Time) -> Result<Frame, Error> {
     let seq = self.sequence(sequence)?;
     let current = self.cut_at(sequence, at)?;
-    let local = at.minus(current.span.start)?;
+    let local = at.sample_since(current.span.start)?;
     let mut evaluator = Evaluator::new(self);
     let transition = if let Some((t, progress)) = current.transition_at(at) {
       let previous = self.placement(sequence, &t.from)?;
       Some(Outgoing {
         placement: t.from.clone(),
-        picture: evaluator.picture(&previous.shot, at.minus(previous.span.start)?)?,
+        picture: evaluator.picture(&previous.shot, at.sample_since(previous.span.start)?)?,
         blend: t.blend,
         duration: t.duration,
         progress,
@@ -203,7 +203,7 @@ impl Project {
     let mut result = vec![];
     for sound in &self.sequence(sequence)?.audio {
       if let Some(local) = sound.span.local(at)? {
-        let input = self.sample(&sound.source, sound.offset.plus(local)?)?;
+        let input = self.sample(&sound.source, sound.offset.sample_plus(local)?)?;
         result.push(AudioSample {
           placement: sound.id.clone(),
           input,
@@ -289,7 +289,7 @@ impl Project {
       Ok(Sample {
         media: c.source.clone(),
         clip: Some(id.clone()),
-        at: c.span.start.plus(at)?,
+        at: c.span.start.sample_plus(at)?,
       })
     } else {
       Ok(Sample {
@@ -342,7 +342,7 @@ impl<'a> Evaluator<'a> {
     if at >= shot.duration {
       return Err(invalid(id, "time outside the shot"));
     }
-    let source_at = shot.offset.plus(at)?;
+    let source_at = shot.timing(at)?.input;
     let pose = shot
       .needs_pose()
       .then(|| self.pose(&shot.source, source_at))
@@ -404,7 +404,7 @@ impl<'a> Evaluator<'a> {
     if opacity == 0. {
       return Ok(None);
     }
-    let time = layer.offset.plus(local)?;
+    let time = layer.timing(local)?.input;
     let mut content = self.content(&layer.source, time)?;
     if let Content::Geometry {
       material, texture, ..

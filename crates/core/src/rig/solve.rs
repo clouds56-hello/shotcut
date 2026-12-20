@@ -134,7 +134,7 @@ impl Project {
 
   pub fn camera_at(&self, shot: &Shot, at: Time) -> Result<Camera, Error> {
     let pose = if shot.needs_pose() {
-      Some(self.scene_pose(&shot.source, shot.offset.plus(at)?)?)
+      Some(self.scene_pose(&shot.source, shot.timing(at)?.input)?)
     } else {
       None
     };
@@ -240,7 +240,7 @@ impl Plan {
         continue;
       };
       let animation = p.animation(&b.motion)?;
-      let at = local.plus(b.offset)?;
+      let at = local.sample_plus(b.offset)?;
       for (channel, &i) in animation.channels.iter().zip(indices) {
         let role = channel.target.as_ref().expect("validated role");
         let layer = &mut pose.layers[i];

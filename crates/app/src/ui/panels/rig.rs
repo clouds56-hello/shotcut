@@ -50,7 +50,10 @@ impl Review {
     );
     for (i, b) in s.rig.bindings.iter().enumerate() {
       let local = b.span.local(pose.at).ok().flatten();
-      let at = b.offset.plus(local.unwrap_or_default()).unwrap_or(b.offset);
+      let at = b
+        .offset
+        .sample_plus(local.unwrap_or_default())
+        .unwrap_or(b.offset);
       let (name, asset) = match &b.motion {
         Motion::Inline { .. } => ("Embedded".to_owned(), None),
         Motion::Asset { id } => (self.model.label(id), Some(id)),

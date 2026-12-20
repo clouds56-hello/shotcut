@@ -185,8 +185,9 @@ impl Project {
     source: &Id,
     offset: Time,
     duration: Time,
-    audio: bool,
+    mapping: Option<&crate::TimeMap>,
   ) -> Result<(), Error> {
+    let audio = mapping.is_none();
     let mut object = &self.get(source)?.object;
     let from_clip = if let Object::Clip(c) = object {
       object = &self.get(&c.source)?.object;
@@ -212,7 +213,30 @@ impl Project {
         format!("'{source}' is not a valid {expected} input"),
       ));
     }
-    input_range(id, offset, duration, self.duration(source)?)
+    let available = self.duration(source)?;
+    let Some(map) = mapping else {
+      return input_range(id, offset, duration, available);
+    };
+    let extent = map.extent(duration);
+    if map.ends_in_hold()
+      && let Some(end) = available
+      && offset.plus(extent)? >= end
+    {
+      return Err(invalid(
+        id,
+        "a held frame must be inside the input, before its end",
+      ));
+    }
+    if extent == Time::ZERO {
+      // A whole shot can hold a single valid source frame.
+      ensure(
+        id,
+        duration > Time::ZERO && map.ends_in_hold(),
+        "input duration must be positive",
+      )
+    } else {
+      input_range(id, offset, extent, available)
+    }
   }
 
   fn validate_object(&self, id: &Id, object: &Object) -> Result<(), Error> {
@@ -275,7 +299,8 @@ impl Project {
       }
       Object::Shot(s) => {
         check_size(id, s.size)?;
-        self.source(id, &s.source, s.offset, s.duration, false)?;
+        s.time_map.check(id, s.duration)?;
+        self.source(id, &s.source, s.offset, s.duration, Some(&s.time_map))?;
         self.check_motion(id, s.motion.as_ref(), None)?;
         if let Some(tracking) = &s.tracking {
           tracking.validate(self, id, s)?;
@@ -320,7 +345,7 @@ impl Project {
               ),
             ));
           }
-          self.source(id, &a.source, a.offset, a.span.duration, true)?;
+          self.source(id, &a.source, a.offset, a.span.duration, None)?;
           ensure(id, (0.0..=64.0).contains(&a.gain), "invalid audio gain")?;
         }
         self.validate_post(id, &s.post, picture_end, &mut seen)?;
@@ -367,10 +392,19 @@ impl Project {
         "place solid geometry and tilted layers in a 3D scene or film them before use",
       )?;
     }
+    layer.time_map.check(id, layer.span.duration)?;
     if geometry {
-      layer.offset.plus(layer.span.duration)?;
+      layer
+        .offset
+        .plus(layer.time_map.extent(layer.span.duration))?;
     } else {
-      self.source(id, &layer.source, layer.offset, layer.span.duration, false)?;
+      self.source(
+        id,
+        &layer.source,
+        layer.offset,
+        layer.span.duration,
+        Some(&layer.time_map),
+      )?;
     }
     if let Some(material) = &layer.material {
       ensure(id, geometry, "apply a material to geometry")?;
@@ -381,7 +415,13 @@ impl Project {
           self.get(texture)?.object.stage().is_none(),
           "film a scene before using it as a texture",
         )?;
-        self.source(id, texture, layer.offset, layer.span.duration, false)?;
+        self.source(
+          id,
+          texture,
+          layer.offset,
+          layer.span.duration,
+          Some(&layer.time_map),
+        )?;
       }
     }
     if let Some(mesh) = &layer.mesh {

@@ -43,6 +43,14 @@ Use space to play or pause, left and right to step, and 1, 2 and 3 for the camer
 
 Each shot's filmstrip samples different points of its own time range. Zoom with + or −, scroll along a zoomed timeline and press 0 to fit the entire sequence. Select a library source for its own scrubber. Clip notes mark the local time. Select an occurrence in the inspector to return to that placement. An alpha grid under a transparent asset is for inspection only. The program and movie use an opaque black backing.
 
+## Inspect a speed change
+
+In [the timed example](../README.md#hold-one-window-while-the-others-play), pause at three seconds. The orange lane shows the filmed shots' input speed on a common scale. When two retimed shots overlap, both curves are visible. The horizontal rule marks normal speed. A flat bottom interval holds a frame. The vertical red line is the current output time.
+
+Open the top right layer in the Four views scene. Its own graph and arrows follow its local time. Under the curve the left clock is local time and the right clock is its input, including the trim. The hold length here is measured on the layer clock. Its length on the sequence can differ when the enclosing shot changes speed too. The arrows pause on the previous or next authored beat, following the parent clock back to the current view. A final, exclusive beat goes to the last playable frame. Dimmed arrows indicate no reachable beat in that direction.
+
+Open the thumbnail to inspect that input at the sampled time. The first matching use of a held frame leads to its beginning. If the sequence playhead was already parked on this same frame, **Here** keeps its position inside the hold. Going back with Escape also retains the parked view. Each placement remembers its inspector scroll position separately. Navigation leaves the working file untouched.
+
 ## Inspect a transition
 
 A join occupies its own interval in the shot strip. The top row follows the outgoing shot, the bottom follows the incoming one. Each neighboring block shows its own time on the timeline. The inspector shows a selected shot's full duration including its overlaps.

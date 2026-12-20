@@ -42,6 +42,10 @@ impl Default for Time {
   }
 }
 
+/// Shared precision limit for interpolated samples. The clock is divisible
+/// by microseconds and 44.1, 48, 90 and 192 kHz. Authored clocks stay exact.
+pub(crate) const SAMPLE_GRID: u32 = 3_528_000_000;
+
 impl Time {
   pub const ZERO: Self = Self::seconds(0);
 
@@ -109,8 +113,82 @@ impl Time {
     Self::reduced(a.checked_sub(b).ok_or(TimeError::Negative)?, s)
   }
 
+  // Sampled times sometimes combine unrelated clocks with an interpolated
+  // value. Preserve every representable result. Round a picture backward
+  // and a search boundary forward only if the reduced fraction won't fit.
+  fn sampled(n: u128, d: u128, up: bool) -> Result<Self, TimeError> {
+    match Self::reduced(n, d) {
+      Err(TimeError::Overflow) => {
+        let grid = u128::from(SAMPLE_GRID);
+        let sub = (n % d) * grid;
+        let partial = if up { sub.div_ceil(d) } else { sub / d };
+        // The integral part of a sum of two clocks fits in 65 bits.
+        Self::reduced(n / d * grid + partial, grid)
+      }
+      value => value,
+    }
+  }
+
+  /// Add two clocks during picture evaluation. Use `plus` for stored times.
+  pub fn sample_plus(self, other: Self) -> Result<Self, TimeError> {
+    let (a, b, s) = self.common(other);
+    Self::sampled(a + b, s, false)
+  }
+
+  pub fn sample_since(self, start: Self) -> Result<Self, TimeError> {
+    let (a, b, s) = self.common(start);
+    Self::sampled(a.checked_sub(b).ok_or(TimeError::Negative)?, s, false)
+  }
+
+  pub fn boundary_plus(self, offset: Self) -> Result<Self, TimeError> {
+    let (a, b, s) = self.common(offset);
+    Self::sampled(a + b, s, true)
+  }
+
+  pub fn boundary_since(self, start: Self) -> Result<Self, TimeError> {
+    let (a, b, s) = self.common(start);
+    Self::sampled(a.checked_sub(b).ok_or(TimeError::Negative)?, s, true)
+  }
+
   pub fn times(self, factor: u64) -> Result<Self, TimeError> {
     self.portion(factor, 1)
+  }
+
+  /// Exact product of this duration and a rational fraction of two clocks.
+  /// Cancel before multiplying to avoid overflow on long recordings.
+  pub(crate) fn scaled_by(self, part: Self, total: Self) -> Result<Self, TimeError> {
+    if total == Self::ZERO {
+      return Err(TimeError::ZeroScale);
+    }
+    if part == total {
+      return Ok(self);
+    }
+    if self == total {
+      return Ok(part);
+    }
+    let mut numerator = [self.ticks, part.ticks, u64::from(total.scale)];
+    let mut denominator = [u64::from(self.scale), u64::from(part.scale), total.ticks];
+    for n in &mut numerator {
+      for d in &mut denominator {
+        let (mut a, mut b) = (*n, *d);
+        while b != 0 {
+          (a, b) = (b, a % b);
+        }
+        *n /= a;
+        *d /= a;
+      }
+    }
+    let product = |values: [u64; 3]| {
+      values
+        .into_iter()
+        .try_fold(1u64, |x, y| x.checked_mul(y).ok_or(TimeError::Overflow))
+    };
+    Self::new(
+      product(numerator)?,
+      product(denominator)?
+        .try_into()
+        .map_err(|_| TimeError::Overflow)?,
+    )
   }
 
   pub fn portion(self, numerator: u64, denominator: u32) -> Result<Self, TimeError> {
@@ -174,6 +252,6 @@ impl Span {
     if time < self.start || time >= self.end()? {
       return Ok(None);
     }
-    time.minus(self.start).map(Some)
+    time.sample_since(self.start).map(Some)
   }
 }

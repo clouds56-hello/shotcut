@@ -302,6 +302,60 @@ impl Review {
     strip
   }
 
+  fn speed_tracks(&self, height: f32) -> Div {
+    let m = &self.model;
+    let duration = m.total().as_seconds();
+    let layout = self.layout;
+    let left = f64::from(layout.view.start) * duration;
+    let mut rows = column().w_full().flex_none().gap(px(2.));
+    let mut peak = 1.0f32;
+    let mut lanes = vec![];
+    for indices in &m.speed_rows {
+      let first =
+        indices.partition_point(|&i| m.cuts[i].span.end().is_ok_and(|t| t.as_seconds() <= left));
+      let mut items = vec![];
+      for &i in indices.iter().skip(first) {
+        let cut = &m.cuts[i];
+        let x = layout.x((cut.span.start.as_seconds() / duration) as f32);
+        if x >= layout.width {
+          break;
+        }
+        let width = layout.scaled() * (cut.span.duration.as_seconds() / duration) as f32;
+        let Ok(shot) = m.project.shot(&cut.shot) else {
+          continue;
+        };
+        let curve = retime::Profile::new(&shot.time_map, shot.duration);
+        peak = peak.max(curve.peak);
+        items.push((x, width, curve));
+      }
+      lanes.push(items);
+    }
+    for lane in lanes {
+      let mut track = div()
+        .relative()
+        .w_full()
+        .h(px(height))
+        .flex_none()
+        .bg(rgb(0x201e1c))
+        .rounded(px(4.))
+        .overflow_hidden();
+      for (x, width, curve) in lane {
+        track = track.child(
+          div()
+            .absolute()
+            .left(px(x))
+            .w(px((width - 2.).max(1.)))
+            .h_full()
+            .overflow_hidden()
+            .bg(rgb(0x382d27))
+            .child(retime::graph(curve, peak, None, AMBER)),
+        );
+      }
+      rows = rows.child(track);
+    }
+    rows
+  }
+
   fn overlays(&self, height: f32) -> Stateful<Div> {
     let m = &self.model;
     let layout = self.layout;
@@ -555,6 +609,8 @@ impl Review {
         .child(icon.draw(color, 15.))
         .child(strong(text, SOFT, 11.))
     };
+    let speed_h = if compact { 22. } else { 30. };
+    let speed_total = (m.speed_rows.len() as f32 * (speed_h + 2.) - 2.).max(0.);
     let overlays = m.overlay_rows.len().min(if compact { 2 } else { 3 });
     let overlay_h = (overlays as f32 * 23. - 2.).max(0.);
     let labels = column()
@@ -571,6 +627,14 @@ impl Review {
         shot_h,
         MINT,
       ))
+      .when(speed_total > 0., |col| {
+        col.child(track(
+          Icon::Clock,
+          if pair { "B · Rate" } else { "Speed" },
+          speed_total,
+          AMBER,
+        ))
+      })
       .when(overlays > 0, |col| {
         col.child(track(Icon::Layers, "Overlays", overlay_h, 0xdbc1ff))
       })
@@ -648,6 +712,9 @@ impl Review {
       .child(ruler(layout, duration))
       .when(pair, |col| col.child(self.shot_strip(true)))
       .child(self.shot_strip(false))
+      .when(speed_total > 0., |col| {
+        col.child(self.speed_tracks(speed_h))
+      })
       .when(overlays > 0, |col| col.child(self.overlays(overlay_h)))
       .child(
         row()

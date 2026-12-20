@@ -32,6 +32,7 @@ pub enum Part {
   LayerInput,
   Transform,
   Motion,
+  TimeMap,
   Mesh,
   Material,
   Opacity,

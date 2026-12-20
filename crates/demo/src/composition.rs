@@ -28,6 +28,7 @@ pub(super) fn lettering(
 
 fn layer(key: &str, source: &str, start: u64, duration: u64, transform: Transform) -> Layer {
   Layer {
+    time_map: Default::default(),
     material: None,
     id: id(key),
     source: id(source),

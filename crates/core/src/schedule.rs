@@ -60,7 +60,7 @@ pub struct Cut {
 impl Cut {
   pub fn transition_at(&self, at: Time) -> Option<(&Transition, f64)> {
     let transition = self.transition.as_ref()?;
-    let local = at.minus(self.span.start).ok()?;
+    let local = at.sample_since(self.span.start).ok()?;
     (local < transition.duration).then(|| (transition, transition.progress(local)))
   }
 }

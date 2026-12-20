@@ -28,6 +28,7 @@ impl Part {
       Self::LayerInput => "Layer source & trim",
       Self::Transform => "Transform",
       Self::Motion => "Motion",
+      Self::TimeMap => "Input timing",
       Self::Mesh => "Deformation",
       Self::Material => "Material",
       Self::Opacity => "Opacity",

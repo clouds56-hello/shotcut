@@ -66,14 +66,14 @@ impl Alignment {
     } else {
       current
     };
-    let local = at.minus(focus.span.start).map_err(|_| Gap::End)?;
+    let local = at.sample_since(focus.span.start).map_err(|_| Gap::End)?;
     let cut = project
       .placement(id, &focus.placement)
       .map_err(|_| Gap::NoPlacement)?;
     if local >= cut.span.duration {
       return Err(Gap::ShortPlacement);
     }
-    let at = cut.span.start.plus(local).map_err(|_| Gap::End)?;
+    let at = cut.span.start.sample_plus(local).map_err(|_| Gap::End)?;
     Ok(Position { cut, at, local })
   }
 }
@@ -138,6 +138,7 @@ impl Model {
       }
       self.sequence = Some(id);
       self.cuts.clear();
+      self.speed_rows.clear();
       self.overlay_rows.clear();
       self.select_source(None)?;
     }
@@ -208,6 +209,7 @@ impl Model {
         .as_ref()
         .and_then(|id| self.project.cuts(id).ok())
         .unwrap_or_default();
+      self.speed_rows = crate::timeline::speed_rows(&self.project, &self.cuts);
       self.restore_anchor(earlier.anchor, earlier.at);
       self.overlay_rows =
         crate::timeline::overlay_rows(&self.project, self.sequence.as_ref(), &self.cuts)?;

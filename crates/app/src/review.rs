@@ -42,8 +42,7 @@ pub struct Review {
   pub reference_wave: Waveform,
   pub audition: model::Audition,
   pub graph_scroll: gpui::ScrollHandle,
-  pub shot_scroll: crate::ui::InspectorScroll,
-  pub source_scrolls: crate::ui::SourceScrolls,
+  pub inspector_scrolls: crate::ui::InspectorScrolls,
   root: MediaRoot,
   watcher: Watcher,
   pub server: Option<Server>,
@@ -140,8 +139,7 @@ impl Review {
       reference_wave: Waveform::default(),
       audition: Default::default(),
       graph_scroll: Default::default(),
-      shot_scroll: Default::default(),
-      source_scrolls: Default::default(),
+      inspector_scrolls: Default::default(),
       root,
       watcher,
       server,
@@ -765,12 +763,12 @@ impl Review {
     let cut = m.cut();
     let transition = m.overlap().filter(|_|m.source.is_none()).map(|pair|{
       let samples_ready = [pair.outgoing, pair.incoming].iter().all(|cut| {
-        m.at.minus(cut.span.start).is_ok_and(|at| matches!(p.tile(&Tile::live(cut.shot.clone(), Some(at))),Some(Ok(_))))
+        m.at.sample_since(cut.span.start).is_ok_and(|at| matches!(p.tile(&Tile::live(cut.shot.clone(), Some(at))),Some(Ok(_))))
       });
       json!({
         "from":pair.outgoing.placement,"to":pair.incoming.placement,
         "outgoing":pair.outgoing.shot,"incoming":pair.incoming.shot,
-        "outgoing_at":m.at.minus(pair.outgoing.span.start).ok(),"incoming_at":m.at.minus(pair.incoming.span.start).ok(),
+        "outgoing_at":m.at.sample_since(pair.outgoing.span.start).ok(),"incoming_at":m.at.sample_since(pair.incoming.span.start).ok(),
         "duration":pair.transition.duration,"progress":pair.progress,"blend":pair.transition.blend,
         "inspecting":m.inspected_cut().map(|cut|&cut.placement),"samples_ready":samples_ready
       })
@@ -805,9 +803,10 @@ impl Review {
       "token":m.status.token,"generation":m.status.generation,"base":m.status.base,"dirty":m.status.dirty,
       "offscreen":self.offscreen,"active":window.is_window_active(),"visible":window.is_visible(),
       "width":f32::from(window.viewport_size().width),"height":f32::from(window.viewport_size().height),
+      "input_timing":m.inspected_timing(),"speed_rows":m.speed_rows.len(),
       "transition":transition,"sequence":m.sequence,"placement":cut.map(|c|&c.placement),"shot":cut.map(|c|&c.shot),
       "at":m.current(),"sequence_at":m.at,"duration":m.duration(),"mode":m.mode,"scope":m.scope,"source":m.source,"source_path":m.source_path(),
-      "local":cut.and_then(|c|m.at.minus(c.span.start).ok()),"compare":m.reference.as_ref().and_then(|r|r.revision()),
+      "local":cut.and_then(|c|m.at.sample_since(c.span.start).ok()),"compare":m.reference.as_ref().and_then(|r|r.revision()),
       "reference":m.reference.as_ref().map(|r|&r.source),
       "reference_only":m.reference_only(),
       "alignment":m.reference.as_ref().filter(|_|m.source.is_none()).map(|_|m.alignment),

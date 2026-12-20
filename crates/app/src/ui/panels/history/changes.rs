@@ -28,6 +28,7 @@ fn change_icon(part: Part) -> Icon {
     | Part::Visibility => Icon::Layers,
     Part::Post | Part::Transition => Icon::Blend,
     Part::Media => Icon::Video,
+    Part::TimeMap => Icon::Clock,
     Part::Geometry => Icon::Scene,
     _ => Icon::Shot,
   }

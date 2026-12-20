@@ -47,6 +47,8 @@ The example exercises an offline image reference. Frame evaluation returns a ren
 | `find_sources` | `query`, optional `revision` | Return the searched state and matching assets and clips, including their original paths and any matching clip-local note time |
 | `object`, `uses` | `id` | Read a named object or the IDs that refer to it directly |
 | `occurrences` | `id` | All sequence placements, occupied time ranges, layer paths and source offsets for the object |
+| `input_timing` | `id`, `at` and optional `layer` | The active input, local and input time, instantaneous speed and hold interval on this owner |
+| `locate_source` | `id`, `at` | Earliest matching sequence time for each occurrence of a source cue, including nested and frozen inputs |
 | `cuts` | `sequence` | Ordered placements with exact intervals |
 | `pose` | `scene`, `at` | Read authored, animated and resolved transforms, cue times and constraint lines at this scene time |
 | `frame`, `picture` | `sequence` or `shot`, plus `at` | Evaluate a sequence frame or a shot at local time |
@@ -63,11 +65,11 @@ Search terms are case insensitive and Unicode normalized. Each word must occur i
 
 Search lists direct name and ID matches before metadata, time notes and scene references. A scene can match the ID or display name of a layer input. All words which require a layer must resolve to one layer. Inspect the optional `matched` field for a light or layer. In Blue hour, `3d gable` returns the mesh and then the lodge. Open the latter at the indicated scene time with `{"op":"select_source","id":"house","layer":"gable","at":{"ticks":0,"scale":1}}`. The layer opens in the inspector while the sequence remains parked.
 
-Add a `revision` UUID to `state`, `object`, `uses`, `occurrences`, `cuts`, `pose`, `frame` or `picture` for a read-only historical query. Choose the project with `--project` and the working file with `--working`. Detached editing requires only the working file. Checkout and publication require both. See [file semantics](history.md).
+Add a `revision` UUID to `state`, `object`, `uses`, `occurrences`, `input_timing`, `locate_source`, `cuts`, `pose`, `frame` or `picture` for a read-only historical query. Choose the project with `--project` and the working file with `--working`. Detached editing requires only the working file. Checkout and publication require both. See [file semantics](history.md).
 
-For `occurrences`, the source at a sequence time `t` within `span` is `offset + t - span.start`. A null `shot` with no `post` indicates a sound placement. Screen overlays have a `post` owner ID. Their layer path includes the overlay ID. An overlay on the sequence has a null shot and its own placement ID. Disabled layers still have an authored occurrence with `enabled: false`. A trim that removes the entire layer's time range removes that occurrence. For an animation, offset refers to the local driver clock, including its held end. Temporary visibility, camera cropping and occlusion have no effect on these intervals.
+For an occurrence without `clocks`, the source at sequence time `t` within `span` is `offset + t - span.start`. If `clocks` is present, start with `t`. At each step subtract `start`, sample `time_map` when present and add `offset`. The top-level `offset` already describes the input at the start of that occurrence. Use `locate_source` to take the reverse path. A null `shot` with no `post` indicates a sound placement. Screen overlays have a `post` owner ID. Their layer path includes the overlay ID. An overlay on the sequence has a null shot and its own placement ID. Disabled layers still have an authored occurrence with `enabled: false`. A trim that removes the entire layer's time range removes that occurrence. For an animation, offset refers to the local driver clock, including its held end. Temporary visibility, camera cropping and occlusion have no effect on these intervals.
 
-The [typed edits](../crates/core/src/edit.rs) include `create`, `replace`, `rename`, `remove`, `set_camera`, `set_lens`, `set_tracking`, `set_material`, `set_lighting`, `set_rig`, `set_motion`, `set_text`, `set_post`, `set_transform`, `set_visibility`, `set_transition`, `set_audio` and `reorder`. Replace accepts a complete [object](../crates/core/src/model.rs) of the existing kind. Reorder accepts every placement ID exactly once. Set transform and set visibility accept a scene layer or a screen overlay identified by its shot or sequence and local layer ID. Temporary preview visibility belongs to the viewer alone.
+The [typed edits](../crates/core/src/edit.rs) include `create`, `replace`, `rename`, `remove`, `set_camera`, `set_lens`, `set_tracking`, `set_material`, `set_lighting`, `set_rig`, `set_motion`, `set_time_map`, `set_text`, `set_post`, `set_transform`, `set_visibility`, `set_transition`, `set_audio` and `reorder`. Replace accepts a complete [object](../crates/core/src/model.rs) of the existing kind. Reorder accepts every placement ID exactly once. Set transform and set visibility accept a scene layer or a screen overlay identified by its shot or sequence and local layer ID. Temporary preview visibility belongs to the viewer alone.
 
 Every accepted write rotates the working token. On `stale_working_copy`, read the current state and reconcile the changes before retrying. On `branch_moved`, the working file is intact. An explicit branch from its base can receive the alternative. After a timeout, read status and events to learn whether the operation took effect.
 
@@ -257,6 +259,33 @@ Use `{"op":"set_text","id":"route","text":"Last descent"}` inside the next edit 
 `set_post` replaces a complete ordered list. Target a shot for local time and a single camera's output, or a sequence for processing the combined image, including joins. The list accepts exposure in stops, saturation and contrast as multipliers, Gaussian blur with a sigma of 0 to 256 canvas pixels and timed overlays. Zero blur costs no pass. An overlay accepts a visual input or filmed clip and the [layer](../crates/core/src/model.rs) fields. It can use opacity, rotation, deformation and movement. Film a scene before putting it in this list. Its screen position has no Z component.
 
 `picture.post` contains the resolved effects of that shot. `frame.post` holds the sequence effects. Only active overlays with positive opacity are evaluated. Read `object` for the authored list, including inactive layers and keyframes. In the [four-view example](../README.md#inspect-a-layered-cut), change `heading` to update the opening and the sign in one quadrant. Change `stamp` to update only the time label after the join.
+
+## Place an input on a beat
+
+Use `apply` with a current token. The following edit works on the `windows` scene of the composition example. It speeds up the top right view, rests on the passengers, then rejoins the original input at the final beat. The layer retains its position, animation and duration.
+
+```json
+{"op":"set_time_map","id":"windows","layer":"ne","time_map":[
+  {"at":{"ticks":0,"scale":1},"input":{"ticks":0,"scale":1},"speed":1.7},
+  {"at":{"ticks":1,"scale":1},"input":{"ticks":89,"scale":50},"speed":0},
+  {"at":{"ticks":13,"scale":8},"input":{"ticks":89,"scale":50},"speed":0},
+  {"at":{"ticks":5,"scale":2},"input":{"ticks":5,"scale":2},"speed":1}
+]}
+```
+
+Omit `layer` to target a shot. Include its local ID to target a scene layer or an overlay on a shot or sequence. Pass `"time_map":[]` to clear the mapping. Changes on the same shot or scene layer can be reviewed independently from its motion. Screen overlays participate in the ordered post stack.
+
+- `at` measures time since the start of the shot or layer. `input` measures time from its existing source offset. Both start at zero. Set the last `at` to the authored duration. Output time strictly increases. Input time may advance or stand still.
+- Omit `speed` on both ends for a constant rate between the beats. A supplied speed gives the instantaneous rate in input seconds per output second. The adjacent intervals share that tangent. Omitted sides use their own average rate. A hold needs zero or absent tangents at its ends. Backward motion, a curve which reverses between beats and a hold on the exclusive source end are rejected atomically.
+- Camera keys, rig drivers attached to the owner, screen processing and audio keep their existing clocks. A shot changes the time at which it samples its input and any tracking target inside that input. A layer changes the time at which its content or texture is sampled. An animated camera inside a filmed clip remains part of that clip.
+
+```json
+{"op":"input_timing","id":"windows","layer":"ne","at":{"ticks":5,"scale":4}}
+{"op":"locate_source","id":"near-view","at":{"ticks":89,"scale":50}}
+{"op":"frame","sequence":"film","at":{"ticks":3,"scale":1}}
+```
+
+The first request uses the owner clock, including any delay before the layer starts. It returns `null` for a layer outside its interval. The input includes its offset. `interval` is on the local clock and combines consecutive holds of the same frame. A vanishing tangent at an isolated beat can have a speed of zero without holding a frame. The second request returns each placement that reaches the cue and its first matching time. A clip cue uses the clip clock, a recording cue uses the original clock. `frame` reports the evaluated shot, layers, input timestamps and mix at the chosen sequence time.
 
 ## Edit a join
 

@@ -506,6 +506,7 @@ fn rendered_pose_matches_the_tracking_point_and_orbit_guides_across_aspects() ->
     uv: [0.5; 2],
   };
   let mut root = Layer {
+    time_map: Default::default(),
     material: None,
     id: id("root"),
     source: id("red"),
@@ -584,7 +585,8 @@ fn rendered_pose_matches_the_tracking_point_and_orbit_guides_across_aspects() ->
     ),
     create(
       "take",
-      Object::Shot(Shot {
+      Object::from(Shot {
+        time_map: Default::default(),
         focus_target: None,
         source: id("stage"),
         size: gate,

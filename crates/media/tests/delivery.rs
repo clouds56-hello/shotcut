@@ -37,7 +37,8 @@ fn cut(root: &Path) -> Result<Project> {
     let shot = format!("s-{name}");
     add(
       &shot,
-      Object::Shot(Shot {
+      Object::from(Shot {
+        time_map: Default::default(),
         focus_target: None,
         tracking: None,
         motion: None,

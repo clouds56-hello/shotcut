@@ -212,9 +212,12 @@ impl Request {
       (Subject::Source(id), review_core::Content::Media { input, .. })
         if !reference && !matches!(project.get(id)?.object, review_core::Object::Shot(_)) =>
       {
+        let start = match &project.get(id)?.object {
+          review_core::Object::Clip(clip) => clip.span.start,
+          _ => Time::ZERO,
+        };
         engine.frame_times(&input.media).map(|times| {
-          let start = input.at.minus(self.at).unwrap_or_default();
-          let local = |time: Time| time.minus(start).unwrap_or_default();
+          let local = |time: Time| time.boundary_since(start).unwrap_or_default();
           FrameTimes {
             current: local(times.current),
             previous: times.previous.map(local),

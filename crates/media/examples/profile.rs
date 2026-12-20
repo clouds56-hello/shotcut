@@ -59,6 +59,7 @@ fn fixture(dir: &Path) -> Result<MediaRoot> {
 
 fn project(root: &MediaRoot, layered: bool) -> Result<Project> {
   let plane = |name: &str| Layer {
+    time_map: Default::default(),
     material: None,
     id: id(name),
     source: id(name),
@@ -103,7 +104,8 @@ fn project(root: &MediaRoot, layered: bool) -> Result<Project> {
     },
   });
   let shot = |offset| {
-    Object::Shot(Shot {
+    Object::from(Shot {
+      time_map: Default::default(),
       focus_target: None,
       tracking: None,
       source: id(if layered { "scene" } else { "video" }),

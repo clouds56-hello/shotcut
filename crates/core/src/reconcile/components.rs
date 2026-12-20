@@ -12,7 +12,7 @@ impl Owner<'_> {
         stage: self.stage([&a.stage, &b.stage, &c.stage]),
         lighting: self.lighting([&a.lighting, &b.lighting, &c.lighting]),
       }),
-      [Object::Shot(a), Object::Shot(b), Object::Shot(c)] => Object::Shot(self.shot([a, b, c])),
+      [Object::Shot(a), Object::Shot(b), Object::Shot(c)] => Object::from(self.shot([a, b, c])),
       [
         Object::Sequence(a),
         Object::Sequence(b),
@@ -87,6 +87,9 @@ impl Owner<'_> {
       focus[self.pick(P::Lens, &focus, |(l, a)| Some(show::lens(*l, a.as_ref())))];
     camera.lens = lens;
     Shot {
+      time_map: self.field(P::TimeMap, v.map(|s| &s.time_map), |m| {
+        show::time_map(v.map(|s| &s.time_map), m)
+      }),
       source: source.clone(),
       offset,
       duration,
@@ -184,6 +187,9 @@ impl Member for Layer {
       source: source.clone(),
       span,
       offset,
+      time_map: owner.field(P::TimeMap, v.map(|s| &s.time_map), |m| {
+        show::time_map(v.map(|s| &s.time_map), m)
+      }),
       transform: owner.field(P::Transform, v.map(|l| &l.transform), |t| {
         show::transform(v.map(|l| &l.transform), t)
       }),

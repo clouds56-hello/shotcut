@@ -14,47 +14,56 @@ use std::{cell::RefCell, collections::BTreeSet, rc::Rc};
 #[derive(Default, Clone)]
 pub struct InspectorScroll {
   handle: gpui::ScrollHandle,
-  requested: Rc<std::cell::Cell<bool>>,
+  requested: Rc<RefCell<Option<SharedString>>>,
 }
 
 impl InspectorScroll {
   pub fn reveal(&self) {
-    self.requested.set(true);
+    self.reveal_section("expanded-layer".into());
+  }
+
+  pub(super) fn reveal_section(&self, name: SharedString) {
+    self.requested.replace(Some(name));
   }
 
   pub(super) fn expanded(&self, row: Div, details: Div) -> Div {
+    self.section(
+      "expanded-layer".into(),
+      column().flex_none().child(row).child(details),
+    )
+  }
+
+  pub(super) fn section(&self, name: SharedString, content: Div) -> Div {
     let handle = self.handle.clone();
     let requested = self.requested.clone();
-    column()
-      .flex_none()
-      .child(row)
-      .child(details)
-      .on_children_prepainted(move |rows, window, _| {
-        if requested.replace(false)
-          && let [first, last] = rows.as_slice()
-        {
-          let visible = handle.bounds();
-          let offset = handle.offset();
-          let top = first.top() - px(6.);
-          let bottom = last.bottom() + px(6.);
-          if top < visible.top() || bottom > visible.bottom() {
-            let dy = if top < visible.top() || bottom - top > visible.size.height {
-              visible.top() - top
-            } else {
-              visible.bottom() - bottom
-            };
-            handle.set_offset(point(offset.x, offset.y + dy));
-            window.on_next_frame(|window, _| window.refresh());
-          }
+    content.on_children_prepainted(move |rows, window, _| {
+      if requested.borrow().as_ref() != Some(&name) {
+        return;
+      }
+      requested.take();
+      if let (Some(first), Some(last)) = (rows.first(), rows.last()) {
+        let visible = handle.bounds();
+        let offset = handle.offset();
+        let top = first.top() - px(6.);
+        let bottom = last.bottom() + px(6.);
+        if top < visible.top() || bottom > visible.bottom() {
+          let dy = if top < visible.top() || bottom - top > visible.size.height {
+            visible.top() - top
+          } else {
+            visible.bottom() - bottom
+          };
+          handle.set_offset(point(offset.x, offset.y + dy));
+          window.on_next_frame(|window, _| window.refresh());
         }
-      })
+      }
+    })
   }
 }
 
-/// GPUI tracks a scroll handle per open input. Sharing one handle would
-/// leak a deeply scrolled parent's offset into a much shorter child.
+/// Inspector offsets belong to a placement or a library selection. Bound
+/// the number of inactive scroll handles even in a very long cut.
 #[derive(Default)]
-pub struct SourceScrolls(RefCell<std::collections::VecDeque<(Id, InspectorScroll)>>);
+pub struct InspectorScrolls(RefCell<std::collections::VecDeque<(SharedString, InspectorScroll)>>);
 
 impl Review {
   pub(super) fn trace_control(&self, key: &'static str, el: Div) -> Div {
@@ -67,17 +76,26 @@ impl Review {
     }
   }
 
+  fn detail_key(&self) -> SharedString {
+    let m = &self.model;
+    if let Some(source) = &m.source {
+      format!("input/{source}").into()
+    } else if let (Some(sequence), Some(cut)) = (&m.sequence, m.inspected_cut()) {
+      format!("shot/{sequence}/{}", cut.placement).into()
+    } else {
+      "no-active-shot".into()
+    }
+  }
+
   pub fn detail_scroll(&self) -> InspectorScroll {
-    let Some(id) = &self.model.source else {
-      return self.shot_scroll.clone();
-    };
-    let mut items = self.source_scrolls.0.borrow_mut();
-    let scroll = if let Some(i) = items.iter().position(|(key, _)| key == id) {
+    let id = self.detail_key();
+    let mut items = self.inspector_scrolls.0.borrow_mut();
+    let scroll = if let Some(i) = items.iter().position(|(key, _)| key == &id) {
       items.remove(i).unwrap().1
     } else {
       InspectorScroll::default()
     };
-    items.push_front((id.clone(), scroll.clone()));
+    items.push_front((id, scroll.clone()));
     items.truncate(65);
     scroll
   }
@@ -359,12 +377,9 @@ impl Review {
     let (key, body) = if self.show_history {
       (self.history_key(), self.versions(cx))
     } else if let Some(id) = &self.model.source {
-      (
-        SharedString::from(format!("source-scroll-{id}")),
-        self.source_details(id, cx),
-      )
+      (self.detail_key(), self.source_details(id, cx))
     } else {
-      (SharedString::from("shot-scroll"), self.shot_details(cx))
+      (self.detail_key(), self.shot_details(cx))
     };
     column()
       .w(px(width))
@@ -378,11 +393,9 @@ impl Review {
           .flex_1()
           .id(key)
           .overflow_y_scroll()
-          .when(
-            !self.show_history
-              && (self.model.source.is_none() || self.model.inspected_scene().is_some()),
-            |el| el.track_scroll(&self.detail_scroll().handle),
-          )
+          .when(!self.show_history, |el| {
+            el.track_scroll(&self.detail_scroll().handle)
+          })
           .child(body),
       )
   }

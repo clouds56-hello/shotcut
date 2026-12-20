@@ -168,3 +168,27 @@ fn seeking_into_a_long_variable_rate_hold_uses_the_preceding_sample() -> Result<
   }
   Ok(())
 }
+
+#[test]
+fn sub_nanosecond_seeks_present_the_correct_side_of_a_cut() -> Result<()> {
+  let dir = tempfile::tempdir()?;
+  let path = dir.path().join("cut.mp4");
+  recording(&path, "640x360")?;
+  let renderer = Renderer::new()?;
+  for scale in [3_528_000_000, u32::MAX] {
+    let cut = Time::millis(500);
+    let before = Time::new(cut.units_ceil(scale)? - 1, scale)?;
+    let after = Time::new(cut.units_floor(scale)? + 1, scale)?;
+    for at in [after, before, cut] {
+      // Always start cold so the timestamps cross the native seek boundary.
+      let mut video = Video::open(&path)?;
+      let _ = video.frame(renderer.gpu(), at)?;
+      let times = video.frame_times().unwrap();
+      let expected = if at < cut { Time::millis(400) } else { cut };
+      assert_eq!(times.current, expected);
+      assert_eq!(times.previous, Some(expected.minus(Time::millis(100))?));
+      assert_eq!(times.next, Some(expected.plus(Time::millis(100))?));
+    }
+  }
+  Ok(())
+}

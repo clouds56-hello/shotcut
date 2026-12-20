@@ -279,3 +279,27 @@ pub fn overlay_rows(
   }
   Ok(rows)
 }
+
+/// Allocate two rows only where two timed shots really overlap. Keep the
+/// rows stable across scrubbing, zoom and changes to the active shot.
+pub fn speed_rows(project: &review_core::Project, cuts: &[review_core::Cut]) -> Vec<Vec<usize>> {
+  let mut rows: Vec<Vec<usize>> = vec![];
+  for (index, cut) in cuts.iter().enumerate() {
+    if !project
+      .shot(&cut.shot)
+      .is_ok_and(|s| !s.time_map.is_empty())
+    {
+      continue;
+    }
+    if let Some(row) = rows.iter_mut().find(|row| {
+      row
+        .last()
+        .is_none_or(|i| cuts[*i].span.end().is_ok_and(|t| t <= cut.span.start))
+    }) {
+      row.push(index);
+    } else {
+      rows.push(vec![index]);
+    }
+  }
+  rows
+}

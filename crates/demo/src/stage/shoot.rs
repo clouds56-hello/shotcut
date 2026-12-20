@@ -6,6 +6,7 @@ fn view(start: u64, length: u64, distance: f64, moves: &[(Property, f64, f64)]) 
     .map(|&(property, from, to)| curve(property, Easing::Smooth, &[(0, from), (length, to)]))
     .collect();
   Shot {
+    time_map: Default::default(),
     source: id("station"),
     offset: Time::millis(start),
     duration: Time::millis(length),
@@ -69,9 +70,9 @@ pub(super) fn edits() -> Vec<Edit> {
     ],
   );
   vec![
-    object("arrival", "The station", Object::Shot(arrival)),
-    object("passing", "Over the trail", Object::Shot(passing)),
-    object("departure", "Last lift", Object::Shot(departure)),
+    object("arrival", "The station", Object::from(arrival)),
+    object("passing", "Over the trail", Object::from(passing)),
+    object("departure", "Last lift", Object::from(departure)),
     object(
       "film",
       "Blue hour",
