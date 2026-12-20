@@ -651,13 +651,9 @@ impl Review {
       Ok(uses) => uses,
       Err(err) => return body.child(references.child(detail(err.clone()))),
     };
-    let mut last = None;
     for (i, usage) in uses.iter().enumerate() {
-      if last != Some(&usage.sequence) {
-        references = references.child(strong(m.label(&usage.sequence), SOFT, 11.).mt(px(3.)));
-        last = Some(&usage.sequence);
-      }
       let sequence = usage.sequence.clone();
+      let destination = m.label(&sequence);
       let matched = if m.duration() == Time::ZERO {
         None
       } else {
@@ -687,32 +683,45 @@ impl Review {
           .child(Icon::Music.draw(BLUE, 17.)),
       };
       references = references.child(
-        clickable(("use", i), format!("Go to {name} at {}", seconds(at)))
-          .w_full()
-          .py(px(5.))
-          .gap_2()
-          .hover(|s| s.bg(rgb(HOVER)))
-          .child(thumb)
-          .child(column().flex_1().child(txt(name, TEXT, 12.)).child(mono(
-            format!("{time}  {}", seconds(at)),
-            if matched.is_some() && usage.enabled {
-              MINT
-            } else {
-              SOFT
-            },
-            10.5,
-          )))
-          .child(Icon::Arrow.draw(SOFT, 14.))
-          .on_click(cx.listener(move |v, _, w, c| {
-            v.apply(
-              Action::Visit {
-                sequence: sequence.clone(),
-                at,
+        clickable(
+          ("use", i),
+          format!("Go to {destination} · {name} at {}", seconds(at)),
+        )
+        .w_full()
+        .py(px(5.))
+        .gap_2()
+        .hover(|s| s.bg(rgb(HOVER)))
+        .child(thumb)
+        .child(
+          column()
+            .flex_1()
+            .child(row().gap_1().child(Icon::Video.draw(DIM, 11.)).child(txt(
+              destination,
+              SOFT,
+              11.,
+            )))
+            .child(strong(name, TEXT, 12.))
+            .child(mono(
+              format!("{time}  {}", seconds(at)),
+              if matched.is_some() && usage.enabled {
+                MINT
+              } else {
+                SOFT
               },
-              w,
-              c,
-            )
-          })),
+              10.5,
+            )),
+        )
+        .child(Icon::Arrow.draw(SOFT, 14.))
+        .on_click(cx.listener(move |v, _, w, c| {
+          v.apply(
+            Action::Visit {
+              sequence: sequence.clone(),
+              at,
+            },
+            w,
+            c,
+          )
+        })),
       );
     }
     if uses.is_empty() {
@@ -836,11 +845,14 @@ impl Review {
       );
     }
     let (key, body) = if self.show_history {
-      ("history-scroll", self.versions(cx))
+      (SharedString::from("history-scroll"), self.versions(cx))
     } else if let Some(id) = &self.model.source {
-      ("source-scroll", self.source_details(id, cx))
+      (
+        SharedString::from(format!("source-scroll-{id}")),
+        self.source_details(id, cx),
+      )
     } else {
-      ("shot-scroll", self.shot_details(cx))
+      (SharedString::from("shot-scroll"), self.shot_details(cx))
     };
     column()
       .w(px(width))

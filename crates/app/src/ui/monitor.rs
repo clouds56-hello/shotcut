@@ -419,8 +419,42 @@ impl Review {
     pane.child(surface)
   }
 
+  fn still_info(&self) -> Div {
+    let m = &self.model;
+    let Some(Object::Media(media)) = m
+      .source
+      .as_ref()
+      .and_then(|id| m.project.get(id).ok())
+      .map(|entry| &entry.object)
+    else {
+      return div();
+    };
+    let MediaKind::Image { size } = media.media else {
+      return div();
+    };
+    row()
+      .flex_none()
+      .h(px(34.))
+      .px_3()
+      .gap_2()
+      .bg(rgb(PANEL))
+      .child(Icon::Image.draw(SOFT, 15.))
+      .child(mono(
+        format!("{} × {} px", size.width, size.height),
+        TEXT,
+        12.,
+      ))
+      .child(space())
+      .when_some(m.occurrences.as_ref().ok(), |bar, uses| {
+        bar.child(txt(count_label(uses.len(), "use"), SOFT, 12.))
+      })
+  }
+
   fn controls(&self, width: f32, cx: &mut Context<Self>) -> Div {
     let m = &self.model;
+    if m.duration() == Time::ZERO {
+      return self.still_info();
+    }
     let t = &self.transport;
     let stamp = |time| {
       if m.source.is_some() {
@@ -471,30 +505,26 @@ impl Review {
       false,
       Action::Step { forward: false },
     ));
-    if m.duration() != Time::ZERO {
-      let toggle = if t.playing() {
-        button(
-          cx,
-          "pause",
-          Icon::Pause,
-          "Pause    Space",
-          true,
-          Action::Pause {},
-        )
-      } else {
-        button(
-          cx,
-          "play",
-          Icon::Play,
-          "Play    Space",
-          false,
-          Action::Play {},
-        )
-      };
-      bar = bar.child(toggle.bg(rgb(HOVER)).rounded(px(16.)).size(px(32.)));
+    let toggle = if t.playing() {
+      button(
+        cx,
+        "pause",
+        Icon::Pause,
+        "Pause    Space",
+        true,
+        Action::Pause {},
+      )
     } else {
-      bar = bar.child(Icon::Play.draw(DIM, 17.));
-    }
+      button(
+        cx,
+        "play",
+        Icon::Play,
+        "Play    Space",
+        false,
+        Action::Play {},
+      )
+    };
+    bar = bar.child(toggle.bg(rgb(HOVER)).rounded(px(16.)).size(px(32.)));
     bar = bar.child(button(
       cx,
       "step-forward",

@@ -68,6 +68,9 @@ fn card(label: impl Into<SharedString>, color: u32, bg: u32) -> Div {
     .py(px(2.))
     .flex_none()
 }
+fn count_label(count: usize, noun: &str) -> String {
+  format!("{count} {noun}{}", if count == 1 { "" } else { "s" })
+}
 fn seconds(time: Time) -> String {
   let value = time.as_seconds();
   let centis = (value * 100.).round() as u64;
@@ -332,6 +335,9 @@ impl Review {
           zoom: next.zoom,
           start: next.start,
         }
+      }
+      (false, "space" | "left" | "right" | "l" | "m") if self.model.duration() == Time::ZERO => {
+        return;
       }
       (false, "space") => {
         if self.transport.playing() {

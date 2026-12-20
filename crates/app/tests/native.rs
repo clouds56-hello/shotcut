@@ -500,6 +500,14 @@ fn check_offscreen_uses(app: &Hidden, token: &Value) -> Result<()> {
   app.wait(|v| v["token"] == latest["token"])?;
   app.send(json!({"op":"library_panel","open":false}))?;
   app.send(json!({"op":"select_source","id":"cabin"}))?;
+  app.ready()?;
+  for key in ["space", "left", "right"] {
+    app.send(json!({"op":"key_test","key":key}))?;
+    let still = app.ready()?;
+    assert_eq!(still["playing"], false);
+    assert_eq!(still["at"], json!({"ticks":0,"scale":1}));
+    assert_eq!(still["token"], latest["token"]);
+  }
   app.send(json!({"op":"window_frame"}))?;
   let top = app.wait(|v| v["tiles"].as_u64().unwrap() >= 6 && v["pending"] == 0)?;
   ensure!(top["occurrences"].as_u64().unwrap() >= 60);

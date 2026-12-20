@@ -208,7 +208,7 @@ impl Review {
       header = header
         .child(txt(m.label(id), SOFT, 12.))
         .child(rule())
-        .child(txt(format!("{} shots", m.cuts.len()), SOFT, 11.));
+        .child(txt(count_label(m.cuts.len(), "shot"), SOFT, 11.));
     }
     if source {
       header = header
