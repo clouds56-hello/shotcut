@@ -206,11 +206,15 @@ fn review_in_one_hidden_monitor_and_follow_agent_changes() -> Result<()> {
   app.send(json!({"op":"pointer_test","from":[w*0.51,h-83.]}))?;
   assert_eq!(app.ready()?["placement"], "valley");
   app.send(json!({"op":"key_test","key":"3"}))?;
-  assert_eq!(app.ready()?["mode"], "scene");
+  let from = app.ready()?;
+  assert_eq!(from["mode"], "scene");
   app.send(json!({"op":"pointer_test","from":[w*0.46,245.],"to":[w*0.56,280.]}))?;
+  let to = app.ready()?;
   ensure!(
-    app.ready()?["observer"]["yaw"].as_f64().unwrap() > 40.,
-    "orbit gesture did not move"
+    to["observer"]["yaw"].as_f64().unwrap() < from["observer"]["yaw"].as_f64().unwrap() - 7.
+      && to["observer"]["pitch"].as_f64().unwrap()
+        > from["observer"]["pitch"].as_f64().unwrap() + 3.,
+    "orbit did not follow the drag"
   );
   app.send(json!({"op":"key_test","key":"escape"}))?;
   app.send(json!({"op":"key_test","key":"1"}))?;
@@ -519,19 +523,22 @@ fn check_offscreen_uses(app: &Hidden, token: &Value) -> Result<()> {
     assert_eq!(still["token"], latest["token"]);
   }
   app.send(json!({"op":"window_frame"}))?;
-  let top = app.wait(|v| v["tiles"].as_u64().unwrap() >= 6 && v["pending"] == 0)?;
+  let visible = |v: &Value| {
+    v["inspector_rows"]["ready"].as_u64().unwrap() >= 4
+      && v["inspector_rows"]["ready"] == v["inspector_rows"]["visible"]
+      && v["pending"] == 0
+  };
+  let top = app.wait(visible)?;
+  let bounded = |v: &Value| {
+    v["tiles"].as_u64().unwrap() + v["strip"].as_u64().unwrap() < 40
+      && v["inspector_rows"]["visible"].as_u64().unwrap() < 16
+  };
   ensure!(top["occurrences"].as_u64().unwrap() >= 60);
-  ensure!(
-    top["tiles"].as_u64().unwrap() < 24,
-    "offscreen uses decoded: {top}"
-  );
+  ensure!(bounded(&top), "offscreen uses decoded: {top}");
   app.send(json!({"op":"scroll_test","at":[1230,340],"delta":-5000.0}))?;
   app.send(json!({"op":"window_frame"}))?;
-  let bottom = app.ready()?;
-  ensure!(
-    bottom["tiles"].as_u64().unwrap() < 24,
-    "old uses retained: {bottom}"
-  );
+  let bottom = app.wait(visible)?;
+  ensure!(bounded(&bottom), "old uses retained: {bottom}");
   let picture = app.capture("other-sequence")?;
   let rows = image::imageops::crop_imm(&picture, 1128, 130, 64, 480).to_image();
   ensure!(red_pixels(&rows) > 700, "referenced shot pictures missing");
@@ -694,3 +701,6 @@ mod rig;
 
 #[path = "native/optics.rs"]
 mod optics;
+
+#[path = "native/spatial.rs"]
+mod spatial;

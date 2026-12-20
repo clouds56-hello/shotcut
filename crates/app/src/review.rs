@@ -9,8 +9,8 @@ use crate::{
   transport::{Subject, Transport},
 };
 #[cfg(feature = "visual-tests")]
-use anyhow::{Context as _, bail};
-use anyhow::{Result, ensure};
+use anyhow::bail;
+use anyhow::{Context as _, Result, ensure};
 use gpui::{Context, FocusHandle, Window};
 use review_agent::transport::Server;
 use review_core::Time;
@@ -39,7 +39,7 @@ pub struct Review {
   pub audition: model::Audition,
   pub graph_scroll: gpui::ScrollHandle,
   pub shot_scroll: crate::ui::InspectorScroll,
-  pub source_scroll: crate::ui::InspectorScroll,
+  pub source_scrolls: crate::ui::SourceScrolls,
   root: MediaRoot,
   watcher: Watcher,
   pub server: Option<Server>,
@@ -135,7 +135,7 @@ impl Review {
       audition: Default::default(),
       graph_scroll: Default::default(),
       shot_scroll: Default::default(),
-      source_scroll: Default::default(),
+      source_scrolls: Default::default(),
       root,
       watcher,
       server,
@@ -809,14 +809,14 @@ impl Review {
       "offscreen":self.offscreen,"active":window.is_window_active(),"visible":window.is_visible(),
       "width":f32::from(window.viewport_size().width),"height":f32::from(window.viewport_size().height),
       "transition":transition,"sequence":m.sequence,"placement":cut.map(|c|&c.placement),"shot":cut.map(|c|&c.shot),
-      "at":m.current(),"sequence_at":m.at,"duration":m.duration(),"mode":m.mode,"scope":m.scope,"source":m.source,
+      "at":m.current(),"sequence_at":m.at,"duration":m.duration(),"mode":m.mode,"scope":m.scope,"source":m.source,"source_path":m.source_path(),
       "local":cut.and_then(|c|m.at.minus(c.span.start).ok()),"compare":m.reference.as_ref().and_then(|r|r.revision()),
       "reference":m.reference.as_ref().map(|r|&r.source),
       "alternatives":self.alternatives.files,"alternatives_pending":self.alternatives.busy(),
       "alternatives_error":self.alternatives.error,
-      "frame_layer":m.frame_layer && m.selected_part().is_some() && m.mode==model::Mode::Scene && m.source.is_none(),
-      "expanded_layer":m.expanded_layer,"hidden":m.visibility.hidden,"solo":m.visibility.solo,
-      "guides":m.guides,"observer":{"yaw":m.observer.yaw,"pitch":m.observer.pitch,"zoom":m.observer.zoom},
+      "frame_layer":m.frame_layer && m.selected_part().is_some() && m.observing(),
+      "expanded_layer":m.expanded_layer,"hidden":m.visibility.hidden,"disabled_lights":m.visibility.unlit,"solo":m.visibility.solo,
+      "guides":m.guides,"observing":m.observing(),"observer":{"yaw":m.pose().yaw,"pitch":m.pose().pitch,"zoom":m.pose().zoom},
     });
     let playback = json!({
       "sample_at":p.source_times(m).map(|s|s.current),"pending_steps":self.pending_steps,
@@ -840,6 +840,10 @@ impl Review {
     });
     if let Value::Object(playback) = playback {
       status.as_object_mut().unwrap().extend(playback);
+    }
+    #[cfg(feature = "visual-tests")]
+    if self.offscreen {
+      status["inspector_rows"] = self.inspector_thumbnails.status(p);
     }
     status
   }
@@ -912,6 +916,7 @@ impl Review {
         sequence: id,
         at,
         placement,
+        layer,
       } => {
         ensure!(
           self
@@ -930,8 +935,28 @@ impl Review {
         } else {
           None
         };
+        let selection = if let Some(layer) = layer {
+          let cut = if let Some((key, _)) = &anchor {
+            self.model.project.placement(&id, key)?
+          } else {
+            self.model.project.cut_at(&id, at)?
+          };
+          let scene = &self.model.project.shot(&cut.shot)?.source;
+          let owner = &self.model.project.get(scene)?.object;
+          ensure!(
+            owner.stage().is_some() && owner.layer(&layer).is_some(),
+            "layer is not in the selected shot"
+          );
+          Some((scene.clone(), layer))
+        } else {
+          None
+        };
         self.model.select_sequence(id)?;
         self.model.restore_anchor(anchor, at);
+        if let Some(selection) = selection {
+          self.model.expanded_layer = Some(selection);
+          self.detail_scroll().reveal();
+        }
         sources = true;
         sequence = true;
         reposition = true;
@@ -945,14 +970,29 @@ impl Review {
         self.sequence_menu = false;
       }
       InspectInput { id, at } => {
-        self.model.select_source(Some(id))?;
-        self.model.seek(at);
+        self.model.inspect_input(id, at)?;
         self.library.reveal(&self.model);
         sources = true;
         reposition = true;
       }
-      SelectSource { id } => {
+      SourceBack {} => {
+        self.model.back()?;
+        self.library.reveal(&self.model);
+        if self.model.selected_part().is_some() {
+          self.detail_scroll().reveal();
+        }
+        sources = true;
+        reposition = true;
+      }
+      SelectSource { id, at } => {
+        ensure!(
+          id.is_some() || at.is_none(),
+          "a source time requires an input"
+        );
         self.model.select_source(id)?;
+        if let Some(time) = at {
+          self.model.seek(time);
+        }
         self.library.reveal(&self.model);
         sources = true;
         reposition = true;
@@ -982,19 +1022,41 @@ impl Review {
       }
       Orbit { yaw, pitch, zoom } => {
         ensure!(
-          self.model.mode == model::Mode::Scene && self.model.source.is_none(),
-          "select the scene view first"
+          self.model.observing(),
+          "select Scene or open a 3D asset first"
         );
-        ensure!(
-          yaw.abs() <= 85. && pitch.abs() <= 80. && (0.1..=8.).contains(&zoom),
-          "observer outside supported range"
-        );
-        self.model.observer = Observer {
+        let pose = Observer {
           yaw,
           pitch,
           zoom,
-          focus: None,
+          ..self.model.pose()
         };
+        ensure!(pose.valid(), "observer outside supported range");
+        self.model.set_pose(pose);
+        reframe = true;
+      }
+      PreviewLight {
+        scene,
+        light,
+        enabled,
+      } => {
+        let lighting = self
+          .model
+          .project
+          .get(&scene)?
+          .object
+          .lighting()
+          .context("select a 3D scene first")?;
+        ensure!(
+          lighting.lights.iter().any(|l| l.id == light),
+          "unknown light '{light}'"
+        );
+        let key = (scene, light);
+        if enabled {
+          self.model.visibility.unlit.remove(&key);
+        } else {
+          self.model.visibility.unlit.insert(key);
+        }
         reframe = true;
       }
       PreviewLayer { owner, layer, mode } => {
@@ -1004,21 +1066,18 @@ impl Review {
       Guides { visible } => self.model.guides = visible,
       FrameLayer { enabled } => {
         ensure!(
-          !enabled
-            || self.model.mode == model::Mode::Scene
-              && self.model.source.is_none()
-              && self.model.selected_part().is_some(),
+          !enabled || self.model.observing() && self.model.selected_part().is_some(),
           "select a layer in Scene view first"
         );
         self.model.frame_layer = enabled;
         reframe = true;
       }
       LayerDetails { scene, layer } => {
-        reframe = self.model.frame_layer && self.model.mode == model::Mode::Scene;
+        reframe = self.model.frame_layer && self.model.observing();
         if let Some(layer) = layer {
           let obj = &self.model.project.get(&scene)?.object;
           ensure!(
-            matches!(obj, review_core::Object::Scene2D(_)) && obj.layer(&layer).is_some(),
+            obj.stage().is_some() && obj.layer(&layer).is_some(),
             "expected a scene layer"
           );
           ensure!(
@@ -1039,7 +1098,11 @@ impl Review {
         self.model.frame_layer = false;
         self.model.inspect_outgoing = None;
         self.model.visibility = Default::default();
-        self.model.observer = Default::default();
+        if self.model.spatial_source() {
+          self.model.set_pose(Model::asset_pose());
+        } else {
+          self.model.observer = Default::default();
+        }
         reframe = true;
       }
       Compare { revision } => {

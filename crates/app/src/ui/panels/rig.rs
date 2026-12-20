@@ -2,7 +2,7 @@
 //! different quantities. Show all three without editing the document.
 use super::*;
 use review_core::{
-  BindingMode, Constraint, LayerPose, LinkKind, Motion, Scene2D, ScenePose, Transform,
+  BindingMode, Constraint, LayerPose, LinkKind, Motion, ScenePose, Stage, Transform,
 };
 
 impl Review {
@@ -38,7 +38,7 @@ impl Review {
       }))
   }
 
-  pub(super) fn rig_details(&self, s: &Scene2D, pose: &ScenePose, cx: &mut Context<Self>) -> Div {
+  pub(super) fn rig_details(&self, s: &Stage, pose: &ScenePose, cx: &mut Context<Self>) -> Div {
     if s.rig.is_empty() {
       return div();
     }
@@ -110,7 +110,7 @@ impl Review {
 
   pub(super) fn pose_details(
     &self,
-    s: &Scene2D,
+    s: &Stage,
     layer: &LayerPose,
     pose: &ScenePose,
     cx: &mut Context<Self>,
@@ -122,6 +122,19 @@ impl Review {
       .px_2()
       .py_1()
       .gap_1();
+    let spatial_stage = self
+      .model
+      .project
+      .get(&pose.scene)
+      .is_ok_and(|e| e.object.lighting().is_some());
+    let subject = s
+      .layers
+      .iter()
+      .find(|l| l.id == layer.layer)
+      .and_then(|l| self.model.project.get(&l.source).ok())
+      .map(|e| &e.object);
+    let instance = spatial_stage && subject.is_some_and(|obj| obj.stage().is_some());
+    let solid = matches!(subject,Some(Object::Geometry(g)) if !matches!(g.as_ref(),review_core::Geometry::Panel));
     let numbers = |name: &'static str, v: Transform, color: u32| {
       column()
         .gap(px(1.))
@@ -137,10 +150,17 @@ impl Review {
           10.5,
         ))
         .child(mono(
-          format!("Size  {:.1} × {:.1}", v.width, v.height),
+          if instance {
+            format!("Frame {:.1} × {:.1}   Z ×{:.2}", v.width, v.height, v.depth)
+          } else if solid {
+            format!("Scale {:.1} × {:.1} × {:.1}", v.width, v.height, v.depth)
+          } else {
+            format!("Size  {:.1} × {:.1}", v.width, v.height)
+          },
           SOFT,
           10.5,
         ))
+        .when(spatial_stage, |c| c.child(spatial::angles(v)))
     };
     panel = panel
       .child(numbers("Authored", layer.authored, SOFT))

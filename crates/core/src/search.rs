@@ -51,7 +51,11 @@ impl SearchTerms {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SourceKind {
-  Scene,
+  #[serde(rename = "scene_2d")]
+  Scene2D,
+  #[serde(rename = "scene_3d")]
+  Scene3D,
+  Geometry,
   Media,
   Animation,
   Title,
@@ -113,7 +117,22 @@ impl SourceIndex {
           text.push(&title.font);
           (SourceKind::Title, None, None)
         }
-        Object::Scene2D(scene) => {
+        Object::Geometry(g) => {
+          text.push(g.label());
+          text.push("geometry 3d");
+          (SourceKind::Geometry, None, None)
+        }
+        Object::Scene2D(scene) | Object::Scene3D(crate::Scene3D { stage: scene, .. }) => {
+          let kind = if let Some(lighting) = entry.object.lighting() {
+            text.push("scene 3d");
+            for l in &lighting.lights {
+              text.push(l.id.as_str());
+            }
+            SourceKind::Scene3D
+          } else {
+            text.push("scene 2d");
+            SourceKind::Scene2D
+          };
           for layer in &scene.layers {
             text.push(layer.id.as_str());
           }
@@ -123,7 +142,7 @@ impl SourceIndex {
               text.push(role.as_str());
             }
           }
-          (SourceKind::Scene, None, None)
+          (kind, None, None)
         }
         Object::Clip(clip) => {
           let parent = project.get(&clip.source).expect("validated clip input");

@@ -8,7 +8,7 @@ mod panels;
 mod plots;
 mod timeline;
 
-pub use panels::{InspectorScroll, InspectorThumbnails};
+pub use panels::{InspectorScroll, InspectorThumbnails, SourceScrolls};
 
 use crate::{
   control::Action,
@@ -369,16 +369,15 @@ impl Review {
       (false, "left" | "right") => Action::Step {
         forward: key == "right",
       },
-      (false, "f")
-        if self.model.source.is_none()
-          && self.model.mode == Mode::Scene
-          && self.model.selected_part().is_some() =>
-      {
+      (false, "f") if self.model.observing() && self.model.selected_part().is_some() => {
         Action::FrameLayer {
           enabled: !self.model.frame_layer,
         }
       }
-      (false, "g") if self.model.source.is_none() && self.model.mode != Mode::Camera => {
+      (false, "g")
+        if self.model.observing()
+          || self.model.source.is_none() && self.model.mode == Mode::Canvas =>
+      {
         Action::Guides {
           visible: !self.model.guides,
         }
@@ -409,7 +408,7 @@ impl Review {
       (false, "escape") if self.files.open && self.show_library => {
         Action::MediaPanel { open: false }
       }
-      (false, "escape") if self.model.source.is_some() => Action::SelectSource { id: None },
+      (false, "escape") if self.model.source.is_some() => Action::SourceBack {},
       (false, "escape") => Action::ResetPreview {},
       (false, "b") => Action::Compare {
         revision: if self.model.reference.is_some() {

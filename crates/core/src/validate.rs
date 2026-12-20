@@ -5,16 +5,19 @@ const MAX_DEPTH: usize = 64;
 const SPACE_LIMIT: f64 = 1e7;
 
 fn layers<'a>(items: impl Iterator<Item = &'a Layer>) -> impl Iterator<Item = &'a Id> {
-  items
-    .flat_map(|l| std::iter::once(&l.source).chain(l.motion.as_ref().and_then(Motion::reference)))
+  items.flat_map(|l| {
+    std::iter::once(&l.source)
+      .chain(l.motion.as_ref().and_then(Motion::reference))
+      .chain(l.material.as_ref().and_then(|m| m.texture.as_ref()))
+  })
 }
 
 impl Object {
   pub fn references(&self) -> Vec<&Id> {
     match self {
-      Self::Media(_) | Self::Title(_) | Self::Animation(_) => vec![],
+      Self::Geometry(_) | Self::Media(_) | Self::Title(_) | Self::Animation(_) => vec![],
       Self::Clip(c) => vec![&c.source],
-      Self::Scene2D(s) => layers(s.layers.iter())
+      Self::Scene2D(s) | Self::Scene3D(Scene3D { stage: s, .. }) => layers(s.layers.iter())
         .chain(s.rig.bindings.iter().filter_map(|b| b.motion.reference()))
         .collect(),
       Self::Shot(s) => std::iter::once(&s.source)
@@ -47,15 +50,20 @@ impl Project {
     }
     self.schedules = std::sync::Arc::new(schedules);
     let mut rigs = BTreeMap::new();
+    let mut bounds = BTreeMap::new();
     for (id, e) in self.entries() {
       self.validate_object(id, &e.object)?;
-      if let Object::Scene2D(s) = &e.object
+      if let Object::Geometry(g) = &e.object {
+        bounds.insert(id.clone(), g.bounds());
+      }
+      if let Some(s) = e.object.stage()
         && !s.rig.is_empty()
       {
         rigs.insert(id.clone(), crate::rig::Plan::compile(self, id, s)?);
       }
     }
     self.rigs = std::sync::Arc::new(rigs);
+    self.bounds = std::sync::Arc::new(bounds);
     Ok(())
   }
 
@@ -100,7 +108,7 @@ impl Project {
 
   pub fn duration(&self, id: &Id) -> Result<Option<Time>, Error> {
     Ok(match &self.get(id)?.object {
-      Object::Title(_) => None,
+      Object::Geometry(_) | Object::Title(_) => None,
       Object::Media(m) => match m.media {
         MediaKind::Image { .. } => None,
         MediaKind::Audio { duration } | MediaKind::Video { duration, .. } => Some(duration),
@@ -108,7 +116,7 @@ impl Project {
       Object::Clip(c) => Some(c.span.duration),
       Object::Animation(a) => Some(a.duration),
       Object::Shot(s) => Some(s.duration),
-      Object::Scene2D(s) => Some(s.duration),
+      Object::Scene2D(s) | Object::Scene3D(Scene3D { stage: s, .. }) => Some(s.duration),
       Object::Sequence(_) => Some(self.schedule(id)?.end),
     })
   }
@@ -194,7 +202,7 @@ impl Project {
       },
       Object::Title(_) => !audio,
       Object::Shot(_) => from_clip && !audio,
-      Object::Scene2D(_) => !from_clip && !audio,
+      Object::Scene2D(_) | Object::Scene3D(_) => !from_clip && !audio,
       _ => false,
     };
     if !ok {
@@ -252,7 +260,11 @@ impl Project {
           "moment outside selection or missing description",
         )?;
       }
-      Object::Scene2D(s) => {
+      Object::Geometry(geometry) => geometry.validate(id)?,
+      Object::Scene2D(s) | Object::Scene3D(Scene3D { stage: s, .. }) => {
+        if let Some(lighting) = object.lighting() {
+          lighting.validate(id)?;
+        }
         check_size(id, s.size)?;
         ensure(id, s.duration > Time::ZERO, "empty scene duration")?;
         let mut seen = BTreeSet::new();
@@ -272,8 +284,15 @@ impl Project {
         let c = s.camera;
         ensure(
           id,
-          coordinates(&[c.x, c.y, c.roll]) && (0.0001..=10_000.).contains(&c.zoom),
+          coordinates(&[c.x, c.y, c.z, c.pitch, c.yaw, c.roll])
+            && (0.0001..=10_000.).contains(&c.zoom),
           "invalid shot camera",
+        )?;
+        ensure(
+          id,
+          (c.z == 0. && c.pitch == 0. && c.yaw == 0.)
+            || self.get(&s.source)?.object.lighting().is_some(),
+          "orbit and camera Z require a 3D scene",
         )?;
         if let Projection::Perspective { distance } = c.projection {
           ensure(
@@ -337,20 +356,50 @@ fn ensure(id: &Id, ok: bool, why: &str) -> Result<(), Error> {
 impl Project {
   fn validate_layer(&self, id: &Id, layer: &Layer, duration: Time) -> Result<(), Error> {
     input_range(id, layer.span.start, layer.span.duration, Some(duration))?;
-    self.source(id, &layer.source, layer.offset, layer.span.duration, false)?;
+    let spatial = self.get(id)?.object.lighting().is_some();
+    let object = &self.get(&layer.source)?.object;
+    let geometry = matches!(object, Object::Geometry(_));
+    let t = layer.transform;
+    if !spatial {
+      ensure(
+        id,
+        !geometry && object.lighting().is_none() && t.pitch == 0. && t.yaw == 0. && t.depth == 1.,
+        "place solid geometry and tilted layers in a 3D scene or film them before use",
+      )?;
+    }
+    if geometry {
+      layer.offset.plus(layer.span.duration)?;
+    } else {
+      self.source(id, &layer.source, layer.offset, layer.span.duration, false)?;
+    }
+    if let Some(material) = &layer.material {
+      ensure(id, geometry, "apply a material to geometry")?;
+      material.validate(id)?;
+      if let Some(texture) = &material.texture {
+        ensure(
+          id,
+          self.get(texture)?.object.stage().is_none(),
+          "film a scene before using it as a texture",
+        )?;
+        self.source(id, texture, layer.offset, layer.span.duration, false)?;
+      }
+    }
     if let Some(mesh) = &layer.mesh {
       ensure(id, mesh.valid(), "invalid deformation grid")?;
       ensure(
         id,
-        !matches!(self.get(&layer.source)?.object, Object::Scene2D(_)),
+        !geometry && object.stage().is_none(),
         "film a scene before deforming its image",
       )?;
     }
     self.check_motion(id, layer.motion.as_ref(), Some(layer))?;
-    let t = layer.transform;
     ensure(
       id,
-      coordinates(&[t.x, t.y, t.z, t.rotation, t.width, t.height]) && t.width > 0. && t.height > 0.,
+      coordinates(&[
+        t.x, t.y, t.z, t.rotation, t.pitch, t.yaw, t.width, t.height, t.depth,
+      ]) && t.width > 0.
+        && t.height > 0.
+        && t.depth > 0.,
       "invalid layer transform",
     )?;
     ensure(
@@ -382,7 +431,7 @@ impl Project {
           self.validate_layer(id, layer, duration)?;
           ensure(
             id,
-            !matches!(self.get(&layer.source)?.object, Object::Scene2D(_)),
+            self.get(&layer.source)?.object.stage().is_none(),
             "film a scene before using it as a screen overlay",
           )?;
           let z_motion = layer

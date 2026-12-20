@@ -46,6 +46,12 @@ pub enum BindingMode {
   Absolute,
 }
 
+fn middle() -> f64 {
+  0.5
+}
+fn at_middle(x: &f64) -> bool {
+  *x == 0.5
+}
 fn center() -> [f64; 2] {
   [0.5; 2]
 }
@@ -53,6 +59,9 @@ fn center() -> [f64; 2] {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Anchor {
+  /// Depth within a solid. The middle plane is halfway between the back and front faces.
+  #[serde(default = "middle", skip_serializing_if = "at_middle")]
+  pub depth: f64,
   pub layer: Id,
   /// Coordinates on the undeformed rectangle, with the origin at top left.
   #[serde(default = "center")]

@@ -5,9 +5,10 @@ mod fullscreen;
 mod gpu;
 mod graph;
 mod observer;
-pub use observer::{GuideLayer, GuideLink, Guides, Observer, Outline, Point};
+pub use observer::{GuideLayer, GuideLight, GuideLink, Guides, Observer, Outline, Point};
 mod pipeline;
 mod pool;
+mod spatial;
 mod transition;
 
 use anyhow::{Result, bail};
@@ -25,6 +26,7 @@ pub struct Renderer {
   blur: blur::Blur,
   export: Pipeline,
   targets: Pool,
+  spatial: Option<spatial::Spatial>,
 }
 
 pub struct Rendered {
@@ -58,6 +60,7 @@ impl Renderer {
       blur,
       export,
       targets: Pool::default(),
+      spatial: None,
     })
   }
 
@@ -125,6 +128,21 @@ impl Renderer {
       let get = |i: usize| &results[i].as_ref().expect("live input").input;
       let output = match pass {
         Pass::Source(sample) => Image::external(source(&self.gpu, sample)?),
+        Pass::Spatial(scene) => {
+          let output = self.targets.take(&self.gpu, scene.size)?;
+          if self.spatial.is_none() {
+            self.spatial = Some(spatial::Spatial::new(&self.gpu)?);
+          }
+          passes += self.spatial.as_mut().expect("created pipeline").draw(
+            &self.gpu,
+            &mut encoder,
+            &self.targets,
+            &output.input.texture,
+            scene,
+            get,
+          )?;
+          output
+        }
         Pass::Composite { size, .. }
         | Pass::Transition { size, .. }
         | Pass::Post { size, .. }

@@ -19,6 +19,7 @@ pub(super) enum Icon {
   Camera,
   Guides,
   Scene,
+  Light,
   Canvas,
   Layers,
   Shot,
@@ -80,6 +81,9 @@ impl Icon {
       Self::PanelLeft => glyph!("M2 3h16v14H2z M7 3v14 M4.5 6v8"),
       Self::PanelRight => glyph!("M2 3h16v14H2z M13 3v14 M15.5 6v8"),
       Self::Layers => glyph!("M2 6l8-4 8 4-8 4z M2 10l8 4 8-4 M2 14l8 4 8-4"),
+      Self::Light => glyph!(
+        "M6 10a4 4 0 1 0 8 0a4 4 0 1 0 -8 0 M10 1v2 M10 17v2 M1 10h2 M17 10h2 M3.6 3.6L5 5 M15 15l1.4 1.4 M3.6 16.4L5 15 M15 5l1.4 -1.4"
+      ),
       Self::Scene => glyph!("M10 1.5L18 6v8l-8 4.5L2 14V6z M2 6l8 4.5L18 6 M10 10.5v8"),
       Self::Canvas => glyph!("M2 2h4M2 2v4M14 2h4v4M18 14v4h-4M2 14v4h4M5 6h10v8H5z"),
       Self::Shot => glyph!("M2 7V3h4 M14 3h4v4 M18 13v4h-4 M6 17H2v-4 M8 6.5l5 3.5-5 3.5z"),

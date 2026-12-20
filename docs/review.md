@@ -35,7 +35,7 @@ The browser and inspector distinguish assets from saved clips. Select a file, sc
 
 ## Navigation and source inspection
 
-Use space to play or pause, left and right to step, and 1, 2 and 3 for the camera, canvas and observer. Drag in the observer to orbit and scroll to zoom. B toggles comparison. L loops and M mutes. The eye and solo controls change the review overlay. Escape leaves comparison or source inspection and can reset the observer and preview visibility.
+Use space to play or pause, left and right to step, and 1, 2 and 3 for the camera, canvas and observer. Drag in the observer to orbit and scroll to zoom. B toggles comparison. L loops and M mutes. The eye and solo controls change the review overlay. When following links, Escape goes up one input at a time. The back button over the timeline goes straight to the parked sequence. Outside an input, Escape can end comparison and reset preview controls.
 
 Each shot's filmstrip samples different points of its own time range. Zoom with + or −, scroll along a zoomed timeline and press 0 to fit the entire sequence. Select a library source for its own scrubber. Clip notes mark the local time. Select an occurrence in the inspector to return to that placement. An alpha grid under a transparent asset is for inspection only. The program and movie use an opaque black backing.
 
@@ -149,6 +149,16 @@ Open the [layered cut](../README.md#inspect-a-layered-cut). Compare the `four-vi
 In Camera, read the current aperture and focus distance in the inspector. For each active layer the next row gives the Z coordinate and the blur radius in shot pixels. A small radius reads **Sharp**. The values describe the taking camera even when the monitor shows another view. In Canvas inspect the extended view with the same focus. In Scene, look along the beam from the camera. The dashed purple rectangle cuts it at the focus plane. It can coincide with the green frame. Press G to remove or restore guides.
 
 At five seconds, select **Focus target** to reveal the tracked layer and its solved transform. Select **Following** on a tracked shot to see what controls framing. Either jump preserves the shot and clock. At seven seconds open **Ridge to gondola** in the camera section to inspect the distance and aperture curves alongside the pan. Escape returns to the same picture. These actions leave the edit untouched.
+
+## Inspect a lit set
+
+In [Blue hour](../README.md#inspect-a-miniature-from-three-cameras), Camera shows the shot as it will appear in the export. Canvas widens the framing around the same gate. Scene shows the set, the taking camera and its beam. The dashed violet outline marks the focal plane. The target diamond follows a specific point. A small sun marks a point light. An arrow shows the direction of incoming light. G hides the guides. The eye beside a lamp temporarily disables that light. A light from an outer scene illuminates instances that inherit their environment.
+
+Expand `lift` in Layers. The selected subject gets a box drawn around its posed geometry. F follows that box through playback. The inspector shows a nested stage's frame size and Z multiplier, a model's scale or a card's dimensions. An image, title or selection can provide a model's texture. Follow the linked shape to see the mesh alone in a neutral studio, or open the texture to inspect the artwork. Previewing an asset never adds a camera to it.
+
+Open the station at four seconds, drag around to the rear, then open the trail sign and expand `ink`. Follow the lettering and return. Each input has a separate view. The sign keeps its own orientation and selection, and the station keeps the rear view. A direct library selection starts a fresh path. The local workspace keeps these views through a restart. When a collaborator removes the current input, the closest surviving parent takes its place.
+
+The uses of an input show the sequence, shot, layer path and destination time. A still keeps the parked time inside that use or lands at its midpoint elsewhere. Following a scene use opens the corresponding outer layer. The current camera mode stays selected. A collaborator can continue editing another shot without moving this view.
 
 ## Comparing sound and motion
 

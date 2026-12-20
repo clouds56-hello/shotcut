@@ -2,7 +2,14 @@
 //! The same editable lettering appears in two different coordinate systems.
 use super::*;
 
-fn lettering(key: &str, label: &str, text: &str, size: Size, em: f64, tracking: f64) -> Edit {
+pub(super) fn lettering(
+  key: &str,
+  label: &str,
+  text: &str,
+  size: Size,
+  em: f64,
+  tracking: f64,
+) -> Edit {
   object(
     key,
     label,
@@ -21,6 +28,7 @@ fn lettering(key: &str, label: &str, text: &str, size: Size, em: f64, tracking: 
 
 fn layer(key: &str, source: &str, start: u64, duration: u64, transform: Transform) -> Layer {
   Layer {
+    material: None,
     id: id(key),
     source: id(source),
     span: Span {
@@ -139,6 +147,7 @@ fn windows(edits: &mut Vec<Edit>) {
       width: 1180.,
       height: 216.,
       rotation: -3.,
+      ..Default::default()
     },
   );
   sign.motion = local(
@@ -192,13 +201,14 @@ fn windows(edits: &mut Vec<Edit>) {
         height: 354.,
         z: 0.,
         rotation: 0.,
+        ..Default::default()
       },
     ));
   }
   edits.push(object(
     "windows",
     "Four views",
-    Object::Scene2D(Scene2D {
+    Object::Scene2D(Stage {
       rig: Default::default(),
       size: OUTPUT,
       duration: Time::millis(2500),
@@ -349,6 +359,7 @@ pub(super) fn change_focus(project: &Project) -> Result<Vec<Edit>> {
         focus_distance: 3600.,
       }),
       target: Some(Anchor {
+        depth: 0.5,
         layer: id("cabin"),
         uv: [0.5, 0.5],
       }),

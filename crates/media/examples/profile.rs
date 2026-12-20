@@ -59,6 +59,7 @@ fn fixture(dir: &Path) -> Result<MediaRoot> {
 
 fn project(root: &MediaRoot, layered: bool) -> Result<Project> {
   let plane = |name: &str| Layer {
+    material: None,
     id: id(name),
     source: id(name),
     span: Span {
@@ -127,7 +128,7 @@ fn project(root: &MediaRoot, layered: bool) -> Result<Project> {
       create("overlay", Object::Media(root.import("overlay.png", false)?)),
       create(
         "scene",
-        Object::Scene2D(Scene2D {
+        Object::Scene2D(Stage {
           rig: Default::default(),
           size: HD,
           duration: END,

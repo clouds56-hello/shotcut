@@ -1,7 +1,9 @@
 //! All navigation state lives here, outside the persisted project and the
 //! working copy. A placement ID anchors the playhead across live edits.
+mod navigation;
 use crate::transport::Subject;
 use anyhow::{Context, Result, bail, ensure};
+pub use navigation::Navigation;
 use review_core::{
   Content, Cut, Effect, Frame, Id, MediaKind, Object, Picture, Project, ResolvedEffect, Time,
 };
@@ -44,6 +46,7 @@ pub enum Scope {
 #[derive(Clone, Default)]
 pub struct Visibility {
   pub hidden: BTreeSet<(Id, Id)>,
+  pub unlit: BTreeSet<(Id, Id)>,
   pub solo: Option<(Id, Id)>,
 }
 
@@ -80,7 +83,19 @@ impl Visibility {
 
   fn apply(&self, content: &mut Content) {
     match content {
-      Content::Scene { scene, layers, .. } => {
+      Content::Scene {
+        scene,
+        layers,
+        lighting,
+        ..
+      } => {
+        if let Some(lights) = lighting
+          && !self.unlit.is_empty()
+        {
+          lights
+            .lights
+            .retain(|l| !self.unlit.contains(&(scene.clone(), l.id.clone())));
+        }
         layers.retain_mut(|layer| {
           let visible = self.visible(scene, &layer.layer);
           if visible {
@@ -88,6 +103,11 @@ impl Visibility {
           }
           visible
         });
+      }
+      Content::Geometry { texture, .. } => {
+        if let Some(t) = texture {
+          self.apply(t)
+        }
       }
       Content::Filmed { picture, .. } => self.picture(picture),
       Content::Media { .. } => {}
@@ -151,6 +171,7 @@ pub struct Model {
   pub mode: Mode,
   pub inspect_outgoing: Option<Id>,
   pub observer: Observer,
+  pub navigation: Navigation,
   pub guides: bool,
   pub expanded_layer: Option<(Id, Id)>,
   pub frame_layer: bool,
@@ -209,6 +230,7 @@ impl Model {
       mode: Mode::Camera,
       inspect_outgoing: None,
       observer: Observer::default(),
+      navigation: Navigation::default(),
       guides: true,
       expanded_layer: None,
       frame_layer: false,
@@ -388,9 +410,7 @@ impl Model {
     self.inspect_outgoing = None;
     self.sequence = Some(id);
     self.cuts = cuts;
-    self.source = None;
-    self.occurrences = Ok(Vec::new());
-    Ok(())
+    self.select_source(None)
   }
   pub fn select_shot(&mut self, placement: &Id) -> Result<()> {
     let cut = self
@@ -400,28 +420,7 @@ impl Model {
       .context("unknown shot placement")?;
     self.at = cut.span.start;
     self.inspect_outgoing = None;
-    self.source = None;
-    self.occurrences = Ok(Vec::new());
-    Ok(())
-  }
-  pub fn select_source(&mut self, id: Option<Id>) -> Result<()> {
-    if let Some(item) = &id {
-      let obj = &self.project.get(item)?.object;
-      ensure!(
-        !matches!(obj, Object::Sequence(_)),
-        "select an input or saved clip"
-      );
-      self.scope = match obj {
-        Object::Clip(_) => Scope::Clips,
-        Object::Shot(_) => self.scope,
-        _ => Scope::Assets,
-      };
-    }
-    self.source = id;
-    self.cadence = None;
-    self.source_at = Time::ZERO;
-    self.map_occurrences();
-    Ok(())
+    self.select_source(None)
   }
   fn map_occurrences(&mut self) {
     self.source_shots = self
@@ -496,13 +495,7 @@ impl Model {
     } else {
       self.restore_anchor(anchor, self.at);
     }
-    if self
-      .source
-      .as_ref()
-      .is_some_and(|id| self.project.get(id).is_err())
-    {
-      self.source = None;
-    }
+    self.reconcile_navigation()?;
     self.retain_transition_side();
     self.map_occurrences();
     if self.source.is_some() && self.current() >= self.duration() {
@@ -516,18 +509,15 @@ impl Model {
         .and_then(|e| e.object.layer(layer))
         .is_some_and(|l| l.visible)
     };
-    if self.expanded_layer.as_ref().is_some_and(|(scene, layer)| {
+    self.visibility.hidden.retain(exists);
+    self.visibility.unlit.retain(|(scene, id)| {
       self
         .project
         .get(scene)
         .ok()
-        .and_then(|e| e.object.layer(layer))
-        .is_none()
-    }) {
-      self.expanded_layer = None;
-      self.frame_layer = false;
-    }
-    self.visibility.hidden.retain(exists);
+        .and_then(|e| e.object.lighting())
+        .is_some_and(|light| light.lights.iter().any(|l| l.id == *id))
+    });
     if self.visibility.solo.as_ref().is_some_and(|s| !exists(s)) {
       self.visibility.solo = None;
     }
@@ -771,8 +761,8 @@ impl Model {
       &self.inspected_cut()?.shot
     };
     match &self.project.get(subject).ok()?.object {
-      Object::Scene2D(_) => Some(subject),
-      Object::Shot(s) if matches!(self.project.get(&s.source).ok()?.object, Object::Scene2D(_)) => {
+      Object::Scene2D(_) | Object::Scene3D(_) => Some(subject),
+      Object::Shot(s) if self.project.get(&s.source).ok()?.object.stage().is_some() => {
         Some(&s.source)
       }
       _ => None,
@@ -856,12 +846,18 @@ impl Inputs<'_> {
   fn content(&mut self, content: &Content) {
     match content {
       Content::Media { input, .. } => self.sample(input),
+      Content::Geometry { asset, texture, .. } => {
+        self.ids.insert(asset.clone());
+        if let Some(t) = texture {
+          self.content(t);
+        }
+      }
       Content::Scene {
         scene, layers, at, ..
       } => {
         self.ids.insert(scene.clone());
         if let Ok(e) = self.project.get(scene)
-          && let Object::Scene2D(s) = &e.object
+          && let Some(s) = e.object.stage()
         {
           for binding in &s.rig.bindings {
             if binding.span.local(*at).ok().flatten().is_some() {
@@ -907,12 +903,17 @@ pub fn source_picture(p: &Project, id: &Id, at: Time) -> Result<Picture> {
     return Ok(p.picture(id, at)?);
   }
   let content = p.source_at(id, at)?;
+  let mut camera = review_core::Camera::default();
+  if matches!(p.get(id)?.object, Object::Geometry(_)) {
+    camera.pitch = 18.;
+    camera.yaw = 28.;
+  }
   Ok(Picture {
     shot: id.clone(),
     target: None,
     at,
     size: content.size(),
-    camera: Default::default(),
+    camera,
     content,
     post: vec![],
   })
@@ -922,7 +923,13 @@ pub fn is_picture(p: &Project, id: &Id) -> bool {
   match p.get(id).map(|e| &e.object) {
     Ok(Object::Media(m)) => !matches!(m.media, MediaKind::Audio { .. }),
     Ok(Object::Clip(c)) => is_picture(p, &c.source),
-    Ok(Object::Scene2D(_) | Object::Shot(_) | Object::Title(_)) => true,
+    Ok(
+      Object::Scene2D(_)
+      | Object::Scene3D(_)
+      | Object::Geometry(_)
+      | Object::Shot(_)
+      | Object::Title(_),
+    ) => true,
     _ => false,
   }
 }

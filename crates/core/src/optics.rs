@@ -1,8 +1,6 @@
 //! Shot optics are evaluated in the same physical space as the subject.
 //! The focus distance starts at the eye, along the optical axis.
-use crate::{
-  Anchor, Camera, Error, Id, Object, Project, Projection, Property, Shot, Size, invalid,
-};
+use crate::{Anchor, Camera, Error, Id, Project, Projection, Property, Shot, Size, invalid};
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -40,6 +38,13 @@ impl Camera {
 }
 
 impl Anchor {
+  pub(crate) fn check_position(&self, id: &Id, spatial: bool) -> Result<(), Error> {
+    crate::rig::unit_square(id, self.uv)?;
+    if !(0.0..=1.0).contains(&self.depth) || (!spatial && self.depth != 0.5) {
+      return Err(invalid(id, "invalid anchor depth for this scene"));
+    }
+    Ok(())
+  }
   pub(crate) fn check(
     &self,
     p: &Project,
@@ -47,8 +52,15 @@ impl Anchor {
     shot: &Shot,
     purpose: &str,
   ) -> Result<(), Error> {
-    let Object::Scene2D(s) = &p.get(&shot.source)?.object else {
-      return Err(invalid(id, "use a layer in a 2D scene before filming it"));
+    let object = &p.get(&shot.source)?.object;
+    let Some(s) = object.stage() else {
+      return Err(invalid(
+        id,
+        format!(
+          "set {purpose} on the shot filming the original 2D scene or 3D scene. '{}' has no exposed layers",
+          shot.source
+        ),
+      ));
     };
     if !s.layers.iter().any(|l| l.id == self.layer) {
       return Err(invalid(
@@ -59,7 +71,7 @@ impl Anchor {
         ),
       ));
     }
-    crate::rig::unit_square(id, self.uv)
+    self.check_position(id, object.lighting().is_some())
   }
 }
 

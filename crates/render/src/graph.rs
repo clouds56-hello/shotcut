@@ -1,6 +1,7 @@
 //! Compile visible inputs into producer-before-consumer passes. Scene instances
 //! retain their space. A nested filmed picture gets its own render target.
 mod optics;
+pub(crate) mod spatial;
 use crate::{GuideLayer, GuideLink, Guides, Observer, observer::Orbit};
 use anyhow::{Result, ensure};
 use review_core::{
@@ -163,6 +164,7 @@ impl Draw {
 
 pub(crate) enum Pass {
   Source(Sample),
+  Spatial(Box<spatial::StagePass>),
   Transition {
     size: Size,
     inputs: [usize; 2],
@@ -192,6 +194,7 @@ pub(crate) struct Graph {
   sources: BTreeMap<(Id, Time), usize>,
   links: Vec<GuideLink>,
   layers: Vec<GuideLayer>,
+  lights: Vec<crate::GuideLight>,
   filmed: BTreeMap<(Id, Time), usize>,
 }
 
@@ -199,6 +202,21 @@ impl Graph {
   pub fn observe(picture: &Picture, size: Size, observer: Observer) -> Result<(Self, Guides)> {
     let mut graph = Self::default();
     let (orbit, mut guides) = Orbit::new(picture, size, observer)?;
+    if spatial::is_stage(picture) {
+      graph.stage(picture, size, Some(orbit))?;
+      guides.links = std::mem::take(&mut graph.links);
+      guides.layers = std::mem::take(&mut graph.layers);
+      guides.lights = std::mem::take(&mut graph.lights);
+      // Draw only flat cards in the root. Nested model parts are
+      // outlined together on selection, including their depth.
+      guides.planes = guides
+        .layers
+        .iter()
+        .filter(|l| l.back.is_none())
+        .map(|l| l.outline)
+        .collect();
+      return Ok((graph, guides));
+    }
     let view = View {
       orbit: Some(orbit),
       ..View::new(picture)
@@ -294,6 +312,10 @@ impl Graph {
   }
 
   fn picture(&mut self, picture: &Picture, size: Size) -> Result<usize> {
+    if spatial::is_stage(picture) {
+      let input = self.stage(picture, size, None)?;
+      return self.finish(input, picture.size, size, &picture.post);
+    }
     let mut draws = Vec::new();
     self.walk(
       &picture.content,
@@ -423,6 +445,34 @@ impl Graph {
     Ok(input)
   }
 
+  fn flat_input(&mut self, content: &Content) -> Result<usize> {
+    Ok(match content {
+      Content::Media { input, .. } => {
+        let key = (input.media.clone(), input.at);
+        if let Some(&index) = self.sources.get(&key) {
+          index
+        } else {
+          let index = self.add(Pass::Source(input.clone()));
+          self.sources.insert(key, index);
+          index
+        }
+      }
+      Content::Filmed { picture, .. } => {
+        let key = (picture.shot.clone(), picture.at);
+        if let Some(&index) = self.filmed.get(&key) {
+          index
+        } else {
+          let index = self.picture(picture, picture.size)?;
+          self.filmed.insert(key, index);
+          index
+        }
+      }
+      Content::Scene { .. } | Content::Geometry { .. } => {
+        anyhow::bail!("expected a flat texture input")
+      }
+    })
+  }
+
   fn walk(
     &mut self,
     content: &Content,
@@ -456,6 +506,7 @@ impl Graph {
             scene: scene.clone(),
             layer: layer.layer.clone(),
             outline,
+            back: None,
           });
         }
         self.walk(&layer.content, layer.mesh.as_ref(), child, view, draws)?;
@@ -466,29 +517,7 @@ impl Graph {
     let Some(quad) = view.project(space, content.size(), mesh)? else {
       return Ok(());
     };
-    let input = match content {
-      Content::Media { input, .. } => {
-        let key = (input.media.clone(), input.at);
-        if let Some(&index) = self.sources.get(&key) {
-          index
-        } else {
-          let index = self.add(Pass::Source(input.clone()));
-          self.sources.insert(key, index);
-          index
-        }
-      }
-      Content::Filmed { picture, .. } => {
-        let key = (picture.shot.clone(), picture.at);
-        if let Some(&index) = self.filmed.get(&key) {
-          index
-        } else {
-          let index = self.picture(picture, picture.size)?;
-          self.filmed.insert(key, index);
-          index
-        }
-      }
-      Content::Scene { .. } => unreachable!(),
-    };
+    let input = self.flat_input(content)?;
     draws.push(Draw {
       z: space.z,
       input,
@@ -505,6 +534,11 @@ impl Graph {
     for (i, pass) in self.passes.iter().enumerate() {
       match pass {
         Pass::Source(_) => {}
+        Pass::Spatial(stage) => {
+          for input in stage.surfaces.iter().filter_map(|s| s.input) {
+            last[input] = Some(i);
+          }
+        }
         Pass::Transition { inputs, .. } => {
           for input in inputs {
             last[*input] = Some(i)

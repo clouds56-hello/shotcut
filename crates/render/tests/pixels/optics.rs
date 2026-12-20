@@ -130,6 +130,7 @@ fn spatial_nesting_orders_by_composed_depth_instead_of_parent_list_position() ->
   let mut group = plane("group", 0., -20., 320.);
   group.transform.height = 180.;
   group.content = Content::Scene {
+    lighting: None,
     scene: id("sub"),
     at: Time::ZERO,
     size: p.size,

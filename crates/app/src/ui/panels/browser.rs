@@ -1,5 +1,32 @@
 use super::*;
 
+/// Compact library rows preserve the clock. The inspector always has
+/// the full time, source type and name.
+fn duration_label(object: &Object, label: &str, duration: Time, compact: bool) -> String {
+  let full = seconds(duration);
+  if !compact {
+    return format!("{label}  ·  {full}");
+  }
+  let small = match object {
+    Object::Scene2D(_) => "2D",
+    Object::Scene3D(_) => "3D",
+    Object::Animation(_) => "Motion",
+    _ => label,
+  };
+  let clock = if duration.as_seconds() < 60. {
+    let s = full.strip_suffix(" s").unwrap_or(&full);
+    let short = s.trim_end_matches('0').trim_end_matches('.');
+    format!("{short}s")
+  } else {
+    full.trim_end_matches(".00").to_owned()
+  };
+  if clock.len() > 6 {
+    clock
+  } else {
+    format!("{small} · {clock}")
+  }
+}
+
 impl Review {
   pub(in crate::ui) fn browser(&self, width: f32, cx: &mut Context<Self>) -> Div {
     if self.files.open {
@@ -169,7 +196,7 @@ impl Review {
       } else if let Object::Title(title) = obj {
         title.text.replace('\n', "  ·  ")
       } else if let Ok(Some(dt)) = m.project.duration(&id) {
-        format!("{label}  ·  {}", seconds(dt))
+        duration_label(obj, label, dt, thumb_w < 60.)
       } else if let Object::Media(media) = obj
         && let MediaKind::Image { size } = media.media
       {
@@ -221,12 +248,9 @@ impl Review {
               ),
           )
           .on_click(cx.listener(move |v, _, w, c| {
-            let action = if let Some(at) = note {
-              Action::InspectInput { id: id.clone(), at }
-            } else {
-              Action::SelectSource {
-                id: Some(id.clone()),
-              }
+            let action = Action::SelectSource {
+              id: Some(id.clone()),
+              at: note,
             };
             v.apply(action, w, c)
           })),

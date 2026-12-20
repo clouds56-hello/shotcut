@@ -124,7 +124,9 @@ impl crate::Object {
 
   pub fn layer(&self, id: &Id) -> Option<&Layer> {
     match self {
-      Self::Scene2D(scene) => scene.layers.iter().find(|l| &l.id == id),
+      Self::Scene2D(scene) | Self::Scene3D(crate::Scene3D { stage: scene, .. }) => {
+        scene.layers.iter().find(|l| &l.id == id)
+      }
       _ => self
         .post()
         .iter()
@@ -135,7 +137,9 @@ impl crate::Object {
 
   pub(crate) fn layer_mut(&mut self, id: &Id) -> Option<&mut Layer> {
     let post = match self {
-      Self::Scene2D(scene) => return scene.layers.iter_mut().find(|l| &l.id == id),
+      Self::Scene2D(scene) | Self::Scene3D(crate::Scene3D { stage: scene, .. }) => {
+        return scene.layers.iter_mut().find(|l| &l.id == id);
+      }
       Self::Shot(shot) => &mut shot.post,
       Self::Sequence(seq) => &mut seq.post,
       _ => return None,

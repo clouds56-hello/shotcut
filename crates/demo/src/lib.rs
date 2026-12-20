@@ -6,11 +6,12 @@ mod art;
 mod composition;
 mod motion;
 mod music;
+mod stage;
 
 use anyhow::{Context, Result};
 use review_core::*;
 use review_media::{Engine, MediaRoot, export, save_png};
-use review_store::{Actor, History};
+use review_store::{Actor, History, Snapshot, Status, WorkingCopy};
 use std::{fs, path::Path};
 
 const SPACE: Size = Size {
@@ -63,6 +64,7 @@ fn local(ms: u64, channels: Vec<Channel>) -> Option<Motion> {
 
 fn plane(source: &str, z: f64, width: f64, y: f64) -> Layer {
   Layer {
+    material: None,
     id: id(source),
     source: id(source),
     span: Span {
@@ -77,6 +79,7 @@ fn plane(source: &str, z: f64, width: f64, y: f64) -> Layer {
       width,
       height: width * 9. / 16.,
       rotation: 0.,
+      ..Default::default()
     },
     opacity: 1.,
     visible: true,
@@ -127,7 +130,7 @@ fn landscape() -> Vec<Layer> {
 }
 
 fn scene(layers: Vec<Layer>) -> Object {
-  Object::Scene2D(Scene2D {
+  Object::Scene2D(Stage {
     rig: Default::default(),
     size: SPACE,
     duration: Time::millis(TRIP),
@@ -368,87 +371,97 @@ fn build(dir: &Path, edition: Edition) -> Result<()> {
   if skiing {
     batch.push(motion::join());
   }
-  let history = History::create_as(dir.join("first-light.review"), Actor::Agent)?;
-  let branch = id("main");
-  let work = history.checkout(history.head(&branch)?, dir.join("take.changes"))?;
-  let first = work.apply(work.status()?.token, Actor::Agent, &batch)?;
-  let first = work.publish(
-    first.status.token,
-    &history,
-    &branch,
-    Actor::Agent,
+  let mut session = Session::open(dir)?;
+  session.save(
+    "assembly",
     if skiing {
       "Film two riders in a shared scene"
     } else {
       "Assemble the dawn crossing"
     },
+    &batch,
   )?;
-  history.checkpoint(&id("assembly"), first.status.base)?;
-  let second = work.apply(
-    first.status.token,
-    Actor::Agent,
-    &if skiing {
-      motion::follow()
-    } else {
-      polish_crossing()
-    },
-  )?;
-  let second = work.publish(
-    second.status.token,
-    &history,
-    &branch,
-    Actor::Agent,
-    if skiing {
-      "Follow the leading skier and refine both turns"
-    } else {
-      "Follow the passengers closer and warm the crossing"
-    },
-  )?;
-  history.checkpoint(
-    &id(if skiing { "follow" } else { "close-up" }),
-    second.status.base,
-  )?;
+  let second = if skiing {
+    session.save(
+      "follow",
+      "Follow the leading skier and refine both turns",
+      &motion::follow(),
+    )?
+  } else {
+    session.save(
+      "close-up",
+      "Follow the passengers closer and warm the crossing",
+      &polish_crossing(),
+    )?
+  };
   if composed {
     let edits = composition::edits(dir, &root, &second.project)?;
-    let edited = work.apply(second.status.token, Actor::Agent, &edits)?;
-    let cut = work.publish(
-      edited.status.token,
-      &history,
-      &branch,
-      Actor::Agent,
+    let cut = session.save(
+      "four-views",
       "Add the opening titles and four views of the ridge",
+      &edits,
     )?;
-    history.checkpoint(&id("four-views"), cut.status.base)?;
-    let focus = work.apply(
-      cut.status.token,
-      Actor::Agent,
+    session.save(
+      "focus",
+      "Pull focus from the ridge to the passengers",
       &composition::change_focus(&cut.project)?,
     )?;
-    let focus = work.publish(
-      focus.status.token,
-      &history,
-      &branch,
-      Actor::Agent,
-      "Pull focus from the ridge to the passengers",
-    )?;
-    history.checkpoint(&id("focus"), focus.status.base)?;
   }
-  let project = work.state()?.project;
-  let mut engine = Engine::new(root.clone())?;
-  let poster = engine.pixels(
-    &project,
-    &id("film"),
-    Time::millis(if composed { 3000 } else { 6950 }),
-  )?;
-  save_png(&poster, &dir.join("poster.png"))?;
-  export(
-    root,
-    &project,
-    &id("film"),
-    &dir.join("first-light.mp4"),
-    false,
-  )?;
-  Ok(())
+  session.render(dir, root, if composed { 3000 } else { 6950 })
+}
+
+struct Session {
+  history: History,
+  work: WorkingCopy,
+  status: Status,
+}
+
+impl Session {
+  fn open(dir: &Path) -> Result<Self> {
+    let history = History::create_as(dir.join("first-light.review"), Actor::Agent)?;
+    let work = history.checkout(history.head(&id("main"))?, dir.join("take.changes"))?;
+    let status = work.status()?;
+    Ok(Self {
+      history,
+      work,
+      status,
+    })
+  }
+
+  fn save(&mut self, label: &str, message: &str, edits: &[Edit]) -> Result<Snapshot> {
+    let change = self.work.apply(self.status.token, Actor::Agent, edits)?;
+    let saved = self.work.publish(
+      change.status.token,
+      &self.history,
+      &id("main"),
+      Actor::Agent,
+      message,
+    )?;
+    self.history.checkpoint(&id(label), saved.status.base)?;
+    self.status = saved.status.clone();
+    Ok(saved)
+  }
+
+  fn render(self, dir: &Path, root: MediaRoot, poster_ms: u64) -> Result<()> {
+    let project = self.work.state()?.project;
+    let mut engine = Engine::new(root.clone())?;
+    let poster = engine.pixels(&project, &id("film"), Time::millis(poster_ms))?;
+    save_png(&poster, &dir.join("poster.png"))?;
+    export(
+      root,
+      &project,
+      &id("film"),
+      &dir.join("first-light.mp4"),
+      false,
+    )?;
+    Ok(())
+  }
+}
+
+/// Film an editable miniature from several angles.
+pub fn create_spatial(dir: &Path) -> Result<()> {
+  fs::create_dir(dir).context("choose a new directory under an existing parent")?;
+  stage::build(dir)
 }
 
 /// Reserve a new directory exclusively. Never replace an existing project.

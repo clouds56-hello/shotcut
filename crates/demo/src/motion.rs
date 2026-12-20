@@ -53,6 +53,7 @@ impl Rider<'_> {
   }
   fn point(&self, part: &str, uv: [f64; 2]) -> Anchor {
     Anchor {
+      depth: 0.5,
       layer: self.key(part),
       uv,
     }
@@ -61,6 +62,7 @@ impl Rider<'_> {
     let [x, y] = position.map(|n| self.scale * n);
     let [width, height] = size.map(|n| self.scale * n);
     self.layers.push(Layer {
+      material: None,
       id: self.key(name),
       transform: Transform {
         x,
@@ -69,6 +71,7 @@ impl Rider<'_> {
         width,
         height,
         rotation: angle,
+        ..Default::default()
       },
       ..plane(source, 0., width, 0.)
     });
@@ -102,7 +105,7 @@ impl Rider<'_> {
   }
 }
 
-fn rider(space: &mut Scene2D, lead: bool) {
+fn rider(space: &mut Stage, lead: bool) {
   let mut r = Rider {
     tag: if lead { "lead" } else { "echo" },
     scale: if lead { 1.15 } else { 0.83 },
@@ -237,7 +240,7 @@ pub(super) fn build(dir: &Path, root: &MediaRoot, batch: &mut Vec<Edit>) -> Resu
   let mut layers = landscape();
   layers.last_mut().unwrap().transform.z = -30.;
   layers.push(plane("trail", 0., 2200., 0.));
-  let mut scene = Scene2D {
+  let mut scene = Stage {
     layers,
     size: SPACE,
     duration: Time::millis(TRIP),
@@ -294,6 +297,7 @@ pub(super) fn follow() -> Vec<Edit> {
       id: id("detail"),
       tracking: Some(Tracking {
         target: Anchor {
+          depth: 0.5,
           layer: id("lead-coat"),
           uv: [0.53, 0.74],
         },

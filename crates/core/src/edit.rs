@@ -46,6 +46,15 @@ pub enum Edit {
     id: Id,
     text: String,
   },
+  SetMaterial {
+    id: Id,
+    layer: Id,
+    material: Option<crate::Material>,
+  },
+  SetLighting {
+    id: Id,
+    lighting: crate::Lighting,
+  },
   SetCamera {
     id: Id,
     camera: Camera,
@@ -218,8 +227,8 @@ impl Project {
           .ok_or_else(|| Error::Missing(id.clone()))?;
       }
       Edit::SetRig { id, rig } => {
-        let Object::Scene2D(scene) = &mut self.mutable(id)?.object else {
-          return Err(invalid(id, "a rig requires a 2D scene"));
+        let Some(scene) = self.mutable(id)?.object.stage_mut() else {
+          return Err(invalid(id, "a rig requires a scene"));
         };
         scene.rig.clone_from(rig);
       }
@@ -254,6 +263,24 @@ impl Project {
           return Err(invalid(id, "expected a title"));
         };
         title.text.clone_from(text);
+      }
+      Edit::SetMaterial {
+        id,
+        layer,
+        material,
+      } => {
+        let target = self
+          .mutable(id)?
+          .object
+          .layer_mut(layer)
+          .ok_or_else(|| invalid(id, format!("unknown layer '{layer}'")))?;
+        target.material.clone_from(material);
+      }
+      Edit::SetLighting { id, lighting } => {
+        let Object::Scene3D(scene) = &mut self.mutable(id)?.object else {
+          return Err(invalid(id, "lighting requires a 3D scene"));
+        };
+        scene.lighting.clone_from(lighting);
       }
       Edit::SetCamera { id, camera } => {
         let Object::Shot(shot) = &mut self.mutable(id)?.object else {

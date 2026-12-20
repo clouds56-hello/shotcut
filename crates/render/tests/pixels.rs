@@ -29,6 +29,7 @@ fn plane(name: &str, x: f64, z: f64, width: f64) -> Plane {
       width,
       height: 4.,
       rotation: 0.,
+      ..Default::default()
     },
     opacity: 1.,
     content: image(name),
@@ -47,6 +48,7 @@ fn room() -> Picture {
     camera: Camera::default(),
     post: vec![],
     content: Content::Scene {
+      lighting: None,
       scene: id("stage"),
       links: vec![],
       size,
@@ -499,10 +501,12 @@ fn rendered_pose_matches_the_tracking_point_and_orbit_guides_across_aspects() ->
     object,
   };
   let point = |layer: &str| Anchor {
+    depth: 0.5,
     layer: id(layer),
     uv: [0.5; 2],
   };
   let mut root = Layer {
+    material: None,
     id: id("root"),
     source: id("red"),
     span: Span {
@@ -517,6 +521,7 @@ fn rendered_pose_matches_the_tracking_point_and_orbit_guides_across_aspects() ->
       width: 48.,
       height: 30.,
       rotation: 32.,
+      ..Default::default()
     },
     opacity: 1.,
     visible: false,
@@ -533,6 +538,7 @@ fn rendered_pose_matches_the_tracking_point_and_orbit_guides_across_aspects() ->
     width: 12.,
     height: 12.,
     rotation: 0.,
+    ..Default::default()
   };
   root.motion = Some(Motion::Inline {
     animation: Animation {
@@ -562,7 +568,7 @@ fn rendered_pose_matches_the_tracking_point_and_orbit_guides_across_aspects() ->
     ),
     create(
       "stage",
-      Object::Scene2D(Scene2D {
+      Object::Scene2D(Stage {
         size: space,
         duration,
         layers: vec![dot, root],
@@ -627,3 +633,6 @@ fn rendered_pose_matches_the_tracking_point_and_orbit_guides_across_aspects() ->
 
 #[path = "pixels/optics.rs"]
 mod optics;
+
+#[path = "pixels/spatial.rs"]
+mod spatial;

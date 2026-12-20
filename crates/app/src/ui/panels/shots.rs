@@ -19,7 +19,11 @@ impl Review {
   ) -> Div {
     let m = &self.model;
     let mut body = section();
-    let Ok(Object::Scene2D(s)) = m.project.get(scene).map(|e| &e.object) else {
+    let Ok(entry) = m.project.get(scene) else {
+      return body;
+    };
+    let illumination = entry.object.lighting();
+    let Some(s) = entry.object.stage() else {
       return body;
     };
     let pose = match m.project.scene_pose(scene, at) {
@@ -34,13 +38,16 @@ impl Review {
         .child(txt("Preview only", SOFT, 10.5)),
     );
     let mut layers = s.layers.iter().zip(&pose.layers).collect::<Vec<_>>();
-    layers.sort_by(|a, b| {
-      a.1
-        .world
-        .z
-        .partial_cmp(&b.1.world.z)
-        .unwrap_or(std::cmp::Ordering::Equal)
-    });
+    // Objects can cross repeatedly. Keep controls in place while playing.
+    if illumination.is_none() {
+      layers.sort_by(|a, b| {
+        a.1
+          .world
+          .z
+          .partial_cmp(&b.1.world.z)
+          .unwrap_or(std::cmp::Ordering::Equal)
+      });
+    }
     for (layer, sample) in layers.into_iter().rev() {
       let line = self.layer_row(
         LayerRow {
@@ -49,9 +56,17 @@ impl Review {
           local: sample.local,
           z: Some(sample.world.z),
           focus: picture.filter(|p| p.camera.lens.is_some()).map(|p| {
-            let z = sample.world.z;
+            let z = p.camera.local(sample.world.position())[2];
             let radius = p.camera.blur_radius(z, s.size, p.size);
-            if p.camera.plane_scale(z).is_none() {
+            if illumination.is_some() {
+              if p.camera.plane_scale(z).is_none() {
+                "Center behind eye".into()
+              } else if radius < 0.36 {
+                "Center sharp".into()
+              } else {
+                format!("Center {radius:.1} px")
+              }
+            } else if p.camera.plane_scale(z).is_none() {
               "Behind camera".to_owned()
             } else if radius < 0.36 {
               "Sharp".to_owned()
@@ -68,15 +83,27 @@ impl Review {
         .is_some_and(|(owner, key)| owner == scene && *key == layer.id)
       {
         body = body.child(
-          self
-            .detail_scroll()
-            .expanded(line, self.pose_details(s, sample, &pose, cx)),
+          self.detail_scroll().expanded(
+            line,
+            column()
+              .flex_none()
+              .when(illumination.is_some(), |c| {
+                c.child(self.instance_details(layer, sample.local, cx))
+              })
+              .child(self.pose_details(s, sample, &pose, cx)),
+          ),
         );
       } else {
         body = body.child(line);
       }
     }
-    column().flex_none().child(motion).child(body)
+    column()
+      .flex_none()
+      .child(motion)
+      .when_some(illumination, |c, lights| {
+        c.child(self.lighting_details(scene, lights, cx))
+      })
+      .child(body)
   }
 
   fn post_details(
@@ -478,7 +505,29 @@ impl Review {
           }),
       )
       .child(field("Projection", lens))
-      .child(field("Position", format!("{:.1}   {:.1}", cam.x, cam.y)))
+      .map(|panel| {
+        if matches!(
+          pic.content,
+          Content::Scene {
+            lighting: Some(_),
+            ..
+          }
+        ) {
+          let panel = panel
+            .child(field("Pivot", spatial::xyz(cam.pivot())))
+            .child(field(
+              "Yaw / Pitch",
+              format!("{:.1}°   {:.1}°", cam.yaw, cam.pitch),
+            ));
+          if let Projection::Perspective { distance } = cam.projection {
+            panel.child(field("Distance", format!("{distance:.1}")))
+          } else {
+            panel
+          }
+        } else {
+          panel.child(field("Position", format!("{:.1}   {:.1}", cam.x, cam.y)))
+        }
+      })
       .child(field("Zoom", format!("{:.2}×", cam.zoom)));
     if cam.roll != 0. {
       camera = camera.child(field("Roll", format!("{:.1}°", cam.roll)));

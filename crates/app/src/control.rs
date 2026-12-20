@@ -33,8 +33,11 @@ pub enum Action {
   SelectShot {
     placement: Id,
   },
+  SourceBack {},
   SelectSource {
     id: Option<Id>,
+    #[serde(default)]
+    at: Option<Time>,
   },
   InspectInput {
     id: Id,
@@ -45,6 +48,8 @@ pub enum Action {
     at: Time,
     #[serde(default)]
     placement: Option<Id>,
+    #[serde(default)]
+    layer: Option<Id>,
   },
   SelectSequence {
     id: Id,
@@ -63,6 +68,11 @@ pub enum Action {
     yaw: f64,
     pitch: f64,
     zoom: f64,
+  },
+  PreviewLight {
+    scene: Id,
+    light: Id,
+    enabled: bool,
   },
   PreviewLayer {
     #[serde(alias = "scene")]

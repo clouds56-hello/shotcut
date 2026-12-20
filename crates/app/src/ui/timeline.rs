@@ -203,8 +203,21 @@ impl Review {
         caption = caption
           .child(strong(m.label(&cut.shot), TEXT, 11.5))
           .child(space());
-        if room>185. && m.project.shot(&cut.shot).is_ok_and(|s|s.motion.is_some() || s.tracking.is_some() ||
-          m.project.get(&s.source).is_ok_and(|e|matches!(&e.object,Object::Scene2D(scene) if !scene.rig.is_empty() || scene.layers.iter().any(|l|l.motion.is_some())))) {
+        if room > 185.
+          && m.project.shot(&cut.shot).is_ok_and(|s| {
+            s.motion.is_some()
+              || s.tracking.is_some()
+              || s.focus_target.is_some()
+              || m
+                .project
+                .get(&s.source)
+                .ok()
+                .and_then(|e| e.object.stage())
+                .is_some_and(|scene| {
+                  !scene.rig.is_empty() || scene.layers.iter().any(|l| l.motion.is_some())
+                })
+          })
+        {
           caption = caption.child(Icon::Animation.draw(MINT, 13.));
         }
         if room > 125. {
@@ -378,7 +391,7 @@ impl Review {
           Icon::Back,
           "Return to sequence    Esc",
           false,
-          Action::SelectSource { id: None },
+          Action::SelectSource { at: None, id: None },
         ))
         .child(txt("Source open", AMBER, 11.));
     }
@@ -503,7 +516,7 @@ impl Review {
         MouseButton::Left,
         cx.listener(move |v, e: &gpui::MouseDownEvent, w, c| {
           if v.model.source.is_some() {
-            v.apply(Action::SelectSource { id: None }, w, c);
+            v.apply(Action::SelectSource { at: None, id: None }, w, c);
           }
           v.start_scrub(e.position.x, x0, layout.scaled(), w, c);
         }),

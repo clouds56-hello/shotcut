@@ -4,6 +4,14 @@ pub(super) struct Fullscreen(wgpu::RenderPipeline);
 
 impl Fullscreen {
   pub fn new(gpu: &Gpu, label: &str, shader: wgpu::ShaderModuleDescriptor<'_>) -> Self {
+    Self::with_blend(gpu, label, shader, None)
+  }
+  pub fn with_blend(
+    gpu: &Gpu,
+    label: &str,
+    shader: wgpu::ShaderModuleDescriptor<'_>,
+    blend: Option<wgpu::BlendState>,
+  ) -> Self {
     let shader = gpu.device.create_shader_module(shader);
     Self(
       gpu
@@ -26,7 +34,7 @@ impl Fullscreen {
             compilation_options: Default::default(),
             targets: &[Some(wgpu::ColorTargetState {
               format: LINEAR,
-              blend: None,
+              blend,
               write_mask: wgpu::ColorWrites::ALL,
             })],
           }),
@@ -46,6 +54,20 @@ impl Fullscreen {
     target: &wgpu::Texture,
     group: &wgpu::BindGroup,
   ) {
+    self.write(
+      encoder,
+      target,
+      group,
+      wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+    );
+  }
+  pub fn write(
+    &self,
+    encoder: &mut wgpu::CommandEncoder,
+    target: &wgpu::Texture,
+    group: &wgpu::BindGroup,
+    load: wgpu::LoadOp<wgpu::Color>,
+  ) {
     let view = target.create_view(&Default::default());
     let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
       label: Some("fullscreen"),
@@ -54,7 +76,7 @@ impl Fullscreen {
         depth_slice: None,
         resolve_target: None,
         ops: wgpu::Operations {
-          load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+          load,
           store: wgpu::StoreOp::Store,
         },
       })],

@@ -97,6 +97,12 @@ struct Selection {
   mode: Mode,
   observer: [f64; 3],
   #[serde(default)]
+  navigation: crate::model::Navigation,
+  #[serde(default)]
+  expanded_layer: Option<(Id, Id)>,
+  #[serde(default)]
+  frame_layer: bool,
+  #[serde(default)]
   hide_guides: bool,
   viewport: [f32; 2],
   panels: [bool; 3],
@@ -152,23 +158,34 @@ pub fn read(path: &Path) -> Result<(Document, Preferences)> {
       .filter(|_| s.sequence == m.sequence)
       .map(|id| (id, s.local));
     m.restore_anchor(anchor, s.sequence_at);
-    if let Some(id) = s.source
-      && m.select_source(Some(id)).is_ok()
-    {
-      m.seek(s.source_at);
+    if let Some(id) = s.source {
+      if m.select_source(Some(id.clone())).is_ok() {
+        m.seek(s.source_at);
+      } else {
+        // Reconcile after restoring the whole route. More than one level
+        // can disappear while the workspace is closed.
+        m.source = Some(id);
+      }
     }
+    m.navigation = s.navigation;
+    m.expanded_layer = s.expanded_layer;
+    m.frame_layer = s.frame_layer;
     m.scope = s.scope;
+    m.reconcile_navigation()?;
     m.mode = s.mode;
     m.guides = !s.hide_guides;
-    let [yaw, pitch, zoom] = s.observer;
-    if yaw.abs() <= 85. && pitch.abs() <= 80. && (0.1..=8.).contains(&zoom) {
-      m.observer = Observer {
+    let restore = |pose: &mut Observer, [yaw, pitch, zoom]: [f64; 3]| {
+      let current = Observer {
         yaw,
         pitch,
         zoom,
-        focus: None,
+        ..*pose
       };
-    }
+      if current.valid() {
+        *pose = current;
+      }
+    };
+    restore(&mut m.observer, s.observer);
     prefs = Preferences {
       viewport: Viewport::new(s.viewport[0], s.viewport[1]).unwrap_or_default(),
       panels: Some(s.panels),
@@ -202,6 +219,9 @@ pub fn save(path: &Path, session: &Session, m: &Model, prefs: Preferences) -> Re
     mode: m.mode,
     hide_guides: !m.guides,
     observer: [m.observer.yaw, m.observer.pitch, m.observer.zoom],
+    navigation: m.navigation.clone(),
+    expanded_layer: m.expanded_layer.clone(),
+    frame_layer: m.frame_layer,
     viewport: [prefs.viewport.zoom, prefs.viewport.start],
     panels: prefs.panels.unwrap_or([true, true, false]),
     muted: prefs.muted,
@@ -243,6 +263,78 @@ mod tests {
     let batch: Vec<Edit> = serde_json::from_value(edits)?;
     Project::default().edit(&batch)?;
     Ok(batch)
+  }
+
+  #[test]
+  fn inspect_nested_inputs_across_reorder_removal_and_reopen() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let root = dir.path().canonicalize()?;
+    let history = History::create(root.join("cut.review"))?;
+    let working = root.join("take.changes");
+    let workspace = root.join("local.workspace");
+    let work = history.checkout(history.head(&id("main"))?, &working)?;
+    let mut batch = fixture()?;
+    for (asset, shape) in [("arch", "cylinder"), ("post", "box")] {
+      batch.push(serde_json::from_value(json!({
+        "op":"create","id":asset,"name":asset,
+        "object":{"kind":"geometry","shape":shape}
+      }))?);
+    }
+    let first = work.apply(work.status()?.token, Actor::Agent, &batch)?;
+    let mut doc = Document::discover(&working)?;
+    let m = &mut doc.model;
+    m.seek(Time::millis(4125));
+    let here = Time::millis(1750);
+    m.inspect_input(id("shot"), here)?;
+    m.inspect_input(id("arch"), Time::ZERO)?;
+    m.set_pose(Observer {
+      yaw: 160.,
+      pitch: 33.,
+      ..m.pose()
+    });
+    m.inspect_input(id("post"), Time::ZERO)?;
+    assert_eq!(m.pose().yaw, Model::asset_pose().yaw);
+    m.set_pose(Observer {
+      yaw: 11.,
+      ..m.pose()
+    });
+    let unchanged = fs::read(&working)?;
+    save(&workspace, &doc.session, m, Preferences::default())?;
+    let mut reopened = read(&workspace)?.0.model;
+    assert_eq!(reopened.pose().yaw, 11.);
+    reopened.back()?;
+    assert_eq!(reopened.pose().yaw, 160.);
+    reopened.back()?;
+    assert_eq!(reopened.current(), here);
+    assert!(unchanged == fs::read(&working)?);
+    let update = work.apply(
+      first.status.token,
+      Actor::Agent,
+      &[
+        Edit::Reorder {
+          id: id("film"),
+          order: ["three", "one", "two"].map(id).into(),
+        },
+        Edit::Remove { id: id("post") },
+        Edit::Remove { id: id("arch") },
+      ],
+    )?;
+    let before = fs::read(&working)?;
+    let touched = m.refresh(update)?;
+    assert!(touched.picture && touched.clock);
+    let mut restored = read(&workspace)?.0.model;
+    for v in [m, &mut restored] {
+      assert_eq!(v.source.as_ref(), Some(&id("shot")));
+      assert_eq!(v.current(), here);
+      v.inspect_input(id("art"), Time::ZERO)?;
+      v.select_source(Some(id("shot")))?;
+      assert_eq!(v.parent_id(), None);
+      v.back()?;
+      assert!(v.source.is_none());
+      assert_eq!(v.current(), Time::millis(7125));
+    }
+    assert!(before == fs::read(&working)?);
+    Ok(())
   }
 
   #[test]

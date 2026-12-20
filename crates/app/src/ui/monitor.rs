@@ -40,6 +40,39 @@ fn marker(window: &mut Window, rect: Rect, [x, y]: Point, color: u32, radius: f3
   path(window, rect, ring(vertices), color, 1.5);
 }
 
+fn lamp(window: &mut Window, rect: Rect, l: &review_render::GuideLight) {
+  let [x, y] = l.center;
+  if !(0.0..=1.).contains(&x) || !(0.0..=1.).contains(&y) {
+    return;
+  }
+  let [w, h] = [rect.size.width, rect.size.height].map(|v| f32::from(v).max(1.));
+  let [r, g, b] = l
+    .color
+    .map(|c| (c.clamp(0., 1.).powf(1. / 2.2) * 203. + 52.).round() as u32);
+  let color = (r << 24) | (g << 16) | (b << 8) | 255;
+  let offset = |a: f32, r: f32| [x + r * a.cos() / w, y + r * a.sin() / h];
+  let mut points = vec![];
+  for i in 0..12 {
+    let a = std::f32::consts::TAU * i as f32 / 12.;
+    points.push((offset(a, 3.8), offset(a + std::f32::consts::TAU / 12., 3.8)));
+    if i % 2 == 0 && l.tip.is_none() {
+      points.push((offset(a, 6.4), offset(a, 9.)));
+    }
+  }
+  if let Some([u, v]) = l.tip {
+    let (dx, dy) = ((u - x) * w, (v - y) * h);
+    if dx.hypot(dy) > 12. {
+      let a = dy.atan2(dx);
+      points.push((offset(a, 4.), [u, v]));
+      for b in [a - 0.52, a + 0.52] {
+        points.push(([u, v], [u - 7. * b.cos() / w, v - 7. * b.sin() / h]));
+      }
+    }
+  }
+  path(window, rect, points.iter().copied(), 0x0b1325ce, 3.4);
+  path(window, rect, points, color, 1.45);
+}
+
 fn draw_overlay(window: &mut Window, rect: Rect, overlay: &Overlay, active: Option<&(Id, Id)>) {
   match overlay {
     Overlay::None => (),
@@ -83,33 +116,35 @@ fn draw_overlay(window: &mut Window, rect: Rect, overlay: &Overlay, active: Opti
         0xb6c6df68,
         0.8,
       );
-      path(window, rect, ring(guides.gate), 0x0e1819cc, 3.);
-      path(window, rect, ring(guides.gate), 0x63e6cbff, 1.5);
-      if let Some(rear) = guides.rear {
-        path(window, rect, ring(rear), 0xffb467cc, 1.2);
-      }
-      let from = guides.rear.unwrap_or([guides.eye; 4]);
-      path(
-        window,
-        rect,
-        from.into_iter().zip(guides.gate),
-        0xffbf76bd,
-        1.1,
-      );
-      if let Some(focus) = guides.focal_plane {
-        // Short strokes leave the green frame visible when focus crosses it.
-        let dashes = ring(focus)
-          .flat_map(|(a, b)| {
-            (0..18).map(move |j| {
-              let at = |fraction: f32| {
-                std::array::from_fn(|axis| a[axis] + (b[axis] - a[axis]) * fraction)
-              };
-              (at(j as f32 / 18.), at((j as f32 + 0.61) / 18.))
+      if guides.include_camera {
+        path(window, rect, ring(guides.gate), 0x0e1819cc, 3.);
+        path(window, rect, ring(guides.gate), 0x63e6cbff, 1.5);
+        if let Some(rear) = guides.rear {
+          path(window, rect, ring(rear), 0xffb467cc, 1.2);
+        }
+        let from = guides.rear.unwrap_or([guides.eye; 4]);
+        path(
+          window,
+          rect,
+          from.into_iter().zip(guides.gate),
+          0xffbf76bd,
+          1.1,
+        );
+        if let Some(focus) = guides.focal_plane {
+          // Short strokes leave the green frame visible when focus crosses it.
+          let dashes = ring(focus)
+            .flat_map(|(a, b)| {
+              (0..18).map(move |j| {
+                let at = |fraction: f32| {
+                  std::array::from_fn(|axis| a[axis] + (b[axis] - a[axis]) * fraction)
+                };
+                (at(j as f32 / 18.), at((j as f32 + 0.61) / 18.))
+              })
             })
-          })
-          .collect::<Vec<_>>();
-        path(window, rect, dashes.iter().copied(), 0x170d26ce, 3.);
-        path(window, rect, dashes, 0xdba4ffff, 1.6);
+            .collect::<Vec<_>>();
+          path(window, rect, dashes.iter().copied(), 0x170d26ce, 3.);
+          path(window, rect, dashes, 0xdba4ffff, 1.6);
+        }
       }
       // Keep a deep hierarchy readable. Selection changes only the
       // GPUI overlay, without rerendering any frame or resetting audio.
@@ -123,6 +158,11 @@ fn draw_overlay(window: &mut Window, rect: Rect, overlay: &Overlay, active: Opti
             .iter()
             .any(|l| l.scene == *scene && l.layer == *layer)
       });
+      if selected.is_none() {
+        for light in &guides.lights {
+          lamp(window, rect, light);
+        }
+      }
       for link in &guides.links {
         if selected.is_some_and(|(scene, layer)| link.scene != *scene || link.layer != *layer) {
           continue;
@@ -146,10 +186,19 @@ fn draw_overlay(window: &mut Window, rect: Rect, overlay: &Overlay, active: Opti
       if let Some((scene, layer)) = selected {
         for item in &guides.layers {
           if item.scene == *scene && item.layer == *layer {
+            if let Some(back) = item.back {
+              let sides = ring(back).chain(back.into_iter().zip(item.outline));
+              let sides: Vec<_> = sides.collect();
+              path(window, rect, sides.iter().copied(), 0x121a28ae, 2.8);
+              path(window, rect, sides, 0xc5dcf7c4, 1.3);
+            }
             path(window, rect, ring(item.outline), 0x121a28ed, 4.);
             path(window, rect, ring(item.outline), 0xf4f9ffff, 1.6);
           }
         }
+      }
+      if !guides.include_camera {
+        return;
       }
       let [x, y] = guides.eye;
       let camera = [
@@ -233,17 +282,21 @@ impl Review {
       .border_b_1()
       .border_color(rgb(DARK));
     if let Some(id) = &m.source {
+      let parent = m.parent_id().map(|p| m.label(p));
+      let back = parent.clone().unwrap_or_else(|| "sequence".into());
       bar = bar
         .child(button(
           cx,
           "return",
           Icon::Back,
-          "Return to sequence    Esc",
+          format!("Back to {back}    Esc"),
           false,
-          Action::SelectSource { id: None },
+          Action::SourceBack {},
         ))
-        .child(txt("Source", SOFT, 12.))
-        .child(Icon::Arrow.draw(DIM, 12.))
+        .when(width > 460., |b| {
+          b.child(txt(parent.unwrap_or_else(|| "Source".into()), SOFT, 12.).max_w(px(width * 0.26)))
+            .child(Icon::Arrow.draw(DIM, 12.))
+        })
         .child(strong(m.label(id), TEXT, 13.));
     } else {
       let mut tabs = row()
@@ -295,7 +348,7 @@ impl Review {
       }
     }
     bar = bar.child(space());
-    if m.mode == Mode::Scene && m.source.is_none() && m.selected_part().is_some() {
+    if m.observing() && m.selected_part().is_some() {
       bar = bar.child(button(
         cx,
         "frame-part",
@@ -311,7 +364,7 @@ impl Review {
         },
       ));
     }
-    if m.mode != Mode::Camera && m.source.is_none() {
+    if m.observing() || m.mode == Mode::Canvas && m.source.is_none() {
       bar = bar.child(button(
         cx,
         "guides",
@@ -325,8 +378,10 @@ impl Review {
         Action::Guides { visible: !m.guides },
       ));
     }
-    let overrides = !m.visibility.hidden.is_empty() || m.visibility.solo.is_some();
-    if overrides || m.mode == Mode::Scene {
+    let overrides = !m.visibility.hidden.is_empty()
+      || !m.visibility.unlit.is_empty()
+      || m.visibility.solo.is_some();
+    if overrides || m.observing() {
       if overrides && width > 560. {
         bar = bar.child(txt("Preview only", AMBER, 11.));
       }
@@ -334,7 +389,11 @@ impl Review {
         cx,
         "clear",
         Icon::Reset,
-        "Reset observer and visibility    Esc",
+        if m.source.is_some() {
+          "Reset observer and visibility"
+        } else {
+          "Reset observer and visibility    Esc"
+        },
         overrides,
         Action::ResetPreview {},
       ));
@@ -469,6 +528,7 @@ impl Review {
                 "Review matching file",
                 false,
                 Action::SelectSource {
+                  at: None,
                   id: Some(id.clone()),
                 },
               ))
@@ -706,7 +766,7 @@ impl Review {
     cx: &mut Context<Self>,
   ) -> Div {
     let m = &self.model;
-    let observing = m.source.is_none() && m.mode == Mode::Scene;
+    let observing = m.observing();
     let mut monitor = column()
       .flex_1()
       .bg(rgb(DARK))
@@ -731,7 +791,7 @@ impl Review {
         .on_mouse_down(
           MouseButton::Left,
           cx.listener(|v, e: &gpui::MouseDownEvent, _, _| {
-            v.orbit_drag = Some((e.position, v.model.observer))
+            v.orbit_drag = Some((e.position, v.model.pose()))
           }),
         )
         .on_mouse_move(cx.listener(|v, e: &MouseMoveEvent, w, c| {
@@ -740,10 +800,11 @@ impl Review {
             return;
           }
           if let Some((start, pose)) = v.orbit_drag {
-            let yaw =
-              (pose.yaw + f64::from(f32::from(e.position.x - start.x)) * 0.2).clamp(-85., 85.);
+            let yaw = ((pose.yaw - f64::from(f32::from(e.position.x - start.x)) * 0.2) + 180.)
+              .rem_euclid(360.)
+              - 180.;
             let pitch =
-              (pose.pitch + f64::from(f32::from(e.position.y - start.y)) * 0.18).clamp(-80., 80.);
+              (pose.pitch + f64::from(f32::from(e.position.y - start.y)) * 0.18).clamp(-90., 90.);
             v.apply(
               Action::Orbit {
                 yaw,
@@ -758,7 +819,7 @@ impl Review {
         .on_scroll(cx.listener(|v, e: &gpui::ScrollEvent, w, c| {
           let Observer {
             yaw, pitch, zoom, ..
-          } = v.model.observer;
+          } = v.model.pose();
           let amount = f64::from(f32::from(e.delta.pixel_delta(px(18.)).y));
           v.apply(
             Action::Orbit {
@@ -773,7 +834,7 @@ impl Review {
     }
     monitor = monitor.child(display);
     if observing {
-      let pose = m.observer;
+      let pose = m.pose();
       let has_focus = [false, true].into_iter().any(|reference| {
         (!reference || m.reference.is_some()) && matches!(self.preview.image(reference),
           Some(Ok(frame)) if matches!(&frame.overlay, Overlay::Scene(guides) if guides.focal_plane.is_some()))
@@ -784,7 +845,10 @@ impl Review {
           .h(px(24.))
           .gap_2()
           .justify_center()
-          .when(m.guides, |b| {
+          .when(m.spatial_source(), |b| {
+            b.child(txt("Asset view", MINT, 11.))
+          })
+          .when(m.guides && !m.spatial_source(), |b| {
             b.child(txt("Taking camera", AMBER, 11.))
               .child(txt("Frame", MINT, 11.))
               .when(has_focus, |b| b.child(txt("Focus", 0xdba4ff, 11.)))

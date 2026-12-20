@@ -127,7 +127,11 @@ impl Request {
     if self.mode == Mode::Scene
       && let Some((owner, selected)) = &self.frame_layer
       && let review_core::Content::Scene {
-        scene, at, layers, ..
+        scene,
+        at,
+        layers,
+        lighting,
+        ..
       } = &picture.content
       && scene == owner
     {
@@ -136,7 +140,13 @@ impl Request {
       pose.focus = layers
         .iter()
         .find(|l| l.layer == *selected)
-        .map(|l| l.transform)
+        .map(|l| {
+          if lighting.is_some() {
+            l.inspection_box()
+          } else {
+            l.transform
+          }
+        })
         .or_else(|| {
           project
             .scene_pose(scene, *at)
@@ -185,7 +195,13 @@ impl Request {
             height: 720,
           }
         };
-        let (frame, guides) = engine.observe(project, &picture, target, pose)?;
+        let (frame, mut guides) = engine.observe(project, &picture, target, pose)?;
+        if let Subject::Source(id) = &self.subject
+          && matches!(project.get(id)?.object, review_core::Object::Geometry(_))
+        {
+          // The neutral studio lamp isn't part of the asset.
+          guides.lights.clear();
+        }
         (frame, Overlay::Scene(Arc::new(guides)))
       }
     };
@@ -499,13 +515,15 @@ impl Preview {
           at,
           project: m.project.clone(),
           reference: m.reference.as_ref().map(|r| r.project.clone()),
-          mode: if m.source.is_some() {
+          mode: if m.spatial_source() {
+            Mode::Scene
+          } else if m.source.is_some() {
             Mode::Camera
           } else {
             m.mode
           },
           inspect_outgoing: m.inspect_outgoing.clone(),
-          pose: m.observer,
+          pose: m.pose(),
           frame_layer: m.expanded_layer.clone().filter(|_| m.frame_layer),
           visibility: m.visibility.clone(),
         });

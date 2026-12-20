@@ -12,6 +12,7 @@ mod optics;
 mod rig;
 mod schedule;
 mod search;
+mod spatial;
 mod validate;
 
 pub use clock::{Span, Time, TimeError};
@@ -25,6 +26,7 @@ pub use optics::*;
 pub use rig::*;
 pub use schedule::*;
 pub use search::*;
+pub use spatial::*;
 
 #[derive(Debug, thiserror::Error, PartialEq)]
 pub enum Error {

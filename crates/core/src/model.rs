@@ -50,6 +50,8 @@ pub struct Project {
   pub(crate) rigs: Arc<BTreeMap<Id, crate::rig::Plan>>,
   #[serde(skip)]
   pub(crate) schedules: Arc<BTreeMap<Id, crate::schedule::Schedule>>,
+  #[serde(skip)]
+  pub(crate) bounds: Arc<BTreeMap<Id, crate::Bounds3>>,
 }
 
 #[derive(Deserialize)]
@@ -88,6 +90,7 @@ impl TryFrom<Document> for Project {
     let mut result = Self {
       objects: doc.objects,
       schedules: Default::default(),
+      bounds: Default::default(),
       rigs: Default::default(),
     };
     result.validate()?;
@@ -110,7 +113,10 @@ pub enum Object {
   Title(Title),
   Clip(Clip),
   #[serde(rename = "scene_2d")]
-  Scene2D(Scene2D),
+  Scene2D(Stage),
+  #[serde(rename = "scene_3d")]
+  Scene3D(crate::Scene3D),
+  Geometry(Arc<crate::Geometry>),
   Shot(Shot),
   Sequence(Sequence),
 }
@@ -197,7 +203,7 @@ pub struct Moment {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct Scene2D {
+pub struct Stage {
   pub size: Size,
   pub duration: Time,
   pub layers: Vec<Layer>,
@@ -215,6 +221,8 @@ fn enabled() -> bool {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Layer {
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub material: Option<crate::Material>,
   pub id: Id,
   pub source: Id,
   pub span: Span,
@@ -236,6 +244,12 @@ pub struct Layer {
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Transform {
+  #[serde(default = "one", skip_serializing_if = "unit_scale")]
+  pub depth: f64,
+  #[serde(default, skip_serializing_if = "zero")]
+  pub pitch: f64,
+  #[serde(default, skip_serializing_if = "zero")]
+  pub yaw: f64,
   #[serde(default)]
   pub x: f64,
   #[serde(default)]
@@ -248,15 +262,35 @@ pub struct Transform {
   pub rotation: f64,
 }
 
-impl Transform {
-  pub fn full(size: Size) -> Self {
+fn zero(v: &f64) -> bool {
+  *v == 0.
+}
+fn unit_scale(v: &f64) -> bool {
+  *v == 1.
+}
+
+impl Default for Transform {
+  fn default() -> Self {
     Self {
       x: 0.,
       y: 0.,
       z: 0.,
-      width: size.width.into(),
-      height: size.height.into(),
       rotation: 0.,
+      width: 1.,
+      height: 1.,
+      depth: 1.,
+      pitch: 0.,
+      yaw: 0.,
+    }
+  }
+}
+
+impl Transform {
+  pub fn full(size: Size) -> Self {
+    Self {
+      width: f64::from(size.width),
+      height: f64::from(size.height),
+      ..Self::default()
     }
   }
 }
@@ -284,6 +318,12 @@ pub struct Shot {
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Camera {
+  #[serde(skip_serializing_if = "zero")]
+  pub z: f64,
+  #[serde(skip_serializing_if = "zero")]
+  pub pitch: f64,
+  #[serde(skip_serializing_if = "zero")]
+  pub yaw: f64,
   pub x: f64,
   pub y: f64,
   pub zoom: f64,
@@ -299,6 +339,9 @@ impl Default for Camera {
       x: 0.,
       y: 0.,
       zoom: 1.,
+      pitch: 0.,
+      yaw: 0.,
+      z: 0.,
       roll: 0.,
       projection: Projection::Orthographic,
       lens: None,
@@ -347,4 +390,25 @@ pub struct Sound {
   pub offset: Time,
   #[serde(default = "one")]
   pub gain: f64,
+}
+
+impl Object {
+  pub fn stage(&self) -> Option<&Stage> {
+    match self {
+      Self::Scene2D(stage) | Self::Scene3D(crate::Scene3D { stage, .. }) => Some(stage),
+      _ => None,
+    }
+  }
+  pub(crate) fn stage_mut(&mut self) -> Option<&mut Stage> {
+    match self {
+      Self::Scene2D(stage) | Self::Scene3D(crate::Scene3D { stage, .. }) => Some(stage),
+      _ => None,
+    }
+  }
+  pub fn lighting(&self) -> Option<&crate::Lighting> {
+    match self {
+      Self::Scene3D(scene) => Some(&scene.lighting),
+      _ => None,
+    }
+  }
 }

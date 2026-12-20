@@ -15,6 +15,17 @@ impl Review {
       info = info.child(field("Duration", seconds(duration)));
     }
     match &entry.object {
+      Object::Geometry(g) => {
+        info = info
+          .child(field("Shape", g.label()))
+          .child(field("Triangles", g.triangle_count().to_string()));
+        if let review_core::Geometry::Indexed { vertices, .. } = g.as_ref() {
+          info = info.child(field("Vertices", vertices.len().to_string()));
+        }
+        info = info.child(detail(
+          "Studio lighting for inspection. Materials belong to each scene instance.",
+        ));
+      }
       Object::Title(title) => {
         let [r, g, b, a] = title.color.map(|v| (v * 255.).round() as u8);
         info = info
@@ -123,7 +134,7 @@ impl Review {
     } else {
       column().flex_none().child(info)
     };
-    if matches!(entry.object, Object::Scene2D(_)) {
+    if entry.object.stage().is_some() {
       body = body.child(self.scene_details(id, m.current(), None, cx));
     }
     let mut references = section().child(heading(Icon::Shot, "Used in project"));
@@ -139,9 +150,8 @@ impl Review {
       } else {
         usage.sequence_time(m.current()).ok().flatten()
       };
-      let static_text = matches!(entry.object, Object::Title(_))
-        || (usage.post.is_some() && m.duration() == Time::ZERO);
-      let parked = static_text
+      let still = m.duration() == Time::ZERO;
+      let parked = still
         && m.sequence.as_ref() == Some(&sequence)
         && usage.span.local(m.at).ok().flatten().is_some();
       let middle = || {
@@ -154,7 +164,7 @@ impl Review {
       };
       let at = if parked {
         m.at
-      } else if static_text {
+      } else if still {
         middle()
       } else {
         matched.unwrap_or(usage.span.start)
@@ -163,7 +173,7 @@ impl Review {
         "Disabled"
       } else if parked {
         "Here"
-      } else if static_text {
+      } else if still {
         "Middle"
       } else if matched.is_some() {
         "Match"
@@ -171,6 +181,22 @@ impl Review {
         "Start"
       };
       let placement = usage.shot.as_ref().map(|_| usage.placement.clone());
+      let layer = usage
+        .shot
+        .as_ref()
+        .filter(|_| usage.post.is_none())
+        .and_then(|shot| {
+          let root = &m.project.shot(shot).ok()?.source;
+          let obj = &m.project.get(root).ok()?.object;
+          let layer = usage.layers.first()?;
+          (obj.stage().is_some() && obj.layer(layer).is_some()).then(|| layer.clone())
+        });
+      let route = usage
+        .layers
+        .iter()
+        .map(|i| i.as_str())
+        .collect::<Vec<_>>()
+        .join("  /  ");
       let name = match (&usage.shot, &usage.post) {
         (Some(shot), Some(_)) => format!("{} · Overlay", m.label(shot)),
         (Some(shot), None) => m.label(shot),
@@ -183,9 +209,7 @@ impl Review {
         name
       };
       let thumb = match &usage.shot {
-        _ if static_text || usage.binding.is_some() => {
-          self.sample_thumbnail(&sequence, at, 52., 30.)
-        }
+        _ if still || usage.binding.is_some() => self.sample_thumbnail(&sequence, at, 52., 30.),
         Some(id) => self.inspector_thumbnail(id, 52., 30.),
         None if usage.post.is_some() => self.inspector_thumbnail(id, 52., 30.),
         None => row()
@@ -199,7 +223,11 @@ impl Review {
       references = references.child(
         clickable(
           ("use", i),
-          format!("Go to {destination} · {name} at {}", seconds(at)),
+          if route.is_empty() {
+            format!("Go to {destination} · {name} at {}", seconds(at))
+          } else {
+            format!("Go to {destination} · {name} · {route} at {}", seconds(at))
+          },
         )
         .w_full()
         .py(px(5.))
@@ -215,6 +243,7 @@ impl Review {
               11.,
             )))
             .child(strong(name, TEXT, 12.))
+            .when(!route.is_empty(), |c| c.child(txt(route, SOFT, 10.5)))
             .child(mono(
               format!("{time}  {}", seconds(at)),
               if (parked || matched.is_some()) && usage.enabled {
@@ -232,6 +261,7 @@ impl Review {
               sequence: sequence.clone(),
               at,
               placement: placement.clone(),
+              layer: layer.clone(),
             },
             w,
             c,

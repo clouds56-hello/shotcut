@@ -153,6 +153,9 @@ impl Trace<'_> {
       nested.enabled &= layer.visible;
       self.motion(layer.motion.as_ref(), &nested)?;
       nested.offset = layer.offset.plus(nested.offset)?;
+      if let Some(texture) = layer.material.as_ref().and_then(|m| m.texture.as_ref()) {
+        self.record(texture, nested.clone())?;
+      }
       self.record(&layer.source, nested)?;
     }
     Ok(())
@@ -183,7 +186,7 @@ impl Trace<'_> {
         item.offset = clip.span.start.plus(item.offset)?;
         self.record(&clip.source, item)?;
       }
-      Object::Scene2D(scene) => {
+      Object::Scene2D(scene) | Object::Scene3D(crate::Scene3D { stage: scene, .. }) => {
         for binding in &scene.rig.bindings {
           if let Some(mut cue) = item.intersect(binding.span)? {
             cue.binding = Some(binding.id.clone());
@@ -195,7 +198,11 @@ impl Trace<'_> {
           self.layer(&item, layer, None)?;
         }
       }
-      Object::Title(_) | Object::Animation(_) | Object::Media(_) | Object::Sequence(_) => {}
+      Object::Geometry(_)
+      | Object::Title(_)
+      | Object::Animation(_)
+      | Object::Media(_)
+      | Object::Sequence(_) => {}
     }
     Ok(())
   }

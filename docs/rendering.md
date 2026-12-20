@@ -79,6 +79,16 @@ For perspective distance `D`, a plane at `z` has axial distance `D - z`. Let `F`
 
 This is a thin-lens approximation for layered artwork. It does not simulate individual rays, polygonal bokeh, lens aberrations or objects revealed behind solid surfaces. The [pixel checks](../crates/render/tests/pixels/optics.rs) exercise the sharp plane, translucent edges, overscan, nested ordering, 64 separate depths and unchanged guide-free observer pixels.
 
+## Spatial surfaces
+
+Only a spatial stage creates the [solid pipelines and attachments](../crates/render/src/spatial/mod.rs). The [graph](../crates/render/src/graph/spatial.rs) composes the parent transform, the instance axes and the local pivot. Model coordinates are centered at zero for the built-in shapes. A stage instance scales X and Y from its frame size and uses a separate depth multiplier. Normal vectors use the inverse transpose. A light with its own stage travels with that stage. Point light radius follows the geometric mean scale. A stage with `use_parent` shares the outer lights when placed and uses its own lights when opened directly.
+
+The [model bounds](../crates/core/src/spatial/bounds.rs) are cached on project validation. A model used in fifty places still needs one vertex upload while cached. The geometry cache budgets 64 MiB for reusable buffers. A changing grid supplies sampled vertices instead. The projection of a solid keeps W until clipping, which preserves perspective-correct UVs. This takes the idea of homogeneous placement from V1's `scene/evaluate.rs`. The [tilted card check](../crates/render/tests/pixels/spatial.rs) measures UVs against the ray intersection and moves part of the card behind the eye.
+
+A perspective view uses reversed depth with a near distance of 0.00001 times the camera distance and no finite far plane. Orthographic depth fits the scene. Opaque samples populate a 32-bit depth buffer. The second pass blends partially covered samples against this depth, far to near by model origin. Cutout holes leave prior color and depth alone. Intersecting translucent solids can still require splitting a model to resolve order. The shader supports diffuse and unlit surfaces. It does not cast shadows.
+
+A pinhole shot uses four coverage samples when its color and depth attachments fit in 128 MiB, otherwise one. A nonzero spatial aperture integrates sixteen fixed pupil positions into linear premultiplied color. Each position reuses the depth and color scratch surfaces, displaces the eye and preserves the plane in focus. Edges at very large blur radii can reveal the sample pattern. Immediate overlays follow the integration. The [crossing](../crates/demo/tests/spatial.rs) checks focus and framing at every frame and independently decodes the movie around both cuts.
+
 ## Observation
 
 The scene observer projects the same evaluated layers through an independent orthographic view. Its yaw and pitch are measured in degrees. The projection returns normalized outlines for visible inputs and the taking camera's gate. For a perspective shot, rays connect each gate corner to the evaluated eye. For an orthographic shot, a finite segment of the parallel rays indicates the direction. The rear rectangle is a drawing aid. It does not set a camera distance.

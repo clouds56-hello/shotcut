@@ -1,5 +1,5 @@
 use super::*;
-use crate::{Project, Property, Scene2D, Shot};
+use crate::{Project, Property, Shot, Stage};
 use std::collections::{BTreeSet, VecDeque};
 
 /// Indices reference the owning scene's immutable layer and constraint arrays.
@@ -29,7 +29,7 @@ impl Tracking {
 type Drivers = BTreeMap<(usize, Property), Vec<(Time, Time, Id)>>;
 
 impl Plan {
-  pub(crate) fn compile(project: &Project, id: &Id, scene: &Scene2D) -> Result<Self, Error> {
+  pub(crate) fn compile(project: &Project, id: &Id, scene: &Stage) -> Result<Self, Error> {
     let n = scene.layers.len();
     let mut result = Self {
       indices: scene
@@ -80,7 +80,12 @@ impl Plan {
         }
       }
     }
-    result.constraints(id, scene, &drivers)?;
+    result.constraints(
+      id,
+      scene,
+      &drivers,
+      project.get(id)?.object.lighting().is_some(),
+    )?;
     Ok(result)
   }
 
@@ -96,7 +101,7 @@ impl Plan {
     &self,
     project: &Project,
     id: &Id,
-    scene: &Scene2D,
+    scene: &Stage,
     binding: &Binding,
     drivers: &mut Drivers,
   ) -> Result<Vec<usize>, Error> {
@@ -123,7 +128,9 @@ impl Plan {
         .ok_or_else(|| issue(&format!("missing target for role '{role}'")))?;
       let i = self.index(id, target)?;
       let layer = &scene.layers[i];
-      if !c.property.compatible(Some(layer)) {
+      if !c.property.compatible(Some(layer))
+        || (c.property.needs_space(false) && project.get(id)?.object.lighting().is_none())
+      {
         return Err(issue(&format!(
           "cannot drive {:?} on layer '{target}'",
           c.property
@@ -134,6 +141,7 @@ impl Plan {
           let extent = match c.property {
             Property::Width => Some(layer.transform.width),
             Property::Height => Some(layer.transform.height),
+            Property::Depth => Some(layer.transform.depth),
             _ => None,
           };
           if extent.is_some_and(|base| k.value * base > 1e7 || k.value * base <= 0.) {
@@ -155,7 +163,13 @@ impl Plan {
     Ok(indices)
   }
 
-  fn constraints(&mut self, id: &Id, scene: &Scene2D, drivers: &Drivers) -> Result<(), Error> {
+  fn constraints(
+    &mut self,
+    id: &Id,
+    scene: &Stage,
+    drivers: &Drivers,
+    spatial: bool,
+  ) -> Result<(), Error> {
     let mut parents = vec![vec![]; self.nodes.len()];
     let conflict = |i: usize| {
       invalid(
@@ -177,7 +191,7 @@ impl Plan {
     };
     for (k, link) in scene.rig.constraints.iter().enumerate() {
       let resolve = |a: &Anchor| -> Result<usize, Error> {
-        unit_square(id, a.uv)?;
+        a.check_position(id, spatial)?;
         self.index(id, &a.layer)
       };
       match link {
@@ -207,6 +221,9 @@ impl Plan {
           let i = self.index(id, layer)?;
           parents[i].push(resolve(target)?);
           driven(i, Property::Rotation)?;
+          if spatial {
+            driven(i, Property::Yaw)?;
+          }
           let node = &mut self.nodes[i];
           if node.aim.replace(k).is_some() || node.arm.is_some() {
             return Err(conflict(i));
@@ -233,6 +250,14 @@ impl Plan {
           for i in [a, b] {
             for p in [Property::X, Property::Y, Property::Rotation] {
               driven(i, p)?;
+            }
+            if spatial {
+              driven(i, Property::Pitch)?;
+              driven(i, Property::Yaw)?;
+              let transform = scene.layers[i].transform;
+              if transform.pitch != 0. || transform.yaw != 0. {
+                return Err(invalid(id, "two-bone IK uses the XY plane"));
+              }
             }
             let node = &mut self.nodes[i];
             if node.arm.replace(k).is_some() || node.attachment.is_some() || node.aim.is_some() {

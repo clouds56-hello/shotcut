@@ -1,0 +1,230 @@
+use review_core::*;
+use serde_json::{Value, json};
+
+fn id(s: &str) -> Id {
+  s.parse().unwrap()
+}
+fn edits(items: Value) -> Vec<Edit> {
+  serde_json::from_value(items).unwrap()
+}
+
+fn setup() -> Project {
+  let size = json!({"width":800,"height":500});
+  let d = Time::seconds(4);
+  let full = json!({"start":Time::ZERO,"duration":d});
+  Project::default().edit(&edits(json!([
+    {"op":"create","id":"solid","name":"Enclosure","object":{"kind":"geometry","shape":"box"}},
+    {"op":"create","id":"video","name":"Ridge","object":{"kind":"media","path":"ridge.mov","media":{"kind":"video","size":size,"duration":Time::seconds(10),"has_audio":false}}},
+    {"op":"create","id":"logo","name":"Lift","object":{"kind":"clip","source":"video","span":{"start":Time::seconds(2),"duration":Time::seconds(7)}}},
+    {"op":"create","id":"space","name":"Platform","object":{"kind":"scene_3d","size":size,"duration":d,
+      "layers":[
+       {"id":"base","source":"solid","span":full,"offset":Time::seconds(1),"material":{"texture":"logo","albedo":[0.6,0.8,1.0]},
+        "transform":{"width":180,"height":240,"depth":100,"x":90,"y":10,"z":120,"pitch":8,"rotation":12},
+        "motion":{"kind":"inline","animation":{"duration":d,"channels":[{"property":"yaw","keys":[{"at":Time::ZERO,"value":0},{"at":d,"value":120}]}]}}},
+       {"id":"lamp","source":"solid","span":full,"transform":{"x":15,"z":10,"pitch":-22,"yaw":14,"rotation":-10,"width":40,"height":35,"depth":50}}
+      ],
+      "rig":{"constraints":[{"kind":"parent","layer":"lamp","target":{"layer":"base","uv":[0.5,0],"depth":1}}]},
+      "lighting":{"ambient":[0.1,0.1,0.2],"lights":[{"id":"rim","color":[0.7,0.8,1.0],"source":{"kind":"point","position":[150,220,-300],"radius":240}}]}}},
+    {"op":"create","id":"take","name":"Across the platform","object":{"kind":"shot","size":size,"duration":Time::seconds(3),"offset":Time::seconds(1),"source":"space",
+      "camera":{"pitch":23,"yaw":-34,"roll":-9,"projection":{"kind":"perspective","distance":760},"lens":{"aperture":60,"focus_distance":760}},
+      "tracking":{"target":{"layer":"base","depth":1},"screen":[0.66,0.43]},
+      "focus_target":{"layer":"lamp","depth":1}}},
+    {"op":"create","id":"film","name":"Arrival","object":{"kind":"sequence","size":size,"frame_duration":{"ticks":1,"scale":24},"shots":[{"id":"start","shot":"take"}]}}
+  ]))).unwrap()
+}
+
+fn close(a: f64, b: f64) {
+  assert!((a - b).abs() < 1e-8, "{a} differs from {b}");
+}
+
+#[test]
+fn tracking_and_focus_use_the_oriented_anchor_on_the_correct_trimmed_frame() {
+  let p = setup();
+  let data = serde_json::to_vec(&p).unwrap();
+  let p2: Project = serde_json::from_slice(&data).unwrap();
+  assert_eq!(p, p2);
+  for n in [0, 1, 2, 0] {
+    let at = Time::seconds(n);
+    let frame = p.frame(&id("film"), at).unwrap();
+    let pic = &frame.picture;
+    let cam = pic.camera;
+    let pose = p.scene_pose(&id("space"), Time::seconds(n + 1)).unwrap();
+    let base = pose.get(&id("base")).unwrap().world;
+    let lamp = pose.get(&id("lamp")).unwrap();
+    close(base.yaw, (n + 1) as f64 * 30.);
+    let target = base.point3([0.5, 0.5, 1.]);
+    let front = lamp.world.point3([0.5, 0.5, 1.]);
+    let [u, v] = cam.project(target, pic.content.size(), pic.size).unwrap();
+    close(u, 0.66);
+    close(v, 0.43);
+    close(cam.lens.unwrap().focus_distance, 760. - cam.local(front)[2]);
+    let hinge = base.point3([0.5, 0., 1.]);
+    let parent_axes = base.axes();
+    let corner = lamp.animated.point3([1., 0., 1.]);
+    let actual = lamp.world.point3([1., 0., 1.]);
+    for i in 0..3 {
+      close(cam.world(cam.local(target))[i], target[i]);
+      close(
+        actual[i],
+        hinge[i]
+          + corner[0] * parent_axes[0][i] / base.width
+          + corner[1] * parent_axes[1][i] / base.height
+          + corner[2] * parent_axes[2][i] / base.depth,
+      );
+    }
+    let samples = frame.sources();
+    assert_eq!(samples.len(), 1);
+    assert_eq!(samples[0].at, Time::seconds(n + 4));
+    assert_eq!(samples[0].media, id("video"));
+    assert_eq!(samples[0].clip.as_ref(), Some(&id("logo")));
+  }
+  let runs = p.occurrences(&id("video")).unwrap();
+  assert_eq!(runs.len(), 1);
+  assert_eq!(runs[0].layers, vec![id("base")]);
+  assert_eq!(runs[0].offset, Time::seconds(4));
+  assert_eq!(p.occurrences(&id("solid")).unwrap().len(), 2);
+  assert_eq!(p.affected_by([id("video")]).len(), 5);
+}
+
+#[test]
+fn geometry_and_light_changes_are_explicit_and_bad_spatial_dependencies_are_atomic() {
+  let p = setup();
+  let edited=p.edit(&edits(json!([
+    {"op":"set_material","id":"space","layer":"lamp","material":{"texture":"logo","unlit":true}},
+    {"op":"set_lighting","id":"space","lighting":{"ambient":[0,0,0],"lights":[]}},
+    {"op":"set_motion","id":"take","motion":{"kind":"inline","animation":{"duration":Time::seconds(3),"channels":[
+      {"property":"yaw","keys":[{"at":Time::ZERO,"value":-30},{"at":Time::seconds(2),"value":20}]},
+      {"property":"z","keys":[{"at":Time::ZERO,"value":90}]}
+    ]}}}
+  ]))).unwrap();
+  let pic = edited.picture(&id("take"), Time::seconds(1)).unwrap();
+  close(pic.camera.yaw, -5.);
+  assert_eq!(pic.sources().len(), 2);
+  assert_eq!(p.occurrences(&id("logo")).unwrap().len(), 1);
+  assert_eq!(edited.occurrences(&id("logo")).unwrap().len(), 2);
+  let snapshot = serde_json::to_vec(&p).unwrap();
+  for (change, reason) in [
+    (
+      json!({"op":"set_material","id":"space","layer":"lamp","material":{"texture":"space"}}),
+      "cycle",
+    ),
+    (
+      json!({"op":"set_material","id":"space","layer":"base","material":{"texture":"solid"}}),
+      "visual",
+    ),
+    (
+      json!({"op":"set_material","id":"space","layer":"lamp","material":{"albedo":[-1,0,0]}}),
+      "albedo",
+    ),
+    (
+      json!({"op":"set_lighting","id":"take","lighting":{"lights":[]}}),
+      "3D scene",
+    ),
+    (
+      json!({"op":"set_lighting","id":"space","lighting":{"lights":[{"id":"key","source":{"kind":"directional","toward":[0,0,0]},"color":[1,1,1]}]}}),
+      "invalid light",
+    ),
+    (
+      json!({"op":"set_lens","id":"take","lens":{"aperture":1,"focus_distance":100},"target":{"layer":"lamp","depth":-0.1}}),
+      "anchor depth",
+    ),
+    (
+      json!({"op":"create","id":"flat","name":"Invalid","object":{"kind":"scene_2d","size":{"width":100,"height":100},"duration":Time::seconds(1),"layers":[
+        {"id":"solid","source":"solid","span":{"start":Time::ZERO,"duration":Time::seconds(1)},"transform":{"width":10,"height":10}}
+      ]}}),
+      "3D scene",
+    ),
+  ] {
+    let e = p
+      .edit(&edits(
+        json!([{"op":"rename","id":"film","name":"No change"},change]),
+      ))
+      .unwrap_err()
+      .to_string();
+    assert!(e.contains(reason), "{e}");
+  }
+  assert_eq!(snapshot, serde_json::to_vec(&p).unwrap());
+}
+
+#[test]
+fn invalid_mesh_data_is_rejected_before_rendering() {
+  let v = |x: f32, y: f32| json!({"position":[x,y,0.]});
+  let change = |verts: Value, face: Value| {
+    edits(
+      json!([{"op":"create","id":"mesh","name":"Wing","object":{"kind":"geometry","shape":"indexed","vertices":verts,"triangles":[face]}}]),
+    )
+  };
+  let good = json!([v(0., 0.), v(1., 0.), v(0., 1.)]);
+  let tri = json!([0, 1, 2]);
+  let p = Project::default()
+    .edit(&change(good.clone(), tri.clone()))
+    .unwrap();
+  let mesh = id("mesh");
+  let content = p.source_at(&mesh, Time::ZERO).unwrap();
+  let payload = serde_json::to_string(&content).unwrap();
+  assert!(!payload.contains("vertices") && payload.contains("mesh"));
+  for (vertices, indices) in [
+    (good.clone(), json!([0, 1, 3])),
+    (good.clone(), json!([0, 1, 0])),
+    (json!([v(1., 1.), v(0., 0.), v(2., 2.)]), tri.clone()),
+    (
+      json!([v(0.,0.),v(1.,0.),{"position":[0,1,0],"normal":[0,0,0]}]),
+      tri,
+    ),
+  ] {
+    assert!(Project::default().edit(&change(vertices, indices)).is_err());
+  }
+  let mut extra = serde_json::to_value(&setup().get(&id("space")).unwrap().object).unwrap();
+  extra["camera"] = json!({"yaw":25});
+  assert!(serde_json::from_value::<Object>(extra).is_err());
+}
+
+#[test]
+fn instance_bounds_follow_local_pivots_and_fresh_geometry_across_edits() {
+  let p=setup().edit(&edits(json!([
+    {"op":"create","id":"model","name":"Offset mesh","object":{"kind":"geometry","shape":"indexed",
+      "vertices":[{"position":[3,1,-1]},{"position":[3,2,1]},{"position":[5,2,0]}],"triangles":[[0,1,2]]}},
+    {"op":"create","id":"prop","name":"Sign","object":{"kind":"scene_3d","size":{"width":200,"height":100},"duration":Time::seconds(1),
+      "layers":[{"id":"rim","source":"model","span":{"start":Time::ZERO,"duration":Time::seconds(1)},
+        "transform":{"width":4,"height":8,"depth":3,"x":-16,"y":-12,"z":15}}]}},
+    {"op":"create","id":"assembly","name":"Whole set","object":{"kind":"scene_3d","size":{"width":200,"height":100},"duration":Time::seconds(1),
+      "layers":[{"id":"hero","source":"prop","span":{"start":Time::ZERO,"duration":Time::seconds(1)},
+        "transform":{"width":400,"height":100,"depth":3,"yaw":90,"x":5}}]}}
+  ]))).unwrap();
+  let bounds = |project: &Project| {
+    let Content::Scene { layers, .. } = project.source_at(&id("assembly"), Time::ZERO).unwrap()
+    else {
+      panic!("missing assembly")
+    };
+    layers[0].inspection_box()
+  };
+  let t = bounds(&p);
+  close(t.x, 50.);
+  close(t.y, 0.);
+  close(t.z, 0.);
+  close(t.width, 16.);
+  close(t.height, 8.);
+  close(t.depth, 18.);
+  let changed = p
+    .edit(&edits(
+      json!([{"op":"replace","id":"model","object":{"kind":"geometry","shape":"box"}}]),
+    ))
+    .unwrap();
+  let second = bounds(&changed);
+  close(second.width, 8.);
+  close(second.z, 32.);
+  assert_eq!(bounds(&p), t);
+  let index = SourceIndex::new(&p);
+  let query = SearchTerms::new("scene 3D rim");
+  let hits = index.find(&query).collect::<Vec<_>>();
+  assert!(
+    hits
+      .iter()
+      .any(|entry| entry.id == &id("prop") && entry.kind == SourceKind::Scene3D)
+  );
+  assert!(
+    hits
+      .iter()
+      .any(|entry| entry.id == &id("space") && entry.kind == SourceKind::Scene3D)
+  );
+}

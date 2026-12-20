@@ -5,6 +5,7 @@ edition.workspace = true
 publish.workspace = true
 
 [dependencies]
+euclid.workspace = true
 serde.workspace = true
 thiserror.workspace = true
 unicode-normalization = "0.1"

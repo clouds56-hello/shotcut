@@ -14,16 +14,25 @@ pub struct Observer {
   pub zoom: f64,
   /// Optional inspection center in scene units. Never changes the taking lens.
   pub focus: Option<Transform>,
+  /// A source asset has no filmed viewpoint.
+  pub include_camera: bool,
 }
 
 impl Default for Observer {
   fn default() -> Self {
     Self {
-      yaw: 33.,
+      yaw: -33.,
       pitch: 12.,
       zoom: 1.,
       focus: None,
+      include_camera: true,
     }
+  }
+}
+
+impl Observer {
+  pub fn valid(self) -> bool {
+    self.yaw.abs() <= 180. && self.pitch.abs() <= 90. && (0.1..=8.).contains(&self.zoom)
   }
 }
 
@@ -31,6 +40,7 @@ impl Default for Observer {
 /// rectangle illustrates the beam. Perspective rays meet at the eye.
 #[derive(Clone, Debug)]
 pub struct Guides {
+  pub include_camera: bool,
   pub eye: Point,
   pub gate: Outline,
   pub rear: Option<Outline>,
@@ -40,6 +50,7 @@ pub struct Guides {
   pub target: Option<Point>,
   pub links: Vec<GuideLink>,
   pub layers: Vec<GuideLayer>,
+  pub lights: Vec<GuideLight>,
 }
 
 #[derive(Clone, Debug)]
@@ -47,6 +58,16 @@ pub struct GuideLayer {
   pub scene: Id,
   pub layer: Id,
   pub outline: Outline,
+  pub back: Option<Outline>,
+}
+
+#[derive(Clone, Debug)]
+pub struct GuideLight {
+  pub id: Id,
+  pub color: [f32; 3],
+  pub center: Point,
+  /// Directional lights include the tip of an arrow. Point lights have a fixed location.
+  pub tip: Option<Point>,
 }
 
 #[derive(Clone, Debug)]
@@ -72,20 +93,21 @@ fn dot(v: [f64; 3], axis: [f64; 3]) -> f64 {
 
 impl Orbit {
   pub(crate) fn new(p: &Picture, target: Size, pose: Observer) -> Result<(Self, Guides)> {
-    ensure!(
-      pose.yaw.abs() <= 85. && pose.pitch.abs() <= 80. && (0.1..=8.).contains(&pose.zoom),
-      "observer outside supported range"
-    );
+    ensure!(pose.valid(), "observer outside supported range");
     ensure!(
       target.width > 0 && target.height > 0,
       "empty observer surface"
     );
     let cam = p.camera;
-    let (sy, cy) = pose.yaw.to_radians().sin_cos();
-    let (sp, cp) = pose.pitch.to_radians().sin_cos();
+    let [right, down, _] = review_core::Camera {
+      yaw: pose.yaw,
+      pitch: pose.pitch,
+      ..Default::default()
+    }
+    .axes();
     let mut map = Self {
-      right: [cy, 0., sy],
-      down: [sy * sp, cp, -cy * sp],
+      right,
+      down,
       origin: [0.; 2],
       scale: [1.; 2],
     };
@@ -93,7 +115,7 @@ impl Orbit {
     let (w, h) = (f64::from(size.width), f64::from(size.height));
     let (sw, sh) = (f64::from(p.size.width), f64::from(p.size.height));
     let fit = cam.fit(size, p.size);
-    let (s, c) = cam.roll.to_radians().sin_cos();
+    let [_, _, back] = cam.axes();
     let depth = match cam.projection {
       Projection::Perspective { distance } => distance,
       // Orthographic rays have no finite eye. A short section of the
@@ -103,11 +125,11 @@ impl Orbit {
     let corners = [[-1., -1.], [1., -1.], [1., 1.], [-1., 1.]];
     let gate = corners.map(|[a, b]| {
       let (x, y) = (sw * a * 0.5 / fit, sh * b * 0.5 / fit);
-      [cam.x + x * c - y * s, cam.y + x * s + y * c, 0.]
+      cam.world([x, y, 0.])
     });
     let rear = matches!(cam.projection, Projection::Orthographic)
-      .then(|| gate.map(|[x, y, _]| [x, y, depth]));
-    let eye = [cam.x, cam.y, depth];
+      .then(|| gate.map(|point| std::array::from_fn(|i| point[i] + back[i] * depth)));
+    let eye = cam.world([0., 0., depth]);
     let focal_plane = cam.lens.map(|lens| {
       let t = lens.focus_distance / depth;
       gate.map(|corner| std::array::from_fn(|i| eye[i] + (corner[i] - eye[i]) * t))
@@ -117,10 +139,10 @@ impl Orbit {
     for position in corners
       .map(|[x, y]| [x * w * 0.6, y * h * 0.6, 0.])
       .into_iter()
-      .chain(gate)
-      .chain(rear.into_iter().flatten())
-      .chain([eye])
-      .chain(p.target)
+      .chain(pose.include_camera.then_some(gate).into_iter().flatten())
+      .chain(rear.filter(|_| pose.include_camera).into_iter().flatten())
+      .chain(pose.include_camera.then_some(eye))
+      .chain(p.target.filter(|_| pose.include_camera))
     {
       let xy = map.raw(position);
       for i in 0..2 {
@@ -130,7 +152,7 @@ impl Orbit {
     }
     let (tw, th) = (f64::from(target.width), f64::from(target.height));
     let scale = if let Some(part) = pose.focus {
-      let extent = part.width.hypot(part.height);
+      let extent = part.width.hypot(part.height).hypot(part.depth);
       ensure!(
         extent.is_finite()
           && extent > 0.
@@ -146,6 +168,7 @@ impl Orbit {
     } * pose.zoom;
     map.scale = [scale / tw, scale / th];
     let guides = Guides {
+      include_camera: pose.include_camera,
       eye: map.point(eye),
       gate: gate.map(|v| map.point(v)),
       rear: rear.map(|r| r.map(|v| map.point(v))),
@@ -154,12 +177,23 @@ impl Orbit {
       target: p.target.map(|at| map.point(at)),
       links: vec![],
       layers: vec![],
+      lights: vec![],
     };
     Ok((map, guides))
   }
 
   fn raw(&self, v: [f64; 3]) -> [f64; 2] {
     [dot(v, self.right), dot(v, self.down)]
+  }
+
+  pub(crate) fn clip(&self, v: [f64; 3]) -> [f64; 3] {
+    let xy = self.raw(v);
+    let normal = euclid::default::Vector3D::from(self.right).cross(self.down.into());
+    [
+      2. * (xy[0] - self.origin[0]) * self.scale[0],
+      -2. * (xy[1] - self.origin[1]) * self.scale[1],
+      dot(v, normal.to_array()),
+    ]
   }
 
   pub(crate) fn point(&self, v: [f64; 3]) -> Point {

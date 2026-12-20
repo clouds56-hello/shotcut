@@ -59,3 +59,11 @@ cargo run -p review-demo -- --motion local/twin-tracks
 ```
 
 Open `take.changes` in the new directory. At seven seconds, choose Scene, expand a body part in Layers and press F to follow it. Press G to hide the guides. Inspect either motion cue to compare two performances of the same movement. The `assembly` checkpoint uses a fixed camera and shallower knee bends. The `follow` checkpoint changes both riders and tracks the leader through a shot transition. See [motion editing](docs/agent.md#animate-a-subject-and-track-a-point) and [pose inspection](docs/review.md#inspect-a-moving-subject).
+
+## Inspect a miniature from three cameras
+
+```sh
+cargo run --release -p review-demo -- --spatial local/blue-hour
+```
+
+Open `take.changes` and seek to four seconds. In History compare `assembly` and `winter`. The second version lights the lodge and focuses on the moving lift. Switch to Scene, expand `lift` and press F. Orbit the selected car, open its source, then follow one of its parts to the underlying model. Escape steps back through the same views. The sequence stays parked. See [spatial editing](docs/agent.md#film-a-spatial-scene), [inspection](docs/review.md#inspect-a-lit-set) and [the rendering path](docs/rendering.md#spatial-surfaces).

@@ -32,6 +32,9 @@ pub enum Property {
   Y,
   Z,
   Rotation,
+  Yaw,
+  Pitch,
+  Depth,
   Opacity,
   Width,
   Height,
@@ -91,9 +94,12 @@ impl Mesh {
 }
 
 impl Property {
+  pub(crate) fn needs_space(self, camera: bool) -> bool {
+    matches!(self, Self::Pitch | Self::Yaw | Self::Depth) || camera && self == Self::Z
+  }
   pub(crate) fn compatible(self, layer: Option<&Layer>) -> bool {
     match self {
-      Self::X | Self::Y => true,
+      Self::X | Self::Y | Self::Z | Self::Pitch | Self::Yaw => true,
       Self::Zoom | Self::Roll | Self::Aperture | Self::FocusDistance => layer.is_none(),
       Self::Deformation => layer.is_some_and(|l| l.mesh.is_some()),
       _ => layer.is_some(),
@@ -127,7 +133,7 @@ impl Animation {
           Property::Aperture => (0.0..=1e7).contains(&value),
           Property::Zoom => (0.0001..=10_000.).contains(&value),
           Property::Opacity | Property::Deformation => (0.0..=1.0).contains(&value),
-          Property::Width | Property::Height => value > 0. && value <= 1e7,
+          Property::Width | Property::Height | Property::Depth => value > 0. && value <= 1e7,
           _ => value.abs() <= 1e7,
         };
         if key.at > self.duration || !valid {
@@ -195,7 +201,13 @@ impl Project {
           "bind named animation channels to scene layers before use",
         ));
       }
-      if !c.property.compatible(layer) {
+      let owner = &self.get(id)?.object;
+      let spatial = match owner {
+        Object::Scene3D(_) => true,
+        Object::Shot(s) if layer.is_none() => self.get(&s.source)?.object.lighting().is_some(),
+        _ => false,
+      };
+      if !c.property.compatible(layer) || (!spatial && c.property.needs_space(layer.is_none())) {
         return Err(invalid(
           id,
           format!("incompatible animation target {:?}", c.property),
@@ -215,6 +227,9 @@ impl Project {
         match channel.property {
           Property::X => camera.x = value,
           Property::Y => camera.y = value,
+          Property::Z => camera.z = value,
+          Property::Pitch => camera.pitch = value,
+          Property::Yaw => camera.yaw = value,
           Property::Roll => camera.roll = value,
           Property::Zoom => camera.zoom = value,
           Property::FocusDistance => {
@@ -248,6 +263,9 @@ impl Project {
           Property::Y => transform.y = value,
           Property::Z => transform.z = value,
           Property::Rotation => transform.rotation = value,
+          Property::Pitch => transform.pitch = value,
+          Property::Yaw => transform.yaw = value,
+          Property::Depth => transform.depth = value,
           Property::Width => transform.width = value,
           Property::Height => transform.height = value,
           Property::Opacity => opacity = value,

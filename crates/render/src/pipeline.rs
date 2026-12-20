@@ -27,7 +27,7 @@ impl Pipeline {
   pub fn new(gpu: &Gpu, output: bool) -> Self {
     let device = &gpu.device;
     let format: Format = if output { SRGB } else { LINEAR };
-    let shader = device.create_shader_module(wgpu::include_wgsl!("picture.wgsl"));
+    let shader = gpu.image_shader("plane shading", include_str!("picture.wgsl"));
     let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
       mag_filter: wgpu::FilterMode::Linear,
       min_filter: wgpu::FilterMode::Linear,

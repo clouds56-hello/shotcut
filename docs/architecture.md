@@ -48,6 +48,14 @@ A scene contains no taking camera. A shot owns projection, lens, pose, focus and
 
 A shot first produces a two-dimensional composite. Process that image in order. Interleave image effects with screen-space artwork or titles so a title placed after a blur stays sharp. A sequence combines shot outputs, transitions and cross-shot overlays. Keep final output effects explicit. Show framing guides, selections, comparison dividers and observer aids only in Review.
 
+### Spatial stage and evaluated geometry
+
+A scene has no taking camera. Both kinds share a stage with a size, duration, timed layers and motion rig. A Scene3D adds lighting and allows solid geometry, depth extents and rotations around the X and Y axes. A Scene2D keeps the cheaper planar path, even with a perspective shot or a depth-of-field pass. References to a Scene2D inside a Scene3D contribute their transformed planes. Spatial nesting preserves the parent's camera. To use the projected result in a flat cut, film the stage, create a clip of that shot and place the clip like any other picture.
+
+Geometry is an independent reusable asset with positions, UV coordinates and triangles, or a built-in solid. A layer places an instance of the asset and supplies material and an optional visual texture. A reference to a rendered file from a 3D package stays an ordinary image or timed video. Reconnecting a folder rebinds the shared input. The editor can move, light and film a mesh. It cannot recover the original geometry or lights from an already rendered picture.
+
+The camera's reference point is in scene units. At zero angles the camera looks down negative Z. Positive X goes right and Y goes down. Yaw and pitch orbit the reference point, roll turns the gate. Each perspective vertex keeps its own homogeneous W through rasterization. Use per-sample depth tests for solid surfaces and preserve coverage for cutouts. Spatial focus moves the eye around the entrance pupil while keeping the designated plane fixed. An external observer uses an independent projection and shows the taking camera, beam, focus and selected subject without changing authored state.
+
 ### Time, animation and sound
 
 Map sequence time to each active shot, shot time to scene time, then placement time to clip and source time. Transitions can sample two shots simultaneously. Use exact time values, half-open ranges and explicit frame rates. Round at frame or audio sample selection. Preserve the actual timestamps of variable-rate media. Seeking, stepping, playback and export must agree at boundaries. A hold and a speed ramp belong to the relevant mapping.

@@ -36,7 +36,21 @@ pub enum Content {
     input: Sample,
     size: Size,
   },
+  Geometry {
+    asset: Id,
+    // Indexed buffers remain available via the object API. A frame response
+    // carries the stable asset reference instead of every vertex.
+    #[serde(skip)]
+    geometry: Arc<Geometry>,
+    #[serde(skip)]
+    bounds: Bounds3,
+    material: Material,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    texture: Option<Box<Content>>,
+  },
   Scene {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    lighting: Option<Lighting>,
     scene: Id,
     at: Time,
     size: Size,
@@ -85,6 +99,10 @@ impl Content {
   pub fn size(&self) -> Size {
     match self {
       Self::Media { size, .. } | Self::Scene { size, .. } => *size,
+      Self::Geometry { .. } => Size {
+        width: 1,
+        height: 1,
+      },
       Self::Filmed { picture, .. } => picture.size,
     }
   }
@@ -92,6 +110,11 @@ impl Content {
   fn collect<'a>(&'a self, inputs: &mut Vec<&'a Sample>) {
     match self {
       Self::Media { input, .. } => inputs.push(input),
+      Self::Geometry { texture, .. } => {
+        if let Some(t) = texture {
+          t.collect(inputs)
+        }
+      }
       Self::Scene { layers, .. } => {
         for layer in layers {
           layer.content.collect(inputs)
@@ -213,13 +236,20 @@ impl Project {
     if self.duration(id)?.is_some_and(|end| at >= end) {
       return Err(invalid(id, "outside source duration"));
     }
+    if let Object::Geometry(geometry) = &self.get(id)?.object {
+      return Ok(geometry.preview(id, at, self.bounds[id]));
+    }
     if !matches!(
       &self.get(id)?.object,
-      Object::Media(_) | Object::Title(_) | Object::Scene2D(_) | Object::Clip(_)
+      Object::Media(_)
+        | Object::Title(_)
+        | Object::Scene2D(_)
+        | Object::Scene3D(_)
+        | Object::Clip(_)
     ) {
       return Err(invalid(
         id,
-        "expected visual media, a title, a clip or a scene",
+        "expected visual media, a title, geometry, a clip or a scene",
       ));
     }
     Evaluator::new(self).content(id, at)
@@ -374,12 +404,24 @@ impl<'a> Evaluator<'a> {
     if opacity == 0. {
       return Ok(None);
     }
+    let time = layer.offset.plus(local)?;
+    let mut content = self.content(&layer.source, time)?;
+    if let Content::Geometry {
+      material, texture, ..
+    } = &mut content
+      && let Some(surface) = &layer.material
+    {
+      *material = surface.clone();
+      if let Some(source) = &surface.texture {
+        *texture = Some(Box::new(self.content(source, time)?));
+      }
+    }
     Ok(Some(Plane {
       layer: layer.id.clone(),
       transform,
       opacity,
       mesh,
-      content: self.content(&layer.source, layer.offset.plus(local)?)?,
+      content,
     }))
   }
 
@@ -402,7 +444,14 @@ impl<'a> Evaluator<'a> {
         };
         Ok(Content::Media { input, size })
       }
-      Object::Scene2D(s) => {
+      Object::Geometry(geometry) => Ok(Content::Geometry {
+        asset: id.clone(),
+        geometry: geometry.clone(),
+        bounds: self.project.bounds[id],
+        material: Material::default(),
+        texture: None,
+      }),
+      Object::Scene2D(s) | Object::Scene3D(Scene3D { stage: s, .. }) => {
         let posed = if s.rig.is_empty() {
           self.poses.get(&(id.clone(), at)).cloned()
         } else {
@@ -422,6 +471,7 @@ impl<'a> Evaluator<'a> {
             .unwrap_or(std::cmp::Ordering::Equal)
         });
         Ok(Content::Scene {
+          lighting: self.project.get(id)?.object.lighting().cloned(),
           scene: id.clone(),
           at,
           size: s.size,

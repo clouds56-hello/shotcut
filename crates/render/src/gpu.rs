@@ -66,6 +66,17 @@ impl Pixels {
 }
 
 impl Gpu {
+  pub(crate) fn image_shader(&self, label: &str, source: &str) -> wgpu::ShaderModule {
+    self
+      .device
+      .create_shader_module(wgpu::ShaderModuleDescriptor {
+        label: Some(label),
+        source: wgpu::ShaderSource::Wgsl(
+          format!("{}\n{}", source, include_str!("sample.wgsl")).into(),
+        ),
+      })
+  }
+
   pub(crate) fn new() -> Result<Self> {
     let instance = wgpu::Instance::default();
     let adapter =
@@ -108,6 +119,16 @@ impl Gpu {
   }
 
   pub(crate) fn texture(&self, size: Size, format: Format, usage: Uses) -> Result<Texture> {
+    self.multisample(size, format, usage, 1)
+  }
+
+  pub(crate) fn multisample(
+    &self,
+    size: Size,
+    format: Format,
+    usage: Uses,
+    samples: u32,
+  ) -> Result<Texture> {
     self.check_size(size)?;
     Ok(self.device.create_texture(&wgpu::TextureDescriptor {
       label: Some("review frame"),
@@ -117,7 +138,7 @@ impl Gpu {
         depth_or_array_layers: 1,
       },
       mip_level_count: 1,
-      sample_count: 1,
+      sample_count: samples,
       dimension: wgpu::TextureDimension::D2,
       format,
       usage,

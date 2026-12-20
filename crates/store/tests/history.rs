@@ -232,7 +232,7 @@ fn deleting_and_recreating_an_object_cannot_leave_an_unreadable_overlay() {
   let replacement = Edit::Create {
     id: id("a"),
     name: "Scene".into(),
-    object: Object::Scene2D(review_core::Scene2D {
+    object: Object::Scene2D(review_core::Stage {
       rig: Default::default(),
       size: Size {
         width: 100,

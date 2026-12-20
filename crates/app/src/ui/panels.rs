@@ -3,6 +3,7 @@ mod history;
 mod inputs;
 mod rig;
 mod shots;
+mod spatial;
 
 use super::*;
 use crate::preview::Tile;
@@ -10,7 +11,7 @@ use std::{cell::RefCell, collections::BTreeSet, rc::Rc};
 
 /// Show the selected layer in long inspectors once, then leave scrolling
 /// under the reviewer's control as time or an agent edit changes the pose.
-#[derive(Default)]
+#[derive(Default, Clone)]
 pub struct InspectorScroll {
   handle: gpui::ScrollHandle,
   requested: Rc<std::cell::Cell<bool>>,
@@ -50,13 +51,25 @@ impl InspectorScroll {
   }
 }
 
+/// GPUI tracks a scroll handle per open input. Sharing one handle would
+/// leak a deeply scrolled parent's offset into a much shorter child.
+#[derive(Default)]
+pub struct SourceScrolls(RefCell<std::collections::VecDeque<(Id, InspectorScroll)>>);
+
 impl Review {
-  pub fn detail_scroll(&self) -> &InspectorScroll {
-    if self.model.source.is_none() {
-      &self.shot_scroll
+  pub fn detail_scroll(&self) -> InspectorScroll {
+    let Some(id) = &self.model.source else {
+      return self.shot_scroll.clone();
+    };
+    let mut items = self.source_scrolls.0.borrow_mut();
+    let scroll = if let Some(i) = items.iter().position(|(key, _)| key == id) {
+      items.remove(i).unwrap().1
     } else {
-      &self.source_scroll
-    }
+      InspectorScroll::default()
+    };
+    items.push_front((id.clone(), scroll.clone()));
+    items.truncate(65);
+    scroll
   }
 }
 
@@ -66,11 +79,15 @@ impl Review {
 pub struct InspectorThumbnails {
   visible: Rc<RefCell<BTreeSet<Tile>>>,
   scheduled: BTreeSet<Tile>,
+  #[cfg(feature = "visual-tests")]
+  links: Rc<RefCell<std::collections::BTreeMap<&'static str, [f32; 2]>>>,
 }
 
 impl InspectorThumbnails {
   pub(super) fn begin_frame(&self) {
     self.visible.borrow_mut().clear();
+    #[cfg(feature = "visual-tests")]
+    self.links.borrow_mut().clear();
   }
 
   fn observe(&self, tile: Tile, thumbnail: Div) -> Div {
@@ -79,6 +96,31 @@ impl InspectorThumbnails {
       let clip = window.content_mask().bounds;
       if children.iter().any(|bounds| clip.intersects(bounds)) {
         visible.borrow_mut().insert(tile.clone());
+      }
+    })
+  }
+
+  #[cfg(feature = "visual-tests")]
+  pub fn status(&self, preview: &crate::preview::Preview) -> serde_json::Value {
+    let visible = self.visible.borrow();
+    let ready = visible
+      .iter()
+      .filter(|tile| matches!(preview.tile(tile), Some(Ok(_))))
+      .count();
+    serde_json::json!({"visible":visible.len(),"ready":ready,"links":*self.links.borrow()})
+  }
+
+  #[cfg(feature = "visual-tests")]
+  fn tracked_label(&self, key: &'static str, label: Div) -> Div {
+    let links = self.links.clone();
+    label.on_children_prepainted(move |children, w, _| {
+      if let Some(bounds) = children.first() {
+        let center = bounds.center();
+        if w.content_mask().bounds.contains(&center) {
+          links
+            .borrow_mut()
+            .insert(key, [center.x.into(), center.y.into()]);
+        }
       }
     })
   }
@@ -139,6 +181,8 @@ pub(super) fn kind(obj: &Object) -> (Icon, &'static str) {
       MediaKind::Audio { .. } => (Icon::Music, "Audio"),
     },
     Object::Scene2D(_) => (Icon::Layers, "Scene 2D"),
+    Object::Scene3D(_) => (Icon::Scene, "Scene 3D"),
+    Object::Geometry(_) => (Icon::Scene, "Geometry"),
     Object::Animation(_) => (Icon::Animation, "Animation"),
     Object::Title(_) => (Icon::Title, "Title"),
     Object::Clip(_) => (Icon::Shot, "Clip"),
@@ -242,6 +286,9 @@ impl Review {
       .get(id)
       .map(|e| kind(&e.object).0)
       .unwrap_or(Icon::Image);
+    let caption = txt(name.clone(), TEXT, 12.);
+    #[cfg(feature = "visual-tests")]
+    let caption = self.inspector_thumbnails.tracked_label(key, caption);
     clickable(key, format!("Inspect {name}"))
       .w_full()
       .h(px(31.))
@@ -251,7 +298,7 @@ impl Review {
       .bg(rgb(RAISED))
       .hover(|s| s.bg(rgb(HOVER)))
       .child(image.draw(MINT, 15.))
-      .child(txt(name, TEXT, 12.))
+      .child(caption)
       .child(space())
       .child(Icon::Arrow.draw(DIM, 13.))
       .on_click(cx.listener(move |v, _, w, c| {

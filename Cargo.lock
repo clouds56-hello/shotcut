@@ -4484,6 +4484,7 @@ dependencies = [
 name = "review-core"
 version = "0.2.0"
 dependencies = [
+ "euclid",
  "serde",
  "serde_json",
  "thiserror 2.0.21",
@@ -4530,6 +4531,7 @@ version = "0.2.0"
 dependencies = [
  "anyhow",
  "bytemuck",
+ "euclid",
  "pollster 1.0.3",
  "review-core",
  "wgpu 30.0.2",
