@@ -3,7 +3,7 @@
 use anyhow::{Context, Result, ensure};
 use gpui::UniformListScrollHandle;
 use review_agent::{ImportItem, Session};
-use review_core::{Id, Object, Project};
+use review_core::{Id, Object, Project, SearchTerms, SearchText};
 use review_media::{Link, LinkState, MediaReport, MediaRoot};
 use review_store::{Actor, Status};
 use serde::Serialize;
@@ -38,26 +38,76 @@ pub struct Listing {
   pub report: MediaReport,
   pub issues: Vec<Id>,
   pub linked: Vec<Id>,
+  paths: Vec<SearchText>,
+  available: Vec<usize>,
 }
 
 impl Listing {
   fn new(report: MediaReport, project: &Project) -> Self {
+    let paths = report
+      .available
+      .iter()
+      .map(|file| SearchText::new(&file.path))
+      .collect();
     let mut list = Self {
       report,
+      paths,
       ..Default::default()
     };
-    for (id, link) in &list.report.sources {
+    list.filter(project, "");
+    list
+  }
+
+  fn filter(&mut self, project: &Project, query: &str) {
+    let terms = SearchTerms::new(query);
+    self.available.clear();
+    self.available.extend(
+      self
+        .paths
+        .iter()
+        .enumerate()
+        .filter_map(|(i, p)| terms.matches(p).then_some(i)),
+    );
+    self.issues.clear();
+    self.linked.clear();
+    for (id, link) in &self.report.sources {
+      let Ok(entry) = project.get(id) else { continue };
+      if !terms.is_empty()
+        && !terms.matches(&SearchText::new(&format!(
+          "{id}\n{}\n{}",
+          entry.name, link.path
+        )))
+      {
+        continue;
+      }
       let items = if link.state.offline() {
-        &mut list.issues
+        &mut self.issues
       } else {
-        &mut list.linked
+        &mut self.linked
       };
       items.push(id.clone());
     }
-    for ids in [&mut list.issues, &mut list.linked] {
-      ids.sort_by_cached_key(|id| project.get(id).unwrap().name.to_lowercase());
+    for ids in [&mut self.issues, &mut self.linked] {
+      ids.sort_by_cached_key(|id| {
+        (
+          project.get(id).unwrap().name.to_lowercase(),
+          self.report.sources[id].path.clone(),
+        )
+      });
     }
-    list
+  }
+
+  pub fn file(&self, index: usize) -> &review_media::MediaFile {
+    &self.report.available[self.available[index]]
+  }
+
+  fn offline(&self) -> impl Iterator<Item = Id> + '_ {
+    self
+      .report
+      .sources
+      .iter()
+      .filter(|(_, link)| link.state.offline())
+      .map(|(id, _)| id.clone())
   }
 
   fn matches_project(&self, p: &Project) -> bool {
@@ -81,7 +131,7 @@ impl Listing {
   pub fn len(&self, group: Group) -> usize {
     match group {
       Group::Issues => self.issues.len(),
-      Group::New => self.report.available.len(),
+      Group::New => self.available.len(),
       Group::Linked => self.linked.len(),
     }
   }
@@ -113,6 +163,8 @@ pub struct MediaFiles {
   pub open: bool,
   pub group: Group,
   pub folder: String,
+  pub query: String,
+  bookmark: Option<(Group, UniformListScrollHandle)>,
   pub listing: Listing,
   pub scroll: UniformListScrollHandle,
   pub visible: std::ops::Range<usize>,
@@ -158,7 +210,8 @@ impl MediaFiles {
       "open":self.open, "group": self.group, "progress":self.progress(),
       "checked":self.checked, "error":self.error, "notice":self.notice,
       "issues":self.listing.issues.len(), "linked":self.listing.linked.len(),
-      "available":self.listing.report.available.len(), "selected":self.selected.len(),
+      "available":self.listing.len(Group::New), "selected":self.selected.len(),
+      "query":self.query, "matches":self.listing.len(self.group), "outside_filter":self.outside_filter(),
       "full":self.full
     })
   }
@@ -170,12 +223,70 @@ impl MediaFiles {
     self.visible = 0..0;
   }
 
-  pub fn visible_files(&self) -> &[review_media::MediaFile] {
-    if !self.open || self.group != Group::New {
-      return &[];
+  pub fn search(&mut self, project: &Project, query: String) {
+    if self.query == query {
+      return;
     }
-    let items = &self.listing.report.available;
-    &items[self.visible.start.min(items.len())..self.visible.end.min(items.len())]
+    if self.query.is_empty() {
+      self.bookmark = Some((self.group, std::mem::take(&mut self.scroll)));
+    }
+    self.query = query;
+    self.visible = 0..0;
+    self.scroll = Default::default();
+    if self.query.is_empty()
+      && let Some((group, scroll)) = self.bookmark.take()
+      && group == self.group
+    {
+      self.scroll = scroll;
+    }
+    self.listing.filter(project, &self.query);
+  }
+
+  pub fn visible_files(&self, show: bool) -> impl Iterator<Item = &str> + Clone {
+    let items = &self.listing.available;
+    let range = if show && self.open && self.group == Group::New {
+      self.visible.start.min(items.len())..self.visible.end.min(items.len())
+    } else {
+      0..0
+    };
+    items[range]
+      .iter()
+      .map(|&i| self.listing.report.available[i].path.as_str())
+  }
+
+  pub fn outside_filter(&self) -> usize {
+    if self.query.is_empty() {
+      return 0;
+    }
+    self
+      .selected
+      .iter()
+      .filter(|path| {
+        self
+          .listing
+          .available
+          .binary_search_by(|&i| self.listing.report.available[i].path.cmp(path))
+          .is_err()
+      })
+      .count()
+  }
+
+  pub fn toggle_matches(&mut self) {
+    if self.progress().is_some() {
+      return;
+    }
+    let paths = self
+      .listing
+      .available
+      .iter()
+      .map(|&i| &self.listing.report.available[i].path);
+    if paths.clone().all(|p| self.selected.contains(p)) {
+      for path in paths {
+        self.selected.remove(path);
+      }
+    } else {
+      self.selected.extend(paths.cloned());
+    }
   }
 
   pub fn set_open(&mut self, open: bool) {
@@ -287,6 +398,7 @@ impl MediaFiles {
       self.notice = None;
     }
     if self.listing.matches_project(project) {
+      self.listing.filter(project, &self.query);
       return;
     }
     self.checked = false;
@@ -311,10 +423,11 @@ impl MediaFiles {
       self.job = None;
       redraw = true;
       match result {
-        Ok(Outcome::Scanned(list)) if list.matches_project(project) => {
+        Ok(Outcome::Scanned(mut list)) if list.matches_project(project) => {
+          list.filter(project, &self.query);
           let mut affected = vec![];
-          affected.extend(self.listing.issues.iter().cloned());
-          affected.extend(list.issues.iter().cloned());
+          affected.extend(self.listing.offline());
+          affected.extend(list.offline());
           self.selected.retain(|path| {
             list
               .report

@@ -39,6 +39,12 @@ Use space to play or pause, left and right to step, and 1, 2 and 3 for the camer
 
 Each shot's filmstrip samples different points of its own time range. Zoom with + or −, scroll along a zoomed timeline and press 0 to fit the entire sequence. Select a library source for its own scrubber. Clip notes mark the local time. Select an occurrence in the inspector to return to that placement. An alpha grid under a transparent asset is for inspection only. The program and movie use an opaque black backing.
 
+## Find an input
+
+Use the magnifying glass or Command-F. The two tabs count matching assets and saved clips. Combine a folder name and part of a file name to distinguish recordings. Search also covers descriptions and timed notes. Select a matching note result to land on its exact clip time. The sequence keeps its own position. Return leaves the filter in place. Escape clears the filter and restores the earlier scroll position.
+
+The media browser has an independent filter for Issues, New and Linked. The selection button toggles all matching new files. Selecting files on another card preserves the earlier choices. The footer reports how many chosen files are outside the current filter. Clear all selections with the adjacent cross. Import applies to the entire selection.
+
 ## Inspector thumbnails
 
 A visible layer or shot reference must retain its own picture when the library closes, changes scope or scrolls away. Check a scene with several transparent images and a clip used by another sequence. Hide the library, switch to history, return and scroll the inspector. A generic icon in place of a visible picture, a stale picture after editing or decoding every usage in the project fails this check. A shared picture should be requested once.

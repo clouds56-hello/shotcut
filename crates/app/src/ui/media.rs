@@ -72,6 +72,7 @@ impl Review {
           .child(strong("Media files", TEXT, 13.))
           .child(txt(files.folder.clone(), SOFT, 11.)),
       )
+      .child(self.find_button(cx))
       .child(button(
         cx,
         "files-refresh",
@@ -131,7 +132,8 @@ impl Review {
       .border_r_1()
       .border_color(rgb(DARK))
       .child(header)
-      .child(tabs);
+      .child(tabs)
+      .children(self.find_bar(cx));
     if let Some(msg) = files.progress() {
       panel = panel.child(section().child(txt(msg, BLUE, 12.)));
     } else if let Some(msg) = &files.error {
@@ -170,16 +172,20 @@ impl Review {
         .size_full(),
       );
     } else if !busy && files.error.is_none() {
-      body = body.child(section().child(detail(match files.group {
-        Group::Issues => "All referenced files are present.",
-        Group::New => {
-          "No new files. Add recordings, sound or pictures to the media folder and refresh."
+      body = body.child(section().child(detail(if !files.query.is_empty() {
+        "No matches in this list. Clear the search or check another tab."
+      } else {
+        match files.group {
+          Group::Issues => "All referenced files are present.",
+          Group::New => {
+            "No new files. Add recordings, sound or pictures to the media folder and refresh."
+          }
+          Group::Linked => "No linked files yet.",
         }
-        Group::Linked => "No linked files yet.",
       })));
     }
     panel = panel.child(body);
-    if files.group == Group::New && count != 0 {
+    if files.group == Group::New && (count != 0 || !files.selected.is_empty()) {
       panel = panel.child(self.import_controls(cx));
     }
     panel
@@ -193,7 +199,7 @@ impl Review {
     let mut thumbnail = None;
     let mut unreadable = false;
     let (name, description, glyph, selected, tooltip) = if new {
-      let file = &list.report.available[index];
+      let file = list.file(index);
       let path = Path::new(&file.path);
       let name = path
         .file_name()
@@ -237,8 +243,7 @@ impl Review {
         None => tile.child(file_icon(&file.path).draw(DIM, 16.)),
       });
       if let Some(parent) = parent {
-        desc.push_str("  ·  ");
-        desc.push_str(parent);
+        desc = format!("{parent}  ·  {desc}");
       }
       (
         name,
@@ -267,6 +272,9 @@ impl Review {
           if matches == 1 { "match" } else { "matches" }
         ));
       }
+      if let Some((folder, _)) = link.path.rsplit_once('/') {
+        desc = format!("{folder}  ·  {desc}");
+      }
       input = Some(id.clone());
       (
         entry.name.clone(),
@@ -283,7 +291,7 @@ impl Review {
     } else {
       SOFT
     };
-    let path = new.then(|| list.report.available[index].path.clone());
+    let path = new.then(|| list.file(index).path.clone());
     column().w_full().h(px(54.)).pb(px(3.)).child(
       clickable(("media-file", index), tooltip)
         .w_full()
@@ -329,18 +337,65 @@ impl Review {
     let enabled = files.progress().is_none();
     let ready = enabled && count > 0;
     let token = self.model.status.token;
+    let n = files.listing.len(Group::New);
+    let outside = files.outside_filter();
+    let all = n > 0 && count - outside == n;
+    let select = if all {
+      "Deselect all matching files"
+    } else {
+      "Select all matching files"
+    };
     section()
+      .when(outside > 0, |s| {
+        s.child(txt(
+          format!("{outside} selected outside this search"),
+          AMBER,
+          11.,
+        ))
+      })
       .child(
-        clickable("full-import", "Save full SHA-256 for every selected file")
-          .gap_2()
+        row()
           .h(px(26.))
-          .child(check(files.full))
-          .child(txt("Full SHA-256", SOFT, 12.))
-          .when(enabled, |el| {
-            el.on_click(cx.listener(|v, _, _, cx| {
-              v.files.full = !v.files.full;
-              cx.notify();
-            }))
+          .gap_1()
+          .child(
+            clickable("full-import", "Save full SHA-256 for every selected file")
+              .gap_2()
+              .h(px(26.))
+              .child(check(files.full))
+              .child(txt("Full SHA-256", SOFT, 12.))
+              .when(enabled, |el| {
+                el.on_click(cx.listener(|v, _, _, cx| {
+                  v.files.full = !v.files.full;
+                  cx.notify();
+                }))
+              }),
+          )
+          .child(space())
+          .when(!enabled || n == 0, |s| {
+            s.child(div().size(px(25.)).flex_none())
+          })
+          .when(enabled && n > 0, |s| {
+            s.child(
+              icon("select-matches", Icon::SelectAll, select, all)
+                .size(px(25.))
+                .on_click(cx.listener(|v, _, _, c| {
+                  v.files.toggle_matches();
+                  c.notify();
+                })),
+            )
+          })
+          .when(!enabled || count == 0, |s| {
+            s.child(div().size(px(25.)).flex_none())
+          })
+          .when(enabled && count > 0, |s| {
+            s.child(
+              icon("clear-selected", Icon::Close, "Clear all selections", false)
+                .size(px(25.))
+                .on_click(cx.listener(|v, _, _, c| {
+                  v.files.selected.clear();
+                  c.notify();
+                })),
+            )
           }),
       )
       .child(

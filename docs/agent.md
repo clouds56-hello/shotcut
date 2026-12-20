@@ -44,6 +44,7 @@ The example exercises an offline image reference. Frame evaluation returns a ren
 | `branch`, `checkpoint` | `name`, `revision` | Create a new reference |
 | `status`, `state` | none | Read a working token and cursor flags, or include the full project |
 | `events` | optional `after` generation | Accepted operations, actors and changed IDs in generation order |
+| `find_sources` | `query`, optional `revision` | Return the searched state and matching assets and clips, including their original paths and any matching clip-local note time |
 | `object`, `uses` | `id` | Read a named object or the IDs that refer to it directly |
 | `occurrences` | `id` | All sequence placements, occupied time ranges, layer paths and source offsets for the object |
 | `cuts` | `sequence` | Ordered placements with exact intervals |
@@ -53,6 +54,8 @@ The example exercises an offline image reference. Frame evaluation returns a ren
 | `undo`, `redo` | `token` | Move one batch through persistent local history |
 | `restore` | `token`, `revision`, `objects` | Restore specified object IDs as an undoable batch |
 | `publish` | `token`, `branch`, `message` | Add a revision, advance the checked branch and reset the working base |
+
+Search terms are case insensitive and Unicode normalized. Each word must occur in the name, ID, relative path, clip description, original source or one matching observation. For example, `{"op":"find_sources","query":"ridge tree line"}` finds the saved selection in First Light. The result includes `from`, `items[].id`, `kind`, `name`, `source`, `path` and `at`. A matching note's `at` is local to the clip. Pass it to the viewer's `inspect_input` or map it to the edit using `occurrences`. No file scan, decode or viewer navigation is involved. An empty query returns the full library in browser order.
 
 Add a `revision` UUID to `state`, `object`, `uses`, `occurrences`, `cuts`, `frame` or `picture` for a read-only historical query. Choose the project with `--project` and the working file with `--working`. Detached editing requires only the working file. Checkout and publication require both. See [file semantics](history.md).
 

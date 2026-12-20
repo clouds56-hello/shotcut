@@ -7,6 +7,7 @@ mod evaluate;
 mod model;
 mod motion;
 mod occurrence;
+mod search;
 mod validate;
 
 pub use clock::{Span, Time, TimeError};
@@ -15,6 +16,7 @@ pub use evaluate::*;
 pub use model::*;
 pub use motion::*;
 pub use occurrence::*;
+pub use search::*;
 
 #[derive(Debug, thiserror::Error, PartialEq)]
 pub enum Error {

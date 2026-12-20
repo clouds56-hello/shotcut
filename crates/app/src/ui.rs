@@ -1,3 +1,5 @@
+pub mod field;
+mod find;
 mod icons;
 mod media;
 mod monitor;
@@ -315,6 +317,9 @@ impl Review {
     }
     if cmd && key == "w" {
       window.remove_window();
+      return;
+    }
+    if self.find_key(key, cmd, window, cx) {
       return;
     }
     let action = match (cmd, key) {

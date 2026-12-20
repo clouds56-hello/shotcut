@@ -51,8 +51,8 @@ impl Session {
     Ok(state)
   }
 
-  pub(crate) fn media_report(&self, revision: Option<Uuid>) -> Result<Value> {
-    let (from, project) = match revision {
+  pub(crate) fn versioned(&self, revision: Option<Uuid>) -> Result<(Origin, Project)> {
+    Ok(match revision {
       Some(revision) => (
         Origin::Revision { revision },
         self.history()?.revision(revision)?,
@@ -66,7 +66,11 @@ impl Session {
           snapshot.project,
         )
       }
-    };
+    })
+  }
+
+  pub(crate) fn media_report(&self, revision: Option<Uuid>) -> Result<Value> {
+    let (from, project) = self.versioned(revision)?;
     Ok(json!({"from": from, "report": self.root()?.report(&project)?}))
   }
 

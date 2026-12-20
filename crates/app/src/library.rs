@@ -2,7 +2,8 @@
 //! thumbnail working set are independent for assets and clips.
 use crate::model::{Model, Scope};
 use gpui::{ScrollStrategy, UniformListScrollHandle};
-use review_core::{Id, Object, Project};
+use review_core::{Id, Project, SearchTerms, SourceIndex, SourceKind, Time};
+use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
 
 #[derive(Default)]
@@ -10,6 +11,7 @@ pub struct Group {
   pub ids: Vec<Id>,
   pub scroll: UniformListScrollHandle,
   pub visible: Range<usize>,
+  bookmark: Option<(UniformListScrollHandle, Option<Id>, usize)>,
 }
 
 impl Group {
@@ -28,6 +30,33 @@ impl Group {
     self.visible = start..(start + len).min(self.ids.len());
   }
 
+  fn refilter(&mut self, empty: bool) {
+    if !empty && self.bookmark.is_none() {
+      let first = self.visible.start;
+      self.bookmark = Some((
+        std::mem::take(&mut self.scroll),
+        self.ids.get(first).cloned(),
+        first,
+      ));
+    }
+    self.scroll = Default::default();
+    self.visible = 0..0;
+  }
+
+  fn restore(&mut self) {
+    if let Some((scroll, id, i)) = self.bookmark.take() {
+      self.scroll = scroll;
+      if let Some(id) = id
+        && let Some(position) = self.ids.iter().position(|k| k == &id)
+        && position != i
+      {
+        self
+          .scroll
+          .scroll_to_item_strict(position, ScrollStrategy::Top);
+      }
+    }
+  }
+
   fn preload(&self) -> Range<usize> {
     // Keep a margin on both sides and change the batch only every few rows.
     const PAGE: usize = 8;
@@ -41,6 +70,10 @@ impl Group {
 pub struct Library {
   pub assets: Group,
   pub clips: Group,
+  index: SourceIndex,
+  pub query: String,
+  pub notes: BTreeMap<Id, Time>,
+  pub ambiguous: BTreeSet<Id>,
   scheduled: Option<(Scope, Range<usize>)>,
 }
 
@@ -53,22 +86,48 @@ impl Library {
   }
 
   pub fn refresh(&mut self, project: &Project) {
+    self.index = SourceIndex::new(project);
+    self.ambiguous.clear();
+    let mut names = BTreeMap::new();
+    for hit in self.index.find(&SearchTerms::default()) {
+      if let Some(other) = names.insert((hit.kind, hit.name.to_lowercase()), hit.id) {
+        self.ambiguous.extend([other.clone(), hit.id.clone()]);
+      }
+    }
+    self.filter();
+  }
+
+  pub fn search(&mut self, query: String) {
+    if self.query == query {
+      return;
+    }
+    self.query = query;
+    for group in [&mut self.assets, &mut self.clips] {
+      group.refilter(self.query.is_empty());
+    }
+    self.filter();
+    if self.query.is_empty() {
+      self.assets.restore();
+      self.clips.restore();
+    }
+  }
+
+  fn filter(&mut self) {
     let mut assets = Vec::new();
     let mut clips = Vec::new();
-    for (id, entry) in project.entries() {
-      let (items, rank) = match entry.object {
-        Object::Scene2D(_) => (&mut assets, 0),
-        Object::Media(_) => (&mut assets, 1),
-        Object::Animation(_) => (&mut assets, 2),
-        Object::Clip(_) => (&mut clips, 0),
-        _ => continue,
-      };
-      items.push((rank, entry.name.to_lowercase(), id.clone()));
+    self.notes.clear();
+    let terms = SearchTerms::new(&self.query);
+    for hit in self.index.find(&terms) {
+      if let Some(at) = hit.at {
+        self.notes.insert(hit.id.clone(), at);
+      }
+      match hit.kind {
+        SourceKind::Clip => clips.push(hit.id.clone()),
+        _ => assets.push(hit.id.clone()),
+      }
     }
-    for (group, mut items) in [(&mut self.assets, assets), (&mut self.clips, clips)] {
-      items.sort_unstable();
-      group.replace(items.into_iter().map(|(_, _, id)| id).collect());
-    }
+    self.assets.replace(assets);
+    self.clips.replace(clips);
     self.scheduled = None;
   }
 

@@ -28,6 +28,7 @@ pub struct Review {
   pub alternatives: Alternatives,
   pub library: Library,
   pub files: MediaFiles,
+  pub find: Option<gpui::Entity<crate::ui::field::Field>>,
   pub inspector_thumbnails: crate::ui::InspectorThumbnails,
   pub preview: Preview,
   pub transport: Transport,
@@ -107,6 +108,7 @@ impl Review {
     let mut view = Self {
       library: Library::open(&model),
       files,
+      find: None,
       alternatives,
       inspector_thumbnails: Default::default(),
       model,
@@ -165,6 +167,7 @@ impl Review {
         cx.background_executor()
           .timer(Duration::from_millis(delay))
           .await;
+        let mut draw_hidden = false;
         let result = cx.update(|window, cx| {
           if hidden && (window.is_window_active() || window.is_visible()) {
             eprintln!("A hidden review window became visible or active.");
@@ -194,7 +197,7 @@ impl Review {
           // Invisible windows do not receive regular platform frames.
           // Lay out changed views even when paused so virtual lists can
           // request their visible rows without a capture or a play command.
-          let mut draw_hidden = hidden && changed;
+          draw_hidden = hidden && changed;
           for command in commands.try_iter().take(16) {
             if Instant::now() > command.deadline {
               let _ = command.reply.send(control::error("request expired"));
@@ -228,13 +231,21 @@ impl Review {
             };
             let _ = command.reply.send(response);
           }
-          if draw_hidden {
-            window.refresh();
-            window.draw(cx).clear(cx);
-          }
           true
         });
         if !matches!(result, Ok(true)) {
+          break;
+        }
+        // Flush child events before layout. Text services can update the
+        // search results after the input handler has returned.
+        if draw_hidden
+          && cx
+            .update(|window, cx| {
+              window.refresh();
+              window.draw(cx).clear(cx);
+            })
+            .is_err()
+        {
           break;
         }
       }
@@ -544,7 +555,7 @@ impl Review {
       &self.root,
     ) {
       if let crate::media_files::Update::Checked(sources) = update {
-        self.preview.file_tiles(&[], true);
+        self.preview.file_tiles(std::iter::empty(), true);
         self.refresh_files(sources);
       }
       changed = true;
@@ -588,14 +599,9 @@ impl Review {
       self.thumbnails(None);
       changed = true;
     }
-    self.preview.file_tiles(
-      if self.show_library {
-        self.files.visible_files()
-      } else {
-        &[]
-      },
-      false,
-    );
+    self
+      .preview
+      .file_tiles(self.files.visible_files(self.show_library), false);
     changed |= self.preview.poll(self.transport.playing());
     if let Some(timing) = self.preview.source_times(&self.model) {
       self.model.cadence = timing.cadence;
@@ -662,6 +668,8 @@ impl Review {
       "audio_warning":t.warning,"error":error.or(self.document_error.as_ref()).or(self.error.as_ref()),
       "comparison_error":comparison_error,"sides":if m.reference.is_some() && (plot || p.image(true).is_some()){2}else{1},
       "library_size":self.library.group(m.scope).ids.len(),
+      "library_query":self.library.query,
+      "find_open":self.find.is_some(),
       "media_files":self.files.status(),
       "file_tiles":p.files.samples.len(), "file_tiles_pending":p.files.pending,
       "file_tile_errors":p.files.samples.values().filter(|v|v.is_err()).count(),
@@ -774,6 +782,9 @@ impl Review {
         thumbs = true;
       }
       Scope { scope } => {
+        if self.files.open && self.find.is_some() {
+          self.finish_find(false, window, cx);
+        }
         self.close_match();
         self.files.set_open(false);
         self.model.scope = scope;
@@ -839,10 +850,16 @@ impl Review {
         }
       }
       LibraryPanel { open } => {
+        if !open && self.find.is_some() {
+          self.finish_find(false, window, cx);
+        }
         self.show_library = open;
         thumbs = true;
       }
       MediaPanel { open } => {
+        if self.files.open != open && self.find.is_some() {
+          self.finish_find(false, window, cx);
+        }
         self.close_match();
         self.show_library = true;
         self.files.set_open(open);
@@ -881,6 +898,26 @@ impl Review {
       #[cfg(feature = "visual-tests")]
       PointerTest { .. } | ScrollTest { .. } | KeyTest { .. } => {
         bail!("gestures require a hidden test window")
+      }
+      #[cfg(feature = "visual-tests")]
+      TextTest { text, marked } => {
+        use gpui::EntityInputHandler;
+        ensure!(
+          self.offscreen && !window.is_visible() && !window.is_window_active(),
+          "hidden window required"
+        );
+        let field = self.find.as_ref().context("no field")?;
+        ensure!(
+          field.read(cx).focus.is_focused(window),
+          "field is not focused"
+        );
+        field.update(cx, |field, cx| {
+          if marked {
+            field.replace_and_mark_text_in_range(None, &text, None, window, cx);
+          } else {
+            field.replace_text_in_range(None, &text, window, cx);
+          }
+        });
       }
       #[cfg(feature = "visual-tests")]
       OpenTest { file } => {

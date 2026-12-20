@@ -119,6 +119,12 @@ pub enum Action {
     key: String,
   },
   #[cfg(feature = "visual-tests")]
+  TextTest {
+    text: String,
+    #[serde(default)]
+    marked: bool,
+  },
+  #[cfg(feature = "visual-tests")]
   QuitTest {},
 }
 
@@ -305,6 +311,13 @@ pub fn test_input(action: &Action, w: &mut gpui::Window, c: &mut gpui::App) -> R
         matches!(
           key.as_str(),
           "escape"
+            | "cmd-f"
+            | "cmd-a"
+            | "enter"
+            | "backspace"
+            | "delete"
+            | "home"
+            | "end"
             | "space"
             | "left"
             | "right"
@@ -321,7 +334,11 @@ pub fn test_input(action: &Action, w: &mut gpui::Window, c: &mut gpui::App) -> R
         "unknown test key"
       );
       let keystroke = Keystroke {
-        key: key.clone(),
+        key: key.strip_prefix("cmd-").unwrap_or(key).to_owned(),
+        modifiers: gpui::Modifiers {
+          platform: key.starts_with("cmd-"),
+          ..Default::default()
+        },
         ..Default::default()
       };
       w.dispatch_event(

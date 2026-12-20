@@ -74,6 +74,10 @@ This is a working map of the product. The starting review is based on `c3621da`.
 | P7 · Finishing | [Hardware delivery](../crates/media/tests/delivery.rs) and the stereo mixer share source timing with playback. Output is SDR H.264 with optional AAC. | Add retiming, extended color and image controls, track envelopes, transitions and durable export lineage. Check the encoded result after reopening. Verify HDR and wide gamut separately. |
 | P8 · Product and performance | [4K and variable-rate sampling](../crates/media/tests/video.rs), preview lookahead, bounded decode cursors and the worker measurement below cover short material. | Profile a sustained cut, repeated source switches, seek tails, memory including GPU allocations, display intervals, dropped frames and slow or absent drives. Use the results to improve the same workflows. |
 
+### Recent product review
+
+The [source search](../crates/core/src/search.rs) and [native search workflow](../crates/app/tests/native/find.rs) now cover path and note retrieval, two identically named inputs, text composition, returning to a deep scroll position, batch selection across filters and an unrelated agent edit. The review exposed two interaction failures. A delayed field event left an inactive file list without thumbnails. The clear-selection control also moved the select-all target when it appeared. The window now lays out after child events and the two controls have fixed positions.
+
 ### How to continue
 
 Develop connected workflows across the stages. Walk through a new project from the first input to the finished movie. Inspect what a person sees and hears at each decision. Check discovery, recovery and the effect on nearby work as carefully as the edited result. Address confusing states and unnecessary work even if a narrower automated check already passes. Keep the project open to concurrent agent changes. Revisit the other stages after each pass.

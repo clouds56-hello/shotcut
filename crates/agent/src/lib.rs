@@ -22,6 +22,10 @@ type Result<T> = std::result::Result<T, Error>;
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Request {
   ScanMedia {},
+  FindSources {
+    query: String,
+    revision: Option<Uuid>,
+  },
   MediaReport {
     revision: Option<Uuid>,
   },
@@ -182,6 +186,12 @@ impl Session {
     use Request::*;
     let actor = Actor::Agent;
     match request {
+      FindSources { query, revision } => {
+        let (from, project) = self.versioned(revision)?;
+        let index = review_core::SourceIndex::new(&project);
+        let terms = review_core::SearchTerms::new(&query);
+        Ok(json!({"from":from, "items":index.find(&terms).collect::<Vec<_>>() }))
+      }
       ScanMedia {} => value(self.root()?.scan()?),
       MediaReport { revision } => self.media_report(revision),
       InspectMedia { path, full } => value(self.root()?.import(&path, full)?),

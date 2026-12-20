@@ -71,6 +71,12 @@ A working file may start at any revision. Alternatives can coexist, travel indep
 
 Clients read a state token and submit a typed batch against it. Validate the resulting graph as a unit. A failed or stale batch leaves no changes. Changes identify the affected objects and new token. A disconnected client can resynchronize from a complete snapshot. The agent can edit without navigating the viewer. Changes update affected pictures, usage and inspectors in place. Preserve the user's active project, shot and time when possible. Never seize focus or switch pages for a background edit. Only editing operations require agent parity.
 
+### Media outside the project folder
+
+Reference external originals in place. The project and each working file keep a portable folder identifier and relative source path. Absolute folder locations belong to the local machine. Keep a separate mapping for each project. Opening history, finding files and changing an existing local mapping do not add a working edit. A new import is one explicit transaction. Selecting a file never copies or moves it. Never guess the source from the file name.
+
+For two cards containing identically named files, filter by card and file, choose an original and inspect its uses. Move one card to another drive. Preview the proposed replacement folder and the results of identity checks. Reconnect that folder once, refresh the current preview and keep all the existing object identities and local times. A missing, mismatched or unreadable source must remain identifiable. Do not silently widen a folder mapping, substitute another recording or lose a working edit after an interrupted import. Standalone clients and the native app need the same local mapping semantics. Paths supplied by a remote socket must never grant access to additional folders.
+
 ## Native review and rendering
 
 One native window connects the library, sequence, shot, stage, inspector and history. Use a single monitor with deliberate comparison modes. Make the three views playable on a common clock.

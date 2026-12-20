@@ -2,7 +2,7 @@
 //! an ID in the open project, and their surfaces leave with the visible rows.
 use super::*;
 use review_core::{Edit, Media, MediaKind, Object};
-use review_media::{MediaFile, Video};
+use review_media::Video;
 
 pub enum FileSample {
   Picture(Still, MediaKind),
@@ -56,13 +56,13 @@ pub struct FileTiles {
 }
 
 impl Preview {
-  pub fn file_tiles(&mut self, files: &[MediaFile], refresh: bool) {
+  pub fn file_tiles<'a>(&mut self, files: impl Iterator<Item = &'a str> + Clone, refresh: bool) {
     let tiles = &mut self.files;
-    if !refresh && tiles.window.iter().eq(files.iter().map(|f| &f.path)) {
+    if !refresh && tiles.window.iter().map(String::as_str).eq(files.clone()) {
       return;
     }
     tiles.epoch += 1;
-    tiles.window = files.iter().map(|f| f.path.clone()).collect();
+    tiles.window = files.map(str::to_owned).collect();
     tiles
       .samples
       .retain(|path, _| !refresh && tiles.window.binary_search(path).is_ok());

@@ -72,6 +72,18 @@ fn a_script_can_edit_publish_compare_and_restore_across_processes() {
     "shot"
   );
   assert_eq!(run(json!({"op":"uses","id":"image"})), json!(["shot"]));
+  let results = run(json!({"op":"find_sources","query":"ART.PnG"}));
+  assert_eq!(results["from"]["token"], change["token"]);
+  assert_eq!(results["items"][0]["id"], "image");
+  let earlier = run(json!({"op":"find_sources","query":"art","revision":revision}));
+  assert_eq!(earlier["from"]["revision"], *revision);
+  assert_eq!(earlier["items"], results["items"]);
+  assert!(
+    run(json!({"op":"find_sources","query":"art","revision":base}))["items"]
+      .as_array()
+      .unwrap()
+      .is_empty()
+  );
   let occurrences = run(json!({"op":"occurrences","id":"image","revision":revision}));
   assert_eq!(occurrences, run(json!({"op":"occurrences","id":"image"})));
   assert_eq!(occurrences[0]["placement"], "a");
