@@ -32,14 +32,7 @@ fn object(key: &str, name: &str, object: Object) -> Edit {
   }
 }
 fn media(root: &MediaRoot, key: &str, name: &str, path: &str) -> Result<Edit> {
-  Ok(object(
-    key,
-    name,
-    Object::Media(Media {
-      path: path.into(),
-      media: root.inspect(path)?,
-    }),
-  ))
+  Ok(object(key, name, Object::Media(root.import(path, true)?)))
 }
 
 fn curve(property: Property, easing: Easing, values: &[(u64, f64)]) -> Channel {

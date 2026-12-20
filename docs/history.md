@@ -17,3 +17,9 @@ Use the working token returned with a state for every write. An accepted write r
 Publication requires a matching project, the exact checked-out base, a current working token and the target branch still pointing at that base. The editor appends the revision and resets the working file together in one [SQLite transaction across attached databases](https://www.sqlite.org/lang_attach.html). Both files use on-disk rollback journals with full synchronization. Other journal modes are rejected for writing. A new branch from the previous base allows a divergent edit to be published intact.
 
 The integration tests exercise two competing writers, a stale branch, a detached copy, restart across undo and redo, selective restoration, wrong project detection, byte-for-byte read-only access and a database error between branch advancement and the working-file reset. A simulated database error does not measure resilience to hardware failure.
+
+## Media matching
+
+Opening a recording in a different local folder should retain its ID and every clip and shot. Preserve portable relative locators and optional source identity in the project. An import takes a bounded sample by default. A quick comparison checks size, header, trailer and evenly spaced windows. It can miss changes outside those windows. Full verification compares a stored full SHA-256 digest. Missing or changed media must remain inspectable. Loading a different file under the same name should not silently replace a sampled source.
+
+Test matched and mismatched locations, wrong lengths, header changes, unsampled changes, unreadable files, and relocation during identity checks. Check that a failed import or relocation leaves the working token unchanged. The bounded read algorithm comes from V1's resource sampler. It depends only on a seekable byte stream and a length. Storage, linking and cache validation are V2 responsibilities.

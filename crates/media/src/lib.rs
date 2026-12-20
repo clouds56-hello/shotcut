@@ -7,6 +7,7 @@ pub use display::Display;
 mod native;
 mod reader;
 pub use reader::Video;
+mod identity;
 mod sources;
 pub use sources::{MediaRoot, Sources};
 mod mix;

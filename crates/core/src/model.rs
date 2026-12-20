@@ -121,6 +121,29 @@ pub struct Media {
   /// Portable, relative locator. Each client resolves a local media root.
   pub path: String,
   pub media: MediaKind,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub identity: Option<SourceIdentity>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SourceIdentity {
+  pub bytes: u64,
+  pub sample_sha256: String,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub sha256: Option<String>,
+}
+
+impl SourceIdentity {
+  pub fn valid(&self) -> bool {
+    let digest = |s: &str| {
+      s.len() == 64
+        && s
+          .bytes()
+          .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+    };
+    self.bytes > 0 && digest(&self.sample_sha256) && self.sha256.as_deref().is_none_or(digest)
+  }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]

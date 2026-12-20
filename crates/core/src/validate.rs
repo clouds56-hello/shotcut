@@ -165,6 +165,11 @@ impl Project {
       Object::Media(m) => {
         ensure(
           id,
+          m.identity.as_ref().is_none_or(SourceIdentity::valid),
+          "invalid media identity",
+        )?;
+        ensure(
+          id,
           !m.path.contains(['\\', ':'])
             && !m.path.chars().any(char::is_control)
             && m.path.split('/').all(|s| !matches!(s, "" | "." | "..")),

@@ -28,6 +28,7 @@ fn cut(root: &Path) -> Result<Project> {
     add(
       name,
       Object::Media(Media {
+        identity: None,
         path,
         media: MediaKind::Image { size: SIZE },
       }),
@@ -74,6 +75,7 @@ fn cut(root: &Path) -> Result<Project> {
   add(
     "tone",
     Object::Media(Media {
+      identity: None,
       path: "tone.wav".into(),
       media: kind,
     }),
