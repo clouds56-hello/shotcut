@@ -610,9 +610,66 @@ impl Review {
         .child(strong(text, SOFT, 11.))
     };
     let speed_h = if compact { 22. } else { 30. };
-    let speed_total = (m.speed_rows.len() as f32 * (speed_h + 2.) - 2.).max(0.);
-    let overlays = m.overlay_rows.len().min(if compact { 2 } else { 3 });
+    let audio_rows = self.mix_rows(compact);
+    let lane_h = if compact { 24. } else { 30. };
+    let speed_total = if self.mixing() {
+      0.
+    } else {
+      (m.speed_rows.len() as f32 * (speed_h + 2.) - 2.).max(0.)
+    };
+    let overlays = if self.mixing() {
+      0
+    } else {
+      m.overlay_rows.len().min(if compact { 2 } else { 3 })
+    };
     let overlay_h = (overlays as f32 * 23. - 2.).max(0.);
+    let view = self.mix_view();
+    let solo = view
+      .as_ref()
+      .and_then(|v| Some((v, v.sound(self.solo_sound()?)?)));
+    let selected = view.as_ref().and_then(|v| {
+      v.position(self.selected_sound()?)
+        .map(|i| v.wave.lanes.position(i))
+    });
+    let audio_tag = if solo.is_some() {
+      "Solo"
+    } else if listen_a {
+      "A · Mix"
+    } else if pair {
+      "B · Mix"
+    } else {
+      "Audio"
+    };
+    let audio_tint = if pair && !listen_a { MINT } else { BLUE };
+    let mix_header = if view.is_some() {
+      let open = self.mixing();
+      let title = if open {
+        "Close the mixer and restore the full mix"
+      } else {
+        "Inspect the sequence mix"
+      };
+      let btn = clickable("toggle-mix", title)
+        .gap_2()
+        .h(px(audio_h))
+        .w(px(label - 5.))
+        .rounded(px(4.))
+        .hover(|b| b.bg(rgb(HOVER)))
+        .child(Icon::Mixer.draw(if open { MINT } else { audio_tint }, 15.))
+        .child(strong(audio_tag, if open { MINT } else { SOFT }, 11.))
+        .on_click(cx.listener(move |v, _, w, c| {
+          v.apply(
+            Action::MixerPanel {
+              open: !open,
+              placement: None,
+            },
+            w,
+            c,
+          )
+        }));
+      self.trace_control("timeline-mix", div().flex_none().child(btn))
+    } else {
+      track(Icon::Music, audio_tag, audio_h, audio_tint)
+    };
     let labels = column()
       .flex_none()
       .w(px(label))
@@ -638,18 +695,16 @@ impl Review {
       .when(overlays > 0, |col| {
         col.child(track(Icon::Layers, "Overlays", overlay_h, 0xdbc1ff))
       })
-      .child(track(
-        Icon::Music,
-        if listen_a {
-          "A · Mix"
-        } else if pair {
-          "B · Mix"
-        } else {
-          "Audio"
-        },
-        audio_h,
-        if pair && !listen_a { MINT } else { BLUE },
-      ));
+      .children(audio_rows.clone().map(|i| {
+        let tint = if selected == Some(i) { TEXT } else { DIM };
+        row()
+          .h(px(lane_h))
+          .gap_2()
+          .flex_none()
+          .child(Icon::Music.draw(tint, 15.))
+          .child(mono(format!("A{}", i + 1), tint, 11.))
+      }))
+      .child(mix_header);
     let (wave, length, color) = if listen_a {
       (
         &self.reference_wave,
@@ -695,6 +750,8 @@ impl Review {
         if wave.error.is_some() { AMBER } else { DIM },
         11.,
       ));
+    } else if let Some((view, s)) = solo {
+      audio = audio.px_0().child(self.solo_wave(view, s, color));
     } else {
       let n = wave.data.len();
       let start = ((n as f32 * self.viewport.start / extent) as usize).min(n);
@@ -716,6 +773,7 @@ impl Review {
         col.child(self.speed_tracks(speed_h))
       })
       .when(overlays > 0, |col| col.child(self.overlays(overlay_h)))
+      .children(audio_rows.map(|i| self.audio_lane(i, lane_h, cx)))
       .child(
         row()
           .w_full()

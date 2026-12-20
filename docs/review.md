@@ -182,6 +182,17 @@ Open the station at four seconds, drag around to the rear, then open the trail s
 
 The uses of an input show the sequence, shot, layer path and destination time. A still keeps the parked time inside that use or lands at its midpoint elsewhere. Following a scene use opens the corresponding outer layer. The current camera mode stays selected. A collaborator can continue editing another shot without moving this view.
 
+## Listen to one placement
+
+Choose the sliders next to **Audio** or in the inspector header. The shot strip and ruler stay visible. The space below them shows the audio placements for the side you hear. Time zoom and scrubbing work across every row. Non-overlapping cues share a row. With many simultaneous sounds, choosing a placement in the scrolling list reveals its row.
+
+In the [cable car example](../README.md#hear-the-lift-pass-overhead), pause at 3 seconds and select **tower**. The original wheel pass has reached 1.5 seconds. Choose the arrow to open the trimmed clip at 1.25 seconds or select the recording row to go straight to the original. Go back to return to **tower** at the same picture. The second pass, **return**, uses a quieter trim of the same wheels. The working side offers these links. The reference side identifies its own recording without redirecting to a possibly different working asset.
+
+- The **S** button lets you hear one placement alone. Other sounds dim. The bottom waveform follows the audible mix. Press it again or use the reset arrow for the whole mix. Opening a source, closing the mixer, switching sequences or changing comparison sides clears solo. These choices leave both project files and the exported soundtrack alone.
+- At rest the two bars show the highest sample in each channel over the entire mix or soloed placement. In playback they follow the preceding 80 ms of audible time. The figures are in dBFS before clipping. Red indicates an overload. Row peaks are measured after each placement's gain and balance. An individual high peak can cancel against another sound. Check the combined bars too.
+- The gold line is the volume multiplier. The waveform already includes it. The curve scale includes unity and expands for boosts. **Placement** times run from the start of that cue. **Recording** times follow the original through trims. The arrows visit keys inside the trim and pause. A final key at the exclusive end cues the last playable sample. **Now** combines the curve and gain before stereo balance.
+- Compare `tempo` and `mix` in **Time** mode. Switch the speaker on A or B to change both the sound and the placement list. The two versions have the same picture timing. Only `mix` contains wind and wheel passes.
+
 ## Comparing sound and motion
 
 Select an audio source or an animation, then choose a revision from History or press B. Both panes should refer to the same object and local time. Align the time axes and the ranges of matching motion properties. Preserve channel colors across reordered keys or properties. A deleted or incompatible earlier asset must be identified on side A. Check the two plots and the position marker, including different durations and values.

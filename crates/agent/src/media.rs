@@ -223,6 +223,44 @@ impl Session {
     self.apply_media(options, &state, generation, &batch)
   }
 
+  pub(crate) fn measure_audio(
+    &self,
+    sequence: &Id,
+    from: Origin,
+    span: Option<review_core::Span>,
+  ) -> Result<Value> {
+    use review_media::{Mixer, SAMPLE_RATE};
+    let version = self.read_version(&from)?;
+    let project = &version.project;
+    let root = self
+      .folder_store(version.project_id)
+      .load()?
+      .bind(self.primary_root()?);
+    let duration = project
+      .duration(sequence)?
+      .ok_or(Error::Invalid("expected a sequence"))?;
+    let span = span.unwrap_or(review_core::Span {
+      start: Time::ZERO,
+      duration,
+    });
+    let end = span
+      .end()
+      .map_err(|_| Error::Invalid("invalid mix interval"))?;
+    if span.duration == Time::ZERO || end > duration {
+      return Err(Error::Invalid("mix interval must lie inside the sequence"));
+    }
+    let frame = |t: Time| {
+      t.units_ceil(SAMPLE_RATE)
+        .map_err(|_| Error::Invalid("mix timestamp is out of range"))
+    };
+    let range = frame(span.start)?..frame(end)?;
+    if range.is_empty() {
+      return Err(Error::Invalid("mix interval contains no samples"));
+    }
+    let report = Mixer::new(&root, project, sequence)?.measure(range)?;
+    Ok(json!({"from":from,"base":version.base,"sequence":sequence,"report":report}))
+  }
+
   pub(crate) fn output(
     &self,
     sequence: &Id,

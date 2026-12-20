@@ -303,3 +303,24 @@ pub(in crate::reconcile) fn time_map(all: [&TimeMap; 3], current: &TimeMap) -> S
     format!("{} → {}{speed}", time(&k.at), time(&k.input))
   })
 }
+
+pub(in crate::reconcile) fn envelope(all: [&Envelope; 3], current: &Envelope) -> String {
+  let clock = match current.clock {
+    VolumeClock::Placement => "Placement",
+    VolumeClock::Recording => "Recording",
+  };
+  if current.is_empty() {
+    return format!("{clock} · No curve");
+  }
+  let changes = samples(
+    all.map(|e| e.keys.as_ref()),
+    &current.keys,
+    "Key",
+    |_, k| format!("{} · {}× · {:?}", time(&k.at), k.value, k.easing),
+  );
+  if changes.is_empty() {
+    format!("{clock} · {} keys", current.keys.len())
+  } else {
+    format!("{clock} · {changes}")
+  }
+}

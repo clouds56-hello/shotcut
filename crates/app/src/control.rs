@@ -125,6 +125,14 @@ pub enum Action {
   Audition {
     side: Audition,
   },
+  MixerPanel {
+    open: bool,
+    #[serde(default)]
+    placement: Option<Id>,
+  },
+  SoloSound {
+    placement: Option<Id>,
+  },
   HistoryPanel {
     open: bool,
   },

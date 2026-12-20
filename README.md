@@ -60,6 +60,14 @@ cargo run -p review-demo -- --tempo local/tempo
 
 Open `take.changes` and pause at three seconds. Compare `focus` to `tempo`. The passengers in the top right hold for a beat as the other three views move. At five seconds the car pauses in the wide shot while its camera keeps moving. Inspect [the local and input clocks](docs/review.md#inspect-a-speed-change) or [change the timing](docs/agent.md#place-an-input-on-a-beat). Edits live in the project and working copy. The example movie is an independent export.
 
+## Hear the lift pass overhead
+
+```sh
+cargo run -p review-demo -- --mix local/crossing
+```
+
+Open `take.changes` and choose **Audio** on the timeline. Around three seconds, listen to **tower** alone and then in the full mix. The music dips under two pairs of wheel strikes. The same recording returns more quietly after the next cut. [Trace either pass](docs/review.md#listen-to-one-placement) or [adjust a curve](docs/agent.md#adjust-and-measure-the-mix). Compare `tempo` with `mix` on the time ruler to hear the difference at the same picture.
+
 ## Follow an articulated subject
 
 ```sh

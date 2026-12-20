@@ -6,7 +6,7 @@ use crate::{
 };
 use anyhow::{Context, Result};
 use review_core::{Id, Picture, Project, Size, Time};
-use review_media::{Engine, FrameTimes, MediaRoot, PreviewSurface, SAMPLE_RATE};
+use review_media::{Engine, FrameTimes, MediaRoot, PreviewSurface};
 use review_render::{Guides, Observer};
 use std::{
   collections::{BTreeMap, VecDeque},
@@ -18,8 +18,10 @@ use std::{
   time::{Duration, Instant},
 };
 mod files;
+mod waveform;
 pub use files::FileSample;
 use files::FileTiles;
+pub use waveform::{TrackWave, Waveform};
 
 pub type Image = std::result::Result<Still, String>;
 
@@ -755,85 +757,6 @@ impl Preview {
         .as_ref()
         .is_some_and(|s| s.epoch == self.epoch && s.at == m.current())
   }
-}
-
-#[derive(Default)]
-pub struct Waveform {
-  pub data: Vec<f32>,
-  pub error: Option<String>,
-  work: Option<Receiver<Result<Vec<f32>>>>,
-  cancel: Option<Sender<()>>,
-}
-impl Waveform {
-  pub fn request(root: MediaRoot, project: &Arc<Project>, subject: Option<Subject>) -> Self {
-    let mut result = Self::default();
-    if let Some(subject) = subject
-      // The video monitor plays its soundtrack on demand. It never draws
-      // an envelope of the whole recording when inspecting a single frame.
-      && match &subject {
-        Subject::Source(id) => model::is_audio(project, id),
-        Subject::Sequence(_) => subject.sound(project),
-      }
-    {
-      let project = project.clone();
-      let (tx, rx) = mpsc::channel();
-      let (cancel, closed) = mpsc::channel();
-      result.work = Some(rx);
-      result.cancel = Some(cancel);
-      thread::spawn(move || {
-        let _ = tx.send(envelope(root, project, subject, closed));
-      });
-    }
-    result
-  }
-  pub fn pending(&self) -> bool {
-    self.work.is_some()
-  }
-  pub fn poll(&mut self) -> bool {
-    if let Some(rx) = &self.work
-      && let Ok(data) = rx.try_recv()
-    {
-      match data {
-        Ok(data) => self.data = data,
-        Err(e) => self.error = Some(format_error(e)),
-      }
-      self.work = None;
-      return true;
-    }
-    false
-  }
-}
-
-fn envelope(
-  root: MediaRoot,
-  project: Arc<Project>,
-  subject: Subject,
-  closed: Receiver<()>,
-) -> Result<Vec<f32>> {
-  let mut mixer = subject.mixer(&project, &root)?;
-  let duration = project
-    .duration(subject.id())?
-    .context("expected a timed source")?;
-  let count = duration.units_ceil(SAMPLE_RATE)?;
-  let bins = count.min(1100) as usize;
-  let mut peaks = vec![0f32; bins];
-  let mut n = 0;
-  while n < count {
-    if closed
-      .try_recv()
-      .is_err_and(|e| e == mpsc::TryRecvError::Disconnected)
-    {
-      return Ok(vec![]);
-    }
-    let end = count.min(n + u64::from(SAMPLE_RATE));
-    let data = mixer.render(n..end)?;
-    for (i, [l, r]) in data.into_iter().enumerate() {
-      let pos = ((u128::from(n) + i as u128) * bins as u128 / u128::from(count)) as usize;
-      peaks[pos] = peaks[pos].max(l.abs()).max(r.abs());
-    }
-    n = end;
-  }
-  Ok(peaks)
 }
 
 #[cfg(test)]

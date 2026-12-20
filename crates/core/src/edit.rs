@@ -84,6 +84,26 @@ pub enum Edit {
     placement: Id,
     transition: Option<crate::Transition>,
   },
+  SetMix {
+    id: Id,
+    placement: Id,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    gain: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    balance: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    envelope: Option<crate::Envelope>,
+  },
+  SetSoundInput {
+    id: Id,
+    placement: Id,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    source: Option<Id>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    span: Option<crate::Span>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    offset: Option<crate::Time>,
+  },
   SetAudio {
     id: Id,
     audio: Vec<crate::Sound>,
@@ -196,6 +216,17 @@ impl Project {
       }
       (None, None) => vec![],
     }
+  }
+
+  fn sound_mut(&mut self, id: &Id, placement: &Id) -> Result<&mut crate::Sound, Error> {
+    let Object::Sequence(seq) = &mut self.mutable(id)?.object else {
+      return Err(invalid(id, "expected a sequence"));
+    };
+    seq
+      .audio
+      .iter_mut()
+      .find(|s| &s.id == placement)
+      .ok_or_else(|| invalid(id, format!("unknown sound placement '{placement}'")))
   }
 
   fn mutable(&mut self, id: &Id) -> Result<&mut Entry, Error> {
@@ -342,6 +373,51 @@ impl Project {
           .find(|p| p.id == *placement)
           .ok_or_else(|| invalid(id, format!("unknown placement '{placement}'")))?;
         p.transition.clone_from(transition);
+      }
+      Edit::SetMix {
+        id,
+        placement,
+        gain,
+        balance,
+        envelope,
+      } => {
+        let sound = self.sound_mut(id, placement)?;
+        if gain.is_none() && balance.is_none() && envelope.is_none() {
+          return Err(invalid(id, "set_mix requires gain, balance or envelope"));
+        }
+        if let Some(gain) = gain {
+          sound.gain = *gain;
+        }
+        if let Some(balance) = balance {
+          sound.balance = *balance;
+        }
+        if let Some(curve) = envelope {
+          sound.envelope.clone_from(curve);
+        }
+      }
+      Edit::SetSoundInput {
+        id,
+        placement,
+        source,
+        span,
+        offset,
+      } => {
+        let sound = self.sound_mut(id, placement)?;
+        if source.is_none() && span.is_none() && offset.is_none() {
+          return Err(invalid(
+            id,
+            "set_sound_input requires source, span or offset",
+          ));
+        }
+        if let Some(source) = source {
+          sound.source.clone_from(source);
+        }
+        if let Some(span) = span {
+          sound.span = *span;
+        }
+        if let Some(offset) = offset {
+          sound.offset = *offset;
+        }
       }
       Edit::SetAudio { id, audio } => {
         let Object::Sequence(seq) = &mut self.mutable(id)?.object else {

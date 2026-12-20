@@ -14,7 +14,7 @@ pub use report::{Link, LinkState, MediaFile, MediaReport};
 mod sources;
 pub use sources::{MediaRoot, Sources, supported_file};
 mod mix;
-pub use mix::{Mixer, SAMPLE_RATE};
+pub use mix::{LevelsReport, MixReport, Mixer, SAMPLE_RATE, Tap};
 mod output;
 mod writer;
 pub use output::{Engine, Movie, export, save_png};

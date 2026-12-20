@@ -14,6 +14,7 @@ mod retime;
 mod rig;
 mod schedule;
 mod search;
+mod sound;
 mod spatial;
 mod validate;
 
@@ -30,6 +31,7 @@ pub use retime::*;
 pub use rig::*;
 pub use schedule::*;
 pub use search::*;
+pub use sound::*;
 pub use spatial::*;
 
 #[derive(Debug, thiserror::Error, PartialEq)]

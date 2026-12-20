@@ -312,7 +312,12 @@ impl Project {
     if let Object::Sequence(s) = &entry.object {
       if matches!(
         at.part,
-        Part::Sound | Part::SoundInput | Part::Gain | Part::AudioOrder
+        Part::Sound
+          | Part::SoundInput
+          | Part::Gain
+          | Part::Balance
+          | Part::Envelope
+          | Part::AudioOrder
       ) {
         return Ok(
           s.audio

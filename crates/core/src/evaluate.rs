@@ -84,7 +84,10 @@ pub struct Sample {
 pub struct AudioSample {
   pub placement: Id,
   pub input: Sample,
+  pub local: Time,
   pub gain: f64,
+  pub balance: f64,
+  pub channels: [f64; 2],
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -93,6 +96,8 @@ pub struct SoundRegion {
   pub span: Span,
   pub source: Sample,
   pub gain: f64,
+  pub balance: f64,
+  pub envelope: Envelope,
 }
 
 impl Content {
@@ -201,17 +206,32 @@ impl Project {
 
   pub fn audio(&self, sequence: &Id, at: Time) -> Result<Vec<AudioSample>, Error> {
     let mut result = vec![];
-    for sound in &self.sequence(sequence)?.audio {
+    let tracks = &self.sequence(sequence)?.audio;
+    for i in self.sound_index(sequence)?.at(at) {
+      let sound = &tracks[i];
       if let Some(local) = sound.span.local(at)? {
         let input = self.sample(&sound.source, sound.offset.sample_plus(local)?)?;
+        let gain = sound.gain * sound.envelope.at(local, input.at);
         result.push(AudioSample {
           placement: sound.id.clone(),
           input,
-          gain: sound.gain,
+          local,
+          gain,
+          balance: sound.balance,
+          channels: channel_gains(gain, sound.balance),
         });
       }
     }
     Ok(result)
+  }
+
+  /// Resolve one placement without walking the rest of a long sequence.
+  pub fn sound_region(&self, sequence: &Id, placement: &Id) -> Result<SoundRegion, Error> {
+    let audio = &self.sequence(sequence)?.audio;
+    let i = self
+      .sound_position(sequence, placement)
+      .ok_or_else(|| invalid(sequence, format!("unknown audio placement '{placement}'")))?;
+    self.resolve_sound(&audio[i])
   }
 
   pub fn sound_regions(&self, sequence: &Id) -> Result<Vec<SoundRegion>, Error> {
@@ -219,15 +239,19 @@ impl Project {
       .sequence(sequence)?
       .audio
       .iter()
-      .map(|a| {
-        Ok(SoundRegion {
-          placement: a.id.clone(),
-          span: a.span,
-          source: self.sample(&a.source, a.offset)?,
-          gain: a.gain,
-        })
-      })
+      .map(|a| self.resolve_sound(a))
       .collect()
+  }
+
+  fn resolve_sound(&self, a: &Sound) -> Result<SoundRegion, Error> {
+    Ok(SoundRegion {
+      placement: a.id.clone(),
+      span: a.span,
+      source: self.sample(&a.source, a.offset)?,
+      gain: a.gain,
+      balance: a.balance,
+      envelope: a.envelope.clone(),
+    })
   }
 
   /// Inspect an individual asset or selection without adding a synthetic
@@ -281,6 +305,8 @@ impl Project {
       },
       source: input,
       gain: 1.,
+      balance: 0.,
+      envelope: Envelope::default(),
     }))
   }
 

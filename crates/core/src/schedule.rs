@@ -70,11 +70,22 @@ pub(crate) struct Schedule {
   pub cuts: Vec<Cut>,
   pub end: Time,
   by_placement: BTreeMap<Id, usize>,
+  sound: crate::SoundIndex,
+  by_sound: BTreeMap<Id, usize>,
 }
 
 impl Schedule {
   pub fn compile(project: &Project, id: &Id, seq: &Sequence) -> Result<Self, Error> {
-    let mut result = Self::default();
+    let mut result = Self {
+      by_sound: seq
+        .audio
+        .iter()
+        .enumerate()
+        .map(|(pos, s)| (s.id.clone(), pos))
+        .collect(),
+      sound: crate::SoundIndex::new(seq.audio.iter().map(|s| s.span))?,
+      ..Self::default()
+    };
     for p in &seq.shots {
       if result
         .by_placement
@@ -152,6 +163,13 @@ impl Project {
       .schedules
       .get(id)
       .ok_or_else(|| invalid(id, "expected a sequence"))
+  }
+
+  pub fn sound_position(&self, id: &Id, placement: &Id) -> Option<usize> {
+    self.schedules.get(id)?.by_sound.get(placement).copied()
+  }
+  pub fn sound_index(&self, id: &Id) -> Result<&crate::SoundIndex, Error> {
+    Ok(&self.schedule(id)?.sound)
   }
 
   pub fn cuts(&self, id: &Id) -> Result<Vec<Cut>, Error> {

@@ -3,6 +3,7 @@ mod find;
 mod folders;
 mod icons;
 mod media;
+mod mix;
 mod monitor;
 mod panels;
 mod plots;
@@ -255,7 +256,7 @@ impl Review {
           .h(px(30.))
           .rounded(px(5.))
           .hover(|s| s.bg(rgb(HOVER)))
-          .child(Icon::History.draw(if self.show_history { MINT } else { SOFT }, 16.))
+          .child(Icon::History.draw(if self.history_open() { MINT } else { SOFT }, 16.))
           .child(strong(m.revision_name(m.status.base), TEXT, 12.).max_w(px(135.)))
           .child(card(
             state,
@@ -265,7 +266,7 @@ impl Review {
           .on_click(cx.listener(|v, _, w, c| {
             v.apply(
               Action::HistoryPanel {
-                open: !v.show_history,
+                open: !v.history_open(),
               },
               w,
               c,
@@ -342,7 +343,7 @@ impl Review {
     }
     if cmd
       && key == "z"
-      && self.show_history
+      && self.history_open()
       && self.show_inspector
       && self.model.reference.is_none()
     {

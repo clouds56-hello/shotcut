@@ -159,12 +159,18 @@ impl Easing {
 
 impl Channel {
   pub fn sample(&self, at: Time) -> Option<f64> {
-    let n = self.keys.partition_point(|k| k.at <= at);
+    Key::sample(&self.keys, at)
+  }
+}
+
+impl Key {
+  pub fn sample(keys: &[Self], at: Time) -> Option<f64> {
+    let n = keys.partition_point(|k| k.at <= at);
     if n == 0 {
-      return self.keys.first().map(|k| k.value);
+      return keys.first().map(|k| k.value);
     }
-    let a = self.keys[n - 1];
-    let Some(b) = self.keys.get(n) else {
+    let a = keys[n - 1];
+    let Some(b) = keys.get(n) else {
       return Some(a.value);
     };
     let t = a.easing.progress(at.fraction(a.at, b.at));

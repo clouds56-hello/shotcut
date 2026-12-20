@@ -23,7 +23,9 @@ use std::{
   time::{Duration, Instant},
 };
 
+mod mix;
 mod versions;
+pub use mix::{MixSelection, MixView, Panel};
 
 pub struct Review {
   work: review_store::WorkingCopy,
@@ -57,7 +59,8 @@ pub struct Review {
   pub focus: Option<FocusHandle>,
   pub show_library: bool,
   pub show_inspector: bool,
-  pub show_history: bool,
+  pub panel: Panel,
+  pub sound: MixSelection,
   pub error: Option<String>,
   pub document_error: Option<String>,
   pub orbit_drag: Option<(gpui::Point<gpui::Pixels>, Observer)>,
@@ -154,7 +157,12 @@ impl Review {
       focus: None,
       show_library,
       show_inspector,
-      show_history,
+      panel: if show_history {
+        Panel::History
+      } else {
+        Panel::Picture
+      },
+      sound: Default::default(),
       error: None,
       document_error: None,
       orbit_drag: None,
@@ -284,7 +292,7 @@ impl Review {
     };
     let prefs = Preferences {
       viewport: self.viewport,
-      panels: Some([self.show_library, self.show_inspector, self.show_history]),
+      panels: Some([self.show_library, self.show_inspector, self.history_open()]),
       muted: self.transport.muted,
       looping: self.transport.looping,
     };
@@ -385,7 +393,7 @@ impl Review {
     }
     self.preview.thumbnails(&self.model, ids, samples, invalid);
   }
-  fn update_waveforms(&mut self, sequence: bool, source: bool) {
+  fn update_live_waveforms(&mut self, sequence: bool, source: bool) {
     let m = &self.model;
     if sequence {
       self.waveform = Waveform::request(
@@ -401,7 +409,10 @@ impl Review {
         m.source.clone().map(Subject::Source),
       );
     }
-    if source || (sequence && m.source.is_none()) {
+  }
+  fn update_waveforms(&mut self, sequence: bool, source: bool) {
+    self.update_live_waveforms(sequence, source);
+    if source || (sequence && self.model.source.is_none()) {
       self.update_reference_wave();
     }
   }
@@ -421,8 +432,9 @@ impl Review {
     } else {
       self.update_reference_wave();
     }
+    let changed_mix = self.sync_sounds();
     if self.transport.playing()
-      && (restored || auditioning_a || self.transport.end != self.model.duration())
+      && (changed_mix || restored || auditioning_a || self.transport.end != self.model.duration())
     {
       self.play();
     }
@@ -613,7 +625,8 @@ impl Review {
   }
 
   pub fn play(&mut self) {
-    let m = &mut self.model;
+    let solo = self.solo_sound().cloned();
+    let m = &self.model;
     if m.duration() == Time::ZERO {
       self.transport.stop();
       return;
@@ -625,7 +638,7 @@ impl Review {
       };
       self
         .transport
-        .play(project.clone(), subject, m.current(), m.duration());
+        .play(project.clone(), subject, m.current(), m.duration(), solo);
     }
   }
 
@@ -668,7 +681,7 @@ impl Review {
             h.project == self.model.status.project
               && h.revisions.iter().any(|r| r.id == self.model.status.base)
           });
-          if matched != self.model.info && self.show_history && self.show_inspector {
+          if matched != self.model.info && self.history_open() && self.show_inspector {
             self.alternatives.scan();
           }
           self.model.info = matched;
@@ -827,7 +840,7 @@ impl Review {
       "source_waveform":self.source_wave.data.len(),"reference_waveform":self.reference_wave.data.len(),
       "audition":m.audio_pair().then_some(self.audition),
       "playing":t.playing(),"clock_generation":t.generation(),"audio_clock":t.uses_audio(),"muted":t.muted,"audio_peak":t.peak,
-      "audio_warning":t.warning,"error":error.or(self.document_error.as_ref()).or(self.error.as_ref()),
+      "mixer":self.mix_status(),"audio_warning":t.warning,"error":error.or(self.document_error.as_ref()).or(self.error.as_ref()),
       "comparison_error":comparison_error,"sides":if m.reference.is_some() && (plot || p.at().is_some() || a_gap.is_some()){2}else{1},
       "library_size":self.library.group(m.scope).ids.len(),
       "library_query":self.library.query,
@@ -838,7 +851,7 @@ impl Review {
       "file_start":self.files.visible.start, "file_end":self.files.visible.end,
       "library_start":self.library.group(m.scope).visible.start,
       "library_end":self.library.group(m.scope).visible.end,
-      "library":self.show_library,"inspector":self.show_inspector,"history_panel":self.show_history,
+      "library":self.show_library,"inspector":self.show_inspector,"history_panel":self.history_open(),
     });
     if let Value::Object(playback) = playback {
       status.as_object_mut().unwrap().extend(playback);
@@ -1020,7 +1033,7 @@ impl Review {
           self.model.expanded_layer = Some(selection);
           self.detail_scroll().reveal();
           self.show_inspector = true;
-          self.show_history = false;
+          self.panel = Panel::Picture;
         }
         if let Some(time) = at {
           self.model.seek(time);
@@ -1118,7 +1131,7 @@ impl Review {
           );
           self.model.expanded_layer = Some((scene, layer));
           self.detail_scroll().reveal();
-          self.show_history = false;
+          self.panel = Panel::Picture;
           self.show_inspector = true;
         } else {
           self.model.expanded_layer = None;
@@ -1188,8 +1201,14 @@ impl Review {
         }
       }
       Loop { enabled } => self.transport.looping = enabled,
+      MixerPanel { open, placement } => {
+        self.open_mix(open, placement)?;
+      }
+      SoloSound { placement } => {
+        self.change_solo(placement)?;
+      }
       HistoryPanel { open } => {
-        self.show_history = open;
+        self.panel = if open { Panel::History } else { Panel::Picture };
         self.show_inspector = true;
         if open {
           self.alternatives.scan();
@@ -1305,7 +1324,7 @@ impl Review {
       }
       InspectorPanel { open } => {
         self.show_inspector = open;
-        if open && self.show_history {
+        if open && self.history_open() {
           self.alternatives.scan();
         }
       }
@@ -1408,7 +1427,8 @@ impl Review {
         self.audition = model::Audition::A;
       }
     }
-    if reposition && self.transport.playing() {
+    let changed_mix = self.sync_sounds();
+    if (reposition || changed_mix) && self.transport.playing() {
       self.play();
     }
     if reposition || reframe {

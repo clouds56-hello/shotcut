@@ -94,6 +94,8 @@ fn cut(root: &Path) -> Result<Project> {
       frame_duration: Time::millis(40),
       shots,
       audio: vec![Sound {
+        balance: 0.,
+        envelope: Default::default(),
         id: id("bed"),
         source: id("tone"),
         span: Span {
@@ -313,3 +315,6 @@ fn decoded_transitions_and_music_match_the_frame_schedule() -> Result<()> {
   }
   Ok(())
 }
+
+#[path = "delivery/mix.rs"]
+mod mix;

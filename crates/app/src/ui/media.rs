@@ -352,7 +352,7 @@ impl Review {
             v.files.select(path.clone());
             cx.notify();
           } else if let Some(id) = &input {
-            v.show_history = false;
+            v.panel = crate::review::Panel::Picture;
             v.show_inspector = true;
             v.apply(
               Action::SelectSource {

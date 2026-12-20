@@ -2,7 +2,7 @@
 //! an ID in the open project, and their surfaces leave with the visible rows.
 use super::*;
 use review_core::{Edit, Media, MediaKind, Object};
-use review_media::Video;
+use review_media::{SAMPLE_RATE, Video};
 
 pub enum FileSample {
   Picture(Still, MediaKind),

@@ -269,7 +269,11 @@ impl Member for Sound {
       source: source.clone(),
       span,
       offset,
-      gain: owner.field(P::Gain, v.map(|s| &s.gain), |v| format!("{:.1}%", v * 100.)),
+      gain: owner.field(P::Gain, v.map(|s| &s.gain), |gain| format!("{gain}×")),
+      balance: owner.field(P::Balance, v.map(|s| &s.balance), |b| format!("{b:+}")),
+      envelope: owner.field(P::Envelope, v.map(|s| &s.envelope), |current| {
+        show::envelope(v.map(|s| &s.envelope), current)
+      }),
     }
   }
 }

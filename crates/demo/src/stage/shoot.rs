@@ -83,6 +83,8 @@ pub(super) fn edits() -> Vec<Edit> {
           ("pull-back", "departure"),
         ],
         vec![Sound {
+          balance: 0.,
+          envelope: Default::default(),
           id: id("music"),
           source: id("bells"),
           offset: Time::ZERO,

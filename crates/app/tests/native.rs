@@ -713,3 +713,6 @@ mod comparison;
 
 #[path = "native/retime.rs"]
 mod retime;
+
+#[path = "native/mix.rs"]
+mod mix;

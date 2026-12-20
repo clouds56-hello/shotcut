@@ -346,7 +346,7 @@ impl Project {
             ));
           }
           self.source(id, &a.source, a.offset, a.span.duration, None)?;
-          ensure(id, (0.0..=64.0).contains(&a.gain), "invalid audio gain")?;
+          self.check_sound(id, a)?;
         }
         self.validate_post(id, &s.post, picture_end, &mut seen)?;
       }

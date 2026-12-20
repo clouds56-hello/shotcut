@@ -52,6 +52,8 @@ pub enum Part {
   Sound,
   SoundInput,
   Gain,
+  Balance,
+  Envelope,
   FrameDuration,
 }
 

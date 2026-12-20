@@ -41,6 +41,9 @@ impl Review {
         return;
       }
     }
+    let before_subject = self.model.subject();
+    let paired = self.model.audio_pair();
+    let was_a = self.audition == model::Audition::A;
     match self.model.refresh(state) {
       Ok(effect) => {
         self.document_error = None;
@@ -60,8 +63,17 @@ impl Review {
             .preview
             .request(&self.model, true, self.transport.playing());
         }
-        self.update_waveforms(effect.waveform, effect.source_wave);
-        if effect.clock {
+        let same_pair = paired
+          && self.model.audio_pair()
+          && before_subject == self.model.subject()
+          && self.model.candidate().is_none();
+        if same_pair {
+          self.update_live_waveforms(effect.waveform, effect.source_wave);
+        } else {
+          self.update_waveforms(effect.waveform, effect.source_wave);
+        }
+        let changed_mix = self.sync_sounds();
+        if changed_mix || (effect.clock && (effect.remapped || !was_a || !same_pair)) {
           self.transport.warning = None;
           if self.transport.playing() {
             self.play();
@@ -167,7 +179,7 @@ impl Review {
       )))
     })?;
     self.show_inspector = true;
-    self.show_history = true;
+    self.panel = Panel::History;
     Ok(())
   }
 
@@ -332,7 +344,7 @@ impl Review {
     }
     self
       .versions
-      .follow(&self.model, self.show_history && self.show_inspector)
+      .follow(&self.model, self.history_open() && self.show_inspector)
       || changed
   }
 }

@@ -400,6 +400,10 @@ pub struct Sound {
   pub offset: Time,
   #[serde(default = "one")]
   pub gain: f64,
+  #[serde(default, skip_serializing_if = "zero")]
+  pub balance: f64,
+  #[serde(default, skip_serializing_if = "crate::Envelope::is_default")]
+  pub envelope: crate::Envelope,
 }
 
 impl Object {

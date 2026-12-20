@@ -4,6 +4,7 @@
 #![forbid(unsafe_code)]
 mod art;
 mod composition;
+mod mix;
 mod motion;
 mod music;
 mod stage;
@@ -263,6 +264,7 @@ enum Edition {
   Composition,
   Motion,
   Tempo,
+  Mix,
 }
 
 fn polish_crossing() -> Vec<Edit> {
@@ -293,7 +295,10 @@ fn polish_crossing() -> Vec<Edit> {
 }
 
 fn build(dir: &Path, edition: Edition) -> Result<()> {
-  let composed = matches!(edition, Edition::Composition | Edition::Tempo);
+  let composed = matches!(
+    edition,
+    Edition::Composition | Edition::Tempo | Edition::Mix
+  );
   let skiing = edition == Edition::Motion;
   art::generate(dir, !skiing)?;
   music::generate(dir)?;
@@ -361,6 +366,8 @@ fn build(dir: &Path, edition: Edition) -> Result<()> {
         (if skiing { "pursuit" } else { "passengers" }, "detail"),
       ],
       vec![Sound {
+        balance: 0.,
+        envelope: Default::default(),
         id: id("music"),
         source: id("bells"),
         offset: Time::ZERO,
@@ -411,11 +418,19 @@ fn build(dir: &Path, edition: Edition) -> Result<()> {
       &composition::change_focus(&cut.project)?,
     )?;
   }
-  if edition == Edition::Tempo {
+  if matches!(edition, Edition::Tempo | Edition::Mix) {
     session.save(
       "tempo",
       "Hold the passengers, then catch up with the lift",
       &tempo::timing(),
+    )?;
+  }
+  if edition == Edition::Mix {
+    let sound = mix::build(dir, &root)?;
+    session.save(
+      "mix",
+      "Make room in the score for the lift passing overhead",
+      &sound,
     )?;
   }
   session.render(dir, root, if composed { 3000 } else { 6950 })
@@ -497,4 +512,10 @@ pub fn create_motion(dir: &Path) -> Result<()> {
 pub fn create_tempo(dir: &Path) -> Result<()> {
   fs::create_dir(dir).context("choose a new directory under an existing parent")?;
   build(dir, Edition::Tempo)
+}
+
+/// Duck the score as a cable car passes the tower.
+pub fn create_mix(dir: &Path) -> Result<()> {
+  fs::create_dir(dir).context("choose a new directory under an existing parent")?;
+  build(dir, Edition::Mix)
 }

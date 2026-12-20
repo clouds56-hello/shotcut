@@ -359,8 +359,14 @@ impl Review {
       .gap_3()
       .border_b_1()
       .border_color(rgb(EDGE));
+    use crate::review::Panel;
     for (name, history) in [("Inspector", false), ("History", true)] {
-      let selected = self.show_history == history;
+      let selected = self.active_panel()
+        == if history {
+          Panel::History
+        } else {
+          Panel::Picture
+        };
       head = head.child(
         clickable(name, name)
           .h_full()
@@ -374,7 +380,22 @@ impl Review {
           ),
       );
     }
-    let (key, body) = if self.show_history {
+    if self.model.source.is_none() && self.model.sequence.is_some() {
+      head = head.child(space()).child(button(
+        cx,
+        "mix-panel",
+        Icon::Mixer,
+        "Inspect the sequence mix",
+        self.mixing(),
+        Action::MixerPanel {
+          open: !self.mixing(),
+          placement: None,
+        },
+      ));
+    }
+    let (key, body) = if self.mixing() {
+      (SharedString::from("mix-panel-scroll"), self.mix_details(cx))
+    } else if self.history_open() {
       (self.history_key(), self.versions(cx))
     } else if let Some(id) = &self.model.source {
       (self.detail_key(), self.source_details(id, cx))
@@ -393,7 +414,7 @@ impl Review {
           .flex_1()
           .id(key)
           .overflow_y_scroll()
-          .when(!self.show_history, |el| {
+          .when(self.active_panel() == Panel::Picture, |el| {
             el.track_scroll(&self.detail_scroll().handle)
           })
           .child(body),

@@ -82,6 +82,11 @@ pub enum Request {
     #[serde(default)]
     full: bool,
   },
+  MeasureAudio {
+    sequence: Id,
+    from: Origin,
+    span: Option<review_core::Span>,
+  },
   RenderFrame {
     sequence: Id,
     at: Time,
@@ -120,6 +125,15 @@ pub enum Request {
   },
   Uses {
     id: Id,
+    revision: Option<Uuid>,
+  },
+  SoundRegions {
+    sequence: Id,
+    revision: Option<Uuid>,
+  },
+  Audio {
+    sequence: Id,
+    at: Time,
     revision: Option<Uuid>,
   },
   InputTiming {
@@ -332,6 +346,11 @@ impl Session {
         folder,
         path,
       )?),
+      MeasureAudio {
+        sequence,
+        from,
+        span,
+      } => self.measure_audio(&sequence, from, span),
       RenderFrame { sequence, at, from } => self.output(&sequence, from, Some(at), false),
       Export {
         sequence,
@@ -366,6 +385,14 @@ impl Session {
         state.get(&id)?;
         value(state.users(&id))
       }
+      SoundRegions { sequence, revision } => {
+        value(self.snapshot(revision)?.sound_regions(&sequence)?)
+      }
+      Audio {
+        sequence,
+        at,
+        revision,
+      } => value(self.snapshot(revision)?.audio(&sequence, at)?),
       InputTiming {
         id,
         layer,

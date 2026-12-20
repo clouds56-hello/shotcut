@@ -69,7 +69,7 @@ Add a `revision` UUID to `state`, `object`, `uses`, `occurrences`, `input_timing
 
 For an occurrence without `clocks`, the source at sequence time `t` within `span` is `offset + t - span.start`. If `clocks` is present, start with `t`. At each step subtract `start`, sample `time_map` when present and add `offset`. The top-level `offset` already describes the input at the start of that occurrence. Use `locate_source` to take the reverse path. A null `shot` with no `post` indicates a sound placement. Screen overlays have a `post` owner ID. Their layer path includes the overlay ID. An overlay on the sequence has a null shot and its own placement ID. Disabled layers still have an authored occurrence with `enabled: false`. A trim that removes the entire layer's time range removes that occurrence. For an animation, offset refers to the local driver clock, including its held end. Temporary visibility, camera cropping and occlusion have no effect on these intervals.
 
-The [typed edits](../crates/core/src/edit.rs) include `create`, `replace`, `rename`, `remove`, `set_camera`, `set_lens`, `set_tracking`, `set_material`, `set_lighting`, `set_rig`, `set_motion`, `set_time_map`, `set_text`, `set_post`, `set_transform`, `set_visibility`, `set_transition`, `set_audio` and `reorder`. Replace accepts a complete [object](../crates/core/src/model.rs) of the existing kind. Reorder accepts every placement ID exactly once. Set transform and set visibility accept a scene layer or a screen overlay identified by its shot or sequence and local layer ID. Temporary preview visibility belongs to the viewer alone.
+The [typed edits](../crates/core/src/edit.rs) include `create`, `replace`, `rename`, `remove`, `set_camera`, `set_lens`, `set_tracking`, `set_material`, `set_lighting`, `set_rig`, `set_motion`, `set_time_map`, `set_text`, `set_post`, `set_transform`, `set_visibility`, `set_transition`, `set_audio`, `set_mix`, `set_sound_input` and `reorder`. Replace accepts a complete [object](../crates/core/src/model.rs) of the existing kind. Reorder accepts every placement ID exactly once. Set transform and set visibility accept a scene layer or a screen overlay identified by its shot or sequence and local layer ID. Temporary preview visibility belongs to the viewer alone.
 
 Every accepted write rotates the working token. On `stale_working_copy`, read the current state and reconcile the changes before retrying. On `branch_moved`, the working file is intact. An explicit branch from its base can receive the alternative. After a timeout, read status and events to learn whether the operation took effect.
 
@@ -321,6 +321,46 @@ In a new working copy of First Light, submit the following array as the `edits` 
 - Overlaps are positive, shorter than each neighbor and cannot intersect each other. A sequence's duration is the sum of the shots minus the overlaps. No hidden handles are added. `set_audio` supplies the entire list of sound placements. Sound exceeding the new end fails the transaction.
 - `cuts` gives the full overlapping spans. During a join, `frame.picture` belongs to the incoming placement. `frame.transition` contains the outgoing placement, its picture, the blend, duration and eased progress. Each picture's `at` is local to its own shot. The final boundary is exclusive. At sequence time 2 in this example, the two shots are at 2 and 0.5 seconds and progress is 0.5.
 
+## Adjust and measure the mix
+
+Use the [crossing example](../README.md#hear-the-lift-pass-overhead). One sequence can mix a soundtrack, overlapping ambience and repeated cues cut from a single recording. Send the edits in one `apply` request with the current working token.
+
+```json
+{
+  "op":"apply",
+  "token":"WORKING_TOKEN",
+  "edits":[
+    {
+      "op":"set_mix","id":"film","placement":"music",
+      "gain":0.8,"balance":0,
+      "envelope":{"clock":"placement","keys":[
+        {"at":{"ticks":17,"scale":10},"value":1,"easing":"smooth"},
+        {"at":{"ticks":5,"scale":2},"value":0.25,"easing":"hold"},
+        {"at":{"ticks":7,"scale":2},"value":0.25,"easing":"smooth"},
+        {"at":{"ticks":9,"scale":2},"value":1},
+        {"at":{"ticks":9,"scale":1},"value":0}
+      ]}
+    },
+    {"op":"set_sound_input","id":"film","placement":"tower","offset":{"ticks":3,"scale":10}}
+  ]
+}
+```
+
+- `set_mix` accepts any combination of `gain`, `balance` and `envelope`. A new envelope replaces that entire curve. `{"keys":[]}` restores a flat multiplier of one. Linear gains range from zero to 64. Balance ranges from −1 for left only to +1 for right only. Zero passes both channels at their set levels.
+- `set_sound_input` changes any of `source`, `offset` or `span` on the placement. The span is in sequence time. Offset is relative to the referenced input, including when that input is a clip. Send coordinated timing and curve changes together.
+- The default `placement` clock starts at zero on the first sample of the placement. The `recording` clock includes the clip's in point and the placement offset. Recording keys outside the trim still influence the curve and reappear if the trim is extended. Keys must be strictly increasing within their clock. Each key chooses the interpolation to its successor, `linear` by default, `smooth` or `hold`. Values extend unchanged beyond the outer keys. A key at the exclusive end can set the target of a fade.
+- Fader, balance, envelope and source timing are independently reviewable in History. Two competing curves on one placement require a decision. A trim and a fade can combine only if the resulting keys and source range remain valid.
+
+Read the authored mix through the same commands in the standalone agent or over a private connection.
+
+```json
+{"op":"sound_regions","sequence":"film"}
+{"op":"audio","sequence":"film","at":{"ticks":3,"scale":1}}
+{"op":"measure_audio","sequence":"film","from":{"kind":"working","token":"WORKING_TOKEN"},"span":{"start":{"ticks":2,"scale":1},"duration":{"ticks":2,"scale":1}}}
+```
+
+The first two requests accept an optional `revision`. Regions identify the original recording and first source time. `audio` returns the active placements in mix order, each local and original time, combined gain and final channel multipliers. Neither request opens media. `measure_audio` reads PCM from the same pinned origins as export. Omit `span` for the entire sequence. Its report contains the half-open sample range at 48 kHz, per-placement levels during each intersection, the sum before clipping and the output. Each level has a frame count and left/right arrays for linear peak, RMS and the number of samples above full scale. This measures the mix before AAC encoding. Listening controls never change these results.
+
 ## Sources and delivery
 
 Pass `--media-root DIR` to select the primary folder. A native session already has its own root. Leave `folder` out for the primary root. Refer to other folders by their portable IDs. Paths are always relative to the selected folder. Audio, video and stills can share one import across multiple folders.
@@ -411,6 +451,8 @@ While comparing two audio sources or two sequences on the same timeline, use `{"
 Use `{"op":"refresh_alternatives"}` to list sibling working files of the same project. Wait until `view.alternatives_pending` is false. Pass the chosen `alternatives[].status.token` to `compare_working` as `token`. The viewer loads a snapshot for A and leaves B as the active edit target. The socket accepts no file path for this operation. A changed or missing file reports `alternatives_error` and leaves any prior comparison intact. Check the tagged `reference` for the selected working snapshot or revision. Refreshing the list never updates the selected snapshot. End either comparison with `{"op":"compare","revision":null}`.
 
 `{"op":"folder_panel","open":true}` opens source folders. `browse_folder` with `folder` set to a known ID or null selects a directory. `view.folder_panel` reports IDs and any pending check without exposing local paths. `view.media_files.folder` identifies the directory used for new files and candidate searches. These actions leave the working token alone.
+
+`{"op":"mixer_panel","open":true,"placement":"tower"}` selects a sound on the audible side. Omit the placement to keep the current selection. `{"op":"solo_sound","placement":"tower"}` isolates it. Send a null placement to return to the mix. Closing the mixer, inspecting a source or switching sides clears the filter. `view.mixer` includes the selection, audible side, solo, lane and placement counts, analyzed peaks and the last 80 ms of channel levels before and after clamping during playback. While open, `active` identifies the sounds at the cursor. These are transient view operations.
 
 `{"op":"media_panel","open":true}` opens or refreshes the native media browser. Wait for `view.media_files.progress` to become null and check `media_files.error`. Select a missing source, then use `preview_match` with its `id` and one of the suggested relative paths as `path`. The viewer adds a temporary A pane with that locator. Use `visit` to inspect it at a placement. This request cannot commit a change. Use the checked `relink` or `import` request for actual edits. When recreating a native relink, set `full` if the source has a saved full digest. The socket always records the caller as an agent.
 

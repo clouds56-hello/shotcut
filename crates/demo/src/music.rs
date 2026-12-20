@@ -6,11 +6,11 @@ use std::{
   path::Path,
 };
 
-pub fn generate(root: &Path) -> std::io::Result<()> {
-  const RATE: u32 = 48_000;
-  const FRAMES: u32 = RATE * 9;
-  let mut out = BufWriter::new(File::create(root.join("bells.wav"))?);
-  let bytes = FRAMES * 4;
+pub const RATE: u32 = 48_000;
+
+pub fn write(path: &Path, samples: &[[f64; 2]], fade_frames: f64) -> std::io::Result<()> {
+  let mut out = BufWriter::new(File::create(path)?);
+  let bytes = samples.len() as u32 * 4;
   out.write_all(b"RIFF")?;
   out.write_all(&(bytes + 36).to_le_bytes())?;
   out.write_all(b"WAVEfmt ")?;
@@ -19,6 +19,17 @@ pub fn generate(root: &Path) -> std::io::Result<()> {
   }
   out.write_all(b"data")?;
   out.write_all(&bytes.to_le_bytes())?;
+  for (i, pair) in samples.iter().enumerate() {
+    let fade = ((samples.len() - i) as f64 / fade_frames).min(1.);
+    for channel in pair {
+      out.write_all(&((channel * fade * 32000.) as i16).to_le_bytes())?;
+    }
+  }
+  out.flush()
+}
+
+pub fn generate(root: &Path) -> std::io::Result<()> {
+  const FRAMES: u32 = RATE * 9;
   let melody = [
     64, 71, 76, 78, 79, 76, 71, 69, 66, 71, 74, 78, 76, 71, 69, 64,
   ];
@@ -57,11 +68,5 @@ pub fn generate(root: &Path) -> std::io::Result<()> {
       note(i as f64 * 2., root + semitones, 0., 0.16, true);
     }
   }
-  for (i, pair) in samples.iter().enumerate() {
-    let fade = ((samples.len() - i) as f64 / 62000.).min(1.);
-    for channel in pair {
-      out.write_all(&((channel * fade * 32000.) as i16).to_le_bytes())?;
-    }
-  }
-  out.flush()
+  write(&root.join("bells.wav"), &samples, 62000.)
 }

@@ -609,6 +609,7 @@ impl Model {
           visuals_changed
         },
       clock: remapped || audio,
+      remapped,
       waveform: sound_changed,
       source_wave: candidate_closed || switched || (self.source.is_some() && audio),
       affected,
@@ -962,6 +963,7 @@ pub struct Refresh {
   pub affected: BTreeSet<Id>,
   pub picture: bool,
   pub clock: bool,
+  pub remapped: bool,
   pub waveform: bool,
   pub source_wave: bool,
 }
