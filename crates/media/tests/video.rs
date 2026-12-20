@@ -99,3 +99,58 @@ fn decode_4k_by_timestamp_in_both_directions_and_present_on_iosurface() -> Resul
   assert!(video.frame(renderer.gpu(), Time::seconds(1)).is_err());
   Ok(())
 }
+
+#[test]
+fn seeking_into_a_long_variable_rate_hold_uses_the_preceding_sample() -> Result<()> {
+  let dir = tempfile::tempdir()?;
+  let path = dir.path().join("variable.mp4");
+  let status = Command::new("ffmpeg")
+    .args([
+      "-v",
+      "error",
+      "-f",
+      "lavfi",
+      "-i",
+      "testsrc2=size=320x180:rate=25:duration=3",
+      "-vf",
+      "select='eq(n,0)+eq(n,4)+eq(n,36)+eq(n,37)+eq(n,50)+eq(n,70)'",
+      "-fps_mode",
+      "vfr",
+      "-c:v",
+      "libx264",
+      "-threads",
+      "2",
+      "-g",
+      "60",
+      "-bf",
+      "2",
+      "-pix_fmt",
+      "yuv420p",
+    ])
+    .arg(&path)
+    .status()?;
+  ensure!(
+    status.success(),
+    "could not generate a variable rate recording"
+  );
+  let renderer = Renderer::new()?;
+  let mut video = Video::open(&path)?;
+  for (at, expected) in [
+    (1439, 160),
+    (1440, 1440),
+    (1479, 1440),
+    (2800, 2800),
+    (2799, 2000),
+    (1842, 1480),
+    (159, 0),
+    (160, 160),
+    (1200, 160),
+    (0, 0),
+    (2600, 2000),
+    (1480, 1480),
+  ] {
+    video.frame(renderer.gpu(), Time::millis(at))?;
+    assert_eq!(video.selected_time(), Some(Time::millis(expected)), "{at}");
+  }
+  Ok(())
+}

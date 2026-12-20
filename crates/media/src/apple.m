@@ -99,6 +99,32 @@ void rv_release(void *object) {
   @autoreleasepool { (void)CFBridgingRelease(object); }
 }
 
+// Find the last presentation sample at or before a request. Starting at
+// that exact sample avoids converting a fixed preroll into large BGRA buffers.
+// The decoder can still use all reference pictures it needs internally.
+static CMTime rv_video_start(RVSource *source, CMTime requested) {
+  if (CMTimeCompare(requested, kCMTimeZero) == 0) return kCMTimeZero;
+  if (source.asset.providesPreciseDurationAndTiming && source.track.canProvideSampleCursors) {
+    // A cursor uses source PTS. The reader consumes track time. An edit
+    // list can offset these by the entire reorder delay of the first GOP.
+    for (AVAssetTrackSegment *segment in source.track.segments) {
+      CMTimeMapping m = segment.timeMapping;
+      if (segment.empty || !CMTimeRangeContainsTime(m.target, requested)) continue;
+      CMTime time = CMTimeMapTimeFromRangeToRange(requested, m.target, m.source);
+      if (!CMTIME_IS_NUMERIC(time)) break;
+      AVSampleCursor *cursor = [source.track makeSampleCursorWithPresentationTimeStamp:time];
+      if (!cursor) break;
+      CMTime pts = cursor.presentationTimeStamp;
+      if (!CMTIME_IS_NUMERIC(pts) || pts.epoch != 0) break;
+      if (CMTimeCompare(pts, m.source.start) <= 0) return m.target.start;
+      CMTime start = CMTimeMapTimeFromRangeToRange(pts, m.source, m.target);
+      if (CMTIME_IS_NUMERIC(start) && CMTimeCompare(start, requested) <= 0) return start;
+      break;
+    }
+  }
+  return CMTimeMaximum(kCMTimeZero, CMTimeSubtract(requested, CMTimeMake(1, 5)));
+}
+
 int rv_seek(void *handle, RVTime seek, char *message) {
   @autoreleasepool {
     @try {
@@ -116,7 +142,7 @@ int rv_seek(void *handle, RVTime seek, char *message) {
         return 0;
       }
       [source.reader addOutput:source.output];
-      CMTime start = CMTimeMake(seek.ticks,seek.scale);
+      CMTime start = rv_video_start(source, CMTimeMake(seek.ticks,seek.scale));
       source.reader.timeRange = CMTimeRangeFromTimeToTime(start,source.asset.duration);
       if (![source.reader startReading]) {
         fail(message, source.reader.error.localizedDescription);

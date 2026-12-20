@@ -54,6 +54,7 @@ pub struct Video {
   info: Info,
   current: Option<Decoded>,
   next: Option<Decoded>,
+  ended: bool,
   last: Option<Time>,
 }
 
@@ -72,6 +73,7 @@ impl Video {
       info,
       current: None,
       next: None,
+      ended: false,
       last: None,
     })
   }
@@ -122,6 +124,7 @@ impl Video {
   fn seek(&mut self, start: Time) -> Result<()> {
     self.current = None;
     self.next = None;
+    self.ended = false;
     self.last = None;
     let mut message = [0; 512];
     // SAFETY: The handle is live, the timestamp fits CMTime, and the native
@@ -137,7 +140,6 @@ impl Video {
       return Err(failure(&message));
     }
     self.current = self.decode()?;
-    self.next = self.decode()?;
     Ok(())
   }
 
@@ -152,16 +154,30 @@ impl Video {
         .last
         .is_none_or(|last| at > last && at.as_seconds() - last.as_seconds() > 0.5)
     {
-      let start = at.minus(Time::millis(200)).unwrap_or(Time::ZERO);
-      self.seek(start)?;
-      if start > Time::ZERO && self.current.as_ref().is_none_or(|c| c.at > at) {
-        // A sparse variable-rate source may hold a frame beyond our preroll.
-        self.seek(Time::ZERO)?;
+      self.seek(at)?;
+      // Unindexed material can have a hold longer than its initial preroll.
+      // Widen the search without assuming a particular recording frame rate.
+      let mut back = Time::seconds(1);
+      while self.current.as_ref().is_none_or(|c| c.at > at) && at > Time::ZERO {
+        let start = at.minus(back).unwrap_or_default();
+        self.seek(start)?;
+        if start == Time::ZERO {
+          break;
+        }
+        back = back.times(2).unwrap_or(at);
       }
     }
-    while self.next.as_ref().is_some_and(|n| n.at <= at) {
+    // Exact requests need just their own sample. For off-grid requests keep
+    // the first newer sample for the next frame without presenting it early.
+    while self.current.as_ref().is_some_and(|c| c.at < at) && !self.ended {
+      if self.next.is_none() {
+        self.next = self.decode()?;
+        self.ended = self.next.is_none();
+      }
+      if self.next.as_ref().is_none_or(|n| n.at > at) {
+        break;
+      }
       self.current = self.next.take();
-      self.next = self.decode()?;
     }
     let current = self.current.as_ref().context("no decodable frame")?;
     ensure!(current.at <= at, "before the first video sample");
