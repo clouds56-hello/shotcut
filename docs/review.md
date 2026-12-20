@@ -84,6 +84,8 @@ Use one entry in the library for images, video and sound. Scan the active media 
 
 Before importing, recognize unlabelled camera files by their pictures and recordings by duration. Flag an unreadable item next to its name. Visit the end of a large directory and return to the library. Unseen files should require no decoding, the monitor should keep its selection and a new scan must discard old pictures at reused paths.
 
+The signed app must populate visible rows in an inactive, paused offscreen window without a screenshot, synthetic gesture or playback request. Ask for the media panel, wait for a completed scan and loaded samples, then compare the counts against the headless report. A capture that triggers layout can disguise a missing update.
+
 Move an image shared by two shots, disconnect the music and replace a video with a different recording under the same name. Inspect saved paths, identities, candidate locations and affected shots before relinking. Never assume that the first candidate is correct. Check the chosen file again at commit time. A sample can miss changes. If a full digest was saved, require a full match for a native relink. A missing identity cannot establish a match.
 
 Check failure on a changed candidate, a competing edit and a mixed import containing an invalid file. Verify undo, redo and reopening. The earlier revision must retain its own locator. Putting the file back and refreshing must recover its thumbnails, playback and waveform without editing. Changes made in the native library must use the same transactions as the agent, with the human recorded as the author.

@@ -191,14 +191,19 @@ impl Review {
           } else {
             28
           };
-          if hidden && playing && changed {
-            window.refresh();
-            window.draw(cx).clear(cx);
-          }
+          // Invisible windows do not receive regular platform frames.
+          // Lay out changed views even when paused so virtual lists can
+          // request their visible rows without a capture or a play command.
+          let mut draw_hidden = hidden && changed;
           for command in commands.try_iter().take(16) {
             if Instant::now() > command.deadline {
               let _ = command.reply.send(control::error("request expired"));
               continue;
+            }
+            draw_hidden |= hidden && !matches!(command.action, Action::View {} | Action::Focus {});
+            #[cfg(feature = "visual-tests")]
+            if hidden && matches!(command.action, Action::WindowFrame {} | Action::QuitTest {}) {
+              draw_hidden = false;
             }
             #[cfg(feature = "visual-tests")]
             if hidden && matches!(command.action, Action::WindowFrame {}) {
@@ -222,6 +227,10 @@ impl Review {
               Err(_) => control::error("window closed"),
             };
             let _ = command.reply.send(response);
+          }
+          if draw_hidden {
+            window.refresh();
+            window.draw(cx).clear(cx);
           }
           true
         });

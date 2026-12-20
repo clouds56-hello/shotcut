@@ -203,11 +203,12 @@ fn import_mixed_files_with_a_single_human_transaction() -> Result<()> {
   ] {
     fs::copy(project.join(file), project.join(name))?;
   }
-  click(&app, 225, 72)?;
+  // A captured frame or simulated gesture would force a layout in the
+  // offscreen harness. Drive the paused viewer through its regular socket.
+  app.send(json!({"op":"media_panel","open":true}))?;
   let data = settled(&app)?;
   assert_eq!(data["media_files"]["available"], 6);
   assert_eq!(data["media_files"]["group"], "new");
-  app.send(json!({"op":"window_frame"}))?;
   let tiles = app.wait(|v| v["file_tiles"] == 6 && v["file_tiles_pending"] == 0)?;
   assert_eq!(tiles["file_tile_errors"], 1);
   for y in [167, 221, 275, 329] {
@@ -280,7 +281,6 @@ fn import_mixed_files_with_a_single_human_transaction() -> Result<()> {
   }
   click(&app, 284, 73)?;
   settled(&app)?;
-  app.send(json!({"op":"window_frame"}))?;
   app.send(json!({"op":"scroll_test","at":[125,323],"delta":-8000.0}))?;
   let last =
     app.wait(|v| v["file_end"] == 106 && v["file_tiles_pending"] == 0 && v["file_tiles"] != 0)?;

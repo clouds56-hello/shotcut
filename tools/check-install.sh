@@ -100,10 +100,11 @@ jq -e --argjson stopped "$stopped" --arg token "$alternative" '
   and .comparison_error == null' <<<"$pair" >/dev/null
 request_view '{"op":"compare","revision":null}' >/dev/null
 request_view '{"op":"media_panel","open":true}' >/dev/null
-files=$(wait_for_view '.media_files.checked and .media_files.progress == null and .ready and .sides == 1')
+files=$(wait_for_view '.media_files.checked and .media_files.progress == null and .ready and .sides == 1
+  and .playing == false and .file_tiles == 2 and .file_tiles_pending == 0')
 jq -e --argjson stopped "$stopped" '.at == $stopped.at and .working_id == $stopped.working_id
   and .token == $stopped.token and .media_files.linked == 8 and .media_files.available == 2
-  and .media_files.error == null and .media_files.issues == 0' <<<"$files" >/dev/null
+  and .media_files.error == null and .media_files.issues == 0 and .file_tile_errors == 0' <<<"$files" >/dev/null
 "$bin/review-agent" --socket "$socket" '{"op":"media_report"}' |
   jq -e --argjson files "$files" '.data.from.token == $files.token
     and (.data.report.sources | length) == $files.media_files.linked
@@ -111,4 +112,4 @@ jq -e --argjson stopped "$stopped" '.at == $stopped.at and .working_id == $stopp
 [ "$before" = "$(snapshot_files)" ]
 jq --argjson pair "$pair" '{version,build,sequence,placement,tiles,strip,presented,prefetched,
   comparison:$pair.reference.kind,sides:$pair.sides,linked:.media_files.linked,
-  available:.media_files.available,active,visible,dirty}' <<<"$files"
+  available:.media_files.available,file_tiles,active,visible,dirty}' <<<"$files"
