@@ -39,6 +39,32 @@ fn observer_follows_playback_and_switches_perspective_without_a_seek() {
 }
 
 #[test]
+#[ignore = "pauses an offscreen observer while a new picture replaces the previous one"]
+fn observer_pause_during_a_seek_waits_for_the_requested_frame() {
+  let (_dir, _root, mut v) = fixture();
+  scene(&mut v);
+  let before = v.timeline();
+  let history = v.state["edit"]["history"].clone();
+  for perspective in ["scene", "canvas"] {
+    v.change(json!({"op":"view","perspective":perspective}));
+    for at in [615, 147, 821] {
+      // Pause can arrive while the previous picture is still on screen.
+      // Both images have the same lens, but only the new sample can settle.
+      let revision = v.state["revision"].as_u64().unwrap();
+      v.call(json!({"op":"seek","tape_ms":at}));
+      v.call(json!({"op":"transport","action":"pause"}));
+      v.wait_for(revision + 2);
+      let observer = &v.state["view"]["observer"];
+      assert_eq!(v.state["tape_ms"], at);
+      assert_eq!(observer["displayed"]["at_ms"], at, "{perspective}");
+      assert_eq!(observer["frame_matches"], true);
+      assert_eq!(observer["displayed"]["lens"]["perspective"], perspective);
+    }
+  }
+  check_edit(&v, &before, &history);
+}
+
+#[test]
 #[ignore = "checks real frames and a synchronized clock while each perspective plays across a cut"]
 fn observer_plays_each_view_and_keeps_the_last_picture_inspectable() {
   let (_dir, _root, mut v) = fixture();

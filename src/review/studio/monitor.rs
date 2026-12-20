@@ -146,7 +146,10 @@ impl Monitor {
   // over a cached frame for a single refresh. Predictions can finish
   // after playback polling stops, even on a fully drained monitor.
   pub fn refresh_indicators(&mut self) -> bool {
+    // Moving a paused observer reuses this monitor. Its age says nothing
+    // about the cost of projecting the same inputs from a new angle.
     let show_wait = self.pending
+      && self.first_picture_ms.is_none()
       && self.image.is_some()
       && self.failed.is_none()
       && self.preload.elapsed_ms() >= cadence::LATE_MS;
@@ -693,7 +696,9 @@ impl Monitor {
         }
       }
       if self.pending {
-        self.first_picture_ms = Some(self.preload.elapsed_ms());
+        self
+          .first_picture_ms
+          .get_or_insert_with(|| self.preload.elapsed_ms());
         self.show_wait = false;
         self.pending = false;
       }

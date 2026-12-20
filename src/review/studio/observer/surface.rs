@@ -1,6 +1,6 @@
 //! Draw the raster and its guides into exactly the same fitted rectangle.
 use super::*;
-use crate::render::observer::{Drawing, Ink, Line};
+use crate::render::observer::{Ink, Line};
 use crate::review::source_viewer::Pane;
 use gpui::{PathBuilder, point, rgba};
 
@@ -325,7 +325,9 @@ impl Review {
           .any(|l| matches!(l.ink, Ink::Start | Ink::End))
       });
     if let (Some(image), Some(drawing)) = (&m.other_image, &m.drawing) {
-      let selected = self.observer_track(drawing.at_ms);
+      let selected = self
+        .sampled_observer()
+        .and_then(|d| self.observer_track(d.at_ms));
       let picture = self.studio.navigation.picture.clone();
       let image = image.clone();
       let drawing = drawing.clone();
@@ -442,7 +444,7 @@ impl Review {
       );
     } else if scene
       && !settings.hide_guides
-      && let Some(drawing) = m.drawing.as_ref()
+      && let Some(drawing) = self.sampled_observer()
     {
       stage = stage.children(self.observer_layers(drawing, width, cx));
     }

@@ -1,7 +1,6 @@
 //! Index the planes from the same sample the viewer is showing. World Z
 //! comes from the authored pose. Separating screen planes is only a guide.
 use super::*;
-use crate::render::observer::Drawing;
 use gpui::rgba;
 
 const WORLD: u32 = 0xb7a4ff;
@@ -23,7 +22,7 @@ impl Review {
     cx: &Context<Self>,
   ) -> Option<Div> {
     let stage = self.tape.recipe.scene.as_deref()?;
-    if width < px(394.) || drawing.layers.is_empty() || drawing.at_ms != self.scene_time() {
+    if width < px(394.) || drawing.layers.is_empty() {
       return None;
     }
     let selected = self.observer_track(drawing.at_ms);
@@ -154,11 +153,8 @@ impl Review {
   }
 
   pub(super) fn active_observer_layer(&self, slot: usize) -> Option<String> {
-    let d = self.studio.monitor.as_ref()?.drawing.as_deref()?;
-    if self.external_lens() != Some(d.lens)
-      || d.at_ms != self.scene_time()
-      || !d.layers.iter().any(|l| l.track == slot)
-    {
+    let d = self.current_projection()?;
+    if !d.layers.iter().any(|l| l.track == slot) {
       return None;
     }
     let stage = self.tape.recipe.scene.as_ref()?;

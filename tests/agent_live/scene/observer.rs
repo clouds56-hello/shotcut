@@ -56,7 +56,9 @@ fn observer_gestures_keep_one_picture_clock_and_leave_the_export_and_history_alo
   assert_eq!(display["camera_point"], Value::Null);
   let camera = display["camera"].clone();
   let first = v.capture();
+  let first_picture = v.state["preload"]["first_picture_ms"].as_u64().unwrap();
   v.change(json!({"op":"test_monitor","control":"observer-picture","drag_px":63}));
+  assert_eq!(v.state["preload"]["first_picture_ms"], first_picture);
   let pan = v.state["view"]["observer"]["pan"].clone();
   assert!(pan[0].as_f64().unwrap() > 0.);
   assert_eq!(v.state["playing"], false);
@@ -66,6 +68,7 @@ fn observer_gestures_keep_one_picture_clock_and_leave_the_export_and_history_alo
   );
   click(&mut v, "studio-scene");
   let original = v.state["view"]["observer"].clone();
+  assert_eq!(v.state["preload"]["first_picture_ms"], first_picture);
   assert_eq!(original["pan"], json!([0.0, 0.0]));
   assert!(original["displayed"]["camera_point"].is_array());
   click(&mut v, "observer-track-2");

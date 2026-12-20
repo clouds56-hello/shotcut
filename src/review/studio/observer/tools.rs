@@ -89,11 +89,7 @@ impl Review {
     if room < 176. {
       return None;
     }
-    let monitor = self.studio.monitor.as_ref()?;
-    let d = monitor
-      .drawing
-      .as_deref()
-      .filter(|d| d.at_ms == self.scene_time())?;
+    let d = self.sampled_observer()?;
     let c = d.camera;
     let name = if d.flat { "V1 framing" } else { "Scene camera" };
     let position = format!("X {:.2}  Y {:.2}  Z {:.2}", c.x, c.y, c.z);

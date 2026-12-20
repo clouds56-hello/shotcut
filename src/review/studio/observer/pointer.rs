@@ -120,17 +120,9 @@ impl Review {
     window: &mut Window,
     cx: &mut Context<Self>,
   ) {
-    let Some(d) = self
-      .studio
-      .monitor
-      .as_ref()
-      .and_then(|m| m.drawing.as_deref())
-    else {
+    let Some(d) = self.current_projection() else {
       return;
     };
-    if d.at_ms != self.scene_time() {
-      return;
-    }
     let hits: Vec<_> = d.hit(point).collect();
     let next = self
       .observer_track(d.at_ms)

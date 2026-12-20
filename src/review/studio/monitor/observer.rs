@@ -113,10 +113,14 @@ impl Monitor {
     let Some(control) = self.observer.as_ref().filter(|c| c.stationary) else {
       return false;
     };
-    let ready = self
-      .drawing
-      .as_ref()
-      .is_some_and(|d| d.lens == control.desired());
+    // A repeated Pause can arrive before the new still. Its predecessor
+    // may have the same lens and time, but different edits or resolution.
+    // Only poll clears pending after installing the requested picture.
+    let ready = !self.pending
+      && self
+        .drawing
+        .as_ref()
+        .is_some_and(|d| d.lens == control.desired());
     self.pending = !ready;
     self.end = ready;
     true

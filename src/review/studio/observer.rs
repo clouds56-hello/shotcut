@@ -6,7 +6,7 @@ mod pointer;
 mod surface;
 mod tools;
 use super::*;
-use crate::render::observer::{Lens, Perspective};
+use crate::render::observer::{Drawing, Lens, Perspective};
 pub(super) use pointer::Navigation;
 use serde::{Deserialize, Serialize};
 
@@ -263,6 +263,25 @@ impl Review {
     cx.notify()
   }
 
+  // The retained pair can be from a previous edit at the same time.
+  // Only associate current track names and camera data with an input
+  // this monitor has actually presented. Orbiting reuses those inputs.
+  fn sampled_observer(&self) -> Option<&Drawing> {
+    let m = self.studio.monitor.as_ref()?;
+    m.first_picture_ms?;
+    m.drawing
+      .as_deref()
+      .filter(|d| m.failed.is_none() && d.at_ms == self.scene_time())
+  }
+
+  // Clicks and agent reads additionally need the requested projection.
+  fn current_projection(&self) -> Option<&Drawing> {
+    let m = self.studio.monitor.as_ref()?;
+    self
+      .sampled_observer()
+      .filter(|d| !m.pending && self.external_lens() == Some(d.lens))
+  }
+
   pub(in crate::review) fn describe_observer(&self, view: &mut serde_json::Value) {
     if self.preview.is_none() {
       return;
@@ -277,9 +296,7 @@ impl Review {
       let displayed = monitor.and_then(|m| m.drawing.as_deref());
       // A seek can retain the previous picture until its replacement arrives.
       // Never mistake that visible pair for the newly requested sample.
-      let frame_matches = monitor
-        .zip(displayed)
-        .is_some_and(|(m, d)| !m.pending && d.at_ms == self.scene_time() && d.lens == l);
+      let frame_matches = self.current_projection().is_some();
       serde_json::json!({
         "zoom":l.zoom,"pan":l.pan,"yaw_deg":l.yaw_deg,"pitch_deg":l.pitch_deg,
         "spread":l.spread,"guides":!settings.hide_guides,"camera_inset":!settings.hide_inset,
