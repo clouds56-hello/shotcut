@@ -12,6 +12,13 @@ use std::{
 };
 
 unsafe extern "C" {
+  fn rv_writer_next(
+    writer: *mut c_void,
+    video: i32,
+    audio: i32,
+    prefer_audio: i32,
+    message: *mut u8,
+  ) -> i32;
   fn rv_writer_open(
     path: *const c_char,
     width: u32,
@@ -35,6 +42,11 @@ unsafe extern "C" {
     message: *mut u8,
   ) -> i32;
   fn rv_writer_finish(writer: *mut c_void, end: Stamp, message: *mut u8) -> i32;
+}
+
+pub(crate) enum Stream {
+  Video,
+  Audio,
 }
 
 pub(crate) struct Writer(Handle);
@@ -71,6 +83,25 @@ impl Writer {
     Ok(Self(Handle(
       NonNull::new(raw).ok_or_else(|| failure(&message))?,
     )))
+  }
+
+  pub fn next(&self, video: bool, audio: bool, prefer_audio: bool) -> Result<Stream> {
+    let mut message = [0; 512];
+    // SAFETY: Only the export worker owns this handle. The stream flags
+    // indicate which inputs are still open and the error slot is writable.
+    match unsafe {
+      rv_writer_next(
+        self.0.0.as_ptr(),
+        video.into(),
+        audio.into(),
+        prefer_audio.into(),
+        message.as_mut_ptr(),
+      )
+    } {
+      1 => Ok(Stream::Video),
+      2 => Ok(Stream::Audio),
+      _ => Err(failure(&message)),
+    }
   }
 
   pub fn frame(&mut self, buffer: &Buffer, at: Time) -> Result<()> {

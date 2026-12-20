@@ -158,6 +158,8 @@ int rv_next(void *handle, RVTime *pts, CVPixelBufferRef *buffer, char *message) 
 @property(nonatomic, strong) AVAssetWriterInput *video;
 @property(nonatomic, strong) AVAssetWriterInput *audio;
 @property(nonatomic, strong) AVAssetWriterInputPixelBufferAdaptor *adaptor;
+@property(nonatomic) BOOL videoEnded;
+@property(nonatomic) BOOL audioEnded;
 @end
 
 @implementation RVWriter
@@ -219,23 +221,36 @@ void *rv_writer_open(const char *path, uint32_t width, uint32_t height, RVTime s
   }
 }
 
-static BOOL ready(RVWriter *w, AVAssetWriterInput *input, char *message) {
-  NSDate *deadline = [NSDate dateWithTimeIntervalSinceNow:10.0];
-  while (!input.readyForMoreMediaData) {
-    if (w.writer.status != AVAssetWriterStatusWriting || deadline.timeIntervalSinceNow < 0.) {
-      fail(message,w.writer.error.localizedDescription ?: @"Encoder stopped accepting frames");
-      return NO;
+// The muxer can apply backpressure to either stream until the other one
+// advances. Never wait exclusively for the stream with the earlier timestamp.
+int rv_writer_next(void *handle, int video, int audio, int preferAudio, char *message) {
+  @autoreleasepool {
+    @try {
+      RVWriter *w = (__bridge RVWriter *)handle;
+      if (!video && !w.videoEnded) { [w.video markAsFinished]; w.videoEnded = YES; }
+      if (!audio && !w.audioEnded) { [w.audio markAsFinished]; w.audioEnded = YES; }
+      double deadline = NSProcessInfo.processInfo.systemUptime + 10.;
+      while (w.writer.status == AVAssetWriterStatusWriting) {
+        BOOL sound = audio && w.audio.readyForMoreMediaData;
+        if (sound && preferAudio) return 2;
+        if (video && w.video.readyForMoreMediaData) return 1;
+        if (sound) return 2;
+        if (NSProcessInfo.processInfo.systemUptime > deadline) break;
+        [NSThread sleepForTimeInterval:0.001];
+      }
+      fail(message,w.writer.error.localizedDescription ?: @"No active encoder input is accepting data");
+      return 0;
+    } @catch (NSException *exception) {
+      fail(message,exception.reason);
+      return 0;
     }
-    [NSThread sleepForTimeInterval:0.001];
   }
-  return YES;
 }
 
 int rv_write_frame(void *handle, CVPixelBufferRef buffer, RVTime at, char *message) {
   @autoreleasepool {
     @try {
       RVWriter *w = (__bridge RVWriter *)handle;
-      if (!ready(w,w.video,message)) return 0;
       if (![w.adaptor appendPixelBuffer:buffer withPresentationTime:CMTimeMake(at.ticks,at.scale)]) {
         fail(message,w.writer.error.localizedDescription);
         return 0;
@@ -275,7 +290,6 @@ int rv_write_audio(void *handle, const float *pcm, uint32_t count, int64_t start
   @autoreleasepool {
     @try {
       RVWriter *w = (__bridge RVWriter *)handle;
-      if (!ready(w,w.audio,message)) return 0;
       CMSampleBufferRef sample = pcm_samples(pcm,count,start);
       if (!sample) { fail(message,@"Cannot prepare the audio sample buffer"); return 0; }
       BOOL ok = [w.audio appendSampleBuffer:sample];
@@ -294,8 +308,8 @@ int rv_writer_finish(void *handle, RVTime end, char *message) {
     @try {
       RVWriter *w = (__bridge RVWriter *)handle;
       [w.writer endSessionAtSourceTime:CMTimeMake(end.ticks,end.scale)];
-      [w.video markAsFinished];
-      [w.audio markAsFinished];
+      if (!w.videoEnded) [w.video markAsFinished];
+      if (!w.audioEnded) [w.audio markAsFinished];
       dispatch_semaphore_t done = dispatch_semaphore_create(0);
       [w.writer finishWritingWithCompletionHandler:^{ dispatch_semaphore_signal(done); }];
       if (dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW, 60 * NSEC_PER_SEC))) {

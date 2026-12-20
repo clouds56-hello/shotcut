@@ -1,4 +1,7 @@
-use crate::{Display, MediaRoot, Mixer, SAMPLE_RATE, Sources, writer::Writer};
+use crate::{
+  Display, MediaRoot, Mixer, SAMPLE_RATE, Sources,
+  writer::{Stream, Writer},
+};
 use anyhow::{Context, Result, ensure};
 use review_core::{Frame, Id, Project, Size, Time};
 use review_render::{Pixels, Rendered, Renderer};
@@ -96,24 +99,33 @@ pub fn export(
   )?;
   let mut frames = 0u64;
   let mut samples = 0;
+  let total = if sound.active() {
+    duration.units_ceil(SAMPLE_RATE)?
+  } else {
+    0
+  };
   loop {
     let at = seq.frame_duration.times(frames)?;
-    if at >= duration {
+    if at >= duration && samples >= total {
       break;
     }
-    let frame = project.frame(sequence, at)?;
-    let rendered = engine.render(project, &frame, seq.size)?;
-    let buffer = engine.display.movie(engine.renderer.gpu(), &rendered)?;
-    writer.frame(&buffer, at)?;
-    frames += 1;
-    if sound.active() {
-      let end = seq
-        .frame_duration
-        .times(frames)?
-        .min(duration)
-        .units_ceil(SAMPLE_RATE)?;
-      writer.audio(samples, &sound.render(samples..end)?)?;
-      samples = end;
+    let prefer_audio = Time::new(samples, SAMPLE_RATE)? < at;
+    match writer
+      .next(at < duration, samples < total, prefer_audio)
+      .with_context(|| format!("encoding frame {frames}, audio sample {samples}"))?
+    {
+      Stream::Video => {
+        let frame = project.frame(sequence, at)?;
+        let rendered = engine.render(project, &frame, seq.size)?;
+        let buffer = engine.display.movie(engine.renderer.gpu(), &rendered)?;
+        writer.frame(&buffer, at)?;
+        frames += 1;
+      }
+      Stream::Audio => {
+        let end = total.min(samples.saturating_add(4096));
+        writer.audio(samples, &sound.render(samples..end)?)?;
+        samples = end;
+      }
     }
   }
   writer.finish(duration)?;

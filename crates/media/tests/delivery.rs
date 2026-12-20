@@ -194,3 +194,42 @@ fn hardware_h264_export_matches_preview_with_continuous_music_across_two_shots()
   assert!(!failed.exists());
   Ok(())
 }
+
+#[test]
+fn writer_keeps_both_encoders_moving_beyond_the_initial_buffers() -> Result<()> {
+  let dir = tempfile::tempdir()?;
+  let base = cut(dir.path())?;
+  let seq = id("film");
+  let mut film = base.sequence(&seq)?.clone();
+  film.frame_duration = Time::new(1, 24)?;
+  let sound = film.audio[0].clone();
+  film.shots.clear();
+  film.audio.clear();
+  for i in 0..11 {
+    for shot in ["red", "green"] {
+      film.shots.push(Placement {
+        id: id(&format!("{shot}-{i}")),
+        shot: id(&format!("s-{shot}")),
+      });
+    }
+    film.audio.push(Sound {
+      id: id(&format!("bell-{i}")),
+      span: Span {
+        start: Time::seconds(i),
+        duration: Time::seconds(1),
+      },
+      offset: Time::ZERO,
+      ..sound.clone()
+    });
+  }
+  let project = base.edit(&[Edit::Replace {
+    id: seq.clone(),
+    object: Object::Sequence(film),
+  }])?;
+  let path = dir.path().join("longer.mp4");
+  let movie = export(MediaRoot::new(dir.path())?, &project, &seq, &path, false)?;
+  assert_eq!((movie.frames, movie.samples), (264, 528000));
+  let mut movie = Video::open(&path)?;
+  assert!(energy(&movie.audio(510000, 12000)?) > 0.03);
+  Ok(())
+}
