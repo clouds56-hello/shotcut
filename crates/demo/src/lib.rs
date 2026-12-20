@@ -1,0 +1,388 @@
+//! Build an original project with the same public API as any other client.
+//! The establishing shot is a selection from a real compressed recording.
+//! The other two shots share a live six-plane space and an animated rig.
+#![forbid(unsafe_code)]
+mod art;
+mod music;
+
+use anyhow::{Context, Result};
+use review_core::*;
+use review_media::{Engine, MediaRoot, export, save_png};
+use review_store::{Actor, History};
+use std::{fs, path::Path};
+
+const SPACE: Size = Size {
+  width: 1600,
+  height: 900,
+};
+const OUTPUT: Size = Size {
+  width: 1280,
+  height: 720,
+};
+const TRIP: u64 = 6500;
+
+fn id(s: &str) -> Id {
+  s.parse().expect("constant project ID")
+}
+fn object(key: &str, name: &str, object: Object) -> Edit {
+  Edit::Create {
+    id: id(key),
+    name: name.into(),
+    object,
+  }
+}
+fn media(root: &MediaRoot, key: &str, name: &str, path: &str) -> Result<Edit> {
+  Ok(object(
+    key,
+    name,
+    Object::Media(Media {
+      path: path.into(),
+      media: root.inspect(path)?,
+    }),
+  ))
+}
+
+fn curve(property: Property, easing: Easing, values: &[(u64, f64)]) -> Channel {
+  Channel {
+    property,
+    keys: values
+      .iter()
+      .map(|&(ms, value)| Key {
+        at: Time::millis(ms),
+        value,
+        easing,
+      })
+      .collect(),
+  }
+}
+
+fn local(ms: u64, channels: Vec<Channel>) -> Option<Motion> {
+  Some(Motion::Inline {
+    animation: Animation {
+      duration: Time::millis(ms),
+      channels,
+    },
+  })
+}
+
+fn plane(source: &str, z: f64, width: f64, y: f64) -> Layer {
+  Layer {
+    id: id(source),
+    source: id(source),
+    span: Span {
+      start: Time::ZERO,
+      duration: Time::millis(TRIP),
+    },
+    offset: Time::ZERO,
+    transform: Transform {
+      x: 0.,
+      y,
+      z,
+      width,
+      height: width * 9. / 16.,
+      rotation: 0.,
+    },
+    opacity: 1.,
+    visible: true,
+    motion: None,
+    mesh: None,
+  }
+}
+
+fn landscape() -> Vec<Layer> {
+  let mut clouds = plane("clouds", -180., 1840., 0.);
+  clouds.mesh = Some(Mesh {
+    columns: 4,
+    rows: 3,
+    amount: 0.,
+    offsets: vec![
+      [0., 0.],
+      [0.02, 0.016],
+      [-0.03, -0.006],
+      [0., 0.],
+      [0., 0.],
+      [0.04, -0.01],
+      [-0.02, 0.013],
+      [0., 0.],
+      [0., 0.],
+      [0., 0.],
+      [0., 0.],
+      [0., 0.],
+    ]
+    .into(),
+  });
+  clouds.motion = local(
+    TRIP,
+    vec![
+      curve(
+        Property::Deformation,
+        Easing::Smooth,
+        &[(0, 0.), (3300, 1.), (TRIP, 0.15)],
+      ),
+      curve(Property::X, Easing::Linear, &[(0, -38.), (TRIP, 38.)]),
+    ],
+  );
+  vec![
+    plane("sky", -240., 1900., 0.),
+    clouds,
+    plane("peaks", -100., 1780., 0.),
+    plane("forest", 120., 1800., 63.),
+  ]
+}
+
+fn scene(layers: Vec<Layer>) -> Object {
+  Object::Scene2D(Scene2D {
+    size: SPACE,
+    duration: Time::millis(TRIP),
+    layers,
+  })
+}
+
+fn shot(source: &str, start: u64, duration: u64, zoom: f64, motion: Option<Motion>) -> Object {
+  Object::Shot(Shot {
+    source: id(source),
+    size: OUTPUT,
+    offset: Time::millis(start),
+    duration: Time::millis(duration),
+    camera: Camera {
+      zoom,
+      projection: Projection::Perspective { distance: 3600. },
+      ..Default::default()
+    },
+    motion,
+    post: vec![],
+  })
+}
+
+fn cut(shots: &[(&str, &str)], audio: Vec<Sound>) -> Object {
+  Object::Sequence(Sequence {
+    size: OUTPUT,
+    frame_duration: Time::new(1, 24).unwrap(),
+    shots: shots
+      .iter()
+      .map(|&(place, shot)| Placement {
+        id: id(place),
+        shot: id(shot),
+      })
+      .collect(),
+    audio,
+  })
+}
+
+fn recording(dir: &Path, root: &MediaRoot, assets: &[Edit]) -> Result<()> {
+  let mut batch = assets.to_vec();
+  let pan = local(
+    3000,
+    vec![
+      curve(Property::X, Easing::Linear, &[(0, -174.), (3000, -76.)]),
+      curve(Property::Y, Easing::Smooth, &[(0, -56.), (3000, 0.)]),
+      curve(Property::Zoom, Easing::Smooth, &[(0, 1.46), (3000, 1.24)]),
+    ],
+  );
+  batch.extend([
+    object("valley", "Morning valley", scene(landscape())),
+    object("pan", "Dawn", shot("valley", 0, 3000, 1., pan)),
+    object("recording", "Ridge", cut(&[("single", "pan")], vec![])),
+  ]);
+  let project = Project::default().edit(&batch)?;
+  export(
+    root.clone(),
+    &project,
+    &id("recording"),
+    &dir.join("ridge.mp4"),
+    false,
+  )?;
+  Ok(())
+}
+
+fn crossing(batch: &mut Vec<Edit>) {
+  let mut layers = landscape();
+  let mut cabin = plane("cabin", 0., 320., 0.);
+  cabin.transform.height = 304.;
+  cabin.motion = Some(Motion::Asset { id: id("ride") });
+  let trees = layers.pop().unwrap();
+  layers.extend([plane("cables", 0., 1600., 0.), cabin, trees]);
+  // The hanger rolls along the upper cable. The cabin center is 139 pixels lower.
+  let y = |x: f64| 0.11 * x - 66.;
+  let ride = Animation {
+    duration: Time::millis(TRIP),
+    channels: vec![
+      curve(Property::X, Easing::Linear, &[(0, -390.), (TRIP, 440.)]),
+      curve(
+        Property::Y,
+        Easing::Linear,
+        &[(0, y(-390.)), (TRIP, y(440.))],
+      ),
+      curve(
+        Property::Rotation,
+        Easing::Smooth,
+        &[(0, -0.6), (2100, 0.7), (4650, -0.5), (TRIP, 0.4)],
+      ),
+    ],
+  };
+  let wide = local(
+    3500,
+    vec![
+      curve(Property::X, Easing::Smooth, &[(0, -60.), (3500, 0.)]),
+      curve(Property::Zoom, Easing::Smooth, &[(0, 1.12), (3500, 1.18)]),
+    ],
+  );
+  let tracking = local(
+    3000,
+    vec![
+      curve(Property::X, Easing::Linear, &[(0, 68.), (3000, 372.)]),
+      curve(Property::Y, Easing::Linear, &[(0, -42.), (3000, -6.)]),
+    ],
+  );
+  batch.extend([
+    object("ride", "Cable traverse", Object::Animation(ride)),
+    object("crossing", "Alpine crossing", scene(layers)),
+    object(
+      "wide",
+      "Over the valley",
+      shot("crossing", 0, 3500, 1., wide),
+    ),
+    object(
+      "detail",
+      "On the lift",
+      shot("crossing", 3500, 3000, 1.52, tracking),
+    ),
+  ]);
+}
+
+fn build(dir: &Path) -> Result<()> {
+  art::generate(dir)?;
+  music::generate(dir)?;
+  let root = MediaRoot::new(dir)?;
+  let mut batch = vec![];
+  for (key, name) in [
+    ("sky", "Daybreak"),
+    ("clouds", "Cloud drift"),
+    ("peaks", "Snow line"),
+    ("forest", "Fir trees"),
+    ("cables", "Lift cables"),
+    ("cabin", "Red gondola"),
+  ] {
+    batch.push(media(&root, key, name, &format!("{key}.png"))?);
+  }
+  recording(dir, &root, &batch)?;
+  batch.push(media(&root, "bells", "Morning bells", "bells.wav")?);
+  batch.push(media(&root, "ridge", "First light on snow", "ridge.mp4")?);
+  let selection = Clip {
+    source: id("ridge"),
+    span: Span {
+      start: Time::millis(250),
+      duration: Time::millis(2500),
+    },
+    description: "A gentle pull back from the summit into the valley.".into(),
+    moments: vec![
+      Moment {
+        at: Time::ZERO,
+        text: "Snow in the first light".into(),
+      },
+      Moment {
+        at: Time::millis(1900),
+        text: "The tree line comes into view".into(),
+      },
+    ],
+    image_quality: Some(94),
+  };
+  batch.push(object(
+    "summit",
+    "Dawn over the ridge",
+    Object::Clip(selection),
+  ));
+  batch.push(object(
+    "opening",
+    "First light",
+    shot("summit", 0, 2500, 1., None),
+  ));
+  crossing(&mut batch);
+  batch.push(object(
+    "film",
+    "First Light",
+    cut(
+      &[
+        ("dawn", "opening"),
+        ("valley", "wide"),
+        ("passengers", "detail"),
+      ],
+      vec![Sound {
+        id: id("music"),
+        source: id("bells"),
+        offset: Time::ZERO,
+        gain: 0.87,
+        span: Span {
+          start: Time::ZERO,
+          duration: Time::seconds(9),
+        },
+      }],
+    ),
+  ));
+  let history = History::create_as(dir.join("first-light.review"), Actor::Agent)?;
+  let branch = id("main");
+  let work = history.checkout(history.head(&branch)?, dir.join("take.changes"))?;
+  let first = work.apply(work.status()?.token, Actor::Agent, &batch)?;
+  let first = work.publish(
+    first.status.token,
+    &history,
+    &branch,
+    Actor::Agent,
+    "Assemble the dawn crossing",
+  )?;
+  history.checkpoint(&id("assembly"), first.status.base)?;
+  let second = work.apply(
+    first.status.token,
+    Actor::Agent,
+    &[
+      Edit::SetCamera {
+        id: id("detail"),
+        camera: Camera {
+          zoom: 2.42,
+          projection: Projection::Perspective { distance: 3600. },
+          ..Default::default()
+        },
+      },
+      Edit::SetPost {
+        id: id("wide"),
+        post: vec![
+          Effect::Contrast { amount: 1.07 },
+          Effect::Saturation { amount: 1.15 },
+        ],
+      },
+      Edit::SetPost {
+        id: id("detail"),
+        post: vec![
+          Effect::Exposure { stops: 0.08 },
+          Effect::Saturation { amount: 1.06 },
+        ],
+      },
+    ],
+  )?;
+  let second = work.publish(
+    second.status.token,
+    &history,
+    &branch,
+    Actor::Agent,
+    "Follow the passengers closer and warm the crossing",
+  )?;
+  history.checkpoint(&id("close-up"), second.status.base)?;
+  let project = work.state()?.project;
+  let mut engine = Engine::new(root.clone())?;
+  let poster = engine.pixels(&project, &id("film"), Time::millis(6950))?;
+  save_png(&poster, &dir.join("poster.png"))?;
+  export(
+    root,
+    &project,
+    &id("film"),
+    &dir.join("first-light.mp4"),
+    false,
+  )?;
+  Ok(())
+}
+
+/// Reserve a new directory exclusively. Never replace an existing project.
+pub fn create(dir: &Path) -> Result<()> {
+  fs::create_dir(dir).context("choose a new directory under an existing parent")?;
+  build(dir)
+}

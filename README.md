@@ -9,3 +9,16 @@ Start with the [architecture](docs/architecture.md), [delivery plan and acceptan
 The local Git tag `v1` preserves the last V1 tree. The original branch and installed V1 application remain usable. This branch develops V2 in the same repository. It has its own project format, working files and application bundle. No V1 file migration is required.
 
 Keep all private media, projects, test captures and installations under the ignored `local/` directory. Use synthetic inputs for automated checks.
+
+## Try a cut
+
+On a Mac with Metal, run the following commands from the repository root. Use an unused directory name each time.
+
+```sh
+mkdir -p local
+cargo run -p review-demo -- local/first-light
+cargo run -p review-agent -- --project local/first-light/first-light.review '{"op":"history"}'
+cargo run -p review-agent -- --working local/first-light/take.changes '{"op":"cuts","sequence":"film"}'
+```
+
+First Light is an original nine-second example. The opening selects a range of a compressed video. Two shots then film the same layered alpine crossing. Both reference a reusable animation and moving clouds. A stereo score runs across both cuts. Compare the `assembly` and `close-up` checkpoints. The example also produces a PNG poster and H.264/AAC movie alongside the editable project and working copy. Only the generator is tracked.
