@@ -109,7 +109,7 @@ impl Owner<'_> {
       && self.record(
         T::ORDER,
         origin,
-        keys.each_ref().map(|list| Some(describe(list))),
+        describe(keys.each_ref().map(Vec::as_slice)),
       ) == 2
     {
       (&keys[2], &keys[1])
@@ -120,17 +120,38 @@ impl Owner<'_> {
   }
 }
 
-fn describe(order: &[&Id]) -> String {
-  let mut text = order
-    .iter()
-    .take(12)
-    .map(|id| id.as_str())
-    .collect::<Vec<_>>()
-    .join(" → ");
-  if order.len() > 12 {
-    text.push_str(" …");
-  }
-  text
+fn describe(lists: [&[&Id]; 3]) -> [Option<String>; 3] {
+  let offsets = super::summary::positions(lists);
+  lists.map(|order| {
+    if order.len() <= 10 {
+      return Some(
+        order
+          .iter()
+          .map(|id| id.as_str())
+          .collect::<Vec<_>>()
+          .join(" → "),
+      );
+    }
+    Some(
+      offsets
+        .iter()
+        .map(|i| {
+          let start = i.saturating_sub(1).min(order.len() - 1);
+          let end = (start + 4).min(order.len());
+          format!(
+            "#{} · {}",
+            start + 1,
+            order[start..end]
+              .iter()
+              .map(|id| id.as_str())
+              .collect::<Vec<_>>()
+              .join(" → ")
+          )
+        })
+        .collect::<Vec<_>>()
+        .join(" … "),
+    )
+  })
 }
 
 // Mark every original participating in an inversion in two linear scans.

@@ -298,3 +298,86 @@ fn named_components_scope_targets_to_the_used_range_and_occurrence() {
   assert_eq!(added.len(), 1);
   assert_eq!(added[0].placement, id("x"));
 }
+
+#[test]
+fn summaries_show_only_the_changed_property_on_every_side() {
+  let p = setup();
+  let tilt = |roll: f64| {
+    edit(
+      &p,
+      json!([{"op":"set_camera","id":"take","camera":{
+        "projection":{"kind":"perspective","distance":800},"roll":roll
+      }}]),
+    )
+  };
+  let plan = p.reconcile(&tilt(7.), &tilt(-7.), &[]).unwrap();
+  let c = &plan.changes[0];
+  assert_eq!(c.base.as_deref(), Some("Roll 0°"));
+  assert_eq!(c.working.as_deref(), Some("Roll +7°"));
+  assert_eq!(c.published.as_deref(), Some("Roll -7°"));
+  let mut sign = p.get(&id("sign")).unwrap().object.clone();
+  let Object::Title(t) = &mut sign else {
+    unreachable!()
+  };
+  t.color[0] = 0.25;
+  let colored = p
+    .edit(&[Edit::Replace {
+      id: id("sign"),
+      object: sign,
+    }])
+    .unwrap();
+  let labels = p.component_changes(&colored);
+  assert_eq!(labels[0].base.as_deref(), Some("RGBA 1 / 1 / 1 / 1"));
+  assert_eq!(labels[0].working.as_deref(), Some("RGBA 0.25 / 1 / 1 / 1"));
+  let moved = edit(
+    &p,
+    json!([{"op":"set_transform","id":"stage","layer":"lift","transform":{
+      "x":42,"width":20,"height":10,"depth":8
+    }}]),
+  );
+  assert_eq!(
+    p.component_changes(&moved)[0].working.as_deref(),
+    Some("X 42")
+  );
+}
+
+#[test]
+fn show_the_moved_key_late_word_and_reordered_tail_even_when_counts_match() {
+  let p = setup();
+  let animated = |x: f64| {
+    edit(
+      &p,
+      json!([{"op":"set_motion","id":"take","motion":{
+        "kind":"inline","animation":{"duration":Time::seconds(5),"channels":[
+          {"property":"x","keys":[
+            {"at":Time::ZERO,"value":0},{"at":Time::seconds(2),"value":x},{"at":Time::seconds(5),"value":0}
+          ]}
+        ]}
+      }}]),
+    )
+  };
+  let c = animated(16.).component_changes(&animated(32.));
+  assert!(c[0].base.as_ref().unwrap().contains("Key 2 · 2.000 s · 16"));
+  assert!(
+    c[0]
+      .working
+      .as_ref()
+      .unwrap()
+      .contains("Key 2 · 2.000 s · 32")
+  );
+  let caption = |name: &str| {
+    edit(
+      &p,
+      json!([{"op":"set_text","id":"sign","text":format!("{}{name}","Long introduction → ".repeat(24))}]),
+    )
+  };
+  let c = caption("Summit").component_changes(&caption("Valley"));
+  assert!(c[0].base.as_ref().unwrap().ends_with("Summit"));
+  assert!(c[0].working.as_ref().unwrap().ends_with("Valley"));
+  let a = order(&p, "abcdefghijklmnopq");
+  let b = order(&p, "abcdefghijklmnoqp");
+  let c = a.component_changes(&b);
+  assert_eq!(c[0].at.part, Part::ShotOrder);
+  assert!(c[0].base.as_ref().unwrap().contains("p → q"));
+  assert!(c[0].working.as_ref().unwrap().contains("q → p"));
+}

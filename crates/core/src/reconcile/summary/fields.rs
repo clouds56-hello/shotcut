@@ -1,0 +1,154 @@
+//! Describe the same dimensions on all sides of a comparison. This affects
+//! only what the reviewer sees, never the unit of a merge decision.
+use super::*;
+
+struct Fields<'a, T> {
+  all: [&'a T; 3],
+  value: &'a T,
+  labels: Vec<String>,
+}
+
+impl<'a, T> Fields<'a, T> {
+  fn new(all: [&'a T; 3], value: &'a T) -> Self {
+    Self {
+      all,
+      value,
+      labels: Vec::new(),
+    }
+  }
+  fn show<V: PartialEq>(&mut self, get: impl Fn(&'a T) -> V, text: impl FnOnce(V) -> String) {
+    let current = get(self.value);
+    if self.all.iter().any(|other| get(other) != current) {
+      self.labels.push(text(current));
+    }
+  }
+  fn label(self) -> String {
+    self.labels.join(" · ")
+  }
+}
+
+fn angle(name: &str, v: f64) -> String {
+  if v == 0. {
+    format!("{name} 0°")
+  } else {
+    format!("{name} {v:+}°")
+  }
+}
+
+pub(in crate::reconcile) fn camera(all: [&Camera; 3], value: &Camera) -> String {
+  let mut f = Fields::new(all, value);
+  f.show(|c| c.zoom, |v| format!("Zoom {v}×"));
+  f.show(|c| c.x, |v| format!("X {v}"));
+  f.show(|c| c.y, |v| format!("Y {v}"));
+  f.show(|c| c.z, |v| format!("Z {v}"));
+  f.show(|c| c.pitch, |v| angle("Pitch", v));
+  f.show(|c| c.yaw, |v| angle("Yaw", v));
+  f.show(|c| c.roll, |v| angle("Roll", v));
+  f.show(
+    |c| c.projection,
+    |p| match p {
+      Projection::Orthographic => "Orthographic".to_owned(),
+      Projection::Perspective { distance } => format!("Perspective · Distance {distance}"),
+    },
+  );
+  f.label()
+}
+
+pub(in crate::reconcile) fn transform(all: [&Transform; 3], value: &Transform) -> String {
+  let mut f = Fields::new(all, value);
+  f.show(|t| t.x, |v| format!("X {v}"));
+  f.show(|t| t.y, |v| format!("Y {v}"));
+  f.show(|t| t.z, |v| format!("Z {v}"));
+  f.show(|t| t.width, |v| format!("Width {v}"));
+  f.show(|t| t.height, |v| format!("Height {v}"));
+  f.show(|t| t.depth, |v| format!("Depth {v}"));
+  f.show(|t| t.pitch, |v| angle("Pitch", v));
+  f.show(|t| t.yaw, |v| angle("Yaw", v));
+  f.show(|t| t.rotation, |v| angle("Rotation", v));
+  f.label()
+}
+
+pub(in crate::reconcile) type Style<'a> = (&'a String, f64, [f64; 4], Alignment, f64, f64);
+pub(in crate::reconcile) fn style(all: [&Style<'_>; 3], value: &Style<'_>) -> String {
+  let mut f = Fields::new(all, value);
+  f.show(|s| s.0, |v| format!("Font {v}"));
+  f.show(|s| s.1, |v| format!("{v} px"));
+  f.show(
+    |s| s.2,
+    |[r, g, b, a]| format!("RGBA {r} / {g} / {b} / {a}"),
+  );
+  f.show(|s| s.3, |v| format!("{v:?}"));
+  f.show(|s| s.4, |v| format!("Line height {v}"));
+  f.show(|s| s.5, |v| format!("Tracking {v} px"));
+  f.label()
+}
+
+pub(in crate::reconcile) fn light_changes(all: [&Light; 3], value: &Light) -> String {
+  let mut f = Fields::new(all, value);
+  f.show(|s| s.intensity, |v| format!("Intensity {v}×"));
+  f.show(|s| s.color, rgb);
+  f.show(|s| &s.source, emitter);
+  f.label()
+}
+
+pub(in crate::reconcile) fn material_changes(
+  all: [&Option<Material>; 3],
+  value: Option<&Material>,
+) -> String {
+  let [Some(a), Some(b), Some(c)] = all.map(Option::as_ref) else {
+    return material(value);
+  };
+  let Some(m) = value else {
+    return material(None);
+  };
+  let mut f = Fields::new([a, b, c], m);
+  f.show(|s| s.albedo, rgb);
+  f.show(|s| s.faces, |v| format!("{v:?} faces"));
+  f.show(|s| s.unlit, |v| if v { "Unlit" } else { "Lit" }.to_owned());
+  f.show(
+    |s| &s.texture,
+    |v| {
+      v.as_ref()
+        .map_or_else(|| "No texture".into(), |t| format!("Texture {t}"))
+    },
+  );
+  f.label()
+}
+
+pub(super) fn anchor(a: &Anchor) -> String {
+  let [u, v] = a.uv;
+  let depth = if a.depth == 0.5 {
+    String::new()
+  } else {
+    format!(" · Depth {}", a.depth)
+  };
+  format!("{} ({u}, {v}){depth}", a.layer)
+}
+
+pub(in crate::reconcile) fn tracking(value: Option<&Tracking>) -> String {
+  let Some(t) = value else {
+    return "Free".to_owned();
+  };
+  format!("{} → ({}, {})", anchor(&t.target), t.screen[0], t.screen[1])
+}
+
+pub(in crate::reconcile) fn lens(l: Option<Lens>, a: Option<&Anchor>) -> String {
+  let Some(l) = l else { return "Off".to_owned() };
+  let target = a.map_or_else(String::new, |t| format!(" · Target {}", anchor(t)));
+  format!(
+    "Aperture {} · Focus {}{target}",
+    l.aperture, l.focus_distance
+  )
+}
+
+pub(in crate::reconcile) fn timed(
+  all: [&(&Id, Span, Time); 3],
+  value: &(&Id, Span, Time),
+) -> String {
+  let mut f = Fields::new(all, value);
+  f.show(|s| s.0, |v| format!("Input {v}"));
+  f.show(|s| s.1.start, |v| format!("Start {}", time(&v)));
+  f.show(|s| s.1.duration, |v| format!("Duration {}", time(&v)));
+  f.show(|s| s.2, |v| format!("Offset {}", time(&v)));
+  f.label()
+}

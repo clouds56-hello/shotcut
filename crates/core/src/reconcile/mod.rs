@@ -251,8 +251,9 @@ impl Owner<'_> {
     &mut self,
     part: Part,
     source: ChangeSource,
-    [base, working, published]: [Option<String>; 3],
+    descriptions: [Option<String>; 3],
   ) -> usize {
+    let [base, working, published] = summary::excerpts(descriptions);
     let at = Address {
       object: self.object.clone(),
       item: self.item.cloned(),
@@ -271,9 +272,9 @@ impl Owner<'_> {
       at,
       source,
       choice,
-      base: base.map(summary::limit),
-      working: working.map(summary::limit),
-      published: published.map(summary::limit),
+      base,
+      working,
+      published,
     });
     if source == ChangeSource::Published || choice == Some(Side::Published) {
       2

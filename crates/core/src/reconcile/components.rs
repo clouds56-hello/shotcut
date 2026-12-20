@@ -23,20 +23,20 @@ impl Owner<'_> {
         Object::Title(self.title([a, b, c]))
       }
       [Object::Media(a), Object::Media(b), Object::Media(c)] => {
-        Object::Media(self.field(P::Media, [a, b, c], show::media))
+        Object::Media(self.field(P::Media, [a, b, c], |m| show::media([a, b, c], m)))
       }
       [
         Object::Geometry(a),
         Object::Geometry(b),
         Object::Geometry(c),
-      ] => Object::Geometry(self.field(P::Geometry, [a, b, c], |g| {
-        format!("{} · {} triangles", g.label(), g.triangle_count())
-      })),
+      ] => Object::Geometry(self.field(P::Geometry, [a, b, c], |g| show::geometry([a, b, c], g))),
       [
         Object::Animation(a),
         Object::Animation(b),
         Object::Animation(c),
-      ] => Object::Animation(self.field(P::Animation, [a, b, c], show::animation)),
+      ] => {
+        Object::Animation(self.field(P::Animation, [a, b, c], |m| show::animation([a, b, c], m)))
+      }
       _ => unreachable!("same object kind checked before descent"),
     };
     Entry { name, object }
@@ -47,11 +47,7 @@ impl Owner<'_> {
       size: self.field(P::Canvas, v.map(|s| &s.size), show::size),
       duration: self.field(P::Duration, v.map(|s| &s.duration), show::time),
       rig: self.field(P::Rig, v.map(|s| &s.rig), |r| {
-        format!(
-          "{} bindings · {} constraints",
-          r.bindings.len(),
-          r.constraints.len()
-        )
+        show::rig(v.map(|s| &s.rig), r)
       }),
       layers: self.list(v.map(|s| s.layers.as_slice())),
     }
@@ -83,7 +79,9 @@ impl Owner<'_> {
       lens: None,
       ..s.camera
     });
-    let mut camera = self.field(P::Camera, cameras.each_ref(), show::camera);
+    let mut camera = self.field(P::Camera, cameras.each_ref(), |c| {
+      show::camera(cameras.each_ref(), c)
+    });
     let focus = v.map(|s| (s.camera.lens, &s.focus_target));
     let (lens, target) =
       focus[self.pick(P::Lens, &focus, |(l, a)| Some(show::lens(*l, a.as_ref())))];
@@ -96,22 +94,14 @@ impl Owner<'_> {
       focus_target: target.clone(),
       size: self.field(P::Canvas, v.map(|s| &s.size), show::size),
       tracking: self.field(P::Tracking, v.map(|s| &s.tracking), |t| {
-        t.as_ref().map_or_else(
-          || "Free".into(),
-          |t| {
-            format!(
-              "{} · {:.1}% / {:.1}%",
-              t.target.layer,
-              t.screen[0] * 100.,
-              t.screen[1] * 100.
-            )
-          },
-        )
+        show::tracking(t.as_ref())
       }),
       motion: self.field(P::Motion, v.map(|s| &s.motion), |m| {
-        show::motion(m.as_ref())
+        show::motion(v.map(|s| s.motion.as_ref()), m.as_ref())
       }),
-      post: self.field(P::Post, v.map(|s| &s.post), |p| show::post(p)),
+      post: self.field(P::Post, v.map(|s| &s.post), |p| {
+        show::post(v.map(|s| s.post.as_slice()), p)
+      }),
     }
   }
 
@@ -123,7 +113,9 @@ impl Owner<'_> {
       }),
       shots: self.list(v.map(|s| s.shots.as_slice())),
       audio: self.list(v.map(|s| s.audio.as_slice())),
-      post: self.field(P::Post, v.map(|s| &s.post), |p| show::post(p)),
+      post: self.field(P::Post, v.map(|s| &s.post), |p| {
+        show::post(v.map(|s| s.post.as_slice()), p)
+      }),
     }
   }
 
@@ -137,7 +129,7 @@ impl Owner<'_> {
       span,
       description: self.field(P::Description, v.map(|c| &c.description), Clone::clone),
       moments: self.field(P::Moments, v.map(|c| &c.moments), |m| {
-        format!("{} time notes", m.len())
+        show::moments(v.map(|c| c.moments.as_slice()), m)
       }),
       image_quality: self.field(P::ImageQuality, v.map(|c| &c.image_quality), |q| {
         q.map_or_else(|| "Unrated".to_owned(), |v| v.to_string())
@@ -157,8 +149,8 @@ impl Owner<'_> {
       )
     });
     let (font, font_size, color, align, line_height, tracking) =
-      styles[self.pick(P::Style, &styles, |(f, s, _, a, _, _)| {
-        Some(format!("{f} · {s} px · {a:?}"))
+      styles[self.pick(P::Style, &styles, |s| {
+        Some(show::style(styles.each_ref(), s))
       })];
     Title {
       text: self.field(P::TitleText, v.map(|t| &t.text), Clone::clone),
@@ -184,13 +176,17 @@ impl Member for Layer {
   }
   fn combine(owner: &mut Owner<'_>, v: [&Self; 3]) -> Self {
     let inputs = v.map(|l| (&l.source, l.span, l.offset));
-    let (source, span, offset) = inputs[owner.pick(P::LayerInput, &inputs, show::timed)];
+    let (source, span, offset) = inputs[owner.pick(P::LayerInput, &inputs, |s| {
+      Some(show::timed(inputs.each_ref(), s))
+    })];
     Self {
       id: v[0].id.clone(),
       source: source.clone(),
       span,
       offset,
-      transform: owner.field(P::Transform, v.map(|l| &l.transform), show::transform),
+      transform: owner.field(P::Transform, v.map(|l| &l.transform), |t| {
+        show::transform(v.map(|l| &l.transform), t)
+      }),
       opacity: owner.field(P::Opacity, v.map(|l| &l.opacity), |v| {
         format!("{:.1}%", v * 100.)
       }),
@@ -202,16 +198,13 @@ impl Member for Layer {
         }
       }),
       mesh: owner.field(P::Mesh, v.map(|l| &l.mesh), |m| {
-        m.as_ref().map_or_else(
-          || "Flat".into(),
-          |m| format!("{} × {} · {:.2}", m.columns, m.rows, m.amount),
-        )
+        show::mesh(v.map(|s| s.mesh.as_ref()), m.as_ref())
       }),
       motion: owner.field(P::Motion, v.map(|l| &l.motion), |m| {
-        show::motion(m.as_ref())
+        show::motion(v.map(|s| s.motion.as_ref()), m.as_ref())
       }),
       material: owner.field(P::Material, v.map(|l| &l.material), |m| {
-        show::material(m.as_ref())
+        show::material_changes(v.map(|l| &l.material), m.as_ref())
       }),
     }
   }
@@ -227,7 +220,7 @@ impl Member for Light {
     show::light(self)
   }
   fn combine(owner: &mut Owner<'_>, v: [&Self; 3]) -> Self {
-    owner.field(P::Light, v, show::light)
+    owner.field(P::Light, v, |l| show::light_changes(v, l))
   }
 }
 
@@ -262,7 +255,9 @@ impl Member for Sound {
   }
   fn combine(owner: &mut Owner<'_>, v: [&Self; 3]) -> Self {
     let inputs = v.map(|s| (&s.source, s.span, s.offset));
-    let (source, span, offset) = inputs[owner.pick(P::SoundInput, &inputs, show::timed)];
+    let (source, span, offset) = inputs[owner.pick(P::SoundInput, &inputs, |s| {
+      Some(show::timed(inputs.each_ref(), s))
+    })];
     Self {
       id: v[0].id.clone(),
       source: source.clone(),

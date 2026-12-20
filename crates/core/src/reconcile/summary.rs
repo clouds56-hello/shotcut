@@ -1,5 +1,9 @@
+mod fields;
+mod series;
 use super::Part;
 use crate::*;
+pub(super) use fields::*;
+pub(super) use series::*;
 
 impl Part {
   pub fn label(self) -> &'static str {
@@ -48,13 +52,50 @@ impl Part {
   }
 }
 
-pub(super) fn limit(text: String) -> String {
-  let mut chars = text.chars().map(|c| if c.is_control() { ' ' } else { c });
-  let mut value: String = chars.by_ref().take(160).collect();
-  if chars.next().is_some() {
-    value.push('…');
-  }
-  value
+/// Center long text on the changed words, including edits near the end of
+/// a title. Two distant changes in a three-way conflict get separate excerpts.
+pub(super) fn excerpts(values: [Option<String>; 3]) -> [Option<String>; 3] {
+  let texts = values.map(|text| {
+    text.map(|s| {
+      s.chars()
+        .map(|c| match c {
+          '\n' => '↵',
+          '\t' => '⇥',
+          c if c.is_control() => ' ',
+          _ => c,
+        })
+        .collect::<Vec<_>>()
+    })
+  });
+  let first = texts.iter().flatten().next().map_or(&[][..], Vec::as_slice);
+  let lists = texts
+    .each_ref()
+    .map(|text| text.as_deref().unwrap_or(first));
+  let offsets = positions(lists);
+  texts.map(|text| {
+    text.map(|chars| {
+      if chars.len() <= 160 {
+        return chars.into_iter().collect();
+      }
+      let excerpt = |at: usize, len: usize| {
+        let start = at.saturating_sub(len / 4).min(chars.len() - len);
+        let end = start + len;
+        let mut s = String::new();
+        if start > 0 {
+          s.push('…');
+        }
+        s.extend(&chars[start..end]);
+        if end < chars.len() {
+          s.push('…');
+        }
+        s
+      };
+      match offsets.as_slice() {
+        [a, b, ..] if b - a >= 116 => format!("{}  {}", excerpt(*a, 76), excerpt(*b, 76)),
+        _ => excerpt(offsets.first().copied().unwrap_or(0), 158),
+      }
+    })
+  })
 }
 
 pub(super) fn entry(e: &Entry) -> String {
@@ -72,9 +113,43 @@ pub(super) fn entry(e: &Entry) -> String {
   format!("{kind} · {}", e.name)
 }
 
-pub(super) fn media(m: &Media) -> String {
-  let root = m.folder.as_ref().map_or("Project", Id::as_str);
-  format!("{root} · {}", m.path)
+pub(super) fn media(all: [&Media; 3], m: &Media) -> String {
+  let mut fields = vec![];
+  if all.iter().any(|p| p.folder != m.folder || p.path != m.path) {
+    let root = m.folder.as_ref().map_or("Project", Id::as_str);
+    fields.push(format!("{root} · {}", m.path));
+  }
+  if all.iter().any(|p| p.media != m.media) {
+    fields.push(match m.media {
+      MediaKind::Image { size: s } => format!("Image · {}", size(&s)),
+      MediaKind::Audio { duration } => format!("Audio · {}", time(&duration)),
+      MediaKind::Video {
+        size: s,
+        duration,
+        has_audio,
+      } => format!(
+        "Video · {} · {} · {}",
+        size(&s),
+        time(&duration),
+        if has_audio { "Audio" } else { "Silent" }
+      ),
+    });
+  }
+  if all.iter().any(|p| p.identity != m.identity) {
+    fields.push(match &m.identity {
+      None => "Unverified".into(),
+      Some(id) => {
+        let sample = &id.sample_sha256[..12];
+        let full = id
+          .sha256
+          .as_ref()
+          .map(|s| format!(" · Full {}", &s[..12]))
+          .unwrap_or_default();
+        format!("{} bytes · Sample {sample}{full}", id.bytes)
+      }
+    });
+  }
+  fields.join(" · ")
 }
 
 pub(super) fn time(t: &Time) -> String {
@@ -85,67 +160,6 @@ pub(super) fn size(s: &Size) -> String {
 }
 pub(super) fn input(id: &Id, offset: Time, duration: Time) -> String {
   format!("{id} · {} + {}", time(&offset), time(&duration))
-}
-pub(super) fn timed((id, span, offset): &(&Id, Span, Time)) -> Option<String> {
-  Some(format!(
-    "{} at {}",
-    input(id, *offset, span.duration),
-    time(&span.start)
-  ))
-}
-
-pub(super) fn animation(a: &Animation) -> String {
-  format!(
-    "{} · {} channels · {} keys",
-    time(&a.duration),
-    a.channels.len(),
-    a.channels.iter().map(|c| c.keys.len()).sum::<usize>()
-  )
-}
-pub(super) fn motion(m: Option<&Motion>) -> String {
-  match m {
-    None => "Static".to_owned(),
-    Some(Motion::Asset { id }) => id.to_string(),
-    Some(Motion::Inline { animation: a }) => animation(a),
-  }
-}
-pub(super) fn transform(t: &Transform) -> String {
-  format!(
-    "({}, {}, {}) · {} × {} × {} · {}° / {}° / {}°",
-    t.x, t.y, t.z, t.width, t.height, t.depth, t.pitch, t.yaw, t.rotation
-  )
-}
-pub(super) fn camera(c: &Camera) -> String {
-  let projection = match c.projection {
-    Projection::Orthographic => "Ortho".to_owned(),
-    Projection::Perspective { distance } => format!("Perspective {distance}"),
-  };
-  format!(
-    "{}× · ({}, {}, {}) · {}° / {}° / {}° · {projection}",
-    c.zoom, c.x, c.y, c.z, c.pitch, c.yaw, c.roll
-  )
-}
-
-pub(super) fn lens(l: Option<Lens>, a: Option<&Anchor>) -> String {
-  let Some(l) = l else { return "Off".to_owned() };
-  let focus = a.map_or_else(|| l.focus_distance.to_string(), |t| t.layer.to_string());
-  format!("Aperture {} · Focus {focus}", l.aperture)
-}
-pub(super) fn post(p: &[Effect]) -> String {
-  if p.is_empty() {
-    return "None".into();
-  }
-  p.iter()
-    .take(12)
-    .map(|e| match e {
-      Effect::Exposure { stops } => format!("{stops:+} EV"),
-      Effect::Saturation { amount } => format!("Sat {amount}"),
-      Effect::Contrast { amount } => format!("Contrast {amount}"),
-      Effect::Blur { sigma } => format!("Blur {sigma}"),
-      Effect::Overlay { layer } => format!("Overlay {}", layer.source),
-    })
-    .collect::<Vec<_>>()
-    .join(" → ")
 }
 pub(super) fn transition(t: Option<&Transition>) -> String {
   let Some(t) = t else { return "Cut".into() };
@@ -173,12 +187,19 @@ pub(super) fn material(m: Option<&Material>) -> String {
   format!("{} · {mode} · {:?}{texture}", rgb(m.albedo), m.faces)
 }
 pub(super) fn light(l: &Light) -> String {
-  let source = match l.source {
+  format!(
+    "{}× · {} · {}",
+    l.intensity,
+    emitter(&l.source),
+    rgb(l.color)
+  )
+}
+fn emitter(source: &Emitter) -> String {
+  match source {
     Emitter::Point {
       position: [x, y, z],
       radius,
     } => format!("Point ({x}, {y}, {z}) · {radius}"),
     Emitter::Directional { toward: [x, y, z] } => format!("Sun ({x}, {y}, {z})"),
-  };
-  format!("{}× · {source} · {}", l.intensity, rgb(l.color))
+  }
 }

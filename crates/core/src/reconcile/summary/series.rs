@@ -1,0 +1,292 @@
+//! For long arrays, give each pair of sides at least one changed sample.
+//! A count alone conceals a retimed key or a single moved vertex.
+use super::*;
+
+/// One position per distinct pair is sufficient to distinguish all three.
+/// All indices refer to display order and never serve as edit addresses.
+pub(in crate::reconcile) fn positions<T: PartialEq>(lists: [&[T]; 3]) -> Vec<usize> {
+  let mut result = vec![];
+  for (a, b) in [(0, 1), (0, 2), (1, 2)] {
+    let (l, r) = (lists[a], lists[b]);
+    if std::ptr::eq(l, r) {
+      continue;
+    }
+    let first = l
+      .iter()
+      .zip(r)
+      .position(|(x, y)| x != y)
+      .or_else(|| (l.len() != r.len()).then_some(l.len().min(r.len())));
+    if let Some(i) = first
+      && !result.contains(&i)
+    {
+      result.push(i);
+    }
+  }
+  result.sort_unstable();
+  result
+}
+
+fn samples<T: PartialEq>(
+  all: [&[T]; 3],
+  current: &[T],
+  name: &str,
+  label: impl Fn(usize, &T) -> String,
+) -> String {
+  positions(all)
+    .into_iter()
+    .map(|i| {
+      let value = current
+        .get(i)
+        .map_or_else(|| "Absent".to_owned(), |t| label(i, t));
+      format!("{name} {} · {value}", i + 1)
+    })
+    .collect::<Vec<_>>()
+    .join(" / ")
+}
+
+pub(in crate::reconcile) fn moments(all: [&[Moment]; 3], value: &[Moment]) -> String {
+  samples(all, value, "Note", |_, v| {
+    format!("{} · {}", time(&v.at), v.text)
+  })
+}
+
+pub(in crate::reconcile) fn animation(all: [&Animation; 3], value: &Animation) -> String {
+  let mut notes = vec![];
+  if all.iter().any(|a| a.duration != value.duration) {
+    notes.push(time(&value.duration));
+  }
+  let channels = all.map(|a| a.channels.as_slice());
+  let diff = samples(channels, &value.channels, "Channel", |i, current| {
+    let role = current
+      .target
+      .as_ref()
+      .map(|id| format!("{id} · "))
+      .unwrap_or_default();
+    let keys = channels.map(|list| list.get(i).map_or(&[][..], |c| c.keys.as_slice()));
+    let sample = samples(keys, &current.keys, "Key", |_, k| {
+      format!("{} · {} · {:?}", time(&k.at), k.value, k.easing)
+    });
+    let label = format!("{role}{:?}", current.property);
+    if sample.is_empty() {
+      label
+    } else {
+      format!("{label} · {sample}")
+    }
+  });
+  if !diff.is_empty() {
+    notes.push(diff);
+  }
+  notes.join(" · ")
+}
+
+pub(in crate::reconcile) fn motion(all: [Option<&Motion>; 3], m: Option<&Motion>) -> String {
+  match m {
+    None => "Static".to_owned(),
+    Some(Motion::Asset { id }) => id.to_string(),
+    Some(Motion::Inline { animation: a }) => {
+      let peers = all.map(|m| {
+        if let Some(Motion::Inline { animation }) = m {
+          animation
+        } else {
+          a
+        }
+      });
+      let summary = animation(peers, a);
+      if summary.is_empty() {
+        format!(
+          "Inline · {} · {} channels",
+          time(&a.duration),
+          a.channels.len()
+        )
+      } else {
+        summary
+      }
+    }
+  }
+}
+
+pub(in crate::reconcile) fn mesh(all: [Option<&Mesh>; 3], m: Option<&Mesh>) -> String {
+  let Some(m) = m else { return "Flat".into() };
+  let mut text = format!("{} × {} · Amount {}", m.columns, m.rows, m.amount);
+  let offsets = all.map(|p| p.unwrap_or(m).offsets.as_ref());
+  let delta = samples(offsets, &m.offsets, "Point", |_, [u, v]| {
+    format!("({u}, {v})")
+  });
+  if !delta.is_empty() {
+    text.push_str(" · ");
+    text.push_str(&delta);
+  }
+  text
+}
+
+pub(in crate::reconcile) fn geometry(all: [&Geometry; 3], g: &Geometry) -> String {
+  let Geometry::Indexed {
+    vertices,
+    triangles,
+  } = g
+  else {
+    return g.label().into();
+  };
+  let mut parts = vec![format!("{} triangles", g.triangle_count())];
+  let corners = all.map(|p| {
+    if let Geometry::Indexed { vertices, .. } = p {
+      vertices.as_ref()
+    } else {
+      &[]
+    }
+  });
+  let indices = all.map(|p| {
+    if let Geometry::Indexed { triangles, .. } = p {
+      triangles.as_ref()
+    } else {
+      &[]
+    }
+  });
+  let points = samples(corners, vertices, "Vertex", |_, v| {
+    let n = v
+      .normal
+      .map_or_else(|| "Flat".to_owned(), |x| format!("Normal {x:?}"));
+    format!("{:?} · UV {:?} · {n}", v.position, v.uv)
+  });
+  if !points.is_empty() {
+    parts.push(points);
+  }
+  let faces = samples(indices, triangles, "Triangle", |_, v| format!("{v:?}"));
+  if !faces.is_empty() {
+    parts.push(faces);
+  }
+  parts.join(" · ")
+}
+
+fn overlay(all: [Option<&Layer>; 3], item: &Layer) -> String {
+  let layers = all.map(|l| l.unwrap_or(item));
+  let mut parts = vec![format!("Overlay {} · {}", item.id, item.source)];
+  let transform = transform(layers.map(|l| &l.transform), &item.transform);
+  if !transform.is_empty() {
+    parts.push(transform);
+  }
+  let inputs = layers.map(|l| (&l.source, l.span, l.offset));
+  let input = timed(inputs.each_ref(), &(&item.source, item.span, item.offset));
+  if !input.is_empty() {
+    parts.push(input);
+  }
+  if layers.iter().any(|l| l.visible != item.visible) {
+    parts.push(if item.visible { "Shown" } else { "Hidden" }.into());
+  }
+  if layers.iter().any(|l| l.opacity != item.opacity) {
+    parts.push(format!("Opacity {}", item.opacity));
+  }
+  if layers.iter().any(|l| l.motion != item.motion) {
+    parts.push(motion(
+      layers.map(|l| l.motion.as_ref()),
+      item.motion.as_ref(),
+    ));
+  }
+  if layers.iter().any(|l| l.mesh != item.mesh) {
+    parts.push(mesh(layers.map(|l| l.mesh.as_ref()), item.mesh.as_ref()));
+  }
+  if layers.iter().any(|l| l.material != item.material) {
+    parts.push(material_changes(
+      layers.map(|l| &l.material),
+      item.material.as_ref(),
+    ));
+  }
+  parts.join(" · ")
+}
+
+pub(in crate::reconcile) fn post(all: [&[Effect]; 3], current: &[Effect]) -> String {
+  if current.is_empty() {
+    return "None".into();
+  }
+  samples(all, current, "Pass", |i, e| match e {
+    Effect::Exposure { stops } => format!("{stops:+} EV"),
+    Effect::Saturation { amount } => format!("Saturation {amount}"),
+    Effect::Contrast { amount } => format!("Contrast {amount}"),
+    Effect::Blur { sigma } => format!("Blur {sigma}"),
+    Effect::Overlay { layer } => {
+      overlay(all.map(|list| list.get(i).and_then(Effect::overlay)), layer)
+    }
+  })
+}
+
+fn constraint(c: &Constraint) -> String {
+  use super::fields::anchor;
+  use Constraint::*;
+  match c {
+    Parent {
+      layer,
+      target,
+      pivot,
+    }
+    | Follow {
+      layer,
+      target,
+      pivot,
+    } => {
+      let mode = if matches!(c, Parent { .. }) {
+        "Parent"
+      } else {
+        "Follow"
+      };
+      format!("{mode} {layer} → {} · Pivot {pivot:?}", anchor(target))
+    }
+    LookAt {
+      layer,
+      target,
+      offset,
+    } => format!("{layer} looks at {} · {offset}°", anchor(target)),
+    TwoBoneIk {
+      upper,
+      lower,
+      root,
+      goal,
+      bend,
+    } => format!(
+      "IK {upper} / {lower} · {} → {} · {bend:?}",
+      anchor(root),
+      anchor(goal)
+    ),
+  }
+}
+
+pub(in crate::reconcile) fn rig(all: [&Rig; 3], value: &Rig) -> String {
+  let bindings = all.map(|r| r.bindings.as_slice());
+  let cues = samples(bindings, &value.bindings, "Binding", |i, b| {
+    let peers = bindings.map(|list| list.get(i).unwrap_or(b));
+    let mut notes = vec![b.id.to_string()];
+    if peers.iter().any(|p| p.motion != b.motion) {
+      notes.push(motion(peers.map(|p| Some(&p.motion)), Some(&b.motion)));
+    }
+    if peers.iter().any(|p| p.targets != b.targets) {
+      for (from, to) in &b.targets {
+        if peers.iter().any(|p| p.targets.get(from) != Some(to)) {
+          notes.push(format!("{from} → {to}"));
+        }
+      }
+    }
+    if peers.iter().any(|p| p.mode != b.mode) {
+      notes.push(format!("{:?}", b.mode));
+    }
+    if peers
+      .iter()
+      .any(|p| p.span != b.span || p.offset != b.offset)
+    {
+      notes.push(format!(
+        "{} + {} · Offset {}",
+        time(&b.span.start),
+        time(&b.span.duration),
+        time(&b.offset)
+      ));
+    }
+    notes.join(" · ")
+  });
+  let constraints = all.map(|r| r.constraints.as_slice());
+  let links = samples(constraints, &value.constraints, "Constraint", |_, v| {
+    constraint(v)
+  });
+  [cues, links]
+    .into_iter()
+    .filter(|s| !s.is_empty())
+    .collect::<Vec<_>>()
+    .join(" · ")
+}
