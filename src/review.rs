@@ -19,6 +19,7 @@ mod notes;
 mod playhead;
 mod pool;
 mod preview;
+mod preview_cache;
 mod projects;
 mod reference;
 mod resume;
