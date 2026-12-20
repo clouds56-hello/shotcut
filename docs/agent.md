@@ -45,6 +45,7 @@ The example exercises an offline image reference. Frame evaluation returns a ren
 | `status`, `state` | none | Read a working token and cursor flags, or include the full project |
 | `events` | optional `after` generation | Accepted operations, actors and changed IDs in generation order |
 | `object`, `uses` | `id` | Read a named object or the IDs that refer to it directly |
+| `occurrences` | `id` | All sequence placements, occupied time ranges, layer paths and source offsets for the object |
 | `cuts` | `sequence` | Ordered placements with exact intervals |
 | `frame`, `picture` | `sequence` or `shot`, plus `at` | Evaluate a sequence frame or a shot at local time |
 | `diff` | optional `revision` | Changes from the selected revision or working base to the current state |
@@ -53,7 +54,9 @@ The example exercises an offline image reference. Frame evaluation returns a ren
 | `restore` | `token`, `revision`, `objects` | Restore specified object IDs as an undoable batch |
 | `publish` | `token`, `branch`, `message` | Add a revision, advance the checked branch and reset the working base |
 
-Add a `revision` UUID to `state`, `object`, `uses`, `cuts`, `frame` or `picture` for a read-only historical query. Choose the project with `--project` and the working file with `--working`. Detached editing requires only the working file. Checkout and publication require both. See [file semantics](history.md).
+Add a `revision` UUID to `state`, `object`, `uses`, `occurrences`, `cuts`, `frame` or `picture` for a read-only historical query. Choose the project with `--project` and the working file with `--working`. Detached editing requires only the working file. Checkout and publication require both. See [file semantics](history.md).
+
+For `occurrences`, the source at a sequence time `t` within `span` is `offset + t - span.start`. A null `shot` indicates a sound placement. Disabled layers still have an authored occurrence with `enabled: false`. A trim that removes the entire layer's time range removes that occurrence. For an animation, offset refers to the local driver clock, including its held end. Temporary visibility, camera cropping and occlusion have no effect on these intervals.
 
 The [typed edits](../crates/core/src/edit.rs) include `create`, `replace`, `rename`, `remove`, `set_camera`, `set_post`, `set_transform`, `set_visibility` and `reorder`. Replace accepts a complete [object](../crates/core/src/model.rs) of the existing kind. Reorder accepts every placement ID exactly once. Set visibility explicitly changes a scene. Temporary preview visibility belongs to the viewer alone.
 
@@ -95,7 +98,7 @@ Use a disposable project or an isolated copy, a private socket and a hidden, ina
 
 Run `cargo test -p clip-review-v2 --features visual-tests --test native -- --nocapture` to generate a disposable project and launch wide and narrow windows. The test prints the relative folder for GPUI scene captures. All captures and source media remain untracked.
 
-The native socket also accepts the [viewing request types](../crates/app/src/control.rs). Query `{"op":"view"}` to inspect the current placement, working token, preview readiness and actual window activation and visibility. Set `mode` to `camera`, `canvas` or `scene`. Use `select_source` with an ID or null, `select_shot` with a placement ID, or `seek` with a time. `preview_layer` takes a scene, layer and a mode of `hidden`, `shown`, `solo` or `clear_solo`. Only the explicit authored edit `set_visibility` persists. `window_frame` and `quit_test` are hidden-test operations excluded from the normal build.
+The native socket also accepts the [viewing request types](../crates/app/src/control.rs). Query `{"op":"view"}` to inspect the current placement, working token, preview readiness and actual window activation and visibility. Set `mode` to `camera`, `canvas` or `scene`. Use `select_source` with an ID or null, `select_shot` with a placement ID, or `seek` with a time. Opening an independent item starts at zero. `inspect_input` accepts an input `id` and its local `at`. Use `visit` with `sequence` and `at` for a deliberate jump to a mapped occurrence. Neither operation edits the cut. `preview_layer` takes a scene, layer and a mode of `hidden`, `shown`, `solo` or `clear_solo`. Only the explicit authored edit `set_visibility` persists. `window_frame` and `quit_test` are hidden-test operations excluded from the normal build.
 
 Never send test input to the working editor. Avoid foreground windows, browser substitutes and real project writes. Install and resume a validated local build separately from automated tests. Keep the V1 installation intact.
 

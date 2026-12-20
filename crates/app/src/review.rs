@@ -421,6 +421,7 @@ impl Review {
     json!({
       "version":crate::VERSION, "build":crate::BUILD,"process_id":std::process::id(),
       "working_id":m.status.id, "project_id":m.status.project,
+      "occurrences":m.occurrences.as_ref().ok().map(|v|v.len()),
       "base_label":m.revision_name(m.status.base), "history_connected":m.info.is_some(),
       "revision_count":m.info.as_ref().map(|i|i.revisions.len()),
       "checkpoint_count":m.info.as_ref().map(|i|i.checkpoints.len()),
@@ -499,12 +500,35 @@ impl Review {
         sources = true;
         reposition = true;
       }
+      Visit { sequence: id, at } => {
+        ensure!(
+          self
+            .model
+            .project
+            .duration(&id)?
+            .is_some_and(|end| at < end),
+          "no picture at the destination"
+        );
+        self.model.select_sequence(id)?;
+        self.model.seek(at);
+        sources = true;
+        sequence = true;
+        reposition = true;
+        self.sequence_menu = false;
+      }
       SelectSequence { id } => {
         self.model.select_sequence(id)?;
         sources = true;
         sequence = true;
         reposition = true;
         self.sequence_menu = false;
+      }
+      InspectInput { id, at } => {
+        self.model.select_source(Some(id))?;
+        self.model.seek(at);
+        self.library.reveal(&self.model);
+        sources = true;
+        reposition = true;
       }
       SelectSource { id } => {
         self.model.select_source(id)?;

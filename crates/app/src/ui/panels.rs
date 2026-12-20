@@ -249,7 +249,7 @@ impl Review {
     rows
   }
 
-  fn link(&self, id: &Id, key: &'static str, cx: &mut Context<Self>) -> Stateful<Div> {
+  fn link(&self, id: &Id, at: Time, key: &'static str, cx: &mut Context<Self>) -> Stateful<Div> {
     let name = self.model.label(id);
     let target = id.clone();
     let image = self
@@ -272,8 +272,9 @@ impl Review {
       .child(Icon::Arrow.draw(DIM, 13.))
       .on_click(cx.listener(move |v, _, w, c| {
         v.apply(
-          Action::SelectSource {
-            id: Some(target.clone()),
+          Action::InspectInput {
+            id: target.clone(),
+            at,
           },
           w,
           c,
@@ -293,9 +294,20 @@ impl Review {
         .child(space())
         .child(txt("Preview only", SOFT, 10.5)),
     );
-    let mut layers = s.layers.iter().collect::<Vec<_>>();
-    layers.sort_by(|a, b| a.transform.z.total_cmp(&b.transform.z));
-    for (i, layer) in layers.into_iter().rev().enumerate() {
+    let mut layers = s
+      .layers
+      .iter()
+      .map(|layer| {
+        let local = layer.span.local(at).ok().flatten();
+        let transform = m
+          .project
+          .layer_at(layer, local.unwrap_or_default())
+          .map_or(layer.transform, |v| v.0);
+        (layer, local, transform)
+      })
+      .collect::<Vec<_>>();
+    layers.sort_by(|a, b| a.2.z.total_cmp(&b.2.z));
+    for (i, (layer, local, transform)) in layers.into_iter().rev().enumerate() {
       let key = (scene.clone(), layer.id.clone());
       let hidden = m.visibility.hidden.contains(&key);
       let solo = m.visibility.solo.as_ref() == Some(&key);
@@ -307,12 +319,11 @@ impl Review {
       let mut line = row().flex_none().gap(px(4.)).h(px(38.));
       let name = m.label(&layer.source);
       let source = layer.source.clone();
-      let local = layer.span.local(at).ok().flatten();
       let active = layer.visible && local.is_some();
-      let transform = m
-        .project
-        .layer_at(layer, local.unwrap_or_default())
-        .map_or(layer.transform, |v| v.0);
+      let source_time = layer
+        .offset
+        .plus(local.unwrap_or_default())
+        .unwrap_or(layer.offset);
       let keyframed = layer.motion.is_some();
       let depth = if active {
         format!("Z {:+.0}", transform.z)
@@ -350,14 +361,31 @@ impl Review {
           )
           .on_click(cx.listener(move |v, _, w, c| {
             v.apply(
-              Action::SelectSource {
-                id: Some(source.clone()),
+              Action::InspectInput {
+                id: source.clone(),
+                at: source_time,
               },
               w,
               c,
             )
           })),
       );
+      if let Some(Motion::Asset { id }) = &layer.motion {
+        line = line.child(
+          button(
+            cx,
+            ("motion", i),
+            Icon::Animation,
+            "Inspect layer animation",
+            false,
+            Action::InspectInput {
+              id: id.clone(),
+              at: local.unwrap_or_default(),
+            },
+          )
+          .size(px(23.)),
+        );
+      }
       if layer.visible {
         let op = |mode| Action::PreviewLayer {
           scene: scene.clone(),
@@ -411,28 +439,38 @@ impl Review {
 
   fn shot_details(&self, cx: &mut Context<Self>) -> Div {
     let m = &self.model;
-    let mut body = column().flex_none();
     let Some(cut) = m.cut() else {
-      return body.child(section().child(detail("No shot at this time.")));
-    };
-    let Ok(shot) = m.project.shot(&cut.shot) else {
-      return body;
+      return section().child(detail("No shot at this time."));
     };
     let n = m.cuts.partition_point(|c| c.span.start <= m.at);
     let local = m.at.minus(cut.span.start).unwrap_or_default();
-    let Ok(pic) = m.project.picture(&cut.shot, local) else {
+    self.take_details(&cut.shot, local, format!("SHOT {n:02}"), cx)
+  }
+
+  fn take_details(&self, id: &Id, local: Time, context: String, cx: &mut Context<Self>) -> Div {
+    let m = &self.model;
+    let mut body = column().flex_none();
+    let Ok(shot) = m.project.shot(id) else {
+      return body;
+    };
+    let Ok(pic) = m.project.picture(id, local) else {
       return body.child(section().child(detail("Could not evaluate this shot.")));
     };
     let title = section()
       .gap(px(7.))
       .child(
         row()
-          .child(strong(format!("SHOT {n:02}"), MINT, 11.))
+          .child(strong(context, MINT, 11.))
           .child(space())
-          .child(mono(seconds(cut.span.duration), SOFT, 11.)),
+          .child(mono(seconds(shot.duration), SOFT, 11.)),
       )
-      .child(strong(m.label(&cut.shot), TEXT, 17.))
-      .child(self.link(&shot.source, "input", cx));
+      .child(strong(m.label(id), TEXT, 17.))
+      .child(self.link(
+        &shot.source,
+        shot.offset.plus(local).unwrap_or_default(),
+        "input",
+        cx,
+      ));
     body = body.child(title);
     let cam = pic.camera;
     let lens = match cam.projection {
@@ -455,7 +493,7 @@ impl Review {
       camera = camera.child(field("Roll", format!("{:.1}°", cam.roll)));
     }
     if let Some(Motion::Asset { id }) = &shot.motion {
-      camera = camera.child(self.link(id, "motion-input", cx));
+      camera = camera.child(self.link(id, local, "motion-input", cx));
     }
     body = body.child(camera);
     if let Content::Scene { scene, at, .. } = &pic.content {
@@ -464,7 +502,7 @@ impl Review {
       body = body.child(
         section()
           .child(heading(Icon::Video, "Original"))
-          .child(self.link(&input.media, "original", cx))
+          .child(self.link(&input.media, input.at, "original", cx))
           .child(field("Source time", seconds(input.at))),
       );
     }
@@ -515,7 +553,12 @@ impl Review {
       }
       Object::Clip(clip) => {
         info = info
-          .child(self.link(&clip.source, "clip-original", cx))
+          .child(self.link(
+            &clip.source,
+            clip.span.start.plus(m.current()).unwrap_or_default(),
+            "clip-original",
+            cx,
+          ))
           .child(field("In", seconds(clip.span.start)))
           .child(field("Out", seconds(clip.span.end().unwrap_or_default())));
         if let Some(q) = clip.image_quality {
@@ -554,37 +597,76 @@ impl Review {
       }
       _ => (),
     }
-    let mut body = column().flex_none().child(info);
+    let mut body = if matches!(entry.object, Object::Shot(_)) {
+      self.take_details(id, m.current(), "FILMED INPUT".into(), cx)
+    } else {
+      column().flex_none().child(info)
+    };
     if matches!(entry.object, Object::Scene2D(_)) {
       body = body.child(self.scene_details(id, m.current(), cx));
     }
-    let users = m.project.dependents(id).unwrap_or_default();
-    let mut references = section().child(heading(Icon::Shot, "Used in this sequence"));
-    let mut count = 0;
-    for (i, cut) in m.cuts.iter().enumerate() {
-      if !users.contains(&cut.shot) {
-        continue;
+    let mut references = section().child(heading(Icon::Shot, "Used in project"));
+    let uses = match &m.occurrences {
+      Ok(uses) => uses,
+      Err(err) => return body.child(references.child(detail(err.clone()))),
+    };
+    let mut last = None;
+    for (i, usage) in uses.iter().enumerate() {
+      if last != Some(&usage.sequence) {
+        references = references.child(strong(m.label(&usage.sequence), SOFT, 11.).mt(px(3.)));
+        last = Some(&usage.sequence);
       }
-      count += 1;
-      let placement = cut.placement.clone();
-      let name = m.label(&cut.shot);
+      let sequence = usage.sequence.clone();
+      let matched = if m.duration() == Time::ZERO {
+        None
+      } else {
+        usage.sequence_time(m.current()).ok().flatten()
+      };
+      let at = matched.unwrap_or(usage.span.start);
+      let time = if !usage.enabled {
+        "Disabled"
+      } else if matched.is_some() {
+        "Match"
+      } else {
+        "Start"
+      };
+      let name = usage
+        .shot
+        .as_ref()
+        .map(|key| m.label(key))
+        .unwrap_or_else(|| format!("Audio · {}", usage.placement));
+      let thumb = match &usage.shot {
+        Some(id) => self.thumbnail(id, 52., 30.),
+        None => row()
+          .w(px(52.))
+          .h(px(30.))
+          .justify_center()
+          .bg(rgb(0x212f45))
+          .rounded(px(4.))
+          .child(Icon::Music.draw(BLUE, 17.)),
+      };
       references = references.child(
-        clickable(("use", i), format!("Go to {name}"))
+        clickable(("use", i), format!("Go to {name} at {}", seconds(at)))
           .w_full()
-          .py(px(6.))
+          .py(px(5.))
           .gap_2()
           .hover(|s| s.bg(rgb(HOVER)))
-          .child(self.thumbnail(&cut.shot, 56., 32.))
+          .child(thumb)
           .child(column().flex_1().child(txt(name, TEXT, 12.)).child(mono(
-            seconds(cut.span.start),
-            SOFT,
-            11.,
+            format!("{time}  {}", seconds(at)),
+            if matched.is_some() && usage.enabled {
+              MINT
+            } else {
+              SOFT
+            },
+            10.5,
           )))
           .child(Icon::Arrow.draw(SOFT, 14.))
           .on_click(cx.listener(move |v, _, w, c| {
             v.apply(
-              Action::SelectShot {
-                placement: placement.clone(),
+              Action::Visit {
+                sequence: sequence.clone(),
+                at,
               },
               w,
               c,
@@ -592,20 +674,8 @@ impl Review {
           })),
       );
     }
-    if let Some(seq) = m
-      .sequence
-      .as_ref()
-      .and_then(|key| m.project.sequence(key).ok())
-    {
-      for track in &seq.audio {
-        if track.source == *id || users.contains(&track.source) {
-          count += 1;
-          references = references.child(field("Audio", seconds(track.span.duration)));
-        }
-      }
-    }
-    if count == 0 {
-      references = references.child(detail("No placements in this sequence."));
+    if uses.is_empty() {
+      references = references.child(detail("No placements in this project."));
     }
     body.child(references)
   }

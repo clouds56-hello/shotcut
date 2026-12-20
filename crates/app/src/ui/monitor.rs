@@ -422,19 +422,22 @@ impl Review {
   fn controls(&self, width: f32, cx: &mut Context<Self>) -> Div {
     let m = &self.model;
     let t = &self.transport;
+    let stamp = |time| {
+      if m.source.is_some() {
+        elapsed(time)
+      } else {
+        timecode(time, m.step())
+      }
+    };
     let mut bar = row()
       .flex_none()
       .gap(px(3.))
       .px(px(12.))
       .h(px(46.))
       .bg(rgb(PANEL))
-      .child(mono(timecode(m.current(), m.step()), MINT, 13.));
+      .child(mono(stamp(m.current()), MINT, 13.));
     if width > 525. {
-      bar = bar.child(mono(
-        format!(" / {}", timecode(m.duration(), m.step())),
-        DIM,
-        12.,
-      ));
+      bar = bar.child(mono(format!(" / {}", stamp(m.duration())), DIM, 12.));
     }
     bar = bar.child(space());
     let nav = |forward: bool, cx: &mut Context<Review>| {

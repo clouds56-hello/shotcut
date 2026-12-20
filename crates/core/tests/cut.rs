@@ -120,6 +120,14 @@ fn a_filmed_clip_keeps_its_camera_and_clock_and_cannot_reference_itself() {
     *inner,
     base.picture(&id("detail"), Time::millis(750)).unwrap()
   );
+  let uses = filmed.occurrences(&id("art")).unwrap();
+  assert_eq!(uses.len(), 1);
+  assert_eq!(uses[0].layers, [id("shelf")]);
+  assert_eq!(uses[0].offset, Time::millis(500));
+  assert_eq!(
+    uses[0].sequence_time(Time::millis(750)).unwrap(),
+    Some(Time::millis(250))
+  );
   let err = base
     .edit(&batch(json!([clip, shot("detail")])))
     .unwrap_err();
@@ -234,4 +242,50 @@ fn inspect_sources_and_follow_indirect_and_shared_uses() {
     Time::seconds(6)
   );
   assert_eq!(project, before);
+}
+
+#[test]
+fn trace_clips_and_sounds_through_trims_and_repeated_placements() {
+  let project=room().edit(&batch(json!([
+    {"op":"create","id":"stage","name":"Stage","object":{"kind":"scene_2d",
+      "size":{"width":640,"height":360},"duration":{"ticks":3,"scale":1},"layers":[
+       {"id":"before","source":"turn","span":{"start":{"ticks":0,"scale":1},"duration":{"ticks":1,"scale":2}},"transform":{"width":320,"height":180}},
+       {"id":"pane","source":"turn","span":{"start":{"ticks":1,"scale":2},"duration":{"ticks":3,"scale":2}},"offset":{"ticks":1,"scale":4},"transform":{"width":320,"height":180}},
+       {"id":"hidden","source":"turn","span":{"start":{"ticks":3,"scale":2},"duration":{"ticks":1,"scale":1}},"visible":false,"transform":{"width":320,"height":180}}
+    ]}},
+    {"op":"create","id":"test","name":"Test","object":{"kind":"shot","source":"stage","offset":{"ticks":1,"scale":1},"duration":{"ticks":1,"scale":1},"size":{"width":640,"height":360}}},
+    {"op":"create","id":"other","name":"Other","object":{"kind":"sequence","size":{"width":640,"height":360},"frame_duration":{"ticks":1,"scale":25},
+      "shots":[{"id":"a","shot":"test"},{"id":"b","shot":"test"}],
+      "audio":[{"id":"voice","source":"song","span":{"start":{"ticks":1,"scale":2},"duration":{"ticks":1,"scale":1}},"offset":{"ticks":2,"scale":1}}]
+    }}
+  ]))).unwrap();
+  let video = project.occurrences(&id("video")).unwrap();
+  assert_eq!(video.len(), 5);
+  assert_eq!(video[0].sequence, id("film"));
+  assert_eq!(video[0].offset, Time::millis(1500));
+  for (i, placement) in ["a", "b"].into_iter().enumerate() {
+    let active = &video[i * 2 + 1];
+    assert_eq!(active.placement, id(placement));
+    assert_eq!(active.layers, [id("pane")]);
+    assert_eq!(active.offset, Time::millis(2250));
+    assert_eq!(active.span.duration, Time::seconds(1));
+    let t = active.sequence_time(Time::millis(2500)).unwrap().unwrap();
+    assert_eq!(t, Time::millis(i as u64 * 1000 + 250));
+    let frame = project.frame(&active.sequence, t).unwrap();
+    assert_eq!(frame.picture.sources()[0].at, Time::millis(2500));
+    assert!(active.sequence_time(Time::millis(3250)).unwrap().is_none());
+    assert!(active.sequence_time(Time::millis(2249)).unwrap().is_none());
+    let disabled = &video[i * 2 + 2];
+    assert!(!disabled.enabled);
+    assert_eq!(disabled.layers, [id("hidden")]);
+    assert_eq!(disabled.span.duration, Time::millis(500));
+  }
+  let sounds = project.occurrences(&id("song")).unwrap();
+  assert_eq!(sounds.len(), 2);
+  assert!(sounds[1].shot.is_none());
+  assert_eq!(
+    sounds[1].sequence_time(Time::millis(2400)).unwrap(),
+    Some(Time::millis(900))
+  );
+  assert!(project.occurrences(&id("missing")).is_err());
 }

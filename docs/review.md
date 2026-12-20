@@ -61,3 +61,9 @@ Reviewers must be able to scroll through hundreds of saved clips, see real pictu
 ## Editing while somebody watches
 
 A rename, an unrelated import or an independent history update must leave playback and buffered pictures alone. New camera settings must replace affected pictures without restarting unchanged music. When the time mapping or sound changes, rebuild just the required clocks and waveforms. A lost history connection must leave the working document editable and show its detached state. Verify that new checkpoint names and branch heads appear on a parked window, that another project's history cannot be compared, and that the original history reconnects without a new edit.
+
+## Trace the current picture
+
+A reviewer checking a cut in a long recording should reach the corresponding original frame, inspect its neighboring pictures and return to the cut. Inspector links preserve local time through shot offsets, clip in points and layer timing. Opening an independent item from the browser starts at its beginning.
+
+Show each use in the project with its sequence, placement and time. Repeated uses of a source and audio placements need independent links. Jump to the corresponding instant when the inspected frame belongs to the occurrence. Otherwise show the occurrence start explicitly. Keep the parked sequence time unchanged until the reviewer chooses a destination. Test clipped layers, repeated placements, virtual shot clips, sound and separate sequences. Starting the original at zero, reporting an unused region as visible, or changing the working token would fail the workflow.

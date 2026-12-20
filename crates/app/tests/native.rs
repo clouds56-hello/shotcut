@@ -159,6 +159,25 @@ fn review_in_one_hidden_monitor_and_follow_agent_changes() -> Result<()> {
   let token = status["token"].clone();
   app.send(json!({"op":"focus"}))?;
   app.capture("opening")?;
+  // Follow the current instant through the shot and the clip's in point.
+  app.send(seek(1, 1))?;
+  app.ready()?;
+  app.send(json!({"op":"pointer_test","from":[1250,180]}))?;
+  let selection = app.ready()?;
+  assert_eq!(selection["source"], "summit");
+  assert_eq!(selection["at"], json!({"ticks":1,"scale":1}));
+  app.send(json!({"op":"pointer_test","from":[1250,211]}))?;
+  let original = app.ready()?;
+  assert_eq!(original["source"], "ridge");
+  assert_eq!(original["at"], json!({"ticks":5,"scale":4}));
+  assert_eq!(original["sequence_at"], selection["sequence_at"]);
+  app.capture("mapped-source")?;
+  let mapped = app.send(json!({"op":"occurrences","id":"ridge"}))?;
+  assert_eq!(mapped[0]["offset"], json!({"ticks":1,"scale":4}));
+  app.send(json!({"op":"pointer_test","from":[1260,365]}))?;
+  let linked = app.ready()?;
+  assert_eq!(linked["source"], Value::Null);
+  assert_eq!(linked["at"], selection["sequence_at"]);
   // Exercise real hit-testing and key bindings in the hidden GPUI scene.
   let w = status["width"].as_f64().unwrap();
   let h = status["height"].as_f64().unwrap();
@@ -395,6 +414,24 @@ fn review_in_one_hidden_monitor_and_follow_agent_changes() -> Result<()> {
   assert_eq!(returned["library_end"], 205);
   assert_eq!(returned["source"], "turn-204");
   assert!(saved_other == fs::read(project.join("alternative.changes"))?);
+  let nested=app.send(json!({"op":"apply","token":returned["token"],"edits":[
+    {"op":"create","id":"virtual","name":"Cabin detail","object":{"kind":"clip","source":"wide","span":{"start":{"ticks":1,"scale":2},"duration":{"ticks":1,"scale":1}}}},
+    {"op":"create","id":"reuse","name":"Reframed","object":{"kind":"shot","source":"virtual","size":{"width":1280,"height":720},"duration":{"ticks":1,"scale":1}}},
+    {"op":"create","id":"film-two","name":"Second cut","object":{"kind":"sequence","size":{"width":1280,"height":720},"frame_duration":{"ticks":1,"scale":24},"shots":[{"id":"repeated","shot":"reuse"}]}}
+  ]}))?;
+  app.wait(|v| v["token"] == nested["token"])?;
+  app.send(json!({"op":"inspect_input","id":"virtual","at":{"ticks":1,"scale":4}}))?;
+  app.ready()?;
+  app.send(json!({"op":"pointer_test","from":[1250,211]}))?;
+  let filmed = app.ready()?;
+  assert_eq!(filmed["source"], "wide");
+  assert_eq!(filmed["at"], json!({"ticks":3,"scale":4}));
+  assert_eq!(filmed["occurrences"], 2);
+  app.send(json!({"op":"visit","sequence":"film-two","at":{"ticks":1,"scale":4}}))?;
+  let other_cut = app.ready()?;
+  assert_eq!(other_cut["placement"], "repeated");
+  assert_eq!(other_cut["source"], Value::Null);
+  assert_eq!(other_cut["token"], nested["token"]);
   app.quit()?;
   let small = Hidden::open(&dir, &project, 860, 560, &out)?;
   small.send(seek(5, 1))?;

@@ -87,6 +87,10 @@ pub enum Request {
     id: Id,
     revision: Option<Uuid>,
   },
+  Occurrences {
+    id: Id,
+    revision: Option<Uuid>,
+  },
   Cuts {
     sequence: Id,
     revision: Option<Uuid>,
@@ -224,6 +228,7 @@ impl Session {
         state.get(&id)?;
         value(state.users(&id))
       }
+      Occurrences { id, revision } => value(self.snapshot(revision)?.occurrences(&id)?),
       Cuts { sequence, revision } => value(self.snapshot(revision)?.cuts(&sequence)?),
       Frame {
         sequence,

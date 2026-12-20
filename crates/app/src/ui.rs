@@ -67,7 +67,37 @@ fn card(label: impl Into<SharedString>, color: u32, bg: u32) -> Div {
     .flex_none()
 }
 fn seconds(time: Time) -> String {
-  format!("{:.2} s", time.as_seconds())
+  let value = time.as_seconds();
+  let centis = (value * 100.).round() as u64;
+  let min = centis / 6000;
+  if min == 0 {
+    format!("{value:.2} s")
+  } else if min < 60 {
+    format!("{min:02}:{:02}.{:02}", (centis / 100) % 60, centis % 100)
+  } else {
+    format!(
+      "{}:{:02}:{:02}.{:02}",
+      min / 60,
+      min % 60,
+      (centis / 100) % 60,
+      centis % 100
+    )
+  }
+}
+fn elapsed(time: Time) -> String {
+  let ms = (time.as_seconds() * 1000.).round() as u64;
+  let s = ms / 1000;
+  if s >= 3600 {
+    format!(
+      "{}:{:02}:{:02}.{:03}",
+      s / 3600,
+      s / 60 % 60,
+      s % 60,
+      ms % 1000
+    )
+  } else {
+    format!("{:02}:{:02}.{:03}", s / 60, s % 60, ms % 1000)
+  }
 }
 fn timecode(time: Time, step: Time) -> String {
   let rate = (1. / step.as_seconds()).round().max(1.) as u64;
@@ -405,5 +435,21 @@ impl Render for Review {
       })
       .child(self.timeline(compact, cx))
       .when(self.sequence_menu, |el| el.child(self.sequences(cx)))
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+  #[test]
+  fn source_elapsed_time_is_independent_of_the_sequence_frame_grid() {
+    assert_eq!(elapsed(Time::millis(1250)), "00:01.250");
+    assert_eq!(elapsed(Time::millis(3_600_131)), "1:00:00.131");
+    assert_eq!(seconds(Time::millis(1225960)), "20:25.96");
+    assert_eq!(seconds(Time::millis(59999)), "01:00.00");
+    assert_eq!(
+      timecode(Time::millis(1250), Time::new(1, 24).unwrap()),
+      "00:01:06"
+    );
   }
 }

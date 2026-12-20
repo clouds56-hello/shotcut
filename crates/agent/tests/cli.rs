@@ -72,6 +72,11 @@ fn a_script_can_edit_publish_compare_and_restore_across_processes() {
     "shot"
   );
   assert_eq!(run(json!({"op":"uses","id":"image"})), json!(["shot"]));
+  let occurrences = run(json!({"op":"occurrences","id":"image","revision":revision}));
+  assert_eq!(occurrences, run(json!({"op":"occurrences","id":"image"})));
+  assert_eq!(occurrences[0]["placement"], "a");
+  assert_eq!(occurrences[0]["sequence"], "film");
+  assert_eq!(occurrences[0]["offset"], json!({"ticks":0,"scale":1}));
   assert_eq!(
     run(json!({"op":"events","after":2}))[0]["changed"],
     json!(["shot"])

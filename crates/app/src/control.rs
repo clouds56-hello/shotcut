@@ -33,6 +33,14 @@ pub enum Action {
   SelectSource {
     id: Option<Id>,
   },
+  InspectInput {
+    id: Id,
+    at: Time,
+  },
+  Visit {
+    sequence: Id,
+    at: Time,
+  },
   SelectSequence {
     id: Id,
   },

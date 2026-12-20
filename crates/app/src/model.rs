@@ -74,6 +74,7 @@ pub struct Model {
   pub cuts: Vec<Cut>,
   pub at: Time,
   pub source: Option<Id>,
+  pub occurrences: Result<Vec<review_core::Occurrence>, String>,
   source_at: Time,
   pub mode: Mode,
   pub observer: Observer,
@@ -111,6 +112,7 @@ impl Model {
       cuts,
       at: Time::ZERO,
       source: None,
+      occurrences: Ok(Vec::new()),
       source_at: Time::ZERO,
       mode: Mode::Camera,
       observer: Observer::default(),
@@ -206,6 +208,7 @@ impl Model {
     self.sequence = Some(id);
     self.cuts = cuts;
     self.source = None;
+    self.occurrences = Ok(Vec::new());
     Ok(())
   }
   pub fn select_shot(&mut self, placement: &Id) -> Result<()> {
@@ -216,24 +219,32 @@ impl Model {
       .context("unknown shot placement")?;
     self.at = cut.span.start;
     self.source = None;
+    self.occurrences = Ok(Vec::new());
     Ok(())
   }
   pub fn select_source(&mut self, id: Option<Id>) -> Result<()> {
     if let Some(item) = &id {
       let obj = &self.project.get(item)?.object;
       ensure!(
-        !matches!(obj, Object::Sequence(_) | Object::Shot(_)),
-        "select a library asset or saved clip"
+        !matches!(obj, Object::Sequence(_)),
+        "select an input or saved clip"
       );
-      self.scope = if matches!(obj, Object::Clip(_)) {
-        Scope::Clips
-      } else {
-        Scope::Assets
+      self.scope = match obj {
+        Object::Clip(_) => Scope::Clips,
+        Object::Shot(_) => self.scope,
+        _ => Scope::Assets,
       };
     }
     self.source = id;
     self.source_at = Time::ZERO;
+    self.map_occurrences();
     Ok(())
+  }
+  fn map_occurrences(&mut self) {
+    self.occurrences = match &self.source {
+      Some(id) => self.project.occurrences(id).map_err(|e| e.to_string()),
+      None => Ok(Vec::new()),
+    };
   }
   pub fn label(&self, id: &Id) -> String {
     self
@@ -298,6 +309,7 @@ impl Model {
     {
       self.source = None;
     }
+    self.map_occurrences();
     if self.source.is_some() && self.current() >= self.duration() {
       self.source_at = self.last_frame();
     }
@@ -471,6 +483,9 @@ fn first_sequence(p: &Project) -> Option<Id> {
 }
 
 pub fn source_picture(p: &Project, id: &Id, at: Time) -> Result<Picture> {
+  if matches!(p.get(id)?.object, Object::Shot(_)) {
+    return Ok(p.picture(id, at)?);
+  }
   let content = p.source_at(id, at)?;
   Ok(Picture {
     shot: id.clone(),
