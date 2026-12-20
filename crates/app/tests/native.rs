@@ -1,0 +1,258 @@
+#![cfg(feature = "visual-tests")]
+//! All native checks use a newly created project and a private, non-activating
+//! process. Never accept an existing socket or working file from the environment.
+use anyhow::{Context, Result, bail, ensure};
+use review_agent::transport::call;
+use serde_json::{Value, json};
+use std::{
+  fs,
+  os::unix::fs::PermissionsExt,
+  path::{Path, PathBuf},
+  process::{Child, Command},
+  thread,
+  time::{Duration, Instant},
+};
+
+struct Hidden {
+  child: Child,
+  socket: PathBuf,
+  out: PathBuf,
+}
+impl Drop for Hidden {
+  fn drop(&mut self) {
+    if self.child.try_wait().ok().flatten().is_none() {
+      let _ = self.child.kill();
+    }
+    let _ = self.child.wait();
+  }
+}
+impl Hidden {
+  fn open(dir: &Path, project: &Path, width: u32, height: u32, out: &Path) -> Result<Self> {
+    let socket = dir.join(format!("r{width}"));
+    let child = Command::new(env!("CARGO_BIN_EXE_clip-review-v2"))
+      .arg("--offscreen")
+      .arg("--agent-socket")
+      .arg(&socket)
+      .arg("--project")
+      .arg(project.join("first-light.review"))
+      .arg("--working")
+      .arg(project.join("take.changes"))
+      .arg("--width")
+      .arg(width.to_string())
+      .arg("--height")
+      .arg(height.to_string())
+      .spawn()?;
+    let mut app = Self {
+      child,
+      socket,
+      out: out.to_path_buf(),
+    };
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while !app.socket.exists() {
+      if let Some(status) = app.child.try_wait()? {
+        bail!("initialization failed ({status})")
+      }
+      ensure!(Instant::now() < deadline, "no private socket");
+      thread::sleep(Duration::from_millis(25));
+    }
+    app.wait(|v| v["ready"] == true && v["pending"] == 0 && v["waveform_pending"] == false)?;
+    Ok(app)
+  }
+  fn send(&self, op: Value) -> Result<Value> {
+    let response = call(&self.socket, &serde_json::to_vec(&op)?)?;
+    ensure!(response.ok, "{op}: {:?}", response.error);
+    let data = response.data.context("empty response")?;
+    if data.get("active").is_some() {
+      ensure!(
+        data["active"] == false && data["visible"] == false,
+        "window activated: {data}"
+      );
+    }
+    Ok(data)
+  }
+  fn view(&self) -> Result<Value> {
+    let data = self.send(json!({"op":"view"}))?;
+    ensure!(data["offscreen"] == true, "wrong test process");
+    Ok(data)
+  }
+  fn wait(&self, until: impl Fn(&Value) -> bool) -> Result<Value> {
+    let deadline = Instant::now() + Duration::from_secs(12);
+    loop {
+      let v = self.view()?;
+      if until(&v) {
+        return Ok(v);
+      }
+      ensure!(Instant::now() < deadline, "view did not settle: {v}");
+      thread::sleep(Duration::from_millis(22));
+    }
+  }
+  fn ready(&self) -> Result<Value> {
+    let v =
+      self.wait(|v| v["ready"] == true && v["pending"] == 0 && v["waveform_pending"] == false)?;
+    ensure!(
+      v["error"].is_null() && v["audio_warning"].is_null(),
+      "preview failed: {v}"
+    );
+    Ok(v)
+  }
+  fn capture(&self, label: &str) -> Result<image::RgbImage> {
+    self.ready()?;
+    let frame = self.send(json!({"op":"window_frame"}))?;
+    let path = self
+      .socket
+      .parent()
+      .unwrap()
+      .join(frame["file"].as_str().unwrap());
+    let image = image::open(&path)?.into_rgb8();
+    ensure!(
+      image.width() >= 840 && image.height() >= 500,
+      "invalid readback {:?}",
+      image.dimensions()
+    );
+    fs::copy(path, self.out.join(format!("{label}.png")))?;
+    Ok(image)
+  }
+  fn quit(mut self) -> Result<()> {
+    self.send(json!({"op":"quit_test"}))?;
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while self.child.try_wait()?.is_none() {
+      ensure!(Instant::now() < deadline, "viewer did not close");
+      thread::sleep(Duration::from_millis(15));
+    }
+    Ok(())
+  }
+}
+fn seek(ticks: u64, scale: u32) -> Value {
+  json!({"op":"seek","at":{"ticks":ticks,"scale":scale}})
+}
+fn red_pixels(image: &image::RgbImage) -> usize {
+  image
+    .pixels()
+    .filter(|p| p[0] > 150 && p[1] < 90 && p[2] < 100)
+    .count()
+}
+
+#[test]
+fn review_in_one_hidden_monitor_and_follow_agent_changes() -> Result<()> {
+  let tmp = tempfile::tempdir()?;
+  let dir = tmp.path().canonicalize()?;
+  fs::set_permissions(&dir, fs::Permissions::from_mode(0o700))?;
+  let out = Path::new(env!("CARGO_MANIFEST_DIR"))
+    .join("../../target/native-checks")
+    .join(uuid::Uuid::new_v4().to_string());
+  fs::create_dir_all(&out)?;
+  eprintln!(
+    "Capture directory: target/native-checks/{}",
+    out.file_name().unwrap().to_string_lossy()
+  );
+  let project = dir.join("sample");
+  review_demo::create(&project)?;
+  let working = project.join("take.changes");
+  let history = project.join("first-light.review");
+  let initial = (fs::read(&working)?, fs::read(&history)?);
+  let app = Hidden::open(&dir, &project, 1400, 890, &out)?;
+  let status = app.ready()?;
+  ensure!(
+    status["tiles"].as_u64().unwrap_or_default() >= 10 && status["waveform"] == 1100,
+    "{status}"
+  );
+  let token = status["token"].clone();
+  app.send(json!({"op":"focus"}))?;
+  app.capture("opening")?;
+  app.send(seek(5, 1))?;
+  let wide = app.capture("wide")?;
+  app.send(json!({"op":"mode","mode":"canvas"}))?;
+  let canvas = app.capture("canvas")?;
+  assert!(wide.as_raw() != canvas.as_raw());
+  app.send(json!({"op":"mode","mode":"scene"}))?;
+  app.capture("scene")?;
+  app.send(json!({"op":"orbit","yaw":-34.0,"pitch":-16.0,"zoom":1.1}))?;
+  app.capture("orbit")?;
+  app.send(json!({"op":"mode","mode":"camera"}))?;
+  app.send(json!({"op":"preview_layer","scene":"crossing","layer":"cabin","mode":"hidden"}))?;
+  let hidden = app.capture("without-cabin")?;
+  ensure!(
+    red_pixels(&wide) > red_pixels(&hidden) + 1000,
+    "cabin not visible in the GPUI monitor"
+  );
+  app.send(json!({"op":"reset_preview"}))?;
+  app.send(seek(7, 1))?;
+  let detail = app.capture("detail")?;
+  ensure!(
+    red_pixels(&detail) > red_pixels(&wide),
+    "the close shot did not update"
+  );
+  let log = app.send(json!({"op":"history"}))?;
+  app.send(json!({"op":"compare","revision":log["checkpoints"]["assembly"]}))?;
+  app.send(json!({"op":"history_panel","open":true}))?;
+  let pair = app.capture("compare")?;
+  ensure!(
+    app.view()?["sides"] == 2 && red_pixels(&pair) > 2000,
+    "both pictures must be present"
+  );
+  app.send(json!({"op":"compare","revision":null}))?;
+  app.send(json!({"op":"history_panel","open":false}))?;
+  for id in ["cabin", "summit", "bells", "ride", "crossing"] {
+    app.send(json!({"op":"select_source","id":id}))?;
+    app.capture(id)?;
+  }
+  app.send(json!({"op":"select_source","id":null}))?;
+  assert_eq!(app.view()?["at"], json!({"ticks":7,"scale":1}));
+  app.send(seek(5, 2))?;
+  let first = app.ready()?;
+  assert_eq!(first["placement"], "valley");
+  app.send(json!({"op":"step","forward":false}))?;
+  assert_eq!(app.ready()?["placement"], "dawn");
+  app.send(seek(9, 4))?;
+  app.send(json!({"op":"play"}))?;
+  let first = app.wait(|v| {
+    v["placement"] == "valley"
+      && v["audio_clock"] == true
+      && v["audio_peak"].as_f64().unwrap_or_default() > 0.01
+  })?;
+  let mut count = first["presented"].as_u64().unwrap();
+  for mode in ["canvas", "scene", "camera"] {
+    app.send(json!({"op":"mode","mode":mode}))?;
+    let state =
+      app.wait(|v| v["presented"].as_u64().unwrap_or_default() > count + 3 && v["mode"] == mode)?;
+    ensure!(
+      state["playing"] == true && state["audio_clock"] == true,
+      "{state}"
+    );
+    count = state["presented"].as_u64().unwrap();
+  }
+  app.send(json!({"op":"pause"}))?;
+  assert_eq!(app.ready()?["token"], token);
+  assert!(
+    initial.0 == fs::read(&working)? && initial.1 == fs::read(&history)?,
+    "review changed a document"
+  );
+  app.send(seek(7, 1))?;
+  app.send(json!({"op":"mode","mode":"scene"}))?;
+  let before = app.ready()?;
+  let next = app.send(json!({"op":"apply","token":token,"edits":[
+    {"op":"reorder","id":"film","order":["passengers","valley","dawn"]},
+    {"op":"set_camera","id":"detail","camera":{"zoom":1.3}},
+    {"op":"rename","id":"opening","name":"A different shot"}
+  ]}))?;
+  let changed = app.wait(|v| v["token"] == next["token"] && v["ready"] == true)?;
+  assert_eq!(changed["mode"], before["mode"]);
+  assert_eq!(changed["observer"], before["observer"]);
+  assert_eq!(changed["placement"], "passengers");
+  assert_eq!(changed["at"], json!({"ticks":1,"scale":1}));
+  assert_eq!(changed["local"], before["local"]);
+  app.capture("live-edit")?;
+  let external = review_store::WorkingCopy::open(&working)?;
+  let previous = external.undo(external.status()?.token, review_store::Actor::Agent)?;
+  app.wait(|v| {
+    v["token"] == json!(previous.status.token) && v["at"] == json!({"ticks":7,"scale":1})
+  })?;
+  app.quit()?;
+  let small = Hidden::open(&dir, &project, 860, 560, &out)?;
+  small.send(seek(5, 1))?;
+  small.capture("small")?;
+  small.send(json!({"op":"mode","mode":"scene"}))?;
+  small.capture("small-scene")?;
+  small.quit()?;
+  Ok(())
+}

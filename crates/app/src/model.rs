@@ -1,0 +1,467 @@
+//! All navigation state lives here, outside the persisted project and the
+//! working copy. A placement ID anchors the playhead across live edits.
+use crate::transport::Subject;
+use anyhow::{Context, Result, bail, ensure};
+use review_core::{Content, Cut, Id, MediaKind, Object, Picture, Project, Time};
+use review_render::Observer;
+use review_store::{History, HistoryInfo, Snapshot, Status, WorkingCopy};
+use serde::{Deserialize, Serialize};
+use std::{
+  collections::BTreeSet,
+  sync::{Arc, mpsc},
+  thread,
+  time::Duration,
+};
+use uuid::Uuid;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Mode {
+  #[default]
+  Camera,
+  Canvas,
+  Scene,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Scope {
+  #[default]
+  Assets,
+  Clips,
+}
+
+#[derive(Clone, Default)]
+pub struct Visibility {
+  pub hidden: BTreeSet<(Id, Id)>,
+  pub solo: Option<(Id, Id)>,
+}
+
+impl Visibility {
+  pub fn apply(&self, content: &mut Content) {
+    match content {
+      Content::Scene { scene, layers, .. } => {
+        layers.retain_mut(|layer| {
+          let key = (scene.clone(), layer.layer.clone());
+          let visible = match &self.solo {
+            Some(s) if s.0 == *scene => s == &key,
+            _ => !self.hidden.contains(&key),
+          };
+          if visible {
+            self.apply(&mut layer.content)
+          }
+          visible
+        });
+      }
+      Content::Filmed { picture, .. } => self.apply(&mut picture.content),
+      Content::Media { .. } => {}
+    }
+  }
+}
+
+pub struct Reference {
+  pub revision: Uuid,
+  pub project: Arc<Project>,
+}
+
+pub struct Model {
+  pub project: Arc<Project>,
+  pub status: Status,
+  pub history: Option<History>,
+  pub info: Option<HistoryInfo>,
+  pub reference: Option<Reference>,
+  pub sequence: Option<Id>,
+  pub cuts: Vec<Cut>,
+  pub at: Time,
+  pub source: Option<Id>,
+  source_at: Time,
+  pub mode: Mode,
+  pub observer: Observer,
+  pub visibility: Visibility,
+  pub scope: Scope,
+}
+
+impl Model {
+  pub fn open(state: Snapshot, history: Option<History>, sequence: Option<Id>) -> Result<Self> {
+    let info = history.as_ref().map(History::info).transpose()?;
+    ensure!(
+      info
+        .as_ref()
+        .is_none_or(|h| h.project == state.status.project
+          && h.revisions.iter().any(|r| r.id == state.status.base)),
+      "the working file and history must refer to the same project revision"
+    );
+    let project = Arc::new(state.project);
+    if let Some(id) = &sequence {
+      project.sequence(id)?;
+    }
+    let sequence = sequence.or_else(|| first_sequence(&project));
+    let cuts = sequence
+      .as_ref()
+      .map(|id| project.cuts(id))
+      .transpose()?
+      .unwrap_or_default();
+    Ok(Self {
+      project,
+      status: state.status,
+      history,
+      info,
+      reference: None,
+      sequence,
+      cuts,
+      at: Time::ZERO,
+      source: None,
+      source_at: Time::ZERO,
+      mode: Mode::Camera,
+      observer: Observer::default(),
+      visibility: Visibility::default(),
+      scope: Scope::Assets,
+    })
+  }
+
+  pub fn subject(&self) -> Option<Subject> {
+    self
+      .source
+      .clone()
+      .map(Subject::Source)
+      .or_else(|| self.sequence.clone().map(Subject::Sequence))
+  }
+
+  pub fn current(&self) -> Time {
+    if self.source.is_some() {
+      self.source_at
+    } else {
+      self.at
+    }
+  }
+  pub fn duration(&self) -> Time {
+    self
+      .source
+      .as_ref()
+      .map(|id| self.project.duration(id).ok().flatten().unwrap_or_default())
+      .unwrap_or_else(|| self.total())
+  }
+  pub fn total(&self) -> Time {
+    self
+      .cuts
+      .last()
+      .and_then(|c| c.span.end().ok())
+      .unwrap_or_default()
+  }
+  pub fn step(&self) -> Time {
+    if self.source.is_none()
+      && let Some(id) = &self.sequence
+      && let Ok(seq) = self.project.sequence(id)
+    {
+      return seq.frame_duration;
+    }
+    Time::new(1, 30).unwrap()
+  }
+  pub fn frame_start(&self, t: Time) -> Time {
+    let step = self.step();
+    t.index_of(step).and_then(|n| step.times(n)).unwrap_or(t)
+  }
+  pub fn last_frame(&self) -> Time {
+    let end = self.duration();
+    let start = self.frame_start(end);
+    if start == end {
+      start.minus(self.step()).unwrap_or_default()
+    } else {
+      start
+    }
+  }
+  pub fn seek(&mut self, t: Time) {
+    let at = if t >= self.duration() {
+      self.last_frame()
+    } else {
+      t
+    };
+    if self.source.is_some() {
+      self.source_at = at
+    } else {
+      self.at = at
+    }
+  }
+  pub fn step_by(&mut self, forward: bool) {
+    let here = self.current();
+    let lower = self.frame_start(here);
+    let at = if forward {
+      lower.plus(self.step()).unwrap_or(here)
+    } else if lower == here {
+      lower.minus(self.step()).unwrap_or_default()
+    } else {
+      lower
+    };
+    self.seek(at);
+  }
+  pub fn cut(&self) -> Option<&Cut> {
+    let i = self.cuts.partition_point(|c| c.span.start <= self.at);
+    i.checked_sub(1).and_then(|i| self.cuts.get(i))
+  }
+  pub fn select_sequence(&mut self, id: Id) -> Result<()> {
+    let cuts = self.project.cuts(&id)?;
+    if self.sequence.as_ref() != Some(&id) {
+      self.at = Time::ZERO;
+    }
+    self.sequence = Some(id);
+    self.cuts = cuts;
+    self.source = None;
+    Ok(())
+  }
+  pub fn select_shot(&mut self, placement: &Id) -> Result<()> {
+    let cut = self
+      .cuts
+      .iter()
+      .find(|c| &c.placement == placement)
+      .context("unknown shot placement")?;
+    self.at = cut.span.start;
+    self.source = None;
+    Ok(())
+  }
+  pub fn select_source(&mut self, id: Option<Id>) -> Result<()> {
+    if let Some(item) = &id {
+      let obj = &self.project.get(item)?.object;
+      ensure!(
+        !matches!(obj, Object::Sequence(_) | Object::Shot(_)),
+        "select a library asset or saved clip"
+      );
+      self.scope = if matches!(obj, Object::Clip(_)) {
+        Scope::Clips
+      } else {
+        Scope::Assets
+      };
+    }
+    self.source = id;
+    self.source_at = Time::ZERO;
+    Ok(())
+  }
+  pub fn label(&self, id: &Id) -> String {
+    self
+      .project
+      .get(id)
+      .map_or_else(|_| id.to_string(), |e| e.name.clone())
+  }
+
+  pub fn refresh(&mut self, state: Snapshot, info: Option<HistoryInfo>) -> Result<()> {
+    ensure!(
+      self.status.id == state.status.id && self.status.project == state.status.project,
+      "the open working file was replaced"
+    );
+    let anchor = self.cut().map(|c| {
+      (
+        c.placement.clone(),
+        self.at.minus(c.span.start).unwrap_or_default(),
+      )
+    });
+    let selection = self
+      .sequence
+      .clone()
+      .filter(|id| state.project.sequence(id).is_ok())
+      .or_else(|| first_sequence(&state.project));
+    let cuts = selection
+      .as_ref()
+      .map(|id| state.project.cuts(id))
+      .transpose()?
+      .unwrap_or_default();
+    self.project = Arc::new(state.project);
+    self.status = state.status;
+    self.info = info;
+    self.cuts = cuts;
+    if self.sequence != selection {
+      self.at = Time::ZERO;
+    } else if let Some((id, local)) = anchor
+      && let Some(cut) = self.cuts.iter().find(|c| c.placement == id)
+    {
+      self.at = cut.span.start.plus(if local < cut.span.duration {
+        local
+      } else {
+        cut
+          .span
+          .duration
+          .minus(self.sequence_step())
+          .unwrap_or_default()
+      })?;
+    }
+    self.sequence = selection;
+    if self.at >= self.total() {
+      self.at = self.cuts.last().map_or(Time::ZERO, |c| c.span.start);
+    }
+    if self
+      .source
+      .as_ref()
+      .is_some_and(|id| self.project.get(id).is_err())
+    {
+      self.source = None;
+    }
+    if self.source.is_some() && self.current() >= self.duration() {
+      self.source_at = self.last_frame();
+    }
+    let exists = |(scene, layer): &(Id, Id)| matches!(self.project.get(scene).map(|e|&e.object),Ok(Object::Scene2D(s)) if s.layers.iter().any(|l|l.id==*layer));
+    self.visibility.hidden.retain(exists);
+    if self.visibility.solo.as_ref().is_some_and(|s| !exists(s)) {
+      self.visibility.solo = None;
+    }
+    Ok(())
+  }
+
+  fn sequence_step(&self) -> Time {
+    self
+      .sequence
+      .as_ref()
+      .and_then(|id| self.project.sequence(id).ok())
+      .map_or(Time::ZERO, |seq| seq.frame_duration)
+  }
+
+  pub fn compare(&mut self, at: Option<Uuid>) -> Result<()> {
+    self.reference = match at {
+      Some(revision) => {
+        let history = self
+          .history
+          .as_ref()
+          .context("no project history attached")?;
+        let project = history.revision(revision)?;
+        Some(Reference {
+          revision,
+          project: Arc::new(project),
+        })
+      }
+      None => None,
+    };
+    Ok(())
+  }
+  pub fn comparison_choice(&self) -> Option<Uuid> {
+    let info = self.info.as_ref()?;
+    let base = self.status.base;
+    if self.status.dirty {
+      return Some(base);
+    }
+    info.revisions.iter().find(|r| r.id == base)?.parent
+  }
+  pub fn revision_name(&self, at: Uuid) -> String {
+    if let Some(h) = &self.info {
+      if let Some((name, _)) = h.checkpoints.iter().find(|(_, id)| **id == at) {
+        return name.to_string();
+      }
+      if let Some(idx) = h.revisions.iter().position(|r| r.id == at) {
+        return format!("Revision {}", idx + 1);
+      }
+    }
+    at.to_string()[..8].to_owned()
+  }
+  pub fn preview_layer(&mut self, scene: Id, layer: Id, mode: LayerMode) -> Result<()> {
+    let Object::Scene2D(s) = &self.project.get(&scene)?.object else {
+      bail!("expected a scene")
+    };
+    ensure!(
+      s.layers.iter().any(|x| x.id == layer && x.visible),
+      "expected a visible authored layer"
+    );
+    let item = (scene, layer);
+    match mode {
+      LayerMode::Hidden => {
+        if self.visibility.solo.as_ref() == Some(&item) {
+          self.visibility.solo = None;
+        }
+        self.visibility.hidden.insert(item);
+      }
+      LayerMode::Shown => {
+        self.visibility.hidden.remove(&item);
+        if self.visibility.solo.as_ref().is_some_and(|s| s.0 == item.0) {
+          self.visibility.solo = None;
+        }
+      }
+      LayerMode::Solo => {
+        self.visibility.hidden.remove(&item);
+        self.visibility.solo = Some(item);
+      }
+      LayerMode::ClearSolo => self.visibility.solo = None,
+    }
+    Ok(())
+  }
+  pub fn active_picture(&self) -> Option<Picture> {
+    if let Some(id) = &self.source {
+      return source_picture(&self.project, id, self.source_at).ok();
+    }
+    self
+      .project
+      .frame(self.sequence.as_ref()?, self.at)
+      .ok()
+      .map(|f| f.picture)
+  }
+}
+
+#[derive(Debug, Clone, Copy, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LayerMode {
+  Hidden,
+  Shown,
+  Solo,
+  ClearSolo,
+}
+
+fn first_sequence(p: &Project) -> Option<Id> {
+  p.entries()
+    .find(|(_, e)| matches!(&e.object, Object::Sequence(_)))
+    .map(|(k, _)| k.clone())
+}
+
+pub fn source_picture(p: &Project, id: &Id, at: Time) -> Result<Picture> {
+  let content = p.source_at(id, at)?;
+  Ok(Picture {
+    shot: id.clone(),
+    at,
+    size: content.size(),
+    camera: Default::default(),
+    content,
+    post: vec![],
+  })
+}
+
+pub fn is_picture(p: &Project, id: &Id) -> bool {
+  match p.get(id).map(|e| &e.object) {
+    Ok(Object::Media(m)) => !matches!(m.media, MediaKind::Audio { .. }),
+    Ok(Object::Clip(c)) => is_picture(p, &c.source),
+    Ok(Object::Scene2D(_) | Object::Shot(_)) => true,
+    _ => false,
+  }
+}
+
+pub type Arrival = Result<(Snapshot, Option<HistoryInfo>)>;
+pub struct Watcher {
+  pub arrivals: mpsc::Receiver<Arrival>,
+  _stop: mpsc::Sender<()>,
+}
+pub fn watch(work: WorkingCopy, history: Option<History>, mut token: Uuid) -> Result<Watcher> {
+  let (stop, quit) = mpsc::channel();
+  let (tx, rx) = mpsc::sync_channel(1);
+  thread::Builder::new()
+    .name("working file changes".into())
+    .spawn(move || {
+      let mut previous_error = false;
+      while let Err(mpsc::RecvTimeoutError::Timeout) = quit.recv_timeout(Duration::from_millis(120))
+      {
+        match work.status() {
+          Ok(status) if status.token == token && !previous_error => continue,
+          status => {
+            let result = (|| -> Arrival {
+              status?;
+              let state = work.state()?;
+              let info = history.as_ref().map(History::info).transpose()?;
+              Ok((state, info))
+            })();
+            if let Ok((state, _)) = &result {
+              token = state.status.token;
+            }
+            previous_error = result.is_err();
+            if tx.send(result).is_err() {
+              break;
+            }
+          }
+        }
+      }
+    })?;
+  Ok(Watcher {
+    arrivals: rx,
+    _stop: stop,
+  })
+}

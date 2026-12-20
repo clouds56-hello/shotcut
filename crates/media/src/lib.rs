@@ -15,3 +15,5 @@ pub use mix::{Mixer, SAMPLE_RATE};
 mod output;
 mod writer;
 pub use output::{Engine, Movie, export, save_png};
+mod playback;
+pub use playback::Playback;

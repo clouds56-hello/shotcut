@@ -1,0 +1,604 @@
+use super::*;
+use crate::model;
+use review_render::{Observer, Outline, Point};
+
+type Rect = Bounds<Pixels>;
+fn pos(rect: Rect, [x, y]: Point) -> gpui::Point<Pixels> {
+  rect.origin + point(rect.size.width * x, rect.size.height * y)
+}
+
+fn path(
+  window: &mut Window,
+  rect: Rect,
+  lines: impl IntoIterator<Item = (Point, Point)>,
+  color: u32,
+  width: f32,
+) {
+  let mut path = PathBuilder::stroke(px(width));
+  let mut any = false;
+  for (a, b) in lines {
+    path.move_to(pos(rect, a));
+    path.line_to(pos(rect, b));
+    any = true;
+  }
+  if any && let Ok(p) = path.build() {
+    window.paint_path(p, rgba(color))
+  }
+}
+fn ring(outline: Outline) -> impl Iterator<Item = (Point, Point)> {
+  outline.into_iter().zip(outline.into_iter().cycle().skip(1))
+}
+
+fn draw_overlay(window: &mut Window, rect: Rect, overlay: &Overlay) {
+  match overlay {
+    Overlay::None => (),
+    Overlay::Gate(k) => {
+      let a = (1. - k) * 0.5;
+      let b = 1. - a;
+      for (x, y, w, h) in [
+        (0., 0., a, 1.),
+        (b, 0., a, 1.),
+        (a, 0., *k, a),
+        (a, b, *k, a),
+      ] {
+        window.paint_quad(fill(
+          Bounds::new(
+            pos(rect, [x, y]),
+            size(rect.size.width * w, rect.size.height * h),
+          ),
+          rgba(0x080b1277),
+        ));
+      }
+      let frame = [[a, a], [b, a], [b, b], [a, b]];
+      path(window, rect, ring(frame), 0x0c1516a0, 3.);
+      path(window, rect, ring(frame), 0x97fae5ff, 1.4);
+      let mut segments = vec![];
+      for (i, [x, y]) in frame.into_iter().enumerate() {
+        let dx = if i == 1 || i == 2 { -0.02 } else { 0.02 };
+        let dy = if i < 2 { 0.035 } else { -0.035 };
+        segments.push(([x, y], [x + dx, y]));
+        segments.push(([x, y], [x, y + dy]));
+      }
+      path(window, rect, segments, 0xafffecff, 3.);
+    }
+    Overlay::Scene(guides) => {
+      path(
+        window,
+        rect,
+        guides.planes.iter().flat_map(|p| ring(*p)),
+        0xb6c6df68,
+        0.8,
+      );
+      path(window, rect, ring(guides.gate), 0x0e1819cc, 3.);
+      path(window, rect, ring(guides.gate), 0x63e6cbff, 1.5);
+      if let Some(rear) = guides.rear {
+        path(window, rect, ring(rear), 0xffb467cc, 1.2);
+      }
+      let from = guides.rear.unwrap_or([guides.eye; 4]);
+      path(
+        window,
+        rect,
+        from.into_iter().zip(guides.gate),
+        0xffbf76bd,
+        1.1,
+      );
+      let [x, y] = guides.eye;
+      let camera = [
+        [x - 0.017, y - 0.017],
+        [x + 0.017, y - 0.017],
+        [x + 0.017, y + 0.017],
+        [x - 0.017, y + 0.017],
+      ];
+      path(window, rect, ring(camera), 0xffbd74ff, 2.);
+      let sign = if guides.gate[0][0] < x { -1. } else { 1. };
+      let x1 = x + sign * 0.017;
+      let x2 = x + sign * 0.032;
+      path(
+        window,
+        rect,
+        ring([
+          [x1, y - 0.009],
+          [x2, y - 0.022],
+          [x2, y + 0.022],
+          [x1, y + 0.009],
+        ]),
+        0xffbd74ff,
+        2.,
+      );
+    }
+  }
+}
+
+pub(super) fn still(image: Still) -> impl IntoElement {
+  canvas(
+    |_, _, _| (),
+    move |bounds, _, window, _| {
+      let scale = (f32::from(bounds.size.width) / image.size.width as f32)
+        .min(f32::from(bounds.size.height) / image.size.height as f32);
+      if scale <= 0. {
+        return;
+      }
+      let extent = size(
+        px(scale * image.size.width as f32),
+        px(scale * image.size.height as f32),
+      );
+      let origin = bounds.origin
+        + point(
+          (bounds.size.width - extent.width) * 0.5,
+          (bounds.size.height - extent.height) * 0.5,
+        );
+      let frame = Bounds::new(origin, extent);
+      window.paint_surface(frame, image.surface.buffer());
+      draw_overlay(window, frame, &image.overlay);
+    },
+  )
+  .size_full()
+}
+
+pub(super) fn waveform(data: Vec<f32>, color: u32) -> impl IntoElement {
+  canvas(
+    |_, _, _| (),
+    move |bounds, _, w, _| {
+      if data.is_empty() {
+        return;
+      }
+      let width = f32::from(bounds.size.width);
+      let bars = ((width / 2.6) as usize).clamp(1, data.len());
+      let step = width / bars as f32;
+      for i in 0..bars {
+        let peak = data[i * data.len() / bars..(i + 1) * data.len() / bars]
+          .iter()
+          .copied()
+          .fold(0., f32::max);
+        let h = (bounds.size.height * peak.sqrt().min(1.)).max(px(1.));
+        let origin = bounds.origin + point(px(i as f32 * step), (bounds.size.height - h) * 0.5);
+        w.paint_quad(fill(
+          Bounds::new(origin, size(px((step - 1.).max(1.)), h)),
+          rgb(color),
+        ));
+      }
+    },
+  )
+  .size_full()
+}
+
+pub(super) fn motion(animation: review_core::Animation, at: Time) -> impl IntoElement {
+  canvas(
+    |_, _, _| (),
+    move |rect, _, w, _| {
+      let beats = animation.duration.as_seconds();
+      let lines = (1..10).map(|i| {
+        let u = i as f32 / 10.;
+        ([u, 0.], [u, 1.])
+      });
+      path(w, rect, lines, 0xb0cef91c, 1.);
+      for (i, c) in animation.channels.iter().enumerate() {
+        let low = c.keys.iter().map(|k| k.value).fold(f64::INFINITY, f64::min);
+        let high = c
+          .keys
+          .iter()
+          .map(|k| k.value)
+          .fold(f64::NEG_INFINITY, f64::max);
+        let y = |value: f64| {
+          if high == low {
+            0.5
+          } else {
+            0.95 - 0.9 * ((value - low) / (high - low)) as f32
+          }
+        };
+        let points = (0..=160)
+          .map(|n| {
+            let x = n as f64 / 160.;
+            let t = Time::millis((x * beats * 1000.) as u64);
+            [x as f32, y(c.sample(t).unwrap_or_default())]
+          })
+          .collect::<Vec<_>>();
+        let color = [MINT, BLUE, AMBER, RED][i % 4];
+        path(
+          w,
+          rect,
+          points.windows(2).map(|p| (p[0], p[1])),
+          (color << 8) | 0xff,
+          1.9,
+        );
+        for key in &c.keys {
+          let center = pos(rect, [(key.at.as_seconds() / beats) as f32, y(key.value)]);
+          w.paint_quad(fill(
+            Bounds::new(center - point(px(2.), px(2.)), size(px(4.), px(4.))),
+            rgb(color),
+          ));
+        }
+      }
+      let x = (at.as_seconds() / beats) as f32;
+      path(w, rect, [([x, 0.], [x, 1.])], 0xffffffc9, 1.);
+    },
+  )
+  .size_full()
+}
+
+impl Review {
+  fn view_toolbar(&self, width: f32, cx: &mut Context<Self>) -> Div {
+    let m = &self.model;
+    let mut bar = row()
+      .flex_none()
+      .h(px(45.))
+      .px_3()
+      .gap_2()
+      .bg(rgb(PANEL))
+      .border_b_1()
+      .border_color(rgb(DARK));
+    if let Some(id) = &m.source {
+      bar = bar
+        .child(button(
+          cx,
+          "return",
+          Icon::Back,
+          "Return to sequence    Esc",
+          false,
+          Action::SelectSource { id: None },
+        ))
+        .child(txt("Source", SOFT, 12.))
+        .child(Icon::Arrow.draw(DIM, 12.))
+        .child(strong(m.label(id), TEXT, 13.));
+    } else {
+      let mut tabs = row()
+        .bg(rgb(BG))
+        .rounded(px(7.))
+        .p(px(3.))
+        .gap(px(2.))
+        .flex_none();
+      for (mode, glyph, text, key) in [
+        (Mode::Camera, Icon::Camera, "Camera", "1"),
+        (Mode::Canvas, Icon::Canvas, "Canvas", "2"),
+        (Mode::Scene, Icon::Scene, "Scene", "3"),
+      ] {
+        let active = m.mode == mode;
+        let color = if active { TEXT } else { SOFT };
+        tabs = tabs.child(
+          clickable(text, format!("{text} view    {key}"))
+            .h(px(25.))
+            .gap(px(6.))
+            .px(px(if width > 460. { 11. } else { 7. }))
+            .rounded(px(5.))
+            .when(active, |b| b.bg(rgb(HOVER)))
+            .hover(|s| s.bg(rgb(HOVER)))
+            .when(width > 480., |b| {
+              b.child(glyph.draw(if active { MINT } else { DIM }, 15.))
+            })
+            .child(strong(text, color, 12.))
+            .on_click(cx.listener(move |v, _, w, c| v.apply(Action::Mode { mode }, w, c))),
+        );
+      }
+      bar = bar.child(tabs);
+    }
+    bar = bar.child(space());
+    let overrides = !m.visibility.hidden.is_empty() || m.visibility.solo.is_some();
+    if overrides || m.mode == Mode::Scene {
+      if overrides && width > 560. {
+        bar = bar.child(txt("Preview only", AMBER, 11.));
+      }
+      bar = bar.child(button(
+        cx,
+        "clear",
+        Icon::Reset,
+        "Reset observer and visibility    Esc",
+        overrides,
+        Action::ResetPreview {},
+      ));
+    }
+    let comparing = m.reference.is_some();
+    if comparing || m.comparison_choice().is_some() {
+      let target = if comparing {
+        None
+      } else {
+        m.comparison_choice()
+      };
+      let name = target.map_or("End A/B comparison    B".to_owned(), |id| {
+        format!("Compare with {}    B", m.revision_name(id))
+      });
+      bar = bar.child(button(
+        cx,
+        "compare",
+        Icon::Compare,
+        name,
+        comparing,
+        Action::Compare { revision: target },
+      ));
+    }
+    bar
+  }
+
+  fn pane(&self, reference: bool) -> Div {
+    let m = &self.model;
+    let mut pane = column()
+      .flex_1()
+      .h_full()
+      .overflow_hidden()
+      .justify_center()
+      .items_center();
+    if let Some(other) = &m.reference {
+      let choice = if reference {
+        m.revision_name(other.revision)
+      } else if m.status.dirty {
+        "Working copy".into()
+      } else {
+        m.revision_name(m.status.base)
+      };
+      pane = pane.child(
+        row()
+          .flex_none()
+          .w_full()
+          .justify_center()
+          .h(px(30.))
+          .gap_2()
+          .child(card(
+            if reference { "A" } else { "B" },
+            if reference { BLUE } else { MINT },
+            if reference { 0x2c3a55 } else { SELECTED },
+          ))
+          .child(strong(choice, TEXT, 12.)),
+      );
+    }
+    let mut surface = column()
+      .w_full()
+      .flex_1()
+      .justify_center()
+      .items_center()
+      .overflow_hidden();
+    if let Some(id) = &m.source
+      && !model::is_picture(&m.project, id)
+    {
+      let content = if let Ok(entry) = m.project.get(id)
+        && let Object::Animation(animation) = &entry.object
+      {
+        div()
+          .size_full()
+          .p_6()
+          .child(motion(animation.clone(), m.current()))
+      } else {
+        div()
+          .size_full()
+          .p_6()
+          .child(waveform(self.source_wave.data.clone(), BLUE))
+      };
+      surface = surface.child(content).child(txt(
+        self
+          .source_wave
+          .error
+          .clone()
+          .unwrap_or_else(|| m.label(id)),
+        SOFT,
+        13.,
+      ));
+    } else {
+      surface = match self.preview.image(reference) {
+        Some(Ok(frame)) => surface.child(still(frame.clone())),
+        Some(Err(err)) => surface
+          .child(strong("Preview unavailable", AMBER, 14.))
+          .child(
+            div()
+              .px_5()
+              .text_size(px(12.))
+              .text_color(rgb(SOFT))
+              .child(err.clone()),
+          ),
+        None => surface.child(txt(
+          self.preview.error.clone().unwrap_or_else(|| {
+            if m.cuts.is_empty() && m.source.is_none() {
+              "Choose a source or add a shot".into()
+            } else {
+              "Loading frame…".into()
+            }
+          }),
+          SOFT,
+          13.,
+        )),
+      };
+    }
+    pane.child(surface)
+  }
+
+  fn controls(&self, width: f32, cx: &mut Context<Self>) -> Div {
+    let m = &self.model;
+    let t = &self.transport;
+    let mut bar = row()
+      .flex_none()
+      .gap(px(3.))
+      .px(px(12.))
+      .h(px(46.))
+      .bg(rgb(PANEL))
+      .child(mono(timecode(m.current(), m.step()), MINT, 13.));
+    if width > 525. {
+      bar = bar.child(mono(
+        format!(" / {}", timecode(m.duration(), m.step())),
+        DIM,
+        12.,
+      ));
+    }
+    bar = bar.child(space());
+    let nav = |forward: bool, cx: &mut Context<Review>| {
+      let action = if let Some(cut) = if forward {
+        m.cuts.iter().find(|c| c.span.start > m.at)
+      } else {
+        m.cuts.iter().rev().find(|c| c.span.start < m.at)
+      } {
+        Action::SelectShot {
+          placement: cut.placement.clone(),
+        }
+      } else {
+        Action::Seek {
+          at: if forward { m.duration() } else { Time::ZERO },
+        }
+      };
+      if forward {
+        button(cx, "next-shot", Icon::Next, "Next shot", false, action)
+      } else {
+        button(cx, "prev-shot", Icon::Prev, "Previous cut", false, action)
+      }
+    };
+    if m.source.is_none() && width > 428. {
+      bar = bar.child(nav(false, cx));
+    }
+    bar = bar.child(button(
+      cx,
+      "step-back",
+      Icon::StepBack,
+      "Previous frame    ←",
+      false,
+      Action::Step { forward: false },
+    ));
+    if m.duration() != Time::ZERO {
+      let toggle = if t.playing() {
+        button(
+          cx,
+          "pause",
+          Icon::Pause,
+          "Pause    Space",
+          true,
+          Action::Pause {},
+        )
+      } else {
+        button(
+          cx,
+          "play",
+          Icon::Play,
+          "Play    Space",
+          false,
+          Action::Play {},
+        )
+      };
+      bar = bar.child(toggle.bg(rgb(HOVER)).rounded(px(16.)).size(px(32.)));
+    } else {
+      bar = bar.child(Icon::Play.draw(DIM, 17.));
+    }
+    bar = bar.child(button(
+      cx,
+      "step-forward",
+      Icon::StepForward,
+      "Next frame    →",
+      false,
+      Action::Step { forward: true },
+    ));
+    if m.source.is_none() && width > 428. {
+      bar = bar.child(nav(true, cx));
+    }
+    bar = bar.child(space());
+    if width > 535. {
+      bar = bar.child(div().w(px(44.)));
+    }
+    bar
+      .child(button(
+        cx,
+        "loop",
+        Icon::Loop,
+        "Loop playback    L",
+        t.looping,
+        Action::Loop {
+          enabled: !t.looping,
+        },
+      ))
+      .child(button(
+        cx,
+        "volume",
+        if t.muted { Icon::Muted } else { Icon::Volume },
+        if t.muted { "Unmute    M" } else { "Mute    M" },
+        t.muted,
+        Action::Mute { muted: !t.muted },
+      ))
+  }
+
+  pub(super) fn monitor(&self, width: f32, compact: bool, cx: &mut Context<Self>) -> Div {
+    let m = &self.model;
+    let observing = m.source.is_none() && m.mode == Mode::Scene;
+    let mut monitor = column()
+      .flex_1()
+      .bg(rgb(DARK))
+      .child(self.view_toolbar(width, cx));
+    let mut display = row()
+      .w_full()
+      .flex_1()
+      .min_h_0()
+      .items_stretch()
+      .p(px(if compact { 6. } else { 13. }))
+      .gap(px(5.))
+      .overflow_hidden();
+    if m.reference.is_some() {
+      display = display
+        .child(self.pane(true))
+        .child(div().h_full().w(px(1.)).bg(rgb(EDGE)));
+    }
+    display = display.child(self.pane(false));
+    if observing {
+      display = display
+        .cursor_grab()
+        .on_mouse_down(
+          MouseButton::Left,
+          cx.listener(|v, e: &gpui::MouseDownEvent, _, _| {
+            v.orbit_drag = Some((e.position, v.model.observer))
+          }),
+        )
+        .on_mouse_move(cx.listener(|v, e: &MouseMoveEvent, w, c| {
+          if !e.dragging() {
+            v.orbit_drag = None;
+            return;
+          }
+          if let Some((start, pose)) = v.orbit_drag {
+            let yaw =
+              (pose.yaw + f64::from(f32::from(e.position.x - start.x)) * 0.2).clamp(-85., 85.);
+            let pitch =
+              (pose.pitch + f64::from(f32::from(e.position.y - start.y)) * 0.18).clamp(-80., 80.);
+            v.apply(
+              Action::Orbit {
+                yaw,
+                pitch,
+                zoom: pose.zoom,
+              },
+              w,
+              c,
+            );
+          }
+        }))
+        .on_scroll(cx.listener(|v, e: &gpui::ScrollEvent, w, c| {
+          let Observer { yaw, pitch, zoom } = v.model.observer;
+          let amount = f64::from(f32::from(e.delta.pixel_delta(px(18.)).y));
+          v.apply(
+            Action::Orbit {
+              yaw,
+              pitch,
+              zoom: (zoom * (amount * 0.008).exp()).clamp(0.1, 8.),
+            },
+            w,
+            c,
+          );
+        }));
+    }
+    monitor = monitor.child(display);
+    if observing {
+      let pose = m.observer;
+      monitor = monitor.child(
+        row()
+          .flex_none()
+          .h(px(24.))
+          .gap_2()
+          .justify_center()
+          .child(txt("Taking camera", AMBER, 11.))
+          .child(txt("Frame", MINT, 11.))
+          .child(rule())
+          .child(mono(
+            format!(
+              "{:.0}°  {:.0}°   {:.0}%",
+              pose.yaw,
+              pose.pitch,
+              pose.zoom * 100.
+            ),
+            SOFT,
+            11.,
+          ))
+          .when(width > 555., |b| {
+            b.child(txt("Drag to orbit  ·  Scroll to zoom", DIM, 11.))
+          }),
+      );
+    }
+    monitor.child(self.controls(width, cx))
+  }
+}

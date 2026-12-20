@@ -378,3 +378,103 @@ int rv_read_audio(void *handle, int64_t start, uint32_t frames, float *dest, cha
     }
   }
 }
+
+// The preview device consumes the same stereo samples as delivery. Manual
+// mode connects only to an in-memory sink and never opens a hardware output.
+@interface RVSound : NSObject
+@property(nonatomic, strong) AVAudioEngine *engine;
+@property(nonatomic, strong) AVAudioPlayerNode *player;
+@property(nonatomic, strong) AVAudioFormat *format;
+@property(nonatomic, strong) AVAudioPCMBuffer *sink;
+@end
+
+@implementation RVSound
+- (void)dealloc {
+  [_player stop];
+  [_engine stop];
+}
+@end
+
+void *rv_sound_open(int manual, char *message) {
+  @autoreleasepool {
+    @try {
+      RVSound *sound = [RVSound new];
+      sound.engine = [AVAudioEngine new];
+      sound.player = [AVAudioPlayerNode new];
+      sound.format = [[AVAudioFormat alloc] initStandardFormatWithSampleRate:48000 channels:2];
+      NSError *error = nil;
+      if (manual) {
+        if (![sound.engine enableManualRenderingMode:AVAudioEngineManualRenderingModeOffline
+          format:sound.format maximumFrameCount:4096 error:&error]) {
+          fail(message,error.localizedDescription);
+          return NULL;
+        }
+        sound.sink = [[AVAudioPCMBuffer alloc] initWithPCMFormat:sound.format frameCapacity:4096];
+      }
+      [sound.engine attachNode:sound.player];
+      [sound.engine connect:sound.player to:sound.engine.mainMixerNode format:sound.format];
+      [sound.engine prepare];
+      if (![sound.engine startAndReturnError:&error]) {
+        fail(message,error.localizedDescription);
+        return NULL;
+      }
+      return (__bridge_retained void *)sound;
+    } @catch (NSException *exception) { fail(message,exception.reason); return NULL; }
+  }
+}
+
+int rv_sound_schedule(void *handle, const float *input, uint32_t frames, char *message) {
+  @autoreleasepool {
+    @try {
+      RVSound *sound = (__bridge RVSound *)handle;
+      AVAudioPCMBuffer *buffer = [[AVAudioPCMBuffer alloc] initWithPCMFormat:sound.format frameCapacity:frames];
+      if (!buffer.floatChannelData) { fail(message,@"Missing preview audio storage"); return 0; }
+      buffer.frameLength = frames;
+      float *left = buffer.floatChannelData[0], *right = buffer.floatChannelData[1];
+      for (uint32_t i = 0; i < frames; i++) {
+        left[i] = input[2*i];
+        right[i] = input[2*i+1];
+      }
+      [sound.player scheduleBuffer:buffer completionHandler:nil];
+      return 1;
+    } @catch (NSException *exception) { fail(message,exception.reason); return 0; }
+  }
+}
+
+int64_t rv_sound_position(void *handle, int start, char *message) {
+  @autoreleasepool {
+    @try {
+      RVSound *sound = (__bridge RVSound *)handle;
+      if (start) [sound.player play];
+      if (!sound.engine.running) { fail(message,@"Audio playback stopped"); return -1; }
+      if (sound.sink) return sound.engine.manualRenderingSampleTime;
+      AVAudioTime *output = sound.player.lastRenderTime;
+      AVAudioTime *at = output ? [sound.player playerTimeForNodeTime:output] : nil;
+      return at.isSampleTimeValid ? MAX(at.sampleTime,0) : 0;
+    } @catch (NSException *exception) { fail(message,exception.reason); return -1; }
+  }
+}
+
+int rv_sound_read(void *handle, uint32_t frames, float *dest, char *message) {
+  @autoreleasepool {
+    @try {
+      RVSound *sound = (__bridge RVSound *)handle;
+      if (!sound.sink || frames > sound.sink.frameCapacity) {
+        fail(message,@"Invalid manual audio request");
+        return 0;
+      }
+      NSError *error = nil;
+      AVAudioEngineManualRenderingStatus status = [sound.engine renderOffline:frames toBuffer:sound.sink error:&error];
+      if (status != AVAudioEngineManualRenderingStatusSuccess || sound.sink.frameLength != frames ||
+        !sound.sink.floatChannelData) {
+        fail(message,error.localizedDescription ?: @"Manual rendering failed");
+        return 0;
+      }
+      for (uint32_t i = 0; i < frames; i++) {
+        dest[2*i] = sound.sink.floatChannelData[0][i];
+        dest[2*i+1] = sound.sink.floatChannelData[1][i];
+      }
+      return 1;
+    } @catch (NSException *exception) { fail(message,exception.reason); return 0; }
+  }
+}

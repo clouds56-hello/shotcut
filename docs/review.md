@@ -1,0 +1,28 @@
+# Native review workflow
+
+A person opening a cut for the first time should immediately know which sequence and working state they are viewing, what is on screen, what produced it and where the next cut occurs. An agent editing in the background must never take over navigation.
+
+## Window
+
+- Keep one monitor. A comparison deliberately shows both results side by side. Window navigation is independent of the last agent request.
+- Use one browser for all asset kinds, with a separate scope for saved selections. Inspect individual inputs and follow their use back to a shot. Show source names and previews. A missing source needs an actionable explanation.
+- Keep the timeline organized by authored shot placements. Each shot needs an actual thumbnail, a name and readable time information. Selecting it should move the same monitor and inspector. A repeated shot should retain its place.
+- Describe the current picture in the inspector. Show the active camera, visible layers and motion. Make it clear which controls affect only observation. Distinguish the taking camera from the observer.
+- Use restrained color and readable contrast to separate navigation, selection, playback and working state. Keep persistent text for identity and values. Common actions get accessible icon buttons and tooltips.
+- When a new state arrives retain the active shot and local time when possible. A changed source or camera must redraw the current frame. A stale render cannot overwrite a later seek.
+
+## Acceptance checks
+
+On a private socket and a disposable project, capture the actual GPUI scene from the hidden window. Inspect wide and narrow layouts, multiple shot selections, cut boundaries, playback and pause, source navigation, three viewpoints, a comparison and the result of external edits. Check focus and visibility throughout. Verify that read-only actions leave project and working files byte-identical.
+
+Failure includes a second competing preview, an unidentifiable input, empty color blocks in place of available pictures, stale frames, editing on navigation, moving to the agent's page, a lost selection, a working window receiving input, or controls whose outputs can only be verified elsewhere. Test installation and resume separately from these workflows.
+
+## First native build
+
+The native app uses the V1 offscreen lifecycle, private socket boundary and a selection of its inline monochrome icons. All are independent of the document model. The renderer, audio transport, navigation and working-file watcher use V2 services. The window's control queue receives only explicit viewing requests. Editing requests run on the headless service. The working file also remains editable by independent processes.
+
+An active sequence has its own playhead. Inspecting a saved selection, recording, sound, animation or layered scene uses a separate local time. Return to the sequence to resume the original position. History compares a selected revision on the left with the current work on the right. Shots match by placement ID and local time. A missing or shorter historical placement reports an unavailable picture.
+
+The player uses a 48 kHz audio clock for audible cuts. A muted or silent cut uses monotonic time. The hidden test process uses an in-memory audio engine. The renderer coalesces work while playing and rejects frames from an older seek or view. GPUI receives a retained Core Video surface. Hidden tests additionally read back the window scene.
+
+The browser and inspector distinguish assets from saved clips. Select a file, scene or motion to follow its use back to a shot. Use the layer eye and solo icons for temporary inspection. Use the agent's editing operations to author a change.

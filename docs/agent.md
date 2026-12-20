@@ -91,6 +91,10 @@ Use `{"kind":"revision","revision":"…"}` for `from` and supply `--project` to 
 
 ## Test the native workflow
 
-Use a disposable project or an isolated copy, a private socket and a hidden, inactive GPUI window. Run the viewer with `--offscreen` and a dedicated `--agent-socket` once native support is available. Verify both visibility and activation after launch, navigation, focus requests and playback. Read back the real GPUI scene and inspect rendered content, layout and state transitions. Check the project and working file for unintended writes.
+Use a disposable project or an isolated copy, a private socket and a hidden, inactive GPUI window. Run the viewer with `--offscreen` and a dedicated `--agent-socket` in a build with the `visual-tests` feature. Verify both visibility and activation after launch, navigation, focus requests and playback. Read back the real GPUI scene and inspect rendered content, layout and state transitions. Check the project and working file for unintended writes.
+
+Run `cargo test -p clip-review-v2 --features visual-tests --test native -- --nocapture` to generate a disposable project and launch wide and narrow windows. The test prints the relative folder for GPUI scene captures. All captures and source media remain untracked.
+
+The native socket also accepts the [viewing request types](../crates/app/src/control.rs). Query `{"op":"view"}` to inspect the current placement, working token, preview readiness and actual window activation and visibility. Set `mode` to `camera`, `canvas` or `scene`. Use `select_source` with an ID or null, `select_shot` with a placement ID, or `seek` with a time. `preview_layer` takes a scene, layer and a mode of `hidden`, `shown`, `solo` or `clear_solo`. Only the explicit authored edit `set_visibility` persists. `window_frame` and `quit_test` are hidden-test operations excluded from the normal build.
 
 Never send test input to the working editor. Avoid foreground windows, browser substitutes and real project writes. Install and resume a validated local build separately from automated tests. Keep the V1 installation intact.

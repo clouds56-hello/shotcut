@@ -1,0 +1,468 @@
+//! Latest-frame scheduling. Thumbnail work yields at every picture. The
+//! render worker owns one Metal device and sends retained surfaces to GPUI.
+use crate::{
+  model::{self, Mode, Model, Visibility},
+  transport::Subject,
+};
+use anyhow::{Context, Result, ensure};
+use review_core::{Id, Picture, Project, Size, Time};
+use review_media::{Engine, MediaRoot, PreviewSurface, SAMPLE_RATE};
+use review_render::{Guides, Observer};
+use std::{
+  collections::{BTreeMap, VecDeque},
+  sync::{
+    Arc,
+    mpsc::{self, Receiver, Sender},
+  },
+  thread,
+  time::{Duration, Instant},
+};
+
+pub type Image = std::result::Result<Still, String>;
+
+#[derive(Clone)]
+pub enum Overlay {
+  None,
+  Gate(f32),
+  Scene(Arc<Guides>),
+}
+#[derive(Clone)]
+pub struct Still {
+  pub surface: PreviewSurface,
+  pub size: Size,
+  pub overlay: Overlay,
+}
+
+struct Request {
+  serial: u64,
+  epoch: u64,
+  start: Instant,
+  subject: Subject,
+  at: Time,
+  project: Arc<Project>,
+  reference: Option<Arc<Project>>,
+  mode: Mode,
+  pose: Observer,
+  visibility: Visibility,
+}
+
+impl Request {
+  fn resolve(&self, p: &Project, reference: bool) -> Result<(Picture, Size)> {
+    match &self.subject {
+      Subject::Source(id) => {
+        let picture = model::source_picture(p, id, self.at)?;
+        let size = picture.size;
+        Ok((picture, size))
+      }
+      Subject::Sequence(id) => {
+        let at = if reference {
+          let current = self.project.frame(id, self.at)?;
+          let cut = p
+            .cuts(id)?
+            .into_iter()
+            .find(|c| c.placement == current.placement)
+            .context("No matching placement in this revision")?;
+          ensure!(
+            current.picture.at < cut.span.duration,
+            "Beyond the earlier shot's duration"
+          );
+          cut.span.start.plus(current.picture.at)?
+        } else {
+          self.at
+        };
+        let frame = p.frame(id, at)?;
+        Ok((frame.picture, frame.size))
+      }
+    }
+  }
+
+  fn render(&self, engine: &mut Engine, reference: bool) -> Result<Still> {
+    let project = if reference {
+      self.reference.as_ref().context("missing comparison")?
+    } else {
+      &self.project
+    };
+    let (mut picture, size) = self.resolve(project, reference)?;
+    self.visibility.apply(&mut picture.content);
+    let max = if self.reference.is_some() { 800 } else { 1280 };
+    let (frame, overlay) = match self.mode {
+      Mode::Camera => (
+        engine.picture(project, &picture, fit(size, max))?,
+        Overlay::None,
+      ),
+      Mode::Canvas => {
+        // Preserve the taking camera's projection and principal point. Its
+        // exact gate occupies the same fraction of the expanded picture.
+        let ratio = (0.72 / picture.camera.zoom.max(1.)).max(0.05);
+        picture.camera.zoom *= ratio;
+        picture.post.clear();
+        let target = fit(picture.size, max);
+        (
+          engine.picture(project, &picture, target)?,
+          Overlay::Gate(ratio as f32),
+        )
+      }
+      Mode::Scene => {
+        let target = if self.reference.is_some() {
+          Size {
+            width: 768,
+            height: 540,
+          }
+        } else {
+          Size {
+            width: 1280,
+            height: 720,
+          }
+        };
+        let (frame, guides) = engine.observe(project, &picture, target, self.pose)?;
+        (frame, Overlay::Scene(Arc::new(guides)))
+      }
+    };
+    Ok(Still {
+      surface: engine.display.preview(engine.renderer.gpu(), &frame)?,
+      size: frame.size,
+      overlay,
+    })
+  }
+}
+
+fn fit(size: Size, max: u32) -> Size {
+  let factor = (max as f64 / f64::from(size.width.max(size.height))).min(1.);
+  let even = |n: u32| ((n as f64 * factor * 0.5).round() as u32).max(1) * 2;
+  Size {
+    width: even(size.width),
+    height: even(size.height),
+  }
+}
+
+struct Thumbs {
+  project: Arc<Project>,
+  epoch: u64,
+  todo: VecDeque<Id>,
+}
+
+impl Thumbs {
+  fn draw(&self, engine: &mut Engine, id: &Id) -> Result<Still> {
+    let p = &self.project;
+    let t = p.duration(id)?.unwrap_or_default();
+    let at = Time::millis((t.as_seconds() * 450.) as u64);
+    let picture = if p.shot(id).is_ok() {
+      p.picture(id, at)?
+    } else {
+      model::source_picture(p, id, at)?
+    };
+    let size = fit(picture.size, 224);
+    let rendered = engine.picture(p, &picture, size)?;
+    Ok(Still {
+      surface: engine.display.preview(engine.renderer.gpu(), &rendered)?,
+      size,
+      overlay: Overlay::None,
+    })
+  }
+}
+
+enum Command {
+  Picture(Box<Request>),
+  Thumbnails(Thumbs),
+}
+
+struct Displayed {
+  serial: u64,
+  epoch: u64,
+  at: Time,
+  latency: Duration,
+  image: Image,
+  reference: Option<Image>,
+}
+
+enum Ready {
+  Frame(Displayed),
+  Thumbnail(u64, Id, Image),
+  Failed(String),
+}
+
+fn format_error(error: anyhow::Error) -> String {
+  format!("{error:#}")
+}
+
+fn run(root: MediaRoot, rx: Receiver<Command>, tx: Sender<Ready>) -> Result<()> {
+  let mut engine = Engine::new(root)?;
+  let mut thumbs: Option<Thumbs> = None;
+  loop {
+    let first = if thumbs.is_none() {
+      let Ok(command) = rx.recv() else { break };
+      Some(command)
+    } else {
+      None
+    };
+    let mut latest = None;
+    for request in first.into_iter().chain(rx.try_iter()) {
+      match request {
+        Command::Picture(job) => latest = Some(job),
+        Command::Thumbnails(jobs) => thumbs = Some(jobs),
+      }
+    }
+    let ready = if let Some(job) = latest {
+      let image = job.render(&mut engine, false).map_err(format_error);
+      let reference = job
+        .reference
+        .as_ref()
+        .map(|_| job.render(&mut engine, true).map_err(format_error));
+      Ready::Frame(Displayed {
+        serial: job.serial,
+        epoch: job.epoch,
+        at: job.at,
+        latency: job.start.elapsed(),
+        image,
+        reference,
+      })
+    } else if let Some(queue) = &mut thumbs
+      && let Some(id) = queue.todo.pop_front()
+    {
+      let image = queue.draw(&mut engine, &id).map_err(format_error);
+      Ready::Thumbnail(queue.epoch, id, image)
+    } else {
+      thumbs = None;
+      continue;
+    };
+    if tx.send(ready).is_err() {
+      break;
+    }
+  }
+  Ok(())
+}
+
+pub struct Preview {
+  tx: Sender<Command>,
+  rx: Receiver<Ready>,
+  serial: u64,
+  epoch: u64,
+  batch: u64,
+  latest: Option<Displayed>,
+  pub thumbs: BTreeMap<Id, Image>,
+  pub pending: usize,
+  pub error: Option<String>,
+  pub presented: u64,
+}
+
+impl Preview {
+  pub fn new(root: MediaRoot) -> Result<Self> {
+    let (tx, requests) = mpsc::channel();
+    let (ready, rx) = mpsc::channel();
+    thread::Builder::new()
+      .name("preview renderer".into())
+      .spawn(move || {
+        if let Err(error) = run(root, requests, ready.clone()) {
+          let _ = ready.send(Ready::Failed(format_error(error)));
+        }
+      })?;
+    Ok(Self {
+      tx,
+      rx,
+      serial: 0,
+      epoch: 0,
+      batch: 0,
+      latest: None,
+      thumbs: BTreeMap::new(),
+      pending: 0,
+      error: None,
+      presented: 0,
+    })
+  }
+
+  pub fn request(&mut self, m: &Model, reset: bool) {
+    if reset {
+      self.epoch += 1;
+      self.latest = None;
+    }
+    let Some(subject) = m.subject() else { return };
+    if let Subject::Source(id) = &subject
+      && !model::is_picture(&m.project, id)
+    {
+      return;
+    }
+    if matches!(subject, Subject::Sequence(_)) && m.cuts.is_empty() {
+      return;
+    }
+    self.serial += 1;
+    let request = Request {
+      serial: self.serial,
+      epoch: self.epoch,
+      start: Instant::now(),
+      subject,
+      at: m.current(),
+      project: m.project.clone(),
+      reference: m.reference.as_ref().map(|r| r.project.clone()),
+      mode: if m.source.is_some() {
+        Mode::Camera
+      } else {
+        m.mode
+      },
+      pose: m.observer,
+      visibility: m.visibility.clone(),
+    };
+    if self.tx.send(Command::Picture(Box::new(request))).is_err() && self.error.is_none() {
+      self.error = Some("Renderer unavailable".into());
+    }
+  }
+
+  pub fn thumbnails(&mut self, m: &Model, ids: Vec<Id>, previous: Option<&Project>) {
+    self.batch += 1;
+    if let Some(old) = previous {
+      for change in old.diff(&m.project) {
+        self.thumbs.remove(&change.id);
+        for id in m.project.dependents(&change.id).unwrap_or_default() {
+          self.thumbs.remove(&id);
+        }
+      }
+    }
+    let wanted: std::collections::BTreeSet<_> = ids.iter().cloned().collect();
+    self.thumbs.retain(|id, _| wanted.contains(id));
+    let mut seen = std::collections::BTreeSet::new();
+    let todo: VecDeque<_> = ids
+      .into_iter()
+      .filter(|id| {
+        !self.thumbs.contains_key(id)
+          && seen.insert(id.clone())
+          && model::is_picture(&m.project, id)
+      })
+      .collect();
+    self.pending = todo.len();
+    let _ = self.tx.send(Command::Thumbnails(Thumbs {
+      epoch: self.batch,
+      project: m.project.clone(),
+      todo,
+    }));
+  }
+
+  pub fn poll(&mut self, playing: bool) -> bool {
+    let mut changed = false;
+    while let Ok(item) = self.rx.try_recv() {
+      match item {
+        Ready::Frame(frame)
+          if frame.epoch == self.epoch && (playing || frame.serial == self.serial) =>
+        {
+          self.presented += 1;
+          self.latest = Some(frame);
+        }
+        Ready::Thumbnail(batch, id, image) if batch == self.batch => {
+          self.pending = self.pending.saturating_sub(1);
+          self.thumbs.insert(id, image);
+        }
+        Ready::Failed(message) => {
+          self.error = Some(message);
+          self.pending = 0;
+        }
+        _ => continue,
+      }
+      changed = true;
+    }
+    changed
+  }
+  pub fn image(&self, reference: bool) -> Option<&Image> {
+    self.latest.as_ref().and_then(|s| {
+      if reference {
+        s.reference.as_ref()
+      } else {
+        Some(&s.image)
+      }
+    })
+  }
+  pub fn at(&self) -> Option<Time> {
+    self.latest.as_ref().map(|s| s.at)
+  }
+  pub fn latency_ms(&self) -> Option<u128> {
+    self.latest.as_ref().map(|s| s.latency.as_millis())
+  }
+  pub fn ready(&self, m: &Model) -> bool {
+    self.error.is_some()
+      || m.subject().is_none()
+      || (m.source.is_none() && m.cuts.is_empty())
+      || m
+        .source
+        .as_ref()
+        .is_some_and(|id| !model::is_picture(&m.project, id))
+      || self
+        .latest
+        .as_ref()
+        .is_some_and(|s| s.serial == self.serial)
+  }
+}
+
+pub struct Waveform {
+  pub data: Vec<f32>,
+  pub error: Option<String>,
+  work: Option<Receiver<Result<Vec<f32>>>>,
+  cancel: Option<Sender<()>>,
+}
+impl Waveform {
+  pub fn request(root: MediaRoot, m: &Model, subject: Option<Subject>) -> Self {
+    let mut result = Self {
+      data: vec![],
+      error: None,
+      work: None,
+      cancel: None,
+    };
+    if let Some(subject) = subject
+      && subject.sound(&m.project)
+    {
+      let project = m.project.clone();
+      let (tx, rx) = mpsc::channel();
+      let (cancel, closed) = mpsc::channel();
+      result.work = Some(rx);
+      result.cancel = Some(cancel);
+      thread::spawn(move || {
+        let _ = tx.send(envelope(root, project, subject, closed));
+      });
+    }
+    result
+  }
+  pub fn pending(&self) -> bool {
+    self.work.is_some()
+  }
+  pub fn poll(&mut self) -> bool {
+    if let Some(rx) = &self.work
+      && let Ok(data) = rx.try_recv()
+    {
+      match data {
+        Ok(data) => self.data = data,
+        Err(e) => self.error = Some(format_error(e)),
+      }
+      self.work = None;
+      return true;
+    }
+    false
+  }
+}
+
+fn envelope(
+  root: MediaRoot,
+  project: Arc<Project>,
+  subject: Subject,
+  closed: Receiver<()>,
+) -> Result<Vec<f32>> {
+  let mut mixer = subject.mixer(&project, &root)?;
+  let duration = project
+    .duration(subject.id())?
+    .context("expected a timed source")?;
+  let count = duration.units_ceil(SAMPLE_RATE)?;
+  let bins = count.min(1100) as usize;
+  let mut peaks = vec![0f32; bins];
+  let mut n = 0;
+  while n < count {
+    if closed
+      .try_recv()
+      .is_err_and(|e| e == mpsc::TryRecvError::Disconnected)
+    {
+      return Ok(vec![]);
+    }
+    let end = count.min(n + u64::from(SAMPLE_RATE));
+    let data = mixer.render(n..end)?;
+    for (i, [l, r]) in data.into_iter().enumerate() {
+      let pos = ((u128::from(n) + i as u128) * bins as u128 / u128::from(count)) as usize;
+      peaks[pos] = peaks[pos].max(l.abs()).max(r.abs());
+    }
+    n = end;
+  }
+  Ok(peaks)
+}

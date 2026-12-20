@@ -1,0 +1,155 @@
+//! Selected 20-point V1 glyphs and a single accessible control for the
+//! V2 toolbar, transport, library, inspector and timeline.
+use super::*;
+
+#[derive(Clone, Copy)]
+pub(super) enum Icon {
+  PanelLeft,
+  PanelRight,
+  Camera,
+  Scene,
+  Canvas,
+  Layers,
+  Shot,
+  Play,
+  Pause,
+  Next,
+  Prev,
+  StepBack,
+  StepForward,
+  Compare,
+  History,
+  Volume,
+  Muted,
+  Loop,
+  Back,
+  Arrow,
+  Down,
+  Eye,
+  Hidden,
+  Solo,
+  Reset,
+  Music,
+  Animation,
+  Image,
+  Video,
+  Check,
+  Agent,
+}
+
+macro_rules! glyph{
+  ($path:literal)=>{concat!(
+    r#"<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 20 20">"#,
+    r#"<path fill="none" stroke="black" stroke-width="1.55" stroke-linejoin="round" stroke-linecap="round" d=""#,
+    $path,r#""/></svg>"#
+  ).as_bytes()};
+}
+
+impl Icon {
+  pub(super) fn draw(self, color: u32, side: f32) -> gpui::Svg {
+    let bytes: &'static [u8] = match self {
+      Self::PanelLeft => glyph!("M2 3h16v14H2z M7 3v14 M4.5 6v8"),
+      Self::PanelRight => glyph!("M2 3h16v14H2z M13 3v14 M15.5 6v8"),
+      Self::Layers => glyph!("M2 6l8-4 8 4-8 4z M2 10l8 4 8-4 M2 14l8 4 8-4"),
+      Self::Scene => glyph!("M10 1.5L18 6v8l-8 4.5L2 14V6z M2 6l8 4.5L18 6 M10 10.5v8"),
+      Self::Canvas => glyph!("M2 2h4M2 2v4M14 2h4v4M18 14v4h-4M2 14v4h4M5 6h10v8H5z"),
+      Self::Shot => glyph!("M2 7V3h4 M14 3h4v4 M18 13v4h-4 M6 17H2v-4 M8 6.5l5 3.5-5 3.5z"),
+      Self::Camera => glyph!("M2 5h10v10H2z M12 8l6-3v10l-6-3z"),
+      Self::Play => glyph!("M5 3l11 7-11 7z"),
+      Self::Pause => glyph!("M7 4v12 M13 4v12"),
+      Self::Prev => glyph!("M4 4v12 M16 4L7 10l9 6z"),
+      Self::Next => glyph!("M16 4v12 M4 4l9 6-9 6z"),
+      Self::StepBack => glyph!("M12 4l-6 6 6 6"),
+      Self::StepForward => glyph!("M8 4l6 6-6 6"),
+      Self::Compare => glyph!("M2 4h16v12H2z M10 2v16 M5 10h2 M13 10h2"),
+      Self::History => glyph!("M2 3v5h5 M2 8a8 8 0 1 1 1 7M10 5v5l3 2"),
+      Self::Volume => glyph!("M2 7h3l5-4v14l-5-4H2z M13 7q3 3 0 6 M15.5 4q5.8 6 0 12"),
+      Self::Muted => glyph!("M2 7h3l5-4v14l-5-4H2z M13.5 7.5l5 5 M13.5 12.5l5-5"),
+      Self::Loop => glyph!("M2 9V8q0-3 3-3h12 M14 2l3 3-3 3 M18 11v1q0 3-3 3H3 M6 12l-3 3 3 3"),
+      Self::Back => glyph!("M2 10h15 M8 4l-6 6 6 6"),
+      Self::Arrow => glyph!("M7 5l5 5-5 5"),
+      Self::Down => glyph!("M5 8l5 5 5-5"),
+      Self::Eye => glyph!("M2 10Q10 -2 18 10Q10 22 2 10z M13 10a3 3 0 1 1-6 0 3 3 0 1 1 6 0"),
+      Self::Hidden => glyph!(
+        "M3 3l14 14 M4.6 6.8Q3 8 2 10Q6 16 10 16Q12 16 13.5 15 M7.5 4.5Q14 2 18 10L16 12.5 M7.5 9A3 3 0 0 0 11 12.5"
+      ),
+      Self::Solo => glyph!(
+        "M18 10a8 8 0 1 1-16 0 8 8 0 1 1 16 0 M12.6 6.8Q8 4.9 7.6 8Q7.3 9.6 10 10Q13 10.4 12.5 12.3Q12 15 7.4 13"
+      ),
+      Self::Reset => glyph!("M3 3v5h5 M3 8a7.2 7.2 0 1 1 .6 6"),
+      Self::Music => glyph!(
+        "M7 15V5l10-2v10M7 8l10-2M7 15a2.6 2.2 0 1 1-5.2 0 2.6 2.2 0 1 1 5.2 0M17 13a2.6 2.2 0 1 1-5.2 0 2.6 2.2 0 1 1 5.2 0"
+      ),
+      Self::Animation => glyph!("M10 3l6 7-6 7-6-7zM1 10h3m12 0h3"),
+      Self::Image => {
+        glyph!("M2 3h16v14H2z M2 14l5-5 4 4 3-3 4 4 M14 7a1.2 1.2 0 1 1-2.4 0 1.2 1.2 0 1 1 2.4 0")
+      }
+      Self::Video => glyph!("M2 4h16v12H2z M6 4v12 M14 4v12 M9 8l3 2-3 2z"),
+      Self::Check => glyph!("M3 10l5 5 9-10"),
+      Self::Agent => glyph!("M3 4h14v12H3zM6 8l2 2-2 2m4 0h4"),
+    };
+    gpui::svg()
+      .data(bytes)
+      .size(px(side))
+      .flex_none()
+      .text_color(rgb(color))
+  }
+}
+
+struct Tip(SharedString);
+impl Render for Tip {
+  fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+    div()
+      .bg(rgb(RAISED))
+      .border_1()
+      .border_color(rgb(EDGE))
+      .px_2()
+      .py_1()
+      .rounded(px(5.))
+      .text_size(px(12.))
+      .text_color(rgb(TEXT))
+      .max_w(px(330.))
+      .child(self.0.clone())
+  }
+}
+pub(super) fn clickable(id: impl Into<ElementId>, name: impl Into<SharedString>) -> Stateful<Div> {
+  let name = name.into();
+  let label = name.split("    ").next().unwrap_or(&name).to_string();
+  div()
+    .id(id)
+    .role(gpui::Role::Button)
+    .aria_label(label)
+    .aria_description(name.clone())
+    .cursor_pointer()
+    .flex()
+    .items_center()
+    .tooltip(move |_, cx| cx.new(|_| Tip(name.clone())).into())
+}
+
+pub(super) fn icon(
+  id: impl Into<ElementId>,
+  image: Icon,
+  label: impl Into<SharedString>,
+  active: bool,
+) -> Stateful<Div> {
+  clickable(id, label)
+    .size(px(29.))
+    .justify_center()
+    .flex_none()
+    .rounded(px(5.))
+    .when(active, |b| b.bg(rgb(SELECTED)))
+    .hover(|s| s.bg(rgb(HOVER)))
+    .child(image.draw(if active { MINT } else { TEXT }, 16.))
+}
+
+pub(super) fn button(
+  cx: &mut Context<Review>,
+  id: impl Into<ElementId>,
+  image: Icon,
+  label: impl Into<SharedString>,
+  active: bool,
+  action: Action,
+) -> Stateful<Div> {
+  icon(id, image, label, active)
+    .on_click(cx.listener(move |v, _, w, c| v.apply(action.clone(), w, c)))
+}

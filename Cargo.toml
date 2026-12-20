@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/agent", "crates/core", "crates/demo", "crates/media", "crates/render", "crates/store"]
+members = ["crates/*"]
 resolver = "3"
 
 [workspace.package]
@@ -12,6 +12,8 @@ review-core = { path = "crates/core" }
 review-store = { path = "crates/store" }
 review-render = { path = "crates/render" }
 review-media = { path = "crates/media" }
+review-agent = { path = "crates/agent" }
+review-demo = { path = "crates/demo" }
 objc2 = "0.6"
 objc2-core-foundation = { version = "0.3.2", default-features = false, features = ["std"] }
 objc2-core-video = { version = "0.3.2", default-features = false, features = ["std", "CVBase", "CVBuffer", "CVImageBuffer", "CVPixelBuffer", "CVPixelBufferIOSurface", "CVReturn", "objc2-io-surface"] }

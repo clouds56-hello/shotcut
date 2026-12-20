@@ -9,6 +9,7 @@ fn main() {
     for framework in [
       "Foundation",
       "AVFoundation",
+      "AVFAudio",
       "CoreVideo",
       "CoreMedia",
       "CoreGraphics",
