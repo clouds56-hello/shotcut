@@ -59,7 +59,8 @@ impl Hidden {
     Ok(app)
   }
   fn send(&self, op: Value) -> Result<Value> {
-    let response = call(&self.socket, &serde_json::to_vec(&op)?)?;
+    let response = call(&self.socket, &serde_json::to_vec(&op)?)
+      .with_context(|| format!("private viewer request failed for {}", op["op"]))?;
     ensure!(response.ok, "{op}: {:?}", response.error);
     let data = response.data.context("empty response")?;
     if data.get("active").is_some() {
@@ -716,3 +717,6 @@ mod retime;
 
 #[path = "native/mix.rs"]
 mod mix;
+
+#[path = "native/color.rs"]
+mod color;

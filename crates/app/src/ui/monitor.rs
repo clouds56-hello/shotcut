@@ -1,3 +1,4 @@
+mod scopes;
 use super::*;
 use crate::model::{Alignment, Audition, Gap};
 use review_render::{Observer, Outline, Point};
@@ -378,7 +379,9 @@ impl Review {
         Action::Guides { visible: !m.guides },
       ));
     }
-    let overrides = !m.visibility.hidden.is_empty()
+    let overrides = self.preview.warnings
+      || !m.visibility.bypassed.is_empty()
+      || !m.visibility.hidden.is_empty()
       || !m.visibility.unlit.is_empty()
       || m.visibility.solo.is_some();
     if overrides || m.observing() {
@@ -433,6 +436,7 @@ impl Review {
       .items_center();
     if let Some(other) = &m.reference {
       let choice = match (&other.source, reference) {
+        (ReferenceSource::BeforeGrade { owner, pass }, side) => self.grade_label(owner, pass, side),
         (ReferenceSource::Candidate { path, .. }, true) => format!("Candidate  ·  {path}"),
         (ReferenceSource::Candidate { id, .. }, false) => self
           .files
@@ -613,7 +617,11 @@ impl Review {
         )),
       };
     }
-    pane.child(surface)
+    pane
+      .child(surface)
+      .when(self.coloring() && self.scopes_open, |parent| {
+        parent.child(self.scope_chart(reference))
+      })
   }
 
   fn still_info(&self) -> Div {

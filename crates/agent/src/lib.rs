@@ -82,6 +82,13 @@ pub enum Request {
     #[serde(default)]
     full: bool,
   },
+  MeasureColor {
+    sequence: Id,
+    at: Time,
+    from: Origin,
+    without: Option<review_core::GradeTarget>,
+    preview_edge: Option<u32>,
+  },
   MeasureAudio {
     sequence: Id,
     from: Origin,
@@ -153,6 +160,11 @@ pub enum Request {
   },
   Cuts {
     sequence: Id,
+    revision: Option<Uuid>,
+  },
+  ColorAt {
+    sequence: Id,
+    at: Time,
     revision: Option<Uuid>,
   },
   Frame {
@@ -346,6 +358,13 @@ impl Session {
         folder,
         path,
       )?),
+      MeasureColor {
+        sequence,
+        at,
+        from,
+        without,
+        preview_edge,
+      } => self.measure_color(&sequence, at, from, without, preview_edge),
       MeasureAudio {
         sequence,
         from,
@@ -417,6 +436,15 @@ impl Session {
       }
       Occurrences { id, revision } => value(self.snapshot(revision)?.occurrences(&id)?),
       Cuts { sequence, revision } => value(self.snapshot(revision)?.cuts(&sequence)?),
+      ColorAt {
+        sequence,
+        at,
+        revision,
+      } => {
+        let (from, project) = self.versioned(revision)?;
+        let frame = project.frame(&sequence, at)?;
+        Ok(json!({"from":from,"sequence":sequence,"at":at,"grades":frame.grade_uses()}))
+      }
       Frame {
         sequence,
         at,

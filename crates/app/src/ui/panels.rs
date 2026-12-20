@@ -1,4 +1,5 @@
 mod browser;
+mod color;
 mod history;
 mod inputs;
 mod rig;
@@ -66,9 +67,9 @@ impl InspectorScroll {
 pub struct InspectorScrolls(RefCell<std::collections::VecDeque<(SharedString, InspectorScroll)>>);
 
 impl Review {
-  pub(super) fn trace_control(&self, key: &'static str, el: Div) -> Div {
+  pub(super) fn trace_control(&self, key: impl Into<String>, el: Div) -> Div {
     #[cfg(feature = "visual-tests")]
-    return self.inspector_thumbnails.tracked_label(key, el);
+    return self.inspector_thumbnails.tracked_label(key.into(), el);
     #[cfg(not(feature = "visual-tests"))]
     {
       let _ = key;
@@ -78,7 +79,11 @@ impl Review {
 
   fn detail_key(&self) -> SharedString {
     let m = &self.model;
-    if let Some(source) = &m.source {
+    if self.coloring()
+      && let Some(id) = &m.sequence
+    {
+      format!("grades/{id}").into()
+    } else if let Some(source) = &m.source {
       format!("input/{source}").into()
     } else if let (Some(sequence), Some(cut)) = (&m.sequence, m.inspected_cut()) {
       format!("shot/{sequence}/{}", cut.placement).into()
@@ -108,7 +113,7 @@ pub struct InspectorThumbnails {
   visible: Rc<RefCell<BTreeSet<Tile>>>,
   scheduled: BTreeSet<Tile>,
   #[cfg(feature = "visual-tests")]
-  links: Rc<RefCell<std::collections::BTreeMap<&'static str, [f32; 2]>>>,
+  links: Rc<RefCell<std::collections::BTreeMap<String, [f32; 2]>>>,
 }
 
 impl InspectorThumbnails {
@@ -139,7 +144,7 @@ impl InspectorThumbnails {
   }
 
   #[cfg(feature = "visual-tests")]
-  fn tracked_label(&self, key: &'static str, label: Div) -> Div {
+  fn tracked_label(&self, key: String, label: Div) -> Div {
     let links = self.links.clone();
     label.on_children_prepainted(move |children, w, _| {
       if let Some(bounds) = children.first() {
@@ -147,7 +152,7 @@ impl InspectorThumbnails {
         if w.content_mask().bounds.contains(&center) {
           links
             .borrow_mut()
-            .insert(key, [center.x.into(), center.y.into()]);
+            .insert(key.clone(), [center.x.into(), center.y.into()]);
         }
       }
     })
@@ -204,6 +209,7 @@ pub(super) fn section() -> Div {
 pub(super) fn kind(obj: &Object) -> (Icon, &'static str) {
   match obj {
     Object::Media(m) => match m.media {
+      MediaKind::Lut3d { .. } => (Icon::Color, "3D color table"),
       MediaKind::Image { .. } => (Icon::Image, "Image"),
       MediaKind::Video { .. } => (Icon::Video, "Video"),
       MediaKind::Audio { .. } => (Icon::Music, "Audio"),
@@ -326,7 +332,7 @@ impl Review {
       .unwrap_or(Icon::Image);
     let caption = txt(name.clone(), TEXT, 12.);
     #[cfg(feature = "visual-tests")]
-    let caption = self.inspector_thumbnails.tracked_label(key, caption);
+    let caption = self.inspector_thumbnails.tracked_label(key.into(), caption);
     clickable(key, format!("Inspect {name}"))
       .w_full()
       .h(px(31.))
@@ -355,8 +361,8 @@ impl Review {
     let mut head = row()
       .flex_none()
       .h(px(45.))
-      .px_3()
-      .gap_3()
+      .px(px(if width < 250. { 6. } else { 12. }))
+      .gap(px(if width < 250. { 3. } else { 8. }))
       .border_b_1()
       .border_color(rgb(EDGE));
     use crate::review::Panel;
@@ -381,7 +387,29 @@ impl Review {
       );
     }
     if self.model.source.is_none() && self.model.sequence.is_some() {
-      head = head.child(space()).child(button(
+      head = head.child(space());
+      if !self.model.reference_only() {
+        let label = if self.coloring() {
+          "Return to shot details"
+        } else {
+          "Inspect color in Camera"
+        };
+        head = head.child(self.trace_control(
+          "color-panel",
+          div().flex_none().child(button(
+            cx,
+            "color-panel",
+            Icon::Color,
+            label,
+            self.coloring(),
+            Action::ColorPanel {
+              open: !self.coloring(),
+              focus: None,
+            },
+          )),
+        ));
+      }
+      head = head.child(button(
         cx,
         "mix-panel",
         Icon::Mixer,
@@ -393,7 +421,9 @@ impl Review {
         },
       ));
     }
-    let (key, body) = if self.mixing() {
+    let (key, body) = if self.coloring() {
+      (self.detail_key(), self.color_details(cx))
+    } else if self.mixing() {
       (SharedString::from("mix-panel-scroll"), self.mix_details(cx))
     } else if self.history_open() {
       (self.history_key(), self.versions(cx))
@@ -414,9 +444,10 @@ impl Review {
           .flex_1()
           .id(key)
           .overflow_y_scroll()
-          .when(self.active_panel() == Panel::Picture, |el| {
-            el.track_scroll(&self.detail_scroll().handle)
-          })
+          .when(
+            matches!(self.active_panel(), Panel::Picture | Panel::Color),
+            |el| el.track_scroll(&self.detail_scroll().handle),
+          )
           .child(body),
       )
   }

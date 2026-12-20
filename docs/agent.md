@@ -52,6 +52,7 @@ The example exercises an offline image reference. Frame evaluation returns a ren
 | `cuts` | `sequence` | Ordered placements with exact intervals |
 | `pose` | `scene`, `at` | Read authored, animated and resolved transforms, cue times and constraint lines at this scene time |
 | `frame`, `picture` | `sequence` or `shot`, plus `at` | Evaluate a sequence frame or a shot at local time |
+| `color_at` | `sequence`, `at`, optional `revision` | List grade IDs and paths through the evaluated picture, including both sides of active joins |
 | `diff` | optional `revision` | Changes from the selected revision or working base to the current state |
 | `describe_changes` | `from`, `to`, optional `focus` | Inspect component differences and their shot occurrences |
 | `plan_rebase` | `target`, optional `resolutions` and `focus` | Preview an update and report conflicts or validation problems |
@@ -65,7 +66,7 @@ Search terms are case insensitive and Unicode normalized. Each word must occur i
 
 Search lists direct name and ID matches before metadata, time notes and scene references. A scene can match the ID or display name of a layer input. All words which require a layer must resolve to one layer. Inspect the optional `matched` field for a light or layer. In Blue hour, `3d gable` returns the mesh and then the lodge. Open the latter at the indicated scene time with `{"op":"select_source","id":"house","layer":"gable","at":{"ticks":0,"scale":1}}`. The layer opens in the inspector while the sequence remains parked.
 
-Add a `revision` UUID to `state`, `object`, `uses`, `occurrences`, `input_timing`, `locate_source`, `cuts`, `pose`, `frame` or `picture` for a read-only historical query. Choose the project with `--project` and the working file with `--working`. Detached editing requires only the working file. Checkout and publication require both. See [file semantics](history.md).
+Add a `revision` UUID to `state`, `object`, `uses`, `occurrences`, `input_timing`, `locate_source`, `cuts`, `pose`, `frame`, `color_at` or `picture` for a read-only historical query. Choose the project with `--project` and the working file with `--working`. Detached editing requires only the working file. Checkout and publication require both. See [file semantics](history.md).
 
 For an occurrence without `clocks`, the source at sequence time `t` within `span` is `offset + t - span.start`. If `clocks` is present, start with `t`. At each step subtract `start`, sample `time_map` when present and add `offset`. The top-level `offset` already describes the input at the start of that occurrence. Use `locate_source` to take the reverse path. A null `shot` with no `post` indicates a sound placement. Screen overlays have a `post` owner ID. Their layer path includes the overlay ID. An overlay on the sequence has a null shot and its own placement ID. Disabled layers still have an authored occurrence with `enabled: false`. A trim that removes the entire layer's time range removes that occurrence. For an animation, offset refers to the local driver clock, including its held end. Temporary visibility, camera cropping and occlusion have no effect on these intervals.
 
@@ -256,9 +257,51 @@ Supply these edits in one `apply` command on First Light. The title stays in the
 
 Use `{"op":"set_text","id":"route","text":"Last descent"}` inside the next edit batch. This preserves the type style, timing and all references. Use `replace` to change the complete title including its style. The minimum title fields are text, canvas size and font size. The defaults are HelveticaNeue-Bold, centered white type with 1.2 line height and zero additional tracking. The color is straight sRGB with alpha. Use line breaks for multiple lines. The [type renderer](rendering.md#type-and-screen-space-processing) fits the block to the canvas.
 
-`set_post` replaces a complete ordered list. Target a shot for local time and a single camera's output, or a sequence for processing the combined image, including joins. The list accepts exposure in stops, saturation and contrast as multipliers, Gaussian blur with a sigma of 0 to 256 canvas pixels and timed overlays. Zero blur costs no pass. An overlay accepts a visual input or filmed clip and the [layer](../crates/core/src/model.rs) fields. It can use opacity, rotation, deformation and movement. Film a scene before putting it in this list. Its screen position has no Z component.
+`set_post` replaces a complete ordered list. Target a shot for local time and a single camera's output, or a sequence for processing the combined image, including joins. The list accepts exposure in stops, saturation and contrast as multipliers, Gaussian blur with a sigma of 0 to 256 canvas pixels, named color grades and timed overlays. Zero blur costs no pass. An overlay accepts a visual input or filmed clip and the [layer](../crates/core/src/model.rs) fields. It can use opacity, rotation, deformation and movement. Film a scene before putting it in this list. Its screen position has no Z component.
 
 `picture.post` contains the resolved effects of that shot. `frame.post` holds the sequence effects. Only active overlays with positive opacity are evaluated. Read `object` for the authored list, including inactive layers and keyframes. In the [four-view example](../README.md#inspect-a-layered-cut), change `heading` to update the opening and the sign in one quadrant. Change `stamp` to update only the time label after the join.
+
+## Grade a shot and measure the output
+
+A named `grade` goes into a shot or sequence post list. On the [color example](../README.md#match-the-color-across-a-cut), read `object` for `film` to see the finishing pass and both caption layers. Try the following edits in one `apply` batch. The second adjustment runs after the plate and before the lettering.
+
+```json
+[
+  {
+    "op": "set_grade", "id": "wide", "pass": "valley-air",
+    "grade": {
+      "exposure": -0.25, "slope": [0.91, 1, 1.04], "saturation": 0.92,
+      "lut": {"source": "sunrise", "space": "srgb", "amount": 0.4}
+    }
+  },
+  {
+    "op": "insert_post", "id": "film", "index": 2,
+    "effect": {
+      "kind": "grade", "id": "trim",
+      "grade": {"amount": 0.8, "contrast": 1.05, "pivot": 0.21}
+    }
+  }
+]
+```
+
+`set_grade` replaces one complete grade by ID. Omitted fields receive [neutral defaults](rendering.md#named-grades-and-3d-tables). Read the current object and retain settings you intend to keep. A grade ID must be unique alongside the owner's other grade, overlay and placement IDs. An amount of zero keeps the reference and avoids sampling the file. Use `insert_post`, `move_post` with `from` and `to`, or `remove_post` with `index` for any type of effect. Indices are zero-based in the authored list including inactive layers. The destination of a move is its final position. After the example, `{"op":"move_post","id":"film","from":2,"to":3}` puts the trim after both title layers.
+
+`color_at` returns `from`, `sequence`, `at` and `grades`. Each occurrence includes the owner, pass, local time, placement, layer path, optional table ID and neutral flag. A filmed clip can use a grade twice at different times. Resolve each ID against its owner's `post` list. The trace follows the render graph, including branches that may be occluded by other pixels. It excludes zero-weight incoming shots. Use `occurrences` on the table to see its authored intervals in every sequence, including disabled uses. The `grade` field names the pass and `post` identifies the owner. The static table has input time zero.
+
+```json
+{
+  "op": "measure_color", "sequence": "film", "at": {"ticks": 5, "scale": 1},
+  "from": {"kind": "working", "token": "WORKING_TOKEN"},
+  "without": {"owner": "film", "pass": "print"},
+  "preview_edge": 800
+}
+```
+
+Use a current token or any [pinned render origin](#render-a-saved-state). Supply the media root. Omit `without` for the full output. The optional `preview_edge` is an even integer from 2 through 8192. Omit it to measure at delivery resolution. Use 800 for a paired monitor or 1280 for a single monitor. This measures the authored frame with the optional single bypass. It ignores viewer-only visibility changes.
+
+The response includes `base`, `from`, `grades` and a `report` with the measured size, sample count, transparent count, `below` and `above`, plus four 256-bin arrays under `histogram`. Each limit has `pixels` and `rgb` counts. [Measurement details](rendering.md#color-scopes) explain the transfer and alpha handling.
+
+Use the private viewer socket for `color_panel` with `open` and an optional `focus` containing `owner` and `pass`. Use `preview_grade` with `owner`, `pass` and `enabled` for temporary bypass and `compare_grade` with `owner` and `pass` for a live A/B pair. Clear the pair with `{"op":"compare","revision":null}`. In Color, `color_scopes` and `color_warnings` each take `enabled`. Use `preview_table` with `id` and `space` to inspect a table. The viewer reports the displayed `grade_uses`, active panel, `table_space`, `bypassed_grades` and compact scope counts. No edit token is involved.
 
 ## Place an input on a beat
 
@@ -377,12 +420,13 @@ Pass `--media-root DIR` to select the primary folder. A native session already h
 | `import` | `token`, `items` | Each item has `id`, `name`, `path` and an optional `folder`. The batch is one undoable edit |
 | `verify_media` | `id` | Check a saved source or an alternative `path`. Optionally select a historical `revision` |
 | `relink` | `token`, `id`, `path` | Verify a candidate before changing the locator. References retain their identities |
+| `measure_color` | `from`, `sequence`, `at` | [Measure a frame](#grade-a-shot-and-measure-the-output) with optional `without` and `preview_edge` |
 | `render_frame` | `from`, `sequence`, `at` | Render one PNG at a sequence time |
 | `export` | `from`, `sequence` | Encode H.264 and optional AAC. Set `hardware` to true to require hardware encoding |
 
-Inspection, import, verification and single-file relinking accept `full: true` to calculate or compare the complete digest. By default they use a sample of up to 2 MiB, which can miss changes. Full verification requires a previously saved full digest. A manually authored offline reference can omit its identity. Use `inspect_media` and an explicit `replace` to assign a verified source.
+Inspection, import, verification and single-file relinking accept `full: true` to calculate or compare the complete digest. Recordings default to a sample of up to 2 MiB, which can miss changes. A bounded 3D color table always uses a full digest. Full verification requires a previously saved full digest. A manually authored offline reference can omit its identity. Use `inspect_media` and an explicit `replace` to assign a verified source.
 
-`media_report` returns the selected `from` state and a read-only `report`. Each `sources[id]` gives the saved path, identity and current state (`missing`, `different`, `unreadable`, `unverified` or `sample`). For a missing or changed file, look up `candidates` by its saved `sample_sha256`. Check `occurrences` and the list of alternatives before choosing one. A match never changes a project by itself. Pass the returned working token when importing or relinking. Unclaimed files are listed in `available`. File names alone do not guarantee that the decoder can read them.
+`media_report` returns the selected `from` state and a read-only `report`. Each `sources[id]` gives the saved path, identity and current state (`missing`, `different`, `unreadable`, `unverified`, `sample` or `full`). For a missing or changed file, look up `candidates` by its saved `sample_sha256`. For a 3D color table, use `sha256:` followed by its saved full digest instead. Check `occurrences` and the list of alternatives before choosing one. A match never changes a project by itself. Pass the returned working token when importing or relinking. Unclaimed files are listed in `available`. File names alone do not guarantee that the decoder can read them.
 
 ### Connect a recording folder
 

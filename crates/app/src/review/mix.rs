@@ -4,13 +4,6 @@ use super::*;
 use crate::model::Audition;
 use review_core::{Id, Project, Sound};
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub enum Panel {
-  Picture,
-  History,
-  Mixer,
-}
-
 #[derive(Default)]
 pub struct MixSelection {
   sequence: Option<Id>,
@@ -41,19 +34,6 @@ impl MixView<'_> {
 }
 
 impl Review {
-  pub fn history_open(&self) -> bool {
-    self.panel == Panel::History
-  }
-
-  /// Keep a selection parked while the reviewer follows a clip to its
-  /// recording. The input gets the picture inspector, never a solo filter.
-  pub fn active_panel(&self) -> Panel {
-    if self.panel == Panel::Mixer && self.model.source.is_some() {
-      return Panel::Picture;
-    }
-    self.panel
-  }
-
   pub fn mixing(&self) -> bool {
     self.panel == Panel::Mixer && self.show_inspector && self.model.source.is_none()
   }

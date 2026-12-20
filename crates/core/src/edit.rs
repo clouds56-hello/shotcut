@@ -65,6 +65,25 @@ pub enum Edit {
     id: Id,
     camera: Camera,
   },
+  SetGrade {
+    id: Id,
+    pass: Id,
+    grade: Box<crate::Grade>,
+  },
+  InsertPost {
+    id: Id,
+    index: usize,
+    effect: Box<Effect>,
+  },
+  RemovePost {
+    id: Id,
+    index: usize,
+  },
+  MovePost {
+    id: Id,
+    from: usize,
+    to: usize,
+  },
   SetPost {
     id: Id,
     post: Vec<Effect>,
@@ -229,6 +248,14 @@ impl Project {
       .ok_or_else(|| invalid(id, format!("unknown sound placement '{placement}'")))
   }
 
+  fn post_mut(&mut self, id: &Id) -> Result<&mut Vec<Effect>, Error> {
+    match &mut self.mutable(id)?.object {
+      Object::Shot(shot) => Ok(&mut shot.post),
+      Object::Sequence(s) => Ok(&mut s.post),
+      _ => Err(invalid(id, "post-processing requires a shot or sequence")),
+    }
+  }
+
   fn mutable(&mut self, id: &Id) -> Result<&mut Entry, Error> {
     self
       .objects
@@ -342,11 +369,40 @@ impl Project {
         };
         shot.camera = *camera;
       }
-      Edit::SetPost { id, post } => match &mut self.mutable(id)?.object {
-        Object::Shot(shot) => shot.post.clone_from(post),
-        Object::Sequence(seq) => seq.post.clone_from(post),
-        _ => return Err(invalid(id, "post-processing requires a shot or sequence")),
-      },
+      Edit::SetPost { id, post } => self.post_mut(id)?.clone_from(post),
+      Edit::InsertPost { id, index, effect } => {
+        let post = self.post_mut(id)?;
+        if *index > post.len() {
+          return Err(invalid(id, "post insertion index past the end"));
+        }
+        post.insert(*index, (**effect).clone());
+      }
+      Edit::RemovePost { id, index } => {
+        let post = self.post_mut(id)?;
+        if *index >= post.len() {
+          return Err(invalid(id, "unknown post index"));
+        }
+        post.remove(*index);
+      }
+      Edit::MovePost { id, from, to } => {
+        let post = self.post_mut(id)?;
+        if (*from).max(*to) >= post.len() {
+          return Err(invalid(id, "unknown post index"));
+        }
+        let pass = post.remove(*from);
+        post.insert(*to, pass);
+      }
+      Edit::SetGrade { id, pass, grade } => {
+        let slot = self
+          .post_mut(id)?
+          .iter_mut()
+          .find_map(|effect| match effect {
+            Effect::Grade { id, grade } if id == pass => Some(grade),
+            _ => None,
+          })
+          .ok_or_else(|| invalid(id, format!("unknown grade '{pass}'")))?;
+        slot.clone_from(grade);
+      }
       Edit::SetTransform { id, layer, .. } | Edit::SetVisibility { id, layer, .. } => {
         let item = self
           .mutable(id)?

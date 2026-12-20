@@ -516,7 +516,7 @@ impl Review {
       header = header.child(txt(name, SOFT, 12.)).child(rule());
       if let Some(cuts) = m
         .reference_cuts()
-        .filter(|_| !source && m.candidate().is_none())
+        .filter(|_| !source && m.candidate().is_none() && m.grade_comparison().is_none())
       {
         header = header.child(txt(
           format!("A · {}", count_label(cuts.len(), "shot")),
@@ -567,7 +567,12 @@ impl Review {
         .child(txt("Source open", AMBER, 11.));
     }
     header = header.child(space());
-    if !source && m.reference_cuts().is_some() && !m.reference_only() && m.candidate().is_none() {
+    if !source
+      && m.reference_cuts().is_some()
+      && !m.reference_only()
+      && m.candidate().is_none()
+      && m.grade_comparison().is_none()
+    {
       header = header.child(self.alignment_picker(cx)).child(space());
     }
     header = header

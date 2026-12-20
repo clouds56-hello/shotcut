@@ -1,0 +1,277 @@
+//! A grade belongs to one point in an ordered shot or sequence post stack.
+//! Table files remain ordinary project media with portable folder identities.
+use crate::{Error, Id, Media, MediaKind, Object, Project, Sample, Time, invalid};
+use serde::{Deserialize, Serialize};
+
+/// The independent axes of a bounded RGB .cube table. The fastest axis is red.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CubeInfo {
+  pub edge: u32,
+  pub min: [f32; 3],
+  pub max: [f32; 3],
+}
+
+impl CubeInfo {
+  pub const MAX_BYTES: u64 = 32 * 1024 * 1024;
+  pub fn valid(self) -> bool {
+    (2..=65).contains(&self.edge)
+      && self
+        .min
+        .into_iter()
+        .zip(self.max)
+        .all(|(lo, hi)| lo.abs() <= 65504. && hi.abs() <= 65504. && hi - lo >= 1e-6)
+  }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TableSpace {
+  #[default]
+  Srgb,
+  Linear,
+}
+
+fn full() -> f64 {
+  1.
+}
+fn neutral() -> [f64; 3] {
+  [1.; 3]
+}
+fn middle_gray() -> f64 {
+  0.18
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Lookup<T = Id> {
+  pub source: T,
+  #[serde(default)]
+  pub space: TableSpace,
+  #[serde(default = "full")]
+  pub amount: f64,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Grade<T = Id> {
+  #[serde(default = "full")]
+  pub amount: f64,
+  #[serde(default)]
+  pub exposure: f64,
+  #[serde(default = "neutral")]
+  pub slope: [f64; 3],
+  #[serde(default)]
+  pub offset: [f64; 3],
+  #[serde(default = "neutral")]
+  pub power: [f64; 3],
+  #[serde(default = "full")]
+  pub contrast: f64,
+  #[serde(default = "middle_gray")]
+  pub pivot: f64,
+  #[serde(default = "full")]
+  pub saturation: f64,
+  #[serde(skip_serializing_if = "Option::is_none")]
+  pub lut: Option<Lookup<T>>,
+}
+
+impl<T> Default for Grade<T> {
+  fn default() -> Self {
+    Self {
+      amount: 1.,
+      exposure: 0.,
+      slope: neutral(),
+      offset: [0.; 3],
+      power: neutral(),
+      contrast: 1.,
+      pivot: middle_gray(),
+      saturation: 1.,
+      lut: None,
+    }
+  }
+}
+
+impl<T> Grade<T> {
+  pub fn active_table(&self) -> Option<&Lookup<T>> {
+    self
+      .lut
+      .as_ref()
+      .filter(|l| l.amount > 0. && self.amount > 0.)
+  }
+
+  /// Preserve a named identity pass for later adjustments without spending
+  /// a full screen draw or clamping an out-of-gamut component.
+  pub fn neutral(&self) -> bool {
+    self.amount == 0.
+      || (self.exposure == 0.
+        && self.slope == neutral()
+        && self.offset == [0.; 3]
+        && self.power == neutral()
+        && self.contrast == 1.
+        && self.saturation == 1.
+        && self.active_table().is_none())
+  }
+}
+
+impl Grade {
+  pub(crate) fn resolve(&self) -> Grade<Sample> {
+    Grade {
+      amount: self.amount,
+      exposure: self.exposure,
+      slope: self.slope,
+      offset: self.offset,
+      power: self.power,
+      contrast: self.contrast,
+      pivot: self.pivot,
+      saturation: self.saturation,
+      lut: self.lut.as_ref().map(|l| Lookup {
+        source: Sample {
+          media: l.source.clone(),
+          clip: None,
+          at: Time::ZERO,
+        },
+        space: l.space,
+        amount: l.amount,
+      }),
+    }
+  }
+
+  pub(crate) fn validate(&self, project: &Project, owner: &Id, pass: &Id) -> Result<(), Error> {
+    let fail = |setting: &str| invalid(owner, format!("grade '{pass}' has invalid {setting}"));
+    for (name, v, range) in [
+      ("amount", self.amount, 0.0..=1.),
+      ("exposure", self.exposure, -16.0..=16.),
+      ("contrast", self.contrast, 0.0..=8.),
+      ("pivot", self.pivot, 0.0..=1.),
+      ("saturation", self.saturation, 0.0..=8.),
+    ] {
+      if !range.contains(&v) {
+        return Err(fail(name));
+      }
+    }
+    for (name, channels, range) in [
+      ("slope", self.slope, 0.0..=8.),
+      ("offset", self.offset, -2.0..=2.),
+      ("power", self.power, 0.1..=4.),
+    ] {
+      if channels.into_iter().any(|v| !range.contains(&v)) {
+        return Err(fail(name));
+      }
+    }
+    if let Some(lut) = &self.lut {
+      if !(0.0..=1.).contains(&lut.amount) {
+        return Err(fail("LUT amount"));
+      }
+      if !matches!(
+        &project.get(&lut.source)?.object,
+        Object::Media(Media {
+          media: MediaKind::Lut3d { .. },
+          ..
+        })
+      ) {
+        return Err(invalid(
+          owner,
+          format!(
+            "grade '{pass}' needs a 3D color table, found '{}'",
+            lut.source
+          ),
+        ));
+      }
+    }
+    Ok(())
+  }
+}
+
+/// Stable within a shot or a sequence even if other effects move.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct GradeTarget {
+  pub owner: Id,
+  pub pass: Id,
+}
+
+/// One occurrence in render order. A single named pass can appear in
+/// multiple layers or on both sides of an overlap at different local times.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct GradeUse {
+  pub owner: Id,
+  pub pass: Id,
+  pub at: Time,
+  pub placement: Option<Id>,
+  pub layers: Vec<Id>,
+  pub table: Option<Id>,
+  pub neutral: bool,
+}
+
+#[derive(Default)]
+struct Trace<'a> {
+  placement: Option<&'a Id>,
+  path: Vec<Id>,
+  uses: Vec<GradeUse>,
+}
+
+impl Trace<'_> {
+  fn picture(&mut self, shot: &crate::Picture) {
+    self.content(&shot.content);
+    self.post(&shot.shot, shot.at, &shot.post);
+  }
+
+  fn post(&mut self, owner: &Id, at: Time, effects: &[crate::ResolvedEffect]) {
+    for effect in effects {
+      if let Some(plane) = effect.overlay() {
+        self.plane(plane);
+      } else if let Some((pass, grade)) = effect.grade() {
+        self.uses.push(GradeUse {
+          owner: owner.clone(),
+          pass: pass.clone(),
+          at,
+          placement: self.placement.cloned(),
+          layers: self.path.clone(),
+          table: grade.lut.as_ref().map(|l| l.source.media.clone()),
+          neutral: grade.neutral(),
+        });
+      }
+    }
+  }
+
+  fn plane(&mut self, plane: &crate::Plane) {
+    self.path.push(plane.layer.clone());
+    self.content(&plane.content);
+    self.path.pop();
+  }
+
+  fn content(&mut self, input: &crate::Content) {
+    use crate::Content::*;
+    match input {
+      Filmed { picture, .. } => self.picture(picture),
+      Scene { layers, .. } => {
+        for layer in layers {
+          self.plane(layer);
+        }
+      }
+      Geometry {
+        texture: Some(art), ..
+      } => self.content(art),
+      Geometry { texture: None, .. } | Chart { .. } | Media { .. } => {}
+    }
+  }
+}
+
+impl crate::Frame {
+  /// Follow the same branches as the compositor, including a filmed texture
+  /// or overlay. The incoming shot contributes nothing at a zero-weight join.
+  pub fn grade_uses(&self) -> Vec<GradeUse> {
+    let mut trace = Trace::default();
+    if let Some(older) = &self.transition {
+      trace.placement = Some(&older.placement);
+      trace.picture(&older.picture);
+    }
+    if self.transition.as_ref().is_none_or(|t| t.progress > 0.) {
+      trace.placement = Some(&self.placement);
+      trace.picture(&self.picture);
+    }
+    trace.placement = None;
+    trace.post(&self.sequence, self.at, &self.post);
+    trace.uses
+  }
+}

@@ -16,6 +16,7 @@ pub struct Gpu {
 #[derive(Clone)]
 pub struct Input {
   pub(crate) texture: Texture,
+  pub(crate) cube: Option<review_core::CubeInfo>,
   pub(crate) straight: bool,
   pub(crate) orientation: [f32; 4],
 }
@@ -23,7 +24,10 @@ pub struct Input {
 impl Input {
   pub fn bytes(&self) -> u64 {
     let bpp = if self.straight { 4 } else { 8 };
-    u64::from(self.texture.width()) * u64::from(self.texture.height()) * bpp
+    u64::from(self.texture.width())
+      * u64::from(self.texture.height())
+      * u64::from(self.texture.depth_or_array_layers())
+      * bpp
   }
 
   /// An imported, single-plane opaque or straight-alpha sRGB texture.
@@ -40,6 +44,7 @@ impl Input {
     );
     Ok(Self {
       texture,
+      cube: None,
       straight: true,
       orientation: [1., 0., 0., 1.],
     })
@@ -179,6 +184,20 @@ impl Gpu {
       },
       texture.size(),
     );
+    self.download(encoder, &buffer).read(|mapped| {
+      let mut rgba = Vec::with_capacity((size.width * size.height * 4) as usize);
+      for row in mapped.chunks_exact(stride as usize) {
+        rgba.extend_from_slice(&row[..(size.width * 4) as usize]);
+      }
+      Ok(Pixels { size, rgba })
+    })
+  }
+
+  pub(crate) fn download<'a>(
+    &'a self,
+    encoder: wgpu::CommandEncoder,
+    buffer: &'a wgpu::Buffer,
+  ) -> Download<'a> {
     let submission = self.queue.submit([encoder.finish()]);
     let (send, receive) = mpsc::sync_channel(1);
     buffer
@@ -186,18 +205,43 @@ impl Gpu {
       .map_async(wgpu::MapMode::Read, move |result| {
         let _ = send.send(result);
       });
-    self.device.poll(wgpu::PollType::Wait {
-      submission_index: Some(submission),
-      timeout: Some(Duration::from_secs(15)),
-    })?;
-    receive.recv_timeout(Duration::from_secs(1))??;
-    let mapped = buffer.slice(..).get_mapped_range()?;
-    let mut rgba = Vec::with_capacity((size.width * size.height * 4) as usize);
-    for row in mapped.chunks_exact(stride as usize) {
-      rgba.extend_from_slice(&row[..(size.width * 4) as usize]);
+    Download {
+      gpu: self,
+      buffer,
+      submission,
+      receive,
     }
-    drop(mapped);
-    buffer.unmap();
-    Ok(Pixels { size, rgba })
+  }
+}
+
+pub(crate) struct Download<'a> {
+  gpu: &'a Gpu,
+  buffer: &'a wgpu::Buffer,
+  submission: wgpu::SubmissionIndex,
+  receive: mpsc::Receiver<Result<(), wgpu::BufferAsyncError>>,
+}
+
+impl Download<'_> {
+  /// Another submission (such as presentation) can complete this transfer
+  /// before the caller asks for the result. Do not wait on the queue twice.
+  pub fn read<T>(self, unpack: impl FnOnce(&[u8]) -> Result<T>) -> Result<T> {
+    match self.receive.try_recv() {
+      Ok(result) => result?,
+      Err(_) => {
+        self.gpu.device.poll(wgpu::PollType::Wait {
+          submission_index: Some(self.submission.clone()),
+          timeout: Some(Duration::from_secs(15)),
+        })?;
+        self.receive.recv_timeout(Duration::from_secs(1))??;
+      }
+    }
+    let mapped = self.buffer.slice(..).get_mapped_range()?;
+    unpack(&mapped)
+  }
+}
+
+impl Drop for Download<'_> {
+  fn drop(&mut self) {
+    self.buffer.unmap();
   }
 }

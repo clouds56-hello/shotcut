@@ -23,6 +23,7 @@ pub use files::FileSample;
 use files::FileTiles;
 pub use waveform::{TrackWave, Waveform};
 
+pub type ColorReading = std::result::Result<Arc<review_render::ColorReport>, String>;
 pub type Image = std::result::Result<Still, String>;
 
 #[derive(Clone)]
@@ -36,6 +37,8 @@ pub enum Overlay {
 }
 #[derive(Clone)]
 pub struct Still {
+  pub grades: Arc<[review_core::GradeUse]>,
+  pub color: Option<ColorReading>,
   pub timing: Option<FrameTimes>,
   pub surface: PreviewSurface,
   pub size: Size,
@@ -55,6 +58,10 @@ struct Request {
   pose: Observer,
   frame_layer: Option<(Id, Id)>,
   visibility: Visibility,
+  scopes: bool,
+  warnings: bool,
+  table_space: review_core::TableSpace,
+  before_grade: Option<(Id, Id)>,
 }
 
 enum ViewSample {
@@ -66,7 +73,10 @@ impl Request {
   fn resolve(&self, p: &Project, reference: bool) -> Result<Option<ViewSample>> {
     match &self.subject {
       Subject::Source(id) => {
-        let picture = model::source_picture(p, id, self.at)?;
+        let mut picture = model::source_picture(p, id, self.at)?;
+        if let review_core::Content::Chart { space, .. } = &mut picture.content {
+          *space = self.table_space;
+        }
         Ok(Some(ViewSample::Picture(Box::new(picture))))
       }
       Subject::Sequence(id) => {
@@ -115,13 +125,39 @@ impl Request {
     reference: bool,
   ) -> Result<Still> {
     let max = if self.reference.is_some() { 800 } else { 1280 };
+    let mut first;
+    let visibility = if reference && let Some(pass) = &self.before_grade {
+      first = self.visibility.clone();
+      first.bypassed.insert(pass.clone());
+      &first
+    } else {
+      &self.visibility
+    };
     let mut picture = match sample {
       ViewSample::Sequence(mut frame) => {
-        self.visibility.frame(&mut frame);
+        visibility.frame(&mut frame);
         let rendered = engine.render(project, &frame, fit(frame.size, max))?;
+        let present = |gpu: &review_render::Gpu| {
+          if self.warnings {
+            engine.display.warnings(gpu, &rendered)
+          } else {
+            engine.display.preview(gpu, &rendered)
+          }
+        };
+        let (surface, color) = if self.scopes {
+          let (image, report) = engine.renderer.measure_during(&rendered, present);
+          (
+            image?,
+            Some(report.map(Arc::new).map_err(|e| e.to_string())),
+          )
+        } else {
+          (present(engine.renderer.gpu())?, None)
+        };
         return Ok(Still {
+          grades: frame.grade_uses().into(),
+          color,
           timing: None,
-          surface: engine.display.preview(engine.renderer.gpu(), &rendered)?,
+          surface,
           size: rendered.size,
           overlay: Overlay::None,
         });
@@ -160,7 +196,7 @@ impl Request {
             .map(|p| p.world)
         });
     }
-    self.visibility.picture(&mut picture);
+    visibility.picture(&mut picture);
     let (frame, overlay) = match self.mode {
       Mode::Camera => (
         engine.picture(project, &picture, fit(picture.size, max))?,
@@ -231,6 +267,8 @@ impl Request {
       _ => None,
     };
     Ok(Still {
+      grades: Default::default(),
+      color: None,
       timing,
       surface: if matches!(self.subject, Subject::Source(_)) {
         engine.display.inspect(engine.renderer.gpu(), &frame)?
@@ -243,14 +281,7 @@ impl Request {
   }
 }
 
-fn fit(size: Size, max: u32) -> Size {
-  let factor = (max as f64 / f64::from(size.width.max(size.height))).min(1.);
-  let even = |n: u32| ((n as f64 * factor * 0.5).round() as u32).max(1) * 2;
-  Size {
-    width: even(size.width),
-    height: even(size.height),
-  }
-}
+use review_media::preview_size as fit;
 
 /// A timeline tile carries an exact shot time. Library tiles request the
 /// midpoint. A short overlap at the end of a long shot must stay visible.
@@ -285,6 +316,8 @@ fn thumbnail(engine: &mut Engine, p: &Project, Tile { id, time, .. }: &Tile) -> 
     let size = fit(seq.size, 224);
     let rendered = engine.render(p, &p.frame(id, at)?, size)?;
     return Ok(Still {
+      grades: Default::default(),
+      color: None,
       timing: None,
       surface: engine.display.preview(engine.renderer.gpu(), &rendered)?,
       size,
@@ -299,6 +332,8 @@ fn thumbnail(engine: &mut Engine, p: &Project, Tile { id, time, .. }: &Tile) -> 
   let size = fit(picture.size, 224);
   let rendered = engine.picture(p, &picture, size)?;
   Ok(Still {
+    grades: Default::default(),
+    color: None,
     timing: None,
     surface: if p.shot(id).is_ok() {
       engine.display.preview(engine.renderer.gpu(), &rendered)?
@@ -419,6 +454,8 @@ fn run(mut root: MediaRoot, rx: Receiver<Command>, tx: Sender<Ready>) -> Result<
 }
 
 pub struct Preview {
+  pub scopes: bool,
+  pub warnings: bool,
   tx: Sender<Command>,
   rx: Receiver<Ready>,
   target: Time,
@@ -465,6 +502,8 @@ impl Preview {
       tx,
       rx,
       target: Time::ZERO,
+      scopes: false,
+      warnings: false,
       scheduled: Default::default(),
       future: Default::default(),
       hits: 0,
@@ -559,6 +598,12 @@ impl Preview {
           pose: m.pose(),
           frame_layer: m.expanded_layer.clone().filter(|_| m.frame_layer),
           visibility: m.visibility.clone(),
+          scopes: self.scopes,
+          warnings: self.warnings,
+          table_space: m.table_space,
+          before_grade: m
+            .grade_comparison()
+            .map(|(owner, pass)| (owner.clone(), pass.clone())),
         });
       }
     }

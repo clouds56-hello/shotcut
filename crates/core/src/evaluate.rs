@@ -32,6 +32,11 @@ pub struct Picture {
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Content {
+  /// A library-only reference chart generated and graded in the same transfer space.
+  Chart {
+    input: Sample,
+    space: TableSpace,
+  },
   Media {
     input: Sample,
     size: Size,
@@ -103,6 +108,10 @@ pub struct SoundRegion {
 impl Content {
   pub fn size(&self) -> Size {
     match self {
+      Self::Chart { .. } => Size {
+        width: 960,
+        height: 540,
+      },
       Self::Media { size, .. } | Self::Scene { size, .. } => *size,
       Self::Geometry { .. } => Size {
         width: 1,
@@ -114,7 +123,7 @@ impl Content {
 
   fn collect<'a>(&'a self, inputs: &mut Vec<&'a Sample>) {
     match self {
-      Self::Media { input, .. } => inputs.push(input),
+      Self::Media { input, .. } | Self::Chart { input, .. } => inputs.push(input),
       Self::Geometry { texture, .. } => {
         if let Some(t) = texture {
           t.collect(inputs)
@@ -131,8 +140,15 @@ impl Content {
 }
 
 fn collect_post<'a>(post: &'a [ResolvedEffect], inputs: &mut Vec<&'a Sample>) {
-  for plane in post.iter().filter_map(Effect::overlay) {
-    plane.content.collect(inputs);
+  for effect in post {
+    if let Some(plane) = effect.overlay() {
+      plane.content.collect(inputs);
+    }
+    if let Some((_, grade)) = effect.grade()
+      && let Some(table) = grade.active_table()
+    {
+      inputs.push(&table.source);
+    }
   }
 }
 
@@ -393,6 +409,10 @@ impl<'a> Evaluator<'a> {
     let mut out = Vec::new();
     for effect in effects {
       out.push(match *effect {
+        Effect::Grade { ref id, ref grade } => Effect::Grade {
+          id: id.clone(),
+          grade: Box::new(grade.resolve()),
+        },
         Effect::Exposure { stops } => Effect::Exposure { stops },
         Effect::Saturation { amount } => Effect::Saturation { amount },
         Effect::Contrast { amount } => Effect::Contrast { amount },
@@ -464,6 +484,12 @@ impl<'a> Evaluator<'a> {
       }),
       Object::Media(m) => {
         let size = match m.media {
+          MediaKind::Lut3d { .. } => {
+            return Ok(Content::Chart {
+              input,
+              space: TableSpace::Srgb,
+            });
+          }
           MediaKind::Video { size, .. } => size,
           MediaKind::Image { size } => size,
           MediaKind::Audio { .. } => return Err(invalid(id, "expected picture input")),

@@ -48,6 +48,7 @@ pub enum Scope {
 #[derive(Clone, Default)]
 pub struct Visibility {
   pub hidden: BTreeSet<(Id, Id)>,
+  pub bypassed: BTreeSet<(Id, Id)>,
   pub unlit: BTreeSet<(Id, Id)>,
   pub solo: Option<(Id, Id)>,
 }
@@ -61,6 +62,14 @@ impl Visibility {
   }
   fn post(&self, owner: &Id, post: &mut Vec<ResolvedEffect>) {
     post.retain_mut(|effect| {
+      if let Effect::Grade { id, grade } = effect {
+        if !self.bypassed.is_empty() && self.bypassed.contains(&(owner.clone(), id.clone())) {
+          // Keep the route in the monitor's list. A neutral grade incurs no
+          // draw and no table read, including when that drive is offline.
+          grade.amount = 0.;
+        }
+        return true;
+      }
       let Effect::Overlay { layer } = effect else {
         return true;
       };
@@ -112,7 +121,7 @@ impl Visibility {
         }
       }
       Content::Filmed { picture, .. } => self.picture(picture),
-      Content::Media { .. } => {}
+      Content::Media { .. } | Content::Chart { .. } => {}
     }
   }
 }
@@ -120,6 +129,10 @@ impl Visibility {
 #[derive(Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum ReferenceSource {
+  BeforeGrade {
+    owner: Id,
+    pass: Id,
+  },
   Base {
     revision: Uuid,
   },
@@ -184,6 +197,7 @@ pub struct Model {
   pub inspect_outgoing: Option<Id>,
   pub observer: Observer,
   pub navigation: Navigation,
+  pub table_space: review_core::TableSpace,
   pub guides: bool,
   pub expanded_layer: Option<(Id, Id)>,
   pub frame_layer: bool,
@@ -246,6 +260,7 @@ impl Model {
       inspect_outgoing: None,
       observer: Observer::default(),
       navigation: Navigation::default(),
+      table_space: Default::default(),
       guides: true,
       expanded_layer: None,
       frame_layer: false,
@@ -260,6 +275,16 @@ impl Model {
       .clone()
       .map(Subject::Source)
       .or_else(|| self.sequence.clone().map(Subject::Sequence))
+  }
+
+  pub fn is_table(&self, id: &Id) -> bool {
+    matches!(
+      self.project.get(id).map(|entry| &entry.object),
+      Ok(Object::Media(review_core::Media {
+        media: MediaKind::Lut3d { .. },
+        ..
+      }))
+    )
   }
 
   pub fn plot_source(&self) -> Option<&Id> {
@@ -506,6 +531,23 @@ impl Model {
       }
     }
     self.project = Arc::new(state.project);
+    if let Some(Reference {
+      source: ReferenceSource::BeforeGrade { owner, pass },
+      project,
+    }) = &mut self.reference
+    {
+      if old_sequence == selection
+        && self
+          .project
+          .get(owner)
+          .is_ok_and(|e| e.object.grade(pass).is_some())
+      {
+        *project = self.project.clone();
+      } else {
+        self.reference = None;
+        candidate_closed = true;
+      }
+    }
     self.status = state.status;
     self.overlay_rows = overlay_rows;
     self.speed_rows = crate::timeline::speed_rows(&self.project, &cuts);
@@ -539,6 +581,12 @@ impl Model {
         .is_some_and(|l| l.visible)
     };
     self.visibility.hidden.retain(exists);
+    self.visibility.bypassed.retain(|(owner, pass)| {
+      self
+        .project
+        .get(owner)
+        .is_ok_and(|e| e.object.grade(pass).is_some())
+    });
     self.visibility.unlit.retain(|(scene, id)| {
       self
         .project
@@ -581,6 +629,10 @@ impl Model {
           || a.frame_duration != b.frame_duration
           || a.shots != b.shots
           || a.post != b.post
+          || b.post.iter().filter_map(Effect::grade).any(|(_, g)| {
+            g.active_table()
+              .is_some_and(|l| affected.contains(&l.source))
+          })
           || b.post.iter().filter_map(Effect::overlay).any(|l| {
             affected.contains(&l.source)
               || matches!(&l.motion,Some(review_core::Motion::Asset{id}) if affected.contains(id))
@@ -673,6 +725,13 @@ impl Model {
       return Some(base);
     }
     info.revisions.iter().find(|r| r.id == base)?.parent
+  }
+
+  pub fn grade_comparison(&self) -> Option<(&Id, &Id)> {
+    match &self.reference.as_ref()?.source {
+      ReferenceSource::BeforeGrade { owner, pass } => Some((owner, pass)),
+      _ => None,
+    }
   }
 
   pub fn candidate(&self) -> Option<(&Id, &str)> {
@@ -848,6 +907,11 @@ impl Inputs<'_> {
     }
   }
   fn overlays(&mut self, owner: &Id, post: &[ResolvedEffect]) {
+    for (_, grade) in post.iter().filter_map(Effect::grade) {
+      if let Some(lut) = grade.active_table() {
+        self.sample(&lut.source);
+      }
+    }
     for layer in post.iter().filter_map(Effect::overlay) {
       if let Ok(e) = self.project.get(owner)
         && let Some(l) = e.object.layer(&layer.layer)
@@ -866,7 +930,7 @@ impl Inputs<'_> {
   }
   fn content(&mut self, content: &Content) {
     match content {
-      Content::Media { input, .. } => self.sample(input),
+      Content::Media { input, .. } | Content::Chart { input, .. } => self.sample(input),
       Content::Geometry { asset, texture, .. } => {
         self.ids.insert(asset.clone());
         if let Some(t) = texture {

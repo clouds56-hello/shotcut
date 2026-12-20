@@ -49,6 +49,9 @@ pub(super) enum Icon {
   Merge,
   Music,
   Mixer,
+  Color,
+  Histogram,
+  Zebra,
   Animation,
   Image,
   Title,
@@ -68,6 +71,9 @@ macro_rules! glyph{
 impl Icon {
   pub(super) fn draw(self, color: u32, side: f32) -> gpui::Svg {
     let bytes: &'static [u8] = match self {
+      Self::Color => {
+        glyph!("M10 2.5a7.5 7.5 0 1 1 0 15 7.5 7.5 0 0 1 0-15M10 2.5V10L3.5 14M10 10l6.5 4")
+      }
       Self::Mixer => {
         glyph!("M4 3v4m0 4v6M2 7h4v4H2zM10 3v9m0 4v1M8 12h4v4H8zM16 3v1m0 4v9M14 4h4v4h-4z")
       }
@@ -134,6 +140,8 @@ impl Icon {
       Self::Music => glyph!(
         "M7 15V5l10-2v10M7 8l10-2M7 15a2.6 2.2 0 1 1-5.2 0 2.6 2.2 0 1 1 5.2 0M17 13a2.6 2.2 0 1 1-5.2 0 2.6 2.2 0 1 1 5.2 0"
       ),
+      Self::Zebra => glyph!("M2 4h16v12H2zM3 9l5-5M3 15L14 4M8 16l10-10m-4 10 4-4"),
+      Self::Histogram => glyph!("M2 17h16M4 14v-3m3 3V6m3 8V3m3 11V9m3 5v-2"),
       Self::Animation => glyph!("M10 3l6 7-6 7-6-7zM1 10h3m12 0h3"),
       Self::Image => {
         glyph!("M2 3h16v14H2z M2 14l5-5 4 4 3-3 4 4 M14 7a1.2 1.2 0 1 1-2.4 0 1.2 1.2 0 1 1 2.4 0")

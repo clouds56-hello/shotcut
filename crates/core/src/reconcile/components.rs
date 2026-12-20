@@ -70,6 +70,63 @@ impl Owner<'_> {
     }
   }
 
+  /// Compare named controls independently when the pass exists in all
+  /// three versions. Its position remains part of the ordered post stack.
+  /// Removing a grade on one side and changing it on the other must still
+  /// present the complete alternatives to the reviewer.
+  fn post(&mut self, v: [&Vec<Effect>; 3]) -> Vec<Effect> {
+    use std::collections::BTreeMap;
+    let stack = |values: [&Vec<Effect>; 3], this: &mut Owner| {
+      this.field(P::Post, values, |p| {
+        show::post(values.map(Vec::as_slice), p)
+      })
+    };
+    let maps = v.map(|list| {
+      list
+        .iter()
+        .filter_map(Effect::grade)
+        .collect::<BTreeMap<_, _>>()
+    });
+    let mut grades = BTreeMap::new();
+    for (&id, &grade) in &maps[0] {
+      if let (Some(&work), Some(&head)) = (maps[1].get(id), maps[2].get(id))
+        && (work != grade || head != grade)
+      {
+        let mut item = Owner {
+          review: self.review,
+          object: self.object,
+          item: Some(id),
+        };
+        let all = [grade, work, head];
+        let merged = item.field(P::Grade, all, |g| show::grade(all, g));
+        grades.insert(id, merged);
+      }
+    }
+    if grades.is_empty() {
+      return stack(v, self);
+    }
+    let normalized = v.map(|original| {
+      let mut items = original.clone();
+      for effect in &mut items {
+        if let Effect::Grade { id, grade } = effect
+          && grades.contains_key(id)
+        {
+          **grade = maps[0][id].clone();
+        }
+      }
+      items
+    });
+    let mut post = stack(normalized.each_ref(), self);
+    for effect in &mut post {
+      if let Effect::Grade { id, grade } = effect
+        && let Some(value) = grades.remove(id)
+      {
+        **grade = value;
+      }
+    }
+    post
+  }
+
   fn shot(&mut self, v: [&Shot; 3]) -> Shot {
     let input = v.map(|s| (&s.source, s.offset, s.duration));
     let (source, offset, duration) = input[self.pick(P::ShotInput, &input, |(id, t, d)| {
@@ -102,9 +159,7 @@ impl Owner<'_> {
       motion: self.field(P::Motion, v.map(|s| &s.motion), |m| {
         show::motion(v.map(|s| s.motion.as_ref()), m.as_ref())
       }),
-      post: self.field(P::Post, v.map(|s| &s.post), |p| {
-        show::post(v.map(|s| s.post.as_slice()), p)
-      }),
+      post: self.post(v.map(|s| &s.post)),
     }
   }
 
@@ -116,9 +171,7 @@ impl Owner<'_> {
       }),
       shots: self.list(v.map(|s| s.shots.as_slice())),
       audio: self.list(v.map(|s| s.audio.as_slice())),
-      post: self.field(P::Post, v.map(|s| &s.post), |p| {
-        show::post(v.map(|s| s.post.as_slice()), p)
-      }),
+      post: self.post(v.map(|s| &s.post)),
     }
   }
 

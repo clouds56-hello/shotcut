@@ -79,6 +79,7 @@ impl Pool {
     Ok(Image {
       input: Input {
         texture,
+        cube: None,
         straight: false,
         orientation: [1., 0., 0., 1.],
       },

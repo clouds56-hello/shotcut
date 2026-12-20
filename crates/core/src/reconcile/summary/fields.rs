@@ -152,3 +152,33 @@ pub(in crate::reconcile) fn timed(
   f.show(|s| s.2, |v| format!("Offset {}", time(&v)));
   f.label()
 }
+
+pub(in crate::reconcile) fn grade(all: [&Grade; 3], value: &Grade) -> String {
+  let mut f = Fields::new(all, value);
+  f.show(|g| g.amount, |v| format!("Mix {}%", 100. * v));
+  f.show(|g| g.exposure, |v| format!("{v:+} EV"));
+  for (i, name) in ["R", "G", "B"].into_iter().enumerate() {
+    f.show(|g| g.slope[i], |v| format!("{name} slope {v}"));
+    f.show(|g| g.offset[i], |v| format!("{name} offset {v:+}"));
+    f.show(|g| g.power[i], |v| format!("{name} power {v}"));
+  }
+  f.show(|g| g.contrast, |v| format!("Contrast {v}"));
+  f.show(|g| g.pivot, |v| format!("Pivot {v}"));
+  f.show(|g| g.saturation, |v| format!("Saturation {v}"));
+  f.show(
+    |g| &g.lut,
+    |l| {
+      l.as_ref().map_or_else(
+        || "No LUT".into(),
+        |l| {
+          let space = match l.space {
+            TableSpace::Srgb => "sRGB",
+            TableSpace::Linear => "Linear",
+          };
+          format!("LUT {} · {space} · {}%", l.source, l.amount * 100.)
+        },
+      )
+    },
+  );
+  f.label()
+}

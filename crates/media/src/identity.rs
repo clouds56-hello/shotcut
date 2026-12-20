@@ -107,9 +107,9 @@ pub(crate) fn check(
 }
 
 impl crate::MediaRoot {
-  pub(crate) fn sample_identity(&self, locator: &str) -> Result<SourceIdentity> {
+  pub(crate) fn read_identity(&self, locator: &str, full: bool) -> Result<SourceIdentity> {
     let file = self.resolve(locator)?;
-    let result = read(&file, Stamp::from(file.metadata()?), false)?;
+    let result = read(&file, Stamp::from(file.metadata()?), full)?;
     ensure!(
       file == self.resolve(locator)?,
       "source moved while checking"
@@ -121,7 +121,11 @@ impl crate::MediaRoot {
     let file = self.resolve(path)?;
     let stamp = Stamp::from(file.metadata()?);
     let media = self.inspect(path)?;
-    let identity = read(&file, stamp, full)?;
+    let identity = read(
+      &file,
+      stamp,
+      full || matches!(media, review_core::MediaKind::Lut3d { .. }),
+    )?;
     ensure!(file == self.resolve(path)?, "source moved during import");
     Ok(Media {
       folder: self.folder_id().cloned(),
@@ -137,6 +141,7 @@ impl crate::MediaRoot {
       .as_ref()
       .context("no stored identity for this source")?;
     let file = self.resolve(locator)?;
+    let full = full || matches!(media.media, review_core::MediaKind::Lut3d { .. });
     check(&file, Stamp::from(file.metadata()?), reference, full)?;
     ensure!(
       file == self.resolve(locator)?,

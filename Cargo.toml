@@ -21,6 +21,7 @@ image = { version = "0.25.10", default-features = false, features = ["png", "jpe
 anyhow = "1"
 euclid = "0.22.14"
 wgpu = { version = "30.0.2", default-features = false, features = ["std", "metal", "wgsl"] }
+half = { version = "2.7", default-features = false }
 bytemuck = { version = "1", features = ["derive"] }
 pollster = "1"
 clap = { version = "4", features = ["derive"] }

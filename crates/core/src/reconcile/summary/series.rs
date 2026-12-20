@@ -202,6 +202,13 @@ pub(in crate::reconcile) fn post(all: [&[Effect]; 3], current: &[Effect]) -> Str
     return "None".into();
   }
   samples(all, current, "Pass", |i, e| match e {
+    Effect::Grade { id, grade } => {
+      let detail = grade.lut.as_ref().map_or_else(
+        || "Correction".to_owned(),
+        |lut| format!("LUT {}", lut.source),
+      );
+      format!("{id} · {detail} · {}%", 100. * grade.amount)
+    }
     Effect::Exposure { stops } => format!("{stops:+} EV"),
     Effect::Saturation { amount } => format!("Saturation {amount}"),
     Effect::Contrast { amount } => format!("Contrast {amount}"),

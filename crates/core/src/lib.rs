@@ -2,6 +2,7 @@
 #![forbid(unsafe_code)]
 
 mod clock;
+mod color;
 mod edit;
 mod evaluate;
 mod finishing;
@@ -19,6 +20,7 @@ mod spatial;
 mod validate;
 
 pub use clock::{Span, Time, TimeError};
+pub use color::*;
 pub use edit::{Change, Edit};
 pub use evaluate::*;
 pub use finishing::*;

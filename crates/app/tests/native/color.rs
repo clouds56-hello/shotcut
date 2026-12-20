@@ -1,0 +1,217 @@
+use super::*;
+
+fn click(app: &Hidden, key: &str) -> Result<Value> {
+  let view = app.wait(|v| v["inspector_rows"]["links"][key].is_array())?;
+  app.send(json!({"op":"pointer_test","from":view["inspector_rows"]["links"][key]}))?;
+  app.ready()
+}
+
+fn monitor_patch_delta(a: &image::RgbImage, b: &image::RgbImage, x: f32) -> f64 {
+  let mut total = 0.;
+  let mut count = 0;
+  for y in 0..70 {
+    for dx in 0..100 {
+      let u = (a.width() as f32 * x) as u32 + dx - 50;
+      let v = (a.height() as f32 * 0.35) as u32 + y - 35;
+      for (&p, q) in a.get_pixel(u, v).0.iter().zip(b.get_pixel(u, v).0) {
+        total += f64::from(p.abs_diff(q));
+        count += 1;
+      }
+    }
+  }
+  total / f64::from(count)
+}
+
+#[test]
+fn follow_a_table_and_compare_a_single_live_pass_without_touching_history() -> Result<()> {
+  let tmp = tempfile::tempdir()?;
+  let dir = tmp.path().canonicalize()?;
+  fs::set_permissions(&dir, fs::Permissions::from_mode(0o700))?;
+  let project = dir.join("sample");
+  review_demo::create_color(&project)?;
+  let out = capture_directory("color")?;
+  let docs = || -> Result<_> {
+    Ok((
+      fs::read(project.join("take.changes"))?,
+      fs::read(project.join("first-light.review"))?,
+    ))
+  };
+  let before = docs()?;
+  let app = Hidden::open(&dir, &project, 1512, 1000, &out)?;
+  app.send(seek(5, 1))?;
+  let view = app.ready()?;
+  assert_eq!(view["shot"], "wide");
+  let still = app.capture("print")?;
+  let bypassed = click(&app, "bypass-shot")?;
+  assert_eq!(bypassed["bypassed_grades"], json!([["wide", "valley-air"]]));
+  ensure!(monitor_distance(&still, &app.capture("off")?) > 1.);
+  app.send(json!({"op":"reset_preview"}))?;
+  ensure!(monitor_distance(&still, &app.capture("on")?) < 0.4);
+  let chart = click(&app, "shot-table").context("follow the table in the shot inspector")?;
+  assert_eq!(chart["source"], "sunrise");
+  assert_eq!(chart["occurrences"], 3);
+  assert_eq!(chart["table_space"], "srgb");
+  let srgb = app.capture("chart")?;
+  let changed = click(&app, "table-linear")?;
+  assert_eq!(changed["table_space"], "linear");
+  let linear = app.capture("linear")?;
+  ensure!(monitor_patch_delta(&srgb, &linear, 0.365) < 0.1);
+  ensure!(monitor_patch_delta(&srgb, &linear, 0.625) > 1.);
+  assert_eq!(before, docs()?);
+  app.send(json!({"op":"source_back"}))?;
+  let back = app.ready()?;
+  assert_eq!(back["at"], view["at"]);
+  click(&app, "shot-table")?;
+  let use_at = click(&app, "first-use")?;
+  assert!(use_at["source"].is_null());
+  assert_eq!(use_at["at"], view["at"]);
+  assert_eq!(use_at["color_panel"], true);
+  app.capture("color")?;
+  let pair = click(&app, "compare-wide-valley-air")?;
+  assert_eq!(
+    pair["reference"],
+    json!({"kind":"before_grade","owner":"wide","pass":"valley-air"})
+  );
+  assert_eq!(pair["sides"], 2);
+  assert_eq!(pair["a_at"], pair["at"]);
+  assert!(pair["comparison_error"].is_null());
+  app.capture("valley")?;
+  app.send(seek(1, 1))?;
+  app.capture("away")?;
+  let outside = app.ready()?;
+  assert_eq!(outside["grade_uses"].as_array().unwrap().len(), 1);
+  assert_eq!(outside["grade_uses"][0]["owner"], "film");
+  app.send(seek(3, 1))?;
+  app.capture("nested")?;
+  let nested = app.ready()?;
+  assert_eq!(nested["grade_uses"][0]["layers"], json!(["ne"]));
+  assert_eq!(nested["grade_uses"][1]["layers"], json!(["sw"]));
+  assert_eq!(nested["grade_uses"][0]["placement"], "panes");
+  let trace = app.send(json!({"op":"color_at","sequence":"film","at":nested["at"]}))?;
+  assert_eq!(trace["grades"], nested["grade_uses"]);
+  app.send(seek(4, 1))?;
+  let overlapping = app.ready()?;
+  let paths = overlapping["grade_uses"].as_array().unwrap();
+  assert_eq!(paths.len(), 4);
+  assert_eq!(paths[0]["owner"], "detail");
+  assert_eq!(paths[1]["owner"], "wide");
+  assert_eq!(paths[2]["owner"], "wide");
+  assert_ne!(paths[1]["at"], paths[2]["at"]);
+  app.capture("wipe")?;
+  app.send(seek(5, 1))?;
+  app.ready()?;
+  app.send(json!({"op":"color_panel","open":true,"focus":{"owner":"film","pass":"print"}}))?;
+  let print = click(&app, "compare-film-print")?;
+  assert_eq!(print["reference"]["pass"], "print");
+  let two = app.capture("compare")?;
+  assert_eq!(print["color_scopes"]["enabled"], false);
+  assert!(print["color_scopes"]["b"].is_null());
+  let measured = click(&app, "scopes")?;
+  assert_eq!(measured["color_scopes"]["enabled"], true);
+  for side in ["a", "b"] {
+    let mut request = json!({
+      "op":"measure_color","sequence":"film","at":measured["at"],"preview_edge":800,
+      "from":{"kind":"working","token":view["token"]}
+    });
+    if side == "a" {
+      request["without"] = json!({"owner":"film","pass":"print"});
+    }
+    let result = app.send(request)?;
+    for field in ["size", "samples", "above", "below", "transparent"] {
+      assert_eq!(
+        measured["color_scopes"][side][field], result["report"][field],
+        "{side} {field}"
+      );
+    }
+    assert_eq!(result["report"]["samples"], 360000);
+    assert_eq!(
+      result["report"]["histogram"]["red"]
+        .as_array()
+        .unwrap()
+        .len(),
+      256
+    );
+  }
+  let clean = app.capture("paired-scopes")?;
+  let warned = click(&app, "zebra")?;
+  assert_eq!(warned["color_warnings"], true);
+  assert_eq!(warned["color_scopes"], measured["color_scopes"]);
+  let striped = app.capture("stripes")?;
+  ensure!(monitor_distance(&clean, &striped) > 0.08);
+  app.send(json!({"op":"reset_preview"}))?;
+  assert_eq!(app.ready()?["color_warnings"], false);
+  assert_eq!(before, docs()?);
+  app.send(json!({"op":"play"}))?;
+  let playing = app.wait(|v| v["playing"] == true && v["at"] != view["at"])?;
+  let edited = app.send(json!({"op":"apply","token":view["token"],"edits":[
+    {"op":"set_grade","id":"film","pass":"print","grade":{"exposure":-2.}}
+  ]}))?;
+  let live = app.wait(|v| v["token"] == edited["token"] && v["ready"] == true)?;
+  assert_eq!(live["clock_generation"], playing["clock_generation"]);
+  assert_eq!(live["reference"], print["reference"]);
+  assert_eq!(live["playing"], true);
+  assert_eq!(live["color_scopes"]["b"]["samples"], 360000);
+  app.send(json!({"op":"pause"}))?;
+  app.send(seek(5, 1))?;
+  let dimmed = app.ready()?;
+  assert_eq!(dimmed["color_scopes"]["b"]["above"]["pixels"], 0);
+  let closed = click(&app, "scopes")?;
+  assert!(closed["color_scopes"]["a"].is_null());
+  assert!(closed["color_scopes"]["b"].is_null());
+  let dark = app.capture("dark")?;
+  ensure!(monitor_distance(&two, &dark) > 3.);
+  ensure!(
+    monitor_patch_delta(&two, &dark, 0.34) < 0.2,
+    "the bypass monitor changed"
+  );
+  ensure!(
+    monitor_patch_delta(&two, &dark, 0.64) > 15.,
+    "no visible change to the live side"
+  );
+  app.send(json!({"op":"apply","token":edited["token"],"edits":[
+    {"op":"remove_post","id":"film","index":0},
+    {"op":"set_grade","id":"wide","pass":"valley-air","grade":{
+      "exposure":-0.22,"slope":[0.88,0.99,1.11],"saturation":0.9,
+      "lut":{"source":"sunrise","space":"linear","amount":0.32}
+    }}
+  ]}))?;
+  let removed = app.wait(|v| v["reference"].is_null())?;
+  app.capture("removed")?;
+  let after = docs()?;
+  assert_eq!(before.1, after.1);
+  assert_ne!(before.0, after.0);
+  app.send(json!({"op":"compare","revision":removed["base"]}))?;
+  let history = app.ready()?;
+  assert_eq!(history["sides"], 2);
+  assert_eq!(history["compare"], removed["base"]);
+  app.capture("history")?;
+  assert_eq!(after, docs()?);
+  app.quit()?;
+  let small = Hidden::open(&dir, &project, 990, 670, &out)?;
+  small.send(seek(3, 1))?;
+  small.ready()?;
+  let opened = click(&small, "color-panel")?;
+  assert_eq!(opened["color_panel"], true);
+  small.capture("small")?;
+  let expanded = click(&small, "expand-wide-valley-air")?;
+  assert_eq!(expanded["expanded_grade"], json!(["wide", "valley-air"]));
+  small.capture("small-expanded")?;
+  let linked = click(&small, "shot-table")?;
+  assert_eq!(linked["source"], "sunrise");
+  assert_eq!(linked["table_space"], "linear");
+  small.send(json!({"op":"source_back"}))?;
+  small.ready()?;
+  let compared = click(&small, "compare-wide-valley-air")?;
+  assert_eq!(compared["reference"]["pass"], "valley-air");
+  assert_eq!(compared["sides"], 2);
+  small.capture("small-pair")?;
+  small.send(json!({"op":"color_scopes","enabled":true}))?;
+  small.capture("small-scopes")?;
+  small.send(json!({"op":"mode","mode":"scene"}))?;
+  let observer = small.ready()?;
+  assert_eq!(observer["color_panel"], false);
+  assert_eq!(observer["color_scopes"]["enabled"], false);
+  assert!(observer["reference"].is_null());
+  assert_eq!(after, docs()?);
+  small.quit()
+}

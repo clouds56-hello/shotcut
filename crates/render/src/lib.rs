@@ -1,6 +1,7 @@
 //! Render evaluated pictures without a display or editor session.
 #![forbid(unsafe_code)]
 mod blur;
+mod color;
 mod fullscreen;
 mod gpu;
 mod graph;
@@ -8,7 +9,9 @@ mod observer;
 pub use observer::{GuideLayer, GuideLight, GuideLink, Guides, Observer, Outline, Point};
 mod pipeline;
 mod pool;
+mod scopes;
 mod spatial;
+pub use scopes::{ColorReport, Excursions, Histogram};
 mod transition;
 
 use anyhow::{Result, bail};
@@ -24,6 +27,8 @@ pub struct Renderer {
   compose: Pipeline,
   transition: transition::Transition,
   blur: blur::Blur,
+  grading: color::Grading,
+  meter: Option<scopes::Meter>,
   export: Pipeline,
   targets: Pool,
   spatial: Option<spatial::Spatial>,
@@ -50,6 +55,7 @@ impl Renderer {
     let export = Pipeline::new(&gpu, true);
     let transition = transition::Transition::new(&gpu);
     let blur = blur::Blur::new(&gpu);
+    let grading = color::Grading::new(&gpu)?;
     if let Some(error) = pollster::block_on(errors.pop()) {
       bail!("{error}")
     }
@@ -58,6 +64,8 @@ impl Renderer {
       compose,
       transition,
       blur,
+      grading,
+      meter: None,
       export,
       targets: Pool::default(),
       spatial: None,
@@ -127,7 +135,15 @@ impl Renderer {
     for (index, pass) in graph.passes.iter().enumerate() {
       let get = |i: usize| &results[i].as_ref().expect("live input").input;
       let output = match pass {
-        Pass::Source(sample) => Image::external(source(&self.gpu, sample)?),
+        Pass::Source { input, table } => {
+          let data = source(&self.gpu, input)?;
+          anyhow::ensure!(
+            data.cube.is_some() == *table,
+            "source '{}' has the wrong texture type",
+            input.media
+          );
+          Image::external(data)
+        }
         Pass::Spatial(scene) => {
           let output = self.targets.take(&self.gpu, scene.size)?;
           if self.spatial.is_none() {
@@ -145,6 +161,7 @@ impl Renderer {
         }
         Pass::Composite { size, .. }
         | Pass::Transition { size, .. }
+        | Pass::Grade { size, .. }
         | Pass::Post { size, .. }
         | Pass::Blur { size, .. } => {
           passes += 1;
@@ -185,6 +202,19 @@ impl Renderer {
               *sigma,
               *horizontal,
             ),
+            Pass::Grade {
+              input,
+              table,
+              grade,
+              ..
+            } => self.grading.draw(
+              &self.gpu,
+              &mut encoder,
+              texture,
+              input.map(get),
+              table.map(get),
+              grade,
+            )?,
             Pass::Post { input, effect, .. } => self.compose.draw(
               &self.gpu,
               &mut encoder,

@@ -638,3 +638,6 @@ mod optics;
 
 #[path = "pixels/spatial.rs"]
 mod spatial;
+
+#[path = "pixels/color.rs"]
+mod color;

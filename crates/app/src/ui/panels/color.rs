@@ -1,0 +1,426 @@
+use super::*;
+use review_core::{Grade, GradeUse, TableSpace};
+use std::collections::BTreeMap;
+
+fn rgb_label(channels: [f64; 3]) -> String {
+  let [r, g, b] = channels;
+  format!("{r:.2}  {g:.2}  {b:.2}")
+}
+
+impl Review {
+  pub(super) fn grade_row(
+    &self,
+    owner: &Id,
+    id: &Id,
+    grade: &Grade,
+    cx: &mut Context<Self>,
+  ) -> Div {
+    let m = &self.model;
+    let bypass = m.visibility.bypassed.contains(&(owner.clone(), id.clone()));
+    let active = m.grade_comparison() == Some((owner, id));
+    let icon_id = |action: &str| SharedString::from(format!("grade/{owner}/{id}/{action}"));
+    let sequence = m.sequence.as_ref() == Some(owner);
+    let listing = self.coloring();
+    let expanded = !listing
+      || self
+        .expanded_grade
+        .as_ref()
+        .is_some_and(|target| (&target.owner, &target.pass) == (owner, id));
+    let name = strong(id.to_string(), if bypass { SOFT } else { TEXT }, 12.);
+    let title = if listing {
+      let label = if expanded {
+        format!("Collapse {id}")
+      } else {
+        format!("Show settings for {id}")
+      };
+      let focus = (!expanded).then(|| crate::control::GradeTarget {
+        owner: owner.clone(),
+        pass: id.clone(),
+      });
+      let control = clickable(icon_id("details"), label)
+        .flex_1()
+        .min_w_0()
+        .h_full()
+        .gap_1()
+        .rounded(px(3.))
+        .hover(|el| el.bg(rgb(HOVER)))
+        .child(
+          if expanded { Icon::Down } else { Icon::Arrow }
+            .draw(if bypass { SOFT } else { AMBER }, 14.),
+        )
+        .child(name)
+        .on_click(cx.listener(move |v, _, w, c| {
+          v.apply(
+            Action::ColorPanel {
+              open: true,
+              focus: focus.clone(),
+            },
+            w,
+            c,
+          )
+        }));
+      self.trace_control(
+        format!("expand-{owner}-{id}"),
+        row().flex_1().h_full().child(control),
+      )
+    } else {
+      row()
+        .flex_1()
+        .gap_1()
+        .child(Icon::Color.draw(if bypass { DIM } else { AMBER }, 14.))
+        .child(name)
+    };
+    let eye = button(
+      cx,
+      icon_id("eye"),
+      if bypass { Icon::Hidden } else { Icon::Eye },
+      if bypass {
+        format!("Show grade {id}")
+      } else {
+        format!("Bypass grade {id} in preview")
+      },
+      bypass,
+      Action::PreviewGrade {
+        owner: owner.clone(),
+        pass: id.clone(),
+        enabled: bypass,
+      },
+    )
+    .size(px(24.));
+    let mut head = row()
+      .gap_1()
+      .h(px(25.))
+      .child(title)
+      .child(
+        mono(
+          if bypass {
+            "Off".into()
+          } else {
+            format!("{:.0}%", grade.amount * 100.)
+          },
+          if bypass { AMBER } else { SOFT },
+          11.,
+        )
+        .flex_none(),
+      )
+      .child(self.trace_control(
+        if sequence {
+          "bypass-sequence"
+        } else {
+          "bypass-shot"
+        },
+        div().flex_none().child(eye),
+      ));
+    if m.source.is_none() {
+      let available = m.reference.is_none() || m.grade_comparison().is_some();
+      let tip = if !available {
+        "End the current comparison first".into()
+      } else if active {
+        "End grade comparison    B".into()
+      } else {
+        format!("Compare with and without {id} in Camera")
+      };
+      let compare = icon(icon_id("compare"), Icon::Compare, tip, active).size(px(24.));
+      let compare = if available {
+        let action = if active {
+          Action::Compare { revision: None }
+        } else {
+          Action::CompareGrade {
+            owner: owner.clone(),
+            pass: id.clone(),
+          }
+        };
+        compare.on_click(cx.listener(move |v, _, w, c| v.apply(action.clone(), w, c)))
+      } else {
+        compare.opacity(0.35).cursor_default()
+      };
+      head = head.child(self.trace_control(
+        format!("compare-{owner}-{id}"),
+        div().flex_none().child(compare),
+      ));
+    }
+    let mut body = column()
+      .gap(px(2.))
+      .flex_none()
+      .py(px(if listing { 1. } else { 4. }))
+      .child(head);
+    if !expanded {
+      return body;
+    }
+    if grade.exposure != 0. {
+      body = body.child(field("Exposure", format!("{:+.2} EV", grade.exposure)));
+    }
+    if grade.contrast != 1. {
+      body = body.child(field("Contrast", format!("{:.0}%", grade.contrast * 100.)));
+    }
+    if grade.saturation != 1. {
+      body = body.child(field(
+        "Saturation",
+        format!("{:.0}%", grade.saturation * 100.),
+      ));
+    }
+    if grade.pivot != 0.18 && grade.contrast != 1. {
+      body = body.child(field("Pivot", grade.pivot.to_string()));
+    }
+    for (label, channels, base) in [
+      ("Slope", grade.slope, 1.),
+      ("Offset", grade.offset, 0.),
+      ("Power", grade.power, 1.),
+    ] {
+      if channels != [base; 3] {
+        body = body.child(field(label, rgb_label(channels)));
+      }
+    }
+    if let Some(lut) = &grade.lut {
+      let name = m.label(&lut.source);
+      let source = lut.source.clone();
+      let table_space = lut.space;
+      let encoding = match table_space {
+        TableSpace::Srgb => "sRGB",
+        TableSpace::Linear => "Linear",
+      };
+      let link = clickable(
+        icon_id("input"),
+        format!("Inspect {name} · {encoding} table"),
+      )
+      .rounded(px(4.))
+      .w_full()
+      .px(px(5.))
+      .h(px(26.))
+      .gap_1()
+      .bg(rgb(RAISED))
+      .hover(|b| b.bg(rgb(HOVER)))
+      .child(txt(name, TEXT, 11.))
+      .child(space())
+      .child(mono(format!("{encoding} {:.0}%", lut.amount * 100.), SOFT, 10.).flex_none())
+      .child(Icon::Arrow.draw(DIM, 13.))
+      .on_click(cx.listener(move |v, _, w, c| {
+        v.apply(
+          Action::PreviewTable {
+            id: source.clone(),
+            space: table_space,
+          },
+          w,
+          c,
+        )
+      }));
+      body = body.child(self.trace_control(
+        if sequence {
+          "sequence-table"
+        } else {
+          "shot-table"
+        },
+        div().w_full().flex_none().child(link),
+      ));
+    } else if grade.neutral() {
+      body = body.child(txt("Neutral", DIM, 11.));
+    }
+    body
+  }
+}
+
+fn grade_key(owner: &Id, pass: &Id) -> SharedString {
+  format!("grade/{owner}/{pass}").into()
+}
+
+fn groups(uses: &[GradeUse]) -> Vec<Vec<&GradeUse>> {
+  // Keep the first occurrence in render order. A shared grade has one
+  // pair of controls, even when two paths use it simultaneously.
+  let mut positions = BTreeMap::new();
+  let mut groups = Vec::<Vec<&GradeUse>>::new();
+  for usage in uses {
+    let index = positions
+      .entry((&usage.owner, &usage.pass))
+      .or_insert_with(|| {
+        groups.push(vec![]);
+        groups.len() - 1
+      });
+    groups[*index].push(usage);
+  }
+  groups
+}
+
+impl Review {
+  pub fn reveal_grade(&self, owner: &Id, pass: &Id) {
+    self.detail_scroll().reveal_section(grade_key(owner, pass));
+  }
+
+  fn grade_path(&self, usage: &GradeUse) -> Div {
+    let m = &self.model;
+    let mut parts = vec![];
+    if let Some(placement) = &usage.placement {
+      let name = m
+        .sequence
+        .as_ref()
+        .and_then(|id| m.project.placement(id, placement).ok())
+        .map(|cut| m.label(&cut.shot))
+        .unwrap_or_else(|| placement.to_string());
+      parts.push(name);
+    } else {
+      parts.push("Sequence".to_owned());
+    }
+    parts.extend(usage.layers.iter().map(ToString::to_string));
+    row()
+      .gap_1()
+      .child(txt(parts.join("  /  "), SOFT, 11.))
+      .child(space())
+      .child(mono(seconds(usage.at), DIM, 10.).flex_none())
+  }
+
+  pub(super) fn color_details(&self, cx: &mut Context<Self>) -> Div {
+    let m = &self.model;
+    let uses = self.shown_grades();
+    let groups = groups(uses);
+    let mut head = section().child(
+      row()
+        .child(heading(
+          Icon::Color,
+          if m.reference.is_some() {
+            "Color · B"
+          } else {
+            "Color"
+          },
+        ))
+        .child(space())
+        .when_some(self.preview.at(), |el, at| {
+          el.child(mono(seconds(at), MINT, 11.))
+        })
+        .gap_1()
+        .child(
+          self.trace_control(
+            "zebra",
+            div().flex_none().child(
+              button(
+                cx,
+                "color-warnings",
+                Icon::Zebra,
+                if self.show_warnings {
+                  "Hide out-of-range stripes"
+                } else {
+                  "Mark below black in blue and above white in gold"
+                },
+                self.show_warnings,
+                Action::ColorWarnings {
+                  enabled: !self.show_warnings,
+                },
+              )
+              .size(px(25.)),
+            ),
+          ),
+        )
+        .child(
+          self.trace_control(
+            "scopes",
+            div().flex_none().child(
+              button(
+                cx,
+                "color-scopes",
+                Icon::Histogram,
+                if self.scopes_open {
+                  "Hide color scopes"
+                } else {
+                  "Show RGB, luma and out-of-range pixels"
+                },
+                self.scopes_open,
+                Action::ColorScopes {
+                  enabled: !self.scopes_open,
+                },
+              )
+              .size(px(25.)),
+            ),
+          ),
+        ),
+    );
+    if self.show_warnings {
+      head = head.child(
+        row()
+          .gap_2()
+          .child(strong("Below black", BLUE, 11.))
+          .child(strong("Above white", AMBER, 11.)),
+      );
+    }
+    if let Some((owner, pass)) = m.grade_comparison()
+      && !uses.iter().any(|g| (&g.owner, &g.pass) == (owner, pass))
+    {
+      head = head.child(txt(self.grade_label(owner, pass, false), AMBER, 11.));
+    }
+    if groups.is_empty() {
+      let note = if self.preview.image(false).is_some_and(|f| f.is_ok()) {
+        "No named grades on this frame."
+      } else {
+        "Waiting for the current picture."
+      };
+      head = head.child(detail(note));
+    }
+    let mut body = column().flex_none().child(head);
+    let scroll = self.detail_scroll();
+    for group in groups {
+      let first = group[0];
+      let (owner, pass) = (&first.owner, &first.pass);
+      let Some(grade) = m.project.get(owner).ok().and_then(|e| e.object.grade(pass)) else {
+        continue;
+      };
+      let sequence = m.sequence.as_ref() == Some(owner);
+      let mut card = section()
+        .py(px(6.))
+        .when(m.grade_comparison() == Some((owner, pass)), |c| {
+          c.bg(rgb(0x1c2b2d))
+        })
+        .child(
+          row()
+            .gap_1()
+            .child(
+              if sequence { Icon::Video } else { Icon::Shot }
+                .draw(if sequence { MINT } else { BLUE }, 14.),
+            )
+            .child(strong(
+              if sequence { "SEQUENCE" } else { "SHOT" },
+              if sequence { MINT } else { BLUE },
+              10.,
+            ))
+            .child(txt(m.label(owner), TEXT, 12.)),
+        );
+      if group.len() > 1 || !first.layers.is_empty() {
+        for usage in group {
+          card = card.child(self.grade_path(usage));
+        }
+      }
+      card = card.child(self.grade_row(owner, pass, grade, cx));
+      body = body.child(scroll.section(grade_key(owner, pass), card));
+    }
+    body
+  }
+}
+
+impl Review {
+  pub(super) fn table_encoding(&self, id: &Id, cx: &mut Context<Self>) -> Div {
+    let mut group = row().gap_1().py_1();
+    for (key, label, space) in [
+      ("table-srgb", "sRGB", TableSpace::Srgb),
+      ("table-linear", "Linear", TableSpace::Linear),
+    ] {
+      let selected = self.model.table_space == space;
+      let asset = id.clone();
+      let option = clickable(key, format!("Preview this table in {label}"))
+        .flex_1()
+        .h(px(25.))
+        .justify_center()
+        .rounded(px(4.))
+        .bg(rgb(if selected { SELECTED } else { RAISED }))
+        .hover(|c| c.bg(rgb(HOVER)))
+        .child(strong(label, if selected { MINT } else { SOFT }, 11.))
+        .on_click(cx.listener(move |v, _, w, c| {
+          v.apply(
+            Action::PreviewTable {
+              id: asset.clone(),
+              space,
+            },
+            w,
+            c,
+          )
+        }));
+      group = group.child(self.trace_control(key, row().flex_1().child(option)));
+    }
+    group
+  }
+}

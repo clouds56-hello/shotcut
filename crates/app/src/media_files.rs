@@ -595,5 +595,6 @@ pub fn state_name(state: LinkState) -> &'static str {
     LinkState::Unreadable => "Unreadable",
     LinkState::Unverified => "No saved digest",
     LinkState::Sample => "Sample matched",
+    LinkState::Full => "Full digest matched",
   }
 }

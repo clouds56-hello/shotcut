@@ -31,6 +31,7 @@ fn change_icon(part: Part) -> Icon {
     | Part::Material
     | Part::Opacity
     | Part::Visibility => Icon::Layers,
+    Part::Grade => Icon::Color,
     Part::Post | Part::Transition => Icon::Blend,
     Part::Media => Icon::Video,
     Part::TimeMap => Icon::Clock,

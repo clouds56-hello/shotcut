@@ -8,6 +8,8 @@ use wgpu::TextureFormat as Format;
 /// Keep the device and conversion on the render worker.
 pub struct Display {
   luma: wgpu::RenderPipeline,
+  warning_luma: wgpu::RenderPipeline,
+  warning_chroma: wgpu::RenderPipeline,
   chroma: wgpu::RenderPipeline,
   movie: wgpu::RenderPipeline,
   inspected_luma: wgpu::RenderPipeline,
@@ -48,6 +50,8 @@ impl Display {
     };
     let result = Self {
       luma: pipeline(Format::R8Unorm, "luma"),
+      warning_luma: pipeline(Format::R8Unorm, "warning_luma"),
+      warning_chroma: pipeline(Format::Rg8Unorm, "warning_chroma"),
       chroma: pipeline(Format::Rg8Unorm, "chroma"),
       inspected_luma: pipeline(Format::R8Unorm, "inspected_luma"),
       inspected_chroma: pipeline(Format::Rg8Unorm, "inspected_chroma"),
@@ -65,6 +69,16 @@ impl Display {
       frame,
       NV12,
       &[&self.luma, &self.chroma],
+    )?))
+  }
+
+  /// Paint over-range and under-range areas on the monitor surface only.
+  pub fn warnings(&self, gpu: &Gpu, frame: &Rendered) -> Result<PreviewSurface> {
+    Ok(PreviewSurface(self.convert(
+      gpu,
+      frame,
+      NV12,
+      &[&self.warning_luma, &self.warning_chroma],
     )?))
   }
 
@@ -212,6 +226,38 @@ mod tests {
     assert!(levels[0] > 50 && levels[8] > levels[0]);
     assert_eq!(bytes(&raw.0, 0, 16), [0; 16]);
     assert_eq!(renderer.capture(&transparent)?.pixel(0, 0), [0; 4]);
+    let clean = display.warnings(renderer.gpu(), &output)?;
+    assert_eq!(bytes(&clean.0, 0, 64), bytes(&monitor.0, 0, 64));
+
+    for (color, offset, clip) in [
+      ([255, 255, 255, 255], [0.5; 3], 255),
+      ([0, 0, 0, 255], [-0.1; 3], 0),
+    ] {
+      let mut treated = picture.clone();
+      treated.post.push(review_core::Effect::Grade {
+        id: "limits".parse().unwrap(),
+        grade: Box::new(review_core::Grade {
+          offset,
+          ..Default::default()
+        }),
+      });
+      let frame = renderer.render(&treated, size, &mut |gpu, _| {
+        gpu.upload(size, &color.repeat(64 * 32))
+      })?;
+      let baseline = renderer.measure_color(&frame)?;
+      let (screen, scope) = renderer.measure_during(&frame, |gpu| display.warnings(gpu, &frame));
+      let marked = bytes(&screen?.0, 0, 15);
+      assert_ne!(marked[0], clip);
+      assert_eq!(marked[7], clip);
+      assert_eq!(marked[14], marked[0]);
+      assert_eq!(baseline, scope?);
+      assert_eq!(
+        bytes(&display.preview(renderer.gpu(), &frame)?.0, 0, 15),
+        [clip; 15]
+      );
+      let movie = display.movie(renderer.gpu(), &frame)?;
+      assert_eq!(bytes(&movie, 0, 4), [clip, clip, clip, 255]);
+    }
     Ok(())
   }
 }

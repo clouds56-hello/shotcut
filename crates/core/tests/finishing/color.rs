@@ -1,0 +1,204 @@
+use super::*;
+
+fn project() -> Project {
+  edit()
+    .edit(&batch(json!([
+      {"op":"create","name":"Silver","id":"table","object":{
+        "kind":"media","path":"prints/blue.cube","folder":"card",
+        "media":{"kind":"lut_3d","cube":{"edge":17,"min":[0,0,0],"max":[1,1,1]}},
+        "identity":{"bytes":100,"sample_sha256":"a".repeat(64),"sha256":"b".repeat(64)}
+      }},
+      {"op":"insert_post","id":"first","index":1,"effect":{"kind":"grade","id":"sky","grade":{
+        "exposure":-0.3,"lut":{"source":"table","amount":0.5}
+      }}},
+      {"op":"insert_post","id":"film","index":0,"effect":{"kind":"grade","id":"print","grade":{
+        "power":[1,1.1,1],"lut":{"source":"table","space":"linear"}
+      }}}
+    ])))
+    .unwrap()
+}
+
+#[test]
+fn follow_a_static_table_through_a_join_a_nested_clip_and_the_final_pass() -> Result<(), Error> {
+  let p = project();
+  let film = id("film");
+  let table = id("table");
+  let uses = p.occurrences(&table)?;
+  assert_eq!(uses.len(), 3);
+  let at = Time::millis(2700);
+  for occurrence in &uses {
+    assert_eq!(occurrence.input_time(at)?, Some(Time::ZERO));
+    assert_eq!(
+      occurrence.sequence_time(Time::ZERO)?,
+      Some(occurrence.span.start)
+    );
+    assert_eq!(occurrence.sequence_time(Time::millis(1))?, None);
+    assert_eq!(occurrence.input_time(occurrence.span.end()?)?, None);
+  }
+  let nested = uses.iter().find(|o| o.placement == id("two")).unwrap();
+  assert_eq!(nested.layers, [id("pip")]);
+  assert_eq!(nested.post, Some(id("first")));
+  assert_eq!(nested.grade, Some(id("sky")));
+  assert_eq!(
+    nested.span,
+    Span {
+      start: Time::millis(2500),
+      duration: Time::millis(1500)
+    }
+  );
+  let print = uses.iter().find(|o| o.post == Some(film.clone())).unwrap();
+  assert_eq!(print.placement, id("print"));
+  assert_eq!(print.span.duration, Time::seconds(5));
+  let f = p.frame(&film, at)?;
+  let grades = f.grade_uses();
+  assert_eq!(grades.len(), 3);
+  assert_eq!(grades[0].placement, Some(id("one")));
+  assert_eq!(grades[0].pass, id("sky"));
+  assert_eq!(grades[0].at, at);
+  assert_eq!(grades[1].layers, [id("pip")]);
+  assert_eq!(grades[1].placement, Some(id("two")));
+  assert_ne!(grades[0].at, grades[1].at);
+  assert_eq!(grades[2].placement, None);
+  assert_eq!(grades[2].pass, id("print"));
+  assert!(
+    grades
+      .iter()
+      .all(|g| g.table.as_ref() == Some(&table) && !g.neutral)
+  );
+  for (ms, count) in [(2000, 2), (2499, 2), (2500, 3), (3000, 2), (4000, 1)] {
+    assert_eq!(
+      p.frame(&film, Time::millis(ms))?.grade_uses().len(),
+      count,
+      "at {ms} ms"
+    );
+  }
+  assert_eq!(f.sources().iter().filter(|s| s.media == table).count(), 3);
+  assert_eq!(
+    f.post[0].grade().unwrap().1.active_table().unwrap().space,
+    TableSpace::Linear
+  );
+  assert_eq!(
+    f.transition.unwrap().picture.post[1]
+      .grade()
+      .unwrap()
+      .1
+      .active_table()
+      .unwrap()
+      .space,
+    TableSpace::Srgb
+  );
+  assert!(matches!(
+    p.source_at(&table, Time::ZERO)?,
+    Content::Chart { .. }
+  ));
+  assert!(p.source_sound(&table)?.is_none());
+  let q = p.edit(&batch(json!([
+    {"op":"set_grade","id":"first","pass":"sky","grade":{"lut":{"source":"table","amount":0}}}
+  ])))?;
+  assert_eq!(
+    q.frame(&film, at)?
+      .sources()
+      .iter()
+      .filter(|s| s.media == table)
+      .count(),
+    1
+  );
+  assert_eq!(
+    q.occurrences(&table)?.iter().filter(|o| !o.enabled).count(),
+    2
+  );
+  Ok(())
+}
+
+#[test]
+fn a_named_grade_survives_reordering_and_explains_only_changed_controls() -> Result<(), Error> {
+  let p = project();
+  let film = id("film");
+  let set = |red: f64| {
+    json!({"op":"set_grade","id":"film","pass":"print","grade":{
+      "power":[red,1.1,1],"lut":{"source":"table","space":"linear"}
+    }})
+  };
+  let a = p.edit(&batch(json!([set(1.65)])))?;
+  let b = p.edit(&batch(json!([
+    {"op":"move_post","id":"film","from":0,"to":1},
+    {"op":"insert_post","id":"film","index":1,"effect":{"kind":"contrast","amount":0.9}}
+  ])))?;
+  let merged = p.reconcile(&a, &b, &[])?;
+  assert_eq!(merged.changes.len(), 2);
+  let entry = merged
+    .changes
+    .iter()
+    .find(|c| c.at.part == Part::Grade)
+    .unwrap();
+  assert_eq!(entry.at.item, Some(id("print")));
+  assert_eq!(entry.working.as_deref(), Some("R power 1.65"));
+  assert_eq!(a.component_uses(&entry.at)?.len(), 2);
+  let result = merged.preview.unwrap();
+  let stack = &result.sequence(&film)?.post;
+  assert_eq!(stack[0].overlay().unwrap().id, id("line"));
+  assert_eq!(stack[2].grade().unwrap().1.power, [1.65, 1.1, 1.]);
+  let competing = b.edit(&batch(json!([set(0.65)])))?;
+  let review = p.reconcile(&a, &competing, &[])?;
+  assert_eq!(review.unresolved, 1);
+  let c = review
+    .changes
+    .iter()
+    .find(|c| c.source == ChangeSource::Conflict)
+    .unwrap();
+  assert_eq!(c.at, entry.at);
+  let choice = Resolution {
+    at: c.at.clone(),
+    take: Side::Published,
+  };
+  let chosen = p.reconcile(&a, &competing, &[choice])?.preview.unwrap();
+  assert_eq!(chosen, competing);
+  let remove = p.edit(&batch(json!([{"op":"remove_post","id":"film","index":0}])))?;
+  assert_eq!(p.reconcile(&a, &remove, &[])?.unresolved, 1);
+  Ok(())
+}
+
+#[test]
+fn bad_table_bindings_and_invalid_controls_fail_without_damaging_the_stack() {
+  let p = project();
+  let saved = p.clone();
+  for grade in [
+    json!({"amount":1.001}),
+    json!({"exposure":17}),
+    json!({"contrast":-1}),
+    json!({"power":[1,0,1]}),
+    json!({"slope":[1,1,9]}),
+    json!({"offset":[0,-3,0]}),
+    json!({"lut":{"source":"table","amount":2}}),
+    json!({"lut":{"source":"words"}}),
+    json!({"lut":{"source":"missing"}}),
+  ] {
+    let updates = batch(json!([
+      {"op":"move_post","id":"film","from":1,"to":0},
+      {"op":"set_grade","id":"film","pass":"print","grade":grade}
+    ]));
+    assert!(p.edit(&updates).is_err());
+    assert_eq!(p, saved);
+  }
+  for invalid in [
+    json!({"op":"set_grade","id":"film","pass":"unknown","grade":{}}),
+    json!({"op":"move_post","id":"film","from":0,"to":2}),
+    json!({"op":"remove_post","id":"film","index":2}),
+    json!({"op":"insert_post","id":"film","index":0,"effect":{"kind":"grade","id":"line","grade":{}}}),
+    json!({"op":"insert_post","id":"film","index":0,"effect":{"kind":"grade","id":"print","grade":{}}}),
+    json!({"op":"create","id":"clip","name":"Invalid","object":{"kind":"clip","source":"table",
+      "span":{"start":Time::ZERO,"duration":Time::seconds(1)}}}),
+    json!({"op":"create","id":"shot","name":"Invalid","object":{"kind":"shot","source":"table",
+      "duration":Time::seconds(2),"size":{"width":160,"height":90}}}),
+    json!({"op":"create","id":"lut","name":"Invalid","object":{"kind":"media","path":"bad.cube",
+      "media":{"kind":"lut_3d","cube":{"edge":17,"min":[0,0,0],"max":[1,1,1]}}}}),
+  ] {
+    assert!(p.edit(&batch(json!([invalid]))).is_err(), "{invalid}");
+  }
+  for extra in [
+    json!({"gain":2}),
+    json!({"lut":{"source":"table","space":"auto"}}),
+  ] {
+    assert!(serde_json::from_value::<Grade>(extra).is_err());
+  }
+}

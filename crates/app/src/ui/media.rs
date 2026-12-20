@@ -257,6 +257,7 @@ impl Review {
           let info = match kind {
             MediaKind::Image { size } => format!("{} × {}", size.width, size.height),
             MediaKind::Video { duration, .. } => seconds(*duration),
+            MediaKind::Lut3d { cube } => format!("3D LUT · {}³", cube.edge),
             MediaKind::Audio { .. } => unreachable!(),
           };
           desc = format!("{info}  ·  {desc}");

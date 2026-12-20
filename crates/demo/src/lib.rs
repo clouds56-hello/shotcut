@@ -3,6 +3,7 @@
 //! The other two shots share a live six-plane space and an animated rig.
 #![forbid(unsafe_code)]
 mod art;
+mod color;
 mod composition;
 mod mix;
 mod motion;
@@ -265,6 +266,7 @@ enum Edition {
   Motion,
   Tempo,
   Mix,
+  Color,
 }
 
 fn polish_crossing() -> Vec<Edit> {
@@ -297,7 +299,7 @@ fn polish_crossing() -> Vec<Edit> {
 fn build(dir: &Path, edition: Edition) -> Result<()> {
   let composed = matches!(
     edition,
-    Edition::Composition | Edition::Tempo | Edition::Mix
+    Edition::Composition | Edition::Tempo | Edition::Mix | Edition::Color
   );
   let skiing = edition == Edition::Motion;
   art::generate(dir, !skiing)?;
@@ -418,19 +420,27 @@ fn build(dir: &Path, edition: Edition) -> Result<()> {
       &composition::change_focus(&cut.project)?,
     )?;
   }
-  if matches!(edition, Edition::Tempo | Edition::Mix) {
+  if matches!(edition, Edition::Tempo | Edition::Mix | Edition::Color) {
     session.save(
       "tempo",
       "Hold the passengers, then catch up with the lift",
       &tempo::timing(),
     )?;
   }
-  if edition == Edition::Mix {
+  if matches!(edition, Edition::Mix | Edition::Color) {
     let sound = mix::build(dir, &root)?;
     session.save(
       "mix",
       "Make room in the score for the lift passing overhead",
       &sound,
+    )?;
+  }
+  if edition == Edition::Color {
+    let grades = color::build(dir, &root)?;
+    session.save(
+      "color",
+      "Cool the shaded valley and carry the sunrise across the cut",
+      &grades,
     )?;
   }
   session.render(dir, root, if composed { 3000 } else { 6950 })
@@ -518,4 +528,10 @@ pub fn create_tempo(dir: &Path) -> Result<()> {
 pub fn create_mix(dir: &Path) -> Result<()> {
   fs::create_dir(dir).context("choose a new directory under an existing parent")?;
   build(dir, Edition::Mix)
+}
+
+/// Match the valley and the close-up, then finish the entire sequence.
+pub fn create_color(dir: &Path) -> Result<()> {
+  fs::create_dir(dir).context("choose a new directory under an existing parent")?;
+  build(dir, Edition::Color)
 }

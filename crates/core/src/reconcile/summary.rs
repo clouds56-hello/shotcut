@@ -40,6 +40,7 @@ impl Part {
       Self::Lens => "Lens & focus",
       Self::Tracking => "Tracking",
       Self::Post => "Post effects",
+      Self::Grade => "Color grade",
       Self::ShotOrder => "Shot order",
       Self::Placement => "Placement",
       Self::PlacementSource => "Shot",
@@ -124,6 +125,7 @@ pub(super) fn media(all: [&Media; 3], m: &Media) -> String {
   }
   if all.iter().any(|p| p.media != m.media) {
     fields.push(match m.media {
+      MediaKind::Lut3d { cube } => format!("3D LUT · {}³", cube.edge),
       MediaKind::Image { size: s } => format!("Image · {}", size(&s)),
       MediaKind::Audio { duration } => format!("Audio · {}", time(&duration)),
       MediaKind::Video {

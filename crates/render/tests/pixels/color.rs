@@ -1,0 +1,261 @@
+use super::*;
+
+fn input(name: &str) -> Sample {
+  Sample {
+    media: id(name),
+    clip: None,
+    at: Time::ZERO,
+  }
+}
+fn correction(g: Grade<Sample>) -> ResolvedEffect {
+  Effect::Grade {
+    id: id("snow"),
+    grade: Box::new(g),
+  }
+}
+fn use_table(space: TableSpace, amount: f64) -> Grade<Sample> {
+  Grade {
+    lut: Some(Lookup {
+      space,
+      amount,
+      source: input("cube"),
+    }),
+    ..Default::default()
+  }
+}
+fn info(edge: u32) -> CubeInfo {
+  CubeInfo {
+    edge,
+    min: [0.; 3],
+    max: [1.; 3],
+  }
+}
+
+fn lattice(edge: u32, f: impl Fn(f32, f32, f32) -> [f32; 4]) -> Vec<[f32; 4]> {
+  (0..edge.pow(3))
+    .map(|i| {
+      let x = |n: u32| (n % edge) as f32 / (edge - 1) as f32;
+      f(x(i), x(i / edge), x(i / (edge * edge)))
+    })
+    .collect()
+}
+fn picture(post: Vec<ResolvedEffect>) -> Picture {
+  let content = image("film");
+  Picture {
+    size: content.size(),
+    content,
+    post,
+    ..room()
+  }
+}
+
+fn read(
+  renderer: &mut Renderer,
+  rgba: [u8; 4],
+  cube: CubeInfo,
+  values: &[[f32; 4]],
+  grade: Grade<Sample>,
+) -> Result<Pixels> {
+  let p = picture(vec![correction(grade)]);
+  let rendered = renderer.render(&p, p.size, &mut |gpu, s| {
+    if s.media == id("cube") {
+      gpu.upload_cube(cube, values)
+    } else {
+      gpu.upload(p.size, &rgba.repeat(32))
+    }
+  })?;
+  renderer.capture(&rendered)
+}
+
+#[test]
+fn trilinear_lookup_samples_rgb_axes_at_texel_centers_and_honors_the_domain() -> Result<()> {
+  let mut renderer = Renderer::new()?;
+  // Multilinear polynomials interpolate exactly. A lookup in the wrong
+  // space or on the wrong pair of neighboring voxels changes these values.
+  let table = lattice(3, |r, g, b| [g * b, r * b, r * g * b, 1.]);
+  let mut cube = info(3);
+  cube.min = [-0.25, 0.2, 0.];
+  cube.max = [0.75, 0.8, 1.];
+  let grade = use_table(TableSpace::Srgb, 1.);
+  for [r, g, b, a] in [
+    [0, 0, 0, 255],
+    [255, 255, 255, 255],
+    [84, 127, 189, 121],
+    [179, 180, 32, 22],
+    [6, 81, 92, 206],
+  ] {
+    let output = read(&mut renderer, [r, g, b, a], cube, &table, grade.clone())?;
+    let [x, y, z] = [r, g, b].map(|v| f32::from(v) / 255.);
+    let (x, y) = ((x + 0.25).clamp(0., 1.), ((y - 0.2) / 0.6).clamp(0., 1.));
+    let u = |v: f32| (255. * v).round() as u8;
+    near(output.pixel(4, 2), [u(y * z), u(x * z), u(x * y * z), a]);
+  }
+  Ok(())
+}
+
+#[test]
+fn grade_unassociated_color_then_mix_back_in_linear_light() -> Result<()> {
+  let mut renderer = Renderer::new()?;
+  let data = lattice(2, |r, _, _| [r * 0.5, 0.5, 0.25, 1.]);
+  for (space, expected) in [
+    (TableSpace::Srgb, [128, 128, 64, 55]),
+    (TableSpace::Linear, [188, 188, 137, 55]),
+  ] {
+    let pixels = read(
+      &mut renderer,
+      [255, 0, 0, 55],
+      info(2),
+      &data,
+      use_table(space, 1.),
+    )?;
+    near(pixels.pixel(0, 0), expected);
+  }
+  let mut grade = use_table(TableSpace::Linear, 0.5);
+  grade.amount = 0.5;
+  let quarter = read(&mut renderer, [0, 0, 0, 128], info(2), &data, grade.clone())?;
+  near(quarter.pixel(3, 2), [0, 99, 71, 128]);
+  let transparent = read(&mut renderer, [0, 255, 255, 0], info(2), &data, grade)?;
+  near(transparent.pixel(0, 1), [0, 0, 0, 0]);
+  let grade = Grade {
+    exposure: -1.,
+    slope: [0.5, 1., 1.],
+    offset: [0., 0.25, 0.5],
+    power: [1., 2., 1.],
+    ..Default::default()
+  };
+  let corrected = read(&mut renderer, [255, 0, 0, 102], info(2), &[], grade)?;
+  near(corrected.pixel(0, 0), [137, 71, 188, 102]);
+  Ok(())
+}
+
+#[test]
+fn a_chart_and_a_grade_use_the_same_rgb_table_and_skip_bypassed_inputs() -> Result<()> {
+  let mut renderer = Renderer::new()?;
+  let content = Content::Chart {
+    space: TableSpace::Srgb,
+    input: input("cube"),
+  };
+  let size = content.size();
+  let chart = Picture {
+    content,
+    size,
+    ..room()
+  };
+  let mut seen = 0;
+  let mut lookup = |gpu: &Gpu, s: &Sample| {
+    if s.media == id("cube") {
+      seen += 1;
+      gpu.upload_cube(info(2), &lattice(2, |r, g, b| [b, r, g, 1.]))
+    } else {
+      colors(gpu, s)
+    }
+  };
+  let rendered = renderer.render(&chart, chart.size, &mut lookup)?;
+  let pixels = renderer.capture(&rendered)?;
+  for y in [3, 40, 158, 350, 470] {
+    for x in [5, 60, 114, 199, 309, 407] {
+      let pixel = pixels.pixel(x, y);
+      near(
+        pixels.pixel(x + 480, y),
+        [pixel[2], pixel[0], pixel[1], 255],
+      );
+    }
+  }
+  let p = picture(vec![correction(use_table(TableSpace::Srgb, 0.))]);
+  let skipped = renderer.render(&p, p.size, &mut lookup)?;
+  assert_eq!(skipped.passes, 1);
+  near(renderer.capture(&skipped)?.pixel(2, 1), [80, 160, 240, 255]);
+  let p = picture(vec![correction(use_table(TableSpace::Srgb, 1.)); 2]);
+  let applied = renderer.render(&p, p.size, &mut lookup)?;
+  near(renderer.capture(&applied)?.pixel(2, 1), [160, 240, 80, 255]);
+  assert_eq!(seen, 2);
+  assert!(renderer.render(&p, p.size, &mut colors).is_err());
+  Ok(())
+}
+
+#[test]
+fn scope_readback_counts_each_pixel_once_and_distinguishes_white_from_clipping() -> Result<()> {
+  let mut renderer = Renderer::new()?;
+  let size = Size {
+    width: 343,
+    height: 79,
+  };
+  let mut shot = picture(vec![]);
+  shot.size = size;
+  shot.content = Content::Media {
+    input: input("film"),
+    size,
+  };
+  let n = size.width * size.height;
+  let draw = |r: &mut Renderer, p: &Picture, rgba: [u8; 4]| {
+    r.render(p, size, &mut |gpu, _| {
+      gpu.upload(size, &rgba.repeat(n as usize))
+    })
+  };
+  let red = draw(&mut renderer, &shot, [255, 0, 0, 255])?;
+  let report = renderer.measure_color(&red)?;
+  assert_eq!(report.samples, n);
+  assert_eq!(report.below.pixels, 0);
+  assert_eq!(report.above.pixels, 0);
+  assert_eq!(report.histogram.red[255], n);
+  assert_eq!(report.histogram.luma[54], n);
+  let glass = draw(&mut renderer, &shot, [255, 255, 255, 128])?;
+  let report = renderer.measure_color(&glass)?;
+  assert_eq!(report.transparent, 0);
+  assert_eq!(report.histogram.blue[188], n);
+  assert_eq!(report.histogram.luma[188], n);
+
+  shot.post = vec![correction(Grade {
+    exposure: 2.,
+    offset: [0., -0.1, 1.5],
+    ..Default::default()
+  })];
+  let bright = draw(&mut renderer, &shot, [255, 0, 0, 255])?;
+  let report = renderer.measure_color(&bright)?;
+  assert_eq!(report.below.pixels, n);
+  assert_eq!(report.above.pixels, n);
+  assert_eq!(report.below.rgb, [0, n, 0]);
+  assert_eq!(report.above.rgb, [n, 0, n]);
+  assert_eq!(report.histogram.red[255], n);
+  assert_eq!(report.histogram.green[0], n);
+  assert_eq!(report.histogram.blue[255], n);
+  let clear = draw(&mut renderer, &shot, [255, 0, 0, 0])?;
+  let report = renderer.measure_color(&clear)?;
+  assert_eq!(report.transparent, n);
+  assert_eq!(report.histogram.luma[0], n);
+  assert_eq!(report.below.pixels, 0);
+  assert_eq!(report.above.pixels, 0);
+  Ok(())
+}
+
+#[test]
+fn histogram_tracks_every_code_and_resets_between_submissions() -> Result<()> {
+  let mut renderer = Renderer::new()?;
+  let size = Size {
+    width: 256,
+    height: 129,
+  };
+  let mut shot = picture(vec![]);
+  shot.size = size;
+  shot.content = Content::Media {
+    input: input("film"),
+    size,
+  };
+  let pixels = (0..=255u8)
+    .flat_map(|i| [i, i, i, 255])
+    .collect::<Vec<_>>()
+    .repeat(size.height as usize);
+  let frame = renderer.render(&shot, size, &mut |gpu, _| gpu.upload(size, &pixels))?;
+  for _ in 0..3 {
+    let report = renderer.measure_color(&frame)?;
+    for channel in [
+      &report.histogram.red,
+      &report.histogram.green,
+      &report.histogram.blue,
+      &report.histogram.luma,
+    ] {
+      assert!(channel.iter().all(|&n| n == size.height));
+    }
+  }
+  Ok(())
+}

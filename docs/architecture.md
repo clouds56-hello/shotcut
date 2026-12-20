@@ -48,6 +48,8 @@ A scene contains no taking camera. A shot owns projection, lens, pose, focus and
 
 A shot first produces a two-dimensional composite. Process that image in order. Interleave image effects with screen-space artwork or titles so a title placed after a blur stays sharp. A sequence combines shot outputs, transitions and cross-shot overlays. Keep final output effects explicit. Show framing guides, selections, comparison dividers and observer aids only in Review.
 
+A color decision has a stable pass ID within its shot or sequence. Reuse a 3D table by referring to its media ID. The strength and input transfer belong to the pass, so one look can be applied at different levels. The resolved frame reports its contributing passes in order, including local times inside filmed clips. A preview bypass, a table test chart, an A/B pair and exposure warnings have no authored effect. [Color scopes](rendering.md#color-scopes) observe the same rendered surface as the monitor before any warnings are drawn.
+
 ### Spatial stage and evaluated geometry
 
 A scene has no taking camera. Both kinds share a stage with a size, duration, timed layers and motion rig. A Scene3D adds lighting and allows solid geometry, depth extents and rotations around the X and Y axes. A Scene2D keeps the cheaper planar path, even with a perspective shot or a depth-of-field pass. References to a Scene2D inside a Scene3D contribute their transformed planes. Spatial nesting preserves the parent's camera. To use the projected result in a flat cut, film the stage, create a clip of that shot and place the clip like any other picture.

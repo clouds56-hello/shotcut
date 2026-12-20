@@ -182,6 +182,17 @@ Open the station at four seconds, drag around to the rear, then open the trail s
 
 The uses of an input show the sequence, shot, layer path and destination time. A still keeps the parked time inside that use or lands at its midpoint elsewhere. Following a scene use opens the corresponding outer layer. The current camera mode stays selected. A collaborator can continue editing another shot without moving this view.
 
+## Inspect color on a moving picture
+
+Open the [Sunrise example](../README.md#match-the-color-across-a-cut) and choose the three-sector Color icon beside the mixer. The inspector follows the picture on the working side. Expand a grade to see its settings and table. The usual shot inspector shows the same grade in order relative to blur, captions and other effects.
+
+1. Park at three seconds. **cabin** belongs to the close-up and **valley-air** belongs to the wide shot in the lower left. Start a comparison on **valley-air**. A skips this pass. B includes it. Both views follow further edits to the shot and sequence. Each monitor keeps the other effects, the same time and the same sound.
+2. Play across four seconds. The wide shot appears twice during the wipe. Inspect its two layer paths and local times. A single switch controls both uses. A comparison can stay open outside the selected shot. The label indicates when that pass drops out of the picture.
+3. Use **B** to end the pair. At five seconds expand **print** and follow **Sunrise**. The left half shows reference patches and the right half shows the table at full strength. Inspect the neutral ramp, shadow and highlight steps, skin tones and saturated colors. A link from a grade opens in its input space. Switch between **sRGB** and **Linear** to test the interpretation. Choose **Back** for the prior view, or choose a listed use to reach the grade in that shot.
+4. Compare **print**. Turn on the histogram and the striped warning icon. Red, green, blue and white lines show the display channels and luma on a shared log scale. The percentages count pixels with at least one channel below zero or above one before display clipping. Blue and gold stripes locate those regions on the picture. Inspect a pinned frame at full size for a [delivery reading](agent.md#grade-a-shot-and-measure-the-output). Preview resolution, especially in A/B, can change the counts.
+
+The eye bypasses a grade temporarily. **Esc** clears preview overrides. Changing views, choosing a space for the chart, enabling warnings and comparing a grade leave the working file alone. The active Color panel uses Camera. Opening an input, switching to Canvas or Scene or closing Color suspends the scope work. Starting a revision comparison uses the separate history controls.
+
 ## Listen to one placement
 
 Choose the sliders next to **Audio** or in the inspector header. The shot strip and ruler stay visible. The space below them shows the audio placements for the side you hear. Time zoom and scrubbing work across every row. Non-overlapping cues share a row. With many simultaneous sounds, choosing a placement in the scrolling list reveals its row.

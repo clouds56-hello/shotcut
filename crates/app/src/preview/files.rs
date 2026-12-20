@@ -11,7 +11,13 @@ pub enum FileSample {
 
 impl FileSample {
   pub(super) fn read(root: &MediaRoot, engine: &mut Engine, path: &str) -> Result<Self> {
-    let media = root.inspect(path)?;
+    let table = review_media::is_cube_path(std::path::Path::new(path))
+      .then(|| root.import(path, true))
+      .transpose()?;
+    let media = match &table {
+      Some(m) => m.media,
+      None => root.inspect(path)?,
+    };
     if let MediaKind::Audio { duration } = media {
       // Show a short excerpt, without analyzing the entire soundtrack.
       let count = duration
@@ -36,12 +42,12 @@ impl FileSample {
     let source = Project::default().edit(&[Edit::Create {
       id: id.clone(),
       name: "File".into(),
-      object: Object::Media(Media {
+      object: Object::Media(table.unwrap_or_else(|| Media {
         folder: root.folder_id().cloned(),
         path: path.into(),
         media,
         identity: None,
-      }),
+      })),
     }])?;
     let frame = thumbnail(engine, &source, &Tile::live(id, None))?;
     Ok(Self::Picture(frame, media))

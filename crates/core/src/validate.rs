@@ -12,6 +12,15 @@ fn layers<'a>(items: impl Iterator<Item = &'a Layer>) -> impl Iterator<Item = &'
   })
 }
 
+fn post_sources(post: &[Effect]) -> impl Iterator<Item = &Id> {
+  layers(post.iter().filter_map(Effect::overlay)).chain(
+    post
+      .iter()
+      .filter_map(Effect::grade)
+      .filter_map(|(_, g)| g.lut.as_ref().map(|l| &l.source)),
+  )
+}
+
 impl Object {
   pub fn references(&self) -> Vec<&Id> {
     match self {
@@ -22,14 +31,14 @@ impl Object {
         .collect(),
       Self::Shot(s) => std::iter::once(&s.source)
         .chain(s.motion.as_ref().and_then(Motion::reference))
-        .chain(layers(s.post.iter().filter_map(Effect::overlay)))
+        .chain(post_sources(&s.post))
         .collect(),
       Self::Sequence(s) => s
         .shots
         .iter()
         .map(|p| &p.shot)
         .chain(s.audio.iter().map(|p| &p.source))
-        .chain(layers(s.post.iter().filter_map(Effect::overlay)))
+        .chain(post_sources(&s.post))
         .collect(),
     }
   }
@@ -110,7 +119,7 @@ impl Project {
     Ok(match &self.get(id)?.object {
       Object::Geometry(_) | Object::Title(_) => None,
       Object::Media(m) => match m.media {
-        MediaKind::Image { .. } => None,
+        MediaKind::Image { .. } | MediaKind::Lut3d { .. } => None,
         MediaKind::Audio { duration } | MediaKind::Video { duration, .. } => Some(duration),
       },
       Object::Clip(c) => Some(c.span.duration),
@@ -200,6 +209,7 @@ impl Project {
         MediaKind::Audio { .. } => audio,
         MediaKind::Video { has_audio, .. } => !audio || has_audio,
         MediaKind::Image { .. } => !audio,
+        MediaKind::Lut3d { .. } => false,
       },
       Object::Title(_) => !audio,
       Object::Shot(_) => from_clip && !audio,
@@ -256,6 +266,20 @@ impl Project {
             && m.path.split('/').all(|s| !matches!(s, "" | "." | "..")),
           "use a relative media path",
         )?;
+        if let MediaKind::Lut3d { cube } = m.media {
+          ensure(
+            id,
+            cube.valid(),
+            "invalid color table dimensions or input domain",
+          )?;
+          ensure(
+            id,
+            m.identity.as_ref().is_some_and(|source| {
+              source.sha256.is_some() && source.bytes <= crate::CubeInfo::MAX_BYTES
+            }),
+            "a color table needs a full file digest",
+          )?;
+        }
         if let MediaKind::Image { size } | MediaKind::Video { size, .. } = m.media {
           check_size(id, size)?
         }
@@ -269,6 +293,17 @@ impl Project {
             Object::Media(_) | Object::Title(_) | Object::Shot(_)
           ),
           "a clip selects media, a title or a filmed shot",
+        )?;
+        ensure(
+          id,
+          !matches!(
+            &self.get(&c.source)?.object,
+            Object::Media(Media {
+              media: MediaKind::Lut3d { .. },
+              ..
+            })
+          ),
+          "a color table is a grade input",
         )?;
         input_range(id, c.span.start, c.span.duration, self.duration(&c.source)?)?;
         ensure(
@@ -459,6 +494,15 @@ impl Project {
   ) -> Result<(), Error> {
     for effect in effects {
       let valid = match effect {
+        Effect::Grade { id: pass, grade } => {
+          ensure(
+            id,
+            seen.insert(pass),
+            "duplicate grade, overlay or placement ID",
+          )?;
+          grade.validate(self, id, pass)?;
+          true
+        }
         Effect::Exposure { stops } => (-16.0..=16.0).contains(stops),
         Effect::Saturation { amount } | Effect::Contrast { amount } => (0.0..=8.0).contains(amount),
         Effect::Blur { sigma } => (0.0..=256.0).contains(sigma),

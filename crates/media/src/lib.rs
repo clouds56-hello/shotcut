@@ -1,5 +1,7 @@
 //! Local media decoding and native presentation of rendered frames.
 #![deny(unsafe_op_in_unsafe_fn)]
+mod cube;
+pub use cube::supported as is_cube_path;
 mod surface;
 pub use surface::PreviewSurface;
 mod display;
@@ -17,6 +19,6 @@ mod mix;
 pub use mix::{LevelsReport, MixReport, Mixer, SAMPLE_RATE, Tap};
 mod output;
 mod writer;
-pub use output::{Engine, Movie, export, save_png};
+pub use output::{Engine, Movie, export, preview_size, save_png};
 mod playback;
 pub use playback::Playback;

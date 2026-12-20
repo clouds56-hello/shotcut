@@ -68,6 +68,14 @@ cargo run -p review-demo -- --mix local/crossing
 
 Open `take.changes` and choose **Audio** on the timeline. Around three seconds, listen to **tower** alone and then in the full mix. The music dips under two pairs of wheel strikes. The same recording returns more quietly after the next cut. [Trace either pass](docs/review.md#listen-to-one-placement) or [adjust a curve](docs/agent.md#adjust-and-measure-the-mix). Compare `tempo` with `mix` on the time ruler to hear the difference at the same picture.
 
+## Match the color across a cut
+
+```sh
+cargo run -p review-demo -- --color local/sunrise
+```
+
+Open `take.changes`. At three seconds the lower-left window uses the same camera as the upcoming wide shot. Choose **Color** beside the mixer and compare **valley-air**. Follow both uses across the wipe. At five seconds compare **print** and enable the histogram and stripes. The previous `mix` checkpoint has the same timing and sound. [Inspect the table and image](docs/review.md#inspect-color-on-a-moving-picture) or [change a grade by ID](docs/agent.md#grade-a-shot-and-measure-the-output).
+
 ## Follow an articulated subject
 
 ```sh

@@ -89,6 +89,7 @@ impl Review {
       } else {
         (
           Action::Visit {
+            grade: None,
             sequence: u.sequence.clone(),
             placement: u.shot.as_ref().map(|_| u.placement.clone()),
             at,

@@ -143,6 +143,7 @@ impl Review {
     }
     for effect in current {
       effects = effects.child(match effect {
+        Effect::Grade { id, grade } => self.grade_row(owner, id, grade, cx),
         Effect::Exposure { stops } => field("Exposure", format!("{stops:+.2} EV")),
         Effect::Saturation { amount } => field("Saturation", format!("{:.0}%", amount * 100.)),
         Effect::Contrast { amount } => field("Contrast", format!("{:.0}%", amount * 100.)),
@@ -530,10 +531,12 @@ impl Review {
     {
       body = body.child(section().child(self.speed_readout(id, None, local, timing, cx)));
     }
-    let has_layers = shot
-      .post
-      .iter()
-      .any(|e| matches!(e, Effect::Overlay { .. } | Effect::Blur { .. }));
+    let has_layers = shot.post.iter().any(|e| {
+      matches!(
+        e,
+        Effect::Overlay { .. } | Effect::Blur { .. } | Effect::Grade { .. }
+      )
+    });
     if has_layers {
       body = body.child(self.post_details(id, &shot.post, local, false, cx));
     }

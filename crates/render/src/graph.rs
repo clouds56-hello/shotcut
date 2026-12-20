@@ -163,7 +163,16 @@ impl Draw {
 }
 
 pub(crate) enum Pass {
-  Source(Sample),
+  Source {
+    input: Sample,
+    table: bool,
+  },
+  Grade {
+    size: Size,
+    input: Option<usize>,
+    table: Option<usize>,
+    grade: Box<review_core::Grade<Sample>>,
+  },
   Spatial(Box<spatial::StagePass>),
   Transition {
     size: Size,
@@ -191,7 +200,7 @@ pub(crate) enum Pass {
 #[derive(Default)]
 pub(crate) struct Graph {
   pub passes: Vec<Pass>,
-  sources: BTreeMap<(Id, Time), usize>,
+  sources: BTreeMap<(Id, Time, bool), usize>,
   links: Vec<GuideLink>,
   layers: Vec<GuideLayer>,
   lights: Vec<crate::GuideLight>,
@@ -399,6 +408,18 @@ impl Graph {
     let mut effects = effects.iter().peekable();
     while let Some(effect) = effects.next() {
       let color = match *effect {
+        Effect::Grade { ref grade, .. } => {
+          if !grade.neutral() {
+            let table = grade.active_table().map(|l| self.source(&l.source, true));
+            input = self.add(Pass::Grade {
+              size,
+              input: Some(input),
+              table,
+              grade: grade.clone(),
+            });
+          }
+          continue;
+        }
         Effect::Exposure { stops } => [stops.exp2() as f32, 1., 1.],
         Effect::Saturation { amount } => [1., amount as f32, 1.],
         Effect::Contrast { amount } => [1., 1., amount as f32],
@@ -445,17 +466,38 @@ impl Graph {
     Ok(input)
   }
 
+  fn source(&mut self, input: &Sample, table: bool) -> usize {
+    let key = (input.media.clone(), input.at, table);
+    if let Some(&index) = self.sources.get(&key) {
+      return index;
+    }
+    let index = self.add(Pass::Source {
+      input: input.clone(),
+      table,
+    });
+    self.sources.insert(key, index);
+    index
+  }
+
   fn flat_input(&mut self, content: &Content) -> Result<usize> {
     Ok(match content {
-      Content::Media { input, .. } => {
-        let key = (input.media.clone(), input.at);
-        if let Some(&index) = self.sources.get(&key) {
-          index
-        } else {
-          let index = self.add(Pass::Source(input.clone()));
-          self.sources.insert(key, index);
-          index
-        }
+      Content::Media { input, .. } => self.source(input, false),
+      Content::Chart { input, space } => {
+        let table = self.source(input, true);
+        let grade = Box::new(review_core::Grade {
+          lut: Some(review_core::Lookup {
+            source: input.clone(),
+            space: *space,
+            amount: 1.,
+          }),
+          ..Default::default()
+        });
+        self.add(Pass::Grade {
+          size: content.size(),
+          input: None,
+          table: Some(table),
+          grade,
+        })
       }
       Content::Filmed { picture, .. } => {
         let key = (picture.shot.clone(), picture.at);
@@ -533,7 +575,12 @@ impl Graph {
     let mut last = vec![None; self.passes.len()];
     for (i, pass) in self.passes.iter().enumerate() {
       match pass {
-        Pass::Source(_) => {}
+        Pass::Source { .. } => {}
+        Pass::Grade { input, table, .. } => {
+          for &key in input.iter().chain(table) {
+            last[key] = Some(i);
+          }
+        }
         Pass::Spatial(stage) => {
           for input in stage.surfaces.iter().filter_map(|s| s.input) {
             last[input] = Some(i);

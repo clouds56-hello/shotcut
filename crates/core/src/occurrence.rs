@@ -13,6 +13,9 @@ pub struct Occurrence {
   /// Nearest owner of an enclosing screen overlay, if one is present.
   #[serde(skip_serializing_if = "Option::is_none")]
   pub post: Option<Id>,
+  /// A table has a static sample, with a separate interval of influence.
+  #[serde(skip_serializing_if = "Option::is_none")]
+  pub grade: Option<Id>,
   /// Layer and overlay IDs from the outside inward.
   pub layers: Vec<Id>,
   /// The scene cue using this animation, counted once across all roles.
@@ -85,6 +88,9 @@ impl Occurrence {
     if self.span.local(at)?.is_none() {
       return Ok(None);
     }
+    if self.grade.is_some() {
+      return Ok(Some(Time::ZERO));
+    }
     self.forward(at).map(Some)
   }
 
@@ -135,6 +141,9 @@ impl Occurrence {
   }
 
   pub fn sequence_time(&self, source: Time) -> Result<Option<Time>, Error> {
+    if self.grade.is_some() {
+      return Ok((source == Time::ZERO).then_some(self.span.start));
+    }
     if source < self.offset {
       return Ok(None);
     }
@@ -179,6 +188,7 @@ impl Project {
             shot: Some(cut.shot.clone()),
             post: None,
             binding: None,
+            grade: None,
             layers: vec![],
             span: cut.span,
             offset: Time::ZERO,
@@ -187,6 +197,32 @@ impl Project {
           },
         )?;
       }
+      for (pass, grade) in s.post.iter().filter_map(Effect::grade) {
+        if let Some(lut) = &grade.lut
+          && let Some(duration) = self.duration(sequence)?
+          && duration > Time::ZERO
+        {
+          trace.record(
+            &lut.source,
+            Occurrence {
+              sequence: sequence.clone(),
+              placement: pass.clone(),
+              shot: None,
+              post: Some(sequence.clone()),
+              grade: Some(pass.clone()),
+              binding: None,
+              layers: vec![],
+              span: Span {
+                start: Time::ZERO,
+                duration,
+              },
+              offset: Time::ZERO,
+              clocks: vec![],
+              enabled: grade.active_table().is_some(),
+            },
+          )?;
+        }
+      }
       for layer in s.post.iter().filter_map(Effect::overlay) {
         let mut item = Occurrence {
           sequence: sequence.clone(),
@@ -194,6 +230,7 @@ impl Project {
           shot: None,
           post: Some(sequence.clone()),
           binding: None,
+          grade: None,
           layers: vec![layer.id.clone()],
           span: layer.span,
           offset: Time::ZERO,
@@ -213,6 +250,7 @@ impl Project {
             shot: None,
             post: None,
             binding: None,
+            grade: None,
             layers: vec![],
             span: sound.span,
             offset: sound.offset,
@@ -269,6 +307,17 @@ impl Trace<'_> {
     match &self.project.get(id)?.object {
       Object::Shot(shot) => {
         self.motion(shot.motion.as_ref(), &item)?;
+        for (pass, grade) in shot.post.iter().filter_map(Effect::grade) {
+          if let Some(lut) = &grade.lut {
+            let mut applied = item.clone();
+            applied.post = Some(id.clone());
+            applied.grade = Some(pass.clone());
+            applied.offset = Time::ZERO;
+            applied.clocks.clear();
+            applied.enabled &= grade.active_table().is_some();
+            self.record(&lut.source, applied)?;
+          }
+        }
         for layer in shot.post.iter().filter_map(Effect::overlay) {
           self.layer(&item, layer, Some(id))?;
         }
@@ -330,6 +379,7 @@ impl Project {
               post: None,
               layers: vec![],
               binding: None,
+              grade: None,
               span: sound.span,
               offset: sound.offset,
               clocks: vec![],
@@ -342,7 +392,7 @@ impl Project {
         self
           .cuts(&at.object)?
           .into_iter()
-          .filter(|c| at.item.as_ref().is_none_or(|i| i == &c.placement))
+          .filter(|c| at.part == Part::Grade || at.item.as_ref().is_none_or(|i| i == &c.placement))
           .map(|mut cut| {
             if at.part == Part::Transition
               && let Some(t) = cut.transition
@@ -356,6 +406,7 @@ impl Project {
               post: None,
               layers: vec![],
               binding: None,
+              grade: None,
               span: cut.span,
               offset: Time::ZERO,
               clocks: vec![],

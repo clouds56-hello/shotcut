@@ -15,6 +15,8 @@ use std::{
 use uuid::Uuid;
 pub type Sessions = Arc<RwLock<Session>>;
 
+pub use review_core::GradeTarget;
+
 #[derive(Debug, Clone, Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Action {
@@ -56,9 +58,20 @@ pub enum Action {
     placement: Option<Id>,
     #[serde(default)]
     layer: Option<Id>,
+    grade: Option<GradeTarget>,
   },
   SelectSequence {
     id: Id,
+  },
+  ColorWarnings {
+    enabled: bool,
+  },
+  ColorScopes {
+    enabled: bool,
+  },
+  ColorPanel {
+    open: bool,
+    focus: Option<GradeTarget>,
   },
   Timeline {
     zoom: f32,
@@ -74,6 +87,19 @@ pub enum Action {
     yaw: f64,
     pitch: f64,
     zoom: f64,
+  },
+  CompareGrade {
+    owner: Id,
+    pass: Id,
+  },
+  PreviewTable {
+    id: Id,
+    space: review_core::TableSpace,
+  },
+  PreviewGrade {
+    owner: Id,
+    pass: Id,
+    enabled: bool,
   },
   PreviewLight {
     scene: Id,

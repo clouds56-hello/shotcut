@@ -61,6 +61,15 @@ impl Review {
         if let Some(folder) = &media.folder {
           info = info.child(field("Source folder", folder.to_string()));
         }
+        if let MediaKind::Lut3d { cube } = media.media {
+          let label = |[x, y, z]: [f32; 3]| format!("{x}  {y}  {z}");
+          info = info
+            .child(field("Lattice", format!("{}³", cube.edge)))
+            .child(field("Input min", label(cube.min)))
+            .child(field("Input max", label(cube.max)))
+            .child(detail("Left · Reference colors\nRight · Full strength"))
+            .child(self.table_encoding(id, cx));
+        }
         if let MediaKind::Image { size } | MediaKind::Video { size, .. } = media.media {
           info = info.child(field("Size", format!("{} × {}", size.width, size.height)));
         }
@@ -202,11 +211,23 @@ impl Review {
         .map(|i| i.as_str())
         .collect::<Vec<_>>()
         .join("  /  ");
-      let name = match (&usage.shot, &usage.post) {
-        (Some(shot), Some(_)) => format!("{} · Overlay", m.label(shot)),
-        (Some(shot), None) => m.label(shot),
-        (None, Some(_)) => format!("Overlay · {}", usage.placement),
-        _ => format!("Audio · {}", usage.placement),
+      let grade = usage
+        .grade
+        .as_ref()
+        .zip(usage.post.as_ref())
+        .map(|(pass, owner)| crate::control::GradeTarget {
+          owner: owner.clone(),
+          pass: pass.clone(),
+        });
+      let name = if let (Some(pass), Some(owner)) = (&usage.grade, &usage.post) {
+        format!("{} · {pass}", m.label(owner))
+      } else {
+        match (&usage.shot, &usage.post) {
+          (Some(shot), Some(_)) => format!("{} · Overlay", m.label(shot)),
+          (Some(shot), None) => m.label(shot),
+          (None, Some(_)) => format!("Overlay · {}", usage.placement),
+          _ => format!("Audio · {}", usage.placement),
+        }
       };
       let name = if let Some(binding) = &usage.binding {
         format!("{binding} · {name}")
@@ -270,6 +291,7 @@ impl Review {
         .on_click(cx.listener(move |v, _, w, c| {
           v.apply(
             Action::Visit {
+              grade: grade.clone(),
               sequence: sequence.clone(),
               at,
               placement: placement.clone(),

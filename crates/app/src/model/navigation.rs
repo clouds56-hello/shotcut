@@ -195,6 +195,7 @@ impl Model {
       self.restore_detail(Detail::default());
     }
     self.source = Some(id);
+    self.table_space = Default::default();
     self.cadence = None;
     self.scope = scope;
     self.map_occurrences();

@@ -44,6 +44,7 @@ pub enum Part {
   Lens,
   Tracking,
   Post,
+  Grade,
   ShotOrder,
   Placement,
   PlacementSource,

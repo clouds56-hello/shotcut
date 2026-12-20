@@ -94,7 +94,8 @@ impl Title {
 /// passes cannot consult the original document or its untrimmed clocks.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
-pub enum Effect<L = Layer> {
+pub enum Effect<L = Layer, T = Id> {
+  Grade { id: Id, grade: Box<crate::Grade<T>> },
   Exposure { stops: f64 },
   Saturation { amount: f64 },
   Contrast { amount: f64 },
@@ -102,7 +103,13 @@ pub enum Effect<L = Layer> {
   Overlay { layer: Box<L> },
 }
 
-impl<L> Effect<L> {
+impl<L, T> Effect<L, T> {
+  pub fn grade(&self) -> Option<(&Id, &crate::Grade<T>)> {
+    match self {
+      Self::Grade { id, grade } => Some((id, grade)),
+      _ => None,
+    }
+  }
   pub fn overlay(&self) -> Option<&L> {
     match self {
       Self::Overlay { layer } => Some(layer),
@@ -111,7 +118,7 @@ impl<L> Effect<L> {
   }
 }
 
-pub type ResolvedEffect = Effect<Plane>;
+pub type ResolvedEffect = Effect<Plane, crate::Sample>;
 
 impl crate::Object {
   pub fn post(&self) -> &[Effect] {
@@ -120,6 +127,15 @@ impl crate::Object {
       Self::Sequence(seq) => &seq.post,
       _ => &[],
     }
+  }
+
+  pub fn grade(&self, id: &Id) -> Option<&crate::Grade> {
+    self
+      .post()
+      .iter()
+      .filter_map(Effect::grade)
+      .find(|(name, _)| *name == id)
+      .map(|(_, g)| g)
   }
 
   pub fn layer(&self, id: &Id) -> Option<&Layer> {

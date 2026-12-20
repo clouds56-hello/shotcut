@@ -186,6 +186,7 @@ impl Session {
   ) -> Result<Value> {
     let state = self.snapshot(revision)?;
     let input = source(&state, id)?;
+    let full = full || matches!(input.media, review_core::MediaKind::Lut3d { .. });
     let folder = if path.is_none() {
       folder.as_ref().or(input.folder.as_ref())
     } else {
@@ -221,6 +222,54 @@ impl Session {
       object: Object::Media(input),
     }];
     self.apply_media(options, &state, generation, &batch)
+  }
+
+  pub(crate) fn measure_color(
+    &self,
+    sequence: &Id,
+    at: Time,
+    from: Origin,
+    without: Option<review_core::GradeTarget>,
+    preview_edge: Option<u32>,
+  ) -> Result<Value> {
+    let version = self.read_version(&from)?;
+    let mut project = version.project;
+    if let Some(grade) = &without {
+      let mut bypass = project
+        .get(&grade.owner)?
+        .object
+        .grade(&grade.pass)
+        .ok_or(Error::Invalid("unknown grade to bypass"))?
+        .clone();
+      bypass.amount = 0.;
+      project = project.edit(&[Edit::SetGrade {
+        id: grade.owner.clone(),
+        pass: grade.pass.clone(),
+        grade: Box::new(bypass),
+      }])?;
+    }
+    let sample = project.frame(sequence, at)?;
+    let size = match preview_edge {
+      Some(limit) if (2..=8192).contains(&limit) && limit % 2 == 0 => {
+        review_media::preview_size(sample.size, limit)
+      }
+      Some(_) => {
+        return Err(Error::Invalid(
+          "preview edge must be even between 2 and 8192",
+        ));
+      }
+      None => sample.size,
+    };
+    let root = self
+      .folder_store(version.project_id)
+      .load()?
+      .bind(self.primary_root()?);
+    let mut engine = Engine::new(root)?;
+    let image = engine.render(&project, &sample, size)?;
+    let report = engine.renderer.measure_color(&image)?;
+    Ok(
+      json!({"from":from,"base":version.base,"at":at,"sequence":sequence,"without":without,"grades":sample.grade_uses(),"report":report}),
+    )
   }
 
   pub(crate) fn measure_audio(

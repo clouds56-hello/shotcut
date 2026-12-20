@@ -171,6 +171,10 @@ impl SourceIdentity {
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum MediaKind {
+  #[serde(rename = "lut_3d")]
+  Lut3d {
+    cube: crate::CubeInfo,
+  },
   Video {
     size: Size,
     duration: Time,

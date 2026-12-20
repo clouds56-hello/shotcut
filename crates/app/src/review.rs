@@ -23,9 +23,18 @@ use std::{
   time::{Duration, Instant},
 };
 
+mod color;
 mod mix;
 mod versions;
-pub use mix::{MixSelection, MixView, Panel};
+pub use mix::{MixSelection, MixView};
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Panel {
+  Picture,
+  History,
+  Mixer,
+  Color,
+}
 
 pub struct Review {
   work: review_store::WorkingCopy,
@@ -61,6 +70,9 @@ pub struct Review {
   pub show_inspector: bool,
   pub panel: Panel,
   pub sound: MixSelection,
+  pub show_warnings: bool,
+  pub scopes_open: bool,
+  pub expanded_grade: Option<control::GradeTarget>,
   pub error: Option<String>,
   pub document_error: Option<String>,
   pub orbit_drag: Option<(gpui::Point<gpui::Pixels>, Observer)>,
@@ -71,6 +83,21 @@ pub struct Review {
 }
 
 impl Review {
+  pub fn history_open(&self) -> bool {
+    self.panel == Panel::History
+  }
+
+  /// Keep the previous inspection task parked when drilling into an input.
+  pub fn active_panel(&self) -> Panel {
+    match self.panel {
+      Panel::Mixer | Panel::Color if self.model.source.is_some() => Panel::Picture,
+      Panel::Color if self.model.reference_only() || self.model.mode != model::Mode::Camera => {
+        Panel::Picture
+      }
+      panel => panel,
+    }
+  }
+
   pub fn new(
     document: Document,
     prefs: Preferences,
@@ -163,6 +190,9 @@ impl Review {
         Panel::Picture
       },
       sound: Default::default(),
+      scopes_open: false,
+      show_warnings: false,
+      expanded_grade: None,
       error: None,
       document_error: None,
       orbit_drag: None,
@@ -661,7 +691,12 @@ impl Review {
   }
 
   fn tick(&mut self, window: &Window) -> bool {
-    let mut changed = false;
+    let mut changed = self.sync_scopes();
+    if changed {
+      self
+        .preview
+        .request(&self.model, true, self.transport.playing());
+    }
     if let Some(result) = self.alternatives.poll() {
       if let crate::alternatives::Update::Compare(reference) = result {
         self.versions.reset_pair();
@@ -830,7 +865,7 @@ impl Review {
       "alternatives":self.alternatives.files,"alternatives_pending":self.alternatives.busy(),
       "alternatives_error":self.alternatives.error,
       "frame_layer":m.frame_layer && m.selected_part().is_some() && m.observing(),
-      "expanded_layer":m.expanded_layer,"hidden":m.visibility.hidden,"disabled_lights":m.visibility.unlit,"solo":m.visibility.solo,
+      "expanded_layer":m.expanded_layer,"hidden":m.visibility.hidden,"bypassed_grades":m.visibility.bypassed,"disabled_lights":m.visibility.unlit,"solo":m.visibility.solo,
       "guides":m.guides,"observing":m.observing(),"observer":{"yaw":m.pose().yaw,"pitch":m.pose().pitch,"zoom":m.pose().zoom},
     });
     let playback = json!({
@@ -840,6 +875,10 @@ impl Review {
       "source_waveform":self.source_wave.data.len(),"reference_waveform":self.reference_wave.data.len(),
       "audition":m.audio_pair().then_some(self.audition),
       "playing":t.playing(),"clock_generation":t.generation(),"audio_clock":t.uses_audio(),"muted":t.muted,"audio_peak":t.peak,
+      "table_space":m.source.as_ref().filter(|id|m.is_table(id)).map(|_|m.table_space),
+      "color_warnings":p.warnings,
+      "color_scopes":{"enabled":p.scopes,"a":self.scope_status(true),"b":self.scope_status(false)},
+      "color_panel":self.coloring(),"expanded_grade":self.expanded_grade.as_ref().map(|g|(&g.owner,&g.pass)),"grade_uses":self.shown_grades(),
       "mixer":self.mix_status(),"audio_warning":t.warning,"error":error.or(self.document_error.as_ref()).or(self.error.as_ref()),
       "comparison_error":comparison_error,"sides":if m.reference.is_some() && (plot || p.at().is_some() || a_gap.is_some()){2}else{1},
       "library_size":self.library.group(m.scope).ids.len(),
@@ -943,7 +982,11 @@ impl Review {
         at,
         placement,
         layer,
+        grade,
       } => {
+        if let Some(target) = &grade {
+          self.validate_grade(target)?;
+        }
         ensure!(
           self
             .model
@@ -979,6 +1022,9 @@ impl Review {
         };
         self.model.select_sequence(id)?;
         self.model.restore_anchor(anchor, at);
+        if let Some(target) = grade {
+          self.open_color(Some(target));
+        }
         if let Some(selection) = selection {
           self.model.expanded_layer = Some(selection);
           self.detail_scroll().reveal();
@@ -1080,6 +1126,57 @@ impl Review {
         self.model.set_pose(pose);
         reframe = true;
       }
+      ColorWarnings { enabled } => {
+        ensure!(
+          !enabled || self.coloring(),
+          "Open Color to mark out-of-range pixels"
+        );
+        self.show_warnings = enabled;
+      }
+      ColorScopes { enabled } => {
+        ensure!(
+          !enabled || self.coloring(),
+          "Open the Color inspector to view scopes"
+        );
+        self.scopes_open = enabled;
+      }
+      ColorPanel { open, focus } => {
+        if open {
+          ensure!(
+            self.model.source.is_none()
+              && self.model.sequence.is_some()
+              && !self.model.reference_only(),
+            "Return to a working sequence to inspect its color"
+          );
+          if let Some(target) = &focus {
+            self.validate_grade(target)?;
+          }
+          reframe = self.model.mode != model::Mode::Camera;
+          self.open_color(focus);
+        } else if self.panel == Panel::Color {
+          self.panel = Panel::Picture;
+        }
+      }
+      CompareGrade { owner, pass } => self.compare_grade(owner, pass)?,
+      PreviewTable { id, space } => {
+        ensure!(self.model.is_table(&id), "Select a 3D color table");
+        if self.model.source.as_ref() != Some(&id) {
+          self.model.inspect_input(id, Time::ZERO)?;
+          self.library.reveal(&self.model);
+          sources = true;
+          reposition = true;
+        }
+        self.model.table_space = space;
+        reframe = true;
+      }
+      PreviewGrade {
+        owner,
+        pass,
+        enabled,
+      } => {
+        self.preview_grade(owner, pass, enabled)?;
+        reframe = true;
+      }
       PreviewLight {
         scene,
         light,
@@ -1139,6 +1236,7 @@ impl Review {
         }
       }
       ResetPreview {} => {
+        self.show_warnings = false;
         self.model.guides = true;
         self.model.frame_layer = false;
         self.model.inspect_outgoing = None;
@@ -1174,7 +1272,8 @@ impl Review {
           self.model.source.is_none()
             && self.model.reference_cuts().is_some()
             && !self.model.reference_only()
-            && self.model.candidate().is_none(),
+            && self.model.candidate().is_none()
+            && self.model.grade_comparison().is_none(),
           "Open a sequence present on both sides to choose alignment"
         );
         if self.model.alignment != mode {
@@ -1208,6 +1307,9 @@ impl Review {
         self.change_solo(placement)?;
       }
       HistoryPanel { open } => {
+        if open {
+          self.close_grade_pair();
+        }
         self.panel = if open { Panel::History } else { Panel::Picture };
         self.show_inspector = true;
         if open {
@@ -1401,6 +1503,11 @@ impl Review {
         cx.quit();
       }
     }
+    if self.model.grade_comparison().is_some()
+      && (self.model.mode != model::Mode::Camera || self.model.subject() != prior_subject)
+    {
+      self.close_grade_pair();
+    }
     self.error = None;
     if reposition && self.scrub.is_none() {
       self.viewport.follow(&self.model);
@@ -1431,6 +1538,7 @@ impl Review {
     if (reposition || changed_mix) && self.transport.playing() {
       self.play();
     }
+    reframe |= self.sync_scopes();
     if reposition || reframe {
       self.pending_steps = 0;
       self

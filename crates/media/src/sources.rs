@@ -105,6 +105,10 @@ impl MediaRoot {
 
   pub fn inspect(&self, path: &str) -> Result<MediaKind> {
     let file = self.resolve(path)?;
+    if crate::is_cube_path(Path::new(path)) {
+      let table = crate::cube::Cube::open(&file, Stamp::from(file.metadata()?))?;
+      return Ok(MediaKind::Lut3d { cube: table.info });
+    }
     if let Ok((width, height)) = image::image_dimensions(&file) {
       return Ok(MediaKind::Image {
         size: Size { width, height },
@@ -164,7 +168,8 @@ pub fn supported_file(path: &Path) -> bool {
     .to_ascii_lowercase();
   matches!(
     ext.as_str(),
-    "mov"
+    "cube"
+      | "mov"
       | "mp4"
       | "m4v"
       | "mp3"
@@ -195,8 +200,13 @@ impl<T> Cached<T> {
 
 fn verify(path: &Path, stamp: Stamp, media: &Media) -> Result<()> {
   if let Some(reference) = &media.identity {
-    check(path, stamp, reference, false)
-      .with_context(|| format!("mismatched media '{}'", media.path))?;
+    check(
+      path,
+      stamp,
+      reference,
+      matches!(media.media, MediaKind::Lut3d { .. }),
+    )
+    .with_context(|| format!("mismatched media '{}'", media.path))?;
   }
   Ok(())
 }
@@ -255,7 +265,7 @@ impl Sources {
       .resolve(&media.path)?;
     let stamp = Stamp::from(path.metadata()?);
     match media.media {
-      MediaKind::Image { size } => {
+      MediaKind::Image { .. } | MediaKind::Lut3d { .. } => {
         if let Some(item) = self.images.get_mut(&path)
           && item.matches(media, stamp)
         {
@@ -264,18 +274,32 @@ impl Sources {
         }
         self.images.remove(&path);
         verify(&path, stamp, media)?;
-        let pixels = u64::from(size.width) * u64::from(size.height);
-        ensure!(
-          pixels <= 64 * 1024 * 1024,
-          "image exceeds the still texture budget"
-        );
-        ensure!(
-          image::image_dimensions(&path)? == (size.width, size.height),
-          "image size differs from project"
-        );
-        self.trim_images(IMAGE_BUDGET - pixels * 4);
-        let rgba = image::open(&path)?.into_rgba8();
-        let source = gpu.upload(size, &rgba)?;
+        let source = match media.media {
+          MediaKind::Image { size } => {
+            let pixels = u64::from(size.width) * u64::from(size.height);
+            ensure!(
+              pixels <= 64 * 1024 * 1024,
+              "image exceeds the still texture budget"
+            );
+            ensure!(
+              image::image_dimensions(&path)? == (size.width, size.height),
+              "image size differs from project"
+            );
+            self.trim_images(IMAGE_BUDGET - pixels * 4);
+            let rgba = image::open(&path)?.into_rgba8();
+            gpu.upload(size, &rgba)?
+          }
+          MediaKind::Lut3d { cube } => {
+            let table = crate::cube::Cube::open(&path, stamp)?;
+            ensure!(
+              cube == table.info,
+              "color table dimensions or domain differ from project"
+            );
+            self.trim_images(IMAGE_BUDGET - u64::from(cube.edge).pow(3) * 8);
+            gpu.upload_cube(cube, &table.values)?
+          }
+          _ => unreachable!(),
+        };
         self.images.insert(
           path,
           Cached {

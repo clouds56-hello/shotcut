@@ -306,11 +306,12 @@ impl Review {
           prev.prior
         } else {
           self.versions.reset_pair();
-          self
-            .model
-            .reference
-            .take()
-            .filter(|r| !matches!(r.source, ReferenceSource::Candidate { .. }))
+          self.model.reference.take().filter(|r| {
+            !matches!(
+              r.source,
+              ReferenceSource::Candidate { .. } | ReferenceSource::BeforeGrade { .. }
+            )
+          })
         };
         let proposal = Proposal::new(*plan, prior);
         self.model.reference = Some(proposal.reference());

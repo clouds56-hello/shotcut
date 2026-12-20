@@ -7,6 +7,17 @@ use review_core::{Frame, Id, Picture, Project, Size, Time};
 use review_render::{Pixels, Rendered, Renderer};
 use std::{fs, path::Path};
 
+/// Camera preview surfaces have even dimensions for 4:2:0 chroma.
+/// Use the same function for a pinned measurement of a monitor image.
+pub fn preview_size(size: Size, max: u32) -> Size {
+  let factor = (max as f64 / f64::from(size.width.max(size.height))).min(1.);
+  let even = |n: u32| ((n as f64 * factor * 0.5).round() as u32).max(1) * 2;
+  Size {
+    width: even(size.width),
+    height: even(size.height),
+  }
+}
+
 /// A worker owns one device, the native surface bridge and reusable sources.
 pub struct Engine {
   pub renderer: Renderer,

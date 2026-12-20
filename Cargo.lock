@@ -4532,8 +4532,10 @@ dependencies = [
  "anyhow",
  "bytemuck",
  "euclid",
+ "half",
  "pollster 1.0.3",
  "review-core",
+ "serde",
  "wgpu 30.0.2",
 ]
 

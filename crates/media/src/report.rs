@@ -1,9 +1,9 @@
 //! Resolve a project against one local folder without changing either.
 //! Location, byte count and sampled content are separate checks. Searching
-//! for matches uses bounded samples without decoding or full verification.
+//! for matches uses bounded samples for recordings and full digests for LUTs.
 use crate::MediaRoot;
 use anyhow::{Result, ensure};
-use review_core::{Id, Media, Object, Project, SourceIdentity};
+use review_core::{Id, Media, MediaKind, Object, Project, SourceIdentity};
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -15,6 +15,7 @@ pub enum LinkState {
   Unreadable,
   Unverified,
   Sample,
+  Full,
 }
 
 impl LinkState {
@@ -44,22 +45,24 @@ pub struct MediaReport {
   pub folder_problem: Option<LinkState>,
   pub sources: BTreeMap<Id, Link>,
   pub available: Vec<MediaFile>,
-  /// Group possible locations by the *saved sample*, so repeated references
-  /// to the same original cost one list and no additional file reads.
+  /// Recordings use their sample digest. Tables use a prefixed full digest
+  /// so different looks cannot be suggested for the same missing input.
   pub candidates: BTreeMap<String, Vec<String>>,
   pub unreadable: Vec<String>,
 }
 
 impl MediaReport {
   pub fn matches(&self, identity: &SourceIdentity) -> &[String] {
-    self
-      .candidates
-      .get(&identity.sample_sha256)
+    identity
+      .sha256
+      .as_ref()
+      .and_then(|hash| self.candidates.get(&format!("sha256:{hash}")))
+      .or_else(|| self.candidates.get(&identity.sample_sha256))
       .map_or(&[], Vec::as_slice)
   }
 }
 
-type Samples<'a> = BTreeMap<(Option<&'a Id>, &'a str), Option<SourceIdentity>>;
+type Samples<'a> = BTreeMap<(Option<&'a Id>, &'a str, bool), Option<SourceIdentity>>;
 
 impl MediaRoot {
   fn link_state<'a>(&self, media: &'a Media, samples: &mut Samples<'a>) -> LinkState {
@@ -83,12 +86,15 @@ impl MediaRoot {
     if bytes != saved.bytes {
       return LinkState::Different;
     }
+    let full = matches!(media.media, MediaKind::Lut3d { .. });
     match samples
-      .entry((media.folder.as_ref(), &media.path))
-      .or_insert_with(|| self.sample_identity(&media.path).ok())
+      .entry((media.folder.as_ref(), &media.path, full))
+      .or_insert_with(|| self.read_identity(&media.path, full).ok())
     {
-      Some(actual) if actual.sample_sha256 == saved.sample_sha256 => LinkState::Sample,
-      Some(_) => LinkState::Different,
+      Some(actual) if actual.sample_sha256 != saved.sample_sha256 => LinkState::Different,
+      Some(actual) if full && actual.sha256 != saved.sha256 => LinkState::Different,
+      Some(_) if full => LinkState::Full,
+      Some(_) => LinkState::Sample,
       None => LinkState::Unreadable,
     }
   }
@@ -104,6 +110,7 @@ impl MediaRoot {
     let mut samples = BTreeMap::new();
     let mut saved_paths = BTreeSet::new();
     let mut wanted_sizes = BTreeSet::new();
+    let mut table_sizes = BTreeSet::new();
     for (id, entry) in project.entries() {
       let Object::Media(media) = &entry.object else {
         continue;
@@ -119,10 +126,13 @@ impl MediaRoot {
         && let Some(identity) = &media.identity
       {
         wanted_sizes.insert(identity.bytes);
-        report
-          .candidates
-          .entry(identity.sample_sha256.clone())
-          .or_default();
+        let key = if matches!(media.media, MediaKind::Lut3d { .. }) {
+          table_sizes.insert(identity.bytes);
+          format!("sha256:{}", identity.sha256.as_deref().unwrap_or_default())
+        } else {
+          identity.sample_sha256.clone()
+        };
+        report.candidates.entry(key).or_default();
       }
       report.sources.insert(
         id.clone(),
@@ -159,15 +169,19 @@ impl MediaRoot {
         continue;
       };
       if wanted_sizes.contains(&bytes) {
+        let full = table_sizes.contains(&bytes) && crate::cube::supported(path.as_ref());
         let Some(identity) = samples
-          .get(&(self.folder_id(), path.as_str()))
+          .get(&(self.folder_id(), path.as_str(), full))
           .cloned()
-          .unwrap_or_else(|| self.sample_identity(&path).ok())
+          .unwrap_or_else(|| self.read_identity(&path, full).ok())
         else {
           report.unreadable.push(path);
           continue;
         };
-        if let Some(matches) = report.candidates.get_mut(&identity.sample_sha256) {
+        let key = identity
+          .sha256
+          .map_or(identity.sample_sha256, |hash| format!("sha256:{hash}"));
+        if let Some(matches) = report.candidates.get_mut(&key) {
           matches.push(path);
           continue;
         }

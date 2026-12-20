@@ -38,6 +38,29 @@ Straight RGBA inputs use sRGB transfer. Linear-space taps are premultiplied befo
 
 Run `cargo test -p review-render --test pixels` with access to Metal. These tests execute actual GPU passes, check color and alpha against known values, reverse effect order, use different camera projections, verify visibility and reuse, and keep two comparison outputs alive together. They require no foreground window.
 
+### Named grades and 3D tables
+
+Each grade acts on the preceding two-dimensional image. Resolve each shot's passes before a transition, then evaluate the sequence passes once. A title is graded only by later passes in that chain. A filmed shot in an overlay or a texture keeps its own post list. The [GPU implementation](../crates/render/src/color.wgsl) works on straight linear RGB and restores the original alpha and premultiplication.
+
+| Field | Default | Range and meaning |
+| --- | --- | --- |
+| `exposure` | 0 | −16 to 16 stops |
+| `slope`, `offset`, `power` | RGB triples of ones, zeros, ones | Per-channel multiplier 0–8, addition −2 to 2 and signed power 0.1–4 |
+| `contrast`, `pivot` | 1 and 0.18 | Multiplier 0–8 around a linear gray value 0–1 |
+| `saturation` | 1 | 0–8 relative to Rec. 709 luminance |
+| `lut` | absent | `source` names an imported table. `space` defaults to `srgb` and also accepts `linear`. `amount` blends the lookup from 0 to 1, default 1 |
+| `amount` | 1 | 0–1 linear blend of the complete grade against its input |
+
+Controls run in table order. For a signed power, raise the magnitude and restore the sign. The lookup converts to its input transfer, maps the declared domain onto texel centers and clamps coordinates to the lattice. Sample trilinearly in a 3D half-float texture with red varying fastest. Convert the result back to linear before blending. The renderer skips neutral passes. Output can exceed the unit range up to the limits of the intermediate half-float format.
+
+Import `.cube` files using the usual media workflow. The [reader](../crates/media/src/cube.rs) accepts one `LUT_3D_SIZE` from 2 through 65, comments, an optional title, optional `DOMAIN_MIN` and `DOMAIN_MAX` triples or one `LUT_3D_INPUT_RANGE` pair. Each axis defaults to 0–1. All axes must have positive extent. Reject 1D shapers, extra rows, non-finite values, files over 32 MiB and lines over 64 KiB. A table has a portable locator, domain and full digest. It can feed a grade. A visual layer, clip or sound cannot use the table directly.
+
+### Color scopes
+
+The [compute pass](../crates/render/src/scopes.wgsl) reads the current scene-linear, premultiplied picture over black before encoding or clipping. Each pixel contributes once to the four distributions, including transparent black. Track fully transparent pixels separately. Count values strictly below zero or above one per channel, then count affected pixels once per limit. A saturated white at exactly one has no high excursion.
+
+Clamp to the display interval, apply the sRGB transfer and bin each channel and its weighted luma (0.2126, 0.7152, 0.0722) at the nearest 8-bit code. Counts are for the rendered RGB picture before codec losses and chroma subsampling. Use the same vertical scale for both monitor plots. Each 64 × 64 tile accumulates into local memory. A reusable 4,132-byte buffer carries the reduced counts back to the CPU. Preview queues this before presentation and collects it after the display submission. No scope readback runs while scopes are hidden. Warning stripes only affect the preview surface.
+
 ## macOS media path
 
 AVFoundation reads video in presentation order. Each decoder retains a current sample and up to one future sample. It seeks via mapped presentation timestamps, falling back to earlier preroll when necessary. A worker keeps at most four active video cursors across all recordings. It chooses the nearest cursor that can keep advancing. This lets two different trims of one recording play together, including when both sides refer to the same asset ID. The least recently used cursor is recycled at the limit. It shares BGRA input surfaces with the renderer through the same Metal device. The texture retains the Core Video buffer for its GPU lifetime. PNG and JPEG stills are uploaded once per cached file identity. Other media formats depend on installed system support.

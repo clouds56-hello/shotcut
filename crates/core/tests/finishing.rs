@@ -230,3 +230,6 @@ fn reject_cycles_ambiguous_placements_and_invalid_text_without_partial_changes()
   }
   assert_eq!(p, edit());
 }
+
+#[path = "finishing/color.rs"]
+mod color;

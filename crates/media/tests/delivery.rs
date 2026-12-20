@@ -318,3 +318,6 @@ fn decoded_transitions_and_music_match_the_frame_schedule() -> Result<()> {
 
 #[path = "delivery/mix.rs"]
 mod mix;
+
+#[path = "delivery/color.rs"]
+mod color;
