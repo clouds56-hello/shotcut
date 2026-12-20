@@ -1,5 +1,7 @@
 //! Timeline eyes address whole tracks. Inspector eyes on upper tracks
 //! address one placement. Both operate on the private monitor filter.
+//! Read the current display for the action, but merge a click into the tab's
+//! stored switches. A comparison temporarily masks them in visibility_preview.
 mod controls;
 use super::layers::measured;
 use super::*;
@@ -135,7 +137,7 @@ impl<'a> Eye<'a> {
           v.toggle_solo(track.clone(), cx);
           v.focus_player(w, cx);
         } else if enabled {
-          let mut next = v.visibility_preview().clone();
+          let mut next = v.tape.layers.filter.preview.clone();
           if let Some(id) = &placement {
             next.placements.insert(id.clone(), hidden);
           } else {
@@ -223,7 +225,7 @@ impl Review {
       .px_1()
       .text_size(px(10.))
       .on_click(cx.listener(move |v, _, w, cx| {
-        let mut next = v.visibility_preview().clone();
+        let mut next = v.tape.layers.filter.preview.clone();
         if hidden {
           next.tracks.insert(id.clone(), true);
         } else {

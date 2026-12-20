@@ -5,6 +5,8 @@ mod cadence;
 mod commands;
 mod difference;
 pub(super) use commands::merge;
+mod inputs;
+pub(super) use inputs::{InputPicture, PictureSource};
 mod inspector;
 pub(super) use browser::{
   Destination, IndexFilter, PoolItem, PoolMode, PoolRequest, SavedBoard, Scope, ShotFilter,

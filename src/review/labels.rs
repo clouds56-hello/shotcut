@@ -2,6 +2,20 @@
 //! original filenames stable for matching, notes and edit references.
 use super::*;
 
+// Related inputs often share the long first part of a name. Keep the role
+// at the end of a grouped title, or both ends of an unstructured name.
+pub(super) fn input_caption(title: String) -> Div {
+  div()
+    .min_w(px(0.))
+    .truncate()
+    .when_else(
+      title.contains('·'),
+      |d| d.text_ellipsis_start(),
+      |d| d.text_ellipsis_middle(),
+    )
+    .child(title)
+}
+
 impl Clip {
   pub(super) fn input_title(&self) -> &str {
     if self.image_sha256.is_some() {

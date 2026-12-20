@@ -307,7 +307,23 @@ impl Review {
   ) -> Stateful<Div> {
     let at = self.scene_time();
     let active = input.visible.iter().any(|r| r.contains(&at));
-    let picture = pictures::Picture::new(self, shot.number - 1, slot, cx);
+    let outline = self.program_outline();
+    let number = shot.number;
+    let picture = InputPicture::new(
+      input.poster_ms(),
+      match input.primary_row {
+        Some(row) => PictureSource::Primary(row),
+        None => {
+          PictureSource::Placement(input.number, input.placement_id.clone().unwrap_or_default())
+        }
+      },
+      cx,
+      move |v| {
+        v.showing_storyboard()
+          && v.current_row() == Some(number - 1)
+          && Rc::ptr_eq(&outline, &v.program_outline())
+      },
+    );
     let number = format!("V{}", input.number);
     let title = if !input.active() {
       format!("Off  ·  {}", input.label)
@@ -405,7 +421,7 @@ impl Review {
       .gap(px(6.))
       .h(px(44.))
       .hover(|b| b.bg(rgb(RAISED)))
-      .child(picture.tile(number, if active { input.kind.color() } else { MUTED }))
+      .child(picture.numbered_tile(number, if active { input.kind.color() } else { MUTED }))
       .child(
         div()
           .flex_1()
@@ -413,11 +429,9 @@ impl Review {
           .flex_col()
           .min_w(px(0.))
           .child(
-            div()
-              .truncate()
+            labels::input_caption(short)
               .text_size(px(12.))
-              .text_color(rgb(if active { TEXT } else { MUTED }))
-              .child(short),
+              .text_color(rgb(if active { TEXT } else { MUTED })),
           )
           .child(
             div()

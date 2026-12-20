@@ -668,6 +668,8 @@ impl Review {
     });
     let sequence = self.preview.is_some();
     view["scene_inspector"] = json!(self.scene_target());
+    view["scene_stack_expanded"] =
+      json!(self.inspecting_layers() && self.tape.layers.stack_expanded);
     view["scene_properties"] = json!(self.tape.layers.properties && self.scene_target().is_some());
     view["scene_input"] = self.scene_input_state();
     view["scene_move"] = self.scene_move_state();

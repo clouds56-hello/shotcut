@@ -269,28 +269,25 @@ impl Review {
     } else {
       layout.thumbnail(poster, Some(&tag), selected)
     };
-    let title = div()
-      .min_w(px(0.))
-      .w_full()
-      .truncate()
-      .text_color(rgb(if selected { ACCENT } else { color }))
-      .child(if uses {
-        id.clone()
-      } else if (browsing || wide)
-        && let Some(text) = description
-      {
-        text.to_owned()
-      } else if layout.is_grid {
-        match &p.source {
-          Source::Animation { animation } => animation.label.clone(),
-          Source::Clip { .. } => label,
-          Source::Text { text, .. } => text.clone(),
-          Source::Sequence { snapshot } => format!("r{} · {name}", snapshot.revision),
-          _ => name.clone(),
-        }
-      } else {
-        label
-      });
+    let title = labels::input_caption(if uses {
+      id.clone()
+    } else if (browsing || wide)
+      && let Some(text) = description
+    {
+      text.to_owned()
+    } else if layout.is_grid {
+      match &p.source {
+        Source::Animation { animation } => animation.label.clone(),
+        Source::Clip { .. } => label,
+        Source::Text { text, .. } => text.clone(),
+        Source::Sequence { snapshot } => format!("r{} · {name}", snapshot.revision),
+        _ => name.clone(),
+      }
+    } else {
+      label
+    })
+    .w_full()
+    .text_color(rgb(if selected { ACCENT } else { color }));
     let mut item = div()
       .id(("layer-input", row))
       .flex()

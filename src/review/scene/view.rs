@@ -180,6 +180,7 @@ impl Review {
           _ => title.clone(),
         })
         .text_color(rgb(ACCENT))
+        .text_ellipsis_middle()
         .id("scene-property-title")
         .tooltip(hint(tip)),
       )

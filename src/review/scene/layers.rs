@@ -1,17 +1,9 @@
 //! Local review state travels with a parked tab. No inspector interaction
 //! belongs to the edit recipe or the history of the sequence.
-use super::view::{info, layer_color, line, source_label};
+mod stack;
+use super::view::source_label;
 use super::*;
 use std::cell::{Cell, RefCell};
-
-const LAYER_ROW: f32 = 26.;
-
-fn compact_layer_rows(room: Pixels) -> usize {
-  // Retain the two headers, source controls and several property rows.
-  let available = f32::from(room);
-  let budget = (available - 205.).min(available * 0.48);
-  ((budget / LAYER_ROW) as usize).clamp(1, 10)
-}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(default)]
@@ -21,6 +13,8 @@ pub(in crate::review) struct LayerBookmark {
   show_all: bool,
   #[serde(default, skip_serializing_if = "std::ops::Not::not")]
   properties: bool,
+  #[serde(skip_serializing_if = "std::ops::Not::not")]
+  stack_expanded: bool,
   compared: Option<String>,
   #[serde(skip_serializing_if = "Vec::is_empty")]
   solo_tracks: Vec<String>,
@@ -38,6 +32,7 @@ pub(in crate::review) struct Selection {
   pub(in crate::review) error: Option<String>,
   pub(super) show_all: bool,
   pub(in crate::review) properties: bool,
+  pub(in crate::review) stack_expanded: bool,
   pub(in crate::review) move_id: Option<String>,
   pub(super) properties_scroll: gpui::ScrollHandle,
   pub(super) properties_focus: RefCell<Option<(String, bool)>>,
@@ -54,8 +49,8 @@ pub(in crate::review) struct Selection {
   pub(super) pin_preview: Option<Box<super::compare::PinPreview>>,
   selected: Option<String>,
   list: gpui::ScrollHandle,
-  reveal: Cell<Option<(usize, usize)>>,
-  panel_rows: std::rc::Rc<Cell<Option<(bool, usize)>>>,
+  reveal: Cell<Option<(usize, usize, usize)>>,
+  panel_room: std::rc::Rc<Cell<Option<(bool, Pixels)>>>,
   pub(in crate::review) preview_changes: Vec<String>,
   pub(super) duration: RefCell<HashMap<String, u64>>,
   posters: RefCell<HashMap<String, std::sync::Arc<str>>>,
@@ -79,6 +74,11 @@ impl Selection {
   }
 
   pub(super) fn focus(&mut self, id: String) {
+    self.stack_expanded = false;
+    self.select(id);
+  }
+
+  fn select(&mut self, id: String) {
     self.open = true;
     self.error = None;
     self.selected = Some(id);
@@ -97,6 +97,7 @@ impl Selection {
       selected: self.selected.clone(),
       show_all: self.show_all,
       properties: self.properties,
+      stack_expanded: self.stack_expanded,
       compared: self.compared.clone(),
       solo_tracks: self.filter.solo_tracks.clone(),
       contribution: self.contribution,
@@ -109,6 +110,7 @@ impl Selection {
     self.open = saved.open;
     self.show_all = saved.show_all;
     self.properties = saved.properties;
+    self.stack_expanded = saved.stack_expanded && !saved.properties;
     self.background = saved.background;
     self.continuity = saved.continuity;
     self.contribution = saved.contribution;
@@ -515,286 +517,6 @@ impl Review {
         }
       })),
     )
-  }
-
-  pub(in crate::review) fn layer_inspector(&self, height: Pixels, cx: &Context<Self>) -> Div {
-    let compact = self.timeline_collapsed();
-    let budget = self.tape.layers.panel_rows.clone();
-    let target = move |room| {
-      if compact {
-        return compact_layer_rows(room);
-      }
-      let limit = if height < px(610.) {
-        2
-      } else if height < px(790.) {
-        3
-      } else {
-        5
-      };
-      // Reserve the stack title, source heading and one complete property.
-      let usable = f32::from(room) - 34. - 2. * 28.;
-      ((usable / LAYER_ROW) as usize).clamp(1, limit)
-    };
-    // A track toggle can change the available space by hundreds of pixels.
-    // Don't spend the first frame after the toggle using the old row count.
-    let lines = budget
-      .get()
-      .filter(|(mode, _)| *mode == compact)
-      .map_or_else(|| target(height - px(110.)), |(_, lines)| lines);
-    let content = if let Some(selected) = self.scene_target() {
-      self.scene_panel(selected, lines, cx)
-    } else {
-      self.scene_gap_panel(lines, cx)
-    };
-    // Notes, history, and the export bar can all change the available space
-    // without a window resize. Measure the outer panel so the number of rows
-    // cannot affect its own budget.
-    div()
-      .relative()
-      .flex_1()
-      .min_h(px(0.))
-      .flex()
-      .flex_col()
-      .overflow_hidden()
-      .child(content)
-      .child(
-        canvas(
-          |_, _, _| (),
-          move |bounds, (), window, _| {
-            let next = target(bounds.size.height);
-            budget.set(Some((compact, next)));
-            if next != lines {
-              window.on_next_frame(|window, _| window.refresh());
-            }
-          },
-        )
-        .absolute()
-        .inset_0()
-        .size_full(),
-      )
-  }
-
-  pub(super) fn scene_stack(
-    &self,
-    stage: &Stage,
-    selected: &str,
-    max_lines: usize,
-    cx: &Context<Self>,
-  ) -> Div {
-    let state = &self.tape.layers;
-    let all = state.show_all;
-    let at = self.scene_time();
-    let filter = self.layer_filter();
-    let rows = monitored_rows(stage, at, all, filter);
-    let n = rows
-      .iter()
-      .filter(|r| r.active && !r.hidden && !r.behind)
-      .count();
-    let label = if all {
-      format!("All · {}", rows.len())
-    } else if n != rows.len() {
-      format!("Layers · {n}/{}", rows.len())
-    } else {
-      format!("Layers · {n}")
-    };
-    let switch = icon_button(
-      "scene-index",
-      Icon::List,
-      all,
-      if all {
-        "Show only layers at the playhead"
-      } else {
-        "Show all placements, including other times"
-      },
-    );
-    let header = line()
-      .h(px(34.))
-      .child(
-        measured(
-          self,
-          "scene-back",
-          icon_button("scene-back", Icon::Back, false, "Return to V1 inspector"),
-        )
-        .on_click(cx.listener(|v, _, _, cx| v.exit_scene_panel(cx))),
-      )
-      .child(info(label).id("scene-stack-count").tooltip(hint(if all {
-        "All placements in track order".to_string()
-      } else {
-        format!("{n} visible of {} layers at the playhead", rows.len())
-      })))
-      .children(self.pick_button(cx))
-      .child(
-        measured(self, "scene-index", switch).on_click(cx.listener(|v, _, _, cx| {
-          v.tape.layers.show_all = !v.tape.layers.show_all;
-          v.tape.layers.reveal.set(None);
-          cx.notify()
-        })),
-      )
-      .child(
-        measured(
-          self,
-          "scene-camera",
-          icon_button(
-            "scene-camera",
-            Icon::Camera,
-            selected == "camera",
-            "Inspect scene camera",
-          ),
-        )
-        .on_click(cx.listener(|v, _, w, cx| v.select_layer("camera".into(), w, cx))),
-      );
-    let lines = rows.len().min(max_lines);
-    let target = rows
-      .iter()
-      .position(|r| r.id() == selected)
-      .map(|i| (i, lines));
-    if state.reveal.replace(target) != target
-      && let Some((i, _)) = target
-    {
-      state.list.scroll_to_item(i)
-    }
-    let mut stack = div()
-      .id("layer-list")
-      .flex_none()
-      .h(px(LAYER_ROW * lines as f32))
-      .overflow_y_scroll()
-      .track_scroll(&state.list)
-      .bg(rgb(BASE));
-    for (i, row) in rows.iter().enumerate() {
-      let id = row.id().to_owned();
-      let mut color = ACCENT;
-      let mut hidden = filter.track_hidden("primary", stage.primary.hidden);
-      let mut muted = false;
-      let mut seek = None;
-      let mut timing = String::new();
-      let (label, tip) = if let Some((t, p)) = row.layer {
-        color = layer_color(p);
-        hidden = filter.placement_hidden(p);
-        muted = filter.track_hidden(&t.id, t.hidden);
-        if !row.active {
-          seek = Some(p.start_ms)
-        }
-        if all {
-          timing = format_time(p.start_ms)
-        } else if let Source::Sequence { snapshot } = &p.source {
-          timing = format!("r{}", snapshot.revision)
-        } else if p.surface.world {
-          timing = format!("Z {:+.2}", p.surface.pose_at(at - p.start_ms).z)
-        }
-        let tip = format!(
-          "{} · {} – {}",
-          self.layer_tip(p),
-          format_time(p.start_ms),
-          format_time(p.end_ms)
-        );
-        (self.layer_title(t, p).to_string(), tip)
-      } else {
-        timing = "All shots".into();
-        let scope = "Inspect V1 across the entire timeline";
-        self.primary_clip().map_or_else(
-          || ("Primary".to_owned(), scope.to_owned()),
-          |clip| {
-            (
-              clip.recording_name().to_owned(),
-              format!("{scope}\n{}", clip.input_tip()),
-            )
-          },
-        )
-      };
-      let track_action = self.track_visibility_action(i, row, cx);
-      if muted && track_action.is_none() {
-        timing = "Track off".into()
-      } else if row.hidden && !hidden && !muted {
-        timing = "0%".into()
-      }
-      if row.behind && !row.hidden {
-        timing = "Behind".into()
-      }
-      let reachable = seek.is_none_or(|ms| ms < self.tape.duration());
-      if !reachable {
-        timing = "Past end".into();
-      }
-      let tint = if row.hidden || row.behind || !row.active {
-        MUTED
-      } else {
-        color
-      };
-      let visit = id.clone();
-      let button = div()
-        .id(("scene-item", i))
-        .role(gpui::Role::Button)
-        .aria_label(tip.clone())
-        .tooltip(hint(tip))
-        .flex()
-        .flex_1()
-        .min_w(px(0.))
-        .gap_1()
-        .items_center()
-        .when(reachable, |b| b.cursor_pointer())
-        .h_full()
-        .child(
-          div()
-            .text_size(px(10.))
-            .w(px(21.))
-            .text_color(rgb(tint))
-            .child(format!("V{}", row.number)),
-        )
-        .child(
-          info(label).text_color(rgb(if row.hidden || row.behind || !row.active {
-            MUTED
-          } else {
-            TEXT
-          })),
-        )
-        .child(
-          div()
-            .flex_none()
-            .text_size(px(10.))
-            .text_color(rgb(tint))
-            .child(timing),
-        )
-        .when(reachable, |b| {
-          b.on_click(cx.listener(move |v, _, w, cx| {
-            if let Some(at) = seek {
-              v.seek_tape(at, 0., cx)
-            }
-            v.select_layer(visit.clone(), w, cx)
-          }))
-        });
-      let button = if i == 0 {
-        measured(self, "scene-first", button)
-      } else {
-        button
-      };
-      let button = if row.number == 1 {
-        measured(self, "scene-v1", button)
-      } else {
-        button
-      };
-      stack = stack.child(
-        line()
-          .h(px(LAYER_ROW))
-          .pl(px(3.))
-          .gap(px(3.))
-          .border_l_2()
-          .border_color(rgb(if row.active && !row.hidden && !row.behind {
-            color
-          } else {
-            BASE
-          }))
-          .hover(|d| d.bg(rgb(RAISED)))
-          .when(id == selected, |r| r.bg(rgb(SELECTED)))
-          .child(self.scene_eye(i, row, stage, cx))
-          .child(button)
-          .children(track_action),
-      );
-    }
-    div()
-      .relative()
-      .flex_none()
-      .child(header)
-      .child(stack)
-      .child(workspace::scroll_indicator(&state.list))
   }
 }
 

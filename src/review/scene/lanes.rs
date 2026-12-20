@@ -459,17 +459,7 @@ impl Review {
           })
           .when(selected, |b| b.border_1().border_color(rgb(TEXT)))
           .when(span > if sampled { 64. } else { 33. }, |b| {
-            // In a group of related inputs the distinguishing name often
-            // follows a shared prefix. Preserve it at intermediate zoom.
-            let text = div()
-              .px_1()
-              .truncate()
-              .when_else(
-                caption.contains('·'),
-                |d| d.text_ellipsis_start(),
-                |d| d.text_ellipsis_middle(),
-              )
-              .child(caption);
+            let text = labels::input_caption(caption).px_1();
             b.child(text.when(sampled, |d| {
               let width = caption_width(span, layout.row, wide, selected || live);
               d.absolute()

@@ -1,8 +1,15 @@
-//! Time each input inside the current shot and reuse the timeline's isolated
-//! samples. A picture is requested only while its row intersects the viewport.
+//! Shots shows a representative input from a span. Layers follows the
+//! playhead. Both sample before the placement transform, through the same
+//! bounded cache. Only prepainted rows can schedule an input decode.
 use super::*;
 use crate::thumbnails::{LayerSample, Missing};
 use gpui::{AvailableSpace, WeakEntity};
+use std::{rc::Rc, sync::Arc};
+
+pub(in crate::review) enum PictureSource {
+  Primary(usize),
+  Placement(usize, String),
+}
 
 enum Sample {
   Full(Arc<gpui::RenderImage>),
@@ -11,27 +18,35 @@ enum Sample {
 }
 
 impl Review {
-  fn input_picture(&self, input: &Input, window: &Window, cx: &App) -> Result<Sample, Missing> {
-    let at = input.poster_ms();
+  fn input_picture(
+    &self,
+    at: u64,
+    input: &PictureSource,
+    window: &Window,
+    cx: &App,
+  ) -> Result<Sample, Missing> {
     let decode = self.transport_rate() == 0.
       && !self.tape.dragging()
       && self.scrub.is_none()
       && !self.viewer.dragging();
-    if let Some(row) = input.primary_row {
-      return self
-        .primary_input_picture(row, at, window, cx)
-        .ok_or(Missing::Waiting)?
-        .map(Sample::Full)
-        .map_err(|_| Missing::Unavailable);
-    }
+    let (number, id) = match input {
+      PictureSource::Placement(number, id) => (*number, id),
+      PictureSource::Primary(row) => {
+        return self
+          .primary_input_picture(*row, at, window, cx)
+          .ok_or(Missing::Waiting)?
+          .map(Sample::Full)
+          .map_err(|_| Missing::Unavailable);
+      }
+    };
     let placement = self
       .tape
       .recipe
       .scene
       .as_ref()
-      .and_then(|s| s.tracks.get(input.number.checked_sub(2)?))
+      .and_then(|s| s.tracks.get(number.checked_sub(2)?))
       .and_then(|t| t.at(at))
-      .filter(|p| Some(&p.id) == input.placement_id.as_ref())
+      .filter(|p| &p.id == id)
       .ok_or(Missing::Unavailable)?;
     let key = self.layer_poster_key(placement);
     let (mut pictures, request) =
@@ -93,40 +108,44 @@ fn detail(image: Arc<gpui::RenderImage>, area: Bounds<f32>) -> impl IntoElement 
 }
 
 #[derive(Clone)]
-pub(super) struct Picture {
+pub(in crate::review) struct InputPicture(Rc<TimedInput>);
+
+struct TimedInput {
   editor: WeakEntity<Review>,
-  outline: Rc<Outline>,
-  row: usize,
-  slot: usize,
+  at: u64,
+  source: PictureSource,
+  current: Box<dyn Fn(&Review) -> bool>,
 }
 
-impl Picture {
-  pub(super) fn new(v: &Review, row: usize, slot: usize, cx: &Context<Review>) -> Self {
-    Self {
+impl InputPicture {
+  pub(in crate::review) fn new(
+    at: u64,
+    source: PictureSource,
+    cx: &Context<Review>,
+    current: impl Fn(&Review) -> bool + 'static,
+  ) -> Self {
+    Self(Rc::new(TimedInput {
       editor: cx.weak_entity(),
-      outline: v.program_outline(),
-      row,
-      slot,
-    }
+      at,
+      source,
+      current: Box::new(current),
+    }))
   }
 
   fn frame(&self, w: &Window, cx: &App, small: bool) -> Option<Div> {
-    let editor = self.editor.upgrade()?;
+    let request = &self.0;
+    let editor = request.editor.upgrade()?;
     let v = editor.read(cx);
-    if !v.showing_storyboard()
-      || v.current_row()? != self.row
-      || !Rc::ptr_eq(&self.outline, &v.program_outline())
-    {
+    if !(request.current)(v) {
       return None;
     }
-    let input = self.outline.shots.get(self.row)?.inputs.get(self.slot)?;
     let frame = div()
       .size_full()
       .bg(rgb(BASE))
       .flex()
       .items_center()
       .justify_center();
-    Some(match v.input_picture(input, w, cx) {
+    Some(match v.input_picture(request.at, &request.source, w, cx) {
       Ok(Sample::Detail(image, area)) if small => frame.child(detail(image, area)),
       Ok(Sample::Full(image) | Sample::Detail(image, _)) => frame.child(fitted_frame(image)),
       Ok(Sample::Clear) => frame
@@ -141,12 +160,12 @@ impl Picture {
     })
   }
 
-  pub(super) fn tile(self, number: String, color: u32) -> Div {
+  pub(in crate::review) fn tile(self, width: f32, height: f32) -> Div {
     div()
       .relative()
       .flex_none()
-      .w(px(60.))
-      .h(px(34.))
+      .w(px(width))
+      .h(px(height))
       .overflow_hidden()
       .child(
         canvas(
@@ -172,20 +191,22 @@ impl Picture {
         )
         .size_full(),
       )
-      .child(
-        div()
-          .absolute()
-          .top_0()
-          .left_0()
-          .px(px(2.))
-          .bg(gpui::rgba(0x101318dc))
-          .text_size(px(10.))
-          .text_color(rgb(color))
-          .child(number),
-      )
+  }
+  pub(in crate::review) fn numbered_tile(self, number: String, color: u32) -> Div {
+    self.tile(60., 34.).child(
+      div()
+        .absolute()
+        .top_0()
+        .left_0()
+        .px(px(2.))
+        .bg(gpui::rgba(0x101318dc))
+        .text_size(px(10.))
+        .text_color(rgb(color))
+        .child(number),
+    )
   }
 
-  pub(super) fn hint(
+  pub(in crate::review) fn hint(
     &self,
     text: String,
   ) -> impl Fn(&mut Window, &mut App) -> gpui::AnyView + use<> {
@@ -195,7 +216,7 @@ impl Picture {
 }
 
 #[derive(Clone)]
-struct Tip(Picture, SharedString);
+struct Tip(InputPicture, SharedString);
 
 impl Render for Tip {
   fn render(&mut self, w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {

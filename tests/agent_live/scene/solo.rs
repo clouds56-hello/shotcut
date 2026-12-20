@@ -461,3 +461,34 @@ fn inspector_track_action_never_clears_other_eyes_or_saves_a_draft() {
   assert_eq!(v.timeline()["timeline_id"], before["timeline_id"]);
   assert_eq!(v.state["edit"]["draft_sequences"], json!([]));
 }
+
+#[test]
+#[ignore = "checks that changing an eye from an input comparison preserves the other temporary switches"]
+fn preview_eyes_merge_back_into_a_suspended_monitor_when_leaving_a_pair() {
+  let (_folder, _root, mut v) = fixture();
+  set_up(&mut v);
+  let history = v.state["edit"]["history"].clone();
+  let trial = json!({"tracks":{"primary":true},"placements":{"text":true}});
+  click(&mut v, "scene-open");
+  v.change(json!({"op":"view","preview_visibility":trial}));
+  click(&mut v, "scene-picture-v3");
+  assert_eq!(v.state["view"]["layer_comparison"], "green");
+  assert_eq!(
+    v.state["view"]["preview_visibility"],
+    json!({"tracks":{},"placements":{}})
+  );
+  click(&mut v, "scene-selected-eye");
+  assert_eq!(v.state["view"]["layer_comparison"], Value::Null);
+  let hidden = json!({"tracks":{"primary":true},"placements":{"text":true,"wash":false}});
+  assert_eq!(v.state["view"]["preview_visibility"], hidden);
+  click(&mut v, "scene-picture-v2");
+  assert_eq!(v.state["view"]["layer_comparison"], "cards");
+  click(&mut v, "scene-selected-track-action");
+  assert_eq!(v.state["view"]["layer_comparison"], Value::Null);
+  assert_eq!(
+    v.state["view"]["preview_visibility"],
+    json!({"tracks":{"primary":true,"cards":true},"placements":{"text":true,"wash":false}})
+  );
+  click(&mut v, "key-escape");
+  assert_eq!(v.state["edit"]["history"], history);
+}

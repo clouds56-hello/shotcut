@@ -429,7 +429,7 @@ impl Review {
               {
                 self.scan_header(label, layer.map_or(1, |(i, _)| i + 2), width * 0.5, cx)
               } else {
-                super::view::info(label)
+                super::view::info(label).text_ellipsis_middle()
               },
             )
             .when(!active && check_input, |d| {
