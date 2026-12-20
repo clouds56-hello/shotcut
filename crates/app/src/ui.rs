@@ -3,6 +3,8 @@ mod monitor;
 mod panels;
 mod timeline;
 
+pub use panels::InspectorThumbnails;
+
 use crate::{
   control::Action,
   model::{LayerMode, Mode, Scope},
@@ -377,6 +379,7 @@ impl Review {
 
 impl Render for Review {
   fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    self.inspector_thumbnails.begin_frame();
     let w = f32::from(window.viewport_size().width);
     let h = f32::from(window.viewport_size().height);
     let left = if self.show_library {

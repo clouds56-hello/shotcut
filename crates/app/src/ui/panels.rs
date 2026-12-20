@@ -1,5 +1,40 @@
 use super::*;
 use review_core::{Content, Effect, Motion, Projection};
+use std::{cell::RefCell, collections::BTreeSet, rc::Rc};
+
+/// Layer details and project uses have variable heights. Collect actual
+/// visible rows after layout, independently of the library's scroll range.
+#[derive(Default)]
+pub struct InspectorThumbnails {
+  visible: Rc<RefCell<BTreeSet<Id>>>,
+  scheduled: BTreeSet<Id>,
+}
+
+impl InspectorThumbnails {
+  pub(super) fn begin_frame(&self) {
+    self.visible.borrow_mut().clear();
+  }
+
+  fn observe(&self, id: &Id, thumbnail: Div) -> Div {
+    let visible = self.visible.clone();
+    let id = id.clone();
+    thumbnail.on_children_prepainted(move |children, window, _| {
+      let clip = window.content_mask().bounds;
+      if children.iter().any(|bounds| clip.intersects(bounds)) {
+        visible.borrow_mut().insert(id.clone());
+      }
+    })
+  }
+
+  pub fn changed(&self) -> bool {
+    self.scheduled != *self.visible.borrow()
+  }
+
+  pub fn schedule(&mut self, ids: &mut Vec<Id>) {
+    self.scheduled.clone_from(&self.visible.borrow());
+    ids.extend(self.scheduled.iter().cloned());
+  }
+}
 
 fn heading(icon: Icon, label: &'static str) -> Div {
   row()
@@ -55,6 +90,12 @@ fn kind(obj: &Object) -> (Icon, &'static str) {
 }
 
 impl Review {
+  fn inspector_thumbnail(&self, id: &Id, width: f32, height: f32) -> Div {
+    self
+      .inspector_thumbnails
+      .observe(id, self.thumbnail(id, width, height))
+  }
+
   pub(super) fn thumbnail(&self, id: &Id, width: f32, height: f32) -> Div {
     let base = row()
       .flex_none()
@@ -339,7 +380,7 @@ impl Review {
           .gap(px(7.))
           .rounded(px(4.))
           .hover(|s| s.bg(rgb(HOVER)))
-          .child(self.thumbnail(&layer.source, 34., 22.))
+          .child(self.inspector_thumbnail(&layer.source, 34., 22.))
           .child(
             column()
               .flex_1()
@@ -636,7 +677,7 @@ impl Review {
         .map(|key| m.label(key))
         .unwrap_or_else(|| format!("Audio · {}", usage.placement));
       let thumb = match &usage.shot {
-        Some(id) => self.thumbnail(id, 52., 30.),
+        Some(id) => self.inspector_thumbnail(id, 52., 30.),
         None => row()
           .w(px(52.))
           .h(px(30.))

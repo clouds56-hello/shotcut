@@ -33,6 +33,10 @@ Use space to play or pause, left and right to step, and 1, 2 and 3 for the camer
 
 Each shot's filmstrip samples different points of its own time range. Zoom with + or −, scroll along a zoomed timeline and press 0 to fit the entire sequence. Select a library source for its own scrubber. Clip notes mark the local time. Select an occurrence in the inspector to return to that placement. An alpha grid under a transparent asset is for inspection only. The program and movie use an opaque black backing.
 
+## Inspector thumbnails
+
+A visible layer or shot reference must retain its own picture when the library closes, changes scope or scrolls away. Check a scene with several transparent images and a clip used by another sequence. Hide the library, switch to history, return and scroll the inspector. A generic icon in place of a visible picture, a stale picture after editing or decoding every usage in the project fails this check. A shared picture should be requested once.
+
 ## Playback and recovery checks
 
 A rolling queue can prepare up to eight future pictures or four pairs across a cut. The audio clock decides which picture to present. Changes to the viewpoint or document retire the previous generation. A skipped display tick can retire obsolete work. The viewer reports its requested time, shown time, number of queued pictures and count of prefetched pictures used. These counters do not measure physical display scanout.

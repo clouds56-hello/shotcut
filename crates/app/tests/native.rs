@@ -234,6 +234,23 @@ fn review_in_one_hidden_monitor_and_follow_agent_changes() -> Result<()> {
     app.ready()?["strip"].as_u64().unwrap_or_default() >= 7,
     "a shot strip should contain multiple real frames"
   );
+  // Inspector pictures must survive eviction of the library working set.
+  app.send(json!({"op":"library_panel","open":false}))?;
+  let isolated = app.capture("inspector")?;
+  let cabin = |im: &image::RgbImage| image::imageops::crop_imm(im, 1122, 360, 53, 240).to_image();
+  ensure!(
+    red_pixels(&cabin(&wide)) > 10 && cabin(&wide) == cabin(&isolated),
+    "layer pictures depend on the open library"
+  );
+  let layers = app.ready()?["tiles"].as_u64().unwrap();
+  app.send(json!({"op":"history_panel","open":true}))?;
+  app.send(json!({"op":"window_frame"}))?;
+  app.wait(|v| v["tiles"].as_u64().unwrap() + 6 == layers)?;
+  app.send(json!({"op":"history_panel","open":false}))?;
+  app.send(json!({"op":"window_frame"}))?;
+  app.wait(|v| v["tiles"] == layers && v["pending"] == 0)?;
+  ensure!(cabin(&app.capture("restored-inspector")?) == cabin(&wide));
+  app.send(json!({"op":"library_panel","open":true}))?;
   app.send(json!({"op":"timeline","zoom":2.0,"start":0.27}))?;
   app.capture("zoom")?;
   app.send(json!({"op":"timeline","zoom":1.0,"start":0.0}))?;
@@ -450,6 +467,7 @@ fn review_in_one_hidden_monitor_and_follow_agent_changes() -> Result<()> {
   assert_eq!(other_cut["placement"], "repeated");
   assert_eq!(other_cut["source"], Value::Null);
   assert_eq!(other_cut["token"], nested["token"]);
+  check_offscreen_uses(&app, &nested["token"])?;
   app.quit()?;
   let small = Hidden::open(&dir, &project, 860, 560, &out)?;
   small.send(seek(5, 1))?;
@@ -457,5 +475,54 @@ fn review_in_one_hidden_monitor_and_follow_agent_changes() -> Result<()> {
   small.send(json!({"op":"mode","mode":"scene"}))?;
   small.capture("small-scene")?;
   small.quit()?;
+  Ok(())
+}
+
+fn check_offscreen_uses(app: &Hidden, token: &Value) -> Result<()> {
+  // None of these referenced shots are on the current sequence.
+  let mut edits = Vec::new();
+  let mut placements = Vec::new();
+  for i in 0..60 {
+    let id = format!("view-{i:02}");
+    edits.push(json!({
+      "op":"create","id":id,"name":format!("Lift {i:02}"),
+      "object":{"kind":"shot","source":"cabin","size":{"width":1280,"height":720},
+        "duration":{"ticks":1,"scale":1}}
+    }));
+    placements.push(json!({"id":id,"shot":id}));
+  }
+  edits.push(json!({
+    "op":"create","id":"later","name":"Many views",
+    "object":{"kind":"sequence","size":{"width":1280,"height":720},
+      "frame_duration":{"ticks":1,"scale":24},"shots":placements}
+  }));
+  let latest = app.send(json!({"op":"apply","token":token,"edits":edits}))?;
+  app.wait(|v| v["token"] == latest["token"])?;
+  app.send(json!({"op":"library_panel","open":false}))?;
+  app.send(json!({"op":"select_source","id":"cabin"}))?;
+  app.send(json!({"op":"window_frame"}))?;
+  let top = app.wait(|v| v["tiles"].as_u64().unwrap() >= 6 && v["pending"] == 0)?;
+  ensure!(top["occurrences"].as_u64().unwrap() >= 60);
+  ensure!(
+    top["tiles"].as_u64().unwrap() < 24,
+    "offscreen uses decoded: {top}"
+  );
+  app.send(json!({"op":"scroll_test","at":[1230,340],"delta":-5000.0}))?;
+  app.send(json!({"op":"window_frame"}))?;
+  let bottom = app.ready()?;
+  ensure!(
+    bottom["tiles"].as_u64().unwrap() < 24,
+    "old uses retained: {bottom}"
+  );
+  let picture = app.capture("other-sequence")?;
+  let rows = image::imageops::crop_imm(&picture, 1128, 130, 64, 480).to_image();
+  ensure!(red_pixels(&rows) > 700, "referenced shot pictures missing");
+  app.send(json!({"op":"pointer_test","from":[1240,595]}))?;
+  let visit = app.ready()?;
+  ensure!(
+    visit["placement"] == "view-59",
+    "wrong referenced shot: {visit}"
+  );
+  assert_eq!(visit["token"], latest["token"]);
   Ok(())
 }

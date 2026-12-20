@@ -24,6 +24,7 @@ use std::{
 pub struct Review {
   pub model: Model,
   pub library: Library,
+  pub inspector_thumbnails: crate::ui::InspectorThumbnails,
   pub preview: Preview,
   pub transport: Transport,
   pub waveform: Waveform,
@@ -87,6 +88,7 @@ impl Review {
     let [show_library, show_inspector, show_history] = prefs.panels.unwrap_or([true, true, false]);
     let mut view = Self {
       library: Library::open(&model),
+      inspector_thumbnails: Default::default(),
       model,
       preview,
       transport,
@@ -297,6 +299,7 @@ impl Review {
   pub fn thumbnails(&mut self, invalid: Option<&std::collections::BTreeSet<review_core::Id>>) {
     let samples = self.layout.tiles(&self.model);
     let mut ids = self.layout.shots(&self.model);
+    self.inspector_thumbnails.schedule(&mut ids);
     if self.show_library {
       self.library.schedule(self.model.scope, &mut ids);
     }
@@ -418,6 +421,7 @@ impl Review {
     }
     layout.view = self.viewport;
     if layout != self.layout
+      || self.inspector_thumbnails.changed()
       || (self.show_library && self.library.needs_thumbnails(self.model.scope))
     {
       self.layout = layout;
