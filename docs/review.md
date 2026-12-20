@@ -68,6 +68,14 @@ Relative paths start at the workspace directory. On normal close, the selected p
 
 Reviewers must be able to scroll through hundreds of saved clips, see real pictures at either end, open one and switch back to assets without losing their place. Scope counts and selection follow edits while browsing remains independent of editing. A fixed prefix of rendered previews, unbounded growth of resident thumbnails, reordering the list on every frame or a jump back to the start during playback would fail this workflow. Exercise a real scroll and a click beyond the first 200 entries in the hidden window.
 
+## Bring in files and recover missing originals
+
+Use one entry in the library for images, video and sound. Scan the active media root on request, show files available for import and distinguish missing or changed sources from matches. Let the reviewer select several new files for a single explicit edit. Checking the folder, selecting rows and inspecting matches must be read-only. Keep file access and verification off the window thread.
+
+Move an image shared by two shots, disconnect the music and replace a video with a different recording under the same name. Inspect saved paths, identities, candidate locations and affected shots before relinking. Never assume that the first candidate is correct. Check the chosen file again at commit time. A sample can miss changes. If a full digest was saved, require a full match for a native relink. A missing identity cannot establish a match.
+
+Check failure on a changed candidate, a competing edit and a mixed import containing an invalid file. Verify undo, redo and reopening. The earlier revision must retain its own locator. Putting the file back and refreshing must recover its thumbnails, playback and waveform without editing. Changes made in the native library must use the same transactions as the agent, with the human recorded as the author.
+
 ## Editing while somebody watches
 
 A rename, an unrelated import or an independent history update must leave playback and buffered pictures alone. New camera settings must replace affected pictures without restarting unchanged music. When the time mapping or sound changes, rebuild just the required clocks and waveforms. A lost history connection must leave the working document editable and show its detached state. Verify that new checkpoint names and branch heads appear on a parked window, that another project's history cannot be compared, and that the original history reconnects without a new edit.

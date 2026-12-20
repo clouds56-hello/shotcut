@@ -4516,6 +4516,7 @@ dependencies = [
  "pollster 1.0.3",
  "review-core",
  "review-render",
+ "serde",
  "sha2 0.10.9",
  "tempfile",
  "wgpu 30.0.2",

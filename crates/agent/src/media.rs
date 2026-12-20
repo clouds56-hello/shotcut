@@ -1,7 +1,7 @@
-use crate::{Error, Result, Session, value};
+use crate::{Error, Result, Session};
 use review_core::{Edit, Id, Media, Object, Project, Time};
 use review_media::{Engine, MediaRoot, export, save_png};
-use review_store::{Actor, Snapshot};
+use review_store::{Actor, Snapshot, Status};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use uuid::Uuid;
@@ -51,7 +51,33 @@ impl Session {
     Ok(state)
   }
 
-  pub(crate) fn import(&self, token: Uuid, items: &[ImportItem], full: bool) -> Result<Value> {
+  pub(crate) fn media_report(&self, revision: Option<Uuid>) -> Result<Value> {
+    let (from, project) = match revision {
+      Some(revision) => (
+        Origin::Revision { revision },
+        self.history()?.revision(revision)?,
+      ),
+      None => {
+        let snapshot = self.work()?.state()?;
+        (
+          Origin::Working {
+            token: snapshot.status.token,
+          },
+          snapshot.project,
+        )
+      }
+    };
+    Ok(json!({"from": from, "report": self.root()?.report(&project)?}))
+  }
+
+  /// The local caller supplies the actor. Wire requests always use Agent.
+  pub fn import_media(
+    &self,
+    actor: Actor,
+    token: Uuid,
+    items: &[ImportItem],
+    full: bool,
+  ) -> Result<Status> {
     self.checked(token)?;
     let root = self.root()?;
     let mut batch = Vec::with_capacity(items.len());
@@ -59,10 +85,14 @@ impl Session {
       batch.push(Edit::Create {
         id: item.id.clone(),
         name: item.name.clone(),
-        object: Object::Media(root.import(&item.path, full)?),
+        object: Object::Media(
+          root
+            .import(&item.path, full)
+            .map_err(|err| err.context(format!("Could not import '{}'", item.path)))?,
+        ),
       });
     }
-    value(self.work()?.apply(token, Actor::Agent, &batch)?.status)
+    Ok(self.work()?.apply(token, actor, &batch)?.status)
   }
 
   pub(crate) fn verify(
@@ -79,7 +109,14 @@ impl Session {
     Ok(json!({"id":id,"path":path,"match":if full{"full"}else{"sample"}}))
   }
 
-  pub(crate) fn relink(&self, token: Uuid, id: &Id, path: String, full: bool) -> Result<Value> {
+  pub fn relink_media(
+    &self,
+    actor: Actor,
+    token: Uuid,
+    id: &Id,
+    path: String,
+    full: bool,
+  ) -> Result<Status> {
     let state = self.checked(token)?;
     let mut input = source(&state.project, id)?.clone();
     self.root()?.verify(&input, &path, full)?;
@@ -88,7 +125,7 @@ impl Session {
       id: id.clone(),
       object: Object::Media(input),
     }];
-    value(self.work()?.apply(token, Actor::Agent, &batch)?.status)
+    Ok(self.work()?.apply(token, actor, &batch)?.status)
   }
 
   pub(crate) fn output(

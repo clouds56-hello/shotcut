@@ -8,6 +8,8 @@ mod native;
 mod reader;
 pub use reader::{FrameTimes, Video};
 mod identity;
+mod report;
+pub use report::{Link, LinkState, MediaFile, MediaReport};
 mod sources;
 pub use sources::{MediaRoot, Sources};
 mod mix;

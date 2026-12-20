@@ -22,6 +22,9 @@ type Result<T> = std::result::Result<T, Error>;
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Request {
   ScanMedia {},
+  MediaReport {
+    revision: Option<Uuid>,
+  },
   InspectMedia {
     path: String,
     #[serde(default)]
@@ -180,8 +183,9 @@ impl Session {
     let actor = Actor::Agent;
     match request {
       ScanMedia {} => value(self.root()?.scan()?),
+      MediaReport { revision } => self.media_report(revision),
       InspectMedia { path, full } => value(self.root()?.import(&path, full)?),
-      Import { token, items, full } => self.import(token, &items, full),
+      Import { token, items, full } => value(self.import_media(actor, token, &items, full)?),
       VerifyMedia {
         id,
         path,
@@ -193,7 +197,7 @@ impl Session {
         id,
         path,
         full,
-      } => self.relink(token, &id, path, full),
+      } => value(self.relink_media(actor, token, &id, path, full)?),
       RenderFrame { sequence, at, from } => self.output(&sequence, from, Some(at), false),
       Export {
         sequence,

@@ -71,6 +71,7 @@ Pass `--media-root DIR` to choose a local folder outside the shared document. Me
 | Operation | Required fields | Behavior |
 | --- | --- | --- |
 | `scan_media` | none | List candidate paths below the media root, skipping hidden entries and symbolic links |
+| `media_report` | optional `revision` | Check saved sources, group candidate locations by sample and list available files |
 | `inspect_media` | `path` | Probe a source and calculate its identity without adding it |
 | `import` | `token`, `items` | Import an array of objects with `id`, `name` and `path` as one undoable batch |
 | `verify_media` | `id` | Check a saved source or an alternative `path`. Optionally select a historical `revision` |
@@ -79,6 +80,8 @@ Pass `--media-root DIR` to choose a local folder outside the shared document. Me
 | `export` | `from`, `sequence` | Encode H.264 and optional AAC. Set `hardware` to true to require hardware encoding |
 
 Inspection, import, verification and relinking accept `full: true` to calculate or compare the complete digest. By default they use a sample of up to 2 MiB, which can miss changes. Full verification requires a previously saved full digest. A manually authored offline reference can omit its identity. Use `inspect_media` and an explicit `replace` to assign a verified source.
+
+`media_report` returns the selected `from` state and a read-only `report`. Each `sources[id]` gives the saved path, identity and current state (`missing`, `different`, `unreadable`, `unverified` or `sample`). For a missing or changed file, look up `candidates` by its saved `sample_sha256`. Check `occurrences` and the list of alternatives before choosing one. A match never changes a project by itself. Pass the returned working token when importing or relinking. Unclaimed files are listed in `available`. File names alone do not guarantee that the decoder can read them.
 
 For delivery specify a new file via `--output FILE` on the standalone process. Socket clients cannot supply arbitrary destinations. Pin a working token or a saved revision. The result identifies the input, its base, the sequence and frame or movie details. The output is never placed in the JSON reply. For example, after generating [First Light](../README.md#try-a-cut) run the following.
 

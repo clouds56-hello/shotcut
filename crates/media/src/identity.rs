@@ -107,6 +107,16 @@ pub(crate) fn check(
 }
 
 impl crate::MediaRoot {
+  pub(crate) fn sample_identity(&self, locator: &str) -> Result<SourceIdentity> {
+    let file = self.resolve(locator)?;
+    let result = read(&file, Stamp::from(file.metadata()?), false)?;
+    ensure!(
+      file == self.resolve(locator)?,
+      "source moved while checking"
+    );
+    Ok(result)
+  }
+
   pub fn import(&self, path: &str, full: bool) -> Result<Media> {
     let file = self.resolve(path)?;
     let stamp = Stamp::from(file.metadata()?);

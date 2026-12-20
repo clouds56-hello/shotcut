@@ -13,6 +13,7 @@ wgpu.workspace = true
 pollster.workspace = true
 tempfile.workspace = true
 sha2 = "0.10.9"
+serde.workspace = true
 
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2.workspace = true
