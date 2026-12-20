@@ -1,5 +1,6 @@
 //! Compile visible inputs into producer-before-consumer passes. Scene instances
 //! retain their space. A nested filmed picture gets its own render target.
+use crate::{Guides, Observer, observer::Orbit};
 use anyhow::{Result, ensure};
 use review_core::{
   Camera, Content, Effect, Id, Mesh, Picture, Projection, Sample, Size, Time, Transform,
@@ -62,6 +63,7 @@ impl Quad {
 
 struct View {
   camera: Camera,
+  orbit: Option<Orbit>,
   canvas: Size,
   scale: f64,
 }
@@ -73,12 +75,32 @@ impl View {
       .min(f64::from(p.size.height) / f64::from(source.height));
     Self {
       camera: p.camera,
+      orbit: None,
       canvas: p.size,
       scale: scale * p.camera.zoom,
     }
   }
 
   fn project(&self, space: Space, size: Size, mesh: Option<&Mesh>) -> Result<Option<Quad>> {
+    if let Some(orbit) = self.orbit {
+      let quad = orbit.quad(
+        space.center,
+        space.z,
+        space.vector(f64::from(size.width), 0.),
+        space.vector(0., f64::from(size.height)),
+        space.opacity,
+      );
+      ensure!(
+        quad
+          .x
+          .iter()
+          .chain(quad.y.iter())
+          .chain(quad.center.iter())
+          .all(|x| x.is_finite()),
+        "observer projection out of range"
+      );
+      return Ok(Some(quad));
+    }
     let camera = self.camera;
     let scale = self.scale
       * match camera.projection {
@@ -146,6 +168,20 @@ pub(crate) struct Graph {
 }
 
 impl Graph {
+  pub fn observe(picture: &Picture, size: Size, observer: Observer) -> Result<(Self, Guides)> {
+    let mut graph = Self::default();
+    let (orbit, mut guides) = Orbit::new(picture, size, observer)?;
+    let view = View {
+      orbit: Some(orbit),
+      ..View::new(picture)
+    };
+    let mut draws = vec![];
+    graph.walk(&picture.content, None, Space::ROOT, &view, &mut draws)?;
+    guides.planes = draws.iter().map(|d| d.quad.outline()).collect();
+    graph.add(Pass::Composite { size, draws });
+    Ok((graph, guides))
+  }
+
   pub fn build(picture: &Picture, target: Size) -> Result<Self> {
     let mut graph = Self::default();
     let size = picture.size;

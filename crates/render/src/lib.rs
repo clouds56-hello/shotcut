@@ -2,6 +2,8 @@
 #![forbid(unsafe_code)]
 mod gpu;
 mod graph;
+mod observer;
+pub use observer::{Guides, Observer, Outline, Point};
 mod pipeline;
 mod pool;
 
@@ -65,7 +67,26 @@ impl Renderer {
     size: Size,
     source: &mut impl FnMut(&Gpu, &Sample) -> Result<Input>,
   ) -> Result<Rendered> {
-    let graph = Graph::build(picture, size)?;
+    self.execute(Graph::build(picture, size)?, size, source)
+  }
+
+  pub fn observe(
+    &mut self,
+    picture: &Picture,
+    size: Size,
+    observer: Observer,
+    source: &mut impl FnMut(&Gpu, &Sample) -> Result<Input>,
+  ) -> Result<(Rendered, Guides)> {
+    let (graph, guides) = Graph::observe(picture, size, observer)?;
+    Ok((self.execute(graph, size, source)?, guides))
+  }
+
+  fn execute(
+    &mut self,
+    graph: Graph,
+    size: Size,
+    source: &mut impl FnMut(&Gpu, &Sample) -> Result<Input>,
+  ) -> Result<Rendered> {
     let mut encoder = self.gpu.device.create_command_encoder(&Default::default());
     let mut results: Vec<Option<Image>> = Vec::with_capacity(graph.passes.len());
     let releases = graph.releases();

@@ -182,6 +182,54 @@ impl Project {
       .collect()
   }
 
+  /// Inspect an individual asset or selection without adding a synthetic
+  /// shot to the document. Source inspection has its own local clock.
+  pub fn source_at(&self, id: &Id, at: Time) -> Result<Content, Error> {
+    if self.duration(id)?.is_some_and(|end| at >= end) {
+      return Err(invalid(id, "outside source duration"));
+    }
+    if !matches!(
+      &self.get(id)?.object,
+      Object::Media(_) | Object::Scene2D(_) | Object::Clip(_)
+    ) {
+      return Err(invalid(id, "expected visual media, a clip or a scene"));
+    }
+    Evaluator {
+      project: self,
+      remaining: 65_536,
+    }
+    .content(id, at)
+  }
+
+  /// Select the sound in a single recording or saved selection.
+  pub fn source_sound(&self, id: &Id) -> Result<Option<SoundRegion>, Error> {
+    let input = self.sample(id, Time::ZERO)?;
+    if !matches!(
+      &self.get(&input.media)?.object,
+      Object::Media(Media {
+        media: MediaKind::Audio { .. }
+          | MediaKind::Video {
+            has_audio: true,
+            ..
+          },
+        ..
+      })
+    ) {
+      return Ok(None);
+    }
+    Ok(Some(SoundRegion {
+      placement: id.clone(),
+      span: Span {
+        start: Time::ZERO,
+        duration: self
+          .duration(id)?
+          .ok_or_else(|| invalid(id, "missing sound duration"))?,
+      },
+      source: input,
+      gain: 1.,
+    }))
+  }
+
   fn sample(&self, id: &Id, at: Time) -> Result<Sample, Error> {
     if let Object::Clip(c) = &self.get(id)?.object {
       Ok(Sample {

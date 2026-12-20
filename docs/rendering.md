@@ -31,3 +31,9 @@ A shot camera and a scene layer each accept an optional `motion` value. Use `{"k
 A channel names one property and a strictly increasing list of keys. Each key includes a local time, value and optional outgoing easing of `linear`, `smooth` or `hold`. Values outside the keyed interval hold the nearest key. An animated channel supplies an absolute property value. Use X and Y on either target, zoom and roll on cameras, and Z, width, height, rotation, opacity and deformation on layers. Invalid targets and multiple drivers for the same property are rejected.
 
 For deformation, a layer can carry a regular mesh with 2 to 64 columns and rows. Each vertex has a local displacement expressed as fractions of width and height. The GPU interpolates texture coordinates over the displaced triangles. The deformation channel scales the offsets from zero to full strength. A nested scene must first become a filmed picture before its composite can be deformed. More advanced rig bindings, constraints and IK remain separate stages.
+
+## Observation
+
+The scene observer projects the same evaluated layers through an independent orthographic view. Its yaw and pitch are measured in degrees. The projection returns normalized outlines for visible inputs and the taking camera's gate. For a perspective shot, rays connect each gate corner to the evaluated eye. For an orthographic shot, a finite segment of the parallel rays indicates the direction. The rear rectangle is a drawing aid. It does not set a camera distance.
+
+The outer shot's image effects are omitted from the observer. A nested filmed shot still contributes its finished picture. Guides are drawn by the viewer and never enter the film. Inspecting a raw source or a timed selection also leaves the document unchanged.

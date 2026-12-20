@@ -1,6 +1,6 @@
 use crate::{MediaRoot, Video};
 use anyhow::{Result, ensure};
-use review_core::{Id, Object, Project, Time};
+use review_core::{Id, Object, Project, SoundRegion, Time};
 use std::ops::Range;
 
 pub const SAMPLE_RATE: u32 = 48_000;
@@ -20,8 +20,20 @@ pub struct Mixer {
 
 impl Mixer {
   pub fn new(root: &MediaRoot, project: &Project, sequence: &Id) -> Result<Self> {
+    Self::from_regions(root, project, project.sound_regions(sequence)?)
+  }
+
+  pub fn source(root: &MediaRoot, project: &Project, source: &Id) -> Result<Self> {
+    Self::from_regions(root, project, project.source_sound(source)?)
+  }
+
+  fn from_regions(
+    root: &MediaRoot,
+    project: &Project,
+    regions: impl IntoIterator<Item = SoundRegion>,
+  ) -> Result<Self> {
     let mut tracks = vec![];
-    for region in project.sound_regions(sequence)? {
+    for region in regions {
       let Object::Media(media) = &project.get(&region.source.media)?.object else {
         anyhow::bail!("expected an audio source")
       };

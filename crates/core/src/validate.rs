@@ -115,6 +115,30 @@ impl Project {
     }
   }
 
+  /// Return every direct and indirect user, once per identity. The starting
+  /// ID is omitted. A sequence can contain many occurrences of the same shot.
+  pub fn dependents(&self, source: &Id) -> Result<BTreeSet<Id>, Error> {
+    self.get(source)?;
+    let mut parents = BTreeMap::<&Id, Vec<&Id>>::new();
+    for (id, entry) in self.entries() {
+      for reference in entry.object.references() {
+        parents.entry(reference).or_default().push(id);
+      }
+    }
+    let mut seen = BTreeSet::new();
+    let mut pending = vec![source];
+    while let Some(id) = pending.pop() {
+      if let Some(users) = parents.get(id) {
+        for &parent in users {
+          if seen.insert(parent.clone()) {
+            pending.push(parent);
+          }
+        }
+      }
+    }
+    Ok(seen)
+  }
+
   pub fn users(&self, source: &Id) -> Vec<&Id> {
     self
       .entries()

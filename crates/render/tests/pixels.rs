@@ -255,3 +255,46 @@ fn a_grid_moves_translucent_pixels_without_moving_the_backdrop() -> Result<()> {
   assert_eq!(after.pixel(4, 4), before.pixel(4, 4));
   Ok(())
 }
+
+#[test]
+fn observing_depth_changes_quads_without_touching_the_taking_camera() -> Result<()> {
+  let mut r = Renderer::new()?;
+  let size = Size {
+    width: 512,
+    height: 256,
+  };
+  let mut shot = room();
+  shot.camera.projection = Projection::Perspective { distance: 24. };
+  let before = r.render(&shot, size, &mut colors)?;
+  let left = Observer::default();
+  let right = Observer {
+    yaw: -left.yaw,
+    ..left
+  };
+  let (a, ga) = r.observe(&shot, size, left, &mut colors)?;
+  let (b, gb) = r.observe(&shot, size, right, &mut colors)?;
+  assert!(ga.rear.is_none());
+  assert_eq!(ga.planes.len(), 2);
+  assert!(ga.eye[0] > ga.gate[1][0]);
+  assert!(gb.eye[0] < gb.gate[0][0]);
+  assert_ne!(r.capture(&a)?.rgba, r.capture(&b)?.rgba);
+  // The first red plane has no depth or offset. Its center shares the
+  // taking gate's center. The front plane moves as the observer orbits.
+  let midpoint = |p: Outline| [(p[0][0] + p[2][0]) * 0.5, (p[0][1] + p[2][1]) * 0.5];
+  for i in 0..2 {
+    assert!((midpoint(ga.planes[0])[i] - midpoint(ga.gate)[i]).abs() < 0.00001);
+  }
+  assert!(midpoint(ga.planes[1])[0] > midpoint(ga.planes[0])[0]);
+  assert!(midpoint(gb.planes[1])[0] < midpoint(gb.planes[0])[0]);
+  let after = r.render(&shot, size, &mut colors)?;
+  assert_eq!(r.capture(&before)?.rgba, r.capture(&after)?.rgba);
+  shot.camera.projection = Projection::Orthographic;
+  let (_, parallel) = r.observe(&shot, size, left, &mut colors)?;
+  let rear = parallel.rear.unwrap();
+  for i in 1..4 {
+    assert!(
+      ((rear[i][0] - parallel.gate[i][0]) - (rear[0][0] - parallel.gate[0][0])).abs() < 0.00001
+    );
+  }
+  Ok(())
+}

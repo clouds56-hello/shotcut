@@ -196,3 +196,35 @@ fn shared_and_embedded_motion_use_the_same_curve_and_resolve_local_time() {
   let error = serde_json::from_value::<Project>(value).unwrap_err();
   assert!(error.to_string().contains("incompatible animation target"));
 }
+
+#[test]
+fn inspect_sources_and_follow_indirect_and_shared_uses() {
+  let project = room();
+  let before = project.clone();
+  assert_eq!(
+    project.dependents(&id("art")).unwrap(),
+    ["room", "wide", "detail", "film"]
+      .map(id)
+      .into_iter()
+      .collect()
+  );
+  let Content::Media { input, .. } = project.source_at(&id("turn"), Time::millis(250)).unwrap()
+  else {
+    panic!()
+  };
+  assert_eq!(input.media, id("video"));
+  assert_eq!(input.at, Time::millis(1750));
+  assert!(project.source_at(&id("turn"), Time::seconds(2)).is_err());
+  assert!(project.source_at(&id("song"), Time::ZERO).is_err());
+  assert!(project.source_sound(&id("turn")).unwrap().is_none());
+  assert_eq!(
+    project
+      .source_sound(&id("song"))
+      .unwrap()
+      .unwrap()
+      .span
+      .duration,
+    Time::seconds(6)
+  );
+  assert_eq!(project, before);
+}

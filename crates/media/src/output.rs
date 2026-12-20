@@ -3,7 +3,7 @@ use crate::{
   writer::{Stream, Writer},
 };
 use anyhow::{Context, Result, ensure};
-use review_core::{Frame, Id, Project, Size, Time};
+use review_core::{Frame, Id, Picture, Project, Size, Time};
 use review_render::{Pixels, Rendered, Renderer};
 use std::{fs, path::Path};
 
@@ -26,11 +26,27 @@ impl Engine {
   }
 
   pub fn render(&mut self, project: &Project, frame: &Frame, size: Size) -> Result<Rendered> {
+    self.picture(project, &frame.picture, size)
+  }
+
+  pub fn observe(
+    &mut self,
+    project: &Project,
+    picture: &Picture,
+    size: Size,
+    observer: review_render::Observer,
+  ) -> Result<(Rendered, review_render::Guides)> {
     self
       .renderer
-      .render(&frame.picture, size, &mut |gpu, sample| {
+      .observe(picture, size, observer, &mut |gpu, sample| {
         self.sources.input(project, gpu, sample)
       })
+  }
+
+  pub fn picture(&mut self, project: &Project, picture: &Picture, size: Size) -> Result<Rendered> {
+    self.renderer.render(picture, size, &mut |gpu, sample| {
+      self.sources.input(project, gpu, sample)
+    })
   }
 
   pub fn pixels(&mut self, project: &Project, sequence: &Id, at: Time) -> Result<Pixels> {
