@@ -236,6 +236,9 @@ impl Stream {
       r => r,
     }
   }
+  pub fn sampled(&self, ms: f64) -> bool {
+    self.decoder.as_ref().is_some_and(|d| d.last_ms == Some(ms))
+  }
   pub fn frame(&self) -> Option<&Frame> {
     self.decoder.as_ref().map(|d| &d.frame)
   }

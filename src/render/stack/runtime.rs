@@ -1,6 +1,8 @@
 use super::*;
 use crate::{mesh::Animator, scene::Placement};
 use gpu::Item;
+mod reads;
+use reads::{Read, Readers};
 
 #[derive(Default)]
 struct Feed<'a> {
@@ -33,6 +35,41 @@ impl<'a> Feed<'a> {
       .or_else(|| self.stream.as_ref()?.frame())
   }
 
+  fn read(
+    &mut self,
+    mixer: &Context<'a>,
+    placement: &Placement,
+    local: u64,
+  ) -> Result<Option<Read>, String> {
+    let b = mixer.binding(placement)?;
+    let at = placement.time.source_ms(local, b.duration);
+    let job = match &b.media {
+      Media::Video(path, offset) => {
+        let ms = clock::recording_ms(*offset, *offset + b.duration, at);
+        if self.stream.as_ref().is_some_and(|s| s.sampled(ms)) {
+          return Ok(None);
+        }
+        let stream = self
+          .stream
+          .take()
+          .unwrap_or_else(|| decode::Stream::new(mixer.hardware));
+        Read::Video(stream, path.clone(), ms)
+      }
+      Media::Image(path) if self.frame.is_none() => Read::Photo(path.clone(), None),
+      Media::Local if let Source::Frames { files, fps } = &placement.source => {
+        let index = frame_index(at, *fps, files.len());
+        if self.index == Some(index) {
+          return Ok(None);
+        }
+        let path = crate::scene::assets::path(&mixer.bindings.dir, &files[index], "png")
+          .map_err(|e| e.to_string())?;
+        Read::Photo(path, Some(index))
+      }
+      _ => return Ok(None),
+    };
+    Ok(Some(job))
+  }
+
   fn sample(
     &mut self,
     mixer: &Context<'a>,
@@ -40,30 +77,15 @@ impl<'a> Feed<'a> {
     local: u64,
     cancel: &AtomicBool,
   ) -> Result<(), String> {
-    let b = mixer
-      .bindings
-      .entries
-      .get(&placement.id)
-      .ok_or("Missing layer binding.")?;
-    let at = placement.time.source_ms(local, b.duration);
     let width = mixer.width;
+    if let Some(job) = self.read(mixer, placement, local)? {
+      job.run(width, cancel)?.install(self);
+      return Ok(());
+    }
+    let b = mixer.binding(placement)?;
+    let at = placement.time.source_ms(local, b.duration);
     match &b.media {
-      Media::Video(path, offset) => {
-        let stream = self
-          .stream
-          .get_or_insert_with(|| decode::Stream::new(mixer.hardware));
-        stream.sample(
-          path,
-          crate::render::clock::recording_ms(*offset, *offset + b.duration, at),
-          width,
-          cancel,
-        )?;
-      }
-      Media::Image(path) => {
-        if self.frame.is_none() {
-          self.frame = Some(photo(path, width)?)
-        }
-      }
+      Media::Video(..) | Media::Image(..) => {}
       Media::Child(plan) => {
         if self.child.is_none() {
           self.child = Some(Box::new(
@@ -94,15 +116,7 @@ impl<'a> Feed<'a> {
               .map_err(|e| e.to_string())?,
           );
         }
-        Source::Frames { files, fps } => {
-          let index = frame_index(at, *fps, files.len());
-          if self.index != Some(index) {
-            let path = crate::scene::assets::path(&mixer.bindings.dir, &files[index], "png")
-              .map_err(|e| e.to_string())?;
-            self.frame = Some(photo(&path, width)?);
-            self.index = Some(index);
-          }
-        }
+        Source::Frames { .. } => {}
         Source::Text { .. } => {
           if self.frame.is_none() {
             self.frame = Some(gpu::title(&placement.source, width)?)
@@ -122,7 +136,18 @@ struct Context<'a> {
   hardware: bool,
 }
 
+impl<'a> Context<'a> {
+  fn binding(&self, p: &Placement) -> Result<&'a Binding, String> {
+    self
+      .bindings
+      .entries
+      .get(&p.id)
+      .ok_or_else(|| "Missing layer binding.".into())
+  }
+}
+
 pub(in crate::render) struct Mixer<'a> {
+  readers: Readers,
   gpu: gpu::Mixer,
   context: Context<'a>,
   feeds: HashMap<String, Feed<'a>>,
@@ -137,6 +162,7 @@ impl<'a> Mixer<'a> {
     hardware: bool,
   ) -> Result<Self, String> {
     Ok(Self {
+      readers: Readers::default(),
       gpu: gpu::Mixer::new(width, height)?,
       context: Context {
         bindings,
@@ -157,6 +183,31 @@ impl<'a> Mixer<'a> {
       961..=1440 => 2,
       _ => 1,
     };
+    self.readers.begin(time);
+    if playback.is_some() {
+      // Open video cuts below. Here the existing decoders can advance on
+      // independent PTS streams while V1 is being read and composited.
+      let mut left = slots;
+      for (p, local, _) in active_layers(stage, time) {
+        let Some(binding) = self.context.bindings.entries.get(&p.id) else {
+          continue;
+        };
+        if !matches!(binding.media, Media::Image(_))
+          && !matches!(p.source, Source::Frames { .. })
+          && !self.feeds.contains_key(&p.id)
+        {
+          continue;
+        }
+        let feed = self.feeds.entry(p.id.clone()).or_default();
+        if let Ok(Some(job)) = feed.read(&self.context, p, local) {
+          self.readers.submit(&p.id, job, self.context.width);
+          left -= 1;
+          if left == 0 {
+            break;
+          }
+        }
+      }
+    }
     self.incoming.retain(|_, job| job.time >= time);
     if self.incoming.len() >= slots {
       return;
@@ -240,6 +291,7 @@ impl<'a> Mixer<'a> {
     transparent: bool,
     cancel: &AtomicBool,
   ) -> Result<Frame, String> {
+    self.readers.receive(time, &mut self.feeds, cancel)?;
     let camera = stage.camera_at(time);
     let active: Vec<_> = active_layers(stage, time).collect();
     let mut retirement = self.incoming.values().filter(|job| job.time == time);
