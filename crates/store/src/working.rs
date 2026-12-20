@@ -6,7 +6,10 @@ use std::path::{Path, PathBuf};
 use uuid::Uuid;
 
 mod data;
+mod rebase;
 use data::{advance, load, read_status, record};
+pub use rebase::{RebasePlan, RebaseTarget};
+use rebase::{Step, check_history, check_token, push, replay};
 
 #[derive(Clone, Debug)]
 pub struct WorkingCopy {
@@ -49,6 +52,7 @@ pub enum Action {
   Undo,
   Redo,
   Publish,
+  Rebase,
 }
 
 impl WorkingCopy {
@@ -153,12 +157,7 @@ impl WorkingCopy {
     self.write(token, None, |db, _, base, current| {
       let next = current.edit(edits)?;
       let delta = current.diff(&next);
-      db.execute("DELETE FROM redo", [])?;
-      db.execute(
-        "INSERT INTO steps(parent,delta) SELECT cursor,? FROM work WHERE single=1",
-        [serde_json::to_string(&delta)?],
-      )?;
-      let step = db.last_insert_rowid();
+      let step = push(db, &delta)?;
       record(db, base, &next, &delta)?;
       advance(db, Some(step), Some(step), actor, Action::Apply, &delta)?;
       Ok(next)
@@ -174,7 +173,7 @@ impl WorkingCopy {
   }
 
   fn step(&self, token: Uuid, actor: Actor, action: Action) -> Result<Snapshot> {
-    self.write(token, None, |db, _, base, current| {
+    self.write(token, None, |db, status, base, current| {
       let undo = action == Action::Undo;
       let (query, why) = if undo {
         (
@@ -191,20 +190,16 @@ impl WorkingCopy {
         .query_row(query, [], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
         .optional()?
         .ok_or(Error::NoStep(why))?;
-      let delta: Vec<Change> = serde_json::from_str(&body)?;
-      let mut edits = vec![];
-      for change in &delta {
-        let (from, to) = if undo {
-          (&change.after, &change.before)
-        } else {
-          (&change.before, &change.after)
-        };
-        if current.get(&change.id).ok() != from.as_ref() {
-          return Err(Error::Invalid("history disagrees with the working state"));
-        }
-        edits.extend(current.restore(&change.id, to.as_ref()));
+      let operation: Step = serde_json::from_str(&body)?;
+      let delta = match &operation {
+        Step::Edit(edits) => edits,
+        Step::Rebase(change) => &change.delta,
+      };
+      let next = replay(&current, delta, undo)?;
+      match &operation {
+        Step::Edit(_) => record(db, base, &next, delta)?,
+        Step::Rebase(change) => change.restore(db, status.base, base, &next, undo)?,
       }
-      let next = current.edit(&edits)?;
       let cursor = if undo {
         db.execute("INSERT INTO redo VALUES (?)", [step])?;
         parent
@@ -212,8 +207,7 @@ impl WorkingCopy {
         db.execute("DELETE FROM redo WHERE step=?", [step])?;
         Some(step)
       };
-      record(db, base, &next, &delta)?;
-      advance(db, cursor, Some(step), actor, action, &delta)?;
+      advance(db, cursor, Some(step), actor, action, delta)?;
       Ok(next)
     })
   }
@@ -235,36 +229,8 @@ impl WorkingCopy {
       if !status.dirty {
         return Err(Error::Clean);
       }
-      let project: Uuid =
-        db.query_row("SELECT id FROM history.project WHERE single=1", [], |r| {
-          r.get(0)
-        })?;
-      if project != status.project {
-        return Err(Error::Unrelated);
-      }
-      let head: Uuid = db
-        .query_row(
-          "SELECT head FROM history.branches WHERE name=?",
-          [branch.as_str()],
-          |r| r.get(0),
-        )
-        .optional()?
-        .ok_or_else(|| Error::Branch(branch.clone()))?;
-      if head != status.base {
-        return Err(Error::BranchMoved {
-          branch: branch.clone(),
-          base: status.base,
-          head,
-        });
-      }
-      let body: String = db.query_row(
-        "SELECT body FROM history.revisions WHERE id=?",
-        [head],
-        |r| r.get(0),
-      )?;
-      if serde_json::from_str::<Project>(&body)? != *base {
-        return Err(Error::Invalid("base snapshot differs from its revision"));
-      }
+      let head = status.base;
+      check_history(db, status, base, branch, head)?;
       let id = Uuid::new_v4();
       let snapshot = serde_json::to_string(&current)?;
       db.execute(
@@ -297,15 +263,11 @@ impl WorkingCopy {
   ) -> Result<Snapshot> {
     let mut db = db::open(&self.path, db::WORKING, true)?;
     if let Some(history) = history {
-      db::attach_history(&db, &history.path)?;
+      db::attach_history(&db, &history.path, true)?;
     }
     let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
     let status = read_status(&tx)?;
-    if token != status.token {
-      return Err(Error::Stale {
-        current: status.token,
-      });
-    }
+    check_token(&status, token)?;
     let (base, current) = load(&tx)?;
     let project = run(&tx, &status, &base, current)?;
     let status = read_status(&tx)?;

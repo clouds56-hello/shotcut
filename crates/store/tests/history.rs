@@ -264,3 +264,275 @@ fn deleting_and_recreating_an_object_cannot_leave_an_unreadable_overlay() {
     removed.project
   );
 }
+
+fn author(work: &WorkingCopy, edits: &[Edit]) -> review_store::Snapshot {
+  work
+    .apply(work.status().unwrap().token, Agent, edits)
+    .unwrap()
+}
+
+fn publish_to(work: &WorkingCopy, h: &History, branch: &str) -> review_store::Snapshot {
+  work
+    .publish(
+      work.status().unwrap().token,
+      h,
+      &id(branch),
+      Agent,
+      "Move the film forward",
+    )
+    .unwrap()
+}
+
+fn at(work: &WorkingCopy, h: &History) -> review_store::RebaseTarget {
+  review_store::RebaseTarget {
+    token: work.status().unwrap().token,
+    branch: id("main"),
+    head: h.head(&id("main")).unwrap(),
+  }
+}
+
+#[test]
+fn update_is_undoable_offline_and_never_advances_a_branch() {
+  use review_store::Action;
+  let dir = tempdir().unwrap();
+  let root = dir.path();
+  let h = History::create(root.join("cut.review")).unwrap();
+  let a = h
+    .checkout(h.head(&id("main")).unwrap(), root.join("a.changes"))
+    .unwrap();
+  author(&a, &[create()]);
+  let original = publish_to(&a, &h, "main");
+  let b = h
+    .checkout(original.status.base, root.join("b.changes"))
+    .unwrap();
+  let mut object = original.project.get(&id("a")).unwrap().object.clone();
+  let Object::Media(ref mut image) = object else {
+    unreachable!()
+  };
+  image.path = "portrait.png".into();
+  image.folder = Some(id("card"));
+  let before = author(
+    &b,
+    &[Edit::Replace {
+      id: id("a"),
+      object,
+    }],
+  );
+  author(&a, &[rename("Final")]);
+  let head = publish_to(&a, &h, "main");
+  let history = h.info().unwrap();
+  let target = at(&b, &h);
+  let bytes = || ["cut.review", "b.changes"].map(|file| fs::read(root.join(file)).unwrap());
+  let old = bytes();
+  let plan = b.plan_rebase(&h, &target, &[]).unwrap();
+  assert_eq!(plan.working, before);
+  assert_eq!(plan.published, head.project);
+  assert_eq!(plan.result.unresolved, 0);
+  assert_eq!(old, bytes());
+  let after = b.rebase(&h, Human, &target, &[]).unwrap();
+  assert_eq!(after.project, plan.result.preview.unwrap());
+  assert_eq!(after.status.base, head.status.base);
+  assert!(after.status.dirty && after.status.can_undo && !after.status.can_redo);
+  assert_eq!(after.project.get(&id("a")).unwrap().name, "Final");
+  assert_eq!(
+    after.project.get(&id("a")).unwrap().object,
+    before.project.get(&id("a")).unwrap().object
+  );
+  assert_eq!(history, h.info().unwrap());
+  assert_eq!(old[0], bytes()[0]);
+  let event = b.events(before.status.generation).unwrap().pop().unwrap();
+  assert_eq!(
+    (event.actor, event.action, event.changed),
+    (Human, Action::Rebase, vec![id("a")])
+  );
+  let away = tempdir().unwrap();
+  fs::copy(root.join("b.changes"), away.path().join("only.changes")).unwrap();
+  let c = WorkingCopy::open(away.path().join("only.changes")).unwrap();
+  let back = c.undo(after.status.token, Human).unwrap();
+  assert_eq!(back.project, before.project);
+  assert_eq!(back.status.base, original.status.base);
+  assert!(back.status.dirty && back.status.can_undo && back.status.can_redo);
+  let first = c.undo(back.status.token, Human).unwrap();
+  assert!(!first.status.dirty && first.status.can_redo);
+  let again = c.redo(first.status.token, Agent).unwrap();
+  assert_eq!(again.project, before.project);
+  let last = c.redo(again.status.token, Agent).unwrap();
+  assert_eq!(last.project, after.project);
+  assert_eq!(last.status.base, head.status.base);
+  assert_eq!(b.state().unwrap(), after);
+  let final_state = publish_to(&b, &h, "main");
+  assert_eq!(
+    h.info().unwrap().revisions.last().unwrap().parent,
+    Some(head.status.base)
+  );
+  assert_eq!(h.revision(final_state.status.base).unwrap(), after.project);
+  assert_eq!(h.revision(original.status.base).unwrap(), original.project);
+}
+
+#[test]
+fn identical_content_can_advance_only_the_base_and_undo_that_step() {
+  let dir = tempdir().unwrap();
+  let root = dir.path();
+  let h = History::create(root.join("cut.review")).unwrap();
+  let base = h.head(&id("main")).unwrap();
+  let a = h.checkout(base, root.join("a.changes")).unwrap();
+  let b = h.checkout(base, root.join("b.changes")).unwrap();
+  author(&a, &[create()]);
+  author(&b, &[create()]);
+  let head = publish_to(&a, &h, "main");
+  let aligned = b.rebase(&h, Agent, &at(&b, &h), &[]).unwrap();
+  assert_eq!(aligned.project, head.project);
+  assert!(!aligned.status.dirty && aligned.status.can_undo);
+  assert!(b.events(1).unwrap()[0].changed.is_empty());
+  let old = b.undo(aligned.status.token, Human).unwrap();
+  assert_eq!(old.status.base, base);
+  assert!(old.status.dirty);
+  let new = b.redo(old.status.token, Agent).unwrap();
+  assert_eq!(new.status.base, head.status.base);
+  assert!(!new.status.dirty);
+  assert!(matches!(
+    b.rebase(&h, Human, &at(&b, &h), &[]),
+    Err(Error::UpToDate)
+  ));
+  let clean = h.checkout(base, root.join("clean.changes")).unwrap();
+  let advanced = clean.rebase(&h, Human, &at(&clean, &h), &[]).unwrap();
+  assert_eq!(advanced.project, head.project);
+  assert!(!advanced.status.dirty);
+  assert_eq!(
+    clean
+      .undo(advanced.status.token, Human)
+      .unwrap()
+      .status
+      .base,
+    base
+  );
+}
+
+#[test]
+fn stale_incomplete_and_divergent_updates_leave_both_documents_untouched() {
+  use review_core::{Resolution, Side};
+  let dir = tempdir().unwrap();
+  let root = dir.path();
+  let h = History::create(root.join("cut.review")).unwrap();
+  let base = h.head(&id("main")).unwrap();
+  let a = h.checkout(base, root.join("a.changes")).unwrap();
+  let b = h.checkout(base, root.join("b.changes")).unwrap();
+  author(&a, &[create(), rename("First")]);
+  let work = author(&b, &[create(), rename("Second")]);
+  publish_to(&a, &h, "main");
+  let t = at(&b, &h);
+  let bytes = || ["cut.review", "b.changes"].map(|file| fs::read(root.join(file)).unwrap());
+  let before = bytes();
+  let plan = b.plan_rebase(&h, &t, &[]).unwrap();
+  assert_eq!(plan.result.unresolved, 1);
+  assert!(matches!(
+    b.rebase(&h, Human, &t, &[]),
+    Err(Error::Unresolved(1))
+  ));
+  let choice = Resolution {
+    at: plan.result.changes[0].at.clone(),
+    take: Side::Working,
+  };
+  assert!(
+    b.rebase(&h, Human, &t, &[choice.clone(), choice.clone()])
+      .is_err()
+  );
+  assert_eq!(bytes(), before);
+  let choices = [choice];
+  author(&a, &[rename("Third")]);
+  publish_to(&a, &h, "main");
+  let before = bytes();
+  assert!(matches!(
+    b.rebase(&h, Human, &t, &choices),
+    Err(Error::BranchMoved { .. })
+  ));
+  assert!(matches!(
+    b.plan_rebase(&h, &t, &choices),
+    Err(Error::BranchMoved { .. })
+  ));
+  assert_eq!(bytes(), before);
+  let t = at(&b, &h);
+  let plan = b.plan_rebase(&h, &t, &choices).unwrap();
+  assert_eq!(plan.result.preview.unwrap(), work.project);
+  author(&b, &[rename("Fourth")]);
+  let before = bytes();
+  assert!(matches!(
+    b.rebase(&h, Human, &t, &choices),
+    Err(Error::Stale { .. })
+  ));
+  assert_eq!(bytes(), before);
+  h.branch(&id("other"), base).unwrap();
+  publish_to(&b, &h, "other");
+  let before = bytes();
+  assert!(matches!(
+    b.rebase(&h, Human, &at(&b, &h), &[]),
+    Err(Error::Diverged)
+  ));
+  let alien = History::create(root.join("alien.review")).unwrap();
+  assert!(matches!(
+    b.plan_rebase(&alien, &at(&b, &h), &[]),
+    Err(Error::Unrelated)
+  ));
+  assert_eq!(bytes(), before);
+}
+
+#[test]
+fn an_update_races_a_real_edit_and_rolls_back_an_interrupted_event() {
+  use std::sync::Barrier;
+  let dir = tempdir().unwrap();
+  let root = dir.path();
+  let h = History::create(root.join("film.review")).unwrap();
+  let from = h.head(&id("main")).unwrap();
+  let a = h.checkout(from, root.join("a.changes")).unwrap();
+  let path = root.join("b.changes");
+  let b = h.checkout(from, &path).unwrap();
+  author(&a, &[create()]);
+  publish_to(&a, &h, "main");
+  let target = at(&b, &h);
+  let history = h.info().unwrap();
+  let before = b.state().unwrap();
+  rusqlite::Connection::open(&path)
+    .unwrap()
+    .execute_batch(
+      "CREATE TRIGGER fail BEFORE INSERT ON events BEGIN SELECT RAISE(ABORT,'stop'); END;",
+    )
+    .unwrap();
+  let failure = b.rebase(&h, Human, &target, &[]).unwrap_err();
+  assert!(failure.to_string().contains("stop"), "{failure}");
+  assert_eq!(before, b.state().unwrap());
+  assert_eq!(history, h.info().unwrap());
+  assert!(b.events(0).unwrap().is_empty());
+  let db = rusqlite::Connection::open(&path).unwrap();
+  db.execute_batch("DROP TRIGGER fail").unwrap();
+  assert_eq!(
+    db.query_row("SELECT count(*) FROM steps", [], |r| r.get::<_, i64>(0))
+      .unwrap(),
+    0
+  );
+  drop(db);
+  let barrier = Barrier::new(2);
+  std::thread::scope(|threads| {
+    let update = threads.spawn(|| {
+      barrier.wait();
+      b.rebase(&h, Human, &target, &[])
+    });
+    let edit = threads.spawn(|| {
+      barrier.wait();
+      b.apply(target.token, Agent, &[create(), rename("Agent wins")])
+    });
+    let outcomes = [update.join().unwrap(), edit.join().unwrap()];
+    assert_eq!(
+      outcomes
+        .iter()
+        .filter(|s| matches!(s, Err(Error::Stale { .. })))
+        .count(),
+      1
+    );
+    assert_eq!(
+      outcomes.into_iter().find_map(Result::ok).unwrap(),
+      b.state().unwrap()
+    );
+    assert_eq!(b.events(0).unwrap().len(), 1);
+    assert_eq!(h.info().unwrap(), history);
+  });
+}

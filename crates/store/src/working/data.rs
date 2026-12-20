@@ -20,9 +20,13 @@ pub(super) fn read_status(db: &Connection) -> Result<Status> {
   )?)
 }
 
-pub(super) fn load(db: &Connection) -> Result<(Project, Project)> {
+pub(super) fn read_base(db: &Connection) -> Result<Project> {
   let body: String = db.query_row("SELECT snapshot FROM work WHERE single=1", [], |r| r.get(0))?;
-  let base: Project = serde_json::from_str(&body)?;
+  Ok(serde_json::from_str(&body)?)
+}
+
+pub(super) fn load(db: &Connection) -> Result<(Project, Project)> {
+  let base = read_base(db)?;
   let mut stmt = db.prepare("SELECT id,body FROM overlay ORDER BY id")?;
   let mut rows = stmt.query([])?;
   let mut edits = vec![];

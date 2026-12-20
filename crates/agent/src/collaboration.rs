@@ -1,0 +1,144 @@
+//! Headless comparisons use the exact same typed changes and guards as
+//! the native history inspector. Request one address for its shot links.
+use super::{Error, Origin, Result, Session};
+use review_core::{Address, ComponentChange, Project, Resolution};
+use review_store::RebaseTarget;
+use serde_json::{Value, json};
+use uuid::Uuid;
+
+pub(crate) struct Version {
+  pub project_id: Uuid,
+  pub base: Uuid,
+  pub project: Project,
+}
+
+impl Session {
+  pub(crate) fn read_version(&self, version: &Origin) -> Result<Version> {
+    Ok(match version {
+      Origin::Revision { revision } => {
+        let (project_id, project) = self.history()?.snapshot(*revision)?;
+        Version {
+          project_id,
+          base: *revision,
+          project,
+        }
+      }
+      Origin::Working { token } => {
+        let s = self.checked(*token)?;
+        Version {
+          project_id: s.status.project,
+          base: s.status.base,
+          project: s.project,
+        }
+      }
+      Origin::Base { token } => {
+        let (status, project) = self.work()?.recorded_base(*token)?;
+        Version {
+          project_id: status.project,
+          base: status.base,
+          project,
+        }
+      }
+      Origin::Rebase {
+        target,
+        resolutions,
+      } => {
+        let plan = self
+          .work()?
+          .plan_rebase(&self.history()?, target, resolutions)?;
+        let project_id = plan.working.status.project;
+        Version {
+          project_id,
+          base: target.head,
+          project: plan.into_preview()?,
+        }
+      }
+    })
+  }
+
+  pub(crate) fn describe_changes(
+    &self,
+    from: &Origin,
+    to: &Origin,
+    focus: Option<&Address>,
+  ) -> Result<Value> {
+    let a = self.read_version(from)?;
+    let b = self.read_version(to)?;
+    if a.project_id != b.project_id {
+      return Err(review_store::Error::Unrelated.into());
+    }
+    let changes = a.project.component_changes(&b.project);
+    let uses = match focus {
+      None => None,
+      Some(at) => {
+        check_focus(&changes, at)?;
+        Some(json!({"before":a.project.component_uses(at)?,"after":b.project.component_uses(at)?}))
+      }
+    };
+    let items = changes
+      .iter()
+      .map(|c| {
+        json!({
+          "at":c.at,"label":c.at.part.label(),"name":name(&b.project,&a.project,&c.at),
+          "before":c.base,"after":c.working
+        })
+      })
+      .collect::<Vec<_>>();
+    Ok(json!({"from":from,"to":to,"changes":items,"uses":uses}))
+  }
+
+  pub(crate) fn inspect_rebase(
+    &self,
+    target: &RebaseTarget,
+    resolutions: &[Resolution],
+    focus: Option<&Address>,
+  ) -> Result<Value> {
+    let plan = self
+      .work()?
+      .plan_rebase(&self.history()?, target, resolutions)?;
+    let result = &plan.result;
+    let work = &plan.working.project;
+    let head = &plan.published;
+    let uses = match focus {
+      None => None,
+      Some(at) => {
+        check_focus(&result.changes, at)?;
+        Some(json!({
+          "working":work.component_uses(at)?,"published":head.component_uses(at)?,
+          "combined":result.preview.as_ref().map(|p|p.component_uses(at)).transpose()?
+        }))
+      }
+    };
+    let items = result
+      .changes
+      .iter()
+      .map(|c| {
+        let mut item = json!(c);
+        item["label"] = json!(c.at.part.label());
+        item["name"] = json!(name(work, head, &c.at));
+        item
+      })
+      .collect::<Vec<_>>();
+    Ok(json!({
+      "target":target,"base":plan.working.status.base,
+      "ready":result.preview.is_some(),"unresolved":result.unresolved,"problem":result.problem,
+      "changes":items,"uses":uses,
+    }))
+  }
+}
+
+fn name<'a>(first: &'a Project, other: &'a Project, at: &'a Address) -> &'a str {
+  first
+    .get(&at.object)
+    .or_else(|_| other.get(&at.object))
+    .map_or(at.object.as_str(), |e| &e.name)
+}
+
+fn check_focus(changes: &[ComponentChange], at: &Address) -> Result<()> {
+  if !changes.iter().any(|c| c.at == *at) {
+    return Err(Error::Invalid(
+      "focus must name a change in this comparison",
+    ));
+  }
+  Ok(())
+}

@@ -50,6 +50,14 @@ impl From<Result<Value>> for Response {
             json!({"code":"branch_moved","branch":branch,"base":base,"head":head})
           }
           Error::Store(Store::Unrelated) => json!({"code":"wrong_project"}),
+          Error::Store(Store::Diverged) => json!({"code":"diverged_history"}),
+          Error::Store(Store::UpToDate) => json!({"code":"already_current"}),
+          Error::Store(Store::Unresolved(remaining)) => {
+            json!({"code":"unresolved_conflicts","remaining":remaining})
+          }
+          Error::Store(Store::Incompatible(reason)) => {
+            json!({"code":"incompatible_changes","reason":reason})
+          }
           Error::Store(Store::Clean) => json!({"code":"no_changes"}),
           Error::Store(Store::NoStep(_)) => json!({"code":"no_step"}),
           Error::Store(Store::Edit(_)) | Error::Edit(_) => json!({"code":"invalid_edit"}),

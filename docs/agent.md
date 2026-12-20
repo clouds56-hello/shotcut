@@ -51,6 +51,9 @@ The example exercises an offline image reference. Frame evaluation returns a ren
 | `pose` | `scene`, `at` | Read authored, animated and resolved transforms, cue times and constraint lines at this scene time |
 | `frame`, `picture` | `sequence` or `shot`, plus `at` | Evaluate a sequence frame or a shot at local time |
 | `diff` | optional `revision` | Changes from the selected revision or working base to the current state |
+| `describe_changes` | `from`, `to`, optional `focus` | Inspect component differences and their shot occurrences |
+| `plan_rebase` | `target`, optional `resolutions` and `focus` | Preview an update and report conflicts or validation problems |
+| `rebase` | `target`, optional `resolutions` | Apply exactly one reviewed update to the working file |
 | `apply` | `token`, `edits` | Apply an ordered batch and return the new status |
 | `undo`, `redo` | `token` | Move one batch through persistent local history |
 | `restore` | `token`, `revision`, `objects` | Restore specified object IDs as an undoable batch |
@@ -69,6 +72,31 @@ The [typed edits](../crates/core/src/edit.rs) include `create`, `replace`, `rena
 Every accepted write rotates the working token. On `stale_working_copy`, read the current state and reconcile the changes before retrying. On `branch_moved`, the working file is intact. An explicit branch from its base can receive the alternative. After a timeout, read status and events to learn whether the operation took effect.
 
 On macOS, `--socket PATH` addresses a running server instead of local file arguments. Use a private directory with mode 0700, an unused socket name and a path without symbolic links. The server accepts one newline-delimited JSON request per connection, limits it to 16 MiB and checks the peer. Large media and preview frames stay out of JSON.
+
+## Compare edits and update a working base
+
+Use `status` to read the current working `token` and `base`. Use `history` to read the full UUID under `branches`. The examples below use placeholders for those UUIDs. Keep them unchanged throughout a review. A new token or published head requires a fresh review.
+
+```json
+{"op":"describe_changes","from":{"kind":"base","token":"TOKEN"},"to":{"kind":"working","token":"TOKEN"}}
+{"op":"plan_rebase","target":{"token":"TOKEN","branch":"main","head":"HEAD"}}
+```
+
+An address names an `object`, an optional local `item` and a `part`. Each item belongs to a single component namespace, so the same ID on a light and a layer is unambiguous. A plan includes the shared base ID, bounded descriptions of each value and the origin of each change. `working`, `published` and `both` apply automatically. `conflict` needs one explicit resolution. A conflict about order chooses which ordering takes precedence and keeps both editors' new items. Removing a member while the other author moves or edits it requires a separate choice. A source and its trim form one component. Ordered post effects and rig constraints are each reviewed as a unit.
+
+For example, if both editors changed the same shot camera, use the address returned for that conflict. Add `focus` to see the affected sequences, placements, active ranges and paths in each state. These links include a shared scene used by several shots. They describe authored use, including hidden layers.
+
+```json
+{"op":"plan_rebase","target":{"token":"TOKEN","branch":"main","head":"HEAD"},"focus":{"object":"passing","part":"camera"},"resolutions":[{"at":{"object":"passing","part":"camera"},"take":"working"}]}
+{"op":"render_frame","sequence":"film","at":{"ticks":4,"scale":1},"from":{"kind":"rebase","target":{"token":"TOKEN","branch":"main","head":"HEAD"},"resolutions":[{"at":{"object":"passing","part":"camera"},"take":"working"}]}}
+{"op":"rebase","target":{"token":"TOKEN","branch":"main","head":"HEAD"},"resolutions":[{"at":{"object":"passing","part":"camera"},"take":"working"}]}
+```
+
+The choices are `working` and `published`. Supply the complete set of choices so far at each step. Duplicate or unrelated choices fail. A proposal is ready only when `unresolved` is zero and `problem` is null. Independent changes can produce an invalid graph, for example a new shot pointing to a deleted input. Repair that dependency in a normal edit before replanning or publish the alternative on a separate branch.
+
+Use `--output` and `--media-root` for a rendered preview. `describe_changes`, `render_frame` and `export` accept the same `working`, `base`, `revision` and `rebase` selectors. The base stored with a working token is available without the project file. Previewing and inspecting never write to the working file. A successful `rebase` changes the working base and records one undoable step. Its event lists the IDs whose working content actually changed, so a base-only update may have an empty list. Undo and redo work on the detached file. `publish` remains a separate transaction.
+
+The selected branch must descend from the working base in the same project. `diverged_history` and `already_current` leave the working file alone. `stale_working_copy` and `branch_moved` require a new comparison. Never retry an old set of choices against different inputs without review. See the [two-author example](../crates/agent/tests/collaboration.rs).
 
 ## Animate a subject and track a point
 

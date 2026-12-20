@@ -207,3 +207,83 @@ impl Trace<'_> {
     Ok(())
   }
 }
+
+impl Project {
+  /// Find the actual review destinations for one changed component. A
+  /// nested layer may only be present for part of an enclosing shot.
+  pub fn component_uses(&self, at: &crate::Address) -> Result<Vec<Occurrence>, Error> {
+    use crate::Part;
+    let Ok(entry) = self.get(&at.object) else {
+      return Ok(vec![]);
+    };
+    if let Object::Sequence(s) = &entry.object {
+      if matches!(
+        at.part,
+        Part::Sound | Part::SoundInput | Part::Gain | Part::AudioOrder
+      ) {
+        return Ok(
+          s.audio
+            .iter()
+            .filter(|sound| at.item.as_ref().is_none_or(|i| i == &sound.id))
+            .map(|sound| Occurrence {
+              sequence: at.object.clone(),
+              placement: sound.id.clone(),
+              shot: None,
+              post: None,
+              layers: vec![],
+              binding: None,
+              span: sound.span,
+              offset: sound.offset,
+              enabled: true,
+            })
+            .collect(),
+        );
+      }
+      return Ok(
+        self
+          .cuts(&at.object)?
+          .into_iter()
+          .filter(|c| at.item.as_ref().is_none_or(|i| i == &c.placement))
+          .map(|mut cut| {
+            if at.part == Part::Transition
+              && let Some(t) = cut.transition
+            {
+              cut.span.duration = t.duration;
+            }
+            Occurrence {
+              sequence: at.object.clone(),
+              placement: cut.placement,
+              shot: Some(cut.shot),
+              post: None,
+              layers: vec![],
+              binding: None,
+              span: cut.span,
+              offset: Time::ZERO,
+              enabled: true,
+            }
+          })
+          .collect(),
+      );
+    }
+    let uses = self.occurrences(&at.object)?;
+    if let Some(item) = &at.item
+      && at.part != Part::Light
+      && let Some(stage) = entry.object.stage()
+    {
+      let Some(layer) = stage.layers.iter().find(|l| &l.id == item) else {
+        return Ok(vec![]);
+      };
+      let mut found = vec![];
+      for usage in uses {
+        if let Some(mut destination) = usage.intersect(layer.span)? {
+          destination.layers.push(layer.id.clone());
+          destination.enabled &= layer.visible;
+          destination.offset = destination.offset.plus(layer.offset)?;
+          found.push(destination);
+        }
+      }
+      return Ok(found);
+    }
+    Ok(uses)
+  }
+}

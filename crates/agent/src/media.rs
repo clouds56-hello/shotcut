@@ -25,11 +25,23 @@ pub struct ImportItem {
   pub folder: Option<Id>,
 }
 
-#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Origin {
-  Working { token: Uuid },
-  Revision { revision: Uuid },
+  Working {
+    token: Uuid,
+  },
+  Revision {
+    revision: Uuid,
+  },
+  Base {
+    token: Uuid,
+  },
+  Rebase {
+    target: review_store::RebaseTarget,
+    #[serde(default)]
+    resolutions: Vec<review_core::Resolution>,
+  },
 }
 
 fn source<'a>(project: &'a Project, id: &Id) -> Result<&'a Media> {
@@ -229,14 +241,13 @@ impl Session {
         "use .png for render_frame or .mp4 for export",
       ));
     }
-    let (project, revision) = match from {
-      Origin::Working { token } => {
-        let state = self.checked(token)?;
-        (state.project, state.status.base)
-      }
-      Origin::Revision { revision } => (self.history()?.revision(revision)?, revision),
-    };
-    let root = self.root_for(matches!(from, Origin::Revision { .. }))?;
+    let version = self.read_version(&from)?;
+    let revision = version.base;
+    let project = version.project;
+    let root = self
+      .folder_store(version.project_id)
+      .load()?
+      .bind(self.primary_root()?);
     let result = if let Some(at) = at {
       let pixels = Engine::new(root)?.pixels(&project, sequence, at)?;
       save_png(&pixels, target)?;

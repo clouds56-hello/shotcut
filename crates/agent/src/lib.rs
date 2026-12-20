@@ -8,6 +8,7 @@ use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 use uuid::Uuid;
 
+mod collaboration;
 mod folders;
 pub use folders::{FolderCheck, FolderStore, FolderSummary, Folders, default_locations};
 mod media;
@@ -143,6 +144,22 @@ pub enum Request {
     shot: Id,
     at: Time,
     revision: Option<Uuid>,
+  },
+  DescribeChanges {
+    from: Origin,
+    to: Origin,
+    focus: Option<review_core::Address>,
+  },
+  PlanRebase {
+    target: review_store::RebaseTarget,
+    #[serde(default)]
+    resolutions: Vec<review_core::Resolution>,
+    focus: Option<review_core::Address>,
+  },
+  Rebase {
+    target: review_store::RebaseTarget,
+    #[serde(default)]
+    resolutions: Vec<review_core::Resolution>,
   },
   Diff {
     revision: Option<Uuid>,
@@ -351,6 +368,21 @@ impl Session {
         revision,
       } => value(self.snapshot(revision)?.scene_pose(&scene, at)?),
       Picture { shot, at, revision } => value(self.snapshot(revision)?.picture(&shot, at)?),
+      DescribeChanges { from, to, focus } => self.describe_changes(&from, &to, focus.as_ref()),
+      PlanRebase {
+        target,
+        resolutions,
+        focus,
+      } => self.inspect_rebase(&target, &resolutions, focus.as_ref()),
+      Rebase {
+        target,
+        resolutions,
+      } => value(
+        self
+          .work()?
+          .rebase(&self.history()?, actor, &target, &resolutions)?
+          .status,
+      ),
       Diff { revision: None } => value(self.work()?.changes()?),
       Diff { revision: Some(at) } => value(self.work()?.history_diff(&self.history()?, at)?),
       Apply { token, edits } => value(self.work()?.apply(token, actor, &edits)?.status),

@@ -79,6 +79,15 @@ A working file may start at any revision. Alternatives can coexist, travel indep
 
 Clients read a state token and submit a typed batch against it. Validate the resulting graph as a unit. A failed or stale batch leaves no changes. Changes identify the affected objects and new token. A disconnected client can resynchronize from a complete snapshot. The agent can edit without navigating the viewer. Changes update affected pictures, usage and inspectors in place. Preserve the user's active project, shot and time when possible. Never seize focus or switch pages for a background edit. Only editing operations require agent parity.
 
+### Reconciliation and view consistency
+
+Separate a working alternative from the branch it follows. A plan compares the portable base, the current working snapshot and a nominated published head. Its address includes the branch, head and working token. Read and combine these states without mutating either file. Applying recomputes the plan with both guards checked in one transaction. A successful update advances the working base, keeps unshared changes in the working file and records an undoable step. Publication remains explicit.
+
+Compare domain components at stable object and layer IDs. A shot trim travels with its source. A material can change independently of motion on the same layer. Resolve competing edits to a component by choosing its working or published value. A stale choice, duplicate address or unresolved conflict prevents a write. Components that look independent can combine into a broken graph. Validate the result with normal project validation and explain any blocker. An alternative branch remains available without changing bases.
+
+Keep comparisons tied to the two snapshots actually shown, a useful principle from V1's `drafts/versions/changes.rs`. V2 addresses a change by project object, component and occurrence. Frame comparisons retain exact source time through the composition. A frozen alternative can remain under review while the live working side advances. If either input to an update changes, the preview must show its status and require a fresh plan before applying. The headless and native interfaces use the same comparison, validation and change log.
+
+
 ### Media outside the project folder
 
 Reference external originals in place. The project and each working file keep a portable folder identifier and relative source path. Absolute folder locations belong to the local machine. Keep a separate mapping for each project. Opening history, finding files and changing an existing local mapping do not add a working edit. A new import is one explicit transaction. Selecting a file never copies or moves it. Never guess the source from the file name.

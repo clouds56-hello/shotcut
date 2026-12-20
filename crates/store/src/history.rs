@@ -114,7 +114,7 @@ impl History {
     Ok(self.snapshot(at)?.1)
   }
 
-  pub(crate) fn snapshot(&self, at: Uuid) -> Result<(Uuid, Project)> {
+  pub fn snapshot(&self, at: Uuid) -> Result<(Uuid, Project)> {
     let db = db::open(&self.path, db::HISTORY, false)?;
     let (project, body): (Uuid, String) = db
       .query_row(

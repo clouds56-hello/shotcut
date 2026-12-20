@@ -5,7 +5,7 @@ mod db;
 mod history;
 mod working;
 pub use history::{History, HistoryInfo, Revision};
-pub use working::{Action, Event, Snapshot, Status, WorkingCopy};
+pub use working::{Action, Event, RebasePlan, RebaseTarget, Snapshot, Status, WorkingCopy};
 
 use review_core::Id;
 use rusqlite::types::{FromSql, FromSqlError, FromSqlResult, ToSql, ToSqlOutput, ValueRef};
@@ -32,6 +32,14 @@ pub enum Error {
   Unrelated,
   #[error("no changes to publish")]
   Clean,
+  #[error("already based on this revision")]
+  UpToDate,
+  #[error("the branch does not descend from this base, compare it or publish to another branch")]
+  Diverged,
+  #[error("choose a side for each of the {0} remaining conflicts")]
+  Unresolved(usize),
+  #[error("the combined edit is invalid: {0}")]
+  Incompatible(String),
   #[error("nothing to {0}")]
   NoStep(&'static str),
   #[error("unknown revision {0}")]

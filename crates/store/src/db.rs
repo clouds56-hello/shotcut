@@ -64,12 +64,12 @@ pub fn open(path: &Path, kind: i32, write: bool) -> Result<Connection> {
   Ok(db)
 }
 
-pub fn attach_history(db: &Connection, path: &Path) -> Result<()> {
+pub fn attach_history(db: &Connection, path: &Path, write: bool) -> Result<()> {
   let location = path
     .to_str()
     .ok_or(Error::Invalid("the project path must be UTF-8"))?;
   db.execute("ATTACH DATABASE ? AS history", [location])?;
-  check(db, "history", HISTORY, true)
+  check(db, "history", HISTORY, write)
 }
 
 fn check(db: &Connection, schema: &'static str, kind: i32, write: bool) -> Result<()> {
