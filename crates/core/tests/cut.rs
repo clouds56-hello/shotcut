@@ -1,0 +1,164 @@
+use review_core::*;
+use serde_json::json;
+
+fn id(name: &str) -> Id {
+  name.parse().unwrap()
+}
+
+fn room() -> Project {
+  let edits = json!([
+    {"op":"create","id":"film","name":"Film","object":{
+      "kind":"sequence","size":{"width":640,"height":360},"frame_duration":{"ticks":1,"scale":25},
+      "shots":[{"id":"one","shot":"intro"},{"id":"two","shot":"wide"},{"id":"three","shot":"detail"}],
+      "audio":[{"id":"score","source":"song","span":{"start":{"ticks":0,"scale":1},"duration":{"ticks":6,"scale":1}}}]
+    }},
+    {"op":"create","id":"intro","name":"Intro","object":{"kind":"shot","source":"turn","size":{"width":640,"height":360},"duration":{"ticks":2,"scale":1}}},
+    {"op":"create","id":"wide","name":"Wide","object":{"kind":"shot","source":"room","size":{"width":640,"height":360},"duration":{"ticks":2,"scale":1}}},
+    {"op":"create","id":"detail","name":"Detail","object":{"kind":"shot","source":"room","size":{"width":640,"height":360},"duration":{"ticks":2,"scale":1},"camera":{"zoom":2.0}}},
+    {"op":"create","id":"room","name":"Room","object":{"kind":"scene_2d","size":{"width":640,"height":360},"duration":{"ticks":2,"scale":1},"layers":[
+      {"id":"shelf","source":"art","span":{"start":{"ticks":0,"scale":1},"duration":{"ticks":2,"scale":1}},"transform":{"width":100,"height":50}}
+    ]}},
+    {"op":"create","id":"turn","name":"Selection","object":{"kind":"clip","source":"video","span":{"start":{"ticks":3,"scale":2},"duration":{"ticks":2,"scale":1}}}},
+    {"op":"create","id":"video","name":"Camera","object":{"kind":"media","path":"source.mov","media":{"kind":"video","size":{"width":1280,"height":720},"duration":{"ticks":4,"scale":1}}}},
+    {"op":"create","id":"art","name":"Shelf","object":{"kind":"media","path":"shelf.png","media":{"kind":"image","size":{"width":100,"height":50}}}},
+    {"op":"create","id":"song","name":"Music","object":{"kind":"media","path":"song.wav","media":{"kind":"audio","duration":{"ticks":6,"scale":1}}}}
+  ]);
+  Project::default()
+    .edit(&serde_json::from_value::<Vec<Edit>>(edits).unwrap())
+    .unwrap()
+}
+
+#[test]
+fn a_real_cut_has_independent_clocks_and_no_implicit_video_layer() {
+  let project = room();
+  let at = |t| project.frame(&id("film"), Time::millis(t)).unwrap();
+  let last = at(1999);
+  assert_eq!(last.placement, id("one"));
+  assert_eq!(last.picture.sources()[0].at, Time::millis(3499));
+  assert_eq!(last.picture.sources()[0].clip, Some(id("turn")));
+  let wide = at(2000);
+  assert_eq!(wide.placement, id("two"));
+  assert_eq!(wide.picture.at, Time::ZERO);
+  assert_eq!(wide.picture.sources().len(), 1);
+  assert_eq!(wide.picture.sources()[0].media, id("art"));
+  assert_eq!(wide.audio[0].input.at, Time::seconds(2));
+  assert_eq!(at(4000).picture.camera.zoom, 2.0);
+  assert!(project.frame(&id("film"), Time::seconds(6)).is_err());
+}
+
+fn batch(value: serde_json::Value) -> Vec<Edit> {
+  serde_json::from_value(value).unwrap()
+}
+
+#[test]
+fn shared_space_and_independent_cameras_have_distinct_edit_scopes() {
+  let base = room();
+  let moved=base.edit(&batch(json!([
+    {"op":"set_transform","id":"room","layer":"shelf","transform":{"x":20,"width":100,"height":50}}
+  ]))).unwrap();
+  let camera=moved.edit(&batch(json!([
+    {"op":"set_camera","id":"detail","camera":{"x":20,"zoom":3.0,"projection":{"kind":"perspective","distance":500}}}
+  ]))).unwrap();
+  let picture = |p: &Project, name: &str| p.picture(&id(name), Time::ZERO).unwrap();
+  for name in ["wide", "detail"] {
+    assert_ne!(picture(&base, name), picture(&moved, name));
+    assert_eq!(
+      picture(&moved, name).content,
+      picture(&camera, name).content
+    );
+  }
+  assert_eq!(picture(&base, "intro"), picture(&camera, "intro"));
+  assert_eq!(picture(&moved, "wide"), picture(&camera, "wide"));
+  assert_ne!(picture(&moved, "detail"), picture(&camera, "detail"));
+  assert_eq!(camera.users(&id("room")), vec![&id("detail"), &id("wide")]);
+  assert_eq!(camera.diff(&base).len(), 2);
+  let restore = camera.restore(&id("detail"), Some(base.get(&id("detail")).unwrap()));
+  assert_eq!(camera.edit(&restore).unwrap(), moved);
+  let reordered = camera
+    .edit(&batch(json!([
+      {"op":"reorder","id":"film","order":["three","one","two"]}
+    ])))
+    .unwrap();
+  let cuts = reordered.cuts(&id("film")).unwrap();
+  assert_eq!(cuts[0].placement, id("three"));
+  assert_eq!(cuts[0].shot, id("detail"));
+  assert_eq!(cuts[1].span.start, Time::seconds(2));
+  assert_eq!(
+    reordered.frame(&id("film"), Time::ZERO).unwrap().picture,
+    picture(&camera, "detail")
+  );
+  assert_eq!(
+    serde_json::from_slice::<Project>(&serde_json::to_vec(&reordered).unwrap()).unwrap(),
+    reordered
+  );
+}
+
+#[test]
+fn a_filmed_clip_keeps_its_camera_and_clock_and_cannot_reference_itself() {
+  let base = room();
+  let clip = json!({"op":"create","id":"insert","name":"Filmed","object":{
+    "kind":"clip","source":"detail","span":{"start":{"ticks":1,"scale":2},"duration":{"ticks":1,"scale":1}}
+  }});
+  let shot = |source: &str| {
+    json!({"op":"replace","id":source,"object":{
+      "kind":"shot","source":"insert","size":{"width":640,"height":360},"duration":{"ticks":1,"scale":1}
+    }})
+  };
+  let filmed = base
+    .edit(&batch(
+      json!([clip,shot("intro"),{"op":"replace","id":"film","object":{
+        "kind":"sequence","size":{"width":640,"height":360},"frame_duration":{"ticks":1,"scale":25},
+        "shots":[{"id":"one","shot":"intro"}]
+      }}]),
+    ))
+    .unwrap();
+  let picture = filmed.picture(&id("intro"), Time::millis(250)).unwrap();
+  let Content::Filmed { picture: inner, .. } = picture.content else {
+    panic!("lost filmed input")
+  };
+  assert_eq!(
+    *inner,
+    base.picture(&id("detail"), Time::millis(750)).unwrap()
+  );
+  let err = base
+    .edit(&batch(json!([clip, shot("detail")])))
+    .unwrap_err();
+  assert!(
+    matches!(err,Error::Cycle(ref path) if path.contains("detail") && path.contains("insert"))
+  );
+}
+
+#[test]
+fn invalid_batches_never_leak_partial_edits() {
+  let base = room();
+  let original = serde_json::to_vec(&base).unwrap();
+  for edit in [
+    json!({"op":"remove","id":"video"}),
+    json!({"op":"reorder","id":"film","order":["one","one","three"]}),
+    json!({"op":"set_camera","id":"room","camera":{"zoom":2}}),
+    json!({"op":"set_camera","id":"wide","camera":{"zoom":0}}),
+    json!({"op":"replace","id":"intro","object":{"kind":"shot","source":"song","size":{"width":2,"height":2},"duration":{"ticks":2,"scale":1}}}),
+    json!({"op":"replace","id":"turn","object":{"kind":"clip","source":"video","span":{"start":{"ticks":3,"scale":1},"duration":{"ticks":2,"scale":1}}}}),
+    json!({"op":"replace","id":"art","object":{"kind":"media","path":"../bad.png","media":{"kind":"image","size":{"width":2,"height":2}}}}),
+  ] {
+    let edits = batch(json!([{"op":"rename","id":"film","name":"Changed"},edit]));
+    assert!(base.edit(&edits).is_err(), "{edit}");
+    assert_eq!(serde_json::to_vec(&base).unwrap(), original);
+  }
+  let mut value = serde_json::to_value(&base).unwrap();
+  value["objects"]["room"]["object"]["camera"] = json!({"zoom":2});
+  assert!(serde_json::from_value::<Project>(value).is_err());
+  assert!(serde_json::from_str::<Project>(r#"{"objects":{}}"#).is_ok());
+}
+
+#[test]
+fn invalid_reload_or_duplicate_identity_is_rejected() {
+  let duplicate = r#"{"objects":{
+    "a":{"name":"First","object":{"kind":"media","path":"a.png","media":{"kind":"image","size":{"width":8,"height":8}}}},
+    "a":{"name":"Last","object":{"kind":"media","path":"a.png","media":{"kind":"image","size":{"width":8,"height":8}}}}
+  }}"#;
+  assert!(serde_json::from_str::<Project>(duplicate).is_err());
+  let mut value = serde_json::to_value(room()).unwrap();
+  value["objects"]["intro"]["object"]["source"] = json!("absent");
+  assert!(serde_json::from_value::<Project>(value).is_err());
+}

@@ -1,0 +1,304 @@
+use crate::{Span, Time};
+use serde::{Deserialize, Serialize};
+use std::{collections::BTreeMap, fmt, str::FromStr, sync::Arc};
+
+/// IDs are opaque and stable. Project objects share one namespace. Items
+/// inside a scene or sequence have a separate namespace local to their owner.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(try_from = "String")]
+pub struct Id(String);
+
+impl FromStr for Id {
+  type Err = &'static str;
+  fn from_str(value: &str) -> Result<Self, Self::Err> {
+    Self::try_from(value.to_owned())
+  }
+}
+
+impl TryFrom<String> for Id {
+  type Error = &'static str;
+  fn try_from(value: String) -> Result<Self, Self::Error> {
+    if value.is_empty()
+      || value.len() > 128
+      || !value
+        .bytes()
+        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
+    {
+      return Err("an ID needs 1 to 128 ASCII letters, digits, underscores or hyphens");
+    }
+    Ok(Self(value))
+  }
+}
+
+impl Id {
+  pub fn as_str(&self) -> &str {
+    &self.0
+  }
+}
+
+impl fmt::Display for Id {
+  fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+    f.write_str(self.as_str())
+  }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(try_from = "Document")]
+pub struct Project {
+  pub(crate) objects: BTreeMap<Id, Arc<Entry>>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Document {
+  #[serde(deserialize_with = "unique_objects")]
+  objects: BTreeMap<Id, Arc<Entry>>,
+}
+
+fn unique_objects<'de, D: serde::Deserializer<'de>>(
+  de: D,
+) -> Result<BTreeMap<Id, Arc<Entry>>, D::Error> {
+  struct Objects;
+  impl<'de> serde::de::Visitor<'de> for Objects {
+    type Value = BTreeMap<Id, Arc<Entry>>;
+    fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+      f.write_str("a map of unique project object IDs")
+    }
+    fn visit_map<A: serde::de::MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+      let mut out = BTreeMap::new();
+      while let Some(id) = map.next_key::<Id>()? {
+        if out.contains_key(&id) {
+          return Err(serde::de::Error::custom(format!("duplicate ID '{id}'")));
+        }
+        out.insert(id, map.next_value()?);
+      }
+      Ok(out)
+    }
+  }
+  de.deserialize_map(Objects)
+}
+
+impl TryFrom<Document> for Project {
+  type Error = crate::Error;
+  fn try_from(doc: Document) -> Result<Self, Self::Error> {
+    let result = Self {
+      objects: doc.objects,
+    };
+    result.validate()?;
+    Ok(result)
+  }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Entry {
+  pub name: String,
+  pub object: Object,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Object {
+  Media(Media),
+  Clip(Clip),
+  #[serde(rename = "scene_2d")]
+  Scene2D(Scene2D),
+  Shot(Shot),
+  Sequence(Sequence),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Size {
+  pub width: u32,
+  pub height: u32,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Media {
+  /// Portable, relative locator. Each client resolves a local media root.
+  pub path: String,
+  pub media: MediaKind,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum MediaKind {
+  Video {
+    size: Size,
+    duration: Time,
+    #[serde(default)]
+    has_audio: bool,
+  },
+  Image {
+    size: Size,
+  },
+  Audio {
+    duration: Time,
+  },
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Clip {
+  /// A recording, sound, still or virtual shot render.
+  pub source: Id,
+  pub span: Span,
+  #[serde(default)]
+  pub description: String,
+  #[serde(default)]
+  pub moments: Vec<Moment>,
+  #[serde(default)]
+  pub image_quality: Option<u8>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Moment {
+  /// Time within the selection.
+  pub at: Time,
+  pub text: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Scene2D {
+  pub size: Size,
+  pub duration: Time,
+  pub layers: Vec<Layer>,
+}
+
+fn one() -> f64 {
+  1.
+}
+fn enabled() -> bool {
+  true
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Layer {
+  pub id: Id,
+  pub source: Id,
+  pub span: Span,
+  #[serde(default)]
+  pub offset: Time,
+  pub transform: Transform,
+  #[serde(default = "one")]
+  pub opacity: f64,
+  #[serde(default = "enabled")]
+  pub visible: bool,
+}
+
+/// Coordinates are in canvas pixels from the center. X points right, Y down
+/// and positive Z toward the camera. Rotation is clockwise in degrees.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Transform {
+  #[serde(default)]
+  pub x: f64,
+  #[serde(default)]
+  pub y: f64,
+  #[serde(default)]
+  pub z: f64,
+  pub width: f64,
+  pub height: f64,
+  #[serde(default)]
+  pub rotation: f64,
+}
+
+impl Transform {
+  pub fn full(size: Size) -> Self {
+    Self {
+      x: 0.,
+      y: 0.,
+      z: 0.,
+      width: size.width.into(),
+      height: size.height.into(),
+      rotation: 0.,
+    }
+  }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Shot {
+  pub source: Id,
+  pub size: Size,
+  #[serde(default)]
+  pub offset: Time,
+  pub duration: Time,
+  #[serde(default)]
+  pub camera: Camera,
+  #[serde(default)]
+  pub post: Vec<Effect>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Camera {
+  pub x: f64,
+  pub y: f64,
+  pub zoom: f64,
+  pub roll: f64,
+  pub projection: Projection,
+}
+
+impl Default for Camera {
+  fn default() -> Self {
+    Self {
+      x: 0.,
+      y: 0.,
+      zoom: 1.,
+      roll: 0.,
+      projection: Projection::Orthographic,
+    }
+  }
+}
+
+#[derive(Clone, Copy, Default, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Projection {
+  #[default]
+  Orthographic,
+  Perspective {
+    distance: f64,
+  },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Effect {
+  Exposure { stops: f64 },
+  Saturation { amount: f64 },
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Sequence {
+  pub size: Size,
+  pub frame_duration: Time,
+  pub shots: Vec<Placement>,
+  #[serde(default)]
+  pub audio: Vec<Sound>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Placement {
+  pub id: Id,
+  pub shot: Id,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Sound {
+  pub id: Id,
+  pub source: Id,
+  pub span: Span,
+  #[serde(default)]
+  pub offset: Time,
+  #[serde(default = "one")]
+  pub gain: f64,
+}

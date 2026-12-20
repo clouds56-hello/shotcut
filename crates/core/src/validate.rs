@@ -1,0 +1,282 @@
+use crate::*;
+use std::collections::{BTreeMap, BTreeSet};
+
+const MAX_DEPTH: usize = 64;
+const SPACE_LIMIT: f64 = 1e7;
+
+impl Object {
+  pub fn references(&self) -> Vec<&Id> {
+    match self {
+      Self::Media(_) => vec![],
+      Self::Clip(c) => vec![&c.source],
+      Self::Scene2D(s) => s.layers.iter().map(|l| &l.source).collect(),
+      Self::Shot(s) => vec![&s.source],
+      Self::Sequence(s) => s
+        .shots
+        .iter()
+        .map(|p| &p.shot)
+        .chain(s.audio.iter().map(|p| &p.source))
+        .collect(),
+    }
+  }
+}
+
+impl Project {
+  pub(crate) fn validate(&self) -> Result<(), Error> {
+    let mut depths = BTreeMap::new();
+    for (id, e) in self.entries() {
+      ensure(id, !e.name.trim().is_empty(), "empty object name")?;
+      self.visit(id, &mut vec![], &mut depths)?;
+    }
+    for (id, e) in self.entries() {
+      self.validate_object(id, &e.object)?;
+    }
+    Ok(())
+  }
+
+  /// Follow identity across scene instances and flattened shot clips. Memoize
+  /// heights as well as visits, so a shared subtree cannot bypass the limit.
+  fn visit<'a>(
+    &'a self,
+    id: &'a Id,
+    path: &mut Vec<&'a Id>,
+    depths: &mut BTreeMap<&'a Id, usize>,
+  ) -> Result<usize, Error> {
+    if let Some(&n) = depths.get(id) {
+      return Ok(n);
+    }
+    if let Some(i) = path.iter().position(|v| *v == id) {
+      let cycle = path[i..]
+        .iter()
+        .copied()
+        .chain([id])
+        .map(Id::as_str)
+        .collect::<Vec<_>>();
+      return Err(Error::Cycle(cycle.join(" -> ")));
+    }
+    ensure(
+      id,
+      path.len() < MAX_DEPTH,
+      "composition is too deeply nested",
+    )?;
+    path.push(id);
+    let mut depth = 1;
+    for dep in self.get(id)?.object.references() {
+      if !self.objects.contains_key(dep) {
+        return Err(invalid(id, format!("missing input '{dep}'")));
+      }
+      depth = depth.max(1 + self.visit(dep, path, depths)?);
+    }
+    ensure(id, depth <= MAX_DEPTH, "composition is too deeply nested")?;
+    path.pop();
+    depths.insert(id, depth);
+    Ok(depth)
+  }
+
+  pub fn duration(&self, id: &Id) -> Result<Option<Time>, Error> {
+    Ok(match &self.get(id)?.object {
+      Object::Media(m) => match m.media {
+        MediaKind::Image { .. } => None,
+        MediaKind::Audio { duration } | MediaKind::Video { duration, .. } => Some(duration),
+      },
+      Object::Clip(c) => Some(c.span.duration),
+      Object::Shot(s) => Some(s.duration),
+      Object::Scene2D(s) => Some(s.duration),
+      Object::Sequence(s) => {
+        let mut duration = Time::ZERO;
+        for placement in &s.shots {
+          duration = duration.plus(self.shot(&placement.shot)?.duration)?
+        }
+        Some(duration)
+      }
+    })
+  }
+
+  pub fn shot(&self, id: &Id) -> Result<&Shot, Error> {
+    match &self.get(id)?.object {
+      Object::Shot(s) => Ok(s),
+      _ => Err(invalid(id, "expected a shot")),
+    }
+  }
+
+  pub fn sequence(&self, id: &Id) -> Result<&Sequence, Error> {
+    match &self.get(id)?.object {
+      Object::Sequence(s) => Ok(s),
+      _ => Err(invalid(id, "expected a sequence")),
+    }
+  }
+
+  pub fn users(&self, source: &Id) -> Vec<&Id> {
+    self
+      .entries()
+      .filter(|(_, e)| e.object.references().contains(&source))
+      .map(|(id, _)| id)
+      .collect()
+  }
+
+  /// A clip can sample a shot as a flat image. Spatial nesting uses scenes.
+  fn source(
+    &self,
+    id: &Id,
+    source: &Id,
+    offset: Time,
+    duration: Time,
+    audio: bool,
+  ) -> Result<(), Error> {
+    let mut object = &self.get(source)?.object;
+    let from_clip = if let Object::Clip(c) = object {
+      object = &self.get(&c.source)?.object;
+      true
+    } else {
+      false
+    };
+    let ok = match object {
+      Object::Media(m) => match m.media {
+        MediaKind::Audio { .. } => audio,
+        MediaKind::Video { has_audio, .. } => !audio || has_audio,
+        MediaKind::Image { .. } => !audio,
+      },
+      Object::Shot(_) => from_clip && !audio,
+      Object::Scene2D(_) => !from_clip && !audio,
+      _ => false,
+    };
+    if !ok {
+      let expected = if audio { "audio" } else { "visual" };
+      return Err(invalid(
+        id,
+        format!("'{source}' is not a valid {expected} input"),
+      ));
+    }
+    input_range(id, offset, duration, self.duration(source)?)
+  }
+
+  fn validate_object(&self, id: &Id, object: &Object) -> Result<(), Error> {
+    match object {
+      Object::Media(m) => {
+        ensure(
+          id,
+          !m.path.contains(['\\', ':'])
+            && !m.path.chars().any(char::is_control)
+            && m.path.split('/').all(|s| !matches!(s, "" | "." | "..")),
+          "use a relative media path",
+        )?;
+        if let MediaKind::Image { size } | MediaKind::Video { size, .. } = m.media {
+          check_size(id, size)?
+        }
+        ensure(id, self.duration(id)? != Some(Time::ZERO), "empty medium")?;
+      }
+      Object::Clip(c) => {
+        ensure(
+          id,
+          matches!(
+            self.get(&c.source)?.object,
+            Object::Media(_) | Object::Shot(_)
+          ),
+          "a clip selects media or a filmed shot",
+        )?;
+        input_range(id, c.span.start, c.span.duration, self.duration(&c.source)?)?;
+        ensure(
+          id,
+          c.image_quality.is_none_or(|v| v <= 100),
+          "image quality must be between 0 and 100",
+        )?;
+        ensure(
+          id,
+          c.moments
+            .iter()
+            .all(|m| m.at < c.span.duration && !m.text.trim().is_empty()),
+          "moment outside selection or missing description",
+        )?;
+      }
+      Object::Scene2D(s) => {
+        check_size(id, s.size)?;
+        ensure(id, s.duration > Time::ZERO, "empty scene duration")?;
+        let mut seen = BTreeSet::new();
+        for layer in &s.layers {
+          ensure(id, seen.insert(&layer.id), "duplicate layer ID")?;
+          input_range(id, layer.span.start, layer.span.duration, Some(s.duration))?;
+          self.source(id, &layer.source, layer.offset, layer.span.duration, false)?;
+          let t = layer.transform;
+          ensure(
+            id,
+            coordinates(&[t.x, t.y, t.z, t.rotation, t.width, t.height])
+              && t.width > 0.
+              && t.height > 0.,
+            "invalid layer transform",
+          )?;
+          ensure(
+            id,
+            (0.0..=1.0).contains(&layer.opacity),
+            "opacity must be between 0 and 1",
+          )?;
+        }
+      }
+      Object::Shot(s) => {
+        check_size(id, s.size)?;
+        self.source(id, &s.source, s.offset, s.duration, false)?;
+        let c = s.camera;
+        ensure(
+          id,
+          coordinates(&[c.x, c.y, c.roll]) && (0.0001..=10_000.).contains(&c.zoom),
+          "invalid shot camera",
+        )?;
+        if let Projection::Perspective { distance } = c.projection {
+          ensure(
+            id,
+            (0.001..=SPACE_LIMIT).contains(&distance),
+            "invalid perspective distance",
+          )?;
+        }
+        for effect in &s.post {
+          ensure(
+            id,
+            match *effect {
+              Effect::Exposure { stops } => (-16.0..=16.0).contains(&stops),
+              Effect::Saturation { amount } => (0.0..=8.0).contains(&amount),
+            },
+            "invalid post-processing value",
+          )?;
+        }
+      }
+      Object::Sequence(s) => {
+        check_size(id, s.size)?;
+        ensure(id, s.frame_duration > Time::ZERO, "empty frame duration")?;
+        let duration = self.duration(id)?;
+        let mut seen = BTreeSet::new();
+        for p in &s.shots {
+          ensure(id, seen.insert(&p.id), "duplicate placement ID")?;
+        }
+        for a in &s.audio {
+          ensure(id, seen.insert(&a.id), "duplicate placement ID")?;
+          input_range(id, a.span.start, a.span.duration, duration)?;
+          self.source(id, &a.source, a.offset, a.span.duration, true)?;
+          ensure(id, (0.0..=64.0).contains(&a.gain), "invalid audio gain")?;
+        }
+      }
+    }
+    Ok(())
+  }
+}
+
+fn input_range(id: &Id, start: Time, duration: Time, available: Option<Time>) -> Result<(), Error> {
+  ensure(id, duration > Time::ZERO, "input duration must be positive")?;
+  let end = start.plus(duration)?;
+  if let Some(limit) = available
+    && end > limit
+  {
+    return Err(invalid(id, format!("input ends at {end} beyond {limit}")));
+  }
+  Ok(())
+}
+
+fn coordinates(values: &[f64]) -> bool {
+  values.iter().all(|v| v.abs() <= SPACE_LIMIT)
+}
+
+fn check_size(id: &Id, size: Size) -> Result<(), Error> {
+  ensure(id, size.width > 0 && size.height > 0, "empty image size")
+}
+
+fn ensure(id: &Id, ok: bool, why: &str) -> Result<(), Error> {
+  if ok { Ok(()) } else { Err(invalid(id, why)) }
+}

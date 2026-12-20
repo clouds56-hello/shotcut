@@ -1,0 +1,226 @@
+use crate::{Camera, Effect, Entry, Error, Id, Object, Project, Transform, invalid};
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Edit {
+  Create {
+    id: Id,
+    name: String,
+    object: Object,
+  },
+  Replace {
+    id: Id,
+    object: Object,
+  },
+  Rename {
+    id: Id,
+    name: String,
+  },
+  Remove {
+    id: Id,
+  },
+  SetCamera {
+    id: Id,
+    camera: Camera,
+  },
+  SetPost {
+    id: Id,
+    post: Vec<Effect>,
+  },
+  SetTransform {
+    id: Id,
+    layer: Id,
+    transform: Transform,
+  },
+  SetVisibility {
+    id: Id,
+    layer: Id,
+    visible: bool,
+  },
+  Reorder {
+    id: Id,
+    order: Vec<Id>,
+  },
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Change {
+  pub id: Id,
+  pub before: Option<Entry>,
+  pub after: Option<Entry>,
+}
+
+impl Project {
+  pub fn get(&self, id: &Id) -> Result<&Entry, Error> {
+    self
+      .objects
+      .get(id)
+      .map(Arc::as_ref)
+      .ok_or_else(|| Error::Missing(id.clone()))
+  }
+
+  pub fn entries(&self) -> impl Iterator<Item = (&Id, &Entry)> {
+    self.objects.iter().map(|(id, e)| (id, e.as_ref()))
+  }
+
+  /// The final graph is validated once, so forward references and coordinated
+  /// replacement of several dependencies are possible in a single operation.
+  pub fn edit(&self, edits: &[Edit]) -> Result<Self, Error> {
+    if edits.is_empty() {
+      return Err(Error::Empty);
+    }
+    let mut next = self.clone();
+    for edit in edits {
+      if let Edit::Create { id, .. } = edit
+        && self.objects.contains_key(id)
+      {
+        return Err(invalid(id, "use replace to preserve an existing identity"));
+      }
+      next.apply(edit)?;
+    }
+    if self == &next {
+      return Err(Error::Unchanged);
+    }
+    next.validate()?;
+    Ok(next)
+  }
+
+  pub fn diff(&self, other: &Self) -> Vec<Change> {
+    self
+      .objects
+      .keys()
+      .chain(other.objects.keys())
+      .collect::<BTreeSet<_>>()
+      .into_iter()
+      .filter_map(|id| {
+        let before = self.objects.get(id).map(Arc::as_ref);
+        let after = other.objects.get(id).map(Arc::as_ref);
+        (before != after).then(|| Change {
+          id: id.clone(),
+          before: before.cloned(),
+          after: after.cloned(),
+        })
+      })
+      .collect()
+  }
+
+  /// Generate a normal, validated edit for each difference. The same path
+  /// handles selective restores, undo and replay from a stored base revision.
+  pub fn restore(&self, id: &Id, target: Option<&Entry>) -> Vec<Edit> {
+    let id = id.clone();
+    match (self.objects.get(&id), target) {
+      (Some(_), None) => vec![Edit::Remove { id }],
+      (None, Some(e)) => vec![Edit::Create {
+        id,
+        name: e.name.clone(),
+        object: e.object.clone(),
+      }],
+      (Some(old), Some(e)) => {
+        let mut edits = Vec::new();
+        if old.name != e.name {
+          edits.push(Edit::Rename {
+            id: id.clone(),
+            name: e.name.clone(),
+          })
+        }
+        if old.object != e.object {
+          edits.push(Edit::Replace {
+            id,
+            object: e.object.clone(),
+          })
+        }
+        edits
+      }
+      (None, None) => vec![],
+    }
+  }
+
+  fn mutable(&mut self, id: &Id) -> Result<&mut Entry, Error> {
+    self
+      .objects
+      .get_mut(id)
+      .map(Arc::make_mut)
+      .ok_or_else(|| Error::Missing(id.clone()))
+  }
+
+  fn apply(&mut self, edit: &Edit) -> Result<(), Error> {
+    match edit {
+      Edit::Create { id, name, object } => {
+        if self.objects.contains_key(id) {
+          return Err(invalid(id, "ID already exists"));
+        }
+        self.objects.insert(
+          id.clone(),
+          Arc::new(Entry {
+            name: name.clone(),
+            object: object.clone(),
+          }),
+        );
+      }
+      Edit::Replace { id, object } => {
+        let dst = &mut self.mutable(id)?.object;
+        if std::mem::discriminant(dst) != std::mem::discriminant(object) {
+          return Err(invalid(id, "replacement must preserve the object kind"));
+        }
+        dst.clone_from(object);
+      }
+      Edit::Rename { id, name } => self.mutable(id)?.name.clone_from(name),
+      Edit::Remove { id } => {
+        self
+          .objects
+          .remove(id)
+          .ok_or_else(|| Error::Missing(id.clone()))?;
+      }
+      Edit::SetCamera { id, .. } | Edit::SetPost { id, .. } => {
+        let Object::Shot(shot) = &mut self.mutable(id)?.object else {
+          return Err(invalid(id, "expected a shot"));
+        };
+        match edit {
+          Edit::SetCamera { camera, .. } => shot.camera = *camera,
+          Edit::SetPost { post, .. } => shot.post.clone_from(post),
+          _ => unreachable!(),
+        }
+      }
+      Edit::SetTransform { id, layer, .. } | Edit::SetVisibility { id, layer, .. } => {
+        let Object::Scene2D(scene) = &mut self.mutable(id)?.object else {
+          return Err(invalid(id, "expected a scene"));
+        };
+        let item = scene
+          .layers
+          .iter_mut()
+          .find(|l| l.id == *layer)
+          .ok_or_else(|| invalid(id, format!("unknown layer '{layer}'")))?;
+        match edit {
+          Edit::SetTransform { transform, .. } => item.transform = *transform,
+          Edit::SetVisibility { visible, .. } => item.visible = *visible,
+          _ => unreachable!(),
+        }
+      }
+      Edit::Reorder { id, order } => {
+        let Object::Sequence(seq) = &mut self.mutable(id)?.object else {
+          return Err(invalid(id, "expected a sequence"));
+        };
+        let mut items = seq
+          .shots
+          .drain(..)
+          .map(|p| (p.id.clone(), p))
+          .collect::<BTreeMap<_, _>>();
+        for item in order {
+          seq.shots.push(
+            items
+              .remove(item)
+              .ok_or_else(|| invalid(id, format!("unknown or repeated placement '{item}'")))?,
+          );
+        }
+        if !items.is_empty() {
+          return Err(invalid(id, "include every placement in the new order"));
+        }
+      }
+    }
+    Ok(())
+  }
+}

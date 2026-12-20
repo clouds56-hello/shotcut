@@ -1,0 +1,36 @@
+//! The editing model and deterministic evaluation. No file, window or device access.
+#![forbid(unsafe_code)]
+
+mod clock;
+mod edit;
+mod evaluate;
+mod model;
+mod validate;
+
+pub use clock::{Span, Time, TimeError};
+pub use edit::{Change, Edit};
+pub use evaluate::*;
+pub use model::*;
+
+#[derive(Debug, thiserror::Error, PartialEq)]
+pub enum Error {
+  #[error(transparent)]
+  Time(#[from] TimeError),
+  #[error("missing object '{0}'")]
+  Missing(Id),
+  #[error("object '{id}': {message}")]
+  Invalid { id: Id, message: String },
+  #[error("dependency cycle: {0}")]
+  Cycle(String),
+  #[error("empty edit batch")]
+  Empty,
+  #[error("edit batch produced no changes")]
+  Unchanged,
+}
+
+fn invalid(id: &Id, message: impl Into<String>) -> Error {
+  Error::Invalid {
+    id: id.clone(),
+    message: message.into(),
+  }
+}
