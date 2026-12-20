@@ -47,6 +47,14 @@ Pause inside the join. The inspector shows two frame samples at their separate s
 
 During playback the small rows reuse nearby timeline samples. Pausing requests both exact times. As a join changes, the viewer follows the inspected frame if the placement survives. Reopening a saved workspace follows the same rule. Inspecting either side only affects the local view.
 
+## Follow text and screen overlays
+
+In [Four views](../README.md#inspect-a-layered-cut), pause during the opening. Shot output shows the order of the blur, exposure and two text layers. Hide just the main title with its eye control, then show it again. Solo on a screen overlay hides the other overlays in that stack and leaves the underlying picture intact. Moving to the Canvas or Scene view shows how the picture was filmed before the outer processing. The sign in the lower right pane has already passed through its own shot camera and remains visible.
+
+The timeline adds an Overlays row only for cuts that use screen layers. Green spans belong to shots. Purple spans belong to the sequence. Both have their own time ranges. Hover a span for the owner and interval. Overlapping titles occupy separate rows. Scroll within a tall group to see the remaining rows. The inspector lists effects and layers that apply at the current time. Screen layers in a nested filmed clip can be inspected by following the clip to its shot.
+
+Open the title from its row or search the library for the actual wording. The inspector lists its typography, canvas, color and uses. A still title keeps the parked playhead when it belongs to a use, otherwise the link previews the middle of that interval to avoid a transparent fade boundary. The thumbnail shows that instant of the assembled sequence. The same source can occur as scene geometry in one shot, an overlay in another and a caption on the final sequence.
+
 ## Find an input
 
 Use the magnifying glass or Command-F. The two tabs count matching assets and saved clips. Combine a folder name and part of a file name to distinguish recordings. Search also covers descriptions and timed notes. Select a matching note result to land on its exact clip time. The sequence keeps its own position. Return leaves the filter in place. Escape clears the filter and restores the earlier scroll position.

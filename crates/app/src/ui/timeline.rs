@@ -238,6 +238,98 @@ impl Review {
     strip
   }
 
+  fn overlays(&self, height: f32) -> Stateful<Div> {
+    let m = &self.model;
+    let layout = self.layout;
+    let total = m.total().as_seconds();
+    let left = f64::from(layout.view.start) * total;
+    let mut stack = column()
+      .id("timeline-overlays")
+      .w_full()
+      .h(px(height))
+      .flex_none()
+      .overflow_y_scroll()
+      .gap(px(2.));
+    for (lane, items) in m.overlay_rows.iter().enumerate() {
+      let mut line = div()
+        .relative()
+        .flex_none()
+        .w_full()
+        .h(px(21.))
+        .rounded(px(4.))
+        .bg(rgb(0x24252e))
+        .overflow_hidden();
+      let first = items.partition_point(|block| block.end.as_seconds() <= left);
+      for (i, block) in items.iter().enumerate().skip(first) {
+        let x = layout.x((block.start.as_seconds() / total) as f32).max(0.);
+        if x >= layout.width {
+          break;
+        }
+        let end = layout
+          .x((block.end.as_seconds() / total) as f32)
+          .min(layout.width);
+        let width = (end - x - 1.).max(1.);
+        let Ok(owner) = m.project.get(&block.owner) else {
+          continue;
+        };
+        let Some(layer) = owner.object.layer(&block.layer) else {
+          continue;
+        };
+        let Ok(entry) = m.project.get(&layer.source) else {
+          continue;
+        };
+        let visible = layer.visible && m.visibility.visible(&block.owner, &layer.id);
+        let (glyph, label) = match &entry.object {
+          Object::Title(title) => (Icon::Title, title.text.replace('\n', " · ")),
+          obj => (panels::kind(obj).0, entry.name.clone()),
+        };
+        let active = block.start <= m.at && m.at < block.end && m.source.is_none();
+        let (accent, bg) = if !visible {
+          (DIM, RAISED)
+        } else if m.sequence.as_ref() == Some(&block.owner) {
+          (0xdbc1ff, 0x423654)
+        } else {
+          (0x9acca9, 0x2a403b)
+        };
+        let tip = format!(
+          "{}  ·  {}  ·  {} – {}",
+          owner.name,
+          label,
+          seconds(block.start),
+          seconds(block.end)
+        );
+        let mut cell = row()
+          .id(SharedString::from(format!("overlay-{lane}-{i}")))
+          .absolute()
+          .left(px(x))
+          .h(px(21.))
+          .w(px(width))
+          .overflow_hidden()
+          .rounded(px(4.))
+          .bg(rgb(bg))
+          .border_1()
+          .border_color(rgb(if active || width < 4. { accent } else { bg }))
+          .gap(px(5.))
+          .tooltip(move |_, cx| cx.new(|_| icons::Tip(tip.clone().into())).into());
+        if width >= 22. {
+          cell = cell
+            .px(px(5.))
+            .child((if visible { glyph } else { Icon::Hidden }).draw(accent, 13.));
+        }
+        if width >= 46. {
+          cell = cell.child(txt(
+            label,
+            if active && visible { TEXT } else { accent },
+            11.5,
+          ));
+        }
+        line = line.child(cell);
+      }
+      stack = stack.child(line);
+    }
+    stack
+  }
+
   pub(super) fn timeline(&self, compact: bool, cx: &mut Context<Self>) -> Div {
     let m = &self.model;
     let source = m.source.is_some();
@@ -329,12 +421,17 @@ impl Review {
         .child(icon.draw(color, 15.))
         .child(strong(text, SOFT, 11.))
     };
+    let overlays = m.overlay_rows.len().min(if compact { 2 } else { 3 });
+    let overlay_h = (overlays as f32 * 23. - 2.).max(0.);
     let labels = column()
       .flex_none()
       .w(px(label))
       .pt(px(23.))
       .gap(px(5.))
       .child(track(Icon::Shot, "Shots", shot_h, MINT))
+      .when(overlays > 0, |col| {
+        col.child(track(Icon::Layers, "Overlays", overlay_h, 0xdbc1ff))
+      })
       .child(track(Icon::Music, "Audio", audio_h, BLUE));
     let mut audio = row()
       .w_full()
@@ -380,6 +477,7 @@ impl Review {
       .gap(px(5.))
       .child(ruler(layout, duration))
       .child(self.shot_strip())
+      .when(overlays > 0, |col| col.child(self.overlays(overlay_h)))
       .child(audio);
     if duration > Time::ZERO {
       let x = layout.x(fraction(m));

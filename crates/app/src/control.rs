@@ -43,6 +43,8 @@ pub enum Action {
   Visit {
     sequence: Id,
     at: Time,
+    #[serde(default)]
+    placement: Option<Id>,
   },
   SelectSequence {
     id: Id,
@@ -63,7 +65,8 @@ pub enum Action {
     zoom: f64,
   },
   PreviewLayer {
-    scene: Id,
+    #[serde(alias = "scene")]
+    owner: Id,
     layer: Id,
     mode: LayerMode,
   },

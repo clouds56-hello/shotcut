@@ -11,6 +11,8 @@ pub struct Frame {
   pub picture: Picture,
   #[serde(skip_serializing_if = "Option::is_none")]
   pub transition: Option<Outgoing>,
+  /// Sequence finishing happens once after both shot clocks are combined.
+  pub post: Vec<ResolvedEffect>,
   pub audio: Vec<AudioSample>,
 }
 
@@ -21,7 +23,7 @@ pub struct Picture {
   pub size: Size,
   pub camera: Camera,
   pub content: Content,
-  pub post: Vec<Effect>,
+  pub post: Vec<ResolvedEffect>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -90,15 +92,26 @@ impl Content {
           layer.content.collect(inputs)
         }
       }
-      Self::Filmed { picture, .. } => picture.content.collect(inputs),
+      Self::Filmed { picture, .. } => picture.collect(inputs),
     }
   }
 }
 
+fn collect_post<'a>(post: &'a [ResolvedEffect], inputs: &mut Vec<&'a Sample>) {
+  for plane in post.iter().filter_map(Effect::overlay) {
+    plane.content.collect(inputs);
+  }
+}
+
 impl Picture {
+  fn collect<'a>(&'a self, inputs: &mut Vec<&'a Sample>) {
+    self.content.collect(inputs);
+    collect_post(&self.post, inputs);
+  }
+
   pub fn sources(&self) -> Vec<&Sample> {
     let mut inputs = Vec::new();
-    self.content.collect(&mut inputs);
+    self.collect(&mut inputs);
     inputs
   }
 }
@@ -118,12 +131,12 @@ impl Frame {
   pub fn sources(&self) -> Vec<&Sample> {
     let mut sources = vec![];
     if let Some(transition) = &self.transition {
-      transition.picture.content.collect(&mut sources);
-      if transition.progress <= 0. {
-        return sources;
-      }
+      transition.picture.collect(&mut sources);
     }
-    self.picture.content.collect(&mut sources);
+    if self.transition.as_ref().is_none_or(|t| t.progress > 0.) {
+      self.picture.collect(&mut sources);
+    }
+    collect_post(&self.post, &mut sources);
     sources
   }
 }
@@ -156,6 +169,7 @@ impl Project {
       placement: current.placement.clone(),
       picture: evaluator.picture(&current.shot, local)?,
       transition,
+      post: evaluator.post(&seq.post, at)?,
       audio: self.audio(sequence, at)?,
     })
   }
@@ -199,9 +213,12 @@ impl Project {
     }
     if !matches!(
       &self.get(id)?.object,
-      Object::Media(_) | Object::Scene2D(_) | Object::Clip(_)
+      Object::Media(_) | Object::Title(_) | Object::Scene2D(_) | Object::Clip(_)
     ) {
-      return Err(invalid(id, "expected visual media, a clip or a scene"));
+      return Err(invalid(
+        id,
+        "expected visual media, a title, a clip or a scene",
+      ));
     }
     Evaluator {
       project: self,
@@ -282,8 +299,49 @@ impl Evaluator<'_> {
       size: shot.size,
       camera: self.project.camera_at(shot, at)?,
       content: self.content(&shot.source, shot.offset.plus(at)?)?,
-      post: shot.post.clone(),
+      post: self.post(&shot.post, at)?,
     })
+  }
+
+  fn post(&mut self, effects: &[Effect], at: Time) -> Result<Vec<ResolvedEffect>, Error> {
+    let mut out = Vec::new();
+    for effect in effects {
+      out.push(match *effect {
+        Effect::Exposure { stops } => Effect::Exposure { stops },
+        Effect::Saturation { amount } => Effect::Saturation { amount },
+        Effect::Contrast { amount } => Effect::Contrast { amount },
+        Effect::Blur { sigma } => Effect::Blur { sigma },
+        Effect::Overlay { ref layer } => {
+          let Some(plane) = self.plane(layer, at)? else {
+            continue;
+          };
+          Effect::Overlay {
+            layer: Box::new(plane),
+          }
+        }
+      })
+    }
+    Ok(out)
+  }
+
+  fn plane(&mut self, layer: &Layer, at: Time) -> Result<Option<Plane>, Error> {
+    if !layer.visible {
+      return Ok(None);
+    }
+    let Some(local) = layer.span.local(at)? else {
+      return Ok(None);
+    };
+    let (transform, opacity, mesh) = self.project.layer_at(layer, local)?;
+    if opacity == 0. {
+      return Ok(None);
+    }
+    Ok(Some(Plane {
+      layer: layer.id.clone(),
+      transform,
+      opacity,
+      mesh,
+      content: self.content(&layer.source, layer.offset.plus(local)?)?,
+    }))
   }
 
   fn content(&mut self, id: &Id, at: Time) -> Result<Content, Error> {
@@ -293,6 +351,10 @@ impl Evaluator<'_> {
       .ok_or_else(|| invalid(id, "too many inputs in one frame"))?;
     let input = self.project.sample(id, at)?;
     match &self.project.get(&input.media)?.object {
+      Object::Title(title) => Ok(Content::Media {
+        input,
+        size: title.size,
+      }),
       Object::Media(m) => {
         let size = match m.media {
           MediaKind::Video { size, .. } => size,
@@ -304,20 +366,8 @@ impl Evaluator<'_> {
       Object::Scene2D(s) => {
         let mut layers = Vec::new();
         for layer in &s.layers {
-          if layer.visible
-            && let Some(local) = layer.span.local(at)?
-          {
-            let (transform, opacity, mesh) = self.project.layer_at(layer, local)?;
-            if opacity == 0. {
-              continue;
-            }
-            layers.push(Plane {
-              layer: layer.id.clone(),
-              transform,
-              opacity,
-              mesh,
-              content: self.content(&layer.source, layer.offset.plus(local)?)?,
-            });
+          if let Some(plane) = self.plane(layer, at)? {
+            layers.push(plane);
           }
         }
         // Stable sort preserves the authored paint order at equal depth.

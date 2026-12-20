@@ -59,13 +59,52 @@ Search terms are case insensitive and Unicode normalized. Each word must occur i
 
 Add a `revision` UUID to `state`, `object`, `uses`, `occurrences`, `cuts`, `frame` or `picture` for a read-only historical query. Choose the project with `--project` and the working file with `--working`. Detached editing requires only the working file. Checkout and publication require both. See [file semantics](history.md).
 
-For `occurrences`, the source at a sequence time `t` within `span` is `offset + t - span.start`. A null `shot` indicates a sound placement. Disabled layers still have an authored occurrence with `enabled: false`. A trim that removes the entire layer's time range removes that occurrence. For an animation, offset refers to the local driver clock, including its held end. Temporary visibility, camera cropping and occlusion have no effect on these intervals.
+For `occurrences`, the source at a sequence time `t` within `span` is `offset + t - span.start`. A null `shot` with no `post` indicates a sound placement. Screen overlays have a `post` owner ID. Their layer path includes the overlay ID. An overlay on the sequence has a null shot and its own placement ID. Disabled layers still have an authored occurrence with `enabled: false`. A trim that removes the entire layer's time range removes that occurrence. For an animation, offset refers to the local driver clock, including its held end. Temporary visibility, camera cropping and occlusion have no effect on these intervals.
 
-The [typed edits](../crates/core/src/edit.rs) include `create`, `replace`, `rename`, `remove`, `set_camera`, `set_post`, `set_transform`, `set_visibility`, `set_transition`, `set_audio` and `reorder`. Replace accepts a complete [object](../crates/core/src/model.rs) of the existing kind. Reorder accepts every placement ID exactly once. Set visibility explicitly changes a scene. Temporary preview visibility belongs to the viewer alone.
+The [typed edits](../crates/core/src/edit.rs) include `create`, `replace`, `rename`, `remove`, `set_camera`, `set_text`, `set_post`, `set_transform`, `set_visibility`, `set_transition`, `set_audio` and `reorder`. Replace accepts a complete [object](../crates/core/src/model.rs) of the existing kind. Reorder accepts every placement ID exactly once. Set transform and set visibility accept a scene layer or a screen overlay identified by its shot or sequence and local layer ID. Temporary preview visibility belongs to the viewer alone.
 
 Every accepted write rotates the working token. On `stale_working_copy`, read the current state and reconcile the changes before retrying. On `branch_moved`, the working file is intact. An explicit branch from its base can receive the alternative. After a timeout, read status and events to learn whether the operation took effect.
 
 On macOS, `--socket PATH` addresses a running server instead of local file arguments. Use a private directory with mode 0700, an unused socket name and a path without symbolic links. The server accepts one newline-delimited JSON request per connection, limits it to 16 MiB and checks the peer. Large media and preview frames stay out of JSON.
+
+## Place text and ordered effects
+
+Supply these edits in one `apply` command on First Light. The title stays in the output canvas as the camera moves. Each transformation uses the authored canvas dimensions in pixels. The title is reusable and its wording and font are searchable with `find_sources`.
+
+```json
+[
+  {
+    "op": "create", "id": "route", "name": "Route",
+    "object": {
+      "kind": "title", "text": "West Ridge", "font_size": 84,
+      "size": {"width": 720, "height": 128},
+      "font": "HelveticaNeue-Bold", "align": "center", "tracking": 2,
+      "line_height": 1.2, "color": [1, 0.975, 0.91, 1]
+    }
+  },
+  {
+    "op": "set_post", "id": "opening",
+    "post": [
+      {"kind": "blur", "sigma": 9},
+      {"kind": "exposure", "stops": -1.15},
+      {
+        "kind": "overlay",
+        "layer": {
+          "id": "label", "source": "route",
+          "span": {"start": {"ticks": 0, "scale": 1}, "duration": {"ticks": 2, "scale": 1}},
+          "transform": {"width": 720, "height": 128}
+        }
+      }
+    ]
+  }
+]
+```
+
+Use `{"op":"set_text","id":"route","text":"Last descent"}` inside the next edit batch. This preserves the type style, timing and all references. Use `replace` to change the complete title including its style. The minimum title fields are text, canvas size and font size. The defaults are HelveticaNeue-Bold, centered white type with 1.2 line height and zero additional tracking. The color is straight sRGB with alpha. Use line breaks for multiple lines. The [type renderer](rendering.md#type-and-screen-space-processing) fits the block to the canvas.
+
+`set_post` replaces a complete ordered list. Target a shot for local time and a single camera's output, or a sequence for processing the combined image, including joins. The list accepts exposure in stops, saturation and contrast as multipliers, Gaussian blur with a sigma of 0 to 256 canvas pixels and timed overlays. Zero blur costs no pass. An overlay accepts a visual input or filmed clip and the [layer](../crates/core/src/model.rs) fields. It can use opacity, rotation, deformation and movement. Film a scene before putting it in this list. Its screen position has no Z component.
+
+`picture.post` contains the resolved effects of that shot. `frame.post` holds the sequence effects. Only active overlays with positive opacity are evaluated. Read `object` for the authored list, including inactive layers and keyframes. In the [four-view example](../README.md#inspect-a-layered-cut), change `heading` to update the opening and the sign in one quadrant. Change `stamp` to update only the time label after the join.
 
 ## Edit a join
 
@@ -176,7 +215,7 @@ Use a disposable project or an isolated copy, a private socket and a hidden, ina
 
 Run `cargo test -p clip-review-v2 --features visual-tests --test native -- --nocapture` to generate a disposable project and launch wide and narrow windows. The test prints the relative folder for GPUI scene captures. All captures and source media remain untracked.
 
-The native socket also accepts the [viewing request types](../crates/app/src/control.rs). Query `{"op":"view"}` to inspect the current placement, working token, preview readiness and actual window activation and visibility. Set `mode` to `camera`, `canvas` or `scene`. Use `select_source` with an ID or null, `select_shot` with a placement ID, or `seek` with a time. Opening an independent item starts at zero. `inspect_input` accepts an input `id` and its local `at`. Use `visit` with `sequence` and `at` for a deliberate jump to a mapped occurrence. Neither operation edits the cut. `preview_layer` takes a scene, layer and a mode of `hidden`, `shown`, `solo` or `clear_solo`. Only the explicit authored edit `set_visibility` persists. `window_frame` and `quit_test` are hidden-test operations excluded from the normal build.
+The native socket also accepts the [viewing request types](../crates/app/src/control.rs). Query `{"op":"view"}` to inspect the current placement, working token, preview readiness and actual window activation and visibility. Set `mode` to `camera`, `canvas` or `scene`. Use `select_source` with an ID or null, `select_shot` with a placement ID, or `seek` with a time. Opening an independent item starts at zero. `inspect_input` accepts an input `id` and its local `at`. Use `visit` with `sequence` and `at` for a deliberate jump to a mapped occurrence. Include an active shot `placement` to follow its side of a join. Neither operation edits the cut. `preview_layer` takes an `owner` ID for a scene, shot or sequence, a `layer` ID and a `mode` of `hidden`, `shown`, `solo` or `clear_solo`. Only the explicit authored edit `set_visibility` persists. `window_frame` and `quit_test` are hidden-test operations excluded from the normal build.
 
 In a join, `view.transition` includes `from`, `to`, both shot IDs, `outgoing_at`, `incoming_at`, `inspecting`, progress and the blend. Use `{"op":"inspect_transition","placement":"dawn"}` to inspect one of the two placements. With both inspector rows visible and paused, `samples_ready` reports whether both exact thumbnails have arrived. The active sequence placement and playhead stay unchanged. This selection has no editing effect.
 

@@ -404,6 +404,7 @@ fn a_fractional_rate_overlap_has_exact_first_and_last_samples() {
     }),
   };
   let object = Object::Sequence(Sequence {
+    post: Vec::new(),
     size: Size {
       width: 640,
       height: 360,

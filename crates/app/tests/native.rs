@@ -671,3 +671,6 @@ mod folders;
 
 #[path = "native/transitions.rs"]
 mod transitions;
+
+#[path = "native/finishing.rs"]
+mod finishing;

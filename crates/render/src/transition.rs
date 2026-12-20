@@ -1,43 +1,16 @@
-use crate::{Gpu, Input, gpu::LINEAR};
+use crate::{Gpu, Input, fullscreen::Fullscreen};
 use review_core::{Blend, Direction};
 use wgpu::util::DeviceExt;
 
-pub(super) struct Transition(wgpu::RenderPipeline);
+pub(super) struct Transition(Fullscreen);
 
 impl Transition {
   pub fn new(gpu: &Gpu) -> Self {
-    let shader = gpu
-      .device
-      .create_shader_module(wgpu::include_wgsl!("transition.wgsl"));
-    Self(
-      gpu
-        .device
-        .create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-          label: Some("film transition"),
-          layout: None,
-          vertex: wgpu::VertexState {
-            module: &shader,
-            entry_point: Some("vertex"),
-            compilation_options: Default::default(),
-            buffers: &[],
-          },
-          primitive: Default::default(),
-          depth_stencil: None,
-          multisample: Default::default(),
-          fragment: Some(wgpu::FragmentState {
-            module: &shader,
-            entry_point: Some("fragment"),
-            compilation_options: Default::default(),
-            targets: &[Some(wgpu::ColorTargetState {
-              format: LINEAR,
-              blend: None,
-              write_mask: wgpu::ColorWrites::ALL,
-            })],
-          }),
-          multiview_mask: None,
-          cache: None,
-        }),
-    )
+    Self(Fullscreen::new(
+      gpu,
+      "film transition",
+      wgpu::include_wgsl!("transition.wgsl"),
+    ))
   }
 
   pub fn draw(
@@ -71,7 +44,7 @@ impl Transition {
     let views = inputs.map(|input| input.texture.create_view(&Default::default()));
     let group = gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
       label: Some("transition inputs"),
-      layout: &self.0.get_bind_group_layout(0),
+      layout: &self.0.layout(),
       entries: &[
         wgpu::BindGroupEntry {
           binding: 0,
@@ -87,22 +60,6 @@ impl Transition {
         },
       ],
     });
-    let view = target.create_view(&Default::default());
-    let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-      label: Some("transition"),
-      color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-        view: &view,
-        depth_slice: None,
-        resolve_target: None,
-        ops: wgpu::Operations {
-          load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
-          store: wgpu::StoreOp::Store,
-        },
-      })],
-      ..Default::default()
-    });
-    pass.set_pipeline(&self.0);
-    pass.set_bind_group(0, &group, &[]);
-    pass.draw(0..3, 0..1);
+    self.0.draw(encoder, target, &group);
   }
 }

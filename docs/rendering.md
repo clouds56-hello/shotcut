@@ -8,6 +8,16 @@ The root uses the input's center as the origin and fits it to the shot canvas. X
 
 Equal-depth layers retain their authored order. Each active flat input contributes a projected quad. The graph culls planes outside the gate and shares repeated samples and filmed pictures within a frame. The graph records each producer's last consumer so intermediate textures can be reused in submission order. Retained pictures hold their own leases. The pool currently budgets 512 MiB of half-float color targets per renderer. Source textures, presentation surfaces, driver allocations and explicit captures have separate lifetimes.
 
+## Type and screen-space processing
+
+Editable titles are independent visual inputs. Core Text shapes each line on the rendering worker. Specify the installed PostScript face name. A missing base face reports its name. Individual glyphs can use system fallback. Fonts are external to the project, so matching faces matter for replay on another machine. The title canvas bounds the whole text block. Explicit lines share a scale that only shrinks type, with a margin for hinted stems. Alignment uses ink bounds. The renderer applies a single straight sRGB tint to the coverage mask. Color emoji and rich text runs are outside this format.
+
+A title texture is reusable across placements. The still budget includes title textures, with a separate limit of 128 cached layouts. Reuse compares the complete text and style. A pinned revision and a working edit can therefore have independent textures under the same object ID.
+
+The [graph](../crates/render/src/graph.rs) first projects the shot through its camera. Screen layers then use the center of that shot's gate as their origin. A separate ordered stack runs in the sequence canvas after the shot aspect fit and any transition. Adjacent overlays can share a render pass. Hiding a layer in the viewer only changes the evaluated preview.
+
+Gaussian blur filters premultiplied linear channels along the two axes. The radius follows the authored sigma in canvas pixels at either preview or export scale. Neighboring taps share bilinear samples. Wide blurs use successively smaller targets to keep the kernel bounded, then return to the requested size. The [pixel tests](../crates/render/tests/pixels.rs) compare alpha with a discrete Gaussian, check downsampled constant images and move an overlay across a blur.
+
 ## Shot transitions
 
 A validated project holds an exact schedule and an index by placement. Neither is serialized. Lookup uses the latest start at or before the requested time. During an overlap, each shot has an independent local time, camera and post-processing stack. Each picture is fitted to the sequence aspect before mixing. The [transition pass](../crates/render/src/transition.wgsl) combines all four linear premultiplied channels. A moving wipe carries its entire soft edge across the frame. At progress zero the incoming picture can skip decoding and drawing. A plain cut needs no second texture or blend pass.

@@ -3,6 +3,7 @@
 //! The other two shots share a live six-plane space and an animated rig.
 #![forbid(unsafe_code)]
 mod art;
+mod composition;
 mod music;
 
 use anyhow::{Context, Result};
@@ -149,6 +150,7 @@ fn shot(source: &str, start: u64, duration: u64, zoom: f64, motion: Option<Motio
 
 fn cut(shots: &[(&str, &str)], audio: Vec<Sound>) -> Object {
   Object::Sequence(Sequence {
+    post: Vec::new(),
     size: OUTPUT,
     frame_duration: Time::new(1, 24).unwrap(),
     shots: shots
@@ -244,7 +246,7 @@ fn crossing(batch: &mut Vec<Edit>) {
   ]);
 }
 
-fn build(dir: &Path) -> Result<()> {
+fn build(dir: &Path, composed: bool) -> Result<()> {
   art::generate(dir)?;
   music::generate(dir)?;
   let root = MediaRoot::new(dir)?;
@@ -361,9 +363,25 @@ fn build(dir: &Path) -> Result<()> {
     "Follow the passengers closer and warm the crossing",
   )?;
   history.checkpoint(&id("close-up"), second.status.base)?;
+  if composed {
+    let edits = composition::edits(dir, &root, &second.project)?;
+    let edited = work.apply(second.status.token, Actor::Agent, &edits)?;
+    let cut = work.publish(
+      edited.status.token,
+      &history,
+      &branch,
+      Actor::Agent,
+      "Add the opening titles and four views of the ridge",
+    )?;
+    history.checkpoint(&id("four-views"), cut.status.base)?;
+  }
   let project = work.state()?.project;
   let mut engine = Engine::new(root.clone())?;
-  let poster = engine.pixels(&project, &id("film"), Time::millis(6950))?;
+  let poster = engine.pixels(
+    &project,
+    &id("film"),
+    Time::millis(if composed { 3000 } else { 6950 }),
+  )?;
   save_png(&poster, &dir.join("poster.png"))?;
   export(
     root,
@@ -378,5 +396,11 @@ fn build(dir: &Path) -> Result<()> {
 /// Reserve a new directory exclusively. Never replace an existing project.
 pub fn create(dir: &Path) -> Result<()> {
   fs::create_dir(dir).context("choose a new directory under an existing parent")?;
-  build(dir)
+  build(dir, false)
+}
+
+/// The same project with an additional published composition and its own poster.
+pub fn create_composition(dir: &Path) -> Result<()> {
+  fs::create_dir(dir).context("choose a new directory under an existing parent")?;
+  build(dir, true)
 }

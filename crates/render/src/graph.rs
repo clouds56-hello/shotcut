@@ -3,8 +3,8 @@
 use crate::{Guides, Observer, observer::Orbit};
 use anyhow::{Result, ensure};
 use review_core::{
-  Blend, Camera, Content, Effect, Id, Mesh, Outgoing, Picture, Projection, Sample, Size, Time,
-  Transform,
+  Blend, Camera, Content, Effect, Frame, Id, Mesh, Outgoing, Picture, Projection, ResolvedEffect,
+  Sample, Size, Time, Transform,
 };
 use std::collections::BTreeMap;
 
@@ -163,7 +163,13 @@ pub(crate) enum Pass {
   Post {
     size: Size,
     input: usize,
-    effect: Effect,
+    effect: [f32; 3],
+  },
+  Blur {
+    size: Size,
+    input: usize,
+    sigma: f64,
+    horizontal: bool,
   },
 }
 
@@ -219,6 +225,13 @@ impl Graph {
     Ok(graph)
   }
 
+  pub fn frame(frame: &Frame, target: Size) -> Result<Self> {
+    let mut graph = Self::build(&frame.picture, frame.transition.as_ref(), target)?;
+    let picture = graph.passes.len() - 1;
+    graph.finish(picture, frame.size, target, &frame.post)?;
+    Ok(graph)
+  }
+
   fn fit(&mut self, picture: &Picture, target: Size) -> Result<usize> {
     let size = picture.size;
     ensure!(
@@ -270,12 +283,114 @@ impl Graph {
       &View::new(picture),
       &mut draws,
     )?;
-    let mut input = self.add(Pass::Composite { size, draws });
-    for &effect in &picture.post {
+    let input = self.add(Pass::Composite { size, draws });
+    self.finish(input, picture.size, size, &picture.post)
+  }
+
+  fn full(input: usize) -> Draw {
+    Draw {
+      input,
+      quad: Quad::FULL,
+      mesh: None,
+    }
+  }
+
+  fn resize(&mut self, input: usize, size: Size) -> usize {
+    self.add(Pass::Composite {
+      size,
+      draws: vec![Self::full(input)],
+    })
+  }
+
+  fn blur(&mut self, mut input: usize, canvas: Size, size: Size, sigma: f64) -> Result<usize> {
+    ensure!((0.0..=256.).contains(&sigma), "invalid blur sigma");
+    let pixels = |n: u32, reference: u32| sigma * f64::from(n) / f64::from(reference);
+    let mut work = size;
+    // Keep the filter footprint bounded even at full export resolution.
+    // Halve with bilinear reconstruction in stages to avoid undersampling.
+    while (work.width > 1 && pixels(work.width, canvas.width) > 10.)
+      || (work.height > 1 && pixels(work.height, canvas.height) > 10.)
+    {
+      work = Size {
+        width: work.width.div_ceil(2),
+        height: work.height.div_ceil(2),
+      };
+      input = self.resize(input, work);
+    }
+    for (horizontal, length, extent) in [
+      (true, work.width, canvas.width),
+      (false, work.height, canvas.height),
+    ] {
+      let sigma = pixels(length, extent);
+      if length > 1 && sigma >= 0.18 {
+        input = self.add(Pass::Blur {
+          size: work,
+          input,
+          sigma,
+          horizontal,
+        });
+      }
+    }
+    Ok(if work == size {
+      input
+    } else {
+      self.resize(input, size)
+    })
+  }
+
+  fn finish(
+    &mut self,
+    mut input: usize,
+    canvas: Size,
+    size: Size,
+    effects: &[ResolvedEffect],
+  ) -> Result<usize> {
+    ensure!(canvas.width > 0 && canvas.height > 0, "empty post canvas");
+    let screen = View {
+      camera: Camera::default(),
+      orbit: None,
+      canvas,
+      scale: 1.,
+    };
+    let mut effects = effects.iter().peekable();
+    while let Some(effect) = effects.next() {
+      let color = match *effect {
+        Effect::Exposure { stops } => [stops.exp2() as f32, 1., 1.],
+        Effect::Saturation { amount } => [1., amount as f32, 1.],
+        Effect::Contrast { amount } => [1., 1., amount as f32],
+        Effect::Blur { sigma } => {
+          input = self.blur(input, canvas, size, sigma)?;
+          continue;
+        }
+        Effect::Overlay { ref layer } => {
+          // Consecutive overlays share a pass, including their source
+          // lookups. Only a later image effect needs the composite result.
+          let mut draws = vec![Self::full(input)];
+          let mut plane = layer.as_ref();
+          loop {
+            let space = Space::ROOT.child(plane.transform, plane.content.size(), plane.opacity);
+            self.walk(
+              &plane.content,
+              plane.mesh.as_ref(),
+              space,
+              &screen,
+              &mut draws,
+            )?;
+            let Some(next) = effects.next_if(|e| e.overlay().is_some()) else {
+              break;
+            };
+            plane = next.overlay().unwrap();
+          }
+          if draws.len() > 1 {
+            input = self.add(Pass::Composite { size, draws });
+          }
+          continue;
+        }
+      };
       input = self.add(Pass::Post {
         size,
         input,
-        effect,
+        effect: color,
       });
     }
     Ok(input)
@@ -348,7 +463,7 @@ impl Graph {
             last[d.input] = Some(i)
           }
         }
-        Pass::Post { input, .. } => last[*input] = Some(i),
+        Pass::Post { input, .. } | Pass::Blur { input, .. } => last[*input] = Some(i),
       }
     }
     let mut release = vec![vec![]; self.passes.len()];

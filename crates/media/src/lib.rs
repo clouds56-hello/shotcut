@@ -6,6 +6,7 @@ mod display;
 pub use display::Display;
 mod native;
 mod reader;
+mod typography;
 pub use reader::{FrameTimes, Video};
 mod identity;
 mod report;

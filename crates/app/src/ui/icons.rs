@@ -44,6 +44,7 @@ pub(super) enum Icon {
   Music,
   Animation,
   Image,
+  Title,
   Video,
   Check,
   Agent,
@@ -60,6 +61,7 @@ macro_rules! glyph{
 impl Icon {
   pub(super) fn draw(self, color: u32, side: f32) -> gpui::Svg {
     let bytes: &'static [u8] = match self {
+      Self::Title => glyph!("M3 6V3h14v3 M10 3v14 M6 17h8"),
       Self::Find => glyph!("M14 8a6 6 0 1 1-12 0 6 6 0 1 1 12 0M13 13l5 5"),
       Self::Close => glyph!("M5 5l10 10M15 5L5 15"),
       Self::SelectAll => glyph!("M6 2h12v12H6z M9 8l2 2 4-5 M2 6v12h12"),
@@ -126,7 +128,7 @@ impl Icon {
   }
 }
 
-struct Tip(SharedString);
+pub(super) struct Tip(pub(super) SharedString);
 impl Render for Tip {
   fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
     div()

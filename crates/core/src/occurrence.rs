@@ -1,6 +1,6 @@
 //! Inverse source navigation for all shot and sound placements in a project.
 //! Intersect the actual occupied intervals at every step of the graph.
-use crate::{Error, Id, Motion, Object, Project, Span, Time, invalid};
+use crate::{Effect, Error, Id, Layer, Motion, Object, Project, Span, Time, invalid};
 use serde::Serialize;
 use std::collections::BTreeSet;
 
@@ -8,9 +8,12 @@ use std::collections::BTreeSet;
 pub struct Occurrence {
   pub sequence: Id,
   pub placement: Id,
-  /// Audio placements have no enclosing shot.
+  /// Sound and sequence overlays have no enclosing shot.
   pub shot: Option<Id>,
-  /// Layer IDs from the outermost scene inward.
+  /// Nearest owner of an enclosing screen overlay, if one is present.
+  #[serde(skip_serializing_if = "Option::is_none")]
+  pub post: Option<Id>,
+  /// Layer and overlay IDs from the outside inward.
   pub layers: Vec<Id>,
   /// Interval in the sequence and the source time at its start.
   pub span: Span,
@@ -68,12 +71,28 @@ impl Project {
             sequence: sequence.clone(),
             placement: cut.placement,
             shot: Some(cut.shot.clone()),
+            post: None,
             layers: vec![],
             span: cut.span,
             offset: Time::ZERO,
             enabled: true,
           },
         )?;
+      }
+      for layer in s.post.iter().filter_map(Effect::overlay) {
+        let mut item = Occurrence {
+          sequence: sequence.clone(),
+          placement: layer.id.clone(),
+          shot: None,
+          post: Some(sequence.clone()),
+          layers: vec![layer.id.clone()],
+          span: layer.span,
+          offset: Time::ZERO,
+          enabled: layer.visible,
+        };
+        trace.motion(layer.motion.as_ref(), &item)?;
+        item.offset = layer.offset;
+        trace.record(&layer.source, item)?;
       }
       for sound in &s.audio {
         trace.record(
@@ -82,6 +101,7 @@ impl Project {
             sequence: sequence.clone(),
             placement: sound.id.clone(),
             shot: None,
+            post: None,
             layers: vec![],
             span: sound.span,
             offset: sound.offset,
@@ -105,6 +125,27 @@ impl Trace<'_> {
     Ok(())
   }
 
+  fn layer(&mut self, item: &Occurrence, layer: &Layer, post: Option<&Id>) -> Result<(), Error> {
+    let end = item.offset.plus(item.span.duration)?;
+    let left = item.offset.max(layer.span.start);
+    let right = end.min(layer.span.end()?);
+    if left < right {
+      let mut nested = item.clone();
+      if let Some(id) = post {
+        nested.post = Some(id.clone());
+      }
+      nested.layers.push(layer.id.clone());
+      nested.enabled &= layer.visible;
+      nested.span.start = item.span.start.plus(left.minus(item.offset)?)?;
+      nested.span.duration = right.minus(left)?;
+      nested.offset = left.minus(layer.span.start)?;
+      self.motion(layer.motion.as_ref(), &nested)?;
+      nested.offset = layer.offset.plus(nested.offset)?;
+      self.record(&layer.source, nested)?;
+    }
+    Ok(())
+  }
+
   fn record(&mut self, id: &Id, mut item: Occurrence) -> Result<(), Error> {
     self.remaining = self
       .remaining
@@ -120,6 +161,9 @@ impl Trace<'_> {
     match &self.project.get(id)?.object {
       Object::Shot(shot) => {
         self.motion(shot.motion.as_ref(), &item)?;
+        for layer in shot.post.iter().filter_map(Effect::overlay) {
+          self.layer(&item, layer, Some(id))?;
+        }
         item.offset = shot.offset.plus(item.offset)?;
         self.record(&shot.source, item)?;
       }
@@ -128,25 +172,11 @@ impl Trace<'_> {
         self.record(&clip.source, item)?;
       }
       Object::Scene2D(scene) => {
-        let end = item.offset.plus(item.span.duration)?;
         for layer in &scene.layers {
-          let left = item.offset.max(layer.span.start);
-          let right = end.min(layer.span.end()?);
-          if left >= right {
-            continue;
-          }
-          let mut nested = item.clone();
-          nested.layers.push(layer.id.clone());
-          nested.enabled &= layer.visible;
-          nested.span.start = item.span.start.plus(left.minus(item.offset)?)?;
-          nested.span.duration = right.minus(left)?;
-          nested.offset = left.minus(layer.span.start)?;
-          self.motion(layer.motion.as_ref(), &nested)?;
-          nested.offset = layer.offset.plus(nested.offset)?;
-          self.record(&layer.source, nested)?;
+          self.layer(&item, layer, None)?;
         }
       }
-      Object::Animation(_) | Object::Media(_) | Object::Sequence(_) => {}
+      Object::Title(_) | Object::Animation(_) | Object::Media(_) | Object::Sequence(_) => {}
     }
     Ok(())
   }

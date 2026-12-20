@@ -83,7 +83,8 @@ impl Schedule {
       {
         return Err(invalid(id, format!("duplicate placement ID '{}'", p.id)));
       }
-      let duration = project.shot(&p.shot)?.duration;
+      let shot = project.shot(&p.shot)?;
+      let duration = shot.duration;
       let mut start = result.end;
       if let Some(t) = &p.transition {
         let issue = |reason: &str| {
@@ -115,6 +116,12 @@ impl Schedule {
         if previous.transition_at(start).is_some() {
           return Err(issue("overlaps the preceding transition"));
         }
+      }
+      // Every overlay must have exact sequence endpoints, even after a
+      // fractional overlap shifts its parent shot to a different grid.
+      for overlay in shot.post.iter().filter_map(crate::Effect::overlay) {
+        start.plus(overlay.span.start)?;
+        start.plus(overlay.span.end()?)?;
       }
       let span = Span { start, duration };
       result.end = span.end()?;

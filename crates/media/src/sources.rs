@@ -3,7 +3,7 @@ use crate::{
   identity::{Stamp, check},
 };
 use anyhow::{Context, Result, bail, ensure};
-use review_core::{Id, Media, MediaKind, Object, Project, Sample, Size};
+use review_core::{Id, Media, MediaKind, Object, Project, Sample, Size, Title};
 use review_render::{Gpu, Input};
 use std::{
   collections::{BTreeMap, VecDeque},
@@ -209,6 +209,9 @@ const IMAGE_BUDGET: u64 = 512 * 1024 * 1024;
 pub struct Sources {
   root: MediaRoot,
   images: BTreeMap<PathBuf, Cached<Input>>,
+  /// A/B can show two wordings under one ID. Index the small cache by
+  /// recency and compare complete text and style before reusing a texture.
+  titles: BTreeMap<u64, (Title, Input)>,
   videos: VecDeque<Cached<Video>>,
   last_video: Option<Id>,
   clock: u64,
@@ -219,6 +222,7 @@ impl Sources {
     Self {
       root,
       images: BTreeMap::new(),
+      titles: BTreeMap::new(),
       videos: VecDeque::new(),
       last_video: None,
       clock: 0,
@@ -238,16 +242,18 @@ impl Sources {
   }
 
   pub fn input(&mut self, project: &Project, gpu: &Gpu, sample: &Sample) -> Result<Input> {
-    let Object::Media(media) = &project.get(&sample.media)?.object else {
-      bail!("expected a media source")
+    self.clock += 1;
+    self.last_video = None;
+    let media = match &project.get(&sample.media)?.object {
+      Object::Title(title) => return self.title(gpu, &sample.media, title),
+      Object::Media(media) => media,
+      _ => bail!("expected a media source or title"),
     };
     let path = self
       .root
       .select(media.folder.as_ref())
       .resolve(&media.path)?;
     let stamp = Stamp::from(path.metadata()?);
-    self.clock += 1;
-    self.last_video = None;
     match media.media {
       MediaKind::Image { size } => {
         if let Some(item) = self.images.get_mut(&path)
@@ -342,20 +348,53 @@ impl Sources {
     self.videos.back()?.source.frame_times()
   }
 
+  fn title(&mut self, gpu: &Gpu, id: &Id, title: &Title) -> Result<Input> {
+    if let Some((&used, _)) = self
+      .titles
+      .iter()
+      .rev()
+      .find(|(_, (cached, _))| title == cached)
+    {
+      let entry = self.titles.remove(&used).unwrap();
+      let input = entry.1.clone();
+      self.titles.insert(self.clock, entry);
+      return Ok(input);
+    }
+    let rgba = crate::typography::rgba(id, title)?;
+    if self.titles.len() >= 128 {
+      self.titles.pop_first();
+    }
+    self.trim_images(IMAGE_BUDGET - rgba.len() as u64);
+    let input = gpu.upload(title.size, &rgba)?;
+    self
+      .titles
+      .insert(self.clock, (title.clone(), input.clone()));
+    Ok(input)
+  }
+
   fn trim_images(&mut self, limit: u64) {
     let mut total = 0;
     let mut items = Vec::new();
     for (path, item) in &self.images {
       let cost = item.source.bytes();
       total += cost;
-      items.push((item.used, path.clone(), cost));
+      items.push((item.used, Some(path.clone()), cost));
+    }
+    for (&used, (_, title)) in &self.titles {
+      let cost = title.bytes();
+      total += cost;
+      items.push((used, None, cost));
     }
     items.sort_unstable();
-    for (_, path, cost) in items {
+    for (used, path, cost) in items {
       if total <= limit {
         break;
       }
-      self.images.remove(&path);
+      if let Some(path) = path {
+        self.images.remove(&path);
+      } else {
+        self.titles.remove(&used);
+      }
       total -= cost;
     }
   }

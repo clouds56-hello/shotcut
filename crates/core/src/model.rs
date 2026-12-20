@@ -1,4 +1,4 @@
-use crate::{Animation, Mesh, Motion, Span, Time};
+use crate::{Animation, Effect, Mesh, Motion, Span, Time, Title};
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, fmt, str::FromStr, sync::Arc};
 
@@ -104,6 +104,7 @@ pub struct Entry {
 pub enum Object {
   Animation(Animation),
   Media(Media),
+  Title(Title),
   Clip(Clip),
   #[serde(rename = "scene_2d")]
   Scene2D(Scene2D),
@@ -172,7 +173,7 @@ pub enum MediaKind {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Clip {
-  /// A recording, sound, still or virtual shot render.
+  /// A recording, sound, still, title or virtual shot render.
   pub source: Id,
   pub span: Span,
   #[serde(default)]
@@ -303,14 +304,6 @@ pub enum Projection {
   },
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
-pub enum Effect {
-  Exposure { stops: f64 },
-  Saturation { amount: f64 },
-  Contrast { amount: f64 },
-}
-
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Sequence {
@@ -319,6 +312,8 @@ pub struct Sequence {
   pub shots: Vec<Placement>,
   #[serde(default)]
   pub audio: Vec<Sound>,
+  #[serde(default, skip_serializing_if = "Vec::is_empty")]
+  pub post: Vec<Effect>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

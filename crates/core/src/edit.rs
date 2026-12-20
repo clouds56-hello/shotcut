@@ -22,6 +22,10 @@ pub enum Edit {
   Remove {
     id: Id,
   },
+  SetText {
+    id: Id,
+    text: String,
+  },
   SetCamera {
     id: Id,
     camera: Camera,
@@ -193,24 +197,28 @@ impl Project {
           .remove(id)
           .ok_or_else(|| Error::Missing(id.clone()))?;
       }
-      Edit::SetCamera { id, .. } | Edit::SetPost { id, .. } => {
+      Edit::SetText { id, text } => {
+        let Object::Title(title) = &mut self.mutable(id)?.object else {
+          return Err(invalid(id, "expected a title"));
+        };
+        title.text.clone_from(text);
+      }
+      Edit::SetCamera { id, camera } => {
         let Object::Shot(shot) = &mut self.mutable(id)?.object else {
           return Err(invalid(id, "expected a shot"));
         };
-        match edit {
-          Edit::SetCamera { camera, .. } => shot.camera = *camera,
-          Edit::SetPost { post, .. } => shot.post.clone_from(post),
-          _ => unreachable!(),
-        }
+        shot.camera = *camera;
       }
+      Edit::SetPost { id, post } => match &mut self.mutable(id)?.object {
+        Object::Shot(shot) => shot.post.clone_from(post),
+        Object::Sequence(seq) => seq.post.clone_from(post),
+        _ => return Err(invalid(id, "post-processing requires a shot or sequence")),
+      },
       Edit::SetTransform { id, layer, .. } | Edit::SetVisibility { id, layer, .. } => {
-        let Object::Scene2D(scene) = &mut self.mutable(id)?.object else {
-          return Err(invalid(id, "expected a scene"));
-        };
-        let item = scene
-          .layers
-          .iter_mut()
-          .find(|l| l.id == *layer)
+        let item = self
+          .mutable(id)?
+          .object
+          .layer_mut(layer)
           .ok_or_else(|| invalid(id, format!("unknown layer '{layer}'")))?;
         match edit {
           Edit::SetTransform { transform, .. } => item.transform = *transform,

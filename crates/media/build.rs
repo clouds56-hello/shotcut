@@ -1,8 +1,10 @@
 fn main() {
   if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos") {
     println!("cargo:rerun-if-changed=src/apple.m");
+    println!("cargo:rerun-if-changed=src/typography.m");
     cc::Build::new()
       .file("src/apple.m")
+      .file("src/typography.m")
       .flag("-fobjc-arc")
       .flag("-fblocks")
       .compile("review_apple");
@@ -13,6 +15,7 @@ fn main() {
       "CoreVideo",
       "CoreMedia",
       "CoreGraphics",
+      "CoreText",
       "VideoToolbox",
     ] {
       println!("cargo:rustc-link-lib=framework={framework}");

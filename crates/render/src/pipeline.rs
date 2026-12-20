@@ -3,7 +3,7 @@ use crate::{
   gpu::{LINEAR, SRGB},
   graph::Quad,
 };
-use review_core::{Effect, Mesh};
+use review_core::Mesh;
 use wgpu::{TextureFormat as Format, util::DeviceExt};
 
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
@@ -78,16 +78,16 @@ impl Pipeline {
     gpu: &Gpu,
     input: &Input,
     q: Quad,
-    effect: Option<Effect>,
+    effect: Option<[f32; 3]>,
     mesh: Option<&Mesh>,
   ) -> wgpu::BindGroup {
-    let mut post = [1., 1., 1., if self.output { 1. } else { 0. }];
-    match effect {
-      Some(Effect::Exposure { stops }) => post[0] = stops.exp2() as f32,
-      Some(Effect::Saturation { amount }) => post[1] = amount as f32,
-      Some(Effect::Contrast { amount }) => post[2] = amount as f32,
-      None => {}
-    }
+    let [exposure, saturation, contrast] = effect.unwrap_or([1.; 3]);
+    let post = [
+      exposure,
+      saturation,
+      contrast,
+      if self.output { 1. } else { 0. },
+    ];
     let p = Params {
       axes: [q.x[0], q.x[1], q.y[0], q.y[1]],
       center_opacity_straight: [
@@ -148,7 +148,7 @@ impl Pipeline {
     gpu: &Gpu,
     encoder: &mut wgpu::CommandEncoder,
     texture: &wgpu::Texture,
-    items: impl IntoIterator<Item = (&'a Input, Quad, Option<Effect>, Option<&'a Mesh>)>,
+    items: impl IntoIterator<Item = (&'a Input, Quad, Option<[f32; 3]>, Option<&'a Mesh>)>,
   ) {
     let view = texture.create_view(&Default::default());
     let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {

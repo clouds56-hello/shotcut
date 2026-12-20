@@ -1,0 +1,431 @@
+use super::*;
+use review_core::{Content, Effect, Layer, Motion, Projection};
+
+struct LayerRow<'a> {
+  owner: &'a Id,
+  layer: &'a Layer,
+  local: Option<Time>,
+  z: Option<f64>,
+}
+
+impl Review {
+  pub(super) fn scene_details(&self, scene: &Id, at: Time, cx: &mut Context<Self>) -> Div {
+    let m = &self.model;
+    let mut body = section();
+    let Ok(Object::Scene2D(s)) = m.project.get(scene).map(|e| &e.object) else {
+      return body;
+    };
+    body = body.child(
+      row()
+        .child(heading(Icon::Layers, "Layers"))
+        .child(space())
+        .child(txt("Preview only", SOFT, 10.5)),
+    );
+    let mut layers = s
+      .layers
+      .iter()
+      .map(|layer| {
+        let local = layer.span.local(at).ok().flatten();
+        let transform = m
+          .project
+          .layer_at(layer, local.unwrap_or_default())
+          .map_or(layer.transform, |v| v.0);
+        (layer, local, transform)
+      })
+      .collect::<Vec<_>>();
+    layers.sort_by(|a, b| a.2.z.total_cmp(&b.2.z));
+    for (layer, local, transform) in layers.into_iter().rev() {
+      body = body.child(self.layer_row(
+        LayerRow {
+          owner: scene,
+          layer,
+          local,
+          z: Some(transform.z),
+        },
+        cx,
+      ));
+    }
+    body
+  }
+
+  fn post_details(
+    &self,
+    owner: &Id,
+    post: &[Effect],
+    at: Time,
+    is_sequence: bool,
+    cx: &mut Context<Self>,
+  ) -> Div {
+    let heading_text = if is_sequence {
+      "Sequence output"
+    } else {
+      "Shot output"
+    };
+    let mut current = post
+      .iter()
+      .filter(|effect| {
+        effect
+          .overlay()
+          .is_none_or(|layer| layer.span.local(at).ok().flatten().is_some())
+      })
+      .peekable();
+    if current.peek().is_none() {
+      return div();
+    }
+    let mut effects = section().child(heading(
+      if is_sequence {
+        Icon::Video
+      } else {
+        Icon::Layers
+      },
+      heading_text,
+    ));
+    if self.model.mode != Mode::Camera {
+      effects = effects.child(txt("Visible in Camera", BLUE, 11.));
+    }
+    for effect in current {
+      effects = effects.child(match effect {
+        Effect::Exposure { stops } => field("Exposure", format!("{stops:+.2} EV")),
+        Effect::Saturation { amount } => field("Saturation", format!("{:.0}%", amount * 100.)),
+        Effect::Contrast { amount } => field("Contrast", format!("{:.0}%", amount * 100.)),
+        Effect::Blur { sigma } => field("Gaussian blur", format!("{sigma} px")),
+        Effect::Overlay { layer } => self.layer_row(
+          LayerRow {
+            owner,
+            layer,
+            local: layer.span.local(at).ok().flatten(),
+            z: None,
+          },
+          cx,
+        ),
+      });
+    }
+    effects
+  }
+
+  fn layer_row(&self, row_data: LayerRow<'_>, cx: &mut Context<Self>) -> Div {
+    let m = &self.model;
+    let LayerRow {
+      owner,
+      layer,
+      local,
+      z,
+    } = row_data;
+    let key = (owner.clone(), layer.id.clone());
+    let element = |role: &str| SharedString::from(format!("{role}-{owner}-{}", layer.id));
+    let hidden = m.visibility.hidden.contains(&key);
+    let solo = m.visibility.solo.as_ref() == Some(&key);
+    let suppressed = m
+      .visibility
+      .solo
+      .as_ref()
+      .is_some_and(|(group, id)| group == owner && *id != layer.id);
+    let mut line = row().flex_none().gap(px(4.)).h(px(38.));
+    let name = m.label(&layer.source);
+    let source = layer.source.clone();
+    let active = layer.visible && local.is_some();
+    let source_time = layer
+      .offset
+      .plus(local.unwrap_or_default())
+      .unwrap_or(layer.offset);
+    let inline = matches!(layer.motion, Some(Motion::Inline { .. }));
+    let depth = if active {
+      z.map_or_else(
+        || {
+          format!(
+            "{:.2}–{:.2}s",
+            layer.span.start.as_seconds(),
+            layer.span.end().unwrap_or_default().as_seconds()
+          )
+        },
+        |value| format!("Z {value:+.0}"),
+      )
+    } else if layer.visible {
+      if z.is_some() {
+        "Out of range".into()
+      } else {
+        format!("At {}", seconds(layer.span.start))
+      }
+    } else {
+      "Disabled".into()
+    };
+    line = line.child(
+      clickable(element("layer"), format!("Inspect {name}"))
+        .flex_1()
+        .min_w_0()
+        .gap(px(7.))
+        .rounded(px(4.))
+        .hover(|s| s.bg(rgb(HOVER)))
+        .child(self.inspector_thumbnail(&layer.source, 34., 22.))
+        .child(
+          column()
+            .flex_1()
+            .min_w_0()
+            .child(txt(
+              name,
+              if !active || hidden || suppressed {
+                DIM
+              } else {
+                TEXT
+              },
+              12.,
+            ))
+            .child(
+              row()
+                .gap_1()
+                .child(mono(depth, DIM, 10.))
+                .when(inline, |el| el.child(Icon::Animation.draw(MINT, 11.))),
+            ),
+        )
+        .on_click(cx.listener(move |v, _, w, c| {
+          v.apply(
+            Action::InspectInput {
+              id: source.clone(),
+              at: source_time,
+            },
+            w,
+            c,
+          )
+        })),
+    );
+    if let Some(Motion::Asset { id }) = &layer.motion {
+      line = line.child(
+        button(
+          cx,
+          element("motion"),
+          Icon::Animation,
+          "Inspect layer animation",
+          false,
+          Action::InspectInput {
+            id: id.clone(),
+            at: local.unwrap_or_default(),
+          },
+        )
+        .size(px(23.)),
+      );
+    }
+    if layer.visible {
+      let op = |mode| Action::PreviewLayer {
+        owner: owner.clone(),
+        layer: layer.id.clone(),
+        mode,
+      };
+      line = line
+        .child(
+          button(
+            cx,
+            element("solo"),
+            Icon::Solo,
+            if solo {
+              "End solo"
+            } else if z.is_some() {
+              "Solo in preview"
+            } else {
+              "Solo among these overlays"
+            },
+            solo,
+            op(if solo {
+              LayerMode::ClearSolo
+            } else {
+              LayerMode::Solo
+            }),
+          )
+          .size(px(23.)),
+        )
+        .child(
+          button(
+            cx,
+            element("eye"),
+            if hidden || suppressed {
+              Icon::Hidden
+            } else {
+              Icon::Eye
+            },
+            if hidden || suppressed {
+              "Show in preview"
+            } else {
+              "Hide in preview"
+            },
+            hidden,
+            op(if hidden || suppressed {
+              LayerMode::Shown
+            } else {
+              LayerMode::Hidden
+            }),
+          )
+          .size(px(23.)),
+        );
+    }
+    line
+  }
+
+  pub(super) fn shot_details(&self, cx: &mut Context<Self>) -> Div {
+    let m = &self.model;
+    let Some(cut) = m.inspected_cut() else {
+      return section().child(detail("No shot at this time."));
+    };
+    let n = m.cuts.partition_point(|c| c.span.start <= cut.span.start);
+    let local = m.at.minus(cut.span.start).unwrap_or_default();
+    let mut body = column().flex_none();
+    if let Some(pair) = m.overlap() {
+      let name = blend_name(pair.transition.blend);
+      let mut info = section()
+        .gap_1()
+        .child(
+          row()
+            .child(heading(Icon::Blend, name))
+            .child(space())
+            .child(mono(seconds(pair.transition.duration), SOFT, 11.)),
+        )
+        .child(
+          row()
+            .w_full()
+            .h(px(3.))
+            .rounded(px(2.))
+            .bg(rgb(EDGE))
+            .child(
+              div()
+                .h_full()
+                .w(gpui::relative(pair.progress as f32))
+                .rounded(px(2.))
+                .bg(rgb(MINT)),
+            ),
+        );
+      for (i, (label, side)) in [("Outgoing", pair.outgoing), ("Incoming", pair.incoming)]
+        .into_iter()
+        .enumerate()
+      {
+        let selected = side.placement == cut.placement;
+        let placement = side.placement.clone();
+        let title = m.label(&side.shot);
+        let time = m.at.minus(side.span.start).unwrap_or_default();
+        let thumb = self.sample_thumbnail(&side.shot, time, 48., 27.);
+        info = info.child(
+          clickable(
+            ("transition-side", i),
+            format!("Inspect {label} · {title} at {}", elapsed(time)),
+          )
+          .gap_2()
+          .w_full()
+          .h(px(47.))
+          .px_1()
+          .rounded(px(5.))
+          .bg(rgb(if selected { SELECTED } else { RAISED }))
+          .hover(|s| s.bg(rgb(HOVER)))
+          .child(thumb)
+          .child(
+            column()
+              .flex_1()
+              .gap(px(2.))
+              .child(strong(title, if selected { MINT } else { TEXT }, 12.))
+              .child(
+                row()
+                  .gap_1()
+                  .child(txt(label, SOFT, 10.5))
+                  .child(space())
+                  .child(mono(seconds(time), SOFT, 10.5).flex_none()),
+              ),
+          )
+          .on_click(cx.listener(move |v, _, w, c| {
+            v.apply(
+              Action::InspectTransition {
+                placement: placement.clone(),
+              },
+              w,
+              c,
+            )
+          })),
+        );
+      }
+      body = body.child(info);
+    }
+    body.child(self.take_details(&cut.shot, local, format!("SHOT {n:02}"), cx))
+  }
+
+  pub(super) fn take_details(
+    &self,
+    id: &Id,
+    local: Time,
+    context: String,
+    cx: &mut Context<Self>,
+  ) -> Div {
+    let m = &self.model;
+    let mut body = column().flex_none();
+    let Ok(shot) = m.project.shot(id) else {
+      return body;
+    };
+    let Ok(pic) = m.project.picture(id, local) else {
+      return body.child(section().child(detail("Could not evaluate this shot.")));
+    };
+    let title = section()
+      .gap(px(7.))
+      .child(
+        row()
+          .child(strong(context, MINT, 11.))
+          .child(space())
+          .child(mono(format!("{} total", seconds(shot.duration)), SOFT, 11.)),
+      )
+      .child(strong(m.label(id), TEXT, 17.))
+      .child(self.link(
+        &shot.source,
+        shot.offset.plus(local).unwrap_or_default(),
+        "input",
+        cx,
+      ));
+    body = body.child(title);
+    let has_layers = shot
+      .post
+      .iter()
+      .any(|e| matches!(e, Effect::Overlay { .. } | Effect::Blur { .. }));
+    if has_layers {
+      body = body.child(self.post_details(id, &shot.post, local, false, cx));
+    }
+    if m.source.is_none()
+      && let Some(seq) = &m.sequence
+      && let Ok(s) = m.project.sequence(seq)
+      && !s.post.is_empty()
+    {
+      body = body.child(self.post_details(seq, &s.post, m.at, true, cx));
+    }
+    let cam = pic.camera;
+    let lens = match cam.projection {
+      Projection::Orthographic => "Orthographic",
+      Projection::Perspective { .. } => "Perspective",
+    };
+    let mut camera = section()
+      .child(
+        row()
+          .child(heading(Icon::Camera, "Camera"))
+          .child(space())
+          .when(shot.motion.is_some(), |el| {
+            el.child(card("Animated", MINT, SELECTED))
+          }),
+      )
+      .child(field("Projection", lens))
+      .child(field("Position", format!("{:.1}   {:.1}", cam.x, cam.y)))
+      .child(field("Zoom", format!("{:.2}×", cam.zoom)));
+    if cam.roll != 0. {
+      camera = camera.child(field("Roll", format!("{:.1}°", cam.roll)));
+    }
+    if let Some(Motion::Asset { id }) = &shot.motion {
+      camera = camera.child(self.link(id, local, "motion-input", cx));
+    }
+    body = body.child(camera);
+    if let Content::Scene { scene, at, .. } = &pic.content {
+      body = body.child(self.scene_details(scene, *at, cx));
+    } else if let Content::Media { input, .. } = &pic.content
+      && input.media != shot.source
+    {
+      body = body.child(
+        section()
+          .child(heading(Icon::Video, "Original"))
+          .child(self.link(&input.media, input.at, "original", cx))
+          .child(field("Source time", seconds(input.at))),
+      );
+    }
+    if !has_layers && !shot.post.is_empty() {
+      body = body.child(self.post_details(id, &shot.post, local, false, cx));
+    }
+    body
+  }
+}

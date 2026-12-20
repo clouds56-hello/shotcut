@@ -4,26 +4,27 @@ use std::collections::{BTreeMap, BTreeSet};
 const MAX_DEPTH: usize = 64;
 const SPACE_LIMIT: f64 = 1e7;
 
+fn layers<'a>(items: impl Iterator<Item = &'a Layer>) -> impl Iterator<Item = &'a Id> {
+  items
+    .flat_map(|l| std::iter::once(&l.source).chain(l.motion.as_ref().and_then(Motion::reference)))
+}
+
 impl Object {
   pub fn references(&self) -> Vec<&Id> {
     match self {
-      Self::Media(_) | Self::Animation(_) => vec![],
+      Self::Media(_) | Self::Title(_) | Self::Animation(_) => vec![],
       Self::Clip(c) => vec![&c.source],
-      Self::Scene2D(s) => s
-        .layers
-        .iter()
-        .flat_map(|l| {
-          std::iter::once(&l.source).chain(l.motion.as_ref().and_then(Motion::reference))
-        })
-        .collect(),
+      Self::Scene2D(s) => layers(s.layers.iter()).collect(),
       Self::Shot(s) => std::iter::once(&s.source)
         .chain(s.motion.as_ref().and_then(Motion::reference))
+        .chain(layers(s.post.iter().filter_map(Effect::overlay)))
         .collect(),
       Self::Sequence(s) => s
         .shots
         .iter()
         .map(|p| &p.shot)
         .chain(s.audio.iter().map(|p| &p.source))
+        .chain(layers(s.post.iter().filter_map(Effect::overlay)))
         .collect(),
     }
   }
@@ -90,6 +91,7 @@ impl Project {
 
   pub fn duration(&self, id: &Id) -> Result<Option<Time>, Error> {
     Ok(match &self.get(id)?.object {
+      Object::Title(_) => None,
       Object::Media(m) => match m.media {
         MediaKind::Image { .. } => None,
         MediaKind::Audio { duration } | MediaKind::Video { duration, .. } => Some(duration),
@@ -181,6 +183,7 @@ impl Project {
         MediaKind::Video { has_audio, .. } => !audio || has_audio,
         MediaKind::Image { .. } => !audio,
       },
+      Object::Title(_) => !audio,
       Object::Shot(_) => from_clip && !audio,
       Object::Scene2D(_) => !from_clip && !audio,
       _ => false,
@@ -198,6 +201,7 @@ impl Project {
   fn validate_object(&self, id: &Id, object: &Object) -> Result<(), Error> {
     match object {
       Object::Animation(a) => a.validate(id)?,
+      Object::Title(title) => title.validate(id)?,
       Object::Media(m) => {
         ensure(
           id,
@@ -221,9 +225,9 @@ impl Project {
           id,
           matches!(
             self.get(&c.source)?.object,
-            Object::Media(_) | Object::Shot(_)
+            Object::Media(_) | Object::Title(_) | Object::Shot(_)
           ),
-          "a clip selects media or a filmed shot",
+          "a clip selects media, a title or a filmed shot",
         )?;
         input_range(id, c.span.start, c.span.duration, self.duration(&c.source)?)?;
         ensure(
@@ -245,30 +249,7 @@ impl Project {
         let mut seen = BTreeSet::new();
         for layer in &s.layers {
           ensure(id, seen.insert(&layer.id), "duplicate layer ID")?;
-          input_range(id, layer.span.start, layer.span.duration, Some(s.duration))?;
-          self.source(id, &layer.source, layer.offset, layer.span.duration, false)?;
-          if let Some(mesh) = &layer.mesh {
-            ensure(id, mesh.valid(), "invalid deformation grid")?;
-            ensure(
-              id,
-              !matches!(self.get(&layer.source)?.object, Object::Scene2D(_)),
-              "film a scene before deforming its image",
-            )?;
-          }
-          self.check_motion(id, layer.motion.as_ref(), Some(layer))?;
-          let t = layer.transform;
-          ensure(
-            id,
-            coordinates(&[t.x, t.y, t.z, t.rotation, t.width, t.height])
-              && t.width > 0.
-              && t.height > 0.,
-            "invalid layer transform",
-          )?;
-          ensure(
-            id,
-            (0.0..=1.0).contains(&layer.opacity),
-            "opacity must be between 0 and 1",
-          )?;
+          self.validate_layer(id, layer, s.duration)?;
         }
       }
       Object::Shot(s) => {
@@ -288,18 +269,7 @@ impl Project {
             "invalid perspective distance",
           )?;
         }
-        for effect in &s.post {
-          ensure(
-            id,
-            match *effect {
-              Effect::Exposure { stops } => (-16.0..=16.0).contains(&stops),
-              Effect::Saturation { amount } | Effect::Contrast { amount } => {
-                (0.0..=8.0).contains(&amount)
-              }
-            },
-            "invalid post-processing value",
-          )?;
-        }
+        self.validate_post(id, &s.post, s.duration, &mut BTreeSet::new())?;
       }
       Object::Sequence(s) => {
         check_size(id, s.size)?;
@@ -321,6 +291,7 @@ impl Project {
           self.source(id, &a.source, a.offset, a.span.duration, true)?;
           ensure(id, (0.0..=64.0).contains(&a.gain), "invalid audio gain")?;
         }
+        self.validate_post(id, &s.post, picture_end, &mut seen)?;
       }
     }
     Ok(())
@@ -348,4 +319,75 @@ fn check_size(id: &Id, size: Size) -> Result<(), Error> {
 
 fn ensure(id: &Id, ok: bool, why: &str) -> Result<(), Error> {
   if ok { Ok(()) } else { Err(invalid(id, why)) }
+}
+
+impl Project {
+  fn validate_layer(&self, id: &Id, layer: &Layer, duration: Time) -> Result<(), Error> {
+    input_range(id, layer.span.start, layer.span.duration, Some(duration))?;
+    self.source(id, &layer.source, layer.offset, layer.span.duration, false)?;
+    if let Some(mesh) = &layer.mesh {
+      ensure(id, mesh.valid(), "invalid deformation grid")?;
+      ensure(
+        id,
+        !matches!(self.get(&layer.source)?.object, Object::Scene2D(_)),
+        "film a scene before deforming its image",
+      )?;
+    }
+    self.check_motion(id, layer.motion.as_ref(), Some(layer))?;
+    let t = layer.transform;
+    ensure(
+      id,
+      coordinates(&[t.x, t.y, t.z, t.rotation, t.width, t.height]) && t.width > 0. && t.height > 0.,
+      "invalid layer transform",
+    )?;
+    ensure(
+      id,
+      (0.0..=1.0).contains(&layer.opacity),
+      "opacity must be between 0 and 1",
+    )?;
+    Ok(())
+  }
+
+  fn validate_post<'a>(
+    &self,
+    id: &Id,
+    effects: &'a [Effect],
+    duration: Time,
+    seen: &mut BTreeSet<&'a Id>,
+  ) -> Result<(), Error> {
+    for effect in effects {
+      let valid = match effect {
+        Effect::Exposure { stops } => (-16.0..=16.0).contains(stops),
+        Effect::Saturation { amount } | Effect::Contrast { amount } => (0.0..=8.0).contains(amount),
+        Effect::Blur { sigma } => (0.0..=256.0).contains(sigma),
+        Effect::Overlay { layer } => {
+          ensure(
+            id,
+            seen.insert(&layer.id),
+            "duplicate overlay or placement ID",
+          )?;
+          self.validate_layer(id, layer, duration)?;
+          ensure(
+            id,
+            !matches!(self.get(&layer.source)?.object, Object::Scene2D(_)),
+            "film a scene before using it as a screen overlay",
+          )?;
+          let z_motion = layer
+            .motion
+            .as_ref()
+            .map(|m| self.animation(m))
+            .transpose()?
+            .is_some_and(|a| a.channels.iter().any(|c| c.property == Property::Z));
+          ensure(
+            id,
+            layer.transform.z == 0. && !z_motion,
+            "use post order for screen overlays and use a scene for Z motion",
+          )?;
+          true
+        }
+      };
+      ensure(id, valid, "invalid post-processing value")?;
+    }
+    Ok(())
+  }
 }

@@ -381,7 +381,7 @@ impl Review {
 
   fn still_info(&self) -> Div {
     let m = &self.model;
-    let Some(Object::Media(media)) = m
+    let Some(obj) = m
       .source
       .as_ref()
       .and_then(|id| m.project.get(id).ok())
@@ -389,8 +389,15 @@ impl Review {
     else {
       return div();
     };
-    let MediaKind::Image { size } = media.media else {
-      return div();
+    let (icon, size) = match obj {
+      Object::Media(media) => {
+        let MediaKind::Image { size } = media.media else {
+          return div();
+        };
+        (Icon::Image, size)
+      }
+      Object::Title(t) => (Icon::Title, t.size),
+      _ => return div(),
     };
     row()
       .flex_none()
@@ -398,7 +405,7 @@ impl Review {
       .px_3()
       .gap_2()
       .bg(rgb(PANEL))
-      .child(Icon::Image.draw(SOFT, 15.))
+      .child(icon.draw(SOFT, 15.))
       .child(mono(
         format!("{} × {} px", size.width, size.height),
         TEXT,

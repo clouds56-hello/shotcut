@@ -86,6 +86,7 @@ fn cut(root: &Path) -> Result<Project> {
   add(
     "film",
     Object::Sequence(Sequence {
+      post: Vec::new(),
       size: SIZE,
       frame_duration: Time::millis(40),
       shots,

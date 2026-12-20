@@ -897,7 +897,11 @@ impl Review {
         sources = true;
         reposition = true;
       }
-      Visit { sequence: id, at } => {
+      Visit {
+        sequence: id,
+        at,
+        placement,
+      } => {
         ensure!(
           self
             .model
@@ -906,8 +910,17 @@ impl Review {
             .is_some_and(|end| at < end),
           "no picture at the destination"
         );
+        let anchor = if let Some(placement) = placement {
+          let span = self.model.project.placement(&id, &placement)?.span;
+          let Some(local) = span.local(at)? else {
+            anyhow::bail!("the selected placement is not active at the destination")
+          };
+          Some((placement, local))
+        } else {
+          None
+        };
         self.model.select_sequence(id)?;
-        self.model.seek(at);
+        self.model.restore_anchor(anchor, at);
         sources = true;
         sequence = true;
         reposition = true;
@@ -968,8 +981,8 @@ impl Review {
         self.model.observer = Observer { yaw, pitch, zoom };
         reframe = true;
       }
-      PreviewLayer { scene, layer, mode } => {
-        self.model.preview_layer(scene, layer, mode)?;
+      PreviewLayer { owner, layer, mode } => {
+        self.model.preview_layer(owner, layer, mode)?;
         reframe = true;
       }
       ResetPreview {} => {

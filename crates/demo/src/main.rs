@@ -1,9 +1,15 @@
-use anyhow::{Context, Result};
+use anyhow::{Result, bail};
+use std::path::Path;
+
 fn main() -> Result<()> {
-  let folder = std::env::args_os()
-    .nth(1)
-    .context("pass an unused output directory")?;
-  review_demo::create(std::path::Path::new(&folder))?;
+  let args: Vec<_> = std::env::args_os().skip(1).collect();
+  match args.as_slice() {
+    [folder] if folder != "--composition" => review_demo::create(Path::new(folder))?,
+    [option, folder] if option == "--composition" => {
+      review_demo::create_composition(Path::new(folder))?
+    }
+    _ => bail!("usage: review-demo [--composition] NEW_DIRECTORY"),
+  }
   println!("Created first-light.review, take.changes and their source media.");
   Ok(())
 }

@@ -50,17 +50,17 @@ struct Request {
   visibility: Visibility,
 }
 
+enum ViewSample {
+  Sequence(Box<review_core::Frame>),
+  Picture(Box<Picture>),
+}
+
 impl Request {
-  fn resolve(
-    &self,
-    p: &Project,
-    reference: bool,
-  ) -> Result<(Picture, Size, Option<review_core::Outgoing>)> {
+  fn resolve(&self, p: &Project, reference: bool) -> Result<ViewSample> {
     match &self.subject {
       Subject::Source(id) => {
         let picture = model::source_picture(p, id, self.at)?;
-        let size = picture.size;
-        Ok((picture, size, None))
+        Ok(ViewSample::Picture(Box::new(picture)))
       }
       Subject::Sequence(id) => {
         let current = self.project.cut_at(id, self.at)?;
@@ -87,15 +87,14 @@ impl Request {
         };
         if self.mode != Mode::Camera {
           let picture = p.picture(&cut.shot, local)?;
-          return Ok((picture, p.sequence(id)?.size, None));
+          return Ok(ViewSample::Picture(Box::new(picture)));
         }
         let at = if reference {
           cut.span.start.plus(local)?
         } else {
           self.at
         };
-        let frame = p.frame(id, at)?;
-        Ok((frame.picture, frame.size, frame.transition))
+        Ok(ViewSample::Sequence(Box::new(p.frame(id, at)?)))
       }
     }
   }
@@ -106,15 +105,24 @@ impl Request {
     } else {
       &self.project
     };
-    let (mut picture, size, mut transition) = self.resolve(project, reference)?;
-    if let Some(t) = &mut transition {
-      self.visibility.apply(&mut t.picture.content);
-    }
-    self.visibility.apply(&mut picture.content);
     let max = if self.reference.is_some() { 800 } else { 1280 };
+    let mut picture = match self.resolve(project, reference)? {
+      ViewSample::Sequence(mut frame) => {
+        self.visibility.frame(&mut frame);
+        let rendered = engine.render(project, &frame, fit(frame.size, max))?;
+        return Ok(Still {
+          timing: None,
+          surface: engine.display.preview(engine.renderer.gpu(), &rendered)?,
+          size: rendered.size,
+          overlay: Overlay::None,
+        });
+      }
+      ViewSample::Picture(picture) => picture,
+    };
+    self.visibility.picture(&mut picture);
     let (frame, overlay) = match self.mode {
       Mode::Camera => (
-        engine.composite(project, &picture, transition.as_ref(), fit(size, max))?,
+        engine.picture(project, &picture, fit(picture.size, max))?,
         Overlay::None,
       ),
       Mode::Canvas => {
@@ -198,6 +206,16 @@ struct Thumbs {
 fn thumbnail(engine: &mut Engine, p: &Project, Tile(id, time): &Tile) -> Result<Still> {
   let t = p.duration(id)?.unwrap_or_default();
   let at = time.unwrap_or_else(|| t.portion(1, 2).unwrap_or_default());
+  if let Ok(seq) = p.sequence(id) {
+    let size = fit(seq.size, 224);
+    let rendered = engine.render(p, &p.frame(id, at)?, size)?;
+    return Ok(Still {
+      timing: None,
+      surface: engine.display.preview(engine.renderer.gpu(), &rendered)?,
+      size,
+      overlay: Overlay::None,
+    });
+  }
   let picture = if p.shot(id).is_ok() {
     p.picture(id, at)?
   } else {
@@ -511,7 +529,11 @@ impl Preview {
     let todo: VecDeque<_> = self
       .wants
       .iter()
-      .filter(|tile| self.tile(tile).is_none() && model::is_picture(&m.project, &tile.0))
+      .filter(|tile| {
+        self.tile(tile).is_none()
+          && (model::is_picture(&m.project, &tile.0)
+            || (tile.1.is_some() && m.project.sequence(&tile.0).is_ok()))
+      })
       .cloned()
       .collect();
     self.pending = todo.len();

@@ -136,6 +136,7 @@ fn project(root: &MediaRoot, layered: bool) -> Result<Project> {
       create(
         "film",
         Object::Sequence(Sequence {
+          post: Vec::new(),
           size: HD,
           frame_duration: Time::new(1, 60)?,
           shots: ["late", "early"]

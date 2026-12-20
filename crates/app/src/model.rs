@@ -2,7 +2,9 @@
 //! working copy. A placement ID anchors the playhead across live edits.
 use crate::transport::Subject;
 use anyhow::{Context, Result, bail, ensure};
-use review_core::{Content, Cut, Id, MediaKind, Object, Picture, Project, Time};
+use review_core::{
+  Content, Cut, Effect, Frame, Id, MediaKind, Object, Picture, Project, ResolvedEffect, Time,
+};
 use review_render::Observer;
 use review_store::{History, HistoryInfo, Snapshot, Status, WorkingCopy};
 use serde::{Deserialize, Serialize};
@@ -46,22 +48,48 @@ pub struct Visibility {
 }
 
 impl Visibility {
-  pub fn apply(&self, content: &mut Content) {
+  pub fn visible(&self, owner: &Id, layer: &Id) -> bool {
+    match &self.solo {
+      Some((group, solo)) if group == owner => solo == layer,
+      _ => !self.hidden.contains(&(owner.clone(), layer.clone())),
+    }
+  }
+  fn post(&self, owner: &Id, post: &mut Vec<ResolvedEffect>) {
+    post.retain_mut(|effect| {
+      let Effect::Overlay { layer } = effect else {
+        return true;
+      };
+      if !self.visible(owner, &layer.layer) {
+        return false;
+      }
+      self.apply(&mut layer.content);
+      true
+    });
+  }
+  pub fn picture(&self, picture: &mut Picture) {
+    self.apply(&mut picture.content);
+    self.post(&picture.shot, &mut picture.post);
+  }
+  pub fn frame(&self, frame: &mut Frame) {
+    self.picture(&mut frame.picture);
+    if let Some(join) = &mut frame.transition {
+      self.picture(&mut join.picture);
+    }
+    self.post(&frame.sequence, &mut frame.post);
+  }
+
+  fn apply(&self, content: &mut Content) {
     match content {
       Content::Scene { scene, layers, .. } => {
         layers.retain_mut(|layer| {
-          let key = (scene.clone(), layer.layer.clone());
-          let visible = match &self.solo {
-            Some(s) if s.0 == *scene => s == &key,
-            _ => !self.hidden.contains(&key),
-          };
+          let visible = self.visible(scene, &layer.layer);
           if visible {
             self.apply(&mut layer.content)
           }
           visible
         });
       }
-      Content::Filmed { picture, .. } => self.apply(&mut picture.content),
+      Content::Filmed { picture, .. } => self.picture(picture),
       Content::Media { .. } => {}
     }
   }
@@ -113,6 +141,7 @@ pub struct Model {
   pub reference: Option<Reference>,
   pub sequence: Option<Id>,
   pub cuts: Vec<Cut>,
+  pub overlay_rows: Vec<Vec<crate::timeline::OverlaySpan>>,
   pub at: Time,
   pub source: Option<Id>,
   pub occurrences: Result<Vec<review_core::Occurrence>, String>,
@@ -158,8 +187,10 @@ impl Model {
       .map(|id| project.cuts(id))
       .transpose()?
       .unwrap_or_default();
+    let overlay_rows = crate::timeline::overlay_rows(&project, sequence.as_ref(), &cuts)?;
     Ok(Self {
       project,
+      overlay_rows,
       status: state.status,
       history,
       info,
@@ -344,6 +375,7 @@ impl Model {
 
   pub fn select_sequence(&mut self, id: Id) -> Result<()> {
     let cuts = self.project.cuts(&id)?;
+    self.overlay_rows = crate::timeline::overlay_rows(&self.project, Some(&id), &cuts)?;
     if self.sequence.as_ref() != Some(&id) {
       self.at = Time::ZERO;
     }
@@ -428,6 +460,7 @@ impl Model {
       .map(|id| state.project.cuts(id))
       .transpose()?
       .unwrap_or_default();
+    let overlay_rows = crate::timeline::overlay_rows(&state.project, selection.as_ref(), &cuts)?;
     // A location preview must differ from the live cut only by its locator.
     // Keep it through unrelated edits, but retire it if the source changed.
     let mut candidate_closed = false;
@@ -448,6 +481,7 @@ impl Model {
     }
     self.project = Arc::new(state.project);
     self.status = state.status;
+    self.overlay_rows = overlay_rows;
     self.cuts = cuts;
     self.sequence = selection;
     if self.sequence != old_sequence {
@@ -468,7 +502,14 @@ impl Model {
     if self.source.is_some() && self.current() >= self.duration() {
       self.source_at = self.last_frame();
     }
-    let exists = |(scene, layer): &(Id, Id)| matches!(self.project.get(scene).map(|e|&e.object),Ok(Object::Scene2D(s)) if s.layers.iter().any(|l|l.id==*layer));
+    let exists = |(owner, layer): &(Id, Id)| {
+      self
+        .project
+        .get(owner)
+        .ok()
+        .and_then(|e| e.object.layer(layer))
+        .is_some_and(|l| l.visible)
+    };
     self.visibility.hidden.retain(exists);
     if self.visibility.solo.as_ref().is_some_and(|s| !exists(s)) {
       self.visibility.solo = None;
@@ -503,6 +544,11 @@ impl Model {
         a.size != b.size
           || a.frame_duration != b.frame_duration
           || a.shots != b.shots
+          || a.post != b.post
+          || b.post.iter().filter_map(Effect::overlay).any(|l| {
+            affected.contains(&l.source)
+              || matches!(&l.motion,Some(review_core::Motion::Asset{id}) if affected.contains(id))
+          })
           || b.shots.iter().any(|p| affected.contains(&p.shot))
       });
     let source_changed = self.source.as_ref().is_some_and(|id| affected.contains(id));
@@ -662,15 +708,17 @@ impl Model {
     }
     at.to_string()[..8].to_owned()
   }
-  pub fn preview_layer(&mut self, scene: Id, layer: Id, mode: LayerMode) -> Result<()> {
-    let Object::Scene2D(s) = &self.project.get(&scene)?.object else {
-      bail!("expected a scene")
-    };
+  pub fn preview_layer(&mut self, owner: Id, layer: Id, mode: LayerMode) -> Result<()> {
     ensure!(
-      s.layers.iter().any(|x| x.id == layer && x.visible),
+      self
+        .project
+        .get(&owner)?
+        .object
+        .layer(&layer)
+        .is_some_and(|l| l.visible),
       "expected a visible authored layer"
     );
-    let item = (scene, layer);
+    let item = (owner, layer);
     match mode {
       LayerMode::Hidden => {
         if self.visibility.solo.as_ref() == Some(&item) {
@@ -694,38 +742,66 @@ impl Model {
   }
   pub fn active_inputs(&self) -> BTreeSet<Id> {
     let mut ids = BTreeSet::new();
-    let mut add = |mut picture: Picture| {
-      self.visibility.apply(&mut picture.content);
-      for sample in picture.sources() {
-        ids.insert(sample.media.clone());
-        if let Some(id) = &sample.clip {
-          ids.insert(id.clone());
-        }
+    let mut collect_picture = |mut picture: Picture| {
+      self.visibility.picture(&mut picture);
+      if self.mode != Mode::Camera {
+        picture.post.clear();
       }
+      collect_inputs(&picture.content, &mut ids);
+      collect_overlays(&picture.post, &mut ids);
     };
     if let Some(id) = &self.source {
       if let Ok(picture) = source_picture(&self.project, id, self.source_at) {
-        add(picture);
+        collect_picture(picture);
       }
     } else if self.mode == Mode::Camera {
       if let Some(id) = &self.sequence
-        && let Ok(frame) = self.project.frame(id, self.at)
+        && let Ok(mut frame) = self.project.frame(id, self.at)
       {
-        if let Some(t) = frame.transition {
-          add(t.picture);
-          if t.progress <= 0. {
-            return ids;
-          }
+        self.visibility.frame(&mut frame);
+        if let Some(t) = &frame.transition {
+          collect_inputs(&t.picture.content, &mut ids);
+          collect_overlays(&t.picture.post, &mut ids);
         }
-        add(frame.picture);
+        if frame.transition.as_ref().is_none_or(|t| t.progress > 0.) {
+          collect_inputs(&frame.picture.content, &mut ids);
+          collect_overlays(&frame.picture.post, &mut ids);
+        }
+        collect_overlays(&frame.post, &mut ids);
       }
     } else if let Some(cut) = self.inspected_cut()
-      && let Ok(local) = self.at.minus(cut.span.start)
-      && let Ok(picture) = self.project.picture(&cut.shot, local)
+      && let Ok(at) = self.at.minus(cut.span.start)
+      && let Ok(picture) = self.project.picture(&cut.shot, at)
     {
-      add(picture);
+      collect_picture(picture);
     }
     ids
+  }
+}
+
+fn collect_overlays(post: &[ResolvedEffect], ids: &mut BTreeSet<Id>) {
+  for layer in post.iter().filter_map(Effect::overlay) {
+    collect_inputs(&layer.content, ids);
+  }
+}
+
+fn collect_inputs(content: &Content, ids: &mut BTreeSet<Id>) {
+  match content {
+    Content::Media { input, .. } => {
+      ids.insert(input.media.clone());
+      ids.extend(input.clip.iter().cloned());
+    }
+    Content::Scene { scene, layers, .. } => {
+      ids.insert(scene.clone());
+      for layer in layers {
+        collect_inputs(&layer.content, ids);
+      }
+    }
+    Content::Filmed { clip, picture } => {
+      ids.insert(clip.clone());
+      collect_inputs(&picture.content, ids);
+      collect_overlays(&picture.post, ids);
+    }
   }
 }
 
@@ -763,7 +839,7 @@ pub fn is_picture(p: &Project, id: &Id) -> bool {
   match p.get(id).map(|e| &e.object) {
     Ok(Object::Media(m)) => !matches!(m.media, MediaKind::Audio { .. }),
     Ok(Object::Clip(c)) => is_picture(p, &c.source),
-    Ok(Object::Scene2D(_) | Object::Shot(_)) => true,
+    Ok(Object::Scene2D(_) | Object::Shot(_) | Object::Title(_)) => true,
     _ => false,
   }
 }

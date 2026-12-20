@@ -4,6 +4,7 @@
 mod clock;
 mod edit;
 mod evaluate;
+mod finishing;
 mod model;
 mod motion;
 mod occurrence;
@@ -14,6 +15,7 @@ mod validate;
 pub use clock::{Span, Time, TimeError};
 pub use edit::{Change, Edit};
 pub use evaluate::*;
+pub use finishing::*;
 pub use model::*;
 pub use motion::*;
 pub use occurrence::*;

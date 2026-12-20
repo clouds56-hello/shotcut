@@ -201,3 +201,63 @@ impl Layout {
       .collect()
   }
 }
+
+/// Pack authored screen overlays into rows once per edit. A row remains
+/// stable across zooms and only the visible part needs to be painted.
+pub struct OverlaySpan {
+  pub owner: Id,
+  pub layer: Id,
+  pub start: Time,
+  pub end: Time,
+}
+
+pub fn overlay_rows(
+  project: &review_core::Project,
+  sequence: Option<&Id>,
+  cuts: &[review_core::Cut],
+) -> Result<Vec<Vec<OverlaySpan>>> {
+  use std::{cmp::Reverse, collections::BinaryHeap};
+  let Some(sequence) = sequence else {
+    return Ok(Vec::new());
+  };
+  let mut items = Vec::new();
+  let mut collect = |owner: &Id, start: Time| -> Result<()> {
+    for layer in project
+      .get(owner)?
+      .object
+      .post()
+      .iter()
+      .filter_map(review_core::Effect::overlay)
+    {
+      items.push(OverlaySpan {
+        owner: owner.clone(),
+        layer: layer.id.clone(),
+        start: start.plus(layer.span.start)?,
+        end: start.plus(layer.span.end()?)?,
+      });
+    }
+    Ok(())
+  };
+  collect(sequence, Time::ZERO)?;
+  for cut in cuts {
+    collect(&cut.shot, cut.span.start)?;
+  }
+  items.sort_by_key(|block| block.start);
+  let mut rows: Vec<Vec<OverlaySpan>> = vec![];
+  let mut ends = BinaryHeap::<Reverse<(Time, usize)>>::new();
+  for block in items {
+    let row = if ends
+      .peek()
+      .is_some_and(|Reverse((end, _))| *end <= block.start)
+    {
+      let Reverse((_, i)) = ends.pop().unwrap();
+      i
+    } else {
+      rows.push(vec![]);
+      rows.len() - 1
+    };
+    ends.push(Reverse((block.end, row)));
+    rows[row].push(block);
+  }
+  Ok(rows)
+}

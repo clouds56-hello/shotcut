@@ -361,3 +361,121 @@ fn dissolve_and_directional_wipes_sample_complete_filmed_pictures() -> Result<()
   near(pixels.pixel(8, 4), [156, 0, 156, 192]);
   Ok(())
 }
+
+fn empty_frame() -> Picture {
+  let mut p = room();
+  let Content::Scene { layers, .. } = &mut p.content else {
+    unreachable!()
+  };
+  layers.clear();
+  p
+}
+
+fn mark(name: &str, x: f64) -> ResolvedEffect {
+  Effect::Overlay {
+    layer: Box::new(plane(name, x, 0., 4.)),
+  }
+}
+
+#[test]
+fn linear_blur_reads_coverage_and_respects_order_and_delivery_scale() -> Result<()> {
+  let mut r = Renderer::new()?;
+  let capture = |r: &mut Renderer, p: &Picture, target: Size| -> Result<_> {
+    let image = r.render(p, target, &mut colors)?;
+    Ok((image.passes, r.capture(&image)?))
+  };
+  let mut shot = empty_frame();
+  shot.camera.zoom = 3.;
+  shot.camera.x = 16.;
+  let size = shot.size;
+  shot.post = vec![Effect::Blur { sigma: 1. }, mark("red", 0.)];
+  let (passes, hard) = capture(&mut r, &shot, size)?;
+  assert_eq!(passes, 4);
+  near(hard.pixel(5, 4), [0, 0, 0, 0]);
+  near(hard.pixel(6, 4), [255, 0, 0, 255]);
+  shot.post.reverse();
+  let (_, soft) = capture(&mut r, &shot, size)?;
+  // A unit Gaussian integrated over the four covered columns and rows.
+  let column = |n: i32| -> f64 {
+    let weight = |i: i32| (-0.5 * f64::from(i).powi(2)).exp();
+    (-3..=3)
+      .filter(|i| (6..10).contains(&(n + i)))
+      .map(weight)
+      .sum::<f64>()
+      / (-3..=3).map(weight).sum::<f64>()
+  };
+  for x in 4..12 {
+    near(
+      soft.pixel(x, 4),
+      [
+        255,
+        0,
+        0,
+        (255. * column(x as i32) * column(8)).round() as u8,
+      ],
+    );
+  }
+  let large = Size {
+    width: 64,
+    height: 32,
+  };
+  let (_, scaled) = capture(&mut r, &shot, large)?;
+  for x in 4..12 {
+    let avg = (0..16)
+      .map(|i| u32::from(scaled.pixel(4 * x + i % 4, 16 + i / 4)[3]))
+      .sum::<u32>()
+      / 16;
+    assert!((avg as u8).abs_diff(soft.pixel(x, 4)[3]) < 10);
+  }
+  shot.post = vec![
+    mark("red", -4.),
+    mark("blue", 4.),
+    Effect::Blur { sigma: 0. },
+  ];
+  let (passes, neighbors) = capture(&mut r, &shot, size)?;
+  assert_eq!(passes, 2);
+  near(neighbors.pixel(4, 4), [255, 0, 0, 255]);
+  near(neighbors.pixel(12, 4), [0, 0, 255, 128]);
+  // A wide blur must keep a constant image constant through the reduced passes.
+  shot.camera = Camera::default();
+  shot.content = image("blue");
+  shot.post = vec![Effect::Blur { sigma: 64. }];
+  let (passes, wide) = capture(&mut r, &shot, large)?;
+  assert!(passes < 12);
+  near(wide.pixel(0, 0), [0, 0, 255, 128]);
+  near(wide.pixel(30, 16), [0, 0, 255, 128]);
+  Ok(())
+}
+
+#[test]
+fn a_sequence_overlay_is_drawn_once_after_the_shot_transition() -> Result<()> {
+  let mut r = Renderer::new()?;
+  let mut first = empty_frame();
+  first.post.push(mark("red", 0.));
+  let mut frame = Frame {
+    sequence: id("cut"),
+    placement: id("b"),
+    at: Time::seconds(1),
+    size: first.size,
+    picture: empty_frame(),
+    transition: Some(Outgoing {
+      placement: id("a"),
+      picture: first,
+      blend: Blend::Dissolve,
+      duration: Time::seconds(2),
+      progress: 0.5,
+    }),
+    post: vec![mark("blue", 0.)],
+    audio: vec![],
+  };
+  let draw = |r: &mut Renderer, frame: &Frame| -> Result<_> {
+    let out = r.render_frame(frame, frame.size, &mut colors)?;
+    r.capture(&out)
+  };
+  near(draw(&mut r, &frame)?.pixel(8, 4), [156, 0, 213, 192]);
+  frame.transition.as_mut().unwrap().progress = 0.;
+  near(draw(&mut r, &frame)?.pixel(8, 4), [187, 0, 188, 255]);
+  frame.transition = None;
+  near(draw(&mut r, &frame)?.pixel(8, 4), [0, 0, 255, 128]);
+  Ok(())
+}

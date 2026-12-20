@@ -54,6 +54,7 @@ pub enum SourceKind {
   Scene,
   Media,
   Animation,
+  Title,
   Clip,
 }
 
@@ -99,6 +100,11 @@ impl SourceIndex {
       let (kind, source, original) = match &entry.object {
         Object::Media(media) => (SourceKind::Media, None, Some(media)),
         Object::Animation(_) => (SourceKind::Animation, None, None),
+        Object::Title(title) => {
+          text.push(&title.text);
+          text.push(&title.font);
+          (SourceKind::Title, None, None)
+        }
         Object::Scene2D(_) => (SourceKind::Scene, None, None),
         Object::Clip(clip) => {
           let parent = project.get(&clip.source).expect("validated clip input");
@@ -110,6 +116,11 @@ impl SourceIndex {
           }
           let original = match &parent.object {
             Object::Media(m) => Some(m),
+            Object::Title(title) => {
+              text.push(&title.text);
+              text.push(&title.font);
+              None
+            }
             _ => None,
           };
           (SourceKind::Clip, Some(clip.source.clone()), original)

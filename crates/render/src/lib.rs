@@ -1,5 +1,7 @@
 //! Render evaluated pictures without a display or editor session.
 #![forbid(unsafe_code)]
+mod blur;
+mod fullscreen;
 mod gpu;
 mod graph;
 mod observer;
@@ -20,6 +22,7 @@ pub struct Renderer {
   gpu: Gpu,
   compose: Pipeline,
   transition: transition::Transition,
+  blur: blur::Blur,
   export: Pipeline,
   targets: Pool,
 }
@@ -44,6 +47,7 @@ impl Renderer {
     let compose = Pipeline::new(&gpu, false);
     let export = Pipeline::new(&gpu, true);
     let transition = transition::Transition::new(&gpu);
+    let blur = blur::Blur::new(&gpu);
     if let Some(error) = pollster::block_on(errors.pop()) {
       bail!("{error}")
     }
@@ -51,6 +55,7 @@ impl Renderer {
       gpu,
       compose,
       transition,
+      blur,
       export,
       targets: Pool::default(),
     })
@@ -85,6 +90,16 @@ impl Renderer {
     self.execute(Graph::build(picture, transition, size)?, size, source)
   }
 
+  /// Render the delivered frame, including sequence processing after joins.
+  pub fn render_frame(
+    &mut self,
+    frame: &review_core::Frame,
+    size: Size,
+    source: &mut impl FnMut(&Gpu, &Sample) -> Result<Input>,
+  ) -> Result<Rendered> {
+    self.execute(Graph::frame(frame, size)?, size, source)
+  }
+
   pub fn observe(
     &mut self,
     picture: &Picture,
@@ -110,7 +125,10 @@ impl Renderer {
       let get = |i: usize| &results[i].as_ref().expect("live input").input;
       let output = match pass {
         Pass::Source(sample) => Image::external(source(&self.gpu, sample)?),
-        Pass::Composite { size, .. } | Pass::Transition { size, .. } | Pass::Post { size, .. } => {
+        Pass::Composite { size, .. }
+        | Pass::Transition { size, .. }
+        | Pass::Post { size, .. }
+        | Pass::Blur { size, .. } => {
           passes += 1;
           let output = self.targets.take(&self.gpu, *size)?;
           let texture = &output.input.texture;
@@ -135,6 +153,19 @@ impl Renderer {
               inputs.map(get),
               *blend,
               *progress,
+            ),
+            Pass::Blur {
+              input,
+              sigma,
+              horizontal,
+              ..
+            } => self.blur.draw(
+              &self.gpu,
+              &mut encoder,
+              texture,
+              get(*input),
+              *sigma,
+              *horizontal,
             ),
             Pass::Post { input, effect, .. } => self.compose.draw(
               &self.gpu,
