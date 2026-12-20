@@ -293,6 +293,18 @@ pub struct Preview {
   pub presented: u64,
 }
 
+/// A late clock can skip past the end of the lookahead queue. Rescue the
+/// closest completed frame before discarding old entries. Paused requests
+/// and explicit repositioning only accept an exact time.
+fn take_buffered<T>(future: &mut BTreeMap<Time, T>, target: Time, playing: bool) -> Option<T> {
+  let at = if playing {
+    *future.range(..=target).next_back()?.0
+  } else {
+    target
+  };
+  future.remove(&at)
+}
+
 impl Preview {
   pub fn new(root: MediaRoot) -> Result<Self> {
     let (tx, requests) = mpsc::channel();
@@ -355,11 +367,16 @@ impl Preview {
     }
     let until = *times.last().unwrap();
     self.scheduled.retain(|t| *t >= now && *t <= until);
-    self.future.retain(|t, _| *t >= now && *t <= until);
-    if let Some(frame) = self.future.remove(&now) {
+    if let Some(frame) = take_buffered(&mut self.future, now, playing)
+      && self
+        .latest
+        .as_ref()
+        .is_none_or(|old| frame.epoch != old.epoch || frame.at > old.at)
+    {
       self.hits += 1;
       self.present(frame);
     }
+    self.future.retain(|t, _| *t > now && *t <= until);
     let mut pictures = vec![];
     if let Some(subject) = m.subject()
       && match &subject {
@@ -613,4 +630,19 @@ fn envelope(
     n = end;
   }
   Ok(peaks)
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  #[test]
+  fn a_delayed_clock_uses_the_latest_completed_pair_without_showing_a_future_frame() {
+    let mut future = [1, 2, 4, 8].map(|n| (Time::seconds(n), n)).into();
+    assert_eq!(take_buffered(&mut future, Time::ZERO, true), None);
+    assert_eq!(take_buffered(&mut future, Time::seconds(3), false), None);
+    assert_eq!(take_buffered(&mut future, Time::seconds(3), true), Some(2));
+    assert_eq!(take_buffered(&mut future, Time::seconds(4), false), Some(4));
+    assert_eq!(take_buffered(&mut future, Time::seconds(10), true), Some(8));
+  }
 }

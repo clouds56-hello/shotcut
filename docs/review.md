@@ -83,3 +83,9 @@ A still image has dimensions and project uses. A clip of that same image has an 
 Select an audio source or an animation, then choose a revision from History or press B. Both panes should refer to the same object and local time. Align the time axes and the ranges of matching motion properties. Preserve channel colors across reordered keys or properties. A deleted or incompatible earlier asset must be identified on side A. Check the two plots and the position marker, including different durations and values.
 
 When both sources are audio, audition either side on its own at the working playhead. Keep the current source duration as the playback range. A shorter reference falls silent past its end. Closing comparison or changing subjects restores the working sound. Never mix the two versions together, write an edit or change system volume. Video sound still plays on demand. Opening a long recording to inspect one frame should never trigger full-length waveform analysis for a hidden graph.
+
+## Delayed playback and competing readers
+
+Exercise a clock that jumps beyond the last prefetched frame. While waiting for a new picture, present the newest available pair at or before the clock. Never show a future frame, replace a newer one with an older result or accept a frame from a previous generation. An explicit seek, a step or a paused frame must still match exactly.
+
+Compare two trims of the same long recording several seconds apart while the library and filmstrip request samples. Repeated seeks between distant frames on every tick would defeat preloading. Keep decoder reuse bounded and measure both the timing and the actual images on each side. Report lag measurements separately from physical display drops.

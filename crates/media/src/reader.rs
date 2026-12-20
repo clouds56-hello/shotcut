@@ -160,17 +160,22 @@ impl Video {
     Ok(())
   }
 
+  /// A nearby forward request can keep the existing presentation cursor.
+  /// A request inside an already decoded hold is also a cache hit.
+  pub(crate) fn can_continue(&self, at: Time) -> bool {
+    self.current.as_ref().is_some_and(|c| c.at <= at)
+      && self
+        .last
+        .is_some_and(|last| at <= last || at.as_seconds() - last.as_seconds() <= 0.5)
+  }
+
   pub fn frame(&mut self, gpu: &Gpu, at: Time) -> Result<Input> {
     ensure!(self.info.video != 0, "the asset has no video");
     ensure!(
       at < self.info.duration.time()?,
       "time outside video duration"
     );
-    if self.current.as_ref().is_none_or(|c| c.at > at)
-      || self
-        .last
-        .is_none_or(|last| at > last && at.as_seconds() - last.as_seconds() > 0.5)
-    {
+    if !self.can_continue(at) {
       self.seek(at)?;
       // Unindexed material can have a hold longer than its initial preroll.
       // Widen the search without assuming a particular recording frame rate.

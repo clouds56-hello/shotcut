@@ -6,7 +6,7 @@ use anyhow::{Context, Result, bail, ensure};
 use review_core::{Id, Media, MediaKind, Object, Project, Sample, Size};
 use review_render::{Gpu, Input};
 use std::{
-  collections::BTreeMap,
+  collections::{BTreeMap, VecDeque},
   path::{Path, PathBuf},
 };
 
@@ -103,24 +103,37 @@ impl MediaRoot {
   }
 }
 
-enum Source {
-  Still(Input),
-  Video(Video),
-}
-
-struct Cached {
-  path: PathBuf,
+struct Cached<T> {
   stamp: Stamp,
   media: Media,
   used: u64,
-  source: Source,
+  source: T,
 }
 
-/// Source ownership is per render worker. Reopening a changed asset never
-/// reuses a stale frame. Limit active decoders separately from still textures.
+impl<T> Cached<T> {
+  fn matches(&self, media: &Media, stamp: Stamp) -> bool {
+    self.stamp == stamp && &self.media == media
+  }
+}
+
+fn verify(path: &Path, stamp: Stamp, media: &Media) -> Result<()> {
+  if let Some(reference) = &media.identity {
+    check(path, stamp, reference, false)
+      .with_context(|| format!("mismatched media '{}'", media.path))?;
+  }
+  Ok(())
+}
+
+const VIDEO_LIMIT: usize = 4;
+const IMAGE_BUDGET: u64 = 512 * 1024 * 1024;
+
+/// Per-worker caches. Revisions can resolve the same ID to different files.
+/// Different times in the same file can also need independent video cursors.
 pub struct Sources {
   root: MediaRoot,
-  items: BTreeMap<Id, Cached>,
+  images: BTreeMap<PathBuf, Cached<Input>>,
+  videos: VecDeque<Cached<Video>>,
+  last_video: Option<Id>,
   clock: u64,
 }
 
@@ -128,7 +141,9 @@ impl Sources {
   pub fn new(root: MediaRoot) -> Self {
     Self {
       root,
-      items: BTreeMap::new(),
+      images: BTreeMap::new(),
+      videos: VecDeque::new(),
+      last_video: None,
       clock: 0,
     }
   }
@@ -140,82 +155,198 @@ impl Sources {
     let path = self.root.resolve(&media.path)?;
     let stamp = Stamp::from(path.metadata()?);
     self.clock += 1;
-    if self
-      .items
-      .get(&sample.media)
-      .is_none_or(|c| c.path != path || c.stamp != stamp || &c.media != media)
-    {
-      self.items.remove(&sample.media);
-      if let Some(reference) = &media.identity {
-        check(&path, stamp, reference, false)
-          .with_context(|| format!("mismatched media '{}'", media.path))?;
-      }
-      let source = match media.media {
-        MediaKind::Image { size } => {
-          let pixels = u64::from(size.width) * u64::from(size.height);
-          ensure!(
-            pixels <= 64 * 1024 * 1024,
-            "image exceeds the still texture budget"
-          );
-          ensure!(
-            image::image_dimensions(&path)? == (size.width, size.height),
-            "image size differs from project"
-          );
-          self.trim(false, 512 * 1024 * 1024 - pixels * 4);
-          let rgba = image::open(&path)?.into_rgba8();
-          Source::Still(gpu.upload(size, &rgba)?)
+    self.last_video = None;
+    match media.media {
+      MediaKind::Image { size } => {
+        if let Some(item) = self.images.get_mut(&path)
+          && item.matches(media, stamp)
+        {
+          item.used = self.clock;
+          return Ok(item.source.clone());
         }
-        MediaKind::Video { .. } => {
-          self.trim(true, 3);
-          Source::Video(Video::open(&path)?)
-        }
-        MediaKind::Audio { .. } => bail!("an audio asset has no picture"),
-      };
-      self.items.insert(
-        sample.media.clone(),
-        Cached {
+        self.images.remove(&path);
+        verify(&path, stamp, media)?;
+        let pixels = u64::from(size.width) * u64::from(size.height);
+        ensure!(
+          pixels <= 64 * 1024 * 1024,
+          "image exceeds the still texture budget"
+        );
+        ensure!(
+          image::image_dimensions(&path)? == (size.width, size.height),
+          "image size differs from project"
+        );
+        self.trim_images(IMAGE_BUDGET - pixels * 4);
+        let rgba = image::open(&path)?.into_rgba8();
+        let source = gpu.upload(size, &rgba)?;
+        self.images.insert(
           path,
+          Cached {
+            stamp,
+            media: media.clone(),
+            used: self.clock,
+            source: source.clone(),
+          },
+        );
+        Ok(source)
+      }
+      MediaKind::Video { .. } => {
+        let result = self
+          .video(&path, stamp, media, sample.at)?
+          .frame(gpu, sample.at)?;
+        self.last_video = Some(sample.media.clone());
+        Ok(result)
+      }
+      MediaKind::Audio { .. } => bail!("an audio asset has no picture"),
+    }
+  }
+
+  // Keep the nearest usable cursor for each advancing stream. If all are
+  // far away, recycle the coldest slot. The limit applies across the entire
+  // worker, including thumbnails, comparisons and repeated uses in a shot.
+  fn video(
+    &mut self,
+    path: &Path,
+    stamp: Stamp,
+    media: &Media,
+    at: review_core::Time,
+  ) -> Result<&mut Video> {
+    let nearest = self
+      .videos
+      .iter()
+      .enumerate()
+      .filter(|(_, item)| item.matches(media, stamp) && item.source.can_continue(at))
+      .max_by_key(|(_, item)| item.source.selected_time())
+      .map(|(i, _)| i);
+    let old = if let Some(i) = nearest {
+      self.videos.remove(i)
+    } else if self.videos.len() == VIDEO_LIMIT {
+      self.videos.pop_front().filter(|c| c.matches(media, stamp))
+    } else {
+      None
+    };
+    let mut item = match old {
+      Some(item) => item,
+      None => {
+        if !self.videos.iter().any(|c| c.matches(media, stamp)) {
+          verify(path, stamp, media)?;
+        }
+        Cached {
           stamp,
           media: media.clone(),
           used: self.clock,
-          source,
-        },
-      );
-    }
-    let item = self.items.get_mut(&sample.media).expect("resolved media");
+          source: Video::open(path)?,
+        }
+      }
+    };
     item.used = self.clock;
-    match &mut item.source {
-      Source::Still(input) => Ok(input.clone()),
-      Source::Video(video) => video.frame(gpu, sample.at),
-    }
+    self.videos.push_back(item);
+    Ok(&mut self.videos.back_mut().expect("selected cursor").source)
   }
 
   pub(crate) fn frame_times(&self, id: &Id) -> Option<crate::FrameTimes> {
-    match &self.items.get(id)?.source {
-      Source::Still(_) => None,
-      Source::Video(video) => video.frame_times(),
+    if self.last_video.as_ref() != Some(id) {
+      return None;
     }
+    self.videos.back()?.source.frame_times()
   }
 
-  fn trim(&mut self, video: bool, limit: u64) {
+  fn trim_images(&mut self, limit: u64) {
     let mut total = 0;
-    let mut items = vec![];
-    for (id, item) in &self.items {
-      let cost = match &item.source {
-        Source::Video(_) if video => 1,
-        Source::Still(image) if !video => image.bytes(),
-        _ => continue,
-      };
+    let mut items = Vec::new();
+    for (path, item) in &self.images {
+      let cost = item.source.bytes();
       total += cost;
-      items.push((item.used, id.clone(), cost));
+      items.push((item.used, path.clone(), cost));
     }
     items.sort_unstable();
-    for (_, id, cost) in items {
+    for (_, path, cost) in items {
       if total <= limit {
         break;
       }
-      self.items.remove(&id);
+      self.images.remove(&path);
       total -= cost;
     }
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+  use review_core::{Camera, Edit, Picture, Time};
+  use review_render::Renderer;
+
+  #[test]
+  fn interleaved_trims_keep_distinct_cursors_and_shared_budget() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let file = dir.path().join("pair.mp4");
+    let status = std::process::Command::new("ffmpeg")
+      .args([
+        "-v",
+        "error",
+        "-f",
+        "lavfi",
+        "-i",
+        "color=red:s=128x72:r=10:d=3[a];color=blue:s=128x72:r=10:d=3[b];[a][b]concat=n=2:v=1:a=0",
+        "-c:v",
+        "libx264",
+        "-threads",
+        "2",
+        "-pix_fmt",
+        "yuv420p",
+      ])
+      .arg(&file)
+      .status()?;
+    ensure!(status.success(), "could not create the comparison input");
+    let root = MediaRoot::new(dir.path())?;
+    let id: Id = "recording".parse().unwrap();
+    let p = Project::default().edit(&[Edit::Create {
+      id: id.clone(),
+      name: "Recording".into(),
+      object: Object::Media(root.import("pair.mp4", false)?),
+    }])?;
+    let mut sources = Sources::new(root);
+    let mut renderer = Renderer::new()?;
+    for i in 0..6 {
+      for offset in [3200, 0] {
+        let at = Time::millis(offset + i * 100);
+        let content = p.source_at(&id, at)?;
+        let picture = Picture {
+          shot: id.clone(),
+          at,
+          size: content.size(),
+          content,
+          camera: Camera::default(),
+          post: vec![],
+        };
+        let rendered = renderer.render(&picture, picture.size, &mut |gpu, sample| {
+          sources.input(&p, gpu, sample)
+        })?;
+        let image = renderer.capture(&rendered)?;
+        let pixel = image.pixel(50, 30);
+        assert!(if offset == 0 {
+          pixel[0] > 220 && pixel[2] < 35
+        } else {
+          pixel[0] < 35 && pixel[2] > 220
+        });
+        assert_eq!(sources.frame_times(&id).unwrap().current, at);
+      }
+      assert_eq!(sources.videos.len(), 2);
+      assert_eq!(
+        sources.videos[0].source.selected_time(),
+        Some(Time::millis(3200 + i * 100))
+      );
+    }
+    for step in [1, 2, 4, 5, 0, 2] {
+      let sample = Sample {
+        media: id.clone(),
+        clip: None,
+        at: Time::seconds(step),
+      };
+      sources.input(&p, renderer.gpu(), &sample)?;
+      assert!(sources.videos.len() <= VIDEO_LIMIT);
+      assert_eq!(sources.frame_times(&id).unwrap().current, sample.at);
+    }
+    assert_eq!(sources.videos.len(), VIDEO_LIMIT);
+    Ok(())
   }
 }
