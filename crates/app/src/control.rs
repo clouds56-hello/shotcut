@@ -81,6 +81,13 @@ pub enum Action {
   LibraryPanel {
     open: bool,
   },
+  MediaPanel {
+    open: bool,
+  },
+  PreviewMatch {
+    id: Id,
+    path: String,
+  },
   InspectorPanel {
     open: bool,
   },

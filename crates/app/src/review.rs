@@ -3,6 +3,7 @@ use crate::{
   alternatives::Alternatives,
   control::{self, Action},
   library::Library,
+  media_files::MediaFiles,
   model::{self, Model, Watcher},
   preview::{Preview, Waveform},
   transport::{Subject, Transport},
@@ -26,6 +27,7 @@ pub struct Review {
   pub model: Model,
   pub alternatives: Alternatives,
   pub library: Library,
+  pub files: MediaFiles,
   pub inspector_thumbnails: crate::ui::InspectorThumbnails,
   pub preview: Preview,
   pub transport: Transport,
@@ -79,6 +81,7 @@ impl Review {
         .ok_or_else(|| anyhow::anyhow!("Missing working file"))?,
       model.status.project,
     );
+    let files = MediaFiles::new(&session);
     let sessions = std::sync::Arc::new(std::sync::RwLock::new(session));
     let (server, commands) = control::listen(socket.as_deref(), sessions.clone())?;
     let watcher = model::watch(work, model.history.clone(), model.status.token)?;
@@ -103,6 +106,7 @@ impl Review {
     }
     let mut view = Self {
       library: Library::open(&model),
+      files,
       alternatives,
       inspector_thumbnails: Default::default(),
       model,
@@ -276,6 +280,14 @@ impl Review {
     Ok(())
   }
 
+  pub fn active_session(&self) -> Result<review_agent::Session> {
+    self
+      .sessions
+      .read()
+      .map(|s| s.clone())
+      .map_err(|_| anyhow::anyhow!("Session unavailable"))
+  }
+
   pub fn choose_working(&mut self, cx: &mut Context<Self>) {
     if self.offscreen || self.opening {
       return;
@@ -319,7 +331,7 @@ impl Review {
     let samples = self.layout.tiles(&self.model);
     let mut ids = self.layout.shots(&self.model);
     self.inspector_thumbnails.schedule(&mut ids);
-    if self.show_library {
+    if self.show_library && !self.files.open {
       self.library.schedule(self.model.scope, &mut ids);
     }
     if let Some(c) = self.model.cut() {
@@ -360,6 +372,62 @@ impl Review {
     self
       .preview
       .request(&self.model, true, self.transport.playing());
+  }
+
+  fn close_match(&mut self) {
+    if self.model.candidate().is_some() {
+      self.model.reference = None;
+      self.comparison_changed();
+    }
+  }
+
+  fn refresh_files(&mut self, mut changed: Vec<review_core::Id>) {
+    // A source can return to its existing path without changing the graph.
+    // Retire failed pictures and waveforms when the folder is checked again.
+    changed.extend(
+      self
+        .preview
+        .thumbs
+        .iter()
+        .filter(|(_, value)| value.is_err())
+        .map(|(id, _)| id.clone()),
+    );
+    let affected = self.model.project.affected_by(changed);
+    if !affected.is_empty() {
+      self.thumbnails(Some(&affected));
+    }
+    let m = &self.model;
+    let failed = [true, false]
+      .iter()
+      .any(|&a| self.preview.image(a).is_some_and(|i| i.is_err()));
+    if failed || m.subject().is_some_and(|s| affected.contains(s.id())) {
+      self.pending_steps = 0;
+      self.preview.request(m, true, self.transport.playing());
+    }
+    let sequence = self.waveform.error.is_some()
+      || m
+        .sequence
+        .as_ref()
+        .and_then(|id| m.project.sequence(id).ok())
+        .is_some_and(|seq| {
+          seq
+            .audio
+            .iter()
+            .any(|track| affected.contains(&track.source))
+        });
+    let source = self.source_wave.error.is_some()
+      || self.reference_wave.error.is_some()
+      || m.source.as_ref().is_some_and(|id| {
+        affected.contains(id) && m.project.source_sound(id).ok().flatten().is_some()
+      });
+    let audible = if m.source.is_some() { source } else { sequence };
+    self.update_waveforms(sequence, source);
+    if audible || self.transport.warning.is_some() {
+      self.transport.warning = None;
+      if self.transport.playing() {
+        self.play();
+      }
+    }
   }
 
   fn update_reference_wave(&mut self) {
@@ -437,6 +505,9 @@ impl Review {
         {
           Ok(effect) => {
             self.document_error = None;
+            self
+              .files
+              .changed(&self.model.project, self.model.status.generation);
             self.library.refresh(&self.model.project);
             self.thumbnails(Some(&effect.affected));
             if effect.picture {
@@ -446,12 +517,26 @@ impl Review {
                 .request(&self.model, true, self.transport.playing());
             }
             self.update_waveforms(effect.waveform, effect.source_wave);
-            if effect.clock && self.transport.playing() {
-              self.play();
+            if effect.clock {
+              self.transport.warning = None;
+              if self.transport.playing() {
+                self.play();
+              }
             }
           }
           Err(e) => self.document_error = Some(format!("Cannot follow edits · {e:#}")),
         },
+      }
+      changed = true;
+    }
+    if let Some(update) = self.files.poll(
+      &self.model.project,
+      self.model.status.generation,
+      &self.root,
+    ) {
+      if let crate::media_files::Update::Checked(sources) = update {
+        self.preview.file_tiles(&[], true);
+        self.refresh_files(sources);
       }
       changed = true;
     }
@@ -488,12 +573,20 @@ impl Review {
     layout.view = self.viewport;
     if layout != self.layout
       || self.inspector_thumbnails.changed()
-      || (self.show_library && self.library.needs_thumbnails(self.model.scope))
+      || (self.show_library && !self.files.open && self.library.needs_thumbnails(self.model.scope))
     {
       self.layout = layout;
       self.thumbnails(None);
       changed = true;
     }
+    self.preview.file_tiles(
+      if self.show_library {
+        self.files.visible_files()
+      } else {
+        &[]
+      },
+      false,
+    );
     changed |= self.preview.poll(self.transport.playing());
     if let Some(timing) = self.preview.source_times(&self.model) {
       self.model.cadence = timing.cadence;
@@ -535,6 +628,7 @@ impl Review {
       "version":crate::VERSION, "build":crate::BUILD,"process_id":std::process::id(),
       "working_id":m.status.id, "project_id":m.status.project,
       "occurrences":m.occurrences.as_ref().ok().map(|v|v.len()),
+      "source_shots":m.source_shots,
       "base_label":m.revision_name(m.status.base), "history_connected":m.info.is_some(),
       "revision_count":m.info.as_ref().map(|i|i.revisions.len()),
       "checkpoint_count":m.info.as_ref().map(|i|i.checkpoints.len()),
@@ -559,6 +653,10 @@ impl Review {
       "audio_warning":t.warning,"error":error.or(self.document_error.as_ref()).or(self.error.as_ref()),
       "comparison_error":comparison_error,"sides":if m.reference.is_some() && (plot || p.image(true).is_some()){2}else{1},
       "library_size":self.library.group(m.scope).ids.len(),
+      "media_files":self.files.status(),
+      "file_tiles":p.files.samples.len(), "file_tiles_pending":p.files.pending,
+      "file_tile_errors":p.files.samples.values().filter(|v|v.is_err()).count(),
+      "file_start":self.files.visible.start, "file_end":self.files.visible.end,
       "library_start":self.library.group(m.scope).visible.start,
       "library_end":self.library.group(m.scope).visible.end,
       "library":self.show_library,"inspector":self.show_inspector,"history_panel":self.show_history,
@@ -667,6 +765,8 @@ impl Review {
         thumbs = true;
       }
       Scope { scope } => {
+        self.close_match();
+        self.files.set_open(false);
         self.model.scope = scope;
         thumbs = true;
       }
@@ -732,6 +832,31 @@ impl Review {
       LibraryPanel { open } => {
         self.show_library = open;
         thumbs = true;
+      }
+      MediaPanel { open } => {
+        self.close_match();
+        self.show_library = true;
+        self.files.set_open(open);
+        if open {
+          self.files.notice = None;
+          self
+            .files
+            .scan(self.root.clone(), self.model.project.clone())?;
+        } else {
+          self.library.reveal(&self.model);
+        }
+        thumbs = true;
+      }
+      PreviewMatch { id, path } => {
+        ensure!(
+          self.files.open
+            && self.files.progress().is_none()
+            && self.files.listing.candidates(&id).contains(&path),
+          "Select a current match from the media folder"
+        );
+        self.model.preview_match(id, path)?;
+        self.alternatives.cancel();
+        self.comparison_changed();
       }
       InspectorPanel { open } => {
         self.show_inspector = open;
@@ -802,6 +927,11 @@ impl Review {
       self.thumbnails(None);
     }
     if sources {
+      if let Some((id, _)) = self.model.candidate()
+        && self.model.source.as_ref().is_some_and(|next| next != id)
+      {
+        self.close_match();
+      }
       self.graph_scroll.set_offset(Default::default());
       self.audition = model::Audition::B;
       self.update_waveforms(sequence, true);

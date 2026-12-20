@@ -55,7 +55,7 @@ fn field(key: impl Into<SharedString>, value: impl Into<SharedString>) -> Div {
     .child(mono(value, TEXT, 11.))
 }
 
-fn detail(label: impl Into<SharedString>) -> Div {
+pub(super) fn detail(label: impl Into<SharedString>) -> Div {
   div()
     .flex_none()
     .text_size(px(12.))
@@ -64,7 +64,7 @@ fn detail(label: impl Into<SharedString>) -> Div {
     .child(label.into())
 }
 
-fn section() -> Div {
+pub(super) fn section() -> Div {
   column()
     .flex_none()
     .px(px(14.))
@@ -74,7 +74,7 @@ fn section() -> Div {
     .border_color(rgb(EDGE))
 }
 
-fn kind(obj: &Object) -> (Icon, &'static str) {
+pub(super) fn kind(obj: &Object) -> (Icon, &'static str) {
   match obj {
     Object::Media(m) => match m.media {
       MediaKind::Image { .. } => (Icon::Image, "Image"),
@@ -145,12 +145,15 @@ impl Review {
   }
 
   pub(super) fn browser(&self, width: f32, cx: &mut Context<Self>) -> Div {
+    if self.files.open {
+      return self.media_browser(width, cx);
+    }
     let m = &self.model;
     let mut header = row()
       .h(px(45.))
       .flex_none()
-      .px(px(12.))
-      .gap_2()
+      .px(px(if width < 215. { 5. } else { 12. }))
+      .gap(px(if width < 215. { 3. } else { 8. }))
       .border_b_1()
       .border_color(rgb(EDGE));
     for (i, (scope, label)) in [(Scope::Assets, "Assets"), (Scope::Clips, "Clips")]
@@ -175,6 +178,17 @@ impl Review {
           .on_click(cx.listener(move |v, _, w, c| v.apply(Action::Scope { scope }, w, c))),
       );
     }
+    header = header.child(space()).child(
+      button(
+        cx,
+        "media-files",
+        Icon::Import,
+        "Import files and locate originals",
+        false,
+        Action::MediaPanel { open: true },
+      )
+      .size(px(26.)),
+    );
     let scope = m.scope;
     let group = self.library.group(scope);
     let mut list = column().flex_1().overflow_hidden().p(px(7.));
@@ -245,8 +259,15 @@ impl Review {
         kind(obj)
       };
       let selected = m.source.as_ref() == Some(&id);
-      let error = self.preview.thumbs.get(&id).is_some_and(|i| i.is_err());
-      let meta = if error {
+      let state = self
+        .files
+        .link(&id)
+        .map(|l| l.state)
+        .filter(|s| s.offline());
+      let error = state.is_some() || self.preview.thumbs.get(&id).is_some_and(|i| i.is_err());
+      let meta = if let Some(state) = state {
+        crate::media_files::state_name(state).to_owned()
+      } else if error {
         "Offline".to_owned()
       } else if let Ok(Some(dt)) = m.project.duration(&id) {
         format!("{label}  ·  {}", seconds(dt))
@@ -595,10 +616,13 @@ impl Review {
           None => "None",
         };
         info = info.child(field("Saved digest", identity));
-        if let Some(Err(message)) = self.preview.thumbs.get(id) {
-          info = info.child(detail(format!(
-            "{message}. Locate the file under the media root or use relink."
-          )));
+        if self.files.open && self.show_library {
+          info = info.child(self.file_details(id, media, cx));
+        } else if self.preview.thumbs.get(id).is_some_and(|r| r.is_err())
+          || self.source_wave.error.is_some()
+          || self.files.link(id).is_some_and(|link| link.state.offline())
+        {
+          info = info.child(self.locate_file(cx));
         }
       }
       Object::Clip(clip) => {

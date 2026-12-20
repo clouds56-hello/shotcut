@@ -4,6 +4,7 @@
 mod alternatives;
 mod control;
 mod library;
+mod media_files;
 mod model;
 mod preview;
 mod review;

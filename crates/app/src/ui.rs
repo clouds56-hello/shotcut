@@ -1,4 +1,5 @@
 mod icons;
+mod media;
 mod monitor;
 mod panels;
 mod plots;
@@ -369,6 +370,9 @@ impl Review {
         return;
       }
       (false, "escape") if self.model.reference.is_some() => Action::Compare { revision: None },
+      (false, "escape") if self.files.open && self.show_library => {
+        Action::MediaPanel { open: false }
+      }
       (false, "escape") if self.model.source.is_some() => Action::SelectSource { id: None },
       (false, "escape") => Action::ResetPreview {},
       (false, "b") => Action::Compare {
@@ -389,7 +393,9 @@ impl Render for Review {
     self.inspector_thumbnails.begin_frame();
     let w = f32::from(window.viewport_size().width);
     let h = f32::from(window.viewport_size().height);
-    let left = if self.show_library {
+    let left = if self.show_library && self.files.open {
+      (w * 0.22).clamp(237., 320.)
+    } else if self.show_library {
       (w * 0.18).clamp(190., 258.)
     } else {
       0.

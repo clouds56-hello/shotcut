@@ -107,11 +107,13 @@ While comparing two audio sources, use `{"op":"audition","side":"a"}` for the sa
 
 Use `{"op":"refresh_alternatives"}` to list sibling working files of the same project. Wait until `view.alternatives_pending` is false. Pass the chosen `alternatives[].status.token` to `compare_working` as `token`. The viewer loads a snapshot for A and leaves B as the active edit target. The socket accepts no file path for this operation. A changed or missing file reports `alternatives_error` and leaves any prior comparison intact. Check the tagged `reference` for the selected working snapshot or revision. Refreshing the list never updates the selected snapshot. End either comparison with `{"op":"compare","revision":null}`.
 
+`{"op":"media_panel","open":true}` opens or refreshes the native media browser. Wait for `view.media_files.progress` to become null and check `media_files.error`. Select a missing source, then use `preview_match` with its `id` and one of the suggested relative paths as `path`. The viewer adds a temporary A pane with that locator. Use `visit` to inspect it at a placement. This request cannot commit a change. Use the checked `relink` or `import` request for actual edits. When recreating a native relink, set `full` if the source has a saved full digest. The socket always records the caller as an agent.
+
 Never send test input to the working editor. Avoid foreground windows, browser substitutes and real project writes. Install and resume a validated local build separately from automated tests. Keep the V1 installation intact.
 
 ## Verify the local installation
 
-Run `bash tools/check-install.sh` after installation. It requires `jq` and uses the signed release binaries with fresh generated media. This check binds a separate private socket, confirms the build ID and process ID, verifies the initial shot, requests focus in hidden mode, plays across a cut and compares the digests of the input files. The check ends only its own process. No test features are included in the installed release.
+Run `bash tools/check-install.sh` after installation. It requires `jq` and uses the signed release binaries with fresh generated media. This check binds a separate private socket, confirms the build ID and process ID, verifies the initial shot, requests focus in hidden mode, plays across a cut, compares a separate working snapshot, checks the native source list against the agent's media report and compares the digests of the input files. The check ends only its own process. No test features are included in the installed release.
 
 The installer reuses the atomic macOS directory exchange from V1. The V2 bundle identity, executable names and workspace are independent. During a production update, preserve the active project's working file and private socket, and resume the matching generation with `--no-activate`. Keep the installed app beside its local data directory.
 

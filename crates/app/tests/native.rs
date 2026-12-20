@@ -97,6 +97,9 @@ impl Hidden {
   }
   fn capture(&self, label: &str) -> Result<image::RgbImage> {
     self.ready()?;
+    self.readback(label)
+  }
+  fn readback(&self, label: &str) -> Result<image::RgbImage> {
     let frame = self.send(json!({"op":"window_frame"}))?;
     let path = self
       .socket
@@ -658,3 +661,5 @@ fn compare_timed_sources_and_audition_only_one_side() -> Result<()> {
 
 #[path = "native/alternatives.rs"]
 mod alternatives;
+#[path = "native/media_files.rs"]
+mod media_files;

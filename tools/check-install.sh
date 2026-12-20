@@ -29,6 +29,10 @@ cleanup_fixture() {
 trap cleanup_fixture EXIT
 target/release/review-demo "$run/first-light"
 cp local/v2/example.workspace "$run/check.workspace"
+sample="$run/first-light/first-light.review"
+assembly=$("$bin/review-agent" --project "$sample" '{"op":"history"}' | jq -er '.data.checkpoints.assembly')
+alternative=$("$bin/review-agent" --project "$sample" --working "$run/first-light/alternative.changes" \
+  "$(jq -nc --arg revision "$assembly" '{op:"checkout",revision:$revision}')" | jq -er '.data.token')
 # An installed example can have been edited. Never allow a test to follow
 # an arbitrary file reference from that installation.
 jq -e '.working == "first-light/take.changes" and
@@ -47,6 +51,19 @@ request_view() {
       select(.ok == true) | .data |
       select(.process_id == $pid and .build == $build and .offscreen == true
         and .active == false and .visible == false and .error == null)'
+}
+wait_for_view() {
+  local view
+  for ((attempt=0; attempt<150; attempt++)); do
+    view=$(request_view '{"op":"view"}')
+    if jq -e "$1" <<<"$view" >/dev/null; then
+      printf '%s\n' "$view"
+      return
+    fi
+    sleep 0.04
+  done
+  printf 'Viewer did not reach %s\n%s\n' "$1" "$view" >&2
+  return 1
 }
 for ((i=0; i<200; i++)); do
   kill -0 "$pid"
@@ -73,5 +90,25 @@ done
 stopped=$(request_view '{"op":"pause"}')
 jq -e '.placement == "passengers" and .playing == false and .prefetched > 0' <<<"$stopped" >/dev/null
 [ "$(jq -r .token <<<"$initial")" = "$(jq -r .token <<<"$stopped")" ]
+request_view '{"op":"history_panel","open":true}' >/dev/null
+choices=$(wait_for_view '.alternatives_pending == false and (.alternatives | length) == 1')
+jq -e --arg token "$alternative" '.alternatives[0].status.token == $token' <<<"$choices" >/dev/null
+request_view "$(jq -nc --arg token "$alternative" '{op:"compare_working",token:$token}')" >/dev/null
+pair=$(wait_for_view '.sides == 2 and .ready and .reference.kind == "working"')
+jq -e --argjson stopped "$stopped" --arg token "$alternative" '
+  .at == $stopped.at and .token == $stopped.token and .reference.status.token == $token
+  and .comparison_error == null' <<<"$pair" >/dev/null
+request_view '{"op":"compare","revision":null}' >/dev/null
+request_view '{"op":"media_panel","open":true}' >/dev/null
+files=$(wait_for_view '.media_files.checked and .media_files.progress == null and .ready and .sides == 1')
+jq -e --argjson stopped "$stopped" '.at == $stopped.at and .working_id == $stopped.working_id
+  and .token == $stopped.token and .media_files.linked == 8 and .media_files.available == 2
+  and .media_files.error == null and .media_files.issues == 0' <<<"$files" >/dev/null
+"$bin/review-agent" --socket "$socket" '{"op":"media_report"}' |
+  jq -e --argjson files "$files" '.data.from.token == $files.token
+    and (.data.report.sources | length) == $files.media_files.linked
+    and (.data.report.available | length) == $files.media_files.available' >/dev/null
 [ "$before" = "$(snapshot_files)" ]
-jq '{version,build,sequence,placement,tiles,strip,presented,prefetched,active,visible,dirty}' <<<"$stopped"
+jq --argjson pair "$pair" '{version,build,sequence,placement,tiles,strip,presented,prefetched,
+  comparison:$pair.reference.kind,sides:$pair.sides,linked:.media_files.linked,
+  available:.media_files.available,active,visible,dirty}' <<<"$files"

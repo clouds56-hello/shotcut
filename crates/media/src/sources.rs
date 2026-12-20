@@ -52,10 +52,15 @@ impl MediaRoot {
   }
 
   pub fn scan(&self) -> Result<Vec<String>> {
+    self.scan_while(|| true)
+  }
+
+  pub(crate) fn scan_while(&self, current: impl Fn() -> bool) -> Result<Vec<String>> {
     let mut pending = vec![self.0.clone()];
     let mut paths = vec![];
     while let Some(dir) = pending.pop() {
       for entry in std::fs::read_dir(dir)? {
+        ensure!(current(), "media scan cancelled");
         let entry = entry?;
         if entry.file_name().as_encoded_bytes().first() == Some(&b'.') {
           continue;

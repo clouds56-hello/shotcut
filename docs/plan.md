@@ -61,7 +61,7 @@ The first workflow runs from an agent edit to a saved working file, a playing na
 | Area | Exercised | Still to check or implement |
 | --- | --- | --- |
 | P0 and P1 | [Exact cut evaluation](../crates/core/tests/cut.rs), [publication and rollback](../crates/store/tests/history.rs), [independent agent clients](../crates/agent/tests/transport.rs), [historical playback](../crates/demo/tests/assembly.rs) and [side-by-side working alternatives before and after publication](../crates/app/tests/native/alternatives.rs) | Conflict resolution beyond rejection and branching, comments, explicit dependency pins and long history scaling |
-| P2 and P4 | Mixed media ingest, bounded matching, relinking, 205 saved selections, frame stepping, nested uses across sequences, [native source inspection and comparison](../crates/app/tests/native.rs), three views, matched sound and motion, agent edits during playback and reconnection | Search and batch triage, a native import and relink workflow, clearer handling of offline originals, and sustained playback on a physical display |
+| P2 and P4 | [Native mixed import, matching and relinking](../crates/app/tests/native/media_files.rs), 106 files, 205 saved selections, frame stepping, nested uses across sequences, [source inspection and comparison](../crates/app/tests/native.rs), three views, matched sound and motion, agent edits during playback and reconnection | Name search, batch triage, picking sources outside the active media root and sustained playback on a physical display |
 | P3 and P5 | [GPU composition](../crates/render/tests/pixels.rs), shared Scene2D, depth-separated planes, virtual shot clips, camera paths, reusable and inline curves, mesh deformation, ordered exposure, contrast and saturation | Explicit transitions, text and overlay passes, retiming, object constraints, binding and IK |
 | P6 | Perspective on flat planes and a separate scene observer are available in Scene2D | Scene3D, lighting, true depth testing, lens focus, depth of field and dedicated 3D asset handling |
 | P7 and P8 | [Hardware export](../crates/media/tests/delivery.rs), stereo timing, [4K and variable-rate sampling](../crates/media/tests/video.rs), a rolling preview queue and hidden native captures | Long-cut frame pacing, total GPU memory, HDR and wide gamut, mix automation and export lineage |
@@ -77,9 +77,15 @@ cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
 cargo test --locked --workspace --all-features -- --test-threads=1 --nocapture
 ```
 
+### Working files and media recovery
+
+The native History panel lists independent working files for the same project in the current folder. The integration check compares two unpublished cuts with different placement orders, keeps the snapshot on A while both authors edit and checks the pixels again after publication on separate branches. A stale choice cannot replace the selected snapshot.
+
+The media browser scans the selected root, samples possible matches and displays only visible file previews. A generated project exercises a moved image shared by two shots, disconnected music, a different video under the original name, an invalid batch, sample matches changed after preview, explicit relinking, undo, redo and reopening. The earlier revision stays offline until the original is restored. The [native workflow](review.md#bring-in-files-and-recover-missing-originals) describes the controls and failure cases.
+
 ### Next review
 
-Start with an unfamiliar folder of mixed recordings, stills and sound. The agent can already scan, import, verify and relink these files. Connect that workflow to native Review. Check that a person can find an offline source, distinguish its saved identity from the match at the new location and see every affected shot before applying a replacement. Check again after reopening the project and comparing the earlier revision. Replacing a source during a search or silently changing historical playback would fail this review.
+Use a multi-card recording with repeated file names. Find an asset by name or relative path, identify which shots need it, then decide how to bring in a recording from outside the active root. Never silently copy a large file, widen the permitted media root or replace a same-named original. Verify that playback survives a slow or disconnected drive and that an unrelated edit preserves the selected input and scroll position.
 
 ### Extracted from V1
 

@@ -56,7 +56,11 @@ impl MediaReport {
 }
 
 impl MediaRoot {
-  fn link_state(&self, media: &Media) -> LinkState {
+  fn link_state<'a>(
+    &self,
+    media: &'a Media,
+    samples: &mut BTreeMap<&'a str, Option<SourceIdentity>>,
+  ) -> LinkState {
     let result = self
       .resolve(&media.path)
       .and_then(|file| Ok(file.metadata()?.len()));
@@ -77,10 +81,13 @@ impl MediaRoot {
     if bytes != saved.bytes {
       return LinkState::Different;
     }
-    match self.sample_identity(&media.path) {
-      Ok(actual) if actual.sample_sha256 == saved.sample_sha256 => LinkState::Sample,
-      Ok(_) => LinkState::Different,
-      Err(_) => LinkState::Unreadable,
+    match samples
+      .entry(&media.path)
+      .or_insert_with(|| self.sample_identity(&media.path).ok())
+    {
+      Some(actual) if actual.sample_sha256 == saved.sample_sha256 => LinkState::Sample,
+      Some(_) => LinkState::Different,
+      None => LinkState::Unreadable,
     }
   }
 
@@ -90,6 +97,9 @@ impl MediaRoot {
 
   pub fn report_while(&self, project: &Project, current: impl Fn() -> bool) -> Result<MediaReport> {
     let mut report = MediaReport::default();
+    // Retain samples only for referenced files and only during this scan.
+    // Several IDs and missing-media searches can share a single read.
+    let mut samples = BTreeMap::new();
     let mut saved_paths = BTreeSet::new();
     let mut wanted_sizes = BTreeSet::new();
     for (id, entry) in project.entries() {
@@ -98,7 +108,7 @@ impl MediaRoot {
       };
       ensure!(current(), "media scan cancelled");
       saved_paths.insert(&media.path);
-      let state = self.link_state(media);
+      let state = self.link_state(media, &mut samples);
       if state.offline()
         && let Some(identity) = &media.identity
       {
@@ -118,7 +128,7 @@ impl MediaRoot {
       );
     }
 
-    for path in self.scan()? {
+    for path in self.scan_while(&current)? {
       ensure!(current(), "media scan cancelled");
       let Ok(bytes) = self
         .resolve(&path)
@@ -128,7 +138,11 @@ impl MediaRoot {
         continue;
       };
       if wanted_sizes.contains(&bytes) {
-        let Ok(identity) = self.sample_identity(&path) else {
+        let Some(identity) = samples
+          .get(path.as_str())
+          .cloned()
+          .unwrap_or_else(|| self.sample_identity(&path).ok())
+        else {
           report.unreadable.push(path);
           continue;
         };

@@ -72,6 +72,7 @@ impl Visibility {
 pub enum ReferenceSource {
   Revision { revision: Uuid },
   Working { name: String, status: Status },
+  Candidate { id: Id, path: String },
 }
 
 pub struct Reference {
@@ -83,7 +84,7 @@ impl Reference {
   pub fn revision(&self) -> Option<Uuid> {
     match self.source {
       ReferenceSource::Revision { revision } => Some(revision),
-      ReferenceSource::Working { .. } => None,
+      _ => None,
     }
   }
 }
@@ -99,6 +100,7 @@ pub struct Model {
   pub at: Time,
   pub source: Option<Id>,
   pub occurrences: Result<Vec<review_core::Occurrence>, String>,
+  pub source_shots: Vec<Id>,
   source_at: Time,
   pub cadence: Option<Time>,
   pub mode: Mode,
@@ -138,6 +140,7 @@ impl Model {
       at: Time::ZERO,
       source: None,
       occurrences: Ok(Vec::new()),
+      source_shots: Vec::new(),
       source_at: Time::ZERO,
       cadence: None,
       mode: Mode::Camera,
@@ -307,6 +310,14 @@ impl Model {
     Ok(())
   }
   fn map_occurrences(&mut self) {
+    self.source_shots = self
+      .source
+      .as_ref()
+      .and_then(|id| self.project.dependents(id).ok())
+      .into_iter()
+      .flatten()
+      .filter(|id| self.project.shot(id).is_ok())
+      .collect();
     self.occurrences = match &self.source {
       Some(id) => self.project.occurrences(id).map_err(|e| e.to_string()),
       None => Ok(Vec::new()),
@@ -346,6 +357,21 @@ impl Model {
       .map(|id| state.project.cuts(id))
       .transpose()?
       .unwrap_or_default();
+    // A location preview must differ from the live cut only by its locator.
+    // Keep it through unrelated edits, but retire it if the source changed.
+    let mut candidate_closed = false;
+    if let Some((id, path)) = self.candidate() {
+      if old.get(id).ok().map(|e| &e.object) == state.project.get(id).ok().map(|e| &e.object) {
+        self.reference = Some(Self::candidate_reference(
+          &state.project,
+          id.clone(),
+          path.to_owned(),
+        )?);
+      } else {
+        self.reference = None;
+        candidate_closed = true;
+      }
+    }
     self.project = Arc::new(state.project);
     self.status = state.status;
     self.cuts = cuts;
@@ -430,7 +456,8 @@ impl Model {
       sound_changed
     };
     Ok(Refresh {
-      picture: remapped
+      picture: candidate_closed
+        || remapped
         || if self.source.is_some() {
           source_changed
         } else {
@@ -438,7 +465,7 @@ impl Model {
         },
       clock: remapped || audio,
       waveform: sound_changed,
-      source_wave: switched || (self.source.is_some() && audio),
+      source_wave: candidate_closed || switched || (self.source.is_some() && audio),
       affected,
     })
   }
@@ -482,6 +509,39 @@ impl Model {
       return Some(base);
     }
     info.revisions.iter().find(|r| r.id == base)?.parent
+  }
+
+  pub fn candidate(&self) -> Option<(&Id, &str)> {
+    match &self.reference.as_ref()?.source {
+      ReferenceSource::Candidate { id, path } => Some((id, path)),
+      _ => None,
+    }
+  }
+
+  /// Evaluate a possible path only on A. Using the complete graph lets a
+  /// person follow a placement link to see the repair in context.
+  pub fn preview_match(&mut self, id: Id, path: String) -> Result<()> {
+    ensure!(
+      self.source.as_ref() == Some(&id),
+      "Inspect this original first"
+    );
+    self.reference = Some(Self::candidate_reference(&self.project, id, path)?);
+    Ok(())
+  }
+
+  fn candidate_reference(project: &Project, id: Id, path: String) -> Result<Reference> {
+    let Object::Media(mut media) = project.get(&id)?.object.clone() else {
+      bail!("Choose a media file")
+    };
+    media.path.clone_from(&path);
+    let project = project.edit(&[review_core::Edit::Replace {
+      id: id.clone(),
+      object: Object::Media(media),
+    }])?;
+    Ok(Reference {
+      source: ReferenceSource::Candidate { id, path },
+      project: Arc::new(project),
+    })
   }
   pub fn revision_name(&self, at: Uuid) -> String {
     if let Some(h) = &self.info {

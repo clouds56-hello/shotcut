@@ -1,0 +1,528 @@
+use super::*;
+use crate::media_files::{Group, state_name};
+use crate::preview::FileSample;
+use panels::{detail, kind, section};
+use review_core::Media;
+use std::path::Path;
+
+fn byte_count(bytes: u64) -> String {
+  let mut n = bytes as f64;
+  for unit in ["B", "KiB", "MiB", "GiB", "TiB"] {
+    if n < 1024. || unit == "TiB" {
+      return if unit == "B" {
+        format!("{bytes} B")
+      } else {
+        format!("{n:.1} {unit}")
+      };
+    }
+    n /= 1024.;
+  }
+  unreachable!()
+}
+
+fn file_icon(path: &str) -> Icon {
+  match path
+    .rsplit('.')
+    .next()
+    .unwrap_or_default()
+    .to_ascii_lowercase()
+    .as_str()
+  {
+    "mov" | "mp4" | "m4v" => Icon::Video,
+    "png" | "jpg" | "jpeg" => Icon::Image,
+    _ => Icon::Music,
+  }
+}
+
+fn check(selected: bool) -> Div {
+  row()
+    .size(px(15.))
+    .flex_none()
+    .justify_center()
+    .rounded(px(4.))
+    .border_1()
+    .border_color(rgb(if selected { MINT } else { DIM }))
+    .when(selected, |s| {
+      s.bg(rgb(SELECTED)).child(Icon::Check.draw(MINT, 13.))
+    })
+}
+
+impl Review {
+  pub(super) fn media_browser(&self, width: f32, cx: &mut Context<Self>) -> Div {
+    let files = &self.files;
+    let busy = files.progress().is_some();
+    let header = row()
+      .h(px(45.))
+      .flex_none()
+      .px_2()
+      .gap_2()
+      .border_b_1()
+      .border_color(rgb(EDGE))
+      .child(button(
+        cx,
+        "files-back",
+        Icon::Back,
+        "Return to library    Esc",
+        false,
+        Action::MediaPanel { open: false },
+      ))
+      .child(
+        column()
+          .flex_1()
+          .child(strong("Media files", TEXT, 13.))
+          .child(txt(files.folder.clone(), SOFT, 11.)),
+      )
+      .child(button(
+        cx,
+        "files-refresh",
+        Icon::Refresh,
+        "Check folder and retry missing media",
+        busy,
+        Action::MediaPanel { open: true },
+      ));
+
+    let mut tabs = row()
+      .h(px(38.))
+      .flex_none()
+      .px_2()
+      .gap_1()
+      .border_b_1()
+      .border_color(rgb(EDGE));
+    for (i, (group, label)) in [
+      (Group::Issues, "Issues"),
+      (Group::New, "New"),
+      (Group::Linked, "Linked"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+      let selected = files.group == group;
+      let count = files.listing.len(group);
+      let color = if count > 0 && group == Group::Issues {
+        AMBER
+      } else if selected {
+        MINT
+      } else {
+        DIM
+      };
+      tabs = tabs.child(
+        clickable(("file-scope", i), label)
+          .h_full()
+          .px_1()
+          .gap_1()
+          .flex_1()
+          .justify_center()
+          .border_b_2()
+          .border_color(rgb(if selected { color } else { PANEL }))
+          .hover(|s| s.bg(rgb(HOVER)))
+          .child(strong(label, if selected { TEXT } else { SOFT }, 12.))
+          .child(mono(count.to_string(), color, 11.))
+          .on_click(cx.listener(move |v, _, _, cx| {
+            v.files.show(group);
+            cx.notify();
+          })),
+      );
+    }
+    let count = files.listing.len(files.group);
+    let mut panel = column()
+      .w(px(width))
+      .flex_none()
+      .bg(rgb(PANEL))
+      .border_r_1()
+      .border_color(rgb(DARK))
+      .child(header)
+      .child(tabs);
+    if let Some(msg) = files.progress() {
+      panel = panel.child(section().child(txt(msg, BLUE, 12.)));
+    } else if let Some(msg) = &files.error {
+      panel = panel.child(
+        section().child(
+          column()
+            .id("folder-error")
+            .max_h(px(76.))
+            .overflow_y_scroll()
+            .child(detail(msg.clone()).text_color(rgb(AMBER))),
+        ),
+      );
+    } else if let Some(msg) = &files.notice {
+      panel = panel.child(section().child(detail(msg.clone()).text_color(rgb(MINT))));
+    }
+    let skipped = files.listing.report.unreadable.len();
+    if skipped > 0 {
+      panel = panel.child(section().child(txt(
+        format!("{skipped} unreadable · Check permissions"),
+        AMBER,
+        11.,
+      )));
+    }
+    let mut body = column().flex_1().p_2().overflow_hidden();
+    if count > 0 {
+      body = body.child(
+        gpui::uniform_list(
+          "folder-list",
+          count,
+          cx.processor(|v, range: std::ops::Range<usize>, _, cx| {
+            v.files.visible = range.clone();
+            range.map(|index| v.file_row(index, cx)).collect::<Vec<_>>()
+          }),
+        )
+        .track_scroll(&files.scroll)
+        .size_full(),
+      );
+    } else if !busy && files.error.is_none() {
+      body = body.child(section().child(detail(match files.group {
+        Group::Issues => "All referenced files are present.",
+        Group::New => {
+          "No new files. Add recordings, sound or pictures to the media folder and refresh."
+        }
+        Group::Linked => "No linked files yet.",
+      })));
+    }
+    panel = panel.child(body);
+    if files.group == Group::New && count != 0 {
+      panel = panel.child(self.import_controls(cx));
+    }
+    panel
+  }
+
+  fn file_row(&self, index: usize, cx: &mut Context<Self>) -> Div {
+    let files = &self.files;
+    let list = &files.listing;
+    let new = files.group == Group::New;
+    let mut input = None;
+    let mut thumbnail = None;
+    let mut unreadable = false;
+    let (name, description, glyph, selected, tooltip) = if new {
+      let file = &list.report.available[index];
+      let path = Path::new(&file.path);
+      let name = path
+        .file_name()
+        .unwrap_or_default()
+        .to_string_lossy()
+        .into_owned();
+      let parent = path
+        .parent()
+        .and_then(Path::to_str)
+        .filter(|s| !s.is_empty());
+      let mut desc = byte_count(file.bytes);
+      let tile = row()
+        .w(px(55.))
+        .h(px(33.))
+        .flex_none()
+        .justify_center()
+        .rounded(px(4.))
+        .bg(rgb(DARK))
+        .overflow_hidden();
+      let mut tooltip = format!("Select {}", file.path);
+      thumbnail = Some(match self.preview.files.samples.get(&file.path) {
+        Some(Ok(FileSample::Picture(frame, kind))) => {
+          let info = match kind {
+            MediaKind::Image { size } => format!("{} × {}", size.width, size.height),
+            MediaKind::Video { duration, .. } => seconds(*duration),
+            MediaKind::Audio { .. } => unreachable!(),
+          };
+          desc = format!("{info}  ·  {desc}");
+          tile.child(monitor::still(frame.clone()))
+        }
+        Some(Ok(FileSample::Audio(bins, duration))) => {
+          desc = format!("{}  ·  {desc}", seconds(*duration));
+          tile.px_1().child(plots::waveform(bins.clone(), BLUE))
+        }
+        Some(Err(error)) => {
+          unreadable = true;
+          tooltip = format!("{} · {error}", file.path);
+          desc = format!("No preview  ·  {desc}");
+          tile.child(Icon::Hidden.draw(AMBER, 16.))
+        }
+        None => tile.child(file_icon(&file.path).draw(DIM, 16.)),
+      });
+      if let Some(parent) = parent {
+        desc.push_str("  ·  ");
+        desc.push_str(parent);
+      }
+      (
+        name,
+        desc,
+        file_icon(&file.path),
+        files.selected.contains(&file.path),
+        tooltip,
+      )
+    } else {
+      let id = if files.group == Group::Issues {
+        &list.issues[index]
+      } else {
+        &list.linked[index]
+      };
+      let Some(link) = files.link(id) else {
+        return div();
+      };
+      let Ok(entry) = self.model.project.get(id) else {
+        return div();
+      };
+      let matches = list.candidates(id).len();
+      let mut desc = state_name(link.state).to_owned();
+      if matches > 0 {
+        desc.push_str(&format!(
+          "  ·  {matches} possible {}",
+          if matches == 1 { "match" } else { "matches" }
+        ));
+      }
+      input = Some(id.clone());
+      (
+        entry.name.clone(),
+        desc,
+        kind(&entry.object).0,
+        self.model.source.as_ref() == Some(id),
+        format!("Inspect {}", link.path),
+      )
+    };
+    let color = if files.group == Group::Issues || unreadable {
+      AMBER
+    } else if selected {
+      MINT
+    } else {
+      SOFT
+    };
+    let path = new.then(|| list.report.available[index].path.clone());
+    column().w_full().h(px(54.)).pb(px(3.)).child(
+      clickable(("media-file", index), tooltip)
+        .w_full()
+        .h_full()
+        .rounded(px(5.))
+        .gap_2()
+        .px_2()
+        .when(selected, |r| r.bg(rgb(SELECTED)))
+        .hover(|r| r.bg(rgb(HOVER)))
+        .when_some(thumbnail, |s, thumb| s.child(thumb))
+        .when(!new, |s| s.child(glyph.draw(color, 17.)))
+        .child(
+          column()
+            .flex_1()
+            .gap_1()
+            .child(strong(name, TEXT, 12.))
+            .child(txt(description, color, 11.)),
+        )
+        .when(new, |r| r.child(check(selected)))
+        .when(!new, |r| r.child(Icon::Arrow.draw(DIM, 13.)))
+        .on_click(cx.listener(move |v, _, w, cx| {
+          if let Some(path) = &path {
+            v.files.select(path.clone());
+            cx.notify();
+          } else if let Some(id) = &input {
+            v.show_history = false;
+            v.show_inspector = true;
+            v.apply(
+              Action::SelectSource {
+                id: Some(id.clone()),
+              },
+              w,
+              cx,
+            );
+          }
+        })),
+    )
+  }
+
+  fn import_controls(&self, cx: &mut Context<Self>) -> Div {
+    let files = &self.files;
+    let count = files.selected.len();
+    let enabled = files.progress().is_none();
+    let ready = enabled && count > 0;
+    let token = self.model.status.token;
+    section()
+      .child(
+        clickable("full-import", "Save full SHA-256 for every selected file")
+          .gap_2()
+          .h(px(26.))
+          .child(check(files.full))
+          .child(txt("Full SHA-256", SOFT, 12.))
+          .when(enabled, |el| {
+            el.on_click(cx.listener(|v, _, _, cx| {
+              v.files.full = !v.files.full;
+              cx.notify();
+            }))
+          }),
+      )
+      .child(
+        clickable(
+          "confirm-import",
+          "Import selected files into the working copy",
+        )
+        .mt_1()
+        .w_full()
+        .h(px(32.))
+        .gap_2()
+        .justify_center()
+        .rounded(px(5.))
+        .bg(rgb(if ready { SELECTED } else { RAISED }))
+        .child(Icon::Import.draw(if ready { MINT } else { DIM }, 16.))
+        .child(strong(
+          if count == 0 {
+            "Select files to import".into()
+          } else {
+            format!("Import {}", count_label(count, "file"))
+          },
+          if ready { MINT } else { DIM },
+          12.,
+        ))
+        .when(ready, |el| {
+          el.hover(|s| s.bg(rgb(0x2b534f)))
+            .on_click(cx.listener(move |v, _, _, cx| {
+              if let Err(e) = v
+                .active_session()
+                .and_then(|session| v.files.import(session, token))
+              {
+                v.files.error = Some(e.to_string());
+              }
+              cx.notify();
+            }))
+        }),
+      )
+  }
+
+  pub(super) fn locate_file(&self, cx: &mut Context<Self>) -> Div {
+    row().h(px(32.)).child(
+      clickable("locate", "Find matching files under the media root")
+        .gap_2()
+        .h_full()
+        .child(Icon::Link.draw(AMBER, 16.))
+        .child(strong("Locate file", AMBER, 12.))
+        .on_click(cx.listener(|v, _, w, cx| v.apply(Action::MediaPanel { open: true }, w, cx))),
+    )
+  }
+
+  pub(super) fn file_details(&self, id: &Id, media: &Media, cx: &mut Context<Self>) -> Div {
+    let files = &self.files;
+    let mut body = column().gap_2().flex_none().mt_1();
+    let Some(link) = files.link(id) else {
+      return body;
+    };
+    let offline = link.state.offline();
+    body = body.child(strong(
+      state_name(link.state),
+      if offline { AMBER } else { MINT },
+      12.,
+    ));
+    let Some(saved) = &media.identity else {
+      return body.child(detail(
+        "A saved identity is required to verify another file.",
+      ));
+    };
+    body = body.child(mono(
+      format!(
+        "{}  ·  {}…",
+        byte_count(saved.bytes),
+        &saved.sample_sha256[..12]
+      ),
+      SOFT,
+      11.,
+    ));
+    if !offline {
+      return body;
+    }
+    let shots = &self.model.source_shots;
+    if !shots.is_empty() {
+      let names = shots
+        .iter()
+        .map(|id| self.model.label(id))
+        .collect::<Vec<_>>();
+      body = body.child(detail(format!(
+        "{} affected · {}",
+        count_label(names.len(), "shot"),
+        names.join(", ")
+      )));
+    } else if let Ok(uses) = &self.model.occurrences {
+      body = body.child(detail(format!(
+        "{} in the project",
+        count_label(uses.len(), "placement")
+      )));
+    }
+    let candidates = files.listing.candidates(id);
+    if candidates.is_empty() {
+      return body.child(detail(
+        "No matching file found. Put the original inside the media folder and refresh.",
+      ));
+    }
+    body = body.child(strong("Sample matches", TEXT, 12.));
+    for (i, path) in candidates.iter().enumerate() {
+      let active = self.model.candidate() == Some((id, path.as_str()));
+      let action = if active {
+        Action::Compare { revision: None }
+      } else {
+        Action::PreviewMatch {
+          id: id.clone(),
+          path: path.clone(),
+        }
+      };
+      body = body.child(
+        clickable(
+          ("choose-match", i),
+          if active {
+            "Close candidate preview".to_owned()
+          } else {
+            format!("Preview {path} on A")
+          },
+        )
+        .gap_2()
+        .rounded(px(5.))
+        .p_2()
+        .flex_none()
+        .bg(rgb(if active { SELECTED } else { RAISED }))
+        .hover(|s| s.bg(rgb(HOVER)))
+        .child(check(active))
+        .child(
+          column()
+            .flex_1()
+            .child(detail(path.clone()).text_color(rgb(TEXT))),
+        )
+        .when(files.progress().is_none(), |r| {
+          r.on_click(cx.listener(move |v, _, w, cx| v.apply(action.clone(), w, cx)))
+        }),
+      );
+    }
+    let Some((source, path)) = self.model.candidate().filter(|(source, _)| *source == id) else {
+      return body;
+    };
+    let source = source.clone();
+    let path = path.to_owned();
+    let label = if saved.sha256.is_some() {
+      "Verify full file and relink"
+    } else {
+      "Relink by sample"
+    };
+    if saved.sha256.is_none() {
+      body = body.child(
+        detail("Only a sample was saved. Changes outside that sample may go undetected.")
+          .text_color(rgb(AMBER)),
+      );
+    }
+    let token = self.model.status.token;
+    body.child(
+      clickable("apply-link", label)
+        .h(px(33.))
+        .w_full()
+        .flex_none()
+        .gap_2()
+        .justify_center()
+        .bg(rgb(SELECTED))
+        .rounded(px(5.))
+        .child(Icon::Link.draw(MINT, 16.))
+        .child(strong(label, MINT, 12.))
+        .when(files.progress().is_none(), |el| {
+          el.hover(|s| s.bg(rgb(0x2b534f)))
+            .on_click(cx.listener(move |v, _, _, cx| {
+              if v.model.candidate() != Some((&source, path.as_str())) {
+                return;
+              }
+              if let Err(e) = v
+                .active_session()
+                .and_then(|session| v.files.relink(session, token, source.clone(), path.clone()))
+              {
+                v.files.error = Some(e.to_string());
+              }
+              cx.notify();
+            }))
+        }),
+    )
+  }
+}

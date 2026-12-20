@@ -5,6 +5,8 @@ use super::*;
 #[derive(Clone, Copy)]
 pub(super) enum Icon {
   Folder,
+  Import,
+  Link,
   ZoomIn,
   ZoomOut,
   Fit,
@@ -54,6 +56,10 @@ impl Icon {
   pub(super) fn draw(self, color: u32, side: f32) -> gpui::Svg {
     let bytes: &'static [u8] = match self {
       Self::Folder => glyph!("M2 4h6l2 2h8v10H2z M2 9h16"),
+      Self::Import => glyph!("M2 4h6l2 2h8v10H2z M7 11h6 M10 8v6"),
+      Self::Link => glyph!(
+        "M11 4l1-1a4 4 0 0 1 6 6l-3 3a4 4 0 0 1-6 0 M9 16l-1 1a4 4 0 0 1-6-6l3-3a4 4 0 0 1 6 0"
+      ),
       Self::ZoomIn => glyph!("M14 8a6 6 0 1 1-12 0 6 6 0 1 1 12 0M13 13l5 5M5 8h6M8 5v6"),
       Self::ZoomOut => glyph!("M14 8a6 6 0 1 1-12 0 6 6 0 1 1 12 0M13 13l5 5M5 8h6"),
       Self::Fit => glyph!("M3 4v12m14-12v12M1 10h18M6 7l-3 3 3 3m8-6 3 3-3 3"),

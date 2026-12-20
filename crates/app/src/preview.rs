@@ -17,6 +17,9 @@ use std::{
   thread,
   time::{Duration, Instant},
 };
+mod files;
+pub use files::FileSample;
+use files::FileTiles;
 
 pub type Image = std::result::Result<Still, String>;
 
@@ -168,29 +171,26 @@ struct Thumbs {
   todo: VecDeque<Tile>,
 }
 
-impl Thumbs {
-  fn draw(&self, engine: &mut Engine, Tile(id, percent): &Tile) -> Result<Still> {
-    let p = &self.project;
-    let t = p.duration(id)?.unwrap_or_default();
-    let at = Time::millis((t.as_seconds() * 10. * f64::from(*percent)) as u64);
-    let picture = if p.shot(id).is_ok() {
-      p.picture(id, at)?
+fn thumbnail(engine: &mut Engine, p: &Project, Tile(id, percent): &Tile) -> Result<Still> {
+  let t = p.duration(id)?.unwrap_or_default();
+  let at = Time::millis((t.as_seconds() * 10. * f64::from(*percent)) as u64);
+  let picture = if p.shot(id).is_ok() {
+    p.picture(id, at)?
+  } else {
+    model::source_picture(p, id, at)?
+  };
+  let size = fit(picture.size, 224);
+  let rendered = engine.picture(p, &picture, size)?;
+  Ok(Still {
+    timing: None,
+    surface: if p.shot(id).is_ok() {
+      engine.display.preview(engine.renderer.gpu(), &rendered)?
     } else {
-      model::source_picture(p, id, at)?
-    };
-    let size = fit(picture.size, 224);
-    let rendered = engine.picture(p, &picture, size)?;
-    Ok(Still {
-      timing: None,
-      surface: if p.shot(id).is_ok() {
-        engine.display.preview(engine.renderer.gpu(), &rendered)?
-      } else {
-        engine.display.inspect(engine.renderer.gpu(), &rendered)?
-      },
-      size,
-      overlay: Overlay::None,
-    })
-  }
+      engine.display.inspect(engine.renderer.gpu(), &rendered)?
+    },
+    size,
+    overlay: Overlay::None,
+  })
 }
 
 enum Command {
@@ -201,6 +201,7 @@ enum Command {
     pictures: Vec<Request>,
   },
   Thumbnails(Thumbs),
+  Files(u64, VecDeque<String>),
 }
 
 struct Displayed {
@@ -214,19 +215,27 @@ struct Displayed {
 enum Ready {
   Frame(Displayed),
   Thumbnail(u64, Tile, Image),
+  File(u64, String, Result<FileSample, String>),
   Failed(String),
 }
 
 fn format_error(error: anyhow::Error) -> String {
+  if error
+    .downcast_ref::<std::io::Error>()
+    .is_some_and(|io| io.kind() == std::io::ErrorKind::NotFound)
+  {
+    return error.to_string();
+  }
   format!("{error:#}")
 }
 
 fn run(root: MediaRoot, rx: Receiver<Command>, tx: Sender<Ready>) -> Result<()> {
-  let mut engine = Engine::new(root)?;
+  let mut engine = Engine::new(root.clone())?;
+  let mut files = (0, VecDeque::new());
   let mut thumbs: Option<Thumbs> = None;
   let mut pictures = VecDeque::<Request>::new();
   loop {
-    let first = if thumbs.is_none() && pictures.is_empty() {
+    let first = if thumbs.is_none() && pictures.is_empty() && files.1.is_empty() {
       let Ok(command) = rx.recv() else { break };
       Some(command)
     } else {
@@ -244,6 +253,7 @@ fn run(root: MediaRoot, rx: Receiver<Command>, tx: Sender<Ready>) -> Result<()> 
           pictures.extend(jobs);
         }
         Command::Thumbnails(jobs) => thumbs = Some(jobs),
+        Command::Files(batch, jobs) => files = (batch, jobs),
       }
     }
     let ready = if let Some(job) = pictures.pop_front() {
@@ -262,8 +272,11 @@ fn run(root: MediaRoot, rx: Receiver<Command>, tx: Sender<Ready>) -> Result<()> 
     } else if let Some(queue) = &mut thumbs
       && let Some(id) = queue.todo.pop_front()
     {
-      let image = queue.draw(&mut engine, &id).map_err(format_error);
+      let image = thumbnail(&mut engine, &queue.project, &id).map_err(format_error);
       Ready::Thumbnail(queue.epoch, id, image)
+    } else if let Some(path) = files.1.pop_front() {
+      let sample = FileSample::read(&root, &mut engine, &path).map_err(format_error);
+      Ready::File(files.0, path, sample)
     } else {
       thumbs = None;
       continue;
@@ -287,6 +300,7 @@ pub struct Preview {
   latest: Option<Displayed>,
   pub thumbs: BTreeMap<Id, Image>,
   pub strip: BTreeMap<Tile, Image>,
+  pub files: FileTiles,
   pub wants: Vec<Tile>,
   pub pending: usize,
   pub error: Option<String>,
@@ -328,6 +342,7 @@ impl Preview {
       latest: None,
       thumbs: BTreeMap::new(),
       strip: BTreeMap::new(),
+      files: Default::default(),
       wants: vec![],
       pending: 0,
       error: None,
@@ -506,9 +521,14 @@ impl Preview {
             self.strip.insert(id, image);
           }
         }
+        Ready::File(batch, path, sample) if batch == self.files.epoch => {
+          self.files.pending = self.files.pending.saturating_sub(1);
+          self.files.samples.insert(path, sample);
+        }
         Ready::Failed(message) => {
           self.error = Some(message);
           self.pending = 0;
+          self.files.pending = 0;
         }
         _ => continue,
       }

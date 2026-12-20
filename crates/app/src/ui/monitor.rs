@@ -249,6 +249,12 @@ impl Review {
       .items_center();
     if let Some(other) = &m.reference {
       let choice = match (&other.source, reference) {
+        (ReferenceSource::Candidate { path, .. }, true) => format!("Candidate  ·  {path}"),
+        (ReferenceSource::Candidate { id, .. }, false) => self
+          .files
+          .link(id)
+          .map(|source| format!("Current  ·  {}", source.path))
+          .unwrap_or_else(|| "Current path".to_owned()),
         (ReferenceSource::Working { name, status }, true) => {
           format!("{name}  ·  Snapshot {}", status.generation)
         }
@@ -309,6 +315,8 @@ impl Review {
       surface = match self.preview.image(reference) {
         Some(Ok(frame)) => surface.child(still(frame.clone())),
         Some(Err(err)) => surface
+          .gap_2()
+          .child(Icon::Hidden.draw(AMBER, 24.))
           .child(strong("Preview unavailable", AMBER, 14.))
           .child(
             div()
@@ -316,7 +324,27 @@ impl Review {
               .text_size(px(12.))
               .text_color(rgb(SOFT))
               .child(err.clone()),
-          ),
+          )
+          .when(
+            !reference && (!self.show_library || !self.files.open),
+            |s| s.child(self.locate_file(cx)),
+          )
+          .when(!reference && self.files.open && m.source.is_none(), |s| {
+            if let Some((id, _)) = m.candidate() {
+              s.child(button(
+                cx,
+                "view-candidate",
+                Icon::Link,
+                "Review matching file",
+                false,
+                Action::SelectSource {
+                  id: Some(id.clone()),
+                },
+              ))
+            } else {
+              s
+            }
+          }),
         None => surface.child(txt(
           self.preview.error.clone().unwrap_or_else(|| {
             if m.cuts.is_empty() && m.source.is_none() {

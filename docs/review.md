@@ -70,7 +70,19 @@ Reviewers must be able to scroll through hundreds of saved clips, see real pictu
 
 ## Bring in files and recover missing originals
 
+Select the folder with a plus sign beside Assets and Clips. **Media files** checks the open document's media root. Its three groups share the same folder and the same editor.
+
+- **Issues** lists missing, changed or unreadable originals. Choose a row to inspect its saved path, digest, affected shots and project uses. Select a sample match in the inspector. A shows the proposed location. B keeps the current path. Follow a placement to check the shot in context, or audition the proposed audio with the speaker on A. Return to the original to relink. The check is repeated before writing and the result is one undoable human edit.
+- **New** lists files outside the current selection of project sources and suggested matches. Tick the files to add and select Import. A full SHA-256 is optional at import. The initial picture samples the middle of a video. The small audio graph covers at most the first second. Full playback and source inspection are available after import.
+- **Linked** lists existing files and indicates which passed the sample check. An unverified item has no saved digest. Use the agent's `verify_media` with `full: true` if a full digest is available and an exact check is required.
+
+Refresh to retry a restored file without rewriting its locator. Close a candidate comparison with B or Escape. A comparison ends if its source changes. Edits elsewhere keep it in place and apply to both pictures. A relink updates the working file only. Previous revisions keep their own paths and require the matching media to remain available there.
+
+### Acceptance checks
+
 Use one entry in the library for images, video and sound. Scan the active media root on request, show files available for import and distinguish missing or changed sources from matches. Let the reviewer select several new files for a single explicit edit. Checking the folder, selecting rows and inspecting matches must be read-only. Keep file access and verification off the window thread.
+
+Before importing, recognize unlabelled camera files by their pictures and recordings by duration. Flag an unreadable item next to its name. Visit the end of a large directory and return to the library. Unseen files should require no decoding, the monitor should keep its selection and a new scan must discard old pictures at reused paths.
 
 Move an image shared by two shots, disconnect the music and replace a video with a different recording under the same name. Inspect saved paths, identities, candidate locations and affected shots before relinking. Never assume that the first candidate is correct. Check the chosen file again at commit time. A sample can miss changes. If a full digest was saved, require a full match for a native relink. A missing identity cannot establish a match.
 
