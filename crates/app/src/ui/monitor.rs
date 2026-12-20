@@ -1,13 +1,13 @@
 use super::*;
-use crate::model;
+use crate::model::Audition;
 use review_render::{Observer, Outline, Point};
 
-type Rect = Bounds<Pixels>;
-fn pos(rect: Rect, [x, y]: Point) -> gpui::Point<Pixels> {
+pub(super) type Rect = Bounds<Pixels>;
+pub(super) fn pos(rect: Rect, [x, y]: Point) -> gpui::Point<Pixels> {
   rect.origin + point(rect.size.width * x, rect.size.height * y)
 }
 
-fn path(
+pub(super) fn path(
   window: &mut Window,
   rect: Rect,
   lines: impl IntoIterator<Item = (Point, Point)>,
@@ -144,87 +144,6 @@ pub(super) fn surface(image: Still, cover: bool) -> impl IntoElement {
   .size_full()
 }
 
-pub(super) fn waveform(data: Vec<f32>, color: u32) -> impl IntoElement {
-  canvas(
-    |_, _, _| (),
-    move |bounds, _, w, _| {
-      if data.is_empty() {
-        return;
-      }
-      let width = f32::from(bounds.size.width);
-      let bars = ((width / 2.6) as usize).clamp(1, data.len());
-      let step = width / bars as f32;
-      for i in 0..bars {
-        let peak = data[i * data.len() / bars..(i + 1) * data.len() / bars]
-          .iter()
-          .copied()
-          .fold(0., f32::max);
-        let h = (bounds.size.height * peak.min(1.)).max(px(1.));
-        let origin = bounds.origin + point(px(i as f32 * step), (bounds.size.height - h) * 0.5);
-        w.paint_quad(fill(
-          Bounds::new(origin, size(px((step - 1.).max(1.)), h)),
-          rgb(color),
-        ));
-      }
-    },
-  )
-  .size_full()
-}
-
-pub(super) fn motion(animation: review_core::Animation, at: Time) -> impl IntoElement {
-  canvas(
-    |_, _, _| (),
-    move |rect, _, w, _| {
-      let beats = animation.duration.as_seconds();
-      let lines = (1..10).map(|i| {
-        let u = i as f32 / 10.;
-        ([u, 0.], [u, 1.])
-      });
-      path(w, rect, lines, 0xb0cef91c, 1.);
-      for (i, c) in animation.channels.iter().enumerate() {
-        let low = c.keys.iter().map(|k| k.value).fold(f64::INFINITY, f64::min);
-        let high = c
-          .keys
-          .iter()
-          .map(|k| k.value)
-          .fold(f64::NEG_INFINITY, f64::max);
-        let y = |value: f64| {
-          if high == low {
-            0.5
-          } else {
-            0.95 - 0.9 * ((value - low) / (high - low)) as f32
-          }
-        };
-        let points = (0..=160)
-          .map(|n| {
-            let x = n as f64 / 160.;
-            let t = Time::millis((x * beats * 1000.) as u64);
-            [x as f32, y(c.sample(t).unwrap_or_default())]
-          })
-          .collect::<Vec<_>>();
-        let color = [MINT, BLUE, AMBER, RED][i % 4];
-        path(
-          w,
-          rect,
-          points.windows(2).map(|p| (p[0], p[1])),
-          (color << 8) | 0xff,
-          1.9,
-        );
-        for key in &c.keys {
-          let center = pos(rect, [(key.at.as_seconds() / beats) as f32, y(key.value)]);
-          w.paint_quad(fill(
-            Bounds::new(center - point(px(2.), px(2.)), size(px(4.), px(4.))),
-            rgb(color),
-          ));
-        }
-      }
-      let x = (at.as_seconds() / beats) as f32;
-      path(w, rect, [([x, 0.], [x, 1.])], 0xffffffc9, 1.);
-    },
-  )
-  .size_full()
-}
-
 impl Review {
   fn view_toolbar(&self, width: f32, cx: &mut Context<Self>) -> Div {
     let m = &self.model;
@@ -295,11 +214,7 @@ impl Review {
         Action::ResetPreview {},
       ));
     }
-    if m
-      .source
-      .as_ref()
-      .is_some_and(|id| !model::is_picture(&m.project, id))
-    {
+    if m.source.is_none() && m.cuts.is_empty() && m.reference.is_none() {
       return bar;
     }
     let comparing = m.reference.is_some();
@@ -324,7 +239,7 @@ impl Review {
     bar
   }
 
-  fn pane(&self, reference: bool) -> Div {
+  fn pane(&self, reference: bool, cx: &mut Context<Self>) -> Div {
     let m = &self.model;
     let mut pane = column()
       .flex_1()
@@ -332,12 +247,7 @@ impl Review {
       .overflow_hidden()
       .justify_center()
       .items_center();
-    if let Some(other) = &m.reference
-      && m
-        .source
-        .as_ref()
-        .is_none_or(|id| model::is_picture(&m.project, id))
-    {
+    if let Some(other) = &m.reference {
       let choice = if reference {
         m.revision_name(other.revision)
       } else if m.status.dirty {
@@ -357,7 +267,30 @@ impl Review {
             if reference { BLUE } else { MINT },
             if reference { 0x2c3a55 } else { SELECTED },
           ))
-          .child(strong(choice, TEXT, 12.)),
+          .child(strong(choice, TEXT, 12.))
+          .when(m.audio_pair(), |row| {
+            let side = if reference { Audition::A } else { Audition::B };
+            let active = self.audition == side;
+            row.child(
+              button(
+                cx,
+                if reference { "listen-a" } else { "listen-b" },
+                if active && !self.transport.muted {
+                  Icon::Volume
+                } else {
+                  Icon::Muted
+                },
+                if reference {
+                  "Listen to A"
+                } else {
+                  "Listen to B"
+                },
+                active,
+                Action::Audition { side },
+              )
+              .size(px(25.)),
+            )
+          }),
       );
     }
     let mut surface = column()
@@ -366,31 +299,8 @@ impl Review {
       .justify_center()
       .items_center()
       .overflow_hidden();
-    if let Some(id) = &m.source
-      && !model::is_picture(&m.project, id)
-    {
-      let content = if let Ok(entry) = m.project.get(id)
-        && let Object::Animation(animation) = &entry.object
-      {
-        div()
-          .size_full()
-          .p_6()
-          .child(motion(animation.clone(), m.current()))
-      } else {
-        div()
-          .size_full()
-          .p_6()
-          .child(waveform(self.source_wave.data.clone(), BLUE))
-      };
-      surface = surface.child(content).child(txt(
-        self
-          .source_wave
-          .error
-          .clone()
-          .unwrap_or_else(|| m.label(id)),
-        SOFT,
-        13.,
-      ));
+    if let Some(id) = m.plot_source() {
+      surface = surface.child(self.plot(id, reference));
     } else {
       surface = match self.preview.image(reference) {
         Some(Ok(frame)) => surface.child(still(frame.clone())),
@@ -639,17 +549,12 @@ impl Review {
       .p(px(if compact { 6. } else { 13. }))
       .gap(px(5.))
       .overflow_hidden();
-    if m.reference.is_some()
-      && m
-        .source
-        .as_ref()
-        .is_none_or(|id| model::is_picture(&m.project, id))
-    {
+    if m.reference.is_some() {
       display = display
-        .child(self.pane(true))
+        .child(self.pane(true, cx))
         .child(div().h_full().w(px(1.)).bg(rgb(EDGE)));
     }
-    display = display.child(self.pane(false));
+    display = display.child(self.pane(false, cx));
     if observing {
       display = display
         .cursor_grab()

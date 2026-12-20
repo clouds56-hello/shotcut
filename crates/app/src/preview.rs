@@ -536,6 +536,7 @@ impl Preview {
   }
 }
 
+#[derive(Default)]
 pub struct Waveform {
   pub data: Vec<f32>,
   pub error: Option<String>,
@@ -543,17 +544,17 @@ pub struct Waveform {
   cancel: Option<Sender<()>>,
 }
 impl Waveform {
-  pub fn request(root: MediaRoot, m: &Model, subject: Option<Subject>) -> Self {
-    let mut result = Self {
-      data: vec![],
-      error: None,
-      work: None,
-      cancel: None,
-    };
+  pub fn request(root: MediaRoot, project: &Arc<Project>, subject: Option<Subject>) -> Self {
+    let mut result = Self::default();
     if let Some(subject) = subject
-      && subject.sound(&m.project)
+      // The video monitor plays its soundtrack on demand. It never draws
+      // an envelope of the whole recording when inspecting a single frame.
+      && match &subject {
+        Subject::Source(id) => model::is_audio(project, id),
+        Subject::Sequence(_) => subject.sound(project),
+      }
     {
-      let project = m.project.clone();
+      let project = project.clone();
       let (tx, rx) = mpsc::channel();
       let (cancel, closed) = mpsc::channel();
       result.work = Some(rx);

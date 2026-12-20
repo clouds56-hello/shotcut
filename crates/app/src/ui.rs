@@ -1,6 +1,7 @@
 mod icons;
 mod monitor;
 mod panels;
+mod plots;
 mod timeline;
 
 pub use panels::InspectorThumbnails;

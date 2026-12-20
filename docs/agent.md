@@ -100,6 +100,8 @@ Run `cargo test -p clip-review-v2 --features visual-tests --test native -- --noc
 
 The native socket also accepts the [viewing request types](../crates/app/src/control.rs). Query `{"op":"view"}` to inspect the current placement, working token, preview readiness and actual window activation and visibility. Set `mode` to `camera`, `canvas` or `scene`. Use `select_source` with an ID or null, `select_shot` with a placement ID, or `seek` with a time. Opening an independent item starts at zero. `inspect_input` accepts an input `id` and its local `at`. Use `visit` with `sequence` and `at` for a deliberate jump to a mapped occurrence. Neither operation edits the cut. `preview_layer` takes a scene, layer and a mode of `hidden`, `shown`, `solo` or `clear_solo`. Only the explicit authored edit `set_visibility` persists. `window_frame` and `quit_test` are hidden-test operations excluded from the normal build.
 
+While comparing two audio sources, use `{"op":"audition","side":"a"}` for the saved version or `{"op":"audition","side":"b"}` for the working version. The `view` response includes `audition`, `source_waveform`, `reference_waveform` and a separate `comparison_error`. A null side means that switching audio is unavailable. `compare` accepts a revision ID or null. Selection, comparison and audition are local to this viewer.
+
 Never send test input to the working editor. Avoid foreground windows, browser substitutes and real project writes. Install and resume a validated local build separately from automated tests. Keep the V1 installation intact.
 
 ## Verify the local installation

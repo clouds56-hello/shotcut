@@ -25,6 +25,14 @@ pub enum Mode {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
+pub enum Audition {
+  A,
+  #[default]
+  B,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Scope {
   #[default]
   Assets,
@@ -129,6 +137,42 @@ impl Model {
       .clone()
       .map(Subject::Source)
       .or_else(|| self.sequence.clone().map(Subject::Sequence))
+  }
+
+  pub fn plot_source(&self) -> Option<&Id> {
+    self
+      .source
+      .as_ref()
+      .filter(|id| !is_picture(&self.project, id))
+  }
+
+  pub fn audio_pair(&self) -> bool {
+    self.plot_source().is_some_and(|id| {
+      is_audio(&self.project, id)
+        && self
+          .reference
+          .as_ref()
+          .is_some_and(|r| is_audio(&r.project, id))
+    })
+  }
+
+  pub fn plot_error(&self) -> Option<&'static str> {
+    let id = self.plot_source()?;
+    let earlier = &self.reference.as_ref()?.project;
+    match earlier.get(id) {
+      Err(_) => Some("This source is absent from the earlier revision."),
+      Ok(e)
+        if matches!(e.object, Object::Animation(_))
+          && matches!(
+            self.project.get(id).map(|e| &e.object),
+            Ok(Object::Animation(_))
+          ) =>
+      {
+        None
+      }
+      Ok(_) if self.audio_pair() => None,
+      Ok(_) => Some("This source had a different type in the earlier revision."),
+    }
   }
 
   pub fn current(&self) -> Time {
@@ -513,6 +557,10 @@ pub fn is_picture(p: &Project, id: &Id) -> bool {
     Ok(Object::Scene2D(_) | Object::Shot(_)) => true,
     _ => false,
   }
+}
+
+pub fn is_audio(p: &Project, id: &Id) -> bool {
+  !is_picture(p, id) && p.source_sound(id).ok().flatten().is_some()
 }
 
 pub struct Refresh {

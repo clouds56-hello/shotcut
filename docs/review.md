@@ -77,3 +77,9 @@ For a timed source, display elapsed time in milliseconds. Left and right should 
 ## Distinguish the input from its placements
 
 A still image has dimensions and project uses. A clip of that same image has an authored interval and can play. Show the appropriate controls for each. Space and frame keys on a still or empty monitor must not start a clock or produce an error. Every project use should identify the destination sequence, shot and time even after the section header scrolls away. Opening another input should reveal its own details. Try the last of sixty shots in a second sequence with the library closed.
+
+## Comparing sound and motion
+
+Select an audio source or an animation, then choose a revision from History or press B. Both panes should refer to the same object and local time. Align the time axes and the ranges of matching motion properties. Preserve channel colors across reordered keys or properties. A deleted or incompatible earlier asset must be identified on side A. Check the two plots and the position marker, including different durations and values.
+
+When both sources are audio, audition either side on its own at the working playhead. Keep the current source duration as the playback range. A shorter reference falls silent past its end. Closing comparison or changing subjects restores the working sound. Never mix the two versions together, write an edit or change system volume. Video sound still plays on demand. Opening a long recording to inspect one frame should never trigger full-length waveform analysis for a hidden graph.

@@ -116,6 +116,18 @@ impl Animation {
   }
 }
 
+impl Easing {
+  /// Interpolate within one outgoing key interval. A hold jumps at the next key.
+  pub fn progress(self, fraction: f64) -> f64 {
+    let t = fraction.clamp(0., 1.);
+    match self {
+      Self::Hold => 0.,
+      Self::Linear => t,
+      Self::Smooth => t * t * (3. - 2. * t),
+    }
+  }
+}
+
 impl Channel {
   pub fn sample(&self, at: Time) -> Option<f64> {
     let n = self.keys.partition_point(|k| k.at <= at);
@@ -126,12 +138,7 @@ impl Channel {
     let Some(b) = self.keys.get(n) else {
       return Some(a.value);
     };
-    let t = at.fraction(a.at, b.at);
-    let t = match a.easing {
-      Easing::Hold => 0.,
-      Easing::Linear => t,
-      Easing::Smooth => t * t * (3. - 2. * t),
-    };
+    let t = a.easing.progress(at.fraction(a.at, b.at));
     Some(a.value + (b.value - a.value) * t)
   }
 }

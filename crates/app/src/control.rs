@@ -1,6 +1,6 @@
 //! Native diagnostics and navigation. The headless service continues to own
 //! all edits. Only requests addressed to the viewer enter the window queue.
-use crate::model::{LayerMode, Mode, Scope};
+use crate::model::{Audition, LayerMode, Mode, Scope};
 use anyhow::Result;
 use review_agent::{Response, Session, transport::Server};
 use review_core::{Id, Time};
@@ -67,6 +67,9 @@ pub enum Action {
   ResetPreview {},
   Compare {
     revision: Option<Uuid>,
+  },
+  Audition {
+    side: Audition,
   },
   HistoryPanel {
     open: bool,

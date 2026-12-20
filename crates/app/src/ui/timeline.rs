@@ -300,7 +300,7 @@ impl Review {
       let start = (n as f32 * self.viewport.start) as usize;
       let end =
         ((n as f32 * (self.viewport.start + 1. / self.viewport.zoom)).ceil() as usize).min(n);
-      audio = audio.child(monitor::waveform(
+      audio = audio.child(plots::waveform(
         self.waveform.data[start..end].to_vec(),
         BLUE,
       ));

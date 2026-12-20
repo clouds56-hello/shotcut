@@ -137,14 +137,7 @@ fn review_in_one_hidden_monitor_and_follow_agent_changes() -> Result<()> {
   let tmp = tempfile::tempdir()?;
   let dir = tmp.path().canonicalize()?;
   fs::set_permissions(&dir, fs::Permissions::from_mode(0o700))?;
-  let out = Path::new(env!("CARGO_MANIFEST_DIR"))
-    .join("../../target/native-checks")
-    .join(uuid::Uuid::new_v4().to_string());
-  fs::create_dir_all(&out)?;
-  eprintln!(
-    "Capture directory: target/native-checks/{}",
-    out.file_name().unwrap().to_string_lossy()
-  );
+  let out = capture_directory("review")?;
   let project = dir.join("sample");
   review_demo::create(&project)?;
   let working = project.join("take.changes");
@@ -533,4 +526,132 @@ fn check_offscreen_uses(app: &Hidden, token: &Value) -> Result<()> {
   );
   assert_eq!(visit["token"], latest["token"]);
   Ok(())
+}
+
+fn capture_directory(label: &str) -> Result<PathBuf> {
+  let folder = format!("{label}-{}", uuid::Uuid::new_v4());
+  let out = Path::new(env!("CARGO_MANIFEST_DIR"))
+    .join("../../target/native-checks")
+    .join(&folder);
+  fs::create_dir_all(&out)?;
+  eprintln!("Capture directory: target/native-checks/{folder}");
+  Ok(out)
+}
+
+#[test]
+fn compare_timed_sources_and_audition_only_one_side() -> Result<()> {
+  let tmp = tempfile::tempdir()?;
+  let dir = tmp.path().canonicalize()?;
+  fs::set_permissions(&dir, fs::Permissions::from_mode(0o700))?;
+  let out = capture_directory("plots")?;
+  let project = dir.join("sample");
+  review_demo::create(&project)?;
+  let app = Hidden::open(&dir, &project, 1400, 890, &out)?;
+  let start = app.ready()?;
+  let clip = |seconds| {
+    json!({"kind":"clip","source":"bells","span":{
+      "start":{"ticks":0,"scale":1},"duration":{"ticks":seconds,"scale":1}
+    }})
+  };
+  let create = app.send(json!({"op":"apply","token":start["token"],"edits":[
+    {"op":"create","id":"chime","name":"Opening bells","object":clip(2)}
+  ]}))?;
+  let saved = app.send(
+    json!({"op":"publish","token":create["token"],"branch":"main","message":"Short bells"}),
+  )?;
+  let mut ride = app.send(json!({"op":"object","id":"ride"}))?["object"].clone();
+  ride["channels"][0]["keys"][0]["value"] = json!(-50.);
+  ride["channels"][0]["keys"][0]["easing"] = json!("hold");
+  ride["channels"].as_array_mut().unwrap().swap(0, 1);
+  let changed = app.send(json!({"op":"apply","token":saved["token"],"edits":[
+    {"op":"replace","id":"chime","object":clip(6)},
+    {"op":"replace","id":"ride","object":ride}
+  ]}))?;
+  app.wait(|v| v["token"] == changed["token"] && v["revision_count"] != start["revision_count"])?;
+  let working = fs::read(project.join("take.changes"))?;
+  let history = fs::read(project.join("first-light.review"))?;
+  app.send(json!({"op":"select_source","id":"chime"}))?;
+  app.send(json!({"op":"compare","revision":start["base"]}))?;
+  let missing = app.ready()?;
+  assert_eq!(missing["sides"], 2);
+  assert_eq!(missing["audition"], Value::Null);
+  ensure!(
+    missing["comparison_error"]
+      .as_str()
+      .unwrap()
+      .contains("absent")
+  );
+  ensure!(app.send(json!({"op":"audition","side":"a"})).is_err());
+  app.capture("absent-audio")?;
+  app.send(json!({"op":"compare","revision":saved["base"]}))?;
+  app.send(seek(3, 1))?;
+  let wave = app.ready()?;
+  assert_eq!(wave["sides"], 2);
+  assert_eq!(wave["audition"], "b");
+  assert_eq!(wave["source_waveform"], 1100);
+  assert_eq!(wave["reference_waveform"], 1100);
+  let paired = app.capture("compare-audio")?;
+  let blue = |x| {
+    image::imageops::crop_imm(&paired, x, 175, 105, 320)
+      .to_image()
+      .pixels()
+      .filter(|p| p[2] > 160 && p[2].saturating_sub(p[0]) > 45)
+      .count()
+  };
+  ensure!(
+    blue(293) > 800 && blue(526) < 10 && blue(950) > 800,
+    "waveform lengths do not match"
+  );
+  app.send(json!({"op":"pointer_test","from":[520,123]}))?;
+  ensure!(app.view()?["audition"] == "a", "speaker control missed");
+  app.send(json!({"op":"play"}))?;
+  let quiet = app.wait(|v| v["audio_clock"] == true && v["at"] != wave["at"])?;
+  assert_eq!(quiet["audition"], "a");
+  assert_eq!(quiet["audio_peak"], 0.);
+  let audible = app.send(json!({"op":"audition","side":"b"}))?;
+  assert_eq!(audible["playing"], true);
+  assert_ne!(audible["clock_generation"], quiet["clock_generation"]);
+  assert_ne!(audible["at"]["ticks"], 0);
+  app.wait(|v| v["audio_clock"] == true && v["audio_peak"].as_f64().unwrap() > 0.01)?;
+  app.send(json!({"op":"pause"}))?;
+  app.send(json!({"op":"audition","side":"a"}))?;
+  app.send(json!({"op":"select_source","id":"ride"}))?;
+  app.send(seek(3, 1))?;
+  let graph = app.ready()?;
+  assert_eq!(graph["sides"], 2);
+  assert!(graph["audition"].is_null() && graph["comparison_error"].is_null());
+  assert_eq!(graph["reference_waveform"], 0);
+  assert_eq!(graph["source_waveform"], 0);
+  let comparison = app.capture("compare-motion")?;
+  let x_trace = |left| image::imageops::crop_imm(&comparison, left, 295, 370, 105).to_image();
+  let ramp = x_trace(288);
+  let hold = x_trace(714);
+  let blue_in_row = |img: &image::RgbImage| {
+    img
+      .rows()
+      .map(|row| {
+        row
+          .filter(|p| p[2] > 145 && p[2].saturating_sub(p[0]) > 40)
+          .count()
+      })
+      .max()
+      .unwrap()
+  };
+  ensure!(
+    blue_in_row(&ramp) < 45 && blue_in_row(&hold) > 200,
+    "hold and ramp overlap"
+  );
+  app.send(json!({"op":"play"}))?;
+  let playing = app.wait(|v| v["at"] != graph["at"] && v["playing"] == true)?;
+  assert_eq!(playing["sides"], 2);
+  app.send(json!({"op":"pause"}))?;
+  app.send(seek(3, 1))?;
+  app.send(json!({"op":"key_test","key":"b"}))?;
+  let single = app.ready()?;
+  assert_eq!(single["sides"], 1);
+  assert_eq!(single["token"], changed["token"]);
+  assert_eq!(single["at"], graph["at"]);
+  ensure!(working == fs::read(project.join("take.changes"))?);
+  ensure!(history == fs::read(project.join("first-light.review"))?);
+  app.quit()
 }

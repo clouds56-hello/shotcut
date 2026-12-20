@@ -118,19 +118,24 @@ impl Review {
       Object::Animation(a) => base
         .bg(rgb(0x182b2f))
         .p(px(4.))
-        .child(monitor::motion(a.clone(), Time::ZERO)),
-      Object::Media(m) if matches!(m.media, MediaKind::Audio { .. }) => {
+        .child(plots::motion_thumbnail(a)),
+      _ if crate::model::is_audio(&self.model.project, id) => {
         let used = self
           .model
           .sequence
           .as_ref()
           .and_then(|seq| self.model.project.sequence(seq).ok())
           .is_some_and(|s| s.audio.len() == 1 && s.audio[0].source == *id);
-        if used && !self.waveform.data.is_empty() {
+        let wave = if self.model.source.as_ref() == Some(id) {
+          Some(&self.source_wave)
+        } else {
+          used.then_some(&self.waveform)
+        };
+        if let Some(w) = wave.filter(|w| !w.data.is_empty()) {
           base
             .bg(rgb(0x212f45))
             .px(px(4.))
-            .child(monitor::waveform(self.waveform.data.clone(), BLUE))
+            .child(plots::waveform(w.data.clone(), BLUE))
         } else {
           base.bg(rgb(0x212f45)).child(Icon::Music.draw(BLUE, 17.))
         }
@@ -234,7 +239,11 @@ impl Review {
         continue;
       };
       let obj = &entry.object;
-      let (glyph, label) = kind(obj);
+      let (glyph, label) = if crate::model::is_audio(&m.project, &id) {
+        (Icon::Music, "Audio")
+      } else {
+        kind(obj)
+      };
       let selected = m.source.as_ref() == Some(&id);
       let error = self.preview.thumbs.get(&id).is_some_and(|i| i.is_err());
       let meta = if error {
@@ -621,7 +630,7 @@ impl Review {
       }
       Object::Animation(a) => {
         for (i, channel) in a.channels.iter().enumerate() {
-          let color = [MINT, BLUE, AMBER, RED][i % 4];
+          let color = plots::channel_color(i);
           info = info.child(
             row()
               .h(px(24.))

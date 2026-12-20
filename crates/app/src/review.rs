@@ -29,6 +29,9 @@ pub struct Review {
   pub transport: Transport,
   pub waveform: Waveform,
   pub source_wave: Waveform,
+  pub reference_wave: Waveform,
+  pub audition: model::Audition,
+  pub graph_scroll: gpui::ScrollHandle,
   root: MediaRoot,
   watcher: Watcher,
   pub server: Option<Server>,
@@ -74,12 +77,12 @@ impl Review {
     preview.request(&model, true, false);
     let waveform = Waveform::request(
       root.clone(),
-      &model,
+      &model.project,
       model.sequence.clone().map(Subject::Sequence),
     );
     let source_wave = Waveform::request(
       root.clone(),
-      &model,
+      &model.project,
       model.source.clone().map(Subject::Source),
     );
     let mut transport = Transport::new(root.clone(), offscreen)?;
@@ -94,6 +97,9 @@ impl Review {
       transport,
       waveform,
       source_wave,
+      reference_wave: Waveform::default(),
+      audition: Default::default(),
+      graph_scroll: Default::default(),
       root,
       watcher,
       server,
@@ -316,14 +322,33 @@ impl Review {
     if sequence {
       self.waveform = Waveform::request(
         self.root.clone(),
-        m,
+        &m.project,
         m.sequence.clone().map(Subject::Sequence),
       );
     }
     if source {
-      self.source_wave =
-        Waveform::request(self.root.clone(), m, m.source.clone().map(Subject::Source));
+      self.source_wave = Waveform::request(
+        self.root.clone(),
+        &m.project,
+        m.source.clone().map(Subject::Source),
+      );
+      self.update_reference_wave();
     }
+  }
+
+  fn update_reference_wave(&mut self) {
+    let m = &self.model;
+    self.reference_wave = match (&m.reference, &m.source) {
+      (Some(a), Some(id)) if m.audio_pair() => Waveform::request(
+        self.root.clone(),
+        &a.project,
+        Some(Subject::Source(id.clone())),
+      ),
+      _ => {
+        self.audition = model::Audition::B;
+        Waveform::default()
+      }
+    };
   }
 
   pub fn play(&mut self) {
@@ -333,9 +358,13 @@ impl Review {
       return;
     }
     if let Some(subject) = m.subject() {
+      let project = match (&m.reference, self.audition) {
+        (Some(earlier), model::Audition::A) if m.audio_pair() => &earlier.project,
+        _ => &m.project,
+      };
       self
         .transport
-        .play(m.project.clone(), subject, m.current(), m.duration());
+        .play(project.clone(), subject, m.current(), m.duration());
     }
   }
 
@@ -444,6 +473,7 @@ impl Review {
     }
     changed |= self.waveform.poll();
     changed |= self.source_wave.poll();
+    changed |= self.reference_wave.poll();
     changed
   }
 
@@ -452,6 +482,14 @@ impl Review {
     let t = &self.transport;
     let p = &self.preview;
     let cut = m.cut();
+    let plot = m.plot_source().is_some();
+    let comparison_error = if plot {
+      m.plot_error().or(self.reference_wave.error.as_deref())
+    } else {
+      p.image(true)
+        .and_then(|i| i.as_ref().err())
+        .map(String::as_str)
+    };
     let error = p
       .image(false)
       .and_then(|i| i.as_ref().err())
@@ -474,10 +512,12 @@ impl Review {
       "observer":{"yaw":m.observer.yaw,"pitch":m.observer.pitch,"zoom":m.observer.zoom},
       "sample_at":p.source_times(m).map(|s|s.current),"pending_steps":self.pending_steps,
       "ready":p.ready(m) && self.pending_steps==0,"shown_at":p.at(),"latency_ms":p.latency_ms(),"presented":p.presented,"prefetched":p.hits,"buffered":p.buffered(),"pending":p.pending,
-      "tiles":p.thumbs.len(),"strip":p.strip.len(),"zoom":self.viewport.zoom,"timeline_start":self.viewport.start,"waveform":self.waveform.data.len(),"waveform_pending":self.waveform.pending()||self.source_wave.pending(),
+      "tiles":p.thumbs.len(),"strip":p.strip.len(),"zoom":self.viewport.zoom,"timeline_start":self.viewport.start,"waveform":self.waveform.data.len(),"waveform_pending":self.waveform.pending()||self.source_wave.pending()||self.reference_wave.pending(),
+      "source_waveform":self.source_wave.data.len(),"reference_waveform":self.reference_wave.data.len(),
+      "audition":m.audio_pair().then_some(self.audition),
       "playing":t.playing(),"clock_generation":t.generation(),"audio_clock":t.uses_audio(),"muted":t.muted,"audio_peak":t.peak,
       "audio_warning":t.warning,"error":error.or(self.document_error.as_ref()).or(self.error.as_ref()),
-      "comparison_error":p.image(true).and_then(|i|i.as_ref().err()),"sides":if p.image(true).is_some(){2}else{1},
+      "comparison_error":comparison_error,"sides":if m.reference.is_some() && (plot || p.image(true).is_some()){2}else{1},
       "library_size":self.library.group(m.scope).ids.len(),
       "library_start":self.library.group(m.scope).visible.start,
       "library_end":self.library.group(m.scope).visible.end,
@@ -621,7 +661,22 @@ impl Review {
       }
       Compare { revision } => {
         self.model.compare(revision)?;
+        let restore = self.audition == model::Audition::A;
+        self.audition = model::Audition::B;
+        self.update_reference_wave();
+        if restore && self.transport.playing() {
+          self.play();
+        }
         reframe = true;
+      }
+      Audition { side } => {
+        ensure!(self.model.audio_pair(), "compare two audio sources first");
+        if self.audition != side {
+          self.audition = side;
+          if self.transport.playing() {
+            self.play();
+          }
+        }
       }
       Mute { muted } => {
         self.transport.muted = muted;
@@ -702,6 +757,8 @@ impl Review {
       self.thumbnails(None);
     }
     if sources {
+      self.graph_scroll.set_offset(Default::default());
+      self.audition = model::Audition::B;
       self.update_waveforms(sequence, true);
     }
     if reposition && self.transport.playing() {
