@@ -204,7 +204,12 @@ impl Review {
         color: CURVES[i % CURVES.len()],
         trace: Trace::Deformation(param.samples.clone(), p.draw.strengths[i]),
       };
-      rows.push(graph.row(self, name, i == p.inspector.selected, at, cx));
+      let value = format!(
+        "{:+.2}  ×  {:.0}%",
+        param.samples[p.current_frame()],
+        p.draw.strengths[i] * 100.
+      );
+      rows.push(graph.row(self, p, name, value, at, cx));
     }
 
     if let Some(channels) = &p.parts.pose_curves {
@@ -247,18 +252,7 @@ impl Review {
           axis.format(channel.min),
           axis.format(channel.max)
         );
-        rows.push(
-          graph.row(self, name, false, at, cx).child(
-            div()
-              .w(px(126.))
-              .flex_none()
-              .truncate()
-              .text_right()
-              .text_size(px(10.))
-              .text_color(rgb(MUTED))
-              .child(range),
-          ),
-        );
+        rows.push(graph.row(self, p, name, range, at, cx));
       }
     }
     div()
@@ -267,10 +261,11 @@ impl Review {
       .py_1()
       .border_t_1()
       .border_color(rgb(BORDER))
+      .children(self.exposure_row(p, at, cx))
       .child(
         div()
           .id(("motion-curves", p.draw.shot))
-          .max_h(px(100.))
+          .max_h(px(if p.exposure.is_some() { 75. } else { 100. }))
           .overflow_y_scroll()
           .track_scroll(scroll)
           .children(rows),
@@ -291,8 +286,9 @@ impl Graph {
   fn row(
     self,
     _view: &Review,
+    panel: &Panel,
     name: Stateful<Div>,
-    selected: bool,
+    value: String,
     at: f32,
     cx: &Context<Review>,
   ) -> Div {
@@ -303,6 +299,7 @@ impl Graph {
       color,
       trace,
     } = self;
+    let selected = parameter == Some(panel.inspector.selected);
     let bounds = Rc::new(Cell::new(None::<Bounds<Pixels>>));
     let measure = bounds.clone();
     let graph = div()
@@ -351,22 +348,19 @@ impl Graph {
       .when(parameter.is_none(), |g| {
         g.child(_view.measure_monitor(&format!("mesh-pose-curve-{key}")))
       });
-    div()
-      .flex()
-      .px_3()
-      .items_center()
-      .gap_2()
-      .h(px(25.))
-      .flex_none()
-      .when(selected, |r| r.bg(rgb(0x253038)))
-      .child(
-        name
-          .truncate()
-          .w(px(110.))
-          .flex_none()
-          .text_size(px(11.))
-          .text_color(rgb(color)),
-      )
-      .child(graph)
+    let label = name
+      .truncate()
+      .w_full()
+      .min_w(px(0.))
+      .text_size(px(11.))
+      .text_color(rgb(color));
+    let value = div()
+      .w_full()
+      .truncate()
+      .text_size(px(10.))
+      .text_color(rgb(MUTED))
+      .text_right()
+      .child(value);
+    time_row(panel, label, graph, value).when(selected, |r| r.bg(rgb(0x253038)))
   }
 }

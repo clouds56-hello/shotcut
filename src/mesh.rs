@@ -12,7 +12,7 @@ mod tests;
 mod worker;
 pub(crate) use device::{Highlight, Hit};
 use optics::{Focus, Light};
-pub(crate) use worker::{Answer, Picture, Request, Worker};
+pub(crate) use worker::{Answer, Picture, Request, Scan, Worker};
 
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};

@@ -196,6 +196,24 @@ Use normalized coordinates from the top left of the full motion picture. Wait fo
 
 `state.mesh.selected_part` reports the part ID, label, optional grid, linked parameter IDs and the current pose. The pose includes the PNG dimensions, sprite position, angle in degrees, scale and opacity before the scene camera and mesh offsets. Select a known ID directly to inspect an occluded part. Use a null ID to clear selection, or disable the tool to clear selection and restore normal playback clicks.
 
+### Find a clear frame
+
+Select a part and press **V** or use the magnifier next to its name. Motion pauses and measures the exposed area across the shot. The playhead moves to the frame with the most exposed artwork. Ties prefer the nearest frame, then the earlier one. On a placement, only motion frames that land on an output frame in this edit qualify. The measurements describe the artwork within this animation before the placement's camera and other tracks.
+
+The graph shares a time axis with the scrubber and pose curves. Green shows the visible area. Amber shows how much other parts cover. Gray columns mark motion frames unused by this placement. The white tick marks the peak. The red tick and area readout follow the current frame. The label counts from 1 like the transport. Click any column to inspect it or click the label to return to the peak. Press **H** to see the same measurement on the image.
+
+If the part has no exposed pixels, Motion stays on the current frame and distinguishes a covered part, an empty matte, and artwork that appears only outside the edit. Hidden parts remain hidden. To inspect one, show it or use solo first. Changing controls or parts clears the measurement. Scrubbing or playing cancels an unfinished scan. The close button dismisses the graph without clearing the selection.
+
+```jsonl
+{"op":"mesh","action":"select_part","id":"paper"}
+{"op":"mesh","action":"find_part"}
+{"op":"wait","rendered":true}
+{"op":"mesh","action":"state"}
+{"op":"mesh","action":"clear_exposure"}
+```
+
+`part_exposure` includes the layer ID, status, measured frame count, zero-based `best_frame` and `best_exposed_px`. Status is `measuring`, `visible`, `outside_cut`, `covered` or `empty`. The detailed response includes `samples` with the matte area, exposed area and `in_edit` flag for each measured frame. A standalone study has no placement, so `in_edit` is null. Values are alpha-weighted pixels at preview resolution before focus blur. These commands leave the pin and revision unchanged.
+
 ## Package format
 
 The manifest uses JSON with `schema_version` set to 1. Scene files support versions 1–4. Paths are relative to the containing JSON. References and scenes must stay under the resolved manifest directory. Artwork must stay under its scene directory. IDs use 1 to 80 ASCII letters, digits, hyphens or underscores.

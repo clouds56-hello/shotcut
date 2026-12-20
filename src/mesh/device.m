@@ -231,7 +231,7 @@ void mesh_highlight(uint8_t *picture, const uint8_t *matte, uint32_t w, uint32_t
   }
   areas[0] = total;
   areas[1] = MIN(total, exposed);
-  if (!total) return;
+  if (!total || !picture) return;
   const unsigned period = MAX(6, MIN(w, h) / 64);
   const int teal[] = {206, 236, 46}, gold[] = {81, 181, 255};
   for (uint32_t y = 0; y < h; ++y) {

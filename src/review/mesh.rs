@@ -9,6 +9,7 @@ use std::{
   time::Instant,
 };
 
+mod exposure;
 mod pick;
 mod placement;
 mod pose;
@@ -67,6 +68,8 @@ enum Action {
   Pick {
     point: [f32; 2],
   },
+  FindPart,
+  ClearExposure,
   PickMode {
     enabled: bool,
   },
@@ -176,6 +179,7 @@ pub(super) struct Panel {
   other_inspectors: std::collections::HashMap<usize, Inspector>,
   timeline: Option<Draw>,
   pending: Option<crate::mesh::Request>,
+  exposure: Option<exposure::Exposure>,
   parts: pick::Picking,
   retry_reference: bool,
   shown: Option<Pair>,
@@ -216,6 +220,7 @@ impl Panel {
       book,
       timeline: None,
       pending: None,
+      exposure: None,
       parts: Default::default(),
       retry_reference: false,
       shown: None,
@@ -237,14 +242,17 @@ impl Panel {
     // A retry can have the very same shot, controls and frame as the
     // displayed fallback. Wait for its new answer before reporting ready.
     self.error.is_none()
-      && (self.pending.is_some()
-        || self.parts.point().is_some()
-        || self.retry_reference
-        || self.shown.as_ref().is_none_or(|p| {
-          p.request != self.draw
-            || p.timeline != self.timeline
-            || p.highlight.map(|h| h.slot) != self.highlight_slot()
-        }))
+      && (self.pending.is_some() || self.exposure_request().is_some() || self.needs_picture())
+  }
+
+  fn needs_picture(&self) -> bool {
+    self.parts.point().is_some()
+      || self.retry_reference
+      || self.shown.as_ref().is_none_or(|p| {
+        p.request != self.draw
+          || p.timeline != self.timeline
+          || p.highlight.map(|h| h.slot) != self.highlight_slot()
+      })
   }
 
   fn current_pair(&self) -> Option<&Pair> {
@@ -318,11 +326,14 @@ impl Panel {
       }
     }
     self.parts.retain_pose(&self.draw, self.start.is_some());
+    self.retain_exposure();
     if let Some(mut request) = self.pending.take() {
       match self.worker.answers.try_recv() {
         Ok(result) => {
           // Do not let a late seek or a previous shot replace a newer request.
-          if let Some(point) = request.point {
+          if let Some(query) = request.scan {
+            self.accept_exposure(query, &request.draw, result);
+          } else if let Some(point) = request.point {
             if request.draw == self.draw {
               self.accept_part(point, result);
             }
@@ -338,8 +349,8 @@ impl Panel {
               request.draw.frame = frame;
               match result {
                 Ok(crate::mesh::Answer::Frame(picture)) => self.present(request.draw, picture, cx),
-                Ok(crate::mesh::Answer::Hits(_)) => {
-                  unreachable!("a frame request cannot return a hit")
+                Ok(crate::mesh::Answer::Hits(_) | crate::mesh::Answer::Coverage(_)) => {
+                  unreachable!("expected a rendered frame")
                 }
                 Err(error) => {
                   self.error = Some(error);
@@ -356,6 +367,11 @@ impl Panel {
     }
     if self.pending.is_none() && self.waiting() {
       let request = crate::mesh::Request {
+        scan: if self.needs_picture() {
+          None
+        } else {
+          self.exposure_request()
+        },
         point: self.parts.point(),
         highlight: self.highlight_slot(),
         draw: self.draw.clone(),
@@ -398,6 +414,8 @@ impl Panel {
       | Action::Rebase { .. }
       | Action::Close => return Ok(()),
       Action::Pick { point } => return self.request_part(point),
+      Action::FindPart => return self.find_part(),
+      Action::ClearExposure => self.exposure = None,
       Action::SelectPart { id } => {
         let slot = id
           .map(|id| {
@@ -453,6 +471,9 @@ impl Panel {
       Action::Seek { frame } => {
         if frame >= self.shot().frames {
           return Err("Frame outside this shot.".into());
+        }
+        if self.exposure_request().is_some() {
+          self.exposure = None;
         }
         self.start = None;
         self.draw.frame = frame;
@@ -667,6 +688,7 @@ impl Panel {
       "following_part":self.parts.follow.is_some(), "follow_visible":self.parts.follow.map(|f| f.visible),
       "picking": self.parts.enabled, "pick": self.parts.state(s,details),
       "selected_part":self.selected_part_state(frame),
+      "part_exposure":self.exposure_state(details),
       "selected_parameter":self.part_parameter(self.inspector.selected).then(|| &s.parameters[self.inspector.selected].id),
       "pose_curves":self.parts.pose_curves,
       "linked_layers_only":self.inspector.linked_only,

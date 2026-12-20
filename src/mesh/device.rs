@@ -168,25 +168,33 @@ impl Device {
     slot: usize,
     monitor: &mut Frame,
   ) -> Result<Highlight> {
+    self.measure(shot, draw, slot, Some(monitor))
+  }
+
+  /// A null monitor asks the native pass for the same matte totals without a tint.
+  pub(super) fn measure(
+    &mut self,
+    shot: &Shot,
+    draw: &Draw,
+    slot: usize,
+    monitor: Option<&mut Frame>,
+  ) -> Result<Highlight> {
     let mut areas = [0; 2];
     let [width, height] = self.size;
     if shot.layers[slot].active(slot, draw) {
       let matte = self.rasterize(shot, draw, true, Pass::Part(slot))?;
-      ensure!(
-        [monitor.width, monitor.height] == self.size && monitor.bgra.len() == matte.bgra.len(),
-        "Mismatched motion monitor."
-      );
-      // SAFETY: rasterize owns a full BGRA image, distinct from the monitor
-      // of the same size. The synchronous call writes two coverage totals.
-      unsafe {
-        mesh_highlight(
-          monitor.bgra.as_mut_ptr(),
-          matte.bgra.as_ptr(),
-          width,
-          height,
-          areas.as_mut_ptr(),
-        )
+      let tint = if let Some(monitor) = monitor {
+        ensure!(
+          [monitor.width, monitor.height] == self.size && monitor.bgra.len() == matte.bgra.len(),
+          "Mismatched motion monitor."
+        );
+        monitor.bgra.as_mut_ptr()
+      } else {
+        std::ptr::null_mut()
       };
+      // SAFETY: rasterize owns a full BGRA image. tint is either null or
+      // a distinct buffer of the same size. The call writes two totals.
+      unsafe { mesh_highlight(tint, matte.bgra.as_ptr(), width, height, areas.as_mut_ptr()) };
     }
     let [total, exposed] = areas;
     Ok(Highlight {

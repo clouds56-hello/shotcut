@@ -16,10 +16,18 @@ pub struct Picture {
 pub enum Answer {
   Frame(Picture),
   Hits(Vec<Hit>),
+  Coverage(Vec<Highlight>),
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct Scan {
+  pub slot: usize,
+  pub start: usize,
 }
 
 #[derive(Clone)]
 pub struct Request {
+  pub scan: Option<Scan>,
   pub point: Option<[f32; 2]>,
   pub highlight: Option<usize>,
   pub draw: Draw,
@@ -38,6 +46,21 @@ impl Loaded {
     let draw = &request.draw;
     if let Some(point) = request.point {
       return self.device.pick(shot, draw, point).map(Answer::Hits);
+    }
+    if let Some(scan) = request.scan {
+      // Bound each batch to keep seeking and normal playback responsive.
+      // Use the preview device so these samples agree with highlighting.
+      let begin = std::time::Instant::now();
+      let mut pose = request.draw;
+      let mut samples = Vec::new();
+      for frame in (scan.start..shot.frames).take(16) {
+        pose.frame = frame;
+        samples.push(self.device.measure(shot, &pose, scan.slot, None)?);
+        if begin.elapsed() >= std::time::Duration::from_millis(12) {
+          break;
+        }
+      }
+      return Ok(Answer::Coverage(samples));
     }
     let mut reference_error = None;
     let left = match draw.mode {

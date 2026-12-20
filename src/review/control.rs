@@ -1224,6 +1224,8 @@ impl Review {
           "pick",
           "pick_mode",
           "select_part",
+          "find_part",
+          "clear_exposure",
           "backdrop",
           "frame_artwork",
           "frame_part",

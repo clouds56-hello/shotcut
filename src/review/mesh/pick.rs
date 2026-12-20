@@ -284,7 +284,7 @@ impl Panel {
         self.parts.last = None;
         return;
       }
-      Ok(crate::mesh::Answer::Frame(_)) => return,
+      Ok(crate::mesh::Answer::Frame(_) | crate::mesh::Answer::Coverage(_)) => return,
     };
     let index = self
       .parts
@@ -320,6 +320,7 @@ impl Panel {
 
   pub(super) fn focus_part(&mut self, slot: Option<usize>) {
     if self.parts.focused != slot {
+      self.exposure = None;
       self.release_follow();
     }
     self.parts.focused = slot;

@@ -65,6 +65,22 @@ fn follow_paint_to_its_support_without_changing_the_pinned_edit() {
     json!({"layer":"paper","label":"Sheet","cells":[0,0,1,1],"grid":[1,1]})
   );
   assert_eq!(mark["selected_part"]["pose"]["opacity"], 0.);
+  v.change(json!({"op":"mesh","action":"seek","frame":0}));
+  let peak = click(&mut v, "mesh-find-part");
+  assert_eq!(peak["frame"], 4);
+  assert_eq!(peak["part_exposure"]["status"], "visible");
+  assert_eq!(peak["part_exposure"]["best_frame"], 4);
+  assert_eq!(peak["part_exposure"]["samples"][3]["area_px"], 0.);
+  assert!(
+    peak["part_exposure"]["samples"][4]["exposed_px"]
+      .as_f64()
+      .unwrap()
+      > 100.
+  );
+  assert!(peak["part_exposure"]["samples"][4]["in_edit"].is_null());
+  assert_eq!(peak["highlight_part"], false);
+  assert_eq!(click(&mut v, "mesh-exposure-graph")["frame"], 37);
+  assert_eq!(click(&mut v, "mesh-exposure-peak")["frame"], 8);
   v.change(json!({"op":"mesh","action":"seek","frame":5}));
   assert_eq!(
     click(&mut v, "mesh-highlight-part")["part_highlight"]["layer_id"],
@@ -72,11 +88,17 @@ fn follow_paint_to_its_support_without_changing_the_pinned_edit() {
   );
   let paper = click(&mut v, "mesh-surface");
   assert_eq!(paper["selected_part"]["id"], "paper");
+  assert!(paper["part_exposure"].is_null());
   assert_eq!(paper["part_highlight"]["layer_id"], "paper");
   assert_eq!(
     paper["selected_part"]["attachments"],
     json!(["ink", "glint"])
   );
+  let covered = click(&mut v, "mesh-find-part-key");
+  assert_eq!(covered["part_exposure"]["status"], "covered");
+  assert!(covered["part_exposure"]["best_frame"].is_null());
+  assert_eq!(covered["frame"], 5);
+  assert!(click(&mut v, "mesh-clear-exposure")["part_exposure"].is_null());
   let ink = click(&mut v, "mesh-surface");
   assert_eq!(ink["selected_part"]["id"], "ink");
   assert_eq!(ink["part_highlight"]["layer_id"], "ink");
@@ -124,6 +146,13 @@ fn follow_paint_to_its_support_without_changing_the_pinned_edit() {
   v.change(json!({"op":"seek","tape_ms":200}));
   v.change(json!({"op":"mesh","action":"inspect","placement_id":"leaf"}));
   v.change(json!({"op":"mesh","action":"select_part","id":"ink"}));
+  v.change(json!({"op":"mesh","action":"seek","frame":61}));
+  v.change(json!({"op":"mesh","action":"find_part"}));
+  let peak = state(&v);
+  assert_eq!(peak["frame"], 24);
+  assert_eq!(peak["part_exposure"]["samples"][24]["in_edit"], true);
+  assert_eq!(peak["part_exposure"]["samples"][25]["in_edit"], false);
+  assert_eq!(peak["placement"]["changed"], false);
   let selected = click(&mut v, "mesh-surface");
   assert_eq!(selected["selected_part"]["id"], "paper");
   assert_eq!(selected["placement"]["changed"], false);
