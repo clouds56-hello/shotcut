@@ -1,0 +1,86 @@
+# Clip Review architecture
+
+This document records design decisions. The [plan](plan.md) tracks implementation and verification separately.
+
+## The editing loop
+
+A person opens an unfamiliar project, finds a shot, sees what makes its picture and follows a layer back to its source. An agent can change that shot through code while the person continues watching a different part of the cut. Both can inspect previous results, try alternatives and publish a specific change. A plain camera recording should be as easy to cut as a composed scene.
+
+```text
+ Native GPUI Review                 Agent process or script
+       |     ^                            |     ^
+       |  changes                         |  changes
+       +-------------- Editor Core -------+     |
+                         |  |  +----------------+
+                 edits   |  |  evaluation at a time
+                         |  |
+             project + working file       media + render graph
+                                               |          |
+                                          preview       export
+```
+
+The editor is a Rust library with a headless entry point. It can load, validate, edit, evaluate and save without a window or a graphics device. The two clients share an editing vocabulary. Storage owns durable state, media services resolve sources, and the renderer consumes evaluated values. A change in a view cannot become an edit through serialization.
+
+## Objects and references
+
+IDs survive a rename, reorder, trim or source replacement. Names, file locations, list indices, timecodes and texture handles are unsuitable identifiers. Keep identity separate from content and placement. Resolve references in a selected project state before evaluation. Reject broken, mistyped and cyclic references with a useful path through the affected objects.
+
+| Object | Owns | Example |
+| --- | --- | --- |
+| Asset | The identity and description of an imported or authored resource | Recording, image, sound, model, animation, scene, LUT or rendered pass |
+| Clip | A reusable selection of an input, its source interval and optional metadata | A usable turn, a sound bite, part of an animation or a virtual shot render |
+| Scene | An authored space, objects, time, lighting, animation and relationships | A room with shelves and a moving character |
+| Shot | A direct visual input or a view of a scene, timing, taking camera and ordered image processing | A wide view of the room or a close-up |
+| Sequence | Ordered shot placements, transitions and tracks that span cuts | A film with continuous music and captions |
+
+An asset can exist without a clip. A still can be held for a duration chosen at placement. A clip references its input and can carry a description, timed observations, an image quality rating and a suggested camera path. A suggestion is inert until applied. Cutting one recording into several clips leaves its media intact. A shot using just a recording needs no placeholder scene, base track or black image.
+
+A scene is a reusable authored asset. The library can expose different kinds through one search, import, selection and preview workflow. Assets and saved clips are distinct browsing scopes. Full and docked versions share the same operations. Organize the cut by authored shots, including when visible layers change inside one shot. Derive usage and the list of active inputs from the selected state and time.
+
+### Spatial composition and filming
+
+A scene contains no taking camera. A shot owns projection, lens, pose, focus and camera motion. Two shots can film one scene independently. Updating the room changes both live references. Changing one lens affects just that shot. Duplicate the scene for a separate performance when appropriate.
+
+- Scene2D covers flat layers, deformed artwork and planes separated in Z, including parallax. Flat scenes can use ordered composition without a 3D depth buffer.
+- Scene3D adds meshes, volume, spatial visibility and lighting. Accept rendered Blender assets as ordinary media or passes. A full modeling suite is outside this editor.
+- Orthographic and perspective projection are independent of the scene kind. A perspective view of a stack of planes is still a Scene2D.
+- Nest a scene as space to keep the parent's camera and spatial relationships. To place an already filmed picture in another composition, expose its shot as a virtual clip. Evaluate it lazily with its own camera, timing and processing. A baked render has provenance back to its source. Cycle detection spans both forms of nesting.
+
+A shot first produces a two-dimensional composite. Process that image in order. Interleave image effects with screen-space artwork or titles so a title placed after a blur stays sharp. A sequence combines shot outputs, transitions and cross-shot overlays. Keep final output effects explicit. Show framing guides, selections, comparison dividers and observer aids only in Review.
+
+### Time, animation and sound
+
+Map sequence time to each active shot, shot time to scene time, then placement time to clip and source time. Transitions can sample two shots simultaneously. Use exact time values, half-open ranges and explicit frame rates. Round at frame or audio sample selection. Preserve the actual timestamps of variable-rate media. Seeking, stepping, playback and export must agree at boundaries. A hold and a speed ramp belong to the relevant mapping.
+
+Animation uses the same channel model as a reusable asset or an embedded one-off. A binding associates its named targets with compatible properties on different rigs. Transforms, parents, attachments, following, paths, look-at targets and IK participate in dependency evaluation. The shot can constrain its camera to a scene object. The scene does not depend on a particular shot. Detect cycles, missing targets and conflicting drivers. Show authored and evaluated values separately. Defer a separate performance object and a plugin system until real workflows need them.
+
+Audio has its own sample clock, mapping, level envelopes and mix. A music placement can continue across shots and transitions. Picture effects never implicitly retime that music. Keep measuring peaks, waveform analysis, preview and export consistent about sample positions and gain.
+
+## History and collaboration
+
+| State | Persistence | What changes it |
+| --- | --- | --- |
+| Project | One project file containing the object graph across sequences, immutable revisions, branch heads and named checkpoints | Explicit history operations and publication |
+| Working copy | A separate portable file based on an exact project revision, with edits, new resources, authors and a durable undo path | Accepted edit transactions, undo, redo and explicit changes of base |
+| Workspace | Local viewer preferences, tabs, playhead, selection, inspection scope, preview visibility and observer pose | Navigation and review |
+| Derived data | Disposable thumbnails, proxies, compiled graphs and GPU resources | Demand, invalidation and eviction |
+
+A revision fixes the complete dependency state across the project. Live references follow changes within that state. A pin selects an exact earlier dependency. Revisiting a revision cannot pick up today's scene, even if a live branch has moved. Keep external media relocatable. A quick match by length and sampled bytes helps locate large originals. Only full verification establishes an exact content match. Missing media stays identifiable and recoverable. Keep caches and machine paths outside shared identity.
+
+A working file may start at any revision. Alternatives can coexist, travel independently of a viewer and survive restarts. Saving edits is separate from publishing a revision. A successful publication records parent, author and operation, advances a checked branch head and leaves a known working base. Prevent partial publication and lost changes if interrupted. Named checkpoints label particular revisions. Keep object history, diffs, non-destructive restore, comments and export lineage addressable. Previewing a previous state or comparing A/B changes no history. Preserve a divergent working file on conflict so the user can decide to branch or reconcile it.
+
+Clients read a state token and submit a typed batch against it. Validate the resulting graph as a unit. A failed or stale batch leaves no changes. Changes identify the affected objects and new token. A disconnected client can resynchronize from a complete snapshot. The agent can edit without navigating the viewer. Changes update affected pictures, usage and inspectors in place. Preserve the user's active project, shot and time when possible. Never seize focus or switch pages for a background edit. Only editing operations require agent parity.
+
+## Native review and rendering
+
+One native window connects the library, sequence, shot, stage, inspector and history. Use a single monitor with deliberate comparison modes. Make the three views playable on a common clock.
+
+1. **Camera** shows the finished image.
+2. **Canvas** shows the surroundings and the camera frame in a wider view.
+3. **Scene** shows the taking camera, objects and relationships from an independent observer.
+
+Switching views, orbiting, temporarily hiding a layer and soloing are review actions. Persisted visibility requires an explicit edit. Distinguish asset state, animation state and rendered output. Every visual track should show real pictures. An agent can request an evaluated state or intermediate picture to diagnose a result.
+
+Use a demand-driven render graph over wgpu and WGSL. Compile only reachable, visible work. Reuse identical evaluations and pool textures within a memory budget. Keep pass order, projection, color space, alpha handling and timing shared across preview and export. Variations in preview resolution and proxy quality are explicit. Keep device details out of authored files.
+
+On macOS, investigate AVFoundation and VideoToolbox decoding, Core Video or IOSurface-backed Metal textures, wgpu rendering, GPUI presentation and hardware encoding. Isolate platform-specific ownership, synchronization and unsafe code. Test the actual texture formats, device identity and lifetimes before choosing a bridge. A synchronous full-frame CPU readback is acceptable for a still capture or reference test. It needs explicit measurement and justification on a continuous playback path. Audio processing and media codecs remain separate from wgpu.

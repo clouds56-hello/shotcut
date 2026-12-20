@@ -60,3 +60,22 @@
 *.cut
 *.cut-*
 *.cutproj
+
+# Editable projects, portable working copies, viewer state and temporary stores
+*.review
+*.review-*
+*.changes
+*.changes-*
+*.workspace
+*.workspace-*
+*.sqlite*
+*.app/
+*.dSYM/
+*.cube
+*.exr
+*.blend
+*.blend[0-9]*
+*.glb
+*.gltf
+*.usdz
+*.psd

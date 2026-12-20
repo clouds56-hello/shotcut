@@ -1,3 +1,12 @@
+# V2 design and reuse
+
+- Follow the agreed [architecture](docs/architecture.md) and [delivery plan](docs/plan.md). Update the design and its acceptance cases together when a product decision changes.
+- Design V2 independently. Reuse V1 implementations only when they fit the new architecture without compromising its design. Never introduce compatibility requirements, abstractions, or dependencies solely to accommodate existing code.
+- Define the V2 responsibility, interface and failing workflow first. Then inspect the corresponding implementation at the frozen `v1` tag. Extract a self-contained implementation, adapt an algorithm, or write it afresh. Judge the resulting design and behavior. The size of the diff and the percentage reused carry no weight.
+- Give each extraction a focused test in V2. Describe what came from V1 and why it fits in the commit or the design notes. Keep old data formats, UI assumptions and historical compatibility branches out of the new core. Keep V1 available through Git.
+- All edits must be expressible through the headless editor API. The agent and the native UI share transactions, validation and change notifications. View navigation, preview visibility and the observer camera must leave project history and working copies untouched.
+- Keep tracked documentation, code comments and conventional commit messages in English. Use relative paths and generated fixtures. Exclude machine identifiers, personal information, real project data, media, working files, exports and local application bundles.
+
 # Goal completion and product quality
 
 - The user owns the closing decision for the ongoing Clip Review polish goal. Keep it active until the user explicitly asks to close it. Continue working between reviews. A progress report, an installation, a review with no new findings or a period without feedback does not authorize closure.
@@ -28,4 +37,5 @@
 # Local application updates
 
 - After editor changes pass validation, update the local Clip Review app bundle. If the working editor is open, relaunch it on the new build with `--no-activate`. Keep its project, agent connection and viewing position. Verify the running build as well as the installed executable.
-- A workspace draft does not block an update. Leave edits and checkpoints alone. Keep update and restore operations separate from automated testing.
+- An open working copy does not block an update. Leave edits and checkpoints alone. Keep update and restore operations separate from automated testing.
+- During V2 development install the V2 app separately. Preserve the frozen V1 installation, its connections and its projects. Apply the update and resume checks above to the matching application generation.
