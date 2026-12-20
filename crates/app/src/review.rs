@@ -34,6 +34,7 @@ pub struct Review {
   sessions: control::Sessions,
   workspace: Option<PathBuf>,
   pub opening: bool,
+  pending_steps: i32,
   commands: Option<Receiver<control::Pending>>,
   #[cfg(feature = "visual-tests")]
   socket: Option<PathBuf>,
@@ -97,6 +98,7 @@ impl Review {
       sessions,
       workspace,
       opening: false,
+      pending_steps: 0,
       commands: Some(commands),
       #[cfg(feature = "visual-tests")]
       socket,
@@ -334,6 +336,24 @@ impl Review {
     }
   }
 
+  fn step(&mut self, forward: bool) -> bool {
+    let old = self.model.current();
+    if let Some(times) = self.preview.source_times(&self.model) {
+      let at = if forward {
+        times
+          .next
+          .filter(|t| *t < self.model.duration())
+          .unwrap_or(old)
+      } else {
+        times.previous.unwrap_or_default()
+      };
+      self.model.seek(at);
+    } else {
+      self.model.step_by(forward);
+    }
+    old != self.model.current()
+  }
+
   fn tick(&mut self, window: &Window) -> bool {
     let mut changed = false;
     for update in self.watcher.arrivals.try_iter().collect::<Vec<_>>() {
@@ -351,6 +371,7 @@ impl Review {
             self.library.refresh(&self.model.project);
             self.thumbnails(Some(&effect.affected));
             if effect.picture {
+              self.pending_steps = 0;
               self
                 .preview
                 .request(&self.model, true, self.transport.playing());
@@ -404,6 +425,19 @@ impl Review {
       changed = true;
     }
     changed |= self.preview.poll(self.transport.playing());
+    if let Some(timing) = self.preview.source_times(&self.model) {
+      self.model.cadence = timing.cadence;
+    }
+    if self.pending_steps != 0 && self.preview.ready(&self.model) {
+      let direction = self.pending_steps.signum();
+      self.pending_steps -= direction;
+      if self.step(direction > 0) {
+        self.preview.request(&self.model, true, false);
+      } else {
+        self.pending_steps = 0;
+      }
+      changed = true;
+    }
     changed |= self.waveform.poll();
     changed |= self.source_wave.poll();
     changed
@@ -434,7 +468,8 @@ impl Review {
       "local":cut.and_then(|c|m.at.minus(c.span.start).ok()),"compare":m.reference.as_ref().map(|r|r.revision),
       "hidden":m.visibility.hidden,"solo":m.visibility.solo,
       "observer":{"yaw":m.observer.yaw,"pitch":m.observer.pitch,"zoom":m.observer.zoom},
-      "ready":p.ready(m),"shown_at":p.at(),"latency_ms":p.latency_ms(),"presented":p.presented,"prefetched":p.hits,"buffered":p.buffered(),"pending":p.pending,
+      "sample_at":p.source_times(m).map(|s|s.current),"pending_steps":self.pending_steps,
+      "ready":p.ready(m) && self.pending_steps==0,"shown_at":p.at(),"latency_ms":p.latency_ms(),"presented":p.presented,"prefetched":p.hits,"buffered":p.buffered(),"pending":p.pending,
       "tiles":p.thumbs.len(),"strip":p.strip.len(),"zoom":self.viewport.zoom,"timeline_start":self.viewport.start,"waveform":self.waveform.data.len(),"waveform_pending":self.waveform.pending()||self.source_wave.pending(),
       "playing":t.playing(),"clock_generation":t.generation(),"audio_clock":t.uses_audio(),"muted":t.muted,"audio_peak":t.peak,
       "audio_warning":t.warning,"error":error.or(self.document_error.as_ref()).or(self.error.as_ref()),
@@ -467,6 +502,7 @@ impl Review {
     match action {
       View {} => return Ok(self.status(window)),
       Play {} => {
+        self.pending_steps = 0;
         ensure!(
           self.model.duration() > Time::ZERO,
           "no timed input selected"
@@ -488,8 +524,13 @@ impl Review {
       }
       Step { forward } => {
         self.transport.stop();
-        self.model.step_by(forward);
-        reposition = true;
+        if self.model.source.is_some() && !self.preview.ready(&self.model) {
+          self.pending_steps = self
+            .pending_steps
+            .saturating_add(if forward { 1 } else { -1 });
+        } else {
+          reposition = self.step(forward);
+        }
       }
       Seek { at } => {
         self.model.seek(at);
@@ -663,6 +704,7 @@ impl Review {
       self.play();
     }
     if reposition || reframe {
+      self.pending_steps = 0;
       self
         .preview
         .request(&self.model, self.scrub.is_none(), self.transport.playing());

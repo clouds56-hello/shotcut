@@ -76,6 +76,7 @@ pub struct Model {
   pub source: Option<Id>,
   pub occurrences: Result<Vec<review_core::Occurrence>, String>,
   source_at: Time,
+  pub cadence: Option<Time>,
   pub mode: Mode,
   pub observer: Observer,
   pub visibility: Visibility,
@@ -114,6 +115,7 @@ impl Model {
       source: None,
       occurrences: Ok(Vec::new()),
       source_at: Time::ZERO,
+      cadence: None,
       mode: Mode::Camera,
       observer: Observer::default(),
       visibility: Visibility::default(),
@@ -157,7 +159,10 @@ impl Model {
     {
       return seq.frame_duration;
     }
-    Time::new(1, 30).unwrap()
+    self
+      .cadence
+      .filter(|_| self.source.is_some())
+      .unwrap_or_else(|| Time::new(1, 30).unwrap())
   }
   pub fn frame_start(&self, t: Time) -> Time {
     let step = self.step();
@@ -236,6 +241,7 @@ impl Model {
       };
     }
     self.source = id;
+    self.cadence = None;
     self.source_at = Time::ZERO;
     self.map_occurrences();
     Ok(())
@@ -351,6 +357,9 @@ impl Model {
           || b.shots.iter().any(|p| affected.contains(&p.shot))
       });
     let source_changed = self.source.as_ref().is_some_and(|id| affected.contains(id));
+    if source_changed {
+      self.cadence = None;
+    }
     let switched = subject != self.subject();
     let remapped = switched || at != self.current() || duration != self.duration();
     let audio = if let Some(id) = &self.source {

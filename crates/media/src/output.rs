@@ -49,6 +49,11 @@ impl Engine {
     })
   }
 
+  /// Inspect the last sample used for a direct recording on this worker.
+  pub fn frame_times(&self, id: &Id) -> Option<crate::FrameTimes> {
+    self.sources.frame_times(id)
+  }
+
   pub fn pixels(&mut self, project: &Project, sequence: &Id, at: Time) -> Result<Pixels> {
     let frame = project.frame(sequence, at)?;
     let rendered = self.render(project, &frame, frame.size)?;

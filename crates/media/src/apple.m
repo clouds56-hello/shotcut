@@ -99,30 +99,69 @@ void rv_release(void *object) {
   @autoreleasepool { (void)CFBridgingRelease(object); }
 }
 
-// Find the last presentation sample at or before a request. Starting at
-// that exact sample avoids converting a fixed preroll into large BGRA buffers.
-// The decoder can still use all reference pictures it needs internally.
+// A cursor uses source PTS. The reader consumes track time. An edit
+// list can offset these by the entire reorder delay of the first GOP.
+static AVSampleCursor *rv_cursor(RVSource *source, CMTime requested, CMTimeMapping *range) {
+  if (!source.asset.providesPreciseDurationAndTiming || !source.track.canProvideSampleCursors) {
+    return nil;
+  }
+  for (AVAssetTrackSegment *segment in source.track.segments) {
+    CMTimeMapping m = segment.timeMapping;
+    if (segment.empty || !CMTimeRangeContainsTime(m.target, requested)) continue;
+    CMTime time = CMTimeMapTimeFromRangeToRange(requested, m.target, m.source);
+    if (!CMTIME_IS_NUMERIC(time)) return nil;
+    *range = m;
+    return [source.track makeSampleCursorWithPresentationTimeStamp:time];
+  }
+  return nil;
+}
+
+static CMTime rv_track_time(AVSampleCursor *cursor, CMTimeMapping range) {
+  CMTime pts = cursor.presentationTimeStamp;
+  if (!CMTIME_IS_NUMERIC(pts) || pts.epoch != 0) return kCMTimeInvalid;
+  if (CMTimeCompare(pts, range.source.start) <= 0) return range.target.start;
+  if (!CMTimeRangeContainsTime(range.source, pts)) return kCMTimeInvalid;
+  return CMTimeMapTimeFromRangeToRange(pts, range.source, range.target);
+}
+
+// Starting at the exact preceding presentation sample avoids converting
+// the decoder's internal preroll into large BGRA buffers.
 static CMTime rv_video_start(RVSource *source, CMTime requested) {
   if (CMTimeCompare(requested, kCMTimeZero) == 0) return kCMTimeZero;
-  if (source.asset.providesPreciseDurationAndTiming && source.track.canProvideSampleCursors) {
-    // A cursor uses source PTS. The reader consumes track time. An edit
-    // list can offset these by the entire reorder delay of the first GOP.
-    for (AVAssetTrackSegment *segment in source.track.segments) {
-      CMTimeMapping m = segment.timeMapping;
-      if (segment.empty || !CMTimeRangeContainsTime(m.target, requested)) continue;
-      CMTime time = CMTimeMapTimeFromRangeToRange(requested, m.target, m.source);
-      if (!CMTIME_IS_NUMERIC(time)) break;
-      AVSampleCursor *cursor = [source.track makeSampleCursorWithPresentationTimeStamp:time];
-      if (!cursor) break;
-      CMTime pts = cursor.presentationTimeStamp;
-      if (!CMTIME_IS_NUMERIC(pts) || pts.epoch != 0) break;
-      if (CMTimeCompare(pts, m.source.start) <= 0) return m.target.start;
-      CMTime start = CMTimeMapTimeFromRangeToRange(pts, m.source, m.target);
-      if (CMTIME_IS_NUMERIC(start) && CMTimeCompare(start, requested) <= 0) return start;
-      break;
-    }
+  CMTimeMapping range;
+  AVSampleCursor *cursor = rv_cursor(source, requested, &range);
+  if (cursor) {
+    CMTime start = rv_track_time(cursor, range);
+    if (CMTIME_IS_NUMERIC(start) && CMTimeCompare(start, requested) <= 0) return start;
   }
   return CMTimeMaximum(kCMTimeZero, CMTimeSubtract(requested, CMTimeMake(1, 5)));
+}
+
+// Source inspection uses neighboring timestamps in presentation order.
+// Cursor traversal reads timing metadata and leaves the decoder untouched.
+int rv_neighbors(void *handle, RVTime at, RVTime *prior, RVTime *next, RVTime *step) {
+  @autoreleasepool {
+    @try {
+      RVSource *source = (__bridge RVSource *)handle;
+      CMTime now = CMTimeMake(at.ticks, at.scale);
+      CMTimeMapping range;
+      AVSampleCursor *cursor = rv_cursor(source, now, &range);
+      if (!cursor || source.track.segments.count != 1) return 0;
+      CMTime actual = rv_track_time(cursor, range);
+      if (!CMTIME_IS_NUMERIC(actual) || CMTimeCompare(actual, now) != 0) return 0;
+      *step = exact_time(source.track.minFrameDuration);
+      if ([cursor stepInPresentationOrderByCount:-1] == -1) {
+        *prior = exact_time(rv_track_time(cursor, range));
+        if ([cursor stepInPresentationOrderByCount:1] != 1) return 0;
+      }
+      if ([cursor stepInPresentationOrderByCount:1] == 1) {
+        *next = exact_time(rv_track_time(cursor, range));
+      }
+      return 1;
+    } @catch (NSException *exception) {
+      return 0;
+    }
+  }
 }
 
 int rv_seek(void *handle, RVTime seek, char *message) {

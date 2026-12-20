@@ -6,7 +6,7 @@ use crate::{
 };
 use anyhow::{Context, Result, ensure};
 use review_core::{Id, Picture, Project, Size, Time};
-use review_media::{Engine, MediaRoot, PreviewSurface, SAMPLE_RATE};
+use review_media::{Engine, FrameTimes, MediaRoot, PreviewSurface, SAMPLE_RATE};
 use review_render::{Guides, Observer};
 use std::{
   collections::{BTreeMap, VecDeque},
@@ -28,6 +28,7 @@ pub enum Overlay {
 }
 #[derive(Clone)]
 pub struct Still {
+  pub timing: Option<FrameTimes>,
   pub surface: PreviewSurface,
   pub size: Size,
   pub overlay: Overlay,
@@ -117,7 +118,25 @@ impl Request {
         (frame, Overlay::Scene(Arc::new(guides)))
       }
     };
+    let timing = match (&self.subject, &picture.content) {
+      (Subject::Source(id), review_core::Content::Media { input, .. })
+        if !reference && !matches!(project.get(id)?.object, review_core::Object::Shot(_)) =>
+      {
+        engine.frame_times(&input.media).map(|times| {
+          let start = input.at.minus(self.at).unwrap_or_default();
+          let local = |time: Time| time.minus(start).unwrap_or_default();
+          FrameTimes {
+            current: local(times.current),
+            previous: times.previous.map(local),
+            next: times.next.map(local),
+            cadence: times.cadence,
+          }
+        })
+      }
+      _ => None,
+    };
     Ok(Still {
+      timing,
       surface: if matches!(self.subject, Subject::Source(_)) {
         engine.display.inspect(engine.renderer.gpu(), &frame)?
       } else {
@@ -162,6 +181,7 @@ impl Thumbs {
     let size = fit(picture.size, 224);
     let rendered = engine.picture(p, &picture, size)?;
     Ok(Still {
+      timing: None,
       surface: if p.shot(id).is_ok() {
         engine.display.preview(engine.renderer.gpu(), &rendered)?
       } else {
@@ -488,6 +508,13 @@ impl Preview {
       }
     })
   }
+  pub fn source_times(&self, m: &Model) -> Option<FrameTimes> {
+    if !self.ready(m) || m.source.is_none() {
+      return None;
+    }
+    self.image(false)?.as_ref().ok()?.timing
+  }
+
   pub fn at(&self) -> Option<Time> {
     self.latest.as_ref().map(|s| s.at)
   }

@@ -190,6 +190,13 @@ impl Sources {
     }
   }
 
+  pub(crate) fn frame_times(&self, id: &Id) -> Option<crate::FrameTimes> {
+    match &self.items.get(id)?.source {
+      Source::Still(_) => None,
+      Source::Video(video) => video.frame_times(),
+    }
+  }
+
   fn trim(&mut self, video: bool, limit: u64) {
     let mut total = 0;
     let mut items = vec![];

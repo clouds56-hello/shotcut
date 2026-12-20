@@ -171,6 +171,18 @@ fn review_in_one_hidden_monitor_and_follow_agent_changes() -> Result<()> {
   assert_eq!(original["source"], "ridge");
   assert_eq!(original["at"], json!({"ticks":5,"scale":4}));
   assert_eq!(original["sequence_at"], selection["sequence_at"]);
+  assert_eq!(original["sample_at"], json!({"ticks":5,"scale":4}));
+  for key in ["right", "left"] {
+    app.send(json!({"op":"key_test","key":key}))?;
+    let stepped = app.ready()?;
+    let expected = if key == "right" {
+      json!({"ticks":31,"scale":24})
+    } else {
+      original["at"].clone()
+    };
+    assert_eq!(stepped["at"], expected);
+    assert_eq!(stepped["sample_at"], expected);
+  }
   app.capture("mapped-source")?;
   let mapped = app.send(json!({"op":"occurrences","id":"ridge"}))?;
   assert_eq!(mapped[0]["offset"], json!({"ticks":1,"scale":4}));
@@ -198,6 +210,12 @@ fn review_in_one_hidden_monitor_and_follow_agent_changes() -> Result<()> {
   assert_eq!(app.ready()?["scope"], "clips");
   app.send(json!({"op":"pointer_test","from":[70,126]}))?;
   assert_eq!(app.ready()?["source"], "summit");
+  app.send(json!({"op":"step","forward":false}))?;
+  assert_eq!(app.ready()?["at"], json!({"ticks":0,"scale":1}));
+  app.send(seek(59, 24))?;
+  app.ready()?;
+  app.send(json!({"op":"step","forward":true}))?;
+  assert_eq!(app.ready()?["at"], json!({"ticks":59,"scale":24}));
   let track = h - 252.;
   app.send(json!({"op":"pointer_test","from":[w*0.27,track],"to":[w*0.61,track]}))?;
   let scrubbed = app.ready()?;

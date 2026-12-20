@@ -87,6 +87,10 @@ fn decode_4k_by_timestamp_in_both_directions_and_present_on_iosurface() -> Resul
       Some(Time::millis(at / 100 * 100)),
       "{at}"
     );
+    assert_eq!(
+      video.frame_times().unwrap().cadence,
+      Some(Time::millis(100))
+    );
     let _monitor = display.preview(renderer.gpu(), &frame)?;
     let pixels = renderer.capture(&frame)?;
     let c = pixels.pixel(970, 512);
@@ -151,6 +155,15 @@ fn seeking_into_a_long_variable_rate_hold_uses_the_preceding_sample() -> Result<
   ] {
     video.frame(renderer.gpu(), Time::millis(at))?;
     assert_eq!(video.selected_time(), Some(Time::millis(expected)), "{at}");
+    let pts = [0, 160, 1440, 1480, 2000, 2800];
+    let index = pts.iter().position(|x| *x == expected).unwrap();
+    let timing = video.frame_times().expect("timestamp index available");
+    assert_eq!(timing.current, Time::millis(expected));
+    assert_eq!(
+      timing.previous,
+      index.checked_sub(1).map(|i| Time::millis(pts[i]))
+    );
+    assert_eq!(timing.next, pts.get(index + 1).map(|x| Time::millis(*x)));
   }
   Ok(())
 }

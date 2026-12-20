@@ -33,6 +33,13 @@ unsafe extern "C" {
     message: *mut u8,
   ) -> i32;
   fn rv_source_open(path: *const c_char, info: *mut Info, message: *mut u8) -> *mut c_void;
+  fn rv_neighbors(
+    handle: *mut c_void,
+    at: Stamp,
+    prior: *mut Stamp,
+    next: *mut Stamp,
+    step: *mut Stamp,
+  ) -> i32;
   fn rv_seek(handle: *mut c_void, at: Stamp, message: *mut u8) -> i32;
   fn rv_next(
     handle: *mut c_void,
@@ -40,6 +47,16 @@ unsafe extern "C" {
     buffer: *mut *mut CVPixelBuffer,
     message: *mut u8,
   ) -> i32;
+}
+
+/// Actual adjacent presentation times for an indexed video. The cadence
+/// guides playback sampling only. It is independent of either neighbor.
+#[derive(Debug, Clone, Copy)]
+pub struct FrameTimes {
+  pub current: Time,
+  pub previous: Option<Time>,
+  pub next: Option<Time>,
+  pub cadence: Option<Time>,
 }
 
 struct Decoded {
@@ -192,6 +209,33 @@ impl Video {
 
   pub fn selected_time(&self) -> Option<Time> {
     self.current.as_ref().map(|s| s.at)
+  }
+
+  pub fn frame_times(&self) -> Option<FrameTimes> {
+    let current = self.selected_time()?;
+    let mut previous = Stamp::default();
+    let mut next = Stamp::default();
+    let mut step = Stamp::default();
+    // SAFETY: The single-owner source remains live, the cursor is local to
+    // this call and the output timestamps are initialized and writable.
+    let result = unsafe {
+      rv_neighbors(
+        self.handle.0.as_ptr(),
+        current.try_into().ok()?,
+        &mut previous,
+        &mut next,
+        &mut step,
+      )
+    };
+    (result == 1).then(|| FrameTimes {
+      current,
+      previous: previous.time().ok().filter(|t| *t < current),
+      next: next.time().ok().filter(|t| *t > current),
+      cadence: step
+        .time()
+        .ok()
+        .filter(|t| (1. / 240.0..=1.).contains(&t.as_seconds())),
+    })
   }
 
   /// Interleaved stereo at the mix clock. Read at most ten seconds per request.
