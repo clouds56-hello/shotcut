@@ -9,7 +9,7 @@ pub(crate) use asset::Animator;
 #[cfg(test)]
 mod tests;
 mod worker;
-pub(crate) use device::Hit;
+pub(crate) use device::{Highlight, Hit};
 use optics::{Focus, Light};
 pub(crate) use worker::{Answer, Picture, Request, Worker};
 

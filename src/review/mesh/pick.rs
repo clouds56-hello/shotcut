@@ -6,6 +6,7 @@ use crate::mesh::Hit;
 #[derive(Default)]
 pub(super) struct Picking {
   pub enabled: bool,
+  pub highlight: bool,
   pub follow: Option<Follow>,
   // Keep following the same part through a scrub. Only the sampled point
   // and overlap order expire when the pose changes.
@@ -135,6 +136,36 @@ impl Picking {
 }
 
 impl Panel {
+  pub(super) fn can_highlight(&self) -> bool {
+    !self.draw.wire && self.draw.backdrop != Backdrop::Alpha
+  }
+
+  pub(super) fn highlight_slot(&self) -> Option<usize> {
+    if self.parts.highlight && self.can_highlight() {
+      self.parts.slot()
+    } else {
+      None
+    }
+  }
+
+  pub(super) fn displayed_highlight(&self) -> Option<(crate::mesh::Highlight, &Draw)> {
+    let slot = self.highlight_slot()?;
+    let pair = self.displayed_pair()?;
+    pair
+      .highlight
+      .filter(|h| h.slot == slot)
+      .map(|h| (h, &pair.request))
+  }
+
+  pub(super) fn highlight_state(&self) -> Option<Value> {
+    let (h, draw) = self.displayed_highlight()?;
+    Some(json!({
+      "layer_id":self.shot().layers[h.slot].id, "frame":draw.frame,
+      "area_px":h.total as f64 / 255., "exposed_px":h.exposed as f64 / 255.,
+      "overlap":h.overlap()
+    }))
+  }
+
   pub(super) fn focused_part(&self) -> Option<&crate::mesh::Layer> {
     self.parts.slot().and_then(|i| self.shot().layers.get(i))
   }
@@ -296,6 +327,7 @@ impl Panel {
     self.parts.requested = None;
     self.parts.last = None;
     let Some(slot) = slot else {
+      self.parts.highlight = false;
       self.inspector.select(self.inspector.selected);
       return;
     };

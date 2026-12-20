@@ -1228,6 +1228,7 @@ impl Review {
           "frame_artwork",
           "frame_part",
           "follow_part",
+          "highlight_part",
           "fit",
           "rebase",
           "inspect",

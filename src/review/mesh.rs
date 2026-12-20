@@ -45,6 +45,7 @@ fn change_navigation_compares_both_sides_and_wraps() {
 
 struct Pair {
   request: Draw,
+  highlight: Option<crate::mesh::Highlight>,
   timeline: Option<Draw>,
   left: Option<Image>,
   right: Image,
@@ -110,6 +111,9 @@ enum Action {
   },
   FrameArtwork,
   FramePart,
+  HighlightPart {
+    enabled: bool,
+  },
   FollowPart {
     enabled: bool,
   },
@@ -236,10 +240,11 @@ impl Panel {
       && (self.pending.is_some()
         || self.parts.point().is_some()
         || self.retry_reference
-        || self
-          .shown
-          .as_ref()
-          .is_none_or(|p| p.request != self.draw || p.timeline != self.timeline))
+        || self.shown.as_ref().is_none_or(|p| {
+          p.request != self.draw
+            || p.timeline != self.timeline
+            || p.highlight.map(|h| h.slot) != self.highlight_slot()
+        }))
   }
 
   fn current_pair(&self) -> Option<&Pair> {
@@ -256,7 +261,7 @@ impl Panel {
     self.current_pair()?.reference_error.as_deref()
   }
 
-  fn artwork_bounds(&self) -> Option<[f32; 4]> {
+  fn displayed_pair(&self) -> Option<&Pair> {
     let pair = self.current_pair()?;
     let d = &pair.request;
     // Playback can present a frame behind the clock. Only frame the
@@ -269,7 +274,11 @@ impl Panel {
     {
       return None;
     }
-    pair.bounds
+    Some(pair)
+  }
+
+  fn artwork_bounds(&self) -> Option<[f32; 4]> {
+    self.displayed_pair()?.bounds
   }
 
   fn remove_pair(&mut self, cx: &mut App) {
@@ -286,6 +295,7 @@ impl Panel {
     self.track_presented_part(&d);
     self.shown = Some(Pair {
       request: d,
+      highlight: pic.highlight,
       timeline: self.timeline.clone(),
       left: pic.left.map(image),
       artwork_size: [pic.right.width, pic.right.height],
@@ -321,7 +331,10 @@ impl Panel {
             if self.start.is_some() {
               request.draw.frame = self.draw.frame
             }
-            if request.draw == self.draw && request.timeline == self.timeline {
+            if request.draw == self.draw
+              && request.timeline == self.timeline
+              && request.highlight == self.highlight_slot()
+            {
               request.draw.frame = frame;
               match result {
                 Ok(crate::mesh::Answer::Frame(picture)) => self.present(request.draw, picture, cx),
@@ -344,6 +357,7 @@ impl Panel {
     if self.pending.is_none() && self.waiting() {
       let request = crate::mesh::Request {
         point: self.parts.point(),
+        highlight: self.highlight_slot(),
         draw: self.draw.clone(),
         timeline: self.timeline.clone(),
         retry_reference: std::mem::take(&mut self.retry_reference),
@@ -466,6 +480,15 @@ impl Panel {
         self.draw.mode = mode;
       }
       Action::Backdrop { value } => self.draw.backdrop = value,
+      Action::HighlightPart { enabled } => {
+        if enabled && self.parts.slot().is_none() {
+          return Err("Select a part to highlight.".into());
+        }
+        if enabled && !self.can_highlight() {
+          return Err("Leave alpha or wire view to highlight a part.".into());
+        }
+        self.parts.highlight = enabled;
+      }
       Action::FollowPart { enabled } => self.set_follow(enabled)?,
       Action::Fit => {
         self.release_follow();
@@ -532,6 +555,7 @@ impl Panel {
         }
       }
       Action::Reset if self.origin.is_some() => {
+        self.parts.highlight = false;
         let original = &self.stored[0];
         self.draw.strengths.clone_from(&original.strengths);
         self.draw.visible.clone_from(&original.visible);
@@ -539,6 +563,7 @@ impl Panel {
         self.draw.wire = false;
       }
       Action::Reset => {
+        self.parts.highlight = false;
         self.draw.visible.fill(true);
         self.draw.solo = None;
         self.draw.strengths.fill(1.);
@@ -620,6 +645,7 @@ impl Panel {
       "artwork_size":self.current_pair().map(|p|p.artwork_size),
       "pending": self.waiting(), "error": self.error, "reference_error": self.reference_error(),
       "solo": d.solo.map(|i| &s.layers[i].id),
+      "highlight_part": self.parts.highlight, "part_highlight": self.highlight_state(),
       "following_part":self.parts.follow.is_some(), "follow_visible":self.parts.follow.map(|f| f.visible),
       "picking": self.parts.enabled, "pick": self.parts.state(s,details),
       "selected_part":self.selected_part_state(frame),

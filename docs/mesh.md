@@ -29,10 +29,11 @@ Use **[** and **]** to move between adjacent sources. Returning to a shot within
 | **Up**, **Down** | Select the previous or next visible parameter when the source list is closed. While inspecting a part, stay within its controls. |
 | **W** | Overlay mesh edges on the animation. Focus blur is bypassed on that side so the edges stay visible. |
 | **B** | Cycle through dark, light, checkerboard and alpha. Alpha shows coverage from black (transparent) to white (opaque) and temporarily hides the wireframe. Original movies keep their colors. |
+| **H** | Highlight the selected part and show how much of it overlaps artwork in front. |
 | **Shift-F** | Frame the selected part in both pictures at the current pose. |
 | **F**, **Cmd-0** | Frame the visible artwork in both panes, or return to the whole frame. Framing stays fixed during playback, even when the subject moves. |
 | **R** | Restore the opening controls for a placed animation or the defaults for a source shot. Hide mesh edges. |
-| **Option-click** | Pick a part in the motion picture. Repeat to cycle through overlapping parts. Option-click a layer name to inspect its controls directly. |
+| **Option-click** | Pick a part in the motion picture. Repeat to cycle through overlapping parts. You can also click a layer name to inspect it directly. |
 | **Esc** | Clear the picked part and leave the pick tool. With no pick active, close motion review and return to the paused editor. |
 
 The original or rigid picture appears above or to the left of the animation. The timecode shows minutes, seconds and frames in the original recording. The counter starts at one for the first frame of a shot.
@@ -51,6 +52,10 @@ For a rigid sprite, the curves show the pose channels that change over the shot,
 
 A part can change brightness while staying opaque. For a lit part, the inspector shows the current RGB multipliers. Lower the light strength to zero to see the original ink with that light removed. A focus curve applies to the assembled shot. Its slider shows blur in scene pixels. The wire view temporarily bypasses the blur to show edges clearly. Both controls use the same strength sliders, reset behavior and placement history as the deformation controls.
 
+Press **H** on a selection to locate it in the assembled picture. Teal marks the exposed portion. Amber hatching marks where artwork in front overlaps it. The percentages use the coverage of the posed part inside the frame, weighted by the alpha of each layer before focus blur. A translucent part in front contributes partial overlap. A screen-blended light can overlap a part while still letting color through. The original, rigid and timeline comparisons keep their normal colors.
+
+The highlight follows selection and playback. Alpha and wire views temporarily suspend it. Clear the selection or reset the preview to remove it. Inspecting and highlighting a part never changes the saved controls, history or export.
+
 To check a cutout, isolate its layer, pause where the detail is visible, then press **F**. Step through the motion against light and dark backgrounds to find halos. Use alpha to look for holes or stray opaque pixels. The viewer renders directly from artwork up to about two megapixels or the comparison size, whichever is larger. A small reference movie can stay small. Monitor backgrounds and framing never enter a placement or an export.
 
 Thin edges can cover part of a pixel as they move. On supported Metal devices, the viewer and export renderer use four coverage samples per pixel. The picker uses the same coverage when reading each part before focus blur. Fully covered texture detail keeps its usual sampling scale.
@@ -67,7 +72,7 @@ The agent can request the same view. Wait for the frame after changing a layer o
 
 Click a parameter name to find its curve, or click a curve name to find its slider. Click a point on the graph to cue that frame. Drag the slider from 0% to 200% to scale the entire curve. Double-click to return to 100%. The signed number beside the gain shows the resulting value at the playhead.
 
-Colored ticks mark layers driven by the selected parameter. The filter next to **Layers** lists just those layers. Filtering leaves the picture, the pinned animation and the export alone. Click a layer name to isolate it. Click again or use the close button beside **Solo** to restore the stack, even if the filter hides the isolated row. The eye changes visibility and exits isolation. A paused frame with no visible artwork is marked in the picture. Step through adjacent frames to check where the subject enters or leaves.
+Colored ticks mark layers driven by the selected parameter. The filter next to **Layers** lists just those layers. Filtering leaves the picture, the pinned animation and the export alone. Click a layer name to inspect its controls and click again to clear the selection. This keeps the other layers visible. Use the **S** icon or **Shift-click** the eye to isolate the layer. Repeat the gesture to restore the stack. The close button beside **Solo** also restores the stack when the filter hides the isolated row. A plain click on the eye changes preview visibility and exits isolation. A paused frame with no visible artwork is marked in the picture. Step through adjacent frames to check where the subject enters or leaves.
 
 Each shot keeps its playhead, gains, isolation, visibility, selected parameter and filter while switching sources. Closing discards unplaced preview changes. The source files stay unchanged. The Agent API's `mesh` action `state` includes `selected_parameter`, `linked_layers_only` and the `parameter_ids` of each layer. The `parameter` action reveals the changed control and its curve. On a rigid part, `selected_parameter` is null. The `pose_curves` array gives the axis, minimum and maximum in input pixels for `x` and `y`, degrees for `rotation`, a factor for `scale` and a fraction for `opacity`. An empty array indicates a constant pose. Without a rigid selection, `pose_curves` is null.
 
@@ -177,10 +182,15 @@ Check `state.mesh.attached` and `state.mesh.open` for availability. When open, `
 {"op":"wait","rendered":true}
 {"op":"mesh","action":"state"}
 {"op":"mesh","action":"select_part","id":"paper"}
+{"op":"mesh","action":"highlight_part","enabled":true}
+{"op":"wait","rendered":true}
+{"op":"mesh","action":"state"}
 {"op":"mesh","action":"select_part","id":null}
 {"op":"mesh","action":"pick_mode","enabled":true}
 {"op":"mesh","action":"pick_mode","enabled":false}
 ```
+
+`highlight_part` reports whether highlighting is enabled. Read `part_highlight` for the displayed `frame`, `layer_id`, alpha-weighted `area_px`, `exposed_px` and `overlap` from 0 to 1. A part with zero coverage has a null overlap. The whole report is null when the highlight is off, suspended or awaiting new pixels.
 
 Use normalized coordinates from the top left of the full motion picture. Wait for the requested pose to render before picking. Each click samples the same textured triangles as the motion preview, including layer opacity and visibility, before focus blur, overlay lines and monitor backgrounds. The picker prefers parts at or above 8 of 255 alpha. If every part at the point falls below that threshold, it keeps contributions with nonzero alpha. An amber ring, an alpha readout and `pick.faint` identify these low-opacity hits. Fully transparent pixels remain misses. `pick.hits` in the detailed response lists the parts front to back, including those underneath another sprite. `pick.rank` starts at one. A miss has zero hits and a null layer ID.
 

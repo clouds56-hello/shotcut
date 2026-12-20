@@ -6,15 +6,19 @@
 #import "../metal/coverage.h"
 
 typedef struct {
-  uint32_t texture, first, count, screen;
+  uint32_t texture, first, count, mode;
   float opacity, wire, gain[3];
 } MeshDraw;
+
+typedef NS_ENUM(uint32_t, MeshBlend) {
+  MeshNormal, MeshScreen, MeshPart, MeshOverlap, MeshBlendCount
+};
 
 @interface MeshRenderer : NSObject {
 @public
   id<MTLDevice> device;
   id<MTLCommandQueue> queue;
-  id<MTLRenderPipelineState> blend[2];
+  id<MTLRenderPipelineState> blend[MeshBlendCount];
   id<MTLTexture> canvas, coverage, blurred;
   NSMutableArray<id<MTLTexture>> *atlas;
   NSUInteger prepared;
@@ -49,17 +53,21 @@ void *mesh_create(const uint8_t *source, size_t length, uint32_t w, uint32_t h) 
       if (!r->canvas || !r->blurred) return NULL;
       r->coverage = coverageTarget(r->device, r->canvas);
       if (!r->coverage) return NULL;
-      for (int i=0; i<2; ++i) {
+      for (uint32_t i=0; i<MeshBlendCount; ++i) {
         MTLRenderPipelineDescriptor *spec = [MTLRenderPipelineDescriptor new];
         spec.rasterSampleCount = r->coverage.sampleCount;
         spec.vertexFunction = [library newFunctionWithName:@"mesh_vertex"];
-        spec.fragmentFunction = [library newFunctionWithName:@"mesh_fragment"];
+        spec.fragmentFunction = [library newFunctionWithName:i >= MeshPart ? @"mesh_matte" : @"mesh_fragment"];
         MTLRenderPipelineColorAttachmentDescriptor *color = spec.colorAttachments[0];
         color.pixelFormat = MTLPixelFormatBGRA8Unorm;
         color.blendingEnabled = YES;
         color.sourceRGBBlendFactor = color.sourceAlphaBlendFactor = MTLBlendFactorOne;
-        color.destinationRGBBlendFactor = i ? MTLBlendFactorOneMinusSourceColor : MTLBlendFactorOneMinusSourceAlpha;
+        color.destinationRGBBlendFactor = i == MeshScreen ? MTLBlendFactorOneMinusSourceColor : MTLBlendFactorOneMinusSourceAlpha;
         color.destinationAlphaBlendFactor = MTLBlendFactorOneMinusSourceAlpha;
+        if (i == MeshOverlap) {
+          color.writeMask = MTLColorWriteMaskRed;
+          color.sourceRGBBlendFactor = MTLBlendFactorZero;
+        }
         r->blend[i] = [r->device newRenderPipelineStateWithDescriptor:spec error:nil];
         if (!r->blend[i]) return NULL;
       }
@@ -137,7 +145,7 @@ int mesh_draw(void *object, const float *vertices, size_t count, const MeshDraw 
       }
       for (size_t i=0; i<layers; ++i) {
         MeshDraw d = draws[i];
-        if (d.texture>=r->atlas.count || d.first+(size_t)d.count>count || d.screen>1) return 0;
+        if (d.texture>=r->atlas.count || d.first+(size_t)d.count>count || d.mode>=MeshBlendCount) return 0;
         if (sample) {
           // Shift each layer by whole pixels so the selected texel lands in
           // its own column. Preserve the original viewport scale, triangle
@@ -148,7 +156,7 @@ int mesh_draw(void *object, const float *vertices, size_t count, const MeshDraw 
           [encoder setViewport:viewport];
           [encoder setScissorRect:rect];
         }
-        [encoder setRenderPipelineState:r->blend[d.screen]];
+        [encoder setRenderPipelineState:r->blend[d.mode]];
         [encoder setFragmentTexture:r->atlas[d.texture] atIndex:0];
         float params[] = { d.opacity, d.wire, d.gain[0], d.gain[1], d.gain[2] };
         [encoder setFragmentBytes:params length:sizeof(params) atIndex:0];
@@ -211,6 +219,41 @@ void mesh_monitor(uint8_t *pixels, uint32_t w, uint32_t h, uint32_t backdrop, ui
   bounds[1] = b ? t : 0;
   bounds[2] = r;
   bounds[3] = b;
+}
+
+// Tint a flattened monitor frame only. The oblique bands distinguish
+// overlap from exposed artwork even when both colors look alike.
+void mesh_highlight(uint8_t *picture, const uint8_t *matte, uint32_t w, uint32_t h, uint64_t *areas) {
+  uint64_t total = 0, exposed = 0;
+  for (size_t i = 0; i < (size_t)w*h; ++i) {
+    total += matte[i*4 + 3];
+    exposed += matte[i*4 + 2];
+  }
+  areas[0] = total;
+  areas[1] = MIN(total, exposed);
+  if (!total) return;
+  const unsigned period = MAX(6, MIN(w, h) / 64);
+  const int teal[] = {206, 236, 46}, gold[] = {81, 181, 255};
+  for (uint32_t y = 0; y < h; ++y) {
+    for (uint32_t x = 0; x < w; ++x, picture += 4, matte += 4) {
+      int a = matte[3];
+      if (!a) {
+        for (int c = 0; c < 3; ++c) picture[c] = picture[c] * 5 / 8;
+        continue;
+      }
+      // Give faint ink enough contrast to locate it. Measurements above
+      // use the original coverage, including antialiasing and opacity.
+      int open = MIN(a, matte[2]);
+      int strength = 72 + a / 2;
+      int ink = (strength * open) / a;
+      int stripe = ((x+y) % period) < period / 3 ? 210 : 60;
+      int shade = (stripe * (a-open)) / a;
+      for (int c = 0; c < 3; ++c) {
+        int value = (255-ink-shade)*picture[c] + ink*teal[c] + shade*gold[c];
+        picture[c] = (value + 127) / 255;
+      }
+    }
+  }
 }
 
 // Read a short constant-rate, upright reference once. All seeks then use the

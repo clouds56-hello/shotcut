@@ -465,7 +465,10 @@ impl Review {
     if (self.preview.is_none()
       && !source
       && !control.starts_with("asset")
-      && !control.starts_with("mesh-")
+      && !control
+        .strip_prefix("shift-")
+        .unwrap_or(control)
+        .starts_with("mesh-")
       && !(self.mesh.is_some()
         && matches!(
           control,
@@ -688,6 +691,7 @@ impl Review {
         | "hidden-ranges"
         | "alpha-next"
         | "change-next"
+        | "mesh-top-eye"
         | "scene-primary-eye"
         | "scene-track-eye"
         | "scene-eye"
@@ -714,6 +718,7 @@ impl Review {
       "mesh-frame-part-key" => (Some("shift-f"), None),
       "mesh-follow-key" | "key-t" => (Some("t"), None),
       "mesh-order-key" => (Some("k"), None),
+      "mesh-highlight-key" => (Some("h"), None),
       "mesh-before-order-key" => (Some("shift-k"), None),
       "key-transition" => (Some("cmd-t"), None),
       "key-b" => (Some("b"), None),

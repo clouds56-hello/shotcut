@@ -42,21 +42,46 @@ fn motion_draw_order_survives_selection_pinning_and_export() {
   };
   let pick = json!({"op":"mesh","action":"pick","point":[0.31,0.41]});
   let before = state(&v);
+  assert_eq!(before["highlight_part"], false);
+  assert!(before["part_highlight"].is_null());
   assert_eq!(before["order_changes"], json!([8, 18]));
   assert_eq!(before["draw_order"], json!(["paper", "cover"]));
+  let inspected = click(&mut v, "mesh-top-part");
+  assert_eq!(inspected["selected_part"]["id"], "cover");
+  for key in ["hidden", "solo", "strengths"] {
+    assert_eq!(inspected[key], before[key]);
+  }
+  assert_eq!(click(&mut v, "mesh-top-solo")["solo"], "cover");
+  let restored = click(&mut v, "shift-mesh-top-eye");
+  assert_eq!(restored["solo"], before["solo"]);
+  assert_eq!(restored["hidden"], before["hidden"]);
+  assert_eq!(restored["selected_part"]["id"], "cover");
+  assert!(click(&mut v, "mesh-top-part")["selected_part"].is_null());
   v.change(pick.clone());
   assert_eq!(state(&v)["selected_part"]["id"], "cover");
+  let lit = click(&mut v, "mesh-highlight-part");
+  assert_eq!(lit["highlight_part"], true);
+  assert_eq!(lit["part_highlight"]["layer_id"], "cover");
+  assert_eq!(lit["part_highlight"]["overlap"], 0.0);
   v.change(json!({"op":"mesh","action":"follow_part","enabled":true}));
   let after = click(&mut v, "mesh-order");
   assert_eq!(after["frame"], 8);
   assert_eq!(after["selected_part"]["draw_rank"], 1);
   assert_eq!(after["selected_part"]["id"], "cover");
+  assert_eq!(after["part_highlight"]["frame"], 8);
+  assert!(after["part_highlight"]["overlap"].as_f64().unwrap() > 0.6);
   assert_eq!(after["selected_part"]["pose"]["z_index"], -1);
   assert_eq!(after["following_part"], true);
   assert_eq!(after["draw_order"], json!(["cover", "paper"]));
   assert_eq!(after["layers"][1]["id"], "cover");
   v.change(pick.clone());
   assert_eq!(state(&v)["selected_part"]["id"], "paper");
+  assert_eq!(state(&v)["part_highlight"]["layer_id"], "paper");
+  assert_eq!(state(&v)["part_highlight"]["overlap"], 0.0);
+  let unlit = click(&mut v, "mesh-highlight-key");
+  assert!(unlit["part_highlight"].is_null());
+  assert_eq!(unlit["highlight_part"], false);
+  assert_eq!(unlit["pick"]["layer_id"], "paper");
   assert_eq!(click(&mut v, "mesh-before-order-key")["frame"], 7);
   assert_eq!(click(&mut v, "mesh-order-key")["frame"], 8);
   assert_eq!(click(&mut v, "mesh-order-key")["frame"], 18);
@@ -79,8 +104,15 @@ fn motion_draw_order_survives_selection_pinning_and_export() {
   assert_eq!(state(&v)["placement"]["frame_ms"], 333);
   v.change(json!({"op":"mesh","action":"order_change","previous":true}));
   assert_eq!(state(&v)["placement"]["frame_ms"], 300);
+  assert_eq!(
+    click(&mut v, "mesh-top-part")["placement"]["changed"],
+    false
+  );
   v.change(pick);
   assert_eq!(state(&v)["selected_part"]["id"], "cover");
+  assert_eq!(state(&v)["highlight_part"], false);
+  v.change(json!({"op":"mesh","action":"highlight_part","enabled":true}));
+  assert!(state(&v)["part_highlight"]["area_px"].as_f64().unwrap() > 0.);
   assert_eq!(state(&v)["placement"]["changed"], false);
   v.change(json!({"op":"mesh","action":"close"}));
   for (time, blue) in [(300, true), (333, false), (733, true)] {

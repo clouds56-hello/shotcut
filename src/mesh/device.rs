@@ -6,12 +6,26 @@ use std::{
   os::unix::ffi::OsStrExt,
   ptr::NonNull,
 };
+#[repr(u32)]
+enum Blend {
+  Normal,
+  Screen,
+  Part,
+  Overlap,
+}
+
+enum Pass {
+  Picture,
+  Pick([u32; 2]),
+  Part(usize),
+}
+
 #[repr(C)]
 struct Packet {
   texture: u32,
   first: u32,
   count: u32,
-  screen: u32,
+  mode: Blend,
   opacity: f32,
   wire: f32,
   gain: [f32; 3],
@@ -43,6 +57,20 @@ unsafe extern "C" {
     capacity: usize,
   ) -> i32;
   fn mesh_monitor(pixels: *mut u8, w: u32, h: u32, backdrop: u32, bounds: *mut u32);
+  fn mesh_highlight(pixels: *mut u8, matte: *const u8, w: u32, h: u32, areas: *mut u64);
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct Highlight {
+  pub slot: usize,
+  pub total: u64,
+  pub exposed: u64,
+}
+
+impl Highlight {
+  pub fn overlap(&self) -> Option<f64> {
+    (self.total > 0).then(|| (self.total - self.exposed) as f64 / self.total as f64)
+  }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -128,7 +156,44 @@ impl Device {
   }
 
   pub(super) fn render_alpha(&mut self, shot: &Shot, draw: &Draw, animated: bool) -> Result<Frame> {
-    self.rasterize(shot, draw, animated, None)
+    self.rasterize(shot, draw, animated, Pass::Picture)
+  }
+
+  // A separate pass keeps the diagnostic out of artwork bounds, the
+  // reference picture, picking, pinned placements and exports.
+  pub(super) fn highlight(
+    &mut self,
+    shot: &Shot,
+    draw: &Draw,
+    slot: usize,
+    monitor: &mut Frame,
+  ) -> Result<Highlight> {
+    let mut areas = [0; 2];
+    let [width, height] = self.size;
+    if shot.layers[slot].active(slot, draw) {
+      let matte = self.rasterize(shot, draw, true, Pass::Part(slot))?;
+      ensure!(
+        [monitor.width, monitor.height] == self.size && monitor.bgra.len() == matte.bgra.len(),
+        "Mismatched motion monitor."
+      );
+      // SAFETY: rasterize owns a full BGRA image, distinct from the monitor
+      // of the same size. The synchronous call writes two coverage totals.
+      unsafe {
+        mesh_highlight(
+          monitor.bgra.as_mut_ptr(),
+          matte.bgra.as_ptr(),
+          width,
+          height,
+          areas.as_mut_ptr(),
+        )
+      };
+    }
+    let [total, exposed] = areas;
+    Ok(Highlight {
+      slot,
+      total,
+      exposed,
+    })
   }
 
   // Test the posed sprites individually, before focus blur, wire overlays
@@ -140,7 +205,7 @@ impl Device {
     );
     let pixel =
       std::array::from_fn(|i| ((point[i] * self.size[i] as f32) as u32).min(self.size[i] - 1));
-    let samples = self.rasterize(shot, draw, true, Some(pixel))?;
+    let samples = self.rasterize(shot, draw, true, Pass::Pick(pixel))?;
     let mut hits = Self::active(shot, draw)
       .zip(samples.bgra.as_chunks::<4>().0)
       .filter_map(|((slot, _), color)| {
@@ -167,14 +232,12 @@ impl Device {
       .filter(|(slot, l)| l.active(*slot, draw))
   }
 
-  fn rasterize(
-    &mut self,
-    shot: &Shot,
-    draw: &Draw,
-    animated: bool,
-    sample: Option<[u32; 2]>,
-  ) -> Result<Frame> {
-    let wire = sample.is_none()
+  fn rasterize(&mut self, shot: &Shot, draw: &Draw, animated: bool, pass: Pass) -> Result<Frame> {
+    let sample = match pass {
+      Pass::Pick(pixel) => Some(pixel),
+      _ => None,
+    };
+    let wire = matches!(pass, Pass::Picture)
       && animated
       && draw.wire
       && shot.has_grid()
@@ -182,6 +245,13 @@ impl Device {
     let mut vertices = Vec::new();
     let mut layers = Vec::new();
     for (slot, l) in Self::active(shot, draw) {
+      let mode = match pass {
+        Pass::Part(selected) if selected == slot => Blend::Part,
+        Pass::Part(_) if layers.is_empty() => continue,
+        Pass::Part(_) => Blend::Overlap,
+        _ if l.screen => Blend::Screen,
+        _ => Blend::Normal,
+      };
       let opacity = l.keys[draw.frame].opacity;
       let first = vertices.len() as u32;
       l.vertices(shot, draw, animated, &mut vertices);
@@ -189,7 +259,7 @@ impl Device {
         texture: self.textures[slot],
         first,
         count: vertices.len() as u32 - first,
-        screen: l.screen as u32,
+        mode,
         opacity,
         gain: l.rgb_gain(shot, draw.frame, &draw.strengths),
         wire: if wire && l.mesh.is_some() { 0.77 } else { 0. },
@@ -208,7 +278,7 @@ impl Device {
         bgra,
       });
     }
-    let sigma = if wire || sample.is_some() {
+    let sigma = if wire || !matches!(pass, Pass::Picture) {
       0.
     } else {
       shot.blur(draw.frame, &draw.strengths, width)

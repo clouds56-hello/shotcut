@@ -17,6 +17,57 @@ fn crossing(_: &mut Value, scene: &mut Value) {
 }
 
 #[test]
+#[ignore = "checks ordered per-sample coverage and monitor-only highlighting on Metal"]
+fn part_highlight_counts_alpha_at_the_actual_pose_without_tinting_the_art() -> Result<()> {
+  let (tmp, file) = study_file(|manifest, scene| {
+    crossing(manifest, scene);
+    let paper = &mut scene["layers"][0];
+    paper["screen"] = json!(true);
+    paper["keys"][0]["opacity"] = json!(0.5);
+  })?;
+  for name in ["paper", "cover"] {
+    image::RgbaImage::from_pixel(20, 40, image::Rgba([153u8, 67, 22, 255]))
+      .save(tmp.path().join(format!("{name}.png")))?;
+  }
+  let mut book = Book::load(&file)?;
+  let shot = &mut book.shots[0];
+  let mut gpu = device::Device::preview(shot)?;
+  let mut draw = shot.draw(0);
+  let original = gpu.render_alpha(shot, &draw, true)?;
+  let (mut picture, _) = gpu.inspect(shot, &draw, true)?;
+  let before = picture.bgra.clone();
+  let tint = gpu.highlight(shot, &draw, 1, &mut picture)?;
+  assert_eq!(tint.total, 20 * 40 * 255);
+  assert!((tint.overlap().unwrap() - 0.5).abs() < 0.005);
+  assert_ne!(picture.bgra, before);
+  assert_eq!(gpu.render_alpha(shot, &draw, true)?.bgra, original.bgra);
+  let tint = gpu.highlight(shot, &draw, 0, &mut picture)?;
+  assert_eq!(tint.overlap(), Some(0.));
+  draw.frame = 1;
+  let tint = gpu.highlight(shot, &draw, 0, &mut picture)?;
+  assert_eq!(tint.overlap(), Some(1.));
+  draw.visible[0] = false;
+  let before = picture.bgra.clone();
+  assert_eq!(gpu.highlight(shot, &draw, 0, &mut picture)?.overlap(), None);
+  assert_eq!(picture.bgra, before);
+  draw.solo = Some(0);
+  assert_eq!(
+    gpu.highlight(shot, &draw, 0, &mut picture)?.overlap(),
+    Some(0.)
+  );
+
+  // Two adjacent shapes share pixels but never cover the same samples.
+  draw.frame = 0;
+  draw.solo = None;
+  draw.visible.fill(true);
+  shot.layers[0].keys[0].x = 100.5;
+  shot.layers[1].keys[0].x = 80.5;
+  let tint = gpu.highlight(shot, &draw, 1, &mut picture)?;
+  assert_eq!(tint.overlap(), Some(0.));
+  Ok(())
+}
+
+#[test]
 fn draw_order_is_versioned_and_ties_use_original_slots() -> Result<()> {
   let (tmp, file) = study_file(crossing)?;
   fs::write(tmp.path().join("cover.png"), [])?;

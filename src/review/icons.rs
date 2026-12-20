@@ -100,6 +100,8 @@ pub(super) enum Icon {
   GuideVisibility,
   Thirds,
   Crosshair,
+  HighlightPart,
+  SoloPart,
   ActionSafe,
   TitleSafe,
   ZoomIn,
@@ -309,6 +311,10 @@ impl Icon {
       ),
       Self::Transition => glyph!("M2 4h16v12H2z M2 4l16 12 M18 4L2 16"),
       Self::Overlap => glyph!("M1 4h11v8H1z M8 8h11v8H8z"),
+      Self::SoloPart => glyph!(
+        "M6 2h8q4 0 4 4v8q0 4-4 4H6q-4 0-4-4V6q0-4 4-4z M13 7c-1-2-6-2-6 1 0 3 6 1 6 4 0 3-5 3-6 1"
+      ),
+      Self::HighlightPart => glyph!("M5 11l8-9 5 5-9 8z M6 12l-4 4h5l2-2 M11 18h7"),
       Self::StartOnCut => glyph!("M4 2v16 M4 6h14v8H4 M4 6l14 8"),
       Self::CenterOnCut => glyph!("M10 2v16 M2 6h16v8H2z M2 6l16 8"),
       Self::EndOnCut => glyph!("M16 2v16 M16 6H2v8h14 M2 6l14 8"),

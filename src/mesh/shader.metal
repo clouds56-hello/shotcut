@@ -19,11 +19,19 @@ vertex Corner mesh_vertex(uint index [[vertex_id]], const device float4 *vertice
   return result;
 }
 
+constexpr sampler art_filter(coord::normalized, address::clamp_to_edge, filter::linear,
+                             mip_filter::linear, max_anisotropy(4));
+
+// The selected part writes its own alpha into both the red and alpha
+// channels. Each higher part attenuates red only, at the same samples.
+fragment float4 mesh_matte(Corner in [[stage_in]], texture2d<float> art [[texture(0)]],
+                            constant float *params [[buffer(0)]]) {
+  return float4(art.sample(art_filter, in.uv).a * params[0]);
+}
+
 fragment float4 mesh_fragment(Corner in [[stage_in]], texture2d<float> art [[texture(0)]],
                               constant float *params [[buffer(0)]]) {
-  constexpr sampler filter(coord::normalized, address::clamp_to_edge, filter::linear,
-                           mip_filter::linear, max_anisotropy(4));
-  float4 color = art.sample(filter, in.uv) * params[0];
+  float4 color = art.sample(art_filter, in.uv) * params[0];
   // The atlas is premultiplied. Even a bright light cannot add color outside its matte.
   color.rgb = min(color.rgb * float3(params[2], params[3], params[4]), float3(color.a));
   if (params[1] > 0) {

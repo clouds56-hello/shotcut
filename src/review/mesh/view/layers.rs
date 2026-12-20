@@ -1,0 +1,295 @@
+use super::*;
+
+impl Review {
+  pub(super) fn motion_layer_row(
+    &self,
+    p: &Panel,
+    i: usize,
+    show_order: bool,
+    cx: &Context<Self>,
+  ) -> Div {
+    let s = p.shot();
+    let frame = p.current_frame();
+    let l = &s.layers[i];
+    let selected = p.inspector.selected;
+    let has_parameter = p.part_parameter(selected);
+    let solo = p.draw.solo == Some(i);
+    let on = p.draw.solo.map_or(p.draw.visible[i], |j| i == j);
+    let focused = p.parts.slot() == Some(i);
+    let rank = show_order.then(|| s.draw_rank(frame, i));
+    let select_id = l.id.clone();
+    let eye_id = l.id.clone();
+    let solo_id = l.id.clone();
+    let measure = |button: Stateful<Div>, _name: &str| {
+      #[cfg(feature = "visual-tests")]
+      if i + 1 == s.layers.len() {
+        return button.relative().child(self.measure_monitor(_name));
+      }
+      button
+    };
+    let inspect = format!(
+      "{} {}",
+      if focused { "Deselect" } else { "Inspect" },
+      l.label
+    );
+    let isolate = if solo {
+      "Show the layer stack".to_owned()
+    } else {
+      format!("Isolate {}", l.label)
+    };
+    let grid = l.grid();
+    div()
+      .flex()
+      .items_center()
+      .gap_1()
+      .h(px(30.))
+      .border_t_1()
+      .border_color(rgb(0x252a30))
+      .child(
+        div()
+          .flex_none()
+          .h(px(14.))
+          .w(px(2.))
+          .rounded_full()
+          .when(has_parameter && l.driven_by(selected), |d| {
+            d.bg(rgb(CURVES[selected % CURVES.len()]))
+          }),
+      )
+      .child(measure(
+        icon_button(
+          ("mesh-eye", i),
+          if on { Icon::Original } else { Icon::Hidden },
+          false,
+          format!(
+            "{} {} in preview    ⇧ Click to {}",
+            if on { "Hide" } else { "Show" },
+            l.label,
+            if solo {
+              "restore the layer stack"
+            } else {
+              "isolate"
+            }
+          ),
+        )
+        .w(px(24.))
+        .opacity(if on { 1. } else { 0.46 })
+        .on_click(cx.listener(move |v, e: &gpui::ClickEvent, w, cx| {
+          let action = if e.modifiers().shift {
+            Action::Solo {
+              id: (!solo).then(|| eye_id.clone()),
+            }
+          } else {
+            Action::Layer {
+              id: eye_id.clone(),
+              visible: !on,
+            }
+          };
+          v.apply_mesh(action, w, cx)
+        })),
+        "mesh-top-eye",
+      ))
+      .child(measure(
+        icon_button(
+          ("mesh-solo", i),
+          Icon::SoloPart,
+          solo,
+          format!("{isolate}    ⇧ Click the eye"),
+        )
+        .w(px(21.))
+        .opacity(if solo { 1. } else { 0.68 })
+        .on_click(cx.listener(move |v, _, w, cx| {
+          v.apply_mesh(
+            Action::Solo {
+              id: (!solo).then(|| solo_id.clone()),
+            },
+            w,
+            cx,
+          )
+        })),
+        "mesh-top-solo",
+      ))
+      .child(measure(
+        div()
+          .id(("mesh-select-part", i))
+          .role(gpui::Role::Button)
+          .aria_label(inspect.clone())
+          .tooltip(hint(format!(
+            "{inspect}\n{}    H to highlight a selected part",
+            l.id
+          )))
+          .flex_1()
+          .min_w(px(0.))
+          .flex()
+          .items_center()
+          .gap_1()
+          .px_1()
+          .h(px(26.))
+          .rounded(px(3.))
+          .cursor_pointer()
+          .when(focused, |r| r.bg(rgb(SELECTED)))
+          .hover(|r| r.bg(rgb(BORDER)))
+          .text_color(rgb(if on { TEXT } else { MUTED }))
+          .child(
+            div()
+              .flex_1()
+              .min_w(px(0.))
+              .truncate()
+              .child(l.label.clone()),
+          )
+          .when_some(grid, |r, [x, y]| {
+            r.child(
+              div()
+                .text_size(px(10.))
+                .text_color(rgb(ACCENT))
+                .child(format!("{x}×{y}")),
+            )
+          })
+          // Keep the controls under the same pointer while
+          // playing. The number follows the displayed pose.
+          .when_some(rank, |r, rank| {
+            let moved = frame > 0 && s.draw_rank(frame - 1, i) != rank;
+            let color = if moved {
+              GOLD
+            } else if on {
+              TEXT
+            } else {
+              MUTED
+            };
+            r.child(
+              div()
+                .id(("mesh-rank", i))
+                .tooltip(hint(format!(
+                  "Draw order  {rank} / {}  ·  1 at the back\nZ index  {}",
+                  s.layers.len(),
+                  l.pose(frame).z_index
+                )))
+                .flex_none()
+                .flex()
+                .items_center()
+                .gap(px(2.))
+                .w(px(36.))
+                .px(px(4.))
+                .h(px(18.))
+                .rounded(px(4.))
+                .bg(rgb(BASE))
+                .text_size(px(10.))
+                .text_color(rgb(color))
+                .child(Icon::Layers.glyph(color).size(px(12.)).flex_none())
+                .child(div().flex_1().text_right().child(rank.to_string())),
+            )
+          })
+          .on_click(cx.listener(move |v, _, w, cx| {
+            v.apply_mesh(
+              Action::SelectPart {
+                id: (!focused).then(|| select_id.clone()),
+              },
+              w,
+              cx,
+            )
+          })),
+        "mesh-top-part",
+      ))
+  }
+
+  // An isolated layer can fall outside the parameter filter. Keep its name
+  // and the way back to the stack in view even when its row isn't visible.
+  pub(super) fn motion_isolation(&self, p: &Panel, cx: &Context<Self>) -> Div {
+    let footer = div()
+      .flex_none()
+      .h(px(34.))
+      .flex()
+      .items_center()
+      .px_3()
+      .gap_1()
+      .border_t_1()
+      .border_color(rgb(BORDER))
+      .text_size(px(11.))
+      .text_color(rgb(MUTED));
+    let Some(i) = p.draw.solo else {
+      if p.parts.point().is_some() {
+        return footer.child("Finding part…");
+      }
+      if let Some((rank, count)) = p.parts.rank() {
+        let title = p
+          .parts
+          .slot()
+          .map(|i| p.shot().layers[i].label.clone())
+          .unwrap_or_else(|| "No part here".into());
+        return footer
+          .child(
+            div()
+              .flex_1()
+              .min_w(px(0.))
+              .truncate()
+              .text_color(rgb(ACCENT))
+              .child(title),
+          )
+          .when_some(p.parts.hit().filter(|hit| hit.faint()), |d, hit| {
+            d.child(
+              div()
+                .id("mesh-faint-hit")
+                .text_color(rgb(0xffbe75))
+                .tooltip(hint(
+                  "Only faint artwork at this point · Alpha before focus blur",
+                ))
+                .child(format!("α {}/255", hit.alpha)),
+            )
+          })
+          .when(count > 1, |d| {
+            d.child(format!("{rank}/{count}")).child(
+              action_button(
+                self,
+                "mesh-pick-next",
+                Icon::Next,
+                false,
+                "Pick the next part at this point",
+              )
+              .size(px(23.))
+              .on_click(cx.listener(|v, _, w, cx| {
+                if let Some(point) = v.mesh.as_ref().and_then(|p| p.parts.last_point()) {
+                  v.pick_motion_part(point, w, cx);
+                }
+              })),
+            )
+          })
+          .child(
+            action_button(
+              self,
+              "mesh-pick-clear",
+              Icon::Close,
+              false,
+              "Clear picked part    Esc",
+            )
+            .size(px(23.))
+            .on_click(
+              cx.listener(|v, _, w, cx| v.apply_mesh(Action::PickMode { enabled: false }, w, cx)),
+            ),
+          );
+      }
+      return footer.truncate().child(if p.parts.enabled {
+        "Click a part in Motion"
+      } else {
+        "⌥ Click to find a part"
+      });
+    };
+    footer
+      .child(div().text_color(rgb(ACCENT)).child("Solo"))
+      .child(
+        div()
+          .flex_1()
+          .min_w(px(0.))
+          .truncate()
+          .child(p.shot().layers[i].label.clone()),
+      )
+      .child(
+        action_button(
+          self,
+          "mesh-exit-solo",
+          Icon::Close,
+          false,
+          "Show the layer stack",
+        )
+        .on_click(cx.listener(|v, _, w, cx| v.apply_mesh(Action::Solo { id: None }, w, cx))),
+      )
+  }
+}

@@ -9,6 +9,7 @@ pub struct Picture {
   pub left: Option<Frame>,
   pub right: Frame,
   pub bounds: Option<[f32; 4]>,
+  pub highlight: Option<Highlight>,
   pub reference_error: Option<String>,
 }
 
@@ -20,6 +21,7 @@ pub enum Answer {
 #[derive(Clone)]
 pub struct Request {
   pub point: Option<[f32; 2]>,
+  pub highlight: Option<usize>,
   pub draw: Draw,
   pub timeline: Option<Draw>,
   pub retry_reference: bool,
@@ -76,11 +78,16 @@ impl Loaded {
         }
       }
     };
-    let (right, bounds) = self.device.inspect(shot, draw, true)?;
+    let (mut right, bounds) = self.device.inspect(shot, draw, true)?;
+    let highlight = request
+      .highlight
+      .map(|slot| self.device.highlight(shot, draw, slot, &mut right))
+      .transpose()?;
     Ok(Answer::Frame(Picture {
       left,
       right,
       bounds,
+      highlight,
       reference_error,
     }))
   }
