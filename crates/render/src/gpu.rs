@@ -17,6 +17,39 @@ pub struct Gpu {
 pub struct Input {
   pub(crate) texture: Texture,
   pub(crate) straight: bool,
+  pub(crate) orientation: [f32; 4],
+}
+
+impl Input {
+  pub fn bytes(&self) -> u64 {
+    let bpp = if self.straight { 4 } else { 8 };
+    u64::from(self.texture.width()) * u64::from(self.texture.height()) * bpp
+  }
+
+  /// An imported, single-plane opaque or straight-alpha sRGB texture.
+  pub fn from_srgb(texture: Texture) -> Result<Self> {
+    ensure!(
+      matches!(
+        texture.format(),
+        Format::Rgba8UnormSrgb | Format::Bgra8UnormSrgb
+      ) && texture.usage().contains(Uses::TEXTURE_BINDING)
+        && texture.dimension() == wgpu::TextureDimension::D2
+        && texture.depth_or_array_layers() == 1
+        && texture.sample_count() == 1,
+      "unsupported sampled sRGB texture"
+    );
+    Ok(Self {
+      texture,
+      straight: true,
+      orientation: [1., 0., 0., 1.],
+    })
+  }
+
+  /// Inverse display transform around the center for rotated or mirrored originals.
+  pub fn oriented(mut self, axes: [f32; 4]) -> Self {
+    self.orientation = axes;
+    self
+  }
 }
 
 pub struct Pixels {
@@ -60,10 +93,7 @@ impl Gpu {
       },
       texture.size(),
     );
-    Ok(Input {
-      texture,
-      straight: true,
-    })
+    Input::from_srgb(texture)
   }
 
   fn check_size(&self, size: Size) -> Result<()> {

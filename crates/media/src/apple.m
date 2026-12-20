@@ -1,0 +1,366 @@
+#import <AVFoundation/AVFoundation.h>
+#import <CoreVideo/CoreVideo.h>
+#import <VideoToolbox/VideoToolbox.h>
+
+static NSDictionary *pixel_attributes(OSType format) {
+  return @{
+    (id)kCVPixelBufferPixelFormatTypeKey: @(format),
+    (id)kCVPixelBufferIOSurfacePropertiesKey: @{},
+    (id)kCVPixelBufferMetalCompatibilityKey: @YES
+  };
+}
+
+CVPixelBufferRef rv_buffer_create(uint32_t width, uint32_t height, uint32_t format) {
+  @autoreleasepool {
+    CVPixelBufferRef buffer = NULL;
+    CVReturn status = CVPixelBufferCreate(NULL, width, height, format,
+      (__bridge CFDictionaryRef)pixel_attributes(format), &buffer);
+    return status == kCVReturnSuccess ? buffer : NULL;
+  }
+}
+
+typedef struct {
+  int64_t ticks;
+  int32_t scale;
+} RVTime;
+
+typedef struct {
+  RVTime duration;
+  uint32_t width;
+  uint32_t height;
+  uint32_t audio;
+  uint32_t video;
+  double transform[4];
+} RVInfo;
+
+static void fail(char *message, NSString *reason) {
+  snprintf(message, 512, "%s", (reason ?: @"Media operation failed").UTF8String);
+}
+
+static NSURL *file_url(const char *path) {
+  return [NSURL fileURLWithFileSystemRepresentation:path isDirectory:NO relativeToURL:nil];
+}
+
+static RVTime exact_time(CMTime t) {
+  if (!CMTIME_IS_NUMERIC(t) || t.epoch != 0 || t.timescale <= 0) return (RVTime){0,0};
+  return (RVTime){t.value,t.timescale};
+}
+
+@interface RVSource : NSObject
+@property(nonatomic, strong) AVURLAsset *asset;
+@property(nonatomic, strong) AVAssetTrack *track;
+@property(nonatomic, strong) AVAssetReader *reader;
+@property(nonatomic, strong) AVAssetReaderTrackOutput *output;
+@end
+
+@implementation RVSource
+- (void)dealloc { [_reader cancelReading]; }
+@end
+
+// All asset and reader calls run on a media worker. Track metadata is
+// fetched once and retained with the source for later seeks.
+void *rv_source_open(const char *path, RVInfo *info, char *message) {
+  @autoreleasepool {
+    @try {
+      RVSource *source = [RVSource new];
+      source.asset = [AVURLAsset URLAssetWithURL:file_url(path) options:@{
+        AVURLAssetPreferPreciseDurationAndTimingKey: @YES
+      }];
+      for (AVAssetTrack *track in source.asset.tracks) {
+        if ([track.mediaType isEqualToString:AVMediaTypeAudio]) info->audio = 1;
+        if ([track.mediaType isEqualToString:AVMediaTypeVideo] && !source.track) source.track = track;
+      }
+      if (!source.track && !info->audio) {
+        fail(message, @"No supported video or audio tracks");
+        return NULL;
+      }
+      if (source.track) {
+        info->video = 1;
+        CGAffineTransform t = source.track.preferredTransform;
+        CGSize size = source.track.naturalSize;
+        CGRect bounds = CGRectApplyAffineTransform((CGRect){CGPointZero, size},t);
+        info->width = (uint32_t)llround(fabs(bounds.size.width));
+        info->height = (uint32_t)llround(fabs(bounds.size.height));
+        info->transform[0] = t.a;
+        info->transform[1] = t.b;
+        info->transform[2] = t.c;
+        info->transform[3] = t.d;
+      }
+      info->duration = exact_time(source.asset.duration);
+      return (__bridge_retained void *)source;
+    } @catch (NSException *exception) {
+      fail(message, exception.reason);
+      return NULL;
+    }
+  }
+}
+
+void rv_release(void *object) {
+  @autoreleasepool { (void)CFBridgingRelease(object); }
+}
+
+int rv_seek(void *handle, RVTime seek, char *message) {
+  @autoreleasepool {
+    @try {
+      RVSource *source = (__bridge RVSource *)handle;
+      [source.reader cancelReading];
+      source.output = nil;
+      NSError *error = nil;
+      source.reader = [[AVAssetReader alloc] initWithAsset:source.asset error:&error];
+      if (!source.reader) { fail(message,error.localizedDescription); return 0; }
+      source.output = [[AVAssetReaderTrackOutput alloc] initWithTrack:source.track
+        outputSettings:pixel_attributes(kCVPixelFormatType_32BGRA)];
+      source.output.alwaysCopiesSampleData = NO;
+      if (![source.reader canAddOutput:source.output]) {
+        fail(message, @"Cannot decode the selected video track");
+        return 0;
+      }
+      [source.reader addOutput:source.output];
+      CMTime start = CMTimeMake(seek.ticks,seek.scale);
+      source.reader.timeRange = CMTimeRangeFromTimeToTime(start,source.asset.duration);
+      if (![source.reader startReading]) {
+        fail(message, source.reader.error.localizedDescription);
+        return 0;
+      }
+      return 1;
+    } @catch (NSException *exception) {
+      fail(message, exception.reason);
+      return 0;
+    }
+  }
+}
+
+int rv_next(void *handle, RVTime *pts, CVPixelBufferRef *buffer, char *message) {
+  @autoreleasepool {
+    @try {
+      RVSource *source = (__bridge RVSource *)handle;
+      CMSampleBufferRef sample = [source.output copyNextSampleBuffer];
+      if (!sample) {
+        if (source.reader.status == AVAssetReaderStatusCompleted) return 0;
+        fail(message, source.reader.error.localizedDescription);
+        return -1;
+      }
+      *pts = exact_time(CMSampleBufferGetPresentationTimeStamp(sample));
+      CVPixelBufferRef pixels = CMSampleBufferGetImageBuffer(sample);
+      if (pixels) *buffer = CVPixelBufferRetain(pixels);
+      CFRelease(sample);
+      if (!pixels) { fail(message, @"Missing decoded video buffer"); return -1; }
+      return 1;
+    } @catch (NSException *exception) {
+      fail(message, exception.reason);
+      return -1;
+    }
+  }
+}
+
+@interface RVWriter : NSObject
+@property(nonatomic, strong) AVAssetWriter *writer;
+@property(nonatomic, strong) AVAssetWriterInput *video;
+@property(nonatomic, strong) AVAssetWriterInput *audio;
+@property(nonatomic, strong) AVAssetWriterInputPixelBufferAdaptor *adaptor;
+@end
+
+@implementation RVWriter
+- (void)dealloc {
+  if (_writer.status == AVAssetWriterStatusWriting) [_writer cancelWriting];
+}
+@end
+
+void *rv_writer_open(const char *path, uint32_t width, uint32_t height, RVTime step,
+                     int sound, int hardware, char *message) {
+  @autoreleasepool {
+    @try {
+      RVWriter *w = [RVWriter new];
+      NSError *error = nil;
+      w.writer = [[AVAssetWriter alloc] initWithURL:file_url(path) fileType:AVFileTypeMPEG4 error:&error];
+      if (!w.writer) { fail(message,error.localizedDescription); return NULL; }
+      double rate = (double)step.scale / step.ticks;
+      NSDictionary *settings = @{
+        AVVideoCodecKey: AVVideoCodecTypeH264,
+        AVVideoWidthKey: @(width), AVVideoHeightKey: @(height),
+        // Select an explicit matrix even for small proxies. Otherwise an
+        // untagged H.264 stream may be decoded with a resolution-based guess.
+        AVVideoColorPropertiesKey: @{
+          AVVideoColorPrimariesKey: AVVideoColorPrimaries_ITU_R_709_2,
+          AVVideoTransferFunctionKey: AVVideoTransferFunction_ITU_R_709_2,
+          AVVideoYCbCrMatrixKey: AVVideoYCbCrMatrix_ITU_R_709_2
+        },
+        AVVideoEncoderSpecificationKey: @{
+          (id)kVTVideoEncoderSpecification_EnableHardwareAcceleratedVideoEncoder: @YES,
+          (id)kVTVideoEncoderSpecification_RequireHardwareAcceleratedVideoEncoder: @(hardware != 0)
+        },
+        AVVideoCompressionPropertiesKey: @{
+          AVVideoAverageBitRateKey: @(llround(fmax(500000, width * (double)height * rate * 0.19))),
+          AVVideoExpectedSourceFrameRateKey: @(rate),
+          AVVideoAllowFrameReorderingKey: @NO
+        }
+      };
+      w.video = [AVAssetWriterInput assetWriterInputWithMediaType:AVMediaTypeVideo outputSettings:settings];
+      w.video.mediaTimeScale = step.scale;
+      if (![w.writer canAddInput:w.video]) { fail(message,@"Invalid H.264 output settings"); return NULL; }
+      [w.writer addInput:w.video];
+      w.adaptor = [AVAssetWriterInputPixelBufferAdaptor assetWriterInputPixelBufferAdaptorWithAssetWriterInput:w.video
+        sourcePixelBufferAttributes:nil];
+      if (sound) {
+        w.audio = [AVAssetWriterInput assetWriterInputWithMediaType:AVMediaTypeAudio outputSettings:@{
+          AVFormatIDKey: @(kAudioFormatMPEG4AAC), AVNumberOfChannelsKey: @2, AVSampleRateKey: @48000,
+          AVEncoderBitRateKey: @192000
+        }];
+        if (![w.writer canAddInput:w.audio]) { fail(message,@"Invalid AAC settings"); return NULL; }
+        [w.writer addInput:w.audio];
+      }
+      if (![w.writer startWriting]) { fail(message,w.writer.error.localizedDescription); return NULL; }
+      [w.writer startSessionAtSourceTime:kCMTimeZero];
+      return (__bridge_retained void *)w;
+    } @catch (NSException *exception) {
+      fail(message,exception.reason);
+      return NULL;
+    }
+  }
+}
+
+static BOOL ready(RVWriter *w, AVAssetWriterInput *input, char *message) {
+  NSDate *deadline = [NSDate dateWithTimeIntervalSinceNow:10.0];
+  while (!input.readyForMoreMediaData) {
+    if (w.writer.status != AVAssetWriterStatusWriting || deadline.timeIntervalSinceNow < 0.) {
+      fail(message,w.writer.error.localizedDescription ?: @"Encoder stopped accepting frames");
+      return NO;
+    }
+    [NSThread sleepForTimeInterval:0.001];
+  }
+  return YES;
+}
+
+int rv_write_frame(void *handle, CVPixelBufferRef buffer, RVTime at, char *message) {
+  @autoreleasepool {
+    @try {
+      RVWriter *w = (__bridge RVWriter *)handle;
+      if (!ready(w,w.video,message)) return 0;
+      if (![w.adaptor appendPixelBuffer:buffer withPresentationTime:CMTimeMake(at.ticks,at.scale)]) {
+        fail(message,w.writer.error.localizedDescription);
+        return 0;
+      }
+      return 1;
+    } @catch (NSException *exception) {
+      fail(message,exception.reason);
+      return 0;
+    }
+  }
+}
+
+static CMSampleBufferRef pcm_samples(const float *pcm, uint32_t count, int64_t start) {
+  AudioStreamBasicDescription fmt = {
+    .mSampleRate = 48000, .mFormatID = kAudioFormatLinearPCM,
+    .mFormatFlags = kAudioFormatFlagsNativeFloatPacked,
+    .mBytesPerPacket = 8, .mFramesPerPacket = 1,
+    .mBytesPerFrame = 8, .mChannelsPerFrame = 2, .mBitsPerChannel = 32
+  };
+  CMAudioFormatDescriptionRef format = NULL;
+  CMBlockBufferRef block = NULL;
+  CMSampleBufferRef sample = NULL;
+  size_t bytes = (size_t)count * 8;
+  size_t size = 8;
+  CMSampleTimingInfo timing = { CMTimeMake(1,48000), CMTimeMake(start,48000), kCMTimeInvalid };
+  if (!CMAudioFormatDescriptionCreate(NULL,&fmt,0,NULL,0,NULL,NULL,&format)
+      && !CMBlockBufferCreateWithMemoryBlock(NULL,NULL,bytes,NULL,NULL,0,bytes,kCMBlockBufferAssureMemoryNowFlag,&block)
+      && !CMBlockBufferReplaceDataBytes(pcm,block,0,bytes)) {
+    CMSampleBufferCreateReady(NULL,block,format,count,1,&timing,1,&size,&sample);
+  }
+  if (block) CFRelease(block);
+  if (format) CFRelease(format);
+  return sample;
+}
+
+int rv_write_audio(void *handle, const float *pcm, uint32_t count, int64_t start, char *message) {
+  @autoreleasepool {
+    @try {
+      RVWriter *w = (__bridge RVWriter *)handle;
+      if (!ready(w,w.audio,message)) return 0;
+      CMSampleBufferRef sample = pcm_samples(pcm,count,start);
+      if (!sample) { fail(message,@"Cannot prepare the audio sample buffer"); return 0; }
+      BOOL ok = [w.audio appendSampleBuffer:sample];
+      CFRelease(sample);
+      if (!ok) fail(message,w.writer.error.localizedDescription);
+      return ok;
+    } @catch (NSException *exception) {
+      fail(message,exception.reason);
+      return 0;
+    }
+  }
+}
+
+int rv_writer_finish(void *handle, RVTime end, char *message) {
+  @autoreleasepool {
+    @try {
+      RVWriter *w = (__bridge RVWriter *)handle;
+      [w.writer endSessionAtSourceTime:CMTimeMake(end.ticks,end.scale)];
+      [w.video markAsFinished];
+      [w.audio markAsFinished];
+      dispatch_semaphore_t done = dispatch_semaphore_create(0);
+      [w.writer finishWritingWithCompletionHandler:^{ dispatch_semaphore_signal(done); }];
+      if (dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW, 60 * NSEC_PER_SEC))) {
+        fail(message,@"Timed out while finalizing the movie");
+        return 0;
+      }
+      if (w.writer.status == AVAssetWriterStatusCompleted) return 1;
+      fail(message,w.writer.error.localizedDescription);
+      return 0;
+    } @catch (NSException *exception) {
+      fail(message,exception.reason);
+      return 0;
+    }
+  }
+}
+
+// Decode only the requested interval. PTS determines placement, preserving
+// initial silence, edit list gaps and partial samples at each boundary.
+int rv_read_audio(void *handle, int64_t start, uint32_t frames, float *dest, char *message) {
+  @autoreleasepool {
+    @try {
+      RVSource *source = (__bridge RVSource *)handle;
+      AVAssetTrack *audio = nil;
+      for (AVAssetTrack *track in source.asset.tracks) {
+        if ([track.mediaType isEqualToString:AVMediaTypeAudio]) { audio = track; break; }
+      }
+      if (!audio) { fail(message,@"Missing audio track"); return 0; }
+      NSError *error = nil;
+      AVAssetReader *reader = [[AVAssetReader alloc] initWithAsset:source.asset error:&error];
+      if (!reader) { fail(message,error.localizedDescription); return 0; }
+      AVAssetReaderTrackOutput *output = [[AVAssetReaderTrackOutput alloc] initWithTrack:audio outputSettings:@{
+        AVFormatIDKey:@(kAudioFormatLinearPCM), AVSampleRateKey:@48000, AVNumberOfChannelsKey:@2,
+        AVLinearPCMBitDepthKey:@32, AVLinearPCMIsFloatKey:@YES, AVLinearPCMIsBigEndianKey:@NO,
+        AVLinearPCMIsNonInterleaved:@NO
+      }];
+      output.alwaysCopiesSampleData = NO;
+      [reader addOutput:output];
+      reader.timeRange = CMTimeRangeMake(CMTimeMake(start,48000),CMTimeMake(frames,48000));
+      if (![reader startReading]) { fail(message,reader.error.localizedDescription); return 0; }
+      for (;;) {
+        CMSampleBufferRef sample = [output copyNextSampleBuffer];
+        if (!sample) break;
+        CMBlockBufferRef block = CMSampleBufferGetDataBuffer(sample);
+        const AudioStreamBasicDescription *fmt = CMAudioFormatDescriptionGetStreamBasicDescription(
+          CMSampleBufferGetFormatDescription(sample));
+        CMTime pts = CMTimeConvertScale(CMSampleBufferGetPresentationTimeStamp(sample),48000,kCMTimeRoundingMethod_Default);
+        if (!fmt || !block || fmt->mBytesPerFrame != 8 || fmt->mSampleRate != 48000 ||
+            !(fmt->mFormatFlags & kAudioFormatFlagIsFloat) || !CMTIME_IS_NUMERIC(pts)) {
+          CFRelease(sample); fail(message,@"Unsupported PCM sample layout"); return 0;
+        }
+        int64_t count = CMSampleBufferGetNumSamples(sample);
+        int64_t begin = MAX(start,pts.value);
+        int64_t end = MIN(start+frames,pts.value+count);
+        OSStatus status = noErr;
+        if (begin < end) status = CMBlockBufferCopyDataBytes(block,(size_t)(begin-pts.value)*8,
+          (size_t)(end-begin)*8,dest+2*(begin-start));
+        CFRelease(sample);
+        if (status) { fail(message,@"Could not read PCM samples"); return 0; }
+      }
+      if (reader.status == AVAssetReaderStatusCompleted) return 1;
+      fail(message,reader.error.localizedDescription);
+      return 0;
+    } @catch (NSException *exception) {
+      fail(message,exception.reason);
+      return 0;
+    }
+  }
+}

@@ -3,6 +3,7 @@ struct Params {
   center_opacity_straight:vec4<f32>,
   // Exposure multiplier, saturation, contrast, output conversion
   post:vec4<f32>,
+  orientation:vec4<f32>,
 }
 
 @group(0) @binding(0) var image:texture_2d<f32>;
@@ -18,7 +19,9 @@ struct Corner {
   let uv = vec2<f32>(f32(i&1u), f32(i>>1u));
   let center = p.center_opacity_straight.xy;
   let pos = center + (uv.x - 0.5) * p.axes.xy + (uv.y - 0.5) * p.axes.zw;
-  return Corner(vec4<f32>(pos,0.,1.), uv);
+  let q=uv-0.5;
+  let sample_uv=vec2<f32>(dot(p.orientation.xy,q),dot(p.orientation.zw,q))+0.5;
+  return Corner(vec4<f32>(pos,0.,1.), sample_uv);
 }
 
 fn premul_at(xy:vec2<i32>, last:vec2<i32>) -> vec4<f32> {

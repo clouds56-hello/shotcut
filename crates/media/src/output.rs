@@ -1,0 +1,128 @@
+use crate::{Display, MediaRoot, Mixer, SAMPLE_RATE, Sources, writer::Writer};
+use anyhow::{Context, Result, ensure};
+use review_core::{Frame, Id, Project, Size, Time};
+use review_render::{Pixels, Rendered, Renderer};
+use std::{fs, path::Path};
+
+/// A worker owns one device, the native surface bridge and reusable sources.
+pub struct Engine {
+  pub renderer: Renderer,
+  pub display: Display,
+  sources: Sources,
+}
+
+impl Engine {
+  pub fn new(root: MediaRoot) -> Result<Self> {
+    let renderer = Renderer::new()?;
+    let display = Display::new(renderer.gpu())?;
+    Ok(Self {
+      renderer,
+      display,
+      sources: Sources::new(root),
+    })
+  }
+
+  pub fn render(&mut self, project: &Project, frame: &Frame, size: Size) -> Result<Rendered> {
+    self
+      .renderer
+      .render(&frame.picture, size, &mut |gpu, sample| {
+        self.sources.input(project, gpu, sample)
+      })
+  }
+
+  pub fn pixels(&mut self, project: &Project, sequence: &Id, at: Time) -> Result<Pixels> {
+    let frame = project.frame(sequence, at)?;
+    let rendered = self.render(project, &frame, frame.size)?;
+    self.renderer.capture(&rendered)
+  }
+}
+
+fn parent(path: &Path) -> Result<&Path> {
+  ensure!(path.file_name().is_some(), "expected an output file name");
+  ensure!(!path.try_exists()?, "output already exists");
+  Ok(
+    path
+      .parent()
+      .filter(|d| !d.as_os_str().is_empty())
+      .unwrap_or(Path::new(".")),
+  )
+}
+
+pub fn save_png(pixels: &Pixels, path: &Path) -> Result<()> {
+  let mut temp = tempfile::NamedTempFile::new_in(parent(path)?)?;
+  use image::ImageEncoder;
+  image::codecs::png::PngEncoder::new(&mut temp).write_image(
+    &pixels.rgba,
+    pixels.size.width,
+    pixels.size.height,
+    image::ExtendedColorType::Rgba8,
+  )?;
+  temp.as_file().sync_all()?;
+  temp.persist_noclobber(path)?;
+  Ok(())
+}
+
+pub struct Movie {
+  pub frames: u64,
+  pub samples: u64,
+  pub size: Size,
+  pub duration: Time,
+}
+
+/// Keep the whole render on one immutable project state. No incomplete
+/// movie is ever exposed at the requested path.
+pub fn export(
+  root: MediaRoot,
+  project: &Project,
+  sequence: &Id,
+  path: &Path,
+  hardware: bool,
+) -> Result<Movie> {
+  let temp = tempfile::tempdir_in(parent(path)?)?;
+  let target = temp.path().join("render.mp4");
+  let mut sound = Mixer::new(&root, project, sequence)?;
+  let seq = project.sequence(sequence)?;
+  let duration = project
+    .duration(sequence)?
+    .context("sequence duration missing")?;
+  ensure!(duration > Time::ZERO, "nothing to export");
+  let mut engine = Engine::new(root)?;
+  let mut writer = Writer::new(
+    &target,
+    seq.size,
+    seq.frame_duration,
+    sound.active(),
+    hardware,
+  )?;
+  let mut frames = 0u64;
+  let mut samples = 0;
+  loop {
+    let at = seq.frame_duration.times(frames)?;
+    if at >= duration {
+      break;
+    }
+    let frame = project.frame(sequence, at)?;
+    let rendered = engine.render(project, &frame, seq.size)?;
+    let buffer = engine.display.movie(engine.renderer.gpu(), &rendered)?;
+    writer.frame(&buffer, at)?;
+    frames += 1;
+    if sound.active() {
+      let end = seq
+        .frame_duration
+        .times(frames)?
+        .min(duration)
+        .units_ceil(SAMPLE_RATE)?;
+      writer.audio(samples, &sound.render(samples..end)?)?;
+      samples = end;
+    }
+  }
+  writer.finish(duration)?;
+  fs::File::open(&target)?.sync_all()?;
+  fs::hard_link(target, path)?;
+  Ok(Movie {
+    frames,
+    samples,
+    size: seq.size,
+    duration,
+  })
+}

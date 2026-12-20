@@ -1,0 +1,192 @@
+use crate::surface::{BGRA, Buffer, NV12, PreviewSurface};
+use anyhow::{Result, bail};
+use review_render::{Gpu, Rendered};
+use std::time::Duration;
+use wgpu::TextureFormat as Format;
+
+/// Convert a finished linear picture to an IOSurface-backed video frame.
+/// Keep the device and conversion on the render worker.
+pub struct Display {
+  luma: wgpu::RenderPipeline,
+  chroma: wgpu::RenderPipeline,
+  movie: wgpu::RenderPipeline,
+}
+
+impl Display {
+  pub fn new(gpu: &Gpu) -> Result<Self> {
+    let device = &gpu.device;
+    let errors = device.push_error_scope(wgpu::ErrorFilter::Validation);
+    let shader = device.create_shader_module(wgpu::include_wgsl!("display.wgsl"));
+    let pipeline = |format, name| {
+      device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        label: Some(name),
+        layout: None,
+        vertex: wgpu::VertexState {
+          module: &shader,
+          entry_point: Some("fullscreen"),
+          compilation_options: Default::default(),
+          buffers: &[],
+        },
+        primitive: Default::default(),
+        depth_stencil: None,
+        multisample: Default::default(),
+        fragment: Some(wgpu::FragmentState {
+          module: &shader,
+          entry_point: Some(name),
+          compilation_options: Default::default(),
+          targets: &[Some(wgpu::ColorTargetState {
+            format,
+            blend: None,
+            write_mask: wgpu::ColorWrites::ALL,
+          })],
+        }),
+        multiview_mask: None,
+        cache: None,
+      })
+    };
+    let result = Self {
+      luma: pipeline(Format::R8Unorm, "luma"),
+      chroma: pipeline(Format::Rg8Unorm, "chroma"),
+      movie: pipeline(Format::Bgra8UnormSrgb, "movie"),
+    };
+    if let Some(error) = pollster::block_on(errors.pop()) {
+      bail!("{error}")
+    }
+    Ok(result)
+  }
+
+  pub fn preview(&self, gpu: &Gpu, frame: &Rendered) -> Result<PreviewSurface> {
+    Ok(PreviewSurface(self.convert(
+      gpu,
+      frame,
+      NV12,
+      &[&self.luma, &self.chroma],
+    )?))
+  }
+
+  pub(crate) fn movie(&self, gpu: &Gpu, frame: &Rendered) -> Result<Buffer> {
+    self.convert(gpu, frame, BGRA, &[&self.movie])
+  }
+
+  fn convert(
+    &self,
+    gpu: &Gpu,
+    frame: &Rendered,
+    format: u32,
+    passes: &[&wgpu::RenderPipeline],
+  ) -> Result<Buffer> {
+    let buffer = Buffer::create(frame.size, format)?;
+    let source = frame.linear_view();
+    let mut encoder = gpu.device.create_command_encoder(&Default::default());
+    for (plane, pipeline) in passes.iter().enumerate() {
+      let target = buffer.target(gpu, plane)?;
+      let view = target.create_view(&Default::default());
+      let group = gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: None,
+        layout: &pipeline.get_bind_group_layout(0),
+        entries: &[wgpu::BindGroupEntry {
+          binding: 0,
+          resource: wgpu::BindingResource::TextureView(&source),
+        }],
+      });
+      let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+        label: Some("presentation"),
+        color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+          view: &view,
+          depth_slice: None,
+          resolve_target: None,
+          ops: wgpu::Operations {
+            load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+            store: wgpu::StoreOp::Store,
+          },
+        })],
+        ..Default::default()
+      });
+      pass.set_pipeline(pipeline);
+      pass.set_bind_group(0, &group, &[]);
+      pass.draw(0..3, 0..1);
+    }
+    let submission = gpu.queue.submit([encoder.finish()]);
+    // A different Metal queue consumes the result. Wait for this submission
+    // on the worker before handing over a buffer, with no pixel readback.
+    gpu.device.poll(wgpu::PollType::Wait {
+      submission_index: Some(submission),
+      timeout: Some(Duration::from_secs(10)),
+    })?;
+    Ok(buffer)
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+  use objc2_core_video::*;
+  use review_core::{Camera, Content, Picture, Sample, Size, Time};
+  use review_render::Renderer;
+
+  fn bytes(buffer: &Buffer, plane: usize, count: usize) -> Vec<u8> {
+    let flags = CVPixelBufferLockFlags::ReadOnly;
+    // SAFETY: Test-only readback of the first pixel of a completed surface.
+    // The CPU lock stays held for the bounded slice copy.
+    unsafe {
+      assert_eq!(CVPixelBufferLockBaseAddress(&buffer.0, flags), 0);
+      let data = if CVPixelBufferIsPlanar(&buffer.0) {
+        CVPixelBufferGetBaseAddressOfPlane(&buffer.0, plane)
+      } else {
+        CVPixelBufferGetBaseAddress(&buffer.0)
+      };
+      assert!(!data.is_null());
+      let bytes = std::slice::from_raw_parts(data.cast::<u8>(), count).to_vec();
+      assert_eq!(CVPixelBufferUnlockBaseAddress(&buffer.0, flags), 0);
+      bytes
+    }
+  }
+
+  #[test]
+  fn rendered_surface_is_visible_to_core_video_and_reusable_as_input() -> Result<()> {
+    let mut renderer = Renderer::new()?;
+    let display = Display::new(renderer.gpu())?;
+    let size = Size {
+      width: 64,
+      height: 32,
+    };
+    let picture = Picture {
+      shot: "first".parse().unwrap(),
+      at: Time::ZERO,
+      size,
+      camera: Camera::default(),
+      post: vec![],
+      content: Content::Media {
+        size,
+        input: Sample {
+          media: "art".parse().unwrap(),
+          clip: None,
+          at: Time::ZERO,
+        },
+      },
+    };
+    let rgb = [16u8, 112, 212, 255];
+    let output = renderer.render(&picture, size, &mut |gpu, _| {
+      gpu.upload(size, &rgb.repeat(64 * 32))
+    })?;
+    let monitor = display.preview(renderer.gpu(), &output)?;
+    let movie = display.movie(renderer.gpu(), &output)?;
+    let y = bytes(&monitor.0, 0, 1)[0] as f64;
+    let uv = bytes(&monitor.0, 1, 2);
+    let cb = f64::from(uv[0]) - 127.5;
+    let cr = f64::from(uv[1]) - 127.5;
+    let decoded = [
+      y + 1.402 * cr,
+      y - 0.3441 * cb - 0.7141 * cr,
+      y + 1.772 * cb,
+    ];
+    for (value, expected) in decoded.into_iter().zip(rgb) {
+      assert!((value - f64::from(expected)).abs() <= 2.0, "{decoded:?}");
+    }
+    assert_eq!(bytes(&movie, 0, 4), [212, 112, 16, 255]);
+    let new = renderer.render(&picture, size, &mut |gpu, _| movie.sampled(gpu))?;
+    drop(movie);
+    assert_eq!(renderer.capture(&new)?.pixel(0, 0), rgb);
+    Ok(())
+  }
+}

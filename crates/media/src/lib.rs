@@ -1,0 +1,16 @@
+//! Local media decoding and native presentation of rendered frames.
+#![deny(unsafe_op_in_unsafe_fn)]
+mod surface;
+pub use surface::PreviewSurface;
+mod display;
+pub use display::Display;
+mod native;
+mod reader;
+pub use reader::Video;
+mod sources;
+pub use sources::{MediaRoot, Sources};
+mod mix;
+pub use mix::{Mixer, SAMPLE_RATE};
+mod output;
+mod writer;
+pub use output::{Engine, Movie, export, save_png};

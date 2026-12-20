@@ -1,0 +1,208 @@
+use crate::{
+  native::{Handle, Stamp, failure, path_bytes},
+  surface::Buffer,
+};
+use anyhow::{Context, Result, ensure};
+use objc2_core_foundation::CFRetained;
+use objc2_core_video::CVPixelBuffer;
+use review_core::{MediaKind, Size, Time};
+use review_render::{Gpu, Input};
+use std::{
+  ffi::{c_char, c_void},
+  path::Path,
+  ptr::{self, NonNull},
+};
+
+#[repr(C)]
+#[derive(Default)]
+struct Info {
+  duration: Stamp,
+  width: u32,
+  height: u32,
+  audio: u32,
+  video: u32,
+  transform: [f64; 4],
+}
+
+unsafe extern "C" {
+  fn rv_read_audio(
+    handle: *mut c_void,
+    start: i64,
+    frames: u32,
+    dest: *mut f32,
+    message: *mut u8,
+  ) -> i32;
+  fn rv_source_open(path: *const c_char, info: *mut Info, message: *mut u8) -> *mut c_void;
+  fn rv_seek(handle: *mut c_void, at: Stamp, message: *mut u8) -> i32;
+  fn rv_next(
+    handle: *mut c_void,
+    pts: *mut Stamp,
+    buffer: *mut *mut CVPixelBuffer,
+    message: *mut u8,
+  ) -> i32;
+}
+
+struct Decoded {
+  at: Time,
+  pixels: Buffer,
+}
+
+/// A reader owns a presentation-order cursor and one lookahead frame. It
+/// never stores a list of decoded pictures proportional to the file length.
+pub struct Video {
+  handle: Handle,
+  info: Info,
+  current: Option<Decoded>,
+  next: Option<Decoded>,
+  last: Option<Time>,
+}
+
+impl Video {
+  pub fn open(path: &Path) -> Result<Self> {
+    let path = path_bytes(path)?;
+    let mut info = Info::default();
+    let mut message = [0; 512];
+    // SAFETY: The input is NUL terminated. Both out parameters match the
+    // native ABI and live until return. A success transfers one retain.
+    let raw = unsafe { rv_source_open(path.as_ptr(), &mut info, message.as_mut_ptr()) };
+    let handle = Handle(NonNull::new(raw).ok_or_else(|| failure(&message))?);
+    info.duration.time()?;
+    Ok(Self {
+      handle,
+      info,
+      current: None,
+      next: None,
+      last: None,
+    })
+  }
+
+  pub fn kind(&self) -> Result<MediaKind> {
+    let duration = self.info.duration.time()?;
+    if self.info.video == 0 {
+      return Ok(MediaKind::Audio { duration });
+    }
+    Ok(MediaKind::Video {
+      size: Size {
+        width: self.info.width,
+        height: self.info.height,
+      },
+      duration,
+      has_audio: self.info.audio == 1,
+    })
+  }
+
+  fn decode(&mut self) -> Result<Option<Decoded>> {
+    let mut pts = Stamp::default();
+    let mut raw = ptr::null_mut();
+    let mut message = [0; 512];
+    // SAFETY: This reader is single-owner, all output slots are writable,
+    // and the native helper retains a returned buffer before releasing its sample.
+    let result = unsafe {
+      rv_next(
+        self.handle.0.as_ptr(),
+        &mut pts,
+        &mut raw,
+        message.as_mut_ptr(),
+      )
+    };
+    if result == 0 {
+      return Ok(None);
+    }
+    if result < 0 {
+      return Err(failure(&message));
+    }
+    let ptr = NonNull::new(raw).context("video frame is missing")?;
+    let pixels = Buffer(unsafe { CFRetained::from_raw(ptr) });
+    Ok(Some(Decoded {
+      at: pts.time()?,
+      pixels,
+    }))
+  }
+
+  fn seek(&mut self, start: Time) -> Result<()> {
+    self.current = None;
+    self.next = None;
+    self.last = None;
+    let mut message = [0; 512];
+    // SAFETY: The handle is live, the timestamp fits CMTime, and the native
+    // helper has a fixed 512-byte error buffer.
+    if unsafe {
+      rv_seek(
+        self.handle.0.as_ptr(),
+        start.try_into()?,
+        message.as_mut_ptr(),
+      )
+    } == 0
+    {
+      return Err(failure(&message));
+    }
+    self.current = self.decode()?;
+    self.next = self.decode()?;
+    Ok(())
+  }
+
+  pub fn frame(&mut self, gpu: &Gpu, at: Time) -> Result<Input> {
+    ensure!(self.info.video != 0, "the asset has no video");
+    ensure!(
+      at < self.info.duration.time()?,
+      "time outside video duration"
+    );
+    if self.current.as_ref().is_none_or(|c| c.at > at)
+      || self
+        .last
+        .is_none_or(|last| at > last && at.as_seconds() - last.as_seconds() > 0.5)
+    {
+      let start = at.minus(Time::millis(200)).unwrap_or(Time::ZERO);
+      self.seek(start)?;
+      if start > Time::ZERO && self.current.as_ref().is_none_or(|c| c.at > at) {
+        // A sparse variable-rate source may hold a frame beyond our preroll.
+        self.seek(Time::ZERO)?;
+      }
+    }
+    while self.next.as_ref().is_some_and(|n| n.at <= at) {
+      self.current = self.next.take();
+      self.next = self.decode()?;
+    }
+    let current = self.current.as_ref().context("no decodable frame")?;
+    ensure!(current.at <= at, "before the first video sample");
+    self.last = Some(at);
+    Ok(
+      current
+        .pixels
+        .sampled(gpu)?
+        .oriented(self.info.transform.map(|x| x as f32)),
+    )
+  }
+
+  pub fn selected_time(&self) -> Option<Time> {
+    self.current.as_ref().map(|s| s.at)
+  }
+
+  /// Interleaved stereo at the mix clock. Read at most ten seconds per request.
+  pub fn audio(&mut self, start: u64, frames: u32) -> Result<Vec<[f32; 2]>> {
+    ensure!(
+      frames <= 480_000 && start <= i64::MAX as u64 - u64::from(frames),
+      "invalid PCM range"
+    );
+    let mut data = vec![[0.; 2]; frames as usize];
+    if frames == 0 {
+      return Ok(data);
+    }
+    let mut message = [0; 512];
+    // SAFETY: data has exactly two writable floats per requested frame.
+    // The reader copies the requested range synchronously and retains no pointers.
+    if unsafe {
+      rv_read_audio(
+        self.handle.0.as_ptr(),
+        start as i64,
+        frames,
+        data.as_mut_ptr().cast(),
+        message.as_mut_ptr(),
+      )
+    } == 0
+    {
+      return Err(failure(&message));
+    }
+    Ok(data)
+  }
+}

@@ -202,3 +202,22 @@ fn a_long_pass_chain_can_keep_two_comparison_results_alive() -> Result<()> {
   assert_eq!(renderer.target_allocations(), 3);
   Ok(())
 }
+
+#[test]
+fn a_change_of_canvas_preserves_the_camera_gate() -> Result<()> {
+  let mut renderer = Renderer::new()?;
+  let mut shot = room();
+  shot.content = image("red");
+  shot.camera.zoom = 2.;
+  let target = Size {
+    width: 16,
+    height: 16,
+  };
+  let frame = renderer.render(&shot, target, &mut colors)?;
+  let output = renderer.capture(&frame)?;
+  near(output.pixel(7, 3), [0, 0, 0, 0]);
+  near(output.pixel(7, 4), [255, 0, 0, 255]);
+  near(output.pixel(7, 11), [255, 0, 0, 255]);
+  near(output.pixel(7, 12), [0, 0, 0, 0]);
+  Ok(())
+}

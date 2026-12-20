@@ -26,6 +26,13 @@ pub struct Rendered {
   pub passes: usize,
 }
 
+impl Rendered {
+  /// Keep the frame alive until commands using this view have been submitted.
+  pub fn linear_view(&self) -> wgpu::TextureView {
+    self.color.input.texture.create_view(&Default::default())
+  }
+}
+
 impl Renderer {
   pub fn new() -> Result<Self> {
     let gpu = Gpu::new()?;

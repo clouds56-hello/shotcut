@@ -1,0 +1,101 @@
+use anyhow::{Result, ensure};
+use review_core::{Camera, Content, Effect, MediaKind, Picture, Sample, Size, Time};
+use review_media::{Display, Video};
+use review_render::Renderer;
+use std::{path::Path, process::Command};
+
+fn recording(path: &Path, size: &str) -> Result<()> {
+  let filter = format!(
+    "color=c=red:s={size}:r=10:d=0.5[r];color=c=blue:s={size}:r=10:d=0.5[b];[r][b]concat=n=2:v=1:a=0"
+  );
+  let status = Command::new("ffmpeg")
+    .args([
+      "-v",
+      "error",
+      "-f",
+      "lavfi",
+      "-i",
+      &filter,
+      "-c:v",
+      "libx264",
+      "-pix_fmt",
+      "yuv420p",
+      "-threads",
+      "2",
+      "-preset",
+      "ultrafast",
+    ])
+    .arg(path)
+    .status()?;
+  ensure!(status.success(), "test video generation failed");
+  Ok(())
+}
+
+#[test]
+fn decode_4k_by_timestamp_in_both_directions_and_present_on_iosurface() -> Result<()> {
+  let dir = tempfile::tempdir()?;
+  let path = dir.path().join("sample.mp4");
+  recording(&path, "3840x2160")?;
+  let mut video = Video::open(&path)?;
+  let size = Size {
+    width: 3840,
+    height: 2160,
+  };
+  assert_eq!(
+    video.kind()?,
+    MediaKind::Video {
+      size,
+      duration: Time::seconds(1),
+      has_audio: false
+    }
+  );
+  let mut renderer = Renderer::new()?;
+  let display = Display::new(renderer.gpu())?;
+  let target = Size {
+    width: 1920,
+    height: 1080,
+  };
+  let mut shot = Picture {
+    shot: "first".parse().unwrap(),
+    size,
+    at: Time::ZERO,
+    camera: Camera::default(),
+    post: vec![
+      Effect::Exposure { stops: -0.25 },
+      Effect::Contrast { amount: 0.9 },
+    ],
+    content: Content::Media {
+      input: Sample {
+        media: "video".parse().unwrap(),
+        clip: None,
+        at: Time::ZERO,
+      },
+      size,
+    },
+  };
+  for at in [0, 99, 100, 499, 500, 501, 899, 999, 200, 900, 0] {
+    let time = Time::millis(at);
+    shot.at = time;
+    if let Content::Media { input, .. } = &mut shot.content {
+      input.at = time
+    }
+    let frame = renderer.render(&shot, target, &mut |gpu, sample| {
+      video.frame(gpu, sample.at)
+    })?;
+    assert_eq!(
+      video.selected_time(),
+      Some(Time::millis(at / 100 * 100)),
+      "{at}"
+    );
+    let _monitor = display.preview(renderer.gpu(), &frame)?;
+    let pixels = renderer.capture(&frame)?;
+    let c = pixels.pixel(970, 512);
+    if at < 500 {
+      assert!(c[0] > 200 && c[2] < 50, "{at} {c:?}")
+    } else {
+      assert!(c[2] > 200 && c[0] < 50, "{at} {c:?}")
+    }
+  }
+  assert!(video.frame(renderer.gpu(), Time::seconds(1)).is_err());
+  Ok(())
+}

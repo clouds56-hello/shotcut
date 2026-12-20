@@ -63,6 +63,14 @@ pub struct AudioSample {
   pub gain: f64,
 }
 
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct SoundRegion {
+  pub placement: Id,
+  pub span: Span,
+  pub source: Sample,
+  pub gain: f64,
+}
+
 impl Content {
   pub fn size(&self) -> Size {
     match self {
@@ -155,6 +163,22 @@ impl Project {
       }
     }
     Ok(result)
+  }
+
+  pub fn sound_regions(&self, sequence: &Id) -> Result<Vec<SoundRegion>, Error> {
+    self
+      .sequence(sequence)?
+      .audio
+      .iter()
+      .map(|a| {
+        Ok(SoundRegion {
+          placement: a.id.clone(),
+          span: a.span,
+          source: self.sample(&a.source, a.offset)?,
+          gain: a.gain,
+        })
+      })
+      .collect()
   }
 
   fn sample(&self, id: &Id, at: Time) -> Result<Sample, Error> {

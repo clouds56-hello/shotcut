@@ -13,3 +13,13 @@ Equal-depth layers retain their authored order. Each active flat input contribut
 Straight RGBA inputs use sRGB transfer. Linear-space taps are premultiplied before interpolation to keep invisible colors out of transparent edges. A composite uses linear premultiplied RGBA16F. Exposure multiplies linear intensity by two raised to the requested stops. Saturation interpolates from luminance. Contrast scales about linear 18 percent gray. Each effect consumes the preceding composite. An explicit capture unpremultiplies to straight sRGB with an 8-bit alpha channel and copies aligned rows into tightly packed bytes.
 
 Run `cargo test -p review-render --test pixels` with access to Metal. These tests execute actual GPU passes, check color and alpha against known values, reverse effect order, use different camera projections, verify visibility and reuse, and keep two comparison outputs alive together. They require no foreground window.
+
+## macOS media path
+
+AVFoundation reads video in presentation order. A decoder holds the current and next samples, seeks with preroll and retries earlier for a sparse interval. It shares BGRA input surfaces with the renderer through the same Metal device. The texture retains the Core Video buffer for its GPU lifetime. PNG and JPEG stills are uploaded once per cached file identity. Other media formats depend on installed system support.
+
+The native monitor path writes both planes of a full-range 4:2:0 Core Video surface. Its conversion matches GPUI's current shader. The encoder uses a separate BGRA target, explicit BT.709 output tags and H.264 compression. Both consume the same linear composition on the GPU. A render worker waits for GPU completion before a different queue can consume the surface. No CPU round trip is required between those passes. This is an SDR path. HDR, wide gamut conversion, additional view transforms and asynchronous handoff need separate validation.
+
+An explicit audio placement can use an audio file, a clip, or a video with an audio track. The mixer works in stereo at 48 kHz, maps sample boundaries to exact times and decodes bounded windows. It applies linear gain and clamps the final mix. An MP4 with sound uses AAC. A video shot alone is silent unless its sound is placed on the sequence.
+
+Tests generate temporary media with FFmpeg and use FFprobe to check encoded tags. They decode a 4K recording forward and backward, inspect both Core Video output formats, require hardware H.264 encoding for a short two-shot cut and compare its decoded output with reference pixels. They also verify sound through a cut, silent margins, preservation of an existing output and cleanup after a missing input. Run them on a Mac with Metal and the hardware encoder available.

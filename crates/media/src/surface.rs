@@ -1,0 +1,159 @@
+//! The only bridge from Core Video storage to wgpu resources.
+use anyhow::{Context, Result, ensure};
+use objc2_core_foundation::CFRetained;
+use objc2_core_video::*;
+use objc2_io_surface::IOSurfaceRef;
+use objc2_metal::{
+  MTLDevice, MTLPixelFormat, MTLStorageMode, MTLTextureDescriptor, MTLTextureType, MTLTextureUsage,
+};
+use review_core::Size;
+use review_render::{Gpu, Input};
+use std::ptr::NonNull;
+use wgpu::{TextureFormat as Format, TextureUsages as Uses, hal::api::Metal};
+
+unsafe extern "C" {
+  fn rv_buffer_create(width: u32, height: u32, format: u32) -> *mut CVPixelBuffer;
+}
+
+pub(crate) const BGRA: u32 = kCVPixelFormatType_32BGRA;
+pub(crate) const NV12: u32 = kCVPixelFormatType_420YpCbCr8BiPlanarFullRange;
+
+#[derive(Clone)]
+pub(crate) struct Buffer(pub(crate) CFRetained<CVPixelBuffer>);
+
+// SAFETY: This wrapper owns one Core Video retain. No base address is ever
+// exposed. Decoder outputs are immutable. A new output has one producer,
+// and consumers only receive it after the GPU finishes all writes. The
+// texture's lifetime guard can release a retain from any thread.
+unsafe impl Send for Buffer {}
+unsafe impl Sync for Buffer {}
+
+impl Buffer {
+  pub(crate) fn create(size: Size, format: u32) -> Result<Self> {
+    ensure!(size.width > 0 && size.height > 0, "empty pixel buffer");
+    if format == NV12 {
+      ensure!(
+        size.width.is_multiple_of(2) && size.height.is_multiple_of(2),
+        "a 4:2:0 surface requires even dimensions"
+      );
+    }
+    // SAFETY: The helper accepts scalar dimensions and returns an owned
+    // pixel buffer or null. Core Video also validates format and size.
+    let ptr = unsafe { rv_buffer_create(size.width, size.height, format) };
+    let ptr = NonNull::new(ptr).context("could not create a Core Video surface")?;
+    Ok(Self(unsafe { CFRetained::from_raw(ptr) }))
+  }
+
+  pub(crate) fn sampled(&self, gpu: &Gpu) -> Result<Input> {
+    Input::from_srgb(self.texture(gpu, 0, false)?)
+  }
+
+  pub(crate) fn target(&self, gpu: &Gpu, plane: usize) -> Result<wgpu::Texture> {
+    self.texture(gpu, plane, true)
+  }
+
+  fn texture(&self, gpu: &Gpu, plane: usize, output: bool) -> Result<wgpu::Texture> {
+    let surface: CFRetained<IOSurfaceRef> =
+      CVPixelBufferGetIOSurface(Some(&self.0)).context("expected IOSurface-backed media")?;
+    let (metal, format, width, height) = match (CVPixelBufferGetPixelFormatType(&self.0), plane) {
+      (BGRA, 0) => (
+        MTLPixelFormat::BGRA8Unorm_sRGB,
+        Format::Bgra8UnormSrgb,
+        CVPixelBufferGetWidth(&self.0),
+        CVPixelBufferGetHeight(&self.0),
+      ),
+      (NV12, 0 | 1) if output => {
+        let (metal, format) = if plane == 0 {
+          (MTLPixelFormat::R8Unorm, Format::R8Unorm)
+        } else {
+          (MTLPixelFormat::RG8Unorm, Format::Rg8Unorm)
+        };
+        (
+          metal,
+          format,
+          CVPixelBufferGetWidthOfPlane(&self.0, plane),
+          CVPixelBufferGetHeightOfPlane(&self.0, plane),
+        )
+      }
+      _ => anyhow::bail!("unsupported pixel buffer format or plane"),
+    };
+    let limit = gpu.device.limits().max_texture_dimension_2d as usize;
+    ensure!(
+      (1..=limit).contains(&width) && (1..=limit).contains(&height),
+      "surface exceeds texture limits"
+    );
+    let (usage, mtl_usage, state) = if output {
+      (
+        Uses::RENDER_ATTACHMENT,
+        MTLTextureUsage::RenderTarget,
+        wgpu::TextureUses::UNINITIALIZED,
+      )
+    } else {
+      (
+        Uses::TEXTURE_BINDING,
+        MTLTextureUsage::ShaderRead,
+        wgpu::TextureUses::RESOURCE,
+      )
+    };
+    let raw = objc2::rc::autoreleasepool(|_| {
+      // SAFETY: The descriptor describes exactly the selected plane. The
+      // borrowed Metal device remains owned by wgpu throughout this scope.
+      let desc = unsafe {
+        MTLTextureDescriptor::texture2DDescriptorWithPixelFormat_width_height_mipmapped(
+          metal, width, height, false,
+        )
+      };
+      desc.setStorageMode(MTLStorageMode::Shared);
+      desc.setUsage(mtl_usage);
+      let device =
+        unsafe { gpu.device.as_hal::<Metal>() }.context("the media bridge needs a Metal device")?;
+      device
+        .raw_device()
+        .newTextureWithDescriptor_iosurface_plane(&desc, &surface, plane)
+        .context("Metal could not bind this IOSurface plane")
+    })?;
+    let size = wgpu::Extent3d {
+      width: width as u32,
+      height: height as u32,
+      depth_or_array_layers: 1,
+    };
+    let desc = wgpu::TextureDescriptor {
+      label: Some("Core Video plane"),
+      size,
+      mip_level_count: 1,
+      sample_count: 1,
+      dimension: wgpu::TextureDimension::D2,
+      format,
+      usage,
+      view_formats: &[],
+    };
+    let guard = self.clone();
+    // SAFETY: Same device, backing storage, pixel format, extent, usage,
+    // sample count and single mip. Decoder samples are initialized. New
+    // outputs are discarded and cleared by their first render pass. Keep
+    // the buffer out of Core Video's free pool until wgpu drops the texture.
+    Ok(unsafe {
+      let texture = wgpu::hal::metal::Device::texture_from_raw(
+        raw,
+        format,
+        MTLTextureType::Type2D,
+        1,
+        1,
+        size.into(),
+        Some(Box::new(move || drop(guard))),
+      );
+      gpu
+        .device
+        .create_texture_from_hal::<Metal>(texture, &desc, state)
+    })
+  }
+}
+
+#[derive(Clone)]
+pub struct PreviewSurface(pub(crate) Buffer);
+
+impl PreviewSurface {
+  pub fn buffer(&self) -> CFRetained<CVPixelBuffer> {
+    self.0.0.clone()
+  }
+}

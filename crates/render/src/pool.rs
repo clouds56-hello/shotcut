@@ -80,6 +80,7 @@ impl Pool {
       input: Input {
         texture,
         straight: false,
+        orientation: [1., 0., 0., 1.],
       },
       owner: Some(self.clone()),
     })

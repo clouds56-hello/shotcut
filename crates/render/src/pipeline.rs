@@ -12,6 +12,7 @@ struct Params {
   axes: [f32; 4],
   center_opacity_straight: [f32; 4],
   post: [f32; 4],
+  orientation: [f32; 4],
 }
 
 pub(crate) struct Pipeline {
@@ -82,6 +83,7 @@ impl Pipeline {
         if input.straight { 1. } else { 0. },
       ],
       post,
+      orientation: input.orientation,
     };
     let params = gpu
       .device

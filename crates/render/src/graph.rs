@@ -147,7 +147,35 @@ pub(crate) struct Graph {
 impl Graph {
   pub fn build(picture: &Picture, target: Size) -> Result<Self> {
     let mut graph = Self::default();
-    graph.picture(picture, target)?;
+    let size = picture.size;
+    ensure!(
+      target.width > 0 && target.height > 0 && size.width > 0 && size.height > 0,
+      "empty canvas"
+    );
+    if u64::from(size.width) * u64::from(target.height)
+      == u64::from(size.height) * u64::from(target.width)
+    {
+      graph.picture(picture, target)?;
+    } else {
+      // Film the complete gate before fitting it to a different delivery
+      // aspect. Moving a camera cannot reveal material in the letterbox.
+      let scale =
+        (target.width as f64 / size.width as f64).min(target.height as f64 / size.height as f64);
+      let inner = Size {
+        width: (size.width as f64 * scale).round().max(1.) as u32,
+        height: (size.height as f64 * scale).round().max(1.) as u32,
+      };
+      let input = graph.picture(picture, inner)?;
+      let quad = Quad {
+        x: [2. * inner.width as f32 / target.width as f32, 0.],
+        y: [0., -2. * inner.height as f32 / target.height as f32],
+        ..Quad::FULL
+      };
+      graph.add(Pass::Composite {
+        size: target,
+        draws: vec![Draw { input, quad }],
+      });
+    }
     Ok(graph)
   }
 

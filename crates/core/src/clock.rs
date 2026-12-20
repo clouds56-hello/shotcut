@@ -119,6 +119,12 @@ impl Time {
   pub fn units_floor(self, units_per_second: u32) -> Result<u64, TimeError> {
     self.index_of(Self::new(1, units_per_second)?)
   }
+
+  /// First sample at or after this instant. Use on both ends of half-open spans.
+  pub fn units_ceil(self, units_per_second: u32) -> Result<u64, TimeError> {
+    let (a, b, _) = self.common(Self::new(1, units_per_second)?);
+    a.div_ceil(b).try_into().map_err(|_| TimeError::Overflow)
+  }
 }
 
 impl Ord for Time {
